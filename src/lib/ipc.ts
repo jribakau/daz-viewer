@@ -30,6 +30,8 @@ export interface Settings {
   rtxDlssInput: number
   /** RTX renderer: frame size cap in megapixels, 0 = the viewport's full device resolution. */
   rtxMaxPixels: number
+  /** RTX renderer: skin as thin-walled scattering at the surface, or Iray's volume under it. */
+  rtxSkinMode: 'thin' | 'volume'
   hdri: string | null
   exposure: number
   /** Viewport display (View tab). Stored by the Rust side as an opaque extra field. */
@@ -65,6 +67,7 @@ export const defaultSettings: Settings = {
   rtxDenoise: true,
   rtxDlssInput: 2,
   rtxMaxPixels: 8.3,
+  rtxSkinMode: 'thin',
   hdri: null,
   exposure: 1,
   view: { ...defaultView },

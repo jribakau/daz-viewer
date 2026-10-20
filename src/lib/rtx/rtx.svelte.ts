@@ -16,7 +16,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { app } from '../state/app.svelte'
 import { inTauri, type Settings } from '../ipc'
-import { exportScene, encodeHdr, cameraString, dofParameters, lookParameters, type RtxIdentity } from './export'
+import { exportScene, encodeHdr, cameraString, dofParameters, lookParameters, setSkinMode, type RtxIdentity } from './export'
 import { RtxSync } from './sync'
 import { setHeldElsewhere } from '../viewer/TextureStreamer'
 import type { Viewer } from '../viewer/Viewer'
@@ -296,6 +296,11 @@ class RtxState {
       // any change restarts from DLSS: the image changes, and refining converges it again
       void this.set({ ...qualityParameters(app.settings), ...this.interact() }).catch((e) => console.warn('[rtx]', e))
       if (p.rtxMaxPixels !== undefined) this.resize(...this.size)
+      // the skin model changes materials and textures: a new export
+      if (p.rtxSkinMode !== undefined) {
+        setSkinMode(p.rtxSkinMode)
+        void this.reloadScene()
+      }
     })
   }
 

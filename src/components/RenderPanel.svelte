@@ -121,6 +121,14 @@
       </select>
       <span></span>
     </label>
+    <label class="field" title="Thin: the translucent light scatters back at the surface, robust on any mesh. Volume: a random walk through Iray's subsurface medium, truer on closed meshes">
+      <span>Skin</span>
+      <select value={S.rtxSkinMode} onchange={(e) => rtxSet({ rtxSkinMode: e.currentTarget.value as 'thin' | 'volume' })}>
+        <option value="thin">Thin-walled</option>
+        <option value="volume">Volume</option>
+      </select>
+      <span></span>
+    </label>
     <label class="field" title="Largest frame the renderer streams; larger frames cost GPU time and frame rate">
       <span>Max resolution</span>
       <select value={String(S.rtxMaxPixels)} onchange={(e) => rtxSet({ rtxMaxPixels: +e.currentTarget.value })}>

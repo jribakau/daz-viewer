@@ -56,6 +56,10 @@ export function describeMaterial(m: THREE.Material): Record<string, unknown> {
     out.sss = readSkin(m)
     const t = s?.translucency
     out.iray = t ? { weight: num(t.weight), color: col((t.color ?? new THREE.Color(1, 1, 1)).clone().multiply(t.reflectanceTint)), map: texName(t.map) } : null
+    const sss = t?.subsurface
+    out.subsurface = sss
+      ? { transmitted: col(sss.transmittedColor), transmittedDistance: num(sss.transmittedDistance), scatter: col(sss.scatterColor), scatterMap: texName(sss.scatterMap), scatterDistance: num(sss.scatterDistance), direction: num(sss.direction) }
+      : null
     const u = m as unknown as { thicknessColorNode?: unknown }
     out.thicknessColorNode = u.thicknessColorNode ? 'set' : null
   }

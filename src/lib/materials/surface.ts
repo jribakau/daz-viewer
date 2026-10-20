@@ -42,6 +42,22 @@ export interface DualLobe {
   ratio: number
 }
 
+/**
+ * Iray's volume under the skin, for the light that enters: the colour left after travelling
+ * `transmittedDistance` (Transmitted Color), and the scattering measured over `scatterDistance`
+ * (SSS Color or Amount), with its direction. Distances in centimetres, DAZ's unit.
+ */
+export interface Subsurface {
+  transmittedColor: THREE.Color
+  transmittedDistance: number
+  /** Scattering colour (chromatic mode) or amount as a grey (mono mode). */
+  scatterColor: THREE.Color
+  scatterMap: THREE.Texture | null
+  scatterDistance: number
+  /** SSS Direction: Henyey-Greenstein anisotropy, -1 back to 1 forward. */
+  direction: number
+}
+
 /** Iray's translucency: the share of diffuse light that enters the skin instead of reflecting. */
 export interface Translucency {
   weight: number
@@ -50,6 +66,8 @@ export interface Translucency {
   map: THREE.Texture | null
   /** SSS Reflectance Tint, on the light that comes back out. */
   reflectanceTint: THREE.Color
+  /** What happens to the light inside; null when the material gives no measurement distances. */
+  subsurface: Subsurface | null
 }
 
 export interface Surface {

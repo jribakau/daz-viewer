@@ -6,7 +6,7 @@
 
 import * as THREE from 'three/webgpu'
 import { isSkinSurface, specularLobes, fallbackTranslucencyColor } from '../materials/lobes'
-import { surfaceOf, type Surface } from '../materials/surface'
+import { surfaceOf, type Subsurface, type Surface } from '../materials/surface'
 import { isSkin } from '../materials/skin'
 import { presetSurface } from '../materials/parse/preset'
 import type { MakeupLayer } from '../materials/layers'
@@ -177,18 +177,17 @@ export function toGltf(s: Surface, opts: GltfOptions): GltfMaterial {
     const scatterTexture = (color: THREE.Color) =>
       scatterMap ? info(makeup ? { op: 'base', color: scatterMap, factor: color, alpha: null, makeup } : { op: 'plain', texture: scatterMap }, scatterMap.channel) : null
     if (mode === 'volume') {
-      // Volumetric subsurface scattering: light refracts in, random-walks through a medium
-      // coloured by the skin texture, and exits. Physically the better model, but it needs closed
-      // meshes: through eye sockets and mouth openings the walk escapes and leaves dark blotches.
-      // sigma_t = -ln(attenuationColor) / attenuationDistance: about a millimetre of mean free
-      // path, longer for red than blue.
-      const c = tint ?? fallbackTranslucencyColor()
-      transmission = 1
+      // Volumetric subsurface scattering, from Iray's own measurements: light refracts in,
+      // random-walks through the medium and exits. The renderer treats a walk that escapes through
+      // an open mesh (eye sockets, mouths) as having left the skin. The translucent share enters
+      // (transmission = weight); the rest reflects off the base colour as diffuse.
+      const v = volumeMedium(t?.subsurface ?? null, tint)
+      transmission = Math.min(0.95, weight)
       ext.KHR_materials_ior = { ior: 1.4 }
-      ext.KHR_materials_volume = { thicknessFactor: 1, attenuationDistance: 0.001 * (0.5 + Math.min(2 + weight * 3, 12) / 4), attenuationColor: [0.35, 0.12, 0.08] }
-      const sc: Record<string, unknown> = { scatterStrengthFactor: 1, multiscatterColorFactor: [0.6 + 0.4 * c.r, 0.6 + 0.4 * c.g, 0.6 + 0.4 * c.b], scatterAnisotropy: 0 }
-      const tex = scatterTexture(white())
-      if (tex) sc.multiscatterColorTexture = tex
+      ext.KHR_materials_volume = { thicknessFactor: 1, attenuationDistance: v.distance, attenuationColor: rgb(v.attenuation) }
+      const sc: Record<string, unknown> = { scatterStrengthFactor: 1, multiscatterColorFactor: rgb(v.multiscatter), scatterAnisotropy: v.anisotropy }
+      const sssMap = t?.subsurface?.scatterMap
+      if (sssMap) sc.multiscatterColorTexture = info({ op: 'plain', texture: sssMap }, sssMap.channel)
       ext.KHR_materials_scatter = sc
     } else if (weight > 0) {
       // Thin-walled scattering: the weight goes out as transmission with no volume, and
@@ -232,6 +231,55 @@ export function toGltf(s: Surface, opts: GltfOptions): GltfMaterial {
 
   out.extensions = ext
   return out
+}
+
+/**
+ * KHR_materials_volume and _scatter for Iray's subsurface. Iray measures absorption and scattering
+ * separately: the Transmitted Color is what is left after the Transmitted Measurement Distance
+ * (Beer-Lambert: sigma_a = -ln(colour) / distance), and the scattering has unit optical depth over
+ * the Scattering Measurement Distance, coloured by the SSS Color (sigma_s = colour / distance, as
+ * Diffeomorphic's importer reads it). glTF has one extinction: attenuationColor over
+ * attenuationDistance is exp(-(sigma_a + sigma_s) d), and the scatter extension's multi-scatter
+ * albedo stands for sigma_s / sigma_t. Distances are DAZ centimetres; the scene is in metres.
+ * Without measurements, a millimetre of warm flesh.
+ */
+export function volumeMedium(sss: Subsurface | null, tint: THREE.Color | null): { distance: number; attenuation: THREE.Color; multiscatter: THREE.Color; anisotropy: number } {
+  if (!sss) {
+    const c = tint ?? fallbackTranslucencyColor()
+    return { distance: 0.001, attenuation: new THREE.Color(0.35, 0.12, 0.08), multiscatter: new THREE.Color(0.6 + 0.4 * c.r, 0.6 + 0.4 * c.g, 0.6 + 0.4 * c.b), anisotropy: 0 }
+  }
+  const cm = 0.01
+  const dt = sss.transmittedDistance > 0 ? sss.transmittedDistance * cm : Infinity
+  const ds = sss.scatterDistance > 0 ? sss.scatterDistance * cm : Infinity
+  const transmitted = sss.transmittedColor.toArray(), scatter = sss.scatterColor.toArray()
+  const channel = (i: number) => {
+    const sigmaA = dt < Infinity ? -Math.log(Math.max(1e-4, transmitted[i])) / dt : 0
+    const sigmaS = ds < Infinity ? scatter[i] / ds : 0
+    return { sigmaA, sigmaS, sigmaT: sigmaA + sigmaS }
+  }
+  const ch = [0, 1, 2].map(channel)
+  // the measurement distance the medium is described over: the shorter of the two
+  const distance = Math.min(dt, ds, 0.05)
+  const attenuation = new THREE.Color(...ch.map((c) => Math.exp(-c.sigmaT * distance)))
+  const multiscatter = new THREE.Color(...ch.map((c) => (c.sigmaT > 0 ? singleToMultiScatterAlbedo(c.sigmaS / c.sigmaT, sss.direction) : 0)))
+  return { distance, attenuation, multiscatter, anisotropy: sss.direction }
+}
+
+/** Single-scatter albedo for a multi-scatter albedo: the Kulla-Conty mapping of KHR_materials_scatter, as the renderer applies it. */
+function multiToSingleScatterAlbedo(rho: number, g: number): number {
+  const s = 4.09712 + 4.20863 * rho - Math.sqrt(9.59217 + 41.6808 * rho + 17.7126 * rho * rho)
+  return THREE.MathUtils.clamp((1 - s * s) / (1 - g * s * s), 0, 1)
+}
+
+/** The inverse: the multi-scatter albedo whose mapping gives `single`; the mapping is monotonic, so by bisection. */
+function singleToMultiScatterAlbedo(single: number, g: number): number {
+  let lo = 0, hi = 1
+  for (let i = 0; i < 40; i++) {
+    const mid = (lo + hi) / 2
+    if (multiToSingleScatterAlbedo(mid, g) < single) lo = mid
+    else hi = mid
+  }
+  return (lo + hi) / 2
 }
 
 const tints = new Map<number, THREE.Color>()

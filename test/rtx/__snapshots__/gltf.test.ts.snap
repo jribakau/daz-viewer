@@ -931,11 +931,11 @@ exports[`glTF materials > live edit keeps factors and drops textures 1`] = `
 exports[`glTF materials > volume skin mode 1`] = `
 {
   "attenuationColor": [
-    0.35,
-    0.12,
-    0.08,
+    0.3228368883948909,
+    0.3319552451956522,
+    0.2904091346659947,
   ],
-  "attenuationDistance": 0.0016,
+  "attenuationDistance": 0.0015,
   "thicknessFactor": 1,
 }
 `;

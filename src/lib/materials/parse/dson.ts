@@ -8,7 +8,7 @@ import * as THREE from 'three/webgpu'
 import { classifySurface } from '../daz'
 import { readEmission } from '../../loaders/dson/emission'
 import type { DetailLayer, MakeupLayer } from '../layers'
-import type { DualLobe, GlossyLayer, ScalarMap, Surface } from '../surface'
+import type { DualLobe, GlossyLayer, ScalarMap, Subsurface, Surface } from '../surface'
 
 export interface Channel {
   value: unknown
@@ -122,6 +122,7 @@ export function parseDsonSurface(name: string, ch: Map<string, Channel>, tex: Te
         color: color(transCol),
         map: transCol?.image ? tex(transCol.image, true) : null,
         reflectanceTint: color(find(ch, 'SSS Reflectance Tint')) ?? white(),
+        subsurface: readSubsurface(ch, tex, pbrSkin, enabled),
       }
     : null
 
@@ -142,6 +143,31 @@ export function parseDsonSurface(name: string, ch: Map<string, Channel>, tex: Te
     translucency,
     detail: pbrSkin && enabled('Detail Enable') ? readDetail(ch, tex) : null,
     makeup: pbrSkin && enabled('Makeup Enable') ? readMakeup(ch, tex) : null,
+  }
+}
+
+/**
+ * Iray's volume: Transmitted Color over Transmitted Measurement Distance (absorption), and the
+ * scattering over Scattering Measurement Distance, coloured by SSS Color in chromatic mode or
+ * grey by SSS Amount in mono mode (PBRSkin is always chromatic). Null when the material has
+ * no measurement distance, or PBRSkin's Transmission and Sub Surface switches are off.
+ */
+function readSubsurface(ch: Map<string, Channel>, tex: TextureGetter, pbrSkin: boolean, enabled: (name: string) => boolean): Subsurface | null {
+  if (!enabled('Transmission Enable') || !enabled('Sub Surface Enable')) return null
+  const transmittedDistance = num(find(ch, 'Transmitted Measurement Distance'), 0)
+  const scatterDistance = num(find(ch, 'Scattering Measurement Distance'), 0)
+  if (transmittedDistance <= 0 && scatterDistance <= 0) return null
+  const chromatic = pbrSkin || num(find(ch, 'SSS Mode'), 0) === 1
+  const sssColor = find(ch, 'SSS Color', 'Subsurface Color')
+  const amount = Math.min(1, num(find(ch, 'SSS Amount'), 0))
+  const scatterColor = chromatic ? (color(sssColor) ?? white()) : new THREE.Color(amount, amount, amount)
+  return {
+    transmittedColor: color(find(ch, 'Transmitted Color')) ?? white(),
+    transmittedDistance,
+    scatterColor,
+    scatterMap: chromatic && sssColor?.image ? tex(sssColor.image, true) : null,
+    scatterDistance,
+    direction: THREE.MathUtils.clamp(num(find(ch, 'SSS Direction'), 0), -0.99, 0.99),
   }
 }
 
