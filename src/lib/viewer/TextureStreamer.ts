@@ -227,9 +227,10 @@ export const isStreamed = (t: THREE.Texture) => entries.has(t)
  * chain is within `cap`, so the renderer reads it from disk, else the chain trimmed to `cap`. Null
  * for textures the streamer doesn't manage. `channels` asks for a variant converted to glTF's
  * conventions (texcache.rs `Channels`): `ng` a normal map with green inverted, `mr` a roughness
- * map as metallic-roughness.
+ * map as metallic-roughness, `bn` a bump map as a normal map.
  */
-export async function cachedKtx2(t: THREE.Texture, cap: number, channels?: 'ng' | 'mr'): Promise<{ path: string } | { bytes: ArrayBuffer } | null> {
+export type CookedVariant = 'ng' | 'mr' | 'bn'
+export async function cachedKtx2(t: THREE.Texture, cap: number, channels?: CookedVariant): Promise<{ path: string } | { bytes: ArrayBuffer } | null> {
   const e = entries.get(t)
   if (!e) return null
   const url = channels ? `${e.url(cap)}&ch=${channels}` : e.url(cap)

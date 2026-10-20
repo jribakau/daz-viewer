@@ -4,6 +4,7 @@
 
 import * as THREE from 'three/webgpu'
 import { isSkin, readSkin } from '../materials/skin'
+import { DAZ_BUMP_SCALE } from '../materials/daz'
 import { physicalEmission } from '../loaders/dson/emission'
 
 /** glTF extensions the stock GLTFExporter has no writer for; RtxMaterialsPlugin writes them. */
@@ -78,12 +79,31 @@ function copyProps(from: THREE.Material, to: THREE.MeshPhysicalMaterial) {
 }
 
 /**
- * The viewer material as a plain MeshPhysicalMaterial plus extension data, with the RTX rules
- * applied: hashed and cut-out alpha become MASK, skin gets translucency or volume scattering.
- * Textures are shared references; the alpha-map merge (which makes a new texture) is the
- * exporter's job.
+ * glTF normal scale for a bump map exported as a derived normal map (export.ts): the DAZ bump
+ * strength, whose unit slope the texture cooker builds in. Null without a bump map.
  */
-export function prepareMaterial(src: THREE.Material): { material: THREE.MeshPhysicalMaterial; extras: RtxExtras } {
+export function bumpNormalScale(m: THREE.Material): number | null {
+  const s = m as THREE.MeshStandardMaterial
+  if (!s.bumpMap) return null
+  return THREE.MathUtils.clamp(s.bumpScale / DAZ_BUMP_SCALE, 0, 2)
+}
+
+/** The glTF normal scale a material exports with: its normal map's, else its bump map's. */
+export function normalScaleOf(m: THREE.Material): number | null {
+  const s = m as THREE.MeshStandardMaterial
+  if (s.normalMap) return Math.abs(s.normalScale.x)
+  return bumpNormalScale(m)
+}
+
+/**
+ * The viewer material as a plain MeshPhysicalMaterial plus extension data, with the RTX rules
+ * applied: hashed and cut-out alpha become MASK, refractive surfaces become opaque, skin gets
+ * thin-walled or volume scattering. Textures are shared references; the alpha-map merge and the
+ * bump-to-normal conversion (which make new textures) are the exporter's job. `target` 'file'
+ * (a GLB for other tools) leaves skin a plain PBR material: its scattering would read as glass
+ * elsewhere.
+ */
+export function prepareMaterial(src: THREE.Material, target: 'rtx' | 'file' = 'rtx'): { material: THREE.MeshPhysicalMaterial; extras: RtxExtras } {
   const m = new THREE.MeshPhysicalMaterial({ name: src.name })
   copyProps(src, m)
   // Iray emitters at their physical brightness; the real-time view shows a plain glow
@@ -96,6 +116,15 @@ export function prepareMaterial(src: THREE.Material): { material: THREE.MeshPhys
     m.transparent = false
   }
   if (s.alphaMap && !m.transparent && m.alphaTest === 0) m.alphaTest = 0.5
+  // Refractive surfaces (corneas, eye moisture, glass) are made nearly invisible for the raster
+  // view, whose transmission is approximate. A path tracer refracts them properly, and BLEND alpha
+  // would let most rays pass without meeting the surface: the eyes lose their highlight and the
+  // cornea its bulge. They go out opaque, with transmission doing the work.
+  if (m.transmission > 0 && !s.alphaMap) {
+    m.transparent = false
+    m.opacity = 1
+    m.alphaTest = 0
+  }
   // glTF sheen has no intensity, only a colour, and GLTFExporter writes three's sheenColor without
   // its `sheen` weight. Skin's faint 0.25 peach sheen would arrive at full strength and tint the
   // whole figure pink, so the weight goes into the colour.
@@ -109,12 +138,15 @@ export function prepareMaterial(src: THREE.Material): { material: THREE.MeshPhys
   if (isSkin(src)) {
     const p = readSkin(src)
     const tint = new THREE.Color(p.sssColor)
+    const iray = src.userData.iray
     m.roughness = Math.max(m.roughness, 0.35)
     // The raster skin's sheen is a stand-in for peach fuzz under rasterised lighting. A path
     // tracer's sheen lobe also takes energy from the diffuse layer, which darkened RTX skin by
     // about a tenth, so it stays raster-only.
     m.sheen = 0
-    if (skinMode === 'volume') {
+    if (target === 'file') {
+      // plain PBR skin for other tools
+    } else if (skinMode === 'volume') {
       // Volumetric subsurface scattering (KHR_materials_volume + _scatter): light refracts in,
       // random-walks through a medium coloured by the skin texture, and exits. Physically the
       // better model, but it needs closed meshes: through eye sockets and mouth openings the walk
@@ -129,22 +161,32 @@ export function prepareMaterial(src: THREE.Material): { material: THREE.MeshPhys
       extras.scatter = {
         strength: 1,
         color: [0.6 + 0.4 * tint.r, 0.6 + 0.4 * tint.g, 0.6 + 0.4 * tint.b],
-        texture: s.map ?? null,
+        texture: iray?.map ?? s.map ?? null,
         anisotropy: 0,
       }
     } else {
-      // Thin translucency (KHR_materials_diffuse_transmission): part of the diffuse light passes
-      // through the surface, tinted by the skin texture and the scatter colour. No volume, so it
-      // works on open meshes; backlit ears, nostrils and fingers glow as in DAZ's Iray skin.
-      // A figure is a closed shell, so transmitted light enters the body and is mostly absorbed
-      // there: a strong factor or a deep red tint makes front-lit skin dark and orange. Kept to
-      // about a tenth, tinted only lightly towards the scatter colour.
+      // Thin-walled scattering, as Iray Uber lays skin out: only (1 - Translucency Weight) of
+      // the diffuse light reflects off the Base Color; the rest enters through the Translucency
+      // Color and scatters back out of the skin. Genesis base colour maps are painted pale for
+      // that, and rendered as plain diffuse they look grey. Here the weight goes out as
+      // transmission with no volume (thickness 0), and KHR_materials_scatter at full strength
+      // turns that share into a Lambertian lobe coloured by the Translucency Color map, which the
+      // renderer's thin-walled mode evaluates at the surface: no random walk, so open eye sockets
+      // and mouths stay clean. Anisotropy -0.8 sends a tenth of it on through, so backlit ears
+      // and fingers glow, and the rest is not lost inside the body. Without Iray values (FBX
+      // figures) half the light scatters off the base map, lightly tinted towards the SSS colour.
       const hue = tint.clone().multiplyScalar(1 / Math.max(tint.r, tint.g, tint.b, 1e-4))
-      const c = new THREE.Color(1, 1, 1).lerp(hue, 0.25)
-      extras.diffuseTransmission = {
-        factor: Math.min(0.3, 0.03 * p.sssScale),
-        color: [c.r, c.g, c.b],
-        texture: s.map ?? null,
+      const weight = iray ? iray.weight : 0.5
+      const color = iray ? iray.color : new THREE.Color(1, 1, 1).lerp(hue, 0.25)
+      if (weight > 0) {
+        m.transmission = Math.min(0.95, weight)
+        m.thickness = 0
+        extras.scatter = {
+          strength: 1,
+          color: [color.r, color.g, color.b],
+          texture: iray?.map ?? s.map ?? null,
+          anisotropy: -0.8,
+        }
       }
     }
   }
@@ -188,7 +230,8 @@ export function liveMaterial(src: THREE.Material): Record<string, unknown> {
     doubleSided: m.side === THREE.DoubleSide,
     extensions: ext,
   }
-  if (s.normalMap) out.normalTexture = { scale: Math.abs(m.normalScale.x) }
+  const normalScale = normalScaleOf(src)
+  if (normalScale !== null) out.normalTexture = { scale: normalScale }
   m.dispose()
   return out
 }

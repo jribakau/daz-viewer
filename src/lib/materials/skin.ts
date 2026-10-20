@@ -33,7 +33,21 @@ export interface SkinUniforms {
   attenuation: { value: number }
 }
 
-export type SkinMaterial = THREE.MeshSSSNodeMaterial & { userData: { kind: 'skin'; sss: SkinUniforms } }
+/**
+ * The Iray Uber translucency a DAZ skin was built from, for a renderer that models it itself (the
+ * RTX export). Iray reflects only (1 - weight) of the diffuse light off the Base Color; the rest
+ * enters through the Translucency Color and scatters back out.
+ */
+export interface IraySkin {
+  /** Translucency Weight, 0..1. */
+  weight: number
+  /** Translucency Color times SSS Reflectance Tint, linear. */
+  color: THREE.Color
+  /** Translucency Color map, or null for a plain colour. */
+  map: THREE.Texture | null
+}
+
+export type SkinMaterial = THREE.MeshSSSNodeMaterial & { userData: { kind: 'skin'; sss: SkinUniforms; iray?: IraySkin } }
 
 export function isSkin(m: THREE.Material): m is SkinMaterial {
   return m.userData?.kind === 'skin'

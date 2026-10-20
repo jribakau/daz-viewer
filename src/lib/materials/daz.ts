@@ -5,6 +5,9 @@
 import * as THREE from 'three/webgpu'
 import { createSkinMaterial } from './skin'
 
+/** three's bumpScale per unit of DAZ "Bump Strength": set by the DSON loader, read back by the RTX export. */
+export const DAZ_BUMP_SCALE = 0.8
+
 export type SurfaceKind = 'skin' | 'cornea' | 'eye' | 'lashes' | 'nails' | 'teeth' | 'mouth' | 'hair' | 'other'
 
 const RULES: [SurfaceKind, RegExp][] = [

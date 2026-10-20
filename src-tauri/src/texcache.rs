@@ -51,14 +51,18 @@ pub enum Channels {
     /// glTF metallic-roughness from a roughness map: roughness in green, full metalness in blue
     /// (the material's metalness factor scales it).
     RoughnessMetal,
+    /// A tangent-space normal map derived from a bump (height) map, green already inverted as
+    /// `FlipGreen` does: glTF has no bump maps, and DAZ skin keeps its pores in them.
+    BumpNormal,
 }
 
 impl Channels {
-    /// The `ch=` query value: `ng` or `mr`.
+    /// The `ch=` query value: `ng`, `mr` or `bn`.
     pub fn parse(v: Option<&str>) -> Self {
         match v {
             Some("ng") => Self::FlipGreen,
             Some("mr") => Self::RoughnessMetal,
+            Some("bn") => Self::BumpNormal,
             _ => Self::AsIs,
         }
     }
@@ -270,11 +274,15 @@ pub fn cook(src: &Path, opts: CookOptions) -> Result<Vec<u8>, String> {
     if (w, h) != rgba.dimensions() {
         rgba = imageops::resize(&rgba, w, h, imageops::FilterType::Triangle);
     }
+    // derived in file orientation: the slope signs assume rows run top-down
+    if opts.channels == Channels::BumpNormal {
+        rgba = bump_to_normal(&rgba, opts.flip);
+    }
     if opts.flip {
         imageops::flip_vertical_in_place(&mut rgba);
     }
     match opts.channels {
-        Channels::AsIs => {}
+        Channels::AsIs | Channels::BumpNormal => {}
         Channels::FlipGreen => rgba.pixels_mut().for_each(|p| p.0[1] = 255 - p.0[1]),
         Channels::RoughnessMetal => rgba.pixels_mut().for_each(|p| p.0 = [p.0[0], p.0[1], 255, 255]),
     }
@@ -298,6 +306,42 @@ pub fn cook(src: &Path, opts: CookOptions) -> Result<Vec<u8>, String> {
         prev = Some(next);
     }
     Ok(write_ktx2(w, h, opts, &levels))
+}
+
+/// Slope per unit of height difference between neighbouring texels: how steep a bump map's normals
+/// come out at a glTF normal scale of 1. Tuned for 8-bit DAZ pore maps, whose neighbouring texels
+/// differ by a few levels; the material's normal scale carries the DAZ bump strength on top.
+const BUMP_NORMAL_SLOPE: f32 = 10.0;
+
+/// A normal map from a height map, in file orientation (rows top-down, x right, y down), in the
+/// convention glTF uses for a mesh without tangents: three's derivative frame with green inverted
+/// (see `FlipGreen`). The normal leans away from rising height, red = -dH/du and green = -dH/dv in
+/// three's frame. u runs with x. For a texture three.js flips on upload (`flip`), v runs up the
+/// image, so -dH/dv = +dH/dy, and the inversion makes green -dH/dy; unflipped, v runs down and
+/// green ends up +dH/dy. Edges wrap, as DAZ maps repeat. Height is the pixel's luma.
+fn bump_to_normal(src: &image::RgbaImage, flip: bool) -> image::RgbaImage {
+    let sy = if flip { -1.0 } else { 1.0 };
+    let (w, h) = src.dimensions();
+    let (wu, hu) = (w as usize, h as usize);
+    let px = src.as_raw();
+    let height: Vec<f32> = px
+        .par_chunks(4)
+        .map(|p| (p[0] as f32 * 0.299 + p[1] as f32 * 0.587 + p[2] as f32 * 0.114) / 255.0)
+        .collect();
+    let mut out = vec![0u8; wu * hu * 4];
+    out.par_chunks_mut(wu * 4).enumerate().for_each(|(y, row)| {
+        let (y0, y1) = ((y + hu - 1) % hu, (y + 1) % hu);
+        for x in 0..wu {
+            let (x0, x1) = ((x + wu - 1) % wu, (x + 1) % wu);
+            let dx = (height[y * wu + x1] - height[y * wu + x0]) * 0.5;
+            let dy = (height[y1 * wu + x] - height[y0 * wu + x]) * 0.5;
+            let (nx, ny, nz) = (-dx * BUMP_NORMAL_SLOPE, sy * dy * BUMP_NORMAL_SLOPE, 1.0f32);
+            let len = (nx * nx + ny * ny + nz * nz).sqrt();
+            let enc = |v: f32| ((v / len * 0.5 + 0.5) * 255.0).round().clamp(0.0, 255.0) as u8;
+            row[x * 4..x * 4 + 4].copy_from_slice(&[enc(nx), enc(ny), enc(nz), 255]);
+        }
+    });
+    image::RgbaImage::from_raw(w, h, out).expect("normal map buffer matches its size")
 }
 
 /// At most 8K on the long edge, each side a multiple of 32 (of 4 for tiny textures). Sizes that
@@ -595,6 +639,33 @@ mod tests {
         assert_eq!(base_size(16384, 8192), (8192, 4096));
         assert_eq!(base_size(30, 6), (32, 8));
         assert_eq!(base_size(1, 1), (4, 4));
+    }
+
+    /// A height step: the normal leans away from the rise, towards -x for a rise along +x, and
+    /// green follows the flip rule (a rise down the image gives green below 128 when flipped).
+    #[test]
+    fn bump_normals_lean_downhill() {
+        let w = 8;
+        // 0 on the left half, 255 on the right half; 0 in the top half, 255 in the bottom half
+        let img = RgbaImage::from_fn(w, w, |x, y| {
+            let v = if x >= w / 2 { 255 } else { 0 };
+            let hv = if y >= w / 2 { 255 } else { 0 };
+            image::Rgba([v.max(hv), v.max(hv), v.max(hv), 255])
+        });
+        let flat = RgbaImage::from_pixel(4, 4, image::Rgba([90, 90, 90, 255]));
+        assert_eq!(bump_to_normal(&flat, true).get_pixel(1, 1).0, [128, 128, 255, 255]);
+        let n = bump_to_normal(&img, true);
+        // at the vertical edge (x = 3 -> 4) in the top rows: slope along +x only
+        let p = n.get_pixel(3, 1).0;
+        assert!(p[0] < 128 && p[1] == 128 && p[2] < 255, "{p:?}");
+        assert_eq!(n.get_pixel(4, 1).0, p);
+        // at the horizontal edge (y = 3 -> 4) in the left columns: a rise down the image
+        let q = n.get_pixel(1, 3).0;
+        assert!(q[0] == 128 && q[1] < 128, "{q:?}");
+        let r = bump_to_normal(&img, false).get_pixel(1, 3).0;
+        assert!(r[1] > 128 && (r[1] as i32 + q[1] as i32 - 255).abs() <= 1, "{r:?} vs {q:?}");
+        // rows wrap: the bottom row sees the top row as its neighbour and leans back up
+        assert!(n.get_pixel(1, 7).0[1] > 128);
     }
 
     #[test]

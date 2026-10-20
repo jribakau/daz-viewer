@@ -6,7 +6,7 @@
 import * as THREE from 'three/webgpu'
 import { parseRef, type Json } from './parse'
 import { createSkinMaterial } from '../../materials/skin'
-import { classifySurface } from '../../materials/daz'
+import { classifySurface, DAZ_BUMP_SCALE } from '../../materials/daz'
 import { readEmission, temperatureTint } from './emission'
 
 export interface Channel {
@@ -117,7 +117,7 @@ export function buildMaterial(name: string, ch: Map<string, Channel>, tex: Textu
   if (bump?.image) {
     m.bumpMap = tex(bump.image, false)
     // DAZ bump strength is 0..1+ with a ±mm range; three's bumpScale is in texture-height units
-    m.bumpScale = num(bump, 1) * 0.8
+    m.bumpScale = num(bump, 1) * DAZ_BUMP_SCALE
   }
 
   const glossRough = find(ch, 'Glossy Roughness', 'Specular Lobe 1 Roughness', 'roughness')
@@ -169,12 +169,19 @@ export function buildMaterial(name: string, ch: Map<string, Channel>, tex: Textu
     m.depthWrite = true
   }
 
-  const transW = num(find(ch, 'Translucency Weight'), 0)
+  const transCh = find(ch, 'Translucency Weight')
+  const transW = num(transCh, 0)
   const transCol = find(ch, 'Translucency Color')
   if ((transW > 0.15 && kind !== 'other' && kind !== 'hair' && kind !== 'lashes') || kind === 'skin') {
     const tmap = transCol?.image ? tex(transCol.image, true) : null
     const tint = color(transCol)
-    return createSkinMaterial(m, tint ? { sssColor: `#${tint.getHexString()}`, sssScale: 2 + transW * 3 } : {}, tmap)
+    const skin = createSkinMaterial(m, tint ? { sssColor: `#${tint.getHexString()}`, sssScale: 2 + transW * 3 } : {}, tmap)
+    // the Iray values themselves, for the RTX export, which models the translucency as Iray does
+    if (transCh) {
+      const reflect = color(find(ch, 'SSS Reflectance Tint')) ?? new THREE.Color(1, 1, 1)
+      skin.userData.iray = { weight: THREE.MathUtils.clamp(transW, 0, 1), color: (tint ?? new THREE.Color(1, 1, 1)).clone().multiply(reflect), map: tmap }
+    }
+    return skin
   }
   if (kind === 'eye') m.roughness = Math.min(m.roughness, 0.35)
   m.userData.surface = kind

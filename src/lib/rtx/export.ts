@@ -13,17 +13,17 @@
 // disk. Their rows are stored bottom-up, as GLTFExporter writes a flipY texture's image, so the
 // file is used as is. Where GLTFExporter would convert pixels, the cooker keeps a converted
 // variant instead: normal maps with green inverted (meshes without tangents), roughness maps as
-// metallic-roughness. Only merges of two images (alpha into base colour, separate metalness and
-// roughness maps) decode the source images.
+// metallic-roughness, bump maps as normal maps. Only merges of two images (alpha into base colour,
+// separate metalness and roughness maps) decode the source images.
 
 import * as THREE from 'three/webgpu'
 import { GLTFExporter, type GLTFExporterPlugin, type GLTFWriter } from 'three/addons/exporters/GLTFExporter.js'
 import { decompress } from 'three/addons/utils/WebGPUTextureUtils.js'
-import { prepareMaterial, type RtxExtras } from './material'
+import { bumpNormalScale, prepareMaterial, type RtxExtras } from './material'
 import type { Viewer, ToneMap } from '../viewer/Viewer'
 import type { LightingState } from '../viewer/Lighting'
 import { sourceTexture } from '../viewer/Textures'
-import { cachedKtx2, cookedBytes, isStreamed } from '../viewer/TextureStreamer'
+import { cachedKtx2, cookedBytes, isStreamed, type CookedVariant } from '../viewer/TextureStreamer'
 
 export { setSkinMode, type SkinMode } from './material'
 
@@ -64,6 +64,53 @@ async function mergeAlpha(color: THREE.Texture | null, alpha: THREE.Texture): Pr
   return tex
 }
 
+/** Slope per unit of height difference between neighbouring texels; the same as texcache.rs. */
+const BUMP_NORMAL_SLOPE = 10
+
+/**
+ * A normal map from a bump map's pixels, for textures the cooker doesn't serve. The same
+ * derivation as texcache.rs `bump_to_normal`: in file orientation, the normal leans away from
+ * rising height, in glTF's convention for a mesh without tangents (three's derivative frame with
+ * green inverted). Keeps the bump map's flipY, so GLTFExporter writes the image the same way up
+ * as the cooker. Null when the image has no drawable pixels.
+ */
+function bumpToNormal(bump: THREE.Texture): THREE.Texture | null {
+  const img = bump.image as (CanvasImageSource & { width: number; height: number; data?: unknown }) | null
+  if (!img || img.data !== undefined || !(img.width > 0) || !(img.height > 0)) return null
+  const w = img.width, h = img.height
+  const canvas = new OffscreenCanvas(w, h)
+  const g = canvas.getContext('2d', { willReadFrequently: true })!
+  g.drawImage(img, 0, 0, w, h)
+  const px = g.getImageData(0, 0, w, h)
+  const d = px.data
+  const height = new Float32Array(w * h)
+  for (let i = 0; i < w * h; i++) height[i] = (d[i * 4] * 0.299 + d[i * 4 + 1] * 0.587 + d[i * 4 + 2] * 0.114) / 255
+  const sy = bump.flipY ? -1 : 1
+  for (let y = 0; y < h; y++) {
+    const y0 = (y + h - 1) % h, y1 = (y + 1) % h
+    for (let x = 0; x < w; x++) {
+      const x0 = (x + w - 1) % w, x1 = (x + 1) % w
+      const nx = -(height[y * w + x1] - height[y * w + x0]) * 0.5 * BUMP_NORMAL_SLOPE
+      const ny = sy * (height[y1 * w + x] - height[y0 * w + x]) * 0.5 * BUMP_NORMAL_SLOPE
+      const len = Math.hypot(nx, ny, 1)
+      const o = (y * w + x) * 4
+      d[o] = Math.round(((nx / len) * 0.5 + 0.5) * 255)
+      d[o + 1] = Math.round(((ny / len) * 0.5 + 0.5) * 255)
+      d[o + 2] = Math.round(((1 / len) * 0.5 + 0.5) * 255)
+      d[o + 3] = 255
+    }
+  }
+  g.putImageData(px, 0, 0)
+  const tex = new THREE.Texture(canvas.transferToImageBitmap())
+  tex.colorSpace = THREE.NoColorSpace
+  tex.flipY = bump.flipY
+  tex.wrapS = bump.wrapS
+  tex.wrapT = bump.wrapT
+  tex.channel = bump.channel
+  tex.needsUpdate = true
+  return tex
+}
+
 /** PNG only where alpha matters; everything else JPEG, which encodes far faster at 4K. */
 function tagMimeTypes(m: THREE.MeshPhysicalMaterial) {
   const keepAlpha = m.transparent || m.alphaTest > 0
@@ -77,7 +124,7 @@ function tagMimeTypes(m: THREE.MeshPhysicalMaterial) {
 type Uncompress = (t: THREE.Texture) => Promise<THREE.Texture>
 
 async function toExportMaterial(src: THREE.Material, scratch: THREE.Texture[], uncompress: Uncompress, passThrough: boolean): Promise<THREE.MeshPhysicalMaterial> {
-  const { material: m, extras } = prepareMaterial(src)
+  const { material: m, extras } = prepareMaterial(src, passThrough ? 'rtx' : 'file')
   const s = src as THREE.MeshPhysicalMaterial
   // a metalness map merged with roughness (or a blank) into one image needs pixels
   const merged = m.metalnessMap && m.metalnessMap !== m.roughnessMap ? [m.metalnessMap, m.roughnessMap] : []
@@ -94,6 +141,26 @@ async function toExportMaterial(src: THREE.Material, scratch: THREE.Texture[], u
   if (s.alphaMap) {
     m.map = await mergeAlpha(s.map ? await uncompress(s.map) : null, await uncompress(s.alphaMap))
     scratch.push(m.map)
+  }
+  // glTF has no bump maps, and DAZ skin keeps its pores in them: a normal map derived from the
+  // bump map goes out instead, unless the material has a normal map of its own. Both forms are
+  // already in glTF's convention for a mesh without tangents, so the normal scale's negative y
+  // keeps GLTFExporter from inverting green a second time; it writes |x| as the scale.
+  const bumpScale = bumpNormalScale(src)
+  if (bumpScale !== null && !m.normalMap && s.bumpMap) {
+    let normal: THREE.Texture | null
+    if (keep(s.bumpMap)) {
+      normal = new THREE.Texture().copy(s.bumpMap)
+      normal.userData = { rtxVariant: { source: s.bumpMap, channels: 'bn' } satisfies Variant }
+    } else {
+      normal = bumpToNormal(await uncompress(s.bumpMap))
+      if (normal) scratch.push(normal)
+    }
+    if (normal) {
+      normal.colorSpace = THREE.NoColorSpace
+      m.normalMap = normal
+      m.normalScale.set(bumpScale, -bumpScale)
+    }
   }
   m.userData = { fvId: src.uuid }
   rtxExtras.set(m, extras)
@@ -112,8 +179,12 @@ type Writer = {
   buildMetalRoughTextureAsync(metalness: THREE.Texture | null, roughness: THREE.Texture | null): Promise<THREE.Texture>
 }
 
-/** A stand-in GLTFExporter writes in place of a converted image: the cooker's variant of `source`. */
-type Variant = { source: THREE.Texture; channels: 'ng' | 'mr' }
+/**
+ * A stand-in GLTFExporter writes in place of a converted image: the cooker's variant of `source`.
+ * Registered by the plugin for the conversions it intercepts, or carried in a stand-in texture's
+ * `userData.rtxVariant` (the bump-derived normal map).
+ */
+type Variant = { source: THREE.Texture; channels: CookedVariant }
 
 /**
  * Writes KHR_materials_scatter for skin (volume and transmission come from the stock exporter),
@@ -150,7 +221,7 @@ class RtxMaterialsPlugin implements GLTFExporterPlugin {
     const stock = w.processTextureAsync.bind(w)
     const pending = new Map<THREE.Texture, Promise<number>>()
     w.processTextureAsync = (map) => {
-      const v = variants.get(map)
+      const v = variants.get(map) ?? (map.userData.rtxVariant as Variant | undefined)
       if (!v && !isStreamed(map)) return stock(map)
       let p = pending.get(map)
       if (!p) {
