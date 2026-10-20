@@ -178,8 +178,9 @@
         {app.frame.fps.toFixed(0)} fps · {app.frame.frameMs.toFixed(1)} ms
       {/if}
       {#if app.model}· {app.model.stats.triangles.toLocaleString()} tris{/if}
-      {#if app.frame.textures.resident && !rtx.running}
-        <br />textures {gb(app.frame.textures.resident)} / {gb(app.frame.textures.budget)}{#if app.frame.textures.loading}
+      {#if app.frame.textures.resident}
+        <br />textures {gb(app.frame.textures.resident)}{#if app.frame.textures.elsewhere}
+          + {gb(app.frame.textures.elsewhere)} in other renderers{/if} / {gb(app.frame.textures.budget)}{#if app.frame.textures.loading}
           · loading {app.frame.textures.loading}{:else if app.frame.textures.below}
           · {app.frame.textures.below} below screen quality{/if}
       {/if}

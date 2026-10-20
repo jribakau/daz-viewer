@@ -13,6 +13,10 @@
 // even the targets don't fit, one global bias lowers every target by a level at a time until they
 // do (Unreal's approach). Lowering drops top levels already in memory;
 // raising fetches the longer chain, a few at a time.
+//
+// The path tracer's atlas and the RTX renderer's copies of these textures count against the same
+// budget (setHeldElsewhere). The atlas gets each texture at the detail the view needs
+// (atlasTexture); the RTX export references the cooked files (cachedKtx2).
 
 import * as THREE from 'three/webgpu'
 import { parseCachedKtx2, materialTextures } from './Textures'
@@ -56,19 +60,43 @@ export interface StreamStats {
   below: number
   /** Textures being fetched at a higher quality. */
   loading: number
+  /** Copies of the textures the path tracer and the RTX renderer hold, counted against the budget. */
+  elsewhere: number
 }
 
 const entries = new Map<THREE.Texture, Entry>()
 let budget = 4 * 2 ** 30
 let changed: (() => void) | null = null
+/** Bytes other renderers hold for the same textures, by renderer. */
+const held = new Map<string, number>()
 
 export function setTextureBudget(bytes: number) {
   budget = Math.max(32 * 2 ** 20, bytes)
+  changed?.()
 }
 
 export function textureBudget() {
   return budget
 }
+
+/**
+ * Memory another renderer holds for these textures (the path tracer's atlas, the RTX renderer's
+ * copies); the real-time view gets what is left of the budget. 0 when it lets go.
+ */
+export function setHeldElsewhere(renderer: string, bytes: number) {
+  if (bytes > 0) held.set(renderer, bytes)
+  else held.delete(renderer)
+  changed?.()
+}
+
+function heldElsewhere() {
+  let n = 0
+  for (const v of held.values()) n += v
+  return n
+}
+
+/** What the real-time view's textures may use. */
+const available = () => Math.max(32 * 2 ** 20, budget - heldElsewhere())
 
 // ------------------------------------------------------------------ levels
 
@@ -139,7 +167,85 @@ export function streamedTextures() {
 export function initialTextureSize(cap: number): number {
   let resident = 0
   for (const e of entries.values()) resident += residentBytes(e)
-  return resident > budget * 0.75 ? Math.min(cap, 1024) : cap
+  return resident > available() * 0.75 ? Math.min(cap, 1024) : cap
+}
+
+// ------------------------------------------------------------------ other renderers
+
+/** Level each texture went into the path tracer's atlas at. */
+const packed = new Map<Entry, number>()
+const proxies = new Map<Entry, { level: number; texture: THREE.CompressedTexture }>()
+
+/**
+ * The path tracer's atlas stores textures uncompressed, four times their size here, so it gets
+ * each one at the detail the view needs rather than all that is loaded: a texture sharing the
+ * loaded levels from the wanted one down. Textures the streamer doesn't manage come back as is.
+ */
+export function atlasTexture(t: THREE.Texture): THREE.Texture {
+  const e = entries.get(t)
+  if (!e) return t
+  const res = residentLevel(e)
+  const k = Math.max(e.wantLevel, res)
+  packed.set(e, k)
+  if (k === res) {
+    proxies.delete(e)
+    return t
+  }
+  const hit = proxies.get(e)
+  if (hit?.level === k) return hit.texture
+  const mips = (t.mipmaps as Level[]).slice(k - res)
+  const p = new THREE.CompressedTexture(mips as never, mips[0].width, mips[0].height, THREE.RGBA_BPTC_Format)
+  p.name = t.name
+  p.colorSpace = t.colorSpace
+  p.wrapS = t.wrapS
+  p.wrapT = t.wrapT
+  p.channel = t.channel
+  p.minFilter = THREE.LinearMipmapLinearFilter
+  p.generateMipmaps = false
+  p.flipY = false
+  p.needsUpdate = true
+  proxies.set(e, { level: k, texture: p })
+  return p
+}
+
+/** True when the view now needs, and memory holds, more detail than went into the atlas. */
+export function atlasNeedsMoreDetail(): boolean {
+  for (const [e, k] of packed) {
+    if (entries.get(e.texture) !== e) {
+      packed.delete(e)
+      proxies.delete(e)
+    } else if (Math.max(e.wantLevel, residentLevel(e)) < k) return true
+  }
+  return false
+}
+
+/** Whether the streamer manages `t`, i.e. it came from the compressed cache. */
+export const isStreamed = (t: THREE.Texture) => entries.has(t)
+
+/**
+ * The cooked KTX2 of a streamed texture, for the RTX renderer: the cache file's path when its full
+ * chain is within `cap`, so the renderer reads it from disk, else the chain trimmed to `cap`. Null
+ * for textures the streamer doesn't manage. `channels` asks for a variant converted to glTF's
+ * conventions (texcache.rs `Channels`): `ng` a normal map with green inverted, `mr` a roughness
+ * map as metallic-roughness.
+ */
+export async function cachedKtx2(t: THREE.Texture, cap: number, channels?: 'ng' | 'mr'): Promise<{ path: string } | { bytes: ArrayBuffer } | null> {
+  const e = entries.get(t)
+  if (!e) return null
+  const url = channels ? `${e.url(cap)}&ch=${channels}` : e.url(cap)
+  const res = await fetch(levelEdge(e, 0) <= cap ? `${url}&path=1` : url)
+  if (!res.ok) throw new Error(`${t.name}: ${res.status} ${await res.text()}`)
+  return levelEdge(e, 0) <= cap ? { path: await res.text() } : { bytes: await res.arrayBuffer() }
+}
+
+/** Bytes of the full cooked chains within `cap`: what the RTX renderer loads for these textures. */
+export function cookedBytes(textures: Iterable<THREE.Texture>, cap: number): number {
+  let n = 0
+  for (const t of textures) {
+    const e = entries.get(t)
+    if (e) n += chainBytes(e, levelForMax(e, cap))
+  }
+  return n
 }
 
 // ------------------------------------------------------------------ screen coverage
@@ -250,7 +356,7 @@ export class TextureStreamer {
       resident += residentBytes(e)
       if (residentLevel(e) > e.wantLevel) below++
     }
-    return { resident, budget, below, loading: this.inFlight }
+    return { resident, budget, below, loading: this.inFlight, elsewhere: heldElsewhere() }
   }
 
   /** Each texture's wanted level, from how large the surfaces using it are on screen. */
@@ -310,11 +416,12 @@ export class TextureStreamer {
       while (k > e.wantLevel && !canStartAt(e, k)) k--
       return k
     }
+    const room = available()
     let bias = 0
     for (; bias < 12; bias++) {
       let sum = 0
       for (const e of all) sum += chainBytes(e, target(e, bias))
-      if (sum <= budget * FIT) break
+      if (sum <= room * FIT) break
     }
     for (const e of all) e.targetLevel = target(e, bias)
 
@@ -328,13 +435,13 @@ export class TextureStreamer {
 
     // over budget, or textures on screen need the room: those with the most detail beyond their
     // target give it back first
-    if (resident + needed > budget) {
+    if (resident + needed > room) {
       const extra = all
         .filter((e) => !e.busy && residentLevel(e) < e.targetLevel)
         .map((e) => ({ e, saved: residentBytes(e) - chainBytes(e, e.targetLevel) }))
         .sort((x, y) => y.saved - x.saved)
       for (const { e, saved } of extra) {
-        if (resident + needed <= budget * FIT) break
+        if (resident + needed <= room * FIT) break
         this.lower(e, e.targetLevel)
         resident -= saved
       }
@@ -344,7 +451,7 @@ export class TextureStreamer {
     for (const e of short) {
       if (this.inFlight >= MAX_FETCHES) break
       const grow = chainBytes(e, e.targetLevel) - residentBytes(e)
-      if (resident + grow > budget) continue
+      if (resident + grow > room) continue
       resident += grow
       this.raise(e, e.targetLevel)
     }

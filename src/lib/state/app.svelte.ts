@@ -31,7 +31,7 @@ class AppState {
   adapter = $state('')
   settings = $state<Settings>({ ...defaultSettings })
   mode = $state<RenderMode>('raster')
-  frame = $state<FrameStats>({ fps: 0, frameMs: 0, idle: false, textures: { resident: 0, budget: 0, below: 0, loading: 0 } })
+  frame = $state<FrameStats>({ fps: 0, frameMs: 0, idle: false, textures: { resident: 0, budget: 0, below: 0, loading: 0, elsewhere: 0 } })
   pt = $state<PathTraceStats | null>(null)
   ptPaused = $state(false)
   building = $state(false)

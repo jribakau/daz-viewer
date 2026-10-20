@@ -1,7 +1,7 @@
 <script lang="ts">
   import { app } from '../lib/state/app.svelte'
   import Slider from './Slider.svelte'
-  import { chooseLibraryRoot, applyTextureBudget } from '../lib/actions'
+  import { chooseLibraryRoot, applyTextureBudget, autoTextureBudget } from '../lib/actions'
   import { inTauri, textureCacheInfo, clearTextureCache, gpuMemory, type Settings } from '../lib/ipc'
   import { rtx } from '../lib/rtx/rtx.svelte'
 
@@ -31,7 +31,7 @@
     await clearTextureCache()
     refreshCache()
   }
-  // streamed texture budget: Auto is half the card's memory
+  // texture budget: Auto leaves 4 GB of the card for everything else
   let vram = $state<number | null>(null)
   if (inTauri) gpuMemory().then((v) => (vram = v))
   function setBudget(gb: number) {
@@ -155,10 +155,10 @@
       </div>
     {/if}
     {#if S.textureCache}
-      <label class="field" title="GPU memory for cached textures, shared by every loaded model. Within it, each texture is raised to the detail its size on screen needs; over it, the least visible ones give detail back first.">
+      <label class="field" title="GPU memory for cached textures, shared by every loaded model and by the path tracer's and RTX renderer's copies. Within it, each texture is raised to the detail its size on screen needs; over it, the least visible ones give detail back first.">
         <span>Texture memory</span>
         <select value={String(S.textureBudget)} onchange={(e) => setBudget(+e.currentTarget.value)}>
-          <option value="0">Auto{vram ? ` (${gb(vram / 2)})` : ''}</option>
+          <option value="0">Auto{vram ? ` (${gb(autoTextureBudget(vram))})` : ''}</option>
           {#each [1, 2, 4, 6, 8, 12] as v (v)}<option value={String(v)}>{v} GB</option>{/each}
         </select>
         <span></span>

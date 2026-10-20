@@ -13,7 +13,7 @@ use percent_encoding::percent_decode_str;
 use tauri::http::{header, Request, Response, StatusCode};
 use tauri::{Manager, Runtime, UriSchemeContext, UriSchemeResponder};
 
-use crate::texcache::{CookOptions, TexCache};
+use crate::texcache::{Channels, CookOptions, TexCache};
 
 #[derive(Default)]
 pub struct Roots {
@@ -113,7 +113,7 @@ pub fn handle<R: Runtime>(ctx: UriSchemeContext<'_, R>, request: Request<Vec<u8>
     });
 }
 
-/// The cached BC7 KTX2 for `<rootId>/<path>` (percent-encoded), with `srgb=1&flip=1&max=N`
+/// The cached BC7 KTX2 for `<rootId>/<path>` (percent-encoded), with `srgb=1&flip=1&max=N&ch=ng|mr`
 /// query options. Errors carry an HTTP status: 422 when the source exists but can't be cooked
 /// (format, corrupt file), so the frontend falls back to the image itself. Also returns the
 /// full chain's base size, which `max` may have trimmed.
@@ -124,10 +124,31 @@ pub fn cached_texture(roots: &Roots, cache: &TexCache, uri_path: &str, query: &s
     if !file.is_file() {
         return Err((404, "not found".into()));
     }
+    let opts = cook_options(query);
     let param = |name: &str| query.split('&').find_map(|kv| kv.strip_prefix(name)?.strip_prefix('='));
-    let opts = CookOptions { srgb: param("srgb") == Some("1"), flip: param("flip") == Some("1") };
     let max = param("max").and_then(|v| v.parse().ok()).unwrap_or(u32::MAX);
     cache.serve(&file, opts, max).map_err(|e| (422, e))
+}
+
+/// `srgb=1`, `flip=1` and `ch=ng|mr` from a cached texture's query.
+fn cook_options(query: &str) -> CookOptions {
+    let param = |name: &str| query.split('&').find_map(|kv| kv.strip_prefix(name)?.strip_prefix('='));
+    CookOptions { srgb: param("srgb") == Some("1"), flip: param("flip") == Some("1"), channels: Channels::parse(param("ch")) }
+}
+
+/// Absolute path of the full cooked KTX2 for the same request, cooking it if needed. The RTX
+/// renderer reads cached textures straight from disk.
+pub fn cached_texture_path(roots: &Roots, cache: &TexCache, uri_path: &str, query: &str) -> Result<String, (u16, String)> {
+    let decoded = percent_decode_str(uri_path).decode_utf8_lossy().replace('\\', "/");
+    let (id, rel) = decoded.split_once('/').unwrap_or((decoded.as_str(), ""));
+    let file = roots.resolve(id, rel).ok_or((403, "path outside mounted roots".to_string()))?;
+    if !file.is_file() {
+        return Err((404, "not found".into()));
+    }
+    let opts = cook_options(query);
+    let path = cache.cooked(&file, opts).map_err(|e| (422, e))?;
+    let abs = path.canonicalize().map_err(|e| (500, e.to_string()))?;
+    Ok(dunce(abs).to_string_lossy().replace('\\', "/"))
 }
 
 fn serve(roots: &Roots, uri_path: &str) -> Response<Vec<u8>> {

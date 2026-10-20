@@ -77,15 +77,21 @@ Figures opened as `.duf` get a **Pose** tab: a slider for every movable bone cha
 
 DAZ textures load through a compressed cache. The first time a texture is used, the app decodes it, builds its mipmaps and compresses it to BC7, then keeps the result on disk in the asset library's `.cache/textures` folder (`assets/.cache/textures` from source, `%LOCALAPPDATA%\io.github.jribakau.figureviewer\assets\.cache\textures` in a packaged build), so it grows on the same drive as the content. Later loads read it straight into the GPU, where it takes a quarter of the memory of an uncompressed texture: the Office Lady scene drops from 4.2 GB of GPU memory to 2.2 GB. Cooking runs in parallel across cores, about 3 s for that scene's textures. Editing a texture file re-cooks it.
 
-**Render › Loading** turns the cache off and shows its size, with a button to clear it. It is capped at 20 GB, dropping the least recently used textures first. Cooked files are served from a loopback HTTP server, because the `model://` protocol moves large files at about a quarter of the speed. Exports and the RTX renderer get the original images, not the compressed ones. The cooker is `src-tauri/src/texcache.rs`.
+**Render › Loading** turns the cache off and shows its size, with a button to clear it. It is capped at 20 GB, dropping the least recently used textures first. Cooked files are served from a loopback HTTP server, because the `model://` protocol moves large files at about a quarter of the speed. Model exports get the original images, not the compressed ones. The cooker is `src-tauri/src/texcache.rs`.
 
-Cached textures are **streamed** within a GPU memory budget shared by everything loaded: **Render › Loading › Texture memory**, by default half of the graphics card's memory. A quality level is where a texture's mip chain starts, so a texture can be lowered by dropping its top levels and raised by fetching the longer chain from the cache. Four times a second the viewer works out how much detail each texture needs on screen: the texels per pixel at the nearest point of every visible surface using it. Textures nothing visible uses keep 512 px.
+Cached textures are **streamed** within a GPU memory budget shared by everything loaded: **Render › Loading › Texture memory**, by default the graphics card's memory less 4 GB, and at least half of it. A quality level is where a texture's mip chain starts, so a texture can be lowered by dropping its top levels and raised by fetching the longer chain from the cache. Four times a second the viewer works out how much detail each texture needs on screen: the texels per pixel at the nearest point of every visible surface using it. Textures nothing visible uses keep 512 px.
 
 - While everything fits, nothing is lowered.
 - When memory is over budget, or textures on screen need room, the textures holding the most detail beyond what they need give it back first.
 - When even the needed detail doesn't fit, every texture's target drops a level at a time until it does.
 
-The stats overlay shows texture memory against the budget and how many textures are below the quality their screen size wants. The streamer is `src/lib/viewer/TextureStreamer.ts`. The path tracer copies whatever quality is loaded when it builds its scene.
+The stats overlay shows texture memory against the budget and how many textures are below the quality their screen size wants. The streamer is `src/lib/viewer/TextureStreamer.ts`.
+
+The other renderers share the budget:
+
+- **Path tracer:** its texture atlas is uncompressed, four times the size, so each texture goes in at the detail the view needs rather than everything that's loaded. When the camera settles on a view that needs more, such as a close-up, the atlas is repacked. On the Office Lady scene the atlas takes 164 MB from the overview, where packing everything loaded would take about 2 GB.
+- **RTX:** the glTF it loads points at the cooked KTX2 files, which the renderer reads straight from disk as BC7, so cached textures aren't decoded and re-encoded for it. Where glTF's conventions differ from three.js', the cooker keeps a converted variant: normal maps with green inverted, and roughness maps as metallic-roughness. Only materials that merge two images, alpha into base colour or a separate metalness map, are still decoded.
+- The atlas and RTX's copies count against the budget, which is why **Auto** can leave the textures everything but 4 GB of the card.
 
 ## Real-time vs path traced
 

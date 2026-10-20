@@ -5,9 +5,15 @@
 // into static world-space geometry at their current pose (upstream skinned support ignores
 // morph targets), helpers are left out, and materials are shared by reference so material
 // edits only need `updateMaterials()`.
+//
+// Textures from the compressed cache go into the tracer's atlas at the detail the view needs
+// (TextureStreamer.atlasTexture), not all that the real-time view has loaded: the atlas is
+// uncompressed, four times their size.
 
 import * as THREE from 'three/webgpu'
 import { WebGPUPathTracer, OIDNDenoiser, FSRUpscaler } from 'three-gpu-pathtracer/webgpu'
+import { AtlasTexture } from 'three-gpu-pathtracer/src/webgpu/AtlasTexture.js'
+import { atlasTexture, setHeldElsewhere } from './TextureStreamer'
 import { initUNetFromURL } from 'oidn-web'
 import { Upscaler } from '@pmndrs/upscaler'
 
@@ -28,6 +34,12 @@ export interface PathTraceOptions {
 }
 
 const COPY_ATTRIBUTES = ['uv', 'uv1', 'uv2', 'color']
+
+// every atlas the tracer packs (scene textures, IES profiles) gets cached textures at view size
+const packTextures = AtlasTexture.prototype.setTextures
+AtlasTexture.prototype.setTextures = function (renderer, textures) {
+  packTextures.call(this, renderer, textures.map(atlasTexture))
+}
 
 function hasActiveMorphs(mesh: THREE.Mesh): boolean {
   const inf = mesh.morphTargetInfluences
@@ -268,6 +280,13 @@ export class PathTrace {
     this.pt.setUpscaler(o.renderScale < 0.999 ? this.upscaler : null)
     this.stats = { ...this.stats, samples: 0, seconds: 0, denoised: false }
     this.generation++
+    this.reportAtlas()
+  }
+
+  /** The atlas is uncompressed RGBA8 pages; its memory counts against the texture budget. */
+  private reportAtlas() {
+    const a = this.pt.textureAtlas
+    setHeldElsewhere('pathtracer', a ? a.width * a.height * a.pageCount * 4 : 0)
   }
 
   /** Accumulation restarted: the measured sample count no longer applies. */
@@ -298,6 +317,7 @@ export class PathTrace {
     const run = () => {
       this.materialTimer = null
       this.pt.updateMaterials()
+      this.reportAtlas()
       this.restarted()
     }
     if (immediate) run()
@@ -373,6 +393,7 @@ export class PathTrace {
 
   dispose() {
     if (this.materialTimer) clearTimeout(this.materialTimer)
+    setHeldElsewhere('pathtracer', 0)
     this.pt.dispose()
     this.disposeBaked()
   }

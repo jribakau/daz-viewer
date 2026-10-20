@@ -433,12 +433,18 @@ export function useBuiltinEnvironment() {
   app.updateSettings({ hdri: null })
 }
 
-/** GPU memory for streamed textures: the setting, or half the graphics card's (4 GB when unknown). */
+/**
+ * Auto texture memory: the card's memory less 4 GB for render targets, geometry and the desktop,
+ * and at least half of it. The path tracer's atlas and the RTX renderer's copies count against it.
+ */
+export const autoTextureBudget = (vram: number) => Math.max(vram / 2, vram - 4 * 2 ** 30)
+
+/** GPU memory for textures: the setting, or the automatic share of the card's (4 GB when unknown). */
 export async function applyTextureBudget() {
   const gb = app.settings.textureBudget
   if (gb > 0) return setTextureBudget(gb * 2 ** 30)
   const vram = await gpuMemory()
-  setTextureBudget(vram ? vram / 2 : 4 * 2 ** 30)
+  setTextureBudget(vram ? autoTextureBudget(vram) : 4 * 2 ** 30)
 }
 
 export async function chooseLibraryRoot() {

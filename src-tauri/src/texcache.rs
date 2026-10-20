@@ -30,13 +30,38 @@ pub const DEFAULT_CAP_BYTES: u64 = 20 * 1024 * 1024 * 1024;
 const VK_FORMAT_BC7_UNORM: u32 = 145;
 const VK_FORMAT_BC7_SRGB: u32 = 146;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct CookOptions {
     /// Colour data: mips are averaged in linear light and the GPU decodes sRGB on sampling.
     pub srgb: bool,
-    /// Store rows bottom-up, the way three.js uploads textures with `flipY` (compressed data can't
+    /// Store rows bottom-up, the way three.js uploads textures with `flip` (compressed data can't
     /// be flipped on upload).
     pub flip: bool,
+    pub channels: Channels,
+}
+
+/// What the channels hold, for the RTX renderer's glTF conventions where they differ from what
+/// three.js samples. Converting here, once, saves the export decoding and re-encoding the image.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Channels {
+    #[default]
+    AsIs,
+    /// Green inverted: a normal map in the convention glTF uses for meshes without tangents.
+    FlipGreen,
+    /// glTF metallic-roughness from a roughness map: roughness in green, full metalness in blue
+    /// (the material's metalness factor scales it).
+    RoughnessMetal,
+}
+
+impl Channels {
+    /// The `ch=` query value: `ng` or `mr`.
+    pub fn parse(v: Option<&str>) -> Self {
+        match v {
+            Some("ng") => Self::FlipGreen,
+            Some("mr") => Self::RoughnessMetal,
+            _ => Self::AsIs,
+        }
+    }
 }
 
 pub struct TexCache {
@@ -221,7 +246,11 @@ fn fnv1a(bytes: &[u8], mut h: u64) -> u64 {
 fn entry_key(src: &Path, meta: &fs::Metadata, opts: CookOptions) -> String {
     let path = src.to_string_lossy().replace('\\', "/").to_lowercase();
     let mtime = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
-    let desc = format!("v{COOKER_VERSION}|{path}|{}|{mtime}|srgb{}|flip{}", meta.len(), opts.srgb as u8, opts.flip as u8);
+    let mut desc = format!("v{COOKER_VERSION}|{path}|{}|{mtime}|srgb{}|flip{}", meta.len(), opts.srgb as u8, opts.flip as u8);
+    // only variants add to the key, so the plain entries cooked before it existed stay valid
+    if opts.channels != Channels::AsIs {
+        desc += &format!("|{:?}", opts.channels);
+    }
     // two seeds: 128 bits, so collisions across a large library are not a concern
     format!("{:016x}{:016x}", fnv1a(desc.as_bytes(), 0xcbf29ce484222325), fnv1a(desc.as_bytes(), 0x84222325cbf29ce4))
 }
@@ -243,6 +272,11 @@ pub fn cook(src: &Path, opts: CookOptions) -> Result<Vec<u8>, String> {
     }
     if opts.flip {
         imageops::flip_vertical_in_place(&mut rgba);
+    }
+    match opts.channels {
+        Channels::AsIs => {}
+        Channels::FlipGreen => rgba.pixels_mut().for_each(|p| p.0[1] = 255 - p.0[1]),
+        Channels::RoughnessMetal => rgba.pixels_mut().for_each(|p| p.0 = [p.0[0], p.0[1], 255, 255]),
     }
     let alpha = rgba.pixels().any(|p| p.0[3] != 255);
 
@@ -585,7 +619,7 @@ mod tests {
         let (w, h) = img.dimensions();
         println!("{w}x{h}: decode {:.0} ms", t.elapsed().as_secs_f64() * 1e3);
         let t = Instant::now();
-        let _ = cook(Path::new(&src), CookOptions { srgb: true, flip: true }).unwrap();
+        let _ = cook(Path::new(&src), CookOptions { srgb: true, flip: true, ..Default::default() }).unwrap();
         println!("whole cook {:.0} ms", t.elapsed().as_secs_f64() * 1e3);
         let psnr = |blocks: &[u8], bc1: bool| {
             let mut out = vec![0u32; (w * h) as usize];
@@ -631,7 +665,7 @@ mod tests {
         let src = dir.join("grad.png");
         let img = RgbaImage::from_fn(256, 128, |x, y| image::Rgba([x as u8, y as u8 * 2, 128, 255]));
         img.save(&src).unwrap();
-        let ktx = cook(&src, CookOptions { srgb: true, flip: true }).unwrap();
+        let ktx = cook(&src, CookOptions { srgb: true, flip: true, ..Default::default() }).unwrap();
         assert_eq!(&ktx[..12], &KTX2_ID);
         assert_eq!((u32_at(&ktx, 12), u32_at(&ktx, 20), u32_at(&ktx, 24), u32_at(&ktx, 40)), (VK_FORMAT_BC7_SRGB, 256, 128, 9));
         // level 0 is 64x32 blocks of 16 bytes
@@ -649,11 +683,36 @@ mod tests {
 
         let cache = TexCache::new(dir.join("cache"));
         cache.clear().unwrap();
-        let p1 = cache.cooked(&src, CookOptions { srgb: false, flip: false }).unwrap();
-        let p2 = cache.cooked(&src, CookOptions { srgb: false, flip: false }).unwrap();
+        let p1 = cache.cooked(&src, CookOptions::default()).unwrap();
+        let p2 = cache.cooked(&src, CookOptions::default()).unwrap();
         assert_eq!(p1, p2);
         assert_eq!(cache.usage().0, 1);
         cache.clear().unwrap();
         assert_eq!(cache.usage().0, 0);
+    }
+
+    #[test]
+    fn channel_variants() {
+        let dir = std::env::temp_dir().join("fv texcache channels");
+        fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("flat.png");
+        RgbaImage::from_pixel(32, 32, image::Rgba([128, 200, 40, 255])).save(&src).unwrap();
+        let base_texel = |opts: CookOptions| {
+            let ktx = cook(&src, opts).unwrap();
+            let o = u64_at(&ktx, HEADER_LEN) as usize;
+            let mut px = vec![0u32; 32 * 32];
+            texture2ddecoder::decode_bc7(&ktx[o..o + 8 * 8 * 16], 32, 32, &mut px).unwrap();
+            // BGRA
+            let p = px[0];
+            [(p >> 16) as u8, (p >> 8) as u8, p as u8]
+        };
+        let near = |a: [u8; 3], b: [u8; 3]| a.iter().zip(b).all(|(x, y)| x.abs_diff(y) <= 2);
+        assert!(near(base_texel(CookOptions::default()), [128, 200, 40]));
+        assert!(near(base_texel(CookOptions { channels: Channels::FlipGreen, ..Default::default() }), [128, 55, 40]));
+        assert!(near(base_texel(CookOptions { channels: Channels::RoughnessMetal, ..Default::default() }), [128, 200, 255]));
+        // variants are separate entries; the plain key is unchanged by the option existing
+        let meta = fs::metadata(&src).unwrap();
+        let plain = entry_key(&src, &meta, CookOptions::default());
+        assert_ne!(plain, entry_key(&src, &meta, CookOptions { channels: Channels::FlipGreen, ..Default::default() }));
     }
 }

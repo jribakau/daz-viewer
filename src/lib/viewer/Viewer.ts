@@ -18,7 +18,7 @@ import { Lighting, type LightingState } from './Lighting'
 import { PathTrace, type PathTraceOptions, type PathTraceStats } from './PathTrace'
 import { Animator } from '../anim/Animator'
 import { disposeObject } from './Textures'
-import { TextureStreamer, type StreamStats } from './TextureStreamer'
+import { TextureStreamer, atlasNeedsMoreDetail, type StreamStats } from './TextureStreamer'
 import { edits } from '../state/edits'
 import { defaultView, defaultCamera, VIEW_DIRECTIONS, type ViewOptions, type CameraOptions, type ViewName, type DisplayMode, type CameraBookmark } from './view'
 import type { LoadedModel } from '../loaders'
@@ -102,6 +102,8 @@ const IDLE_HEARTBEAT_MS = 1000
 const EXPORT_RASTER_FRAMES = 48
 /** The path tracer's denoised result fades in over 250 ms; captures wait for it. */
 const EXPORT_DENOISE_SETTLE_MS = 400
+/** Still time before the path tracer's atlas is repacked for a view that needs more texture detail. */
+const ATLAS_SETTLE_MS = 600
 /** f-stop that gives a pinhole camera: the aperture is a few nanometres wide. */
 const PINHOLE_FSTOP = 1e9
 
@@ -176,6 +178,7 @@ export class Viewer {
   private lastStats = performance.now()
   private lastChange = performance.now()
   private lastHeartbeat = 0
+  private lastAtlasCheck = 0
   private idleNow = false
   private tween: { from: THREE.Vector3; to: THREE.Vector3; fromTarget: THREE.Vector3; toTarget: THREE.Vector3; start: number; ms: number } | null = null
   private job: ImageJob | null = null
@@ -272,7 +275,13 @@ export class Viewer {
     const adapterInfo = [info?.vendor, info?.architecture, info?.description].filter(Boolean).join(' ') || 'unknown adapter'
     if (info?.isFallbackAdapter) console.warn('Running on a software (fallback) WebGPU adapter: performance will be poor.')
 
-    const renderer = new THREE.WebGPURenderer({ canvas, antialias: false, powerPreference: 'high-performance', alpha: false })
+    // the path tracer's geometry and BVH buffers outgrow the 128 MB default binding size on large
+    // scenes (the Office Lady set needs 161 MB); take what the adapter offers
+    const requiredLimits = {
+      maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize,
+      maxBufferSize: adapter.limits.maxBufferSize,
+    }
+    const renderer = new THREE.WebGPURenderer({ canvas, antialias: false, powerPreference: 'high-performance', alpha: false, requiredLimits })
     await renderer.init()
     const backend = (renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend ? 'WebGPU' : 'WebGL2 fallback'
     console.info(`[viewer] ${backend} on ${adapterInfo}`)
@@ -698,15 +707,22 @@ export class Viewer {
     const dt = Math.min(this.timer.getDelta(), 0.1)
     this.stepTween()
     this.controls.update(dt)
+    const now = performance.now()
+    // texture levels follow the shared camera in every mode; an image export renders at its own size
+    if (!this.job) this.streamer.tick(now)
     // under the RTX view nothing is drawn here, but the animation clock keeps the timeline live
     if (this.suspended) {
       this.animator.update(dt)
       return
     }
 
-    const now = performance.now()
     let drawn = false
     if (this.mode === 'pathtrace' && this.pathTrace?.hasScene && !this.building) {
+      // the camera settled where the atlas lacks detail the view needs (a close-up): repack it
+      if (!this.job && now - this.lastChange > ATLAS_SETTLE_MS && now - this.lastAtlasCheck > 250) {
+        this.lastAtlasCheck = now
+        if (atlasNeedsMoreDetail()) this.pathTrace.updateMaterials(true)
+      }
       if (this.animator.state.playing) {
         this.mode = 'raster'
         this.ptDirty = true
@@ -725,8 +741,6 @@ export class Viewer {
         this.selection?.update()
         this.requestRender()
       }
-      // the path tracer has its own copies of the textures; levels are fitted to the real-time view
-      if (!this.job) this.streamer.tick(now)
       if (this.shouldDraw(now, true)) {
         this.renderRaster()
         drawn = true

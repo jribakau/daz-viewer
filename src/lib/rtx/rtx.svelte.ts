@@ -18,6 +18,7 @@ import { app } from '../state/app.svelte'
 import { inTauri, type Settings } from '../ipc'
 import { exportScene, encodeHdr, cameraString, dofParameters, lookParameters, type RtxIdentity } from './export'
 import { RtxSync } from './sync'
+import { setHeldElsewhere } from '../viewer/TextureStreamer'
 import type { Viewer } from '../viewer/Viewer'
 import type * as THREE from 'three/webgpu'
 
@@ -129,8 +130,10 @@ class RtxState {
   private async exportGlb(): Promise<{ path: string; identity: RtxIdentity; hiddenIds: string[] }> {
     const viewer = app.viewer!
     this.busy = 'Exporting scene for RTX'
-    const { glb, seconds, identity, hiddenIds } = await exportScene(viewer, (m) => (this.busy = m))
-    console.info(`[rtx] exported ${(glb.byteLength / 1048576).toFixed(1)} MB in ${seconds.toFixed(1)} s`)
+    const { glb, seconds, identity, hiddenIds, textureBytes } = await exportScene(viewer, (m) => (this.busy = m))
+    console.info(`[rtx] exported ${(glb.byteLength / 1048576).toFixed(1)} MB in ${seconds.toFixed(1)} s, ${(textureBytes / 1048576).toFixed(0)} MB of cached textures by reference`)
+    // the renderer's copies of the cached textures count against the texture budget
+    setHeldElsewhere('rtx', textureBytes)
     // a fresh name each time: the renderer treats an unchanged path as the same scene
     const path = await this.write(`scene-${Date.now()}.glb`, glb)
     return { path, identity, hiddenIds }
@@ -187,6 +190,7 @@ class RtxState {
   }
 
   private handleExit() {
+    setHeldElsewhere('rtx', 0)
     this.sync.detach()
     if (this.refineTimer) clearTimeout(this.refineTimer)
     this.refineTimer = null
