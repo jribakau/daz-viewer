@@ -4,7 +4,7 @@
 
 import * as THREE from 'three/webgpu'
 import { isSkin, readSkin } from '../materials/skin'
-import { DAZ_BUMP_SCALE } from '../materials/daz'
+import { DAZ_BUMP_SCALE } from '../materials/constants'
 import { layersOf } from '../materials/layers'
 import { physicalEmission } from '../loaders/dson/emission'
 

@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import { defineConfig } from 'vite'
 import { svelte } from '@sveltejs/vite-plugin-svelte'
 
@@ -18,6 +19,7 @@ export default defineConfig({
   },
   // three-gpu-pathtracer and three-mesh-bvh ship untranspiled ESM with WGSL template tags
   optimizeDeps: { exclude: ['three-gpu-pathtracer', 'oidn-web'] },
+  test: { include: ['test/**/*.test.ts'], environment: 'node' },
   build: {
     target: 'es2023',
     minify: !process.env.TAURI_ENV_DEBUG,

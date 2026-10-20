@@ -1,0 +1,196 @@
+// DSON material channels to a Surface. DAZ figures use the Iray Uber shader; Genesis 8.1 and 9
+// skins use PBRSkin, which has per-layer switches, a detail and a makeup layer and its own
+// dual-lobe parameters; older content uses top-level channels (diffuse, bump, glossiness...).
+// Channels are looked up by id and label, case- and space-insensitively, because both spellings
+// appear in the wild.
+
+import * as THREE from 'three/webgpu'
+import { classifySurface } from '../daz'
+import { readEmission } from '../../loaders/dson/emission'
+import type { DetailLayer, MakeupLayer } from '../layers'
+import type { DualLobe, GlossyLayer, ScalarMap, Surface } from '../surface'
+
+export interface Channel {
+  value: unknown
+  image: string | null
+}
+
+/** Loads a texture by library path; `srgb` says whether it holds colour. */
+export type TextureGetter = (path: string, srgb: boolean) => THREE.Texture | null
+
+// memoised: the same few hundred channel names come up for every material of a scene
+const normed = new Map<string, string>()
+export const norm = (s: string) => {
+  let n = normed.get(s)
+  if (n === undefined) normed.set(s, (n = s.toLowerCase().replace(/[^a-z0-9]/g, '')))
+  return n
+}
+
+function find(ch: Map<string, Channel>, ...names: string[]): Channel | null {
+  for (const n of names) {
+    const c = ch.get(norm(n))
+    if (c) return c
+  }
+  return null
+}
+
+const num = (c: Channel | null, d: number) => (c && typeof c.value === 'number' ? c.value : d)
+const truthy = (c: Channel | null) => !!c && (c.value === true || (typeof c.value === 'number' && c.value !== 0))
+// DSON colour channels hold sRGB values, as shown in the DAZ Studio colour pickers
+const color = (c: Channel | null): THREE.Color | null =>
+  c && Array.isArray(c.value) && c.value.length >= 3 ? new THREE.Color().setRGB(c.value[0], c.value[1], c.value[2], THREE.SRGBColorSpace) : null
+const white = () => new THREE.Color(1, 1, 1)
+
+/** Parses one surface's merged channels. */
+export function parseDsonSurface(name: string, ch: Map<string, Channel>, tex: TextureGetter): Surface {
+  const kind = classifySurface(name)
+  // PBRSkin is a different shader from Iray Uber: it has per-layer enable switches, a detail and
+  // a makeup layer, and its own dual-lobe parameters. Only it has these channels.
+  const pbrSkin = !!find(ch, 'Specular Lobe 2 Roughness Mult', 'Detail Enable', 'Makeup Enable')
+  /** A PBRSkin layer switch; Iray Uber has none, so its layers are always on. */
+  const enabled = (switchName: string) => !pbrSkin || truthy(find(ch, switchName))
+  const scalar = (c: Channel | null, d: number, srgb = false): ScalarMap => ({ value: num(c, d), map: c?.image ? tex(c.image, srgb) : null })
+
+  const base = find(ch, 'Base Color', 'diffuse', 'Diffuse Color')
+  const cut = find(ch, 'Cutout Opacity', 'transparency', 'opacity')
+  const normalCh = find(ch, 'Normal Map', 'normal')
+  const normalMap = normalCh?.image ? tex(normalCh.image, false) : null
+  const bumpCh = find(ch, 'Bump Strength', 'bump')
+  const bumpMap = bumpCh?.image ? tex(bumpCh.image, false) : null
+
+  // roughness: Iray's Glossy Roughness, else the inverse of a legacy glossiness, else a guess
+  const glossRough = find(ch, 'Glossy Roughness', 'Specular Lobe 1 Roughness', 'roughness')
+  const glossiness = find(ch, 'Glossiness', 'glossiness')
+  const roughness: ScalarMap = glossRough ? scalar(glossRough, 0.5) : { value: glossiness ? 1 - num(glossiness, 0.5) : 0.6, map: null }
+
+  // Specular layers. Iray's reflectivities are Principled-style: 0.5 is a plain dielectric. In
+  // Iray Uber, Dual Lobe Specular Ratio is lobe 1's share of the dual-lobe weight and each lobe has
+  // its own roughness. PBRSkin derives both lobes from Specular Lobe 1 Roughness and its map (times
+  // Dual Lobe Specular Roughness Mult, lobe 2 times Specular Lobe 2 Roughness Mult on top), and its
+  // Ratio is lobe 2's share, as Diffeomorphic's importer reads them. A material with neither a
+  // glossy weight nor dual-lobe channels gets half a glossy layer, a believable dielectric.
+  const glossW = find(ch, 'Glossy Layered Weight', 'Glossy Weight')
+  const dualCh = find(ch, 'Dual Lobe Specular Weight')
+  const glossy: GlossyLayer = {
+    weight: glossW ? num(glossW, 0) : dualCh ? 0 : 0.5,
+    reflectivity: num(find(ch, 'Glossy Reflectivity'), 0.5),
+    roughness,
+  }
+  let dual: DualLobe | null = null
+  if (dualCh) {
+    const ratio = THREE.MathUtils.clamp(num(find(ch, 'Dual Lobe Specular Ratio'), 1), 0, 1)
+    const lobe1Ch = find(ch, 'Specular Lobe 1 Roughness')
+    const lobe1: ScalarMap = { value: num(lobe1Ch, roughness.value), map: lobe1Ch?.image ? tex(lobe1Ch.image, false) : null }
+    let lobe2: ScalarMap
+    if (pbrSkin) {
+      lobe1.value *= num(find(ch, 'Dual Lobe Specular Roughness Mult'), 1)
+      lobe2 = { value: lobe1.value * num(find(ch, 'Specular Lobe 2 Roughness Mult'), 1), map: lobe1.map }
+    } else {
+      const lobe2Ch = find(ch, 'Specular Lobe 2 Roughness')
+      lobe2 = { value: num(lobe2Ch, lobe1.value), map: lobe2Ch?.image ? tex(lobe2Ch.image, false) : null }
+    }
+    dual = {
+      weight: enabled('Dual Lobe Specular Enable') ? num(dualCh, 0) : 0,
+      reflectivity: num(find(ch, 'Dual Lobe Specular Reflectivity'), 0.5),
+      lobe1,
+      lobe2,
+      ratio: pbrSkin ? 1 - ratio : ratio,
+    }
+  }
+
+  const refr = find(ch, 'Refraction Weight')
+  const coat = find(ch, 'Top Coat Weight')
+
+  // Iray emitters: brightness is resolved against the scene's exposure once the model is built
+  // (emission.ts); emission without an Iray luminance keeps a plain glow
+  const emitCh = find(ch, 'Emission Color', 'emission')
+  const emit = color(emitCh)
+  const emission: Surface['emission'] =
+    emit && emit.r + emit.g + emit.b > 0.01
+      ? {
+          color: { color: emit, map: emitCh?.image ? tex(emitCh.image, true) : null },
+          temperature: num(find(ch, 'Emission Temperature'), 6500),
+          luminance: readEmission(find(ch, 'Luminance'), find(ch, 'Luminance Units'), find(ch, 'Two Sided Light')),
+        }
+      : null
+
+  const transCh = find(ch, 'Translucency Weight')
+  const transCol = find(ch, 'Translucency Color')
+  const translucency: Surface['translucency'] = transCh
+    ? {
+        weight: THREE.MathUtils.clamp(enabled('Translucency Enable') ? num(transCh, 0) : 0, 0, 1),
+        color: color(transCol),
+        map: transCol?.image ? tex(transCol.image, true) : null,
+        reflectanceTint: color(find(ch, 'SSS Reflectance Tint')) ?? white(),
+      }
+    : null
+
+  return {
+    name,
+    kind,
+    shader: pbrSkin ? 'pbrskin' : find(ch, 'Glossy Roughness', 'Translucency Weight', 'Metallic Weight') ? 'iray' : 'legacy',
+    base: { color: color(base) ?? white(), map: base?.image ? tex(base.image, true) : null },
+    opacity: scalar(cut, 1),
+    normal: normalMap ? { map: normalMap, strength: num(normalCh, 1) } : null,
+    bump: bumpMap ? { map: bumpMap, strength: num(bumpCh, 1) } : null,
+    glossy,
+    dual,
+    metallic: scalar(find(ch, 'Metallic Weight', 'Metallicity'), 0),
+    refraction: refr ? { weight: num(refr, 0), ior: num(find(ch, 'Refraction Index', 'ior'), 1.4) } : null,
+    topCoat: num(coat, 0) > 0 ? { weight: num(coat, 0), roughness: num(find(ch, 'Top Coat Roughness'), 0.1) } : null,
+    emission,
+    translucency,
+    detail: pbrSkin && enabled('Detail Enable') ? readDetail(ch, tex) : null,
+    makeup: pbrSkin && enabled('Makeup Enable') ? readMakeup(ch, tex) : null,
+  }
+}
+
+/**
+ * PBRSkin's detail layer: a small normal or height map tiled across the surface's UV tile on top
+ * of its normal and bump maps, scaled by Detail Weight (a mask on the surface's own UVs). Detail
+ * Specular Roughness Mult scales the specular roughness under the same weight. Null when there
+ * is nothing to draw.
+ */
+function readDetail(ch: Map<string, Channel>, tex: TextureGetter): DetailLayer | null {
+  const weightCh = find(ch, 'Detail Weight')
+  const weight = num(weightCh, 0)
+  const mapCh = find(ch, 'Detail Normal Map')
+  if (weight <= 0 || !mapCh?.image) return null
+  const map = tex(mapCh.image, false)
+  if (!map) return null
+  // Detail Normal Map Mode: 0 height map, 1 normal map (Diffeomorphic reads it so). Without the
+  // channel, a file named like a normal map is taken for one.
+  const modeCh = find(ch, 'Detail Normal Map Mode')
+  const mode = modeCh ? (num(modeCh, 0) === 1 ? 'normal' : 'height') : /normal|[_-]nm?\b|nrm/i.test(mapCh.image) ? 'normal' : 'height'
+  const roughCh = find(ch, 'Detail Specular Roughness Mult')
+  const tiles: [number, number] = [num(find(ch, 'Detail Horizontal Tiles'), 1) || 1, num(find(ch, 'Detail Vertical Tiles'), 1) || 1]
+  const roughnessMap = roughCh?.image ? tex(roughCh.image, false) : null
+  // the streamer sizes a texture by the screen density of the UVs it is sampled at
+  const tiling = Math.max(Math.abs(tiles[0]), Math.abs(tiles[1]))
+  for (const t of [map, roughnessMap]) if (t) t.userData.uvTiling = Math.max(t.userData.uvTiling ?? 1, tiling)
+  return {
+    map,
+    mode,
+    strength: num(mapCh, 1),
+    weight: Math.min(weight, 1),
+    weightMap: weightCh?.image ? tex(weightCh.image, false) : null,
+    tiles,
+    offset: [num(find(ch, 'Detail Horizontal Offset'), 0), num(find(ch, 'Detail Vertical Offset'), 0)],
+    roughness: num(roughCh, 1),
+    roughnessMap,
+  }
+}
+
+/** PBRSkin's makeup layer: a colour laid over the base colour by Makeup Weight. Null when off. */
+function readMakeup(ch: Map<string, Channel>, tex: TextureGetter): MakeupLayer | null {
+  const weightCh = find(ch, 'Makeup Weight')
+  const weight = num(weightCh, 0)
+  if (weight <= 0) return null
+  const colorCh = find(ch, 'Makeup Base Color')
+  return {
+    color: color(colorCh) ?? white(),
+    map: colorCh?.image ? tex(colorCh.image, true) : null,
+    weight: Math.min(weight, 1),
+    weightMap: weightCh?.image ? tex(weightCh.image, false) : null,
+  }
+}

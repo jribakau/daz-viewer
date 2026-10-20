@@ -24,7 +24,7 @@ import {
   vec3,
   vec4,
 } from 'three/tsl'
-import { DAZ_BUMP_SCALE } from './daz'
+import { DAZ_BUMP_SCALE } from './constants'
 
 export interface DetailLayer {
   /** Normal map, or height map in mode 'height'; tiled. */
