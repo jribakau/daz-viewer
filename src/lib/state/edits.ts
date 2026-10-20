@@ -1,0 +1,41 @@
+// Scene edits announced by the panels, so other parts (the live RTX sync) can mirror them without
+// the panels knowing who listens. Plain callbacks, not Svelte state: edits arrive at slider rate.
+
+import type * as THREE from 'three/webgpu'
+
+export type Edit =
+  /** Factor edits on these materials (colour, roughness, skin sliders...). */
+  | { type: 'material'; materials: THREE.Material[] }
+  /** `visible` changed on these objects. */
+  | { type: 'visibility'; objects: THREE.Object3D[] }
+  /** Local position / rotation / scale changed on these objects. */
+  | { type: 'transform'; objects: THREE.Object3D[] }
+  /** Bone rotations changed (posing). */
+  | { type: 'pose'; bones: THREE.Object3D[] }
+  /** Morph values changed on these meshes. */
+  | { type: 'morph'; meshes: THREE.Mesh[] }
+  /** Animation clip, playback, time, speed or loop changed. */
+  | { type: 'animation' }
+  | { type: 'sun' }
+  | { type: 'floor' }
+  /** Something only a fresh export can carry: new material objects, textures, added objects. */
+  | { type: 'structure' }
+
+type Listener = (e: Edit) => void
+const listeners = new Set<Listener>()
+
+export const edits = {
+  on(fn: Listener): () => void {
+    listeners.add(fn)
+    return () => listeners.delete(fn)
+  },
+  emit(e: Edit) {
+    for (const fn of listeners) {
+      try {
+        fn(e)
+      } catch (err) {
+        console.error('[edits]', err)
+      }
+    }
+  },
+}

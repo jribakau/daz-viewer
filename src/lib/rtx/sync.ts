@@ -1,0 +1,259 @@
+// Live sync from the viewer to the native RTX renderer. After a scene is exported and loaded,
+// edits announced on the edit bus (lib/state/edits.ts) become small operations on the renderer's
+// copy of the scene (vk_gltf_edit, see native/vk_gltf_renderer/src/mcp_scene.hpp), addressed by
+// the viewer uuids the export wrote into `extras.fvId`. Only what a live edit can't express
+// (new material objects, textures, objects added after the export) asks for a full re-export.
+//
+// Rate: edits are coalesced per target (latest state wins) and sent as one batch per frame, with
+// at most one call in flight, so a slider drag costs one round trip per frame at most.
+
+import * as THREE from 'three/webgpu'
+import { edits, type Edit } from '../state/edits'
+import { liveMaterial } from './material'
+import type { RtxIdentity } from './export'
+import type { Viewer } from '../viewer/Viewer'
+
+type Op = Record<string, unknown> & { op: string }
+type Call = (tool: string, args: Record<string, unknown>) => Promise<string>
+
+/** Above this many bytes of positions a CPU morph is sent without normals (half the payload). */
+const NORMALS_LIMIT = 8 * 1024 * 1024
+
+export interface SyncStats {
+  calls: number
+  ops: number
+  failed: number
+  lastError: string | null
+}
+
+function base64(a: Float32Array): string {
+  const u = new Uint8Array(a.buffer, a.byteOffset, a.byteLength)
+  let s = ''
+  for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000) as unknown as number[])
+  return btoa(s)
+}
+
+/** An attribute's xyz as one tightly packed Float32Array (no copy when it already is one). */
+function packed(attr: THREE.BufferAttribute | THREE.InterleavedBufferAttribute): Float32Array {
+  const a = attr as THREE.BufferAttribute
+  if (!(attr as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute && a.array instanceof Float32Array && a.itemSize === 3 && !a.normalized)
+    return a.array.length === a.count * 3 ? a.array : a.array.subarray(0, a.count * 3)
+  const out = new Float32Array(attr.count * 3)
+  for (let i = 0; i < attr.count; i++) {
+    out[i * 3] = attr.getX(i)
+    out[i * 3 + 1] = attr.getY(i)
+    out[i * 3 + 2] = attr.getZ(i)
+  }
+  return out
+}
+
+function trs(o: THREE.Object3D): Op {
+  if (!o.matrixAutoUpdate) o.matrix.decompose(o.position, o.quaternion, o.scale)
+  return {
+    op: 'set_node',
+    id: o.uuid,
+    translation: o.position.toArray(),
+    rotation: [o.quaternion.x, o.quaternion.y, o.quaternion.z, o.quaternion.w],
+    scale: o.scale.toArray(),
+  }
+}
+
+export class RtxSync {
+  stats: SyncStats = { calls: 0, ops: 0, failed: 0, lastError: null }
+
+  private viewer: Viewer | null = null
+  private identity: RtxIdentity | null = null
+  /** Latest op per target, built when the batch is sent so it carries the newest state. */
+  private pending = new Map<string, () => Op | Op[] | null>()
+  private inFlight = false
+  private scheduled = false
+  private unsubscribe: (() => void) | null = null
+  private structureAsked = false
+
+  /** `onStructure` is asked for a full re-export when an edit can't be sent live. */
+  constructor(
+    private call: Call,
+    private onStructure: (reason: string) => void,
+  ) {}
+
+  /** Starts mirroring edits into the scene the renderer just loaded from `identity`'s export. */
+  async attach(viewer: Viewer, identity: RtxIdentity, hiddenIds: string[]) {
+    this.detach()
+    this.viewer = viewer
+    this.identity = identity
+    this.structureAsked = false
+    this.unsubscribe = edits.on((e) => this.handle(e))
+
+    // the renderer must know the ids the export wrote; a mismatch means edits would go nowhere
+    try {
+      const info = JSON.parse(await this.call('vk_gltf_scene_info', {})) as { nodes: { id: string | null }[] }
+      const known = new Set(info.nodes.map((n) => n.id).filter(Boolean))
+      const missing = [...identity.nodes].filter((id) => !known.has(id)).length
+      if (missing) console.warn(`[rtx] ${missing} exported nodes have no id in the renderer`)
+    } catch (e) {
+      console.warn('[rtx] scene info failed', e)
+    }
+
+    for (const id of hiddenIds) this.queue(`vis:${id}`, () => ({ op: 'set_node', id, visible: false }))
+    if (viewer.animator.hasClips && viewer.animator.state.current >= 0) this.queue('anim', () => this.animationOp())
+    this.schedule()
+  }
+
+  detach() {
+    this.unsubscribe?.()
+    this.unsubscribe = null
+    this.pending.clear()
+    this.viewer = null
+    this.identity = null
+  }
+
+  // ---------------------------------------------------------------- edits -> ops
+
+  private handle(e: Edit) {
+    const id = this.identity
+    const viewer = this.viewer
+    if (!id || !viewer) return
+    switch (e.type) {
+      case 'material':
+        for (const m of e.materials) {
+          if (!id.materials.has(m.uuid)) return this.structure(`material ${m.name} is new`)
+          this.queue(`mat:${m.uuid}`, () => ({ op: 'set_material', id: m.uuid, material: liveMaterial(m) }))
+        }
+        break
+      case 'visibility':
+        for (const o of e.objects) {
+          if (!id.nodes.has(o.uuid)) return this.structure(`${o.name} was not exported`)
+          this.queue(`vis:${o.uuid}`, () => ({ op: 'set_node', id: o.uuid, visible: o.visible }))
+        }
+        break
+      case 'transform':
+      case 'pose':
+        for (const o of e.type === 'pose' ? e.bones : e.objects) {
+          if (!id.nodes.has(o.uuid)) return this.structure(`${o.name} was not exported`)
+          this.queue(`trs:${o.uuid}`, () => trs(o))
+        }
+        break
+      case 'morph':
+        for (const mesh of e.meshes) {
+          const g = mesh.geometry
+          if (!id.geometries.has(g.uuid)) return this.structure(`${mesh.name} was not exported`)
+          // GPU morph targets go as weights; CPU morphs (DAZ) as the new vertex positions
+          if (g.morphAttributes.position?.length && mesh.morphTargetInfluences)
+            this.queue(`morph:${g.uuid}`, () => ({ op: 'set_morph_weights', id: g.uuid, weights: [...mesh.morphTargetInfluences!] }))
+          else this.queue(`verts:${g.uuid}`, () => this.verticesOp(mesh))
+        }
+        break
+      case 'animation':
+        this.queue('anim', () => this.animationOp())
+        break
+      case 'sun':
+        if (id.sunId) this.queue('sun', () => this.sunOps())
+        break
+      case 'floor':
+        if (id.floorId) {
+          const floor = viewer.scene.getObjectByName('Floor')
+          if (floor) this.queue(`vis:${id.floorId}`, () => ({ op: 'set_node', id: id.floorId, visible: floor.visible }))
+        }
+        break
+      case 'structure':
+        this.structure('structure changed')
+        return
+    }
+    this.schedule()
+  }
+
+  private structure(reason: string) {
+    if (this.structureAsked) return
+    this.structureAsked = true
+    this.onStructure(reason)
+  }
+
+  private verticesOp(mesh: THREE.Mesh): Op {
+    const g = mesh.geometry
+    const positions = packed(g.attributes.position)
+    const op: Op = { op: 'set_vertices', id: g.uuid, positions: base64(positions) }
+    if (g.attributes.normal && positions.byteLength <= NORMALS_LIMIT) op.normals = base64(packed(g.attributes.normal))
+    return op
+  }
+
+  private animationOp(): Op[] {
+    const viewer = this.viewer
+    if (!viewer) return []
+    const s = viewer.animator.state
+    if (s.current < 0) {
+      // rest pose: the renderer restores the pose it loaded, then takes the viewer's bones, in
+      // case the export happened in the middle of a clip
+      const ops: Op[] = [{ op: 'animation', stop: true }]
+      const bones = new Set<THREE.Object3D>()
+      viewer.model?.root.traverse((o) => {
+        const sk = (o as THREE.SkinnedMesh).skeleton
+        if ((o as THREE.SkinnedMesh).isSkinnedMesh && sk) for (const b of sk.bones) bones.add(b)
+      })
+      for (const b of bones) if (this.identity?.nodes.has(b.uuid)) ops.push(trs(b))
+      return ops
+    }
+    const name = viewer.model?.animations[s.current]?.name
+    return [{ op: 'animation', clip: name || s.current, time: s.time, play: s.playing, speed: s.speed, loop: s.loop }]
+  }
+
+  private sunOps(): Op[] {
+    const viewer = this.viewer
+    const id = this.identity?.sunId
+    if (!viewer || !id) return []
+    const sun = viewer.lighting.sun
+    sun.updateMatrixWorld()
+    // the same orientation the export gave the Sun node: -Z towards the target
+    const m = new THREE.Matrix4().lookAt(sun.position, sun.target.position, sun.up)
+    const q = new THREE.Quaternion().setFromRotationMatrix(m)
+    return [
+      { op: 'set_light', id, color: [sun.color.r, sun.color.g, sun.color.b], intensity: sun.visible ? sun.intensity : 0 },
+      { op: 'set_node', id, translation: sun.position.toArray(), rotation: [q.x, q.y, q.z, q.w] },
+    ]
+  }
+
+  // ---------------------------------------------------------------- batching
+
+  private queue(key: string, build: () => Op | Op[] | null) {
+    this.pending.set(key, build)
+  }
+
+  private schedule() {
+    if (this.scheduled || this.inFlight) return
+    this.scheduled = true
+    requestAnimationFrame(() => {
+      this.scheduled = false
+      void this.flush()
+    })
+  }
+
+  private async flush() {
+    if (this.inFlight) return
+    this.inFlight = true
+    try {
+      while (this.pending.size && this.identity) {
+        const builders = [...this.pending.values()]
+        this.pending.clear()
+        const ops = builders.flatMap((b) => b() ?? [])
+        if (!ops.length) continue
+        this.stats.calls++
+        this.stats.ops += ops.length
+        try {
+          const res = JSON.parse(await this.call('vk_gltf_edit', { ops })) as { results: { ok: boolean; error?: string }[] }
+          const failures = res.results.map((r, i) => (r.ok ? null : `${ops[i].op}: ${r.error}`)).filter(Boolean) as string[]
+          if (failures.length) {
+            this.stats.failed += failures.length
+            this.stats.lastError = failures[0]
+            console.warn('[rtx] live edit failed', failures)
+            // an id the renderer doesn't know: its copy of the scene is out of date
+            if (failures.some((f) => /no (node|material|primitive) with id/.test(f))) this.structure(failures[0])
+          }
+        } catch (e) {
+          this.stats.lastError = String(e)
+          console.warn('[rtx] live edit call failed', e)
+        }
+      }
+    } finally {
+      this.inFlight = false
+    }
+  }
+}

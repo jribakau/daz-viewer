@@ -1,0 +1,439 @@
+// One morph API over two backends.
+//
+// GPU: three's native morph targets, used when a mesh has few of them. Every target lives in a
+// GPU texture, so this does not scale to DAZ figures that carry hundreds.
+//
+// CPU: sparse deltas applied into the position (and normal) buffers. Used for meshes with many
+// targets and for the native DSON loader. Cost is proportional to the vertices actually moved by
+// non-zero morphs, and the path tracer gets the deformed geometry for free.
+
+import * as THREE from 'three/webgpu'
+
+/**
+ * Meshes whose morph data would exceed this on the GPU (vertices x targets x position+normal x
+ * 16 bytes) use the CPU path. A Genesis 9 FBX with a few hundred morphs lands well above it; a
+ * face-capture rig with 52 ARKit shapes stays on the GPU.
+ */
+export const GPU_MORPH_BUDGET_BYTES = 192 * 1024 * 1024
+
+export interface CpuMorphTarget {
+  /** Vertex indices into the three.js geometry. */
+  indices: Uint32Array
+  /** xyz per index. */
+  deltas: Float32Array
+  normalDeltas?: Float32Array
+}
+
+export interface MorphChannel {
+  name: string
+  label: string
+  group: string
+  value: number
+  min: number
+  max: number
+  /** Not parsed yet: deltas load on first use (DSON morph files). */
+  lazy?: boolean
+  /** Driven by something else (joint correctives follow bone rotations); not shown as a dial. */
+  hidden?: boolean
+}
+
+export type LazyMorphLoader = () => Promise<{ mesh: THREE.Mesh; target: CpuMorphTarget; label?: string; min?: number; max?: number }[]>
+
+interface GpuBinding {
+  kind: 'gpu'
+  mesh: THREE.Mesh
+  index: number
+}
+
+interface CpuBinding {
+  kind: 'cpu'
+  mesh: THREE.Mesh
+  target: CpuMorphTarget
+}
+
+type Binding = GpuBinding | CpuBinding
+
+interface CpuMeshState {
+  basePos: Float32Array
+  baseNrm: Float32Array | null
+  active: Map<CpuMorphTarget, number>
+  dirty: boolean
+}
+
+type AnyAttribute = THREE.BufferAttribute | THREE.InterleavedBufferAttribute
+
+/**
+ * Plain Float32 copy of an attribute. Meshopt/quantized glTF gives interleaved or normalized
+ * integer attributes; getX/Y/Z handle both, so the CPU path can treat everything as xyz floats.
+ */
+function toFloat32(attr: AnyAttribute): THREE.BufferAttribute {
+  const out = new Float32Array(attr.count * 3)
+  for (let i = 0; i < attr.count; i++) {
+    out[i * 3] = attr.getX(i)
+    out[i * 3 + 1] = attr.getY(i)
+    out[i * 3 + 2] = attr.getZ(i)
+  }
+  return new THREE.BufferAttribute(out, 3)
+}
+
+function isPlainFloat(attr: AnyAttribute | undefined): boolean {
+  return !!attr && !(attr as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute && attr.array instanceof Float32Array && attr.itemSize === 3 && !attr.normalized
+}
+
+function prettyLabel(name: string): string {
+  return name
+    .replace(/^(blendShape\d*\.|morph_|Genesis\d*(Female|Male)?__?)/i, '')
+    .replace(/[_]+/g, ' ')
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .trim()
+}
+
+function groupOf(name: string): string {
+  const n = name.toLowerCase()
+  if (/^(phm|pjcm|pbm|pcm|jcm|mcm)|correct/i.test(name)) return 'Correctives'
+  if (/eye|brow|lid|lash/.test(n)) return 'Eyes'
+  if (/mouth|lip|jaw|tongue|teeth|smile|frown|viseme|^aa$|^ee$|^oo$/.test(n)) return 'Mouth'
+  if (/head|face|nose|cheek|chin|ear|forehead|expression|emotion/.test(n)) return 'Head'
+  if (/body|breast|glute|waist|hip|thigh|arm|leg|shoulder|chest|belly|weight|muscle|height/.test(n)) return 'Body'
+  return 'Other'
+}
+
+export class MorphSet {
+  channels: MorphChannel[] = []
+  private bindings = new Map<string, Binding[]>()
+  private cpu = new Map<THREE.Mesh, CpuMeshState>()
+  private lazy = new Map<string, LazyMorphLoader>()
+  private loading = new Map<string, Promise<void>>()
+  /** Called after values change, with the meshes whose shape changed. */
+  onChange: ((meshes: THREE.Mesh[]) => void) | null = null
+  /** Called when channels are added, removed or relabelled (lazy loads). */
+  onListChange: (() => void) | null = null
+  /** Reports lazy morph files that failed to load. */
+  onError: ((name: string, err: unknown) => void) | null = null
+
+  /** Number of user-facing morphs (hidden, formula-driven ones excluded). */
+  get size() {
+    return this.channels.reduce((n, c) => n + (c.hidden ? 0 : 1), 0)
+  }
+
+  /**
+   * Discovers glTF/FBX morph targets under `root`. Meshes whose targets would be too large for
+   * the GPU move to the CPU backend, unless an animation clip drives their weights.
+   */
+  static fromObject(root: THREE.Object3D, clips: THREE.AnimationClip[] = []): MorphSet {
+    const set = new MorphSet()
+    const animated = new Set<string>()
+    for (const clip of clips) {
+      for (const t of clip.tracks) {
+        const i = t.name.indexOf('.morphTargetInfluences')
+        if (i > 0) animated.add(t.name.slice(0, i))
+      }
+    }
+    root.traverse((o) => {
+      const mesh = o as THREE.Mesh
+      const dict = mesh.morphTargetDictionary
+      if (!mesh.isMesh || !dict || !mesh.morphTargetInfluences) return
+      const count = mesh.morphTargetInfluences.length
+      const attrs = mesh.geometry.morphAttributes.normal ? 2 : 1
+      const bytes = mesh.geometry.attributes.position.count * count * attrs * 16
+      const isAnimated = animated.has(mesh.name) || animated.has(mesh.uuid)
+      if (bytes > GPU_MORPH_BUDGET_BYTES && !isAnimated) {
+        set.moveToCpu(mesh)
+        return
+      }
+      for (const [name, index] of Object.entries(dict)) {
+        set.bind(name, { kind: 'gpu', mesh, index }, mesh.morphTargetInfluences[index] ?? 0)
+      }
+    })
+    set.sort()
+    return set
+  }
+
+  /** Adds a CPU morph from an external source such as a DSON modifier. */
+  addCpuTarget(name: string, mesh: THREE.Mesh, target: CpuMorphTarget, opts: Partial<MorphChannel> = {}) {
+    this.ensureCpu(mesh)
+    this.bind(name, { kind: 'cpu', mesh, target }, opts.value ?? 0, opts)
+    const v = this.channels.find((c) => c.name === name)?.value ?? 0
+    if (v !== 0) {
+      const st = this.cpu.get(mesh)!
+      st.active.set(target, v)
+      st.dirty = true
+    }
+  }
+
+  /** Registers a morph whose deltas are only read the first time it is set to a non-zero value. */
+  addLazy(name: string, loader: LazyMorphLoader, opts: Partial<MorphChannel> = {}) {
+    if (this.bindings.has(name) || this.lazy.has(name)) return
+    this.lazy.set(name, loader)
+    this.channels.push({
+      name,
+      label: opts.label ?? prettyLabel(name),
+      group: opts.group ?? groupOf(name),
+      value: 0,
+      min: opts.min ?? 0,
+      max: opts.max ?? 1,
+      lazy: true,
+    })
+  }
+
+  /** Loads a lazy morph's deltas. Channels whose file has no geometry (controllers) are removed. */
+  ensureLoaded(name: string): Promise<void> {
+    const loader = this.lazy.get(name)
+    if (!loader) return Promise.resolve()
+    let p = this.loading.get(name)
+    if (!p) {
+      p = loader()
+        .then((parts) => {
+          this.lazy.delete(name)
+          const ch = this.channels.find((c) => c.name === name)
+          if (!parts.length) {
+            this.channels = this.channels.filter((c) => c.name !== name)
+          } else if (ch) {
+            ch.lazy = false
+            if (parts[0].label) ch.label = parts[0].label
+            if (parts[0].min !== undefined) ch.min = parts[0].min
+            if (parts[0].max !== undefined) ch.max = parts[0].max
+            let list = this.bindings.get(name)
+            if (!list) this.bindings.set(name, (list = []))
+            for (const part of parts) {
+              this.ensureCpu(part.mesh)
+              list.push({ kind: 'cpu', mesh: part.mesh, target: part.target })
+            }
+            if (ch.value !== 0) this.set(name, ch.value)
+          }
+          this.onListChange?.()
+        })
+        .catch((e) => {
+          this.lazy.delete(name)
+          this.channels = this.channels.filter((c) => c.name !== name)
+          this.onError?.(name, e)
+          this.onListChange?.()
+        })
+        .finally(() => this.loading.delete(name))
+      this.loading.set(name, p)
+    }
+    return p
+  }
+
+  sort() {
+    const order = ['Head', 'Eyes', 'Mouth', 'Body', 'Other', 'Correctives']
+    const rank = (g: string) => {
+      const i = order.indexOf(g)
+      return i < 0 ? order.length : i
+    }
+    // active channels first so a loaded character's shape is visible at the top
+    this.channels.sort(
+      (a, b) =>
+        Number(b.value !== 0) - Number(a.value !== 0) ||
+        rank(a.group) - rank(b.group) ||
+        a.group.localeCompare(b.group) ||
+        a.label.localeCompare(b.label),
+    )
+  }
+
+  get(name: string): number {
+    return this.channels.find((c) => c.name === name)?.value ?? 0
+  }
+
+  set(name: string, value: number) {
+    const touched = this.apply(name, value)
+    if (!touched) return
+    this.flush()
+    if (touched.size) this.onChange?.([...touched])
+  }
+
+  /** Sets several channels and reports them as one change. */
+  setMany(values: Iterable<[string, number]>) {
+    const all = new Set<THREE.Mesh>()
+    for (const [name, value] of values) for (const m of this.apply(name, value) ?? []) all.add(m)
+    this.flush()
+    if (all.size) this.onChange?.([...all])
+  }
+
+  resetAll() {
+    this.setMany(this.channels.filter((ch) => ch.value !== 0).map((ch) => [ch.name, 0] as [string, number]))
+  }
+
+  /** Writes a channel's value into its bindings; returns the meshes affected (null: unknown). */
+  private apply(name: string, value: number): Set<THREE.Mesh> | null {
+    const ch = this.channels.find((c) => c.name === name)
+    if (!ch) return null
+    ch.value = value
+    const touched = new Set<THREE.Mesh>()
+    if (this.lazy.has(name)) {
+      if (value !== 0) this.ensureLoaded(name)
+      return touched
+    }
+    for (const b of this.bindings.get(name) ?? []) {
+      if (b.kind === 'gpu') {
+        b.mesh.morphTargetInfluences![b.index] = value
+      } else {
+        const st = this.cpu.get(b.mesh)!
+        if (value === 0) st.active.delete(b.target)
+        else st.active.set(b.target, value)
+        st.dirty = true
+      }
+      touched.add(b.mesh)
+    }
+    return touched
+  }
+
+  /** Applies pending CPU morph changes to the vertex buffers. */
+  flush() {
+    for (const [mesh, st] of this.cpu) {
+      if (!st.dirty) continue
+      st.dirty = false
+      const geo = mesh.geometry
+      const pos = geo.attributes.position as THREE.BufferAttribute
+      const parr = pos.array as Float32Array
+      parr.set(st.basePos)
+      const nrmAttr = geo.attributes.normal as THREE.BufferAttribute | undefined
+      const narr = nrmAttr ? (nrmAttr.array as Float32Array) : null
+      let normalsMoved = false
+      if (narr && st.baseNrm) narr.set(st.baseNrm)
+      for (const [t, w] of st.active) {
+        const { indices, deltas, normalDeltas } = t
+        for (let i = 0, n = indices.length; i < n; i++) {
+          const v = indices[i] * 3
+          const d = i * 3
+          parr[v] += deltas[d] * w
+          parr[v + 1] += deltas[d + 1] * w
+          parr[v + 2] += deltas[d + 2] * w
+        }
+        if (normalDeltas && narr) {
+          normalsMoved = true
+          for (let i = 0, n = indices.length; i < n; i++) {
+            const v = indices[i] * 3
+            const d = i * 3
+            narr[v] += normalDeltas[d] * w
+            narr[v + 1] += normalDeltas[d + 1] * w
+            narr[v + 2] += normalDeltas[d + 2] * w
+          }
+        }
+      }
+      pos.needsUpdate = true
+      if (nrmAttr && (normalsMoved || st.baseNrm)) {
+        if (normalsMoved) {
+          for (let i = 0; i < narr!.length; i += 3) {
+            const l = Math.hypot(narr![i], narr![i + 1], narr![i + 2]) || 1
+            narr![i] /= l
+            narr![i + 1] /= l
+            narr![i + 2] /= l
+          }
+        }
+        nrmAttr.needsUpdate = true
+      }
+      if (mesh.userData.recomputeNormals) (mesh.userData.recomputeNormals as () => void)()
+      geo.computeBoundingSphere()
+      geo.computeBoundingBox()
+    }
+  }
+
+  private bind(name: string, b: Binding, value: number, opts: Partial<MorphChannel> = {}) {
+    let list = this.bindings.get(name)
+    if (!list) {
+      list = []
+      this.bindings.set(name, list)
+      this.channels.push({
+        name,
+        label: opts.label ?? prettyLabel(name),
+        group: opts.group ?? groupOf(name),
+        value,
+        min: opts.min ?? 0,
+        max: opts.max ?? 1,
+        hidden: opts.hidden,
+      })
+    }
+    list.push(b)
+  }
+
+  private ensureCpu(mesh: THREE.Mesh) {
+    if (this.cpu.has(mesh)) return
+    const geo = mesh.geometry
+    for (const name of ['position', 'normal'] as const) {
+      const a = geo.attributes[name] as AnyAttribute | undefined
+      if (a && !isPlainFloat(a)) geo.setAttribute(name, toFloat32(a))
+    }
+    // No DynamicDrawUsage: three's WebGPU backend re-uploads such buffers on every render call,
+    // every pass of every frame. flush() bumps the version, which uploads once per change.
+    const pos = geo.attributes.position as THREE.BufferAttribute
+    const nrm = geo.attributes.normal as THREE.BufferAttribute | undefined
+    this.cpu.set(mesh, {
+      basePos: Float32Array.from(pos.array as Float32Array),
+      baseNrm: nrm ? Float32Array.from(nrm.array as Float32Array) : null,
+      active: new Map(),
+      dirty: false,
+    })
+    mesh.frustumCulled = false
+  }
+
+  /** Converts a mesh's dense GPU morph attributes to sparse CPU targets and frees the GPU copies. */
+  private moveToCpu(mesh: THREE.Mesh) {
+    const geo = mesh.geometry
+    const posMorphs = (geo.morphAttributes.position ?? []).map((a) => (isPlainFloat(a) ? a : toFloat32(a)))
+    const nrmMorphs = (geo.morphAttributes.normal ?? []).map((a) => (isPlainFloat(a) ? a : toFloat32(a)))
+    this.ensureCpu(mesh)
+    const relative = geo.morphTargetsRelative
+    const base = geo.attributes.position.array as Float32Array
+    const baseN = geo.attributes.normal?.array as Float32Array | undefined
+    const dict = mesh.morphTargetDictionary!
+    const influences = mesh.morphTargetInfluences!
+    const names: string[] = []
+    for (const [n, i] of Object.entries(dict)) names[i] = n
+    posMorphs.forEach((attr, ti) => {
+      const arr = attr.array as Float32Array
+      const narr = nrmMorphs[ti]?.array as Float32Array | undefined
+      const idx: number[] = []
+      const del: number[] = []
+      const ndel: number[] = []
+      const count = attr.count
+      for (let v = 0; v < count; v++) {
+        const o = v * 3
+        let dx = arr[o]
+        let dy = arr[o + 1]
+        let dz = arr[o + 2]
+        if (!relative) {
+          dx -= base[o]
+          dy -= base[o + 1]
+          dz -= base[o + 2]
+        }
+        if (Math.abs(dx) + Math.abs(dy) + Math.abs(dz) < 1e-7) continue
+        idx.push(v)
+        del.push(dx, dy, dz)
+        if (narr) {
+          let nx = narr[o]
+          let ny = narr[o + 1]
+          let nz = narr[o + 2]
+          if (!relative && baseN) {
+            nx -= baseN[o]
+            ny -= baseN[o + 1]
+            nz -= baseN[o + 2]
+          }
+          ndel.push(nx, ny, nz)
+        }
+      }
+      if (idx.length === 0) return
+      const target: CpuMorphTarget = {
+        indices: Uint32Array.from(idx),
+        deltas: Float32Array.from(del),
+        normalDeltas: narr ? Float32Array.from(ndel) : undefined,
+      }
+      this.bind(names[ti] ?? `morph ${ti}`, { kind: 'cpu', mesh, target }, 0)
+      const w = influences[ti] ?? 0
+      if (w !== 0) {
+        this.cpu.get(mesh)!.active.set(target, w)
+        this.cpu.get(mesh)!.dirty = true
+      }
+    })
+
+    geo.morphAttributes = {}
+    mesh.morphTargetInfluences = undefined
+    mesh.morphTargetDictionary = undefined
+    // channel values for already-active morphs
+    for (const ch of this.channels) {
+      const i = dict[ch.name]
+      if (i !== undefined && influences[i]) ch.value = influences[i]
+    }
+    this.flush()
+  }
+}

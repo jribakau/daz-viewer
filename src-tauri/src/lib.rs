@@ -1,0 +1,343 @@
+pub mod installer;
+mod library;
+mod protocol;
+mod rtx;
+
+use protocol::Roots;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use tauri::ipc::Channel;
+use tauri::{AppHandle, Manager, State};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct Settings {
+    daz_library_root: Option<String>,
+    max_texture_size: u32,
+    last_dir: Option<String>,
+    pt_max_bounces: u32,
+    pt_target_samples: u32,
+    pt_render_scale: f32,
+    pt_denoise: bool,
+    rtx_max_bounces: u32,
+    rtx_refine: bool,
+    rtx_max_frames: u32,
+    rtx_denoise: bool,
+    rtx_dlss_input: u32,
+    rtx_max_pixels: f32,
+    hdri: Option<String>,
+    exposure: f32,
+    /// Fields this build has no name for (added by a newer frontend), kept as they are.
+    #[serde(flatten)]
+    extra: serde_json::Map<String, serde_json::Value>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            daz_library_root: None,
+            max_texture_size: 4096,
+            last_dir: None,
+            pt_max_bounces: 8,
+            pt_target_samples: 256,
+            pt_render_scale: 1.0,
+            pt_denoise: true,
+            rtx_max_bounces: 8,
+            rtx_refine: true,
+            rtx_max_frames: 500,
+            rtx_denoise: true,
+            rtx_dlss_input: 2,
+            rtx_max_pixels: 2.3,
+            hdri: None,
+            exposure: 1.0,
+            extra: serde_json::Map::new(),
+        }
+    }
+}
+
+#[derive(Default)]
+struct TextureIndexCache(Mutex<HashMap<PathBuf, Vec<String>>>);
+
+fn settings_path(app: &AppHandle) -> PathBuf {
+    app.path().app_config_dir().unwrap_or_else(|_| PathBuf::from(".")).join("settings.json")
+}
+
+#[tauri::command]
+fn get_settings(app: AppHandle) -> Settings {
+    fs::read_to_string(settings_path(&app)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+#[tauri::command]
+fn set_settings(app: AppHandle, settings: Settings) -> Result<(), String> {
+    let path = settings_path(&app);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    fs::write(&path, serde_json::to_vec_pretty(&settings).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn mount_root(roots: State<'_, Roots>, path: String) -> Result<String, String> {
+    roots.mount(Path::new(&path))
+}
+
+#[tauri::command]
+fn list_dir(path: String) -> Result<Vec<library::DirEntry>, String> {
+    library::list_dir(Path::new(&path))
+}
+
+/// Indexes every image under `path`, cached per folder for the session. Used to find the
+/// textures a DAZ FBX export references by absolute path.
+#[tauri::command]
+async fn index_textures(
+    cache: State<'_, TextureIndexCache>,
+    path: String,
+    refresh: Option<bool>,
+) -> Result<Vec<String>, String> {
+    let key = PathBuf::from(&path);
+    if !refresh.unwrap_or(false) {
+        if let Some(hit) = cache.0.lock().map_err(|e| e.to_string())?.get(&key) {
+            return Ok(hit.clone());
+        }
+    }
+    let k2 = key.clone();
+    let map = tauri::async_runtime::spawn_blocking(move || library::index_images(&k2)).await.map_err(|e| e.to_string())?;
+    cache.0.lock().map_err(|e| e.to_string())?.insert(key, map.clone());
+    Ok(map)
+}
+
+#[tauri::command]
+async fn scan_library(path: String) -> Result<Vec<library::LibraryItem>, String> {
+    tauri::async_runtime::spawn_blocking(move || library::scan_library(Path::new(&path))).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn find_files(root: String, rel: String, exts: Vec<String>) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || library::find_files(Path::new(&root), &rel, &exts))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Writes a raw request body to the path in the percent-encoded `path` header. Used to save
+/// renders; the path always comes from the native save dialog.
+#[tauri::command]
+fn write_file(request: tauri::ipc::Request<'_>) -> Result<(), String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("expected raw bytes".into());
+    };
+    let header = request.headers().get("path").ok_or("missing path header")?.to_str().map_err(|e| e.to_string())?;
+    let path = percent_encoding::percent_decode_str(header).decode_utf8().map_err(|e| e.to_string())?;
+    fs::write(path.as_ref(), bytes).map_err(|e| format!("{path}: {e}"))
+}
+
+/// Absolute path of the project's `samples/` folder when running from the repo, so the app
+/// can offer the downloaded test models.
+#[tauri::command]
+fn samples_dir() -> Option<String> {
+    let cwd = std::env::current_dir().ok()?;
+    [cwd.join("samples"), cwd.join("../samples")]
+        .into_iter()
+        .find(|p| p.is_dir())
+        .and_then(|p| p.canonicalize().ok())
+        .map(|p| protocol::dunce(p).to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+fn mount_roots(roots: State<'_, Roots>, paths: Vec<String>) -> Result<String, String> {
+    roots.mount_all(&paths.iter().map(PathBuf::from).collect::<Vec<_>>())
+}
+
+// ------------------------------------------------------------ installed assets
+
+/// Where `pnpm assets` and the Assets window install to: the repo's `assets/` when running
+/// from source, the app's data folder in a packaged build.
+fn assets_root(app: &AppHandle) -> PathBuf {
+    if cfg!(debug_assertions) {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("assets")
+    } else {
+        app.path().app_local_data_dir().unwrap_or_else(|_| PathBuf::from(".")).join("assets")
+    }
+}
+
+fn asset_store(app: &AppHandle) -> installer::Store {
+    installer::Store::new(assets_root(app))
+}
+
+/// Held while an install or uninstall runs, so two can't interleave.
+#[derive(Default)]
+struct InstallLock(Mutex<()>);
+
+/// The installed-content library folder, created if missing.
+#[tauri::command]
+fn assets_dir(app: AppHandle) -> Result<String, String> {
+    let dir = asset_store(&app).library();
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let canon = dir.canonicalize().map_err(|e| e.to_string())?;
+    Ok(protocol::dunce(canon).to_string_lossy().replace('\\', "/"))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AssetItem {
+    rel: String,
+    name: String,
+    thumb: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PackageView {
+    id: String,
+    name: String,
+    sku: Option<String>,
+    source: String,
+    installed_at: String,
+    file_count: usize,
+    /// Product image DAZ packages ship in Runtime/Support.
+    image: Option<String>,
+    /// The package's .duf files: what a user can load.
+    items: Vec<AssetItem>,
+}
+
+fn package_view(p: installer::Package) -> PackageView {
+    let by_lower: HashMap<String, &String> = p.files.iter().map(|f| (f.to_lowercase(), f)).collect();
+    let find = |rel: String| by_lower.get(&rel.to_lowercase()).map(|s| (*s).clone());
+    let items = p
+        .files
+        .iter()
+        // .duf files under data/ and Runtime/ are support files, not things to load (same as scan_library)
+        .filter(|f| {
+            let l = f.to_lowercase();
+            l.ends_with(".duf") && !l.starts_with("data/") && !l.starts_with("runtime/")
+        })
+        .map(|rel| {
+            let stem = &rel[..rel.len() - 4];
+            let thumb = find(format!("{rel}.png")).or_else(|| find(format!("{stem}.png"))).or_else(|| find(format!("{stem}.tip.png")));
+            let name = stem.rsplit('/').next().unwrap_or(stem).to_string();
+            AssetItem { rel: rel.clone(), name, thumb }
+        })
+        .collect();
+    let image = p.files.iter().find(|f| {
+        let l = f.to_lowercase();
+        l.starts_with("runtime/support/") && (l.ends_with(".jpg") || l.ends_with(".png"))
+    });
+    PackageView {
+        image: image.cloned(),
+        items,
+        file_count: p.files.len(),
+        id: p.id,
+        name: p.name,
+        sku: p.sku,
+        source: p.source,
+        installed_at: p.installed_at,
+    }
+}
+
+#[tauri::command]
+async fn assets_packages(app: AppHandle) -> Result<Vec<PackageView>, String> {
+    let store = asset_store(&app);
+    tauri::async_runtime::spawn_blocking(move || store.list().into_iter().map(package_view).collect()).await.map_err(|e| e.to_string())
+}
+
+/// Installs archives or folders, streaming progress lines to `on_progress`.
+#[tauri::command]
+async fn assets_install(app: AppHandle, paths: Vec<String>, force: bool, on_progress: Channel<String>) -> Result<installer::Summary, String> {
+    let store = asset_store(&app);
+    tauri::async_runtime::spawn_blocking(move || {
+        let lock = app.state::<InstallLock>();
+        let _guard = lock.0.try_lock().map_err(|_| "Another install is still running".to_string())?;
+        let inputs: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
+        let opts = installer::Options { force, dry_run: false };
+        Ok(store.install(&inputs, opts, &mut |line| {
+            let _ = on_progress.send(line.to_string());
+        }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn assets_uninstall(app: AppHandle, id: String) -> Result<(), String> {
+    let store = asset_store(&app);
+    tauri::async_runtime::spawn_blocking(move || {
+        let lock = app.state::<InstallLock>();
+        let _guard = lock.0.try_lock().map_err(|_| "An install is still running".to_string())?;
+        store.uninstall(&id).map(|_| ())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// For each installed package, the library files its .duf files need that none of `dirs`
+/// (the content folders the viewer loads from) has. Packages with nothing missing are left out.
+#[tauri::command]
+async fn assets_missing(app: AppHandle, dirs: Vec<String>) -> Result<HashMap<String, Vec<String>>, String> {
+    let store = asset_store(&app);
+    tauri::async_runtime::spawn_blocking(move || {
+        let library = store.library();
+        let dirs: Vec<PathBuf> = dirs.iter().map(PathBuf::from).collect();
+        store
+            .list()
+            .iter()
+            .map(|p| (p.id.clone(), installer::missing_dependencies(p, &library, &dirs)))
+            .filter(|(_, m)| !m.is_empty())
+            .collect()
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .manage(Roots::default())
+        .manage(TextureIndexCache::default())
+        .manage(InstallLock::default())
+        .manage(rtx::Rtx::default())
+        .register_asynchronous_uri_scheme_protocol("model", protocol::handle)
+        .invoke_handler(tauri::generate_handler![
+            get_settings,
+            set_settings,
+            mount_root,
+            mount_roots,
+            list_dir,
+            index_textures,
+            scan_library,
+            find_files,
+            samples_dir,
+            write_file,
+            assets_dir,
+            assets_packages,
+            assets_install,
+            assets_uninstall,
+            assets_missing,
+            rtx::rtx_status,
+            rtx::rtx_start,
+                        rtx::rtx_set,
+            rtx::rtx_call,
+            rtx::rtx_stream_get,
+            rtx::rtx_stop,
+            rtx::rtx_scratch_dir
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Settings;
+
+    #[test]
+    fn settings_keep_unknown_fields() {
+        let s: Settings = serde_json::from_str(r#"{"ptMaxBounces":3,"futureSetting":{"a":1}}"#).unwrap();
+        assert_eq!(s.pt_max_bounces, 3);
+        assert_eq!(s.rtx_max_frames, 500); // missing fields take their defaults
+        let back = serde_json::to_value(&s).unwrap();
+        assert_eq!(back["futureSetting"]["a"], 1);
+        assert_eq!(back["ptMaxBounces"], 3);
+    }
+}

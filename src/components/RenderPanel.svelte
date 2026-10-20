@@ -1,0 +1,153 @@
+<script lang="ts">
+  import { app } from '../lib/state/app.svelte'
+  import Slider from './Slider.svelte'
+  import { chooseLibraryRoot } from '../lib/actions'
+  import { inTauri, type Settings } from '../lib/ipc'
+  import { rtx } from '../lib/rtx/rtx.svelte'
+
+  const R = $derived(app.raster)
+  const S = $derived(app.settings)
+
+  function pt(patch: Partial<{ ptMaxBounces: number; ptTargetSamples: number; ptRenderScale: number; ptDenoise: boolean }>) {
+    app.updateSettings(patch)
+    app.viewer?.setPathTraceOptions({
+      maxBounces: patch.ptMaxBounces,
+      targetSamples: patch.ptTargetSamples,
+      renderScale: patch.ptRenderScale,
+      denoise: patch.ptDenoise,
+    })
+  }
+
+  function rtxSet(patch: Partial<Settings>) {
+    app.updateSettings(patch)
+    rtx.applySettings(patch)
+  }
+
+  // choices rather than sliders: a long linear slider is too easy to drop to its minimum
+  const REFINE_FRAMES = [64, 128, 256, 500, 1000, 2000, 4000]
+  const DLSS_INPUT = [
+    { value: 2, label: 'Full resolution' },
+    { value: 1, label: 'Optimal (faster)' },
+    { value: 0, label: 'Minimum (fastest)' },
+  ]
+  const MAX_PIXELS = [
+    { value: 1, label: '1 MP' },
+    { value: 2.3, label: '2.3 MP (1080p)' },
+    { value: 3.7, label: '3.7 MP (1440p)' },
+    { value: 0, label: 'Full (device pixels)' },
+  ]
+</script>
+
+<div class="section">
+  <h3>Real-time</h3>
+  <label class="field"><span>Ambient occlusion</span><input type="checkbox" checked={R.ao} onchange={(e) => app.setRaster({ ao: e.currentTarget.checked })} /><span></span></label>
+  {#if R.ao}
+    <Slider label="AO radius" value={R.aoRadius} min={0.05} max={1.5} oninput={(v) => app.setRaster({ aoRadius: v })} />
+    <Slider label="AO strength" value={R.aoIntensity} min={0} max={3} oninput={(v) => app.setRaster({ aoIntensity: v })} />
+  {/if}
+  <label class="field" title="Temporal anti-aliasing. Off uses 4× MSAA instead."
+    ><span>Temporal AA</span><input type="checkbox" checked={R.taa} onchange={(e) => app.setRaster({ taa: e.currentTarget.checked })} /><span></span></label
+  >
+  <label class="field"><span>Shadows</span><input type="checkbox" checked={R.shadows} onchange={(e) => app.setRaster({ shadows: e.currentTarget.checked })} /><span></span></label>
+  <label class="field"><span>Floor</span><input type="checkbox" checked={R.floor} onchange={(e) => app.setRaster({ floor: e.currentTarget.checked })} /><span></span></label>
+</div>
+
+<div class="section">
+  <h3>Path tracer</h3>
+  <Slider label="Target samples" value={S.ptTargetSamples} min={8} max={4096} step={8} digits={0} oninput={(v) => pt({ ptTargetSamples: v })} />
+  <Slider label="Max bounces" value={S.ptMaxBounces} min={2} max={24} step={1} digits={0} oninput={(v) => pt({ ptMaxBounces: v })} />
+  <Slider
+    label="Render scale"
+    title="Below 1, the tracer renders at lower resolution and FSR upscales the result"
+    value={S.ptRenderScale}
+    min={0.25}
+    max={1}
+    step={0.05}
+    oninput={(v) => pt({ ptRenderScale: v })}
+  />
+  <label class="field" title="Open Image Denoise runs once the target sample count is reached"
+    ><span>Denoise (OIDN)</span><input type="checkbox" checked={S.ptDenoise} onchange={(e) => pt({ ptDenoise: e.currentTarget.checked })} /><span></span></label
+  >
+  <p class="muted small">Accumulation restarts when the camera, lights or materials change. The denoiser runs once every pixel reaches the target.</p>
+</div>
+
+{#if inTauri}
+  <div class="section">
+    <h3>RTX renderer</h3>
+    <Slider label="Max bounces" value={S.rtxMaxBounces} min={1} max={20} step={1} digits={0} oninput={(v) => rtxSet({ rtxMaxBounces: v })} />
+    <label class="field" title="Half a second after the view stops, leave DLSS and accumulate samples into a converged image"
+      ><span>Refine when still</span><input type="checkbox" checked={S.rtxRefine} onchange={(e) => rtxSet({ rtxRefine: e.currentTarget.checked })} /><span></span></label
+    >
+    {#if S.rtxRefine}
+      <label class="field" title="Frames accumulated while refining; each frame traces several samples per pixel">
+        <span>Refine frames</span>
+        <select value={String(S.rtxMaxFrames)} onchange={(e) => rtxSet({ rtxMaxFrames: +e.currentTarget.value })}>
+          {#each REFINE_FRAMES as n (n)}<option value={String(n)}>{n}</option>{/each}
+        </select>
+        <span></span>
+      </label>
+      <label class="field" title="NVIDIA OptiX denoiser on the refined image, every frame"
+        ><span>Denoise (OptiX)</span><input type="checkbox" checked={S.rtxDenoise} onchange={(e) => rtxSet({ rtxDenoise: e.currentTarget.checked })} /><span></span></label
+      >
+    {/if}
+    <label class="field" title="Resolution DLSS Ray Reconstruction traces at while the view moves">
+      <span>DLSS input</span>
+      <select value={String(S.rtxDlssInput)} onchange={(e) => rtxSet({ rtxDlssInput: +e.currentTarget.value })}>
+        {#each DLSS_INPUT as o (o.value)}<option value={String(o.value)}>{o.label}</option>{/each}
+      </select>
+      <span></span>
+    </label>
+    <label class="field" title="Largest frame the renderer streams; larger frames cost JPEG encoding time and frame rate">
+      <span>Max resolution</span>
+      <select value={String(S.rtxMaxPixels)} onchange={(e) => rtxSet({ rtxMaxPixels: +e.currentTarget.value })}>
+        {#each MAX_PIXELS as o (o.value)}<option value={String(o.value)}>{o.label}</option>{/each}
+      </select>
+      <span></span>
+    </label>
+    <p class="muted small">Applies live while RTX runs. While you orbit or edit, DLSS builds each frame from one sample per pixel; once the view is still, refining converges it like the path tracer.</p>
+  </div>
+{/if}
+
+<div class="section">
+  <h3>Loading</h3>
+  <label class="field">
+    <span>Max texture size</span>
+    <select value={String(S.maxTextureSize)} onchange={(e) => app.updateSettings({ maxTextureSize: +e.currentTarget.value })}>
+      <option value="1024">1024</option>
+      <option value="2048">2048</option>
+      <option value="4096">4096</option>
+      <option value="8192">8192 (full)</option>
+    </select>
+    <span></span>
+  </label>
+  <p class="muted small">Applies to the next model you load. 4096 keeps an 8K DAZ figure within a few GB of VRAM.</p>
+</div>
+
+{#if inTauri}
+  <div class="section">
+    <h3>DAZ content library</h3>
+    <p class="path">{S.dazLibraryRoot ?? 'Not set'}</p>
+    <div class="row">
+      <button onclick={chooseLibraryRoot}>{S.dazLibraryRoot ? 'Change…' : 'Choose folder…'}</button>
+      {#if S.dazLibraryRoot}<button onclick={() => app.openLibrary('daz')}>Browse</button>{/if}
+    </div>
+    <p class="muted small">Used to find textures for DAZ FBX exports and to open .duf figures directly.</p>
+  </div>
+{/if}
+
+<div class="section">
+  <h3>GPU</h3>
+  <p class="muted small">{app.adapter || 'initialising…'}</p>
+</div>
+
+<style>
+  .small {
+    font-size: 11px;
+    line-height: 1.45;
+  }
+
+  .path {
+    word-break: break-all;
+    margin: 0 0 8px;
+  }
+</style>

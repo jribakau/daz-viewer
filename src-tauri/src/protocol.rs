@@ -1,0 +1,191 @@
+//! `model://` URI scheme. Serves files from folders the frontend has mounted, as
+//! `http://model.localhost/<rootId>/<relative/path>` on Windows. Real path segments keep
+//! the three.js loaders' relative lookups (`.bin`, textures, `.mtl`, `../`) working.
+
+use std::collections::HashMap;
+use std::path::{Component, Path, PathBuf};
+use std::sync::RwLock;
+
+use percent_encoding::percent_decode_str;
+use tauri::http::{header, Request, Response, StatusCode};
+use tauri::{Manager, Runtime, UriSchemeContext, UriSchemeResponder};
+
+#[derive(Default)]
+pub struct Roots {
+    inner: RwLock<RootTable>,
+}
+
+#[derive(Default)]
+struct RootTable {
+    by_id: HashMap<String, Vec<PathBuf>>,
+    by_path: HashMap<Vec<PathBuf>, String>,
+}
+
+impl Roots {
+    /// Registers a folder and returns its stable id. Mounting the same folder twice returns the same id.
+    pub fn mount(&self, path: &Path) -> Result<String, String> {
+        self.mount_all(&[path.to_path_buf()])
+    }
+
+    /// Registers several folders under one id, searched in order like DAZ Studio's content
+    /// directories. Folders that don't exist are left out; at least one must exist.
+    pub fn mount_all(&self, paths: &[PathBuf]) -> Result<String, String> {
+        let mut canon = Vec::new();
+        let mut first_err = None;
+        for path in paths {
+            match path.canonicalize() {
+                Ok(c) if c.is_dir() => {
+                    let c = dunce(c);
+                    if !canon.contains(&c) {
+                        canon.push(c);
+                    }
+                }
+                Ok(c) => first_err = first_err.or(Some(format!("{} is not a folder", c.display()))),
+                Err(e) => first_err = first_err.or(Some(format!("{}: {e}", path.display()))),
+            }
+        }
+        if canon.is_empty() {
+            return Err(first_err.unwrap_or_else(|| "no folder to mount".into()));
+        }
+        let mut t = self.inner.write().map_err(|e| e.to_string())?;
+        if let Some(id) = t.by_path.get(&canon) {
+            return Ok(id.clone());
+        }
+        let id = format!("r{}", t.by_id.len());
+        t.by_id.insert(id.clone(), canon.clone());
+        t.by_path.insert(canon, id.clone());
+        Ok(id)
+    }
+
+    /// The file `rel` names under mount `id`: the first root that has it, or the path under the
+    /// first root when none does (so the caller reports 404). None if `rel` escapes the roots.
+    pub fn resolve(&self, id: &str, rel: &str) -> Option<PathBuf> {
+        let t = self.inner.read().ok()?;
+        let roots = t.by_id.get(id)?;
+        let candidates: Vec<PathBuf> = roots.iter().map(|root| join_inside(root, rel)).collect::<Option<_>>()?;
+        if candidates.len() > 1 {
+            if let Some(hit) = candidates.iter().find(|c| c.exists()) {
+                return Some(hit.clone());
+            }
+        }
+        candidates.into_iter().next()
+    }
+}
+
+fn join_inside(root: &Path, rel: &str) -> Option<PathBuf> {
+    let mut out = root.to_path_buf();
+    for comp in Path::new(rel).components() {
+        match comp {
+            Component::Normal(c) => out.push(c),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+                if !out.starts_with(root) {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+    }
+    out.starts_with(root).then_some(out)
+}
+
+/// Strips the verbatim prefix `canonicalize` adds on Windows so paths compare and display normally.
+pub fn dunce(p: PathBuf) -> PathBuf {
+    let s = p.to_string_lossy().into_owned();
+    match s.strip_prefix(r"\\?\") {
+        Some(rest) if !rest.starts_with("UNC") => PathBuf::from(rest),
+        _ => p,
+    }
+}
+
+pub fn handle<R: Runtime>(ctx: UriSchemeContext<'_, R>, request: Request<Vec<u8>>, responder: UriSchemeResponder) {
+    let app = ctx.app_handle().clone();
+    let path = request.uri().path().to_string();
+    std::thread::spawn(move || {
+        let roots = app.state::<Roots>();
+        responder.respond(serve(&roots, &path));
+    });
+}
+
+fn serve(roots: &Roots, uri_path: &str) -> Response<Vec<u8>> {
+    let decoded = percent_decode_str(uri_path.trim_start_matches('/')).decode_utf8_lossy().replace('\\', "/");
+    let (id, rel) = decoded.split_once('/').unwrap_or((decoded.as_str(), ""));
+    let Some(file) = roots.resolve(id, rel) else {
+        return error(StatusCode::FORBIDDEN, "path outside mounted roots");
+    };
+    match std::fs::read(&file) {
+        Ok(bytes) => {
+            let mime = mime_guess::from_path(&file).first_or_octet_stream();
+            Response::builder()
+                .status(StatusCode::OK)
+                .header(header::CONTENT_TYPE, mime.essence_str())
+                .header(header::CONTENT_LENGTH, bytes.len())
+                .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+                .header(header::CACHE_CONTROL, "no-cache")
+                .body(bytes)
+                .unwrap_or_else(|_| error(StatusCode::INTERNAL_SERVER_ERROR, "response"))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => error(StatusCode::NOT_FOUND, "not found"),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    }
+}
+
+fn error(status: StatusCode, msg: &str) -> Response<Vec<u8>> {
+    Response::builder()
+        .status(status)
+        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+        .header(header::CONTENT_TYPE, "text/plain")
+        .body(msg.as_bytes().to_vec())
+        .expect("static response")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_rejects_escape() {
+        let roots = Roots::default();
+        let dir = std::env::temp_dir();
+        let id = roots.mount(&dir).unwrap();
+        assert!(roots.resolve(&id, "a/b.png").is_some());
+        assert!(roots.resolve(&id, "a/../b.png").is_some());
+        assert!(roots.resolve(&id, "../outside.png").is_none());
+        assert!(roots.resolve(&id, "C:/Windows/win.ini").is_none());
+        assert!(roots.resolve("nope", "a.png").is_none());
+        assert_eq!(roots.mount(&dir).unwrap(), id);
+    }
+
+    #[test]
+    fn serve_decodes_spaces() {
+        let roots = Roots::default();
+        let dir = std::env::temp_dir().join("fv protocol test");
+        std::fs::create_dir_all(dir.join("sub dir")).unwrap();
+        std::fs::write(dir.join("sub dir").join("a b.txt"), b"hi").unwrap();
+        let id = roots.mount(&dir).unwrap();
+        let res = serve(&roots, &format!("/{id}/sub%20dir/a%20b.txt"));
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(res.body(), b"hi");
+        assert_eq!(serve(&roots, &format!("/{id}/missing.txt")).status(), StatusCode::NOT_FOUND);
+        assert_eq!(serve(&roots, &format!("/{id}/..%2F..%2Fx")).status(), StatusCode::FORBIDDEN);
+    }
+
+    #[test]
+    fn union_mount_searches_in_order() {
+        let base = std::env::temp_dir().join("fv union test");
+        let (a, b) = (base.join("a"), base.join("b"));
+        std::fs::create_dir_all(a.join("data")).unwrap();
+        std::fs::create_dir_all(b.join("data")).unwrap();
+        std::fs::write(a.join("data/both.txt"), b"a").unwrap();
+        std::fs::write(b.join("data/both.txt"), b"b").unwrap();
+        std::fs::write(b.join("data/only_b.txt"), b"b").unwrap();
+        let roots = Roots::default();
+        let id = roots.mount_all(&[a.clone(), base.join("missing"), b.clone()]).unwrap();
+        assert_eq!(serve(&roots, &format!("/{id}/data/both.txt")).body(), b"a");
+        assert_eq!(serve(&roots, &format!("/{id}/data/only_b.txt")).body(), b"b");
+        assert_eq!(serve(&roots, &format!("/{id}/data/none.txt")).status(), StatusCode::NOT_FOUND);
+        assert_eq!(serve(&roots, &format!("/{id}/../x")).status(), StatusCode::FORBIDDEN);
+        assert!(roots.mount_all(&[base.join("missing")]).is_err());
+    }
+}

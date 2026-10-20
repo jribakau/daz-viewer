@@ -1,0 +1,46 @@
+{
+  "name": "daz-viewer",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Real-time viewer for DAZ Studio figures and Blender models, with a progressive path tracer.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "check": "svelte-check --tsconfig ./tsconfig.app.json",
+    "samples": "node scripts/fetch-samples.mjs",
+    "assets": "cargo run -q --manifest-path src-tauri/Cargo.toml --example assets --",
+    "tauri": "tauri",
+    "rtx:build": "powershell -NoProfile -ExecutionPolicy Bypass -File native/setup.ps1",
+    "postinstall": "node scripts/copy-decoders.mjs"
+  },
+  "pnpm": {
+    "peerDependencyRules": {
+      "ignoreMissing": [
+        "xatlas-web",
+        "@pmndrs/upscaler"
+      ]
+    }
+  },
+  "dependencies": {
+    "@pmndrs/upscaler": "^0.3.0",
+    "@tauri-apps/api": "^2",
+    "@tauri-apps/plugin-dialog": "^2",
+    "oidn-web": "^0.4.0",
+    "three": "^0.186.1",
+    "three-gpu-pathtracer": "0.0.27",
+    "three-mesh-bvh": "^0.9.16"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^7.1.2",
+    "@tauri-apps/cli": "^2",
+    "@tsconfig/svelte": "^5.0.8",
+    "@types/node": "^24",
+    "@types/three": "^0.186.0",
+    "svelte": "^5.56.4",
+    "svelte-check": "^4.7.1",
+    "typescript": "~6.0.2",
+    "vite": "^8.1.1"
+  }
+}

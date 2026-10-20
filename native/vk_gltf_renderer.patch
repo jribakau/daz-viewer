@@ -1,0 +1,2070 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index aff363f..9153ddd 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -265,6 +265,11 @@ if(NVPRO2_ENABLE_nvmcp)
+   endif()
+   target_link_libraries(${PROJECT_NAME} PRIVATE nvpro2::nvmcp)
+   target_compile_definitions(${PROJECT_NAME} PRIVATE USE_NVMCP)
++  # src/frame_stream.cpp serves frames with the cpp-httplib that ships inside cpp-mcp.
++  if(TARGET mcp)
++    get_target_property(_mcp_includes mcp INTERFACE_INCLUDE_DIRECTORIES)
++    target_include_directories(${PROJECT_NAME} PRIVATE ${_mcp_includes})
++  endif()
+ endif()
+ 
+ add_project_definitions(${PROJECT_NAME})
+diff --git a/src/benchmarking.cpp b/src/benchmarking.cpp
+index 9401dfe..d4b1dbc 100644
+--- a/src/benchmarking.cpp
++++ b/src/benchmarking.cpp
+@@ -239,7 +239,9 @@ void BenchmarkController::beginHeadlessTimingIfNeeded(bool isHeadless, const Hea
+ // has passed since the previous report (whichever happens first).
+ void BenchmarkController::updateHeadlessProgressIfNeeded(const HeadlessFrameInfo& info)
+ {
+-  if(!m_headlessTimingActive)
++  // An open-ended run (--frames 0, a render server) has no last frame to report towards; the
++  // per-frame "first or last" record would otherwise be emitted every frame.
++  if(!m_headlessTimingActive || info.totalFrames == 0)
+   {
+     return;
+   }
+diff --git a/src/frame_stream.cpp b/src/frame_stream.cpp
+new file mode 100644
+index 0000000..dcf9ded
+--- /dev/null
++++ b/src/frame_stream.cpp
+@@ -0,0 +1,489 @@
++/*
++ * Copyright (c) 2026, NVIDIA CORPORATION.  All rights reserved.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ *
++ * SPDX-FileCopyrightText: Copyright (c) 2026, NVIDIA CORPORATION.
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++// httplib pulls in winsock2; it has to come before anything that includes windows.h.
++#include <httplib.h>
++
++#include <volk.h>
++
++#include "frame_stream.hpp"
++
++#include <algorithm>
++#include <atomic>
++#include <chrono>
++#include <condition_variable>
++#include <cstring>
++#include <mutex>
++#include <string>
++#include <thread>
++#include <vector>
++
++#include <nvutils/logger.hpp>
++#include <stb/stb_image_write.h>
++
++using namespace std::chrono_literals;
++
++namespace {
++
++// One host-visible buffer per frame in flight. The copy recorded in frame N is read back when the
++// ring slot comes around again: the application waits for that frame to complete before it
++// re-records the slot's command buffer, so by then the data is there.
++struct Readback
++{
++  VkBuffer       buffer{};
++  VkDeviceMemory memory{};
++  void*          mapped{};
++  VkDeviceSize   size{};
++  VkExtent2D     extent{};
++  bool           coherent{true};
++  bool           pending{false};
++};
++
++uint32_t findMemoryType(VkPhysicalDevice physicalDevice, uint32_t typeBits, VkMemoryPropertyFlags wanted, bool* found)
++{
++  VkPhysicalDeviceMemoryProperties props{};
++  vkGetPhysicalDeviceMemoryProperties(physicalDevice, &props);
++  for(uint32_t i = 0; i < props.memoryTypeCount; i++)
++  {
++    if((typeBits & (1u << i)) && (props.memoryTypes[i].propertyFlags & wanted) == wanted)
++    {
++      *found = true;
++      return i;
++    }
++  }
++  *found = false;
++  return 0;
++}
++
++}  // namespace
++
++struct FrameStream::Impl
++{
++  FrameStreamCreateInfo info;
++  nvapp::Application*   app{};
++  VkDevice              device{};
++  VkPhysicalDevice      physicalDevice{};
++  std::vector<Readback> ring;
++
++  // raw frames: application thread -> encoder thread (one slot; a frame is dropped if the
++  // encoder is still busy with the previous one)
++  std::mutex              rawMutex;
++  std::condition_variable rawCv;
++  std::vector<uint8_t>    rawPending;
++  VkExtent2D              rawExtent{};
++  bool                    rawReady{false};
++
++  // encoded frames: encoder thread -> HTTP client threads
++  std::mutex                         jpgMutex;
++  std::condition_variable            jpgCv;
++  std::shared_ptr<const std::string> jpg;
++  uint64_t                           jpgSeq{0};
++  VkExtent2D                         jpgExtent{};
++
++  std::atomic<bool>     running{false};
++  std::atomic<int>      clients{0};
++  std::atomic<uint64_t> framesRendered{0};
++  std::atomic<uint64_t> framesEncoded{0};
++  std::atomic<uint64_t> framesSent{0};
++  std::atomic<double>   renderFps{0.0};
++
++  std::thread     encoder;
++  std::thread     server;
++  httplib::Server http;
++
++  std::chrono::steady_clock::time_point lastFrame{};
++
++  void createRing(const VkExtent2D& extent);
++  void destroyRing();
++  void harvest(Readback& rb);
++  void encodeLoop();
++  void serve();
++};
++
++//--------------------------------------------------------------------------------------------------
++
++FrameStream::FrameStream(FrameStreamCreateInfo info)
++    : m_impl(std::make_unique<Impl>())
++{
++  m_impl->info = std::move(info);
++}
++
++FrameStream::~FrameStream() = default;
++
++void FrameStream::onAttach(nvapp::Application* app)
++{
++  Impl& s          = *m_impl;
++  s.app            = app;
++  s.device         = app->getDevice();
++  s.physicalDevice = app->getPhysicalDevice();
++  if(!app->isHeadless())
++  {
++    LOGW("--stream is only available in a headless run; frames are not served.\n");
++    return;
++  }
++  s.running = true;
++  s.encoder = std::thread([&s] { s.encodeLoop(); });
++  s.server  = std::thread([&s] { s.serve(); });
++}
++
++void FrameStream::onDetach()
++{
++  Impl& s = *m_impl;
++  if(s.running.exchange(false))
++  {
++    s.http.stop();
++    s.rawCv.notify_all();
++    s.jpgCv.notify_all();
++    if(s.encoder.joinable())
++      s.encoder.join();
++    if(s.server.joinable())
++      s.server.join();
++  }
++  vkDeviceWaitIdle(s.device);
++  s.destroyRing();
++}
++
++// Called by the application with the device idle (start-up, and headless resizes).
++void FrameStream::onResize(VkCommandBuffer /*cmd*/, const VkExtent2D& size)
++{
++  Impl& s = *m_impl;
++  s.destroyRing();
++  s.createRing(size);
++}
++
++// Frame pacing. A headless run has no v-sync and would otherwise spin as fast as the GPU allows;
++// the cap also keeps the renderer from starving the host while nobody is watching.
++void FrameStream::onUpdate()
++{
++  Impl& s = *m_impl;
++  if(!s.running)
++    return;
++  const int  fps    = s.clients > 0 ? std::max(1, s.info.maxFps) : std::min(std::max(1, s.info.maxFps), 10);
++  const auto period = std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(1.0 / fps));
++  auto       now    = std::chrono::steady_clock::now();
++  if(s.lastFrame.time_since_epoch().count() != 0)
++  {
++    const auto next = s.lastFrame + period;
++    if(now < next)
++    {
++      std::this_thread::sleep_until(next);
++      now = std::chrono::steady_clock::now();
++    }
++    const double dt = std::chrono::duration<double>(now - s.lastFrame).count();
++    if(dt > 0.0)
++      s.renderFps = s.renderFps * 0.9 + (1.0 / dt) * 0.1;
++  }
++  s.lastFrame = now;
++}
++
++void FrameStream::onRender(VkCommandBuffer cmd)
++{
++  Impl& s = *m_impl;
++  if(!s.running || s.ring.empty() || !s.info.image || !s.info.imageSize)
++    return;
++  const uint32_t slot = s.app->getFrameCycleIndex();
++  if(slot >= s.ring.size())
++    return;
++  Readback& rb = s.ring[slot];
++  if(rb.pending)
++  {
++    rb.pending = false;
++    s.harvest(rb);
++  }
++
++  const VkImage    image  = s.info.image();
++  const VkExtent2D extent = s.info.imageSize();
++  if(image == VK_NULL_HANDLE || extent.width == 0 || extent.height == 0)
++    return;
++  if(VkDeviceSize(extent.width) * extent.height * 4 > rb.size)
++    return;  // a resize is on its way; the ring is rebuilt in onResize
++
++  // Finish writing the image, copy it out, then hand it back to whoever uses it next.
++  VkImageMemoryBarrier2 toTransfer{
++      .sType            = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
++      .srcStageMask     = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
++      .srcAccessMask    = VK_ACCESS_2_MEMORY_WRITE_BIT,
++      .dstStageMask     = VK_PIPELINE_STAGE_2_TRANSFER_BIT,
++      .dstAccessMask    = VK_ACCESS_2_TRANSFER_READ_BIT,
++      .oldLayout        = VK_IMAGE_LAYOUT_GENERAL,
++      .newLayout        = VK_IMAGE_LAYOUT_GENERAL,
++      .image            = image,
++      .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
++  };
++  VkDependencyInfo dep{.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO, .imageMemoryBarrierCount = 1, .pImageMemoryBarriers = &toTransfer};
++  vkCmdPipelineBarrier2(cmd, &dep);
++
++  const VkBufferImageCopy2 region{
++      .sType            = VK_STRUCTURE_TYPE_BUFFER_IMAGE_COPY_2,
++      .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
++      .imageExtent      = {extent.width, extent.height, 1},
++  };
++  const VkCopyImageToBufferInfo2 copy{
++      .sType          = VK_STRUCTURE_TYPE_COPY_IMAGE_TO_BUFFER_INFO_2,
++      .srcImage       = image,
++      .srcImageLayout = VK_IMAGE_LAYOUT_GENERAL,
++      .dstBuffer      = rb.buffer,
++      .regionCount    = 1,
++      .pRegions       = &region,
++  };
++  vkCmdCopyImageToBuffer2(cmd, &copy);
++
++  VkImageMemoryBarrier2 fromTransfer = toTransfer;
++  fromTransfer.srcStageMask          = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
++  fromTransfer.srcAccessMask         = VK_ACCESS_2_TRANSFER_READ_BIT;
++  fromTransfer.dstStageMask          = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
++  fromTransfer.dstAccessMask         = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
++  const VkBufferMemoryBarrier2 toHost{
++      .sType         = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2,
++      .srcStageMask  = VK_PIPELINE_STAGE_2_TRANSFER_BIT,
++      .srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT,
++      .dstStageMask  = VK_PIPELINE_STAGE_2_HOST_BIT,
++      .dstAccessMask = VK_ACCESS_2_HOST_READ_BIT,
++      .buffer        = rb.buffer,
++      .size          = VK_WHOLE_SIZE,
++  };
++  dep.bufferMemoryBarrierCount = 1;
++  dep.pBufferMemoryBarriers    = &toHost;
++  dep.pImageMemoryBarriers     = &fromTransfer;
++  vkCmdPipelineBarrier2(cmd, &dep);
++
++  rb.extent  = extent;
++  rb.pending = true;
++  s.framesRendered++;
++}
++
++//--------------------------------------------------------------------------------------------------
++
++void FrameStream::Impl::createRing(const VkExtent2D& extent)
++{
++  if(extent.width == 0 || extent.height == 0)
++    return;
++  const VkDeviceSize size = VkDeviceSize(extent.width) * extent.height * 4;
++  ring.resize(std::max(1u, app->getFrameCycleSize()));
++  for(Readback& rb : ring)
++  {
++    const VkBufferCreateInfo bufferInfo{
++        .sType       = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
++        .size        = size,
++        .usage       = VK_BUFFER_USAGE_TRANSFER_DST_BIT,
++        .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
++    };
++    if(vkCreateBuffer(device, &bufferInfo, nullptr, &rb.buffer) != VK_SUCCESS)
++    {
++      LOGE("frame stream: could not create the readback buffer\n");
++      destroyRing();
++      return;
++    }
++    VkMemoryRequirements req{};
++    vkGetBufferMemoryRequirements(device, rb.buffer, &req);
++    // Cached host memory: the encoder reads every byte, and reads from write-combined memory
++    // are an order of magnitude slower.
++    bool     found = false;
++    uint32_t type  = findMemoryType(physicalDevice, req.memoryTypeBits,
++                                    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT, &found);
++    if(found)
++    {
++      VkPhysicalDeviceMemoryProperties props{};
++      vkGetPhysicalDeviceMemoryProperties(physicalDevice, &props);
++      rb.coherent = (props.memoryTypes[type].propertyFlags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) != 0;
++    }
++    else
++    {
++      type = findMemoryType(physicalDevice, req.memoryTypeBits,
++                            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, &found);
++      rb.coherent = true;
++    }
++    if(!found)
++    {
++      LOGE("frame stream: no host-visible memory for the readback buffer\n");
++      destroyRing();
++      return;
++    }
++    const VkMemoryAllocateInfo alloc{.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = req.size, .memoryTypeIndex = type};
++    if(vkAllocateMemory(device, &alloc, nullptr, &rb.memory) != VK_SUCCESS
++       || vkBindBufferMemory(device, rb.buffer, rb.memory, 0) != VK_SUCCESS
++       || vkMapMemory(device, rb.memory, 0, VK_WHOLE_SIZE, 0, &rb.mapped) != VK_SUCCESS)
++    {
++      LOGE("frame stream: could not allocate the readback buffer\n");
++      destroyRing();
++      return;
++    }
++    rb.size    = size;
++    rb.extent  = extent;
++    rb.pending = false;
++  }
++}
++
++void FrameStream::Impl::destroyRing()
++{
++  for(Readback& rb : ring)
++  {
++    if(rb.mapped)
++      vkUnmapMemory(device, rb.memory);
++    if(rb.buffer)
++      vkDestroyBuffer(device, rb.buffer, nullptr);
++    if(rb.memory)
++      vkFreeMemory(device, rb.memory, nullptr);
++  }
++  ring.clear();
++}
++
++// Application thread: the slot's copy has completed. Hand the pixels to the encoder unless it is
++// still busy with the previous frame, in which case this one is dropped (the next will do).
++void FrameStream::Impl::harvest(Readback& rb)
++{
++  std::unique_lock lock(rawMutex);
++  if(rawReady)
++    return;
++  const size_t bytes = size_t(rb.extent.width) * rb.extent.height * 4;
++  if(!rb.coherent)
++  {
++    const VkMappedMemoryRange range{.sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, .memory = rb.memory, .size = VK_WHOLE_SIZE};
++    vkInvalidateMappedMemoryRanges(device, 1, &range);
++  }
++  rawPending.resize(bytes);
++  std::memcpy(rawPending.data(), rb.mapped, bytes);
++  rawExtent = rb.extent;
++  rawReady  = true;
++  lock.unlock();
++  rawCv.notify_one();
++}
++
++void FrameStream::Impl::encodeLoop()
++{
++  std::vector<uint8_t> raw;
++  std::vector<uint8_t> last;
++  VkExtent2D           lastExtent{};
++  while(running)
++  {
++    VkExtent2D extent{};
++    {
++      std::unique_lock lock(rawMutex);
++      rawCv.wait(lock, [&] { return rawReady || !running; });
++      if(!running)
++        break;
++      raw.swap(rawPending);
++      extent   = rawExtent;
++      rawReady = false;
++    }
++    // A converged path trace repeats the same image frame after frame; don't re-send it.
++    if(extent.width == lastExtent.width && extent.height == lastExtent.height && raw.size() == last.size()
++       && std::memcmp(raw.data(), last.data(), raw.size()) == 0)
++      continue;
++
++    auto out = std::make_shared<std::string>();
++    out->reserve(raw.size() / 6);
++    const auto sink = [](void* context, void* data, int size) {
++      static_cast<std::string*>(context)->append(static_cast<const char*>(data), size_t(size));
++    };
++    if(stbi_write_jpg_to_func(sink, out.get(), int(extent.width), int(extent.height), 4, raw.data(), info.quality) == 0)
++    {
++      LOGW("frame stream: JPEG encoding failed\n");
++      continue;
++    }
++    last.swap(raw);
++    lastExtent = extent;
++    {
++      std::lock_guard lock(jpgMutex);
++      jpg       = std::move(out);
++      jpgExtent = extent;
++      jpgSeq++;
++    }
++    framesEncoded++;
++    jpgCv.notify_all();
++  }
++}
++
++void FrameStream::Impl::serve()
++{
++  http.set_default_headers({{"Access-Control-Allow-Origin", "*"}, {"Cache-Control", "no-store"}});
++
++  http.Get("/stream", [this](const httplib::Request&, httplib::Response& res) {
++    clients++;
++    uint64_t seen = 0;
++    res.set_content_provider(
++        "multipart/x-mixed-replace; boundary=frame",
++        [this, seen](size_t, httplib::DataSink& sink) mutable -> bool {
++          std::shared_ptr<const std::string> frame;
++          {
++            std::unique_lock lock(jpgMutex);
++            if(!jpgCv.wait_for(lock, 500ms, [&] { return jpgSeq > seen || !running; }))
++              return sink.is_writable();  // nothing new yet; keep the connection
++            if(!running)
++              return false;
++            seen  = jpgSeq;
++            frame = jpg;
++          }
++          const std::string head = "--frame\r\nContent-Type: image/jpeg\r\nContent-Length: " + std::to_string(frame->size()) + "\r\n\r\n";
++          if(!sink.write(head.data(), head.size()) || !sink.write(frame->data(), frame->size()) || !sink.write("\r\n", 2))
++            return false;
++          framesSent++;
++          return true;
++        },
++        [this](bool) { clients--; });
++  });
++
++  http.Get("/frame", [this](const httplib::Request&, httplib::Response& res) {
++    std::shared_ptr<const std::string> frame;
++    {
++      std::lock_guard lock(jpgMutex);
++      frame = jpg;
++    }
++    if(!frame)
++    {
++      res.status = 204;
++      return;
++    }
++    res.set_content(*frame, "image/jpeg");
++  });
++
++  http.Get("/size", [this](const httplib::Request& req, httplib::Response& res) {
++    const int w = req.has_param("w") ? std::atoi(req.get_param_value("w").c_str()) : 0;
++    const int h = req.has_param("h") ? std::atoi(req.get_param_value("h").c_str()) : 0;
++    if(w < 16 || h < 16 || w > 16384 || h > 16384)
++    {
++      res.status = 400;
++      res.set_content("w and h must be 16..16384", "text/plain");
++      return;
++    }
++    app->requestHeadlessResize({uint32_t(w), uint32_t(h)});
++    res.set_content("ok", "text/plain");
++  });
++
++  http.Get("/stats", [this](const httplib::Request&, httplib::Response& res) {
++    VkExtent2D extent{};
++    {
++      std::lock_guard lock(jpgMutex);
++      extent = jpgExtent;
++    }
++    const std::string body = "{\"rendered\":" + std::to_string(framesRendered.load()) + ",\"encoded\":" + std::to_string(framesEncoded.load())
++                             + ",\"sent\":" + std::to_string(framesSent.load()) + ",\"width\":" + std::to_string(extent.width)
++                             + ",\"height\":" + std::to_string(extent.height) + ",\"fps\":" + std::to_string(renderFps.load())
++                             + ",\"clients\":" + std::to_string(clients.load()) + "}";
++    res.set_content(body, "application/json");
++  });
++
++  if(!http.bind_to_port("127.0.0.1", info.port))
++  {
++    LOGE("frame stream: could not bind 127.0.0.1:%u\n", unsigned(info.port));
++    return;
++  }
++  LOGI("frame stream: http://127.0.0.1:%u/stream\n", unsigned(info.port));
++  http.listen_after_bind();
++}
+diff --git a/src/frame_stream.hpp b/src/frame_stream.hpp
+new file mode 100644
+index 0000000..1fda53a
+--- /dev/null
++++ b/src/frame_stream.hpp
+@@ -0,0 +1,72 @@
++/*
++ * Copyright (c) 2026, NVIDIA CORPORATION.  All rights reserved.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ *
++ * SPDX-FileCopyrightText: Copyright (c) 2026, NVIDIA CORPORATION.
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++#pragma once
++
++//
++// Headless frame server (--stream): a host application embeds this renderer as a render process.
++// Every frame the tonemapped output is copied to the CPU, JPEG-encoded on a worker thread and
++// pushed to HTTP clients as a multipart/x-mixed-replace (MJPEG) stream, which a browser <img>
++// displays as is. The host drives everything else (camera, scene, settings) over --mcp.
++//
++//   GET /stream         MJPEG stream of every new frame (unchanged frames are not re-sent)
++//   GET /frame          the latest frame as one image/jpeg
++//   GET /size?w=&h=     resize the offscreen viewport (applied before the next frame)
++//   GET /stats          JSON: frames rendered/sent, size, render fps, connected clients
++//
++// Headless only: there is no window, and the viewport is whatever --size and /size say.
++//
++
++#include <cstdint>
++#include <functional>
++#include <memory>
++
++#include <nvapp/application.hpp>
++
++struct FrameStreamCreateInfo
++{
++  uint16_t port{7672};
++  int      quality{92};  // JPEG quality 1-100; above 90 stb keeps full chroma
++  int      maxFps{60};   // frame-rate cap while a client is connected (10 fps without one)
++
++  // The image to stream and its size: the renderer's tonemapped output, in
++  // VK_IMAGE_LAYOUT_GENERAL after the renderer's onRender. Called on the application thread.
++  std::function<VkImage()>    image;
++  std::function<VkExtent2D()> imageSize;
++};
++
++class FrameStream : public nvapp::IAppElement
++{
++public:
++  explicit FrameStream(FrameStreamCreateInfo info);
++  ~FrameStream() override;
++
++  FrameStream(const FrameStream&)            = delete;
++  FrameStream& operator=(const FrameStream&) = delete;
++
++  void onAttach(nvapp::Application* app) override;
++  void onDetach() override;
++  void onResize(VkCommandBuffer cmd, const VkExtent2D& size) override;
++  void onUpdate() override;
++  void onRender(VkCommandBuffer cmd) override;
++
++private:
++  struct Impl;
++  std::unique_ptr<Impl> m_impl;
++};
+diff --git a/src/gltf_scene_animation.cpp b/src/gltf_scene_animation.cpp
+index 2bc6593..d2bb336 100644
+--- a/src/gltf_scene_animation.cpp
++++ b/src/gltf_scene_animation.cpp
+@@ -928,6 +928,32 @@ const MorphResult& AnimationSystem::getMorphResult(size_t morphTaskIndex) const
+ 
+ //--------------------------------------------------------------------------------------------------
+ // Find the morph result associated with a render primitive, or nullptr if it has no morph targets.
++bool AnimationSystem::setBaseGeometry(int renderPrimID, std::span<const glm::vec3> positions, std::span<const glm::vec3> normals)
++{
++  bool found  = false;
++  auto assign = [](std::vector<glm::vec3>& dst, std::span<const glm::vec3> src) {
++    if(!src.empty() && dst.size() == src.size())
++      std::copy(src.begin(), src.end(), dst.begin());
++  };
++  for(SkinTask& task : m_skinTasks)
++  {
++    if(task.renderPrimID != renderPrimID)
++      continue;
++    assign(task.basePositions, positions);
++    assign(task.baseNormals, normals);
++    found = true;
++  }
++  for(MorphResult& mr : m_morphResults)
++  {
++    if(mr.renderPrimID != renderPrimID)
++      continue;
++    assign(mr.basePositions, positions);
++    assign(mr.baseNormals, normals);
++    found = true;
++  }
++  return found;
++}
++
+ const MorphResult* AnimationSystem::findMorphResult(int renderPrimID) const
+ {
+   for(const MorphResult& mr : m_morphResults)
+diff --git a/src/gltf_scene_animation.hpp b/src/gltf_scene_animation.hpp
+index d86afe1..3193d04 100644
+--- a/src/gltf_scene_animation.hpp
++++ b/src/gltf_scene_animation.hpp
+@@ -19,6 +19,8 @@
+ 
+ #pragma once
+ 
++#include <span>
++
+ #include <cstdint>
+ #include <vector>
+ 
+@@ -105,6 +107,9 @@ public:
+   const MorphResult&                      getMorphResult(size_t morphTaskIndex) const;
+ 
+   const std::vector<SkinTask>& getSkinTasks() const { return m_skinTasks; }
++  // Live edits: replace the cached base geometry of a skinned / morphed primitive (same sizes), so
++  // the CPU fallback and later GPU buffer rebuilds agree with AnimationVk::updateBaseGeometry().
++  bool setBaseGeometry(int renderPrimID, std::span<const glm::vec3> positions, std::span<const glm::vec3> normals);
+   bool                         hasSkinning() const { return !m_skinTasks.empty(); }
+   void                         computeSkinning();
+   const SkinningResult&        getSkinningResult(size_t skinTaskIndex) const;
+diff --git a/src/gltf_scene_animation_vk.cpp b/src/gltf_scene_animation_vk.cpp
+index 9085582..1dc7c2a 100644
+--- a/src/gltf_scene_animation_vk.cpp
++++ b/src/gltf_scene_animation_vk.cpp
+@@ -589,4 +589,35 @@ void AnimationVk::dispatchAnimation(VkCommandBuffer cmd, nvvk::CmdUploaderInterf
+                          VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR);
+ }
+ 
++bool AnimationVk::updateBaseGeometry(nvvk::CmdUploaderInterface& staging,
++                                     const Scene&                scn,
++                                     int                         renderPrimID,
++                                     std::span<const glm::vec3>  positions,
++                                     std::span<const glm::vec3>  normals)
++{
++  bool found = false;
++  auto upload = [&](const nvvk::Buffer& dst, std::span<const glm::vec3> src) {
++    if(dst.buffer != VK_NULL_HANDLE && !src.empty() && dst.bufferSize == src.size_bytes())
++      NVVK_CHECK(staging.appendBuffer(dst, 0, src.size_bytes(), src.data()));
++  };
++  const auto& skinTasks = scn.animation().getSkinTasks();
++  for(size_t i = 0; i < skinTasks.size() && i < m_skinGpuData.size(); i++)
++  {
++    if(skinTasks[i].renderPrimID != renderPrimID)
++      continue;
++    upload(m_skinGpuData[i].basePositions, positions);
++    upload(m_skinGpuData[i].baseNormals, normals);
++    found = true;
++  }
++  for(size_t mi = 0; mi < m_morphGpuData.size(); mi++)
++  {
++    if(scn.animation().getMorphResult(mi).renderPrimID != renderPrimID)
++      continue;
++    upload(m_morphGpuData[mi].basePositions, positions);
++    upload(m_morphGpuData[mi].baseNormals, normals);
++    found = true;
++  }
++  return found;
++}
++
+ }  // namespace nvvkgltf
+diff --git a/src/gltf_scene_animation_vk.hpp b/src/gltf_scene_animation_vk.hpp
+index 67f4fd0..ec2f32a 100644
+--- a/src/gltf_scene_animation_vk.hpp
++++ b/src/gltf_scene_animation_vk.hpp
+@@ -19,6 +19,8 @@
+ 
+ #pragma once
+ 
++#include <span>
++
+ #include <vector>
+ #include <nvvk/resource_allocator.hpp>
+ #include <nvvk/uploader_interface.hpp>
+@@ -60,6 +62,17 @@ public:
+   void createGpuBuffers(nvvk::CmdUploaderInterface& staging, const Scene& scn);  // Upload static SSBOs
+   void destroyGpuBuffers();                                                      // Release static + workspace SSBOs
+ 
++  // --- Live edits ---
++  // Replace the static base geometry a skinned or morphed primitive is computed from (its SceneVk
++  // vertex buffers are compute outputs, rewritten from these on every dispatch). Sizes must match
++  // the buffers createGpuBuffers() made. Returns false when the primitive is neither skinned nor
++  // morphed; the caller then uploads into the SceneVk buffers directly.
++  bool updateBaseGeometry(nvvk::CmdUploaderInterface& staging,
++                          const Scene&                scn,
++                          int                         renderPrimID,
++                          std::span<const glm::vec3>  positions,
++                          std::span<const glm::vec3>  normals);
++
+   // --- Per-frame animation (call each frame when animation is active) ---
+   void dispatchAnimation(VkCommandBuffer cmd, nvvk::CmdUploaderInterface& staging, Scene& scn, const SceneVk& scnVk);
+ 
+diff --git a/src/gltf_scene_rtx.cpp b/src/gltf_scene_rtx.cpp
+index 43c806e..26b9f99 100644
+--- a/src/gltf_scene_rtx.cpp
++++ b/src/gltf_scene_rtx.cpp
+@@ -580,6 +580,28 @@ void nvvkgltf::SceneRtx::updateBottomLevelAS(VkCommandBuffer cmd, const nvvkgltf
+   }
+ }
+ 
++void nvvkgltf::SceneRtx::updateBottomLevelAS(VkCommandBuffer cmd, std::span<const uint32_t> renderPrimIDs)
++{
++  for(uint32_t primID : renderPrimIDs)
++  {
++    if(!isBlasUpdatable(primID))
++    {
++      LOGW("BLAS of primitive %u is not updatable (built without ALLOW_UPDATE); edit not visible to ray tracing\n", primID);
++      continue;
++    }
++    m_blasBuildData[primID].cmdUpdateAccelerationStructure(cmd, m_blasAccel[primID].accel, m_blasScratchBuffer.address);
++    nvvk::accelerationStructureBarrier(cmd, VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR,
++                                       VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR);
++  }
++}
++
++bool nvvkgltf::SceneRtx::isBlasUpdatable(uint32_t renderPrimID) const
++{
++  return renderPrimID < m_blasBuildData.size() && renderPrimID < m_blasAccel.size()
++         && m_blasAccel[renderPrimID].accel != VK_NULL_HANDLE
++         && (m_blasBuildData[renderPrimID].buildInfo.flags & VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR) != 0;
++}
++
+ //--------------------------------------------------------------------------------------------------
+ // Compact BLAS to reduce memory. Call after cmdBuildBottomLevelAccelerationStructure; then destroyNonCompactedBlas().
+ VkResult nvvkgltf::SceneRtx::cmdCompactBlas(VkCommandBuffer cmd)
+diff --git a/src/gltf_scene_rtx.hpp b/src/gltf_scene_rtx.hpp
+index 6374291..c9935a2 100644
+--- a/src/gltf_scene_rtx.hpp
++++ b/src/gltf_scene_rtx.hpp
+@@ -19,6 +19,8 @@
+ 
+ #pragma once
+ 
++#include <span>
++
+ 
+ #include <nvvk/acceleration_structures.hpp>
+ 
+@@ -83,6 +85,10 @@ public:
+                          const std::unordered_set<int>& dirtyRenderNodes = {});
+   // Update BLAS for morph targets and skinned primitives.
+   void updateBottomLevelAS(VkCommandBuffer cmd, const nvvkgltf::Scene& scene);
++  // In-place refit of the given render primitives' BLAS after their vertex buffers changed (live
++  // edits from a host). Primitives whose BLAS was not built with ALLOW_UPDATE are skipped.
++  void updateBottomLevelAS(VkCommandBuffer cmd, std::span<const uint32_t> renderPrimIDs);
++  [[nodiscard]] bool isBlasUpdatable(uint32_t renderPrimID) const;
+ 
+   // ---------- Destroy ----------
+   void destroy();
+diff --git a/src/main.cpp b/src/main.cpp
+index 1a3ae35..99a1049 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -46,6 +46,10 @@
+ #include "renderer.hpp"
+ #include "ui_dock_layout.hpp"
+ #include "mcp_timing.hpp"
++#include "frame_stream.hpp"
++#include "mcp_scene.hpp"
++
++#include <algorithm>
+ #ifdef USE_AGENTIC
+ #include "agentic_bridge.hpp"
+ #endif
+@@ -205,6 +209,20 @@ auto main(int argc, char** argv) -> int
+   bool useOpacityMicromap = true;
+   parameterRegistry.add({"useOpacityMicromap", "Use EXT_mesh_opacity_micromap opacity micromaps when supported"}, &useOpacityMicromap);
+ 
++  // Render server for a host application (Figure Viewer): a headless run that serves its frames
++  // over HTTP (see src/frame_stream.hpp) while the host drives it over --mcp.
++  bool     enableStream  = false;
++  uint32_t streamPort    = 7672;
++  int      streamQuality = 92;
++  int      streamFps     = 60;
++  parameterRegistry.add({"stream", "Headless only: serve the rendered frames over HTTP (MJPEG) for a host application"}, &enableStream, true);
++  parameterRegistry.add({"streamPort", "Port for the --stream endpoint (1-65535)"}, &streamPort);
++  parameterRegistry.add({"streamQuality", "JPEG quality of the --stream frames (1-100)"}, &streamQuality);
++  parameterRegistry.add({"streamFps", "Frame-rate cap of a --stream run"}, &streamFps);
++  // Live editing by a host (src/mcp_scene.cpp): keep every BLAS refittable instead of compacting it.
++  bool editable = false;
++  parameterRegistry.add({"editable", "Keep geometry refittable for live edits over --mcp (implied by --stream)"}, &editable, true);
++
+   // Don't show the profiler by default
+   auto profilerSettings  = std::make_shared<nvapp::ElementProfiler::ViewSettings>();
+   profilerSettings->show = false;
+@@ -250,6 +268,8 @@ auto main(int argc, char** argv) -> int
+   elemGltfRenderer->setAgenticBridgeRoot(agenticBridgeRoot);
+ #endif  // USE_AGENTIC
+ 
++  elemGltfRenderer->setEditable(editable || enableStream);
++
+   if(appInfo.headless)
+   {
+     elemGltfRenderer->alignMaxFramesForHeadless(appInfo.headlessFrameCount);
+@@ -533,6 +553,29 @@ auto main(int argc, char** argv) -> int
+     app.addElement(elemSequencer);
+   }
+   app.addElement(elemGltfRenderer);
++  if(enableStream)
++  {
++    if(!appInfo.headless)
++    {
++      LOGW("--stream needs --headless; ignored.\n");
++    }
++    else if(streamPort == 0 || streamPort > 65535)
++    {
++      LOGE("--streamPort %u is not a valid TCP port (1-65535); frames are not served.\n", unsigned(streamPort));
++    }
++    else
++    {
++      GltfRenderer* r = elemGltfRenderer.get();
++      // after the renderer, so the copy sees the frame it just rendered
++      app.addElement(std::make_shared<FrameStream>(FrameStreamCreateInfo{
++          .port      = uint16_t(streamPort),
++          .quality   = std::clamp(streamQuality, 1, 100),
++          .maxFps    = std::clamp(streamFps, 1, 240),
++          .image     = [r] { return r->tonemappedImage(); },
++          .imageSize = [r] { return r->renderSize(); },
++      }));
++    }
++  }
+ #ifdef USE_NVMCP
+   if(enableMcp && (mcpPort == 0 || mcpPort > 65535))
+   {
+@@ -544,6 +587,7 @@ auto main(int argc, char** argv) -> int
+   {
+     if(auto elemMcp = createTimingMcpServer({.port = uint16_t(mcpPort)}, elemGltfRenderer))
+     {
++      registerSceneMcpTools(*elemMcp, elemGltfRenderer);
+       app.addElement(elemMcp);
+     }
+   }
+diff --git a/src/mcp_scene.cpp b/src/mcp_scene.cpp
+new file mode 100644
+index 0000000..f4cb3df
+--- /dev/null
++++ b/src/mcp_scene.cpp
+@@ -0,0 +1,879 @@
++/*
++ * Copyright (c) 2026, NVIDIA CORPORATION.  All rights reserved.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ *
++ * SPDX-FileCopyrightText: Copyright (c) 2026, NVIDIA CORPORATION.
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++#ifdef USE_NVMCP
++
++#include "mcp_scene.hpp"
++
++#include <algorithm>
++#include <array>
++#include <cmath>
++#include <cstring>
++#include <cstdint>
++#include <string>
++#include <unordered_map>
++#include <unordered_set>
++#include <vector>
++
++#include <glm/gtc/quaternion.hpp>
++#include <tinygltf/json.hpp>  // nlohmann::json
++#include <nvutils/logger.hpp>
++
++#include "gltf_scene_animation.hpp"
++#include "gltf_scene_editor.hpp"
++#include "renderer.hpp"
++#include "tinygltf_utils.hpp"
++#include "ui_animation.hpp"
++
++using Json = nlohmann::json;
++
++namespace {
++
++//--------------------------------------------------------------------------------------------------
++// Id maps: host ids (extras.fvId) -> indices, rebuilt per scene load / structural change.
++
++struct PrimRef
++{
++  int mesh         = -1;
++  int primitive    = -1;
++  int renderPrimID = -1;
++};
++
++struct RestPose
++{
++  struct NodeTrs
++  {
++    std::vector<double> translation, rotation, scale, matrix;
++  };
++  std::vector<NodeTrs>             nodes;
++  std::vector<std::vector<double>> meshWeights;
++  std::unordered_set<int>          animatedNodes;  // targets of animation channels: what "stop" restores
++};
++
++struct SceneIds
++{
++  const void* scene      = nullptr;
++  uint64_t    generation = ~0ull;
++  size_t      nodeCount = 0, materialCount = 0, primCount = 0;
++
++  std::unordered_map<std::string, int>                  nodes;
++  std::unordered_map<std::string, int>                  materials;
++  std::unordered_map<std::string, std::vector<PrimRef>> prims;
++  std::vector<std::vector<int>>                         renderPrimsOfMesh;  // mesh -> render prim ids
++  std::unordered_set<int>                               joints;
++  RestPose                                              rest;
++};
++
++std::string fvIdOf(const tinygltf::Value& extras)
++{
++  if(!extras.IsObject() || !extras.Has("fvId"))
++    return {};
++  const tinygltf::Value& v = extras.Get("fvId");
++  return v.IsString() ? v.Get<std::string>() : std::string{};
++}
++
++void rebuildIds(SceneIds& ids, nvvkgltf::Scene& scene, uint64_t generation)
++{
++  const tinygltf::Model& model = scene.getModel();
++  const bool             newLoad = ids.scene != &scene || ids.generation != generation;
++  ids.scene                      = &scene;
++  ids.generation                 = generation;
++  ids.nodeCount                  = model.nodes.size();
++  ids.materialCount              = model.materials.size();
++  ids.primCount                  = scene.getRenderPrimitives().size();
++  ids.nodes.clear();
++  ids.materials.clear();
++  ids.prims.clear();
++  ids.joints.clear();
++  ids.renderPrimsOfMesh.assign(model.meshes.size(), {});
++
++  for(size_t i = 0; i < model.nodes.size(); i++)
++    if(std::string id = fvIdOf(model.nodes[i].extras); !id.empty())
++      ids.nodes.emplace(std::move(id), int(i));
++  for(size_t i = 0; i < model.materials.size(); i++)
++    if(std::string id = fvIdOf(model.materials[i].extras); !id.empty())
++      ids.materials.emplace(std::move(id), int(i));
++
++  const auto& renderPrims = scene.getRenderPrimitives();
++  for(size_t rp = 0; rp < renderPrims.size(); rp++)
++  {
++    const auto& prim = renderPrims[rp];
++    if(prim.meshID < 0 || prim.meshID >= int(model.meshes.size()) || !prim.pPrimitive)
++      continue;
++    ids.renderPrimsOfMesh[prim.meshID].push_back(int(rp));
++    const auto& mesh = model.meshes[prim.meshID];
++    int         p    = -1;
++    for(size_t k = 0; k < mesh.primitives.size(); k++)
++      if(&mesh.primitives[k] == prim.pPrimitive)
++        p = int(k);
++    if(std::string id = fvIdOf(prim.pPrimitive->extras); !id.empty())
++      ids.prims[id].push_back({prim.meshID, p, int(rp)});
++  }
++  for(const auto& skin : model.skins)
++    ids.joints.insert(skin.joints.begin(), skin.joints.end());
++
++  // The rest pose is what the file says, captured before anything here or an animation changed it.
++  if(newLoad)
++  {
++    ids.rest.nodes.resize(model.nodes.size());
++    for(size_t i = 0; i < model.nodes.size(); i++)
++    {
++      const auto& n      = model.nodes[i];
++      ids.rest.nodes[i]  = {n.translation, n.rotation, n.scale, n.matrix};
++    }
++    ids.rest.meshWeights.resize(model.meshes.size());
++    for(size_t m = 0; m < model.meshes.size(); m++)
++      ids.rest.meshWeights[m] = model.meshes[m].weights;
++    ids.rest.animatedNodes.clear();
++    for(const auto& a : model.animations)
++      for(const auto& ch : a.channels)
++        if(ch.target_node >= 0)
++          ids.rest.animatedNodes.insert(ch.target_node);
++  }
++}
++
++//--------------------------------------------------------------------------------------------------
++// Small JSON helpers. nvmcp does not enforce input schemas, so every read is checked.
++
++struct OpError
++{
++  std::string message;
++};
++
++[[noreturn]] void fail(std::string message)
++{
++  throw OpError{std::move(message)};
++}
++
++template <size_t N>
++std::vector<double> numbers(const Json& j, const char* key)
++{
++  if(!j.is_array() || j.size() != N)
++    fail(std::string("'") + key + "' must be an array of " + std::to_string(N) + " numbers");
++  std::vector<double> out(N);
++  for(size_t i = 0; i < N; i++)
++  {
++    if(!j[i].is_number())
++      fail(std::string("'") + key + "' must contain numbers");
++    out[i] = j[i].get<double>();
++  }
++  return out;
++}
++
++double number(const Json& j, const char* key)
++{
++  if(!j.is_number())
++    fail(std::string("'") + key + "' must be a number");
++  return j.get<double>();
++}
++
++bool boolean(const Json& j, const char* key)
++{
++  if(!j.is_boolean())
++    fail(std::string("'") + key + "' must be a boolean");
++  return j.get<bool>();
++}
++
++int resolveIndex(const Json& op, const std::unordered_map<std::string, int>& byId, size_t count, const char* what)
++{
++  if(auto it = op.find("id"); it != op.end())
++  {
++    if(!it->is_string())
++      fail("'id' must be a string");
++    auto found = byId.find(it->get<std::string>());
++    if(found == byId.end())
++      fail(std::string("no ") + what + " with id '" + it->get<std::string>() + "'");
++    return found->second;
++  }
++  if(auto it = op.find("index"); it != op.end())
++  {
++    if(!it->is_number_integer() || it->get<int64_t>() < 0 || it->get<int64_t>() >= int64_t(count))
++      fail(std::string("'index' is not a valid ") + what + " index");
++    return int(it->get<int64_t>());
++  }
++  fail("give 'id' or 'index'");
++}
++
++// Primitives addressed by {id} (a primitive id shared by all primitives of one host geometry) or
++// {mesh, primitive?}.
++std::vector<PrimRef> resolvePrims(const Json& op, const SceneIds& ids, const tinygltf::Model& model)
++{
++  if(auto it = op.find("id"); it != op.end())
++  {
++    if(!it->is_string())
++      fail("'id' must be a string");
++    auto found = ids.prims.find(it->get<std::string>());
++    if(found == ids.prims.end())
++      fail("no primitive with id '" + it->get<std::string>() + "'");
++    return found->second;
++  }
++  auto it = op.find("mesh");
++  if(it == op.end() || !it->is_number_integer() || it->get<int64_t>() < 0 || it->get<int64_t>() >= int64_t(model.meshes.size()))
++    fail("give 'id' or a valid 'mesh' index");
++  const int            mesh = int(it->get<int64_t>());
++  int                  only = -1;
++  std::vector<PrimRef> out;
++  if(auto p = op.find("primitive"); p != op.end())
++  {
++    if(!p->is_number_integer())
++      fail("'primitive' must be an integer");
++    only = int(p->get<int64_t>());
++  }
++  for(int rp : ids.renderPrimsOfMesh[mesh])
++    out.push_back({mesh, -1, rp});
++  if(only >= 0)
++  {
++    // render primitives of a mesh are listed in primitive order
++    if(only >= int(out.size()))
++      fail("'primitive' is out of range");
++    out = {out[only]};
++  }
++  return out;
++}
++
++//--------------------------------------------------------------------------------------------------
++// base64 (RFC 4648, padding optional) into little-endian float32 xyz triples.
++
++std::vector<glm::vec3> decodeVec3(const Json& j, const char* key)
++{
++  if(!j.is_string())
++    fail(std::string("'") + key + "' must be a base64 string");
++  const std::string& s = j.get_ref<const std::string&>();
++  static const auto  table = [] {
++    std::array<int8_t, 256> t{};
++    t.fill(-1);
++    const char* abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
++    for(int i = 0; i < 64; i++)
++      t[uint8_t(abc[i])] = int8_t(i);
++    return t;
++  }();
++  std::vector<uint8_t> bytes;
++  bytes.reserve(s.size() * 3 / 4);
++  uint32_t acc  = 0;
++  int      bits = 0;
++  for(char c : s)
++  {
++    if(c == '=' || c == '\n' || c == '\r')
++      continue;
++    const int8_t v = table[uint8_t(c)];
++    if(v < 0)
++      fail(std::string("'") + key + "' is not valid base64");
++    acc = (acc << 6) | uint32_t(v);
++    bits += 6;
++    if(bits >= 8)
++    {
++      bits -= 8;
++      bytes.push_back(uint8_t((acc >> bits) & 0xFF));
++    }
++  }
++  if(bytes.size() % sizeof(glm::vec3) != 0)
++    fail(std::string("'") + key + "' is not a whole number of float32 xyz triples");
++  std::vector<glm::vec3> out(bytes.size() / sizeof(glm::vec3));
++  std::memcpy(out.data(), bytes.data(), bytes.size());
++  return out;
++}
++
++//--------------------------------------------------------------------------------------------------
++// Ops. Each returns a JSON result and throws OpError on bad input.
++
++struct Ctx
++{
++  GltfRenderer&    renderer;
++  nvvkgltf::Scene& scene;
++  SceneIds&        ids;
++};
++
++void mergeTextureInfo(tinygltf::TextureInfo& info, const Json& j, size_t textureCount)
++{
++  if(!j.is_object())
++    fail("texture info must be an object");
++  if(auto it = j.find("index"); it != j.end())
++  {
++    if(!it->is_number_integer() || it->get<int64_t>() < -1 || it->get<int64_t>() >= int64_t(textureCount))
++      fail("texture 'index' must be an existing texture or -1");
++    info.index = int(it->get<int64_t>());
++  }
++  if(auto it = j.find("texCoord"); it != j.end())
++    info.texCoord = int(number(*it, "texCoord"));
++}
++
++// Instance-flag inputs (SceneRtx::getInstanceFlag): a change needs the TLAS instance refreshed.
++struct InstanceInputs
++{
++  std::string alphaMode;
++  bool        doubleSided, transmission, volume, diffuseTransmission;
++  bool        operator==(const InstanceInputs&) const = default;
++};
++
++InstanceInputs instanceInputs(const tinygltf::Material& m)
++{
++  return {m.alphaMode, m.doubleSided, tinygltf::utils::getTransmission(m).factor > 0.f,
++          tinygltf::utils::getVolume(m).thicknessFactor > 0.f, tinygltf::utils::getDiffuseTransmission(m).diffuseTransmissionFactor > 0.f};
++}
++
++Json opSetMaterial(Ctx& c, const Json& op)
++{
++  tinygltf::Model& model = c.scene.getModel();
++  const int        idx   = resolveIndex(op, c.ids.materials, model.materials.size(), "material");
++  auto             it    = op.find("material");
++  if(it == op.end() || !it->is_object())
++    fail("'material' must be an object");
++  const Json&         in      = *it;
++  tinygltf::Material& mat     = c.scene.editor().getMaterialForEdit(idx);
++  const auto          before  = instanceInputs(mat);
++  const size_t        texCount = model.textures.size();
++
++  if(auto pbr = in.find("pbrMetallicRoughness"); pbr != in.end())
++  {
++    if(!pbr->is_object())
++      fail("'pbrMetallicRoughness' must be an object");
++    auto& p = mat.pbrMetallicRoughness;
++    if(auto v = pbr->find("baseColorFactor"); v != pbr->end())
++      p.baseColorFactor = numbers<4>(*v, "baseColorFactor");
++    if(auto v = pbr->find("metallicFactor"); v != pbr->end())
++      p.metallicFactor = number(*v, "metallicFactor");
++    if(auto v = pbr->find("roughnessFactor"); v != pbr->end())
++      p.roughnessFactor = number(*v, "roughnessFactor");
++    if(auto v = pbr->find("baseColorTexture"); v != pbr->end())
++      mergeTextureInfo(p.baseColorTexture, *v, texCount);
++    if(auto v = pbr->find("metallicRoughnessTexture"); v != pbr->end())
++      mergeTextureInfo(p.metallicRoughnessTexture, *v, texCount);
++  }
++  if(auto v = in.find("emissiveFactor"); v != in.end())
++    mat.emissiveFactor = numbers<3>(*v, "emissiveFactor");
++  if(auto v = in.find("alphaMode"); v != in.end())
++  {
++    if(!v->is_string() || (*v != "OPAQUE" && *v != "MASK" && *v != "BLEND"))
++      fail("'alphaMode' must be OPAQUE, MASK or BLEND");
++    mat.alphaMode = v->get<std::string>();
++  }
++  if(auto v = in.find("alphaCutoff"); v != in.end())
++    mat.alphaCutoff = number(*v, "alphaCutoff");
++  if(auto v = in.find("doubleSided"); v != in.end())
++    mat.doubleSided = boolean(*v, "doubleSided");
++  if(auto v = in.find("normalTexture"); v != in.end())
++  {
++    if(!v->is_object())
++      fail("'normalTexture' must be an object");
++    if(auto s = v->find("scale"); s != v->end())
++      mat.normalTexture.scale = number(*s, "scale");
++    if(auto i = v->find("index"); i != v->end())
++    {
++      if(!i->is_number_integer() || i->get<int64_t>() < -1 || i->get<int64_t>() >= int64_t(texCount))
++        fail("texture 'index' must be an existing texture or -1");
++      mat.normalTexture.index = int(i->get<int64_t>());
++    }
++  }
++  if(auto v = in.find("occlusionTexture"); v != in.end())
++  {
++    if(!v->is_object())
++      fail("'occlusionTexture' must be an object");
++    if(auto s = v->find("strength"); s != v->end())
++      mat.occlusionTexture.strength = number(*s, "strength");
++  }
++  if(auto v = in.find("emissiveTexture"); v != in.end())
++    mergeTextureInfo(mat.emissiveTexture, *v, texCount);
++
++  // Extensions: per extension, a JSON merge patch (RFC 7386) over the current value, so a
++  // factors-only update keeps the texture entries; null removes the extension.
++  if(auto ext = in.find("extensions"); ext != in.end())
++  {
++    if(!ext->is_object())
++      fail("'extensions' must be an object");
++    for(auto e = ext->begin(); e != ext->end(); ++e)
++    {
++      if(e.value().is_null())
++      {
++        mat.extensions.erase(e.key());
++        continue;
++      }
++      if(!e.value().is_object())
++        fail("extension '" + e.key() + "' must be an object or null");
++      auto found = mat.extensions.find(e.key());
++      Json cur   = found != mat.extensions.end() ? tinygltf::utils::valueToJson(found->second) : Json::object();
++      if(!cur.is_object())
++        cur = Json::object();
++      cur.merge_patch(e.value());
++      mat.extensions[e.key()] = tinygltf::utils::valueFromJson(cur);
++      if(std::find(model.extensionsUsed.begin(), model.extensionsUsed.end(), e.key()) == model.extensionsUsed.end())
++        model.extensionsUsed.push_back(e.key());
++    }
++  }
++
++  c.scene.markMaterialDirty(idx);
++  if(!(instanceInputs(mat) == before))
++    c.scene.markRenderNodeRtxDirtyForMaterials({idx});
++  return {{"material", idx}};
++}
++
++Json opSetNode(Ctx& c, const Json& op)
++{
++  tinygltf::Model& model = c.scene.getModel();
++  const int        idx   = resolveIndex(op, c.ids.nodes, model.nodes.size(), "node");
++  auto&            editor = c.scene.editor();
++
++  const bool hasT = op.contains("translation"), hasR = op.contains("rotation"), hasS = op.contains("scale");
++  if(hasT || hasR || hasS)
++  {
++    glm::vec3 t{0.f}, s{1.f};
++    glm::quat r{1.f, 0.f, 0.f, 0.f};
++    tinygltf::utils::getNodeTRS(model.nodes[idx], t, r, s);
++    if(hasT)
++    {
++      auto v = numbers<3>(op["translation"], "translation");
++      t      = {float(v[0]), float(v[1]), float(v[2])};
++    }
++    if(hasR)
++    {
++      auto v = numbers<4>(op["rotation"], "rotation");  // glTF order: x, y, z, w
++      r      = glm::normalize(glm::quat(float(v[3]), float(v[0]), float(v[1]), float(v[2])));
++    }
++    if(hasS)
++    {
++      auto v = numbers<3>(op["scale"], "scale");
++      s      = {float(v[0]), float(v[1]), float(v[2])};
++    }
++    editor.setNodeTRS(idx, t, r, s);
++    // Joints (or anything above them) moved: skinning and the skinned BLAS must be recomputed.
++    if(c.scene.animation().hasSkinning())
++      c.renderer.requestAnimationReconcile();
++  }
++  if(auto v = op.find("visible"); v != op.end())
++  {
++    tinygltf::utils::setNodeVisibility(model.nodes[idx], {boolean(*v, "visible")});
++    editor.updateVisibility(idx);
++  }
++  return {{"node", idx}};
++}
++
++Json opSetLight(Ctx& c, const Json& op)
++{
++  tinygltf::Model& model = c.scene.getModel();
++  int              light = -1;
++  if(op.contains("id"))
++  {
++    const int node = resolveIndex(op, c.ids.nodes, model.nodes.size(), "node");
++    light          = model.nodes[node].light;
++    if(light < 0)
++      fail("node has no light");
++  }
++  else
++    light = resolveIndex(op, {}, model.lights.size(), "light");
++  tinygltf::Light& l = c.scene.editor().getLightForEdit(light);
++  if(auto v = op.find("color"); v != op.end())
++    l.color = numbers<3>(*v, "color");
++  if(auto v = op.find("intensity"); v != op.end())
++    l.intensity = std::max(0.0, number(*v, "intensity"));
++  c.scene.markLightDirty(light);
++  return {{"light", light}};
++}
++
++Json animationState(Ctx& c)
++{
++  AnimationControl& ctrl = c.renderer.editAnimationControl();
++  auto&             anim = c.scene.animation();
++  Json              out  = {{"clips", anim.getNumAnimations()}, {"clip", ctrl.currentAnimation}, {"playing", ctrl.play},
++                            {"speed", ctrl.speed},           {"loop", ctrl.loop}};
++  if(ctrl.currentAnimation >= 0 && ctrl.currentAnimation < anim.getNumAnimations())
++  {
++    const auto& info = anim.getAnimationInfo(ctrl.currentAnimation);
++    out["name"]      = info.name;
++    out["time"]      = info.currentTime;
++    out["start"]     = info.start;
++    out["end"]       = info.end;
++  }
++  return out;
++}
++
++void restorePose(Ctx& c)
++{
++  tinygltf::Model& model = c.scene.getModel();
++  const RestPose&  rest  = c.ids.rest;
++  for(size_t i = 0; i < model.nodes.size() && i < rest.nodes.size(); i++)
++  {
++    // only what animations move; transforms the host edited stay
++    if(!rest.animatedNodes.count(int(i)))
++      continue;
++    auto&       n = model.nodes[i];
++    const auto& r = rest.nodes[i];
++    if(n.translation != r.translation || n.rotation != r.rotation || n.scale != r.scale || n.matrix != r.matrix)
++    {
++      n.translation = r.translation;
++      n.rotation    = r.rotation;
++      n.scale       = r.scale;
++      n.matrix      = r.matrix;
++      c.scene.markNodeDirty(int(i));
++    }
++  }
++  for(size_t m = 0; m < model.meshes.size() && m < rest.meshWeights.size(); m++)
++  {
++    if(model.meshes[m].weights == rest.meshWeights[m])
++      continue;
++    model.meshes[m].weights = rest.meshWeights[m];
++    const auto& renderNodes = c.scene.getRenderNodes();
++    for(int rp : c.ids.renderPrimsOfMesh[m])
++      for(size_t rn = 0; rn < renderNodes.size(); rn++)
++        if(renderNodes[rn].renderPrimID == rp)
++          c.scene.markRenderNodeDirty(int(rn), false, true);
++  }
++}
++
++Json opAnimation(Ctx& c, const Json& op)
++{
++  AnimationControl& ctrl  = c.renderer.editAnimationControl();
++  auto&             anim  = c.scene.animation();
++  const int         clips = anim.getNumAnimations();
++
++  if(auto v = op.find("stop"); v != op.end() && boolean(*v, "stop"))
++  {
++    ctrl.play    = false;
++    ctrl.runOnce = ctrl.reset = ctrl.seek = false;
++    for(int i = 0; i < clips; i++)
++      anim.getAnimationInfo(i).reset();
++    restorePose(c);
++    c.renderer.requestAnimationReconcile();
++    return animationState(c);
++  }
++
++  const bool wantsClip = op.contains("clip") || op.contains("time") || op.contains("play") || op.contains("reset");
++  if(wantsClip && clips == 0)
++    fail("the scene has no animations");
++
++  if(auto v = op.find("clip"); v != op.end())
++  {
++    int clip = -1;
++    if(v->is_number_integer())
++      clip = int(v->get<int64_t>());
++    else if(v->is_string())
++      for(int i = 0; i < clips; i++)
++        if(anim.getAnimationInfo(i).name == v->get<std::string>())
++          clip = i;
++    if(clip < 0 || clip >= clips)
++      fail("'clip' is not a valid animation index or name");
++    if(clip != ctrl.currentAnimation)
++    {
++      ctrl.currentAnimation = clip;
++      anim.getAnimationInfo(clip).reset();
++      ctrl.seek = true;  // show the new clip's first frame even while paused
++    }
++  }
++  if(auto v = op.find("speed"); v != op.end())
++    ctrl.speed = float(number(*v, "speed"));
++  if(auto v = op.find("loop"); v != op.end())
++    ctrl.loop = boolean(*v, "loop");
++  if(auto v = op.find("reset"); v != op.end() && boolean(*v, "reset"))
++    ctrl.reset = true;
++  if(auto v = op.find("time"); v != op.end())
++  {
++    if(ctrl.currentAnimation < 0 || ctrl.currentAnimation >= clips)
++      ctrl.currentAnimation = 0;
++    auto& info       = anim.getAnimationInfo(ctrl.currentAnimation);
++    info.currentTime = std::clamp(float(number(*v, "time")), info.start, info.end);
++    ctrl.seek        = true;  // evaluate at exactly this time on the next frame
++  }
++  if(auto v = op.find("play"); v != op.end())
++    ctrl.play = boolean(*v, "play");
++  return animationState(c);
++}
++
++void markMeshRenderNodes(Ctx& c, int mesh)
++{
++  const auto& renderNodes = c.scene.getRenderNodes();
++  for(int rp : c.ids.renderPrimsOfMesh[mesh])
++    for(size_t rn = 0; rn < renderNodes.size(); rn++)
++      if(renderNodes[rn].renderPrimID == rp)
++        c.scene.markRenderNodeDirty(int(rn), false, true);
++}
++
++Json opSetMorphWeights(Ctx& c, const Json& op)
++{
++  tinygltf::Model&        model = c.scene.getModel();
++  std::unordered_set<int> meshes;
++  for(const PrimRef& p : resolvePrims(op, c.ids, model))
++    meshes.insert(p.mesh);
++  auto w = op.find("weights");
++  if(w == op.end() || !w->is_array())
++    fail("'weights' must be an array of numbers");
++  for(int m : meshes)
++  {
++    auto& weights = model.meshes[m].weights;
++    if(weights.empty())
++      fail("mesh " + std::to_string(m) + " has no morph weights; it was loaded without morph targets");
++    if(w->size() != weights.size())
++      fail("mesh " + std::to_string(m) + " has " + std::to_string(weights.size()) + " morph targets, got "
++           + std::to_string(w->size()) + " weights");
++    for(size_t i = 0; i < weights.size(); i++)
++    {
++      if(!(*w)[i].is_number())
++        fail("'weights' must contain numbers");
++      weights[i] = (*w)[i].get<double>();
++    }
++    markMeshRenderNodes(c, m);
++  }
++  c.renderer.requestAnimationReconcile();
++  return {{"meshes", meshes.size()}};
++}
++
++Json opSetVertices(Ctx& c, const Json& op)
++{
++  if(!c.renderer.isEditable())
++    fail("vertex edits need an --editable (or --stream) session");
++  tinygltf::Model&             model = c.scene.getModel();
++  const std::vector<PrimRef>   prims = resolvePrims(op, c.ids, model);
++  auto                         pos   = op.find("positions");
++  if(pos == op.end())
++    fail("'positions' is required");
++  std::vector<glm::vec3> positions = decodeVec3(*pos, "positions");
++  std::vector<glm::vec3> normals;
++  if(auto n = op.find("normals"); n != op.end() && !n->is_null())
++  {
++    normals = decodeVec3(*n, "normals");
++    if(normals.size() != positions.size())
++      fail("'normals' and 'positions' differ in length");
++  }
++  const auto& renderPrims = c.scene.getRenderPrimitives();
++  for(const PrimRef& p : prims)
++    if(renderPrims[p.renderPrimID].vertexCount != int(positions.size()))
++      fail("primitive has " + std::to_string(renderPrims[p.renderPrimID].vertexCount) + " vertices, got "
++           + std::to_string(positions.size()));
++  for(size_t i = 0; i < prims.size(); i++)
++  {
++    GltfRenderer::VertexUpload u;
++    u.renderPrimID = prims[i].renderPrimID;
++    if(i + 1 == prims.size())
++    {
++      u.positions = std::move(positions);
++      u.normals   = std::move(normals);
++    }
++    else
++    {
++      u.positions = positions;
++      u.normals   = normals;
++    }
++    c.renderer.queueVertexUpload(std::move(u));
++  }
++  return {{"primitives", prims.size()}};
++}
++
++Json applyOp(Ctx& c, const std::string& name, const Json& op)
++{
++  if(name == "set_material")
++    return opSetMaterial(c, op);
++  if(name == "set_node")
++    return opSetNode(c, op);
++  if(name == "set_light")
++    return opSetLight(c, op);
++  if(name == "animation")
++    return opAnimation(c, op);
++  if(name == "set_morph_weights")
++    return opSetMorphWeights(c, op);
++  if(name == "set_vertices")
++    return opSetVertices(c, op);
++  fail("unknown op '" + name + "'");
++}
++
++Json sceneInfo(Ctx& c)
++{
++  const tinygltf::Model& model = c.scene.getModel();
++  const auto&            anim  = c.scene.animation();
++  Json                   nodes = Json::array();
++  for(size_t i = 0; i < model.nodes.size(); i++)
++  {
++    const auto& n  = model.nodes[i];
++    std::string id = fvIdOf(n.extras);
++    nodes.push_back({{"index", i},
++                     {"id", id.empty() ? Json(nullptr) : Json(id)},
++                     {"name", n.name},
++                     {"mesh", n.mesh},
++                     {"skin", n.skin},
++                     {"light", n.light},
++                     {"visible", tinygltf::utils::getNodeVisibility(n).visible}});
++  }
++  Json materials = Json::array();
++  for(size_t i = 0; i < model.materials.size(); i++)
++  {
++    const auto& m  = model.materials[i];
++    std::string id = fvIdOf(m.extras);
++    materials.push_back({{"index", i}, {"id", id.empty() ? Json(nullptr) : Json(id)}, {"name", m.name}, {"alphaMode", m.alphaMode}});
++  }
++  std::unordered_set<int> skinned, morphed;
++  for(const auto& t : anim.getSkinTasks())
++    skinned.insert(t.renderPrimID);
++  for(uint32_t p : anim.getMorphPrimitives())
++    morphed.insert(int(p));
++  Json        meshes      = Json::array();
++  const auto& renderPrims = c.scene.getRenderPrimitives();
++  for(size_t m = 0; m < model.meshes.size(); m++)
++  {
++    Json prims = Json::array();
++    for(int rp : c.ids.renderPrimsOfMesh[m])
++    {
++      const auto& prim = renderPrims[rp];
++      std::string id   = prim.pPrimitive ? fvIdOf(prim.pPrimitive->extras) : std::string{};
++      prims.push_back({{"renderPrim", rp},
++                       {"id", id.empty() ? Json(nullptr) : Json(id)},
++                       {"material", prim.pPrimitive ? prim.pPrimitive->material : -1},
++                       {"vertexCount", prim.vertexCount},
++                       {"targets", prim.pPrimitive ? prim.pPrimitive->targets.size() : 0},
++                       {"skinned", skinned.count(rp) != 0},
++                       {"morphed", morphed.count(rp) != 0},
++                       {"blasUpdatable", c.renderer.isBlasUpdatable(uint32_t(rp))}});
++    }
++    meshes.push_back({{"index", m}, {"name", model.meshes[m].name}, {"weights", model.meshes[m].weights.size()}, {"primitives", prims}});
++  }
++  Json animations = Json::array();
++  for(int i = 0; i < anim.getNumAnimations(); i++)
++  {
++    const auto& info = anim.getAnimationInfo(i);
++    animations.push_back({{"index", i}, {"name", info.name}, {"start", info.start}, {"end", info.end}});
++  }
++  Json lights = Json::array();
++  for(size_t i = 0; i < model.lights.size(); i++)
++    lights.push_back({{"index", i}, {"type", model.lights[i].type}, {"color", model.lights[i].color}, {"intensity", model.lights[i].intensity}});
++  return {{"editable", c.renderer.isEditable()},
++          {"nodes", nodes},
++          {"materials", materials},
++          {"meshes", meshes},
++          {"animations", animations},
++          {"lights", lights},
++          {"animation", animationState(c)}};
++}
++
++}  // namespace
++
++//--------------------------------------------------------------------------------------------------
++
++void registerSceneMcpTools(nvmcp::Element& mcp, const std::shared_ptr<GltfRenderer>& renderer)
++{
++  const std::weak_ptr<GltfRenderer> weak = renderer;
++  auto                              ids  = std::make_shared<SceneIds>();
++
++  // Runs `body` with a resolved context, turning bad input into a tool error.
++  auto withScene = [weak, ids](std::string_view payload, auto&& body) -> nvmcp::ToolResult {
++    auto r = weak.lock();
++    if(!r)
++      return nvmcp::ToolResult::error(R"({"error":"renderer is shutting down"})");
++    nvvkgltf::Scene* scene = r->editScene();
++    if(!scene || !scene->valid())
++      return nvmcp::ToolResult::error(R"({"error":"no scene is loaded"})");
++    const Json input = payload.empty() ? Json::object() : Json::parse(payload, nullptr, /*allow_exceptions=*/false);
++    if(input.is_discarded() || !input.is_object())
++      return nvmcp::ToolResult::error(R"({"error":"arguments must be a JSON object"})");
++    const tinygltf::Model& model = scene->getModel();
++    if(ids->scene != scene || ids->generation != r->sceneGeneration() || ids->nodeCount != model.nodes.size()
++       || ids->materialCount != model.materials.size() || ids->primCount != scene->getRenderPrimitives().size())
++      rebuildIds(*ids, *scene, r->sceneGeneration());
++    Ctx c{*r, *scene, *ids};
++    try
++    {
++      return nvmcp::ToolResult::success(body(c, input).dump());
++    }
++    catch(const OpError& e)
++    {
++      return nvmcp::ToolResult::error(Json{{"error", e.message}}.dump());
++    }
++    catch(const std::exception& e)
++    {
++      return nvmcp::ToolResult::error(Json{{"error", e.what()}}.dump());
++    }
++  };
++
++  mcp.registerTool({
++      .name        = "vk_gltf_scene_info",
++      .description = "Describe the loaded scene for live editing: nodes, materials, meshes with their primitives "
++                     "(render primitive id, host id from extras.fvId, vertex count, skinned, morphed, whether the "
++                     "BLAS can be refit), animations, lights and the animation state.",
++      .handler     = [withScene](std::string_view p) { return withScene(p, [](Ctx& c, const Json&) { return sceneInfo(c); }); },
++      .annotations = {.readOnlyHint = true, .destructiveHint = false, .idempotentHint = true, .openWorldHint = false},
++      .runOnApplicationThread = true,
++  });
++
++  mcp.registerTool({
++      .name        = "vk_gltf_edit",
++      .description = "Apply several live edits in order, all visible in the same frame. Each op is {\"op\": "
++                     "\"set_material\"|\"set_node\"|\"set_light\"|\"animation\"|\"set_morph_weights\"|\"set_vertices\", "
++                     "...the same fields as the single tool}. A failing op is reported and the rest still apply.",
++      .inputSchema = R"({"type":"object","properties":{"ops":{"type":"array","items":{"type":"object"}}},"required":["ops"]})",
++      .handler =
++          [withScene](std::string_view p) {
++            return withScene(p, [](Ctx& c, const Json& in) {
++              auto ops = in.find("ops");
++              if(ops == in.end() || !ops->is_array())
++                fail("'ops' must be an array");
++              Json   results = Json::array();
++              size_t applied = 0;
++              for(const Json& op : *ops)
++              {
++                try
++                {
++                  if(!op.is_object() || !op.contains("op") || !op["op"].is_string())
++                    fail("each op needs an \"op\" name");
++                  Json r = applyOp(c, op["op"].get<std::string>(), op);
++                  r["ok"] = true;
++                  results.push_back(std::move(r));
++                  applied++;
++                }
++                catch(const OpError& e)
++                {
++                  results.push_back({{"ok", false}, {"error", e.message}});
++                }
++              }
++              return Json{{"applied", applied}, {"results", results}};
++            });
++          },
++      .annotations            = {.readOnlyHint = false, .destructiveHint = false, .idempotentHint = true, .openWorldHint = false},
++      .runOnApplicationThread = true,
++  });
++
++  struct Single
++  {
++    const char* tool;
++    const char* op;
++    const char* description;
++  };
++  const Single singles[] = {
++      {"vk_gltf_set_material", "set_material",
++       "Merge a partial glTF material into material {id|index}: pbrMetallicRoughness factors, emissiveFactor, "
++       "alphaMode, alphaCutoff, doubleSided, normalTexture.scale, and extensions (merge patch per extension; null "
++       "removes it). Texture indices must already exist in the scene."},
++      {"vk_gltf_set_node", "set_node", "Set a node's visible flag and/or local translation, rotation (x,y,z,w) and scale."},
++      {"vk_gltf_set_light", "set_light", "Set a punctual light's color and/or intensity, by light index or by the id of its node."},
++      {"vk_gltf_animation", "animation",
++       "Control playback: clip (index or name), time (seconds, evaluated exactly), play, speed, loop, reset, stop "
++       "(stop restores the pose the scene was loaded with). Returns the state."},
++      {"vk_gltf_set_morph_weights", "set_morph_weights", "Set all morph target weights of the mesh owning primitive {id} or of {mesh}."},
++      {"vk_gltf_set_vertices", "set_vertices",
++       "Replace vertex positions (and normals) of primitive {id} (all primitives sharing it) or {mesh, primitive?}: "
++       "base64 little-endian float32 xyz, one per vertex. Skinned or morphed primitives get new base geometry."},
++  };
++  for(const Single& s : singles)
++  {
++    const std::string opName = s.op;
++    mcp.registerTool({
++        .name        = s.tool,
++        .description = s.description,
++        .inputSchema = R"({"type":"object"})",
++        .handler = [withScene, opName](std::string_view p) { return withScene(p, [&](Ctx& c, const Json& in) { return applyOp(c, opName, in); }); },
++        .annotations            = {.readOnlyHint = false, .destructiveHint = false, .idempotentHint = true, .openWorldHint = false},
++        .runOnApplicationThread = true,
++    });
++  }
++}
++
++#endif  // USE_NVMCP
+diff --git a/src/mcp_scene.hpp b/src/mcp_scene.hpp
+new file mode 100644
+index 0000000..20a6b0c
+--- /dev/null
++++ b/src/mcp_scene.hpp
+@@ -0,0 +1,53 @@
++/*
++ * Copyright (c) 2026, NVIDIA CORPORATION.  All rights reserved.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ *
++ * SPDX-FileCopyrightText: Copyright (c) 2026, NVIDIA CORPORATION.
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++#pragma once
++
++//
++// Live scene editing over --mcp, for a host application that keeps its own copy of the scene
++// (Figure Viewer) and mirrors its edits here instead of reloading the file.
++//
++// Objects are addressed by index or by the id the host wrote into `extras.fvId` of nodes,
++// materials and mesh primitives when it exported the scene. Tools:
++//
++//   vk_gltf_scene_info          ids, nodes, materials, meshes/primitives, animations, lights, state
++//   vk_gltf_edit {ops:[...]}    several edits applied in order, landing in the same frame
++//   vk_gltf_set_material        {id|index, material: partial glTF material (factors, alpha, extensions)}
++//   vk_gltf_set_node            {id|index, visible?, translation?, rotation? (xyzw), scale?}
++//   vk_gltf_set_light           {id (node) | index (light), color?, intensity?}
++//   vk_gltf_animation           {clip?, time?, play?, speed?, loop?, reset?, stop?}
++//   vk_gltf_set_morph_weights   {id (primitive) | mesh, weights:[...]}
++//   vk_gltf_set_vertices        {id (primitive) | mesh, primitive?, positions: base64 f32 xyz, normals?: base64}
++//
++// Each op inside vk_gltf_edit is one of the single tools' inputs plus "op": "set_material" |
++// "set_node" | "set_light" | "animation" | "set_morph_weights" | "set_vertices".
++//
++
++#ifdef USE_NVMCP
++
++#include <memory>
++
++#include <nvmcp/element_mcp.hpp>
++
++class GltfRenderer;
++
++// Register the tools on `mcp` (before the element is added to the application).
++void registerSceneMcpTools(nvmcp::Element& mcp, const std::shared_ptr<GltfRenderer>& renderer);
++
++#endif  // USE_NVMCP
+diff --git a/src/mcp_timing.cpp b/src/mcp_timing.cpp
+index 5eeae69..4b33eee 100644
+--- a/src/mcp_timing.cpp
++++ b/src/mcp_timing.cpp
+@@ -236,7 +236,9 @@ std::shared_ptr<nvmcp::Element> createTimingMcpServer(const McpTimingCreateInfo&
+                       "them changes nothing. The ones that take effect live, and that a timing run should pin, "
+                       "are: ptAdaptiveSampling (false, for a fixed-cost frame), ptSamples, ptTechnique, ptUseSER, "
+                       "ptOptimalShader, dlssEnable, ptMaxDepth, ptMaxFrames, and envSystem (not None -- that "
+-                      "removes all environment light).",
++                      "removes all environment light). For live scene editing (materials, nodes, lights, "
++                      "animation, morph weights, vertices) read vk_gltf_scene_info and batch edits with "
++                      "vk_gltf_edit.",
+       .port         = info.port,
+   });
+ 
+diff --git a/src/renderer.cpp b/src/renderer.cpp
+index 670fbb4..ecf11d5 100644
+--- a/src/renderer.cpp
++++ b/src/renderer.cpp
+@@ -210,7 +210,8 @@ GltfRenderer::GltfRenderer(nvutils::ParameterRegistry* paramReg, const nvutils::
+                   "Compile gltf_pathtrace.slang with GLTF_USE_* gates specialized per scene "
+                   "(no runtime MAT_EXT_* changes; triggers shader recompile on scene/material change). Default off."},
+                  &m_resources.settings.optimalShader, Persist::eYes);
+-  m_settings.add({"useSolidBackground", "Use solid color background"}, &m_resources.settings.useSolidBackground, Persist::eYes, true);
++  // A value rather than a trigger, so a host can turn it off again over MCP (triggers aren't exposed there).
++  m_settings.add({"useSolidBackground", "Use solid color background"}, &m_resources.settings.useSolidBackground, Persist::eYes);
+   m_settings.addVector({"solidBackgroundColor", "Solid Background Color"}, &m_resources.settings.solidBackgroundColor, Persist::eYes);
+   m_settings.add({"ptMaxFrames", "Maximum number of iterations"}, &m_resources.settings.maxFrames, Persist::eYes);
+   // Not persisted: a scripted or headless run must not change what the next interactive session plays.
+@@ -1374,6 +1375,7 @@ void GltfRenderer::onRender(VkCommandBuffer cmd)
+   // Check for changes
+   bool changed{false};
+   changed |= interactivityAnimationApplied;
++  changed |= applyPendingSceneEdits(cmd);  // Host edits (vertex uploads); before animation so it composes on top
+   changed |= updateAnimation(cmd);  // Update the animation
+   changed |= updateSceneChanges(cmd);
+   if(changed)
+@@ -3071,6 +3073,9 @@ bool GltfRenderer::createScene(const std::filesystem::path& sceneFilename)
+ //
+ void GltfRenderer::finalizeSceneSetup(const std::filesystem::path& filename)
+ {
++  ++m_sceneGeneration;
++  m_pendingVertexUploads.clear();
++  m_pendingAnimReconcile = false;
+   // Scene object is set, we can create the Vulkan scene
+   createVulkanScene();
+   if(ui::animation::hasPlayableAnimation(m_resources.getScene()))
+@@ -3517,7 +3522,8 @@ void GltfRenderer::createVulkanScene()
+ void GltfRenderer::buildAccelerationStructures()
+ {
+   // Skip BLAS compaction for animated scenes to avoid freezing mesh positions; only static scenes are compacted.
+-  const bool isAnimated = m_resources.getScene() && m_resources.getScene()->animation().hasAnimation();
++  // An editable (host-driven) session refits geometry in place too, so it never compacts.
++  const bool isAnimated = m_editable || (m_resources.getScene() && m_resources.getScene()->animation().hasAnimation());
+   VkBuildAccelerationStructureFlagsKHR flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
+   flags |= isAnimated ? VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR : VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_COMPACTION_BIT_KHR;
+ 
+@@ -4162,8 +4168,12 @@ bool GltfRenderer::updateAnimation(VkCommandBuffer cmd)
+     nvvkgltf::AnimationInfo& animInfo  = scn.animation().getAnimationInfo(animCtrl.currentAnimation);
+     if(animCtrl.isReset())
+       animInfo.reset();
+-    else
+-      animInfo.incrementTime(deltaTime);
++    else if(!animCtrl.seek)
++    {
++      animInfo.incrementTime(deltaTime, animCtrl.loop);
++      if(!animCtrl.loop && animInfo.currentTime >= animInfo.end)
++        animCtrl.play = false;
++    }
+ 
+     // Evaluate animation channels (marks Scene nodes dirty internally; also marks
+     // render nodes for skins whose joints moved, and materials/lights for pointer channels)
+@@ -4175,12 +4185,98 @@ bool GltfRenderer::updateAnimation(VkCommandBuffer cmd)
+ 
+     animCtrl.clearStates();
+     reconcileAnimationGpuState(cmd);
++    m_pendingAnimReconcile = false;
++    return true;
++  }
++
++  // A host changed joint transforms or morph weights without an animation playing.
++  if(m_pendingAnimReconcile)
++  {
++    m_pendingAnimReconcile = false;
++    auto timerSection      = m_profilerGpuTimer.cmdFrameSection(cmd, "Live edit reconcile");
++    reconcileAnimationGpuState(cmd);
+     return true;
+   }
+ 
+   return false;
+ }
+ 
++//--------------------------------------------------------------------------------------------------
++// Apply vertex uploads queued by a host (queueVertexUpload). Skinned / morphed primitives get new
++// base geometry and are recomputed by the reconcile that follows in updateAnimation(); static ones
++// are copied into their vertex buffers here and their BLAS refit in place. The render nodes are
++// marked so the TLAS is refit on either transform path.
++bool GltfRenderer::applyPendingSceneEdits(VkCommandBuffer cmd)
++{
++  if(m_pendingVertexUploads.empty())
++    return false;
++  nvvkgltf::Scene* scn = m_resources.getScene();
++  if(!scn || !scn->valid())
++  {
++    m_pendingVertexUploads.clear();
++    return false;
++  }
++
++  auto                  timerSection = m_profilerGpuTimer.cmdFrameSection(cmd, "Live vertex edits");
++  const auto&           vertexBufs   = m_resources.sceneVk.vertexBuffers();
++  const auto&           renderNodes  = scn->getRenderNodes();
++  std::vector<uint32_t> staticPrims;
++  bool                  any = false;
++
++  for(VertexUpload& u : m_pendingVertexUploads)
++  {
++    if(u.renderPrimID < 0 || u.renderPrimID >= int(vertexBufs.size()))
++      continue;
++    const std::span<const glm::vec3> pos(u.positions);
++    const std::span<const glm::vec3> nrm(u.normals);
++    if(m_resources.animationVk.updateBaseGeometry(m_resources.staging, *scn, u.renderPrimID, pos, nrm))
++    {
++      scn->animation().setBaseGeometry(u.renderPrimID, pos, nrm);
++      m_pendingAnimReconcile = true;
++    }
++    else
++    {
++      const auto& vb = vertexBufs[u.renderPrimID];
++      if(vb.position.buffer == VK_NULL_HANDLE || vb.position.bufferSize != pos.size_bytes())
++      {
++        LOGW("Vertex upload for primitive %d: %zu positions do not match the buffer; skipped\n", u.renderPrimID, pos.size());
++        continue;
++      }
++      NVVK_CHECK(m_resources.staging.appendBuffer(vb.position, 0, pos.size_bytes(), pos.data()));
++      if(!nrm.empty() && vb.normal.buffer != VK_NULL_HANDLE && vb.normal.bufferSize == nrm.size_bytes())
++        NVVK_CHECK(m_resources.staging.appendBuffer(vb.normal, 0, nrm.size_bytes(), nrm.data()));
++      staticPrims.push_back(uint32_t(u.renderPrimID));
++    }
++    for(size_t rn = 0; rn < renderNodes.size(); rn++)
++      if(renderNodes[rn].renderPrimID == u.renderPrimID)
++        scn->markRenderNodeDirty(int(rn), /*forVk=*/false, /*forRtx=*/true);
++    any = true;
++  }
++  m_pendingVertexUploads.clear();
++
++  if(!staticPrims.empty())
++  {
++    // The previous frame's readers of these buffers (raster, ray tracing, AS builds) before the copy,
++    nvvk::cmdMemoryBarrier(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_2_COPY_BIT,
++                           VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT
++                               | VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR,
++                           VK_ACCESS_2_TRANSFER_WRITE_BIT);
++    m_resources.staging.cmdUploadAppended(cmd);
++    // then the copy before the BLAS refit and this frame's readers.
++    nvvk::cmdMemoryBarrier(cmd, VK_PIPELINE_STAGE_2_COPY_BIT,
++                           VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR | VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT
++                               | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_RAY_TRACING_SHADER_BIT_KHR,
++                           VK_ACCESS_2_TRANSFER_WRITE_BIT,
++                           VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_2_SHADER_READ_BIT
++                               | VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT);
++    m_resources.sceneRtx.updateBottomLevelAS(cmd, staticPrims);
++    // BLAS refits finish before the TLAS refit reads them.
++    nvvk::accelerationStructureBarrier(cmd, VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR,
++                                       VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR);
++  }
++  return any;
++}
++
+ void GltfRenderer::reconcileAnimationGpuState(VkCommandBuffer cmd)
+ {
+   nvvkgltf::Scene&    scn    = *m_resources.getScene();
+diff --git a/src/renderer.hpp b/src/renderer.hpp
+index dee9ef8..e3c58d8 100644
+--- a/src/renderer.hpp
++++ b/src/renderer.hpp
+@@ -335,6 +335,34 @@ public:
+   [[nodiscard]] bool loadHdrEnvironment(const std::filesystem::path& filename);
+   [[nodiscard]] bool loadSceneFile(const std::filesystem::path& filename);
+ 
++  // The tonemapped output and its size, for the headless frame stream (src/frame_stream.hpp). The
++  // image is in VK_IMAGE_LAYOUT_GENERAL once onRender() has recorded the frame.
++  VkImage    tonemappedImage() const { return m_resources.gBuffers.getColorImage(Resources::eImgTonemapped); }
++  VkExtent2D renderSize() const { return m_resources.gBuffers.getSize(); }
++
++  // Live-edit surface for a host application (src/mcp_scene.cpp). Application thread only.
++  nvvkgltf::Scene*  editScene() { return m_resources.getScene(); }
++  AnimationControl& editAnimationControl() { return m_resources.animationControl; }
++  bool              isBlasUpdatable(uint32_t renderPrimID) const { return m_resources.sceneRtx.isBlasUpdatable(renderPrimID); }
++  // --editable (implied by --stream): every BLAS keeps ALLOW_UPDATE and is never compacted, so
++  // geometry edits can refit in place. Must be set before the scene loads.
++  void setEditable(bool editable) { m_editable = editable; }
++  bool isEditable() const { return m_editable; }
++  // Re-run skinning / morphing and the BLAS + TLAS refit on the next frame, even when no animation
++  // plays (joint transforms or morph weights changed).
++  void requestAnimationReconcile() { m_pendingAnimReconcile = true; }
++  // Bumped on every scene load, so a host's cached ids can tell scenes apart.
++  uint64_t sceneGeneration() const { return m_sceneGeneration; }
++  struct VertexUpload
++  {
++    int                    renderPrimID = -1;
++    std::vector<glm::vec3> positions;
++    std::vector<glm::vec3> normals;  // empty: keep the current normals
++  };
++  // New vertex positions (and normals) for one render primitive, applied at the start of the next
++  // frame's render. Skinned / morphed primitives get new base geometry; others are copied directly.
++  void queueVertexUpload(VertexUpload&& upload) { m_pendingVertexUploads.push_back(std::move(upload)); }
++
+   /// Write the current scene to `filename`; backs --savefile, so it is reachable from the command
+   /// line, a benchmark sequence and nvpro_set_parameters through the same single registration the
+   /// load parameters use. Application thread only: it reads scene and model state.
+@@ -412,6 +440,12 @@ private:
+   // common tail of updateAnimation() (UI-driven single clip) and updateInteractivityGraphs()
+   // (KHR_interactivity-driven, possibly several clips at once via animation/start).
+   void reconcileAnimationGpuState(VkCommandBuffer cmd);
++  // Live edits queued by the host (vertex uploads, reconcile requests); see queueVertexUpload().
++  bool                      applyPendingSceneEdits(VkCommandBuffer cmd);
++  bool                      m_editable{false};
++  bool                      m_pendingAnimReconcile{false};
++  uint64_t                  m_sceneGeneration{0};
++  std::vector<VertexUpload> m_pendingVertexUploads;
+   // KHR_interactivity: ticks the scene's default behavior graph instance, then applies any
+   // animation/start-driven pose changes it computed this tick (via reconcileAnimationGpuState()).
+   // pointer/set's glTF-model writes flow through Scene::markNodeDirty/markMaterialDirty and are
+diff --git a/src/ui_animation.hpp b/src/ui_animation.hpp
+index d5b9d05..3b0d951 100644
+--- a/src/ui_animation.hpp
++++ b/src/ui_animation.hpp
+@@ -57,6 +57,8 @@ struct AnimationControl
+   float speed            = 1.0F;   // Playback multiplier
+   int   currentAnimation = 0;      // Index into AnimationSystem clips
+   bool  showStrip        = false;  // Viewport Animation Strip overlay visible (auto-enabled on animated scene load)
++  bool  loop             = true;   // Wrap at the clip end; false stops playback there
++  bool  seek             = false;  // One-shot: evaluate the clip at its current time without advancing it
+ 
+   // Domain actions (used by the Animation Strip widget and keyboard shortcut)
+   void togglePlay() { play = !play; }
+@@ -73,12 +75,12 @@ struct AnimationControl
+   void scrubTo(float time, nvvkgltf::Scene* scene);
+ 
+   // Queries consumed by the animation update path
+-  [[nodiscard]] bool  doAnimation() const { return play || runOnce || reset; }
++  [[nodiscard]] bool  doAnimation() const { return play || runOnce || reset || seek; }
+   [[nodiscard]] float deltaTime() const;
+   [[nodiscard]] bool  isReset() const { return reset; }
+ 
+   // Called by the animation update path after consuming a one-shot step/reset.
+-  void clearStates() { runOnce = reset = false; }
++  void clearStates() { runOnce = reset = seek = false; }
+ 
+   // Format a time value in seconds as mm:ss.ms (used by the time readout).
+   static std::string formatTime(float seconds);

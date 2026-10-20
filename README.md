@@ -1,0 +1,125 @@
+# Figure Viewer
+
+A desktop viewer for DAZ Studio figures and Blender models. It has two render modes that share one scene:
+
+- **Real-time**: physically based shading, HDRI lighting, soft shadows, ground-truth ambient occlusion (GTAO), temporal anti-aliasing and a subsurface skin shader. Runs at display refresh on an RTX 4080.
+- **Path trace**: progressive GPU path tracing with Open Image Denoise. It restarts at low resolution when the camera moves, like the Iray preview in DAZ Studio, and finishes a clean 256-sample frame in a few seconds.
+
+Built with Tauri 2, Svelte 5, three.js r186 (`WebGPURenderer`) and [three-gpu-pathtracer](https://github.com/gkjohnson/three-gpu-pathtracer) 0.0.27 (WebGPU backend).
+
+## Run it
+
+```
+pnpm install          # also copies the Draco/KTX2 decoders into public/vendor
+pnpm samples          # optional: downloads free test models and HDRIs into samples/
+pnpm tauri dev        # desktop app with hot reload
+pnpm tauri build      # NSIS installer in src-tauri/target/release/bundle/nsis
+pnpm check            # TypeScript + Svelte checks
+```
+
+Requires WebGPU in the Microsoft Edge WebView2 Runtime, which is standard on current Windows 11. If the app reports that WebGPU is unavailable, update the WebView2 runtime and the GPU driver.
+
+## Formats
+
+| Format | Notes |
+|---|---|
+| glTF / GLB | Draco, Meshopt and KTX2 supported. Skinning, morph targets, animation, PBR extensions. Best choice for Blender exports. |
+| FBX | Built for DAZ Studio exports. Phong materials become PBR; DAZ surfaces get presets for skin, eyes, lashes, nails and hair. Texture paths baked into the file are looked up by name in the model folder and the DAZ library's `Runtime/Textures`. Centimetres are converted to metres. |
+| OBJ + MTL | Static meshes with textures. |
+| DAZ `.duf` / `.dsf` | Read natively from a DAZ content library: geometry, UV sets, skeleton and skin weights, Iray Uber materials, and morphs. Morphs a character applies load immediately; every other morph installed for the figure appears as a slider and loads on first use. |
+| HDR / EXR | Drop or open one to use as the environment. |
+
+Open files with **Open**, drag them onto the window, or pick them in **Library**, which also lists the test models and HDRIs from `pnpm samples`.
+
+## DAZ content
+
+1. Install *Genesis 9 Starter Essentials* (free) with DAZ Central or Daz Install Manager.
+2. In the app, press **Library**, select **DAZ library** and choose the library folder. It is the folder that contains `data`, `People` and `Runtime`.
+3. Pick a figure or character from the grid.
+
+The **Library** window is one browser for everything: installed packages, the DAZ library folder and the samples, in a single grid with the same search, figure filter and category chips. The sidebar narrows it to one source or one package. Items that are both installed and in the DAZ library folder are listed once.
+
+### Installing product archives
+
+Product archives you downloaded can be installed without DAZ Studio. Press **Library**, then **Install archives…**, or drop .zip, .rar or .7z files onto the window. The Library lists installed packages with their product images, lets you browse their characters, clothing, hair and poses, loads an item on click, and uninstalls packages. It warns when a package needs a base figure that isn't installed, e.g. Genesis 8 Starter Essentials (free from DAZ).
+
+The same installer runs from the command line:
+
+```
+pnpm assets install "C:\Downloads\Victoria_8_Pro_Bundle.rar"   # .zip/.rar/.7z or a folder; --dry-run, --force
+pnpm assets list
+pnpm assets uninstall 43673                                      # id, product name or SKU
+```
+
+It unpacks nested archives, installs Install Manager packages (`Manifest.dsx` + `Content/`) and loose library folders, and skips promo images and UV templates. From source, content goes to `assets/daz/` (gitignored); a packaged build uses `%LOCALAPPDATA%\io.github.jribakau.figureviewer\assets`. DAZ files resolve against the installed assets first and then the **DAZ library** folder, so content in either can depend on the other. Extraction uses Windows' built-in `tar.exe` (bsdtar) or 7-Zip. The installer is `src-tauri/src/installer.rs`.
+
+Exporting FBX from DAZ Studio also works. Include morphs in the exporter's Morphs tab if you want sliders.
+
+**Not supported yet** in the native loader: subdivision (figures show the base cage, which DAZ renders at SubD level 2), ERC formula-driven morphs and controllers, pose presets, and auto-fitting clothing to body morphs.
+
+### Posing DAZ figures
+
+Figures opened as `.duf` get a **Pose** tab: a slider for every movable bone channel, with the figure's own limits and labels, grouped by body region. **Load pose…** applies a DAZ pose preset (`.duf`); opening one from the library does the same. Joint corrective morphs follow the bones, as in DAZ Studio. Conforming clothing bones follow the figure's. Pose controller dials (formula-driven poses such as hand presets) are skipped with a notice. The Scene tab can move, rotate and scale any node of any model.
+
+## Real-time vs path traced
+
+Both modes share materials, lights and the environment. A few things differ:
+
+- Subsurface scattering on skin is a real-time effect. The path tracer renders skin with its base PBR values.
+- Playing an animation switches back to real-time. Pause on a frame and switch to path trace to render that pose.
+- Morph, pose and visibility changes rebuild the path tracer's scene, which takes a moment on large figures.
+- Toon "outline shell" meshes are skipped by the path tracer, which would otherwise treat them as walls around the model.
+
+The path tracer stops at the target sample count (Render tab) and then runs the denoiser. Render scale below 1 traces fewer pixels and upscales with FSR 1.
+
+## View, camera and export
+
+The **View** tab has the camera and viewport settings, saved between sessions:
+
+- **Camera**: focal length (35 mm film, fitted to the viewport's long edge) with lens presets, named views, *Frame all* / *Frame selected*, and saved views (position, target and lens).
+- **Depth of field**: f-stop, focus on the orbit target or at a fixed distance (*Pick focus point* takes it from a click on the model), and bokeh shape. The path tracer and the RTX renderer render it; the real-time view stays sharp.
+- **Navigation**: orbit, zoom and pan speed, smooth motion, zoom to cursor, turntable.
+- **Viewport**: Shaded, Clay, Wire or Normals display, ground grid, axis gizmo (click an axis to look along it), stats overlay, selection box, render resolution, and **Idle when still**, which stops drawing about a second after the view settles (TRAA has converged, or the path tracer has reached its target and denoised).
+
+Shortcuts: F frame all, Shift+F frame selected, 1 / 3 / 7 front, right and top (Ctrl for the opposite side), G grid, P path trace, Ctrl+S save image, Ctrl+E export.
+
+**Export…** renders an image at any size (presets up to 4K and posters, or custom; PNG, JPEG or WebP) with the current renderer: real-time after TRAA settles, or path traced to the target sample count and denoised. The grid and selection box are left out. While RTX is showing, it saves the RTX frame. The **Model** tab saves the loaded model as GLB with its current pose, morphs and materials, skeleton, skin weights and animations, for use in Blender and similar tools.
+
+## Layout
+
+```
+src/lib/viewer/      Viewer (renderer, raster pipeline, modes), PathTrace (tracer wrapper), Lighting, Textures
+src/lib/loaders/     glTF, FBX, OBJ, and dson/ for native DAZ files
+src/lib/materials/   PBR conversion, DAZ surface presets, skin material
+src/lib/morphs/      MorphSet: GPU morph targets or sparse CPU morphs
+src/components/      Svelte UI
+src-tauri/src/       model:// file protocol, settings, library scan
+test/fixtures/       generated mini DAZ library for testing the native loader
+```
+
+`PathTrace.ts` is the only module that imports three-gpu-pathtracer, so upstream API changes stay in one file.
+
+## Testing in a browser
+
+`pnpm dev` serves the same UI to Chrome or Edge. Files can be dropped onto the page, and these query parameters load files from the dev server:
+
+```
+http://localhost:1420/?load=samples/khronos/DamagedHelmet.glb&mode=pathtrace
+http://localhost:1420/?library=test/fixtures/daz-library&load=People/Test/Box%20Figure.duf
+```
+
+Regenerate the DAZ fixture with `node test/fixtures/make-daz-fixture.mjs`.
+
+## Licences
+
+Sample assets downloaded by `pnpm samples` come from the Khronos glTF Sample Assets, the three.js examples and Poly Haven (CC0); see each source for terms. The OIDN weights in `public/oidn` are from Intel Open Image Denoise (Apache 2.0). DAZ content is not redistributable and is never bundled.
+
+## RTX renderer (DLSS Ray Reconstruction)
+
+The **RTX** button hands the scene to a native Vulkan path tracer: NVIDIA's [vk_gltf_renderer](https://github.com/nvpro-samples/vk_gltf_renderer) with DLSS Ray Reconstruction. It runs headless as a render server and streams its frames into the viewport, so the same orbit controls, dialogs and overlays keep working. While you orbit or edit, Ray Reconstruction gives a clean frame from one sample per pixel; half a second after the view stops it switches to accumulating samples with the OptiX denoiser, like the web path tracer, and sharpens into a converged image (the overlay says **refining**). Its bounces, refining, denoiser, DLSS input size and resolution cap are in the Render tab. Build it once with:
+
+```
+pnpm rtx:build
+```
+
+RTX is a live editor view. Camera, exposure, environment, viewport size, materials, morphs, poses, visibility, transforms, the sun, the floor and animation playback all update in the RTX frame as you edit, without reloading. Only a new model, a new material object or a texture change re-sends the scene; **Reload RTX** does it by hand. **Save image** saves the RTX frame while it's showing. Details, the patch we carry and the limits are in [native/README.md](native/README.md). The renderer and the DLSS runtime are NVIDIA's, under Apache 2.0 and the NVIDIA DLSS SDK licence.

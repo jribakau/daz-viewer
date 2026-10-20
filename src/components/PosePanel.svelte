@@ -1,0 +1,167 @@
+<script lang="ts">
+  // Posing for DAZ figures: one slider per unlocked bone channel, with the figure's own limits.
+  // Pose presets (.duf) open from the library or the file dialog and apply to the loaded figure.
+  import { open } from '@tauri-apps/plugin-dialog'
+  import { app } from '../lib/state/app.svelte'
+  import { inTauri } from '../lib/ipc'
+  import { loadPath } from '../lib/actions'
+  import type { PoseAxis, PoseBone } from '../lib/pose/PoseRig'
+  import Slider from './Slider.svelte'
+
+  let filter = $state('')
+  let onlyChanged = $state(false)
+  let tick = $state(0)
+  let openGroups = $state<Record<string, boolean>>({})
+
+  const GROUP_ORDER = ['Figure', 'Torso', 'Head & neck', 'Left arm', 'Right arm', 'Left leg', 'Right leg', 'Face', 'Other']
+
+  const changed = (pb: PoseBone) => pb.axes.some((a) => a.value !== a.initial)
+
+  const groups = $derived.by(() => {
+    void tick
+    void app.version
+    const rig = app.model?.rig
+    if (!rig) return []
+    const f = filter.trim().toLowerCase()
+    const out = new Map<string, PoseBone[]>()
+    for (const pb of rig.bones) {
+      if (!pb.axes.length) continue
+      if (onlyChanged && !changed(pb)) continue
+      if (f && !pb.label.toLowerCase().includes(f) && !pb.name.toLowerCase().includes(f)) continue
+      const list = out.get(pb.group) ?? []
+      list.push(pb)
+      out.set(pb.group, list)
+    }
+    return [...out.entries()].sort((a, b) => GROUP_ORDER.indexOf(a[0]) - GROUP_ORDER.indexOf(b[0]))
+  })
+
+  const changedCount = $derived.by(() => {
+    void tick
+    void app.version
+    return app.model?.rig?.changed ?? 0
+  })
+
+  function set(pb: PoseBone, a: PoseAxis, v: number) {
+    app.model?.rig?.set(pb.name, a.kind, a.axis, v)
+    tick++
+  }
+
+  function axisLabel(a: PoseAxis): string {
+    if (a.kind === 'rotation') return a.label
+    if (a.kind === 'translation') return `Move ${a.axis.toUpperCase()}`
+    return a.axis === 'general' ? 'Scale' : `Scale ${a.axis.toUpperCase()}`
+  }
+
+  const step = (a: PoseAxis) => (a.kind === 'rotation' ? 0.5 : a.kind === 'translation' ? 0.1 : 0.01)
+  // free channels (figure root, hip) have huge limits; keep their sliders usable
+  const range = (a: PoseAxis): [number, number] =>
+    a.kind === 'rotation' ? [Math.max(a.min, -180), Math.min(a.max, 180)] : a.kind === 'translation' ? [Math.max(a.min, -200), Math.min(a.max, 200)] : [Math.max(a.min, 0), Math.min(a.max, 3)]
+
+  async function loadPose() {
+    const root = app.settings.dazLibraryRoot
+    const path = await open({
+      title: 'Open a DAZ pose preset',
+      defaultPath: root ? `${root}/People` : undefined,
+      filters: [{ name: 'DAZ pose preset', extensions: ['duf'] }],
+    })
+    if (typeof path === 'string') await loadPath(path)
+    tick++
+  }
+
+  const isOpen = (g: string) => openGroups[g] ?? (!!filter || onlyChanged || g === 'Figure' || g === 'Torso')
+</script>
+
+{#if !app.model}
+  <div class="empty">No model loaded.</div>
+{:else if !app.model.rig}
+  <div class="empty">Posing works on DAZ figures opened as .duf from the DAZ library.<br /><span class="muted">glTF and FBX models can be moved and rotated in the Scene tab.</span></div>
+{:else}
+  <div class="section sticky">
+    <input type="search" placeholder="Search bones" bind:value={filter} />
+    <div class="row between">
+      <label class="row muted"><input type="checkbox" bind:checked={onlyChanged} /> posed only ({changedCount})</label>
+      <div class="row">
+        {#if inTauri}<button class="ghost" onclick={loadPose} title="Apply a DAZ pose preset (.duf) to this figure">Load pose…</button>{/if}
+        <button
+          class="ghost"
+          disabled={changedCount === 0}
+          onclick={() => {
+            app.model?.rig?.reset()
+            tick++
+          }}>Reset pose</button
+        >
+      </div>
+    </div>
+  </div>
+  {#each groups as [group, bones] (group)}
+    <details class="section" open={isOpen(group)} ontoggle={(e) => (openGroups[group] = (e.currentTarget as HTMLDetailsElement).open)}>
+      <summary><h3>{group} <small class="muted">{bones.length}</small></h3></summary>
+      {#if isOpen(group)}
+        {#each bones as pb (pb.id)}
+          <div class="bone" class:posed={changed(pb)}>
+            <div class="name" title={pb.name}>{pb.label}</div>
+            {#each pb.axes as a (a.kind + a.axis)}
+              {@const [lo, hi] = range(a)}
+              <Slider
+                label={axisLabel(a)}
+                title="{pb.name} {a.kind} {a.axis} ({a.min}…{a.max})"
+                value={a.value}
+                min={lo}
+                max={hi}
+                step={step(a)}
+                digits={a.kind === 'scale' ? 2 : 1}
+                reset={a.initial}
+                oninput={(v) => set(pb, a, v)}
+              />
+            {/each}
+          </div>
+        {/each}
+      {/if}
+    </details>
+  {/each}
+{/if}
+
+<style>
+  input[type='search'] {
+    width: 100%;
+    margin-bottom: 6px;
+  }
+
+  .between {
+    justify-content: space-between;
+  }
+
+  .sticky {
+    position: sticky;
+    top: 0;
+    background: var(--panel);
+    z-index: 2;
+  }
+
+  summary {
+    cursor: pointer;
+    list-style: none;
+  }
+
+  summary h3 {
+    display: inline;
+  }
+
+  .bone {
+    padding: 4px 0 6px;
+    border-top: 1px solid var(--line);
+  }
+
+  .bone:first-of-type {
+    border-top: none;
+  }
+
+  .name {
+    font-weight: 500;
+    margin-bottom: 2px;
+  }
+
+  .posed .name {
+    color: var(--accent);
+  }
+</style>

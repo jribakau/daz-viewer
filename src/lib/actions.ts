@@ -1,0 +1,522 @@
+// User-level operations: open a file, load dropped files, pick an HDRI, set up the DAZ library.
+
+import { open, save } from '@tauri-apps/plugin-dialog'
+import { invoke } from '@tauri-apps/api/core'
+import { app } from './state/app.svelte'
+import {
+  inTauri,
+  FolderSource,
+  FileMapSource,
+  UrlSource,
+  listDir,
+  splitPath,
+  extOf,
+  samplesDir,
+  assetsDir,
+  installAssets,
+  type AssetSource,
+} from './ipc'
+import { loadModel, MODEL_EXTENSIONS } from './loaders'
+import { PresetFileError, type EnvironmentPreset } from './loaders/dson/presets'
+import type { PoseRig } from './pose/PoseRig'
+import { exportScene } from './rtx/export'
+import { rtx } from './rtx/rtx.svelte'
+import { LoadTimer } from './perf'
+
+const HDRI_EXTENSIONS = ['hdr', 'exr']
+export const ARCHIVE_EXTENSIONS = ['zip', 'rar', '7z']
+
+let librarySource: FolderSource | null = null
+let libraryTextures: FolderSource | null = null
+let libraryKey = ''
+let assetsLibrary: Promise<string | null> | null = null
+
+/** The installed-assets library folder (`assets/daz` in the repo), or null outside Tauri. */
+export function getAssetsDir(): Promise<string | null> {
+  if (!inTauri) return Promise.resolve(null)
+  assetsLibrary ??= assetsDir().catch((e) => {
+    console.warn('assets folder unavailable', e)
+    return null
+  })
+  return assetsLibrary
+}
+
+/** Content folders DAZ files resolve against, in search order: installed assets, then the DAZ library. */
+export async function contentDirs(): Promise<string[]> {
+  const dirs = [await getAssetsDir(), app.settings.dazLibraryRoot].filter((d): d is string => !!d).map((d) => d.replace(/\\/g, '/').replace(/\/$/, ''))
+  return dirs.filter((d, i) => dirs.findIndex((x) => x.toLowerCase() === d.toLowerCase()) === i)
+}
+
+/** Forces the next `getLibrary` to remount and reindex, after installs change the files. */
+function libraryChanged() {
+  libraryKey = ''
+}
+
+/** Every content folder as one asset source, mounted and texture-indexed once per session. */
+export async function getLibrary(): Promise<{ root: FolderSource; textures: FolderSource | null } | null> {
+  if (!inTauri) return null
+  const dirs = await contentDirs()
+  if (!dirs.length) return null
+  const key = dirs.join('|')
+  if (libraryKey !== key || !librarySource) {
+    const refresh = librarySource !== null
+    librarySource = await FolderSource.mountAll(dirs)
+    libraryTextures = null
+    libraryKey = key
+    try {
+      const tex = await FolderSource.mountAll(dirs.map((d) => `${d}/Runtime/Textures`))
+      app.busy = 'Indexing DAZ library textures'
+      await tex.indexImages(refresh)
+      libraryTextures = tex
+    } catch {
+      libraryTextures = null
+    }
+  }
+  return { root: librarySource, textures: libraryTextures }
+}
+
+// ------------------------------------------------------------ asset installer
+
+/** Installs product archives or folders into the assets library, reporting progress in `app.install`. */
+export async function installArchives(paths: string[], force = false) {
+  if (!paths.length) return
+  if (app.install?.running) {
+    app.notify('An install is already running', 'warn')
+    return
+  }
+  app.openLibrary()
+  app.install = { running: true, lines: [], summary: null }
+  // read it back: the store wraps it in a reactive proxy, and the UI only sees changes made through that
+  const state = app.install
+  try {
+    state.summary = await installAssets(paths, force, (line) => {
+      state.lines.push(line)
+      if (state.lines.length > 300) state.lines.splice(0, state.lines.length - 300)
+    })
+    const n = state.summary.installed.length
+    if (n) app.notify(`Installed ${n} package${n === 1 ? '' : 's'}`)
+  } catch (e) {
+    app.notify(`Install failed: ${(e as Error).message ?? e}`, 'error', 12000)
+  } finally {
+    state.running = false
+    libraryChanged()
+    app.assetsVersion++
+  }
+}
+
+export async function pickArchivesToInstall() {
+  const picked = await open({
+    multiple: true,
+    title: 'Install product archives',
+    filters: [{ name: 'Archives', extensions: ARCHIVE_EXTENSIONS }],
+  })
+  if (Array.isArray(picked)) await installArchives(picked)
+  else if (typeof picked === 'string') await installArchives([picked])
+}
+
+export async function pickFolderToInstall() {
+  const picked = await open({ directory: true, title: 'Install a folder of archives or a DAZ library folder' })
+  if (typeof picked === 'string') await installArchives([picked])
+}
+
+/** Call after uninstalling so loads stop seeing the removed files. */
+export function assetsChanged() {
+  libraryChanged()
+  app.assetsVersion++
+}
+
+/** Walks up from a .duf/.dsf to the folder holding `data/`, i.e. the content library root. */
+async function inferLibraryRoot(filePath: string): Promise<string | null> {
+  let { dir } = splitPath(filePath)
+  for (let i = 0; i < 8 && dir.includes('/'); i++) {
+    try {
+      const entries = await listDir(dir)
+      if (entries.some((e) => e.isDir && e.name.toLowerCase() === 'data')) return dir
+    } catch {
+      return null
+    }
+    dir = splitPath(dir).dir
+  }
+  return null
+}
+
+async function runLoad(source: AssetSource, rel: string, extraFallbacks: AssetSource[] = [], library: AssetSource | null = null) {
+  const viewer = app.viewer
+  if (!viewer) return
+  app.busy = `Loading ${rel.split('/').pop()}`
+  const timer = new LoadTimer(rel.split('/').pop() ?? rel)
+  try {
+    const lib = await getLibrary()
+    timer.mark('library')
+    const fallbacks = [...extraFallbacks]
+    if (lib?.textures) fallbacks.push(lib.textures)
+    const model = await loadModel({
+      source,
+      rel,
+      fallbacks,
+      maxTextureSize: app.settings.maxTextureSize,
+      renderer: viewer.renderer,
+      library: library ?? lib?.root ?? null,
+      onProgress: (m) => (app.busy = m),
+      timer,
+    })
+    viewer.setModel(model)
+    timer.mark('set model')
+    // the first frame uploads textures and compiles every material's pipeline
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        timer.mark('first frame')
+        timer.end()
+      }),
+    )
+    model.morphs.onListChange = () => app.bump()
+    model.morphs.onError = (name, err) => app.notify(`Morph ${name}: ${(err as Error).message ?? err}`, 'warn')
+    if (model.rig) model.rig.onBusy = (m) => (app.busy = m)
+    app.model = model
+    app.selected = null
+    app.bump()
+    if (model.isDazFigure) app.notify('DAZ figure detected: skin, eye and hair presets applied')
+    for (const w of model.warnings.slice(0, 6)) app.notify(w, 'warn', 8000)
+    if (model.warnings.length > 6) app.notify(`${model.warnings.length - 6} more warnings in the console`, 'warn', 8000)
+    model.warnings.forEach((w) => console.warn(w))
+  } catch (e) {
+    if (e instanceof PresetFileError) {
+      const name = rel.split('/').pop()!.replace(/\.duf$/i, '')
+      if (e.preset.environment) await applyEnvironmentPreset(library ?? source, name, e.preset.environment)
+      else if (e.preset.kind === 'pose preset' && e.doc) applyPosePreset(name, e.doc)
+      else app.notify(`${name} is a DAZ ${e.preset.kind}. The viewer opens figures, clothing, hair and props, and applies lighting presets; ${e.preset.kind}s aren't supported yet.`, 'warn', 9000)
+      return
+    }
+    console.error(e)
+    app.notify(`Could not load ${rel}: ${(e as Error).message ?? e}`, 'error', 12000)
+  } finally {
+    app.busy = null
+  }
+}
+
+/** Applies a DAZ pose preset to the loaded figure. */
+function applyPosePreset(name: string, doc: Parameters<PoseRig['applyPreset']>[0]) {
+  const rig = app.model?.rig
+  if (!rig) {
+    app.notify(`${name} is a DAZ pose preset. Load a DAZ figure first, then open the pose.`, 'warn', 8000)
+    return
+  }
+  const r = rig.applyPreset(doc)
+  app.bump()
+  app.tab = 'pose'
+  if (!r.applied) app.notify(`${name}: nothing in this pose matches the loaded figure.`, 'warn', 8000)
+  else if (r.skipped.length) {
+    app.notify(`Applied pose ${name}. ${r.skipped.length} pose controls aren't supported yet and were skipped.`, 'info', 7000)
+    console.info(`[pose] skipped in ${name}:`, r.skipped)
+  } else app.notify(`Applied pose ${name}`)
+}
+
+/** Applies a DAZ lighting preset's Iray environment: its HDR, intensity and dome rotation. */
+async function applyEnvironmentPreset(library: AssetSource, presetName: string, env: EnvironmentPreset) {
+  const viewer = app.viewer
+  if (!viewer) return
+  const rel = env.image.replace(/\\/g, '/').replace(/^\/+/, '')
+  const hdrName = rel.split('/').pop()!
+  app.busy = `Loading ${hdrName}`
+  try {
+    await viewer.lighting.loadEnvironment(library.url(rel), hdrName)
+    viewer.lightingChanged()
+    app.lighting.envName = hdrName
+    // DAZ HDR presets light the scene with the dome alone, so the viewer's extra sun goes off
+    app.setLighting({
+      envIntensity: env.intensity ?? 1,
+      envRotation: ((((env.rotation ?? 0) + 180) % 360) + 360) % 360 - 180,
+      sunEnabled: false,
+      ...(env.drawDome ? { background: 'environment' as const } : {}),
+    })
+    app.notify(`Applied lighting preset ${presetName} (${hdrName}). The sun light is off; turn it back on in the Light tab.`)
+  } catch (e) {
+    app.notify(`Could not load ${hdrName} from ${presetName}: ${(e as Error).message ?? e}`, 'error', 10000)
+  }
+}
+
+/** Loads a model from an absolute path on disk (Tauri). */
+export async function loadPath(path: string) {
+  const ext = extOf(path)
+  if (HDRI_EXTENSIONS.includes(ext)) return loadHdri(path)
+  if (!MODEL_EXTENSIONS.includes(ext)) {
+    app.notify(`Unsupported file type .${ext}`, 'warn')
+    return
+  }
+  const { dir, name } = splitPath(path)
+  app.busy = 'Indexing folder'
+  try {
+    let library: FolderSource | null = null
+    if (ext === 'duf' || ext === 'dsf') {
+      const root = (await inferLibraryRoot(path)) ?? app.settings.dazLibraryRoot
+      if (!root) throw new Error('Could not find the DAZ library this file belongs to. Set the library folder in Render settings.')
+      const others = await contentDirs()
+      const isAssets = root.replace(/\\/g, '/').toLowerCase() === (await getAssetsDir())?.toLowerCase()
+      if (!app.settings.dazLibraryRoot && !isAssets) app.updateSettings({ dazLibraryRoot: root })
+      // the file's own library first, then the other content folders for whatever it references
+      library = await FolderSource.mountAll([root, ...others])
+      const rel = path.replace(/\\/g, '/').slice(library.dir.length + 1)
+      await runLoad(library, rel, [], library)
+    } else {
+      const source = await FolderSource.mount(dir)
+      await source.indexImages()
+      await runLoad(source, name)
+    }
+    app.updateSettings({ lastDir: dir })
+  } catch (e) {
+    app.busy = null
+    app.notify(`${(e as Error).message ?? e}`, 'error', 12000)
+  }
+}
+
+/** Loads a .duf from the configured DAZ library by library-relative path. */
+export async function loadLibraryItem(rel: string) {
+  const lib = await getLibrary()
+  if (!lib) return
+  await runLoad(lib.root, rel, [], lib.root)
+}
+
+export async function openDialog() {
+  if (!inTauri) {
+    pickFilesInBrowser()
+    return
+  }
+  const picked = await open({
+    multiple: false,
+    title: 'Open model',
+    defaultPath: app.settings.lastDir ?? undefined,
+    filters: [
+      { name: 'Models', extensions: MODEL_EXTENSIONS },
+      { name: 'Environment maps', extensions: HDRI_EXTENSIONS },
+    ],
+  })
+  if (typeof picked === 'string') await loadPath(picked)
+}
+
+export async function openHdriDialog() {
+  const picked = await open({ multiple: false, title: 'Open environment map', filters: [{ name: 'HDR / EXR', extensions: HDRI_EXTENSIONS }] })
+  if (typeof picked === 'string') await loadHdri(picked)
+}
+
+export async function loadHdri(path: string) {
+  const viewer = app.viewer
+  if (!viewer) return
+  const { dir, name } = splitPath(path)
+  app.busy = `Loading ${name}`
+  try {
+    const src = await FolderSource.mount(dir)
+    await viewer.lighting.loadEnvironment(src.url(name), name)
+    viewer.lightingChanged()
+    app.lighting.envName = name
+    app.updateSettings({ hdri: path })
+  } catch (e) {
+    app.notify(`Could not load ${name}: ${(e as Error).message}`, 'error')
+  } finally {
+    app.busy = null
+  }
+}
+
+export function useBuiltinEnvironment() {
+  app.viewer?.lighting.useBuiltin()
+  app.viewer?.lightingChanged()
+  app.lighting.envName = app.viewer?.lighting.state.envName ?? ''
+  app.updateSettings({ hdri: null })
+}
+
+export async function chooseLibraryRoot() {
+  const picked = await open({ directory: true, title: 'Choose your DAZ content library (the folder that contains "data" and "People")' })
+  if (typeof picked !== 'string') return
+  const entries = await listDir(picked)
+  if (!entries.some((e) => e.isDir && e.name.toLowerCase() === 'data')) {
+    app.notify('That folder has no "data" subfolder, so it is probably not a DAZ content library', 'warn', 9000)
+  }
+  app.updateSettings({ dazLibraryRoot: picked.replace(/\\/g, '/') })
+  librarySource = null
+  app.openLibrary('daz')
+}
+
+/**
+ * Tauri drag-drop: archives are installed as assets; otherwise the first model wins and an HDRI
+ * dropped alone becomes the environment.
+ */
+export async function loadDroppedPaths(paths: string[]) {
+  const archives = paths.filter((p) => ARCHIVE_EXTENSIONS.includes(extOf(p)))
+  if (archives.length) return installArchives(archives)
+  const model = paths.find((p) => MODEL_EXTENSIONS.includes(extOf(p)))
+  const hdri = paths.find((p) => HDRI_EXTENSIONS.includes(extOf(p)))
+  if (model) await loadPath(model)
+  if (hdri) await loadHdri(hdri)
+  if (!model && !hdri) app.notify('Drop a .glb, .gltf, .fbx, .obj, .duf, .hdr or .exr file, or a .zip/.rar/.7z to install', 'warn')
+}
+
+// ------------------------------------------------------------ browser (no Tauri) fallback
+
+async function readEntry(entry: FileSystemEntry, prefix: string, out: Map<string, File>) {
+  if (entry.isFile) {
+    const file = await new Promise<File>((res, rej) => (entry as FileSystemFileEntry).file(res, rej))
+    out.set(prefix + file.name, file)
+  } else if (entry.isDirectory) {
+    const reader = (entry as FileSystemDirectoryEntry).createReader()
+    let batch: FileSystemEntry[]
+    do {
+      batch = await new Promise((res, rej) => reader.readEntries(res, rej))
+      for (const e of batch) await readEntry(e, `${prefix}${entry.name}/`, out)
+    } while (batch.length)
+  }
+}
+
+export async function loadDataTransfer(dt: DataTransfer) {
+  const files = new Map<string, File>()
+  const entries = [...dt.items].map((i) => i.webkitGetAsEntry()).filter(Boolean) as FileSystemEntry[]
+  for (const e of entries) await readEntry(e, '', files)
+  await loadFileMap(files)
+}
+
+async function loadFileMap(files: Map<string, File>) {
+  const hdri = [...files.keys()].find((k) => HDRI_EXTENSIONS.includes(extOf(k)))
+  const model = [...files.keys()].find((k) => MODEL_EXTENSIONS.includes(extOf(k)) && !['duf', 'dsf'].includes(extOf(k)))
+  if (!model && !hdri) {
+    app.notify('No supported model found. In the browser build, drop .glb, .gltf, .fbx or .obj with their textures.', 'warn')
+    return
+  }
+  const source = new FileMapSource('dropped files', files)
+  if (hdri && app.viewer) {
+    await app.viewer.lighting.loadEnvironment(source.url(hdri), hdri.split('/').pop()!)
+    app.viewer.lightingChanged()
+    app.lighting.envName = hdri.split('/').pop()!
+  }
+  if (model) await runLoad(source, model)
+}
+
+function pickFilesInBrowser() {
+  const input = document.createElement('input')
+  input.type = 'file'
+  input.multiple = true
+  input.onchange = () => {
+    const files = new Map<string, File>()
+    for (const f of input.files ?? []) files.set(f.name, f)
+    loadFileMap(files)
+  }
+  input.click()
+}
+
+/**
+ * Browser/dev only: loads `rel` from a URL folder, e.g. `?load=samples/khronos/DamagedHelmet.glb`
+ * or a DAZ fixture with `?library=test/fixtures/daz-library&load=People/Test/Cube.duf`.
+ */
+export async function loadFromUrl(path: string, libraryBase: string | null) {
+  if (libraryBase) {
+    const lib = new UrlSource('library', libraryBase)
+    await runLoad(lib, path, [], lib)
+    return
+  }
+  const i = path.lastIndexOf('/')
+  const src = new UrlSource('url', i < 0 ? './' : path.slice(0, i + 1))
+  await runLoad(src, i < 0 ? path : path.slice(i + 1))
+}
+
+export async function loadHdriUrl(url: string) {
+  if (!app.viewer) return
+  const name = url.split('/').pop()!
+  await app.viewer.lighting.loadEnvironment(url, name)
+  app.viewer.lightingChanged()
+  app.lighting.envName = name
+}
+
+// ------------------------------------------------------------ samples and screenshots
+
+/** Finds the downloaded sample models and HDRIs (`pnpm samples`). */
+export async function discoverSamples() {
+  const dir = await samplesDir()
+  if (!dir) return
+  const walk = async (d: string, depth: number): Promise<string[]> => {
+    const out: string[] = []
+    for (const e of await listDir(d)) {
+      const p = `${d}/${e.name}`
+      if (e.isDir && depth < 3) out.push(...(await walk(p, depth + 1)))
+      else if (!e.isDir) out.push(p)
+    }
+    return out
+  }
+  const all = (await walk(dir.replace(/\\/g, '/'), 0)).sort()
+  app.samples = all
+    .filter((p) => ['glb', 'gltf', 'fbx', 'obj'].includes(extOf(p)))
+    .map((p) => ({ name: p.slice(dir.length + 1), path: p }))
+  app.hdris = all.filter((p) => HDRI_EXTENSIONS.includes(extOf(p))).map((p) => ({ name: splitPath(p).name, path: p }))
+}
+
+/** File name stem for exports: the model's name, or "render". */
+export function exportBaseName(): string {
+  return (app.model?.name ?? 'render').replace(/\.[^.]+$/, '')
+}
+
+export function timestamp(): string {
+  return new Date().toISOString().replace(/[:T]/g, '-').slice(0, 19)
+}
+
+/**
+ * Saves a blob through the native save dialog (Tauri) or as a download (browser). Returns the
+ * saved file's name, or null when the dialog was cancelled.
+ */
+export async function saveBlob(blob: Blob, fileName: string, filter: { name: string; extensions: string[] }, title = 'Save'): Promise<string | null> {
+  if (!inTauri) {
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(blob)
+    a.download = fileName
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000)
+    return fileName
+  }
+  const path = await save({ title, defaultPath: app.settings.lastDir ? `${app.settings.lastDir}/${fileName}` : fileName, filters: [filter] })
+  if (!path) return null
+  const bytes = new Uint8Array(await blob.arrayBuffer())
+  await invoke('write_file', bytes, { headers: { path: encodeURIComponent(path) } })
+  return splitPath(path).name
+}
+
+export async function saveScreenshot() {
+  const viewer = app.viewer
+  if (!viewer) return
+  const blob = await viewer.capture()
+  if (!blob) {
+    app.notify('Could not capture the frame', 'error')
+    return
+  }
+  const fileName = `${exportBaseName()}-${app.mode === 'pathtrace' ? 'pathtraced' : 'raster'}-${timestamp()}.png`
+  const saved = await saveBlob(blob, fileName, { name: 'PNG image', extensions: ['png'] }, 'Save render')
+  if (saved && inTauri) app.notify(`Saved ${saved}`)
+}
+
+/**
+ * Saves the loaded model as GLB at its current pose, morphs and materials, with its skeleton
+ * and animations, e.g. to take a DAZ character into Blender.
+ */
+export async function exportModel() {
+  const viewer = app.viewer
+  if (!viewer?.model || app.busy) return
+  try {
+    app.busy = 'Exporting GLB'
+    const { glb, seconds } = await exportScene(viewer, (m) => (app.busy = m), { target: 'file', maxTextureSize: app.settings.maxTextureSize })
+    console.info(`[export] GLB ${(glb.byteLength / 1048576).toFixed(1)} MB in ${seconds.toFixed(1)} s`)
+    app.busy = null
+    const saved = await saveBlob(new Blob([glb], { type: 'model/gltf-binary' }), `${exportBaseName()}.glb`, { name: 'glTF binary', extensions: ['glb'] }, 'Export model')
+    if (saved) app.notify(`Exported ${saved} (${(glb.byteLength / 1048576).toFixed(1)} MB)`)
+  } catch (e) {
+    console.error(e)
+    app.notify(`Export failed: ${(e as Error).message ?? e}`, 'error', 10000)
+  } finally {
+    app.busy = null
+  }
+}
+
+/** Saves the RTX renderer's current frame (tonemapped, full quality) while it covers the viewport. */
+export async function saveRtxImage() {
+  const path = await save({
+    title: 'Save RTX render',
+    defaultPath: `${exportBaseName()}-rtx-${timestamp()}.png`,
+    filters: [{ name: 'PNG image', extensions: ['png'] }],
+  })
+  if (!path) return
+  await rtx.screenshot(path.replace(/\\/g, '/'))
+  app.notify(`Saved ${splitPath(path).name}`)
+}

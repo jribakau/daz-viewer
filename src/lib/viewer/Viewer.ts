@@ -1,0 +1,895 @@
+// Owns the WebGPU renderer, scene, camera and frame loop. Two render modes share one scene:
+//
+//   raster     PBR + shadows + GTAO + TRAA through a TSL RenderPipeline. Interactive.
+//   pathtrace  three-gpu-pathtracer accumulating into the canvas, denoised by OIDN at the
+//              target sample count. Camera moves restart accumulation at low resolution.
+//
+// Drawing stops once nothing has changed for a moment (TRAA has converged, or the path tracer
+// has reached its target), so a still viewer costs almost no GPU time. Anything that changes the
+// image calls requestRender(); edits on the edit bus and camera moves do so automatically.
+
+import * as THREE from 'three/webgpu'
+import { pass, mrt, normalView, velocity, sample, screenUV, packNormalToRGB, unpackRGBToNormal, builtinAOContext } from 'three/tsl'
+import { ao } from 'three/addons/tsl/display/GTAONode.js'
+import { traa } from 'three/addons/tsl/display/TRAANode.js'
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import { PhysicalCamera } from 'three-gpu-pathtracer'
+import { Lighting, type LightingState } from './Lighting'
+import { PathTrace, type PathTraceOptions, type PathTraceStats } from './PathTrace'
+import { Animator } from '../anim/Animator'
+import { disposeObject } from './Textures'
+import { edits } from '../state/edits'
+import { defaultView, defaultCamera, VIEW_DIRECTIONS, type ViewOptions, type CameraOptions, type ViewName, type DisplayMode, type CameraBookmark } from './view'
+import type { LoadedModel } from '../loaders'
+
+export type RenderMode = 'raster' | 'pathtrace'
+export type ToneMap = 'aces' | 'agx' | 'neutral' | 'filmic'
+
+export interface FrameStats {
+  fps: number
+  frameMs: number
+  /** Drawing has stopped because nothing changed. */
+  idle: boolean
+}
+
+export interface RasterOptions {
+  ao: boolean
+  aoRadius: number
+  aoIntensity: number
+  taa: boolean
+  shadows: boolean
+  floor: boolean
+  toneMap: ToneMap
+  exposure: number
+}
+
+export const defaultRaster: RasterOptions = {
+  ao: true,
+  aoRadius: 0.35,
+  aoIntensity: 1,
+  taa: true,
+  shadows: true,
+  floor: true,
+  toneMap: 'aces',
+  exposure: 1,
+}
+
+export interface ViewerCallbacks {
+  onFrame?(stats: FrameStats): void
+  onPathTrace?(stats: PathTraceStats): void
+  onBuilding?(building: boolean): void
+  onSelect?(mesh: THREE.Mesh | null): void
+  onModeForced?(mode: RenderMode, reason: string): void
+  onDeviceLost?(message: string): void
+}
+
+/** An image rendered at its own resolution, independent of the viewport. */
+export interface ImageRequest {
+  width: number
+  height: number
+  type: 'image/png' | 'image/jpeg' | 'image/webp'
+  /** 0..1 for JPEG and WebP. */
+  quality?: number
+  onProgress?(fraction: number, label: string): void
+  signal?: AbortSignal
+}
+
+interface ImageJob {
+  req: ImageRequest
+  frames: number
+  /** When the path tracer reached its target (and denoised); the capture waits for the fade. */
+  doneAt: number
+  capturing: boolean
+  resolve(b: Blob): void
+  reject(e: unknown): void
+}
+
+const TONE_MAPS: Record<ToneMap, THREE.ToneMapping> = {
+  aces: THREE.ACESFilmicToneMapping,
+  agx: THREE.AgXToneMapping,
+  neutral: THREE.NeutralToneMapping,
+  filmic: THREE.CineonToneMapping,
+}
+
+/** Still time before drawing stops, when idle rendering is on. Long enough for TRAA to converge. */
+const IDLE_DELAY_MS = 1200
+/** While idle, one frame this often picks up changes nobody announced, such as a texture finishing loading. */
+const IDLE_HEARTBEAT_MS = 1000
+/** Raster frames rendered before an exported image is captured, so TRAA has converged. */
+const EXPORT_RASTER_FRAMES = 48
+/** The path tracer's denoised result fades in over 250 ms; captures wait for it. */
+const EXPORT_DENOISE_SETTLE_MS = 400
+/** f-stop that gives a pinhole camera: the aperture is a few nanometres wide. */
+const PINHOLE_FSTOP = 1e9
+
+function radialAlpha(size = 256): THREE.Texture {
+  const c = document.createElement('canvas')
+  c.width = c.height = size
+  const g = c.getContext('2d')!
+  const grad = g.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2)
+  grad.addColorStop(0, '#fff')
+  grad.addColorStop(0.55, '#fff')
+  grad.addColorStop(1, '#000')
+  g.fillStyle = grad
+  g.fillRect(0, 0, size, size)
+  const t = new THREE.CanvasTexture(c)
+  t.colorSpace = THREE.NoColorSpace
+  return t
+}
+
+/** 1, 2 or 5 times a power of ten, at least `x`. */
+function niceStep(x: number): number {
+  const p = 10 ** Math.floor(Math.log10(x))
+  const m = x / p
+  return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * p
+}
+
+export class Viewer {
+  readonly renderer: THREE.WebGPURenderer
+  readonly scene = new THREE.Scene()
+  /** A PhysicalCamera so the path tracer can render depth of field; raster treats it as a plain perspective camera. */
+  readonly camera = new PhysicalCamera(35, 1, 0.01, 1000)
+  readonly controls: OrbitControls
+  readonly lighting: Lighting
+  readonly animator = new Animator()
+  readonly modelRoot = new THREE.Group()
+  readonly adapterInfo: string
+
+  mode: RenderMode = 'raster'
+  /** Set while the native RTX renderer covers the viewport: the controls run, nothing is drawn. */
+  suspended = false
+  raster: RasterOptions = { ...defaultRaster }
+  view: ViewOptions = { ...defaultView }
+  cameraOptions: CameraOptions = { ...defaultCamera }
+  model: LoadedModel | null = null
+  /** Set by the View tab: the next click in the viewport focuses there instead of selecting. */
+  pickFocus: ((distance: number) => void) | null = null
+
+  private pipeline!: THREE.RenderPipeline
+  private scenePass!: ReturnType<typeof pass>
+  private aoPass!: ReturnType<typeof ao>
+  private traaPass!: ReturnType<typeof traa>
+  private aoContext!: ReturnType<typeof builtinAOContext>
+  private floor: THREE.Mesh
+  private grid: THREE.GridHelper
+  private overrides = new Map<DisplayMode, THREE.Material>()
+  /** Toon outline shells: hidden in the override display modes, which would draw them solid. */
+  private hulls: THREE.Object3D[] = []
+  private modelRadius = 1
+  private selection: THREE.BoxHelper | null = null
+  private selected: THREE.Mesh | null = null
+  private pathTrace: PathTrace | null = null
+  private ptOptions: PathTraceOptions
+  private ptDirty = true
+  private ptRebuildTimer: ReturnType<typeof setTimeout> | null = null
+  private lastPt: PathTraceStats | null = null
+  private building = false
+  private resizeObserver: ResizeObserver
+  private sizeLocked = false
+  private timer = new THREE.Timer()
+  private frames = 0
+  private frameAccum = 0
+  private lastStats = performance.now()
+  private lastChange = performance.now()
+  private lastHeartbeat = 0
+  private idleNow = false
+  private tween: { from: THREE.Vector3; to: THREE.Vector3; fromTarget: THREE.Vector3; toTarget: THREE.Vector3; start: number; ms: number } | null = null
+  private job: ImageJob | null = null
+  private pendingCapture: ((blob: Blob | null) => void) | null = null
+  private pointerDown: { x: number; y: number } | null = null
+  private raycaster = new THREE.Raycaster()
+  private unsubscribeEdits: () => void
+  private disposed = false
+
+  private constructor(
+    readonly canvas: HTMLCanvasElement,
+    renderer: THREE.WebGPURenderer,
+    adapterInfo: string,
+    private cb: ViewerCallbacks,
+    ptOptions: PathTraceOptions,
+  ) {
+    this.renderer = renderer
+    this.adapterInfo = adapterInfo
+    this.ptOptions = { ...ptOptions }
+
+    renderer.toneMapping = TONE_MAPS[this.raster.toneMap]
+    renderer.toneMappingExposure = this.raster.exposure
+    renderer.shadowMap.enabled = true
+    renderer.shadowMap.type = THREE.PCFShadowMap
+    renderer.setPixelRatio(this.pixelRatio())
+
+    this.scene.add(this.modelRoot)
+    this.modelRoot.name = 'Model'
+    this.lighting = new Lighting(this.scene)
+
+    this.floor = new THREE.Mesh(
+      new THREE.CircleGeometry(1, 96),
+      // blended rather than hashed: a dithered fade over this much screen area shimmers
+      new THREE.MeshStandardMaterial({ color: 0x5a5d62, roughness: 0.9, metalness: 0, alphaMap: radialAlpha(), transparent: true, depthWrite: false }),
+    )
+    this.floor.name = 'Floor'
+    this.floor.rotation.x = -Math.PI / 2
+    this.floor.receiveShadow = true
+    this.floor.userData.helper = true
+    this.floor.scale.setScalar(3)
+    // the floor keeps its look in the clay, wireframe and normals display modes
+    ;(this.floor.material as THREE.Material).allowOverride = false
+    this.scene.add(this.floor)
+
+    // 20 cells across, scaled to a round cell size in frame0()
+    this.grid = new THREE.GridHelper(2, 20, 0x6b7380, 0x3d424b)
+    this.grid.name = 'Grid'
+    const gm = this.grid.material as THREE.Material
+    gm.transparent = true
+    gm.opacity = 0.7
+    gm.depthWrite = false
+    gm.allowOverride = false
+    this.grid.userData.helper = true
+    this.grid.userData.noTrace = true
+    this.grid.visible = false
+    this.scene.add(this.grid)
+
+    this.camera.position.set(0, 1.4, 4)
+    this.controls = new OrbitControls(this.camera, canvas)
+    this.controls.enableDamping = true
+    this.controls.dampingFactor = 0.12
+    this.controls.target.set(0, 1, 0)
+    this.controls.addEventListener('change', () => {
+      if (this.cameraOptions.focusMode === 'target') this.camera.focusDistance = this.camera.position.distanceTo(this.controls.target)
+      if (this.mode === 'pathtrace') this.pathTrace?.updateCamera()
+      this.requestRender()
+    })
+    // grabbing the view cancels a view transition
+    this.controls.addEventListener('start', () => (this.tween = null))
+    this.applyCamera()
+    this.controls.update()
+
+    this.buildPipeline()
+
+    this.resizeObserver = new ResizeObserver(() => this.resize())
+    this.resizeObserver.observe(canvas.parentElement ?? canvas)
+    this.resize()
+
+    this.unsubscribeEdits = edits.on(() => this.requestRender())
+    canvas.addEventListener('pointerdown', this.onPointerDown)
+    canvas.addEventListener('pointerup', this.onPointerUp)
+    renderer.setAnimationLoop(this.frame)
+  }
+
+  /** Creates the renderer. Throws a readable error when WebGPU isn't available. */
+  static async create(canvas: HTMLCanvasElement, cb: ViewerCallbacks, pt: PathTraceOptions): Promise<Viewer> {
+    if (!('gpu' in navigator) || !navigator.gpu) {
+      throw new Error('WebGPU is not available in this webview. Update the Microsoft Edge WebView2 Runtime and your GPU driver.')
+    }
+    const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' })
+    if (!adapter) throw new Error('No WebGPU adapter found. The GPU may be blocklisted or the driver too old.')
+    const info = adapter.info
+    const adapterInfo = [info?.vendor, info?.architecture, info?.description].filter(Boolean).join(' ') || 'unknown adapter'
+    if (info?.isFallbackAdapter) console.warn('Running on a software (fallback) WebGPU adapter: performance will be poor.')
+
+    const renderer = new THREE.WebGPURenderer({ canvas, antialias: false, powerPreference: 'high-performance', alpha: false })
+    await renderer.init()
+    const backend = (renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend ? 'WebGPU' : 'WebGL2 fallback'
+    console.info(`[viewer] ${backend} on ${adapterInfo}`)
+    const device = (renderer.backend as { device?: GPUDevice }).device
+    const viewer = new Viewer(canvas, renderer, `${backend} · ${adapterInfo}`, cb, pt)
+    device?.lost.then((l) => {
+      if (!viewer.disposed) cb.onDeviceLost?.(`GPU device lost (${l.reason}): ${l.message}`)
+    })
+    return viewer
+  }
+
+  /** Something changed the image: keep drawing until it settles again. */
+  requestRender() {
+    this.lastChange = performance.now()
+  }
+
+  // ---------------------------------------------------------------- pipeline
+
+  private buildPipeline() {
+    const { scene, camera, renderer } = this
+    this.pipeline = new THREE.RenderPipeline(renderer)
+
+    const prePass = pass(scene, camera)
+    prePass.name = 'Pre-Pass'
+    prePass.transparent = false
+    prePass.setMRT(mrt({ output: packNormalToRGB(normalView), velocity }))
+    prePass.getTexture('output').type = THREE.UnsignedByteType
+    const prePassNormal = sample((uv) => unpackRGBToNormal(prePass.getTextureNode().sample(uv)))
+    const prePassDepth = prePass.getTextureNode('depth')
+    const prePassVelocity = prePass.getTextureNode('velocity')
+
+    this.scenePass = pass(scene, camera)
+    this.aoPass = ao(prePassDepth, prePassNormal, camera)
+    this.aoPass.resolutionScale = 0.5
+    this.aoPass.samples.value = 16
+    this.aoPass.thickness.value = 1
+    this.aoContext = builtinAOContext(this.aoPass.getTextureNode().sample(screenUV).r)
+    this.traaPass = traa(this.scenePass, prePassDepth, prePassVelocity, camera)
+    this.traaPass.useSubpixelCorrection = false
+    this.applyRaster()
+  }
+
+  private applyRaster() {
+    const r = this.raster
+    // AO darkens creases of lit surfaces; wireframe and normals have none
+    const aoOn = r.ao && (this.view.display === 'shaded' || this.view.display === 'clay')
+    this.scenePass.contextNode = aoOn ? this.aoContext : null
+    this.scenePass.needsUpdate = true
+    this.aoPass.radius.value = r.aoRadius * this.modelScale()
+    this.aoPass.scale.value = r.aoIntensity
+    this.scenePass.options.samples = r.taa ? 0 : 4
+    this.pipeline.outputNode = r.taa ? this.traaPass : this.scenePass
+    this.pipeline.needsUpdate = true
+    this.renderer.toneMapping = TONE_MAPS[r.toneMap]
+    this.renderer.toneMappingExposure = r.exposure
+    this.lighting.sun.castShadow = r.shadows
+    this.floor.visible = r.floor
+    this.requestRender()
+  }
+
+  setRaster(patch: Partial<RasterOptions>) {
+    const floorChanged = patch.floor !== undefined && patch.floor !== this.raster.floor
+    Object.assign(this.raster, patch)
+    this.applyRaster()
+    if (floorChanged) this.invalidateGeometry()
+    // exposure and tone mapping are applied by the renderer in both modes
+    if (this.mode === 'pathtrace' && (patch.toneMap || patch.exposure !== undefined)) this.pathTrace?.reset()
+  }
+
+  /** Model bounding radius relative to a 1.7 m figure; scales AO radius for tiny or huge models. */
+  private modelScale(): number {
+    return this.model ? Math.max(0.05, this.modelRadius / 0.9) : 1
+  }
+
+  // ---------------------------------------------------------------- viewport display
+
+  private pixelRatio(): number {
+    return this.view.pixelRatio > 0 ? this.view.pixelRatio : Math.min(window.devicePixelRatio, 2)
+  }
+
+  setView(patch: Partial<ViewOptions>) {
+    Object.assign(this.view, patch)
+    this.applyView()
+  }
+
+  private applyView() {
+    const v = this.view
+    this.scene.overrideMaterial = v.display === 'shaded' ? null : this.overrideMaterial(v.display)
+    this.grid.visible = v.grid
+    if (this.selection) this.selection.visible = this.mode === 'raster' && v.selectionBox
+    if (this.pixelRatio() !== this.renderer.getPixelRatio()) {
+      this.renderer.setPixelRatio(this.pixelRatio())
+      this.resize()
+    }
+    this.applyRaster()
+  }
+
+  private overrideMaterial(mode: DisplayMode): THREE.Material {
+    let m = this.overrides.get(mode)
+    if (!m) {
+      // double-sided: figures have open meshes and single-sided hair cards
+      if (mode === 'clay') m = new THREE.MeshStandardNodeMaterial({ color: 0xbab5ae, roughness: 0.6, metalness: 0, side: THREE.DoubleSide })
+      else if (mode === 'wireframe') m = new THREE.MeshBasicNodeMaterial({ color: 0xa8bdd6, wireframe: true })
+      else m = new THREE.MeshNormalNodeMaterial({ side: THREE.DoubleSide })
+      this.overrides.set(mode, m)
+    }
+    return m
+  }
+
+  // ---------------------------------------------------------------- camera
+
+  setCamera(patch: Partial<CameraOptions>) {
+    Object.assign(this.cameraOptions, patch)
+    this.applyCamera()
+    // listeners (path tracer, RTX) pick up lens and focus changes from the change event
+    this.controls.dispatchEvent({ type: 'change' })
+  }
+
+  private applyCamera() {
+    const c = this.cameraOptions
+    const ctl = this.controls
+    ctl.rotateSpeed = c.rotateSpeed
+    ctl.zoomSpeed = c.zoomSpeed
+    ctl.panSpeed = c.panSpeed
+    ctl.enableDamping = c.damping
+    ctl.zoomToCursor = c.zoomToCursor
+    ctl.autoRotate = c.autoRotate
+    ctl.autoRotateSpeed = c.autoRotateSpeed
+    const cam = this.camera
+    cam.setFocalLength(c.focalLength)
+    cam.fStop = c.dof ? c.fStop : PINHOLE_FSTOP
+    cam.apertureBlades = c.apertureBlades
+    cam.focusDistance = c.focusMode === 'target' ? cam.position.distanceTo(ctl.target) : c.focusDistance
+  }
+
+  /** Distance from the camera to the orbit target. */
+  get targetDistance(): number {
+    return this.camera.position.distanceTo(this.controls.target)
+  }
+
+  /** Smoothly moves the camera to a named view around the current target, keeping the distance. */
+  viewFrom(name: ViewName) {
+    const dir = new THREE.Vector3(...VIEW_DIRECTIONS[name]).normalize()
+    const target = this.controls.target.clone()
+    this.animateTo(target.clone().addScaledVector(dir, this.targetDistance), target)
+  }
+
+  /** Smoothly moves the camera to `position`, looking at `target`. */
+  animateTo(position: THREE.Vector3, target: THREE.Vector3, ms = 300) {
+    // drop any leftover damping motion, which would otherwise carry on after the move
+    const damping = this.controls.enableDamping
+    this.controls.enableDamping = false
+    this.controls.update()
+    this.controls.enableDamping = damping
+    this.tween = { from: this.camera.position.clone(), to: position.clone(), fromTarget: this.controls.target.clone(), toTarget: target.clone(), start: performance.now(), ms }
+    this.requestRender()
+  }
+
+  private stepTween() {
+    const t = this.tween
+    if (!t) return
+    const k = Math.min(1, (performance.now() - t.start) / t.ms)
+    const e = 1 - (1 - k) ** 3
+    // orbit around the target rather than cutting through the model
+    const target = t.fromTarget.clone().lerp(t.toTarget, e)
+    const a = t.from.clone().sub(t.fromTarget)
+    const b = t.to.clone().sub(t.toTarget)
+    const dist = THREE.MathUtils.lerp(a.length(), b.length(), e)
+    const q = new THREE.Quaternion().setFromUnitVectors(a.normalize(), b.normalize())
+    const dir = a.applyQuaternion(new THREE.Quaternion().slerp(q, e))
+    this.controls.target.copy(target)
+    this.camera.position.copy(target).addScaledVector(dir, dist)
+    if (k >= 1) this.tween = null
+  }
+
+  getCameraState(): Omit<CameraBookmark, 'name'> {
+    return {
+      position: this.camera.position.toArray() as [number, number, number],
+      target: this.controls.target.toArray() as [number, number, number],
+      focalLength: this.cameraOptions.focalLength,
+    }
+  }
+
+  /** Restores a bookmark; the lens changes at once, the position animates. */
+  setCameraState(s: Omit<CameraBookmark, 'name'>) {
+    if (s.focalLength !== this.cameraOptions.focalLength) this.setCamera({ focalLength: s.focalLength })
+    this.animateTo(new THREE.Vector3(...s.position), new THREE.Vector3(...s.target))
+  }
+
+  /** Distance along the view axis to the centre of the selected mesh, or null with nothing selected. */
+  selectionDistance(): number | null {
+    if (!this.selected) return null
+    const c = new THREE.Box3().setFromObject(this.selected).getCenter(new THREE.Vector3())
+    const fwd = this.camera.getWorldDirection(new THREE.Vector3())
+    return Math.max(0.01, c.sub(this.camera.position).dot(fwd))
+  }
+
+  // ---------------------------------------------------------------- model
+
+  setModel(model: LoadedModel | null) {
+    this.select(null)
+    if (this.model) {
+      this.modelRoot.remove(this.model.root)
+      this.animator.setModel(null, [])
+      disposeObject(this.model.root)
+    }
+    this.model = model
+    this.hulls = []
+    if (model) {
+      this.modelRoot.add(model.root)
+      this.animator.setModel(model.root, model.animations)
+      model.root.traverse((o) => {
+        if (o.userData.outlineHull) this.hulls.push(o)
+      })
+      model.morphs.onChange = (meshes) => {
+        this.invalidateGeometry()
+        edits.emit({ type: 'morph', meshes })
+      }
+      this.animator.onCommand = () => edits.emit({ type: 'animation' })
+      if (model.rig)
+        model.rig.onChange = (bones) => {
+          this.invalidateGeometry()
+          edits.emit({ type: 'pose', bones })
+        }
+      this.frame0()
+    }
+    this.invalidateGeometry()
+  }
+
+  /** Frames the camera, floor, grid, sun and AO radius to the current model. */
+  frame0() {
+    const box = new THREE.Box3().setFromObject(this.modelRoot)
+    if (box.isEmpty()) box.set(new THREE.Vector3(-0.5, 0, -0.5), new THREE.Vector3(0.5, 1, 0.5))
+    const sphere = box.getBoundingSphere(new THREE.Sphere())
+    const r = Math.max(sphere.radius, 0.01)
+    this.modelRadius = r
+    this.floor.position.set(sphere.center.x, box.min.y, sphere.center.z)
+    this.floor.scale.setScalar(r * 3)
+    // round cells, lines through the world origin, a hair above the floor so they don't z-fight
+    const cell = niceStep((r * 3) / 10)
+    this.grid.scale.setScalar(cell * 10)
+    this.grid.position.set(Math.round(sphere.center.x / cell) * cell, box.min.y + r * 1e-3, Math.round(sphere.center.z / cell) * cell)
+    this.lighting.fitTo(box)
+    this.fitCamera(box)
+    this.applyRaster()
+  }
+
+  /** Points the camera at `box` from the three-quarter view, close enough to fill the frame. */
+  fitCamera(box = new THREE.Box3().setFromObject(this.modelRoot), animate = false) {
+    const { target, position, dist, r } = this.fitPose(box, new THREE.Vector3(...VIEW_DIRECTIONS.threeQuarter).normalize())
+    this.camera.near = Math.max(dist / 500, 0.001)
+    this.camera.far = dist * 50
+    this.camera.updateProjectionMatrix()
+    this.controls.minDistance = r * 0.05
+    this.controls.maxDistance = dist * 10
+    if (animate) return this.animateTo(position, target)
+    this.tween = null
+    this.controls.target.copy(target)
+    this.camera.position.copy(position)
+    this.controls.update()
+  }
+
+  /** Frames the selected mesh from the current viewing direction; false with nothing selected. */
+  frameSelection(): boolean {
+    if (!this.selected) return false
+    const box = new THREE.Box3().setFromObject(this.selected)
+    if (box.isEmpty()) return false
+    const dir = this.camera.position.clone().sub(this.controls.target).normalize()
+    const { target, position } = this.fitPose(box, dir)
+    this.animateTo(position, target)
+    return true
+  }
+
+  private fitPose(box: THREE.Box3, dir: THREE.Vector3) {
+    const sphere = box.getBoundingSphere(new THREE.Sphere())
+    const r = Math.max(sphere.radius, 0.01)
+    // the narrower of the two fields of view, so tall figures fit portrait viewports too
+    const vfov = THREE.MathUtils.degToRad(this.camera.fov)
+    const hfov = 2 * Math.atan(Math.tan(vfov / 2) * this.camera.aspect)
+    const dist = (r / Math.sin(Math.min(vfov, hfov) / 2)) * 1.05
+    return { target: sphere.center.clone(), position: sphere.center.clone().addScaledVector(dir, dist), dist, r }
+  }
+
+  /** Geometry, pose, visibility or morphs changed: the path tracer must rebuild its BVHs. */
+  invalidateGeometry() {
+    this.ptDirty = true
+    this.selection?.update()
+    this.requestRender()
+    if (this.mode !== 'pathtrace') return
+    if (this.ptRebuildTimer) clearTimeout(this.ptRebuildTimer)
+    this.ptRebuildTimer = setTimeout(() => {
+      this.ptRebuildTimer = null
+      this.buildPathTrace()
+    }, 250)
+  }
+
+  materialsChanged() {
+    this.requestRender()
+    if (this.mode === 'pathtrace') this.pathTrace?.updateMaterials()
+  }
+
+  setLighting(patch: Partial<LightingState>) {
+    this.lighting.set(patch)
+    this.lightingChanged()
+  }
+
+  lightingChanged() {
+    this.requestRender()
+    if (this.mode !== 'pathtrace' || !this.pathTrace) return
+    this.pathTrace.updateEnvironment()
+    this.pathTrace.updateLights()
+  }
+
+  // ---------------------------------------------------------------- render modes
+
+  setMode(mode: RenderMode) {
+    if (mode === this.mode) return
+    this.mode = mode
+    this.requestRender()
+    if (mode === 'pathtrace') {
+      if (this.animator.state.playing) this.animator.pause()
+      if (this.selection) this.selection.visible = false
+      if (!this.pathTrace) this.pathTrace = new PathTrace(this.renderer, this.ptOptions)
+      if (this.ptDirty || !this.pathTrace.hasScene) this.buildPathTrace()
+      else {
+        this.pathTrace.updateEnvironment()
+        this.pathTrace.updateLights()
+        this.pathTrace.updateMaterials(true)
+        this.pathTrace.updateCamera()
+      }
+    } else {
+      if (this.selection) this.selection.visible = this.view.selectionBox
+    }
+  }
+
+  setPathTraceOptions(patch: Partial<PathTraceOptions>) {
+    const clean = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)) as Partial<PathTraceOptions>
+    Object.assign(this.ptOptions, clean)
+    this.pathTrace?.setOptions(clean)
+    this.requestRender()
+  }
+
+  set ptPaused(v: boolean) {
+    if (this.pathTrace) this.pathTrace.paused = v
+    this.requestRender()
+  }
+
+  private buildPathTrace() {
+    if (!this.pathTrace || this.building) return
+    this.building = true
+    this.cb.onBuilding?.(true)
+    // two frames so the "building" overlay paints before the synchronous BVH build
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        try {
+          if (this.disposed) return
+          this.scene.updateMatrixWorld(true)
+          this.pathTrace!.setScene(this.scene, this.camera)
+          this.ptDirty = false
+        } catch (e) {
+          console.error(e)
+          this.mode = 'raster'
+          this.cb.onModeForced?.('raster', `Path tracer failed: ${(e as Error).message}`)
+        } finally {
+          this.building = false
+          this.requestRender()
+          this.cb.onBuilding?.(false)
+        }
+      }),
+    )
+  }
+
+  /** The path tracer has nothing left to do: target reached and denoised, or paused. */
+  private ptSettled(): boolean {
+    const s = this.lastPt
+    if (!s || !this.pathTrace) return false
+    if (this.pathTrace.paused) return true
+    const target = this.ptOptions.targetSamples
+    return target > 0 && s.samples >= target && (!this.ptOptions.denoise || s.denoised)
+  }
+
+  // ---------------------------------------------------------------- frame loop
+
+  /** Whether to draw this frame. `settled` says the current mode has converged on its own. */
+  private shouldDraw(now: number, settled: boolean): boolean {
+    if (this.job || this.pendingCapture || this.tween || !this.view.idle || !settled || now - this.lastChange < IDLE_DELAY_MS) {
+      this.idleNow = false
+      return true
+    }
+    this.idleNow = true
+    if (now - this.lastHeartbeat < IDLE_HEARTBEAT_MS) return false
+    this.lastHeartbeat = now
+    return true
+  }
+
+  private renderRaster() {
+    // the override materials would draw outline shells as solid shells around the model
+    const hidden = this.scene.overrideMaterial ? this.hulls.filter((h) => h.visible) : []
+    for (const h of hidden) h.visible = false
+    try {
+      this.pipeline.render()
+    } finally {
+      for (const h of hidden) h.visible = true
+    }
+  }
+
+  private frame = () => {
+    if (this.disposed) return
+    this.timer.update()
+    const dt = Math.min(this.timer.getDelta(), 0.1)
+    this.stepTween()
+    this.controls.update(dt)
+    // under the RTX view nothing is drawn here, but the animation clock keeps the timeline live
+    if (this.suspended) {
+      this.animator.update(dt)
+      return
+    }
+
+    const now = performance.now()
+    let drawn = false
+    if (this.mode === 'pathtrace' && this.pathTrace?.hasScene && !this.building) {
+      if (this.animator.state.playing) {
+        this.mode = 'raster'
+        this.ptDirty = true
+        this.requestRender()
+        this.cb.onModeForced?.('raster', 'Animation playback uses the raster renderer')
+      } else if (this.shouldDraw(now, this.ptSettled())) {
+        const s = this.pathTrace.render()
+        this.lastPt = s
+        this.cb.onPathTrace?.(s)
+        drawn = true
+      }
+    }
+    if (this.mode === 'raster' || this.building || !this.pathTrace?.hasScene) {
+      if (this.animator.update(dt)) {
+        this.ptDirty = true
+        this.selection?.update()
+        this.requestRender()
+      }
+      if (this.shouldDraw(now, true)) {
+        this.renderRaster()
+        drawn = true
+      }
+    }
+
+    // same task as the render, so the WebGPU canvas texture is still readable
+    if (drawn && this.job) this.tickJob(now)
+    if (drawn && this.pendingCapture) {
+      const done = this.pendingCapture
+      this.pendingCapture = null
+      this.canvas.toBlob((b) => done(b), 'image/png')
+    }
+
+    if (drawn) {
+      this.frames++
+      this.frameAccum += dt
+    }
+    if (now - this.lastStats > 500) {
+      const fps = (this.frames * 1000) / (now - this.lastStats)
+      this.cb.onFrame?.({ fps, frameMs: this.frames ? (this.frameAccum / this.frames) * 1000 : 0, idle: this.idleNow })
+      this.frames = 0
+      this.frameAccum = 0
+      this.lastStats = now
+    }
+  }
+
+  /** PNG of the next frame, at canvas resolution. */
+  capture(): Promise<Blob | null> {
+    return new Promise((resolve) => (this.pendingCapture = resolve))
+  }
+
+  // ---------------------------------------------------------------- image export
+
+  /** Largest image side the GPU can render. */
+  get maxImageSize(): number {
+    const device = (this.renderer.backend as { device?: GPUDevice }).device
+    return Math.min(device?.limits.maxTextureDimension2D ?? 8192, 16384)
+  }
+
+  /**
+   * Renders the current view at `width` × `height`, independent of the viewport, and encodes it.
+   * Raster renders until TRAA has converged; path tracing renders to the target sample count and
+   * waits for the denoiser. Helpers (grid, selection box) are left out. The canvas shows the
+   * render stretched while it runs.
+   */
+  async renderImage(req: ImageRequest): Promise<Blob> {
+    if (this.suspended) throw new Error('The RTX renderer is showing; save its frame instead')
+    if (this.job) throw new Error('An image is already being rendered')
+    const max = this.maxImageSize
+    const w = THREE.MathUtils.clamp(Math.round(req.width), 16, max)
+    const h = THREE.MathUtils.clamp(Math.round(req.height), 16, max)
+    const prevRatio = this.renderer.getPixelRatio()
+    const helpers = [this.grid, this.selection].filter((o): o is NonNullable<typeof o> => !!o && o.visible)
+    this.sizeLocked = true
+    try {
+      for (const o of helpers) o.visible = false
+      this.renderer.setPixelRatio(1)
+      this.renderer.setSize(w, h, false)
+      this.setAspect(w / h)
+      this.requestRender()
+      return await new Promise<Blob>((resolve, reject) => {
+        if (req.signal?.aborted) return reject(new DOMException('Export cancelled', 'AbortError'))
+        req.signal?.addEventListener('abort', () => reject(new DOMException('Export cancelled', 'AbortError')), { once: true })
+        this.job = { req, frames: 0, doneAt: 0, capturing: false, resolve, reject }
+      })
+    } finally {
+      this.job = null
+      for (const o of helpers) o.visible = true
+      this.sizeLocked = false
+      this.renderer.setPixelRatio(prevRatio)
+      this.resize()
+    }
+  }
+
+  private tickJob(now: number) {
+    const job = this.job!
+    if (job.capturing) return
+    let ready = false
+    if (this.mode === 'pathtrace') {
+      // the raster fallback draws while the tracer builds its scene; that's not the image
+      if (this.building || !this.pathTrace?.hasScene || !this.lastPt) return
+      const s = this.lastPt
+      const target = this.ptOptions.targetSamples
+      if (target <= 0) {
+        job.req.onProgress?.(0, `${s.samples} samples (no target set)`)
+        return
+      }
+      const converged = s.samples >= target && (!this.ptOptions.denoise || s.denoised)
+      if (converged && !job.doneAt) job.doneAt = now
+      ready = converged && now - job.doneAt >= EXPORT_DENOISE_SETTLE_MS
+      job.req.onProgress?.(Math.min(1, s.samples / target), s.denoising ? 'Denoising' : `${s.samples} / ${target} samples`)
+    } else {
+      job.frames++
+      ready = job.frames >= EXPORT_RASTER_FRAMES
+      job.req.onProgress?.(job.frames / EXPORT_RASTER_FRAMES, 'Rendering')
+    }
+    if (!ready) return
+    job.capturing = true
+    this.canvas.toBlob((b) => (b ? job.resolve(b) : job.reject(new Error('Could not encode the image'))), job.req.type, job.req.quality)
+  }
+
+  private setAspect(aspect: number) {
+    this.camera.aspect = aspect
+    // the lens stays the same; the field of view follows the frame's long edge
+    this.camera.setFocalLength(this.cameraOptions.focalLength)
+    if (this.mode === 'pathtrace') this.pathTrace?.updateCamera()
+    this.requestRender()
+  }
+
+  private resize() {
+    if (this.sizeLocked) return
+    const host = this.canvas.parentElement ?? this.canvas
+    const w = Math.max(1, host.clientWidth)
+    const h = Math.max(1, host.clientHeight)
+    this.renderer.setSize(w, h, false)
+    this.setAspect(w / h)
+  }
+
+  // ---------------------------------------------------------------- selection
+
+  private onPointerDown = (e: PointerEvent) => {
+    this.pointerDown = { x: e.clientX, y: e.clientY }
+  }
+
+  private onPointerUp = (e: PointerEvent) => {
+    const d = this.pointerDown
+    this.pointerDown = null
+    if (!d || e.button !== 0 || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 4) return
+    const rect = this.canvas.getBoundingClientRect()
+    const ndc = new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1)
+    this.raycaster.setFromCamera(ndc, this.camera)
+    const hit = this.raycaster.intersectObject(this.modelRoot, true).find((h) => (h.object as THREE.Mesh).isMesh && h.object.visible)
+    if (this.pickFocus) {
+      const done = this.pickFocus
+      this.pickFocus = null
+      // depth along the view axis: both path tracers focus on a plane
+      if (hit) done(Math.max(0.01, hit.point.clone().sub(this.camera.position).dot(this.camera.getWorldDirection(new THREE.Vector3()))))
+      return
+    }
+    const mesh = (hit?.object as THREE.Mesh) ?? null
+    this.select(mesh)
+    this.cb.onSelect?.(mesh)
+  }
+
+  select(mesh: THREE.Mesh | null) {
+    this.selected = mesh
+    if (this.selection) {
+      this.scene.remove(this.selection)
+      this.selection.dispose()
+      this.selection = null
+    }
+    if (mesh) {
+      this.selection = new THREE.BoxHelper(mesh, 0x4da3ff)
+      this.selection.userData.noTrace = true
+      ;(this.selection.material as THREE.Material).allowOverride = false
+      this.selection.visible = this.mode === 'raster' && this.view.selectionBox
+      this.scene.add(this.selection)
+    }
+    this.requestRender()
+  }
+
+  get selectedMesh() {
+    return this.selected
+  }
+
+  dispose() {
+    this.disposed = true
+    this.renderer.setAnimationLoop(null)
+    this.resizeObserver.disconnect()
+    this.unsubscribeEdits()
+    this.canvas.removeEventListener('pointerdown', this.onPointerDown)
+    this.canvas.removeEventListener('pointerup', this.onPointerUp)
+    if (this.ptRebuildTimer) clearTimeout(this.ptRebuildTimer)
+    this.job?.reject(new Error('Viewer closed'))
+    this.setModel(null)
+    this.pathTrace?.dispose()
+    this.controls.dispose()
+    this.lighting.dispose()
+    for (const m of this.overrides.values()) m.dispose()
+    this.grid.geometry.dispose()
+    ;(this.grid.material as THREE.Material).dispose()
+    this.pipeline.dispose()
+    this.renderer.dispose()
+  }
+}
