@@ -1,0 +1,313 @@
+// The glTF material for a Surface, as the RTX renderer (our vk_gltf_renderer fork) or another
+// tool reads it. Built from the Surface alone, never from the real-time material, so the raster
+// view's compromises stay there. Pure: textures come out as slots (what to make from which
+// texture) that the exporter resolves into glTF texture infos, and live edits send the same
+// material with the slots left out.
+
+import * as THREE from 'three/webgpu'
+import { isSkinSurface, specularLobes, fallbackTranslucencyColor } from '../materials/lobes'
+import { surfaceOf, type Surface } from '../materials/surface'
+import { isSkin } from '../materials/skin'
+import { presetSurface } from '../materials/parse/preset'
+import type { MakeupLayer } from '../materials/layers'
+import { temperatureTint } from '../loaders/dson/emission'
+
+/** How skin is sent to the path tracer: thin-walled scattering (robust) or volumetric. */
+export type SkinMode = 'thin' | 'volume'
+let skinMode: SkinMode = 'thin'
+export function setSkinMode(mode: SkinMode) {
+  skinMode = mode
+}
+export const getSkinMode = () => skinMode
+
+export interface GltfOptions {
+  /** 'rtx': our renderer, with its extensions. 'file': a GLB for other tools, which get plain PBR skin and MASK cutouts. */
+  target: 'rtx' | 'file'
+  skinMode?: SkinMode
+  /** Emissive strength: an Iray emitter's physical brightness, 1 for a plain glow. */
+  emission?: number
+}
+
+/** A texture the exporter has to make: from which textures, and how. */
+export type TextureSlot =
+  | { op: 'plain'; texture: THREE.Texture }
+  /** A normal map in glTF's convention for a mesh without tangents (green inverted). */
+  | { op: 'normal'; texture: THREE.Texture }
+  /** A normal map derived from a bump (height) map, in the same convention. */
+  | { op: 'bump-normal'; texture: THREE.Texture }
+  /** Roughness in green and metalness in blue, from separate maps; either may be missing. */
+  | { op: 'metal-rough'; roughness: THREE.Texture | null; metalness: THREE.Texture | null }
+  /** A colour map times `factor`, with a cutout map in its alpha and makeup laid over it; one of the maps is set. */
+  | { op: 'base'; color: THREE.Texture | null; factor: THREE.Color; alpha: THREE.Texture | null; makeup: MakeupLayer | null }
+
+/** A glTF textureInfo before resolution: the slot plus what glTF puts next to the index. */
+export interface SlotInfo {
+  slot: TextureSlot
+  texCoord: number
+  scale?: number
+  extensions?: Record<string, unknown>
+}
+
+export type GltfMaterial = Record<string, unknown>
+
+const rgb = (c: THREE.Color): [number, number, number] => [c.r, c.g, c.b]
+const white = () => new THREE.Color(1, 1, 1)
+
+/** Lets a material edited into skin in the inspector export as one: its maps under the skin preset. */
+export function surfaceFor(m: THREE.Material): Surface | null {
+  return surfaceOf(m) ?? (isSkin(m) ? presetSurface('skin', m as unknown as THREE.MeshStandardMaterial) : null)
+}
+
+/**
+ * A texture info for a slot. `transform` tiles the texture through KHR_texture_transform.
+ */
+function info(slot: TextureSlot, texCoord: number, extra?: { scale?: number; tiles?: [number, number]; offset?: [number, number] }): SlotInfo {
+  const out: SlotInfo = { slot, texCoord }
+  if (extra?.scale !== undefined) out.scale = extra.scale
+  const tiles = extra?.tiles, offset = extra?.offset
+  if (tiles && offset && (tiles[0] !== 1 || tiles[1] !== 1 || offset[0] !== 0 || offset[1] !== 0)) {
+    out.extensions = { KHR_texture_transform: { scale: tiles, offset } }
+  }
+  return out
+}
+
+/**
+ * The glTF material. Every extension the surface uses is present with explicit values; see
+ * `forGlb` and `forLive` for what a file and a live edit keep of them.
+ */
+export function toGltf(s: Surface, opts: GltfOptions): GltfMaterial {
+  const target = opts.target
+  const rtx = target === 'rtx'
+  const mode = opts.skinMode ?? skinMode
+  const lobes = specularLobes(s)
+  const skin = isSkinSurface(s)
+  const refractive = !!s.refraction && s.refraction.weight > 0.05
+  const ext: Record<string, unknown> = {}
+  const out: GltfMaterial = { name: s.name }
+
+  // base colour: cutouts ride in its alpha, PBRSkin makeup is baked into it (glTF has one base
+  // colour), blended in linear light as the real-time view blends it
+  const makeup = s.makeup
+  const anyMap = !!(s.base.map || s.opacity.map || makeup?.map || makeup?.weightMap)
+  const factor = makeup ? (anyMap ? white() : s.base.color.clone().lerp(makeup.color, makeup.weight)) : s.base.color.clone()
+  // Cutouts: the real-time view hashes them; the RTX renderer's any-hit shader skips a hit with
+  // probability 1 - alpha, which is alpha hashing by another name, so they go out as BLEND and
+  // keep their soft edges. Other tools sort blended surfaces, so a file gets MASK. Refractive
+  // surfaces (corneas) are nearly invisible in the raster view; a path tracer refracts them, so
+  // they go out opaque with transmission doing the work.
+  const hashed = !!s.opacity.map || (s.opacity.value < 1 && !refractive) || (s.shader === 'preset' && (s.kind === 'hair' || s.kind === 'lashes'))
+  let alphaMode: 'OPAQUE' | 'MASK' | 'BLEND' = hashed ? (rtx ? 'BLEND' : 'MASK') : 'OPAQUE'
+  let opacity = s.opacity.value
+  if (refractive && !s.opacity.map) {
+    alphaMode = 'OPAQUE'
+    opacity = 1
+  }
+  const pbr: Record<string, unknown> = {
+    baseColorFactor: [...rgb(anyMap && makeup ? white() : factor), opacity],
+    metallicFactor: s.metallic.value,
+  }
+  if (anyMap) {
+    const map = s.base.map ?? makeup?.map ?? makeup?.weightMap ?? s.opacity.map!
+    pbr.baseColorTexture =
+      s.opacity.map || makeup
+        ? info({ op: 'base', color: s.base.map, factor: s.base.color, alpha: s.opacity.map, makeup }, map.channel)
+        : info({ op: 'plain', texture: s.base.map! }, map.channel)
+  }
+
+  // roughness and metalness: one lobe from Iray's layers, with the real-time view's limits
+  let roughness = lobes.roughness.value
+  if (refractive) roughness = Math.min(roughness, 0.1)
+  if (skin) roughness = Math.max(roughness, 0.35)
+  else if (s.kind === 'eye') roughness = Math.min(roughness, 0.35)
+  pbr.roughnessFactor = roughness
+  if (lobes.roughness.map || s.metallic.map) {
+    pbr.metallicRoughnessTexture = info({ op: 'metal-rough', roughness: lobes.roughness.map, metalness: s.metallic.map }, (lobes.roughness.map ?? s.metallic.map)!.channel)
+  }
+  out.pbrMetallicRoughness = pbr
+  out.alphaMode = alphaMode
+  if (alphaMode === 'MASK') out.alphaCutoff = 0.5
+  out.doubleSided = hashed
+
+  // normal: the normal map, else a normal map derived from the bump map, since glTF has none and
+  // DAZ skin keeps its pores in bump maps. Both in glTF's convention for a mesh without tangents.
+  let normal: SlotInfo | null = null
+  if (s.normal) normal = info({ op: 'normal', texture: s.normal.map }, s.normal.map.channel, { scale: s.normal.strength })
+  else if (s.bump) normal = info({ op: 'bump-normal', texture: s.bump.map }, s.bump.map.channel, { scale: THREE.MathUtils.clamp(s.bump.strength, 0, 2) })
+  if (normal) out.normalTexture = normal
+
+  // emission: an Iray emitter at its physical brightness
+  if (s.emission) {
+    out.emissiveFactor = rgb(s.emission.color.color.clone().multiply(temperatureTintCached(s.emission.temperature)))
+    if (s.emission.color.map) out.emissiveTexture = info({ op: 'plain', texture: s.emission.color.map }, s.emission.color.map.channel)
+    ext.KHR_materials_emissive_strength = { emissiveStrength: opts.emission ?? 1 }
+  }
+
+  ext.KHR_materials_specular = { specularFactor: lobes.intensity, specularColorFactor: [1, 1, 1] }
+
+  // clearcoat: Iray's top coat, else the tighter dual lobe, on the same surface detail as the base
+  const coat = s.topCoat ? { weight: s.topCoat.weight, roughness: { value: s.topCoat.roughness, map: null } } : lobes.clearcoat
+  if (coat) {
+    const cc: Record<string, unknown> = { clearcoatFactor: coat.weight, clearcoatRoughnessFactor: coat.roughness.value }
+    if (coat.roughness.map) cc.clearcoatRoughnessTexture = info({ op: 'plain', texture: coat.roughness.map }, coat.roughness.map.channel)
+    if (normal) cc.clearcoatNormalTexture = { ...normal }
+    ext.KHR_materials_clearcoat = cc
+  }
+
+  // refraction
+  let transmission = 0
+  if (refractive) {
+    transmission = s.refraction!.weight
+    ext.KHR_materials_ior = { ior: s.refraction!.ior }
+  }
+
+  if (skin && rtx) {
+    // Translucency, as Iray Uber lays skin out: only (1 - Translucency Weight) of the diffuse
+    // light reflects off the Base Color; the rest enters through the Translucency Color and
+    // scatters back out. Genesis base colour maps are painted pale for that, and rendered as plain
+    // diffuse they look grey.
+    const t = s.translucency
+    const weight = t ? t.weight : 0.5
+    const tint = t?.color ?? null
+    // what comes back out: the translucency colour and map under the SSS reflectance tint; or,
+    // without Iray data, the base map lightly tinted towards a flesh tone
+    const hue = fallbackTranslucencyColor()
+    hue.multiplyScalar(1 / Math.max(hue.r, hue.g, hue.b, 1e-4))
+    const scatterColor = t ? (tint ?? white()).clone().multiply(t.reflectanceTint) : white().lerp(hue, 0.25)
+    const scatterMap = t?.map ?? s.base.map
+    const scatterTexture = (color: THREE.Color) =>
+      scatterMap ? info(makeup ? { op: 'base', color: scatterMap, factor: color, alpha: null, makeup } : { op: 'plain', texture: scatterMap }, scatterMap.channel) : null
+    if (mode === 'volume') {
+      // Volumetric subsurface scattering: light refracts in, random-walks through a medium
+      // coloured by the skin texture, and exits. Physically the better model, but it needs closed
+      // meshes: through eye sockets and mouth openings the walk escapes and leaves dark blotches.
+      // sigma_t = -ln(attenuationColor) / attenuationDistance: about a millimetre of mean free
+      // path, longer for red than blue.
+      const c = tint ?? fallbackTranslucencyColor()
+      transmission = 1
+      ext.KHR_materials_ior = { ior: 1.4 }
+      ext.KHR_materials_volume = { thicknessFactor: 1, attenuationDistance: 0.001 * (0.5 + Math.min(2 + weight * 3, 12) / 4), attenuationColor: [0.35, 0.12, 0.08] }
+      const sc: Record<string, unknown> = { scatterStrengthFactor: 1, multiscatterColorFactor: [0.6 + 0.4 * c.r, 0.6 + 0.4 * c.g, 0.6 + 0.4 * c.b], scatterAnisotropy: 0 }
+      const tex = scatterTexture(white())
+      if (tex) sc.multiscatterColorTexture = tex
+      ext.KHR_materials_scatter = sc
+    } else if (weight > 0) {
+      // Thin-walled scattering: the weight goes out as transmission with no volume, and
+      // KHR_materials_scatter at full strength turns that share into a Lambertian lobe coloured by
+      // the translucency map, which the renderer evaluates at the surface: no random walk, so open
+      // eye sockets and mouths stay clean. Anisotropy -0.8 sends a tenth of it on through, so
+      // backlit ears and fingers glow, and the rest is not lost inside the body. Makeup lies over
+      // the whole skin, so the light that scatters back leaves through it too: it is baked into the
+      // scatter colour as into the base colour.
+      transmission = Math.min(0.95, weight)
+      ext.KHR_materials_volume = { thicknessFactor: 0, attenuationColor: [1, 1, 1] }
+      const bakedFactor = makeup ? (scatterMap || makeup.map || makeup.weightMap ? white() : scatterColor.clone().lerp(makeup.color, makeup.weight)) : scatterColor
+      const sc: Record<string, unknown> = { scatterStrengthFactor: 1, multiscatterColorFactor: rgb(bakedFactor), scatterAnisotropy: -0.8 }
+      const tex = scatterTexture(scatterColor)
+      if (tex) sc.multiscatterColorTexture = tex
+      else if (makeup && (makeup.map || makeup.weightMap)) {
+        sc.multiscatterColorTexture = info({ op: 'base', color: null, factor: scatterColor, alpha: null, makeup }, (makeup.map ?? makeup.weightMap)!.channel)
+      }
+      ext.KHR_materials_scatter = sc
+    }
+  }
+  if (transmission > 0) {
+    ext.KHR_materials_transmission = { transmissionFactor: transmission }
+    ext.KHR_materials_volume ??= { thicknessFactor: 0, attenuationColor: [1, 1, 1] }
+  }
+
+  // PBRSkin's detail layer, for our renderer: a tiled normal map in glTF's convention bending the
+  // normal on top of the normal map, with a roughness multiplier, under a weight
+  if (s.detail && rtx) {
+    const d = s.detail
+    const tiled = { tiles: d.tiles, offset: d.offset }
+    const de: Record<string, unknown> = {
+      detailNormalTexture: info(d.mode === 'height' ? { op: 'bump-normal', texture: d.map } : { op: 'normal', texture: d.map }, d.map.channel, { scale: d.strength, ...tiled }),
+      detailWeightFactor: d.weight,
+      detailRoughnessFactor: d.roughness,
+    }
+    if (d.weightMap) de.detailWeightTexture = info({ op: 'plain', texture: d.weightMap }, d.weightMap.channel)
+    if (d.roughnessMap) de.detailRoughnessTexture = info({ op: 'plain', texture: d.roughnessMap }, d.roughnessMap.channel, tiled)
+    ext.FV_materials_detail = de
+  }
+
+  out.extensions = ext
+  return out
+}
+
+const tints = new Map<number, THREE.Color>()
+function temperatureTintCached(kelvin: number): THREE.Color {
+  let c = tints.get(kelvin)
+  if (!c) tints.set(kelvin, (c = temperatureTint(kelvin)))
+  return c
+}
+
+/** Extensions and fields at their glTF defaults, which a file leaves out. */
+const DEFAULTS: Record<string, Record<string, unknown>> = {
+  KHR_materials_specular: { specularFactor: 1, specularColorFactor: [1, 1, 1] },
+  KHR_materials_emissive_strength: { emissiveStrength: 1 },
+}
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+
+/** The material as written into a GLB: extensions at their defaults left out, as GLTFExporter leaves them. */
+export function forGlb(m: GltfMaterial): GltfMaterial {
+  const out = { ...m }
+  const ext = { ...(m.extensions as Record<string, unknown>) }
+  for (const [name, def] of Object.entries(DEFAULTS)) if (ext[name] && same(ext[name], def)) delete ext[name]
+  if (Object.keys(ext).length) out.extensions = ext
+  else delete out.extensions
+  const pbr = { ...(m.pbrMetallicRoughness as Record<string, unknown>) }
+  if (same(pbr.baseColorFactor, [1, 1, 1, 1])) delete pbr.baseColorFactor
+  out.pbrMetallicRoughness = pbr
+  if (out.alphaMode === 'OPAQUE') delete out.alphaMode
+  if (!out.doubleSided) delete out.doubleSided
+  if (same(out.emissiveFactor, [0, 0, 0])) delete out.emissiveFactor
+  return out
+}
+
+/** Every extension a live edit can switch off: sent as null (a JSON merge patch removes it) when the material lacks it. */
+const LIVE_EXTENSIONS = [
+  'KHR_materials_emissive_strength',
+  'KHR_materials_clearcoat',
+  'KHR_materials_transmission',
+  'KHR_materials_volume',
+  'KHR_materials_ior',
+  'KHR_materials_specular',
+  'KHR_materials_scatter',
+  'KHR_materials_sheen',
+  'KHR_materials_diffuse_transmission',
+  'FV_materials_detail',
+]
+
+/**
+ * The material as a live edit: factors only, with texture slots left out (the renderer keeps the
+ * textures it loaded) and absent extensions set to null so switching one off reaches it.
+ */
+export function forLive(m: GltfMaterial): GltfMaterial {
+  const strip = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(strip)
+    if (v && typeof v === 'object') {
+      const o = v as Record<string, unknown>
+      if ('slot' in o) {
+        const rest = { ...o }
+        delete rest.slot
+        delete rest.texCoord
+        delete rest.extensions
+        return Object.keys(rest).length ? rest : undefined
+      }
+      const out: Record<string, unknown> = {}
+      for (const [k, x] of Object.entries(o)) {
+        const y = strip(x)
+        if (y !== undefined) out[k] = y
+      }
+      return out
+    }
+    return v
+  }
+  const out = strip(m) as GltfMaterial
+  const ext = { ...((out.extensions as Record<string, unknown>) ?? {}) }
+  for (const name of LIVE_EXTENSIONS) ext[name] ??= null
+  out.extensions = ext
+  delete out.name
+  return out
+}

@@ -2,7 +2,7 @@
 
 import * as THREE from 'three/webgpu'
 import { isSkin, readSkin } from '../../src/lib/materials/skin'
-import { layersOf } from '../../src/lib/materials/layers'
+import { surfaceOf } from '../../src/lib/materials/surface'
 import type { Channel, TextureGetter } from '../../src/lib/loaders/dson/materials'
 
 const texName = (t: THREE.Texture | null | undefined) => (t ? `${t.name}${t.colorSpace === THREE.SRGBColorSpace ? ' (srgb)' : ''}` : null)
@@ -51,14 +51,15 @@ export function describeMaterial(m: THREE.Material): Record<string, unknown> {
     emission: m.userData.emission ?? null,
     nodes: ['colorNode', 'normalNode', 'roughnessNode', 'clearcoatNormalNode', 'clearcoatRoughnessNode'].filter((k) => (m as unknown as Record<string, unknown>)[k]),
   }
+  const s = surfaceOf(m)
   if (isSkin(m)) {
     out.sss = readSkin(m)
-    const iray = m.userData.iray
-    out.iray = iray ? { weight: num(iray.weight), color: col(iray.color), map: texName(iray.map) } : null
+    const t = s?.translucency
+    out.iray = t ? { weight: num(t.weight), color: col((t.color ?? new THREE.Color(1, 1, 1)).clone().multiply(t.reflectanceTint)), map: texName(t.map) } : null
     const u = m as unknown as { thicknessColorNode?: unknown }
     out.thicknessColorNode = u.thicknessColorNode ? 'set' : null
   }
-  const layers = layersOf(m)
+  const layers = s && (s.detail || s.makeup) ? { detail: s.detail, makeup: s.makeup } : null
   out.layers = layers
     ? {
         detail: layers.detail

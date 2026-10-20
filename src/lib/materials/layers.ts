@@ -1,7 +1,7 @@
 // PBRSkin's detail and makeup layers (Genesis 8.1 and 9 skins) as node graphs on top of a
-// material's own colour, normal and roughness. The layer data stays on `userData.layers`, where
-// the RTX export reads it: the renderer gets the detail layer as FV_materials_detail and the
-// makeup baked into the base colour (rtx/export.ts).
+// material's own colour, normal and roughness, for the real-time view. The RTX export reads the
+// layers from the Surface instead (rtx/gltf.ts): the renderer gets the detail layer as
+// FV_materials_detail and the makeup baked into the base colour.
 
 import * as THREE from 'three/webgpu'
 import {
@@ -55,10 +55,6 @@ export interface MakeupLayer {
 export interface MaterialLayers {
   detail: DetailLayer | null
   makeup: MakeupLayer | null
-}
-
-export function layersOf(m: THREE.Material): MaterialLayers | null {
-  return (m.userData.layers as MaterialLayers | undefined) ?? null
 }
 
 // three's TSL typings track each node's kind (VarNode of ConvertNode of float...) more narrowly
@@ -116,7 +112,6 @@ function detailRoughness(d: DetailLayer, base: N): N {
  * material's own maps and factors stay live underneath, so the inspector keeps working.
  */
 export function applyLayers(m: THREE.MeshPhysicalNodeMaterial, layers: MaterialLayers) {
-  m.userData.layers = layers
   const { detail, makeup } = layers
   if (makeup) {
     // materialColor is the colour times the map: a vec4 with the map's alpha, or a vec3 (alpha 1)

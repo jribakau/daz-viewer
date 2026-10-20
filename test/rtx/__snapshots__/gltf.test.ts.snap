@@ -1,0 +1,941 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`glTF materials > Body for a file 1`] = `
+{
+  "extensions": {
+    "KHR_materials_specular": {
+      "specularColorFactor": [
+        1,
+        1,
+        1,
+      ],
+      "specularFactor": 0.5,
+    },
+  },
+  "name": "Body",
+  "pbrMetallicRoughness": {
+    "baseColorTexture": {
+      "slot": "plain(BoxSkin_D.png)",
+      "texCoord": 0,
+    },
+    "metallicFactor": 0,
+    "roughnessFactor": 0.45,
+  },
+}
+`;
+
+exports[`glTF materials > Body for the RTX renderer 1`] = `
+{
+  "extensions": {
+    "KHR_materials_scatter": {
+      "multiscatterColorFactor": [
+        0.7874122893910657,
+        0.10048150992882136,
+        0.050876088164650994,
+      ],
+      "multiscatterColorTexture": {
+        "slot": "plain(BoxSkin_D.png)",
+        "texCoord": 0,
+      },
+      "scatterAnisotropy": -0.8,
+      "scatterStrengthFactor": 1,
+    },
+    "KHR_materials_specular": {
+      "specularColorFactor": [
+        1,
+        1,
+        1,
+      ],
+      "specularFactor": 0.5,
+    },
+    "KHR_materials_transmission": {
+      "transmissionFactor": 0.5,
+    },
+    "KHR_materials_volume": {
+      "attenuationColor": [
+        1,
+        1,
+        1,
+      ],
+      "thicknessFactor": 0,
+    },
+  },
+  "name": "Body",
+  "pbrMetallicRoughness": {
+    "baseColorTexture": {
+      "slot": "plain(BoxSkin_D.png)",
+      "texCoord": 0,
+    },
+    "metallicFactor": 0,
+    "roughnessFactor": 0.45,
+  },
+}
+`;
+
+exports[`glTF materials > Cornea for a file 1`] = `
+{
+  "extensions": {
+    "KHR_materials_ior": {
+      "ior": 1.376,
+    },
+    "KHR_materials_specular": {
+      "specularColorFactor": [
+        1,
+        1,
+        1,
+      ],
+      "specularFactor": 0.5,
+    },
+    "KHR_materials_transmission": {
+      "transmissionFactor": 1,
+    },
+    "KHR_materials_volume": {
+      "attenuationColor": [
+        1,
+        1,
+        1,
+      ],
+      "thicknessFactor": 0,
+    },
+  },
+  "name": "Cornea",
+  "pbrMetallicRoughness": {
+    "metallicFactor": 0,
+    "roughnessFactor": 0.05,
+  },
+}
+`;
+
+exports[`glTF materials > Cornea for the RTX renderer 1`] = `
+{
+  "extensions": {
+    "KHR_materials_ior": {
+      "ior": 1.376,
+    },
+    "KHR_materials_specular": {
+      "specularColorFactor": [
+        1,
+        1,
+        1,
+      ],
+      "specularFactor": 0.5,
+    },
+    "KHR_materials_transmission": {
+      "transmissionFactor": 1,
+    },
+    "KHR_materials_volume": {
+      "attenuationColor": [
+        1,
+        1,
+        1,
+      ],
+      "thicknessFactor": 0,
+    },
+  },
+  "name": "Cornea",
+  "pbrMetallicRoughness": {
+    "metallicFactor": 0,
+    "roughnessFactor": 0.05,
+  },
+}
+`;
+
+exports[`glTF materials > Face PBR for a file 1`] = `
+{
+  "extensions": {
+    "KHR_materials_clearcoat": {
+      "clearcoatFactor": 0.09,
+      "clearcoatNormalTexture": {
+        "scale": 1,
+        "slot": "normal(F81NM.jpg)",
+        "texCoord": 0,
+      },
+      "clearcoatRoughnessFactor": 0.2,
+      "clearcoatRoughnessTexture": {
+        "slot": "plain(F81S.jpg)",
+        "texCoord": 0,
+      },
+    },
+    "KHR_materials_specular": {
+      "specularColorFactor": [
+        1,
+        1,
+        1,
+      ],
+      "specularFactor": 0.51,
+    },
+  },
+  "name": "Face PBR",
+  "normalTexture": {
+    "scale": 1,
+    "slot": "normal(F81NM.jpg)",
+    "texCoord": 0,
+  },
+  "pbrMetallicRoughness": {
+    "baseColorTexture": {
+      "slot": "base(F81D.jpg x #ffffff, alpha -, makeup F81MC.jpg/F81MW.jpg)",
+      "texCoord": 0,
+    },
+    "metallicFactor": 0,
+    "metallicRoughnessTexture": {
+      "slot": "metal-rough(F81S.jpg, -)",
+      "texCoord": 0,
+    },
+    "roughnessFactor": 0.5,
+  },
+}
+`;
+
+exports[`glTF materials > Face PBR for the RTX renderer 1`] = `
+{
+  "extensions": {
+    "FV_materials_detail": {
+      "detailNormalTexture": {
+        "extensions": {
+          "KHR_texture_transform": {
+            "offset": [
+              0,
+              0,
+            ],
+            "scale": [
+              20,
+              20,
+            ],
+          },
+        },
+        "scale": 1,
+        "slot": "normal(Detail_NM.png)",
+        "texCoord": 0,
+      },
+      "detailRoughnessFactor": 0.8,
+      "detailWeightFactor": 1,
+      "detailWeightTexture": {
+        "slot": "plain(F81DW.jpg)",
+        "texCoord": 0,
+      },
+    },
+    "KHR_materials_clearcoat": {
+      "clearcoatFactor": 0.09,
+      "clearcoatNormalTexture": {
+        "scale": 1,
+        "slot": "normal(F81NM.jpg)",
+        "texCoord": 0,
+      },
+      "clearcoatRoughnessFactor": 0.2,
+      "clearcoatRoughnessTexture": {
+        "slot": "plain(F81S.jpg)",
+        "texCoord": 0,
+      },
+    },
+    "KHR_materials_scatter": {
+      "multiscatterColorFactor": [
+        1,
+        1,
+        1,
+      ],
+      "multiscatterColorTexture": {
+        "slot": "base(F81T.jpg x #e69980, alpha -, makeup F81MC.jpg/F81MW.jpg)",
+        "texCoord": 0,
+      },
+      "scatterAnisotropy": -0.8,
+      "scatterStrengthFactor": 1,
+    },
+    "KHR_materials_specular": {
+      "specularColorFactor": [
+        1,
+        1,
+        1,
+      ],
+      "specularFactor": 0.51,
+    },
+    "KHR_materials_transmission": {
+      "transmissionFactor": 0.5,
+    },
+    "KHR_materials_volume": {
+      "attenuationColor": [
+        1,
+        1,
+        1,
+      ],
+      "thicknessFactor": 0,
+    },
+  },
+  "name": "Face PBR",
+  "normalTexture": {
+    "scale": 1,
+    "slot": "normal(F81NM.jpg)",
+    "texCoord": 0,
+  },
+  "pbrMetallicRoughness": {
+    "baseColorTexture": {
+      "slot": "base(F81D.jpg x #ffffff, alpha -, makeup F81MC.jpg/F81MW.jpg)",
+      "texCoord": 0,
+    },
+    "metallicFactor": 0,
+    "metallicRoughnessTexture": {
+      "slot": "metal-rough(F81S.jpg, -)",
+      "texCoord": 0,
+    },
+    "roughnessFactor": 0.5,
+  },
+}
+`;
+
+exports[`glTF materials > Face for a file 1`] = `
+{
+  "extensions": {
+    "KHR_materials_clearcoat": {
+      "clearcoatFactor": 0.0375,
+      "clearcoatNormalTexture": {
+        "scale": 1,
+        "slot": "normal(FaceNM.jpg)",
+        "texCoord": 0,
+      },
+      "clearcoatRoughnessFactor": 0.3,
+    },
+  },
+  "name": "Face",
+  "normalTexture": {
+    "scale": 1,
+    "slot": "normal(FaceNM.jpg)",
+    "texCoord": 0,
+  },
+  "pbrMetallicRoughness": {
+    "baseColorTexture": {
+      "slot": "plain(FaceD.jpg)",
+      "texCoord": 0,
+    },
+    "metallicFactor": 0,
+    "metallicRoughnessTexture": {
+      "slot": "metal-rough(FaceS.jpg, -)",
+      "texCoord": 0,
+    },
+    "roughnessFactor": 0.6,
+  },
+}
+`;
+
+exports[`glTF materials > Face for the RTX renderer 1`] = `
+{
+  "extensions": {
+    "KHR_materials_clearcoat": {
+      "clearcoatFactor": 0.0375,
+      "clearcoatNormalTexture": {
+        "scale": 1,
+        "slot": "normal(FaceNM.jpg)",
+        "texCoord": 0,
+      },
+      "clearcoatRoughnessFactor": 0.3,
+    },
+    "KHR_materials_scatter": {
+      "multiscatterColorFactor": [
+        0.6920710568590398,
+        0.25082764783317096,
+        0.14813167829748625,
+      ],
+      "multiscatterColorTexture": {
+        "slot": "plain(FaceSSS.jpg)",
+        "texCoord": 0,
+      },
+      "scatterAnisotropy": -0.8,
+      "scatterStrengthFactor": 1,
+    },
+    "KHR_materials_transmission": {
+      "transmissionFactor": 0.75,
+    },
+    "KHR_materials_volume": {
+      "attenuationColor": [
+        1,
+        1,
+        1,
+      ],
+      "thicknessFactor": 0,
+    },
+  },
+  "name": "Face",
+  "normalTexture": {
+    "scale": 1,
+    "slot": "normal(FaceNM.jpg)",
+    "texCoord": 0,
+  },
+  "pbrMetallicRoughness": {
+    "baseColorTexture": {
+      "slot": "plain(FaceD.jpg)",
+      "texCoord": 0,
+    },
+    "metallicFactor": 0,
+    "metallicRoughnessTexture": {
+      "slot": "metal-rough(FaceS.jpg, -)",
+      "texCoord": 0,
+    },
+    "roughnessFactor": 0.6,
+  },
+}
+`;
+
+exports[`glTF materials > Hair for a file 1`] = `
+{
+  "alphaCutoff": 0.5,
+  "alphaMode": "MASK",
+  "doubleSided": true,
+  "extensions": {
+    "KHR_materials_clearcoat": {
+      "clearcoatFactor": 0.5,
+      "clearcoatRoughnessFactor": 0.2,
+    },
+    "KHR_materials_specular": {
+      "specularColorFactor": [
+        1,
+        1,
+        1,
+      ],
+      "specularFactor": 0.5,
+    },
+  },
+  "name": "Hair",
+  "pbrMetallicRoughness": {
+    "baseColorFactor": [
+      0.07323895587043372,
+      0.033104766565152086,
+      0.01002282557165656,
+      1,
+    ],
+    "baseColorTexture": {
+      "slot": "base(HairD.jpg x #4d331a, alpha HairA.jpg, makeup -)",
+      "texCoord": 0,
+    },
+    "metallicFactor": 0,
+    "roughnessFactor": 0.4,
+  },
+}
+`;
+
+exports[`glTF materials > Hair for the RTX renderer 1`] = `
+{
+  "alphaMode": "BLEND",
+  "doubleSided": true,
+  "extensions": {
+    "KHR_materials_clearcoat": {
+      "clearcoatFactor": 0.5,
+      "clearcoatRoughnessFactor": 0.2,
+    },
+    "KHR_materials_specular": {
+      "specularColorFactor": [
+        1,
+        1,
+        1,
+      ],
+      "specularFactor": 0.5,
+    },
+  },
+  "name": "Hair",
+  "pbrMetallicRoughness": {
+    "baseColorFactor": [
+      0.07323895587043372,
+      0.033104766565152086,
+      0.01002282557165656,
+      1,
+    ],
+    "baseColorTexture": {
+      "slot": "base(HairD.jpg x #4d331a, alpha HairA.jpg, makeup -)",
+      "texCoord": 0,
+    },
+    "metallicFactor": 0,
+    "roughnessFactor": 0.4,
+  },
+}
+`;
+
+exports[`glTF materials > Legs for a file 1`] = `
+{
+  "extensions": {
+    "KHR_materials_specular": {
+      "specularColorFactor": [
+        1,
+        1,
+        1,
+      ],
+      "specularFactor": 0.5,
+    },
+  },
+  "name": "Legs",
+  "normalTexture": {
+    "scale": 0.5,
+    "slot": "bump-normal(LegsB.jpg)",
+    "texCoord": 0,
+  },
+  "pbrMetallicRoughness": {
+    "baseColorFactor": [
+      0.7874122893910657,
+      0.6038273388475408,
+      0.4479884124320571,
+      1,
+    ],
+    "baseColorTexture": {
+      "slot": "plain(LegsD.jpg)",
+      "texCoord": 0,
+    },
+    "metallicFactor": 0,
+    "roughnessFactor": 0.7,
+  },
+}
+`;
+
+exports[`glTF materials > Legs for the RTX renderer 1`] = `
+{
+  "extensions": {
+    "KHR_materials_scatter": {
+      "multiscatterColorFactor": [
+        1,
+        0.7755604332697874,
+        0.7612965510947762,
+      ],
+      "multiscatterColorTexture": {
+        "slot": "plain(LegsD.jpg)",
+        "texCoord": 0,
+      },
+      "scatterAnisotropy": -0.8,
+      "scatterStrengthFactor": 1,
+    },
+    "KHR_materials_specular": {
+      "specularColorFactor": [
+        1,
+        1,
+        1,
+      ],
+      "specularFactor": 0.5,
+    },
+    "KHR_materials_transmission": {
+      "transmissionFactor": 0.5,
+    },
+    "KHR_materials_volume": {
+      "attenuationColor": [
+        1,
+        1,
+        1,
+      ],
+      "thicknessFactor": 0,
+    },
+  },
+  "name": "Legs",
+  "normalTexture": {
+    "scale": 0.5,
+    "slot": "bump-normal(LegsB.jpg)",
+    "texCoord": 0,
+  },
+  "pbrMetallicRoughness": {
+    "baseColorFactor": [
+      0.7874122893910657,
+      0.6038273388475408,
+      0.4479884124320571,
+      1,
+    ],
+    "baseColorTexture": {
+      "slot": "plain(LegsD.jpg)",
+      "texCoord": 0,
+    },
+    "metallicFactor": 0,
+    "roughnessFactor": 0.7,
+  },
+}
+`;
+
+exports[`glTF materials > Panel for a file 1`] = `
+{
+  "emissiveFactor": [
+    1.2493116507476145,
+    0.8570804666349428,
+    0.4979075800867184,
+  ],
+  "emissiveTexture": {
+    "slot": "plain(PanelE.jpg)",
+    "texCoord": 0,
+  },
+  "extensions": {
+    "KHR_materials_specular": {
+      "specularColorFactor": [
+        1,
+        1,
+        1,
+      ],
+      "specularFactor": 0.5,
+    },
+  },
+  "name": "Panel",
+  "pbrMetallicRoughness": {
+    "baseColorFactor": [
+      0.033104766565152086,
+      0.033104766565152086,
+      0.033104766565152086,
+      1,
+    ],
+    "metallicFactor": 0,
+    "roughnessFactor": 0.5,
+  },
+}
+`;
+
+exports[`glTF materials > Panel for the RTX renderer 1`] = `
+{
+  "emissiveFactor": [
+    1.2493116507476145,
+    0.8570804666349428,
+    0.4979075800867184,
+  ],
+  "emissiveTexture": {
+    "slot": "plain(PanelE.jpg)",
+    "texCoord": 0,
+  },
+  "extensions": {
+    "KHR_materials_emissive_strength": {
+      "emissiveStrength": 2.5,
+    },
+    "KHR_materials_specular": {
+      "specularColorFactor": [
+        1,
+        1,
+        1,
+      ],
+      "specularFactor": 0.5,
+    },
+  },
+  "name": "Panel",
+  "pbrMetallicRoughness": {
+    "baseColorFactor": [
+      0.033104766565152086,
+      0.033104766565152086,
+      0.033104766565152086,
+      1,
+    ],
+    "metallicFactor": 0,
+    "roughnessFactor": 0.5,
+  },
+}
+`;
+
+exports[`glTF materials > Shirt for a file 1`] = `
+{
+  "extensions": {
+    "KHR_materials_specular": {
+      "specularColorFactor": [
+        1,
+        1,
+        1,
+      ],
+      "specularFactor": 0.5,
+    },
+  },
+  "name": "Shirt",
+  "pbrMetallicRoughness": {
+    "baseColorFactor": [
+      0.6038273388475408,
+      0.6038273388475408,
+      0.7874122893910657,
+      1,
+    ],
+    "baseColorTexture": {
+      "slot": "plain(ShirtD.jpg)",
+      "texCoord": 0,
+    },
+    "metallicFactor": 0.1,
+    "metallicRoughnessTexture": {
+      "slot": "metal-rough(-, ShirtM.jpg)",
+      "texCoord": 0,
+    },
+    "roughnessFactor": 0.7,
+  },
+}
+`;
+
+exports[`glTF materials > Shirt for the RTX renderer 1`] = `
+{
+  "extensions": {
+    "KHR_materials_specular": {
+      "specularColorFactor": [
+        1,
+        1,
+        1,
+      ],
+      "specularFactor": 0.5,
+    },
+  },
+  "name": "Shirt",
+  "pbrMetallicRoughness": {
+    "baseColorFactor": [
+      0.6038273388475408,
+      0.6038273388475408,
+      0.7874122893910657,
+      1,
+    ],
+    "baseColorTexture": {
+      "slot": "plain(ShirtD.jpg)",
+      "texCoord": 0,
+    },
+    "metallicFactor": 0.1,
+    "metallicRoughnessTexture": {
+      "slot": "metal-rough(-, ShirtM.jpg)",
+      "texCoord": 0,
+    },
+    "roughnessFactor": 0.7,
+  },
+}
+`;
+
+exports[`glTF materials > Torso PBR for a file 1`] = `
+{
+  "extensions": {
+    "KHR_materials_specular": {
+      "specularColorFactor": [
+        1,
+        1,
+        1,
+      ],
+      "specularFactor": 0,
+    },
+  },
+  "name": "Torso PBR",
+  "normalTexture": {
+    "scale": 1,
+    "slot": "bump-normal(T81B.jpg)",
+    "texCoord": 0,
+  },
+  "pbrMetallicRoughness": {
+    "baseColorTexture": {
+      "slot": "plain(T81D.jpg)",
+      "texCoord": 0,
+    },
+    "metallicFactor": 0,
+    "roughnessFactor": 0.5,
+  },
+}
+`;
+
+exports[`glTF materials > Torso PBR for the RTX renderer 1`] = `
+{
+  "extensions": {
+    "FV_materials_detail": {
+      "detailNormalTexture": {
+        "extensions": {
+          "KHR_texture_transform": {
+            "offset": [
+              0,
+              0,
+            ],
+            "scale": [
+              12,
+              12,
+            ],
+          },
+        },
+        "scale": 1,
+        "slot": "bump-normal(Detail_H.png)",
+        "texCoord": 0,
+      },
+      "detailRoughnessFactor": 1,
+      "detailWeightFactor": 0.5,
+    },
+    "KHR_materials_specular": {
+      "specularColorFactor": [
+        1,
+        1,
+        1,
+      ],
+      "specularFactor": 0,
+    },
+  },
+  "name": "Torso PBR",
+  "normalTexture": {
+    "scale": 1,
+    "slot": "bump-normal(T81B.jpg)",
+    "texCoord": 0,
+  },
+  "pbrMetallicRoughness": {
+    "baseColorTexture": {
+      "slot": "plain(T81D.jpg)",
+      "texCoord": 0,
+    },
+    "metallicFactor": 0,
+    "roughnessFactor": 0.5,
+  },
+}
+`;
+
+exports[`glTF materials > Torso for a file 1`] = `
+{
+  "extensions": {
+    "KHR_materials_clearcoat": {
+      "clearcoatFactor": 0.048,
+      "clearcoatNormalTexture": {
+        "scale": 1,
+        "slot": "bump-normal(TorsoB.jpg)",
+        "texCoord": 0,
+      },
+      "clearcoatRoughnessFactor": 0.25,
+    },
+    "KHR_materials_specular": {
+      "specularColorFactor": [
+        1,
+        1,
+        1,
+      ],
+      "specularFactor": 0.192,
+    },
+  },
+  "name": "Torso",
+  "normalTexture": {
+    "scale": 1,
+    "slot": "bump-normal(TorsoB.jpg)",
+    "texCoord": 0,
+  },
+  "pbrMetallicRoughness": {
+    "baseColorTexture": {
+      "slot": "plain(TorsoD.jpg)",
+      "texCoord": 0,
+    },
+    "metallicFactor": 0,
+    "roughnessFactor": 0.7,
+  },
+}
+`;
+
+exports[`glTF materials > Torso for the RTX renderer 1`] = `
+{
+  "extensions": {
+    "KHR_materials_clearcoat": {
+      "clearcoatFactor": 0.048,
+      "clearcoatNormalTexture": {
+        "scale": 1,
+        "slot": "bump-normal(TorsoB.jpg)",
+        "texCoord": 0,
+      },
+      "clearcoatRoughnessFactor": 0.25,
+    },
+    "KHR_materials_scatter": {
+      "multiscatterColorFactor": [
+        0.7874122893910657,
+        0.4479884124320571,
+        0.31854677811435356,
+      ],
+      "multiscatterColorTexture": {
+        "slot": "plain(TorsoD.jpg)",
+        "texCoord": 0,
+      },
+      "scatterAnisotropy": -0.8,
+      "scatterStrengthFactor": 1,
+    },
+    "KHR_materials_specular": {
+      "specularColorFactor": [
+        1,
+        1,
+        1,
+      ],
+      "specularFactor": 0.192,
+    },
+    "KHR_materials_transmission": {
+      "transmissionFactor": 0.6,
+    },
+    "KHR_materials_volume": {
+      "attenuationColor": [
+        1,
+        1,
+        1,
+      ],
+      "thicknessFactor": 0,
+    },
+  },
+  "name": "Torso",
+  "normalTexture": {
+    "scale": 1,
+    "slot": "bump-normal(TorsoB.jpg)",
+    "texCoord": 0,
+  },
+  "pbrMetallicRoughness": {
+    "baseColorTexture": {
+      "slot": "plain(TorsoD.jpg)",
+      "texCoord": 0,
+    },
+    "metallicFactor": 0,
+    "roughnessFactor": 0.7,
+  },
+}
+`;
+
+exports[`glTF materials > live edit keeps factors and drops textures 1`] = `
+{
+  "alphaMode": "OPAQUE",
+  "doubleSided": false,
+  "extensions": {
+    "FV_materials_detail": {
+      "detailNormalTexture": {
+        "scale": 1,
+      },
+      "detailRoughnessFactor": 0.8,
+      "detailWeightFactor": 1,
+    },
+    "KHR_materials_clearcoat": {
+      "clearcoatFactor": 0.09,
+      "clearcoatNormalTexture": {
+        "scale": 1,
+      },
+      "clearcoatRoughnessFactor": 0.2,
+    },
+    "KHR_materials_diffuse_transmission": null,
+    "KHR_materials_emissive_strength": null,
+    "KHR_materials_ior": null,
+    "KHR_materials_scatter": {
+      "multiscatterColorFactor": [
+        1,
+        1,
+        1,
+      ],
+      "scatterAnisotropy": -0.8,
+      "scatterStrengthFactor": 1,
+    },
+    "KHR_materials_sheen": null,
+    "KHR_materials_specular": {
+      "specularColorFactor": [
+        1,
+        1,
+        1,
+      ],
+      "specularFactor": 0.51,
+    },
+    "KHR_materials_transmission": {
+      "transmissionFactor": 0.5,
+    },
+    "KHR_materials_volume": {
+      "attenuationColor": [
+        1,
+        1,
+        1,
+      ],
+      "thicknessFactor": 0,
+    },
+  },
+  "normalTexture": {
+    "scale": 1,
+  },
+  "pbrMetallicRoughness": {
+    "baseColorFactor": [
+      1,
+      1,
+      1,
+      1,
+    ],
+    "metallicFactor": 0,
+    "roughnessFactor": 0.5,
+  },
+}
+`;
+
+exports[`glTF materials > volume skin mode 1`] = `
+{
+  "attenuationColor": [
+    0.35,
+    0.12,
+    0.08,
+  ],
+  "attenuationDistance": 0.0016,
+  "thicknessFactor": 1,
+}
+`;
