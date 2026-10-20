@@ -111,12 +111,19 @@ function bumpToNormal(bump: THREE.Texture): THREE.Texture | null {
   return tex
 }
 
-/** PNG only where alpha matters; everything else JPEG, which encodes far faster at 4K. */
+/**
+ * PNG where alpha matters and for normal maps, whose red and green are a direction: JPEG's chroma
+ * subsampling smears them, which a path tracer shows as surface noise under specular light.
+ * Everything else JPEG, which encodes far faster at 4K. Only textures written into the GLB are
+ * affected; cached ones go out as BC7.
+ */
 function tagMimeTypes(m: THREE.MeshPhysicalMaterial) {
   const keepAlpha = m.transparent || m.alphaTest > 0
-  for (const key of ['map', 'emissiveMap', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'sheenColorMap', 'clearcoatMap'] as const) {
+  for (const key of ['map', 'emissiveMap', 'normalMap', 'clearcoatNormalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'sheenColorMap', 'clearcoatMap'] as const) {
     const t = m[key]
-    if (t && !t.userData.mimeType) t.userData.mimeType = key === 'map' && keepAlpha ? 'image/png' : 'image/jpeg'
+    if (!t || t.userData.mimeType) continue
+    const lossless = (key === 'map' && keepAlpha) || key === 'normalMap' || key === 'clearcoatNormalMap'
+    t.userData.mimeType = lossless ? 'image/png' : 'image/jpeg'
   }
 }
 
