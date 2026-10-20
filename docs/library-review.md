@@ -20,15 +20,24 @@ Effort: **S** = hours, **M** = a day or two, **L** = multi-day.
 - **Why first:** it lifts the resolution cap of the RTX view, the most visible limit.
 - **Done (2026-10-20):** libjpeg-turbo 3.2.0 (`tj3Compress8`, SIMD required), 4:2:0 while frames change and one 4:4:4 re-send once converged. Measured while orbiting on an RTX 4080 / Ryzen 9800X3D, stb → turbo: 2.3 MP 25 → 57 fps, 1440p 16 → 56 fps, 4K 7 → 54 fps (now the render rate at every size; encode 3 / 5 / 11 ms). `rtxMaxPixels` defaults to 8.3 MP, with a 4K option. nvJPEG and NVENC aren't needed for 4K60.
 
-### 1.2 Picking & selection bounds: three-mesh-bvh (already installed) — S–M
-- **Where:** `src/lib/viewer/Viewer.ts:842`, and the selection box and frame-selection code that uses bounding boxes.
-- **Now:** picking is brute-force `raycaster.intersectObject(modelRoot, true)`. The `h.object.visible` check ignores hidden parents.
-- **Bug:** `SkinnedMesh.boundingSphere` and `boundingBox` are computed on first use and never reset. After posing, picking, the selection box and frame-selection all use stale bind-pose bounds.
-- **Replace with:**
-  - `acceleratedRaycast` and `firstHitOnly`.
-  - `SkinnedMeshBVH`, refitted only when the pose changes; use its `getBoundingBox()` for selection and framing.
-  - Static meshes can reuse the `geometry.boundsTree` the path tracer already builds.
-- **Caveat:** transparent areas of alpha-cut hair cards still get picked. Only a GPU ID-buffer pick fixes that (M–L).
+### 1.2 Picking & selection bounds — S, done; three-mesh-bvh deferred
+- **Where:** `src/lib/viewer/Viewer.ts`: `onPointerUp` (picking), `select` / `updateSelectionBox` (selection box), `frame0`, `fitCamera`, `frameSelection`, `selectionDistance` (framing).
+- **Bugs found:**
+  - Stale skinned bounds. three caches `SkinnedMesh.boundingBox` / `boundingSphere` on first use and never resets them; `frame0()` fills them at the load pose. The selection box and framing used those load-pose bounds. Worse, `SkinnedMesh.raycast` rejects rays that miss the cached box, so posed parts outside it, such as hands raised above the head, couldn't be picked at all.
+  - Hidden parents. The `h.object.visible` check ignored hidden ancestors, so meshes under a group hidden in the scene tree were still picked. `Box3.setFromObject` also counted hidden subtrees when framing.
+- **Done (2026-10-20), no library:**
+  - The skinned meshes' cached bounds are dropped on every pose, morph and animation change, including seek and stop, and recomputed at the current pose on next use.
+  - Picking raycasts only meshes reached by `traverseVisible`; framing uses the visible meshes at their current pose.
+  - The selection box (`Box3Helper`) is fitted to at most 8,192 sampled vertices when no exact box is cached (about 2 ms; within 0.4 mm of exact on Genesis 9). An exact fit costs about 0.22 µs per vertex, or 22 ms at 100k vertices, too much per slider step or playback frame.
+  - Verified in the dev build: with the figure posed outside its load-pose box, a face click missed with the old bounds and picks the body now; with the model's top-level group hidden, nothing is picked.
+- **Why not three-mesh-bvh:**
+  - `SkinnedMeshBVH` must be refitted after every pose change, and a refit reads every posed vertex: about the same work as one brute-force pick. It only pays off with many raycasts per pose.
+  - `acceleratedRaycast` doesn't reach skinned meshes, because `SkinnedMesh` overrides `raycast`. For static props it only helps once the path tracer has built `geometry.boundsTree`, and that tree goes stale when CPU morphs rewrite positions in raster mode (`PathTrace.ts` only checks `ptPositionVersion` on rebuild).
+- **Measured:** a click on Genesis 9 with a coat (36k skinned vertices, no hair) takes 45–55 ms.
+- **Revisit when:**
+  - hover highlighting or surface tools (painting, pin placement) need many raycasts per pose, or
+  - a figure with hair takes more than about 100 ms to pick.
+- **Then prefer a GPU ID-buffer pick (M–L) over the BVH.** It renders the pixel under the cursor with mesh IDs, so its cost doesn't grow with triangle count, and it also stops the transparent areas of alpha-cut hair cards from being picked, which no raycast fixes.
 
 ### 1.3 Texture cook resize and mips: fast_image_resize — M
 - **Where:** `src-tauri/src/texcache.rs:241` (base resize) and `:282-343` (`to_linear` / `downsample` mip chain).
@@ -209,7 +218,7 @@ No tangent attribute is generated anywhere. Raster normal mapping falls back to 
 ## 5. Suggested order
 
 1. **2.1 + 2.2:** pose and morph hot path, plus the normals allocations. Cheap, and the biggest change in how the app feels.
-2. **1.2:** BVH picking, which also fixes the stale skinned bounds bug.
+2. **1.2:** done: stale skinned bounds and hidden-parent picking fixed without a library. The BVH is deferred (see 1.2 for when to revisit).
 3. **1.1:** libjpeg-turbo in the RTX stream.
 4. **1.5, 1.6, 1.13:** quick Rust fixes.
 5. **1.3, 1.7:** before `texcache.rs` is connected to the protocol, since nothing calls it yet besides `examples/texcook.rs`.

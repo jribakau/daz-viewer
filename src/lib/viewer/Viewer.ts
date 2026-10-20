@@ -129,6 +129,57 @@ function niceStep(x: number): number {
   return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * p
 }
 
+/** Vertices of a skinned mesh read to fit the selection box: about 2 ms, so dragging and playback stay smooth. */
+const SELECTION_BOX_SAMPLES = 8192
+
+const _local = new THREE.Box3()
+const _part = new THREE.Box3()
+const _vertex = new THREE.Vector3()
+
+/** three caches a skinned mesh's bounds on first use and never refreshes them; this makes the next use recompute at the current pose. */
+function dropBounds(mesh: THREE.SkinnedMesh) {
+  const m = mesh as { boundingBox: THREE.Box3 | null; boundingSphere: THREE.Sphere | null }
+  m.boundingBox = null
+  m.boundingSphere = null
+}
+
+/**
+ * World box of `mesh` at its current pose and morphs; bone world matrices must be current.
+ * Without a cached box, a skinned mesh with more than `samples` vertices is fitted to an even
+ * subset of them and the cache is left empty.
+ */
+function meshBox(mesh: THREE.Mesh, target: THREE.Box3, samples = Infinity): THREE.Box3 {
+  const skinned = mesh as THREE.SkinnedMesh
+  if (!skinned.isSkinnedMesh) {
+    if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox()
+    _local.copy(mesh.geometry.boundingBox!)
+  } else if (skinned.boundingBox !== null) {
+    _local.copy(skinned.boundingBox)
+  } else {
+    const count = mesh.geometry.attributes.position.count
+    if (count > samples) {
+      const stride = Math.ceil(count / samples)
+      _local.makeEmpty()
+      for (let i = 0; i < count; i += stride) _local.expandByPoint(skinned.getVertexPosition(i, _vertex))
+    } else {
+      skinned.computeBoundingBox()
+      _local.copy(skinned.boundingBox)
+    }
+  }
+  return target.copy(_local).applyMatrix4(mesh.matrixWorld)
+}
+
+/** World box of the meshes under `root` that are actually shown, at their current pose. */
+function visibleBox(root: THREE.Object3D): THREE.Box3 {
+  root.updateMatrixWorld()
+  const box = new THREE.Box3()
+  root.traverseVisible((o) => {
+    const mesh = o as THREE.Mesh
+    if (mesh.isMesh && mesh.geometry?.attributes.position) box.union(meshBox(mesh, _part))
+  })
+  return box
+}
+
 export class Viewer {
   readonly renderer: THREE.WebGPURenderer
   readonly scene = new THREE.Scene()
@@ -161,8 +212,11 @@ export class Viewer {
   private overrides = new Map<DisplayMode, THREE.Material>()
   /** Toon outline shells: hidden in the override display modes, which would draw them solid. */
   private hulls: THREE.Object3D[] = []
+  /** The model's skinned meshes, whose cached bounds go stale whenever the pose or morphs change. */
+  private skinned: THREE.SkinnedMesh[] = []
   private modelRadius = 1
-  private selection: THREE.BoxHelper | null = null
+  private selection: THREE.Box3Helper | null = null
+  private selectionBox = new THREE.Box3()
   private selected: THREE.Mesh | null = null
   private pathTrace: PathTrace | null = null
   private ptOptions: PathTraceOptions
@@ -474,7 +528,8 @@ export class Viewer {
   /** Distance along the view axis to the centre of the selected mesh, or null with nothing selected. */
   selectionDistance(): number | null {
     if (!this.selected) return null
-    const c = new THREE.Box3().setFromObject(this.selected).getCenter(new THREE.Vector3())
+    this.modelRoot.updateMatrixWorld()
+    const c = meshBox(this.selected, new THREE.Box3()).getCenter(new THREE.Vector3())
     const fwd = this.camera.getWorldDirection(new THREE.Vector3())
     return Math.max(0.01, c.sub(this.camera.position).dot(fwd))
   }
@@ -494,18 +549,19 @@ export class Viewer {
       disposeObject(this.model.root)
     }
     this.model = model
-    this.hulls = []
+    this.collectParts()
     if (model) {
       this.modelRoot.add(model.root)
       this.animator.setModel(model.root, model.animations)
-      model.root.traverse((o) => {
-        if (o.userData.outlineHull) this.hulls.push(o)
-      })
       model.morphs.onChange = (meshes) => {
         this.invalidateGeometry()
         edits.emit({ type: 'morph', meshes })
       }
-      this.animator.onCommand = () => edits.emit({ type: 'animation' })
+      // seek and stop move the pose without a frame of playback
+      this.animator.onCommand = () => {
+        this.poseChanged()
+        edits.emit({ type: 'animation' })
+      }
       if (model.rig)
         model.rig.onChange = (bones) => {
           this.invalidateGeometry()
@@ -521,17 +577,30 @@ export class Viewer {
     let top: THREE.Object3D | null = this.selected
     while (top?.parent) top = top.parent
     if (top && top !== this.scene) this.select(null)
-    this.hulls = []
-    this.model?.root.traverse((o) => {
-      if (o.userData.outlineHull) this.hulls.push(o)
-    })
+    this.collectParts()
     this.invalidateGeometry()
     edits.emit({ type: 'structure' })
   }
 
-  /** Frames the camera, floor, grid, sun and AO radius to the current model. */
+  private collectParts() {
+    this.hulls = []
+    this.skinned = []
+    this.model?.root.traverse((o) => {
+      if (o.userData.outlineHull) this.hulls.push(o)
+      if ((o as THREE.SkinnedMesh).isSkinnedMesh) this.skinned.push(o as THREE.SkinnedMesh)
+    })
+    for (const m of this.skinned) dropBounds(m)
+  }
+
+  /** The pose or the vertices moved: drops the skinned meshes' cached bounds and refits the selection box. */
+  private poseChanged() {
+    for (const m of this.skinned) dropBounds(m)
+    this.updateSelectionBox()
+  }
+
+  /** Frames the camera, floor, grid, sun and AO radius to the visible part of the current model. */
   frame0() {
-    const box = new THREE.Box3().setFromObject(this.modelRoot)
+    const box = visibleBox(this.modelRoot)
     if (box.isEmpty()) box.set(new THREE.Vector3(-0.5, 0, -0.5), new THREE.Vector3(0.5, 1, 0.5))
     const sphere = box.getBoundingSphere(new THREE.Sphere())
     const r = Math.max(sphere.radius, 0.01)
@@ -548,7 +617,7 @@ export class Viewer {
   }
 
   /** Points the camera at `box` from the three-quarter view, close enough to fill the frame. */
-  fitCamera(box = new THREE.Box3().setFromObject(this.modelRoot), animate = false) {
+  fitCamera(box = visibleBox(this.modelRoot), animate = false) {
     const { target, position, dist, r } = this.fitPose(box, new THREE.Vector3(...VIEW_DIRECTIONS.threeQuarter).normalize())
     this.camera.near = Math.max(dist / 500, 0.001)
     this.camera.far = dist * 50
@@ -565,7 +634,8 @@ export class Viewer {
   /** Frames the selected mesh from the current viewing direction; false with nothing selected. */
   frameSelection(): boolean {
     if (!this.selected) return false
-    const box = new THREE.Box3().setFromObject(this.selected)
+    this.modelRoot.updateMatrixWorld()
+    const box = meshBox(this.selected, new THREE.Box3())
     if (box.isEmpty()) return false
     const dir = this.camera.position.clone().sub(this.controls.target).normalize()
     const { target, position } = this.fitPose(box, dir)
@@ -586,7 +656,7 @@ export class Viewer {
   /** Geometry, pose, visibility or morphs changed: the path tracer must rebuild its BVHs. */
   invalidateGeometry() {
     this.ptDirty = true
-    this.selection?.update()
+    this.poseChanged()
     this.requestRender()
     if (this.mode !== 'pathtrace') return
     if (this.ptRebuildTimer) clearTimeout(this.ptRebuildTimer)
@@ -719,7 +789,7 @@ export class Viewer {
     if (!this.job) this.streamer.tick(now)
     // under the RTX view nothing is drawn here, but the animation clock keeps the timeline live
     if (this.suspended) {
-      this.animator.update(dt)
+      if (this.animator.update(dt)) this.poseChanged()
       return
     }
 
@@ -745,7 +815,7 @@ export class Viewer {
     if (this.mode === 'raster' || this.building || !this.pathTrace?.hasScene) {
       if (this.animator.update(dt)) {
         this.ptDirty = true
-        this.selection?.update()
+        this.poseChanged()
         this.requestRender()
       }
       if (this.shouldDraw(now, true)) {
@@ -880,7 +950,12 @@ export class Viewer {
     const rect = this.canvas.getBoundingClientRect()
     const ndc = new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1)
     this.raycaster.setFromCamera(ndc, this.camera)
-    const hit = this.raycaster.intersectObject(this.modelRoot, true).find((h) => (h.object as THREE.Mesh).isMesh && h.object.visible)
+    // a hidden group hides everything under it, though its meshes keep visible = true
+    const shown: THREE.Object3D[] = []
+    this.modelRoot.traverseVisible((o) => {
+      if ((o as THREE.Mesh).isMesh) shown.push(o)
+    })
+    const hit = this.raycaster.intersectObjects(shown, false)[0]
     if (this.pickFocus) {
       const done = this.pickFocus
       this.pickFocus = null
@@ -901,13 +976,21 @@ export class Viewer {
       this.selection = null
     }
     if (mesh) {
-      this.selection = new THREE.BoxHelper(mesh, 0x4da3ff)
+      this.selection = new THREE.Box3Helper(this.selectionBox, 0x4da3ff)
       this.selection.userData.noTrace = true
       ;(this.selection.material as THREE.Material).allowOverride = false
       this.selection.visible = this.mode === 'raster' && this.view.selectionBox
       this.scene.add(this.selection)
+      this.updateSelectionBox()
     }
     this.requestRender()
+  }
+
+  /** Fits the selection box to the selected mesh's current pose, from a vertex sample when the pose is new. */
+  private updateSelectionBox() {
+    if (!this.selection || !this.selected) return
+    this.modelRoot.updateMatrixWorld()
+    meshBox(this.selected, this.selectionBox, SELECTION_BOX_SAMPLES)
   }
 
   get selectedMesh() {
