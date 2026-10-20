@@ -9,6 +9,8 @@ import { convertMaterials, fixColorSpaces } from '../materials/convert'
 import { applyDazPresets, looksLikeDazFigure } from '../materials/daz'
 import type { PoseRig } from '../pose/PoseRig'
 import type { LoadTimer } from '../perf'
+import type { DsonAttach, DsonResult } from './dson/figure'
+import type { Wardrobe } from '../wardrobe/Wardrobe'
 import { MorphSet } from '../morphs/MorphSet'
 import { loadGltf } from './gltf'
 import { loadFbx } from './fbx'
@@ -23,12 +25,16 @@ export interface LoadRequest {
   /** Searched by file name for textures that aren't where the model says. */
   fallbacks: AssetSource[]
   maxTextureSize: number
+  /** Native DAZ loader only: base URL of the BC7 texture cache server, used when the library is a folder. */
+  textureCache?: string
   renderer: THREE.WebGPURenderer
   /** Native DAZ loader only: the content library the .duf's asset URIs resolve against. */
   library?: AssetSource | null
   onProgress?: (message: string) => void
   /** Records how long each stage of the load takes. */
   timer?: LoadTimer
+  /** Native DAZ loader only: build the file as a wearable for this already loaded figure. */
+  attach?: DsonAttach
 }
 
 export interface RawLoad {
@@ -41,7 +47,11 @@ export interface RawLoad {
   unitsCm?: boolean
   /** Posing for a DAZ figure (DSON). */
   rig?: PoseRig
+  /** DSON: the figure and the items worn on it. */
+  dson?: DsonResult
 }
+
+export type ModelStats = { meshes: number; triangles: number; materials: number; textures: number; bones: number }
 
 export interface LoadedModel {
   root: THREE.Object3D
@@ -53,7 +63,32 @@ export interface LoadedModel {
   format: string
   warnings: string[]
   isDazFigure: boolean
-  stats: { meshes: number; triangles: number; materials: number; textures: number; bones: number }
+  stats: ModelStats
+  dson?: DsonResult
+  /** DAZ figures loaded natively: what they wear, and putting clothing, hair and anatomy on. */
+  wardrobe?: Wardrobe
+}
+
+/** Counts meshes, triangles, materials, textures and bones under `root`. */
+export function modelStats(root: THREE.Object3D): ModelStats {
+  let meshes = 0
+  let triangles = 0
+  let bones = 0
+  const materials = new Set<THREE.Material>()
+  root.traverse((o) => {
+    const mesh = o as THREE.Mesh
+    if ((o as THREE.Bone).isBone) bones++
+    if (!mesh.isMesh) return
+    meshes++
+    const g = mesh.geometry
+    triangles += (g.index ? g.index.count : g.attributes.position.count) / 3
+    ;(Array.isArray(mesh.material) ? mesh.material : [mesh.material]).forEach((m) => m && materials.add(m))
+  })
+  const textures = new Set<THREE.Texture>()
+  materials.forEach((m) => {
+    for (const v of Object.values(m)) if (v && (v as THREE.Texture).isTexture) textures.add(v)
+  })
+  return { meshes, triangles: Math.round(triangles), materials: materials.size, textures: textures.size, bones }
 }
 
 /**
@@ -181,20 +216,11 @@ export async function loadModel(req: LoadRequest): Promise<LoadedModel> {
   fixColorSpaces(root)
   timer?.mark('materials')
 
-  let meshes = 0
-  let triangles = 0
-  let bones = 0
-  const materials = new Set<THREE.Material>()
   root.traverse((o) => {
     const mesh = o as THREE.Mesh
-    if ((o as THREE.Bone).isBone) bones++
     if (!mesh.isMesh) return
-    meshes++
     mesh.castShadow = true
     mesh.receiveShadow = true
-    const g = mesh.geometry
-    triangles += (g.index ? g.index.count : g.attributes.position.count) / 3
-    ;(Array.isArray(mesh.material) ? mesh.material : [mesh.material]).forEach((m) => m && materials.add(m))
     if ((mesh as THREE.SkinnedMesh).isSkinnedMesh) mesh.frustumCulled = false
   })
 
@@ -215,12 +241,6 @@ export async function loadModel(req: LoadRequest): Promise<LoadedModel> {
   if (hulls) warnings.push(`${hulls} outline shell mesh(es) are shown in real-time only; the path tracer skips them`)
   if (resized) warnings.push(`${resized} texture(s) downsized to ${req.maxTextureSize}px`)
 
-  let textureCount = 0
-  const seen = new Set<THREE.Texture>()
-  materials.forEach((m) => {
-    for (const v of Object.values(m)) if (v && (v as THREE.Texture).isTexture && !seen.has(v)) seen.add(v), textureCount++
-  })
-
   timer?.mark('downsize textures')
 
   progress('Collecting morphs')
@@ -236,6 +256,7 @@ export async function loadModel(req: LoadRequest): Promise<LoadedModel> {
     format: ext,
     warnings,
     isDazFigure,
-    stats: { meshes, triangles: Math.round(triangles), materials: materials.size, textures: textureCount, bones },
+    stats: modelStats(root),
+    dson: raw.dson,
   }
 }

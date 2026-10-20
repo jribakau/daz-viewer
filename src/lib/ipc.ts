@@ -9,6 +9,8 @@ export const inTauri = isTauri()
 export interface Settings {
   dazLibraryRoot: string | null
   maxTextureSize: number
+  /** Load textures through the BC7 disk cache (Rust texcache.rs) instead of decoding images. */
+  textureCache: boolean
   lastDir: string | null
   ptMaxBounces: number
   ptTargetSamples: number
@@ -48,6 +50,7 @@ export interface ExportImageSettings {
 export const defaultSettings: Settings = {
   dazLibraryRoot: null,
   maxTextureSize: 4096,
+  textureCache: true,
   lastDir: null,
   ptMaxBounces: 8,
   ptTargetSamples: 256,
@@ -58,7 +61,7 @@ export const defaultSettings: Settings = {
   rtxMaxFrames: 500,
   rtxDenoise: true,
   rtxDlssInput: 2,
-  rtxMaxPixels: 2.3,
+  rtxMaxPixels: 8.3,
   hdri: null,
   exposure: 1,
   view: { ...defaultView },
@@ -153,6 +156,12 @@ export const findFiles = (root: string, rel: string, exts: string[]) =>
 export const assetsDir = () => invoke<string>('assets_dir')
 export const assetPackages = () => invoke<AssetPackage[]>('assets_packages')
 export const uninstallAsset = (id: string) => invoke<void>('assets_uninstall', { id })
+/** Compressed texture cache: entries, bytes on disk and the folder. */
+export const textureCacheInfo = () => invoke<{ files: number; bytes: number; dir: string }>('texture_cache_info')
+export const clearTextureCache = () => invoke<void>('texture_cache_clear')
+let cacheBase: Promise<string | null> | null = null
+/** Base URL of the loopback server for cached textures (texserve.rs), null outside Tauri or if it didn't start. */
+export const textureCacheBase = () => (cacheBase ??= inTauri ? invoke<string | null>('texture_cache_base').catch(() => null) : Promise.resolve(null))
 /** Per package id, the library files it references that none of `dirs` has. */
 export const missingAssetDeps = (dirs: string[]) => invoke<Record<string, string[]>>('assets_missing', { dirs })
 
@@ -238,6 +247,11 @@ export class FolderSource implements AssetSource {
 
   url(rel: string): string {
     return `${protocolBase()}/${this.rootId}/${encodeRel(rel)}`
+  }
+
+  /** The image at `rel` from the compressed texture cache server at `base`, cooked on first request. */
+  cachedUrl(base: string, rel: string, opts: { srgb: boolean; flipY: boolean; maxSize: number }): string {
+    return `${base}/${this.rootId}/${encodeRel(rel)}?srgb=${+opts.srgb}&flip=${+opts.flipY}&max=${opts.maxSize}`
   }
 
   /** Indexes every image under the folder so textures can be found by name. */

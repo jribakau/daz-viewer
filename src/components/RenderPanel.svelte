@@ -2,7 +2,7 @@
   import { app } from '../lib/state/app.svelte'
   import Slider from './Slider.svelte'
   import { chooseLibraryRoot } from '../lib/actions'
-  import { inTauri, type Settings } from '../lib/ipc'
+  import { inTauri, textureCacheInfo, clearTextureCache, type Settings } from '../lib/ipc'
   import { rtx } from '../lib/rtx/rtx.svelte'
 
   const R = $derived(app.raster)
@@ -17,6 +17,21 @@
       denoise: patch.ptDenoise,
     })
   }
+
+  // compressed texture cache: size on disk, refreshed when the panel opens and after a load
+  let cacheInfo = $state<{ files: number; bytes: number } | null>(null)
+  const refreshCache = () => {
+    if (inTauri) textureCacheInfo().then((i) => (cacheInfo = i), () => (cacheInfo = null))
+  }
+  $effect(() => {
+    void app.model
+    refreshCache()
+  })
+  async function clearCache() {
+    await clearTextureCache()
+    refreshCache()
+  }
+  const gb = (b: number) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.round(b / 1e6)} MB`)
 
   function rtxSet(patch: Partial<Settings>) {
     app.updateSettings(patch)
@@ -34,6 +49,7 @@
     { value: 1, label: '1 MP' },
     { value: 2.3, label: '2.3 MP (1080p)' },
     { value: 3.7, label: '3.7 MP (1440p)' },
+    { value: 8.3, label: '8.3 MP (4K)' },
     { value: 0, label: 'Full (device pixels)' },
   ]
 </script>
@@ -97,7 +113,7 @@
       </select>
       <span></span>
     </label>
-    <label class="field" title="Largest frame the renderer streams; larger frames cost JPEG encoding time and frame rate">
+    <label class="field" title="Largest frame the renderer streams; larger frames cost GPU time and frame rate">
       <span>Max resolution</span>
       <select value={String(S.rtxMaxPixels)} onchange={(e) => rtxSet({ rtxMaxPixels: +e.currentTarget.value })}>
         {#each MAX_PIXELS as o (o.value)}<option value={String(o.value)}>{o.label}</option>{/each}
@@ -120,7 +136,18 @@
     </select>
     <span></span>
   </label>
-  <p class="muted small">Applies to the next model you load. 4096 keeps an 8K DAZ figure within a few GB of VRAM.</p>
+  {#if inTauri}
+    <label class="field" title="DAZ textures are decoded once, given mipmaps and BC7-compressed, and kept on disk. Later loads skip decoding, and textures take a quarter of the GPU memory."
+      ><span>Compressed texture cache</span><input type="checkbox" checked={S.textureCache} onchange={(e) => app.updateSettings({ textureCache: e.currentTarget.checked })} /><span></span></label
+    >
+    {#if cacheInfo}
+      <div class="row">
+        <span class="muted small">{cacheInfo.files} textures · {gb(cacheInfo.bytes)} on disk</span>
+        {#if cacheInfo.files}<button onclick={clearCache}>Clear</button>{/if}
+      </div>
+    {/if}
+  {/if}
+  <p class="muted small">Applies to the next model you load. 4096 keeps an 8K DAZ figure within a few GB of VRAM; the texture cache cuts that to a quarter.</p>
 </div>
 
 {#if inTauri}

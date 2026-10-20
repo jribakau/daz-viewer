@@ -89,6 +89,8 @@ class LibraryStore {
   filter = $state('')
   figure = $state('')
   category = $state('')
+  /** The wardrobe the figure filter was last set for, so it's set once per loaded figure. */
+  dressing: object | null = null
 
   assetsDir = $state('')
   packages = $state.raw<AssetPackage[]>([])

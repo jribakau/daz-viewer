@@ -1,8 +1,8 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index aff363f..9153ddd 100644
+index aff363f..3e9ae26 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -265,6 +265,11 @@ if(NVPRO2_ENABLE_nvmcp)
+@@ -265,8 +265,72 @@ if(NVPRO2_ENABLE_nvmcp)
    endif()
    target_link_libraries(${PROJECT_NAME} PRIVATE nvpro2::nvmcp)
    target_compile_definitions(${PROJECT_NAME} PRIVATE USE_NVMCP)
@@ -13,7 +13,68 @@ index aff363f..9153ddd 100644
 +  endif()
  endif()
  
++# src/frame_stream.cpp encodes its frames with libjpeg-turbo (TurboJPEG API), about 10x faster
++# than stb. Its SIMD code is NASM assembly; without NASM it would quietly fall back to plain C,
++# so NASM is downloaded on Windows and SIMD is required. libjpeg-turbo can't be built with
++# add_subdirectory (it relies on CMAKE_SOURCE_DIR), hence the external project; only the
++# turbojpeg-static target is built, and linked straight from its build folder.
++set(LIBJPEG_TURBO_VERSION 3.2.0)
++download_package(
++  NAME libjpeg-turbo
++  URLS https://github.com/libjpeg-turbo/libjpeg-turbo/archive/refs/tags/${LIBJPEG_TURBO_VERSION}.zip
++  VERSION ${LIBJPEG_TURBO_VERSION}
++  LOCATION LIBJPEG_TURBO_DIR
++)
++set(LIBJPEG_TURBO_SOURCE_DIR ${LIBJPEG_TURBO_DIR}/libjpeg-turbo-${LIBJPEG_TURBO_VERSION})
++if(WIN32)
++  set(NASM_VERSION 2.16.03)
++  download_package(
++    NAME nasm
++    URLS https://www.nasm.us/pub/nasm/releasebuilds/${NASM_VERSION}/win64/nasm-${NASM_VERSION}-win64.zip
++    VERSION ${NASM_VERSION}
++    LOCATION NASM_DIR
++  )
++  set(NASM_EXECUTABLE ${NASM_DIR}/nasm-${NASM_VERSION}/nasm.exe)
++else()
++  find_program(NASM_EXECUTABLE nasm REQUIRED)
++endif()
++include(ExternalProject)
++set(TURBOJPEG_BINARY_DIR ${CMAKE_BINARY_DIR}/_deps/turbojpeg-build)
++get_property(_multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
++if(_multi_config)
++  set(_turbojpeg_build_type)
++  set(_turbojpeg_lib_dir ${TURBOJPEG_BINARY_DIR}/$<CONFIG>)
++else()
++  set(_turbojpeg_build_type -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE})
++  set(_turbojpeg_lib_dir ${TURBOJPEG_BINARY_DIR})
++endif()
++if(MSVC)
++  set(TURBOJPEG_LIBRARY ${_turbojpeg_lib_dir}/turbojpeg-static.lib)
++else()
++  set(TURBOJPEG_LIBRARY ${_turbojpeg_lib_dir}/libturbojpeg.a)
++endif()
++ExternalProject_Add(libjpeg_turbo
++  SOURCE_DIR ${LIBJPEG_TURBO_SOURCE_DIR}
++  BINARY_DIR ${TURBOJPEG_BINARY_DIR}
++  CMAKE_ARGS
++    -DCMAKE_ASM_NASM_COMPILER=${NASM_EXECUTABLE}
++    -DREQUIRE_SIMD=ON
++    -DENABLE_SHARED=OFF
++    -DWITH_TOOLS=OFF
++    -DWITH_CRT_DLL=ON
++    -DCMAKE_POSITION_INDEPENDENT_CODE=ON
++    ${_turbojpeg_build_type}
++  BUILD_COMMAND ${CMAKE_COMMAND} --build <BINARY_DIR> --config $<CONFIG> --target turbojpeg-static
++  INSTALL_COMMAND ""
++  BUILD_BYPRODUCTS ${TURBOJPEG_LIBRARY}
++)
++add_dependencies(${PROJECT_NAME} libjpeg_turbo)
++target_include_directories(${PROJECT_NAME} PRIVATE ${LIBJPEG_TURBO_SOURCE_DIR}/src)
++target_link_libraries(${PROJECT_NAME} PRIVATE ${TURBOJPEG_LIBRARY})
++
  add_project_definitions(${PROJECT_NAME})
+ 
+ if(USE_DEFAULT_SCENE)
 diff --git a/src/benchmarking.cpp b/src/benchmarking.cpp
 index 9401dfe..d4b1dbc 100644
 --- a/src/benchmarking.cpp
@@ -31,10 +92,10 @@ index 9401dfe..d4b1dbc 100644
    }
 diff --git a/src/frame_stream.cpp b/src/frame_stream.cpp
 new file mode 100644
-index 0000000..dcf9ded
+index 0000000..ad66327
 --- /dev/null
 +++ b/src/frame_stream.cpp
-@@ -0,0 +1,489 @@
+@@ -0,0 +1,508 @@
 +/*
 + * Copyright (c) 2026, NVIDIA CORPORATION.  All rights reserved.
 + *
@@ -72,7 +133,7 @@ index 0000000..dcf9ded
 +#include <vector>
 +
 +#include <nvutils/logger.hpp>
-+#include <stb/stb_image_write.h>
++#include <turbojpeg.h>
 +
 +using namespace std::chrono_literals;
 +
@@ -139,6 +200,7 @@ index 0000000..dcf9ded
 +  std::atomic<uint64_t> framesEncoded{0};
 +  std::atomic<uint64_t> framesSent{0};
 +  std::atomic<double>   renderFps{0.0};
++  std::atomic<double>   encodeMs{0.0};
 +
 +  std::thread     encoder;
 +  std::thread     server;
@@ -404,9 +466,18 @@ index 0000000..dcf9ded
 +
 +void FrameStream::Impl::encodeLoop()
 +{
++  tjhandle tj = tj3Init(TJINIT_COMPRESS);
++  if(!tj)
++  {
++    LOGE("frame stream: could not create the JPEG encoder\n");
++    return;
++  }
++  tj3Set(tj, TJPARAM_QUALITY, info.quality);
++
 +  std::vector<uint8_t> raw;
 +  std::vector<uint8_t> last;
 +  VkExtent2D           lastExtent{};
++  bool                 lastFullChroma = false;
 +  while(running)
 +  {
 +    VkExtent2D extent{};
@@ -419,23 +490,31 @@ index 0000000..dcf9ded
 +      extent   = rawExtent;
 +      rawReady = false;
 +    }
-+    // A converged path trace repeats the same image frame after frame; don't re-send it.
-+    if(extent.width == lastExtent.width && extent.height == lastExtent.height && raw.size() == last.size()
-+       && std::memcmp(raw.data(), last.data(), raw.size()) == 0)
++    // A converged path trace repeats the same image frame after frame; don't re-send it, except
++    // once with full chroma, since the frame that was sent was encoded for speed.
++    const bool repeat = extent.width == lastExtent.width && extent.height == lastExtent.height
++                        && raw.size() == last.size() && std::memcmp(raw.data(), last.data(), raw.size()) == 0;
++    if(repeat && lastFullChroma)
 +      continue;
 +
-+    auto out = std::make_shared<std::string>();
-+    out->reserve(raw.size() / 6);
-+    const auto sink = [](void* context, void* data, int size) {
-+      static_cast<std::string*>(context)->append(static_cast<const char*>(data), size_t(size));
-+    };
-+    if(stbi_write_jpg_to_func(sink, out.get(), int(extent.width), int(extent.height), 4, raw.data(), info.quality) == 0)
++    const auto     start = std::chrono::steady_clock::now();
++    unsigned char* jpeg  = nullptr;
++    size_t         size  = 0;
++    tj3Set(tj, TJPARAM_SUBSAMP, repeat ? TJSAMP_444 : TJSAMP_420);
++    if(tj3Compress8(tj, raw.data(), int(extent.width), 0, int(extent.height), TJPF_RGBX, &jpeg, &size) != 0)
 +    {
-+      LOGW("frame stream: JPEG encoding failed\n");
++      LOGW("frame stream: JPEG encoding failed: %s\n", tj3GetErrorStr(tj));
++      tj3Free(jpeg);
 +      continue;
 +    }
++    auto out = std::make_shared<std::string>(reinterpret_cast<const char*>(jpeg), size);
++    tj3Free(jpeg);
++    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
++    encodeMs        = encodeMs == 0.0 ? ms : encodeMs * 0.9 + ms * 0.1;
++
 +    last.swap(raw);
-+    lastExtent = extent;
++    lastExtent     = extent;
++    lastFullChroma = repeat;
 +    {
 +      std::lock_guard lock(jpgMutex);
 +      jpg       = std::move(out);
@@ -445,6 +524,7 @@ index 0000000..dcf9ded
 +    framesEncoded++;
 +    jpgCv.notify_all();
 +  }
++  tj3Destroy(tj);
 +}
 +
 +void FrameStream::Impl::serve()
@@ -512,7 +592,7 @@ index 0000000..dcf9ded
 +    const std::string body = "{\"rendered\":" + std::to_string(framesRendered.load()) + ",\"encoded\":" + std::to_string(framesEncoded.load())
 +                             + ",\"sent\":" + std::to_string(framesSent.load()) + ",\"width\":" + std::to_string(extent.width)
 +                             + ",\"height\":" + std::to_string(extent.height) + ",\"fps\":" + std::to_string(renderFps.load())
-+                             + ",\"clients\":" + std::to_string(clients.load()) + "}";
++                             + ",\"encodeMs\":" + std::to_string(encodeMs.load()) + ",\"clients\":" + std::to_string(clients.load()) + "}";
 +    res.set_content(body, "application/json");
 +  });
 +
@@ -526,10 +606,10 @@ index 0000000..dcf9ded
 +}
 diff --git a/src/frame_stream.hpp b/src/frame_stream.hpp
 new file mode 100644
-index 0000000..1fda53a
+index 0000000..49fa42e
 --- /dev/null
 +++ b/src/frame_stream.hpp
-@@ -0,0 +1,72 @@
+@@ -0,0 +1,76 @@
 +/*
 + * Copyright (c) 2026, NVIDIA CORPORATION.  All rights reserved.
 + *
@@ -553,14 +633,18 @@ index 0000000..1fda53a
 +
 +//
 +// Headless frame server (--stream): a host application embeds this renderer as a render process.
-+// Every frame the tonemapped output is copied to the CPU, JPEG-encoded on a worker thread and
-+// pushed to HTTP clients as a multipart/x-mixed-replace (MJPEG) stream, which a browser <img>
-+// displays as is. The host drives everything else (camera, scene, settings) over --mcp.
++// Every frame the tonemapped output is copied to the CPU, JPEG-encoded (libjpeg-turbo) on a worker
++// thread and pushed to HTTP clients as a multipart/x-mixed-replace (MJPEG) stream, which a browser
++// <img> displays as is. The host drives everything else (camera, scene, settings) over --mcp.
++//
++// Changing frames are encoded with 4:2:0 chroma, which halves the encode time. Once the image
++// stops changing (a converged path trace), that frame is sent once more with full 4:4:4 chroma.
 +//
 +//   GET /stream         MJPEG stream of every new frame (unchanged frames are not re-sent)
 +//   GET /frame          the latest frame as one image/jpeg
 +//   GET /size?w=&h=     resize the offscreen viewport (applied before the next frame)
-+//   GET /stats          JSON: frames rendered/sent, size, render fps, connected clients
++//   GET /stats          JSON: frames rendered/encoded/sent, size, render fps, average encode
++//                       time in ms, connected clients
 +//
 +// Headless only: there is no window, and the viewport is whatever --size and /size say.
 +//
@@ -574,7 +658,7 @@ index 0000000..1fda53a
 +struct FrameStreamCreateInfo
 +{
 +  uint16_t port{7672};
-+  int      quality{92};  // JPEG quality 1-100; above 90 stb keeps full chroma
++  int      quality{92};  // JPEG quality 1-100
 +  int      maxFps{60};   // frame-rate cap while a client is connected (10 fps without one)
 +
 +  // The image to stream and its size: the renderer's tonemapped output, in

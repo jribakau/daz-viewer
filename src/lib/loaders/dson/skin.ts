@@ -29,6 +29,8 @@ export interface JointData {
   /** Joint axes as an Euler in degrees, in `rotationOrder`; the order's first axis is the twist axis. */
   orientation: [number, number, number]
   rotationOrder: string
+  /** Joint centre in the figure's rest pose (cm), after any character shape moved it. */
+  center: [number, number, number]
   endPoint: [number, number, number]
   rotation: JointChannel[]
   translation: JointChannel[]
@@ -70,6 +72,7 @@ export function buildRig(nodeLibrary: Json[], centers?: Map<string, [number, num
       label: n.label,
       orientation: vec3Channel(n.orientation),
       rotationOrder: n.rotation_order ?? 'XYZ',
+      center: [x, y, z],
       endPoint: vec3Channel(n.end_point),
       rotation: jointChannels(n.rotation, 0),
       translation: jointChannels(n.translation, 0),

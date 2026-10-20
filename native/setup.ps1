@@ -5,7 +5,7 @@
 #   pnpm rtx:build          (or: powershell -File native/setup.ps1)
 #
 # Needs: Git, CMake 3.22+, Visual Studio 2022 C++ build tools, Vulkan SDK 1.4, an RTX GPU for DLSS.
-# The first configure downloads Slang, the DLSS SDK and OptiX headers (~10 minutes).
+# The first configure downloads Slang, the DLSS SDK, OptiX headers, libjpeg-turbo and NASM (~10 minutes).
 
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path

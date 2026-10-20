@@ -2,8 +2,11 @@ pub mod installer;
 mod library;
 mod protocol;
 mod rtx;
+pub mod texcache;
+mod texserve;
 
 use protocol::Roots;
+use texcache::TexCache;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
@@ -290,6 +293,54 @@ async fn assets_missing(app: AppHandle, dirs: Vec<String>) -> Result<HashMap<Str
     .map_err(|e| e.to_string())
 }
 
+#[derive(Serialize)]
+struct TextureCacheInfo {
+    files: usize,
+    bytes: u64,
+    dir: String,
+}
+
+#[tauri::command]
+async fn texture_cache_info(app: AppHandle) -> Result<TextureCacheInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let cache = app.state::<TexCache>();
+        let (files, bytes) = cache.usage();
+        TextureCacheInfo { files, bytes, dir: cache.dir().to_string_lossy().into_owned() }
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// Base URL of the loopback server for cached textures, or null when it didn't start.
+#[tauri::command]
+fn texture_cache_base(app: AppHandle) -> Option<String> {
+    app.try_state::<texserve::TexServer>().map(|s| s.0.clone())
+}
+
+#[tauri::command]
+async fn texture_cache_clear(app: AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<TexCache>().clear()).await.map_err(|e| e.to_string())?
+}
+
+/// Earlier builds kept the texture cache in the app's cache folder. Same drive: move it over;
+/// another drive: delete it, since re-cooking is cheaper than copying gigabytes at startup.
+fn move_old_cache(old: PathBuf, new: &Path) {
+    if !old.is_dir() || old == new {
+        return;
+    }
+    if !new.exists() {
+        if let Some(parent) = new.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        if fs::rename(&old, new).is_ok() {
+            return;
+        }
+    }
+    std::thread::spawn(move || {
+        let _ = fs::remove_dir_all(&old);
+    });
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -298,6 +349,21 @@ pub fn run() {
         .manage(TextureIndexCache::default())
         .manage(InstallLock::default())
         .manage(rtx::Rtx::default())
+        .setup(|app| {
+            // the cache lives with the library it's cooked from, so it grows on that drive
+            let dir = asset_store(app.handle()).cache().join("textures");
+            if let Ok(old) = app.path().app_cache_dir().map(|d| d.join("textures")) {
+                move_old_cache(old, &dir);
+            }
+            app.manage(TexCache::new(dir));
+            match texserve::start(app.handle().clone()) {
+                Ok(server) => {
+                    app.manage(server);
+                }
+                Err(e) => eprintln!("texture server: {e}"),
+            }
+            Ok(())
+        })
         .register_asynchronous_uri_scheme_protocol("model", protocol::handle)
         .invoke_handler(tauri::generate_handler![
             get_settings,
@@ -315,6 +381,9 @@ pub fn run() {
             assets_install,
             assets_uninstall,
             assets_missing,
+            texture_cache_info,
+            texture_cache_clear,
+            texture_cache_base,
             rtx::rtx_status,
             rtx::rtx_start,
                         rtx::rtx_set,

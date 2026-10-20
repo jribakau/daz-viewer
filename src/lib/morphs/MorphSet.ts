@@ -39,6 +39,27 @@ export interface MorphChannel {
 
 export type LazyMorphLoader = () => Promise<{ mesh: THREE.Mesh; target: CpuMorphTarget; label?: string; min?: number; max?: number }[]>
 
+/**
+ * A mesh that takes on the morphs of another, such as clothing worn over a figure's body: a
+ * channel that moves `source` moves `mesh` too, with the follower's version of each target.
+ */
+export interface MorphFollower {
+  mesh: THREE.Mesh
+  source: THREE.Mesh
+  /** The follower's version of one of the source's targets, or null when it moves nothing. */
+  project(target: CpuMorphTarget): CpuMorphTarget | null
+  /** The follower's own targets for a channel, used instead of projecting; null when it has none. */
+  own?(channel: string): Promise<CpuMorphTarget[]> | null
+}
+
+interface FollowerState {
+  f: MorphFollower
+  projected: Map<CpuMorphTarget, CpuMorphTarget | null>
+  own: Map<string, CpuMorphTarget[] | 'pending' | 'none'>
+  /** Targets currently applied to the follower, per channel. */
+  applied: Map<string, CpuMorphTarget[]>
+}
+
 interface GpuBinding {
   kind: 'gpu'
   mesh: THREE.Mesh
@@ -104,6 +125,7 @@ export class MorphSet {
   private cpu = new Map<THREE.Mesh, CpuMeshState>()
   private lazy = new Map<string, LazyMorphLoader>()
   private loading = new Map<string, Promise<void>>()
+  private followers: FollowerState[] = []
   /** Called after values change, with the meshes whose shape changed. */
   onChange: ((meshes: THREE.Mesh[]) => void) | null = null
   /** Called when channels are added, removed or relabelled (lazy loads). */
@@ -186,6 +208,8 @@ export class MorphSet {
         .then((parts) => {
           this.lazy.delete(name)
           const ch = this.channels.find((c) => c.name === name)
+          // removed while it loaded (the item it belonged to was taken off)
+          if (!ch) return
           if (!parts.length) {
             this.channels = this.channels.filter((c) => c.name !== name)
           } else if (ch) {
@@ -275,7 +299,141 @@ export class MorphSet {
       }
       touched.add(b.mesh)
     }
+    for (const f of this.followers) if (this.follow(f, name, value)) touched.add(f.f.mesh)
     return touched
+  }
+
+  // ---------------------------------------------------------------- followers
+
+  /** Registers a follower and fits it to every morph already dialled in. */
+  addFollower(f: MorphFollower) {
+    this.ensureCpu(f.mesh)
+    const st: FollowerState = { f, projected: new Map(), own: new Map(), applied: new Map() }
+    this.followers.push(st)
+    let moved = false
+    for (const ch of this.channels) if (ch.value !== 0 && this.follow(st, ch.name, ch.value)) moved = true
+    if (moved) this.flush()
+  }
+
+  /**
+   * Applies channel `name` at `value` to one follower; returns whether its shape may have changed.
+   * A follower with its own binding for the channel (a scene file set the item's copy) is left to it.
+   */
+  private follow(st: FollowerState, name: string, value: number): boolean {
+    const cpu = this.cpu.get(st.f.mesh)
+    if (!cpu) return false
+    const list = this.bindings.get(name) ?? []
+    const prev = st.applied.get(name)
+    const sources = list.filter((b): b is CpuBinding => b.kind === 'cpu' && b.mesh === st.f.source)
+    if (!sources.length && !prev) return false
+    for (const t of prev ?? []) cpu.active.delete(t)
+    st.applied.delete(name)
+    cpu.dirty = true
+    if (value === 0 || !sources.length || list.some((b) => b.mesh === st.f.mesh)) return true
+    const targets = this.followerTargets(st, name, sources)
+    for (const t of targets) cpu.active.set(t, value)
+    st.applied.set(name, targets)
+    return true
+  }
+
+  private followerTargets(st: FollowerState, name: string, sources: CpuBinding[]): CpuMorphTarget[] {
+    let own = st.own.get(name)
+    if (own === undefined) {
+      const p = st.f.own?.(name) ?? null
+      own = p ? 'pending' : 'none'
+      st.own.set(name, own)
+      p?.then(
+        (targets) => {
+          st.own.set(name, targets.length ? targets : 'none')
+          if (!targets.length || !this.followers.includes(st)) return
+          // swap the projection for the item's own shape
+          const v = this.get(name)
+          if (v !== 0 && this.follow(st, name, v)) {
+            this.flush()
+            this.onChange?.([st.f.mesh])
+          }
+        },
+        () => st.own.set(name, 'none'),
+      )
+    }
+    if (Array.isArray(own)) return own
+    // projected meanwhile, so the item never lags the body
+    const out: CpuMorphTarget[] = []
+    for (const b of sources) {
+      let t = st.projected.get(b.target)
+      if (t === undefined) st.projected.set(b.target, (t = st.f.project(b.target)))
+      if (t) out.push(t)
+    }
+    return out
+  }
+
+  /**
+   * Forgets meshes that left the scene: their followers, CPU state and bindings. Channels left
+   * with nothing to move and nothing to load are removed.
+   */
+  removeMeshes(meshes: Iterable<THREE.Mesh>) {
+    const gone = new Set(meshes)
+    this.followers = this.followers.filter((st) => !gone.has(st.f.mesh) && !gone.has(st.f.source))
+    for (const m of gone) this.cpu.delete(m)
+    for (const [name, list] of this.bindings) {
+      const kept = list.filter((b) => !gone.has(b.mesh))
+      if (kept.length === list.length) continue
+      if (kept.length) this.bindings.set(name, kept)
+      else {
+        this.bindings.delete(name)
+        if (!this.lazy.has(name)) this.channels = this.channels.filter((c) => c.name !== name)
+      }
+    }
+    this.onListChange?.()
+  }
+
+  /** Removes channels outright, loaded or not. */
+  removeChannels(names: Iterable<string>) {
+    const gone = new Set(names)
+    for (const n of gone) {
+      this.bindings.delete(n)
+      this.lazy.delete(n)
+    }
+    this.channels = this.channels.filter((c) => !gone.has(c.name))
+    this.onListChange?.()
+  }
+
+  /**
+   * Takes over another set's channels, bindings and CPU state, e.g. a worn item's own morphs. A
+   * channel both have becomes one: an item's copy of a figure morph moves with the figure's dial.
+   */
+  absorb(other: MorphSet) {
+    const merged: string[] = []
+    for (const [mesh, st] of other.cpu) if (!this.cpu.has(mesh)) this.cpu.set(mesh, st)
+    for (const ch of other.channels) {
+      const binds = other.bindings.get(ch.name) ?? []
+      const mine = this.channels.find((c) => c.name === ch.name)
+      if (mine) {
+        if (!binds.length) continue
+        const list = this.bindings.get(ch.name) ?? []
+        list.push(...binds)
+        // a figure morph not loaded yet keeps its loader; loading it applies both
+        this.bindings.set(ch.name, list)
+        merged.push(ch.name)
+        continue
+      }
+      this.channels.push(ch)
+      if (binds.length) this.bindings.set(ch.name, [...binds])
+      const lazy = other.lazy.get(ch.name)
+      if (lazy) this.lazy.set(ch.name, lazy)
+    }
+    // the figure's current value drives the copies it just gained
+    for (const name of merged) {
+      const v = this.get(name)
+      if (v !== 0) this.apply(name, v)
+    }
+    this.flush()
+    this.onListChange?.()
+  }
+
+  /** Whether a channel with this name exists, loaded or not. */
+  has(name: string): boolean {
+    return this.bindings.has(name) || this.lazy.has(name)
   }
 
   /** Applies pending CPU morph changes to the vertex buffers. */

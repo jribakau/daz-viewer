@@ -1,6 +1,9 @@
 //! `model://` URI scheme. Serves files from folders the frontend has mounted, as
 //! `http://model.localhost/<rootId>/<relative/path>` on Windows. Real path segments keep
 //! the three.js loaders' relative lookups (`.bin`, textures, `.mtl`, `../`) working.
+//!
+//! Images from the compressed texture cache go through texserve.rs instead, which moves large
+//! files several times faster; `cached_texture` is the part the two share.
 
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
@@ -9,6 +12,8 @@ use std::sync::RwLock;
 use percent_encoding::percent_decode_str;
 use tauri::http::{header, Request, Response, StatusCode};
 use tauri::{Manager, Runtime, UriSchemeContext, UriSchemeResponder};
+
+use crate::texcache::{CookOptions, TexCache};
 
 #[derive(Default)]
 pub struct Roots {
@@ -106,6 +111,22 @@ pub fn handle<R: Runtime>(ctx: UriSchemeContext<'_, R>, request: Request<Vec<u8>
         let roots = app.state::<Roots>();
         responder.respond(serve(&roots, &path));
     });
+}
+
+/// The cached BC7 KTX2 for `<rootId>/<path>` (percent-encoded), with `srgb=1&flip=1&max=N`
+/// query options. Errors carry an HTTP status: 422 when the source exists but can't be cooked
+/// (format, corrupt file), so the frontend falls back to the image itself.
+pub fn cached_texture(roots: &Roots, cache: &TexCache, uri_path: &str, query: &str) -> Result<Vec<u8>, (u16, String)> {
+    let decoded = percent_decode_str(uri_path).decode_utf8_lossy().replace('\\', "/");
+    let (id, rel) = decoded.split_once('/').unwrap_or((decoded.as_str(), ""));
+    let file = roots.resolve(id, rel).ok_or((403, "path outside mounted roots".to_string()))?;
+    if !file.is_file() {
+        return Err((404, "not found".into()));
+    }
+    let param = |name: &str| query.split('&').find_map(|kv| kv.strip_prefix(name)?.strip_prefix('='));
+    let opts = CookOptions { srgb: param("srgb") == Some("1"), flip: param("flip") == Some("1") };
+    let max = param("max").and_then(|v| v.parse().ok()).unwrap_or(u32::MAX);
+    cache.serve(&file, opts, max).map_err(|e| (422, e))
 }
 
 fn serve(roots: &Roots, uri_path: &str) -> Response<Vec<u8>> {

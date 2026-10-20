@@ -55,11 +55,29 @@ It unpacks nested archives, installs Install Manager packages (`Manifest.dsx` + 
 
 Exporting FBX from DAZ Studio also works. Include morphs in the exporter's Morphs tab if you want sliders.
 
-**Not supported yet** in the native loader: subdivision (figures show the base cage, which DAZ renders at SubD level 2), ERC formula-driven morphs and controllers, pose presets, and auto-fitting clothing to body morphs.
+**Not supported yet** in the native loader: subdivision (figures show the base cage, which DAZ renders at SubD level 2), ERC formula-driven morphs and controllers, DAZ's smoothing and collision modifiers (layered clothing can poke through the layer above it), and dForce strand hair (only its cap is drawn).
+
+### Dressing a figure
+
+With a DAZ figure open, clothing, hair, anatomy (eyes, mouth, lashes, brows, geografts) and hand props from the Library go **on** the figure instead of replacing it, as in DAZ Studio. The Library filters to the loaded figure's content and marks what it wears; click a worn item again to take it off, or Shift+click to open an item on its own. Dropping or opening a wearable .duf does the same.
+
+- **Fit**: items conform to the figure's skeleton and pose, and bind at the joint centres a character's shape moved. Body morphs carry over to every item: an item's own fitted copy of a morph (same name, which DAZ clothing ships for the base shapes) is used when there is one, otherwise the morph is projected from the closest point on the body. Rigid parts (eyeballs, teeth) move as a block, and geograft seams stay welded while the body polygons they replace are hidden.
+- **Adjustments**: an item's own morphs that aren't copies of figure morphs (Loosen Neck, Expand All, hair styles) appear in the Morphs tab, grouped under the item.
+- **Presets**: material, shape, property and pose presets apply to whatever they were made for, worn item or figure, without selecting anything first. A colour variant for the pants changes the pants, a hair style changes the hair, a skin MAT changes the figure.
+- **Outfits**: a full-outfit file puts on every piece; a piece already worn is replaced by the outfit's copy.
+- The Scene tab's **Wearing** list hides or takes off each item, and **Undress** takes off all clothing.
+
+Items made for another figure still go on, with a warning, but don't follow the pose.
 
 ### Posing DAZ figures
 
 Figures opened as `.duf` get a **Pose** tab: a slider for every movable bone channel, with the figure's own limits and labels, grouped by body region. **Load pose…** applies a DAZ pose preset (`.duf`); opening one from the library does the same. Joint corrective morphs follow the bones, as in DAZ Studio. Conforming clothing bones follow the figure's. Pose controller dials (formula-driven poses such as hand presets) are skipped with a notice. The Scene tab can move, rotate and scale any node of any model.
+
+### Texture cache
+
+DAZ textures load through a compressed cache. The first time a texture is used, the app decodes it, builds its mipmaps and compresses it to BC7, then keeps the result on disk in the asset library's `.cache/textures` folder (`assets/.cache/textures` from source, `%LOCALAPPDATA%\io.github.jribakau.figureviewer\assets\.cache\textures` in a packaged build), so it grows on the same drive as the content. Later loads read it straight into the GPU, where it takes a quarter of the memory of an uncompressed texture: the Office Lady scene drops from 4.2 GB of GPU memory to 2.2 GB. Cooking runs in parallel across cores, about 3 s for that scene's textures. Editing a texture file re-cooks it.
+
+**Render › Loading** turns the cache off and shows its size, with a button to clear it. It is capped at 20 GB, dropping the least recently used textures first. Cooked files are served from a loopback HTTP server, because the `model://` protocol moves large files at about a quarter of the speed. Exports and the RTX renderer get the original images, not the compressed ones. The cooker is `src-tauri/src/texcache.rs`.
 
 ## Real-time vs path traced
 
@@ -91,7 +109,8 @@ Shortcuts: F frame all, Shift+F frame selected, 1 / 3 / 7 front, right and top (
 src/lib/viewer/      Viewer (renderer, raster pipeline, modes), PathTrace (tracer wrapper), Lighting, Textures
 src/lib/loaders/     glTF, FBX, OBJ, and dson/ for native DAZ files
 src/lib/materials/   PBR conversion, DAZ surface presets, skin material
-src/lib/morphs/      MorphSet: GPU morph targets or sparse CPU morphs
+src/lib/morphs/      MorphSet: GPU morph targets or sparse CPU morphs, and morph followers (worn items)
+src/lib/wardrobe/    Wardrobe: putting items on a DAZ figure, taking them off, applying presets to them
 src/components/      Svelte UI
 src-tauri/src/       model:// file protocol, settings, library scan
 test/fixtures/       generated mini DAZ library for testing the native loader
@@ -107,6 +126,8 @@ test/fixtures/       generated mini DAZ library for testing the native loader
 http://localhost:1420/?load=samples/khronos/DamagedHelmet.glb&mode=pathtrace
 http://localhost:1420/?library=test/fixtures/daz-library&load=People/Test/Box%20Figure.duf
 ```
+
+With `library`, `load` takes several comma-separated files: the first opens, the rest are put on it (wearables) or applied to it (presets).
 
 Regenerate the DAZ fixture with `node test/fixtures/make-daz-fixture.mjs`.
 

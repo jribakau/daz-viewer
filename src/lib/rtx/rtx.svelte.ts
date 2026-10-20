@@ -138,7 +138,7 @@ class RtxState {
 
   /**
    * Frame size for the renderer: the viewport at device resolution, capped at the Max resolution
-   * setting (beyond about 2 MP, JPEG encoding rather than ray tracing limits the frame rate).
+   * setting (the renderer's JPEG encoder keeps up to 4K at 60 fps; the GPU sets the limit).
    */
   private frameSize(): [number, number] {
     const [w, h] = this.size

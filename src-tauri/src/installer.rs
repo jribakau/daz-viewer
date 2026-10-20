@@ -80,6 +80,11 @@ impl Store {
         self.root.join("daz")
     }
 
+    /// Derived data kept next to the library (the compressed texture cache), safe to delete.
+    pub fn cache(&self) -> PathBuf {
+        self.root.join(".cache")
+    }
+
     fn records_dir(&self) -> PathBuf {
         self.root.join(".installer").join("packages")
     }

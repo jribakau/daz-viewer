@@ -5,26 +5,167 @@
 // Posing: the main figure gets a PoseRig (bone channels with limits, pose presets, joint
 // correctives); conforming clothing bones follow it by name.
 //
-// Not covered: subdivision (DAZ renders figures at SubD 2; this shows the base cage) and
-// auto-fitting clothing to shape morphs.
+// Worn items: clothing, hair and anatomy conform to the main figure, fitted to its morphs by
+// projection (follow.ts). With `req.attach` the file is a wearable put on a figure that is already
+// loaded: its "@selection" nodes become items for that figure instead of a scene of their own.
+//
+// Not covered: subdivision (DAZ renders figures at SubD 2; this shows the base cage).
 
 import * as THREE from 'three/webgpu'
 import type { LoadRequest, RawLoad } from '../index'
 import type { LoadContext } from '../../viewer/Textures'
+import type { AssetSource } from '../../ipc'
 import { FolderSource, findFiles } from '../../ipc'
-import { MorphSet } from '../../morphs/MorphSet'
+import { loadCachedTexture } from '../../viewer/Textures'
+import { MorphSet, type MorphFollower } from '../../morphs/MorphSet'
 import { DsonStore, MissingFileError, parseRef, channelValue, vec3Channel, type Json } from './parse'
 import { baseProductFor, isBaseFigureFile, productsFor } from './products'
 import { describePreset, PresetFileError } from './presets'
-import { buildGeometry, copyDsonMesh, parseUvSet, type DsonMesh, type UvSet } from './geometry'
-import { buildRig, applySkin, type Rig } from './skin'
+import { buildGeometry, copyDsonMesh, parseUvSet, setHiddenPolygons, type DsonMesh, type UvSet } from './geometry'
+import { buildRig, applySkin, type Rig, type JointData } from './skin'
 import { collectChannels, collectImages, buildMaterial, materialKey, type Channel, type TextureGetter } from './materials'
 import { morphsFromDoc, loadMorphFile, drivenMorphs, groupFromPath, HIDDEN_MORPH, type FigureMesh } from './morphs'
+import { followerFor, parseGraft, parseRigidity, type Graft, type Rigidity } from './follow'
 import { PoseRig, threeOrder, type Correctives } from '../../pose/PoseRig'
 import { formulasOf, type Formula } from '../../pose/formulas'
 import { LoadTimer } from '../../perf'
 
 const SKIP_NODE_TYPES = new Set(['bone', 'camera', 'light'])
+
+const DEG = THREE.MathUtils.DEG2RAD
+
+/** The loaded figure items are fitted to: what a later wearable load needs to know about it. */
+export interface DsonFigure {
+  library: AssetSource
+  /** The figure's scene node group; conforming items go under it, beside the skeleton. */
+  group: THREE.Object3D
+  rig: Rig
+  /** The body mesh items are fitted to. */
+  body: FigureMesh
+}
+
+/** A worn item: one wearable's nodes, which go on and come off together. */
+export interface DsonItem {
+  key: string
+  label: string
+  /** Top-level objects, each with the figure bone it hangs from ('' for the figure itself). */
+  objects: { object: THREE.Object3D; bone: string }[]
+  /** DSON names of its nodes, which hierarchical presets address. */
+  nodeNames: Set<string>
+  /** "file#id" of the node definitions it was built from: the same item worn twice shares them. */
+  sources: Set<string>
+  /** Skeletons that follow the figure's pose. */
+  rigs: Rig[]
+  meshes: THREE.Mesh[]
+  /** Fit to the figure's morphs; registered once the item's morphs are merged into the figure's. */
+  followers: MorphFollower[]
+  /** Body polygons a geograft replaces. */
+  hiddenPolys: number[] | null
+  /** Channels only this item has (fit adjustments, styles), removed with it. */
+  channels: string[]
+  /** Morph id (lowercase) -> channel name, for presets that set the item's morphs. */
+  morphIds: Map<string, string>
+}
+
+export interface DsonResult {
+  figure: DsonFigure | null
+  items: DsonItem[]
+}
+
+/** Puts a wearable on an already loaded figure (see DsonItem). */
+export interface DsonAttach {
+  figure: DsonFigure
+  /** The figure's morphs: which channels exist decides what the item's own morphs are for. */
+  morphs: MorphSet
+  /** Unique per wear, so two items' adjustment channels never share a name. */
+  key: string
+}
+
+/** True for a .duf meant to be put on the selected figure (clothing, hair, anatomy, hand props). */
+export function isWearable(doc: Json): boolean {
+  if (doc?.asset_info?.type === 'wearable') return true
+  return ((doc?.scene?.nodes ?? []) as Json[]).some((n) => String(n.parent ?? '').startsWith('name://@selection') && (n.geometries ?? []).length)
+}
+
+/** Loads library textures for DSON materials, one texture per path and colour space. */
+export function textureGetter(library: AssetSource, ctx: LoadContext, opts: { textureCache?: string; maxTextureSize: number }): TextureGetter {
+  const texLoader = new THREE.TextureLoader(ctx.manager)
+  const texCache = new Map<string, THREE.Texture>()
+  const cacheBase = opts.textureCache
+  const cacheSource = cacheBase && library instanceof FolderSource ? library : null
+  return (path, srgb) => {
+    let rel = path
+    try {
+      rel = decodeURIComponent(path)
+    } catch {
+      /* already decoded */
+    }
+    rel = rel.replace(/\\/g, '/').replace(/^\/+/, '')
+    const key = `${rel.toLowerCase()}|${srgb}`
+    let t = texCache.get(key)
+    if (!t) {
+      const url = library.url(rel)
+      // the manager supplies decoders for formats browsers can't read, like TIFF
+      type ImageLoader = { load(url: string, onLoad?: (t: THREE.Texture) => void): THREE.Texture }
+      const loader = (ctx.manager.getHandler(url) as unknown as ImageLoader | null) ?? texLoader
+      if (cacheSource) {
+        t = new THREE.Texture()
+        const cached = cacheSource.cachedUrl(cacheBase!, rel, { srgb, flipY: true, maxSize: opts.maxTextureSize })
+        loadCachedTexture(ctx.manager, t, cached, { url, flipY: true }, (into) =>
+          loader.load(url, (src) => {
+            into.image = src.image
+            into.needsUpdate = true
+          }),
+        )
+      } else t = loader.load(url)
+      t.name = rel.split('/').pop() ?? rel
+      t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace
+      // Genesis UVs use one 0..1 tile per surface group (UDIM-style); repeat maps each tile home
+      t.wrapS = t.wrapT = THREE.RepeatWrapping
+      t.anisotropy = 8
+      texCache.set(key, t)
+    }
+    return t
+  }
+}
+
+/**
+ * A DSON node's transform: rotation and scale about its centre point, in its orientation frame,
+ * then translation. Geometry is stored in rest-pose world space, so this is relative to the parent.
+ */
+function nodeTransform(group: THREE.Object3D, node: Json, def: Json) {
+  const t = vec3Channel(node.translation ?? def.translation)
+  const r = vec3Channel(node.rotation ?? def.rotation)
+  const s = vec3Channel(node.scale ?? def.scale, [1, 1, 1])
+  const gs = channelValue(node.general_scale ?? def.general_scale, 1)
+  const c = vec3Channel(node.center_point ?? def.center_point)
+  const o = vec3Channel(node.orientation ?? def.orientation)
+  const order = String(def.rotation_order ?? node.rotation_order ?? 'XYZ')
+  const orientOrder = (/^[XYZ]{3}$/.test(order) ? order : 'XYZ') as THREE.EulerOrder
+  const orient = new THREE.Quaternion().setFromEuler(new THREE.Euler(o[0] * DEG, o[1] * DEG, o[2] * DEG, orientOrder))
+  const rot = new THREE.Quaternion().setFromEuler(new THREE.Euler(r[0] * DEG, r[1] * DEG, r[2] * DEG, threeOrder(order)))
+  const q = orient.clone().multiply(rot).multiply(orient.clone().invert())
+  group.quaternion.copy(q)
+  group.scale.set(s[0] * gs, s[1] * gs, s[2] * gs)
+  const center = new THREE.Vector3(c[0], c[1], c[2])
+  group.position.set(t[0], t[1], t[2]).add(center).sub(center.clone().multiply(group.scale).applyQuaternion(q))
+}
+
+/** A group under `bone` that cancels its rest offset, so nodes in figure space can hang from it. */
+export function boneMount(bone: THREE.Bone): THREE.Group {
+  const g = new THREE.Group()
+  g.name = `${bone.name} attachment`
+  const c = (bone.userData.dson as JointData | undefined)?.center
+  // bones sit at their joint centre with no rest rotation, so the offset is a translation
+  if (c) g.position.set(-c[0], -c[1], -c[2])
+  bone.add(g)
+  return g
+}
+
+/** A bone of `rig` by id or name. */
+export function findBone(rig: Rig, name: string): THREE.Bone | undefined {
+  return rig.bones.get(name) ?? [...rig.bones.values()].find((b) => b.name === name)
+}
 
 export async function loadDson(req: LoadRequest, ctx: LoadContext): Promise<RawLoad> {
   const library = req.library ?? req.source
@@ -38,34 +179,10 @@ export async function loadDson(req: LoadRequest, ctx: LoadContext): Promise<RawL
   if (preset) throw new PresetFileError(file, preset, doc)
   const warn = (msg: string) => ctx.warnings.push(msg)
   const progress = req.onProgress ?? (() => {})
+  const attach = req.attach ?? null
 
   // ---- textures, shared across every surface
-  const texLoader = new THREE.TextureLoader(ctx.manager)
-  const texCache = new Map<string, THREE.Texture>()
-  const tex: TextureGetter = (path, srgb) => {
-    let rel = path
-    try {
-      rel = decodeURIComponent(path)
-    } catch {
-      /* already decoded */
-    }
-    rel = rel.replace(/\\/g, '/').replace(/^\/+/, '')
-    const key = `${rel.toLowerCase()}|${srgb}`
-    let t = texCache.get(key)
-    if (!t) {
-      const url = library.url(rel)
-      // the manager supplies decoders for formats browsers can't read, like TIFF
-      const loader = (ctx.manager.getHandler(url) as unknown as { load(url: string): THREE.Texture } | null) ?? texLoader
-      t = loader.load(url)
-      t.name = rel.split('/').pop() ?? rel
-      t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace
-      // Genesis UVs use one 0..1 tile per surface group (UDIM-style); repeat maps each tile home
-      t.wrapS = t.wrapT = THREE.RepeatWrapping
-      t.anisotropy = 8
-      texCache.set(key, t)
-    }
-    return t
-  }
+  const tex = textureGetter(library, ctx, req)
 
   const images = new Map<string, string>()
   collectImages(doc, images)
@@ -179,45 +296,117 @@ export async function loadDson(req: LoadRequest, ctx: LoadContext): Promise<RawL
     rig: Rig | null
     /** Where the meshes go among the group's children: after its rig, before child nodes. */
     at: number
+    item: DsonItem | null
+    /** The library file the node is defined in; its Morphs folder holds an item's own morphs. */
+    defFile: string | null
   }
   const jobs: MeshJob[] = []
+
+  // Worn items. Attaching, every "@selection" node starts one; in a scene, every node hung on the
+  // main figure or one of its bones does. Child nodes belong to their parent's item.
+  const items: DsonItem[] = []
+  /** Scene node or geometry instance id -> its item. */
+  const itemOf = new Map<string, DsonItem>()
+  /** Scene bone node -> its figure's scene node and bone id, for props hung on a bone. */
+  const boneNodes = new Map<string, { figure: string; bone: string }>()
+  const rigOf = new Map<string, Rig>()
+  let mainNode: string | null = null
+  const newItem = (node: Json): DsonItem => {
+    const key = attach ? `${attach.key}${items.length ? `.${items.length}` : ''}` : node.id
+    const item: DsonItem = {
+      key,
+      label: node.label ?? node.name ?? node.id,
+      objects: [],
+      nodeNames: new Set(),
+      sources: new Set(),
+      rigs: [],
+      meshes: [],
+      followers: [],
+      hiddenPolys: null,
+      channels: [],
+      morphIds: new Map(),
+    }
+    items.push(item)
+    return item
+  }
+
   nodes.forEach((node, i) => {
     const d = defs[i]
     if ('error' in d) return skip(node, d.error)
     const { resolved } = d
     const def = resolved?.entry ?? {}
     const type = def.type ?? node.type
+    const parentRef = typeof node.parent === 'string' ? node.parent : ''
+    const parentId = parentRef ? decodeURIComponent(parentRef.split('#').pop() ?? '') : ''
+    if (type === 'bone') {
+      const figure = rigOf.has(parentId) ? parentId : boneNodes.get(parentId)?.figure
+      const boneId = parseRef(node.url ?? '', file)?.id
+      if (figure && boneId) boneNodes.set(node.id, { figure, bone: boneId })
+      const item = itemOf.get(parentId)
+      if (item) itemOf.set(node.id, item)
+    }
     if (SKIP_NODE_TYPES.has(type)) return
 
     const group = new THREE.Group()
     group.name = node.label ?? def.label ?? node.name ?? node.id
-    const t = vec3Channel(node.translation ?? def.translation)
-    const r = vec3Channel(node.rotation ?? def.rotation)
-    const s = vec3Channel(node.scale ?? def.scale, [1, 1, 1])
-    const gs = channelValue(node.general_scale ?? def.general_scale, 1)
-    group.position.set(t[0], t[1], t[2])
-    group.rotation.set(THREE.MathUtils.degToRad(r[0]), THREE.MathUtils.degToRad(r[1]), THREE.MathUtils.degToRad(r[2]), threeOrder(def.rotation_order ?? node.rotation_order ?? 'XYZ'))
-    group.scale.set(s[0] * gs, s[1] * gs, s[2] * gs)
+    group.userData.dsonNode = node.name ?? node.id
+    nodeTransform(group, node, def)
 
-    const parentId = typeof node.parent === 'string' ? decodeURIComponent(node.parent.split('#').pop() ?? '') : ''
-    ;(instanceGroups.get(parentId) ?? root).add(group)
+    // where it hangs, and the worn item it is part of
+    let item = itemOf.get(parentId) ?? null
+    const selection = /^name:\/\/@selection(?:\/([^:]*))?:?$/.exec(parentRef)
+    const onBone = boneNodes.get(parentId)
+    const parentBone = onBone ? rigOf.get(onBone.figure)?.bones.get(onBone.bone) : undefined
+    if (attach && !item) {
+      // put on the figure later, by the wardrobe
+      root.add(group)
+      item = newItem(node)
+      item.objects.push({ object: group, bone: selection?.[1] ? decodeURIComponent(selection[1]) : '' })
+    } else if (parentBone) {
+      const mount = boneMount(parentBone)
+      mount.add(group)
+      if (!item && onBone!.figure === mainNode) {
+        item = newItem(node)
+        item.objects.push({ object: mount, bone: onBone!.bone })
+      }
+    } else {
+      ;(instanceGroups.get(parentId) ?? root).add(group)
+      if (!item && mainNode && parentId === mainNode) {
+        item = newItem(node)
+        item.objects.push({ object: group, bone: '' })
+      }
+    }
+    if (item) {
+      item.nodeNames.add(node.name ?? node.id)
+      if (resolved && (node.geometries ?? []).length) item.sources.add(`${resolved.file}#${def.id}`.toLowerCase())
+      itemOf.set(node.id, item)
+      for (const g of (node.geometries ?? []) as Json[]) if (g?.id) itemOf.set(g.id, item)
+    }
     instanceGroups.set(node.id, group)
     if (!(node.geometries ?? []).length) return
 
     let rig: Rig | null = null
     if (resolved && type === 'figure') {
-      rig = buildRig(resolved.doc.node_library ?? [], previewCenters.get(node.id))
+      const main = mainNode ? rigOf.get(mainNode) : attach?.figure.rig
+      // an item binds at the figure's joint centres, which a character's shape has moved
+      const centers = item && main ? fitCenters(resolved.doc.node_library ?? [], previewCenters.get(node.id), main, !!attach) : previewCenters.get(node.id)
+      rig = buildRig(resolved.doc.node_library ?? [], centers)
       if (rig) {
         group.add(rig.root)
         rigs.push(rig)
+        rigOf.set(node.id, rig)
+        if (item) item.rigs.push(rig)
+        else if (!attach) mainNode ??= node.id
       }
       figureFiles.push(resolved.file)
     }
-    jobs.push({ node, group, type, rig, at: group.children.length })
+    jobs.push({ node, group, type, rig, at: group.children.length, item, defFile: resolved?.file ?? null })
   })
 
   // Meshes for every node at once, so UV-set and material files load while others build. They
   // are added in file order afterwards, which keeps the scene tree and morph targeting stable.
+  /** Conforming item meshes, fitted to the body once the figure's morphs are known. */
+  const itemParts: { item: DsonItem; fm: FigureMesh; conforms: boolean; graft: Graft | null; rigidity: Rigidity | null; defFile: string | null }[] = []
   let done = 0
   const results = await Promise.all(
     jobs.map(async (job) => {
@@ -231,7 +420,7 @@ export async function loadDson(req: LoadRequest, ctx: LoadContext): Promise<RawL
       }
     }),
   )
-  jobs.forEach(({ group, at }, i) => {
+  jobs.forEach(({ group, at, item, rig, defFile }, i) => {
     const out = results[i]
     if (!out.length) return
     group.add(...out.map((r) => r.mesh))
@@ -240,12 +429,17 @@ export async function loadDson(req: LoadRequest, ctx: LoadContext): Promise<RawL
       built++
       if (r.bones) skinned.push({ mesh: r.mesh as THREE.SkinnedMesh, bones: r.bones })
       if (r.figureMesh) meshes.push(r.figureMesh)
+      if (!item) continue
+      item.meshes.push(r.mesh)
+      // skinned to a skeleton of its own: it conforms, so it follows the body's shape too
+      if (r.figureMesh) itemParts.push({ item, fm: r.figureMesh, conforms: !!(rig && r.bones), graft: r.graft, rigidity: r.rigidity, defFile })
+      if (r.figureMesh && !r.figureMesh.dson.dsonTris.length) warn(`${group.name} has no polygons (dForce strand hair?), so it isn't drawn`)
     }
   })
   timer.mark('build nodes')
 
-  async function buildMeshes({ node, type, rig }: MeshJob) {
-    const out: { mesh: THREE.Mesh; bones: THREE.Bone[] | null; figureMesh: FigureMesh | null }[] = []
+  async function buildMeshes({ node, type, rig, item }: MeshJob) {
+    const out: { mesh: THREE.Mesh; bones: THREE.Bone[] | null; figureMesh: FigureMesh | null; graft: Graft | null; rigidity: Rigidity | null }[] = []
     for (const g of (node.geometries ?? []) as Json[]) {
       const gref = parseRef(g.url, file)
       if (!gref) continue
@@ -316,7 +510,12 @@ export async function loadDson(req: LoadRequest, ctx: LoadContext): Promise<RawL
             for (const [def, from] of layers) collectChannels(def, ch, images, from)
             const key = materialKey(name, ch)
             let m = materialCache.get(key)
-            if (!m) materialCache.set(key, (m = buildMaterial(name, ch, tex)))
+            if (!m) {
+              m = buildMaterial(name, ch, tex)
+              // what a material preset starts from
+              m.userData.dsonChannels = ch
+              materialCache.set(key, m)
+            }
             return m
           })
         }),
@@ -335,8 +534,16 @@ export async function loadDson(req: LoadRequest, ctx: LoadContext): Promise<RawL
       const mesh = bones ? new THREE.SkinnedMesh(dm.geometry, materials) : new THREE.Mesh(dm.geometry, materials)
       mesh.name = geo.label ?? geo.name ?? g.id
       mesh.userData.recomputeNormals = dm.recomputeNormals
+      // surface names by material slot, which material presets address
+      mesh.userData.dsonSurfaces = dm.materialGroups
       // morphs only ever target unshared geometry
-      out.push({ mesh, bones, figureMesh: shared ? null : { mesh, dson: dm, geometryKey, owners: [node.id, g.id] } })
+      out.push({
+        mesh,
+        bones,
+        figureMesh: shared ? null : { mesh, dson: dm, geometryKey, owners: [node.id, g.id] },
+        graft: item ? parseGraft(geo) : null,
+        rigidity: item ? parseRigidity(geo, dm.dsonVertexCount) : null,
+      })
     }
     return out
   }
@@ -392,11 +599,23 @@ export async function loadDson(req: LoadRequest, ctx: LoadContext): Promise<RawL
         const w = wanted.find((x) => x.id === m.id)
         if (!w) continue
         const prev = sliderValues.get(m.id)
-        const name = prev === undefined || prev === w.value ? m.id : `${m.id} (${owner})`
+        const item = itemOf.get(owner)
+        let name = prev === undefined || prev === w.value ? m.id : `${m.id} (${owner})`
+        // a wearable's own dials get names of their own, unless they are copies of a figure morph
+        if (attach && item && !attach.morphs.has(m.id)) name = `${m.id}@${item.key}`
         sliderValues.set(name, w.value)
+        item?.morphIds.set(m.id.toLowerCase(), name)
         for (const part of m.parts) {
-          const label = name === m.id ? part.label : `${part.label ?? m.id} (${owner})`
-          morphs.addCpuTarget(name, part.mesh, part.target, { value: w.value, label, min: part.min, max: part.max, group: groupFromPath(mfile) })
+          const label = name === m.id || item ? part.label : `${part.label ?? m.id} (${owner})`
+          morphs.addCpuTarget(name, part.mesh, part.target, {
+            value: w.value,
+            label,
+            min: part.min,
+            max: part.max,
+            group: item ? item.label : groupFromPath(mfile),
+            // an item's copy of a figure corrective the figure doesn't have: set by the file, not a dial
+            hidden: !!item && name !== m.id && HIDDEN_MORPH.test(m.id),
+          })
         }
       }
     } catch (e) {
@@ -407,7 +626,7 @@ export async function loadDson(req: LoadRequest, ctx: LoadContext): Promise<RawL
 
   // every other morph installed for the main figure, parsed on first use
   let morphFiles: string[] = []
-  if (library instanceof FolderSource && figureFiles.length) {
+  if (!attach && library instanceof FolderSource && figureFiles.length) {
     const base = figureFiles[0].split('/').slice(0, -1).join('/')
     try {
       progress('Indexing morphs')
@@ -427,9 +646,69 @@ export async function loadDson(req: LoadRequest, ctx: LoadContext): Promise<RawL
   morphs.sort()
   timer.mark('index morphs')
 
+  // ---- worn items: fitted to the body's morphs, and their own morphs as sliders
+  const body = attach ? attach.figure.body : mainNode ? (meshes.find((fm) => fm.owners.includes(mainNode!)) ?? null) : null
+  if (body && itemParts.length) {
+    progress('Fitting clothing')
+    const figureMorphs = attach?.morphs ?? morphs
+    const listed = new Map<string, Promise<Map<string, string>>>()
+    // an item's Morphs folder: stem (lowercase) -> file
+    const ownMorphs = (defFile: string | null): Promise<Map<string, string>> => {
+      if (!defFile || !(library instanceof FolderSource)) return Promise.resolve(new Map())
+      const dir = `${defFile.split('/').slice(0, -1).join('/')}/Morphs`
+      let p = listed.get(dir)
+      if (!p) {
+        p = Promise.all(library.dirs.map((d) => findFiles(d, dir, ['.dsf']).catch(() => [] as string[]))).then((per) => {
+          const out = new Map<string, string>()
+          for (const f of per.flat()) out.set(f.split('/').pop()!.replace(/\.dsf$/i, '').toLowerCase(), f)
+          return out
+        })
+        listed.set(dir, p)
+      }
+      return p
+    }
+    await Promise.all(
+      itemParts.map(async ({ item, fm, conforms, graft, rigidity, defFile }) => {
+        const own = await ownMorphs(defFile)
+        if (conforms) {
+          item.followers.push(
+            followerFor(body, fm, {
+              graft,
+              rigidity,
+              own: (channel) => {
+                const f = own.get(channel.toLowerCase())
+                if (!f) return null
+                return loadMorphFile(store, f, [fm]).then((parts) => parts.filter((p) => p.mesh === fm.mesh).map((p) => p.target))
+              },
+            }),
+          )
+          if (graft?.hidden.length) item.hiddenPolys = [...(item.hiddenPolys ?? []), ...graft.hidden]
+        }
+        // morphs that aren't copies of a figure morph: fit adjustments ("Loosen Neck") and styles
+        for (const [stem, f] of own) {
+          const id = f.split('/').pop()!.replace(/\.dsf$/i, '')
+          if (figureMorphs.has(id) || HIDDEN_MORPH.test(id) || !isAdjustment(id)) continue
+          const name = `${id}@${item.key}`
+          if (morphs.has(name)) continue
+          morphs.addLazy(name, () => loadMorphFile(store, f, [fm]), { group: item.label, label: prettyMorphName(id) })
+          item.channels.push(name)
+          item.morphIds.set(stem, name)
+        }
+      }),
+    )
+    // a scene's items fit now; a wearable's once the wardrobe has merged its morphs into the figure's
+    if (!attach)
+      for (const item of items) {
+        for (const f of item.followers) morphs.addFollower(f)
+        if (item.hiddenPolys) setHiddenPolygons(body.dson, item.key, item.hiddenPolys)
+      }
+    morphs.sort()
+    timer.mark('fit items')
+  }
+
   // posing for the main figure; other figures (conforming clothing) follow its bones by name
   let rig: PoseRig | undefined
-  if (rigs.length) {
+  if (rigs.length && !attach) {
     // joint correctives: the figure's base corrective morphs and the "JCMs On" switch they read
     const correctiveFiles = morphFiles.filter((f) => /\/Base Correctives\//i.test(f) || /\/BaseJointCorrectives\.dsf$/i.test(f))
     const loadCorrectives = correctiveFiles.length
@@ -469,7 +748,43 @@ export async function loadDson(req: LoadRequest, ctx: LoadContext): Promise<RawL
   const missing = [...store.missing]
   if (!built) throw new Error(missing.length ? missingMessage(root.name, missing) : 'No geometry could be built from this file.')
   if (missing.length) warn(missingMessage(root.name, missing))
-  return { root, animations: [], morphs, rig, materialsFinal: true, unitsCm: true }
+  const mainRig = mainNode ? rigOf.get(mainNode) : undefined
+  const figure: DsonFigure | null = !attach && mainNode && mainRig && body ? { library, group: instanceGroups.get(mainNode)!, rig: mainRig, body } : null
+  // a wearable is built in figure space (cm) and goes under the figure, which is already scaled
+  return { root, animations: [], morphs, rig, materialsFinal: true, unitsCm: !attach, dson: { figure, items } }
+}
+
+/**
+ * Joint centres for an item's skeleton. Attaching, the figure's own centres win, so the item
+ * binds where a character's shape moved the joints; in a scene file the centres it recorded do,
+ * and the figure's fill in the rest.
+ */
+function fitCenters(nodeLibrary: Json[], own: Map<string, [number, number, number]> | undefined, figure: Rig, preferFigure: boolean) {
+  const out = new Map(own ?? [])
+  for (const n of nodeLibrary) {
+    if (n?.type !== 'bone' || (!preferFigure && out.has(n.id))) continue
+    const b = findBone(figure, n.id) ?? (n.name ? findBone(figure, n.name) : undefined)
+    const c = (b?.userData.dson as JointData | undefined)?.center
+    if (c) out.set(n.id, c)
+  }
+  return out
+}
+
+/**
+ * Whether an item morph that has no figure morph of the same name is worth a slider. Fit
+ * adjustments and styles are; follow copies of figure morphs that aren't installed are not.
+ */
+function isAdjustment(id: string): boolean {
+  return !/(^|_)(bs|cbs|ctrl|jcm|pjcm|facs)_/i.test(id) || /loosen|expand|tighten|shrink|adjust|collision|smooth|length|style|open|close|fit(?!ness)/i.test(id)
+}
+
+/** "body_bs_LoosenNeck" -> "Loosen Neck"; the morph's own label replaces it once loaded. */
+function prettyMorphName(id: string): string {
+  return id
+    .replace(/^(body|head|facs)_(bs|ctrl)_/i, '')
+    .replace(/_+/g, ' ')
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .trim()
 }
 
 /** Explains which installed product is missing, since "file not found" alone doesn't say what to do. */

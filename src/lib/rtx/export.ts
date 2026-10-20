@@ -14,6 +14,7 @@ import { decompress } from 'three/addons/utils/WebGPUTextureUtils.js'
 import { prepareMaterial, type RtxExtras } from './material'
 import type { Viewer, ToneMap } from '../viewer/Viewer'
 import type { LightingState } from '../viewer/Lighting'
+import { sourceTexture } from '../viewer/Textures'
 
 export { setSkinMode, type SkinMode } from './material'
 
@@ -63,11 +64,22 @@ function tagMimeTypes(m: THREE.MeshPhysicalMaterial) {
   }
 }
 
-async function toExportMaterial(src: THREE.Material, scratch: THREE.Texture[]): Promise<THREE.MeshPhysicalMaterial> {
+/** Swaps a texture for an uncompressed one when it came from the texture cache; otherwise as is. */
+type Uncompress = (t: THREE.Texture) => Promise<THREE.Texture>
+
+async function toExportMaterial(src: THREE.Material, scratch: THREE.Texture[], uncompress: Uncompress): Promise<THREE.MeshPhysicalMaterial> {
   const { material: m, extras } = prepareMaterial(src)
   const s = src as THREE.MeshPhysicalMaterial
+  const slots = m as unknown as Record<string, unknown>
+  for (const [key, value] of Object.entries(slots)) {
+    if ((value as THREE.Texture | null)?.isTexture) slots[key] = await uncompress(value as THREE.Texture)
+  }
+  // the plugin's extensions reference textures too (skin translucency, scattering)
+  for (const ext of [extras.scatter, extras.diffuseTransmission]) {
+    if (ext?.texture) ext.texture = await uncompress(ext.texture)
+  }
   if (s.alphaMap) {
-    m.map = await mergeAlpha(s.map ?? null, s.alphaMap)
+    m.map = await mergeAlpha(s.map ? await uncompress(s.map) : null, await uncompress(s.alphaMap))
     scratch.push(m.map)
   }
   m.userData = { fvId: src.uuid }
@@ -158,11 +170,26 @@ export async function exportScene(viewer: Viewer, onProgress?: (msg: string) => 
   const swaps: { mesh: THREE.Mesh; material: THREE.Material | THREE.Material[] }[] = []
   const hidden: THREE.Object3D[] = []
   const cache = new Map<THREE.Material, THREE.MeshPhysicalMaterial>()
-  const scratch: THREE.Texture[] = [] // export-only textures (merged alpha)
+  const scratch: THREE.Texture[] = [] // export-only textures (merged alpha, decoded cache textures)
+  // textures from the BC7 cache are decoded from their source images: GLTFExporter needs pixels,
+  // and decompress() would start a WebGPU device per texture
+  const plain = new Map<THREE.Texture, Promise<THREE.Texture>>()
+  const uncompress: Uncompress = (t) => {
+    let p = plain.get(t)
+    if (!p) {
+      p = sourceTexture(t, opts.maxTextureSize ?? 4096).then((s) => {
+        if (!s) return t
+        scratch.push(s)
+        return s
+      })
+      plain.set(t, p)
+    }
+    return p
+  }
   const conv = async (m: THREE.Material) => {
     let out = cache.get(m)
     if (!out) {
-      out = await toExportMaterial(m, scratch)
+      out = await toExportMaterial(m, scratch, uncompress)
       cache.set(m, out)
     }
     return out

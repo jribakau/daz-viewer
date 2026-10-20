@@ -86,18 +86,11 @@ export class PoseRig {
   private lastCorrective = new Map<string, number>()
 
   constructor(
-    main: Rig,
+    private main: Rig,
     followers: Rig[],
     private morphs: MorphSet,
     private loadCorrectives?: () => Promise<Correctives | null>,
   ) {
-    const followersByName = new Map<string, THREE.Bone[]>()
-    for (const r of followers)
-      for (const b of r.bones.values()) {
-        const list = followersByName.get(b.name) ?? []
-        list.push(b)
-        followersByName.set(b.name, list)
-      }
     for (const [id, bone] of main.bones) {
       const d = bone.userData.dson as JointData | undefined
       if (!d) continue
@@ -116,18 +109,59 @@ export class PoseRig {
         label: d.label ?? bone.name,
         group: bone === main.root ? 'Figure' : groupOf(bone.name),
         bone,
-        followers: followersByName.get(bone.name) ?? [],
+        followers: [],
         axes,
         // the joint frame: orientation is an Euler in the bone's own order, as authored
         orient: new THREE.Quaternion().setFromEuler(new THREE.Euler(ox * DEG, oy * DEG, oz * DEG, (ORDERS.has(d.rotationOrder) ? d.rotationOrder : 'XYZ') as THREE.EulerOrder)),
         order,
         rest: new Map(),
       }
-      for (const b of [bone, ...pb.followers]) pb.rest.set(b, b.position.clone())
+      pb.rest.set(bone, bone.position.clone())
       this.bones.push(pb)
       this.byName.set(bone.name, pb)
       this.byId.set(id, pb)
     }
+    this.addFollowers(followers)
+  }
+
+  /** The figure bone a follower bone moves with: same name, or the figure itself for its root. */
+  private leaderOf(rig: Rig, b: THREE.Bone): PoseBone | undefined {
+    return b === rig.root ? this.byName.get(this.main.root.name) : this.byName.get(b.name)
+  }
+
+  /**
+   * Conforming items (clothing, hair) bring skeletons of their own with the figure's bone names;
+   * those bones take on the current pose and follow from then on. Returns the share of the items'
+   * bones that found a figure bone: low when an item was made for another figure.
+   */
+  addFollowers(rigs: Rig[]): number {
+    let matched = 0
+    let total = 0
+    const touched = new Set<PoseBone>()
+    for (const r of rigs)
+      for (const b of r.bones.values()) {
+        total++
+        const pb = this.leaderOf(r, b)
+        if (!pb) continue
+        matched++
+        pb.followers.push(b)
+        pb.rest.set(b, b.position.clone())
+        touched.add(pb)
+      }
+    const moved: THREE.Bone[] = []
+    for (const pb of touched) moved.push(...this.apply(pb))
+    if (moved.length) this.onChange?.(moved)
+    return total ? matched / total : 1
+  }
+
+  removeFollowers(rigs: Rig[]) {
+    for (const r of rigs)
+      for (const b of r.bones.values()) {
+        const pb = this.leaderOf(r, b)
+        if (!pb) continue
+        pb.followers = pb.followers.filter((x) => x !== b)
+        pb.rest.delete(b)
+      }
   }
 
   get(name: string): PoseBone | undefined {

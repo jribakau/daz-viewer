@@ -497,6 +497,19 @@ export class Viewer {
     this.invalidateGeometry()
   }
 
+  /** Objects were added to or removed from the model (worn items) or got new materials. */
+  sceneChanged() {
+    let top: THREE.Object3D | null = this.selected
+    while (top?.parent) top = top.parent
+    if (top && top !== this.scene) this.select(null)
+    this.hulls = []
+    this.model?.root.traverse((o) => {
+      if (o.userData.outlineHull) this.hulls.push(o)
+    })
+    this.invalidateGeometry()
+    edits.emit({ type: 'structure' })
+  }
+
   /** Frames the camera, floor, grid, sun and AO radius to the current model. */
   frame0() {
     const box = new THREE.Box3().setFromObject(this.modelRoot)

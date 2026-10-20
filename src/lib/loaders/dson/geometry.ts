@@ -18,6 +18,16 @@ export interface DsonMesh {
   /** Triangles as DSON vertex indices, for welded normal computation. */
   dsonTris: Uint32Array
   dsonVertexCount: number
+  /** Unmorphed position of every DSON vertex (xyz), for fitting clothing to this mesh. */
+  basePositions: Float32Array
+  /** The polygon each triangle of the full index came from, in index order. */
+  triPoly: Uint32Array
+  polyCount: number
+  /** The index and material groups with every polygon shown; hiding polygons filters these. */
+  fullIndex: Uint32Array
+  fullGroups: { start: number; count: number; materialIndex: number }[]
+  /** Polygons hidden by geografts, per graft. */
+  hidden: Map<string, ArrayLike<number>>
   /** Recomputes normals smoothly across UV seams from the current positions. */
   recomputeNormals(): void
 }
@@ -66,6 +76,7 @@ export function buildGeometry(geo: Json, uvSet: UvSet | null): DsonMesh {
   }
 
   const perMaterial: number[][] = materialGroups.map(() => [])
+  const polysPerMaterial: number[][] = materialGroups.map(() => [])
   const dsonTris: number[] = []
   for (let pi = 0; pi < polys.length; pi++) {
     const poly = polys[pi]
@@ -74,18 +85,24 @@ export function buildGeometry(geo: Json, uvSet: UvSet | null): DsonMesh {
     const ov = uvSet?.overrides.get(pi)
     const idx = corners.map((v) => vertexFor(v, ov?.get(v) ?? v))
     const list = perMaterial[mat] ?? (perMaterial[mat] = [])
+    const owners = polysPerMaterial[mat] ?? (polysPerMaterial[mat] = [])
     for (let k = 1; k + 1 < idx.length; k++) {
       list.push(idx[0], idx[k], idx[k + 1])
+      owners.push(pi)
       dsonTris.push(corners[0], corners[k], corners[k + 1])
     }
   }
 
   const geometry = new THREE.BufferGeometry()
   const index: number[] = []
+  const triPoly: number[] = []
+  const fullGroups: DsonMesh['fullGroups'] = []
   perMaterial.forEach((tris, m) => {
     if (!tris.length) return
+    fullGroups.push({ start: index.length, count: tris.length, materialIndex: m })
     geometry.addGroup(index.length, tris.length, m)
     for (const i of tris) index.push(i)
+    for (const p of polysPerMaterial[m]) triPoly.push(p)
   })
   const count = dsonOut.length
   geometry.setIndex(count > 65535 ? new THREE.Uint32BufferAttribute(index, 1) : new THREE.Uint16BufferAttribute(index, 1))
@@ -102,7 +119,29 @@ export function buildGeometry(geo: Json, uvSet: UvSet | null): DsonMesh {
     firstSplit[d] = i
   }
   const tris = Uint32Array.from(dsonTris)
-  const mesh: DsonMesh = { geometry, dsonIndex, firstSplit, nextSplit, materialGroups, dsonTris: tris, dsonVertexCount: nv, recomputeNormals: () => {} }
+  const basePositions = new Float32Array(nv * 3)
+  for (let v = 0; v < nv; v++) {
+    const p = verts[v]
+    basePositions[v * 3] = p[0]
+    basePositions[v * 3 + 1] = p[1]
+    basePositions[v * 3 + 2] = p[2]
+  }
+  const mesh: DsonMesh = {
+    geometry,
+    dsonIndex,
+    firstSplit,
+    nextSplit,
+    materialGroups,
+    dsonTris: tris,
+    dsonVertexCount: nv,
+    basePositions,
+    triPoly: Uint32Array.from(triPoly),
+    polyCount: polys.length,
+    fullIndex: Uint32Array.from(index),
+    fullGroups,
+    hidden: new Map(),
+    recomputeNormals: () => {},
+  }
   mesh.recomputeNormals = normalsUpdater(mesh)
   mesh.recomputeNormals()
   geometry.computeBoundingBox()
@@ -112,7 +151,7 @@ export function buildGeometry(geo: Json, uvSet: UvSet | null): DsonMesh {
 
 /** A copy with its own vertex buffers, for an instance that morphs (CPU morphs edit them in place). */
 export function copyDsonMesh(src: DsonMesh): DsonMesh {
-  const mesh: DsonMesh = { ...src, geometry: src.geometry.clone() }
+  const mesh: DsonMesh = { ...src, geometry: src.geometry.clone(), hidden: new Map(src.hidden) }
   mesh.recomputeNormals = normalsUpdater(mesh)
   return mesh
 }
@@ -178,4 +217,28 @@ export function expandIndices(mesh: DsonMesh, dsonVerts: ArrayLike<number>, perV
     }
   }
   return { indices: Uint32Array.from(idx), values: Float32Array.from(vals) }
+}
+
+/**
+ * Hides polygons for one geograft (`polys`), or shows them again (null), and rebuilds the index
+ * from every graft's hidden set. Geografts replace a patch of the body with their own geometry.
+ */
+export function setHiddenPolygons(mesh: DsonMesh, owner: string, polys: ArrayLike<number> | null) {
+  if (polys) mesh.hidden.set(owner, polys)
+  else if (!mesh.hidden.delete(owner)) return
+  const hide = new Uint8Array(mesh.polyCount)
+  for (const list of mesh.hidden.values()) for (let i = 0; i < list.length; i++) if (list[i] < hide.length) hide[list[i]] = 1
+  const { geometry, fullIndex, fullGroups, triPoly } = mesh
+  const index: number[] = []
+  geometry.clearGroups()
+  for (const g of fullGroups) {
+    const start = index.length
+    for (let t = g.start / 3, end = (g.start + g.count) / 3; t < end; t++) {
+      if (hide[triPoly[t]]) continue
+      index.push(fullIndex[t * 3], fullIndex[t * 3 + 1], fullIndex[t * 3 + 2])
+    }
+    if (index.length > start) geometry.addGroup(start, index.length - start, g.materialIndex)
+  }
+  const big = geometry.attributes.position.count > 65535
+  geometry.setIndex(big ? new THREE.Uint32BufferAttribute(index, 1) : new THREE.Uint16BufferAttribute(index, 1))
 }

@@ -53,10 +53,11 @@ const KINDS: Record<string, string> = {
 /** Null when the file builds geometry; otherwise what kind of preset it is and any environment it sets. */
 export function describePreset(doc: Json): PresetInfo | null {
   const nodes = (doc?.scene?.nodes ?? []) as Json[]
-  const hasGeometry = nodes.some((n) => (n.geometries ?? []).length > 0) || (!nodes.length && (doc?.geometry_library ?? []).length > 0)
-  if (hasGeometry) return null
-  const environment = environmentFromDoc(doc)
   const type = String(doc?.asset_info?.type ?? '')
+  // hierarchical presets list the nodes they apply to, geometry included: the type decides
+  const hasGeometry = nodes.some((n) => (n.geometries ?? []).length > 0) || (!nodes.length && (doc?.geometry_library ?? []).length > 0)
+  if (hasGeometry && !KINDS[type]) return null
+  const environment = environmentFromDoc(doc)
   let kind = KINDS[type]
   if (!kind) {
     const nodeTypes = new Set(nodes.map((n) => nodeType(n)))

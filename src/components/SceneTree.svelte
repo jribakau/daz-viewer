@@ -2,6 +2,8 @@
   import * as THREE from 'three/webgpu'
   import { app } from '../lib/state/app.svelte'
   import { edits } from '../lib/state/edits'
+  import { takeOff, takeOffAll, setItemVisible } from '../lib/actions'
+  import type { WornItem } from '../lib/wardrobe/Wardrobe'
 
   interface Row {
     obj: THREE.Object3D
@@ -116,10 +118,64 @@
   ]
 
   const icons: Record<string, string> = { skinned: '◆', mesh: '▲', bone: '·', group: '▸' }
+
+  // the wardrobe changes these without replacing the model
+  const stats = $derived.by(() => {
+    void app.version
+    const m = app.model
+    return m ? { ...m.stats, morphs: m.morphs.size } : null
+  })
+
+  // ---- what the figure wears
+  const KINDS: WornItem['kind'][] = ['Clothing', 'Hair', 'Anatomy', 'Prop']
+  const worn = $derived.by(() => {
+    void app.version
+    const items = app.model?.wardrobe?.items ?? []
+    return KINDS.map((k) => [k, items.filter((i) => i.kind === k)] as const).filter(([, list]) => list.length)
+  })
+
+  function selectItem(item: WornItem) {
+    const mesh = item.meshes.find((m) => m.parent)
+    if (mesh) app.select(mesh)
+  }
+
+  function addItems() {
+    app.libraryScope = 'all'
+    app.openLibrary()
+  }
 </script>
 
-{#if app.model}
-  {@const s = app.model.stats}
+{#if app.model?.wardrobe}
+  {@const w = app.model.wardrobe}
+  <div class="section">
+    <div class="row head">
+      <h3>Wearing</h3>
+      <div class="row">
+        {#if worn.some(([k]) => k === 'Clothing')}<button class="ghost" onclick={() => takeOffAll('Clothing')} title="Take off all clothing">Undress</button>{/if}
+        <button onclick={addItems} title="Open the Library to put on clothing, hair, anatomy or props">Add…</button>
+      </div>
+    </div>
+    {#if !worn.length}
+      <p class="muted small">
+        Nothing yet. Open the Library and click clothing, hair or anatomy{w.figureFolder ? ` for ${w.figureFolder}` : ''} to put it on. It fits the figure's shape and follows its pose.
+      </p>
+    {/if}
+    {#each worn as [kind, list] (kind)}
+      <div class="kind muted">{kind}</div>
+      <ul>
+        {#each list as item (item.id)}
+          <li class:hidden={!item.visible}>
+            <button class="ghost name" onclick={() => selectItem(item)} title={item.rel ?? item.label}>{item.label}</button>
+            <button class="ghost eye" onclick={() => setItemVisible(item, !item.visible)} title={item.visible ? 'Hide' : 'Show'}>{item.visible ? '●' : '○'}</button>
+            <button class="ghost eye" onclick={() => takeOff(item)} title="Take off">✕</button>
+          </li>
+        {/each}
+      </ul>
+    {/each}
+  </div>
+{/if}
+{#if app.model && stats}
+  {@const s = stats}
   <div class="section">
     <h3>Model</h3>
     <div class="info">
@@ -129,7 +185,7 @@
       <span>Materials</span><b>{s.materials}</b>
       <span>Textures</span><b>{s.textures}</b>
       <span>Bones</span><b>{s.bones}</b>
-      <span>Morphs</span><b>{app.model.morphs.size}</b>
+      <span>Morphs</span><b>{s.morphs}</b>
       <span>Animations</span><b>{app.model.animations.length}</b>
     </div>
   </div>
@@ -196,6 +252,19 @@
 
   .head {
     justify-content: space-between;
+  }
+
+  .kind {
+    margin: 6px 0 2px 4px;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+
+  .small {
+    font-size: 12px;
+    line-height: 1.45;
+    margin: 4px 0;
   }
 
   input[type='search'] {

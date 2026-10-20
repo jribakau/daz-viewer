@@ -176,6 +176,10 @@ export class BitmapTextureLoader extends BytesTextureLoader {
  * JS into an ImageBitmap, so the texture behaves like any other image texture (flipY, resizing).
  */
 export class TiffTextureLoader extends BytesTextureLoader {
+  decodeBytes(bytes: ArrayBuffer) {
+    return this.decode(bytes)
+  }
+
   protected async decode(bytes: ArrayBuffer) {
     const { width, height, data } = new TIFFLoader().parse(bytes)
     if (!data || !width || !height) throw new Error('empty TIFF')
@@ -187,6 +191,105 @@ export class TiffTextureLoader extends BytesTextureLoader {
       ...(s < 1 ? { resizeWidth: Math.max(1, Math.round(width * s)), resizeHeight: Math.max(1, Math.round(height * s)), resizeQuality: 'high' as const } : {}),
     })
   }
+}
+
+// ------------------------------------------------------------------ compressed texture cache
+
+const KTX2_ID = [0xab, 0x4b, 0x54, 0x58, 0x20, 0x32, 0x30, 0xbb, 0x0d, 0x0a, 0x1a, 0x0a]
+const VK_FORMAT_BC7_UNORM = 145
+const VK_FORMAT_BC7_SRGB = 146
+
+interface CompressedLevels {
+  width: number
+  height: number
+  mipmaps: { data: Uint8Array; width: number; height: number }[]
+}
+
+/** Reads the BC7 KTX2 files the Rust texture cache writes: no supercompression, levels in order. */
+export function parseCachedKtx2(buf: ArrayBuffer): CompressedLevels {
+  const b = new Uint8Array(buf)
+  if (b.length < 80 || KTX2_ID.some((v, i) => b[i] !== v)) throw new Error('not a KTX2 file')
+  const dv = new DataView(buf)
+  const vkFormat = dv.getUint32(12, true)
+  if (vkFormat !== VK_FORMAT_BC7_UNORM && vkFormat !== VK_FORMAT_BC7_SRGB) throw new Error(`unexpected KTX2 format ${vkFormat}`)
+  if (dv.getUint32(44, true) !== 0) throw new Error('supercompressed KTX2')
+  const width = dv.getUint32(20, true)
+  const height = dv.getUint32(24, true)
+  const count = dv.getUint32(40, true)
+  const mipmaps = []
+  for (let i = 0; i < count; i++) {
+    const at = 80 + i * 24
+    const offset = Number(dv.getBigUint64(at, true))
+    const length = Number(dv.getBigUint64(at + 8, true))
+    mipmaps.push({ data: new Uint8Array(buf, offset, length), width: Math.max(1, width >> i), height: Math.max(1, height >> i) })
+  }
+  return { width, height, mipmaps }
+}
+
+/** Where a texture loaded from the cache came from, for exporters that need the original image. */
+interface CacheSource {
+  url: string
+  flipY: boolean
+}
+
+const cacheSources = new WeakMap<THREE.Texture, CacheSource>()
+
+/**
+ * Fills `texture` from the Rust compressed texture cache: BC7 with a full mip chain, cooked on
+ * first use. Materials already hold the texture, so it becomes a CompressedTexture in place
+ * rather than being replaced. If the cache can't produce the file, `fallback` loads the source
+ * image into it the usual way. Tracked by `manager`, so settled() waits for it.
+ */
+export function loadCachedTexture(manager: THREE.LoadingManager, texture: THREE.Texture, cachedUrl: string, source: CacheSource, fallback: (into: THREE.Texture) => void) {
+  manager.itemStart(cachedUrl)
+  fetch(cachedUrl)
+    .then(async (res) => {
+      if (!res.ok) throw new Error(`${res.status} ${await res.text()}`)
+      const levels = parseCachedKtx2(await res.arrayBuffer())
+      const t = texture as THREE.Texture & { isCompressedTexture: boolean; mipmaps: CompressedLevels['mipmaps'] }
+      // a CompressedTexture in full, so clone() (the path tracer's atlas copies textures) makes one too
+      Object.setPrototypeOf(t, THREE.CompressedTexture.prototype)
+      t.isCompressedTexture = true
+      t.mipmaps = levels.mipmaps
+      t.image = { width: levels.width, height: levels.height }
+      t.format = THREE.RGBA_BPTC_Format
+      // the cooker stored the rows the way flipY would have uploaded them
+      t.flipY = false
+      t.generateMipmaps = false
+      t.minFilter = THREE.LinearMipmapLinearFilter
+      t.needsUpdate = true
+      cacheSources.set(texture, source)
+    })
+    .catch((e) => {
+      // a missing file is reported by the fallback load like any other
+      const msg = (e as Error).message ?? String(e)
+      if (!msg.startsWith('404')) console.warn(`[texcache] ${source.url.split('/').pop()}: ${msg}; loading the source image`)
+      fallback(texture)
+    })
+    .finally(() => manager.itemEnd(cachedUrl))
+}
+
+/**
+ * An uncompressed copy of a texture that came from the cache, decoded from its source image, for
+ * exporters that need pixels (glTF images, canvas compositing). Null for other textures.
+ */
+export async function sourceTexture(texture: THREE.Texture, maxSize: number): Promise<THREE.Texture | null> {
+  const src = cacheSources.get(texture)
+  if (!src) return null
+  const res = await fetch(src.url)
+  if (!res.ok) throw new Error(`${src.url.split('/').pop()}: HTTP ${res.status}`)
+  const bytes = await res.arrayBuffer()
+  const bmp = /\.tiff?$/i.test(src.url) ? await new TiffTextureLoader(new THREE.LoadingManager(), maxSize).decodeBytes(bytes) : await decodeImage(bytes, maxSize)
+  const t = new THREE.Texture(bmp)
+  t.name = texture.name
+  t.colorSpace = texture.colorSpace
+  t.flipY = src.flipY
+  t.wrapS = texture.wrapS
+  t.wrapT = texture.wrapT
+  t.channel = texture.channel
+  t.anisotropy = texture.anisotropy
+  t.needsUpdate = true
+  return t
 }
 
 /**

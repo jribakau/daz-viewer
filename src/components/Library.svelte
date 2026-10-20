@@ -86,13 +86,29 @@
     showMissing = false
   }
 
-  async function pick(e: Entry) {
+  // the figure being dressed: its clothing, hair and anatomy are what the list shows first
+  const wardrobe = $derived(app.model?.wardrobe ?? null)
+  $effect(() => {
+    const w = wardrobe
+    untrack(() => {
+      if (!w || L.dressing === w) return
+      L.dressing = w
+      if (w.figureFolder && (L.entries.some((e) => e.figure === w.figureFolder) || L.dazLoading || L.installedLoading)) L.figure = w.figureFolder
+    })
+  })
+  const worn = $derived.by(() => {
+    void app.version
+    return new Set((wardrobe?.items ?? []).map((i) => i.rel?.toLowerCase()).filter(Boolean))
+  })
+
+  async function pick(e: Entry, ev?: MouseEvent) {
     app.libraryOpen = false
     if (e.kind === 'sample') return loadPath(e.path)
     // the loader explains missing files itself; this just says it up front for the whole package
     const bases = e.pkg ? productsFor(L.missing[e.pkg.id] ?? []) : []
     if (bases.length) app.notify(`${e.pkg!.name} needs ${bases.join(' and ')}, which isn't installed`, 'warn', 8000)
-    await loadLibraryItem(e.path)
+    // Shift+click opens it on its own instead of putting it on the figure
+    await loadLibraryItem(e.path, { replace: !!ev?.shiftKey })
   }
 
   async function uninstall(p: AssetPackage) {
@@ -240,6 +256,13 @@
           {/if}
         </div>
 
+        {#if wardrobe && scope !== 'samples'}
+          <div class="banner info">
+            <b>Dressing {wardrobe.figure.group.name}.</b>
+            Clothing, hair, anatomy and props go on the figure, fitted to its shape and pose; click a worn item again to take it off.
+            Material, shape and pose presets apply to whatever they were made for. <span class="muted">Shift+click opens an item on its own.</span>
+          </div>
+        {/if}
         {#each errors as err (err)}
           <div class="banner error">{err}</div>
         {/each}
@@ -309,9 +332,10 @@
           </div>
           <div class="grid">
             {#each shown.slice(0, MAX_SHOWN) as e (e.key)}
-              <button class="item" onclick={() => pick(e)} title={`${e.name}
+              <button class="item" class:worn={worn.has(e.path.toLowerCase())} onclick={(ev) => pick(e, ev)} title={`${e.name}
 ${sourceOf(e)}
 ${e.path}`}>
+                {#if worn.has(e.path.toLowerCase())}<span class="badge">Wearing</span>{/if}
                 {#if e.thumb}
                   <img src={e.thumb} alt="" loading="lazy" />
                 {:else}
@@ -564,6 +588,11 @@ ${e.path}`}>
     line-height: 1.45;
   }
 
+  .banner.info {
+    border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+    background: color-mix(in srgb, var(--accent) 9%, transparent);
+  }
+
   .banner.error {
     border-color: color-mix(in srgb, var(--error) 50%, transparent);
     background: color-mix(in srgb, var(--error) 10%, transparent);
@@ -626,11 +655,27 @@ ${e.path}`}>
   }
 
   .item {
+    position: relative;
     display: grid;
     gap: 4px;
     padding: 6px;
     text-align: left;
     white-space: normal;
+  }
+
+  .item.worn {
+    border-color: var(--accent);
+  }
+
+  .badge {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    padding: 1px 6px;
+    border-radius: 4px;
+    font-size: 11px;
+    background: var(--accent);
+    color: #fff;
   }
 
   .item img,

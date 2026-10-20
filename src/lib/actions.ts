@@ -14,10 +14,16 @@ import {
   samplesDir,
   assetsDir,
   installAssets,
+  textureCacheBase,
   type AssetSource,
 } from './ipc'
 import { loadModel, MODEL_EXTENSIONS } from './loaders'
 import { PresetFileError, type EnvironmentPreset } from './loaders/dson/presets'
+import { isWearable } from './loaders/dson/figure'
+import { DsonStore } from './loaders/dson/parse'
+import { Wardrobe, type LoadEnv, type WornItem } from './wardrobe/Wardrobe'
+import { edits } from './state/edits'
+import type { Object3D } from 'three/webgpu'
 import type { PoseRig } from './pose/PoseRig'
 import { exportScene } from './rtx/export'
 import { rtx } from './rtx/rtx.svelte'
@@ -140,26 +146,47 @@ async function inferLibraryRoot(filePath: string): Promise<string | null> {
   return null
 }
 
-async function runLoad(source: AssetSource, rel: string, extraFallbacks: AssetSource[] = [], library: AssetSource | null = null) {
+export interface OpenOptions {
+  /** Open a wearable on its own instead of putting it on the loaded figure. */
+  replace?: boolean
+}
+
+/** The library folder a DAZ figure's clothing lives under, e.g. "Genesis 9" for People/Genesis 9/... */
+function figureFolderOf(rel: string): string {
+  const parts = rel.replace(/\\/g, '/').split('/')
+  return parts[0]?.toLowerCase() === 'people' && parts.length > 2 ? parts[1] : ''
+}
+
+async function runLoad(source: AssetSource, rel: string, extraFallbacks: AssetSource[] = [], library: AssetSource | null = null, opts: OpenOptions = {}) {
   const viewer = app.viewer
   if (!viewer) return
   app.busy = `Loading ${rel.split('/').pop()}`
   const timer = new LoadTimer(rel.split('/').pop() ?? rel)
+  let env: LoadEnv | null = null
   try {
     const lib = await getLibrary()
     timer.mark('library')
     const fallbacks = [...extraFallbacks]
     if (lib?.textures) fallbacks.push(lib.textures)
-    const model = await loadModel({
+    env = {
       source,
-      rel,
       fallbacks,
       maxTextureSize: app.settings.maxTextureSize,
+      // BC7 needs the GPU feature; three requests every feature the adapter has
+      textureCache: app.settings.textureCache && viewer.renderer.hasFeature('texture-compression-bc') ? ((await textureCacheBase()) ?? undefined) : undefined,
       renderer: viewer.renderer,
       library: library ?? lib?.root ?? null,
       onProgress: (m) => (app.busy = m),
       timer,
-    })
+    }
+    // clothing, hair and anatomy go on the figure that is loaded, as in DAZ Studio
+    const wardrobe = app.model?.wardrobe
+    if (wardrobe && !opts.replace && /\.duf$/i.test(rel)) {
+      const doc = await new DsonStore(env.library ?? source).load(rel.replace(/^\/+/, '')).catch(() => null)
+      if (doc && isWearable(doc)) return await wearItem(wardrobe, rel, { ...env, source: env.library ?? source })
+    }
+    const model = await loadModel({ ...env, rel })
+    if (model.dson?.figure) model.wardrobe = new Wardrobe(model, model.dson.figure, figureFolderOf(rel))
     viewer.setModel(model)
     timer.mark('set model')
     // the first frame uploads textures and compiles every material's pipeline
@@ -182,9 +209,12 @@ async function runLoad(source: AssetSource, rel: string, extraFallbacks: AssetSo
   } catch (e) {
     if (e instanceof PresetFileError) {
       const name = rel.split('/').pop()!.replace(/\.duf$/i, '')
+      const wardrobe = app.model?.wardrobe
       if (e.preset.environment) await applyEnvironmentPreset(library ?? source, name, e.preset.environment)
+      else if (wardrobe && env && e.doc && ITEM_PRESETS.has(e.preset.kind)) await applyItemPreset(wardrobe, name, e.doc, e.file, env, e.preset.kind)
       else if (e.preset.kind === 'pose preset' && e.doc) applyPosePreset(name, e.doc)
-      else app.notify(`${name} is a DAZ ${e.preset.kind}. The viewer opens figures, clothing, hair and props, and applies lighting presets; ${e.preset.kind}s aren't supported yet.`, 'warn', 9000)
+      else if (ITEM_PRESETS.has(e.preset.kind)) app.notify(`${name} is a DAZ ${e.preset.kind}. Load a DAZ figure first, then open it to apply it to the figure or what it wears.`, 'warn', 9000)
+      else app.notify(`${name} is a DAZ ${e.preset.kind}. The viewer opens figures, clothing, hair and props, and applies lighting, pose, material and shape presets; ${e.preset.kind}s aren't supported yet.`, 'warn', 9000)
       return
     }
     console.error(e)
@@ -192,6 +222,81 @@ async function runLoad(source: AssetSource, rel: string, extraFallbacks: AssetSo
   } finally {
     app.busy = null
   }
+}
+
+// ------------------------------------------------------------ wardrobe
+
+/** Presets the wardrobe applies to the figure or the item they were made for. */
+const ITEM_PRESETS = new Set(['material preset', 'shape preset', 'property preset', 'pose preset'])
+
+/** After items went on or came off, or got new materials: renderers, selection and panels catch up. */
+function wardrobeChanged() {
+  app.viewer?.sceneChanged()
+  let top: Object3D | null = app.selected
+  while (top?.parent) top = top.parent
+  if (app.selected && top !== app.viewer?.scene) app.selected = null
+  app.bump()
+}
+
+/** Puts a wearable on the figure; one that is already worn comes off instead. */
+async function wearItem(wardrobe: Wardrobe, rel: string, env: LoadEnv) {
+  const name = rel.split('/').pop()!.replace(/\.duf$/i, '')
+  const worn = wardrobe.wearing(rel)
+  if (worn) return takeOff(worn)
+  app.busy = `Putting on ${name}`
+  const r = await wardrobe.wear(rel, env)
+  wardrobeChanged()
+  const labels = r.items.map((i) => i.label).join(', ')
+  const swapped = r.replaced.length ? ` (replacing the ${r.replaced.map((i) => i.label).join(', ')} already worn)` : ''
+  app.notify(`Wearing ${labels}${swapped}`)
+  if (r.fit < 0.5) app.notify(`${name} was made for a different figure, so it won't follow the pose. Look for a version for ${wardrobe.figureFolder || 'this figure'}.`, 'warn', 9000)
+  if (r.missingBones.length) app.notify(`${name} hangs from ${r.missingBones.join(', ')}, which this figure doesn't have; it was put on the figure instead.`, 'warn', 9000)
+  for (const w of r.warnings.slice(0, 4)) app.notify(w, 'warn', 8000)
+  r.warnings.forEach((w) => console.warn(w))
+}
+
+/** Takes a worn item off the figure. */
+export function takeOff(item: WornItem) {
+  const wardrobe = app.model?.wardrobe
+  if (!wardrobe) return
+  wardrobe.remove(item)
+  wardrobeChanged()
+  app.notify(`Took off ${item.label}`)
+}
+
+/** Takes off everything of one kind (or everything). */
+export function takeOffAll(kind?: WornItem['kind']) {
+  const wardrobe = app.model?.wardrobe
+  if (!wardrobe) return
+  const items = wardrobe.items.filter((i) => !kind || i.kind === kind)
+  for (const i of items) wardrobe.remove(i)
+  if (items.length) wardrobeChanged()
+}
+
+export function setItemVisible(item: WornItem, visible: boolean) {
+  const wardrobe = app.model?.wardrobe
+  if (!wardrobe) return
+  const objects = wardrobe.setVisible(item, visible)
+  // a geograft's body hole opens and closes with it, which changes the body's index
+  if (item.hiddenPolys) app.viewer?.sceneChanged()
+  else {
+    app.viewer?.invalidateGeometry()
+    edits.emit({ type: 'visibility', objects })
+  }
+  app.bump()
+}
+
+/** Applies a material, shape, property or pose preset to the item (or figure) it was made for. */
+async function applyItemPreset(wardrobe: Wardrobe, name: string, doc: Parameters<Wardrobe['applyPreset']>[0], file: string, env: LoadEnv, kind: string) {
+  app.busy = `Applying ${name}`
+  const r = await wardrobe.applyPreset(doc, file, env)
+  if (r.materials) wardrobeChanged()
+  else app.bump()
+  // the rest is bone channels: a pose for the figure
+  if (r.pose.length) return applyPosePreset(name, { scene: { animations: r.pose } })
+  const where = r.targets.map((t) => t?.label ?? 'the figure').join(', ')
+  if (r.materials || r.morphs) app.notify(`Applied ${name} to ${where}`)
+  else app.notify(`${name}: nothing in this ${kind} matches the figure or what it wears.`, 'warn', 8000)
 }
 
 /** Applies a DAZ pose preset to the loaded figure. */
@@ -236,7 +341,7 @@ async function applyEnvironmentPreset(library: AssetSource, presetName: string, 
 }
 
 /** Loads a model from an absolute path on disk (Tauri). */
-export async function loadPath(path: string) {
+export async function loadPath(path: string, opts: OpenOptions = {}) {
   const ext = extOf(path)
   if (HDRI_EXTENSIONS.includes(ext)) return loadHdri(path)
   if (!MODEL_EXTENSIONS.includes(ext)) {
@@ -256,7 +361,7 @@ export async function loadPath(path: string) {
       // the file's own library first, then the other content folders for whatever it references
       library = await FolderSource.mountAll([root, ...others])
       const rel = path.replace(/\\/g, '/').slice(library.dir.length + 1)
-      await runLoad(library, rel, [], library)
+      await runLoad(library, rel, [], library, opts)
     } else {
       const source = await FolderSource.mount(dir)
       await source.indexImages()
@@ -269,11 +374,14 @@ export async function loadPath(path: string) {
   }
 }
 
-/** Loads a .duf from the configured DAZ library by library-relative path. */
-export async function loadLibraryItem(rel: string) {
+/**
+ * Opens a .duf from the content library by library-relative path. With a DAZ figure loaded,
+ * clothing, hair and anatomy go on it and presets apply to it; `replace` opens the file on its own.
+ */
+export async function loadLibraryItem(rel: string, opts: OpenOptions = {}) {
   const lib = await getLibrary()
   if (!lib) return
-  await runLoad(lib.root, rel, [], lib.root)
+  await runLoad(lib.root, rel, [], lib.root, opts)
 }
 
 export async function openDialog() {
@@ -407,7 +515,10 @@ function pickFilesInBrowser() {
 export async function loadFromUrl(path: string, libraryBase: string | null) {
   if (libraryBase) {
     const lib = new UrlSource('library', libraryBase)
-    await runLoad(lib, path, [], lib)
+    // several files, comma-separated: the first opens, the rest are put on it (wearables, presets)
+    const [first, ...more] = path.split(',')
+    await runLoad(lib, first, [], lib)
+    for (const p of more) await runLoad(lib, p, [], lib)
     return
   }
   const i = path.lastIndexOf('/')
