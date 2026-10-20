@@ -95,6 +95,8 @@ class RtxState {
   private sentSize: [number, number] = [0, 0]
   private refineTimer: ReturnType<typeof setTimeout> | null = null
   private settingsPatch: Partial<Settings> | null = null
+  /** Stats polls in a row that saw no client on the frame stream. */
+  private streamLost = 0
 
   async refresh() {
     if (!inTauri) return
@@ -320,6 +322,15 @@ class RtxState {
     if (!this.running) return
     try {
       this.stats = JSON.parse(await invoke<string>('rtx_stream_get', { path: '/stats' }))
+      // The viewport's stream connection can drop (the stream goes quiet once a still view has
+      // converged, and long scene loads stall it); the renderer carries on with nobody watching
+      // and the viewport keeps its last frame. Reconnect after two polls without a client.
+      if (this.stats && this.stats.clients === 0 && this.streamUrl) {
+        if (++this.streamLost >= 2) {
+          this.streamLost = 0
+          this.streamUrl = `${this.streamUrl.split('?')[0]}?r=${Date.now()}`
+        }
+      } else this.streamLost = 0
     } catch (e) {
       // the renderer died: drop back to the real-time view
       console.warn('[rtx]', e)

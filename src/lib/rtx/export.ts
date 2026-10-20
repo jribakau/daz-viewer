@@ -248,7 +248,18 @@ export interface SceneExportOptions {
  * Exports the viewer's model, floor and sun as a GLB. Animations go along so the renderer can
  * play them; the current pose and morph weights are what it shows when paused.
  */
-export async function exportScene(viewer: Viewer, onProgress?: (msg: string) => void, opts: SceneExportOptions = {}): Promise<ExportResult> {
+export function exportScene(viewer: Viewer, onProgress?: (msg: string) => void, opts: SceneExportOptions = {}): Promise<ExportResult> {
+  // one at a time: an export swaps the live materials while it runs, so a second one started
+  // meanwhile (a model change reloading RTX as it starts) would export the first one's
+  // stand-ins, whose images are closed when it finishes
+  const run = exporting.then(() => exportNow(viewer, onProgress, opts))
+  exporting = run.catch(() => {})
+  return run
+}
+
+let exporting: Promise<unknown> = Promise.resolve()
+
+async function exportNow(viewer: Viewer, onProgress: ((msg: string) => void) | undefined, opts: SceneExportOptions): Promise<ExportResult> {
   const t0 = performance.now()
   const forRtx = (opts.target ?? 'rtx') === 'rtx'
   const model = viewer.model
