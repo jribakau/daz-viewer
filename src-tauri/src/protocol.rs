@@ -13,7 +13,7 @@ use percent_encoding::percent_decode_str;
 use tauri::http::{header, Request, Response, StatusCode};
 use tauri::{Manager, Runtime, UriSchemeContext, UriSchemeResponder};
 
-use crate::texcache::{Channels, CookOptions, TexCache};
+use crate::texcache::{Channels, Compose, CookOptions, Makeup, TexCache};
 
 #[derive(Default)]
 pub struct Roots {
@@ -124,16 +124,51 @@ pub fn cached_texture(roots: &Roots, cache: &TexCache, uri_path: &str, query: &s
     if !file.is_file() {
         return Err((404, "not found".into()));
     }
-    let opts = cook_options(query);
+    let opts = cook_options(roots, query)?;
     let param = |name: &str| query.split('&').find_map(|kv| kv.strip_prefix(name)?.strip_prefix('='));
     let max = param("max").and_then(|v| v.parse().ok()).unwrap_or(u32::MAX);
-    cache.serve(&file, opts, max).map_err(|e| (422, e))
+    cache.serve(&file, &opts, max).map_err(|e| (422, e))
 }
 
-/// `srgb=1`, `flip=1` and `ch=ng|mr` from a cached texture's query.
-fn cook_options(query: &str) -> CookOptions {
+/// A `<rootId>/<path>` (percent-encoded) from a query value, resolved to a file; `-` is none.
+fn source_param(roots: &Roots, value: Option<&str>) -> Result<Option<PathBuf>, (u16, String)> {
+    let Some(value) = value.filter(|v| !v.is_empty() && *v != "-") else { return Ok(None) };
+    let decoded = percent_decode_str(value).decode_utf8_lossy().replace('\\', "/");
+    let (id, rel) = decoded.split_once('/').unwrap_or((decoded.as_str(), ""));
+    let file = roots.resolve(id, rel).ok_or((403, "path outside mounted roots".to_string()))?;
+    if !file.is_file() {
+        return Err((404, format!("{rel}: not found")));
+    }
+    Ok(Some(file))
+}
+
+/// `srgb=1`, `flip=1`, `ch=ng|bn|mr`, and the compositing the RTX export asks for: `alpha=<source>`
+/// (cutout map), `mk=<base 1|0>|<color source>|<weight source>|<weight>|<r,g,b tint>|<r,g,b factor>`
+/// (PBRSkin makeup; sources as `<rootId>/<path>`, percent-encoded within the percent-encoded value).
+fn cook_options(roots: &Roots, query: &str) -> Result<CookOptions, (u16, String)> {
     let param = |name: &str| query.split('&').find_map(|kv| kv.strip_prefix(name)?.strip_prefix('='));
-    CookOptions { srgb: param("srgb") == Some("1"), flip: param("flip") == Some("1"), channels: Channels::parse(param("ch")) }
+    let mut compose = Compose::default();
+    compose.alpha = source_param(roots, param("alpha"))?;
+    if let Some(mk) = param("mk") {
+        let mk = percent_decode_str(mk).decode_utf8_lossy().into_owned();
+        let parts: Vec<&str> = mk.split('|').collect();
+        if parts.len() != 6 {
+            return Err((400, "mk: expected 6 fields".into()));
+        }
+        let rgb = |s: &str| -> Result<[f32; 3], (u16, String)> {
+            let v: Vec<f32> = s.split(',').map(|x| x.parse::<f32>()).collect::<Result<_, _>>().map_err(|e| (400, format!("mk: {e}")))?;
+            v.try_into().map_err(|_| (400, "mk: a colour has 3 numbers".into()))
+        };
+        compose.makeup = Some(Makeup {
+            base_is_source: parts[0] == "1",
+            color: source_param(roots, Some(parts[1]))?,
+            weight: source_param(roots, Some(parts[2]))?,
+            weight_factor: parts[3].parse().map_err(|e| (400, format!("mk: {e}")))?,
+            tint: rgb(parts[4])?,
+            factor: rgb(parts[5])?,
+        });
+    }
+    Ok(CookOptions { srgb: param("srgb") == Some("1"), flip: param("flip") == Some("1"), channels: Channels::parse(param("ch")), compose })
 }
 
 /// Absolute path of the full cooked KTX2 for the same request, cooking it if needed. The RTX
@@ -145,8 +180,8 @@ pub fn cached_texture_path(roots: &Roots, cache: &TexCache, uri_path: &str, quer
     if !file.is_file() {
         return Err((404, "not found".into()));
     }
-    let opts = cook_options(query);
-    let path = cache.cooked(&file, opts).map_err(|e| (422, e))?;
+    let opts = cook_options(roots, query)?;
+    let path = cache.cooked(&file, &opts).map_err(|e| (422, e))?;
     let abs = path.canonicalize().map_err(|e| (500, e.to_string()))?;
     Ok(dunce(abs).to_string_lossy().replace('\\', "/"))
 }

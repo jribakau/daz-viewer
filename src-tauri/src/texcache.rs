@@ -30,7 +30,7 @@ pub const DEFAULT_CAP_BYTES: u64 = 20 * 1024 * 1024 * 1024;
 const VK_FORMAT_BC7_UNORM: u32 = 145;
 const VK_FORMAT_BC7_SRGB: u32 = 146;
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct CookOptions {
     /// Colour data: mips are averaged in linear light and the GPU decodes sRGB on sampling.
     pub srgb: bool,
@@ -38,6 +38,32 @@ pub struct CookOptions {
     /// be flipped on upload).
     pub flip: bool,
     pub channels: Channels,
+    /// Compositing with other images, done before the channel conversion: the RTX export's
+    /// two-source textures, which glTF has one slot for.
+    pub compose: Compose,
+}
+
+/// A colour's alpha from another image, and PBRSkin makeup laid over it. Paths are resolved
+/// source files; `None` for a map the material lacks.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Compose {
+    /// Cutout map whose green channel becomes the alpha (three.js samples alpha maps' green).
+    pub alpha: Option<PathBuf>,
+    pub makeup: Option<Makeup>,
+}
+
+/// Makeup blended over the base colour in linear light: base x `factor` towards the makeup
+/// colour map x `tint` by `weight` x the weight map's red. The base colour is the cooked image
+/// itself when `base_is_source`, else the flat colour `factor` (a material with makeup maps but
+/// no base map).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Makeup {
+    pub base_is_source: bool,
+    pub factor: [f32; 3],
+    pub color: Option<PathBuf>,
+    pub tint: [f32; 3],
+    pub weight: Option<PathBuf>,
+    pub weight_factor: f32,
 }
 
 /// What the channels hold, for the RTX renderer's glTF conventions where they differ from what
@@ -99,7 +125,7 @@ impl TexCache {
 
     /// The cooked KTX2 for `src`, cooking it first if needed, with levels larger than `max`
     /// on their long edge left out, and the size of the full chain's base level.
-    pub fn serve(&self, src: &Path, opts: CookOptions, max: u32) -> Result<(Vec<u8>, (u32, u32)), String> {
+    pub fn serve(&self, src: &Path, opts: &CookOptions, max: u32) -> Result<(Vec<u8>, (u32, u32)), String> {
         let path = self.cooked(src, opts)?;
         let bytes = fs::read(&path).map_err(|e| e.to_string())?;
         let trimmed = trim_levels(&bytes, max)?;
@@ -107,9 +133,9 @@ impl TexCache {
     }
 
     /// Path of the cooked file for `src`, cooking it if it isn't cached.
-    pub fn cooked(&self, src: &Path, opts: CookOptions) -> Result<PathBuf, String> {
+    pub fn cooked(&self, src: &Path, opts: &CookOptions) -> Result<PathBuf, String> {
         let meta = fs::metadata(src).map_err(|e| format!("{}: {e}", src.display()))?;
-        let key = entry_key(src, &meta, opts);
+        let key = entry_key(src, &meta, opts)?;
         let path = self.dir.join(format!("{key}.ktx2"));
         if touch(&path) {
             return Ok(path);
@@ -247,32 +273,69 @@ fn fnv1a(bytes: &[u8], mut h: u64) -> u64 {
     h
 }
 
-fn entry_key(src: &Path, meta: &fs::Metadata, opts: CookOptions) -> String {
-    let path = src.to_string_lossy().replace('\\', "/").to_lowercase();
+/// A source file's identity for a cache key: its path, size and modification time.
+fn file_desc(path: &Path) -> Result<String, String> {
+    let meta = fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(file_desc_of(path, &meta))
+}
+
+fn file_desc_of(path: &Path, meta: &fs::Metadata) -> String {
+    let p = path.to_string_lossy().replace('\\', "/").to_lowercase();
     let mtime = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
-    let mut desc = format!("v{COOKER_VERSION}|{path}|{}|{mtime}|srgb{}|flip{}", meta.len(), opts.srgb as u8, opts.flip as u8);
+    format!("{p}|{}|{mtime}", meta.len())
+}
+
+fn entry_key(src: &Path, meta: &fs::Metadata, opts: &CookOptions) -> Result<String, String> {
+    let mut desc = format!("v{COOKER_VERSION}|{}|srgb{}|flip{}", file_desc_of(src, meta), opts.srgb as u8, opts.flip as u8);
     // only variants add to the key, so the plain entries cooked before it existed stay valid
     if opts.channels != Channels::AsIs {
         desc += &format!("|{:?}", opts.channels);
     }
+    if let Some(alpha) = &opts.compose.alpha {
+        desc += &format!("|alpha:{}", file_desc(alpha)?);
+    }
+    if let Some(mk) = &opts.compose.makeup {
+        let f = |p: &Option<PathBuf>| p.as_deref().map(file_desc).transpose().map(|d| d.unwrap_or_default());
+        desc += &format!("|mk:{}:{:?}:{}:{:?}:{}:{}", mk.base_is_source as u8, mk.factor, f(&mk.color)?, mk.tint, f(&mk.weight)?, mk.weight_factor);
+    }
     // two seeds: 128 bits, so collisions across a large library are not a concern
-    format!("{:016x}{:016x}", fnv1a(desc.as_bytes(), 0xcbf29ce484222325), fnv1a(desc.as_bytes(), 0x84222325cbf29ce4))
+    Ok(format!("{:016x}{:016x}", fnv1a(desc.as_bytes(), 0xcbf29ce484222325), fnv1a(desc.as_bytes(), 0x84222325cbf29ce4)))
 }
 
 // ------------------------------------------------------------------ cooking
 
-/// Decodes, resizes, builds mips and BC7-encodes `src` into a KTX2 file.
-pub fn cook(src: &Path, opts: CookOptions) -> Result<Vec<u8>, String> {
-    let img = ImageReader::open(src)
-        .map_err(|e| format!("{}: {e}", src.display()))?
+/// An image file decoded to RGBA8.
+fn decode(path: &Path) -> Result<image::RgbaImage, String> {
+    Ok(ImageReader::open(path)
+        .map_err(|e| format!("{}: {e}", path.display()))?
         .with_guessed_format()
         .map_err(|e| e.to_string())?
         .decode()
-        .map_err(|e| format!("{}: {e}", src.display()))?;
-    let mut rgba = img.into_rgba8();
+        .map_err(|e| format!("{}: {e}", path.display()))?
+        .into_rgba8())
+}
+
+/// An image file at `w` x `h`, resized when it isn't that size.
+fn decode_at(path: &Path, w: u32, h: u32) -> Result<image::RgbaImage, String> {
+    let img = decode(path)?;
+    Ok(if img.dimensions() == (w, h) { img } else { imageops::resize(&img, w, h, imageops::FilterType::Triangle) })
+}
+
+/// Decodes, resizes, composes, builds mips and BC7-encodes `src` into a KTX2 file.
+pub fn cook(src: &Path, opts: &CookOptions) -> Result<Vec<u8>, String> {
+    let mut rgba = decode(src)?;
     let (w, h) = base_size(rgba.width(), rgba.height());
     if (w, h) != rgba.dimensions() {
         rgba = imageops::resize(&rgba, w, h, imageops::FilterType::Triangle);
+    }
+    if let Some(mk) = &opts.compose.makeup {
+        rgba = bake_makeup(&rgba, mk, opts.srgb)?;
+    }
+    if let Some(alpha) = &opts.compose.alpha {
+        let a = decode_at(alpha, w, h)?;
+        for (p, q) in rgba.pixels_mut().zip(a.pixels()) {
+            p.0[3] = q.0[1];
+        }
     }
     // derived in file orientation: the slope signs assume rows run top-down
     if opts.channels == Channels::BumpNormal {
@@ -306,6 +369,34 @@ pub fn cook(src: &Path, opts: CookOptions) -> Result<Vec<u8>, String> {
         prev = Some(next);
     }
     Ok(write_ktx2(w, h, opts, &levels))
+}
+
+/// PBRSkin makeup over a base colour, blended in linear light as Iray layers it (and as the
+/// real-time view blends it): base x factor towards the makeup colour x tint by the weight.
+/// `base` is the cooked image, or ignored for a flat base. The alpha is the base's.
+fn bake_makeup(base: &image::RgbaImage, mk: &Makeup, srgb: bool) -> Result<image::RgbaImage, String> {
+    let (w, h) = base.dimensions();
+    let color = mk.color.as_deref().map(|p| decode_at(p, w, h)).transpose()?;
+    let weight = mk.weight.as_deref().map(|p| decode_at(p, w, h)).transpose()?;
+    let lut = decode_lut(srgb);
+    let to_byte = |v: f32| ((if srgb { linear_to_srgb(v) } else { v }).clamp(0.0, 1.0) * 255.0).round() as u8;
+    let mut out = image::RgbaImage::new(w, h);
+    out.par_chunks_mut(w as usize * 4).enumerate().for_each(|(y, row)| {
+        for x in 0..w as usize {
+            let i = y * w as usize + x;
+            let px = |img: &image::RgbaImage| img.as_raw()[i * 4..i * 4 + 4].to_vec();
+            let wt = mk.weight_factor * weight.as_ref().map_or(1.0, |img| px(img)[0] as f32 / 255.0);
+            let b = if mk.base_is_source { px(base) } else { vec![255, 255, 255, 255] };
+            let c = color.as_ref().map(px);
+            for ch in 0..3 {
+                let from = (if mk.base_is_source { lut[b[ch] as usize] } else { 1.0 }) * mk.factor[ch];
+                let to = c.as_ref().map_or(1.0, |c| lut[c[ch] as usize]) * mk.tint[ch];
+                row[x * 4 + ch] = to_byte(from + (to - from) * wt);
+            }
+            row[x * 4 + 3] = if mk.base_is_source { b[3] } else { 255 };
+        }
+    });
+    Ok(out)
 }
 
 /// Slope per unit of height difference between neighbouring texels: how steep a bump map's normals
@@ -513,7 +604,7 @@ fn kv_entry(key: &str, value: &str) -> Vec<u8> {
     kv
 }
 
-fn write_ktx2(w: u32, h: u32, opts: CookOptions, levels: &[Vec<u8>]) -> Vec<u8> {
+fn write_ktx2(w: u32, h: u32, opts: &CookOptions, levels: &[Vec<u8>]) -> Vec<u8> {
     let dfd = bc7_dfd(opts.srgb);
     // sorted by key; "ru": rows run upwards when flipped, as three.js expects
     let mut kvd = kv_entry("KTXorientation", if opts.flip { "ru" } else { "rd" });
@@ -690,7 +781,7 @@ mod tests {
         let (w, h) = img.dimensions();
         println!("{w}x{h}: decode {:.0} ms", t.elapsed().as_secs_f64() * 1e3);
         let t = Instant::now();
-        let _ = cook(Path::new(&src), CookOptions { srgb: true, flip: true, ..Default::default() }).unwrap();
+        let _ = cook(Path::new(&src), &CookOptions { srgb: true, flip: true, ..Default::default() }).unwrap();
         println!("whole cook {:.0} ms", t.elapsed().as_secs_f64() * 1e3);
         let psnr = |blocks: &[u8], bc1: bool| {
             let mut out = vec![0u32; (w * h) as usize];
@@ -736,7 +827,7 @@ mod tests {
         let src = dir.join("grad.png");
         let img = RgbaImage::from_fn(256, 128, |x, y| image::Rgba([x as u8, y as u8 * 2, 128, 255]));
         img.save(&src).unwrap();
-        let ktx = cook(&src, CookOptions { srgb: true, flip: true, ..Default::default() }).unwrap();
+        let ktx = cook(&src, &CookOptions { srgb: true, flip: true, ..Default::default() }).unwrap();
         assert_eq!(&ktx[..12], &KTX2_ID);
         assert_eq!((u32_at(&ktx, 12), u32_at(&ktx, 20), u32_at(&ktx, 24), u32_at(&ktx, 40)), (VK_FORMAT_BC7_SRGB, 256, 128, 9));
         // level 0 is 64x32 blocks of 16 bytes
@@ -754,8 +845,8 @@ mod tests {
 
         let cache = TexCache::new(dir.join("cache"));
         cache.clear().unwrap();
-        let p1 = cache.cooked(&src, CookOptions::default()).unwrap();
-        let p2 = cache.cooked(&src, CookOptions::default()).unwrap();
+        let p1 = cache.cooked(&src, &CookOptions::default()).unwrap();
+        let p2 = cache.cooked(&src, &CookOptions::default()).unwrap();
         assert_eq!(p1, p2);
         assert_eq!(cache.usage().0, 1);
         cache.clear().unwrap();
@@ -769,7 +860,7 @@ mod tests {
         let src = dir.join("flat.png");
         RgbaImage::from_pixel(32, 32, image::Rgba([128, 200, 40, 255])).save(&src).unwrap();
         let base_texel = |opts: CookOptions| {
-            let ktx = cook(&src, opts).unwrap();
+            let ktx = cook(&src, &opts).unwrap();
             let o = u64_at(&ktx, HEADER_LEN) as usize;
             let mut px = vec![0u32; 32 * 32];
             texture2ddecoder::decode_bc7(&ktx[o..o + 8 * 8 * 16], 32, 32, &mut px).unwrap();
@@ -783,7 +874,54 @@ mod tests {
         assert!(near(base_texel(CookOptions { channels: Channels::RoughnessMetal, ..Default::default() }), [128, 200, 255]));
         // variants are separate entries; the plain key is unchanged by the option existing
         let meta = fs::metadata(&src).unwrap();
-        let plain = entry_key(&src, &meta, CookOptions::default());
-        assert_ne!(plain, entry_key(&src, &meta, CookOptions { channels: Channels::FlipGreen, ..Default::default() }));
+        let plain = entry_key(&src, &meta, &CookOptions::default()).unwrap();
+        assert_ne!(plain, entry_key(&src, &meta, &CookOptions { channels: Channels::FlipGreen, ..Default::default() }).unwrap());
+    }
+
+    /// The RTX export's two-source textures: a cutout map's green as the alpha, and makeup over
+    /// the base colour, blended in linear light.
+    #[test]
+    fn composes_alpha_and_makeup() {
+        let dir = std::env::temp_dir().join("fv texcache compose");
+        fs::create_dir_all(&dir).unwrap();
+        let base = dir.join("base.png");
+        let alpha = dir.join("alpha.png");
+        let paint = dir.join("paint.png");
+        let mask = dir.join("mask.png");
+        RgbaImage::from_pixel(32, 32, image::Rgba([200, 100, 50, 255])).save(&base).unwrap();
+        RgbaImage::from_pixel(32, 32, image::Rgba([0, 77, 0, 255])).save(&alpha).unwrap();
+        RgbaImage::from_pixel(32, 32, image::Rgba([0, 0, 255, 255])).save(&paint).unwrap();
+        // left half masked out, right half in
+        RgbaImage::from_fn(32, 32, |x, _| image::Rgba([if x < 16 { 0 } else { 255 }, 0, 0, 255])).save(&mask).unwrap();
+        let texel = |ktx: &[u8], x: usize| {
+            let o = u64_at(ktx, HEADER_LEN) as usize;
+            let mut px = vec![0u32; 32 * 32];
+            texture2ddecoder::decode_bc7(&ktx[o..o + 8 * 8 * 16], 32, 32, &mut px).unwrap();
+            let p = px[x];
+            [(p >> 16) as u8, (p >> 8) as u8, p as u8, (p >> 24) as u8]
+        };
+        let near = |a: [u8; 4], b: [u8; 4]| a.iter().zip(b).all(|(x, y)| x.abs_diff(y) <= 3);
+        let with_alpha = CookOptions { srgb: true, compose: Compose { alpha: Some(alpha.clone()), makeup: None }, ..Default::default() };
+        assert!(near(texel(&cook(&base, &with_alpha).unwrap(), 0), [200, 100, 50, 77]));
+        let mk = Makeup { base_is_source: true, factor: [1.0, 1.0, 1.0], color: Some(paint.clone()), tint: [1.0, 1.0, 1.0], weight: Some(mask.clone()), weight_factor: 1.0 };
+        let with_makeup = CookOptions { srgb: true, compose: Compose { alpha: None, makeup: Some(mk.clone()) }, ..Default::default() };
+        let ktx = cook(&base, &with_makeup).unwrap();
+        assert!(near(texel(&ktx, 0), [200, 100, 50, 255]), "masked out: the base");
+        assert!(near(texel(&ktx, 20), [0, 0, 255, 255]), "masked in: the paint");
+        // half weight blends in linear light: sRGB 200 and 0 meet at linear 0.29, sRGB 148
+        let half = Makeup { weight: None, weight_factor: 0.5, ..mk.clone() };
+        let ktx = cook(&base, &CookOptions { srgb: true, compose: Compose { alpha: None, makeup: Some(half) }, ..Default::default() }).unwrap();
+        let p = texel(&ktx, 0);
+        assert!(p[0].abs_diff(148) <= 4 && p[2].abs_diff(188) <= 4, "{p:?}");
+        // a flat base: the factor, not the cooked image
+        let flat = Makeup { base_is_source: false, factor: [0.0, 1.0, 0.0], weight: None, weight_factor: 0.0, ..mk };
+        let ktx = cook(&paint, &CookOptions { srgb: true, compose: Compose { alpha: None, makeup: Some(flat.clone()) }, ..Default::default() }).unwrap();
+        assert!(near(texel(&ktx, 0), [0, 255, 0, 255]));
+        // every composed source is part of the key
+        let meta = fs::metadata(&base).unwrap();
+        let k1 = entry_key(&base, &meta, &with_alpha).unwrap();
+        let k2 = entry_key(&base, &meta, &with_makeup).unwrap();
+        assert_ne!(k1, k2);
+        assert_ne!(k1, entry_key(&base, &meta, &CookOptions::default()).unwrap());
     }
 }

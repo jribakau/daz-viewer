@@ -222,21 +222,73 @@ export function atlasNeedsMoreDetail(): boolean {
 /** Whether the streamer manages `t`, i.e. it came from the compressed cache. */
 export const isStreamed = (t: THREE.Texture) => entries.has(t)
 
-/**
- * The cooked KTX2 of a streamed texture, for the RTX renderer: the cache file's path when its full
- * chain is within `cap`, so the renderer reads it from disk, else the chain trimmed to `cap`. Null
- * for textures the streamer doesn't manage. `channels` asks for a variant converted to glTF's
- * conventions (texcache.rs `Channels`): `ng` a normal map with green inverted, `mr` a roughness
- * map as metallic-roughness, `bn` a bump map as a normal map.
- */
+/** The cooker's single-image conversions (texcache.rs `Channels`): `ng` a normal map with green
+ * inverted, `mr` a roughness map as metallic-roughness, `bn` a bump map as a normal map. */
 export type CookedVariant = 'ng' | 'mr' | 'bn'
-export async function cachedKtx2(t: THREE.Texture, cap: number, channels?: CookedVariant): Promise<{ path: string } | { bytes: ArrayBuffer } | null> {
+
+/**
+ * What the cooker makes of a streamed texture for the export, beyond the texture as loaded.
+ * Other textures named here must be streamed too: the cooker reads them from the same roots.
+ */
+export interface CookOps {
+  ch?: CookedVariant
+  /** Colour data, whatever the texture was loaded as (a makeup mask standing in for a base map). */
+  srgb?: boolean
+  /** Cutout map whose green becomes the alpha. */
+  alpha?: THREE.Texture
+  /** PBRSkin makeup over the base colour (texcache.rs `Makeup`): the texture itself is the base when `baseIsSource`, else the flat `factor`. */
+  makeup?: { baseIsSource: boolean; factor: [number, number, number]; color: THREE.Texture | null; tint: [number, number, number]; weight: THREE.Texture | null; weightFactor: number }
+}
+
+/** `<rootId>/<path>` of a streamed texture's source, as the cooker resolves it; null for other textures. */
+export function cookPath(t: THREE.Texture): string | null {
   const e = entries.get(t)
   if (!e) return null
-  const url = channels ? `${e.url(cap)}&ch=${channels}` : e.url(cap)
-  const res = await fetch(levelEdge(e, 0) <= cap ? `${url}&path=1` : url)
+  // the URL is <server>/<token>/<rootId>/<encoded path>?...
+  const segments = new URL(e.url(0)).pathname.split('/').filter(Boolean)
+  return segments.length > 2 ? [segments[1], ...segments.slice(2).map(decodeURIComponent)].join('/') : null
+}
+
+/** The query that asks the cooker for `ops`; null when a source isn't streamed. */
+function cookQuery(ops: CookOps): string | null {
+  const source = (t: THREE.Texture | null | undefined) => {
+    if (!t) return '-'
+    const p = cookPath(t)
+    return p === null ? null : encodeURIComponent(p)
+  }
+  let q = ops.ch ? `&ch=${ops.ch}` : ''
+  if (ops.alpha) {
+    const a = source(ops.alpha)
+    if (a === null) return null
+    q += `&alpha=${a}`
+  }
+  if (ops.makeup) {
+    const mk = ops.makeup
+    const color = source(mk.color), weight = source(mk.weight)
+    if (color === null || weight === null) return null
+    const rgb = (c: [number, number, number]) => c.map((v) => +v.toFixed(5)).join(',')
+    q += `&mk=${encodeURIComponent([mk.baseIsSource ? '1' : '0', color, weight, +mk.weightFactor.toFixed(5), rgb(mk.tint), rgb(mk.factor)].join('|'))}`
+  }
+  return q
+}
+
+/**
+ * The cooked KTX2 of a streamed texture, for the export: the cache file's path when its full
+ * chain is within `cap` (unless `bytesOnly`), so the RTX renderer reads it from disk, else the
+ * chain trimmed to `cap`. Null for textures the streamer doesn't manage, or when `ops` names a
+ * source it doesn't.
+ */
+export async function cachedKtx2(t: THREE.Texture, cap: number, ops: CookOps = {}, bytesOnly = false): Promise<{ path: string } | { bytes: ArrayBuffer } | null> {
+  const e = entries.get(t)
+  if (!e) return null
+  const q = cookQuery(ops)
+  if (q === null) return null
+  let url = e.url(cap) + q
+  if (ops.srgb !== undefined) url = url.replace(/([?&])srgb=\d/, `$1srgb=${+ops.srgb}`)
+  const asPath = !bytesOnly && levelEdge(e, 0) <= cap
+  const res = await fetch(asPath ? `${url}&path=1` : url)
   if (!res.ok) throw new Error(`${t.name}: ${res.status} ${await res.text()}`)
-  return levelEdge(e, 0) <= cap ? { path: await res.text() } : { bytes: await res.arrayBuffer() }
+  return asPath ? { path: await res.text() } : { bytes: await res.arrayBuffer() }
 }
 
 /** Bytes of the full cooked chains within `cap`: what the RTX renderer loads for these textures. */

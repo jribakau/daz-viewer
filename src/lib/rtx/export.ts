@@ -11,13 +11,15 @@
 // Every exported node, material and mesh primitive carries `extras.fvId`, the uuid of the viewer
 // object it came from (for a primitive: its geometry). Live edits (sync.ts) address them by it.
 //
-// For the RTX renderer, textures from the compressed cache aren't decoded and re-encoded: the
-// glTF points at their cooked BC7 KTX2 files (KHR_texture_basisu), which the renderer reads from
-// disk. Their rows are stored bottom-up, as GLTFExporter writes a flipY texture's image, so the
-// file is used as is. Where GLTFExporter would convert pixels, the cooker keeps a converted
-// variant instead: normal maps with green inverted (meshes without tangents), roughness maps as
-// metallic-roughness, bump maps as normal maps. Only merges of two images (alpha into base colour,
-// separate metalness and roughness maps) decode the source images.
+// Textures from the compressed cache aren't decoded and re-encoded here: for the RTX renderer the
+// glTF points at their cooked BC7 KTX2 files (KHR_texture_basisu), which it reads from disk. Their
+// rows are stored bottom-up, as GLTFExporter writes a flipY texture's image, so the file is used
+// as is. Every conversion the export needs is the cooker's too (texcache.rs): normal maps with
+// green inverted (meshes without tangents), roughness maps as metallic-roughness, bump maps as
+// normal maps, cutout maps merged into the base colour's alpha, makeup baked over it. A GLB for
+// other tools gets the same cooked images, decompressed and encoded by GLTFExporter. Textures that
+// don't come from the cache (a model opened from a plain folder, the web build) get only what
+// GLTFExporter converts itself: normal maps and metal-roughness.
 
 import * as THREE from 'three/webgpu'
 import { GLTFExporter, type GLTFExporterPlugin, type GLTFWriter } from 'three/addons/exporters/GLTFExporter.js'
@@ -25,167 +27,16 @@ import { decompress } from 'three/addons/utils/WebGPUTextureUtils.js'
 import { prepareMaterial } from './material'
 import { forGlb, surfaceFor, toGltf, type GltfMaterial, type SlotInfo, type TextureSlot } from './gltf'
 import type { Surface } from '../materials/surface'
-import type { MakeupLayer } from '../materials/layers'
 import { physicalEmission } from '../loaders/dson/emission'
 import type { Viewer, ToneMap } from '../viewer/Viewer'
 import type { LightingState } from '../viewer/Lighting'
 import { sourceTexture } from '../viewer/Textures'
-import { cachedKtx2, cookedBytes, isStreamed, type CookedVariant } from '../viewer/TextureStreamer'
+import { cachedKtx2, cookedBytes, isStreamed, type CookOps } from '../viewer/TextureStreamer'
+import { parseCachedKtx2 } from '../viewer/Textures'
 
 export { setSkinMode, type SkinMode } from './gltf'
 
 // ------------------------------------------------------------------ materials
-
-/** glTF has no separate alpha map: bake `alphaMap` (green channel) into the base colour's alpha. */
-async function mergeAlpha(color: THREE.Texture | null, alpha: THREE.Texture): Promise<THREE.Texture> {
-  const aImg = alpha.image as CanvasImageSource & { width: number; height: number }
-  const cImg = color?.image as (CanvasImageSource & { width: number; height: number }) | undefined
-  const w = Math.max(aImg.width, cImg?.width ?? 0)
-  const h = Math.max(aImg.height, cImg?.height ?? 0)
-  const canvas = new OffscreenCanvas(w, h)
-  const g = canvas.getContext('2d', { willReadFrequently: true })!
-  // three's flipY convention differs per loader; draw both the same way so they stay aligned
-  if (cImg) g.drawImage(cImg, 0, 0, w, h)
-  else {
-    g.fillStyle = '#ffffff'
-    g.fillRect(0, 0, w, h)
-  }
-  const rgb = g.getImageData(0, 0, w, h)
-  g.clearRect(0, 0, w, h)
-  g.drawImage(aImg, 0, 0, w, h)
-  const a = g.getImageData(0, 0, w, h)
-  for (let i = 0; i < rgb.data.length; i += 4) rgb.data[i + 3] = a.data[i + 1]
-  g.putImageData(rgb, 0, 0)
-  const tex = new THREE.Texture(canvas.transferToImageBitmap())
-  tex.colorSpace = THREE.SRGBColorSpace
-  tex.flipY = color ? color.flipY : alpha.flipY
-  tex.wrapS = (color ?? alpha).wrapS
-  tex.wrapT = (color ?? alpha).wrapT
-  tex.channel = (color ?? alpha).channel
-  tex.userData.mimeType = 'image/png'
-  tex.needsUpdate = true
-  return tex
-}
-
-/** Slope per unit of height difference between neighbouring texels; the same as texcache.rs. */
-const BUMP_NORMAL_SLOPE = 10
-
-/**
- * A normal map from a bump map's pixels, for textures the cooker doesn't serve. The same
- * derivation as texcache.rs `bump_to_normal`: in file orientation, the normal leans away from
- * rising height, in glTF's convention for a mesh without tangents (three's derivative frame with
- * green inverted). Keeps the bump map's flipY, so GLTFExporter writes the image the same way up
- * as the cooker. Null when the image has no drawable pixels.
- */
-function bumpToNormal(bump: THREE.Texture): THREE.Texture | null {
-  const img = bump.image as (CanvasImageSource & { width: number; height: number; data?: unknown }) | null
-  if (!img || img.data !== undefined || !(img.width > 0) || !(img.height > 0)) return null
-  const w = img.width, h = img.height
-  const canvas = new OffscreenCanvas(w, h)
-  const g = canvas.getContext('2d', { willReadFrequently: true })!
-  g.drawImage(img, 0, 0, w, h)
-  const px = g.getImageData(0, 0, w, h)
-  const d = px.data
-  const height = new Float32Array(w * h)
-  for (let i = 0; i < w * h; i++) height[i] = (d[i * 4] * 0.299 + d[i * 4 + 1] * 0.587 + d[i * 4 + 2] * 0.114) / 255
-  const sy = bump.flipY ? -1 : 1
-  for (let y = 0; y < h; y++) {
-    const y0 = (y + h - 1) % h, y1 = (y + 1) % h
-    for (let x = 0; x < w; x++) {
-      const x0 = (x + w - 1) % w, x1 = (x + 1) % w
-      const nx = -(height[y * w + x1] - height[y * w + x0]) * 0.5 * BUMP_NORMAL_SLOPE
-      const ny = sy * (height[y1 * w + x] - height[y0 * w + x]) * 0.5 * BUMP_NORMAL_SLOPE
-      const len = Math.hypot(nx, ny, 1)
-      const o = (y * w + x) * 4
-      d[o] = Math.round(((nx / len) * 0.5 + 0.5) * 255)
-      d[o + 1] = Math.round(((ny / len) * 0.5 + 0.5) * 255)
-      d[o + 2] = Math.round(((1 / len) * 0.5 + 0.5) * 255)
-      d[o + 3] = 255
-    }
-  }
-  g.putImageData(px, 0, 0)
-  const tex = new THREE.Texture(canvas.transferToImageBitmap())
-  tex.colorSpace = THREE.NoColorSpace
-  tex.flipY = bump.flipY
-  tex.wrapS = bump.wrapS
-  tex.wrapT = bump.wrapT
-  tex.channel = bump.channel
-  tex.needsUpdate = true
-  return tex
-}
-
-/** Whether a texture's image can be drawn on a canvas (not GPU-compressed levels or raw data). */
-const drawable = (img: unknown): img is CanvasImageSource =>
-  img instanceof ImageBitmap || img instanceof HTMLImageElement || img instanceof HTMLCanvasElement || img instanceof OffscreenCanvas
-
-/** A texture's pixels at `w` x `h`, drawn as mergeAlpha draws them, or null without a drawable image. */
-function pixelsOf(t: THREE.Texture | null, w: number, h: number): Uint8ClampedArray<ArrayBuffer> | null {
-  const img = t?.image
-  if (!drawable(img)) return null
-  const canvas = new OffscreenCanvas(w, h)
-  const g = canvas.getContext('2d', { willReadFrequently: true })!
-  g.drawImage(img, 0, 0, w, h)
-  return g.getImageData(0, 0, w, h).data
-}
-
-const SRGB_TO_LINEAR = Float32Array.from({ length: 256 }, (_, i) => THREE.ColorManagement.colorSpaceToWorking(new THREE.Color(i / 255, 0, 0), THREE.SRGBColorSpace).r)
-const linearToSrgb8 = (v: number) => Math.round(THREE.MathUtils.clamp(v <= 0.0031308 ? 12.92 * v : 1.055 * Math.pow(v, 1 / 2.4) - 0.055, 0, 1) * 255)
-
-/**
- * PBRSkin's makeup baked into the base colour, as the real-time view blends it (layers.ts): the
- * colour times its map, mixed in linear light towards the makeup colour times its map by the
- * weight times its mask. glTF has one base colour. The material's colour factor is baked in, so
- * the result goes with a white factor. Plain colours with no maps give a colour and no texture.
- */
-function bakeMakeup(base: THREE.Texture | null, color: THREE.Color, mk: MakeupLayer, mkMap: THREE.Texture | null, mkWeight: THREE.Texture | null): { map: THREE.Texture | null; color: THREE.Color } {
-  const sized = [base, mkMap, mkWeight].map((t) => t?.image as { width?: number; height?: number } | undefined).filter((i) => drawable(i) && (i!.width ?? 0) > 0)
-  if (!sized.length) return { map: null, color: color.clone().lerp(mk.color, mk.weight) }
-  const w = Math.max(...sized.map((i) => i!.width!))
-  const h = Math.max(...sized.map((i) => i!.height!))
-  const b = pixelsOf(base, w, h), p = pixelsOf(mkMap, w, h), k = pixelsOf(mkWeight, w, h)
-  const out = new ImageData(w, h)
-  const d = out.data
-  const lut = SRGB_TO_LINEAR
-  for (let i = 0; i < d.length; i += 4) {
-    const wt = k ? (k[i] / 255) * mk.weight : mk.weight
-    for (let c = 0; c < 3; c++) {
-      const from = (b ? lut[b[i + c]] : 1) * (c === 0 ? color.r : c === 1 ? color.g : color.b)
-      const to = (p ? lut[p[i + c]] : 1) * (c === 0 ? mk.color.r : c === 1 ? mk.color.g : mk.color.b)
-      d[i + c] = linearToSrgb8(from + (to - from) * wt)
-    }
-    d[i + 3] = b ? b[i + 3] : 255
-  }
-  const canvas = new OffscreenCanvas(w, h)
-  canvas.getContext('2d')!.putImageData(out, 0, 0)
-  const tex = new THREE.Texture(canvas.transferToImageBitmap())
-  const like = base ?? mkMap ?? mkWeight!
-  tex.colorSpace = THREE.SRGBColorSpace
-  tex.flipY = like.flipY
-  tex.wrapS = like.wrapS
-  tex.wrapT = like.wrapT
-  tex.channel = like.channel
-  tex.needsUpdate = true
-  return { map: tex, color: new THREE.Color(1, 1, 1) }
-}
-
-/** A normal map with green inverted, for textures the cooker doesn't serve (its `ng` variant). */
-function invertGreen(t: THREE.Texture): THREE.Texture | null {
-  const img = t.image as { width?: number; height?: number } | null
-  const w = img?.width ?? 0, h = img?.height ?? 0
-  const px = w > 0 ? pixelsOf(t, w, h) : null
-  if (!px) return null
-  for (let i = 1; i < px.length; i += 4) px[i] = 255 - px[i]
-  const canvas = new OffscreenCanvas(w, h)
-  canvas.getContext('2d')!.putImageData(new ImageData(px, w, h), 0, 0)
-  const tex = new THREE.Texture(canvas.transferToImageBitmap())
-  tex.colorSpace = THREE.NoColorSpace
-  tex.flipY = t.flipY
-  tex.wrapS = t.wrapS
-  tex.wrapT = t.wrapT
-  tex.channel = t.channel
-  tex.needsUpdate = true
-  return tex
-}
 
 /** PNG where alpha matters and for normal maps, whose red and green are a direction: JPEG's chroma
  * subsampling smears them, which a path tracer shows as surface noise under specular light.
@@ -205,6 +56,13 @@ function tagMimeTypes(m: THREE.MeshPhysicalMaterial) {
 /** Swaps a texture for an uncompressed one when it came from the texture cache; otherwise as is. */
 type Uncompress = (t: THREE.Texture) => Promise<THREE.Texture>
 
+const warned = new Set<string>()
+function warnOnce(msg: string) {
+  if (warned.has(msg)) return
+  warned.add(msg)
+  console.warn(`[export] ${msg}`)
+}
+
 /** What a stand-in material stands for: the surface the plugin writes, with its emitter brightness. */
 const standIns = new WeakMap<THREE.Material, { surface: Surface; emission: number }>()
 
@@ -214,7 +72,7 @@ const standIns = new WeakMap<THREE.Material, { surface: Surface; emission: numbe
  * Materials from other formats go through the generic rules (prepareMaterial) and the stock
  * conversion, with their cutout map merged into the base colour, which glTF has no slot for.
  */
-async function toExportMaterial(src: THREE.Material, scratch: THREE.Texture[], uncompress: Uncompress, passThrough: boolean): Promise<THREE.Material> {
+async function toExportMaterial(src: THREE.Material, uncompress: Uncompress, passThrough: boolean): Promise<THREE.Material> {
   const surface = surfaceFor(src)
   if (surface) {
     const m = new THREE.MeshStandardMaterial({ name: src.name })
@@ -232,9 +90,17 @@ async function toExportMaterial(src: THREE.Material, scratch: THREE.Texture[], u
     const t = value as THREE.Texture | null
     if (t?.isTexture && !keep(t)) slots[key] = await uncompress(t)
   }
+  // glTF has no cutout map: the cooker merges it into the base colour's alpha
   if (s.alphaMap) {
-    m.map = await mergeAlpha(s.map ? await uncompress(s.map) : null, await uncompress(s.alphaMap))
-    scratch.push(m.map)
+    const primary = s.map ?? s.alphaMap
+    if (passThrough && isStreamed(s.alphaMap) && isStreamed(primary)) {
+      const ops: CookOps = { srgb: true, alpha: s.alphaMap }
+      if (!s.map) ops.makeup = { baseIsSource: false, factor: [m.color.r, m.color.g, m.color.b], color: null, tint: [1, 1, 1], weight: null, weightFactor: 0 }
+      const t = new THREE.Texture().copy(primary)
+      t.userData = { rtxVariant: { source: primary, ops } satisfies Variant }
+      m.map = t
+      if (!s.map) m.color.set(1, 1, 1)
+    } else warnOnce(`${primary.name}: a cutout map is merged into the base colour only from the texture cache`)
   }
   m.userData = { fvId: src.uuid }
   tagMimeTypes(m)
@@ -253,16 +119,18 @@ type Writer = {
 }
 
 /**
- * A stand-in GLTFExporter writes in place of a converted image: the cooker's variant of `source`.
- * Registered by the plugin for the conversions it intercepts, or carried in a stand-in texture's
- * `userData.rtxVariant` (the bump-derived normal map).
+ * A stand-in GLTFExporter writes in place of a converted image: what the cooker makes of
+ * `source`. Registered by the plugin for the stock conversions it intercepts, or carried in a
+ * stand-in texture's `userData.rtxVariant`.
  */
-type Variant = { source: THREE.Texture; channels: CookedVariant }
+type Variant = { source: THREE.Texture; ops: CookOps }
 
 /** What the exporter needs while it writes materials. */
 interface MaterialContext {
   forRtx: boolean
   uncompress: Uncompress
+  /** Long-edge cap for cooked textures. */
+  cap: number
   /** Export-only textures to close afterwards. */
   scratch: THREE.Texture[]
 }
@@ -285,13 +153,13 @@ class RtxMaterialsPlugin implements GLTFExporterPlugin {
   private passThrough(w: Writer, cap: number, written: Set<THREE.Texture>) {
     const variants = new WeakMap<THREE.Texture, Variant>()
     const byKey = new Map<string, THREE.Texture>()
-    const variant = (source: THREE.Texture, channels: Variant['channels']) => {
-      const key = `${source.uuid}:${channels}`
+    const variant = (source: THREE.Texture, ch: CookOps['ch']) => {
+      const key = `${source.uuid}:${ch}`
       let t = byKey.get(key)
       if (!t) {
         // sampler, name, UV channel and transform come from the source
         t = new THREE.Texture().copy(source)
-        variants.set(t, { source, channels })
+        variants.set(t, { source, ops: { ch } })
         byKey.set(key, t)
       }
       return t
@@ -310,7 +178,7 @@ class RtxMaterialsPlugin implements GLTFExporterPlugin {
       let p = pending.get(map)
       if (!p) {
         p = (async () => {
-          const ktx = await cachedKtx2(v?.source ?? map, cap, v?.channels)
+          const ktx = await cachedKtx2(v?.source ?? map, cap, v?.ops)
           if (!ktx) return stock(map)
           const image: Record<string, unknown> = { mimeType: 'image/ktx2' }
           // the renderer resolves an absolute path as is
@@ -340,11 +208,31 @@ class RtxMaterialsPlugin implements GLTFExporterPlugin {
     return this.ctx.forRtx && isStreamed(t)
   }
 
-  /** A stand-in for the cooker's variant of a streamed texture; the pass-through resolves it. */
-  private variant(source: THREE.Texture, channels: CookedVariant): THREE.Texture {
-    const t = new THREE.Texture().copy(source)
-    t.userData = { rtxVariant: { source, channels } satisfies Variant }
-    return t
+  /**
+   * What the cooker makes of a streamed texture. For the RTX renderer, a stand-in the
+   * pass-through writes as the cooked KTX2 by reference; for a file, the cooked image itself,
+   * which GLTFExporter decompresses and encodes. Null when the cooker can't (a source not
+   * streamed).
+   */
+  private async cooked(source: THREE.Texture, ops: CookOps, srgb: boolean, mimeType: string): Promise<THREE.Texture | null> {
+    if (this.ctx.forRtx) {
+      const t = new THREE.Texture().copy(source)
+      t.userData = { rtxVariant: { source, ops } satisfies Variant }
+      return t
+    }
+    const ktx = await cachedKtx2(source, this.ctx.cap, ops, true)
+    if (!ktx || !('bytes' in ktx)) return null
+    const levels = parseCachedKtx2(ktx.bytes)
+    const t = new THREE.CompressedTexture(levels.mipmaps as never, levels.width, levels.height, THREE.RGBA_BPTC_Format)
+    t.name = source.name
+    t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace
+    // rows are stored bottom-up, as GLTFExporter writes a flipY texture's image
+    t.flipY = false
+    t.wrapS = source.wrapS
+    t.wrapT = source.wrapT
+    t.channel = source.channel
+    t.needsUpdate = true
+    return this.made(t, mimeType)
   }
 
   /** A texture made here, closed with the export. */
@@ -355,7 +243,11 @@ class RtxMaterialsPlugin implements GLTFExporterPlugin {
     return t
   }
 
-  /** The texture a slot asks for, as GLTFExporter will write it; null when it can't be made. */
+  /**
+   * The texture a slot asks for, as GLTFExporter will write it; null when it can't be made. A
+   * conversion of a streamed texture is the cooker's; of another texture, GLTFExporter's own
+   * where it has one (normal maps, metal-roughness), else the plain texture or nothing.
+   */
   private async slotTexture(slot: TextureSlot): Promise<THREE.Texture | null> {
     const w = this.writer as unknown as Writer
     const un = this.ctx.uncompress
@@ -363,35 +255,50 @@ class RtxMaterialsPlugin implements GLTFExporterPlugin {
       if (!this.keep(t) && !t.userData.mimeType) t.userData.mimeType = mimeType
       return t
     }
+    const plain = async (t: THREE.Texture) => (this.keep(t) ? t : tag(await un(t), 'image/jpeg'))
     switch (slot.op) {
-      case 'plain': {
-        const t = slot.texture
-        return this.keep(t) ? t : tag(await un(t), 'image/jpeg')
-      }
+      case 'plain':
+        return plain(slot.texture)
       case 'normal': {
         const t = slot.texture
-        return this.keep(t) ? this.variant(t, 'ng') : this.made(invertGreen(await un(t)), 'image/png')
+        return isStreamed(t) ? this.cooked(t, { ch: 'ng' }, false, 'image/png') : this.made(await w.buildNormalMapTextureAsync(await un(t), false, true), 'image/png')
       }
       case 'bump-normal': {
         const t = slot.texture
-        return this.keep(t) ? this.variant(t, 'bn') : this.made(bumpToNormal(await un(t)), 'image/png')
+        if (isStreamed(t)) return this.cooked(t, { ch: 'bn' }, false, 'image/png')
+        warnOnce(`${t.name}: a bump map goes out as a normal map only from the texture cache`)
+        return null
       }
       case 'metal-rough': {
-        if (!slot.metalness && slot.roughness && this.keep(slot.roughness)) return this.variant(slot.roughness, 'mr')
+        if (!slot.metalness && slot.roughness && isStreamed(slot.roughness)) return this.cooked(slot.roughness, { ch: 'mr' }, false, 'image/jpeg')
         const metal = slot.metalness ? await un(slot.metalness) : null
         const rough = slot.roughness ? await un(slot.roughness) : null
         return this.made(await w.buildMetalRoughTextureAsync(metal, rough), 'image/jpeg')
       }
       case 'base': {
-        if (!slot.alpha && !slot.makeup) return slot.color ? (this.keep(slot.color) ? slot.color : tag(await un(slot.color), 'image/jpeg')) : null
-        const color = slot.color ? await un(slot.color) : null
-        let baked: THREE.Texture | null = null
-        if (slot.makeup) {
-          const mk = slot.makeup
-          baked = this.made(bakeMakeup(color, slot.factor, mk, mk.map ? await un(mk.map) : null, mk.weightMap ? await un(mk.weightMap) : null).map, 'image/jpeg')
+        const { color, alpha, makeup, factor } = slot
+        if (!alpha && !makeup) return color ? plain(color) : null
+        const sources = [color, alpha, makeup?.map, makeup?.weightMap].filter((t): t is THREE.Texture => !!t)
+        if (!sources.every(isStreamed)) {
+          warnOnce(`${sources[0].name}: cutout alpha and makeup are merged only from the texture cache`)
+          return color ? plain(color) : null
         }
-        if (!slot.alpha) return baked
-        return this.made(await mergeAlpha(baked ?? color, await un(slot.alpha)), 'image/png')
+        const primary = color ?? makeup?.map ?? makeup?.weightMap ?? alpha!
+        const rgb = (c: THREE.Color): [number, number, number] => [c.r, c.g, c.b]
+        const ops: CookOps = { srgb: true }
+        if (alpha) ops.alpha = alpha
+        // a flat base colour (no base map) is a makeup bake with nothing laid over it
+        if (makeup || !color) {
+          ops.makeup = {
+            baseIsSource: !!color,
+            factor: rgb(factor),
+            color: makeup?.map ?? null,
+            tint: makeup ? rgb(makeup.color) : [1, 1, 1],
+            weight: makeup?.weightMap ?? null,
+            weightFactor: makeup ? makeup.weight : 0,
+          }
+        }
+        return this.cooked(primary, ops, true, alpha ? 'image/png' : 'image/jpeg')
       }
     }
   }
@@ -532,7 +439,7 @@ async function exportNow(viewer: Viewer, onProgress: ((msg: string) => void) | u
   const conv = async (m: THREE.Material) => {
     let out = cache.get(m)
     if (!out) {
-      out = await toExportMaterial(m, scratch, uncompress, forRtx)
+      out = await toExportMaterial(m, uncompress, forRtx)
       cache.set(m, out)
     }
     return out
@@ -632,7 +539,7 @@ async function exportNow(viewer: Viewer, onProgress: ((msg: string) => void) | u
 
     onProgress?.('Encoding textures')
     const exporter = new GLTFExporter()
-    exporter.register((writer) => new RtxMaterialsPlugin(writer, { forRtx, uncompress, scratch }, forRtx ? { cap: ktxCap, written } : undefined))
+    exporter.register((writer) => new RtxMaterialsPlugin(writer, { forRtx, uncompress, cap: ktxCap, scratch }, forRtx ? { cap: ktxCap, written } : undefined))
     // KTX2 / Basis textures are GPU-compressed; decode them on a private renderer (not the
     // viewer's, which decompress() would resize)
     exporter.setTextureUtils({ decompress: (t: THREE.Texture, max?: number) => decompress(t, max) })
