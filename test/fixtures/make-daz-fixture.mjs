@@ -1,10 +1,12 @@
 // Generates a tiny DAZ content library that exercises the DSON loader without any licensed
 // content: a gzip-compressed figure .dsf (two-material box, two bones, skin binding, Iray Uber
 // materials), a UV set in its own file with a seam override, a morph .dsf, a texture, and a
-// character .duf that overrides a material and applies the morph.
+// character .duf that overrides a material and applies the morph. A second character turns the
+// body into PBRSkin with a tiled detail normal map and makeup.
 //
 //   node test/fixtures/make-daz-fixture.mjs
 //   then open http://localhost:1420/?library=test/fixtures/daz-library&load=People/Test/Box%20Figure.duf
+//   (or load=People/Test/Box%20Figure%20PBRSkin.duf)
 
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -57,6 +59,18 @@ function png(w, h, pixel) {
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))])
 }
 write('Runtime/Textures/Test/BoxSkin_D.png', png(64, 64, (x, y) => (((x >> 3) + (y >> 3)) & 1 ? [230, 180, 150] : [200, 140, 115])))
+// PBRSkin detail: a tangent-space normal map of round bumps, tiled by the material
+write(
+  'Runtime/Textures/Test/BoxDetail_NM.png',
+  png(32, 32, (x, y) => {
+    const dx = (x - 15.5) / 16, dy = (y - 15.5) / 16
+    const len = Math.hypot(dx * 0.8, dy * 0.8, 1)
+    return [Math.round(((dx * 0.8) / len * 0.5 + 0.5) * 255), Math.round(((dy * 0.8) / len * 0.5 + 0.5) * 255), Math.round((1 / len * 0.5 + 0.5) * 255)]
+  }),
+)
+// PBRSkin makeup: a colour band and its mask
+write('Runtime/Textures/Test/BoxMakeup.png', png(64, 64, () => [180, 30, 60]))
+write('Runtime/Textures/Test/BoxMakeup_Mask.png', png(64, 64, (x, y) => (y > 24 && y < 40 ? [255, 255, 255] : [0, 0, 0])))
 
 // ---- geometry: a 20 x 40 x 20 cm box, split at mid-height so the top can bend
 const V = [
@@ -220,5 +234,58 @@ write(
   }),
 )
 write('People/Test/Box Figure.duf.png', png(32, 32, () => [80, 120, 200]))
+
+// a PBRSkin body: the shader's own channels (the switches, Specular Lobe 2 Roughness Mult) plus
+// a detail normal map tiled 8 x 8 and a makeup band
+const tex = (name) => `/Runtime/Textures/Test/${name}.png`
+const ch = (id, type, value, image) => ({ channel: { id, label: id, type, current_value: value, ...(image ? { image_file: image } : {}) } })
+write(
+  'People/Test/Box Figure PBRSkin.duf',
+  JSON.stringify({
+    file_version: '0.6.0.0',
+    asset_info: { id: '/People/Test/Box%20Figure%20PBRSkin.duf', type: 'character' },
+    scene: {
+      nodes: [
+        { id: 'BoxFigure', url: `${figureFile}#BoxFigure`, name: 'BoxFigure', label: 'Box Figure', geometries: [{ id: 'BoxFigure-1', url: `${figureFile}#BoxFigure-1` }] },
+        { id: 'hip', url: `${figureFile}#hip`, parent: '#BoxFigure' },
+      ],
+      materials: [
+        {
+          id: 'Body',
+          url: `${figureFile}#Body`,
+          geometry: '#BoxFigure-1',
+          groups: ['Body'],
+          extra: [
+            {
+              type: 'studio/material/daz_brick',
+              channels: [
+                ch('Diffuse Enable', 'bool', true),
+                ch('Translucency Enable', 'bool', true),
+                ch('Dual Lobe Specular Enable', 'bool', true),
+                ch('Dual Lobe Specular Weight', 'float', 0.6),
+                ch('Dual Lobe Specular Reflectivity', 'float', 0.5),
+                ch('Specular Lobe 1 Roughness', 'float', 0.5),
+                ch('Specular Lobe 2 Roughness Mult', 'float', 0.4),
+                ch('Dual Lobe Specular Roughness Mult', 'float', 1),
+                ch('Dual Lobe Specular Ratio', 'float', 0.15),
+                ch('Detail Enable', 'bool', true),
+                ch('Detail Weight', 'float', 1),
+                ch('Detail Normal Map', 'float', 1, tex('BoxDetail_NM')),
+                ch('Detail Normal Map Mode', 'enum', 1),
+                ch('Detail Horizontal Tiles', 'float', 8),
+                ch('Detail Vertical Tiles', 'float', 8),
+                ch('Detail Specular Roughness Mult', 'float', 0.8),
+                ch('Makeup Enable', 'bool', true),
+                ch('Makeup Weight', 'float', 1, tex('BoxMakeup_Mask')),
+                ch('Makeup Base Color', 'color', [1, 1, 1], tex('BoxMakeup')),
+              ],
+            },
+          ],
+        },
+      ],
+    },
+  }),
+)
+write('People/Test/Box Figure PBRSkin.duf.png', png(32, 32, () => [200, 120, 110]))
 
 console.log(`fixture written to ${root}`)

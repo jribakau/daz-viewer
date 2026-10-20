@@ -397,7 +397,8 @@ export class TextureStreamer {
         for (const t of texs) {
           const e = entries.get(t)
           if (!e) continue
-          const edge = need * Math.max(t.repeat.x, t.repeat.y, 1)
+          // uvTiling: a layer that tiles the texture in its shader node (PBRSkin detail)
+          const edge = need * Math.max(t.repeat.x, t.repeat.y, t.userData.uvTiling ?? 1, 1)
           if (edge > (want.get(e) ?? 0)) want.set(e, edge)
         }
       }

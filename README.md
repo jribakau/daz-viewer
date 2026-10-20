@@ -26,7 +26,7 @@ Requires WebGPU in the Microsoft Edge WebView2 Runtime, which is standard on cur
 | glTF / GLB | Draco, Meshopt and KTX2 supported. Skinning, morph targets, animation, PBR extensions. Best choice for Blender exports. |
 | FBX | Built for DAZ Studio exports. Phong materials become PBR; DAZ surfaces get presets for skin, eyes, lashes, nails and hair. Texture paths baked into the file are looked up by name in the model folder and the DAZ library's `Runtime/Textures`. Centimetres are converted to metres. |
 | OBJ + MTL | Static meshes with textures. |
-| DAZ `.duf` / `.dsf` | Read natively from a DAZ content library: geometry, UV sets, skeleton and skin weights, Iray Uber materials, and morphs. Morphs a character applies load immediately; every other morph installed for the figure appears as a slider and loads on first use. |
+| DAZ `.duf` / `.dsf` | Read natively from a DAZ content library: geometry, UV sets, skeleton and skin weights, Iray Uber and PBRSkin materials (including PBRSkin's detail and makeup layers), and morphs. Morphs a character applies load immediately; every other morph installed for the figure appears as a slider and loads on first use. |
 | HDR / EXR | Drop or open one to use as the environment. |
 
 Open files with **Open**, drag them onto the window, or pick them in **Library**, which also lists the test models and HDRIs from `pnpm samples`.

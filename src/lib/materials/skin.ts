@@ -53,7 +53,7 @@ export function isSkin(m: THREE.Material): m is SkinMaterial {
   return m.userData?.kind === 'skin'
 }
 
-const COPY = ['map', 'normalMap', 'bumpMap', 'roughnessMap', 'alphaMap', 'aoMap', 'emissiveMap', 'clearcoatNormalMap'] as const
+const COPY = ['map', 'normalMap', 'bumpMap', 'roughnessMap', 'alphaMap', 'aoMap', 'emissiveMap', 'clearcoatNormalMap', 'clearcoatRoughnessMap'] as const
 
 /**
  * Builds a skin material from an existing PBR material, copying maps and base values.

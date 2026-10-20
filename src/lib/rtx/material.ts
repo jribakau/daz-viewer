@@ -5,12 +5,28 @@
 import * as THREE from 'three/webgpu'
 import { isSkin, readSkin } from '../materials/skin'
 import { DAZ_BUMP_SCALE } from '../materials/daz'
+import { layersOf } from '../materials/layers'
 import { physicalEmission } from '../loaders/dson/emission'
 
 /** glTF extensions the stock GLTFExporter has no writer for; RtxMaterialsPlugin writes them. */
 export interface RtxExtras {
   scatter?: { strength: number; color: [number, number, number]; texture: THREE.Texture | null; anisotropy: number }
   diffuseTransmission?: { factor: number; color: [number, number, number]; texture: THREE.Texture | null }
+  /**
+   * PBRSkin's detail layer as FV_materials_detail (the RTX renderer fork): a tiled normal map in
+   * glTF's convention (export.ts converts the layer's map), bending the surface's normal under a
+   * weight, with a roughness multiplier.
+   */
+  detail?: {
+    normal: THREE.Texture
+    scale: number
+    tiles: [number, number]
+    offset: [number, number]
+    weight: number
+    weightTexture: THREE.Texture | null
+    roughness: number
+    roughnessTexture: THREE.Texture | null
+  }
 }
 
 /** How skin is sent to the path tracer: thin translucency (robust) or volumetric scattering. */
@@ -199,6 +215,14 @@ export function prepareMaterial(src: THREE.Material, target: 'rtx' | 'file' = 'r
 
 const rgb = (c: THREE.Color): [number, number, number] => [c.r, c.g, c.b]
 
+/** The scatter colour factor as exported: makeup is baked into it as into the base colour (export.ts). */
+function scatterColor(src: THREE.Material, sc: NonNullable<RtxExtras['scatter']>): [number, number, number] {
+  const mk = layersOf(src)?.makeup
+  if (!mk) return sc.color
+  if (sc.texture || mk.map || mk.weightMap) return [1, 1, 1]
+  return rgb(new THREE.Color(...sc.color).lerp(mk.color, mk.weight))
+}
+
 /**
  * The factors of a viewer material as a partial glTF material, for the renderer's live
  * `set_material`. Mirrors what GLTFExporter writes for the same material, with explicit "off"
@@ -223,11 +247,15 @@ export function liveMaterial(src: THREE.Material): Record<string, unknown> {
       ? { diffuseTransmissionFactor: extras.diffuseTransmission.factor, diffuseTransmissionColorFactor: extras.diffuseTransmission.color }
       : { diffuseTransmissionFactor: 0 },
     KHR_materials_scatter: extras.scatter
-      ? { scatterStrengthFactor: extras.scatter.strength, multiscatterColorFactor: extras.scatter.color, scatterAnisotropy: extras.scatter.anisotropy }
+      ? { scatterStrengthFactor: extras.scatter.strength, multiscatterColorFactor: scatterColor(src, extras.scatter), scatterAnisotropy: extras.scatter.anisotropy }
       : null,
   }
+  // PBRSkin makeup is baked into the exported base colour with the colour factor (export.ts), so
+  // the factor that went out is white, or the blended colour when nothing needed a texture
+  const mk = layersOf(src)?.makeup
+  const base = !mk ? m.color : s.map || mk.map || mk.weightMap ? new THREE.Color(1, 1, 1) : m.color.clone().lerp(mk.color, mk.weight)
   const out: Record<string, unknown> = {
-    pbrMetallicRoughness: { baseColorFactor: [...rgb(m.color), m.opacity], metallicFactor: m.metalness, roughnessFactor: m.roughness },
+    pbrMetallicRoughness: { baseColorFactor: [...rgb(base), m.opacity], metallicFactor: m.metalness, roughnessFactor: m.roughness },
     emissiveFactor: rgb(m.emissive),
     alphaMode,
     alphaCutoff: alphaMode === 'MASK' ? m.alphaTest : 0.5,

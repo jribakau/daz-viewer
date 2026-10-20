@@ -20,6 +20,7 @@ import * as THREE from 'three/webgpu'
 import { GLTFExporter, type GLTFExporterPlugin, type GLTFWriter } from 'three/addons/exporters/GLTFExporter.js'
 import { decompress } from 'three/addons/utils/WebGPUTextureUtils.js'
 import { bumpNormalScale, prepareMaterial, type RtxExtras } from './material'
+import { layersOf, type MakeupLayer } from '../materials/layers'
 import type { Viewer, ToneMap } from '../viewer/Viewer'
 import type { LightingState } from '../viewer/Lighting'
 import { sourceTexture } from '../viewer/Textures'
@@ -111,8 +112,80 @@ function bumpToNormal(bump: THREE.Texture): THREE.Texture | null {
   return tex
 }
 
+/** Whether a texture's image can be drawn on a canvas (not GPU-compressed levels or raw data). */
+const drawable = (img: unknown): img is CanvasImageSource =>
+  img instanceof ImageBitmap || img instanceof HTMLImageElement || img instanceof HTMLCanvasElement || img instanceof OffscreenCanvas
+
+/** A texture's pixels at `w` x `h`, drawn as mergeAlpha draws them, or null without a drawable image. */
+function pixelsOf(t: THREE.Texture | null, w: number, h: number): Uint8ClampedArray<ArrayBuffer> | null {
+  const img = t?.image
+  if (!drawable(img)) return null
+  const canvas = new OffscreenCanvas(w, h)
+  const g = canvas.getContext('2d', { willReadFrequently: true })!
+  g.drawImage(img, 0, 0, w, h)
+  return g.getImageData(0, 0, w, h).data
+}
+
+const SRGB_TO_LINEAR = Float32Array.from({ length: 256 }, (_, i) => THREE.ColorManagement.colorSpaceToWorking(new THREE.Color(i / 255, 0, 0), THREE.SRGBColorSpace).r)
+const linearToSrgb8 = (v: number) => Math.round(THREE.MathUtils.clamp(v <= 0.0031308 ? 12.92 * v : 1.055 * Math.pow(v, 1 / 2.4) - 0.055, 0, 1) * 255)
+
 /**
- * PNG where alpha matters and for normal maps, whose red and green are a direction: JPEG's chroma
+ * PBRSkin's makeup baked into the base colour, as the real-time view blends it (layers.ts): the
+ * colour times its map, mixed in linear light towards the makeup colour times its map by the
+ * weight times its mask. glTF has one base colour. The material's colour factor is baked in, so
+ * the result goes with a white factor. Plain colours with no maps give a colour and no texture.
+ */
+function bakeMakeup(base: THREE.Texture | null, color: THREE.Color, mk: MakeupLayer, mkMap: THREE.Texture | null, mkWeight: THREE.Texture | null): { map: THREE.Texture | null; color: THREE.Color } {
+  const sized = [base, mkMap, mkWeight].map((t) => t?.image as { width?: number; height?: number } | undefined).filter((i) => drawable(i) && (i!.width ?? 0) > 0)
+  if (!sized.length) return { map: null, color: color.clone().lerp(mk.color, mk.weight) }
+  const w = Math.max(...sized.map((i) => i!.width!))
+  const h = Math.max(...sized.map((i) => i!.height!))
+  const b = pixelsOf(base, w, h), p = pixelsOf(mkMap, w, h), k = pixelsOf(mkWeight, w, h)
+  const out = new ImageData(w, h)
+  const d = out.data
+  const lut = SRGB_TO_LINEAR
+  for (let i = 0; i < d.length; i += 4) {
+    const wt = k ? (k[i] / 255) * mk.weight : mk.weight
+    for (let c = 0; c < 3; c++) {
+      const from = (b ? lut[b[i + c]] : 1) * (c === 0 ? color.r : c === 1 ? color.g : color.b)
+      const to = (p ? lut[p[i + c]] : 1) * (c === 0 ? mk.color.r : c === 1 ? mk.color.g : mk.color.b)
+      d[i + c] = linearToSrgb8(from + (to - from) * wt)
+    }
+    d[i + 3] = b ? b[i + 3] : 255
+  }
+  const canvas = new OffscreenCanvas(w, h)
+  canvas.getContext('2d')!.putImageData(out, 0, 0)
+  const tex = new THREE.Texture(canvas.transferToImageBitmap())
+  const like = base ?? mkMap ?? mkWeight!
+  tex.colorSpace = THREE.SRGBColorSpace
+  tex.flipY = like.flipY
+  tex.wrapS = like.wrapS
+  tex.wrapT = like.wrapT
+  tex.channel = like.channel
+  tex.needsUpdate = true
+  return { map: tex, color: new THREE.Color(1, 1, 1) }
+}
+
+/** A normal map with green inverted, for textures the cooker doesn't serve (its `ng` variant). */
+function invertGreen(t: THREE.Texture): THREE.Texture | null {
+  const img = t.image as { width?: number; height?: number } | null
+  const w = img?.width ?? 0, h = img?.height ?? 0
+  const px = w > 0 ? pixelsOf(t, w, h) : null
+  if (!px) return null
+  for (let i = 1; i < px.length; i += 4) px[i] = 255 - px[i]
+  const canvas = new OffscreenCanvas(w, h)
+  canvas.getContext('2d')!.putImageData(new ImageData(px, w, h), 0, 0)
+  const tex = new THREE.Texture(canvas.transferToImageBitmap())
+  tex.colorSpace = THREE.NoColorSpace
+  tex.flipY = t.flipY
+  tex.wrapS = t.wrapS
+  tex.wrapT = t.wrapT
+  tex.channel = t.channel
+  tex.needsUpdate = true
+  return tex
+}
+
+/** PNG where alpha matters and for normal maps, whose red and green are a direction: JPEG's chroma
  * subsampling smears them, which a path tracer shows as surface noise under specular light.
  * Everything else JPEG, which encodes far faster at 4K. Only textures written into the GLB are
  * affected; cached ones go out as BC7.
@@ -145,9 +218,63 @@ async function toExportMaterial(src: THREE.Material, scratch: THREE.Texture[], u
   for (const ext of [extras.scatter, extras.diffuseTransmission]) {
     if (ext?.texture && !keep(ext.texture)) ext.texture = await uncompress(ext.texture)
   }
+  const layers = layersOf(src)
+  // PBRSkin makeup: glTF has one base colour, so the makeup is baked into it
+  let baked: THREE.Texture | null = null
+  if (layers?.makeup) {
+    const mk = layers.makeup
+    const un = async (t: THREE.Texture | null) => (t ? await uncompress(t) : null)
+    const out = bakeMakeup(await un(s.map), s.color, mk, await un(mk.map), await un(mk.weightMap))
+    m.color.copy(out.color)
+    if (out.map) {
+      baked = m.map = out.map
+      scratch.push(baked)
+    }
+    // Iray lays makeup over the whole skin, so the light that scatters through the skin (half of
+    // it or more, KHR_materials_scatter) leaves through the makeup too: its colour gets the same bake
+    const sc = extras.scatter
+    if (sc) {
+      const scat = bakeMakeup(await un(sc.texture), new THREE.Color(...sc.color), mk, await un(mk.map), await un(mk.weightMap))
+      sc.color = [scat.color.r, scat.color.g, scat.color.b]
+      if (scat.map) {
+        sc.texture = scat.map
+        scratch.push(scat.map)
+      }
+    }
+  }
   if (s.alphaMap) {
-    m.map = await mergeAlpha(s.map ? await uncompress(s.map) : null, await uncompress(s.alphaMap))
+    m.map = await mergeAlpha(baked ?? (s.map ? await uncompress(s.map) : null), await uncompress(s.alphaMap))
     scratch.push(m.map)
+  }
+  // PBRSkin detail, for the RTX renderer (other tools have no use for FV_materials_detail): its
+  // map as a normal map in glTF's convention for a mesh without tangents, as the base normal map
+  // goes out, from the cooker's variants when the texture is streamed
+  const detail = layers?.detail
+  if (detail && passThrough) {
+    let normal: THREE.Texture | null
+    if (keep(detail.map)) {
+      normal = new THREE.Texture().copy(detail.map)
+      normal.userData = { rtxVariant: { source: detail.map, channels: detail.mode === 'height' ? 'bn' : 'ng' } satisfies Variant }
+    } else {
+      const px = await uncompress(detail.map)
+      normal = detail.mode === 'height' ? bumpToNormal(px) : invertGreen(px)
+      if (normal) scratch.push(normal)
+    }
+    const as = async (t: THREE.Texture | null) => (t && !keep(t) ? await uncompress(t) : t)
+    if (normal) {
+      normal.colorSpace = THREE.NoColorSpace
+      normal.userData.mimeType = 'image/png'
+      extras.detail = {
+        normal,
+        scale: detail.strength,
+        tiles: detail.tiles,
+        offset: detail.offset,
+        weight: detail.weight,
+        weightTexture: await as(detail.weightMap),
+        roughness: detail.roughness,
+        roughnessTexture: await as(detail.roughnessMap),
+      }
+    }
   }
   // glTF has no bump maps, and DAZ skin keeps its pores in them: a normal map derived from the
   // bump map goes out instead, unless the material has a normal map of its own. Both forms are
@@ -301,6 +428,26 @@ class RtxMaterialsPlugin implements GLTFExporterPlugin {
       const ext: Record<string, unknown> = { diffuseTransmissionFactor: dt.factor, diffuseTransmissionColorFactor: dt.color }
       if (dt.texture) ext.diffuseTransmissionColorTexture = await this.texture(dt.texture)
       this.add(materialDef, 'KHR_materials_diffuse_transmission', ext)
+    }
+    const de = extras?.detail
+    if (de) {
+      // the tiling rides on the tiled textures' KHR_texture_transform, as glTF tiles any texture
+      const tiled = async (t: THREE.Texture) => {
+        const info: Record<string, unknown> = await this.texture(t)
+        if (de.tiles[0] !== 1 || de.tiles[1] !== 1 || de.offset[0] !== 0 || de.offset[1] !== 0) {
+          info.extensions = { KHR_texture_transform: { scale: de.tiles, offset: de.offset } }
+          ;(this.writer as unknown as { extensionsUsed: Record<string, boolean> }).extensionsUsed.KHR_texture_transform = true
+        }
+        return info
+      }
+      const ext: Record<string, unknown> = {
+        detailNormalTexture: { ...(await tiled(de.normal)), scale: de.scale },
+        detailWeightFactor: de.weight,
+        detailRoughnessFactor: de.roughness,
+      }
+      if (de.weightTexture) ext.detailWeightTexture = await this.texture(de.weightTexture)
+      if (de.roughnessTexture) ext.detailRoughnessTexture = await tiled(de.roughnessTexture)
+      this.add(materialDef, 'FV_materials_detail', ext)
     }
   }
 }
