@@ -44,6 +44,7 @@ const COPY_KEYS = [
   'clearcoatMap',
   'clearcoatRoughnessMap',
   'clearcoatNormalMap',
+  'clearcoatNormalScale',
   'sheen',
   'sheenColor',
   'sheenRoughness',
@@ -110,10 +111,13 @@ export function prepareMaterial(src: THREE.Material, target: 'rtx' | 'file' = 'r
   m.emissiveIntensity = physicalEmission(src)
   const s = src as THREE.MeshPhysicalMaterial
 
-  // alpha: hashed (DAZ hair, lashes) and cutouts become MASK, blended stays BLEND
+  // alpha: hashed (DAZ hair, lashes) goes to the RTX renderer as BLEND, whose any-hit shader
+  // ignores a hit with probability 1 - alpha: alpha hashing by another name, so the soft strand
+  // edges survive. MASK would cut them at the threshold. A GLB for other tools gets MASK, since
+  // their blending sorts rather than hashes. Cutouts become MASK, blended stays BLEND.
   if (s.alphaHash) {
-    m.alphaTest = 0.5
-    m.transparent = false
+    m.transparent = target === 'rtx'
+    m.alphaTest = target === 'rtx' ? 0 : 0.5
   }
   if (s.alphaMap && !m.transparent && m.alphaTest === 0) m.alphaTest = 0.5
   // Refractive surfaces (corneas, eye moisture, glass) are made nearly invisible for the raster

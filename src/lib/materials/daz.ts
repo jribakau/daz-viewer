@@ -49,6 +49,8 @@ function presetFor(kind: SurfaceKind, src: THREE.MeshStandardMaterial): THREE.Ma
   m.userData.surface = kind
   switch (kind) {
     case 'skin':
+      // F0 about 2.8%, as skin measures; Phong conversions carry no usable specular level
+      if (m.isMeshPhysicalMaterial) m.specularIntensity = 0.7
       return createSkinMaterial(src)
     case 'cornea': {
       // clear, glossy shell over the eye: transmission in the tracer, near-invisible in raster

@@ -53,7 +53,7 @@ export function isSkin(m: THREE.Material): m is SkinMaterial {
   return m.userData?.kind === 'skin'
 }
 
-const COPY = ['map', 'normalMap', 'bumpMap', 'roughnessMap', 'alphaMap', 'aoMap', 'emissiveMap'] as const
+const COPY = ['map', 'normalMap', 'bumpMap', 'roughnessMap', 'alphaMap', 'aoMap', 'emissiveMap', 'clearcoatNormalMap'] as const
 
 /**
  * Builds a skin material from an existing PBR material, copying maps and base values.
@@ -85,7 +85,16 @@ export function createSkinMaterial(
   m.sheen = 0.25
   m.sheenRoughness = 0.6
   m.sheenColor.set('#ffd9c9')
-  m.specularIntensity = 0.5
+  // the surface's own specular: the DSON loader derives it from Iray's glossy and dual-lobe
+  // layers, with the tighter dual lobe as a clearcoat
+  const phys = from as THREE.MeshPhysicalMaterial
+  m.specularIntensity = phys.isMeshPhysicalMaterial ? phys.specularIntensity : 0.7
+  if (phys.isMeshPhysicalMaterial) {
+    m.specularColor.copy(phys.specularColor)
+    m.clearcoat = phys.clearcoat
+    m.clearcoatRoughness = phys.clearcoatRoughness
+    m.clearcoatNormalScale.copy(phys.clearcoatNormalScale)
+  }
 
   const u: SkinUniforms = {
     color: uniform(new THREE.Color(p.sssColor)) as unknown as SkinUniforms['color'],

@@ -124,9 +124,33 @@ export function buildMaterial(name: string, ch: Map<string, Channel>, tex: Textu
   const glossiness = find(ch, 'Glossiness', 'glossiness')
   m.roughness = glossRough ? num(glossRough, 0.5) : glossiness ? 1 - num(glossiness, 0.5) : 0.6
   if (glossRough?.image) m.roughnessMap = tex(glossRough.image, false)
-  const dual = find(ch, 'Dual Lobe Specular Weight')
+  // Specular at normal incidence. Iray's reflectivities are Principled-style: 0.5 is a plain
+  // dielectric (4%), which is three's specularIntensity 1. The glossy layer and the broader of the
+  // two dual-lobe specular lobes add up into the main lobe; the tighter dual lobe becomes a
+  // clearcoat, the one extra lobe three and glTF have, so skin keeps Iray's sharp wet highlight
+  // over its broad one. Dual Lobe Specular Ratio is lobe 1's share of the dual-lobe weight.
   const glossW = find(ch, 'Glossy Layered Weight', 'Glossy Weight')
-  m.specularIntensity = THREE.MathUtils.clamp(Math.max(num(glossW, 0.5), num(dual, 0)), 0, 1)
+  const glossRefl = num(find(ch, 'Glossy Reflectivity'), 0.5)
+  const dual = find(ch, 'Dual Lobe Specular Weight')
+  const dualW = num(dual, 0)
+  const dualRefl = num(find(ch, 'Dual Lobe Specular Reflectivity'), 0.5)
+  const r1 = num(find(ch, 'Specular Lobe 1 Roughness'), m.roughness)
+  const r2 = num(find(ch, 'Specular Lobe 2 Roughness'), r1)
+  const ratio = THREE.MathUtils.clamp(num(find(ch, 'Dual Lobe Specular Ratio'), 1), 0, 1)
+  const [tightR, tightShare, broadR] = r1 <= r2 ? [r1, ratio, r2] : [r2, 1 - ratio, r1]
+  const glossF = (glossW ? num(glossW, 0) : dual ? 0 : 0.5) * glossRefl * 2
+  const dualF = dualW * dualRefl * 2
+  m.specularIntensity = THREE.MathUtils.clamp(glossF + dualF * (1 - tightShare), 0, 1)
+  if (glossF <= 0.01 && dualF > 0) {
+    // no glossy layer: the main lobe is the broad dual lobe, whose roughness is a plain value
+    m.roughness = broadR
+    m.roughnessMap = null
+  }
+  const tightF = dualF * tightShare
+  if (tightF > 0.01 && tightR < m.roughness - 0.05) {
+    m.clearcoat = Math.min(1, tightF)
+    m.clearcoatRoughness = tightR
+  }
 
   const metal = find(ch, 'Metallic Weight', 'Metallicity')
   m.metalness = num(metal, 0)
@@ -148,6 +172,12 @@ export function buildMaterial(name: string, ch: Map<string, Channel>, tex: Textu
   if (num(coat, 0) > 0) {
     m.clearcoat = num(coat, 0)
     m.clearcoatRoughness = num(find(ch, 'Top Coat Roughness'), 0.1)
+  }
+  // the extra lobe sits on the same surface detail as the main one (bump maps have no clearcoat
+  // form in three; the RTX export derives one)
+  if (m.clearcoat > 0 && m.normalMap) {
+    m.clearcoatNormalMap = m.normalMap
+    m.clearcoatNormalScale.copy(m.normalScale)
   }
 
   // Iray emitters: brightness is resolved against the scene's exposure once the model is built

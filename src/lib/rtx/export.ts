@@ -160,7 +160,23 @@ async function toExportMaterial(src: THREE.Material, scratch: THREE.Texture[], u
       normal.colorSpace = THREE.NoColorSpace
       m.normalMap = normal
       m.normalScale.set(bumpScale, -bumpScale)
+      // the clearcoat (the tighter specular lobe) sits on the same pores
+      if (m.clearcoat > 0) {
+        m.clearcoatNormalMap = normal
+        m.clearcoatNormalScale.set(bumpScale, -bumpScale)
+      }
     }
+  }
+  // GLTFExporter writes a clearcoat normal map as is, without the green inversion it gives the
+  // base normal map of a mesh without tangents (its rule: invert when normalScale.y > 0). The
+  // cooker's inverted variant stands in for a streamed map; a map that would need converting
+  // here is left out, and the clearcoat shades on the geometric normal.
+  if (m.clearcoatNormalMap && m.clearcoatNormalScale.y > 0) {
+    if (keep(m.clearcoatNormalMap)) {
+      const ng = new THREE.Texture().copy(m.clearcoatNormalMap)
+      ng.userData = { rtxVariant: { source: m.clearcoatNormalMap, channels: 'ng' } satisfies Variant }
+      m.clearcoatNormalMap = ng
+    } else m.clearcoatNormalMap = null
   }
   m.userData = { fvId: src.uuid }
   rtxExtras.set(m, extras)
