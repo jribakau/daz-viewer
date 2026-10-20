@@ -1,0 +1,8 @@
+[submodule "native/nvpro_core2"]
+	path = native/nvpro_core2
+	url = https://github.com/jribakau/nvpro_core2.git
+	branch = figure-viewer
+[submodule "native/vk_gltf_renderer"]
+	path = native/vk_gltf_renderer
+	url = https://github.com/jribakau/vk_gltf_renderer.git
+	branch = figure-viewer

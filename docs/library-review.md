@@ -11,7 +11,7 @@ Effort: **S** = hours, **M** = a day or two, **L** = multi-day.
 ## 1. Library replacements, by expected value
 
 ### 1.1 RTX stream encoder: stb → libjpeg-turbo — S–M
-- **Where:** `native/vk_gltf_renderer/src/frame_stream.cpp:395`. This file comes from `native/vk_gltf_renderer.patch`, so changes go into the patch.
+- **Where:** `native/vk_gltf_renderer/src/frame_stream.cpp:395`. This file lives in our vk_gltf_renderer fork (the `native/vk_gltf_renderer` submodule), so changes are committed there.
 - **Now:** every frame is JPEG-encoded on a single thread with `stbi_write_jpg_to_func`. `rtx.svelte.ts` notes that encoding, not ray tracing, limits fps above about 2 MP, and that's why `rtxMaxPixels` defaults to about 2.3 MP.
 - **Replace with:** libjpeg-turbo (`tjCompress2`), SIMD-accelerated and typically 5–10× faster than stb. The MJPEG `<img>` and the JS side stay the same.
 - **Later options:**

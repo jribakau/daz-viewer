@@ -19,9 +19,5 @@ vite.config.ts.timestamp-*
 # installed content (pnpm assets install); DAZ content is not redistributable
 /assets
 
-# native RTX renderer: upstream clones + builds (native/setup.ps1 recreates them; our changes live in native/figure-viewer.patch)
-/native/nvpro_core2/
-/native/vk_gltf_renderer/
-
 # rendered images (Save image / Export)
 /output

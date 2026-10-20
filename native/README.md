@@ -1,6 +1,6 @@
 # Native RTX renderer
 
-The **RTX** button in Figure Viewer hands the scene to a native Vulkan path tracer with **DLSS Ray Reconstruction**. It's NVIDIA's open-source [vk_gltf_renderer](https://github.com/nvpro-samples/vk_gltf_renderer) (Apache 2.0) with a small patch, built here.
+The **RTX** button in Figure Viewer hands the scene to a native Vulkan path tracer with **DLSS Ray Reconstruction**. It's NVIDIA's open-source [vk_gltf_renderer](https://github.com/nvpro-samples/vk_gltf_renderer) (Apache 2.0) with our changes, built here. We keep those changes in forks, [jribakau/vk_gltf_renderer](https://github.com/jribakau/vk_gltf_renderer) and [jribakau/nvpro_core2](https://github.com/jribakau/nvpro_core2), on a `figure-viewer` branch in each. Both are git submodules of this repo, under `native/`.
 
 ## Build
 
@@ -8,7 +8,7 @@ The **RTX** button in Figure Viewer hands the scene to a native Vulkan path trac
 pnpm rtx:build
 ```
 
-That runs `native/setup.ps1`. It clones `nvpro_core2` and `vk_gltf_renderer` at the pinned commits, applies `nvpro_core2.patch` and `vk_gltf_renderer.patch`, and builds `vk_gltf_renderer/_bin/Release/vk_gltf_renderer.exe`. It needs Git, CMake 3.22+, Visual Studio 2022 C++ build tools and the Vulkan SDK 1.4. The first configure downloads Slang, the DLSS SDK, OptiX headers, libjpeg-turbo and NASM (to build libjpeg-turbo's SIMD code) and takes about ten minutes.
+That runs `native/setup.ps1`. It checks out the `nvpro_core2` and `vk_gltf_renderer` submodules if they're missing (or clone this repo with `--recursive`) and builds `vk_gltf_renderer/_bin/Release/vk_gltf_renderer.exe`. It needs Git, CMake 3.22+, Visual Studio 2022 C++ build tools and the Vulkan SDK 1.4. The first configure downloads Slang, the DLSS SDK, OptiX headers, libjpeg-turbo and NASM (to build libjpeg-turbo's SIMD code) and takes about ten minutes.
 
 The app finds the executable by walking up from its working directory. Set `FIGURE_VIEWER_RTX` to point it somewhere else.
 
@@ -27,9 +27,9 @@ The renderer runs as a **headless render server**. It has no window of its own; 
 - **Export:** a GLB with the model at its current pose and morphs, the floor and the sun. Hidden objects are exported too and hidden after loading, and the sun and floor are always present, so toggling them stays live. Cutout alpha maps are merged into base colour, and KTX2 textures are decompressed. DAZ skin is written as `KHR_materials_diffuse_transmission`. A volumetric `KHR_materials_volume` + `KHR_materials_scatter` mode exists in the exporter but is off by default, because it leaks through open meshes such as eye sockets.
 - **Save image:** the `screenshot` parameter writes the full-quality tonemapped frame as PNG, independent of the JPEG stream.
 
-## What the patches change
+## What our forks change
 
-`vk_gltf_renderer.patch`:
+`vk_gltf_renderer`:
 
 - **`src/frame_stream.{hpp,cpp}` (new):** an nvapp element that copies the tonemapped image into a host-visible buffer every frame (one buffer per frame in flight, read back one cycle later), JPEG-encodes it on a worker thread (libjpeg-turbo, quality 92) and serves `/stream`, `/frame`, `/size` and `/stats` (which includes the average encode time, `encodeMs`) with the cpp-httplib that comes with cpp-mcp. It also paces the headless loop (60 fps with a client, 10 fps without).
 - **`main.cpp`:** `--stream`, `--streamPort`, `--streamQuality`, `--streamFps`.
@@ -44,11 +44,20 @@ The renderer runs as a **headless render server**. It has no window of its own; 
 - **`gltf_scene_animation{,_vk}.{hpp,cpp}`:** replace a skinned or morphed primitive's base geometry (GPU buffers and CPU copies).
 - **`ui_animation.hpp`:** `loop` and `seek` on `AnimationControl`.
 
-`nvpro_core2.patch`:
+`nvpro_core2`:
 
 - **`nvapp/application.{hpp,cpp}`:** `Application::requestHeadlessResize()`, applied between headless frames with the device idle (every element gets `onResize`). An open-ended headless run (`--frames 0`) advances time with the wall clock, so animations play at real speed; fixed-length runs keep the fixed 1/60 s step.
 
-To update upstream, re-clone at a newer commit, re-apply the patches (`git apply --3way`), rebuild, then refresh the commits in `setup.ps1` and regenerate each patch with `git add -N . && git diff > ../<name>.patch` inside the repo.
+## Working on the renderer
+
+Each submodule is a normal git repo with `origin` set to our fork and `upstream` to NVIDIA's. Work on its `figure-viewer` branch:
+
+1. Edit, build and commit inside `native/vk_gltf_renderer` (or `native/nvpro_core2`), then `git push`.
+2. In this repo, commit the submodule's new commit (`git add native/vk_gltf_renderer`) so the app pins it.
+
+Push the submodule before pushing this repo, or other checkouts will point at a commit they can't fetch. `git submodule update` checks out the pinned commit detached; run `git switch figure-viewer` in the submodule before committing there.
+
+To take NVIDIA's updates: inside the submodule, `git fetch upstream && git merge upstream/main`, resolve any conflicts, rebuild, push, and commit the new submodule commit here.
 
 ## Known limitations
 
