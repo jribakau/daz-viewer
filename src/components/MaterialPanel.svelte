@@ -6,6 +6,7 @@
   import { isSkin, readSkin, writeSkin, createSkinMaterial, type SkinParams } from '../lib/materials/skin'
   import { materialTextures } from '../lib/viewer/Textures'
   import { surfaceOf } from '../lib/materials/surface'
+  import { inspectorValues, recordEdits } from '../lib/materials/edits'
 
   type PM = THREE.MeshPhysicalMaterial
 
@@ -52,9 +53,13 @@
     return [mat]
   }
 
+  // the real-time material is edited directly; a DAZ surface records the change too, so the
+  // RTX material and the GLB export (both derived from the surface) follow
   function edit(fn: (m: PM) => void, needsUpdate = false) {
     for (const m of targets() as PM[]) {
+      const before = surfaceOf(m) ? inspectorValues(m) : null
       fn(m)
+      if (before) recordEdits(m, before, inspectorValues(m))
       if (needsUpdate) m.needsUpdate = true
     }
     tick++
@@ -178,7 +183,7 @@
       {#if skin}
         <div class="section">
           <h3>Subsurface (real-time)</h3>
-          <label class="row muted small"><input type="checkbox" bind:checked={allSkin} /> edit all skin materials together</label>
+          <label class="row muted small"><input type="checkbox" bind:checked={allSkin} /> Edit all skin materials together</label>
           <label class="field"
             ><span>Scatter color</span>
             <input type="color" value={skin.sssColor} oninput={(e) => editSkin({ sssColor: e.currentTarget.value })} />
@@ -189,7 +194,7 @@
           <Slider label="Distortion" value={skin.sssDistortion} max={1} oninput={(v) => editSkin({ sssDistortion: v })} />
           <Slider label="Ambient" value={skin.sssAmbient} max={0.5} oninput={(v) => editSkin({ sssAmbient: v })} />
           <Slider label="Light tint" value={skin.sssAttenuation} max={2} oninput={(v) => editSkin({ sssAttenuation: v })} />
-          <p class="muted small">Scattering is a real-time effect. The path tracer renders skin with its base PBR values.</p>
+          <p class="muted small">Scattering is a real-time effect. The path tracers render skin from its base values.</p>
         </div>
       {:else if !surfaceOf(mat)}
         <div class="section">

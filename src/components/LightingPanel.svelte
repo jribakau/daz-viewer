@@ -5,29 +5,30 @@
   import { inTauri } from '../lib/ipc'
 
   const L = $derived(app.lighting)
+  const BUILTIN = 'Studio (built-in)'
+  // the loaded environment as the picker shows it: a library HDRI by path, the built-in studio,
+  // or one that came from elsewhere (a drop, a lighting preset) under its own name
+  const current = $derived(L.envName === BUILTIN ? '__builtin' : (app.hdris.find((h) => h.path === app.settings.hdri)?.path ?? '__other'))
 </script>
 
 <div class="section">
   <h3>Environment</h3>
   <div class="row env">
-    <span class="name" title={L.envName}>{L.envName}</span>
-    {#if inTauri}<button onclick={openHdriDialog}>Load HDRI…</button>{/if}
-  </div>
-  {#if app.hdris.length || L.envName !== 'Studio (built-in)'}
     <select
-      value=""
+      value={current}
+      aria-label="Environment"
       onchange={(e) => {
         const v = e.currentTarget.value
         if (v === '__builtin') useBuiltinEnvironment()
-        else if (v) loadHdri(v)
-        e.currentTarget.value = ''
+        else if (v !== '__other') loadHdri(v)
       }}
     >
-      <option value="">Switch environment…</option>
-      <option value="__builtin">Studio (built-in)</option>
+      <option value="__builtin">{BUILTIN}</option>
+      {#if current === '__other'}<option value="__other">{L.envName}</option>{/if}
       {#each app.hdris as h (h.path)}<option value={h.path}>{h.name}</option>{/each}
     </select>
-  {/if}
+    {#if inTauri}<button onclick={openHdriDialog} title="Load an HDR or EXR environment from a file">Load…</button>{/if}
+  </div>
   <Slider label="Intensity" value={L.envIntensity} max={4} oninput={(v) => app.setLighting({ envIntensity: v })} />
   <Slider label="Rotation" value={L.envRotation} min={-180} max={180} step={1} digits={0} oninput={(v) => app.setLighting({ envRotation: v })} />
   <label class="field">
@@ -65,8 +66,8 @@
 </div>
 
 <div class="section">
-  <h3>Camera</h3>
-  <Slider label="Exposure" value={app.raster.exposure} min={0.1} max={4} oninput={(v) => app.setRaster({ exposure: v })} />
+  <h3>Exposure</h3>
+  <Slider label="Exposure" value={app.raster.exposure} min={0.1} max={4} reset={1} oninput={(v) => app.setRaster({ exposure: v })} />
   <label class="field">
     <span>Tone mapping</span>
     <select value={app.raster.toneMap} onchange={(e) => app.setRaster({ toneMap: e.currentTarget.value as typeof app.raster.toneMap })}>
@@ -81,14 +82,12 @@
 
 <style>
   .env {
-    justify-content: space-between;
     margin-bottom: 6px;
   }
 
-  .name {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+  .env select {
+    flex: 1;
+    margin: 0;
   }
 
   select {

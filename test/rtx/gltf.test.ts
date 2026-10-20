@@ -45,6 +45,22 @@ describe('glTF materials', () => {
     expect(JSON.stringify(live)).not.toContain('slot')
     expect(readable(live)).toMatchSnapshot()
   })
+  it('inspector edits lay over the derived material', () => {
+    const s = parseDsonSurface('Face', CASES.find((c) => c.name === 'Face')!.ch, tex)
+    const plain = toGltf(s, { target: 'rtx' })
+    s.edits = { roughness: 0.2, metalness: 0.5, specular: 0.3, clearcoat: 0.8, clearcoatRoughness: 0.4, normalStrength: 2, doubleSided: true, alphaMode: 'cutout' }
+    const m = toGltf(s, { target: 'rtx' })
+    const pbr = m.pbrMetallicRoughness as Record<string, unknown>
+    expect([pbr.roughnessFactor, pbr.metallicFactor]).toEqual([0.2, 0.5])
+    expect((plain.pbrMetallicRoughness as Record<string, unknown>).roughnessFactor).not.toBe(0.2)
+    const ext = m.extensions as Record<string, Record<string, unknown>>
+    expect(ext.KHR_materials_specular.specularFactor).toBe(0.3)
+    expect([ext.KHR_materials_clearcoat.clearcoatFactor, ext.KHR_materials_clearcoat.clearcoatRoughnessFactor]).toEqual([0.8, 0.4])
+    expect((m.normalTexture as { scale: number }).scale).toBe(2)
+    expect([m.doubleSided, m.alphaMode]).toEqual([true, 'MASK'])
+    // the recorded fields only: the translucency the skin was parsed with stays
+    expect(ext.KHR_materials_scatter).toEqual((plain.extensions as Record<string, unknown>).KHR_materials_scatter)
+  })
   it('volume skin mode', () => {
     const s = parseDsonSurface('Face', CASES.find((c) => c.name === 'Face')!.ch, tex)
     const m = forGlb(toGltf(s, { target: 'rtx', skinMode: 'volume' })) as GltfMaterial

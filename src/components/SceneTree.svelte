@@ -192,7 +192,7 @@
   <div class="section">
     <div class="row head">
       <h3>Hierarchy</h3>
-      <label class="row muted"><input type="checkbox" bind:checked={showBones} /> bones</label>
+      <label class="row muted"><input type="checkbox" bind:checked={showBones} /> Bones</label>
     </div>
     <input type="search" placeholder="Filter" bind:value={filter} />
     <ul>

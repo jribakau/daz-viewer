@@ -49,7 +49,7 @@
   <div class="section sticky">
     <input type="search" placeholder="Search {total.all} morphs" bind:value={filter} />
     <div class="row between">
-      <label class="row muted"><input type="checkbox" bind:checked={onlyActive} /> active only ({total.active})</label>
+      <label class="row muted"><input type="checkbox" bind:checked={onlyActive} /> Active only ({total.active})</label>
       <button
         class="ghost"
         disabled={total.active === 0}

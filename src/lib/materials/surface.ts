@@ -98,6 +98,28 @@ export interface Surface {
   translucency: Translucency | null
   detail: DetailLayer | null
   makeup: MakeupLayer | null
+  /** Values changed in the material inspector since the surface was parsed; see edits.ts. */
+  edits?: SurfaceEdits
+}
+
+/**
+ * What the inspector can change on a surface, as the real-time material holds it. Each field is
+ * set only once edited, so the glTF material keeps its own derivation of the rest.
+ */
+export interface SurfaceEdits {
+  color?: THREE.Color
+  roughness?: number
+  metalness?: number
+  opacity?: number
+  alphaMode?: 'opaque' | 'cutout' | 'hash' | 'blend'
+  doubleSided?: boolean
+  normalStrength?: number
+  bumpStrength?: number
+  specular?: number
+  clearcoat?: number
+  clearcoatRoughness?: number
+  emissive?: THREE.Color
+  emissiveIntensity?: number
 }
 
 const surfaces = new WeakMap<THREE.Material, Surface>()

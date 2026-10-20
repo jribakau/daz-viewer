@@ -177,7 +177,7 @@
               <span class="muted">×</span>
               <input type="number" min="16" max={maxSize} value={size.h} onchange={(e) => setHeight(+e.currentTarget.value)} disabled={running} aria-label="Height" />
             </div>
-            <label class="lock" title="Keep the aspect ratio when editing one side"><input type="checkbox" bind:checked={lockAspect} disabled={running} /> lock</label>
+            <label class="lock" title="Keep the aspect ratio when editing one side"><input type="checkbox" bind:checked={lockAspect} disabled={running} /> Lock</label>
           </div>
           <label class="field">
             <span>Format</span>

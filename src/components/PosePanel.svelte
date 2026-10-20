@@ -79,7 +79,7 @@
   <div class="section sticky">
     <input type="search" placeholder="Search bones" bind:value={filter} />
     <div class="row between">
-      <label class="row muted"><input type="checkbox" bind:checked={onlyChanged} /> posed only ({changedCount})</label>
+      <label class="row muted"><input type="checkbox" bind:checked={onlyChanged} /> Posed only ({changedCount})</label>
       <div class="row">
         {#if inTauri}<button class="ghost" onclick={loadPose} title="Apply a DAZ pose preset (.duf) to this figure">Load pose…</button>{/if}
         <button

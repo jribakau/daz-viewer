@@ -10,6 +10,16 @@
     return rtx.running ? saveRtxImage() : saveScreenshot()
   }
 
+  // The three renderers are one choice: picking a web renderer while RTX runs exits RTX first.
+  async function pickRenderer(mode: 'raster' | 'pathtrace' | 'rtx') {
+    if (mode === 'rtx') {
+      if (!rtx.running) await rtx.toggle()
+      return
+    }
+    if (rtx.running) await rtx.toggle()
+    app.setMode(mode)
+  }
+
   // number row or numpad, Blender style; Ctrl looks from the opposite side
   const VIEW_KEYS: Record<string, [ViewName, ViewName]> = {
     '1': ['front', 'back'],
@@ -65,12 +75,20 @@
 
   <div class="sep"></div>
 
-  <div class="seg" role="group" aria-label="Render mode">
-    <button class:on={app.mode === 'raster'} onclick={() => app.setMode('raster')} title="Real-time raster (P toggles)">Real-time</button>
-    <button class:on={app.mode === 'pathtrace'} onclick={() => app.setMode('pathtrace')} disabled={!app.viewer} title="Progressive path tracing (P toggles)">Path trace</button>
+  <div class="seg" role="group" aria-label="Renderer">
+    <button class:on={!rtx.running && app.mode === 'raster'} onclick={() => pickRenderer('raster')} disabled={!!rtx.busy} title="Real-time view (P toggles with the path tracer)">Real-time</button>
+    <button class:on={!rtx.running && app.mode === 'pathtrace'} onclick={() => pickRenderer('pathtrace')} disabled={!app.viewer || !!rtx.busy} title="Progressive path tracing in the browser (P toggles)">Path trace</button>
+    {#if inTauri}
+      <button
+        class:on={rtx.running}
+        onclick={() => pickRenderer('rtx')}
+        disabled={!app.viewer || !!rtx.busy}
+        title={rtx.exe ? 'Native Vulkan path tracer with DLSS Ray Reconstruction' : 'Build native/vk_gltf_renderer first (see native/README.md)'}>RTX</button
+      >
+    {/if}
   </div>
 
-  {#if app.mode === 'pathtrace'}
+  {#if app.mode === 'pathtrace' && !rtx.running}
     <button
       onclick={() => {
         app.ptPaused = !app.ptPaused
@@ -79,18 +97,11 @@
     >
   {/if}
 
-  {#if inTauri}
-    <button
-      class:rtx-on={rtx.running}
-      onclick={() => rtx.toggle()}
-      disabled={!app.viewer || !!rtx.busy}
-      title={rtx.exe ? 'Native Vulkan path tracer with DLSS Ray Reconstruction' : 'Build native/vk_gltf_renderer first (see native/README.md)'}
-      >{rtx.running ? 'Exit RTX' : 'RTX'}</button
-    >
-    {#if rtx.running}
-      <button onclick={() => rtx.reloadScene()} disabled={!!rtx.busy} title="Export and reload the whole scene (edits are mirrored live; use this after texture changes)">Reload RTX</button>
-    {/if}
+  {#if rtx.running}
+    <button onclick={() => rtx.reloadScene()} disabled={!!rtx.busy} title="Export and reload the whole scene (edits are mirrored live; use this after texture changes)">Reload RTX</button>
   {/if}
+
+  <div class="sep"></div>
 
   <button onclick={() => app.viewer?.fitCamera()} disabled={!app.model} title="Frame the model (F)">Frame</button>
   <button onclick={saveImage} disabled={!app.viewer} title="Save the current frame as PNG (Ctrl+S)">Save image</button>
@@ -145,14 +156,10 @@
 
   .seg button:last-child {
     border-radius: 0 var(--radius) var(--radius) 0;
-    margin-left: -1px;
   }
 
-  button.rtx-on {
-    background: #76b900;
-    border-color: #76b900;
-    color: #0b0d0f;
-    font-weight: 600;
+  .seg button + button {
+    margin-left: -1px;
   }
 
   .seg button.on {

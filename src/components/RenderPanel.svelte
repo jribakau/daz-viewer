@@ -7,6 +7,15 @@
 
   const R = $derived(app.raster)
   const S = $derived(app.settings)
+  const V = $derived(app.settings.view)
+  const RESOLUTIONS = [
+    { value: 0, label: 'Device pixels (auto)' },
+    { value: 0.5, label: '0.5× (fastest)' },
+    { value: 0.75, label: '0.75×' },
+    { value: 1, label: '1×' },
+    { value: 1.5, label: '1.5×' },
+    { value: 2, label: '2× (sharpest)' },
+  ]
 
   function pt(patch: Partial<{ ptMaxBounces: number; ptTargetSamples: number; ptRenderScale: number; ptDenoise: boolean }>) {
     app.updateSettings(patch)
@@ -61,6 +70,21 @@
     { value: 0, label: 'Full (device pixels)' },
   ]
 </script>
+
+<div class="section">
+  <h3>Viewport</h3>
+  <label class="field" title="Real-time and path tracer resolution. Lower is faster, higher is sharper.">
+    <span>Resolution</span>
+    <select value={String(V.pixelRatio)} onchange={(e) => app.setView({ pixelRatio: +e.currentTarget.value })}>
+      {#each RESOLUTIONS as r (r.value)}<option value={String(r.value)}>{r.label}</option>{/each}
+    </select>
+    <span></span>
+  </label>
+  <label class="field" title="Stop drawing about a second after the view stops changing. Saves GPU power and heat; nothing looks different."
+    ><span>Idle when still</span><input type="checkbox" checked={V.idle} onchange={(e) => app.setView({ idle: e.currentTarget.checked })} /><span></span></label
+  >
+  <p class="muted small gpu" title={app.adapter}>{app.adapter || 'GPU initialising…'}</p>
+</div>
 
 <div class="section">
   <h3>Real-time</h3>
@@ -141,7 +165,7 @@
 {/if}
 
 <div class="section">
-  <h3>Loading</h3>
+  <h3>Textures</h3>
   <label class="field">
     <span>Max texture size</span>
     <select value={String(S.maxTextureSize)} onchange={(e) => app.updateSettings({ maxTextureSize: +e.currentTarget.value })}>
@@ -188,12 +212,14 @@
   </div>
 {/if}
 
-<div class="section">
-  <h3>GPU</h3>
-  <p class="muted small">{app.adapter || 'initialising…'}</p>
-</div>
-
 <style>
+  .gpu {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    margin: 4px 0 0;
+  }
+
   .small {
     font-size: 11px;
     line-height: 1.45;

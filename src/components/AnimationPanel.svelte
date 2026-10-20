@@ -64,7 +64,7 @@
           app.viewer?.invalidateGeometry()
         }}>Rest pose</button
       >
-      <label class="row muted"><input type="checkbox" checked={st.loop} onchange={(e) => anim()?.setLoop(e.currentTarget.checked)} /> loop</label>
+      <label class="row muted"><input type="checkbox" checked={st.loop} onchange={(e) => anim()?.setLoop(e.currentTarget.checked)} /> Loop</label>
     </div>
     {#if clip}
       <label class="field">

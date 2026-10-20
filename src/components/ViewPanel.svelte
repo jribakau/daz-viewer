@@ -24,14 +24,6 @@
     { id: 'wireframe', label: 'Wire', title: 'Polygon edges' },
     { id: 'normals', label: 'Normals', title: 'Surface normals as colours' },
   ]
-  const RESOLUTIONS = [
-    { value: 0, label: 'Device pixels (auto)' },
-    { value: 0.5, label: '0.5× (fastest)' },
-    { value: 0.75, label: '0.75×' },
-    { value: 1, label: '1×' },
-    { value: 1.5, label: '1.5×' },
-    { value: 2, label: '2× (sharpest)' },
-  ]
 
   // aspect isn't reactive; the readout follows lens changes, which is what it's for
   const fov = $derived(fovForFocalLength(C.focalLength, app.viewer?.camera.aspect ?? 16 / 9))
@@ -155,7 +147,7 @@
 </div>
 
 <div class="section">
-  <h3>Viewport</h3>
+  <h3>Display</h3>
   <div class="seg" role="group" aria-label="Display mode">
     {#each DISPLAY as d (d.id)}
       <button class:on={V.display === d.id} onclick={() => app.setView({ display: d.id })} title={d.title}>{d.label}</button>
@@ -168,16 +160,6 @@
   <label class="field"><span>Stats overlay</span><input type="checkbox" checked={V.stats} onchange={(e) => app.setView({ stats: e.currentTarget.checked })} /><span></span></label>
   <label class="field"
     ><span>Selection box</span><input type="checkbox" checked={V.selectionBox} onchange={(e) => app.setView({ selectionBox: e.currentTarget.checked })} /><span></span></label
-  >
-  <label class="field" title="Real-time and path tracer resolution. Lower is faster, higher is sharper.">
-    <span>Resolution</span>
-    <select value={String(V.pixelRatio)} onchange={(e) => app.setView({ pixelRatio: +e.currentTarget.value })}>
-      {#each RESOLUTIONS as r (r.value)}<option value={String(r.value)}>{r.label}</option>{/each}
-    </select>
-    <span></span>
-  </label>
-  <label class="field" title="Stop drawing about a second after the view stops changing. Saves GPU power and heat; nothing looks different."
-    ><span>Idle when still</span><input type="checkbox" checked={V.idle} onchange={(e) => app.setView({ idle: e.currentTarget.checked })} /><span></span></label
   >
   <p class="muted small">Shortcuts: F frame · Shift+F frame selected · 1 / 3 / 7 front, right, top (Ctrl: opposite) · G grid · P path trace · Ctrl+S save image · Ctrl+E export</p>
 </div>

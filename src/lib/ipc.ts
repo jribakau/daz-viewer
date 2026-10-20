@@ -41,6 +41,8 @@ export interface Settings {
   cameraBookmarks: CameraBookmark[]
   /** Last choices in the Export dialog. */
   exportImage: ExportImageSettings
+  /** Sidebar width in CSS pixels; the sidebar's edge drags. */
+  sidebarWidth: number
 }
 
 export interface ExportImageSettings {
@@ -74,6 +76,7 @@ export const defaultSettings: Settings = {
   camera: { ...defaultCamera },
   cameraBookmarks: [],
   exportImage: { width: 1920, height: 1080, format: 'png', quality: 0.92 },
+  sidebarWidth: 400,
 }
 
 /** Stored settings over the defaults; nested groups merge field by field, so new fields get defaults. */

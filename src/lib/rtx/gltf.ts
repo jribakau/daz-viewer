@@ -84,12 +84,14 @@ export function toGltf(s: Surface, opts: GltfOptions): GltfMaterial {
   const refractive = !!s.refraction && s.refraction.weight > 0.05
   const ext: Record<string, unknown> = {}
   const out: GltfMaterial = { name: s.name }
+  const e = s.edits ?? {}
+  const baseColor = e.color ?? s.base.color
 
   // base colour: cutouts ride in its alpha, PBRSkin makeup is baked into it (glTF has one base
   // colour), blended in linear light as the real-time view blends it
   const makeup = s.makeup
   const anyMap = !!(s.base.map || s.opacity.map || makeup?.map || makeup?.weightMap)
-  const factor = makeup ? (anyMap ? white() : s.base.color.clone().lerp(makeup.color, makeup.weight)) : s.base.color.clone()
+  const factor = makeup ? (anyMap ? white() : baseColor.clone().lerp(makeup.color, makeup.weight)) : baseColor.clone()
   // Cutouts: the real-time view hashes them; the RTX renderer's any-hit shader skips a hit with
   // probability 1 - alpha, which is alpha hashing by another name, so they go out as BLEND and
   // keep their soft edges. Other tools sort blended surfaces, so a file gets MASK. Refractive
@@ -97,20 +99,22 @@ export function toGltf(s: Surface, opts: GltfOptions): GltfMaterial {
   // they go out opaque with transmission doing the work.
   const hashed = !!s.opacity.map || (s.opacity.value < 1 && !refractive) || (s.shader === 'preset' && (s.kind === 'hair' || s.kind === 'lashes'))
   let alphaMode: 'OPAQUE' | 'MASK' | 'BLEND' = hashed ? (rtx ? 'BLEND' : 'MASK') : 'OPAQUE'
-  let opacity = s.opacity.value
-  if (refractive && !s.opacity.map) {
+  let opacity = e.opacity ?? s.opacity.value
+  if (refractive && !s.opacity.map && e.opacity === undefined) {
     alphaMode = 'OPAQUE'
     opacity = 1
   }
+  // an inspector edit of the alpha mode: hashed and blended alike are BLEND for our renderer
+  if (e.alphaMode) alphaMode = e.alphaMode === 'opaque' ? 'OPAQUE' : e.alphaMode === 'cutout' ? 'MASK' : rtx ? 'BLEND' : e.alphaMode === 'hash' ? 'MASK' : 'BLEND'
   const pbr: Record<string, unknown> = {
     baseColorFactor: [...rgb(anyMap && makeup ? white() : factor), opacity],
-    metallicFactor: s.metallic.value,
+    metallicFactor: e.metalness ?? s.metallic.value,
   }
   if (anyMap) {
     const map = s.base.map ?? makeup?.map ?? makeup?.weightMap ?? s.opacity.map!
     pbr.baseColorTexture =
       s.opacity.map || makeup
-        ? info({ op: 'base', color: s.base.map, factor: s.base.color, alpha: s.opacity.map, makeup }, map.channel)
+        ? info({ op: 'base', color: s.base.map, factor: baseColor, alpha: s.opacity.map, makeup }, map.channel)
         : info({ op: 'plain', texture: s.base.map! }, map.channel)
   }
 
@@ -119,20 +123,20 @@ export function toGltf(s: Surface, opts: GltfOptions): GltfMaterial {
   if (refractive) roughness = Math.min(roughness, 0.1)
   if (skin) roughness = Math.max(roughness, 0.35)
   else if (s.kind === 'eye') roughness = Math.min(roughness, 0.35)
-  pbr.roughnessFactor = roughness
+  pbr.roughnessFactor = e.roughness ?? roughness
   if (lobes.roughness.map || s.metallic.map) {
     pbr.metallicRoughnessTexture = info({ op: 'metal-rough', roughness: lobes.roughness.map, metalness: s.metallic.map }, (lobes.roughness.map ?? s.metallic.map)!.channel)
   }
   out.pbrMetallicRoughness = pbr
   out.alphaMode = alphaMode
   if (alphaMode === 'MASK') out.alphaCutoff = 0.5
-  out.doubleSided = hashed
+  out.doubleSided = e.doubleSided ?? hashed
 
   // normal: the normal map, else a normal map derived from the bump map, since glTF has none and
   // DAZ skin keeps its pores in bump maps. Both in glTF's convention for a mesh without tangents.
   let normal: SlotInfo | null = null
-  if (s.normal) normal = info({ op: 'normal', texture: s.normal.map }, s.normal.map.channel, { scale: s.normal.strength })
-  else if (s.bump) normal = info({ op: 'bump-normal', texture: s.bump.map }, s.bump.map.channel, { scale: THREE.MathUtils.clamp(s.bump.strength, 0, 2) })
+  if (s.normal) normal = info({ op: 'normal', texture: s.normal.map }, s.normal.map.channel, { scale: e.normalStrength ?? s.normal.strength })
+  else if (s.bump) normal = info({ op: 'bump-normal', texture: s.bump.map }, s.bump.map.channel, { scale: THREE.MathUtils.clamp(e.bumpStrength ?? s.bump.strength, 0, 2) })
   if (normal) out.normalTexture = normal
 
   // emission: an Iray emitter at its physical brightness
@@ -141,14 +145,19 @@ export function toGltf(s: Surface, opts: GltfOptions): GltfMaterial {
     if (s.emission.color.map) out.emissiveTexture = info({ op: 'plain', texture: s.emission.color.map }, s.emission.color.map.channel)
     ext.KHR_materials_emissive_strength = { emissiveStrength: opts.emission ?? 1 }
   }
+  // an emissive colour given in the inspector to a surface that had none
+  if (e.emissive && !s.emission && (e.emissive.r > 0 || e.emissive.g > 0 || e.emissive.b > 0)) {
+    out.emissiveFactor = rgb(e.emissive)
+    ext.KHR_materials_emissive_strength = { emissiveStrength: e.emissiveIntensity ?? 1 }
+  }
 
-  ext.KHR_materials_specular = { specularFactor: lobes.intensity, specularColorFactor: [1, 1, 1] }
+  ext.KHR_materials_specular = { specularFactor: e.specular ?? lobes.intensity, specularColorFactor: [1, 1, 1] }
 
   // clearcoat: Iray's top coat, else the tighter dual lobe, on the same surface detail as the base
   const coat = s.topCoat ? { weight: s.topCoat.weight, roughness: { value: s.topCoat.roughness, map: null } } : lobes.clearcoat
-  if (coat) {
-    const cc: Record<string, unknown> = { clearcoatFactor: coat.weight, clearcoatRoughnessFactor: coat.roughness.value }
-    if (coat.roughness.map) cc.clearcoatRoughnessTexture = info({ op: 'plain', texture: coat.roughness.map }, coat.roughness.map.channel)
+  if (coat || e.clearcoat) {
+    const cc: Record<string, unknown> = { clearcoatFactor: e.clearcoat ?? coat?.weight ?? 0, clearcoatRoughnessFactor: e.clearcoatRoughness ?? coat?.roughness.value ?? 0.1 }
+    if (coat?.roughness.map) cc.clearcoatRoughnessTexture = info({ op: 'plain', texture: coat.roughness.map }, coat.roughness.map.channel)
     if (normal) cc.clearcoatNormalTexture = { ...normal }
     ext.KHR_materials_clearcoat = cc
   }
