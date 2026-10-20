@@ -31,6 +31,8 @@ tiny_http = "0.12"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Threading", "Win32_System_JobObjects"] }
+# GPU memory for the texture budget (already built for WebView2; this adds the DXGI bindings)
+windows = { version = "0.62", features = ["Win32_Graphics_Dxgi"] }
 
 [profile.release]
 opt-level = 3

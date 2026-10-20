@@ -79,6 +79,14 @@ DAZ textures load through a compressed cache. The first time a texture is used, 
 
 **Render › Loading** turns the cache off and shows its size, with a button to clear it. It is capped at 20 GB, dropping the least recently used textures first. Cooked files are served from a loopback HTTP server, because the `model://` protocol moves large files at about a quarter of the speed. Exports and the RTX renderer get the original images, not the compressed ones. The cooker is `src-tauri/src/texcache.rs`.
 
+Cached textures are **streamed** within a GPU memory budget shared by everything loaded: **Render › Loading › Texture memory**, by default half of the graphics card's memory. A quality level is where a texture's mip chain starts, so a texture can be lowered by dropping its top levels and raised by fetching the longer chain from the cache. Four times a second the viewer works out how much detail each texture needs on screen: the texels per pixel at the nearest point of every visible surface using it. Textures nothing visible uses keep 512 px.
+
+- While everything fits, nothing is lowered.
+- When memory is over budget, or textures on screen need room, the textures holding the most detail beyond what they need give it back first.
+- When even the needed detail doesn't fit, every texture's target drops a level at a time until it does.
+
+The stats overlay shows texture memory against the budget and how many textures are below the quality their screen size wants. The streamer is `src/lib/viewer/TextureStreamer.ts`. The path tracer copies whatever quality is loaded when it builds its scene.
+
 ## Real-time vs path traced
 
 Both modes share materials, lights and the environment. A few things differ:

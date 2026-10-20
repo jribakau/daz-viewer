@@ -115,8 +115,9 @@ pub fn handle<R: Runtime>(ctx: UriSchemeContext<'_, R>, request: Request<Vec<u8>
 
 /// The cached BC7 KTX2 for `<rootId>/<path>` (percent-encoded), with `srgb=1&flip=1&max=N`
 /// query options. Errors carry an HTTP status: 422 when the source exists but can't be cooked
-/// (format, corrupt file), so the frontend falls back to the image itself.
-pub fn cached_texture(roots: &Roots, cache: &TexCache, uri_path: &str, query: &str) -> Result<Vec<u8>, (u16, String)> {
+/// (format, corrupt file), so the frontend falls back to the image itself. Also returns the
+/// full chain's base size, which `max` may have trimmed.
+pub fn cached_texture(roots: &Roots, cache: &TexCache, uri_path: &str, query: &str) -> Result<(Vec<u8>, (u32, u32)), (u16, String)> {
     let decoded = percent_decode_str(uri_path).decode_utf8_lossy().replace('\\', "/");
     let (id, rel) = decoded.split_once('/').unwrap_or((decoded.as_str(), ""));
     let file = roots.resolve(id, rel).ok_or((403, "path outside mounted roots".to_string()))?;

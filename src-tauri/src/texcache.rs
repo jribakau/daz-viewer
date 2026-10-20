@@ -69,11 +69,12 @@ impl TexCache {
     }
 
     /// The cooked KTX2 for `src`, cooking it first if needed, with levels larger than `max`
-    /// on their long edge left out.
-    pub fn serve(&self, src: &Path, opts: CookOptions, max: u32) -> Result<Vec<u8>, String> {
+    /// on their long edge left out, and the size of the full chain's base level.
+    pub fn serve(&self, src: &Path, opts: CookOptions, max: u32) -> Result<(Vec<u8>, (u32, u32)), String> {
         let path = self.cooked(src, opts)?;
         let bytes = fs::read(&path).map_err(|e| e.to_string())?;
-        trim_levels(&bytes, max)
+        let trimmed = trim_levels(&bytes, max)?;
+        Ok((trimmed, (u32_at(&bytes, 20), u32_at(&bytes, 24))))
     }
 
     /// Path of the cooked file for `src`, cooking it if it isn't cached.

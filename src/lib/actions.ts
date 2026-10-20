@@ -15,8 +15,10 @@ import {
   assetsDir,
   installAssets,
   textureCacheBase,
+  gpuMemory,
   type AssetSource,
 } from './ipc'
+import { setTextureBudget } from './viewer/TextureStreamer'
 import { loadModel, MODEL_EXTENSIONS } from './loaders'
 import { PresetFileError, type EnvironmentPreset } from './loaders/dson/presets'
 import { isWearable } from './loaders/dson/figure'
@@ -429,6 +431,14 @@ export function useBuiltinEnvironment() {
   app.viewer?.lightingChanged()
   app.lighting.envName = app.viewer?.lighting.state.envName ?? ''
   app.updateSettings({ hdri: null })
+}
+
+/** GPU memory for streamed textures: the setting, or half the graphics card's (4 GB when unknown). */
+export async function applyTextureBudget() {
+  const gb = app.settings.textureBudget
+  if (gb > 0) return setTextureBudget(gb * 2 ** 30)
+  const vram = await gpuMemory()
+  setTextureBudget(vram ? vram / 2 : 4 * 2 ** 30)
 }
 
 export async function chooseLibraryRoot() {

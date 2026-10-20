@@ -18,6 +18,7 @@ import { Lighting, type LightingState } from './Lighting'
 import { PathTrace, type PathTraceOptions, type PathTraceStats } from './PathTrace'
 import { Animator } from '../anim/Animator'
 import { disposeObject } from './Textures'
+import { TextureStreamer, type StreamStats } from './TextureStreamer'
 import { edits } from '../state/edits'
 import { defaultView, defaultCamera, VIEW_DIRECTIONS, type ViewOptions, type CameraOptions, type ViewName, type DisplayMode, type CameraBookmark } from './view'
 import type { LoadedModel } from '../loaders'
@@ -30,6 +31,8 @@ export interface FrameStats {
   frameMs: number
   /** Drawing has stopped because nothing changed. */
   idle: boolean
+  /** Streamed textures from the compressed cache. */
+  textures: StreamStats
 }
 
 export interface RasterOptions {
@@ -134,6 +137,7 @@ export class Viewer {
   readonly animator = new Animator()
   readonly modelRoot = new THREE.Group()
   readonly adapterInfo: string
+  readonly streamer: TextureStreamer
 
   mode: RenderMode = 'raster'
   /** Set while the native RTX renderer covers the viewport: the controls run, nothing is drawn. */
@@ -200,6 +204,7 @@ export class Viewer {
 
     this.scene.add(this.modelRoot)
     this.modelRoot.name = 'Model'
+    this.streamer = new TextureStreamer(renderer, this.camera, this.modelRoot, () => this.requestRender())
     this.lighting = new Lighting(this.scene)
 
     this.floor = new THREE.Mesh(
@@ -720,6 +725,8 @@ export class Viewer {
         this.selection?.update()
         this.requestRender()
       }
+      // the path tracer has its own copies of the textures; levels are fitted to the real-time view
+      if (!this.job) this.streamer.tick(now)
       if (this.shouldDraw(now, true)) {
         this.renderRaster()
         drawn = true
@@ -740,7 +747,7 @@ export class Viewer {
     }
     if (now - this.lastStats > 500) {
       const fps = (this.frames * 1000) / (now - this.lastStats)
-      this.cb.onFrame?.({ fps, frameMs: this.frames ? (this.frameAccum / this.frames) * 1000 : 0, idle: this.idleNow })
+      this.cb.onFrame?.({ fps, frameMs: this.frames ? (this.frameAccum / this.frames) * 1000 : 0, idle: this.idleNow, textures: this.streamer.stats() })
       this.frames = 0
       this.frameAccum = 0
       this.lastStats = now
@@ -896,6 +903,7 @@ export class Viewer {
     if (this.ptRebuildTimer) clearTimeout(this.ptRebuildTimer)
     this.job?.reject(new Error('Viewer closed'))
     this.setModel(null)
+    this.streamer.dispose()
     this.pathTrace?.dispose()
     this.controls.dispose()
     this.lighting.dispose()

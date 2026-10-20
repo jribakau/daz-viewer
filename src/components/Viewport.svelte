@@ -7,7 +7,9 @@
   import RtxView from './RtxView.svelte'
   import ViewGizmo from './ViewGizmo.svelte'
   import { rtx } from '../lib/rtx/rtx.svelte'
-  import { loadDroppedPaths, loadDataTransfer, loadHdri, discoverSamples, loadFromUrl, loadHdriUrl } from '../lib/actions'
+  import { loadDroppedPaths, loadDataTransfer, loadHdri, discoverSamples, loadFromUrl, loadHdriUrl, applyTextureBudget } from '../lib/actions'
+
+  const gb = (b: number) => (b >= 2 ** 30 ? `${(b / 2 ** 30).toFixed(1)} GB` : `${Math.round(b / 2 ** 20)} MB`)
 
   let canvas = $state<HTMLCanvasElement | null>(null)
   let dragging = $state(false)
@@ -59,6 +61,7 @@
         // the turntable starts off each session; everything else is as it was left
         if (app.settings.camera.autoRotate) app.updateSettings({ camera: { ...app.settings.camera, autoRotate: false } })
         v.setCamera(app.settings.camera)
+        await applyTextureBudget()
         if (inTauri) {
           if (app.settings.hdri) await loadHdri(app.settings.hdri)
           discoverSamples().catch(() => {})
@@ -175,6 +178,11 @@
         {app.frame.fps.toFixed(0)} fps · {app.frame.frameMs.toFixed(1)} ms
       {/if}
       {#if app.model}· {app.model.stats.triangles.toLocaleString()} tris{/if}
+      {#if app.frame.textures.resident && !rtx.running}
+        <br />textures {gb(app.frame.textures.resident)} / {gb(app.frame.textures.budget)}{#if app.frame.textures.loading}
+          · loading {app.frame.textures.loading}{:else if app.frame.textures.below}
+          · {app.frame.textures.below} below screen quality{/if}
+      {/if}
     </div>
   {/if}
 

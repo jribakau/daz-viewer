@@ -17,6 +17,7 @@ import type { LoadContext } from '../../viewer/Textures'
 import type { AssetSource } from '../../ipc'
 import { FolderSource, findFiles } from '../../ipc'
 import { loadCachedTexture } from '../../viewer/Textures'
+import { initialTextureSize, trackTexture } from '../../viewer/TextureStreamer'
 import { MorphSet, type MorphFollower } from '../../morphs/MorphSet'
 import { DsonStore, MissingFileError, parseRef, channelValue, vec3Channel, type Json } from './parse'
 import { baseProductFor, isBaseFigureFile, productsFor } from './products'
@@ -110,12 +111,19 @@ export function textureGetter(library: AssetSource, ctx: LoadContext, opts: { te
       const loader = (ctx.manager.getHandler(url) as unknown as ImageLoader | null) ?? texLoader
       if (cacheSource) {
         t = new THREE.Texture()
-        const cached = cacheSource.cachedUrl(cacheBase!, rel, { srgb, flipY: true, maxSize: opts.maxTextureSize })
-        loadCachedTexture(ctx.manager, t, cached, { url, flipY: true }, (into) =>
-          loader.load(url, (src) => {
-            into.image = src.image
-            into.needsUpdate = true
-          }),
+        const at = (maxSize: number) => cacheSource.cachedUrl(cacheBase!, rel, { srgb, flipY: true, maxSize })
+        const tex = t
+        loadCachedTexture(
+          ctx.manager,
+          t,
+          at(initialTextureSize(opts.maxTextureSize)),
+          { url, flipY: true },
+          (into) =>
+            loader.load(url, (src) => {
+              into.image = src.image
+              into.needsUpdate = true
+            }),
+          (full) => trackTexture(tex, at, full, opts.maxTextureSize),
         )
       } else t = loader.load(url)
       t.name = rel.split('/').pop() ?? rel

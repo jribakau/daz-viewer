@@ -1,8 +1,8 @@
 <script lang="ts">
   import { app } from '../lib/state/app.svelte'
   import Slider from './Slider.svelte'
-  import { chooseLibraryRoot } from '../lib/actions'
-  import { inTauri, textureCacheInfo, clearTextureCache, type Settings } from '../lib/ipc'
+  import { chooseLibraryRoot, applyTextureBudget } from '../lib/actions'
+  import { inTauri, textureCacheInfo, clearTextureCache, gpuMemory, type Settings } from '../lib/ipc'
   import { rtx } from '../lib/rtx/rtx.svelte'
 
   const R = $derived(app.raster)
@@ -31,6 +31,14 @@
     await clearTextureCache()
     refreshCache()
   }
+  // streamed texture budget: Auto is half the card's memory
+  let vram = $state<number | null>(null)
+  if (inTauri) gpuMemory().then((v) => (vram = v))
+  function setBudget(gb: number) {
+    app.updateSettings({ textureBudget: gb })
+    applyTextureBudget()
+  }
+
   const gb = (b: number) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.round(b / 1e6)} MB`)
 
   function rtxSet(patch: Partial<Settings>) {
@@ -146,8 +154,18 @@
         {#if cacheInfo.files}<button onclick={clearCache}>Clear</button>{/if}
       </div>
     {/if}
+    {#if S.textureCache}
+      <label class="field" title="GPU memory for cached textures, shared by every loaded model. Within it, each texture is raised to the detail its size on screen needs; over it, the least visible ones give detail back first.">
+        <span>Texture memory</span>
+        <select value={String(S.textureBudget)} onchange={(e) => setBudget(+e.currentTarget.value)}>
+          <option value="0">Auto{vram ? ` (${gb(vram / 2)})` : ''}</option>
+          {#each [1, 2, 4, 6, 8, 12] as v (v)}<option value={String(v)}>{v} GB</option>{/each}
+        </select>
+        <span></span>
+      </label>
+    {/if}
   {/if}
-  <p class="muted small">Applies to the next model you load. 4096 keeps an 8K DAZ figure within a few GB of VRAM; the texture cache cuts that to a quarter.</p>
+  <p class="muted small">Max texture size applies to the next model you load. 4096 keeps an 8K DAZ figure within a few GB of VRAM; the texture cache cuts that to a quarter and fits textures to the texture memory.</p>
 </div>
 
 {#if inTauri}

@@ -322,6 +322,28 @@ async fn texture_cache_clear(app: AppHandle) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || app.state::<TexCache>().clear()).await.map_err(|e| e.to_string())?
 }
 
+/// Dedicated memory of the largest hardware GPU, in bytes, for the texture budget. WebGPU
+/// doesn't tell pages how much memory the card has.
+#[tauri::command]
+fn gpu_memory() -> Option<u64> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE};
+        let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1() }.ok()?;
+        let mut best = 0u64;
+        for i in 0.. {
+            let Ok(adapter) = (unsafe { factory.EnumAdapters1(i) }) else { break };
+            let Ok(desc) = (unsafe { adapter.GetDesc1() }) else { continue };
+            if desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 == 0 {
+                best = best.max(desc.DedicatedVideoMemory as u64);
+            }
+        }
+        (best > 0).then_some(best)
+    }
+    #[cfg(not(windows))]
+    None
+}
+
 /// Earlier builds kept the texture cache in the app's cache folder. Same drive: move it over;
 /// another drive: delete it, since re-cooking is cheaper than copying gigabytes at startup.
 fn move_old_cache(old: PathBuf, new: &Path) {
@@ -384,6 +406,7 @@ pub fn run() {
             texture_cache_info,
             texture_cache_clear,
             texture_cache_base,
+            gpu_memory,
             rtx::rtx_status,
             rtx::rtx_start,
                         rtx::rtx_set,

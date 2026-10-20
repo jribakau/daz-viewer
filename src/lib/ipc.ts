@@ -11,6 +11,8 @@ export interface Settings {
   maxTextureSize: number
   /** Load textures through the BC7 disk cache (Rust texcache.rs) instead of decoding images. */
   textureCache: boolean
+  /** GPU memory for streamed textures in GB; 0 = half of the graphics card's memory. */
+  textureBudget: number
   lastDir: string | null
   ptMaxBounces: number
   ptTargetSamples: number
@@ -51,6 +53,7 @@ export const defaultSettings: Settings = {
   dazLibraryRoot: null,
   maxTextureSize: 4096,
   textureCache: true,
+  textureBudget: 0,
   lastDir: null,
   ptMaxBounces: 8,
   ptTargetSamples: 256,
@@ -159,6 +162,8 @@ export const uninstallAsset = (id: string) => invoke<void>('assets_uninstall', {
 /** Compressed texture cache: entries, bytes on disk and the folder. */
 export const textureCacheInfo = () => invoke<{ files: number; bytes: number; dir: string }>('texture_cache_info')
 export const clearTextureCache = () => invoke<void>('texture_cache_clear')
+/** Dedicated memory of the largest GPU in bytes (DXGI), null when unknown. */
+export const gpuMemory = () => (inTauri ? invoke<number | null>('gpu_memory').catch(() => null) : Promise.resolve(null))
 let cacheBase: Promise<string | null> | null = null
 /** Base URL of the loopback server for cached textures (texserve.rs), null outside Tauri or if it didn't start. */
 export const textureCacheBase = () => (cacheBase ??= inTauri ? invoke<string | null>('texture_cache_base').catch(() => null) : Promise.resolve(null))

@@ -830,6 +830,7 @@ dependencies = [
  "tiny_http",
  "ureq",
  "walkdir",
+ "windows",
  "windows-sys 0.61.2",
 ]
 

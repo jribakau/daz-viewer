@@ -3,7 +3,8 @@
 //! for BC7 files (a 4K map with its mips is 21 MB).
 //!
 //! `GET http://127.0.0.1:<port>/<token>/<rootId>/<path>?srgb=1&flip=1&max=4096` answers with
-//! the cached KTX2 (see `protocol::cached_texture`), cooking it on first request. Every path
+//! the cached KTX2 (see `protocol::cached_texture`), cooking it on first request, with the full
+//! chain's base size in `X-Texture-Size: <w>x<h>`. Every path
 //! starts with a random per-run token, so other programs on the machine can't read files
 //! through it.
 
@@ -32,12 +33,15 @@ pub fn start(app: AppHandle) -> Result<TexServer, String> {
         let (server, app, token) = (server.clone(), app.clone(), token.clone());
         std::thread::spawn(move || {
             while let Ok(req) = server.recv() {
-                let (status, body, ktx) = answer(&app, &token, req.url());
+                let (status, body, full) = answer(&app, &token, req.url());
                 let mut res = Response::from_data(body).with_status_code(status);
                 res.add_header(Header::from_bytes("Access-Control-Allow-Origin", "*").expect("header"));
                 res.add_header(Header::from_bytes("Cache-Control", "no-cache").expect("header"));
-                if ktx {
+                if let Some((w, h)) = full {
                     res.add_header(Header::from_bytes("Content-Type", "image/ktx2").expect("header"));
+                    // the texture streamer asks for more levels later, up to this size
+                    res.add_header(Header::from_bytes("X-Texture-Size", format!("{w}x{h}")).expect("header"));
+                    res.add_header(Header::from_bytes("Access-Control-Expose-Headers", "X-Texture-Size").expect("header"));
                 }
                 let _ = req.respond(res);
             }
@@ -46,15 +50,15 @@ pub fn start(app: AppHandle) -> Result<TexServer, String> {
     Ok(TexServer(format!("http://127.0.0.1:{port}/{token}")))
 }
 
-/// (status, body, is KTX2) for a request URL.
-fn answer(app: &AppHandle, token: &str, url: &str) -> (u16, Vec<u8>, bool) {
+/// (status, body, full base size of a KTX2) for a request URL.
+fn answer(app: &AppHandle, token: &str, url: &str) -> (u16, Vec<u8>, Option<(u32, u32)>) {
     let (path, query) = url.split_once('?').unwrap_or((url, ""));
     let Some(rest) = path.strip_prefix('/').and_then(|p| p.strip_prefix(token)).and_then(|p| p.strip_prefix('/')) else {
-        return (403, b"forbidden".to_vec(), false);
+        return (403, b"forbidden".to_vec(), None);
     };
     match cached_texture(&app.state::<Roots>(), &app.state::<TexCache>(), rest, query) {
-        Ok(bytes) => (200, bytes, true),
-        Err((status, msg)) => (status, msg.into_bytes(), false),
+        Ok((bytes, full)) => (200, bytes, Some(full)),
+        Err((status, msg)) => (status, msg.into_bytes(), None),
     }
 }
 

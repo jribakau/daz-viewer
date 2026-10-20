@@ -1,0 +1,395 @@
+// Texture streaming for textures from the compressed cache. Each one is kept at the quality its
+// on-screen size needs, within a GPU memory budget shared by every loaded model.
+//
+// A cached texture is a BC7 mip chain, so a quality level is just where the chain starts: the
+// server trims the top levels on request (`max=`). Every 250 ms the streamer works out how many
+// texels each texture needs: for every visible surface using it, the texels per pixel at its
+// nearest point, from the surface's world-to-UV area ratio. Textures nothing visible uses keep a
+// 512 px floor so turning around doesn't show mush for long.
+//
+// While everything fits, textures are only ever raised, never lowered: with room to spare there's
+// no reason to give detail back. Textures give detail back when memory is over budget or when
+// textures on screen need the room, those holding the most detail beyond their target first. When
+// even the targets don't fit, one global bias lowers every target by a level at a time until they
+// do (Unreal's approach). Lowering drops top levels already in memory;
+// raising fetches the longer chain, a few at a time.
+
+import * as THREE from 'three/webgpu'
+import { parseCachedKtx2, materialTextures } from './Textures'
+
+const TICK_MS = 250
+/** Long edge kept for textures nothing on screen uses. */
+const FLOOR_EDGE = 512
+/** The bias never takes a texture below this. */
+const MIN_EDGE = 128
+/** Fetches for raised textures in flight at once. */
+const MAX_FETCHES = 3
+/** Targets are fitted to this share of the budget, so small camera moves don't flip the bias. */
+const FIT = 0.92
+
+type Level = { data: Uint8Array; width: number; height: number }
+type Streamed = THREE.Texture & { mipmaps: Level[] }
+
+interface Entry {
+  texture: Streamed
+  /** The texture's cache URL with levels above `max` px left out. */
+  url: (max: number) => string
+  /** Base level of the full cooked chain. */
+  fullW: number
+  fullH: number
+  /** Most detailed level allowed: the load's max texture size. */
+  capLevel: number
+  /** Level wanted on screen, from the last tick. */
+  wantLevel: number
+  /** Level after the budget bias, from the last tick. */
+  targetLevel: number
+  busy: boolean
+  /** Set while the streamer disposes the GPU copy to swap levels, so it isn't untracked. */
+  swapping: boolean
+}
+
+export interface StreamStats {
+  /** Bytes of streamed textures on the GPU. */
+  resident: number
+  budget: number
+  /** Textures held below the quality their screen size wants. */
+  below: number
+  /** Textures being fetched at a higher quality. */
+  loading: number
+}
+
+const entries = new Map<THREE.Texture, Entry>()
+let budget = 4 * 2 ** 30
+let changed: (() => void) | null = null
+
+export function setTextureBudget(bytes: number) {
+  budget = Math.max(32 * 2 ** 20, bytes)
+}
+
+export function textureBudget() {
+  return budget
+}
+
+// ------------------------------------------------------------------ levels
+
+const levelW = (e: Entry, k: number) => Math.max(1, e.fullW >> k)
+const levelH = (e: Entry, k: number) => Math.max(1, e.fullH >> k)
+const levelEdge = (e: Entry, k: number) => Math.max(levelW(e, k), levelH(e, k))
+const levelCount = (e: Entry) => Math.floor(Math.log2(Math.max(e.fullW, e.fullH))) + 1
+/** WebGPU wants a compressed base level in whole 4x4 blocks; texcache.rs trims by the same rule. */
+const canStartAt = (e: Entry, k: number) => k === 0 || (k < levelCount(e) && levelW(e, k) % 4 === 0 && levelH(e, k) % 4 === 0)
+
+/** The level the server returns for `max`: top levels are dropped while larger than it. */
+function levelForMax(e: Entry, max: number): number {
+  let k = 0
+  while (levelEdge(e, k) > max && canStartAt(e, k + 1)) k++
+  return k
+}
+
+/** The smallest level whose long edge still has `edge` texels, or the closest to it. */
+function levelWithAtLeast(e: Entry, edge: number): number {
+  let k = 0
+  while (canStartAt(e, k + 1) && levelEdge(e, k + 1) >= edge) k++
+  return k
+}
+
+function chainBytes(e: Entry, k: number): number {
+  let bytes = 0
+  for (let i = k; i < levelCount(e); i++) bytes += Math.ceil(levelW(e, i) / 4) * Math.ceil(levelH(e, i) / 4) * 16
+  return bytes
+}
+
+const residentLevel = (e: Entry) => Math.max(0, Math.round(Math.log2(e.fullW / Math.max(1, (e.texture.image as { width: number }).width))))
+const residentBytes = (e: Entry) => e.texture.mipmaps.reduce((n, m) => n + m.data.byteLength, 0)
+
+// ------------------------------------------------------------------ registry
+
+/**
+ * Hands a texture just loaded from the cache to the streamer. `url(max)` fetches its chain
+ * without the levels above `max` px; `full` is the cooked chain's base size; `cap` is the most
+ * detail it may ever have.
+ */
+export function trackTexture(texture: THREE.Texture, url: (max: number) => string, full: { width: number; height: number }, cap: number) {
+  if (entries.has(texture)) return
+  const e: Entry = { texture: texture as Streamed, url, fullW: full.width, fullH: full.height, capLevel: 0, wantLevel: 0, targetLevel: 0, busy: false, swapping: false }
+  e.capLevel = levelForMax(e, cap)
+  e.wantLevel = e.targetLevel = residentLevel(e)
+  entries.set(texture, e)
+  const onDispose = () => {
+    if (e.swapping) return
+    entries.delete(texture)
+    texture.removeEventListener('dispose', onDispose)
+  }
+  texture.addEventListener('dispose', onDispose)
+  changed?.()
+}
+
+/** Every streamed texture's long edge: full chain, resident, wanted on screen and after the bias. */
+export function streamedTextures() {
+  return [...entries.values()].map((e) => ({
+    name: e.texture.name,
+    full: Math.max(e.fullW, e.fullH),
+    resident: levelEdge(e, residentLevel(e)),
+    want: levelEdge(e, e.wantLevel),
+    target: levelEdge(e, e.targetLevel),
+  }))
+}
+
+/** Long edge to load a new texture at: the full cap while there's room, a quick 1K otherwise. */
+export function initialTextureSize(cap: number): number {
+  let resident = 0
+  for (const e of entries.values()) resident += residentBytes(e)
+  return resident > budget * 0.75 ? Math.min(cap, 1024) : cap
+}
+
+// ------------------------------------------------------------------ screen coverage
+
+interface GroupInfo {
+  /** Bounding sphere of the group's vertices, in the geometry's space. */
+  center: THREE.Vector3
+  radius: number
+  /** sqrt(world area / UV area): world units per unit of UV, i.e. per texture width. */
+  density: number
+}
+
+const groupInfos = new WeakMap<THREE.BufferGeometry, GroupInfo[]>()
+const ALL = [{ start: 0, count: Infinity, materialIndex: 0 }]
+
+function groupsOf(g: THREE.BufferGeometry) {
+  return g.groups.length ? g.groups : ALL
+}
+
+function groupInfo(g: THREE.BufferGeometry): GroupInfo[] {
+  let infos = groupInfos.get(g)
+  if (infos && infos.length === groupsOf(g).length) return infos
+  const pos = g.attributes.position as THREE.BufferAttribute | undefined
+  const uv = g.attributes.uv as THREE.BufferAttribute | undefined
+  const index = g.index
+  const total = index ? index.count : (pos?.count ?? 0)
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3()
+  const box = new THREE.Box3()
+  infos = groupsOf(g).map((grp) => {
+    const start = Math.max(0, grp.start)
+    const end = Math.min(total, start + grp.count)
+    box.makeEmpty()
+    let worldArea = 0
+    let uvArea = 0
+    if (pos) {
+      for (let i = start; i + 2 < end; i += 3) {
+        const ia = index ? index.getX(i) : i, ib = index ? index.getX(i + 1) : i + 1, ic = index ? index.getX(i + 2) : i + 2
+        a.fromBufferAttribute(pos, ia)
+        b.fromBufferAttribute(pos, ib)
+        c.fromBufferAttribute(pos, ic)
+        box.expandByPoint(a).expandByPoint(b).expandByPoint(c)
+        if (!uv) continue
+        worldArea += b.sub(a).cross(c.sub(a)).length() / 2
+        const au = uv.getX(ia), av = uv.getY(ia)
+        uvArea += Math.abs((uv.getX(ib) - au) * (uv.getY(ic) - av) - (uv.getX(ic) - au) * (uv.getY(ib) - av)) / 2
+      }
+    }
+    const sphere = box.isEmpty() ? new THREE.Sphere() : box.getBoundingSphere(new THREE.Sphere())
+    return { center: sphere.center, radius: sphere.radius, density: uvArea > 1e-12 ? Math.sqrt(worldArea / uvArea) : 0 }
+  })
+  groupInfos.set(g, infos)
+  return infos
+}
+
+type NodeLike = { isNode?: boolean; isTextureNode?: boolean; value?: unknown; getChildren?: () => Iterable<NodeLike> }
+const materialTex = new WeakMap<THREE.Material, { version: number; list: THREE.Texture[] }>()
+
+/** Textures a material samples: its map slots and textures inside its node graphs (skin translucency). */
+function texturesOf(m: THREE.Material): THREE.Texture[] {
+  const hit = materialTex.get(m)
+  if (hit && hit.version === m.version) return hit.list
+  const found = new Set(materialTextures(m))
+  const seen = new Set<NodeLike>()
+  const walk = (n: NodeLike) => {
+    if (seen.has(n)) return
+    seen.add(n)
+    if (n.isTextureNode && (n.value as THREE.Texture | undefined)?.isTexture) found.add(n.value as THREE.Texture)
+    if (n.getChildren) for (const child of n.getChildren()) walk(child)
+  }
+  for (const [key, v] of Object.entries(m)) if (key.endsWith('Node') && (v as NodeLike | null)?.isNode) walk(v as NodeLike)
+  const list = [...found]
+  materialTex.set(m, { version: m.version, list })
+  return list
+}
+
+// ------------------------------------------------------------------ the streamer
+
+export class TextureStreamer {
+  private last = 0
+  private inFlight = 0
+  private frustum = new THREE.Frustum()
+  private m4 = new THREE.Matrix4()
+  private center = new THREE.Vector3()
+  private size = new THREE.Vector2()
+  private wantEdge = new Map<Entry, number>()
+
+  constructor(
+    private renderer: THREE.WebGPURenderer,
+    private camera: THREE.PerspectiveCamera,
+    private root: THREE.Object3D,
+    onChange: () => void,
+  ) {
+    changed = onChange
+  }
+
+  /** Runs one streaming step when it's due. Call every frame the real-time view is showing. */
+  tick(now: number) {
+    if (now - this.last < TICK_MS || entries.size === 0) return
+    this.last = now
+    this.measure()
+    this.plan()
+  }
+
+  stats(): StreamStats {
+    let resident = 0
+    let below = 0
+    for (const e of entries.values()) {
+      resident += residentBytes(e)
+      if (residentLevel(e) > e.wantLevel) below++
+    }
+    return { resident, budget, below, loading: this.inFlight }
+  }
+
+  /** Each texture's wanted level, from how large the surfaces using it are on screen. */
+  private measure() {
+    const cam = this.camera
+    cam.updateMatrixWorld()
+    this.m4.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse)
+    this.frustum.setFromProjectionMatrix(this.m4, cam.coordinateSystem)
+    const height = this.renderer.getDrawingBufferSize(this.size).y
+    const focal = height / (2 * Math.tan(THREE.MathUtils.degToRad(cam.getEffectiveFOV()) / 2))
+    const camPos = cam.getWorldPosition(new THREE.Vector3())
+    const sphere = new THREE.Sphere()
+    const want = this.wantEdge
+    want.clear()
+
+    this.root.traverseVisible((o) => {
+      const mesh = o as THREE.Mesh
+      if (!mesh.isMesh || !mesh.geometry) return
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+      const groups = groupsOf(mesh.geometry)
+      let infos: GroupInfo[] | null = null
+      const scale = mesh.matrixWorld.getMaxScaleOnAxis()
+      for (let i = 0; i < groups.length; i++) {
+        const mat = Array.isArray(mesh.material) ? mats[groups[i].materialIndex ?? 0] : mats[0]
+        if (!mat || !mat.visible) continue
+        const texs = texturesOf(mat)
+        if (!texs.some((t) => entries.has(t))) continue
+        infos ??= groupInfo(mesh.geometry)
+        const info = infos[i]
+        if (!info || info.density === 0) continue
+        sphere.center.copy(info.center).applyMatrix4(mesh.matrixWorld)
+        sphere.radius = info.radius * scale
+        if (!this.frustum.intersectsSphere(sphere)) continue
+        const dist = Math.max(sphere.center.distanceTo(camPos) - sphere.radius, cam.near)
+        // texels across the texture for one texel per pixel at the surface's nearest point
+        const need = (info.density * scale * focal) / dist
+        for (const t of texs) {
+          const e = entries.get(t)
+          if (!e) continue
+          const edge = need * Math.max(t.repeat.x, t.repeat.y, 1)
+          if (edge > (want.get(e) ?? 0)) want.set(e, edge)
+        }
+      }
+    })
+
+    for (const e of entries.values()) {
+      e.wantLevel = Math.max(e.capLevel, levelWithAtLeast(e, Math.max(FLOOR_EDGE, want.get(e) ?? 0)))
+    }
+  }
+
+  /** Fits the targets to the budget, then lowers or raises textures towards them. */
+  private plan() {
+    const all = [...entries.values()]
+    const floorOf = (e: Entry) => Math.max(e.wantLevel, levelWithAtLeast(e, MIN_EDGE))
+    const target = (e: Entry, bias: number) => {
+      let k = Math.min(e.wantLevel + bias, floorOf(e))
+      while (k > e.wantLevel && !canStartAt(e, k)) k--
+      return k
+    }
+    let bias = 0
+    for (; bias < 12; bias++) {
+      let sum = 0
+      for (const e of all) sum += chainBytes(e, target(e, bias))
+      if (sum <= budget * FIT) break
+    }
+    for (const e of all) e.targetLevel = target(e, bias)
+
+    let resident = 0
+    for (const e of all) resident += residentBytes(e)
+    const short = all
+      .filter((e) => !e.busy && residentLevel(e) > e.targetLevel)
+      .sort((x, y) => residentLevel(y) - y.targetLevel - (residentLevel(x) - x.targetLevel))
+    let needed = 0
+    for (const e of short) needed += chainBytes(e, e.targetLevel) - residentBytes(e)
+
+    // over budget, or textures on screen need the room: those with the most detail beyond their
+    // target give it back first
+    if (resident + needed > budget) {
+      const extra = all
+        .filter((e) => !e.busy && residentLevel(e) < e.targetLevel)
+        .map((e) => ({ e, saved: residentBytes(e) - chainBytes(e, e.targetLevel) }))
+        .sort((x, y) => y.saved - x.saved)
+      for (const { e, saved } of extra) {
+        if (resident + needed <= budget * FIT) break
+        this.lower(e, e.targetLevel)
+        resident -= saved
+      }
+    }
+
+    // raise the textures furthest below their target first
+    for (const e of short) {
+      if (this.inFlight >= MAX_FETCHES) break
+      const grow = chainBytes(e, e.targetLevel) - residentBytes(e)
+      if (resident + grow > budget) continue
+      resident += grow
+      this.raise(e, e.targetLevel)
+    }
+  }
+
+  /** Drops the levels above `k`; they are already in memory, so no fetch. */
+  private lower(e: Entry, k: number) {
+    const drop = k - residentLevel(e)
+    if (drop <= 0 || drop >= e.texture.mipmaps.length) return
+    this.swap(e, (e.texture.mipmaps as Level[]).slice(drop))
+  }
+
+  private raise(e: Entry, k: number) {
+    e.busy = true
+    this.inFlight++
+    fetch(e.url(levelEdge(e, k)))
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`${res.status} ${await res.text()}`)
+        const levels = parseCachedKtx2(await res.arrayBuffer())
+        // unloaded while it was fetched
+        if (entries.get(e.texture) === e) this.swap(e, levels.mipmaps)
+      })
+      .catch((err) => console.warn(`[texstream] ${e.texture.name}: ${(err as Error).message ?? err}`))
+      .finally(() => {
+        e.busy = false
+        this.inFlight--
+      })
+  }
+
+  /** Replaces the texture's chain. The GPU texture changes size, so it is created again. */
+  private swap(e: Entry, mipmaps: Level[]) {
+    const t = e.texture
+    e.swapping = true
+    try {
+      t.dispose()
+    } finally {
+      e.swapping = false
+    }
+    t.mipmaps = mipmaps
+    t.image = { width: mipmaps[0].width, height: mipmaps[0].height }
+    t.needsUpdate = true
+    changed?.()
+  }
+
+  dispose() {
+    changed = null
+  }
+}

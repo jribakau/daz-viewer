@@ -238,14 +238,23 @@ const cacheSources = new WeakMap<THREE.Texture, CacheSource>()
  * Fills `texture` from the Rust compressed texture cache: BC7 with a full mip chain, cooked on
  * first use. Materials already hold the texture, so it becomes a CompressedTexture in place
  * rather than being replaced. If the cache can't produce the file, `fallback` loads the source
- * image into it the usual way. Tracked by `manager`, so settled() waits for it.
+ * image into it the usual way. Tracked by `manager`, so settled() waits for it. `onLoaded` gets
+ * the size of the full cooked chain, which the URL's `max` may have trimmed.
  */
-export function loadCachedTexture(manager: THREE.LoadingManager, texture: THREE.Texture, cachedUrl: string, source: CacheSource, fallback: (into: THREE.Texture) => void) {
+export function loadCachedTexture(
+  manager: THREE.LoadingManager,
+  texture: THREE.Texture,
+  cachedUrl: string,
+  source: CacheSource,
+  fallback: (into: THREE.Texture) => void,
+  onLoaded?: (full: { width: number; height: number }) => void,
+) {
   manager.itemStart(cachedUrl)
   fetch(cachedUrl)
     .then(async (res) => {
       if (!res.ok) throw new Error(`${res.status} ${await res.text()}`)
       const levels = parseCachedKtx2(await res.arrayBuffer())
+      const [fw, fh] = (res.headers.get('X-Texture-Size') ?? '').split('x').map(Number)
       const t = texture as THREE.Texture & { isCompressedTexture: boolean; mipmaps: CompressedLevels['mipmaps'] }
       // a CompressedTexture in full, so clone() (the path tracer's atlas copies textures) makes one too
       Object.setPrototypeOf(t, THREE.CompressedTexture.prototype)
@@ -259,6 +268,7 @@ export function loadCachedTexture(manager: THREE.LoadingManager, texture: THREE.
       t.minFilter = THREE.LinearMipmapLinearFilter
       t.needsUpdate = true
       cacheSources.set(texture, source)
+      onLoaded?.(fw && fh ? { width: fw, height: fh } : { width: levels.width, height: levels.height })
     })
     .catch((e) => {
       // a missing file is reported by the fallback load like any other
