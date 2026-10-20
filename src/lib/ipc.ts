@@ -195,6 +195,26 @@ export function extOf(name: string): string {
   return i < 0 ? '' : base.slice(i + 1).toLowerCase()
 }
 
+/**
+ * The cooker's `mk=` query value (texcache.rs `Makeup`): a colour map at `color` (or the flat
+ * `tint`) laid over the cooked image (or the flat `factor`, when the image isn't the base) by
+ * `weightFactor` times a weight map at `weight`, in linear light. Sources are `<rootId>/<path>`.
+ */
+export function makeupParam(mk: { baseIsSource: boolean; factor: [number, number, number]; color: string | null; tint: [number, number, number]; weight: string | null; weightFactor: number }): string {
+  const rgb = (c: [number, number, number]) => c.map((v) => +v.toFixed(5)).join(',')
+  const src = (p: string | null) => (p === null ? '-' : encodeURIComponent(p))
+  return encodeURIComponent([mk.baseIsSource ? '1' : '0', src(mk.color), src(mk.weight), +mk.weightFactor.toFixed(5), rgb(mk.tint), rgb(mk.factor)].join('|'))
+}
+
+/** Another image (or a flat colour) blended over a texture by the cooker, in linear light. */
+export interface TextureBlend {
+  /** Library path of the image laid over; null for the flat `tint`. */
+  path: string | null
+  /** Linear colour the image is multiplied by. */
+  tint: [number, number, number]
+  weight: number
+}
+
 export function encodeRel(rel: string): string {
   return rel
     .replace(/\\/g, '/')
@@ -257,9 +277,14 @@ export class FolderSource implements AssetSource {
     return `${protocolBase()}/${this.rootId}/${encodeRel(rel)}`
   }
 
-  /** The image at `rel` from the compressed texture cache server at `base`, cooked on first request. */
-  cachedUrl(base: string, rel: string, opts: { srgb: boolean; flipY: boolean; maxSize: number }): string {
-    return `${base}/${this.rootId}/${encodeRel(rel)}?srgb=${+opts.srgb}&flip=${+opts.flipY}&max=${opts.maxSize}`
+  /** The image at `rel` from the compressed texture cache server at `base`, cooked on first request, with `blend` laid over it. */
+  cachedUrl(base: string, rel: string, opts: { srgb: boolean; flipY: boolean; maxSize: number; blend?: TextureBlend }): string {
+    let url = `${base}/${this.rootId}/${encodeRel(rel)}?srgb=${+opts.srgb}&flip=${+opts.flipY}&max=${opts.maxSize}`
+    if (opts.blend) {
+      const b = opts.blend
+      url += `&mk=${makeupParam({ baseIsSource: true, factor: [1, 1, 1], color: b.path ? `${this.rootId}/${b.path}` : null, tint: b.tint, weight: null, weightFactor: b.weight })}`
+    }
+    return url
   }
 
   /** Indexes every image under the folder so textures can be found by name. */

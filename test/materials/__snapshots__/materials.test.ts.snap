@@ -30,17 +30,8 @@ exports[`DSON materials > Body 1`] = `
   "emissiveIntensity": 1,
   "emissiveMap": null,
   "ior": 1.5,
-  "iray": {
-    "color": [
-      0.7874,
-      0.1005,
-      0.0509,
-    ],
-    "map": null,
-    "weight": 0.5,
-  },
   "layers": null,
-  "map": "BoxSkin_D.png (srgb)",
+  "map": "BoxSkin_D.png~BoxSkin_D.png@0.5x#e65940 (srgb)",
   "metalness": 0,
   "metalnessMap": null,
   "name": "Body",
@@ -53,13 +44,13 @@ exports[`DSON materials > Body 1`] = `
   "opacity": 1,
   "roughness": 0.45,
   "roughnessMap": null,
-  "sheen": 0.25,
+  "sheen": 0,
   "sheenColor": [
-    1,
-    0.6939,
-    0.5841,
+    0,
+    0,
+    0,
   ],
-  "sheenRoughness": 0.6,
+  "sheenRoughness": 1,
   "side": 0,
   "specularColor": [
     1,
@@ -67,21 +58,11 @@ exports[`DSON materials > Body 1`] = `
     1,
   ],
   "specularIntensity": 0.5,
-  "sss": {
-    "sssAmbient": 0.06,
-    "sssAttenuation": 0.6,
-    "sssColor": "#e65940",
-    "sssDistortion": 0.15,
-    "sssPower": 2,
-    "sssScale": 3.5,
-  },
-  "subsurface": null,
   "surface": null,
   "thickness": 0,
-  "thicknessColorNode": "set",
   "transmission": 0,
   "transparent": false,
-  "type": "MeshSSSNodeMaterial",
+  "type": "MeshPhysicalNodeMaterial",
 }
 `;
 
@@ -147,7 +128,7 @@ exports[`DSON materials > Cornea 1`] = `
   "thickness": 0,
   "transmission": 1,
   "transparent": true,
-  "type": "MeshPhysicalMaterial",
+  "type": "MeshPhysicalNodeMaterial",
 }
 `;
 
@@ -181,17 +162,8 @@ exports[`DSON materials > Face 1`] = `
   "emissiveIntensity": 1,
   "emissiveMap": null,
   "ior": 1.5,
-  "iray": {
-    "color": [
-      0.6921,
-      0.2508,
-      0.1481,
-    ],
-    "map": "FaceSSS.jpg (srgb)",
-    "weight": 0.75,
-  },
   "layers": null,
-  "map": "FaceD.jpg (srgb)",
+  "map": "FaceD.jpg~FaceSSS.jpg@0.75x#d9896b (srgb)",
   "metalness": 0,
   "metalnessMap": null,
   "name": "Face",
@@ -204,13 +176,13 @@ exports[`DSON materials > Face 1`] = `
   "opacity": 1,
   "roughness": 0.6,
   "roughnessMap": "FaceS.jpg",
-  "sheen": 0.25,
+  "sheen": 0,
   "sheenColor": [
-    1,
-    0.6939,
-    0.5841,
+    0,
+    0,
+    0,
   ],
-  "sheenRoughness": 0.6,
+  "sheenRoughness": 1,
   "side": 0,
   "specularColor": [
     1,
@@ -218,36 +190,11 @@ exports[`DSON materials > Face 1`] = `
     1,
   ],
   "specularIntensity": 1,
-  "sss": {
-    "sssAmbient": 0.06,
-    "sssAttenuation": 0.6,
-    "sssColor": "#d99980",
-    "sssDistortion": 0.15,
-    "sssPower": 2,
-    "sssScale": 4.25,
-  },
-  "subsurface": {
-    "direction": 0.25,
-    "scatter": [
-      0.7874,
-      0.3185,
-      0.214,
-    ],
-    "scatterDistance": 0.15,
-    "scatterMap": null,
-    "transmitted": [
-      0.3185,
-      0.0732,
-      0.0331,
-    ],
-    "transmittedDistance": 0.5,
-  },
   "surface": null,
   "thickness": 0,
-  "thicknessColorNode": "set",
   "transmission": 0,
   "transparent": false,
-  "type": "MeshSSSNodeMaterial",
+  "type": "MeshPhysicalNodeMaterial",
 }
 `;
 
@@ -281,15 +228,6 @@ exports[`DSON materials > Face PBR 1`] = `
   "emissiveIntensity": 1,
   "emissiveMap": null,
   "ior": 1.5,
-  "iray": {
-    "color": [
-      0.7874,
-      0.3185,
-      0.214,
-    ],
-    "map": "F81T.jpg (srgb)",
-    "weight": 0.5,
-  },
   "layers": {
     "detail": {
       "map": "Detail_NM.png",
@@ -319,7 +257,7 @@ exports[`DSON materials > Face PBR 1`] = `
       "weightMap": "F81MW.jpg",
     },
   },
-  "map": "F81D.jpg (srgb)",
+  "map": "F81D.jpg~F81T.jpg@0.5x#e69980 (srgb)",
   "metalness": 0,
   "metalnessMap": null,
   "name": "Face PBR",
@@ -338,13 +276,13 @@ exports[`DSON materials > Face PBR 1`] = `
   "opacity": 1,
   "roughness": 0.5,
   "roughnessMap": "F81S.jpg",
-  "sheen": 0.25,
+  "sheen": 0,
   "sheenColor": [
-    1,
-    0.6939,
-    0.5841,
+    0,
+    0,
+    0,
   ],
-  "sheenRoughness": 0.6,
+  "sheenRoughness": 1,
   "side": 0,
   "specularColor": [
     1,
@@ -352,21 +290,11 @@ exports[`DSON materials > Face PBR 1`] = `
     1,
   ],
   "specularIntensity": 0.51,
-  "sss": {
-    "sssAmbient": 0.06,
-    "sssAttenuation": 0.6,
-    "sssColor": "#e69980",
-    "sssDistortion": 0.15,
-    "sssPower": 2,
-    "sssScale": 3.5,
-  },
-  "subsurface": null,
   "surface": null,
   "thickness": 0,
-  "thicknessColorNode": "set",
   "transmission": 0,
   "transparent": false,
-  "type": "MeshSSSNodeMaterial",
+  "type": "MeshPhysicalNodeMaterial",
 }
 `;
 
@@ -432,7 +360,7 @@ exports[`DSON materials > Hair 1`] = `
   "thickness": 0,
   "transmission": 0,
   "transparent": false,
-  "type": "MeshPhysicalMaterial",
+  "type": "MeshPhysicalNodeMaterial",
 }
 `;
 
@@ -579,7 +507,7 @@ exports[`DSON materials > Panel 1`] = `
   "thickness": 0,
   "transmission": 0,
   "transparent": false,
-  "type": "MeshPhysicalMaterial",
+  "type": "MeshPhysicalNodeMaterial",
 }
 `;
 
@@ -645,7 +573,7 @@ exports[`DSON materials > Shirt 1`] = `
   "thickness": 0,
   "transmission": 0,
   "transparent": false,
-  "type": "MeshPhysicalMaterial",
+  "type": "MeshPhysicalNodeMaterial",
 }
 `;
 
@@ -679,17 +607,8 @@ exports[`DSON materials > Torso 1`] = `
   "emissiveIntensity": 1,
   "emissiveMap": null,
   "ior": 1.5,
-  "iray": {
-    "color": [
-      0.7874,
-      0.448,
-      0.3185,
-    ],
-    "map": null,
-    "weight": 0.6,
-  },
   "layers": null,
-  "map": "TorsoD.jpg (srgb)",
+  "map": "TorsoD.jpg~TorsoD.jpg@0.6x#e6b399 (srgb)",
   "metalness": 0,
   "metalnessMap": null,
   "name": "Torso",
@@ -700,15 +619,15 @@ exports[`DSON materials > Torso 1`] = `
     1,
   ],
   "opacity": 1,
-  "roughness": 0.65,
+  "roughness": 0.7,
   "roughnessMap": null,
-  "sheen": 0.25,
+  "sheen": 0,
   "sheenColor": [
-    1,
-    0.6939,
-    0.5841,
+    0,
+    0,
+    0,
   ],
-  "sheenRoughness": 0.6,
+  "sheenRoughness": 1,
   "side": 0,
   "specularColor": [
     1,
@@ -716,21 +635,11 @@ exports[`DSON materials > Torso 1`] = `
     1,
   ],
   "specularIntensity": 0.192,
-  "sss": {
-    "sssAmbient": 0.06,
-    "sssAttenuation": 0.6,
-    "sssColor": "#e6b399",
-    "sssDistortion": 0.15,
-    "sssPower": 2,
-    "sssScale": 3.8,
-  },
-  "subsurface": null,
   "surface": null,
   "thickness": 0,
-  "thicknessColorNode": "set",
   "transmission": 0,
   "transparent": false,
-  "type": "MeshSSSNodeMaterial",
+  "type": "MeshPhysicalNodeMaterial",
 }
 `;
 

@@ -5,6 +5,7 @@
   import Slider from './Slider.svelte'
   import { isSkin, readSkin, writeSkin, createSkinMaterial, type SkinParams } from '../lib/materials/skin'
   import { materialTextures } from '../lib/viewer/Textures'
+  import { surfaceOf } from '../lib/materials/surface'
 
   type PM = THREE.MeshPhysicalMaterial
 
@@ -190,7 +191,7 @@
           <Slider label="Light tint" value={skin.sssAttenuation} max={2} oninput={(v) => editSkin({ sssAttenuation: v })} />
           <p class="muted small">Scattering is a real-time effect. The path tracer renders skin with its base PBR values.</p>
         </div>
-      {:else}
+      {:else if !surfaceOf(mat)}
         <div class="section">
           <button onclick={makeSkin}>Convert to skin material</button>
         </div>

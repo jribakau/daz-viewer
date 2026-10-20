@@ -20,6 +20,7 @@
 
 import * as THREE from 'three/webgpu'
 import { parseCachedKtx2, materialTextures } from './Textures'
+import { makeupParam } from '../ipc'
 
 const TICK_MS = 250
 /** Long edge kept for textures nothing on screen uses. */
@@ -251,23 +252,18 @@ export function cookPath(t: THREE.Texture): string | null {
 
 /** The query that asks the cooker for `ops`; null when a source isn't streamed. */
 function cookQuery(ops: CookOps): string | null {
-  const source = (t: THREE.Texture | null | undefined) => {
-    if (!t) return '-'
-    const p = cookPath(t)
-    return p === null ? null : encodeURIComponent(p)
-  }
   let q = ops.ch ? `&ch=${ops.ch}` : ''
   if (ops.alpha) {
-    const a = source(ops.alpha)
+    const a = cookPath(ops.alpha)
     if (a === null) return null
-    q += `&alpha=${a}`
+    q += `&alpha=${encodeURIComponent(a)}`
   }
   if (ops.makeup) {
     const mk = ops.makeup
-    const color = source(mk.color), weight = source(mk.weight)
-    if (color === null || weight === null) return null
-    const rgb = (c: [number, number, number]) => c.map((v) => +v.toFixed(5)).join(',')
-    q += `&mk=${encodeURIComponent([mk.baseIsSource ? '1' : '0', color, weight, +mk.weightFactor.toFixed(5), rgb(mk.tint), rgb(mk.factor)].join('|'))}`
+    const path = (t: THREE.Texture | null) => (t ? cookPath(t) : null)
+    const color = path(mk.color), weight = path(mk.weight)
+    if ((mk.color && color === null) || (mk.weight && weight === null)) return null
+    q += `&mk=${makeupParam({ ...mk, color, weight })}`
   }
   return q
 }

@@ -9,14 +9,18 @@ import { classifySurface } from '../daz'
 import { readEmission } from '../../loaders/dson/emission'
 import type { DetailLayer, MakeupLayer } from '../layers'
 import type { DualLobe, GlossyLayer, ScalarMap, Subsurface, Surface } from '../surface'
+import type { TextureBlend } from '../../ipc'
 
 export interface Channel {
   value: unknown
   image: string | null
 }
 
-/** Loads a texture by library path; `srgb` says whether it holds colour. */
-export type TextureGetter = (path: string, srgb: boolean) => THREE.Texture | null
+/**
+ * Loads a texture by library path; `srgb` says whether it holds colour. With `blend`, the texture
+ * with another image laid over it by the cooker, or null where there is no cooker.
+ */
+export type TextureGetter = (path: string, srgb: boolean, blend?: TextureBlend) => THREE.Texture | null
 
 // memoised: the same few hundred channel names come up for every material of a scene
 const normed = new Map<string, string>()
@@ -116,15 +120,22 @@ export function parseDsonSurface(name: string, ch: Map<string, Channel>, tex: Te
 
   const transCh = find(ch, 'Translucency Weight')
   const transCol = find(ch, 'Translucency Color')
-  const translucency: Surface['translucency'] = transCh
-    ? {
-        weight: THREE.MathUtils.clamp(enabled('Translucency Enable') ? num(transCh, 0) : 0, 0, 1),
-        color: color(transCol),
-        map: transCol?.image ? tex(transCol.image, true) : null,
-        reflectanceTint: color(find(ch, 'SSS Reflectance Tint')) ?? white(),
-        subsurface: readSubsurface(ch, tex, pbrSkin, enabled),
-      }
-    : null
+  let translucency: Surface['translucency'] = null
+  if (transCh) {
+    const weight = THREE.MathUtils.clamp(enabled('Translucency Enable') ? num(transCh, 0) : 0, 0, 1)
+    const tint = color(transCol)
+    const reflectanceTint = color(find(ch, 'SSS Reflectance Tint')) ?? white()
+    // the colour of the light that comes back out, as the RTX export's thin-walled skin has it
+    const back = (tint ?? white()).clone().multiply(reflectanceTint)
+    translucency = {
+      weight,
+      color: tint,
+      map: transCol?.image ? tex(transCol.image, true) : null,
+      reflectanceTint,
+      subsurface: readSubsurface(ch, tex, pbrSkin, enabled),
+      blendedBase: weight > 0 && base?.image ? tex(base.image, true, { path: transCol?.image ?? base.image, tint: [back.r, back.g, back.b], weight }) : null,
+    }
+  }
 
   return {
     name,

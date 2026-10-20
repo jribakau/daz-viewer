@@ -90,12 +90,14 @@ export function describeMaterial(m: THREE.Material): Record<string, unknown> {
 /** A texture getter that makes stand-in textures named after their path, one per path and colour space. */
 export function stubTextures(): TextureGetter {
   const cache = new Map<string, THREE.Texture>()
-  return (path, srgb) => {
-    const key = `${path}|${srgb}`
+  return (path, srgb, blend) => {
+    const key = `${path}|${srgb}|${JSON.stringify(blend ?? null)}`
     let t = cache.get(key)
     if (!t) {
       t = new THREE.Texture()
-      t.name = path.split('/').pop() ?? path
+      const file = (p: string) => p.split('/').pop() ?? p
+      // a blended stand-in is named for both images, the weight and the tint
+      t.name = blend ? `${file(path)}~${blend.path ? file(blend.path) : 'flat'}@${blend.weight}x#${new THREE.Color(...blend.tint).getHexString()}` : file(path)
       t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace
       cache.set(key, t)
     }

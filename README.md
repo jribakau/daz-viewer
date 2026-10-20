@@ -2,7 +2,7 @@
 
 A desktop viewer for DAZ Studio figures and Blender models. It has two render modes that share one scene:
 
-- **Real-time**: physically based shading, HDRI lighting, soft shadows, ground-truth ambient occlusion (GTAO), temporal anti-aliasing and a subsurface skin shader. Runs at display refresh on an RTX 4080.
+- **Real-time**: physically based shading, HDRI lighting, soft shadows, ground-truth ambient occlusion (GTAO), temporal anti-aliasing, and DAZ skin with its translucent share baked into its colour (a subsurface shader for other figures). Runs at display refresh on an RTX 4080.
 - **Path trace**: progressive GPU path tracing with Open Image Denoise. It restarts at low resolution when the camera moves, like the Iray preview in DAZ Studio, and finishes a clean 256-sample frame in a few seconds.
 
 Built with Tauri 2, Svelte 5, three.js r186 (`WebGPURenderer`) and [three-gpu-pathtracer](https://github.com/gkjohnson/three-gpu-pathtracer) 0.0.27 (WebGPU backend).
@@ -101,7 +101,7 @@ Iray lights are glowing surfaces: a lamp's diffuser or a screen with a luminance
 
 Both modes share materials, lights and the environment. A few things differ:
 
-- Subsurface scattering on skin is a real-time effect. The path tracer renders skin with its base PBR values.
+- The real-time view shows DAZ skin with its translucent share blended into the base colour by the texture cooker, which matches the RTX view's colour cheaply; backlit glow and subsurface scattering are the path tracers' work. Figures without DAZ surface data get a real-time subsurface shader instead.
 - Playing an animation switches back to real-time. Pause on a frame and switch to path trace to render that pose.
 - Morph, pose and visibility changes rebuild the path tracer's scene, which takes a moment on large figures.
 - Toon "outline shell" meshes are skipped by the path tracer, which would otherwise treat them as walls around the model.

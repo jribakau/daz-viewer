@@ -95,15 +95,21 @@ export function textureGetter(library: AssetSource, ctx: LoadContext, opts: { te
   const texCache = new Map<string, THREE.Texture>()
   const cacheBase = opts.textureCache
   const cacheSource = cacheBase && library instanceof FolderSource ? library : null
-  return (path, srgb) => {
+  const normRel = (path: string) => {
     let rel = path
     try {
       rel = decodeURIComponent(path)
     } catch {
       /* already decoded */
     }
-    rel = rel.replace(/\\/g, '/').replace(/^\/+/, '')
-    const key = `${rel.toLowerCase()}|${srgb}`
+    return rel.replace(/\\/g, '/').replace(/^\/+/, '')
+  }
+  return (path, srgb, blend) => {
+    const rel = normRel(path)
+    // a blend is the cooker's work: without it there is none
+    if (blend && !cacheSource) return null
+    const over = blend ? { ...blend, path: blend.path ? normRel(blend.path) : null } : undefined
+    const key = `${rel.toLowerCase()}|${srgb}${over ? `|${over.path?.toLowerCase() ?? '-'}|${over.tint.map((v) => v.toFixed(4)).join(',')}|${over.weight.toFixed(4)}` : ''}`
     let t = texCache.get(key)
     if (!t) {
       const url = library.url(rel)
@@ -112,7 +118,7 @@ export function textureGetter(library: AssetSource, ctx: LoadContext, opts: { te
       const loader = (ctx.manager.getHandler(url) as unknown as ImageLoader | null) ?? texLoader
       if (cacheSource) {
         t = new THREE.Texture()
-        const at = (maxSize: number) => cacheSource.cachedUrl(cacheBase!, rel, { srgb, flipY: true, maxSize })
+        const at = (maxSize: number) => cacheSource.cachedUrl(cacheBase!, rel, { srgb, flipY: true, maxSize, blend: over })
         const tex = t
         loadCachedTexture(
           ctx.manager,
