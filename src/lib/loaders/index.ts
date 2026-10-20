@@ -10,6 +10,7 @@ import { applyDazPresets, looksLikeDazFigure } from '../materials/daz'
 import type { PoseRig } from '../pose/PoseRig'
 import type { LoadTimer } from '../perf'
 import type { DsonAttach, DsonResult } from './dson/figure'
+import { applyEmission, type SceneLighting } from './dson/emission'
 import type { Wardrobe } from '../wardrobe/Wardrobe'
 import { MorphSet } from '../morphs/MorphSet'
 import { loadGltf } from './gltf'
@@ -49,6 +50,8 @@ export interface RawLoad {
   rig?: PoseRig
   /** DSON: the figure and the items worn on it. */
   dson?: DsonResult
+  /** DSON: the camera exposure and environment the scene sets. */
+  lighting?: SceneLighting | null
 }
 
 export type ModelStats = { meshes: number; triangles: number; materials: number; textures: number; bones: number }
@@ -67,6 +70,8 @@ export interface LoadedModel {
   dson?: DsonResult
   /** DAZ figures loaded natively: what they wear, and putting clothing, hair and anatomy on. */
   wardrobe?: Wardrobe
+  /** DSON: the camera exposure and environment the scene sets. */
+  lighting?: SceneLighting | null
 }
 
 /** Counts meshes, triangles, materials, textures and bones under `root`. */
@@ -234,6 +239,10 @@ export async function loadModel(req: LoadRequest): Promise<LoadedModel> {
   }
   timer?.mark('bounds')
 
+  // Iray emitters: physical brightness from luminance and the scene's exposure, for the path tracers.
+  // Worn items aren't scaled to metres here; they take their figure's scale when put on.
+  if (ext === 'duf' || ext === 'dsf') applyEmission(root, raw.lighting ?? null, raw.unitsCm ? 1 : 0.01)
+
   progress('Optimising textures')
   const resized = await downsizeTextures(root, req.maxTextureSize)
   const warnings = [...ctx.warnings]
@@ -258,5 +267,6 @@ export async function loadModel(req: LoadRequest): Promise<LoadedModel> {
     isDazFigure,
     stats: modelStats(root),
     dson: raw.dson,
+    lighting: raw.lighting,
   }
 }

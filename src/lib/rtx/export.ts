@@ -347,7 +347,7 @@ export async function exportScene(viewer: Viewer, onProgress?: (msg: string) => 
     // sun: always exported, at zero intensity when off, so switching it on stays live
     const sun = viewer.lighting.sun
     if (forRtx) {
-      const light = new THREE.DirectionalLight(sun.color, sun.visible ? sun.intensity : 0)
+      const light = new THREE.DirectionalLight(sun.color, sun.visible && !viewer.sceneLightsOnly ? sun.intensity : 0)
       light.name = 'Sun'
       light.userData.fvId = sun.uuid
       light.position.copy(sun.position)
@@ -508,13 +508,15 @@ export function lookParameters(viewer: Viewer, L: LightingState): Record<string,
   // three rotates the environment about +Y; the renderer takes a glTF-order quaternion
   const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), THREE.MathUtils.degToRad(L.envRotation))
   const bg = new THREE.Color(L.backgroundColor) // linear working colour
+  // a scene that lights itself (Iray "Scene Only") renders with no environment
+  const dark = viewer.sceneLightsOnly
   return {
     envSystem: 1,
-    hdrIntensity: L.envIntensity,
+    hdrIntensity: dark ? 0 : L.envIntensity,
     envRotation: [q.x, q.y, q.z, q.w],
     hdrBlur: L.background === 'blurred' ? hdrBlur(L.backgroundBlur, viewer.scene.environment) : 0,
-    useSolidBackground: L.background === 'color',
-    solidBackgroundColor: [bg.r, bg.g, bg.b],
+    useSolidBackground: dark || L.background === 'color',
+    solidBackgroundColor: dark ? [0, 0, 0] : [bg.r, bg.g, bg.b],
     tmMethod: TONEMAP[r.toneMap],
     // three's ACES divides by 0.6 before the same curve fit; the renderer's doesn't
     tmExposure: r.toneMap === 'aces' ? r.exposure / 0.6 : r.exposure,

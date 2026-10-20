@@ -481,6 +481,11 @@ export class Viewer {
 
   // ---------------------------------------------------------------- model
 
+  /** The model is a DAZ scene that lights itself (Iray "Scene Only"): the path tracers drop the environment and sun. */
+  get sceneLightsOnly(): boolean {
+    return this.model?.lighting?.environmentMode === 3
+  }
+
   setModel(model: LoadedModel | null) {
     this.select(null)
     if (this.model) {
@@ -618,6 +623,7 @@ export class Viewer {
       if (this.animator.state.playing) this.animator.pause()
       if (this.selection) this.selection.visible = false
       if (!this.pathTrace) this.pathTrace = new PathTrace(this.renderer, this.ptOptions)
+      this.pathTrace.sceneLightsOnly = this.sceneLightsOnly
       if (this.ptDirty || !this.pathTrace.hasScene) this.buildPathTrace()
       else {
         this.pathTrace.updateEnvironment()
@@ -652,6 +658,7 @@ export class Viewer {
         try {
           if (this.disposed) return
           this.scene.updateMatrixWorld(true)
+          this.pathTrace!.sceneLightsOnly = this.sceneLightsOnly
           this.pathTrace!.setScene(this.scene, this.camera)
           this.ptDirty = false
         } catch (e) {

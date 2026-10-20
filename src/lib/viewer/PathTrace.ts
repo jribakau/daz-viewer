@@ -14,6 +14,7 @@ import * as THREE from 'three/webgpu'
 import { WebGPUPathTracer, OIDNDenoiser, FSRUpscaler } from 'three-gpu-pathtracer/webgpu'
 import { AtlasTexture } from 'three-gpu-pathtracer/src/webgpu/AtlasTexture.js'
 import { atlasTexture, setHeldElsewhere } from './TextureStreamer'
+import { withPhysicalEmission } from '../loaders/dson/emission'
 import { initUNetFromURL } from 'oidn-web'
 import { Upscaler } from '@pmndrs/upscaler'
 
@@ -196,6 +197,11 @@ export class PathTrace {
   private frameAvg = 16
   /** Bumped whenever accumulation restarts, so a sample count measured before it is dropped. */
   private generation = 0
+  /**
+   * The scene lights itself (Iray "Scene Only", a night interior): no environment or sun, only
+   * its emitters. Takes effect on the next build or environment update.
+   */
+  sceneLightsOnly = false
 
   /**
    * Tracer iterations per displayed frame. The wavefront backend advances every path by one
@@ -270,7 +276,8 @@ export class PathTrace {
     this.source = scene
     this.camera = camera
     this.rebuildProxy()
-    this.pt.setScene(this.proxy, camera)
+    // emitters at their physical brightness while the tracer reads the materials
+    withPhysicalEmission(scene, () => this.pt.setScene(this.proxy, camera))
     const o = this.opts
     this.pt.maxBounces = o.maxBounces
     this.pt.maxTransparentBounces = Math.max(8, o.maxBounces)
@@ -316,7 +323,7 @@ export class PathTrace {
     if (this.materialTimer) clearTimeout(this.materialTimer)
     const run = () => {
       this.materialTimer = null
-      this.pt.updateMaterials()
+      withPhysicalEmission(this.source!, () => this.pt.updateMaterials())
       this.reportAtlas()
       this.restarted()
     }
@@ -451,6 +458,8 @@ export class PathTrace {
     for (const child of [...this.proxy.children]) {
       if ((child as THREE.Light).isLight || child.userData.lightTarget) this.proxy.remove(child)
     }
+    // a scene that lights itself has only its emitters, no sun
+    if (this.sceneLightsOnly) return
     source.updateMatrixWorld(true)
     source.traverseVisible((o) => {
       const light = o as THREE.Light
@@ -473,6 +482,12 @@ export class PathTrace {
   private copyEnvironment() {
     const s = this.source!
     const p = this.proxy
+    if (this.sceneLightsOnly) {
+      p.environment = null
+      p.environmentIntensity = 0
+      p.background = new THREE.Color(0)
+      return
+    }
     p.environment = s.environment
     p.environmentIntensity = s.environmentIntensity
     p.environmentRotation.copy(s.environmentRotation)

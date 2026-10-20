@@ -206,7 +206,7 @@ export class RtxSync {
     const m = new THREE.Matrix4().lookAt(sun.position, sun.target.position, sun.up)
     const q = new THREE.Quaternion().setFromRotationMatrix(m)
     return [
-      { op: 'set_light', id, color: [sun.color.r, sun.color.g, sun.color.b], intensity: sun.visible ? sun.intensity : 0 },
+      { op: 'set_light', id, color: [sun.color.r, sun.color.g, sun.color.b], intensity: sun.visible && !viewer.sceneLightsOnly ? sun.intensity : 0 },
       { op: 'set_node', id, translation: sun.position.toArray(), rotation: [q.x, q.y, q.z, q.w] },
     ]
   }

@@ -93,6 +93,10 @@ The other renderers share the budget:
 - **RTX:** the glTF it loads points at the cooked KTX2 files, which the renderer reads straight from disk as BC7, so cached textures aren't decoded and re-encoded for it. Where glTF's conventions differ from three.js', the cooker keeps a converted variant: normal maps with green inverted, and roughness maps as metallic-roughness. Only materials that merge two images, alpha into base colour or a separate metalness map, are still decoded.
 - The atlas and RTX's copies count against the budget, which is why **Auto** can leave the textures everything but 4 GB of the card.
 
+### Lights in DAZ scenes
+
+Iray lights are glowing surfaces: a lamp's diffuser or a screen with a luminance in cd/m² (or lumens or watts), an emission colour or texture, and a colour temperature. The path tracer and RTX render them at that brightness and are lit by them; RTX samples them directly as area lights. Brightness depends on the scene's camera exposure, so the exposure value and film ISO are read from its Tonemapper Options. A scene set to Iray's **Scene Only** environment, such as the Office Lady night set, renders in the path tracer and RTX without the environment and sun. The real-time view stays a cheap preview: emitters show a plain glow and light nothing, and the Light tab's environment applies as usual. The conversion is `src/lib/loaders/dson/emission.ts`.
+
 ## Real-time vs path traced
 
 Both modes share materials, lights and the environment. A few things differ:

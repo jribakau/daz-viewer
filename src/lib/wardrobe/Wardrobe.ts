@@ -11,6 +11,7 @@ import { loadModel, modelStats, type LoadedModel, type LoadRequest } from '../lo
 import { boneMount, findBone, textureGetter, type DsonFigure, type DsonItem } from '../loaders/dson/figure'
 import { setHiddenPolygons } from '../loaders/dson/geometry'
 import { buildMaterial, collectChannels, collectImages, type Channel } from '../loaders/dson/materials'
+import { resolveEmission } from '../loaders/dson/emission'
 import type { Json } from '../loaders/dson/parse'
 import { createLoadContext, downsizeTextures, materialTextures } from '../viewer/Textures'
 import { fixColorSpaces } from '../materials/convert'
@@ -273,6 +274,7 @@ export class Wardrobe {
               collectChannels({ extra: [{ channels: [...chans.values()].map((c) => ({ channel: c })) }] }, ch, images, file)
               m = buildMaterial(names[i], ch, tex)
               m.userData.dsonChannels = ch
+              resolveEmission(m, old, this.model.root)
               perOld.set(names[i], m)
               materials++
             }

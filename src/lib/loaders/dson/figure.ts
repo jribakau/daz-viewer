@@ -18,6 +18,7 @@ import type { AssetSource } from '../../ipc'
 import { FolderSource, findFiles } from '../../ipc'
 import { loadCachedTexture } from '../../viewer/Textures'
 import { initialTextureSize, trackTexture } from '../../viewer/TextureStreamer'
+import { sceneLighting } from './emission'
 import { MorphSet, type MorphFollower } from '../../morphs/MorphSet'
 import { DsonStore, MissingFileError, parseRef, channelValue, vec3Channel, type Json } from './parse'
 import { baseProductFor, isBaseFigureFile, productsFor } from './products'
@@ -759,7 +760,7 @@ export async function loadDson(req: LoadRequest, ctx: LoadContext): Promise<RawL
   const mainRig = mainNode ? rigOf.get(mainNode) : undefined
   const figure: DsonFigure | null = !attach && mainNode && mainRig && body ? { library, group: instanceGroups.get(mainNode)!, rig: mainRig, body } : null
   // a wearable is built in figure space (cm) and goes under the figure, which is already scaled
-  return { root, animations: [], morphs, rig, materialsFinal: true, unitsCm: !attach, dson: { figure, items } }
+  return { root, animations: [], morphs, rig, materialsFinal: true, unitsCm: !attach, dson: { figure, items }, lighting: sceneLighting(doc) }
 }
 
 /**

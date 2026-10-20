@@ -7,6 +7,7 @@ import * as THREE from 'three/webgpu'
 import { parseRef, type Json } from './parse'
 import { createSkinMaterial } from '../../materials/skin'
 import { classifySurface } from '../../materials/daz'
+import { readEmission, temperatureTint } from './emission'
 
 export interface Channel {
   value: unknown
@@ -149,10 +150,16 @@ export function buildMaterial(name: string, ch: Map<string, Channel>, tex: Textu
     m.clearcoatRoughness = num(find(ch, 'Top Coat Roughness'), 0.1)
   }
 
-  const emit = color(find(ch, 'Emission Color', 'emission'))
+  // Iray emitters: brightness is resolved against the scene's exposure once the model is built
+  // (emission.ts); emission without an Iray luminance keeps a plain glow
+  const emitCh = find(ch, 'Emission Color', 'emission')
+  const emit = color(emitCh)
   if (emit && emit.r + emit.g + emit.b > 0.01) {
-    m.emissive.copy(emit)
-    m.emissiveIntensity = num(find(ch, 'Luminance'), 1) > 100 ? 2 : 1
+    const temperature = find(ch, 'Emission Temperature')
+    m.emissive.copy(emit).multiply(temperatureTint(num(temperature, 6500)))
+    if (emitCh?.image) m.emissiveMap = tex(emitCh.image, true)
+    const e = readEmission(find(ch, 'Luminance'), find(ch, 'Luminance Units'), find(ch, 'Two Sided Light'))
+    if (e) m.userData.emission = e
   }
 
   if (m.alphaMap || (m.opacity < 1 && !m.transparent)) {

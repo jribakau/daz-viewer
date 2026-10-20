@@ -4,6 +4,7 @@
 
 import * as THREE from 'three/webgpu'
 import { isSkin, readSkin } from '../materials/skin'
+import { physicalEmission } from '../loaders/dson/emission'
 
 /** glTF extensions the stock GLTFExporter has no writer for; RtxMaterialsPlugin writes them. */
 export interface RtxExtras {
@@ -85,6 +86,8 @@ function copyProps(from: THREE.Material, to: THREE.MeshPhysicalMaterial) {
 export function prepareMaterial(src: THREE.Material): { material: THREE.MeshPhysicalMaterial; extras: RtxExtras } {
   const m = new THREE.MeshPhysicalMaterial({ name: src.name })
   copyProps(src, m)
+  // Iray emitters at their physical brightness; the real-time view shows a plain glow
+  m.emissiveIntensity = physicalEmission(src)
   const s = src as THREE.MeshPhysicalMaterial
 
   // alpha: hashed (DAZ hair, lashes) and cutouts become MASK, blended stays BLEND

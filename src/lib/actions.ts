@@ -205,6 +205,8 @@ async function runLoad(source: AssetSource, rel: string, extraFallbacks: AssetSo
     app.selected = null
     app.bump()
     if (model.isDazFigure) app.notify('DAZ figure detected: skin, eye and hair presets applied')
+    // Iray "Scene Only": the scene lights itself (a night interior)
+    if (model.lighting?.environmentMode === 3) app.notify(`${model.name} lights itself, as set in DAZ Studio: path tracing and RTX render it without the environment and sun.`, 'info', 9000)
     for (const w of model.warnings.slice(0, 6)) app.notify(w, 'warn', 8000)
     if (model.warnings.length > 6) app.notify(`${model.warnings.length - 6} more warnings in the console`, 'warn', 8000)
     model.warnings.forEach((w) => console.warn(w))
