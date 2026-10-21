@@ -122,6 +122,19 @@ function bowtie(): Omit<TestMesh, 'name' | 'level' | 'boundary'> {
   return { positions, uvs, faces }
 }
 
+/** Three fins on one spine: an edge shared by three faces, which OpenSubdiv treats as non-manifold. */
+function fins(): Omit<TestMesh, 'name' | 'level' | 'boundary'> {
+  const positions = [[0, 0, 0], [0, 1, 0], [1, 1, 0], [1, 0, 0], [-1, 0, 0.1], [-1, 1, 0], [0.1, 0, 1], [0, 1, 1]]
+  const uvs = positions.map((p) => [(p[0] + 1) / 2, (p[1] + p[2]) / 2])
+  const faces = [
+    { v: [0, 1, 2, 3], uv: [0, 1, 2, 3] },
+    { v: [1, 0, 4, 5], uv: [1, 0, 4, 5] },
+    // against the first face's direction, like the second: only the count of faces makes the spine non-manifold
+    { v: [1, 0, 6, 7], uv: [1, 0, 6, 7] },
+  ]
+  return { positions, uvs, faces }
+}
+
 export const MESHES: TestMesh[] = [
   { name: 'cube', level: 2, boundary: 'edges', ...cube() },
   { name: 'grid with a seam', level: 2, boundary: 'edges', ...grid(4) },
@@ -130,4 +143,5 @@ export const MESHES: TestMesh[] = [
   { name: 'mixed faces, sharp corners', level: 2, boundary: 'edges-and-corners', ...mixed() },
   { name: 'tube with a pole', level: 2, boundary: 'edges', ...tube(6, 2) },
   { name: 'bowtie', level: 2, boundary: 'edges', ...bowtie() },
+  { name: 'fins', level: 2, boundary: 'edges', ...fins() },
 ]

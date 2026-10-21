@@ -62,6 +62,40 @@ describe('refinement helpers', () => {
     // and it only lists vertices the deltas reach
     expect(sparse.indices.length).toBeLessThan(r.vertexCount)
   })
+  it('sparse refinement of a few vertices and of most of them both equal dense refinement', () => {
+    // a 30 x 30 grid: a few listed vertices reach few refined rows, most of them reach most rows
+    const n = 30
+    const faceStart = [0], faceVerts: number[] = []
+    for (let j = 0; j < n; j++)
+      for (let i = 0; i < n; i++) {
+        faceVerts.push(j * (n + 1) + i, j * (n + 1) + i + 1, (j + 1) * (n + 1) + i + 1, (j + 1) * (n + 1) + i)
+        faceStart.push(faceVerts.length)
+      }
+    const nv = (n + 1) * (n + 1)
+    const grid = refine({ vertexCount: nv, faceStart: Int32Array.from(faceStart), faceVerts: Int32Array.from(faceVerts) }, 2, 'edges')
+    for (const idx of [[40, 41, 300, 900], Array.from({ length: nv }, (_, v) => v).filter((v) => v % 7)]) {
+      const deltas = Float32Array.from(idx.flatMap((v) => [Math.sin(v), Math.cos(v), (v % 5) - 2]))
+      const dense = new Float32Array(nv * 3)
+      idx.forEach((v, i) => dense.set(deltas.subarray(i * 3, i * 3 + 3), v * 3))
+      const full = refineDense(grid, dense, 3)
+      const sparse = refineSparse(grid, idx, deltas, 3)
+      // listed in order, each once
+      for (let i = 1; i < sparse.indices.length; i++) expect(sparse.indices[i]).toBeGreaterThan(sparse.indices[i - 1])
+      const back = new Float32Array(full.length)
+      sparse.indices.forEach((v, i) => back.set(sparse.data.subarray(i * 3, i * 3 + 3), v * 3))
+      close(back, full, 1e-6)
+    }
+  })
+
+  it('lists each parent once per stencil row', () => {
+    for (const mesh of MESHES)
+      for (const s of refine(cageOf(mesh), mesh.level, mesh.boundary).levels)
+        for (let row = 0; row + 1 < s.rowStart.length; row++) {
+          const cols = Array.from(s.col.subarray(s.rowStart[row], s.rowStart[row + 1]))
+          expect(new Set(cols).size).toBe(cols.length)
+        }
+  })
+
   it('every quad knows its cage face', () => {
     expect(r.quadParent.length).toBe(r.quads.length / 4)
     expect(Math.max(...r.quadParent)).toBe(m.faces.length - 1)

@@ -79,7 +79,7 @@ Figures opened as `.duf` get a **Pose** tab: a slider for every movable bone cha
 
 **Render › Geometry › Subdivision** smooths DAZ figures and clothing as DAZ Studio does: Catmull-Clark subdivision with OpenSubdiv's rules (sharp boundary edges, UVs kept in place only at UV corners), at level 1 or 2. DAZ Studio renders figures at level 2. It is off by default and applies to the next model you load. Only meshes DSON marks as SubD are subdivided, so strand hair cards and props modelled as polygons keep their shape.
 
-The refined vertices are numbered as OpenSubdiv numbers them, level by level. `test/subdiv` checks positions, quads and UVs against OpenSubdiv's own output on meshes with UV seams, open boundaries, triangles, n-gons, poles and a non-manifold vertex. Morphs, joint correctives, fitting to the body and rigidity all work on the base mesh and are refined with the same stencils, so they behave exactly as without subdivision.
+The refined vertices are numbered as OpenSubdiv numbers them, level by level. `test/subdiv` checks positions, quads and UVs against OpenSubdiv's own output on meshes with UV seams, open boundaries, triangles, n-gons, poles, a non-manifold vertex and an edge shared by three faces. Morphs, joint correctives, fitting to the body and rigidity all work on the base mesh and are refined with the same stencils, so they behave exactly as without subdivision.
 
 Differences from DAZ Studio:
 

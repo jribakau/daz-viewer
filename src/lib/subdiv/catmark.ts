@@ -72,46 +72,44 @@ interface Level {
   values: Float32Array | null
 }
 
-function csr(count: number, n: number, each: (emit: (key: number, value: number, extra?: number) => void) => void): { start: Int32Array; items: Int32Array; extra: Int32Array } {
-  const start = new Int32Array(count + 1)
-  each((k) => start[k + 1]++)
-  for (let i = 0; i < count; i++) start[i + 1] += start[i]
-  const fill = start.slice(0, count)
-  const items = new Int32Array(n)
-  const extra = new Int32Array(n)
-  each((k, v, x) => {
-    const at = fill[k]++
-    items[at] = v
-    extra[at] = x ?? 0
-  })
-  return { start, items, extra }
+/** Prefix sums of per-key counts (in `start[k + 1]`), in place; returns a copy of the starts to fill from. */
+function starts(start: Int32Array): Int32Array {
+  for (let i = 1; i < start.length; i++) start[i] += start[i - 1]
+  return start.slice(0, start.length - 1)
 }
 
-/** Fills the derived relations (edge-faces, vertex-faces, vertex-edges) from faces, face-edges and edge-vertices. */
+/**
+ * Fills the derived relations (edge-faces, vertex-faces, vertex-edges) from faces, face-edges and
+ * edge-vertices. Each list is in the order its items are met: faces in order, corners in order.
+ */
 function relate(l: Omit<Level, 'edgeFaceStart' | 'edgeFaces' | 'vertFaceStart' | 'vertFaces' | 'vertFaceCorner' | 'vertEdgeStart' | 'vertEdges'>): Level {
   const corners = l.faceVerts.length
-  const ef = csr(l.ne, corners, (emit) => {
-    for (let f = 0; f < l.nf; f++) for (let c = l.faceStart[f]; c < l.faceStart[f + 1]; c++) emit(l.faceEdges[c], f)
-  })
-  const vf = csr(l.nv, corners, (emit) => {
-    for (let f = 0; f < l.nf; f++) for (let c = l.faceStart[f]; c < l.faceStart[f + 1]; c++) emit(l.faceVerts[c], f, c - l.faceStart[f])
-  })
-  const ve = csr(l.nv, l.ne * 2, (emit) => {
-    for (let e = 0; e < l.ne; e++) {
-      emit(l.edgeVerts[2 * e], e)
-      emit(l.edgeVerts[2 * e + 1], e)
-    }
-  })
-  return {
-    ...l,
-    edgeFaceStart: ef.start,
-    edgeFaces: ef.items,
-    vertFaceStart: vf.start,
-    vertFaces: vf.items,
-    vertFaceCorner: vf.extra,
-    vertEdgeStart: ve.start,
-    vertEdges: ve.items,
+  const { nf, nv, ne, faceStart, faceVerts, faceEdges, edgeVerts } = l
+  const edgeFaceStart = new Int32Array(ne + 1)
+  const vertFaceStart = new Int32Array(nv + 1)
+  const vertEdgeStart = new Int32Array(nv + 1)
+  for (let c = 0; c < corners; c++) {
+    edgeFaceStart[faceEdges[c] + 1]++
+    vertFaceStart[faceVerts[c] + 1]++
   }
+  for (let i = 0; i < ne * 2; i++) vertEdgeStart[edgeVerts[i] + 1]++
+  const ef = starts(edgeFaceStart), vf = starts(vertFaceStart), ve = starts(vertEdgeStart)
+  const edgeFaces = new Int32Array(corners)
+  const vertFaces = new Int32Array(corners)
+  const vertFaceCorner = new Int32Array(corners)
+  for (let f = 0; f < nf; f++)
+    for (let c = faceStart[f]; c < faceStart[f + 1]; c++) {
+      edgeFaces[ef[faceEdges[c]]++] = f
+      const at = vf[faceVerts[c]]++
+      vertFaces[at] = f
+      vertFaceCorner[at] = c - faceStart[f]
+    }
+  const vertEdges = new Int32Array(ne * 2)
+  for (let e = 0; e < ne; e++) {
+    vertEdges[ve[edgeVerts[2 * e]]++] = e
+    vertEdges[ve[edgeVerts[2 * e + 1]]++] = e
+  }
+  return { ...l, edgeFaceStart, edgeFaces, vertFaceStart, vertFaces, vertFaceCorner, vertEdgeStart, vertEdges }
 }
 
 /** The faces around a manifold vertex in order, each with its corner; null when they don't form one fan. */
@@ -166,7 +164,9 @@ function baseLevel(m: CageMesh, boundaryMode: BoundaryInterpolation): Level {
   const faceEdges = new Int32Array(m.faceVerts.length)
   const edgeVerts: number[] = []
   const edgeNm: number[] = []
-  const edgeFaces: number[][] = []
+  // per edge, how many faces use it and the last one: all the build needs to know of its faces
+  const edgeFaceCount: number[] = []
+  const edgeLastFace: number[] = []
   const firstEdge = new Map<number, number>()
   for (let f = 0; f < nf; f++) {
     const fs = m.faceStart[f], size = m.faceStart[f + 1] - fs
@@ -176,25 +176,26 @@ function baseLevel(m: CageMesh, boundaryMode: BoundaryInterpolation): Level {
       let e = v0 !== v1 ? (firstEdge.get(key) ?? -1) : -1
       let newIsNm = v0 === v1
       if (e >= 0) {
-        const faces = edgeFaces[e]
-        if (faces[faces.length - 1] === f) {
+        if (edgeLastFace[e] === f) {
           edgeNm[e] = 1
           newIsNm = true
           e = -1
-        } else if (faces.length > 1 || v0 === edgeVerts[2 * e]) edgeNm[e] = 1
+        } else if (edgeFaceCount[e] > 1 || v0 === edgeVerts[2 * e]) edgeNm[e] = 1
       }
       if (e < 0) {
-        e = edgeFaces.length
+        e = edgeFaceCount.length
         edgeVerts.push(v0, v1)
         edgeNm.push(newIsNm ? 1 : 0)
-        edgeFaces.push([])
+        edgeFaceCount.push(0)
+        edgeLastFace.push(-1)
         if (v0 !== v1 && !firstEdge.has(key)) firstEdge.set(key, e)
       }
-      edgeFaces[e].push(f)
+      edgeFaceCount[e]++
+      edgeLastFace[e] = f
       faceEdges[fs + i] = e
     }
   }
-  const ne = edgeFaces.length
+  const ne = edgeFaceCount.length
   const l = relate({
     nv,
     nf,
@@ -227,35 +228,47 @@ function baseLevel(m: CageMesh, boundaryMode: BoundaryInterpolation): Level {
 // ------------------------------------------------------------------------------------------------
 // rules
 
-/** Accumulates one stencil row, merging repeated columns. */
+/**
+ * Accumulates one stencil row, merging repeated columns: a parent's slot is looked up, not
+ * searched for. Columns keep the order they were first added in, and weights sum in doubles.
+ */
 class Row {
-  cols: number[] = []
-  weights: number[] = []
-  add(col: number, w: number) {
-    const i = this.cols.indexOf(col)
-    if (i >= 0) this.weights[i] += w
-    else {
-      this.cols.push(col)
-      this.weights.push(w)
-    }
-  }
-  clear() {
-    this.cols.length = 0
-    this.weights.length = 0
-  }
-}
+  cols: Int32Array
+  weights = new Float64Array(64)
+  n = 0
+  /** Per parent vertex: its place in the row, valid while `stamp` holds this row's number. */
+  private slot: Int32Array
+  private stamp: Int32Array
+  private id = 1
 
-/** Corner, crease or smooth, from the vertex's sharpness and its sharp edges; for a crease, the two vertices across them. */
-function vertexRule(l: Level, v: number): { rule: 'corner' } | { rule: 'crease'; a: number; b: number } | { rule: 'smooth' } {
-  if (l.vertSharp[v]) return { rule: 'corner' }
-  const ends: number[] = []
-  for (let k = l.vertEdgeStart[v]; k < l.vertEdgeStart[v + 1]; k++) {
-    const e = l.vertEdges[k]
-    if (l.edgeSharp[e]) ends.push(l.edgeVerts[2 * e] === v ? l.edgeVerts[2 * e + 1] : l.edgeVerts[2 * e])
+  constructor(parents: number) {
+    this.cols = new Int32Array(64)
+    this.slot = new Int32Array(parents)
+    this.stamp = new Int32Array(parents)
   }
-  if (ends.length > 2) return { rule: 'corner' }
-  if (ends.length === 2) return { rule: 'crease', a: ends[0], b: ends[1] }
-  return { rule: 'smooth' }
+
+  add(col: number, w: number) {
+    if (this.stamp[col] === this.id) {
+      this.weights[this.slot[col]] += w
+      return
+    }
+    if (this.n === this.cols.length) {
+      const c = new Int32Array(this.n * 2), x = new Float64Array(this.n * 2)
+      c.set(this.cols)
+      x.set(this.weights)
+      this.cols = c
+      this.weights = x
+    }
+    this.stamp[col] = this.id
+    this.slot[col] = this.n
+    this.cols[this.n] = col
+    this.weights[this.n++] = w
+  }
+
+  clear() {
+    this.n = 0
+    this.id++
+  }
 }
 
 function addFaceCenter(l: Level, f: number, w: number, row: Row) {
@@ -319,9 +332,9 @@ function refineLevel(p: Level): { child: Level; stencils: Stencils } {
   let cols = new Int32Array(cnv * 8)
   let weights = new Float32Array(cnv * 8)
   let used = 0
-  const row = new Row()
+  const row = new Row(nv)
   const emit = (r: number) => {
-    const n = row.cols.length
+    const n = row.n
     if (used + n > cols.length) {
       const grow = (cols.length + n) * 2
       const c2 = new Int32Array(grow), w2 = new Float32Array(grow)
@@ -387,18 +400,21 @@ function refineLevel(p: Level): { child: Level; stencils: Stencils } {
       const jPrev = j ? j - 1 : size - 1
       const corner = p.faceVerts[fs + j]
       const ePrev = p.faceEdges[fs + jPrev], eNext = p.faceEdges[fs + j]
-      const v = [vChild(corner), eChild(eNext), fChild(f), eChild(ePrev)]
-      const prevVerts = [p.edgeVerts[2 * ePrev], p.edgeVerts[2 * ePrev + 1]]
-      const nextVerts = [p.edgeVerts[2 * eNext], p.edgeVerts[2 * eNext + 1]]
-      const cornerInPrev = prevVerts[0] !== prevVerts[1] ? (prevVerts[0] !== corner ? 1 : 0) : 1
-      const cornerInNext = nextVerts[0] !== nextVerts[1] ? (nextVerts[0] !== corner ? 1 : 0) : 0
-      const e = [edgeChildEdge(eNext, cornerInNext), faceChildEdge(f, j), faceChildEdge(f, jPrev), edgeChildEdge(ePrev, cornerInPrev)]
+      const p0 = p.edgeVerts[2 * ePrev], p1 = p.edgeVerts[2 * ePrev + 1]
+      const n0 = p.edgeVerts[2 * eNext], n1 = p.edgeVerts[2 * eNext + 1]
+      const cornerInPrev = p0 !== p1 ? (p0 !== corner ? 1 : 0) : 1
+      const cornerInNext = n0 !== n1 ? (n0 !== corner ? 1 : 0) : 0
       // a quad's children are rotated so child j starts at corner j; other faces' all start at their corner
       const rot = size === 4 ? j : 0
-      for (let k = 0; k < 4; k++) {
-        faceVerts[cf * 4 + ((k + rot) % 4)] = v[k]
-        faceEdges[cf * 4 + ((k + rot) % 4)] = e[k]
-      }
+      const o0 = cf * 4 + (rot & 3), o1 = cf * 4 + ((rot + 1) & 3), o2 = cf * 4 + ((rot + 2) & 3), o3 = cf * 4 + ((rot + 3) & 3)
+      faceVerts[o0] = vChild(corner)
+      faceVerts[o1] = eChild(eNext)
+      faceVerts[o2] = fChild(f)
+      faceVerts[o3] = eChild(ePrev)
+      faceEdges[o0] = edgeChildEdge(eNext, cornerInNext)
+      faceEdges[o1] = faceChildEdge(f, j)
+      faceEdges[o2] = faceChildEdge(f, jPrev)
+      faceEdges[o3] = edgeChildEdge(ePrev, cornerInPrev)
     }
   }
 
@@ -438,26 +454,28 @@ function refineLevel(p: Level): { child: Level; stencils: Stencils } {
 function refineValues(p: Level, c: Level) {
   const fv = p.faceValues!, pv = p.values!
   const { nv, nf, ne } = p
-  const at = (f: number, j: number) => fv[p.faceStart[f] + j]
 
-  // the value at each end of each edge, per face; an edge whose faces disagree is a seam
-  const edgeEndValues = (e: number, k: number): [number, number] => {
+  // the value at each end of an edge, as one of its faces has them; an edge whose faces disagree is a seam
+  const ends = new Int32Array(2)
+  const edgeEndValues = (e: number, k: number) => {
     const f = p.edgeFaces[k], fs = p.faceStart[f], size = p.faceStart[f + 1] - fs
     let j = 0
     while (j < size && p.faceEdges[fs + j] !== e) j++
-    const v0 = p.faceVerts[fs + j]
     const a = fv[fs + j], b = fv[fs + ((j + 1) % size)]
-    return v0 === p.edgeVerts[2 * e] ? [a, b] : [b, a]
+    const forward = p.faceVerts[fs + j] === p.edgeVerts[2 * e]
+    ends[0] = forward ? a : b
+    ends[1] = forward ? b : a
   }
   const seam = new Uint8Array(ne)
   const mismatch = new Uint8Array(nv)
   for (let e = 0; e < ne; e++) {
     const s = p.edgeFaceStart[e], n = p.edgeFaceStart[e + 1] - s
     if (n < 2) continue
-    const [a0, b0] = edgeEndValues(e, s)
+    edgeEndValues(e, s)
+    const a0 = ends[0], b0 = ends[1]
     for (let k = s + 1; k < s + n; k++) {
-      const [a, b] = edgeEndValues(e, k)
-      if (a !== a0 || b !== b0) seam[e] = 1
+      edgeEndValues(e, k)
+      if (ends[0] !== a0 || ends[1] !== b0) seam[e] = 1
     }
     if (seam[e]) mismatch[p.edgeVerts[2 * e]] = mismatch[p.edgeVerts[2 * e + 1]] = 1
   }
@@ -468,10 +486,18 @@ function refineValues(p: Level, c: Level) {
     if (!mismatch[v] && faces === 1 && edges > faces && !p.vertSharp[v]) mismatch[v] = 1
   }
 
-  const out: number[] = []
+  // the child values, two each, grown as needed
+  let out = new Float64Array(Math.max(64, (nv + nf + ne) * 2))
+  let count = 0
   const push = (u: number, v: number) => {
-    out.push(u, v)
-    return out.length / 2 - 1
+    if (count * 2 + 2 > out.length) {
+      const grown = new Float64Array(out.length * 2)
+      grown.set(out)
+      out = grown
+    }
+    out[count * 2] = u
+    out[count * 2 + 1] = v
+    return count++
   }
   // every face's centre in UV space
   const centers = new Float32Array(nf * 2)
@@ -490,34 +516,45 @@ function refineValues(p: Level, c: Level) {
   const vertSingle = new Int32Array(nv).fill(-1)
   const vertValue = new Map<number, number>() // (seam vertex, parent value) -> child value
   const keyOf = (v: number, value: number) => v * 4294967296 + value
+  // the value at the far end of an edge from v, along the edge
+  const farValue = (v: number, e: number) => {
+    edgeEndValues(e, p.edgeFaceStart[e])
+    return p.edgeVerts[2 * e] === v ? ends[1] : ends[0]
+  }
   for (let v = 0; v < nv; v++) {
     const s = p.vertFaceStart[v], n = p.vertFaceStart[v + 1] - s
     if (!n) continue
     if (!mismatch[v]) {
       const value = fv[p.faceStart[p.vertFaces[s]] + p.vertFaceCorner[s]]
-      // the vertex's own rule on the UVs; the far end of an edge has one value along the edge
-      const r = vertexRule(p, v)
+      // the vertex's own rule on the UVs: a corner stays, a crease follows its two sharp edges
+      let sharpEdges = 0
+      for (let k = p.vertEdgeStart[v]; k < p.vertEdgeStart[v + 1]; k++) if (p.edgeSharp[p.vertEdges[k]]) sharpEdges++
       let u = 0, w = 0
-      const add = (x: number, k: number) => {
-        u += pv[2 * x] * k
-        w += pv[2 * x + 1] * k
-      }
-      const farValue = (e: number) => {
-        const [a, b] = edgeEndValues(e, p.edgeFaceStart[e])
-        return p.edgeVerts[2 * e] === v ? b : a
-      }
-      if (r.rule === 'corner') add(value, 1)
-      else if (r.rule === 'crease') {
-        for (let k = p.vertEdgeStart[v]; k < p.vertEdgeStart[v + 1]; k++) if (p.edgeSharp[p.vertEdges[k]]) add(farValue(p.vertEdges[k]), 0.125)
-        add(value, 0.75)
+      if (p.vertSharp[v] || sharpEdges > 2) {
+        u += pv[2 * value]
+        w += pv[2 * value + 1]
+      } else if (sharpEdges === 2) {
+        for (let k = p.vertEdgeStart[v]; k < p.vertEdgeStart[v + 1]; k++) {
+          if (!p.edgeSharp[p.vertEdges[k]]) continue
+          const x = farValue(v, p.vertEdges[k])
+          u += pv[2 * x] * 0.125
+          w += pv[2 * x + 1] * 0.125
+        }
+        u += pv[2 * value] * 0.75
+        w += pv[2 * value + 1] * 0.75
       } else {
         const k2 = 1 / (n * n)
         for (let k = s; k < s + n; k++) {
           u += centers[2 * p.vertFaces[k]] * k2
           w += centers[2 * p.vertFaces[k] + 1] * k2
         }
-        for (let k = p.vertEdgeStart[v]; k < p.vertEdgeStart[v + 1]; k++) add(farValue(p.vertEdges[k]), k2)
-        add(value, (n - 2) / n)
+        for (let k = p.vertEdgeStart[v]; k < p.vertEdgeStart[v + 1]; k++) {
+          const x = farValue(v, p.vertEdges[k])
+          u += pv[2 * x] * k2
+          w += pv[2 * x + 1] * k2
+        }
+        u += pv[2 * value] * ((n - 2) / n)
+        w += pv[2 * value + 1] * ((n - 2) / n)
       }
       vertSingle[v] = push(u, w)
       continue
@@ -535,12 +572,14 @@ function refineValues(p: Level, c: Level) {
     if (!n) continue
     if (seam[e]) {
       for (let k = s; k < s + n; k++) {
-        const [a, b] = edgeEndValues(e, k)
+        edgeEndValues(e, k)
+        const a = ends[0], b = ends[1]
         edgeValue.set(keyOf(e, p.edgeFaces[k]), push((pv[2 * a] + pv[2 * b]) / 2, (pv[2 * a + 1] + pv[2 * b + 1]) / 2))
       }
       continue
     }
-    const [a, b] = edgeEndValues(e, s)
+    edgeEndValues(e, s)
+    const a = ends[0], b = ends[1]
     let u = 0, w = 0
     if (p.edgeSharp[e]) {
       u = (pv[2 * a] + pv[2 * b]) / 2
@@ -566,14 +605,15 @@ function refineValues(p: Level, c: Level) {
       const cf = fs + j
       const jPrev = j ? j - 1 : size - 1
       const corner = p.faceVerts[fs + j]
-      const vertexChild = vertSingle[corner] >= 0 ? vertSingle[corner] : vertValue.get(keyOf(corner, at(f, j)))!
-      const vals = [vertexChild, valueOfEdge(p.faceEdges[fs + j], f), faceValue[f], valueOfEdge(p.faceEdges[fs + jPrev], f)]
       const rot = size === 4 ? j : 0
-      for (let k = 0; k < 4; k++) cfv[cf * 4 + ((k + rot) % 4)] = vals[k]
+      cfv[cf * 4 + (rot & 3)] = vertSingle[corner] >= 0 ? vertSingle[corner] : vertValue.get(keyOf(corner, fv[fs + j]))!
+      cfv[cf * 4 + ((rot + 1) & 3)] = valueOfEdge(p.faceEdges[fs + j], f)
+      cfv[cf * 4 + ((rot + 2) & 3)] = faceValue[f]
+      cfv[cf * 4 + ((rot + 3) & 3)] = valueOfEdge(p.faceEdges[fs + jPrev], f)
     }
   }
   c.faceValues = cfv
-  c.values = Float32Array.from(out)
+  c.values = Float32Array.from(out.subarray(0, count * 2))
 }
 
 /**
@@ -659,7 +699,8 @@ function seamVertexValues(p: Level, v: number, seam: Uint8Array): Map<number, [n
 export function refine(cage: CageMesh, levels: number, boundary: BoundaryInterpolation = 'edges'): Refinement {
   let l = baseLevel(cage, boundary)
   const stencils: Stencils[] = []
-  let parent = new Int32Array(l.nf).map((_, i) => i)
+  let parent = new Int32Array(l.nf)
+  for (let f = 0; f < l.nf; f++) parent[f] = f
   for (let k = 0; k < levels; k++) {
     const r = refineLevel(l)
     stencils.push(r.stencils)
@@ -719,22 +760,28 @@ export function refineSparse(r: Refinement, indices: ArrayLike<number>, data: Fl
     const t = transposeOf(s)
     // scratch kept with the level and cleared after use: morphs refine one after another, hundreds at a load
     const sc = scratchOf(s, width)
-    const { parent, has, touched } = sc
+    const { parent, has, touched, found } = sc
     for (let i = 0; i < idx.length; i++) {
       has[idx[i]] = 1
       for (let x = 0; x < width; x++) parent[idx[i] * width + x] = vals[i * width + x]
     }
-    const rows: number[] = []
+    // the child rows that read a listed vertex, in order
+    let m = 0
     for (let i = 0; i < idx.length; i++) {
       for (let k = t.start[idx[i]]; k < t.start[idx[i] + 1]; k++) {
         const row = t.row[k]
         if (!touched[row]) {
           touched[row] = 1
-          rows.push(row)
+          found[m++] = row
         }
       }
     }
-    rows.sort((a, b) => a - b)
+    let rows: Int32Array
+    if (m > touched.length / 16) {
+      // many: read them off the flags, in order, instead of sorting
+      rows = new Int32Array(m)
+      for (let r = 0, j = 0; j < m; r++) if (touched[r]) rows[j++] = r
+    } else rows = found.slice(0, m).sort()
     const out = new Float32Array(rows.length * width)
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i]
@@ -756,11 +803,12 @@ export function refineSparse(r: Refinement, indices: ArrayLike<number>, data: Fl
   return { indices: Uint32Array.from(idx), data: vals }
 }
 
-const scratch = new WeakMap<Stencils, { width: number; parent: Float32Array; has: Uint8Array; touched: Uint8Array }>()
+const scratch = new WeakMap<Stencils, { width: number; parent: Float32Array; has: Uint8Array; touched: Uint8Array; found: Int32Array }>()
 function scratchOf(s: Stencils, width: number) {
   let sc = scratch.get(s)
   if (!sc || sc.width !== width) {
-    sc = { width, parent: new Float32Array(s.parentCount * width), has: new Uint8Array(s.parentCount), touched: new Uint8Array(s.rowStart.length - 1) }
+    const rows = s.rowStart.length - 1
+    sc = { width, parent: new Float32Array(s.parentCount * width), has: new Uint8Array(s.parentCount), touched: new Uint8Array(rows), found: new Int32Array(rows) }
     scratch.set(s, sc)
   }
   return sc
