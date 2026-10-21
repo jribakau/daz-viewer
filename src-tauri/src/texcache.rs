@@ -129,9 +129,24 @@ impl TexCache {
     /// on their long edge left out, and the size of the full chain's base level.
     pub fn serve(&self, src: &Path, opts: &CookOptions, max: u32) -> Result<(Vec<u8>, (u32, u32)), String> {
         let path = self.cooked(src, opts)?;
-        let bytes = fs::read(&path).map_err(|e| e.to_string())?;
-        let trimmed = trim_levels(&bytes, max)?;
-        Ok((trimmed, (u32_at(&bytes, 20), u32_at(&bytes, 24))))
+        match read_levels(&path, max) {
+            Ok(out) => Ok(out),
+            // a damaged entry (the machine stopped before the file reached the disk) is cooked again
+            Err(e) => {
+                eprintln!("[texcache] {}: {e}; cooking it again", path.display());
+                self.forget(&path);
+                read_levels(&self.cooked(src, opts)?, max)
+            }
+        }
+    }
+
+    /// Deletes one entry.
+    fn forget(&self, path: &Path) {
+        let size = fs::metadata(path).map_or(0, |m| m.len());
+        if fs::remove_file(path).is_ok() {
+            let total = self.measured_total().saturating_sub(size);
+            self.total.store(total, Ordering::Relaxed);
+        }
     }
 
     /// Path of the cooked file for `src`, cooking it if it isn't cached.
@@ -677,26 +692,34 @@ fn kv_entry(key: &str, value: &str) -> Vec<u8> {
 }
 
 fn write_ktx2(w: u32, h: u32, opts: &CookOptions, levels: &[Vec<u8>]) -> Vec<u8> {
-    let dfd = bc7_dfd(opts.srgb);
     // sorted by key; "ru": rows run upwards when flipped, as three.js expects
     let mut kvd = kv_entry("KTXorientation", if opts.flip { "ru" } else { "rd" });
     kvd.extend(kv_entry("KTXwriter", "figure-viewer texcache"));
-    let level_index_len = levels.len() * 24;
-    let dfd_offset = HEADER_LEN + level_index_len;
+    let vk = if opts.srgb { VK_FORMAT_BC7_SRGB } else { VK_FORMAT_BC7_UNORM };
+    let lens: Vec<usize> = levels.iter().map(Vec::len).collect();
+    let (mut out, offsets) = ktx2_head(vk, w, h, &bc7_dfd(opts.srgb), &kvd, &lens);
+    for i in (0..levels.len()).rev() {
+        out.resize(offsets[i], 0);
+        out.extend_from_slice(&levels[i]);
+    }
+    out
+}
+
+/// A KTX2 file up to its level data (header, level index, data format descriptor, key/values),
+/// and where each level's data starts: smallest level first, each aligned to the 16-byte block.
+fn ktx2_head(vk: u32, w: u32, h: u32, dfd: &[u8], kvd: &[u8], lens: &[usize]) -> (Vec<u8>, Vec<usize>) {
+    let dfd_offset = HEADER_LEN + lens.len() * 24;
     let kvd_offset = dfd_offset + dfd.len();
     let mut data_offset = kvd_offset + kvd.len();
-    // levels are stored smallest first, each aligned to the 16-byte block size
-    let mut offsets = vec![0usize; levels.len()];
-    for i in (0..levels.len()).rev() {
+    let mut offsets = vec![0usize; lens.len()];
+    for i in (0..lens.len()).rev() {
         data_offset = data_offset.div_ceil(16) * 16;
         offsets[i] = data_offset;
-        data_offset += levels[i].len();
+        data_offset += lens[i];
     }
-
     let mut out = Vec::with_capacity(data_offset);
     out.extend_from_slice(&KTX2_ID);
-    let vk = if opts.srgb { VK_FORMAT_BC7_SRGB } else { VK_FORMAT_BC7_UNORM };
-    for v in [vk, 1, w, h, 0, 0, 1, levels.len() as u32, 0] {
+    for v in [vk, 1, w, h, 0, 0, 1, lens.len() as u32, 0] {
         out.extend_from_slice(&v.to_le_bytes());
     }
     for v in [dfd_offset as u32, dfd.len() as u32, kvd_offset as u32, kvd.len() as u32] {
@@ -704,18 +727,14 @@ fn write_ktx2(w: u32, h: u32, opts: &CookOptions, levels: &[Vec<u8>]) -> Vec<u8>
     }
     out.extend_from_slice(&0u64.to_le_bytes()); // sgd offset
     out.extend_from_slice(&0u64.to_le_bytes()); // sgd length
-    for (i, l) in levels.iter().enumerate() {
-        for v in [offsets[i] as u64, l.len() as u64, l.len() as u64] {
+    for (i, len) in lens.iter().enumerate() {
+        for v in [offsets[i] as u64, *len as u64, *len as u64] {
             out.extend_from_slice(&v.to_le_bytes());
         }
     }
-    out.extend_from_slice(&dfd);
-    out.extend_from_slice(&kvd);
-    for i in (0..levels.len()).rev() {
-        out.resize(offsets[i], 0);
-        out.extend_from_slice(&levels[i]);
-    }
-    out
+    out.extend_from_slice(dfd);
+    out.extend_from_slice(kvd);
+    (out, offsets)
 }
 
 fn u32_at(b: &[u8], at: usize) -> u32 {
@@ -726,13 +745,45 @@ fn u64_at(b: &[u8], at: usize) -> u64 {
     u64::from_le_bytes(b[at..at + 8].try_into().unwrap())
 }
 
-/// The same KTX2 without the levels larger than `max` on their long edge. Only drops levels
-/// whose replacement base still has sides that are whole 4x4 blocks.
-fn trim_levels(b: &[u8], max: u32) -> Result<Vec<u8>, String> {
-    if b.len() < HEADER_LEN || b[..12] != KTX2_ID {
-        return Err("not a KTX2 file".into());
+/// A cached KTX2 without the levels larger than `max` on their long edge, and the full chain's
+/// base size. Only drops levels whose replacement base still has sides that are whole 4x4 blocks.
+/// Reads only the levels it keeps, each straight into its place in the result: levels are stored
+/// smallest first, so an 8K entry served at 4K reads 21 of its 85 MB. Every offset and size is
+/// checked against the file, so a damaged entry is an error, not a panic.
+fn read_levels(path: &Path, max: u32) -> Result<(Vec<u8>, (u32, u32)), String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = fs::File::open(path).map_err(|e| e.to_string())?;
+    let file_len = f.metadata().map_err(|e| e.to_string())?.len();
+    let mut read_at = |at: u64, len: usize| -> Result<Vec<u8>, String> {
+        if at.checked_add(len as u64).is_none_or(|end| end > file_len) {
+            return Err(format!("{len} bytes at {at} run past the end ({file_len} bytes)"));
+        }
+        let mut b = vec![0u8; len];
+        f.seek(SeekFrom::Start(at)).and_then(|_| f.read_exact(&mut b)).map_err(|e| e.to_string())?;
+        Ok(b)
+    };
+    let head = read_at(0, HEADER_LEN)?;
+    let vk = u32_at(&head, 12);
+    if head[..12] != KTX2_ID || (vk != VK_FORMAT_BC7_UNORM && vk != VK_FORMAT_BC7_SRGB) {
+        return Err("not a BC7 KTX2 file".into());
     }
-    let (w, h, count) = (u32_at(b, 20), u32_at(b, 24), u32_at(b, 40) as usize);
+    let (w, h, count) = (u32_at(&head, 20), u32_at(&head, 24), u32_at(&head, 40) as usize);
+    if w == 0 || h == 0 || !(1..=32).contains(&count) {
+        return Err(format!("bad header: {w}x{h}, {count} levels"));
+    }
+    let index = read_at(HEADER_LEN as u64, count * 24)?;
+    let dfd = read_at(u32_at(&head, 48) as u64, u32_at(&head, 52) as usize)?;
+    let kvd = read_at(u32_at(&head, 56) as u64, u32_at(&head, 60) as usize)?;
+    // each level where the index says, as long as BC7 makes a level that size
+    let mut levels = Vec::with_capacity(count);
+    for i in 0..count {
+        let (off, len) = (u64_at(&index, i * 24), u64_at(&index, i * 24 + 8));
+        let (lw, lh) = ((w >> i).max(1) as u64, (h >> i).max(1) as u64);
+        if len != lw.div_ceil(4) * lh.div_ceil(4) * 16 || off.checked_add(len).is_none_or(|end| end > file_len) {
+            return Err(format!("level {i}: {len} bytes at {off} don't fit a {lw}x{lh} level in {file_len} bytes"));
+        }
+        levels.push((off, len as usize));
+    }
     let mut skip = 0usize;
     while skip + 1 < count {
         let (lw, lh) = ((w >> skip).max(1), (h >> skip).max(1));
@@ -743,50 +794,19 @@ fn trim_levels(b: &[u8], max: u32) -> Result<Vec<u8>, String> {
         skip += 1;
     }
     if skip == 0 {
-        return Ok(b.to_vec());
+        // nothing to drop: the file is the answer, in one read
+        drop(f);
+        return Ok((fs::read(path).map_err(|e| e.to_string())?, (w, h)));
     }
-    let levels: Vec<&[u8]> = (skip..count)
-        .map(|i| {
-            let at = HEADER_LEN + i * 24;
-            let (off, len) = (u64_at(b, at) as usize, u64_at(b, at + 8) as usize);
-            &b[off..off + len]
-        })
-        .collect();
-    let dfd = &b[u32_at(b, 48) as usize..(u32_at(b, 48) + u32_at(b, 52)) as usize];
-    let kvd = &b[u32_at(b, 56) as usize..(u32_at(b, 56) + u32_at(b, 60)) as usize];
-    let level_index_len = levels.len() * 24;
-    let dfd_offset = HEADER_LEN + level_index_len;
-    let kvd_offset = dfd_offset + dfd.len();
-    let mut data_offset = kvd_offset + kvd.len();
-    let mut offsets = vec![0usize; levels.len()];
-    for i in (0..levels.len()).rev() {
-        data_offset = data_offset.div_ceil(16) * 16;
-        offsets[i] = data_offset;
-        data_offset += levels[i].len();
+    let kept = &levels[skip..];
+    let lens: Vec<usize> = kept.iter().map(|l| l.1).collect();
+    let (mut out, offsets) = ktx2_head(vk, (w >> skip).max(1), (h >> skip).max(1), &dfd, &kvd, &lens);
+    let end = offsets.first().map_or(out.len(), |o| o + lens[0]);
+    out.resize(end, 0);
+    for (&(off, len), &at) in kept.iter().zip(&offsets) {
+        f.seek(SeekFrom::Start(off)).and_then(|_| f.read_exact(&mut out[at..at + len])).map_err(|e| e.to_string())?;
     }
-    let mut out = Vec::with_capacity(data_offset);
-    out.extend_from_slice(&b[..20]);
-    out.extend_from_slice(&(w >> skip).max(1).to_le_bytes());
-    out.extend_from_slice(&(h >> skip).max(1).to_le_bytes());
-    out.extend_from_slice(&b[28..40]);
-    out.extend_from_slice(&(levels.len() as u32).to_le_bytes());
-    out.extend_from_slice(&b[44..48]);
-    for v in [dfd_offset as u32, dfd.len() as u32, kvd_offset as u32, kvd.len() as u32] {
-        out.extend_from_slice(&v.to_le_bytes());
-    }
-    out.extend_from_slice(&b[64..80]);
-    for (i, l) in levels.iter().enumerate() {
-        for v in [offsets[i] as u64, l.len() as u64, l.len() as u64] {
-            out.extend_from_slice(&v.to_le_bytes());
-        }
-    }
-    out.extend_from_slice(dfd);
-    out.extend_from_slice(kvd);
-    for i in (0..levels.len()).rev() {
-        out.resize(offsets[i], 0);
-        out.extend_from_slice(levels[i]);
-    }
-    Ok(out)
+    Ok((out, (w, h)))
 }
 
 #[cfg(test)]
@@ -1009,7 +1029,12 @@ mod tests {
         assert_eq!((u32_at(&ktx, 12), u32_at(&ktx, 20), u32_at(&ktx, 24), u32_at(&ktx, 40)), (VK_FORMAT_BC7_SRGB, 256, 128, 9));
         // level 0 is 64x32 blocks of 16 bytes
         assert_eq!(u64_at(&ktx, HEADER_LEN + 8), 64 * 32 * 16);
-        let t = trim_levels(&ktx, 64).unwrap();
+        let file = dir.join("grad.ktx2");
+        fs::write(&file, &ktx).unwrap();
+        // nothing to drop: the file as it is
+        assert_eq!(read_levels(&file, 4096).unwrap(), (ktx.clone(), (256, 128)));
+        let (t, full) = read_levels(&file, 64).unwrap();
+        assert_eq!(full, (256, 128));
         assert_eq!((u32_at(&t, 20), u32_at(&t, 24), u32_at(&t, 40)), (64, 32, 7));
         assert_eq!(u64_at(&t, HEADER_LEN + 8), 16 * 8 * 16);
         // the kept levels are the same bytes
@@ -1019,6 +1044,12 @@ mod tests {
         };
         assert_eq!(at(&t, 0), at(&ktx, 2));
         assert_eq!(at(&t, 6), at(&ktx, 8));
+        // levels stay when the one below isn't whole 4x4 blocks: 40x20 can't become 20x10
+        let odd = dir.join("odd.png");
+        RgbaImage::from_pixel(40, 20, image::Rgba([9, 9, 9, 255])).save(&odd).unwrap();
+        fs::write(&file, cook(&odd, &CookOptions::default()).unwrap()).unwrap();
+        let (t, _) = read_levels(&file, 8).unwrap();
+        assert_eq!((u32_at(&t, 20), u32_at(&t, 24)), (40, 20));
 
         let cache = TexCache::new(dir.join("cache"));
         cache.clear().unwrap();
@@ -1028,6 +1059,46 @@ mod tests {
         assert_eq!(cache.usage().0, 1);
         cache.clear().unwrap();
         assert_eq!(cache.usage().0, 0);
+    }
+
+    /// A cache file cut short or with a bad level index is an error, never a panic (which would
+    /// end a texture server thread for good), and serving it cooks the entry again.
+    #[test]
+    fn damaged_entries() {
+        let dir = std::env::temp_dir().join("fv texcache damaged");
+        fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("grad.png");
+        RgbaImage::from_fn(128, 64, |x, y| image::Rgba([x as u8, y as u8, 7, 255])).save(&src).unwrap();
+        let ktx = cook(&src, &CookOptions::default()).unwrap();
+        let file = dir.join("bad.ktx2");
+        for cut in [0, 11, HEADER_LEN - 1, HEADER_LEN + 30, ktx.len() / 2, ktx.len() - 1] {
+            fs::write(&file, &ktx[..cut]).unwrap();
+            assert!(read_levels(&file, 4096).is_err(), "cut at {cut}");
+        }
+        // a data format descriptor 4 GB long (refused before anything is allocated), a level index
+        // pointing past the end, or at a level of the wrong size
+        for (at, v) in [(52, u32::MAX as u64), (HEADER_LEN, u64::MAX - 4), (HEADER_LEN + 8, 17)] {
+            let mut b = ktx.clone();
+            let n = if at == 52 { 4 } else { 8 };
+            b[at..at + n].copy_from_slice(&v.to_le_bytes()[..n]);
+            fs::write(&file, &b).unwrap();
+            let err = read_levels(&file, 4096).unwrap_err();
+            assert!(at != 52 || err.contains("past the end"), "{err}");
+        }
+        // not a KTX2 file at all
+        let mut b = ktx.clone();
+        b[0] = 0;
+        fs::write(&file, &b).unwrap();
+        assert!(read_levels(&file, 4096).is_err());
+        // a damaged entry in the cache is cooked again
+        let cache = TexCache::new(dir.join("cache"));
+        cache.clear().unwrap();
+        let good = cache.serve(&src, &CookOptions::default(), 4096).unwrap();
+        let entry = cache.cooked(&src, &CookOptions::default()).unwrap();
+        fs::write(&entry, &fs::read(&entry).unwrap()[..1000]).unwrap();
+        assert_eq!(cache.serve(&src, &CookOptions::default(), 4096).unwrap(), good);
+        assert_eq!(fs::metadata(&entry).unwrap().len() as usize, good.0.len());
+        cache.clear().unwrap();
     }
 
     #[test]
