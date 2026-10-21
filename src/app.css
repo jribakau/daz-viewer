@@ -127,12 +127,6 @@ input[type='color'] {
   white-space: nowrap;
 }
 
-.field output {
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-  color: var(--muted);
-}
-
 .section {
   padding: 10px 12px;
   border-bottom: 1px solid var(--line);
