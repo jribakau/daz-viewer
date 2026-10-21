@@ -18,7 +18,9 @@ function readable(value: unknown): unknown {
     const desc =
       slot.op === 'metal-rough'
         ? `metal-rough(${name(slot.roughness)}, ${name(slot.metalness)})`
-        : slot.op === 'base'
+        : slot.op === 'normal-bump'
+          ? `normal-bump(${slot.normal.name}, ${slot.bump.name} @${slot.bumpStrength})`
+          : slot.op === 'base'
           ? `base(${name(slot.color)} x #${slot.factor.getHexString()}, alpha ${name(slot.alpha)}, makeup ${slot.makeup ? `${name(slot.makeup.map)}/${name(slot.makeup.weightMap)}` : '-'})`
           : `${slot.op}(${slot.texture.name})`
     return { ...o, slot: desc }
@@ -98,6 +100,13 @@ describe('glTF materials', () => {
       expect(ext.KHR_materials_volume).toMatchObject({ thicknessFactor: 0 })
       expect(ext.KHR_materials_scatter.scatterAnisotropy).toBe(-0.8)
     }
+  })
+
+  it('bakes a normal map and a bump map into one slot', () => {
+    const s = parseDsonSurface('Forearm', CASES.find((c) => c.name === 'Forearm')!.ch, tex)
+    const slot = (toGltf(s, { target: 'rtx' }).normalTexture as { slot: { op: string; bumpStrength: number } }).slot
+    expect(slot.op).toBe('normal-bump')
+    expect(slot.bumpStrength).toBe(0.6)
   })
 
   it('keeps the tight lobe when it is not a separate coat', () => {

@@ -257,6 +257,9 @@ export type CookedVariant = 'ng' | 'mr' | 'bn'
  */
 export interface CookOps {
   ch?: CookedVariant
+  /** A bump map blended onto this normal map. Both must be streamed. Strength is baked into the cook. */
+  bump?: THREE.Texture
+  bumpStrength?: number
   /** Colour data, whatever the texture was loaded as (a makeup mask standing in for a base map). */
   srgb?: boolean
   /** Cutout map whose green becomes the alpha. */
@@ -277,6 +280,11 @@ export function cookPath(t: THREE.Texture): string | null {
 /** The query that asks the cooker for `ops`; null when a source isn't streamed. */
 function cookQuery(ops: CookOps): string | null {
   let q = ops.ch ? `&ch=${ops.ch}` : ''
+  if (ops.bump) {
+    const b = cookPath(ops.bump)
+    if (b === null) return null
+    q += `&bump=${encodeURIComponent(b)}&bs=${ops.bumpStrength ?? 1}`
+  }
   if (ops.alpha) {
     const a = cookPath(ops.alpha)
     if (a === null) return null

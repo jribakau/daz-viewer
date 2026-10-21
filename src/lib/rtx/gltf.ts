@@ -35,6 +35,8 @@ export type TextureSlot =
   | { op: 'normal'; texture: THREE.Texture }
   /** A normal map derived from a bump (height) map, in the same convention. */
   | { op: 'bump-normal'; texture: THREE.Texture }
+  /** The normal map and the bump map blended into one tangent-space normal. `bumpStrength` is baked into the image. */
+  | { op: 'normal-bump'; normal: THREE.Texture; bump: THREE.Texture; bumpStrength: number }
   /** Roughness in green and metalness in blue, from separate maps; either may be missing. */
   | { op: 'metal-rough'; roughness: THREE.Texture | null; metalness: THREE.Texture | null }
   /** A colour map times `factor`, with a cutout map in its alpha and makeup laid over it; one of the maps is set. */
@@ -131,10 +133,15 @@ export function toGltf(s: Surface, opts: GltfOptions): GltfMaterial {
   if (alphaMode === 'MASK') out.alphaCutoff = 0.5
   out.doubleSided = e.doubleSided ?? hashed
 
-  // normal: the normal map, else a normal map derived from the bump map, since glTF has none and
-  // DAZ skin keeps its pores in bump maps. Both in glTF's convention for a mesh without tangents.
+  // normal: the normal map and the bump map together when a surface has both (glTF has one slot),
+  // else whichever one it has. DAZ skin keeps pores in the bump map. All in glTF's convention for
+  // a mesh without tangents. The bump strength is baked into the blend; the normal map's strength
+  // stays the glTF scale.
   let normal: SlotInfo | null = null
-  if (s.normal) normal = info({ op: 'normal', texture: s.normal.map }, s.normal.map.channel, { scale: e.normalStrength ?? s.normal.strength })
+  if (s.normal && s.bump) {
+    const bumpStrength = THREE.MathUtils.clamp(e.bumpStrength ?? s.bump.strength, 0, 2)
+    normal = info({ op: 'normal-bump', normal: s.normal.map, bump: s.bump.map, bumpStrength }, s.normal.map.channel, { scale: e.normalStrength ?? s.normal.strength })
+  } else if (s.normal) normal = info({ op: 'normal', texture: s.normal.map }, s.normal.map.channel, { scale: e.normalStrength ?? s.normal.strength })
   else if (s.bump) normal = info({ op: 'bump-normal', texture: s.bump.map }, s.bump.map.channel, { scale: THREE.MathUtils.clamp(e.bumpStrength ?? s.bump.strength, 0, 2) })
   if (normal) out.normalTexture = normal
 

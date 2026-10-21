@@ -52,7 +52,7 @@ pub struct CookOptions {
 impl CookOptions {
     /// Whether the result holds normals, which BC7's fast presets bend visibly (see `encode_bc7`).
     fn is_normal_map(&self) -> bool {
-        self.normal || matches!(self.channels, Channels::FlipGreen | Channels::BumpNormal)
+        self.normal || self.compose.bump.is_some() || matches!(self.channels, Channels::FlipGreen | Channels::BumpNormal)
     }
 }
 
@@ -63,6 +63,16 @@ pub struct Compose {
     /// Cutout map whose green channel becomes the alpha (three.js samples alpha maps' green).
     pub alpha: Option<PathBuf>,
     pub makeup: Option<Makeup>,
+    /// A bump map blended onto a normal map by reoriented normal mapping.
+    pub bump: Option<BumpLayer>,
+}
+
+/// A height map turned into a normal and blended over the cooked normal map. `strength` scales
+/// the bump normal's x and y before the blend, and is part of the cook key.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BumpLayer {
+    pub path: PathBuf,
+    pub strength: f32,
 }
 
 /// Makeup blended over the base colour in linear light: base x `factor` towards the makeup
@@ -347,6 +357,9 @@ fn entry_key(src: &Path, meta: &fs::Metadata, opts: &CookOptions) -> Result<Stri
         let f = |p: &Option<PathBuf>| p.as_deref().map(file_desc).transpose().map(|d| d.unwrap_or_default());
         desc += &format!("|mk:{}:{:?}:{}:{:?}:{}:{}", mk.base_is_source as u8, mk.factor, f(&mk.color)?, mk.tint, f(&mk.weight)?, mk.weight_factor);
     }
+    if let Some(bump) = &opts.compose.bump {
+        desc += &format!("|bump:{}:{:.5}", file_desc(&bump.path)?, bump.strength);
+    }
     // two seeds: 128 bits, so collisions across a large library are not a concern
     Ok(format!("{:016x}{:016x}", fnv1a(desc.as_bytes(), 0xcbf29ce484222325), fnv1a(desc.as_bytes(), 0x84222325cbf29ce4)))
 }
@@ -393,6 +406,16 @@ pub fn cook(src: &Path, opts: &CookOptions) -> Result<Vec<u8>, String> {
             p.0[3] = q.0[1];
         }
     }
+    // The bump normal is already in glTF's green convention, so the normal map is brought into
+    // it before the blend and the later FlipGreen is skipped.
+    let mut green_done = false;
+    if let Some(bump) = &opts.compose.bump {
+        let height = decode_at(&bump.path, w, h)?;
+        let detail = bump_to_normal(&height, opts.flip);
+        rgba.pixels_mut().for_each(|p| p.0[1] = 255 - p.0[1]);
+        rgba = reoriented_normals(&rgba, &detail, bump.strength);
+        green_done = true;
+    }
     // derived in file orientation: the slope signs assume rows run top-down
     if opts.channels == Channels::BumpNormal {
         rgba = bump_to_normal(&rgba, opts.flip);
@@ -402,7 +425,8 @@ pub fn cook(src: &Path, opts: &CookOptions) -> Result<Vec<u8>, String> {
     }
     match opts.channels {
         Channels::AsIs | Channels::BumpNormal => {}
-        Channels::FlipGreen => rgba.pixels_mut().for_each(|p| p.0[1] = 255 - p.0[1]),
+        Channels::FlipGreen if !green_done => rgba.pixels_mut().for_each(|p| p.0[1] = 255 - p.0[1]),
+        Channels::FlipGreen => {}
         Channels::RoughnessMetal => rgba.pixels_mut().for_each(|p| p.0 = [p.0[0], p.0[1], 255, 255]),
     }
     let alpha = rgba.pixels().any(|p| p.0[3] != 255);
@@ -492,6 +516,38 @@ fn bump_to_normal(src: &image::RgbaImage, flip: bool) -> image::RgbaImage {
         }
     });
     image::RgbaImage::from_raw(w, h, out).expect("normal map buffer matches its size")
+}
+
+/// Reoriented normal mapping: the detail normal bends the base without flattening it (Stephen Hill,
+/// "Blending in Detail"). Both images are in one tangent space. `strength` scales the detail's x and y.
+fn reoriented_normals(base: &image::RgbaImage, detail: &image::RgbaImage, strength: f32) -> image::RgbaImage {
+    let (w, h) = base.dimensions();
+    let dec = |v: u8| v as f32 / 255.0 * 2.0 - 1.0;
+    let enc = |v: f32| ((v * 0.5 + 0.5) * 255.0).round().clamp(0.0, 255.0) as u8;
+    let bp = base.as_raw();
+    let dp = detail.as_raw();
+    let mut out = vec![0u8; (w * h * 4) as usize];
+    out.par_chunks_mut(4).enumerate().for_each(|(i, px)| {
+        let b = i * 4;
+        let (nx, ny, nz) = (dec(bp[b]), dec(bp[b + 1]), dec(bp[b + 2]));
+        let (mut dx, mut dy, mut dz) = (dec(dp[b]), dec(dp[b + 1]), dec(dp[b + 2]));
+        // Strength 0 is a flat detail. Z stays positive: a tangent-space normal faces out of the surface.
+        dx *= strength;
+        dy *= strength;
+        dz = dz.abs().max(1e-4);
+        let len = (dx * dx + dy * dy + dz * dz).sqrt().max(1e-8);
+        dx /= len;
+        dy /= len;
+        dz /= len;
+        // t = n + (0, 0, 1), u = (-d.x, -d.y, d.z), r = t * dot(t, u) - u * t.z
+        let t = (nx, ny, nz + 1.0);
+        let u = (-dx, -dy, dz);
+        let dot = t.0 * u.0 + t.1 * u.1 + t.2 * u.2;
+        let r = (t.0 * dot - u.0 * t.2, t.1 * dot - u.1 * t.2, t.2 * dot - u.2 * t.2);
+        let rl = (r.0 * r.0 + r.1 * r.1 + r.2 * r.2).sqrt().max(1e-8);
+        px.copy_from_slice(&[enc(r.0 / rl), enc(r.1 / rl), enc(r.2 / rl), 255]);
+    });
+    image::RgbaImage::from_raw(w, h, out).expect("blended normal buffer matches its size")
 }
 
 /// At most 8K on the long edge, each side a multiple of 32 (of 4 for tiny textures). Sizes that
@@ -895,6 +951,14 @@ mod tests {
         });
         let flat = RgbaImage::from_pixel(4, 4, image::Rgba([90, 90, 90, 255]));
         assert_eq!(bump_to_normal(&flat, true).get_pixel(1, 1).0, [128, 128, 255, 255]);
+        // a flat detail leaves a unit base normal; strength 0 does too, whatever the detail
+        let base = RgbaImage::from_pixel(2, 2, image::Rgba([255, 128, 128, 255]));
+        let detail = RgbaImage::from_pixel(2, 2, image::Rgba([128, 128, 255, 255]));
+        let kept = reoriented_normals(&base, &detail, 1.0).get_pixel(0, 0).0;
+        assert!(kept[0].abs_diff(255) <= 1 && kept[1].abs_diff(128) <= 1 && kept[2].abs_diff(128) <= 1, "{kept:?}");
+        let tilted = RgbaImage::from_pixel(2, 2, image::Rgba([255, 40, 40, 255]));
+        let off = reoriented_normals(&base, &tilted, 0.0).get_pixel(0, 0).0;
+        assert!(off[0].abs_diff(255) <= 1 && off[1].abs_diff(128) <= 1 && off[2].abs_diff(128) <= 1, "{off:?}");
         let n = bump_to_normal(&img, true);
         // at the vertical edge (x = 3 -> 4) in the top rows: slope along +x only
         let p = n.get_pixel(3, 1).0;
@@ -1258,21 +1322,21 @@ mod tests {
             [(p >> 16) as u8, (p >> 8) as u8, p as u8, (p >> 24) as u8]
         };
         let near = |a: [u8; 4], b: [u8; 4]| a.iter().zip(b).all(|(x, y)| x.abs_diff(y) <= 3);
-        let with_alpha = CookOptions { srgb: true, compose: Compose { alpha: Some(alpha.clone()), makeup: None }, ..Default::default() };
+        let with_alpha = CookOptions { srgb: true, compose: Compose { alpha: Some(alpha.clone()), ..Default::default() }, ..Default::default() };
         assert!(near(texel(&cook(&base, &with_alpha).unwrap(), 0), [200, 100, 50, 77]));
         let mk = Makeup { base_is_source: true, factor: [1.0, 1.0, 1.0], color: Some(paint.clone()), tint: [1.0, 1.0, 1.0], weight: Some(mask.clone()), weight_factor: 1.0 };
-        let with_makeup = CookOptions { srgb: true, compose: Compose { alpha: None, makeup: Some(mk.clone()) }, ..Default::default() };
+        let with_makeup = CookOptions { srgb: true, compose: Compose { makeup: Some(mk.clone()), ..Default::default() }, ..Default::default() };
         let ktx = cook(&base, &with_makeup).unwrap();
         assert!(near(texel(&ktx, 0), [200, 100, 50, 255]), "masked out: the base");
         assert!(near(texel(&ktx, 20), [0, 0, 255, 255]), "masked in: the paint");
         // half weight blends in linear light: sRGB 200 and 0 meet at linear 0.29, sRGB 148
         let half = Makeup { weight: None, weight_factor: 0.5, ..mk.clone() };
-        let ktx = cook(&base, &CookOptions { srgb: true, compose: Compose { alpha: None, makeup: Some(half) }, ..Default::default() }).unwrap();
+        let ktx = cook(&base, &CookOptions { srgb: true, compose: Compose { makeup: Some(half), ..Default::default() }, ..Default::default() }).unwrap();
         let p = texel(&ktx, 0);
         assert!(p[0].abs_diff(148) <= 4 && p[2].abs_diff(188) <= 4, "{p:?}");
         // a flat base: the factor, not the cooked image
         let flat = Makeup { base_is_source: false, factor: [0.0, 1.0, 0.0], weight: None, weight_factor: 0.0, ..mk };
-        let ktx = cook(&paint, &CookOptions { srgb: true, compose: Compose { alpha: None, makeup: Some(flat.clone()) }, ..Default::default() }).unwrap();
+        let ktx = cook(&paint, &CookOptions { srgb: true, compose: Compose { makeup: Some(flat.clone()), ..Default::default() }, ..Default::default() }).unwrap();
         assert!(near(texel(&ktx, 0), [0, 255, 0, 255]));
         // every composed source is part of the key
         let meta = fs::metadata(&base).unwrap();

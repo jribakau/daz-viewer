@@ -255,12 +255,19 @@ class RtxMaterialsPlugin implements GLTFExporterPlugin {
       if (!this.keep(t) && !t.userData.mimeType) t.userData.mimeType = mimeType
       return t
     }
-    const plain = async (t: THREE.Texture) => (this.keep(t) ? t : tag(await un(t), 'image/jpeg'))
+    // a texture whose file never loaded (missing, or a reference that didn't resolve) is left out
+    const loaded = (t: THREE.Texture) => {
+      if (isStreamed(t) || t.image) return true
+      warnOnce(`${t.name}: the image never loaded, so the material goes out without it`)
+      return false
+    }
+    const plain = async (t: THREE.Texture) => (!loaded(t) ? null : this.keep(t) ? t : tag(await un(t), 'image/jpeg'))
     switch (slot.op) {
       case 'plain':
         return plain(slot.texture)
       case 'normal': {
         const t = slot.texture
+        if (!loaded(t)) return null
         return isStreamed(t) ? this.cooked(t, { ch: 'ng' }, false, 'image/png') : this.made(await w.buildNormalMapTextureAsync(await un(t), false, true), 'image/png')
       }
       case 'bump-normal': {
@@ -269,10 +276,19 @@ class RtxMaterialsPlugin implements GLTFExporterPlugin {
         warnOnce(`${t.name}: a bump map goes out as a normal map only from the texture cache`)
         return null
       }
+      case 'normal-bump': {
+        const t = slot.normal
+        if (!loaded(t)) return null
+        const cached = isStreamed(t) && isStreamed(slot.bump)
+        if (!cached) warnOnce(`${t.name}: a normal map and a bump map are blended only from the texture cache, so the bump is left out`)
+        if (!cached) return isStreamed(t) ? this.cooked(t, { ch: 'ng' }, false, 'image/png') : this.made(await w.buildNormalMapTextureAsync(await un(t), false, true), 'image/png')
+        return this.cooked(t, { ch: 'ng', bump: slot.bump, bumpStrength: slot.bumpStrength }, false, 'image/png')
+      }
       case 'metal-rough': {
         if (!slot.metalness && slot.roughness && isStreamed(slot.roughness)) return this.cooked(slot.roughness, { ch: 'mr' }, false, 'image/jpeg')
-        const metal = slot.metalness ? await un(slot.metalness) : null
-        const rough = slot.roughness ? await un(slot.roughness) : null
+        const metal = slot.metalness && loaded(slot.metalness) ? await un(slot.metalness) : null
+        const rough = slot.roughness && loaded(slot.roughness) ? await un(slot.roughness) : null
+        if (!metal && !rough) return null
         return this.made(await w.buildMetalRoughTextureAsync(metal, rough), 'image/jpeg')
       }
       case 'base': {
@@ -311,7 +327,9 @@ class RtxMaterialsPlugin implements GLTFExporterPlugin {
         ? `mr:${id(slot.roughness)}:${id(slot.metalness)}`
         : slot.op === 'base'
           ? `base:${id(slot.color)}:${slot.factor.getHex()}:${id(slot.alpha)}:${id(slot.makeup?.map)}:${id(slot.makeup?.weightMap)}:${slot.makeup?.weight ?? ''}:${slot.makeup?.color.getHex() ?? ''}`
-          : `${slot.op}:${slot.texture.uuid}`
+          : slot.op === 'normal-bump'
+            ? `nb:${id(slot.normal)}:${id(slot.bump)}:${slot.bumpStrength}`
+            : `${slot.op}:${slot.texture.uuid}`
     let p = this.slots.get(key)
     if (!p) {
       p = (async () => {

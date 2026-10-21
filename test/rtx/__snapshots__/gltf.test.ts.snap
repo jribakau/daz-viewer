@@ -219,7 +219,7 @@ exports[`glTF materials > Face PBR for a file 1`] = `
       "clearcoatFactor": 0.09,
       "clearcoatNormalTexture": {
         "scale": 1,
-        "slot": "normal(F81NM.jpg)",
+        "slot": "normal-bump(F81NM.jpg, F81B.jpg @1)",
         "texCoord": 0,
       },
       "clearcoatRoughnessFactor": 0.2,
@@ -240,7 +240,7 @@ exports[`glTF materials > Face PBR for a file 1`] = `
   "name": "Face PBR",
   "normalTexture": {
     "scale": 1,
-    "slot": "normal(F81NM.jpg)",
+    "slot": "normal-bump(F81NM.jpg, F81B.jpg @1)",
     "texCoord": 0,
   },
   "pbrMetallicRoughness": {
@@ -290,7 +290,7 @@ exports[`glTF materials > Face PBR for the RTX renderer 1`] = `
       "clearcoatFactor": 0.09,
       "clearcoatNormalTexture": {
         "scale": 1,
-        "slot": "normal(F81NM.jpg)",
+        "slot": "normal-bump(F81NM.jpg, F81B.jpg @1)",
         "texCoord": 0,
       },
       "clearcoatRoughnessFactor": 0.2,
@@ -339,7 +339,7 @@ exports[`glTF materials > Face PBR for the RTX renderer 1`] = `
   "name": "Face PBR",
   "normalTexture": {
     "scale": 1,
-    "slot": "normal(F81NM.jpg)",
+    "slot": "normal-bump(F81NM.jpg, F81B.jpg @1)",
     "texCoord": 0,
   },
   "pbrMetallicRoughness": {
@@ -364,7 +364,7 @@ exports[`glTF materials > Face for a file 1`] = `
       "clearcoatFactor": 0.0375,
       "clearcoatNormalTexture": {
         "scale": 1,
-        "slot": "normal(FaceNM.jpg)",
+        "slot": "normal-bump(FaceNM.jpg, FaceB.jpg @1.2)",
         "texCoord": 0,
       },
       "clearcoatRoughnessFactor": 0.3,
@@ -373,7 +373,7 @@ exports[`glTF materials > Face for a file 1`] = `
   "name": "Face",
   "normalTexture": {
     "scale": 1,
-    "slot": "normal(FaceNM.jpg)",
+    "slot": "normal-bump(FaceNM.jpg, FaceB.jpg @1.2)",
     "texCoord": 0,
   },
   "pbrMetallicRoughness": {
@@ -398,7 +398,7 @@ exports[`glTF materials > Face for the RTX renderer 1`] = `
       "clearcoatFactor": 0.0375,
       "clearcoatNormalTexture": {
         "scale": 1,
-        "slot": "normal(FaceNM.jpg)",
+        "slot": "normal-bump(FaceNM.jpg, FaceB.jpg @1.2)",
         "texCoord": 0,
       },
       "clearcoatRoughnessFactor": 0.3,
@@ -435,7 +435,7 @@ exports[`glTF materials > Face for the RTX renderer 1`] = `
   "name": "Face",
   "normalTexture": {
     "scale": 1,
-    "slot": "normal(FaceNM.jpg)",
+    "slot": "normal-bump(FaceNM.jpg, FaceB.jpg @1.2)",
     "texCoord": 0,
   },
   "pbrMetallicRoughness": {
@@ -540,7 +540,7 @@ exports[`glTF materials > Forearm for a file 1`] = `
   "name": "Forearm",
   "normalTexture": {
     "scale": 1,
-    "slot": "normal(ArmNM.jpg)",
+    "slot": "normal-bump(ArmNM.jpg, ArmB.jpg @0.6)",
     "texCoord": 0,
   },
   "pbrMetallicRoughness": {
@@ -597,7 +597,7 @@ exports[`glTF materials > Forearm for the RTX renderer 1`] = `
   "name": "Forearm",
   "normalTexture": {
     "scale": 1,
-    "slot": "normal(ArmNM.jpg)",
+    "slot": "normal-bump(ArmNM.jpg, ArmB.jpg @0.6)",
     "texCoord": 0,
   },
   "pbrMetallicRoughness": {

@@ -13,7 +13,7 @@ use percent_encoding::percent_decode_str;
 use tauri::http::{header, Request, Response, StatusCode};
 use tauri::{Manager, Runtime, UriSchemeContext, UriSchemeResponder};
 
-use crate::texcache::{Channels, Compose, CookOptions, Makeup, TexCache};
+use crate::texcache::{BumpLayer, Channels, Compose, CookOptions, Makeup, TexCache};
 
 #[derive(Default)]
 pub struct Roots {
@@ -139,7 +139,8 @@ fn source_param(roots: &Roots, value: Option<&str>) -> Result<Option<PathBuf>, H
 }
 
 /// `srgb=1`, `flip=1`, `ch=ng|bn|mr`, `nm=1` (a normal map, compressed at BC7's best preset), and
-/// the compositing the RTX export asks for: `alpha=<source>` (cutout map),
+/// the compositing the RTX export asks for: `bump=<source>&bs=<strength>` (a bump map blended onto
+/// a normal map), `alpha=<source>` (cutout map),
 /// `mk=<base 1|0>|<color source>|<weight source>|<weight>|<r,g,b tint>|<r,g,b factor>` (PBRSkin
 /// makeup; sources as `<rootId>/<path>`, percent-encoded within the percent-encoded value).
 fn cook_options(roots: &Roots, query: &str) -> Result<CookOptions, HttpError> {
@@ -163,6 +164,10 @@ fn cook_options(roots: &Roots, query: &str) -> Result<CookOptions, HttpError> {
             tint: rgb(parts[4])?,
             factor: rgb(parts[5])?,
         });
+    }
+    if let Some(bump) = source_param(roots, param("bump"))? {
+        let strength = param("bs").unwrap_or("1").parse::<f32>().map_err(|e| (400, format!("bs: {e}")))?;
+        compose.bump = Some(BumpLayer { path: bump, strength });
     }
     Ok(CookOptions { srgb: param("srgb") == Some("1"), flip: param("flip") == Some("1"), channels: Channels::parse(param("ch")), compose, normal: param("nm") == Some("1") })
 }
