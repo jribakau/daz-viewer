@@ -118,17 +118,22 @@ export function projectTarget(binding: SurfaceBinding, rigidity: Rigidity | null
       }
     }
   }
-  const idx: number[] = []
-  const vals: number[] = []
+  // the vertices it moves, compacted to the front of `out` in place
+  const idx = new Uint32Array(nv)
+  let n = 0
   for (let v = 0; v < nv; v++) {
     const x = out[v * 3], y = out[v * 3 + 1], z = out[v * 3 + 2]
     if (Math.abs(x) + Math.abs(y) + Math.abs(z) < 1e-5) continue
-    idx.push(v)
-    vals.push(x, y, z)
+    idx[n] = v
+    out[n * 3] = x
+    out[n * 3 + 1] = y
+    out[n * 3 + 2] = z
+    n++
   }
-  if (!idx.length) return null
-  if (dst.refined) return cageTargets(dst, [{ verts: Uint32Array.from(idx), deltas: Float32Array.from(vals) }]).then(([t]) => (t.indices.length ? t : null))
-  const target = cageTargetNow(dst, idx, vals)
+  if (!n) return null
+  const vals = out.subarray(0, n * 3)
+  if (dst.refined) return cageTargets(dst, [{ verts: idx.slice(0, n), deltas: vals.slice() }]).then(([t]) => (t.indices.length ? t : null))
+  const target = cageTargetNow(dst, idx.subarray(0, n), vals)
   return target.indices.length ? target : null
 }
 

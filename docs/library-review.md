@@ -157,11 +157,17 @@ Effort: **S** = hours, **M** = a day or two, **L** = multi-day.
 
 Keep the custom welded-normal algorithm itself: it's correct, and `computeVertexNormals` would show seams at UV splits.
 
-### 2.3 Load-path allocations — S
-- `expandIndices` (`geometry.ts:169`) uses `vals.push(...perVertex[i])`, on top of a per-delta `.map` in `morphs.ts`.
-- `buildGeometry` builds number arrays with `slice`/`map`.
-
-A two-pass fill into preallocated typed arrays is faster. The gain is modest.
+### 2.3 Load-path allocations — S, done
+- **What the review named is gone:** `expandIndices` moved into the mesh worker, and `morphs.ts` and `buildGeometry` read DSON tables straight into typed arrays (`rows.ts`).
+- **What was left:** three helpers on the page still collected into `number[]` and converted afterwards:
+  - `setHiddenPolygons`, which rebuilds the body's index on load for every geograft and whenever the Wardrobe shows or hides one;
+  - `projectTarget` / `cageTargetNow`, which fit a worn item to each body morph;
+  - `cageDeltas`.
+- **Done (2026-10-21):** they fill preallocated typed arrays: sized by a counting pass, or trimmed with `slice`.
+- **Measured** in Node:
+  - index rebuild: 7.5 → 1.7 ms on the base body, 35 → 3 ms at SubD level 1, 136 → 14 ms at level 2;
+  - fitting a 30k-vertex item to one morph: 2.5 → 0.65 ms.
+- **Tests:** `test/loaders/dsonGeometry.test.ts` checks each against the old version.
 
 ### 2.4 Tangents — S (M for MikkTSpace)
 No tangent attribute is generated anywhere. Raster normal mapping falls back to derivative-based tangents, while three-gpu-pathtracer computes its own, so the two renderers use different tangent bases. That shows up in raster-vs-path-tracer comparisons.

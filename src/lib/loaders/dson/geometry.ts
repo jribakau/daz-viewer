@@ -189,40 +189,60 @@ export function cageTargets(mesh: DsonMesh, items: CageDeltas[]): Promise<CpuMor
 
 /** cageTargets for one target on an unsubdivided mesh, here and now: no subdivision to apply, only UV splits. */
 export function cageTargetNow(mesh: DsonMesh, verts: ArrayLike<number>, deltas: ArrayLike<number>): CpuMorphTarget {
-  const cageIdx: number[] = []
-  const cageVals: number[] = []
-  const idx: number[] = []
-  const vals: number[] = []
+  const { dsonVertexCount, firstSplit, nextSplit } = mesh
+  // counted first, so every array is made once at its size
+  let nCage = 0, n = 0
   for (let i = 0; i < verts.length; i++) {
     const d = verts[i]
-    if (d < 0 || d >= mesh.dsonVertexCount) continue
+    if (d < 0 || d >= dsonVertexCount) continue
+    nCage++
+    if (deltas[i * 3] === 0 && deltas[i * 3 + 1] === 0 && deltas[i * 3 + 2] === 0) continue
+    for (let s = firstSplit[d]; s >= 0; s = nextSplit[s]) n++
+  }
+  const cageIdx = new Uint32Array(nCage), cageVals = new Float32Array(nCage * 3)
+  const idx = new Uint32Array(n), vals = new Float32Array(n * 3)
+  let c = 0, k = 0
+  for (let i = 0; i < verts.length; i++) {
+    const d = verts[i]
+    if (d < 0 || d >= dsonVertexCount) continue
     const x = deltas[i * 3], y = deltas[i * 3 + 1], z = deltas[i * 3 + 2]
-    cageIdx.push(d)
-    cageVals.push(x, y, z)
+    cageIdx[c] = d
+    cageVals[c * 3] = x
+    cageVals[c * 3 + 1] = y
+    cageVals[c * 3 + 2] = z
+    c++
     if (x === 0 && y === 0 && z === 0) continue
-    for (let s = mesh.firstSplit[d]; s >= 0; s = mesh.nextSplit[s]) {
-      idx.push(s)
-      vals.push(x, y, z)
+    for (let s = firstSplit[d]; s >= 0; s = nextSplit[s]) {
+      idx[k] = s
+      vals[k * 3] = x
+      vals[k * 3 + 1] = y
+      vals[k * 3 + 2] = z
+      k++
     }
   }
-  return { indices: Uint32Array.from(idx), deltas: Float32Array.from(vals), cage: { indices: Uint32Array.from(cageIdx), deltas: Float32Array.from(cageVals) } }
+  return { indices: idx, deltas: vals, cage: { indices: cageIdx, deltas: cageVals } }
 }
 
 /** A target's deltas on cage vertices: the ones it was made from, or read back through the splits of an unsubdivided mesh. */
 export function cageDeltas(mesh: DsonMesh, t: CpuMorphTarget): { indices: Uint32Array; deltas: Float32Array } | null {
   if (t.cage) return t.cage
   if (mesh.refined) return null
-  const idx: number[] = []
-  const vals: number[] = []
+  const most = Math.min(t.indices.length, mesh.dsonVertexCount)
+  const idx = new Uint32Array(most)
+  const vals = new Float32Array(most * 3)
   const seen = new Uint8Array(mesh.dsonVertexCount)
+  let n = 0
   for (let i = 0; i < t.indices.length; i++) {
     const d = mesh.renderIndex[t.indices[i]]
     if (d === undefined || seen[d]) continue
     seen[d] = 1
-    idx.push(d)
-    vals.push(t.deltas[i * 3], t.deltas[i * 3 + 1], t.deltas[i * 3 + 2])
+    idx[n] = d
+    vals[n * 3] = t.deltas[i * 3]
+    vals[n * 3 + 1] = t.deltas[i * 3 + 1]
+    vals[n * 3 + 2] = t.deltas[i * 3 + 2]
+    n++
   }
-  return { indices: Uint32Array.from(idx), deltas: Float32Array.from(vals) }
+  return { indices: idx.slice(0, n), deltas: vals.slice(0, n * 3) }
 }
 
 /**
@@ -235,16 +255,19 @@ export function setHiddenPolygons(mesh: DsonMesh, owner: string, polys: ArrayLik
   const hide = new Uint8Array(mesh.polyCount)
   for (const list of mesh.hidden.values()) for (let i = 0; i < list.length; i++) if (list[i] < hide.length) hide[list[i]] = 1
   const { geometry, fullIndex, fullGroups, triPoly } = mesh
-  const index: number[] = []
+  // filled in place and trimmed: a subdivided body's index is millions of entries
+  const index = geometry.attributes.position.count > 65535 ? new Uint32Array(fullIndex.length) : new Uint16Array(fullIndex.length)
+  let n = 0
   geometry.clearGroups()
   for (const g of fullGroups) {
-    const start = index.length
+    const start = n
     for (let t = g.start / 3, end = (g.start + g.count) / 3; t < end; t++) {
       if (hide[triPoly[t]]) continue
-      index.push(fullIndex[t * 3], fullIndex[t * 3 + 1], fullIndex[t * 3 + 2])
+      index[n++] = fullIndex[t * 3]
+      index[n++] = fullIndex[t * 3 + 1]
+      index[n++] = fullIndex[t * 3 + 2]
     }
-    if (index.length > start) geometry.addGroup(start, index.length - start, g.materialIndex)
+    if (n > start) geometry.addGroup(start, n - start, g.materialIndex)
   }
-  const big = geometry.attributes.position.count > 65535
-  geometry.setIndex(big ? new THREE.Uint32BufferAttribute(index, 1) : new THREE.Uint16BufferAttribute(index, 1))
+  geometry.setIndex(new THREE.BufferAttribute(index.slice(0, n), 1))
 }
