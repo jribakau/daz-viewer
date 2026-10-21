@@ -43,8 +43,8 @@ from source. `COOKER_VERSION` went from 2 to 4, so every texture is cooked again
 | B2 | Find a texture whose sides aren't multiples of 32 (2000, 3000 px are common) and look at it close up. | As sharp as on `master` or sharper, with no darkening. |
 | B3 | Zoom out until hair and lashes are small on screen. | No dark or coloured fringes around strands (mips are now averaged by alpha). Compare with `master` if a build is at hand. |
 | B4 | If any source texture is 16K, load the item that uses it. | It loads from the cache (no `loading the source image` warning in the console). |
-| B6 | Close up on skin pores, fabric weave and other fine normal-map detail, in Real-time and in RTX. | No blocky sparkle or faceting in the shading; compare with `master` if a build is at hand. |
 | B5 | Close the app. Cut one cooked `.ktx2` in the cache folder to its first 1000 bytes (PowerShell: `$b = [IO.File]::ReadAllBytes($f); [IO.File]::WriteAllBytes($f, $b[0..999])`). Relaunch and load the item using it. | The terminal shows `[texcache] … cooking it again`. The texture shows correctly, and the other textures keep loading. Repeat with the RTX renderer running (I1): it gets a valid texture too. |
+| B6 | Close up on skin pores, fabric weave and other fine normal-map detail, in Real-time and in RTX. | No blocky sparkle or faceting in the shading; compare with `master` if a build is at hand. |
 
 ## C. DAZ figure loading
 
