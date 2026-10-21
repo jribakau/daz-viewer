@@ -15,7 +15,7 @@
 import * as THREE from 'three/webgpu'
 import { WebGPUPathTracer, OIDNDenoiser, FSRUpscaler } from 'three-gpu-pathtracer/webgpu'
 import { AtlasTexture } from 'three-gpu-pathtracer/src/webgpu/AtlasTexture.js'
-import { atlasTexture, setHeldElsewhere } from './TextureStreamer'
+import { atlasTexture, releaseAtlasTextures, setHeldElsewhere } from './TextureStreamer'
 import { withPhysicalEmission } from '../loaders/dson/emission'
 import { buildBvhs, bakeMesh, bakeKey, sameKey } from '../workers/bvh'
 import { initUNetFromURL } from 'oidn-web'
@@ -304,6 +304,7 @@ export class PathTrace {
   dispose() {
     if (this.materialTimer) clearTimeout(this.materialTimer)
     setHeldElsewhere('pathtracer', 0)
+    releaseAtlasTextures()
     // the tracer frees only what is attached to it: the denoiser and upscaler go separately
     this.pt.setDenoiser(null)
     this.pt.setUpscaler(null)

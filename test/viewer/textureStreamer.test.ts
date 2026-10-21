@@ -1,0 +1,140 @@
+// The texture streamer: the textures it hands the path tracer's atlas are disposed once replaced,
+// a texture whose fetch failed isn't fetched again every tick, and screen coverage comes out the
+// same through the fast array path as through three's accessors.
+
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import * as THREE from 'three/webgpu'
+import { TextureStreamer, atlasTexture, releaseAtlasTextures, streamedTextures, trackTexture } from '../../src/lib/viewer/TextureStreamer'
+
+/** A BC7 chain for a `full`-px square texture, from level `from` down. */
+function chain(full: number, from: number) {
+  const out: { data: Uint8Array; width: number; height: number }[] = []
+  for (let s = full >> from; s >= 1; s >>= 1) out.push({ data: new Uint8Array(Math.ceil(s / 4) * Math.ceil(s / 4) * 16), width: s, height: s })
+  return out
+}
+
+function streamed(name: string, full: number, residentLevel: number) {
+  const mips = chain(full, residentLevel)
+  const t = new THREE.CompressedTexture(mips as never, mips[0].width, mips[0].height, THREE.RGBA_BPTC_Format)
+  t.name = name
+  trackTexture(t, (max) => `http://cache.test/${name}?max=${max}`, { width: full, height: full }, 4096)
+  return t
+}
+
+function setup() {
+  const renderer = { getDrawingBufferSize: (v: THREE.Vector2) => v.set(1000, 800) } as unknown as THREE.WebGPURenderer
+  const camera = new THREE.PerspectiveCamera(50, 1.25, 0.01, 100)
+  const root = new THREE.Group()
+  const streamer = new TextureStreamer(renderer, camera, root, () => {})
+  /** Looks at the origin from `dist` along +z. */
+  const at = (dist: number) => {
+    camera.position.set(0, 0, dist)
+    camera.lookAt(0, 0, 0)
+    camera.updateMatrixWorld()
+    root.updateMatrixWorld(true)
+  }
+  return { streamer, camera, root, at }
+}
+
+afterEach(() => {
+  releaseAtlasTextures()
+  vi.unstubAllGlobals()
+})
+
+describe('TextureStreamer', () => {
+  it('disposes the atlas copies it stops handing out', () => {
+    const { streamer, root, at } = setup()
+    const tex = streamed('skin', 2048, 0)
+    root.add(new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshStandardMaterial({ map: tex })))
+    const measure = () => (streamer as unknown as { measure(): void }).measure()
+    // far: the 512 px floor, two levels below what is loaded
+    at(10)
+    measure()
+    const far = atlasTexture(tex)
+    expect(far).not.toBe(tex)
+    expect((far.mipmaps![0] as { width: number }).width).toBe(512)
+    // the same level again: the same copy
+    expect(atlasTexture(tex)).toBe(far)
+    const farGone = vi.fn()
+    far.addEventListener('dispose', farGone)
+    // nearer (the plane's bounding sphere has a radius of 0.7): another level, so another copy, and the first one goes
+    at(2)
+    measure()
+    const mid = atlasTexture(tex)
+    expect(mid).not.toBe(far)
+    expect((mid.mipmaps![0] as { width: number }).width).toBe(1024)
+    expect(farGone).toHaveBeenCalled()
+    // close up the atlas takes the texture itself, and the copy goes
+    const midGone = vi.fn()
+    mid.addEventListener('dispose', midGone)
+    at(0.3)
+    measure()
+    expect(atlasTexture(tex)).toBe(tex)
+    expect(midGone).toHaveBeenCalled()
+    // and when the path tracer is gone, whatever it was given goes too
+    at(10)
+    measure()
+    const last = atlasTexture(tex)
+    const lastGone = vi.fn()
+    last.addEventListener('dispose', lastGone)
+    releaseAtlasTextures()
+    expect(lastGone).toHaveBeenCalled()
+    tex.dispose()
+  })
+
+  it('waits before fetching again a texture whose fetch failed', async () => {
+    const fetch = vi.fn(async () => new Response('gone', { status: 500 }))
+    vi.stubGlobal('fetch', fetch)
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { streamer, root, at } = setup()
+    // loaded at 512, wanted at full size close up
+    const tex = streamed('lips', 2048, 2)
+    root.add(new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshStandardMaterial({ map: tex })))
+    at(0.3)
+    const settle = () => new Promise((r) => setTimeout(r, 0))
+    streamer.tick(1000)
+    await settle()
+    expect(fetch).toHaveBeenCalledTimes(1)
+    for (let t = 1250; t < 31000; t += 250) {
+      streamer.tick(t)
+      await settle()
+    }
+    expect(fetch).toHaveBeenCalledTimes(1)
+    streamer.tick(31250)
+    await settle()
+    expect(fetch).toHaveBeenCalledTimes(2)
+    tex.dispose()
+  })
+
+  it('measures coverage the same through arrays and through accessors', () => {
+    const { streamer, root, at } = setup()
+    const make = (interleaved: boolean, name: string) => {
+      const g = new THREE.SphereGeometry(0.4, 40, 20).toNonIndexed()
+      g.clearGroups()
+      const n = g.attributes.position.count
+      g.addGroup(0, Math.floor(n / 6) * 3, 0)
+      g.addGroup(Math.floor(n / 6) * 3, n - Math.floor(n / 6) * 3, 1)
+      if (interleaved) {
+        // the same data, interleaved: read through three's accessors
+        const p = g.attributes.position.array as Float32Array, u = g.attributes.uv.array as Float32Array
+        const buf = new THREE.InterleavedBuffer(new Float32Array(n * 5), 5)
+        for (let i = 0; i < n; i++) buf.array.set([p[i * 3], p[i * 3 + 1], p[i * 3 + 2], u[i * 2], u[i * 2 + 1]], i * 5)
+        g.setAttribute('position', new THREE.InterleavedBufferAttribute(buf, 3, 0))
+        g.setAttribute('uv', new THREE.InterleavedBufferAttribute(buf, 2, 3))
+      }
+      const a = streamed(`${name}-a`, 4096, 0), b = streamed(`${name}-b`, 4096, 0)
+      a.repeat.set(3, 3)
+      const mesh = new THREE.Mesh(g, [new THREE.MeshStandardMaterial({ map: a }), new THREE.MeshStandardMaterial({ map: b })])
+      root.add(mesh)
+      return mesh
+    }
+    make(false, 'fast')
+    make(true, 'slow')
+    for (const dist of [0.8, 2, 6]) {
+      at(dist)
+      ;(streamer as unknown as { measure(): void }).measure()
+      const want = new Map(streamedTextures().map((t) => [t.name, t.want]))
+      for (const k of ['a', 'b']) expect(want.get(`fast-${k}`), `${k} at ${dist}`).toBe(want.get(`slow-${k}`))
+    }
+  })
+})
