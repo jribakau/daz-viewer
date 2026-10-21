@@ -104,12 +104,21 @@ Effort: **S** = hours, **M** = a day or two, **L** = multi-day.
 - **Replace with:** `jwalk` (use `process_read_dir` in place of `filter_entry`) or `ignore`'s `WalkParallel`. Look thumbnails up in a set of names already seen during the walk.
 - **Caveat:** results are already cached per session, so this only speeds up the first scan.
 
-### 1.11 Library grid virtualization and thumbnail caching — S–M
-- **Where:** `src/components/Library.svelte:10` (`MAX_SHOWN = 600`) and `src-tauri/src/protocol.rs:125`.
-- **Now:** the grid stops at 600 cards and asks the user to narrow the search. The protocol sends `Cache-Control: no-cache` with no ETag, so every reopen re-reads all thumbnails.
-- **Replace with:**
-  - `virtua` (Svelte 5 `VList` over rows) or `@tanstack/virtual-core`. A zero-dependency fallback is `content-visibility: auto` + `contain-intrinsic-size`.
-  - `max-age` or an ETag on thumbnails, and `decoding="async"` on the `<img>` elements.
+### 1.11 Library grid virtualization — done, no library; thumbnail caching not needed
+- **Was:** the grid stopped at 600 cards and asked the user to narrow the search, so most of a large DAZ library couldn't be browsed. Lifting the cap without virtualization cost too much: 20,000 items made 80k DOM nodes, 3.3 s to open the window and 2.6 s to reopen it.
+- **Done (2026-10-21):** a virtual grid, written in-house (`src/components/virtualGrid.ts`).
+  - Only the rows in view, plus two either side, are rendered; padding stands in for the rest.
+  - The column count is set from the same constants the arithmetic uses, instead of CSS `auto-fill`, so the two can't disagree.
+  - Card names are clamped to two lines (the full name is in the tooltip), so every card is one height.
+  - A new search or filter starts at the top.
+  - With 20,000 items the window holds about 30 cards and 250 nodes. Reopening takes 24 ms instead of 88 ms, and a search keystroke 215 ms instead of 367 ms (both in software rendering).
+- **Why no library:** with rows of equal height the arithmetic is a few lines. `virtua` would still need the column count and the row chunking done here. `content-visibility: auto` still creates every node.
+- **Thumbnail caching: not needed, and `max-age` would be unsafe.**
+  - Within a session the browser reuses a loaded image without refetching, regardless of cache headers (the HTML "list of available images"). Scrolling back and reopening the window made 0 requests.
+  - Across sessions, the protocol's root ids (`r0`, `r1`…) follow mount order, so a cached `max-age` thumbnail could show another folder's image after a restart.
+  - Thumbnails are small; reading the visible ones again on the first open after a restart costs little.
+  - `decoding="async"` is set on the thumbnails.
+- **Known limit:** Tab only reaches the cards that are rendered, as in any virtual list.
 
 ### 1.12 Manifest.dsx parsing: quick-xml — S
 - **Where:** `src-tauri/src/installer.rs:548-621` (`tags`, `attrs`, `unescape_xml`).
