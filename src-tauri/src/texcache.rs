@@ -9,7 +9,7 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -128,14 +128,26 @@ impl TexCache {
     /// The cooked KTX2 for `src`, cooking it first if needed, with levels larger than `max`
     /// on their long edge left out, and the size of the full chain's base level.
     pub fn serve(&self, src: &Path, opts: &CookOptions, max: u32) -> Result<(Vec<u8>, (u32, u32)), String> {
+        self.read_checked(src, opts, |path| read_levels(path, max))
+    }
+
+    /// Path of the cooked file for `src`, cooking it if it isn't cached, for a reader that takes
+    /// the file itself (the RTX renderer). Its header and level index are checked first, as
+    /// `serve` checks them, so a damaged entry is cooked again rather than failing there.
+    pub fn cooked_checked(&self, src: &Path, opts: &CookOptions) -> Result<PathBuf, String> {
+        self.read_checked(src, opts, |path| read_index(path).map(|_| path.to_path_buf()))
+    }
+
+    /// `read` of the cooked file for `src`. A damaged entry (the machine stopped before the file
+    /// reached the disk) fails `read`'s checks: it is deleted and cooked again, once.
+    fn read_checked<T>(&self, src: &Path, opts: &CookOptions, read: impl Fn(&Path) -> Result<T, String>) -> Result<T, String> {
         let path = self.cooked(src, opts)?;
-        match read_levels(&path, max) {
+        match read(&path) {
             Ok(out) => Ok(out),
-            // a damaged entry (the machine stopped before the file reached the disk) is cooked again
             Err(e) => {
                 eprintln!("[texcache] {}: {e}; cooking it again", path.display());
                 self.forget(&path);
-                read_levels(&self.cooked(src, opts)?, max)
+                read(&self.cooked(src, opts)?)
             }
         }
     }
@@ -751,7 +763,50 @@ fn u64_at(b: &[u8], at: usize) -> u64 {
 /// smallest first, so an 8K entry served at 4K reads 21 of its 85 MB. Every offset and size is
 /// checked against the file, so a damaged entry is an error, not a panic.
 fn read_levels(path: &Path, max: u32) -> Result<(Vec<u8>, (u32, u32)), String> {
-    use std::io::{Read, Seek, SeekFrom};
+    let Ktx2Index { mut file, vk, w, h, levels, dfd, kvd } = read_index(path)?;
+    let count = levels.len();
+    let mut skip = 0usize;
+    while skip + 1 < count {
+        let (lw, lh) = ((w >> skip).max(1), (h >> skip).max(1));
+        let (nw, nh) = ((w >> (skip + 1)).max(1), (h >> (skip + 1)).max(1));
+        if lw.max(lh) <= max || nw % 4 != 0 || nh % 4 != 0 {
+            break;
+        }
+        skip += 1;
+    }
+    if skip == 0 {
+        // nothing to drop: the file is the answer, in one read
+        drop(file);
+        return Ok((fs::read(path).map_err(|e| e.to_string())?, (w, h)));
+    }
+    let kept = &levels[skip..];
+    let lens: Vec<usize> = kept.iter().map(|l| l.1).collect();
+    let (mut out, offsets) = ktx2_head(vk, (w >> skip).max(1), (h >> skip).max(1), &dfd, &kvd, &lens);
+    let end = offsets.first().map_or(out.len(), |o| o + lens[0]);
+    out.resize(end, 0);
+    for (&(off, len), &at) in kept.iter().zip(&offsets) {
+        file.seek(SeekFrom::Start(off)).and_then(|_| file.read_exact(&mut out[at..at + len])).map_err(|e| e.to_string())?;
+    }
+    Ok((out, (w, h)))
+}
+
+/// A cached KTX2's header and level index, read and checked, with the file left open on it.
+struct Ktx2Index {
+    file: fs::File,
+    vk: u32,
+    w: u32,
+    h: u32,
+    /// Each level's (offset, length), base first.
+    levels: Vec<(u64, usize)>,
+    dfd: Vec<u8>,
+    kvd: Vec<u8>,
+}
+
+/// Reads a cached KTX2's header, level index, data format descriptor and key/values, a few hundred
+/// bytes, checking every offset and size against the file: each level must be the size BC7 makes
+/// it and lie inside the file. A damaged entry is an error, not a panic, and nothing is allocated
+/// for a length the file can't hold.
+fn read_index(path: &Path) -> Result<Ktx2Index, String> {
     let mut f = fs::File::open(path).map_err(|e| e.to_string())?;
     let file_len = f.metadata().map_err(|e| e.to_string())?.len();
     let mut read_at = |at: u64, len: usize| -> Result<Vec<u8>, String> {
@@ -784,29 +839,7 @@ fn read_levels(path: &Path, max: u32) -> Result<(Vec<u8>, (u32, u32)), String> {
         }
         levels.push((off, len as usize));
     }
-    let mut skip = 0usize;
-    while skip + 1 < count {
-        let (lw, lh) = ((w >> skip).max(1), (h >> skip).max(1));
-        let (nw, nh) = ((w >> (skip + 1)).max(1), (h >> (skip + 1)).max(1));
-        if lw.max(lh) <= max || nw % 4 != 0 || nh % 4 != 0 {
-            break;
-        }
-        skip += 1;
-    }
-    if skip == 0 {
-        // nothing to drop: the file is the answer, in one read
-        drop(f);
-        return Ok((fs::read(path).map_err(|e| e.to_string())?, (w, h)));
-    }
-    let kept = &levels[skip..];
-    let lens: Vec<usize> = kept.iter().map(|l| l.1).collect();
-    let (mut out, offsets) = ktx2_head(vk, (w >> skip).max(1), (h >> skip).max(1), &dfd, &kvd, &lens);
-    let end = offsets.first().map_or(out.len(), |o| o + lens[0]);
-    out.resize(end, 0);
-    for (&(off, len), &at) in kept.iter().zip(&offsets) {
-        f.seek(SeekFrom::Start(off)).and_then(|_| f.read_exact(&mut out[at..at + len])).map_err(|e| e.to_string())?;
-    }
-    Ok((out, (w, h)))
+    Ok(Ktx2Index { file: f, vk, w, h, levels, dfd, kvd })
 }
 
 #[cfg(test)]
@@ -1098,6 +1131,10 @@ mod tests {
         fs::write(&entry, &fs::read(&entry).unwrap()[..1000]).unwrap();
         assert_eq!(cache.serve(&src, &CookOptions::default(), 4096).unwrap(), good);
         assert_eq!(fs::metadata(&entry).unwrap().len() as usize, good.0.len());
+        // and so is one handed to the RTX renderer as a path
+        fs::write(&entry, &fs::read(&entry).unwrap()[..1000]).unwrap();
+        assert_eq!(cache.cooked_checked(&src, &CookOptions::default()).unwrap(), entry);
+        assert_eq!(fs::read(&entry).unwrap(), good.0);
         cache.clear().unwrap();
     }
 

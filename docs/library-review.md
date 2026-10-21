@@ -46,7 +46,6 @@ OrbitControls damping is applied per frame, not per unit of time, so it feels di
 - **GPU ID-buffer picking** — M–L, only when needed. A click on Genesis 9 with a coat takes 45–55 ms. Revisit if hover highlighting or surface tools need many picks per pose, or a figure with hair takes over 100 ms. An ID buffer's cost doesn't grow with triangle count, and it would stop alpha-cut hair cards from being picked through.
 - **Bounded protocol reads for HDDs** — untested. `protocol::handle` runs on tokio's blocking pool, which allows 512 threads; fewer parallel reads would need a limit of our own.
 - **Verbatim paths sent to the frontend** — edge case. `dunce` keeps the `\\?\` prefix where stripping it would break a path, but `samples_dir`, `assets_dir` and `cached_texture_path` replace `\` with `/`, which a verbatim path doesn't allow. Those folders don't hit the cases that keep the prefix.
-- **Validate before handing the RTX renderer a cache path** — S. `cached_texture_path` (`path=1`) returns the cooked file unchecked, so a damaged entry fails in the renderer instead of being cooked again. The header and index checks in `read_levels` could run there on their own.
 - **`index_images` and `find_files`** still use single-threaded `walkdir`. Low value: they walk smaller trees, or a whole one once per FBX load.
 
 ---
@@ -75,7 +74,7 @@ Measured on 4 cores unless noted; details are in the commit messages.
 | Pose → corrective → morph | Formulas compiled once into one graph (`pose/erc.ts`); `MorphSet.flush` applies weight differences only | — |
 | Welded normals | No per-triangle allocation; partial re-weld around moved vertices (`workers/normals.ts`) | — |
 | Load-path allocations | Index rebuild for geografts and item fitting fill typed arrays | SubD 2 index rebuild 136 → 14 ms |
-| Cooked texture serving | `read_levels` validates a cache file's header and index, then reads only the levels it sends, each into its place; a damaged entry is cooked again instead of panicking a texture server thread for good | 8K entry at 4K: 70–85 → 11–19 ms; at full size unchanged |
+| Cooked texture serving | `read_levels` validates a cache file's header and index (`read_index`), then reads only the levels it sends, each into its place; a damaged entry is cooked again instead of panicking a texture server thread for good. Paths handed to the RTX renderer get the same check (`cooked_checked`) | 8K entry at 4K: 70–85 → 11–19 ms; at full size unchanged |
 | Texture decode limit | `image`'s 512 MiB default raised to 3 GiB in the cooker (`MAX_DECODE_BYTES`) | A 16K source cooked (it failed before) |
 | Missing-dependency scan | `missing_dependencies` reads and gunzips `.duf` files on rayon | 600 files, 13 MB gzipped: 3.3 s → 0.85 s |
 | Manifest parsing | `quick-xml` (already built, through `plist`) replaces the hand-written tag scanner; handles `>` in values, single quotes, comments, CDATA | — |

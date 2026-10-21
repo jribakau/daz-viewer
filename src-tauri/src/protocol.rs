@@ -167,11 +167,12 @@ fn cook_options(roots: &Roots, query: &str) -> Result<CookOptions, HttpError> {
 }
 
 /// Absolute path of the full cooked KTX2 for the same request, cooking it if needed. The RTX
-/// renderer reads cached textures straight from disk.
+/// renderer reads cached textures straight from disk, so the file is checked first (a damaged
+/// one is cooked again), as it is when served.
 pub fn cached_texture_path(roots: &Roots, cache: &TexCache, uri_path: &str, query: &str) -> Result<String, HttpError> {
     let file = mounted_file(roots, uri_path)?;
     let opts = cook_options(roots, query)?;
-    let path = cache.cooked(&file, &opts).map_err(|e| (422, e))?;
+    let path = cache.cooked_checked(&file, &opts).map_err(|e| (422, e))?;
     let abs = dunce::canonicalize(&path).map_err(|e| (500, e.to_string()))?;
     Ok(abs.to_string_lossy().replace('\\', "/"))
 }
