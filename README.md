@@ -184,7 +184,7 @@ Regenerate the DAZ fixture with `node test/fixtures/make-daz-fixture.mjs`. For p
 http://localhost:1420/?library=test/fixtures/heavy-library&load=People/Heavy/Tube%20Figure.duf,People/Heavy/Shirt.duf
 ```
 
-`pnpm test` runs the unit tests: material conversion, the RTX glTF materials and subdivision. The subdivision reference (`test/subdiv/reference.json`) comes from OpenSubdiv itself: build `test/subdiv/osdref.cpp` against OpenSubdiv's CPU library and run `OSDREF=/path/to/osdref pnpm vitest run test/subdiv/make-reference.test.ts`.
+`pnpm test` runs the unit tests under `test/`, one folder per area; `cargo test` in `src-tauri` runs the Rust ones. [docs/verify-develop.md](docs/verify-develop.md) is the checklist for verifying `develop` on the target hardware (Windows, an RTX GPU, a DAZ library). The subdivision reference (`test/subdiv/reference.json`) comes from OpenSubdiv itself: build `test/subdiv/osdref.cpp` against OpenSubdiv's CPU library and run `OSDREF=/path/to/osdref pnpm vitest run test/subdiv/make-reference.test.ts`.
 
 ## Licences
 
