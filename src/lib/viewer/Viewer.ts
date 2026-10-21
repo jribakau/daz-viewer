@@ -221,6 +221,8 @@ export class Viewer {
   private pathTrace: PathTrace | null = null
   private ptOptions: PathTraceOptions
   private ptDirty = true
+  /** Bumped on every geometry change, so a path tracer build knows whether it captured the latest. */
+  private geometryVersion = 0
   private ptRebuildTimer: ReturnType<typeof setTimeout> | null = null
   private lastPt: PathTraceStats | null = null
   private building = false
@@ -656,6 +658,7 @@ export class Viewer {
   /** Geometry, pose, visibility or morphs changed: the path tracer must rebuild its BVHs. */
   invalidateGeometry() {
     this.ptDirty = true
+    this.geometryVersion++
     this.poseChanged()
     this.requestRender()
     if (this.mode !== 'pathtrace') return
@@ -718,30 +721,34 @@ export class Viewer {
     this.requestRender()
   }
 
+  /**
+   * Captures the scene for the path tracer. BVHs build in workers while the raster view keeps
+   * drawing; geometry that changes meanwhile is captured again once the build is done.
+   */
   private buildPathTrace() {
-    if (!this.pathTrace || this.building) return
+    if (!this.pathTrace) return
+    if (this.building) return
     this.building = true
     this.cb.onBuilding?.(true)
-    // two frames so the "building" overlay paints before the synchronous BVH build
-    requestAnimationFrame(() =>
-      requestAnimationFrame(() => {
-        try {
-          if (this.disposed) return
-          this.scene.updateMatrixWorld(true)
-          this.pathTrace!.sceneLightsOnly = this.sceneLightsOnly
-          this.pathTrace!.setScene(this.scene, this.camera)
-          this.ptDirty = false
-        } catch (e) {
-          console.error(e)
-          this.mode = 'raster'
-          this.cb.onModeForced?.('raster', `Path tracer failed: ${(e as Error).message}`)
-        } finally {
-          this.building = false
-          this.requestRender()
-          this.cb.onBuilding?.(false)
-        }
-      }),
-    )
+    const version = this.geometryVersion
+    // one frame so the "building" overlay paints before the baking
+    requestAnimationFrame(async () => {
+      try {
+        if (this.disposed) return
+        this.pathTrace!.sceneLightsOnly = this.sceneLightsOnly
+        if (await this.pathTrace!.setScene(this.scene, this.camera, () => !this.disposed)) this.ptDirty = this.geometryVersion !== version
+      } catch (e) {
+        console.error(e)
+        this.mode = 'raster'
+        this.cb.onModeForced?.('raster', `Path tracer failed: ${(e as Error).message}`)
+      } finally {
+        this.building = false
+        this.requestRender()
+        this.cb.onBuilding?.(false)
+        // the pose or shape changed during the build: capture it again
+        if (!this.disposed && this.ptDirty && this.mode === 'pathtrace') this.buildPathTrace()
+      }
+    })
   }
 
   /** The path tracer has nothing left to do: target reached and denoised, or paused. */

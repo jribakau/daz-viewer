@@ -70,6 +70,11 @@ export class WorkerClient<H extends Handlers> {
     return this.worker
   }
 
+  /** Calls sent and not yet answered. */
+  get busy() {
+    return this.pending.size
+  }
+
   /**
    * Calls `method`. Typed arrays in `args` listed in `transfer` move to the worker and become
    * unusable here; everything else is copied.
@@ -88,3 +93,21 @@ export class WorkerClient<H extends Handlers> {
     })
   }
 }
+
+/** Several workers running the same handlers; each call goes to the least busy one. */
+export class WorkerPool<H extends Handlers> {
+  private clients: WorkerClient<H>[]
+
+  constructor(size: number, make: () => Worker, local: () => Promise<H>) {
+    this.clients = Array.from({ length: Math.max(1, size) }, () => new WorkerClient<H>(make, local))
+  }
+
+  call<M extends keyof H & string>(method: M, args: Parameters<H[M]>[0], transfer: Transferable[] = []): Promise<Awaited<ReturnType<H[M]>>> {
+    let best = this.clients[0]
+    for (const c of this.clients) if (c.busy < best.busy) best = c
+    return best.call(method, args, transfer)
+  }
+}
+
+/** Workers for a pool: the cores left after the page's own thread, two to four. */
+export const poolSize = () => Math.min(4, Math.max(2, ((typeof navigator !== 'undefined' && navigator.hardwareConcurrency) || 4) - 1))

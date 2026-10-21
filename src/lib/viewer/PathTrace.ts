@@ -15,6 +15,7 @@ import { WebGPUPathTracer, OIDNDenoiser, FSRUpscaler } from 'three-gpu-pathtrace
 import { AtlasTexture } from 'three-gpu-pathtracer/src/webgpu/AtlasTexture.js'
 import { atlasTexture, setHeldElsewhere } from './TextureStreamer'
 import { withPhysicalEmission } from '../loaders/dson/emission'
+import { buildBvhs } from '../workers/bvh'
 import { initUNetFromURL } from 'oidn-web'
 import { Upscaler } from '@pmndrs/upscaler'
 
@@ -261,8 +262,25 @@ export class PathTrace {
     if (patch.denoise !== undefined && this.source) this.pt.setDenoiser(o.denoise ? this.denoiser : null)
   }
 
-  /** Captures the scene. Blocks while BVHs build, so callers should paint a "building" state first. */
-  setScene(scene: THREE.Scene, camera: THREE.Camera) {
+  /**
+   * Captures the scene. Skinned and morphed meshes are baked at their current pose here; the BVHs
+   * build in workers meanwhile the page keeps drawing, and the tracer swaps over when they are
+   * done. Resolves false when `current` says the result is no longer wanted.
+   */
+  async setScene(scene: THREE.Scene, camera: THREE.Camera, current: () => boolean = () => true): Promise<boolean> {
+    scene.updateMatrixWorld(true)
+    const proxy = new THREE.Scene()
+    const baked: THREE.BufferGeometry[] = []
+    this.buildProxy(scene, proxy, baked)
+    const geometries: THREE.BufferGeometry[] = []
+    proxy.traverse((o) => {
+      if ((o as THREE.Mesh).isMesh) geometries.push((o as THREE.Mesh).geometry)
+    })
+    await buildBvhs(geometries)
+    if (!current()) {
+      baked.forEach((g) => g.dispose())
+      return false
+    }
     if (this.source) {
       // Upstream setScene() is meant to be called once; calling it again after the mesh set
       // changes overruns its storage buffers ("offset is out of bounds"). Start from a fresh
@@ -271,11 +289,14 @@ export class PathTrace {
       this.pt.setUpscaler(null)
       this.pt.dispose()
       this.pt = this.createTracer()
-      this.proxy = new THREE.Scene()
     }
+    this.disposeBaked()
+    this.proxy = proxy
+    this.baked = baked
     this.source = scene
     this.camera = camera
-    this.rebuildProxy()
+    this.copyLights()
+    this.copyEnvironment()
     // emitters at their physical brightness while the tracer reads the materials
     withPhysicalEmission(scene, () => this.pt.setScene(this.proxy, camera))
     const o = this.opts
@@ -288,6 +309,7 @@ export class PathTrace {
     this.stats = { ...this.stats, samples: 0, seconds: 0, denoised: false }
     this.generation++
     this.reportAtlas()
+    return true
   }
 
   /** The atlas is uncompressed RGBA8 pages; its memory counts against the texture budget. */
@@ -304,9 +326,9 @@ export class PathTrace {
   }
 
   /** Re-captures geometry: call after morphs, poses, visibility or the model itself change. */
-  rebuild() {
-    if (!this.source || !this.camera) return
-    this.setScene(this.source, this.camera)
+  rebuild(): Promise<boolean> {
+    if (!this.source || !this.camera) return Promise.resolve(false)
+    return this.setScene(this.source, this.camera)
   }
 
   updateCamera() {
@@ -410,28 +432,22 @@ export class PathTrace {
     this.baked = []
   }
 
-  private rebuildProxy() {
-    const source = this.source!
-    this.disposeBaked()
-    this.proxy.clear()
-    source.updateMatrixWorld(true)
-
+  /** The visible meshes of `source` into `proxy`, skinned and morphed ones baked (listed in `baked`). */
+  private buildProxy(source: THREE.Scene, proxy: THREE.Scene, baked: THREE.BufferGeometry[]) {
     const visit = (o: THREE.Object3D) => {
       if (!o.visible || o.userData.noTrace) return
       const mesh = o as THREE.Mesh
-      if (mesh.isMesh && mesh.geometry?.attributes.position) this.proxy.add(this.proxyMesh(mesh))
+      if (mesh.isMesh && mesh.geometry?.attributes.position) proxy.add(this.proxyMesh(mesh, baked))
       o.children.forEach(visit)
     }
     source.children.forEach(visit)
-    this.copyLights()
-    this.copyEnvironment()
   }
 
-  private proxyMesh(mesh: THREE.Mesh): THREE.Mesh {
+  private proxyMesh(mesh: THREE.Mesh, baked: THREE.BufferGeometry[]): THREE.Mesh {
     const skinned = (mesh as THREE.SkinnedMesh).isSkinnedMesh
     if (skinned || hasActiveMorphs(mesh)) {
       const geometry = bakeMesh(mesh)
-      this.baked.push(geometry)
+      baked.push(geometry)
       const out = new THREE.Mesh(geometry, mesh.material)
       out.name = mesh.name
       out.castShadow = mesh.castShadow
