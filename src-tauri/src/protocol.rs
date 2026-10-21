@@ -120,7 +120,7 @@ fn mounted_file(roots: &Roots, uri_path: &str) -> Result<PathBuf, HttpError> {
     Ok(file)
 }
 
-/// The cached BC7 KTX2 for `<rootId>/<path>` (percent-encoded), with `srgb=1&flip=1&max=N&ch=ng|mr`
+/// The cached BC7 KTX2 for `<rootId>/<path>` (percent-encoded), with `srgb=1&flip=1&max=N&ch=ng|mr&nm=1`
 /// query options. Errors carry an HTTP status: 422 when the source exists but can't be cooked
 /// (format, corrupt file), so the frontend falls back to the image itself. Also returns the
 /// full chain's base size, which `max` may have trimmed.
@@ -138,9 +138,10 @@ fn source_param(roots: &Roots, value: Option<&str>) -> Result<Option<PathBuf>, H
     mounted_file(roots, value).map(Some)
 }
 
-/// `srgb=1`, `flip=1`, `ch=ng|bn|mr`, and the compositing the RTX export asks for: `alpha=<source>`
-/// (cutout map), `mk=<base 1|0>|<color source>|<weight source>|<weight>|<r,g,b tint>|<r,g,b factor>`
-/// (PBRSkin makeup; sources as `<rootId>/<path>`, percent-encoded within the percent-encoded value).
+/// `srgb=1`, `flip=1`, `ch=ng|bn|mr`, `nm=1` (a normal map, compressed at BC7's best preset), and
+/// the compositing the RTX export asks for: `alpha=<source>` (cutout map),
+/// `mk=<base 1|0>|<color source>|<weight source>|<weight>|<r,g,b tint>|<r,g,b factor>` (PBRSkin
+/// makeup; sources as `<rootId>/<path>`, percent-encoded within the percent-encoded value).
 fn cook_options(roots: &Roots, query: &str) -> Result<CookOptions, HttpError> {
     let param = |name: &str| query.split('&').find_map(|kv| kv.strip_prefix(name)?.strip_prefix('='));
     let mut compose = Compose { alpha: source_param(roots, param("alpha"))?, ..Default::default() };
@@ -163,7 +164,7 @@ fn cook_options(roots: &Roots, query: &str) -> Result<CookOptions, HttpError> {
             factor: rgb(parts[5])?,
         });
     }
-    Ok(CookOptions { srgb: param("srgb") == Some("1"), flip: param("flip") == Some("1"), channels: Channels::parse(param("ch")), compose })
+    Ok(CookOptions { srgb: param("srgb") == Some("1"), flip: param("flip") == Some("1"), channels: Channels::parse(param("ch")), compose, normal: param("nm") == Some("1") })
 }
 
 /// Absolute path of the full cooked KTX2 for the same request, cooking it if needed. The RTX

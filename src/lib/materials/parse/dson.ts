@@ -17,10 +17,18 @@ export interface Channel {
 }
 
 /**
- * Loads a texture by library path; `srgb` says whether it holds colour. With `blend`, the texture
- * with another image laid over it by the cooker, or null where there is no cooker.
+ * Loads a texture by library path; `srgb` says whether it holds colour. With `opts.blend`, the
+ * texture with another image laid over it by the cooker, or null where there is no cooker.
  */
-export type TextureGetter = (path: string, srgb: boolean, blend?: TextureBlend) => THREE.Texture | null
+/** How a texture is used, where that changes what is loaded. */
+export interface TextureOptions {
+  /** Makeup laid over the image by the texture cooker. */
+  blend?: TextureBlend
+  /** The image holds normals: the cooker compresses those more carefully (BC7's best preset). */
+  normal?: boolean
+}
+
+export type TextureGetter = (path: string, srgb: boolean, opts?: TextureOptions) => THREE.Texture | null
 
 // memoised: the same few hundred channel names come up for every material of a scene
 const normed = new Map<string, string>()
@@ -58,7 +66,7 @@ export function parseDsonSurface(name: string, ch: Map<string, Channel>, tex: Te
   const base = find(ch, 'Base Color', 'diffuse', 'Diffuse Color')
   const cut = find(ch, 'Cutout Opacity', 'transparency', 'opacity')
   const normalCh = find(ch, 'Normal Map', 'normal')
-  const normalMap = normalCh?.image ? tex(normalCh.image, false) : null
+  const normalMap = normalCh?.image ? tex(normalCh.image, false, { normal: true }) : null
   const bumpCh = find(ch, 'Bump Strength', 'bump')
   const bumpMap = bumpCh?.image ? tex(bumpCh.image, false) : null
 
@@ -133,7 +141,7 @@ export function parseDsonSurface(name: string, ch: Map<string, Channel>, tex: Te
       map: transCol?.image ? tex(transCol.image, true) : null,
       reflectanceTint,
       subsurface: readSubsurface(ch, tex, pbrSkin, enabled),
-      blendedBase: weight > 0 && base?.image ? tex(base.image, true, { path: transCol?.image ?? base.image, tint: [back.r, back.g, back.b], weight }) : null,
+      blendedBase: weight > 0 && base?.image ? tex(base.image, true, { blend: { path: transCol?.image ?? base.image, tint: [back.r, back.g, back.b], weight } }) : null,
     }
   }
 
@@ -193,12 +201,12 @@ function readDetail(ch: Map<string, Channel>, tex: TextureGetter): DetailLayer |
   const weight = num(weightCh, 0)
   const mapCh = find(ch, 'Detail Normal Map')
   if (weight <= 0 || !mapCh?.image) return null
-  const map = tex(mapCh.image, false)
-  if (!map) return null
   // Detail Normal Map Mode: 0 height map, 1 normal map (Diffeomorphic reads it so). Without the
   // channel, a file named like a normal map is taken for one.
   const modeCh = find(ch, 'Detail Normal Map Mode')
   const mode = modeCh ? (num(modeCh, 0) === 1 ? 'normal' : 'height') : /normal|[_-]nm?\b|nrm/i.test(mapCh.image) ? 'normal' : 'height'
+  const map = tex(mapCh.image, false, { normal: mode === 'normal' })
+  if (!map) return null
   const roughCh = find(ch, 'Detail Specular Roughness Mult')
   const tiles: [number, number] = [num(find(ch, 'Detail Horizontal Tiles'), 1) || 1, num(find(ch, 'Detail Vertical Tiles'), 1) || 1]
   const roughnessMap = roughCh?.image ? tex(roughCh.image, false) : null

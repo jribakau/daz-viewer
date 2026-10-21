@@ -11,12 +11,6 @@ Effort: **S** = hours, **M** = a day or two, **L** = multi-day.
 
 Roughly by expected value. Figures here are estimates until measured.
 
-### BC4/BC5 instead of BC7 for everything — M
-- **Where:** `encode_bc7` in `src-tauri/src/texcache.rs`.
-- **Option:** `intel_tex_2::bc4` (already a dependency) for single-channel sources, detected from `img.color()`; `bc5` for normal maps.
-- **Benefit:** BC4 is half the size of BC7, and DAZ figures ship many grayscale maps (roughness, bump, transparency, specular).
-- **Check first:** that three's `KTX2Loader` and the RTX renderer accept BC4/BC5 that isn't Basis-encoded.
-
 ### Dual-quaternion skinning, more than four influences — M–L
 - **Where:** `src/lib/loaders/dson/skin.ts`.
 - **Now:** it keeps the four strongest weights, skins linearly, and approximates TriAx weights. Genesis 8/9 default to blended DQ/linear.
@@ -38,6 +32,7 @@ Repeated props share geometry, but each copy is its own multi-group `Mesh`. `Ins
 - **GPU ID-buffer picking** — M–L, only when needed. A click on Genesis 9 with a coat takes 45–55 ms. Revisit if hover highlighting or surface tools need many picks per pose, or a figure with hair takes over 100 ms. An ID buffer's cost doesn't grow with triangle count, and it would stop alpha-cut hair cards from being picked through.
 - **Bounded protocol reads for HDDs** — untested. `protocol::handle` runs on tokio's blocking pool, which allows 512 threads; fewer parallel reads would need a limit of our own.
 - **Verbatim paths sent to the frontend** — edge case. `dunce` keeps the `\\?\` prefix where stripping it would break a path, but `samples_dir`, `assets_dir` and `cached_texture_path` replace `\` with `/`, which a verbatim path doesn't allow. Those folders don't hit the cases that keep the prefix.
+- **BC5 for normal maps** — M. A little better than BC7 `basic` (2.1° / 28° against 2.8° / 31°), at the same size and a fraction of the cook time. But BC5 stores two channels, so the raster normal-map node, the web path tracer, the RTX renderer's shaders and the GLB export would each have to rebuild z.
 - **`index_images` and `find_files`** still use single-threaded `walkdir`. Low value: they walk smaller trees, or a whole one once per FBX load.
 
 ---
@@ -67,6 +62,7 @@ Measured on 4 cores unless noted; details are in the commit messages.
 | Welded normals | No per-triangle allocation; partial re-weld around moved vertices (`workers/normals.ts`) | — |
 | Load-path allocations | Index rebuild for geografts and item fitting fill typed arrays | SubD 2 index rebuild 136 → 14 ms |
 | Cooked texture serving | `read_levels` validates a cache file's header and index (`read_index`), then reads only the levels it sends, each into its place; a damaged entry is cooked again instead of panicking a texture server thread for good. Paths handed to the RTX renderer get the same check (`cooked_checked`) | 8K entry at 4K: 70–85 → 11–19 ms; at full size unchanged |
+| Normal map compression | Normal maps (the `nm=1` request from the material parser, and the RTX export's `ng` / `bn` variants) cook at BC7's `basic` preset instead of `ultra_fast` | Pore normal map, angle error mean / worst: 7.0° / 71° → 2.8° / 31°, at about 10× the cook time |
 | Camera damping | `SmoothOrbitControls` (`viewer/controls.ts`) damps each update by the time since the last, frames and pointer events alike, so "Smooth motion" glides the same at any frame rate and mouse rate | 1/6 s into a flick: 0.46 rad at 30 fps, 0.76 at 144 with the fixed factor; 0.57 at every rate now |
 | Frame timing | The stats overlay shows GPU time per frame from WebGPU timestamp queries (`trackTimestamp`, read back only while it shows) and the page's time per drawn frame, instead of the vsync-capped interval | Software renderer: passes sum to 187–208 ms, matching its 5 fps |
 | Texture decode limit | `image`'s 512 MiB default raised to 3 GiB in the cooker (`MAX_DECODE_BYTES`) | A 16K source cooked (it failed before) |
@@ -87,6 +83,7 @@ Measured on 4 cores unless noted; details are in the commit messages.
 | `max-age` / ETag on thumbnails | The browser already reuses loaded images within a session (0 requests on scroll-back or reopen). Root ids (`r0`, `r1`…) follow mount order, so a persisted cache could show another folder's image after a restart. |
 | Binary IPC for RTX sync | The renderer's MCP tools take JSON, so Rust would base64-encode anyway; it would save 1.7 ms for a framing format on both sides. |
 | Changing the installer's FNV hash | It would change existing package ids. |
+| BC4 for grayscale maps | Half the size, but well below the BC7 the cooker uses: 51.7 vs 69.8 dB on a roughness-like map, 41.6 vs 48.4 dB on a bump map. The RTX renderer reads cooked textures as they are, so it would lower the final renders. |
 | xxh3_128 for the texture cache key | One 64-bit FNV already makes a collision about 1 in 10¹¹ at the entry counts a 20 GB cache holds; a second crate buys nothing. |
 | fflate | Native `DecompressionStream` is already used and is faster. |
 | simd-json / sonic-rs | Rust only parses small settings and package JSON. |

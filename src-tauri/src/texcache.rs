@@ -20,7 +20,8 @@ use rayon::prelude::*;
 
 /// Bump when the cooked output changes, so old entries are cooked again.
 /// 3: resized bases filtered as the mips are (linear light); colour maps averaged by alpha.
-const COOKER_VERSION: u32 = 3;
+/// 4: normal maps compressed with BC7's best preset (`encode_bc7`).
+const COOKER_VERSION: u32 = 4;
 /// WebGPU's default limit for 2D textures.
 const MAX_SIZE: u32 = 8192;
 /// Cooks running at once, in 4K textures: an 8K one counts as four. Decoding is single-threaded,
@@ -43,6 +44,16 @@ pub struct CookOptions {
     /// Compositing with other images, done before the channel conversion: the RTX export's
     /// two-source textures, which glTF has one slot for.
     pub compose: Compose,
+    /// A normal map (the `nm=1` query), compressed at BC7's best preset. The RTX export's normal
+    /// map variants (`FlipGreen`, `BumpNormal`) are normal maps without it.
+    pub normal: bool,
+}
+
+impl CookOptions {
+    /// Whether the result holds normals, which BC7's fast presets bend visibly (see `encode_bc7`).
+    fn is_normal_map(&self) -> bool {
+        self.normal || matches!(self.channels, Channels::FlipGreen | Channels::BumpNormal)
+    }
 }
 
 /// A colour's alpha from another image, and PBRSkin makeup laid over it. Paths are resolved
@@ -326,6 +337,9 @@ fn entry_key(src: &Path, meta: &fs::Metadata, opts: &CookOptions) -> Result<Stri
     if opts.channels != Channels::AsIs {
         desc += &format!("|{:?}", opts.channels);
     }
+    if opts.normal {
+        desc += "|normal";
+    }
     if let Some(alpha) = &opts.compose.alpha {
         desc += &format!("|alpha:{}", file_desc(alpha)?);
     }
@@ -393,7 +407,8 @@ pub fn cook(src: &Path, opts: &CookOptions) -> Result<Vec<u8>, String> {
     }
     let alpha = rgba.pixels().any(|p| p.0[3] != 255);
 
-    let mut levels = vec![encode_bc7(rgba.as_raw(), w, h, alpha)];
+    let fine = opts.is_normal_map();
+    let mut levels = vec![encode_bc7(rgba.as_raw(), w, h, alpha, fine)];
     let (mut lw, mut lh) = (w, h);
     // mips are averaged as floats, colour in linear light for sRGB textures (alpha is linear) and
     // by alpha where a colour texture has one; the first one straight from the 8-bit base, which
@@ -409,7 +424,7 @@ pub fn cook(src: &Path, opts: &CookOptions) -> Result<Vec<u8>, String> {
             Some(p) => downsample(|i| p[i], lw, lh, nw, nh, weighted),
         };
         (lw, lh) = (nw, nh);
-        levels.push(encode_bc7(&to_bytes(&next, opts.srgb), lw, lh, alpha));
+        levels.push(encode_bc7(&to_bytes(&next, opts.srgb), lw, lh, alpha, fine));
         prev = Some(next);
     }
     Ok(write_ktx2(w, h, opts, &levels))
@@ -620,7 +635,8 @@ fn downsample(sample: impl Fn(usize) -> f32 + Sync, w: u32, h: u32, nw: u32, nh:
 
 /// BC7 blocks for a w x h RGBA8 level, encoded in parallel strips of block rows. Levels whose
 /// sides aren't whole blocks (the last few mips) are padded by repeating their edge.
-fn encode_bc7(px: &[u8], w: u32, h: u32, alpha: bool) -> Vec<u8> {
+/// BC7 blocks for an RGBA image, with BC7's best preset (`basic`) when `fine`: for normal maps.
+fn encode_bc7(px: &[u8], w: u32, h: u32, alpha: bool, fine: bool) -> Vec<u8> {
     let (bw, bh) = (w.div_ceil(4) * 4, h.div_ceil(4) * 4);
     let padded;
     let data = if (bw, bh) == (w, h) {
@@ -629,8 +645,17 @@ fn encode_bc7(px: &[u8], w: u32, h: u32, alpha: bool) -> Vec<u8> {
         padded = pad(px, w, h, bw, bh);
         &padded[..]
     };
-    // "ultra fast" is 18x quicker than "fast" for 0.3 dB less PSNR on a 4K colour map (45.7 dB)
-    let settings = if alpha { intel_tex_2::bc7::alpha_ultra_fast_settings() } else { intel_tex_2::bc7::opaque_ultra_fast_settings() };
+    // "ultra fast" is 18x quicker than "fast" for 0.3 dB less PSNR on a 4K colour map (45.7 dB), and
+    // as good as "basic" on grayscale. Normals are another matter: on a pore normal map it bends
+    // them by 7 degrees on average and up to 71, "basic" by 2.8 and 31 (BC5 would give 2.1 and 28,
+    // but every renderer would need to rebuild z), at about 10x the time, once per texture.
+    use intel_tex_2::bc7;
+    let settings = match (alpha, fine) {
+        (false, false) => bc7::opaque_ultra_fast_settings(),
+        (true, false) => bc7::alpha_ultra_fast_settings(),
+        (false, true) => bc7::opaque_basic_settings(),
+        (true, true) => bc7::alpha_basic_settings(),
+    };
     let stride = (bw * 4) as usize;
     // 16 block rows (64 pixel rows) per strip
     const STRIP: u32 = 64;
@@ -1046,7 +1071,7 @@ mod tests {
         let single = t.elapsed().as_secs_f64();
         println!("bc1            1 thread {:6.0} ms ({:5.1} Mpx/s)  PSNR {:.2} dB", single * 1e3, (w * h) as f64 / single / 1e6, psnr(&one, true));
         let t = Instant::now();
-        let _ = encode_bc7(img.as_raw(), w, h, false);
+        let _ = encode_bc7(img.as_raw(), w, h, false, false);
         println!("bc7 ultra fast, all cores: {:.0} ms", t.elapsed().as_secs_f64() * 1e3);
     }
 
@@ -1092,6 +1117,53 @@ mod tests {
         assert_eq!(cache.usage().0, 1);
         cache.clear().unwrap();
         assert_eq!(cache.usage().0, 0);
+    }
+
+    /// Normal maps (asked for with `nm=1`, or the RTX export's normal map variants) are compressed
+    /// at BC7's best preset: on a pore normal map the normals come out bent far less than at the
+    /// fast preset colour maps use. And the flag makes an entry of its own.
+    #[test]
+    fn normal_maps_compress_finely() {
+        let dir = std::env::temp_dir().join("fv texcache normals");
+        fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("pores.png");
+        // a height field of pores, as a normal map
+        let n = 128u32;
+        let h = |x: u32, y: u32| {
+            let (x, y) = (x as f32, y as f32);
+            ((x * 0.9).sin() * (y * 0.7).cos() + (x * 0.31 + y * 0.53).sin() * 0.5 + ((x * 7.3 + y * 3.1).sin() * 43758.5).fract() * 0.4) * 0.6
+        };
+        let img = RgbaImage::from_fn(n, n, |x, y| {
+            let (dx, dy) = (h((x + 1) % n, y) - h((x + n - 1) % n, y), h(x, (y + 1) % n) - h(x, (y + n - 1) % n));
+            let l = (dx * dx + dy * dy + 1.0).sqrt();
+            let c = |v: f32| ((v * 0.5 + 0.5) * 255.0).round() as u8;
+            image::Rgba([c(-dx / l), c(-dy / l), c(1.0 / l), 255])
+        });
+        img.save(&src).unwrap();
+        // mean angle (degrees) between the source normals and the base level's
+        let error = |opts: CookOptions| {
+            let ktx = cook(&src, &opts).unwrap();
+            let o = u64_at(&ktx, HEADER_LEN) as usize;
+            let mut px = vec![0u32; (n * n) as usize];
+            texture2ddecoder::decode_bc7(&ktx[o..o + (n * n) as usize], n as usize, n as usize, &mut px).unwrap();
+            let v = |r: u32, g: u32, b: u32| [r as f64 / 127.5 - 1.0, g as f64 / 127.5 - 1.0, b as f64 / 127.5 - 1.0];
+            let mut sum = 0.0;
+            for (p, s) in px.iter().zip(img.pixels()) {
+                let (a, b) = (v((p >> 16) & 255, (p >> 8) & 255, p & 255), v(s.0[0] as u32, s.0[1] as u32, s.0[2] as u32));
+                let dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+                let len = (a.iter().map(|x| x * x).sum::<f64>() * b.iter().map(|x| x * x).sum::<f64>()).sqrt();
+                sum += (dot / len).clamp(-1.0, 1.0).acos().to_degrees();
+            }
+            sum / (n * n) as f64
+        };
+        let plain = error(CookOptions::default());
+        let fine = error(CookOptions { normal: true, ..Default::default() });
+        assert!(fine < plain * 0.75, "normal map at the best preset {fine:.2}° vs {plain:.2}°");
+        assert!(CookOptions { channels: Channels::FlipGreen, ..Default::default() }.is_normal_map());
+        assert!(CookOptions { channels: Channels::BumpNormal, ..Default::default() }.is_normal_map());
+        assert!(!CookOptions { channels: Channels::RoughnessMetal, ..Default::default() }.is_normal_map());
+        let meta = fs::metadata(&src).unwrap();
+        assert_ne!(entry_key(&src, &meta, &CookOptions::default()).unwrap(), entry_key(&src, &meta, &CookOptions { normal: true, ..Default::default() }).unwrap());
     }
 
     /// A cache file cut short or with a bad level index is an error, never a panic (which would

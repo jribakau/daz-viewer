@@ -90,8 +90,9 @@ export function describeMaterial(m: THREE.Material): Record<string, unknown> {
 /** A texture getter that makes stand-in textures named after their path, one per path and colour space. */
 export function stubTextures(): TextureGetter {
   const cache = new Map<string, THREE.Texture>()
-  return (path, srgb, blend) => {
-    const key = `${path}|${srgb}|${JSON.stringify(blend ?? null)}`
+  return (path, srgb, opts) => {
+    const blend = opts?.blend
+    const key = `${path}|${srgb}|${JSON.stringify(opts ?? null)}`
     let t = cache.get(key)
     if (!t) {
       t = new THREE.Texture()

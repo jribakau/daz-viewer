@@ -283,9 +283,13 @@ export class FolderSource implements AssetSource {
     return `${protocolBase()}/${this.rootId}/${encodeRel(rel)}`
   }
 
-  /** The image at `rel` from the compressed texture cache server at `base`, cooked on first request, with `blend` laid over it. */
-  cachedUrl(base: string, rel: string, opts: { srgb: boolean; flipY: boolean; maxSize: number; blend?: TextureBlend }): string {
+  /**
+   * The image at `rel` from the compressed texture cache server at `base`, cooked on first
+   * request, with `blend` laid over it; `normal` for a normal map, which is compressed more carefully.
+   */
+  cachedUrl(base: string, rel: string, opts: { srgb: boolean; flipY: boolean; maxSize: number; blend?: TextureBlend; normal?: boolean }): string {
     let url = `${base}/${this.rootId}/${encodeRel(rel)}?srgb=${+opts.srgb}&flip=${+opts.flipY}&max=${opts.maxSize}`
+    if (opts.normal) url += '&nm=1'
     if (opts.blend) {
       const b = opts.blend
       url += `&mk=${makeupParam({ baseIsSource: true, factor: [1, 1, 1], color: b.path ? `${this.rootId}/${b.path}` : null, tint: b.tint, weight: null, weightFactor: b.weight })}`
