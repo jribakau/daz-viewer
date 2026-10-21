@@ -91,20 +91,11 @@ export function toRaster(s: Surface, from?: THREE.MeshStandardMaterial): THREE.M
 
   const transW = s.translucency?.weight ?? 0
   if (isSkinSurface(s)) {
-    const blended = s.translucency?.blendedBase ?? null
-    if (blended && !from) {
-      // The cheap skin: the translucent share is baked into the base colour by the cooker, as the
-      // RTX export's thin-walled skin lights it from the front, so the real-time view matches it
-      // in colour at the cost of a plain material. Backlit glow and peach fuzz are left to the
-      // path tracer.
-      m.map = blended
-      m.roughness = Math.max(m.roughness, 0.35)
-      if (s.detail || s.makeup) applyLayers(m as unknown as THREE.MeshPhysicalNodeMaterial, { detail: s.detail, makeup: s.makeup })
-      setSurface(m, s)
-      return m
-    }
+    // the base map as it is, and the scattering tinted by it too: DAZ skin is a volume, and its
+    // translucency doesn't lighten it lit from the front. The Translucency Color map is often a
+    // pale, grey scattering map, which washes the skin out wherever it is laid over the base.
     const tint = s.translucency?.color ?? null
-    const skin = createSkinMaterial(m, tint ? { sssColor: `#${tint.getHexString()}`, sssScale: 2 + transW * 3 } : {}, s.translucency?.map ?? null)
+    const skin = createSkinMaterial(m, tint ? { sssColor: `#${tint.getHexString()}`, sssScale: 2 + transW * 3 } : {})
     if (s.detail || s.makeup) applyLayers(skin, { detail: s.detail, makeup: s.makeup })
     setSurface(skin, s)
     return skin

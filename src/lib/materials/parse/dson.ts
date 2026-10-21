@@ -133,15 +133,12 @@ export function parseDsonSurface(name: string, ch: Map<string, Channel>, tex: Te
     const weight = THREE.MathUtils.clamp(enabled('Translucency Enable') ? num(transCh, 0) : 0, 0, 1)
     const tint = color(transCol)
     const reflectanceTint = color(find(ch, 'SSS Reflectance Tint')) ?? white()
-    // the colour of the light that comes back out, as the RTX export's thin-walled skin has it
-    const back = (tint ?? white()).clone().multiply(reflectanceTint)
     translucency = {
       weight,
       color: tint,
       map: transCol?.image ? tex(transCol.image, true) : null,
       reflectanceTint,
       subsurface: readSubsurface(ch, tex, pbrSkin, enabled),
-      blendedBase: weight > 0 && base?.image ? tex(base.image, true, { blend: { path: transCol?.image ?? base.image, tint: [back.r, back.g, back.b], weight } }) : null,
     }
   }
 

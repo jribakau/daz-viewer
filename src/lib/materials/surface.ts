@@ -68,12 +68,6 @@ export interface Translucency {
   reflectanceTint: THREE.Color
   /** What happens to the light inside; null when the material gives no measurement distances. */
   subsurface: Subsurface | null
-  /**
-   * The base colour map with the translucent share blended in, as the skin looks lit from the
-   * front: what the real-time view shows instead of scattering. From the texture cooker; null
-   * without it (the real-time view then scatters in the shader).
-   */
-  blendedBase: THREE.Texture | null
 }
 
 export interface Surface {
