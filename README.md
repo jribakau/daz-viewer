@@ -31,6 +31,10 @@ Requires WebGPU in the Microsoft Edge WebView2 Runtime, which is standard on cur
 
 Open files with **Open**, drag them onto the window, or pick them in **Library**, which also lists the test models and HDRIs from `pnpm samples`.
 
+## Scenes
+
+**Save scene…** writes a `.fvscene` file (JSON): which model is open and where it came from, what it wears, every morph dial, the pose, node transforms and visibility changed in the Scene tab, material edits, lighting (environment file, intensity, rotation, background, sun), exposure and tone mapping, the camera (position, target, lens, depth of field), the render options and the render mode (real-time, path trace or RTX). **Load scene…**, **Open** and drag-drop read it back: the model loads with the saved subdivision level, the items go on, then dials, pose, edits, lighting and camera are set, and the RTX renderer starts if the scene was saved from it. Files are referred to by path (a DAZ figure also by its content library and library-relative path), so a scene opens on another machine only when its content sits in the same places. Ctrl+Shift+S saves a scene.
+
 ## DAZ content
 
 1. Install *Genesis 9 Starter Essentials* (free) with DAZ Central or Daz Install Manager.

@@ -16,49 +16,24 @@ use std::sync::Mutex;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 
+/// The frontend's settings (src/lib/ipc.ts), stored as they come. Only the fields Rust reads are
+/// typed; everything else is kept as it is in `extra`. The frontend owns every default: a typed
+/// field with a Rust default of its own would fill in a missing key with that default, and the
+/// frontend's would never apply (the RTX resolution cap used to come back as 2.3 MP that way).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 struct Settings {
     daz_library_root: Option<String>,
-    max_texture_size: u32,
     last_dir: Option<String>,
-    pt_max_bounces: u32,
-    pt_target_samples: u32,
-    pt_render_scale: f32,
-    pt_denoise: bool,
-    rtx_max_bounces: u32,
-    rtx_refine: bool,
-    rtx_max_frames: u32,
-    rtx_denoise: bool,
-    rtx_dlss_input: u32,
-    rtx_max_pixels: f32,
     hdri: Option<String>,
-    exposure: f32,
-    /// Fields this build has no name for (added by a newer frontend), kept as they are.
+    /// Fields this build has no name for, kept as they are.
     #[serde(flatten)]
     extra: serde_json::Map<String, serde_json::Value>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self {
-            daz_library_root: None,
-            max_texture_size: 4096,
-            last_dir: None,
-            pt_max_bounces: 8,
-            pt_target_samples: 256,
-            pt_render_scale: 1.0,
-            pt_denoise: true,
-            rtx_max_bounces: 8,
-            rtx_refine: true,
-            rtx_max_frames: 500,
-            rtx_denoise: true,
-            rtx_dlss_input: 2,
-            rtx_max_pixels: 2.3,
-            hdri: None,
-            exposure: 1.0,
-            extra: serde_json::Map::new(),
-        }
+        Self { daz_library_root: None, last_dir: None, hdri: None, extra: serde_json::Map::new() }
     }
 }
 
@@ -427,10 +402,12 @@ mod tests {
     #[test]
     fn settings_keep_unknown_fields() {
         let s: Settings = serde_json::from_str(r#"{"ptMaxBounces":3,"futureSetting":{"a":1}}"#).unwrap();
-        assert_eq!(s.pt_max_bounces, 3);
-        assert_eq!(s.rtx_max_frames, 500); // missing fields take their defaults
+        assert_eq!(s.extra["ptMaxBounces"], 3);
+        assert_eq!(s.last_dir, None);
         let back = serde_json::to_value(&s).unwrap();
         assert_eq!(back["futureSetting"]["a"], 1);
         assert_eq!(back["ptMaxBounces"], 3);
+        // a key the file doesn't have is not invented, so the frontend's default applies
+        assert!(back.get("rtxMaxPixels").is_none());
     }
 }

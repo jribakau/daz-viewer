@@ -63,6 +63,11 @@
     { value: 1, label: 'Optimal (faster)' },
     { value: 0, label: 'Minimum (fastest)' },
   ]
+  const DLSS_PRESET = [
+    { value: 2, label: 'E (latest transformer)' },
+    { value: 1, label: 'D (transformer)' },
+    { value: 0, label: 'Default' },
+  ]
   const MAX_PIXELS = [
     { value: 1, label: '1 MP' },
     { value: 2.3, label: '2.3 MP (1080p)' },
@@ -176,11 +181,18 @@
       </select>
       <span></span>
     </label>
-    <label class="field" title="Volume: a random walk through the skin, the converged look. Fast: the same colour scattered at the surface, used while the camera moves">
+    <label class="field" title="Ray Reconstruction network. The transformer presets resolve hair, pores and specular detail better than the default network">
+      <span>DLSS preset</span>
+      <select value={String(S.rtxDlssPreset)} onchange={(e) => rtxSet({ rtxDlssPreset: +e.currentTarget.value })}>
+        {#each DLSS_PRESET as o (o.value)}<option value={String(o.value)}>{o.label}</option>{/each}
+      </select>
+      <span></span>
+    </label>
+    <label class="field" title="Volume: once the view is still, light random-walks under the skin with the figure's own Iray scattering and absorption, so cheeks, ears and lips carry its subsurface warmth (the moving view uses the surface model). Surface: the translucent share scattered at the surface, the look of the web path tracer, in both views">
       <span>Skin</span>
       <select value={S.rtxSkinMode} onchange={(e) => rtxSet({ rtxSkinMode: e.currentTarget.value as 'thin' | 'volume' })}>
         <option value="volume">Volume</option>
-        <option value="thin">Fast</option>
+        <option value="thin">Surface</option>
       </select>
       <span></span>
     </label>
@@ -211,7 +223,7 @@
 
 <div class="section">
   <h3>Textures</h3>
-  <label class="field">
+  <label class="field" title="Largest texture loaded, and the largest the RTX renderer gets (on the next load or Reload RTX). DAZ skin maps are 4K or 8K; 8K keeps their pores at full detail and takes four times the texture memory">
     <span>Max texture size</span>
     <select value={String(S.maxTextureSize)} onchange={(e) => app.updateSettings({ maxTextureSize: +e.currentTarget.value })}>
       <option value="1024">1024</option>

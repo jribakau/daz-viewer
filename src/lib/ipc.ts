@@ -34,6 +34,8 @@ export interface Settings {
   rtxDenoiseBlend: number
   /** RTX renderer: DLSS input resolution, 0 = minimum, 1 = NGX optimal, 2 = full. */
   rtxDlssInput: number
+  /** RTX renderer: DLSS Ray Reconstruction network, 0 = NGX default, 1 = preset D (transformer), 2 = preset E (latest transformer). */
+  rtxDlssPreset: number
   /** RTX renderer: frame size cap in megapixels, 0 = the viewport's full device resolution. */
   rtxMaxPixels: number
   /** RTX renderer: skin as thin-walled scattering at the surface, or Iray's volume under it. */
@@ -51,7 +53,11 @@ export interface Settings {
   subdivision: number
   /** Sidebar width in CSS pixels; the sidebar's edge drags. */
   sidebarWidth: number
+  /** Bumped when a default changes for everyone: stored settings below it get the new default once. */
+  settingsVersion: number
 }
+
+export const SETTINGS_VERSION = 4
 
 export interface ExportImageSettings {
   /** 0 × 0 = the viewport's size. */
@@ -77,8 +83,9 @@ export const defaultSettings: Settings = {
   rtxRefineMode: 'accumulate',
   rtxStillSamples: 4,
   rtxDenoise: true,
-  rtxDenoiseBlend: 0,
+  rtxDenoiseBlend: 0.4,
   rtxDlssInput: 2,
+  rtxDlssPreset: 2,
   rtxMaxPixels: 8.3,
   rtxSkinMode: 'volume',
   hdri: null,
@@ -89,18 +96,31 @@ export const defaultSettings: Settings = {
   exportImage: { width: 1920, height: 1080, format: 'png', quality: 0.92 },
   subdivision: 0,
   sidebarWidth: 400,
+  settingsVersion: SETTINGS_VERSION,
 }
 
-/** Stored settings over the defaults; nested groups merge field by field, so new fields get defaults. */
-function withDefaults(stored: Partial<Settings>): Settings {
+/**
+ * Stored settings over the defaults; nested groups merge field by field, so new fields get
+ * defaults. A stored file saves every field, so a default that changes for everyone reaches
+ * existing files through `settingsVersion`: below 2, "Keep detail" was 0 (fully denoised);
+ * version 3 (one day, 2026-10-21) moved the RTX skin default to the surface model while the
+ * volume walk was broken; version 4 moves it back now that the walk is fixed.
+ */
+export function withDefaults(stored: Partial<Settings>): Settings {
   const d = defaultSettings
+  const version = stored.settingsVersion ?? 1
+  const migrated: Partial<Settings> = {}
+  if (version < 2 && stored.rtxDenoiseBlend === 0) migrated.rtxDenoiseBlend = d.rtxDenoiseBlend
+  if (version === 3 && stored.rtxSkinMode === 'thin') migrated.rtxSkinMode = d.rtxSkinMode
   return {
     ...d,
     ...stored,
+    ...migrated,
     view: { ...d.view, ...stored.view },
     camera: { ...d.camera, ...stored.camera },
     cameraBookmarks: Array.isArray(stored.cameraBookmarks) ? stored.cameraBookmarks : [],
     exportImage: { ...d.exportImage, ...stored.exportImage },
+    settingsVersion: SETTINGS_VERSION,
   }
 }
 

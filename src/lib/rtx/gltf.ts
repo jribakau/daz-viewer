@@ -210,17 +210,23 @@ export function toGltf(s: Surface, opts: GltfOptions): GltfMaterial {
       return null
     }
     if (role === 'flesh' && mode === 'volume') {
-      // Volumetric subsurface scattering. The boundary does not tint the walk: the albedo map does,
-      // and the medium only says how far each channel travels. The translucent share enters
-      // (transmission = weight); the rest reflects off the base colour as diffuse.
+      // Volumetric subsurface scattering, Iray's way: the translucent share enters (transmission =
+      // weight) and random-walks through a medium with Iray's own scattering and absorption per
+      // channel, which is where the warmth comes from (red is scattered and barely absorbed, blue
+      // is taken out within a millimetre); the light leaves through the skin map as a diffuse
+      // exit (the renderer's ptVolumeDiffuseExit), which also serves the share that reflects as
+      // plain diffuse. The map is not the walk's albedo: a medium this dense and back-scattering
+      // returns the light after an event or two, where an albedo fitted to the many-event diffusion
+      // regime stays white.
       const v = volumeMedium(t?.subsurface ?? null)
       transmission = Math.min(0.95, weight)
       ext.KHR_materials_ior = { ior: 1.4 }
       ext.KHR_materials_volume = { thicknessFactor: 1, attenuationDistance: v.distance, attenuationColor: rgb(v.attenuation) }
-      const sc: Record<string, unknown> = { scatterStrengthFactor: 1, multiscatterColorFactor: rgb(bakedFactor), scatterAnisotropy: v.anisotropy }
-      const tex = albedoTexture()
-      if (tex) sc.multiscatterColorTexture = tex
-      ext.KHR_materials_scatter = sc
+      ext.KHR_materials_scatter = { scatterStrengthFactor: 1, multiscatterColorFactor: rgb(v.multiscatter), scatterAnisotropy: v.anisotropy }
+      // the translucency tint (Translucency Color under the SSS reflectance tint) on the share that scatters
+      const tint = white().lerp(scatterColor, transmission)
+      const base = pbr.baseColorFactor as number[]
+      pbr.baseColorFactor = [base[0] * tint.r, base[1] * tint.g, base[2] * tint.b, base[3]]
     } else if (weight > 0) {
       // Thin-walled scattering: the weight goes out as transmission with no volume, and
       // KHR_materials_scatter at full strength turns that share into a Lambertian lobe coloured by
@@ -261,26 +267,55 @@ export function toGltf(s: Surface, opts: GltfOptions): GltfMaterial {
   return out
 }
 
-/** Jensen's skin1 mean free path, metres. Red travels furthest. */
-const SKIN_MFP_M = [0.0037, 0.0014, 0.0007] as const
+type Rgb = [number, number, number]
 
-/**
- * Extinction for a volume skin. The albedo is the map read where the walk enters, so the medium
- * only says how far each channel travels. sigma_t comes from Iray's measurements when the surface
- * has them (centimetres, converted to metres; SSS Direction is the Henyey-Greenstein g). Otherwise
- * Jensen's skin1. Written as attenuationColor = exp(-d * sigma_t) over a distance d that puts the
- * strongest channel at exp(-1), above the shader's 0.001 log floor.
- */
-export function volumeMedium(sss: Subsurface | null): { distance: number; attenuation: THREE.Color; anisotropy: number } {
-  const measured = measuredExtinction(sss)
-  const sigma = measured ?? (SKIN_MFP_M.map((m) => 1 / m) as [number, number, number])
-  const peak = Math.max(sigma[0], sigma[1], sigma[2])
-  const distance = peak > 0 ? 1 / peak : 1
-  return { distance, attenuation: new THREE.Color(...sigma.map((s) => Math.exp(-distance * s))), anisotropy: sss?.direction ?? 0 }
+/** Jensen's skin1 (2001), per metre: reduced scattering and absorption. Red scatters furthest and is barely absorbed. */
+const SKIN_SIGMA_S_M: Rgb = [740, 880, 1010]
+const SKIN_SIGMA_A_M: Rgb = [32, 170, 480]
+
+/** What a volume skin is made of, for the renderer. */
+export interface VolumeMedium {
+  /** attenuationDistance: puts the densest channel at exp(-1), above the shader's 0.001 log floor. */
+  distance: number
+  /** attenuationColor = exp(-distance * sigma_t) per channel. */
+  attenuation: THREE.Color
+  /** Henyey-Greenstein g (SSS Direction). */
+  anisotropy: number
+  /** Single-scatter albedo sigma_s / sigma_t per channel: what the walk keeps at each event. */
+  albedo: Rgb
+  /** multiscatterColorFactor: what the renderer's albedo inversion turns back into `albedo`. */
+  multiscatter: THREE.Color
 }
 
-/** sigma_t per channel from Iray's absorption and scatter measurements, or null when there are none. */
-function measuredExtinction(sss: Subsurface | null): [number, number, number] | null {
+/**
+ * The medium under a volume skin, from Iray's measurements when the surface has them (Transmitted
+ * Color over its distance as absorption, SSS Color over its distance as scattering, centimetres
+ * converted to metres, SSS Direction as g), otherwise Jensen's skin1. The renderer takes the
+ * extinction as KHR_materials_volume attenuation and the per-event albedo through
+ * KHR_materials_scatter's multiscatter colour, which its material evaluation inverts (van de Hulst
+ * with the similarity correction for g) back into the single-scatter albedo; `multiscatter` is
+ * chosen so that inversion lands on Iray's albedo.
+ */
+export function volumeMedium(sss: Subsurface | null): VolumeMedium {
+  const measured = measuredCoefficients(sss)
+  const sigmaS = measured?.sigmaS ?? SKIN_SIGMA_S_M
+  const sigmaA = measured?.sigmaA ?? SKIN_SIGMA_A_M
+  const anisotropy = measured ? sss!.direction : 0
+  const sigma = [0, 1, 2].map((i) => sigmaS[i] + sigmaA[i]) as Rgb
+  const peak = Math.max(...sigma)
+  const distance = peak > 0 ? 1 / peak : 1
+  const albedo = sigma.map((s, i) => (s > 0 ? sigmaS[i] / s : 0)) as Rgb
+  return {
+    distance,
+    attenuation: new THREE.Color(...sigma.map((s) => Math.exp(-distance * s))),
+    anisotropy,
+    albedo,
+    multiscatter: new THREE.Color(...albedo.map((a) => multiscatterForAlbedo(a, anisotropy))),
+  }
+}
+
+/** Iray's scattering and absorption coefficients per channel (per metre), or null when the surface measures neither. */
+function measuredCoefficients(sss: Subsurface | null): { sigmaS: Rgb; sigmaA: Rgb } | null {
   if (!sss) return null
   const cm = 0.01
   const dt = sss.transmittedDistance > 0 ? sss.transmittedDistance * cm : Infinity
@@ -288,12 +323,33 @@ function measuredExtinction(sss: Subsurface | null): [number, number, number] | 
   if (dt === Infinity && ds === Infinity) return null
   const transmitted = sss.transmittedColor.toArray()
   const scatter = sss.scatterColor.toArray()
-  const sigma = [0, 1, 2].map((i) => {
-    const sigmaA = dt < Infinity ? -Math.log(Math.max(1e-4, transmitted[i])) / dt : 0
-    const sigmaS = ds < Infinity ? scatter[i] / ds : 0
-    return sigmaA + sigmaS
-  }) as [number, number, number]
-  return Math.max(...sigma) > 0 ? sigma : null
+  const sigmaA = [0, 1, 2].map((i) => (dt < Infinity ? -Math.log(Math.max(1e-4, transmitted[i])) / dt : 0)) as Rgb
+  const sigmaS = [0, 1, 2].map((i) => (ds < Infinity ? scatter[i] / ds : 0)) as Rgb
+  return Math.max(...sigmaA, ...sigmaS) > 0 ? { sigmaS, sigmaA } : null
+}
+
+/**
+ * The renderer's multiToSingleScatterAlbedo (pbr_material_eval.h.slang): the single-scatter
+ * albedo a semi-infinite medium needs for a multiple-scattering albedo `rho`, van de Hulst's fit
+ * with the similarity correction for g.
+ */
+export function singleScatterAlbedo(rho: number, g: number): number {
+  const s = 4.09712 + 4.20863 * rho - Math.sqrt(9.59217 + 41.6808 * rho + 17.7126 * rho * rho)
+  return Math.min(1, Math.max(0, (1 - s * s) / (1 - g * s * s)))
+}
+
+/** The multiscatter colour channel whose inversion gives the single-scatter `albedo`; the fit is monotonic, so by bisection. */
+export function multiscatterForAlbedo(albedo: number, g: number): number {
+  if (albedo >= singleScatterAlbedo(1, g)) return 1
+  if (albedo <= singleScatterAlbedo(0, g)) return 0
+  let lo = 0
+  let hi = 1
+  for (let i = 0; i < 48; i++) {
+    const mid = (lo + hi) / 2
+    if (singleScatterAlbedo(mid, g) < albedo) lo = mid
+    else hi = mid
+  }
+  return (lo + hi) / 2
 }
 
 const tints = new Map<number, THREE.Color>()

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { app } from '../lib/state/app.svelte'
-  import { openDialog, saveScreenshot, saveRtxImage } from '../lib/actions'
+  import { openDialog, saveScreenshot, saveRtxImage, saveScene, openSceneDialog } from '../lib/actions'
   import { inTauri } from '../lib/ipc'
   import { rtx } from '../lib/rtx/rtx.svelte'
   import type { ViewName } from '../lib/viewer/view'
@@ -39,6 +39,9 @@
     if (e.key === 'o' && ctrl) {
       e.preventDefault()
       openDialog()
+    } else if (e.key.toLowerCase() === 's' && ctrl && e.shiftKey) {
+      e.preventDefault()
+      if (app.model) saveScene()
     } else if (e.key === 's' && ctrl) {
       e.preventDefault()
       if (app.viewer) saveImage()
@@ -106,6 +109,12 @@
   <button onclick={() => app.viewer?.fitCamera()} disabled={!app.model} title="Frame the model (F)">Frame</button>
   <button onclick={saveImage} disabled={!app.viewer} title="Save the current frame as PNG (Ctrl+S)">Save image</button>
   <button onclick={() => (app.exportOpen = true)} disabled={!app.viewer} title="Render an image at any resolution, or export the model as GLB (Ctrl+E)">Export…</button>
+
+  {#if inTauri}
+    <div class="sep"></div>
+    <button onclick={saveScene} disabled={!app.model || !!app.busy} title="Save the model, what it wears, dials, pose, edits, lighting, camera and render mode as a scene file (Ctrl+Shift+S)">Save scene…</button>
+    <button onclick={openSceneDialog} disabled={!app.viewer || !!app.busy} title="Open a scene file saved by Figure Viewer (.fvscene); Open and drag-drop take them too">Load scene…</button>
+  {/if}
 
   <div class="grow"></div>
   {#if app.model}

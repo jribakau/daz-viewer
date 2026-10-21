@@ -32,14 +32,10 @@ exports[`glTF materials > Body for the RTX renderer 1`] = `
     },
     "KHR_materials_scatter": {
       "multiscatterColorFactor": [
-        0.7874122893910657,
-        0.10048150992882136,
-        0.050876088164650994,
+        0.6249849783051697,
+        0.38360379876958994,
+        0.23935325586034928,
       ],
-      "multiscatterColorTexture": {
-        "slot": "plain(BoxSkin_D.png)",
-        "texCoord": 0,
-      },
       "scatterAnisotropy": 0,
       "scatterStrengthFactor": 1,
     },
@@ -56,8 +52,8 @@ exports[`glTF materials > Body for the RTX renderer 1`] = `
     },
     "KHR_materials_volume": {
       "attenuationColor": [
-        0.8276299132500708,
-        0.6065306597126334,
+        0.5956388181864908,
+        0.49425782421450787,
         0.36787944117144233,
       ],
       "attenuationDistance": 0.0007,
@@ -66,6 +62,12 @@ exports[`glTF materials > Body for the RTX renderer 1`] = `
   },
   "name": "Body",
   "pbrMetallicRoughness": {
+    "baseColorFactor": [
+      0.8937061446955328,
+      0.5502407549644106,
+      0.5254380440823254,
+      1,
+    ],
     "baseColorTexture": {
       "slot": "plain(BoxSkin_D.png)",
       "texCoord": 0,
@@ -304,14 +306,10 @@ exports[`glTF materials > Face PBR for the RTX renderer 1`] = `
     },
     "KHR_materials_scatter": {
       "multiscatterColorFactor": [
-        1,
-        1,
-        1,
+        0.6249849783051697,
+        0.38360379876958994,
+        0.23935325586034928,
       ],
-      "multiscatterColorTexture": {
-        "slot": "base(F81D.jpg x #e69980, alpha -, makeup F81MC.jpg/F81MW.jpg)",
-        "texCoord": 0,
-      },
       "scatterAnisotropy": 0,
       "scatterStrengthFactor": 1,
     },
@@ -328,8 +326,8 @@ exports[`glTF materials > Face PBR for the RTX renderer 1`] = `
     },
     "KHR_materials_volume": {
       "attenuationColor": [
-        0.8276299132500708,
-        0.6065306597126334,
+        0.5956388181864908,
+        0.49425782421450787,
         0.36787944117144233,
       ],
       "attenuationDistance": 0.0007,
@@ -343,6 +341,12 @@ exports[`glTF materials > Face PBR for the RTX renderer 1`] = `
     "texCoord": 0,
   },
   "pbrMetallicRoughness": {
+    "baseColorFactor": [
+      0.8937061446955328,
+      0.6592733890571768,
+      0.607020570235794,
+      1,
+    ],
     "baseColorTexture": {
       "slot": "base(F81D.jpg x #ffffff, alpha -, makeup F81MC.jpg/F81MW.jpg)",
       "texCoord": 0,
@@ -408,14 +412,10 @@ exports[`glTF materials > Face for the RTX renderer 1`] = `
     },
     "KHR_materials_scatter": {
       "multiscatterColorFactor": [
-        0.6920710568590398,
-        0.25082764783317096,
-        0.14813167829748625,
+        0.21093906745387692,
+        0.054019127157586055,
+        0.029330630619744724,
       ],
-      "multiscatterColorTexture": {
-        "slot": "plain(FaceD.jpg)",
-        "texCoord": 0,
-      },
       "scatterAnisotropy": 0.25,
       "scatterStrengthFactor": 1,
     },
@@ -439,6 +439,12 @@ exports[`glTF materials > Face for the RTX renderer 1`] = `
     "texCoord": 0,
   },
   "pbrMetallicRoughness": {
+    "baseColorFactor": [
+      0.7690532926442799,
+      0.4381207358748782,
+      0.3610987587231147,
+      1,
+    ],
     "baseColorTexture": {
       "slot": "plain(FaceD.jpg)",
       "texCoord": 0,
@@ -562,14 +568,10 @@ exports[`glTF materials > Forearm for the RTX renderer 1`] = `
     },
     "KHR_materials_scatter": {
       "multiscatterColorFactor": [
-        0.7874122893910657,
-        0.31854677811435356,
-        0.2140411404715882,
+        0.6249849783051697,
+        0.38360379876958994,
+        0.23935325586034928,
       ],
-      "multiscatterColorTexture": {
-        "slot": "plain(ArmD.jpg)",
-        "texCoord": 0,
-      },
       "scatterAnisotropy": 0,
       "scatterStrengthFactor": 1,
     },
@@ -586,8 +588,8 @@ exports[`glTF materials > Forearm for the RTX renderer 1`] = `
     },
     "KHR_materials_volume": {
       "attenuationColor": [
-        0.8276299132500708,
-        0.6065306597126334,
+        0.5956388181864908,
+        0.49425782421450787,
         0.36787944117144233,
       ],
       "attenuationDistance": 0.0007,
@@ -601,6 +603,12 @@ exports[`glTF materials > Forearm for the RTX renderer 1`] = `
     "texCoord": 0,
   },
   "pbrMetallicRoughness": {
+    "baseColorFactor": [
+      0.8937061446955328,
+      0.6592733890571768,
+      0.607020570235794,
+      1,
+    ],
     "baseColorTexture": {
       "slot": "plain(ArmD.jpg)",
       "texCoord": 0,
@@ -724,14 +732,10 @@ exports[`glTF materials > Head PBR for the RTX renderer 1`] = `
     },
     "KHR_materials_scatter": {
       "multiscatterColorFactor": [
-        0.6920710568590398,
-        0.21787739323851352,
-        0.1277130766465217,
+        0.16537148696382253,
+        0.03154968878467379,
+        0.015628323711466052,
       ],
-      "multiscatterColorTexture": {
-        "slot": "plain(HeadD.jpg)",
-        "texCoord": 0,
-      },
       "scatterAnisotropy": 0.2,
       "scatterStrengthFactor": 1,
     },
@@ -758,6 +762,12 @@ exports[`glTF materials > Head PBR for the RTX renderer 1`] = `
   },
   "name": "Head PBR",
   "pbrMetallicRoughness": {
+    "baseColorFactor": [
+      0.8152426341154239,
+      0.5307264359431081,
+      0.4766278459879131,
+      1,
+    ],
     "baseColorTexture": {
       "slot": "plain(HeadD.jpg)",
       "texCoord": 0,
@@ -811,14 +821,10 @@ exports[`glTF materials > Legs for the RTX renderer 1`] = `
     },
     "KHR_materials_scatter": {
       "multiscatterColorFactor": [
-        1,
-        0.7755604332697874,
-        0.7612965510947762,
+        0.6249849783051697,
+        0.38360379876958994,
+        0.23935325586034928,
       ],
-      "multiscatterColorTexture": {
-        "slot": "plain(LegsD.jpg)",
-        "texCoord": 0,
-      },
       "scatterAnisotropy": 0,
       "scatterStrengthFactor": 1,
     },
@@ -835,8 +841,8 @@ exports[`glTF materials > Legs for the RTX renderer 1`] = `
     },
     "KHR_materials_volume": {
       "attenuationColor": [
-        0.8276299132500708,
-        0.6065306597126334,
+        0.5956388181864908,
+        0.49425782421450787,
         0.36787944117144233,
       ],
       "attenuationDistance": 0.0007,
@@ -852,8 +858,8 @@ exports[`glTF materials > Legs for the RTX renderer 1`] = `
   "pbrMetallicRoughness": {
     "baseColorFactor": [
       0.7874122893910657,
-      0.6038273388475408,
-      0.4479884124320571,
+      0.5360659656921412,
+      0.3945202228735032,
       1,
     ],
     "baseColorTexture": {
@@ -1137,14 +1143,10 @@ exports[`glTF materials > Torso PBR for the RTX renderer 1`] = `
     },
     "KHR_materials_scatter": {
       "multiscatterColorFactor": [
-        1,
-        1,
-        1,
+        0.6249849783051697,
+        0.38360379876958994,
+        0.23935325586034928,
       ],
-      "multiscatterColorTexture": {
-        "slot": "plain(T81D.jpg)",
-        "texCoord": 0,
-      },
       "scatterAnisotropy": 0,
       "scatterStrengthFactor": 1,
     },
@@ -1158,8 +1160,8 @@ exports[`glTF materials > Torso PBR for the RTX renderer 1`] = `
     },
     "KHR_materials_volume": {
       "attenuationColor": [
-        0.8276299132500708,
-        0.6065306597126334,
+        0.5956388181864908,
+        0.49425782421450787,
         0.36787944117144233,
       ],
       "attenuationDistance": 0.0007,
@@ -1238,14 +1240,10 @@ exports[`glTF materials > Torso for the RTX renderer 1`] = `
     },
     "KHR_materials_scatter": {
       "multiscatterColorFactor": [
-        0.7874122893910657,
-        0.4479884124320571,
-        0.31854677811435356,
+        0.6249849783051697,
+        0.38360379876958994,
+        0.23935325586034928,
       ],
-      "multiscatterColorTexture": {
-        "slot": "plain(TorsoD.jpg)",
-        "texCoord": 0,
-      },
       "scatterAnisotropy": 0,
       "scatterStrengthFactor": 1,
     },
@@ -1262,8 +1260,8 @@ exports[`glTF materials > Torso for the RTX renderer 1`] = `
     },
     "KHR_materials_volume": {
       "attenuationColor": [
-        0.8276299132500708,
-        0.6065306597126334,
+        0.5956388181864908,
+        0.49425782421450787,
         0.36787944117144233,
       ],
       "attenuationDistance": 0.0007,
@@ -1277,6 +1275,12 @@ exports[`glTF materials > Torso for the RTX renderer 1`] = `
     "texCoord": 0,
   },
   "pbrMetallicRoughness": {
+    "baseColorFactor": [
+      0.8724473736346394,
+      0.6687930474592343,
+      0.5911280668686122,
+      1,
+    ],
     "baseColorTexture": {
       "slot": "plain(TorsoD.jpg)",
       "texCoord": 0,
@@ -1313,9 +1317,9 @@ exports[`glTF materials > live edit keeps factors and drops textures 1`] = `
     },
     "KHR_materials_scatter": {
       "multiscatterColorFactor": [
-        1,
-        1,
-        1,
+        0.6249849783051697,
+        0.38360379876958994,
+        0.23935325586034928,
       ],
       "scatterAnisotropy": 0,
       "scatterStrengthFactor": 1,
@@ -1334,8 +1338,8 @@ exports[`glTF materials > live edit keeps factors and drops textures 1`] = `
     },
     "KHR_materials_volume": {
       "attenuationColor": [
-        0.8276299132500708,
-        0.6065306597126334,
+        0.5956388181864908,
+        0.49425782421450787,
         0.36787944117144233,
       ],
       "attenuationDistance": 0.0007,
@@ -1347,9 +1351,9 @@ exports[`glTF materials > live edit keeps factors and drops textures 1`] = `
   },
   "pbrMetallicRoughness": {
     "baseColorFactor": [
-      1,
-      1,
-      1,
+      0.8937061446955328,
+      0.6592733890571768,
+      0.607020570235794,
       1,
     ],
     "metallicFactor": 0,
@@ -1358,7 +1362,7 @@ exports[`glTF materials > live edit keeps factors and drops textures 1`] = `
 }
 `;
 
-exports[`glTF materials > volume skin takes its colour from the albedo map and its reach from the mean free path 1`] = `
+exports[`glTF materials > volume skin walks with Iray's own albedo and reach, and leaves through the skin map 1`] = `
 {
   "attenuationColor": [
     0.40076190349477203,
@@ -1370,17 +1374,13 @@ exports[`glTF materials > volume skin takes its colour from the albedo map and i
 }
 `;
 
-exports[`glTF materials > volume skin takes its colour from the albedo map and its reach from the mean free path 2`] = `
+exports[`glTF materials > volume skin walks with Iray's own albedo and reach, and leaves through the skin map 2`] = `
 {
   "multiscatterColorFactor": [
-    0.6920710568590398,
-    0.25082764783317096,
-    0.14813167829748625,
+    0.21093906745387692,
+    0.054019127157586055,
+    0.029330630619744724,
   ],
-  "multiscatterColorTexture": {
-    "slot": "plain(FaceD.jpg)",
-    "texCoord": 0,
-  },
   "scatterAnisotropy": 0.25,
   "scatterStrengthFactor": 1,
 }

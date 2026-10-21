@@ -58,10 +58,22 @@ export interface RawLoad {
 
 export type ModelStats = { meshes: number; triangles: number; materials: number; textures: number; bones: number }
 
+/** Where a model was opened from, so a scene file can open it again. */
+export interface ModelSource {
+  /** Absolute path on disk; null for an item opened from the content library by `rel`. */
+  path: string | null
+  /** Path relative to its mounted folder or content library. */
+  rel: string
+  /** The content library a .duf resolves against, when it was inferred from the path. */
+  libraryRoot: string | null
+}
+
 export interface LoadedModel {
   root: THREE.Object3D
   animations: THREE.AnimationClip[]
   morphs: MorphSet
+  /** Set by the app's open actions (Tauri); absent for browser drops, which have no path. */
+  source?: ModelSource
   /** Present for DAZ figures loaded natively: bone channels, limits, presets, joint correctives. */
   rig?: PoseRig
   name: string

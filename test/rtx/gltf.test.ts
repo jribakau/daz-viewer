@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { parseDsonSurface } from '../../src/lib/materials/parse/dson'
-import { forGlb, forLive, toGltf, type GltfMaterial, type TextureSlot } from '../../src/lib/rtx/gltf'
+import { forGlb, forLive, toGltf, volumeMedium, singleScatterAlbedo, type GltfMaterial, type TextureSlot } from '../../src/lib/rtx/gltf'
 import { channels, stubTextures } from '../materials/describe'
 import { CASES } from '../materials/surfaces'
 
@@ -63,17 +63,24 @@ describe('glTF materials', () => {
     // the recorded fields only: the translucency the skin was parsed with stays
     expect(ext.KHR_materials_scatter).toEqual((plain.extensions as Record<string, unknown>).KHR_materials_scatter)
   })
-  it('volume skin takes its colour from the albedo map and its reach from the mean free path', () => {
+  it("volume skin walks with Iray's own albedo and reach, and leaves through the skin map", () => {
     const s = parseDsonSurface('Face', CASES.find((c) => c.name === 'Face')!.ch, tex)
     const m = forGlb(toGltf(s, { target: 'rtx', skinMode: 'volume' })) as GltfMaterial
     const ext = m.extensions as Record<string, Record<string, unknown>>
-    expect(ext.KHR_materials_scatter.multiscatterColorTexture).toBeTruthy()
+    // the map is the exit's colour (base colour), not the walk's albedo
+    expect(ext.KHR_materials_scatter.multiscatterColorTexture).toBeUndefined()
+    expect((m.pbrMetallicRoughness as Record<string, unknown>).baseColorTexture).toBeTruthy()
     expect(readable(ext.KHR_materials_volume)).toMatchSnapshot()
     expect(readable(ext.KHR_materials_scatter)).toMatchSnapshot()
-    // no measurements: Jensen's skin1, blue mean free path 0.7 mm, so the blue attenuation is exp(-1)
+    // the renderer's inversion of the multiscatter colour gives back the measured single-scatter albedo
+    const medium = volumeMedium(s.translucency!.subsurface)
+    const g = medium.anisotropy
+    const back = [medium.multiscatter.r, medium.multiscatter.g, medium.multiscatter.b].map((rho) => singleScatterAlbedo(rho, g))
+    back.forEach((a, i) => expect(a).toBeCloseTo(medium.albedo[i], 4))
+    // no measurements: Jensen's skin1; blue is the densest channel, so its attenuation is exp(-1)
     const torso = parseDsonSurface('Torso', CASES.find((c) => c.name === 'Torso')!.ch, tex)
     const vol = (toGltf(torso, { target: 'rtx', skinMode: 'volume' }).extensions as Record<string, Record<string, number[]>>).KHR_materials_volume
-    expect(vol.attenuationDistance).toBeCloseTo(0.0007, 6)
+    expect(vol.attenuationDistance).toBeCloseTo(1 / (1010 + 480), 7)
     expect(vol.attenuationColor[2]).toBeCloseTo(Math.exp(-1), 4)
   })
 

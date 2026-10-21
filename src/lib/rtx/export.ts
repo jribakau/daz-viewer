@@ -108,7 +108,11 @@ async function toExportMaterial(src: THREE.Material, uncompress: Uncompress, pas
 }
 
 type Writer = {
-  json: { images?: Record<string, unknown>[]; textures?: Record<string, unknown>[] }
+  json: {
+    images?: Record<string, unknown>[]
+    textures?: Record<string, unknown>[]
+    extensions?: { KHR_lights_punctual?: { lights?: { name?: string; extras?: Record<string, unknown> }[] } }
+  }
   cache: { textures: Map<THREE.Texture, number> }
   extensionsUsed: Record<string, boolean>
   processTextureAsync(t: THREE.Texture): Promise<number>
@@ -146,8 +150,17 @@ class RtxMaterialsPlugin implements GLTFExporterPlugin {
     private writer: GLTFWriter,
     private ctx: MaterialContext,
     ktx?: { cap: number; written: Set<THREE.Texture> },
+    /** The sun's disc radius (km) for the renderer: KHR_lights_punctual has no light size, so it goes in `extras`. */
+    private sunRadiusKm?: number,
   ) {
     if (ktx) this.passThrough(writer as unknown as Writer, ktx.cap, ktx.written)
+  }
+
+  /** The exporter's light extension writes no extras; the sun's size is added once the JSON is complete. */
+  afterParse() {
+    if (this.sunRadiusKm === undefined) return
+    const lights = (this.writer as unknown as Writer).json.extensions?.KHR_lights_punctual?.lights ?? []
+    for (const l of lights) if (l.name === 'Sun') l.extras = { ...l.extras, radius: this.sunRadiusKm }
   }
 
   private passThrough(w: Writer, cap: number, written: Set<THREE.Texture>) {
@@ -576,7 +589,15 @@ async function exportNow(viewer: Viewer, onProgress: ((msg: string) => void) | u
 
     onProgress?.('Encoding textures')
     const exporter = new GLTFExporter()
-    exporter.register((writer) => new RtxMaterialsPlugin(writer, { forRtx, uncompress, cap: ktxCap, scratch }, forRtx ? { cap: ktxCap, written } : undefined))
+    exporter.register(
+      (writer) =>
+        new RtxMaterialsPlugin(
+          writer,
+          { forRtx, uncompress, cap: ktxCap, scratch },
+          forRtx ? { cap: ktxCap, written } : undefined,
+          forRtx ? sunRadiusKm(viewer.lighting.state.sunShadowSoftness) : undefined,
+        ),
+    )
     // KTX2 / Basis textures are GPU-compressed; decode them on a private renderer (not the
     // viewer's, which decompress() would resize)
     exporter.setTextureUtils({ decompress: (t: THREE.Texture, max?: number) => decompress(t, max) })
@@ -656,6 +677,26 @@ export function encodeHdr(tex: THREE.DataTexture): Uint8Array {
 
 const TONEMAP: Record<ToneMap, number> = { filmic: 0, aces: 3, agx: 4, neutral: 5 }
 
+/** The renderer's exposure for the viewer's: three's ACES divides by 0.6 before the same curve fit; the renderer's doesn't. */
+export function tmExposure(viewer: Viewer): number {
+  const r = viewer.raster
+  return r.toneMap === 'aces' ? r.exposure / 0.6 : r.exposure
+}
+
+/** Distance the renderer stands a directional light's disc at, in km (gltf_scene_vk.cpp). */
+const SUN_DISTANCE_KM = 149597870
+
+/**
+ * The sun's disc radius for the renderer's `extras.radius` (km at the sun's distance), which gives
+ * the light an angular size and soft shadows. From the Light tab's shadow softness: about 0.15° of
+ * angular diameter per unit, so the default 3 is the real sun's half degree, matched by eye to the
+ * raster shadow's blur; 0 is a hard-edged point.
+ */
+export function sunRadiusKm(shadowSoftness: number): number {
+  const diameterDeg = 0.15 * Math.max(0, shadowSoftness)
+  return SUN_DISTANCE_KM * Math.tan(THREE.MathUtils.degToRad(diameterDeg / 2))
+}
+
 export function cameraString(viewer: Viewer): string {
   const c = viewer.camera
   const e = c.position
@@ -714,8 +755,7 @@ export function lookParameters(viewer: Viewer, L: LightingState): Record<string,
     useSolidBackground: dark || L.background === 'color',
     solidBackgroundColor: dark ? [0, 0, 0] : [bg.r, bg.g, bg.b],
     tmMethod: TONEMAP[r.toneMap],
-    // three's ACES divides by 0.6 before the same curve fit; the renderer's doesn't
-    tmExposure: r.toneMap === 'aces' ? r.exposure / 0.6 : r.exposure,
+    tmExposure: tmExposure(viewer),
     tmActive: 1,
     // fixed exposure, as in the viewer: the renderer's auto-exposure meters the frame to middle grey,
     // so a bright backdrop darkens the figure and the viewer's exposure only nudges the result

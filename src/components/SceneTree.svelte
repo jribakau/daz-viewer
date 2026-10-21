@@ -2,6 +2,7 @@
   import * as THREE from 'three/webgpu'
   import { app } from '../lib/state/app.svelte'
   import { edits } from '../lib/state/edits'
+  import { rememberInitial, initialOf } from '../lib/state/transforms'
   import { takeOff, takeOffAll, setItemVisible } from '../lib/actions'
   import type { WornItem } from '../lib/wardrobe/Wardrobe'
 
@@ -35,6 +36,7 @@
   })
 
   function toggleVisible(o: THREE.Object3D) {
+    rememberInitial(o)
     o.visible = !o.visible
     app.viewer?.invalidateGeometry()
     app.bump()
@@ -90,16 +92,16 @@
     edits.emit({ type: 'transform', objects: [o] })
   }
 
-  // load-time transforms, so "Reset" can put a node back
-  const initial = new WeakMap<THREE.Object3D, { p: THREE.Vector3; q: THREE.Quaternion; s: THREE.Vector3 }>()
+  // load-time transforms (lib/state/transforms.ts), so "Reset" can put a node back and a scene
+  // file records only the nodes that moved
   $effect(() => {
     const o = target
-    if (o && !initial.has(o)) initial.set(o, { p: o.position.clone(), q: o.quaternion.clone(), s: o.scale.clone() })
+    if (o) rememberInitial(o)
   })
 
   function resetTrs() {
     const o = target
-    const i = o && initial.get(o)
+    const i = o && initialOf(o)
     if (!o || !i) return
     o.position.copy(i.p)
     o.quaternion.copy(i.q)

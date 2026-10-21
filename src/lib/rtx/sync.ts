@@ -14,7 +14,7 @@
 import * as THREE from 'three/webgpu'
 import { edits, type Edit } from '../state/edits'
 import { liveMaterial } from './material'
-import type { RtxIdentity } from './export'
+import { sunRadiusKm, type RtxIdentity } from './export'
 import type { Viewer } from '../viewer/Viewer'
 
 type Op = Record<string, unknown> & { op: string }
@@ -282,7 +282,13 @@ export class RtxSync {
     const m = new THREE.Matrix4().lookAt(sun.position, sun.target.position, sun.up)
     const q = new THREE.Quaternion().setFromRotationMatrix(m)
     return [
-      { op: 'set_light', id, color: [sun.color.r, sun.color.g, sun.color.b], intensity: sun.visible && !viewer.sceneLightsOnly ? sun.intensity : 0 },
+      {
+        op: 'set_light',
+        id,
+        color: [sun.color.r, sun.color.g, sun.color.b],
+        intensity: sun.visible && !viewer.sceneLightsOnly ? sun.intensity : 0,
+        radius: sunRadiusKm(viewer.lighting.state.sunShadowSoftness),
+      },
       { op: 'set_node', id, translation: sun.position.toArray(), rotation: [q.x, q.y, q.z, q.w] },
     ]
   }

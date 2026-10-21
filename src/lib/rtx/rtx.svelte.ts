@@ -16,7 +16,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { app } from '../state/app.svelte'
 import { inTauri, type Settings } from '../ipc'
-import { exportScene, encodeHdr, cameraString, dofParameters, lookParameters, setSkinMode, type RtxIdentity } from './export'
+import { exportScene, encodeHdr, cameraString, dofParameters, lookParameters, tmExposure, setSkinMode, type RtxIdentity } from './export'
 import { RtxSync } from './sync'
 import { setHeldElsewhere } from '../viewer/TextureStreamer'
 import type { Viewer } from '../viewer/Viewer'
@@ -43,33 +43,76 @@ export interface StreamStats {
 /** Stillness before the renderer leaves DLSS and accumulates a converged image. */
 const REFINE_DELAY_MS = 500
 
-// One sample per pixel: adaptive sampling only runs while DLSS is off, so without this the moving
-// view would keep the sample count the last refine climbed to.
-const INTERACTIVE = { dlssEnable: true, optixEnable: false, scatterAsThin: true, ptSamples: 1 }
+/**
+ * The renderer's firefly clamp scales a whole path down when its mean radiance, before exposure,
+ * passes the threshold (its own default is the environment's luminance integral, which leaves the
+ * sun out, so a sun catchlight in a cornea was cut to the brightness of the sky). Set from the
+ * exposure instead: with ACES, AgX and filmic curves, linear values above about 16 after exposure
+ * all come out white, so a clamp of 16 keeps every highlight that could be seen (sun catchlights,
+ * lip speculars) and still removes the 100× outliers that Ray Reconstruction smears. The still
+ * view uses the same value: looser (64) was tried, and the volume skin's bright paths around the
+ * eyes then speckle the raw accumulation for hundreds of frames.
+ */
+const FIREFLY_CLAMP = 16
+
+/**
+ * The moving view: DLSS Ray Reconstruction from one sample per pixel (adaptive sampling only runs
+ * while DLSS is off, so without `ptSamples` the moving view would keep the sample count the last
+ * refine climbed to), skin as the thin preview, frames encoded for speed.
+ */
+function interactive(viewer: Viewer): Record<string, unknown> {
+  return {
+    dlssEnable: true,
+    optixEnable: false,
+    scatterAsThin: true,
+    ptSamples: 1,
+    ptFireflyClamp: FIREFLY_CLAMP / tmExposure(viewer),
+    streamQuality: 92,
+    streamFullChroma: false,
+  }
+}
 
 /**
  * The still view. Accumulate: samples add up (adaptive sampling picks how many per frame) and OptiX
  * denoises every frame (a few ms each), so it is clean from the first; by the last frame
  * rtxDenoiseBlend of the raw accumulation is mixed back in, keeping the detail it has resolved.
  * DLSS: Ray Reconstruction keeps its history while the view is still, fed more samples per pixel.
+ * Both leave the thin skin preview for the volume walk, and stream full-chroma frames at a higher
+ * JPEG quality, since these are the frames that are looked at.
  */
-function refining(): Record<string, unknown> {
+function refining(viewer: Viewer): Record<string, unknown> {
   const s = app.settings
-  if (s.rtxRefineMode === 'dlss') return { ptSamples: s.rtxStillSamples }
+  const common = { scatterAsThin: false, ptFireflyClamp: FIREFLY_CLAMP / tmExposure(viewer), streamQuality: 95, streamFullChroma: true }
+  if (s.rtxRefineMode === 'dlss') return { ...common, ptSamples: s.rtxStillSamples }
   return {
+    ...common,
     dlssEnable: false,
     optixEnable: s.rtxDenoise,
     optixAutoDenoiseEnabled: true,
     optixAutoDenoiseInterval: 1,
     optixBlendMax: s.rtxDenoiseBlend,
-    scatterAsThin: false,
     ptAdaptiveSampling: true,
   }
 }
 
 /** Quality settings from the Render tab, as renderer parameters. */
 function qualityParameters(s: Settings): Record<string, unknown> {
-  return { ptMaxDepth: s.rtxMaxBounces, ptMaxFrames: s.rtxMaxFrames, dlssInputSize: s.rtxDlssInput }
+  return {
+    ptMaxDepth: s.rtxMaxBounces,
+    ptMaxFrames: s.rtxMaxFrames,
+    dlssInputSize: s.rtxDlssInput,
+    dlssPreset: s.rtxDlssPreset,
+  }
+}
+
+/**
+ * Parameters a renderer built before them may not know. Sent on their own so an older build
+ * rejecting one does not reject the batch they would travel with.
+ */
+const OPTIONAL_PARAMETERS: Record<string, unknown> = {
+  // volume skin as a random walk with a diffuse exit: the walk gathers light where it leaves the
+  // skin, not at interior points through the boundary (which over-counts and is grainy)
+  ptVolumeDiffuseExit: true,
 }
 
 class RtxState {
@@ -114,6 +157,8 @@ class RtxState {
   private settingsPatch: Partial<Settings> | null = null
   /** Stats polls in a row that saw no client on the frame stream. */
   private streamLost = 0
+  /** Counts starts and stops, so a stats poll of an earlier session can't act on the next one. */
+  private session = 0
 
   async refresh() {
     if (!inTauri) return
@@ -151,7 +196,8 @@ class RtxState {
     // applySettings only reaches a running renderer, so the saved mode has to be set before the first export
     setSkinMode(app.settings.rtxSkinMode)
     this.busy = 'Exporting scene for RTX'
-    const { glb, seconds, identity, hiddenIds, textureBytes } = await exportScene(viewer, (m) => (this.busy = m))
+    // the Render tab's texture cap is the export's too: cooked maps within it go by file path
+    const { glb, seconds, identity, hiddenIds, textureBytes } = await exportScene(viewer, (m) => (this.busy = m), { maxTextureSize: app.settings.maxTextureSize })
     console.info(`[rtx] exported ${(glb.byteLength / 1048576).toFixed(1)} MB in ${seconds.toFixed(1)} s, ${(textureBytes / 1048576).toFixed(0)} MB of cached textures by reference`)
     // the renderer's copies of the cached textures count against the texture budget
     setHeldElsewhere('rtx', textureBytes)
@@ -187,6 +233,7 @@ class RtxState {
       this.busy = 'Starting RTX renderer (first start compiles shaders)'
       const [width, height] = this.frameSize()
       const s = await invoke<Status>('rtx_start', { scene: scene.path, hdr, width, height })
+      const session = ++this.session
       this.sentSize = [width, height]
       this.running = true
       viewer.suspended = true
@@ -194,7 +241,7 @@ class RtxState {
       await this.sync.attach(viewer, scene.identity, scene.hiddenIds)
       this.streamUrl = `http://127.0.0.1:${s.streamPort}/stream`
       this.hookCamera(viewer)
-      this.statsTimer = setInterval(() => this.pollStats(), 1000)
+      this.statsTimer = setInterval(() => this.pollStats(session), 1000)
       app.notify('RTX renderer running with DLSS Ray Reconstruction.')
     } catch (e) {
       console.error(e)
@@ -206,6 +253,10 @@ class RtxState {
   }
 
   async stop() {
+    // no poll may run against the process going away, nor act on a session started meanwhile
+    this.session++
+    if (this.statsTimer) clearInterval(this.statsTimer)
+    this.statsTimer = null
     if (inTauri) await invoke('rtx_stop').catch(() => {})
     this.handleExit()
   }
@@ -269,9 +320,14 @@ class RtxState {
    */
   private interact(): Record<string, unknown> {
     this.scheduleRefine()
-    if (!this.refining) return {}
+    if (!this.refining || !app.viewer) return {}
     this.refining = false
-    return INTERACTIVE
+    return interactive(app.viewer)
+  }
+
+  /** The parameters of the mode the renderer is in now, for a change that only re-derives them (exposure). */
+  private modeParameters(viewer: Viewer): Record<string, unknown> {
+    return this.refining ? refining(viewer) : interactive(viewer)
   }
 
   /** `interact` for changes sent as their own call: switches back to DLSS first when refining. */
@@ -293,7 +349,7 @@ class RtxState {
     // a playing animation changes every frame, so there is nothing to converge; look again later
     if (this.busy || this.cameraInFlight || app.viewer?.animator.state.playing) return this.scheduleRefine(1000)
     this.refining = true
-    await this.set(refining()).catch((e) => {
+    await this.set(refining(app.viewer!)).catch((e) => {
       console.warn('[rtx]', e)
       this.refining = false
     })
@@ -342,10 +398,13 @@ class RtxState {
     }, 150)
   }
 
-  private async pollStats() {
-    if (!this.running) return
+  private async pollStats(session: number) {
+    if (!this.running || session !== this.session) return
     try {
-      this.stats = JSON.parse(await invoke<string>('rtx_stream_get', { path: '/stats' }))
+      const stats = JSON.parse(await invoke<string>('rtx_stream_get', { path: '/stats' }))
+      // the session ended (and perhaps another began) while the request was out: not ours to judge
+      if (session !== this.session) return
+      this.stats = stats
       // The viewport's stream connection can drop (the stream goes quiet once a still view has
       // converged, and long scene loads stall it); the renderer carries on with nobody watching
       // and the viewport keeps its last frame. Reconnect after two polls without a client.
@@ -356,6 +415,7 @@ class RtxState {
         }
       } else this.streamLost = 0
     } catch (e) {
+      if (session !== this.session) return
       // the renderer died: drop back to the real-time view
       console.warn('[rtx]', e)
       app.notify(`RTX renderer stopped: ${(e as Error).message ?? e}`, 'error', 10000)
@@ -413,7 +473,9 @@ class RtxState {
       this.lookTimer = null
       const viewer = app.viewer
       if (!viewer) return
-      const values: Record<string, unknown> = { ...lookParameters(viewer, $state.snapshot(app.lighting)), ...this.interact() }
+      // the mode's own parameters too: the firefly clamp follows the exposure
+      const mode = this.modeParameters(viewer)
+      const values: Record<string, unknown> = { ...lookParameters(viewer, $state.snapshot(app.lighting)), ...mode, ...this.interact() }
       const hdr = await this.hdrPath().catch(() => null)
       if (hdr && hdr !== this.lastHdr) {
         values.hdrfile = hdr
@@ -430,12 +492,15 @@ class RtxState {
     this.refining = false
     await this.set({
       ...lookParameters(viewer, $state.snapshot(app.lighting)),
-      ...INTERACTIVE,
+      ...interactive(viewer),
       ...qualityParameters(app.settings),
       animPlay: false,
       cameraString: cameraString(viewer),
       ...dofParameters(viewer),
     })
+    for (const [name, value] of Object.entries(OPTIONAL_PARAMETERS)) {
+      await this.set({ [name]: value }).catch(() => console.warn(`[rtx] this renderer build has no ${name}; rebuild it (pnpm rtx:build) for the current look`))
+    }
     this.scheduleRefine()
   }
 

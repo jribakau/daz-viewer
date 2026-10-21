@@ -19,7 +19,9 @@ import {
   type AssetSource,
 } from './ipc'
 import { setTextureBudget } from './viewer/TextureStreamer'
-import { loadModel, MODEL_EXTENSIONS } from './loaders'
+import { loadModel, MODEL_EXTENSIONS, type ModelSource } from './loaders'
+import { parseScene, serializeScene, SCENE_EXTENSION, type SceneFile } from './scene/sceneFile'
+import type { Viewer } from './viewer/Viewer'
 import { PresetFileError, type EnvironmentPreset } from './loaders/dson/presets'
 import { isWearable } from './loaders/dson/figure'
 import { DsonStore } from './loaders/dson/parse'
@@ -152,6 +154,8 @@ async function inferLibraryRoot(filePath: string): Promise<string | null> {
 export interface OpenOptions {
   /** Open a wearable on its own instead of putting it on the loaded figure. */
   replace?: boolean
+  /** The content library a .duf belongs to, when it can't be found by walking up from the file (a scene file remembers it). */
+  libraryRoot?: string | null
 }
 
 /** The library folder a DAZ figure's clothing lives under, e.g. "Genesis 9" for People/Genesis 9/... */
@@ -160,29 +164,34 @@ function figureFolderOf(rel: string): string {
   return parts[0]?.toLowerCase() === 'people' && parts.length > 2 ? parts[1] : ''
 }
 
-async function runLoad(source: AssetSource, rel: string, extraFallbacks: AssetSource[] = [], library: AssetSource | null = null, opts: OpenOptions = {}) {
+/** The options every load takes besides the file: the viewer, texture settings and content folders. */
+async function loadEnv(viewer: Viewer, source: AssetSource, extraFallbacks: AssetSource[] = [], library: AssetSource | null = null, timer?: LoadTimer): Promise<LoadEnv> {
+  const lib = await getLibrary()
+  timer?.mark('library')
+  const fallbacks = [...extraFallbacks]
+  if (lib?.textures) fallbacks.push(lib.textures)
+  return {
+    source,
+    fallbacks,
+    maxTextureSize: app.settings.maxTextureSize,
+    subdivision: app.settings.subdivision,
+    // BC7 needs the GPU feature; three requests every feature the adapter has
+    textureCache: app.settings.textureCache && viewer.renderer.hasFeature('texture-compression-bc') ? ((await textureCacheBase()) ?? undefined) : undefined,
+    renderer: viewer.renderer,
+    library: library ?? lib?.root ?? null,
+    onProgress: (m) => (app.busy = m),
+    timer,
+  }
+}
+
+async function runLoad(source: AssetSource, rel: string, extraFallbacks: AssetSource[] = [], library: AssetSource | null = null, opts: OpenOptions = {}, origin: ModelSource | null = null) {
   const viewer = app.viewer
   if (!viewer) return
   app.busy = `Loading ${rel.split('/').pop()}`
   const timer = new LoadTimer(rel.split('/').pop() ?? rel)
   let env: LoadEnv | null = null
   try {
-    const lib = await getLibrary()
-    timer.mark('library')
-    const fallbacks = [...extraFallbacks]
-    if (lib?.textures) fallbacks.push(lib.textures)
-    env = {
-      source,
-      fallbacks,
-      maxTextureSize: app.settings.maxTextureSize,
-      subdivision: app.settings.subdivision,
-      // BC7 needs the GPU feature; three requests every feature the adapter has
-      textureCache: app.settings.textureCache && viewer.renderer.hasFeature('texture-compression-bc') ? ((await textureCacheBase()) ?? undefined) : undefined,
-      renderer: viewer.renderer,
-      library: library ?? lib?.root ?? null,
-      onProgress: (m) => (app.busy = m),
-      timer,
-    }
+    env = await loadEnv(viewer, source, extraFallbacks, library, timer)
     // clothing, hair and anatomy go on the figure that is loaded, as in DAZ Studio
     const wardrobe = app.model?.wardrobe
     if (wardrobe && !opts.replace && /\.duf$/i.test(rel)) {
@@ -190,6 +199,7 @@ async function runLoad(source: AssetSource, rel: string, extraFallbacks: AssetSo
       if (doc && isWearable(doc)) return await wearItem(wardrobe, rel, { ...env, source: env.library ?? source })
     }
     const model = await loadModel({ ...env, rel })
+    if (origin) model.source = origin
     if (model.dson?.figure) model.wardrobe = new Wardrobe(model, model.dson.figure, figureFolderOf(rel))
     viewer.setModel(model)
     timer.mark('set model')
@@ -386,6 +396,7 @@ async function applyEnvironmentPreset(library: AssetSource, presetName: string, 
 export async function loadPath(path: string, opts: OpenOptions = {}) {
   const ext = extOf(path)
   if (HDRI_EXTENSIONS.includes(ext)) return loadHdri(path)
+  if (ext === SCENE_EXTENSION) return loadScene(path)
   if (!MODEL_EXTENSIONS.includes(ext)) {
     app.notify(`Unsupported file type .${ext}`, 'warn')
     return
@@ -394,20 +405,21 @@ export async function loadPath(path: string, opts: OpenOptions = {}) {
   app.busy = 'Indexing folder'
   try {
     let library: FolderSource | null = null
+    const abs = path.replace(/\\/g, '/')
     if (ext === 'duf' || ext === 'dsf') {
-      const root = (await inferLibraryRoot(path)) ?? app.settings.dazLibraryRoot
+      const root = (await inferLibraryRoot(path)) ?? opts.libraryRoot ?? app.settings.dazLibraryRoot
       if (!root) throw new Error('Could not find the DAZ library this file belongs to. Set the library folder in Render settings.')
       const others = await contentDirs()
       const isAssets = root.replace(/\\/g, '/').toLowerCase() === (await getAssetsDir())?.toLowerCase()
       if (!app.settings.dazLibraryRoot && !isAssets) app.updateSettings({ dazLibraryRoot: root })
       // the file's own library first, then the other content folders for whatever it references
       library = await FolderSource.mountAll([root, ...others])
-      const rel = path.replace(/\\/g, '/').slice(library.dir.length + 1)
-      await runLoad(library, rel, [], library, opts)
+      const rel = abs.slice(library.dir.length + 1)
+      await runLoad(library, rel, [], library, opts, { path: abs, rel, libraryRoot: root.replace(/\\/g, '/') })
     } else {
       const source = await FolderSource.mount(dir)
       await source.indexImages()
-      await runLoad(source, name)
+      await runLoad(source, name, [], null, {}, { path: abs, rel: name, libraryRoot: null })
     }
     app.updateSettings({ lastDir: dir })
   } catch (e) {
@@ -423,7 +435,98 @@ export async function loadPath(path: string, opts: OpenOptions = {}) {
 export async function loadLibraryItem(rel: string, opts: OpenOptions = {}) {
   const lib = await getLibrary()
   if (!lib) return
-  await runLoad(lib.root, rel, [], lib.root, opts)
+  await runLoad(lib.root, rel, [], lib.root, opts, { path: null, rel, libraryRoot: null })
+}
+
+/**
+ * Puts a library item on the loaded figure by library-relative path, for a scene file: an item
+ * already worn stays on (a figure's post-load add-ons come with it), and `visible` is applied
+ * to whatever the file put on.
+ */
+export async function wearByRel(rel: string, visible = true) {
+  const viewer = app.viewer
+  const model = app.model
+  const wardrobe = model?.wardrobe
+  if (!viewer || !model || !wardrobe) throw new Error('no DAZ figure is loaded')
+  if (!wardrobe.wearing(rel)) {
+    // the figure's own library too, in case it isn't one of the content folders
+    const dirs = await contentDirs()
+    const own = model.source?.libraryRoot
+    if (own && !dirs.some((d) => d.toLowerCase() === own.toLowerCase())) dirs.unshift(own)
+    if (!dirs.length) throw new Error('no content library')
+    const source = await FolderSource.mountAll(dirs)
+    const env = await loadEnv(viewer, source, [], source)
+    app.busy = `Putting on ${rel.split('/').pop()!.replace(/\.duf$/i, '')}`
+    const r = await wardrobe.wear(rel, env)
+    r.warnings.forEach((w) => console.warn(w))
+    wardrobeChanged()
+  }
+  const key = rel.toLowerCase()
+  for (const item of wardrobe.items) if (item.rel?.toLowerCase() === key && item.visible !== visible) setItemVisible(item, visible)
+}
+
+// ------------------------------------------------------------ scene files
+
+/** The scene as the file records it, from the app's state. */
+function currentScene(): SceneFile | null {
+  const viewer = app.viewer
+  const model = app.model
+  if (!viewer || !model) return null
+  // the stores are Svelte proxies; the serializer only reads them (and spreads the flat ones)
+  return serializeScene({
+    model,
+    lighting: app.lighting,
+    raster: app.raster,
+    settings: app.settings,
+    mode: rtx.running ? 'rtx' : app.mode,
+    camera: viewer.getCameraState(),
+    animation: viewer.animator.state,
+  })
+}
+
+/** Saves the loaded model, what it wears, dials, pose, edits, lighting, camera and render mode as a .fvscene file. */
+export async function saveScene() {
+  if (!app.model) return
+  if (!app.model.source) {
+    app.notify('This model has no file path to remember (it was dropped into the browser build), so the scene cannot be saved.', 'warn', 9000)
+    return
+  }
+  const scene = currentScene()
+  if (!scene) return
+  const blob = new Blob([JSON.stringify(scene, null, 2)], { type: 'application/json' })
+  const saved = await saveBlob(blob, `${exportBaseName()}.${SCENE_EXTENSION}`, { name: 'Figure Viewer scene', extensions: [SCENE_EXTENSION] }, 'Save scene')
+  if (saved) app.notify(`Saved scene ${saved}`)
+}
+
+/** Opens a .fvscene file: the model and everything the file recorded about the scene. */
+export async function loadScene(path: string) {
+  if (app.busy) return
+  const { dir, name } = splitPath(path)
+  try {
+    const src = await FolderSource.mount(dir)
+    const res = await fetch(src.url(name))
+    if (!res.ok) throw new Error(`${res.status} ${res.statusText}`)
+    const scene = parseScene(await res.text())
+    const { applyScene } = await import('./scene/sceneLoad')
+    await applyScene(scene)
+    app.updateSettings({ lastDir: dir })
+    app.notify(`Loaded scene ${name}`)
+  } catch (e) {
+    console.error(e)
+    app.busy = null
+    app.notify(`Could not load scene ${name}: ${(e as Error).message ?? e}`, 'error', 12000)
+  }
+}
+
+export async function openSceneDialog() {
+  if (!inTauri) return
+  const picked = await open({
+    multiple: false,
+    title: 'Load scene',
+    defaultPath: app.settings.lastDir ?? undefined,
+    filters: [{ name: 'Figure Viewer scene', extensions: [SCENE_EXTENSION] }],
+  })
+  if (typeof picked === 'string') await loadScene(picked)
 }
 
 export async function openDialog() {
@@ -438,6 +541,7 @@ export async function openDialog() {
     filters: [
       { name: 'Models', extensions: MODEL_EXTENSIONS },
       { name: 'Environment maps', extensions: HDRI_EXTENSIONS },
+      { name: 'Figure Viewer scene', extensions: [SCENE_EXTENSION] },
     ],
   })
   if (typeof picked === 'string') await loadPath(picked)
@@ -506,11 +610,14 @@ export async function chooseLibraryRoot() {
 export async function loadDroppedPaths(paths: string[]) {
   const archives = paths.filter((p) => ARCHIVE_EXTENSIONS.includes(extOf(p)))
   if (archives.length) return installArchives(archives)
+  // a scene file carries its own model and environment
+  const scene = paths.find((p) => extOf(p) === SCENE_EXTENSION)
+  if (scene) return loadScene(scene)
   const model = paths.find((p) => MODEL_EXTENSIONS.includes(extOf(p)))
   const hdri = paths.find((p) => HDRI_EXTENSIONS.includes(extOf(p)))
   if (model) await loadPath(model)
   if (hdri) await loadHdri(hdri)
-  if (!model && !hdri) app.notify('Drop a .glb, .gltf, .fbx, .obj, .duf, .hdr or .exr file, or a .zip/.rar/.7z to install', 'warn')
+  if (!model && !hdri) app.notify('Drop a .glb, .gltf, .fbx, .obj, .duf, .hdr, .exr or .fvscene file, or a .zip/.rar/.7z to install', 'warn')
 }
 
 // ------------------------------------------------------------ browser (no Tauri) fallback
