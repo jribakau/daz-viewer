@@ -61,6 +61,48 @@ const COPY_ATTRIBUTES = ['uv', 'uv1', 'uv2', 'color']
 
 const _bone = new THREE.Matrix4()
 
+/** An attribute's values as plain floats: its own array when it already is one and `copy` is off. */
+function floatsOf(a: Attr, copy: boolean): Float32Array {
+  const plain = a as THREE.BufferAttribute
+  if (!copy && !(a as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute && plain.array instanceof Float32Array && !plain.normalized) return plain.array
+  return floats(a)
+}
+
+/**
+ * What bake() needs to pose `mesh` as it is now. `copy` makes every array the input's own (for a
+ * worker to take); without it plain float attributes are read in place. `shading` adds normals and
+ * tangents, which picking doesn't need.
+ */
+export function bakeInput(mesh: THREE.Mesh, opts: { copy: boolean; shading: boolean }): BakeInput {
+  const src = mesh.geometry
+  const skinned = (mesh as THREE.SkinnedMesh).isSkinnedMesh ? (mesh as THREE.SkinnedMesh) : null
+  const attr = (name: string) => src.attributes[name] as Attr | undefined
+  const get = (a: Attr | undefined) => (a ? floatsOf(a, opts.copy) : null)
+  let boneMatrices: Float32Array | null = null
+  if (skinned) {
+    const { bones, boneInverses } = skinned.skeleton
+    boneMatrices = new Float32Array(bones.length * 16)
+    bones.forEach((b, i) => _bone.multiplyMatrices(b.matrixWorld, boneInverses[i]).toArray(boneMatrices!, i * 16))
+  }
+  const morphs = (src.morphAttributes.position ?? []) as Attr[]
+  return {
+    position: get(attr('position'))!,
+    normal: opts.shading ? get(attr('normal')) : null,
+    tangent: opts.shading ? get(attr('tangent')) : null,
+    morphPositions: morphs.map((a) => get(a)!),
+    morphNormals: morphs.map((_, k) => (opts.shading && src.morphAttributes.normal?.[k] ? get(src.morphAttributes.normal[k] as Attr) : null)),
+    influences: [...(mesh.morphTargetInfluences ?? [])],
+    relative: src.morphTargetsRelative,
+    skinIndex: skinned ? get(attr('skinIndex')) : null,
+    skinWeight: skinned ? get(attr('skinWeight')) : null,
+    boneMatrices,
+    bindMatrix: skinned ? new Float32Array(skinned.bindMatrix.elements) : null,
+    bindMatrixInverse: skinned ? new Float32Array(skinned.bindMatrixInverse.elements) : null,
+    world: new Float32Array(mesh.matrixWorld.elements),
+    normalMatrix: new Float32Array(new THREE.Matrix3().getNormalMatrix(mesh.matrixWorld).elements),
+  }
+}
+
 /**
  * A skinned and/or morphed mesh baked into static world-space geometry at its current pose, with
  * its BVH: the pose is read here and now, the arithmetic and the BVH build run in a worker.
@@ -70,31 +112,8 @@ const _bone = new THREE.Matrix4()
  */
 export async function bakeMesh(mesh: THREE.Mesh): Promise<THREE.BufferGeometry> {
   const src = mesh.geometry
-  const skinned = (mesh as THREE.SkinnedMesh).isSkinnedMesh ? (mesh as THREE.SkinnedMesh) : null
   const attr = (name: string) => src.attributes[name] as Attr | undefined
-  let boneMatrices: Float32Array | null = null
-  if (skinned) {
-    const { bones, boneInverses } = skinned.skeleton
-    boneMatrices = new Float32Array(bones.length * 16)
-    bones.forEach((b, i) => _bone.multiplyMatrices(b.matrixWorld, boneInverses[i]).toArray(boneMatrices!, i * 16))
-  }
-  const skinIndex = skinned && attr('skinIndex') ? floats(attr('skinIndex')!) : null
-  const input: BakeInput = {
-    position: floats(attr('position')!),
-    normal: attr('normal') ? floats(attr('normal')!) : null,
-    tangent: attr('tangent') ? floats(attr('tangent')!) : null,
-    morphPositions: ((src.morphAttributes.position ?? []) as Attr[]).map(floats),
-    morphNormals: ((src.morphAttributes.position ?? []) as Attr[]).map((_, k) => (src.morphAttributes.normal?.[k] ? floats(src.morphAttributes.normal[k] as Attr) : null)),
-    influences: [...(mesh.morphTargetInfluences ?? [])],
-    relative: src.morphTargetsRelative,
-    skinIndex,
-    skinWeight: skinned && attr('skinWeight') ? floats(attr('skinWeight')!) : null,
-    boneMatrices,
-    bindMatrix: skinned ? new Float32Array(skinned.bindMatrix.elements) : null,
-    bindMatrixInverse: skinned ? new Float32Array(skinned.bindMatrixInverse.elements) : null,
-    world: new Float32Array(mesh.matrixWorld.elements),
-    normalMatrix: new Float32Array(new THREE.Matrix3().getNormalMatrix(mesh.matrixWorld).elements),
-  }
+  const input = bakeInput(mesh, { copy: true, shading: true })
   const index = src.index ? (src.index.array as Uint32Array | Uint16Array).slice() : null
   const groups = src.groups.map((g) => ({ start: g.start, count: g.count, materialIndex: g.materialIndex }))
   // a mirrored world transform flips winding; keep faces pointing the same way

@@ -17,6 +17,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { PhysicalCamera } from 'three-gpu-pathtracer'
 import { Lighting, SUN_KEYS, type LightingState } from './Lighting'
 import { PathTrace, type PathTraceOptions, type PathTraceStats } from './PathTrace'
+import { pick } from './pick'
 import { Animator } from '../anim/Animator'
 import { disposeObject } from './Textures'
 import { TextureStreamer, atlasNeedsMoreDetail, type StreamStats } from './TextureStreamer'
@@ -988,11 +989,12 @@ export class Viewer {
     const ndc = new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1)
     this.raycaster.setFromCamera(ndc, this.camera)
     // a hidden group hides everything under it, though its meshes keep visible = true
-    const shown: THREE.Object3D[] = []
+    const shown: THREE.Mesh[] = []
     this.modelRoot.traverseVisible((o) => {
-      if ((o as THREE.Mesh).isMesh) shown.push(o)
+      if ((o as THREE.Mesh).isMesh) shown.push(o as THREE.Mesh)
     })
-    const hit = this.raycaster.intersectObjects(shown, false)[0]
+    // posed figures are tested at their pose without skinning every vertex per triangle (pick.ts)
+    const hit = pick(this.raycaster, shown)
     if (this.pickFocus) {
       const done = this.pickFocus
       this.pickFocus = null
