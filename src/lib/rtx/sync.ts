@@ -107,11 +107,21 @@ export class RtxSync {
   private opMesh = new WeakMap<Op, THREE.Mesh>()
   /** Edits made while a re-export runs (pause), replayed against the scene it produces. */
   private held: Edit[] | null = null
+  /**
+   * Between 'adding' and what came of it, edits name objects the renderer doesn't have yet (the
+   * item being put on is posed and fitted as it goes): they go with the item instead of asking
+   * for a re-export. Kept across pause and attach, since held edits replay in order.
+   */
+  private adding = false
 
-  /** `onStructure` is asked for a full re-export when an edit can't be sent live. */
+  /**
+   * `onStructure` is asked for a full re-export when an edit can't be sent live, `onAdd` to send
+   * objects that joined the scene (it may pause this sync while it does).
+   */
   constructor(
     private call: Call,
     private onStructure: (reason: string) => void,
+    private onAdd: (objects: THREE.Object3D[]) => void = () => onStructure('objects were added'),
   ) {}
 
   /** Starts mirroring edits into the scene the renderer just loaded from `identity`'s export. */
@@ -156,13 +166,20 @@ export class RtxSync {
   }
 
   /**
-   * Stops sending while the scene is exported and reloaded, but keeps the edits made meanwhile for
-   * the next attach: a worn item put on or taken off during a reload would otherwise be lost.
+   * Stops taking edits while the scene is exported and reloaded (or added to), and keeps the ones
+   * made meanwhile for the next attach: a worn item put on or taken off during a reload would
+   * otherwise be lost. Ops already queued still go to the scene the renderer has.
    */
   pause() {
-    this.detach()
+    this.unsubscribe?.()
     const held: Edit[] = (this.held = [])
     this.unsubscribe = edits.on((e) => held.push(e))
+  }
+
+  /** An edit for an object the renderer doesn't have: expected while adding, else a re-export. */
+  private unknown(reason: string): boolean {
+    if (!this.adding) this.structure(reason)
+    return !this.adding
   }
 
   // ---------------------------------------------------------------- edits -> ops
@@ -174,27 +191,39 @@ export class RtxSync {
     switch (e.type) {
       case 'material':
         for (const m of e.materials) {
-          if (!id.materials.has(m.uuid)) return this.structure(`material ${m.name} is new`)
+          if (!id.materials.has(m.uuid)) {
+            if (this.unknown(`material ${m.name} is new`)) return
+            continue
+          }
           this.queue(`mat:${m.uuid}`, () => ({ op: 'set_material', id: m.uuid, material: liveMaterial(m) }))
         }
         break
       case 'visibility':
         for (const o of e.objects) {
-          if (!id.nodes.has(o.uuid)) return this.structure(`${o.name} was not exported`)
+          if (!id.nodes.has(o.uuid)) {
+            if (this.unknown(`${o.name} was not exported`)) return
+            continue
+          }
           this.queue(`vis:${o.uuid}`, () => ({ op: 'set_node', id: o.uuid, visible: o.visible }))
         }
         break
       case 'transform':
       case 'pose':
         for (const o of e.type === 'pose' ? e.bones : e.objects) {
-          if (!id.nodes.has(o.uuid)) return this.structure(`${o.name} was not exported`)
+          if (!id.nodes.has(o.uuid)) {
+            if (this.unknown(`${o.name} was not exported`)) return
+            continue
+          }
           this.queue(`trs:${o.uuid}`, () => trs(o))
         }
         break
       case 'morph':
         for (const mesh of e.meshes) {
           const g = mesh.geometry
-          if (!id.geometries.has(g.uuid)) return this.structure(`${mesh.name} was not exported`)
+          if (!id.geometries.has(g.uuid)) {
+            if (this.unknown(`${mesh.name} was not exported`)) return
+            continue
+          }
           // GPU morph targets go as weights; CPU morphs (DAZ) as the new vertex positions
           if (g.morphAttributes.position?.length && mesh.morphTargetInfluences)
             this.queue(`morph:${g.uuid}`, () => ({ op: 'set_morph_weights', id: g.uuid, weights: [...mesh.morphTargetInfluences!] }))
@@ -219,7 +248,18 @@ export class RtxSync {
         // still to come, without it.
         for (const o of e.objects) if (id.nodes.has(o.uuid)) this.queue(`vis:${o.uuid}`, () => ({ op: 'set_node', id: o.uuid, visible: false }))
         break
+      case 'adding':
+        this.adding = true
+        return
+      case 'added': {
+        this.adding = false
+        // ones a re-export since already carried are there
+        const fresh = e.objects.filter((o) => !id.nodes.has(o.uuid))
+        if (fresh.length) this.onAdd(fresh)
+        break
+      }
       case 'structure':
+        this.adding = false
         this.structure('structure changed')
         return
     }

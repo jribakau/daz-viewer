@@ -258,8 +258,8 @@ async function runLoad(source: AssetSource, rel: string, extraFallbacks: AssetSo
 const ITEM_PRESETS = new Set(['material preset', 'shape preset', 'property preset', 'pose preset'])
 
 /** After items went on or came off, or got new materials: renderers, selection and panels catch up. */
-function wardrobeChanged(edit?: Edit) {
-  app.viewer?.sceneChanged(edit)
+function wardrobeChanged(changes?: Edit[]) {
+  app.viewer?.sceneChanged(changes)
   let top: Object3D | null = app.selected
   while (top?.parent) top = top.parent
   if (app.selected && top !== app.viewer?.scene) app.selected = null
@@ -306,8 +306,17 @@ async function wearItem(wardrobe: Wardrobe, rel: string, env: LoadEnv) {
   const worn = wardrobe.wearing(rel)
   if (worn) return takeOff(worn)
   app.busy = `Putting on ${name}`
-  const r = await wardrobe.wear(rel, env)
-  wardrobeChanged()
+  // the wear poses and fits the item as it goes, before the scene knows about it
+  edits.emit({ type: 'adding' })
+  let r: Awaited<ReturnType<Wardrobe['wear']>>
+  try {
+    r = await wardrobe.wear(rel, env)
+  } catch (e) {
+    // whatever got onto the figure before it failed: copies of the scene start over
+    wardrobeChanged()
+    throw e
+  }
+  wardrobeChanged([...(r.replaced.length ? [removal(r.replaced)] : []), addition(r.items)])
   const labels = r.items.map((i) => i.label).join(', ')
   const swapped = r.replaced.length ? ` (replacing the ${r.replaced.map((i) => i.label).join(', ')} already worn)` : ''
   app.notify(`Wearing ${labels}${swapped}`)
@@ -323,7 +332,7 @@ export function takeOff(item: WornItem) {
   const wardrobe = app.model?.wardrobe
   if (!wardrobe) return
   wardrobe.remove(item)
-  wardrobeChanged(removal([item]))
+  wardrobeChanged([removal([item])])
   app.notify(`Took off ${item.label}`)
 }
 
@@ -337,13 +346,19 @@ function removal(items: WornItem[]): Edit {
   return { type: 'removed', objects: items.flatMap((i) => i.objects.map((o) => o.object)) }
 }
 
+/** The same for items put on: only their objects are new, except that a geograft cuts the body. */
+function addition(items: WornItem[]): Edit {
+  if (items.some((i) => i.hiddenPolys)) return { type: 'structure' }
+  return { type: 'added', objects: items.flatMap((i) => i.objects.map((o) => o.object)) }
+}
+
 /** Takes off everything of one kind (or everything). */
 export function takeOffAll(kind?: WornItem['kind']) {
   const wardrobe = app.model?.wardrobe
   if (!wardrobe) return
   const items = wardrobe.items.filter((i) => !kind || i.kind === kind)
   for (const i of items) wardrobe.remove(i)
-  if (items.length) wardrobeChanged(removal(items))
+  if (items.length) wardrobeChanged([removal(items)])
 }
 
 export function setItemVisible(item: WornItem, visible: boolean) {

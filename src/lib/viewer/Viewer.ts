@@ -623,16 +623,16 @@ export class Viewer {
   }
 
   /**
-   * Objects were added to or removed from the model (worn items) or got new materials. `edit` is
-   * what listeners are told: a fresh export by default, or just which objects were taken out.
+   * Objects were added to or removed from the model (worn items) or got new materials. `changes`
+   * are what listeners are told: a fresh export by default, or just which objects came and went.
    */
-  sceneChanged(edit: Edit = { type: 'structure' }) {
+  sceneChanged(changes: Edit[] = [{ type: 'structure' }]) {
     let top: THREE.Object3D | null = this.selected
     while (top?.parent) top = top.parent
     if (top && top !== this.scene) this.select(null)
     this.collectParts()
     this.invalidateGeometry()
-    edits.emit(edit)
+    for (const e of changes) edits.emit(e)
   }
 
   private collectParts() {

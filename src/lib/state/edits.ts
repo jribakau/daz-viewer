@@ -23,6 +23,13 @@ export type Edit =
    * them, which is far cheaper than a fresh export of everything that stayed.
    */
   | { type: 'removed'; objects: THREE.Object3D[] }
+  /**
+   * Objects are about to be added (a worn item is being put on). Until 'added' or 'structure'
+   * says what came of it, edits may name objects a copy doesn't have yet.
+   */
+  | { type: 'adding' }
+  /** These objects joined the scene (worn items put on); a copy can take just them. */
+  | { type: 'added'; objects: THREE.Object3D[] }
   /** Something only a fresh export can carry: new material objects, textures, added objects. */
   | { type: 'structure' }
 

@@ -16,7 +16,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { app } from '../state/app.svelte'
 import { inTauri, type Settings } from '../ipc'
-import { exportScene, encodeHdr, cameraString, dofParameters, lookParameters, tmExposure, setSkinMode, type RtxIdentity } from './export'
+import { exportScene, canExportPart, encodeHdr, cameraString, dofParameters, lookParameters, tmExposure, setSkinMode, type RtxIdentity } from './export'
 import { RtxSync } from './sync'
 import { setHeldElsewhere } from '../viewer/TextureStreamer'
 import type { Viewer } from '../viewer/Viewer'
@@ -140,9 +140,18 @@ class RtxState {
       console.info(`[rtx] re-exporting: ${reason}`)
       this.scheduleReload()
     },
+    (objects) => this.addObjects(objects),
   )
 
   private scratch: string | null = null
+  /** What the renderer's scene holds, by viewer id: the last export's, grown by every add. */
+  private identity: RtxIdentity | null = null
+  /** GPU memory of the cached textures the renderer loaded, for the texture budget. */
+  private textureBytes = 0
+  /** Objects put on that wait to be merged into the renderer's scene (addObjects). */
+  private addQueue: THREE.Object3D[] = []
+  /** False once the renderer turned an add down for good (a build without vk_gltf_add_scene). */
+  private canAdd = true
   private lookTimer: ReturnType<typeof setTimeout> | null = null
   private reloadTimer: ReturnType<typeof setTimeout> | null = null
   private reloadQueued = false
@@ -191,7 +200,7 @@ class RtxState {
     return this.write('studio.hdr', encodeHdr(env))
   }
 
-  private async exportGlb(): Promise<{ path: string; identity: RtxIdentity; hiddenIds: string[] }> {
+  private async exportGlb(): Promise<{ path: string; identity: RtxIdentity; hiddenIds: string[]; textureBytes: number }> {
     const viewer = app.viewer!
     // applySettings only reaches a running renderer, so the saved mode has to be set before the first export
     setSkinMode(app.settings.rtxSkinMode)
@@ -199,11 +208,17 @@ class RtxState {
     // the Render tab's texture cap is the export's too: cooked maps within it go by file path
     const { glb, seconds, identity, hiddenIds, textureBytes } = await exportScene(viewer, (m) => (this.busy = m), { maxTextureSize: app.settings.maxTextureSize })
     console.info(`[rtx] exported ${(glb.byteLength / 1048576).toFixed(1)} MB in ${seconds.toFixed(1)} s, ${(textureBytes / 1048576).toFixed(0)} MB of cached textures by reference`)
-    // the renderer's copies of the cached textures count against the texture budget
-    setHeldElsewhere('rtx', textureBytes)
     // a fresh name each time: the renderer treats an unchanged path as the same scene
     const path = await this.write(`scene-${Date.now()}.glb`, glb)
-    return { path, identity, hiddenIds }
+    return { path, identity, hiddenIds, textureBytes }
+  }
+
+  /** The scene the renderer loaded: what edits go against, and its textures against the budget. */
+  private loaded(identity: RtxIdentity, textureBytes: number) {
+    this.identity = identity
+    this.textureBytes = textureBytes
+    // the renderer's copies of the cached textures count against the texture budget
+    setHeldElsewhere('rtx', textureBytes)
   }
 
   /**
@@ -228,6 +243,7 @@ class RtxState {
     }
     try {
       const scene = await this.exportGlb()
+      this.loaded(scene.identity, scene.textureBytes)
       const hdr = await this.hdrPath()
       this.lastHdr = hdr
       this.busy = 'Starting RTX renderer (first start compiles shaders)'
@@ -263,6 +279,9 @@ class RtxState {
 
   private handleExit() {
     setHeldElsewhere('rtx', 0)
+    this.identity = null
+    this.textureBytes = 0
+    this.addQueue = []
     this.sync.detach()
     if (this.refineTimer) clearTimeout(this.refineTimer)
     this.refineTimer = null
@@ -436,10 +455,13 @@ class RtxState {
       this.reloadQueued = true
       return
     }
+    // everything worn goes with the whole scene
+    this.addQueue = []
     try {
       this.sync.pause()
       await this.wake()
       const scene = await this.exportGlb()
+      this.loaded(scene.identity, scene.textureBytes)
       this.busy = 'Loading scene in RTX renderer'
       const t0 = performance.now()
       await this.set({ scenefile: scene.path })
@@ -453,10 +475,85 @@ class RtxState {
       app.notify(`RTX update failed: ${(e as Error).message ?? e}`, 'error', 10000)
     } finally {
       this.busy = null
-      if (this.reloadQueued) {
-        this.reloadQueued = false
-        void this.reloadScene()
-      }
+      this.afterBusy()
+    }
+  }
+
+  /** Whatever waited for the renderer: a reload asked for meanwhile, else items put on meanwhile. */
+  private afterBusy() {
+    if (this.reloadQueued) {
+      this.reloadQueued = false
+      void this.reloadScene()
+    } else void this.flushAdds()
+  }
+
+  /**
+   * Items put on: merged into the renderer's scene on their own (vk_gltf_add_scene), so only
+   * they are exported and only their textures read, instead of the whole figure again. Anything
+   * the merge can't take (see canExportPart) or a renderer that refuses it re-exports everything.
+   */
+  private addObjects(objects: THREE.Object3D[]) {
+    if (!this.running || !this.liveSync) return
+    if (!this.canAdd) return this.scheduleReload()
+    this.addQueue.push(...objects)
+    void this.flushAdds()
+  }
+
+  private async flushAdds() {
+    const viewer = app.viewer
+    if (!this.running || !viewer || this.busy || !this.addQueue.length) return
+    // a re-export already on its way carries them
+    if (this.reloadTimer) {
+      this.addQueue = []
+      return
+    }
+    const identity = this.identity
+    // taken off again meanwhile, or already in the renderer's scene
+    const root = viewer.model?.root
+    const inModel = (o: THREE.Object3D) => {
+      for (let p: THREE.Object3D | null = o; p; p = p.parent) if (p === root) return true
+      return false
+    }
+    const objects = [...new Set(this.addQueue.splice(0))].filter((o) => inModel(o) && !identity?.nodes.has(o.uuid))
+    if (!objects.length) return
+    const refused = !identity ? 'nothing is loaded' : canExportPart(objects, identity)
+    if (refused) {
+      console.info(`[rtx] re-exporting: ${refused}`)
+      return this.reloadScene()
+    }
+    // edits made meanwhile (the new item's own among them) wait for the merged scene
+    this.sync.pause()
+    this.busy = 'Adding to RTX renderer'
+    let fallBack = false
+    try {
+      await this.wake()
+      const t0 = performance.now()
+      const part = await exportScene(viewer, (m) => (this.busy = m), { maxTextureSize: app.settings.maxTextureSize, objects })
+      const path = await this.write(`part-${Date.now()}.glb`, part.glb)
+      const t1 = performance.now()
+      this.busy = 'Adding to RTX renderer'
+      await this.call('vk_gltf_add_scene', { file: path })
+      console.info(
+        `[rtx] added ${objects.map((o) => o.name).join(', ')}: exported ${(part.glb.byteLength / 1048576).toFixed(1)} MB in ${((t1 - t0) / 1000).toFixed(1)} s, merged in ${((performance.now() - t1) / 1000).toFixed(1)} s`,
+      )
+      // the renderer's scene is the last one grown by the part: edits address both
+      for (const n of part.identity.nodes) identity!.nodes.add(n)
+      for (const m of part.identity.materials) identity!.materials.add(m)
+      for (const g of part.identity.geometries) identity!.geometries.add(g)
+      for (const [g, v] of part.identity.vertices) identity!.vertices.set(g, v)
+      this.loaded(identity!, this.textureBytes + part.textureBytes)
+      await this.sync.attach(viewer, identity!, part.hiddenIds)
+    } catch (e) {
+      const msg = (e as Error).message ?? String(e)
+      // a renderer built before the tool has none; any other refusal is this add's alone
+      if (/vk_gltf_add_scene/i.test(msg) && /not found|unknown|no such/i.test(msg)) this.canAdd = false
+      console.warn(`[rtx] adding failed, re-exporting: ${msg}`)
+      fallBack = true
+    } finally {
+      this.busy = null
+      // the full export sees whatever the merge left out; the sync stays paused until it attaches
+      if (fallBack) void this.reloadScene()
+      else this.afterBusy()
     }
   }
 

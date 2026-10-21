@@ -4,6 +4,7 @@
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { RtxSync, base64, changedVertices } from '../../src/lib/rtx/sync'
+import { canExportPart } from '../../src/lib/rtx/export'
 import { edits } from '../../src/lib/state/edits'
 import type { RtxIdentity } from '../../src/lib/rtx/export'
 import type { Viewer } from '../../src/lib/viewer/Viewer'
@@ -142,6 +143,37 @@ describe('RTX structure sync', () => {
     sync.detach()
   })
 
+  it('hands objects put on to onAdd, and expects edits for them until then', async () => {
+    const { prop, identity, sent, reasons, viewer } = scene()
+    const added: THREE.Object3D[][] = []
+    const sync = new RtxSync(
+      async (tool, args) => {
+        if (tool === 'vk_gltf_scene_info') return JSON.stringify({ nodes: [] })
+        const ops = args.ops as Record<string, unknown>[]
+        sent.push(...ops)
+        return JSON.stringify({ results: ops.map(() => ({ ok: true })) })
+      },
+      (reason) => reasons.push(reason),
+      (objects) => added.push(objects),
+    )
+    await sync.attach(viewer, identity, [])
+    const item = new THREE.Group()
+    const bone = new THREE.Bone()
+    item.add(bone)
+    // the wear poses the item's bones before it is announced: no re-export for them
+    edits.emit({ type: 'adding' })
+    edits.emit({ type: 'pose', bones: [bone] })
+    edits.emit({ type: 'added', objects: [item, prop] })
+    await settle()
+    expect(reasons).toEqual([])
+    // only what the renderer doesn't have
+    expect(added).toEqual([[item]])
+    // once added, an object it doesn't know asks for a re-export again
+    edits.emit({ type: 'pose', bones: [new THREE.Bone()] })
+    expect(reasons.length).toBe(1)
+    sync.detach()
+  })
+
   it('replays edits made during a reload against the scene it loads', async () => {
     const { prop, identity, sync, sent, reasons, viewer } = scene()
     await sync.attach(viewer, identity, [])
@@ -155,6 +187,51 @@ describe('RTX structure sync', () => {
     expect(sent).toEqual([{ op: 'set_node', id: prop.uuid, visible: false }])
     expect(reasons).toEqual(['structure changed'])
     sync.detach()
+  })
+})
+
+describe('canExportPart', () => {
+  const known = (...objects: THREE.Object3D[]): RtxIdentity => ({
+    nodes: new Set(objects.map((o) => o.uuid)),
+    materials: new Set(),
+    geometries: new Set(),
+    vertices: new Map(),
+    sunId: null,
+    floorId: null,
+    floorMaterialId: null,
+  })
+
+  it('takes an item that brings its own skeleton and hangs from an exported node', () => {
+    const figure = new THREE.Group()
+    const item = new THREE.Group()
+    const bone = new THREE.Bone()
+    const mesh = new THREE.SkinnedMesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial())
+    mesh.bind(new THREE.Skeleton([bone]))
+    item.add(bone, mesh)
+    figure.add(item)
+    expect(canExportPart([item], known(figure))).toBeNull()
+  })
+
+  it('refuses what the renderer couldn’t place or would get twice', () => {
+    const figure = new THREE.Group()
+    const loose = new THREE.Group()
+    expect(canExportPart([loose], known(figure))).toMatch(/hangs from nothing/)
+    const item = new THREE.Group()
+    figure.add(item)
+    // skinned to the figure's own bones, which the part doesn't carry
+    const figureBone = new THREE.Bone()
+    figure.add(figureBone)
+    const mesh = new THREE.SkinnedMesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial())
+    mesh.bind(new THREE.Skeleton([figureBone]))
+    item.add(mesh)
+    expect(canExportPart([item], known(figure))).toMatch(/bones outside/)
+    // a material the scene already has: one id would name two materials
+    const shared = new THREE.MeshStandardMaterial()
+    const other = new THREE.Group().add(new THREE.Mesh(new THREE.BufferGeometry(), shared))
+    figure.add(other)
+    const k = known(figure)
+    k.materials.add(shared.uuid)
+    expect(canExportPart([other], k)).toMatch(/shares material/)
   })
 })
 

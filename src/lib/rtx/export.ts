@@ -454,6 +454,35 @@ export interface SceneExportOptions {
   target?: 'rtx' | 'file'
   /** Long-edge cap for embedded textures. Default 4096. */
   maxTextureSize?: number
+  /**
+   * Only these objects of the model (worn items just put on), for the RTX renderer to merge into
+   * the scene it has (vk_gltf_add_scene) instead of loading everything again. Each goes out as a
+   * root node at its local transform, with its parent's id in `extras.fvParent`; no floor, sun
+   * or animations. See canExportPart for what the merge can take.
+   */
+  objects?: THREE.Object3D[]
+}
+
+/**
+ * Why `objects` can't go to the renderer on their own, or null when they can: their parents must
+ * be in the scene it loaded (`known`), and they must bring everything they use, skeletons
+ * included, and no material it already has (an id must name one material).
+ */
+export function canExportPart(objects: THREE.Object3D[], known: RtxIdentity): string | null {
+  const inside = new Set<THREE.Object3D>()
+  for (const o of objects) o.traverse((d) => inside.add(d))
+  for (const o of objects) {
+    if (!o.parent || !known.nodes.has(o.parent.uuid)) return `${o.name} hangs from ${o.parent?.name ?? 'nothing'}, which the renderer doesn't have`
+    if (known.nodes.has(o.uuid)) return `${o.name} is already in the renderer`
+  }
+  for (const d of inside) {
+    const sk = (d as THREE.SkinnedMesh).skeleton
+    if ((d as THREE.SkinnedMesh).isSkinnedMesh && sk?.bones.some((b) => !inside.has(b))) return `${d.name} is skinned to bones outside it`
+    const mesh = d as THREE.Mesh
+    if (!mesh.isMesh) continue
+    for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) if (known.materials.has(m.uuid)) return `${d.name} shares material ${m.name} with the scene`
+  }
+  return null
 }
 
 /**
@@ -477,6 +506,12 @@ async function exportNow(viewer: Viewer, onProgress: ((msg: string) => void) | u
   const model = viewer.model
   const root = new THREE.Group()
   root.name = 'FigureViewerExport'
+  // a part goes out as its own roots, left where they hang; a scene, through a root of its own
+  const part = forRtx ? opts.objects : undefined
+  const exported = (fn: (o: THREE.Object3D) => void) => {
+    if (part) for (const o of part) o.traverse(fn)
+    else root.traverse((o) => o !== root && fn(o))
+  }
 
   onProgress?.('Preparing materials')
   const swaps: { mesh: THREE.Mesh; material: THREE.Material | THREE.Material[] }[] = []
@@ -517,7 +552,8 @@ async function exportNow(viewer: Viewer, onProgress: ((msg: string) => void) | u
   try {
     if (model) {
       const meshes: THREE.Mesh[] = []
-      model.root.traverse((o) => {
+      const traverseModel = (fn: (o: THREE.Object3D) => void) => (part ? part.forEach((o) => o.traverse(fn)) : model.root.traverse(fn))
+      traverseModel((o) => {
         const mesh = o as THREE.Mesh
         if (mesh.isMesh) meshes.push(mesh)
         // toon outline shells would box the model in; the path tracer here has no use for them
@@ -540,14 +576,22 @@ async function exportNow(viewer: Viewer, onProgress: ((msg: string) => void) | u
         for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) identity.materials.add(m.uuid)
         mesh.material = Array.isArray(mesh.material) ? await Promise.all(mesh.material.map(conv)) : await conv(mesh.material)
       }
-      parents.push({ obj: model.root, parent: model.root.parent })
-      root.add(model.root)
+      if (part) {
+        // where each one goes in the renderer's scene graph
+        for (const o of part) {
+          o.userData.fvParent = o.parent?.uuid
+          tagged.push(o)
+        }
+      } else {
+        parents.push({ obj: model.root, parent: model.root.parent })
+        root.add(model.root)
+      }
     }
 
     // floor: a disc in the same place and colour as the raster floor, fading out towards its rim
     // like the raster floor's alpha map. Always exported (hidden when off) and tagged with the
     // viewer floor's ids, so toggling it stays live.
-    const floor = forRtx ? (viewer.scene.getObjectByName('Floor') as THREE.Mesh | undefined) : undefined
+    const floor = forRtx && !part ? (viewer.scene.getObjectByName('Floor') as THREE.Mesh | undefined) : undefined
     if (floor) {
       const floorMat = floor.material as THREE.MeshStandardMaterial
       const disc = new THREE.Mesh(
@@ -569,7 +613,7 @@ async function exportNow(viewer: Viewer, onProgress: ((msg: string) => void) | u
 
     // sun: always exported, at zero intensity when off, so switching it on stays live
     const sun = viewer.lighting.sun
-    if (forRtx) {
+    if (forRtx && !part) {
       const light = new THREE.DirectionalLight(sun.color, sun.visible && !viewer.sceneLightsOnly ? sun.intensity : 0)
       light.name = 'Sun'
       light.userData.fvId = sun.uuid
@@ -583,8 +627,8 @@ async function exportNow(viewer: Viewer, onProgress: ((msg: string) => void) | u
     }
 
     // ids: every node by its uuid, every geometry by its uuid (lands on its primitives)
-    root.traverse((o) => {
-      if (!forRtx || o === root || o.userData.outlineHull) return
+    exported((o) => {
+      if (!forRtx || o.userData.outlineHull) return
       if (o.userData.fvId === undefined) {
         o.userData.fvId = o.uuid
         tagged.push(o)
@@ -601,7 +645,7 @@ async function exportNow(viewer: Viewer, onProgress: ((msg: string) => void) | u
     })
     // what the file holds of every CPU-morphed mesh, copied right before it is written
     if (forRtx) {
-      root.traverse((o) => {
+      exported((o) => {
         const mesh = o as THREE.Mesh
         if (!mesh.isMesh || !mesh.geometry?.userData.fvId || mesh.geometry.morphAttributes.position?.length) return
         const pos = mesh.geometry.attributes.position as THREE.BufferAttribute
@@ -638,15 +682,18 @@ async function exportNow(viewer: Viewer, onProgress: ((msg: string) => void) | u
         return run
       },
     })
-    const glb = (await exporter.parseAsync(root, {
+    const glb = (await exporter.parseAsync(part ?? root, {
       binary: true,
       onlyVisible: true,
-      animations: model?.animations ?? [],
+      animations: part ? [] : (model?.animations ?? []),
       maxTextureSize: opts.maxTextureSize ?? 4096,
     })) as ArrayBuffer
     return { glb, seconds: (performance.now() - t0) / 1000, identity, hiddenIds, textureBytes: cookedBytes(written, ktxCap) }
   } finally {
-    for (const t of tagged) delete t.userData.fvId
+    for (const t of tagged) {
+      delete t.userData.fvId
+      delete t.userData.fvParent
+    }
     for (const o of shown) o.visible = false
     for (const { obj, parent } of parents) {
       if (parent) parent.add(obj)
