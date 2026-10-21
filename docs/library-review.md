@@ -2,7 +2,7 @@
 
 Reviewed 2026-10-20 against `master` at `1da4922`, plus the uncommitted `texcache.rs` / `examples/texcook.rs`.
 
-This lists places where a library or built-in feature would beat hand-rolled code, plus hot-path rewrites that turned up along the way. Line numbers are spot-checked but may drift. Benefit figures are estimates; nothing has been benchmarked.
+This lists places where a library or built-in feature would beat hand-rolled code, plus hot-path rewrites that turned up along the way. Line numbers are spot-checked but may drift. Benefit figures for open items are estimates; done items say what was measured.
 
 Effort: **S** = hours, **M** = a day or two, **L** = multi-day.
 
@@ -39,19 +39,26 @@ Effort: **S** = hours, **M** = a day or two, **L** = multi-day.
   - a figure with hair takes more than about 100 ms to pick.
 - **Then prefer a GPU ID-buffer pick (M–L) over the BVH.** It renders the pixel under the cursor with mesh IDs, so its cost doesn't grow with triangle count, and it also stops the transparent areas of alpha-cut hair cards from being picked, which no raycast fixes.
 
-### 1.3 Texture cook resize and mips: fast_image_resize — M
-- **Where:** `src-tauri/src/texcache.rs:241` (base resize) and `:282-343` (`to_linear` / `downsample` mip chain).
-- **Now:**
-  - `imageops::resize(Triangle)` resizes the base level on one thread, in gamma space.
-  - The mips convert the whole image to an f32 RGBA buffer, then box-filter it. For an 8K source that buffer is about 1 GiB (the code comment says 256 MB), and with `MAX_COOKS = 4` that can reach about 4 GB.
-- **Replace with:** `fast_image_resize` 5.x with the `rayon` feature:
-  - `create_srgb_mapper()` converts to U16x4 linear, half the memory of f32.
-  - SIMD box or supersampling filters.
-  - `MulDiv` handles alpha premultiplication.
-- **Benefit:**
-  - The base resize gets roughly 10× faster.
-  - The base level and the mips are both filtered in linear light; today they are inconsistent.
-  - Premultiplied alpha stops colour bleeding in hair and transparency maps.
+### 1.3 Texture cook resize and mips — done, no library
+- **Where:** `resize`, `downsample` and `area_texel` in `src-tauri/src/texcache.rs`.
+- **What the review got wrong:**
+  - The mips were already parallel (rayon) and averaged in linear light.
+  - They never held a whole-image float copy: the first mip reads the 8-bit base through a lookup table. Peak float memory is 80 MiB at 4K and 320 MiB at 8K, not 1 GiB.
+  - `MAX_COOKS` was 8, not 4.
+- **What was real:**
+  - The base resize was a single-threaded `imageops::resize(Triangle)` in gamma space. It only runs when a source is over 8K or its sides aren't multiples of 32, but third-party content is often 1000, 2000 or 3000 px. It was the largest stage of such a cook: 559 of 665 ms at 2500².
+  - Neither the resize nor the mips weighted colour by alpha, so transparent texels' colour bled into hair and cutouts.
+  - Eight 8K cooks could run at once, about 4.6 GB.
+- **Done (2026-10-21), without fast_image_resize:**
+  - The base resize uses the mips' area filter: parallel rows, linear light, written straight to bytes.
+  - In colour maps, colour is averaged by alpha (the same result as premultiplying) in both the resize and the mips. Data maps stay plain, since their alpha needn't be coverage.
+  - Cook slots are weighted by source size: an 8K source takes four.
+  - `COOKER_VERSION` was bumped, so existing cache entries are cooked again.
+- **Measured** on 4 cores, 2500² JPEG:
+  - resize 559 → 75 ms;
+  - whole cook 665 → 192 ms.
+  - 4K and 8K sources skip the resize and are unchanged.
+- **Why no library:** fast_image_resize would add a dependency to do what the existing filter now does, and a second filter that could drift from the mips. Its remaining edge, SIMD, matters little here: decoding and BC7 encoding dominate a cook.
 
 ### 1.4 Path tracer BVH builds off the main thread — done
 - Posed meshes are baked and their BVHs built in a pool of workers (`src/lib/workers/bvh.ts`), with the tracer's options (SAH, `targetLeafSize: 5`); the tracer reuses each `geometry.boundsTree`.
@@ -70,7 +77,7 @@ Effort: **S** = hours, **M** = a day or two, **L** = multi-day.
 - **Benefit:** with `max=4096`, about 64 MB of the 85 MB read is skipped, and a bad cache file stops causing a panic.
 
 ### 1.7 BC4/BC5 instead of BC7 for everything — M
-- **Where:** `src-tauri/src/texcache.rs:356`.
+- **Where:** `encode_bc7` in `src-tauri/src/texcache.rs`.
 - **Now:** every texture becomes BC7.
 - **Replace with:** `intel_tex_2::bc4` (already a dependency) for single-channel sources; detect L8/L16 from `img.color()`. Use `bc5` for normal maps.
 - **Benefit:** BC4 is half the size of BC7, and DAZ figures ship many grayscale maps (roughness, bump, transparency, specular).
@@ -207,5 +214,5 @@ No tangent attribute is generated anywhere. Raster normal mapping falls back to 
 2. **1.2:** done: stale skinned bounds and hidden-parent picking fixed without a library. The BVH is deferred (see 1.2 for when to revisit).
 3. **1.1:** libjpeg-turbo in the RTX stream.
 4. **1.5, 1.6, 1.13:** quick Rust fixes.
-5. **1.3, 1.7:** before `texcache.rs` is connected to the protocol, since nothing calls it yet besides `examples/texcook.rs`.
+5. **1.7:** the texture cooker (1.3 is done).
 6. Then by need: 1.4, 1.9, 1.10, 1.11, and so on.

@@ -19,11 +19,13 @@ use image::{imageops, ImageReader};
 use rayon::prelude::*;
 
 /// Bump when the cooked output changes, so old entries are cooked again.
-const COOKER_VERSION: u32 = 2;
+/// 3: resized bases filtered as the mips are (linear light); colour maps averaged by alpha.
+const COOKER_VERSION: u32 = 3;
 /// WebGPU's default limit for 2D textures.
 const MAX_SIZE: u32 = 8192;
-/// Cooks running at once. Decoding is single-threaded, encoding spreads across cores; the limit
-/// bounds memory (a decoded 4K source plus its first mip is about 130 MB, an 8K one four times that).
+/// Cooks running at once, in 4K textures: an 8K one counts as four. Decoding is single-threaded,
+/// encoding spreads across cores; the limit bounds memory (a decoded 4K source plus its first two
+/// mips as floats is about 144 MB, an 8K one four times that), so at most about 1.2 GB.
 const MAX_COOKS: usize = 8;
 pub const DEFAULT_CAP_BYTES: u64 = 20 * 1024 * 1024 * 1024;
 
@@ -150,7 +152,7 @@ impl TexCache {
             if path.exists() {
                 Ok(())
             } else {
-                let _slot = self.slot();
+                let _slot = self.slot(cook_weight(src));
                 self.write_entry(&path, &cook(src, opts)?)
             }
         };
@@ -178,15 +180,15 @@ impl TexCache {
         Ok(())
     }
 
-    /// Waits for a free cook slot; the slot frees when the guard drops.
-    fn slot(&self) -> SlotGuard<'_> {
+    /// Waits until `weight` cook slots are free (one alone always fits); they free when the guard drops.
+    fn slot(&self, weight: usize) -> SlotGuard<'_> {
         let (lock, cv) = &self.slots;
         let mut n = lock.lock().unwrap_or_else(|e| e.into_inner());
-        while *n >= MAX_COOKS {
+        while *n > 0 && *n + weight > MAX_COOKS {
             n = cv.wait(n).unwrap_or_else(|e| e.into_inner());
         }
-        *n += 1;
-        SlotGuard(&self.slots)
+        *n += weight;
+        SlotGuard(&self.slots, weight)
     }
 
     /// Entries and bytes on disk.
@@ -242,15 +244,21 @@ impl TexCache {
     }
 }
 
-struct SlotGuard<'a>(&'a (Mutex<usize>, Condvar));
+struct SlotGuard<'a>(&'a (Mutex<usize>, Condvar), usize);
 
 impl Drop for SlotGuard<'_> {
     fn drop(&mut self) {
         let (lock, cv) = self.0;
         let mut n = lock.lock().unwrap_or_else(|e| e.into_inner());
-        *n -= 1;
-        cv.notify_one();
+        *n -= self.1;
+        // waiters need different amounts: each looks again
+        cv.notify_all();
     }
+}
+
+/// Cook slots a source takes: its pixels in 4K textures, from the file's header (1 when unknown).
+fn cook_weight(src: &Path) -> usize {
+    image::image_dimensions(src).map_or(1, |(w, h)| ((w as u64 * h as u64).div_ceil(4096 * 4096) as usize).clamp(1, MAX_COOKS))
 }
 
 /// Marks an entry as used (eviction goes by modification time). False if it doesn't exist.
@@ -315,10 +323,10 @@ fn decode(path: &Path) -> Result<image::RgbaImage, String> {
         .into_rgba8())
 }
 
-/// An image file at `w` x `h`, resized when it isn't that size.
+/// An image file of data (a cutout map) at `w` x `h`, resized when it isn't that size.
 fn decode_at(path: &Path, w: u32, h: u32) -> Result<image::RgbaImage, String> {
     let img = decode(path)?;
-    Ok(if img.dimensions() == (w, h) { img } else { imageops::resize(&img, w, h, imageops::FilterType::Triangle) })
+    Ok(if img.dimensions() == (w, h) { img } else { resize(&img, w, h, false) })
 }
 
 /// Decodes, resizes, composes, builds mips and BC7-encodes `src` into a KTX2 file.
@@ -326,7 +334,7 @@ pub fn cook(src: &Path, opts: &CookOptions) -> Result<Vec<u8>, String> {
     let mut rgba = decode(src)?;
     let (w, h) = base_size(rgba.width(), rgba.height());
     if (w, h) != rgba.dimensions() {
-        rgba = imageops::resize(&rgba, w, h, imageops::FilterType::Triangle);
+        rgba = resize(&rgba, w, h, opts.srgb);
     }
     if let Some(mk) = &opts.compose.makeup {
         rgba = bake_makeup(&rgba, mk, opts.srgb)?;
@@ -353,16 +361,18 @@ pub fn cook(src: &Path, opts: &CookOptions) -> Result<Vec<u8>, String> {
 
     let mut levels = vec![encode_bc7(rgba.as_raw(), w, h, alpha)];
     let (mut lw, mut lh) = (w, h);
-    // mips are averaged as floats, colour in linear light for sRGB textures (alpha is linear);
-    // the first one straight from the 8-bit base, which would be 268 MB as floats at 4K
+    // mips are averaged as floats, colour in linear light for sRGB textures (alpha is linear) and
+    // by alpha where a colour texture has one; the first one straight from the 8-bit base, which
+    // would be 268 MB as floats at 4K
+    let weighted = alpha && opts.srgb;
     let lut = decode_lut(opts.srgb);
     let base = rgba.as_raw();
     let mut prev: Option<Vec<f32>> = None;
     while lw > 1 || lh > 1 {
         let (nw, nh) = ((lw / 2).max(1), (lh / 2).max(1));
         let next = match &prev {
-            None => downsample(|i| if i % 4 == 3 { base[i] as f32 / 255.0 } else { lut[base[i] as usize] }, lw, lh, nw, nh),
-            Some(p) => downsample(|i| p[i], lw, lh, nw, nh),
+            None => downsample(|i| if i % 4 == 3 { base[i] as f32 / 255.0 } else { lut[base[i] as usize] }, lw, lh, nw, nh, weighted),
+            Some(p) => downsample(|i| p[i], lw, lh, nw, nh, weighted),
         };
         (lw, lh) = (nw, nh);
         levels.push(encode_bc7(&to_bytes(&next, opts.srgb), lw, lh, alpha));
@@ -462,17 +472,44 @@ fn decode_lut(srgb: bool) -> Vec<f32> {
 
 const ENCODE_LUT: usize = 16384;
 
-fn to_bytes(px: &[f32], srgb: bool) -> Vec<u8> {
-    let lut: Vec<u8> = (0..=ENCODE_LUT)
+/// Float colour value (linear light for sRGB textures) to 8 bits, in ENCODE_LUT steps.
+fn encode_lut(srgb: bool) -> Vec<u8> {
+    (0..=ENCODE_LUT)
         .map(|i| {
             let v = i as f32 / ENCODE_LUT as f32;
             ((if srgb { linear_to_srgb(v) } else { v }) * 255.0).round() as u8
         })
-        .collect();
-    let q = |v: f32| (v.clamp(0.0, 1.0) * ENCODE_LUT as f32).round() as usize;
-    px.par_chunks(4)
-        .flat_map_iter(|p| [lut[q(p[0])], lut[q(p[1])], lut[q(p[2])], (p[3].clamp(0.0, 1.0) * 255.0).round() as u8])
         .collect()
+}
+
+/// One float RGBA texel to bytes; alpha is linear.
+fn encode_px(lut: &[u8], p: &[f32]) -> [u8; 4] {
+    let q = |v: f32| (v.clamp(0.0, 1.0) * ENCODE_LUT as f32).round() as usize;
+    [lut[q(p[0])], lut[q(p[1])], lut[q(p[2])], (p[3].clamp(0.0, 1.0) * 255.0).round() as u8]
+}
+
+fn to_bytes(px: &[f32], srgb: bool) -> Vec<u8> {
+    let lut = encode_lut(srgb);
+    px.par_chunks(4).flat_map_iter(|p| encode_px(&lut, p)).collect()
+}
+
+/// `src` at `w` x `h` with the mips' filter: area weights, and for sRGB (colour) textures colour
+/// in linear light, averaged by alpha where there is one. Rows in parallel, written straight to
+/// bytes, so an 8K resize holds no float copy of the image.
+fn resize(src: &image::RgbaImage, w: u32, h: u32, srgb: bool) -> image::RgbaImage {
+    let (sw, sh) = src.dimensions();
+    let raw = src.as_raw();
+    let weighted = srgb && raw.chunks_exact(4).any(|p| p[3] != 255);
+    let (dec, enc) = (decode_lut(srgb), encode_lut(srgb));
+    let sample = |i: usize| if i % 4 == 3 { raw[i] as f32 / 255.0 } else { dec[raw[i] as usize] };
+    let (wx, wy) = (area_weights(sw, w), area_weights(sh, h));
+    let mut out = vec![0u8; (w * h * 4) as usize];
+    out.par_chunks_mut((w * 4) as usize).enumerate().for_each(|(y, row)| {
+        for (x, px) in row.chunks_mut(4).enumerate() {
+            px.copy_from_slice(&encode_px(&enc, &area_texel(&sample, sw, &wx[x], &wy[y], weighted)));
+        }
+    });
+    image::RgbaImage::from_raw(w, h, out).expect("w x h RGBA")
 }
 
 /// Area weights for shrinking `src` samples to `dst`: 2 taps per output for an exact halving,
@@ -496,24 +533,52 @@ fn area_weights(src: u32, dst: u32) -> Vec<Vec<(usize, f32)>> {
         .collect()
 }
 
+/// One output texel: the source texels under it (rows `wy`, columns `wx` of a source `w` wide),
+/// by the share of it each covers. With `weighted`, colour is averaged by alpha, as premultiplied
+/// colour would be, so the colour of transparent texels doesn't bleed into their neighbours (hair,
+/// cutouts); alpha itself, and colour where everything is transparent, are plain averages. Only
+/// for colour: in a data map alpha needn't be coverage.
+#[inline]
+fn area_texel(sample: &impl Fn(usize) -> f32, w: u32, wx: &[(usize, f32)], wy: &[(usize, f32)], weighted: bool) -> [f32; 4] {
+    let mut acc = [0f32; 4];
+    let mut plain = [0f32; 3];
+    for &(sy, fy) in wy {
+        let base = sy * w as usize;
+        for &(sx, fx) in wx {
+            let f = fy * fx;
+            let at = (base + sx) * 4;
+            let a = sample(at + 3);
+            let k = if weighted { f * a } else { f };
+            for c in 0..3 {
+                let v = sample(at + c);
+                acc[c] += v * k;
+                if weighted {
+                    plain[c] += v * f;
+                }
+            }
+            acc[3] += a * f;
+        }
+    }
+    if weighted {
+        let a = acc[3];
+        if a > 1e-6 {
+            for c in &mut acc[..3] {
+                *c /= a;
+            }
+        } else {
+            acc[..3].copy_from_slice(&plain);
+        }
+    }
+    acc
+}
+
 /// Shrinks a w x h RGBA image to nw x nh; `sample(i)` is the source's i-th channel value.
-fn downsample(sample: impl Fn(usize) -> f32 + Sync, w: u32, h: u32, nw: u32, nh: u32) -> Vec<f32> {
+fn downsample(sample: impl Fn(usize) -> f32 + Sync, w: u32, h: u32, nw: u32, nh: u32, weighted: bool) -> Vec<f32> {
     let (wx, wy) = (area_weights(w, nw), area_weights(h, nh));
     let mut out = vec![0f32; (nw * nh * 4) as usize];
     out.par_chunks_mut((nw * 4) as usize).enumerate().for_each(|(y, row)| {
         for (x, px) in row.chunks_mut(4).enumerate() {
-            let mut acc = [0f32; 4];
-            for &(sy, fy) in &wy[y] {
-                let base = sy * w as usize;
-                for &(sx, fx) in &wx[x] {
-                    let f = fy * fx;
-                    let at = (base + sx) * 4;
-                    for c in 0..4 {
-                        acc[c] += sample(at + c) * f;
-                    }
-                }
-            }
-            px.copy_from_slice(&acc);
+            px.copy_from_slice(&area_texel(&sample, w, &wx[x], &wy[y], weighted));
         }
     });
     out
@@ -767,6 +832,111 @@ mod tests {
                 assert!((sum - 1.0).abs() < 1e-5, "{s}->{d}: {sum}");
             }
         }
+    }
+
+    /// The base resize filters as the mips do: in linear light for colour, so a fine black and
+    /// white pattern averages to sRGB 188 (linear 0.5), not 128; data stays linear; a flat image
+    /// stays flat whether shrunk or enlarged; and an exact halving gives the first mip's bytes.
+    #[test]
+    fn resizes_like_the_mips() {
+        let checker = RgbaImage::from_fn(64, 32, |x, y| if (x + y) % 2 == 0 { image::Rgba([0, 0, 0, 255]) } else { image::Rgba([255, 255, 255, 255]) });
+        assert_eq!(resize(&checker, 32, 16, true).get_pixel(5, 7).0, [188, 188, 188, 255]);
+        assert_eq!(resize(&checker, 32, 16, false).get_pixel(5, 7).0, [128, 128, 128, 255]);
+        let flat = RgbaImage::from_pixel(100, 60, image::Rgba([200, 100, 50, 77]));
+        for (w, h) in [(96, 64), (33, 17), (128, 7)] {
+            let r = resize(&flat, w, h, true);
+            assert!(r.pixels().all(|p| p.0 == [200, 100, 50, 77]), "{w}x{h}");
+        }
+        let img = RgbaImage::from_fn(50, 30, |x, y| image::Rgba([(x * 5) as u8, (y * 8) as u8, ((x * y) % 256) as u8, (255 - x * 3) as u8]));
+        for srgb in [false, true] {
+            let lut = decode_lut(srgb);
+            let raw = img.as_raw();
+            let mip = downsample(|i| if i % 4 == 3 { raw[i] as f32 / 255.0 } else { lut[raw[i] as usize] }, 50, 30, 25, 15, srgb);
+            assert_eq!(resize(&img, 25, 15, srgb).into_raw(), to_bytes(&mip, srgb));
+        }
+    }
+
+    /// Hair-like colour: where only some texels are opaque, a colour texture's smaller versions
+    /// keep their colour instead of mixing in the transparent texels' (here green); alpha is a
+    /// plain average, and where nothing is opaque the colour is too. Data maps aren't weighted.
+    #[test]
+    fn colour_follows_alpha() {
+        const BROWN: [u8; 4] = [120, 70, 30, 255];
+        const GREEN: [u8; 4] = [0, 255, 0, 0];
+        // one opaque texel in each 2x2
+        let strands = RgbaImage::from_fn(64, 64, |x, y| image::Rgba(if x % 2 == 0 && y % 2 == 0 { BROWN } else { GREEN }));
+        let p = resize(&strands, 32, 32, true).get_pixel(3, 9).0;
+        assert_eq!(p, [120, 70, 30, 64]);
+        let data = resize(&strands, 32, 32, false).get_pixel(3, 9).0;
+        assert_eq!(data, [30, 209, 8, 64]);
+        let clear = RgbaImage::from_pixel(8, 8, image::Rgba([10, 20, 30, 0]));
+        assert_eq!(resize(&clear, 3, 3, true).get_pixel(1, 1).0, [10, 20, 30, 0]);
+
+        // and through a cook: the first mip of the KTX2, BC7-decoded
+        let dir = std::env::temp_dir().join("fv texcache alpha");
+        fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("strands.png");
+        strands.save(&src).unwrap();
+        let ktx = cook(&src, &CookOptions { srgb: true, ..Default::default() }).unwrap();
+        let o = u64_at(&ktx, HEADER_LEN + 24) as usize;
+        let mut px = vec![0u32; 32 * 32];
+        texture2ddecoder::decode_bc7(&ktx[o..o + 8 * 8 * 16], 32, 32, &mut px).unwrap();
+        for &q in &px {
+            // BGRA
+            let c = [(q >> 16) as u8, (q >> 8) as u8, q as u8, (q >> 24) as u8];
+            assert!(c.iter().zip([120, 70, 30, 64]).all(|(a, b)| a.abs_diff(b) <= 3), "{c:?}");
+        }
+    }
+
+    /// Cook slots go by size: a cook as heavy as all of them runs when nothing else does, and a
+    /// heavy one waits until enough are free.
+    #[test]
+    fn slots_go_by_weight() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let dir = std::env::temp_dir().join("fv texcache slots");
+        fs::create_dir_all(&dir).unwrap();
+        // the size comes from the header: a bitmap's is enough
+        let header = |w: u32, h: u32| {
+            let p = dir.join(format!("{w}x{h}.bmp"));
+            let mut b = b"BM".to_vec();
+            b.extend((54 + w * h * 4).to_le_bytes());
+            b.extend([0u8; 4]);
+            b.extend(54u32.to_le_bytes());
+            b.extend(40u32.to_le_bytes());
+            b.extend(w.to_le_bytes());
+            b.extend(h.to_le_bytes());
+            b.extend(1u16.to_le_bytes());
+            b.extend(32u16.to_le_bytes());
+            b.extend([0u8; 24]);
+            fs::write(&p, b).unwrap();
+            p
+        };
+        assert_eq!(cook_weight(&header(2048, 2048)), 1);
+        assert_eq!(cook_weight(&header(4096, 4096)), 1);
+        assert_eq!(cook_weight(&header(4096, 4097)), 2);
+        assert_eq!(cook_weight(&header(8192, 8192)), 4);
+        assert_eq!(cook_weight(&header(16384, 16384)), MAX_COOKS);
+        assert_eq!(cook_weight(&dir.join("missing.png")), 1);
+
+        let cache = TexCache::new(dir.join("cache"));
+        drop(cache.slot(MAX_COOKS));
+        let held = cache.slot(MAX_COOKS - 2);
+        let light = cache.slot(1);
+        let got = AtomicBool::new(false);
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                let _heavy = cache.slot(4);
+                got.store(true, Ordering::SeqCst);
+            });
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            assert!(!got.load(Ordering::SeqCst), "fits in the free slot");
+            drop(light);
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            assert!(!got.load(Ordering::SeqCst), "fits in two free slots");
+            drop(held);
+        });
+        assert!(got.load(Ordering::SeqCst));
+        assert_eq!(*cache.slots.0.lock().unwrap(), 0);
     }
 
     /// Stage timings and BC7 preset quality for one image:
