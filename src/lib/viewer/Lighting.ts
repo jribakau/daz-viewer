@@ -3,8 +3,8 @@
 // plain DirectionalLight, which the tracer samples with MIS.
 
 import * as THREE from 'three/webgpu'
-import { HDRLoader } from 'three/addons/loaders/HDRLoader.js'
-import { EXRLoader } from 'three/addons/loaders/EXRLoader.js'
+import { decodeEnvironment } from '../workers/decode'
+import { smoothShadowFilter } from './shadowFilter'
 
 export type BackgroundMode = 'environment' | 'blurred' | 'color'
 
@@ -22,6 +22,9 @@ export interface LightingState {
   sunColor: string
   sunShadowSoftness: number
 }
+
+/** The settings that move the sun or its shadow; the rest are the environment and background. */
+export const SUN_KEYS: readonly (keyof LightingState)[] = ['sunEnabled', 'sunIntensity', 'sunAzimuth', 'sunElevation', 'sunColor', 'sunShadowSoftness']
 
 export const defaultLighting: LightingState = {
   envName: 'Studio (built-in)',
@@ -102,6 +105,12 @@ export class Lighting {
   /** Radius of the current model's bounding sphere; drives shadow camera and sun distance. */
   private radius = 1
   private center = new THREE.Vector3()
+  /** How far from the centre shadows can land: the floor's radius. */
+  private reach = 1
+  /** The shadow camera the map was last drawn for; the map is redrawn only when it moves. */
+  private shadowKey = ''
+  /** Bumped by every environment change, so a load that finishes late doesn't replace a newer choice. */
+  private envRequest = 0
 
   constructor(private scene: THREE.Scene) {
     this.builtin = createStudioEnvironment()
@@ -113,33 +122,51 @@ export class Lighting {
     this.sun.shadow.mapSize.set(4096, 4096)
     this.sun.shadow.bias = -0.0002
     this.sun.shadow.normalBias = 0.02
+    // smooth through hair, where three's PCF speckles (shadowFilter.ts)
+    if (!location.search.includes('pcf')) (this.sun.shadow as THREE.LightShadow & { filterNode?: unknown }).filterNode = smoothShadowFilter
+    // the shadow map depends on the scene and the sun, not the camera: the viewer flags it for a
+    // redraw when the scene changes (Viewer.requestRender), so orbiting doesn't redraw it
+    this.sun.shadow.autoUpdate = false
     scene.add(this.sun)
     scene.add(this.sun.target)
     this.apply()
   }
 
-  async loadEnvironment(url: string, name: string): Promise<void> {
-    const lower = name.toLowerCase()
-    const loader = lower.endsWith('.exr') ? new EXRLoader() : new HDRLoader()
-    const tex = (await loader.loadAsync(url)) as THREE.DataTexture
+  /**
+   * Loads an HDR or EXR environment, decoded in a worker (an 8K one takes seconds). Resolves false
+   * when another choice was made while it loaded.
+   */
+  async loadEnvironment(url: string, name: string): Promise<boolean> {
+    const request = ++this.envRequest
+    const res = await fetch(url)
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    const tex = await decodeEnvironment(await res.arrayBuffer(), name.toLowerCase().endsWith('.exr') ? 'exr' : 'hdr')
+    if (request !== this.envRequest) {
+      tex.dispose()
+      return false
+    }
     tex.mapping = THREE.EquirectangularReflectionMapping
     tex.name = name
     if (this.envTexture !== this.builtin) this.envTexture.dispose()
     this.envTexture = tex
     this.state.envName = name
     this.apply()
+    return true
   }
 
   useBuiltin() {
+    this.envRequest++
     if (this.envTexture !== this.builtin) this.envTexture.dispose()
     this.envTexture = this.builtin
     this.state.envName = defaultLighting.envName
     this.apply()
   }
 
-  fitTo(box: THREE.Box3) {
+  /** Fits the sun and its shadow to `box`; `reach` is how far from its centre shadows can land (the floor). */
+  fitTo(box: THREE.Box3, reach = 0) {
     const sphere = box.getBoundingSphere(new THREE.Sphere())
     this.radius = Math.max(sphere.radius, 0.01)
+    this.reach = Math.max(reach, this.radius)
     this.center.copy(sphere.center)
     this.apply()
   }
@@ -181,6 +208,9 @@ export class Lighting {
     sun.target.position.copy(this.center)
     sun.target.updateMatrixWorld()
 
+    // The shadow camera: wide enough for the model, deep enough for the floor. A receiver past the
+    // far plane reads as lit, and with a low sun the floor's far side lies well behind the model:
+    // a point on the floor is at most reach x cos(elevation) + radius x |sin(elevation)| beyond the centre.
     const cam = sun.shadow.camera
     const r = this.radius * 1.3
     cam.left = -r
@@ -188,10 +218,15 @@ export class Lighting {
     cam.top = r
     cam.bottom = -r
     cam.near = Math.max(0.01, dist - r * 2)
-    cam.far = dist + r * 2
+    cam.far = dist + Math.max(r * 2, (this.reach * Math.cos(el) + this.radius * Math.abs(Math.sin(el))) * 1.05)
     cam.updateProjectionMatrix()
+    // softness is applied when the map is read, so only a moved camera needs the map redrawn
     sun.shadow.radius = s.sunShadowSoftness
-    sun.shadow.needsUpdate = true
+    const key = [sun.position.x, sun.position.y, sun.position.z, cam.left, cam.near, cam.far].join()
+    if (key !== this.shadowKey) {
+      this.shadowKey = key
+      sun.shadow.needsUpdate = true
+    }
   }
 
   dispose() {

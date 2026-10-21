@@ -1,11 +1,12 @@
-// DSON morphs: modifier_library entries with `morph.deltas.values = [[vertex, dx, dy, dz], ...]`
-// in the base mesh's vertex numbering. Controller dials with no deltas of their own (character
-// presets like CTRL-FWRebekah -> FBM/FHM) are followed through their linear ERC formulas; other
-// formulas (splines, joint correctives, bone adjustments) need DAZ's full ERC engine and are skipped.
+// DSON morphs: modifier_library entries with `morph.deltas.values = [[vertex, dx, dy, dz], ...]` (rows.ts)
+// in the base mesh's vertex numbering. The main figure's formulas run in full (pose/erc.ts,
+// FigureDriver); for worn items and props, controller dials with no deltas of their own are
+// followed through their linear ERC formulas here, and other formulas are skipped.
 
 import type * as THREE from 'three/webgpu'
 import { parseRef, type Json, type DsonStore } from './parse'
-import { expandIndices, type DsonMesh } from './geometry'
+import { cageTargets, type DsonMesh } from './geometry'
+import { cell, hasRows, rows } from './rows'
 import type { CpuMorphTarget } from '../../morphs/MorphSet'
 
 export interface FigureMesh {
@@ -42,52 +43,79 @@ function targetFor(mod: Json, file: string, meshes: FigureMesh[], prefer?: Figur
   // parent is often the figure node, not its geometry: fall back to vertex count
   const count = morph?.vertex_count
   const byCount = (list: FigureMesh[]) => list.find((m) => m.dson.dsonVertexCount === count)
-  return (prefer && byCount(prefer)) ?? byCount(meshes) ?? prefer?.[0] ?? meshes[0] ?? null
+  // a stated vertex count that matches nothing is a morph for a different mesh, not this one.
+  // HD morphs (a character's full-body shape among them) state -1: that says nothing.
+  if (typeof count === 'number' && count > 0) return (prefer && byCount(prefer)) ?? byCount(meshes) ?? null
+  return prefer?.[0] ?? meshes[0] ?? null
 }
 
 /**
  * Converts every morph modifier in a DSON document into CPU morph targets. `prefer` narrows the
- * target to one scene node's meshes when several copies of the same geometry are loaded.
+ * target to one scene node's meshes when several copies of the same geometry are loaded. The
+ * targets are made in the mesh worker, one batch per mesh.
  */
-export function morphsFromDoc(doc: Json, file: string, meshes: FigureMesh[], prefer?: FigureMesh[]): { id: string; parts: MorphPart[] }[] {
-  const out: { id: string; parts: MorphPart[] }[] = []
+export async function morphsFromDoc(doc: Json, file: string, meshes: FigureMesh[], prefer?: FigureMesh[]): Promise<{ id: string; parts: MorphPart[] }[]> {
+  const found: { mod: Json; fm: FigureMesh; verts: Int32Array; deltas: Float32Array }[] = []
   for (const mod of (doc?.modifier_library ?? []) as Json[]) {
-    const deltas = mod?.morph?.deltas?.values as [number, number, number, number][] | undefined
-    if (!deltas?.length) continue
+    const deltas = rows(mod?.morph?.deltas?.values)
+    if (!deltas.count) continue
     const fm = targetFor(mod, file, meshes, prefer)
     if (!fm) continue
-    const verts = deltas.map((d) => d[0])
-    const vecs = deltas.map((d) => [d[1], d[2], d[3]])
-    const { indices, values } = expandIndices(fm.dson, verts, vecs)
-    if (!indices.length) continue
+    const verts = new Int32Array(deltas.count)
+    const vecs = new Float32Array(deltas.count * 3)
+    for (let i = 0; i < deltas.count; i++) {
+      verts[i] = cell(deltas, i, 0)
+      vecs[i * 3] = cell(deltas, i, 1)
+      vecs[i * 3 + 1] = cell(deltas, i, 2)
+      vecs[i * 3 + 2] = cell(deltas, i, 3)
+    }
+    found.push({ mod, fm, verts, deltas: vecs })
+  }
+  const byMesh = new Map<FigureMesh, number[]>()
+  found.forEach((f, i) => {
+    const list = byMesh.get(f.fm) ?? []
+    list.push(i)
+    byMesh.set(f.fm, list)
+  })
+  const targets: CpuMorphTarget[] = new Array(found.length)
+  await Promise.all(
+    [...byMesh].map(async ([fm, list]) => {
+      const made = await cageTargets(fm.dson, list.map((i) => ({ verts: found[i].verts, deltas: found[i].deltas })))
+      list.forEach((i, k) => (targets[i] = made[k]))
+    }),
+  )
+  const out: { id: string; parts: MorphPart[] }[] = []
+  found.forEach(({ mod, fm }, i) => {
+    const target = targets[i]
+    if (!target.indices.length) return
     const ch = mod.channel ?? {}
     out.push({
       id: mod.id,
       parts: [
         {
           mesh: fm.mesh,
-          target: { indices, deltas: values },
+          target,
           label: ch.label ?? mod.label ?? mod.name,
           min: typeof ch.min === 'number' && ch.clamped !== false ? Math.max(-1, ch.min) : 0,
           max: typeof ch.max === 'number' && ch.clamped !== false ? Math.min(2, ch.max) : 1,
         },
       ],
     })
-  }
+  })
   return out
 }
 
 /** Loads one morph .dsf and returns its targets. A controller dial is built from the morphs it drives. */
 export async function loadMorphFile(store: DsonStore, file: string, meshes: FigureMesh[]): Promise<MorphPart[]> {
   const doc = await store.load(file)
-  const own = morphsFromDoc(doc, file, meshes).flatMap((m) => m.parts)
+  const own = (await morphsFromDoc(doc, file, meshes)).flatMap((m) => m.parts)
   if (own.length) return own
   const out: MorphPart[] = []
   for (const mod of (doc?.modifier_library ?? []) as Json[]) {
     const label = mod.channel?.label ?? mod.label
     for (const d of await drivenMorphs(store, file, mod.id)) {
       const ddoc = await store.load(d.file)
-      for (const m of morphsFromDoc(ddoc, d.file, meshes)) {
+      for (const m of await morphsFromDoc(ddoc, d.file, meshes)) {
         if (m.id !== d.id) continue
         for (const p of m.parts) out.push({ ...p, label: label ?? p.label, target: scaleTarget(p.target, d.weight) })
       }
@@ -98,7 +126,12 @@ export async function loadMorphFile(store: DsonStore, file: string, meshes: Figu
 
 function scaleTarget(t: CpuMorphTarget, k: number): CpuMorphTarget {
   if (k === 1) return t
-  return { indices: t.indices, deltas: t.deltas.map((v) => v * k), normalDeltas: t.normalDeltas?.map((v) => v * k) }
+  return {
+    indices: t.indices,
+    deltas: t.deltas.map((v) => v * k),
+    normalDeltas: t.normalDeltas?.map((v) => v * k),
+    cage: t.cage && { indices: t.cage.indices, deltas: t.cage.deltas.map((v) => v * k) },
+  }
 }
 
 /** A morph with vertex deltas that a dial drives, and the factor the dial's value is multiplied by. */
@@ -119,7 +152,7 @@ export async function drivenMorphs(store: DsonStore, file: string, id: string, w
   const mod = mods.find((m) => m.id === id)
   if (!mod) return []
   const out: DrivenMorph[] = []
-  if (mod.morph?.deltas?.values?.length) out.push({ file, id, weight })
+  if (hasRows(mod.morph?.deltas?.values)) out.push({ file, id, weight })
   if (depth < 4) {
     // the driver's file usually holds its formulas, on the driver itself or on a sibling modifier
     const children: Promise<DrivenMorph[]>[] = []

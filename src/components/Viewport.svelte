@@ -171,11 +171,11 @@
   {#if app.settings.view.stats}
     <div class="stats">
       {#if rtx.running}
-        RTX · {rtx.refining ? 'refining (OptiX)' : 'DLSS-RR'}{#if rtx.stats} · {rtx.stats.fps.toFixed(0)} fps · {rtx.stats.width}×{rtx.stats.height}{/if}
+        RTX · {!rtx.refining ? 'DLSS-RR' : app.settings.rtxRefineMode === 'dlss' ? `DLSS-RR · ${app.settings.rtxStillSamples} spp` : app.settings.rtxDenoise ? 'refining (OptiX)' : 'refining'}{#if rtx.stats} · {rtx.stats.fps.toFixed(0)} fps · {rtx.stats.width}×{rtx.stats.height}{/if}
       {:else if app.frame.idle}
         idle
       {:else}
-        {app.frame.fps.toFixed(0)} fps · {app.frame.frameMs.toFixed(1)} ms
+        {app.frame.fps.toFixed(0)} fps{#if app.frame.gpuMs !== null} · GPU {app.frame.gpuMs.toFixed(1)} ms{/if} · CPU {app.frame.cpuMs.toFixed(1)} ms
       {/if}
       {#if app.model}· {app.model.stats.triangles.toLocaleString()} tris{/if}
       {#if app.frame.textures.resident}

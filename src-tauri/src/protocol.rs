@@ -13,7 +13,7 @@ use percent_encoding::percent_decode_str;
 use tauri::http::{header, Request, Response, StatusCode};
 use tauri::{Manager, Runtime, UriSchemeContext, UriSchemeResponder};
 
-use crate::texcache::{Channels, CookOptions, TexCache};
+use crate::texcache::{BumpLayer, Channels, Compose, CookOptions, Makeup, TexCache};
 
 #[derive(Default)]
 pub struct Roots {
@@ -38,9 +38,8 @@ impl Roots {
         let mut canon = Vec::new();
         let mut first_err = None;
         for path in paths {
-            match path.canonicalize() {
+            match dunce::canonicalize(path) {
                 Ok(c) if c.is_dir() => {
-                    let c = dunce(c);
                     if !canon.contains(&c) {
                         canon.push(c);
                     }
@@ -95,60 +94,93 @@ fn join_inside(root: &Path, rel: &str) -> Option<PathBuf> {
     out.starts_with(root).then_some(out)
 }
 
-/// Strips the verbatim prefix `canonicalize` adds on Windows so paths compare and display normally.
-pub fn dunce(p: PathBuf) -> PathBuf {
-    let s = p.to_string_lossy().into_owned();
-    match s.strip_prefix(r"\\?\") {
-        Some(rest) if !rest.starts_with("UNC") => PathBuf::from(rest),
-        _ => p,
-    }
-}
-
 pub fn handle<R: Runtime>(ctx: UriSchemeContext<'_, R>, request: Request<Vec<u8>>, responder: UriSchemeResponder) {
     let app = ctx.app_handle().clone();
     let path = request.uri().path().to_string();
-    std::thread::spawn(move || {
+    // on tokio's blocking pool, whose threads are reused: a figure load makes hundreds of requests,
+    // and a new thread for each costs several times what reading a morph file does
+    tauri::async_runtime::spawn_blocking(move || {
         let roots = app.state::<Roots>();
         responder.respond(serve(&roots, &path));
     });
 }
 
-/// The cached BC7 KTX2 for `<rootId>/<path>` (percent-encoded), with `srgb=1&flip=1&max=N&ch=ng|mr`
+/// An HTTP status and the message that goes with it.
+type HttpError = (u16, String);
+
+/// The file `<rootId>/<path>` (percent-encoded) names, which must exist: 403 outside the mounted
+/// roots, 404 when it isn't there (the message names the path).
+fn mounted_file(roots: &Roots, uri_path: &str) -> Result<PathBuf, HttpError> {
+    let decoded = percent_decode_str(uri_path).decode_utf8_lossy().replace('\\', "/");
+    let (id, rel) = decoded.split_once('/').unwrap_or((decoded.as_str(), ""));
+    let file = roots.resolve(id, rel).ok_or((403, "path outside mounted roots".to_string()))?;
+    if !file.is_file() {
+        return Err((404, format!("{rel}: not found")));
+    }
+    Ok(file)
+}
+
+/// The cached BC7 KTX2 for `<rootId>/<path>` (percent-encoded), with `srgb=1&flip=1&max=N&ch=ng|mr&nm=1`
 /// query options. Errors carry an HTTP status: 422 when the source exists but can't be cooked
 /// (format, corrupt file), so the frontend falls back to the image itself. Also returns the
 /// full chain's base size, which `max` may have trimmed.
-pub fn cached_texture(roots: &Roots, cache: &TexCache, uri_path: &str, query: &str) -> Result<(Vec<u8>, (u32, u32)), (u16, String)> {
-    let decoded = percent_decode_str(uri_path).decode_utf8_lossy().replace('\\', "/");
-    let (id, rel) = decoded.split_once('/').unwrap_or((decoded.as_str(), ""));
-    let file = roots.resolve(id, rel).ok_or((403, "path outside mounted roots".to_string()))?;
-    if !file.is_file() {
-        return Err((404, "not found".into()));
-    }
-    let opts = cook_options(query);
+pub fn cached_texture(roots: &Roots, cache: &TexCache, uri_path: &str, query: &str) -> Result<(Vec<u8>, (u32, u32)), HttpError> {
+    let file = mounted_file(roots, uri_path)?;
+    let opts = cook_options(roots, query)?;
     let param = |name: &str| query.split('&').find_map(|kv| kv.strip_prefix(name)?.strip_prefix('='));
     let max = param("max").and_then(|v| v.parse().ok()).unwrap_or(u32::MAX);
-    cache.serve(&file, opts, max).map_err(|e| (422, e))
+    cache.serve(&file, &opts, max).map_err(|e| (422, e))
 }
 
-/// `srgb=1`, `flip=1` and `ch=ng|mr` from a cached texture's query.
-fn cook_options(query: &str) -> CookOptions {
+/// A `<rootId>/<path>` (percent-encoded) from a query value, resolved to a file; `-` is none.
+fn source_param(roots: &Roots, value: Option<&str>) -> Result<Option<PathBuf>, HttpError> {
+    let Some(value) = value.filter(|v| !v.is_empty() && *v != "-") else { return Ok(None) };
+    mounted_file(roots, value).map(Some)
+}
+
+/// `srgb=1`, `flip=1`, `ch=ng|bn|mr`, `nm=1` (a normal map, compressed at BC7's best preset), and
+/// the compositing the RTX export asks for: `bump=<source>&bs=<strength>` (a bump map blended onto
+/// a normal map), `alpha=<source>` (cutout map),
+/// `mk=<base 1|0>|<color source>|<weight source>|<weight>|<r,g,b tint>|<r,g,b factor>` (PBRSkin
+/// makeup; sources as `<rootId>/<path>`, percent-encoded within the percent-encoded value).
+fn cook_options(roots: &Roots, query: &str) -> Result<CookOptions, HttpError> {
     let param = |name: &str| query.split('&').find_map(|kv| kv.strip_prefix(name)?.strip_prefix('='));
-    CookOptions { srgb: param("srgb") == Some("1"), flip: param("flip") == Some("1"), channels: Channels::parse(param("ch")) }
+    let mut compose = Compose { alpha: source_param(roots, param("alpha"))?, ..Default::default() };
+    if let Some(mk) = param("mk") {
+        let mk = percent_decode_str(mk).decode_utf8_lossy().into_owned();
+        let parts: Vec<&str> = mk.split('|').collect();
+        if parts.len() != 6 {
+            return Err((400, "mk: expected 6 fields".into()));
+        }
+        let rgb = |s: &str| -> Result<[f32; 3], HttpError> {
+            let v: Vec<f32> = s.split(',').map(|x| x.parse::<f32>()).collect::<Result<_, _>>().map_err(|e| (400, format!("mk: {e}")))?;
+            v.try_into().map_err(|_| (400, "mk: a colour has 3 numbers".into()))
+        };
+        compose.makeup = Some(Makeup {
+            base_is_source: parts[0] == "1",
+            color: source_param(roots, Some(parts[1]))?,
+            weight: source_param(roots, Some(parts[2]))?,
+            weight_factor: parts[3].parse().map_err(|e| (400, format!("mk: {e}")))?,
+            tint: rgb(parts[4])?,
+            factor: rgb(parts[5])?,
+        });
+    }
+    if let Some(bump) = source_param(roots, param("bump"))? {
+        let strength = param("bs").unwrap_or("1").parse::<f32>().map_err(|e| (400, format!("bs: {e}")))?;
+        compose.bump = Some(BumpLayer { path: bump, strength });
+    }
+    Ok(CookOptions { srgb: param("srgb") == Some("1"), flip: param("flip") == Some("1"), channels: Channels::parse(param("ch")), compose, normal: param("nm") == Some("1") })
 }
 
 /// Absolute path of the full cooked KTX2 for the same request, cooking it if needed. The RTX
-/// renderer reads cached textures straight from disk.
-pub fn cached_texture_path(roots: &Roots, cache: &TexCache, uri_path: &str, query: &str) -> Result<String, (u16, String)> {
-    let decoded = percent_decode_str(uri_path).decode_utf8_lossy().replace('\\', "/");
-    let (id, rel) = decoded.split_once('/').unwrap_or((decoded.as_str(), ""));
-    let file = roots.resolve(id, rel).ok_or((403, "path outside mounted roots".to_string()))?;
-    if !file.is_file() {
-        return Err((404, "not found".into()));
-    }
-    let opts = cook_options(query);
-    let path = cache.cooked(&file, opts).map_err(|e| (422, e))?;
-    let abs = path.canonicalize().map_err(|e| (500, e.to_string()))?;
-    Ok(dunce(abs).to_string_lossy().replace('\\', "/"))
+/// renderer reads cached textures straight from disk, so the file is checked first (a damaged
+/// one is cooked again), as it is when served.
+pub fn cached_texture_path(roots: &Roots, cache: &TexCache, uri_path: &str, query: &str) -> Result<String, HttpError> {
+    let file = mounted_file(roots, uri_path)?;
+    let opts = cook_options(roots, query)?;
+    let path = cache.cooked_checked(&file, &opts).map_err(|e| (422, e))?;
+    let abs = dunce::canonicalize(&path).map_err(|e| (500, e.to_string()))?;
+    Ok(abs.to_string_lossy().replace('\\', "/"))
 }
 
 fn serve(roots: &Roots, uri_path: &str) -> Response<Vec<u8>> {

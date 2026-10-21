@@ -28,11 +28,11 @@
     rtx.pushLook()
   })
 
-  // the sun is a light node in the renderer's scene: colour, intensity and direction go live
+  // the sun is a light node in the renderer's scene: colour, intensity, direction and size go live
   let sunKey: string | null = null
   $effect(() => {
     const L = app.lighting
-    const key = [L.sunEnabled, L.sunIntensity, L.sunAzimuth, L.sunElevation, L.sunColor].join('|')
+    const key = [L.sunEnabled, L.sunIntensity, L.sunAzimuth, L.sunElevation, L.sunColor, L.sunShadowSoftness].join('|')
     if (sunKey !== null && key !== sunKey) edits.emit({ type: 'sun' })
     sunKey = key
   })

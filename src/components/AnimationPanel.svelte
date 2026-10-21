@@ -2,6 +2,7 @@
   import { onMount } from 'svelte'
   import { app } from '../lib/state/app.svelte'
   import type { AnimState } from '../lib/anim/Animator'
+  import Slider from './Slider.svelte'
 
   let st = $state<AnimState | null>(null)
 
@@ -64,31 +65,23 @@
           app.viewer?.invalidateGeometry()
         }}>Rest pose</button
       >
-      <label class="row muted"><input type="checkbox" checked={st.loop} onchange={(e) => anim()?.setLoop(e.currentTarget.checked)} /> loop</label>
+      <label class="row muted"><input type="checkbox" checked={st.loop} onchange={(e) => anim()?.setLoop(e.currentTarget.checked)} /> Loop</label>
     </div>
     {#if clip}
-      <label class="field">
-        <span>Time</span>
-        <input
-          type="range"
-          min="0"
-          max={clip.duration}
-          step="0.001"
-          value={st.time}
-          oninput={(e) => {
-            anim()?.pause()
-            anim()?.seek(+e.currentTarget.value)
-            app.viewer?.invalidateGeometry()
-          }}
-        />
-        <output>{st.time.toFixed(2)}</output>
-      </label>
+      <Slider
+        label="Time"
+        value={st.time}
+        max={clip.duration}
+        step={0.001}
+        unit=" s"
+        oninput={(v) => {
+          anim()?.pause()
+          anim()?.seek(v)
+          app.viewer?.invalidateGeometry()
+        }}
+      />
     {/if}
-    <label class="field">
-      <span>Speed</span>
-      <input type="range" min="0.1" max="2" step="0.05" value={st.speed} oninput={(e) => anim()?.setSpeed(+e.currentTarget.value)} />
-      <output>{st.speed.toFixed(2)}×</output>
-    </label>
+    <Slider label="Speed" value={st.speed} min={0.1} max={2} step={0.05} unit="×" reset={1} oninput={(v) => anim()?.setSpeed(v)} />
     <p class="muted small">Pause on a frame, then switch to Path trace to render that pose.</p>
   </div>
 {/if}

@@ -24,12 +24,22 @@ export interface Settings {
   rtxRefine: boolean
   /** RTX renderer: frames accumulated while refining (ptMaxFrames). */
   rtxMaxFrames: number
+  /** RTX renderer: how a still view converges, accumulation (+ OptiX) or DLSS with more samples per pixel. */
+  rtxRefineMode: 'accumulate' | 'dlss'
+  /** RTX renderer: samples per pixel per frame while a still view stays on DLSS (ptSamples). */
+  rtxStillSamples: number
   /** RTX renderer: OptiX-denoise the refined image. */
   rtxDenoise: boolean
+  /** RTX renderer: share of the raw accumulation mixed back into the denoised image by the last refine frame (optixBlendMax). */
+  rtxDenoiseBlend: number
   /** RTX renderer: DLSS input resolution, 0 = minimum, 1 = NGX optimal, 2 = full. */
   rtxDlssInput: number
+  /** RTX renderer: DLSS Ray Reconstruction network, 0 = NGX default, 1 = preset D (transformer), 2 = preset E (latest transformer). */
+  rtxDlssPreset: number
   /** RTX renderer: frame size cap in megapixels, 0 = the viewport's full device resolution. */
   rtxMaxPixels: number
+  /** RTX renderer: skin as thin-walled scattering at the surface, or Iray's volume under it. */
+  rtxSkinMode: 'thin' | 'volume'
   hdri: string | null
   exposure: number
   /** Viewport display (View tab). Stored by the Rust side as an opaque extra field. */
@@ -39,7 +49,15 @@ export interface Settings {
   cameraBookmarks: CameraBookmark[]
   /** Last choices in the Export dialog. */
   exportImage: ExportImageSettings
+  /** Times DAZ SubD geometry is subdivided when loaded: 0 draws the base mesh, 2 is what DAZ Studio renders. */
+  subdivision: number
+  /** Sidebar width in CSS pixels; the sidebar's edge drags. */
+  sidebarWidth: number
+  /** Bumped when a default changes for everyone: stored settings below it get the new default once. */
+  settingsVersion: number
 }
+
+export const SETTINGS_VERSION = 4
 
 export interface ExportImageSettings {
   /** 0 × 0 = the viewport's size. */
@@ -62,27 +80,47 @@ export const defaultSettings: Settings = {
   rtxMaxBounces: 8,
   rtxRefine: true,
   rtxMaxFrames: 500,
+  rtxRefineMode: 'accumulate',
+  rtxStillSamples: 4,
   rtxDenoise: true,
+  rtxDenoiseBlend: 0.4,
   rtxDlssInput: 2,
+  rtxDlssPreset: 2,
   rtxMaxPixels: 8.3,
+  rtxSkinMode: 'volume',
   hdri: null,
   exposure: 1,
   view: { ...defaultView },
   camera: { ...defaultCamera },
   cameraBookmarks: [],
   exportImage: { width: 1920, height: 1080, format: 'png', quality: 0.92 },
+  subdivision: 0,
+  sidebarWidth: 400,
+  settingsVersion: SETTINGS_VERSION,
 }
 
-/** Stored settings over the defaults; nested groups merge field by field, so new fields get defaults. */
-function withDefaults(stored: Partial<Settings>): Settings {
+/**
+ * Stored settings over the defaults; nested groups merge field by field, so new fields get
+ * defaults. A stored file saves every field, so a default that changes for everyone reaches
+ * existing files through `settingsVersion`: below 2, "Keep detail" was 0 (fully denoised);
+ * version 3 (one day, 2026-10-21) moved the RTX skin default to the surface model while the
+ * volume walk was broken; version 4 moves it back now that the walk is fixed.
+ */
+export function withDefaults(stored: Partial<Settings>): Settings {
   const d = defaultSettings
+  const version = stored.settingsVersion ?? 1
+  const migrated: Partial<Settings> = {}
+  if (version < 2 && stored.rtxDenoiseBlend === 0) migrated.rtxDenoiseBlend = d.rtxDenoiseBlend
+  if (version === 3 && stored.rtxSkinMode === 'thin') migrated.rtxSkinMode = d.rtxSkinMode
   return {
     ...d,
     ...stored,
+    ...migrated,
     view: { ...d.view, ...stored.view },
     camera: { ...d.camera, ...stored.camera },
     cameraBookmarks: Array.isArray(stored.cameraBookmarks) ? stored.cameraBookmarks : [],
     exportImage: { ...d.exportImage, ...stored.exportImage },
+    settingsVersion: SETTINGS_VERSION,
   }
 }
 
@@ -192,6 +230,26 @@ export function extOf(name: string): string {
   return i < 0 ? '' : base.slice(i + 1).toLowerCase()
 }
 
+/**
+ * The cooker's `mk=` query value (texcache.rs `Makeup`): a colour map at `color` (or the flat
+ * `tint`) laid over the cooked image (or the flat `factor`, when the image isn't the base) by
+ * `weightFactor` times a weight map at `weight`, in linear light. Sources are `<rootId>/<path>`.
+ */
+export function makeupParam(mk: { baseIsSource: boolean; factor: [number, number, number]; color: string | null; tint: [number, number, number]; weight: string | null; weightFactor: number }): string {
+  const rgb = (c: [number, number, number]) => c.map((v) => +v.toFixed(5)).join(',')
+  const src = (p: string | null) => (p === null ? '-' : encodeURIComponent(p))
+  return encodeURIComponent([mk.baseIsSource ? '1' : '0', src(mk.color), src(mk.weight), +mk.weightFactor.toFixed(5), rgb(mk.tint), rgb(mk.factor)].join('|'))
+}
+
+/** Another image (or a flat colour) blended over a texture by the cooker, in linear light. */
+export interface TextureBlend {
+  /** Library path of the image laid over; null for the flat `tint`. */
+  path: string | null
+  /** Linear colour the image is multiplied by. */
+  tint: [number, number, number]
+  weight: number
+}
+
 export function encodeRel(rel: string): string {
   return rel
     .replace(/\\/g, '/')
@@ -254,9 +312,18 @@ export class FolderSource implements AssetSource {
     return `${protocolBase()}/${this.rootId}/${encodeRel(rel)}`
   }
 
-  /** The image at `rel` from the compressed texture cache server at `base`, cooked on first request. */
-  cachedUrl(base: string, rel: string, opts: { srgb: boolean; flipY: boolean; maxSize: number }): string {
-    return `${base}/${this.rootId}/${encodeRel(rel)}?srgb=${+opts.srgb}&flip=${+opts.flipY}&max=${opts.maxSize}`
+  /**
+   * The image at `rel` from the compressed texture cache server at `base`, cooked on first
+   * request, with `blend` laid over it; `normal` for a normal map, which is compressed more carefully.
+   */
+  cachedUrl(base: string, rel: string, opts: { srgb: boolean; flipY: boolean; maxSize: number; blend?: TextureBlend; normal?: boolean }): string {
+    let url = `${base}/${this.rootId}/${encodeRel(rel)}?srgb=${+opts.srgb}&flip=${+opts.flipY}&max=${opts.maxSize}`
+    if (opts.normal) url += '&nm=1'
+    if (opts.blend) {
+      const b = opts.blend
+      url += `&mk=${makeupParam({ baseIsSource: true, factor: [1, 1, 1], color: b.path ? `${this.rootId}/${b.path}` : null, tint: b.tint, weight: null, weightFactor: b.weight })}`
+    }
+    return url
   }
 
   /** Indexes every image under the folder so textures can be found by name. */

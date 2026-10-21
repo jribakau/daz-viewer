@@ -9,6 +9,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "check": "svelte-check --tsconfig ./tsconfig.app.json",
+    "test": "vitest run",
     "samples": "node scripts/fetch-samples.mjs",
     "assets": "cargo run -q --manifest-path src-tauri/Cargo.toml --example assets --",
     "tauri": "tauri",
@@ -21,6 +22,9 @@
         "xatlas-web",
         "@pmndrs/upscaler"
       ]
+    },
+    "patchedDependencies": {
+      "three-gpu-pathtracer@0.0.27": "patches/three-gpu-pathtracer@0.0.27.patch"
     }
   },
   "dependencies": {
@@ -41,6 +45,7 @@
     "svelte": "^5.56.4",
     "svelte-check": "^4.7.1",
     "typescript": "~6.0.2",
-    "vite": "^8.1.1"
+    "vite": "^8.1.1",
+    "vitest": "^3.2.7"
   }
 }

@@ -34,6 +34,8 @@ export interface LoadRequest {
   onProgress?: (message: string) => void
   /** Records how long each stage of the load takes. */
   timer?: LoadTimer
+  /** Native DAZ loader only: how many times to subdivide SubD geometry (figures, most clothing); 0 draws the cage. */
+  subdivision?: number
   /** Native DAZ loader only: build the file as a wearable for this already loaded figure. */
   attach?: DsonAttach
 }
@@ -56,10 +58,22 @@ export interface RawLoad {
 
 export type ModelStats = { meshes: number; triangles: number; materials: number; textures: number; bones: number }
 
+/** Where a model was opened from, so a scene file can open it again. */
+export interface ModelSource {
+  /** Absolute path on disk; null for an item opened from the content library by `rel`. */
+  path: string | null
+  /** Path relative to its mounted folder or content library. */
+  rel: string
+  /** The content library a .duf resolves against, when it was inferred from the path. */
+  libraryRoot: string | null
+}
+
 export interface LoadedModel {
   root: THREE.Object3D
   animations: THREE.AnimationClip[]
   morphs: MorphSet
+  /** Set by the app's open actions (Tauri); absent for browser drops, which have no path. */
+  source?: ModelSource
   /** Present for DAZ figures loaded natively: bone channels, limits, presets, joint correctives. */
   rig?: PoseRig
   name: string
@@ -231,7 +245,16 @@ export async function loadModel(req: LoadRequest): Promise<LoadedModel> {
 
   // DAZ and many FBX exports are in centimetres; a 170-unit figure should be 1.7 m.
   root.updateMatrixWorld(true)
-  const box = new THREE.Box3().setFromObject(root)
+  // the rest-pose size from the geometries' own boxes: Box3.setFromObject would skin every vertex
+  // of a skinned mesh on the CPU, which for a subdivided figure takes a few hundred milliseconds
+  const box = new THREE.Box3()
+  const part = new THREE.Box3()
+  root.traverse((o) => {
+    const mesh = o as THREE.Mesh
+    if (!mesh.isMesh || !mesh.geometry?.attributes.position) return
+    if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox()
+    box.union(part.copy(mesh.geometry.boundingBox!).applyMatrix4(mesh.matrixWorld))
+  })
   const height = box.getSize(new THREE.Vector3()).length()
   if (raw.unitsCm || ((ext === 'fbx' || ext === 'obj') && height > 60)) {
     root.scale.multiplyScalar(0.01)

@@ -42,6 +42,16 @@ export class LoadTimer {
     }
   }
 
+  /** Awaits `fn` and adds its duration to the `name` total: wall time, including work done in a worker meanwhile. */
+  async timeAsync<T>(name: string, fn: () => Promise<T>): Promise<T> {
+    const t = performance.now()
+    try {
+      return await fn()
+    } finally {
+      this.add(name, performance.now() - t)
+    }
+  }
+
   /** Logs the summary and returns it. */
   end(): string {
     const total = performance.now() - this.t0

@@ -3,13 +3,16 @@
 // weights, Iray Uber materials, and morphs (applied scene values eagerly, the rest lazily).
 //
 // Posing: the main figure gets a PoseRig (bone channels with limits, pose presets, joint
-// correctives); conforming clothing bones follow it by name.
+// correctives); conforming clothing bones follow it by name, or by a cross-generation alias
+// when the outfit was built for a different Genesis figure. Its dials and pose run through its
+// ERC formulas (pose/FigureDriver), which drive morphs, bones and joint centres.
 //
 // Worn items: clothing, hair and anatomy conform to the main figure, fitted to its morphs by
 // projection (follow.ts). With `req.attach` the file is a wearable put on a figure that is already
 // loaded: its "@selection" nodes become items for that figure instead of a scene of their own.
 //
-// Not covered: subdivision (DAZ renders figures at SubD 2; this shows the base cage).
+// SubD geometry is subdivided `req.subdivision` times (DAZ renders figures at level 2); morphs,
+// skin weights and fitting work on the cage and are refined with it (geometry.ts).
 
 import * as THREE from 'three/webgpu'
 import type { LoadRequest, RawLoad } from '../index'
@@ -28,8 +31,11 @@ import { buildRig, applySkin, type Rig, type JointData } from './skin'
 import { collectChannels, collectImages, buildMaterial, materialKey, type Channel, type TextureGetter } from './materials'
 import { morphsFromDoc, loadMorphFile, drivenMorphs, groupFromPath, HIDDEN_MORPH, type FigureMesh } from './morphs'
 import { followerFor, parseGraft, parseRigidity, type Graft, type Rigidity } from './follow'
-import { PoseRig, threeOrder, type Correctives } from '../../pose/PoseRig'
-import { formulasOf, type Formula } from '../../pose/formulas'
+import { matchBone } from '../../wardrobe/fit/bones'
+import { conformTargetOf } from '../../wardrobe/fit/generation'
+import { footChannels, type FootChannel } from '../../wardrobe/fit/heel'
+import { PoseRig, threeOrder } from '../../pose/PoseRig'
+import { FigureDriver } from '../../pose/FigureDriver'
 import { LoadTimer } from '../../perf'
 
 const SKIP_NODE_TYPES = new Set(['bone', 'camera', 'light'])
@@ -67,6 +73,10 @@ export interface DsonItem {
   channels: string[]
   /** Morph id (lowercase) -> channel name, for presets that set the item's morphs. */
   morphIds: Map<string, string>
+  /** Asset URL of the figure this wearable was authored for, when the file names one. */
+  conformTarget: string | null
+  /** Foot and toe rotations the wearable asks the figure to adopt (a heel). */
+  footPose: FootChannel[]
 }
 
 export interface DsonResult {
@@ -95,15 +105,23 @@ export function textureGetter(library: AssetSource, ctx: LoadContext, opts: { te
   const texCache = new Map<string, THREE.Texture>()
   const cacheBase = opts.textureCache
   const cacheSource = cacheBase && library instanceof FolderSource ? library : null
-  return (path, srgb) => {
+  const normRel = (path: string) => {
     let rel = path
     try {
       rel = decodeURIComponent(path)
     } catch {
       /* already decoded */
     }
-    rel = rel.replace(/\\/g, '/').replace(/^\/+/, '')
-    const key = `${rel.toLowerCase()}|${srgb}`
+    return rel.replace(/\\/g, '/').replace(/^\/+/, '')
+  }
+  return (path, srgb, o) => {
+    const rel = normRel(path)
+    const blend = o?.blend
+    const normal = !!o?.normal
+    // a blend is the cooker's work: without it there is none
+    if (blend && !cacheSource) return null
+    const over = blend ? { ...blend, path: blend.path ? normRel(blend.path) : null } : undefined
+    const key = `${rel.toLowerCase()}|${srgb}${normal ? '|n' : ''}${over ? `|${over.path?.toLowerCase() ?? '-'}|${over.tint.map((v) => v.toFixed(4)).join(',')}|${over.weight.toFixed(4)}` : ''}`
     let t = texCache.get(key)
     if (!t) {
       const url = library.url(rel)
@@ -112,7 +130,7 @@ export function textureGetter(library: AssetSource, ctx: LoadContext, opts: { te
       const loader = (ctx.manager.getHandler(url) as unknown as ImageLoader | null) ?? texLoader
       if (cacheSource) {
         t = new THREE.Texture()
-        const at = (maxSize: number) => cacheSource.cachedUrl(cacheBase!, rel, { srgb, flipY: true, maxSize })
+        const at = (maxSize: number) => cacheSource.cachedUrl(cacheBase!, rel, { srgb, flipY: true, maxSize, blend: over, normal })
         const tex = t
         loadCachedTexture(
           ctx.manager,
@@ -158,6 +176,18 @@ function nodeTransform(group: THREE.Object3D, node: Json, def: Json) {
   group.scale.set(s[0] * gs, s[1] * gs, s[2] * gs)
   const center = new THREE.Vector3(c[0], c[1], c[2])
   group.position.set(t[0], t[1], t[2]).add(center).sub(center.clone().multiply(group.scale).applyQuaternion(q))
+}
+
+/**
+ * Whether a node is a DAZ Studio instance: a drawn copy of another node (Create › New Node
+ * Instance), or an instance group of many (UltraScatter and similar). They carry no geometry of
+ * their own, only an "Instance Target" channel, and instance groups an `instance_items` list. The
+ * names follow the Diffeomorphic Blender importer; no sample file has been checked here.
+ */
+function isDazInstance(node: Json | undefined): boolean {
+  return ((node?.extra ?? []) as Json[]).some(
+    (e) => /(^|\/)instance(_group)?$/.test(String(e?.type ?? '')) || 'instance_items' in (e ?? {}) || ((e?.channels ?? []) as Json[]).some((c) => (c?.channel ?? c)?.id === 'Instance Target'),
+  )
 }
 
 /** A group under `bone` that cancels its rest offset, so nodes in figure space can hang from it. */
@@ -334,11 +364,15 @@ export async function loadDson(req: LoadRequest, ctx: LoadContext): Promise<RawL
       hiddenPolys: null,
       channels: [],
       morphIds: new Map(),
+      conformTarget: null,
+      footPose: [],
     }
     items.push(item)
     return item
   }
 
+  /** Scene nodes that are DAZ Studio instances (drawn copies of another node), which aren't loaded. */
+  const dazInstances: string[] = []
   nodes.forEach((node, i) => {
     const d = defs[i]
     if ('error' in d) return skip(node, d.error)
@@ -392,7 +426,10 @@ export async function loadDson(req: LoadRequest, ctx: LoadContext): Promise<RawL
       for (const g of (node.geometries ?? []) as Json[]) if (g?.id) itemOf.set(g.id, item)
     }
     instanceGroups.set(node.id, group)
-    if (!(node.geometries ?? []).length) return
+    if (!(node.geometries ?? []).length) {
+      if (isDazInstance(node) || isDazInstance(def)) dazInstances.push(group.name)
+      return
+    }
 
     let rig: Rig | null = null
     if (resolved && type === 'figure') {
@@ -411,6 +448,10 @@ export async function loadDson(req: LoadRequest, ctx: LoadContext): Promise<RawL
     }
     jobs.push({ node, group, type, rig, at: group.children.length, item, defFile: resolved?.file ?? null })
   })
+  if (dazInstances.length) {
+    const names = dazInstances.slice(0, 3).join(', ') + (dazInstances.length > 3 ? ` and ${dazInstances.length - 3} more` : '')
+    warn(`DAZ Studio instances aren't drawn yet, so these are missing: ${names}`)
+  }
 
   // Meshes for every node at once, so UV-set and material files load while others build. They
   // are added in file order afterwards, which keeps the scene tree and morph targeting stable.
@@ -469,6 +510,8 @@ export async function loadDson(req: LoadRequest, ctx: LoadContext): Promise<RawL
       const cacheable = type !== 'figure'
       const shared = cacheable && !morphOwners.has(node.id) && !morphOwners.has(g.id)
       const cacheKey = `${geometryKey}|${uvUri ?? ''}`
+      // DSON marks SubD meshes; others (strand hair cards, props modelled as polygons) stay as they are
+      const level = geo.type === 'subdivision_surface' ? Math.max(0, Math.min(3, req.subdivision ?? 0)) : 0
       const pending = cacheable ? geometryCache.get(cacheKey) : undefined
       let dm: DsonMesh
       if (pending) {
@@ -483,7 +526,7 @@ export async function loadDson(req: LoadRequest, ctx: LoadContext): Promise<RawL
             if (ures) uvSet = parseUvSet(ures.entry)
             else warn(`Missing UV set ${uvUri}`)
           }
-          return timer.time('geometry', () => buildGeometry(geo, uvSet))
+          return timer.timeAsync(level ? 'subdivision' : 'geometry', () => buildGeometry(geo, uvSet, level))
         })()
         // the cached one stays pristine: a morphed copy built first would hand on its edits
         if (cacheable) {
@@ -538,11 +581,12 @@ export async function loadDson(req: LoadRequest, ctx: LoadContext): Promise<RawL
             return !ref?.id || ref.id === geo.id
           })
         : undefined
-      const bones = rig && skinMod ? timer.time('skin', () => applySkin(dm, skinMod.skin, rig)) : null
+      const bones = rig && skinMod ? await timer.timeAsync('skin', () => applySkin(dm, skinMod.skin, rig)) : null
 
       const mesh = bones ? new THREE.SkinnedMesh(dm.geometry, materials) : new THREE.Mesh(dm.geometry, materials)
       mesh.name = geo.label ?? geo.name ?? g.id
       mesh.userData.recomputeNormals = dm.recomputeNormals
+      mesh.userData.dsonMesh = dm
       // surface names by material slot, which material presets address
       mesh.userData.dsonSurfaces = dm.materialGroups
       // morphs only ever target unshared geometry
@@ -562,11 +606,69 @@ export async function loadDson(req: LoadRequest, ctx: LoadContext): Promise<RawL
 
   // ---- morphs
   const morphs = new MorphSet()
-  // character presets set a controller dial; its formulas say which shape morphs it moves, and by how much
-  if (applied.length) progress('Resolving character morphs')
+  // The main figure's dials run through its formulas (pose/FigureDriver): a character preset's
+  // controller drives shape morphs, an expression drives face bones, a body shape moves the joints.
+  const mainMeshes = mainNode && !attach ? meshes.filter((fm) => fm.owners[0] === mainNode) : []
+  const mainOwners = new Set<string>([...(mainNode ? [mainNode] : []), ...mainMeshes.flatMap((fm) => fm.owners)])
+  /** Installed morph files of the main figure: modifier id (lowercase) -> file. */
+  const morphIndex = new Map<string, string>()
+  const driver = mainMeshes.length
+    ? new FigureDriver(morphs, {
+        doc: (f) => store.load(f),
+        targets: (d, f) => morphsFromDoc(d, f, meshes, mainMeshes),
+        find: (id) => morphIndex.get(id.toLowerCase()),
+      })
+    : null
+  morphs.driver = driver
+  morphs.onError = (name, e) => {
+    if (!(e instanceof MissingFileError)) warn(`Morph ${name}: ${(e as Error).message}`)
+  }
+
+  // every morph installed for the main figure, parsed on first use; listed first, so the morphs
+  // the scene's formulas name can be found
+  let morphFiles: string[] = []
+  if (!attach && library instanceof FolderSource && figureFiles.length) {
+    const base = figureFiles[0].split('/').slice(0, -1).join('/')
+    try {
+      progress('Indexing morphs')
+      const perDir = await Promise.all(library.dirs.map((d) => findFiles(d, `${base}/Morphs`, ['.dsf'])))
+      const found = [...new Set(perDir.flat())]
+      morphFiles = found
+      for (const f of found) {
+        const stem = f.split('/').pop()!.replace(/\.dsf$/i, '')
+        morphIndex.set(stem.toLowerCase(), f)
+        if (HIDDEN_MORPH.test(stem)) continue
+        morphs.addLazy(stem, driver ? driver.loader(f, stem) : () => loadMorphFile(store, f, meshes), { group: groupFromPath(f) })
+      }
+    } catch {
+      // no Morphs folder: fine
+    }
+  }
+  timer.mark('index morphs')
+
+  const ownerOf = (m: Json) => parseRef(m.parent ?? '', file)?.id ?? ''
+  const mainApplied = driver ? applied.filter((m) => mainOwners.has(ownerOf(m))) : []
+  const otherApplied = applied.filter((m) => !mainApplied.includes(m))
+  if (driver && mainApplied.length) {
+    progress('Resolving character morphs')
+    const dials: [string, number][] = []
+    for (const m of mainApplied) {
+      const ref = parseRef(m.url, file)
+      if (!ref?.id) continue
+      store.load(ref.file).catch(() => {})
+      if (!morphs.has(ref.id)) morphs.addLazy(ref.id, driver.loader(ref.file, ref.id), { group: groupFromPath(ref.file) })
+      dials.push([ref.id, channelValue(m.channel, 0)])
+    }
+    // each dial's file loads, its formulas name more, and so on until nothing new is needed
+    morphs.setMany(dials)
+    await driver.settled()
+  }
+
+  // other figures' and props' dials: their controllers are followed through linear formulas
+  if (otherApplied.length) progress('Resolving character morphs')
   // resolved concurrently (each walks its own chain of files), summed in the original order
   const driven = await Promise.all(
-    applied.map(async (m) => {
+    otherApplied.map(async (m) => {
       const ref = parseRef(m.url, file)
       if (!ref?.id) return []
       const owner = parseRef(m.parent ?? '', file)?.id ?? ''
@@ -604,7 +706,7 @@ export async function loadDson(req: LoadRequest, ctx: LoadContext): Promise<RawL
     try {
       const mdoc = await store.load(mfile)
       const own = meshes.filter((fm) => fm.owners.includes(owner))
-      for (const m of morphsFromDoc(mdoc, mfile, meshes, own.length ? own : undefined)) {
+      for (const m of await morphsFromDoc(mdoc, mfile, meshes, own.length ? own : undefined)) {
         const w = wanted.find((x) => x.id === m.id)
         if (!w) continue
         const prev = sliderValues.get(m.id)
@@ -633,27 +735,8 @@ export async function loadDson(req: LoadRequest, ctx: LoadContext): Promise<RawL
   }
   timer.mark('scene morphs')
 
-  // every other morph installed for the main figure, parsed on first use
-  let morphFiles: string[] = []
-  if (!attach && library instanceof FolderSource && figureFiles.length) {
-    const base = figureFiles[0].split('/').slice(0, -1).join('/')
-    try {
-      progress('Indexing morphs')
-      const perDir = await Promise.all(library.dirs.map((d) => findFiles(d, `${base}/Morphs`, ['.dsf'])))
-      const found = [...new Set(perDir.flat())]
-      morphFiles = found
-      for (const f of found) {
-        const stem = f.split('/').pop()!.replace(/\.dsf$/i, '')
-        if (HIDDEN_MORPH.test(stem)) continue
-        morphs.addLazy(stem, () => loadMorphFile(store, f, meshes), { group: groupFromPath(f) })
-      }
-    } catch {
-      // no Morphs folder: fine
-    }
-  }
   morphs.flush()
   morphs.sort()
-  timer.mark('index morphs')
 
   // ---- worn items: fitted to the body's morphs, and their own morphs as sliders
   const body = attach ? attach.figure.body : mainNode ? (meshes.find((fm) => fm.owners.includes(mainNode!)) ?? null) : null
@@ -685,9 +768,13 @@ export async function loadDson(req: LoadRequest, ctx: LoadContext): Promise<RawL
               graft,
               rigidity,
               own: (channel) => {
-                const f = own.get(channel.toLowerCase())
+                // DAZ's morph tools tag each file's modifier id with a hex suffix ("Mirel Head-0xa98947a"
+                // on the body, "-0xa989482" on the eyes); the copies share the name and the file stem
+                const f = own.get(channel.toLowerCase()) ?? own.get(channel.replace(/-0x[0-9a-f]+$/i, '').toLowerCase())
                 if (!f) return null
-                return loadMorphFile(store, f, [fm]).then((parts) => parts.filter((p) => p.mesh === fm.mesh).map((p) => p.target))
+                return loadMorphFile(store, f, [fm]).then((parts) =>
+                  parts.filter((p) => p.mesh === fm.mesh && targetFits(p.target, fm.dson.dsonVertexCount)).map((p) => p.target),
+                )
               },
             }),
           )
@@ -718,38 +805,41 @@ export async function loadDson(req: LoadRequest, ctx: LoadContext): Promise<RawL
   // posing for the main figure; other figures (conforming clothing) follow its bones by name
   let rig: PoseRig | undefined
   if (rigs.length && !attach) {
-    // joint correctives: the figure's base corrective morphs and the "JCMs On" switch they read
+    // joint correctives: the figure's base corrective morphs and the "JCMs On" switch they read,
+    // whose formulas join the figure's on the first pose change
     const correctiveFiles = morphFiles.filter((f) => /\/Base Correctives\//i.test(f) || /\/BaseJointCorrectives\.dsf$/i.test(f))
-    const loadCorrectives = correctiveFiles.length
-      ? async (): Promise<Correctives | null> => {
-          const formulas: Formula[] = []
-          const clamps = new Map<string, [number, number]>()
-          const bases = new Map<string, number>()
-          const ids = new Set<string>()
-          for (const f of correctiveFiles) {
-            let d: Json
-            try {
-              d = await store.load(f)
-            } catch {
-              continue
-            }
-            for (const mod of (d?.modifier_library ?? []) as Json[]) {
-              formulas.push(...formulasOf(mod, f))
-              const ch = mod.channel
-              if (ch?.clamped) clamps.set(mod.id, [ch.min ?? 0, ch.max ?? 1])
-              // switches such as "JCMs On" are bool channels
-              const raw = ch?.current_value ?? ch?.value
-              bases.set(mod.id, typeof raw === 'boolean' ? (raw ? 1 : 0) : channelValue(ch, 0))
-            }
-            for (const m of morphsFromDoc(d, f, meshes)) {
-              for (const part of m.parts) morphs.addCpuTarget(m.id, part.mesh, part.target, { label: part.label, group: 'Joint correctives', hidden: true })
-              ids.add(m.id)
-            }
+    const loadCorrectives =
+      driver && correctiveFiles.length
+        ? async () => {
+            await Promise.all(
+              correctiveFiles.map(async (f) => {
+                let d: Json
+                try {
+                  d = await store.load(f)
+                } catch {
+                  return
+                }
+                driver.graph.addDoc(d, f)
+                for (const m of await morphsFromDoc(d, f, meshes, mainMeshes)) {
+                  if (morphs.has(m.id)) continue
+                  for (const part of m.parts) morphs.addCpuTarget(m.id, part.mesh, part.target, { label: part.label, group: 'Joint correctives', hidden: true })
+                }
+              }),
+            )
           }
-          return { formulas, clamps, bases, morphs: ids, file: correctiveFiles[0] }
-        }
-      : undefined
-    rig = new PoseRig(rigs[0], rigs.slice(1), morphs, loadCorrectives)
+        : undefined
+    const poseRig = new PoseRig(rigs[0], rigs.slice(1), morphs, loadCorrectives)
+    rig = poseRig
+    if (driver) {
+      driver.rig = poseRig
+      poseRig.driver = driver
+      // the viewer takes this over; until then the figure's own skins re-bind
+      poseRig.onRest = () => poseRig.rebind(skinned.map((s) => s.mesh))
+      // a character's scene file stores its joints where its shape put them; a bare figure's are the base's
+      if (mainNode && previewCenters.has(mainNode)) driver.captureBaseline()
+      driver.update()
+      await driver.settled()
+    }
   }
 
   timer.mark('pose rig')
@@ -760,7 +850,21 @@ export async function loadDson(req: LoadRequest, ctx: LoadContext): Promise<RawL
   const mainRig = mainNode ? rigOf.get(mainNode) : undefined
   const figure: DsonFigure | null = !attach && mainNode && mainRig && body ? { library, group: instanceGroups.get(mainNode)!, rig: mainRig, body } : null
   // a wearable is built in figure space (cm) and goes under the figure, which is already scaled
+  const conformTarget = conformTargetOf(doc)
+  const footPose = footChannels(doc.scene?.animations)
+  for (const item of items) {
+    item.conformTarget = conformTarget
+    item.footPose = footPose
+  }
+
   return { root, animations: [], morphs, rig, materialsFinal: true, unitsCm: !attach, dson: { figure, items }, lighting: sceneLighting(doc) }
+}
+
+/** An item morph whose deltas address vertices the item does not have belongs to another generation. */
+function targetFits(t: { indices: ArrayLike<number>; cage?: { indices: ArrayLike<number> } }, count: number): boolean {
+  const idx = t.cage?.indices ?? t.indices
+  for (let i = 0; i < idx.length; i++) if (idx[i] >= count) return false
+  return true
 }
 
 /**
@@ -768,11 +872,16 @@ export async function loadDson(req: LoadRequest, ctx: LoadContext): Promise<RawL
  * binds where a character's shape moved the joints; in a scene file the centres it recorded do,
  * and the figure's fill in the rest.
  */
-function fitCenters(nodeLibrary: Json[], own: Map<string, [number, number, number]> | undefined, figure: Rig, preferFigure: boolean) {
+export function fitCenters(nodeLibrary: Json[], own: Map<string, [number, number, number]> | undefined, figure: Rig, preferFigure: boolean) {
   const out = new Map(own ?? [])
+  const names = [...figure.bones.values()].map((b) => b.name)
   for (const n of nodeLibrary) {
     if (n?.type !== 'bone' || (!preferFigure && out.has(n.id))) continue
-    const b = findBone(figure, n.id) ?? (n.name ? findBone(figure, n.name) : undefined)
+    let b = findBone(figure, n.id) ?? (n.name ? findBone(figure, n.name) : undefined)
+    if (!b && n.name) {
+      const alias = matchBone(String(n.name), names)
+      if (alias) b = findBone(figure, alias)
+    }
     const c = (b?.userData.dson as JointData | undefined)?.center
     if (c) out.set(n.id, c)
   }

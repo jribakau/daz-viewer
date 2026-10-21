@@ -68,23 +68,27 @@
     border-left: 1px solid var(--line);
   }
 
+  /* labels never truncate: a narrow sidebar wraps the tabs onto a second row instead */
   nav {
     display: flex;
+    flex-wrap: wrap;
     border-bottom: 1px solid var(--line);
   }
 
   nav button {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    flex: 1 0 auto;
     border: none;
     border-radius: 0;
     background: transparent;
-    padding: 9px 2px;
+    padding: 9px 6px;
     color: var(--muted);
     border-bottom: 2px solid transparent;
     font-size: 12px;
+  }
+
+  nav button:hover {
+    color: var(--text);
+    background: transparent;
   }
 
   nav button.on {

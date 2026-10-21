@@ -3,81 +3,84 @@
 // and renderer parameters for camera, exposure and environment.
 //
 // The live scene is never modified permanently: export materials are swapped in for the duration
-// of GLTFExporter.parseAsync and swapped back afterwards.
+// of GLTFExporter.parseAsync and swapped back afterwards. GLTFExporter writes geometry, skinning
+// and animation; a DAZ surface's material is written from its Surface (gltf.ts) by the plugin
+// below, which resolves the texture slots it asks for into images. Materials from other formats
+// go through the stock conversion.
 //
 // Every exported node, material and mesh primitive carries `extras.fvId`, the uuid of the viewer
 // object it came from (for a primitive: its geometry). Live edits (sync.ts) address them by it.
 //
-// For the RTX renderer, textures from the compressed cache aren't decoded and re-encoded: the
-// glTF points at their cooked BC7 KTX2 files (KHR_texture_basisu), which the renderer reads from
-// disk. Their rows are stored bottom-up, as GLTFExporter writes a flipY texture's image, so the
-// file is used as is. Where GLTFExporter would convert pixels, the cooker keeps a converted
-// variant instead: normal maps with green inverted (meshes without tangents), roughness maps as
-// metallic-roughness. Only merges of two images (alpha into base colour, separate metalness and
-// roughness maps) decode the source images.
+// Textures from the compressed cache aren't decoded and re-encoded here: for the RTX renderer the
+// glTF points at their cooked BC7 KTX2 files (KHR_texture_basisu), which it reads from disk. Their
+// rows are stored bottom-up, as GLTFExporter writes a flipY texture's image, so the file is used
+// as is. Every conversion the export needs is the cooker's too (texcache.rs): normal maps with
+// green inverted (meshes without tangents), roughness maps as metallic-roughness, bump maps as
+// normal maps, cutout maps merged into the base colour's alpha, makeup baked over it. A GLB for
+// other tools gets the same cooked images, decompressed and encoded by GLTFExporter. Textures that
+// don't come from the cache (a model opened from a plain folder, the web build) get only what
+// GLTFExporter converts itself: normal maps and metal-roughness.
 
 import * as THREE from 'three/webgpu'
 import { GLTFExporter, type GLTFExporterPlugin, type GLTFWriter } from 'three/addons/exporters/GLTFExporter.js'
 import { decompress } from 'three/addons/utils/WebGPUTextureUtils.js'
-import { prepareMaterial, type RtxExtras } from './material'
+import { prepareMaterial } from './material'
+import { forGlb, surfaceFor, toGltf, type GltfMaterial, type SlotInfo, type TextureSlot } from './gltf'
+import type { Surface } from '../materials/surface'
+import { physicalEmission } from '../loaders/dson/emission'
 import type { Viewer, ToneMap } from '../viewer/Viewer'
 import type { LightingState } from '../viewer/Lighting'
 import { sourceTexture } from '../viewer/Textures'
-import { cachedKtx2, cookedBytes, isStreamed } from '../viewer/TextureStreamer'
+import { cachedKtx2, cookedBytes, isStreamed, type CookOps } from '../viewer/TextureStreamer'
+import { parseCachedKtx2 } from '../viewer/Textures'
 
-export { setSkinMode, type SkinMode } from './material'
-
-/** Per-material extras the plugin below writes as glTF extensions. Kept off `userData`, which
- * GLTFExporter would serialise into `extras`. */
-const rtxExtras = new WeakMap<THREE.Material, RtxExtras>()
+export { setSkinMode, type SkinMode } from './gltf'
 
 // ------------------------------------------------------------------ materials
 
-/** glTF has no separate alpha map: bake `alphaMap` (green channel) into the base colour's alpha. */
-async function mergeAlpha(color: THREE.Texture | null, alpha: THREE.Texture): Promise<THREE.Texture> {
-  const aImg = alpha.image as CanvasImageSource & { width: number; height: number }
-  const cImg = color?.image as (CanvasImageSource & { width: number; height: number }) | undefined
-  const w = Math.max(aImg.width, cImg?.width ?? 0)
-  const h = Math.max(aImg.height, cImg?.height ?? 0)
-  const canvas = new OffscreenCanvas(w, h)
-  const g = canvas.getContext('2d', { willReadFrequently: true })!
-  // three's flipY convention differs per loader; draw both the same way so they stay aligned
-  if (cImg) g.drawImage(cImg, 0, 0, w, h)
-  else {
-    g.fillStyle = '#ffffff'
-    g.fillRect(0, 0, w, h)
-  }
-  const rgb = g.getImageData(0, 0, w, h)
-  g.clearRect(0, 0, w, h)
-  g.drawImage(aImg, 0, 0, w, h)
-  const a = g.getImageData(0, 0, w, h)
-  for (let i = 0; i < rgb.data.length; i += 4) rgb.data[i + 3] = a.data[i + 1]
-  g.putImageData(rgb, 0, 0)
-  const tex = new THREE.Texture(canvas.transferToImageBitmap())
-  tex.colorSpace = THREE.SRGBColorSpace
-  tex.flipY = color ? color.flipY : alpha.flipY
-  tex.wrapS = (color ?? alpha).wrapS
-  tex.wrapT = (color ?? alpha).wrapT
-  tex.channel = (color ?? alpha).channel
-  tex.userData.mimeType = 'image/png'
-  tex.needsUpdate = true
-  return tex
-}
-
-/** PNG only where alpha matters; everything else JPEG, which encodes far faster at 4K. */
+/** PNG where alpha matters and for normal maps, whose red and green are a direction: JPEG's chroma
+ * subsampling smears them, which a path tracer shows as surface noise under specular light.
+ * Everything else JPEG, which encodes far faster at 4K. Only textures written into the GLB are
+ * affected; cached ones go out as BC7.
+ */
 function tagMimeTypes(m: THREE.MeshPhysicalMaterial) {
   const keepAlpha = m.transparent || m.alphaTest > 0
-  for (const key of ['map', 'emissiveMap', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'sheenColorMap', 'clearcoatMap'] as const) {
+  for (const key of ['map', 'emissiveMap', 'normalMap', 'clearcoatNormalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'sheenColorMap', 'clearcoatMap'] as const) {
     const t = m[key]
-    if (t && !t.userData.mimeType) t.userData.mimeType = key === 'map' && keepAlpha ? 'image/png' : 'image/jpeg'
+    if (!t || t.userData.mimeType) continue
+    const lossless = (key === 'map' && keepAlpha) || key === 'normalMap' || key === 'clearcoatNormalMap'
+    t.userData.mimeType = lossless ? 'image/png' : 'image/jpeg'
   }
 }
 
 /** Swaps a texture for an uncompressed one when it came from the texture cache; otherwise as is. */
 type Uncompress = (t: THREE.Texture) => Promise<THREE.Texture>
 
-async function toExportMaterial(src: THREE.Material, scratch: THREE.Texture[], uncompress: Uncompress, passThrough: boolean): Promise<THREE.MeshPhysicalMaterial> {
-  const { material: m, extras } = prepareMaterial(src)
+const warned = new Set<string>()
+function warnOnce(msg: string) {
+  if (warned.has(msg)) return
+  warned.add(msg)
+  console.warn(`[export] ${msg}`)
+}
+
+/** What a stand-in material stands for: the surface the plugin writes, with its emitter brightness. */
+const standIns = new WeakMap<THREE.Material, { surface: Surface; emission: number }>()
+
+/**
+ * The material GLTFExporter converts in place of a viewer material. A surface's material is a bare
+ * stand-in: the exporter writes its name and extras, the plugin everything else from the Surface.
+ * Materials from other formats go through the generic rules (prepareMaterial) and the stock
+ * conversion, with their cutout map merged into the base colour, which glTF has no slot for.
+ */
+async function toExportMaterial(src: THREE.Material, uncompress: Uncompress, passThrough: boolean): Promise<THREE.Material> {
+  const surface = surfaceFor(src)
+  if (surface) {
+    const m = new THREE.MeshStandardMaterial({ name: src.name })
+    m.userData = { fvId: src.uuid }
+    standIns.set(m, { surface, emission: physicalEmission(src) })
+    return m
+  }
+  const m = prepareMaterial(src, passThrough ? 'rtx' : 'file')
   const s = src as THREE.MeshPhysicalMaterial
   // a metalness map merged with roughness (or a blank) into one image needs pixels
   const merged = m.metalnessMap && m.metalnessMap !== m.roughnessMap ? [m.metalnessMap, m.roughnessMap] : []
@@ -87,22 +90,29 @@ async function toExportMaterial(src: THREE.Material, scratch: THREE.Texture[], u
     const t = value as THREE.Texture | null
     if (t?.isTexture && !keep(t)) slots[key] = await uncompress(t)
   }
-  // the plugin's extensions reference textures too (skin translucency, scattering)
-  for (const ext of [extras.scatter, extras.diffuseTransmission]) {
-    if (ext?.texture && !keep(ext.texture)) ext.texture = await uncompress(ext.texture)
-  }
+  // glTF has no cutout map: the cooker merges it into the base colour's alpha
   if (s.alphaMap) {
-    m.map = await mergeAlpha(s.map ? await uncompress(s.map) : null, await uncompress(s.alphaMap))
-    scratch.push(m.map)
+    const primary = s.map ?? s.alphaMap
+    if (passThrough && isStreamed(s.alphaMap) && isStreamed(primary)) {
+      const ops: CookOps = { srgb: true, alpha: s.alphaMap }
+      if (!s.map) ops.makeup = { baseIsSource: false, factor: [m.color.r, m.color.g, m.color.b], color: null, tint: [1, 1, 1], weight: null, weightFactor: 0 }
+      const t = new THREE.Texture().copy(primary)
+      t.userData = { rtxVariant: { source: primary, ops } satisfies Variant }
+      m.map = t
+      if (!s.map) m.color.set(1, 1, 1)
+    } else warnOnce(`${primary.name}: a cutout map is merged into the base colour only from the texture cache`)
   }
   m.userData = { fvId: src.uuid }
-  rtxExtras.set(m, extras)
   tagMimeTypes(m)
   return m
 }
 
 type Writer = {
-  json: { images?: Record<string, unknown>[]; textures?: Record<string, unknown>[] }
+  json: {
+    images?: Record<string, unknown>[]
+    textures?: Record<string, unknown>[]
+    extensions?: { KHR_lights_punctual?: { lights?: { name?: string; extras?: Record<string, unknown> }[] } }
+  }
   cache: { textures: Map<THREE.Texture, number> }
   extensionsUsed: Record<string, boolean>
   processTextureAsync(t: THREE.Texture): Promise<number>
@@ -112,31 +122,57 @@ type Writer = {
   buildMetalRoughTextureAsync(metalness: THREE.Texture | null, roughness: THREE.Texture | null): Promise<THREE.Texture>
 }
 
-/** A stand-in GLTFExporter writes in place of a converted image: the cooker's variant of `source`. */
-type Variant = { source: THREE.Texture; channels: 'ng' | 'mr' }
+/**
+ * A stand-in GLTFExporter writes in place of a converted image: what the cooker makes of
+ * `source`. Registered by the plugin for the stock conversions it intercepts, or carried in a
+ * stand-in texture's `userData.rtxVariant`.
+ */
+type Variant = { source: THREE.Texture; ops: CookOps }
+
+/** What the exporter needs while it writes materials. */
+interface MaterialContext {
+  forRtx: boolean
+  uncompress: Uncompress
+  /** Long-edge cap for cooked textures. */
+  cap: number
+  /** Export-only textures to close afterwards. */
+  scratch: THREE.Texture[]
+}
 
 /**
- * Writes KHR_materials_scatter for skin (volume and transmission come from the stock exporter),
- * and with `ktx`, textures from the compressed cache as their cooked KTX2.
+ * Writes the material of every stand-in that has a Surface (toGltf), resolving its texture slots
+ * into images, and with `ktx`, textures from the compressed cache as their cooked KTX2.
  */
 class RtxMaterialsPlugin implements GLTFExporterPlugin {
+  private slots = new Map<string, Promise<number | null>>()
+
   constructor(
     private writer: GLTFWriter,
+    private ctx: MaterialContext,
     ktx?: { cap: number; written: Set<THREE.Texture> },
+    /** The sun's disc radius (km) for the renderer: KHR_lights_punctual has no light size, so it goes in `extras`. */
+    private sunRadiusKm?: number,
   ) {
     if (ktx) this.passThrough(writer as unknown as Writer, ktx.cap, ktx.written)
+  }
+
+  /** The exporter's light extension writes no extras; the sun's size is added once the JSON is complete. */
+  afterParse() {
+    if (this.sunRadiusKm === undefined) return
+    const lights = (this.writer as unknown as Writer).json.extensions?.KHR_lights_punctual?.lights ?? []
+    for (const l of lights) if (l.name === 'Sun') l.extras = { ...l.extras, radius: this.sunRadiusKm }
   }
 
   private passThrough(w: Writer, cap: number, written: Set<THREE.Texture>) {
     const variants = new WeakMap<THREE.Texture, Variant>()
     const byKey = new Map<string, THREE.Texture>()
-    const variant = (source: THREE.Texture, channels: Variant['channels']) => {
-      const key = `${source.uuid}:${channels}`
+    const variant = (source: THREE.Texture, ch: CookOps['ch']) => {
+      const key = `${source.uuid}:${ch}`
       let t = byKey.get(key)
       if (!t) {
         // sampler, name, UV channel and transform come from the source
         t = new THREE.Texture().copy(source)
-        variants.set(t, { source, channels })
+        variants.set(t, { source, ops: { ch } })
         byKey.set(key, t)
       }
       return t
@@ -150,12 +186,12 @@ class RtxMaterialsPlugin implements GLTFExporterPlugin {
     const stock = w.processTextureAsync.bind(w)
     const pending = new Map<THREE.Texture, Promise<number>>()
     w.processTextureAsync = (map) => {
-      const v = variants.get(map)
+      const v = variants.get(map) ?? (map.userData.rtxVariant as Variant | undefined)
       if (!v && !isStreamed(map)) return stock(map)
       let p = pending.get(map)
       if (!p) {
         p = (async () => {
-          const ktx = await cachedKtx2(v?.source ?? map, cap, v?.channels)
+          const ktx = await cachedKtx2(v?.source ?? map, cap, v?.ops)
           if (!ktx) return stock(map)
           const image: Record<string, unknown> = { mimeType: 'image/ktx2' }
           // the renderer resolves an absolute path as is
@@ -179,35 +215,178 @@ class RtxMaterialsPlugin implements GLTFExporterPlugin {
     }
   }
 
-  private async texture(t: THREE.Texture) {
-    const w = this.writer as unknown as { processTextureAsync(t: THREE.Texture): Promise<number> }
-    return { index: await w.processTextureAsync(t), texCoord: t.channel }
+
+  /** Whether a texture goes out as its cooked KTX2 from disk, untouched here. */
+  private keep(t: THREE.Texture) {
+    return this.ctx.forRtx && isStreamed(t)
   }
 
-  private add(materialDef: { extensions?: Record<string, unknown> }, name: string, ext: Record<string, unknown>) {
-    materialDef.extensions = materialDef.extensions ?? {}
-    materialDef.extensions[name] = ext
-    ;(this.writer as unknown as { extensionsUsed: Record<string, boolean> }).extensionsUsed[name] = true
+  /**
+   * What the cooker makes of a streamed texture. For the RTX renderer, a stand-in the
+   * pass-through writes as the cooked KTX2 by reference; for a file, the cooked image itself,
+   * which GLTFExporter decompresses and encodes. Null when the cooker can't (a source not
+   * streamed).
+   */
+  private async cooked(source: THREE.Texture, ops: CookOps, srgb: boolean, mimeType: string): Promise<THREE.Texture | null> {
+    if (this.ctx.forRtx) {
+      const t = new THREE.Texture().copy(source)
+      t.userData = { rtxVariant: { source, ops } satisfies Variant }
+      return t
+    }
+    const ktx = await cachedKtx2(source, this.ctx.cap, ops, true)
+    if (!ktx || !('bytes' in ktx)) return null
+    const levels = parseCachedKtx2(ktx.bytes)
+    const t = new THREE.CompressedTexture(levels.mipmaps as never, levels.width, levels.height, THREE.RGBA_BPTC_Format)
+    t.name = source.name
+    t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace
+    // rows are stored bottom-up, as GLTFExporter writes a flipY texture's image
+    t.flipY = false
+    t.wrapS = source.wrapS
+    t.wrapT = source.wrapT
+    t.channel = source.channel
+    t.needsUpdate = true
+    return this.made(t, mimeType)
   }
 
-  async writeMaterialAsync(material: THREE.Material, materialDef: { extensions?: Record<string, unknown> }) {
-    const extras = rtxExtras.get(material)
-    const sc = extras?.scatter
-    if (sc) {
-      const ext: Record<string, unknown> = {
-        scatterStrengthFactor: sc.strength,
-        multiscatterColorFactor: sc.color,
-        scatterAnisotropy: sc.anisotropy,
+  /** A texture made here, closed with the export. */
+  private made(t: THREE.Texture | null, mimeType: string): THREE.Texture | null {
+    if (!t) return null
+    t.userData.mimeType = mimeType
+    this.ctx.scratch.push(t)
+    return t
+  }
+
+  /**
+   * The texture a slot asks for, as GLTFExporter will write it; null when it can't be made. A
+   * conversion of a streamed texture is the cooker's; of another texture, GLTFExporter's own
+   * where it has one (normal maps, metal-roughness), else the plain texture or nothing.
+   */
+  private async slotTexture(slot: TextureSlot): Promise<THREE.Texture | null> {
+    const w = this.writer as unknown as Writer
+    const un = this.ctx.uncompress
+    const tag = (t: THREE.Texture, mimeType: string) => {
+      if (!this.keep(t) && !t.userData.mimeType) t.userData.mimeType = mimeType
+      return t
+    }
+    // a texture whose file never loaded (missing, or a reference that didn't resolve) is left out
+    const loaded = (t: THREE.Texture) => {
+      if (isStreamed(t) || t.image) return true
+      warnOnce(`${t.name}: the image never loaded, so the material goes out without it`)
+      return false
+    }
+    const plain = async (t: THREE.Texture) => (!loaded(t) ? null : this.keep(t) ? t : tag(await un(t), 'image/jpeg'))
+    switch (slot.op) {
+      case 'plain':
+        return plain(slot.texture)
+      case 'normal': {
+        const t = slot.texture
+        if (!loaded(t)) return null
+        return isStreamed(t) ? this.cooked(t, { ch: 'ng' }, false, 'image/png') : this.made(await w.buildNormalMapTextureAsync(await un(t), false, true), 'image/png')
       }
-      if (sc.texture) ext.multiscatterColorTexture = await this.texture(sc.texture)
-      this.add(materialDef, 'KHR_materials_scatter', ext)
+      case 'bump-normal': {
+        const t = slot.texture
+        if (isStreamed(t)) return this.cooked(t, { ch: 'bn' }, false, 'image/png')
+        warnOnce(`${t.name}: a bump map goes out as a normal map only from the texture cache`)
+        return null
+      }
+      case 'normal-bump': {
+        const t = slot.normal
+        if (!loaded(t)) return null
+        const cached = isStreamed(t) && isStreamed(slot.bump)
+        if (!cached) warnOnce(`${t.name}: a normal map and a bump map are blended only from the texture cache, so the bump is left out`)
+        if (!cached) return isStreamed(t) ? this.cooked(t, { ch: 'ng' }, false, 'image/png') : this.made(await w.buildNormalMapTextureAsync(await un(t), false, true), 'image/png')
+        return this.cooked(t, { ch: 'ng', bump: slot.bump, bumpStrength: slot.bumpStrength }, false, 'image/png')
+      }
+      case 'metal-rough': {
+        if (!slot.metalness && slot.roughness && isStreamed(slot.roughness)) return this.cooked(slot.roughness, { ch: 'mr' }, false, 'image/jpeg')
+        const metal = slot.metalness && loaded(slot.metalness) ? await un(slot.metalness) : null
+        const rough = slot.roughness && loaded(slot.roughness) ? await un(slot.roughness) : null
+        if (!metal && !rough) return null
+        return this.made(await w.buildMetalRoughTextureAsync(metal, rough), 'image/jpeg')
+      }
+      case 'base': {
+        const { color, alpha, makeup, factor } = slot
+        if (!alpha && !makeup) return color ? plain(color) : null
+        const sources = [color, alpha, makeup?.map, makeup?.weightMap].filter((t): t is THREE.Texture => !!t)
+        if (!sources.every(isStreamed)) {
+          warnOnce(`${sources[0].name}: cutout alpha and makeup are merged only from the texture cache`)
+          return color ? plain(color) : null
+        }
+        const primary = color ?? makeup?.map ?? makeup?.weightMap ?? alpha!
+        const rgb = (c: THREE.Color): [number, number, number] => [c.r, c.g, c.b]
+        const ops: CookOps = { srgb: true }
+        if (alpha) ops.alpha = alpha
+        // a flat base colour (no base map) is a makeup bake with nothing laid over it
+        if (makeup || !color) {
+          ops.makeup = {
+            baseIsSource: !!color,
+            factor: rgb(factor),
+            color: makeup?.map ?? null,
+            tint: makeup ? rgb(makeup.color) : [1, 1, 1],
+            weight: makeup?.weightMap ?? null,
+            weightFactor: makeup ? makeup.weight : 0,
+          }
+        }
+        return this.cooked(primary, ops, true, alpha ? 'image/png' : 'image/jpeg')
+      }
     }
-    const dt = extras?.diffuseTransmission
-    if (dt) {
-      const ext: Record<string, unknown> = { diffuseTransmissionFactor: dt.factor, diffuseTransmissionColorFactor: dt.color }
-      if (dt.texture) ext.diffuseTransmissionColorTexture = await this.texture(dt.texture)
-      this.add(materialDef, 'KHR_materials_diffuse_transmission', ext)
+  }
+
+  /** The glTF texture index for a slot, shared by every material asking for the same one. */
+  private slotIndex(slot: TextureSlot): Promise<number | null> {
+    const id = (t: THREE.Texture | null | undefined) => t?.uuid ?? '-'
+    const key =
+      slot.op === 'metal-rough'
+        ? `mr:${id(slot.roughness)}:${id(slot.metalness)}`
+        : slot.op === 'base'
+          ? `base:${id(slot.color)}:${slot.factor.getHex()}:${id(slot.alpha)}:${id(slot.makeup?.map)}:${id(slot.makeup?.weightMap)}:${slot.makeup?.weight ?? ''}:${slot.makeup?.color.getHex() ?? ''}`
+          : slot.op === 'normal-bump'
+            ? `nb:${id(slot.normal)}:${id(slot.bump)}:${slot.bumpStrength}`
+            : `${slot.op}:${slot.texture.uuid}`
+    let p = this.slots.get(key)
+    if (!p) {
+      p = (async () => {
+        const t = await this.slotTexture(slot)
+        return t ? (this.writer as unknown as Writer).processTextureAsync(t) : null
+      })()
+      this.slots.set(key, p)
     }
+    return p
+  }
+
+  /** Replaces every slot info in a material with a glTF texture info, dropping slots that can't be made. */
+  private async resolve(value: unknown): Promise<unknown> {
+    if (Array.isArray(value)) return Promise.all(value.map((v) => this.resolve(v)))
+    if (!value || typeof value !== 'object') return value
+    const o = value as Record<string, unknown>
+    if ('slot' in o) {
+      const si = o as unknown as SlotInfo
+      const index = await this.slotIndex(si.slot)
+      if (index === null) return undefined
+      const out: Record<string, unknown> = { index, texCoord: si.texCoord }
+      if (si.scale !== undefined) out.scale = si.scale
+      if (si.extensions) {
+        out.extensions = si.extensions
+        for (const name of Object.keys(si.extensions)) (this.writer as unknown as Writer).extensionsUsed[name] = true
+      }
+      return out
+    }
+    const out: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(o)) {
+      const r = await this.resolve(v)
+      if (r !== undefined) out[k] = r
+    }
+    return out
+  }
+
+  async writeMaterialAsync(material: THREE.Material, materialDef: Record<string, unknown>) {
+    const stand = standIns.get(material)
+    if (!stand) return
+    const json = (await this.resolve(forGlb(toGltf(stand.surface, { target: this.ctx.forRtx ? 'rtx' : 'file', emission: stand.emission })))) as GltfMaterial
+    // the stock conversion of the bare stand-in wrote only the defaults the surface replaces
+    delete materialDef.pbrMetallicRoughness
+    Object.assign(materialDef, json)
+    for (const name of Object.keys((json.extensions as Record<string, unknown> | undefined) ?? {})) (this.writer as unknown as Writer).extensionsUsed[name] = true
   }
 }
 
@@ -219,6 +398,11 @@ export interface RtxIdentity {
   materials: Set<string>
   /** Geometry uuid of each exported mesh; all primitives of the mesh share it. */
   geometries: Set<string>
+  /**
+   * The vertices the renderer loaded, per geometry uuid, for meshes the viewer morphs on the CPU:
+   * live edits send only what differs from these (sync.ts), and keep them up to date.
+   */
+  vertices: Map<string, { positions: Float32Array; normals: Float32Array | null }>
   sunId: string | null
   floorId: string | null
   floorMaterialId: string | null
@@ -269,7 +453,7 @@ async function exportNow(viewer: Viewer, onProgress: ((msg: string) => void) | u
   onProgress?.('Preparing materials')
   const swaps: { mesh: THREE.Mesh; material: THREE.Material | THREE.Material[] }[] = []
   const hidden: THREE.Object3D[] = []
-  const cache = new Map<THREE.Material, THREE.MeshPhysicalMaterial>()
+  const cache = new Map<THREE.Material, THREE.Material>()
   const scratch: THREE.Texture[] = [] // export-only textures (merged alpha, decoded cache textures)
   // textures from the BC7 cache are decoded from their source images: GLTFExporter needs pixels,
   // and decompress() would start a WebGPU device per texture
@@ -291,7 +475,7 @@ async function exportNow(viewer: Viewer, onProgress: ((msg: string) => void) | u
   const conv = async (m: THREE.Material) => {
     let out = cache.get(m)
     if (!out) {
-      out = await toExportMaterial(m, scratch, uncompress, forRtx)
+      out = await toExportMaterial(m, uncompress, forRtx)
       cache.set(m, out)
     }
     return out
@@ -300,7 +484,7 @@ async function exportNow(viewer: Viewer, onProgress: ((msg: string) => void) | u
   const parents: { obj: THREE.Object3D; parent: THREE.Object3D | null }[] = []
   const shown: THREE.Object3D[] = [] // hidden in the viewer, made visible for the export
   const tagged: { userData: Record<string, unknown> }[] = []
-  const identity: RtxIdentity = { nodes: new Set(), materials: new Set(), geometries: new Set(), sunId: null, floorId: null, floorMaterialId: null }
+  const identity: RtxIdentity = { nodes: new Set(), materials: new Set(), geometries: new Set(), vertices: new Map(), sunId: null, floorId: null, floorMaterialId: null }
   const hiddenIds: string[] = []
   try {
     if (model) {
@@ -387,11 +571,33 @@ async function exportNow(viewer: Viewer, onProgress: ((msg: string) => void) | u
         identity.geometries.add(g.userData.fvId as string)
       }
     })
+    // what the file holds of every CPU-morphed mesh, copied right before it is written
+    if (forRtx) {
+      root.traverse((o) => {
+        const mesh = o as THREE.Mesh
+        if (!mesh.isMesh || !mesh.geometry?.userData.fvId || mesh.geometry.morphAttributes.position?.length) return
+        const pos = mesh.geometry.attributes.position as THREE.BufferAttribute
+        const nrm = mesh.geometry.attributes.normal as THREE.BufferAttribute | undefined
+        if (!(pos?.array instanceof Float32Array) || pos.itemSize !== 3 || !mesh.userData.cpuMorphs) return
+        identity.vertices.set(mesh.geometry.userData.fvId as string, {
+          positions: pos.array.slice(0, pos.count * 3),
+          normals: nrm?.array instanceof Float32Array && nrm.itemSize === 3 ? nrm.array.slice(0, nrm.count * 3) : null,
+        })
+      })
+    }
     if (identity.floorId) identity.nodes.add(identity.floorId)
 
     onProgress?.('Encoding textures')
     const exporter = new GLTFExporter()
-    exporter.register((writer) => new RtxMaterialsPlugin(writer, forRtx ? { cap: ktxCap, written } : undefined))
+    exporter.register(
+      (writer) =>
+        new RtxMaterialsPlugin(
+          writer,
+          { forRtx, uncompress, cap: ktxCap, scratch },
+          forRtx ? { cap: ktxCap, written } : undefined,
+          forRtx ? sunRadiusKm(viewer.lighting.state.sunShadowSoftness) : undefined,
+        ),
+    )
     // KTX2 / Basis textures are GPU-compressed; decode them on a private renderer (not the
     // viewer's, which decompress() would resize)
     exporter.setTextureUtils({ decompress: (t: THREE.Texture, max?: number) => decompress(t, max) })
@@ -471,6 +677,26 @@ export function encodeHdr(tex: THREE.DataTexture): Uint8Array {
 
 const TONEMAP: Record<ToneMap, number> = { filmic: 0, aces: 3, agx: 4, neutral: 5 }
 
+/** The renderer's exposure for the viewer's: three's ACES divides by 0.6 before the same curve fit; the renderer's doesn't. */
+export function tmExposure(viewer: Viewer): number {
+  const r = viewer.raster
+  return r.toneMap === 'aces' ? r.exposure / 0.6 : r.exposure
+}
+
+/** Distance the renderer stands a directional light's disc at, in km (gltf_scene_vk.cpp). */
+const SUN_DISTANCE_KM = 149597870
+
+/**
+ * The sun's disc radius for the renderer's `extras.radius` (km at the sun's distance), which gives
+ * the light an angular size and soft shadows. From the Light tab's shadow softness: about 0.15° of
+ * angular diameter per unit, so the default 3 is the real sun's half degree, matched by eye to the
+ * raster shadow's blur; 0 is a hard-edged point.
+ */
+export function sunRadiusKm(shadowSoftness: number): number {
+  const diameterDeg = 0.15 * Math.max(0, shadowSoftness)
+  return SUN_DISTANCE_KM * Math.tan(THREE.MathUtils.degToRad(diameterDeg / 2))
+}
+
 export function cameraString(viewer: Viewer): string {
   const c = viewer.camera
   const e = c.position
@@ -529,8 +755,7 @@ export function lookParameters(viewer: Viewer, L: LightingState): Record<string,
     useSolidBackground: dark || L.background === 'color',
     solidBackgroundColor: dark ? [0, 0, 0] : [bg.r, bg.g, bg.b],
     tmMethod: TONEMAP[r.toneMap],
-    // three's ACES divides by 0.6 before the same curve fit; the renderer's doesn't
-    tmExposure: r.toneMap === 'aces' ? r.exposure / 0.6 : r.exposure,
+    tmExposure: tmExposure(viewer),
     tmActive: 1,
     // fixed exposure, as in the viewer: the renderer's auto-exposure meters the frame to middle grey,
     // so a bright backdrop darkens the figure and the viewer's exposure only nudges the result

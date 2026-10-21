@@ -6,16 +6,18 @@
 //
 // Drawing stops once nothing has changed for a moment (TRAA has converged, or the path tracer
 // has reached its target), so a still viewer costs almost no GPU time. Anything that changes the
-// image calls requestRender(); edits on the edit bus and camera moves do so automatically.
+// image calls requestRender(); edits on the edit bus and camera moves do so automatically. The
+// sun's shadow map is redrawn only for changes to the scene, not for camera moves.
 
 import * as THREE from 'three/webgpu'
-import { pass, mrt, normalView, velocity, sample, screenUV, packNormalToRGB, unpackRGBToNormal, builtinAOContext } from 'three/tsl'
+import { pass, mrt, output, normalView, velocity, sample, screenUV, packNormalToRGB, unpackRGBToNormal, builtinAOContext } from 'three/tsl'
 import { ao } from 'three/addons/tsl/display/GTAONode.js'
 import { traa } from 'three/addons/tsl/display/TRAANode.js'
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import { SmoothOrbitControls } from './controls'
 import { PhysicalCamera } from 'three-gpu-pathtracer'
-import { Lighting, type LightingState } from './Lighting'
+import { Lighting, SUN_KEYS, type LightingState } from './Lighting'
 import { PathTrace, type PathTraceOptions, type PathTraceStats } from './PathTrace'
+import { pick } from './pick'
 import { Animator } from '../anim/Animator'
 import { disposeObject } from './Textures'
 import { TextureStreamer, atlasNeedsMoreDetail, type StreamStats } from './TextureStreamer'
@@ -27,8 +29,18 @@ export type RenderMode = 'raster' | 'pathtrace'
 export type ToneMap = 'aces' | 'agx' | 'neutral' | 'filmic'
 
 export interface FrameStats {
+  /** Frames drawn per second: capped by vsync, and low while nothing changes. */
   fps: number
-  frameMs: number
+  /**
+   * The page's time per drawn frame: scene updates, culling, recording the GPU's commands, and
+   * waiting when the GPU has fallen behind (then it reads about the same as `gpuMs`).
+   */
+  cpuMs: number
+  /**
+   * The GPU's time for the last frame drawn, from timestamp queries, while the stats overlay is
+   * showing; null without timestamp-query support (or with the overlay hidden).
+   */
+  gpuMs: number | null
   /** Drawing has stopped because nothing changed. */
   idle: boolean
   /** Streamed textures from the compressed cache. */
@@ -131,6 +143,12 @@ function niceStep(x: number): number {
 
 /** Vertices of a skinned mesh read to fit the selection box: about 2 ms, so dragging and playback stay smooth. */
 const SELECTION_BOX_SAMPLES = 8192
+/**
+ * Vertices of a skinned mesh read to frame the camera or the scene: skinning every vertex of a
+ * subdivided figure on the CPU takes a few hundred milliseconds, and an even subset this size
+ * lands within a hair of the true bounds.
+ */
+const FRAMING_SAMPLES = 32768
 
 const _local = new THREE.Box3()
 const _part = new THREE.Box3()
@@ -175,7 +193,7 @@ function visibleBox(root: THREE.Object3D): THREE.Box3 {
   const box = new THREE.Box3()
   root.traverseVisible((o) => {
     const mesh = o as THREE.Mesh
-    if (mesh.isMesh && mesh.geometry?.attributes.position) box.union(meshBox(mesh, _part))
+    if (mesh.isMesh && mesh.geometry?.attributes.position) box.union(meshBox(mesh, _part, FRAMING_SAMPLES))
   })
   return box
 }
@@ -185,7 +203,7 @@ export class Viewer {
   readonly scene = new THREE.Scene()
   /** A PhysicalCamera so the path tracer can render depth of field; raster treats it as a plain perspective camera. */
   readonly camera = new PhysicalCamera(35, 1, 0.01, 1000)
-  readonly controls: OrbitControls
+  readonly controls: SmoothOrbitControls
   readonly lighting: Lighting
   readonly animator = new Animator()
   readonly modelRoot = new THREE.Group()
@@ -206,6 +224,9 @@ export class Viewer {
   private scenePass!: ReturnType<typeof pass>
   private aoPass!: ReturnType<typeof ao>
   private traaPass!: ReturnType<typeof traa>
+  /** The scene pass that also writes velocity, and TRAA over its own depth: the graph without AO. */
+  private velocityPass!: ReturnType<typeof pass>
+  private traaDirect!: ReturnType<typeof traa>
   private aoContext!: ReturnType<typeof builtinAOContext>
   private floor: THREE.Mesh
   private grid: THREE.GridHelper
@@ -221,6 +242,8 @@ export class Viewer {
   private pathTrace: PathTrace | null = null
   private ptOptions: PathTraceOptions
   private ptDirty = true
+  /** Bumped on every geometry change, so a path tracer build knows whether it captured the latest. */
+  private geometryVersion = 0
   private ptRebuildTimer: ReturnType<typeof setTimeout> | null = null
   private lastPt: PathTraceStats | null = null
   private building = false
@@ -228,7 +251,9 @@ export class Viewer {
   private sizeLocked = false
   private timer = new THREE.Timer()
   private frames = 0
-  private frameAccum = 0
+  private cpuAccum = 0
+  private gpuMs: number | null = null
+  private gpuResolving = false
   private lastStats = performance.now()
   private lastChange = performance.now()
   private lastHeartbeat = 0
@@ -292,14 +317,13 @@ export class Viewer {
     this.scene.add(this.grid)
 
     this.camera.position.set(0, 1.4, 4)
-    this.controls = new OrbitControls(this.camera, canvas)
+    this.controls = new SmoothOrbitControls(this.camera, canvas)
     this.controls.enableDamping = true
-    this.controls.dampingFactor = 0.12
     this.controls.target.set(0, 1, 0)
     this.controls.addEventListener('change', () => {
       if (this.cameraOptions.focusMode === 'target') this.camera.focusDistance = this.camera.position.distanceTo(this.controls.target)
       if (this.mode === 'pathtrace') this.pathTrace?.updateCamera()
-      this.requestRender()
+      this.requestRender({ cameraOnly: true })
     })
     // grabbing the view cancels a view transition
     this.controls.addEventListener('start', () => (this.tween = null))
@@ -335,7 +359,8 @@ export class Viewer {
       maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize,
       maxBufferSize: adapter.limits.maxBufferSize,
     }
-    const renderer = new THREE.WebGPURenderer({ canvas, antialias: false, powerPreference: 'high-performance', alpha: false, requiredLimits })
+    // GPU timestamps for the stats overlay: written per pass, read back only while it shows
+    const renderer = new THREE.WebGPURenderer({ canvas, antialias: false, powerPreference: 'high-performance', alpha: false, requiredLimits, trackTimestamp: true })
     await renderer.init()
     const backend = (renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend ? 'WebGPU' : 'WebGL2 fallback'
     console.info(`[viewer] ${backend} on ${adapterInfo}`)
@@ -347,16 +372,31 @@ export class Viewer {
     return viewer
   }
 
-  /** Something changed the image: keep drawing until it settles again. */
-  requestRender() {
+  /**
+   * Something changed the image: keep drawing until it settles again. Anything but a camera move
+   * may have moved what casts shadows, so the shadow map is redrawn too, unless the caller says
+   * the change can't (`shadows: false`; Lighting flags the map itself when the sun moves).
+   */
+  requestRender(opts: { cameraOnly?: boolean; shadows?: boolean } = {}) {
     this.lastChange = performance.now()
+    if (!opts.cameraOnly && opts.shadows !== false && this.lighting) this.lighting.sun.shadow.needsUpdate = true
   }
 
   // ---------------------------------------------------------------- pipeline
 
+  /**
+   * Two graphs over the same scene. With AO, a pre-pass draws normals, depth and velocity first:
+   * GTAO needs them before the lit pass, which reads the AO as it shades. Without AO, the lit pass
+   * writes velocity itself and TRAA reads its depth, so the geometry is drawn once per frame.
+   */
   private buildPipeline() {
     const { scene, camera, renderer } = this
     this.pipeline = new THREE.RenderPipeline(renderer)
+
+    this.velocityPass = pass(scene, camera)
+    this.velocityPass.setMRT(mrt({ output, velocity }))
+    this.traaDirect = traa(this.velocityPass.getTextureNode('output'), this.velocityPass.getTextureNode('depth'), this.velocityPass.getTextureNode('velocity'), camera)
+    this.traaDirect.useSubpixelCorrection = false
 
     const prePass = pass(scene, camera)
     prePass.name = 'Pre-Pass'
@@ -387,7 +427,8 @@ export class Viewer {
     this.aoPass.radius.value = r.aoRadius * this.modelScale()
     this.aoPass.scale.value = r.aoIntensity
     this.scenePass.options.samples = r.taa ? 0 : 4
-    this.pipeline.outputNode = r.taa ? this.traaPass : this.scenePass
+    // the pre-pass graph only when AO needs it; TRAA alone reads the lit pass's depth and velocity
+    this.pipeline.outputNode = r.taa ? (aoOn ? this.traaPass : this.traaDirect) : this.scenePass
     this.pipeline.needsUpdate = true
     this.renderer.toneMapping = TONE_MAPS[r.toneMap]
     this.renderer.toneMappingExposure = r.exposure
@@ -491,7 +532,7 @@ export class Viewer {
     this.controls.update()
     this.controls.enableDamping = damping
     this.tween = { from: this.camera.position.clone(), to: position.clone(), fromTarget: this.controls.target.clone(), toTarget: target.clone(), start: performance.now(), ms }
-    this.requestRender()
+    this.requestRender({ cameraOnly: true })
   }
 
   private stepTween() {
@@ -529,7 +570,7 @@ export class Viewer {
   selectionDistance(): number | null {
     if (!this.selected) return null
     this.modelRoot.updateMatrixWorld()
-    const c = meshBox(this.selected, new THREE.Box3()).getCenter(new THREE.Vector3())
+    const c = meshBox(this.selected, new THREE.Box3(), FRAMING_SAMPLES).getCenter(new THREE.Vector3())
     const fwd = this.camera.getWorldDirection(new THREE.Vector3())
     return Math.max(0.01, c.sub(this.camera.position).dot(fwd))
   }
@@ -562,11 +603,20 @@ export class Viewer {
         this.poseChanged()
         edits.emit({ type: 'animation' })
       }
-      if (model.rig)
-        model.rig.onChange = (bones) => {
+      if (model.rig) {
+        const rig = model.rig
+        rig.onChange = (bones) => {
           this.invalidateGeometry()
           edits.emit({ type: 'pose', bones })
         }
+        // a body shape moved the joint centres: every skin re-binds there, worn items' too, and
+        // the RTX copy, whose inverse bind matrices are now stale, is exported again
+        rig.onRest = () => {
+          rig.rebind(this.skinned)
+          this.invalidateGeometry()
+          edits.emit({ type: 'structure' })
+        }
+      }
       this.frame0()
     }
     this.invalidateGeometry()
@@ -611,7 +661,8 @@ export class Viewer {
     const cell = niceStep((r * 3) / 10)
     this.grid.scale.setScalar(cell * 10)
     this.grid.position.set(Math.round(sphere.center.x / cell) * cell, box.min.y + r * 1e-3, Math.round(sphere.center.z / cell) * cell)
-    this.lighting.fitTo(box)
+    // shadows can land anywhere on the floor
+    this.lighting.fitTo(box, r * 3)
     this.fitCamera(box)
     this.applyRaster()
   }
@@ -635,7 +686,7 @@ export class Viewer {
   frameSelection(): boolean {
     if (!this.selected) return false
     this.modelRoot.updateMatrixWorld()
-    const box = meshBox(this.selected, new THREE.Box3())
+    const box = meshBox(this.selected, new THREE.Box3(), FRAMING_SAMPLES)
     if (box.isEmpty()) return false
     const dir = this.camera.position.clone().sub(this.controls.target).normalize()
     const { target, position } = this.fitPose(box, dir)
@@ -656,6 +707,7 @@ export class Viewer {
   /** Geometry, pose, visibility or morphs changed: the path tracer must rebuild its BVHs. */
   invalidateGeometry() {
     this.ptDirty = true
+    this.geometryVersion++
     this.poseChanged()
     this.requestRender()
     if (this.mode !== 'pathtrace') return
@@ -673,14 +725,22 @@ export class Viewer {
 
   setLighting(patch: Partial<LightingState>) {
     this.lighting.set(patch)
-    this.lightingChanged()
+    const keys = Object.keys(patch) as (keyof LightingState)[]
+    const sun = keys.some((k) => SUN_KEYS.includes(k))
+    this.lightingChanged({ environment: keys.some((k) => !SUN_KEYS.includes(k)), sun })
   }
 
-  lightingChanged() {
-    this.requestRender()
+  /**
+   * The lighting changed: the environment, the sun, or (by default) both. The path tracer re-reads
+   * only what changed: re-reading the environment rebuilds its sampling tables, which takes a
+   * moment for a large HDRI, and a sun slider shouldn't pay for that on every step.
+   */
+  lightingChanged(what: { environment?: boolean; sun?: boolean } = { environment: true, sun: true }) {
+    // a moved sun flags its own shadow map (Lighting.apply)
+    this.requestRender({ shadows: false })
     if (this.mode !== 'pathtrace' || !this.pathTrace) return
-    this.pathTrace.updateEnvironment()
-    this.pathTrace.updateLights()
+    if (what.environment) this.pathTrace.updateEnvironment()
+    if (what.sun) this.pathTrace.updateLights()
   }
 
   // ---------------------------------------------------------------- render modes
@@ -718,30 +778,34 @@ export class Viewer {
     this.requestRender()
   }
 
+  /**
+   * Captures the scene for the path tracer. BVHs build in workers while the raster view keeps
+   * drawing; geometry that changes meanwhile is captured again once the build is done.
+   */
   private buildPathTrace() {
-    if (!this.pathTrace || this.building) return
+    if (!this.pathTrace) return
+    if (this.building) return
     this.building = true
     this.cb.onBuilding?.(true)
-    // two frames so the "building" overlay paints before the synchronous BVH build
-    requestAnimationFrame(() =>
-      requestAnimationFrame(() => {
-        try {
-          if (this.disposed) return
-          this.scene.updateMatrixWorld(true)
-          this.pathTrace!.sceneLightsOnly = this.sceneLightsOnly
-          this.pathTrace!.setScene(this.scene, this.camera)
-          this.ptDirty = false
-        } catch (e) {
-          console.error(e)
-          this.mode = 'raster'
-          this.cb.onModeForced?.('raster', `Path tracer failed: ${(e as Error).message}`)
-        } finally {
-          this.building = false
-          this.requestRender()
-          this.cb.onBuilding?.(false)
-        }
-      }),
-    )
+    const version = this.geometryVersion
+    // one frame so the "building" overlay paints before the baking
+    requestAnimationFrame(async () => {
+      try {
+        if (this.disposed) return
+        this.pathTrace!.sceneLightsOnly = this.sceneLightsOnly
+        if (await this.pathTrace!.setScene(this.scene, this.camera, () => !this.disposed)) this.ptDirty = this.geometryVersion !== version
+      } catch (e) {
+        console.error(e)
+        this.mode = 'raster'
+        this.cb.onModeForced?.('raster', `Path tracer failed: ${(e as Error).message}`)
+      } finally {
+        this.building = false
+        this.requestRender()
+        this.cb.onBuilding?.(false)
+        // the pose or shape changed during the build: capture it again
+        if (!this.disposed && this.ptDirty && this.mode === 'pathtrace') this.buildPathTrace()
+      }
+    })
   }
 
   /** The path tracer has nothing left to do: target reached and denoised, or paused. */
@@ -793,6 +857,7 @@ export class Viewer {
       return
     }
 
+    const drawStart = performance.now()
     let drawn = false
     if (this.mode === 'pathtrace' && this.pathTrace?.hasScene && !this.building) {
       // the camera settled where the atlas lacks detail the view needs (a close-up): repack it
@@ -834,15 +899,34 @@ export class Viewer {
 
     if (drawn) {
       this.frames++
-      this.frameAccum += dt
+      this.cpuAccum += performance.now() - drawStart
     }
     if (now - this.lastStats > 500) {
       const fps = (this.frames * 1000) / (now - this.lastStats)
-      this.cb.onFrame?.({ fps, frameMs: this.frames ? (this.frameAccum / this.frames) * 1000 : 0, idle: this.idleNow, textures: this.streamer.stats() })
+      const cpuMs = this.frames ? this.cpuAccum / this.frames : 0
+      this.cb.onFrame?.({ fps, cpuMs, gpuMs: this.view.stats ? this.gpuMs : null, idle: this.idleNow, textures: this.streamer.stats() })
+      if (this.view.stats) this.resolveGpuTime()
       this.frames = 0
-      this.frameAccum = 0
+      this.cpuAccum = 0
       this.lastStats = now
     }
+  }
+
+  /**
+   * Reads back the GPU time of the last frame drawn, for the next stats report: its render passes
+   * (the raster pipeline's, the path tracer's display) plus its compute passes (path tracing). A
+   * read-back waits for the GPU to finish what was queued before it; until it does, the report
+   * keeps the last value.
+   */
+  private resolveGpuTime() {
+    if (this.gpuResolving || !(this.renderer.backend as { trackTimestamp?: boolean }).trackTimestamp) return
+    this.gpuResolving = true
+    Promise.all([this.renderer.resolveTimestampsAsync(THREE.TimestampQuery.RENDER), this.renderer.resolveTimestampsAsync(THREE.TimestampQuery.COMPUTE)])
+      .then(([render, compute]) => {
+        if (render !== undefined || compute !== undefined) this.gpuMs = (render ?? 0) + (compute ?? 0)
+      })
+      .catch(() => {})
+      .finally(() => (this.gpuResolving = false))
   }
 
   /** PNG of the next frame, at canvas resolution. */
@@ -925,7 +1009,7 @@ export class Viewer {
     // the lens stays the same; the field of view follows the frame's long edge
     this.camera.setFocalLength(this.cameraOptions.focalLength)
     if (this.mode === 'pathtrace') this.pathTrace?.updateCamera()
-    this.requestRender()
+    this.requestRender({ cameraOnly: true })
   }
 
   private resize() {
@@ -951,11 +1035,12 @@ export class Viewer {
     const ndc = new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1)
     this.raycaster.setFromCamera(ndc, this.camera)
     // a hidden group hides everything under it, though its meshes keep visible = true
-    const shown: THREE.Object3D[] = []
+    const shown: THREE.Mesh[] = []
     this.modelRoot.traverseVisible((o) => {
-      if ((o as THREE.Mesh).isMesh) shown.push(o)
+      if ((o as THREE.Mesh).isMesh) shown.push(o as THREE.Mesh)
     })
-    const hit = this.raycaster.intersectObjects(shown, false)[0]
+    // posed figures are tested at their pose without skinning every vertex per triangle (pick.ts)
+    const hit = pick(this.raycaster, shown)
     if (this.pickFocus) {
       const done = this.pickFocus
       this.pickFocus = null

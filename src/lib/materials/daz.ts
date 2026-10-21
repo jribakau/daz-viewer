@@ -3,7 +3,10 @@
 // meaningful roughness. These presets give each kind of surface a sensible PBR look.
 
 import * as THREE from 'three/webgpu'
-import { createSkinMaterial } from './skin'
+import { presetSurface } from './parse/preset'
+import { toRaster } from './raster'
+
+export { DAZ_BUMP_SCALE } from './constants'
 
 export type SurfaceKind = 'skin' | 'cornea' | 'eye' | 'lashes' | 'nails' | 'teeth' | 'mouth' | 'hair' | 'other'
 
@@ -41,67 +44,9 @@ export function looksLikeDazFigure(root: THREE.Object3D): boolean {
   return names.has('genesis-node') || hits >= 4
 }
 
+/** The look a DAZ surface of kind `kind` gets: its preset surface, lowered onto the material itself. */
 function presetFor(kind: SurfaceKind, src: THREE.MeshStandardMaterial): THREE.Material {
-  const m = src as THREE.MeshPhysicalMaterial
-  m.userData.surface = kind
-  switch (kind) {
-    case 'skin':
-      return createSkinMaterial(src)
-    case 'cornea': {
-      // clear, glossy shell over the eye: transmission in the tracer, near-invisible in raster
-      const c = new THREE.MeshPhysicalMaterial({
-        name: src.name,
-        color: 0xffffff,
-        roughness: 0.02,
-        metalness: 0,
-        transmission: 1,
-        thickness: 0.001,
-        ior: 1.376,
-        transparent: true,
-        opacity: 0.08,
-        depthWrite: false,
-        specularIntensity: 1,
-      })
-      c.userData = { ...src.userData, surface: kind }
-      return c
-    }
-    case 'eye':
-      m.roughness = 0.3
-      m.metalness = 0
-      return m
-    case 'lashes':
-    case 'hair':
-      // DAZ uses cutout-opacity maps. Alpha hashing + TRAA gives soft strands without sorting
-      // problems; the tracer treats the same alpha stochastically.
-      m.alphaHash = true
-      m.transparent = false
-      m.alphaTest = 0
-      m.depthWrite = true
-      m.side = THREE.DoubleSide
-      m.roughness = kind === 'hair' ? 0.45 : 0.6
-      m.metalness = 0
-      if (kind === 'hair' && m.isMeshPhysicalMaterial) {
-        m.sheen = 0.5
-        m.sheenRoughness = 0.35
-        m.sheenColor.copy(m.color).multiplyScalar(0.8)
-      }
-      return m
-    case 'nails':
-      m.roughness = 0.3
-      if (m.isMeshPhysicalMaterial) {
-        m.clearcoat = 0.6
-        m.clearcoatRoughness = 0.15
-      }
-      return m
-    case 'teeth':
-      m.roughness = 0.3
-      return m
-    case 'mouth':
-      m.roughness = 0.25
-      return m
-    default:
-      return m
-  }
+  return toRaster(presetSurface(kind, src), src)
 }
 
 /**

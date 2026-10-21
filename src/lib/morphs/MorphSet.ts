@@ -8,6 +8,7 @@
 // non-zero morphs, and the path tracer gets the deformed geometry for free.
 
 import * as THREE from 'three/webgpu'
+import { uploadAll, uploadRange } from './upload'
 
 /**
  * Meshes whose morph data would exceed this on the GPU (vertices x targets x position+normal x
@@ -22,6 +23,8 @@ export interface CpuMorphTarget {
   /** xyz per index. */
   deltas: Float32Array
   normalDeltas?: Float32Array
+  /** DSON targets: the same morph as deltas on the cage's vertices, before subdivision and UV splits. */
+  cage?: { indices: Uint32Array; deltas: Float32Array }
 }
 
 export interface MorphChannel {
@@ -37,7 +40,28 @@ export interface MorphChannel {
   hidden?: boolean
 }
 
-export type LazyMorphLoader = () => Promise<{ mesh: THREE.Mesh; target: CpuMorphTarget; label?: string; min?: number; max?: number }[]>
+export interface LazyMorphPart {
+  mesh: THREE.Mesh
+  target: CpuMorphTarget
+  label?: string
+  min?: number
+  max?: number
+}
+
+/**
+ * Loads a lazy channel's targets. A channel whose file has none is removed, unless the loader says
+ * to keep it (a controller: a dial that drives other morphs or bones through formulas).
+ */
+export type LazyMorphLoader = () => Promise<LazyMorphPart[] | { parts: LazyMorphPart[]; keep: boolean; label?: string; min?: number; max?: number }>
+
+/**
+ * Turns dial values into the weights the morphs are applied at: DAZ's formulas (pose/erc.ts), by
+ * which controllers drive morphs and bones drive correctives. A MorphSet with a driver asks it after
+ * every dial change; the driver answers through applyWeights().
+ */
+export interface MorphDriver {
+  update(): void
+}
 
 /**
  * A mesh that takes on the morphs of another, such as clothing worn over a figure's body: a
@@ -46,15 +70,15 @@ export type LazyMorphLoader = () => Promise<{ mesh: THREE.Mesh; target: CpuMorph
 export interface MorphFollower {
   mesh: THREE.Mesh
   source: THREE.Mesh
-  /** The follower's version of one of the source's targets, or null when it moves nothing. */
-  project(target: CpuMorphTarget): CpuMorphTarget | null
+  /** The follower's version of one of the source's targets, or null when it moves nothing; a promise when it is made elsewhere (a worker). */
+  project(target: CpuMorphTarget): CpuMorphTarget | null | Promise<CpuMorphTarget | null>
   /** The follower's own targets for a channel, used instead of projecting; null when it has none. */
   own?(channel: string): Promise<CpuMorphTarget[]> | null
 }
 
 interface FollowerState {
   f: MorphFollower
-  projected: Map<CpuMorphTarget, CpuMorphTarget | null>
+  projected: Map<CpuMorphTarget, CpuMorphTarget | null | 'pending'>
   own: Map<string, CpuMorphTarget[] | 'pending' | 'none'>
   /** Targets currently applied to the follower, per channel. */
   applied: Map<string, CpuMorphTarget[]>
@@ -78,8 +102,15 @@ interface CpuMeshState {
   basePos: Float32Array
   baseNrm: Float32Array | null
   active: Map<CpuMorphTarget, number>
+  /** The weights the position buffer holds now; a flush adds the difference to `active`. */
+  applied: Map<CpuMorphTarget, number>
+  /** Incremental flushes since the buffer was rebuilt from the base; float error is reset now and then. */
+  sinceRebuild: number
   dirty: boolean
 }
+
+/** Incremental flushes before the buffer is rebuilt from the base positions, so rounding can't build up. */
+const REBUILD_EVERY = 400
 
 type AnyAttribute = THREE.BufferAttribute | THREE.InterleavedBufferAttribute
 
@@ -121,6 +152,10 @@ function groupOf(name: string): string {
 
 export class MorphSet {
   channels: MorphChannel[] = []
+  /** Computes the applied weights from the dials; without one, a channel is applied at its dial value. */
+  driver: MorphDriver | null = null
+  /** The weight each channel is applied at, when a driver set one other than its dial. */
+  private weights = new Map<string, number>()
   private bindings = new Map<string, Binding[]>()
   private cpu = new Map<THREE.Mesh, CpuMeshState>()
   private lazy = new Map<string, LazyMorphLoader>()
@@ -175,7 +210,7 @@ export class MorphSet {
   addCpuTarget(name: string, mesh: THREE.Mesh, target: CpuMorphTarget, opts: Partial<MorphChannel> = {}) {
     this.ensureCpu(mesh)
     this.bind(name, { kind: 'cpu', mesh, target }, opts.value ?? 0, opts)
-    const v = this.channels.find((c) => c.name === name)?.value ?? 0
+    const v = this.weightOf(name)
     if (v !== 0) {
       const st = this.cpu.get(mesh)!
       st.active.set(target, v)
@@ -195,6 +230,7 @@ export class MorphSet {
       min: opts.min ?? 0,
       max: opts.max ?? 1,
       lazy: true,
+      hidden: opts.hidden,
     })
   }
 
@@ -205,26 +241,32 @@ export class MorphSet {
     let p = this.loading.get(name)
     if (!p) {
       p = loader()
-        .then((parts) => {
+        .then((result) => {
           this.lazy.delete(name)
-          const ch = this.channels.find((c) => c.name === name)
+          const ch = this.channel(name)
           // removed while it loaded (the item it belonged to was taken off)
           if (!ch) return
-          if (!parts.length) {
+          const parts = Array.isArray(result) ? result : result.parts
+          const keep = !Array.isArray(result) && result.keep
+          if (!parts.length && !keep) {
             this.channels = this.channels.filter((c) => c.name !== name)
-          } else if (ch) {
+          } else {
             ch.lazy = false
-            if (parts[0].label) ch.label = parts[0].label
-            if (parts[0].min !== undefined) ch.min = parts[0].min
-            if (parts[0].max !== undefined) ch.max = parts[0].max
+            const info = Array.isArray(result) ? parts[0] : { label: result.label ?? parts[0]?.label, min: result.min ?? parts[0]?.min, max: result.max ?? parts[0]?.max }
+            if (info?.label) ch.label = info.label
+            if (info?.min !== undefined) ch.min = info.min
+            if (info?.max !== undefined) ch.max = info.max
             let list = this.bindings.get(name)
             if (!list) this.bindings.set(name, (list = []))
             for (const part of parts) {
               this.ensureCpu(part.mesh)
               list.push({ kind: 'cpu', mesh: part.mesh, target: part.target })
             }
-            if (ch.value !== 0) this.set(name, ch.value)
+            const w = this.weightOf(name)
+            if (w !== 0) this.applyWeights([[name, w]])
           }
+          // the file may have brought formulas: the driver re-evaluates with them
+          this.driver?.update()
           this.onListChange?.()
         })
         .catch((e) => {
@@ -237,6 +279,11 @@ export class MorphSet {
       this.loading.set(name, p)
     }
     return p
+  }
+
+  /** Resolves once no lazy channel is loading, including the ones those loads start. */
+  async settled(): Promise<void> {
+    while (this.loading.size) await Promise.allSettled([...this.loading.values()])
   }
 
   sort() {
@@ -255,21 +302,57 @@ export class MorphSet {
     )
   }
 
+  /** A channel's dial value: what its slider shows. */
   get(name: string): number {
-    return this.channels.find((c) => c.name === name)?.value ?? 0
+    return this.channel(name)?.value ?? 0
+  }
+
+  /** The weight a channel is applied at: its dial, or what the driver made of it. */
+  weightOf(name: string): number {
+    return this.weights.get(name) ?? this.get(name)
+  }
+
+  private channelIndex: { list: MorphChannel[]; length: number; map: Map<string, MorphChannel> } | null = null
+
+  /** A channel by name; the index follows the channel list as it is replaced or grows. */
+  channel(name: string): MorphChannel | undefined {
+    const ix = this.channelIndex
+    if (!ix || ix.list !== this.channels || ix.length !== this.channels.length) {
+      const map = new Map<string, MorphChannel>()
+      for (const c of this.channels) map.set(c.name, c)
+      this.channelIndex = { list: this.channels, length: this.channels.length, map }
+      return map.get(name)
+    }
+    return ix.map.get(name)
   }
 
   set(name: string, value: number) {
-    const touched = this.apply(name, value)
-    if (!touched) return
-    this.flush()
-    if (touched.size) this.onChange?.([...touched])
+    this.setMany([[name, value]])
   }
 
-  /** Sets several channels and reports them as one change. */
+  /** Sets several dials and reports them as one change. */
   setMany(values: Iterable<[string, number]>) {
+    const changed: [string, number][] = []
+    for (const [name, value] of values) {
+      const ch = this.channel(name)
+      if (!ch) continue
+      // the buffers still hold the old weight until the driver says otherwise
+      if (this.driver && !this.weights.has(name)) this.weights.set(name, ch.value)
+      ch.value = value
+      changed.push([name, value])
+    }
+    if (!changed.length) return
+    if (this.driver) this.driver.update()
+    else this.applyWeights(changed)
+  }
+
+  /**
+   * Applies channels at the given weights, to their bindings and to followers, and reports the
+   * change. The driver calls this; without a driver the weights are the dials.
+   */
+  applyWeights(values: Iterable<[string, number]>) {
     const all = new Set<THREE.Mesh>()
-    for (const [name, value] of values) for (const m of this.apply(name, value) ?? []) all.add(m)
+    for (const [name, weight] of values) for (const m of this.apply(name, weight) ?? []) all.add(m)
     this.flush()
     if (all.size) this.onChange?.([...all])
   }
@@ -278,11 +361,12 @@ export class MorphSet {
     this.setMany(this.channels.filter((ch) => ch.value !== 0).map((ch) => [ch.name, 0] as [string, number]))
   }
 
-  /** Writes a channel's value into its bindings; returns the meshes affected (null: unknown). */
+  /** Writes a channel's weight into its bindings; returns the meshes affected (null: unknown). */
   private apply(name: string, value: number): Set<THREE.Mesh> | null {
-    const ch = this.channels.find((c) => c.name === name)
+    const ch = this.channel(name)
     if (!ch) return null
-    ch.value = value
+    if (value === ch.value) this.weights.delete(name)
+    else this.weights.set(name, value)
     const touched = new Set<THREE.Mesh>()
     if (this.lazy.has(name)) {
       if (value !== 0) this.ensureLoaded(name)
@@ -311,7 +395,10 @@ export class MorphSet {
     const st: FollowerState = { f, projected: new Map(), own: new Map(), applied: new Map() }
     this.followers.push(st)
     let moved = false
-    for (const ch of this.channels) if (ch.value !== 0 && this.follow(st, ch.name, ch.value)) moved = true
+    for (const ch of this.channels) {
+      const w = this.weightOf(ch.name)
+      if (w !== 0 && this.follow(st, ch.name, w)) moved = true
+    }
     if (moved) this.flush()
   }
 
@@ -347,7 +434,7 @@ export class MorphSet {
           st.own.set(name, targets.length ? targets : 'none')
           if (!targets.length || !this.followers.includes(st)) return
           // swap the projection for the item's own shape
-          const v = this.get(name)
+          const v = this.weightOf(name)
           if (v !== 0 && this.follow(st, name, v)) {
             this.flush()
             this.onChange?.([st.f.mesh])
@@ -357,14 +444,55 @@ export class MorphSet {
       )
     }
     if (Array.isArray(own)) return own
-    // projected meanwhile, so the item never lags the body
+    // projected meanwhile; a projection made in a worker joins when it arrives
     const out: CpuMorphTarget[] = []
     for (const b of sources) {
       let t = st.projected.get(b.target)
-      if (t === undefined) st.projected.set(b.target, (t = st.f.project(b.target)))
-      if (t) out.push(t)
+      if (t === undefined) {
+        const made = st.f.project(b.target)
+        if (made instanceof Promise) {
+          st.projected.set(b.target, 'pending')
+          made.then(
+            (r) => {
+              st.projected.set(b.target, r)
+              if (r) this.refollow(st, name)
+            },
+            () => st.projected.set(b.target, null),
+          )
+          continue
+        }
+        st.projected.set(b.target, (t = made))
+      }
+      if (t && t !== 'pending') out.push(t)
     }
     return out
+  }
+
+  private refollowing = new Map<FollowerState, Set<string>>()
+  private refollowTimer: ReturnType<typeof setTimeout> | null = null
+
+  /** Re-applies a channel to a follower once a late projection arrives; arrivals within a frame share one flush. */
+  private refollow(st: FollowerState, name: string) {
+    let names = this.refollowing.get(st)
+    if (!names) this.refollowing.set(st, (names = new Set()))
+    names.add(name)
+    this.refollowTimer ??= setTimeout(() => {
+      this.refollowTimer = null
+      const touched: THREE.Mesh[] = []
+      for (const [f, list] of this.refollowing) {
+        if (!this.followers.includes(f)) continue
+        let moved = false
+        for (const n of list) {
+          const v = this.weightOf(n)
+          if (v !== 0 && this.follow(f, n, v)) moved = true
+        }
+        if (moved) touched.push(f.f.mesh)
+      }
+      this.refollowing.clear()
+      if (!touched.length) return
+      this.flush()
+      this.onChange?.(touched)
+    }, 16)
   }
 
   /**
@@ -393,6 +521,7 @@ export class MorphSet {
     for (const n of gone) {
       this.bindings.delete(n)
       this.lazy.delete(n)
+      this.weights.delete(n)
     }
     this.channels = this.channels.filter((c) => !gone.has(c.name))
     this.onListChange?.()
@@ -424,7 +553,7 @@ export class MorphSet {
     }
     // the figure's current value drives the copies it just gained
     for (const name of merged) {
-      const v = this.get(name)
+      const v = this.weightOf(name)
       if (v !== 0) this.apply(name, v)
     }
     this.flush()
@@ -436,56 +565,115 @@ export class MorphSet {
     return this.bindings.has(name) || this.lazy.has(name)
   }
 
-  /** Applies pending CPU morph changes to the vertex buffers. */
+  /**
+   * Applies pending CPU morph changes to the vertex buffers. Only what changed is redone: each
+   * target whose weight changed adds the difference, normals are re-welded around the vertices
+   * that moved, and only the vertex range that changed is uploaded. Meshes whose targets carry
+   * their own normal deltas (glTF, FBX) are rebuilt in full.
+   */
   flush() {
     for (const [mesh, st] of this.cpu) {
       if (!st.dirty) continue
       st.dirty = false
       const geo = mesh.geometry
       const pos = geo.attributes.position as THREE.BufferAttribute
-      const parr = pos.array as Float32Array
-      parr.set(st.basePos)
       const nrmAttr = geo.attributes.normal as THREE.BufferAttribute | undefined
-      const narr = nrmAttr ? (nrmAttr.array as Float32Array) : null
-      let normalsMoved = false
-      if (narr && st.baseNrm) narr.set(st.baseNrm)
-      for (const [t, w] of st.active) {
-        const { indices, deltas, normalDeltas } = t
+      const recompute = mesh.userData.recomputeNormals as ((moved?: ArrayLike<number>) => [number, number] | null) | undefined
+      let normalDeltas = false
+      for (const t of st.active.keys()) if (t.normalDeltas) normalDeltas = true
+      for (const t of st.applied.keys()) if (t.normalDeltas) normalDeltas = true
+      if (normalDeltas || !recompute || ++st.sinceRebuild > REBUILD_EVERY) this.rebuild(mesh, st)
+      else this.update(st, pos, nrmAttr, recompute)
+      st.applied = new Map(st.active)
+      // bounds are recomputed when something asks for them; these meshes are never frustum culled
+      geo.boundingBox = null
+      geo.boundingSphere = null
+    }
+  }
+
+  /** Adds each changed target's weight difference; re-welds normals around the moved vertices. */
+  private update(st: CpuMeshState, pos: THREE.BufferAttribute, nrmAttr: THREE.BufferAttribute | undefined, recompute: (moved?: ArrayLike<number>) => [number, number] | null) {
+    const parr = pos.array as Float32Array
+    const moved: number[] = []
+    const seen = (this.seen ??= new Map<CpuMeshState, Uint8Array>())
+    let mark = seen.get(st)
+    if (!mark || mark.length !== pos.count) seen.set(st, (mark = new Uint8Array(pos.count)))
+    let lo = Infinity, hi = -1
+    const add = (t: CpuMorphTarget, dw: number) => {
+      const { indices, deltas } = t
+      for (let i = 0, n = indices.length; i < n; i++) {
+        const v = indices[i]
+        const o = v * 3, d = i * 3
+        parr[o] += deltas[d] * dw
+        parr[o + 1] += deltas[d + 1] * dw
+        parr[o + 2] += deltas[d + 2] * dw
+        if (!mark[v]) {
+          mark[v] = 1
+          moved.push(v)
+          if (v < lo) lo = v
+          if (v > hi) hi = v
+        }
+      }
+    }
+    for (const [t, w] of st.active) {
+      const prev = st.applied.get(t) ?? 0
+      if (w !== prev) add(t, w - prev)
+    }
+    for (const [t, prev] of st.applied) if (!st.active.has(t) && prev !== 0) add(t, -prev)
+    for (const v of moved) mark[v] = 0
+    if (!moved.length) return
+    uploadRange(pos, [lo, hi])
+    if (nrmAttr) recompute(moved)
+  }
+
+  /** Rebuilds the buffers from the base positions and normals plus every active target. */
+  private rebuild(mesh: THREE.Mesh, st: CpuMeshState) {
+    st.sinceRebuild = 0
+    const geo = mesh.geometry
+    const pos = geo.attributes.position as THREE.BufferAttribute
+    const parr = pos.array as Float32Array
+    parr.set(st.basePos)
+    const nrmAttr = geo.attributes.normal as THREE.BufferAttribute | undefined
+    const narr = nrmAttr ? (nrmAttr.array as Float32Array) : null
+    let normalsMoved = false
+    if (narr && st.baseNrm) narr.set(st.baseNrm)
+    for (const [t, w] of st.active) {
+      const { indices, deltas, normalDeltas } = t
+      for (let i = 0, n = indices.length; i < n; i++) {
+        const v = indices[i] * 3
+        const d = i * 3
+        parr[v] += deltas[d] * w
+        parr[v + 1] += deltas[d + 1] * w
+        parr[v + 2] += deltas[d + 2] * w
+      }
+      if (normalDeltas && narr) {
+        normalsMoved = true
         for (let i = 0, n = indices.length; i < n; i++) {
           const v = indices[i] * 3
           const d = i * 3
-          parr[v] += deltas[d] * w
-          parr[v + 1] += deltas[d + 1] * w
-          parr[v + 2] += deltas[d + 2] * w
-        }
-        if (normalDeltas && narr) {
-          normalsMoved = true
-          for (let i = 0, n = indices.length; i < n; i++) {
-            const v = indices[i] * 3
-            const d = i * 3
-            narr[v] += normalDeltas[d] * w
-            narr[v + 1] += normalDeltas[d + 1] * w
-            narr[v + 2] += normalDeltas[d + 2] * w
-          }
+          narr[v] += normalDeltas[d] * w
+          narr[v + 1] += normalDeltas[d + 1] * w
+          narr[v + 2] += normalDeltas[d + 2] * w
         }
       }
-      pos.needsUpdate = true
-      if (nrmAttr && (normalsMoved || st.baseNrm)) {
-        if (normalsMoved) {
-          for (let i = 0; i < narr!.length; i += 3) {
-            const l = Math.hypot(narr![i], narr![i + 1], narr![i + 2]) || 1
-            narr![i] /= l
-            narr![i + 1] /= l
-            narr![i + 2] /= l
-          }
-        }
-        nrmAttr.needsUpdate = true
-      }
-      if (mesh.userData.recomputeNormals) (mesh.userData.recomputeNormals as () => void)()
-      geo.computeBoundingSphere()
-      geo.computeBoundingBox()
     }
+    uploadAll(pos)
+    if (nrmAttr && (normalsMoved || st.baseNrm)) {
+      if (normalsMoved) {
+        for (let i = 0; i < narr!.length; i += 3) {
+          const l = Math.hypot(narr![i], narr![i + 1], narr![i + 2]) || 1
+          narr![i] /= l
+          narr![i + 1] /= l
+          narr![i + 2] /= l
+        }
+      }
+      uploadAll(nrmAttr)
+    }
+    const recompute = mesh.userData.recomputeNormals as (() => unknown) | undefined
+    if (recompute) recompute()
   }
+
+  private seen: Map<CpuMeshState, Uint8Array> | null = null
 
   private bind(name: string, b: Binding, value: number, opts: Partial<MorphChannel> = {}) {
     let list = this.bindings.get(name)
@@ -507,6 +695,8 @@ export class MorphSet {
 
   private ensureCpu(mesh: THREE.Mesh) {
     if (this.cpu.has(mesh)) return
+    // its vertex buffers change in place: the RTX export keeps a copy to send changes against
+    mesh.userData.cpuMorphs = true
     const geo = mesh.geometry
     for (const name of ['position', 'normal'] as const) {
       const a = geo.attributes[name] as AnyAttribute | undefined
@@ -520,6 +710,8 @@ export class MorphSet {
       basePos: Float32Array.from(pos.array as Float32Array),
       baseNrm: nrm ? Float32Array.from(nrm.array as Float32Array) : null,
       active: new Map(),
+      applied: new Map(),
+      sinceRebuild: 0,
       dirty: false,
     })
     mesh.frustumCulled = false

@@ -17,7 +17,7 @@
     let shown = 0
     for (const ch of set.channels) {
       if (ch.hidden) continue
-      if (onlyActive && ch.value === 0) continue
+      if (onlyActive && ch.value === 0 && set.weightOf(ch.name) === 0) continue
       if (f && !ch.label.toLowerCase().includes(f) && !ch.name.toLowerCase().includes(f)) continue
       if (shown++ >= limit) break
       let g = out.get(ch.group)
@@ -32,8 +32,15 @@
     const set = app.model?.morphs
     if (!set) return { all: 0, active: 0 }
     const visible = set.channels.filter((c) => !c.hidden)
-    return { all: visible.length, active: visible.filter((c) => c.value !== 0).length }
+    return { all: visible.length, active: visible.filter((c) => c.value !== 0 || set.weightOf(c.name) !== 0).length }
   })
+
+  /** The slider's tooltip; a morph a controller moves says where it is applied, past its own dial. */
+  function titleOf(name: string): string {
+    const w = app.model?.morphs.weightOf(name) ?? 0
+    const dial = app.model?.morphs.get(name) ?? 0
+    return Math.abs(w - dial) > 1e-4 ? `${name}: applied at ${w.toFixed(2)} with what drives it` : name
+  }
 
   function set(name: string, v: number) {
     app.model?.morphs.set(name, v)
@@ -49,7 +56,7 @@
   <div class="section sticky">
     <input type="search" placeholder="Search {total.all} morphs" bind:value={filter} />
     <div class="row between">
-      <label class="row muted"><input type="checkbox" bind:checked={onlyActive} /> active only ({total.active})</label>
+      <label class="row muted"><input type="checkbox" bind:checked={onlyActive} /> Active only ({total.active})</label>
       <button
         class="ghost"
         disabled={total.active === 0}
@@ -64,7 +71,7 @@
     <div class="section">
       <h3>{group}</h3>
       {#each channels as ch (ch.name)}
-        <Slider label={ch.label} title={ch.name} value={ch.value} min={ch.min} max={ch.max} oninput={(v) => set(ch.name, v)} />
+        <Slider label={ch.label} title={titleOf(ch.name)} value={ch.value} min={ch.min} max={ch.max} oninput={(v) => set(ch.name, v)} />
       {/each}
     </div>
   {/each}

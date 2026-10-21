@@ -20,6 +20,7 @@
 
 import * as THREE from 'three/webgpu'
 import { parseCachedKtx2, materialTextures } from './Textures'
+import { makeupParam } from '../ipc'
 
 const TICK_MS = 250
 /** Long edge kept for textures nothing on screen uses. */
@@ -30,6 +31,8 @@ const MIN_EDGE = 128
 const MAX_FETCHES = 3
 /** Targets are fitted to this share of the budget, so small camera moves don't flip the bias. */
 const FIT = 0.92
+/** After a failed fetch, the texture keeps what it has this long before it is tried again. */
+const RETRY_MS = 30_000
 
 type Level = { data: Uint8Array; width: number; height: number }
 type Streamed = THREE.Texture & { mipmaps: Level[] }
@@ -50,6 +53,8 @@ interface Entry {
   busy: boolean
   /** Set while the streamer disposes the GPU copy to swap levels, so it isn't untracked. */
   swapping: boolean
+  /** Not raised again before this time (ms): its last fetch failed. */
+  retryAt: number
 }
 
 export interface StreamStats {
@@ -139,13 +144,15 @@ const residentBytes = (e: Entry) => e.texture.mipmaps.reduce((n, m) => n + m.dat
  */
 export function trackTexture(texture: THREE.Texture, url: (max: number) => string, full: { width: number; height: number }, cap: number) {
   if (entries.has(texture)) return
-  const e: Entry = { texture: texture as Streamed, url, fullW: full.width, fullH: full.height, capLevel: 0, wantLevel: 0, targetLevel: 0, busy: false, swapping: false }
+  const e: Entry = { texture: texture as Streamed, url, fullW: full.width, fullH: full.height, capLevel: 0, wantLevel: 0, targetLevel: 0, busy: false, swapping: false, retryAt: 0 }
   e.capLevel = levelForMax(e, cap)
   e.wantLevel = e.targetLevel = residentLevel(e)
   entries.set(texture, e)
   const onDispose = () => {
     if (e.swapping) return
     entries.delete(texture)
+    releaseProxy(e)
+    packed.delete(e)
     texture.removeEventListener('dispose', onDispose)
   }
   texture.addEventListener('dispose', onDispose)
@@ -174,7 +181,24 @@ export function initialTextureSize(cap: number): number {
 
 /** Level each texture went into the path tracer's atlas at. */
 const packed = new Map<Entry, number>()
+/**
+ * The textures handed to the atlas in place of the real ones. The atlas draws them onto its pages,
+ * which gives each a GPU copy: a proxy no longer handed out is disposed, or every repack at a new
+ * level would leave its old copies behind.
+ */
 const proxies = new Map<Entry, { level: number; texture: THREE.CompressedTexture }>()
+
+function releaseProxy(e: Entry) {
+  proxies.get(e)?.texture.dispose()
+  proxies.delete(e)
+}
+
+/** Lets go of everything the path tracer's atlas was given: it is gone. */
+export function releaseAtlasTextures() {
+  for (const p of proxies.values()) p.texture.dispose()
+  proxies.clear()
+  packed.clear()
+}
 
 /**
  * The path tracer's atlas stores textures uncompressed, four times their size here, so it gets
@@ -188,11 +212,12 @@ export function atlasTexture(t: THREE.Texture): THREE.Texture {
   const k = Math.max(e.wantLevel, res)
   packed.set(e, k)
   if (k === res) {
-    proxies.delete(e)
+    releaseProxy(e)
     return t
   }
   const hit = proxies.get(e)
   if (hit?.level === k) return hit.texture
+  releaseProxy(e)
   const mips = (t.mipmaps as Level[]).slice(k - res)
   const p = new THREE.CompressedTexture(mips as never, mips[0].width, mips[0].height, THREE.RGBA_BPTC_Format)
   p.name = t.name
@@ -213,7 +238,7 @@ export function atlasNeedsMoreDetail(): boolean {
   for (const [e, k] of packed) {
     if (entries.get(e.texture) !== e) {
       packed.delete(e)
-      proxies.delete(e)
+      releaseProxy(e)
     } else if (Math.max(e.wantLevel, residentLevel(e)) < k) return true
   }
   return false
@@ -222,20 +247,76 @@ export function atlasNeedsMoreDetail(): boolean {
 /** Whether the streamer manages `t`, i.e. it came from the compressed cache. */
 export const isStreamed = (t: THREE.Texture) => entries.has(t)
 
+/** The cooker's single-image conversions (texcache.rs `Channels`): `ng` a normal map with green
+ * inverted, `mr` a roughness map as metallic-roughness, `bn` a bump map as a normal map. */
+export type CookedVariant = 'ng' | 'mr' | 'bn'
+
 /**
- * The cooked KTX2 of a streamed texture, for the RTX renderer: the cache file's path when its full
- * chain is within `cap`, so the renderer reads it from disk, else the chain trimmed to `cap`. Null
- * for textures the streamer doesn't manage. `channels` asks for a variant converted to glTF's
- * conventions (texcache.rs `Channels`): `ng` a normal map with green inverted, `mr` a roughness
- * map as metallic-roughness.
+ * What the cooker makes of a streamed texture for the export, beyond the texture as loaded.
+ * Other textures named here must be streamed too: the cooker reads them from the same roots.
  */
-export async function cachedKtx2(t: THREE.Texture, cap: number, channels?: 'ng' | 'mr'): Promise<{ path: string } | { bytes: ArrayBuffer } | null> {
+export interface CookOps {
+  ch?: CookedVariant
+  /** A bump map blended onto this normal map. Both must be streamed. Strength is baked into the cook. */
+  bump?: THREE.Texture
+  bumpStrength?: number
+  /** Colour data, whatever the texture was loaded as (a makeup mask standing in for a base map). */
+  srgb?: boolean
+  /** Cutout map whose green becomes the alpha. */
+  alpha?: THREE.Texture
+  /** PBRSkin makeup over the base colour (texcache.rs `Makeup`): the texture itself is the base when `baseIsSource`, else the flat `factor`. */
+  makeup?: { baseIsSource: boolean; factor: [number, number, number]; color: THREE.Texture | null; tint: [number, number, number]; weight: THREE.Texture | null; weightFactor: number }
+}
+
+/** `<rootId>/<path>` of a streamed texture's source, as the cooker resolves it; null for other textures. */
+export function cookPath(t: THREE.Texture): string | null {
   const e = entries.get(t)
   if (!e) return null
-  const url = channels ? `${e.url(cap)}&ch=${channels}` : e.url(cap)
-  const res = await fetch(levelEdge(e, 0) <= cap ? `${url}&path=1` : url)
+  // the URL is <server>/<token>/<rootId>/<encoded path>?...
+  const segments = new URL(e.url(0)).pathname.split('/').filter(Boolean)
+  return segments.length > 2 ? [segments[1], ...segments.slice(2).map(decodeURIComponent)].join('/') : null
+}
+
+/** The query that asks the cooker for `ops`; null when a source isn't streamed. */
+function cookQuery(ops: CookOps): string | null {
+  let q = ops.ch ? `&ch=${ops.ch}` : ''
+  if (ops.bump) {
+    const b = cookPath(ops.bump)
+    if (b === null) return null
+    q += `&bump=${encodeURIComponent(b)}&bs=${ops.bumpStrength ?? 1}`
+  }
+  if (ops.alpha) {
+    const a = cookPath(ops.alpha)
+    if (a === null) return null
+    q += `&alpha=${encodeURIComponent(a)}`
+  }
+  if (ops.makeup) {
+    const mk = ops.makeup
+    const path = (t: THREE.Texture | null) => (t ? cookPath(t) : null)
+    const color = path(mk.color), weight = path(mk.weight)
+    if ((mk.color && color === null) || (mk.weight && weight === null)) return null
+    q += `&mk=${makeupParam({ ...mk, color, weight })}`
+  }
+  return q
+}
+
+/**
+ * The cooked KTX2 of a streamed texture, for the export: the cache file's path when its full
+ * chain is within `cap` (unless `bytesOnly`), so the RTX renderer reads it from disk, else the
+ * chain trimmed to `cap`. Null for textures the streamer doesn't manage, or when `ops` names a
+ * source it doesn't.
+ */
+export async function cachedKtx2(t: THREE.Texture, cap: number, ops: CookOps = {}, bytesOnly = false): Promise<{ path: string } | { bytes: ArrayBuffer } | null> {
+  const e = entries.get(t)
+  if (!e) return null
+  const q = cookQuery(ops)
+  if (q === null) return null
+  let url = e.url(cap) + q
+  if (ops.srgb !== undefined) url = url.replace(/([?&])srgb=\d/, `$1srgb=${+ops.srgb}`)
+  const asPath = !bytesOnly && levelEdge(e, 0) <= cap
+  const res = await fetch(asPath ? `${url}&path=1` : url)
   if (!res.ok) throw new Error(`${t.name}: ${res.status} ${await res.text()}`)
-  return levelEdge(e, 0) <= cap ? { path: await res.text() } : { bytes: await res.arrayBuffer() }
+  return asPath ? { path: await res.text() } : { bytes: await res.arrayBuffer() }
 }
 
 /** Bytes of the full cooked chains within `cap`: what the RTX renderer loads for these textures. */
@@ -274,13 +355,37 @@ function groupInfo(g: THREE.BufferGeometry): GroupInfo[] {
   const total = index ? index.count : (pos?.count ?? 0)
   const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3()
   const box = new THREE.Box3()
+  // plain float attributes and the index are read as arrays: a subdivided figure has a million
+  // triangles, and per-vertex accessors made this a few hundred milliseconds on the page
+  const plain = (a: THREE.BufferAttribute | undefined, size: number) =>
+    !!a && !(a as unknown as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute && a.array instanceof Float32Array && a.itemSize === size && !a.normalized
+  const fast = plain(pos, 3) && (!uv || plain(uv, 2))
   infos = groupsOf(g).map((grp) => {
     const start = Math.max(0, grp.start)
     const end = Math.min(total, start + grp.count)
     box.makeEmpty()
     let worldArea = 0
     let uvArea = 0
-    if (pos) {
+    if (pos && fast) {
+      const p = pos.array as Float32Array, t = uv ? (uv.array as Float32Array) : null, ix = index ? index.array : null
+      let minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity
+      for (let i = start; i + 2 < end; i += 3) {
+        const ia = ix ? ix[i] : i, ib = ix ? ix[i + 1] : i + 1, ic = ix ? ix[i + 2] : i + 2
+        const ax = p[ia * 3], ay = p[ia * 3 + 1], az = p[ia * 3 + 2]
+        const bx = p[ib * 3], by = p[ib * 3 + 1], bz = p[ib * 3 + 2]
+        const cx = p[ic * 3], cy = p[ic * 3 + 1], cz = p[ic * 3 + 2]
+        minX = Math.min(minX, ax, bx, cx), maxX = Math.max(maxX, ax, bx, cx)
+        minY = Math.min(minY, ay, by, cy), maxY = Math.max(maxY, ay, by, cy)
+        minZ = Math.min(minZ, az, bz, cz), maxZ = Math.max(maxZ, az, bz, cz)
+        if (!t) continue
+        const e1x = bx - ax, e1y = by - ay, e1z = bz - az, e2x = cx - ax, e2y = cy - ay, e2z = cz - az
+        const nx = e1y * e2z - e1z * e2y, ny = e1z * e2x - e1x * e2z, nz = e1x * e2y - e1y * e2x
+        worldArea += Math.sqrt(nx * nx + ny * ny + nz * nz) / 2
+        const au = t[ia * 2], av = t[ia * 2 + 1]
+        uvArea += Math.abs((t[ib * 2] - au) * (t[ic * 2 + 1] - av) - (t[ic * 2] - au) * (t[ib * 2 + 1] - av)) / 2
+      }
+      if (maxX >= minX) box.set(new THREE.Vector3(minX, minY, minZ), new THREE.Vector3(maxX, maxY, maxZ))
+    } else if (pos) {
       for (let i = start; i + 2 < end; i += 3) {
         const ia = index ? index.getX(i) : i, ib = index ? index.getX(i + 1) : i + 1, ic = index ? index.getX(i + 2) : i + 2
         a.fromBufferAttribute(pos, ia)
@@ -346,7 +451,7 @@ export class TextureStreamer {
     if (now - this.last < TICK_MS || entries.size === 0) return
     this.last = now
     this.measure()
-    this.plan()
+    this.plan(now)
   }
 
   stats(): StreamStats {
@@ -396,7 +501,8 @@ export class TextureStreamer {
         for (const t of texs) {
           const e = entries.get(t)
           if (!e) continue
-          const edge = need * Math.max(t.repeat.x, t.repeat.y, 1)
+          // uvTiling: a layer that tiles the texture in its shader node (PBRSkin detail)
+          const edge = need * Math.max(t.repeat.x, t.repeat.y, t.userData.uvTiling ?? 1, 1)
           if (edge > (want.get(e) ?? 0)) want.set(e, edge)
         }
       }
@@ -408,7 +514,7 @@ export class TextureStreamer {
   }
 
   /** Fits the targets to the budget, then lowers or raises textures towards them. */
-  private plan() {
+  private plan(now: number) {
     const all = [...entries.values()]
     const floorOf = (e: Entry) => Math.max(e.wantLevel, levelWithAtLeast(e, MIN_EDGE))
     const target = (e: Entry, bias: number) => {
@@ -428,7 +534,7 @@ export class TextureStreamer {
     let resident = 0
     for (const e of all) resident += residentBytes(e)
     const short = all
-      .filter((e) => !e.busy && residentLevel(e) > e.targetLevel)
+      .filter((e) => !e.busy && now >= e.retryAt && residentLevel(e) > e.targetLevel)
       .sort((x, y) => residentLevel(y) - y.targetLevel - (residentLevel(x) - x.targetLevel))
     let needed = 0
     for (const e of short) needed += chainBytes(e, e.targetLevel) - residentBytes(e)
@@ -453,7 +559,7 @@ export class TextureStreamer {
       const grow = chainBytes(e, e.targetLevel) - residentBytes(e)
       if (resident + grow > room) continue
       resident += grow
-      this.raise(e, e.targetLevel)
+      this.raise(e, e.targetLevel, now)
     }
   }
 
@@ -464,7 +570,7 @@ export class TextureStreamer {
     this.swap(e, (e.texture.mipmaps as Level[]).slice(drop))
   }
 
-  private raise(e: Entry, k: number) {
+  private raise(e: Entry, k: number, now: number) {
     e.busy = true
     this.inFlight++
     fetch(e.url(levelEdge(e, k)))
@@ -474,7 +580,11 @@ export class TextureStreamer {
         // unloaded while it was fetched
         if (entries.get(e.texture) === e) this.swap(e, levels.mipmaps)
       })
-      .catch((err) => console.warn(`[texstream] ${e.texture.name}: ${(err as Error).message ?? err}`))
+      .catch((err) => {
+        // it keeps what it has for a while, rather than being fetched again every tick
+        e.retryAt = now + RETRY_MS
+        console.warn(`[texstream] ${e.texture.name}: ${(err as Error).message ?? err}; trying again in ${RETRY_MS / 1000} s`)
+      })
       .finally(() => {
         e.busy = false
         this.inFlight--

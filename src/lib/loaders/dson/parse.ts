@@ -2,9 +2,14 @@
 // gzip-compressed, and reference each other with URIs like
 //   /data/DAZ%203D/Genesis%209/Base/Genesis9.dsf#Genesis9
 // which resolve against the content library root. "#id" alone refers to the same file.
+//
+// Files are parsed in workers; their bulk numeric tables arrive packed (rows.ts), so code that
+// reads vertices, polygons, deltas, weights or UVs goes through rows().
 
 import type { AssetSource } from '../../ipc'
 import type { LoadTimer } from '../../perf'
+import { parseDson } from '../../workers/dson'
+import { putTables } from './rows'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export type Json = any
@@ -73,13 +78,13 @@ export class DsonStore {
       throw new MissingFileError(file)
     }
     if (!res.ok) throw new Error(`${file}: HTTP ${res.status}`)
-    let bytes = new Uint8Array(await res.arrayBuffer())
-    if (bytes[0] === 0x1f && bytes[1] === 0x8b) {
-      const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))
-      bytes = new Uint8Array(await new Response(stream).arrayBuffer())
-    }
+    // decompressed and parsed in a worker, which takes the bulk tables out as typed arrays (rows.ts):
+    // this thread parses only the rest
+    const { text, tables, ms } = await parseDson(new Uint8Array(await res.arrayBuffer()))
+    this.timer?.add('parse in worker', ms)
     const t = performance.now()
-    const doc = JSON.parse(new TextDecoder().decode(bytes))
+    const doc = JSON.parse(text)
+    putTables(doc, tables)
     this.timer?.add('json parse', performance.now() - t)
     return doc
   }

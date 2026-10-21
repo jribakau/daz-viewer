@@ -6,8 +6,12 @@
   import { uninstallAsset, extOf, type AssetPackage } from '../lib/ipc'
   import { loadLibraryItem, loadPath, chooseLibraryRoot, pickArchivesToInstall, pickFolderToInstall, assetsChanged } from '../lib/actions'
   import { baseProductFor, productsFor } from '../lib/loaders/dson/products'
+  import { fitColumns, gridWindow } from './virtualGrid'
 
-  const MAX_SHOWN = 600
+  // The grid renders only the rows in view (virtualGrid.ts): a DAZ library lists tens of thousands
+  // of items. Its columns are set here rather than by CSS auto-fill, so both agree on the count.
+  const CARD_MIN = 120
+  const GAP = 10
 
   let showMissing = $state(false)
 
@@ -50,6 +54,50 @@
   const shown = $derived.by(() => {
     const f = L.filter.trim().toLowerCase()
     return scoped.filter((e) => (!L.figure || e.figure === L.figure) && (!L.category || e.category === L.category) && (!f || e.haystack.includes(f)))
+  })
+
+  let scroller = $state<HTMLElement>()
+  let grid = $state<HTMLElement>()
+  let gridWidth = $state(0)
+  /** A card's height plus the gap, measured from a rendered card (cards are all one height). */
+  let pitch = $state(0)
+  /** How far the viewport's top is below the grid's top edge. */
+  let top = $state(0)
+  let viewHeight = $state(0)
+  const columns = $derived(fitColumns(gridWidth, CARD_MIN, GAP))
+  // until a card has been measured: square thumbnails plus about two lines of text
+  const estimate = $derived((gridWidth - (columns - 1) * GAP) / columns + 70 + GAP)
+  const win = $derived(gridWindow(shown.length, columns, pitch || estimate, top, viewHeight))
+
+  function measure() {
+    if (!scroller || !grid) return
+    top = scroller.getBoundingClientRect().top - grid.getBoundingClientRect().top
+    viewHeight = scroller.clientHeight
+    gridWidth = grid.clientWidth
+    const card = grid.querySelector<HTMLElement>('.item')
+    if (card) pitch = card.offsetHeight + GAP
+  }
+
+  $effect(() => {
+    const s = scroller
+    const g = grid
+    if (!s || !g) return
+    // the grid resizes with the window and when its rows change; the section when banners come and go
+    const ro = new ResizeObserver(measure)
+    ro.observe(s)
+    ro.observe(g)
+    s.addEventListener('scroll', measure, { passive: true })
+    measure()
+    return () => {
+      ro.disconnect()
+      s.removeEventListener('scroll', measure)
+    }
+  })
+
+  // a new search or filter starts at the top of its results
+  $effect(() => {
+    void [L.filter, L.figure, L.category, scope]
+    untrack(() => scroller?.scrollTo({ top: 0 }))
   })
 
   // a package that was uninstalled falls back to the installed list
@@ -193,7 +241,7 @@
         {/each}
       </aside>
 
-      <section>
+      <section bind:this={scroller}>
         {#if install}
           <div class="install" class:running={install.running}>
             <div class="row">
@@ -330,25 +378,30 @@
               <button class="chip" class:on={L.category === c} onclick={() => (L.category = c)}>{c} <span class="muted">{n.toLocaleString()}</span></button>
             {/each}
           </div>
-          <div class="grid">
-            {#each shown.slice(0, MAX_SHOWN) as e (e.key)}
+          <div
+            class="grid"
+            bind:this={grid}
+            style:grid-template-columns="repeat({columns}, minmax(0, 1fr))"
+            style:gap="{GAP}px"
+            style:padding-top="{win.before}px"
+            style:padding-bottom="{win.after}px"
+          >
+            {#each shown.slice(win.start, win.end) as e (e.key)}
               <button class="item" class:worn={worn.has(e.path.toLowerCase())} onclick={(ev) => pick(e, ev)} title={`${e.name}
 ${sourceOf(e)}
 ${e.path}`}>
                 {#if worn.has(e.path.toLowerCase())}<span class="badge">Wearing</span>{/if}
                 {#if e.thumb}
-                  <img src={e.thumb} alt="" loading="lazy" />
+                  <img src={e.thumb} alt="" loading="lazy" decoding="async" />
                 {:else}
                   <div class="noimg">{extOf(e.path).toUpperCase()}</div>
                 {/if}
                 <span class="name">{e.name}</span>
                 <span class="cat muted">{e.label}</span>
               </button>
-            {:else}
-              <p class="muted">Nothing matches.</p>
             {/each}
+            {#if !shown.length}<p class="muted">Nothing matches.</p>{/if}
           </div>
-          {#if shown.length > MAX_SHOWN}<p class="muted more">Showing {MAX_SHOWN} of {shown.length.toLocaleString()}. Narrow the search to see more.</p>{/if}
         {/if}
       </section>
     </div>
@@ -649,8 +702,6 @@ ${e.path}`}>
 
   .grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
-    gap: 10px;
     align-content: start;
   }
 
@@ -696,6 +747,14 @@ ${e.path}`}>
   .name {
     font-size: 12px;
     line-height: 1.25;
+    /* two lines at most, and room for two always: the virtual grid needs every card one height */
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    height: 2.5em;
   }
 
   .cat {
@@ -703,10 +762,6 @@ ${e.path}`}>
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-
-  .more {
-    margin: 0;
   }
 
   .empty {

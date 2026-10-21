@@ -1,6 +1,7 @@
 <script lang="ts">
   // Export: an image at any resolution from the current renderer, or the model as GLB.
   import { app } from '../lib/state/app.svelte'
+  import Slider from './Slider.svelte'
   import { rtx } from '../lib/rtx/rtx.svelte'
   import { inTauri, type ExportImageSettings } from '../lib/ipc'
   import { saveBlob, saveRtxImage, exportModel, exportBaseName, timestamp } from '../lib/actions'
@@ -177,7 +178,7 @@
               <span class="muted">×</span>
               <input type="number" min="16" max={maxSize} value={size.h} onchange={(e) => setHeight(+e.currentTarget.value)} disabled={running} aria-label="Height" />
             </div>
-            <label class="lock" title="Keep the aspect ratio when editing one side"><input type="checkbox" bind:checked={lockAspect} disabled={running} /> lock</label>
+            <label class="lock" title="Keep the aspect ratio when editing one side"><input type="checkbox" bind:checked={lockAspect} disabled={running} /> Lock</label>
           </div>
           <label class="field">
             <span>Format</span>
@@ -187,11 +188,7 @@
             <span></span>
           </label>
           {#if format !== 'png'}
-            <label class="field">
-              <span>Quality</span>
-              <input type="range" min="0.5" max="1" step="0.01" bind:value={quality} disabled={running} />
-              <output>{Math.round(quality * 100)}</output>
-            </label>
+            <Slider label="Quality" value={Math.round(quality * 100)} min={50} max={100} step={1} digits={0} disabled={running} oninput={(v) => (quality = v / 100)} />
           {/if}
 
           <p class="muted small">{how} The framing follows the image's aspect ratio around the current camera; the grid and selection box are left out. {megapixels.toFixed(1)} MP.</p>

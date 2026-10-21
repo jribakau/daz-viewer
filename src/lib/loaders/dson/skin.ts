@@ -5,6 +5,8 @@
 import * as THREE from 'three/webgpu'
 import { vec3Channel, type Json } from './parse'
 import type { DsonMesh } from './geometry'
+import { meshWorker } from '../../workers/mesh'
+import { cell, rows } from './rows'
 
 export interface Rig {
   root: THREE.Bone
@@ -31,6 +33,10 @@ export interface JointData {
   rotationOrder: string
   /** Joint centre in the figure's rest pose (cm), after any character shape moved it. */
   center: [number, number, number]
+  /** The centre in the bone's own file, before a worn item took the figure's centres. */
+  centerAuthored?: [number, number, number]
+  /** The centre the figure loaded with, before shape formulas moved it in the viewer. */
+  centerBase?: [number, number, number]
   endPoint: [number, number, number]
   rotation: JointChannel[]
   translation: JointChannel[]
@@ -64,7 +70,8 @@ export function buildRig(nodeLibrary: Json[], centers?: Map<string, [number, num
   for (const n of nodes) {
     const b = new THREE.Bone()
     b.name = n.name ?? n.id
-    const [x, y, z] = centers?.get(n.id) ?? vec3Channel(n.center_point)
+    const authored = vec3Channel(n.center_point)
+    const [x, y, z] = centers?.get(n.id) ?? authored
     pivots.set(n.id, new THREE.Vector3(x, y, z))
     const general = n.general_scale ? [{ ...n.general_scale, id: 'general' }] : []
     const data: JointData = {
@@ -73,6 +80,7 @@ export function buildRig(nodeLibrary: Json[], centers?: Map<string, [number, num
       orientation: vec3Channel(n.orientation),
       rotationOrder: n.rotation_order ?? 'XYZ',
       center: [x, y, z],
+      centerAuthored: authored,
       endPoint: vec3Channel(n.end_point),
       rotation: jointChannels(n.rotation, 0),
       translation: jointChannels(n.translation, 0),
@@ -100,17 +108,19 @@ export function buildRig(nodeLibrary: Json[], centers?: Map<string, [number, num
 }
 
 /**
- * Builds skinIndex / skinWeight attributes from a DSON skin binding. Keeps the four strongest
- * influences per vertex and renormalises. Returns the bone order used by the attributes.
+ * Builds skinIndex / skinWeight attributes from a DSON skin binding: the four strongest influences
+ * per vertex, renormalised, refined in the mesh worker when the mesh is subdivided. Returns the
+ * bone order used by the attributes.
  */
-export function applySkin(mesh: DsonMesh, skin: Json, rig: Rig): THREE.Bone[] | null {
+export async function applySkin(mesh: DsonMesh, skin: Json, rig: Rig): Promise<THREE.Bone[] | null> {
   const joints = (skin?.joints ?? []) as Json[]
   if (!joints.length) return null
   const nv = mesh.dsonVertexCount
   const order: THREE.Bone[] = []
   const boneIndex = new Map<THREE.Bone, number>()
-  // up to 8 candidates per vertex, pruned to 4 later
-  const cand: [number, number][][] = Array.from({ length: nv }, () => [])
+  // influences per cage vertex, gathered as (vertex, bone, weight) and sorted into rows below
+  const counts = new Int32Array(nv + 1)
+  const entries: number[] = []
 
   for (const j of joints) {
     const id = decodeURIComponent(String(j.node ?? j.id).split('#').pop() ?? '')
@@ -122,41 +132,46 @@ export function applySkin(mesh: DsonMesh, skin: Json, rig: Rig): THREE.Bone[] | 
       order.push(bone)
       boneIndex.set(bone, bi)
     }
-    let pairs = j.node_weights?.values as [number, number][] | undefined
-    if (!pairs && j.local_weights) {
+    const add = (v: number, w: number) => {
+      if (v >= 0 && v < nv && w > 0) {
+        counts[v + 1]++
+        entries.push(v, bi, w)
+      }
+    }
+    if (j.node_weights?.values) {
+      const pairs = rows(j.node_weights.values)
+      for (let i = 0; i < pairs.count; i++) add(cell(pairs, i, 0), cell(pairs, i, 1))
+    } else if (j.local_weights) {
       // TriAx (Genesis 2) fallback: take the strongest axis weight per vertex
       const acc = new Map<number, number>()
       for (const axis of ['x', 'y', 'z']) {
-        for (const [v, w] of (j.local_weights[axis]?.values ?? []) as [number, number][]) acc.set(v, Math.max(acc.get(v) ?? 0, w))
+        const pairs = rows(j.local_weights[axis]?.values)
+        for (let i = 0; i < pairs.count; i++) {
+          const v = cell(pairs, i, 0)
+          acc.set(v, Math.max(acc.get(v) ?? 0, cell(pairs, i, 1)))
+        }
       }
-      pairs = [...acc.entries()]
-    }
-    for (const [v, w] of pairs ?? []) {
-      if (v >= 0 && v < nv && w > 0) cand[v].push([bi, w])
+      for (const [v, w] of acc) add(v, w)
     }
   }
   if (!order.length) return null
-
-  const count = mesh.dsonIndex.length
-  const skinIndex = new Uint16Array(count * 4)
-  const skinWeight = new Float32Array(count * 4)
-  const rootIdx = boneIndex.get(rig.root) ?? 0
-  for (let i = 0; i < count; i++) {
-    const c = cand[mesh.dsonIndex[i]]
-    if (c.length > 4) c.sort((a, b) => b[1] - a[1])
-    let sum = 0
-    for (let k = 0; k < 4 && k < c.length; k++) sum += c[k][1]
-    if (sum <= 0) {
-      skinIndex[i * 4] = rootIdx
-      skinWeight[i * 4] = 1
-      continue
-    }
-    for (let k = 0; k < 4 && k < c.length; k++) {
-      skinIndex[i * 4 + k] = c[k][0]
-      skinWeight[i * 4 + k] = c[k][1] / sum
-    }
+  for (let v = 0; v < nv; v++) counts[v + 1] += counts[v]
+  const fill = counts.slice(0, nv)
+  const bone = new Int32Array(entries.length / 3)
+  const weight = new Float32Array(entries.length / 3)
+  for (let i = 0; i < entries.length; i += 3) {
+    const at = fill[entries[i]]++
+    bone[at] = entries[i + 1]
+    weight[at] = entries[i + 2]
   }
-  mesh.geometry.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(skinIndex, 4))
-  mesh.geometry.setAttribute('skinWeight', new THREE.Float32BufferAttribute(skinWeight, 4))
+  // copied before the worker takes the buffers. Fitting reads the cage weights after subdivision.
+  mesh.cageSkin = { start: counts.slice(), bone: bone.slice(), weight: weight.slice(), bones: order }
+  const { skinIndex, skinWeight } = await meshWorker.call(
+    'skin',
+    { key: mesh.meshKey, start: counts, bone, weight, rootBone: boneIndex.get(rig.root) ?? 0 },
+    [counts.buffer, bone.buffer, weight.buffer],
+  )
+  mesh.geometry.setAttribute('skinIndex', new THREE.BufferAttribute(skinIndex, 4))
+  mesh.geometry.setAttribute('skinWeight', new THREE.BufferAttribute(skinWeight, 4))
   return order
 }

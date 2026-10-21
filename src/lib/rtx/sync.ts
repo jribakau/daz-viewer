@@ -6,11 +6,15 @@
 //
 // Rate: edits are coalesced per target (latest state wins) and sent as one batch per frame, with
 // at most one call in flight, so a slider drag costs one round trip per frame at most.
+//
+// CPU-morphed vertices (DAZ shapes, joint correctives) go as the vertices that differ from what
+// the renderer has: the export's copy (RtxIdentity.vertices), kept up to date as edits are sent.
+// A slider or a joint touches a region of the mesh, so this is a small part of the buffer.
 
 import * as THREE from 'three/webgpu'
 import { edits, type Edit } from '../state/edits'
 import { liveMaterial } from './material'
-import type { RtxIdentity } from './export'
+import { sunRadiusKm, type RtxIdentity } from './export'
 import type { Viewer } from '../viewer/Viewer'
 
 type Op = Record<string, unknown> & { op: string }
@@ -18,6 +22,11 @@ type Call = (tool: string, args: Record<string, unknown>) => Promise<string>
 
 /** Above this many bytes of positions a CPU morph is sent without normals (half the payload). */
 const NORMALS_LIMIT = 8 * 1024 * 1024
+/**
+ * Above this share of vertices changed, the whole buffer goes instead of the changed ones: a
+ * listed vertex costs its index on top of its values.
+ */
+const SPARSE_LIMIT = 0.7
 
 export interface SyncStats {
   calls: number
@@ -26,8 +35,14 @@ export interface SyncStats {
   lastError: string | null
 }
 
-function base64(a: Float32Array): string {
-  const u = new Uint8Array(a.buffer, a.byteOffset, a.byteLength)
+/**
+ * The bytes of `a` as base64, which the renderer's JSON tools take. Natively where the webview has
+ * Uint8Array.prototype.toBase64 (current WebView2 and Safari): a whole figure's vertices, 2.8 MB,
+ * take 1.7 ms instead of 22, at up to one batch a frame while a slider moves.
+ */
+export function base64(a: Float32Array | Uint32Array): string {
+  const u = new Uint8Array(a.buffer, a.byteOffset, a.byteLength) as Uint8Array & { toBase64?(): string }
+  if (u.toBase64) return u.toBase64()
   let s = ''
   for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000) as unknown as number[])
   return btoa(s)
@@ -45,6 +60,22 @@ function packed(attr: THREE.BufferAttribute | THREE.InterleavedBufferAttribute):
     out[i * 3 + 2] = attr.getZ(i)
   }
   return out
+}
+
+/**
+ * Vertices whose position or normal differs between `a` and `b` (xyz each). Normals count too: a
+ * morph re-welds the normals of vertices next to the ones it moves.
+ */
+export function changedVertices(aPos: Float32Array, bPos: Float32Array, aNrm: Float32Array | null, bNrm: Float32Array | null): Uint32Array {
+  const n = bPos.length / 3
+  const out = new Uint32Array(n)
+  let count = 0
+  const withNormals = !!aNrm && !!bNrm
+  for (let v = 0, i = 0; v < n; v++, i += 3) {
+    if (aPos[i] !== bPos[i] || aPos[i + 1] !== bPos[i + 1] || aPos[i + 2] !== bPos[i + 2] || (withNormals && (aNrm![i] !== bNrm![i] || aNrm![i + 1] !== bNrm![i + 1] || aNrm![i + 2] !== bNrm![i + 2])))
+      out[count++] = v
+  }
+  return out.slice(0, count)
 }
 
 function trs(o: THREE.Object3D): Op {
@@ -69,6 +100,10 @@ export class RtxSync {
   private scheduled = false
   private unsubscribe: (() => void) | null = null
   private structureAsked = false
+  /** The renderer takes the changed vertices only (set_vertices with indices); off for a renderer that predates it. */
+  private sparse = true
+  /** The mesh each set_vertices op was made for, to resend it in full when the renderer refuses. */
+  private opMesh = new WeakMap<Op, THREE.Mesh>()
 
   /** `onStructure` is asked for a full re-export when an edit can't be sent live. */
   constructor(
@@ -95,6 +130,11 @@ export class RtxSync {
     }
 
     for (const id of hiddenIds) this.queue(`vis:${id}`, () => ({ op: 'set_node', id, visible: false }))
+    // shapes changed while the scene was exported and loaded: their vertices go now
+    viewer.model?.root.traverse((o) => {
+      const mesh = o as THREE.Mesh
+      if (mesh.isMesh && identity.vertices.has(mesh.geometry.uuid)) this.queue(`verts:${mesh.geometry.uuid}`, () => this.verticesOp(mesh))
+    })
     if (viewer.animator.hasClips && viewer.animator.state.current >= 0) this.queue('anim', () => this.animationOp())
     this.schedule()
   }
@@ -168,11 +208,47 @@ export class RtxSync {
     this.onStructure(reason)
   }
 
-  private verticesOp(mesh: THREE.Mesh): Op {
+  /**
+   * The mesh's vertices for the renderer: the ones that differ from what it has, or all of them
+   * when most changed or nothing is known of its copy. Null when nothing changed.
+   */
+  private verticesOp(mesh: THREE.Mesh): Op | null {
     const g = mesh.geometry
     const positions = packed(g.attributes.position)
-    const op: Op = { op: 'set_vertices', id: g.uuid, positions: base64(positions) }
-    if (g.attributes.normal && positions.byteLength <= NORMALS_LIMIT) op.normals = base64(packed(g.attributes.normal))
+    const normals = g.attributes.normal ? packed(g.attributes.normal) : null
+    const has = this.identity?.vertices.get(g.uuid)
+    let op: Op
+    if (this.sparse && has && has.positions.length === positions.length && (!normals || has.normals?.length === normals.length)) {
+      const changed = changedVertices(has.positions, positions, has.normals, normals)
+      if (!changed.length) return null
+      // past the limit, or too many to carry their normals: the whole buffer
+      if (changed.length > (positions.length / 3) * SPARSE_LIMIT || (normals && changed.length * 12 > NORMALS_LIMIT)) op = this.wholeOp(g.uuid, positions, normals)
+      else {
+        const pos = new Float32Array(changed.length * 3)
+        const nrm = normals ? new Float32Array(changed.length * 3) : null
+        changed.forEach((v, k) => {
+          for (let c = 0; c < 3; c++) {
+            pos[k * 3 + c] = has.positions[v * 3 + c] = positions[v * 3 + c]
+            if (nrm) nrm[k * 3 + c] = has.normals![v * 3 + c] = normals![v * 3 + c]
+          }
+        })
+        op = { op: 'set_vertices', id: g.uuid, indices: base64(changed), positions: base64(pos) }
+        if (nrm) op.normals = base64(nrm)
+      }
+    } else op = this.wholeOp(g.uuid, positions, normals)
+    this.opMesh.set(op, mesh)
+    return op
+  }
+
+  /** Every vertex, which also becomes what the renderer is known to have. */
+  private wholeOp(uuid: string, positions: Float32Array, normals: Float32Array | null): Op {
+    const op: Op = { op: 'set_vertices', id: uuid, positions: base64(positions) }
+    const sendNormals = !!normals && positions.byteLength <= NORMALS_LIMIT
+    if (sendNormals) op.normals = base64(normals!)
+    const has = this.identity?.vertices.get(uuid)
+    // normals that don't go keep whatever the renderer had, so the copy is only known when they do
+    if (has && (sendNormals || !normals)) this.identity!.vertices.set(uuid, { positions: positions.slice(), normals: sendNormals ? normals!.slice() : null })
+    else this.identity?.vertices.delete(uuid)
     return op
   }
 
@@ -206,7 +282,13 @@ export class RtxSync {
     const m = new THREE.Matrix4().lookAt(sun.position, sun.target.position, sun.up)
     const q = new THREE.Quaternion().setFromRotationMatrix(m)
     return [
-      { op: 'set_light', id, color: [sun.color.r, sun.color.g, sun.color.b], intensity: sun.visible && !viewer.sceneLightsOnly ? sun.intensity : 0 },
+      {
+        op: 'set_light',
+        id,
+        color: [sun.color.r, sun.color.g, sun.color.b],
+        intensity: sun.visible && !viewer.sceneLightsOnly ? sun.intensity : 0,
+        radius: sunRadiusKm(viewer.lighting.state.sunShadowSoftness),
+      },
       { op: 'set_node', id, translation: sun.position.toArray(), rotation: [q.x, q.y, q.z, q.w] },
     ]
   }
@@ -240,6 +322,17 @@ export class RtxSync {
         try {
           const res = JSON.parse(await this.call('vk_gltf_edit', { ops })) as { results: { ok: boolean; error?: string }[] }
           const failures = res.results.map((r, i) => (r.ok ? null : `${ops[i].op}: ${r.error}`)).filter(Boolean) as string[]
+          // a vertex edit that didn't land leaves the renderer's copy unknown: the next goes whole
+          res.results.forEach((r, i) => {
+            const mesh = r.ok ? undefined : this.opMesh.get(ops[i])
+            if (!mesh) return
+            this.identity?.vertices.delete(mesh.geometry.uuid)
+            // a renderer built before sparse vertex edits reads the listed vertices as the whole mesh
+            if (ops[i].indices && /vertices, got/.test(r.error ?? '')) {
+              this.sparse = false
+              this.queue(`verts:${mesh.geometry.uuid}`, () => this.verticesOp(mesh))
+            }
+          })
           if (failures.length) {
             this.stats.failed += failures.length
             this.stats.lastError = failures[0]
