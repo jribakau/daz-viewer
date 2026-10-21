@@ -1,0 +1,112 @@
+// Live vertex edits to the RTX renderer: only the vertices that differ from the renderer's copy
+// go, the copy follows what was sent, and a renderer that predates sparse edits gets whole buffers.
+
+import { beforeAll, describe, expect, it } from 'vitest'
+import * as THREE from 'three/webgpu'
+import { RtxSync, changedVertices } from '../../src/lib/rtx/sync'
+import { edits } from '../../src/lib/state/edits'
+import type { RtxIdentity } from '../../src/lib/rtx/export'
+import type { Viewer } from '../../src/lib/viewer/Viewer'
+
+beforeAll(() => {
+  ;(globalThis as { requestAnimationFrame?: unknown }).requestAnimationFrame ??= (f: () => void) => setTimeout(f, 0)
+})
+
+const decode = (s: string, T: typeof Float32Array | typeof Uint32Array) => {
+  const bin = atob(s)
+  const bytes = new Uint8Array(bin.length)
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+  return new T(bytes.buffer)
+}
+
+function setup(renderer: (op: Record<string, unknown>) => { ok: boolean; error?: string }) {
+  const n = 1000
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3).map((_, i) => i * 0.01), 3))
+  geometry.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(n * 3).fill(0.5), 3))
+  const mesh = new THREE.Mesh(geometry)
+  const root = new THREE.Group().add(mesh)
+  const identity: RtxIdentity = {
+    nodes: new Set(),
+    materials: new Set(),
+    geometries: new Set([geometry.uuid]),
+    vertices: new Map([[geometry.uuid, { positions: (geometry.attributes.position.array as Float32Array).slice(), normals: (geometry.attributes.normal.array as Float32Array).slice() }]]),
+    sunId: null,
+    floorId: null,
+    floorMaterialId: null,
+  }
+  const sent: Record<string, unknown>[] = []
+  const sync = new RtxSync(
+    async (tool, args) => {
+      if (tool === 'vk_gltf_scene_info') return JSON.stringify({ nodes: [] })
+      const ops = args.ops as Record<string, unknown>[]
+      sent.push(...ops)
+      return JSON.stringify({ results: ops.map(renderer) })
+    },
+    () => {},
+  )
+  const viewer = { model: { root }, animator: { hasClips: false, state: { current: -1 } } } as unknown as Viewer
+  return { mesh, identity, sync, sent, viewer }
+}
+
+const settle = () => new Promise((r) => setTimeout(r, 30))
+
+describe('RTX vertex sync', () => {
+  it('lists the vertices whose position or normal changed', () => {
+    const a = new Float32Array(12), b = a.slice(), an = new Float32Array(12), bn = an.slice()
+    b[4] = 1
+    bn[11] = 1
+    expect(Array.from(changedVertices(a, b, an, bn))).toEqual([1, 3])
+  })
+
+  it('sends only the changed vertices, then nothing when nothing changed', async () => {
+    const { mesh, identity, sync, sent, viewer } = setup(() => ({ ok: true }))
+    await sync.attach(viewer, identity, [])
+    await settle()
+    expect(sent.filter((o) => o.op === 'set_vertices')).toEqual([])
+    const pos = mesh.geometry.attributes.position.array as Float32Array
+    pos[30] += 1
+    pos[31 * 3 + 2] -= 2
+    ;(mesh.geometry.attributes.normal.array as Float32Array)[40 * 3] = 0.9
+    edits.emit({ type: 'morph', meshes: [mesh] })
+    await settle()
+    const op = sent.find((o) => o.op === 'set_vertices')!
+    expect(Array.from(decode(op.indices as string, Uint32Array))).toEqual([10, 31, 40])
+    const p = decode(op.positions as string, Float32Array)
+    expect(p[0]).toBeCloseTo(pos[30])
+    expect(p[3 * 1 + 2]).toBeCloseTo(pos[31 * 3 + 2])
+    // the copy follows: the same state again sends nothing
+    sent.length = 0
+    edits.emit({ type: 'morph', meshes: [mesh] })
+    await settle()
+    expect(sent.filter((o) => o.op === 'set_vertices')).toEqual([])
+    sync.detach()
+  })
+
+  it('sends the whole buffer when most of it changed', async () => {
+    const { mesh, identity, sync, sent, viewer } = setup(() => ({ ok: true }))
+    await sync.attach(viewer, identity, [])
+    const pos = mesh.geometry.attributes.position.array as Float32Array
+    for (let i = 0; i < pos.length; i++) pos[i] += 0.5
+    edits.emit({ type: 'morph', meshes: [mesh] })
+    await settle()
+    const op = sent.find((o) => o.op === 'set_vertices')!
+    expect(op.indices).toBeUndefined()
+    expect(decode(op.positions as string, Float32Array).length).toBe(pos.length)
+    sync.detach()
+  })
+
+  it('falls back to whole buffers for a renderer without sparse edits', async () => {
+    const { mesh, identity, sync, sent, viewer } = setup((op) => (op.indices ? { ok: false, error: 'primitive has 1000 vertices, got 1' } : { ok: true }))
+    await sync.attach(viewer, identity, [])
+    ;(mesh.geometry.attributes.position.array as Float32Array)[0] = 7
+    edits.emit({ type: 'morph', meshes: [mesh] })
+    await settle()
+    await settle()
+    const verts = sent.filter((o) => o.op === 'set_vertices')
+    expect(verts.length).toBe(2)
+    expect(verts[0].indices).toBeDefined()
+    expect(verts[1].indices).toBeUndefined()
+    sync.detach()
+  })
+})

@@ -617,6 +617,8 @@ export class MorphSet {
 
   private ensureCpu(mesh: THREE.Mesh) {
     if (this.cpu.has(mesh)) return
+    // its vertex buffers change in place: the RTX export keeps a copy to send changes against
+    mesh.userData.cpuMorphs = true
     const geo = mesh.geometry
     for (const name of ['position', 'normal'] as const) {
       const a = geo.attributes[name] as AnyAttribute | undefined

@@ -367,6 +367,11 @@ export interface RtxIdentity {
   materials: Set<string>
   /** Geometry uuid of each exported mesh; all primitives of the mesh share it. */
   geometries: Set<string>
+  /**
+   * The vertices the renderer loaded, per geometry uuid, for meshes the viewer morphs on the CPU:
+   * live edits send only what differs from these (sync.ts), and keep them up to date.
+   */
+  vertices: Map<string, { positions: Float32Array; normals: Float32Array | null }>
   sunId: string | null
   floorId: string | null
   floorMaterialId: string | null
@@ -448,7 +453,7 @@ async function exportNow(viewer: Viewer, onProgress: ((msg: string) => void) | u
   const parents: { obj: THREE.Object3D; parent: THREE.Object3D | null }[] = []
   const shown: THREE.Object3D[] = [] // hidden in the viewer, made visible for the export
   const tagged: { userData: Record<string, unknown> }[] = []
-  const identity: RtxIdentity = { nodes: new Set(), materials: new Set(), geometries: new Set(), sunId: null, floorId: null, floorMaterialId: null }
+  const identity: RtxIdentity = { nodes: new Set(), materials: new Set(), geometries: new Set(), vertices: new Map(), sunId: null, floorId: null, floorMaterialId: null }
   const hiddenIds: string[] = []
   try {
     if (model) {
@@ -535,6 +540,20 @@ async function exportNow(viewer: Viewer, onProgress: ((msg: string) => void) | u
         identity.geometries.add(g.userData.fvId as string)
       }
     })
+    // what the file holds of every CPU-morphed mesh, copied right before it is written
+    if (forRtx) {
+      root.traverse((o) => {
+        const mesh = o as THREE.Mesh
+        if (!mesh.isMesh || !mesh.geometry?.userData.fvId || mesh.geometry.morphAttributes.position?.length) return
+        const pos = mesh.geometry.attributes.position as THREE.BufferAttribute
+        const nrm = mesh.geometry.attributes.normal as THREE.BufferAttribute | undefined
+        if (!(pos?.array instanceof Float32Array) || pos.itemSize !== 3 || !mesh.userData.cpuMorphs) return
+        identity.vertices.set(mesh.geometry.userData.fvId as string, {
+          positions: pos.array.slice(0, pos.count * 3),
+          normals: nrm?.array instanceof Float32Array && nrm.itemSize === 3 ? nrm.array.slice(0, nrm.count * 3) : null,
+        })
+      })
+    }
     if (identity.floorId) identity.nodes.add(identity.floorId)
 
     onProgress?.('Encoding textures')
