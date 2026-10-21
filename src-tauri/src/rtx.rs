@@ -120,16 +120,45 @@ fn mcp_post(agent: &ureq::Agent, port: u16, session: Option<&str>, body: &Value,
         return Ok((sid, None));
     }
     let value = if is_sse {
-        // last `data:` payload that parses as JSON-RPC
-        text.lines()
-            .filter_map(|l| l.strip_prefix("data:"))
-            .filter_map(|d| serde_json::from_str::<Value>(d.trim()).ok())
+        // the last event whose data parses as JSON-RPC
+        sse_data(&text)
+            .iter()
+            .filter_map(|d| serde_json::from_str::<Value>(d).ok())
             .next_back()
             .ok_or_else(|| format!("MCP: no data in event stream: {text}"))?
     } else {
         serde_json::from_str(&text).map_err(|e| format!("MCP: bad JSON ({e}): {text}"))?
     };
     Ok((sid, Some(value)))
+}
+
+/// The data of each event in a server-sent event stream: its `data` lines joined by newlines, as
+/// the SSE format has them, the event ended by a blank line (or the end of the stream).
+fn sse_data(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut data: Option<String> = None;
+    for line in text.lines() {
+        if line.is_empty() {
+            out.extend(data.take());
+            continue;
+        }
+        // `data:value`, `data: value` (one space dropped) or a bare `data`; other fields don't matter here
+        let Some(rest) = line.strip_prefix("data") else { continue };
+        let value = match rest.strip_prefix(':') {
+            Some(v) => v.strip_prefix(' ').unwrap_or(v),
+            None if rest.is_empty() => "",
+            None => continue,
+        };
+        match &mut data {
+            Some(d) => {
+                d.push('\n');
+                d.push_str(value);
+            }
+            None => data = Some(value.to_string()),
+        }
+    }
+    out.extend(data);
+    out
 }
 
 fn mcp_initialize(agent: &ureq::Agent, port: u16) -> Result<Option<String>, String> {
@@ -401,5 +430,21 @@ pub fn rtx_stop(rtx: State<'_, Rtx>) {
             let _ = s.child.kill();
         }
         let _ = s.child.wait();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sse_events() {
+        // one-line events, a multi-line one, other fields, CRLF, a bare `data`, no final blank line
+        let text = "event: message\nid: 1\ndata: {\"a\":1}\n\ndata:{\"b\":\ndata:  2}\r\n\r\n: comment\ndata\ndata: x\n\ndatum: no\ndata: {\"c\":3}";
+        assert_eq!(sse_data(text), vec!["{\"a\":1}", "{\"b\":\n 2}", "\nx", "{\"c\":3}"]);
+        let last = sse_data(text).iter().filter_map(|d| serde_json::from_str::<Value>(d).ok()).next_back();
+        assert_eq!(last, Some(json!({ "c": 3 })));
+        // the multi-line event is JSON once joined
+        assert_eq!(serde_json::from_str::<Value>(&sse_data(text)[1]).unwrap(), json!({ "b": 2 }));
     }
 }

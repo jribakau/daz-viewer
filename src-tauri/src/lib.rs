@@ -6,6 +6,7 @@ pub mod texcache;
 mod texserve;
 
 use protocol::Roots;
+use rayon::prelude::*;
 use texcache::TexCache;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -284,7 +285,7 @@ async fn assets_missing(app: AppHandle, dirs: Vec<String>) -> Result<HashMap<Str
         let dirs: Vec<PathBuf> = dirs.iter().map(PathBuf::from).collect();
         store
             .list()
-            .iter()
+            .par_iter()
             .map(|p| (p.id.clone(), installer::missing_dependencies(p, &library, &dirs)))
             .filter(|(_, m)| !m.is_empty())
             .collect()

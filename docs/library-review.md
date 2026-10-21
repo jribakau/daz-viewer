@@ -40,14 +40,6 @@ Roughly by expected value. Figures here are estimates until measured.
 - **S:** retry with 7-Zip when bsdtar fails. Older Windows 10 `tar.exe` builds may not read LZMA `.7z` archives (not verified).
 - **L:** extract in-process with `zip` + `sevenz-rust2` + `unrar`, for per-entry progress and no dependence on installed tools. That's three crates, `unrar` is C++ under its own licence, and nested archives still need staging.
 
-### Small Rust items — S each
-- **`image` decoder limits** (`texcache.rs`): the default 512 MiB allocation cap can reject 16K or 16-bit 8K sources, though they are downscaled straight after. Set explicit `Limits`.
-- **`assets_missing`** (`lib.rs`) gunzips every `.duf` on each call; rayon `par_iter` would spread it.
-- **`walk_files`** (`installer.rs`) is a hand-written recursion; `walkdir` is already a dependency.
-- **Manifest.dsx parsing** (`tags`, `attrs`, `unescape_xml` in `installer.rs`): `tags()` cuts at the first `>` even inside attribute values, and single quotes, comments and CDATA aren't handled. `quick-xml` is small. The manifests are machine-generated, so these cases are rare.
-- **MCP SSE parsing** (`rtx.rs`): multi-line `data:` fields aren't joined. The renderer sends one line per event today.
-- **Cache key** (`entry_key` in `texcache.rs`): two FNV seeds aren't a real 128-bit hash; `xxh3_128` would be. Low value.
-
 ### Instancing repeated props — M
 Repeated props share geometry, but each copy is its own multi-group `Mesh`. `InstancedMesh` or `BatchedMesh` would cut draw calls. Check morph owners and path-tracer support first.
 
@@ -88,6 +80,11 @@ Measured on 4 cores unless noted; details are in the commit messages.
 | Pose → corrective → morph | Formulas compiled once into one graph (`pose/erc.ts`); `MorphSet.flush` applies weight differences only | — |
 | Welded normals | No per-triangle allocation; partial re-weld around moved vertices (`workers/normals.ts`) | — |
 | Load-path allocations | Index rebuild for geografts and item fitting fill typed arrays | SubD 2 index rebuild 136 → 14 ms |
+| Texture decode limit | `image`'s 512 MiB default raised to 3 GiB in the cooker (`MAX_DECODE_BYTES`) | A 16K source cooked (it failed before) |
+| Missing-dependency scan | `missing_dependencies` reads and gunzips `.duf` files on rayon | 600 files, 13 MB gzipped: 3.3 s → 0.85 s |
+| Manifest parsing | `quick-xml` (already built, through `plist`) replaces the hand-written tag scanner; handles `>` in values, single quotes, comments, CDATA | — |
+| MCP SSE parsing | Events split at blank lines, multi-line `data` joined (`sse_data` in `rtx.rs`) | — |
+| Loose-folder install | `walkdir` replaces a hand-written recursion | — |
 
 ---
 
@@ -101,6 +98,7 @@ Measured on 4 cores unless noted; details are in the commit messages.
 | `max-age` / ETag on thumbnails | The browser already reuses loaded images within a session (0 requests on scroll-back or reopen). Root ids (`r0`, `r1`…) follow mount order, so a persisted cache could show another folder's image after a restart. |
 | Binary IPC for RTX sync | The renderer's MCP tools take JSON, so Rust would base64-encode anyway; it would save 1.7 ms for a framing format on both sides. |
 | Changing the installer's FNV hash | It would change existing package ids. |
+| xxh3_128 for the texture cache key | One 64-bit FNV already makes a collision about 1 in 10¹¹ at the entry counts a 20 GB cache holds; a second crate buys nothing. |
 | fflate | Native `DecompressionStream` is already used and is faster. |
 | simd-json / sonic-rs | Rust only parses small settings and package JSON. |
 | flate2 backend swap | Only on a cold path; DSON gunzip runs in the frontend. |

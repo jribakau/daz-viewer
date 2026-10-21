@@ -844,6 +844,7 @@ dependencies = [
  "jwalk",
  "mime_guess",
  "percent-encoding",
+ "quick-xml",
  "rayon",
  "serde",
  "serde_json",

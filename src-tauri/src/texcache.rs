@@ -313,11 +313,18 @@ fn entry_key(src: &Path, meta: &fs::Metadata, opts: &CookOptions) -> Result<Stri
 // ------------------------------------------------------------------ cooking
 
 /// An image file decoded to RGBA8.
+/// The most a source may take decoded. `image`'s default, 512 MiB, rejects an 8-bit 16K source
+/// (768 MiB as RGB), though it's downscaled to 8K straight after; this admits a 16K one with 16-bit
+/// channels (2 GiB as RGBA) and its decoder's working buffers. A source that size takes every cook
+/// slot (`cook_weight`), so only one decodes at a time.
+const MAX_DECODE_BYTES: u64 = 3 << 30;
+
 fn decode(path: &Path) -> Result<image::RgbaImage, String> {
-    Ok(ImageReader::open(path)
-        .map_err(|e| format!("{}: {e}", path.display()))?
-        .with_guessed_format()
-        .map_err(|e| e.to_string())?
+    let mut reader = ImageReader::open(path).map_err(|e| format!("{}: {e}", path.display()))?.with_guessed_format().map_err(|e| e.to_string())?;
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(MAX_DECODE_BYTES);
+    reader.limits(limits);
+    Ok(reader
         .decode()
         .map_err(|e| format!("{}: {e}", path.display()))?
         .into_rgba8())
@@ -964,8 +971,8 @@ mod tests {
             for (p, s) in out.iter().zip(img.pixels()) {
                 // decoder packs BGRA as 0xAARRGGBB
                 let d = [(p >> 16) & 255, (p >> 8) & 255, p & 255];
-                for c in 0..3 {
-                    let e = d[c] as f64 - s.0[c] as f64;
+                for (dc, sc) in d.iter().zip(s.0) {
+                    let e = *dc as f64 - sc as f64;
                     se += e * e;
                 }
             }

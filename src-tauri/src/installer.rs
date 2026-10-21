@@ -8,6 +8,7 @@
 //! so uninstalling removes exactly those (unless another package also installed them).
 //! Extraction runs bsdtar (Windows ships it as `System32\tar.exe`) or 7-Zip.
 
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
@@ -218,14 +219,14 @@ impl Run<'_> {
             .map(|b| decode_text(&b));
         let name = supplement
             .as_deref()
-            .and_then(|s| tags(s, "ProductName").first().and_then(|t| attrs(t).remove("VALUE")))
+            .and_then(|s| elements(s, "ProductName").into_iter().next())
+            .and_then(|mut a| a.remove("VALUE"))
             .unwrap_or_else(|| pretty_name(strip_ext(base)));
 
         let mut files = Vec::new();
         let mut ignored = BTreeSet::new();
         let mut missing = 0;
-        for tag in tags(&text, "File") {
-            let a = attrs(tag);
+        for a in elements(&text, "File") {
             let Some(value) = a.get("VALUE") else { continue };
             let target = a.get("TARGET").map_or("Content", String::as_str);
             let action = a.get("ACTION").map_or("Install", String::as_str);
@@ -254,7 +255,7 @@ impl Run<'_> {
         if missing > 0 {
             self.summary.warnings.push(format!("{name}: {missing} files listed in the manifest are missing from the package"));
         }
-        let id = tags(&text, "GlobalID").first().and_then(|t| attrs(t).remove("VALUE")).unwrap_or_else(|| format!("dim-{}", hash(label)));
+        let id = elements(&text, "GlobalID").into_iter().next().and_then(|mut a| a.remove("VALUE")).unwrap_or_else(|| format!("dim-{}", hash(label)));
         let sku = base
             .get(..2)
             .filter(|p| p.eq_ignore_ascii_case("im"))
@@ -267,15 +268,17 @@ impl Run<'_> {
 
     fn install_loose(&mut self, root: &Path, label: &str, staged: bool) -> Result<(), String> {
         let mut files = Vec::new();
-        walk_files(root, &mut |p| {
-            let Some(rel) = p.strip_prefix(root).ok().map(|r| r.to_string_lossy().replace('\\', "/")) else { return };
+        // links aren't followed, and aren't files: nothing in the package points outside it
+        for e in walkdir::WalkDir::new(root).into_iter().filter_map(Result::ok).filter(|e| e.file_type().is_file()) {
+            let p = e.path();
+            let Some(rel) = p.strip_prefix(root).ok().map(|r| r.to_string_lossy().replace('\\', "/")) else { continue };
             // files sitting at the library root are readmes and promo images, not content
             if rel.contains('/') {
                 files.push((p.to_path_buf(), rel));
             } else {
                 self.summary.skipped.push(format!("{label}/{rel}"));
             }
-        });
+        }
         // name it after the innermost archive, not a wrapper folder like "My Library"
         let parts: Vec<&str> = label.split('/').collect();
         let name = strip_ext(parts.iter().rev().find(|p| is_archive(p)).unwrap_or(&parts[0])).trim().to_string();
@@ -353,31 +356,43 @@ fn remove_package(store: &Store, records: &[Package], pkg: &Package) -> Result<(
 /// Library files that the package's `.duf` files reference but no content folder in `dirs`
 /// has, e.g. the base figure from a Starter Essentials pack. Sorted, library-relative.
 pub fn missing_dependencies(pkg: &Package, library: &Path, dirs: &[PathBuf]) -> Vec<String> {
-    let mut refs = BTreeSet::new();
-    for rel in pkg.files.iter().filter(|f| f.to_lowercase().ends_with(".duf")) {
-        let Ok(bytes) = fs::read(library.join(rel)) else { continue };
-        let text = if bytes.starts_with(&[0x1f, 0x8b]) {
-            let mut out = Vec::new();
-            if flate2::read::GzDecoder::new(bytes.as_slice()).read_to_end(&mut out).is_err() {
-                continue;
-            }
-            String::from_utf8_lossy(&out).into_owned()
-        } else {
-            String::from_utf8_lossy(&bytes).into_owned()
-        };
-        // asset URIs look like "/data/DAZ%203D/Genesis%208/Female/Genesis8Female.dsf#Genesis8Female"
-        for (i, _) in text.match_indices("\"/data/") {
-            let rest = &text[i + 2..];
-            let end = rest.find(['"', '#', '?']).unwrap_or(rest.len());
-            let decoded = percent_encoding::percent_decode_str(&rest[..end]).decode_utf8_lossy().into_owned();
-            refs.insert(decoded);
-        }
-    }
+    // every .duf is read and most are gunzipped: spread over the cores
+    let refs: BTreeSet<String> = pkg
+        .files
+        .par_iter()
+        .filter(|f| f.to_lowercase().ends_with(".duf"))
+        .map(|rel| duf_references(&library.join(rel)))
+        .reduce(BTreeSet::new, |mut a, b| {
+            a.extend(b);
+            a
+        });
     let own: HashSet<String> = pkg.files.iter().map(|f| f.to_lowercase()).collect();
-    refs.into_iter()
+    refs.into_par_iter()
         .filter(|r| !own.contains(&r.to_lowercase()))
         .filter(|r| safe_rel(r).is_some_and(|r| !dirs.iter().any(|d| d.join(&r).is_file())))
         .collect()
+}
+
+/// The library files a .duf (gzipped or not) refers to, as library paths; none when it can't be read.
+fn duf_references(path: &Path) -> BTreeSet<String> {
+    let mut refs = BTreeSet::new();
+    let Ok(bytes) = fs::read(path) else { return refs };
+    let text = if bytes.starts_with(&[0x1f, 0x8b]) {
+        let mut out = Vec::new();
+        if flate2::read::GzDecoder::new(bytes.as_slice()).read_to_end(&mut out).is_err() {
+            return refs;
+        }
+        String::from_utf8_lossy(&out).into_owned()
+    } else {
+        String::from_utf8_lossy(&bytes).into_owned()
+    };
+    // asset URIs look like "/data/DAZ%203D/Genesis%208/Female/Genesis8Female.dsf#Genesis8Female"
+    for (i, _) in text.match_indices("\"/data/") {
+        let rest = &text[i + 2..];
+        let end = rest.find(['"', '#', '?']).unwrap_or(rest.len());
+        refs.insert(percent_encoding::percent_decode_str(&rest[..end]).decode_utf8_lossy().into_owned());
+    }
+    refs
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -490,17 +505,6 @@ fn place(src: &Path, dest: &Path, move_file: bool) -> std::io::Result<()> {
     fs::copy(src, dest).map(|_| ())
 }
 
-fn walk_files(dir: &Path, f: &mut dyn FnMut(&Path)) {
-    let Ok(rd) = fs::read_dir(dir) else { return };
-    for e in rd.filter_map(Result::ok) {
-        match e.file_type() {
-            Ok(t) if t.is_dir() => walk_files(&e.path(), f),
-            Ok(t) if t.is_file() => f(&e.path()),
-            _ => {}
-        }
-    }
-}
-
 fn file_name(p: &Path) -> String {
     p.file_name().map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into_owned())
 }
@@ -550,78 +554,30 @@ fn decode_text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes)).into_owned()
 }
 
-/// Every `<name ...>` tag in `xml`, case-insensitive. Manifests are flat, so no real parser needed.
-fn tags<'a>(xml: &'a str, name: &str) -> Vec<&'a str> {
-    // ASCII lowercasing keeps byte offsets, so indices into `lower` are valid in `xml`
-    let lower = xml.to_ascii_lowercase();
-    let pat = format!("<{}", name.to_ascii_lowercase());
+/// The attributes of every `<name ...>` element in `xml` (name in any case), keys uppercased and
+/// values unescaped. quick-xml reads comments, CDATA and a `>` inside a quoted value as XML has
+/// them, so none of those is taken for an element. A malformed manifest gives the elements before
+/// the fault; a value with an entity XML doesn't define is kept as written.
+fn elements(xml: &str, name: &str) -> Vec<HashMap<String, String>> {
+    use quick_xml::events::Event;
+    let mut reader = quick_xml::Reader::from_str(xml);
+    reader.config_mut().check_end_names = false;
     let mut out = Vec::new();
-    let mut i = 0;
-    while let Some(p) = lower[i..].find(&pat) {
-        let start = i + p;
-        let after = start + pat.len();
-        if matches!(lower.as_bytes().get(after), Some(b' ' | b'\t' | b'\r' | b'\n' | b'/' | b'>')) {
-            let end = lower[after..].find('>').map_or(lower.len(), |e| after + e + 1);
-            out.push(&xml[start..end]);
-            i = end;
-        } else {
-            i = after;
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(e) | Event::Empty(e)) if e.name().as_ref().eq_ignore_ascii_case(name) => {
+                let mut attrs = e.attributes();
+                let attrs = attrs.with_checks(false).filter_map(Result::ok).map(|a| {
+                    let key = a.key.as_ref().to_ascii_uppercase();
+                    let value = a.normalized_value(quick_xml::XmlVersion::Implicit1_0).map_or_else(|_| a.value.to_string(), |v| v.into_owned());
+                    (key, value)
+                });
+                out.push(attrs.collect());
+            }
+            Ok(Event::Eof) | Err(_) => break,
+            _ => {}
         }
     }
-    out
-}
-
-/// `key="value"` pairs of a tag, keys uppercased, values unescaped.
-fn attrs(tag: &str) -> HashMap<String, String> {
-    let mut out = HashMap::new();
-    let mut rest = tag;
-    while let Some(eq) = rest.find("=\"") {
-        let key = rest[..eq].trim_end().rsplit(|c: char| c.is_whitespace() || c == '<').next().unwrap_or("").to_ascii_uppercase();
-        let start = eq + 2;
-        let Some(len) = rest[start..].find('"') else { break };
-        out.insert(key, unescape_xml(&rest[start..start + len]));
-        rest = &rest[start + len + 1..];
-    }
-    out
-}
-
-fn unescape_xml(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut rest = s;
-    while let Some(amp) = rest.find('&') {
-        out.push_str(&rest[..amp]);
-        rest = &rest[amp..];
-        let Some(semi) = rest.find(';').filter(|&n| n <= 10) else {
-            out.push('&');
-            rest = &rest[1..];
-            continue;
-        };
-        let entity = &rest[1..semi];
-        let ch = match entity {
-            "lt" => Some('<'),
-            "gt" => Some('>'),
-            "quot" => Some('"'),
-            "apos" => Some('\''),
-            "amp" => Some('&'),
-            _ => entity
-                .strip_prefix("#x")
-                .or_else(|| entity.strip_prefix("#X"))
-                .map(|h| u32::from_str_radix(h, 16).ok())
-                .unwrap_or_else(|| entity.strip_prefix('#').and_then(|d| d.parse().ok()))
-                .and_then(char::from_u32),
-        };
-        match ch {
-            Some(c) => {
-                out.push(c);
-                rest = &rest[semi + 1..];
-            }
-            None => {
-                out.push('&');
-                rest = &rest[1..];
-            }
-        }
-    }
-    out.push_str(rest);
     out
 }
 
@@ -663,11 +619,22 @@ mod tests {
     #[test]
     fn parses_manifest_bits() {
         let xml = r#"<DAZInstallManifest><GlobalID VALUE="abc"/><File TARGET="Content" ACTION="Install" VALUE="Content/People/A &amp; B/x.duf"/><Filex VALUE="no"/></DAZInstallManifest>"#;
-        let files = tags(xml, "File");
+        let files = elements(xml, "File");
         assert_eq!(files.len(), 1);
-        assert_eq!(attrs(files[0])["VALUE"], "Content/People/A & B/x.duf");
-        assert_eq!(attrs(tags(xml, "globalid")[0])["VALUE"], "abc");
-        assert_eq!(unescape_xml("a&#65;&#x42;&bogus c"), "aAB&bogus c");
+        assert_eq!(files[0]["VALUE"], "Content/People/A & B/x.duf");
+        assert_eq!(elements(xml, "globalid")[0]["VALUE"], "abc");
+        // what the old hand-written parser got wrong: a `>` in a value, single quotes, a commented-out
+        // or CDATA entry; character references; an undefined entity kept as written
+        let xml = r#"<DAZInstallManifest>
+            <!-- <File TARGET="Content" ACTION="Install" VALUE="Content/commented.duf"/> -->
+            <File TARGET='Content' ACTION="Install" VALUE="Content/People/a>b/x.duf"/>
+            <![CDATA[<File VALUE="Content/cdata.duf"/>]]>
+            <file value="Content/&#65;&#x42;.duf"/>
+            <File VALUE="Content/&bogus; c.duf"/>
+        </DAZInstallManifest>"#;
+        let files = elements(xml, "File");
+        let values: Vec<(Option<&str>, &str)> = files.iter().map(|a| (a.get("TARGET").map(String::as_str), a["VALUE"].as_str())).collect();
+        assert_eq!(values, vec![(Some("Content"), "Content/People/a>b/x.duf"), (None, "Content/AB.duf"), (None, "Content/&bogus; c.duf")]);
         assert_eq!(safe_rel("Content/../../x"), None);
         assert_eq!(safe_rel("./a/b").as_deref(), Some("a/b"));
         assert!(is_archive("X .rar") && is_archive("a.part1.rar") && !is_archive("a.part2.rar") && !is_archive("a.jpg"));
@@ -676,6 +643,42 @@ mod tests {
         assert_eq!(pretty_name("IM00015429-02_SantaBabyPoserCF"), "Santa Baby Poser CF");
         assert_eq!(pretty_name("IM00042071-01_Genesis8FemaleStarterEssentials"), "Genesis 8 Female Starter Essentials");
         assert_eq!(pretty_name("Plain name"), "Plain name");
+    }
+
+    /// A plain library folder: files under it install, a readme at its root doesn't, nor does a
+    /// link; and the files its .duf files refer to (plain or gzipped) that nothing provides are
+    /// reported, the package's own aside, in order.
+    #[test]
+    fn installs_loose_folder_and_finds_its_dependencies() {
+        use std::io::Write;
+        let dir = std::env::temp_dir().join("fv installer loose test");
+        let _ = fs::remove_dir_all(&dir);
+        let src = dir.join("My Hair");
+        fs::create_dir_all(src.join("People/Genesis 9/Hair/Buns")).unwrap();
+        fs::create_dir_all(src.join("data/Vendor/Buns")).unwrap();
+        fs::write(src.join("ReadMe.txt"), "hi").unwrap();
+        fs::write(src.join("data/Vendor/Buns/Buns.dsf"), "{}").unwrap();
+        fs::write(src.join("People/Genesis 9/Hair/Buns/Buns.duf"), r#"{"a":"/data/Vendor/Buns/Buns.dsf#x","b":"/data/DAZ%203D/Genesis%209/Base/Genesis9.dsf#g"}"#).unwrap();
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        gz.write_all(br#"{"m":"/data/Vendor/Shared/Morph.dsf?value","n":"/data/DAZ%203D/Genesis%209/Base/Genesis9.dsf"}"#).unwrap();
+        fs::write(src.join("People/Genesis 9/Hair/Buns/Buns Color.duf"), gz.finish().unwrap()).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&dir, src.join("People/escape")).unwrap();
+
+        let store = Store::new(dir.join("assets"));
+        let s = store.install(std::slice::from_ref(&src), Options::default(), &mut |_| {});
+        assert_eq!(s.installed.len(), 1, "{s:?}");
+        assert_eq!(s.skipped, vec!["My Hair/ReadMe.txt".to_string()]);
+        let pkgs = store.list();
+        let mut files = pkgs[0].files.clone();
+        files.sort();
+        assert_eq!(files, vec!["People/Genesis 9/Hair/Buns/Buns Color.duf", "People/Genesis 9/Hair/Buns/Buns.duf", "data/Vendor/Buns/Buns.dsf"]);
+        assert_eq!(
+            missing_dependencies(&pkgs[0], &store.library(), &[store.library()]),
+            vec!["data/DAZ 3D/Genesis 9/Base/Genesis9.dsf".to_string(), "data/Vendor/Shared/Morph.dsf".to_string()]
+        );
+        // with no content folders at all, what the package itself installs still doesn't count
+        assert_eq!(missing_dependencies(&pkgs[0], &store.library(), &[]).len(), 2);
     }
 
     #[test]
@@ -696,7 +699,7 @@ mod tests {
 
         let store = Store::new(dir.join("assets"));
         let mut lines = Vec::new();
-        let s = store.install(&[bundle_src.clone()], Options::default(), &mut |l| lines.push(l.to_string()));
+        let s = store.install(std::slice::from_ref(&bundle_src), Options::default(), &mut |l| lines.push(l.to_string()));
         assert_eq!(s.installed.len(), 1, "{s:?}");
         assert_eq!(s.installed[0].name, "Thing & Co");
         assert_eq!(s.skipped, vec!["bundle/promo.jpg".to_string()]);
