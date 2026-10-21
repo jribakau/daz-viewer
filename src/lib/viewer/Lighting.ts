@@ -4,6 +4,7 @@
 
 import * as THREE from 'three/webgpu'
 import { decodeEnvironment } from '../workers/decode'
+import { smoothShadowFilter } from './shadowFilter'
 
 export type BackgroundMode = 'environment' | 'blurred' | 'color'
 
@@ -121,6 +122,8 @@ export class Lighting {
     this.sun.shadow.mapSize.set(4096, 4096)
     this.sun.shadow.bias = -0.0002
     this.sun.shadow.normalBias = 0.02
+    // smooth through hair, where three's PCF speckles (shadowFilter.ts)
+    if (!location.search.includes('pcf')) (this.sun.shadow as THREE.LightShadow & { filterNode?: unknown }).filterNode = smoothShadowFilter
     // the shadow map depends on the scene and the sun, not the camera: the viewer flags it for a
     // redraw when the scene changes (Viewer.requestRender), so orbiting doesn't redraw it
     this.sun.shadow.autoUpdate = false
