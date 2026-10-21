@@ -130,10 +130,20 @@ Effort: **S** = hours, **M** = a day or two, **L** = multi-day.
 - **Full fix (L):** extract in-process with `zip` + `sevenz-rust2` + `unrar`. That gives per-entry progress, skips promo images without extracting them, and stops depending on installed tools.
 - **Caveat:** that's three crates, `unrar` is C++ under its own licence, and nested archives still need staging.
 
-### 1.15 Main-thread decodes: workers — S
-- **Where:** `src/lib/viewer/Textures.ts` (`TIFFLoader.parse`) and `src/lib/viewer/Lighting.ts` (`HDRLoader` / `EXRLoader`; an 8K EXR takes about 1 s).
-- **Replace with:** a Vite `?worker` wrapper that returns an `ImageBitmap` or `DataTexture` data.
-- **Note:** for TIFF this becomes unnecessary once `texcache.rs` serves BC7 KTX2. `KTX2Loader` already handles BC7, and `loaders/gltf.ts` already creates one.
+### 1.15 Main-thread decodes: workers — S, done
+- **Was:** three's loaders decoded on the page's thread. In Chromium on 4 cores, with generated files:
+  - an 8K RLE HDR stalled the page for 1.8 s, and an 8K ZIP EXR for 7 s;
+  - a 4K LZW TIFF stalled it for 1.2 s.
+- **The TIFF note was only half right:** the texture cache does serve BC7 KTX2 now, but TIFF still decodes on the page in four cases:
+  - with the cache off (the setting, a GPU without BC, the web build);
+  - when a cook fails and the source image is the fallback;
+  - in `sourceTexture`, which exports and canvas compositing use;
+  - for OBJ and FBX models.
+- **Done (2026-10-21):** a pool of decode workers (`src/lib/workers/decodeJobs.ts`) runs the same three loaders.
+  - Environments come back as the parsed data, and three's own `DataTextureLoader.createDataTexture` makes the texture from it on the page, so its settings are three's.
+  - TIFFs come back as an `ImageBitmap`, scaled in the worker.
+  - The worst stall is now about 100 ms for either environment (the fetch) and 65–150 ms for the TIFF.
+  - What follows an environment load, uploading it and filtering it for lighting, is GPU work and unchanged.
 
 ### 1.16 Small Rust items — S each
 - `installer.rs` `walk_files`: use `walkdir`, which is already a dependency.

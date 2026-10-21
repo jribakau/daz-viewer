@@ -4,8 +4,10 @@
 
 import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
-import { HDRLoader } from 'three/addons/loaders/HDRLoader.js'
 import { Lighting } from '../../src/lib/viewer/Lighting'
+import { decodeEnvironment } from '../../src/lib/workers/decode'
+
+vi.mock('../../src/lib/workers/decode', () => ({ decodeEnvironment: vi.fn() }))
 
 /** A figure-like box: 0.5 wide, 1.8 tall, standing on y = 0 away from the origin. */
 const box = new THREE.Box3(new THREE.Vector3(2, 0, -1), new THREE.Vector3(2.5, 1.8, -0.6))
@@ -69,12 +71,20 @@ describe('Lighting', () => {
     const lighting = new Lighting(scene)
     const made: THREE.DataTexture[] = []
     const pending = new Map<string, (t: THREE.DataTexture) => void>()
-    const spy = vi.spyOn(HDRLoader.prototype, 'loadAsync').mockImplementation(
-      (url: string) =>
+    // each file's bytes are its name; its decode finishes when the test says so
+    vi.stubGlobal('fetch', async (url: string) => new Response(url))
+    vi.mocked(decodeEnvironment).mockImplementation(
+      (bytes: ArrayBuffer) =>
         new Promise((resolve) => {
-          pending.set(url, (t) => resolve(t))
-        }) as never,
+          pending.set(new TextDecoder().decode(bytes), resolve)
+        }),
     )
+    // a decode starts once its file is fetched
+    const finish = async (name: string, t: THREE.DataTexture) => {
+      await vi.waitFor(() => expect(pending.has(name)).toBe(true))
+      pending.get(name)!(t)
+      pending.delete(name)
+    }
     try {
       const slow = lighting.loadEnvironment('slow.hdr', 'slow.hdr')
       const fast = lighting.loadEnvironment('fast.hdr', 'fast.hdr')
@@ -84,12 +94,12 @@ describe('Lighting', () => {
         made.push(t)
         return t
       }
-      pending.get('fast.hdr')!(tex('fast'))
+      await finish('fast.hdr', tex('fast'))
       expect(await fast).toBe(true)
       const late = tex('slow')
       const disposed = vi.fn()
       late.addEventListener('dispose', disposed)
-      pending.get('slow.hdr')!(late)
+      await finish('slow.hdr', late)
       expect(await slow).toBe(false)
       expect(lighting.state.envName).toBe('fast.hdr')
       expect((scene.environment as THREE.Texture).name).toBe('fast.hdr')
@@ -97,11 +107,11 @@ describe('Lighting', () => {
       // the built-in studio chosen while a load is pending wins too
       const again = lighting.loadEnvironment('slow.hdr', 'slow.hdr')
       lighting.useBuiltin()
-      pending.get('slow.hdr')!(tex('slow again'))
+      await finish('slow.hdr', tex('slow again'))
       expect(await again).toBe(false)
       expect(lighting.state.envName).toBe('Studio (built-in)')
     } finally {
-      spy.mockRestore()
+      vi.unstubAllGlobals()
     }
   })
 })

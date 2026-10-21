@@ -3,7 +3,7 @@
 // post-pass that downsizes oversized textures before they reach the GPU.
 
 import * as THREE from 'three/webgpu'
-import { TIFFLoader } from 'three/addons/loaders/TIFFLoader.js'
+import { decodeTiff } from '../workers/decode'
 import { FolderSource, type AssetSource } from '../ipc'
 
 export interface LoadContext {
@@ -173,23 +173,12 @@ export class BitmapTextureLoader extends BytesTextureLoader {
 
 /**
  * Browsers can't decode TIFF, which DAZ uses for many normal and bump maps. This decodes it in
- * JS into an ImageBitmap, so the texture behaves like any other image texture (flipY, resizing).
+ * JS, in a worker, into an ImageBitmap, so the texture behaves like any other image texture
+ * (flipY, resizing).
  */
 export class TiffTextureLoader extends BytesTextureLoader {
-  decodeBytes(bytes: ArrayBuffer) {
-    return this.decode(bytes)
-  }
-
-  protected async decode(bytes: ArrayBuffer) {
-    const { width, height, data } = new TIFFLoader().parse(bytes)
-    if (!data || !width || !height) throw new Error('empty TIFF')
-    const pixels = new Uint8ClampedArray(data.buffer as ArrayBuffer, data.byteOffset, data.byteLength)
-    const long = Math.max(width, height)
-    const s = Math.min(1, this.maxSize / long)
-    return createImageBitmap(new ImageData(pixels, width, height), {
-      premultiplyAlpha: 'none',
-      ...(s < 1 ? { resizeWidth: Math.max(1, Math.round(width * s)), resizeHeight: Math.max(1, Math.round(height * s)), resizeQuality: 'high' as const } : {}),
-    })
+  protected decode(bytes: ArrayBuffer) {
+    return decodeTiff(bytes, this.maxSize)
   }
 }
 
@@ -289,7 +278,7 @@ export async function sourceTexture(texture: THREE.Texture, maxSize: number): Pr
   const res = await fetch(src.url)
   if (!res.ok) throw new Error(`${src.url.split('/').pop()}: HTTP ${res.status}`)
   const bytes = await res.arrayBuffer()
-  const bmp = /\.tiff?$/i.test(src.url) ? await new TiffTextureLoader(new THREE.LoadingManager(), maxSize).decodeBytes(bytes) : await decodeImage(bytes, maxSize)
+  const bmp = /\.tiff?$/i.test(src.url) ? await decodeTiff(bytes, maxSize) : await decodeImage(bytes, maxSize)
   const t = new THREE.Texture(bmp)
   t.name = texture.name
   t.colorSpace = texture.colorSpace

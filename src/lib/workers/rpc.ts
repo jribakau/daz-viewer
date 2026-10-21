@@ -1,6 +1,6 @@
 // Calls into a Web Worker as async functions. A worker module registers its handlers with
-// `serve`; the page calls them through a `WorkerClient`. Typed arrays in a result are transferred,
-// not copied. Without Worker support (unit tests under Node) the handlers run in-process, still
+// `serve`; the page calls them through a `WorkerClient`. Typed arrays and image bitmaps in a
+// result are transferred, not copied. Without Worker support (unit tests under Node) the handlers run in-process, still
 // asynchronously, so callers behave the same.
 
 export type Handlers = Record<string, (args: never) => unknown | Promise<unknown>>
@@ -13,9 +13,9 @@ interface Request {
 
 type Response = { id: number; result: unknown } | { id: number; error: string }
 
-/** Every distinct ArrayBuffer under `value`: what a message can transfer instead of copying. */
-export function transferables(value: unknown, out = new Set<ArrayBuffer>()): ArrayBuffer[] {
-  if (value instanceof ArrayBuffer) out.add(value)
+/** Every distinct ArrayBuffer and ImageBitmap under `value`: what a message can transfer instead of copying. */
+export function transferables(value: unknown, out = new Set<Transferable>()): Transferable[] {
+  if (value instanceof ArrayBuffer || (typeof ImageBitmap !== 'undefined' && value instanceof ImageBitmap)) out.add(value)
   else if (ArrayBuffer.isView(value)) {
     if (value.buffer instanceof ArrayBuffer) out.add(value.buffer)
   } else if (Array.isArray(value)) for (const v of value) transferables(v, out)

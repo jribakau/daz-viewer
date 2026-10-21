@@ -3,8 +3,7 @@
 // plain DirectionalLight, which the tracer samples with MIS.
 
 import * as THREE from 'three/webgpu'
-import { HDRLoader } from 'three/addons/loaders/HDRLoader.js'
-import { EXRLoader } from 'three/addons/loaders/EXRLoader.js'
+import { decodeEnvironment } from '../workers/decode'
 
 export type BackgroundMode = 'environment' | 'blurred' | 'color'
 
@@ -130,12 +129,15 @@ export class Lighting {
     this.apply()
   }
 
-  /** Loads an HDR or EXR environment. Resolves false when another choice was made while it loaded. */
+  /**
+   * Loads an HDR or EXR environment, decoded in a worker (an 8K one takes seconds). Resolves false
+   * when another choice was made while it loaded.
+   */
   async loadEnvironment(url: string, name: string): Promise<boolean> {
     const request = ++this.envRequest
-    const lower = name.toLowerCase()
-    const loader = lower.endsWith('.exr') ? new EXRLoader() : new HDRLoader()
-    const tex = (await loader.loadAsync(url)) as THREE.DataTexture
+    const res = await fetch(url)
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    const tex = await decodeEnvironment(await res.arrayBuffer(), name.toLowerCase().endsWith('.exr') ? 'exr' : 'hdr')
     if (request !== this.envRequest) {
       tex.dispose()
       return false
