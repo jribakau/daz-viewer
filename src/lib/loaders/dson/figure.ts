@@ -170,6 +170,18 @@ function nodeTransform(group: THREE.Object3D, node: Json, def: Json) {
   group.position.set(t[0], t[1], t[2]).add(center).sub(center.clone().multiply(group.scale).applyQuaternion(q))
 }
 
+/**
+ * Whether a node is a DAZ Studio instance: a drawn copy of another node (Create › New Node
+ * Instance), or an instance group of many (UltraScatter and similar). They carry no geometry of
+ * their own, only an "Instance Target" channel, and instance groups an `instance_items` list. The
+ * names follow the Diffeomorphic Blender importer; no sample file has been checked here.
+ */
+function isDazInstance(node: Json | undefined): boolean {
+  return ((node?.extra ?? []) as Json[]).some(
+    (e) => /(^|\/)instance(_group)?$/.test(String(e?.type ?? '')) || 'instance_items' in (e ?? {}) || ((e?.channels ?? []) as Json[]).some((c) => (c?.channel ?? c)?.id === 'Instance Target'),
+  )
+}
+
 /** A group under `bone` that cancels its rest offset, so nodes in figure space can hang from it. */
 export function boneMount(bone: THREE.Bone): THREE.Group {
   const g = new THREE.Group()
@@ -349,6 +361,8 @@ export async function loadDson(req: LoadRequest, ctx: LoadContext): Promise<RawL
     return item
   }
 
+  /** Scene nodes that are DAZ Studio instances (drawn copies of another node), which aren't loaded. */
+  const dazInstances: string[] = []
   nodes.forEach((node, i) => {
     const d = defs[i]
     if ('error' in d) return skip(node, d.error)
@@ -402,7 +416,10 @@ export async function loadDson(req: LoadRequest, ctx: LoadContext): Promise<RawL
       for (const g of (node.geometries ?? []) as Json[]) if (g?.id) itemOf.set(g.id, item)
     }
     instanceGroups.set(node.id, group)
-    if (!(node.geometries ?? []).length) return
+    if (!(node.geometries ?? []).length) {
+      if (isDazInstance(node) || isDazInstance(def)) dazInstances.push(group.name)
+      return
+    }
 
     let rig: Rig | null = null
     if (resolved && type === 'figure') {
@@ -421,6 +438,10 @@ export async function loadDson(req: LoadRequest, ctx: LoadContext): Promise<RawL
     }
     jobs.push({ node, group, type, rig, at: group.children.length, item, defFile: resolved?.file ?? null })
   })
+  if (dazInstances.length) {
+    const names = dazInstances.slice(0, 3).join(', ') + (dazInstances.length > 3 ? ` and ${dazInstances.length - 3} more` : '')
+    warn(`DAZ Studio instances aren't drawn yet, so these are missing: ${names}`)
+  }
 
   // Meshes for every node at once, so UV-set and material files load while others build. They
   // are added in file order afterwards, which keeps the scene tree and morph targeting stable.

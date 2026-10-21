@@ -55,7 +55,7 @@ It unpacks nested archives, installs Install Manager packages (`Manifest.dsx` + 
 
 Exporting FBX from DAZ Studio also works. Include morphs in the exporter's Morphs tab if you want sliders.
 
-**Not supported yet** in the native loader: HD morphs, DAZ's smoothing and collision modifiers (layered clothing can poke through the layer above it), and dForce strand hair (only its cap is drawn).
+**Not supported yet** in the native loader: HD morphs, DAZ's smoothing and collision modifiers (layered clothing can poke through the layer above it), dForce strand hair (only its cap is drawn), and DAZ Studio instances (node instances and scattered instance groups aren't drawn; the load warns).
 
 ### Dressing a figure
 

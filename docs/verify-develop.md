@@ -57,6 +57,7 @@ from source. `COOKER_VERSION` went from 2 to 4, so every texture is cooked again
 | C5 | On a figure with a geograft, show and hide it in the Wardrobe, at SubD 2 as well. | No holes or overlaps. A toggle takes well under a second. |
 | C6 | Dress the figure, then apply body morphs. | Worn items follow the body shape. |
 | C7 | Note the `[load]` console line for a large character. | Record it. If a `master` build is at hand, the same load there for comparison. |
+| C8 | If a scene in the library uses DAZ Studio instances (Create › New Node Instance, or a scatter tool such as UltraScatter), load it. Or make one in DAZ Studio: a prop, a node instance of it, and an instance group, saved as a scene. | A warning names the instance nodes, which aren't drawn yet; the rest of the scene loads. Keep the `.duf` (and say where its instances should be): it's the sample the instance support needs. |
 
 ## D. Viewport (real-time)
 

@@ -23,8 +23,11 @@ Roughly by expected value. Figures here are estimates until measured.
 - **S:** retry with 7-Zip when bsdtar fails. Older Windows 10 `tar.exe` builds may not read LZMA `.7z` archives (not verified).
 - **L:** extract in-process with `zip` + `sevenz-rust2` + `unrar`, for per-entry progress and no dependence on installed tools. That's three crates, `unrar` is C++ under its own licence, and nested archives still need staging.
 
-### Instancing repeated props — M
-Repeated props share geometry, but each copy is its own multi-group `Mesh`. `InstancedMesh` or `BatchedMesh` would cut draw calls. Check morph owners and path-tracer support first.
+### DAZ Studio instances — M, needs a sample scene
+- **Where:** the node loop in `loadDson` (`loaders/dson/figure.ts`).
+- **Now:** a node instance (Create › New Node Instance) or an instance group (UltraScatter and similar scatter tools) has no geometry of its own, so it loads as an empty group. The loader warns, naming the missing nodes (`isDazInstance`).
+- **Option:** build each instance group as one `InstancedMesh` per target mesh. It is one node in the scene tree either way, so the per-copy editing that rules instancing out for ordinary props doesn't arise. The web path tracer reads `InstancedMesh`, and the RTX export writes `EXT_mesh_gpu_instancing`, which the renderer reads.
+- **First:** a scene saved from DAZ Studio with a node instance and an instance group. The field names come from the Diffeomorphic Blender importer: an "Instance Target" node channel, an "Instance Mode" (the node, or the node and its children), and `instance_items` with per-item transforms. Whether an instance's transform replaces the target's or composes with it is unverified.
 
 ### Follow-ups left by finished work
 - **One tangent basis for raster too** — M. The path tracer and RTX already agree; raster builds a per-pixel frame from screen derivatives. Unifying means tangents on the live geometry, made in the mesh worker and kept current by the normal welder under CPU morphs. It also means keeping them out of the RTX export or checking its green-flip convention (`toGltf` writes normal maps "for a mesh without tangents"). The bases differ little on dense SubD figures and most on coarse meshes and mirrored UVs, so compare on real content first. MikkTSpace only if DAZ's basis turns out to be MikkTSpace.
@@ -104,6 +107,7 @@ Measured on 4 cores unless noted; details are in the commit messages.
 | win32job / process-wrap | The job object code is about 25 correct lines. |
 | notify (file watching) | A refresh flag already exists. |
 | basis-universal | BC7 is better on desktop WebGPU. |
+| `InstancedMesh` / `BatchedMesh` for repeated props | Copies already share geometry and materials; the web path tracer shares a BVH between them and the RTX export one glTF mesh. What's left is draw calls: about 10 µs of CPU each per pass on 4 cores (100 copies of a three-material prop: 8.6 ms a frame against 1.3 ms instanced; 10 copies: 2.1 against 1.2). Copies placed by hand number a handful, and each is a node that is picked, moved, hidden and synced to the RTX renderer on its own, so every one of those paths would need an instance mapping. Morphed copies can't be instanced at all. The hundreds come from DAZ instances (Open). |
 | camera-controls (yomotsu) | Its draw was time-based damping; a small OrbitControls subclass gives that, without rewiring the tween, focus distance, gizmo, bookmarks and point-of-interest code. The idle and refine timers already exist. |
 | nvJPEG / NVENC for the RTX stream | libjpeg-turbo already reaches 4K at the render rate. |
 | Debounce helpers, tauri-plugin-store, chrono | A few lines each, already correct. |
