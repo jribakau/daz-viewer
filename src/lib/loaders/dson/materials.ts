@@ -60,10 +60,15 @@ export function materialKey(name: string, ch: Map<string, Channel>): string {
   return parts.join('\n')
 }
 
-/** image_library entries map an id to one or more image files; take the first. */
+/**
+ * image_library entries map an id to one or more image layers; take the first active layer with
+ * a file. Layered images often start with a flat colour layer (Genesis 9's eye normal maps: a
+ * flat normal, the sclera map, then the iris map over it), and the layers aren't composited.
+ */
 export function collectImages(doc: Json, into: Map<string, string>) {
   for (const img of (doc?.image_library ?? []) as Json[]) {
-    const url = img?.map?.[0]?.url
+    const layers = (Array.isArray(img?.map) ? img.map : []) as Json[]
+    const url = layers.find((l) => l?.active !== false && typeof l?.url === 'string' && l.url)?.url
     if (img?.id && typeof url === 'string') into.set(img.id, url)
   }
 }

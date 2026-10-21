@@ -757,7 +757,9 @@ export async function loadDson(req: LoadRequest, ctx: LoadContext): Promise<RawL
               graft,
               rigidity,
               own: (channel) => {
-                const f = own.get(channel.toLowerCase())
+                // DAZ's morph tools tag each file's modifier id with a hex suffix ("Mirel Head-0xa98947a"
+                // on the body, "-0xa989482" on the eyes); the copies share the name and the file stem
+                const f = own.get(channel.toLowerCase()) ?? own.get(channel.replace(/-0x[0-9a-f]+$/i, '').toLowerCase())
                 if (!f) return null
                 return loadMorphFile(store, f, [fm]).then((parts) => parts.filter((p) => p.mesh === fm.mesh).map((p) => p.target))
               },

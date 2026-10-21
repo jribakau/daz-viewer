@@ -23,6 +23,7 @@ import { loadModel, MODEL_EXTENSIONS } from './loaders'
 import { PresetFileError, type EnvironmentPreset } from './loaders/dson/presets'
 import { isWearable } from './loaders/dson/figure'
 import { DsonStore } from './loaders/dson/parse'
+import { postLoadAddons } from './loaders/dson/addons'
 import { Wardrobe, type LoadEnv, type WornItem } from './wardrobe/Wardrobe'
 import { edits } from './state/edits'
 import type { Object3D } from 'three/webgpu'
@@ -211,6 +212,7 @@ async function runLoad(source: AssetSource, rel: string, extraFallbacks: AssetSo
     for (const w of model.warnings.slice(0, 6)) app.notify(w, 'warn', 8000)
     if (model.warnings.length > 6) app.notify(`${model.warnings.length - 6} more warnings in the console`, 'warn', 8000)
     model.warnings.forEach((w) => console.warn(w))
+    if (model.wardrobe && /\.duf$/i.test(rel)) await wearPostLoadAddons(model.wardrobe, rel, env)
   } catch (e) {
     if (e instanceof PresetFileError) {
       const name = rel.split('/').pop()!.replace(/\.duf$/i, '')
@@ -241,6 +243,40 @@ function wardrobeChanged() {
   while (top?.parent) top = top.parent
   if (app.selected && top !== app.viewer?.scene) app.selected = null
   app.bump()
+}
+
+/**
+ * Puts on the add-ons a figure file leaves to DAZ Studio's post-load script (Genesis 9's eyes,
+ * mouth, eyelashes and tear), then applies their presets, each once. An add-on the file already
+ * has is left alone.
+ */
+async function wearPostLoadAddons(wardrobe: Wardrobe, rel: string, env: LoadEnv) {
+  const library = env.library ?? env.source
+  const store = new DsonStore(library)
+  const addons = postLoadAddons(await store.load(rel.replace(/^\/+/, '')).catch(() => null))
+  if (!addons.length) return
+  const wearEnv = { ...env, source: library }
+  for (const a of addons) {
+    if (a.name && wardrobe.items.some((i) => i.nodeNames.has(a.name))) continue
+    app.busy = `Putting on ${a.name || a.file.split('/').pop()}`
+    try {
+      const r = await wardrobe.wear(a.file, wearEnv)
+      r.warnings.forEach((w) => console.warn(w))
+    } catch (e) {
+      console.warn(`[addons] ${a.file}:`, e)
+      app.notify(`Could not put on ${a.name || a.file}: ${(e as Error).message ?? e}`, 'warn', 8000)
+    }
+  }
+  for (const file of new Set(addons.flatMap((a) => a.presets))) {
+    const doc = await store.load(file).catch(() => null)
+    if (!doc) {
+      console.warn(`[addons] preset ${file} not found`)
+      continue
+    }
+    app.busy = `Applying ${file.split('/').pop()}`
+    await wardrobe.applyPreset(doc as Parameters<Wardrobe['applyPreset']>[0], file, wearEnv)
+  }
+  wardrobeChanged()
 }
 
 /** Puts a wearable on the figure; one that is already worn comes off instead. */

@@ -51,6 +51,16 @@ export interface PresetResult {
 
 let nextId = 1
 
+/** An image_library id from a preset's image value, which is a URI fragment ("#Eye%20Normal%205-1"). */
+function imageId(value: string): string {
+  const id = value.replace(/^#/, '')
+  try {
+    return decodeURIComponent(id)
+  } catch {
+    return id
+  }
+}
+
 function kindOf(rel: string | null, item: DsonItem): ItemKind {
   const path = `${rel ?? ''}/${item.label}`.toLowerCase()
   if (item.objects.some((o) => o.bone)) return 'Prop'
@@ -251,7 +261,7 @@ export class Wardrobe {
         if (e.field === 'value') c.current_value = e.value
         else if (e.field === 'image_file') c.image_file = typeof e.value === 'string' ? e.value : ''
         // an image by image_library id, or null to remove the map
-        else c.image_file = typeof e.value === 'string' ? (images.get(e.value.replace(/^#/, '')) ?? e.value) : ''
+        else c.image_file = typeof e.value === 'string' ? (images.get(imageId(e.value)) ?? e.value) : ''
         chans.set(e.channel, c)
       }
       const replaced = new Set<THREE.Material>()
