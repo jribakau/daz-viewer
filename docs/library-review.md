@@ -102,11 +102,20 @@ Effort: **S** = hours, **M** = a day or two, **L** = multi-day.
 - **Done (2026-10-21):** `Uint8Array.prototype.toBase64` where the webview has it, the old path where it doesn't (older WebKitGTK, Node 22 in the tests).
 - **Binary IPC: not worth it.** The renderer's MCP tools take JSON, so Rust would have to base64-encode for it anyway. Sending raw bytes would save the remaining 1.7 ms of encoding and about a quarter of the bytes handed to Rust, at the cost of a framing format for several buffers plus their ops, on both sides.
 
-### 1.10 Library scan: jwalk / ignore — S–M
-- **Where:** `src-tauri/src/library.rs:34-94`.
-- **Now:** single-threaded `walkdir`. `scan_library` makes up to 3 `is_file()` calls per `.duf` to find thumbnails, and stat calls are expensive on Windows.
-- **Replace with:** `jwalk` (use `process_read_dir` in place of `filter_entry`) or `ignore`'s `WalkParallel`. Look thumbnails up in a set of names already seen during the walk.
-- **Caveat:** results are already cached per session, so this only speeds up the first scan.
+### 1.10 Library scan: jwalk — S, done
+- **Was:** `scan_library` in `src-tauri/src/library.rs` walked with single-threaded `walkdir`, then made up to three `is_file()` stats per `.duf` to find its thumbnail.
+- **Measured** on a generated library: 6,000 product folders, 60,000 `.duf` files, 45,000 thumbnails, and a `data/` tree that is skipped. Linux, 4 cores; every variant found the same items and thumbnails.
+
+  | Variant | Warm cache | Cold cache |
+  |---|---|---|
+  | Old: walkdir + stats | 344–408 ms | ~930 ms |
+  | walkdir + thumbnails from the walk | 223–280 ms | ~700 ms |
+  | jwalk + thumbnails from the walk | 193–207 ms | ~280 ms |
+
+  A stat costs more on Windows than here, so the second change should matter more there.
+- **Done (2026-10-21):** `jwalk` reads folders in parallel on rayon's pool, using `process_read_dir` for the skips. Thumbnails are looked up among the PNGs the walk saw, ignoring case as Windows and macOS do. `jwalk` brings two small crossbeam crates; the rest was already in through rayon.
+- The results stay cached per session, so this speeds up the first scan, and the first after the library folder changes.
+- **Not changed:** `index_images` and `find_files` still use `walkdir`. They walk smaller trees, or whole ones once per FBX load.
 
 ### 1.11 Library grid virtualization — done, no library; thumbnail caching not needed
 - **Was:** the grid stopped at 600 cards and asked the user to narrow the search, so most of a large DAZ library couldn't be browsed. Lifting the cap without virtualization cost too much: 20,000 items made 80k DOM nodes, 3.3 s to open the window and 2.6 s to reopen it.

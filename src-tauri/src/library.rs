@@ -2,7 +2,8 @@
 //! DAZ content library scan for `.duf` files.
 
 use serde::Serialize;
-use std::path::Path;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
 
 #[derive(Serialize)]
@@ -63,28 +64,45 @@ pub struct LibraryItem {
 }
 
 /// Lists user-facing `.duf` files. `data/` holds `.dsf` assets and is skipped, as are
-/// `Runtime/` and hidden folders.
+/// `Runtime/` and hidden files and folders.
+///
+/// Folders are read in parallel (jwalk, on rayon's pool), and each file's thumbnail is looked up
+/// among the PNGs the walk saw rather than asked of the disk: three stats per `.duf` cost more than
+/// the walk on Windows. Thumbnail names match regardless of case, as on Windows and macOS.
 pub fn scan_library(root: &Path) -> Vec<LibraryItem> {
-    let mut out = Vec::new();
-    let walker = WalkDir::new(root).follow_links(false).into_iter().filter_entry(|e| {
-        let n = e.file_name().to_string_lossy();
-        let skip_top = e.depth() == 1 && (n.eq_ignore_ascii_case("data") || n.eq_ignore_ascii_case("runtime"));
-        !skip_top && !n.starts_with('.')
+    let walker = jwalk::WalkDir::new(root).follow_links(false).skip_hidden(false).process_read_dir(|depth, _, _, children| {
+        // `depth` is the folder being read; its children are one deeper
+        let top = depth == Some(0);
+        children.retain(|c| {
+            c.as_ref().map_or(true, |c| {
+                let n = c.file_name.to_string_lossy();
+                !n.starts_with('.') && !(top && (n.eq_ignore_ascii_case("data") || n.eq_ignore_ascii_case("runtime")))
+            })
+        });
     });
-    for e in walker.filter_map(Result::ok) {
+    let mut dufs: Vec<PathBuf> = Vec::new();
+    let mut pngs: HashMap<String, PathBuf> = HashMap::new();
+    for e in walker.into_iter().filter_map(Result::ok) {
         if !e.file_type().is_file() {
             continue;
         }
         let p = e.path();
-        if !p.extension().is_some_and(|x| x.eq_ignore_ascii_case("duf")) {
-            continue;
+        match p.extension().and_then(|x| x.to_str()) {
+            Some(x) if x.eq_ignore_ascii_case("duf") => dufs.push(p),
+            Some(x) if x.eq_ignore_ascii_case("png") => {
+                pngs.insert(p.to_string_lossy().to_lowercase(), p);
+            }
+            _ => {}
         }
-        let Some(rel) = rel_string(root, p) else { continue };
+    }
+    let mut out = Vec::new();
+    for p in dufs {
+        let Some(rel) = rel_string(root, &p) else { continue };
         let name = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let thumb = [p.with_extension("duf.png"), p.with_extension("png"), p.with_extension("tip.png")]
-            .into_iter()
-            .find(|t| t.is_file())
-            .and_then(|t| rel_string(root, &t));
+            .iter()
+            .find_map(|t| pngs.get(&t.to_string_lossy().to_lowercase()))
+            .and_then(|t| rel_string(root, t));
         let parts: Vec<&str> = rel.split('/').collect();
         let category = if parts.len() > 2 { parts[..2].join("/") } else if parts.len() == 2 { parts[0].to_string() } else { String::new() };
         out.push(LibraryItem { rel, name, thumb, category });
@@ -130,6 +148,35 @@ mod tests {
         assert_eq!(items[0].rel, "People/Genesis 9/Genesis 9.duf");
         assert_eq!(items[0].thumb.as_deref(), Some("People/Genesis 9/Genesis 9.duf.png"));
         assert_eq!(items[0].category, "People/Genesis 9");
+
+        // hidden folders and files, top-level data/ and Runtime/ in any case, but not a nested data/
+        for d in [".hidden", "RUNTIME/Poses", "People/Genesis 9/data", "Props/Box"] {
+            std::fs::create_dir_all(root.join(d)).unwrap();
+        }
+        std::fs::write(root.join(".hidden/secret.duf"), b"{}").unwrap();
+        std::fs::write(root.join("People/.dotted.duf"), b"{}").unwrap();
+        std::fs::write(root.join("RUNTIME/Poses/pose.duf"), b"{}").unwrap();
+        std::fs::write(root.join("People/Genesis 9/data/kept.duf"), b"{}").unwrap();
+        // thumbnails: .duf.png before .png before .tip.png, and in whatever case they are on disk
+        for f in ["Props/Box/Box.duf", "Props/Box/Box.duf.png", "Props/Box/Box.png", "Props/Box/Box.tip.png", "Props/Box/Lid.duf", "Props/Box/Lid.tip.png", "Props/Box/Cap.duf", "Props/Box/CAP.PNG"] {
+            std::fs::write(root.join(f), b"").unwrap();
+        }
+        let items = scan_library(&root);
+        let found: Vec<(&str, Option<&str>)> = items.iter().map(|i| (i.rel.as_str(), i.thumb.as_deref())).collect();
+        assert_eq!(
+            found,
+            vec![
+                ("People/Genesis 9/Genesis 9.duf", Some("People/Genesis 9/Genesis 9.duf.png")),
+                ("People/Genesis 9/data/kept.duf", None),
+                ("Props/Box/Box.duf", Some("Props/Box/Box.duf.png")),
+                ("Props/Box/Cap.duf", Some("Props/Box/CAP.PNG")),
+                ("Props/Box/Lid.duf", Some("Props/Box/Lid.tip.png")),
+            ]
+        );
+        for f in [".hidden", "People/.dotted.duf", "RUNTIME", "People/Genesis 9/data", "Props"] {
+            let p = root.join(f);
+            if p.is_dir() { std::fs::remove_dir_all(p).unwrap() } else { std::fs::remove_file(p).unwrap() }
+        }
 
         let idx = index_images(&root);
         assert_eq!(idx, vec!["People/Genesis 9/Genesis 9.duf.png".to_string(), "Runtime/Textures/DAZ/G9/Body_D.JPG".to_string()]);
