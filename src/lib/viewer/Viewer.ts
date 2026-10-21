@@ -10,7 +10,7 @@
 // sun's shadow map is redrawn only for changes to the scene, not for camera moves.
 
 import * as THREE from 'three/webgpu'
-import { pass, mrt, normalView, velocity, sample, screenUV, packNormalToRGB, unpackRGBToNormal, builtinAOContext } from 'three/tsl'
+import { pass, mrt, output, normalView, velocity, sample, screenUV, packNormalToRGB, unpackRGBToNormal, builtinAOContext } from 'three/tsl'
 import { ao } from 'three/addons/tsl/display/GTAONode.js'
 import { traa } from 'three/addons/tsl/display/TRAANode.js'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
@@ -214,6 +214,9 @@ export class Viewer {
   private scenePass!: ReturnType<typeof pass>
   private aoPass!: ReturnType<typeof ao>
   private traaPass!: ReturnType<typeof traa>
+  /** The scene pass that also writes velocity, and TRAA over its own depth: the graph without AO. */
+  private velocityPass!: ReturnType<typeof pass>
+  private traaDirect!: ReturnType<typeof traa>
   private aoContext!: ReturnType<typeof builtinAOContext>
   private floor: THREE.Mesh
   private grid: THREE.GridHelper
@@ -369,9 +372,19 @@ export class Viewer {
 
   // ---------------------------------------------------------------- pipeline
 
+  /**
+   * Two graphs over the same scene. With AO, a pre-pass draws normals, depth and velocity first:
+   * GTAO needs them before the lit pass, which reads the AO as it shades. Without AO, the lit pass
+   * writes velocity itself and TRAA reads its depth, so the geometry is drawn once per frame.
+   */
   private buildPipeline() {
     const { scene, camera, renderer } = this
     this.pipeline = new THREE.RenderPipeline(renderer)
+
+    this.velocityPass = pass(scene, camera)
+    this.velocityPass.setMRT(mrt({ output, velocity }))
+    this.traaDirect = traa(this.velocityPass.getTextureNode('output'), this.velocityPass.getTextureNode('depth'), this.velocityPass.getTextureNode('velocity'), camera)
+    this.traaDirect.useSubpixelCorrection = false
 
     const prePass = pass(scene, camera)
     prePass.name = 'Pre-Pass'
@@ -402,7 +415,8 @@ export class Viewer {
     this.aoPass.radius.value = r.aoRadius * this.modelScale()
     this.aoPass.scale.value = r.aoIntensity
     this.scenePass.options.samples = r.taa ? 0 : 4
-    this.pipeline.outputNode = r.taa ? this.traaPass : this.scenePass
+    // the pre-pass graph only when AO needs it; TRAA alone reads the lit pass's depth and velocity
+    this.pipeline.outputNode = r.taa ? (aoOn ? this.traaPass : this.traaDirect) : this.scenePass
     this.pipeline.needsUpdate = true
     this.renderer.toneMapping = TONE_MAPS[r.toneMap]
     this.renderer.toneMappingExposure = r.exposure
