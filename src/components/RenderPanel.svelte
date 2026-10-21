@@ -165,6 +165,20 @@
 {/if}
 
 <div class="section">
+  <h3>Geometry</h3>
+  <label class="field" title="Catmull-Clark subdivision of DAZ SubD meshes (figures and most clothing), as DAZ Studio applies it">
+    <span>Subdivision</span>
+    <select value={String(S.subdivision)} onchange={(e) => app.updateSettings({ subdivision: +e.currentTarget.value })}>
+      <option value="0">Off (base mesh)</option>
+      <option value="1">Level 1</option>
+      <option value="2">Level 2 (as DAZ renders)</option>
+    </select>
+    <span></span>
+  </label>
+  <p class="muted small">Smooths DAZ figures and clothing the way DAZ Studio does. Applies to the next model you load. Each level has four times the polygons of the one before.</p>
+</div>
+
+<div class="section">
   <h3>Textures</h3>
   <label class="field">
     <span>Max texture size</span>

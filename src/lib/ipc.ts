@@ -41,6 +41,8 @@ export interface Settings {
   cameraBookmarks: CameraBookmark[]
   /** Last choices in the Export dialog. */
   exportImage: ExportImageSettings
+  /** Times DAZ SubD geometry is subdivided when loaded: 0 draws the base mesh, 2 is what DAZ Studio renders. */
+  subdivision: number
   /** Sidebar width in CSS pixels; the sidebar's edge drags. */
   sidebarWidth: number
 }
@@ -76,6 +78,7 @@ export const defaultSettings: Settings = {
   camera: { ...defaultCamera },
   cameraBookmarks: [],
   exportImage: { width: 1920, height: 1080, format: 'png', quality: 0.92 },
+  subdivision: 0,
   sidebarWidth: 400,
 }
 

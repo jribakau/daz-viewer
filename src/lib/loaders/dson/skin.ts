@@ -5,6 +5,7 @@
 import * as THREE from 'three/webgpu'
 import { vec3Channel, type Json } from './parse'
 import type { DsonMesh } from './geometry'
+import type { Refinement } from '../../subdiv/catmark'
 
 export interface Rig {
   root: THREE.Bone
@@ -100,6 +101,33 @@ export function buildRig(nodeLibrary: Json[], centers?: Map<string, [number, num
 }
 
 /**
+ * Refines per-vertex bone influences with the subdivision's stencils, as positions are refined:
+ * a refined vertex takes the weighted sum of its parents' influences. DAZ subdivides the posed
+ * cage instead; for linear blend skinning the two differ only slightly where weights change fast.
+ * Keeps the eight strongest influences per vertex at each level.
+ */
+function refineInfluences(r: Refinement, cand: [number, number][][]): [number, number][][] {
+  let src = cand
+  const acc = new Map<number, number>()
+  for (const s of r.levels) {
+    const n = s.rowStart.length - 1
+    const dst: [number, number][][] = new Array(n)
+    for (let row = 0; row < n; row++) {
+      acc.clear()
+      for (let k = s.rowStart[row]; k < s.rowStart[row + 1]; k++) {
+        const w = s.weight[k]
+        for (const [bone, bw] of src[s.col[k]]) acc.set(bone, (acc.get(bone) ?? 0) + bw * w)
+      }
+      const list = [...acc.entries()].filter((e) => e[1] > 1e-6)
+      if (list.length > 8) list.sort((a, b) => b[1] - a[1]).length = 8
+      dst[row] = list
+    }
+    src = dst
+  }
+  return src
+}
+
+/**
  * Builds skinIndex / skinWeight attributes from a DSON skin binding. Keeps the four strongest
  * influences per vertex and renormalises. Returns the bone order used by the attributes.
  */
@@ -136,13 +164,14 @@ export function applySkin(mesh: DsonMesh, skin: Json, rig: Rig): THREE.Bone[] | 
     }
   }
   if (!order.length) return null
+  const influences = mesh.refinement ? refineInfluences(mesh.refinement, cand) : cand
 
-  const count = mesh.dsonIndex.length
+  const count = mesh.renderIndex.length
   const skinIndex = new Uint16Array(count * 4)
   const skinWeight = new Float32Array(count * 4)
   const rootIdx = boneIndex.get(rig.root) ?? 0
   for (let i = 0; i < count; i++) {
-    const c = cand[mesh.dsonIndex[i]]
+    const c = influences[mesh.renderIndex[i]]
     if (c.length > 4) c.sort((a, b) => b[1] - a[1])
     let sum = 0
     for (let k = 0; k < 4 && k < c.length; k++) sum += c[k][1]

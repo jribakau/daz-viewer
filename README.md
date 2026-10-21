@@ -55,7 +55,7 @@ It unpacks nested archives, installs Install Manager packages (`Manifest.dsx` + 
 
 Exporting FBX from DAZ Studio also works. Include morphs in the exporter's Morphs tab if you want sliders.
 
-**Not supported yet** in the native loader: subdivision (figures show the base cage, which DAZ renders at SubD level 2), ERC formula-driven morphs and controllers, DAZ's smoothing and collision modifiers (layered clothing can poke through the layer above it), and dForce strand hair (only its cap is drawn).
+**Not supported yet** in the native loader: HD morphs, ERC formula-driven morphs and controllers, DAZ's smoothing and collision modifiers (layered clothing can poke through the layer above it), and dForce strand hair (only its cap is drawn).
 
 ### Dressing a figure
 
@@ -72,6 +72,21 @@ Items made for another figure still go on, with a warning, but don't follow the 
 ### Posing DAZ figures
 
 Figures opened as `.duf` get a **Pose** tab: a slider for every movable bone channel, with the figure's own limits and labels, grouped by body region. **Load pose…** applies a DAZ pose preset (`.duf`); opening one from the library does the same. Joint corrective morphs follow the bones, as in DAZ Studio. Conforming clothing bones follow the figure's. Pose controller dials (formula-driven poses such as hand presets) are skipped with a notice. The Scene tab can move, rotate and scale any node of any model.
+
+### Subdivision
+
+**Render › Geometry › Subdivision** smooths DAZ figures and clothing as DAZ Studio does: Catmull-Clark subdivision with OpenSubdiv's rules (sharp boundary edges, UVs kept in place only at UV corners), at level 1 or 2. DAZ Studio renders figures at level 2. It is off by default and applies to the next model you load. Only meshes DSON marks as SubD are subdivided, so strand hair cards and props modelled as polygons keep their shape.
+
+The refined vertices are numbered as OpenSubdiv numbers them, level by level. `test/subdiv` checks positions, quads and UVs against OpenSubdiv's own output on meshes with UV seams, open boundaries, triangles, n-gons, poles and a non-manifold vertex. Morphs, joint correctives, fitting to the body and rigidity all work on the base mesh and are refined with the same stencils, so they behave exactly as without subdivision.
+
+Differences from DAZ Studio:
+
+- **Skinning:** skin weights are refined like positions, and the subdivided mesh is skinned. DAZ subdivides the posed base mesh instead. The two differ slightly where weights change quickly, such as at bent elbows.
+- **Geografts:** the body and a graft are subdivided separately, so a hairline gap can show along the seam.
+- **One level for everything:** the per-item SubD level a scene stores is not read.
+- **HD morphs** are not loaded, so HD characters lose the detail they add at the higher levels.
+
+The subdivision is `src/lib/subdiv/catmark.ts`. Subdividing a Genesis-sized mesh to level 2 took about 0.6 s in testing, and gives it 16 times the polygons.
 
 ### Texture cache
 
@@ -128,6 +143,7 @@ src/lib/viewer/      Viewer (renderer, raster pipeline, modes), PathTrace (trace
 src/lib/loaders/     glTF, FBX, OBJ, and dson/ for native DAZ files
 src/lib/materials/   PBR conversion, DAZ surface presets, skin material
 src/lib/morphs/      MorphSet: GPU morph targets or sparse CPU morphs, and morph followers (worn items)
+src/lib/subdiv/      Catmull-Clark subdivision matching OpenSubdiv, for DAZ SubD meshes
 src/lib/wardrobe/    Wardrobe: putting items on a DAZ figure, taking them off, applying presets to them
 src/components/      Svelte UI
 src-tauri/src/       model:// file protocol, settings, library scan
@@ -148,6 +164,8 @@ http://localhost:1420/?library=test/fixtures/daz-library&load=People/Test/Box%20
 With `library`, `load` takes several comma-separated files: the first opens, the rest are put on it (wearables) or applied to it (presets).
 
 Regenerate the DAZ fixture with `node test/fixtures/make-daz-fixture.mjs`.
+
+`pnpm test` runs the unit tests: material conversion, the RTX glTF materials and subdivision. The subdivision reference (`test/subdiv/reference.json`) comes from OpenSubdiv itself: build `test/subdiv/osdref.cpp` against OpenSubdiv's CPU library and run `OSDREF=/path/to/osdref pnpm vitest run test/subdiv/make-reference.test.ts`.
 
 ## Licences
 

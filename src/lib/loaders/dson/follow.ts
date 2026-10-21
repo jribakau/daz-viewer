@@ -7,7 +7,7 @@
 // Rigidity groups (eyes, teeth) move as one block with the average of their reference vertices,
 // so eyeballs follow the eye socket instead of being squashed by it.
 
-import type { DsonMesh } from './geometry'
+import { cageDeltas, cageTarget, type DsonMesh } from './geometry'
 import type { CpuMorphTarget, MorphFollower } from '../../morphs/MorphSet'
 import type { FigureMesh } from './morphs'
 import type { Json } from './parse'
@@ -209,13 +209,17 @@ export function bindToSurface(src: DsonMesh, dst: DsonMesh, pairs?: [number, num
   return { verts, weights, used }
 }
 
-/** The item's version of one body morph target, or null when it moves nothing on the item. */
+/**
+ * The item's version of one body morph target, or null when it moves nothing on the item. Both
+ * meshes work in their cages' vertices; the item's result is refined if the item is subdivided.
+ */
 export function projectTarget(binding: SurfaceBinding, rigidity: Rigidity | null, src: DsonMesh, dst: DsonMesh, t: CpuMorphTarget, scratch: Float32Array): CpuMorphTarget | null {
-  const { indices, deltas } = t
+  const cage = cageDeltas(src, t)
+  if (!cage) return null
+  const { indices, deltas } = cage
   let any = false
   for (let i = 0; i < indices.length; i++) {
-    const d = src.dsonIndex[indices[i]]
-    if (d === undefined) continue
+    const d = indices[i]
     if (binding.used[d]) any = true
     scratch[d * 3] = deltas[i * 3]
     scratch[d * 3 + 1] = deltas[i * 3 + 1]
@@ -223,8 +227,7 @@ export function projectTarget(binding: SurfaceBinding, rigidity: Rigidity | null
   }
   const clear = () => {
     for (let i = 0; i < indices.length; i++) {
-      const d = src.dsonIndex[indices[i]]
-      if (d === undefined) continue
+      const d = indices[i]
       scratch[d * 3] = scratch[d * 3 + 1] = scratch[d * 3 + 2] = 0
     }
   }
@@ -268,13 +271,12 @@ export function projectTarget(binding: SurfaceBinding, rigidity: Rigidity | null
   for (let v = 0; v < nv; v++) {
     const x = out[v * 3], y = out[v * 3 + 1], z = out[v * 3 + 2]
     if (Math.abs(x) + Math.abs(y) + Math.abs(z) < 1e-5) continue
-    for (let s = dst.firstSplit[v]; s >= 0; s = dst.nextSplit[s]) {
-      idx.push(s)
-      vals.push(x, y, z)
-    }
+    idx.push(v)
+    vals.push(x, y, z)
   }
   if (!idx.length) return null
-  return { indices: Uint32Array.from(idx), deltas: Float32Array.from(vals) }
+  const target = cageTarget(dst, idx, vals)
+  return target.indices.length ? target : null
 }
 
 /**

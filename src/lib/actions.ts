@@ -174,6 +174,7 @@ async function runLoad(source: AssetSource, rel: string, extraFallbacks: AssetSo
       source,
       fallbacks,
       maxTextureSize: app.settings.maxTextureSize,
+      subdivision: app.settings.subdivision,
       // BC7 needs the GPU feature; three requests every feature the adapter has
       textureCache: app.settings.textureCache && viewer.renderer.hasFeature('texture-compression-bc') ? ((await textureCacheBase()) ?? undefined) : undefined,
       renderer: viewer.renderer,

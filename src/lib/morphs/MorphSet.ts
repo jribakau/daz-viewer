@@ -22,6 +22,8 @@ export interface CpuMorphTarget {
   /** xyz per index. */
   deltas: Float32Array
   normalDeltas?: Float32Array
+  /** DSON targets: the same morph as deltas on the cage's vertices, before subdivision and UV splits. */
+  cage?: { indices: Uint32Array; deltas: Float32Array }
 }
 
 export interface MorphChannel {

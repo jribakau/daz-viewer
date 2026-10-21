@@ -5,7 +5,7 @@
 
 import type * as THREE from 'three/webgpu'
 import { parseRef, type Json, type DsonStore } from './parse'
-import { expandIndices, type DsonMesh } from './geometry'
+import { cageTarget, type DsonMesh } from './geometry'
 import type { CpuMorphTarget } from '../../morphs/MorphSet'
 
 export interface FigureMesh {
@@ -57,16 +57,16 @@ export function morphsFromDoc(doc: Json, file: string, meshes: FigureMesh[], pre
     const fm = targetFor(mod, file, meshes, prefer)
     if (!fm) continue
     const verts = deltas.map((d) => d[0])
-    const vecs = deltas.map((d) => [d[1], d[2], d[3]])
-    const { indices, values } = expandIndices(fm.dson, verts, vecs)
-    if (!indices.length) continue
+    const vecs = deltas.flatMap((d) => [d[1], d[2], d[3]])
+    const target = cageTarget(fm.dson, verts, vecs)
+    if (!target.indices.length) continue
     const ch = mod.channel ?? {}
     out.push({
       id: mod.id,
       parts: [
         {
           mesh: fm.mesh,
-          target: { indices, deltas: values },
+          target,
           label: ch.label ?? mod.label ?? mod.name,
           min: typeof ch.min === 'number' && ch.clamped !== false ? Math.max(-1, ch.min) : 0,
           max: typeof ch.max === 'number' && ch.clamped !== false ? Math.min(2, ch.max) : 1,
@@ -98,7 +98,12 @@ export async function loadMorphFile(store: DsonStore, file: string, meshes: Figu
 
 function scaleTarget(t: CpuMorphTarget, k: number): CpuMorphTarget {
   if (k === 1) return t
-  return { indices: t.indices, deltas: t.deltas.map((v) => v * k), normalDeltas: t.normalDeltas?.map((v) => v * k) }
+  return {
+    indices: t.indices,
+    deltas: t.deltas.map((v) => v * k),
+    normalDeltas: t.normalDeltas?.map((v) => v * k),
+    cage: t.cage && { indices: t.cage.indices, deltas: t.cage.deltas.map((v) => v * k) },
+  }
 }
 
 /** A morph with vertex deltas that a dial drives, and the factor the dial's value is multiplied by. */

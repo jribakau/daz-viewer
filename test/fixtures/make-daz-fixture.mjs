@@ -97,7 +97,7 @@ const figure = {
       id: 'BoxFigure-1',
       name: 'BoxFigure',
       label: 'Box Figure',
-      type: 'polygon_mesh',
+      type: 'subdivision_surface',
       vertices: { count: V.length, values: V },
       polygon_groups: { count: 1, values: ['Box'] },
       polygon_material_groups: { count: 2, values: ['Body', 'Head'] },

@@ -34,6 +34,8 @@ export interface LoadRequest {
   onProgress?: (message: string) => void
   /** Records how long each stage of the load takes. */
   timer?: LoadTimer
+  /** Native DAZ loader only: how many times to subdivide SubD geometry (figures, most clothing); 0 draws the cage. */
+  subdivision?: number
   /** Native DAZ loader only: build the file as a wearable for this already loaded figure. */
   attach?: DsonAttach
 }

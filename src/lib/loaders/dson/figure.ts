@@ -9,7 +9,8 @@
 // projection (follow.ts). With `req.attach` the file is a wearable put on a figure that is already
 // loaded: its "@selection" nodes become items for that figure instead of a scene of their own.
 //
-// Not covered: subdivision (DAZ renders figures at SubD 2; this shows the base cage).
+// SubD geometry is subdivided `req.subdivision` times (DAZ renders figures at level 2); morphs,
+// skin weights and fitting work on the cage and are refined with it (geometry.ts).
 
 import * as THREE from 'three/webgpu'
 import type { LoadRequest, RawLoad } from '../index'
@@ -475,6 +476,8 @@ export async function loadDson(req: LoadRequest, ctx: LoadContext): Promise<RawL
       const cacheable = type !== 'figure'
       const shared = cacheable && !morphOwners.has(node.id) && !morphOwners.has(g.id)
       const cacheKey = `${geometryKey}|${uvUri ?? ''}`
+      // DSON marks SubD meshes; others (strand hair cards, props modelled as polygons) stay as they are
+      const level = geo.type === 'subdivision_surface' ? Math.max(0, Math.min(3, req.subdivision ?? 0)) : 0
       const pending = cacheable ? geometryCache.get(cacheKey) : undefined
       let dm: DsonMesh
       if (pending) {
@@ -489,7 +492,7 @@ export async function loadDson(req: LoadRequest, ctx: LoadContext): Promise<RawL
             if (ures) uvSet = parseUvSet(ures.entry)
             else warn(`Missing UV set ${uvUri}`)
           }
-          return timer.time('geometry', () => buildGeometry(geo, uvSet))
+          return timer.time(level ? 'subdivision' : 'geometry', () => buildGeometry(geo, uvSet, level))
         })()
         // the cached one stays pristine: a morphed copy built first would hand on its edits
         if (cacheable) {
