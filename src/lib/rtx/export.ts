@@ -145,6 +145,8 @@ interface MaterialContext {
  */
 class RtxMaterialsPlugin implements GLTFExporterPlugin {
   private slots = new Map<string, Promise<number | null>>()
+  /** Each stand-in's resolved material, started for all of them before the exporter writes any. */
+  private prepared = new Map<THREE.Material, Promise<GltfMaterial>>()
 
   constructor(
     private writer: GLTFWriter,
@@ -154,6 +156,27 @@ class RtxMaterialsPlugin implements GLTFExporterPlugin {
     private sunRadiusKm?: number,
   ) {
     if (ktx) this.passThrough(writer as unknown as Writer, ktx.cap, ktx.written)
+  }
+
+  /**
+   * GLTFExporter writes materials one at a time, and each one's textures are round trips to the
+   * texture server; started here, all of them are in flight together. Only what the exporter will
+   * write (onlyVisible skips hidden subtrees), so no texture goes into the file unused.
+   */
+  beforeParse(input: THREE.Object3D | THREE.Object3D[]) {
+    for (const root of Array.isArray(input) ? input : [input])
+      root.traverseVisible((o) => {
+        const mesh = o as THREE.Mesh
+        if (!mesh.isMesh) return
+        for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+          const stand = standIns.get(m)
+          if (!stand || this.prepared.has(m)) continue
+          const p = this.resolve(forGlb(toGltf(stand.surface, { target: this.ctx.forRtx ? 'rtx' : 'file', emission: stand.emission }))) as Promise<GltfMaterial>
+          // awaited in writeMaterialAsync; this only keeps a failure from being reported as unhandled first
+          p.catch(() => {})
+          this.prepared.set(m, p)
+        }
+      })
   }
 
   /** The exporter's light extension writes no extras; the sun's size is added once the JSON is complete. */
@@ -371,18 +394,23 @@ class RtxMaterialsPlugin implements GLTFExporterPlugin {
       }
       return out
     }
+    // all at once: each slot can be a round trip to the texture server (and a cook on a miss),
+    // which one at a time added up to most of a re-export
+    const entries = Object.entries(o)
+    const resolved = await Promise.all(entries.map(([, v]) => this.resolve(v)))
     const out: Record<string, unknown> = {}
-    for (const [k, v] of Object.entries(o)) {
-      const r = await this.resolve(v)
-      if (r !== undefined) out[k] = r
-    }
+    entries.forEach(([k], i) => {
+      if (resolved[i] !== undefined) out[k] = resolved[i]
+    })
     return out
   }
 
   async writeMaterialAsync(material: THREE.Material, materialDef: Record<string, unknown>) {
     const stand = standIns.get(material)
     if (!stand) return
-    const json = (await this.resolve(forGlb(toGltf(stand.surface, { target: this.ctx.forRtx ? 'rtx' : 'file', emission: stand.emission })))) as GltfMaterial
+    const json =
+      (await this.prepared.get(material)) ??
+      ((await this.resolve(forGlb(toGltf(stand.surface, { target: this.ctx.forRtx ? 'rtx' : 'file', emission: stand.emission })))) as GltfMaterial)
     // the stock conversion of the bare stand-in wrote only the defaults the surface replaces
     delete materialDef.pbrMetallicRoughness
     Object.assign(materialDef, json)
@@ -599,8 +627,17 @@ async function exportNow(viewer: Viewer, onProgress: ((msg: string) => void) | u
         ),
     )
     // KTX2 / Basis textures are GPU-compressed; decode them on a private renderer (not the
-    // viewer's, which decompress() would resize)
-    exporter.setTextureUtils({ decompress: (t: THREE.Texture, max?: number) => decompress(t, max) })
+    // viewer's, which decompress() would resize). One at a time: decompress() disposes a
+    // module-wide renderer when it finishes, which may be the one an overlapping call is using,
+    // and the plugin writes materials concurrently
+    let decoding: Promise<unknown> = Promise.resolve()
+    exporter.setTextureUtils({
+      decompress: (t: THREE.Texture, max?: number) => {
+        const run = decoding.then(() => decompress(t, max))
+        decoding = run.catch(() => {})
+        return run
+      },
+    })
     const glb = (await exporter.parseAsync(root, {
       binary: true,
       onlyVisible: true,

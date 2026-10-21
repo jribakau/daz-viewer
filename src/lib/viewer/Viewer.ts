@@ -21,7 +21,7 @@ import { pick } from './pick'
 import { Animator } from '../anim/Animator'
 import { disposeObject } from './Textures'
 import { TextureStreamer, atlasNeedsMoreDetail, type StreamStats } from './TextureStreamer'
-import { edits } from '../state/edits'
+import { edits, type Edit } from '../state/edits'
 import { defaultView, defaultCamera, VIEW_DIRECTIONS, type ViewOptions, type CameraOptions, type ViewName, type DisplayMode, type CameraBookmark } from './view'
 import type { LoadedModel } from '../loaders'
 
@@ -622,14 +622,17 @@ export class Viewer {
     this.invalidateGeometry()
   }
 
-  /** Objects were added to or removed from the model (worn items) or got new materials. */
-  sceneChanged() {
+  /**
+   * Objects were added to or removed from the model (worn items) or got new materials. `edit` is
+   * what listeners are told: a fresh export by default, or just which objects were taken out.
+   */
+  sceneChanged(edit: Edit = { type: 'structure' }) {
     let top: THREE.Object3D | null = this.selected
     while (top?.parent) top = top.parent
     if (top && top !== this.scene) this.select(null)
     this.collectParts()
     this.invalidateGeometry()
-    edits.emit({ type: 'structure' })
+    edits.emit(edit)
   }
 
   private collectParts() {

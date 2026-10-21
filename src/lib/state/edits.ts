@@ -18,6 +18,11 @@ export type Edit =
   | { type: 'animation' }
   | { type: 'sun' }
   | { type: 'floor' }
+  /**
+   * These objects left the scene (worn items taken off). A copy that has them can drop or hide
+   * them, which is far cheaper than a fresh export of everything that stayed.
+   */
+  | { type: 'removed'; objects: THREE.Object3D[] }
   /** Something only a fresh export can carry: new material objects, textures, added objects. */
   | { type: 'structure' }
 

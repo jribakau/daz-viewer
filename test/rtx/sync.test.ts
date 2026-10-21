@@ -111,6 +111,53 @@ describe('RTX vertex sync', () => {
   })
 })
 
+describe('RTX structure sync', () => {
+  function scene() {
+    const prop = new THREE.Group()
+    const root = new THREE.Group().add(prop)
+    const identity: RtxIdentity = { nodes: new Set([prop.uuid]), materials: new Set(), geometries: new Set(), vertices: new Map(), sunId: null, floorId: null, floorMaterialId: null }
+    const sent: Record<string, unknown>[] = []
+    const reasons: string[] = []
+    const sync = new RtxSync(
+      async (tool, args) => {
+        if (tool === 'vk_gltf_scene_info') return JSON.stringify({ nodes: [] })
+        const ops = args.ops as Record<string, unknown>[]
+        sent.push(...ops)
+        return JSON.stringify({ results: ops.map(() => ({ ok: true })) })
+      },
+      (reason) => reasons.push(reason),
+    )
+    const viewer = { model: { root }, animator: { hasClips: false, state: { current: -1 } } } as unknown as Viewer
+    return { prop, identity, sync, sent, reasons, viewer }
+  }
+
+  it('hides an exported object that is taken off instead of exporting again', async () => {
+    const { prop, identity, sync, sent, reasons, viewer } = scene()
+    await sync.attach(viewer, identity, [])
+    // one the export never had needs nothing: the re-export its addition asked for leaves it out
+    edits.emit({ type: 'removed', objects: [prop, new THREE.Group()] })
+    await settle()
+    expect(sent).toEqual([{ op: 'set_node', id: prop.uuid, visible: false }])
+    expect(reasons).toEqual([])
+    sync.detach()
+  })
+
+  it('replays edits made during a reload against the scene it loads', async () => {
+    const { prop, identity, sync, sent, reasons, viewer } = scene()
+    await sync.attach(viewer, identity, [])
+    sync.pause()
+    edits.emit({ type: 'removed', objects: [prop] })
+    edits.emit({ type: 'structure' })
+    await settle()
+    expect(sent).toEqual([])
+    await sync.attach(viewer, identity, [])
+    await settle()
+    expect(sent).toEqual([{ op: 'set_node', id: prop.uuid, visible: false }])
+    expect(reasons).toEqual(['structure changed'])
+    sync.detach()
+  })
+})
+
 describe('base64', () => {
   const proto = Uint8Array.prototype as Uint8Array & { toBase64?(): string }
   const had = Object.getOwnPropertyDescriptor(Uint8Array.prototype, 'toBase64')

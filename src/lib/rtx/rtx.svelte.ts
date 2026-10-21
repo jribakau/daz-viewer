@@ -437,14 +437,19 @@ class RtxState {
       return
     }
     try {
-      this.sync.detach()
+      this.sync.pause()
       await this.wake()
       const scene = await this.exportGlb()
       this.busy = 'Loading scene in RTX renderer'
+      const t0 = performance.now()
       await this.set({ scenefile: scene.path })
+      // with the export's own line above, says which side of a slow update to look at
+      console.info(`[rtx] renderer loaded the scene in ${((performance.now() - t0) / 1000).toFixed(1)} s`)
       await this.pushAll()
       if (app.viewer) await this.sync.attach(app.viewer, scene.identity, scene.hiddenIds)
     } catch (e) {
+      // nothing to replay the held edits against
+      this.sync.detach()
       app.notify(`RTX update failed: ${(e as Error).message ?? e}`, 'error', 10000)
     } finally {
       this.busy = null

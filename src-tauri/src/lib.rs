@@ -101,15 +101,20 @@ async fn find_files(root: String, rel: String, exts: Vec<String>) -> Result<Vec<
 }
 
 /// Writes a raw request body to the path in the percent-encoded `path` header. Used to save
-/// renders; the path always comes from the native save dialog.
+/// renders (the path comes from the native save dialog) and the RTX export, a GLB of a hundred MB
+/// or more: written on a blocking worker, since a sync command runs on the main thread and would
+/// stall the window for the length of the write.
 #[tauri::command]
-fn write_file(request: tauri::ipc::Request<'_>) -> Result<(), String> {
+async fn write_file(request: tauri::ipc::Request<'_>) -> Result<(), String> {
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
         return Err("expected raw bytes".into());
     };
     let header = request.headers().get("path").ok_or("missing path header")?.to_str().map_err(|e| e.to_string())?;
-    let path = percent_encoding::percent_decode_str(header).decode_utf8().map_err(|e| e.to_string())?;
-    fs::write(path.as_ref(), bytes).map_err(|e| format!("{path}: {e}"))
+    let path = percent_encoding::percent_decode_str(header).decode_utf8().map_err(|e| e.to_string())?.into_owned();
+    let bytes = bytes.clone();
+    tauri::async_runtime::spawn_blocking(move || fs::write(&path, bytes).map_err(|e| format!("{path}: {e}")))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// Absolute path of the project's `samples/` folder when running from the repo, so the app

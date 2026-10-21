@@ -27,7 +27,7 @@ import { isWearable } from './loaders/dson/figure'
 import { DsonStore } from './loaders/dson/parse'
 import { postLoadAddons } from './loaders/dson/addons'
 import { Wardrobe, type LoadEnv, type WornItem } from './wardrobe/Wardrobe'
-import { edits } from './state/edits'
+import { edits, type Edit } from './state/edits'
 import type { Object3D } from 'three/webgpu'
 import type { PoseRig } from './pose/PoseRig'
 import { exportScene } from './rtx/export'
@@ -196,7 +196,18 @@ async function runLoad(source: AssetSource, rel: string, extraFallbacks: AssetSo
     const wardrobe = app.model?.wardrobe
     if (wardrobe && !opts.replace && /\.duf$/i.test(rel)) {
       const doc = await new DsonStore(env.library ?? source).load(rel.replace(/^\/+/, '')).catch(() => null)
-      if (doc && isWearable(doc)) return await wearItem(wardrobe, rel, { ...env, source: env.library ?? source })
+      if (doc && isWearable(doc)) {
+        await wearItem(wardrobe, rel, { ...env, source: env.library ?? source })
+        // a wear is timed like a load, through its first frame (new materials compile there)
+        timer.mark('worn')
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => {
+            timer.mark('first frame')
+            timer.end()
+          }),
+        )
+        return
+      }
     }
     const model = await loadModel({ ...env, rel })
     if (origin) model.source = origin
@@ -247,8 +258,8 @@ async function runLoad(source: AssetSource, rel: string, extraFallbacks: AssetSo
 const ITEM_PRESETS = new Set(['material preset', 'shape preset', 'property preset', 'pose preset'])
 
 /** After items went on or came off, or got new materials: renderers, selection and panels catch up. */
-function wardrobeChanged() {
-  app.viewer?.sceneChanged()
+function wardrobeChanged(edit?: Edit) {
+  app.viewer?.sceneChanged(edit)
   let top: Object3D | null = app.selected
   while (top?.parent) top = top.parent
   if (app.selected && top !== app.viewer?.scene) app.selected = null
@@ -312,8 +323,18 @@ export function takeOff(item: WornItem) {
   const wardrobe = app.model?.wardrobe
   if (!wardrobe) return
   wardrobe.remove(item)
-  wardrobeChanged()
+  wardrobeChanged(removal([item]))
   app.notify(`Took off ${item.label}`)
+}
+
+/**
+ * What taking `items` off changes for a copy of the scene (the RTX renderer's): only that their
+ * objects are gone, which it can hide instead of loading everything else again. A geograft also
+ * gives the body back the polygons it hid, a new index the copy can only get from a fresh export.
+ */
+function removal(items: WornItem[]): Edit {
+  if (items.some((i) => i.hiddenPolys)) return { type: 'structure' }
+  return { type: 'removed', objects: items.flatMap((i) => i.objects.map((o) => o.object)) }
 }
 
 /** Takes off everything of one kind (or everything). */
@@ -322,7 +343,7 @@ export function takeOffAll(kind?: WornItem['kind']) {
   if (!wardrobe) return
   const items = wardrobe.items.filter((i) => !kind || i.kind === kind)
   for (const i of items) wardrobe.remove(i)
-  if (items.length) wardrobeChanged()
+  if (items.length) wardrobeChanged(removal(items))
 }
 
 export function setItemVisible(item: WornItem, visible: boolean) {

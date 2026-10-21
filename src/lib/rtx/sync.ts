@@ -2,7 +2,8 @@
 // edits announced on the edit bus (lib/state/edits.ts) become small operations on the renderer's
 // copy of the scene (vk_gltf_edit, see native/vk_gltf_renderer/src/mcp_scene.hpp), addressed by
 // the viewer uuids the export wrote into `extras.fvId`. Only what a live edit can't express
-// (new material objects, textures, objects added after the export) asks for a full re-export.
+// (new material objects, textures, objects added after the export) asks for a full re-export;
+// objects taken out are only hidden.
 //
 // Rate: edits are coalesced per target (latest state wins) and sent as one batch per frame, with
 // at most one call in flight, so a slider drag costs one round trip per frame at most.
@@ -104,6 +105,8 @@ export class RtxSync {
   private sparse = true
   /** The mesh each set_vertices op was made for, to resend it in full when the renderer refuses. */
   private opMesh = new WeakMap<Op, THREE.Mesh>()
+  /** Edits made while a re-export runs (pause), replayed against the scene it produces. */
+  private held: Edit[] | null = null
 
   /** `onStructure` is asked for a full re-export when an edit can't be sent live. */
   constructor(
@@ -113,6 +116,7 @@ export class RtxSync {
 
   /** Starts mirroring edits into the scene the renderer just loaded from `identity`'s export. */
   async attach(viewer: Viewer, identity: RtxIdentity, hiddenIds: string[]) {
+    const held = this.held ?? []
     this.detach()
     this.viewer = viewer
     this.identity = identity
@@ -136,6 +140,9 @@ export class RtxSync {
       if (mesh.isMesh && identity.vertices.has(mesh.geometry.uuid)) this.queue(`verts:${mesh.geometry.uuid}`, () => this.verticesOp(mesh))
     })
     if (viewer.animator.hasClips && viewer.animator.state.current >= 0) this.queue('anim', () => this.animationOp())
+    // the export may or may not have caught these: live ones resend the current state, an object
+    // taken off is hidden if the export still had it, and a structure change exports again
+    for (const e of held) this.handle(e)
     this.schedule()
   }
 
@@ -145,6 +152,17 @@ export class RtxSync {
     this.pending.clear()
     this.viewer = null
     this.identity = null
+    this.held = null
+  }
+
+  /**
+   * Stops sending while the scene is exported and reloaded, but keeps the edits made meanwhile for
+   * the next attach: a worn item put on or taken off during a reload would otherwise be lost.
+   */
+  pause() {
+    this.detach()
+    const held: Edit[] = (this.held = [])
+    this.unsubscribe = edits.on((e) => held.push(e))
   }
 
   // ---------------------------------------------------------------- edits -> ops
@@ -194,6 +212,12 @@ export class RtxSync {
           const floor = viewer.scene.getObjectByName('Floor')
           if (floor) this.queue(`vis:${id.floorId}`, () => ({ op: 'set_node', id: id.floorId, visible: floor.visible }))
         }
+        break
+      case 'removed':
+        // hidden rather than deleted: the renderer keeps its copy until the next export drops it.
+        // An object the export never had was added since, and the re-export that asked for is
+        // still to come, without it.
+        for (const o of e.objects) if (id.nodes.has(o.uuid)) this.queue(`vis:${o.uuid}`, () => ({ op: 'set_node', id: o.uuid, visible: false }))
         break
       case 'structure':
         this.structure('structure changed')
