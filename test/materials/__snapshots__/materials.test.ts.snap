@@ -151,6 +151,91 @@ exports[`DSON materials > Cornea 1`] = `
 }
 `;
 
+exports[`DSON materials > Eye Moisture 1`] = `
+{
+  "alphaHash": false,
+  "alphaMap": null,
+  "alphaTest": 0,
+  "bumpMap": null,
+  "bumpScale": 1,
+  "clearcoat": 0,
+  "clearcoatNormalMap": null,
+  "clearcoatNormalScale": [
+    1,
+    1,
+  ],
+  "clearcoatRoughness": 0,
+  "clearcoatRoughnessMap": null,
+  "color": [
+    1,
+    1,
+    1,
+  ],
+  "depthWrite": true,
+  "emission": null,
+  "emissive": [
+    0,
+    0,
+    0,
+  ],
+  "emissiveIntensity": 1,
+  "emissiveMap": null,
+  "ior": 1.5,
+  "iray": {
+    "color": [
+      1,
+      1,
+      1,
+    ],
+    "map": null,
+    "weight": 0.3,
+  },
+  "layers": null,
+  "map": null,
+  "metalness": 0,
+  "metalnessMap": null,
+  "name": "Eye Moisture",
+  "nodes": [],
+  "normalMap": null,
+  "normalScale": [
+    1,
+    1,
+  ],
+  "opacity": 0.15,
+  "roughness": 0.35,
+  "roughnessMap": null,
+  "sheen": 0.25,
+  "sheenColor": [
+    1,
+    0.6939,
+    0.5841,
+  ],
+  "sheenRoughness": 0.6,
+  "side": 0,
+  "specularColor": [
+    1,
+    1,
+    1,
+  ],
+  "specularIntensity": 0.5,
+  "sss": {
+    "sssAmbient": 0.06,
+    "sssAttenuation": 0.6,
+    "sssColor": "#ffffff",
+    "sssDistortion": 0.15,
+    "sssPower": 2,
+    "sssScale": 2.9,
+  },
+  "subsurface": null,
+  "surface": null,
+  "thickness": 0,
+  "thicknessColorNode": "set",
+  "transmission": 0,
+  "transparent": true,
+  "type": "MeshSSSNodeMaterial",
+}
+`;
+
 exports[`DSON materials > Face 1`] = `
 {
   "alphaHash": false,
@@ -370,6 +455,176 @@ exports[`DSON materials > Face PBR 1`] = `
 }
 `;
 
+exports[`DSON materials > Fingernails 1`] = `
+{
+  "alphaHash": false,
+  "alphaMap": null,
+  "alphaTest": 0,
+  "bumpMap": null,
+  "bumpScale": 1,
+  "clearcoat": 0,
+  "clearcoatNormalMap": null,
+  "clearcoatNormalScale": [
+    1,
+    1,
+  ],
+  "clearcoatRoughness": 0,
+  "clearcoatRoughnessMap": null,
+  "color": [
+    0.8276,
+    0.7484,
+    0.6739,
+  ],
+  "depthWrite": true,
+  "emission": null,
+  "emissive": [
+    0,
+    0,
+    0,
+  ],
+  "emissiveIntensity": 1,
+  "emissiveMap": null,
+  "ior": 1.5,
+  "iray": {
+    "color": [
+      1,
+      0.89,
+      0.7874,
+    ],
+    "map": null,
+    "weight": 0.4,
+  },
+  "layers": null,
+  "map": null,
+  "metalness": 0,
+  "metalnessMap": null,
+  "name": "Fingernails",
+  "nodes": [],
+  "normalMap": null,
+  "normalScale": [
+    1,
+    1,
+  ],
+  "opacity": 1,
+  "roughness": 0.35,
+  "roughnessMap": null,
+  "sheen": 0.25,
+  "sheenColor": [
+    1,
+    0.6939,
+    0.5841,
+  ],
+  "sheenRoughness": 0.6,
+  "side": 0,
+  "specularColor": [
+    1,
+    1,
+    1,
+  ],
+  "specularIntensity": 0.5,
+  "sss": {
+    "sssAmbient": 0.06,
+    "sssAttenuation": 0.6,
+    "sssColor": "#fff2e6",
+    "sssDistortion": 0.15,
+    "sssPower": 2,
+    "sssScale": 3.2,
+  },
+  "subsurface": null,
+  "surface": null,
+  "thickness": 0,
+  "thicknessColorNode": "set",
+  "transmission": 0,
+  "transparent": false,
+  "type": "MeshSSSNodeMaterial",
+}
+`;
+
+exports[`DSON materials > Forearm 1`] = `
+{
+  "alphaHash": false,
+  "alphaMap": null,
+  "alphaTest": 0,
+  "bumpMap": "ArmB.jpg",
+  "bumpScale": 0.48,
+  "clearcoat": 0,
+  "clearcoatNormalMap": null,
+  "clearcoatNormalScale": [
+    1,
+    1,
+  ],
+  "clearcoatRoughness": 0,
+  "clearcoatRoughnessMap": null,
+  "color": [
+    1,
+    1,
+    1,
+  ],
+  "depthWrite": true,
+  "emission": null,
+  "emissive": [
+    0,
+    0,
+    0,
+  ],
+  "emissiveIntensity": 1,
+  "emissiveMap": null,
+  "ior": 1.5,
+  "iray": {
+    "color": [
+      0.7874,
+      0.3185,
+      0.214,
+    ],
+    "map": null,
+    "weight": 0.5,
+  },
+  "layers": null,
+  "map": "ArmD.jpg (srgb)",
+  "metalness": 0,
+  "metalnessMap": null,
+  "name": "Forearm",
+  "nodes": [],
+  "normalMap": "ArmNM.jpg",
+  "normalScale": [
+    1,
+    1,
+  ],
+  "opacity": 1,
+  "roughness": 0.4,
+  "roughnessMap": null,
+  "sheen": 0.25,
+  "sheenColor": [
+    1,
+    0.6939,
+    0.5841,
+  ],
+  "sheenRoughness": 0.6,
+  "side": 0,
+  "specularColor": [
+    1,
+    1,
+    1,
+  ],
+  "specularIntensity": 0.5,
+  "sss": {
+    "sssAmbient": 0.06,
+    "sssAttenuation": 0.6,
+    "sssColor": "#e69980",
+    "sssDistortion": 0.15,
+    "sssPower": 2,
+    "sssScale": 3.5,
+  },
+  "subsurface": null,
+  "surface": null,
+  "thickness": 0,
+  "thicknessColorNode": "set",
+  "transmission": 0,
+  "transparent": false,
+  "type": "MeshSSSNodeMaterial",
+}
+`;
+
 exports[`DSON materials > Hair 1`] = `
 {
   "alphaHash": true,
@@ -433,6 +688,106 @@ exports[`DSON materials > Hair 1`] = `
   "transmission": 0,
   "transparent": false,
   "type": "MeshPhysicalNodeMaterial",
+}
+`;
+
+exports[`DSON materials > Head PBR 1`] = `
+{
+  "alphaHash": false,
+  "alphaMap": null,
+  "alphaTest": 0,
+  "bumpMap": null,
+  "bumpScale": 1,
+  "clearcoat": 0.1,
+  "clearcoatNormalMap": null,
+  "clearcoatNormalScale": [
+    1,
+    1,
+  ],
+  "clearcoatRoughness": 0.1925,
+  "clearcoatRoughnessMap": null,
+  "color": [
+    1,
+    1,
+    1,
+  ],
+  "depthWrite": true,
+  "emission": null,
+  "emissive": [
+    0,
+    0,
+    0,
+  ],
+  "emissiveIntensity": 1,
+  "emissiveMap": null,
+  "ior": 1.5,
+  "iray": {
+    "color": [
+      0.6921,
+      0.2179,
+      0.1277,
+    ],
+    "map": "HeadT.jpg (srgb)",
+    "weight": 0.6,
+  },
+  "layers": null,
+  "map": "HeadD.jpg (srgb)",
+  "metalness": 0,
+  "metalnessMap": null,
+  "name": "Head PBR",
+  "nodes": [],
+  "normalMap": null,
+  "normalScale": [
+    1,
+    1,
+  ],
+  "opacity": 1,
+  "roughness": 0.55,
+  "roughnessMap": null,
+  "sheen": 0.25,
+  "sheenColor": [
+    1,
+    0.6939,
+    0.5841,
+  ],
+  "sheenRoughness": 0.6,
+  "side": 0,
+  "specularColor": [
+    1,
+    1,
+    1,
+  ],
+  "specularIntensity": 0.4,
+  "sss": {
+    "sssAmbient": 0.06,
+    "sssAttenuation": 0.6,
+    "sssColor": "#d98c73",
+    "sssDistortion": 0.15,
+    "sssPower": 2,
+    "sssScale": 3.8,
+  },
+  "subsurface": {
+    "direction": 0.2,
+    "scatter": [
+      0.6038,
+      0.214,
+      0.1329,
+    ],
+    "scatterDistance": 0.2,
+    "scatterMap": null,
+    "transmitted": [
+      0.448,
+      0.1329,
+      0.0732,
+    ],
+    "transmittedDistance": 0.4,
+  },
+  "surface": null,
+  "thickness": 0,
+  "thicknessColorNode": "set",
+  "transmission": 0,
+  "transparent": false,
+  "type": "MeshSSSNodeMaterial",
 }
 `;
 
@@ -646,6 +1001,91 @@ exports[`DSON materials > Shirt 1`] = `
   "transmission": 0,
   "transparent": false,
   "type": "MeshPhysicalNodeMaterial",
+}
+`;
+
+exports[`DSON materials > Teeth 1`] = `
+{
+  "alphaHash": false,
+  "alphaMap": null,
+  "alphaTest": 0,
+  "bumpMap": null,
+  "bumpScale": 1,
+  "clearcoat": 0,
+  "clearcoatNormalMap": null,
+  "clearcoatNormalScale": [
+    1,
+    1,
+  ],
+  "clearcoatRoughness": 0,
+  "clearcoatRoughnessMap": null,
+  "color": [
+    0.89,
+    0.89,
+    0.8276,
+  ],
+  "depthWrite": true,
+  "emission": null,
+  "emissive": [
+    0,
+    0,
+    0,
+  ],
+  "emissiveIntensity": 1,
+  "emissiveMap": null,
+  "ior": 1.5,
+  "iray": {
+    "color": [
+      1,
+      1,
+      0.89,
+    ],
+    "map": null,
+    "weight": 0.25,
+  },
+  "layers": null,
+  "map": null,
+  "metalness": 0,
+  "metalnessMap": null,
+  "name": "Teeth",
+  "nodes": [],
+  "normalMap": null,
+  "normalScale": [
+    1,
+    1,
+  ],
+  "opacity": 1,
+  "roughness": 0.35,
+  "roughnessMap": null,
+  "sheen": 0.25,
+  "sheenColor": [
+    1,
+    0.6939,
+    0.5841,
+  ],
+  "sheenRoughness": 0.6,
+  "side": 0,
+  "specularColor": [
+    1,
+    1,
+    1,
+  ],
+  "specularIntensity": 0.5,
+  "sss": {
+    "sssAmbient": 0.06,
+    "sssAttenuation": 0.6,
+    "sssColor": "#fffff2",
+    "sssDistortion": 0.15,
+    "sssPower": 2,
+    "sssScale": 2.75,
+  },
+  "subsurface": null,
+  "surface": null,
+  "thickness": 0,
+  "thicknessColorNode": "set",
+  "transmission": 0,
+  "transparent": false,
+  "type": "MeshSSSNodeMaterial",
 }
 `;
 

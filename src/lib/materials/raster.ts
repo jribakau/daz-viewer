@@ -59,6 +59,8 @@ export function toRaster(s: Surface, from?: THREE.MeshStandardMaterial): THREE.M
   if (s.topCoat) {
     m.clearcoat = s.topCoat.weight
     m.clearcoatRoughness = s.topCoat.roughness
+    // The top coat took the only clearcoat slot, so the tight lobe's energy goes back into the base specular.
+    if (lobes.clearcoat) m.specularIntensity = Math.min(1, m.specularIntensity + lobes.clearcoat.weight)
   }
   // the extra lobe sits on the same surface detail as the main one (bump maps have no clearcoat
   // form in three; the RTX export derives one)

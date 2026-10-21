@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest'
 import { parseDsonSurface } from '../../src/lib/materials/parse/dson'
 import { forGlb, forLive, toGltf, type GltfMaterial, type TextureSlot } from '../../src/lib/rtx/gltf'
-import { stubTextures } from '../materials/describe'
+import { channels, stubTextures } from '../materials/describe'
 import { CASES } from '../materials/surfaces'
 
 /** Slots as readable text, textures by name. */
@@ -66,4 +66,75 @@ describe('glTF materials', () => {
     const m = forGlb(toGltf(s, { target: 'rtx', skinMode: 'volume' })) as GltfMaterial
     expect(readable((m.extensions as Record<string, unknown>).KHR_materials_volume)).toMatchSnapshot()
   })
+
+  const extOf = (name: string, skinMode?: 'thin' | 'volume') => {
+    const s = parseDsonSurface(name, CASES.find((c) => c.name === name)!.ch, tex)
+    return toGltf(s, { target: 'rtx', skinMode }).extensions as Record<string, Record<string, unknown>>
+  }
+
+  it('a cornea stays glass when it has translucency', () => {
+    const ext = extOf('Eye Moisture', 'volume')
+    expect(ext.KHR_materials_scatter).toBeUndefined()
+    expect(ext.KHR_materials_ior.ior).toBe(1.336)
+    expect(ext.KHR_materials_transmission.transmissionFactor).toBe(1)
+    expect(ext.KHR_materials_volume).toMatchObject({ thicknessFactor: 0 })
+  })
+
+  it('nails and teeth scatter at the surface and keep their roughness', () => {
+    for (const [name, roughness] of [['Fingernails', 0.15], ['Teeth', 0.2]] as const) {
+      const s = parseDsonSurface(name, CASES.find((c) => c.name === name)!.ch, tex)
+      const m = toGltf(s, { target: 'rtx', skinMode: 'volume' })
+      const pbr = m.pbrMetallicRoughness as Record<string, number>
+      const ext = m.extensions as Record<string, Record<string, unknown>>
+      expect(pbr.roughnessFactor).toBe(roughness)
+      expect(ext.KHR_materials_volume).toMatchObject({ thicknessFactor: 0 })
+      expect(ext.KHR_materials_scatter.scatterAnisotropy).toBe(-0.8)
+    }
+  })
+
+  it('keeps the tight lobe when it is not a separate coat', () => {
+    const s = parseDsonSurface('Torso', closeLobes(), tex)
+    const factor = (toGltf(s, { target: 'rtx' }).extensions as Record<string, Record<string, number>>).KHR_materials_specular.specularFactor
+    // dualF = 0.4 * 0.5 * 2 = 0.4, and the lobes are too close to split, so the whole share stays
+    expect(factor).toBeCloseTo(0.4, 5)
+  })
+
+  it('puts a displaced tight lobe back into the base specular under a top coat', () => {
+    const s = parseDsonSurface('Arms', coatedLobes(), tex)
+    const ext = toGltf(s, { target: 'rtx' }).extensions as Record<string, Record<string, number>>
+    expect(ext.KHR_materials_clearcoat.clearcoatFactor).toBeCloseTo(0.2, 5)
+    // base dual 0.3 plus the 0.1 that the top coat pushed out of the clearcoat slot
+    expect(ext.KHR_materials_specular.specularFactor).toBeCloseTo(0.4, 5)
+    s.edits = { specular: 0.15 }
+    const over = toGltf(s, { target: 'rtx' }).extensions as Record<string, Record<string, number>>
+    expect(over.KHR_materials_specular.specularFactor).toBe(0.15)
+  })
 })
+
+/** Two dual lobes within 0.05 of each other, and no glossy layer, so the tight share is not a coat. */
+function closeLobes() {
+  return channels([
+    ['Base Color', [1, 1, 1]],
+    ['Glossy Layered Weight', 0],
+    ['Dual Lobe Specular Weight', 0.4],
+    ['Dual Lobe Specular Reflectivity', 0.5],
+    ['Specular Lobe 1 Roughness', 0.4],
+    ['Specular Lobe 2 Roughness', 0.38],
+    ['Dual Lobe Specular Ratio', 0.5],
+  ])
+}
+
+/** A promoted tight lobe under a top coat, which takes the only clearcoat slot. */
+function coatedLobes() {
+  return channels([
+    ['Base Color', [1, 1, 1]],
+    ['Glossy Layered Weight', 0],
+    ['Dual Lobe Specular Weight', 0.4],
+    ['Dual Lobe Specular Reflectivity', 0.5],
+    ['Specular Lobe 1 Roughness', 0.6],
+    ['Specular Lobe 2 Roughness', 0.2],
+    ['Dual Lobe Specular Ratio', 0.75],
+    ['Top Coat Weight', 0.2],
+    ['Top Coat Roughness', 0.1],
+  ])
+}

@@ -5,7 +5,7 @@
 // material with the slots left out.
 
 import * as THREE from 'three/webgpu'
-import { isSkinSurface, specularLobes, fallbackTranslucencyColor } from '../materials/lobes'
+import { rtxSkinRole, specularLobes, fallbackTranslucencyColor } from '../materials/lobes'
 import { surfaceOf, type Subsurface, type Surface } from '../materials/surface'
 import { isSkin } from '../materials/skin'
 import { presetSurface } from '../materials/parse/preset'
@@ -80,7 +80,7 @@ export function toGltf(s: Surface, opts: GltfOptions): GltfMaterial {
   const rtx = target === 'rtx'
   const mode = opts.skinMode ?? skinMode
   const lobes = specularLobes(s)
-  const skin = isSkinSurface(s)
+  const role = rtxSkinRole(s)
   const refractive = !!s.refraction && s.refraction.weight > 0.05
   const ext: Record<string, unknown> = {}
   const out: GltfMaterial = { name: s.name }
@@ -121,7 +121,6 @@ export function toGltf(s: Surface, opts: GltfOptions): GltfMaterial {
   // roughness and metalness: one lobe from Iray's layers, with the real-time view's limits
   let roughness = lobes.roughness.value
   if (refractive) roughness = Math.min(roughness, 0.1)
-  if (skin) roughness = Math.max(roughness, 0.35)
   else if (s.kind === 'eye') roughness = Math.min(roughness, 0.35)
   pbr.roughnessFactor = e.roughness ?? roughness
   if (lobes.roughness.map || s.metallic.map) {
@@ -151,7 +150,9 @@ export function toGltf(s: Surface, opts: GltfOptions): GltfMaterial {
     ext.KHR_materials_emissive_strength = { emissiveStrength: e.emissiveIntensity ?? 1 }
   }
 
-  ext.KHR_materials_specular = { specularFactor: e.specular ?? lobes.intensity, specularColorFactor: [1, 1, 1] }
+  // A top coat occupies the only clearcoat slot, so a tight lobe that would have been the coat stays in the base specular.
+  const specular = s.topCoat && lobes.clearcoat ? Math.min(1, lobes.intensity + lobes.clearcoat.weight) : lobes.intensity
+  ext.KHR_materials_specular = { specularFactor: e.specular ?? specular, specularColorFactor: [1, 1, 1] }
 
   // clearcoat: Iray's top coat, else the tighter dual lobe, on the same surface detail as the base
   const coat = s.topCoat ? { weight: s.topCoat.weight, roughness: { value: s.topCoat.roughness, map: null } } : lobes.clearcoat
@@ -169,23 +170,27 @@ export function toGltf(s: Surface, opts: GltfOptions): GltfMaterial {
     ext.KHR_materials_ior = { ior: s.refraction!.ior }
   }
 
-  if (skin && rtx) {
+  // Refraction wins over skin: a cornea with a translucency weight stays glass.
+  if (!refractive && role && rtx) {
     // Translucency, as Iray Uber lays skin out: only (1 - Translucency Weight) of the diffuse
     // light reflects off the Base Color; the rest enters through the Translucency Color and
     // scatters back out. Genesis base colour maps are painted pale for that, and rendered as plain
     // diffuse they look grey.
     const t = s.translucency
-    const weight = t ? t.weight : 0.5
+    // Flesh without a translucency channel still scatters. Nails and teeth scatter only at their own weight.
+    const weight = t ? t.weight : role === 'flesh' ? 0.5 : 0
     const tint = t?.color ?? null
     // what comes back out: the translucency colour and map under the SSS reflectance tint; or,
     // without Iray data, the base map lightly tinted towards a flesh tone
     const hue = fallbackTranslucencyColor()
     hue.multiplyScalar(1 / Math.max(hue.r, hue.g, hue.b, 1e-4))
     const scatterColor = t ? (tint ?? white()).clone().multiply(t.reflectanceTint) : white().lerp(hue, 0.25)
-    const scatterMap = t?.map ?? s.base.map
+    // the base map: a Translucency Color map is often a pale scattering map that washes the skin
+    // out lit from the front (as in the real-time view, raster.ts)
+    const scatterMap = s.base.map ?? t?.map ?? null
     const scatterTexture = (color: THREE.Color) =>
       scatterMap ? info(makeup ? { op: 'base', color: scatterMap, factor: color, alpha: null, makeup } : { op: 'plain', texture: scatterMap }, scatterMap.channel) : null
-    if (mode === 'volume') {
+    if (role === 'flesh' && mode === 'volume') {
       // Volumetric subsurface scattering, from Iray's own measurements: light refracts in,
       // random-walks through the medium and exits. The renderer treats a walk that escapes through
       // an open mesh (eye sockets, mouths) as having left the skin. The translucent share enters
@@ -201,9 +206,9 @@ export function toGltf(s: Surface, opts: GltfOptions): GltfMaterial {
     } else if (weight > 0) {
       // Thin-walled scattering: the weight goes out as transmission with no volume, and
       // KHR_materials_scatter at full strength turns that share into a Lambertian lobe coloured by
-      // the translucency map, which the renderer evaluates at the surface: no random walk, so open
-      // eye sockets and mouths stay clean. Anisotropy -0.8 sends a tenth of it on through, so
-      // backlit ears and fingers glow, and the rest is not lost inside the body. Makeup lies over
+      // the base map, which the renderer evaluates at the surface: no random walk, so open eye
+      // sockets and mouths stay clean. Anisotropy -0.8 sends a tenth of it on through, so backlit
+      // ears and fingers glow, and the rest is not lost inside the body. Makeup lies over
       // the whole skin, so the light that scatters back leaves through it too: it is baked into the
       // scatter colour as into the base colour.
       transmission = Math.min(0.95, weight)

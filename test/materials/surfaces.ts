@@ -150,6 +150,74 @@ export const CASES: { name: string; ch: ReturnType<typeof channels> }[] = [
     ]),
   },
   {
+    // PBRSkin face with the volume switches on: transmission and measured subsurface
+    name: 'Head PBR',
+    ch: channels([
+      ['Diffuse Enable', true],
+      ['Base Color', [1, 1, 1], '/T/HeadD.jpg'],
+      ['Translucency Enable', true],
+      ['Transmission Enable', true],
+      ['Translucency Weight', 0.6],
+      ['Translucency Color', [0.85, 0.55, 0.45], '/T/HeadT.jpg'],
+      ['SSS Reflectance Tint', [1, 0.92, 0.88]],
+      ['Sub Surface Enable', true],
+      ['Transmitted Color', [0.7, 0.4, 0.3]],
+      ['Transmitted Measurement Distance', 0.4],
+      ['SSS Color', [0.8, 0.5, 0.4]],
+      ['Scattering Measurement Distance', 0.2],
+      ['SSS Direction', 0.2],
+      ['Glossy Roughness', 0.45],
+      ['Dual Lobe Specular Enable', true],
+      ['Dual Lobe Specular Weight', 0.5],
+      ['Dual Lobe Specular Reflectivity', 0.5],
+      ['Specular Lobe 1 Roughness', 0.55],
+      ['Specular Lobe 2 Roughness Mult', 0.35],
+      ['Dual Lobe Specular Ratio', 0.2],
+    ]),
+  },
+  {
+    name: 'Fingernails',
+    ch: channels([
+      ['Base Color', [0.92, 0.88, 0.84]],
+      ['Glossy Roughness', 0.15],
+      ['Translucency Weight', 0.4],
+      ['Translucency Color', [1, 0.95, 0.9]],
+    ]),
+  },
+  {
+    name: 'Teeth',
+    ch: channels([
+      ['Base Color', [0.95, 0.95, 0.92]],
+      ['Glossy Roughness', 0.2],
+      ['Translucency Weight', 0.25],
+      ['Translucency Color', [1, 1, 0.95]],
+    ]),
+  },
+  {
+    // a tear with translucency must stay glass
+    name: 'Eye Moisture',
+    ch: channels([
+      ['Base Color', [1, 1, 1]],
+      ['Glossy Roughness', 0.02],
+      ['Refraction Weight', 1],
+      ['Refraction Index', 1.336],
+      ['Translucency Weight', 0.3],
+      ['Translucency Color', [1, 1, 1]],
+    ]),
+  },
+  {
+    // both maps present: the path tracer bakes them into one tangent normal
+    name: 'Forearm',
+    ch: channels([
+      ['Base Color', [1, 1, 1], '/T/ArmD.jpg'],
+      ['Normal Map', 1, '/T/ArmNM.jpg'],
+      ['Bump Strength', 0.6, '/T/ArmB.jpg'],
+      ['Glossy Roughness', 0.4],
+      ['Translucency Weight', 0.5],
+      ['Translucency Color', [0.9, 0.6, 0.5]],
+    ]),
+  },
+  {
     // PBRSkin with its layers switched off and a height-map detail
     name: 'Torso PBR',
     ch: channels([

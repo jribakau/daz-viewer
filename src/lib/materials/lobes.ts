@@ -32,8 +32,25 @@ export function specularLobes(s: Surface): SpecularLobes {
   // no glossy layer: the main lobe is the broad dual lobe
   if (glossF <= 0.01 && dualF > 0) roughness = { value: broad.value, map: broad.map }
   const tightF = dualF * tight.share
-  const clearcoat = tightF > 0.01 && tight.value < roughness.value - 0.05 ? { weight: Math.min(1, tightF), roughness: { value: tight.value, map: tight.map } } : null
-  return { intensity: THREE.MathUtils.clamp(glossF + dualF * (1 - tight.share), 0, 1), roughness, clearcoat }
+  // Only a lobe tight enough to read as a separate coat leaves the base. Otherwise its share stays in the base lobe.
+  const promoted = tightF > 0.01 && tight.value < roughness.value - 0.05
+  const clearcoat = promoted ? { weight: Math.min(1, tightF), roughness: { value: tight.value, map: tight.map } } : null
+  const baseDual = promoted ? dualF * (1 - tight.share) : dualF
+  return { intensity: THREE.MathUtils.clamp(glossF + baseDual, 0, 1), roughness, clearcoat }
+}
+
+/** How the path tracer shades a surface. The raster path keeps `isSkinSurface`. */
+export type RtxSkinRole = 'flesh' | 'thin'
+
+/**
+ * Flesh gets the volume walk (or the thin preview). Nails and teeth scatter at the surface only.
+ * Eyes, corneas, hair, lashes and anything unnamed are never skin, whatever their translucency.
+ */
+export function rtxSkinRole(s: Surface): RtxSkinRole | null {
+  if (s.kind === 'cornea' || s.kind === 'eye' || s.kind === 'hair' || s.kind === 'lashes' || s.kind === 'other') return null
+  if (s.kind === 'nails' || s.kind === 'teeth') return 'thin'
+  if (s.kind === 'skin' || s.kind === 'mouth') return 'flesh'
+  return null
 }
 
 /** Whether a surface renders as skin: translucent flesh, named as skin, or any PBRSkin surface but hair, lashes and corneas. */
