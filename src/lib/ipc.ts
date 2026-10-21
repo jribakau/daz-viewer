@@ -24,8 +24,14 @@ export interface Settings {
   rtxRefine: boolean
   /** RTX renderer: frames accumulated while refining (ptMaxFrames). */
   rtxMaxFrames: number
+  /** RTX renderer: how a still view converges, accumulation (+ OptiX) or DLSS with more samples per pixel. */
+  rtxRefineMode: 'accumulate' | 'dlss'
+  /** RTX renderer: samples per pixel per frame while a still view stays on DLSS (ptSamples). */
+  rtxStillSamples: number
   /** RTX renderer: OptiX-denoise the refined image. */
   rtxDenoise: boolean
+  /** RTX renderer: share of the raw accumulation mixed back into the denoised image by the last refine frame (optixBlendMax). */
+  rtxDenoiseBlend: number
   /** RTX renderer: DLSS input resolution, 0 = minimum, 1 = NGX optimal, 2 = full. */
   rtxDlssInput: number
   /** RTX renderer: frame size cap in megapixels, 0 = the viewport's full device resolution. */
@@ -68,7 +74,10 @@ export const defaultSettings: Settings = {
   rtxMaxBounces: 8,
   rtxRefine: true,
   rtxMaxFrames: 500,
+  rtxRefineMode: 'accumulate',
+  rtxStillSamples: 4,
   rtxDenoise: true,
+  rtxDenoiseBlend: 0,
   rtxDlssInput: 2,
   rtxMaxPixels: 8.3,
   rtxSkinMode: 'volume',

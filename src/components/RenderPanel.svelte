@@ -57,6 +57,7 @@
 
   // choices rather than sliders: a long linear slider is too easy to drop to its minimum
   const REFINE_FRAMES = [64, 128, 256, 500, 1000, 2000, 4000]
+  const STILL_SAMPLES = [2, 4, 8, 16]
   const DLSS_INPUT = [
     { value: 2, label: 'Full resolution' },
     { value: 1, label: 'Optimal (faster)' },
@@ -127,16 +128,46 @@
       ><span>Refine when still</span><input type="checkbox" checked={S.rtxRefine} onchange={(e) => rtxSet({ rtxRefine: e.currentTarget.checked })} /><span></span></label
     >
     {#if S.rtxRefine}
-      <label class="field" title="Frames accumulated while refining; each frame traces several samples per pixel">
-        <span>Refine frames</span>
-        <select value={String(S.rtxMaxFrames)} onchange={(e) => rtxSet({ rtxMaxFrames: +e.currentTarget.value })}>
-          {#each REFINE_FRAMES as n (n)}<option value={String(n)}>{n}</option>{/each}
+      <label class="field" title="Accumulate: add up samples into a converged image. DLSS: stay on Ray Reconstruction, which keeps its history while the view is still, with more samples per pixel">
+        <span>Refine with</span>
+        <select value={S.rtxRefineMode} onchange={(e) => rtxSet({ rtxRefineMode: e.currentTarget.value as 'accumulate' | 'dlss' })}>
+          <option value="accumulate">Accumulation</option>
+          <option value="dlss">DLSS, more samples</option>
         </select>
         <span></span>
       </label>
-      <label class="field" title="NVIDIA OptiX denoiser on the refined image, every frame"
-        ><span>Denoise (OptiX)</span><input type="checkbox" checked={S.rtxDenoise} onchange={(e) => rtxSet({ rtxDenoise: e.currentTarget.checked })} /><span></span></label
-      >
+      {#if S.rtxRefineMode === 'dlss'}
+        <label class="field" title="Samples per pixel each frame while the view is still; the frame rate drops with more">
+          <span>Samples per pixel</span>
+          <select value={String(S.rtxStillSamples)} onchange={(e) => rtxSet({ rtxStillSamples: +e.currentTarget.value })}>
+            {#each STILL_SAMPLES as n (n)}<option value={String(n)}>{n}</option>{/each}
+          </select>
+          <span></span>
+        </label>
+      {:else}
+        <label class="field" title="Frames accumulated while refining; each frame traces several samples per pixel">
+          <span>Refine frames</span>
+          <select value={String(S.rtxMaxFrames)} onchange={(e) => rtxSet({ rtxMaxFrames: +e.currentTarget.value })}>
+            {#each REFINE_FRAMES as n (n)}<option value={String(n)}>{n}</option>{/each}
+          </select>
+          <span></span>
+        </label>
+        <label class="field" title="NVIDIA OptiX denoiser on the refined image, every frame"
+          ><span>Denoise (OptiX)</span><input type="checkbox" checked={S.rtxDenoise} onchange={(e) => rtxSet({ rtxDenoise: e.currentTarget.checked })} /><span></span></label
+        >
+        {#if S.rtxDenoise}
+          <Slider
+            label="Keep detail"
+            title="Share of the raw accumulation mixed back into the denoised image, rising to this by the last refine frame. 0 is fully denoised, which smooths skin pores and hair"
+            value={S.rtxDenoiseBlend}
+            min={0}
+            max={1}
+            step={0.05}
+            digits={2}
+            oninput={(v) => rtxSet({ rtxDenoiseBlend: v })}
+          />
+        {/if}
+      {/if}
     {/if}
     <label class="field" title="Resolution DLSS Ray Reconstruction traces at while the view moves">
       <span>DLSS input</span>

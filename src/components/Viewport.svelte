@@ -171,7 +171,7 @@
   {#if app.settings.view.stats}
     <div class="stats">
       {#if rtx.running}
-        RTX · {rtx.refining ? 'refining (OptiX)' : 'DLSS-RR'}{#if rtx.stats} · {rtx.stats.fps.toFixed(0)} fps · {rtx.stats.width}×{rtx.stats.height}{/if}
+        RTX · {!rtx.refining ? 'DLSS-RR' : app.settings.rtxRefineMode === 'dlss' ? `DLSS-RR · ${app.settings.rtxStillSamples} spp` : app.settings.rtxDenoise ? 'refining (OptiX)' : 'refining'}{#if rtx.stats} · {rtx.stats.fps.toFixed(0)} fps · {rtx.stats.width}×{rtx.stats.height}{/if}
       {:else if app.frame.idle}
         idle
       {:else}

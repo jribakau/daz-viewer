@@ -9,9 +9,9 @@
 //
 // Two render modes: while the camera or the scene changes, DLSS Ray Reconstruction rebuilds each
 // frame from one sample per pixel (fast, but soft and blotchy). Once the view has been still for
-// REFINE_DELAY_MS the renderer switches to accumulating samples with the OptiX denoiser on top,
-// like the web path tracer does with OIDN, and converges to a clean image; any change switches
-// back to DLSS.
+// REFINE_DELAY_MS the renderer refines (rtxRefineMode): by default it switches to accumulating
+// samples with the OptiX denoiser on top, like the web path tracer does with OIDN, and converges
+// to a clean image; or it stays on DLSS with more samples per pixel. Any change switches back.
 
 import { invoke } from '@tauri-apps/api/core'
 import { app } from '../state/app.svelte'
@@ -43,11 +43,28 @@ export interface StreamStats {
 /** Stillness before the renderer leaves DLSS and accumulates a converged image. */
 const REFINE_DELAY_MS = 500
 
-const INTERACTIVE = { dlssEnable: true, optixEnable: false, scatterAsThin: true }
+// One sample per pixel: adaptive sampling only runs while DLSS is off, so without this the moving
+// view would keep the sample count the last refine climbed to.
+const INTERACTIVE = { dlssEnable: true, optixEnable: false, scatterAsThin: true, ptSamples: 1 }
 
-/** Accumulation instead of DLSS. OptiX denoises every frame (a few ms each), so it is clean from the first. */
+/**
+ * The still view. Accumulate: samples add up (adaptive sampling picks how many per frame) and OptiX
+ * denoises every frame (a few ms each), so it is clean from the first; by the last frame
+ * rtxDenoiseBlend of the raw accumulation is mixed back in, keeping the detail it has resolved.
+ * DLSS: Ray Reconstruction keeps its history while the view is still, fed more samples per pixel.
+ */
 function refining(): Record<string, unknown> {
-  return { dlssEnable: false, optixEnable: app.settings.rtxDenoise, optixAutoDenoiseEnabled: true, optixAutoDenoiseInterval: 1, scatterAsThin: false }
+  const s = app.settings
+  if (s.rtxRefineMode === 'dlss') return { ptSamples: s.rtxStillSamples }
+  return {
+    dlssEnable: false,
+    optixEnable: s.rtxDenoise,
+    optixAutoDenoiseEnabled: true,
+    optixAutoDenoiseInterval: 1,
+    optixBlendMax: s.rtxDenoiseBlend,
+    scatterAsThin: false,
+    ptAdaptiveSampling: true,
+  }
 }
 
 /** Quality settings from the Render tab, as renderer parameters. */
