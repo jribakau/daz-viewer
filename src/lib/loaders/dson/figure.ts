@@ -3,7 +3,8 @@
 // weights, Iray Uber materials, and morphs (applied scene values eagerly, the rest lazily).
 //
 // Posing: the main figure gets a PoseRig (bone channels with limits, pose presets, joint
-// correctives); conforming clothing bones follow it by name. Its dials and pose run through its
+// correctives); conforming clothing bones follow it by name, or by a cross-generation alias
+// when the outfit was built for a different Genesis figure. Its dials and pose run through its
 // ERC formulas (pose/FigureDriver), which drive morphs, bones and joint centres.
 //
 // Worn items: clothing, hair and anatomy conform to the main figure, fitted to its morphs by
@@ -30,6 +31,9 @@ import { buildRig, applySkin, type Rig, type JointData } from './skin'
 import { collectChannels, collectImages, buildMaterial, materialKey, type Channel, type TextureGetter } from './materials'
 import { morphsFromDoc, loadMorphFile, drivenMorphs, groupFromPath, HIDDEN_MORPH, type FigureMesh } from './morphs'
 import { followerFor, parseGraft, parseRigidity, type Graft, type Rigidity } from './follow'
+import { matchBone } from '../../wardrobe/fit/bones'
+import { conformTargetOf } from '../../wardrobe/fit/generation'
+import { footChannels, type FootChannel } from '../../wardrobe/fit/heel'
 import { PoseRig, threeOrder } from '../../pose/PoseRig'
 import { FigureDriver } from '../../pose/FigureDriver'
 import { LoadTimer } from '../../perf'
@@ -69,6 +73,10 @@ export interface DsonItem {
   channels: string[]
   /** Morph id (lowercase) -> channel name, for presets that set the item's morphs. */
   morphIds: Map<string, string>
+  /** Asset URL of the figure this wearable was authored for, when the file names one. */
+  conformTarget: string | null
+  /** Foot and toe rotations the wearable asks the figure to adopt (a heel). */
+  footPose: FootChannel[]
 }
 
 export interface DsonResult {
@@ -356,6 +364,8 @@ export async function loadDson(req: LoadRequest, ctx: LoadContext): Promise<RawL
       hiddenPolys: null,
       channels: [],
       morphIds: new Map(),
+      conformTarget: null,
+      footPose: [],
     }
     items.push(item)
     return item
@@ -576,6 +586,7 @@ export async function loadDson(req: LoadRequest, ctx: LoadContext): Promise<RawL
       const mesh = bones ? new THREE.SkinnedMesh(dm.geometry, materials) : new THREE.Mesh(dm.geometry, materials)
       mesh.name = geo.label ?? geo.name ?? g.id
       mesh.userData.recomputeNormals = dm.recomputeNormals
+      mesh.userData.dsonMesh = dm
       // surface names by material slot, which material presets address
       mesh.userData.dsonSurfaces = dm.materialGroups
       // morphs only ever target unshared geometry
@@ -761,7 +772,9 @@ export async function loadDson(req: LoadRequest, ctx: LoadContext): Promise<RawL
                 // on the body, "-0xa989482" on the eyes); the copies share the name and the file stem
                 const f = own.get(channel.toLowerCase()) ?? own.get(channel.replace(/-0x[0-9a-f]+$/i, '').toLowerCase())
                 if (!f) return null
-                return loadMorphFile(store, f, [fm]).then((parts) => parts.filter((p) => p.mesh === fm.mesh).map((p) => p.target))
+                return loadMorphFile(store, f, [fm]).then((parts) =>
+                  parts.filter((p) => p.mesh === fm.mesh && targetFits(p.target, fm.dson.dsonVertexCount)).map((p) => p.target),
+                )
               },
             }),
           )
@@ -837,7 +850,21 @@ export async function loadDson(req: LoadRequest, ctx: LoadContext): Promise<RawL
   const mainRig = mainNode ? rigOf.get(mainNode) : undefined
   const figure: DsonFigure | null = !attach && mainNode && mainRig && body ? { library, group: instanceGroups.get(mainNode)!, rig: mainRig, body } : null
   // a wearable is built in figure space (cm) and goes under the figure, which is already scaled
+  const conformTarget = conformTargetOf(doc)
+  const footPose = footChannels(doc.scene?.animations)
+  for (const item of items) {
+    item.conformTarget = conformTarget
+    item.footPose = footPose
+  }
+
   return { root, animations: [], morphs, rig, materialsFinal: true, unitsCm: !attach, dson: { figure, items }, lighting: sceneLighting(doc) }
+}
+
+/** An item morph whose deltas address vertices the item does not have belongs to another generation. */
+function targetFits(t: { indices: ArrayLike<number>; cage?: { indices: ArrayLike<number> } }, count: number): boolean {
+  const idx = t.cage?.indices ?? t.indices
+  for (let i = 0; i < idx.length; i++) if (idx[i] >= count) return false
+  return true
 }
 
 /**
@@ -845,11 +872,16 @@ export async function loadDson(req: LoadRequest, ctx: LoadContext): Promise<RawL
  * binds where a character's shape moved the joints; in a scene file the centres it recorded do,
  * and the figure's fill in the rest.
  */
-function fitCenters(nodeLibrary: Json[], own: Map<string, [number, number, number]> | undefined, figure: Rig, preferFigure: boolean) {
+export function fitCenters(nodeLibrary: Json[], own: Map<string, [number, number, number]> | undefined, figure: Rig, preferFigure: boolean) {
   const out = new Map(own ?? [])
+  const names = [...figure.bones.values()].map((b) => b.name)
   for (const n of nodeLibrary) {
     if (n?.type !== 'bone' || (!preferFigure && out.has(n.id))) continue
-    const b = findBone(figure, n.id) ?? (n.name ? findBone(figure, n.name) : undefined)
+    let b = findBone(figure, n.id) ?? (n.name ? findBone(figure, n.name) : undefined)
+    if (!b && n.name) {
+      const alias = matchBone(String(n.name), names)
+      if (alias) b = findBone(figure, alias)
+    }
     const c = (b?.userData.dson as JointData | undefined)?.center
     if (c) out.set(n.id, c)
   }

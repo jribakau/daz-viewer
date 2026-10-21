@@ -33,6 +33,8 @@ export interface JointData {
   rotationOrder: string
   /** Joint centre in the figure's rest pose (cm), after any character shape moved it. */
   center: [number, number, number]
+  /** The centre in the bone's own file, before a worn item took the figure's centres. */
+  centerAuthored?: [number, number, number]
   /** The centre the figure loaded with, before shape formulas moved it in the viewer. */
   centerBase?: [number, number, number]
   endPoint: [number, number, number]
@@ -68,7 +70,8 @@ export function buildRig(nodeLibrary: Json[], centers?: Map<string, [number, num
   for (const n of nodes) {
     const b = new THREE.Bone()
     b.name = n.name ?? n.id
-    const [x, y, z] = centers?.get(n.id) ?? vec3Channel(n.center_point)
+    const authored = vec3Channel(n.center_point)
+    const [x, y, z] = centers?.get(n.id) ?? authored
     pivots.set(n.id, new THREE.Vector3(x, y, z))
     const general = n.general_scale ? [{ ...n.general_scale, id: 'general' }] : []
     const data: JointData = {
@@ -77,6 +80,7 @@ export function buildRig(nodeLibrary: Json[], centers?: Map<string, [number, num
       orientation: vec3Channel(n.orientation),
       rotationOrder: n.rotation_order ?? 'XYZ',
       center: [x, y, z],
+      centerAuthored: authored,
       endPoint: vec3Channel(n.end_point),
       rotation: jointChannels(n.rotation, 0),
       translation: jointChannels(n.translation, 0),
@@ -160,6 +164,8 @@ export async function applySkin(mesh: DsonMesh, skin: Json, rig: Rig): Promise<T
     bone[at] = entries[i + 1]
     weight[at] = entries[i + 2]
   }
+  // copied before the worker takes the buffers. Fitting reads the cage weights after subdivision.
+  mesh.cageSkin = { start: counts.slice(), bone: bone.slice(), weight: weight.slice(), bones: order }
   const { skinIndex, skinWeight } = await meshWorker.call(
     'skin',
     { key: mesh.meshKey, start: counts, bone, weight, rootBone: boneIndex.get(rig.root) ?? 0 },

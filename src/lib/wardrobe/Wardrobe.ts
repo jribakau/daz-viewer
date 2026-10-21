@@ -15,6 +15,8 @@ import { resolveEmission } from '../loaders/dson/emission'
 import type { Json } from '../loaders/dson/parse'
 import { createLoadContext, downsizeTextures, materialTextures } from '../viewer/Textures'
 import { fixColorSpaces } from '../materials/convert'
+import { fitItem, type FitDetail } from './fit/fit'
+import { retargetFootPose } from './fit/heel'
 
 export type ItemKind = 'Clothing' | 'Hair' | 'Anatomy' | 'Prop'
 
@@ -24,6 +26,8 @@ export interface WornItem extends DsonItem {
   rel: string | null
   kind: ItemKind
   visible: boolean
+  /** Foot channels the item set on the figure (a heel), and the values they had before. */
+  footSet?: { bone: string; kind: 'rotation'; axis: string; value: number; before: number }[]
 }
 
 /** What loads need besides the file: the same options a model load takes. */
@@ -35,6 +39,8 @@ export interface WearResult {
   replaced: WornItem[]
   /** Share of the items' bones that found a figure bone: low means it was made for another figure. */
   fit: number
+  /** Set when the outfit was made for a different Genesis generation than the figure wearing it. */
+  fitDetail: FitDetail | null
   /** Figure bones a hand prop names that this figure doesn't have. */
   missingBones: string[]
   warnings: string[]
@@ -109,7 +115,11 @@ export class Wardrobe {
     const missingBones: string[] = []
     let matched = 0
     let total = 0
+    let fitDetail: FitDetail | null = null
+    const library = env.library ?? env.source
     for (const it of built) {
+      const detail = await fitItem(it, { rel, figureFolder: this.figureFolder, figure: this.figure, library })
+      if (detail) fitDetail = detail
       for (const o of it.objects) {
         const bone = o.bone ? findBone(this.figure.rig, o.bone) : undefined
         if (o.bone && !bone) missingBones.push(o.bone)
@@ -121,18 +131,55 @@ export class Wardrobe {
       }
       const n = it.rigs.reduce((s, r) => s + r.bones.size, 0)
       if (n && this.model.rig) {
-        matched += this.model.rig.addFollowers(it.rigs) * n
+        matched += this.model.rig.addFollowers(it.rigs, detail ?? undefined) * n
         total += n
       }
+      const footSet = detail ? this.poseFeet(it) : undefined
       for (const f of it.followers) morphs.addFollower(f)
       if (it.hiddenPolys) setHiddenPolygons(this.figure.body.dson, it.key, it.hiddenPolys)
-      out.push(this.record(it, rel))
+      out.push(Object.assign(this.record(it, rel), { footSet }))
     }
     this.figure.group.updateMatrixWorld(true)
     morphs.sort()
     this.items.push(...out)
     this.model.stats = modelStats(this.model.root)
-    return { items: out, replaced, fit: total ? matched / total : 1, missingBones, warnings: loaded.warnings }
+    return { items: out, replaced, fit: total ? matched / total : 1, fitDetail, missingBones, warnings: loaded.warnings }
+  }
+
+  /**
+   * A heel's file poses the figure's feet, as DAZ Studio applies its scene animations to the
+   * figure it goes on. Only a refitted item takes it: the refit moves the shoe's bones onto the
+   * figure's joints, flattening a heel whose rest is its pointed shape, and the pose points it
+   * again. A same-generation heel keeps its rest shape, which the pose would turn a second time.
+   * Returns what it set, so taking the shoe off can put the feet back.
+   */
+  private poseFeet(it: DsonItem): WornItem['footSet'] {
+    const rig = this.model.rig
+    if (!rig || !it.footPose.length) return undefined
+    const names = [...this.figure.rig.bones.values()].map((b) => b.name)
+    const set: NonNullable<WornItem['footSet']> = []
+    for (const c of retargetFootPose(it.footPose, names)) {
+      const pb = rig.get(c.bone)
+      const a = pb && rig.axis(pb, c.kind, c.axis)
+      if (a) set.push({ ...c, before: a.value })
+    }
+    if (!set.length) return undefined
+    rig.setMany(set)
+    // what the rig kept after its limits, so undoing compares like with like
+    for (const c of set) c.value = rig.axis(rig.get(c.bone)!, c.kind, c.axis)!.value
+    return set
+  }
+
+  /** Puts the feet back where they were before `item` posed them, unless they were moved since. */
+  private unposeFeet(item: WornItem) {
+    const rig = this.model.rig
+    if (!rig || !item.footSet) return
+    const back = item.footSet.filter((c) => {
+      const pb = rig.get(c.bone)
+      return pb && rig.axis(pb, c.kind, c.axis)?.value === c.value
+    })
+    if (back.length) rig.setMany(back.map((c) => ({ bone: c.bone, kind: c.kind, axis: c.axis, value: c.before })))
+    item.footSet = undefined
   }
 
   /** Takes an item off and frees what nothing else uses. */
@@ -143,6 +190,7 @@ export class Wardrobe {
     for (const o of objects) o.removeFromParent()
     // the bone mount a prop hung from is the object itself; nothing else to unhook
     this.model.rig?.removeFollowers(item.rigs)
+    this.unposeFeet(item)
     this.model.morphs.removeChannels(item.channels)
     this.model.morphs.removeMeshes(item.meshes)
     if (item.hiddenPolys) setHiddenPolygons(this.figure.body.dson, item.key, null)

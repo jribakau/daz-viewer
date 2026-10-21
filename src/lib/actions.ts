@@ -300,7 +300,8 @@ async function wearItem(wardrobe: Wardrobe, rel: string, env: LoadEnv) {
   const labels = r.items.map((i) => i.label).join(', ')
   const swapped = r.replaced.length ? ` (replacing the ${r.replaced.map((i) => i.label).join(', ')} already worn)` : ''
   app.notify(`Wearing ${labels}${swapped}`)
-  if (r.fit < 0.5) app.notify(`${name} was made for a different figure, so it won't follow the pose. Look for a version for ${wardrobe.figureFolder || 'this figure'}.`, 'warn', 9000)
+  if (r.fitDetail) app.notify(r.fit < 0.5 ? `${r.fitDetail.note} Some bones have no match, so the pose is only approximate.` : r.fitDetail.note, r.fit < 0.5 ? 'warn' : 'info', 9000)
+  else if (r.fit < 0.5) app.notify(`${name} was made for a different figure, so it won't follow the pose. Look for a version for ${wardrobe.figureFolder || 'this figure'}.`, 'warn', 9000)
   if (r.missingBones.length) app.notify(`${name} hangs from ${r.missingBones.join(', ')}, which this figure doesn't have; it was put on the figure instead.`, 'warn', 9000)
   for (const w of r.warnings.slice(0, 4)) app.notify(w, 'warn', 8000)
   r.warnings.forEach((w) => console.warn(w))

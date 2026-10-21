@@ -41,6 +41,18 @@ export interface PosePresetResult {
 const ORDERS = new Set(['XYZ', 'XZY', 'YXZ', 'YZX', 'ZXY', 'ZYX'])
 const ZERO = new THREE.Vector3()
 const DEG = THREE.MathUtils.DEG2RAD
+/** A DAZ figure faces +Z, and the eyeballs are skinned with the bone at rest, so this is the gaze. */
+const GAZE = new THREE.Vector3(0, 0, 1)
+const _eye = new THREE.Vector3()
+const _dir = new THREE.Vector3()
+const _q = new THREE.Quaternion()
+const _aim = new THREE.Quaternion()
+const _euler = new THREE.Euler()
+
+/** Eyeball bones: Genesis `lEye`/`rEye`, and the "Left Eye" names older figures use. Not lids or lashes. */
+export function isEyeBone(name: string): boolean {
+  return /^(l|r|left|right)[\s_-]?eye(ball)?$/i.test(name)
+}
 
 /**
  * Euler order three.js composes for a DAZ rotation_order. DAZ applies the first (twist) axis
@@ -127,31 +139,39 @@ export class PoseRig {
     this.addFollowers(followers)
   }
 
-  /** The figure bone a follower bone moves with: same name, or the figure itself for its root. */
-  private leaderOf(rig: Rig, b: THREE.Bone): PoseBone | undefined {
-    return b === rig.root ? this.byName.get(this.main.root.name) : this.byName.get(b.name)
+  /** The figure bone a follower bone moves with: same name, then the cross-generation alias, or the figure itself for its root. */
+  private leaderOf(rig: Rig, b: THREE.Bone, plan?: { follow: Map<string, string> }): PoseBone | undefined {
+    if (b === rig.root) return this.byName.get(this.main.root.name)
+    const exact = this.byName.get(b.name)
+    if (exact) return exact
+    const alias = plan?.follow.get(b.name)
+    return alias ? this.byName.get(alias) : undefined
   }
 
   /**
-   * Conforming items (clothing, hair) bring skeletons of their own with the figure's bone names;
-   * those bones take on the current pose and follow from then on. Returns the share of the items'
-   * bones that found a figure bone: low when an item was made for another figure.
+   * Conforming items (clothing, hair) bring skeletons of their own. A bone follows the figure bone
+   * of the same name, or `plan.follow` when the outfit was made for another generation. Bones in
+   * `plan.inherit` already move with a parent that follows, so they count as matched and are not
+   * given the leader's rotation a second time. Returns the share of bones that follow.
    */
-  addFollowers(rigs: Rig[]): number {
+  addFollowers(rigs: Rig[], plan?: { follow: Map<string, string>; inherit: Set<string> }): number {
     let matched = 0
     let total = 0
     const touched = new Set<PoseBone>()
     for (const r of rigs)
       for (const b of r.bones.values()) {
         total++
-        const pb = this.leaderOf(r, b)
-        if (!pb) continue
-        matched++
-        pb.followers.push(b)
-        // an item fitted after the joints moved was built at the moved centres: its base is without them
-        pb.rest.set(b, b.position.clone())
-        this.restBase.set(b, b.position.clone().sub(this.localOffset(pb)))
-        touched.add(pb)
+        const pb = this.leaderOf(r, b, plan)
+        if (pb) {
+          matched++
+          pb.followers.push(b)
+          // an item fitted after the joints moved was built at the moved centres: its base is without them
+          pb.rest.set(b, b.position.clone())
+          this.restBase.set(b, b.position.clone().sub(this.localOffset(pb)))
+          touched.add(pb)
+          continue
+        }
+        if (plan?.inherit.has(b.name)) matched++
       }
     const moved: THREE.Bone[] = []
     for (const pb of touched) moved.push(...this.apply(pb))
@@ -160,14 +180,18 @@ export class PoseRig {
   }
 
   removeFollowers(rigs: Rig[]) {
-    for (const r of rigs)
-      for (const b of r.bones.values()) {
-        const pb = this.leaderOf(r, b)
-        if (!pb) continue
-        pb.followers = pb.followers.filter((x) => x !== b)
+    const drop = new Set<THREE.Bone>()
+    for (const r of rigs) for (const b of r.bones.values()) drop.add(b)
+    if (!drop.size) return
+    for (const pb of this.bones) {
+      if (!pb.followers.some((b) => drop.has(b))) continue
+      pb.followers = pb.followers.filter((b) => {
+        if (!drop.has(b)) return true
         pb.rest.delete(b)
         this.restBase.delete(b)
-      }
+        return false
+      })
+    }
   }
 
   get(name: string): PoseBone | undefined {
@@ -209,6 +233,59 @@ export class PoseRig {
 
   get changed(): number {
     return this.bones.filter((pb) => pb.axes.some((a) => a.value !== a.initial)).length
+  }
+
+  /** Whether the figure has eyeball bones with a rotation channel to aim. */
+  get hasEyes(): boolean {
+    return this.bones.some((pb) => isEyeBone(pb.name) && pb.axes.some((a) => a.kind === 'rotation'))
+  }
+
+  /**
+   * Points the eyeballs at a world-space point, such as the camera. The rotation channels become
+   * the joint-frame Euler that turns each bone's rest gaze (+Z) onto that point. A formula already
+   * bending an eye is left in place: the channel is set so the two together still land on the aim.
+   * Returns how many eyes were aimed.
+   */
+  aimEyes(worldPoint: THREE.Vector3): number {
+    const values: { bone: string; kind: PoseChannelKind; axis: string; value: number }[] = []
+    let n = 0
+    for (const pb of this.bones) {
+      if (!isEyeBone(pb.name)) continue
+      const angles = this.aimAngles(pb, worldPoint)
+      if (!angles) continue
+      let wrote = false
+      for (const axis of ['x', 'y', 'z'] as const) {
+        const a = this.axis(pb, 'rotation', axis)
+        if (!a) continue
+        const driven = this.driven.get(`${pb.id}|rotation|${axis}`) ?? 0
+        const total = a.clamped ? THREE.MathUtils.clamp(angles[axis], a.min, a.max) : angles[axis]
+        values.push({ bone: pb.name, kind: 'rotation', axis, value: total - driven })
+        wrote = true
+      }
+      if (wrote) n++
+    }
+    this.setMany(values)
+    return n
+  }
+
+  /** Rotation channels, in degrees, that turn this bone's local +Z toward `worldPoint`. */
+  private aimAngles(pb: PoseBone, worldPoint: THREE.Vector3): { x: number; y: number; z: number } | null {
+    const parent = pb.bone.parent
+    if (!parent) return null
+    pb.bone.updateWorldMatrix(true, false)
+    pb.bone.getWorldPosition(_eye)
+    _dir.copy(worldPoint).sub(_eye)
+    if (_dir.lengthSq() < 1e-12) return null
+    _dir.normalize()
+    // the bone quaternion rotates in the parent's frame
+    parent.getWorldQuaternion(_q)
+    _dir.applyQuaternion(_q.invert())
+    _aim.setFromUnitVectors(GAZE, _dir)
+    // q = orient · R · orient⁻¹, so the channel Euler is R
+    _q.copy(pb.orient).invert().multiply(_aim).multiply(pb.orient)
+    _euler.setFromQuaternion(_q, pb.order)
+    const deg = THREE.MathUtils.radToDeg
+    return { x: deg(_euler.x), y: deg(_euler.y), z: deg(_euler.z) }
   }
 
   private commit(touched: Set<PoseBone>) {

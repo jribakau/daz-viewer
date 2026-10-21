@@ -53,6 +53,8 @@ interface MeshState {
   renderIndex: Uint32Array
   firstSplit: Int32Array
   nextSplit: Int32Array
+  renderTris: Uint32Array
+  renderVertexCount: number
   dsonVertexCount: number
 }
 
@@ -233,7 +235,7 @@ function build(m: MeshInput): MeshOutput {
   const normal = new Float32Array(count * 3)
   weldNormals(position, renderIndex, firstSplit, renderTris, renderCount, normal)
 
-  meshes.set(m.key, { positions: m.positions, dsonTris, refinement, renderIndex, firstSplit, nextSplit, dsonVertexCount: nv })
+  meshes.set(m.key, { positions: m.positions, dsonTris, refinement, renderIndex, firstSplit, nextSplit, renderTris, renderVertexCount: renderCount, dsonVertexCount: nv })
   // what the worker keeps is copied: the rest moves to the page
   return {
     bounds: boundsOf(position),
@@ -454,6 +456,27 @@ function targets(t: { key: number; items: CageDeltas[] }): RenderTarget[] {
   })
 }
 
+/**
+ * Replaces the cage positions and returns the delta of the drawn vertices, so a fit can move the
+ * rest shape without discarding morphs already applied to the position buffer.
+ */
+function shiftCage({ key, positions }: { key: number; positions: Float32Array }): { delta: Float32Array } {
+  const st = stateOf(key)
+  if (positions.length !== st.positions.length) throw new Error(`mesh ${key} cage has ${st.positions.length / 3} vertices`)
+  const cageDelta = new Float32Array(positions.length)
+  for (let i = 0; i < positions.length; i++) cageDelta[i] = positions[i] - st.positions[i]
+  st.positions.set(positions)
+  const render = st.refinement ? refineDense(st.refinement, cageDelta, 3) : cageDelta
+  const delta = new Float32Array(st.renderIndex.length * 3)
+  for (let i = 0; i < st.renderIndex.length; i++) {
+    const v = st.renderIndex[i] * 3
+    delta[i * 3] = render[v]
+    delta[i * 3 + 1] = render[v + 1]
+    delta[i * 3 + 2] = render[v + 2]
+  }
+  return { delta }
+}
+
 /** Binds worn item `item` to body `body` for auto-follow (bind.ts); `pairs` are geograft seam (item, body) vertex pairs, flattened. */
 function bind({ body, item, pairs }: { body: number; item: number; pairs: Int32Array | null }): SurfaceBinding {
   const b = stateOf(body), i = stateOf(item)
@@ -465,6 +488,7 @@ export const meshJobs = {
   skin,
   targets,
   bind,
+  shiftCage,
   release: ({ key }: { key: number }) => {
     meshes.delete(key)
     return true

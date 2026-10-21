@@ -43,7 +43,10 @@ function targetFor(mod: Json, file: string, meshes: FigureMesh[], prefer?: Figur
   // parent is often the figure node, not its geometry: fall back to vertex count
   const count = morph?.vertex_count
   const byCount = (list: FigureMesh[]) => list.find((m) => m.dson.dsonVertexCount === count)
-  return (prefer && byCount(prefer)) ?? byCount(meshes) ?? prefer?.[0] ?? meshes[0] ?? null
+  // a stated vertex count that matches nothing is a morph for a different mesh, not this one.
+  // HD morphs (a character's full-body shape among them) state -1: that says nothing.
+  if (typeof count === 'number' && count > 0) return (prefer && byCount(prefer)) ?? byCount(meshes) ?? null
+  return prefer?.[0] ?? meshes[0] ?? null
 }
 
 /**

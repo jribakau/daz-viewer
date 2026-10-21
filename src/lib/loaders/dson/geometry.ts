@@ -42,6 +42,11 @@ export interface DsonMesh {
   dsonVertexCount: number
   /** Unmorphed position of every DSON vertex (xyz), for fitting clothing to this mesh. */
   basePositions: Float32Array
+  /**
+   * Cage skin influences, before subdivision. `start` is a prefix sum of length vertexCount + 1;
+   * `bone` and `weight` are the influences it indexes. Null when the mesh is not skinned.
+   */
+  cageSkin: { start: Int32Array; bone: Int32Array; weight: Float32Array; bones: THREE.Bone[] } | null
   /** The cage polygon each triangle of the full index came from, in index order. */
   triPoly: Uint32Array
   polyCount: number
@@ -137,6 +142,7 @@ export async function buildGeometry(geo: Json, uvSet: UvSet | null, level = 0): 
     dsonTris: out.dsonTris,
     dsonVertexCount: nv,
     basePositions,
+    cageSkin: null,
     triPoly: out.triPoly,
     polyCount: np,
     fullIndex: out.fullIndex,

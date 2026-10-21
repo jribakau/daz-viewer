@@ -69,6 +69,15 @@
   }
 
   const isOpen = (g: string) => openGroups[g] ?? (!!filter || onlyChanged || g === 'Figure' || g === 'Torso')
+  const hasEyes = $derived(app.model?.rig?.hasEyes ?? false)
+
+  function eyesOnCamera() {
+    const rig = app.model?.rig
+    const camera = app.viewer?.camera
+    if (!rig || !camera) return
+    rig.aimEyes(camera.position)
+    tick++
+  }
 </script>
 
 {#if !app.model}
@@ -92,6 +101,7 @@
         >
       </div>
     </div>
+    <button class="eyes" onclick={eyesOnCamera} disabled={!hasEyes} title="Rotate the eyes so they look at the camera">Eyes on camera</button>
   </div>
   {#each groups as [group, bones] (group)}
     <details class="section" open={isOpen(group)} ontoggle={(e) => (openGroups[group] = (e.currentTarget as HTMLDetailsElement).open)}>
@@ -129,6 +139,12 @@
 
   .between {
     justify-content: space-between;
+    flex-wrap: wrap;
+  }
+
+  .eyes {
+    width: 100%;
+    margin-top: 6px;
   }
 
   .sticky {

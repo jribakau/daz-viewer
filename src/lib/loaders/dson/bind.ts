@@ -23,10 +23,21 @@ export interface BindPoints {
 }
 
 /**
+ * Restricts which body triangles an item vertex may bind to. `bodyLimb` is a limb id per body
+ * vertex (0 = anywhere). `itemMask` is a bitmask of acceptable limb ids per item vertex (0 = any).
+ * A triangle is acceptable when one of its vertices has an allowed limb.
+ */
+export interface BindFilter {
+  bodyLimb: Int16Array
+  itemMask: Int32Array
+}
+
+/**
  * Binds every vertex of `item` to the closest point on `body`'s triangles, both in their unmorphed
  * shapes. A uniform grid of triangles keeps it to a few hundred milliseconds for a full outfit.
+ * `filter`, when set, keeps a shoe vertex off the other foot and off the thigh.
  */
-export function bindToSurface(body: BindSurface, item: BindPoints, pairs?: ArrayLike<number>): SurfaceBinding {
+export function bindToSurface(body: BindSurface, item: BindPoints, pairs?: ArrayLike<number>, filter?: BindFilter | null): SurfaceBinding {
   const P = body.positions
   const T = body.tris
   const nt = T.length / 3
@@ -84,6 +95,14 @@ export function bindToSurface(body: BindSurface, item: BindPoints, pairs?: Array
   const stamp = new Int32Array(nt).fill(-1)
   const D = item.positions
   const maxR = Math.max(nx, ny, nz)
+  const triOk = filter ? (t: number, mask: number): boolean => {
+    if (!mask) return true
+    for (let k = 0; k < 3; k++) {
+      const limb = filter.bodyLimb[T[t * 3 + k]] ?? 0
+      if (!limb || mask & (1 << limb)) return true
+    }
+    return false
+  } : null
   // closest point on triangle (Ericson, Real-Time Collision Detection 5.1.5), as barycentric u, v, w
   let bu = 0, bv = 0, bw = 0
   const closest = (px: number, py: number, pz: number, a: number, b: number, c: number): number => {
@@ -127,6 +146,7 @@ export function bindToSurface(body: BindSurface, item: BindPoints, pairs?: Array
 
   for (let v = 0; v < nvDst; v++) {
     const px = D[v * 3], py = D[v * 3 + 1], pz = D[v * 3 + 2]
+    const mask = filter ? filter.itemMask[v] : 0
     const ci = cellOf(px, minX, nx), cj = cellOf(py, minY, ny), ck = cellOf(pz, minZ, nz)
     let best = Infinity
     let bestTri = -1
@@ -146,6 +166,7 @@ export function bindToSurface(body: BindSurface, item: BindPoints, pairs?: Array
               const t = tris[s]
               if (stamp[t] === v) continue
               stamp[t] = v
+              if (triOk && !triOk(t, mask)) continue
               const d = closest(px, py, pz, T[t * 3] * 3, T[t * 3 + 1] * 3, T[t * 3 + 2] * 3)
               if (d < best) {
                 best = d
