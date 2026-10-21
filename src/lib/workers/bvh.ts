@@ -116,6 +116,35 @@ export async function bakeMesh(mesh: THREE.Mesh): Promise<THREE.BufferGeometry> 
   return geometry
 }
 
+/**
+ * Everything bakeMesh() reads besides the geometry's identity, as numbers to compare: a bake whose
+ * key, geometry and index are unchanged would come out the same. That is the mesh's place, its
+ * attributes' and index's versions (CPU morphs and hidden polygons bump them), GPU morph weights,
+ * and for a skinned mesh its bind matrix and every bone's pose and inverse.
+ */
+export function bakeKey(mesh: THREE.Mesh): Float64Array {
+  const g = mesh.geometry
+  const out: number[] = [...mesh.matrixWorld.elements]
+  for (const name of Object.keys(g.attributes).sort()) {
+    const a = g.attributes[name] as THREE.BufferAttribute | THREE.InterleavedBufferAttribute
+    out.push((a as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute ? (a as THREE.InterleavedBufferAttribute).data.version : (a as THREE.BufferAttribute).version)
+  }
+  out.push(g.index?.version ?? -1, g.groups.length)
+  for (const w of mesh.morphTargetInfluences ?? []) out.push(w)
+  const sk = mesh as THREE.SkinnedMesh
+  if (sk.isSkinnedMesh && sk.skeleton) {
+    out.push(...sk.bindMatrix.elements)
+    sk.skeleton.bones.forEach((b, i) => out.push(...b.matrixWorld.elements, ...sk.skeleton.boneInverses[i].elements))
+  }
+  return Float64Array.from(out)
+}
+
+export function sameKey(a: Float64Array, b: Float64Array): boolean {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false
+  return true
+}
+
 function transferList(input: BakeInput, index: Uint32Array | Uint16Array | null): Transferable[] {
   const list = new Set<ArrayBuffer>()
   const add = (a: ArrayBufferView | null) => {

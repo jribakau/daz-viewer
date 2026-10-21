@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
-import { bakeMesh } from '../../src/lib/workers/bvh'
+import { bakeKey, bakeMesh, sameKey } from '../../src/lib/workers/bvh'
 
 function bentCylinder() {
   const g = new THREE.CylinderGeometry(0.3, 0.3, 2, 16, 8)
@@ -68,6 +68,47 @@ describe('pose bake in the worker', () => {
     baked.computeBoundingBox()
     expect(box.min.distanceTo(baked.boundingBox!.min)).toBeLessThan(1e-4)
     expect(box.max.distanceTo(baked.boundingBox!.max)).toBeLessThan(1e-4)
+  })
+
+  it('keys a bake by everything it reads, so an unchanged mesh can keep its bake', () => {
+    const mesh = bentCylinder()
+    const parent = mesh.parent!
+    const key = () => {
+      parent.updateMatrixWorld(true)
+      return bakeKey(mesh)
+    }
+    const k0 = key()
+    // nothing it reads changed: a material, the mesh's own visibility, another object
+    ;(mesh.material as THREE.MeshStandardMaterial).color.set('#ff0000')
+    parent.add(new THREE.Mesh(new THREE.BoxGeometry()))
+    expect(sameKey(k0, key())).toBe(true)
+    // each of these changes what the bake gives
+    const changes: [string, () => void, () => void][] = [
+      ['a bone bends', () => (mesh.skeleton.bones[1].rotation.z += 0.1), () => (mesh.skeleton.bones[1].rotation.z -= 0.1)],
+      ['the model moves', () => (parent.position.y += 1), () => (parent.position.y -= 1)],
+      ['a GPU morph weight', () => (mesh.morphTargetInfluences![0] = 0.2), () => (mesh.morphTargetInfluences![0] = 0.7)],
+      ['CPU morphs rewrite positions', () => mesh.geometry.attributes.position.needsUpdate = true, () => {}],
+      ['the normals are re-welded', () => mesh.geometry.attributes.normal.needsUpdate = true, () => {}],
+      ['the skin is re-bound', () => mesh.skeleton.boneInverses[0].elements[13] += 0.5, () => (mesh.skeleton.boneInverses[0].elements[13] -= 0.5)],
+    ]
+    for (const [what, change, undo] of changes) {
+      const before = key()
+      change()
+      expect(sameKey(before, key()), what).toBe(false)
+      undo()
+    }
+    // a morphed mesh with no skeleton: its place is all that says it moved
+    const g = new THREE.BoxGeometry()
+    g.morphAttributes.position = [g.attributes.position.clone()]
+    const morphed = new THREE.Mesh(g)
+    morphed.morphTargetInfluences = [0.5]
+    const holder = new THREE.Group()
+    holder.add(morphed)
+    holder.updateMatrixWorld(true)
+    const before = bakeKey(morphed)
+    holder.position.x += 1
+    holder.updateMatrixWorld(true)
+    expect(sameKey(before, bakeKey(morphed))).toBe(false)
   })
 
   it('skins as the shader does when the weights do not sum to 1', async () => {

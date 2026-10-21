@@ -159,7 +159,7 @@ Heavy work stays off the page's thread, so the view keeps drawing and the UI kee
 
 - **Reading DAZ files:** a pool of workers decompresses and parses them. The bulk tables (vertices, polygons, morph deltas, weights, UVs) come back as typed arrays and the small rest as JSON text, so the page parses almost nothing; a scene file with no tables comes back as it was (`src/lib/workers/dsonJobs.ts`, `src/lib/loaders/dson/rows.ts`).
 - **Loading DAZ figures:** a mesh worker splits vertices along UV seams, subdivides, welds the first normals, refines skin weights and turns morph deltas into targets. It keeps each mesh's subdivision for later jobs (`src/lib/workers/meshJobs.ts`).
-- **Path tracer:** skinned and morphed meshes are baked at the pose and their BVHs built in a pool of two to four workers while the raster view keeps drawing, and the tracer swaps over when they are done (`src/lib/workers/bvh.ts`).
+- **Path tracer:** skinned and morphed meshes are baked at the pose and their BVHs built in a pool of two to four workers while the raster view keeps drawing, and the tracer swaps over when they are done (`src/lib/workers/bvh.ts`). A mesh whose pose, shape and place haven't changed keeps its bake and BVH, so hiding an item, moving a prop or toggling the floor doesn't bake the figure again (`bakeKey`).
 - **Morph sliders and posing:** a change adds only the weight differences, re-welds normals around the vertices that moved, and uploads only the changed vertex range (`MorphSet.flush`).
 
 - **Worn items:** binding an item to the body for auto-follow runs in the mesh worker too.

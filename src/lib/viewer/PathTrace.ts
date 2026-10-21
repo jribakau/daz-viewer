@@ -4,7 +4,9 @@
 // The tracer gets a proxy scene rather than the live one: skinned and morphed meshes are baked
 // into static world-space geometry at their current pose (upstream skinned support ignores
 // morph targets), helpers are left out, and materials are shared by reference so material
-// edits only need `updateMaterials()`.
+// edits only need `updateMaterials()`. A bake, with its BVH, is kept for the next capture while
+// its mesh's pose, shape and place stay the same: hiding an item or moving a prop rebuilds
+// only what moved.
 //
 // Textures from the compressed cache go into the tracer's atlas at the detail the view needs
 // (TextureStreamer.atlasTexture), not all that the real-time view has loaded: the atlas is
@@ -15,7 +17,7 @@ import { WebGPUPathTracer, OIDNDenoiser, FSRUpscaler } from 'three-gpu-pathtrace
 import { AtlasTexture } from 'three-gpu-pathtracer/src/webgpu/AtlasTexture.js'
 import { atlasTexture, setHeldElsewhere } from './TextureStreamer'
 import { withPhysicalEmission } from '../loaders/dson/emission'
-import { buildBvhs, bakeMesh } from '../workers/bvh'
+import { buildBvhs, bakeMesh, bakeKey, sameKey } from '../workers/bvh'
 import { initUNetFromURL } from 'oidn-web'
 import { Upscaler } from '@pmndrs/upscaler'
 
@@ -47,13 +49,27 @@ function hasActiveMorphs(mesh: THREE.Mesh): boolean {
   return !!inf && inf.some((v) => v !== 0)
 }
 
+/**
+ * The position version and index a live geometry's BVH was built for. Kept here rather than in
+ * userData, which exporters serialize.
+ */
+const bvhBuiltFor = new WeakMap<THREE.BufferGeometry, { version: number; index: THREE.BufferAttribute | null }>()
+
+/** A deformed mesh baked for the tracer, and what it was baked from. */
+interface Bake {
+  geometry: THREE.BufferGeometry
+  source: THREE.BufferGeometry
+  index: THREE.BufferAttribute | null
+  key: Float64Array
+}
 
 export class PathTrace {
   private pt: WebGPUPathTracer
   private denoiser: OIDNDenoiser
   private upscaler: FSRUpscaler
   private proxy = new THREE.Scene()
-  private baked: THREE.BufferGeometry[] = []
+  /** The current capture's bakes, by the mesh they came from. */
+  private bakes = new Map<THREE.Mesh, Bake>()
   private source: THREE.Scene | null = null
   private camera: THREE.Camera | null = null
   private opts: PathTraceOptions
@@ -138,15 +154,17 @@ export class PathTrace {
   async setScene(scene: THREE.Scene, camera: THREE.Camera, current: () => boolean = () => true): Promise<boolean> {
     scene.updateMatrixWorld(true)
     const proxy = new THREE.Scene()
-    const baked: THREE.BufferGeometry[] = []
-    await this.buildProxy(scene, proxy, baked)
+    const bakes = new Map<THREE.Mesh, Bake>()
+    const fresh: THREE.BufferGeometry[] = []
+    await this.buildProxy(scene, proxy, bakes, fresh)
     const geometries: THREE.BufferGeometry[] = []
     proxy.traverse((o) => {
       if ((o as THREE.Mesh).isMesh) geometries.push((o as THREE.Mesh).geometry)
     })
+    // a kept bake has its BVH already
     await buildBvhs(geometries)
     if (!current()) {
-      baked.forEach((g) => g.dispose())
+      fresh.forEach((g) => g.dispose())
       return false
     }
     if (this.source) {
@@ -158,9 +176,10 @@ export class PathTrace {
       this.pt.dispose()
       this.pt = this.createTracer()
     }
-    this.disposeBaked()
+    // the previous capture's bakes this one doesn't keep
+    for (const [mesh, b] of this.bakes) if (bakes.get(mesh) !== b) b.geometry.dispose()
+    this.bakes = bakes
     this.proxy = proxy
-    this.baked = baked
     this.source = scene
     this.camera = camera
     this.copyLights()
@@ -191,12 +210,6 @@ export class PathTrace {
     this.generation++
     this.stats.samples = 0
     this.stats.samplesPerSecond = 0
-  }
-
-  /** Re-captures geometry: call after morphs, poses, visibility or the model itself change. */
-  rebuild(): Promise<boolean> {
-    if (!this.source || !this.camera) return Promise.resolve(false)
-    return this.setScene(this.source, this.camera)
   }
 
   updateCamera() {
@@ -291,49 +304,63 @@ export class PathTrace {
   dispose() {
     if (this.materialTimer) clearTimeout(this.materialTimer)
     setHeldElsewhere('pathtracer', 0)
+    // the tracer frees only what is attached to it: the denoiser and upscaler go separately
+    this.pt.setDenoiser(null)
+    this.pt.setUpscaler(null)
     this.pt.dispose()
-    this.disposeBaked()
-  }
-
-  private disposeBaked() {
-    this.baked.forEach((g) => g.dispose())
-    this.baked = []
+    this.denoiser.dispose()
+    this.upscaler.dispose()
+    for (const b of this.bakes.values()) b.geometry.dispose()
+    this.bakes.clear()
   }
 
   /**
    * The visible meshes of `source` into `proxy`, in scene order. Skinned and morphed ones are baked
-   * at the current pose in the BVH workers (listed in `baked`); the pose is read now, synchronously.
+   * at the current pose in the BVH workers, or keep the last capture's bake when nothing they read
+   * changed; `bakes` gets them all, `fresh` the new ones. The pose is read now, synchronously.
    */
-  private async buildProxy(source: THREE.Scene, proxy: THREE.Scene, baked: THREE.BufferGeometry[]) {
+  private async buildProxy(source: THREE.Scene, proxy: THREE.Scene, bakes: Map<THREE.Mesh, Bake>, fresh: THREE.BufferGeometry[]) {
     const meshes: (THREE.Mesh | Promise<THREE.Mesh>)[] = []
     const visit = (o: THREE.Object3D) => {
       if (!o.visible || o.userData.noTrace) return
       const mesh = o as THREE.Mesh
-      if (mesh.isMesh && mesh.geometry?.attributes.position) meshes.push(this.proxyMesh(mesh, baked))
+      if (mesh.isMesh && mesh.geometry?.attributes.position) meshes.push(this.proxyMesh(mesh, bakes, fresh))
       o.children.forEach(visit)
     }
     source.children.forEach(visit)
     for (const m of await Promise.all(meshes)) proxy.add(m)
   }
 
-  private proxyMesh(mesh: THREE.Mesh, baked: THREE.BufferGeometry[]): THREE.Mesh | Promise<THREE.Mesh> {
+  private proxyMesh(mesh: THREE.Mesh, bakes: Map<THREE.Mesh, Bake>, fresh: THREE.BufferGeometry[]): THREE.Mesh | Promise<THREE.Mesh> {
     const skinned = (mesh as THREE.SkinnedMesh).isSkinnedMesh
     if (skinned || hasActiveMorphs(mesh)) {
-      return bakeMesh(mesh).then((geometry) => {
-        baked.push(geometry)
+      const baked = (geometry: THREE.BufferGeometry) => {
         const out = new THREE.Mesh(geometry, mesh.material)
         out.name = mesh.name
         out.castShadow = mesh.castShadow
         return out
+      }
+      const key = bakeKey(mesh)
+      const kept = this.bakes.get(mesh)
+      if (kept && kept.source === mesh.geometry && kept.index === mesh.geometry.index && sameKey(kept.key, key)) {
+        bakes.set(mesh, kept)
+        return baked(kept.geometry)
+      }
+      const source = mesh.geometry, index = mesh.geometry.index
+      return bakeMesh(mesh).then((geometry) => {
+        bakes.set(mesh, { geometry, source, index, key })
+        fresh.push(geometry)
+        return baked(geometry)
       })
     }
-    // The tracer caches a BVH on the geometry. CPU morphs rewrite positions in place, so drop
-    // the cache whenever the position buffer changed since it was built.
+    // The tracer caches a BVH on the geometry. CPU morphs rewrite positions in place, and hidden
+    // polygons give it a new index, so drop the cache whenever either changed since it was built.
     const geo = mesh.geometry as THREE.BufferGeometry & { boundsTree?: unknown }
     const version = (geo.attributes.position as THREE.BufferAttribute).version
-    if (geo.userData.ptPositionVersion !== version) {
+    const built = bvhBuiltFor.get(geo)
+    if (!built || built.version !== version || built.index !== geo.index) {
       geo.boundsTree = undefined
-      geo.userData.ptPositionVersion = version
+      bvhBuiltFor.set(geo, { version, index: geo.index })
     }
     const out = new THREE.Mesh(mesh.geometry, mesh.material)
     out.name = mesh.name
