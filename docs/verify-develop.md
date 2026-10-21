@@ -122,7 +122,7 @@ from source. `COOKER_VERSION` went from 2 to 4, so every texture is cooked again
 | Picking | `731d164` |
 | Web path tracer | `22415ee`, `128be6b`, `27f56a6` |
 | Image decodes in workers | `0d562c1` |
-| Library, installer, protocol | `5044112`, `0d32779`, `0c76e36`, `be02c6b`, `4a3887a` |
+| Library, installer, protocol | `5044112`, `0d32779`, `0c76e36`, `be02c6b`, `4a3887a`, `413c364` (morph listing) |
 | RTX | `862cdaf`, `0ed3894`, `b0ef29c`, `808e6f3`, `e6089af`, `58c0603`, `37d3908`, `4fefb8e` |
 | UI | `a808bf4`, `eba36c0`, `2cd6674` |
 
