@@ -213,7 +213,8 @@ function expectShaderMatch(mesh: THREE.Mesh, baked: THREE.BufferGeometry) {
     const { p, n, t } = shaderVertex(mesh, i)
     worstP = Math.max(worstP, p.distanceTo(new THREE.Vector3().fromBufferAttribute(pos as THREE.BufferAttribute, i)))
     worstN = Math.max(worstN, n.distanceTo(new THREE.Vector3().fromBufferAttribute(nrm as THREE.BufferAttribute, i)))
-    expect(!!t).toBe(!!tan)
+    // a mesh without tangents gets them made from the bake instead (tangents.test.ts)
+    if (t) expect(tan).toBeDefined()
     if (t && tan) {
       worstT = Math.max(worstT, t.distanceTo(new THREE.Vector3(tan.getX(i), tan.getY(i), tan.getZ(i))))
       // the handedness sign goes through as it is

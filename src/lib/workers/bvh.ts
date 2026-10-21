@@ -15,8 +15,9 @@ const pool = new WorkerPool<BvhJobs>(
 type WithBvh = THREE.BufferGeometry & { boundsTree?: unknown }
 
 /**
- * Gives every geometry without one a BVH, built in the pool. The build reorders the index, so a
- * geometry's index takes the reordered one. Resolves once all are attached.
+ * Gives every geometry without one a BVH, built in the pool, and tangents when it has normals and
+ * UVs but no tangents (the tracer would otherwise make them on this thread). The build reorders
+ * the index, so a geometry's index takes the reordered one. Resolves once all are attached.
  */
 export async function buildBvhs(geometries: Iterable<THREE.BufferGeometry>): Promise<void> {
   const todo = [...new Set(geometries)].filter((g) => !(g as WithBvh).boundsTree && g.attributes.position)
@@ -26,9 +27,15 @@ export async function buildBvhs(geometries: Iterable<THREE.BufferGeometry>): Pro
       // positions as plain floats, copied: the page keeps drawing from its own
       const position = pos.array instanceof Float32Array && pos.itemSize === 3 && !(pos as unknown as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute ? pos.array.slice() : packed(pos)
       const index = g.index ? (g.index.array as Uint32Array | Uint16Array).slice() : null
-      const out = await pool.call('build', { position, index, groups: g.groups.map((x) => ({ start: x.start, count: x.count, materialIndex: x.materialIndex })) }, [position.buffer, ...(index ? [index.buffer] : [])])
+      const wantTangents = !g.attributes.tangent && g.attributes.normal && g.attributes.uv
+      const normal = wantTangents ? floats(g.attributes.normal as Attr) : null
+      const uv = wantTangents ? floats(g.attributes.uv as Attr) : null
+      const groups = g.groups.map((x) => ({ start: x.start, count: x.count, materialIndex: x.materialIndex }))
+      const moved = [position, index, normal, uv].filter((a) => a !== null).map((a) => a.buffer as ArrayBuffer)
+      const out = await pool.call('buildWithTangents', { position, index, groups, normal, uv }, moved)
       // the geometry may have been re-indexed meanwhile (polygons hidden): its old BVH would not fit
       if (g.index && g.index.count !== out.index.length) return
+      if (out.tangent && !g.attributes.tangent) g.setAttribute('tangent', new THREE.BufferAttribute(out.tangent, 4))
       ;(g as WithBvh).boundsTree = MeshBVH.deserialize(out as never, g as never, { setIndex: true })
     }),
   )
@@ -115,11 +122,13 @@ export async function bakeMesh(mesh: THREE.Mesh): Promise<THREE.BufferGeometry> 
   const attr = (name: string) => src.attributes[name] as Attr | undefined
   const input = bakeInput(mesh, { copy: true, shading: true })
   const index = src.index ? (src.index.array as Uint32Array | Uint16Array).slice() : null
+  // for tangents, when the mesh has none: made from the baked normals, in the worker
+  const uv = !input.tangent && input.normal && attr('uv') ? floats(attr('uv')!) : null
   const groups = src.groups.map((g) => ({ start: g.start, count: g.count, materialIndex: g.materialIndex }))
   // a mirrored world transform flips winding; keep faces pointing the same way
   const flip = mesh.matrixWorld.determinant() < 0
   // the copies made above move to the worker
-  const out = await pool.call('bakeAndBuild', { ...input, index, groups, flip }, transferList(input, index))
+  const out = await pool.call('bakeAndBuild', { ...input, index, groups, flip, uv }, transferList(input, index, uv))
 
   const geometry = new THREE.BufferGeometry()
   geometry.setAttribute('position', new THREE.BufferAttribute(out.position, 3))
@@ -135,6 +144,34 @@ export async function bakeMesh(mesh: THREE.Mesh): Promise<THREE.BufferGeometry> 
   return geometry
 }
 
+const versionOf = (a: Attr | undefined) =>
+  !a ? -1 : (a as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute ? (a as THREE.InterleavedBufferAttribute).data.version : (a as THREE.BufferAttribute).version
+
+/**
+ * A static mesh's geometry as the tracer gets it: the live attributes, shared, on a geometry of
+ * its own with its own index. The BVH build reorders that index and the tracer's tangents are
+ * added to it, so neither lands on the geometry the page draws (where tangents would change how
+ * the real-time view shades normal maps after a first capture, and go stale under CPU morphs).
+ * Kept, with its BVH and tangents, while positions, normals and index stay the same: CPU morphs
+ * bump the first two, hidden polygons replace the index. Here rather than in userData, which
+ * exporters serialize.
+ */
+const staticProxies = new WeakMap<THREE.BufferGeometry, { geometry: THREE.BufferGeometry; position: number; normal: number; index: THREE.BufferAttribute | null }>()
+
+export function staticGeometry(src: THREE.BufferGeometry): THREE.BufferGeometry {
+  const position = versionOf(src.attributes.position), normal = versionOf(src.attributes.normal)
+  const kept = staticProxies.get(src)
+  if (kept && kept.position === position && kept.normal === normal && kept.index === src.index) return kept.geometry
+  const geometry = new THREE.BufferGeometry()
+  for (const [name, a] of Object.entries(src.attributes)) geometry.setAttribute(name, a)
+  if (src.index) geometry.setIndex(new THREE.BufferAttribute((src.index.array as Uint32Array | Uint16Array).slice(), 1))
+  for (const g of src.groups) geometry.addGroup(g.start, g.count, g.materialIndex)
+  geometry.setDrawRange(src.drawRange.start, src.drawRange.count)
+  geometry.name = src.name
+  staticProxies.set(src, { geometry, position, normal, index: src.index })
+  return geometry
+}
+
 /**
  * Everything bakeMesh() reads besides the geometry's identity, as numbers to compare: a bake whose
  * key, geometry and index are unchanged would come out the same. That is the mesh's place, its
@@ -144,10 +181,7 @@ export async function bakeMesh(mesh: THREE.Mesh): Promise<THREE.BufferGeometry> 
 export function bakeKey(mesh: THREE.Mesh): Float64Array {
   const g = mesh.geometry
   const out: number[] = [...mesh.matrixWorld.elements]
-  for (const name of Object.keys(g.attributes).sort()) {
-    const a = g.attributes[name] as THREE.BufferAttribute | THREE.InterleavedBufferAttribute
-    out.push((a as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute ? (a as THREE.InterleavedBufferAttribute).data.version : (a as THREE.BufferAttribute).version)
-  }
+  for (const name of Object.keys(g.attributes).sort()) out.push(versionOf(g.attributes[name] as Attr))
   out.push(g.index?.version ?? -1, g.groups.length)
   for (const w of mesh.morphTargetInfluences ?? []) out.push(w)
   const sk = mesh as THREE.SkinnedMesh
@@ -164,11 +198,11 @@ export function sameKey(a: Float64Array, b: Float64Array): boolean {
   return true
 }
 
-function transferList(input: BakeInput, index: Uint32Array | Uint16Array | null): Transferable[] {
+function transferList(input: BakeInput, index: Uint32Array | Uint16Array | null, uv: Float32Array | null): Transferable[] {
   const list = new Set<ArrayBuffer>()
   const add = (a: ArrayBufferView | null) => {
     if (a && a.buffer instanceof ArrayBuffer) list.add(a.buffer)
   }
-  for (const a of [input.position, input.normal, input.tangent, input.skinIndex, input.skinWeight, input.boneMatrices, index, ...input.morphPositions, ...input.morphNormals]) add(a)
+  for (const a of [input.position, input.normal, input.tangent, input.skinIndex, input.skinWeight, input.boneMatrices, index, uv, ...input.morphPositions, ...input.morphNormals]) add(a)
   return [...list]
 }

@@ -3,8 +3,10 @@
 //
 // The tracer gets a proxy scene rather than the live one: skinned and morphed meshes are baked
 // into static world-space geometry at their current pose (upstream skinned support ignores
-// morph targets), helpers are left out, and materials are shared by reference so material
-// edits only need `updateMaterials()`. A bake, with its BVH, is kept for the next capture while
+// morph targets), static meshes get a geometry of their own that shares the live attributes (so
+// the BVH's reordered index and the tracer's tangents stay off the geometry the page draws),
+// helpers are left out, and materials are shared by reference so material edits only need
+// `updateMaterials()`. A bake, with its BVH, is kept for the next capture while
 // its mesh's pose, shape and place stay the same: hiding an item or moving a prop rebuilds
 // only what moved.
 //
@@ -17,7 +19,7 @@ import { WebGPUPathTracer, OIDNDenoiser, FSRUpscaler } from 'three-gpu-pathtrace
 import { AtlasTexture } from 'three-gpu-pathtracer/src/webgpu/AtlasTexture.js'
 import { atlasTexture, releaseAtlasTextures, setHeldElsewhere } from './TextureStreamer'
 import { withPhysicalEmission } from '../loaders/dson/emission'
-import { buildBvhs, bakeMesh, bakeKey, sameKey } from '../workers/bvh'
+import { buildBvhs, bakeMesh, bakeKey, sameKey, staticGeometry } from '../workers/bvh'
 import { initUNetFromURL } from 'oidn-web'
 import { Upscaler } from '@pmndrs/upscaler'
 
@@ -48,12 +50,6 @@ function hasActiveMorphs(mesh: THREE.Mesh): boolean {
   const inf = mesh.morphTargetInfluences
   return !!inf && inf.some((v) => v !== 0)
 }
-
-/**
- * The position version and index a live geometry's BVH was built for. Kept here rather than in
- * userData, which exporters serialize.
- */
-const bvhBuiltFor = new WeakMap<THREE.BufferGeometry, { version: number; index: THREE.BufferAttribute | null }>()
 
 /** A deformed mesh baked for the tracer, and what it was baked from. */
 interface Bake {
@@ -354,16 +350,7 @@ export class PathTrace {
         return baked(geometry)
       })
     }
-    // The tracer caches a BVH on the geometry. CPU morphs rewrite positions in place, and hidden
-    // polygons give it a new index, so drop the cache whenever either changed since it was built.
-    const geo = mesh.geometry as THREE.BufferGeometry & { boundsTree?: unknown }
-    const version = (geo.attributes.position as THREE.BufferAttribute).version
-    const built = bvhBuiltFor.get(geo)
-    if (!built || built.version !== version || built.index !== geo.index) {
-      geo.boundsTree = undefined
-      bvhBuiltFor.set(geo, { version, index: geo.index })
-    }
-    const out = new THREE.Mesh(mesh.geometry, mesh.material)
+    const out = new THREE.Mesh(staticGeometry(mesh.geometry), mesh.material)
     out.name = mesh.name
     out.matrixAutoUpdate = false
     out.matrix.copy(mesh.matrixWorld)

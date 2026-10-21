@@ -169,12 +169,26 @@ Keep the custom welded-normal algorithm itself: it's correct, and `computeVertex
   - fitting a 30k-vertex item to one morph: 2.5 → 0.65 ms.
 - **Tests:** `test/loaders/dsonGeometry.test.ts` checks each against the old version.
 
-### 2.4 Tangents — S (M for MikkTSpace)
-No tangent attribute is generated anywhere. Raster normal mapping falls back to derivative-based tangents, while three-gpu-pathtracer computes its own, so the two renderers use different tangent bases. That shows up in raster-vs-path-tracer comparisons.
-
-- **Simple:** call `geometry.computeTangents()` after `buildGeometry`.
-- **MikkTSpace:** `BufferGeometryUtils.computeMikkTSpaceTangents` de-indexes the geometry, so compute it on a scratch copy and scatter back to keep the `dsonIndex` / `firstSplit` mapping.
-- **Caveats:** CPU morphs won't update tangents, and DAZ's own tangent basis isn't known to be MikkTSpace.
+### 2.4 Tangents — path tracer part done; raster left as is
+- **What each renderer does:**
+  - **Raster:** builds its tangent frame per pixel from screen derivatives (three's `tangentViewFrame`), since meshes have no tangent attribute.
+  - **Path tracer:** three-gpu-pathtracer gives any geometry without tangents three's `computeTangents()` in `setScene` (`setCommonAttributes`).
+  - **RTX:** the renderer makes its own for a glTF without them (`simpleCreateTangents` in the fork). It uses the same per-vertex UV-gradient method as three, with the same handedness rule.
+  - So the path tracer and RTX already agree; only the raster view differs.
+- **What the review missed:** the path tracer's tangent fill was the bigger problem.
+  - It ran on the page's thread, at 1–4 µs per vertex, for every freshly baked mesh on every capture.
+  - On the test figure and shirt at SubD 1 (137k vertices), that was 910 ms on the first capture and about 260 ms after each pose change.
+  - For static meshes it wrote the tangents onto the live geometry. The raster view then shaded their normal maps differently after a first capture, and the tangents never followed later CPU morphs.
+- **Done (2026-10-21):**
+  - The BVH workers make the tangents. `src/lib/workers/tangents.ts` is a typed-array port of `computeTangents`, bit-identical on the same triangles and about 4× faster.
+  - A bake makes them from the posed mesh.
+  - A static mesh goes to the tracer on a proxy geometry of its own (`staticGeometry` in `src/lib/workers/bvh.ts`), which shares the live attributes but has its own index, BVH and tangents. It is rebuilt when positions, normals or the index change.
+  - The page now runs `computeTangents` zero times per capture.
+- **Left open: one basis for raster too.**
+  - Unifying it would mean tangents on the live geometry, made in the mesh worker, with the normal welder keeping them current under CPU morphs (M).
+  - It would also mean either keeping them out of the RTX export or checking its green-flip convention, since `toGltf` writes normal maps "for a mesh without tangents".
+  - On dense SubD figures the per-pixel frame and per-vertex tangents differ little; they differ most on coarse meshes and at mirrored UVs. Compare on real content with normal maps before doing it.
+  - MikkTSpace isn't worth it until DAZ's own basis is known to be MikkTSpace.
 
 ---
 
