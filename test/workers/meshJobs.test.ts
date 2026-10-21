@@ -88,6 +88,43 @@ describe('mesh jobs', () => {
     expect(Math.max(...skinIndex)).toBe(1)
   })
 
+  it('keeps the four strongest influences of many, refined or not', () => {
+    // every cage vertex on six of twenty bones, all weights different: refined vertices mix up to
+    // two dozen, and keep the strongest eight per level, then four
+    const bones = 20
+    const dense = new Float32Array(8 * bones)
+    const start = new Int32Array(9)
+    const bone: number[] = []
+    const weight: number[] = []
+    for (let v = 0; v < 8; v++) {
+      for (let j = 0; j < 6; j++) {
+        const b = (v * 2 + j * 3) % bones
+        const w = 0.05 + ((v * 7 + j * 11) % 23) / 23 + v * 0.001 + j * 0.0001
+        bone.push(b)
+        weight.push(w)
+        dense[v * bones + b] += w
+      }
+      start[v + 1] = bone.length
+    }
+    for (const level of [0, 1]) {
+      const key = 20 + level
+      const out = meshJobs.build(input(key, level))
+      const { skinIndex, skinWeight } = meshJobs.skin({ key, start, bone: Int32Array.from(bone), weight: Float32Array.from(weight), rootBone: 0 })
+      // the reference: every bone's weight refined on its own, the four largest, renormalised
+      const r = level ? refine({ vertexCount: 8, faceStart: polyStart, faceVerts: polyVerts }, level, 'edges') : null
+      const all = r ? refineDense(r, dense, bones) : dense
+      for (let i = 0; i < out.renderIndex.length; i++) {
+        const row = Array.from(all.subarray(out.renderIndex[i] * bones, (out.renderIndex[i] + 1) * bones))
+        const top = row.map((w, b) => [b, w]).filter(([, w]) => w > 1e-6).sort((a, b) => b[1] - a[1]).slice(0, 4)
+        const sum = top.reduce((a, [, w]) => a + w, 0)
+        const got = new Map<number, number>()
+        for (let k = 0; k < 4; k++) if (skinWeight[i * 4 + k]) got.set(skinIndex[i * 4 + k], skinWeight[i * 4 + k])
+        expect([...got.keys()].sort((a, b) => a - b)).toEqual(top.map(([b]) => b).sort((a, b) => a - b))
+        for (const [b, w] of top) expect(got.get(b)).toBeCloseTo(w / sum, 5)
+      }
+    }
+  })
+
   it('binds a worn item to the closest points of the body', () => {
     meshJobs.build(input(10, 0))
     // the item: a few points just outside the cube's faces, and one welded to corner 6

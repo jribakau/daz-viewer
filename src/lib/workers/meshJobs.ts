@@ -58,171 +58,198 @@ interface MeshState {
 
 const meshes = new Map<number, MeshState>()
 
-function build(m: MeshInput): MeshOutput {
-  const nv = m.positions.length / 3
-  const np = m.polyStart.length - 1
-  const overrides = new Map<number, number>()
-  if (m.overrides) for (let i = 0; i < m.overrides.length; i += 3) overrides.set(m.overrides[i] * nv + m.overrides[i + 1], m.overrides[i + 2])
-  const cornerUv = (pi: number, v: number) => overrides.get(pi * nv + v) ?? v
-  const dsonTris: number[] = []
-  for (let pi = 0; pi < np; pi++) {
-    const s = m.polyStart[pi], e = m.polyStart[pi + 1]
-    for (let k = s + 2; k < e; k++) dsonTris.push(m.polyVerts[s], m.polyVerts[k - 1], m.polyVerts[k])
-  }
-
-  // render faces: the cage's polygons, or the refined quads with the cage polygon each came from
-  let faceCount: number
-  let faceStartAt: (f: number) => number
-  let faceSize: (f: number) => number
-  let faceVert: (at: number) => number
-  let faceUv: (f: number, at: number) => number
-  let facePoly: (f: number) => number
-  let renderPositions: Float32Array
-  let renderCount: number
-  let uvValues: Float32Array
-  let refinement: Refinement | null = null
-  if (m.level > 0 && np) {
-    const faceValues = new Int32Array(m.polyVerts.length)
-    let maxUv = (m.uvs ? m.uvs.length / 2 : 0) - 1
-    for (let pi = 0; pi < np; pi++) {
-      for (let k = m.polyStart[pi]; k < m.polyStart[pi + 1]; k++) {
-        faceValues[k] = cornerUv(pi, m.polyVerts[k])
-        if (faceValues[k] > maxUv) maxUv = faceValues[k]
-      }
+/** Triangles fanned from each polygon's first corner, as vertex triplets. */
+function fan(start: ArrayLike<number>, verts: ArrayLike<number>, count: number): Uint32Array {
+  let n = 0
+  for (let f = 0; f < count; f++) n += Math.max(0, start[f + 1] - start[f] - 2)
+  const out = new Uint32Array(n * 3)
+  let t = 0
+  for (let f = 0; f < count; f++)
+    for (let k = start[f] + 2; k < start[f + 1]; k++) {
+      out[t++] = verts[start[f]]
+      out[t++] = verts[k - 1]
+      out[t++] = verts[k]
     }
-    const values = new Float32Array((maxUv + 1) * 2)
-    if (m.uvs) values.set(m.uvs.subarray(0, Math.min(m.uvs.length, values.length)))
-    const r = refine({ vertexCount: nv, faceStart: m.polyStart, faceVerts: m.polyVerts, faceValues, values }, m.level, m.boundary)
-    refinement = r
-    renderPositions = refineDense(r, m.positions, 3)
-    renderCount = r.vertexCount
-    faceCount = r.quadParent.length
-    faceStartAt = (f) => f * 4
-    faceSize = () => 4
-    faceVert = (at) => r.quads[at]
-    faceUv = (_f, at) => r.quadValues[at]
-    facePoly = (f) => r.quadParent[f]
-    uvValues = r.values
-  } else {
-    renderPositions = m.positions
-    renderCount = nv
-    faceCount = np
-    faceStartAt = (f) => m.polyStart[f]
-    faceSize = (f) => m.polyStart[f + 1] - m.polyStart[f]
-    faceVert = (at) => m.polyVerts[at]
-    faceUv = (f, at) => cornerUv(f, m.polyVerts[at])
-    facePoly = (f) => f
-    uvValues = m.uvs ?? new Float32Array(0)
-  }
+  return out
+}
 
-  // split render vertices by uv
-  const key = new Map<number, number>()
-  const uvCount = uvValues.length / 2 + 1
-  let posOut = new Float32Array(Math.max(16, renderCount * 3 * 1.1) | 0)
-  let uvOut = new Float32Array((posOut.length / 3) * 2)
-  let renderOut = new Uint32Array(posOut.length / 3)
-  let count = 0
-  const vertexFor = (v: number, uvIndex: number): number => {
-    const k = v * uvCount + uvIndex
-    let idx = key.get(k)
-    if (idx === undefined) {
-      idx = count++
-      if (idx >= renderOut.length) {
-        const grow = renderOut.length * 2
-        const p2 = new Float32Array(grow * 3), u2 = new Float32Array(grow * 2), r2 = new Uint32Array(grow)
-        p2.set(posOut)
-        u2.set(uvOut)
-        r2.set(renderOut)
-        posOut = p2
-        uvOut = u2
-        renderOut = r2
-      }
-      key.set(k, idx)
-      posOut[idx * 3] = renderPositions[v * 3]
-      posOut[idx * 3 + 1] = renderPositions[v * 3 + 1]
-      posOut[idx * 3 + 2] = renderPositions[v * 3 + 2]
-      const valid = uvIndex >= 0 && uvIndex * 2 + 1 < uvValues.length
-      uvOut[idx * 2] = valid ? uvValues[uvIndex * 2] : 0
-      uvOut[idx * 2 + 1] = valid ? uvValues[uvIndex * 2 + 1] : 0
-      renderOut[idx] = v
+/** The UV index of every polygon corner: the vertex's own, unless a seam override gives the corner another. */
+function cornerUvs(m: MeshInput): Int32Array {
+  const out = Int32Array.from(m.polyVerts)
+  const o = m.overrides
+  if (o)
+    for (let i = 0; i < o.length; i += 3) {
+      const pi = o[i]
+      for (let k = m.polyStart[pi]; k < m.polyStart[pi + 1]; k++) if (m.polyVerts[k] === o[i + 1]) out[k] = o[i + 2]
     }
-    return idx
-  }
+  return out
+}
 
-  const perMaterial: number[][] = Array.from({ length: m.materialCount }, () => [])
-  const polysPerMaterial: number[][] = Array.from({ length: m.materialCount }, () => [])
-  const renderTris: number[] = []
-  const idx: number[] = []
-  const corners: number[] = []
-  for (let f = 0; f < faceCount; f++) {
-    const pi = facePoly(f)
-    const mat = m.polyMaterial[pi]
-    const n = faceSize(f), s = faceStartAt(f)
-    idx.length = corners.length = 0
-    for (let k = 0; k < n; k++) {
-      corners.push(faceVert(s + k))
-      idx.push(vertexFor(corners[k], faceUv(f, s + k)))
-    }
-    const list = perMaterial[mat] ?? (perMaterial[mat] = [])
-    const owners = polysPerMaterial[mat] ?? (polysPerMaterial[mat] = [])
-    for (let k = 1; k + 1 < n; k++) {
-      list.push(idx[0], idx[k], idx[k + 1])
-      owners.push(pi)
-      renderTris.push(corners[0], corners[k], corners[k + 1])
-    }
-  }
-
-  const fullIndex: number[] = []
-  const triPoly: number[] = []
-  const groups: MeshOutput['groups'] = []
-  perMaterial.forEach((tris, mi) => {
-    if (!tris.length) return
-    groups.push({ start: fullIndex.length, count: tris.length, materialIndex: mi })
-    for (const i of tris) fullIndex.push(i)
-    for (const p of polysPerMaterial[mi]) triPoly.push(p)
-  })
-
-  const renderIndex = renderOut.slice(0, count)
-  const firstSplit = new Int32Array(renderCount).fill(-1)
-  const nextSplit = new Int32Array(count).fill(-1)
-  for (let i = count - 1; i >= 0; i--) {
-    const d = renderIndex[i]
-    nextSplit[i] = firstSplit[d]
-    firstSplit[d] = i
-  }
-  const position = posOut.slice(0, count * 3)
-  const normal = new Float32Array(count * 3)
-  const tris = Uint32Array.from(renderTris)
-  weldNormals(position, renderIndex, firstSplit, tris, renderCount, normal)
-  const cageTris = Uint32Array.from(dsonTris)
-
-  meshes.set(m.key, { positions: m.positions, dsonTris: cageTris, refinement, renderIndex, firstSplit, nextSplit, dsonVertexCount: nv })
-  const min: [number, number, number] = [Infinity, Infinity, Infinity], max: [number, number, number] = [-Infinity, -Infinity, -Infinity]
-  for (let i = 0; i < position.length; i += 3) {
+/** Box min and max, and the sphere around the box's centre (as three computes them). */
+function boundsOf(position: Float32Array): MeshOutput['bounds'] {
+  const min: [number, number, number] = [Infinity, Infinity, Infinity]
+  const max: [number, number, number] = [-Infinity, -Infinity, -Infinity]
+  for (let i = 0; i < position.length; i += 3)
     for (let c = 0; c < 3; c++) {
       const x = position[i + c]
       if (x < min[c]) min[c] = x
       if (x > max[c]) max[c] = x
     }
-  }
   const cx = (min[0] + max[0]) / 2, cy = (min[1] + max[1]) / 2, cz = (min[2] + max[2]) / 2
   let r2 = 0
   for (let i = 0; i < position.length; i += 3) r2 = Math.max(r2, (position[i] - cx) ** 2 + (position[i + 1] - cy) ** 2 + (position[i + 2] - cz) ** 2)
+  return { min, max, radius: Math.sqrt(r2) }
+}
+
+function build(m: MeshInput): MeshOutput {
+  const nv = m.positions.length / 3
+  const np = m.polyStart.length - 1
+  const dsonTris = fan(m.polyStart, m.polyVerts, np)
+  const uvOfCorner = cornerUvs(m)
+
+  // the faces drawn: the cage's polygons, or the refined quads with the cage polygon each came from
+  let faceCount: number
+  let faceStart: Int32Array | null // null: quads, four corners each
+  let faceVerts: Int32Array
+  let faceUvs: Int32Array
+  let facePoly: Int32Array | null // null: face f is polygon f
+  let renderPositions: Float32Array
+  let renderCount: number
+  let uvValues: Float32Array
+  let refinement: Refinement | null = null
+  if (m.level > 0 && np) {
+    let maxUv = (m.uvs ? m.uvs.length / 2 : 0) - 1
+    for (let k = 0; k < uvOfCorner.length; k++) if (uvOfCorner[k] > maxUv) maxUv = uvOfCorner[k]
+    const values = new Float32Array((maxUv + 1) * 2)
+    if (m.uvs) values.set(m.uvs.subarray(0, Math.min(m.uvs.length, values.length)))
+    const r = refine({ vertexCount: nv, faceStart: m.polyStart, faceVerts: m.polyVerts, faceValues: uvOfCorner, values }, m.level, m.boundary)
+    refinement = r
+    renderPositions = refineDense(r, m.positions, 3)
+    renderCount = r.vertexCount
+    faceCount = r.quadParent.length
+    faceStart = null
+    faceVerts = r.quads
+    faceUvs = r.quadValues
+    facePoly = r.quadParent
+    uvValues = r.values
+  } else {
+    renderPositions = m.positions
+    renderCount = nv
+    faceCount = np
+    faceStart = m.polyStart
+    faceVerts = m.polyVerts
+    faceUvs = uvOfCorner
+    facePoly = null
+    uvValues = m.uvs ?? new Float32Array(0)
+  }
+
+  // Split the render vertices by UV: each corner takes the split of its vertex with its UV, made
+  // when first seen. A vertex's splits form a list in the order they were made (firstSplit, nextSplit).
+  const corners = faceStart ? faceStart[faceCount] : faceCount * 4
+  const firstSplit = new Int32Array(renderCount).fill(-1)
+  const nextSplitAll = new Int32Array(corners)
+  const splitVertex = new Uint32Array(corners)
+  const splitUv = new Int32Array(corners)
+  const cornerSplit = new Uint32Array(corners)
+  let count = 0
+  for (let c = 0; c < corners; c++) {
+    const v = faceVerts[c], uv = faceUvs[c]
+    let sp = firstSplit[v]
+    let last = -1
+    while (sp >= 0 && splitUv[sp] !== uv) {
+      last = sp
+      sp = nextSplitAll[sp]
+    }
+    if (sp < 0) {
+      sp = count++
+      splitVertex[sp] = v
+      splitUv[sp] = uv
+      nextSplitAll[sp] = -1
+      if (last < 0) firstSplit[v] = sp
+      else nextSplitAll[last] = sp
+    }
+    cornerSplit[c] = sp
+  }
+  const renderIndex = splitVertex.slice(0, count)
+  const nextSplit = nextSplitAll.slice(0, count)
+  const position = new Float32Array(count * 3)
+  const uv = new Float32Array(count * 2)
+  for (let i = 0; i < count; i++) {
+    const v = renderIndex[i] * 3
+    position[i * 3] = renderPositions[v]
+    position[i * 3 + 1] = renderPositions[v + 1]
+    position[i * 3 + 2] = renderPositions[v + 2]
+    const u = splitUv[i]
+    if (u >= 0 && u * 2 + 1 < uvValues.length) {
+      uv[i * 2] = uvValues[u * 2]
+      uv[i * 2 + 1] = uvValues[u * 2 + 1]
+    }
+  }
+
+  // Triangles: fanned per face, in face order (renderTris, on render vertices), and grouped by
+  // material for drawing (fullIndex, on the splits, with the polygon of each in triPoly). A face
+  // whose material index is negative is drawn by no group.
+  const startOf = (f: number) => (faceStart ? faceStart[f] : f * 4)
+  const sizeOf = (f: number) => (faceStart ? faceStart[f + 1] - faceStart[f] : 4)
+  let materials = m.materialCount
+  for (let pi = 0; pi < np; pi++) if (m.polyMaterial[pi] >= materials) materials = m.polyMaterial[pi] + 1
+  const perMaterial = new Int32Array(materials)
+  let triCount = 0
+  for (let f = 0; f < faceCount; f++) {
+    const n = Math.max(0, sizeOf(f) - 2)
+    const mat = m.polyMaterial[facePoly ? facePoly[f] : f]
+    triCount += n
+    if (mat >= 0) perMaterial[mat] += n
+  }
+  const groups: MeshOutput['groups'] = []
+  const next = new Int32Array(materials)
+  let drawn = 0
+  for (let mi = 0; mi < materials; mi++) {
+    next[mi] = drawn
+    if (perMaterial[mi]) groups.push({ start: drawn * 3, count: perMaterial[mi] * 3, materialIndex: mi })
+    drawn += perMaterial[mi]
+  }
+  const renderTris = new Uint32Array(triCount * 3)
+  const fullIndex = new Uint32Array(drawn * 3)
+  const triPoly = new Uint32Array(drawn)
+  let rt = 0
+  for (let f = 0; f < faceCount; f++) {
+    const pi = facePoly ? facePoly[f] : f
+    const mat = m.polyMaterial[pi]
+    const s = startOf(f), n = sizeOf(f)
+    for (let k = 1; k + 1 < n; k++) {
+      renderTris[rt++] = faceVerts[s]
+      renderTris[rt++] = faceVerts[s + k]
+      renderTris[rt++] = faceVerts[s + k + 1]
+      if (!(mat >= 0)) continue
+      const t = next[mat]++
+      fullIndex[t * 3] = cornerSplit[s]
+      fullIndex[t * 3 + 1] = cornerSplit[s + k]
+      fullIndex[t * 3 + 2] = cornerSplit[s + k + 1]
+      triPoly[t] = pi
+    }
+  }
+
+  const normal = new Float32Array(count * 3)
+  weldNormals(position, renderIndex, firstSplit, renderTris, renderCount, normal)
+
+  meshes.set(m.key, { positions: m.positions, dsonTris, refinement, renderIndex, firstSplit, nextSplit, dsonVertexCount: nv })
+  // what the worker keeps is copied: the rest moves to the page
   return {
-    bounds: { min, max, radius: Math.sqrt(r2) },
+    bounds: boundsOf(position),
     position,
-    uv: uvOut.slice(0, count * 2),
+    uv,
     normal,
-    index: count > 65535 ? Uint32Array.from(fullIndex) : Uint16Array.from(fullIndex),
+    index: count > 65535 ? fullIndex.slice() : Uint16Array.from(fullIndex),
     groups,
     renderIndex: renderIndex.slice(),
     firstSplit: firstSplit.slice(),
     nextSplit: nextSplit.slice(),
     renderVertexCount: renderCount,
-    renderTris: tris,
-    dsonTris: cageTris.slice(),
-    triPoly: Uint32Array.from(triPoly),
-    fullIndex: Uint32Array.from(fullIndex),
+    renderTris,
+    dsonTris: dsonTris.slice(),
+    triPoly,
+    fullIndex,
     refined: !!refinement,
   }
 }
@@ -243,6 +270,84 @@ export interface SkinInput {
   rootBone: number
 }
 
+/** Bone influences per vertex as compressed rows: vertex v's are [start[v], start[v + 1]). */
+interface Influences {
+  start: Int32Array
+  bone: Int32Array
+  weight: Float64Array
+}
+
+/** Sorts entries [from, to) of a row by weight, strongest first, keeping ties in order. */
+function strongestFirst(inf: Influences, from: number, to: number) {
+  const { bone, weight } = inf
+  for (let i = from + 1; i < to; i++) {
+    const b = bone[i], w = weight[i]
+    let j = i - 1
+    for (; j >= from && weight[j] < w; j--) {
+      bone[j + 1] = bone[j]
+      weight[j + 1] = weight[j]
+    }
+    bone[j + 1] = b
+    weight[j + 1] = w
+  }
+}
+
+/**
+ * One subdivision level's influences: each child vertex sums its parents' by the stencil weights,
+ * bones in the order first met. Under 1e-6 is dropped, and past eight only the strongest stay.
+ */
+function refineInfluences(src: Influences, lv: Refinement['levels'][number], bones: number): Influences {
+  const rows = lv.rowStart.length - 1
+  let cap = rows * 4
+  let bone = new Int32Array(cap)
+  let weight = new Float64Array(cap)
+  const start = new Int32Array(rows + 1)
+  // per bone: its sum in this row, and the row it was last met in
+  const acc = new Float64Array(bones)
+  const seen = new Int32Array(bones).fill(-1)
+  const order = new Int32Array(bones)
+  let at = 0
+  for (let row = 0; row < rows; row++) {
+    let met = 0
+    for (let k = lv.rowStart[row]; k < lv.rowStart[row + 1]; k++) {
+      const w = lv.weight[k]
+      const p = lv.col[k]
+      for (let j = src.start[p]; j < src.start[p + 1]; j++) {
+        const b = src.bone[j]
+        if (seen[b] !== row) {
+          seen[b] = row
+          acc[b] = 0
+          order[met++] = b
+        }
+        acc[b] += src.weight[j] * w
+      }
+    }
+    if (at + met > cap) {
+      cap = Math.max(cap * 2, at + met)
+      const b2 = new Int32Array(cap), w2 = new Float64Array(cap)
+      b2.set(bone)
+      w2.set(weight)
+      bone = b2
+      weight = w2
+    }
+    const from = at
+    for (let i = 0; i < met; i++) {
+      const b = order[i]
+      if (acc[b] > 1e-6) {
+        bone[at] = b
+        weight[at++] = acc[b]
+      }
+    }
+    if (at - from > 8) {
+      const row = { start, bone, weight }
+      strongestFirst(row, from, at)
+      at = from + 8
+    }
+    start[row + 1] = at
+  }
+  return { start, bone, weight }
+}
+
 /**
  * skinIndex / skinWeight per three.js vertex: the four strongest influences, renormalised. On a
  * subdivided mesh the influences are refined like positions first (eight kept per level). DAZ
@@ -251,47 +356,47 @@ export interface SkinInput {
  */
 function skin(s: SkinInput): { skinIndex: Uint16Array; skinWeight: Float32Array } {
   const st = stateOf(s.key)
-  let lists: [number, number][][] = []
-  for (let v = 0; v < s.start.length - 1; v++) {
-    const l: [number, number][] = []
-    for (let k = s.start[v]; k < s.start[v + 1]; k++) if (s.weight[k] > 0) l.push([s.bone[k], s.weight[k]])
-    lists.push(l)
-  }
-  if (st.refinement) {
-    const acc = new Map<number, number>()
-    for (const lv of st.refinement.levels) {
-      const n = lv.rowStart.length - 1
-      const dst: [number, number][][] = new Array(n)
-      for (let row = 0; row < n; row++) {
-        acc.clear()
-        for (let k = lv.rowStart[row]; k < lv.rowStart[row + 1]; k++) {
-          const w = lv.weight[k]
-          for (const [bone, bw] of lists[lv.col[k]]) acc.set(bone, (acc.get(bone) ?? 0) + bw * w)
-        }
-        const list: [number, number][] = []
-        for (const e of acc) if (e[1] > 1e-6) list.push(e)
-        if (list.length > 8) list.sort((a, b) => b[1] - a[1]).length = 8
-        dst[row] = list
+  // the cage's influences, without the zero ones
+  const rows = s.start.length - 1
+  let kept = 0
+  for (let k = 0; k < s.weight.length; k++) if (s.weight[k] > 0) kept++
+  let inf: Influences = { start: new Int32Array(rows + 1), bone: new Int32Array(kept), weight: new Float64Array(kept) }
+  let bones = s.rootBone + 1
+  for (let v = 0, at = 0; v < rows; v++) {
+    for (let k = s.start[v]; k < s.start[v + 1]; k++)
+      if (s.weight[k] > 0) {
+        inf.bone[at] = s.bone[k]
+        inf.weight[at++] = s.weight[k]
+        if (s.bone[k] >= bones) bones = s.bone[k] + 1
       }
-      lists = dst
-    }
+    inf.start[v + 1] = at
   }
+  if (st.refinement) for (const lv of st.refinement.levels) inf = refineInfluences(inf, lv, bones)
+
   const count = st.renderIndex.length
   const skinIndex = new Uint16Array(count * 4)
   const skinWeight = new Float32Array(count * 4)
+  const sorted = new Uint8Array(inf.start.length)
   for (let i = 0; i < count; i++) {
-    const c = lists[st.renderIndex[i]] ?? []
-    if (c.length > 4) c.sort((a, b) => b[1] - a[1])
+    const v = st.renderIndex[i]
+    const from = v + 1 < inf.start.length ? inf.start[v] : 0
+    const n = v + 1 < inf.start.length ? inf.start[v + 1] - from : 0
+    // the splits of a vertex share its row: sorted once
+    if (n > 4 && !sorted[v]) {
+      strongestFirst(inf, from, from + n)
+      sorted[v] = 1
+    }
+    const m = Math.min(4, n)
     let sum = 0
-    for (let k = 0; k < 4 && k < c.length; k++) sum += c[k][1]
+    for (let k = 0; k < m; k++) sum += inf.weight[from + k]
     if (sum <= 0) {
       skinIndex[i * 4] = s.rootBone
       skinWeight[i * 4] = 1
       continue
     }
-    for (let k = 0; k < 4 && k < c.length; k++) {
-      skinIndex[i * 4 + k] = c[k][0]
-      skinWeight[i * 4 + k] = c[k][1] / sum
+    for (let k = 0; k < m; k++) {
+      skinIndex[i * 4 + k] = inf.bone[from + k]
+      skinWeight[i * 4 + k] = inf.weight[from + k] / sum
     }
   }
   return { skinIndex, skinWeight }
@@ -315,27 +420,37 @@ export interface RenderTarget {
 function targets(t: { key: number; items: CageDeltas[] }): RenderTarget[] {
   const st = stateOf(t.key)
   return t.items.map(({ verts, deltas }) => {
-    const cageIdx: number[] = []
-    const cageVals: number[] = []
-    for (let i = 0; i < verts.length; i++) {
+    let n = 0
+    for (let i = 0; i < verts.length; i++) if (verts[i] >= 0 && verts[i] < st.dsonVertexCount) n++
+    const cage = { indices: new Uint32Array(n), deltas: new Float32Array(n * 3) }
+    for (let i = 0, at = 0; i < verts.length; i++) {
       const d = verts[i]
       if (d < 0 || d >= st.dsonVertexCount) continue
-      cageIdx.push(d)
-      cageVals.push(deltas[i * 3], deltas[i * 3 + 1], deltas[i * 3 + 2])
+      cage.indices[at] = d
+      cage.deltas.set(deltas.subarray(i * 3, i * 3 + 3), at * 3)
+      at++
     }
-    const cage = { indices: Uint32Array.from(cageIdx), deltas: Float32Array.from(cageVals) }
     const render = st.refinement ? refineSparse(st.refinement, cage.indices, cage.deltas, 3) : { indices: cage.indices, data: cage.deltas }
-    const idx: number[] = []
-    const vals: number[] = []
+    // every split of a vertex that moves takes its delta
+    let splits = 0
     for (let i = 0; i < render.indices.length; i++) {
+      if (render.data[i * 3] === 0 && render.data[i * 3 + 1] === 0 && render.data[i * 3 + 2] === 0) continue
+      for (let s = st.firstSplit[render.indices[i]]; s >= 0; s = st.nextSplit[s]) splits++
+    }
+    const indices = new Uint32Array(splits)
+    const out = new Float32Array(splits * 3)
+    for (let i = 0, at = 0; i < render.indices.length; i++) {
       const x = render.data[i * 3], y = render.data[i * 3 + 1], z = render.data[i * 3 + 2]
       if (x === 0 && y === 0 && z === 0) continue
       for (let s = st.firstSplit[render.indices[i]]; s >= 0; s = st.nextSplit[s]) {
-        idx.push(s)
-        vals.push(x, y, z)
+        indices[at] = s
+        out[at * 3] = x
+        out[at * 3 + 1] = y
+        out[at * 3 + 2] = z
+        at++
       }
     }
-    return { indices: Uint32Array.from(idx), deltas: Float32Array.from(vals), cage }
+    return { indices, deltas: out, cage }
   })
 }
 
