@@ -13,7 +13,7 @@ import * as THREE from 'three/webgpu'
 import { pass, mrt, output, normalView, velocity, sample, screenUV, packNormalToRGB, unpackRGBToNormal, builtinAOContext } from 'three/tsl'
 import { ao } from 'three/addons/tsl/display/GTAONode.js'
 import { traa } from 'three/addons/tsl/display/TRAANode.js'
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import { SmoothOrbitControls } from './controls'
 import { PhysicalCamera } from 'three-gpu-pathtracer'
 import { Lighting, SUN_KEYS, type LightingState } from './Lighting'
 import { PathTrace, type PathTraceOptions, type PathTraceStats } from './PathTrace'
@@ -203,7 +203,7 @@ export class Viewer {
   readonly scene = new THREE.Scene()
   /** A PhysicalCamera so the path tracer can render depth of field; raster treats it as a plain perspective camera. */
   readonly camera = new PhysicalCamera(35, 1, 0.01, 1000)
-  readonly controls: OrbitControls
+  readonly controls: SmoothOrbitControls
   readonly lighting: Lighting
   readonly animator = new Animator()
   readonly modelRoot = new THREE.Group()
@@ -317,9 +317,8 @@ export class Viewer {
     this.scene.add(this.grid)
 
     this.camera.position.set(0, 1.4, 4)
-    this.controls = new OrbitControls(this.camera, canvas)
+    this.controls = new SmoothOrbitControls(this.camera, canvas)
     this.controls.enableDamping = true
-    this.controls.dampingFactor = 0.12
     this.controls.target.set(0, 1, 0)
     this.controls.addEventListener('change', () => {
       if (this.cameraOptions.focusMode === 'target') this.camera.focusDistance = this.camera.position.distanceTo(this.controls.target)

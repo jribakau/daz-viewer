@@ -32,9 +32,6 @@ Roughly by expected value. Figures here are estimates until measured.
 ### Instancing repeated props — M
 Repeated props share geometry, but each copy is its own multi-group `Mesh`. `InstancedMesh` or `BatchedMesh` would cut draw calls. Check morph owners and path-tracer support first.
 
-### camera-controls (yomotsu) — M
-OrbitControls damping is applied per frame, not per unit of time, so it feels different at 144 fps raster and about 30 fps path tracing. camera-controls has time-based `smoothTime`, `fitToBox` and a `rest` event that could drive the idle and refine timers. Only worth it if the damping difference bothers anyone.
-
 ### Follow-ups left by finished work
 - **One tangent basis for raster too** — M. The path tracer and RTX already agree; raster builds a per-pixel frame from screen derivatives. Unifying means tangents on the live geometry, made in the mesh worker and kept current by the normal welder under CPU morphs. It also means keeping them out of the RTX export or checking its green-flip convention (`toGltf` writes normal maps "for a mesh without tangents"). The bases differ little on dense SubD figures and most on coarse meshes and mirrored UVs, so compare on real content first. MikkTSpace only if DAZ's basis turns out to be MikkTSpace.
 - **`MeshBVH.refit()` for pose-only changes** — S–M. A bake whose topology is unchanged still rebuilds its BVH (`bakeAndBuild` in `workers/bvhJobs.ts`).
@@ -70,6 +67,7 @@ Measured on 4 cores unless noted; details are in the commit messages.
 | Welded normals | No per-triangle allocation; partial re-weld around moved vertices (`workers/normals.ts`) | — |
 | Load-path allocations | Index rebuild for geografts and item fitting fill typed arrays | SubD 2 index rebuild 136 → 14 ms |
 | Cooked texture serving | `read_levels` validates a cache file's header and index (`read_index`), then reads only the levels it sends, each into its place; a damaged entry is cooked again instead of panicking a texture server thread for good. Paths handed to the RTX renderer get the same check (`cooked_checked`) | 8K entry at 4K: 70–85 → 11–19 ms; at full size unchanged |
+| Camera damping | `SmoothOrbitControls` (`viewer/controls.ts`) damps each update by the time since the last, frames and pointer events alike, so "Smooth motion" glides the same at any frame rate and mouse rate | 1/6 s into a flick: 0.46 rad at 30 fps, 0.76 at 144 with the fixed factor; 0.57 at every rate now |
 | Frame timing | The stats overlay shows GPU time per frame from WebGPU timestamp queries (`trackTimestamp`, read back only while it shows) and the page's time per drawn frame, instead of the vsync-capped interval | Software renderer: passes sum to 187–208 ms, matching its 5 fps |
 | Texture decode limit | `image`'s 512 MiB default raised to 3 GiB in the cooker (`MAX_DECODE_BYTES`) | A 16K source cooked (it failed before) |
 | Missing-dependency scan | `missing_dependencies` reads and gunzips `.duf` files on rayon | 600 files, 13 MB gzipped: 3.3 s → 0.85 s |
@@ -109,5 +107,6 @@ Measured on 4 cores unless noted; details are in the commit messages.
 | win32job / process-wrap | The job object code is about 25 correct lines. |
 | notify (file watching) | A refresh flag already exists. |
 | basis-universal | BC7 is better on desktop WebGPU. |
+| camera-controls (yomotsu) | Its draw was time-based damping; a small OrbitControls subclass gives that, without rewiring the tween, focus distance, gizmo, bookmarks and point-of-interest code. The idle and refine timers already exist. |
 | nvJPEG / NVENC for the RTX stream | libjpeg-turbo already reaches 4K at the render rate. |
 | Debounce helpers, tauri-plugin-store, chrono | A few lines each, already correct. |
