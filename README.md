@@ -144,6 +144,7 @@ src/lib/loaders/     glTF, FBX, OBJ, and dson/ for native DAZ files
 src/lib/materials/   PBR conversion, DAZ surface presets, skin material
 src/lib/morphs/      MorphSet: GPU morph targets or sparse CPU morphs, and morph followers (worn items)
 src/lib/subdiv/      Catmull-Clark subdivision matching OpenSubdiv, for DAZ SubD meshes
+src/lib/workers/     Web Workers for heavy work: DSON mesh building, subdivision, skin and morphs; path tracer BVHs
 src/lib/wardrobe/    Wardrobe: putting items on a DAZ figure, taking them off, applying presets to them
 src/components/      Svelte UI
 src-tauri/src/       model:// file protocol, settings, library scan
@@ -151,6 +152,14 @@ test/fixtures/       generated mini DAZ library for testing the native loader
 ```
 
 `PathTrace.ts` is the only module that imports three-gpu-pathtracer, so upstream API changes stay in one file.
+
+Heavy work stays off the page's thread, so the view keeps drawing and the UI keeps answering:
+
+- **Loading DAZ figures:** a mesh worker splits vertices along UV seams, subdivides, welds the first normals, refines skin weights and turns morph deltas into targets. It keeps each mesh's subdivision for later jobs (`src/lib/workers/meshJobs.ts`).
+- **Path tracer:** BVHs build in a pool of two to four workers while the raster view keeps drawing, and the tracer swaps over when they are done (`src/lib/workers/bvh.ts`).
+- **Morph sliders and posing:** a change adds only the weight differences, re-welds normals around the vertices that moved, and uploads only the changed vertex range (`MorphSet.flush`).
+
+Still on the page: parsing DSON JSON, baking the pose for the path tracer, and the tracer's own scene packing.
 
 ## Testing in a browser
 
@@ -163,7 +172,11 @@ http://localhost:1420/?library=test/fixtures/daz-library&load=People/Test/Box%20
 
 With `library`, `load` takes several comma-separated files: the first opens, the rest are put on it (wearables) or applied to it (presets).
 
-Regenerate the DAZ fixture with `node test/fixtures/make-daz-fixture.mjs`.
+Regenerate the DAZ fixture with `node test/fixtures/make-daz-fixture.mjs`. For performance work, `node test/fixtures/make-heavy-figure.mjs` writes a Genesis-sized library (a 24,000-vertex figure with 41 morphs and a conforming shirt) to `test/fixtures/heavy-library`, which git ignores:
+
+```
+http://localhost:1420/?library=test/fixtures/heavy-library&load=People/Heavy/Tube%20Figure.duf,People/Heavy/Shirt.duf
+```
 
 `pnpm test` runs the unit tests: material conversion, the RTX glTF materials and subdivision. The subdivision reference (`test/subdiv/reference.json`) comes from OpenSubdiv itself: build `test/subdiv/osdref.cpp` against OpenSubdiv's CPU library and run `OSDREF=/path/to/osdref pnpm vitest run test/subdiv/make-reference.test.ts`.
 

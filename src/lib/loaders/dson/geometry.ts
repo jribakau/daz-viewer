@@ -16,7 +16,8 @@ import * as THREE from 'three/webgpu'
 import type { Json } from './parse'
 import type { CpuMorphTarget } from '../../morphs/MorphSet'
 import { meshWorker, newMeshKey, holdMesh } from '../../workers/mesh'
-import { weldNormals } from '../../workers/normals'
+import { NormalWelder } from '../../workers/normals'
+import { uploadRange } from '../../morphs/upload'
 import type { CageDeltas } from '../../workers/meshJobs'
 
 export interface DsonMesh {
@@ -48,8 +49,11 @@ export interface DsonMesh {
   fullGroups: { start: number; count: number; materialIndex: number }[]
   /** Polygons hidden by geografts, per graft. */
   hidden: Map<string, ArrayLike<number>>
-  /** Recomputes normals smoothly across UV seams from the current positions. */
-  recomputeNormals(): void
+  /**
+   * Recomputes normals smoothly across UV seams from the current positions: all of them, or the
+   * ones around the three.js vertices `moved`. Returns the range of three.js vertices written.
+   */
+  recomputeNormals(moved?: ArrayLike<number>): [number, number] | null
 }
 
 export interface UvSet {
@@ -141,7 +145,7 @@ export async function buildGeometry(geo: Json, uvSet: UvSet | null, level = 0): 
     fullIndex: out.fullIndex,
     fullGroups: out.groups,
     hidden: new Map(),
-    recomputeNormals: () => {},
+    recomputeNormals: () => null,
   }
   holdMesh(mesh, key)
   mesh.recomputeNormals = normalsUpdater(mesh)
@@ -158,15 +162,20 @@ export function copyDsonMesh(src: DsonMesh): DsonMesh {
   return mesh
 }
 
-function normalsUpdater(mesh: DsonMesh): () => void {
-  let scratch: { p: Float32Array; n: Float32Array } | null = null
-  return () => {
-    const { geometry, renderIndex, firstSplit, renderTris, renderVertexCount: nv } = mesh
-    scratch ??= { p: new Float32Array(nv * 3), n: new Float32Array(nv * 3) }
-    weldNormals(geometry.attributes.position.array as Float32Array, renderIndex, firstSplit, renderTris, nv, geometry.attributes.normal.array as Float32Array, scratch)
-    geometry.attributes.normal.needsUpdate = true
+function normalsUpdater(mesh: DsonMesh): DsonMesh['recomputeNormals'] {
+  const welder = new NormalWelder(mesh.renderIndex, mesh.firstSplit, mesh.nextSplit, mesh.renderTris, mesh.renderVertexCount)
+  return (moved) => {
+    const { geometry } = mesh
+    const position = geometry.attributes.position.array as Float32Array
+    const normal = geometry.attributes.normal as THREE.BufferAttribute
+    let range: [number, number] | null = [0, mesh.renderIndex.length - 1]
+    if (moved) range = welder.partial(position, normal.array as Float32Array, moved)
+    else welder.full(position, normal.array as Float32Array)
+    if (range) uploadRange(normal, range)
+    return range
   }
 }
+
 
 /**
  * Morph targets from deltas on cage (DSON) vertices, made in the mesh worker: refined onto the

@@ -37,3 +37,94 @@ export function weldNormals(position: Float32Array, renderIndex: Uint32Array, fi
     out[i * 3 + 2] = welded[d + 2] / l
   }
 }
+
+/**
+ * Keeps a mesh's welded normals up to date as CPU morphs move its vertices: all of them, or only
+ * around the vertices that moved, which is what a slider step or a joint corrective needs.
+ */
+export class NormalWelder {
+  private scratch: { p: Float32Array; n: Float32Array } | null = null
+  /** Render vertex -> its triangles, built on first partial use. */
+  private vertTris: { start: Int32Array; tris: Int32Array } | null = null
+  private stamp: Int32Array | null = null
+  private pass = 0
+
+  constructor(
+    private renderIndex: Uint32Array,
+    private firstSplit: Int32Array,
+    private nextSplit: Int32Array,
+    private renderTris: Uint32Array,
+    private renderCount: number,
+  ) {}
+
+  full(position: Float32Array, out: Float32Array) {
+    this.scratch ??= { p: new Float32Array(this.renderCount * 3), n: new Float32Array(this.renderCount * 3) }
+    weldNormals(position, this.renderIndex, this.firstSplit, this.renderTris, this.renderCount, out, this.scratch)
+  }
+
+  /**
+   * Recomputes the normals the moved three.js vertices `moved` affect: every vertex of a triangle
+   * that touches one. Returns the range of three.js vertices written, or null when nothing was.
+   * Falls back to `full` when most of the mesh moved.
+   */
+  partial(position: Float32Array, out: Float32Array, moved: ArrayLike<number>): [number, number] | null {
+    if (moved.length > this.renderIndex.length / 4) {
+      this.full(position, out)
+      return [0, this.renderIndex.length - 1]
+    }
+    const adj = this.adjacency()
+    const stamp = (this.stamp ??= new Int32Array(this.renderCount))
+    const tris = this.renderTris
+    // the render vertices that moved, then every vertex sharing a triangle with one
+    const pass = ++this.pass
+    const affected: number[] = []
+    for (let i = 0; i < moved.length; i++) {
+      const v = this.renderIndex[moved[i]]
+      for (let k = adj.start[v]; k < adj.start[v + 1]; k++) {
+        const t = adj.tris[k] * 3
+        for (let j = 0; j < 3; j++) {
+          const u = tris[t + j]
+          if (stamp[u] !== pass) {
+            stamp[u] = pass
+            affected.push(u)
+          }
+        }
+      }
+    }
+    const at = (v: number) => this.firstSplit[v] * 3
+    let lo = Infinity, hi = -1
+    for (const u of affected) {
+      let nx = 0, ny = 0, nz = 0
+      for (let k = adj.start[u]; k < adj.start[u + 1]; k++) {
+        const t = adj.tris[k] * 3
+        const a = at(tris[t]), b = at(tris[t + 1]), c = at(tris[t + 2])
+        const e1x = position[b] - position[a], e1y = position[b + 1] - position[a + 1], e1z = position[b + 2] - position[a + 2]
+        const e2x = position[c] - position[a], e2y = position[c + 1] - position[a + 1], e2z = position[c + 2] - position[a + 2]
+        nx += e1y * e2z - e1z * e2y
+        ny += e1z * e2x - e1x * e2z
+        nz += e1x * e2y - e1y * e2x
+      }
+      const l = Math.hypot(nx, ny, nz) || 1
+      for (let s = this.firstSplit[u]; s >= 0; s = this.nextSplit[s]) {
+        out[s * 3] = nx / l
+        out[s * 3 + 1] = ny / l
+        out[s * 3 + 2] = nz / l
+        if (s < lo) lo = s
+        if (s > hi) hi = s
+      }
+    }
+    return hi < 0 ? null : [lo, hi]
+  }
+
+  private adjacency() {
+    if (this.vertTris) return this.vertTris
+    const n = this.renderCount, tris = this.renderTris
+    const start = new Int32Array(n + 1)
+    for (let i = 0; i < tris.length; i++) start[tris[i] + 1]++
+    for (let v = 0; v < n; v++) start[v + 1] += start[v]
+    const fill = start.slice(0, n)
+    const list = new Int32Array(tris.length)
+    for (let i = 0; i < tris.length; i++) list[fill[tris[i]]++] = (i / 3) | 0
+    return (this.vertTris = { start, tris: list })
+  }
+}

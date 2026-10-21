@@ -341,7 +341,7 @@ export class PoseRig {
       if (this.axis(pb, pm[1] as PoseChannelKind, pm[2])) values.push({ bone: pb.name, kind: pm[1] as PoseChannelKind, axis: pm[2], value })
     }
     this.setMany(values)
-    if (morphValues.length) for (const [n, v] of morphValues) this.morphs.set(n, v)
+    if (morphValues.length) this.morphs.setMany(morphValues)
     return { applied: values.length + morphValues.length, skipped }
   }
 }

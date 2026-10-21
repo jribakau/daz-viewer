@@ -8,6 +8,7 @@
 // non-zero morphs, and the path tracer gets the deformed geometry for free.
 
 import * as THREE from 'three/webgpu'
+import { uploadAll, uploadRange } from './upload'
 
 /**
  * Meshes whose morph data would exceed this on the GPU (vertices x targets x position+normal x
@@ -80,8 +81,15 @@ interface CpuMeshState {
   basePos: Float32Array
   baseNrm: Float32Array | null
   active: Map<CpuMorphTarget, number>
+  /** The weights the position buffer holds now; a flush adds the difference to `active`. */
+  applied: Map<CpuMorphTarget, number>
+  /** Incremental flushes since the buffer was rebuilt from the base; float error is reset now and then. */
+  sinceRebuild: number
   dirty: boolean
 }
+
+/** Incremental flushes before the buffer is rebuilt from the base positions, so rounding can't build up. */
+const REBUILD_EVERY = 400
 
 type AnyAttribute = THREE.BufferAttribute | THREE.InterleavedBufferAttribute
 
@@ -479,56 +487,115 @@ export class MorphSet {
     return this.bindings.has(name) || this.lazy.has(name)
   }
 
-  /** Applies pending CPU morph changes to the vertex buffers. */
+  /**
+   * Applies pending CPU morph changes to the vertex buffers. Only what changed is redone: each
+   * target whose weight changed adds the difference, normals are re-welded around the vertices
+   * that moved, and only the vertex range that changed is uploaded. Meshes whose targets carry
+   * their own normal deltas (glTF, FBX) are rebuilt in full.
+   */
   flush() {
     for (const [mesh, st] of this.cpu) {
       if (!st.dirty) continue
       st.dirty = false
       const geo = mesh.geometry
       const pos = geo.attributes.position as THREE.BufferAttribute
-      const parr = pos.array as Float32Array
-      parr.set(st.basePos)
       const nrmAttr = geo.attributes.normal as THREE.BufferAttribute | undefined
-      const narr = nrmAttr ? (nrmAttr.array as Float32Array) : null
-      let normalsMoved = false
-      if (narr && st.baseNrm) narr.set(st.baseNrm)
-      for (const [t, w] of st.active) {
-        const { indices, deltas, normalDeltas } = t
+      const recompute = mesh.userData.recomputeNormals as ((moved?: ArrayLike<number>) => [number, number] | null) | undefined
+      let normalDeltas = false
+      for (const t of st.active.keys()) if (t.normalDeltas) normalDeltas = true
+      for (const t of st.applied.keys()) if (t.normalDeltas) normalDeltas = true
+      if (normalDeltas || !recompute || ++st.sinceRebuild > REBUILD_EVERY) this.rebuild(mesh, st)
+      else this.update(st, pos, nrmAttr, recompute)
+      st.applied = new Map(st.active)
+      // bounds are recomputed when something asks for them; these meshes are never frustum culled
+      geo.boundingBox = null
+      geo.boundingSphere = null
+    }
+  }
+
+  /** Adds each changed target's weight difference; re-welds normals around the moved vertices. */
+  private update(st: CpuMeshState, pos: THREE.BufferAttribute, nrmAttr: THREE.BufferAttribute | undefined, recompute: (moved?: ArrayLike<number>) => [number, number] | null) {
+    const parr = pos.array as Float32Array
+    const moved: number[] = []
+    const seen = (this.seen ??= new Map<CpuMeshState, Uint8Array>())
+    let mark = seen.get(st)
+    if (!mark || mark.length !== pos.count) seen.set(st, (mark = new Uint8Array(pos.count)))
+    let lo = Infinity, hi = -1
+    const add = (t: CpuMorphTarget, dw: number) => {
+      const { indices, deltas } = t
+      for (let i = 0, n = indices.length; i < n; i++) {
+        const v = indices[i]
+        const o = v * 3, d = i * 3
+        parr[o] += deltas[d] * dw
+        parr[o + 1] += deltas[d + 1] * dw
+        parr[o + 2] += deltas[d + 2] * dw
+        if (!mark[v]) {
+          mark[v] = 1
+          moved.push(v)
+          if (v < lo) lo = v
+          if (v > hi) hi = v
+        }
+      }
+    }
+    for (const [t, w] of st.active) {
+      const prev = st.applied.get(t) ?? 0
+      if (w !== prev) add(t, w - prev)
+    }
+    for (const [t, prev] of st.applied) if (!st.active.has(t) && prev !== 0) add(t, -prev)
+    for (const v of moved) mark[v] = 0
+    if (!moved.length) return
+    uploadRange(pos, [lo, hi])
+    if (nrmAttr) recompute(moved)
+  }
+
+  /** Rebuilds the buffers from the base positions and normals plus every active target. */
+  private rebuild(mesh: THREE.Mesh, st: CpuMeshState) {
+    st.sinceRebuild = 0
+    const geo = mesh.geometry
+    const pos = geo.attributes.position as THREE.BufferAttribute
+    const parr = pos.array as Float32Array
+    parr.set(st.basePos)
+    const nrmAttr = geo.attributes.normal as THREE.BufferAttribute | undefined
+    const narr = nrmAttr ? (nrmAttr.array as Float32Array) : null
+    let normalsMoved = false
+    if (narr && st.baseNrm) narr.set(st.baseNrm)
+    for (const [t, w] of st.active) {
+      const { indices, deltas, normalDeltas } = t
+      for (let i = 0, n = indices.length; i < n; i++) {
+        const v = indices[i] * 3
+        const d = i * 3
+        parr[v] += deltas[d] * w
+        parr[v + 1] += deltas[d + 1] * w
+        parr[v + 2] += deltas[d + 2] * w
+      }
+      if (normalDeltas && narr) {
+        normalsMoved = true
         for (let i = 0, n = indices.length; i < n; i++) {
           const v = indices[i] * 3
           const d = i * 3
-          parr[v] += deltas[d] * w
-          parr[v + 1] += deltas[d + 1] * w
-          parr[v + 2] += deltas[d + 2] * w
-        }
-        if (normalDeltas && narr) {
-          normalsMoved = true
-          for (let i = 0, n = indices.length; i < n; i++) {
-            const v = indices[i] * 3
-            const d = i * 3
-            narr[v] += normalDeltas[d] * w
-            narr[v + 1] += normalDeltas[d + 1] * w
-            narr[v + 2] += normalDeltas[d + 2] * w
-          }
+          narr[v] += normalDeltas[d] * w
+          narr[v + 1] += normalDeltas[d + 1] * w
+          narr[v + 2] += normalDeltas[d + 2] * w
         }
       }
-      pos.needsUpdate = true
-      if (nrmAttr && (normalsMoved || st.baseNrm)) {
-        if (normalsMoved) {
-          for (let i = 0; i < narr!.length; i += 3) {
-            const l = Math.hypot(narr![i], narr![i + 1], narr![i + 2]) || 1
-            narr![i] /= l
-            narr![i + 1] /= l
-            narr![i + 2] /= l
-          }
-        }
-        nrmAttr.needsUpdate = true
-      }
-      if (mesh.userData.recomputeNormals) (mesh.userData.recomputeNormals as () => void)()
-      geo.computeBoundingSphere()
-      geo.computeBoundingBox()
     }
+    uploadAll(pos)
+    if (nrmAttr && (normalsMoved || st.baseNrm)) {
+      if (normalsMoved) {
+        for (let i = 0; i < narr!.length; i += 3) {
+          const l = Math.hypot(narr![i], narr![i + 1], narr![i + 2]) || 1
+          narr![i] /= l
+          narr![i + 1] /= l
+          narr![i + 2] /= l
+        }
+      }
+      uploadAll(nrmAttr)
+    }
+    const recompute = mesh.userData.recomputeNormals as (() => unknown) | undefined
+    if (recompute) recompute()
   }
+
+  private seen: Map<CpuMeshState, Uint8Array> | null = null
 
   private bind(name: string, b: Binding, value: number, opts: Partial<MorphChannel> = {}) {
     let list = this.bindings.get(name)
@@ -563,6 +630,8 @@ export class MorphSet {
       basePos: Float32Array.from(pos.array as Float32Array),
       baseNrm: nrm ? Float32Array.from(nrm.array as Float32Array) : null,
       active: new Map(),
+      applied: new Map(),
+      sinceRebuild: 0,
       dirty: false,
     })
     mesh.frustumCulled = false
