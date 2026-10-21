@@ -55,7 +55,7 @@ It unpacks nested archives, installs Install Manager packages (`Manifest.dsx` + 
 
 Exporting FBX from DAZ Studio also works. Include morphs in the exporter's Morphs tab if you want sliders.
 
-**Not supported yet** in the native loader: HD morphs, ERC formula-driven morphs and controllers, DAZ's smoothing and collision modifiers (layered clothing can poke through the layer above it), and dForce strand hair (only its cap is drawn).
+**Not supported yet** in the native loader: HD morphs, DAZ's smoothing and collision modifiers (layered clothing can poke through the layer above it), and dForce strand hair (only its cap is drawn).
 
 ### Dressing a figure
 
@@ -71,7 +71,9 @@ Items made for another figure still go on, with a warning, but don't follow the 
 
 ### Posing DAZ figures
 
-Figures opened as `.duf` get a **Pose** tab: a slider for every movable bone channel, with the figure's own limits and labels, grouped by body region. **Load pose…** applies a DAZ pose preset (`.duf`); opening one from the library does the same. Joint corrective morphs follow the bones, as in DAZ Studio. Conforming clothing bones follow the figure's. Pose controller dials (formula-driven poses such as hand presets) are skipped with a notice. The Scene tab can move, rotate and scale any node of any model.
+**Formulas.** DAZ figures wire their dials together with ERC formulas, and the main figure's run as DAZ Studio runs them (`src/lib/pose/erc.ts`, applied by `FigureDriver.ts`): a character preset's controller drives its shape morphs, an expression or hand-pose controller drives morphs and bone rotations, a bone's bend drives its joint correctives, and a body shape moves the joint centres. The formulas' sum and multiply stages, channel limits, splines and chains of controllers are all evaluated. The graph grows as files load: a dial's file is read when the dial is first set, the morphs its formulas move load as hidden channels, and the joint correctives join on the first pose change. A morph that a controller moves keeps its own dial at what you set it to, and its tooltip shows the weight it is applied at. When joint centres move, every skin re-binds at the new centres, worn items included, so bends pivot where the shape put the joint. A character's scene file stores the centres its shape already moved, so offsets count from there. End-point and orientation formulas are not followed, and only the formulas of files loaded so far are known. Worn items' and props' own controllers still fold into their morphs linearly.
+
+Figures opened as `.duf` get a **Pose** tab: a slider for every movable bone channel, with the figure's own limits and labels, grouped by body region. **Load pose…** applies a DAZ pose preset (`.duf`); opening one from the library does the same. Joint corrective morphs follow the bones, as in DAZ Studio. Conforming clothing bones follow the figure's. Pose controller dials in a preset (hand poses, expressions) are set like any dial and bend the bones their formulas name; a dial the figure doesn't have is skipped with a notice. The Scene tab can move, rotate and scale any node of any model.
 
 ### Subdivision
 

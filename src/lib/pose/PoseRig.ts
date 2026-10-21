@@ -1,12 +1,14 @@
 // Posing for DAZ figures: per-bone rotation (degrees), translation (cm) and scale channels with
 // the figure's own limits, applied the DAZ way: about each joint's orientation, in its rotation
 // order. Conforming clothing has its own skeleton with the same bone names; those bones follow.
-// Joint corrective morphs (formula-driven by bone rotations) are evaluated after every change.
+//
+// The figure's formulas (pose/erc.ts, run by FigureDriver) add to what the user poses: controllers
+// rotate bones (hand poses, a jaw opening for an expression), and shape morphs move the joint
+// centres. Joint corrective morphs follow the pose through the same formulas.
 
 import * as THREE from 'three/webgpu'
 import type { JointChannel, JointData, Rig } from '../loaders/dson/skin'
 import type { MorphSet } from '../morphs/MorphSet'
-import { evaluate, parseInput, type Formula } from './formulas'
 
 export type PoseChannelKind = 'rotation' | 'translation' | 'scale'
 
@@ -30,25 +32,14 @@ export interface PoseBone {
   rest: Map<THREE.Bone, THREE.Vector3>
 }
 
-/** Joint correctives for one figure: their formulas and the morph channels they drive. */
-export interface Correctives {
-  formulas: Formula[]
-  /** Modifier id -> [min, max] when the channel is clamped. */
-  clamps: Map<string, [number, number]>
-  /** Base value of a modifier that no sum formula writes (e.g. "JCMs On" = 1). */
-  bases: Map<string, number>
-  /** Modifier ids that have a morph registered in the MorphSet. */
-  morphs: Set<string>
-  file: string
-}
-
 export interface PosePresetResult {
   applied: number
-  /** Addresses the viewer can't apply yet (pose controller dials, other figures). */
+  /** Addresses the viewer can't apply: dials this figure doesn't have, other figures' bones. */
   skipped: string[]
 }
 
 const ORDERS = new Set(['XYZ', 'XZY', 'YXZ', 'YZX', 'ZXY', 'ZYX'])
+const ZERO = new THREE.Vector3()
 const DEG = THREE.MathUtils.DEG2RAD
 
 /**
@@ -79,17 +70,27 @@ export class PoseRig {
   /** Called while correctives load ("Loading joint correctives") and when done (null). */
   onBusy: ((message: string | null) => void) | null = null
 
+  /** Re-evaluates the figure's formulas after a pose change (FigureDriver). */
+  driver: { update(): void } | null = null
+  /** Called with every bone whose rest position moved (joint centres): skins bound to them need re-binding. */
+  onRest: ((bones: THREE.Bone[]) => void) | null = null
+
   private byName = new Map<string, PoseBone>()
   private byId = new Map<string, PoseBone>()
-  private correctives: Correctives | null = null
+  private byBone = new Map<THREE.Bone, PoseBone>()
+  /** Formula contributions on top of the posed values, by "bone id|kind|axis". */
+  private driven = new Map<string, number>()
+  /** Joint centre offsets from formulas (cm, figure space), by bone id, relative to the load. */
+  private centerOffsets = new Map<string, THREE.Vector3>()
+  /** Each bone's rest position with no centre offsets: the main bones' and their followers'. */
+  private restBase = new Map<THREE.Bone, THREE.Vector3>()
   private correctivesLoading: Promise<void> | null = null
-  private lastCorrective = new Map<string, number>()
 
   constructor(
     private main: Rig,
     followers: Rig[],
     private morphs: MorphSet,
-    private loadCorrectives?: () => Promise<Correctives | null>,
+    private loadCorrectives?: () => Promise<void>,
   ) {
     for (const [id, bone] of main.bones) {
       const d = bone.userData.dson as JointData | undefined
@@ -117,9 +118,11 @@ export class PoseRig {
         rest: new Map(),
       }
       pb.rest.set(bone, bone.position.clone())
+      this.restBase.set(bone, bone.position.clone())
       this.bones.push(pb)
       this.byName.set(bone.name, pb)
       this.byId.set(id, pb)
+      this.byBone.set(bone, pb)
     }
     this.addFollowers(followers)
   }
@@ -145,7 +148,9 @@ export class PoseRig {
         if (!pb) continue
         matched++
         pb.followers.push(b)
+        // an item fitted after the joints moved was built at the moved centres: its base is without them
         pb.rest.set(b, b.position.clone())
+        this.restBase.set(b, b.position.clone().sub(this.localOffset(pb)))
         touched.add(pb)
       }
     const moved: THREE.Bone[] = []
@@ -161,6 +166,7 @@ export class PoseRig {
         if (!pb) continue
         pb.followers = pb.followers.filter((x) => x !== b)
         pb.rest.delete(b)
+        this.restBase.delete(b)
       }
   }
 
@@ -210,12 +216,135 @@ export class PoseRig {
     const moved: THREE.Bone[] = []
     for (const pb of touched) moved.push(...this.apply(pb))
     this.onChange?.(moved)
-    void this.updateCorrectives()
+    // the pose drives correctives (and possibly more): the formulas run again
+    this.driver?.update()
+    void this.loadCorrectivesOnce()
+  }
+
+  /** The value a bone channel is posed at, before formulas add to it. */
+  posed(boneId: string, kind: string, axis: string): number | undefined {
+    const pb = this.byId.get(boneId) ?? this.byName.get(boneId)
+    if (!pb || (kind !== 'rotation' && kind !== 'translation' && kind !== 'scale')) return undefined
+    return this.axis(pb, kind, axis)?.value ?? (kind === 'scale' ? 1 : 0)
+  }
+
+  /** Whether the rig has this bone (by id or name). */
+  hasBone(boneId: string): boolean {
+    return this.byId.has(boneId) || this.byName.has(boneId)
+  }
+
+  /**
+   * Sets what formulas add to bone channels ("bone id|kind|axis" -> amount), and moves the bones
+   * whose total changed.
+   */
+  setDriven(values: Map<string, number>) {
+    const touched = new Set<PoseBone>()
+    const mark = (key: string) => {
+      const pb = this.byId.get(key.slice(0, key.indexOf('|')))
+      if (pb) touched.add(pb)
+    }
+    for (const [key, v] of values) {
+      if (Math.abs((this.driven.get(key) ?? 0) - v) < 1e-6) continue
+      if (v === 0) this.driven.delete(key)
+      else this.driven.set(key, v)
+      mark(key)
+    }
+    for (const key of [...this.driven.keys()]) {
+      if (values.has(key)) continue
+      this.driven.delete(key)
+      mark(key)
+    }
+    if (!touched.size) return
+    const moved: THREE.Bone[] = []
+    for (const pb of touched) moved.push(...this.apply(pb))
+    this.onChange?.(moved)
+  }
+
+  /** The joint centre offset of a bone relative to its parent's: how far its rest position moves. */
+  private localOffset(pb: PoseBone): THREE.Vector3 {
+    const own = this.centerOffsets.get(pb.id) ?? ZERO
+    const parent = pb.bone.parent ? this.byBone.get(pb.bone.parent as THREE.Bone) : undefined
+    const up = parent ? (this.centerOffsets.get(parent.id) ?? ZERO) : ZERO
+    return own.clone().sub(up)
+  }
+
+  /**
+   * Moves joint centres by formula offsets (bone id -> cm in figure space, relative to the load):
+   * each bone's rest position and its followers' move, the bones are re-posed, and onRest asks for
+   * the skins to be re-bound at the new centres.
+   */
+  setCenterOffsets(offsets: Map<string, THREE.Vector3>) {
+    const changed = new Set<string>()
+    for (const [id, v] of offsets) if (!(this.centerOffsets.get(id) ?? ZERO).equals(v)) changed.add(id)
+    for (const id of this.centerOffsets.keys()) if (!offsets.has(id)) changed.add(id)
+    if (!changed.size) return
+    this.centerOffsets = new Map([...offsets].map(([id, v]) => [id, v.clone()]))
+    // a bone's rest position depends on its own centre and its parent's
+    const affected = new Set<PoseBone>()
+    for (const id of changed) {
+      const pb = this.byId.get(id)
+      if (!pb) continue
+      affected.add(pb)
+      for (const c of pb.bone.children) {
+        const child = this.byBone.get(c as THREE.Bone)
+        if (child) affected.add(child)
+      }
+    }
+    const moved: THREE.Bone[] = []
+    for (const pb of affected) {
+      const local = this.localOffset(pb)
+      for (const b of pb.rest.keys()) pb.rest.set(b, (this.restBase.get(b) ?? pb.rest.get(b)!).clone().add(local))
+      const d = pb.bone.userData.dson as JointData | undefined
+      if (d) {
+        d.centerBase ??= [...d.center] as [number, number, number]
+        const o = this.centerOffsets.get(pb.id) ?? ZERO
+        d.center = [d.centerBase[0] + o.x, d.centerBase[1] + o.y, d.centerBase[2] + o.z]
+      }
+      moved.push(...this.apply(pb))
+    }
+    this.onRest?.(moved)
+    this.onChange?.(moved)
+  }
+
+  /**
+   * Re-binds skinned meshes to their bones' current rest positions, after joint centres moved: each
+   * bone's inverse bind matrix becomes the inverse of where it is at rest now, so the rest pose
+   * deforms nothing and a bend pivots at the new centre.
+   */
+  rebind(meshes: THREE.SkinnedMesh[]) {
+    const saved = new Map<THREE.Bone, [THREE.Vector3, THREE.Quaternion, THREE.Vector3]>()
+    for (const pb of this.bones)
+      for (const [b, rest] of pb.rest) {
+        saved.set(b, [b.position.clone(), b.quaternion.clone(), b.scale.clone()])
+        b.position.copy(rest)
+        b.quaternion.identity()
+        b.scale.set(1, 1, 1)
+      }
+    const top = (o: THREE.Object3D) => {
+      while (o.parent) o = o.parent
+      return o
+    }
+    const roots = new Set<THREE.Object3D>(meshes.map(top))
+    for (const r of roots) r.updateMatrixWorld(true)
+    const m = new THREE.Matrix4()
+    for (const mesh of meshes) {
+      const sk = mesh.skeleton
+      if (!sk || !sk.bones.some((b) => saved.has(b))) continue
+      // three skins as matrixWorld · bindMatrix⁻¹ · bone · inverse · bindMatrix ('attached' mode)
+      m.copy(mesh.matrixWorld).multiply(mesh.bindMatrix.clone().invert())
+      sk.bones.forEach((b, i) => sk.boneInverses[i].copy(b.matrixWorld).invert().multiply(m))
+    }
+    for (const [b, [p, q, s]] of saved) {
+      b.position.copy(p)
+      b.quaternion.copy(q)
+      b.scale.copy(s)
+    }
+    for (const r of roots) r.updateMatrixWorld(true)
   }
 
   /** Writes a bone's channels into it and its followers; returns the bones moved. */
   private apply(pb: PoseBone): THREE.Bone[] {
-    const v = (kind: PoseChannelKind, axis: string, fallback: number) => this.axis(pb, kind, axis)?.value ?? fallback
+    const v = (kind: PoseChannelKind, axis: string, fallback: number) => (this.axis(pb, kind, axis)?.value ?? fallback) + (this.driven.get(`${pb.id}|${kind}|${axis}`) ?? 0)
     const e = new THREE.Euler(v('rotation', 'x', 0) * DEG, v('rotation', 'y', 0) * DEG, v('rotation', 'z', 0) * DEG, pb.order)
     // rotate about the joint's own axes: orient · R · orient⁻¹
     const q = pb.orient.clone().multiply(new THREE.Quaternion().setFromEuler(e)).multiply(pb.orient.clone().invert())
@@ -235,61 +364,22 @@ export class PoseRig {
 
   // ---------------------------------------------------------------- joint correctives
 
-  private async updateCorrectives() {
-    if (!this.correctives) {
-      if (!this.loadCorrectives) return
-      this.correctivesLoading ??= (async () => {
-        this.onBusy?.('Loading joint correctives')
-        try {
-          this.correctives = await this.loadCorrectives!()
-        } catch (e) {
-          console.warn('joint correctives unavailable', e)
-        } finally {
-          this.onBusy?.(null)
-        }
-      })()
-      await this.correctivesLoading
-      if (!this.correctives) return
-    }
-    const c = this.correctives
-    const values = new Map<string, number>()
-    const read = (url: string): number | undefined => {
-      const input = parseInput(url, c.file)
-      if (!input) return undefined
-      if (input.kind === 'bone') {
-        const pb = this.byId.get(input.id) ?? this.byName.get(input.id)
-        if (!pb) return undefined
-        const a = this.axis(pb, input.channel, input.axis)
-        return a?.value ?? (input.channel === 'scale' ? 1 : 0)
+  /** Loads the figure's joint correctives on the first pose change; the driver evaluates them. */
+  loadCorrectivesOnce(): Promise<void> {
+    if (!this.loadCorrectives) return Promise.resolve()
+    if (this.correctivesLoading) return this.correctivesLoading
+    this.correctivesLoading = (async () => {
+      this.onBusy?.('Loading joint correctives')
+      try {
+        await this.loadCorrectives!()
+      } catch (e) {
+        console.warn('joint correctives unavailable', e)
+      } finally {
+        this.onBusy?.(null)
       }
-      return values.get(input.id) ?? c.bases.get(input.id) ?? this.morphs.channels.find((ch) => ch.name === input.id)?.value
-    }
-    // a few passes settle chains (controller -> corrective); correctives are shallow
-    for (let pass = 0; pass < 3; pass++) {
-      const sums = new Map<string, number>()
-      const mults = new Map<string, number>()
-      for (const f of c.formulas) {
-        const r = evaluate(f.ops, read)
-        if (r === undefined) continue
-        if (f.stage === 'sum') sums.set(f.output, (sums.get(f.output) ?? 0) + r)
-        else mults.set(f.output, (mults.get(f.output) ?? 1) * r)
-      }
-      for (const [id, sum] of sums) {
-        let v = sum * (mults.get(id) ?? 1)
-        const clamp = c.clamps.get(id)
-        if (clamp) v = THREE.MathUtils.clamp(v, clamp[0], clamp[1])
-        values.set(id, v)
-      }
-    }
-    const changes: [string, number][] = []
-    for (const id of c.morphs) {
-      const v = values.get(id) ?? 0
-      if (Math.abs((this.lastCorrective.get(id) ?? 0) - v) > 1e-4) {
-        this.lastCorrective.set(id, v)
-        changes.push([id, v])
-      }
-    }
-    if (changes.length) this.morphs.setMany(changes)
+      this.driver?.update()
+    })()
+    return this.correctivesLoading
   }
 
   // ---------------------------------------------------------------- presets

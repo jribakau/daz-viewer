@@ -32,6 +32,8 @@ export interface JointData {
   rotationOrder: string
   /** Joint centre in the figure's rest pose (cm), after any character shape moved it. */
   center: [number, number, number]
+  /** The centre the figure loaded with, before shape formulas moved it in the viewer. */
+  centerBase?: [number, number, number]
   endPoint: [number, number, number]
   rotation: JointChannel[]
   translation: JointChannel[]

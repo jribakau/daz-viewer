@@ -575,11 +575,20 @@ export class Viewer {
         this.poseChanged()
         edits.emit({ type: 'animation' })
       }
-      if (model.rig)
-        model.rig.onChange = (bones) => {
+      if (model.rig) {
+        const rig = model.rig
+        rig.onChange = (bones) => {
           this.invalidateGeometry()
           edits.emit({ type: 'pose', bones })
         }
+        // a body shape moved the joint centres: every skin re-binds there, worn items' too, and
+        // the RTX copy, whose inverse bind matrices are now stale, is exported again
+        rig.onRest = () => {
+          rig.rebind(this.skinned)
+          this.invalidateGeometry()
+          edits.emit({ type: 'structure' })
+        }
+      }
       this.frame0()
     }
     this.invalidateGeometry()

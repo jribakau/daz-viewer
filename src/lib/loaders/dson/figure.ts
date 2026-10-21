@@ -3,7 +3,8 @@
 // weights, Iray Uber materials, and morphs (applied scene values eagerly, the rest lazily).
 //
 // Posing: the main figure gets a PoseRig (bone channels with limits, pose presets, joint
-// correctives); conforming clothing bones follow it by name.
+// correctives); conforming clothing bones follow it by name. Its dials and pose run through its
+// ERC formulas (pose/FigureDriver), which drive morphs, bones and joint centres.
 //
 // Worn items: clothing, hair and anatomy conform to the main figure, fitted to its morphs by
 // projection (follow.ts). With `req.attach` the file is a wearable put on a figure that is already
@@ -29,8 +30,8 @@ import { buildRig, applySkin, type Rig, type JointData } from './skin'
 import { collectChannels, collectImages, buildMaterial, materialKey, type Channel, type TextureGetter } from './materials'
 import { morphsFromDoc, loadMorphFile, drivenMorphs, groupFromPath, HIDDEN_MORPH, type FigureMesh } from './morphs'
 import { followerFor, parseGraft, parseRigidity, type Graft, type Rigidity } from './follow'
-import { PoseRig, threeOrder, type Correctives } from '../../pose/PoseRig'
-import { formulasOf, type Formula } from '../../pose/formulas'
+import { PoseRig, threeOrder } from '../../pose/PoseRig'
+import { FigureDriver } from '../../pose/FigureDriver'
 import { LoadTimer } from '../../perf'
 
 const SKIP_NODE_TYPES = new Set(['bone', 'camera', 'light'])
@@ -571,11 +572,69 @@ export async function loadDson(req: LoadRequest, ctx: LoadContext): Promise<RawL
 
   // ---- morphs
   const morphs = new MorphSet()
-  // character presets set a controller dial; its formulas say which shape morphs it moves, and by how much
-  if (applied.length) progress('Resolving character morphs')
+  // The main figure's dials run through its formulas (pose/FigureDriver): a character preset's
+  // controller drives shape morphs, an expression drives face bones, a body shape moves the joints.
+  const mainMeshes = mainNode && !attach ? meshes.filter((fm) => fm.owners[0] === mainNode) : []
+  const mainOwners = new Set<string>([...(mainNode ? [mainNode] : []), ...mainMeshes.flatMap((fm) => fm.owners)])
+  /** Installed morph files of the main figure: modifier id (lowercase) -> file. */
+  const morphIndex = new Map<string, string>()
+  const driver = mainMeshes.length
+    ? new FigureDriver(morphs, {
+        doc: (f) => store.load(f),
+        targets: (d, f) => morphsFromDoc(d, f, meshes, mainMeshes),
+        find: (id) => morphIndex.get(id.toLowerCase()),
+      })
+    : null
+  morphs.driver = driver
+  morphs.onError = (name, e) => {
+    if (!(e instanceof MissingFileError)) warn(`Morph ${name}: ${(e as Error).message}`)
+  }
+
+  // every morph installed for the main figure, parsed on first use; listed first, so the morphs
+  // the scene's formulas name can be found
+  let morphFiles: string[] = []
+  if (!attach && library instanceof FolderSource && figureFiles.length) {
+    const base = figureFiles[0].split('/').slice(0, -1).join('/')
+    try {
+      progress('Indexing morphs')
+      const perDir = await Promise.all(library.dirs.map((d) => findFiles(d, `${base}/Morphs`, ['.dsf'])))
+      const found = [...new Set(perDir.flat())]
+      morphFiles = found
+      for (const f of found) {
+        const stem = f.split('/').pop()!.replace(/\.dsf$/i, '')
+        morphIndex.set(stem.toLowerCase(), f)
+        if (HIDDEN_MORPH.test(stem)) continue
+        morphs.addLazy(stem, driver ? driver.loader(f, stem) : () => loadMorphFile(store, f, meshes), { group: groupFromPath(f) })
+      }
+    } catch {
+      // no Morphs folder: fine
+    }
+  }
+  timer.mark('index morphs')
+
+  const ownerOf = (m: Json) => parseRef(m.parent ?? '', file)?.id ?? ''
+  const mainApplied = driver ? applied.filter((m) => mainOwners.has(ownerOf(m))) : []
+  const otherApplied = applied.filter((m) => !mainApplied.includes(m))
+  if (driver && mainApplied.length) {
+    progress('Resolving character morphs')
+    const dials: [string, number][] = []
+    for (const m of mainApplied) {
+      const ref = parseRef(m.url, file)
+      if (!ref?.id) continue
+      store.load(ref.file).catch(() => {})
+      if (!morphs.has(ref.id)) morphs.addLazy(ref.id, driver.loader(ref.file, ref.id), { group: groupFromPath(ref.file) })
+      dials.push([ref.id, channelValue(m.channel, 0)])
+    }
+    // each dial's file loads, its formulas name more, and so on until nothing new is needed
+    morphs.setMany(dials)
+    await driver.settled()
+  }
+
+  // other figures' and props' dials: their controllers are followed through linear formulas
+  if (otherApplied.length) progress('Resolving character morphs')
   // resolved concurrently (each walks its own chain of files), summed in the original order
   const driven = await Promise.all(
-    applied.map(async (m) => {
+    otherApplied.map(async (m) => {
       const ref = parseRef(m.url, file)
       if (!ref?.id) return []
       const owner = parseRef(m.parent ?? '', file)?.id ?? ''
@@ -642,27 +701,8 @@ export async function loadDson(req: LoadRequest, ctx: LoadContext): Promise<RawL
   }
   timer.mark('scene morphs')
 
-  // every other morph installed for the main figure, parsed on first use
-  let morphFiles: string[] = []
-  if (!attach && library instanceof FolderSource && figureFiles.length) {
-    const base = figureFiles[0].split('/').slice(0, -1).join('/')
-    try {
-      progress('Indexing morphs')
-      const perDir = await Promise.all(library.dirs.map((d) => findFiles(d, `${base}/Morphs`, ['.dsf'])))
-      const found = [...new Set(perDir.flat())]
-      morphFiles = found
-      for (const f of found) {
-        const stem = f.split('/').pop()!.replace(/\.dsf$/i, '')
-        if (HIDDEN_MORPH.test(stem)) continue
-        morphs.addLazy(stem, () => loadMorphFile(store, f, meshes), { group: groupFromPath(f) })
-      }
-    } catch {
-      // no Morphs folder: fine
-    }
-  }
   morphs.flush()
   morphs.sort()
-  timer.mark('index morphs')
 
   // ---- worn items: fitted to the body's morphs, and their own morphs as sliders
   const body = attach ? attach.figure.body : mainNode ? (meshes.find((fm) => fm.owners.includes(mainNode!)) ?? null) : null
@@ -727,38 +767,41 @@ export async function loadDson(req: LoadRequest, ctx: LoadContext): Promise<RawL
   // posing for the main figure; other figures (conforming clothing) follow its bones by name
   let rig: PoseRig | undefined
   if (rigs.length && !attach) {
-    // joint correctives: the figure's base corrective morphs and the "JCMs On" switch they read
+    // joint correctives: the figure's base corrective morphs and the "JCMs On" switch they read,
+    // whose formulas join the figure's on the first pose change
     const correctiveFiles = morphFiles.filter((f) => /\/Base Correctives\//i.test(f) || /\/BaseJointCorrectives\.dsf$/i.test(f))
-    const loadCorrectives = correctiveFiles.length
-      ? async (): Promise<Correctives | null> => {
-          const formulas: Formula[] = []
-          const clamps = new Map<string, [number, number]>()
-          const bases = new Map<string, number>()
-          const ids = new Set<string>()
-          for (const f of correctiveFiles) {
-            let d: Json
-            try {
-              d = await store.load(f)
-            } catch {
-              continue
-            }
-            for (const mod of (d?.modifier_library ?? []) as Json[]) {
-              formulas.push(...formulasOf(mod, f))
-              const ch = mod.channel
-              if (ch?.clamped) clamps.set(mod.id, [ch.min ?? 0, ch.max ?? 1])
-              // switches such as "JCMs On" are bool channels
-              const raw = ch?.current_value ?? ch?.value
-              bases.set(mod.id, typeof raw === 'boolean' ? (raw ? 1 : 0) : channelValue(ch, 0))
-            }
-            for (const m of await morphsFromDoc(d, f, meshes)) {
-              for (const part of m.parts) morphs.addCpuTarget(m.id, part.mesh, part.target, { label: part.label, group: 'Joint correctives', hidden: true })
-              ids.add(m.id)
-            }
+    const loadCorrectives =
+      driver && correctiveFiles.length
+        ? async () => {
+            await Promise.all(
+              correctiveFiles.map(async (f) => {
+                let d: Json
+                try {
+                  d = await store.load(f)
+                } catch {
+                  return
+                }
+                driver.graph.addDoc(d, f)
+                for (const m of await morphsFromDoc(d, f, meshes, mainMeshes)) {
+                  if (morphs.has(m.id)) continue
+                  for (const part of m.parts) morphs.addCpuTarget(m.id, part.mesh, part.target, { label: part.label, group: 'Joint correctives', hidden: true })
+                }
+              }),
+            )
           }
-          return { formulas, clamps, bases, morphs: ids, file: correctiveFiles[0] }
-        }
-      : undefined
-    rig = new PoseRig(rigs[0], rigs.slice(1), morphs, loadCorrectives)
+        : undefined
+    const poseRig = new PoseRig(rigs[0], rigs.slice(1), morphs, loadCorrectives)
+    rig = poseRig
+    if (driver) {
+      driver.rig = poseRig
+      poseRig.driver = driver
+      // the viewer takes this over; until then the figure's own skins re-bind
+      poseRig.onRest = () => poseRig.rebind(skinned.map((s) => s.mesh))
+      // a character's scene file stores its joints where its shape put them; a bare figure's are the base's
+      if (mainNode && previewCenters.has(mainNode)) driver.captureBaseline()
+      driver.update()
+      await driver.settled()
+    }
   }
 
   timer.mark('pose rig')

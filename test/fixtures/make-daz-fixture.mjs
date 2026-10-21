@@ -108,7 +108,17 @@ const figure = {
   node_library: [
     { id: 'BoxFigure', name: 'BoxFigure', label: 'Box Figure', type: 'figure', rotation_order: 'YZX', center_point: [{ id: 'x', value: 0 }, { id: 'y', value: 0 }, { id: 'z', value: 0 }] },
     { id: 'hip', name: 'hip', label: 'Hip', type: 'bone', parent: '#BoxFigure', rotation_order: 'YZX', center_point: [{ id: 'x', value: 0 }, { id: 'y', value: 10 }, { id: 'z', value: 0 }], end_point: [{ id: 'x', value: 0 }, { id: 'y', value: 20 }, { id: 'z', value: 0 }] },
-    { id: 'head', name: 'head', label: 'Head', type: 'bone', parent: '#hip', rotation_order: 'YZX', center_point: [{ id: 'x', value: 0 }, { id: 'y', value: 20 }, { id: 'z', value: 0 }], end_point: [{ id: 'x', value: 0 }, { id: 'y', value: 40 }, { id: 'z', value: 0 }] },
+    {
+      id: 'head',
+      name: 'head',
+      label: 'Head',
+      type: 'bone',
+      parent: '#hip',
+      rotation_order: 'YZX',
+      center_point: [{ id: 'x', value: 0 }, { id: 'y', value: 20 }, { id: 'z', value: 0 }],
+      end_point: [{ id: 'x', value: 0 }, { id: 'y', value: 40 }, { id: 'z', value: 0 }],
+      rotation: ['x', 'y', 'z'].map((id) => ({ id, label: `Head ${id}`, min: -60, max: 60, clamped: true, value: 0 })),
+    },
   ],
   modifier_library: [
     {
@@ -187,6 +197,13 @@ write(
           vertex_count: V.length,
           deltas: { count: 8, values: [[8, 0, 10, 0], [9, 0, 10, 0], [10, 0, 10, 0], [11, 0, 10, 0], [4, -4, 0, -4], [5, 4, 0, -4], [6, 4, 0, 4], [7, -4, 0, 4]] },
         },
+        // the shape moves the head joint up with it, as a body morph's ERC does in DAZ Studio
+        formulas: [
+          {
+            output: `head:${figureFile}#head?center_point/y`,
+            operations: [{ op: 'push', url: 'BoxFigure:#Stretch?value' }, { op: 'push', val: 5 }, { op: 'mult' }],
+          },
+        ],
       },
     ],
   }),
@@ -215,6 +232,58 @@ write(
   JSON.stringify({ file_version: '0.6.0.0', modifier_library: [{ id: 'CTRL Shape', channel: { id: 'value', type: 'float', value: 0 }, formulas: [] }] }),
 )
 
+// a pose and shape controller (no deltas): nods the head 30° per unit, and drives Taper along a
+// spline, which a linear fold can't follow
+const knot = (x, y) => ({ op: 'push', val: [x, y, 0, 0, 0] })
+write(
+  'data/Test/Box Figure/Morphs/Test/Base/CTRL Nod.dsf',
+  JSON.stringify({
+    file_version: '0.6.0.0',
+    asset_info: { id: '/data/Test/Box%20Figure/Morphs/Test/Base/CTRL%20Nod.dsf', type: 'modifier' },
+    modifier_library: [
+      {
+        id: 'CTRL Nod',
+        name: 'CTRL Nod',
+        parent: `${figureFile}#BoxFigure`,
+        channel: { id: 'value', type: 'float', label: 'Nod', value: 0, min: 0, max: 1, clamped: true },
+        formulas: [
+          { output: `head:${figureFile}#head?rotation/x`, operations: [{ op: 'push', url: 'BoxFigure:#CTRL Nod?value' }, { op: 'push', val: 30 }, { op: 'mult' }] },
+          {
+            output: 'BoxFigure:/data/Test/Box%20Figure/Morphs/Test/Base/Taper.dsf#Taper?value',
+            operations: [{ op: 'push', url: 'BoxFigure:#CTRL Nod?value' }, knot(0, 0), knot(0.5, 0.1), knot(1, 1), { op: 'push', val: 3 }, { op: 'spline_tcb' }],
+          },
+        ],
+      },
+    ],
+  }),
+)
+
+// a joint corrective: follows the head's bend, gated by a "JCMs On" switch, as Genesis figures' are
+write(
+  'data/Test/Box Figure/Morphs/Test/Base Correctives/pJCMHeadBend.dsf',
+  JSON.stringify({
+    file_version: '0.6.0.0',
+    asset_info: { id: '/data/Test/Box%20Figure/Morphs/Test/Base%20Correctives/pJCMHeadBend.dsf', type: 'modifier' },
+    modifier_library: [
+      { id: 'JCMs On', name: 'JCMs On', parent: `${figureFile}#BoxFigure`, channel: { id: 'value', type: 'bool', value: true } },
+      {
+        id: 'pJCMHeadBend',
+        name: 'pJCMHeadBend',
+        parent: `${figureFile}#BoxFigure`,
+        channel: { id: 'value', type: 'float', value: 0, min: 0, max: 1, clamped: true },
+        morph: { vertex_count: V.length, deltas: { count: 4, values: [[4, 0, 0, 2], [5, 0, 0, 2], [6, 0, 0, 2], [7, 0, 0, 2]] } },
+        formulas: [
+          {
+            output: 'BoxFigure:#pJCMHeadBend?value',
+            operations: [{ op: 'push', url: `head:${figureFile}#head?rotation/x` }, { op: 'push', val: 1 / 30 }, { op: 'mult' }],
+          },
+          { output: 'BoxFigure:#pJCMHeadBend?value', stage: 'mult', operations: [{ op: 'push', url: 'BoxFigure:#JCMs On?value' }] },
+        ],
+      },
+    ],
+  }),
+)
+
 // character preset: instance the figure, recolour the head blue, apply the morph at 0.5
 write(
   'People/Test/Box Figure.duf',
@@ -234,6 +303,24 @@ write(
   }),
 )
 write('People/Test/Box Figure.duf.png', png(32, 32, () => [80, 120, 200]))
+
+// a character that sets the controller: the head nods, Taper follows the spline, and the corrective
+// follows the nod
+write(
+  'People/Test/Box Figure Nod.duf',
+  JSON.stringify({
+    file_version: '0.6.0.0',
+    asset_info: { id: '/People/Test/Box%20Figure%20Nod.duf', type: 'character' },
+    scene: {
+      nodes: [
+        { id: 'BoxFigure', url: `${figureFile}#BoxFigure`, name: 'BoxFigure', label: 'Box Figure', geometries: [{ id: 'BoxFigure-1', url: `${figureFile}#BoxFigure-1` }] },
+        { id: 'hip', url: `${figureFile}#hip`, parent: '#BoxFigure' },
+      ],
+      modifiers: [{ id: 'CTRL Nod', url: '/data/Test/Box%20Figure/Morphs/Test/Base/CTRL%20Nod.dsf#CTRL%20Nod', parent: '#BoxFigure', channel: { id: 'value', current_value: 0.5 } }],
+    },
+  }),
+)
+write('People/Test/Box Figure Nod.duf.png', png(32, 32, () => [120, 200, 80]))
 
 // a PBRSkin body: the shader's own channels (the switches, Specular Lobe 2 Roughness Mult) plus
 // a detail normal map tiled 8 x 8 and a makeup band

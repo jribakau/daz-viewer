@@ -137,23 +137,11 @@ Effort: **S** = hours, **M** = a day or two, **L** = multi-day.
 
 ## 2. Hot-path rewrites (no library needed, likely the largest wins)
 
-### 2.1 Pose → corrective → morph pipeline — S–M
-On every pose slider tick:
-1. `PoseRig.updateCorrectives` runs 3 passes over all formulas.
-   - It re-parses each input URL with `parseInput` (regex + `decodeURIComponent`).
-   - It falls back to a linear `this.morphs.channels.find(...)` (`src/lib/pose/PoseRig.ts:231`).
-   - `splineTcb` copies and sorts its knots on every call (`src/lib/pose/formulas.ts:59`).
-2. `MorphSet.flush` (`src/lib/morphs/MorphSet.ts:282`) rebuilds the whole mesh:
-   - resets the base positions;
-   - re-adds every active target, including dozens of static character-shape morphs;
-   - recomputes normals, the bounding box and the bounding sphere.
-
-**Fix:**
-- Compile formulas once: resolve inputs to typed closures and pre-sort the knots.
-- Add a name→channel `Map`; it also covers the other `find`s in MorphSet.
-- In `flush`, apply only what changed since the last value (`(w1 − w0) × delta`), or bake the morphs the scene leaves fixed into the base positions.
-
-Estimated several ms to tens of ms saved per tick on a Genesis figure.
+### 2.1 Pose → corrective → morph pipeline — done
+- Formulas are compiled once per file into one graph (`src/lib/pose/erc.ts`): input urls resolve to property keys when the file loads, and one memoised pass evaluates them in dependency order.
+- `MorphSet.channel()` looks channels up through a name index.
+- `MorphSet.flush` applies only the weight differences and re-welds normals around the vertices that moved.
+- Spline knots are copied and sorted only when a file lists them out of order.
 
 ### 2.2 `normalsUpdater` allocations — S
 `src/lib/loaders/dson/geometry.ts:120`. Each call allocates a new `Float32Array(nv*3)`, plus an array per triangle through `for (const v of [a, b, c])`. That's about 50k allocations per morph update on Genesis 9. Move the buffer out of the closure and unroll the three accumulations.

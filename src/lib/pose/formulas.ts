@@ -1,62 +1,13 @@
-// DSON formulas (ERC) for joint correctives: morphs whose value follows a bone rotation, e.g.
-// pJCMShldrDown_40_L = lShldr rotation/z × -0.025, gated by "JCMs On". Supports what Genesis 8
-// correctives use: push / mult / add / sub / div and spline_tcb (and spline_linear) over one input.
-
-import { parseRef, type Json } from '../loaders/dson/parse'
+// One DSON formula's operations (ERC), run as DAZ Studio does: a stack machine of push / mult /
+// add / sub / div and spline_tcb (or spline_linear) over one input. What reads them, and in which
+// order, is erc.ts.
 
 export type Op = { op: string; url?: string; val?: unknown }
 
-export interface Formula {
-  /** Modifier id whose value this writes. */
-  output: string
-  stage: 'sum' | 'mult'
-  ops: Op[]
-}
-
-/** A reference a formula reads: a bone channel, or another modifier's value. */
-export type Input = { kind: 'bone'; id: string; channel: 'rotation' | 'translation' | 'scale'; axis: string } | { kind: 'value'; id: string }
-
-/** Strips the node prefix ERC urls carry, e.g. "lShldr:/data/...#lShldr?rotation/z" -> "/data/...#lShldr?rotation/z". */
-function stripNode(url: string): string {
-  const colon = url.indexOf(':')
-  return colon >= 0 && (url[colon + 1] === '/' || url[colon + 1] === '#') ? url.slice(colon + 1) : url
-}
-
-/** What a formula url points at, or null for anything this evaluator doesn't read. */
-export function parseInput(url: string, file: string): Input | null {
-  const q = url.indexOf('?')
-  if (q < 0) return null
-  const prop = url.slice(q + 1).replace(/\/value$/, '')
-  const ref = parseRef(stripNode(url.slice(0, q)), file)
-  if (!ref?.id) return null
-  const id = ref.id
-  if (prop === 'value') return { kind: 'value', id }
-  const m = prop.match(/^(rotation|translation|scale)\/(x|y|z|general)$/)
-  return m ? { kind: 'bone', id, channel: m[1] as 'rotation', axis: m[2] } : null
-}
-
-/** The modifier id a formula output names ("Genesis8Female:#pJCMShldrDown_40_L?value"), or null. */
-export function outputId(output: unknown, file: string): string | null {
-  if (typeof output !== 'string' || !output.endsWith('?value')) return null
-  const ref = parseRef(stripNode(output.slice(0, -'?value'.length)), file)
-  return ref?.id ?? null
-}
-
-export function formulasOf(mod: Json, file: string): Formula[] {
-  const out: Formula[] = []
-  for (const f of (mod.formulas ?? []) as Json[]) {
-    const id = outputId(f.output, file)
-    if (!id || !Array.isArray(f.operations)) continue
-    const stage = f.stage === 'mult' ? 'mult' : f.stage && f.stage !== 'sum' ? null : 'sum'
-    if (!stage) continue
-    out.push({ output: id, stage, ops: f.operations as Op[] })
-  }
-  return out
-}
-
 /** Kochanek–Bartels (TCB) interpolation through knots [x, y, tension, continuity, bias]. */
 function splineTcb(x: number, knots: number[][], linear: boolean): number {
-  const k = [...knots].sort((a, b) => a[0] - b[0])
+  // DSON writes knots in order; only an unordered list pays for a sorted copy
+  const k = knots.every((p, i) => i === 0 || knots[i - 1][0] <= p[0]) ? knots : [...knots].sort((a, b) => a[0] - b[0])
   if (!k.length) return 0
   if (x <= k[0][0]) return k[0][1]
   const last = k[k.length - 1]

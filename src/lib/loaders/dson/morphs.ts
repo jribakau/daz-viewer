@@ -1,7 +1,7 @@
 // DSON morphs: modifier_library entries with `morph.deltas.values = [[vertex, dx, dy, dz], ...]`
-// in the base mesh's vertex numbering. Controller dials with no deltas of their own (character
-// presets like CTRL-FWRebekah -> FBM/FHM) are followed through their linear ERC formulas; other
-// formulas (splines, joint correctives, bone adjustments) need DAZ's full ERC engine and are skipped.
+// in the base mesh's vertex numbering. The main figure's formulas run in full (pose/erc.ts,
+// FigureDriver); for worn items and props, controller dials with no deltas of their own are
+// followed through their linear ERC formulas here, and other formulas are skipped.
 
 import type * as THREE from 'three/webgpu'
 import { parseRef, type Json, type DsonStore } from './parse'
