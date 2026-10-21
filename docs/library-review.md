@@ -141,8 +141,8 @@ Effort: **S** = hours, **M** = a day or two, **L** = multi-day.
 - `MorphSet.flush` applies only the weight differences and re-welds normals around the vertices that moved.
 - Spline knots are copied and sorted only when a file lists them out of order.
 
-### 2.2 `normalsUpdater` allocations — S
-`src/lib/loaders/dson/geometry.ts:120`. Each call allocates a new `Float32Array(nv*3)`, plus an array per triangle through `for (const v of [a, b, c])`. That's about 50k allocations per morph update on Genesis 9. Move the buffer out of the closure and unroll the three accumulations.
+### 2.2 Welded normals — done
+`src/lib/workers/normals.ts`. Buffers are kept between calls and nothing is allocated per triangle. A morph re-welds only around the vertices it moved, computing each triangle's normal once; sums are in double precision, so a partial update agrees with a full weld; `Math.sqrt` replaces `Math.hypot`, which was about a third of a full weld.
 
 Keep the custom welded-normal algorithm itself: it's correct, and `computeVertexNormals` would show seams at UV splits.
 
