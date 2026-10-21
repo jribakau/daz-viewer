@@ -22,6 +22,9 @@
         "xatlas-web",
         "@pmndrs/upscaler"
       ]
+    },
+    "patchedDependencies": {
+      "three-gpu-pathtracer@0.0.27": "patches/three-gpu-pathtracer@0.0.27.patch"
     }
   },
   "dependencies": {

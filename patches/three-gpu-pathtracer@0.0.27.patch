@@ -1,0 +1,17 @@
+diff --git a/src/webgpu/WebGPUPathTracer.js b/src/webgpu/WebGPUPathTracer.js
+index e360a5eb0279676d84b65bfbd76bbab18178fb88..be51d514b1cdb33aee908e91d5265f7034d59666 100644
+--- a/src/webgpu/WebGPUPathTracer.js
++++ b/src/webgpu/WebGPUPathTracer.js
+@@ -94,8 +94,11 @@ class TextureCache {
+ 
+ 		} else {
+ 
+-			value = value.clone();
++			// keyed by the scene's texture: a clone has a uuid of its own, so a key taken from the
++			// clone never matched and every call rebuilt the environment's sampling tables
+ 			hash = value.uuid + '_' + value.version;
++			if ( hash === this.hash ) return false;
++			value = value.clone();
+ 
+ 		}
+ 

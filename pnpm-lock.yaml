@@ -4,6 +4,11 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+patchedDependencies:
+  three-gpu-pathtracer@0.0.27:
+    hash: 9593f8efb3492624b208aa5752db32ba23792202b033f25aaeaa05393944cffa
+    path: patches/three-gpu-pathtracer@0.0.27.patch
+
 importers:
 
   .:
@@ -25,7 +30,7 @@ importers:
         version: 0.186.1
       three-gpu-pathtracer:
         specifier: 0.0.27
-        version: 0.0.27(three-mesh-bvh@0.9.16(three@0.186.1))(three@0.186.1)(xatlas-web@0.1.0)
+        version: 0.0.27(patch_hash=9593f8efb3492624b208aa5752db32ba23792202b033f25aaeaa05393944cffa)(three-mesh-bvh@0.9.16(three@0.186.1))(three@0.186.1)(xatlas-web@0.1.0)
       three-mesh-bvh:
         specifier: ^0.9.16
         version: 0.9.16(three@0.186.1)
@@ -1743,7 +1748,7 @@ snapshots:
     transitivePeerDependencies:
       - '@typescript-eslint/types'
 
-  three-gpu-pathtracer@0.0.27(three-mesh-bvh@0.9.16(three@0.186.1))(three@0.186.1)(xatlas-web@0.1.0):
+  three-gpu-pathtracer@0.0.27(patch_hash=9593f8efb3492624b208aa5752db32ba23792202b033f25aaeaa05393944cffa)(three-mesh-bvh@0.9.16(three@0.186.1))(three@0.186.1)(xatlas-web@0.1.0):
     dependencies:
       three: 0.186.1
       three-mesh-bvh: 0.9.16(three@0.186.1)

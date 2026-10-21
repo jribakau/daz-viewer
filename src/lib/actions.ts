@@ -329,7 +329,8 @@ async function applyEnvironmentPreset(library: AssetSource, presetName: string, 
   const hdrName = rel.split('/').pop()!
   app.busy = `Loading ${hdrName}`
   try {
-    await viewer.lighting.loadEnvironment(library.url(rel), hdrName)
+    // another environment was chosen while this one loaded: that one stands
+    if (!(await viewer.lighting.loadEnvironment(library.url(rel), hdrName))) return
     viewer.lightingChanged()
     app.lighting.envName = hdrName
     // DAZ HDR presets light the scene with the dome alone, so the viewer's extra sun goes off
@@ -418,7 +419,7 @@ export async function loadHdri(path: string) {
   app.busy = `Loading ${name}`
   try {
     const src = await FolderSource.mount(dir)
-    await viewer.lighting.loadEnvironment(src.url(name), name)
+    if (!(await viewer.lighting.loadEnvironment(src.url(name), name))) return
     viewer.lightingChanged()
     app.lighting.envName = name
     app.updateSettings({ hdri: path })
@@ -508,9 +509,10 @@ async function loadFileMap(files: Map<string, File>) {
   }
   const source = new FileMapSource('dropped files', files)
   if (hdri && app.viewer) {
-    await app.viewer.lighting.loadEnvironment(source.url(hdri), hdri.split('/').pop()!)
-    app.viewer.lightingChanged()
-    app.lighting.envName = hdri.split('/').pop()!
+    if (await app.viewer.lighting.loadEnvironment(source.url(hdri), hdri.split('/').pop()!)) {
+      app.viewer.lightingChanged()
+      app.lighting.envName = hdri.split('/').pop()!
+    }
   }
   if (model) await runLoad(source, model)
 }
@@ -548,7 +550,7 @@ export async function loadFromUrl(path: string, libraryBase: string | null) {
 export async function loadHdriUrl(url: string) {
   if (!app.viewer) return
   const name = url.split('/').pop()!
-  await app.viewer.lighting.loadEnvironment(url, name)
+  if (!(await app.viewer.lighting.loadEnvironment(url, name))) return
   app.viewer.lightingChanged()
   app.lighting.envName = name
 }

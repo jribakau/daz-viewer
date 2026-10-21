@@ -15,7 +15,7 @@ import { ao } from 'three/addons/tsl/display/GTAONode.js'
 import { traa } from 'three/addons/tsl/display/TRAANode.js'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { PhysicalCamera } from 'three-gpu-pathtracer'
-import { Lighting, type LightingState } from './Lighting'
+import { Lighting, SUN_KEYS, type LightingState } from './Lighting'
 import { PathTrace, type PathTraceOptions, type PathTraceStats } from './PathTrace'
 import { Animator } from '../anim/Animator'
 import { disposeObject } from './Textures'
@@ -358,11 +358,12 @@ export class Viewer {
 
   /**
    * Something changed the image: keep drawing until it settles again. Anything but a camera move
-   * may have moved what casts shadows, so the shadow map is redrawn too.
+   * may have moved what casts shadows, so the shadow map is redrawn too, unless the caller says
+   * the change can't (`shadows: false`; Lighting flags the map itself when the sun moves).
    */
-  requestRender(opts: { cameraOnly?: boolean } = {}) {
+  requestRender(opts: { cameraOnly?: boolean; shadows?: boolean } = {}) {
     this.lastChange = performance.now()
-    if (!opts.cameraOnly && this.lighting) this.lighting.sun.shadow.needsUpdate = true
+    if (!opts.cameraOnly && opts.shadows !== false && this.lighting) this.lighting.sun.shadow.needsUpdate = true
   }
 
   // ---------------------------------------------------------------- pipeline
@@ -633,7 +634,8 @@ export class Viewer {
     const cell = niceStep((r * 3) / 10)
     this.grid.scale.setScalar(cell * 10)
     this.grid.position.set(Math.round(sphere.center.x / cell) * cell, box.min.y + r * 1e-3, Math.round(sphere.center.z / cell) * cell)
-    this.lighting.fitTo(box)
+    // shadows can land anywhere on the floor
+    this.lighting.fitTo(box, r * 3)
     this.fitCamera(box)
     this.applyRaster()
   }
@@ -696,14 +698,22 @@ export class Viewer {
 
   setLighting(patch: Partial<LightingState>) {
     this.lighting.set(patch)
-    this.lightingChanged()
+    const keys = Object.keys(patch) as (keyof LightingState)[]
+    const sun = keys.some((k) => SUN_KEYS.includes(k))
+    this.lightingChanged({ environment: keys.some((k) => !SUN_KEYS.includes(k)), sun })
   }
 
-  lightingChanged() {
-    this.requestRender()
+  /**
+   * The lighting changed: the environment, the sun, or (by default) both. The path tracer re-reads
+   * only what changed: re-reading the environment rebuilds its sampling tables, which takes a
+   * moment for a large HDRI, and a sun slider shouldn't pay for that on every step.
+   */
+  lightingChanged(what: { environment?: boolean; sun?: boolean } = { environment: true, sun: true }) {
+    // a moved sun flags its own shadow map (Lighting.apply)
+    this.requestRender({ shadows: false })
     if (this.mode !== 'pathtrace' || !this.pathTrace) return
-    this.pathTrace.updateEnvironment()
-    this.pathTrace.updateLights()
+    if (what.environment) this.pathTrace.updateEnvironment()
+    if (what.sun) this.pathTrace.updateLights()
   }
 
   // ---------------------------------------------------------------- render modes
