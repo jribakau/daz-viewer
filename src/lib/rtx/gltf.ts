@@ -12,9 +12,9 @@ import { presetSurface } from '../materials/parse/preset'
 import type { MakeupLayer } from '../materials/layers'
 import { temperatureTint } from '../loaders/dson/emission'
 
-/** How skin is sent to the path tracer: thin-walled scattering (robust) or volumetric. */
+/** How skin is sent to the path tracer. Volume is the converged look; thin is the preview while the camera moves. */
 export type SkinMode = 'thin' | 'volume'
-let skinMode: SkinMode = 'thin'
+let skinMode: SkinMode = 'volume'
 export function setSkinMode(mode: SkinMode) {
   skinMode = mode
 }
@@ -190,18 +190,26 @@ export function toGltf(s: Surface, opts: GltfOptions): GltfMaterial {
     const scatterMap = s.base.map ?? t?.map ?? null
     const scatterTexture = (color: THREE.Color) =>
       scatterMap ? info(makeup ? { op: 'base', color: scatterMap, factor: color, alpha: null, makeup } : { op: 'plain', texture: scatterMap }, scatterMap.channel) : null
+    // The same albedo for both modes. A map or makeup already carries the colour, so the factor stays white
+    // and the shader does not apply it twice. Volume reads this where the walk enters.
+    const bakedFactor = makeup ? (scatterMap || makeup.map || makeup.weightMap ? white() : scatterColor.clone().lerp(makeup.color, makeup.weight)) : scatterColor
+    const albedoTexture = () => {
+      const tex = scatterTexture(scatterColor)
+      if (tex) return tex
+      if (makeup && (makeup.map || makeup.weightMap)) return info({ op: 'base', color: null, factor: scatterColor, alpha: null, makeup }, (makeup.map ?? makeup.weightMap)!.channel)
+      return null
+    }
     if (role === 'flesh' && mode === 'volume') {
-      // Volumetric subsurface scattering, from Iray's own measurements: light refracts in,
-      // random-walks through the medium and exits. The renderer treats a walk that escapes through
-      // an open mesh (eye sockets, mouths) as having left the skin. The translucent share enters
+      // Volumetric subsurface scattering. The boundary does not tint the walk: the albedo map does,
+      // and the medium only says how far each channel travels. The translucent share enters
       // (transmission = weight); the rest reflects off the base colour as diffuse.
-      const v = volumeMedium(t?.subsurface ?? null, tint)
+      const v = volumeMedium(t?.subsurface ?? null)
       transmission = Math.min(0.95, weight)
       ext.KHR_materials_ior = { ior: 1.4 }
       ext.KHR_materials_volume = { thicknessFactor: 1, attenuationDistance: v.distance, attenuationColor: rgb(v.attenuation) }
-      const sc: Record<string, unknown> = { scatterStrengthFactor: 1, multiscatterColorFactor: rgb(v.multiscatter), scatterAnisotropy: v.anisotropy }
-      const sssMap = t?.subsurface?.scatterMap
-      if (sssMap) sc.multiscatterColorTexture = info({ op: 'plain', texture: sssMap }, sssMap.channel)
+      const sc: Record<string, unknown> = { scatterStrengthFactor: 1, multiscatterColorFactor: rgb(bakedFactor), scatterAnisotropy: v.anisotropy }
+      const tex = albedoTexture()
+      if (tex) sc.multiscatterColorTexture = tex
       ext.KHR_materials_scatter = sc
     } else if (weight > 0) {
       // Thin-walled scattering: the weight goes out as transmission with no volume, and
@@ -213,13 +221,9 @@ export function toGltf(s: Surface, opts: GltfOptions): GltfMaterial {
       // scatter colour as into the base colour.
       transmission = Math.min(0.95, weight)
       ext.KHR_materials_volume = { thicknessFactor: 0, attenuationColor: [1, 1, 1] }
-      const bakedFactor = makeup ? (scatterMap || makeup.map || makeup.weightMap ? white() : scatterColor.clone().lerp(makeup.color, makeup.weight)) : scatterColor
       const sc: Record<string, unknown> = { scatterStrengthFactor: 1, multiscatterColorFactor: rgb(bakedFactor), scatterAnisotropy: -0.8 }
-      const tex = scatterTexture(scatterColor)
+      const tex = albedoTexture()
       if (tex) sc.multiscatterColorTexture = tex
-      else if (makeup && (makeup.map || makeup.weightMap)) {
-        sc.multiscatterColorTexture = info({ op: 'base', color: null, factor: scatterColor, alpha: null, makeup }, (makeup.map ?? makeup.weightMap)!.channel)
-      }
       ext.KHR_materials_scatter = sc
     }
   }
@@ -247,53 +251,39 @@ export function toGltf(s: Surface, opts: GltfOptions): GltfMaterial {
   return out
 }
 
+/** Jensen's skin1 mean free path, metres. Red travels furthest. */
+const SKIN_MFP_M = [0.0037, 0.0014, 0.0007] as const
+
 /**
- * KHR_materials_volume and _scatter for Iray's subsurface. Iray measures absorption and scattering
- * separately: the Transmitted Color is what is left after the Transmitted Measurement Distance
- * (Beer-Lambert: sigma_a = -ln(colour) / distance), and the scattering has unit optical depth over
- * the Scattering Measurement Distance, coloured by the SSS Color (sigma_s = colour / distance, as
- * Diffeomorphic's importer reads it). glTF has one extinction: attenuationColor over
- * attenuationDistance is exp(-(sigma_a + sigma_s) d), and the scatter extension's multi-scatter
- * albedo stands for sigma_s / sigma_t. Distances are DAZ centimetres; the scene is in metres.
- * Without measurements, a millimetre of warm flesh.
+ * Extinction for a volume skin. The albedo is the map read where the walk enters, so the medium
+ * only says how far each channel travels. sigma_t comes from Iray's measurements when the surface
+ * has them (centimetres, converted to metres; SSS Direction is the Henyey-Greenstein g). Otherwise
+ * Jensen's skin1. Written as attenuationColor = exp(-d * sigma_t) over a distance d that puts the
+ * strongest channel at exp(-1), above the shader's 0.001 log floor.
  */
-export function volumeMedium(sss: Subsurface | null, tint: THREE.Color | null): { distance: number; attenuation: THREE.Color; multiscatter: THREE.Color; anisotropy: number } {
-  if (!sss) {
-    const c = tint ?? fallbackTranslucencyColor()
-    return { distance: 0.001, attenuation: new THREE.Color(0.35, 0.12, 0.08), multiscatter: new THREE.Color(0.6 + 0.4 * c.r, 0.6 + 0.4 * c.g, 0.6 + 0.4 * c.b), anisotropy: 0 }
-  }
+export function volumeMedium(sss: Subsurface | null): { distance: number; attenuation: THREE.Color; anisotropy: number } {
+  const measured = measuredExtinction(sss)
+  const sigma = measured ?? (SKIN_MFP_M.map((m) => 1 / m) as [number, number, number])
+  const peak = Math.max(sigma[0], sigma[1], sigma[2])
+  const distance = peak > 0 ? 1 / peak : 1
+  return { distance, attenuation: new THREE.Color(...sigma.map((s) => Math.exp(-distance * s))), anisotropy: sss?.direction ?? 0 }
+}
+
+/** sigma_t per channel from Iray's absorption and scatter measurements, or null when there are none. */
+function measuredExtinction(sss: Subsurface | null): [number, number, number] | null {
+  if (!sss) return null
   const cm = 0.01
   const dt = sss.transmittedDistance > 0 ? sss.transmittedDistance * cm : Infinity
   const ds = sss.scatterDistance > 0 ? sss.scatterDistance * cm : Infinity
-  const transmitted = sss.transmittedColor.toArray(), scatter = sss.scatterColor.toArray()
-  const channel = (i: number) => {
+  if (dt === Infinity && ds === Infinity) return null
+  const transmitted = sss.transmittedColor.toArray()
+  const scatter = sss.scatterColor.toArray()
+  const sigma = [0, 1, 2].map((i) => {
     const sigmaA = dt < Infinity ? -Math.log(Math.max(1e-4, transmitted[i])) / dt : 0
     const sigmaS = ds < Infinity ? scatter[i] / ds : 0
-    return { sigmaA, sigmaS, sigmaT: sigmaA + sigmaS }
-  }
-  const ch = [0, 1, 2].map(channel)
-  // the measurement distance the medium is described over: the shorter of the two
-  const distance = Math.min(dt, ds, 0.05)
-  const attenuation = new THREE.Color(...ch.map((c) => Math.exp(-c.sigmaT * distance)))
-  const multiscatter = new THREE.Color(...ch.map((c) => (c.sigmaT > 0 ? singleToMultiScatterAlbedo(c.sigmaS / c.sigmaT, sss.direction) : 0)))
-  return { distance, attenuation, multiscatter, anisotropy: sss.direction }
-}
-
-/** Single-scatter albedo for a multi-scatter albedo: the Kulla-Conty mapping of KHR_materials_scatter, as the renderer applies it. */
-function multiToSingleScatterAlbedo(rho: number, g: number): number {
-  const s = 4.09712 + 4.20863 * rho - Math.sqrt(9.59217 + 41.6808 * rho + 17.7126 * rho * rho)
-  return THREE.MathUtils.clamp((1 - s * s) / (1 - g * s * s), 0, 1)
-}
-
-/** The inverse: the multi-scatter albedo whose mapping gives `single`; the mapping is monotonic, so by bisection. */
-function singleToMultiScatterAlbedo(single: number, g: number): number {
-  let lo = 0, hi = 1
-  for (let i = 0; i < 40; i++) {
-    const mid = (lo + hi) / 2
-    if (multiToSingleScatterAlbedo(mid, g) < single) lo = mid
-    else hi = mid
-  }
-  return (lo + hi) / 2
+    return sigmaA + sigmaS
+  }) as [number, number, number]
+  return Math.max(...sigma) > 0 ? sigma : null
 }
 
 const tints = new Map<number, THREE.Color>()

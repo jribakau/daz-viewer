@@ -43,11 +43,11 @@ export interface StreamStats {
 /** Stillness before the renderer leaves DLSS and accumulates a converged image. */
 const REFINE_DELAY_MS = 500
 
-const INTERACTIVE = { dlssEnable: true, optixEnable: false }
+const INTERACTIVE = { dlssEnable: true, optixEnable: false, scatterAsThin: true }
 
 /** Accumulation instead of DLSS. OptiX denoises every frame (a few ms each), so it is clean from the first. */
 function refining(): Record<string, unknown> {
-  return { dlssEnable: false, optixEnable: app.settings.rtxDenoise, optixAutoDenoiseEnabled: true, optixAutoDenoiseInterval: 1 }
+  return { dlssEnable: false, optixEnable: app.settings.rtxDenoise, optixAutoDenoiseEnabled: true, optixAutoDenoiseInterval: 1, scatterAsThin: false }
 }
 
 /** Quality settings from the Render tab, as renderer parameters. */
@@ -131,6 +131,8 @@ class RtxState {
 
   private async exportGlb(): Promise<{ path: string; identity: RtxIdentity; hiddenIds: string[] }> {
     const viewer = app.viewer!
+    // applySettings only reaches a running renderer, so the saved mode has to be set before the first export
+    setSkinMode(app.settings.rtxSkinMode)
     this.busy = 'Exporting scene for RTX'
     const { glb, seconds, identity, hiddenIds, textureBytes } = await exportScene(viewer, (m) => (this.busy = m))
     console.info(`[rtx] exported ${(glb.byteLength / 1048576).toFixed(1)} MB in ${seconds.toFixed(1)} s, ${(textureBytes / 1048576).toFixed(0)} MB of cached textures by reference`)

@@ -71,7 +71,7 @@ export const defaultSettings: Settings = {
   rtxDenoise: true,
   rtxDlssInput: 2,
   rtxMaxPixels: 8.3,
-  rtxSkinMode: 'thin',
+  rtxSkinMode: 'volume',
   hdri: null,
   exposure: 1,
   view: { ...defaultView },

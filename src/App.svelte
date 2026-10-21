@@ -8,6 +8,7 @@
   import ExportDialog from './components/ExportDialog.svelte'
   import { app } from './lib/state/app.svelte'
   import { getSettings } from './lib/ipc'
+  import { setSkinMode } from './lib/rtx/gltf'
 
   let ready = $state(false)
   const SIDEBAR_MIN = 300
@@ -31,6 +32,7 @@
 
   onMount(async () => {
     app.settings = await getSettings()
+    setSkinMode(app.settings.rtxSkinMode)
     app.raster.exposure = app.settings.exposure
     ready = true
   })

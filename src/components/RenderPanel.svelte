@@ -145,11 +145,11 @@
       </select>
       <span></span>
     </label>
-    <label class="field" title="Thin: the translucent light scatters back at the surface, robust on any mesh. Volume: a random walk through Iray's subsurface medium, truer on closed meshes">
+    <label class="field" title="Volume: a random walk through the skin, the converged look. Fast: the same colour scattered at the surface, used while the camera moves">
       <span>Skin</span>
       <select value={S.rtxSkinMode} onchange={(e) => rtxSet({ rtxSkinMode: e.currentTarget.value as 'thin' | 'volume' })}>
-        <option value="thin">Thin-walled</option>
         <option value="volume">Volume</option>
+        <option value="thin">Fast</option>
       </select>
       <span></span>
     </label>
