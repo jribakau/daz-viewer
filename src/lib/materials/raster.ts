@@ -8,7 +8,7 @@ import * as THREE from 'three/webgpu'
 import { createSkinMaterial } from './skin'
 import { applyLayers } from './layers'
 import { setSurface, type Surface } from './surface'
-import { isSkinSurface, specularLobes } from './lobes'
+import { hairTranslucency, isSkinSurface, specularLobes } from './lobes'
 import { DAZ_BUMP_SCALE } from './constants'
 import { temperatureTint } from '../loaders/dson/emission'
 
@@ -103,6 +103,8 @@ export function toRaster(s: Surface, from?: THREE.MeshStandardMaterial): THREE.M
     return skin
   }
   if (s.kind === 'eye') m.roughness = Math.min(m.roughness, 0.35)
+  const hairTint = from ? null : hairTranslucency(s)
+  if (hairTint) applyLayers(m as unknown as THREE.MeshPhysicalNodeMaterial, { detail: null, makeup: hairTint })
   m.userData.surface = s.kind
   setSurface(m, s)
   return m

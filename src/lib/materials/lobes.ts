@@ -4,6 +4,7 @@
 
 import * as THREE from 'three/webgpu'
 import type { ScalarMap, Surface } from './surface'
+import type { MakeupLayer } from './layers'
 import { defaultSkin } from './skin'
 
 export interface SpecularLobes {
@@ -55,9 +56,24 @@ export function rtxSkinRole(s: Surface): RtxSkinRole | null {
 
 /** Whether a surface renders as skin: translucent flesh, named as skin, or any PBRSkin surface but hair, lashes and corneas. */
 export function isSkinSurface(s: Surface): boolean {
-  const notSkin = s.kind === 'other' || s.kind === 'hair' || s.kind === 'lashes'
+  // eyes: Genesis 9's are PBRSkin, but an iris lit through the body's translucency goes dark
+  const notSkin = s.kind === 'other' || s.kind === 'hair' || s.kind === 'lashes' || s.kind === 'eye'
   const transW = s.translucency?.weight ?? 0
   return (transW > 0.15 && !notSkin) || s.kind === 'skin' || (s.shader === 'pbrskin' && !notSkin && s.kind !== 'cornea')
+}
+
+/**
+ * Hair's translucency as a layer over its base colour. Iray Uber hair sends Translucency Weight of
+ * the diffuse light through the strand's Translucency Color, and the many thin cards of a hairstyle
+ * are lit from every side, so that colour is much of what the hair looks like (Noki's black hair
+ * is brown in its translucency and glossy maps). Laid over the base map by the weight, as PBRSkin
+ * makeup is, and only from a map of its own: a flat Translucency Color (white by default) would
+ * wash out a base colour tinted by its factor.
+ */
+export function hairTranslucency(s: Surface): MakeupLayer | null {
+  const t = s.translucency
+  if (s.kind !== 'hair' || !t?.map || t.weight <= 0) return null
+  return { color: (t.color ?? new THREE.Color(1, 1, 1)).clone(), map: t.map, weight: t.weight, weightMap: null }
 }
 
 /** The colour that stands in for a skin's Translucency Color when the file gives none. */

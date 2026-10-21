@@ -70,10 +70,19 @@ export function parseDsonSurface(name: string, ch: Map<string, Channel>, tex: Te
   const bumpCh = find(ch, 'Bump Strength', 'bump')
   const bumpMap = bumpCh?.image ? tex(bumpCh.image, false) : null
 
-  // roughness: Iray's Glossy Roughness, else the inverse of a legacy glossiness, else a guess
+  // roughness: Iray's Glossy Roughness, else the inverse of a legacy glossiness, else a guess.
+  // Base Mixing 1 is Iray Uber's PBR Specular/Glossiness mode, whose layers read the Glossiness
+  // channels and ignore the Roughness ones (hair often sets it, with every roughness left at 0).
+  const specGloss = num(find(ch, 'Base Mixing'), 0) === 1
+  const roughFromGloss = (name: string): number | null => {
+    const g = find(ch, name)
+    return specGloss && g ? THREE.MathUtils.clamp(1 - num(g, 0.5), 0, 1) : null
+  }
   const glossRough = find(ch, 'Glossy Roughness', 'Specular Lobe 1 Roughness', 'roughness')
   const glossiness = find(ch, 'Glossiness', 'glossiness')
-  const roughness: ScalarMap = glossRough ? scalar(glossRough, 0.5) : { value: glossiness ? 1 - num(glossiness, 0.5) : 0.6, map: null }
+  const glossyFromGloss = roughFromGloss('Glossiness')
+  const roughness: ScalarMap =
+    glossyFromGloss !== null ? { value: glossyFromGloss, map: null } : glossRough ? scalar(glossRough, 0.5) : { value: glossiness ? 1 - num(glossiness, 0.5) : 0.6, map: null }
 
   // Specular layers. Iray's reflectivities are Principled-style: 0.5 is a plain dielectric. In
   // Iray Uber, Dual Lobe Specular Ratio is lobe 1's share of the dual-lobe weight and each lobe has
@@ -92,14 +101,16 @@ export function parseDsonSurface(name: string, ch: Map<string, Channel>, tex: Te
   if (dualCh) {
     const ratio = THREE.MathUtils.clamp(num(find(ch, 'Dual Lobe Specular Ratio'), 1), 0, 1)
     const lobe1Ch = find(ch, 'Specular Lobe 1 Roughness')
-    const lobe1: ScalarMap = { value: num(lobe1Ch, roughness.value), map: lobe1Ch?.image ? tex(lobe1Ch.image, false) : null }
+    const lobe1Gloss = roughFromGloss('Specular Lobe 1 Glossiness')
+    const lobe1: ScalarMap = lobe1Gloss !== null ? { value: lobe1Gloss, map: null } : { value: num(lobe1Ch, roughness.value), map: lobe1Ch?.image ? tex(lobe1Ch.image, false) : null }
     let lobe2: ScalarMap
     if (pbrSkin) {
       lobe1.value *= num(find(ch, 'Dual Lobe Specular Roughness Mult'), 1)
       lobe2 = { value: lobe1.value * num(find(ch, 'Specular Lobe 2 Roughness Mult'), 1), map: lobe1.map }
     } else {
       const lobe2Ch = find(ch, 'Specular Lobe 2 Roughness')
-      lobe2 = { value: num(lobe2Ch, lobe1.value), map: lobe2Ch?.image ? tex(lobe2Ch.image, false) : null }
+      const lobe2Gloss = roughFromGloss('Specular Lobe 2 Glossiness')
+      lobe2 = lobe2Gloss !== null ? { value: lobe2Gloss, map: null } : { value: num(lobe2Ch, lobe1.value), map: lobe2Ch?.image ? tex(lobe2Ch.image, false) : null }
     }
     dual = {
       weight: enabled('Dual Lobe Specular Enable') ? num(dualCh, 0) : 0,
@@ -153,8 +164,9 @@ export function parseDsonSurface(name: string, ch: Map<string, Channel>, tex: Te
     glossy,
     dual,
     metallic: scalar(find(ch, 'Metallic Weight', 'Metallicity'), 0),
-    refraction: refr ? { weight: num(refr, 0), ior: num(find(ch, 'Refraction Index', 'ior'), 1.4) } : null,
-    topCoat: num(coat, 0) > 0 ? { weight: num(coat, 0), roughness: num(find(ch, 'Top Coat Roughness'), 0.1) } : null,
+    // hair and lashes use refraction to let light through the strands, not as glass
+    refraction: refr && kind !== 'hair' && kind !== 'lashes' ? { weight: num(refr, 0), ior: num(find(ch, 'Refraction Index', 'ior'), 1.4) } : null,
+    topCoat: num(coat, 0) > 0 ? { weight: num(coat, 0), roughness: roughFromGloss('Top Coat Glossiness') ?? num(find(ch, 'Top Coat Roughness'), 0.1) } : null,
     emission,
     translucency,
     detail: pbrSkin && enabled('Detail Enable') ? readDetail(ch, tex) : null,

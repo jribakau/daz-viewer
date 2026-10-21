@@ -5,7 +5,7 @@
 // material with the slots left out.
 
 import * as THREE from 'three/webgpu'
-import { rtxSkinRole, specularLobes, fallbackTranslucencyColor } from '../materials/lobes'
+import { rtxSkinRole, specularLobes, fallbackTranslucencyColor, hairTranslucency } from '../materials/lobes'
 import { surfaceOf, type Subsurface, type Surface } from '../materials/surface'
 import { isSkin } from '../materials/skin'
 import { presetSurface } from '../materials/parse/preset'
@@ -91,9 +91,12 @@ export function toGltf(s: Surface, opts: GltfOptions): GltfMaterial {
 
   // base colour: cutouts ride in its alpha, PBRSkin makeup is baked into it (glTF has one base
   // colour), blended in linear light as the real-time view blends it
-  const makeup = s.makeup
+  const makeup = s.makeup ?? hairTranslucency(s)
   const anyMap = !!(s.base.map || s.opacity.map || makeup?.map || makeup?.weightMap)
   const factor = makeup ? (anyMap ? white() : baseColor.clone().lerp(makeup.color, makeup.weight)) : baseColor.clone()
+  // glTF tints transmitted light by the base colour; Iray's refraction doesn't (the eye moisture's
+  // grey diffuse colour, passed through twice, left a quarter of the light to reach the iris)
+  if (refractive && !anyMap) factor.lerp(white(), s.refraction!.weight)
   // Cutouts: the real-time view hashes them; the RTX renderer's any-hit shader skips a hit with
   // probability 1 - alpha, which is alpha hashing by another name, so they go out as BLEND and
   // keep their soft edges. Other tools sort blended surfaces, so a file gets MASK. Refractive
