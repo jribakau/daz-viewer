@@ -144,8 +144,8 @@ fn samples_dir() -> Option<String> {
     [cwd.join("samples"), cwd.join("../samples")]
         .into_iter()
         .find(|p| p.is_dir())
-        .and_then(|p| p.canonicalize().ok())
-        .map(|p| protocol::dunce(p).to_string_lossy().into_owned())
+        .and_then(|p| dunce::canonicalize(p).ok())
+        .map(|p| p.to_string_lossy().into_owned())
 }
 
 #[tauri::command]
@@ -178,8 +178,8 @@ struct InstallLock(Mutex<()>);
 fn assets_dir(app: AppHandle) -> Result<String, String> {
     let dir = asset_store(&app).library();
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let canon = dir.canonicalize().map_err(|e| e.to_string())?;
-    Ok(protocol::dunce(canon).to_string_lossy().replace('\\', "/"))
+    let canon = dunce::canonicalize(&dir).map_err(|e| e.to_string())?;
+    Ok(canon.to_string_lossy().replace('\\', "/"))
 }
 
 #[derive(Serialize)]

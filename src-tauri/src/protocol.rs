@@ -38,9 +38,8 @@ impl Roots {
         let mut canon = Vec::new();
         let mut first_err = None;
         for path in paths {
-            match path.canonicalize() {
+            match dunce::canonicalize(path) {
                 Ok(c) if c.is_dir() => {
-                    let c = dunce(c);
                     if !canon.contains(&c) {
                         canon.push(c);
                     }
@@ -93,15 +92,6 @@ fn join_inside(root: &Path, rel: &str) -> Option<PathBuf> {
         }
     }
     out.starts_with(root).then_some(out)
-}
-
-/// Strips the verbatim prefix `canonicalize` adds on Windows so paths compare and display normally.
-pub fn dunce(p: PathBuf) -> PathBuf {
-    let s = p.to_string_lossy().into_owned();
-    match s.strip_prefix(r"\\?\") {
-        Some(rest) if !rest.starts_with("UNC") => PathBuf::from(rest),
-        _ => p,
-    }
 }
 
 pub fn handle<R: Runtime>(ctx: UriSchemeContext<'_, R>, request: Request<Vec<u8>>, responder: UriSchemeResponder) {
@@ -182,8 +172,8 @@ pub fn cached_texture_path(roots: &Roots, cache: &TexCache, uri_path: &str, quer
     }
     let opts = cook_options(roots, query)?;
     let path = cache.cooked(&file, &opts).map_err(|e| (422, e))?;
-    let abs = path.canonicalize().map_err(|e| (500, e.to_string()))?;
-    Ok(dunce(abs).to_string_lossy().replace('\\', "/"))
+    let abs = dunce::canonicalize(&path).map_err(|e| (500, e.to_string()))?;
+    Ok(abs.to_string_lossy().replace('\\', "/"))
 }
 
 fn serve(roots: &Roots, uri_path: &str) -> Response<Vec<u8>> {

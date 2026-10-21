@@ -815,6 +815,7 @@ dependencies = [
 name = "figure-viewer"
 version = "0.1.0"
 dependencies = [
+ "dunce",
  "flate2",
  "image",
  "intel_tex_2",

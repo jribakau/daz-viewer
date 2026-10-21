@@ -64,11 +64,15 @@ Effort: **S** = hours, **M** = a day or two, **L** = multi-day.
 - Posed meshes are baked and their BVHs built in a pool of workers (`src/lib/workers/bvh.ts`), with the tracer's options (SAH, `targetLeafSize: 5`); the tracer reuses each `geometry.boundsTree`.
 - Still open: `MeshBVH.refit()` instead of a rebuild when only the pose changed.
 
-### 1.5 Path canonicalization: `dunce` crate — S
-- **Where:** `src-tauri/src/protocol.rs:94`.
-- **Now:** a hand-written `dunce()` strips `\\?\` by round-tripping through a lossy string.
-- **Replace with:** `dunce::canonicalize` / `dunce::simplified`. It is already in `Cargo.lock` through tauri.
-- **Benefit:** the crate won't strip the prefix when that would produce an invalid path. That covers trailing dots or spaces (which DAZ archives contain; see `installer.rs:164`), reserved names like `CON`, and paths over 260 characters. It also doesn't mangle paths that aren't valid UTF-8.
+### 1.5 Path canonicalization: `dunce` crate — S, done
+- **Where:** the mount roots and `cached_texture_path` in `src-tauri/src/protocol.rs`, `samples_dir` and `assets_dir` in `src-tauri/src/lib.rs`.
+- **Was:** a hand-written `dunce()` stripped the `\\?\` prefix that `canonicalize` adds on Windows, by round-tripping the path through a lossy string.
+- **Done (2026-10-21):** `dunce::canonicalize` replaces it. The crate was already in `Cargo.lock` through tauri, so no new crate is built.
+- **What changes:**
+  - Ordinary drive paths and `\\?\UNC\` network paths come out as before.
+  - The prefix is now kept wherever stripping it would break the path: names with trailing dots or spaces, reserved names such as `CON`, paths over 260 characters, and paths that aren't valid UTF-8 (which the old helper replaced with U+FFFD, producing a path that doesn't exist).
+  - These cases are rare in practice: the installer already extracts into numbered staging folders to avoid trailing dots and spaces, and std adds the prefix itself for long paths under a root.
+- **Still open:** paths returned to the frontend have `\` replaced by `/`. That breaks one that kept its prefix (a verbatim path takes only backslashes). Only the texture cache, the assets folder and `samples/` are returned this way, and they live in app or repo folders that don't hit those cases.
 
 ### 1.6 Cooked texture serving: partial read / memmap2 + ktx2 — S
 - **Where:** `src-tauri/src/texcache.rs:73-77` (`serve`) and `trim_levels`.
@@ -213,6 +217,6 @@ No tangent attribute is generated anywhere. Raster normal mapping falls back to 
 1. **2.1 + 2.2:** pose and morph hot path, plus the normals allocations. Cheap, and the biggest change in how the app feels.
 2. **1.2:** done: stale skinned bounds and hidden-parent picking fixed without a library. The BVH is deferred (see 1.2 for when to revisit).
 3. **1.1:** libjpeg-turbo in the RTX stream.
-4. **1.5, 1.6, 1.13:** quick Rust fixes.
+4. **1.6, 1.13:** quick Rust fixes (1.5 is done).
 5. **1.7:** the texture cooker (1.3 is done).
 6. Then by need: 1.4, 1.9, 1.10, 1.11, and so on.
