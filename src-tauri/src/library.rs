@@ -4,7 +4,6 @@
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use walkdir::WalkDir;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -31,10 +30,16 @@ fn rel_string(root: &Path, p: &Path) -> Option<String> {
     p.strip_prefix(root).ok().map(|r| r.to_string_lossy().replace('\\', "/"))
 }
 
+/// A parallel walk of `root` (jwalk, on rayon's pool) that, like walkdir's, doesn't follow links
+/// and keeps hidden entries.
+fn walk(root: &Path) -> jwalk::WalkDir {
+    jwalk::WalkDir::new(root).follow_links(false).skip_hidden(false)
+}
+
 /// Every image under `root`, as paths relative to it (forward slashes), shallowest first.
 pub fn index_images(root: &Path) -> Vec<String> {
     let mut out: Vec<(usize, String)> = Vec::new();
-    for e in WalkDir::new(root).follow_links(false).into_iter().filter_map(Result::ok) {
+    for e in walk(root).into_iter().filter_map(Result::ok) {
         if !e.file_type().is_file() {
             continue;
         }
@@ -43,8 +48,8 @@ pub fn index_images(root: &Path) -> Vec<String> {
         if !ext.is_some_and(|x| IMAGE_EXT.contains(&x.as_str())) {
             continue;
         }
-        if let Some(rel) = rel_string(root, p) {
-            out.push((e.depth(), rel));
+        if let Some(rel) = rel_string(root, &p) {
+            out.push((e.depth, rel));
         }
     }
     out.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
@@ -70,7 +75,7 @@ pub struct LibraryItem {
 /// among the PNGs the walk saw rather than asked of the disk: three stats per `.duf` cost more than
 /// the walk on Windows. Thumbnail names match regardless of case, as on Windows and macOS.
 pub fn scan_library(root: &Path) -> Vec<LibraryItem> {
-    let walker = jwalk::WalkDir::new(root).follow_links(false).skip_hidden(false).process_read_dir(|depth, _, _, children| {
+    let walker = walk(root).process_read_dir(|depth, _, _, children| {
         // `depth` is the folder being read; its children are one deeper
         let top = depth == Some(0);
         children.retain(|c| {
@@ -111,11 +116,13 @@ pub fn scan_library(root: &Path) -> Vec<LibraryItem> {
     out
 }
 
-/// Recursive listing of files ending in one of `exts` under `root/rel`, returned relative to `root`.
+/// Recursive listing of files ending in one of `exts` under `root/rel`, returned relative to `root`,
+/// each folder's in name order. A figure's morphs folder can hold thousands of files.
 pub fn find_files(root: &Path, rel: &str, exts: &[String]) -> Vec<String> {
     let base = root.join(rel);
     let exts: Vec<String> = exts.iter().map(|x| x.to_lowercase()).collect();
-    WalkDir::new(&base)
+    walk(&base)
+        .sort(true)
         .into_iter()
         .filter_map(Result::ok)
         .filter(|e| e.file_type().is_file())
@@ -123,7 +130,7 @@ pub fn find_files(root: &Path, rel: &str, exts: &[String]) -> Vec<String> {
             let n = e.file_name().to_string_lossy().to_lowercase();
             exts.iter().any(|x| n.ends_with(x.as_str()))
         })
-        .filter_map(|e| rel_string(root, e.path()))
+        .filter_map(|e| rel_string(root, &e.path()))
         .collect()
 }
 
@@ -181,5 +188,20 @@ mod tests {
         let idx = index_images(&root);
         assert_eq!(idx, vec!["People/Genesis 9/Genesis 9.duf.png".to_string(), "Runtime/Textures/DAZ/G9/Body_D.JPG".to_string()]);
         assert_eq!(find_files(&root, "data", &[".duf".into()]), vec!["data/DAZ 3D/hidden.duf".to_string()]);
+
+        // a morphs folder: every match at any depth, hidden ones too, any extension case, and each
+        // folder in name order whatever the disk's order (here neither creation order nor its reverse)
+        let morphs = root.join("data/DAZ 3D/Morphs");
+        for d in ["Vendor B", "Vendor A/Sub", ".hidden"] {
+            std::fs::create_dir_all(morphs.join(d)).unwrap();
+        }
+        for f in ["m.dsf", "z.dsf", "a.DSF", "notes.txt", "Vendor B/b.dsf", "Vendor A/Sub/s.dsf", "Vendor A/m.dsf", ".hidden/h.dsf"] {
+            std::fs::write(morphs.join(f), b"").unwrap();
+        }
+        let found = find_files(&root, "data/DAZ 3D/Morphs", &[".dsf".into()]);
+        let expected = [".hidden/h.dsf", "Vendor A/Sub/s.dsf", "Vendor A/m.dsf", "Vendor B/b.dsf", "a.DSF", "m.dsf", "z.dsf"];
+        assert_eq!(found, expected.map(|f| format!("data/DAZ 3D/Morphs/{f}")));
+        assert!(find_files(&root, "data/none", &[".dsf".into()]).is_empty());
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

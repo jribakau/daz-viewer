@@ -33,7 +33,6 @@ Repeated props share geometry, but each copy is its own multi-group `Mesh`. `Ins
 - **Bounded protocol reads for HDDs** — untested. `protocol::handle` runs on tokio's blocking pool, which allows 512 threads; fewer parallel reads would need a limit of our own.
 - **Verbatim paths sent to the frontend** — edge case. `dunce` keeps the `\\?\` prefix where stripping it would break a path, but `samples_dir`, `assets_dir` and `cached_texture_path` replace `\` with `/`, which a verbatim path doesn't allow. Those folders don't hit the cases that keep the prefix.
 - **BC5 for normal maps** — M. A little better than BC7 `basic` (2.1° / 28° against 2.8° / 31°), at the same size and a fraction of the cook time. But BC5 stores two channels, so the raster normal-map node, the web path tracer, the RTX renderer's shaders and the GLB export would each have to rebuild z.
-- **`index_images` and `find_files`** still use single-threaded `walkdir`. Low value: they walk smaller trees, or a whole one once per FBX load.
 
 ---
 
@@ -52,6 +51,7 @@ Measured on 4 cores unless noted; details are in the commit messages.
 | Path canonicalization | `dunce::canonicalize` replaces a lossy hand-written strip | — |
 | Protocol threads | `spawn_blocking` instead of a thread per request | 600 reads: 62–108 → 11 ms |
 | Library scan | `jwalk` parallel walk; thumbnails looked up among the files walked, not stat'ed | 60k `.duf`, cold: 930 → 280 ms |
+| Morph and texture listings | `find_files` (a figure's `Morphs` folders, on every figure load) and `index_images` (FBX texture lookup) walk with `jwalk` too; `find_files` lists each folder in name order, so which of two same-named morphs wins no longer depends on the file system | 3,000 morphs, cold: 18–33 → 9–12 ms; 45k images, cold: 800–860 → 380–420 ms; warm unchanged |
 | Library grid | Virtual grid (`components/virtualGrid.ts`) replaces the 600-card cap | 20k items: ~30 cards in the DOM; reopen 88 → 24 ms |
 | Main-thread decodes | HDR, EXR and TIFF decoded in a worker pool (`workers/decodeJobs.ts`) | Worst stall: 8K EXR 7 s → ~0.1 s; 4K TIFF 1.2 s → ~0.1 s |
 | RTX sync payloads | Native `Uint8Array.toBase64`, with a fallback | 2.8 MB: 22 → 1.7 ms |
