@@ -1,4 +1,4 @@
-// DSON morphs: modifier_library entries with `morph.deltas.values = [[vertex, dx, dy, dz], ...]`
+// DSON morphs: modifier_library entries with `morph.deltas.values = [[vertex, dx, dy, dz], ...]` (rows.ts)
 // in the base mesh's vertex numbering. The main figure's formulas run in full (pose/erc.ts,
 // FigureDriver); for worn items and props, controller dials with no deltas of their own are
 // followed through their linear ERC formulas here, and other formulas are skipped.
@@ -6,6 +6,7 @@
 import type * as THREE from 'three/webgpu'
 import { parseRef, type Json, type DsonStore } from './parse'
 import { cageTargets, type DsonMesh } from './geometry'
+import { cell, hasRows, rows } from './rows'
 import type { CpuMorphTarget } from '../../morphs/MorphSet'
 
 export interface FigureMesh {
@@ -53,18 +54,18 @@ function targetFor(mod: Json, file: string, meshes: FigureMesh[], prefer?: Figur
 export async function morphsFromDoc(doc: Json, file: string, meshes: FigureMesh[], prefer?: FigureMesh[]): Promise<{ id: string; parts: MorphPart[] }[]> {
   const found: { mod: Json; fm: FigureMesh; verts: Int32Array; deltas: Float32Array }[] = []
   for (const mod of (doc?.modifier_library ?? []) as Json[]) {
-    const deltas = mod?.morph?.deltas?.values as [number, number, number, number][] | undefined
-    if (!deltas?.length) continue
+    const deltas = rows(mod?.morph?.deltas?.values)
+    if (!deltas.count) continue
     const fm = targetFor(mod, file, meshes, prefer)
     if (!fm) continue
-    const verts = new Int32Array(deltas.length)
-    const vecs = new Float32Array(deltas.length * 3)
-    deltas.forEach((d, i) => {
-      verts[i] = d[0]
-      vecs[i * 3] = d[1]
-      vecs[i * 3 + 1] = d[2]
-      vecs[i * 3 + 2] = d[3]
-    })
+    const verts = new Int32Array(deltas.count)
+    const vecs = new Float32Array(deltas.count * 3)
+    for (let i = 0; i < deltas.count; i++) {
+      verts[i] = cell(deltas, i, 0)
+      vecs[i * 3] = cell(deltas, i, 1)
+      vecs[i * 3 + 1] = cell(deltas, i, 2)
+      vecs[i * 3 + 2] = cell(deltas, i, 3)
+    }
     found.push({ mod, fm, verts, deltas: vecs })
   }
   const byMesh = new Map<FigureMesh, number[]>()
@@ -148,7 +149,7 @@ export async function drivenMorphs(store: DsonStore, file: string, id: string, w
   const mod = mods.find((m) => m.id === id)
   if (!mod) return []
   const out: DrivenMorph[] = []
-  if (mod.morph?.deltas?.values?.length) out.push({ file, id, weight })
+  if (hasRows(mod.morph?.deltas?.values)) out.push({ file, id, weight })
   if (depth < 4) {
     // the driver's file usually holds its formulas, on the driver itself or on a sibling modifier
     const children: Promise<DrivenMorph[]>[] = []

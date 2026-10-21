@@ -15,6 +15,7 @@ export type { SurfaceBinding } from './bind'
 import type { CpuMorphTarget, MorphFollower } from '../../morphs/MorphSet'
 import type { FigureMesh } from './morphs'
 import type { Json } from './parse'
+import { cell, rows } from './rows'
 
 export interface Rigidity {
   /** Per follower DSON vertex, 0 (follows the surface) to 1 (moves with its group). */
@@ -33,19 +34,28 @@ export function parseRigidity(geo: Json, vertexCount: number): Rigidity | null {
     .filter((g) => g.refs.length && g.mask.length)
   if (!groups.length) return null
   const weight = new Float32Array(vertexCount)
-  for (const [v, w] of (r?.weights?.values ?? []) as [number, number][]) if (v >= 0 && v < vertexCount) weight[v] = w
+  const weights = rows(r?.weights?.values)
+  for (let i = 0; i < weights.count; i++) {
+    const v = cell(weights, i, 0)
+    if (v >= 0 && v < vertexCount) weight[v] = cell(weights, i, 1)
+  }
   return { weight, groups }
 }
 
-/** Geograft seam: [graft vertex, body vertex] pairs, and the body polygons the graft replaces. */
+/** Geograft seam: (graft vertex, body vertex) pairs, flattened, and the body polygons the graft replaces. */
 export interface Graft {
-  pairs: [number, number][]
+  pairs: Int32Array
   hidden: number[]
 }
 
 export function parseGraft(geo: Json): Graft | null {
   const g = geo?.graft
-  const pairs = (g?.vertex_pairs?.values ?? []) as [number, number][]
+  const table = rows(g?.vertex_pairs?.values)
+  const pairs = new Int32Array(table.count * 2)
+  for (let i = 0; i < table.count; i++) {
+    pairs[i * 2] = cell(table, i, 0)
+    pairs[i * 2 + 1] = cell(table, i, 1)
+  }
   const hidden = (g?.hidden_polys?.values ?? []) as number[]
   return pairs.length || hidden.length ? { pairs, hidden } : null
 }
@@ -145,7 +155,7 @@ export function followerFor(
       if (binding) return project(binding, t)
       // bound on first use, in the mesh worker: an item on an unshaped, unposed figure never needs it
       binding$ ??= meshWorker
-        .call('bind', { body: body.dson.meshKey, item: item.dson.meshKey, pairs: opts.graft?.pairs.length ? Int32Array.from(opts.graft.pairs.flat()) : null })
+        .call('bind', { body: body.dson.meshKey, item: item.dson.meshKey, pairs: opts.graft?.pairs.length ? opts.graft.pairs.slice() : null })
         .then((b) => (binding = b))
       return binding$.then((b) => project(b, t))
     },

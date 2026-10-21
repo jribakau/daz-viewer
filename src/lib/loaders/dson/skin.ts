@@ -6,6 +6,7 @@ import * as THREE from 'three/webgpu'
 import { vec3Channel, type Json } from './parse'
 import type { DsonMesh } from './geometry'
 import { meshWorker } from '../../workers/mesh'
+import { cell, rows } from './rows'
 
 export interface Rig {
   root: THREE.Bone
@@ -127,20 +128,26 @@ export async function applySkin(mesh: DsonMesh, skin: Json, rig: Rig): Promise<T
       order.push(bone)
       boneIndex.set(bone, bi)
     }
-    let pairs = j.node_weights?.values as [number, number][] | undefined
-    if (!pairs && j.local_weights) {
-      // TriAx (Genesis 2) fallback: take the strongest axis weight per vertex
-      const acc = new Map<number, number>()
-      for (const axis of ['x', 'y', 'z']) {
-        for (const [v, w] of (j.local_weights[axis]?.values ?? []) as [number, number][]) acc.set(v, Math.max(acc.get(v) ?? 0, w))
-      }
-      pairs = [...acc.entries()]
-    }
-    for (const [v, w] of pairs ?? []) {
+    const add = (v: number, w: number) => {
       if (v >= 0 && v < nv && w > 0) {
         counts[v + 1]++
         entries.push(v, bi, w)
       }
+    }
+    if (j.node_weights?.values) {
+      const pairs = rows(j.node_weights.values)
+      for (let i = 0; i < pairs.count; i++) add(cell(pairs, i, 0), cell(pairs, i, 1))
+    } else if (j.local_weights) {
+      // TriAx (Genesis 2) fallback: take the strongest axis weight per vertex
+      const acc = new Map<number, number>()
+      for (const axis of ['x', 'y', 'z']) {
+        const pairs = rows(j.local_weights[axis]?.values)
+        for (let i = 0; i < pairs.count; i++) {
+          const v = cell(pairs, i, 0)
+          acc.set(v, Math.max(acc.get(v) ?? 0, cell(pairs, i, 1)))
+        }
+      }
+      for (const [v, w] of acc) add(v, w)
     }
   }
   if (!order.length) return null

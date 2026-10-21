@@ -146,7 +146,7 @@ src/lib/loaders/     glTF, FBX, OBJ, and dson/ for native DAZ files
 src/lib/materials/   PBR conversion, DAZ surface presets, skin material
 src/lib/morphs/      MorphSet: GPU morph targets or sparse CPU morphs, and morph followers (worn items)
 src/lib/subdiv/      Catmull-Clark subdivision matching OpenSubdiv, for DAZ SubD meshes
-src/lib/workers/     Web Workers for heavy work: DSON mesh building, subdivision, skin and morphs; path tracer BVHs
+src/lib/workers/     Web Workers for heavy work: DSON parsing, mesh building, subdivision, skin and morphs; path tracer BVHs
 src/lib/wardrobe/    Wardrobe: putting items on a DAZ figure, taking them off, applying presets to them
 src/components/      Svelte UI
 src-tauri/src/       model:// file protocol, settings, library scan
@@ -157,6 +157,7 @@ test/fixtures/       generated mini DAZ library for testing the native loader
 
 Heavy work stays off the page's thread, so the view keeps drawing and the UI keeps answering:
 
+- **Reading DAZ files:** a pool of workers decompresses and parses them. The bulk tables (vertices, polygons, morph deltas, weights, UVs) come back as typed arrays and the small rest as JSON text, so the page parses almost nothing; a scene file with no tables comes back as it was (`src/lib/workers/dsonJobs.ts`, `src/lib/loaders/dson/rows.ts`).
 - **Loading DAZ figures:** a mesh worker splits vertices along UV seams, subdivides, welds the first normals, refines skin weights and turns morph deltas into targets. It keeps each mesh's subdivision for later jobs (`src/lib/workers/meshJobs.ts`).
 - **Path tracer:** skinned and morphed meshes are baked at the pose and their BVHs built in a pool of two to four workers while the raster view keeps drawing, and the tracer swaps over when they are done (`src/lib/workers/bvh.ts`).
 - **Morph sliders and posing:** a change adds only the weight differences, re-welds normals around the vertices that moved, and uploads only the changed vertex range (`MorphSet.flush`).

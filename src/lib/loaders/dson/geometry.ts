@@ -19,6 +19,7 @@ import { meshWorker, newMeshKey, holdMesh } from '../../workers/mesh'
 import { NormalWelder } from '../../workers/normals'
 import { uploadRange } from '../../morphs/upload'
 import type { CageDeltas } from '../../workers/meshJobs'
+import { cell, rows } from './rows'
 
 export interface DsonMesh {
   geometry: THREE.BufferGeometry
@@ -64,15 +65,15 @@ export interface UvSet {
 }
 
 export function parseUvSet(entry: Json): UvSet {
-  const values = (entry?.uvs?.values ?? []) as [number, number][]
-  const uvs = new Float32Array(values.length * 2)
-  values.forEach((uv, i) => {
-    uvs[i * 2] = uv[0]
-    uvs[i * 2 + 1] = uv[1]
-  })
-  const triplets = (entry?.polygon_vertex_indices ?? []) as [number, number, number][]
-  const overrides = new Int32Array(triplets.length * 3)
-  triplets.forEach((t, i) => overrides.set(t, i * 3))
+  const values = rows(entry?.uvs?.values)
+  const uvs = new Float32Array(values.count * 2)
+  for (let i = 0; i < values.count; i++) {
+    uvs[i * 2] = cell(values, i, 0)
+    uvs[i * 2 + 1] = cell(values, i, 1)
+  }
+  const triplets = rows(entry?.polygon_vertex_indices)
+  const overrides = new Int32Array(triplets.count * 3)
+  for (let i = 0; i < triplets.count; i++) for (let k = 0; k < 3; k++) overrides[i * 3 + k] = cell(triplets, i, k)
   return { uvs, overrides }
 }
 
@@ -82,25 +83,21 @@ export function parseUvSet(entry: Json): UvSet {
  * wraps the result in a BufferGeometry.
  */
 export async function buildGeometry(geo: Json, uvSet: UvSet | null, level = 0): Promise<DsonMesh> {
-  const verts = geo.vertices.values as [number, number, number][]
-  const polys = geo.polylist.values as number[][]
+  const verts = rows(geo.vertices?.values)
+  // polygon rows: [group, material, v0, v1, ...]
+  const polys = rows(geo.polylist?.values)
   const materialGroups = (geo.polygon_material_groups?.values ?? ['Default']) as string[]
-  const nv = verts.length
+  const nv = verts.count
   const basePositions = new Float32Array(nv * 3)
-  for (let v = 0; v < nv; v++) {
-    const p = verts[v]
-    basePositions[v * 3] = p[0]
-    basePositions[v * 3 + 1] = p[1]
-    basePositions[v * 3 + 2] = p[2]
-  }
-  const polyStart = new Int32Array(polys.length + 1)
-  for (let pi = 0; pi < polys.length; pi++) polyStart[pi + 1] = polyStart[pi] + polys[pi].length - 2
-  const polyVerts = new Int32Array(polyStart[polys.length])
-  const polyMaterial = new Int32Array(polys.length)
-  for (let pi = 0; pi < polys.length; pi++) {
-    const poly = polys[pi]
-    polyMaterial[pi] = poly[1]
-    for (let k = 2; k < poly.length; k++) polyVerts[polyStart[pi] + k - 2] = poly[k]
+  for (let v = 0; v < nv; v++) for (let c = 0; c < 3; c++) basePositions[v * 3 + c] = cell(verts, v, c)
+  const np = polys.count
+  const polyStart = new Int32Array(np + 1)
+  for (let pi = 0; pi < np; pi++) polyStart[pi + 1] = polyStart[pi] + polys.start[pi + 1] - polys.start[pi] - 2
+  const polyVerts = new Int32Array(polyStart[np])
+  const polyMaterial = new Int32Array(np)
+  for (let pi = 0; pi < np; pi++) {
+    polyMaterial[pi] = cell(polys, pi, 1)
+    polyVerts.set(polys.data.subarray(polys.start[pi] + 2, polys.start[pi + 1]), polyStart[pi])
   }
   const key = newMeshKey()
   const out = await meshWorker.call(
@@ -141,7 +138,7 @@ export async function buildGeometry(geo: Json, uvSet: UvSet | null, level = 0): 
     dsonVertexCount: nv,
     basePositions,
     triPoly: out.triPoly,
-    polyCount: polys.length,
+    polyCount: np,
     fullIndex: out.fullIndex,
     fullGroups: out.groups,
     hidden: new Map(),

@@ -53,11 +53,9 @@ Effort: **S** = hours, **M** = a day or two, **L** = multi-day.
   - The base level and the mips are both filtered in linear light; today they are inconsistent.
   - Premultiplied alpha stops colour bleeding in hair and transparency maps.
 
-### 1.4 Path tracer BVH builds off the main thread — M
-- **Where:** `src/lib/viewer/PathTrace.ts`, `setScene`.
-- **Now:** every BVH is built synchronously on the main thread (hence the double-rAF "building" overlay), and they are all rebuilt on every pose change.
-- **Replace with:** pre-build the baked geometries with three-mesh-bvh's `ParallelMeshBVHWorker`, using the same options (SAH, `targetLeafSize: 5`). `WebGPUPathTracer` reuses an existing `geometry.boundsTree`. Use `MeshBVH.refit()` when the topology is unchanged.
-- **Check:** that the GPU packer accepts trees built in a worker.
+### 1.4 Path tracer BVH builds off the main thread — done
+- Posed meshes are baked and their BVHs built in a pool of workers (`src/lib/workers/bvh.ts`), with the tracer's options (SAH, `targetLeafSize: 5`); the tracer reuses each `geometry.boundsTree`.
+- Still open: `MeshBVH.refit()` instead of a rebuild when only the pose changed.
 
 ### 1.5 Path canonicalization: `dunce` crate — S
 - **Where:** `src-tauri/src/protocol.rs:94`.
@@ -167,8 +165,8 @@ No tangent attribute is generated anywhere. Raster normal mapping falls back to 
 
 | Project | What it involves | Effort |
 |---|---|---|
-| **DSON parse off the main thread** | Run fetch, gunzip and `JSON.parse` in a worker pool, or in Rust (serde_json and flate2 are already dependencies). Return slimmed docs with transferable typed arrays, because structured-cloning a full doc back costs about as much as parsing it. Morph deltas are stored as arrays of small arrays, which costs a lot of memory. | L |
-| **SubD** (`dson/figure.ts:8-9` notes it's missing) | OpenSubdiv through a Rust binding: build a stencil table once and apply it to the morphed cage. DAZ figures are authored for SubD level 2. Skin weights must be interpolated through the stencils. | L |
+| **DSON parse off the main thread** — done | Workers decompress and parse (`src/lib/workers/dsonJobs.ts`). The bulk tables come back as transferable typed arrays and the rest as JSON text, since structured-cloning an object graph back costs the page two to three times what parsing it does (`src/lib/loaders/dson/rows.ts`). | — |
+| **SubD** — done | Catmull-Clark in TypeScript, checked against OpenSubdiv's own output (`src/lib/subdiv/catmark.ts`), run in the mesh worker; morphs and skin weights refine through the same stencils. | — |
 | **Dual-quaternion skinning, more than 4 influences** | `dson/skin.ts` cuts weights to 4, skins linearly only, and approximates TriAx weights. Genesis 8/9 default to blended DQ/linear. No library exists; this means a custom TSL skinning node with a second index/weight pair. It fixes the twisting collapse at shoulders and forearms. | M–L |
 | **RTX export without re-encoding textures** | `rtx/export.ts` re-encodes every texture through GLTFExporter's canvas path on each `reloadScene`, and `mergeAlpha` runs two `getImageData` passes on the main thread. Move `mergeAlpha` to an OffscreenCanvas worker (S). Better: reference source or cooked textures by URI (L). | S / L |
 | **Instancing repeated props** | Repeated props share geometry, but each copy is its own multi-group `Mesh`. `InstancedMesh` or `BatchedMesh` would cut draw calls. Morph owners and path-tracer support need checking. | M |
