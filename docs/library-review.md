@@ -92,11 +92,15 @@ Effort: **S** = hours, **M** = a day or two, **L** = multi-day.
 - **Now:** `frameMs` is the average time between frames, so it reads 16.7 ms whenever vsync caps the frame rate, whatever the actual GPU cost.
 - **Replace with:** WebGPURenderer `trackTimestamp: true` plus `resolveTimestampsAsync(TimestampQuery.RENDER/COMPUTE)`, enabled only while the overlay is visible. Or use stats-gl.
 
-### 1.9 Morph sync payloads: native base64 / binary IPC — S
-- **Where:** `src/lib/rtx/sync.ts:32-33`.
-- **Now:** a hand-rolled `String.fromCharCode` + `btoa` base64 runs on multi-MB vertex buffers at slider rate.
-- **Replace with:** native `Uint8Array.prototype.toBase64()` (WebView2 is evergreen Chromium), with a fallback.
-- **Better:** send raw bytes with `invoke(cmd, Uint8Array, { headers })` as `write_file` already does, and base64 in Rust. That keeps MB-sized strings out of the JSON IPC.
+### 1.9 Morph sync payloads: native base64 — S, done; binary IPC not worth it
+- **Was:** `base64` in `src/lib/rtx/sync.ts` encoded through `String.fromCharCode` and `btoa`. Usually only the changed vertices go (sparse sync), but a whole-body shape on a SubD figure sends them all.
+- **Measured** in Chromium 141, for 100k vertices (positions, normals and indices, 2.8 MB):
+  - hand-rolled: 22 ms;
+  - native `toBase64`: 1.7 ms, with identical output;
+  - `invoke`'s JSON serialization of the result: 4 ms.
+  - At up to one batch a frame while a slider moves, the old 22 ms alone overran a 16 ms frame.
+- **Done (2026-10-21):** `Uint8Array.prototype.toBase64` where the webview has it, the old path where it doesn't (older WebKitGTK, Node 22 in the tests).
+- **Binary IPC: not worth it.** The renderer's MCP tools take JSON, so Rust would have to base64-encode for it anyway. Sending raw bytes would save the remaining 1.7 ms of encoding and about a quarter of the bytes handed to Rust, at the cost of a framing format for several buffers plus their ops, on both sides.
 
 ### 1.10 Library scan: jwalk / ignore — S–M
 - **Where:** `src-tauri/src/library.rs:34-94`.

@@ -1,9 +1,9 @@
 // Live vertex edits to the RTX renderer: only the vertices that differ from the renderer's copy
 // go, the copy follows what was sent, and a renderer that predates sparse edits gets whole buffers.
 
-import { beforeAll, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
-import { RtxSync, changedVertices } from '../../src/lib/rtx/sync'
+import { RtxSync, base64, changedVertices } from '../../src/lib/rtx/sync'
 import { edits } from '../../src/lib/state/edits'
 import type { RtxIdentity } from '../../src/lib/rtx/export'
 import type { Viewer } from '../../src/lib/viewer/Viewer'
@@ -108,5 +108,31 @@ describe('RTX vertex sync', () => {
     expect(verts[0].indices).toBeDefined()
     expect(verts[1].indices).toBeUndefined()
     sync.detach()
+  })
+})
+
+describe('base64', () => {
+  const proto = Uint8Array.prototype as Uint8Array & { toBase64?(): string }
+  const had = Object.getOwnPropertyDescriptor(Uint8Array.prototype, 'toBase64')
+  afterEach(() => {
+    if (had) Object.defineProperty(Uint8Array.prototype, 'toBase64', had)
+    else delete proto.toBase64
+  })
+
+  it('encodes the bytes of a view, natively where it can and through btoa where it can’t', () => {
+    // a view into a larger buffer, as packed() can return; past btoa's chunk size
+    const whole = new Float32Array(30000).map((_, i) => Math.sin(i) * 1000)
+    const view = whole.subarray(3, 3 + 3 * 7001)
+    const want = Buffer.from(view.buffer, view.byteOffset, view.byteLength).toString('base64')
+    delete proto.toBase64
+    expect(base64(view)).toBe(want)
+    let native = 0
+    proto.toBase64 = function (this: Uint8Array) {
+      native++
+      return Buffer.from(this.buffer, this.byteOffset, this.byteLength).toString('base64')
+    }
+    expect(base64(view)).toBe(want)
+    expect(base64(Uint32Array.of(10, 31, 40))).toBe(Buffer.from(Uint32Array.of(10, 31, 40).buffer).toString('base64'))
+    expect(native).toBe(2)
   })
 })
