@@ -5,7 +5,7 @@
 
 import type * as THREE from 'three/webgpu'
 import { parseRef, type Json, type DsonStore } from './parse'
-import { cageTarget, type DsonMesh } from './geometry'
+import { cageTargets, type DsonMesh } from './geometry'
 import type { CpuMorphTarget } from '../../morphs/MorphSet'
 
 export interface FigureMesh {
@@ -47,19 +47,43 @@ function targetFor(mod: Json, file: string, meshes: FigureMesh[], prefer?: Figur
 
 /**
  * Converts every morph modifier in a DSON document into CPU morph targets. `prefer` narrows the
- * target to one scene node's meshes when several copies of the same geometry are loaded.
+ * target to one scene node's meshes when several copies of the same geometry are loaded. The
+ * targets are made in the mesh worker, one batch per mesh.
  */
-export function morphsFromDoc(doc: Json, file: string, meshes: FigureMesh[], prefer?: FigureMesh[]): { id: string; parts: MorphPart[] }[] {
-  const out: { id: string; parts: MorphPart[] }[] = []
+export async function morphsFromDoc(doc: Json, file: string, meshes: FigureMesh[], prefer?: FigureMesh[]): Promise<{ id: string; parts: MorphPart[] }[]> {
+  const found: { mod: Json; fm: FigureMesh; verts: Int32Array; deltas: Float32Array }[] = []
   for (const mod of (doc?.modifier_library ?? []) as Json[]) {
     const deltas = mod?.morph?.deltas?.values as [number, number, number, number][] | undefined
     if (!deltas?.length) continue
     const fm = targetFor(mod, file, meshes, prefer)
     if (!fm) continue
-    const verts = deltas.map((d) => d[0])
-    const vecs = deltas.flatMap((d) => [d[1], d[2], d[3]])
-    const target = cageTarget(fm.dson, verts, vecs)
-    if (!target.indices.length) continue
+    const verts = new Int32Array(deltas.length)
+    const vecs = new Float32Array(deltas.length * 3)
+    deltas.forEach((d, i) => {
+      verts[i] = d[0]
+      vecs[i * 3] = d[1]
+      vecs[i * 3 + 1] = d[2]
+      vecs[i * 3 + 2] = d[3]
+    })
+    found.push({ mod, fm, verts, deltas: vecs })
+  }
+  const byMesh = new Map<FigureMesh, number[]>()
+  found.forEach((f, i) => {
+    const list = byMesh.get(f.fm) ?? []
+    list.push(i)
+    byMesh.set(f.fm, list)
+  })
+  const targets: CpuMorphTarget[] = new Array(found.length)
+  await Promise.all(
+    [...byMesh].map(async ([fm, list]) => {
+      const made = await cageTargets(fm.dson, list.map((i) => ({ verts: found[i].verts, deltas: found[i].deltas })))
+      list.forEach((i, k) => (targets[i] = made[k]))
+    }),
+  )
+  const out: { id: string; parts: MorphPart[] }[] = []
+  found.forEach(({ mod, fm }, i) => {
+    const target = targets[i]
+    if (!target.indices.length) return
     const ch = mod.channel ?? {}
     out.push({
       id: mod.id,
@@ -73,21 +97,21 @@ export function morphsFromDoc(doc: Json, file: string, meshes: FigureMesh[], pre
         },
       ],
     })
-  }
+  })
   return out
 }
 
 /** Loads one morph .dsf and returns its targets. A controller dial is built from the morphs it drives. */
 export async function loadMorphFile(store: DsonStore, file: string, meshes: FigureMesh[]): Promise<MorphPart[]> {
   const doc = await store.load(file)
-  const own = morphsFromDoc(doc, file, meshes).flatMap((m) => m.parts)
+  const own = (await morphsFromDoc(doc, file, meshes)).flatMap((m) => m.parts)
   if (own.length) return own
   const out: MorphPart[] = []
   for (const mod of (doc?.modifier_library ?? []) as Json[]) {
     const label = mod.channel?.label ?? mod.label
     for (const d of await drivenMorphs(store, file, mod.id)) {
       const ddoc = await store.load(d.file)
-      for (const m of morphsFromDoc(ddoc, d.file, meshes)) {
+      for (const m of await morphsFromDoc(ddoc, d.file, meshes)) {
         if (m.id !== d.id) continue
         for (const p of m.parts) out.push({ ...p, label: label ?? p.label, target: scaleTarget(p.target, d.weight) })
       }

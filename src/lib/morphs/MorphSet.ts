@@ -48,15 +48,15 @@ export type LazyMorphLoader = () => Promise<{ mesh: THREE.Mesh; target: CpuMorph
 export interface MorphFollower {
   mesh: THREE.Mesh
   source: THREE.Mesh
-  /** The follower's version of one of the source's targets, or null when it moves nothing. */
-  project(target: CpuMorphTarget): CpuMorphTarget | null
+  /** The follower's version of one of the source's targets, or null when it moves nothing; a promise when it is made elsewhere (a worker). */
+  project(target: CpuMorphTarget): CpuMorphTarget | null | Promise<CpuMorphTarget | null>
   /** The follower's own targets for a channel, used instead of projecting; null when it has none. */
   own?(channel: string): Promise<CpuMorphTarget[]> | null
 }
 
 interface FollowerState {
   f: MorphFollower
-  projected: Map<CpuMorphTarget, CpuMorphTarget | null>
+  projected: Map<CpuMorphTarget, CpuMorphTarget | null | 'pending'>
   own: Map<string, CpuMorphTarget[] | 'pending' | 'none'>
   /** Targets currently applied to the follower, per channel. */
   applied: Map<string, CpuMorphTarget[]>
@@ -359,14 +359,55 @@ export class MorphSet {
       )
     }
     if (Array.isArray(own)) return own
-    // projected meanwhile, so the item never lags the body
+    // projected meanwhile; a projection made in a worker joins when it arrives
     const out: CpuMorphTarget[] = []
     for (const b of sources) {
       let t = st.projected.get(b.target)
-      if (t === undefined) st.projected.set(b.target, (t = st.f.project(b.target)))
-      if (t) out.push(t)
+      if (t === undefined) {
+        const made = st.f.project(b.target)
+        if (made instanceof Promise) {
+          st.projected.set(b.target, 'pending')
+          made.then(
+            (r) => {
+              st.projected.set(b.target, r)
+              if (r) this.refollow(st, name)
+            },
+            () => st.projected.set(b.target, null),
+          )
+          continue
+        }
+        st.projected.set(b.target, (t = made))
+      }
+      if (t && t !== 'pending') out.push(t)
     }
     return out
+  }
+
+  private refollowing = new Map<FollowerState, Set<string>>()
+  private refollowTimer: ReturnType<typeof setTimeout> | null = null
+
+  /** Re-applies a channel to a follower once a late projection arrives; arrivals within a frame share one flush. */
+  private refollow(st: FollowerState, name: string) {
+    let names = this.refollowing.get(st)
+    if (!names) this.refollowing.set(st, (names = new Set()))
+    names.add(name)
+    this.refollowTimer ??= setTimeout(() => {
+      this.refollowTimer = null
+      const touched: THREE.Mesh[] = []
+      for (const [f, list] of this.refollowing) {
+        if (!this.followers.includes(f)) continue
+        let moved = false
+        for (const n of list) {
+          const v = this.get(n)
+          if (v !== 0 && this.follow(f, n, v)) moved = true
+        }
+        if (moved) touched.push(f.f.mesh)
+      }
+      this.refollowing.clear()
+      if (!touched.length) return
+      this.flush()
+      this.onChange?.(touched)
+    }, 16)
   }
 
   /**

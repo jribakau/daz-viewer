@@ -7,7 +7,7 @@
 // Rigidity groups (eyes, teeth) move as one block with the average of their reference vertices,
 // so eyeballs follow the eye socket instead of being squashed by it.
 
-import { cageDeltas, cageTarget, type DsonMesh } from './geometry'
+import { cageDeltas, cageTargetNow, cageTargets, type DsonMesh } from './geometry'
 import type { CpuMorphTarget, MorphFollower } from '../../morphs/MorphSet'
 import type { FigureMesh } from './morphs'
 import type { Json } from './parse'
@@ -211,9 +211,10 @@ export function bindToSurface(src: DsonMesh, dst: DsonMesh, pairs?: [number, num
 
 /**
  * The item's version of one body morph target, or null when it moves nothing on the item. Both
- * meshes work in their cages' vertices; the item's result is refined if the item is subdivided.
+ * meshes work in their cages' vertices; a subdivided item's result is refined in the mesh worker,
+ * so it comes back as a promise.
  */
-export function projectTarget(binding: SurfaceBinding, rigidity: Rigidity | null, src: DsonMesh, dst: DsonMesh, t: CpuMorphTarget, scratch: Float32Array): CpuMorphTarget | null {
+export function projectTarget(binding: SurfaceBinding, rigidity: Rigidity | null, src: DsonMesh, dst: DsonMesh, t: CpuMorphTarget, scratch: Float32Array): CpuMorphTarget | null | Promise<CpuMorphTarget | null> {
   const cage = cageDeltas(src, t)
   if (!cage) return null
   const { indices, deltas } = cage
@@ -275,7 +276,8 @@ export function projectTarget(binding: SurfaceBinding, rigidity: Rigidity | null
     vals.push(x, y, z)
   }
   if (!idx.length) return null
-  const target = cageTarget(dst, idx, vals)
+  if (dst.refined) return cageTargets(dst, [{ verts: Uint32Array.from(idx), deltas: Float32Array.from(vals) }]).then(([t]) => (t.indices.length ? t : null))
+  const target = cageTargetNow(dst, idx, vals)
   return target.indices.length ? target : null
 }
 

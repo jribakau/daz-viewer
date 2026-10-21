@@ -492,7 +492,7 @@ export async function loadDson(req: LoadRequest, ctx: LoadContext): Promise<RawL
             if (ures) uvSet = parseUvSet(ures.entry)
             else warn(`Missing UV set ${uvUri}`)
           }
-          return timer.time(level ? 'subdivision' : 'geometry', () => buildGeometry(geo, uvSet, level))
+          return timer.timeAsync(level ? 'subdivision' : 'geometry', () => buildGeometry(geo, uvSet, level))
         })()
         // the cached one stays pristine: a morphed copy built first would hand on its edits
         if (cacheable) {
@@ -547,7 +547,7 @@ export async function loadDson(req: LoadRequest, ctx: LoadContext): Promise<RawL
             return !ref?.id || ref.id === geo.id
           })
         : undefined
-      const bones = rig && skinMod ? timer.time('skin', () => applySkin(dm, skinMod.skin, rig)) : null
+      const bones = rig && skinMod ? await timer.timeAsync('skin', () => applySkin(dm, skinMod.skin, rig)) : null
 
       const mesh = bones ? new THREE.SkinnedMesh(dm.geometry, materials) : new THREE.Mesh(dm.geometry, materials)
       mesh.name = geo.label ?? geo.name ?? g.id
@@ -613,7 +613,7 @@ export async function loadDson(req: LoadRequest, ctx: LoadContext): Promise<RawL
     try {
       const mdoc = await store.load(mfile)
       const own = meshes.filter((fm) => fm.owners.includes(owner))
-      for (const m of morphsFromDoc(mdoc, mfile, meshes, own.length ? own : undefined)) {
+      for (const m of await morphsFromDoc(mdoc, mfile, meshes, own.length ? own : undefined)) {
         const w = wanted.find((x) => x.id === m.id)
         if (!w) continue
         const prev = sliderValues.get(m.id)
@@ -750,7 +750,7 @@ export async function loadDson(req: LoadRequest, ctx: LoadContext): Promise<RawL
               const raw = ch?.current_value ?? ch?.value
               bases.set(mod.id, typeof raw === 'boolean' ? (raw ? 1 : 0) : channelValue(ch, 0))
             }
-            for (const m of morphsFromDoc(d, f, meshes)) {
+            for (const m of await morphsFromDoc(d, f, meshes)) {
               for (const part of m.parts) morphs.addCpuTarget(m.id, part.mesh, part.target, { label: part.label, group: 'Joint correctives', hidden: true })
               ids.add(m.id)
             }
