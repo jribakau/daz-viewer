@@ -17,11 +17,6 @@ Roughly by expected value. Figures here are estimates until measured.
 - **Benefit:** BC4 is half the size of BC7, and DAZ figures ship many grayscale maps (roughness, bump, transparency, specular).
 - **Check first:** that three's `KTX2Loader` and the RTX renderer accept BC4/BC5 that isn't Basis-encoded.
 
-### Real GPU timing — S
-- **Where:** `frameMs` in `Viewer.ts` (`onFrame`).
-- **Now:** the average time between frames, so it reads 16.7 ms whenever vsync caps the frame rate, whatever the GPU cost.
-- **Option:** WebGPURenderer `trackTimestamp: true` with `resolveTimestampsAsync`, only while the overlay is visible; or stats-gl.
-
 ### Dual-quaternion skinning, more than four influences — M–L
 - **Where:** `src/lib/loaders/dson/skin.ts`.
 - **Now:** it keeps the four strongest weights, skins linearly, and approximates TriAx weights. Genesis 8/9 default to blended DQ/linear.
@@ -75,6 +70,7 @@ Measured on 4 cores unless noted; details are in the commit messages.
 | Welded normals | No per-triangle allocation; partial re-weld around moved vertices (`workers/normals.ts`) | — |
 | Load-path allocations | Index rebuild for geografts and item fitting fill typed arrays | SubD 2 index rebuild 136 → 14 ms |
 | Cooked texture serving | `read_levels` validates a cache file's header and index (`read_index`), then reads only the levels it sends, each into its place; a damaged entry is cooked again instead of panicking a texture server thread for good. Paths handed to the RTX renderer get the same check (`cooked_checked`) | 8K entry at 4K: 70–85 → 11–19 ms; at full size unchanged |
+| Frame timing | The stats overlay shows GPU time per frame from WebGPU timestamp queries (`trackTimestamp`, read back only while it shows) and the page's time per drawn frame, instead of the vsync-capped interval | Software renderer: passes sum to 187–208 ms, matching its 5 fps |
 | Texture decode limit | `image`'s 512 MiB default raised to 3 GiB in the cooker (`MAX_DECODE_BYTES`) | A 16K source cooked (it failed before) |
 | Missing-dependency scan | `missing_dependencies` reads and gunzips `.duf` files on rayon | 600 files, 13 MB gzipped: 3.3 s → 0.85 s |
 | Manifest parsing | `quick-xml` (already built, through `plist`) replaces the hand-written tag scanner; handles `>` in values, single quotes, comments, CDATA | — |

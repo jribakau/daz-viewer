@@ -102,7 +102,7 @@ Cached textures are **streamed** within a GPU memory budget shared by everything
 - When memory is over budget, or textures on screen need room, the textures holding the most detail beyond what they need give it back first.
 - When even the needed detail doesn't fit, every texture's target drops a level at a time until it does.
 
-The stats overlay shows texture memory against the budget and how many textures are below the quality their screen size wants. The streamer is `src/lib/viewer/TextureStreamer.ts`.
+The stats overlay shows frames per second, the GPU's time for the last frame (from WebGPU timestamp queries, where the browser offers them) and the page's time to draw one. It also shows texture memory against the budget and how many textures are below the quality their screen size wants. The streamer is `src/lib/viewer/TextureStreamer.ts`.
 
 The other renderers share the budget:
 

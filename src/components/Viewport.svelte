@@ -175,7 +175,7 @@
       {:else if app.frame.idle}
         idle
       {:else}
-        {app.frame.fps.toFixed(0)} fps · {app.frame.frameMs.toFixed(1)} ms
+        {app.frame.fps.toFixed(0)} fps{#if app.frame.gpuMs !== null} · GPU {app.frame.gpuMs.toFixed(1)} ms{/if} · CPU {app.frame.cpuMs.toFixed(1)} ms
       {/if}
       {#if app.model}· {app.model.stats.triangles.toLocaleString()} tris{/if}
       {#if app.frame.textures.resident}

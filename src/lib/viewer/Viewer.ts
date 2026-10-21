@@ -29,8 +29,18 @@ export type RenderMode = 'raster' | 'pathtrace'
 export type ToneMap = 'aces' | 'agx' | 'neutral' | 'filmic'
 
 export interface FrameStats {
+  /** Frames drawn per second: capped by vsync, and low while nothing changes. */
   fps: number
-  frameMs: number
+  /**
+   * The page's time per drawn frame: scene updates, culling, recording the GPU's commands, and
+   * waiting when the GPU has fallen behind (then it reads about the same as `gpuMs`).
+   */
+  cpuMs: number
+  /**
+   * The GPU's time for the last frame drawn, from timestamp queries, while the stats overlay is
+   * showing; null without timestamp-query support (or with the overlay hidden).
+   */
+  gpuMs: number | null
   /** Drawing has stopped because nothing changed. */
   idle: boolean
   /** Streamed textures from the compressed cache. */
@@ -241,7 +251,9 @@ export class Viewer {
   private sizeLocked = false
   private timer = new THREE.Timer()
   private frames = 0
-  private frameAccum = 0
+  private cpuAccum = 0
+  private gpuMs: number | null = null
+  private gpuResolving = false
   private lastStats = performance.now()
   private lastChange = performance.now()
   private lastHeartbeat = 0
@@ -348,7 +360,8 @@ export class Viewer {
       maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize,
       maxBufferSize: adapter.limits.maxBufferSize,
     }
-    const renderer = new THREE.WebGPURenderer({ canvas, antialias: false, powerPreference: 'high-performance', alpha: false, requiredLimits })
+    // GPU timestamps for the stats overlay: written per pass, read back only while it shows
+    const renderer = new THREE.WebGPURenderer({ canvas, antialias: false, powerPreference: 'high-performance', alpha: false, requiredLimits, trackTimestamp: true })
     await renderer.init()
     const backend = (renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend ? 'WebGPU' : 'WebGL2 fallback'
     console.info(`[viewer] ${backend} on ${adapterInfo}`)
@@ -845,6 +858,7 @@ export class Viewer {
       return
     }
 
+    const drawStart = performance.now()
     let drawn = false
     if (this.mode === 'pathtrace' && this.pathTrace?.hasScene && !this.building) {
       // the camera settled where the atlas lacks detail the view needs (a close-up): repack it
@@ -886,15 +900,34 @@ export class Viewer {
 
     if (drawn) {
       this.frames++
-      this.frameAccum += dt
+      this.cpuAccum += performance.now() - drawStart
     }
     if (now - this.lastStats > 500) {
       const fps = (this.frames * 1000) / (now - this.lastStats)
-      this.cb.onFrame?.({ fps, frameMs: this.frames ? (this.frameAccum / this.frames) * 1000 : 0, idle: this.idleNow, textures: this.streamer.stats() })
+      const cpuMs = this.frames ? this.cpuAccum / this.frames : 0
+      this.cb.onFrame?.({ fps, cpuMs, gpuMs: this.view.stats ? this.gpuMs : null, idle: this.idleNow, textures: this.streamer.stats() })
+      if (this.view.stats) this.resolveGpuTime()
       this.frames = 0
-      this.frameAccum = 0
+      this.cpuAccum = 0
       this.lastStats = now
     }
+  }
+
+  /**
+   * Reads back the GPU time of the last frame drawn, for the next stats report: its render passes
+   * (the raster pipeline's, the path tracer's display) plus its compute passes (path tracing). A
+   * read-back waits for the GPU to finish what was queued before it; until it does, the report
+   * keeps the last value.
+   */
+  private resolveGpuTime() {
+    if (this.gpuResolving || !(this.renderer.backend as { trackTimestamp?: boolean }).trackTimestamp) return
+    this.gpuResolving = true
+    Promise.all([this.renderer.resolveTimestampsAsync(THREE.TimestampQuery.RENDER), this.renderer.resolveTimestampsAsync(THREE.TimestampQuery.COMPUTE)])
+      .then(([render, compute]) => {
+        if (render !== undefined || compute !== undefined) this.gpuMs = (render ?? 0) + (compute ?? 0)
+      })
+      .catch(() => {})
+      .finally(() => (this.gpuResolving = false))
   }
 
   /** PNG of the next frame, at canvas resolution. */
