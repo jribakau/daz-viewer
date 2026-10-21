@@ -156,10 +156,13 @@ test/fixtures/       generated mini DAZ library for testing the native loader
 Heavy work stays off the page's thread, so the view keeps drawing and the UI keeps answering:
 
 - **Loading DAZ figures:** a mesh worker splits vertices along UV seams, subdivides, welds the first normals, refines skin weights and turns morph deltas into targets. It keeps each mesh's subdivision for later jobs (`src/lib/workers/meshJobs.ts`).
-- **Path tracer:** BVHs build in a pool of two to four workers while the raster view keeps drawing, and the tracer swaps over when they are done (`src/lib/workers/bvh.ts`).
+- **Path tracer:** skinned and morphed meshes are baked at the pose and their BVHs built in a pool of two to four workers while the raster view keeps drawing, and the tracer swaps over when they are done (`src/lib/workers/bvh.ts`).
 - **Morph sliders and posing:** a change adds only the weight differences, re-welds normals around the vertices that moved, and uploads only the changed vertex range (`MorphSet.flush`).
 
-Still on the page: parsing DSON JSON, baking the pose for the path tracer, and the tracer's own scene packing.
+- **Worn items:** binding an item to the body for auto-follow runs in the mesh worker too.
+- **Shadows:** the sun's shadow map is redrawn only when the scene changes, not when the camera moves.
+
+Still on the page: parsing DSON JSON and the path tracer's own scene packing.
 
 ## Testing in a browser
 

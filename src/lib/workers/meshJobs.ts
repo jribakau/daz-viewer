@@ -6,6 +6,7 @@
 
 import { refine, refineDense, refineSparse, type BoundaryInterpolation, type Refinement } from '../subdiv/catmark'
 import { weldNormals } from './normals'
+import { bindToSurface, type SurfaceBinding } from '../loaders/dson/bind'
 
 export interface MeshInput {
   key: number
@@ -40,9 +41,14 @@ export interface MeshOutput {
   triPoly: Uint32Array
   fullIndex: Uint32Array
   refined: boolean
+  /** Bounds of the drawn positions: box min and max, and a sphere around the box's centre (as three computes them). */
+  bounds: { min: [number, number, number]; max: [number, number, number]; radius: number }
 }
 
 interface MeshState {
+  /** The cage: positions and triangles, for binding worn items to it. */
+  positions: Float32Array
+  dsonTris: Uint32Array
   refinement: Refinement | null
   renderIndex: Uint32Array
   firstSplit: Int32Array
@@ -188,9 +194,22 @@ function build(m: MeshInput): MeshOutput {
   const normal = new Float32Array(count * 3)
   const tris = Uint32Array.from(renderTris)
   weldNormals(position, renderIndex, firstSplit, tris, renderCount, normal)
+  const cageTris = Uint32Array.from(dsonTris)
 
-  meshes.set(m.key, { refinement, renderIndex, firstSplit, nextSplit, dsonVertexCount: nv })
+  meshes.set(m.key, { positions: m.positions, dsonTris: cageTris, refinement, renderIndex, firstSplit, nextSplit, dsonVertexCount: nv })
+  const min: [number, number, number] = [Infinity, Infinity, Infinity], max: [number, number, number] = [-Infinity, -Infinity, -Infinity]
+  for (let i = 0; i < position.length; i += 3) {
+    for (let c = 0; c < 3; c++) {
+      const x = position[i + c]
+      if (x < min[c]) min[c] = x
+      if (x > max[c]) max[c] = x
+    }
+  }
+  const cx = (min[0] + max[0]) / 2, cy = (min[1] + max[1]) / 2, cz = (min[2] + max[2]) / 2
+  let r2 = 0
+  for (let i = 0; i < position.length; i += 3) r2 = Math.max(r2, (position[i] - cx) ** 2 + (position[i + 1] - cy) ** 2 + (position[i + 2] - cz) ** 2)
   return {
+    bounds: { min, max, radius: Math.sqrt(r2) },
     position,
     uv: uvOut.slice(0, count * 2),
     normal,
@@ -201,7 +220,7 @@ function build(m: MeshInput): MeshOutput {
     nextSplit: nextSplit.slice(),
     renderVertexCount: renderCount,
     renderTris: tris,
-    dsonTris: Uint32Array.from(dsonTris),
+    dsonTris: cageTris.slice(),
     triPoly: Uint32Array.from(triPoly),
     fullIndex: Uint32Array.from(fullIndex),
     refined: !!refinement,
@@ -320,10 +339,17 @@ function targets(t: { key: number; items: CageDeltas[] }): RenderTarget[] {
   })
 }
 
+/** Binds worn item `item` to body `body` for auto-follow (bind.ts); `pairs` are geograft seam (item, body) vertex pairs, flattened. */
+function bind({ body, item, pairs }: { body: number; item: number; pairs: Int32Array | null }): SurfaceBinding {
+  const b = stateOf(body), i = stateOf(item)
+  return bindToSurface({ positions: b.positions, tris: b.dsonTris }, { positions: i.positions }, pairs ?? undefined)
+}
+
 export const meshJobs = {
   build,
   skin,
   targets,
+  bind,
   release: ({ key }: { key: number }) => {
     meshes.delete(key)
     return true

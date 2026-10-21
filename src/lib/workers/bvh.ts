@@ -4,7 +4,7 @@
 import * as THREE from 'three/webgpu'
 import { MeshBVH } from 'three-mesh-bvh'
 import { WorkerPool, poolSize } from './rpc'
-import type { BvhJobs } from './bvhJobs'
+import type { BakeInput, BvhJobs } from './bvhJobs'
 
 const pool = new WorkerPool<BvhJobs>(
   poolSize(),
@@ -42,4 +42,85 @@ function packed(attr: THREE.BufferAttribute): Float32Array {
     out[i * 3 + 2] = attr.getZ(i)
   }
   return out
+}
+
+type Attr = THREE.BufferAttribute | THREE.InterleavedBufferAttribute
+
+/** An attribute's values as a plain Float32Array of its own (de-interleaved, de-quantised). */
+function floats(a: Attr): Float32Array {
+  const plain = a as THREE.BufferAttribute
+  if (!(a as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute && plain.array instanceof Float32Array && !plain.normalized) return plain.array.slice()
+  const n = a.itemSize
+  const out = new Float32Array(a.count * n)
+  for (let i = 0; i < a.count; i++) for (let c = 0; c < n; c++) out[i * n + c] = a.getComponent(i, c)
+  return out
+}
+
+/** Copied as they are: what the tracer reads besides positions, normals and tangents. */
+const COPY_ATTRIBUTES = ['uv', 'uv1', 'uv2', 'color']
+
+const _bone = new THREE.Matrix4()
+
+/**
+ * A skinned and/or morphed mesh baked into static world-space geometry at its current pose, with
+ * its BVH: the pose is read here and now, the arithmetic and the BVH build run in a worker.
+ * Written out rather than using three-mesh-bvh's StaticGeometryGenerator, which calls
+ * skeleton.computeBoneTexture(): that reallocates boneMatrices at a padded size and breaks
+ * WebGPURenderer's previous-frame bone buffers (TRAA velocity), throwing every raster frame.
+ */
+export async function bakeMesh(mesh: THREE.Mesh): Promise<THREE.BufferGeometry> {
+  const src = mesh.geometry
+  const skinned = (mesh as THREE.SkinnedMesh).isSkinnedMesh ? (mesh as THREE.SkinnedMesh) : null
+  const attr = (name: string) => src.attributes[name] as Attr | undefined
+  let boneMatrices: Float32Array | null = null
+  if (skinned) {
+    const { bones, boneInverses } = skinned.skeleton
+    boneMatrices = new Float32Array(bones.length * 16)
+    bones.forEach((b, i) => _bone.multiplyMatrices(b.matrixWorld, boneInverses[i]).toArray(boneMatrices!, i * 16))
+  }
+  const skinIndex = skinned && attr('skinIndex') ? floats(attr('skinIndex')!) : null
+  const input: BakeInput = {
+    position: floats(attr('position')!),
+    normal: attr('normal') ? floats(attr('normal')!) : null,
+    tangent: attr('tangent') ? floats(attr('tangent')!) : null,
+    morphPositions: ((src.morphAttributes.position ?? []) as Attr[]).map(floats),
+    morphNormals: ((src.morphAttributes.position ?? []) as Attr[]).map((_, k) => (src.morphAttributes.normal?.[k] ? floats(src.morphAttributes.normal[k] as Attr) : null)),
+    influences: [...(mesh.morphTargetInfluences ?? [])],
+    relative: src.morphTargetsRelative,
+    skinIndex,
+    skinWeight: skinned && attr('skinWeight') ? floats(attr('skinWeight')!) : null,
+    boneMatrices,
+    bindMatrix: skinned ? new Float32Array(skinned.bindMatrix.elements) : null,
+    bindMatrixInverse: skinned ? new Float32Array(skinned.bindMatrixInverse.elements) : null,
+    world: new Float32Array(mesh.matrixWorld.elements),
+    normalMatrix: new Float32Array(new THREE.Matrix3().getNormalMatrix(mesh.matrixWorld).elements),
+  }
+  const index = src.index ? (src.index.array as Uint32Array | Uint16Array).slice() : null
+  const groups = src.groups.map((g) => ({ start: g.start, count: g.count, materialIndex: g.materialIndex }))
+  // a mirrored world transform flips winding; keep faces pointing the same way
+  const flip = mesh.matrixWorld.determinant() < 0
+  // the copies made above move to the worker
+  const out = await pool.call('bakeAndBuild', { ...input, index, groups, flip }, transferList(input, index))
+
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.BufferAttribute(out.position, 3))
+  if (out.normal) geometry.setAttribute('normal', new THREE.BufferAttribute(out.normal, 3))
+  if (out.tangent) geometry.setAttribute('tangent', new THREE.BufferAttribute(out.tangent, 4))
+  for (const name of COPY_ATTRIBUTES) {
+    const a = attr(name)
+    if (a) geometry.setAttribute(name, new THREE.BufferAttribute(floats(a), a.itemSize))
+  }
+  geometry.setIndex(new THREE.BufferAttribute(out.bvh.index, 1))
+  for (const g of groups) geometry.addGroup(g.start, g.count, g.materialIndex)
+  ;(geometry as WithBvh).boundsTree = MeshBVH.deserialize(out.bvh as never, geometry as never, { setIndex: true })
+  return geometry
+}
+
+function transferList(input: BakeInput, index: Uint32Array | Uint16Array | null): Transferable[] {
+  const list = new Set<ArrayBuffer>()
+  const add = (a: ArrayBufferView | null) => {
+    if (a && a.buffer instanceof ArrayBuffer) list.add(a.buffer)
+  }
+  for (const a of [input.position, input.normal, input.tangent, input.skinIndex, input.skinWeight, input.boneMatrices, index, ...input.morphPositions, ...input.morphNormals]) add(a)
+  return [...list]
 }

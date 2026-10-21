@@ -233,7 +233,16 @@ export async function loadModel(req: LoadRequest): Promise<LoadedModel> {
 
   // DAZ and many FBX exports are in centimetres; a 170-unit figure should be 1.7 m.
   root.updateMatrixWorld(true)
-  const box = new THREE.Box3().setFromObject(root)
+  // the rest-pose size from the geometries' own boxes: Box3.setFromObject would skin every vertex
+  // of a skinned mesh on the CPU, which for a subdivided figure takes a few hundred milliseconds
+  const box = new THREE.Box3()
+  const part = new THREE.Box3()
+  root.traverse((o) => {
+    const mesh = o as THREE.Mesh
+    if (!mesh.isMesh || !mesh.geometry?.attributes.position) return
+    if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox()
+    box.union(part.copy(mesh.geometry.boundingBox!).applyMatrix4(mesh.matrixWorld))
+  })
   const height = box.getSize(new THREE.Vector3()).length()
   if (raw.unitsCm || ((ext === 'fbx' || ext === 'obj') && height > 60)) {
     root.scale.multiplyScalar(0.01)

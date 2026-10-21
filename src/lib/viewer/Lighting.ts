@@ -113,6 +113,9 @@ export class Lighting {
     this.sun.shadow.mapSize.set(4096, 4096)
     this.sun.shadow.bias = -0.0002
     this.sun.shadow.normalBias = 0.02
+    // the shadow map depends on the scene and the sun, not the camera: the viewer flags it for a
+    // redraw when the scene changes (Viewer.requestRender), so orbiting doesn't redraw it
+    this.sun.shadow.autoUpdate = false
     scene.add(this.sun)
     scene.add(this.sun.target)
     this.apply()

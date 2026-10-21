@@ -2,6 +2,7 @@
 // with and without subdivision.
 
 import { describe, expect, it } from 'vitest'
+import * as THREE from 'three/webgpu'
 import { meshJobs } from '../../src/lib/workers/meshJobs'
 import { refine, refineDense } from '../../src/lib/subdiv/catmark'
 
@@ -46,6 +47,13 @@ describe('mesh jobs', () => {
     }
     // the triangle -> cage polygon map covers every cage polygon
     expect(new Set(out.triPoly).size).toBe(6)
+    // bounds as three computes them
+    const g = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(out.position, 3))
+    g.computeBoundingBox()
+    g.computeBoundingSphere()
+    expect(out.bounds.min).toEqual(g.boundingBox!.min.toArray())
+    expect(out.bounds.max).toEqual(g.boundingBox!.max.toArray())
+    expect(out.bounds.radius).toBeCloseTo(g.boundingSphere!.radius, 5)
   })
 
   it('morph targets on the subdivided mesh equal subdividing the morphed cage', () => {
@@ -78,5 +86,24 @@ describe('mesh jobs', () => {
     // vertices refined between the bottom and top rings get both bones
     expect(mixed).toBeGreaterThan(0)
     expect(Math.max(...skinIndex)).toBe(1)
+  })
+
+  it('binds a worn item to the closest points of the body', () => {
+    meshJobs.build(input(10, 0))
+    // the item: a few points just outside the cube's faces, and one welded to corner 6
+    const item = Float32Array.from([1.1, 0, 0, 0, -1.2, 0.3, 0.2, 0.1, 1.05, 1, 1, 1])
+    meshJobs.build({ ...input(11, 0), positions: item, polyStart: Int32Array.from([0]), polyVerts: new Int32Array(0), polyMaterial: new Int32Array(0) })
+    const b = meshJobs.bind({ body: 10, item: 11, pairs: Int32Array.from([3, 6]) })
+    for (let v = 0; v < 4; v++) {
+      const w = b.weights.subarray(v * 3, v * 3 + 3)
+      expect(w[0] + w[1] + w[2]).toBeCloseTo(1, 5)
+      // the bound point lies on the cube, under the item point
+      const p = [0, 1, 2].map((c) => [0, 1, 2].reduce((sum, k) => sum + positions[b.verts[v * 3 + k] * 3 + c] * w[k], 0))
+      const q = item.subarray(v * 3, v * 3 + 3)
+      const off = p.map((x, c) => q[c] - x)
+      expect(Math.max(...off.map(Math.abs).sort((a, z) => z - a).slice(1))).toBeLessThan(1e-5)
+    }
+    // the seam pair copies its body vertex outright
+    expect([b.verts[9], b.weights[9]]).toEqual([6, 1])
   })
 })

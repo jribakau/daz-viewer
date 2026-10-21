@@ -6,7 +6,8 @@
 //
 // Drawing stops once nothing has changed for a moment (TRAA has converged, or the path tracer
 // has reached its target), so a still viewer costs almost no GPU time. Anything that changes the
-// image calls requestRender(); edits on the edit bus and camera moves do so automatically.
+// image calls requestRender(); edits on the edit bus and camera moves do so automatically. The
+// sun's shadow map is redrawn only for changes to the scene, not for camera moves.
 
 import * as THREE from 'three/webgpu'
 import { pass, mrt, normalView, velocity, sample, screenUV, packNormalToRGB, unpackRGBToNormal, builtinAOContext } from 'three/tsl'
@@ -131,6 +132,12 @@ function niceStep(x: number): number {
 
 /** Vertices of a skinned mesh read to fit the selection box: about 2 ms, so dragging and playback stay smooth. */
 const SELECTION_BOX_SAMPLES = 8192
+/**
+ * Vertices of a skinned mesh read to frame the camera or the scene: skinning every vertex of a
+ * subdivided figure on the CPU takes a few hundred milliseconds, and an even subset this size
+ * lands within a hair of the true bounds.
+ */
+const FRAMING_SAMPLES = 32768
 
 const _local = new THREE.Box3()
 const _part = new THREE.Box3()
@@ -175,7 +182,7 @@ function visibleBox(root: THREE.Object3D): THREE.Box3 {
   const box = new THREE.Box3()
   root.traverseVisible((o) => {
     const mesh = o as THREE.Mesh
-    if (mesh.isMesh && mesh.geometry?.attributes.position) box.union(meshBox(mesh, _part))
+    if (mesh.isMesh && mesh.geometry?.attributes.position) box.union(meshBox(mesh, _part, FRAMING_SAMPLES))
   })
   return box
 }
@@ -301,7 +308,7 @@ export class Viewer {
     this.controls.addEventListener('change', () => {
       if (this.cameraOptions.focusMode === 'target') this.camera.focusDistance = this.camera.position.distanceTo(this.controls.target)
       if (this.mode === 'pathtrace') this.pathTrace?.updateCamera()
-      this.requestRender()
+      this.requestRender({ cameraOnly: true })
     })
     // grabbing the view cancels a view transition
     this.controls.addEventListener('start', () => (this.tween = null))
@@ -349,9 +356,13 @@ export class Viewer {
     return viewer
   }
 
-  /** Something changed the image: keep drawing until it settles again. */
-  requestRender() {
+  /**
+   * Something changed the image: keep drawing until it settles again. Anything but a camera move
+   * may have moved what casts shadows, so the shadow map is redrawn too.
+   */
+  requestRender(opts: { cameraOnly?: boolean } = {}) {
     this.lastChange = performance.now()
+    if (!opts.cameraOnly && this.lighting) this.lighting.sun.shadow.needsUpdate = true
   }
 
   // ---------------------------------------------------------------- pipeline
@@ -493,7 +504,7 @@ export class Viewer {
     this.controls.update()
     this.controls.enableDamping = damping
     this.tween = { from: this.camera.position.clone(), to: position.clone(), fromTarget: this.controls.target.clone(), toTarget: target.clone(), start: performance.now(), ms }
-    this.requestRender()
+    this.requestRender({ cameraOnly: true })
   }
 
   private stepTween() {
@@ -531,7 +542,7 @@ export class Viewer {
   selectionDistance(): number | null {
     if (!this.selected) return null
     this.modelRoot.updateMatrixWorld()
-    const c = meshBox(this.selected, new THREE.Box3()).getCenter(new THREE.Vector3())
+    const c = meshBox(this.selected, new THREE.Box3(), FRAMING_SAMPLES).getCenter(new THREE.Vector3())
     const fwd = this.camera.getWorldDirection(new THREE.Vector3())
     return Math.max(0.01, c.sub(this.camera.position).dot(fwd))
   }
@@ -637,7 +648,7 @@ export class Viewer {
   frameSelection(): boolean {
     if (!this.selected) return false
     this.modelRoot.updateMatrixWorld()
-    const box = meshBox(this.selected, new THREE.Box3())
+    const box = meshBox(this.selected, new THREE.Box3(), FRAMING_SAMPLES)
     if (box.isEmpty()) return false
     const dir = this.camera.position.clone().sub(this.controls.target).normalize()
     const { target, position } = this.fitPose(box, dir)
@@ -932,7 +943,7 @@ export class Viewer {
     // the lens stays the same; the field of view follows the frame's long edge
     this.camera.setFocalLength(this.cameraOptions.focalLength)
     if (this.mode === 'pathtrace') this.pathTrace?.updateCamera()
-    this.requestRender()
+    this.requestRender({ cameraOnly: true })
   }
 
   private resize() {

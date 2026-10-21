@@ -149,8 +149,11 @@ export async function buildGeometry(geo: Json, uvSet: UvSet | null, level = 0): 
   }
   holdMesh(mesh, key)
   mesh.recomputeNormals = normalsUpdater(mesh)
-  geometry.computeBoundingBox()
-  geometry.computeBoundingSphere()
+  // bounds as three would compute them, measured in the worker
+  if (out.position.length) {
+    geometry.boundingBox = new THREE.Box3(new THREE.Vector3(...out.bounds.min), new THREE.Vector3(...out.bounds.max))
+    geometry.boundingSphere = new THREE.Sphere(geometry.boundingBox.getCenter(new THREE.Vector3()), out.bounds.radius)
+  }
   return mesh
 }
 
