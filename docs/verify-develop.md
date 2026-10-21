@@ -3,7 +3,7 @@
 Instructions for an agent (or a person) checking the `develop` branch on the target machine:
 Windows 11, an NVIDIA RTX GPU, the WebView2 runtime, and a real DAZ content library.
 
-`develop` is 44 commits ahead of `master`. Its unit tests pass, and the frontend was exercised in
+`develop` is about 50 commits ahead of `master`. Its unit tests pass, and the frontend was exercised in
 Chromium on a software GPU (SwiftShader). Nothing below has run on Windows, in WebView2, on a real
 GPU or in the packaged app, and the Rust crate was type-checked for Windows (`cargo clippy`) but
 never linked or launched. These checks cover that gap.
@@ -66,6 +66,7 @@ from source. `COOKER_VERSION` went from 2 to 3, so every texture is cooked again
 | D3 | Turn AO off, orbit, then stop. Repeat with AO on. | TRAA converges after stopping. No ghosting trails on the figure in either setting. |
 | D4 | Pose the figure with arms raised. Click the hands, face and clothing. Then hide a group in the scene tree and click where it was. | Each click selects the mesh under the cursor. A hidden group isn't picked. |
 | D5 | Drag a morph slider, and pose with the gizmo. | Stays fluid; no hitches while dragging. |
+| D6 | View › Smooth motion on. Flick-orbit in Real-time, then in Path trace (a lower frame rate). Try a high-polling mouse too if one is at hand. | The glide after release lasts about as long in both modes (about half a second), and dragging follows the mouse the same way. |
 
 ## E. Web path tracer
 
@@ -116,7 +117,7 @@ from source. `COOKER_VERSION` went from 2 to 3, so every texture is cooked again
 | Subdivision | `2f37887`, `82bce56` |
 | Formulas, posing, morphs | `b4f7e5e`, `6d9a547`, `67dc4d7`, `a9d31f9` (normals) |
 | Materials | `b79de97`, `b1f65b0`, `1377491`, `12f5afd` |
-| Viewport, lighting, shadows | `ce02d02`, `66ec85a`, `a12a7e5`, `bd91bf0` (stats overlay) |
+| Viewport, lighting, shadows | `ce02d02`, `66ec85a`, `a12a7e5`, `bd91bf0` (stats overlay), `3d0cac5` (camera damping) |
 | Picking | `731d164` |
 | Web path tracer | `22415ee`, `128be6b`, `27f56a6` |
 | Image decodes in workers | `0d562c1` |
