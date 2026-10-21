@@ -124,7 +124,7 @@ fn mcp_post(agent: &ureq::Agent, port: u16, session: Option<&str>, body: &Value,
         text.lines()
             .filter_map(|l| l.strip_prefix("data:"))
             .filter_map(|d| serde_json::from_str::<Value>(d.trim()).ok())
-            .last()
+            .next_back()
             .ok_or_else(|| format!("MCP: no data in event stream: {text}"))?
     } else {
         serde_json::from_str(&text).map_err(|e| format!("MCP: bad JSON ({e}): {text}"))?

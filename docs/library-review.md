@@ -126,11 +126,16 @@ Effort: **S** = hours, **M** = a day or two, **L** = multi-day.
 - **Replace with:** `quick-xml`, which is small and depends only on memchr.
 - **Caveat:** the manifests are machine-generated, so these cases are rare in practice.
 
-### 1.13 Protocol handler threads: spawn_blocking — S
-- **Where:** `src-tauri/src/protocol.rs`.
-- **Now:** `std::thread::spawn` once per request with no limit. A figure load fires hundreds of requests, each reading a whole file.
-- **Replace with:** `tauri::async_runtime::spawn_blocking`, tokio's bounded pool of reused threads.
-- **Benefit:** less thread churn, and less parallel disk seeking on HDDs. The speed gain is modest.
+### 1.13 Protocol handler threads: spawn_blocking — S, done
+- **Was:** `protocol::handle` started a thread per request. DSON files, thumbnails and source images go through it; cached textures don't (`texserve.rs` has its own pool of 16).
+- **Measured** in a standalone benchmark, 600 DSON-sized reads (96 MB) at once, 4 cores, Linux:
+  - a thread per request: 62–108 ms;
+  - tokio's blocking pool: 11 ms once warm, with at most 14 threads alive;
+  - a fixed pool of 16: 5–7 ms.
+  - Thread creation, not the reads, was most of the first figure; Windows usually creates threads more slowly.
+- **Done (2026-10-21):** `tauri::async_runtime::spawn_blocking`, as `lib.rs`'s commands already use.
+- **What it doesn't do:** bound the parallelism. Tokio allows 512 blocking threads, so fewer parallel HDD seeks would take a limit of our own. Whether one helps on an HDD is untested.
+- **Also:** `mounted_file` replaces three copies of the decode-resolve-check code, and the crate is clippy-clean for Windows.
 
 ### 1.14 Archive extraction — S / L
 - **Where:** `src-tauri/src/installer.rs:397-447`.
@@ -256,6 +261,6 @@ Keep the custom welded-normal algorithm itself: it's correct, and `computeVertex
 1. **2.1 + 2.2:** pose and morph hot path, plus the normals allocations. Cheap, and the biggest change in how the app feels.
 2. **1.2:** done: stale skinned bounds and hidden-parent picking fixed without a library. The BVH is deferred (see 1.2 for when to revisit).
 3. **1.1:** libjpeg-turbo in the RTX stream.
-4. **1.6, 1.13:** quick Rust fixes (1.5 is done).
+4. **1.6:** a quick Rust fix (1.5 and 1.13 are done).
 5. **1.7:** the texture cooker (1.3 is done).
 6. Then by need: 1.4, 1.9, 1.10, 1.11, and so on.

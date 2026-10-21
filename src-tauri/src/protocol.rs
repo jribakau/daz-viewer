@@ -97,23 +97,35 @@ fn join_inside(root: &Path, rel: &str) -> Option<PathBuf> {
 pub fn handle<R: Runtime>(ctx: UriSchemeContext<'_, R>, request: Request<Vec<u8>>, responder: UriSchemeResponder) {
     let app = ctx.app_handle().clone();
     let path = request.uri().path().to_string();
-    std::thread::spawn(move || {
+    // on tokio's blocking pool, whose threads are reused: a figure load makes hundreds of requests,
+    // and a new thread for each costs several times what reading a morph file does
+    tauri::async_runtime::spawn_blocking(move || {
         let roots = app.state::<Roots>();
         responder.respond(serve(&roots, &path));
     });
+}
+
+/// An HTTP status and the message that goes with it.
+type HttpError = (u16, String);
+
+/// The file `<rootId>/<path>` (percent-encoded) names, which must exist: 403 outside the mounted
+/// roots, 404 when it isn't there (the message names the path).
+fn mounted_file(roots: &Roots, uri_path: &str) -> Result<PathBuf, HttpError> {
+    let decoded = percent_decode_str(uri_path).decode_utf8_lossy().replace('\\', "/");
+    let (id, rel) = decoded.split_once('/').unwrap_or((decoded.as_str(), ""));
+    let file = roots.resolve(id, rel).ok_or((403, "path outside mounted roots".to_string()))?;
+    if !file.is_file() {
+        return Err((404, format!("{rel}: not found")));
+    }
+    Ok(file)
 }
 
 /// The cached BC7 KTX2 for `<rootId>/<path>` (percent-encoded), with `srgb=1&flip=1&max=N&ch=ng|mr`
 /// query options. Errors carry an HTTP status: 422 when the source exists but can't be cooked
 /// (format, corrupt file), so the frontend falls back to the image itself. Also returns the
 /// full chain's base size, which `max` may have trimmed.
-pub fn cached_texture(roots: &Roots, cache: &TexCache, uri_path: &str, query: &str) -> Result<(Vec<u8>, (u32, u32)), (u16, String)> {
-    let decoded = percent_decode_str(uri_path).decode_utf8_lossy().replace('\\', "/");
-    let (id, rel) = decoded.split_once('/').unwrap_or((decoded.as_str(), ""));
-    let file = roots.resolve(id, rel).ok_or((403, "path outside mounted roots".to_string()))?;
-    if !file.is_file() {
-        return Err((404, "not found".into()));
-    }
+pub fn cached_texture(roots: &Roots, cache: &TexCache, uri_path: &str, query: &str) -> Result<(Vec<u8>, (u32, u32)), HttpError> {
+    let file = mounted_file(roots, uri_path)?;
     let opts = cook_options(roots, query)?;
     let param = |name: &str| query.split('&').find_map(|kv| kv.strip_prefix(name)?.strip_prefix('='));
     let max = param("max").and_then(|v| v.parse().ok()).unwrap_or(u32::MAX);
@@ -121,31 +133,24 @@ pub fn cached_texture(roots: &Roots, cache: &TexCache, uri_path: &str, query: &s
 }
 
 /// A `<rootId>/<path>` (percent-encoded) from a query value, resolved to a file; `-` is none.
-fn source_param(roots: &Roots, value: Option<&str>) -> Result<Option<PathBuf>, (u16, String)> {
+fn source_param(roots: &Roots, value: Option<&str>) -> Result<Option<PathBuf>, HttpError> {
     let Some(value) = value.filter(|v| !v.is_empty() && *v != "-") else { return Ok(None) };
-    let decoded = percent_decode_str(value).decode_utf8_lossy().replace('\\', "/");
-    let (id, rel) = decoded.split_once('/').unwrap_or((decoded.as_str(), ""));
-    let file = roots.resolve(id, rel).ok_or((403, "path outside mounted roots".to_string()))?;
-    if !file.is_file() {
-        return Err((404, format!("{rel}: not found")));
-    }
-    Ok(Some(file))
+    mounted_file(roots, value).map(Some)
 }
 
 /// `srgb=1`, `flip=1`, `ch=ng|bn|mr`, and the compositing the RTX export asks for: `alpha=<source>`
 /// (cutout map), `mk=<base 1|0>|<color source>|<weight source>|<weight>|<r,g,b tint>|<r,g,b factor>`
 /// (PBRSkin makeup; sources as `<rootId>/<path>`, percent-encoded within the percent-encoded value).
-fn cook_options(roots: &Roots, query: &str) -> Result<CookOptions, (u16, String)> {
+fn cook_options(roots: &Roots, query: &str) -> Result<CookOptions, HttpError> {
     let param = |name: &str| query.split('&').find_map(|kv| kv.strip_prefix(name)?.strip_prefix('='));
-    let mut compose = Compose::default();
-    compose.alpha = source_param(roots, param("alpha"))?;
+    let mut compose = Compose { alpha: source_param(roots, param("alpha"))?, ..Default::default() };
     if let Some(mk) = param("mk") {
         let mk = percent_decode_str(mk).decode_utf8_lossy().into_owned();
         let parts: Vec<&str> = mk.split('|').collect();
         if parts.len() != 6 {
             return Err((400, "mk: expected 6 fields".into()));
         }
-        let rgb = |s: &str| -> Result<[f32; 3], (u16, String)> {
+        let rgb = |s: &str| -> Result<[f32; 3], HttpError> {
             let v: Vec<f32> = s.split(',').map(|x| x.parse::<f32>()).collect::<Result<_, _>>().map_err(|e| (400, format!("mk: {e}")))?;
             v.try_into().map_err(|_| (400, "mk: a colour has 3 numbers".into()))
         };
@@ -163,13 +168,8 @@ fn cook_options(roots: &Roots, query: &str) -> Result<CookOptions, (u16, String)
 
 /// Absolute path of the full cooked KTX2 for the same request, cooking it if needed. The RTX
 /// renderer reads cached textures straight from disk.
-pub fn cached_texture_path(roots: &Roots, cache: &TexCache, uri_path: &str, query: &str) -> Result<String, (u16, String)> {
-    let decoded = percent_decode_str(uri_path).decode_utf8_lossy().replace('\\', "/");
-    let (id, rel) = decoded.split_once('/').unwrap_or((decoded.as_str(), ""));
-    let file = roots.resolve(id, rel).ok_or((403, "path outside mounted roots".to_string()))?;
-    if !file.is_file() {
-        return Err((404, "not found".into()));
-    }
+pub fn cached_texture_path(roots: &Roots, cache: &TexCache, uri_path: &str, query: &str) -> Result<String, HttpError> {
+    let file = mounted_file(roots, uri_path)?;
     let opts = cook_options(roots, query)?;
     let path = cache.cooked(&file, &opts).map_err(|e| (422, e))?;
     let abs = dunce::canonicalize(&path).map_err(|e| (500, e.to_string()))?;
