@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { tick } from 'svelte'
+
   interface Props {
     label: string
     value: number
@@ -21,10 +23,21 @@
   // The number beside the slider is a text field: click it, type a value, Enter or leaving the
   // field applies it (clamped to the slider's range), Escape gives up. Arrow keys step it.
   let editing = $state(false)
+  let selectOnMouseUp = false
   let draft = $state('')
   const shown = $derived(`${value.toFixed(digits)}${unit}`)
 
   const clamp = (v: number) => Math.min(max, Math.max(min, v))
+
+  // a typed value outside the range is limited to it, and the field says so for a moment
+  let notice = $state<string | null>(null)
+  let noticeTimer: ReturnType<typeof setTimeout> | undefined
+  function flash(text: string) {
+    notice = text
+    clearTimeout(noticeTimer)
+    noticeTimer = setTimeout(() => (notice = null), 2500)
+  }
+  $effect(() => () => clearTimeout(noticeTimer))
 
   function set(v: number) {
     oninput(v)
@@ -35,8 +48,17 @@
     if (!editing) return
     editing = false
     // accept a comma as the decimal separator, and ignore the unit if it was typed back
-    const v = parseFloat(draft.replace(',', '.').replace(unit, ''))
-    if (Number.isFinite(v) && v !== value) set(clamp(v))
+    // strict: "4.00abc" is not a number, where parseFloat would read 4
+    const text = draft.trim().replace(',', '.')
+    const bare = unit.trim() && text.endsWith(unit.trim()) ? text.slice(0, -unit.trim().length).trim() : text
+    const v = bare === '' ? NaN : Number(bare)
+    if (!Number.isFinite(v)) {
+      if (draft.trim() && draft.trim() !== shown) flash('Enter a number')
+      return
+    }
+    const limited = clamp(v)
+    if (limited !== v) flash(`Limited to ${min.toFixed(digits)}–${max.toFixed(digits)}${unit}`)
+    if (limited !== value) set(limited)
   }
 
   function onkeydown(e: KeyboardEvent) {
@@ -75,25 +97,36 @@
       if (to !== undefined) set(to)
     }}
   />
+  <span class="num-wrap">
   <input
     class="num"
+    class:limited={!!notice}
     type="text"
     inputmode="decimal"
     spellcheck="false"
     aria-label={label}
     {disabled}
     value={editing ? draft : shown}
-    onfocus={(e) => {
+    onfocus={async (e) => {
       editing = true
       draft = value.toFixed(digits)
       const field = e.currentTarget
-      // select after the value swap so the whole number is replaced by typing
-      requestAnimationFrame(() => field.select())
+      // select once the value has swapped, so typing replaces the whole number
+      await tick()
+      field.select()
+      selectOnMouseUp = true
+    }}
+    onmouseup={(e) => {
+      // the mouse-up that ends the focusing click would put the caret down and drop the selection
+      if (selectOnMouseUp) e.preventDefault()
+      selectOnMouseUp = false
     }}
     oninput={(e) => (draft = e.currentTarget.value)}
     onblur={commit}
     {onkeydown}
   />
+  {#if notice}<span class="notice" role="status">{notice}</span>{/if}
+  </span>
 </label>
 
 <style>
@@ -111,6 +144,31 @@
   .num:hover:not(:disabled) {
     border-color: var(--line);
     cursor: text;
+  }
+
+  .num-wrap {
+    position: relative;
+  }
+
+  .num.limited {
+    border-color: var(--error);
+  }
+
+  /* under the field, right-aligned with it, over whatever row follows */
+  .notice {
+    position: absolute;
+    top: calc(100% + 3px);
+    right: 0;
+    z-index: 5;
+    padding: 3px 7px;
+    white-space: nowrap;
+    font-size: 11px;
+    color: var(--text);
+    background: var(--panel-2);
+    border: 1px solid var(--error);
+    border-radius: 4px;
+    box-shadow: 0 4px 12px rgb(0 0 0 / 0.35);
+    pointer-events: none;
   }
 
   .num:focus {
