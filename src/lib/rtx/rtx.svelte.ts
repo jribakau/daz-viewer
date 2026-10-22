@@ -101,8 +101,12 @@ function qualityParameters(s: Settings): Record<string, unknown> {
     ptMaxDepth: s.rtxMaxBounces,
     ptMaxFrames: s.rtxMaxFrames,
     dlssInputSize: s.rtxDlssInput,
-    dlssPreset: s.rtxDlssPreset,
   }
+}
+
+/** Sent on its own: a renderer built before `dlssPreset` existed rejects a whole batch that contains it. */
+function presetParameter(s: Settings): Record<string, unknown> {
+  return { dlssPreset: s.rtxDlssPreset }
 }
 
 /**
@@ -407,6 +411,7 @@ class RtxState {
       if (!this.running) return
       // any change restarts from DLSS: the image changes, and refining converges it again
       void this.set({ ...qualityParameters(app.settings), ...this.interact() }).catch((e) => console.warn('[rtx]', e))
+      void this.set(presetParameter(app.settings)).catch(() => console.warn('[rtx] this renderer build has no dlssPreset; rebuild it (pnpm rtx:build)'))
       if (p.rtxMaxPixels !== undefined) this.resize(...this.size)
       // the skin model changes materials and textures: a new export
       if (p.rtxSkinMode !== undefined) {
@@ -618,6 +623,7 @@ class RtxState {
       cameraString: cameraString(viewer),
       ...dofParameters(viewer),
     })
+    await this.set(presetParameter(app.settings)).catch(() => console.warn('[rtx] this renderer build has no dlssPreset; rebuild it (pnpm rtx:build)'))
     for (const [name, value] of Object.entries(OPTIONAL_PARAMETERS)) {
       await this.set({ [name]: value }).catch(() => console.warn(`[rtx] this renderer build has no ${name}; rebuild it (pnpm rtx:build) for the current look`))
     }
