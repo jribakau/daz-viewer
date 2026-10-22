@@ -265,13 +265,19 @@ fn status_of(app: &AppHandle, guard: &Option<Session>) -> RtxStatus {
     }
 }
 
+/// Looks for the renderer's executable on disk, so it runs on a blocking thread.
 #[tauri::command]
-pub fn rtx_status(app: AppHandle, rtx: State<'_, Rtx>) -> RtxStatus {
-    let mut guard = rtx.0.lock().unwrap();
-    if !guard.as_mut().is_some_and(alive) {
-        *guard = None;
-    }
-    status_of(&app, &guard)
+pub async fn rtx_status(app: AppHandle, rtx: State<'_, Rtx>) -> Result<RtxStatus, String> {
+    let shared = Arc::clone(&rtx.0);
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut guard = shared.lock().unwrap();
+        if !guard.as_mut().is_some_and(alive) {
+            *guard = None;
+        }
+        status_of(&app, &guard)
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 /// Starts the renderer headless on `scene` (a .gltf/.glb) with a `width`x`height` viewport and
@@ -286,7 +292,7 @@ pub async fn rtx_start(
     height: u32,
     args: Option<Vec<String>>,
 ) -> Result<RtxStatus, String> {
-    rtx_stop(rtx.clone());
+    stop_in_background(Arc::clone(&rtx.0)).await;
     let exe = locate(&app).ok_or("RTX renderer not built. See native/README.md.")?;
     let port = free_port()?;
     let stream_port = free_port()?;
@@ -347,7 +353,7 @@ pub async fn rtx_start(
     let sid = match waited {
         Ok(sid) => sid,
         Err(e) => {
-            rtx_stop(rtx.clone());
+            stop_in_background(Arc::clone(&rtx.0)).await;
             return Err(e);
         }
     };
@@ -413,13 +419,14 @@ pub async fn rtx_stream_get(rtx: State<'_, Rtx>, path: String) -> Result<String,
 
 /// Folder for the exported scene and environment handed to the renderer (app cache dir).
 #[tauri::command]
-pub fn rtx_scratch_dir(app: AppHandle) -> Result<String, String> {
-    Ok(scratch(&app)?.to_string_lossy().replace('\\', "/"))
+pub async fn rtx_scratch_dir(app: AppHandle) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || Ok(scratch(&app)?.to_string_lossy().replace('\\', "/"))).await.map_err(|e| e.to_string())?
 }
 
-#[tauri::command]
-pub fn rtx_stop(rtx: State<'_, Rtx>) {
-    if let Some(mut s) = rtx.0.lock().unwrap().take() {
+/// Stops the renderer, asking it to shut down first. Waits up to about five seconds, so it runs on
+/// a blocking thread, never on the main one (the window would freeze for as long).
+fn stop_session(shared: &Mutex<Option<Session>>) {
+    if let Some(mut s) = shared.lock().unwrap().take() {
         if alive(&mut s) {
             // ask nicely first so DLSS/NGX shuts down cleanly
             let _ = mcp_tool(&s.agent, s.port, s.mcp_session.as_deref(), "nvpro_shutdown", json!({}), Duration::from_secs(2));
@@ -431,6 +438,16 @@ pub fn rtx_stop(rtx: State<'_, Rtx>) {
         }
         let _ = s.child.wait();
     }
+}
+
+async fn stop_in_background(shared: Arc<Mutex<Option<Session>>>) {
+    let _ = tauri::async_runtime::spawn_blocking(move || stop_session(&shared)).await;
+}
+
+#[tauri::command]
+pub async fn rtx_stop(rtx: State<'_, Rtx>) -> Result<(), String> {
+    stop_in_background(Arc::clone(&rtx.0)).await;
+    Ok(())
 }
 
 #[cfg(test)]

@@ -32,6 +32,7 @@ impl RefCache {
         self.map.lock().unwrap().retain(|id, _| ids.contains(id));
     }
 
+    #[cfg(test)]
     pub fn len(&self) -> usize {
         self.map.lock().unwrap().len()
     }

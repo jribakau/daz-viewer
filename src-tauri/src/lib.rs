@@ -1,5 +1,6 @@
 pub mod installer;
 mod library;
+mod placement;
 mod protocol;
 mod refcache;
 mod rtx;
@@ -46,35 +47,46 @@ fn settings_path(app: &AppHandle) -> PathBuf {
     app.path().app_config_dir().unwrap_or_else(|_| PathBuf::from(".")).join("settings.json")
 }
 
+// Commands that touch the disk are async and run on a blocking thread: a sync command runs on the
+// main thread, and a slow or sleeping drive (or a network share) would freeze the window.
+
 #[tauri::command]
-fn get_settings(app: AppHandle) -> Settings {
-    let path = settings_path(&app);
-    let Ok(text) = fs::read_to_string(&path) else { return Settings::default() };
-    serde_json::from_str(&text).unwrap_or_else(|e| {
-        // the defaults would be written over it by the next save: keep what it held
-        let kept = settings_file::set_aside(&path);
-        eprintln!("settings.json is unreadable ({e}); {}, starting from the defaults", kept.map_or_else(|| "it could not be kept".into(), |p| format!("kept as {}", p.display())));
-        Settings::default()
+async fn get_settings(app: AppHandle) -> Settings {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = settings_path(&app);
+        let Ok(text) = fs::read_to_string(&path) else { return Settings::default() };
+        serde_json::from_str(&text).unwrap_or_else(|e| {
+            // the defaults would be written over it by the next save: keep what it held
+            let kept = settings_file::set_aside(&path);
+            eprintln!("settings.json is unreadable ({e}); {}, starting from the defaults", kept.map_or_else(|| "it could not be kept".into(), |p| format!("kept as {}", p.display())));
+            Settings::default()
+        })
     })
+    .await
+    .unwrap_or_default()
 }
 
 #[tauri::command]
-fn set_settings(app: AppHandle, settings: Settings) -> Result<(), String> {
-    let path = settings_path(&app);
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    settings_file::write_atomic(&path, &serde_json::to_vec_pretty(&settings).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+async fn set_settings(app: AppHandle, settings: Settings) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = settings_path(&app);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        settings_file::write_atomic(&path, &serde_json::to_vec_pretty(&settings).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn mount_root(roots: State<'_, Roots>, path: String) -> Result<String, String> {
-    roots.mount(Path::new(&path))
+async fn mount_root(app: AppHandle, path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<Roots>().mount(Path::new(&path))).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn list_dir(path: String) -> Result<Vec<library::DirEntry>, String> {
-    library::list_dir(Path::new(&path))
+async fn list_dir(path: String) -> Result<Vec<library::DirEntry>, String> {
+    tauri::async_runtime::spawn_blocking(move || library::list_dir(Path::new(&path))).await.map_err(|e| e.to_string())?
 }
 
 /// Indexes every image under `path`, cached per folder for the session. Used to find the
@@ -129,18 +141,25 @@ async fn write_file(request: tauri::ipc::Request<'_>) -> Result<(), String> {
 /// Absolute path of the project's `samples/` folder when running from the repo, so the app
 /// can offer the downloaded test models.
 #[tauri::command]
-fn samples_dir() -> Option<String> {
-    let cwd = std::env::current_dir().ok()?;
-    [cwd.join("samples"), cwd.join("../samples")]
-        .into_iter()
-        .find(|p| p.is_dir())
-        .and_then(|p| dunce::canonicalize(p).ok())
-        .map(|p| p.to_string_lossy().into_owned())
+async fn samples_dir() -> Option<String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let cwd = std::env::current_dir().ok()?;
+        [cwd.join("samples"), cwd.join("../samples")]
+            .into_iter()
+            .find(|p| p.is_dir())
+            .and_then(|p| dunce::canonicalize(p).ok())
+            .map(|p| p.to_string_lossy().into_owned())
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 #[tauri::command]
-fn mount_roots(roots: State<'_, Roots>, paths: Vec<String>) -> Result<String, String> {
-    roots.mount_all(&paths.iter().map(PathBuf::from).collect::<Vec<_>>())
+async fn mount_roots(app: AppHandle, paths: Vec<String>) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<Roots>().mount_all(&paths.iter().map(PathBuf::from).collect::<Vec<_>>()))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 // ------------------------------------------------------------ installed assets
@@ -165,11 +184,15 @@ struct InstallLock(Mutex<()>);
 
 /// The installed-content library folder, created if missing.
 #[tauri::command]
-fn assets_dir(app: AppHandle) -> Result<String, String> {
-    let dir = asset_store(&app).library();
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let canon = dunce::canonicalize(&dir).map_err(|e| e.to_string())?;
-    Ok(canon.to_string_lossy().replace('\\', "/"))
+async fn assets_dir(app: AppHandle) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = asset_store(&app).library();
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let canon = dunce::canonicalize(&dir).map_err(|e| e.to_string())?;
+        Ok(canon.to_string_lossy().replace('\\', "/"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[derive(Serialize)]
@@ -316,7 +339,12 @@ async fn texture_cache_clear(app: AppHandle) -> Result<(), String> {
 /// Dedicated memory of the largest hardware GPU, in bytes, for the texture budget. WebGPU
 /// doesn't tell pages how much memory the card has.
 #[tauri::command]
-fn gpu_memory() -> Option<u64> {
+async fn gpu_memory() -> Option<u64> {
+    // the adapter enumeration can take a while: a blocking thread, not the main one
+    tauri::async_runtime::spawn_blocking(gpu_memory_blocking).await.ok().flatten()
+}
+
+fn gpu_memory_blocking() -> Option<u64> {
     #[cfg(windows)]
     {
         use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE};

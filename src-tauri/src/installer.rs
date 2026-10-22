@@ -8,6 +8,7 @@
 //! so uninstalling removes exactly those (unless another package also installed them).
 //! Extraction runs bsdtar (Windows ships it as `System32\tar.exe`) or 7-Zip.
 
+use crate::placement::{prune_empty, Placement};
 use crate::refcache::RefCache;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -304,19 +305,32 @@ impl Run<'_> {
             self.records.retain(|r| r.id != old.id);
         }
         let library = self.store.library();
+        // a failure from here to the record leaves the library as it was: files without a record
+        // are ones Uninstall cannot find
+        let mut placement = Placement::new(&library);
         for (src, rel) in files {
-            place(&src, &library.join(&rel), staged).map_err(|e| format!("{rel}: {e}"))?;
+            if let Err(e) = placement.place(&src, &rel, staged) {
+                placement.undo();
+                return Err(format!("{rel}: {e}"));
+            }
             pkg.files.push(rel);
         }
         pkg.installed_at = iso_now();
-        fs::create_dir_all(self.store.records_dir()).map_err(|e| e.to_string())?;
-        let json = serde_json::to_vec_pretty(&pkg).map_err(|e| e.to_string())?;
-        fs::write(self.store.record_file(&pkg.id), json).map_err(|e| e.to_string())?;
+        if let Err(e) = write_record(self.store, &pkg) {
+            placement.undo();
+            return Err(e);
+        }
         (self.report)(&format!("Installed {} ({} files)", pkg.name, pkg.files.len()));
         self.summary.installed.push(Installed { id: pkg.id.clone(), name: pkg.name.clone(), files: pkg.files.len() });
         self.records.push(pkg);
         Ok(())
     }
+}
+
+fn write_record(store: &Store, pkg: &Package) -> Result<(), String> {
+    fs::create_dir_all(store.records_dir()).map_err(|e| e.to_string())?;
+    let json = serde_json::to_vec_pretty(pkg).map_err(|e| e.to_string())?;
+    fs::write(store.record_file(&pkg.id), json).map_err(|e| e.to_string())
 }
 
 /// Deletes a package's files, keeping any that another installed package also lists.
@@ -341,12 +355,7 @@ fn remove_package(store: &Store, records: &[Package], pkg: &Package) -> Result<(
             d = dir.parent();
         }
     }
-    // deepest first so parents empty out before we reach them; non-empty folders just fail
-    let mut dirs: Vec<PathBuf> = dirs.into_iter().collect();
-    dirs.sort_by_key(|d| std::cmp::Reverse(d.components().count()));
-    for d in dirs {
-        let _ = fs::remove_dir(d);
-    }
+    prune_empty(&dirs.into_iter().collect::<Vec<_>>());
     let _ = fs::remove_file(store.record_file(&pkg.id));
     Ok(())
 }
@@ -515,16 +524,6 @@ fn safe_rel(rel: &str) -> Option<String> {
         }
     }
     (!parts.is_empty()).then(|| parts.join("/"))
-}
-
-fn place(src: &Path, dest: &Path, move_file: bool) -> std::io::Result<()> {
-    if let Some(parent) = dest.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    if move_file && fs::rename(src, dest).is_ok() {
-        return Ok(());
-    }
-    fs::copy(src, dest).map(|_| ())
 }
 
 fn file_name(p: &Path) -> String {
@@ -709,6 +708,30 @@ mod tests {
         fs::create_dir_all(&genesis).unwrap();
         fs::write(genesis.join("Genesis9.dsf"), "{}").unwrap();
         assert_eq!(missing_dependencies(&pkgs[0], &store.library(), &[store.library()]), vec!["data/Vendor/Shared/Morph.dsf".to_string()]);
+    }
+
+    /// An install that cannot write its record leaves nothing behind: files without a record are
+    /// ones Uninstall cannot find.
+    #[test]
+    fn a_failed_install_leaves_no_files_behind() {
+        let dir = std::env::temp_dir().join("fv installer rollback test");
+        let _ = fs::remove_dir_all(&dir);
+        let src = dir.join("My Hair");
+        fs::create_dir_all(src.join("People/Genesis 9/Hair")).unwrap();
+        fs::write(src.join("People/Genesis 9/Hair/Buns.duf"), "{}").unwrap();
+        fs::create_dir_all(src.join("data/Vendor")).unwrap();
+        fs::write(src.join("data/Vendor/Buns.dsf"), "{}").unwrap();
+
+        let store = Store::new(dir.join("assets"));
+        // a file where the records folder belongs: the record cannot be written
+        fs::create_dir_all(dir.join("assets")).unwrap();
+        fs::write(dir.join("assets/.installer"), "in the way").unwrap();
+        let s = store.install(std::slice::from_ref(&src), Options::default(), &mut |_| {});
+        assert!(s.installed.is_empty(), "{s:?}");
+        assert_eq!(s.failed.len(), 1, "{s:?}");
+        let left: Vec<_> = walkdir::WalkDir::new(store.library()).into_iter().filter_map(Result::ok).filter(|e| e.file_type().is_file()).collect();
+        assert!(left.is_empty(), "files left behind: {left:?}");
+        assert!(!store.library().join("People").exists() && !store.library().join("data").exists());
     }
 
     #[test]
