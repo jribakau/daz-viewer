@@ -4,8 +4,8 @@
 import type * as THREE from 'three/webgpu'
 
 export type Edit =
-  /** Factor edits on these materials (colour, roughness, skin sliders...). */
-  | { type: 'material'; materials: THREE.Material[] }
+  /** Factor edits on these materials (colour, roughness, skin sliders...). `shadows: false`: none of them reaches the shadow pass. */
+  | { type: 'material'; materials: THREE.Material[]; shadows?: boolean }
   /** `visible` changed on these objects. */
   | { type: 'visibility'; objects: THREE.Object3D[] }
   /** Local position / rotation / scale changed on these objects. */

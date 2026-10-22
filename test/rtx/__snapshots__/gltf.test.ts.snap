@@ -32,9 +32,9 @@ exports[`glTF materials > Body for the RTX renderer 1`] = `
     },
     "KHR_materials_scatter": {
       "multiscatterColorFactor": [
-        0.6249849783051697,
-        0.38360379876958994,
-        0.23935325586034928,
+        0.6249849783,
+        0.3836037988,
+        0.2393532559,
       ],
       "scatterAnisotropy": 0,
       "scatterStrengthFactor": 1,
@@ -52,9 +52,9 @@ exports[`glTF materials > Body for the RTX renderer 1`] = `
     },
     "KHR_materials_volume": {
       "attenuationColor": [
-        0.5956388181864908,
-        0.49425782421450787,
-        0.36787944117144233,
+        0.5956388182,
+        0.4942578242,
+        0.3678794412,
       ],
       "attenuationDistance": 0.0007,
       "thicknessFactor": 1,
@@ -63,9 +63,9 @@ exports[`glTF materials > Body for the RTX renderer 1`] = `
   "name": "Body",
   "pbrMetallicRoughness": {
     "baseColorFactor": [
-      0.8937061446955328,
-      0.5502407549644106,
-      0.5254380440823254,
+      0.8937061447,
+      0.550240755,
+      0.5254380441,
       1,
     ],
     "baseColorTexture": {
@@ -306,9 +306,9 @@ exports[`glTF materials > Face PBR for the RTX renderer 1`] = `
     },
     "KHR_materials_scatter": {
       "multiscatterColorFactor": [
-        0.6249849783051697,
-        0.38360379876958994,
-        0.23935325586034928,
+        0.6249849783,
+        0.3836037988,
+        0.2393532559,
       ],
       "scatterAnisotropy": 0,
       "scatterStrengthFactor": 1,
@@ -326,9 +326,9 @@ exports[`glTF materials > Face PBR for the RTX renderer 1`] = `
     },
     "KHR_materials_volume": {
       "attenuationColor": [
-        0.5956388181864908,
-        0.49425782421450787,
-        0.36787944117144233,
+        0.5956388182,
+        0.4942578242,
+        0.3678794412,
       ],
       "attenuationDistance": 0.0007,
       "thicknessFactor": 1,
@@ -342,9 +342,9 @@ exports[`glTF materials > Face PBR for the RTX renderer 1`] = `
   },
   "pbrMetallicRoughness": {
     "baseColorFactor": [
-      0.8937061446955328,
-      0.6592733890571768,
-      0.607020570235794,
+      0.8937061447,
+      0.6592733891,
+      0.6070205702,
       1,
     ],
     "baseColorTexture": {
@@ -412,9 +412,9 @@ exports[`glTF materials > Face for the RTX renderer 1`] = `
     },
     "KHR_materials_scatter": {
       "multiscatterColorFactor": [
-        0.21093906745387692,
-        0.054019127157586055,
-        0.029330630619744724,
+        0.2109390675,
+        0.05401912716,
+        0.02933063062,
       ],
       "scatterAnisotropy": 0.25,
       "scatterStrengthFactor": 1,
@@ -424,9 +424,9 @@ exports[`glTF materials > Face for the RTX renderer 1`] = `
     },
     "KHR_materials_volume": {
       "attenuationColor": [
-        0.40076190349477203,
-        0.4098920273006627,
-        0.36787944117144233,
+        0.4007619035,
+        0.4098920273,
+        0.3678794412,
       ],
       "attenuationDistance": 0.0012,
       "thicknessFactor": 1,
@@ -440,9 +440,9 @@ exports[`glTF materials > Face for the RTX renderer 1`] = `
   },
   "pbrMetallicRoughness": {
     "baseColorFactor": [
-      0.7690532926442799,
-      0.4381207358748782,
-      0.3610987587231147,
+      0.7690532926,
+      0.4381207359,
+      0.3610987587,
       1,
     ],
     "baseColorTexture": {
@@ -474,9 +474,9 @@ exports[`glTF materials > Fingernails for a file 1`] = `
   "name": "Fingernails",
   "pbrMetallicRoughness": {
     "baseColorFactor": [
-      0.8275708303589313,
-      0.7484141034940687,
-      0.6738595407271817,
+      0.8275708304,
+      0.7484141035,
+      0.6738595407,
       1,
     ],
     "metallicFactor": 0,
@@ -491,8 +491,8 @@ exports[`glTF materials > Fingernails for the RTX renderer 1`] = `
     "KHR_materials_scatter": {
       "multiscatterColorFactor": [
         1,
-        0.8900054069910848,
-        0.7874122893910657,
+        0.890005407,
+        0.7874122894,
       ],
       "scatterAnisotropy": -0.8,
       "scatterStrengthFactor": 1,
@@ -520,9 +520,9 @@ exports[`glTF materials > Fingernails for the RTX renderer 1`] = `
   "name": "Fingernails",
   "pbrMetallicRoughness": {
     "baseColorFactor": [
-      0.8275708303589313,
-      0.7484141034940687,
-      0.6738595407271817,
+      0.8275708304,
+      0.7484141035,
+      0.6738595407,
       1,
     ],
     "metallicFactor": 0,
@@ -568,9 +568,9 @@ exports[`glTF materials > Forearm for the RTX renderer 1`] = `
     },
     "KHR_materials_scatter": {
       "multiscatterColorFactor": [
-        0.6249849783051697,
-        0.38360379876958994,
-        0.23935325586034928,
+        0.6249849783,
+        0.3836037988,
+        0.2393532559,
       ],
       "scatterAnisotropy": 0,
       "scatterStrengthFactor": 1,
@@ -588,9 +588,9 @@ exports[`glTF materials > Forearm for the RTX renderer 1`] = `
     },
     "KHR_materials_volume": {
       "attenuationColor": [
-        0.5956388181864908,
-        0.49425782421450787,
-        0.36787944117144233,
+        0.5956388182,
+        0.4942578242,
+        0.3678794412,
       ],
       "attenuationDistance": 0.0007,
       "thicknessFactor": 1,
@@ -604,9 +604,9 @@ exports[`glTF materials > Forearm for the RTX renderer 1`] = `
   },
   "pbrMetallicRoughness": {
     "baseColorFactor": [
-      0.8937061446955328,
-      0.6592733890571768,
-      0.607020570235794,
+      0.8937061447,
+      0.6592733891,
+      0.6070205702,
       1,
     ],
     "baseColorTexture": {
@@ -641,9 +641,9 @@ exports[`glTF materials > Hair for a file 1`] = `
   "name": "Hair",
   "pbrMetallicRoughness": {
     "baseColorFactor": [
-      0.07323895587043372,
-      0.033104766565152086,
-      0.01002282557165656,
+      0.07323895587,
+      0.03310476657,
+      0.01002282557,
       1,
     ],
     "baseColorTexture": {
@@ -677,9 +677,9 @@ exports[`glTF materials > Hair for the RTX renderer 1`] = `
   "name": "Hair",
   "pbrMetallicRoughness": {
     "baseColorFactor": [
-      0.07323895587043372,
-      0.033104766565152086,
-      0.01002282557165656,
+      0.07323895587,
+      0.03310476657,
+      0.01002282557,
       1,
     ],
     "baseColorTexture": {
@@ -732,9 +732,9 @@ exports[`glTF materials > Head PBR for the RTX renderer 1`] = `
     },
     "KHR_materials_scatter": {
       "multiscatterColorFactor": [
-        0.16537148696382253,
-        0.03154968878467379,
-        0.015628323711466052,
+        0.165371487,
+        0.03154968878,
+        0.01562832371,
       ],
       "scatterAnisotropy": 0.2,
       "scatterStrengthFactor": 1,
@@ -752,9 +752,9 @@ exports[`glTF materials > Head PBR for the RTX renderer 1`] = `
     },
     "KHR_materials_volume": {
       "attenuationColor": [
-        0.49748150932512664,
-        0.4276110107929778,
-        0.36787944117144233,
+        0.4974815093,
+        0.4276110108,
+        0.3678794412,
       ],
       "attenuationDistance": 0.0014,
       "thicknessFactor": 1,
@@ -763,9 +763,9 @@ exports[`glTF materials > Head PBR for the RTX renderer 1`] = `
   "name": "Head PBR",
   "pbrMetallicRoughness": {
     "baseColorFactor": [
-      0.8152426341154239,
-      0.5307264359431081,
-      0.4766278459879131,
+      0.8152426341,
+      0.5307264359,
+      0.476627846,
       1,
     ],
     "baseColorTexture": {
@@ -798,9 +798,9 @@ exports[`glTF materials > Legs for a file 1`] = `
   },
   "pbrMetallicRoughness": {
     "baseColorFactor": [
-      0.7874122893910657,
-      0.6038273388475408,
-      0.4479884124320571,
+      0.7874122894,
+      0.6038273388,
+      0.4479884124,
       1,
     ],
     "baseColorTexture": {
@@ -821,9 +821,9 @@ exports[`glTF materials > Legs for the RTX renderer 1`] = `
     },
     "KHR_materials_scatter": {
       "multiscatterColorFactor": [
-        0.6249849783051697,
-        0.38360379876958994,
-        0.23935325586034928,
+        0.6249849783,
+        0.3836037988,
+        0.2393532559,
       ],
       "scatterAnisotropy": 0,
       "scatterStrengthFactor": 1,
@@ -841,9 +841,9 @@ exports[`glTF materials > Legs for the RTX renderer 1`] = `
     },
     "KHR_materials_volume": {
       "attenuationColor": [
-        0.5956388181864908,
-        0.49425782421450787,
-        0.36787944117144233,
+        0.5956388182,
+        0.4942578242,
+        0.3678794412,
       ],
       "attenuationDistance": 0.0007,
       "thicknessFactor": 1,
@@ -857,9 +857,9 @@ exports[`glTF materials > Legs for the RTX renderer 1`] = `
   },
   "pbrMetallicRoughness": {
     "baseColorFactor": [
-      0.7874122893910657,
-      0.5360659656921412,
-      0.3945202228735032,
+      0.7874122894,
+      0.5360659657,
+      0.3945202229,
       1,
     ],
     "baseColorTexture": {
@@ -875,9 +875,9 @@ exports[`glTF materials > Legs for the RTX renderer 1`] = `
 exports[`glTF materials > Panel for a file 1`] = `
 {
   "emissiveFactor": [
-    1.2493116507476145,
-    0.8570804666349428,
-    0.4979075800867184,
+    1.249311651,
+    0.8570804666,
+    0.4979075801,
   ],
   "emissiveTexture": {
     "slot": "plain(PanelE.jpg)",
@@ -896,9 +896,9 @@ exports[`glTF materials > Panel for a file 1`] = `
   "name": "Panel",
   "pbrMetallicRoughness": {
     "baseColorFactor": [
-      0.033104766565152086,
-      0.033104766565152086,
-      0.033104766565152086,
+      0.03310476657,
+      0.03310476657,
+      0.03310476657,
       1,
     ],
     "metallicFactor": 0,
@@ -910,9 +910,9 @@ exports[`glTF materials > Panel for a file 1`] = `
 exports[`glTF materials > Panel for the RTX renderer 1`] = `
 {
   "emissiveFactor": [
-    1.2493116507476145,
-    0.8570804666349428,
-    0.4979075800867184,
+    1.249311651,
+    0.8570804666,
+    0.4979075801,
   ],
   "emissiveTexture": {
     "slot": "plain(PanelE.jpg)",
@@ -934,9 +934,9 @@ exports[`glTF materials > Panel for the RTX renderer 1`] = `
   "name": "Panel",
   "pbrMetallicRoughness": {
     "baseColorFactor": [
-      0.033104766565152086,
-      0.033104766565152086,
-      0.033104766565152086,
+      0.03310476657,
+      0.03310476657,
+      0.03310476657,
       1,
     ],
     "metallicFactor": 0,
@@ -960,9 +960,9 @@ exports[`glTF materials > Shirt for a file 1`] = `
   "name": "Shirt",
   "pbrMetallicRoughness": {
     "baseColorFactor": [
-      0.6038273388475408,
-      0.6038273388475408,
-      0.7874122893910657,
+      0.6038273388,
+      0.6038273388,
+      0.7874122894,
       1,
     ],
     "baseColorTexture": {
@@ -994,9 +994,9 @@ exports[`glTF materials > Shirt for the RTX renderer 1`] = `
   "name": "Shirt",
   "pbrMetallicRoughness": {
     "baseColorFactor": [
-      0.6038273388475408,
-      0.6038273388475408,
-      0.7874122893910657,
+      0.6038273388,
+      0.6038273388,
+      0.7874122894,
       1,
     ],
     "baseColorTexture": {
@@ -1028,9 +1028,9 @@ exports[`glTF materials > Teeth for a file 1`] = `
   "name": "Teeth",
   "pbrMetallicRoughness": {
     "baseColorFactor": [
-      0.8900054069910848,
-      0.8900054069910848,
-      0.8275708303589313,
+      0.890005407,
+      0.890005407,
+      0.8275708304,
       1,
     ],
     "metallicFactor": 0,
@@ -1046,7 +1046,7 @@ exports[`glTF materials > Teeth for the RTX renderer 1`] = `
       "multiscatterColorFactor": [
         1,
         1,
-        0.8900054069910848,
+        0.890005407,
       ],
       "scatterAnisotropy": -0.8,
       "scatterStrengthFactor": 1,
@@ -1074,9 +1074,9 @@ exports[`glTF materials > Teeth for the RTX renderer 1`] = `
   "name": "Teeth",
   "pbrMetallicRoughness": {
     "baseColorFactor": [
-      0.8900054069910848,
-      0.8900054069910848,
-      0.8275708303589313,
+      0.890005407,
+      0.890005407,
+      0.8275708304,
       1,
     ],
     "metallicFactor": 0,
@@ -1143,9 +1143,9 @@ exports[`glTF materials > Torso PBR for the RTX renderer 1`] = `
     },
     "KHR_materials_scatter": {
       "multiscatterColorFactor": [
-        0.6249849783051697,
-        0.38360379876958994,
-        0.23935325586034928,
+        0.6249849783,
+        0.3836037988,
+        0.2393532559,
       ],
       "scatterAnisotropy": 0,
       "scatterStrengthFactor": 1,
@@ -1160,9 +1160,9 @@ exports[`glTF materials > Torso PBR for the RTX renderer 1`] = `
     },
     "KHR_materials_volume": {
       "attenuationColor": [
-        0.5956388181864908,
-        0.49425782421450787,
-        0.36787944117144233,
+        0.5956388182,
+        0.4942578242,
+        0.3678794412,
       ],
       "attenuationDistance": 0.0007,
       "thicknessFactor": 1,
@@ -1240,9 +1240,9 @@ exports[`glTF materials > Torso for the RTX renderer 1`] = `
     },
     "KHR_materials_scatter": {
       "multiscatterColorFactor": [
-        0.6249849783051697,
-        0.38360379876958994,
-        0.23935325586034928,
+        0.6249849783,
+        0.3836037988,
+        0.2393532559,
       ],
       "scatterAnisotropy": 0,
       "scatterStrengthFactor": 1,
@@ -1260,9 +1260,9 @@ exports[`glTF materials > Torso for the RTX renderer 1`] = `
     },
     "KHR_materials_volume": {
       "attenuationColor": [
-        0.5956388181864908,
-        0.49425782421450787,
-        0.36787944117144233,
+        0.5956388182,
+        0.4942578242,
+        0.3678794412,
       ],
       "attenuationDistance": 0.0007,
       "thicknessFactor": 1,
@@ -1276,9 +1276,9 @@ exports[`glTF materials > Torso for the RTX renderer 1`] = `
   },
   "pbrMetallicRoughness": {
     "baseColorFactor": [
-      0.8724473736346394,
-      0.6687930474592343,
-      0.5911280668686122,
+      0.8724473736,
+      0.6687930475,
+      0.5911280669,
       1,
     ],
     "baseColorTexture": {
@@ -1317,9 +1317,9 @@ exports[`glTF materials > live edit keeps factors and drops textures 1`] = `
     },
     "KHR_materials_scatter": {
       "multiscatterColorFactor": [
-        0.6249849783051697,
-        0.38360379876958994,
-        0.23935325586034928,
+        0.6249849783,
+        0.3836037988,
+        0.2393532559,
       ],
       "scatterAnisotropy": 0,
       "scatterStrengthFactor": 1,
@@ -1338,9 +1338,9 @@ exports[`glTF materials > live edit keeps factors and drops textures 1`] = `
     },
     "KHR_materials_volume": {
       "attenuationColor": [
-        0.5956388181864908,
-        0.49425782421450787,
-        0.36787944117144233,
+        0.5956388182,
+        0.4942578242,
+        0.3678794412,
       ],
       "attenuationDistance": 0.0007,
       "thicknessFactor": 1,
@@ -1351,9 +1351,9 @@ exports[`glTF materials > live edit keeps factors and drops textures 1`] = `
   },
   "pbrMetallicRoughness": {
     "baseColorFactor": [
-      0.8937061446955328,
-      0.6592733890571768,
-      0.607020570235794,
+      0.8937061447,
+      0.6592733891,
+      0.6070205702,
       1,
     ],
     "metallicFactor": 0,
@@ -1365,9 +1365,9 @@ exports[`glTF materials > live edit keeps factors and drops textures 1`] = `
 exports[`glTF materials > volume skin walks with Iray's own albedo and reach, and leaves through the skin map 1`] = `
 {
   "attenuationColor": [
-    0.40076190349477203,
-    0.4098920273006627,
-    0.36787944117144233,
+    0.4007619035,
+    0.4098920273,
+    0.3678794412,
   ],
   "attenuationDistance": 0.0012,
   "thicknessFactor": 1,
@@ -1377,9 +1377,9 @@ exports[`glTF materials > volume skin walks with Iray's own albedo and reach, an
 exports[`glTF materials > volume skin walks with Iray's own albedo and reach, and leaves through the skin map 2`] = `
 {
   "multiscatterColorFactor": [
-    0.21093906745387692,
-    0.054019127157586055,
-    0.029330630619744724,
+    0.2109390675,
+    0.05401912716,
+    0.02933063062,
   ],
   "scatterAnisotropy": 0.25,
   "scatterStrengthFactor": 1,

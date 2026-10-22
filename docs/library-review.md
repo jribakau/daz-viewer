@@ -53,8 +53,6 @@ code until the benchmark measures them.
 
 ### Real-time viewer
 
-- **Unneeded shadow redraws** — S. `requestRender` redraws the 4096² shadow map by default, so
-  selection, streamed texture swaps and material edits do too. Pass `shadows: false` for those.
 - **The idle viewer keeps drawing** — M. `IDLE_HEARTBEAT_MS` draws a full frame each second and
   the loop never stops; `streamer.tick` walks the scene every 250 ms. Stop the loop when idle and
   restart it from `requestRender` and the controls.
@@ -182,6 +180,7 @@ Measured on 4 cores unless noted; details are in the commit messages.
 | Items put on in RTX | Only the item is exported and merged (`vk_gltf_add_scene`, `eMergeAppend`: textures kept, only the item's read) | Headless renderer on lavapipe: a vertex edit survives the merge, the item renders under its parent |
 | Benchmark regression gate | `bench/gate.mjs`: a run reduces to a snapshot (medians and final images); `--check` fails on times worse than a relative margin and floor, on any change in bytes, texture memory or request counts, on page errors, and on pictures that moved | Judging logic covered by `test/benchGate.test.ts` (11 tests); not yet run end to end on real baselines, so margins in `ruleFor` are untuned |
 | Morph driver per file | Lazy morph files mark the driver dirty (`MorphSet.runDriver`); it runs once when the last in-flight file lands, or after 100 ms if more keep arriving (a run can start further loads), and before an awaited `ensureLoaded` resolves | `test/morphs/driverCoalesce.test.ts`: 40 files arriving together ran the driver 40 times before, once now |
+| Shadow redraws | `requestRender` flags the 4096² shadow map unless the change can't reach it (`src/lib/viewer/shadows.ts`): selection, sun edits (the sun flags its own map), skin sliders, and material edits that leave opacity, cutout mode, sidedness and the alpha map alone no longer redraw it; texture swaps do only for a material's alpha map | `test/viewer/shadows.test.ts`. The saved redraws were not counted in a browser run, and a hair cutout's shadow follows its alpha map as before |
 | Edits during an RTX reload | Held and replayed against the new scene (`RtxSync.pause`), instead of dropped | — |
 | RTX export texture lookups | Every material's texture slots resolved at once (`beforeParse`), not one round trip at a time | — |
 | `write_file` | Runs on a blocking worker, not the main thread | — |

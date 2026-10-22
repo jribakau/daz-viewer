@@ -73,7 +73,8 @@ export interface StreamStats {
 
 const entries = new Map<THREE.Texture, Entry>()
 let budget = 4 * 2 ** 30
-let changed: (() => void) | null = null
+/** Told when streaming changed what is drawn; `texture` is the one whose levels were swapped. */
+let changed: ((texture?: THREE.Texture) => void) | null = null
 /** Bytes other renderers hold for the same textures, by renderer. */
 const held = new Map<string, number>()
 
@@ -437,7 +438,7 @@ export class TextureStreamer {
     private renderer: THREE.WebGPURenderer,
     private camera: THREE.PerspectiveCamera,
     private root: THREE.Object3D,
-    onChange: () => void,
+    onChange: (texture?: THREE.Texture) => void,
   ) {
     changed = onChange
   }
@@ -618,7 +619,7 @@ export class TextureStreamer {
     t.mipmaps = mipmaps
     t.image = { width: mipmaps[0].width, height: mipmaps[0].height }
     t.needsUpdate = true
-    changed?.()
+    changed?.(t)
   }
 
   dispose() {

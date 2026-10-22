@@ -10,6 +10,8 @@ import { CASES } from '../materials/surfaces'
 /** Slots as readable text, textures by name. */
 function readable(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(readable)
+  // the last digit of a float depends on the platform's math library
+  if (typeof value === 'number') return Number(value.toPrecision(10))
   if (!value || typeof value !== 'object') return value
   const o = value as Record<string, unknown>
   if ('slot' in o) {

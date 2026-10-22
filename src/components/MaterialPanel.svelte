@@ -5,6 +5,7 @@
   import Slider from './Slider.svelte'
   import { isSkin, readSkin, writeSkin, createSkinMaterial, type SkinParams } from '../lib/materials/skin'
   import { materialTextures } from '../lib/viewer/Textures'
+  import { shadowKey } from '../lib/viewer/shadows'
   import { surfaceOf } from '../lib/materials/surface'
   import { inspectorValues, recordEdits } from '../lib/materials/edits'
 
@@ -56,21 +57,24 @@
   // the real-time material is edited directly; a DAZ surface records the change too, so the
   // RTX material and the GLB export (both derived from the surface) follow
   function edit(fn: (m: PM) => void, needsUpdate = false) {
+    let shadows = false
     for (const m of targets() as PM[]) {
       const before = surfaceOf(m) ? inspectorValues(m) : null
+      const cast = shadowKey(m)
       fn(m)
+      if (shadowKey(m) !== cast) shadows = true
       if (before) recordEdits(m, before, inspectorValues(m))
       if (needsUpdate) m.needsUpdate = true
     }
     tick++
-    app.viewer?.materialsChanged()
-    edits.emit({ type: 'material', materials: targets() })
+    app.viewer?.materialsChanged({ shadows })
+    edits.emit({ type: 'material', materials: targets(), shadows })
   }
 
   function editSkin(p: Partial<SkinParams>) {
     for (const m of targets()) if (isSkin(m)) writeSkin(m, p)
     tick++
-    edits.emit({ type: 'material', materials: targets() })
+    edits.emit({ type: 'material', materials: targets(), shadows: false })
   }
 
   function replaceMaterial(from: THREE.Material, to: THREE.Material) {

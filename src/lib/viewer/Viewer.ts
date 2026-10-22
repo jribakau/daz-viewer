@@ -22,6 +22,7 @@ import { Animator } from '../anim/Animator'
 import { disposeObject, texturesSettled } from './Textures'
 import { TextureStreamer, atlasNeedsMoreDetail, type StreamStats } from './TextureStreamer'
 import { edits, type Edit } from '../state/edits'
+import { isAlphaMap, movesShadows, redrawsShadows } from './shadows'
 import { defaultView, defaultCamera, VIEW_DIRECTIONS, type ViewOptions, type CameraOptions, type ViewName, type DisplayMode, type CameraBookmark } from './view'
 import type { LoadedModel } from '../loaders'
 
@@ -291,7 +292,7 @@ export class Viewer {
 
     this.scene.add(this.modelRoot)
     this.modelRoot.name = 'Model'
-    this.streamer = new TextureStreamer(renderer, this.camera, this.modelRoot, () => this.requestRender())
+    this.streamer = new TextureStreamer(renderer, this.camera, this.modelRoot, (t) => this.requestRender({ shadows: !t || isAlphaMap(this.modelRoot, t) }))
     this.lighting = new Lighting(this.scene)
 
     this.floor = new THREE.Mesh(
@@ -341,7 +342,7 @@ export class Viewer {
     this.resizeObserver.observe(canvas.parentElement ?? canvas)
     this.resize()
 
-    this.unsubscribeEdits = edits.on(() => this.requestRender())
+    this.unsubscribeEdits = edits.on((e) => this.requestRender({ shadows: movesShadows(e) }))
     canvas.addEventListener('pointerdown', this.onPointerDown)
     canvas.addEventListener('pointerup', this.onPointerUp)
     renderer.setAnimationLoop(this.frame)
@@ -384,7 +385,7 @@ export class Viewer {
    */
   requestRender(opts: { cameraOnly?: boolean; shadows?: boolean } = {}) {
     this.lastChange = performance.now()
-    if (!opts.cameraOnly && opts.shadows !== false && this.lighting) this.lighting.sun.shadow.needsUpdate = true
+    if (redrawsShadows(opts) && this.lighting) this.lighting.sun.shadow.needsUpdate = true
   }
 
   // ---------------------------------------------------------------- pipeline
@@ -726,8 +727,9 @@ export class Viewer {
     }, 250)
   }
 
-  materialsChanged() {
-    this.requestRender()
+  /** `shadows: false` when the edit can't reach the shadow pass (not opacity, cutout or sidedness). */
+  materialsChanged(opts: { shadows?: boolean } = {}) {
+    this.requestRender(opts)
     if (this.mode === 'pathtrace') this.pathTrace?.updateMaterials()
   }
 
@@ -1091,7 +1093,8 @@ export class Viewer {
       this.scene.add(this.selection)
       this.updateSelectionBox()
     }
-    this.requestRender()
+    // the outline casts no shadow
+    this.requestRender({ shadows: false })
   }
 
   /** Fits the selection box to the selected mesh's current pose, from a vertex sample when the pose is new. */

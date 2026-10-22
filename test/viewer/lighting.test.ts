@@ -7,6 +7,7 @@ import * as THREE from 'three/webgpu'
 import { Lighting } from '../../src/lib/viewer/Lighting'
 import { decodeEnvironment } from '../../src/lib/workers/decode'
 
+vi.stubGlobal('location', { search: '' }) // Lighting reads the page's query string
 vi.mock('../../src/lib/workers/decode', () => ({ decodeEnvironment: vi.fn() }))
 
 /** A figure-like box: 0.5 wide, 1.8 tall, standing on y = 0 away from the origin. */
