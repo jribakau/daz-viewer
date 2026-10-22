@@ -62,8 +62,6 @@ code until the benchmark measures them.
 - **The morph panel** — M. Not virtualized ("Show more" adds 300 sliders), and `Sidebar.svelte`
   remounts it on every tab switch, losing filter and scroll. Reuse `virtualGrid.ts` as a list and
   keep its state in `app`.
-- **The previous model's path-tracer data stays** — S. `setModel` doesn't release `pathTrace`'s
-  bakes, BVHs and atlas until the next path trace capture.
 - **glTF / FBX morphs with normal deltas rebuild in full** — M. `MorphSet.flush` takes the
   `rebuild()` path every tick; `REBUILD_EVERY` also forces one mid-drag.
 
@@ -181,6 +179,7 @@ Measured on 4 cores unless noted; details are in the commit messages.
 | Benchmark regression gate | `bench/gate.mjs`: a run reduces to a snapshot (medians and final images); `--check` fails on times worse than a relative margin and floor, on any change in bytes, texture memory or request counts, on page errors, and on pictures that moved | Judging logic covered by `test/benchGate.test.ts` (11 tests); not yet run end to end on real baselines, so margins in `ruleFor` are untuned |
 | Morph driver per file | Lazy morph files mark the driver dirty (`MorphSet.runDriver`); it runs once when the last in-flight file lands, or after 100 ms if more keep arriving (a run can start further loads), and before an awaited `ensureLoaded` resolves | `test/morphs/driverCoalesce.test.ts`: 40 files arriving together ran the driver 40 times before, once now |
 | Shadow redraws | `requestRender` flags the 4096² shadow map unless the change can't reach it (`src/lib/viewer/shadows.ts`): selection, sun edits (the sun flags its own map), skin sliders, and material edits that leave opacity, cutout mode, sidedness and the alpha map alone no longer redraw it; texture swaps do only for a material's alpha map | `test/viewer/shadows.test.ts`. The saved redraws were not counted in a browser run, and a hair cutout's shadow follows its alpha map as before |
+| Path tracer data of the old model | `setModel` releases `pathTrace` (bakes, BVHs, atlas, and the atlas's share of the texture budget) when the view is in raster mode and not building; path tracing re-captures on its own | `test/viewer/releasePathTrace.test.ts`. The memory freed was not measured. A tracer released during a build in raster mode is not handled: it stays until the next switch |
 | Edits during an RTX reload | Held and replayed against the new scene (`RtxSync.pause`), instead of dropped | — |
 | RTX export texture lookups | Every material's texture slots resolved at once (`beforeParse`), not one round trip at a time | — |
 | `write_file` | Runs on a blocking worker, not the main thread | — |

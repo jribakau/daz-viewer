@@ -596,6 +596,7 @@ export class Viewer {
       disposeObject(this.model.root)
     }
     this.model = model
+    this.releasePathTrace()
     this.collectParts()
     if (model) {
       this.modelRoot.add(model.root)
@@ -819,6 +820,19 @@ export class Viewer {
         if (!this.disposed && this.ptDirty && this.mode === 'pathtrace') this.buildPathTrace()
       }
     })
+  }
+
+  /**
+   * Lets go of the path tracer's capture of the model that just left: its baked meshes, BVHs and
+   * atlas (which also counts against the texture budget). Switching to path tracing makes a new
+   * one. Not while path tracing, which re-captures on its own, nor during a build, which holds it.
+   */
+  private releasePathTrace() {
+    if (!this.pathTrace || this.building || this.mode === 'pathtrace') return
+    this.pathTrace.dispose()
+    this.pathTrace = null
+    this.lastPt = null
+    this.ptDirty = true
   }
 
   /** The path tracer has nothing left to do: target reached and denoised, or paused. */
