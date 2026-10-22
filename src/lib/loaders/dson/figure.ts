@@ -27,11 +27,14 @@ import { MorphSet, type MorphFollower } from '../../morphs/MorphSet'
 import { DsonStore, MissingFileError, parseRef, channelValue, vec3Channel, type Json } from './parse'
 import { baseProductFor, isBaseFigureFile, productsFor } from './products'
 import { describePreset, PresetFileError } from './presets'
-import { buildGeometry, copyDsonMesh, parseUvSet, setHiddenPolygons, type DsonMesh, type UvSet } from './geometry'
+import { buildGeometry, copyDsonMesh, parseUvSet, ribbonWidths, setHiddenPolygons, widenRibbons, type DsonMesh, type UvSet } from './geometry'
+import { hasRows } from './rows'
+import { norm } from '../../materials/parse/dson'
 import { buildRig, applySkin, type Rig, type JointData } from './skin'
 import { collectChannels, collectImages, buildMaterial, materialKey, type Channel, type TextureGetter } from './materials'
 import { morphsFromDoc, loadMorphFile, drivenMorphs, groupFromPath, HIDDEN_MORPH, type FigureMesh } from './morphs'
 import { followerFor, parseGraft, parseRigidity, type Graft, type Rigidity } from './follow'
+import { buildDforce, simulationKind } from './dforce'
 import { matchBone } from '../../wardrobe/fit/bones'
 import { conformTargetOf } from '../../wardrobe/fit/generation'
 import { footChannels, type FootChannel } from '../../wardrobe/fit/heel'
@@ -323,10 +326,24 @@ export async function loadDson(req: LoadRequest, ctx: LoadContext): Promise<RawL
 
   // Node definitions resolve concurrently (their files are prefetched above); groups and rigs
   // are then made in file order, parents before children.
+  /** DAZ's node Visible switch, off in the scene file: a hidden helper such as a strand hair's growth cap. */
+  const hiddenNode = (node: Json): boolean => {
+    for (const e of (node?.extra ?? []) as Json[])
+      for (const c of (e?.channels ?? []) as Json[]) {
+        const ch = c?.channel ?? c
+        if (ch?.id === 'Visible') return (ch.current_value ?? ch.value) === false
+      }
+    return false
+  }
+  /** Why nodes were skipped, for the error when none could be built. */
+  const skipped: string[] = []
   const skip = (node: Json, e: unknown) => {
     console.warn(e)
     // missing files are reported once, together, after every node has been tried
-    if (!(e instanceof MissingFileError)) warn(`Skipped ${node.label ?? node.id}: ${(e as Error).message}`)
+    if (e instanceof MissingFileError) return
+    const reason = `${node.label ?? node.id}: ${(e as Error)?.message ?? String(e)}`
+    skipped.push(reason)
+    warn(`Skipped ${reason}`)
   }
   const defs = await Promise.all(
     nodes.map(async (node) => {
@@ -493,7 +510,7 @@ export async function loadDson(req: LoadRequest, ctx: LoadContext): Promise<RawL
       item.meshes.push(r.mesh)
       // skinned to a skeleton of its own: it conforms, so it follows the body's shape too
       if (r.figureMesh) itemParts.push({ item, fm: r.figureMesh, conforms: !!(rig && r.bones), graft: r.graft, rigidity: r.rigidity, defFile })
-      if (r.figureMesh && !r.figureMesh.dson.dsonTris.length) warn(`${group.name} has no polygons (dForce strand hair?), so it isn't drawn`)
+      if (r.figureMesh && !r.figureMesh.dson.fullIndex.length) warn(`${group.name} has no polygons or strands, so it isn't drawn`)
     }
   })
   checkpoint()
@@ -519,7 +536,12 @@ export async function loadDson(req: LoadRequest, ctx: LoadContext): Promise<RawL
       const uvUri: string | undefined = mine.find((m) => typeof m.uv_set === 'string')?.uv_set ?? geo.default_uv_set
       const geometryKey = `${gres.file}#${geo.id}`
       const cacheable = type !== 'figure'
-      const shared = cacheable && !morphOwners.has(node.id) && !morphOwners.has(g.id)
+      // a dynamic surface is never the shared cache entry: the drape writes its own cage
+      const simKind = simulationKind(doc, gres.doc, node.id, String(g.id ?? ''))
+      const dynamic = simKind === 'dynamic' || simKind === 'addon'
+      // strand ribbons are widened per instance, from that instance's materials
+      const strands = !hasRows(geo.polylist?.values) && hasRows(geo.polyline_list?.values)
+      const shared = cacheable && !dynamic && !strands && !morphOwners.has(node.id) && !morphOwners.has(g.id)
       const cacheKey = `${geometryKey}|${uvUri ?? ''}`
       // DSON marks SubD meshes; others (strand hair cards, props modelled as polygons) stay as they are
       const level = geo.type === 'subdivision_surface' ? Math.max(0, Math.min(3, req.subdivision ?? 0)) : 0
@@ -547,6 +569,8 @@ export async function loadDson(req: LoadRequest, ctx: LoadContext): Promise<RawL
         }
         dm = await build
       }
+      // copyDsonMesh aliases basePositions with the cache. A dynamic instance keeps its own.
+      if (dynamic) dm.basePositions = dm.basePositions.slice()
 
       // materials, one per polygon material group
       const libMaterials = (gres.doc.material_library ?? []) as Json[]
@@ -583,6 +607,20 @@ export async function loadDson(req: LoadRequest, ctx: LoadContext): Promise<RawL
           })
         }),
       )
+      if (dm.ribbon) {
+        const spacing = dm.ribbon.spacing
+        widenRibbons(
+          dm,
+          materials.map((m) => {
+            const ch = m.userData.dsonChannels as Map<string, Channel> | undefined
+            const width = (name: string) => {
+              const v = ch?.get(norm(name))?.value
+              return typeof v === 'number' ? v : null
+            }
+            return ribbonWidths(width('Line Start Width'), width('Line End Width'), spacing)
+          }),
+        )
+      }
 
       // skin binding lives in the geometry's file, keyed to the geometry id
       const skinMod = rig
@@ -596,10 +634,22 @@ export async function loadDson(req: LoadRequest, ctx: LoadContext): Promise<RawL
 
       const mesh = bones ? new THREE.SkinnedMesh(dm.geometry, materials) : new THREE.Mesh(dm.geometry, materials)
       mesh.name = geo.label ?? geo.name ?? g.id
+      // the node's own mesh only: its children (a strand hair conforming to a hidden growth cap) stay
+      if (hiddenNode(node)) mesh.visible = false
       mesh.userData.recomputeNormals = dm.recomputeNormals
       mesh.userData.dsonMesh = dm
       // surface names by material slot, which material presets address
       mesh.userData.dsonSurfaces = dm.materialGroups
+      if (simKind) {
+        const mats = Array.isArray(materials) ? materials : [materials]
+        const overrides = new Map<string, Map<string, Channel>>()
+        dm.materialGroups.forEach((name, i) => {
+          const ch = mats[i]?.userData?.dsonChannels as Map<string, Channel> | undefined
+          if (ch) overrides.set(name, ch)
+        })
+        const dforce = buildDforce(doc, gres.doc, node.id, String(g.id ?? ''), geo, overrides)
+        if (dforce) mesh.userData.dforce = dforce
+      }
       // morphs only ever target unshared geometry
       out.push({
         mesh,
@@ -860,7 +910,10 @@ export async function loadDson(req: LoadRequest, ctx: LoadContext): Promise<RawL
   timer.mark('pose rig')
 
   const missing = [...store.missing]
-  if (!built) throw new Error(missing.length ? missingMessage(root.name, missing) : 'No geometry could be built from this file.')
+  if (!built) {
+    if (missing.length) throw new Error(missingMessage(root.name, missing))
+    throw new Error(skipped.length ? `No geometry could be built from this file. ${skipped.slice(0, 3).join('; ')}` : 'No geometry could be built from this file.')
+  }
   if (missing.length) warn(missingMessage(root.name, missing))
   const mainRig = mainNode ? rigOf.get(mainNode) : undefined
   const figure: DsonFigure | null = !attach && mainNode && mainRig && body ? { library, group: instanceGroups.get(mainNode)!, rig: mainRig, body } : null

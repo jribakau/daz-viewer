@@ -9,6 +9,8 @@ import type { DsonMesh } from '../../loaders/dson/geometry'
 import type { JointData, Rig } from '../../loaders/dson/skin'
 import { bindToSurface, type BindSurface } from '../../loaders/dson/bind'
 import { meshWorker } from '../../workers/mesh'
+import type { MorphSet } from '../../morphs/MorphSet'
+import { isSimulated } from '../../loaders/dson/dforce'
 import { loadBaseCage } from './bases'
 import { planLeaders, type BoneRef } from './bones'
 import { pushOut, smoothCorrection } from './collide'
@@ -34,6 +36,8 @@ export interface FitEnv {
   figureFolder: string
   figure: DsonFigure
   library: AssetSource | undefined
+  /** The figure's morphs, so a fit that lands after they were captured updates their base. */
+  morphs?: MorphSet
 }
 
 function boneRefs(item: DsonItem): BoneRef[] {
@@ -60,19 +64,25 @@ function meshOf(mesh: THREE.Mesh): DsonMesh | null {
   return (mesh.userData.dsonMesh as DsonMesh | undefined) ?? null
 }
 
-async function writeCage(dm: DsonMesh, positions: Float32Array) {
-  if (positions.length !== dm.basePositions.length) return
+async function writeCage(mesh: THREE.Mesh, positions: Float32Array, morphs?: MorphSet) {
+  const dm = meshOf(mesh)
+  if (!dm || positions.length !== dm.basePositions.length) return
+  // a new array: copyDsonMesh shares basePositions with the cached cage, and this must not
+  const kept = positions.slice()
   const copy = positions.slice()
   const out = await meshWorker.call('shiftCage', { key: dm.meshKey, positions: copy }, [copy.buffer])
   const pos = dm.geometry.attributes.position as THREE.BufferAttribute
   const arr = pos.array as Float32Array
   if (arr.length !== out.delta.length) return
-  dm.basePositions.set(positions)
+  dm.basePositions = kept
   for (let i = 0; i < arr.length; i++) arr[i] += out.delta[i]
   pos.needsUpdate = true
   dm.geometry.computeBoundingBox()
   dm.geometry.computeBoundingSphere()
   dm.recomputeNormals()
+  // absorb() may already have snapshotted this buffer. The same delta has to land in that base,
+  // or the next morph rebuild puts the pre-fit shape back.
+  morphs?.shiftBase(mesh, out.delta)
 }
 
 function limbsOf(dm: DsonMesh): Int16Array {
@@ -156,9 +166,10 @@ export async function fitItem(item: DsonItem, env: FitEnv): Promise<FitDetail | 
           itemFilter: limbFilter(base.limbs, itemLimbs),
         })
       }
-      positions = collide(positions, dm.dsonTris, bodySurface)
+      // a dynamic surface owns collision; baking the push into the cage would become its rest length
+      if (!isSimulated(mesh.userData.dforce)) positions = collide(positions, dm.dsonTris, bodySurface)
     }
-    await writeCage(dm, positions)
+    await writeCage(mesh, positions, env.morphs)
   }
 
   const how = base ? 'refitted to its skeleton and shape' : `refitted to its skeleton (the ${GENERATION_LABEL[source]} base figure isn't installed, so its shape wasn't matched)`

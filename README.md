@@ -59,7 +59,11 @@ It unpacks nested archives, installs Install Manager packages (`Manifest.dsx` + 
 
 Exporting FBX from DAZ Studio also works. Include morphs in the exporter's Morphs tab if you want sliders.
 
-**Not supported yet** in the native loader: HD morphs, DAZ's smoothing and collision modifiers (layered clothing can poke through the layer above it), dForce strand hair (only its cap is drawn), and DAZ Studio instances (node instances and scattered instance groups aren't drawn; the load warns).
+**Not supported yet** in the native loader: HD morphs, DAZ's smoothing modifier (layered clothing can still poke through the layer above it where it is not simulated), dForce strand hair as round strands (see below), and DAZ Studio instances (node instances and scattered instance groups aren't drawn; the load warns).
+
+Polygon dForce (a Dynamic Surface on clothing, hair cards, a cape or a drape) settles on the current pose. The asset's surface stiffness, density and influence map are read from the wearable, the cage is draped against the posed figure in a background job, and the result is kept as a hidden morph, so skinning and subdivision stay as they are. It runs when the item is worn and again after the pose or shape stops changing. The Scene tab's **dForce** checkbox turns that morph off, and **Resimulate** runs it again. It is this viewer's solver, so a preset reads as the same kind of fabric rather than a frame copied from DAZ Studio. Strand-based hair is not simulated.
+
+dForce strand hair (polylines with an OmniHair material) is drawn as flat ribbons along each strand, at the material's line widths and facing out from the head. Their colour follows OmniHair's melanin and dye mix, read back with a brightness fitted to DAZ's own preset thumbnails, and is averaged from root to tip. A texture on the strands' UV set does not reach the ribbons.
 
 ### Dressing a figure
 

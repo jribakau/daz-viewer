@@ -221,6 +221,56 @@ export class MorphSet {
     }
   }
 
+  /**
+   * Replaces one CPU target and rebuilds the buffer from the base. flush()'s usual path only adds
+   * weight differences, so writing new deltas into a live target would leave the old shape in place
+   * and a second apply would stack. The drape uses this.
+   */
+  replaceCpuTarget(name: string, mesh: THREE.Mesh, target: CpuMorphTarget, opts: Partial<MorphChannel> = {}) {
+    this.ensureCpu(mesh)
+    const st = this.cpu.get(mesh)!
+    const list = this.bindings.get(name)
+    const found = list?.find((b): b is CpuBinding => b.kind === 'cpu' && b.mesh === mesh)
+    if (!found) {
+      this.addCpuTarget(name, mesh, target, opts)
+    } else {
+      st.active.delete(found.target)
+      st.applied.delete(found.target)
+      found.target = target
+      const w = this.weightOf(name)
+      if (w !== 0) st.active.set(target, w)
+    }
+    st.sinceRebuild = REBUILD_EVERY
+    st.dirty = true
+    this.flush()
+    this.onChange?.([mesh])
+  }
+
+  /** Active CPU targets on `mesh`. `except` is skipped (the drape, while a new one is measured). */
+  cpuTargets(mesh: THREE.Mesh, except?: CpuMorphTarget | null): { target: CpuMorphTarget; weight: number }[] {
+    const st = this.cpu.get(mesh)
+    if (!st) return []
+    const out: { target: CpuMorphTarget; weight: number }[] = []
+    for (const [target, weight] of st.active) if (target !== except && weight !== 0) out.push({ target, weight })
+    return out
+  }
+
+  /** The CPU target bound to `name` on `mesh`, if that binding exists. */
+  cpuTarget(name: string, mesh: THREE.Mesh): CpuMorphTarget | null {
+    const found = this.bindings.get(name)?.find((b): b is CpuBinding => b.kind === 'cpu' && b.mesh === mesh)
+    return found?.target ?? null
+  }
+
+  /**
+   * Adds a render-space delta to the base a rebuild copies from. A fit writes the same delta into
+   * the position buffer; without this, the next rebuild puts the pre-fit base back.
+   */
+  shiftBase(mesh: THREE.Mesh, delta: Float32Array) {
+    const st = this.cpu.get(mesh)
+    if (!st || delta.length !== st.basePos.length) return
+    for (let i = 0; i < delta.length; i++) st.basePos[i] += delta[i]
+  }
+
   /** Registers a morph whose deltas are only read the first time it is set to a non-zero value. */
   addLazy(name: string, loader: LazyMorphLoader, opts: Partial<MorphChannel> = {}) {
     if (this.bindings.has(name) || this.lazy.has(name)) return

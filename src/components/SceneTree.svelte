@@ -153,6 +153,10 @@
     <div class="row head">
       <h3>Wearing</h3>
       <div class="row">
+        {#if w.dforce.active}
+          <label class="row muted" title="Drape clothing and hair cards on the current pose"><input type="checkbox" checked={w.dforce.enabled} onchange={(e) => { w.dforce.setEnabled(e.currentTarget.checked); app.bump() }} /> dForce</label>
+          <button class="ghost" onclick={() => w.dforce.resimulate()} title="Drape the dynamic surfaces on the pose again">Resimulate</button>
+        {/if}
         {#if worn.some(([k]) => k === 'Clothing')}<button class="ghost" onclick={() => takeOffAll('Clothing')} title="Take off all clothing">Undress</button>{/if}
         <button onclick={addItems} title="Open the Library to put on clothing, hair, anatomy or props">Add…</button>
       </div>

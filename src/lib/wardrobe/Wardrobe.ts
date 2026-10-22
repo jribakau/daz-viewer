@@ -16,6 +16,7 @@ import type { Json } from '../loaders/dson/parse'
 import { createLoadContext, disposeObject, downsizeTextures, materialTextures } from '../viewer/Textures'
 import { fixColorSpaces } from '../materials/convert'
 import { fitItem, type FitDetail } from './fit/fit'
+import { Dforce } from '../dforce/Dforce'
 import { retargetFootPose } from './fit/heel'
 
 export type ItemKind = 'Clothing' | 'Hair' | 'Anatomy' | 'Prop'
@@ -79,8 +80,17 @@ function kindOf(rel: string | null, item: DsonItem): ItemKind {
   return 'Clothing'
 }
 
+/** DSON node names from a mesh's node up through its parents, nearest first (as loadDson names the groups). */
+function nodeChain(mesh: THREE.Object3D): string[] {
+  const out: string[] = []
+  for (let o = mesh.parent; o; o = o.parent) if (typeof o.userData.dsonNode === 'string') out.push(o.userData.dsonNode)
+  return out
+}
+
 export class Wardrobe {
   items: WornItem[] = []
+  /** Drapes dynamic surfaces on the current pose. */
+  readonly dforce: Dforce
   private wears = 0
 
   constructor(
@@ -89,6 +99,7 @@ export class Wardrobe {
     /** The figure's folder under People, e.g. "Genesis 9": where its clothing lives in the library. */
     readonly figureFolder: string,
   ) {
+    this.dforce = new Dforce(() => ({ morphs: this.model.morphs, figure: this.figure, items: this.items }))
     for (const it of model.dson?.items ?? []) this.items.push(this.record(it, null))
   }
 
@@ -130,7 +141,7 @@ export class Wardrobe {
     let fitDetail: FitDetail | null = null
     const library = env.library ?? env.source
     for (const it of built) {
-      const detail = await fitItem(it, { rel, figureFolder: this.figureFolder, figure: this.figure, library })
+      const detail = await fitItem(it, { rel, figureFolder: this.figureFolder, figure: this.figure, library, morphs })
       unwanted()
       if (detail) fitDetail = detail
       for (const o of it.objects) {
@@ -156,6 +167,7 @@ export class Wardrobe {
     morphs.sort()
     this.items.push(...out)
     this.model.stats = modelStats(this.model.root)
+    this.dforce.poke()
     return { items: out, replaced, fit: total ? matched / total : 1, fitDetail, missingBones, warnings: loaded.warnings, textures: loaded.textures }
   }
 
@@ -198,6 +210,7 @@ export class Wardrobe {
   /** Takes an item off and frees what nothing else uses. */
   remove(item: WornItem) {
     if (!this.items.includes(item)) return
+    this.dforce.cancel()
     this.items = this.items.filter((i) => i !== item)
     const objects = item.objects.map((o) => o.object)
     for (const o of objects) o.removeFromParent()
@@ -209,6 +222,7 @@ export class Wardrobe {
     if (item.hiddenPolys) setHiddenPolygons(this.figure.body.dson, item.key, null)
     disposeUnused(objects, this.model.root)
     this.model.stats = modelStats(this.model.root)
+    this.dforce.poke()
   }
 
   setVisible(item: WornItem, visible: boolean): THREE.Object3D[] {
@@ -230,7 +244,7 @@ export class Wardrobe {
   async applyPreset(doc: Json, file: string, env: LoadEnv): Promise<PresetResult> {
     const anims = ((doc?.scene?.animations ?? []) as Json[]).filter((a) => typeof a?.url === 'string' && Array.isArray(a.keys) && a.keys.length)
     const valueOf = (a: Json) => a.keys[a.keys.length - 1]?.[1]
-    const matEdits: { node: string; material: string; channel: string; field: 'value' | 'image_file' | 'image'; value: unknown }[] = []
+    const matEdits: { node: string; chain: string[]; material: string; channel: string; field: 'value' | 'image_file' | 'image'; value: unknown }[] = []
     const morphEdits: { node: string; id: string; value: number }[] = []
     const rest: Json[] = []
     const dec = (s: string) => {
@@ -242,6 +256,30 @@ export class Wardrobe {
     }
     // "name://@selection", "name://@selection/Node:", "Node" -> "" (the selection) or the node name
     const nodeName = (s: string) => dec(s.replace(/^name:\/\/@selection\/?/, '').replace(/:$/, ''))
+    // The preset's own nodes: an animation addresses one by its id here, and the node names the
+    // loaded node it means, and its parent. Two nodes can share a name (a strand hair's hidden
+    // growth cap and its visible cap, one under the other), so the parents tell them apart.
+    const presetNodes = new Map<string, { name: string; parent: string }>()
+    for (const n of (doc?.scene?.nodes ?? []) as Json[]) {
+      if (typeof n?.id !== 'string') continue
+      const name = typeof n.url === 'string' && n.url.startsWith('name://') ? nodeName(n.url) : String(n.name ?? n.id)
+      presetNodes.set(n.id, { name, parent: typeof n.parent === 'string' ? dec(n.parent.replace(/^#/, '')) : '' })
+    }
+    /** The addressed node's name, then its parents' up to the selection; empty for the selection itself. */
+    const chainOf = (ref: string): string[] => {
+      const out: string[] = []
+      const seen = new Set<string>()
+      for (let id = dec(ref); id && !seen.has(id); ) {
+        seen.add(id)
+        const n = presetNodes.get(id)
+        const name = n ? n.name : nodeName(id)
+        if (!name) break
+        out.push(name)
+        if (!n) break
+        id = n.parent
+      }
+      return out
+    }
     for (const a of anims) {
       const url = a.url as string
       let m = /^(.*?)#materials\/([^:]+):\?(.+)$/.exec(url)
@@ -249,7 +287,8 @@ export class Wardrobe {
         const segs = m[3].split('/').map(dec)
         const [channel, field, extra] = segs[0] === 'extra' ? [segs[3], segs[4], segs[5]] : [segs[0], segs[1], segs[2]]
         if (channel && extra === undefined && (field === 'value' || field === 'image_file' || field === 'image')) {
-          matEdits.push({ node: nodeName(m[1]), material: dec(m[2]), channel, field, value: valueOf(a) })
+          const chain = chainOf(m[1])
+          matEdits.push({ node: chain[0] ?? '', chain, material: dec(m[2]), channel, field, value: valueOf(a) })
         }
         continue
       }
@@ -310,15 +349,19 @@ export class Wardrobe {
       collectImages(doc, images)
       const ctx = createLoadContext(this.figure.library, env.fallbacks, undefined, env.maxTextureSize)
       const tex = textureGetter(this.figure.library, ctx, env)
-      // per target and surface: the channel overrides, as a material definition collectChannels reads
-      const defs = new Map<WornItem | null, Map<string, Map<string, Json>>>()
+      // per target, node and surface: the channel overrides, as a material definition collectChannels reads
+      type NodeEdits = { chain: string[]; bySurface: Map<string, Map<string, Json>> }
+      const defs = new Map<WornItem | null, NodeEdits[]>()
       for (const e of matEdits) {
         const target = targetOf(e.node)
         if (target === undefined) continue
-        let bySurface = defs.get(target)
-        if (!bySurface) defs.set(target, (bySurface = new Map()))
-        let chans = bySurface.get(e.material)
-        if (!chans) bySurface.set(e.material, (chans = new Map()))
+        let list = defs.get(target)
+        if (!list) defs.set(target, (list = []))
+        const key = e.chain.join('/')
+        let entry = list.find((x) => x.chain.join('/') === key)
+        if (!entry) list.push((entry = { chain: e.chain, bySurface: new Map() }))
+        let chans = entry.bySurface.get(e.material)
+        if (!chans) entry.bySurface.set(e.material, (chans = new Map()))
         const c = chans.get(e.channel) ?? { id: e.channel }
         if (e.field === 'value') c.current_value = e.value
         else if (e.field === 'image_file') c.image_file = typeof e.value === 'string' ? e.value : ''
@@ -328,26 +371,42 @@ export class Wardrobe {
       }
       const replaced = new Set<THREE.Material>()
       const touched: THREE.Mesh[] = []
-      for (const [target, bySurface] of defs) {
+      for (const [target, list] of defs) {
+        const meshes = target ? target.meshes : figureMeshes
+        // the node names from each mesh's node up, as the preset spells them; an edit reaches the
+        // meshes whose names agree with its node's as far as both go, or every mesh when none does
+        const chainOfMesh = new Map(meshes.map((mesh) => [mesh, nodeChain(mesh)] as const))
+        const agrees = (chain: string[], mine: string[]) => chain.every((n, i) => i >= mine.length || mine[i] === n)
+        const reach = new Map(
+          list.map((x) => {
+            const hit = meshes.filter((mesh) => agrees(x.chain, chainOfMesh.get(mesh)!))
+            return [x, hit.length ? new Set(hit) : null] as const
+          }),
+        )
         const built = new Map<THREE.Material, Map<string, THREE.Material>>()
-        for (const mesh of target ? target.meshes : figureMeshes) {
+        for (const mesh of meshes) {
           const names = mesh.userData.dsonSurfaces as string[] | undefined
           if (!names || !Array.isArray(mesh.material)) continue
+          const mine = list.filter((x) => reach.get(x)?.has(mesh) ?? true)
           let changed = false
           const mats = mesh.material.map((old, i) => {
-            const chans = bySurface.get(names[i])
+            // every edit for this surface that reaches this mesh, later nodes over earlier
+            const parts = mine.filter((x) => x.bySurface.has(names[i]))
             const base = old.userData.dsonChannels as Map<string, Channel> | undefined
-            if (!chans || !base) return old
+            if (!parts.length || !base) return old
+            const chans = new Map<string, Json>()
+            for (const x of parts) for (const [k, c] of x.bySurface.get(names[i])!) chans.set(k, { ...chans.get(k), ...c })
             let perOld = built.get(old)
             if (!perOld) built.set(old, (perOld = new Map()))
-            let m = perOld.get(names[i])
+            const key = `${names[i]}|${parts.map((x) => list.indexOf(x)).join(',')}`
+            let m = perOld.get(key)
             if (!m) {
               const ch = new Map(base)
               collectChannels({ extra: [{ channels: [...chans.values()].map((c) => ({ channel: c })) }] }, ch, images, file)
               m = buildMaterial(names[i], ch, tex)
               m.userData.dsonChannels = ch
               resolveEmission(m, old, this.model.root)
-              perOld.set(names[i], m)
+              perOld.set(key, m)
               materials++
               // an image changes only through an image_file edit: the rest are numbers
               swaps.push({ from: old, to: m, sameImages: ![...chans.values()].some((c) => 'image_file' in c) })

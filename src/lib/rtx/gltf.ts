@@ -137,7 +137,7 @@ export function toGltf(s: Surface, opts: GltfOptions): GltfMaterial {
   out.pbrMetallicRoughness = pbr
   out.alphaMode = alphaMode
   if (alphaMode === 'MASK') out.alphaCutoff = 0.5
-  out.doubleSided = e.doubleSided ?? hashed
+  out.doubleSided = e.doubleSided ?? (hashed || !!s.twoSided)
 
   // normal: the normal map and the bump map together when a surface has both (glTF has one slot),
   // else whichever one it has. DAZ skin keeps pores in the bump map. All in glTF's convention for

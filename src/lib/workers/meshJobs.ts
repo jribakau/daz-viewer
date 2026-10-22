@@ -23,6 +23,21 @@ export interface MeshInput {
   overrides: Int32Array | null
   level: number
   boundary: BoundaryInterpolation
+  /** Polylines (strand hair), drawn as ribbons when the mesh has no polygons: `start`/`verts` like the polygons', a material per line. */
+  lines?: { start: Int32Array; verts: Int32Array; material: Int32Array } | null
+}
+
+/**
+ * Strand ribbons, per three.js vertex: the unit direction its edge of the ribbon lies in from the
+ * strand (the two edges are opposite), where along the strand it is (0 root, 1 tip) and its line's
+ * material. Built at zero width; the page widens them once the materials give the widths.
+ */
+export interface Ribbon {
+  side: Float32Array
+  along: Float32Array
+  material: Int32Array
+  /** Median distance between neighbouring roots, cm. */
+  spacing: number
 }
 
 export interface MeshOutput {
@@ -41,6 +56,7 @@ export interface MeshOutput {
   triPoly: Uint32Array
   fullIndex: Uint32Array
   refined: boolean
+  ribbon: Ribbon | null
   /** Bounds of the drawn positions: box min and max, and a sphere around the box's centre (as three computes them). */
   bounds: { min: [number, number, number]; max: [number, number, number]; radius: number }
 }
@@ -119,7 +135,20 @@ function build(m: MeshInput): MeshOutput {
   let renderCount: number
   let uvValues: Float32Array
   let refinement: Refinement | null = null
-  if (m.level > 0 && np) {
+  const strands = !np && m.lines && m.lines.start.length > 1 ? strandRibbons(m) : null
+  // a strand's material is its line's
+  const faceMaterial = strands ? m.lines!.material : m.polyMaterial
+  if (strands) {
+    refinement = strands.refinement
+    renderPositions = refineDense(refinement, m.positions, 3)
+    renderCount = refinement.vertexCount
+    faceCount = refinement.quadParent.length
+    faceStart = null
+    faceVerts = refinement.quads
+    faceUvs = refinement.quadValues
+    facePoly = refinement.quadParent
+    uvValues = refinement.values
+  } else if (m.level > 0 && np) {
     let maxUv = (m.uvs ? m.uvs.length / 2 : 0) - 1
     for (let k = 0; k < uvOfCorner.length; k++) if (uvOfCorner[k] > maxUv) maxUv = uvOfCorner[k]
     const values = new Float32Array((maxUv + 1) * 2)
@@ -194,12 +223,12 @@ function build(m: MeshInput): MeshOutput {
   const startOf = (f: number) => (faceStart ? faceStart[f] : f * 4)
   const sizeOf = (f: number) => (faceStart ? faceStart[f + 1] - faceStart[f] : 4)
   let materials = m.materialCount
-  for (let pi = 0; pi < np; pi++) if (m.polyMaterial[pi] >= materials) materials = m.polyMaterial[pi] + 1
+  for (let pi = 0; pi < faceMaterial.length; pi++) if (faceMaterial[pi] >= materials) materials = faceMaterial[pi] + 1
   const perMaterial = new Int32Array(materials)
   let triCount = 0
   for (let f = 0; f < faceCount; f++) {
     const n = Math.max(0, sizeOf(f) - 2)
-    const mat = m.polyMaterial[facePoly ? facePoly[f] : f]
+    const mat = faceMaterial[facePoly ? facePoly[f] : f]
     triCount += n
     if (mat >= 0) perMaterial[mat] += n
   }
@@ -217,7 +246,7 @@ function build(m: MeshInput): MeshOutput {
   let rt = 0
   for (let f = 0; f < faceCount; f++) {
     const pi = facePoly ? facePoly[f] : f
-    const mat = m.polyMaterial[pi]
+    const mat = faceMaterial[pi]
     const s = startOf(f), n = sizeOf(f)
     for (let k = 1; k + 1 < n; k++) {
       renderTris[rt++] = faceVerts[s]
@@ -234,6 +263,25 @@ function build(m: MeshInput): MeshOutput {
 
   const normal = new Float32Array(count * 3)
   weldNormals(position, renderIndex, firstSplit, renderTris, renderCount, normal)
+
+  // drawn vertex 2c is point c's edge on the -side, 2c + 1 on the +side
+  let ribbon: Ribbon | null = null
+  if (strands) {
+    const side = new Float32Array(count * 3)
+    const along = new Float32Array(count)
+    const material = new Int32Array(count)
+    for (let i = 0; i < count; i++) {
+      const rv = renderIndex[i]
+      const c = rv >> 1
+      const sign = rv & 1 ? 1 : -1
+      side[i * 3] = strands.side[c * 3] * sign
+      side[i * 3 + 1] = strands.side[c * 3 + 1] * sign
+      side[i * 3 + 2] = strands.side[c * 3 + 2] * sign
+      along[i] = strands.along[c]
+      material[i] = m.lines!.material[strands.line[c]]
+    }
+    ribbon = { side, along, material, spacing: strands.spacing }
+  }
 
   meshes.set(m.key, { positions: m.positions, dsonTris, refinement, renderIndex, firstSplit, nextSplit, renderTris, renderVertexCount: renderCount, dsonVertexCount: nv })
   // what the worker keeps is copied: the rest moves to the page
@@ -253,7 +301,174 @@ function build(m: MeshInput): MeshOutput {
     triPoly,
     fullIndex,
     refined: !!refinement,
+    ribbon,
   }
+}
+
+interface Strands {
+  /** Point c of the lines (`lines.verts[c]`) becomes drawn vertices 2c and 2c + 1. */
+  refinement: Refinement
+  /** Per point: the unit direction across the ribbon, root-to-tip position, and its line. */
+  side: Float32Array
+  along: Float32Array
+  line: Int32Array
+  spacing: number
+}
+
+/**
+ * Flat ribbons along polylines, as a one-level "refinement" that copies each line point into two
+ * drawn vertices. Everything refined from the cage (skin weights, morphs, fits) reaches both
+ * copies through it unchanged. A ribbon lies across the strand and the direction out from the
+ * roots' centre, so it lies flat on the hair's volume and faces outward like a card would. Its UVs
+ * are its own (across, along), so a texture on the file's UV set does not reach it.
+ */
+function strandRibbons(m: MeshInput): Strands {
+  const { start, verts } = m.lines!
+  const p = m.positions
+  const nv = p.length / 3
+  const nl = start.length - 1
+  const points = start[nl]
+  const ok = (c: number) => verts[c] >= 0 && verts[c] < nv
+  const rowStart = new Int32Array(points * 2 + 1)
+  const col = new Int32Array(points * 2)
+  for (let c = 0; c < points; c++) {
+    const v = ok(c) ? verts[c] : 0
+    col[c * 2] = col[c * 2 + 1] = v
+    rowStart[c * 2 + 1] = c * 2 + 1
+    rowStart[c * 2 + 2] = c * 2 + 2
+  }
+  const stencil = { rowStart, col, weight: new Float32Array(points * 2).fill(1), parentCount: nv }
+
+  let quadCount = 0
+  for (let l = 0; l < nl; l++) for (let c = start[l]; c + 1 < start[l + 1]; c++) if (ok(c) && ok(c + 1)) quadCount++
+  const quads = new Int32Array(quadCount * 4)
+  const quadParent = new Int32Array(quadCount)
+  const quadValues = new Int32Array(quadCount * 4)
+  let q = 0
+  for (let l = 0; l < nl; l++)
+    for (let c = start[l]; c + 1 < start[l + 1]; c++) {
+      if (!ok(c) || !ok(c + 1)) continue
+      const d = c + 1
+      quads.set([c * 2, c * 2 + 1, d * 2 + 1, d * 2], q * 4)
+      // one UV per drawn vertex (below), so the tangent frame runs along the strand
+      quadValues.set([c * 2, c * 2 + 1, d * 2 + 1, d * 2], q * 4)
+      quadParent[q++] = l
+    }
+
+  // the roots' centre, which a ribbon faces away from
+  let cx = 0, cy = 0, cz = 0, roots = 0
+  for (let l = 0; l < nl; l++) {
+    const c = start[l]
+    if (c >= start[l + 1] || !ok(c)) continue
+    cx += p[verts[c] * 3]
+    cy += p[verts[c] * 3 + 1]
+    cz += p[verts[c] * 3 + 2]
+    roots++
+  }
+  if (roots) {
+    cx /= roots
+    cy /= roots
+    cz /= roots
+  }
+
+  const side = new Float32Array(points * 3)
+  const along = new Float32Array(points)
+  const line = new Int32Array(points)
+  for (let l = 0; l < nl; l++) {
+    const s = start[l], e = start[l + 1]
+    let px = 0, py = 0, pz = 0, have = false
+    for (let c = s; c < e; c++) {
+      line[c] = l
+      along[c] = e - s > 1 ? (c - s) / (e - s - 1) : 0
+      if (!ok(c)) continue
+      const a = c > s && ok(c - 1) ? verts[c - 1] : verts[c]
+      const b = c + 1 < e && ok(c + 1) ? verts[c + 1] : verts[c]
+      const tx = p[b * 3] - p[a * 3], ty = p[b * 3 + 1] - p[a * 3 + 1], tz = p[b * 3 + 2] - p[a * 3 + 2]
+      const v = verts[c]
+      const rx = p[v * 3] - cx, ry = p[v * 3 + 1] - cy, rz = p[v * 3 + 2] - cz
+      let sx = ty * rz - tz * ry, sy = tz * rx - tx * rz, sz = tx * ry - ty * rx
+      let len = Math.hypot(sx, sy, sz)
+      const tl = Math.hypot(tx, ty, tz)
+      if (len < 1e-6 * tl * Math.hypot(rx, ry, rz) || len === 0) {
+        // the strand runs straight out from the centre here: keep the last direction, or take any across it
+        if (have) {
+          sx = px
+          sy = py
+          sz = pz
+        } else if (Math.abs(ty) < 0.9 * tl) {
+          sx = tz
+          sy = 0
+          sz = -tx
+        } else {
+          sx = 0
+          sy = -tz
+          sz = ty
+        }
+        len = Math.hypot(sx, sy, sz) || 1
+      }
+      sx /= len
+      sy /= len
+      sz /= len
+      side[c * 3] = px = sx
+      side[c * 3 + 1] = py = sy
+      side[c * 3 + 2] = pz = sz
+      have = true
+    }
+  }
+
+  // UVs across (0 on the -side edge, 1 on the +side) and along (0 root, 1 tip) the ribbon, not the
+  // file's: those are each strand's root on the scalp, the same all along it, which leaves no
+  // strand direction for an anisotropic highlight to follow
+  const values = new Float32Array(points * 4)
+  for (let c = 0; c < points; c++) {
+    values[c * 4 + 1] = along[c]
+    values[c * 4 + 2] = 1
+    values[c * 4 + 3] = along[c]
+  }
+
+  return {
+    refinement: { levels: [stencil], vertexCount: points * 2, quads, quadParent, quadValues, values },
+    side,
+    along,
+    line,
+    spacing: rootSpacing(p, verts, start, ok),
+  }
+}
+
+/** Median distance from each root to its nearest neighbour, on a grid of half-centimetre cells. */
+function rootSpacing(p: Float32Array, verts: Int32Array, start: Int32Array, ok: (c: number) => boolean): number {
+  const cell = 0.5
+  const grid = new Map<string, number[]>()
+  const roots: number[] = []
+  for (let l = 0; l + 1 < start.length; l++) {
+    const c = start[l]
+    if (c >= start[l + 1] || !ok(c)) continue
+    const v = verts[c]
+    roots.push(v)
+    const k = `${Math.floor(p[v * 3] / cell)},${Math.floor(p[v * 3 + 1] / cell)},${Math.floor(p[v * 3 + 2] / cell)}`
+    const list = grid.get(k)
+    if (list) list.push(v)
+    else grid.set(k, [v])
+  }
+  const found: number[] = []
+  for (const v of roots) {
+    const ix = Math.floor(p[v * 3] / cell), iy = Math.floor(p[v * 3 + 1] / cell), iz = Math.floor(p[v * 3 + 2] / cell)
+    let best = Infinity
+    for (let dx = -1; dx <= 1; dx++)
+      for (let dy = -1; dy <= 1; dy++)
+        for (let dz = -1; dz <= 1; dz++) {
+          for (const u of grid.get(`${ix + dx},${iy + dy},${iz + dz}`) ?? []) {
+            if (u === v) continue
+            const d = Math.hypot(p[u * 3] - p[v * 3], p[u * 3 + 1] - p[v * 3 + 1], p[u * 3 + 2] - p[v * 3 + 2])
+            // roots that share a point are one root drawn twice
+            if (d > 1e-5 && d < best) best = d
+          }
+        }
+    if (best < Infinity) found.push(best)
+  }
+  if (!found.length) return 0
+  found.sort((a, b) => a - b)
+  return found[found.length >> 1]
 }
 
 function stateOf(key: number): MeshState {

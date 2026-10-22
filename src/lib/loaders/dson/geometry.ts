@@ -18,7 +18,7 @@ import type { CpuMorphTarget } from '../../morphs/MorphSet'
 import { meshWorker, newMeshKey, holdMesh } from '../../workers/mesh'
 import { NormalWelder } from '../../workers/normals'
 import { uploadRange } from '../../morphs/upload'
-import type { CageDeltas } from '../../workers/meshJobs'
+import type { CageDeltas, Ribbon } from '../../workers/meshJobs'
 import { cell, rows } from './rows'
 
 export interface DsonMesh {
@@ -55,6 +55,8 @@ export interface DsonMesh {
   fullGroups: { start: number; count: number; materialIndex: number }[]
   /** Polygons hidden by geografts, per graft. */
   hidden: Map<string, ArrayLike<number>>
+  /** Strand hair drawn as ribbons: how to open them to width (widenRibbons). Null for polygon meshes. */
+  ribbon: Ribbon | null
   /**
    * Recomputes normals smoothly across UV seams from the current positions: all of them, or the
    * ones around the three.js vertices `moved`. Returns the range of three.js vertices written.
@@ -104,6 +106,8 @@ export async function buildGeometry(geo: Json, uvSet: UvSet | null, level = 0): 
     polyMaterial[pi] = cell(polys, pi, 1)
     polyVerts.set(polys.data.subarray(polys.start[pi] + 2, polys.start[pi + 1]), polyStart[pi])
   }
+  // strand hair: polylines in the same row layout, drawn as ribbons when there are no polygons
+  const lines = np ? null : linesOf(rows(geo.polyline_list?.values))
   const key = newMeshKey()
   const out = await meshWorker.call(
     'build',
@@ -118,9 +122,10 @@ export async function buildGeometry(geo: Json, uvSet: UvSet | null, level = 0): 
       overrides: uvSet ? uvSet.overrides.slice() : null,
       level,
       boundary: geo.edge_interpolation_mode === 'edges_and_corners' ? 'edges-and-corners' : 'edges',
+      lines,
     },
     // the typed arrays made here move to the worker; the UV set may be shared, so it is copied
-    [polyStart.buffer, polyVerts.buffer, polyMaterial.buffer],
+    [polyStart.buffer, polyVerts.buffer, polyMaterial.buffer, ...(lines ? [lines.start.buffer, lines.verts.buffer, lines.material.buffer] : [])],
   )
 
   const geometry = new THREE.BufferGeometry()
@@ -148,6 +153,7 @@ export async function buildGeometry(geo: Json, uvSet: UvSet | null, level = 0): 
     fullIndex: out.fullIndex,
     fullGroups: out.groups,
     hidden: new Map(),
+    ribbon: out.ribbon,
     recomputeNormals: () => null,
   }
   holdMesh(mesh, key)
@@ -158,6 +164,56 @@ export async function buildGeometry(geo: Json, uvSet: UvSet | null, level = 0): 
     geometry.boundingSphere = new THREE.Sphere(geometry.boundingBox.getCenter(new THREE.Vector3()), out.bounds.radius)
   }
   return mesh
+}
+
+function linesOf(t: ReturnType<typeof rows>): { start: Int32Array; verts: Int32Array; material: Int32Array } | null {
+  if (!t.count) return null
+  const start = new Int32Array(t.count + 1)
+  for (let l = 0; l < t.count; l++) start[l + 1] = start[l] + Math.max(0, t.start[l + 1] - t.start[l] - 2)
+  const verts = new Int32Array(start[t.count])
+  const material = new Int32Array(t.count)
+  for (let l = 0; l < t.count; l++) {
+    material[l] = cell(t, l, 1)
+    if (start[l + 1] > start[l]) verts.set(t.data.subarray(t.start[l] + 2, t.start[l + 1]), start[l])
+  }
+  return { start, verts, material }
+}
+
+/**
+ * A strand ribbon's root and tip width, cm. Line Start and End Width are DAZ's strand widths in
+ * mm, a real hair's 0.05 or so, and DAZ renders the file's strands at those widths as round
+ * tubes. A flat ribbon seen from all round covers 2/π of its width on average, so it is drawn π/2
+ * wider to cover what the tube does. Without an authored width, the median gap between
+ * neighbouring roots stands in.
+ */
+export function ribbonWidths(start: number | null, end: number | null, spacing: number): [number, number] {
+  const authored = start && start > 0 ? (start / 10) * (Math.PI / 2) : 0
+  const taper = start && start > 0 && end !== null && end >= 0 ? Math.min(1, end / start) : 0.5
+  const root = authored || spacing
+  return [root, root * taper]
+}
+
+/**
+ * Opens the zero-width ribbons the worker built to `widths[material]` (root, tip in cm), then
+ * welds normals across them. The cage, and everything refined from it, is untouched: the width
+ * lives only in the drawn positions, which morphs and fits move by deltas.
+ */
+export function widenRibbons(mesh: DsonMesh, widths: [number, number][]) {
+  const r = mesh.ribbon
+  if (!r) return
+  const pos = mesh.geometry.attributes.position as THREE.BufferAttribute
+  const arr = pos.array as Float32Array
+  for (let i = 0; i < r.along.length; i++) {
+    const [root, tip] = widths[r.material[i]] ?? widths[0] ?? [0.1, 0.05]
+    const half = (root + (tip - root) * r.along[i]) / 2
+    arr[i * 3] += r.side[i * 3] * half
+    arr[i * 3 + 1] += r.side[i * 3 + 1] * half
+    arr[i * 3 + 2] += r.side[i * 3 + 2] * half
+  }
+  pos.needsUpdate = true
+  mesh.recomputeNormals()
+  mesh.geometry.computeBoundingBox()
+  mesh.geometry.computeBoundingSphere()
 }
 
 /** A copy with its own vertex buffers, for an instance that morphs (CPU morphs edit them in place). */

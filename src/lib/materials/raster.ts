@@ -84,6 +84,7 @@ export function toRaster(s: Surface, from?: THREE.MeshStandardMaterial): THREE.M
     m.side = THREE.DoubleSide
     m.depthWrite = true
   }
+  if (s.twoSided) m.side = THREE.DoubleSide
   if (s.shader === 'preset' && s.kind === 'hair') {
     // FBX hair carries no sheen of its own; a little gives it its anisotropic shine
     m.sheen = 0.5

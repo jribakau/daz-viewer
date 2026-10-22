@@ -57,7 +57,9 @@ const white = () => new THREE.Color(1, 1, 1)
 
 /** Parses one surface's merged channels. */
 export function parseDsonSurface(name: string, ch: Map<string, Channel>, tex: TextureGetter): Surface {
-  const kind = classifySurface(name)
+  // OmniHair (strand hair): surfaces named Fine, Mid, Outer... are hair all the same
+  const omniHair = omniHairColor(ch)
+  const kind = omniHair ? 'hair' : classifySurface(name)
   // PBRSkin is a different shader from Iray Uber: it has per-layer enable switches, a detail and
   // a makeup layer, and its own dual-lobe parameters. Only it has these channels.
   const pbrSkin = !!find(ch, 'Specular Lobe 2 Roughness Mult', 'Detail Enable', 'Makeup Enable')
@@ -160,7 +162,8 @@ export function parseDsonSurface(name: string, ch: Map<string, Channel>, tex: Te
     name,
     kind,
     shader: pbrSkin ? 'pbrskin' : find(ch, 'Glossy Roughness', 'Translucency Weight', 'Metallic Weight') ? 'iray' : 'legacy',
-    base: { color: color(base) ?? white(), map: base?.image ? tex(base.image, true) : null },
+    // OmniHair's diffuse is only its viewport colour
+    base: omniHair ? { color: omniHair, map: null } : { color: color(base) ?? white(), map: base?.image ? tex(base.image, true) : null },
     opacity: { value: num(cut, 1), map: cut?.image ? tex(cut.image, false, { cutout: true }) : null },
     normal: normalMap ? { map: normalMap, strength: num(normalCh, 1) } : null,
     bump: bumpMap ? { map: bumpMap, strength: num(bumpCh, 1) } : null,
@@ -176,7 +179,51 @@ export function parseDsonSurface(name: string, ch: Map<string, Channel>, tex: Te
     makeup: pbrSkin && enabled('Makeup Enable') ? readMakeup(ch, tex) : null,
     // 0 is authored: the highlight stays round. Absent (null) is not the same thing.
     glossyAnisotropy: anisoCh ? THREE.MathUtils.clamp(num(anisoCh, 0), 0, 1) : null,
+    twoSided: !!omniHair,
   }
+}
+
+/** OmniHair's Melanin Presets, White to Black; the eighth, Custom, uses the Melanin slider. */
+const MELANIN_PRESETS = [0, 0.0025, 0.1, 0.175, 0.3, 0.65, 1]
+
+/** Chiang et al.'s fit between a hair colour and its absorption, by azimuthal roughness. */
+const chiangFit = (b: number) => 5.969 - 0.215 * b + 2.532 * b ** 2 - 10.73 * b ** 3 + 5.574 * b ** 4 + 0.245 * b ** 5
+
+/**
+ * OmniHair's colour, linear, or null for any other shader. Iray renders it as Chiang's hair fibre
+ * with the absorption OmniHairBase.mdl builds: melanin (Melanin² × 2.4, split by Melanin Redness,
+ * with Bitterli's eumelanin and pheomelanin spectra), and the dye colour (Hair Root and Tip Color
+ * × Diffuse Strength × 2.4, through Chiang's colour-to-absorption fit), the two mixed by
+ * sqrt(Melanin). A surface has no fibres for light to scatter through, so the colour is read back
+ * through the same fit with its exponent scaled by 0.6, which matches the thumbnails DAZ rendered
+ * for one product's 30 colour presets within 0.02 linear. Root and tip are averaged: a ribbon has
+ * no colour along the strand.
+ */
+export function omniHairColor(ch: Map<string, Channel>): THREE.Color | null {
+  const melaninCh = find(ch, 'Melanin')
+  if (!melaninCh) return null
+  const clamp = THREE.MathUtils.clamp
+  const preset = num(find(ch, 'Melanin Presets'), MELANIN_PRESETS.length)
+  const m = preset >= 0 && preset < MELANIN_PRESETS.length ? MELANIN_PRESETS[preset] : clamp(num(melaninCh, 0.5), 0, 1)
+  const red = clamp(num(find(ch, 'Melanin Redness'), 0.5), 0, 1)
+  const melanin = m * m * 2.4
+  const eu = melanin * (1 - red), pheo = melanin * red
+  const sigmaMelanin = [eu * 0.506 + pheo * 0.343, eu * 0.841 + pheo * 0.733, eu * 1.653 + pheo * 1.924]
+  // the MDL's own pick: the azimuthal roughness when it is separate, else the longitudinal one
+  const anisotropic = find(ch, 'Anisotropic Roughness') ? truthy(find(ch, 'Anisotropic Roughness')) : true
+  const rough = clamp(num(find(ch, 'Roughness'), 0.2), 0, 1)
+  const longitudinal = (0.726 * rough + 0.812 * rough ** 2 + 3.7 * rough ** 20) ** 2
+  const fit = chiangFit(anisotropic ? clamp(num(find(ch, 'Azimuthal Roughness'), 0.2), 0, 1) : longitudinal)
+  const dye = (color(find(ch, 'Hair Root Color')) ?? white()).lerp(color(find(ch, 'Hair Tip Color')) ?? white(), 0.5)
+  const weight = num(find(ch, 'Diffuse Strength'), 0.8)
+  const plain = dye.r === 1 && dye.g === 1 && dye.b === 1 && weight === 1
+  const sigma = [dye.r, dye.g, dye.b].map((c, i) => {
+    if (plain) return sigmaMelanin[i]
+    const sigmaDye = (Math.log(clamp(c * weight * 2.4, 0.001, 1)) / fit) ** 2
+    return sigmaDye + (sigmaMelanin[i] - sigmaDye) * Math.sqrt(m)
+  })
+  const read = (s: number) => Math.exp(-0.6 * Math.sqrt(s) * fit)
+  return new THREE.Color(read(sigma[0]), read(sigma[1]), read(sigma[2]))
 }
 
 /**

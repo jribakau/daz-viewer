@@ -97,6 +97,8 @@ export interface Surface {
    * shader). 0 is an authored isotropic highlight.
    */
   glossyAnisotropy?: number | null
+  /** Seen from both sides: strand hair, drawn as flat ribbons that face one way. */
+  twoSided?: boolean
   /** Values changed in the material inspector since the surface was parsed; see edits.ts. */
   edits?: SurfaceEdits
 }

@@ -254,6 +254,7 @@ export class Viewer {
   /** Bumped on every geometry change, so a path tracer build knows whether it captured the latest. */
   private geometryVersion = 0
   private ptRebuildTimer: ReturnType<typeof setTimeout> | null = null
+  private dforceUnsub: (() => void) | null = null
   private lastPt: PathTraceStats | null = null
   private building = false
   private resizeObserver: ResizeObserver
@@ -598,6 +599,9 @@ export class Viewer {
 
   setModel(model: LoadedModel | null) {
     this.select(null)
+    this.dforceUnsub?.()
+    this.dforceUnsub = null
+    this.model?.wardrobe?.dforce.cancel()
     if (this.model) {
       this.modelRoot.remove(this.model.root)
       this.animator.setModel(null, [])
@@ -631,6 +635,18 @@ export class Viewer {
           this.invalidateGeometry()
           edits.emit({ type: 'skins', meshes: [...this.skinned] })
         }
+      }
+      if (model.wardrobe) {
+        const dforce = model.wardrobe.dforce
+        dforce.playing = () => this.animator.state.playing
+        this.dforceUnsub = edits.on((e) => {
+          if (e.type === 'pose' || e.type === 'morph' || e.type === 'added' || e.type === 'skins') dforce.poke()
+          else if (e.type === 'animation') {
+            if (this.animator.state.playing) dforce.cancel()
+            else dforce.poke()
+          }
+        })
+        dforce.poke()
       }
       this.frame0()
     }
