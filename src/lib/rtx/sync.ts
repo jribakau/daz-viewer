@@ -20,9 +20,19 @@ import { bakedSignature, surfaceFor, toGltf } from './gltf'
 import { physicalEmission } from '../loaders/dson/emission'
 import { sunRadiusKm, type RtxIdentity } from './export'
 import type { Viewer } from '../viewer/Viewer'
+import { takeTrace, traceNow } from './trace'
 
 type Op = Record<string, unknown> & { op: string }
 type Call = (tool: string, args: Record<string, unknown>) => Promise<string>
+/** Posts raw bytes to the renderer (its frame stream's /blob); the blob id, or null when it has no /blob. */
+export type Upload = (bytes: Uint8Array) => Promise<number | null>
+
+/**
+ * Above this many bytes an array goes ahead of the call as an upload, named in the op as
+ * {blob: id}, instead of as base64 inside it. A whole figure's vertices as base64 JSON took about
+ * half a second a call (IPC to the host, then two JSON parses in the renderer); posted raw, a few ms.
+ */
+const BLOB_MIN_BYTES = 64 * 1024
 
 /** Above this many bytes of positions a CPU morph is sent without normals (half the payload). */
 const NORMALS_LIMIT = 8 * 1024 * 1024
@@ -129,6 +139,9 @@ export class RtxSync {
   private alias = new Map<string, string>()
   /** The mesh each set_vertices op was made for, to resend it in full when the renderer refuses. */
   private opMesh = new WeakMap<Op, THREE.Mesh>()
+  /** Raw uploads for large arrays (set by the RTX session); without it, or once refused, they go as base64. */
+  upload: Upload | null = null
+  private blobs = true
   /** Edits made while a re-export runs (pause), replayed against the scene it produces. */
   private held: Edit[] | null = null
   /**
@@ -154,6 +167,7 @@ export class RtxSync {
     this.detach()
     this.viewer = viewer
     this.identity = identity
+    this.blobs = true
     this.unsubscribe = edits.on((e) => this.handle(e))
 
     // the renderer must know the ids the export wrote; a mismatch means edits would go nowhere
@@ -351,8 +365,8 @@ export class RtxSync {
             if (nrm) nrm[k * 3 + c] = has.normals![v * 3 + c] = normals![v * 3 + c]
           }
         })
-        op = { op: 'set_vertices', id: g.uuid, indices: base64(changed), positions: base64(pos) }
-        if (nrm) op.normals = base64(nrm)
+        op = { op: 'set_vertices', id: g.uuid, indices: changed, positions: pos }
+        if (nrm) op.normals = nrm
       }
     } else op = this.wholeOp(g.uuid, positions, normals)
     this.opMesh.set(op, mesh)
@@ -361,9 +375,9 @@ export class RtxSync {
 
   /** Every vertex, which also becomes what the renderer is known to have. */
   private wholeOp(uuid: string, positions: Float32Array, normals: Float32Array | null): Op {
-    const op: Op = { op: 'set_vertices', id: uuid, positions: base64(positions) }
+    const op: Op = { op: 'set_vertices', id: uuid, positions }
     const sendNormals = !!normals && positions.byteLength <= NORMALS_LIMIT
-    if (sendNormals) op.normals = base64(normals!)
+    if (sendNormals) op.normals = normals!
     const has = this.identity?.vertices.get(uuid)
     // normals that don't go keep whatever the renderer had, so the copy is only known when they do
     if (has && (sendNormals || !normals)) this.identity!.vertices.set(uuid, { positions: positions.slice(), normals: sendNormals ? normals!.slice() : null })
@@ -427,6 +441,34 @@ export class RtxSync {
     })
   }
 
+  /**
+   * The ops' typed arrays (vertex data) in the form the call carries: uploaded and named as
+   * {blob: id} when large and the renderer takes uploads, else base64. All uploads start before
+   * the first await, so each sends the array as it is now. A failed one goes as base64 of the
+   * array by then, newer at worst, which the next diff against the identity's copy covers.
+   */
+  private async encode(ops: Op[]) {
+    const uploads: Promise<void>[] = []
+    for (const op of ops)
+      for (const [key, v] of Object.entries(op)) {
+        if (!(v instanceof Float32Array || v instanceof Uint32Array)) continue
+        if (!this.upload || !this.blobs || v.byteLength < BLOB_MIN_BYTES) {
+          op[key] = base64(v)
+          continue
+        }
+        uploads.push(
+          this.upload(new Uint8Array(v.buffer, v.byteOffset, v.byteLength))
+            .catch(() => null)
+            .then((id) => {
+              // a renderer without /blob (or a failed post): base64 from now on
+              if (id === null) this.blobs = false
+              op[key] = id === null ? base64(v) : { blob: id }
+            }),
+        )
+      }
+    await Promise.all(uploads)
+  }
+
   private async flush() {
     if (this.inFlight) return
     this.inFlight = true
@@ -434,12 +476,19 @@ export class RtxSync {
       while (this.pending.size && this.identity) {
         const builders = [...this.pending.values()]
         this.pending.clear()
+        const flushed = traceNow()
         const ops = builders.flatMap((b) => b() ?? [])
         if (!ops.length) continue
+        const built = traceNow()
+        await this.encode(ops)
         this.stats.calls++
         this.stats.ops += ops.length
+        // a dial's latency trace rides along; the renderer logs it with its own stages
+        const t = takeTrace()
+        const args: Record<string, unknown> = { ops }
+        if (t) args.trace = { ...t, flushed, built, sent: traceNow() }
         try {
-          const res = JSON.parse(await this.call('vk_gltf_edit', { ops })) as { results: { ok: boolean; error?: string }[] }
+          const res = JSON.parse(await this.call('vk_gltf_edit', args)) as { results: { ok: boolean; error?: string }[] }
           const failures = res.results.map((r, i) => (r.ok ? null : `${ops[i].op}: ${r.error}`)).filter(Boolean) as string[]
           // a vertex edit that didn't land leaves the renderer's copy unknown: the next goes whole
           res.results.forEach((r, i) => {

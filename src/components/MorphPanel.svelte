@@ -6,6 +6,7 @@
   import { gridWindow } from './virtualGrid'
   import Slider from './Slider.svelte'
   import { frameBatch } from '../lib/frameBatch'
+  import { traceInput, traceMorphed } from '../lib/rtx/trace'
 
   // The list renders only the rows in view (virtualGrid.ts, one column): a figure has thousands of
   // morphs. Every row is ROW px tall, a group's heading included, so the window is plain arithmetic.
@@ -80,12 +81,14 @@
   // slider events arrive faster than frames: the newest value of each morph is applied once per frame
   const pending = frameBatch<number>((latest) => {
     app.model?.morphs.setMany(latest)
+    traceMorphed()
     tick++
   })
   // a value still waiting when the panel closes (a tab change) is applied, not lost
   $effect(() => () => pending.flush())
 
   function set(name: string, v: number) {
+    traceInput()
     pending.push(name, v)
   }
 </script>

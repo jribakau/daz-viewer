@@ -20,8 +20,7 @@ const decode = (s: string, T: typeof Float32Array | typeof Uint32Array) => {
   return new T(bytes.buffer)
 }
 
-function setup(renderer: (op: Record<string, unknown>) => { ok: boolean; error?: string }) {
-  const n = 1000
+function setup(renderer: (op: Record<string, unknown>) => { ok: boolean; error?: string }, n = 1000) {
   const geometry = new THREE.BufferGeometry()
   geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3).map((_, i) => i * 0.01), 3))
   geometry.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(n * 3).fill(0.5), 3))
@@ -94,6 +93,54 @@ describe('RTX vertex sync', () => {
     const op = sent.find((o) => o.op === 'set_vertices')!
     expect(op.indices).toBeUndefined()
     expect(decode(op.positions as string, Float32Array).length).toBe(pos.length)
+    sync.detach()
+  })
+
+  it('uploads large arrays raw and names them in the op, small ones stay inline', async () => {
+    const { mesh, identity, sync, sent, viewer } = setup(() => ({ ok: true }), 8000)
+    const uploaded = new Map<number, Uint8Array>()
+    sync.upload = async (bytes) => {
+      const id = uploaded.size + 1
+      uploaded.set(id, bytes.slice())
+      return id
+    }
+    await sync.attach(viewer, identity, [])
+    const pos = mesh.geometry.attributes.position.array as Float32Array
+    for (let i = 0; i < pos.length; i++) pos[i] += 0.5
+    edits.emit({ type: 'morph', meshes: [mesh] })
+    await settle()
+    const whole = sent.find((o) => o.op === 'set_vertices')!
+    const blob = (whole.positions as { blob: number }).blob
+    expect(new Float32Array(uploaded.get(blob)!.buffer)).toEqual(pos)
+    expect(whole.normals).toEqual({ blob: expect.any(Number) })
+    // a few vertices: under the threshold, base64 in the call
+    pos[0] += 1
+    edits.emit({ type: 'morph', meshes: [mesh] })
+    await settle()
+    const sparse = sent.filter((o) => o.op === 'set_vertices')[1]
+    expect(typeof sparse.positions).toBe('string')
+    expect(Array.from(decode(sparse.indices as string, Uint32Array))).toEqual([0])
+    sync.detach()
+  })
+
+  it('goes back to base64 when the renderer takes no uploads', async () => {
+    const { mesh, identity, sync, sent, viewer } = setup(() => ({ ok: true }), 8000)
+    let posts = 0
+    sync.upload = async () => {
+      posts++
+      return null
+    }
+    await sync.attach(viewer, identity, [])
+    const pos = mesh.geometry.attributes.position.array as Float32Array
+    for (let round = 0; round < 2; round++) {
+      for (let i = 0; i < pos.length; i++) pos[i] += 0.5
+      edits.emit({ type: 'morph', meshes: [mesh] })
+      await settle()
+    }
+    const verts = sent.filter((o) => o.op === 'set_vertices')
+    expect(verts.length).toBe(2)
+    expect(decode(verts[1].positions as string, Float32Array)).toEqual(pos)
+    expect(posts).toBe(2) // positions and normals of the first edit; none after
     sync.detach()
   })
 

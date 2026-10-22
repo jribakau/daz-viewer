@@ -44,6 +44,17 @@ export interface StreamStats {
 const REFINE_DELAY_MS = 500
 
 /**
+ * Posts raw bytes for a live edit to the renderer's frame stream (/blob, blob_store.hpp); the id
+ * an op then names. Null from a renderer without the route.
+ */
+async function uploadBlob(streamPort: number, bytes: Uint8Array): Promise<number | null> {
+  const r = await fetch(`http://127.0.0.1:${streamPort}/blob`, { method: 'POST', body: bytes as Uint8Array<ArrayBuffer> })
+  if (!r.ok) return null
+  const { id } = (await r.json()) as { id?: number }
+  return typeof id === 'number' ? id : null
+}
+
+/**
  * The renderer's firefly clamp scales a whole path down when its mean radiance, before exposure,
  * passes the threshold (its own default is the environment's luminance integral, which leaves the
  * sun out, so a sun catchlight in a cornea was cut to the brightness of the sky). Set from the
@@ -276,6 +287,8 @@ class RtxState {
       this.running = true
       viewer.suspended = true
       await this.pushAll()
+      const streamPort = s.streamPort
+      this.sync.upload = streamPort === null ? null : (bytes) => uploadBlob(streamPort, bytes)
       await this.sync.attach(viewer, scene.identity, scene.hiddenIds)
       this.streamUrl = `http://127.0.0.1:${s.streamPort}/stream`
       this.hookCamera(viewer)
@@ -305,6 +318,7 @@ class RtxState {
     this.textureBytes = 0
     this.addQueue = []
     this.sync.detach()
+    this.sync.upload = null
     if (this.refineTimer) clearTimeout(this.refineTimer)
     this.refineTimer = null
     this.refining = false
