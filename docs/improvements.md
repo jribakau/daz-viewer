@@ -30,6 +30,8 @@ code until the benchmark measures them.
 
 ### Bugs found
 
+None open. The ones found in the 2026-10-22 review are fixed (see Done).
+
 ### Loading
 
 - **Add-ons and a scene's items go on one at a time** — M. `wearPostLoadAddons` and `applyScene`
