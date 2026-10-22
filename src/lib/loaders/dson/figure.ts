@@ -212,7 +212,7 @@ export async function loadDson(req: LoadRequest, ctx: LoadContext): Promise<RawL
   const library = req.library ?? req.source
   const file = req.rel.replace(/^\/+/, '')
   const timer = req.timer ?? new LoadTimer(file)
-  const store = new DsonStore(library, timer)
+  const store = req.store ?? new DsonStore(library, timer)
   const doc = await store.load(file)
   req.signal?.throwIfAborted()
   timer.mark('read file')

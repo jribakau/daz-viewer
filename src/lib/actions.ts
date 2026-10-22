@@ -193,6 +193,7 @@ async function loadEnv(viewer: Viewer, source: AssetSource, extraFallbacks: Asse
   timer?.mark('library')
   const fallbacks = [...extraFallbacks]
   if (lib?.textures) fallbacks.push(lib.textures)
+  const root = library ?? lib?.root ?? null
   return {
     source,
     fallbacks,
@@ -201,7 +202,8 @@ async function loadEnv(viewer: Viewer, source: AssetSource, extraFallbacks: Asse
     // BC7 needs the GPU feature; three requests every feature the adapter has
     textureCache: app.settings.textureCache && viewer.renderer.hasFeature('texture-compression-bc') ? ((await textureCacheBase()) ?? undefined) : undefined,
     renderer: viewer.renderer,
-    library: library ?? lib?.root ?? null,
+    library: root,
+    store: new DsonStore(root ?? source, timer),
     // a cancelled load's last words must not replace the next one's
     onProgress: (m) => {
       if (!signal?.aborted) app.busy = m
@@ -237,7 +239,7 @@ async function loadNow(signal: AbortSignal, source: AssetSource, rel: string, ex
     // clothing, hair and anatomy go on the figure that is loaded, as in DAZ Studio
     const wardrobe = app.model?.wardrobe
     if (wardrobe && !opts.replace && /\.duf$/i.test(rel)) {
-      const doc = await new DsonStore(env.library ?? source).load(rel.replace(/^\/+/, '')).catch(() => null)
+      const doc = await (env.store ?? new DsonStore(env.library ?? source)).load(rel.replace(/^\/+/, '')).catch(() => null)
       signal.throwIfAborted()
       if (doc && isWearable(doc)) {
         const { textures } = await wearItem(wardrobe, rel, { ...env, source: env.library ?? source })
@@ -338,7 +340,7 @@ function wardrobeChanged(changes?: Edit[]) {
  */
 async function wearPostLoadAddons(wardrobe: Wardrobe, rel: string, env: LoadEnv) {
   const library = env.library ?? env.source
-  const store = new DsonStore(library)
+  const store = env.store ?? new DsonStore(library)
   const addons = postLoadAddons(await store.load(rel.replace(/^\/+/, '')).catch(() => null))
   if (!addons.length) return
   const wearEnv = { ...env, source: library }

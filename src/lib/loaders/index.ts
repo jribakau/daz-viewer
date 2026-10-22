@@ -10,6 +10,7 @@ import { applyDazPresets, looksLikeDazFigure } from '../materials/daz'
 import type { PoseRig } from '../pose/PoseRig'
 import type { LoadTimer } from '../perf'
 import type { DsonAttach, DsonResult } from './dson/figure'
+import type { DsonStore } from './dson/parse'
 import { applyEmission, type SceneLighting } from './dson/emission'
 import type { Wardrobe } from '../wardrobe/Wardrobe'
 import { MorphSet } from '../morphs/MorphSet'
@@ -31,6 +32,11 @@ export interface LoadRequest {
   renderer: THREE.WebGPURenderer
   /** Native DAZ loader only: the content library the .duf's asset URIs resolve against. */
   library?: AssetSource | null
+  /**
+   * Native DAZ loader only: the one store of this operation. A file read to decide what a .duf is
+   * (a wearable? a preset?) answers the loader that then builds it, instead of being parsed again.
+   */
+  store?: DsonStore
   onProgress?: (message: string) => void
   /** Records how long each stage of the load takes. */
   timer?: LoadTimer
