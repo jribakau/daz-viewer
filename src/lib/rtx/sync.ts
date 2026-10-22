@@ -100,7 +100,6 @@ export class RtxSync {
   private inFlight = false
   private scheduled = false
   private unsubscribe: (() => void) | null = null
-  private structureAsked = false
   /** The renderer takes the changed vertices only (set_vertices with indices); off for a renderer that predates it. */
   private sparse = true
   /** The mesh each set_vertices op was made for, to resend it in full when the renderer refuses. */
@@ -130,7 +129,6 @@ export class RtxSync {
     this.detach()
     this.viewer = viewer
     this.identity = identity
-    this.structureAsked = false
     this.unsubscribe = edits.on((e) => this.handle(e))
 
     // the renderer must know the ids the export wrote; a mismatch means edits would go nowhere
@@ -266,9 +264,8 @@ export class RtxSync {
     this.schedule()
   }
 
+  /** Every such edit is passed on: the caller debounces, so a drag that keeps asking ends in one re-export. */
   private structure(reason: string) {
-    if (this.structureAsked) return
-    this.structureAsked = true
     this.onStructure(reason)
   }
 

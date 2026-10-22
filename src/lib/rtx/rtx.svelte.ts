@@ -137,7 +137,7 @@ class RtxState {
       return this.call(tool, args)
     },
     (reason) => {
-      console.info(`[rtx] re-exporting: ${reason}`)
+      if (!this.reloadTimer) console.info(`[rtx] re-exporting: ${reason}`)
       this.scheduleReload()
     },
     (objects) => this.addObjects(objects),
