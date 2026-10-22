@@ -25,25 +25,46 @@ code until the benchmark measures them.
 |---|---|---|---|
 | New clothes stall for seconds even when their textures are already cooked | `texserve.rs` serves from 16 workers, and each blocks for a whole cook in `TexCache::cooked` (including the wait for a slot): with more than 16 uncooked maps, cache hits queue behind cooks | Answer hits before taking a cook slot, or give cooks a pool of their own and keep the workers for hits | M |
 | Presets that change images, and the skin-mode toggle, reload RTX | New material objects (`Wardrobe.applyPreset`, `makeSkin`) with other images mean a full re-export (a preset that only changes numbers no longer does: see Done) | An `add_texture` op (append an image and run `syncTextureTail`), then `set_material` with texture indices under the old ids. Skin mode differs in factors and maps already loaded, so `set_material` alone | M |
-| Starting RTX is slow every time | The embedded SPIR-V is the primary shader at startup (DLSS off, guide shader on), and the app turns DLSS on at once (`pushAll`), so the first frame recompiles from file. Measured on one start: Vulkan context 1.45 s, onAttach 0.7 s, scene load and acceleration structures 1.45 s, the HDR loaded twice ~0.6 s, Slang from file 0.96 s, RTX pipeline creation on a cache miss 2.29 s. Export, the HDR write and launch still run one after another. *Checked:* `start()` exports, writes the HDR, starts the process, then sends the DLSS settings. The export also asks the texture cache for its own variants of the maps (green-flipped normals, roughness packed as metallic-roughness: `CookOps`), which the viewer never requested, so the first start cooks a second copy. Plain normal maps no longer do (see Done: RTX normal maps without a second cook); bump-derived normals, alpha merges, makeup bakes and metallic-roughness still do | The shader and pipeline caches are done (see Done). Still open: launch the process (empty, or on the HDR alone) while the scene exports and hand it the GLB through `scenefile`. Cook the export's variants in the background once the figure is shown, at idle priority: it spends cook time and disk on people who never use RTX | S–M |
+| Starting RTX is slow every time | The embedded SPIR-V is the primary shader at startup (DLSS off, guide shader on), and the app turns DLSS on at once (`pushAll`), so the first frame recompiles from file. Measured on one start: Vulkan context 1.45 s, onAttach 0.7 s, scene load and acceleration structures 1.45 s, the HDR loaded twice ~0.6 s, Slang from file 0.96 s, RTX pipeline creation on a cache miss 2.29 s. Export, the HDR write and launch still run one after another. *Checked:* `start()` exports, writes the HDR, starts the process, then sends the DLSS settings. The export also asks the texture cache for its own variants of the maps (green-flipped normals, roughness packed as metallic-roughness: `CookOps`), which the viewer never requested, so the first start cooks a second copy. Plain normal maps no longer do (see Done: RTX normal maps without a second cook); bump-derived normals, alpha merges, makeup bakes and metallic-roughness still do | The shader and pipeline caches are done (see Done). Still open: launch the process (empty, or on the HDR alone) while the scene exports and hand it the GLB through `scenefile`, and the other steps in "Model load and RTX start time" below. Cook the export's variants in the background once the figure is shown, at idle priority: it spends cook time and disk on people who never use RTX | S–M |
 
 ### Bugs found
 
 None open. The ones found in the 2026-10-22 review are fixed (see Done).
 
-### Loading
+### Model load and RTX start time
 
-- **Add-ons and a scene's items go on one at a time** — M. `wearPostLoadAddons` and `applyScene`
-  wear each item with a full `loadModel` in turn. Build them in parallel and attach in order; set
-  a scene's dials before its items, which are otherwise fitted twice.
-- **Two figures in memory at the switch** — S–M. The old model goes in `setModel`, after the new
-  one is built; the mesh worker's subdivision state is freed only by its `FinalizationRegistry`,
-  and the store's cached documents keep their bulk tables. Release the worker state in
-  `disposeObject`; drop tables from cached documents once used.
-- **Cross-generation fitting on the main thread** — M. `bindToSurface` runs up to three times per
-  item mesh, the base-to-target binding recomputed for every mesh and wear. Cache it per figure
-  pair, and move the binds to the mesh worker; there is only one (`workers/mesh.ts`), which also
-  serializes subdivision, skin and morph jobs.
+The two waits users notice most: opening a figure, and the RTX view coming up. Every item here was found by reading the code on 2026-10-22, and the order of the steps is *Checked*. None of the gains are measured, so measure first, then do the small items, then the larger ones.
+
+**Measure first** — S.
+- **`LoadTimer` misreports Genesis 9 loads.** `wearPostLoadAddons` passes the parent's `env`, timer included, through `wardrobe.wear` → `loadModel` → `loadDson`. The add-ons' `read file` and `build nodes` marks land on the parent's timer, mixed into `first frame` and `textures`. Marks made after `timer.end()` are dropped, and the parse totals include the add-ons' files. Give each add-on its own timer, and have the parent mark an `add-ons` stage.
+- **`pnpm bench` doesn't cover the real load.** It calls `loadModel` directly, so it never runs the add-ons or `getLibrary`. Its mock also cooks 4 maps at a time, where `MAX_COOKS` is 8, weighted by image size.
+- **The RTX export has never been broken down.** `exportGlb` logs one total. Time its stages too: `texturesSettled`, preparing materials, `GLTFExporter.parseAsync`, and the `write_file` call.
+
+**Model load** (path: `getLibrary` → `loadDson` in `loaders/dson/figure.ts` → `setModel` → add-ons)
+- **Character morphs wait for every mesh** — S. The scene's non-zero dials (`applied`) are known as soon as the `.duf` parses. Their files are only requested in the "scene morphs" stage, after "build nodes", which waits on every mesh's geometry and skin jobs. The Morphs-folder listing (`listFiles`) waits for "build nodes" too, though `figureFiles` is known once `defs` resolve. Start both right after the parse, so the parse workers handle the morph files while meshes build. The gain grows with the dial count: 41 in the bench fixture, often hundreds in real characters.
+- **The first load of a session waits for the texture index** — S. `getLibrary` awaits `indexImages` over Runtime/Textures before reading any file: 380–420 ms cold for 45k images (Done table). The index is only a fallback for textures that aren't where the file says. Start it without awaiting it, and make fallback lookups await the promise.
+- **Pipelines are built in the first frame** — S. Nothing in `src/` calls `compileAsync`, so every material's pipeline is built during the first render (the `timeShown` comment says so). `await renderer.compileAsync(model.root, camera, scene)` before `setModel` would build them while the old model is still on screen. The gain on a real GPU is unknown; SwiftShader overstates it.
+- **UV sets and texture requests start one step late** — S. The up-front prefetch in `buildMeshes` covers `node.url` and the geometry URLs only. Two kinds of file load only after the geometry file parses, and `buildGeometry` waits for them: the `uv_set` files the scene's materials name (character presets switch UV sets) and `default_uv_set`. Materials are resolved, which starts texture fetches and cooks, only after `await build`, behind the single mesh worker. Prefetch the materials' `uv_set` and `url` files, without recording 404s in `store.missing`, and resolve materials before awaiting the geometry.
+- **A cold texture cache cooks the whole chain before the first 1K reply** — M, first load of new content only. `texcache.rs` (`cook` / `cooked`) decodes the source and BC7-encodes every mip level, the 4K base included, before `read_levels` trims the reply to the requested 1K (`QUICK_EDGE`, `TextureStreamer.ts`). Normal maps encode with BC7 `basic`, about 10× `ultra_fast` (Done table). Cook and serve the levels up to 1K first as a small entry, finish the chain in the background, and let colour maps go ahead of normal maps for cook slots. The bench's `cold` scenario shows it.
+- **Morph formula chains resolve one level at a time** — M. A file a formula needs is found only when the driver runs (`MorphSet.ensureLoaded`, `runDriver`, `FigureDriver.run`): once every file in flight has landed, or after `DRIVER_DELAY_MS`. Each level (dial → controller → body morphs → their formulas) costs a fetch, a parse and a `targets` round trip. When `graph.addDoc` takes a document, prefetch the files its outputs name, parse only. The risk is parsing files that end up unused.
+- **One mesh worker for everything** — M–L. `workers/mesh.ts` runs `build` for every mesh (body, eyes, lashes, hair, clothing), `skin`, `targets` for every morph file, and follow bindings (the `bind` job, `follow.ts`), all in one queue. At the default `subdivision: 0` each build is only seam splitting and normal welding; with SubD on it is much heavier. Use a pool, each mesh pinned to one worker by its `meshKey`, and an item's `bind` on its body's worker.
+- **Add-ons and a scene's items go on one at a time** — M. `wearPostLoadAddons` and `applyScene` wear each item with a full `loadModel` in turn (a `for … await wardrobe.wear` loop). This runs after `setModel`, so it delays the finished figure, not the first frame. Build the items in parallel and attach them in order. Set a scene's dials before its items, which are otherwise fitted twice.
+- **Cross-generation fitting on the main thread** — M. `wardrobe/fit/transfer.ts` runs `bindToSurface` twice per item mesh and `fit.ts:collide` once, recomputing the base-to-target binding for every mesh and wear. Cache it per figure pair, and move it to a mesh worker.
+- **Two figures in memory at the switch** — S–M. The old model is disposed in `setModel`, after the new one is built. The mesh worker's subdivision state is freed only by its `FinalizationRegistry`, and the store's cached documents keep their bulk tables. Release the worker state in `disposeObject`, and drop the tables from cached documents once used.
+- *Checked, fine as is:* DSON parsing is pooled and its tables transferred. `.dsf` documents are cached across loads (LRU), and the Morphs listing for 2 min. Morphs and joint correctives are lazy, and correctives are not awaited during a load. The arrays copied to the worker for `targets` are small. Scene `.duf` text is parsed on the main thread by design (`rows.ts`).
+
+**RTX start** (`RtxState.start` in `rtx.svelte.ts`). Every step waits for the one before:
+1. `exportGlb`: `texturesSettled`, then material stand-ins and the export's texture variants, then `GLTFExporter`, then `write_file`.
+2. `hdrPath` encodes and writes the HDR.
+3. `rtx_start` spawns the process. The renderer loads the scene and HDR synchronously in `main.cpp`, before `app.run()`.
+4. The host polls MCP every 150 ms until it answers.
+5. `pushAll` makes three or more `rtx_set` calls in sequence. The first turns DLSS on, which switches the path tracer's shader and pipeline on the first frame.
+
+Measured times for the renderer's part are in the "Starting RTX is slow" row above.
+- **Pass the start-up settings on the command line** — S. `rtx_start` already takes extra `args`, and every renderer setting is also a flag (its settings registry feeds the command line). Starting with `dlssEnable`, `ptSamples`, `dlssPreset`, `ptVolumeDiffuseExit` and the rest set skips the DLSS-off-to-on switch on the first frame and most of `pushAll`'s calls. *Not verified:* whether an older build refuses an unknown flag, where today's `pushAll` sends optional parameters on their own so it can skip them.
+- **Start the renderer during the export** — S–M. Device creation and onAttach (about 2 s) don't depend on the scene, so they can overlap the export; the scene then goes in through `scenefile`. The renderer needs a "start with no scene" option first: an empty `--scenefile` falls back to `shader_ball.gltf`.
+- **A warm renderer** — M. Start an idle renderer in the background once a figure is shown, so the RTX button costs only the export and the scene load. It holds VRAM and a process for people who never use RTX, so make it a setting, off by default until the gain is measured.
+- **The export waits on things the renderer doesn't need** — S to check, M to change. `texturesSettled` waits for every texture the viewer is loading, but a streamed map goes to the renderer as its cache entry, by path. On a first start the export also cooks variants the viewer never asked for (alpha merges, makeup bakes, metallic-roughness: the "Starting RTX is slow" row), which wait on texserve's 16 workers (the first row above). Wait only for the textures that go out as pixels.
 
 ### Real-time viewer
 
@@ -68,7 +89,8 @@ None open. The ones found in the 2026-10-22 review are fixed (see Done).
   interval is a fixed number, so a growing one has to come from the renderer: denoise at frames
   1, 2, 4, 8… up to the configured interval, a pure function that is easy to test. Leave the cap and the
   per-frame denoise alone while orbiting (one sample with Ray Reconstruction is the interactive mode).
-  *Not verified:* the gain on a real GPU.
+  *Not verified:* the gain on a real GPU. Each denoise also blocks four times; see "OptiX blocks
+  four times per denoise" below.
 - **Adding an item rebuilds every acceleration structure** — M, a few days. `eMergeAppend`
   re-creates every vertex buffer and BLAS (*Checked:* `SceneGpu::rebuild` destroys the animation and
   RTX resources first, for every mode). Existing render-primitive ids are stable across a
@@ -76,10 +98,81 @@ None open. The ones found in the 2026-10-22 review are fixed (see Done).
   morph buffers in `AnimationVk` too), rebuild the TLAS and skip the live-vertex restore.
 - **Items taken off stay in the renderer** — M. Hidden until the next full export. The next
   `vk_gltf_add_scene` rebuilds anyway, so it could delete them (`remove: [ids]`) at no extra cost.
-- **Stream latency** — S → M. Encode at half size while the camera moves (S); NVENC into WebCodecs
-  over a WebSocket (M).
+- **Stream latency** — see "RTX frame time and stream latency" below.
 - **Every texture staged at once on load** — M. `createTextureImages` decodes every image,
   then stages all of them into one command buffer; submit in batches of a few hundred MB.
+
+### RTX frame time and stream latency
+
+The renderer's frame path from a read-through on 2026-10-22, at the submodule's commit 3c91532. The items cover host work, the path tracer, denoising and the stream to the webview. Behaviour marked *Checked* was confirmed in the code. No gain is measured, since the development machine has no NVIDIA GPU. The shader items need a profiler (Nsight) to rank, so take one capture of an orbiting figure first.
+
+Estimated by adding up the stages: at 4K and 60 fps, a camera move reaches the webview in about 100–120 ms, against a floor of about 45 ms. Roughly: the MCP wait ~8, the readback harvest ~33, the copy ~4, the encoder queue 0–18, encoding ~18, the next MJPEG boundary ~17, decode and vsync ~18.
+
+**Latency: the view following the mouse**
+- **The MJPEG boundary comes before each frame** — S. *Checked:* `/stream` (`FrameStream::Impl::serve`) writes `--frame`, the headers and the JPEG, then `\r\n`. If Chromium and WebKit end a part only when the next boundary arrives, ignoring `Content-Length`, every frame shows one frame late. The last frame of a move, and the 4:4:4 re-send of a still, would then wait until something else changes. Send the boundary once on connect, then after each frame. *Not verified:* the browsers' behaviour. Stream one distinctive frame and see whether it appears.
+- **Readbacks are collected two frames late** — S–M, ~20 ms. *Checked:* `FrameStream::onRender` harvests a ring slot only when `getFrameCycleIndex()` comes round to it again, two frames later with two frames in flight. The GPU has long finished by then. It also memcpys 33 MB (4K RGBA) on the application thread. Have the encoder thread wait on the frame's timeline value (`vkWaitSemaphores`) and read the mapped buffer directly, with three or more slots and an "owned by the encoder" flag.
+- **The encoder keeps the oldest waiting frame** — S. *Checked:* `harvest` returns when `rawReady` is set, dropping the new frame and keeping the stale one. At 4K, encoding (~18 ms) is slower than a frame, so the frame that waits should be the newest.
+- **JPEG encoding costs about a frame at 4K** — S to M. `encodeLoop` is one thread running `tj3Compress8` from RGBX. Options, cheapest first:
+  - A lower `streamQuality` while moving (app side).
+  - RGB to YUV 4:2:0 on the GPU and `tj3CompressFromYUVPlanes8`. The readback drops from 33 to 12 MB.
+  - Strips encoded in parallel, joined with restart markers.
+  - nvJPEG through the existing CUDA interop, with no readback at all.
+
+  The "nvJPEG / NVENC" rejection below was about throughput; the case here is latency. NVENC into WebCodecs over a WebSocket (M) stays an option, but it is 4:2:0 only (keep JPEG 4:4:4 for stills), and WebKitGTK has no WebCodecs.
+- **"Half size while moving" must not go through `/size`** — S. *Checked:* `nvapp::Application::applyHeadlessResize` (nvpro_core2) calls `vkDeviceWaitIdle`, and `PathTracer::onResize` → `updateSizeRr` recreates the DLSS feature (`deinit`, `vkQueueWaitIdle`, `cmdInit`) and resets its history. It also rebuilds the OptiX targets, the G-buffers and the readback ring. Instead, blit the tonemapped image to a half-size image inside `FrameStream` and read that back.
+- **Camera changes are taken before the GPU wait** — S, in `nvpro_core2`. MCP drains in `nvmcp::Element::onUpdate`, before `waitForFrameCompletion`, so a GPU-bound frame renders a camera up to a frame old. In headless, drain in `onPreRender`.
+- **Three socket writes per frame, with Nagle on** — S. `FrameStream` never calls `set_tcp_nodelay`. Turn it on, and build the head, JPEG and tail as one shared buffer so each client gets one write. Little gain is likely on loopback.
+
+**GPU cost per frame**
+- **Shadow rays don't stop at the first opaque hit** — S. *Checked:* `TraceShadow` uses `RAY_FLAG_NONE` in both the ray-tracing and the ray-query paths (`raytracer_interface.h.slang`). Any opaque hit already means shadow, so add `RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH`. In the non-SER path, add `SKIP_CLOSEST_HIT` too, and record the miss in the miss shader.
+- **Skin runs any-hit on every ray** — S–M. *Checked:* `getInstanceFlag` (`gltf_scene_rtx.cpp`) sets `FORCE_OPAQUE` only when transmission and diffuse transmission are both 0 and the alpha mode is `OPAQUE`. DAZ skin has diffuse transmission, so `rahitMain` runs for every skin candidate on camera, bounce and volume-walk rays, only to return 1 for an opaque alpha mode. No any-hit reads diffuse transmission. Transmission matters only to `rahitShadow`, and there scatter strength cancels it (`tFactor *= 1 - scatterStrength`). Decide opacity from what changes shadows (alpha, transmission × (1 − scatter), the shadow-transmission flag), and refresh the instance flags when those change.
+- **Every texture is sampled at mip 0, on every bounce** — S. *Checked:* `texGradScale` defaults to 0, and the app doesn't send `ptTexGradScale`. So `getTexture` takes `SampleLevel(…, 0)`, and each incoherent bounce hit fetches 6–12 full-size 4K maps. Keep the camera ray sharp for Ray Reconstruction, and use the ray-cone footprint, or a fixed mip bias, from the second hit on.
+- **BLAS refits run one at a time** — S. *Checked:* `SceneRtx::updateBottomLevelAS` makes one `cmdUpdateAccelerationStructure` per primitive, all on `m_blasScratchBuffer.address`, with a barrier after each. A figure has 30–80 primitives. One batched build call, each primitive at its own scratch offset, with one barrier, lets them overlap. The scratch buffer already holds the sum of the scratch sizes.
+- **Every reconcile re-skins and refits everything** — M. *Checked:* `updateBottomLevelAS(cmd, scene)` refits every morph primitive and then every skin task, so a primitive that is both is refit twice. `dispatchAnimation` likewise skins and morphs everything. Several things request a reconcile:
+  - Any `set_node` in a skinned scene (`opSetNode`), including a prop or the figure root, which leaves the skinned result unchanged.
+  - A `set_vertices` on a deforming primitive.
+  - `set_skin` and `set_morph_weights`.
+  - Every animation frame.
+
+  Skip a task whose joint matrices and morph weights match the last ones uploaded, have `set_vertices` mark only its own primitive, and dedupe the two lists.
+- **Opacity micromaps only from pre-baked files** — M as an export step, L as a GPU baker. `SceneOmm` reads `EXT_mesh_opacity_micromap` from the glTF, and there is no baker here, so hair pays the full any-hit (index, UV and vertex-colour fetches and a mip-0 alpha sample in `getOpacity`) on every card layer. The alpha test (`u < opacity` with `u < 1`) matches micromap states exactly at texels of 0 and 1. A 4-state bake, from mip 0 × base-colour factor × vertex alpha with the texture transform applied, is likely the biggest hair win, most of all for self-shadow rays through many layers. The states are barycentric, so skinning keeps them. *Not verified:* the refit path with micromaps. The `eOpacityMicromap` visualization shows the coverage.
+- **`ptOptimalShader` is off by default** — S. Iridescence, dispersion, retroreflection, spec-gloss and unlit stay compiled in; the BSDF relies on constants folding away, and retroreflection inlines the BSDF core a second time. Turn it on and compare register counts and occupancy.
+- **Deforming BLASes are only ever refit** — S–M. They are built in the load pose and afterwards refit only (UPDATE). A pose far from it (A-pose to sitting) inflates the boxes and slows every later trace, stills included. Once a pose settles, or every K refits, rebuild them in place with `PREFER_FAST_TRACE`, batched as above.
+- **SER reorders without a hint** — S. `ReorderThread(hitObj)` runs with one hit group for all geometry, so the sort is only hit versus miss. Pass a material class (hair, skin, eye, other, plus inside or not) from `renderNodes[…].materialID` as the hint.
+- **Too much state is live across `TraceRay`** — M. `PathTracerState` carries the DLSS guide scratch through every bounce, though all but `specularHitDist` is final at the first hit. `ePtScatterAsThin` is a push-constant flag, so the interactive variant still contains the volume walk. Write the guides at the first hit, and make the flag a specialization constant.
+- **Smaller items:**
+  - With the camera moving, `ePtFirstFrame` is set every frame, so `traceSelectionRay` adds a camera ray per pixel. Reuse the path's first hit instead.
+  - In still mode, the SSS walk builds `getHitState` before it knows whether a scatter comes first. Sample the free-flight distance first, and trace with that as `TMax`.
+  - `maxPipelineRayRecursionDepth` is 2 where 1 would do.
+  - The last bounce still runs `bsdfSample`.
+  - The light/environment choice is a fixed 50/50 whatever the sun's power.
+  - `NO_DUPLICATE_ANY_HIT_INVOCATION` is set on all geometry; low confidence that it costs.
+
+**Work done when nothing changes, and stalls**
+- **Up to 499 unpaced frames after every interaction** — S. *Checked:* `isRefiningStill()` is `frameCount >= 1 && frameCount < maxFrames`. `maxFrames` defaults to 500, and headless runs don't load the .ini. Each pause runs the rest as fast as the GPU allows, in DLSS mode too, where Ray Reconstruction stops improving after a few dozen frames and only one frame per period is copied out. Don't count DLSS frames as refining, or cap them. Once the frames run out, sleep on a condition variable that an MCP call, a client or a resize wakes.
+- **An idle view still copies 33 MB 60 times a second** — S. `tonemap()`, the copy, the memcpy and a full `memcmp` run on an identical image. That's ~40% of a core and ~4 GB/s of memory traffic beside the webview. The renderer should expose a counter that changes only when the image does. `FrameStream` skips the copy while it is unchanged, and re-encodes its last frame for the 4:4:4 re-send.
+- **Headless builds the whole ImGui UI every frame** — S–M. `onUIRender` calls `renderUI()` unless benchmarking, and `main.cpp` adds the logger, GPU monitor and profiler elements. Estimated 0.5–3 ms of CPU per frame, more during refine bursts. First move the state wiring that lives in `renderUI` (the selection callback, `m_agentic.tick()`).
+- **Switching between moving and still stalls the queue** — S–M. Toggling `dlssEnable` changes `makeVariantKey`, so `PathTracer::prepareFrame` runs `vkQueueWaitIdle` and restores the cached variant on the first frame of every drag and every still. A cache miss compiles synchronously. Key the variant on whether the Ray Reconstruction feature exists, since the runtime flag already gates it.
+- **OptiX blocks four times per denoise** — M (extends "OptiX denoises every frame" above). `denoiseOneShot` does four blocking waits:
+  - `vkQueueWaitIdle`.
+  - A submit-and-wait for the image-to-buffer copy.
+  - `cudaStreamSynchronize`.
+  - A submit-and-wait for the copy back.
+
+  It denoises the previous frame's accumulation, its buffers are float4 (~530 MB of copies at 4K), and it logs a line every frame. `vk_cuda` already has the semaphore helpers to make it asynchronous (copy in the frame's command buffer; CUDA waits, denoises and signals). Use half4 buffers, and drop the log line.
+- **`set_vertices` uploads whole buffers** — S. A sparse edit patches the CPU copy, then stages the full primitive (`updateBaseGeometry`, or `appendBuffer` from offset 0): 12 MB for a 500k-vertex body with normals. Upload the dirty range only, and skip unchanged normals.
+- **Editable sessions never compact** — M, mostly memory. `--stream` implies editable, so every BLAS gets `ALLOW_UPDATE`, none is compacted, and the full build scratch stays allocated. Choose flags per primitive, and compact those that don't deform.
+- *Checked, fine as is:*
+  - Staging uses `nvvk::FrameUploader`. Idle frames upload nothing. The TLAS is updated rather than rebuilt, with partial instance uploads.
+  - The steady-state frame and the MCP edit ops have no queue or device waits.
+  - Path tracer descriptors are push descriptors.
+  - Gizmos and grid are skipped in headless.
+  - Payloads are 6–7 dwords. One shadow ray per bounce, and alias-table light sampling.
+  - Russian roulette starts at depth 3.
+  - The readback buffer is host-cached.
+  - Clients share one JPEG and skip to the newest.
+  - Unchanged frames aren't re-sent.
+  - DLSS makes no extra copies, and its feature survives `dlssEnable` toggles.
 
 ### RTX image quality
 
@@ -146,6 +239,36 @@ Roughly by expected value. Figures here are estimates until measured.
 - **Now:** a node instance (Create › New Node Instance) or an instance group (UltraScatter and similar scatter tools) has no geometry of its own, so it loads as an empty group. The loader warns, naming the missing nodes (`isDazInstance`).
 - **Option:** build each instance group as one `InstancedMesh` per target mesh. It is one node in the scene tree either way, so the per-copy editing that rules instancing out for ordinary props doesn't arise. The web path tracer reads `InstancedMesh`, and the RTX export writes `EXT_mesh_gpu_instancing`, which the renderer reads.
 - **First:** a scene saved from DAZ Studio with a node instance and an instance group. The field names come from the Diffeomorphic Blender importer: an "Instance Target" node channel, an "Instance Mode" (the node, or the node and its children), and `instance_items` with per-item transforms. Whether an instance's transform replaces the target's or composes with it is unverified.
+
+### Bulk data between the app and the RTX renderer — S each, M for the GLB
+- **Why base64 dial edits were slow** (*Checked*, see Done: a dial reaches the RTX view in ~0.2 s). Before `/blob`, a full-body dial's vertex data was handled as text about half a dozen times across three processes:
+  1. The webview encoded it as base64.
+  2. Tauri JSON-serialized the args for IPC.
+  3. `rtx_call` parsed them into a `serde_json::Value`.
+  4. `mcp_post` serialized that back to a string (`body.to_string()`).
+  5. cpp-mcp parsed the request.
+  6. nvmcp's `register_tool` handler (`element_mcp.cpp`) serialized the arguments again (`arguments.dump()`).
+  7. The tool parsed them once more and decoded the base64.
+
+  That's four JSON parses and three serializations of a multi-MB string. `RtxSync.flush` keeps one call in flight, so at ~500 ms a call each edit waited behind the one before. Steps 2–6 were measured together (430–510 ms). How that splits between the IPC hop and the parses is *not verified*.
+- **The rule:** bulk bytes go straight from the webview to the renderer, raw. Control messages (camera, parameters, small edits) can stay JSON over MCP, where they are cheap. Two requests (`/blob`, then a small call) look roundabout, but the bytes take the shortest route, the tool stays an ordinary MCP tool, and base64 remains the fallback.
+- **Candidates, by expected payoff:**
+  - **Scene and part GLBs** (M). `exportGlb` and `flushAdds` go through `write_file` (Tauri IPC) to a disk file, and the renderer then reads that file back for `scenefile` / `vk_gltf_add_scene`. Exports reach 128–378 MB when maps are embedded. The IPC body is already raw, so only copies and disk time would be saved. Time `write()` next to the export's log line before building anything. To settle first:
+    - The renderer treats an unchanged path as the same scene.
+    - Texture reuse keys on path and mtime.
+    - A glTF loaded from memory needs a base directory for relative URIs.
+    - One such GLB would take most of `BlobStore`'s cap.
+    - The on-disk export is useful for reproducing bugs.
+
+    This fits the open "Starting RTX is slow" item (launch the renderer while the export runs).
+  - **Camera pushes** (S to measure). `pushCamera` → `rtx_set` crosses Tauri, `spawn_blocking`, MCP and the application thread, one push at a time. The payload is tiny, so a blob doesn't help, but a direct route to the stream server would skip a hop. Extend the latency trace (`trace.ts`) to camera moves first. Only add a direct route if the IPC and MCP hops are a large share.
+  - **The next stage of the dial path** (S to measure). The upload is now the largest stage (51–170 ms for a few MB), which is slow for localhost. Split the trace around the `fetch` before guessing. If the bytes themselves dominate, send fewer: the renderer could recompute normals on the GPU, as `NORMALS_LIMIT` already does without them for huge morphs.
+  - **nvmcp re-serializes every tool's arguments** (S, in `nvpro_core2`). Passing the parsed `mcp::json` to handlers would remove step 6 and the parse in step 7 for every tool. This is a general win, not just for this tool.
+  - **Smaller cleanups:**
+    - `skinOp` (`sync.ts`) calls `base64` itself, so `encode()` never sees its array. It's ~11 KB, under the threshold either way.
+    - `/stats` and `/size` go through the `rtx_stream_get` command when the webview can `fetch` the stream port directly, as `uploadBlob` does.
+  - **Not worth it:** the HDR write (rare, already raw) and worker messages (`workers/rpc.ts` already transfers buffers).
+- **Simpler shape, if `/blob` grows:** one binary `/edit` route (a JSON header plus raw arrays in one request) would drop the blob ids, the eviction and the take-once bookkeeping. The cost is an edit entry point outside MCP, which would need the same application-thread handoff.
 
 ### Follow-ups left by finished work
 - **One tangent basis for raster too** — M. The path tracer and RTX already agree; raster builds a per-pixel frame from screen derivatives. Unifying means tangents on the live geometry, made in the mesh worker and kept current by the normal welder under CPU morphs. It also means keeping them out of the RTX export or checking its green-flip convention (`toGltf` writes normal maps "for a mesh without tangents"). The bases differ little on dense SubD figures and most on coarse meshes and mirrored UVs, so compare on real content first. MikkTSpace only if DAZ's basis turns out to be MikkTSpace.
@@ -270,5 +393,5 @@ Measured on 4 cores unless noted; details are in the commit messages.
 | basis-universal | BC7 is better on desktop WebGPU. |
 | `InstancedMesh` / `BatchedMesh` for repeated props | Copies already share geometry and materials; the web path tracer shares a BVH between them and the RTX export one glTF mesh. What's left is draw calls: about 10 µs of CPU each per pass on 4 cores (100 copies of a three-material prop: 8.6 ms a frame against 1.3 ms instanced; 10 copies: 2.1 against 1.2). Copies placed by hand number a handful, and each is a node that is picked, moved, hidden and synced to the RTX renderer on its own, so every one of those paths would need an instance mapping. Morphed copies can't be instanced at all. The hundreds come from DAZ instances (Open). |
 | camera-controls (yomotsu) | Its draw was time-based damping; a small OrbitControls subclass gives that, without rewiring the tween, focus distance, gizmo, bookmarks and point-of-interest code. The idle and refine timers already exist. |
-| nvJPEG / NVENC for the RTX stream | libjpeg-turbo already reaches 4K at the render rate. |
+| nvJPEG / NVENC for the RTX stream | libjpeg-turbo already reaches 4K at the render rate. Reopened for latency, not throughput: see "JPEG encoding costs about a frame at 4K". |
 | Debounce helpers, tauri-plugin-store, chrono | A few lines each, already correct. |
