@@ -9,6 +9,8 @@ pnpm bench                              # the working tree, warm and cold textur
 pnpm bench --ref origin/master          # A/B: the working tree against master
 pnpm bench --scenario cold --repeat 5   # one scenario, more runs
 pnpm bench --ref origin/master --mip-view   # images show which mip level each surface samples
+pnpm bench --sliders                    # also morph and pose slider drags
+pnpm bench --rtx [path/to/vk_gltf_renderer] # also the RTX renderer
 ```
 
 Each run prints a table of medians and writes `bench/.out/report.md`, `results.json` (every run,
@@ -29,6 +31,36 @@ with the loader's stage timings) and the final image of each tree and scenario.
 
 Scenarios: `warm` (every map already cooked), `cold` (a first load: each map is cooked on first
 request) and `nocache` (the cache off: the library's source images).
+
+## Sliders
+
+`--sliders` drags a whole-body morph (the shirt follows it), a local morph and a head bend the
+way the panels do: 60 input events 8 ms apart (a 125 Hz mouse), each calling `morphs.set` or
+`rig.set` as the panel's handler does. For each drag the report gives what one input blocks the
+page for (median and 95th percentile), the gaps between animation frames meanwhile (jank), and how
+much later than its last input the drag finishes drawing. Input times are CPU work and compare
+across machines roughly as CPUs do; frame gaps include the software GPU, so compare those between
+trees only.
+
+## RTX
+
+`--rtx` adds the native renderer, driven like the app drives it (`src-tauri/src/rtx.rs`): headless,
+over MCP, given what the app's own `exportScene` writes in the page. Once per tree, on the first run
+of the first scenario:
+
+- the page exports the figure (what RTX starts with), the figure with the shirt, and, where the
+  tree can, the shirt alone, each timed; the texture server writes real BC7 files for the maps
+  the exports name by path;
+- the renderer starts on the figure, then the shirt goes on both ways the app has done it: the
+  whole scene reloaded (`scenefile`), and the shirt merged in (`vk_gltf_add_scene`); both images
+  are compared, and must match;
+- then taking the shirt off (hiding it), and the latency of live edits: a bone, a band of 2,000
+  vertices, every vertex.
+
+The renderer needs a GPU with ray tracing, or Mesa's lavapipe (`mesa-vulkan-drivers`) with a
+renderer built with `-DUSE_SOFTWARE_VULKAN=ON`, which leaves out the barycentrics only its raster
+view needs. On lavapipe a frame takes about a second, and an MCP call waits for the frame in
+flight: the renderer's times are good for comparing the two ways, not as figures.
 
 ## What the numbers mean
 

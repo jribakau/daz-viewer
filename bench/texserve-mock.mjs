@@ -19,7 +19,10 @@
 // The cache starts empty (cold) or full (warm); POST /__reset empties or fills it again. GET
 // /__stats returns what was served.
 
+import { createHash } from 'node:crypto'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
+import { join } from 'node:path'
 
 /** Starts the mock; resolves with its base URL (`http://127.0.0.1:<port>/<token>`) and controls. */
 export async function startTexserve(opts = {}) {
@@ -35,11 +38,14 @@ export async function startTexserve(opts = {}) {
     /** Each level its tint alone, for the mip view: a pixel's colour is the level it sampled. */
     pureTint: false,
     token: 'bench',
+    /** Where `&path=1` writes the chains it names, for the RTX renderer to read; null: a made-up path. */
+    cacheDir: null,
     ...opts,
   }
   const cooked = new Set()
   /** Built chains, so the server's own work doesn't count as transfer time. */
   const bodies = new Map()
+  const written = new Set()
   const cooking = new Map()
   let slotsFree = o.cookSlots
   const slotWaiters = []
@@ -107,11 +113,21 @@ export async function startTexserve(opts = {}) {
       if (!(await cook(key, normal))) stats.hits++
       stats.requests++
       stats.firstAt ||= Date.now() - t0
-      if (q.get('path') === '1') return send(res, 200, `/bench-cache/${encodeURIComponent(key)}.ktx2`)
       const max = Number(q.get('max') ?? o.full) || o.full
       const bodyKey = `${rel}|${normal}|${o.full}|${max}|${o.tintMips}|${o.pureTint}`
       let body = bodies.get(bodyKey)
       if (!body) bodies.set(bodyKey, (body = ktx2(o.full, max, colorOf(rel, normal), o.tintMips, o.pureTint)))
+      // the cooked file's path, as the RTX export asks for: the chain written where the renderer reads it
+      if (q.get('path') === '1') {
+        if (!o.cacheDir) return send(res, 200, `/bench-cache/${encodeURIComponent(key)}.ktx2`)
+        const file = join(o.cacheDir, `${createHash('sha1').update(bodyKey).digest('hex')}.ktx2`)
+        if (!written.has(file)) {
+          mkdirSync(o.cacheDir, { recursive: true })
+          writeFileSync(file, body)
+          written.add(file)
+        }
+        return send(res, 200, file)
+      }
       // the loopback transfer
       await sleep((body.length / (o.mbPerS * 1e6)) * 1000)
       stats.bytes += body.length

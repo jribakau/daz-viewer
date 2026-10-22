@@ -8,6 +8,8 @@
 //   node bench/run.mjs                       # the working tree
 //   node bench/run.mjs --ref master          # and master, A/B
 //   node bench/run.mjs --scenario cold --repeat 5
+//   node bench/run.mjs --sliders             # also morph and pose slider drags
+//   node bench/run.mjs --rtx [renderer]      # also the RTX renderer (bench/rtx.mjs)
 //
 // Scenarios: `warm` (every map already cooked), `cold` (a first load: each map is cooked, which
 // takes the texture server's cook time) and `nocache` (the cache off: source images). Results and
@@ -20,6 +22,7 @@ import { createRequire } from 'node:module'
 import { dirname, extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { startTexserve } from './texserve-mock.mjs'
+import { pngBase64, runRtx } from './rtx.mjs'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const args = process.argv.slice(2)
@@ -34,6 +37,14 @@ const outDir = resolve(opt('out', join(repo, 'bench/.out')))
 const keepWorktrees = args.includes('--keep')
 /** The final images show which mip level each surface samples (see README). */
 const mipView = args.includes('--mip-view')
+const sliders = args.includes('--sliders')
+/** The RTX renderer to drive: --rtx [path], else FIGURE_VIEWER_RTX, else the sibling checkout's build. */
+const rtxExe = args.includes('--rtx')
+  ? (() => {
+      const next = args[args.indexOf('--rtx') + 1]
+      return next && !next.startsWith('--') ? resolve(next) : process.env.FIGURE_VIEWER_RTX ?? resolve(repo, '../vk_gltf_renderer/_bin/Release/vk_gltf_renderer')
+    })()
+  : null
 
 /** Chromium with WebGPU: Playwright from the project, else the one the environment provides. */
 function playwright() {
@@ -49,9 +60,27 @@ function playwright() {
 
 // ---------------------------------------------------------------- fixtures and servers
 
-function serveFolder(dir) {
+/** Serves `dir`, and takes `PUT /__upload/<path>` into `uploads` (the page's RTX exports). */
+function serveFolder(dir, uploads) {
   const types = { '.duf': 'application/json', '.dsf': 'application/json', '.png': 'image/png', '.json': 'application/json' }
   const server = createServer((req, res) => {
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204, { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'PUT', 'Access-Control-Allow-Headers': '*' })
+      return res.end()
+    }
+    if (req.method === 'PUT' && req.url.startsWith('/__upload/')) {
+      const path = join(uploads, decodeURIComponent(req.url.slice('/__upload/'.length)))
+      if (!path.startsWith(uploads)) return res.writeHead(403).end()
+      const chunks = []
+      req.on('data', (c) => chunks.push(c))
+      req.on('end', () => {
+        mkdirSync(dirname(path), { recursive: true })
+        writeFileSync(path, Buffer.concat(chunks))
+        res.writeHead(200, { 'Access-Control-Allow-Origin': '*' })
+        res.end()
+      })
+      return
+    }
     const path = join(dir, decodeURIComponent(new URL(req.url, 'http://x').pathname))
     if (!path.startsWith(dir) || !existsSync(path)) {
       res.writeHead(404, { 'Access-Control-Allow-Origin': '*' })
@@ -189,7 +218,8 @@ function table(rows, trees) {
 mkdirSync(outDir, { recursive: true })
 const libDir = join(outDir, 'library')
 execFileSync(process.execPath, [join(repo, 'test/fixtures/make-heavy-figure.mjs'), libDir], { stdio: 'inherit' })
-const library = await serveFolder(libDir)
+const rtxDir = join(outDir, 'rtx')
+const library = await serveFolder(libDir, rtxDir)
 const trees = [tree(null), ...refs.map(tree)]
 const { chromium } = playwright()
 // WebGPU on SwiftShader. ANGLE on Vulkan (lavapipe) for the GPU process's own GL: with its default
@@ -197,7 +227,8 @@ const { chromium } = playwright()
 const browser = await chromium.launch({
   args: ['--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader', '--ignore-gpu-blocklist', '--enable-features=Vulkan,VulkanFromANGLE', '--use-angle=vulkan', '--use-vulkan=native'],
 })
-const tex = await startTexserve()
+// cooked maps the RTX export names by path are written where the renderer reads them
+const tex = await startTexserve({ cacheDir: join(rtxDir, 'texcache') })
 const results = {}
 try {
   for (const t of trees) {
@@ -218,11 +249,25 @@ try {
             screenshot: i === 0,
             mipView,
             zoom: 0.85,
+            sliders,
+          }
+          // the RTX flow once per tree: on the first run of the first scenario
+          const treeDir = join(rtxDir, t.name.replace(/[^\w.-]+/g, '_'))
+          const withRtx = rtxExe && i === 0 && sc === scenarios[0]
+          if (withRtx) {
+            rmSync(treeDir, { recursive: true, force: true })
+            cfg.upload = `${library.url}__upload/${t.name.replace(/[^\w.-]+/g, '_')}/`
           }
           process.stdout.write(`${t.name} · ${sc} · run ${i + 1}/${repeat} … `)
           const r = await runOnce(browser, vite.url, cfg)
           // a lost device draws nothing from then on: its timings would leave out all GPU work
           if (r.deviceLost) throw new Error(`${t.name} · ${sc}: the WebGPU device was lost at ${r.deviceLost.atMs} ms (${r.deviceLost.message})`)
+          if (withRtx && r.rtx) {
+            process.stdout.write('RTX … ')
+            r.rtx.renderer = await runRtx({ exe: rtxExe, dir: treeDir, edit: r.rtx.edit, shirt: r.rtx.shirt })
+            // the payloads were for the renderer; the report keeps the timings
+            delete r.rtx.edit
+          }
           const s = await (await fetch(`${tex.origin}/__stats`)).json()
           r.served = { MB: +(s.bytes / 2 ** 20).toFixed(1), requests: s.requests, cooks: s.cooks }
           ;((results[sc] ??= {})[t.name] ??= []).push(r)
@@ -257,6 +302,47 @@ try {
     rows.push(['page errors', ...errs])
     report.push(`\n## ${sc} (median of ${repeat})\n\n${table(rows, names)}`)
   }
+  // ---- RTX: exports from the page, operations in the renderer; one run per tree
+  if (rtxExe) {
+    const runs = names.map((n) => results[scenarios[0]]?.[n]?.[0]?.rtx)
+    const rows = [
+      ['export: figure (start)', ...runs.map((x) => x?.base?.exportMs)],
+      ['export: figure + shirt', ...runs.map((x) => x?.full?.exportMs)],
+      ['export: shirt alone', ...runs.map((x) => x?.part?.exportMs)],
+      ['GLB MB: figure + shirt / shirt', ...runs.map((x) => (x ? `${x.full?.MB ?? '–'} / ${x.part?.MB ?? '–'}` : null))],
+      ['renderer: start (shaders + figure)', ...runs.map((x) => x?.renderer?.startMs)],
+      ['renderer: reload figure + shirt', ...runs.map((x) => x?.renderer?.reloadFullMs)],
+      ['renderer: merge shirt', ...runs.map((x) => x?.renderer?.addPartMs)],
+      ['put on, old way (export + reload)', ...runs.map((x) => (x?.full && x?.renderer?.reloadFullMs != null ? x.full.exportMs + x.renderer.reloadFullMs : null))],
+      ['put on, new way (export + merge)', ...runs.map((x) => (x?.part && x?.renderer?.addPartMs != null ? x.part.exportMs + x.renderer.addPartMs : null))],
+      ['take off (hide)', ...runs.map((x) => x?.renderer?.removeMs)],
+      ['live edit: bone', ...runs.map((x) => x?.renderer?.poseEditMs)],
+      ['live edit: 2,000 vertices', ...runs.map((x) => x?.renderer?.sparseVertexEditMs)],
+      ['live edit: every vertex', ...runs.map((x) => x?.renderer?.fullVertexEditMs)],
+    ]
+    const diffs = []
+    for (const x of runs) {
+      const a = pngBase64(x?.renderer?.fullImage)
+      const b = pngBase64(x?.renderer?.partImage)
+      diffs.push(a && b ? JSON.stringify(await imageDiff(browser, a, b)) : '–')
+    }
+    rows.push(['image: merged vs reloaded', ...diffs])
+    report.push(`\n## RTX (ms; one run, ${scenarios[0]} cache)\n\n${table(rows, names)}`)
+  }
+
+  // ---- slider drags: median over runs of each drag's figures
+  if (sliders) {
+    const rows = []
+    const kinds = [...new Set(Object.values(results).flatMap((sc) => Object.values(sc).flatMap((runs) => runs.flatMap((r) => Object.keys(r.sliders ?? {})))))]
+    for (const k of kinds) {
+      const col = (path) => names.map((n) => median(scenarios.flatMap((sc) => (results[sc]?.[n] ?? []).map((r) => get(r.sliders?.[k], path)))))
+      rows.push([`${k}: per input, median / p95`, ...names.map((_, i) => `${col('inputMs.median')[i]} / ${col('inputMs.p95')[i]}`)])
+      rows.push([`${k}: frame gap, median / max`, ...names.map((_, i) => `${col('frameGapMs.median')[i]} / ${col('frameGapMs.max')[i]}`)])
+      rows.push([`${k}: ends late by`, ...col('lateMs')])
+    }
+    report.push(`\n## Sliders (ms; 60 inputs 8 ms apart)\n\n${table(rows, names)}`)
+  }
+
   const adapter = Object.values(results)[0] && Object.values(Object.values(results)[0])[0]?.[0]?.adapter
   const text = `# Load benchmark\n\nadapter: ${adapter}\n${report.join('\n')}\n`
   console.log(text)

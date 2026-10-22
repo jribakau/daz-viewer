@@ -14,6 +14,7 @@ import { FolderSource } from '../src/lib/ipc'
 import { Wardrobe } from '../src/lib/wardrobe/Wardrobe'
 import { LoadTimer } from '../src/lib/perf'
 import { streamedTextures } from '../src/lib/viewer/TextureStreamer'
+import * as rtxExport from '../src/lib/rtx/export'
 
 /** No asset request for this long: the textures are in (and, where they stream, raised). */
 const QUIET_MS = 1500
@@ -41,6 +42,14 @@ export interface BenchConfig {
    * needs more detail than textures start with) and the textures are waited for again; 0 for none.
    */
   zoom?: number
+  /**
+   * RTX: where the scene exports for the RTX renderer go (`PUT <upload><name>`): `base.glb` (the
+   * figure), `full.glb` (with the shirt) and, where the tree can export a part, `part.glb` (the
+   * shirt alone). The ids the runner needs to edit the renderer's copy come back in `rtx`.
+   */
+  upload?: string
+  /** Slider drags: morph and pose sliders moved at mouse rate, timed per input and per frame. */
+  sliders?: boolean
 }
 
 // this Chromium predates texture view swizzles, which three r186 always sets
@@ -171,6 +180,58 @@ async function capture(viewer: Viewer, width: number, height: number): Promise<s
   return btoa(bin)
 }
 
+/** Exports for the RTX renderer as the app does (rtx.svelte.ts) and uploads the GLB; its timings. */
+async function exportFor(viewer: Viewer, cfg: BenchConfig, name: string, opts: Record<string, unknown> = {}) {
+  const t = performance.now()
+  const r = await rtxExport.exportScene(viewer, undefined, { maxTextureSize: cfg.maxTextureSize, ...opts })
+  const exportMs = performance.now() - t
+  // not counted as an asset request: the upload is the runner's, not the app's
+  await realFetch(`${cfg.upload}${name}`, { method: 'PUT', body: r.glb })
+  return { result: r, exportMs: Math.round(exportMs), MB: +(r.glb.byteLength / 2 ** 20).toFixed(1) }
+}
+
+const pct = (xs: number[], p: number) => {
+  const s = [...xs].sort((a, b) => a - b)
+  return s.length ? +s[Math.min(s.length - 1, Math.floor(p * (s.length - 1) + 0.5))].toFixed(2) : null
+}
+
+/**
+ * A slider drag: `steps` input events `intervalMs` apart (a mouse reports at 125 Hz or more),
+ * each calling `apply` as the panel's input handler does. Times what each input blocks the page
+ * for, and the gaps between animation frames meanwhile: jank, and how late the drag finishes.
+ */
+async function drag(apply: (v: number) => void, from: number, to: number, steps = 60, intervalMs = 8) {
+  const input: number[] = []
+  const gaps: number[] = []
+  let last = performance.now()
+  let running = true
+  const onFrame = () => {
+    const now = performance.now()
+    gaps.push(now - last)
+    last = now
+    if (running) requestAnimationFrame(onFrame)
+  }
+  requestAnimationFrame(onFrame)
+  const t0 = performance.now()
+  for (let i = 1; i <= steps; i++) {
+    const due = t0 + i * intervalMs
+    const wait = due - performance.now()
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait))
+    const s = performance.now()
+    apply(from + ((to - from) * i) / steps)
+    input.push(performance.now() - s)
+  }
+  await frames()
+  running = false
+  return {
+    inputMs: { median: pct(input, 0.5), p95: pct(input, 0.95), max: pct(input, 1) },
+    frameGapMs: { median: pct(gaps, 0.5), p95: pct(gaps, 0.95), max: pct(gaps, 1) },
+    frames: gaps.length,
+    // how far behind the hand the drag ended: total time beyond the inputs' own schedule
+    lateMs: Math.round(performance.now() - t0 - steps * intervalMs),
+  }
+}
+
 async function bench(cfg: BenchConfig) {
   // with the cache off, textures are the library's own images
   net.origins = [new URL(cfg.library).origin, ...(cfg.textureCache ? [new URL(cfg.textureCache).origin] : [])]
@@ -213,6 +274,34 @@ async function bench(cfg: BenchConfig) {
   const textured = (await quiet(t0)) - t0
   Object.assign(out.figure as object, { texturedMs: Math.round(Math.max(textured, visible)), stages: stages(timer), atEnd: streamStats(viewer) })
 
+  // ---- RTX: the figure as the renderer gets it on start
+  const rtx: Record<string, unknown> = {}
+  if (cfg.upload) {
+    const base = await exportFor(viewer, cfg, 'base.glb')
+    rtx.base = { exportMs: base.exportMs, MB: base.MB }
+    // ids for live edits on the renderer's copy: a bone, and the body's vertices as exported
+    let hip: THREE.Object3D | undefined
+    model.root.traverse((o) => {
+      if (!hip && (o as THREE.Bone).isBone && o.name === 'hip' && base.result.identity.nodes.has(o.uuid)) hip = o
+    })
+    const [geometry, verts] = [...base.result.identity.vertices].sort((a, b) => b[1].positions.length - a[1].positions.length)[0] ?? []
+    const b64 = (a: Float32Array | Uint32Array) => {
+      const u = new Uint8Array(a.buffer, a.byteOffset, a.byteLength)
+      let bin = ''
+      for (let i = 0; i < u.length; i += 0x8000) bin += String.fromCharCode(...u.subarray(i, i + 0x8000))
+      return btoa(bin)
+    }
+    if (verts) {
+      // a slider's worth of change: a band of 2,000 vertices, as a local morph moves
+      const n = Math.min(2000, verts.positions.length / 3)
+      const from = Math.floor(verts.positions.length / 3 / 2)
+      const idx = Uint32Array.from({ length: n }, (_, k) => from + k)
+      const pos = new Float32Array(n * 3)
+      idx.forEach((v, k) => pos.set(verts.positions.subarray(v * 3, v * 3 + 3), k * 3))
+      rtx.edit = { hip: hip?.uuid ?? null, geometry, vertexCount: verts.positions.length / 3, allPositions: b64(verts.positions), indices: b64(idx), positions: b64(pos) }
+    } else rtx.edit = { hip: hip?.uuid ?? null }
+  }
+
   // ---- an item put on
   if (cfg.wear && model.wardrobe) {
     const t1 = performance.now()
@@ -223,6 +312,41 @@ async function bench(cfg: BenchConfig) {
     const visibleW = performance.now() - t1
     const texturedW = (await quiet(t1)) - t1
     out.wear = { items: r.items.length, returnedMs: Math.round(returnedW), visibleMs: Math.round(visibleW), texturedMs: Math.round(Math.max(texturedW, visibleW)), ...streamStats(viewer) }
+
+    // ---- RTX: putting it on, the way each tree does: everything again, or the item alone
+    if (cfg.upload) {
+      const full = await exportFor(viewer, cfg, 'full.glb')
+      rtx.full = { exportMs: full.exportMs, MB: full.MB }
+      const objects = r.items.flatMap((i) => i.objects.map((o) => o.object))
+      const canPart = (rtxExport as unknown as { canExportPart?: unknown }).canExportPart
+      if (canPart) {
+        const part = await exportFor(viewer, cfg, 'part.glb', { objects })
+        rtx.part = { exportMs: part.exportMs, MB: part.MB }
+      }
+      rtx.shirt = objects.map((o) => o.uuid)
+    }
+  }
+  if (cfg.upload) out.rtx = rtx
+
+  // ---- slider drags, as the morph and pose panels move them
+  if (cfg.sliders) {
+    const morphs = model.morphs
+    const sliders: Record<string, unknown> = {}
+    // a whole-body shape (the shirt follows it) and a local one
+    for (const name of ['Body Weight', 'Band 20']) {
+      if (!morphs.channels.some((c) => c.name === name)) continue
+      const was = morphs.get(name)
+      sliders[`morph ${name}`] = await drag((v) => morphs.set(name, v), 0, 1)
+      morphs.set(name, was)
+      await frames()
+    }
+    const rig = model.rig
+    if (rig?.get('head')) {
+      sliders['pose head bend'] = await drag((v) => rig.set('head', 'rotation', 'x', v), 0, 30)
+      rig.set('head', 'rotation', 'x', 0)
+      await frames()
+    }
+    out.sliders = sliders
   }
 
   // what it looks like once everything is in: the scene drawn into a render target and read
