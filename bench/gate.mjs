@@ -68,7 +68,9 @@ export function snapshotOf({ results, name, scenarios, rtxImage = () => null, ad
     metrics[`${sc}/pageErrors`] = runs.reduce((n, r) => n + r.errors.length, 0)
     const slider = new Set(runs.flatMap((r) => Object.keys(r.sliders ?? {})))
     for (const k of slider) {
-      for (const path of ['inputMs.median', 'inputMs.p95', 'frameGapMs.median', 'frameGapMs.p95', 'lateMs']) metrics[`${sc}/slider ${k}/${path}`] = median(runs.map((r) => get(r.sliders?.[k], path)))
+      // not frameGapMs.median: a drag spans a dozen frames at most on a software GPU, whose frames last seconds,
+      // so the median is either a few ms or a whole frame depending on the run
+      for (const path of ['inputMs.median', 'inputMs.p95', 'frameGapMs.p95', 'lateMs']) metrics[`${sc}/slider ${k}/${path}`] = median(runs.map((r) => get(r.sliders?.[k], path)))
     }
     const final = runs.find((r) => r.screenshot)
     if (final?.screenshot) images[`${sc}/final`] = final.screenshot

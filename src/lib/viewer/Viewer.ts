@@ -655,8 +655,12 @@ export class Viewer {
   /** The pose or the vertices moved: drops the skinned meshes' cached bounds and refits the selection box. */
   private poseChanged() {
     for (const m of this.skinned) dropBounds(m)
-    this.updateSelectionBox()
+    // a slider drag changes the pose several times a frame (the morph, the formulas it drives,
+    // the bones): the box is fitted once, before the frame is drawn
+    this.selectionStale = true
   }
+
+  private selectionStale = false
 
   /** Frames the camera, floor, grid, sun and AO radius to the visible part of the current model. */
   frame0() {
@@ -879,6 +883,10 @@ export class Viewer {
     // texture levels follow the shared camera in every mode; a real-time image export first has
     // them raised for its own size, then renders with them held still
     if (!this.job || this.job.streamingSince !== null) this.streamer.tick(now)
+    if (this.selectionStale) {
+      this.selectionStale = false
+      this.updateSelectionBox()
+    }
     // under the RTX view nothing is drawn here, but the animation clock keeps the timeline live
     if (this.suspended) {
       if (this.animator.update(dt)) this.poseChanged()

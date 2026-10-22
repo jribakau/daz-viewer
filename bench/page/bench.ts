@@ -11,6 +11,7 @@ import * as THREE from 'three/webgpu'
 import { Viewer } from '../src/lib/viewer/Viewer'
 import { loadModel } from '../src/lib/loaders/index'
 import { FolderSource } from '../src/lib/ipc'
+import { frameBatch } from '../src/lib/frameBatch'
 import { Wardrobe } from '../src/lib/wardrobe/Wardrobe'
 import { LoadTimer } from '../src/lib/perf'
 import { streamedTextures } from '../src/lib/viewer/TextureStreamer'
@@ -336,13 +337,18 @@ async function bench(cfg: BenchConfig) {
     for (const name of ['Body Weight', 'Band 20']) {
       if (!morphs.channels.some((c) => c.name === name)) continue
       const was = morphs.get(name)
-      sliders[`morph ${name}`] = await drag((v) => morphs.set(name, v), 0, 1)
+      // through the batch the morph panel uses: the newest value of each frame
+      const batch = frameBatch<number>((latest) => morphs.setMany(latest))
+      sliders[`morph ${name}`] = await drag((v) => batch.push(name, v), 0, 1)
+      batch.flush()
       morphs.set(name, was)
       await frames()
     }
     const rig = model.rig
     if (rig?.get('head')) {
-      sliders['pose head bend'] = await drag((v) => rig.set('head', 'rotation', 'x', v), 0, 30)
+      const batch = frameBatch<{ bone: string; kind: 'rotation'; axis: string; value: number }>((latest) => rig.setMany([...latest.values()]))
+      sliders['pose head bend'] = await drag((v) => batch.push('head|rotation|x', { bone: 'head', kind: 'rotation', axis: 'x', value: v }), 0, 30)
+      batch.flush()
       rig.set('head', 'rotation', 'x', 0)
       await frames()
     }

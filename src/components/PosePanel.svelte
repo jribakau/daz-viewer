@@ -7,6 +7,7 @@
   import { loadPath } from '../lib/actions'
   import type { PoseAxis, PoseBone } from '../lib/pose/PoseRig'
   import Slider from './Slider.svelte'
+  import { frameBatch } from '../lib/frameBatch'
 
   let filter = $state('')
   let onlyChanged = $state(false)
@@ -41,9 +42,17 @@
     return app.model?.rig?.changed ?? 0
   })
 
-  function set(pb: PoseBone, a: PoseAxis, v: number) {
-    app.model?.rig?.set(pb.name, a.kind, a.axis, v)
+  // slider events arrive faster than frames: the newest value of each channel is applied once per frame
+  type Channel = { bone: string; kind: PoseAxis['kind']; axis: string; value: number }
+  const pending = frameBatch<Channel>((latest) => {
+    app.model?.rig?.setMany([...latest.values()])
     tick++
+  })
+  // a value still waiting when the panel closes (a tab change) is applied, not lost
+  $effect(() => () => pending.flush())
+
+  function set(pb: PoseBone, a: PoseAxis, v: number) {
+    pending.push(`${pb.name}|${a.kind}|${a.axis}`, { bone: pb.name, kind: a.kind, axis: a.axis, value: v })
   }
 
   function axisLabel(a: PoseAxis): string {
@@ -95,6 +104,7 @@
           class="ghost"
           disabled={changedCount === 0}
           onclick={() => {
+            pending.flush()
             app.model?.rig?.reset()
             tick++
           }}>Reset pose</button

@@ -5,6 +5,7 @@
   import { morphRows } from '../lib/morphList'
   import { gridWindow } from './virtualGrid'
   import Slider from './Slider.svelte'
+  import { frameBatch } from '../lib/frameBatch'
 
   // The list renders only the rows in view (virtualGrid.ts, one column): a figure has thousands of
   // morphs. Every row is ROW px tall, a group's heading included, so the window is plain arithmetic.
@@ -76,9 +77,16 @@
     return Math.abs(w - dial) > 1e-4 ? `${name}: applied at ${w.toFixed(2)} with what drives it` : name
   }
 
-  function set(name: string, v: number) {
-    app.model?.morphs.set(name, v)
+  // slider events arrive faster than frames: the newest value of each morph is applied once per frame
+  const pending = frameBatch<number>((latest) => {
+    app.model?.morphs.setMany(latest)
     tick++
+  })
+  // a value still waiting when the panel closes (a tab change) is applied, not lost
+  $effect(() => () => pending.flush())
+
+  function set(name: string, v: number) {
+    pending.push(name, v)
   }
 </script>
 
@@ -96,6 +104,7 @@
           class="ghost"
           disabled={total.active === 0}
           onclick={() => {
+            pending.flush()
             app.model?.morphs.resetAll()
             tick++
           }}>Reset all</button
