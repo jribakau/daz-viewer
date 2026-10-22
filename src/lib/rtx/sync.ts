@@ -79,6 +79,15 @@ export function changedVertices(aPos: Float32Array, bPos: Float32Array, aNrm: Fl
   return out.slice(0, count)
 }
 
+/** The skin's inverse bind matrices as the export wrote them: bone inverse times bind matrix (GLTFExporter), column-major. */
+function skinOp(mesh: THREE.SkinnedMesh): Op {
+  const sk = mesh.skeleton
+  const out = new Float32Array(sk.bones.length * 16)
+  const m = new THREE.Matrix4()
+  sk.boneInverses.forEach((inv, i) => m.copy(inv).multiply(mesh.bindMatrix).toArray(out, i * 16))
+  return { op: 'set_skin', id: mesh.uuid, inverseBindMatrices: base64(out) }
+}
+
 function trs(o: THREE.Object3D): Op {
   if (!o.matrixAutoUpdate) o.matrix.decompose(o.position, o.quaternion, o.scale)
   return {
@@ -102,6 +111,8 @@ export class RtxSync {
   private unsubscribe: (() => void) | null = null
   /** The renderer takes the changed vertices only (set_vertices with indices); off for a renderer that predates it. */
   private sparse = true
+  /** The renderer takes new inverse bind matrices (set_skin); off for a renderer that predates it, which re-exports instead. */
+  private skins = true
   /** The mesh each set_vertices op was made for, to resend it in full when the renderer refuses. */
   private opMesh = new WeakMap<Op, THREE.Mesh>()
   /** Edits made while a re-export runs (pause), replayed against the scene it produces. */
@@ -226,6 +237,20 @@ export class RtxSync {
           if (g.morphAttributes.position?.length && mesh.morphTargetInfluences)
             this.queue(`morph:${g.uuid}`, () => ({ op: 'set_morph_weights', id: g.uuid, weights: [...mesh.morphTargetInfluences!] }))
           else this.queue(`verts:${g.uuid}`, () => this.verticesOp(mesh))
+        }
+        break
+      case 'skins':
+        if (!this.skins) {
+          this.structure('the renderer cannot take new inverse bind matrices')
+          return
+        }
+        for (const mesh of e.meshes) {
+          if (!id.nodes.has(mesh.uuid)) {
+            // a worn item still to be merged is exported with its own bind
+            if (this.unknown(`${mesh.name} was not exported`)) return
+            continue
+          }
+          this.queue(`skin:${mesh.uuid}`, () => skinOp(mesh))
         }
         break
       case 'animation':
@@ -400,6 +425,12 @@ export class RtxSync {
             console.warn('[rtx] live edit failed', failures)
             // an id the renderer doesn't know: its copy of the scene is out of date
             if (failures.some((f) => /no (node|material|primitive) with id/.test(f))) this.structure(failures[0])
+            // new bind matrices the renderer refused (it predates the op, or its skin differs): the export has them
+            const skinFailure = failures.find((f) => f.startsWith('set_skin:'))
+            if (skinFailure) {
+              if (/unknown op/.test(skinFailure)) this.skins = false
+              this.structure(skinFailure)
+            }
           }
         } catch (e) {
           this.stats.lastError = String(e)

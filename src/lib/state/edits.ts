@@ -10,6 +10,11 @@ export type Edit =
   | { type: 'visibility'; objects: THREE.Object3D[] }
   /** Local position / rotation / scale changed on these objects. */
   | { type: 'transform'; objects: THREE.Object3D[] }
+  /**
+   * Joint centres moved (a height or proportion dial): these skinned meshes were re-bound, so
+   * their inverse bind matrices are new. The bones' own transforms come as a 'pose' edit.
+   */
+  | { type: 'skins'; meshes: THREE.SkinnedMesh[] }
   /** Bone rotations changed (posing). */
   | { type: 'pose'; bones: THREE.Object3D[] }
   /** Morph values changed on these meshes. */

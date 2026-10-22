@@ -617,11 +617,11 @@ export class Viewer {
           edits.emit({ type: 'pose', bones })
         }
         // a body shape moved the joint centres: every skin re-binds there, worn items' too, and
-        // the RTX copy, whose inverse bind matrices are now stale, is exported again
+        // the RTX copy gets the new inverse bind matrices (its bones follow as a pose edit)
         rig.onRest = () => {
           rig.rebind(this.skinned)
           this.invalidateGeometry()
-          edits.emit({ type: 'structure' })
+          edits.emit({ type: 'skins', meshes: [...this.skinned] })
         }
       }
       this.frame0()
