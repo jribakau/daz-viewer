@@ -77,10 +77,7 @@ None open. The ones found in the 2026-10-22 review are fixed (see Done).
 - **Items taken off stay in the renderer** — M. Hidden until the next full export. The next
   `vk_gltf_add_scene` rebuilds anyway, so it could delete them (`remove: [ids]`) at no extra cost.
 - **Stream latency** — S → M. Encode at half size while the camera moves (S); NVENC into WebCodecs
-  over a WebSocket (M). Turning DLSS back on over MCP doesn't reset its history (*Checked:* `Dlss::registerParameters`
-  is called without a hook, so `dlssEnable` has no callback; the UI toggle calls `notifyReset`). In
-  the default refine mode DLSS is off while the still accumulates, so the next move starts from the
-  history of before the still. See *Reset DLSS history on re-enable* below.
+  over a WebSocket (M).
 - **Every texture staged at once on load** — M. `createTextureImages` decodes every image,
   then stages all of them into one command buffer; submit in batches of a few hundred MB.
 
@@ -89,15 +86,6 @@ None open. The ones found in the 2026-10-22 review are fixed (see Done).
 Ideas for what the RTX view looks like. Each was read against the code on 2026-10-22; none could be
 seen running (no NVIDIA GPU here), so the visual claims are *Not verified*. Roughly by value for effort.
 
-- **Reset DLSS history on re-enable** — S, in the renderer. The idea was "reset when the camera
-  starts moving again". *Checked:* `docs/denoising.md` deliberately does not reset on camera motion
-  (the motion vectors are right, and a reset discards accumulation and adds noise), so a reset on
-  every orbit start would undo that decision. What is real is narrower: in the default refine mode
-  (`rtxRefineMode` accumulate) the app sets `dlssEnable false` for the still and `true` on the next
-  change, and `dlssEnable` set over MCP does not call `notifyReset`, so DLSS resumes with history from
-  before the still. Reset at that transition (a `callbackSuccess` on the parameter, or detect the
-  edge in the path tracer); the `dlss` refine mode keeps DLSS on and needs none. Costs one noisy
-  frame at the start of motion. Compare ghost captures with and without it on a GPU.
 - **Anisotropic hair in the RTX export** — M, in the app, none in the renderer. *Checked, with a
   correction:* the RTX export does not shade hair as a sheen (it emits `KHR_materials_sheen` for no
   surface; the sheen at `materials/raster.ts` is the real-time view's); hair goes out as a blended,
@@ -202,6 +190,7 @@ Measured on 4 cores unless noted; details are in the commit messages.
 
 | Item | What changed | Measured |
 |---|---|---|
+| Reset DLSS history after a missed frame | `Dlss::evaluate` sets the reset bit when the drawn frame before it did not evaluate (`Resources::drawnFrameCount`, counted where `GltfRenderer` calls the active renderer). Ray Reconstruction was resuming with the history from before such a gap. The gap here is the accumulate-mode still: the app sets `dlssEnable` false, then true on the next change, and MCP writes never called `notifyReset` (only the checkbox did). The same check covers switching renderers, a frame skipped by a pipeline compile and OptiX frames. Frames not drawn after `maxFrames` don't count, so with DLSS left on (the `dlss` refine mode) a move keeps the history. Only the checkbox frees the Ray Reconstruction G-buffer, so the app's per-still toggle doesn't recreate the feature | RTX 4080, shader ball, headless. Warm DLSS, accumulate with it off, then one frame that moves the camera and turns it back on. Without the reset the old seam is doubled and a screen-space grid sits on the ball. With it that frame is soft and the grid is gone: mean difference 6.3/255, 22% of pixels differ by more than 10. The same move with DLSS left on matches to 0.005/255. Measured with the first version, which reset on the rising `dlssEnable` edge; the missed-frame check resets on the same frame of that test but was not measured again |
 | RTX shader and pipeline caches | The from-file path tracer SPIR-V is stored under `--cacheDir` (`<app cache>/rtx/cache/shaders`, keyed by the compiler options, the shader search paths, this executable, and the Slang build; a compile is not stored when one of its sources was written within 2 s of its start) and reused while those sources' size and mtime match. A forced reload (`vk_gltf_reload_shaders`, Ctrl+Shift+R) compiles from source anyway, and the folder keeps the 32 most recently used variants. The Vulkan pipeline cache is written there as soon as a pipeline misses, through a temporary file, instead of only from `deinit` next to the exe (the host kills the process, so that save was lost). A changed `.slang` file still recompiles | Headless, the bench figure: cold start 2.6 s, warm 1.6 s (SPIR-V hit, pipeline `CACHE HIT`). The pipeline miss was 87 ms here, not the 2.29 s of the earlier full-app log, so the second start dropped by about 1 s, the Slang compile. Touching `gltf_pathtrace.slang` compiled again |
 | Embedded DLSS path tracer | CMake embeds `gltf_pathtrace.slang` a second time with `USE_DLSS_SHADER=1` (plus `spvRayQueryKHR`, which its ray-generation shader needs); `PathTracer::isEmbeddedDlssVariant` picks it when the wanted variant is exactly DLSS + guide buffers on a GPU with SER, ahead of the disk cache. Forced reloads still compile from source | Headless, empty cache: the DLSS variant logged "embedded DLSS path tracer, no compile" instead of a ~0.9 s Slang compile; second start, pipeline `CACHE HIT` 7.5 ms. Embedded against the same variant compiled from source (`vk_gltf_reload_shaders`): mean difference 0.13/255, 99th percentile 2. Exe 14.4 → 17.2 MB |
 | RTX normal maps without a second cook | A normal map from the texture cache goes to the renderer as the viewer's own cook (`nm=1`), its reference marked `FV_texture_flip_green`; the renderer sets `eTexInfoFlipGreen` and negates the decoded Y (`decodeTangentSpaceNormal`). Before, the export asked for a green-inverted `ng` variant, a second cook at BC7 `basic`. Covers DAZ surfaces (normal and detail normal slots) and GLTFExporter's own conversion for other formats. A normal map with a bump map blended on, and bump maps as normals (`bn`), are still cooked; a GLB for other tools still gets the inverted cook | One 4096² Genesis 9 body normal map at `basic`: 7.4 s on one thread (16 cores here), about 10 CPU-seconds with mips, no longer spent per normal map on the first RTX start. Headless renderer, a lit quad: the map with the extension against the same map inverted by hand, mean difference 0.17/255 (max 2); without the extension 31/255. `test/rtx/exportNormals.test.ts` |
