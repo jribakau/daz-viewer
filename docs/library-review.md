@@ -46,8 +46,6 @@ code until the benchmark measures them.
 - **Settings can be lost** — S. `set_settings` writes in place, and `get_settings` falls back to
   defaults on a parse error, which the next save writes over. Write through a temp file and
   rename; keep the unreadable file as `.bak` and say so.
-- **Interrupted cache writes stay forever** — S. `write_entry`'s `*.tmp<pid>` files are never
-  counted, evicted or cleared. Sweep them at startup.
 
 ### Loading
 
@@ -208,6 +206,7 @@ Measured on 4 cores unless noted; details are in the commit messages.
 | Edits during an RTX reload | Held and replayed against the new scene (`RtxSync.pause`), instead of dropped | — |
 | RTX export texture lookups | Every material's texture slots resolved at once (`beforeParse`), not one round trip at a time | — |
 | `write_file` | Runs on a blocking worker, not the main thread | — |
+| Interrupted cache writes | `write_entry`'s leftover `*.tmp<pid>` files, which nothing counted, evicted or cleared, are swept when the cache opens and on Clear (`TexCache::sweep_tmp`); only ones older than ten minutes, since another instance may be writing | — |
 
 ---
 
