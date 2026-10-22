@@ -32,6 +32,8 @@ const scenarios = opt('scenario', 'warm,cold').split(',')
 const repeat = Number(opt('repeat', '3'))
 const outDir = resolve(opt('out', join(repo, 'bench/.out')))
 const keepWorktrees = args.includes('--keep')
+/** The final images show which mip level each surface samples (see README). */
+const mipView = args.includes('--mip-view')
 
 /** Chromium with WebGPU: Playwright from the project, else the one the environment provides. */
 function playwright() {
@@ -169,6 +171,8 @@ const METRICS = [
   ['figure.atEnd.residentMB', 'figure: texture MB at the end'],
   ['wear.visibleMs', 'shirt: first frame'],
   ['wear.texturedMs', 'shirt: textures in'],
+  ['zoom.texturedMs', 'close-up: textures in'],
+  ['zoom.residentMB', 'close-up: texture MB'],
   ['served.MB', 'texture server: MB served'],
   ['served.requests', 'texture server: requests'],
 ]
@@ -201,7 +205,7 @@ try {
     try {
       for (const sc of scenarios) {
         for (let i = 0; i < repeat; i++) {
-          await fetch(`${tex.origin}/__reset`, { method: 'POST', body: JSON.stringify({ warm: sc === 'warm' }) })
+          await fetch(`${tex.origin}/__reset`, { method: 'POST', body: JSON.stringify({ warm: sc === 'warm', pureTint: mipView }) })
           const cfg = {
             library: library.url,
             textureCache: sc === 'nocache' ? null : tex.base,
@@ -212,6 +216,8 @@ try {
             width: 960,
             height: 720,
             screenshot: i === 0,
+            mipView,
+            zoom: 0.85,
           }
           process.stdout.write(`${t.name} · ${sc} · run ${i + 1}/${repeat} … `)
           const r = await runOnce(browser, vite.url, cfg)
@@ -233,15 +239,20 @@ try {
   const report = []
   for (const sc of scenarios) {
     const rows = METRICS.map(([path, label]) => [label, ...names.map((n) => median((results[sc]?.[n] ?? []).map((r) => get(r, path))))])
-    // accuracy: each tree's final image against the first tree's
-    const shots = names.map((n) => results[sc]?.[n]?.find((r) => r.screenshot)?.screenshot)
-    const diffs = []
-    for (let i = 0; i < names.length; i++) {
-      if (!shots[i]) continue
-      writeFileSync(join(outDir, `${sc}-${names[i].replace(/[^\w.-]+/g, '_')}.png`), Buffer.from(shots[i], 'base64'))
-      diffs.push(i === 0 ? 'reference' : shots[0] ? JSON.stringify(await imageDiff(browser, shots[0], shots[i])) : '–')
+    // accuracy: each tree's images against the first tree's
+    for (const [key, label, suffix] of [
+      ['screenshot', 'final image vs first tree', ''],
+      ['screenshotZoom', 'close-up image vs first tree', '-zoom'],
+    ]) {
+      const shots = names.map((n) => results[sc]?.[n]?.find((r) => r[key])?.[key])
+      const diffs = []
+      for (let i = 0; i < names.length; i++) {
+        if (!shots[i]) continue
+        writeFileSync(join(outDir, `${sc}-${names[i].replace(/[^\w.-]+/g, '_')}${suffix}.png`), Buffer.from(shots[i], 'base64'))
+        diffs.push(i === 0 ? 'reference' : shots[0] ? JSON.stringify(await imageDiff(browser, shots[0], shots[i])) : '–')
+      }
+      rows.push([label, ...diffs])
     }
-    rows.push(['final image vs first tree', ...diffs])
     const errs = names.map((n) => (results[sc]?.[n] ?? []).reduce((k, r) => k + r.errors.length, 0))
     rows.push(['page errors', ...errs])
     report.push(`\n## ${sc} (median of ${repeat})\n\n${table(rows, names)}`)
@@ -249,7 +260,12 @@ try {
   const adapter = Object.values(results)[0] && Object.values(Object.values(results)[0])[0]?.[0]?.adapter
   const text = `# Load benchmark\n\nadapter: ${adapter}\n${report.join('\n')}\n`
   console.log(text)
-  for (const sc of Object.values(results)) for (const runs of Object.values(sc)) for (const r of runs) delete r.screenshot
+  for (const sc of Object.values(results))
+    for (const runs of Object.values(sc))
+      for (const r of runs) {
+        delete r.screenshot
+        delete r.screenshotZoom
+      }
   writeFileSync(join(outDir, 'results.json'), JSON.stringify({ trees: names, scenarios, repeat, results }, null, 1))
   writeFileSync(join(outDir, 'report.md'), text)
 } finally {

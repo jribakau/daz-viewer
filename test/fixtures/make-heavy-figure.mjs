@@ -252,6 +252,7 @@ write(
 
 // ---- a conforming shirt: an open tube just outside the torso, with the same bones
 const shirtFile = '/data/Heavy/Shirt/Shirt.dsf'
+const shirtUvFile = '/data/Heavy/Shirt/UV Sets/Base.dsf'
 const shirt = tube({ segments: 160, rings: 64, y0: 70, y1: 140, caps: false, radius: (y, a) => 14 + 3 * Math.sin(y / 9) + 1.5 * Math.cos(a * 3) + 1.2 })
 write(
   'data/Heavy/Shirt/Shirt.dsf',
@@ -269,6 +270,8 @@ write(
           polygon_groups: { count: 1, values: ['Shirt'] },
           polygon_material_groups: { count: 2, values: ['Cloth', 'Collar'] },
           polylist: { count: shirt.P.length, values: shirt.P },
+          // UVs, as every textured item has: without them each pixel samples one texel
+          default_uv_set: `${encodeURI(shirtUvFile)}#Base`,
         },
       ],
       node_library: [{ id: 'Shirt', name: 'Shirt', label: 'Shirt', type: 'figure', rotation_order: 'YZX', center_point: vec(0, 0, 0) }, ...bones('Shirt')],
@@ -276,6 +279,14 @@ write(
       material_library: [material('Cloth', 'Shirt-1', 'Cloth', [0.2, 0.3, 0.6]), material('Collar', 'Shirt-1', 'Collar', [0.9, 0.9, 0.9])],
     }),
   ),
+)
+write(
+  'data/Heavy/Shirt/UV Sets/Base.dsf',
+  JSON.stringify({
+    file_version: '0.6.0.0',
+    asset_info: { id: encodeURI(shirtUvFile), type: 'uv_set' },
+    uv_set_library: [{ id: 'Base', name: 'Base', label: 'Base', vertex_count: shirt.V.length, uvs: { count: shirt.uvs.length, values: shirt.uvs }, polygon_vertex_indices: shirt.overrides }],
+  }),
 )
 write(
   'People/Heavy/Shirt.duf',

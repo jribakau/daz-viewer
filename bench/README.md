@@ -8,6 +8,7 @@ Tauri and no GPU, so it runs on a laptop, a CI runner or a cloud container.
 pnpm bench                              # the working tree, warm and cold texture cache
 pnpm bench --ref origin/master          # A/B: the working tree against master
 pnpm bench --scenario cold --repeat 5   # one scenario, more runs
+pnpm bench --ref origin/master --mip-view   # images show which mip level each surface samples
 ```
 
 Each run prints a table of medians and writes `bench/.out/report.md`, `results.json` (every run,
@@ -38,11 +39,17 @@ request) and `nocache` (the cache off: the library's source images).
 | textures in | to the last asset request, once none has run for 1.5 s (with streaming, after raising) |
 | texture MB | GPU memory the texture streamer holds |
 | MB served, requests | what the texture server sent |
-| final image vs first tree | mean and largest per-channel difference (0–255) of the scene drawn into a render target at the end |
+| close-up: textures in | after the load, the camera moves most of the way in (detail the textures don't start with); time until the streamer has fetched what it needs |
+| final / close-up image vs first tree | mean and largest per-channel difference (0–255) of the scene drawn into a render target, before and after the close-up |
+| (results.json) `streamed`, `textures` | per texture: the streamer's resident and wanted size; what three and the GPU hold (mip levels, format, filters) |
 
 **Accuracy.** The mock tints each mip level with a colour of its own, so the final image shows
 which resolution every surface samples: two trees that end with the same detail give the same
-image, and a difference marks where one samples finer levels than the other has.
+image, and a difference marks where one samples finer levels than the other has. With
+`--mip-view` the images show each surface's base colour map unlit, in pure level colours (red the
+full size, then orange, yellow, green, cyan, blue, purple), so a pixel's colour is the level the
+GPU sampled there. A surface in a single solid colour samples one level everywhere: no mipmapping,
+or no UVs (every pixel reads the same texel).
 
 **Caveats.**
 

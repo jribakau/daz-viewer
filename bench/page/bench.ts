@@ -13,6 +13,7 @@ import { loadModel } from '../src/lib/loaders/index'
 import { FolderSource } from '../src/lib/ipc'
 import { Wardrobe } from '../src/lib/wardrobe/Wardrobe'
 import { LoadTimer } from '../src/lib/perf'
+import { streamedTextures } from '../src/lib/viewer/TextureStreamer'
 
 /** No asset request for this long: the textures are in (and, where they stream, raised). */
 const QUIET_MS = 1500
@@ -30,6 +31,16 @@ export interface BenchConfig {
   height: number
   /** Whether the runner screenshots the viewport at the end. */
   screenshot: boolean
+  /**
+   * The screenshot shows each surface's base colour map unlit: with the texture server's pure
+   * level tints, a pixel's colour is the mip level the GPU sampled there.
+   */
+  mipView?: boolean
+  /**
+   * After the load, the camera moves this share of the way in towards its target (a close-up that
+   * needs more detail than textures start with) and the textures are waited for again; 0 for none.
+   */
+  zoom?: number
 }
 
 // this Chromium predates texture view swizzles, which three r186 always sets
@@ -89,6 +100,47 @@ function streamStats(viewer: Viewer) {
 
 function stages(timer: LoadTimer) {
   return Object.fromEntries((timer as unknown as { stages: [string, number][] }).stages.map(([k, v]) => [k, Math.round(v)]))
+}
+
+/** Every texture the scene's materials use, as three and the GPU hold it: mip levels, filters, size. */
+function gpuTextures(viewer: Viewer) {
+  const v = viewer as unknown as { scene: THREE.Scene; renderer: { backend: { get(o: object): { texture?: GPUTexture } } } }
+  const seen = new Map<THREE.Texture, string[]>()
+  v.scene.traverse((o) => {
+    const mesh = o as THREE.Mesh
+    if (!mesh.isMesh) return
+    for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material])
+      for (const [k, val] of Object.entries(m))
+        if ((val as THREE.Texture)?.isTexture) (seen.get(val) ?? seen.set(val, []).get(val)!).push(`${mesh.name}.${k}`)
+  })
+  return [...seen].map(([t, uses]) => {
+    const gpu = v.renderer.backend.get(t).texture
+    return {
+      name: t.name,
+      uses: [...new Set(uses)].slice(0, 3),
+      compressed: !!(t as THREE.CompressedTexture).isCompressedTexture,
+      mips: t.mipmaps?.length ?? 0,
+      image: [(t.image as { width?: number })?.width, (t.image as { height?: number })?.height],
+      minFilter: t.minFilter,
+      gpuLevels: gpu?.mipLevelCount ?? null,
+      gpuSize: gpu ? [gpu.width, gpu.height] : null,
+      gpuFormat: gpu?.format ?? null,
+    }
+  })
+}
+
+/** Every surface drawn with its base colour map alone, unlit (the mip view). */
+function unlit(viewer: Viewer) {
+  const v = viewer as unknown as { scene: THREE.Scene }
+  v.scene.traverse((o) => {
+    const mesh = o as THREE.Mesh
+    if (!mesh.isMesh) return
+    const swap = (m: THREE.Material) => {
+      const map = (m as THREE.MeshStandardMaterial).map
+      return map ? new THREE.MeshBasicNodeMaterial({ map }) : new THREE.MeshBasicNodeMaterial({ color: 0x000000 })
+    }
+    mesh.material = Array.isArray(mesh.material) ? mesh.material.map(swap) : swap(mesh.material)
+  })
 }
 
 /** The scene through the viewer's camera, as a PNG (base64): materials and textures, no post-processing. */
@@ -166,7 +218,24 @@ async function bench(cfg: BenchConfig) {
 
   // what it looks like once everything is in: the scene drawn into a render target and read
   // back (headless Chromium neither composites the WebGPU canvas nor reads it back)
+  if (cfg.screenshot && cfg.mipView) unlit(viewer)
   if (cfg.screenshot) out.screenshot = await capture(viewer, cfg.width, cfg.height)
+
+  // ---- a close-up: the detail it needs is fetched after the camera gets there
+  if (cfg.zoom) {
+    const v = viewer as unknown as { camera: THREE.Camera; controls: { target: THREE.Vector3; update(): void } }
+    const t2 = performance.now()
+    v.camera.position.sub(v.controls.target).multiplyScalar(1 - cfg.zoom).add(v.controls.target)
+    v.controls.update()
+    viewer.requestRender()
+    await frames()
+    const texturedZ = (await quiet(t2)) - t2
+    out.zoom = { texturedMs: Math.round(texturedZ), ...streamStats(viewer) }
+    if (cfg.screenshot) out.screenshotZoom = await capture(viewer, cfg.width, cfg.height)
+  }
+  // per streamed texture, its full, resident and wanted long edge: what the streamer decided
+  out.streamed = streamedTextures()
+  out.textures = gpuTextures(viewer)
   out.adapter = (viewer as unknown as { adapterInfo: string }).adapterInfo
   return out
 }

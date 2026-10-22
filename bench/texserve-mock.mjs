@@ -32,6 +32,8 @@ export async function startTexserve(opts = {}) {
     mbPerS: 900,
     warm: false,
     tintMips: true,
+    /** Each level its tint alone, for the mip view: a pixel's colour is the level it sampled. */
+    pureTint: false,
     token: 'bench',
     ...opts,
   }
@@ -107,9 +109,9 @@ export async function startTexserve(opts = {}) {
       stats.firstAt ||= Date.now() - t0
       if (q.get('path') === '1') return send(res, 200, `/bench-cache/${encodeURIComponent(key)}.ktx2`)
       const max = Number(q.get('max') ?? o.full) || o.full
-      const bodyKey = `${rel}|${normal}|${o.full}|${max}|${o.tintMips}`
+      const bodyKey = `${rel}|${normal}|${o.full}|${max}|${o.tintMips}|${o.pureTint}`
       let body = bodies.get(bodyKey)
-      if (!body) bodies.set(bodyKey, (body = ktx2(o.full, max, colorOf(rel, normal), o.tintMips)))
+      if (!body) bodies.set(bodyKey, (body = ktx2(o.full, max, colorOf(rel, normal), o.tintMips, o.pureTint)))
       // the loopback transfer
       await sleep((body.length / (o.mbPerS * 1e6)) * 1000)
       stats.bytes += body.length
@@ -195,7 +197,7 @@ function block([r, g, b]) {
  * A KTX2 (BC7, no supercompression) of a `full`-px square texture's mip chain from the first
  * level no larger than `max`, as texcache trims it (base levels in whole 4x4 blocks).
  */
-function ktx2(full, max, rgb, tintMips) {
+function ktx2(full, max, rgb, tintMips, pureTint) {
   const levels = []
   for (let s = full; s >= 1; s >>= 1) levels.push(s)
   let k = 0
@@ -214,7 +216,8 @@ function ktx2(full, max, rgb, tintMips) {
   const flat = rgb[0] === 128 && rgb[1] === 128 && rgb[2] === 255
   let at = head
   chain.forEach((_, i) => {
-    const one = Buffer.from(block(tintMips && !flat ? tint(rgb, k + i) : rgb))
+    const level = TINTS[Math.min(k + i, TINTS.length - 1)]
+    const one = Buffer.from(block(pureTint && !flat ? level : tintMips && !flat ? tint(rgb, k + i) : rgb))
     buf.writeBigUInt64LE(BigInt(at), 80 + i * 24)
     buf.writeBigUInt64LE(BigInt(sizes[i]), 88 + i * 24)
     buf.writeBigUInt64LE(BigInt(sizes[i]), 96 + i * 24)
