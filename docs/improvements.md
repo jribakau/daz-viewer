@@ -1,8 +1,11 @@
-# Library & performance review
+# Improvements: open, done, rejected
 
-Places where a library, a built-in feature or a rewrite would beat the current code, and upgrades
-that would improve the experience. First reviewed 2026-10-20, updated 2026-10-22 (a review of
-loading, the real-time viewer, RTX and the Rust backend). Code is referenced by symbol; the code is
+The backlog for loading speed, the real-time viewer, RTX mode and image quality: places where a
+library, a built-in feature or a rewrite would beat the current code, and upgrades that would
+improve the experience; what has been done and measured; what was looked at and turned down. First
+written 2026-10-20, updated 2026-10-22. An entry marked *Checked* was verified against the code on
+that date; one marked *Not verified* describes a run-time effect nobody has measured (the
+development machine has no NVIDIA GPU, so DLSS and OptiX behaviour is read, not seen). Code is referenced by symbol; the code is
 the source of truth. `pnpm bench` (`bench/README.md`) measures loads, slider drags and the RTX
 renderer, and A/Bs git refs. `pnpm bench --save` / `--check` turn it into a regression gate (times
 with noise margins, exact bytes and counts, pixel-compared images).
@@ -22,10 +25,10 @@ code until the benchmark measures them.
 |---|---|---|---|
 | New clothes stall for seconds even when their textures are already cooked | `texserve.rs` serves from 16 workers, and each blocks for a whole cook in `TexCache::cooked` (including the wait for a slot): with more than 16 uncooked maps, cache hits queue behind cooks | Answer hits before taking a cook slot, or give cooks a pool of their own and keep the workers for hits | M |
 | Slider drags stutter | Every input event runs `morphs.set` / `rig.set` synchronously, and `FigureDriver.update` re-evaluates the whole formula graph; one pose change also runs `invalidateGeometry` and the selection-box refit (`updateSelectionBox`) two or three times | Keep the latest value per channel and apply it once per animation frame (`setMany`); refit the selection box once per frame | S |
-| Height and proportion dials reload the whole RTX scene, again and again | Moving joint centres (`PoseRig.setCenterOffsets` → `rig.onRest`) emits a `structure` edit: a full re-export | A live `set_skin` op with the new inverse bind matrices (the bone moves already go live), or the re-export at drag end | M |
-| Material presets and the skin-mode toggle reload RTX | New material objects (`Wardrobe.applyPreset`, `makeSkin`) mean a full re-export | An `add_texture` op (append an image and run `syncTextureTail`), then `set_material` with texture indices under the old ids; skin mode differs in factors and maps already loaded, so `set_material` alone | M |
-| Every full RTX reload reads every texture from disk again | `SceneVk::createTextureImages` loads all images on each `scenefile` | Keep loaded images across scene loads, keyed by resolved path, mtime and size | M |
-| Starting RTX is slow every time | Slang compiles the path tracer on every start: the embedded SPIR-V is the non-DLSS variant and the app turns DLSS on at once; there is no disk cache; the pipeline cache is saved only in `deinit`, which never runs because the app kills the process, and next to the exe; export, HDR write and launch run one after another | Embed the DLSS variant or cache SPIR-V on disk by source hash and macros; save the pipeline cache once pipelines exist, in the app's cache folder; launch the process while the scene exports | S–M |
+| Height and proportion dials reload the whole RTX scene, again and again | Moving joint centres (`PoseRig.setCenterOffsets` → `rig.onRest`) emits a `structure` edit: a full re-export. *Checked:* `RtxSync.structure` forwards only the first such edit until the next attach, so `scheduleReload`'s 400 ms timer is never pushed back. It fires in the middle of a drag, and the first event after the reload starts another | Call `scheduleReload` on every such edit (it already debounces), so a drag ends in one reload (S; a test on `RtxSync`). The export that remains still packs the whole figure; a live `set_skin` op with the new inverse bind matrices removes it (M) | S, then M |
+| Material presets and the skin-mode toggle reload RTX | New material objects (`Wardrobe.applyPreset`, `makeSkin`) mean a full re-export. *Checked:* `applyPreset` builds a new material for every preset (`buildMaterial`), including one that only sets numbers (`field: 'value'`) | Numbers only: write them onto the existing material and send `set_material` under the same id, as the inspector does; no renderer change (S–M, skin materials need care). A preset with an image: an `add_texture` op (append an image and run `syncTextureTail`), then `set_material` with texture indices under the old ids. Skin mode differs in factors and maps already loaded, so `set_material` alone | S–M, M |
+| Every full RTX reload reads every texture from disk again | `SceneVk::createTextureImages` loads all images on each `scenefile` | Keep loaded images across scene loads, keyed by resolved path, mtime and size. *Checked:* a `scenefile` load is `eFull`; only the merge (`eMergeAppend`) keeps textures | M |
+| Starting RTX is slow every time | Slang compiles the path tracer on every start: the embedded SPIR-V is the non-DLSS variant and the app turns DLSS on at once; there is no disk cache; the pipeline cache is saved only in `deinit`, which never runs because the app kills the process, and next to the exe; export, HDR write and launch run one after another. *Checked:* `start()` exports, writes the HDR, starts the process, then sends the DLSS settings (`pushAll`). The export also asks the texture cache for its own variants of the maps (green-flipped normals, roughness packed as metallic-roughness: `CookOps`), which the viewer never requested, so the first start cooks a second copy | Embed the DLSS variant or cache SPIR-V on disk by source hash and macros; save the pipeline cache once pipelines exist, in the app's cache folder; launch the process (empty, or on the HDR alone) while the scene exports and hand it the GLB through `scenefile` (the renderer loads one at run time). Cook the export's variants in the background once the figure is shown, so the RTX click is a cache hit: it spends cook time and disk on people who never use RTX, so do it at idle priority | S–M |
 | Freezes of up to about 5 s | `rtx_stop` (MCP shutdown plus a wait) and other file commands (`list_dir`, `mount_root(s)`, `get_settings` / `set_settings`, `rtx_status`) are sync commands, which Tauri runs on the main thread | `async` with `spawn_blocking`, as `write_file` does | S |
 
 ### Bugs found
@@ -60,20 +63,84 @@ code until the benchmark measures them.
 
 ### RTX mode
 
-- **OptiX denoises every frame at interval 1** — S. `optixAutoDenoiseInterval 1` denoises (and
-  waits for the queue) every frame. Denoise on a growing interval while refining. Not tried: the
-  development machine has no NVIDIA GPU.
+- **OptiX denoises every frame at interval 1** — S. The still view sends `optixAutoDenoiseInterval: 1`
+  (`rtx.svelte.ts`), and `OptiXDenoiser` runs `denoiseOneShot` on every frame at that value, which
+  begins with `vkQueueWaitIdle` and ends with a CUDA stream sync, so the GPU idles on the denoiser
+  instead of tracing. *Checked.* It now matters more: the stream no longer sleeps to 60 fps while a
+  still refines (`FrameStream`, see Done), so with interval 1 the loop is denoiser-bound. The
+  interval is a fixed number, so a growing one has to come from the renderer: denoise at frames
+  1, 2, 4, 8… up to the configured interval, a pure function that is easy to test. Leave the cap and the
+  per-frame denoise alone while orbiting (one sample with Ray Reconstruction is the interactive mode).
+  *Not verified:* the gain on a real GPU.
 - **Adding an item rebuilds every acceleration structure** — M, a few days. `eMergeAppend`
-  re-creates every vertex buffer and BLAS. Existing render-primitive ids are stable across a
+  re-creates every vertex buffer and BLAS (*Checked:* `SceneGpu::rebuild` destroys the animation and
+  RTX resources first, for every mode). Existing render-primitive ids are stable across a
   merge, so an incremental mode can build buffers and BLAS for the new primitives only (skin and
   morph buffers in `AnimationVk` too), rebuild the TLAS and skip the live-vertex restore.
 - **Items taken off stay in the renderer** — M. Hidden until the next full export. The next
   `vk_gltf_add_scene` rebuilds anyway, so it could delete them (`remove: [ids]`) at no extra cost.
 - **Stream latency** — S → M. Encode at half size while the camera moves (S); NVENC into WebCodecs
-  over a WebSocket (M). Turning DLSS back on over MCP doesn't reset its history (`dlssEnable` has
-  no callback), so a frame or two may ghost when motion starts (not verified).
+  over a WebSocket (M). Turning DLSS back on over MCP doesn't reset its history (*Checked:* `Dlss::registerParameters`
+  is called without a hook, so `dlssEnable` has no callback; the UI toggle calls `notifyReset`). In
+  the default refine mode DLSS is off while the still accumulates, so the next move starts from the
+  history of before the still. See *Reset DLSS history on re-enable* below.
 - **Every texture staged at once on load** — M. `createTextureImages` decodes every image,
   then stages all of them into one command buffer; submit in batches of a few hundred MB.
+
+### RTX image quality
+
+Ideas for what the RTX view looks like. Each was read against the code on 2026-10-22; none could be
+seen running (no NVIDIA GPU here), so the visual claims are *Not verified*. Roughly by value for effort.
+
+- **Reset DLSS history on re-enable** — S, in the renderer. The idea was "reset when the camera
+  starts moving again". *Checked:* `docs/denoising.md` deliberately does not reset on camera motion
+  (the motion vectors are right, and a reset discards accumulation and adds noise), so a reset on
+  every orbit start would undo that decision. What is real is narrower: in the default refine mode
+  (`rtxRefineMode` accumulate) the app sets `dlssEnable false` for the still and `true` on the next
+  change, and `dlssEnable` set over MCP does not call `notifyReset`, so DLSS resumes with history from
+  before the still. Reset at that transition (a `callbackSuccess` on the parameter, or detect the
+  edge in the path tracer); the `dlss` refine mode keeps DLSS on and needs none. Costs one noisy
+  frame at the start of motion. Compare ghost captures with and without it on a GPU.
+- **Anisotropic hair in the RTX export** — M, in the app, none in the renderer. *Checked, with a
+  correction:* the RTX export does not shade hair as a sheen (it emits `KHR_materials_sheen` for no
+  surface; the sheen at `materials/raster.ts` is the real-time view's); hair goes out as a blended,
+  translucent-tinted dielectric. The renderer does support `KHR_materials_anisotropy`
+  (`m_supportedExtensions`, `MAT_EXT_ANISOTROPY`, strength, rotation and texture in
+  `gltf_material_eval.h.slang`, a visualization mode), so `toGltf` can emit it for `kind === 'hair'`
+  with no fork change. The real-time `MeshPhysicalMaterial.anisotropy` is indeed never filled. The
+  hard part is direction: `anisotropyRotation` is measured from the tangent (the UV U axis), and hair
+  card UV layouts differ by product, so estimate the dominant strand direction per mesh from UV
+  against edge directions, and check the result on a few products. It depends on tangents being
+  right (next item).
+- **A stable alpha edge for hair and lashes** — S (hash), M–L (micromaps). *Checked:* `rahitMain`
+  and the ray-query path ignore a hit when `rand(seed) > opacity`, and the seed is
+  `xxhash32(pixel, frameCount)`, so the edge re-rolls every frame. A hash of the hit (primitive,
+  triangle and barycentrics, not the frame) holds still, which suits one-sample Ray Reconstruction
+  but must not be used when frames accumulate: a fixed pattern never averages to a soft edge. So
+  gate it on DLSS being active. Micromaps: the renderer reads `EXT_mesh_opacity_micromap` from the
+  file (`gltf_scene_omm.cpp`) but does not bake one, so the export (or a bake step) would have to
+  produce them from the alpha map; only micro-triangles of unknown opacity still reach the
+  any-hit, which is cheaper, but a soft alpha ramp is mostly unknown, and the hardware must support the
+  extension. Do the hash first.
+- **Tangents that follow a shape dial** — M, in the renderer. *Checked, with a correction:* the
+  export carries no tangents (`toGltf` writes normal maps "for a mesh without tangents"); the
+  renderer generates them at load (`simpleCreateTangents`, `gltf_scene.cpp`). Skinning and morph
+  targets transform them (`skinning.comp.slang`, `morph.comp.slang`), but a dial arrives as
+  `set_vertices`, whose `VertexUpload` holds positions and optional normals only, so the tangents
+  stay those of the loaded shape. Recompute them for the changed vertices and their triangles
+  from UVs when a sparse or whole upload is applied (CPU for a sparse edit, a small compute pass for
+  a whole one). The effect grows with how far the surface turns from the loaded shape, so a big
+  proportion change shows it most, in normal-mapped detail and in hair anisotropy.
+- **Motion vectors for deforming meshes** — M, in the renderer. *Checked, with a correction:*
+  `docs/denoising.md` already records the gap (positions are overwritten in place with no previous
+  copy). But a posed figure under a plain orbit has no deformation motion, and the camera's
+  motion vector is correct for it, so this does not explain ghosting on a plain orbit; it shows
+  when the pose, a shape dial or an animation moves the surface, which is also when the skin and hair
+  cards follow it. The cost is more than one write: a previous-position buffer for each deforming
+  primitive (12 bytes a vertex), a copy or ping-pong around the skin, morph and vertex-upload writes,
+  and three extra position reads in the hit shader for those primitives, applied like
+  `prevRenderNodeObjectToWorld`. No extra rays. The rasterizer shares the limit. Look for the cause of
+  orbit ghosting elsewhere first (the alpha edge above, the history item above).
 
 ### Library and installer
 
