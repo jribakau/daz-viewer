@@ -4,7 +4,8 @@ Places where a library, a built-in feature or a rewrite would beat the current c
 that would improve the experience. First reviewed 2026-10-20, updated 2026-10-22 (a review of
 loading, the real-time viewer, RTX and the Rust backend). Code is referenced by symbol; the code is
 the source of truth. `pnpm bench` (`bench/README.md`) measures loads, slider drags and the RTX
-renderer, and A/Bs git refs.
+renderer, and A/Bs git refs. `pnpm bench --save` / `--check` turn it into a regression gate (times
+with noise margins, exact bytes and counts, pixel-compared images).
 
 Effort: **S** = hours, **M** = a day or two, **L** = multi-day.
 
@@ -182,6 +183,7 @@ Measured on 4 cores unless noted; details are in the commit messages.
 | Figure shown before its textures | A DAZ figure is returned and drawn once its geometry and materials are built; maps start as neutral placeholders, load at 1K and are raised by the streamer; exports, the path tracer's atlas and saved images wait for them (`texturesSettled`) | `pnpm bench --ref` (SwiftShader, warm cache): first frame 18.2 → 4.8 s; 981 → 61 MB served; texture memory 853 → 53 MB; final and close-up images identical |
 | Items taken off in RTX | Hidden in the renderer's copy instead of a full re-export (`removed` edit) | — |
 | Items put on in RTX | Only the item is exported and merged (`vk_gltf_add_scene`, `eMergeAppend`: textures kept, only the item's read) | Headless renderer on lavapipe: a vertex edit survives the merge, the item renders under its parent |
+| Benchmark regression gate | `bench/gate.mjs`: a run reduces to a snapshot (medians and final images); `--check` fails on times worse than a relative margin and floor, on any change in bytes, texture memory or request counts, on page errors, and on pictures that moved | Judging logic covered by `test/benchGate.test.ts` (11 tests); not yet run end to end on real baselines, so margins in `ruleFor` are untuned |
 | Edits during an RTX reload | Held and replayed against the new scene (`RtxSync.pause`), instead of dropped | — |
 | RTX export texture lookups | Every material's texture slots resolved at once (`beforeParse`), not one round trip at a time | — |
 | `write_file` | Runs on a blocking worker, not the main thread | — |
