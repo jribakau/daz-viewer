@@ -147,6 +147,36 @@ Roughly by expected value. Figures here are estimates until measured.
 - **Option:** build each instance group as one `InstancedMesh` per target mesh. It is one node in the scene tree either way, so the per-copy editing that rules instancing out for ordinary props doesn't arise. The web path tracer reads `InstancedMesh`, and the RTX export writes `EXT_mesh_gpu_instancing`, which the renderer reads.
 - **First:** a scene saved from DAZ Studio with a node instance and an instance group. The field names come from the Diffeomorphic Blender importer: an "Instance Target" node channel, an "Instance Mode" (the node, or the node and its children), and `instance_items` with per-item transforms. Whether an instance's transform replaces the target's or composes with it is unverified.
 
+### Bulk data between the app and the RTX renderer — S each, M for the GLB
+- **Why base64 dial edits were slow** (*Checked*, see Done: a dial reaches the RTX view in ~0.2 s). Before `/blob`, a full-body dial's vertex data was handled as text about half a dozen times across three processes:
+  1. The webview encoded it as base64.
+  2. Tauri JSON-serialized the args for IPC.
+  3. `rtx_call` parsed them into a `serde_json::Value`.
+  4. `mcp_post` serialized that back to a string (`body.to_string()`).
+  5. cpp-mcp parsed the request.
+  6. nvmcp's `register_tool` handler (`element_mcp.cpp`) serialized the arguments again (`arguments.dump()`).
+  7. The tool parsed them once more and decoded the base64.
+
+  That's four JSON parses and three serializations of a multi-MB string. `RtxSync.flush` keeps one call in flight, so at ~500 ms a call each edit waited behind the one before. Steps 2–6 were measured together (430–510 ms). How that splits between the IPC hop and the parses is *not verified*.
+- **The rule:** bulk bytes go straight from the webview to the renderer, raw. Control messages (camera, parameters, small edits) can stay JSON over MCP, where they are cheap. Two requests (`/blob`, then a small call) look roundabout, but the bytes take the shortest route, the tool stays an ordinary MCP tool, and base64 remains the fallback.
+- **Candidates, by expected payoff:**
+  - **Scene and part GLBs** (M). `exportGlb` and `flushAdds` go through `write_file` (Tauri IPC) to a disk file, and the renderer then reads that file back for `scenefile` / `vk_gltf_add_scene`. Exports reach 128–378 MB when maps are embedded. The IPC body is already raw, so only copies and disk time would be saved. Time `write()` next to the export's log line before building anything. To settle first:
+    - The renderer treats an unchanged path as the same scene.
+    - Texture reuse keys on path and mtime.
+    - A glTF loaded from memory needs a base directory for relative URIs.
+    - One such GLB would take most of `BlobStore`'s cap.
+    - The on-disk export is useful for reproducing bugs.
+
+    This fits the open "Starting RTX is slow" item (launch the renderer while the export runs).
+  - **Camera pushes** (S to measure). `pushCamera` → `rtx_set` crosses Tauri, `spawn_blocking`, MCP and the application thread, one push at a time. The payload is tiny, so a blob doesn't help, but a direct route to the stream server would skip a hop. Extend the latency trace (`trace.ts`) to camera moves first. Only add a direct route if the IPC and MCP hops are a large share.
+  - **The next stage of the dial path** (S to measure). The upload is now the largest stage (51–170 ms for a few MB), which is slow for localhost. Split the trace around the `fetch` before guessing. If the bytes themselves dominate, send fewer: the renderer could recompute normals on the GPU, as `NORMALS_LIMIT` already does without them for huge morphs.
+  - **nvmcp re-serializes every tool's arguments** (S, in `nvpro_core2`). Passing the parsed `mcp::json` to handlers would remove step 6 and the parse in step 7 for every tool. This is a general win, not just for this tool.
+  - **Smaller cleanups:**
+    - `skinOp` (`sync.ts`) calls `base64` itself, so `encode()` never sees its array. It's ~11 KB, under the threshold either way.
+    - `/stats` and `/size` go through the `rtx_stream_get` command when the webview can `fetch` the stream port directly, as `uploadBlob` does.
+  - **Not worth it:** the HDR write (rare, already raw) and worker messages (`workers/rpc.ts` already transfers buffers).
+- **Simpler shape, if `/blob` grows:** one binary `/edit` route (a JSON header plus raw arrays in one request) would drop the blob ids, the eviction and the take-once bookkeeping. The cost is an edit entry point outside MCP, which would need the same application-thread handoff.
+
 ### Follow-ups left by finished work
 - **One tangent basis for raster too** — M. The path tracer and RTX already agree; raster builds a per-pixel frame from screen derivatives. Unifying means tangents on the live geometry, made in the mesh worker and kept current by the normal welder under CPU morphs. It also means keeping them out of the RTX export or checking its green-flip convention (`toGltf` writes normal maps "for a mesh without tangents"). The bases differ little on dense SubD figures and most on coarse meshes and mirrored UVs, so compare on real content first. MikkTSpace only if DAZ's basis turns out to be MikkTSpace.
 - **`MeshBVH.refit()` for pose-only changes** — S–M. A bake whose topology is unchanged still rebuilds its BVH (`bakeAndBuild` in `workers/bvhJobs.ts`).
