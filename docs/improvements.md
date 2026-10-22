@@ -150,6 +150,9 @@ seen running (no NVIDIA GPU here), so the visual claims are *Not verified*. Roug
   only, and no free-space check while nested archives stage at two to three times the bundle.
 - **The texture cache's size and place** — S. `set_cap` is never called (20 GB always), and the
   cache sits under app-local data on the system drive.
+
+### Features that would add the most value
+
 - **Undo / redo** for morph, pose, material and visibility edits; nothing exists yet. The edit bus
   (`state/edits.ts`) already reports every change.
 - **Cancel and real progress** for loads and installs (the `LoadTimer` stages exist).
