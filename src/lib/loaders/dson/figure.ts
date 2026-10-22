@@ -19,7 +19,7 @@ import type { LoadRequest, RawLoad } from '../index'
 import type { LoadContext } from '../../viewer/Textures'
 import type { AssetSource } from '../../ipc'
 import { FolderSource, findFiles } from '../../ipc'
-import { loadCachedTexture } from '../../viewer/Textures'
+import { loadCachedTexture, releasePlaceholder, setPlaceholder } from '../../viewer/Textures'
 import { initialTextureSize, trackTexture } from '../../viewer/TextureStreamer'
 import { sceneLighting } from './emission'
 import { MorphSet, type MorphFollower } from '../../morphs/MorphSet'
@@ -128,23 +128,24 @@ export function textureGetter(library: AssetSource, ctx: LoadContext, opts: { te
       // the manager supplies decoders for formats browsers can't read, like TIFF
       type ImageLoader = { load(url: string, onLoad?: (t: THREE.Texture) => void): THREE.Texture }
       const loader = (ctx.manager.getHandler(url) as unknown as ImageLoader | null) ?? texLoader
+      // the figure shows before its textures arrive (loadModel doesn't wait for them), so each
+      // starts as a placeholder that the image replaces in place
+      t = new THREE.Texture()
+      setPlaceholder(t, o?.cutout ? 'cutout' : normal ? 'normal' : srgb ? 'color' : 'data')
+      // the source image, decoded to an ImageBitmap by the manager's loaders
+      const loadSource = (into: THREE.Texture) =>
+        loader.load(url, (src) => {
+          releasePlaceholder(into)
+          into.image = src.image
+          into.needsUpdate = true
+        })
       if (cacheSource) {
-        t = new THREE.Texture()
         const at = (maxSize: number) => cacheSource.cachedUrl(cacheBase!, rel, { srgb, flipY: true, maxSize, blend: over, normal })
         const tex = t
-        loadCachedTexture(
-          ctx.manager,
-          t,
-          at(initialTextureSize(opts.maxTextureSize)),
-          { url, flipY: true },
-          (into) =>
-            loader.load(url, (src) => {
-              into.image = src.image
-              into.needsUpdate = true
-            }),
-          (full) => trackTexture(tex, at, full, opts.maxTextureSize),
+        loadCachedTexture(ctx.manager, t, at(initialTextureSize(opts.maxTextureSize)), { url, flipY: true }, loadSource, (full) =>
+          trackTexture(tex, at, full, opts.maxTextureSize),
         )
-      } else t = loader.load(url)
+      } else loadSource(t)
       t.name = rel.split('/').pop() ?? rel
       t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace
       // Genesis UVs use one 0..1 tile per surface group (UDIM-style); repeat maps each tile home

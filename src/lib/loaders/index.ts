@@ -79,6 +79,12 @@ export interface LoadedModel {
   name: string
   format: string
   warnings: string[]
+  /**
+   * Resolves once the textures have arrived, with the warnings only they can raise (missing
+   * files, downsized images). A DAZ figure is returned, and shown, before its textures load:
+   * until then each map draws as a neutral placeholder.
+   */
+  textures: Promise<string[]>
   isDazFigure: boolean
   stats: ModelStats
   dson?: DsonResult
@@ -221,10 +227,17 @@ export async function loadModel(req: LoadRequest): Promise<LoadedModel> {
     default:
       throw new Error(`Unsupported file type: .${ext}`)
   }
+  const dson = ext === 'duf' || ext === 'dsf'
   // the DSON loader marks its own stages
-  if (ext !== 'duf' && ext !== 'dsf') timer?.mark('parse')
-  await ctx.settled()
-  timer?.mark('textures')
+  if (!dson) timer?.mark('parse')
+  // A DAZ figure goes on screen without waiting for its textures: they come from the texture
+  // cache (or are cooked into it on first use, which can take seconds a map) and fill in place,
+  // with placeholders meanwhile. Other formats wait: their textures are downsized below, and a
+  // glTF's embedded images arrive with the file anyway.
+  if (!dson) {
+    await ctx.settled()
+    timer?.mark('textures')
+  }
 
   const root = raw.root
   root.name ||= name
@@ -264,16 +277,28 @@ export async function loadModel(req: LoadRequest): Promise<LoadedModel> {
 
   // Iray emitters: physical brightness from luminance and the scene's exposure, for the path tracers.
   // Worn items aren't scaled to metres here; they take their figure's scale when put on.
-  if (ext === 'duf' || ext === 'dsf') applyEmission(root, raw.lighting ?? null, raw.unitsCm ? 1 : 0.01)
+  if (dson) applyEmission(root, raw.lighting ?? null, raw.unitsCm ? 1 : 0.01)
 
-  progress('Optimising textures')
-  const resized = await downsizeTextures(root, req.maxTextureSize)
+  // warnings so far; missing files and downsized images come with the textures
   const warnings = [...ctx.warnings]
   const hulls = markOutlineHulls(root)
   if (hulls) warnings.push(`${hulls} outline shell mesh(es) are shown in real-time only; the path tracer skips them`)
-  if (resized) warnings.push(`${resized} texture(s) downsized to ${req.maxTextureSize}px`)
-
-  timer?.mark('downsize textures')
+  const finishTextures = async () => {
+    const resized = await downsizeTextures(root, req.maxTextureSize)
+    const late = ctx.warnings.filter((w) => !warnings.includes(w))
+    if (resized) late.push(`${resized} texture(s) downsized to ${req.maxTextureSize}px`)
+    return late
+  }
+  let textures: Promise<string[]>
+  if (dson) {
+    textures = ctx.settled().then(finishTextures)
+  } else {
+    progress('Optimising textures')
+    const late = await finishTextures()
+    warnings.push(...late)
+    textures = Promise.resolve([])
+    timer?.mark('downsize textures')
+  }
 
   progress('Collecting morphs')
   const morphs = raw.morphs ?? MorphSet.fromObject(root, raw.animations)
@@ -287,6 +312,7 @@ export async function loadModel(req: LoadRequest): Promise<LoadedModel> {
     name,
     format: ext,
     warnings,
+    textures,
     isDazFigure,
     stats: modelStats(root),
     dson: raw.dson,

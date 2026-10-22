@@ -29,6 +29,8 @@ const FLOOR_EDGE = 512
 const MIN_EDGE = 128
 /** Fetches for raised textures in flight at once. */
 const MAX_FETCHES = 3
+/** Long edge new textures load at (initialTextureSize). */
+const QUICK_EDGE = 1024
 /** Targets are fitted to this share of the budget, so small camera moves don't flip the bias. */
 const FIT = 0.92
 /** After a failed fetch, the texture keeps what it has this long before it is tried again. */
@@ -170,11 +172,13 @@ export function streamedTextures() {
   }))
 }
 
-/** Long edge to load a new texture at: the full cap while there's room, a quick 1K otherwise. */
+/**
+ * Long edge to load a new texture at: a quick 1K, which the streamer raises to what the view
+ * needs once the model is showing. Loading every map at the cap first held a figure off screen
+ * for the whole transfer (tens of MB a 4K chain) and kept detail nothing on screen used.
+ */
 export function initialTextureSize(cap: number): number {
-  let resident = 0
-  for (const e of entries.values()) resident += residentBytes(e)
-  return resident > available() * 0.75 ? Math.min(cap, 1024) : cap
+  return Math.min(cap, QUICK_EDGE)
 }
 
 // ------------------------------------------------------------------ other renderers
@@ -431,6 +435,8 @@ function texturesOf(m: THREE.Material): THREE.Texture[] {
 export class TextureStreamer {
   private last = 0
   private inFlight = 0
+  /** The last plan raised textures or would have but for MAX_FETCHES: there is more to fetch. */
+  private wanting = false
   private frustum = new THREE.Frustum()
   private m4 = new THREE.Matrix4()
   private center = new THREE.Vector3()
@@ -448,10 +454,24 @@ export class TextureStreamer {
 
   /** Runs one streaming step when it's due. Call every frame the real-time view is showing. */
   tick(now: number) {
-    if (now - this.last < TICK_MS || entries.size === 0) return
+    if (now - this.last < TICK_MS) return
     this.last = now
+    // nothing streamed (a glTF, the cache off): nothing to fetch, and ready() says so
+    if (entries.size === 0) {
+      this.wanting = false
+      return
+    }
     this.measure()
     this.plan(now)
+  }
+
+  /**
+   * True once a plan made after `since` found nothing left to raise and nothing is in flight:
+   * the textures hold what the view (or an image being rendered at its own size) needs, as far
+   * as the budget allows.
+   */
+  ready(since: number): boolean {
+    return this.last >= since && this.inFlight === 0 && !this.wanting
   }
 
   stats(): StreamStats {
@@ -554,10 +574,12 @@ export class TextureStreamer {
     }
 
     // raise the textures furthest below their target first
+    this.wanting = false
     for (const e of short) {
-      if (this.inFlight >= MAX_FETCHES) break
       const grow = chainBytes(e, e.targetLevel) - residentBytes(e)
       if (resident + grow > room) continue
+      this.wanting = true
+      if (this.inFlight >= MAX_FETCHES) break
       resident += grow
       this.raise(e, e.targetLevel, now)
     }
@@ -588,6 +610,9 @@ export class TextureStreamer {
       .finally(() => {
         e.busy = false
         this.inFlight--
+        // plan again on the next frame rather than the next tick, so a model's textures climb
+        // from their quick start to full detail without a pause between fetches
+        this.last = 0
       })
   }
 

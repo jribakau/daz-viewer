@@ -102,6 +102,8 @@ DAZ textures load through a compressed cache. The first time a texture is used, 
 
 Cached textures are **streamed** within a GPU memory budget shared by everything loaded: **Render › Textures › Texture memory**, by default the graphics card's memory less 4 GB, and at least half of it. A quality level is where a texture's mip chain starts, so a texture can be lowered by dropping its top levels and raised by fetching the longer chain from the cache. Four times a second the viewer works out how much detail each texture needs on screen: the texels per pixel at the nearest point of every visible surface using it. Textures nothing visible uses keep 512 px.
 
+A DAZ figure goes on screen as soon as its geometry and materials are built, without waiting for its textures. Each map starts as a neutral placeholder (light grey colour, flat normals, the material's own factors, hidden cutouts), arrives at 1K and is then raised to what the view needs, one finished fetch after another. Whatever needs the real pixels waits for them: RTX and GLB exports, the path tracer's texture atlas, and saved images, which also have the textures raised for the image's own size first.
+
 - While everything fits, nothing is lowered.
 - When memory is over budget, or textures on screen need room, the textures holding the most detail beyond what they need give it back first.
 - When even the needed detail doesn't fit, every texture's target drops a level at a time until it does.

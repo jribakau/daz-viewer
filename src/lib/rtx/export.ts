@@ -30,7 +30,7 @@ import type { Surface } from '../materials/surface'
 import { physicalEmission } from '../loaders/dson/emission'
 import type { Viewer, ToneMap } from '../viewer/Viewer'
 import type { LightingState } from '../viewer/Lighting'
-import { sourceTexture } from '../viewer/Textures'
+import { isPlaceholder, sourceTexture, texturesSettled } from '../viewer/Textures'
 import { cachedKtx2, cookedBytes, isStreamed, type CookOps } from '../viewer/TextureStreamer'
 import { parseCachedKtx2 } from '../viewer/Textures'
 
@@ -293,7 +293,7 @@ class RtxMaterialsPlugin implements GLTFExporterPlugin {
     }
     // a texture whose file never loaded (missing, or a reference that didn't resolve) is left out
     const loaded = (t: THREE.Texture) => {
-      if (isStreamed(t) || t.image) return true
+      if (isStreamed(t) || (t.image && !isPlaceholder(t))) return true
       warnOnce(`${t.name}: the image never loaded, so the material goes out without it`)
       return false
     }
@@ -502,6 +502,10 @@ let exporting: Promise<unknown> = Promise.resolve()
 
 async function exportNow(viewer: Viewer, onProgress: ((msg: string) => void) | undefined, opts: SceneExportOptions): Promise<ExportResult> {
   const t0 = performance.now()
+  // a model is shown before its textures arrive; the file needs them (streamed ones are known by
+  // their cache entry only once loaded)
+  onProgress?.('Waiting for textures')
+  await texturesSettled()
   const forRtx = (opts.target ?? 'rtx') === 'rtx'
   const model = viewer.model
   const root = new THREE.Group()

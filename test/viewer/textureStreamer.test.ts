@@ -106,6 +106,54 @@ describe('TextureStreamer', () => {
     tex.dispose()
   })
 
+  it('raises a quick-started texture for the view, then reports it has nothing left to fetch', async () => {
+    // the cache server: the chain from the first level no larger than `max`
+    const fetch = vi.fn(async (url: string) => {
+      const max = Number(new URL(url).searchParams.get('max'))
+      const levels = chain(2048, Math.max(0, Math.log2(2048 / max)))
+      const head = 80 + levels.length * 24
+      const buf = new Uint8Array(head + levels.reduce((n, l) => n + l.data.length, 0))
+      const dv = new DataView(buf.buffer)
+      buf.set([0xab, 0x4b, 0x54, 0x58, 0x20, 0x32, 0x30, 0xbb, 0x0d, 0x0a, 0x1a, 0x0a])
+      dv.setUint32(12, 145, true)
+      dv.setUint32(20, levels[0].width, true)
+      dv.setUint32(24, levels[0].height, true)
+      dv.setUint32(40, levels.length, true)
+      let at = head
+      levels.forEach((l, i) => {
+        dv.setBigUint64(80 + i * 24, BigInt(at), true)
+        dv.setBigUint64(88 + i * 24, BigInt(l.data.length), true)
+        at += l.data.length
+      })
+      return new Response(buf)
+    })
+    vi.stubGlobal('fetch', fetch)
+    const { streamer, root, at } = setup()
+    // loaded at the quick 1K, wanted at full size close up
+    const tex = streamed('face', 2048, 1)
+    root.add(new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshStandardMaterial({ map: tex })))
+    at(0.3)
+    const settle = () => new Promise((r) => setTimeout(r, 0))
+    streamer.tick(1000)
+    expect(streamer.ready(1000)).toBe(false)
+    await settle()
+    await settle()
+    expect((tex.image as { width: number }).width).toBe(2048)
+    // a finished fetch plans again on the next frame, not the next tick
+    streamer.tick(1016)
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(streamer.ready(1000)).toBe(true)
+    // not before a plan made after the asking time
+    expect(streamer.ready(2000)).toBe(false)
+    tex.dispose()
+  })
+
+  it('is ready with nothing streamed', () => {
+    const { streamer } = setup()
+    streamer.tick(500)
+    expect(streamer.ready(500)).toBe(true)
+  })
+
   it('measures coverage the same through arrays and through accessors', () => {
     const { streamer, root, at } = setup()
     const make = (interleaved: boolean, name: string) => {

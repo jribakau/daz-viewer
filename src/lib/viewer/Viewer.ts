@@ -19,7 +19,7 @@ import { Lighting, SUN_KEYS, type LightingState } from './Lighting'
 import { PathTrace, type PathTraceOptions, type PathTraceStats } from './PathTrace'
 import { pick } from './pick'
 import { Animator } from '../anim/Animator'
-import { disposeObject } from './Textures'
+import { disposeObject, texturesSettled } from './Textures'
 import { TextureStreamer, atlasNeedsMoreDetail, type StreamStats } from './TextureStreamer'
 import { edits, type Edit } from '../state/edits'
 import { defaultView, defaultCamera, VIEW_DIRECTIONS, type ViewOptions, type CameraOptions, type ViewName, type DisplayMode, type CameraBookmark } from './view'
@@ -91,6 +91,11 @@ export interface ImageRequest {
 
 interface ImageJob {
   req: ImageRequest
+  /**
+   * A real-time image first lets the texture streamer raise textures to what the image's own size
+   * needs (they start at a quick 1K and are raised for the view): from this time until it is ready.
+   */
+  streamingSince: number | null
   frames: number
   /** When the path tracer reached its target (and denoised); the capture waits for the fade. */
   doneAt: number
@@ -795,6 +800,9 @@ export class Viewer {
     requestAnimationFrame(async () => {
       try {
         if (this.disposed) return
+        // the atlas takes the textures' pixels: a model shown before they arrived waits for them
+        await texturesSettled()
+        if (this.disposed) return
         this.pathTrace!.sceneLightsOnly = this.sceneLightsOnly
         if (await this.pathTrace!.setScene(this.scene, this.camera, () => !this.disposed)) this.ptDirty = this.geometryVersion !== version
       } catch (e) {
@@ -852,8 +860,9 @@ export class Viewer {
     this.stepTween()
     this.controls.update(dt)
     const now = performance.now()
-    // texture levels follow the shared camera in every mode; an image export renders at its own size
-    if (!this.job) this.streamer.tick(now)
+    // texture levels follow the shared camera in every mode; a real-time image export first has
+    // them raised for its own size, then renders with them held still
+    if (!this.job || this.job.streamingSince !== null) this.streamer.tick(now)
     // under the RTX view nothing is drawn here, but the animation clock keeps the timeline live
     if (this.suspended) {
       if (this.animator.update(dt)) this.poseChanged()
@@ -957,6 +966,10 @@ export class Viewer {
     const max = this.maxImageSize
     const w = THREE.MathUtils.clamp(Math.round(req.width), 16, max)
     const h = THREE.MathUtils.clamp(Math.round(req.height), 16, max)
+    // a model is shown before its textures arrive; the image waits for them
+    req.onProgress?.(0, 'Loading textures')
+    await texturesSettled()
+    if (this.job) throw new Error('An image is already being rendered')
     const prevRatio = this.renderer.getPixelRatio()
     const helpers = [this.grid, this.selection].filter((o): o is NonNullable<typeof o> => !!o && o.visible)
     this.sizeLocked = true
@@ -969,7 +982,7 @@ export class Viewer {
       return await new Promise<Blob>((resolve, reject) => {
         if (req.signal?.aborted) return reject(new DOMException('Export cancelled', 'AbortError'))
         req.signal?.addEventListener('abort', () => reject(new DOMException('Export cancelled', 'AbortError')), { once: true })
-        this.job = { req, frames: 0, doneAt: 0, capturing: false, resolve, reject }
+        this.job = { req, streamingSince: this.mode === 'pathtrace' ? null : performance.now(), frames: 0, doneAt: 0, capturing: false, resolve, reject }
       })
     } finally {
       this.job = null
@@ -998,6 +1011,13 @@ export class Viewer {
       ready = converged && now - job.doneAt >= EXPORT_DENOISE_SETTLE_MS
       job.req.onProgress?.(Math.min(1, s.samples / target), s.denoising ? 'Denoising' : `${s.samples} / ${target} samples`)
     } else {
+      if (job.streamingSince !== null) {
+        if (!this.streamer.ready(job.streamingSince)) {
+          job.req.onProgress?.(0, 'Loading textures')
+          return
+        }
+        job.streamingSince = null
+      }
       job.frames++
       ready = job.frames >= EXPORT_RASTER_FRAMES
       job.req.onProgress?.(job.frames / EXPORT_RASTER_FRAMES, 'Rendering')

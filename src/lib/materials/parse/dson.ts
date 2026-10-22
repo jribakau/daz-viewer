@@ -26,6 +26,8 @@ export interface TextureOptions {
   blend?: TextureBlend
   /** The image holds normals: the cooker compresses those more carefully (BC7's best preset). */
   normal?: boolean
+  /** A cutout opacity map: until it loads, the surface shows nothing rather than a solid sheet. */
+  cutout?: boolean
 }
 
 export type TextureGetter = (path: string, srgb: boolean, opts?: TextureOptions) => THREE.Texture | null
@@ -158,7 +160,7 @@ export function parseDsonSurface(name: string, ch: Map<string, Channel>, tex: Te
     kind,
     shader: pbrSkin ? 'pbrskin' : find(ch, 'Glossy Roughness', 'Translucency Weight', 'Metallic Weight') ? 'iray' : 'legacy',
     base: { color: color(base) ?? white(), map: base?.image ? tex(base.image, true) : null },
-    opacity: scalar(cut, 1),
+    opacity: { value: num(cut, 1), map: cut?.image ? tex(cut.image, false, { cutout: true }) : null },
     normal: normalMap ? { map: normalMap, strength: num(normalCh, 1) } : null,
     bump: bumpMap ? { map: bumpMap, strength: num(bumpCh, 1) } : null,
     glossy,

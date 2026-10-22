@@ -15,6 +15,65 @@ export interface LoadContext {
 
 const IMAGE_RE = /\.(png|jpe?g|tiff?|bmp|tga|webp|exr|hdr)$/i
 
+/** Load contexts with textures still on their way: what texturesSettled() waits for. */
+const loading = new Set<LoadContext>()
+
+/**
+ * Resolves once every texture load started so far has finished or failed. A model is shown
+ * before its textures arrive; whatever needs their pixels (the exports, the path tracer's
+ * atlas) waits here first.
+ */
+export async function texturesSettled(): Promise<void> {
+  await Promise.all([...loading].map((c) => c.settled()))
+}
+
+/** What a texture stands in for until its image arrives (see placeholderImage). */
+export type PlaceholderKind = 'color' | 'normal' | 'data' | 'cutout'
+
+const placeholders = new Map<PlaceholderKind, OffscreenCanvas>()
+
+/**
+ * A 1x1 image that draws like the material without the map, for a texture still loading:
+ * colour maps a light grey, normal maps flat, other data maps white (the material's own factors
+ * apply as they are), cutout maps transparent, so hair cards don't show as sheets. An unloaded
+ * texture would otherwise sample zero: a black figure with a mirror finish and bent normals.
+ * Null where there is no OffscreenCanvas (tests).
+ */
+export function placeholderImage(kind: PlaceholderKind): OffscreenCanvas | null {
+  if (typeof OffscreenCanvas === 'undefined') return null
+  let c = placeholders.get(kind)
+  if (!c) {
+    c = new OffscreenCanvas(1, 1)
+    const g = c.getContext('2d')!
+    g.fillStyle = { color: '#c8c8c8', normal: '#8080ff', data: '#ffffff', cutout: '#000000' }[kind]
+    g.fillRect(0, 0, 1, 1)
+    placeholders.set(kind, c)
+  }
+  return c
+}
+
+/** Gives `t` its placeholder until the real image arrives. */
+export function setPlaceholder(t: THREE.Texture, kind: PlaceholderKind) {
+  const img = placeholderImage(kind)
+  if (!img) return
+  t.image = img
+  t.userData.placeholder = true
+  t.needsUpdate = true
+}
+
+/** Whether `t` still shows its placeholder: its image never arrived, or not yet. */
+export const isPlaceholder = (t: THREE.Texture) => !!t.userData.placeholder
+
+/**
+ * Readies a texture for the image that replaces its placeholder: the GPU copy of the 1x1 can't
+ * take a larger image or another format, so it is created again.
+ */
+export function releasePlaceholder(t: THREE.Texture) {
+  if (!t.userData.placeholder) return
+  delete t.userData.placeholder
+  t.dispose()
+}
+
 function baseName(url: string): string {
   const clean = decodeURIComponent(url.split(/[?#]/)[0])
   return clean.split(/[\\/]/).pop() ?? clean
@@ -226,8 +285,8 @@ const cacheSources = new WeakMap<THREE.Texture, CacheSource>()
 /**
  * Fills `texture` from the Rust compressed texture cache: BC7 with a full mip chain, cooked on
  * first use. Materials already hold the texture, so it becomes a CompressedTexture in place
- * rather than being replaced. If the cache can't produce the file, `fallback` loads the source
- * image into it the usual way. Tracked by `manager`, so settled() waits for it. `onLoaded` gets
+ * rather than being replaced (its placeholder, if it has one, is released first). If the cache
+ * can't produce the file, `fallback` loads the source image into it the usual way. Tracked by `manager`, so settled() waits for it. `onLoaded` gets
  * the size of the full cooked chain, which the URL's `max` may have trimmed.
  */
 export function loadCachedTexture(
@@ -244,6 +303,7 @@ export function loadCachedTexture(
       if (!res.ok) throw new Error(`${res.status} ${await res.text()}`)
       const levels = parseCachedKtx2(await res.arrayBuffer())
       const [fw, fh] = (res.headers.get('X-Texture-Size') ?? '').split('x').map(Number)
+      releasePlaceholder(texture)
       const t = texture as THREE.Texture & { isCompressedTexture: boolean; mipmaps: CompressedLevels['mipmaps'] }
       // a CompressedTexture in full, so clone() (the path tracer's atlas copies textures) makes one too
       Object.setPrototypeOf(t, THREE.CompressedTexture.prototype)
@@ -308,6 +368,7 @@ export function createLoadContext(
   let waiters: (() => void)[] = []
   const flush = () => {
     if (pending === 0) {
+      loading.delete(ctx)
       const w = waiters
       waiters = []
       w.forEach((f) => f())
@@ -317,6 +378,7 @@ export function createLoadContext(
   manager.onStart = () => {}
   manager.itemStart = ((orig) => (url: string) => {
     pending++
+    loading.add(ctx)
     orig.call(manager, url)
   })(manager.itemStart)
   manager.itemEnd = ((orig) => (url: string) => {
@@ -351,7 +413,7 @@ export function createLoadContext(
     return url
   })
 
-  return {
+  const ctx: LoadContext = {
     manager,
     warnings,
     settled: () =>
@@ -360,6 +422,7 @@ export function createLoadContext(
         else waiters.push(resolve)
       }),
   }
+  return ctx
 }
 
 const TEXTURE_KEYS = [

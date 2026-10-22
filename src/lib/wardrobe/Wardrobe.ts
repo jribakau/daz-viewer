@@ -44,6 +44,8 @@ export interface WearResult {
   /** Figure bones a hand prop names that this figure doesn't have. */
   missingBones: string[]
   warnings: string[]
+  /** Resolves once the items' textures have arrived, with the warnings they raised (loadModel). */
+  textures: Promise<string[]>
 }
 
 export interface PresetResult {
@@ -143,7 +145,7 @@ export class Wardrobe {
     morphs.sort()
     this.items.push(...out)
     this.model.stats = modelStats(this.model.root)
-    return { items: out, replaced, fit: total ? matched / total : 1, fitDetail, missingBones, warnings: loaded.warnings }
+    return { items: out, replaced, fit: total ? matched / total : 1, fitDetail, missingBones, warnings: loaded.warnings, textures: loaded.textures }
   }
 
   /**

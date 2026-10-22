@@ -197,15 +197,10 @@ async function runLoad(source: AssetSource, rel: string, extraFallbacks: AssetSo
     if (wardrobe && !opts.replace && /\.duf$/i.test(rel)) {
       const doc = await new DsonStore(env.library ?? source).load(rel.replace(/^\/+/, '')).catch(() => null)
       if (doc && isWearable(doc)) {
-        await wearItem(wardrobe, rel, { ...env, source: env.library ?? source })
+        const { textures } = await wearItem(wardrobe, rel, { ...env, source: env.library ?? source })
         // a wear is timed like a load, through its first frame (new materials compile there)
         timer.mark('worn')
-        requestAnimationFrame(() =>
-          requestAnimationFrame(() => {
-            timer.mark('first frame')
-            timer.end()
-          }),
-        )
+        timeShown(timer, textures)
         return
       }
     }
@@ -214,13 +209,8 @@ async function runLoad(source: AssetSource, rel: string, extraFallbacks: AssetSo
     if (model.dson?.figure) model.wardrobe = new Wardrobe(model, model.dson.figure, figureFolderOf(rel))
     viewer.setModel(model)
     timer.mark('set model')
-    // the first frame uploads textures and compiles every material's pipeline
-    requestAnimationFrame(() =>
-      requestAnimationFrame(() => {
-        timer.mark('first frame')
-        timer.end()
-      }),
-    )
+    timeShown(timer, model.textures)
+    void model.textures.then((late) => notifyWarnings(late, 4))
     model.morphs.onListChange = () => app.bump()
     model.morphs.onError = (name, err) => app.notify(`Morph ${name}: ${(err as Error).message ?? err}`, 'warn')
     if (model.rig) model.rig.onBusy = (m) => (app.busy = m)
@@ -230,9 +220,7 @@ async function runLoad(source: AssetSource, rel: string, extraFallbacks: AssetSo
     if (model.isDazFigure) app.notify('DAZ figure detected: skin, eye and hair presets applied')
     // Iray "Scene Only": the scene lights itself (a night interior)
     if (model.lighting?.environmentMode === 3) app.notify(`${model.name} lights itself, as set in DAZ Studio: path tracing and RTX render it without the environment and sun.`, 'info', 9000)
-    for (const w of model.warnings.slice(0, 6)) app.notify(w, 'warn', 8000)
-    if (model.warnings.length > 6) app.notify(`${model.warnings.length - 6} more warnings in the console`, 'warn', 8000)
-    model.warnings.forEach((w) => console.warn(w))
+    notifyWarnings(model.warnings, 6)
     if (model.wardrobe && /\.duf$/i.test(rel)) await wearPostLoadAddons(model.wardrobe, rel, env)
   } catch (e) {
     if (e instanceof PresetFileError) {
@@ -256,6 +244,34 @@ async function runLoad(source: AssetSource, rel: string, extraFallbacks: AssetSo
 
 /** Presets the wardrobe applies to the figure or the item they were made for. */
 const ITEM_PRESETS = new Set(['material preset', 'shape preset', 'property preset', 'pose preset'])
+
+/**
+ * Ends a load's timing once it is on screen and its textures have arrived, which now come after
+ * the first frame (the model shows with placeholders): "first frame" is what the user waited for,
+ * "textures" when it is fully dressed. The first frame uploads textures and compiles every
+ * material's pipeline.
+ */
+function timeShown(timer: LoadTimer, textures: Promise<unknown> | undefined) {
+  const frame = new Promise<void>((resolve) =>
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        timer.mark('first frame')
+        resolve()
+      }),
+    ),
+  )
+  void Promise.all([frame, textures]).finally(() => {
+    if (textures) timer.mark('textures')
+    timer.end()
+  })
+}
+
+/** Shows up to `max` warnings and logs them all. */
+function notifyWarnings(warnings: string[], max: number) {
+  for (const w of warnings.slice(0, max)) app.notify(w, 'warn', 8000)
+  if (warnings.length > max) app.notify(`${warnings.length - max} more warnings in the console`, 'warn', 8000)
+  warnings.forEach((w) => console.warn(w))
+}
 
 /** After items went on or came off, or got new materials: renderers, selection and panels catch up. */
 function wardrobeChanged(changes?: Edit[]) {
@@ -283,6 +299,7 @@ async function wearPostLoadAddons(wardrobe: Wardrobe, rel: string, env: LoadEnv)
     try {
       const r = await wardrobe.wear(a.file, wearEnv)
       r.warnings.forEach((w) => console.warn(w))
+      void r.textures.then((late) => late.forEach((w) => console.warn(w)))
     } catch (e) {
       console.warn(`[addons] ${a.file}:`, e)
       app.notify(`Could not put on ${a.name || a.file}: ${(e as Error).message ?? e}`, 'warn', 8000)
@@ -300,11 +317,17 @@ async function wearPostLoadAddons(wardrobe: Wardrobe, rel: string, env: LoadEnv)
   wardrobeChanged()
 }
 
-/** Puts a wearable on the figure; one that is already worn comes off instead. */
-async function wearItem(wardrobe: Wardrobe, rel: string, env: LoadEnv) {
+/**
+ * Puts a wearable on the figure; one that is already worn comes off instead. Returns once it is
+ * on, with `textures` for when they have arrived (none for a take-off).
+ */
+async function wearItem(wardrobe: Wardrobe, rel: string, env: LoadEnv): Promise<{ textures?: Promise<string[]> }> {
   const name = rel.split('/').pop()!.replace(/\.duf$/i, '')
   const worn = wardrobe.wearing(rel)
-  if (worn) return takeOff(worn)
+  if (worn) {
+    takeOff(worn)
+    return {}
+  }
   app.busy = `Putting on ${name}`
   // the wear poses and fits the item as it goes, before the scene knows about it
   edits.emit({ type: 'adding' })
@@ -323,8 +346,9 @@ async function wearItem(wardrobe: Wardrobe, rel: string, env: LoadEnv) {
   if (r.fitDetail) app.notify(r.fit < 0.5 ? `${r.fitDetail.note} Some bones have no match, so the pose is only approximate.` : r.fitDetail.note, r.fit < 0.5 ? 'warn' : 'info', 9000)
   else if (r.fit < 0.5) app.notify(`${name} was made for a different figure, so it won't follow the pose. Look for a version for ${wardrobe.figureFolder || 'this figure'}.`, 'warn', 9000)
   if (r.missingBones.length) app.notify(`${name} hangs from ${r.missingBones.join(', ')}, which this figure doesn't have; it was put on the figure instead.`, 'warn', 9000)
-  for (const w of r.warnings.slice(0, 4)) app.notify(w, 'warn', 8000)
-  r.warnings.forEach((w) => console.warn(w))
+  notifyWarnings(r.warnings, 4)
+  void r.textures.then((late) => notifyWarnings(late, 4))
+  return { textures: r.textures }
 }
 
 /** Takes a worn item off the figure. */
@@ -496,6 +520,7 @@ export async function wearByRel(rel: string, visible = true) {
     app.busy = `Putting on ${rel.split('/').pop()!.replace(/\.duf$/i, '')}`
     const r = await wardrobe.wear(rel, env)
     r.warnings.forEach((w) => console.warn(w))
+    void r.textures.then((late) => late.forEach((w) => console.warn(w)))
     wardrobeChanged()
   }
   const key = rel.toLowerCase()

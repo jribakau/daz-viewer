@@ -76,14 +76,16 @@ export function fixColorSpaces(root: THREE.Object3D) {
         const t = m[key]
         if (t && t.colorSpace !== THREE.SRGBColorSpace) {
           t.colorSpace = THREE.SRGBColorSpace
-          t.needsUpdate = true
+          // one still loading is uploaded with it when its image arrives; marked now, three
+          // would try to upload the image it doesn't have yet
+          if (t.image) t.needsUpdate = true
         }
       }
       for (const key of ['normalMap', 'bumpMap', 'roughnessMap', 'metalnessMap', 'alphaMap', 'aoMap'] as const) {
         const t = m[key]
         if (t && t.colorSpace === THREE.SRGBColorSpace) {
           t.colorSpace = THREE.NoColorSpace
-          t.needsUpdate = true
+          if (t.image) t.needsUpdate = true
         }
       }
       for (const t of [m.map, m.normalMap, m.roughnessMap, m.bumpMap, m.alphaMap]) if (t) t.anisotropy = 8
