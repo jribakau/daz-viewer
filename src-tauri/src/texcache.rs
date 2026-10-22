@@ -29,6 +29,9 @@ const MAX_SIZE: u32 = 8192;
 /// mips as floats is about 144 MB, an 8K one four times that), so at most about 1.2 GB.
 const MAX_COOKS: usize = 8;
 pub const DEFAULT_CAP_BYTES: u64 = 20 * 1024 * 1024 * 1024;
+/// A temporary file `write_entry` left this long ago is from a write that never finished (the
+/// app was killed between writing and renaming it); a live write takes seconds.
+const STALE_TMP: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
 const VK_FORMAT_BC7_UNORM: u32 = 145;
 const VK_FORMAT_BC7_SRGB: u32 = 146;
@@ -129,12 +132,33 @@ pub struct TexCache {
 
 impl TexCache {
     pub fn new(dir: PathBuf) -> Self {
-        Self {
+        let cache = Self {
             dir,
             cap_bytes: AtomicU64::new(DEFAULT_CAP_BYTES),
             total: AtomicU64::new(u64::MAX),
             cooking: Mutex::new(HashMap::new()),
             slots: (Mutex::new(0), Condvar::new()),
+        };
+        cache.sweep_tmp(STALE_TMP);
+        cache
+    }
+
+    /// Deletes what interrupted writes left behind (`write_entry`'s `<entry>.tmp<pid>`), which
+    /// nothing else counts, evicts or clears. Only files older than `age`: another instance of
+    /// the app may be writing into the same folder right now.
+    fn sweep_tmp(&self, age: std::time::Duration) {
+        let Ok(dir) = fs::read_dir(&self.dir) else { return };
+        let now = SystemTime::now();
+        for e in dir.filter_map(|e| e.ok()) {
+            let path = e.path();
+            let is_tmp = path.extension().and_then(|x| x.to_str()).and_then(|x| x.strip_prefix("tmp")).is_some_and(|pid| !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit()));
+            if !is_tmp {
+                continue;
+            }
+            let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| now.duration_since(t).ok()).is_some_and(|d| d >= age);
+            if old {
+                let _ = fs::remove_file(&path);
+            }
         }
     }
 
@@ -251,6 +275,8 @@ impl TexCache {
         for (path, _, _) in self.entries() {
             fs::remove_file(&path).map_err(|e| e.to_string())?;
         }
+        // and the leftovers of interrupted writes, but not a write in flight
+        self.sweep_tmp(STALE_TMP);
         self.total.store(0, Ordering::Relaxed);
         Ok(())
     }
@@ -1086,6 +1112,37 @@ mod tests {
         });
         assert!(got.load(Ordering::SeqCst));
         assert_eq!(*cache.slots.0.lock().unwrap(), 0);
+    }
+
+    /// Interrupted writes' temporary files go when the cache opens, unless they are recent enough
+    /// to be another instance's write in flight; cooked entries and other files stay.
+    #[test]
+    fn sweeps_stale_tmp_files() {
+        let dir = std::env::temp_dir().join("fv texcache tmp sweep");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let stale = dir.join("abc.tmp4242");
+        let fresh = dir.join("def.tmp4243");
+        let entry = dir.join("abc.ktx2");
+        let other = dir.join("notes.tmpfile");
+        for p in [&stale, &fresh, &entry, &other] {
+            fs::write(p, b"x").unwrap();
+        }
+        let hour_ago = SystemTime::now() - std::time::Duration::from_secs(3600);
+        fs::File::options().write(true).open(&stale).unwrap().set_modified(hour_ago).unwrap();
+
+        let cache = TexCache::new(dir.clone());
+        assert!(!stale.exists(), "an interrupted write's file is swept");
+        assert!(fresh.exists(), "a write that may be in flight stays");
+        assert!(entry.exists() && other.exists());
+
+        // Clear takes the entries and the stale leftovers, never a recent write
+        fs::write(&stale, b"x").unwrap();
+        fs::File::options().write(true).open(&stale).unwrap().set_modified(hour_ago).unwrap();
+        cache.clear().unwrap();
+        assert!(!stale.exists() && !entry.exists());
+        assert!(fresh.exists() && other.exists());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     /// Stage timings and BC7 preset quality for one image:
