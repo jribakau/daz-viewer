@@ -89,7 +89,8 @@ Measured times for the renderer's part are in the "Starting RTX is slow" row abo
   interval is a fixed number, so a growing one has to come from the renderer: denoise at frames
   1, 2, 4, 8… up to the configured interval, a pure function that is easy to test. Leave the cap and the
   per-frame denoise alone while orbiting (one sample with Ray Reconstruction is the interactive mode).
-  *Not verified:* the gain on a real GPU.
+  *Not verified:* the gain on a real GPU. Each denoise also blocks four times; see "OptiX blocks
+  four times per denoise" below.
 - **Adding an item rebuilds every acceleration structure** — M, a few days. `eMergeAppend`
   re-creates every vertex buffer and BLAS (*Checked:* `SceneGpu::rebuild` destroys the animation and
   RTX resources first, for every mode). Existing render-primitive ids are stable across a
@@ -97,10 +98,81 @@ Measured times for the renderer's part are in the "Starting RTX is slow" row abo
   morph buffers in `AnimationVk` too), rebuild the TLAS and skip the live-vertex restore.
 - **Items taken off stay in the renderer** — M. Hidden until the next full export. The next
   `vk_gltf_add_scene` rebuilds anyway, so it could delete them (`remove: [ids]`) at no extra cost.
-- **Stream latency** — S → M. Encode at half size while the camera moves (S); NVENC into WebCodecs
-  over a WebSocket (M).
+- **Stream latency** — see "RTX frame time and stream latency" below.
 - **Every texture staged at once on load** — M. `createTextureImages` decodes every image,
   then stages all of them into one command buffer; submit in batches of a few hundred MB.
+
+### RTX frame time and stream latency
+
+The renderer's frame path from a read-through on 2026-10-22, at the submodule's commit 3c91532. The items cover host work, the path tracer, denoising and the stream to the webview. Behaviour marked *Checked* was confirmed in the code. No gain is measured, since the development machine has no NVIDIA GPU. The shader items need a profiler (Nsight) to rank, so take one capture of an orbiting figure first.
+
+Estimated by adding up the stages: at 4K and 60 fps, a camera move reaches the webview in about 100–120 ms, against a floor of about 45 ms. Roughly: the MCP wait ~8, the readback harvest ~33, the copy ~4, the encoder queue 0–18, encoding ~18, the next MJPEG boundary ~17, decode and vsync ~18.
+
+**Latency: the view following the mouse**
+- **The MJPEG boundary comes before each frame** — S. *Checked:* `/stream` (`FrameStream::Impl::serve`) writes `--frame`, the headers and the JPEG, then `\r\n`. If Chromium and WebKit end a part only when the next boundary arrives, ignoring `Content-Length`, every frame shows one frame late. The last frame of a move, and the 4:4:4 re-send of a still, would then wait until something else changes. Send the boundary once on connect, then after each frame. *Not verified:* the browsers' behaviour. Stream one distinctive frame and see whether it appears.
+- **Readbacks are collected two frames late** — S–M, ~20 ms. *Checked:* `FrameStream::onRender` harvests a ring slot only when `getFrameCycleIndex()` comes round to it again, two frames later with two frames in flight. The GPU has long finished by then. It also memcpys 33 MB (4K RGBA) on the application thread. Have the encoder thread wait on the frame's timeline value (`vkWaitSemaphores`) and read the mapped buffer directly, with three or more slots and an "owned by the encoder" flag.
+- **The encoder keeps the oldest waiting frame** — S. *Checked:* `harvest` returns when `rawReady` is set, dropping the new frame and keeping the stale one. At 4K, encoding (~18 ms) is slower than a frame, so the frame that waits should be the newest.
+- **JPEG encoding costs about a frame at 4K** — S to M. `encodeLoop` is one thread running `tj3Compress8` from RGBX. Options, cheapest first:
+  - A lower `streamQuality` while moving (app side).
+  - RGB to YUV 4:2:0 on the GPU and `tj3CompressFromYUVPlanes8`. The readback drops from 33 to 12 MB.
+  - Strips encoded in parallel, joined with restart markers.
+  - nvJPEG through the existing CUDA interop, with no readback at all.
+
+  The "nvJPEG / NVENC" rejection below was about throughput; the case here is latency. NVENC into WebCodecs over a WebSocket (M) stays an option, but it is 4:2:0 only (keep JPEG 4:4:4 for stills), and WebKitGTK has no WebCodecs.
+- **"Half size while moving" must not go through `/size`** — S. *Checked:* `nvapp::Application::applyHeadlessResize` (nvpro_core2) calls `vkDeviceWaitIdle`, and `PathTracer::onResize` → `updateSizeRr` recreates the DLSS feature (`deinit`, `vkQueueWaitIdle`, `cmdInit`) and resets its history. It also rebuilds the OptiX targets, the G-buffers and the readback ring. Instead, blit the tonemapped image to a half-size image inside `FrameStream` and read that back.
+- **Camera changes are taken before the GPU wait** — S, in `nvpro_core2`. MCP drains in `nvmcp::Element::onUpdate`, before `waitForFrameCompletion`, so a GPU-bound frame renders a camera up to a frame old. In headless, drain in `onPreRender`.
+- **Three socket writes per frame, with Nagle on** — S. `FrameStream` never calls `set_tcp_nodelay`. Turn it on, and build the head, JPEG and tail as one shared buffer so each client gets one write. Little gain is likely on loopback.
+
+**GPU cost per frame**
+- **Shadow rays don't stop at the first opaque hit** — S. *Checked:* `TraceShadow` uses `RAY_FLAG_NONE` in both the ray-tracing and the ray-query paths (`raytracer_interface.h.slang`). Any opaque hit already means shadow, so add `RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH`. In the non-SER path, add `SKIP_CLOSEST_HIT` too, and record the miss in the miss shader.
+- **Skin runs any-hit on every ray** — S–M. *Checked:* `getInstanceFlag` (`gltf_scene_rtx.cpp`) sets `FORCE_OPAQUE` only when transmission and diffuse transmission are both 0 and the alpha mode is `OPAQUE`. DAZ skin has diffuse transmission, so `rahitMain` runs for every skin candidate on camera, bounce and volume-walk rays, only to return 1 for an opaque alpha mode. No any-hit reads diffuse transmission. Transmission matters only to `rahitShadow`, and there scatter strength cancels it (`tFactor *= 1 - scatterStrength`). Decide opacity from what changes shadows (alpha, transmission × (1 − scatter), the shadow-transmission flag), and refresh the instance flags when those change.
+- **Every texture is sampled at mip 0, on every bounce** — S. *Checked:* `texGradScale` defaults to 0, and the app doesn't send `ptTexGradScale`. So `getTexture` takes `SampleLevel(…, 0)`, and each incoherent bounce hit fetches 6–12 full-size 4K maps. Keep the camera ray sharp for Ray Reconstruction, and use the ray-cone footprint, or a fixed mip bias, from the second hit on.
+- **BLAS refits run one at a time** — S. *Checked:* `SceneRtx::updateBottomLevelAS` makes one `cmdUpdateAccelerationStructure` per primitive, all on `m_blasScratchBuffer.address`, with a barrier after each. A figure has 30–80 primitives. One batched build call, each primitive at its own scratch offset, with one barrier, lets them overlap. The scratch buffer already holds the sum of the scratch sizes.
+- **Every reconcile re-skins and refits everything** — M. *Checked:* `updateBottomLevelAS(cmd, scene)` refits every morph primitive and then every skin task, so a primitive that is both is refit twice. `dispatchAnimation` likewise skins and morphs everything. Several things request a reconcile:
+  - Any `set_node` in a skinned scene (`opSetNode`), including a prop or the figure root, which leaves the skinned result unchanged.
+  - A `set_vertices` on a deforming primitive.
+  - `set_skin` and `set_morph_weights`.
+  - Every animation frame.
+
+  Skip a task whose joint matrices and morph weights match the last ones uploaded, have `set_vertices` mark only its own primitive, and dedupe the two lists.
+- **Opacity micromaps only from pre-baked files** — M as an export step, L as a GPU baker. `SceneOmm` reads `EXT_mesh_opacity_micromap` from the glTF, and there is no baker here, so hair pays the full any-hit (index, UV and vertex-colour fetches and a mip-0 alpha sample in `getOpacity`) on every card layer. The alpha test (`u < opacity` with `u < 1`) matches micromap states exactly at texels of 0 and 1. A 4-state bake, from mip 0 × base-colour factor × vertex alpha with the texture transform applied, is likely the biggest hair win, most of all for self-shadow rays through many layers. The states are barycentric, so skinning keeps them. *Not verified:* the refit path with micromaps. The `eOpacityMicromap` visualization shows the coverage.
+- **`ptOptimalShader` is off by default** — S. Iridescence, dispersion, retroreflection, spec-gloss and unlit stay compiled in; the BSDF relies on constants folding away, and retroreflection inlines the BSDF core a second time. Turn it on and compare register counts and occupancy.
+- **Deforming BLASes are only ever refit** — S–M. They are built in the load pose and afterwards refit only (UPDATE). A pose far from it (A-pose to sitting) inflates the boxes and slows every later trace, stills included. Once a pose settles, or every K refits, rebuild them in place with `PREFER_FAST_TRACE`, batched as above.
+- **SER reorders without a hint** — S. `ReorderThread(hitObj)` runs with one hit group for all geometry, so the sort is only hit versus miss. Pass a material class (hair, skin, eye, other, plus inside or not) from `renderNodes[…].materialID` as the hint.
+- **Too much state is live across `TraceRay`** — M. `PathTracerState` carries the DLSS guide scratch through every bounce, though all but `specularHitDist` is final at the first hit. `ePtScatterAsThin` is a push-constant flag, so the interactive variant still contains the volume walk. Write the guides at the first hit, and make the flag a specialization constant.
+- **Smaller items:**
+  - With the camera moving, `ePtFirstFrame` is set every frame, so `traceSelectionRay` adds a camera ray per pixel. Reuse the path's first hit instead.
+  - In still mode, the SSS walk builds `getHitState` before it knows whether a scatter comes first. Sample the free-flight distance first, and trace with that as `TMax`.
+  - `maxPipelineRayRecursionDepth` is 2 where 1 would do.
+  - The last bounce still runs `bsdfSample`.
+  - The light/environment choice is a fixed 50/50 whatever the sun's power.
+  - `NO_DUPLICATE_ANY_HIT_INVOCATION` is set on all geometry; low confidence that it costs.
+
+**Work done when nothing changes, and stalls**
+- **Up to 499 unpaced frames after every interaction** — S. *Checked:* `isRefiningStill()` is `frameCount >= 1 && frameCount < maxFrames`. `maxFrames` defaults to 500, and headless runs don't load the .ini. Each pause runs the rest as fast as the GPU allows, in DLSS mode too, where Ray Reconstruction stops improving after a few dozen frames and only one frame per period is copied out. Don't count DLSS frames as refining, or cap them. Once the frames run out, sleep on a condition variable that an MCP call, a client or a resize wakes.
+- **An idle view still copies 33 MB 60 times a second** — S. `tonemap()`, the copy, the memcpy and a full `memcmp` run on an identical image. That's ~40% of a core and ~4 GB/s of memory traffic beside the webview. The renderer should expose a counter that changes only when the image does. `FrameStream` skips the copy while it is unchanged, and re-encodes its last frame for the 4:4:4 re-send.
+- **Headless builds the whole ImGui UI every frame** — S–M. `onUIRender` calls `renderUI()` unless benchmarking, and `main.cpp` adds the logger, GPU monitor and profiler elements. Estimated 0.5–3 ms of CPU per frame, more during refine bursts. First move the state wiring that lives in `renderUI` (the selection callback, `m_agentic.tick()`).
+- **Switching between moving and still stalls the queue** — S–M. Toggling `dlssEnable` changes `makeVariantKey`, so `PathTracer::prepareFrame` runs `vkQueueWaitIdle` and restores the cached variant on the first frame of every drag and every still. A cache miss compiles synchronously. Key the variant on whether the Ray Reconstruction feature exists, since the runtime flag already gates it.
+- **OptiX blocks four times per denoise** — M (extends "OptiX denoises every frame" above). `denoiseOneShot` does four blocking waits:
+  - `vkQueueWaitIdle`.
+  - A submit-and-wait for the image-to-buffer copy.
+  - `cudaStreamSynchronize`.
+  - A submit-and-wait for the copy back.
+
+  It denoises the previous frame's accumulation, its buffers are float4 (~530 MB of copies at 4K), and it logs a line every frame. `vk_cuda` already has the semaphore helpers to make it asynchronous (copy in the frame's command buffer; CUDA waits, denoises and signals). Use half4 buffers, and drop the log line.
+- **`set_vertices` uploads whole buffers** — S. A sparse edit patches the CPU copy, then stages the full primitive (`updateBaseGeometry`, or `appendBuffer` from offset 0): 12 MB for a 500k-vertex body with normals. Upload the dirty range only, and skip unchanged normals.
+- **Editable sessions never compact** — M, mostly memory. `--stream` implies editable, so every BLAS gets `ALLOW_UPDATE`, none is compacted, and the full build scratch stays allocated. Choose flags per primitive, and compact those that don't deform.
+- *Checked, fine as is:*
+  - Staging uses `nvvk::FrameUploader`. Idle frames upload nothing. The TLAS is updated rather than rebuilt, with partial instance uploads.
+  - The steady-state frame and the MCP edit ops have no queue or device waits.
+  - Path tracer descriptors are push descriptors.
+  - Gizmos and grid are skipped in headless.
+  - Payloads are 6–7 dwords. One shadow ray per bounce, and alias-table light sampling.
+  - Russian roulette starts at depth 3.
+  - The readback buffer is host-cached.
+  - Clients share one JPEG and skip to the newest.
+  - Unchanged frames aren't re-sent.
+  - DLSS makes no extra copies, and its feature survives `dlssEnable` toggles.
 
 ### RTX image quality
 
@@ -321,5 +393,5 @@ Measured on 4 cores unless noted; details are in the commit messages.
 | basis-universal | BC7 is better on desktop WebGPU. |
 | `InstancedMesh` / `BatchedMesh` for repeated props | Copies already share geometry and materials; the web path tracer shares a BVH between them and the RTX export one glTF mesh. What's left is draw calls: about 10 µs of CPU each per pass on 4 cores (100 copies of a three-material prop: 8.6 ms a frame against 1.3 ms instanced; 10 copies: 2.1 against 1.2). Copies placed by hand number a handful, and each is a node that is picked, moved, hidden and synced to the RTX renderer on its own, so every one of those paths would need an instance mapping. Morphed copies can't be instanced at all. The hundreds come from DAZ instances (Open). |
 | camera-controls (yomotsu) | Its draw was time-based damping; a small OrbitControls subclass gives that, without rewiring the tween, focus distance, gizmo, bookmarks and point-of-interest code. The idle and refine timers already exist. |
-| nvJPEG / NVENC for the RTX stream | libjpeg-turbo already reaches 4K at the render rate. |
+| nvJPEG / NVENC for the RTX stream | libjpeg-turbo already reaches 4K at the render rate. Reopened for latency, not throughput: see "JPEG encoding costs about a frame at 4K". |
 | Debounce helpers, tauri-plugin-store, chrono | A few lines each, already correct. |
