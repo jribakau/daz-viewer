@@ -10,6 +10,9 @@
 //   node bench/run.mjs --scenario cold --repeat 5
 //   node bench/run.mjs --sliders             # also morph and pose slider drags
 //   node bench/run.mjs --rtx [renderer]      # also the RTX renderer (bench/rtx.mjs)
+//   node bench/run.mjs --save <dir>          # keep this run as a snapshot (bench/gate.mjs)
+//   node bench/run.mjs --check <dir>         # judge this run against a snapshot; exit 1 if worse
+//   node bench/run.mjs --ref <ref> --check   # judge it against the ref, in the same run
 //
 // Scenarios: `warm` (every map already cooked), `cold` (a first load: each map is cooked, which
 // takes the texture server's cook time) and `nocache` (the cache off: source images). Results and
@@ -23,6 +26,7 @@ import { dirname, extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { startTexserve } from './texserve-mock.mjs'
 import { pngBase64, runRtx } from './rtx.mjs'
+import { METRICS, formatVerdict, get, judge, loadSnapshot, median, saveSnapshot, snapshotOf } from './gate.mjs'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const args = process.argv.slice(2)
@@ -38,6 +42,11 @@ const keepWorktrees = args.includes('--keep')
 /** The final images show which mip level each surface samples (see README). */
 const mipView = args.includes('--mip-view')
 const sliders = args.includes('--sliders')
+const saveDir = opt('save', null)
+/** --check <dir>: a snapshot to judge against; bare --check with a --ref: judge against the first ref. */
+const checkArg = args.includes('--check') ? (args[args.indexOf('--check') + 1]?.startsWith('--') || args[args.indexOf('--check') + 1] === undefined ? true : args[args.indexOf('--check') + 1]) : null
+/** Widens the gate's time margins, for a noisier machine than the one the margins were set on. */
+const gateScale = Number(opt('margin', '1'))
 /** The RTX renderer to drive: --rtx [path], else FIGURE_VIEWER_RTX, else the sibling checkout's build. */
 const rtxExe = args.includes('--rtx')
   ? (() => {
@@ -167,16 +176,21 @@ async function imageDiff(browser, a, b) {
           return g.getImageData(0, 0, bmp.width, bmp.height).data
         }
         const [x, y] = await Promise.all([read(a), read(b)])
-        if (x.length !== y.length) return { mean: 255, max: 255 }
+        if (x.length !== y.length) return { mean: 255, max: 255, over: x.length / 4 }
         let sum = 0
         let max = 0
-        for (let i = 0; i < x.length; i++) {
-          if (i % 4 === 3) continue
-          const d = Math.abs(x[i] - y[i])
-          sum += d
-          if (d > max) max = d
+        let over = 0
+        for (let i = 0; i < x.length; i += 4) {
+          let worst = 0
+          for (let c = 0; c < 3; c++) {
+            const d = Math.abs(x[i + c] - y[i + c])
+            sum += d
+            if (d > worst) worst = d
+          }
+          if (worst > max) max = worst
+          if (worst > 16) over++
         }
-        return { mean: +(sum / ((x.length / 4) * 3)).toFixed(2), max }
+        return { mean: +(sum / ((x.length / 4) * 3)).toFixed(3), max, over }
       },
       [a, b],
     )
@@ -186,25 +200,6 @@ async function imageDiff(browser, a, b) {
 }
 
 // ---------------------------------------------------------------- report
-
-const median = (xs) => {
-  const s = xs.filter((x) => typeof x === 'number').sort((a, b) => a - b)
-  return s.length ? s[Math.floor((s.length - 1) / 2)] : null
-}
-const get = (o, path) => path.split('.').reduce((v, k) => v?.[k], o)
-const METRICS = [
-  ['figure.returnedMs', 'figure: loadModel returned'],
-  ['figure.visibleMs', 'figure: first frame'],
-  ['figure.texturedMs', 'figure: textures in'],
-  ['figure.residentMB', 'figure: texture MB at first frame'],
-  ['figure.atEnd.residentMB', 'figure: texture MB at the end'],
-  ['wear.visibleMs', 'shirt: first frame'],
-  ['wear.texturedMs', 'shirt: textures in'],
-  ['zoom.texturedMs', 'close-up: textures in'],
-  ['zoom.residentMB', 'close-up: texture MB'],
-  ['served.MB', 'texture server: MB served'],
-  ['served.requests', 'texture server: requests'],
-]
 
 function table(rows, trees) {
   const head = ['', ...trees]
@@ -346,6 +341,30 @@ try {
   const adapter = Object.values(results)[0] && Object.values(Object.values(results)[0])[0]?.[0]?.adapter
   const text = `# Load benchmark\n\nadapter: ${adapter}\n${report.join('\n')}\n`
   console.log(text)
+
+  // ---- snapshots and the gate
+  const snap = (name) => snapshotOf({ results, name, scenarios, rtxImage: pngBase64, adapter })
+  if (saveDir) {
+    saveSnapshot(resolve(saveDir), snap(names[0]))
+    console.log(`snapshot of ${names[0]} saved to ${resolve(saveDir)}`)
+  }
+  if (checkArg) {
+    let base
+    let baseName
+    if (checkArg === true) {
+      if (names.length < 2) throw new Error('--check without a snapshot needs a --ref to judge against')
+      ;[base, baseName] = [snap(names[1]), names[1]]
+    } else {
+      ;[base, baseName] = [loadSnapshot(resolve(checkArg)), resolve(checkArg)]
+      // timings from another machine or another set of scenarios judge nothing
+      if (base.adapter && adapter && base.adapter !== adapter) console.log(`note: the snapshot was made on ${base.adapter}, this is ${adapter}: times may not compare`)
+    }
+    const verdict = await judge(base, snap(names[0]), (a, b) => imageDiff(browser, a, b), { scale: gateScale })
+    const verdictText = formatVerdict(verdict, baseName, names[0])
+    console.log(verdictText)
+    writeFileSync(join(outDir, 'gate.md'), verdictText + '\n')
+    if (verdict.failures.length) process.exitCode = 1
+  }
   for (const sc of Object.values(results))
     for (const runs of Object.values(sc))
       for (const r of runs) {
