@@ -24,7 +24,7 @@ import { parseScene, serializeScene, SCENE_EXTENSION, type SceneFile } from './s
 import type { Viewer } from './viewer/Viewer'
 import { PresetFileError, type EnvironmentPreset } from './loaders/dson/presets'
 import { isWearable } from './loaders/dson/figure'
-import { DsonStore } from './loaders/dson/parse'
+import { DsonStore, clearDsonCache } from './loaders/dson/parse'
 import { postLoadAddons } from './loaders/dson/addons'
 import { Wardrobe, type LoadEnv, type WornItem } from './wardrobe/Wardrobe'
 import { edits, type Edit } from './state/edits'
@@ -114,6 +114,7 @@ export async function installArchives(paths: string[], force = false) {
   } finally {
     state.running = false
     libraryChanged()
+    clearDsonCache()
     app.assetsVersion++
   }
 }
@@ -136,6 +137,7 @@ export async function pickFolderToInstall() {
 /** Call after uninstalling so loads stop seeing the removed files. */
 export function assetsChanged() {
   libraryChanged()
+  clearDsonCache()
   app.assetsVersion++
 }
 

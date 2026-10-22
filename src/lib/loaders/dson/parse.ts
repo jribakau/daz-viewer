@@ -47,6 +47,49 @@ export class MissingFileError extends Error {
   }
 }
 
+/**
+ * Library definitions (.dsf: figures, morphs, rigs) parsed by earlier loads. Swapping characters
+ * re-reads the same Genesis base mesh, and a character's morphs overlap another's; their parsed
+ * documents are read-only, so loads share them. Scene and preset files (.duf) are not kept: they
+ * are what a user saves again from DAZ Studio. Bounded by size, least recently used out first,
+ * and dropped when the library's contents change (clearDsonCache).
+ */
+const SHARED_LIMIT_BYTES = 256 * 2 ** 20
+let sharedLimit = SHARED_LIMIT_BYTES
+const shared = new Map<string, { doc: Json; bytes: number }>()
+const sharing = new Map<string, Promise<{ doc: Json; bytes: number }>>()
+let sharedBytes = 0
+let sharedEpoch = 0
+
+const isShareable = (file: string) => /\.dsf$/i.test(file)
+
+/** Forgets every parsed file: the library was installed into, removed from, or pointed elsewhere. */
+export function clearDsonCache() {
+  shared.clear()
+  sharing.clear()
+  sharedBytes = 0
+  sharedEpoch++
+}
+
+/** For tests. */
+export function setDsonCacheLimit(bytes = SHARED_LIMIT_BYTES) {
+  sharedLimit = bytes
+  trimShared()
+}
+
+export function dsonCacheBytes() {
+  return sharedBytes
+}
+
+function trimShared() {
+  // a file bigger than the whole budget would evict everything and still not fit
+  for (const [key, e] of shared) {
+    if (sharedBytes <= sharedLimit) break
+    shared.delete(key)
+    sharedBytes -= e.bytes
+  }
+}
+
 export class DsonStore {
   private cache = new Map<string, Promise<Json>>()
   /** Per document and library array, entries by id: scene files carry thousands of materials. */
@@ -64,13 +107,44 @@ export class DsonStore {
     const key = file.toLowerCase()
     let p = this.cache.get(key)
     if (!p) {
-      p = this.fetchJson(file)
+      p = isShareable(file) ? this.loadShared(file) : this.fetchJson(file).then((r) => r.doc)
       this.cache.set(key, p)
     }
     return p
   }
 
-  private async fetchJson(file: string): Promise<Json> {
+  private async loadShared(file: string): Promise<Json> {
+    const key = this.library.url(file).toLowerCase()
+    const hit = shared.get(key)
+    if (hit) {
+      // most recently used last
+      shared.delete(key)
+      shared.set(key, hit)
+      return hit.doc
+    }
+    let p = sharing.get(key)
+    if (!p) {
+      const epoch = sharedEpoch
+      p = this.fetchJson(file)
+      sharing.set(key, p)
+      p.then(
+        (e) => {
+          if (sharing.get(key) === p) sharing.delete(key)
+          // not if the library changed while it loaded, or the budget has no room for it
+          if (epoch !== sharedEpoch || e.bytes > sharedLimit) return
+          shared.set(key, e)
+          sharedBytes += e.bytes
+          trimShared()
+        },
+        () => {
+          if (sharing.get(key) === p) sharing.delete(key)
+        },
+      )
+    }
+    return (await p).doc
+  }
+
+  private async fetchJson(file: string): Promise<{ doc: Json; bytes: number }> {
     const res = await fetch(this.library.url(file))
     // a dev server answers unknown paths with its index.html; DSON is never HTML
     if (res.status === 404 || res.headers.get('content-type')?.startsWith('text/html')) {
@@ -86,7 +160,9 @@ export class DsonStore {
     const doc = JSON.parse(text)
     putTables(doc, tables)
     this.timer?.add('json parse', performance.now() - t)
-    return doc
+    let bytes = text.length * 2
+    for (const r of tables) bytes += r.data.byteLength + r.start.byteLength
+    return { doc, bytes }
   }
 
   /** The entries of one *_library array by id; the first wins, as with a linear search. */

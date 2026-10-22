@@ -38,10 +38,10 @@ code until the benchmark measures them.
 - **Add-ons and a scene's items go on one at a time** — M. `wearPostLoadAddons` and `applyScene`
   wear each item with a full `loadModel` in turn. Build them in parallel and attach in order; set
   a scene's dials before its items, which are otherwise fitted twice.
-- **Nothing parsed is kept between loads** — M. A new `DsonStore` per load re-parses
-  `Genesis9.dsf` when swapping characters; the figure's `.duf` is parsed two or three times
-  (`isWearable`, `loadDson`, `wearPostLoadAddons`); the Morphs folder listing is repeated per
-  figure load. A byte-bounded store per library, invalidated by `assetsVersion`.
+- **A scene's `.duf` is still parsed two or three times per load** — S–M. `isWearable`,
+  `loadDson` and `wearPostLoadAddons` each build a `DsonStore`; pass the load's one store through
+  `LoadEnv`/`LoadRequest`. Scene files can't join the shared cache (users re-save them in DAZ
+  Studio). The Morphs folder listing is also repeated per figure load.
 - **Two figures in memory at the switch** — S–M. The old model goes in `setModel`, after the new
   one is built; the mesh worker's subdivision state is freed only by its `FinalizationRegistry`,
   and the store's cached documents keep their bulk tables. Release the worker state in
@@ -180,6 +180,7 @@ Measured on 4 cores unless noted; details are in the commit messages.
 | Morph driver per file | Lazy morph files mark the driver dirty (`MorphSet.runDriver`); it runs once when the last in-flight file lands, or after 100 ms if more keep arriving (a run can start further loads), and before an awaited `ensureLoaded` resolves | `test/morphs/driverCoalesce.test.ts`: 40 files arriving together ran the driver 40 times before, once now |
 | Shadow redraws | `requestRender` flags the 4096² shadow map unless the change can't reach it (`src/lib/viewer/shadows.ts`): selection, sun edits (the sun flags its own map), skin sliders, and material edits that leave opacity, cutout mode, sidedness and the alpha map alone no longer redraw it; texture swaps do only for a material's alpha map | `test/viewer/shadows.test.ts`. The saved redraws were not counted in a browser run, and a hair cutout's shadow follows its alpha map as before |
 | Path tracer data of the old model | `setModel` releases `pathTrace` (bakes, BVHs, atlas, and the atlas's share of the texture budget) when the view is in raster mode and not building; path tracing re-captures on its own | `test/viewer/releasePathTrace.test.ts`. The memory freed was not measured. A tracer released during a build in raster mode is not handled: it stays until the next switch |
+| Parsed library files kept between loads | `.dsf` documents (Genesis base meshes, morphs, rigs) are shared by every `DsonStore` through a 256 MiB least-recently-used cache keyed by the file's URL (`parse.ts`); `.duf` files are not kept; `clearDsonCache` runs when an install or uninstall changes the library | `test/loaders/dsonCache.test.ts` (parse counts with a mocked worker). The time saved on a real character swap was not measured |
 | Edits during an RTX reload | Held and replayed against the new scene (`RtxSync.pause`), instead of dropped | — |
 | RTX export texture lookups | Every material's texture slots resolved at once (`beforeParse`), not one round trip at a time | — |
 | `write_file` | Runs on a blocking worker, not the main thread | — |
