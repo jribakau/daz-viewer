@@ -139,6 +139,7 @@ export function parseDsonSurface(name: string, ch: Map<string, Channel>, tex: Te
         }
       : null
 
+  const anisoCh = find(ch, 'Glossy Anisotropy')
   const transCh = find(ch, 'Translucency Weight')
   const transCol = find(ch, 'Translucency Color')
   let translucency: Surface['translucency'] = null
@@ -173,6 +174,8 @@ export function parseDsonSurface(name: string, ch: Map<string, Channel>, tex: Te
     translucency,
     detail: pbrSkin && enabled('Detail Enable') ? readDetail(ch, tex) : null,
     makeup: pbrSkin && enabled('Makeup Enable') ? readMakeup(ch, tex) : null,
+    // 0 is authored: the highlight stays round. Absent (null) is not the same thing.
+    glossyAnisotropy: anisoCh ? THREE.MathUtils.clamp(num(anisoCh, 0), 0, 1) : null,
   }
 }
 

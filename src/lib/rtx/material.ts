@@ -4,6 +4,7 @@
 import * as THREE from 'three/webgpu'
 import { physicalEmission } from '../loaders/dson/emission'
 import { forLive, surfaceFor, toGltf } from './gltf'
+import { anisotropyRotationOf } from './hairAnisotropy'
 
 const COPY_KEYS = [
   'color',
@@ -106,7 +107,7 @@ const rgb = (c: THREE.Color): [number, number, number] => [c.r, c.g, c.b]
  */
 export function liveMaterial(src: THREE.Material): Record<string, unknown> {
   const surface = surfaceFor(src)
-  if (surface) return forLive(toGltf(surface, { target: 'rtx', emission: physicalEmission(src) }))
+  if (surface) return forLive(toGltf(surface, { target: 'rtx', emission: physicalEmission(src), anisotropyRotation: anisotropyRotationOf(src) }))
   const m = prepareMaterial(src)
   const alphaMode = m.transparent ? 'BLEND' : m.alphaTest > 0 ? 'MASK' : 'OPAQUE'
   const ext: Record<string, unknown> = {

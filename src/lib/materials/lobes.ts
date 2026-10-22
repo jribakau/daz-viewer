@@ -14,6 +14,11 @@ export interface SpecularLobes {
   roughness: ScalarMap
   /** The tighter dual lobe as a clearcoat, when it is tight enough to show. */
   clearcoat: { weight: number; roughness: ScalarMap } | null
+  /**
+   * The share of `intensity` that is Iray's glossy layer, the only layer Glossy Anisotropy
+   * stretches. The dual lobes folded into the main lobe stay round in Iray.
+   */
+  glossyShare: number
 }
 
 /**
@@ -25,7 +30,7 @@ export interface SpecularLobes {
 export function specularLobes(s: Surface): SpecularLobes {
   const glossF = s.glossy.weight * s.glossy.reflectivity * 2
   let roughness = s.glossy.roughness
-  if (!s.dual) return { intensity: THREE.MathUtils.clamp(glossF, 0, 1), roughness, clearcoat: null }
+  if (!s.dual) return { intensity: THREE.MathUtils.clamp(glossF, 0, 1), roughness, clearcoat: null, glossyShare: 1 }
   const l1 = { ...s.dual.lobe1, share: s.dual.ratio }
   const l2 = { ...s.dual.lobe2, share: 1 - s.dual.ratio }
   const [tight, broad] = l1.value <= l2.value ? [l1, l2] : [l2, l1]
@@ -37,7 +42,9 @@ export function specularLobes(s: Surface): SpecularLobes {
   const promoted = tightF > 0.01 && tight.value < roughness.value - 0.05
   const clearcoat = promoted ? { weight: Math.min(1, tightF), roughness: { value: tight.value, map: tight.map } } : null
   const baseDual = promoted ? dualF * (1 - tight.share) : dualF
-  return { intensity: THREE.MathUtils.clamp(glossF + baseDual, 0, 1), roughness, clearcoat }
+  // a glossy layer too faint to be the main lobe has no share in it
+  const glossyShare = glossF > 0.01 && glossF + baseDual > 0 ? glossF / (glossF + baseDual) : 0
+  return { intensity: THREE.MathUtils.clamp(glossF + baseDual, 0, 1), roughness, clearcoat, glossyShare }
 }
 
 /** How the path tracer shades a surface. The raster path keeps `isSkinSurface`. */

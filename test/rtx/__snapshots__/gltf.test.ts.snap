@@ -1303,6 +1303,7 @@ exports[`glTF materials > live edit keeps factors and drops textures 1`] = `
       "detailRoughnessFactor": 0.8,
       "detailWeightFactor": 1,
     },
+    "KHR_materials_anisotropy": null,
     "KHR_materials_clearcoat": {
       "clearcoatFactor": 0.09,
       "clearcoatNormalTexture": {

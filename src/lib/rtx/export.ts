@@ -28,7 +28,8 @@ import * as THREE from 'three/webgpu'
 import { GLTFExporter, type GLTFExporterPlugin, type GLTFWriter } from 'three/addons/exporters/GLTFExporter.js'
 import { decompress } from 'three/addons/utils/WebGPUTextureUtils.js'
 import { prepareMaterial } from './material'
-import { forGlb, surfaceFor, toGltf, type GltfMaterial, type SlotInfo, type TextureSlot } from './gltf'
+import { forGlb, surfaceFor, toGltf, type GltfMaterial, type GltfOptions, type SlotInfo, type TextureSlot } from './gltf'
+import { anisotropyRotationOf, assignHairStrands } from './hairAnisotropy'
 import type { Surface } from '../materials/surface'
 import { physicalEmission } from '../loaders/dson/emission'
 import type { Viewer, ToneMap } from '../viewer/Viewer'
@@ -73,8 +74,8 @@ function warnOnce(msg: string) {
   console.warn(`[export] ${msg}`)
 }
 
-/** What a stand-in material stands for: the surface the plugin writes, with its emitter brightness. */
-const standIns = new WeakMap<THREE.Material, { surface: Surface; emission: number }>()
+/** What a stand-in material stands for: the surface the plugin writes, its emitter brightness and its hair strand. */
+const standIns = new WeakMap<THREE.Material, { surface: Surface; emission: number; anisotropyRotation?: number }>()
 
 /**
  * The material GLTFExporter converts in place of a viewer material. A surface's material is a bare
@@ -87,7 +88,7 @@ async function toExportMaterial(src: THREE.Material, uncompress: Uncompress, pas
   if (surface) {
     const m = new THREE.MeshStandardMaterial({ name: src.name })
     m.userData = { fvId: src.uuid }
-    standIns.set(m, { surface, emission: physicalEmission(src) })
+    standIns.set(m, { surface, emission: physicalEmission(src), anisotropyRotation: anisotropyRotationOf(src) })
     return m
   }
   const m = prepareMaterial(src, passThrough ? 'rtx' : 'file')
@@ -183,12 +184,16 @@ class RtxMaterialsPlugin implements GLTFExporterPlugin {
         for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
           const stand = standIns.get(m)
           if (!stand || this.prepared.has(m)) continue
-          const p = this.resolve(forGlb(toGltf(stand.surface, { target: this.ctx.forRtx ? 'rtx' : 'file', emission: stand.emission }))) as Promise<GltfMaterial>
+          const p = this.resolve(forGlb(toGltf(stand.surface, this.gltfOptions(stand)))) as Promise<GltfMaterial>
           // awaited in writeMaterialAsync; this only keeps a failure from being reported as unhandled first
           p.catch(() => {})
           this.prepared.set(m, p)
         }
       })
+  }
+
+  private gltfOptions(stand: { emission: number; anisotropyRotation?: number }): GltfOptions {
+    return { target: this.ctx.forRtx ? 'rtx' : 'file', emission: stand.emission, anisotropyRotation: stand.anisotropyRotation }
   }
 
   /** The exporter's light extension writes no extras; the sun's size is added once the JSON is complete. */
@@ -454,7 +459,7 @@ class RtxMaterialsPlugin implements GLTFExporterPlugin {
     }
     const json =
       (await this.prepared.get(material)) ??
-      ((await this.resolve(forGlb(toGltf(stand.surface, { target: this.ctx.forRtx ? 'rtx' : 'file', emission: stand.emission })))) as GltfMaterial)
+      ((await this.resolve(forGlb(toGltf(stand.surface, this.gltfOptions(stand))))) as GltfMaterial)
     // the stock conversion of the bare stand-in wrote only the defaults the surface replaces
     delete materialDef.pbrMetallicRoughness
     Object.assign(materialDef, json)
@@ -619,6 +624,8 @@ async function exportNow(viewer: Viewer, onProgress: ((msg: string) => void) | u
           hiddenIds.push(o.uuid)
         }
       })
+      // strand directions before the stand-ins are made: each takes its material's
+      assignHairStrands(meshes)
       for (const mesh of meshes) {
         swaps.push({ mesh, material: mesh.material })
         for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) identity.materials.add(m.uuid)

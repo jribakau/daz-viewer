@@ -92,6 +92,11 @@ export interface Surface {
   translucency: Translucency | null
   detail: DetailLayer | null
   makeup: MakeupLayer | null
+  /**
+   * Glossy Anisotropy, 0..1. Null when the material has no such channel (a preset or a legacy
+   * shader). 0 is an authored isotropic highlight.
+   */
+  glossyAnisotropy?: number | null
   /** Values changed in the material inspector since the surface was parsed; see edits.ts. */
   edits?: SurfaceEdits
 }

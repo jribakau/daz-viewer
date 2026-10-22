@@ -11,6 +11,7 @@ import { isSkin } from '../materials/skin'
 import { presetSurface } from '../materials/parse/preset'
 import type { MakeupLayer } from '../materials/layers'
 import { temperatureTint } from '../loaders/dson/emission'
+import { strandStrength } from './hairAnisotropy'
 
 /** How skin is sent to the path tracer. Volume is the converged look; thin is the preview while the camera moves. */
 export type SkinMode = 'thin' | 'volume'
@@ -26,6 +27,8 @@ export interface GltfOptions {
   skinMode?: SkinMode
   /** Emissive strength: an Iray emitter's physical brightness, 1 for a plain glow. */
   emission?: number
+  /** Hair: the anisotropy rotation measured from the cards (anisotropyRotationOf), in the renderer's convention. */
+  anisotropyRotation?: number
 }
 
 /** A texture the exporter has to make: from which textures, and how. */
@@ -263,6 +266,15 @@ export function toGltf(s: Surface, opts: GltfOptions): GltfMaterial {
     ext.FV_materials_detail = de
   }
 
+  // Hair cards: the highlight stretches across the strands, a band. The rotation is measured from
+  // the mesh (hairAnisotropy.ts) in the renderer's convention, which turns the other way from the
+  // spec's, so other tools get it negated. An authored Glossy Anisotropy of 0 keeps it round.
+  const rotation = opts.anisotropyRotation
+  const strength = s.kind === 'hair' && rotation !== undefined ? strandStrength(s, pbr.roughnessFactor as number, lobes.glossyShare) : null
+  if (rotation !== undefined && strength !== null) {
+    ext.KHR_materials_anisotropy = { anisotropyStrength: strength, anisotropyRotation: rtx ? rotation : -rotation }
+  }
+
   out.extensions = ext
   return out
 }
@@ -393,6 +405,7 @@ const LIVE_EXTENSIONS = [
   'KHR_materials_specular',
   'KHR_materials_scatter',
   'KHR_materials_sheen',
+  'KHR_materials_anisotropy',
   'KHR_materials_diffuse_transmission',
   'FV_materials_detail',
 ]

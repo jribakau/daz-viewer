@@ -15,6 +15,7 @@
 import * as THREE from 'three/webgpu'
 import { edits, type Edit } from '../state/edits'
 import { liveMaterial } from './material'
+import { inheritStrand } from './hairAnisotropy'
 import { bakedSignature, surfaceFor, toGltf } from './gltf'
 import { physicalEmission } from '../loaders/dson/emission'
 import { sunRadiusKm, type RtxIdentity } from './export'
@@ -233,6 +234,8 @@ export class RtxSync {
         }
         for (const p of live) {
           this.alias.set(p.to.uuid, p.rid)
+          // same meshes, so the cards' direction carries over; the strength comes from the preset
+          inheritStrand(p.from, p.to)
           this.queue(`mat:${p.rid}`, () => ({ op: 'set_material', id: p.rid, material: liveMaterial(p.to) }))
         }
         break
