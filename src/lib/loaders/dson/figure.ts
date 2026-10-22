@@ -19,7 +19,7 @@ import type { LoadRequest, RawLoad } from '../index'
 import type { LoadContext } from '../../viewer/Textures'
 import type { AssetSource } from '../../ipc'
 import { FolderSource, findFiles } from '../../ipc'
-import { loadCachedTexture, releasePlaceholder, setPlaceholder } from '../../viewer/Textures'
+import { disposeObject, loadCachedTexture, releasePlaceholder, setPlaceholder } from '../../viewer/Textures'
 import { initialTextureSize, trackTexture } from '../../viewer/TextureStreamer'
 import { sceneLighting } from './emission'
 import { MorphSet, type MorphFollower } from '../../morphs/MorphSet'
@@ -100,7 +100,7 @@ export function isWearable(doc: Json): boolean {
 }
 
 /** Loads library textures for DSON materials, one texture per path and colour space. */
-export function textureGetter(library: AssetSource, ctx: LoadContext, opts: { textureCache?: string; maxTextureSize: number }): TextureGetter {
+export function textureGetter(library: AssetSource, ctx: LoadContext, opts: { textureCache?: string; maxTextureSize: number; signal?: AbortSignal }): TextureGetter {
   const texLoader = new THREE.TextureLoader(ctx.manager)
   const texCache = new Map<string, THREE.Texture>()
   const cacheBase = opts.textureCache
@@ -142,9 +142,10 @@ export function textureGetter(library: AssetSource, ctx: LoadContext, opts: { te
       if (cacheSource) {
         const at = (maxSize: number) => cacheSource.cachedUrl(cacheBase!, rel, { srgb, flipY: true, maxSize, blend: over, normal })
         const tex = t
-        loadCachedTexture(ctx.manager, t, at(initialTextureSize(opts.maxTextureSize)), { url, flipY: true }, loadSource, (full) =>
-          trackTexture(tex, at, full, opts.maxTextureSize),
-        )
+        loadCachedTexture(ctx.manager, t, at(initialTextureSize(opts.maxTextureSize)), { url, flipY: true }, loadSource, (full) => {
+          // a load that was cancelled leaves its textures to be collected, not tracked for good
+          if (!opts.signal?.aborted) trackTexture(tex, at, full, opts.maxTextureSize)
+        })
       } else loadSource(t)
       t.name = rel.split('/').pop() ?? rel
       t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace
@@ -213,6 +214,7 @@ export async function loadDson(req: LoadRequest, ctx: LoadContext): Promise<RawL
   const timer = req.timer ?? new LoadTimer(file)
   const store = new DsonStore(library, timer)
   const doc = await store.load(file)
+  req.signal?.throwIfAborted()
   timer.mark('read file')
   // camera, pose, material and render-settings presets: let the app apply or explain them
   const preset = describePreset(doc)
@@ -228,6 +230,12 @@ export async function loadDson(req: LoadRequest, ctx: LoadContext): Promise<RawL
   collectImages(doc, images)
 
   const root = new THREE.Group()
+  /** A checkpoint: when the load is no longer wanted, frees what it has built so far and stops. */
+  const checkpoint = () => {
+    if (!req.signal?.aborted) return
+    disposeObject(root)
+    req.signal.throwIfAborted()
+  }
   root.name = (doc.asset_info?.id as string | undefined)?.split('/').pop()?.replace(/%20/g, ' ') ?? file.split('/').pop() ?? 'DAZ'
   const meshes: FigureMesh[] = []
   const instanceGroups = new Map<string, THREE.Object3D>()
@@ -487,6 +495,7 @@ export async function loadDson(req: LoadRequest, ctx: LoadContext): Promise<RawL
       if (r.figureMesh && !r.figureMesh.dson.dsonTris.length) warn(`${group.name} has no polygons (dForce strand hair?), so it isn't drawn`)
     }
   })
+  checkpoint()
   timer.mark('build nodes')
 
   async function buildMeshes({ node, type, rig, item }: MeshJob) {
@@ -645,6 +654,7 @@ export async function loadDson(req: LoadRequest, ctx: LoadContext): Promise<RawL
       // no Morphs folder: fine
     }
   }
+  checkpoint()
   timer.mark('index morphs')
 
   const ownerOf = (m: Json) => parseRef(m.parent ?? '', file)?.id ?? ''
@@ -734,6 +744,7 @@ export async function loadDson(req: LoadRequest, ctx: LoadContext): Promise<RawL
       if (!(e instanceof MissingFileError)) warn(`Morph file ${mfile.split('/').pop()}: ${(e as Error).message}`)
     }
   }
+  checkpoint()
   timer.mark('scene morphs')
 
   morphs.flush()
@@ -800,6 +811,7 @@ export async function loadDson(req: LoadRequest, ctx: LoadContext): Promise<RawL
         if (item.hiddenPolys) setHiddenPolygons(body.dson, item.key, item.hiddenPolys)
       }
     morphs.sort()
+    checkpoint()
     timer.mark('fit items')
   }
 
@@ -843,6 +855,7 @@ export async function loadDson(req: LoadRequest, ctx: LoadContext): Promise<RawL
     }
   }
 
+  checkpoint()
   timer.mark('pose rig')
 
   const missing = [...store.missing]

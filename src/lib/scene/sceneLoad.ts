@@ -51,14 +51,20 @@ export async function applyScene(scene: SceneFile) {
   const opened = model?.source && (m.path ? model.source.path?.toLowerCase() === m.path.toLowerCase() : model.source.rel.toLowerCase() === m.rel.toLowerCase())
   if (!model || !opened) throw new Error(`could not open ${m.name || m.rel}`)
 
+  // another model was opened meanwhile (a library pick, a drop): this scene isn't wanted any more,
+  // and its items, dials and edits would land on the wrong figure
+  const superseded = () => app.model !== model
+
   const problems: string[] = []
   for (const w of scene.worn) {
+    if (superseded()) return
     try {
-      await wearByRel(w.rel, w.visible)
+      await wearByRel(w.rel, w.visible, model)
     } catch (e) {
       problems.push(`${w.label || w.rel}: ${(e as Error).message ?? e}`)
     }
   }
+  if (superseded()) return
 
   const dials = Object.entries(scene.morphs).filter(([name]) => model.morphs.channel(name))
   if (dials.length) model.morphs.setMany(dials)

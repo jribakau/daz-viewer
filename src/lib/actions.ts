@@ -19,7 +19,7 @@ import {
   type AssetSource,
 } from './ipc'
 import { setTextureBudget } from './viewer/TextureStreamer'
-import { loadModel, MODEL_EXTENSIONS, type ModelSource } from './loaders'
+import { loadModel, MODEL_EXTENSIONS, type LoadedModel, type ModelSource } from './loaders'
 import { parseScene, serializeScene, SCENE_EXTENSION, type SceneFile } from './scene/sceneFile'
 import type { Viewer } from './viewer/Viewer'
 import { PresetFileError, type EnvironmentPreset } from './loaders/dson/presets'
@@ -33,6 +33,8 @@ import type { PoseRig } from './pose/PoseRig'
 import { exportScene } from './rtx/export'
 import { rtx } from './rtx/rtx.svelte'
 import { LoadTimer } from './perf'
+import { LoadQueue, type LoadKind } from './loadQueue'
+import { disposeObject } from './viewer/Textures'
 
 const HDRI_EXTENSIONS = ['hdr', 'exr']
 export const ARCHIVE_EXTENSIONS = ['zip', 'rar', '7z']
@@ -165,8 +167,26 @@ function figureFolderOf(rel: string): string {
 }
 
 /** The options every load takes besides the file: the viewer, texture settings and content folders. */
-async function loadEnv(viewer: Viewer, source: AssetSource, extraFallbacks: AssetSource[] = [], library: AssetSource | null = null, timer?: LoadTimer): Promise<LoadEnv> {
+/**
+ * Model loads run one at a time (loadQueue.ts): whatever loads, wears or scene files are asked
+ * for while one is running waits its turn, and one that replaces the model cancels the others.
+ * The busy overlay clears when the last of them is done.
+ */
+const loads = new LoadQueue(() => {
+  app.busy = null
+})
+
+/** Clears the busy overlay unless a load is still running or waiting (which will clear it). */
+function clearBusy() {
+  if (loads.idle) app.busy = null
+}
+
+/** Whether a .duf opened on its own replaces the model: unless it turns out to be a wearable, which is added to it. */
+const kindOf = (rel: string, opts: OpenOptions): LoadKind => (opts.replace || !/\.duf$/i.test(rel) ? 'replace' : 'add')
+
+async function loadEnv(viewer: Viewer, source: AssetSource, extraFallbacks: AssetSource[] = [], library: AssetSource | null = null, timer?: LoadTimer, signal?: AbortSignal): Promise<LoadEnv> {
   const lib = await getLibrary()
+  signal?.throwIfAborted()
   timer?.mark('library')
   const fallbacks = [...extraFallbacks]
   if (lib?.textures) fallbacks.push(lib.textures)
@@ -179,23 +199,34 @@ async function loadEnv(viewer: Viewer, source: AssetSource, extraFallbacks: Asse
     textureCache: app.settings.textureCache && viewer.renderer.hasFeature('texture-compression-bc') ? ((await textureCacheBase()) ?? undefined) : undefined,
     renderer: viewer.renderer,
     library: library ?? lib?.root ?? null,
-    onProgress: (m) => (app.busy = m),
+    // a cancelled load's last words must not replace the next one's
+    onProgress: (m) => {
+      if (!signal?.aborted) app.busy = m
+    },
     timer,
+    signal,
   }
 }
 
-async function runLoad(source: AssetSource, rel: string, extraFallbacks: AssetSource[] = [], library: AssetSource | null = null, opts: OpenOptions = {}, origin: ModelSource | null = null) {
+/** Opens `rel` from `source`, in its turn (see `loads`). */
+function runLoad(source: AssetSource, rel: string, extraFallbacks: AssetSource[] = [], library: AssetSource | null = null, opts: OpenOptions = {}, origin: ModelSource | null = null) {
+  return loads.run(kindOf(rel, opts), (signal) => loadNow(signal, source, rel, extraFallbacks, library, opts, origin))
+}
+
+/** The load itself, for code that already holds its turn. Stops quietly when `signal` aborts. */
+async function loadNow(signal: AbortSignal, source: AssetSource, rel: string, extraFallbacks: AssetSource[] = [], library: AssetSource | null = null, opts: OpenOptions = {}, origin: ModelSource | null = null) {
   const viewer = app.viewer
   if (!viewer) return
   app.busy = `Loading ${rel.split('/').pop()}`
   const timer = new LoadTimer(rel.split('/').pop() ?? rel)
   let env: LoadEnv | null = null
   try {
-    env = await loadEnv(viewer, source, extraFallbacks, library, timer)
+    env = await loadEnv(viewer, source, extraFallbacks, library, timer, signal)
     // clothing, hair and anatomy go on the figure that is loaded, as in DAZ Studio
     const wardrobe = app.model?.wardrobe
     if (wardrobe && !opts.replace && /\.duf$/i.test(rel)) {
       const doc = await new DsonStore(env.library ?? source).load(rel.replace(/^\/+/, '')).catch(() => null)
+      signal.throwIfAborted()
       if (doc && isWearable(doc)) {
         const { textures } = await wearItem(wardrobe, rel, { ...env, source: env.library ?? source })
         // a wear is timed like a load, through its first frame (new materials compile there)
@@ -205,6 +236,11 @@ async function runLoad(source: AssetSource, rel: string, extraFallbacks: AssetSo
       }
     }
     const model = await loadModel({ ...env, rel })
+    // replaced while it loaded: it never reaches the viewer, and what it built goes
+    if (signal.aborted) {
+      disposeObject(model.root)
+      signal.throwIfAborted()
+    }
     if (origin) model.source = origin
     if (model.dson?.figure) model.wardrobe = new Wardrobe(model, model.dson.figure, figureFolderOf(rel))
     viewer.setModel(model)
@@ -223,6 +259,8 @@ async function runLoad(source: AssetSource, rel: string, extraFallbacks: AssetSo
     notifyWarnings(model.warnings, 6)
     if (model.wardrobe && /\.duf$/i.test(rel)) await wearPostLoadAddons(model.wardrobe, rel, env)
   } catch (e) {
+    // cancelled: another load replaced this one, which has nothing to report
+    if (signal.aborted) return
     if (e instanceof PresetFileError) {
       const name = rel.split('/').pop()!.replace(/\.duf$/i, '')
       const wardrobe = app.model?.wardrobe
@@ -235,8 +273,6 @@ async function runLoad(source: AssetSource, rel: string, extraFallbacks: AssetSo
     }
     console.error(e)
     app.notify(`Could not load ${rel}: ${(e as Error).message ?? e}`, 'error', 12000)
-  } finally {
-    app.busy = null
   }
 }
 
@@ -294,6 +330,7 @@ async function wearPostLoadAddons(wardrobe: Wardrobe, rel: string, env: LoadEnv)
   if (!addons.length) return
   const wearEnv = { ...env, source: library }
   for (const a of addons) {
+    env.signal?.throwIfAborted()
     if (a.name && wardrobe.items.some((i) => i.nodeNames.has(a.name))) continue
     app.busy = `Putting on ${a.name || a.file.split('/').pop()}`
     try {
@@ -301,11 +338,13 @@ async function wearPostLoadAddons(wardrobe: Wardrobe, rel: string, env: LoadEnv)
       r.warnings.forEach((w) => console.warn(w))
       void r.textures.then((late) => late.forEach((w) => console.warn(w)))
     } catch (e) {
+      env.signal?.throwIfAborted()
       console.warn(`[addons] ${a.file}:`, e)
       app.notify(`Could not put on ${a.name || a.file}: ${(e as Error).message ?? e}`, 'warn', 8000)
     }
   }
   for (const file of new Set(addons.flatMap((a) => a.presets))) {
+    env.signal?.throwIfAborted()
     const doc = await store.load(file).catch(() => null)
     if (!doc) {
       console.warn(`[addons] preset ${file} not found`)
@@ -463,30 +502,36 @@ export async function loadPath(path: string, opts: OpenOptions = {}) {
     return
   }
   const { dir, name } = splitPath(path)
-  app.busy = 'Indexing folder'
-  try {
-    let library: FolderSource | null = null
-    const abs = path.replace(/\\/g, '/')
-    if (ext === 'duf' || ext === 'dsf') {
-      const root = (await inferLibraryRoot(path)) ?? opts.libraryRoot ?? app.settings.dazLibraryRoot
-      if (!root) throw new Error('Could not find the DAZ library this file belongs to. Set the library folder in Render settings.')
-      const others = await contentDirs()
-      const isAssets = root.replace(/\\/g, '/').toLowerCase() === (await getAssetsDir())?.toLowerCase()
-      if (!app.settings.dazLibraryRoot && !isAssets) app.updateSettings({ dazLibraryRoot: root })
-      // the file's own library first, then the other content folders for whatever it references
-      library = await FolderSource.mountAll([root, ...others])
-      const rel = abs.slice(library.dir.length + 1)
-      await runLoad(library, rel, [], library, opts, { path: abs, rel, libraryRoot: root.replace(/\\/g, '/') })
-    } else {
-      const source = await FolderSource.mount(dir)
-      await source.indexImages()
-      await runLoad(source, name, [], null, {}, { path: abs, rel: name, libraryRoot: null })
+  // all of it in the load's turn, mounting included: two files dropped together load in the order
+  // they were dropped, whichever mounts faster
+  await loads.run(kindOf(name, opts), async (signal) => {
+    app.busy = 'Indexing folder'
+    try {
+      let library: FolderSource | null = null
+      const abs = path.replace(/\\/g, '/')
+      if (ext === 'duf' || ext === 'dsf') {
+        const root = (await inferLibraryRoot(path)) ?? opts.libraryRoot ?? app.settings.dazLibraryRoot
+        if (!root) throw new Error('Could not find the DAZ library this file belongs to. Set the library folder in Render settings.')
+        const others = await contentDirs()
+        const isAssets = root.replace(/\\/g, '/').toLowerCase() === (await getAssetsDir())?.toLowerCase()
+        if (!app.settings.dazLibraryRoot && !isAssets) app.updateSettings({ dazLibraryRoot: root })
+        // the file's own library first, then the other content folders for whatever it references
+        library = await FolderSource.mountAll([root, ...others])
+        signal.throwIfAborted()
+        const rel = abs.slice(library.dir.length + 1)
+        await loadNow(signal, library, rel, [], library, opts, { path: abs, rel, libraryRoot: root.replace(/\\/g, '/') })
+      } else {
+        const source = await FolderSource.mount(dir)
+        await source.indexImages()
+        signal.throwIfAborted()
+        await loadNow(signal, source, name, [], null, {}, { path: abs, rel: name, libraryRoot: null })
+      }
+      app.updateSettings({ lastDir: dir })
+    } catch (e) {
+      if (signal.aborted) return
+      app.notify(`${(e as Error).message ?? e}`, 'error', 12000)
     }
-    app.updateSettings({ lastDir: dir })
-  } catch (e) {
-    app.busy = null
-    app.notify(`${(e as Error).message ?? e}`, 'error', 12000)
-  }
+  })
 }
 
 /**
@@ -494,9 +539,11 @@ export async function loadPath(path: string, opts: OpenOptions = {}) {
  * clothing, hair and anatomy go on it and presets apply to it; `replace` opens the file on its own.
  */
 export async function loadLibraryItem(rel: string, opts: OpenOptions = {}) {
-  const lib = await getLibrary()
-  if (!lib) return
-  await runLoad(lib.root, rel, [], lib.root, opts, { path: null, rel, libraryRoot: null })
+  await loads.run(kindOf(rel, opts), async (signal) => {
+    const lib = await getLibrary()
+    if (!lib) return
+    await loadNow(signal, lib.root, rel, [], lib.root, opts, { path: null, rel, libraryRoot: null })
+  })
 }
 
 /**
@@ -504,27 +551,31 @@ export async function loadLibraryItem(rel: string, opts: OpenOptions = {}) {
  * already worn stays on (a figure's post-load add-ons come with it), and `visible` is applied
  * to whatever the file put on.
  */
-export async function wearByRel(rel: string, visible = true) {
-  const viewer = app.viewer
-  const model = app.model
-  const wardrobe = model?.wardrobe
-  if (!viewer || !model || !wardrobe) throw new Error('no DAZ figure is loaded')
-  if (!wardrobe.wearing(rel)) {
-    // the figure's own library too, in case it isn't one of the content folders
-    const dirs = await contentDirs()
-    const own = model.source?.libraryRoot
-    if (own && !dirs.some((d) => d.toLowerCase() === own.toLowerCase())) dirs.unshift(own)
-    if (!dirs.length) throw new Error('no content library')
-    const source = await FolderSource.mountAll(dirs)
-    const env = await loadEnv(viewer, source, [], source)
-    app.busy = `Putting on ${rel.split('/').pop()!.replace(/\.duf$/i, '')}`
-    const r = await wardrobe.wear(rel, env)
-    r.warnings.forEach((w) => console.warn(w))
-    void r.textures.then((late) => late.forEach((w) => console.warn(w)))
-    wardrobeChanged()
-  }
-  const key = rel.toLowerCase()
-  for (const item of wardrobe.items) if (item.rel?.toLowerCase() === key && item.visible !== visible) setItemVisible(item, visible)
+export async function wearByRel(rel: string, visible = true, onto?: LoadedModel) {
+  await loads.run('add', async (signal) => {
+    const viewer = app.viewer
+    const model = app.model
+    const wardrobe = model?.wardrobe
+    if (!viewer || !model || !wardrobe) throw new Error('no DAZ figure is loaded')
+    // the figure it was meant for was replaced meanwhile: nothing to put it on
+    if (onto && model !== onto) return
+    if (!wardrobe.wearing(rel)) {
+      // the figure's own library too, in case it isn't one of the content folders
+      const dirs = await contentDirs()
+      const own = model.source?.libraryRoot
+      if (own && !dirs.some((d) => d.toLowerCase() === own.toLowerCase())) dirs.unshift(own)
+      if (!dirs.length) throw new Error('no content library')
+      const source = await FolderSource.mountAll(dirs)
+      const env = await loadEnv(viewer, source, [], source, undefined, signal)
+      app.busy = `Putting on ${rel.split('/').pop()!.replace(/\.duf$/i, '')}`
+      const r = await wardrobe.wear(rel, env)
+      r.warnings.forEach((w) => console.warn(w))
+      void r.textures.then((late) => late.forEach((w) => console.warn(w)))
+      wardrobeChanged()
+    }
+    const key = rel.toLowerCase()
+    for (const item of wardrobe.items) if (item.rel?.toLowerCase() === key && item.visible !== visible) setItemVisible(item, visible)
+  })
 }
 
 // ------------------------------------------------------------ scene files
@@ -575,7 +626,7 @@ export async function loadScene(path: string) {
     app.notify(`Loaded scene ${name}`)
   } catch (e) {
     console.error(e)
-    app.busy = null
+    clearBusy()
     app.notify(`Could not load scene ${name}: ${(e as Error).message ?? e}`, 'error', 12000)
   }
 }
@@ -628,7 +679,7 @@ export async function loadHdri(path: string) {
   } catch (e) {
     app.notify(`Could not load ${name}: ${(e as Error).message}`, 'error')
   } finally {
-    app.busy = null
+    clearBusy()
   }
 }
 

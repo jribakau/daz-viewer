@@ -111,7 +111,7 @@ async function startVite(t) {
   // the same page for every tree: the one from the working tree
   cpSync(join(repo, 'bench/page'), page, { recursive: true })
   const port = nextPort++
-  const proc = spawn(process.execPath, [join(repo, 'node_modules/vite/bin/vite.js'), '--config', join(page, 'vite.config.ts')], {
+  const proc = spawn(process.execPath, [join(repo, 'node_modules/vite/bin/vite.js'), '--config', join(page, 'bench.vite.config.ts')], {
     cwd: t.dir,
     env: { ...process.env, BENCH_PORT: String(port), NO_PROXY: '*' },
     stdio: ['ignore', 'pipe', 'pipe'],

@@ -4,7 +4,7 @@
 import * as THREE from 'three/webgpu'
 import type { AssetSource } from '../ipc'
 import { extOf } from '../ipc'
-import { createLoadContext, downsizeTextures, type LoadContext } from '../viewer/Textures'
+import { createLoadContext, disposeObject, downsizeTextures, type LoadContext } from '../viewer/Textures'
 import { convertMaterials, fixColorSpaces } from '../materials/convert'
 import { applyDazPresets, looksLikeDazFigure } from '../materials/daz'
 import type { PoseRig } from '../pose/PoseRig'
@@ -38,6 +38,11 @@ export interface LoadRequest {
   subdivision?: number
   /** Native DAZ loader only: build the file as a wearable for this already loaded figure. */
   attach?: DsonAttach
+  /**
+   * Aborted when the load is no longer wanted (another model replaces it, loadQueue.ts). The
+   * loaders stop at their next checkpoint, free what they built and throw the abort.
+   */
+  signal?: AbortSignal
 }
 
 export interface RawLoad {
@@ -205,6 +210,7 @@ export async function loadModel(req: LoadRequest): Promise<LoadedModel> {
     req.maxTextureSize,
   )
 
+  req.signal?.throwIfAborted()
   progress(`Reading ${name}`)
   let raw: RawLoad
   switch (ext) {
@@ -228,6 +234,11 @@ export async function loadModel(req: LoadRequest): Promise<LoadedModel> {
       throw new Error(`Unsupported file type: .${ext}`)
   }
   const dson = ext === 'duf' || ext === 'dsf'
+  // wanted no longer: free what the file built (textures in flight stay with their manager)
+  if (req.signal?.aborted) {
+    disposeObject(raw.root)
+    req.signal.throwIfAborted()
+  }
   // the DSON loader marks its own stages
   if (!dson) timer?.mark('parse')
   // A DAZ figure goes on screen without waiting for its textures: they come from the texture
@@ -236,6 +247,10 @@ export async function loadModel(req: LoadRequest): Promise<LoadedModel> {
   // glTF's embedded images arrive with the file anyway.
   if (!dson) {
     await ctx.settled()
+    if (req.signal?.aborted) {
+      disposeObject(raw.root)
+      req.signal.throwIfAborted()
+    }
     timer?.mark('textures')
   }
 

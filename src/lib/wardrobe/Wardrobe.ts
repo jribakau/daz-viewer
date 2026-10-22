@@ -13,7 +13,7 @@ import { setHiddenPolygons } from '../loaders/dson/geometry'
 import { buildMaterial, collectChannels, collectImages, type Channel } from '../loaders/dson/materials'
 import { resolveEmission } from '../loaders/dson/emission'
 import type { Json } from '../loaders/dson/parse'
-import { createLoadContext, downsizeTextures, materialTextures } from '../viewer/Textures'
+import { createLoadContext, disposeObject, downsizeTextures, materialTextures } from '../viewer/Textures'
 import { fixColorSpaces } from '../materials/convert'
 import { fitItem, type FitDetail } from './fit/fit'
 import { retargetFootPose } from './fit/heel'
@@ -104,6 +104,14 @@ export class Wardrobe {
   async wear(rel: string, env: LoadEnv): Promise<WearResult> {
     const key = `w${++this.wears}`
     const loaded = await loadModel({ ...env, rel, attach: { figure: this.figure, morphs: this.model.morphs, key } })
+    // from here on it changes the figure: a wear nobody wants any more (the figure is being
+    // replaced) stops, and frees what it built
+    const unwanted = () => {
+      if (!env.signal?.aborted) return
+      disposeObject(loaded.root)
+      env.signal.throwIfAborted()
+    }
+    unwanted()
     const built = loaded.dson?.items ?? []
     if (!built.length) throw new Error('nothing in this file can be worn')
     const morphs = this.model.morphs
@@ -121,6 +129,7 @@ export class Wardrobe {
     const library = env.library ?? env.source
     for (const it of built) {
       const detail = await fitItem(it, { rel, figureFolder: this.figureFolder, figure: this.figure, library })
+      unwanted()
       if (detail) fitDetail = detail
       for (const o of it.objects) {
         const bone = o.bone ? findBone(this.figure.rig, o.bone) : undefined

@@ -36,11 +36,8 @@ code until the benchmark measures them.
 - **GPU memory leak** — S. `disposeObject` and `Wardrobe`'s `disposeMaterials` walk only the
   material slots, so textures that only node graphs use (PBRSkin detail and makeup, hair and skin
   tints) are never freed and keep counting against the streaming budget. `texturesOf` in
-  `TextureStreamer.ts` already walks node graphs.
-- **Overlapping loads race** — M. Only the Open button checks `app.busy`; Library picks and drops
-  call `runLoad` directly, so the last load to finish wins and the first one's `finally` clears
-  the busy state. A load generation token with an `AbortSignal` through `LoadRequest`, and wears
-  queued per wardrobe.
+  `TextureStreamer.ts` already walks node graphs. A cancelled load leaks the same way (one
+  skin tint map per aborted figure load).
 - **Installs can leave orphaned files** — S. `commit` in `installer.rs` writes the package record
   after every file is placed; a failure midway leaves files Uninstall can't find.
 - **Settings can be lost** — S. `set_settings` writes in place, and `get_settings` falls back to
@@ -206,6 +203,7 @@ Measured on 4 cores unless noted; details are in the commit messages.
 | Edits during an RTX reload | Held and replayed against the new scene (`RtxSync.pause`), instead of dropped | — |
 | RTX export texture lookups | Every material's texture slots resolved at once (`beforeParse`), not one round trip at a time | — |
 | `write_file` | Runs on a blocking worker, not the main thread | — |
+| Overlapping loads | Model loads run one at a time (`LoadQueue`, `loadQueue.ts`): library picks, drops, scene files and wears wait their turn instead of racing, and the busy overlay clears when the last is done. A load that replaces the model (a non-`.duf` file, a scene, Shift-click) cancels everything running or waiting before it through an `AbortSignal` in `LoadRequest`: `loadModel`, `loadDson` and `Wardrobe.wear` stop at their checkpoints, free what they built and never reach the viewer. A scene file stops applying when another model was opened meanwhile | Real loaders in headless Chromium: figure loads aborted at 0–2000 ms all reject with `AbortError`; wears aborted before they attach leave the figure untouched |
 | Interrupted cache writes | `write_entry`'s leftover `*.tmp<pid>` files, which nothing counted, evicted or cleared, are swept when the cache opens and on Clear (`TexCache::sweep_tmp`); only ones older than ten minutes, since another instance may be writing | — |
 
 ---
