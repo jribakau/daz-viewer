@@ -27,6 +27,10 @@ vi.mock('@tauri-apps/api/core', () => ({
   Channel: class Channel {},
 }))
 
+// Viewer pulls the path tracer, which imports oidn-web. That package's entry imports
+// `./tza` without an extension, which Node cannot resolve. The RTX state tests never denoise.
+vi.mock('oidn-web', () => ({ initUNetFromURL: () => Promise.resolve(null) }))
+
 if (typeof window === 'undefined') vi.stubGlobal('window', { devicePixelRatio: 1 })
 
 beforeAll(() => {
