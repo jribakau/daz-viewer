@@ -1,9 +1,138 @@
 # Library & performance review
 
-Places where a library, a built-in feature or a rewrite would beat the current code. First reviewed
-2026-10-20, updated 2026-10-21. Code is referenced by symbol; the code is the source of truth.
+Places where a library, a built-in feature or a rewrite would beat the current code, and upgrades
+that would improve the experience. First reviewed 2026-10-20, updated 2026-10-22 (a review of
+loading, the real-time viewer, RTX and the Rust backend). Code is referenced by symbol; the code is
+the source of truth. `pnpm bench` (`bench/README.md`) measures loads, slider drags and the RTX
+renderer, and A/Bs git refs.
 
 Effort: **S** = hours, **M** = a day or two, **L** = multi-day.
+
+---
+
+## Open: upgrades
+
+From the 2026-10-22 review, by what the user would notice. Costs are estimates from reading the
+code until the benchmark measures them.
+
+### Biggest wins
+
+| What the user feels | Cause | Fix | Effort |
+|---|---|---|---|
+| New clothes stall for seconds even when their textures are already cooked | `texserve.rs` serves from 16 workers, and each blocks for a whole cook in `TexCache::cooked` (including the wait for a slot): with more than 16 uncooked maps, cache hits queue behind cooks | Answer hits before taking a cook slot, or give cooks a pool of their own and keep the workers for hits | M |
+| Slider drags stutter | Every input event runs `morphs.set` / `rig.set` synchronously, and `FigureDriver.update` re-evaluates the whole formula graph; one pose change also runs `invalidateGeometry` and the selection-box refit (`updateSelectionBox`) two or three times | Keep the latest value per channel and apply it once per animation frame (`setMany`); refit the selection box once per frame | S |
+| Height and proportion dials reload the whole RTX scene, again and again | Moving joint centres (`PoseRig.setCenterOffsets` → `rig.onRest`) emits a `structure` edit: a full re-export | A live `set_skin` op with the new inverse bind matrices (the bone moves already go live), or the re-export at drag end | M |
+| Material presets and the skin-mode toggle reload RTX | New material objects (`Wardrobe.applyPreset`, `makeSkin`) mean a full re-export | An `add_texture` op (append an image and run `syncTextureTail`), then `set_material` with texture indices under the old ids; skin mode differs in factors and maps already loaded, so `set_material` alone | M |
+| Every full RTX reload reads every texture from disk again | `SceneVk::createTextureImages` loads all images on each `scenefile` | Keep loaded images across scene loads, keyed by resolved path, mtime and size | M |
+| Starting RTX is slow every time | Slang compiles the path tracer on every start: the embedded SPIR-V is the non-DLSS variant and the app turns DLSS on at once; there is no disk cache; the pipeline cache is saved only in `deinit`, which never runs because the app kills the process, and next to the exe; export, HDR write and launch run one after another | Embed the DLSS variant or cache SPIR-V on disk by source hash and macros; save the pipeline cache once pipelines exist, in the app's cache folder; launch the process while the scene exports | S–M |
+| Freezes of up to about 5 s | `rtx_stop` (MCP shutdown plus a wait) and other file commands (`list_dir`, `mount_root(s)`, `get_settings` / `set_settings`, `rtx_status`) are sync commands, which Tauri runs on the main thread | `async` with `spawn_blocking`, as `write_file` does | S |
+
+### Bugs found
+
+- **RTX ignores a DAZ lighting preset's environment** — S. `RtxState.hdrPath` writes the built-in
+  studio to the same `studio.hdr` on every `pushLook` (an encode per exposure change), so a
+  preset's HDR, which doesn't set `settings.hdri`, never changes the path and is never sent.
+  Key the file on the environment texture.
+- **GPU memory leak** — S. `disposeObject` and `Wardrobe`'s `disposeMaterials` walk only the
+  material slots, so textures that only node graphs use (PBRSkin detail and makeup, hair and skin
+  tints) are never freed and keep counting against the streaming budget. `texturesOf` in
+  `TextureStreamer.ts` already walks node graphs.
+- **Overlapping loads race** — M. Only the Open button checks `app.busy`; Library picks and drops
+  call `runLoad` directly, so the last load to finish wins and the first one's `finally` clears
+  the busy state. A load generation token with an `AbortSignal` through `LoadRequest`, and wears
+  queued per wardrobe.
+- **Installs can leave orphaned files** — S. `commit` in `installer.rs` writes the package record
+  after every file is placed; a failure midway leaves files Uninstall can't find.
+- **Settings can be lost** — S. `set_settings` writes in place, and `get_settings` falls back to
+  defaults on a parse error, which the next save writes over. Write through a temp file and
+  rename; keep the unreadable file as `.bak` and say so.
+- **Interrupted cache writes stay forever** — S. `write_entry`'s `*.tmp<pid>` files are never
+  counted, evicted or cleared. Sweep them at startup.
+
+### Loading
+
+- **Add-ons and a scene's items go on one at a time** — M. `wearPostLoadAddons` and `applyScene`
+  wear each item with a full `loadModel` in turn. Build them in parallel and attach in order; set
+  a scene's dials before its items, which are otherwise fitted twice.
+- **The morph driver re-runs per morph file** — S. Each lazy file that arrives during a character
+  load runs `applyWeights` and `FigureDriver.update` over every channel (hundreds of times). Mark
+  it dirty and run once, after `driver.settled()` while loading.
+- **Nothing parsed is kept between loads** — M. A new `DsonStore` per load re-parses
+  `Genesis9.dsf` when swapping characters; the figure's `.duf` is parsed two or three times
+  (`isWearable`, `loadDson`, `wearPostLoadAddons`); the Morphs folder listing is repeated per
+  figure load. A byte-bounded store per library, invalidated by `assetsVersion`.
+- **Two figures in memory at the switch** — S–M. The old model goes in `setModel`, after the new
+  one is built; the mesh worker's subdivision state is freed only by its `FinalizationRegistry`,
+  and the store's cached documents keep their bulk tables. Release the worker state in
+  `disposeObject`; drop tables from cached documents once used.
+- **A broken morph pack floods the screen** — S. `morphs.onError` raises one toast per morph:
+  one toast with a count, details in the console.
+- **Cross-generation fitting on the main thread** — M. `bindToSurface` runs up to three times per
+  item mesh, the base-to-target binding recomputed for every mesh and wear. Cache it per figure
+  pair, and move the binds to the mesh worker; there is only one (`workers/mesh.ts`), which also
+  serializes subdivision, skin and morph jobs.
+
+### Real-time viewer
+
+- **Unneeded shadow redraws** — S. `requestRender` redraws the 4096² shadow map by default, so
+  selection, streamed texture swaps and material edits do too. Pass `shadows: false` for those.
+- **The idle viewer keeps drawing** — M. `IDLE_HEARTBEAT_MS` draws a full frame each second and
+  the loop never stops; `streamer.tick` walks the scene every 250 ms. Stop the loop when idle and
+  restart it from `requestRender` and the controls.
+- **Path trace mode rebuilds during a drag** — M–L. Each pause runs `PathTrace.setScene` (a new
+  tracer, every BVH again) and the view falls back to raster meanwhile. Rebuild at drag end, and
+  refit (see `MeshBVH.refit()` below).
+- **The morph panel** — M. Not virtualized ("Show more" adds 300 sliders), and `Sidebar.svelte`
+  remounts it on every tab switch, losing filter and scroll. Reuse `virtualGrid.ts` as a list and
+  keep its state in `app`.
+- **The previous model's path-tracer data stays** — S. `setModel` doesn't release `pathTrace`'s
+  bakes, BVHs and atlas until the next path trace capture.
+- **glTF / FBX morphs with normal deltas rebuild in full** — M. `MorphSet.flush` takes the
+  `rebuild()` path every tick; `REBUILD_EVERY` also forces one mid-drag.
+
+### RTX mode
+
+- **Stills converge slower than the GPU could** — S. `FrameStream::onUpdate` paces every mode to
+  60 fps, and OptiX with `optixAutoDenoiseInterval 1` denoises (and waits for the queue) every
+  frame. Lift the pacing while refining; denoise on a growing interval.
+- **Adding an item rebuilds every acceleration structure** — M, a few days. `eMergeAppend`
+  re-creates every vertex buffer and BLAS. Existing render-primitive ids are stable across a
+  merge, so an incremental mode can build buffers and BLAS for the new primitives only (skin and
+  morph buffers in `AnimationVk` too), rebuild the TLAS and skip the live-vertex restore.
+- **Items taken off stay in the renderer** — M. Hidden until the next full export. The next
+  `vk_gltf_add_scene` rebuilds anyway, so it could delete them (`remove: [ids]`) at no extra cost.
+- **Stream latency** — S → M. Encode at half size while the camera moves (S); NVENC into WebCodecs
+  over a WebSocket (M). Turning DLSS back on over MCP doesn't reset its history (`dlssEnable` has
+  no callback), so a frame or two may ghost when motion starts (not verified).
+- **Every texture staged at once on load** — M. `createTextureImages` decodes every image,
+  then stages all of them into one command buffer; submit in batches of a few hundred MB.
+
+### Library and installer
+
+- **The DAZ library is rescanned on every launch** — M. The scan isn't kept, and `getLibrary`
+  re-runs `index_images` on Runtime/Textures each session. Save the scan per root, show it at
+  once and rescan in the background.
+- **The installer** — M. No cancel (`extract` blocks on the extractor), progress is the last line
+  only, and no free-space check while nested archives stage at two to three times the bundle.
+- **Search matches only the whole phrase** — S. "voss hair g9" finds nothing; split into words
+  and require each, and search category and path too.
+- **The texture cache's size and place** — S. `set_cap` is never called (20 GB always), and the
+  cache sits under app-local data on the system drive.
+- **Every install re-reads every package's `.duf` files** for the dependency check — S. Cache the
+  references per package.
+- **Re-sorting the library after every install** — S. `entries` compares with `Intl.Collator`
+  three times per comparison over every entry; one key per entry, or Rust's order.
+
+### Features that would add the most value
+
+- **Undo / redo** for morph, pose, material and visibility edits; nothing exists yet. The edit bus
+  (`state/edits.ts`) already reports every change.
+- **Cancel and real progress** for loads and installs (the `LoadTimer` stages exist).
+- **Save a converged RTX image at a chosen size**; turntables and image sequences on the same loop,
+  and a convergence bar from the frame count.
+- **Morph usability:** favourites, recently changed dials, and a list that keeps its state.
+- **Posing:** mirror left ↔ right, and click the body to select a bone.
+- **Library:** several DAZ content folders, filtering by asset type, recent and favourite items.
 
 ---
 
@@ -73,6 +202,12 @@ Measured on 4 cores unless noted; details are in the commit messages.
 | Manifest parsing | `quick-xml` (already built, through `plist`) replaces the hand-written tag scanner; handles `>` in values, single quotes, comments, CDATA | — |
 | MCP SSE parsing | Events split at blank lines, multi-line `data` joined (`sse_data` in `rtx.rs`) | — |
 | Loose-folder install | `walkdir` replaces a hand-written recursion | — |
+| Figure shown before its textures | A DAZ figure is returned and drawn once its geometry and materials are built; maps start as neutral placeholders, load at 1K and are raised by the streamer; exports, the path tracer's atlas and saved images wait for them (`texturesSettled`) | `pnpm bench --ref` (SwiftShader, warm cache): first frame 18.2 → 4.8 s; 981 → 61 MB served; texture memory 853 → 53 MB; final and close-up images identical |
+| Items taken off in RTX | Hidden in the renderer's copy instead of a full re-export (`removed` edit) | — |
+| Items put on in RTX | Only the item is exported and merged (`vk_gltf_add_scene`, `eMergeAppend`: textures kept, only the item's read) | Headless renderer on lavapipe: a vertex edit survives the merge, the item renders under its parent |
+| Edits during an RTX reload | Held and replayed against the new scene (`RtxSync.pause`), instead of dropped | — |
+| RTX export texture lookups | Every material's texture slots resolved at once (`beforeParse`), not one round trip at a time | — |
+| `write_file` | Runs on a blocking worker, not the main thread | — |
 
 ---
 
