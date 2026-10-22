@@ -31,9 +31,6 @@ code until the benchmark measures them.
 
 - **Installs can leave orphaned files** — S. `commit` in `installer.rs` writes the package record
   after every file is placed; a failure midway leaves files Uninstall can't find.
-- **Settings can be lost** — S. `set_settings` writes in place, and `get_settings` falls back to
-  defaults on a parse error, which the next save writes over. Write through a temp file and
-  rename; keep the unreadable file as `.bak` and say so.
 
 ### Loading
 
@@ -51,8 +48,6 @@ code until the benchmark measures them.
   one is built; the mesh worker's subdivision state is freed only by its `FinalizationRegistry`,
   and the store's cached documents keep their bulk tables. Release the worker state in
   `disposeObject`; drop tables from cached documents once used.
-- **A broken morph pack floods the screen** — S. `morphs.onError` raises one toast per morph:
-  one toast with a count, details in the console.
 - **Cross-generation fitting on the main thread** — M. `bindToSurface` runs up to three times per
   item mesh, the base-to-target binding recomputed for every mesh and wear. Cache it per figure
   pair, and move the binds to the mesh worker; there is only one (`workers/mesh.ts`), which also
@@ -100,14 +95,10 @@ code until the benchmark measures them.
   once and rescan in the background.
 - **The installer** — M. No cancel (`extract` blocks on the extractor), progress is the last line
   only, and no free-space check while nested archives stage at two to three times the bundle.
-- **Search matches only the whole phrase** — S. "voss hair g9" finds nothing; split into words
-  and require each, and search category and path too.
 - **The texture cache's size and place** — S. `set_cap` is never called (20 GB always), and the
   cache sits under app-local data on the system drive.
 - **Every install re-reads every package's `.duf` files** for the dependency check — S. Cache the
   references per package.
-- **Re-sorting the library after every install** — S. `entries` compares with `Intl.Collator`
-  three times per comparison over every entry; one key per entry, or Rust's order.
 
 ### Features that would add the most value
 
@@ -194,6 +185,10 @@ Measured on 4 cores unless noted; details are in the commit messages.
 | Edits during an RTX reload | Held and replayed against the new scene (`RtxSync.pause`), instead of dropped | — |
 | RTX export texture lookups | Every material's texture slots resolved at once (`beforeParse`), not one round trip at a time | — |
 | `write_file` | Runs on a blocking worker, not the main thread | — |
+| Settings file | `set_settings` writes through a temporary file and renames it (`settings_file::write_atomic`), so a crash or full disk leaves the old file; `get_settings` keeps an unreadable file as `settings.json.bak` before the defaults replace it | Unit tests run standalone (the crate's test binary doesn't link on Linux) |
+| Morph load errors | `morphs.onError` is batched (`batch.ts`): one notice with a count and the first names per burst, each failure in the console | — |
+| Library search | Every typed word must match (`libraryText.ts`), in any order, against the name, product, figure, category, path and package | — |
+| Library order | Each source (installed, DAZ library, samples) is sorted on its own and the three merged in one pass, so an install sorts only the installed list; the order is the same as one sort of everything | — |
 | Overlapping loads | Model loads run one at a time (`LoadQueue`, `loadQueue.ts`): library picks, drops, scene files and wears wait their turn instead of racing, and the busy overlay clears when the last is done. A load that replaces the model (a non-`.duf` file, a scene, Shift-click) cancels everything running or waiting before it through an `AbortSignal` in `LoadRequest`: `loadModel`, `loadDson` and `Wardrobe.wear` stop at their checkpoints, free what they built and never reach the viewer. A scene file stops applying when another model was opened meanwhile | Real loaders in headless Chromium: figure loads aborted at 0–2000 ms all reject with `AbortError`; wears aborted before they attach leave the figure untouched |
 | Interrupted cache writes | `write_entry`'s leftover `*.tmp<pid>` files, which nothing counted, evicted or cleared, are swept when the cache opens and on Clear (`TexCache::sweep_tmp`); only ones older than ten minutes, since another instance may be writing | — |
 | Node-graph texture disposal | `materialTextures` walks map slots, node graphs and the material's Surface. The detail normal lives in a shader-function closure, and a skin translucency map is never copied to a slot, so neither showed up in the graph. `disposeObject` and `Wardrobe`'s `disposeMaterials` now free those, plus makeup, weight and roughness maps and hair translucency tints; a map used twice is freed once, and freed textures leave the streaming registry | — |

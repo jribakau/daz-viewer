@@ -7,6 +7,7 @@
   import { loadLibraryItem, loadPath, chooseLibraryRoot, pickArchivesToInstall, pickFolderToInstall, assetsChanged } from '../lib/actions'
   import { baseProductFor, productsFor } from '../lib/loaders/dson/products'
   import { fitColumns, gridWindow } from './virtualGrid'
+  import { matchesTerms, searchTerms } from '../lib/libraryText'
 
   // The grid renders only the rows in view (virtualGrid.ts): a DAZ library lists tens of thousands
   // of items. Its columns are set here rather than by CSS auto-fill, so both agree on the count.
@@ -52,8 +53,9 @@
   })
 
   const shown = $derived.by(() => {
-    const f = L.filter.trim().toLowerCase()
-    return scoped.filter((e) => (!L.figure || e.figure === L.figure) && (!L.category || e.category === L.category) && (!f || e.haystack.includes(f)))
+    // every word must match, wherever it is: "voss hair g9" finds Voss's hair for Genesis 9
+    const terms = searchTerms(L.filter)
+    return scoped.filter((e) => (!L.figure || e.figure === L.figure) && (!L.category || e.category === L.category) && matchesTerms(e.haystack, terms))
   })
 
   let scroller = $state<HTMLElement>()

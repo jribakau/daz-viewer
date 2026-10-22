@@ -5,6 +5,7 @@
 import { app } from './app.svelte'
 import { assetPackages, missingAssetDeps, scanLibrary, extOf, FolderSource, type AssetPackage } from '../ipc'
 import { getAssetsDir, contentDirs } from '../actions'
+import { mergeSorted } from '../libraryText'
 
 export type EntryKind = 'installed' | 'daz' | 'sample'
 
@@ -44,6 +45,7 @@ function assetsUnder(root: string, assets: string): string | null {
 }
 
 const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true })
+const compareEntries = (a: Entry, b: Entry) => collator.compare(a.category, b.category) || collator.compare(a.label, b.label) || collator.compare(a.name, b.name)
 const message = (e: unknown) => (e as Error)?.message ?? String(e)
 
 /** Sorts DAZ content into figure, category and product folder from its library path. */
@@ -60,7 +62,9 @@ function describe(rel: string): Pick<Entry, 'figure' | 'category' | 'group' | 'l
 
 function contentEntry(kind: EntryKind, rel: string, name: string, thumb: string | null, pkg: AssetPackage | null): Entry {
   const d = describe(rel)
-  const haystack = [name, d.group, d.figure, pkg?.name].filter(Boolean).join('\n').toLowerCase()
+  // what the search matches: the name, where it sits in the library (product, figure, category,
+  // path) and the package it came from
+  const haystack = [name, d.group, d.figure, d.category, rel, pkg?.name].filter(Boolean).join('\n').toLowerCase()
   return { key: `${kind}:${pkg?.id ?? ''}:${rel}`, kind, path: rel, name, thumb, pkg, ...d, haystack }
 }
 
@@ -81,7 +85,7 @@ function sampleEntry(name: string, path: string, category: string): Entry {
     category,
     group,
     label: [group, extOf(file).toUpperCase()].filter(Boolean).join(' · '),
-    haystack: `${base}\n${group}`.toLowerCase(),
+    haystack: `${base}\n${group}\n${category}`.toLowerCase(),
   }
 }
 
@@ -117,13 +121,17 @@ class LibraryStore {
     ...app.hdris.map((h) => sampleEntry(h.name, h.path, 'HDRIs')),
   ])
 
+  // each source is sorted on its own, so an install sorts the installed list (small) and not the
+  // DAZ library's (up to 100k entries), and entries below merges them in one pass
+  private installedSorted = $derived([...this.installed].sort(compareEntries))
+  private dazSorted = $derived([...this.daz].sort(compareEntries))
+  private samplesSorted = $derived([...this.samples].sort(compareEntries))
+
   /** Every entry, sorted by category, product and name. DAZ library items an installed package also has are left out. */
   entries = $derived.by(() => {
-    const installedRels = new Set(this.installed.map((e) => e.path.toLowerCase()))
-    const daz = this.daz.filter((e) => !installedRels.has(e.path.toLowerCase()))
-    return [...this.installed, ...daz, ...this.samples].sort(
-      (a, b) => collator.compare(a.category, b.category) || collator.compare(a.label, b.label) || collator.compare(a.name, b.name),
-    )
+    const installedRels = new Set(this.installedSorted.map((e) => e.path.toLowerCase()))
+    const daz = this.dazSorted.filter((e) => !installedRels.has(e.path.toLowerCase()))
+    return mergeSorted([this.installedSorted, daz, this.samplesSorted], compareEntries)
   })
 
   counts = $derived.by(() => {

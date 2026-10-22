@@ -2,6 +2,7 @@ pub mod installer;
 mod library;
 mod protocol;
 mod rtx;
+mod settings_file;
 pub mod texcache;
 mod texserve;
 
@@ -46,7 +47,14 @@ fn settings_path(app: &AppHandle) -> PathBuf {
 
 #[tauri::command]
 fn get_settings(app: AppHandle) -> Settings {
-    fs::read_to_string(settings_path(&app)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    let path = settings_path(&app);
+    let Ok(text) = fs::read_to_string(&path) else { return Settings::default() };
+    serde_json::from_str(&text).unwrap_or_else(|e| {
+        // the defaults would be written over it by the next save: keep what it held
+        let kept = settings_file::set_aside(&path);
+        eprintln!("settings.json is unreadable ({e}); {}, starting from the defaults", kept.map_or_else(|| "it could not be kept".into(), |p| format!("kept as {}", p.display())));
+        Settings::default()
+    })
 }
 
 #[tauri::command]
@@ -55,7 +63,7 @@ fn set_settings(app: AppHandle, settings: Settings) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    fs::write(&path, serde_json::to_vec_pretty(&settings).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+    settings_file::write_atomic(&path, &serde_json::to_vec_pretty(&settings).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
 }
 
 #[tauri::command]

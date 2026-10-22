@@ -34,6 +34,7 @@ import { exportScene } from './rtx/export'
 import { rtx } from './rtx/rtx.svelte'
 import { LoadTimer } from './perf'
 import { LoadQueue, type LoadKind } from './loadQueue'
+import { batched } from './batch'
 import { disposeObject } from './viewer/Textures'
 
 const HDRI_EXTENSIONS = ['hdr', 'exr']
@@ -208,6 +209,15 @@ async function loadEnv(viewer: Viewer, source: AssetSource, extraFallbacks: Asse
   }
 }
 
+/** Morph files that failed to load, announced once per burst: a broken pack fails dozens at once. */
+const morphErrors = batched<[string, unknown]>(600, (failed) => {
+  const reason = (err: unknown) => (err as Error).message ?? String(err)
+  for (const [name, err] of failed) console.warn(`Morph ${name}: ${reason(err)}`)
+  if (failed.length === 1) return app.notify(`Morph ${failed[0][0]}: ${reason(failed[0][1])}`, 'warn')
+  const names = failed.slice(0, 3).map(([name]) => name).join(', ')
+  app.notify(`${failed.length} morphs failed to load (${names}${failed.length > 3 ? ', …' : ''}); see the console for each`, 'warn', 9000)
+})
+
 /** Opens `rel` from `source`, in its turn (see `loads`). */
 function runLoad(source: AssetSource, rel: string, extraFallbacks: AssetSource[] = [], library: AssetSource | null = null, opts: OpenOptions = {}, origin: ModelSource | null = null) {
   return loads.run(kindOf(rel, opts), (signal) => loadNow(signal, source, rel, extraFallbacks, library, opts, origin))
@@ -248,7 +258,8 @@ async function loadNow(signal: AbortSignal, source: AssetSource, rel: string, ex
     timeShown(timer, model.textures)
     void model.textures.then((late) => notifyWarnings(late, 4))
     model.morphs.onListChange = () => app.bump()
-    model.morphs.onError = (name, err) => app.notify(`Morph ${name}: ${(err as Error).message ?? err}`, 'warn')
+    // one notice for the morphs that failed together, details in the console
+    model.morphs.onError = (name, err) => morphErrors([name, err])
     if (model.rig) model.rig.onBusy = (m) => (app.busy = m)
     app.model = model
     app.selected = null
