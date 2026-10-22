@@ -10,6 +10,7 @@ pnpm bench --ref origin/master          # A/B: the working tree against master
 pnpm bench --scenario cold --repeat 5   # one scenario, more runs
 pnpm bench --ref origin/master --mip-view   # images show which mip level each surface samples
 pnpm bench --sliders                    # also morph and pose slider drags
+pnpm bench --idle                       # also how often an untouched viewer runs its frame loop and draws
 pnpm bench --rtx [path/to/vk_gltf_renderer] # also the RTX renderer
 ```
 

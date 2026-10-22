@@ -23,6 +23,7 @@ import { disposeObject, texturesSettled } from './Textures'
 import { TextureStreamer, atlasNeedsMoreDetail, type StreamStats } from './TextureStreamer'
 import { edits, type Edit } from '../state/edits'
 import { isAlphaMap, movesShadows, redrawsShadows } from './shadows'
+import { FrameLoop } from './frameLoop'
 import { defaultView, defaultCamera, VIEW_DIRECTIONS, type ViewOptions, type CameraOptions, type ViewName, type DisplayMode, type CameraBookmark } from './view'
 import type { LoadedModel } from '../loaders'
 
@@ -116,6 +117,8 @@ const TONE_MAPS: Record<ToneMap, THREE.ToneMapping> = {
 const IDLE_DELAY_MS = 1200
 /** While idle, one frame this often picks up changes nobody announced, such as a texture finishing loading. */
 const IDLE_HEARTBEAT_MS = 1000
+/** An idle view's frame loop wakes this often (frameLoop.ts), and not on every animation frame. */
+const IDLE_WAKE_MS = 250
 /** Raster frames rendered before an exported image is captured, so TRAA has converged. */
 const EXPORT_RASTER_FRAMES = 48
 /** The path tracer's denoised result fades in over 250 ms; captures wait for it. */
@@ -345,8 +348,11 @@ export class Viewer {
     this.unsubscribeEdits = edits.on((e) => this.requestRender({ shadows: movesShadows(e) }))
     canvas.addEventListener('pointerdown', this.onPointerDown)
     canvas.addEventListener('pointerup', this.onPointerUp)
-    renderer.setAnimationLoop(this.frame)
+    this.loop = new FrameLoop(this.frame, { start: (run) => renderer.setAnimationLoop(run), stop: () => renderer.setAnimationLoop(null) }, IDLE_WAKE_MS)
+    this.loop.start()
   }
+
+  private loop: FrameLoop | undefined
 
   /** Creates the renderer. Throws a readable error when WebGPU isn't available. */
   static async create(canvas: HTMLCanvasElement, cb: ViewerCallbacks, pt: PathTraceOptions): Promise<Viewer> {
@@ -385,6 +391,8 @@ export class Viewer {
    */
   requestRender(opts: { cameraOnly?: boolean; shadows?: boolean } = {}) {
     this.lastChange = performance.now()
+    // an idle view's loop is asleep between slow wake-ups: this change is drawn on the next frame
+    this.loop?.wake()
     if (redrawsShadows(opts) && this.lighting) this.lighting.sun.shadow.needsUpdate = true
   }
 
@@ -873,8 +881,11 @@ export class Viewer {
     }
   }
 
-  private frame = () => {
-    if (this.disposed) return
+  /** One frame. Returns whether the view is idle, so the loop can step aside (frameLoop.ts). */
+  private frame = (): boolean => {
+    if (this.disposed) return true
+    // shouldDraw says so again when this frame finds the view still
+    this.idleNow = false
     this.timer.update()
     const dt = Math.min(this.timer.getDelta(), 0.1)
     this.stepTween()
@@ -890,7 +901,7 @@ export class Viewer {
     // under the RTX view nothing is drawn here, but the animation clock keeps the timeline live
     if (this.suspended) {
       if (this.animator.update(dt)) this.poseChanged()
-      return
+      return false
     }
 
     const drawStart = performance.now()
@@ -946,6 +957,7 @@ export class Viewer {
       this.cpuAccum = 0
       this.lastStats = now
     }
+    return this.idleNow
   }
 
   /**
@@ -967,6 +979,7 @@ export class Viewer {
 
   /** PNG of the next frame, at canvas resolution. */
   capture(): Promise<Blob | null> {
+    this.loop?.wake()
     return new Promise((resolve) => (this.pendingCapture = resolve))
   }
 
@@ -1132,7 +1145,7 @@ export class Viewer {
 
   dispose() {
     this.disposed = true
-    this.renderer.setAnimationLoop(null)
+    this.loop?.stop()
     this.resizeObserver.disconnect()
     this.unsubscribeEdits()
     this.canvas.removeEventListener('pointerdown', this.onPointerDown)

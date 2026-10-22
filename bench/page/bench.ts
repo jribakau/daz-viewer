@@ -51,6 +51,8 @@ export interface BenchConfig {
   upload?: string
   /** Slider drags: morph and pose sliders moved at mouse rate, timed per input and per frame. */
   sliders?: boolean
+  /** The viewer left alone after the load: how often its frame loop runs and draws. */
+  idle?: boolean
 }
 
 // this Chromium predates texture view swizzles, which three r186 always sets
@@ -353,6 +355,45 @@ async function bench(cfg: BenchConfig) {
       await frames()
     }
     out.sliders = sliders
+  }
+
+  // ---- idle: nothing changes, and the viewer should do next to nothing
+  if (cfg.idle) {
+    // a small canvas, so a software GPU's draws are cheap and the loop's own cost shows
+    canvas.style.width = '96px'
+    canvas.style.height = '72px'
+    await new Promise((r) => setTimeout(r, 500))
+    const v = viewer as unknown as { streamer: { tick(now: number): void }; renderRaster(): void }
+    let frames = 0
+    let draws = 0
+    const tick = v.streamer.tick.bind(v.streamer)
+    v.streamer.tick = (now: number) => {
+      frames++
+      tick(now)
+    }
+    const draw = v.renderRaster.bind(v)
+    v.renderRaster = () => {
+      draws++
+      draw()
+    }
+    // the viewer stops drawing after a still second or so; then count
+    await new Promise((r) => setTimeout(r, 4000))
+    frames = 0
+    draws = 0
+    const t = performance.now()
+    await new Promise((r) => setTimeout(r, 8000))
+    const s = (performance.now() - t) / 1000
+    // a change to an idle viewer: how long until it is drawn
+    let woke = 0
+    const t1 = performance.now()
+    const idleDraw = v.renderRaster
+    v.renderRaster = () => {
+      woke ||= performance.now() - t1
+      idleDraw()
+    }
+    viewer.requestRender()
+    await new Promise((r) => setTimeout(r, 1500))
+    out.idle = { seconds: +s.toFixed(1), framesPerS: +(frames / s).toFixed(1), drawsPerS: +(draws / s).toFixed(2), wakeMs: Math.round(woke) }
   }
 
   // what it looks like once everything is in: the scene drawn into a render target and read

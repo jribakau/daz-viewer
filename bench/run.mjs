@@ -9,6 +9,7 @@
 //   node bench/run.mjs --ref master          # and master, A/B
 //   node bench/run.mjs --scenario cold --repeat 5
 //   node bench/run.mjs --sliders             # also morph and pose slider drags
+//   node bench/run.mjs --idle                # also how often an untouched viewer runs its loop and draws
 //   node bench/run.mjs --rtx [renderer]      # also the RTX renderer (bench/rtx.mjs)
 //   node bench/run.mjs --save <dir>          # keep this run as a snapshot (bench/gate.mjs)
 //   node bench/run.mjs --check <dir>         # judge this run against a snapshot; exit 1 if worse
@@ -42,6 +43,8 @@ const keepWorktrees = args.includes('--keep')
 /** The final images show which mip level each surface samples (see README). */
 const mipView = args.includes('--mip-view')
 const sliders = args.includes('--sliders')
+/** How often the viewer's frame loop runs and draws when left alone. */
+const idle = args.includes('--idle')
 const saveDir = opt('save', null)
 /** --check <dir>: a snapshot to judge against; bare --check with a --ref: judge against the first ref. */
 const checkArg = args.includes('--check') ? (args[args.indexOf('--check') + 1]?.startsWith('--') || args[args.indexOf('--check') + 1] === undefined ? true : args[args.indexOf('--check') + 1]) : null
@@ -245,6 +248,7 @@ try {
             mipView,
             zoom: 0.85,
             sliders,
+            idle,
           }
           // the RTX flow once per tree: on the first run of the first scenario
           const treeDir = join(rtxDir, t.name.replace(/[^\w.-]+/g, '_'))
@@ -336,6 +340,11 @@ try {
       rows.push([`${k}: ends late by`, ...col('lateMs')])
     }
     report.push(`\n## Sliders (ms; 60 inputs 8 ms apart)\n\n${table(rows, names)}`)
+  }
+
+  if (idle) {
+    const col = (path) => names.map((n) => median(scenarios.flatMap((sc) => (results[sc]?.[n] ?? []).map((r) => get(r.idle, path)))))
+    report.push(`\n## Idle (the viewer left alone for 8 s)\n\n${table([['frame loop runs per second', ...col('framesPerS')], ['draws per second', ...col('drawsPerS')], ['a change is drawn after (ms)', ...col('wakeMs')]], names)}`)
   }
 
   const adapter = Object.values(results)[0] && Object.values(Object.values(results)[0])[0]?.[0]?.adapter

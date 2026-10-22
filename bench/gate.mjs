@@ -33,6 +33,9 @@ export const METRICS = [
   ['wear.texturedMs', 'shirt: textures in'],
   ['zoom.texturedMs', 'close-up: textures in'],
   ['zoom.residentMB', 'close-up: texture MB'],
+  ['idle.framesPerS', 'idle: frame loop runs per second'],
+  ['idle.drawsPerS', 'idle: draws per second'],
+  ['idle.wakeMs', 'idle: a change is drawn after (ms)'],
   ['served.MB', 'texture server: MB served'],
   ['served.requests', 'texture server: requests'],
 ]
@@ -109,6 +112,7 @@ export function loadSnapshot(dir) {
 export function ruleFor(key) {
   if (/pageErrors$/.test(key)) return { kind: 'zero' }
   if (/residentMB$|requests$|(^|[ .\/])MB($| )/.test(key)) return { kind: 'exact', rel: 0.02, floor: 0.2 }
+  if (/idle\./.test(key)) return { kind: 'time', rel: 0.3, floor: 2 }
   if (/inputMs/.test(key)) return { kind: 'time', rel: 0.4, floor: 1 }
   if (/frameGapMs/.test(key)) return { kind: 'time', rel: 0.4, floor: 10 }
   if (/lateMs$/.test(key)) return { kind: 'time', rel: 0.4, floor: 30 }
