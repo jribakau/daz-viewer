@@ -312,7 +312,8 @@ impl TexCache {
             .filter(|e| e.path().extension().is_some_and(|x| x == "ktx2"))
             .filter_map(|e| {
                 let m = e.metadata().ok()?;
-                Some((e.path(), m.len(), m.modified().unwrap_or(UNIX_EPOCH)))
+                // last used is the access time `touch` sets; mtime where the platform has none
+                Some((e.path(), m.len(), m.accessed().or_else(|_| m.modified()).unwrap_or(UNIX_EPOCH)))
             })
             .collect()
     }
@@ -335,11 +336,13 @@ fn cook_weight(src: &Path) -> usize {
     image::image_dimensions(src).map_or(1, |(w, h)| ((w as u64 * h as u64).div_ceil(4096 * 4096) as usize).clamp(1, MAX_COOKS))
 }
 
-/// Marks an entry as used (eviction goes by modification time). False if it doesn't exist.
+/// Marks an entry as used (eviction goes by access time). False if it doesn't exist. The
+/// modification time is left alone: an entry is written once, and the RTX renderer keeps a GPU
+/// image across scene loads only while the file's path, size and mtime are unchanged.
 fn touch(path: &Path) -> bool {
     match fs::OpenOptions::new().append(true).open(path) {
         Ok(f) => {
-            let _ = f.set_modified(SystemTime::now());
+            let _ = f.set_times(fs::FileTimes::new().set_accessed(SystemTime::now()));
             true
         }
         Err(_) => false,
@@ -1328,6 +1331,32 @@ mod tests {
         fs::write(&entry, &fs::read(&entry).unwrap()[..1000]).unwrap();
         assert_eq!(cache.cooked_checked(&src, &CookOptions::default()).unwrap(), entry);
         assert_eq!(fs::read(&entry).unwrap(), good.0);
+        cache.clear().unwrap();
+    }
+
+    #[test]
+    fn hits_keep_the_mtime() {
+        // The RTX renderer keys a resident image on the file's path, size and mtime, so a cache hit
+        // must mark the entry as used through its access time and leave the mtime alone.
+        let dir = std::env::temp_dir().join("fv texcache hits");
+        fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("grad.png");
+        RgbaImage::from_fn(64, 64, |x, y| image::Rgba([x as u8, y as u8, 7, 255])).save(&src).unwrap();
+        let cache = TexCache::new(dir.join("cache"));
+        cache.clear().unwrap();
+        let entry = cache.cooked(&src, &CookOptions::default()).unwrap();
+        let hour_ago = SystemTime::now() - std::time::Duration::from_secs(3600);
+        let times = fs::FileTimes::new().set_accessed(hour_ago).set_modified(hour_ago);
+        fs::File::options().write(true).open(&entry).unwrap().set_times(times).unwrap();
+        let before = fs::metadata(&entry).unwrap();
+
+        assert_eq!(cache.cooked(&src, &CookOptions::default()).unwrap(), entry);
+        let after = fs::metadata(&entry).unwrap();
+        assert_eq!(after.modified().unwrap(), before.modified().unwrap());
+        assert!(after.accessed().unwrap() > before.accessed().unwrap() + std::time::Duration::from_secs(1800));
+        // and eviction reads that access time as the last use
+        let (_, _, used) = cache.entries().into_iter().find(|e| e.0 == entry).unwrap();
+        assert_eq!(used, after.accessed().unwrap());
         cache.clear().unwrap();
     }
 
