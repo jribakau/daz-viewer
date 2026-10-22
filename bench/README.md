@@ -63,6 +63,12 @@ renderer built with `-DUSE_SOFTWARE_VULKAN=ON`, which leaves out the barycentric
 view needs. On lavapipe a frame takes about a second, and an MCP call waits for the frame in
 flight: the renderer's times are good for comparing the two ways, not as figures.
 
+Each tree's renderer gets its own `--cacheDir` inside the tree's output folder, which the run
+deletes first, so no tree reuses another's compiled SPIR-V or `pipeline_cache.bin`. The GPU
+driver keeps a shader cache of its own that every tree shares: with `--ref`, a later tree with
+the same path-tracer shader can build its pipelines faster than the first, so compare
+`renderer: start` across trees with that in mind.
+
 ## The gate
 
 A run can be judged instead of just read. `--save` snapshots a tree's medians and final images;

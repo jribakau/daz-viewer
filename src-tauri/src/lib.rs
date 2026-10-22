@@ -432,7 +432,9 @@ pub fn run() {
             rtx::rtx_call,
             rtx::rtx_stream_get,
             rtx::rtx_stop,
-            rtx::rtx_scratch_dir
+            rtx::rtx_scratch_dir,
+            rtx::rtx_shader_cache_info,
+            rtx::rtx_shader_cache_clear
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

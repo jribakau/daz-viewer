@@ -83,10 +83,49 @@ fn scratch(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
+/// The renderer's `--cacheDir`: its pipeline cache and compiled path-tracer SPIR-V.
+fn shader_cache_dir(scratch: &Path) -> PathBuf {
+    scratch.join("cache")
+}
+
+/// Files and bytes under `dir`, counted recursively; zero for a folder that isn't there.
+fn folder_usage(dir: &Path) -> (usize, u64) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return (0, 0) };
+    let mut usage = (0, 0);
+    for entry in entries.flatten() {
+        let Ok(kind) = entry.file_type() else { continue };
+        if kind.is_dir() {
+            let (files, bytes) = folder_usage(&entry.path());
+            usage = (usage.0 + files, usage.1 + bytes);
+        } else if kind.is_file() {
+            usage = (usage.0 + 1, usage.1 + entry.metadata().map(|m| m.len()).unwrap_or(0));
+        }
+    }
+    usage
+}
+
 fn log_tail(path: &Path) -> String {
-    let text = std::fs::read_to_string(path).unwrap_or_default();
+    tail_of(&std::fs::read_to_string(path).unwrap_or_default())
+}
+
+/// The last six non-empty lines of a log.
+fn tail_of(text: &str) -> String {
     let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
     lines.iter().rev().take(6).rev().cloned().collect::<Vec<_>>().join("\n")
+}
+
+/// What to show when the renderer exits before answering MCP. An older build rejects a flag
+/// the app passes (`--cacheDir`) and prints its help after the error, so the tail alone would be
+/// help text: the parser's own line is quoted with the fix.
+fn startup_failure(log: &str) -> String {
+    let tail = tail_of(log);
+    match log.lines().find(|l| l.contains("unknown parameter")) {
+        Some(line) => format!(
+            "RTX renderer exited during startup: {}\nThis renderer build does not accept a flag the app passes; rebuild it (pnpm rtx:build).",
+            line.trim()
+        ),
+        None => format!("RTX renderer exited during startup.\n{tail}"),
+    }
 }
 
 // ---------------------------------------------------------------- MCP over Streamable HTTP
@@ -296,7 +335,11 @@ pub async fn rtx_start(
     let exe = locate(&app).ok_or("RTX renderer not built. See native/README.md.")?;
     let port = free_port()?;
     let stream_port = free_port()?;
-    let log = scratch(&app)?.join("rtx.log");
+    let scratch_dir = scratch(&app)?;
+    let log = scratch_dir.join("rtx.log");
+    // The renderer runs without a disk cache when this folder cannot be created.
+    let cache_dir = shader_cache_dir(&scratch_dir);
+    let cache_arg = if std::fs::create_dir_all(&cache_dir).is_ok() { Some(cache_dir.to_string_lossy().to_string()) } else { None };
     let out = std::fs::File::create(&log).map_err(|e| e.to_string())?;
     let err = out.try_clone().map_err(|e| e.to_string())?;
 
@@ -306,7 +349,11 @@ pub async fn rtx_start(
         .args(["--mcp", "--mcpPort", &port.to_string()])
         .args(["--stream", "--streamPort", &stream_port.to_string()])
         .args(["--size", &width.clamp(16, 16384).to_string(), &height.clamp(16, 16384).to_string()])
-        .args(["--scenefile", &scene])
+        .args(["--scenefile", &scene]);
+    if let Some(cache_arg) = &cache_arg {
+        cmd.args(["--cacheDir", cache_arg]);
+    }
+    cmd
         .stdin(Stdio::null())
         .stdout(Stdio::from(out))
         .stderr(Stdio::from(err));
@@ -334,9 +381,8 @@ pub async fn rtx_start(
                 match guard.as_mut() {
                     Some(s) if s.port == port => {
                         if !alive(s) {
-                            let tail = log_tail(&log);
                             *guard = None;
-                            return Err(format!("RTX renderer exited during startup.\n{tail}"));
+                            return Err(startup_failure(&std::fs::read_to_string(&log).unwrap_or_default()));
                         }
                     }
                     _ => return Err("RTX renderer was stopped".into()),
@@ -423,6 +469,45 @@ pub async fn rtx_scratch_dir(app: AppHandle) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || Ok(scratch(&app)?.to_string_lossy().replace('\\', "/"))).await.map_err(|e| e.to_string())?
 }
 
+#[derive(Serialize)]
+pub struct ShaderCacheInfo {
+    files: usize,
+    bytes: u64,
+}
+
+/// Size of the renderer's shader cache (`--cacheDir`): compiled SPIR-V and the pipeline cache.
+#[tauri::command]
+pub async fn rtx_shader_cache_info(app: AppHandle) -> Result<ShaderCacheInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let (files, bytes) = folder_usage(&shader_cache_dir(&scratch(&app)?));
+        Ok(ShaderCacheInfo { files, bytes })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Deletes the renderer's shader cache. Refused while a renderer runs: it holds the pipeline cache
+/// and writes to both folders. The session lock is held throughout, so no renderer is registered
+/// meanwhile; one started later creates the folder again and rebuilds what it needs.
+#[tauri::command]
+pub async fn rtx_shader_cache_clear(app: AppHandle, rtx: State<'_, Rtx>) -> Result<(), String> {
+    let shared = Arc::clone(&rtx.0);
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut guard = shared.lock().unwrap();
+        if guard.as_mut().is_some_and(alive) {
+            return Err("Stop the RTX renderer before clearing its shader cache".to_string());
+        }
+        let dir = shader_cache_dir(&scratch(&app)?);
+        match std::fs::remove_dir_all(&dir) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(format!("{}: {e}", dir.display())),
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Stops the renderer, asking it to shut down first. Waits up to about five seconds, so it runs on
 /// a blocking thread, never on the main one (the window would freeze for as long).
 fn stop_session(shared: &Mutex<Option<Session>>) {
@@ -453,6 +538,33 @@ pub async fn rtx_stop(rtx: State<'_, Rtx>) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shader_cache_usage_counts_nested_files() {
+        let dir = std::env::temp_dir().join(format!("fv rtx cache test {}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(folder_usage(&dir), (0, 0));
+        std::fs::create_dir_all(dir.join("shaders")).unwrap();
+        std::fs::write(dir.join("pipeline_cache.bin"), [0u8; 100]).unwrap();
+        std::fs::write(dir.join("shaders").join("pt-1.spv"), [0u8; 40]).unwrap();
+        std::fs::write(dir.join("shaders").join("pt-1.deps"), [0u8; 2]).unwrap();
+        assert_eq!(folder_usage(&dir), (3, 142));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn startup_failure_quotes_the_unknown_flag() {
+        let help: String = (0..40).map(|i| format!("  --option{i}  help text\n")).collect();
+        let log = format!("Creating Vulkan Context\nparser: 12: --cacheDir - unknown parameter\n{help}");
+        let message = startup_failure(&log);
+        assert!(message.contains("parser: 12: --cacheDir - unknown parameter"), "{message}");
+        assert!(message.contains("pnpm rtx:build"), "{message}");
+        assert!(!message.contains("--option39"), "{message}");
+        assert!(!message.ends_with('\n') && !message.contains("\n\n"), "{message:?}");
+
+        let crash = startup_failure("a\n\nb\nVK_ERROR_DEVICE_LOST\n");
+        assert_eq!(crash, "RTX renderer exited during startup.\na\nb\nVK_ERROR_DEVICE_LOST");
+    }
 
     #[test]
     fn sse_events() {

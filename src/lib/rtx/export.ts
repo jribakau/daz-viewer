@@ -14,9 +14,12 @@
 // Textures from the compressed cache aren't decoded and re-encoded here: for the RTX renderer the
 // glTF points at their cooked BC7 KTX2 files (KHR_texture_basisu), which it reads from disk. Their
 // rows are stored bottom-up, as GLTFExporter writes a flipY texture's image, so the file is used
-// as is. Every conversion the export needs is the cooker's too (texcache.rs): normal maps with
-// green inverted (meshes without tangents), roughness maps as metallic-roughness, bump maps as
-// normal maps, cutout maps merged into the base colour's alpha, makeup baked over it. A GLB for
+// as is. A normal map goes out as the viewer cooked it, its reference marked FV_texture_flip_green
+// so the renderer inverts green (meshes without tangents) rather than reading a second cook. Every
+// other conversion the export needs is the cooker's (texcache.rs): roughness maps as
+// metallic-roughness, bump maps as normal maps (blended onto a normal map, that one's green
+// inverted in the cook), cutout maps merged into the base colour's alpha, makeup baked over it.
+// A GLB for
 // other tools gets the same cooked images, decompressed and encoded by GLTFExporter. Textures that
 // don't come from the cache (a model opened from a plain folder, the web build) get only what
 // GLTFExporter converts itself: normal maps and metal-roughness.
@@ -52,6 +55,13 @@ function tagMimeTypes(m: THREE.MeshPhysicalMaterial) {
     t.userData.mimeType = lossless ? 'image/png' : 'image/jpeg'
   }
 }
+
+/**
+ * Our renderer's texture-info extension (vk_gltf_renderer `tinygltf_utils.hpp`): the normal map's
+ * green points down, so the shader negates Y. The RTX export uses it to hand over the normal map
+ * the viewer already cooked instead of a green-inverted second cook.
+ */
+const FLIP_GREEN = 'FV_texture_flip_green'
 
 /** Swaps a texture for an uncompressed one when it came from the texture cache; otherwise as is. */
 type Uncompress = (t: THREE.Texture) => Promise<THREE.Texture>
@@ -145,6 +155,8 @@ interface MaterialContext {
  */
 class RtxMaterialsPlugin implements GLTFExporterPlugin {
   private slots = new Map<string, Promise<number | null>>()
+  /** glTF texture indices of normal maps written unflipped for the exporter's own conversion: their references need FV_texture_flip_green. */
+  private flippedTextures = new Set<number>()
   /** Each stand-in's resolved material, started for all of them before the exporter writes any. */
   private prepared = new Map<THREE.Material, Promise<GltfMaterial>>()
 
@@ -189,19 +201,25 @@ class RtxMaterialsPlugin implements GLTFExporterPlugin {
   private passThrough(w: Writer, cap: number, written: Set<THREE.Texture>) {
     const variants = new WeakMap<THREE.Texture, Variant>()
     const byKey = new Map<string, THREE.Texture>()
-    const variant = (source: THREE.Texture, ch: CookOps['ch']) => {
+    // stand-ins for normal maps the exporter would green-invert: written as the viewer's own cook
+    const unflipped = new Set<THREE.Texture>()
+    const variant = (source: THREE.Texture, ch: CookOps['ch'] | 'flip') => {
       const key = `${source.uuid}:${ch}`
       let t = byKey.get(key)
       if (!t) {
         // sampler, name, UV channel and transform come from the source
         t = new THREE.Texture().copy(source)
-        variants.set(t, { source, ops: { ch } })
+        variants.set(t, { source, ops: ch === 'flip' ? {} : { ch } })
+        if (ch === 'flip') unflipped.add(t)
         byKey.set(key, t)
       }
       return t
     }
+    // the exporter inverts green for meshes without tangents; the renderer does it from the
+    // reference instead (FV_texture_flip_green, added in writeMaterialAsync), so the viewer's
+    // cooked normal map serves as is rather than a second, inverted cook
     const normal = w.buildNormalMapTextureAsync.bind(w)
-    w.buildNormalMapTextureAsync = async (map, flipX, flipY) => (isStreamed(map) && !flipX && flipY ? variant(map, 'ng') : normal(map, flipX, flipY))
+    w.buildNormalMapTextureAsync = async (map, flipX, flipY) => (isStreamed(map) && !flipX && flipY ? variant(map, 'flip') : normal(map, flipX, flipY))
     const metalRough = w.buildMetalRoughTextureAsync.bind(w)
     w.buildMetalRoughTextureAsync = async (metalness, roughness) =>
       !metalness && roughness && isStreamed(roughness) ? variant(roughness, 'mr') : metalRough(metalness, roughness)
@@ -230,6 +248,7 @@ class RtxMaterialsPlugin implements GLTFExporterPlugin {
           const index = (w.json.textures ??= []).push(textureDef) - 1
           w.cache.textures.set(map, index)
           written.add(v?.source ?? map)
+          if (unflipped.has(map)) this.flippedTextures.add(index)
           return index
         })()
         pending.set(map, p)
@@ -304,6 +323,8 @@ class RtxMaterialsPlugin implements GLTFExporterPlugin {
       case 'normal': {
         const t = slot.texture
         if (!loaded(t)) return null
+        // the viewer's own cooked normal map, its reference marked to flip green (flipsGreen)
+        if (this.keep(t)) return t
         return isStreamed(t) ? this.cooked(t, { ch: 'ng' }, false, 'image/png') : this.made(await w.buildNormalMapTextureAsync(await un(t), false, true), 'image/png')
       }
       case 'bump-normal': {
@@ -317,6 +338,7 @@ class RtxMaterialsPlugin implements GLTFExporterPlugin {
         if (!loaded(t)) return null
         const cached = isStreamed(t) && isStreamed(slot.bump)
         if (!cached) warnOnce(`${t.name}: a normal map and a bump map are blended only from the texture cache, so the bump is left out`)
+        if (!cached && this.keep(t)) return t
         if (!cached) return isStreamed(t) ? this.cooked(t, { ch: 'ng' }, false, 'image/png') : this.made(await w.buildNormalMapTextureAsync(await un(t), false, true), 'image/png')
         return this.cooked(t, { ch: 'ng', bump: slot.bump, bumpStrength: slot.bumpStrength }, false, 'image/png')
       }
@@ -355,6 +377,18 @@ class RtxMaterialsPlugin implements GLTFExporterPlugin {
     }
   }
 
+  /**
+   * Whether slotTexture hands the renderer a normal map as the viewer cooked it, unflipped: its
+   * reference then carries FV_texture_flip_green, and the renderer negates the normal's Y instead
+   * of reading a green-inverted second cook. Only the RTX renderer knows the extension; a file
+   * for other tools gets the cooker's inverted copy.
+   */
+  private flipsGreen(slot: TextureSlot): boolean {
+    if (slot.op === 'normal') return this.keep(slot.texture)
+    if (slot.op === 'normal-bump') return this.keep(slot.normal) && !isStreamed(slot.bump)
+    return false
+  }
+
   /** The glTF texture index for a slot, shared by every material asking for the same one. */
   private slotIndex(slot: TextureSlot): Promise<number | null> {
     const id = (t: THREE.Texture | null | undefined) => t?.uuid ?? '-'
@@ -388,9 +422,11 @@ class RtxMaterialsPlugin implements GLTFExporterPlugin {
       if (index === null) return undefined
       const out: Record<string, unknown> = { index, texCoord: si.texCoord }
       if (si.scale !== undefined) out.scale = si.scale
-      if (si.extensions) {
-        out.extensions = si.extensions
-        for (const name of Object.keys(si.extensions)) (this.writer as unknown as Writer).extensionsUsed[name] = true
+      const extensions: Record<string, unknown> = { ...si.extensions }
+      if (this.flipsGreen(si.slot)) extensions[FLIP_GREEN] = {}
+      if (Object.keys(extensions).length) {
+        out.extensions = extensions
+        for (const name of Object.keys(extensions)) (this.writer as unknown as Writer).extensionsUsed[name] = true
       }
       return out
     }
@@ -407,7 +443,15 @@ class RtxMaterialsPlugin implements GLTFExporterPlugin {
 
   async writeMaterialAsync(material: THREE.Material, materialDef: Record<string, unknown>) {
     const stand = standIns.get(material)
-    if (!stand) return
+    if (!stand) {
+      // a stock conversion: its normal map may be the unflipped stand-in (passThrough)
+      const normal = materialDef.normalTexture as { index: number; extensions?: Record<string, unknown> } | undefined
+      if (normal && this.flippedTextures.has(normal.index)) {
+        normal.extensions = { ...normal.extensions, [FLIP_GREEN]: {} }
+        ;(this.writer as unknown as Writer).extensionsUsed[FLIP_GREEN] = true
+      }
+      return
+    }
     const json =
       (await this.prepared.get(material)) ??
       ((await this.resolve(forGlb(toGltf(stand.surface, { target: this.ctx.forRtx ? 'rtx' : 'file', emission: stand.emission })))) as GltfMaterial)

@@ -2,7 +2,7 @@
   import { app } from '../lib/state/app.svelte'
   import Slider from './Slider.svelte'
   import { chooseLibraryRoot, applyTextureBudget, autoTextureBudget } from '../lib/actions'
-  import { inTauri, textureCacheInfo, clearTextureCache, gpuMemory, type Settings } from '../lib/ipc'
+  import { inTauri, textureCacheInfo, clearTextureCache, rtxShaderCacheInfo, clearRtxShaderCache, gpuMemory, type Settings } from '../lib/ipc'
   import { rtx } from '../lib/rtx/rtx.svelte'
 
   const R = $derived(app.raster)
@@ -39,6 +39,24 @@
   async function clearCache() {
     await clearTextureCache()
     refreshCache()
+  }
+  // RTX shader cache: refreshed when the panel opens and when the renderer starts or stops (it
+  // writes there while it runs); cleared only while it is stopped
+  let shaderCache = $state<{ files: number; bytes: number } | null>(null)
+  const refreshShaderCache = () => {
+    if (inTauri) rtxShaderCacheInfo().then((i) => (shaderCache = i), () => (shaderCache = null))
+  }
+  $effect(() => {
+    void rtx.running
+    refreshShaderCache()
+  })
+  async function clearShaderCache() {
+    try {
+      await clearRtxShaderCache()
+    } catch (e) {
+      app.notify(`Shader cache: ${(e as Error).message ?? e}`, 'error')
+    }
+    refreshShaderCache()
   }
   // texture budget: Auto leaves 4 GB of the card for everything else
   let vram = $state<number | null>(null)
@@ -203,6 +221,12 @@
       </select>
       <span></span>
     </label>
+    {#if shaderCache}
+      <div class="row" title="Shaders compiled for your GPU and driver, kept so RTX starts without compiling them again. Clearing is safe: the next start rebuilds them, which takes a few seconds once.">
+        <span class="muted small">Shader cache · {gb(shaderCache.bytes)} on disk</span>
+        {#if shaderCache.files}<button onclick={clearShaderCache} disabled={rtx.running || !!rtx.busy} title={rtx.running || rtx.busy ? 'Stop RTX to clear its shader cache' : undefined}>Clear</button>{/if}
+      </div>
+    {/if}
     <p class="muted small">Applies live while RTX runs. While you orbit or edit, DLSS builds each frame from one sample per pixel; once the view is still, refining converges it like the path tracer.</p>
   </div>
 {/if}

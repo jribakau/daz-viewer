@@ -263,7 +263,10 @@ try {
           if (r.deviceLost) throw new Error(`${t.name} · ${sc}: the WebGPU device was lost at ${r.deviceLost.atMs} ms (${r.deviceLost.message})`)
           if (withRtx && r.rtx) {
             process.stdout.write('RTX … ')
-            r.rtx.renderer = await runRtx({ exe: rtxExe, dir: treeDir, edit: r.rtx.edit, shirt: r.rtx.shirt })
+            // Per tree, inside the directory this run just deleted, so no tree reuses another's
+            // SPIR-V or pipeline_cache.bin. The GPU driver's own shader cache is shared, though:
+            // a later tree with the same shader can still build its pipelines faster (bench/README.md).
+            r.rtx.renderer = await runRtx({ exe: rtxExe, dir: treeDir, edit: r.rtx.edit, shirt: r.rtx.shirt, cacheDir: join(treeDir, 'cache') })
             // the payloads were for the renderer; the report keeps the timings
             delete r.rtx.edit
           }

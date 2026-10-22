@@ -200,6 +200,10 @@ export const uninstallAsset = (id: string) => invoke<void>('assets_uninstall', {
 /** Compressed texture cache: entries, bytes on disk and the folder. */
 export const textureCacheInfo = () => invoke<{ files: number; bytes: number; dir: string }>('texture_cache_info')
 export const clearTextureCache = () => invoke<void>('texture_cache_clear')
+/** The RTX renderer's shader cache (its `--cacheDir`): compiled SPIR-V and the pipeline cache. */
+export const rtxShaderCacheInfo = () => invoke<{ files: number; bytes: number }>('rtx_shader_cache_info')
+/** Deletes the RTX renderer's shader cache; rejected while the renderer runs. */
+export const clearRtxShaderCache = () => invoke<void>('rtx_shader_cache_clear')
 /** Dedicated memory of the largest GPU in bytes (DXGI), null when unknown. */
 export const gpuMemory = () => (inTauri ? invoke<number | null>('gpu_memory').catch(() => null) : Promise.resolve(null))
 let cacheBase: Promise<string | null> | null = null

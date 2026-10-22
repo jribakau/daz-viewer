@@ -60,11 +60,13 @@ const timed = async (fn) => {
  * Runs the RTX flow on the GLBs in `dir` (base.glb, full.glb, part.glb from the page) with the
  * ids in `edit` and `shirt`. Returns timings and the screenshots' paths.
  */
-export async function runRtx({ exe, dir, edit, shirt, port = 7860, width = 320, height = 240, settleMs = 6000, log = () => {} }) {
+export async function runRtx({ exe, dir, edit, shirt, port = 7860, width = 320, height = 240, settleMs = 6000, log = () => {}, cacheDir = null }) {
   if (!existsSync(exe)) throw new Error(`no RTX renderer at ${exe}`)
   const out = {}
   const t0 = performance.now()
-  const proc = spawn(exe, ['--headless', '--frames', '0', '--mcp', '--mcpPort', String(port), '--editable', '--size', String(width), String(height), '--scenefile', join(dir, 'base.glb')], {
+  const args = ['--headless', '--frames', '0', '--mcp', '--mcpPort', String(port), '--editable', '--size', String(width), String(height), '--scenefile', join(dir, 'base.glb')]
+  if (cacheDir) args.push('--cacheDir', cacheDir)
+  const proc = spawn(exe, args, {
     cwd: dir,
     stdio: ['ignore', 'pipe', 'pipe'],
   })
@@ -87,6 +89,9 @@ export async function runRtx({ exe, dir, edit, shirt, port = 7860, width = 320, 
       }
       if (performance.now() - t0 > 300_000) throw new Error('the renderer did not start within 5 minutes')
     }
+    // Scene info is the start. DLSS is not turned on: the screenshots are the fixed accumulation,
+    // and a build without DLSS would reject the parameter. The compile that DLSS triggers is the
+    // app's cost, not this metric.
     out.startMs = Math.round(performance.now() - t0)
     // a short, fixed accumulation, so two images of the same scene come out the same
     await mcp.set({ ptMaxFrames: 4 })
