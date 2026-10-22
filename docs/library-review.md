@@ -29,10 +29,6 @@ code until the benchmark measures them.
 
 ### Bugs found
 
-- **RTX ignores a DAZ lighting preset's environment** — S. `RtxState.hdrPath` writes the built-in
-  studio to the same `studio.hdr` on every `pushLook` (an encode per exposure change), so a
-  preset's HDR, which doesn't set `settings.hdri`, never changes the path and is never sent.
-  Key the file on the environment texture.
 - **Overlapping loads race** — M. Only the Open button checks `app.busy`; Library picks and drops
   call `runLoad` directly, so the last load to finish wins and the first one's `finally` clears
   the busy state. A load generation token with an `AbortSignal` through `LoadRequest`, and wears
@@ -204,6 +200,7 @@ Measured on 4 cores unless noted; details are in the commit messages.
 | `write_file` | Runs on a blocking worker, not the main thread | — |
 | Interrupted cache writes | `write_entry`'s leftover `*.tmp<pid>` files, which nothing counted, evicted or cleared, are swept when the cache opens and on Clear (`TexCache::sweep_tmp`); only ones older than ten minutes, since another instance may be writing | — |
 | Node-graph texture disposal | `materialTextures` walks map slots, node graphs and the material's Surface. The detail normal lives in a shader-function closure, and a skin translucency map is never copied to a slot, so neither showed up in the graph. `disposeObject` and `Wardrobe`'s `disposeMaterials` now free those, plus makeup, weight and roughness maps and hair translucency tints; a map used twice is freed once, and freed textures leave the streaming registry | — |
+| RTX lighting-preset environment | `RtxState.hdrPath` still passes a chosen `settings.hdri` through untouched. Every other environment is written to `env-${uuid}.hdr` (the built-in studio keeps one texture uuid; each `loadEnvironment` makes a new one) and encoded only when that path isn't the one already sent or the scratch file is gone. A DAZ lighting preset's HDR therefore changes `hdrfile`, and an exposure edit doesn't re-encode. `start` still passes the path as `--hdrfile` when the encode is skipped | — |
 
 ---
 
