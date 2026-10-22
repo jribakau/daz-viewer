@@ -11,6 +11,7 @@
     "check": "svelte-check --tsconfig ./tsconfig.app.json",
     "test": "vitest run",
     "samples": "node scripts/fetch-samples.mjs",
+    "bench": "node bench/run.mjs",
     "assets": "cargo run -q --manifest-path src-tauri/Cargo.toml --example assets --",
     "tauri": "tauri",
     "rtx:build": "powershell -NoProfile -ExecutionPolicy Bypass -File native/setup.ps1",

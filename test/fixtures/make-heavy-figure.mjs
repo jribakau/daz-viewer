@@ -1,17 +1,20 @@
 // Generates a Genesis-sized test library for performance work, without licensed content: a
-// figure of about 24,000 vertices (a capsule with two materials, hip and head bones, a UV seam),
+// figure of about 24,000 vertices (a capsule with eight surfaces, hip and head bones, a UV seam),
 // 41 morphs that its character preset applies, and a conforming shirt of about 10,000 vertices.
-// The library goes to test/fixtures/heavy-library (gitignored).
+// Its surfaces carry the maps a Genesis character and outfit do (base colour, normal, bump,
+// roughness, translucency): 46 in all, as small PNGs, which the benchmark's texture server
+// (bench/texserve-mock.mjs) serves as 4K BC7 chains. The library goes to
+// test/fixtures/heavy-library (gitignored), or to the folder given.
 //
-//   node test/fixtures/make-heavy-figure.mjs
+//   node test/fixtures/make-heavy-figure.mjs [out-dir]
 //   then open http://localhost:1420/?library=test/fixtures/heavy-library&load=People/Heavy/Tube%20Figure.duf,People/Heavy/Shirt.duf
 
 import { mkdirSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { gzipSync } from 'node:zlib'
+import { crc32, deflateSync, gzipSync } from 'node:zlib'
 
-const root = join(dirname(fileURLToPath(import.meta.url)), 'heavy-library')
+const root = process.argv[2] ? resolve(process.argv[2]) : join(dirname(fileURLToPath(import.meta.url)), 'heavy-library')
 const write = (rel, data) => {
   const p = join(root, rel)
   mkdirSync(dirname(p), { recursive: true })
@@ -19,8 +22,40 @@ const write = (rel, data) => {
 }
 const vec = (x, y, z) => [{ id: 'x', value: x }, { id: 'y', value: y }, { id: 'z', value: z }]
 
+/** A w x h RGB PNG of one colour. */
+function png(w, h, [r, g, b]) {
+  const chunk = (type, data) => {
+    const td = Buffer.concat([Buffer.from(type), data])
+    const len = Buffer.alloc(4)
+    len.writeUInt32BE(data.length)
+    const c = Buffer.alloc(4)
+    c.writeUInt32BE(crc32(td))
+    return Buffer.concat([len, td, c])
+  }
+  const raw = Buffer.alloc((w * 3 + 1) * h)
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) raw.set([r, g, b], y * (w * 3 + 1) + 1 + x * 3)
+  const ihdr = Buffer.alloc(13)
+  ihdr.writeUInt32BE(w, 0)
+  ihdr.writeUInt32BE(h, 4)
+  ihdr.set([8, 2, 0, 0, 0], 8)
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))])
+}
+
+/** The figure's surfaces, by height band from the feet up (cm), as a Genesis figure has. */
+const SURFACES = [
+  ['Legs', 50],
+  ['Hips', 80],
+  ['Torso', 110],
+  ['Arms', 125],
+  ['Neck', 140],
+  ['Ears', 150],
+  ['Face', 160],
+  ['Lips', Infinity],
+]
+const surfaceAt = (y) => SURFACES.findIndex(([, top]) => y <= top)
+
 /** A tube of `rings` x `segments` vertices from y0 to y1, optionally capped with poles; UVs wrap with a seam. */
-function tube({ segments, rings, y0, y1, radius, caps }) {
+function tube({ segments, rings, y0, y1, radius, caps, surfaces = () => 0 }) {
   const V = [], P = [], uvs = [], overrides = []
   for (let r = 0; r < rings; r++) {
     const y = y0 + ((y1 - y0) * r) / (rings - 1)
@@ -38,7 +73,7 @@ function tube({ segments, rings, y0, y1, radius, caps }) {
     uvs.push([1, (r + 0.5) / (rings + 1)])
   }
   const v = (s, r) => r * segments + (s % segments)
-  const mat = (r) => (y0 + ((y1 - y0) * r) / (rings - 1) > 140 ? 1 : 0)
+  const mat = (r) => surfaces(y0 + ((y1 - y0) * r) / (rings - 1))
   for (let r = 0; r + 1 < rings; r++) {
     for (let s = 0; s < segments; s++) {
       const pi = P.length
@@ -54,8 +89,8 @@ function tube({ segments, rings, y0, y1, radius, caps }) {
     V.push([0, y1 + 2, 0])
     uvs.push([0.5, 1])
     for (let s = 0; s < segments; s++) {
-      P.push([0, 0, bottom, v(s, 0), v(s + 1, 0)])
-      P.push([0, 1, top, v(s + 1, rings - 1), v(s, rings - 1)])
+      P.push([0, surfaces(y0), bottom, v(s, 0), v(s + 1, 0)])
+      P.push([0, surfaces(y1), top, v(s + 1, rings - 1), v(s, rings - 1)])
     }
   }
   return { V, P, uvs, overrides }
@@ -89,19 +124,48 @@ const bones = (figureId) => [
   { id: 'hip', name: 'hip', label: 'Hip', type: 'bone', parent: `#${figureId}`, rotation_order: 'YZX', center_point: vec(0, 90, 0), end_point: vec(0, 140, 0) },
   { id: 'head', name: 'head', label: 'Head', type: 'bone', parent: '#hip', rotation_order: 'YZX', center_point: vec(0, 145, 0), end_point: vec(0, 170, 0), rotation: [{ id: 'x', label: 'Bend', min: -45, max: 45, value: 0 }, { id: 'y', label: 'Twist', min: -60, max: 60, value: 0 }, { id: 'z', label: 'Side', min: -40, max: 40, value: 0 }] },
 ]
-const material = (id, geomId, group, color, extra = []) => ({
+/** A texture map of the library, written as a small PNG of one colour; returns its path. */
+let maps = 0
+const map = (name, rgb) => {
+  maps++
+  write(`Runtime/Textures/Heavy/${name}.png`, png(16, 16, rgb))
+  return `/Runtime/Textures/Heavy/${name}.png`
+}
+const shade = (color, k = 1) => color.map((c) => Math.round(Math.min(1, c * k) * 255))
+const ch = (id, type, value, image) => ({ channel: { id, type, value, ...(image ? { image_file: image } : {}) } })
+
+/**
+ * An Iray Uber surface with its maps: base colour, normal, bump and roughness, and translucency
+ * for skin (`skin`).
+ */
+const material = (id, geomId, group, color, skin = false) => ({
   id,
   name: id,
   geometry: `#${geomId}`,
   groups: [group],
-  diffuse: { channel: { id: 'diffuse', type: 'color', value: color } },
-  extra: [{ type: 'studio/material/uber_iray', channels: [{ channel: { id: 'Glossy Roughness', type: 'float', value: 0.45 } }, ...extra] }],
+  diffuse: ch('diffuse', 'color', color, map(`${id}_D`, shade(color))),
+  extra: [
+    {
+      type: 'studio/material/uber_iray',
+      channels: [
+        ch('Glossy Roughness', 'float', 0.45, map(`${id}_R`, [140, 140, 140])),
+        ch('Normal Map', 'float', 1, map(`${id}_NM`, [128, 128, 255])),
+        ...(skin
+          ? [
+              ch('Bump Strength', 'float', 0.3, map(`${id}_B`, [128, 128, 128])),
+              ch('Translucency Weight', 'float', 0.5),
+              ch('Translucency Color', 'color', [1, 0.6, 0.5], map(`${id}_T`, shade(color, 1.1))),
+            ]
+          : []),
+      ],
+    },
+  ],
 })
 
 // ---- the figure
 const figureFile = '/data/Heavy/Tube Figure/Tube Figure.dsf'
 const uvFile = '/data/Heavy/Tube Figure/UV Sets/Base.dsf'
-const body = tube({ segments: 160, rings: 150, y0: 4, y1: 166, caps: true, radius: (y, a) => 14 + 3 * Math.sin(y / 9) + 1.5 * Math.cos(a * 3) })
+const body = tube({ segments: 160, rings: 150, y0: 4, y1: 166, caps: true, radius: (y, a) => 14 + 3 * Math.sin(y / 9) + 1.5 * Math.cos(a * 3), surfaces: surfaceAt })
 write(
   'data/Heavy/Tube Figure/Tube Figure.dsf',
   gzipSync(
@@ -117,17 +181,14 @@ write(
           edge_interpolation_mode: 'edges_only',
           vertices: { count: body.V.length, values: body.V },
           polygon_groups: { count: 1, values: ['Body'] },
-          polygon_material_groups: { count: 2, values: ['Torso', 'Face'] },
+          polygon_material_groups: { count: SURFACES.length, values: SURFACES.map(([name]) => name) },
           polylist: { count: body.P.length, values: body.P },
           default_uv_set: `${encodeURI(uvFile)}#Base`,
         },
       ],
       node_library: [{ id: 'TubeFigure', name: 'TubeFigure', label: 'Tube Figure', type: 'figure', rotation_order: 'YZX', center_point: vec(0, 0, 0) }, ...bones('TubeFigure')],
       modifier_library: [skin(body.V, 'TubeFigure', 'TubeFigure-1')],
-      material_library: [
-        material('Torso', 'TubeFigure-1', 'Torso', [0.85, 0.65, 0.55], [{ channel: { id: 'Translucency Weight', type: 'float', value: 0.5 } }]),
-        material('Face', 'TubeFigure-1', 'Face', [0.9, 0.7, 0.6], [{ channel: { id: 'Translucency Weight', type: 'float', value: 0.5 } }]),
-      ],
+      material_library: SURFACES.map(([name], i) => material(name, 'TubeFigure-1', name, [0.85 + i * 0.01, 0.65 + i * 0.005, 0.55], true)),
     }),
   ),
 )
@@ -229,4 +290,4 @@ write(
     },
   }),
 )
-console.log(`heavy library written to ${root}: figure ${body.V.length} vertices, shirt ${shirt.V.length}, ${morphs.length} morphs`)
+console.log(`heavy library written to ${root}: figure ${body.V.length} vertices, shirt ${shirt.V.length}, ${morphs.length} morphs, ${maps} maps`)
