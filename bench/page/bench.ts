@@ -76,12 +76,19 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
 
 const frames = () => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())))
 
-/** Resolves when no texture request has run for QUIET_MS; the time the last one ended. */
+/** The texture streamer's own answer, in trees that have one (TextureStreamer.ready). */
+let streamerReady: (since: number) => boolean = () => true
+
+/**
+ * Resolves when no asset request has run for QUIET_MS and the streamer, where it can say, has
+ * nothing left to raise; the time the last request ended. The streamer's word matters: on a CPU
+ * rasterizer a raise's upload and the next frame can take longer than QUIET_MS between requests.
+ */
 async function quiet(since: number): Promise<number> {
   for (;;) {
     await new Promise((r) => setTimeout(r, 100))
     const last = Math.max(net.lastEnd, since)
-    if (net.inFlight === 0 && performance.now() - last >= QUIET_MS) return last
+    if (net.inFlight === 0 && performance.now() - last >= QUIET_MS && streamerReady(since)) return last
   }
 }
 
@@ -176,6 +183,8 @@ async function bench(cfg: BenchConfig) {
   const out: Record<string, unknown> = {}
   const viewer = await Viewer.create(canvas, { onDeviceLost: (m) => (out.deviceLost ??= { atMs: Math.round(performance.now() - tStart), message: m }) }, { maxBounces: 4, targetSamples: 16, renderScale: 1, denoise: false })
   out.viewerMs = Math.round(performance.now() - tStart)
+  const streamer = (viewer as unknown as { streamer: { ready?(since: number): boolean } }).streamer
+  if (typeof streamer.ready === 'function') streamerReady = (since) => streamer.ready!(since)
   await frames()
 
   const lib = source(cfg.library)
