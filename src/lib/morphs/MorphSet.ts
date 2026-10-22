@@ -52,6 +52,9 @@ export interface LazyMorphPart {
  * Loads a lazy channel's targets. A channel whose file has none is removed, unless the loader says
  * to keep it (a controller: a dial that drives other morphs or bones through formulas).
  */
+/** How long a lazy file waits for others before the driver runs for it. */
+const DRIVER_DELAY_MS = 100
+
 export type LazyMorphLoader = () => Promise<LazyMorphPart[] | { parts: LazyMorphPart[]; keep: boolean; label?: string; min?: number; max?: number }>
 
 /**
@@ -266,7 +269,7 @@ export class MorphSet {
             if (w !== 0) this.applyWeights([[name, w]])
           }
           // the file may have brought formulas: the driver re-evaluates with them
-          this.driver?.update()
+          this.driverDirty = true
           this.onListChange?.()
         })
         .catch((e) => {
@@ -275,10 +278,30 @@ export class MorphSet {
           this.onError?.(name, e)
           this.onListChange?.()
         })
-        .finally(() => this.loading.delete(name))
+        .finally(() => {
+          this.loading.delete(name)
+          if (!this.loading.size) this.runDriver()
+          else this.driverTimer ??= setTimeout(() => this.runDriver(), DRIVER_DELAY_MS)
+        })
       this.loading.set(name, p)
     }
     return p
+  }
+
+  /**
+   * Files that arrive during a character load (hundreds of them) would each run every formula.
+   * They mark the driver dirty instead; it runs once the last of them is in, or after a short
+   * delay if more keep arriving, since what it finds may start further loads.
+   */
+  private driverDirty = false
+  private driverTimer: ReturnType<typeof setTimeout> | null = null
+
+  private runDriver() {
+    if (this.driverTimer) clearTimeout(this.driverTimer)
+    this.driverTimer = null
+    if (!this.driverDirty) return
+    this.driverDirty = false
+    this.driver?.update()
   }
 
   /** Resolves once no lazy channel is loading, including the ones those loads start. */

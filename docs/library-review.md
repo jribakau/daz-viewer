@@ -38,9 +38,6 @@ code until the benchmark measures them.
 - **Add-ons and a scene's items go on one at a time** — M. `wearPostLoadAddons` and `applyScene`
   wear each item with a full `loadModel` in turn. Build them in parallel and attach in order; set
   a scene's dials before its items, which are otherwise fitted twice.
-- **The morph driver re-runs per morph file** — S. Each lazy file that arrives during a character
-  load runs `applyWeights` and `FigureDriver.update` over every channel (hundreds of times). Mark
-  it dirty and run once, after `driver.settled()` while loading.
 - **Nothing parsed is kept between loads** — M. A new `DsonStore` per load re-parses
   `Genesis9.dsf` when swapping characters; the figure's `.duf` is parsed two or three times
   (`isWearable`, `loadDson`, `wearPostLoadAddons`); the Morphs folder listing is repeated per
@@ -184,6 +181,7 @@ Measured on 4 cores unless noted; details are in the commit messages.
 | Items taken off in RTX | Hidden in the renderer's copy instead of a full re-export (`removed` edit) | — |
 | Items put on in RTX | Only the item is exported and merged (`vk_gltf_add_scene`, `eMergeAppend`: textures kept, only the item's read) | Headless renderer on lavapipe: a vertex edit survives the merge, the item renders under its parent |
 | Benchmark regression gate | `bench/gate.mjs`: a run reduces to a snapshot (medians and final images); `--check` fails on times worse than a relative margin and floor, on any change in bytes, texture memory or request counts, on page errors, and on pictures that moved | Judging logic covered by `test/benchGate.test.ts` (11 tests); not yet run end to end on real baselines, so margins in `ruleFor` are untuned |
+| Morph driver per file | Lazy morph files mark the driver dirty (`MorphSet.runDriver`); it runs once when the last in-flight file lands, or after 100 ms if more keep arriving (a run can start further loads), and before an awaited `ensureLoaded` resolves | `test/morphs/driverCoalesce.test.ts`: 40 files arriving together ran the driver 40 times before, once now |
 | Edits during an RTX reload | Held and replayed against the new scene (`RtxSync.pause`), instead of dropped | — |
 | RTX export texture lookups | Every material's texture slots resolved at once (`beforeParse`), not one round trip at a time | — |
 | `write_file` | Runs on a blocking worker, not the main thread | — |
