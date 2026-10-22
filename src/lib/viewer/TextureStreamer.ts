@@ -409,23 +409,13 @@ function groupInfo(g: THREE.BufferGeometry): GroupInfo[] {
   return infos
 }
 
-type NodeLike = { isNode?: boolean; isTextureNode?: boolean; value?: unknown; getChildren?: () => Iterable<NodeLike> }
 const materialTex = new WeakMap<THREE.Material, { version: number; list: THREE.Texture[] }>()
 
-/** Textures a material samples: its map slots and textures inside its node graphs (skin translucency). */
+/** `materialTextures`, cached for the per-tick walk. The list is invalidated when the material's version changes. */
 function texturesOf(m: THREE.Material): THREE.Texture[] {
   const hit = materialTex.get(m)
   if (hit && hit.version === m.version) return hit.list
-  const found = new Set(materialTextures(m))
-  const seen = new Set<NodeLike>()
-  const walk = (n: NodeLike) => {
-    if (seen.has(n)) return
-    seen.add(n)
-    if (n.isTextureNode && (n.value as THREE.Texture | undefined)?.isTexture) found.add(n.value as THREE.Texture)
-    if (n.getChildren) for (const child of n.getChildren()) walk(child)
-  }
-  for (const [key, v] of Object.entries(m)) if (key.endsWith('Node') && (v as NodeLike | null)?.isNode) walk(v as NodeLike)
-  const list = [...found]
+  const list = materialTextures(m)
   materialTex.set(m, { version: m.version, list })
   return list
 }

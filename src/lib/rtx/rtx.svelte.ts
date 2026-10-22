@@ -192,12 +192,30 @@ class RtxState {
     return path
   }
 
-  /** The environment as a file: the user's HDRI as is, or the built-in studio written out. */
+  /**
+   * The environment as a file. A path the user picked (`settings.hdri`) is handed over as is.
+   * Anything else (the built-in studio, a DAZ lighting preset, a dropped image) is written to
+   * `env-<texture uuid>.hdr`. The studio is one texture for the session and each successful load
+   * makes another, so a new image is a new path. The path is decided before the encode: the same
+   * texture is already what we sent. `lastHdr` survives the renderer exiting, and the scratch
+   * file is not removed, so the encode is skipped only when that file is still on disk. `start`
+   * passes the path as `--hdrfile` either way.
+   */
   private async hdrPath(): Promise<string> {
     if (app.settings.hdri) return app.settings.hdri
     const env = app.viewer?.scene.environment as THREE.DataTexture | null
     if (!env) throw new Error('No environment to send')
-    return this.write('studio.hdr', encodeHdr(env))
+    const name = `env-${env.uuid}.hdr`
+    const path = `${await this.dir()}/${name}`
+    if (path === this.lastHdr) {
+      try {
+        const entries = await invoke<{ name: string; isDir: boolean }[]>('list_dir', { path: await this.dir() })
+        if (entries.some((e) => e.name === name && !e.isDir)) return path
+      } catch {
+        // unreadable scratch folder: write the file again
+      }
+    }
+    return this.write(name, encodeHdr(env))
   }
 
   private async exportGlb(): Promise<{ path: string; identity: RtxIdentity; hiddenIds: string[]; textureBytes: number }> {

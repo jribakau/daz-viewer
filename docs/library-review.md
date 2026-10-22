@@ -29,15 +29,6 @@ code until the benchmark measures them.
 
 ### Bugs found
 
-- **RTX ignores a DAZ lighting preset's environment** — S. `RtxState.hdrPath` writes the built-in
-  studio to the same `studio.hdr` on every `pushLook` (an encode per exposure change), so a
-  preset's HDR, which doesn't set `settings.hdri`, never changes the path and is never sent.
-  Key the file on the environment texture.
-- **GPU memory leak** — S. `disposeObject` and `Wardrobe`'s `disposeMaterials` walk only the
-  material slots, so textures that only node graphs use (PBRSkin detail and makeup, hair and skin
-  tints) are never freed and keep counting against the streaming budget. `texturesOf` in
-  `TextureStreamer.ts` already walks node graphs. A cancelled load leaks the same way (one
-  skin tint map per aborted figure load).
 - **Installs can leave orphaned files** — S. `commit` in `installer.rs` writes the package record
   after every file is placed; a failure midway leaves files Uninstall can't find.
 - **Settings can be lost** — S. `set_settings` writes in place, and `get_settings` falls back to
@@ -205,6 +196,8 @@ Measured on 4 cores unless noted; details are in the commit messages.
 | `write_file` | Runs on a blocking worker, not the main thread | — |
 | Overlapping loads | Model loads run one at a time (`LoadQueue`, `loadQueue.ts`): library picks, drops, scene files and wears wait their turn instead of racing, and the busy overlay clears when the last is done. A load that replaces the model (a non-`.duf` file, a scene, Shift-click) cancels everything running or waiting before it through an `AbortSignal` in `LoadRequest`: `loadModel`, `loadDson` and `Wardrobe.wear` stop at their checkpoints, free what they built and never reach the viewer. A scene file stops applying when another model was opened meanwhile | Real loaders in headless Chromium: figure loads aborted at 0–2000 ms all reject with `AbortError`; wears aborted before they attach leave the figure untouched |
 | Interrupted cache writes | `write_entry`'s leftover `*.tmp<pid>` files, which nothing counted, evicted or cleared, are swept when the cache opens and on Clear (`TexCache::sweep_tmp`); only ones older than ten minutes, since another instance may be writing | — |
+| Node-graph texture disposal | `materialTextures` walks map slots, node graphs and the material's Surface. The detail normal lives in a shader-function closure, and a skin translucency map is never copied to a slot, so neither showed up in the graph. `disposeObject` and `Wardrobe`'s `disposeMaterials` now free those, plus makeup, weight and roughness maps and hair translucency tints; a map used twice is freed once, and freed textures leave the streaming registry | — |
+| RTX lighting-preset environment | `RtxState.hdrPath` still passes a chosen `settings.hdri` through untouched. Every other environment is written to `env-${uuid}.hdr` (the built-in studio keeps one texture uuid; each `loadEnvironment` makes a new one) and encoded only when that path isn't the one already sent or the scratch file is gone. A DAZ lighting preset's HDR therefore changes `hdrfile`, and an exposure edit doesn't re-encode. `start` still passes the path as `--hdrfile` when the encode is skipped | — |
 
 ---
 

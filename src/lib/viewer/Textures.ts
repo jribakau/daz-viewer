@@ -5,6 +5,7 @@
 import * as THREE from 'three/webgpu'
 import { decodeTiff } from '../workers/decode'
 import { FolderSource, type AssetSource } from '../ipc'
+import { surfaceOf } from '../materials/surface'
 
 export interface LoadContext {
   manager: THREE.LoadingManager
@@ -450,14 +451,58 @@ const TEXTURE_KEYS = [
   'lightMap',
 ] as const
 
+type NodeLike = { isNode?: boolean; isTextureNode?: boolean; value?: unknown; getChildren?: () => Iterable<NodeLike> }
+
+const addTex = (found: Set<THREE.Texture>, t: THREE.Texture | null | undefined) => {
+  if (t?.isTexture) found.add(t)
+}
+
+/**
+ * Maps the material's Surface holds. The detail normal lives in a shader function's closure, so
+ * the node walk never sees it, and a skin's translucency map is not copied onto a slot. Both are
+ * tracked by the streamer from the moment they load.
+ */
+function addSurfaceTextures(found: Set<THREE.Texture>, material: THREE.Material) {
+  const s = surfaceOf(material)
+  if (!s) return
+  addTex(found, s.base.map)
+  addTex(found, s.opacity.map)
+  addTex(found, s.normal?.map)
+  addTex(found, s.bump?.map)
+  addTex(found, s.glossy.roughness.map)
+  addTex(found, s.dual?.lobe1.map)
+  addTex(found, s.dual?.lobe2.map)
+  addTex(found, s.metallic.map)
+  addTex(found, s.emission?.color.map)
+  addTex(found, s.translucency?.map)
+  addTex(found, s.translucency?.subsurface?.scatterMap)
+  addTex(found, s.detail?.map)
+  addTex(found, s.detail?.weightMap)
+  addTex(found, s.detail?.roughnessMap)
+  addTex(found, s.makeup?.map)
+  addTex(found, s.makeup?.weightMap)
+}
+
+/**
+ * Textures a material samples: its map slots, textures in its node graph, and the maps on its
+ * Surface. PBRSkin detail and makeup (weight and roughness maps included), a hair translucency
+ * tint and a skin translucency map are among them. A map referenced twice is listed once.
+ * Disposal walks this, so those maps leave the GPU and the streaming budget with the material.
+ */
 export function materialTextures(material: THREE.Material): THREE.Texture[] {
-  const out: THREE.Texture[] = []
+  const found = new Set<THREE.Texture>()
   const m = material as unknown as Record<string, unknown>
-  for (const key of TEXTURE_KEYS) {
-    const t = m[key]
-    if (t && (t as THREE.Texture).isTexture) out.push(t as THREE.Texture)
+  for (const key of TEXTURE_KEYS) addTex(found, m[key] as THREE.Texture | null)
+  const seen = new Set<NodeLike>()
+  const walk = (n: NodeLike) => {
+    if (seen.has(n)) return
+    seen.add(n)
+    if (n.isTextureNode && (n.value as THREE.Texture | undefined)?.isTexture) found.add(n.value as THREE.Texture)
+    if (n.getChildren) for (const child of n.getChildren()) walk(child)
   }
-  return out
+  for (const [key, v] of Object.entries(m)) if (key.endsWith('Node') && (v as NodeLike | null)?.isNode) walk(v as NodeLike)
+  addSurfaceTextures(found, material)
+  return [...found]
 }
 
 export function forEachMaterial(root: THREE.Object3D, fn: (m: THREE.Material, mesh: THREE.Mesh) => void) {
