@@ -40,7 +40,9 @@ beforeEach(async () => {
     await sleep(EXPORT_MS)
     return { path: 'scene.glb', identity: identity(), hiddenIds: [], textureBytes: 0 }
   }
-  r.set = async () => sleep(LOAD_MS)
+  r.set = async () => {
+    await sleep(LOAD_MS)
+  }
   r.pushAll = async () => {}
   r.call = async () => JSON.stringify({ nodes: [] })
   ;(app as unknown as { viewer: unknown }).viewer = { model: { root: new THREE.Group() }, animator: { hasClips: false, state: { current: -1 } } }
