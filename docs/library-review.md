@@ -60,9 +60,9 @@ code until the benchmark measures them.
 
 ### RTX mode
 
-- **Stills converge slower than the GPU could** — S. `FrameStream::onUpdate` paces every mode to
-  60 fps, and OptiX with `optixAutoDenoiseInterval 1` denoises (and waits for the queue) every
-  frame. Lift the pacing while refining; denoise on a growing interval.
+- **OptiX denoises every frame at interval 1** — S. `optixAutoDenoiseInterval 1` denoises (and
+  waits for the queue) every frame. Denoise on a growing interval while refining. Not tried: the
+  development machine has no NVIDIA GPU.
 - **Adding an item rebuilds every acceleration structure** — M, a few days. `eMergeAppend`
   re-creates every vertex buffer and BLAS. Existing render-primitive ids are stable across a
   merge, so an incremental mode can build buffers and BLAS for the new primitives only (skin and
@@ -177,6 +177,7 @@ Measured on 4 cores unless noted; details are in the commit messages.
 | One store per load | `loadEnv` makes the load's `DsonStore` (`LoadRequest.store`); the wearable check, `loadDson` and the post-load add-ons read through it, so a scene's `.duf` is fetched and parsed once per load, not two or three times | `test/loaders/dsonStoreShared.test.ts` (fails without the change). The time saved was not measured |
 | Morphs folder listing | `listFiles` (`loaders/dson/listing.ts`) reuses a folder's listing for two minutes, so loads that follow don't walk thousands of morph files again; an install or uninstall clears it; a failed walk is not kept | `test/loaders/listing.test.ts`. The walk's real duration was not measured. Morphs installed by another program show up within the two minutes, not at once |
 | Morph panel | Flat rows (`morphList.ts`) windowed with `gridWindow` as one column: a group heading or a slider is 32 px, only the rows in view are mounted; "Show more" and its cap are gone, so a search finds every match (it stopped at 150 before); search, "active only" and scroll position live in `morphUi` and survive a visit to another tab | `test/morphList.test.ts`, and a browser check with 3,000 morphs: 18–25 rows in the DOM at any scroll, uniform 32 px rows (a slider is 28 px), the end reachable, 429 of 429 search matches, state restored on return. The real app's Sidebar was not run |
+| Stills converge faster (renderer) | While the path tracer accumulates a still (`GltfRenderer::isRefiningStill`) and a stream client is connected, `FrameStream` no longer sleeps to 60 fps; it copies out only the frames the stream is due (`frame_pacing.hpp`). Without a client the 10 fps cap stays | `FramePacing` tests (6, in `vk_gltf_renderer_tests`); a smoke run on lavapipe still streams (99 rendered, 97 sent, JPEG served). The speed-up itself was **not measured**: the software GPU can't exceed the 60 fps cap, and a one-triangle scene made the renderer exit silently |
 | Edits during an RTX reload | Held and replayed against the new scene (`RtxSync.pause`), instead of dropped | — |
 | RTX export texture lookups | Every material's texture slots resolved at once (`beforeParse`), not one round trip at a time | — |
 | `write_file` | Runs on a blocking worker, not the main thread | — |
