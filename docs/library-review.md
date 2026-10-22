@@ -55,9 +55,6 @@ code until the benchmark measures them.
 - **Path trace mode rebuilds during a drag** — M–L. Each pause runs `PathTrace.setScene` (a new
   tracer, every BVH again) and the view falls back to raster meanwhile. Rebuild at drag end, and
   refit (see `MeshBVH.refit()` below).
-- **The morph panel** — M. Not virtualized ("Show more" adds 300 sliders), and `Sidebar.svelte`
-  remounts it on every tab switch, losing filter and scroll. Reuse `virtualGrid.ts` as a list and
-  keep its state in `app`.
 - **glTF / FBX morphs with normal deltas rebuild in full** — M. `MorphSet.flush` takes the
   `rebuild()` path every tick; `REBUILD_EVERY` also forces one mid-drag.
 
@@ -179,6 +176,7 @@ Measured on 4 cores unless noted; details are in the commit messages.
 | Parsed library files kept between loads | `.dsf` documents (Genesis base meshes, morphs, rigs) are shared by every `DsonStore` through a 256 MiB least-recently-used cache keyed by the file's URL (`parse.ts`); `.duf` files are not kept; `clearDsonCache` runs when an install or uninstall changes the library | `test/loaders/dsonCache.test.ts` (parse counts with a mocked worker). The time saved on a real character swap was not measured |
 | One store per load | `loadEnv` makes the load's `DsonStore` (`LoadRequest.store`); the wearable check, `loadDson` and the post-load add-ons read through it, so a scene's `.duf` is fetched and parsed once per load, not two or three times | `test/loaders/dsonStoreShared.test.ts` (fails without the change). The time saved was not measured |
 | Morphs folder listing | `listFiles` (`loaders/dson/listing.ts`) reuses a folder's listing for two minutes, so loads that follow don't walk thousands of morph files again; an install or uninstall clears it; a failed walk is not kept | `test/loaders/listing.test.ts`. The walk's real duration was not measured. Morphs installed by another program show up within the two minutes, not at once |
+| Morph panel | Flat rows (`morphList.ts`) windowed with `gridWindow` as one column: a group heading or a slider is 32 px, only the rows in view are mounted; "Show more" and its cap are gone, so a search finds every match (it stopped at 150 before); search, "active only" and scroll position live in `morphUi` and survive a visit to another tab | `test/morphList.test.ts`, and a browser check with 3,000 morphs: 18–25 rows in the DOM at any scroll, uniform 32 px rows (a slider is 28 px), the end reachable, 429 of 429 search matches, state restored on return. The real app's Sidebar was not run |
 | Edits during an RTX reload | Held and replayed against the new scene (`RtxSync.pause`), instead of dropped | — |
 | RTX export texture lookups | Every material's texture slots resolved at once (`beforeParse`), not one round trip at a time | — |
 | `write_file` | Runs on a blocking worker, not the main thread | — |
