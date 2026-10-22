@@ -18,7 +18,8 @@ import * as THREE from 'three/webgpu'
 import type { LoadRequest, RawLoad } from '../index'
 import type { LoadContext } from '../../viewer/Textures'
 import type { AssetSource } from '../../ipc'
-import { FolderSource, findFiles } from '../../ipc'
+import { FolderSource } from '../../ipc'
+import { listFiles } from './listing'
 import { disposeObject, loadCachedTexture, releasePlaceholder, setPlaceholder } from '../../viewer/Textures'
 import { initialTextureSize, trackTexture } from '../../viewer/TextureStreamer'
 import { sceneLighting } from './emission'
@@ -641,7 +642,7 @@ export async function loadDson(req: LoadRequest, ctx: LoadContext): Promise<RawL
     const base = figureFiles[0].split('/').slice(0, -1).join('/')
     try {
       progress('Indexing morphs')
-      const perDir = await Promise.all(library.dirs.map((d) => findFiles(d, `${base}/Morphs`, ['.dsf'])))
+      const perDir = await Promise.all(library.dirs.map((d) => listFiles(d, `${base}/Morphs`, ['.dsf'])))
       const found = [...new Set(perDir.flat())]
       morphFiles = found
       for (const f of found) {
@@ -762,7 +763,7 @@ export async function loadDson(req: LoadRequest, ctx: LoadContext): Promise<RawL
       const dir = `${defFile.split('/').slice(0, -1).join('/')}/Morphs`
       let p = listed.get(dir)
       if (!p) {
-        p = Promise.all(library.dirs.map((d) => findFiles(d, dir, ['.dsf']).catch(() => [] as string[]))).then((per) => {
+        p = Promise.all(library.dirs.map((d) => listFiles(d, dir, ['.dsf']).catch(() => [] as string[]))).then((per) => {
           const out = new Map<string, string>()
           for (const f of per.flat()) out.set(f.split('/').pop()!.replace(/\.dsf$/i, '').toLowerCase(), f)
           return out

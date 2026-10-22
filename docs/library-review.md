@@ -38,7 +38,6 @@ code until the benchmark measures them.
 - **Add-ons and a scene's items go on one at a time** — M. `wearPostLoadAddons` and `applyScene`
   wear each item with a full `loadModel` in turn. Build them in parallel and attach in order; set
   a scene's dials before its items, which are otherwise fitted twice.
-- **The Morphs folder listing is repeated per figure load** — S. Each figure load lists the same folders again.
 - **Two figures in memory at the switch** — S–M. The old model goes in `setModel`, after the new
   one is built; the mesh worker's subdivision state is freed only by its `FinalizationRegistry`,
   and the store's cached documents keep their bulk tables. Release the worker state in
@@ -179,6 +178,7 @@ Measured on 4 cores unless noted; details are in the commit messages.
 | Path tracer data of the old model | `setModel` releases `pathTrace` (bakes, BVHs, atlas, and the atlas's share of the texture budget) when the view is in raster mode and not building; path tracing re-captures on its own | `test/viewer/releasePathTrace.test.ts`. The memory freed was not measured. A tracer released during a build in raster mode is not handled: it stays until the next switch |
 | Parsed library files kept between loads | `.dsf` documents (Genesis base meshes, morphs, rigs) are shared by every `DsonStore` through a 256 MiB least-recently-used cache keyed by the file's URL (`parse.ts`); `.duf` files are not kept; `clearDsonCache` runs when an install or uninstall changes the library | `test/loaders/dsonCache.test.ts` (parse counts with a mocked worker). The time saved on a real character swap was not measured |
 | One store per load | `loadEnv` makes the load's `DsonStore` (`LoadRequest.store`); the wearable check, `loadDson` and the post-load add-ons read through it, so a scene's `.duf` is fetched and parsed once per load, not two or three times | `test/loaders/dsonStoreShared.test.ts` (fails without the change). The time saved was not measured |
+| Morphs folder listing | `listFiles` (`loaders/dson/listing.ts`) reuses a folder's listing for two minutes, so loads that follow don't walk thousands of morph files again; an install or uninstall clears it; a failed walk is not kept | `test/loaders/listing.test.ts`. The walk's real duration was not measured. Morphs installed by another program show up within the two minutes, not at once |
 | Edits during an RTX reload | Held and replayed against the new scene (`RtxSync.pause`), instead of dropped | — |
 | RTX export texture lookups | Every material's texture slots resolved at once (`beforeParse`), not one round trip at a time | — |
 | `write_file` | Runs on a blocking worker, not the main thread | — |
