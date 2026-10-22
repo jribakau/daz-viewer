@@ -8,6 +8,7 @@
 //! so uninstalling removes exactly those (unless another package also installed them).
 //! Extraction runs bsdtar (Windows ships it as `System32\tar.exe`) or 7-Zip.
 
+use crate::refcache::RefCache;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -15,7 +16,7 @@ use std::fs;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const ARCHIVE_EXT: &[&str] = &["zip", "rar", "7z", "tar", "tgz", "gz", "bz2", "xz"];
@@ -356,21 +357,42 @@ fn remove_package(store: &Store, records: &[Package], pkg: &Package) -> Result<(
 /// Library files that the package's `.duf` files reference but no content folder in `dirs`
 /// has, e.g. the base figure from a Starter Essentials pack. Sorted, library-relative.
 pub fn missing_dependencies(pkg: &Package, library: &Path, dirs: &[PathBuf]) -> Vec<String> {
-    // every .duf is read and most are gunzipped: spread over the cores
-    let refs: BTreeSet<String> = pkg
-        .files
-        .par_iter()
-        .filter(|f| f.to_lowercase().ends_with(".duf"))
-        .map(|rel| duf_references(&library.join(rel)))
-        .reduce(BTreeSet::new, |mut a, b| {
-            a.extend(b);
-            a
-        });
+    let refs = package_references(pkg, library);
     let own: HashSet<String> = pkg.files.iter().map(|f| f.to_lowercase()).collect();
-    refs.into_par_iter()
+    refs.par_iter()
+        .cloned()
         .filter(|r| !own.contains(&r.to_lowercase()))
         .filter(|r| safe_rel(r).is_some_and(|r| !dirs.iter().any(|d| d.join(&r).is_file())))
         .collect()
+}
+
+fn refs_cache() -> &'static RefCache {
+    static REFS: OnceLock<RefCache> = OnceLock::new();
+    REFS.get_or_init(RefCache::default)
+}
+
+/// What the package's `.duf` files refer to, read once per package and kept (refcache.rs): the
+/// check runs for every package after each install and uninstall, and reading is what it costs.
+/// A package installed again has a new `installed_at`, so its files are read again; another
+/// library folder is another key.
+fn package_references(pkg: &Package, library: &Path) -> Arc<BTreeSet<String>> {
+    refs_cache().get_or_compute(&pkg.id, &format!("{}|{}|{}", library.display(), pkg.installed_at, pkg.files.len()), || {
+        // every .duf is read and most are gunzipped: spread over the cores
+        pkg.files
+            .par_iter()
+            .filter(|f| f.to_lowercase().ends_with(".duf"))
+            .map(|rel| duf_references(&library.join(rel)))
+            .reduce(BTreeSet::new, |mut a, b| {
+                a.extend(b);
+                a
+            })
+    })
+}
+
+/// Drops what was kept for packages that are no longer installed.
+pub fn forget_uninstalled(installed: &[Package]) {
+    let ids: HashSet<String> = installed.iter().map(|p| p.id.clone()).collect();
+    refs_cache().retain(&ids);
 }
 
 /// The library files a .duf (gzipped or not) refers to, as library paths; none when it can't be read.
@@ -679,6 +701,14 @@ mod tests {
         );
         // with no content folders at all, what the package itself installs still doesn't count
         assert_eq!(missing_dependencies(&pkgs[0], &store.library(), &[]).len(), 2);
+        // what the files refer to is kept: with one gone from disk the answer stands, and only the
+        // folders are looked at again
+        fs::remove_file(store.library().join("People/Genesis 9/Hair/Buns/Buns Color.duf")).unwrap();
+        assert_eq!(missing_dependencies(&pkgs[0], &store.library(), &[]).len(), 2);
+        let genesis = store.library().join("data/DAZ 3D/Genesis 9/Base");
+        fs::create_dir_all(&genesis).unwrap();
+        fs::write(genesis.join("Genesis9.dsf"), "{}").unwrap();
+        assert_eq!(missing_dependencies(&pkgs[0], &store.library(), &[store.library()]), vec!["data/Vendor/Shared/Morph.dsf".to_string()]);
     }
 
     #[test]

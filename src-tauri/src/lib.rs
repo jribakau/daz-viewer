@@ -1,6 +1,7 @@
 pub mod installer;
 mod library;
 mod protocol;
+mod refcache;
 mod rtx;
 mod settings_file;
 pub mod texcache;
@@ -271,8 +272,9 @@ async fn assets_missing(app: AppHandle, dirs: Vec<String>) -> Result<HashMap<Str
     tauri::async_runtime::spawn_blocking(move || {
         let library = store.library();
         let dirs: Vec<PathBuf> = dirs.iter().map(PathBuf::from).collect();
-        store
-            .list()
+        let packages = store.list();
+        installer::forget_uninstalled(&packages);
+        packages
             .par_iter()
             .map(|p| (p.id.clone(), installer::missing_dependencies(p, &library, &dirs)))
             .filter(|(_, m)| !m.is_empty())
