@@ -33,10 +33,6 @@ code until the benchmark measures them.
   studio to the same `studio.hdr` on every `pushLook` (an encode per exposure change), so a
   preset's HDR, which doesn't set `settings.hdri`, never changes the path and is never sent.
   Key the file on the environment texture.
-- **GPU memory leak** — S. `disposeObject` and `Wardrobe`'s `disposeMaterials` walk only the
-  material slots, so textures that only node graphs use (PBRSkin detail and makeup, hair and skin
-  tints) are never freed and keep counting against the streaming budget. `texturesOf` in
-  `TextureStreamer.ts` already walks node graphs.
 - **Overlapping loads race** — M. Only the Open button checks `app.busy`; Library picks and drops
   call `runLoad` directly, so the last load to finish wins and the first one's `finally` clears
   the busy state. A load generation token with an `AbortSignal` through `LoadRequest`, and wears
@@ -207,6 +203,7 @@ Measured on 4 cores unless noted; details are in the commit messages.
 | RTX export texture lookups | Every material's texture slots resolved at once (`beforeParse`), not one round trip at a time | — |
 | `write_file` | Runs on a blocking worker, not the main thread | — |
 | Interrupted cache writes | `write_entry`'s leftover `*.tmp<pid>` files, which nothing counted, evicted or cleared, are swept when the cache opens and on Clear (`TexCache::sweep_tmp`); only ones older than ten minutes, since another instance may be writing | — |
+| Node-graph texture disposal | `materialTextures` walks map slots, node graphs and the material's Surface. The detail normal lives in a shader-function closure, and a skin translucency map is never copied to a slot, so neither showed up in the graph. `disposeObject` and `Wardrobe`'s `disposeMaterials` now free those, plus makeup, weight and roughness maps and hair translucency tints; a map used twice is freed once, and freed textures leave the streaming registry | — |
 
 ---
 
