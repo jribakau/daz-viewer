@@ -3,6 +3,8 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
+import { buildMaterial } from '../../src/lib/loaders/dson/materials'
+import { channels, stubTextures } from '../materials/describe'
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => undefined), isTauri: () => false, convertFileSrc: (p: string) => p }))
 
@@ -44,7 +46,7 @@ beforeEach(async () => {
     await sleep(LOAD_MS)
   }
   r.pushAll = async () => {}
-  r.call = async () => JSON.stringify({ nodes: [] })
+  r.call = async (_tool, args) => JSON.stringify({ nodes: [], results: ((args as { ops?: unknown[] }).ops ?? []).map(() => ({ ok: true })) })
   ;(app as unknown as { viewer: unknown }).viewer = { model: { root: new THREE.Group() }, animator: { hasClips: false, state: { current: -1 } } }
   rtx.running = true
   rtx.liveSync = true
@@ -74,4 +76,30 @@ describe('a dial drag and the RTX reload', () => {
       expect(reloads[0] - t0).toBeGreaterThanOrEqual(dragEnd)
     })
   }
+})
+
+describe('a material preset and the RTX reload', () => {
+  const tex = stubTextures()
+  const shirt = (roughness: number, image = '/T/ShirtD.jpg') =>
+    buildMaterial('Shirt', channels([['Base Color', [0.8, 0.8, 0.9], image], ['Glossy Roughness', roughness]]), tex)
+
+  async function apply(sameImages: boolean, image?: string) {
+    const from = shirt(0.7)
+    const to = shirt(0.2, image)
+    const identity = { nodes: new Set<string>(), materials: new Set([from.uuid]), geometries: new Set<string>(), vertices: new Map(), sunId: null, floorId: null, floorMaterialId: null }
+    await rtx.sync.attach(app.viewer!, identity, [])
+    reloads.length = 0
+    edits.emit({ type: 'swapped', pairs: [{ from, to, sameImages }] })
+    await vi.advanceTimersByTimeAsync(30_000)
+    return reloads.length
+  }
+
+  it('does not reload the scene for a preset that changes numbers', async () => {
+    // the whole scene exported again took EXPORT_MS + LOAD_MS for every preset before
+    expect(await apply(true)).toBe(0)
+  })
+
+  it('reloads once for a preset that changes an image', async () => {
+    expect(await apply(false, '/T/OtherD.jpg')).toBe(1)
+  })
 })

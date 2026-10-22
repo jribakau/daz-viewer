@@ -15,6 +15,8 @@
 import * as THREE from 'three/webgpu'
 import { edits, type Edit } from '../state/edits'
 import { liveMaterial } from './material'
+import { bakedSignature, surfaceFor, toGltf } from './gltf'
+import { physicalEmission } from '../loaders/dson/emission'
 import { sunRadiusKm, type RtxIdentity } from './export'
 import type { Viewer } from '../viewer/Viewer'
 
@@ -79,6 +81,15 @@ export function changedVertices(aPos: Float32Array, bPos: Float32Array, aNrm: Fl
   return out.slice(0, count)
 }
 
+/** Whether two DAZ surfaces bake the same into their images, so one can take the other's place live. */
+function sameBakes(a: THREE.Material, b: THREE.Material): boolean {
+  const sa = surfaceFor(a)
+  const sb = surfaceFor(b)
+  if (!sa || !sb) return false
+  const sig = (m: THREE.Material, s: NonNullable<typeof sa>) => bakedSignature(toGltf(s, { target: 'rtx', emission: physicalEmission(m) }))
+  return sig(a, sa) === sig(b, sb)
+}
+
 /** The skin's inverse bind matrices as the export wrote them: bone inverse times bind matrix (GLTFExporter), column-major. */
 function skinOp(mesh: THREE.SkinnedMesh): Op {
   const sk = mesh.skeleton
@@ -113,6 +124,8 @@ export class RtxSync {
   private sparse = true
   /** The renderer takes new inverse bind matrices (set_skin); off for a renderer that predates it, which re-exports instead. */
   private skins = true
+  /** Materials that replaced one the renderer has (a preset): viewer uuid -> the id the renderer knows it by. */
+  private alias = new Map<string, string>()
   /** The mesh each set_vertices op was made for, to resend it in full when the renderer refuses. */
   private opMesh = new WeakMap<Op, THREE.Mesh>()
   /** Edits made while a re-export runs (pause), replayed against the scene it produces. */
@@ -172,6 +185,7 @@ export class RtxSync {
     this.viewer = null
     this.identity = null
     this.held = null
+    this.alias.clear()
   }
 
   /**
@@ -200,13 +214,29 @@ export class RtxSync {
     switch (e.type) {
       case 'material':
         for (const m of e.materials) {
-          if (!id.materials.has(m.uuid)) {
+          const rid = this.alias.get(m.uuid) ?? m.uuid
+          if (!id.materials.has(rid)) {
             if (this.unknown(`material ${m.name} is new`)) return
             continue
           }
-          this.queue(`mat:${m.uuid}`, () => ({ op: 'set_material', id: m.uuid, material: liveMaterial(m) }))
+          this.queue(`mat:${rid}`, () => ({ op: 'set_material', id: rid, material: liveMaterial(m) }))
         }
         break
+      case 'swapped': {
+        // a preset made new materials. Where the images are the same and nothing baked into them
+        // changed, the renderer takes the new numbers under the old material's id
+        const live = e.pairs.map((p) => ({ ...p, rid: this.alias.get(p.from.uuid) ?? p.from.uuid })).filter((p) => id.materials.has(p.rid))
+        if (live.length !== e.pairs.length || !live.every((p) => p.sameImages && sameBakes(p.from, p.to))) {
+          this.adding = false
+          this.structure('a material preset changed images')
+          return
+        }
+        for (const p of live) {
+          this.alias.set(p.to.uuid, p.rid)
+          this.queue(`mat:${p.rid}`, () => ({ op: 'set_material', id: p.rid, material: liveMaterial(p.to) }))
+        }
+        break
+      }
       case 'visibility':
         for (const o of e.objects) {
           if (!id.nodes.has(o.uuid)) {

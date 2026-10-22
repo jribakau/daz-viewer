@@ -35,6 +35,11 @@ export type Edit =
   | { type: 'adding' }
   /** These objects joined the scene (worn items put on); a copy can take just them. */
   | { type: 'added'; objects: THREE.Object3D[] }
+  /**
+   * Materials were replaced by new ones (a material preset). `sameImages`: the new one uses the
+   * images the old one did, so a copy of the scene can take the new numbers under the old id.
+   */
+  | { type: 'swapped'; pairs: { from: THREE.Material; to: THREE.Material; sameImages: boolean }[] }
   /** Something only a fresh export can carry: new material objects, textures, added objects. */
   | { type: 'structure' }
 

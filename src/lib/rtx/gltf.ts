@@ -401,6 +401,30 @@ const LIVE_EXTENSIONS = [
  * The material as a live edit: factors only, with texture slots left out (the renderer keeps the
  * textures it loaded) and absent extensions set to null so switching one off reaches it.
  */
+/**
+ * What the material's texture slots ask the cooker to bake into its images: each slot's operation,
+ * its factors, makeup, bump strength and transform, with the textures themselves left out. Two
+ * materials of the same images whose signatures agree have the same cooked images, so a live
+ * `set_material` (which never carries textures) can stand in for a new export; where they differ,
+ * a colour or a strength is part of an image and only an export gets it right.
+ */
+export function bakedSignature(m: GltfMaterial): string {
+  const slots: unknown[] = []
+  const walk = (v: unknown, path: string) => {
+    if (Array.isArray(v)) v.forEach((x, i) => walk(x, `${path}[${i}]`))
+    else if (v && typeof v === 'object') {
+      const o = v as Record<string, unknown>
+      if ('slot' in o) {
+        slots.push([path, o.slot, o.texCoord, o.extensions])
+        return
+      }
+      for (const [k, x] of Object.entries(o)) walk(x, `${path}.${k}`)
+    }
+  }
+  walk(m, '')
+  return JSON.stringify(slots, (_k, v) => (v?.isTexture ? 'texture' : v?.isColor ? v.getHex() : v))
+}
+
 export function forLive(m: GltfMaterial): GltfMaterial {
   const strip = (v: unknown): unknown => {
     if (Array.isArray(v)) return v.map(strip)

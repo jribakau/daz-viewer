@@ -463,7 +463,8 @@ export function setItemVisible(item: WornItem, visible: boolean) {
 async function applyItemPreset(wardrobe: Wardrobe, name: string, doc: Parameters<Wardrobe['applyPreset']>[0], file: string, env: LoadEnv, kind: string) {
   app.busy = `Applying ${name}`
   const r = await wardrobe.applyPreset(doc, file, env)
-  if (r.materials) wardrobeChanged()
+  // new materials: the RTX copy takes them live when it can (same images), else exports again
+  if (r.materials) wardrobeChanged(r.swaps.length ? [{ type: 'swapped', pairs: r.swaps }] : undefined)
   else app.bump()
   // the rest is bone channels: a pose for the figure
   if (r.pose.length) return applyPosePreset(name, { scene: { animations: r.pose } })

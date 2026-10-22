@@ -55,6 +55,8 @@ export interface PresetResult {
   morphs: number
   /** Animations left for the pose rig: bone channels of the figure. */
   pose: Json[]
+  /** The materials the preset replaced, each with its new one, and whether they use the same images. */
+  swaps: { from: THREE.Material; to: THREE.Material; sameImages: boolean }[]
 }
 
 let nextId = 1
@@ -302,6 +304,7 @@ export class Wardrobe {
 
     // materials
     let materials = 0
+    const swaps: PresetResult['swaps'] = []
     if (matEdits.length) {
       const images = new Map<string, string>()
       collectImages(doc, images)
@@ -346,6 +349,8 @@ export class Wardrobe {
               resolveEmission(m, old, this.model.root)
               perOld.set(names[i], m)
               materials++
+              // an image changes only through an image_file edit: the rest are numbers
+              swaps.push({ from: old, to: m, sameImages: ![...chans.values()].some((c) => 'image_file' in c) })
             }
             replaced.add(old)
             changed = true
@@ -367,7 +372,7 @@ export class Wardrobe {
     }
     const pose = selection === null ? rest : []
     if (pose.length) hit.add(null)
-    return { targets: [...hit], materials, morphs, pose }
+    return { targets: [...hit], materials, morphs, pose, swaps }
   }
 
   /** The figure's own meshes: everything under the figure that no worn item owns. */
