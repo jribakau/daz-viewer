@@ -62,6 +62,32 @@ renderer built with `-DUSE_SOFTWARE_VULKAN=ON`, which leaves out the barycentric
 view needs. On lavapipe a frame takes about a second, and an MCP call waits for the frame in
 flight: the renderer's times are good for comparing the two ways, not as figures.
 
+## The gate
+
+A run can be judged instead of just read. `--save` snapshots a tree's medians and final images;
+`--check` runs again and compares, exiting non-zero when anything got worse.
+
+```sh
+pnpm bench --save bench/.baseline                # snapshot the working tree (do this on master)
+pnpm bench --check bench/.baseline               # judge the working tree against it
+pnpm bench --ref origin/master --check           # no snapshot: judge against master in one run
+pnpm bench --check bench/.baseline --margin 1.5  # a noisier machine: widen every time margin
+```
+
+Each number is judged by what it is (`bench/gate.mjs`, `ruleFor`):
+
+- **Times** (load, first frame, slider latency) fail only when worse by a relative margin *and* an
+  absolute floor, so a 0.2 ms metric cannot fail on jitter and a 3 s one cannot slip by 10%.
+- **Bytes, texture memory and request counts** do not depend on the machine: a 2% margin.
+- **Page errors** must be zero.
+- **Images** are compared pixel by pixel. The software rasterizer is deterministic, so a picture
+  that moved moved because the change altered what is drawn. With `--rtx`, putting the shirt on by
+  merge and by reload must also give the same picture.
+
+The verdict is printed and written to `bench/.out/gate.md`. A baseline from a different GPU
+adapter is warned about: times are only comparable on the same machine. Keep baselines local
+(`bench/.baseline` is ignored); an intended visual change is accepted by saving a new one.
+
 ## What the numbers mean
 
 | Row | Measured as |

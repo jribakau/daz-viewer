@@ -26,4 +26,5 @@ vite.config.ts.timestamp-*
 /test/fixtures/heavy-library
 
 bench/.out/
+bench/.baseline/
 .bench-page/
