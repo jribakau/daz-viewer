@@ -102,15 +102,34 @@ seen running (no NVIDIA GPU here), so the visual claims are *Not verified*. Roug
   a whole one). The effect grows with how far the surface turns from the loaded shape, so a big
   proportion change shows it most, in normal-mapped detail and in hair anisotropy.
 - **Motion vectors for deforming meshes** — M, in the renderer. *Checked, with a correction:*
-  `docs/denoising.md` already records the gap (positions are overwritten in place with no previous
-  copy). But a posed figure under a plain orbit has no deformation motion, and the camera's
-  motion vector is correct for it, so this does not explain ghosting on a plain orbit; it shows
-  when the pose, a shape dial or an animation moves the surface, which is also when the skin and hair
-  cards follow it. The cost is more than one write: a previous-position buffer for each deforming
-  primitive (12 bytes a vertex), a copy or ping-pong around the skin, morph and vertex-upload writes,
-  and three extra position reads in the hit shader for those primitives, applied like
-  `prevRenderNodeObjectToWorld`. No extra rays. The rasterizer shares the limit. Look for the cause of
-  orbit ghosting elsewhere first (the alpha hash, see Done, and the history item above).
+  `docs/denoising.md` already records the gap (skin, morph and `set_vertices` overwrite
+  `vb.position` in place, and nothing keeps the previous frame). A posed figure under a plain orbit
+  or dolly has no deformation motion, and the camera vector is already correct (`prevMVP` against
+  `viewProjMatrix`, with `firstHitPosPrev = hit.pos` while `dlssInstanceMotionActive` is false), so
+  this does not explain ghosting there. It shows when a pose, a shape dial or a clip moves the
+  surface. A bone pose is invisible to instance motion: `skinning.comp.slang` writes the new
+  positions into `vb.position` while the mesh node's `objectToWorld` stays put. A pose edit moves
+  only bones, which carry no mesh, so `dirtyNodesReachGeometry` is false,
+  `prevRenderNodeObjectToWorld` stays unbound, and the guide takes `firstHitPosPrev = hit.pos`. A
+  playing clip binds it (`animActive`), but the previous and current `objectToWorld` of the mesh
+  node match, so the skinned point gets no motion of its own either way. Skinned hair cards share
+  that; a card only
+  parented to a moving bone is already covered. A DAZ dial arrives as `set_vertices` (weights only
+  when the mesh has GPU morph targets). The cost is one copy of `vb.position` before the first
+  writer of the frame — before morph, and before a static `set_vertices` upload, because morph
+  writes the live buffer and skin then reads it — into a side buffer of 12 bytes a vertex
+  (`float3`) for each deforming primitive. A ping-pong of the live buffer would cost more than it
+  saves: the BLAS refit reuses build data holding the fixed vertex address
+  (`renderPrimitiveToAsGeometry`, `cmdUpdateAccelerationStructure`), and the shaders read
+  positions through the scene description's vertex pointers, so both would be rewritten every
+  frame. Three extra position reads, on the
+  primary guide in `gltf_pathtrace.slang` and on the replacement surface in `dlssTraceClearGlass`,
+  transformed by `prevRenderNodeObjectToWorld` when that buffer is bound and by the current
+  `objectToWorld` when it is not. No extra rays. The rasterizer lacks this and also lacks the
+  instance vectors the path tracer has (`vertexMain` multiplies the current position by `prevMVP`).
+  Look for the cause of orbit ghosting elsewhere first: the alpha hash and the missed-frame history
+  reset (both in Done) held the lashes still, but the hair still shimmers in motion and the cause is
+  not found.
 
 ### Library and installer
 
