@@ -129,15 +129,18 @@ describe('WorkerPool pin', () => {
     const first = pool.call('echo', { n: 1 })
     const second = pool.call('echo', { n: 2 })
     const third = pool.call('echo', { n: 3 })
-    expect(made.map((w) => w.messages.length)).toEqual([1, 1, 1, 0])
+    // the fourth client has not been started; make() runs on first use
+    expect(made.map((w) => w.messages.length)).toEqual([1, 1, 1])
     made[1].reply(0, { n: 2 })
     await second
-    // busy is 1, 0, 1. The first client at the minimum is clients[1], not the still-idle clients[3].
-    pool.call('echo', { n: 4 })
-    expect(made.map((w) => w.messages.length)).toEqual([1, 2, 1, 0])
+    // busy is 1, 0, 1, and the not-yet-started client is 0 too. The first minimum is clients[1].
+    const fourth = pool.call('echo', { n: 4 })
+    expect(made).toHaveLength(3)
+    expect(made.map((w) => w.messages.length)).toEqual([1, 2, 1])
     made[0].reply(0, { n: 1 })
+    made[1].reply(1, { n: 4 })
     made[2].reply(0, { n: 3 })
-    await Promise.all([first, third])
+    await Promise.all([first, third, fourth])
   })
 
   it('keeps a mesh key on one client while that client is busier than the others', async () => {
