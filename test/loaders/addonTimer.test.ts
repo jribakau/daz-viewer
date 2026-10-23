@@ -35,6 +35,9 @@ vi.mock('../../src/lib/workers/dson', () => ({
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => undefined), isTauri: () => false, convertFileSrc: (p: string) => p }))
 vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn(), save: vi.fn() }))
+// app.svelte imports Viewer for defaultRaster, and Viewer imports the path tracer. oidn-web's
+// entry imports `./tza` without an extension, which Node cannot resolve. This test never denoises.
+vi.mock('oidn-web', () => ({ initUNetFromURL: () => Promise.resolve(null) }))
 
 const { LoadTimer } = await import('../../src/lib/perf')
 const { DsonStore } = await import('../../src/lib/loaders/dson/parse')

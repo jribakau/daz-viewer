@@ -310,7 +310,8 @@ const ITEM_PRESETS = new Set(['material preset', 'shape preset', 'property prese
  * the first frame (the model shows with placeholders): "first frame" is what the user waited for,
  * "textures" when it is fully dressed. The first frame uploads textures and compiles every
  * material's pipeline. `until` holds the summary open (post-load add-ons) so a stage marked
- * while they run is still in it; a mark after `end()` would be dropped.
+ * while they run is still in it; a mark after `end()` would be dropped. Textures are still
+ * marked when they arrive, not folded into that later stage.
  */
 function timeShown(timer: LoadTimer, textures: Promise<unknown> | undefined, until?: Promise<unknown>) {
   const frame = new Promise<void>((resolve) =>
@@ -321,14 +322,11 @@ function timeShown(timer: LoadTimer, textures: Promise<unknown> | undefined, unt
       }),
     ),
   )
-  // `until` rejects when the load is cancelled; the await in loadNow reports that. This chain only
-  // has to end the summary, so the rejection stops here.
-  void Promise.all([frame, textures, until])
-    .finally(() => {
-      if (textures) timer.mark('textures')
-      timer.end()
-    })
-    .catch(() => {})
+  const dressed = Promise.all([frame, textures]).finally(() => {
+    if (textures) timer.mark('textures')
+  })
+  // rejections are reported by the await in loadNow; this chain only ends the summary
+  void Promise.all([dressed.catch(() => {}), until?.catch(() => {})]).finally(() => timer.end())
 }
 
 /** Shows up to `max` warnings and logs them all. */
