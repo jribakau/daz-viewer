@@ -1,0 +1,12 @@
+{
+  "library": "$DAZ_LIBRARY",
+  "steps": [
+    {
+      "load": "People/Genesis 9/Characters/Mirel.duf"
+    },
+    {
+      "dump": "loaded"
+    }
+  ],
+  "pending": "scene morphs and formulas (P2), fitting worn items (P5)"
+}

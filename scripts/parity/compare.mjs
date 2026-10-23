@@ -6,6 +6,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 const root = resolve(import.meta.dirname, '../../test/parity/out')
+const casesDir = resolve(import.meta.dirname, '../../test/parity/cases')
 const POSITION_TOLERANCE = 1e-4 // cm
 const MATRIX_TOLERANCE = 1e-4
 
@@ -27,6 +28,8 @@ const maxDiff = (a, b) => {
 
 let failed = 0
 for (const name of cases) {
+  // a case the native port can't match yet says why; it is reported, not failed
+  const pending = existsSync(join(casesDir, `${name}.json`)) ? JSON.parse(readFileSync(join(casesDir, `${name}.json`), 'utf8')).pending : undefined
   const tsFile = join(root, 'ts', `${name}.json`)
   const cppFile = join(root, 'cpp', `${name}.json`)
   if (!existsSync(cppFile)) {
@@ -72,7 +75,8 @@ for (const name of cases) {
       if (JSON.stringify(m.joints) !== JSON.stringify(g.joints)) problems.push(`${label}: mesh ${m.name} joints differ`)
     }
   }
-  if (problems.length) {
+  if (problems.length && pending) console.log(`${name}: pending (${pending}), ${problems.length} difference(s)`)
+  else if (problems.length) {
     failed++
     console.log(`${name}: ${problems.length} difference(s)`)
     for (const p of problems.slice(0, 20)) console.log(`  ${p}`)

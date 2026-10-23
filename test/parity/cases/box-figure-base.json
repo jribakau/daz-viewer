@@ -1,0 +1,7 @@
+{
+  "library": "test/fixtures/daz-library",
+  "steps": [
+    { "load": "data/Test/Box Figure/Box Figure.dsf" },
+    { "dump": "loaded" }
+  ]
+}

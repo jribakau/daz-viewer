@@ -1,0 +1,12 @@
+{
+  "library": "$DAZ_LIBRARY",
+  "steps": [
+    {
+      "load": "People/Genesis 9/Genesis 9.duf"
+    },
+    {
+      "dump": "loaded"
+    }
+  ],
+  "pending": "scene dials and their formulas: navel, mouth, eye focal point (P2)"
+}

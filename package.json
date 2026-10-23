@@ -11,6 +11,7 @@
     "check": "svelte-check --tsconfig ./tsconfig.app.json --tsgo",
     "test": "vitest run",
     "parity:ts": "vitest run --config vitest.parity.config.ts",
+    "parity:native": "node scripts/parity/run-native.mjs",
     "parity:compare": "node scripts/parity/compare.mjs",
     "samples": "node scripts/fetch-samples.mjs",
     "bench": "node bench/run.mjs",

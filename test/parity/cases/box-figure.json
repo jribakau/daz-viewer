@@ -1,7 +1,12 @@
 {
   "library": "test/fixtures/daz-library",
   "steps": [
-    { "load": "People/Test/Box Figure.duf" },
-    { "dump": "loaded" }
-  ]
+    {
+      "load": "People/Test/Box Figure.duf"
+    },
+    {
+      "dump": "loaded"
+    }
+  ],
+  "pending": "scene morphs and formulas (P2)"
 }

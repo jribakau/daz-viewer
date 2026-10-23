@@ -3,8 +3,10 @@
 // (native/vk_gltf_renderer/figure, fv_parity.exe) writes the same shape to out/cpp, and
 // scripts/parity/compare.mjs diffs the two. Run with `pnpm parity:ts`.
 //
-// A case is { library, steps }: `library` is a DAZ content folder (relative to the repo or
-// absolute), and steps run in order: { load: rel } loads a .duf, { dump: label } records the scene.
+// A case is { library, steps, pending? }: `library` is a DAZ content folder (relative to the repo,
+// absolute, or "$DAZ_LIBRARY" for the real library, whose cases are skipped without the variable),
+// and steps run in order: { load: rel, subdivision? } loads a .duf, { dump: label } records the
+// scene. `pending` names what the native port still lacks for the case to match.
 
 import { readdirSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join, resolve } from 'node:path'
@@ -17,7 +19,14 @@ const outDir = join(__dirname, 'out', 'ts')
 
 interface Case {
   library: string
-  steps: ({ load: string } | { dump: string })[]
+  steps: ({ load: string; subdivision?: number } | { dump: string })[]
+  pending?: string
+}
+
+/** The case's library folder, or null when it is the real library and DAZ_LIBRARY isn't set. */
+function libraryOf(c: Case): string | null {
+  if (c.library === '$DAZ_LIBRARY') return process.env.DAZ_LIBRARY || null
+  return isAbsolute(c.library) ? c.library : join(repo, c.library)
 }
 
 /** Numbers rounded to 6 significant decimals, so a dump is stable across runs and diffable. */
@@ -70,7 +79,7 @@ function dumpScene(root: THREE.Object3D) {
 }
 
 async function runCase(name: string, c: Case) {
-  const libraryDir = isAbsolute(c.library) ? c.library : join(repo, c.library)
+  const libraryDir = libraryOf(c)!
   stubFetch(libraryDir)
   const { loadDson } = await import('../../src/lib/loaders/dson/figure')
   const source = { label: 'parity', dir: null, url: (rel: string) => `http://lib/${encodeURI(rel)}`, findByName: () => null }
@@ -80,7 +89,7 @@ async function runCase(name: string, c: Case) {
   let root: THREE.Object3D | null = null
   for (const step of c.steps) {
     if ('load' in step) {
-      const raw = await loadDson({ source, rel: step.load, fallbacks: [], maxTextureSize: 0 } as never, ctx as never)
+      const raw = await loadDson({ source, rel: step.load, subdivision: step.subdivision ?? 0, fallbacks: [], maxTextureSize: 0 } as never, ctx as never)
       root = raw.root
     } else {
       if (!root) throw new Error(`${name}: dump before load`)
@@ -94,8 +103,9 @@ async function runCase(name: string, c: Case) {
 describe('parity dumps (TypeScript)', () => {
   for (const file of readdirSync(casesDir).filter((f) => f.endsWith('.json'))) {
     const name = file.replace(/\.json$/, '')
-    it(name, async () => {
-      await runCase(name, JSON.parse(readFileSync(join(casesDir, file), 'utf8')) as Case)
+    const c = JSON.parse(readFileSync(join(casesDir, file), 'utf8')) as Case
+    it.skipIf(!libraryOf(c))(name, async () => {
+      await runCase(name, c)
     })
   }
 })
