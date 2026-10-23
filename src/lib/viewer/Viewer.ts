@@ -19,7 +19,7 @@ import { Lighting, SUN_KEYS, type LightingState } from './Lighting'
 import { PathTrace, type PathTraceOptions, type PathTraceStats } from './PathTrace'
 import { pick } from './pick'
 import { Animator } from '../anim/Animator'
-import { disposeObject, texturesSettled } from './Textures'
+import { disposeObject, setTextureNotifier, texturesSettled } from './Textures'
 import { TextureStreamer, atlasNeedsMoreDetail, type StreamStats } from './TextureStreamer'
 import { edits, type Edit } from '../state/edits'
 import { isAlphaMap, movesShadows, redrawsShadows } from './shadows'
@@ -115,9 +115,10 @@ const TONE_MAPS: Record<ToneMap, THREE.ToneMapping> = {
 
 /** Still time before drawing stops, when idle rendering is on. Long enough for TRAA to converge. */
 const IDLE_DELAY_MS = 1200
-/** While idle, one frame this often picks up changes nobody announced, such as a texture finishing loading. */
-const IDLE_HEARTBEAT_MS = 1000
-/** An idle view's frame loop wakes this often (frameLoop.ts), and not on every animation frame. */
+/**
+ * An idle view's frame loop wakes this often (frameLoop.ts), and not on every animation frame.
+ * It retries a failed texture fetch, keeps the idle stats moving, and notices the path-tracer atlas.
+ */
 const IDLE_WAKE_MS = 250
 /** Raster frames rendered before an exported image is captured, so TRAA has converged. */
 const EXPORT_RASTER_FRAMES = 48
@@ -266,7 +267,6 @@ export class Viewer {
   private gpuResolving = false
   private lastStats = performance.now()
   private lastChange = performance.now()
-  private lastHeartbeat = 0
   private lastAtlasCheck = 0
   private idleNow = false
   private tween: { from: THREE.Vector3; to: THREE.Vector3; fromTarget: THREE.Vector3; toTarget: THREE.Vector3; start: number; ms: number } | null = null
@@ -296,7 +296,13 @@ export class Viewer {
 
     this.scene.add(this.modelRoot)
     this.modelRoot.name = 'Model'
-    this.streamer = new TextureStreamer(renderer, this.camera, this.modelRoot, (t) => this.requestRender({ shadows: !t || isAlphaMap(this.modelRoot, t) }))
+    // swaps redraw through this callback. A swap or a budget change is not a new walk: a texture
+    // that just started streaming shows up as a change to the tracked set.
+    this.streamer = new TextureStreamer(renderer, this.camera, this.modelRoot, (t) =>
+      this.requestRender({ shadows: !t || isAlphaMap(this.modelRoot, t), scene: false }),
+    )
+    // a source image (no cache, or a cache miss) and a downsize replace pixels the same way
+    setTextureNotifier(() => this.requestRender({ scene: false }))
     this.lighting = new Lighting(this.scene)
 
     this.floor = new THREE.Mesh(
@@ -346,7 +352,11 @@ export class Viewer {
     this.resizeObserver.observe(canvas.parentElement ?? canvas)
     this.resize()
 
-    this.unsubscribeEdits = edits.on((e) => this.requestRender({ shadows: movesShadows(e) }))
+    this.unsubscribeEdits = edits.on((e) => this.requestRender({
+      shadows: movesShadows(e),
+      // bone poses and clip seeks move joints, not which textures the streamer measures
+      scene: e.type === 'pose' || e.type === 'animation' ? false : undefined,
+    }))
     canvas.addEventListener('pointerdown', this.onPointerDown)
     canvas.addEventListener('pointerup', this.onPointerUp)
     this.loop = new FrameLoop(this.frame, { start: (run) => renderer.setAnimationLoop(run), stop: () => renderer.setAnimationLoop(null) }, IDLE_WAKE_MS)
@@ -389,12 +399,15 @@ export class Viewer {
    * Something changed the image: keep drawing until it settles again. Anything but a camera move
    * may have moved what casts shadows, so the shadow map is redrawn too, unless the caller says
    * the change can't (`shadows: false`; Lighting flags the map itself when the sun moves).
+   * `scene: false` keeps the streamer's last walk: a bone pose, a texture swap, an image arriving.
+   * Anything else (visibility, wear, materials) makes the next tick walk the scene again.
    */
-  requestRender(opts: { cameraOnly?: boolean; shadows?: boolean } = {}) {
+  requestRender(opts: { cameraOnly?: boolean; shadows?: boolean; scene?: boolean } = {}) {
     this.lastChange = performance.now()
     // an idle view's loop is asleep between slow wake-ups: this change is drawn on the next frame
     this.loop?.wake()
     if (redrawsShadows(opts) && this.lighting) this.lighting.sun.shadow.needsUpdate = true
+    if (!opts.cameraOnly && opts.scene !== false) this.streamer.noteSceneChange()
   }
 
   // ---------------------------------------------------------------- pipeline
@@ -625,7 +638,7 @@ export class Viewer {
       if (model.rig) {
         const rig = model.rig
         rig.onChange = (bones) => {
-          this.invalidateGeometry()
+          this.invalidateGeometry({ scene: false })
           edits.emit({ type: 'pose', bones })
         }
         // a body shape moved the joint centres: every skin re-binds there, worn items' too, and
@@ -743,11 +756,11 @@ export class Viewer {
   }
 
   /** Geometry, pose, visibility or morphs changed: the path tracer must rebuild its BVHs. */
-  invalidateGeometry() {
+  invalidateGeometry(opts: { scene?: boolean } = {}) {
     this.ptDirty = true
     this.geometryVersion++
     this.poseChanged()
-    this.requestRender()
+    this.requestRender({ scene: opts.scene })
     if (this.mode !== 'pathtrace') return
     if (this.ptRebuildTimer) clearTimeout(this.ptRebuildTimer)
     this.ptRebuildTimer = setTimeout(() => {
@@ -874,16 +887,18 @@ export class Viewer {
 
   // ---------------------------------------------------------------- frame loop
 
-  /** Whether to draw this frame. `settled` says the current mode has converged on its own. */
+  /**
+   * Whether to draw this frame. `settled` says the current mode has converged on its own.
+   * Once the view is idle, nothing is drawn until `requestRender`: texture arrivals announce
+   * themselves, so there is no heartbeat frame.
+   */
   private shouldDraw(now: number, settled: boolean): boolean {
     if (this.job || this.pendingCapture || this.tween || !this.view.idle || !settled || now - this.lastChange < IDLE_DELAY_MS) {
       this.idleNow = false
       return true
     }
     this.idleNow = true
-    if (now - this.lastHeartbeat < IDLE_HEARTBEAT_MS) return false
-    this.lastHeartbeat = now
-    return true
+    return false
   }
 
   private renderRaster() {
@@ -944,7 +959,8 @@ export class Viewer {
       if (this.animator.update(dt)) {
         this.ptDirty = true
         this.poseChanged()
-        this.requestRender()
+        // playback is a bone pose: the picture changes, the texture targets do not
+        this.requestRender({ scene: false })
       }
       if (this.shouldDraw(now, true)) {
         this.renderRaster()
@@ -1169,6 +1185,7 @@ export class Viewer {
     if (this.ptRebuildTimer) clearTimeout(this.ptRebuildTimer)
     this.job?.reject(new Error('Viewer closed'))
     this.setModel(null)
+    setTextureNotifier(null)
     this.streamer.dispose()
     this.pathTrace?.dispose()
     this.controls.dispose()

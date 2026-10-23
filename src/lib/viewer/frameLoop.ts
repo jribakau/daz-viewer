@@ -18,7 +18,8 @@ export class FrameLoop {
 
   /**
    * `step` runs one frame and says whether the view is idle. `slowMs` is how often an idle view
-   * wakes to check for what nobody announced.
+   * wakes: a failed texture fetch can be retried, the stats keep moving, and the path tracer's
+   * atlas is checked. Drawing waits for something to call `wake()`.
    */
   constructor(
     private step: () => boolean,

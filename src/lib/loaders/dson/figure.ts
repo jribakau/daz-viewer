@@ -20,7 +20,7 @@ import type { LoadContext } from '../../viewer/Textures'
 import type { AssetSource } from '../../ipc'
 import { FolderSource } from '../../ipc'
 import { listFiles } from './listing'
-import { disposeObject, loadCachedTexture, releasePlaceholder, setPlaceholder } from '../../viewer/Textures'
+import { disposeObject, loadCachedTexture, notifyTextureChanged, releasePlaceholder, setPlaceholder } from '../../viewer/Textures'
 import { initialTextureSize, trackTexture } from '../../viewer/TextureStreamer'
 import { sceneLighting } from './emission'
 import { MorphSet, type MorphFollower } from '../../morphs/MorphSet'
@@ -142,6 +142,8 @@ export function textureGetter(library: AssetSource, ctx: LoadContext, opts: { te
           releasePlaceholder(into)
           into.image = src.image
           into.needsUpdate = true
+          // the cache path announces through the streamer; a source image only lands here
+          notifyTextureChanged()
         })
       if (cacheSource) {
         const at = (maxSize: number) => cacheSource.cachedUrl(cacheBase!, rel, { srgb, flipY: true, maxSize, blend: over, normal })

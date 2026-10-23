@@ -22,7 +22,8 @@ function streamed(name: string, full: number, residentLevel: number) {
 }
 
 function setup() {
-  const renderer = { getDrawingBufferSize: (v: THREE.Vector2) => v.set(1000, 800) } as unknown as THREE.WebGPURenderer
+  const buffer = new THREE.Vector2(1000, 800)
+  const renderer = { getDrawingBufferSize: (v: THREE.Vector2) => v.copy(buffer) } as unknown as THREE.WebGPURenderer
   const camera = new THREE.PerspectiveCamera(50, 1.25, 0.01, 100)
   const root = new THREE.Group()
   const streamer = new TextureStreamer(renderer, camera, root, () => {})
@@ -33,7 +34,7 @@ function setup() {
     camera.updateMatrixWorld()
     root.updateMatrixWorld(true)
   }
-  return { streamer, camera, root, at }
+  return { streamer, camera, root, at, buffer }
 }
 
 afterEach(() => {
@@ -139,8 +140,13 @@ describe('TextureStreamer', () => {
     await settle()
     await settle()
     expect((tex.image as { width: number }).width).toBe(2048)
-    // a finished fetch plans again on the next frame, not the next tick
+    // a finished fetch plans again on the next frame, not the next tick. The camera has not
+    // moved, so the walk is skipped, but the plan still runs and ready() becomes true.
+    const walk = vi.spyOn(root, 'traverseVisible')
+    const plan = vi.spyOn(streamer as unknown as { plan(now: number): void }, 'plan')
     streamer.tick(1016)
+    expect(plan).toHaveBeenCalledTimes(1)
+    expect(walk).not.toHaveBeenCalled()
     expect(fetch).toHaveBeenCalledTimes(1)
     expect(streamer.ready(1000)).toBe(true)
     // not before a plan made after the asking time
@@ -184,5 +190,87 @@ describe('TextureStreamer', () => {
       const want = new Map(streamedTextures().map((t) => [t.name, t.want]))
       for (const k of ['a', 'b']) expect(want.get(`fast-${k}`), `${k} at ${dist}`).toBe(want.get(`slow-${k}`))
     }
+  })
+
+  /** A full-detail texture, measured once: further ticks have nothing new to walk for. */
+  function settled() {
+    const ctx = setup()
+    const tex = streamed('skin', 2048, 0)
+    ctx.root.add(new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshStandardMaterial({ map: tex })))
+    ctx.at(2)
+    const walk = vi.spyOn(ctx.root, 'traverseVisible')
+    ctx.streamer.tick(1000)
+    expect(walk).toHaveBeenCalledTimes(1)
+    walk.mockClear()
+    return { ...ctx, tex, walk }
+  }
+
+  it('does not walk a settled view again while nothing it measures has changed', () => {
+    const { streamer, walk, tex } = settled()
+    const plan = vi.spyOn(streamer as unknown as { plan(now: number): void }, 'plan')
+    streamer.tick(1250)
+    expect(walk).not.toHaveBeenCalled()
+    expect(plan).toHaveBeenCalledTimes(1)
+    tex.dispose()
+  })
+
+  it('walks when the camera, the projection, the buffer, a tracked texture or the scene changes', () => {
+    const { streamer, camera, buffer, walk, tex } = settled()
+    const again = (now: number, why: string) => {
+      walk.mockClear()
+      streamer.tick(now)
+      expect(walk, why).toHaveBeenCalled()
+    }
+    camera.position.x += 1
+    again(1250, 'camera')
+    camera.fov = 20
+    camera.updateProjectionMatrix()
+    again(1500, 'projection')
+    buffer.set(4000, 3200)
+    again(1750, 'buffer')
+    const extra = streamed('cloth', 2048, 0)
+    again(2000, 'tracked texture')
+    streamer.noteSceneChange()
+    again(2250, 'scene')
+    tex.dispose()
+    extra.dispose()
+  })
+
+  it('plans while a fetch is in flight without walking again', () => {
+    const fetch = vi.fn(() => new Promise(() => {}))
+    vi.stubGlobal('fetch', fetch)
+    const { streamer, root, at } = setup()
+    const tex = streamed('face', 2048, 1)
+    root.add(new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshStandardMaterial({ map: tex })))
+    at(0.3)
+    streamer.tick(1000)
+    expect(fetch).toHaveBeenCalledTimes(1)
+    const walk = vi.spyOn(root, 'traverseVisible')
+    const plan = vi.spyOn(streamer as unknown as { plan(now: number): void }, 'plan')
+    streamer.tick(1250)
+    expect(plan).toHaveBeenCalledTimes(1)
+    expect(walk).not.toHaveBeenCalled()
+    expect(streamer.ready(1000)).toBe(false)
+    tex.dispose()
+  })
+
+  it('measures a larger drawing buffer before it will say the textures are ready', () => {
+    vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})))
+    const { streamer, root, at, buffer } = setup()
+    // 1024 resident, and at this distance a 800px buffer only wants that much
+    const tex = streamed('face', 2048, 1)
+    root.add(new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshStandardMaterial({ map: tex })))
+    at(2)
+    streamer.tick(1000)
+    expect(streamedTextures().find((t) => t.name === 'face')?.want).toBe(1024)
+    expect(streamer.ready(1000)).toBe(true)
+    buffer.set(4000, 3200)
+    const walk = vi.spyOn(root, 'traverseVisible')
+    streamer.tick(1250)
+    expect(walk).toHaveBeenCalled()
+    expect(streamedTextures().find((t) => t.name === 'face')?.want).toBe(2048)
+    // a plan that skipped the walk would still be carrying the 1024 target and report ready
+    expect(streamer.ready(1000)).toBe(false)
+    tex.dispose()
   })
 })
