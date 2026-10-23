@@ -7,7 +7,7 @@ import type { AssetSource } from '../../ipc'
 import type { DsonFigure, DsonItem } from '../../loaders/dson/figure'
 import type { DsonMesh } from '../../loaders/dson/geometry'
 import type { JointData, Rig } from '../../loaders/dson/skin'
-import { bindToSurface, type BindSurface } from '../../loaders/dson/bind'
+import { bindToSurface, type BindSurface, type SurfaceBinding } from '../../loaders/dson/bind'
 import { meshWorker } from '../../workers/mesh'
 import type { MorphSet } from '../../morphs/MorphSet'
 import { isSimulated } from '../../loaders/dson/dforce'
@@ -74,6 +74,9 @@ async function writeCage(mesh: THREE.Mesh, positions: Float32Array, morphs?: Mor
   const pos = dm.geometry.attributes.position as THREE.BufferAttribute
   const arr = pos.array as Float32Array
   if (arr.length !== out.delta.length) return
+  // The base-to-target cache is keyed by this array. shiftCage only updates the worker copy in
+  // place, and shiftBase only updates the morph replay base, so this is the identity that changes.
+  dropBaseTarget(dm.basePositions)
   dm.basePositions = kept
   for (let i = 0; i < arr.length; i++) arr[i] += out.delta[i]
   pos.needsUpdate = true
@@ -94,6 +97,67 @@ function limbsOf(dm: DsonMesh): Int16Array {
 function collide(positions: Float32Array, tris: ArrayLike<number>, body: BindSurface): Float32Array {
   const binding = bindToSurface(body, { positions })
   return smoothCorrection(positions, pushOut(positions, body, binding, 0.15), tris)
+}
+
+interface BaseTargetEntry {
+  source: Generation
+  gender: 'female' | 'male' | null
+  figureTris: Uint32Array
+  /** Loaded source cage, before the bone transfer. A replaced array misses. */
+  sourcePositions: Float32Array
+  /** Source cage after the bone transfer. Content that differs replaces the entry. */
+  transferred: Float32Array
+  bodyLimbs: Int16Array
+  baseLimbs: Int16Array
+  binding: SurfaceBinding
+}
+
+/** Keyed by the figure cage positions. writeCage replaces that array and drops the entry. */
+const baseTargetCache = new WeakMap<Float32Array, BaseTargetEntry[]>()
+
+function dropBaseTarget(figurePositions: Float32Array) {
+  baseTargetCache.delete(figurePositions)
+}
+
+function sameNums(a: ArrayLike<number>, b: ArrayLike<number>): boolean {
+  if (a === b) return true
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false
+  return true
+}
+
+/**
+ * Binds the transferred source base to the figure cage once per figure pair. A later mesh, and a
+ * later wear of the same generation and gender, reuse it. A different source generation, gender,
+ * figure cage or transferred base misses. The garment-to-base bind and the collide bind do not.
+ */
+export function baseToTargetBinding(
+  source: Generation,
+  gender: 'female' | 'male' | null,
+  figure: BindSurface,
+  transferred: Float32Array,
+  sourcePositions: Float32Array,
+  bodyLimbs: Int16Array,
+  baseLimbs: Int16Array,
+): SurfaceBinding {
+  const list = baseTargetCache.get(figure.positions) ?? []
+  const hit = list.find(
+    (e) =>
+      e.source === source &&
+      e.gender === gender &&
+      e.figureTris === figure.tris &&
+      e.sourcePositions === sourcePositions &&
+      sameNums(e.transferred, transferred) &&
+      sameNums(e.bodyLimbs, bodyLimbs) &&
+      sameNums(e.baseLimbs, baseLimbs),
+  )
+  if (hit) return hit.binding
+  const binding = bindToSurface(figure, { positions: transferred }, undefined, limbFilter(bodyLimbs, baseLimbs))
+  const entry: BaseTargetEntry = { source, gender, figureTris: figure.tris, sourcePositions, transferred, bodyLimbs, baseLimbs, binding }
+  const next = list.filter((e) => !(e.source === source && e.gender === gender && e.sourcePositions === sourcePositions))
+  next.push(entry)
+  baseTargetCache.set(figure.positions, next)
+  return binding
 }
 
 /** The source and target generations when `item` was made for another one, else null. */
@@ -130,6 +194,10 @@ export async function fitItem(item: DsonItem, env: FitEnv): Promise<FitDetail | 
   }
   const bodyLimbs = limbsOf(body)
   const footwear = region === 'shoe' || region === 'boot' || region === 'boot-thigh'
+  // The base-to-target search does not depend on the garment. Footwear never asks for it.
+  let pair: SurfaceBinding | undefined
+  if (!footwear && base && cage && !sameTopology(source, target))
+    pair = baseToTargetBinding(source, genderHint(env.rel), bodySurface, base.surface.positions, cage.positions, bodyLimbs, base.limbs)
   // footwear skips the shape correction, so the foot's proportions come from a box fit
   const feet: [number, LimbBox][] = []
   if (footwear && base)
@@ -164,6 +232,7 @@ export async function fitItem(item: DsonItem, env: FitEnv): Promise<FitDetail | 
           sameTopology: sameTopology(source, target),
           baseFilter: limbFilter(bodyLimbs, base.limbs),
           itemFilter: limbFilter(base.limbs, itemLimbs),
+          baseToTarget: pair,
         })
       }
       // a dynamic surface owns collision; baking the push into the cage would become its rest length

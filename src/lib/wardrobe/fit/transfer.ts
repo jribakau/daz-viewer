@@ -212,6 +212,7 @@ export const SHAPE_DEFAULTS: ShapeOptions = { near: 1.5, far: 5, cap: 6, smooth:
  * the source base. `base` is the source base already through the bone transfer; `target` is the
  * body it now dresses. `correspond` gives each base vertex its target point when the two share
  * a topology; otherwise the nearest target point stands in (`baseFilter` keeps a leg on its leg).
+ * `baseToTarget` is that nearest-point binding when the caller already has it for this figure pair.
  */
 export function shapeCorrection(
   item: Float32Array,
@@ -223,6 +224,8 @@ export function shapeCorrection(
     baseFilter?: BindFilter | null
     itemFilter?: BindFilter | null
     shape?: ShapeOptions
+    /** Ignored when the bases share a topology and a vertex count. */
+    baseToTarget?: SurfaceBinding
   },
 ): Float32Array {
   const o = opts.shape ?? SHAPE_DEFAULTS
@@ -232,7 +235,7 @@ export function shapeCorrection(
   if (opts.sameTopology && target.positions.length === base.positions.length) {
     for (let i = 0; i < baseDelta.length; i++) baseDelta[i] = target.positions[i] - base.positions[i]
   } else {
-    const toTarget = bindToSurface(target, { positions: base.positions }, undefined, opts.baseFilter)
+    const toTarget = opts.baseToTarget ?? bindToSurface(target, { positions: base.positions }, undefined, opts.baseFilter)
     for (let v = 0; v < nb; v++) {
       const p = boundPoint(target.positions, toTarget, v)
       if (!p) continue
