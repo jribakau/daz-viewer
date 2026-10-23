@@ -2,9 +2,10 @@
 // on-screen size needs, within a GPU memory budget shared by every loaded model.
 //
 // A cached texture is a BC7 mip chain, so a quality level is just where the chain starts: the
-// server trims the top levels on request (`max=`). Every 250 ms the streamer works out how many
-// texels each texture needs: for every visible surface using it, the texels per pixel at its
-// nearest point, from the surface's world-to-UV area ratio. Textures nothing visible uses keep a
+// server trims the top levels on request (`max=`). Every 250 ms the streamer fits the targets to
+// the budget. It recounts texels — for every visible surface, the texels per pixel at its nearest
+// point, from the surface's world-to-UV area ratio — only when the camera, the projection, the
+// drawing buffer, the tracked textures or the scene changed. Textures nothing visible uses keep a
 // 512 px floor so turning around doesn't show mush for long.
 //
 // While everything fits, textures are only ever raised, never lowered: with room to spare there's
@@ -433,6 +434,15 @@ export class TextureStreamer {
   private center = new THREE.Vector3()
   private size = new THREE.Vector2()
   private wantEdge = new Map<Entry, number>()
+  /** True once a walk has stored the inputs below. The first tick always walks. */
+  private measured = false
+  private seenWorld = new THREE.Matrix4()
+  private seenProj = new THREE.Matrix4()
+  private seenSize = new THREE.Vector2()
+  private seenTextures = new Set<THREE.Texture>()
+  private seenScene = 0
+  /** Bumped for visibility, wear and materials. A bone pose does not. */
+  private sceneRev = 0
 
   constructor(
     private renderer: THREE.WebGPURenderer,
@@ -443,17 +453,61 @@ export class TextureStreamer {
     changed = onChange
   }
 
+  /**
+   * Visibility, wear or materials changed which surfaces are measured. The next tick walks.
+   * Camera moves are read from the matrices, so a view tween needs no call. A bone pose does
+   * not change streaming targets and does not call this.
+   */
+  noteSceneChange() {
+    this.sceneRev++
+  }
+
   /** Runs one streaming step when it's due. Call every frame the real-time view is showing. */
   tick(now: number) {
     if (now - this.last < TICK_MS) return
-    this.last = now
-    // nothing streamed (a glTF, the cache off): nothing to fetch, and ready() says so
+    // nothing streamed (a glTF, the cache off): nothing to fetch, and ready() says so.
+    // drop the last walk too, so the next texture is measured instead of matching a stale set
     if (entries.size === 0) {
+      this.last = now
       this.wanting = false
+      this.measured = false
+      this.seenTextures.clear()
       return
     }
-    this.measure()
+    // plan even when the walk can be skipped: a fetch may be in flight, a failure may be due
+    // for retry, or another renderer may have taken budget. last is the time of a plan, so
+    // ready() stays false through a raster export until the new buffer has been measured.
+    if (!this.sameView()) this.measure()
     this.plan(now)
+    this.last = now
+  }
+
+  /**
+   * True when a walk now would see the same surfaces as the last one. The snapshot is written
+   * only at the end of a walk, so a tick that skips the walk cannot stamp a view it did not measure.
+   */
+  private sameView(): boolean {
+    if (!this.measured) return false
+    const cam = this.camera
+    cam.updateMatrixWorld()
+    if (!this.seenWorld.equals(cam.matrixWorld)) return false
+    if (!this.seenProj.equals(cam.projectionMatrix)) return false
+    const size = this.renderer.getDrawingBufferSize(this.size)
+    if (!this.seenSize.equals(size)) return false
+    if (this.sceneRev !== this.seenScene) return false
+    if (this.seenTextures.size !== entries.size) return false
+    for (const t of entries.keys()) if (!this.seenTextures.has(t)) return false
+    return true
+  }
+
+  /** Stores the inputs sameView compares. Called only at the end of a walk. */
+  private rememberView() {
+    this.seenWorld.copy(this.camera.matrixWorld)
+    this.seenProj.copy(this.camera.projectionMatrix)
+    this.seenSize.copy(this.size)
+    this.seenTextures = new Set(entries.keys())
+    this.seenScene = this.sceneRev
+    this.measured = true
   }
 
   /**
@@ -477,6 +531,8 @@ export class TextureStreamer {
 
   /** Each texture's wanted level, from how large the surfaces using it are on screen. */
   private measure() {
+    // local edits (a moved prop) are in the objects already; fold them in before reading bounds
+    this.root.updateMatrixWorld()
     const cam = this.camera
     cam.updateMatrixWorld()
     this.m4.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse)
@@ -522,6 +578,7 @@ export class TextureStreamer {
     for (const e of entries.values()) {
       e.wantLevel = Math.max(e.capLevel, levelWithAtLeast(e, Math.max(FLOOR_EDGE, want.get(e) ?? 0)))
     }
+    this.rememberView()
   }
 
   /** Fits the targets to the budget, then lowers or raises textures towards them. */

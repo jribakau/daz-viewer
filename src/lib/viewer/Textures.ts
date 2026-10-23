@@ -514,6 +514,19 @@ export function forEachMaterial(root: THREE.Object3D, fn: (m: THREE.Material, me
   })
 }
 
+/** The viewer registers this so an image replaced outside the streamer is drawn. */
+let textureNotifier: (() => void) | null = null
+
+/** `Viewer` subscribes; pass null when it closes. */
+export function setTextureNotifier(fn: (() => void) | null) {
+  textureNotifier = fn
+}
+
+/** A texture's pixels arrived or were replaced (no cache, a cache miss, or a downsize). */
+export function notifyTextureChanged() {
+  textureNotifier?.()
+}
+
 /**
  * Downsizes any texture larger than `maxSize` on its long edge, in place. Saves VRAM for both
  * renderers and keeps the path tracer's texture atlas small; DAZ ships 4K-8K maps.
@@ -537,6 +550,7 @@ export async function downsizeTextures(root: THREE.Object3D, maxSize: number): P
         })
         tex.image = bmp
         tex.needsUpdate = true
+        notifyTextureChanged()
         resized++
       } catch {
         // compressed or data textures can't be resized this way; leave them as they are
