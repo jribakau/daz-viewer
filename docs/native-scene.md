@@ -95,7 +95,7 @@ stops it by `session.shutdown`. At cutover it replaces `rtx.rs`.
 | P4a | Lighting (studio, HDRI, physical sky, plain colour), a sun that lights both renderers, DAZ environment presets, the raster sun shadow map, a floor or shadow catcher | done in code; the user's visual checks remain |
 | P4b | Material surfaces and the Material panel | done in code; the user's visual checks remain |
 | P5 | Wardrobe, add-ons, fitting, grafts, followers via aliases | done in code; the user's visual checks remain |
-| P6 | dForce, glTF/OBJ imports with animation clips and the Anim panel, `.fvscene` (with edit history), GLB export | |
+| P6 | dForce, glTF/OBJ imports with animation clips and the Anim panel, `.fvscene` (with edit history), GLB export | done in code; the user's visual checks remain |
 | P7 | Cutover; delete the TS paths, three.js, the Rust `rtx_*` commands | |
 
 ### P2 status
@@ -307,7 +307,7 @@ own lights, screen-space ambient occlusion, moving the sun with the gizmo.
   target body using the source generation's base mesh from the library when it is installed
   (`loadBaseCage`; without it the bone transfer alone), and a vertex just under the skin is pushed out
   (`pushOut`). Footwear takes a foot box instead of the shape correction. A dynamic (dForce) surface is
-  not special-cased yet (P6).
+  not pushed out: dForce drapes it over the body (P6).
 - Add-ons: `postLoadAddons` reads the scene's Character Addon Loader list (Genesis 9 eyes, mouth, lashes,
   tear) and the host wears each one, applying its material presets to it before its textures are looked up.
 
@@ -375,12 +375,71 @@ cooker requests, edits, cornea, slot resolution, material presets).
 **Out of scope here:** per-surface material variants for worn items (P5), saving edits in a scene file
 (P6), the TS real-time skin look.
 
+### P6 status
+
+**Scene files.** `scene.state` returns what a scene is made of: how the figure was opened (`source`),
+what is worn (library path, visibility), every non-zero morph dial, every posed bone channel that
+differs from how it loaded, and the Material panel's edits (`FvMaterials::editState`, keyed by
+material name or `name#n`). `scene.restore` loads the source, wears the items, then applies dials, pose
+and edits, and returns what could not be put back. The app writes and reads these as `.fvscene`
+files (`src/lib/native/scene.ts`: `nativeScene`, `applyNativeScene`, plus the camera and render mode);
+`actions.ts` `saveScene` / `loadScene` take the native branch when the native scene is on. The edit
+history (undo) stays in the app, in the file, as before.
+
+**Imports and animation.** `load` of a `.gltf`, `.glb` or `.obj` goes to `importModel`: the renderer
+loads the file (`loadSceneFile`), its materials become the Material panel's (`attachModel`: the edits
+are laid straight over the glTF materials, there is no DAZ surface to lower), and the model gets the
+same sun and lighting as a figure. Clips play on the renderer's `AnimationControl`; the host publishes
+topic `animation` (clips, current, playing, time) and takes `anim.select|play|pause|stop|seek|speed|loop`.
+The app's Anim panel (`NativeAnimationPanel.svelte`) shows when clips exist; the Pose panel needs a
+skeleton with posable bones.
+
+**Export.** `export.glb` builds the glTF on the application thread (`prepareGlb`), then composes the
+textures as the cooker does (normal map green, cutout folded into alpha, rows bottom-up: `composeImage`)
+and writes the file on a worker (`finishGlb`), as a "jobs" entry. The file form lowers materials a
+little differently from the live one: alpha MASK instead of BLEND, and no `FV_` extensions, so any
+viewer reads it. An imported model exports through the renderer's own `save`. Image export sets
+`/size`, waits on `render.status` and sets the renderer's `screenshot` parameter.
+
+**dForce** (`figure/dforce/`, `dson/dforce`). A port of the TS settle, split the same way:
+
+- `dson/dforce` reads the simulation settings from the scene: the node's
+  `studio/modifier/dynamic_simulation` (type, freeze, visible, influence weights) and one
+  `studio/simulation_settings/dynamic_simulation` per material group, merged over the definition
+  and under any same-named material channel, then averaged to per-cage-vertex arrays. The loader
+  attaches them to `Mesh::dforce`.
+- `dforce/solver`: one position-based job holds every dynamic mesh and every collider. Stretch,
+  shear and bend constraints, spatial-hash collision with layers as sided constraints (a vertex keeps the
+  side it started on), a start-of-job push out of lower layers, substeps from how far the
+  colliders move, and a final strength blend. The body is the lowest layer.
+- `dforce/skin`: the offset between the simulated and the skinned cage, taken back through the
+  inverse of the blend's 3x3, so the drape written as a cage target skins to the simulated shape.
+- `dforce/dforce` (`Dforce`): debounced (a pose, dial or wear change restarts the wait), settled on
+  the thread pool from a snapshot, applied only if no newer edit arrived, written as the hidden
+  channel `dforce:<mesh>` through `MorphSet::replaceCpuTarget` (so the renderer sees it as any morph).
+  It skips while a clip plays, and the echo of its own write is not a reason to settle again.
+
+Host: `Loaded::dforce` is made with the figure and poked after every wardrobe rebuild; `onUpdate` pumps
+it before the figure's pump, and feeds it the pose and dial changes. Commands `dforce.enable {on}` and
+`dforce.resimulate`; topic `dforce` ({figure, enabled, active, busy, draped}). The app's wardrobe list
+shows a dForce toggle and a Resimulate button when something worn simulates.
+
+**Tests:** gtest `test_export` (texture composition), `test_dforce` (cloth falling onto a collider and
+staying outside it, a pinned surface, a drape skinning back to the simulated shape, the settings parse,
+a morph channel's target replaced in place).
+
+**Not verified:** the host code in `src/` (`fv_host.cpp`, `fv_materials.cpp`, `fv_view.cpp`) has been
+compiled only against stubs here and read through; nothing has run against a real DAZ library. The
+solver's constants are the TS ones, not re-tuned. Not done: an append-primitives rebuild for
+the wardrobe, a `fmt=png` option on the Rust texture server (the export composes from the sources
+instead), dForce on strand hair (no polygons) and per-item dForce toggles.
+
 ## Verification
 
 - **Unit tests** (gtest, `vk_gltf_renderer_tests`): ported from the vitest suites as each area
   moves. `test_catmark`, `test_gzip`, `test_fv_protocol`, `test_formulas`, `test_erc`,
   `test_morph_set`, `test_figure_driver`, `test_eyes`, `test_presets`, `test_pose_gizmo`,
-  `test_fv_lighting`, `test_shadow_fit`, `test_materials` and `test_wardrobe` exist. Viewer, sync and
+  `test_fv_lighting`, `test_shadow_fit`, `test_materials`, `test_wardrobe`, `test_export` and `test_dforce` exist. Viewer, sync and
   frame-loop tests are deleted, not ported.
 - **Parity harness.** The TS loader stays as the reference until cutover. `test/parity/cases/*.json`
   lists steps: `load`, `morph` (`{name: value}`, then settle), `pose` (`{"bone/kind/axis": value}`,

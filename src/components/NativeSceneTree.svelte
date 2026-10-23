@@ -44,6 +44,14 @@
   const show = (id: string, visible: boolean) => native.cmd('wardrobe.visible', { item: id, visible }).catch(fail)
   const takeOff = (id: string) => native.cmd('wardrobe.remove', { item: id }).catch(fail)
 
+  interface Dforce {
+    enabled: boolean
+    active: boolean
+    busy: boolean
+    draped: number
+  }
+  const dforce = $derived(native.topics.dforce as unknown as Dforce | undefined)
+
   let filter = $state('')
   let showBones = $state(false)
 
@@ -98,6 +106,14 @@
           </li>
         {/each}
       </ul>
+      {#if dforce?.active}
+        <div class="row">
+          <label class="row"><input type="checkbox" checked={dforce.enabled} onchange={(e) => native.cmd('dforce.enable', { on: e.currentTarget.checked }).catch(fail)} /> dForce</label>
+          <button class="ghost" disabled={!dforce.enabled || dforce.busy} onclick={() => native.cmd('dforce.resimulate').catch(fail)} title="Settle the cloth again">
+            {dforce.busy ? 'Settling…' : 'Resimulate'}
+          </button>
+        </div>
+      {/if}
       <p class="muted small">Open clothing, hair or props from the library to put them on.</p>
     </div>
   {/if}
