@@ -86,6 +86,12 @@
     { value: 1, label: 'D (transformer)' },
     { value: 0, label: 'Default' },
   ]
+  const SHADOW_SIZES = [
+    { value: 1024, label: 'Low (1K)' },
+    { value: 2048, label: 'Medium (2K)' },
+    { value: 4096, label: 'High (4K)' },
+    { value: 8192, label: 'Ultra (8K)' },
+  ]
   const MAX_PIXELS = [
     { value: 1, label: '1 MP' },
     { value: 2.3, label: '2.3 MP (1080p)' },
@@ -112,16 +118,42 @@
 
 <div class="section">
   <h3>Real-time</h3>
-  <label class="field"><span>Ambient occlusion</span><input type="checkbox" checked={R.ao} onchange={(e) => app.setRaster({ ao: e.currentTarget.checked })} /><span></span></label>
-  {#if R.ao}
-    <Slider label="AO radius" value={R.aoRadius} min={0.05} max={1.5} oninput={(v) => app.setRaster({ aoRadius: v })} />
-    <Slider label="AO strength" value={R.aoIntensity} min={0} max={3} oninput={(v) => app.setRaster({ aoIntensity: v })} />
+  {#if S.nativeViewport}
+    <label class="field"><span>Shadows</span><input type="checkbox" checked={R.shadows} onchange={(e) => app.setRaster({ shadows: e.currentTarget.checked })} /><span></span></label>
+    {#if R.shadows}
+      <label class="field" title="The sun's shadow map. Larger is sharper and uses more GPU memory.">
+        <span>Shadow quality</span>
+        <select value={String(R.shadowSize)} onchange={(e) => app.setRaster({ shadowSize: +e.currentTarget.value })}>
+          {#each SHADOW_SIZES as s (s.value)}<option value={String(s.value)}>{s.label}</option>{/each}
+        </select>
+        <span></span>
+      </label>
+      <label class="field" title="Shadows sharpen where they touch what casts them and soften with distance, as in the path tracer"
+        ><span>Contact hardening</span><input type="checkbox" checked={R.contactHardening} onchange={(e) => app.setRaster({ contactHardening: e.currentTarget.checked })} /><span
+        ></span></label
+      >
+    {/if}
+    <label class="field" title="Under the figures, in Real-time and RTX: a floor, or only the shadows over the background">
+      <span>Ground</span>
+      <select value={R.ground} onchange={(e) => app.setRaster({ ground: e.currentTarget.value as typeof R.ground })}>
+        <option value="floor">Floor</option>
+        <option value="catcher">Shadow catcher</option>
+        <option value="off">Off</option>
+      </select>
+      <span></span>
+    </label>
+  {:else}
+    <label class="field"><span>Ambient occlusion</span><input type="checkbox" checked={R.ao} onchange={(e) => app.setRaster({ ao: e.currentTarget.checked })} /><span></span></label>
+    {#if R.ao}
+      <Slider label="AO radius" value={R.aoRadius} min={0.05} max={1.5} oninput={(v) => app.setRaster({ aoRadius: v })} />
+      <Slider label="AO strength" value={R.aoIntensity} min={0} max={3} oninput={(v) => app.setRaster({ aoIntensity: v })} />
+    {/if}
+    <label class="field" title="Temporal anti-aliasing. Off uses 4× MSAA instead."
+      ><span>Temporal AA</span><input type="checkbox" checked={R.taa} onchange={(e) => app.setRaster({ taa: e.currentTarget.checked })} /><span></span></label
+    >
+    <label class="field"><span>Shadows</span><input type="checkbox" checked={R.shadows} onchange={(e) => app.setRaster({ shadows: e.currentTarget.checked })} /><span></span></label>
+    <label class="field"><span>Floor</span><input type="checkbox" checked={R.floor} onchange={(e) => app.setRaster({ floor: e.currentTarget.checked })} /><span></span></label>
   {/if}
-  <label class="field" title="Temporal anti-aliasing. Off uses 4× MSAA instead."
-    ><span>Temporal AA</span><input type="checkbox" checked={R.taa} onchange={(e) => app.setRaster({ taa: e.currentTarget.checked })} /><span></span></label
-  >
-  <label class="field"><span>Shadows</span><input type="checkbox" checked={R.shadows} onchange={(e) => app.setRaster({ shadows: e.currentTarget.checked })} /><span></span></label>
-  <label class="field"><span>Floor</span><input type="checkbox" checked={R.floor} onchange={(e) => app.setRaster({ floor: e.currentTarget.checked })} /><span></span></label>
 </div>
 
 <div class="section">

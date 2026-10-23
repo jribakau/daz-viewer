@@ -56,7 +56,9 @@
         viewer = v
         app.viewer = v
         app.adapter = v.adapterInfo
-        v.setRaster({ exposure: app.settings.exposure })
+        v.setRaster({ ...app.raster })
+        const { envName: _name, ...light } = app.lighting
+        v.setLighting(light)
         v.setView(app.settings.view)
         // the turntable starts off each session; everything else is as it was left
         if (app.settings.camera.autoRotate) app.updateSettings({ camera: { ...app.settings.camera, autoRotate: false } })

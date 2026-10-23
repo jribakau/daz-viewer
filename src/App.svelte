@@ -35,6 +35,12 @@
     app.settings = await getSettings()
     setSkinMode(app.settings.rtxSkinMode)
     app.raster.exposure = app.settings.exposure
+    // the environment's name comes from what loads, not from the settings
+    const saved = app.settings.lighting
+    if (saved) {
+      Object.assign(app.lighting, saved.light, { envName: app.lighting.envName })
+      Object.assign(app.raster, saved.raster)
+    }
     ready = true
   })
 </script>

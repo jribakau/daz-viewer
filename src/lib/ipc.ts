@@ -3,6 +3,7 @@
 
 import { Channel, invoke, isTauri } from '@tauri-apps/api/core'
 import { defaultView, defaultCamera, type ViewOptions, type CameraOptions, type CameraBookmark } from './viewer/view'
+import type { SavedLighting } from './native/lighting'
 
 export const inTauri = isTauri()
 
@@ -44,6 +45,8 @@ export interface Settings {
   rtxSkinMode: 'thin' | 'volume'
   hdri: string | null
   exposure: number
+  /** The Light tab and the Render tab's shadow, ground and tone mapping choices; null until first changed. */
+  lighting: SavedLighting | null
   /** Viewport display (View tab). Stored by the Rust side as an opaque extra field. */
   view: ViewOptions
   /** Lens, depth of field and orbit controls (View tab). */
@@ -93,6 +96,7 @@ export const defaultSettings: Settings = {
   rtxSkinMode: 'volume',
   hdri: null,
   exposure: 1,
+  lighting: null,
   view: { ...defaultView },
   camera: { ...defaultCamera },
   cameraBookmarks: [],
@@ -122,6 +126,7 @@ export function withDefaults(stored: Partial<Settings>): Settings {
     view: { ...d.view, ...stored.view },
     camera: { ...d.camera, ...stored.camera },
     cameraBookmarks: Array.isArray(stored.cameraBookmarks) ? stored.cameraBookmarks : [],
+    lighting: stored.lighting && typeof stored.lighting === 'object' ? { light: { ...stored.lighting.light }, raster: { ...stored.lighting.raster } } : null,
     exportImage: { ...d.exportImage, ...stored.exportImage },
     settingsVersion: SETTINGS_VERSION,
   }

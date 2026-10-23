@@ -7,9 +7,14 @@ import { decodeEnvironment } from '../workers/decode'
 import { smoothShadowFilter } from './shadowFilter'
 
 export type BackgroundMode = 'environment' | 'blurred' | 'color'
+/** Where the environment comes from. This viewer has the studio and HDRIs; the native renderer also has a physical sky, a plain colour and none. */
+export type EnvSource = 'studio' | 'hdr' | 'sky' | 'plain' | 'none'
 
 export interface LightingState {
+  envSource: EnvSource
   envName: string
+  /** The native renderer's plain-colour environment. */
+  plainColor: string
   envIntensity: number
   envRotation: number // degrees
   background: BackgroundMode
@@ -27,7 +32,9 @@ export interface LightingState {
 export const SUN_KEYS: readonly (keyof LightingState)[] = ['sunEnabled', 'sunIntensity', 'sunAzimuth', 'sunElevation', 'sunColor', 'sunShadowSoftness']
 
 export const defaultLighting: LightingState = {
+  envSource: 'studio',
   envName: 'Studio (built-in)',
+  plainColor: '#808080',
   envIntensity: 1,
   envRotation: 0,
   background: 'blurred',

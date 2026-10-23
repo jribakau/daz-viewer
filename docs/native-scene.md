@@ -64,7 +64,9 @@ Never dense glTF morph targets for DSON.
 Commands so far: `settings.apply`, `load`, `pose.set`, `pose.reset`, `pose.eyes`, `morph.set`,
 `morph.reset`, `render.mode`, `session.shutdown`, and in `fv_view`: `select`, `camera.view`,
 `camera.frame`, `camera.set`, `camera.get`, `camera.goto`, `view.set` (`display`, `grid`, `pick`:
-`mesh` or `bone`). Topics: `session`, `jobs`, `notices`, `scene` (the figure, its node hierarchy
+`mesh` or `bone`), `lighting.set` (a merge patch, see P4a), `params.get {names?}` and
+`params.set {values}` (any registered renderer parameter, through nvmcp's parameter tools; a
+batch is validated before anything applies). Topics: `session`, `jobs`, `notices`, `lighting`, `scene` (the figure, its node hierarchy
 and model stats), `selection` (with `bone`, the pose bone id, for a posable bone), `pose/<fig>`
 (with `eyes`, and each bone's scene `node`), `morphs/<fig>`, `render`, `camera` (`position`,
 `target`, `up`, `focalLength`, at most every 33 ms while it moves). `load` of a pose preset `.duf` applies it to the loaded
@@ -89,7 +91,8 @@ stops it by `session.shutdown`. At cutover it replaces `rtx.rs`.
 | P2 | Morphs, ERC formulas, driver, joint correctives, rebind, scene dials | done in code: host, protocol, Morph panel and unit tests; the user's visual checks remain |
 | P3a | Pose presets, eyes, selection, View and Scene panels | done in code; the user's visual checks remain |
 | P3b | Gizmo posing through the pose rig, bone picking, the axis widget | done in code; the user's visual checks remain |
-| P4 | Material surfaces, lighting/HDRI/sun, raster sun shadow map | |
+| P4a | Lighting (studio, HDRI, physical sky, plain colour), a sun that lights both renderers, DAZ environment presets, the raster sun shadow map, a floor or shadow catcher | done in code; the user's visual checks remain |
+| P4b | Material surfaces and the Material panel | |
 | P5 | Wardrobe, add-ons, fitting, grafts, followers via aliases | |
 | P6 | dForce, glTF/OBJ imports with animation clips and the Anim panel, `.fvscene` (with edit history), GLB export | |
 | P7 | Cutover; delete the TS paths, three.js, the Rust `rtx_*` commands | |
@@ -189,11 +192,101 @@ correctives).
   twist channel moved and `camera.get` was unchanged.
 - Out of scope: undo of gizmo poses (with `.fvscene` in P6), local-space rings, animation.
 
+### P4a status
+
+**Protocol.** `lighting.set` takes an RFC 7386 merge patch and the `lighting` topic publishes the
+same shape (a snapshot, then patches), so a saved topic object replays as a patch:
+
+```json
+{
+  "env":     {"source": "studio|hdr|sky|plain|none", "path": "", "intensity": 1, "rotation": 0,
+              "background": "environment|blurred|color", "blur": 0.35, "color": "#2a2d33",
+              "plainColor": "#808080", "skyPreset": 0},
+  "sun":     {"enabled": true, "intensity": 2.2, "azimuth": 35, "elevation": 50, "color": "#fff4e6",
+              "softness": 3, "shadows": true},
+  "shadow":  {"size": 4096, "contactHardening": true, "bias": 1, "normalBias": 1.5},
+  "ground":  {"mode": "floor|catcher|off", "height": "auto", "color": "#5a5d62", "roughness": 0.9,
+              "darkness": 0.6, "fade": 3},
+  "tonemap": {"method": "aces|agx|neutral|filmic", "exposure": 1, "contrast": 1, "saturation": 1,
+              "vignette": 0, "temperature": 6500, "tint": 0}
+}
+```
+
+- The topic adds read-only `env.name`, `env.size` (`[w, h]`) and `env.loading`; a patch may carry
+  them and they are ignored. An unknown key, a wrong type or a bad enum value rejects the whole
+  patch; numbers are clamped (`shadow.size` to a power of two in 1024..8192). `null` resets a key
+  or a section to its default. Shadow biases are in shadow-map texels.
+- Units are the panel's. `fv_lighting` converts in one place, ported from `export.ts` and
+  `Lighting.ts`: softness to the sun light's `extras.radius` (0.15° of angular diameter per unit),
+  three's background blurriness to `hdrBlur` (a fraction of the image's mip chain), ACES exposure
+  divided by 0.6, the environment rotation as a quaternion about +Y, azimuth and elevation to the
+  direction `(cos el sin az, sin el, cos el cos az)`.
+
+**Renderer.**
+- New registered parameters: `rasterShadows`, `shadowLight` (−1: the marked sun, else the sky's
+  sun, else the brightest directional light), `shadowMapSize`, `shadowContactHardening`,
+  `shadowBias`, `shadowNormalBias`; and for the ground `useInfinitePlane`, `isShadowCatcher`,
+  `infinitePlaneDistance`, `infinitePlaneBaseColor`, `infinitePlaneRoughness`,
+  `infinitePlaneMetallic`, `shadowCatcherDarkness` and `groundFade` (the fade radius in scene radii).
+- `loadHdrEnvironment(EnvImage&&, name)` uploads an image decoded elsewhere, so an 8K HDR decodes on
+  a worker instead of stalling the application thread.
+- Raster sun shadow map: a depth-only pass before the scene (`shadow_fit.hpp` fits a light-aligned
+  box around the scene's bounding sphere, reaching the ground out to its fade radius, snapped to
+  whole texels). MASK materials are alpha-tested and BLEND ones hashed, so hair and lashes cast
+  cutout shadows. It is bound as a raster-only set 2. Shading uses contact-hardening soft shadows
+  (a 16-tap blocker search, then a rotated 32-tap Vogel-disk PCF) whose penumbra comes from the
+  same angular size the path tracer samples, so one softness slider matches Real-time and RTX.
+- Raster ground: a fullscreen pass after the opaque nodes that intersects each pixel's ray with the
+  plane and writes `SV_Depth`. The floor is lit by the environment and the shadowed sun; the catcher
+  darkens the background under shadows. Both fade radially, and the path tracer's infinite plane
+  gets the same fade (a stochastic hit), so the floor looks alike in both renderers.
+
+**Host.**
+- At install a directional `KHR_lights_punctual` light "Sun" (`fvId` `l:sun`) is added to every
+  model on a root node carrying the sky-sun marker, so the physical sky follows it. Colour,
+  intensity and radius are live light edits and the direction is a node rotation; a disabled sun
+  has intensity 0, so turning it on needs no rebuild.
+- The studio is a C++ port of `createStudioEnvironment`; an HDR decodes as a `jobs` entry with
+  `env.loading` set. A request counter drops a load that finishes after a newer choice, and an image
+  that fails to read leaves the previous HDR on screen (or the studio) with a notice.
+- A DAZ render-settings preset with an environment loads its HDR from the content library, takes
+  its intensity and dome rotation, draws the dome when it says so and turns the sun off, as
+  `applyEnvironmentPreset` does.
+
+**App.**
+- `src/lib/native/lighting.ts`: `lightingPatch` (Light tab and Render tab state to the patch) and
+  `fromTopic` (back). `app.setLighting` / `app.setRaster` send the full state as one patch per
+  frame, one request at a time; the topic is copied back (changed values only) when none is
+  pending, so presets, clamping and failed loads show in the panels without a slider jumping back.
+  The renderer gets the app's state at start-up.
+- Light tab on native: "Physical sky" and "Plain colour" sources, a loading hint, and "Cast
+  shadows". Render tab on native: Shadows, shadow quality (map size, contact hardening) and a
+  Ground selector (floor, shadow catcher, off); ambient occlusion and Temporal AA are hidden.
+- The Light tab state (with tone mapping, shadows and ground) is saved as `settings.lighting` and
+  restored on both paths. The Rust settings keep it as an untyped field.
+- `loadHdri`, the built-in studio and `.hdr`/`.exr` opens go to `lighting.set` on native;
+  `NativeViewport` lists the sample HDRIs.
+
+**Tests.** gtest `test_fv_lighting` (sun direction and node rotation, sun radius, `hdrBlur` and ACES
+exposure against values from the TS functions, the rotation quaternion, preset rotation, patch
+validation, clamping and resets, the studio's key panel at the world direction three shows it) and
+`test_shadow_fit` (the box holds the sphere, the far plane reaches the ground at a low sun, small
+bound changes move the box in whole texels); vitest `test/native/lighting.test.ts`. A headless run
+on Genesis 9 measured the floor block the raster shadow darkens most against the floor above and
+below it: 0.77 in Real-time, 0.76 in RTX, 1.00 with shadows off and 0.31 as a catcher. An 8K HDR
+`lighting.set` returned in 38 ms and decoded in 1.8 s as a job. A missing HDR fell back with a
+notice, the Maui Dome preset applied its HDR, intensity and rotation with the sun off, and
+`params.get` / `params.set` read and wrote `shadowMapSize`.
+
+**Out of scope:** materials (P4b), shadows from point and spot lights, DAZ light presets with their
+own lights, screen-space ambient occlusion, moving the sun with the gizmo.
+
 ## Verification
 
 - **Unit tests** (gtest, `vk_gltf_renderer_tests`): ported from the vitest suites as each area
   moves. `test_catmark`, `test_gzip`, `test_fv_protocol`, `test_formulas`, `test_erc`,
-  `test_morph_set`, `test_figure_driver`, `test_eyes`, `test_presets` and `test_pose_gizmo` exist. Viewer, sync and
+  `test_morph_set`, `test_figure_driver`, `test_eyes`, `test_presets`, `test_pose_gizmo`,
+  `test_fv_lighting` and `test_shadow_fit` exist. Viewer, sync and
   frame-loop tests are deleted, not ported.
 - **Parity harness.** The TS loader stays as the reference until cutover. `test/parity/cases/*.json`
   lists steps: `load`, `morph` (`{name: value}`, then settle), `pose` (`{"bone/kind/axis": value}`,
@@ -207,8 +300,9 @@ correctives).
   the Release exe as built: rebuild the `fv_parity` target first, or it compares stale code.
 - **Visual checks** are the user's, per phase: P1 orbit and pose feel; P2 body and face dials, a
   character preset, elbow/knee correctives; P3 select, gizmo (a limit holds, correctives follow,
-  hip moves), pose preset, axis widget; P4 skin,
-  hair, eyes raster vs RTX, sun shadow; P5 wear 5+ items, G8 on G9; P6 save, restart, reopen.
+  hip moves), pose preset, axis widget; P4a sun shadow, softness alike in Real-time and RTX, hair
+  shadows, floor and catcher, HDRI rotation, environment presets; P4b skin, hair, eyes raster vs
+  RTX; P5 wear 5+ items, G8 on G9; P6 save, restart, reopen.
 
 ## Risks
 
@@ -218,5 +312,5 @@ correctives).
 | Morph upload cost: each material group is its own primitive with a full vertex copy | sparse uploads now; split vertices per group in `gltf_build` if it shows |
 | Morph CPU cost | sparse CSR morph compute pass if deformation passes about 8 ms |
 | Wardrobe rebuild cost | append-primitives rebuild mode; measure in P5 |
-| Preview skin plainer than the old TSL skin | accept, or add a cheap wrap term in P4 |
+| Preview skin plainer than the old TSL skin | accept, or add a cheap wrap term in P4b |
 | Two-repo drift | fixtures and goldens live in the renderer repo |

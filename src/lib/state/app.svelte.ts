@@ -11,6 +11,10 @@ import type { LoadedModel } from '../loaders'
 import type { LibraryScope } from './library.svelte'
 import type { ViewOptions, CameraOptions, CameraBookmark } from '../viewer/view'
 import { native } from './native.svelte'
+import { savedLighting, type TopicValues } from '../native/lighting'
+
+/** The Render tab's options the native renderer takes, in `lighting.set`. */
+const NATIVE_RASTER: (keyof RasterOptions)[] = ['shadows', 'shadowSize', 'contactHardening', 'ground', 'floor', 'toneMap', 'exposure']
 
 export type Tab = 'scene' | 'material' | 'morphs' | 'pose' | 'animation' | 'lighting' | 'view' | 'render'
 
@@ -92,12 +96,40 @@ class AppState {
   setLighting(patch: Partial<LightingState>) {
     Object.assign(this.lighting, patch)
     this.viewer?.setLighting(patch)
+    if (this.settings.nativeViewport) native.sendLighting()
+    this.saveLighting()
   }
 
   setRaster(patch: Partial<RasterOptions>) {
+    // the WebGPU viewer has a floor or none; the native renderer also has a shadow catcher
+    if (patch.ground !== undefined && patch.floor === undefined) patch = { ...patch, floor: patch.ground !== 'off' }
+    else if (patch.floor !== undefined && patch.ground === undefined) patch = { ...patch, ground: patch.floor ? 'floor' : 'off' }
     Object.assign(this.raster, patch)
     this.viewer?.setRaster(patch)
+    if (this.settings.nativeViewport && NATIVE_RASTER.some((k) => k in patch)) native.sendLighting()
     if (patch.exposure !== undefined) this.updateSettings({ exposure: patch.exposure })
+    this.saveLighting()
+  }
+
+  /** The native renderer's lighting topic: only what differs, so an unchanged panel isn't touched. */
+  syncLighting(values: TopicValues) {
+    let changed = false
+    const copy = <T extends object>(into: T, from: Partial<T>) => {
+      for (const [k, v] of Object.entries(from) as [keyof T, T[keyof T]][]) {
+        if (v === undefined || into[k] === v) continue
+        into[k] = v
+        changed = true
+      }
+    }
+    copy(this.lighting, values.lighting)
+    copy(this.raster, values.raster)
+    if (values.hdri !== undefined && values.hdri !== this.settings.hdri) this.updateSettings({ hdri: values.hdri })
+    if (values.raster.exposure !== undefined && values.raster.exposure !== this.settings.exposure) this.updateSettings({ exposure: values.raster.exposure })
+    if (changed) this.saveLighting()
+  }
+
+  saveLighting() {
+    this.updateSettings({ lighting: savedLighting(this.lighting, this.raster) })
   }
 
   /** Viewport display options; saved with the settings. */

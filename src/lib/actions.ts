@@ -715,6 +715,12 @@ export async function openHdriDialog() {
 }
 
 export async function loadHdri(path: string) {
+  if (app.settings.nativeViewport) {
+    // the renderer decodes it as a job and reports it in the lighting topic
+    app.updateSettings({ hdri: path })
+    app.setLighting({ envSource: 'hdr' })
+    return
+  }
   const viewer = app.viewer
   if (!viewer) return
   const { dir, name } = splitPath(path)
@@ -724,7 +730,9 @@ export async function loadHdri(path: string) {
     if (!(await viewer.lighting.loadEnvironment(src.url(name), name))) return
     viewer.lightingChanged()
     app.lighting.envName = name
+    app.lighting.envSource = 'hdr'
     app.updateSettings({ hdri: path })
+    app.saveLighting()
   } catch (e) {
     app.notify(`Could not load ${name}: ${(e as Error).message}`, 'error')
   } finally {
@@ -733,10 +741,13 @@ export async function loadHdri(path: string) {
 }
 
 export function useBuiltinEnvironment() {
+  app.updateSettings({ hdri: null })
+  if (app.settings.nativeViewport) return app.setLighting({ envSource: 'studio' })
   app.viewer?.lighting.useBuiltin()
   app.viewer?.lightingChanged()
   app.lighting.envName = app.viewer?.lighting.state.envName ?? ''
-  app.updateSettings({ hdri: null })
+  app.lighting.envSource = 'studio'
+  app.saveLighting()
 }
 
 /**

@@ -56,6 +56,12 @@ export interface RasterOptions {
   taa: boolean
   shadows: boolean
   floor: boolean
+  /** The native renderer's ground: a lit floor, a shadow catcher over the background, or none. */
+  ground: 'floor' | 'catcher' | 'off'
+  /** The native renderer's sun shadow map, in texels. */
+  shadowSize: number
+  /** The native renderer's shadow penumbrae widen away from the occluder. */
+  contactHardening: boolean
   toneMap: ToneMap
   exposure: number
 }
@@ -67,6 +73,9 @@ export const defaultRaster: RasterOptions = {
   taa: true,
   shadows: true,
   floor: true,
+  ground: 'floor',
+  shadowSize: 4096,
+  contactHardening: true,
   toneMap: 'aces',
   exposure: 1,
 }

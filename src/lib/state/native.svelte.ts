@@ -12,6 +12,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { app } from './app.svelte'
 import { contentDirs } from '../actions'
 import { mountRoots } from '../ipc'
+import { fromTopic, lightingPatch } from '../native/lighting'
 
 interface NativeStatus {
   exe: string | null
@@ -48,6 +49,17 @@ class NativeClient {
   private nextId = 1
   private input: unknown[] = []
   private inputScheduled = false
+  /** The Light tab changed since the last `lighting.set`. */
+  private lightingDirty = false
+  /** A `lighting.set` is queued or on its way; the topic isn't copied back meanwhile, so a slider doesn't jump back to a value it just left. */
+  private lightingSending = false
+  private flushing: Promise<void> | null = null
+
+  /** An environment image is decoding in the renderer. */
+  get envLoading(): boolean {
+    const l = this.topics.lighting as { env?: { loading?: boolean } } | undefined
+    return !!l?.env?.loading
+  }
 
   /** The URL of a renderer endpoint, token included. */
   url(path: string): string {
@@ -66,10 +78,13 @@ class NativeClient {
       this.base = s.base
       this.token = s.token
       this.texServer = s.texServer
+      // the app's lighting goes over the renderer's, not the other way round
+      this.lightingDirty = this.lightingSending = true
       this.follow()
       await this.applySettings()
     } catch (e) {
       this.error = String(e)
+      this.lightingSending = false
       app.notify(`Renderer: ${e}`, 'error')
     } finally {
       this.starting = false
@@ -81,6 +96,7 @@ class NativeClient {
     this.events = null
     this.base = this.token = null
     this.topics = {}
+    this.lightingDirty = this.lightingSending = false
     await invoke('native_stop').catch(() => {})
   }
 
@@ -99,6 +115,47 @@ class NativeClient {
     const c = app.settings.camera
     await this.cmd('view.set', { display: v.display, grid: v.grid })
     await this.cmd('camera.set', { focalLength: c.focalLength, dof: c.dof, fStop: c.fStop, focusMode: c.focusMode, focusDistance: c.focusDistance })
+    this.lightingDirty = true
+    await this.flushLighting()
+  }
+
+  /** Sends the Light tab's state (and the Real-time shadow and ground options); changes within a frame go as one patch. */
+  sendLighting() {
+    if (!this.base) return
+    this.lightingDirty = true
+    if (this.lightingSending) return
+    this.lightingSending = true
+    requestAnimationFrame(() => void this.flushLighting())
+  }
+
+  // one patch at a time, so the renderer applies them in order
+  private flushLighting(): Promise<void> {
+    this.flushing ??= this.sendPendingLighting().finally(() => {
+      this.flushing = null
+      if (this.lightingDirty && this.base) return void this.flushLighting()
+      this.lightingSending = false
+      this.syncLighting()
+    })
+    return this.flushing
+  }
+
+  private async sendPendingLighting() {
+    this.lightingSending = true
+    while (this.lightingDirty && this.base) {
+      this.lightingDirty = false
+      try {
+        await this.cmd('lighting.set', lightingPatch(app.lighting, app.raster, app.settings.hdri) as Record<string, unknown>)
+      } catch (e) {
+        app.notify(`Lighting: ${(e as Error).message ?? e}`, 'warn')
+      }
+    }
+  }
+
+  /** The renderer's lighting into the panels: what presets, clamping and failed loads changed. */
+  private syncLighting() {
+    if (this.lightingSending) return
+    const values = fromTopic(this.topics.lighting)
+    if (values) app.syncLighting(values)
   }
 
   /** Runs a command; throws with the renderer's message when it fails. */
@@ -138,6 +195,7 @@ class NativeClient {
       const e = JSON.parse(m.data) as { topic: string; kind: 'snapshot' | 'patch'; data: Json }
       this.topics[e.topic] = e.kind === 'snapshot' ? e.data : mergePatch(this.topics[e.topic] ?? null, e.data)
       if (e.topic === 'notices' && e.kind === 'patch') this.announce(e.data)
+      else if (e.topic === 'lighting') this.syncLighting()
     }
     this.events = es
   }

@@ -4,6 +4,7 @@
   import { onMount } from 'svelte'
   import { native } from '../lib/state/native.svelte'
   import { app } from '../lib/state/app.svelte'
+  import { discoverSamples } from '../lib/actions'
   import ViewGizmo from './ViewGizmo.svelte'
 
   let el = $state<HTMLDivElement | null>(null)
@@ -30,6 +31,7 @@
     const ro = new ResizeObserver(measure)
     ro.observe(el!)
     measure()
+    discoverSamples().catch(() => {})
     // not passive: the wheel zooms the view, not the page
     el!.addEventListener('wheel', wheel, { passive: false })
     return () => {
