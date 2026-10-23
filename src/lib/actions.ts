@@ -3,6 +3,7 @@
 import { open, save } from '@tauri-apps/plugin-dialog'
 import { invoke } from '@tauri-apps/api/core'
 import { app } from './state/app.svelte'
+import { native } from './state/native.svelte'
 import {
   inTauri,
   FolderSource,
@@ -532,6 +533,7 @@ async function applyEnvironmentPreset(library: AssetSource, presetName: string, 
 /** Loads a model from an absolute path on disk (Tauri). */
 export async function loadPath(path: string, opts: OpenOptions = {}) {
   const ext = extOf(path)
+  if (app.settings.nativeViewport && (ext === 'duf' || ext === 'dsf')) return nativeLoad({ path })
   if (HDRI_EXTENSIONS.includes(ext)) return loadHdri(path)
   if (ext === SCENE_EXTENSION) return loadScene(path)
   if (!MODEL_EXTENSIONS.includes(ext)) {
@@ -576,6 +578,7 @@ export async function loadPath(path: string, opts: OpenOptions = {}) {
  * clothing, hair and anatomy go on it and presets apply to it; `replace` opens the file on its own.
  */
 export async function loadLibraryItem(rel: string, opts: OpenOptions = {}) {
+  if (app.settings.nativeViewport) return nativeLoad({ rel })
   await loads.run(kindOf(rel, opts), async (signal) => {
     const lib = await getLibrary()
     if (!lib) return
@@ -677,6 +680,15 @@ export async function openSceneDialog() {
     filters: [{ name: 'Figure Viewer scene', extensions: [SCENE_EXTENSION] }],
   })
   if (typeof picked === 'string') await loadScene(picked)
+}
+
+/** A DAZ file loaded by the renderer, which owns the scene in the native viewport (native.svelte.ts). */
+async function nativeLoad(args: { path: string } | { rel: string }) {
+  try {
+    await native.cmd('load', args)
+  } catch (e) {
+    app.notify(String((e as Error).message ?? e), 'error')
+  }
 }
 
 export async function openDialog() {

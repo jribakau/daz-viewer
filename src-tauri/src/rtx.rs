@@ -72,19 +72,19 @@ pub fn locate(app: &AppHandle) -> Option<PathBuf> {
     None
 }
 
-fn free_port() -> Result<u16, String> {
+pub(crate) fn free_port() -> Result<u16, String> {
     let l = std::net::TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
     Ok(l.local_addr().map_err(|e| e.to_string())?.port())
 }
 
-fn scratch(app: &AppHandle) -> Result<PathBuf, String> {
+pub(crate) fn scratch(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?.join("rtx");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     Ok(dir)
 }
 
 /// The renderer's `--cacheDir`: its pipeline cache and compiled path-tracer SPIR-V.
-fn shader_cache_dir(scratch: &Path) -> PathBuf {
+pub(crate) fn shader_cache_dir(scratch: &Path) -> PathBuf {
     scratch.join("cache")
 }
 
@@ -117,7 +117,7 @@ fn tail_of(text: &str) -> String {
 /// What to show when the renderer exits before answering MCP. An older build rejects a flag
 /// the app passes (`--cacheDir`) and prints its help after the error, so the tail alone would be
 /// help text: the parser's own line is quoted with the fix.
-fn startup_failure(log: &str) -> String {
+pub(crate) fn startup_failure(log: &str) -> String {
     let tail = tail_of(log);
     match log.lines().find(|l| l.contains("unknown parameter")) {
         Some(line) => format!(
@@ -247,7 +247,7 @@ fn mcp_tool(agent: &ureq::Agent, port: u16, session: Option<&str>, name: &str, a
 // ---------------------------------------------------------------- Windows: job object
 
 #[cfg(windows)]
-mod win {
+pub(crate) mod win {
     use std::os::windows::io::AsRawHandle;
     use std::sync::OnceLock;
     use windows_sys::Win32::Foundation::HANDLE;
@@ -284,7 +284,7 @@ mod win {
 }
 
 #[cfg(not(windows))]
-mod win {
+pub(crate) mod win {
     pub fn bind_lifetime(_: &std::process::Child) {}
 }
 

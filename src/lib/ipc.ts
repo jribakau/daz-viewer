@@ -8,6 +8,8 @@ export const inTauri = isTauri()
 
 export interface Settings {
   dazLibraryRoot: string | null
+  /** The native scene: the renderer process owns the figures and draws every view (native.svelte.ts), in place of the WebGPU viewer. */
+  nativeViewport: boolean
   maxTextureSize: number
   /** Load textures through the BC7 disk cache (Rust texcache.rs) instead of decoding images. */
   textureCache: boolean
@@ -69,6 +71,7 @@ export interface ExportImageSettings {
 
 export const defaultSettings: Settings = {
   dazLibraryRoot: null,
+  nativeViewport: false,
   maxTextureSize: 4096,
   textureCache: true,
   textureBudget: 0,

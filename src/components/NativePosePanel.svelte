@@ -1,0 +1,176 @@
+<script lang="ts">
+  // Posing in the native scene: the renderer's pose topic ("pose/<figure>", published by its pose
+  // rig) as one slider per bone channel, with the figure's own limits. Slider moves go to the
+  // renderer once per frame (pose.set); the values shown are the ones it took (clamped).
+  import { native } from '../lib/state/native.svelte'
+  import { frameBatch } from '../lib/frameBatch'
+  import Slider from './Slider.svelte'
+
+  interface Axis {
+    label: string
+    kind: 'rotation' | 'translation' | 'scale'
+    axis: string
+    min: number
+    max: number
+    value: number
+    initial: number
+    order: number
+  }
+  interface Bone {
+    name: string
+    label: string
+    group: string
+    order: number
+    axes: Record<string, Axis>
+  }
+  interface Pose {
+    figure: string
+    changed: number
+    bones: Record<string, Bone>
+  }
+
+  const GROUP_ORDER = ['Figure', 'Torso', 'Head & neck', 'Left arm', 'Right arm', 'Left leg', 'Right leg', 'Face', 'Other']
+
+  let filter = $state('')
+  let onlyChanged = $state(false)
+  let openGroups = $state<Record<string, boolean>>({})
+
+  const pose = $derived.by(() => {
+    const key = Object.keys(native.topics).find((k) => k.startsWith('pose/'))
+    return key ? (native.topics[key] as unknown as Pose) : null
+  })
+
+  const changed = (b: Bone) => Object.values(b.axes).some((a) => a.value !== a.initial)
+  const axesOf = (b: Bone) => Object.entries(b.axes).sort((x, y) => x[1].order - y[1].order)
+
+  const groups = $derived.by(() => {
+    if (!pose) return []
+    const f = filter.trim().toLowerCase()
+    const out = new Map<string, [string, Bone][]>()
+    const bones = Object.entries(pose.bones).sort((a, b) => a[1].order - b[1].order)
+    for (const [id, b] of bones) {
+      if (onlyChanged && !changed(b)) continue
+      if (f && !b.label.toLowerCase().includes(f) && !b.name.toLowerCase().includes(f)) continue
+      const list = out.get(b.group) ?? []
+      list.push([id, b])
+      out.set(b.group, list)
+    }
+    return [...out.entries()].sort((a, b) => GROUP_ORDER.indexOf(a[0]) - GROUP_ORDER.indexOf(b[0]))
+  })
+
+  // slider events arrive faster than frames: the newest value of each channel goes once per frame
+  const pending = frameBatch<{ key: string; value: number }>((latest) => {
+    if (!pose) return
+    const values: Record<string, number> = {}
+    for (const { key, value } of latest.values()) values[key] = value
+    native.cmd('pose.set', { figure: pose.figure, values }).catch(() => {})
+  })
+  // a value still waiting when the panel closes (a tab change) is sent, not lost
+  $effect(() => () => pending.flush())
+
+  function set(boneId: string, axisKey: string, value: number) {
+    const key = `${boneId}/${axisKey}`
+    pending.push(key, { key, value })
+  }
+
+  function reset() {
+    pending.flush()
+    if (pose) native.cmd('pose.reset', { figure: pose.figure }).catch(() => {})
+  }
+
+  function axisLabel(a: Axis): string {
+    if (a.kind === 'rotation') return a.label
+    if (a.kind === 'translation') return `Move ${a.axis.toUpperCase()}`
+    return a.axis === 'general' ? 'Scale' : `Scale ${a.axis.toUpperCase()}`
+  }
+  const step = (a: Axis) => (a.kind === 'rotation' ? 0.5 : a.kind === 'translation' ? 0.1 : 0.01)
+  // free channels (figure root, hip) have huge limits; keep their sliders usable
+  const range = (a: Axis): [number, number] =>
+    a.kind === 'rotation' ? [Math.max(a.min, -180), Math.min(a.max, 180)] : a.kind === 'translation' ? [Math.max(a.min, -200), Math.min(a.max, 200)] : [Math.max(a.min, 0), Math.min(a.max, 3)]
+
+  const isOpen = (g: string) => openGroups[g] ?? (!!filter || onlyChanged || g === 'Figure' || g === 'Torso')
+</script>
+
+{#if !pose}
+  <div class="empty">No posable figure loaded.</div>
+{:else}
+  <div class="section sticky">
+    <input type="search" placeholder="Search bones" bind:value={filter} />
+    <div class="row between">
+      <label class="row muted"><input type="checkbox" bind:checked={onlyChanged} /> Posed only ({pose.changed})</label>
+      <button class="ghost" disabled={pose.changed === 0} onclick={reset}>Reset pose</button>
+    </div>
+  </div>
+  {#each groups as [group, bones] (group)}
+    <details class="section" open={isOpen(group)} ontoggle={(e) => (openGroups[group] = (e.currentTarget as HTMLDetailsElement).open)}>
+      <summary><h3>{group} <small class="muted">{bones.length}</small></h3></summary>
+      {#if isOpen(group)}
+        {#each bones as [id, b] (id)}
+          <div class="bone" class:posed={changed(b)}>
+            <div class="name" title={b.name}>{b.label}</div>
+            {#each axesOf(b) as [key, a] (key)}
+              {@const [lo, hi] = range(a)}
+              <Slider
+                label={axisLabel(a)}
+                title="{b.name} {a.kind} {a.axis} ({a.min}…{a.max})"
+                value={a.value}
+                min={lo}
+                max={hi}
+                step={step(a)}
+                digits={a.kind === 'scale' ? 2 : 1}
+                reset={a.initial}
+                oninput={(v) => set(id, key, v)}
+              />
+            {/each}
+          </div>
+        {/each}
+      {/if}
+    </details>
+  {/each}
+{/if}
+
+<style>
+  input[type='search'] {
+    width: 100%;
+    margin-bottom: 6px;
+  }
+
+  .between {
+    justify-content: space-between;
+    flex-wrap: wrap;
+  }
+
+  .sticky {
+    position: sticky;
+    top: 0;
+    background: var(--panel);
+    z-index: 2;
+  }
+
+  summary {
+    cursor: pointer;
+    list-style: none;
+  }
+
+  summary h3 {
+    display: inline;
+  }
+
+  .bone {
+    padding: 4px 0 6px;
+    border-top: 1px solid var(--line);
+  }
+
+  .bone:first-of-type {
+    border-top: none;
+  }
+
+  .name {
+    font-weight: 500;
+    margin-bottom: 2px;
+  }
+
+  .posed .name {
+    color: var(--accent);
+  }
+</style>

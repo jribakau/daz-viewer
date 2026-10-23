@@ -4,6 +4,8 @@
   import MaterialPanel from './MaterialPanel.svelte'
   import MorphPanel from './MorphPanel.svelte'
   import PosePanel from './PosePanel.svelte'
+  import NativePosePanel from './NativePosePanel.svelte'
+  import { native } from '../lib/state/native.svelte'
   import AnimationPanel from './AnimationPanel.svelte'
   import LightingPanel from './LightingPanel.svelte'
   import ViewPanel from './ViewPanel.svelte'
@@ -19,8 +21,10 @@
     { id: 'view', label: 'View' },
     { id: 'render', label: 'Render' },
   ]
-  // Pose only for figures that can be posed; animation clips cover everything else
-  const tabs = $derived(allTabs.filter((t) => t.id !== 'pose' || !!app.model?.rig))
+  // Pose only for figures that can be posed; animation clips cover everything else. In the native
+  // scene, the renderer's figure has a pose topic when it can be posed.
+  const posable = $derived(app.settings.nativeViewport ? Object.keys(native.topics).some((k) => k.startsWith('pose/')) : !!app.model?.rig)
+  const tabs = $derived(allTabs.filter((t) => t.id !== 'pose' || posable))
 
   const counts = $derived({
     morphs: app.model?.morphs.size ?? 0,
@@ -45,6 +49,8 @@
       <MaterialPanel />
     {:else if app.tab === 'morphs'}
       <MorphPanel />
+    {:else if app.tab === 'pose' && app.settings.nativeViewport}
+      <NativePosePanel />
     {:else if app.tab === 'pose'}
       <PosePanel />
     {:else if app.tab === 'animation'}

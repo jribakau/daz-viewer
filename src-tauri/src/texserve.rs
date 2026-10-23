@@ -71,7 +71,7 @@ fn answer(app: &AppHandle, token: &str, url: &str) -> (u16, Vec<u8>, Option<(u32
 }
 
 /// 128 bits from the process's randomly seeded hasher keys.
-fn random_token() -> String {
+pub(crate) fn random_token() -> String {
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
     (0..2)
         .map(|i| {

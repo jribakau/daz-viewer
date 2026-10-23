@@ -1,0 +1,152 @@
+// The native scene: the renderer process owns the figures (it loads, poses and renders them) and
+// this client is the UI's side of it. It starts the renderer through Tauri (src-tauri/src/native.rs),
+// then talks to it directly over loopback HTTP (native/vk_gltf_renderer/src/fv_protocol.hpp):
+//   - commands: POST /cmd {id, cmd, args} -> {ok, rev, result | error}
+//   - state: GET /events, server-sent events of topic snapshots and JSON merge patches, kept here
+//     in `topics` for the panels to read
+//   - input: POST /input, the viewport's pointer and wheel events, sent once per animation frame
+//   - frames: GET /stream (MJPEG), shown in an <img> by NativeViewport.svelte
+// Every request carries the session's token (?t=).
+
+import { invoke } from '@tauri-apps/api/core'
+import { app } from './app.svelte'
+import { contentDirs } from '../actions'
+import { mountRoots } from '../ipc'
+
+interface NativeStatus {
+  exe: string | null
+  running: boolean
+  base: string | null
+  token: string | null
+  texServer: string | null
+  log: string | null
+}
+
+type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
+
+/** RFC 7386: the patch's keys replace the target's, null removes, objects merge recursively. */
+export function mergePatch(target: Json, patch: Json): Json {
+  if (patch === null || typeof patch !== 'object' || Array.isArray(patch)) return patch
+  const out: { [key: string]: Json } = target && typeof target === 'object' && !Array.isArray(target) ? { ...target } : {}
+  for (const [k, v] of Object.entries(patch)) {
+    if (v === null) delete out[k]
+    else out[k] = mergePatch(out[k] ?? null, v)
+  }
+  return out
+}
+
+class NativeClient {
+  /** `http://127.0.0.1:<port>` of the running renderer, or null before it started. */
+  base = $state<string | null>(null)
+  token = $state<string | null>(null)
+  starting = $state(false)
+  error = $state<string | null>(null)
+  /** Every topic's current state, by topic name ("scene", "pose/fig:1", ...). */
+  topics = $state<Record<string, Json>>({})
+  private texServer: string | null = null
+  private events: EventSource | null = null
+  private nextId = 1
+  private input: unknown[] = []
+  private inputScheduled = false
+
+  /** The URL of a renderer endpoint, token included. */
+  url(path: string): string {
+    const sep = path.includes('?') ? '&' : '?'
+    return `${this.base}${path}${sep}t=${this.token}`
+  }
+
+  /** Starts the renderer (or finds it running), follows its events and hands it the app's settings. */
+  async start(width: number, height: number) {
+    if (this.base || this.starting) return
+    this.starting = true
+    this.error = null
+    try {
+      const s = await invoke<NativeStatus>('native_start', { width: Math.round(width), height: Math.round(height) })
+      if (!s.base || !s.token) throw new Error('The renderer did not report where it is')
+      this.base = s.base
+      this.token = s.token
+      this.texServer = s.texServer
+      this.follow()
+      await this.applySettings()
+    } catch (e) {
+      this.error = String(e)
+      app.notify(`Renderer: ${e}`, 'error')
+    } finally {
+      this.starting = false
+    }
+  }
+
+  async stop() {
+    this.events?.close()
+    this.events = null
+    this.base = this.token = null
+    this.topics = {}
+    await invoke('native_stop').catch(() => {})
+  }
+
+  /** The content folders, texture server and quality settings the renderer loads with. */
+  async applySettings() {
+    const dirs = await contentDirs()
+    const rootId = dirs.length ? await mountRoots(dirs) : ''
+    await this.cmd('settings.apply', {
+      libraryRoots: dirs,
+      rootId,
+      texServer: this.texServer ?? '',
+      maxTextureSize: app.settings.maxTextureSize,
+      subdivision: app.settings.subdivision,
+    })
+  }
+
+  /** Runs a command; throws with the renderer's message when it fails. */
+  async cmd<T = Json>(name: string, args: Record<string, unknown> = {}): Promise<T> {
+    if (!this.base) throw new Error('The renderer is not running')
+    // text/plain posts without a CORS preflight
+    const res = await fetch(this.url('/cmd'), { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ id: this.nextId++, cmd: name, args }) })
+    const answer = (await res.json()) as { ok: boolean; result?: T; error?: string }
+    if (!answer.ok) throw new Error(answer.error ?? `${name} failed`)
+    return answer.result as T
+  }
+
+  /** Queues a viewport input event; the queue goes out once per animation frame. */
+  sendInput(event: Record<string, unknown>) {
+    if (!this.base) return
+    this.input.push(event)
+    if (this.inputScheduled) return
+    this.inputScheduled = true
+    requestAnimationFrame(() => {
+      this.inputScheduled = false
+      const batch = this.input
+      this.input = []
+      if (batch.length) void fetch(this.url('/input'), { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(batch) }).catch(() => {})
+    })
+  }
+
+  /** The renderer's frame size, in device pixels. */
+  resize(width: number, height: number) {
+    if (!this.base) return
+    void fetch(this.url(`/size?w=${Math.max(16, Math.round(width))}&h=${Math.max(16, Math.round(height))}`)).catch(() => {})
+  }
+
+  private follow() {
+    this.events?.close()
+    const es = new EventSource(this.url('/events'))
+    es.onmessage = (m) => {
+      const e = JSON.parse(m.data) as { topic: string; kind: 'snapshot' | 'patch'; data: Json }
+      this.topics[e.topic] = e.kind === 'snapshot' ? e.data : mergePatch(this.topics[e.topic] ?? null, e.data)
+      if (e.topic === 'notices' && e.kind === 'patch') this.announce(e.data)
+    }
+    this.events = es
+  }
+
+  /** New notices from the renderer, as the app's own. */
+  private announce(patch: Json) {
+    if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return
+    for (const n of Object.values(patch)) {
+      if (!n || typeof n !== 'object' || Array.isArray(n)) continue
+      const level = n.level === 'error' ? 'error' : n.level === 'info' ? 'info' : 'warn'
+      app.notify(String(n.text ?? ''), level)
+    }
+  }
+}
+
+export const native = new NativeClient()

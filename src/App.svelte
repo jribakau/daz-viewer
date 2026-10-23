@@ -2,6 +2,7 @@
   import { onMount } from 'svelte'
   import Toolbar from './components/Toolbar.svelte'
   import Viewport from './components/Viewport.svelte'
+  import NativeViewport from './components/NativeViewport.svelte'
   import Sidebar from './components/Sidebar.svelte'
   import Library from './components/Library.svelte'
   import Notices from './components/Notices.svelte'
@@ -41,7 +42,9 @@
 <div class="shell">
   <Toolbar />
   <main style:grid-template-columns="1fr {sidebarWidth}px" style:--sidebar="{sidebarWidth}px">
-    {#if ready}
+    {#if ready && app.settings.nativeViewport}
+      <NativeViewport />
+    {:else if ready}
       <Viewport />
     {:else}
       <div></div>

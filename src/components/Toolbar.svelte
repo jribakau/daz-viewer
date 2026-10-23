@@ -3,7 +3,28 @@
   import { openDialog, saveScreenshot, saveRtxImage, saveScene, openSceneDialog } from '../lib/actions'
   import { inTauri } from '../lib/ipc'
   import { rtx } from '../lib/rtx/rtx.svelte'
+  import { native } from '../lib/state/native.svelte'
   import type { ViewName } from '../lib/viewer/view'
+
+  // the native scene's renderer: its rasterizer or its path tracer
+  const nativeMode = $derived((native.topics.render as { mode?: string } | undefined)?.mode ?? 'raster')
+  function pickNative(mode: 'raster' | 'rtx') {
+    native.cmd('render.mode', { mode }).catch((e) => app.notify(String(e), 'error'))
+  }
+
+  // switching engines: the native renderer stops when the WebGPU viewer comes back, and the
+  // WebGPU viewer's RTX bridge stops when the native one takes over (both use the renderer exe)
+  async function toggleNative() {
+    const on = !app.settings.nativeViewport
+    if (on && rtx.running) await rtx.toggle()
+    if (!on) await native.stop()
+    app.updateSettings({ nativeViewport: on })
+  }
+
+  function frame() {
+    if (app.settings.nativeViewport) native.cmd('camera.frame').catch(() => {})
+    else app.viewer?.fitCamera()
+  }
 
   // While the RTX renderer covers the viewport, "Save image" saves its full-quality frame.
   function saveImage() {
@@ -51,6 +72,8 @@
     } else if (digit && VIEW_KEYS[digit] && !e.altKey && !e.shiftKey) {
       e.preventDefault()
       app.viewer?.viewFrom(VIEW_KEYS[digit][ctrl ? 1 : 0])
+    } else if (e.key.toLowerCase() === 'f' && !ctrl && app.settings.nativeViewport) {
+      frame()
     } else if (e.key.toLowerCase() === 'f' && !ctrl) {
       if (e.shiftKey) app.viewer?.frameSelection()
       else app.viewer?.fitCamera(undefined, true)
@@ -78,6 +101,12 @@
 
   <div class="sep"></div>
 
+  {#if app.settings.nativeViewport}
+    <div class="seg" role="group" aria-label="Renderer">
+      <button class:on={nativeMode === 'raster'} onclick={() => pickNative('raster')} disabled={!native.base} title="Real-time preview, rasterized by the renderer">Real-time</button>
+      <button class:on={nativeMode === 'rtx'} onclick={() => pickNative('rtx')} disabled={!native.base} title="Path traced by the renderer, with DLSS Ray Reconstruction">RTX</button>
+    </div>
+  {:else}
   <div class="seg" role="group" aria-label="Renderer">
     <button class:on={!rtx.running && app.mode === 'raster'} onclick={() => pickRenderer('raster')} disabled={!!rtx.busy} title="Real-time view (P toggles with the path tracer)">Real-time</button>
     <button class:on={!rtx.running && app.mode === 'pathtrace'} onclick={() => pickRenderer('pathtrace')} disabled={!app.viewer || !!rtx.busy} title="Progressive path tracing in the browser (P toggles)">Path trace</button>
@@ -90,8 +119,17 @@
       >
     {/if}
   </div>
+  {/if}
 
-  {#if app.mode === 'pathtrace' && !rtx.running}
+  {#if inTauri}
+    <button
+      class:on={app.settings.nativeViewport}
+      onclick={toggleNative}
+      title="Native scene: the renderer loads, poses and draws the figure itself (the WebGPU viewer stays available to compare)">Native</button
+    >
+  {/if}
+
+  {#if app.mode === 'pathtrace' && !rtx.running && !app.settings.nativeViewport}
     <button
       onclick={() => {
         app.ptPaused = !app.ptPaused
@@ -106,7 +144,7 @@
 
   <div class="sep"></div>
 
-  <button onclick={() => app.viewer?.fitCamera()} disabled={!app.model} title="Frame the model (F)">Frame</button>
+  <button onclick={frame} disabled={app.settings.nativeViewport ? !native.base : !app.model} title="Frame the model (F)">Frame</button>
   <button onclick={saveImage} disabled={!app.viewer} title="Save the current frame as PNG (Ctrl+S)">Save image</button>
   <button onclick={() => (app.exportOpen = true)} disabled={!app.viewer} title="Render an image at any resolution, or export the model as GLB (Ctrl+E)">Export…</button>
 

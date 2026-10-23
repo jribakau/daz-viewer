@@ -1,5 +1,6 @@
 pub mod installer;
 mod library;
+mod native;
 mod placement;
 mod protocol;
 mod refcache;
@@ -390,6 +391,7 @@ pub fn run() {
         .manage(TextureIndexCache::default())
         .manage(InstallLock::default())
         .manage(rtx::Rtx::default())
+        .manage(native::Native::default())
         .setup(|app| {
             // the cache lives with the library it's cooked from, so it grows on that drive
             let dir = asset_store(app.handle()).cache().join("textures");
@@ -434,7 +436,10 @@ pub fn run() {
             rtx::rtx_stop,
             rtx::rtx_scratch_dir,
             rtx::rtx_shader_cache_info,
-            rtx::rtx_shader_cache_clear
+            rtx::rtx_shader_cache_clear,
+            native::native_start,
+            native::native_status,
+            native::native_stop
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
