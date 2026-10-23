@@ -62,7 +62,7 @@ Never dense glTF morph targets for DSON.
 | `POST /input` | pointer, wheel, key events, batched per animation frame |
 | `/stream`, `/frame`, `/size`, `/stats` | the MJPEG stream and friends |
 
-Commands so far: `material.set`, `material.reset` (P4b), `settings.apply`, `load`, `pose.set`, `pose.reset`, `pose.eyes`, `morph.set`,
+Commands so far: `wear`, `wardrobe.remove`, `wardrobe.visible` (P5), `material.set`, `material.reset` (P4b), `settings.apply`, `load`, `pose.set`, `pose.reset`, `pose.eyes`, `morph.set`,
 `morph.reset`, `render.mode`, `session.shutdown`, and in `fv_view`: `select`, `camera.view`,
 `camera.frame`, `camera.set`, `camera.get`, `camera.goto`, `view.set` (`display`, `grid`, `pick`:
 `mesh` or `bone`), `lighting.set` (a merge patch, see P4a), `params.get {names?}` and
@@ -94,7 +94,7 @@ stops it by `session.shutdown`. At cutover it replaces `rtx.rs`.
 | P3b | Gizmo posing through the pose rig, bone picking, the axis widget | done in code; the user's visual checks remain |
 | P4a | Lighting (studio, HDRI, physical sky, plain colour), a sun that lights both renderers, DAZ environment presets, the raster sun shadow map, a floor or shadow catcher | done in code; the user's visual checks remain |
 | P4b | Material surfaces and the Material panel | done in code; the user's visual checks remain |
-| P5 | Wardrobe, add-ons, fitting, grafts, followers via aliases | |
+| P5 | Wardrobe, add-ons, fitting, grafts, followers via aliases | done in code; the user's visual checks remain |
 | P6 | dForce, glTF/OBJ imports with animation clips and the Anim panel, `.fvscene` (with edit history), GLB export | |
 | P7 | Cutover; delete the TS paths, three.js, the Rust `rtx_*` commands | |
 
@@ -282,6 +282,54 @@ notice, the Maui Dome preset applied its HDR, intensity and rotation with the su
 **Out of scope:** materials (P4b), shadows from point and spot lights, DAZ light presets with their
 own lights, screen-space ambient occlusion, moving the sun with the gizmo.
 
+### P5 status
+
+**Library** (`figure/wardrobe/`, `figure/figure_wardrobe.cpp`; ports of `Wardrobe.ts`, `follow.ts`, `bind.ts`, `wardrobe/fit/*`):
+- `loadDson` with `LoadOptions::attach` loads a wearable into a scene of its own: each top-level node is
+  an item, its figure nodes get skeletons bound at the *figure's* joint centres (`fitCenters`, with the
+  cross-generation alias), and every mesh is recorded as an `ItemPart` (conforming: skinned to a skeleton
+  of its own; geograft pairs; rigidity groups; the library file whose `Morphs` folder holds its own dials).
+- `Figure::prepareWear` (any thread; it reads the figure and changes nothing): loads, refits items made
+  for another generation (`fitItem`, below), then binds every conforming part to the body's unmorphed cage
+  (`bindToSurface`, a uniform grid, in parallel). `Figure::commitWear` (owning thread) merges the scene
+  (nodes, meshes, materials, skeletons, with indices moved on), mounts the objects on the figure or on a
+  bone, makes the skeleton follow the figure's (`PoseRig::addFollowers` with the alias plan), adds a
+  `morph::Follower` per conforming part, hides a geograft's body polygons (`BuiltMesh::hiddenPolys`,
+  `mesh::drawnTriangles`), adds the item's own dials ("Loosen Neck") as lazy channels and poses the feet
+  for a refitted heel. The same garment again replaces the worn one.
+- `MorphSet` followers: a channel that moves the body moves the item through `projectTarget` (the
+  bound point's delta, rigidity groups averaged), or through the item's own fitted copy of the morph,
+  which loads on the pool and replaces the projection when it arrives.
+- `removeItem` takes nodes out of the next glTF (`Node::removed`: indices stay stable, memory is kept
+  until the scene is built again), stops the skeleton and morph following and gives the feet back.
+- `fitItem` (cross-generation): the skeleton is aliased bone by bone (`matchBone`, `planLeaders`), the rest
+  cage goes through a rigid transform per bone (`rigidPlan`), then the shape is corrected toward the
+  target body using the source generation's base mesh from the library when it is installed
+  (`loadBaseCage`; without it the bone transfer alone), and a vertex just under the skin is pushed out
+  (`pushOut`). Footwear takes a foot box instead of the shape correction. A dynamic (dForce) surface is
+  not special-cased yet (P6).
+- Add-ons: `postLoadAddons` reads the scene's Character Addon Loader list (Genesis 9 eyes, mouth, lashes,
+  tear) and the host wears each one, applying its material presets to it before its textures are looked up.
+
+**Host** (`fv_host.cpp`): `wear {rel | path}` (a `load` of a wearable while a figure is loaded does the
+same), `wardrobe.remove {item}`, `wardrobe.visible {item, visible}`, topic `wardrobe`. Wears are serial
+(a merge grows the scene the next one reads): load and bind on a worker, textures resolved the way the
+figure's were (`Loaded::images`), merge on the application thread, then **the renderer's glTF is built
+again from the scene graph** (`rebuildScene`, `loadModel`) with the camera put back; one rebuild covers
+all of a figure's add-ons. A wardrobe change therefore costs about a load without the file reads; the
+Risks table's "append-primitives rebuild mode" is not done.
+
+**App:** the Scene panel lists what is worn (show, take off); library items that are wearables go on the
+loaded figure.
+
+**Tests:** gtest `test_wardrobe` (binding, grafts, a body morph reaching a following item and stopping
+when it is removed, hidden polygons, bone aliases, twist inheritance, generation ids, the rigid plan).
+
+**Not ported / not verified:** the TS `scene` file edit history for the wardrobe (P6); presets applied
+to a worn item through its node chain (a material preset reaches every surface of its name); shape and
+property presets (`.duf` morph presets are applied only as pose-preset dials); the base-mesh shape
+correction has not been run against real Genesis 8 content here.
+
 ### P4b status
 
 **Library** (`figure/materials`, `figure/dson/materials`, `figure/dson/material_preset`):
@@ -332,7 +380,7 @@ cooker requests, edits, cornea, slot resolution, material presets).
 - **Unit tests** (gtest, `vk_gltf_renderer_tests`): ported from the vitest suites as each area
   moves. `test_catmark`, `test_gzip`, `test_fv_protocol`, `test_formulas`, `test_erc`,
   `test_morph_set`, `test_figure_driver`, `test_eyes`, `test_presets`, `test_pose_gizmo`,
-  `test_fv_lighting`, `test_shadow_fit` and `test_materials` exist. Viewer, sync and
+  `test_fv_lighting`, `test_shadow_fit`, `test_materials` and `test_wardrobe` exist. Viewer, sync and
   frame-loop tests are deleted, not ported.
 - **Parity harness.** The TS loader stays as the reference until cutover. `test/parity/cases/*.json`
   lists steps: `load`, `morph` (`{name: value}`, then settle), `pose` (`{"bone/kind/axis": value}`,
