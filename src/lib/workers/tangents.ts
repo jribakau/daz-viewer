@@ -19,19 +19,25 @@ export function computeTangents(
   const count = position.length / 3
   const vertex = index ? (j: number) => index[j] : (j: number) => j
   const ranges = groups.length ? groups : [{ start: 0, count: index ? index.length : count }]
-  const tan1 = new Float64Array(count * 3)
-  const tan2 = new Float64Array(count * 3)
+  // both gradients in one array, (sx, sy, sz, tx, ty, tz) per vertex: a corner updates them together
+  const acc = new Float64Array(count * 6)
+  const seen = new Uint8Array(count)
   const add = (v: number, sx: number, sy: number, sz: number, tx: number, ty: number, tz: number) => {
-    tan1[v * 3] += sx
-    tan1[v * 3 + 1] += sy
-    tan1[v * 3 + 2] += sz
-    tan2[v * 3] += tx
-    tan2[v * 3 + 1] += ty
-    tan2[v * 3 + 2] += tz
+    const o = v * 6
+    acc[o] += sx
+    acc[o + 1] += sy
+    acc[o + 2] += sz
+    acc[o + 3] += tx
+    acc[o + 4] += ty
+    acc[o + 5] += tz
   }
   for (const g of ranges) {
     for (let j = g.start, end = g.start + g.count; j < end; j += 3) {
       const a = vertex(j), b = vertex(j + 1), c = vertex(j + 2)
+      // every listed corner, degenerate UV included: it still gets a basis below
+      seen[a] = 1
+      seen[b] = 1
+      seen[c] = 1
       const ax = position[a * 3], ay = position[a * 3 + 1], az = position[a * 3 + 2]
       const bx = position[b * 3] - ax, by = position[b * 3 + 1] - ay, bz = position[b * 3 + 2] - az
       const cx = position[c * 3] - ax, cy = position[c * 3 + 1] - ay, cz = position[c * 3 + 2] - az
@@ -49,29 +55,25 @@ export function computeTangents(
     }
   }
   const out = new Float32Array(count * 4)
-  const done = new Uint8Array(count)
-  for (const g of ranges) {
-    for (let j = g.start, end = g.start + g.count; j < end; j++) {
-      const v = vertex(j)
-      if (done[v]) continue
-      done[v] = 1
-      const nx = normal[v * 3], ny = normal[v * 3 + 1], nz = normal[v * 3 + 2]
-      const tx = tan1[v * 3], ty = tan1[v * 3 + 1], tz = tan1[v * 3 + 2]
-      // Gram-Schmidt: the summed gradient made perpendicular to the normal
-      const d = nx * tx + ny * ty + nz * tz
-      let ox = tx - nx * d, oy = ty - ny * d, oz = tz - nz * d
-      // as three's normalize() does it: times the reciprocal
-      const inv = 1 / (Math.sqrt(ox * ox + oy * oy + oz * oz) || 1)
-      ox *= inv
-      oy *= inv
-      oz *= inv
-      // handedness: whether normal x tangent runs with the summed v gradient
-      const test = (ny * tz - nz * ty) * tan2[v * 3] + (nz * tx - nx * tz) * tan2[v * 3 + 1] + (nx * ty - ny * tx) * tan2[v * 3 + 2]
-      out[v * 4] = ox
-      out[v * 4 + 1] = oy
-      out[v * 4 + 2] = oz
-      out[v * 4 + 3] = test < 0 ? -1 : 1
-    }
+  for (let v = 0; v < count; v++) {
+    if (!seen[v]) continue
+    const nx = normal[v * 3], ny = normal[v * 3 + 1], nz = normal[v * 3 + 2]
+    const o = v * 6
+    const tx = acc[o], ty = acc[o + 1], tz = acc[o + 2]
+    // Gram-Schmidt: the summed gradient made perpendicular to the normal
+    const d = nx * tx + ny * ty + nz * tz
+    let ox = tx - nx * d, oy = ty - ny * d, oz = tz - nz * d
+    // as three's normalize() does it: times the reciprocal
+    const inv = 1 / (Math.sqrt(ox * ox + oy * oy + oz * oz) || 1)
+    ox *= inv
+    oy *= inv
+    oz *= inv
+    // handedness: whether normal x tangent runs with the summed v gradient
+    const test = (ny * tz - nz * ty) * acc[o + 3] + (nz * tx - nx * tz) * acc[o + 4] + (nx * ty - ny * tx) * acc[o + 5]
+    out[v * 4] = ox
+    out[v * 4 + 1] = oy
+    out[v * 4 + 2] = oz
+    out[v * 4 + 3] = test < 0 ? -1 : 1
   }
   return out
 }
