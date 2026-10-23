@@ -4,7 +4,7 @@
   import Slider from './Slider.svelte'
   import { rtx } from '../lib/rtx/rtx.svelte'
   import { inTauri, type ExportImageSettings } from '../lib/ipc'
-  import { saveBlob, saveRtxImage, exportModel, exportBaseName, timestamp } from '../lib/actions'
+  import { saveBlob, saveRtxImage, exportModel, exportBaseName, timestamp, exportNativeImage } from '../lib/actions'
 
   type Tab = 'image' | 'model'
   let tab = $state<Tab>('image')
@@ -49,9 +49,12 @@
   const megapixels = $derived((size.w * size.h) / 1e6)
   const preset = $derived(useViewport ? 'Viewport size' : (PRESETS.find((p) => p.w === width && p.h === height)?.label ?? 'Custom'))
   const tooBig = $derived(size.w > maxSize || size.h > maxSize)
+  const formats = $derived(app.settings.nativeViewport ? FORMATS.filter((f) => f.id !== 'webp') : FORMATS)
   const fmt = $derived(FORMATS.find((f) => f.id === format)!)
   const how = $derived(
-    app.mode === 'pathtrace'
+    app.settings.nativeViewport
+      ? 'The renderer saves its frame at this size, in the mode it is in (a path-traced still is left to refine first).'
+      : app.mode === 'pathtrace'
       ? `Path traced to ${app.settings.ptTargetSamples} samples${app.settings.ptDenoise ? ', then denoised' : ''}. Large images take longer: the time grows with the pixel count.`
       : 'Real-time renderer, with temporal anti-aliasing settled over 48 frames.',
   )
@@ -85,7 +88,29 @@
     app.exportOpen = false
   }
 
+  // the renderer saves PNG or JPEG itself, at the frame's size
+  async function renderNativeImage() {
+    if (running) return
+    const { w, h } = size
+    app.updateSettings({ exportImage: { width: useViewport ? 0 : width, height: useViewport ? 0 : height, format: format === 'webp' ? 'png' : format, quality } })
+    running = true
+    progress = 0
+    label = 'Starting'
+    try {
+      const file = await exportNativeImage({ width: w, height: h, format: format === 'jpeg' ? 'jpeg' : 'png' }, (l) => (label = l))
+      if (file) {
+        app.notify(`Saved ${file} (${w} × ${h})`)
+        app.exportOpen = false
+      }
+    } catch (e) {
+      app.notify(`Image export failed: ${(e as Error).message ?? e}`, 'error', 10000)
+    } finally {
+      running = false
+    }
+  }
+
   async function renderImage() {
+    if (app.settings.nativeViewport) return renderNativeImage()
     const viewer = app.viewer
     if (!viewer || running) return
     app.updateSettings({ exportImage: { width: useViewport ? 0 : width, height: useViewport ? 0 : height, format, quality } })
@@ -183,7 +208,7 @@
           <label class="field">
             <span>Format</span>
             <select bind:value={format} disabled={running}>
-              {#each FORMATS as f (f.id)}<option value={f.id}>{f.label}</option>{/each}
+              {#each formats as f (f.id)}<option value={f.id}>{f.label}</option>{/each}
             </select>
             <span></span>
           </label>

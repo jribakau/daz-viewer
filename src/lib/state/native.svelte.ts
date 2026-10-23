@@ -44,6 +44,8 @@ class NativeClient {
   error = $state<string | null>(null)
   /** Every topic's current state, by topic name ("scene", "pose/fig:1", ...). */
   topics = $state<Record<string, Json>>({})
+  /** The size last asked of the renderer's frame, in device pixels. */
+  size = { width: 0, height: 0 }
   private texServer: string | null = null
   private events: EventSource | null = null
   private nextId = 1
@@ -199,6 +201,7 @@ class NativeClient {
   /** The renderer's frame size, in device pixels. */
   resize(width: number, height: number) {
     if (!this.base) return
+    this.size = { width: Math.round(width), height: Math.round(height) }
     void fetch(this.url(`/size?w=${Math.max(16, Math.round(width))}&h=${Math.max(16, Math.round(height))}`)).catch(() => {})
   }
 

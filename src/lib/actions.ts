@@ -963,7 +963,53 @@ export async function saveScreenshot() {
  * Saves the loaded model as GLB at its current pose, morphs and materials, with its skeleton
  * and animations, e.g. to take a DAZ character into Blender.
  */
+/** The renderer writes the GLB: it has the figure as it stands, textures included. */
+async function exportNativeModel() {
+  if (!inTauri) return app.notify('Exporting needs the desktop app.', 'warn')
+  const scene = native.topics.scene as { name?: string } | undefined
+  const path = await save({ title: 'Export model', defaultPath: `${scene?.name || 'model'}.glb`, filters: [{ name: 'glTF binary', extensions: ['glb'] }] })
+  if (!path) return
+  try {
+    const answer = await native.cmd<{ job?: number }>('export.glb', { path: path.replace(/\\/g, '/') })
+    if (answer?.job !== undefined) await native.waitJob(answer.job)
+  } catch (e) {
+    app.notify(`Export failed: ${(e as Error).message ?? e}`, 'error', 10000)
+  }
+}
+
+/**
+ * An image from the renderer at any size: the frame is resized, left to refine (a path-traced still
+ * converges), saved by the renderer as PNG or JPEG, and put back to the viewport's size.
+ */
+export async function exportNativeImage(opts: { width: number; height: number; format: 'png' | 'jpeg' }, onProgress: (label: string) => void) {
+  if (!inTauri) throw new Error('Exporting needs the desktop app.')
+  const ext = opts.format === 'png' ? 'png' : 'jpg'
+  const path = await save({ title: 'Save image', defaultPath: `${exportBaseName()}-${opts.width}x${opts.height}-${timestamp()}.${ext}`, filters: [{ name: opts.format.toUpperCase(), extensions: [ext] }] })
+  if (!path) return null
+  const before = { ...native.size }
+  try {
+    onProgress('Resizing')
+    native.resize(opts.width, opts.height)
+    // the new size reaches the renderer, then the image settles
+    const until = Date.now() + 10 * 60_000
+    let settled = 0
+    await new Promise((r) => setTimeout(r, 700))
+    while (settled < 3 && Date.now() < until) {
+      const status = await native.cmd<{ refining: boolean; rtx: boolean }>('render.status')
+      settled = status.refining ? 0 : settled + 1
+      onProgress(status.rtx ? (status.refining ? 'Refining' : 'Settling') : 'Settling')
+      await new Promise((r) => setTimeout(r, 400))
+    }
+    onProgress('Saving')
+    await native.cmd('params.set', { values: { screenshot: path.replace(/\\/g, '/') } })
+    return path
+  } finally {
+    if (before.width > 0) native.resize(before.width, before.height)
+  }
+}
+
 export async function exportModel() {
+  if (app.settings.nativeViewport) return exportNativeModel()
   const viewer = app.viewer
   if (!viewer?.model || app.busy) return
   try {
