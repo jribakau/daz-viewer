@@ -105,7 +105,7 @@ class AppState {
     this.updateSettings({ view: { ...this.settings.view, ...patch } })
     if (this.settings.nativeViewport) {
       const v = this.settings.view
-      void native.cmd('view.set', { display: v.display, grid: v.grid, gizmo: v.gizmo }).catch(() => {})
+      void native.cmd('view.set', { display: v.display, grid: v.grid }).catch(() => {})
       return
     }
     this.viewer?.setView(patch)

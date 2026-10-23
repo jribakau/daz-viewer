@@ -31,6 +31,10 @@
   $effect(() => {
     if (app.settings.nativeViewport && app.tab === 'animation') app.tab = 'scene'
   })
+  // in the Pose tab a click on the native figure picks the nearest bone and shows the rotate gizmo
+  $effect(() => {
+    if (app.settings.nativeViewport && native.base) void native.cmd('view.set', { pick: app.tab === 'pose' ? 'bone' : 'mesh' }).catch(() => {})
+  })
 
   const counts = $derived.by(() => {
     let morphs = app.model?.morphs.size ?? 0

@@ -3,6 +3,8 @@
   // forwarded to it (it owns the camera). Sizes and positions are in device pixels, as it renders.
   import { onMount } from 'svelte'
   import { native } from '../lib/state/native.svelte'
+  import { app } from '../lib/state/app.svelte'
+  import ViewGizmo from './ViewGizmo.svelte'
 
   let el = $state<HTMLDivElement | null>(null)
   const streamUrl = $derived(native.base ? native.url('/stream') : null)
@@ -75,6 +77,9 @@
 >
   {#if streamUrl}
     <img class="frame" src={streamUrl} alt="" draggable="false" />
+  {/if}
+  {#if native.base && app.settings.view.gizmo}
+    <ViewGizmo onNative />
   {/if}
   {#if native.starting}
     <div class="msg"><span class="spinner"></span>Starting the renderer</div>

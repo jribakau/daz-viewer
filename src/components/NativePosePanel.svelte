@@ -1,7 +1,9 @@
 <script lang="ts">
   // Posing in the native scene: the renderer's pose topic ("pose/<figure>", published by its pose
   // rig) as one slider per bone channel, with the figure's own limits. Slider moves go to the
-  // renderer once per frame (pose.set); the values shown are the ones it took (clamped).
+  // renderer once per frame (pose.set); the values shown are the ones it took (clamped). A bone
+  // picked in the viewport (or here, by its name) is selected for the renderer's rotate gizmo.
+  import { tick, untrack } from 'svelte'
   import { open } from '@tauri-apps/plugin-dialog'
   import { native } from '../lib/state/native.svelte'
   import { app } from '../lib/state/app.svelte'
@@ -25,6 +27,8 @@
     label: string
     group: string
     order: number
+    /** its scene node, to select it */
+    node: number
     axes: Record<string, Axis>
   }
   interface Pose {
@@ -44,6 +48,23 @@
     const key = Object.keys(native.topics).find((k) => k.startsWith('pose/'))
     return key ? (native.topics[key] as unknown as Pose) : null
   })
+
+  const selectedBone = $derived((native.topics.selection as { bone?: string } | undefined)?.bone ?? null)
+  let list = $state<HTMLElement | null>(null)
+
+  // a bone picked in the viewport: open its group and bring it into view (once: not on every pose
+  // patch while it's dragged)
+  $effect(() => {
+    const id = selectedBone
+    const group = id ? untrack(() => pose?.bones[id]?.group) : undefined
+    if (!id || !group) return
+    openGroups[group] = true
+    void tick().then(() => list?.querySelector(`[data-bone="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest' }))
+  })
+
+  function select(b: Bone) {
+    native.cmd('select', { node: b.node }).catch(() => {})
+  }
 
   const changed = (b: Bone) => Object.values(b.axes).some((a) => a.value !== a.initial)
   const axesOf = (b: Bone) => Object.entries(b.axes).sort((x, y) => x[1].order - y[1].order)
@@ -123,33 +144,36 @@
       </div>
     </div>
     <button class="eyes" onclick={eyesOnCamera} disabled={!pose.eyes} title="Rotate the eyes so they look at the camera">Eyes on camera</button>
+    <p class="muted hint">Click the body to pick a bone, drag the rings to rotate</p>
   </div>
-  {#each groups as [group, bones] (group)}
-    <details class="section" open={isOpen(group)} ontoggle={(e) => (openGroups[group] = (e.currentTarget as HTMLDetailsElement).open)}>
-      <summary><h3>{group} <small class="muted">{bones.length}</small></h3></summary>
-      {#if isOpen(group)}
-        {#each bones as [id, b] (id)}
-          <div class="bone" class:posed={changed(b)}>
-            <div class="name" title={b.name}>{b.label}</div>
-            {#each axesOf(b) as [key, a] (key)}
-              {@const [lo, hi] = range(a)}
-              <Slider
-                label={axisLabel(a)}
-                title="{b.name} {a.kind} {a.axis} ({a.min}…{a.max})"
-                value={a.value}
-                min={lo}
-                max={hi}
-                step={step(a)}
-                digits={a.kind === 'scale' ? 2 : 1}
-                reset={a.initial}
-                oninput={(v) => set(id, key, v)}
-              />
-            {/each}
-          </div>
-        {/each}
-      {/if}
-    </details>
-  {/each}
+  <div bind:this={list}>
+    {#each groups as [group, bones] (group)}
+      <details class="section" open={isOpen(group)} ontoggle={(e) => (openGroups[group] = (e.currentTarget as HTMLDetailsElement).open)}>
+        <summary><h3>{group} <small class="muted">{bones.length}</small></h3></summary>
+        {#if isOpen(group)}
+          {#each bones as [id, b] (id)}
+            <div class="bone" class:posed={changed(b)} class:selected={id === selectedBone} data-bone={id}>
+              <button class="name" title="Select {b.name} for the rotate gizmo" onclick={() => select(b)}>{b.label}</button>
+              {#each axesOf(b) as [key, a] (key)}
+                {@const [lo, hi] = range(a)}
+                <Slider
+                  label={axisLabel(a)}
+                  title="{b.name} {a.kind} {a.axis} ({a.min}…{a.max})"
+                  value={a.value}
+                  min={lo}
+                  max={hi}
+                  step={step(a)}
+                  digits={a.kind === 'scale' ? 2 : 1}
+                  reset={a.initial}
+                  oninput={(v) => set(id, key, v)}
+                />
+              {/each}
+            </div>
+          {/each}
+        {/if}
+      </details>
+    {/each}
+  </div>
 {/if}
 
 <style>
@@ -189,12 +213,35 @@
   }
 
   .name {
+    display: block;
+    width: 100%;
+    padding: 1px 4px;
+    margin: 0 -4px 2px;
+    border: none;
+    border-radius: 4px;
+    background: transparent;
+    color: inherit;
     font-weight: 500;
-    margin-bottom: 2px;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .name:hover {
+    background: var(--panel-2);
   }
 
   .posed .name {
     color: var(--accent);
+  }
+
+  .selected .name {
+    background: rgb(77 163 255 / 0.18);
+    box-shadow: inset 2px 0 0 var(--accent);
+  }
+
+  .hint {
+    margin: 6px 0 0;
+    font-size: 11px;
   }
 
   .eyes {

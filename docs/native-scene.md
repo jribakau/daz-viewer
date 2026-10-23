@@ -63,9 +63,11 @@ Never dense glTF morph targets for DSON.
 
 Commands so far: `settings.apply`, `load`, `pose.set`, `pose.reset`, `pose.eyes`, `morph.set`,
 `morph.reset`, `render.mode`, `session.shutdown`, and in `fv_view`: `select`, `camera.view`,
-`camera.frame`, `camera.set`, `camera.get`, `camera.goto`, `view.set`. Topics: `session`, `jobs`,
-`notices`, `scene` (the figure, its node hierarchy and model stats), `selection`, `pose/<fig>`
-(with `eyes`), `morphs/<fig>`, `render`. `load` of a pose preset `.duf` applies it to the loaded
+`camera.frame`, `camera.set`, `camera.get`, `camera.goto`, `view.set` (`display`, `grid`, `pick`:
+`mesh` or `bone`). Topics: `session`, `jobs`, `notices`, `scene` (the figure, its node hierarchy
+and model stats), `selection` (with `bone`, the pose bone id, for a posable bone), `pose/<fig>`
+(with `eyes`, and each bone's scene `node`), `morphs/<fig>`, `render`, `camera` (`position`,
+`target`, `up`, `focalLength`, at most every 33 ms while it moves). `load` of a pose preset `.duf` applies it to the loaded
 figure; other presets are reported in `notices`. `morph.set` is coalesced and applied once per frame.
 `morphs/<fig>` is the visible channel list (a snapshot when it changes, value and weight patches
 otherwise). A figure's `busy()` line is a `jobs` entry and `takeWarnings()` goes to `notices`.
@@ -86,10 +88,10 @@ stops it by `session.shutdown`. At cutover it replaces `rtx.rs`.
 | P1 | First light: load G9/Mirel, orbit, pose, Real-time to RTX | done (user-verified: fast) |
 | P2 | Morphs, ERC formulas, driver, joint correctives, rebind, scene dials | done in code: host, protocol, Morph panel and unit tests; the user's visual checks remain |
 | P3a | Pose presets, eyes, selection, View and Scene panels | done in code; the user's visual checks remain |
-| P3b | Gizmo, animation, Anim panel | |
+| P3b | Gizmo posing through the pose rig, bone picking, the axis widget | done in code; the user's visual checks remain |
 | P4 | Material surfaces, lighting/HDRI/sun, raster sun shadow map | |
 | P5 | Wardrobe, add-ons, fitting, grafts, followers via aliases | |
-| P6 | dForce, glTF/OBJ imports, `.fvscene`, GLB export | |
+| P6 | dForce, glTF/OBJ imports with animation clips and the Anim panel, `.fvscene` (with edit history), GLB export | |
 | P7 | Cutover; delete the TS paths, three.js, the Rust `rtx_*` commands | |
 
 ### P2 status
@@ -159,11 +161,39 @@ correctives).
 - A click selects the primitive under the cursor, so the outline covers that surface (the torso
   skin, say); selecting from the Scene panel outlines the whole mesh.
 
+### P3b status
+
+- Renderer: `setGizmoHooks({attach, edit})` hands the transform gizmo's target to the host:
+  `attach` gives a node's handles (or none), `edit` gets the dragged local transform instead of
+  `setNodeTRS` and the undo stack. `gizmoInput` feeds it pointer events without ImGui;
+  `setPickObserver` sees each click pick first; `setShowGizmo`.
+- `PoseRig::setLocalTransform` inverts `apply()`: the joint-frame Euler of a local rotation, net of
+  formula offsets, clamped. Of the two Euler forms and their turns it takes the one nearest the
+  current pose, so a drag past ±90 or ±180 keeps going; a float round trip poses nothing.
+  Translation for bones that have it (root, hip). `nearestBone` picks the bone whose segment (joint
+  to child joints and end point) is nearest a hit, leaving out the root and everything under the
+  head, so a click on the face picks the head. `boneForNode`.
+- `fv_host`: the gizmo shows on the main figure's posable bones (rotation, plus move where the bone
+  has translation channels). A drag goes to the rig once a frame before `pump()`, so correctives
+  follow, and the pose topic is patched. Input is taken before the pump.
+- `fv_view`: pointer events go to the gizmo first; what it takes neither orbits nor picks. In bone
+  pick mode a click selects the nearest bone and shows the gizmo. The lens is re-applied when the
+  renderer's own camera setup (a load) changes the fov, not only on a resize.
+- App: the Pose tab switches the renderer to bone picking; the Pose panel selects a bone by its
+  name, highlights the selected one, opens its group and scrolls to it. The axis widget shows over
+  the native view from the `camera` topic (`quatFromLookAt`), and its axis ends send `camera.view`.
+- Tests: gtest `test_pose_gizmo` (round trip through orient and a formula offset, a limit, past
+  half a turn, float noise, hip translation, nearest bone); vitest `quatFromLookAt` against three's
+  `lookAt`. A headless run on Genesis 9 clicked a 32 x 24 grid in bone mode (head, neck, collars,
+  chest, arms, hands, hips, legs and feet picked, no face bones), then dragged a forearm ring: the
+  twist channel moved and `camera.get` was unchanged.
+- Out of scope: undo of gizmo poses (with `.fvscene` in P6), local-space rings, animation.
+
 ## Verification
 
 - **Unit tests** (gtest, `vk_gltf_renderer_tests`): ported from the vitest suites as each area
   moves. `test_catmark`, `test_gzip`, `test_fv_protocol`, `test_formulas`, `test_erc`,
-  `test_morph_set`, `test_figure_driver`, `test_eyes` and `test_presets` exist. Viewer, sync and
+  `test_morph_set`, `test_figure_driver`, `test_eyes`, `test_presets` and `test_pose_gizmo` exist. Viewer, sync and
   frame-loop tests are deleted, not ported.
 - **Parity harness.** The TS loader stays as the reference until cutover. `test/parity/cases/*.json`
   lists steps: `load`, `morph` (`{name: value}`, then settle), `pose` (`{"bone/kind/axis": value}`,
@@ -176,7 +206,8 @@ correctives).
   (`assets/daz`); a case names what is `pending` until the port covers it. `parity:native` runs
   the Release exe as built: rebuild the `fv_parity` target first, or it compares stale code.
 - **Visual checks** are the user's, per phase: P1 orbit and pose feel; P2 body and face dials, a
-  character preset, elbow/knee correctives; P3 select, gizmo, pose preset, an animation; P4 skin,
+  character preset, elbow/knee correctives; P3 select, gizmo (a limit holds, correctives follow,
+  hip moves), pose preset, axis widget; P4 skin,
   hair, eyes raster vs RTX, sun shadow; P5 wear 5+ items, G8 on G9; P6 save, restart, reopen.
 
 ## Risks

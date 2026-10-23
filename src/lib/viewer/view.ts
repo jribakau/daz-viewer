@@ -87,6 +87,54 @@ export const VIEW_DIRECTIONS: Record<ViewName, [number, number, number]> = {
   threeQuarter: [0.35, 0.18, 1],
 }
 
+type Vec3 = readonly [number, number, number]
+
+/**
+ * A camera's orientation as an [x, y, z, w] quaternion, from where it is, what it looks at and its
+ * up: three's Matrix4.lookAt (a camera looks down its -Z) and Quaternion.setFromRotationMatrix.
+ */
+export function quatFromLookAt(position: Vec3, target: Vec3, up: Vec3): [number, number, number, number] {
+  const sub = (a: Vec3, b: Vec3): [number, number, number] => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+  const cross = (a: Vec3, b: Vec3): [number, number, number] => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+  const len = (a: Vec3) => Math.hypot(a[0], a[1], a[2])
+  const norm = (a: Vec3): [number, number, number] => {
+    const l = len(a)
+    return l === 0 ? [0, 0, 0] : [a[0] / l, a[1] / l, a[2] / l]
+  }
+  let z = sub(position, target)
+  // eye and target in one place: look down -Z
+  if (len(z) === 0) z = [z[0], z[1], 1]
+  z = norm(z)
+  let x = cross(up, z)
+  // up parallel to the view: nudge the view off it
+  if (len(x) === 0) {
+    if (Math.abs(up[2]) === 1) z = [z[0] + 0.0001, z[1], z[2]]
+    else z = [z[0], z[1], z[2] + 0.0001]
+    z = norm(z)
+    x = cross(up, z)
+  }
+  x = norm(x)
+  const y = cross(z, x)
+  const [m11, m12, m13] = [x[0], y[0], z[0]]
+  const [m21, m22, m23] = [x[1], y[1], z[1]]
+  const [m31, m32, m33] = [x[2], y[2], z[2]]
+  const trace = m11 + m22 + m33
+  if (trace > 0) {
+    const s = 0.5 / Math.sqrt(trace + 1)
+    return [(m32 - m23) * s, (m13 - m31) * s, (m21 - m12) * s, 0.25 / s]
+  }
+  if (m11 > m22 && m11 > m33) {
+    const s = 2 * Math.sqrt(1 + m11 - m22 - m33)
+    return [0.25 * s, (m12 + m21) / s, (m13 + m31) / s, (m32 - m23) / s]
+  }
+  if (m22 > m33) {
+    const s = 2 * Math.sqrt(1 + m22 - m11 - m33)
+    return [(m12 + m21) / s, 0.25 * s, (m23 + m32) / s, (m13 - m31) / s]
+  }
+  const s = 2 * Math.sqrt(1 + m33 - m11 - m22)
+  return [(m13 + m31) / s, (m23 + m32) / s, 0.25 * s, (m21 - m12) / s]
+}
+
 /** Vertical field of view in degrees for a focal length, given the viewport aspect (w / h). */
 export function fovForFocalLength(mm: number, aspect: number): number {
   // three's PerspectiveCamera.setFocalLength with filmGauge 35 mm fitted to the long edge

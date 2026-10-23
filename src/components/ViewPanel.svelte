@@ -169,10 +169,10 @@
     {/each}
   </div>
   <label class="field" title="Ground grid under the model (G)"><span>Grid</span><input type="checkbox" checked={V.grid} onchange={(e) => app.setView({ grid: e.currentTarget.checked })} /><span></span></label>
+  <label class="field" title="Axis gizmo in the corner; click an axis to look along it"
+    ><span>Axis gizmo</span><input type="checkbox" checked={V.gizmo} onchange={(e) => app.setView({ gizmo: e.currentTarget.checked })} /><span></span></label
+  >
   {#if !nativeOn}
-    <label class="field" title="Axis gizmo in the corner; click an axis to look along it"
-      ><span>Axis gizmo</span><input type="checkbox" checked={V.gizmo} onchange={(e) => app.setView({ gizmo: e.currentTarget.checked })} /><span></span></label
-    >
     <label class="field"><span>Stats overlay</span><input type="checkbox" checked={V.stats} onchange={(e) => app.setView({ stats: e.currentTarget.checked })} /><span></span></label>
     <label class="field"
       ><span>Selection box</span><input type="checkbox" checked={V.selectionBox} onchange={(e) => app.setView({ selectionBox: e.currentTarget.checked })} /><span></span></label

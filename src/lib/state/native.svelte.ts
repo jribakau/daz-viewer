@@ -97,7 +97,7 @@ class NativeClient {
     })
     const v = app.settings.view
     const c = app.settings.camera
-    await this.cmd('view.set', { display: v.display, grid: v.grid, gizmo: v.gizmo })
+    await this.cmd('view.set', { display: v.display, grid: v.grid })
     await this.cmd('camera.set', { focalLength: c.focalLength, dof: c.dof, fStop: c.fStop, focusMode: c.focusMode, focusDistance: c.focusDistance })
   }
 
