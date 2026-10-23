@@ -16,7 +16,10 @@
 
   const GROUP_ORDER = ['Figure', 'Torso', 'Head & neck', 'Left arm', 'Right arm', 'Left leg', 'Right leg', 'Face', 'Other']
 
-  const changed = (pb: PoseBone) => pb.axes.some((a) => a.value !== a.initial)
+  // the rig's values are plain fields and the keyed {#each} keeps the same bone objects, so the
+  // template reads them through `tick` (this panel's edits) and `app.version` (presets, scene loads)
+  const changed = (pb: PoseBone) => (void tick, void app.version, pb.axes.some((a) => a.value !== a.initial))
+  const valueOf = (a: PoseAxis) => (void tick, void app.version, a.value)
 
   const groups = $derived.by(() => {
     void tick
@@ -125,7 +128,7 @@
               <Slider
                 label={axisLabel(a)}
                 title="{pb.name} {a.kind} {a.axis} ({a.min}…{a.max})"
-                value={a.value}
+                value={valueOf(a)}
                 min={lo}
                 max={hi}
                 step={step(a)}
