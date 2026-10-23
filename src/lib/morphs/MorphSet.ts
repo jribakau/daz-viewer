@@ -109,6 +109,13 @@ interface CpuMeshState {
   applied: Map<CpuMorphTarget, number>
   /** Incremental flushes since the buffer was rebuilt from the base; float error is reset now and then. */
   sinceRebuild: number
+  /**
+   * Vertices no morph moves already hold normalized base normals. Set when a normal-delta flush or
+   * a rebuild writes them; cleared when a rebuild copies the un-normalized base back.
+   */
+  baseNormalWritten: boolean
+  /** This mesh has a glTF / FBX target with normal deltas, found once and kept. */
+  authoredNormals?: boolean
   dirty: boolean
 }
 
@@ -641,8 +648,9 @@ export class MorphSet {
   /**
    * Applies pending CPU morph changes to the vertex buffers. Only what changed is redone: each
    * target whose weight changed adds the difference, normals are re-welded around the vertices
-   * that moved, and only the vertex range that changed is uploaded. Meshes whose targets carry
-   * their own normal deltas (glTF, FBX) are rebuilt in full.
+   * that moved, and only the vertex range that changed is uploaded. Targets that carry their own
+   * normal deltas (glTF, FBX) rewrite the moved vertices from the base, so the normals match a
+   * full rebuild without uploading the whole mesh.
    */
   flush() {
     for (const [mesh, st] of this.cpu) {
@@ -652,16 +660,145 @@ export class MorphSet {
       const pos = geo.attributes.position as THREE.BufferAttribute
       const nrmAttr = geo.attributes.normal as THREE.BufferAttribute | undefined
       const recompute = mesh.userData.recomputeNormals as ((moved?: ArrayLike<number>) => [number, number] | null) | undefined
-      let normalDeltas = false
-      for (const t of st.active.keys()) if (t.normalDeltas) normalDeltas = true
-      for (const t of st.applied.keys()) if (t.normalDeltas) normalDeltas = true
-      if (normalDeltas || !recompute || ++st.sinceRebuild > REBUILD_EVERY) this.rebuild(mesh, st)
+      const normalDeltas = this.usesNormalDeltas(st)
+      // A welder (DSON) ignores authored normal deltas: rebuild applies them and then welds over
+      // the result. glTF / FBX have no welder, so those deltas are the normals. Rewriting the
+      // moved vertices matches that rebuild; doing it for the whole mesh every tick, and again
+      // every REBUILD_EVERY flushes, re-uploads the mesh mid-drag. A position-only dial on the
+      // same mesh stays on that path too, including while the normal-delta dials are at zero.
+      if (!recompute && this.hasAuthoredNormals(mesh, st)) {
+        if (st.sinceRebuild >= REBUILD_EVERY) this.rebuild(mesh, st)
+        else this.updateAuthored(st, pos, nrmAttr)
+      } else if (normalDeltas || !recompute || ++st.sinceRebuild > REBUILD_EVERY) this.rebuild(mesh, st)
       else this.update(st, pos, nrmAttr, recompute)
       st.applied = new Map(st.active)
       // bounds are recomputed when something asks for them; these meshes are never frustum culled
       geo.boundingBox = null
       geo.boundingSphere = null
     }
+  }
+
+  /** A target in play carries glTF / FBX normal deltas. Checked on the way out too, so clearing one still restores the base. */
+  private usesNormalDeltas(st: CpuMeshState): boolean {
+    for (const t of st.active.keys()) if (t.normalDeltas) return true
+    for (const t of st.applied.keys()) if (t.normalDeltas) return true
+    return false
+  }
+
+  /**
+   * The mesh has a target with normal deltas, even if that dial is currently zero. Follower
+   * targets are not bindings; they show up in the active and applied maps.
+   */
+  private hasAuthoredNormals(mesh: THREE.Mesh, st: CpuMeshState): boolean {
+    if (st.authoredNormals) return true
+    for (const list of this.bindings.values()) {
+      for (const b of list) {
+        if (b.kind === 'cpu' && b.mesh === mesh && b.target.normalDeltas) return (st.authoredNormals = true)
+      }
+    }
+    if (this.usesNormalDeltas(st)) return (st.authoredNormals = true)
+    return false
+  }
+
+  /**
+   * The vertices whose weight changed, rewritten as a rebuild would: base plus every active
+   * target, normals normalized from that sum. Adding the difference onto an already-normalized
+   * normal does not equal that, and a weight-difference of positions would drift until
+   * REBUILD_EVERY uploaded the whole mesh. Positions outside the moved range are not uploaded.
+   */
+  private updateAuthored(st: CpuMeshState, pos: THREE.BufferAttribute, nrmAttr: THREE.BufferAttribute | undefined) {
+    const parr = pos.array as Float32Array
+    const base = st.basePos
+    const baseN = st.baseNrm
+    const narr = nrmAttr && baseN ? (nrmAttr.array as Float32Array) : null
+    const moved: number[] = []
+    const seen = (this.seen ??= new Map<CpuMeshState, Uint8Array>())
+    let mark = seen.get(st)
+    if (!mark || mark.length !== pos.count) seen.set(st, (mark = new Uint8Array(pos.count)))
+    let lo = Infinity, hi = -1
+    const touch = (t: CpuMorphTarget) => {
+      const { indices } = t
+      for (let i = 0, n = indices.length; i < n; i++) {
+        const v = indices[i]
+        if (mark[v]) continue
+        mark[v] = 1
+        moved.push(v)
+        if (v < lo) lo = v
+        if (v > hi) hi = v
+      }
+    }
+    for (const [t, w] of st.active) if (w !== (st.applied.get(t) ?? 0)) touch(t)
+    for (const [t, prev] of st.applied) if (!st.active.has(t) && prev !== 0) touch(t)
+    if (!moved.length) return
+    for (const v of moved) {
+      const o = v * 3
+      parr[o] = base[o]
+      parr[o + 1] = base[o + 1]
+      parr[o + 2] = base[o + 2]
+      if (narr && baseN) {
+        narr[o] = baseN[o]
+        narr[o + 1] = baseN[o + 1]
+        narr[o + 2] = baseN[o + 2]
+      }
+    }
+    for (const [t, w] of st.active) {
+      const { indices, deltas, normalDeltas } = t
+      for (let i = 0, n = indices.length; i < n; i++) {
+        const v = indices[i]
+        if (!mark[v]) continue
+        const o = v * 3
+        const d = i * 3
+        parr[o] += deltas[d] * w
+        parr[o + 1] += deltas[d + 1] * w
+        parr[o + 2] += deltas[d + 2] * w
+        if (normalDeltas && narr) {
+          narr[o] += normalDeltas[d] * w
+          narr[o + 1] += normalDeltas[d + 1] * w
+          narr[o + 2] += normalDeltas[d + 2] * w
+        }
+      }
+    }
+    // A rebuild normalizes every vertex while any normal delta is applied, and copies the base
+    // normals back when the last of those targets drops out. Untouched vertices are written only
+    // on that change of state; the position upload stays the moved range either way.
+    let nlo = lo, nhi = hi
+    if (narr && baseN) {
+      let authoredActive = false
+      for (const t of st.active.keys()) if (t.normalDeltas) authoredActive = true
+      if (authoredActive) {
+        for (const v of moved) {
+          const o = v * 3
+          const l = Math.hypot(narr[o], narr[o + 1], narr[o + 2]) || 1
+          narr[o] /= l
+          narr[o + 1] /= l
+          narr[o + 2] /= l
+        }
+      }
+      const fillUntouched = authoredActive !== st.baseNormalWritten
+      if (fillUntouched) {
+        st.baseNormalWritten = authoredActive
+        for (let v = 0, n = pos.count; v < n; v++) {
+          if (mark[v]) continue
+          const o = v * 3
+          let x = baseN[o], y = baseN[o + 1], z = baseN[o + 2]
+          if (authoredActive) {
+            const l = Math.hypot(x, y, z) || 1
+            x /= l
+            y /= l
+            z /= l
+          }
+          if (narr[o] === x && narr[o + 1] === y && narr[o + 2] === z) continue
+          narr[o] = x
+          narr[o + 1] = y
+          narr[o + 2] = z
+          if (v < nlo) nlo = v
+          if (v > nhi) nhi = v
+        }
+      }
+    }
+    for (const v of moved) mark[v] = 0
+    uploadRange(pos, [lo, hi])
+    if (narr && nrmAttr) uploadRange(nrmAttr, [nlo, nhi])
   }
 
   /** Adds each changed target's weight difference; re-welds normals around the moved vertices. */
@@ -739,7 +876,8 @@ export class MorphSet {
           narr![i + 1] /= l
           narr![i + 2] /= l
         }
-      }
+        st.baseNormalWritten = true
+      } else st.baseNormalWritten = false
       uploadAll(nrmAttr)
     }
     const recompute = mesh.userData.recomputeNormals as (() => unknown) | undefined
@@ -785,6 +923,7 @@ export class MorphSet {
       active: new Map(),
       applied: new Map(),
       sinceRebuild: 0,
+      baseNormalWritten: false,
       dirty: false,
     })
     mesh.frustumCulled = false
