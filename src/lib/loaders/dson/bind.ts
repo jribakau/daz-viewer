@@ -93,6 +93,8 @@ export function bindToSurface(body: BindSurface, item: BindPoints, pairs?: Array
   }
 
   const stamp = new Int32Array(nt).fill(-1)
+  // Shaved off the cell-wall distance so float error cannot hide a strictly closer triangle on the face.
+  const WALL_SLACK = 1e-4
   const D = item.positions
   const maxR = Math.max(nx, ny, nz)
   const triOk = filter ? (t: number, mask: number): boolean => {
@@ -148,6 +150,8 @@ export function bindToSurface(body: BindSurface, item: BindPoints, pairs?: Array
     const px = D[v * 3], py = D[v * 3 + 1], pz = D[v * 3 + 2]
     const mask = filter ? filter.itemMask[v] : 0
     const ci = cellOf(px, minX, nx), cj = cellOf(py, minY, ny), ck = cellOf(pz, minZ, nz)
+    // Clamped in from outside the grid: the cell does not contain the point, so its walls are not a bound.
+    const contained = Math.floor((px - minX) / cell) === ci && Math.floor((py - minY) / cell) === cj && Math.floor((pz - minZ) / cell) === ck
     let best = Infinity
     let bestTri = -1
     let wu = 1, wv = 0, ww = 0
@@ -178,6 +182,15 @@ export function bindToSurface(body: BindSurface, item: BindPoints, pairs?: Array
             }
           }
         }
+      }
+      // Ring 0 holds every triangle that meets the cell. A point inside that cell, closer to its hit
+      // than to the nearest wall, has no strictly closer triangle outside it. Ties (d < best) stay.
+      if (r === 0 && contained && bestTri >= 0) {
+        const dx = Math.min(px - (minX + ci * cell), minX + (ci + 1) * cell - px)
+        const dy = Math.min(py - (minY + cj * cell), minY + (cj + 1) * cell - py)
+        const dz = Math.min(pz - (minZ + ck * cell), minZ + (ck + 1) * cell - pz)
+        const wall = Math.min(dx, dy, dz) - WALL_SLACK
+        if (wall > 0 && best <= wall * wall) break
       }
     }
     if (bestTri < 0) continue

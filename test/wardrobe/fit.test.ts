@@ -2,19 +2,25 @@
 // the shape correction, and the collision push. Joint centres are the real Genesis 8 Female and
 // Genesis 9 ones, so the suite does not need a DAZ library.
 
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { MorphSet } from '../../src/lib/morphs/MorphSet'
-import { fitCenters } from '../../src/lib/loaders/dson/figure'
+import { fitCenters, type DsonFigure, type DsonItem } from '../../src/lib/loaders/dson/figure'
+import type { DsonMesh } from '../../src/lib/loaders/dson/geometry'
 import type { Rig, JointData } from '../../src/lib/loaders/dson/skin'
 import { PoseRig } from '../../src/lib/pose/PoseRig'
-import { bindToSurface } from '../../src/lib/loaders/dson/bind'
+import { bindToSurface, type BindSurface, type SurfaceBinding } from '../../src/lib/loaders/dson/bind'
+import * as bindMod from '../../src/lib/loaders/dson/bind'
 import { matchBone, planLeaders } from '../../src/lib/wardrobe/fit/bones'
 import { pushOut } from '../../src/lib/wardrobe/fit/collide'
 import { generationFromBones, generationFromPath, identifyGeneration, sameRig } from '../../src/lib/wardrobe/fit/generation'
 import { retargetFootPose } from '../../src/lib/wardrobe/fit/heel'
 import { LIMB, limbFilter, limbOfBone, regionOf } from '../../src/lib/wardrobe/fit/regions'
-import { applyLimbBox, laplacian, limbBox, rigidPlan, rigidPositions, shapeCorrection, type SkelBone } from '../../src/lib/wardrobe/fit/transfer'
+import { applyLimbBox, laplacian, limbBox, rigidPlan, rigidPositions, shapeCorrection, SHAPE_DEFAULTS, type SkelBone } from '../../src/lib/wardrobe/fit/transfer'
+import { baseToTargetBinding, fitItem, type FitEnv } from '../../src/lib/wardrobe/fit/fit'
+import * as bases from '../../src/lib/wardrobe/fit/bases'
+import { meshJobs } from '../../src/lib/workers/meshJobs'
+import { newMeshKey } from '../../src/lib/workers/mesh'
 
 const G9 = [
   'hip', 'pelvis', 'l_thigh', 'l_shin', 'l_foot', 'l_toes', 'l_bigtoe1', 'l_bigtoe2', 'l_indextoe1', 'l_pinkytoe1', 'l_metatarsal',
@@ -265,6 +271,312 @@ describe('collision', () => {
     const pushed = pushOut(far, body, bindToSurface(body, { positions: far }), 0.15)
     expect(pushed[2]).toBeCloseTo(-8)
     expect(pushed[5]).toBeCloseTo(-0.5)
+  })
+})
+
+describe('base-to-target cache', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  const figure = (): BindSurface => ({
+    positions: Float32Array.from([0, 0, 0, 2, 0, 0, 0, 0, 2]),
+    tris: Uint32Array.from([0, 1, 2]),
+  })
+  const limbs = (n: number) => new Int16Array(n)
+
+  it('reuses one binding, including weights and used, and misses when the pair changes', () => {
+    const body = figure()
+    const source = Float32Array.from([0, 1, 0, 2, 1, 0, 0, 1, 2])
+    const transferred = source.slice()
+    transferred[1] = 0.4
+    const spy = vi.spyOn(bindMod, 'bindToSurface')
+    const first = baseToTargetBinding('g8', 'female', body, transferred, source, limbs(3), limbs(3))
+    const again = baseToTargetBinding('g8', 'female', body, transferred.slice(), source, limbs(3), limbs(3))
+    expect(again).toBe(first)
+    expect(again.weights).toBe(first.weights)
+    expect(again.used).toBe(first.used)
+    expect(spy).toHaveBeenCalledTimes(1)
+
+    const male = baseToTargetBinding('g8', 'male', body, transferred.slice(), source, limbs(3), limbs(3))
+    const older = baseToTargetBinding('g2', 'female', body, transferred.slice(), source, limbs(3), limbs(3))
+    const otherSource = baseToTargetBinding('g8', 'female', body, transferred.slice(), source.slice(), limbs(3), limbs(3))
+    const otherCage = baseToTargetBinding('g8', 'female', { positions: body.positions.slice(), tris: body.tris }, transferred.slice(), source, limbs(3), limbs(3))
+    expect(male).not.toBe(first)
+    expect(older).not.toBe(first)
+    expect(otherSource).not.toBe(first)
+    expect(otherCage).not.toBe(first)
+    // same triangles, so a new figure-cage array recomputes the same weights
+    expect(Array.from(otherCage.verts)).toEqual(Array.from(first.verts))
+    expect(Array.from(otherCage.weights)).toEqual(Array.from(first.weights))
+    expect(Array.from(otherCage.used)).toEqual(Array.from(first.used))
+    const back = baseToTargetBinding('g8', 'female', body, transferred.slice(), source, limbs(3), limbs(3))
+    expect(back).toBe(first)
+
+    const moved = transferred.slice()
+    moved[0] += 4
+    const otherBase = baseToTargetBinding('g8', 'female', body, moved, source, limbs(3), limbs(3))
+    expect(otherBase).not.toBe(first)
+    const restored = baseToTargetBinding('g8', 'female', body, transferred.slice(), source, limbs(3), limbs(3))
+    expect(restored).not.toBe(first)
+    expect(Array.from(restored.weights)).toEqual(Array.from(first.weights))
+    expect(Array.from(restored.used)).toEqual(Array.from(first.used))
+  })
+
+  it('keeps a limb change from reusing the unfiltered binding', () => {
+    const body = figure()
+    const source = Float32Array.from([1, 0.2, 1])
+    const plain = baseToTargetBinding('g8', 'female', body, source, source, limbs(3), limbs(1))
+    const bodyLimbs = limbs(3)
+    bodyLimbs[0] = LIMB.rfoot
+    bodyLimbs[1] = LIMB.rfoot
+    bodyLimbs[2] = LIMB.rfoot
+    const baseLimbs = Int16Array.from([LIMB.lfoot])
+    const filtered = baseToTargetBinding('g8', 'female', body, source.slice(), source, bodyLimbs, baseLimbs)
+    expect(filtered).not.toBe(plain)
+    expect(filtered.weights[0] + filtered.weights[1] + filtered.weights[2]).toBe(0)
+  })
+})
+
+describe('cross-generation fit cache', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  const quad = [0, 2, 1, 1, 2, 3]
+  const garmentAt = () => Float32Array.from([1, 0.2, 1, 1.2, 0.2, 1, 1, 0.2, 1.2])
+
+  function sourceCage(positions: Float32Array, tris: Uint32Array): Awaited<ReturnType<typeof bases.loadBaseCage>> {
+    const n = positions.length / 3
+    return {
+      positions,
+      tris,
+      skeleton: [{ name: 'hip', parent: null, center: [0, 0, 0] }],
+      skin: { start: Int32Array.from({ length: n + 1 }, (_, i) => i), bone: new Int32Array(n), weight: new Float32Array(n).fill(1) },
+    }
+  }
+
+  function wearable(positions: Float32Array, polys: number[][]): THREE.Mesh {
+    const key = newMeshKey()
+    const polyStart = new Int32Array(polys.length + 1)
+    const corners: number[] = []
+    for (let i = 0; i < polys.length; i++) {
+      corners.push(...polys[i])
+      polyStart[i + 1] = corners.length
+    }
+    meshJobs.build({
+      key,
+      positions: positions.slice(),
+      polyStart,
+      polyVerts: Int32Array.from(corners),
+      polyMaterial: Int32Array.from(polys.map(() => 0)),
+      materialCount: 1,
+      uvs: null,
+      overrides: null,
+      level: 0,
+      boundary: 'edges',
+    })
+    const nv = positions.length / 3
+    const geometry = new THREE.BufferGeometry()
+    geometry.setAttribute('position', new THREE.BufferAttribute(positions.slice(), 3))
+    const tris: number[] = []
+    for (const p of polys) for (let k = 2; k < p.length; k++) tris.push(p[0], p[k - 1], p[k])
+    const dm = {
+      geometry,
+      meshKey: key,
+      basePositions: positions,
+      dsonTris: Uint32Array.from(tris),
+      dsonVertexCount: nv,
+      cageSkin: {
+        start: Int32Array.from({ length: nv + 1 }, (_, i) => i),
+        bone: new Int32Array(nv),
+        weight: new Float32Array(nv).fill(1),
+        bones: [] as THREE.Bone[],
+      },
+      recomputeNormals: () => null,
+    } as DsonMesh
+    const mesh = new THREE.Mesh(geometry)
+    mesh.userData.dsonMesh = dm
+    return mesh
+  }
+
+  function world(rel: string, figurePositions: Float32Array, meshes: THREE.Mesh[]): { item: DsonItem; env: FitEnv } {
+    const figureHip = bone('hip', [0, 0, 0])
+    const itemHip = bone('hip', [0, 0, 0])
+    for (const mesh of meshes) meshOf(mesh).cageSkin!.bones = [itemHip]
+    const figure: DsonFigure = {
+      library: {} as FitEnv['library'],
+      group: new THREE.Group(),
+      rig: { root: figureHip, bones: new Map([['hip', figureHip]]) },
+      body: {
+        mesh: new THREE.Mesh(),
+        geometryKey: 'figure',
+        owners: [],
+        dson: {
+          basePositions: figurePositions,
+          dsonTris: Uint32Array.from(quad),
+          dsonVertexCount: figurePositions.length / 3,
+          cageSkin: null,
+          recomputeNormals: () => null,
+        } as DsonMesh,
+      },
+    }
+    const item: DsonItem = {
+      key: rel,
+      label: 'Top',
+      objects: [],
+      nodeNames: new Set(),
+      sources: new Set(),
+      rigs: [{ root: itemHip, bones: new Map([['hip', itemHip]]) }],
+      meshes,
+      followers: [],
+      hiddenPolys: null,
+      channels: [],
+      morphIds: new Map(),
+      conformTarget: null,
+      footPose: [],
+    }
+    return { item, env: { rel, figureFolder: 'People/Genesis 9/Female/Genesis9.duf', figure, library: {} as FitEnv['library'] } }
+  }
+
+  function meshOf(mesh: THREE.Mesh): DsonMesh {
+    return mesh.userData.dsonMesh as DsonMesh
+  }
+
+  function placed(mesh: THREE.Mesh): number[] {
+    return [...(mesh.geometry.attributes.position.array as Float32Array)]
+  }
+
+  function tally(spy: { mock: { calls: unknown[][] } }, figurePositions: Float32Array, baseVerts: number, garmentVerts: number) {
+    let pair = 0, garment = 0, collide = 0
+    for (const call of spy.mock.calls) {
+      const body = (call[0] as BindSurface).positions
+      const item = (call[1] as { positions: Float32Array }).positions
+      if (body === figurePositions && item.length / 3 === baseVerts) pair++
+      else if (item.length / 3 === garmentVerts && body !== figurePositions) garment++
+      else if (item.length / 3 === garmentVerts && body === figurePositions) collide++
+    }
+    return { pair, garment, collide }
+  }
+
+  it('binds the source base to the figure once, then reuses it for another mesh and another wear', async () => {
+    const figurePositions = Float32Array.from([0, -1, 0, 2, -1, 0, 0, -1, 2, 2, -1, 2])
+    const source = sourceCage(
+      Float32Array.from([0, 0, 0, 2, 0, 0, 0, 0, 2, 2, 0, 2, 10, 0, 0, 12, 0, 0, 10, 0, 2, 12, 0, 2]),
+      Uint32Array.from([...quad, 4, 6, 5, 5, 6, 7]),
+    )!
+    vi.spyOn(bases, 'loadBaseCage').mockResolvedValue(source)
+    const spy = vi.spyOn(bindMod, 'bindToSurface')
+    const a = wearable(garmentAt(), [[0, 1, 2]])
+    const b = wearable(garmentAt(), [[0, 1, 2]])
+    const first = world('People/Genesis 8 Female/Clothing/Top.duf', figurePositions, [a, b])
+    const detail = await fitItem(first.item, first.env)
+    expect(detail?.shaped).toBe(true)
+    expect(detail?.source).toBe('g8')
+    expect(detail?.target).toBe('g9')
+    const pose = placed(a)
+    expect(pose[1]).toBeLessThan(0)
+    expect(placed(b)).toEqual(pose)
+    expect(tally(spy, figurePositions, 8, 3)).toEqual({ pair: 1, garment: 2, collide: 2 })
+    const firstPair = spy.mock.results.find((_, i) => {
+      const call = spy.mock.calls[i]
+      return (call[0] as BindSurface).positions === figurePositions && (call[1] as { positions: Float32Array }).positions.length / 3 === 8
+    })!.value as SurfaceBinding
+
+    const c = wearable(garmentAt(), [[0, 1, 2]])
+    const second = world('People/Genesis 8 Female/Clothing/Skirt.duf', figurePositions, [c])
+    second.env.figure = first.env.figure
+    await fitItem(second.item, second.env)
+    expect(placed(c)).toEqual(pose)
+    expect(tally(spy, figurePositions, 8, 3)).toEqual({ pair: 1, garment: 3, collide: 3 })
+
+    const maleMesh = wearable(garmentAt(), [[0, 1, 2]])
+    const male = world('People/Genesis 8 Male/Clothing/Top.duf', figurePositions, [maleMesh])
+    male.env.figure = first.env.figure
+    await fitItem(male.item, male.env)
+    expect(tally(spy, figurePositions, 8, 3).pair).toBe(2)
+    const pairs = spy.mock.results.flatMap((result, i) => {
+      const call = spy.mock.calls[i]
+      const body = (call[0] as BindSurface).positions.length / 3
+      const item = (call[1] as { positions: Float32Array }).positions.length / 3
+      return body === 4 && item === 8 ? [result.value as SurfaceBinding] : []
+    })
+    expect(pairs[1]).not.toBe(firstPair)
+    expect(Array.from(pairs[1].weights)).toEqual(Array.from(firstPair.weights))
+    expect(Array.from(pairs[1].used)).toEqual(Array.from(firstPair.used))
+    expect(placed(maleMesh)).toEqual(pose)
+  })
+
+  it('searches again when the figure cage is replaced, and when writeCage drops the shared array', async () => {
+    const figurePositions = Float32Array.from([0, -1, 0, 2, -1, 0, 0, -1, 2, 2, -1, 2])
+    const source = sourceCage(
+      Float32Array.from([0, 0, 0, 2, 0, 0, 0, 0, 2, 2, 0, 2, 10, 0, 0, 12, 0, 0, 10, 0, 2, 12, 0, 2]),
+      Uint32Array.from([...quad, 4, 6, 5, 5, 6, 7]),
+    )!
+    vi.spyOn(bases, 'loadBaseCage').mockResolvedValue(source)
+    const spy = vi.spyOn(bindMod, 'bindToSurface')
+    const { item, env } = world('People/Genesis 8 Female/Clothing/Top.duf', figurePositions, [wearable(garmentAt(), [[0, 1, 2]])])
+    await fitItem(item, env)
+    expect(tally(spy, figurePositions, 8, 3).pair).toBe(1)
+
+    const replacedPositions = figurePositions.slice()
+    env.figure.body.dson.basePositions = replacedPositions
+    const replaced = world('People/Genesis 8 Female/Clothing/Top.duf', replacedPositions, [wearable(garmentAt(), [[0, 1, 2]])])
+    replaced.env.figure = env.figure
+    await fitItem(replaced.item, replaced.env)
+    // the old array is not searched again; the new cage is
+    expect(tally(spy, figurePositions, 8, 3).pair).toBe(1)
+    expect(tally(spy, replacedPositions, 8, 3).pair).toBe(1)
+
+    const shared = wearable(replacedPositions.slice(), [[0, 1, 2, 3]])
+    meshOf(shared).basePositions = replacedPositions
+    const drop = world('People/Genesis 8 Female/Clothing/Top.duf', replacedPositions, [shared])
+    drop.env.figure = env.figure
+    await fitItem(drop.item, drop.env)
+    // the lookup happens before writeCage replaces the cage, so this wear still hits
+    expect(tally(spy, replacedPositions, 8, 3).pair).toBe(1)
+
+    const after = world('People/Genesis 8 Female/Clothing/Top.duf', replacedPositions, [wearable(garmentAt(), [[0, 1, 2]])])
+    after.env.figure = env.figure
+    await fitItem(after.item, after.env)
+    expect(tally(spy, replacedPositions, 8, 3).pair).toBe(2)
+  })
+
+  it('does not bind Genesis 3 to Genesis 8 when the topology already matches', async () => {
+    const figurePositions = Float32Array.from([0, -1, 0, 2, -1, 0, 0, -1, 2, 2, -1, 2])
+    const source = sourceCage(Float32Array.from([0, 0, 0, 2, 0, 0, 0, 0, 2, 2, 0, 2]), Uint32Array.from(quad))!
+    vi.spyOn(bases, 'loadBaseCage').mockResolvedValue(source)
+    const spy = vi.spyOn(bindMod, 'bindToSurface')
+    const mesh = wearable(garmentAt(), [[0, 1, 2]])
+    const { item, env } = world('People/Genesis 3 Female/Clothing/Top.duf', figurePositions, [mesh])
+    env.figureFolder = 'People/Genesis 8 Female/Genesis8Female.duf'
+    const detail = await fitItem(item, env)
+    expect(detail?.shaped).toBe(true)
+    expect(detail?.source).toBe('g3')
+    expect(detail?.target).toBe('g8')
+    expect(tally(spy, figurePositions, 4, 3)).toEqual({ pair: 0, garment: 1, collide: 1 })
+    expect(placed(mesh)[1]).toBeLessThan(0)
+  })
+
+  it('does not search for a shoe, which skips the shape correction', async () => {
+    const figurePositions = Float32Array.from([0, -1, 0, 2, -1, 0, 0, -1, 2, 2, -1, 2])
+    vi.spyOn(bases, 'loadBaseCage').mockResolvedValue(sourceCage(Float32Array.from([0, 0, 0, 1, 0, 0, 0, 0, 1]), Uint32Array.from([0, 1, 2]))!)
+    const spy = vi.spyOn(bindMod, 'bindToSurface')
+    const { item, env } = world('People/Genesis 8 Female/Clothing/Shoes/Heel.duf', figurePositions, [wearable(garmentAt(), [[0, 1, 2]])])
+    const detail = await fitItem(item, env)
+    expect(detail?.shaped).toBe(true)
+    expect(spy).not.toHaveBeenCalled()
+  })
+
+  it('lets the caller hand shapeCorrection a binding it already has', () => {
+    const base = { positions: Float32Array.from([0, 0, 0, 2, 0, 0, 0, 0, 2, 2, 0, 2]), tris: Uint32Array.from(quad) }
+    const target = { positions: Float32Array.from([0, -1, 0, 2, -1, 0, 0, -1, 2, 2, -1, 2]), tris: base.tris }
+    const shape = { ...SHAPE_DEFAULTS, smooth: 0 }
+    const item = Float32Array.from([1, 0.2, 1])
+    const binding = bindToSurface(target, { positions: base.positions })
+    const fresh = shapeCorrection(item.slice(), [], base, target, { sameTopology: false, shape })
+    const reused = shapeCorrection(item.slice(), [], base, target, { sameTopology: false, baseToTarget: binding, shape })
+    expect(Array.from(reused)).toEqual(Array.from(fresh))
+    const spy = vi.spyOn(bindMod, 'bindToSurface')
+    shapeCorrection(item.slice(), [], base, target, { sameTopology: false, baseToTarget: binding, shape })
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect((spy.mock.calls[0][0] as BindSurface).positions).toBe(base.positions)
   })
 })
 
