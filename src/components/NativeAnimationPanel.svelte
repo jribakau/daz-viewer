@@ -1,0 +1,76 @@
+<script lang="ts">
+  // The clips of a glTF or GLB the renderer loaded (the "animation" topic), and playback of them.
+  import { native } from '../lib/state/native.svelte'
+  import { app } from '../lib/state/app.svelte'
+  import Slider from './Slider.svelte'
+
+  interface Anim {
+    clips?: Record<string, { name: string; duration: number; order: number }>
+    current?: number
+    playing?: boolean
+    time?: number
+    speed?: number
+    loop?: boolean
+  }
+  const anim = $derived((native.topics.animation as Anim | undefined) ?? {})
+  const clips = $derived(
+    Object.entries(anim.clips ?? {})
+      .map(([id, c]) => ({ id: Number(id), ...c }))
+      .sort((a, b) => a.order - b.order),
+  )
+  const clip = $derived(clips.find((c) => c.id === anim.current) ?? null)
+  const send = (cmd: string, args: Record<string, unknown> = {}) => native.cmd(`anim.${cmd}`, args).catch((e) => app.notify(String((e as Error).message ?? e), 'warn'))
+</script>
+
+{#if !clips.length}
+  <div class="empty">This model has no animations.</div>
+{:else}
+  <div class="section">
+    <h3>Clips</h3>
+    <ul>
+      {#each clips as c (c.id)}
+        <li>
+          <button class="ghost" class:on={anim.current === c.id} onclick={() => send('select', { clip: c.id, play: true })}>
+            <span>{c.name}</span><span class="muted">{c.duration.toFixed(2)} s</span>
+          </button>
+        </li>
+      {/each}
+    </ul>
+  </div>
+  <div class="section">
+    <h3>Playback</h3>
+    <div class="row">
+      <button onclick={() => send(anim.playing ? 'pause' : 'play')}>{anim.playing ? 'Pause' : 'Play'}</button>
+      <button onclick={() => send('stop')}>Rest pose</button>
+      <label class="row muted"><input type="checkbox" checked={anim.loop ?? true} onchange={(e) => send('loop', { loop: e.currentTarget.checked })} /> Loop</label>
+    </div>
+    {#if clip}
+      <Slider label="Time" value={anim.time ?? 0} max={clip.duration} step={0.001} unit=" s" oninput={(v) => send('seek', { time: v })} />
+    {/if}
+    <Slider label="Speed" value={anim.speed ?? 1} min={0.1} max={2} step={0.05} unit="×" reset={1} oninput={(v) => send('speed', { speed: v })} />
+    <p class="muted small">Pause on a frame, then switch to RTX to render that pose.</p>
+  </div>
+{/if}
+
+<style>
+  ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+
+  li button {
+    width: 100%;
+    display: flex;
+    justify-content: space-between;
+    text-align: left;
+  }
+
+  li button.on {
+    background: rgb(77 163 255 / 0.15);
+  }
+
+  .small {
+    font-size: 11px;
+  }
+</style>

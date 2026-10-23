@@ -9,6 +9,7 @@
   import NativePosePanel from './NativePosePanel.svelte'
   import { native } from '../lib/state/native.svelte'
   import AnimationPanel from './AnimationPanel.svelte'
+  import NativeAnimationPanel from './NativeAnimationPanel.svelte'
   import LightingPanel from './LightingPanel.svelte'
   import ViewPanel from './ViewPanel.svelte'
   import RenderPanel from './RenderPanel.svelte'
@@ -25,12 +26,19 @@
   ]
   // Pose only for figures that can be posed; animation clips cover everything else. In the native
   // scene, the renderer's figure has a pose topic when it can be posed.
-  const posable = $derived(app.settings.nativeViewport ? Object.keys(native.topics).some((k) => k.startsWith('pose/')) : !!app.model?.rig)
-  // A DSON figure has no animation clips; playback arrives with glTF import.
-  const tabs = $derived(allTabs.filter((t) => (t.id !== 'pose' || posable) && !(app.settings.nativeViewport && t.id === 'animation')))
+  // (a replaced figure leaves its topic behind, emptied)
+  const posable = $derived(
+    app.settings.nativeViewport
+      ? Object.entries(native.topics).some(([k, v]) => k.startsWith('pose/') && Object.keys((v as { bones?: object } | null)?.bones ?? {}).length > 0)
+      : !!app.model?.rig,
+  )
+  // A DSON figure has no animation clips; the clips of an imported glTF do.
+  const nativeClips = $derived(Object.keys((native.topics.animation as { clips?: object } | undefined)?.clips ?? {}).length)
+  const tabs = $derived(allTabs.filter((t) => (t.id !== 'pose' || posable) && !(app.settings.nativeViewport && t.id === 'animation' && !nativeClips)))
 
   $effect(() => {
-    if (app.settings.nativeViewport && app.tab === 'animation') app.tab = 'scene'
+    if (app.settings.nativeViewport && app.tab === 'animation' && !nativeClips) app.tab = 'scene'
+    if (app.tab === 'pose' && !posable) app.tab = 'scene'
   })
   // in the Pose tab a click on the native figure picks the nearest bone and shows the rotate gizmo
   $effect(() => {
@@ -44,7 +52,7 @@
       const channels = key ? (native.topics[key] as { channels?: object } | null)?.channels : null
       morphs = channels ? Object.keys(channels).length : 0
     }
-    return { morphs, animation: app.model?.animations.length ?? 0 }
+    return { morphs, animation: app.settings.nativeViewport ? nativeClips : (app.model?.animations.length ?? 0) }
   })
 </script>
 
@@ -73,6 +81,8 @@
       <NativePosePanel />
     {:else if app.tab === 'pose'}
       <PosePanel />
+    {:else if app.tab === 'animation' && app.settings.nativeViewport}
+      <NativeAnimationPanel />
     {:else if app.tab === 'animation'}
       <AnimationPanel />
     {:else if app.tab === 'lighting'}

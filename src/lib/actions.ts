@@ -533,7 +533,7 @@ async function applyEnvironmentPreset(library: AssetSource, presetName: string, 
 /** Loads a model from an absolute path on disk (Tauri). */
 export async function loadPath(path: string, opts: OpenOptions = {}) {
   const ext = extOf(path)
-  if (app.settings.nativeViewport && (ext === 'duf' || ext === 'dsf')) return nativeLoad({ path })
+  if (app.settings.nativeViewport && (ext === 'duf' || ext === 'dsf' || ext === 'gltf' || ext === 'glb' || ext === 'obj')) return nativeLoad({ path })
   if (HDRI_EXTENSIONS.includes(ext)) return loadHdri(path)
   if (ext === SCENE_EXTENSION) return loadScene(path)
   if (!MODEL_EXTENSIONS.includes(ext)) {

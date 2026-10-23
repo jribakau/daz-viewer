@@ -24,6 +24,7 @@
     name?: string
     nodes?: Record<string, SceneNode>
     stats?: SceneStats
+    format?: string
   }
   interface Selection {
     node?: number | null
@@ -76,7 +77,7 @@
       <h3>Model</h3>
       <div class="info">
         <span>Name</span><b>{scene.name}</b>
-        <span>Format</span><b>DUF · DAZ figure</b>
+        <span>Format</span><b>{scene.format ?? 'DUF · DAZ figure'}</b>
         <span>Meshes</span><b>{s.meshes}</b>
         <span>Triangles</span><b>{s.triangles.toLocaleString()}</b>
         <span>Materials</span><b>{s.materials}</b>
