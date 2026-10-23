@@ -32,6 +32,7 @@ export async function buildBvhs(geometries: Iterable<THREE.BufferGeometry>): Pro
       const uv = wantTangents ? floats(g.attributes.uv as Attr) : null
       const groups = g.groups.map((x) => ({ start: x.start, count: x.count, materialIndex: x.materialIndex }))
       const moved = [position, index, normal, uv].filter((a) => a !== null).map((a) => a.buffer as ArrayBuffer)
+      // least busy: a static build keeps nothing on the worker
       const out = await pool.call('buildWithTangents', { position, index, groups, normal, uv }, moved)
       // the geometry may have been re-indexed meanwhile (polygons hidden): its old BVH would not fit
       if (g.index && g.index.count !== out.index.length) return
@@ -127,8 +128,9 @@ export async function bakeMesh(mesh: THREE.Mesh): Promise<THREE.BufferGeometry> 
   const groups = src.groups.map((g) => ({ start: g.start, count: g.count, materialIndex: g.materialIndex }))
   // a mirrored world transform flips winding; keep faces pointing the same way
   const flip = mesh.matrixWorld.determinant() < 0
-  // the copies made above move to the worker
-  const out = await pool.call('bakeAndBuild', { ...input, index, groups, flip, uv }, transferList(input, index, uv))
+  // the copies made above move to the worker. The pose tree stays in the worker that built it;
+  // the same mesh has to land there again or the next bake builds a second tree.
+  const out = await pool.call('bakeAndBuild', { ...input, index, groups, flip, uv }, transferList(input, index, uv), mesh.uuid)
 
   const geometry = new THREE.BufferGeometry()
   geometry.setAttribute('position', new THREE.BufferAttribute(out.position, 3))
