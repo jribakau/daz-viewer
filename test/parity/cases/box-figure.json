@@ -1,0 +1,7 @@
+{
+  "library": "test/fixtures/daz-library",
+  "steps": [
+    { "load": "People/Test/Box Figure.duf" },
+    { "dump": "loaded" }
+  ]
+}

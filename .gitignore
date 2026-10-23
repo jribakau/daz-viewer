@@ -31,3 +31,6 @@ bench/.baseline/
 
 # transpiled Svelte files written by svelte-check --tsgo
 .svelte-check/
+
+# parity dumps (test/parity), written by pnpm parity:ts and fv_parity.exe
+test/parity/out/

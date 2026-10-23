@@ -10,6 +10,8 @@
     "preview": "vite preview",
     "check": "svelte-check --tsconfig ./tsconfig.app.json --tsgo",
     "test": "vitest run",
+    "parity:ts": "vitest run --config vitest.parity.config.ts",
+    "parity:compare": "node scripts/parity/compare.mjs",
     "samples": "node scripts/fetch-samples.mjs",
     "bench": "node bench/run.mjs",
     "assets": "cargo run -q --manifest-path src-tauri/Cargo.toml --example assets --",
