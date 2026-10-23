@@ -183,6 +183,13 @@ impl TexCache {
         self.read_checked(src, opts, |path| read_index(path).map(|_| path.to_path_buf()))
     }
 
+    /// Path of the cooked file for `src` if it is cached and readable; never cooks.
+    pub fn cached_checked(&self, src: &Path, opts: &CookOptions) -> Result<Option<PathBuf>, String> {
+        let meta = fs::metadata(src).map_err(|e| format!("{}: {e}", src.display()))?;
+        let path = self.dir.join(format!("{}.ktx2", entry_key(src, &meta, opts)?));
+        Ok((touch(&path) && read_index(&path).is_ok()).then_some(path))
+    }
+
     /// `read` of the cooked file for `src`. A damaged entry (the machine stopped before the file
     /// reached the disk) fails `read`'s checks: it is deleted and cooked again, once.
     fn read_checked<T>(&self, src: &Path, opts: &CookOptions, read: impl Fn(&Path) -> Result<T, String>) -> Result<T, String> {
@@ -1357,6 +1364,24 @@ mod tests {
         // and eviction reads that access time as the last use
         let (_, _, used) = cache.entries().into_iter().find(|e| e.0 == entry).unwrap();
         assert_eq!(used, after.accessed().unwrap());
+        cache.clear().unwrap();
+    }
+
+    #[test]
+    fn cached_checked_never_cooks() {
+        let dir = std::env::temp_dir().join("fv texcache cached");
+        fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("grad.png");
+        RgbaImage::from_fn(64, 64, |x, y| image::Rgba([x as u8, y as u8, 7, 255])).save(&src).unwrap();
+        let cache = TexCache::new(dir.join("cache"));
+        cache.clear().unwrap();
+        let opts = CookOptions { flip: true, ..Default::default() };
+        assert_eq!(cache.cached_checked(&src, &opts).unwrap(), None);
+        assert_eq!(cache.usage().0, 0);
+        let entry = cache.cooked(&src, &opts).unwrap();
+        assert_eq!(cache.cached_checked(&src, &opts).unwrap(), Some(entry));
+        // another variant of the same source is another entry, not cooked yet
+        assert_eq!(cache.cached_checked(&src, &CookOptions::default()).unwrap(), None);
         cache.clear().unwrap();
     }
 

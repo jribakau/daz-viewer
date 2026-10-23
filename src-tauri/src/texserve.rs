@@ -5,7 +5,8 @@
 //! `GET http://127.0.0.1:<port>/<token>/<rootId>/<path>?srgb=1&flip=1&max=4096` answers with
 //! the cached KTX2 (see `protocol::cached_texture`), cooking it on first request, with the full
 //! chain's base size in `X-Texture-Size: <w>x<h>`. With `&path=1` it answers with the cooked
-//! file's absolute path instead. Every path
+//! file's absolute path instead, and `&path=1&cached=1` answers at once: the path when it is
+//! cooked, else 202 without cooking it. Every path
 //! starts with a random per-run token, so other programs on the machine can't read files
 //! through it.
 
@@ -17,7 +18,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager};
 use tiny_http::{Header, Response, Server};
 
-use crate::protocol::{cached_texture, cached_texture_path, Roots};
+use crate::protocol::{cached_texture, cached_texture_path, cached_texture_path_if_cooked, Roots};
 use crate::texcache::TexCache;
 
 /// Requests served at once: cache hits are file reads, cooks queue in TexCache.
@@ -59,6 +60,14 @@ fn answer(app: &AppHandle, token: &str, url: &str) -> (u16, Vec<u8>, Option<(u32
     };
     // `path=1`: where the cooked file is, for the RTX renderer to read it from disk
     if query.split('&').any(|kv| kv == "path=1") {
+        // `cached=1`: only an entry cooked already, 202 when it isn't (nothing is cooked)
+        if query.split('&').any(|kv| kv == "cached=1") {
+            return match cached_texture_path_if_cooked(&app.state::<Roots>(), &app.state::<TexCache>(), rest, query) {
+                Ok(Some(path)) => (200, path.into_bytes(), None),
+                Ok(None) => (202, b"not cooked".to_vec(), None),
+                Err((status, msg)) => (status, msg.into_bytes(), None),
+            };
+        }
         return match cached_texture_path(&app.state::<Roots>(), &app.state::<TexCache>(), rest, query) {
             Ok(path) => (200, path.into_bytes(), None),
             Err((status, msg)) => (status, msg.into_bytes(), None),

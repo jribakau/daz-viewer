@@ -183,6 +183,15 @@ pub fn cached_texture_path(roots: &Roots, cache: &TexCache, uri_path: &str, quer
     Ok(abs.to_string_lossy().replace('\\', "/"))
 }
 
+/// `cached_texture_path` without cooking: `None` when the file isn't cooked yet.
+pub fn cached_texture_path_if_cooked(roots: &Roots, cache: &TexCache, uri_path: &str, query: &str) -> Result<Option<String>, HttpError> {
+    let file = mounted_file(roots, uri_path)?;
+    let opts = cook_options(roots, query)?;
+    let Some(path) = cache.cached_checked(&file, &opts).map_err(|e| (422, e))? else { return Ok(None) };
+    let abs = dunce::canonicalize(&path).map_err(|e| (500, e.to_string()))?;
+    Ok(Some(abs.to_string_lossy().replace('\\', "/")))
+}
+
 fn serve(roots: &Roots, uri_path: &str) -> Response<Vec<u8>> {
     let decoded = percent_decode_str(uri_path.trim_start_matches('/')).decode_utf8_lossy().replace('\\', "/");
     let (id, rel) = decoded.split_once('/').unwrap_or((decoded.as_str(), ""));
