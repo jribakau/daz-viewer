@@ -97,23 +97,41 @@ export class DsonStore {
   /** Library files that were referenced but not found, in the order first asked for. */
   readonly missing = new Set<string>()
 
+  /** Parse time for a fetch started while one is set, instead of the store's own timer. */
+  private pinned?: LoadTimer
+
   constructor(
     readonly library: AssetSource,
     private readonly timer?: LoadTimer,
   ) {}
+
+  /**
+   * Files this store starts fetching before the returned function runs record their parse time
+   * on `timer`. A file already cached is not fetched again and adds nothing. Nested calls put
+   * the previous timer back. The timer is taken when the fetch starts, so it still counts if
+   * the parse finishes after the caller restores the previous one.
+   */
+  timeOn(timer: LoadTimer): () => void {
+    const prev = this.pinned
+    this.pinned = timer
+    return () => {
+      this.pinned = prev
+    }
+  }
 
   /** Loads and parses a library file, decompressing gzip transparently. Cached per path. */
   load(file: string): Promise<Json> {
     const key = file.toLowerCase()
     let p = this.cache.get(key)
     if (!p) {
-      p = isShareable(file) ? this.loadShared(file) : this.fetchJson(file).then((r) => r.doc)
+      const timer = this.pinned ?? this.timer
+      p = isShareable(file) ? this.loadShared(file, timer) : this.fetchJson(file, timer).then((r) => r.doc)
       this.cache.set(key, p)
     }
     return p
   }
 
-  private async loadShared(file: string): Promise<Json> {
+  private async loadShared(file: string, timer?: LoadTimer): Promise<Json> {
     const key = this.library.url(file).toLowerCase()
     const hit = shared.get(key)
     if (hit) {
@@ -125,7 +143,7 @@ export class DsonStore {
     let p = sharing.get(key)
     if (!p) {
       const epoch = sharedEpoch
-      p = this.fetchJson(file)
+      p = this.fetchJson(file, timer)
       sharing.set(key, p)
       p.then(
         (e) => {
@@ -144,7 +162,7 @@ export class DsonStore {
     return (await p).doc
   }
 
-  private async fetchJson(file: string): Promise<{ doc: Json; bytes: number }> {
+  private async fetchJson(file: string, timer: LoadTimer | undefined = this.timer): Promise<{ doc: Json; bytes: number }> {
     const res = await fetch(this.library.url(file))
     // a dev server answers unknown paths with its index.html; DSON is never HTML
     if (res.status === 404 || res.headers.get('content-type')?.startsWith('text/html')) {
@@ -155,11 +173,11 @@ export class DsonStore {
     // decompressed and parsed in a worker, which takes the bulk tables out as typed arrays (rows.ts):
     // this thread parses only the rest
     const { text, tables, ms } = await parseDson(new Uint8Array(await res.arrayBuffer()))
-    this.timer?.add('parse in worker', ms)
+    timer?.add('parse in worker', ms)
     const t = performance.now()
     const doc = JSON.parse(text)
     putTables(doc, tables)
-    this.timer?.add('json parse', performance.now() - t)
+    timer?.add('json parse', performance.now() - t)
     let bytes = text.length * 2
     for (const r of tables) bytes += r.data.byteLength + r.start.byteLength
     return { doc, bytes }
