@@ -61,6 +61,17 @@ describe('frame batch', () => {
     expect(c.pending()).toBe(1)
   })
 
+  it('discard drops a pending value and cancels its frame', () => {
+    const c = clock()
+    let calls = 0
+    const b = frameBatch<number>(() => calls++, c.schedule, c.cancel)
+    b.push('a', 1)
+    b.discard()
+    expect(c.pending()).toBe(0)
+    c.frame()
+    expect(calls).toBe(0)
+  })
+
   it('flush applies at once and leaves nothing for the frame', () => {
     const c = clock()
     let calls = 0

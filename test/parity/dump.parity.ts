@@ -13,13 +13,38 @@ import { isAbsolute, join, resolve } from 'node:path'
 import { describe, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 
+// the Morphs folder listing the app asks Rust for: a walk on disk
+vi.mock('../../src/lib/ipc', async (orig) => {
+  const real = await orig<typeof import('../../src/lib/ipc')>()
+  const walk = (dir: string, rel: string, exts: string[], out: string[]) => {
+    let entries: import('node:fs').Dirent[]
+    try {
+      entries = readdirSync(dir, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const e of entries) {
+      if (e.isDirectory()) walk(join(dir, e.name), `${rel}/${e.name}`, exts, out)
+      else if (exts.some((x) => e.name.toLowerCase().endsWith(x))) out.push(`${rel}/${e.name}`)
+    }
+  }
+  return {
+    ...real,
+    findFiles: async (root: string, rel: string, exts: string[]) => {
+      const out: string[] = []
+      walk(join(root, rel), rel, exts, out)
+      return out
+    },
+  }
+})
+
 const repo = resolve(__dirname, '../..')
 const casesDir = join(__dirname, 'cases')
 const outDir = join(__dirname, 'out', 'ts')
 
 interface Case {
   library: string
-  steps: ({ load: string; subdivision?: number } | { dump: string })[]
+  steps: ({ load: string; subdivision?: number } | { dump: string } | { morph: Record<string, number> } | { pose: Record<string, number> })[]
   pending?: string
 }
 
@@ -46,7 +71,7 @@ function stubFetch(libraryDir: string) {
   })
 }
 
-function dumpScene(root: THREE.Object3D) {
+function dumpScene(root: THREE.Object3D, morphs?: { channels: { name: string }[]; weightOf(n: string): number }) {
   root.updateMatrixWorld(true)
   const bones: unknown[] = []
   const meshes: unknown[] = []
@@ -75,25 +100,61 @@ function dumpScene(root: THREE.Object3D) {
       joints: mesh.isSkinnedMesh ? mesh.skeleton.bones.map((b) => b.name) : [],
     })
   })
-  return { bones, meshes }
+  // the weight every morph is applied at, formulas included (those that are not zero)
+  const weights: Record<string, number> = {}
+  for (const ch of morphs?.channels ?? []) {
+    const w = morphs!.weightOf(ch.name)
+    if (w !== 0) weights[ch.name] = r(w)
+  }
+  return { bones, meshes, weights }
 }
 
 async function runCase(name: string, c: Case) {
   const libraryDir = libraryOf(c)!
   stubFetch(libraryDir)
   const { loadDson } = await import('../../src/lib/loaders/dson/figure')
-  const source = { label: 'parity', dir: null, url: (rel: string) => `http://lib/${encodeURI(rel)}`, findByName: () => null }
+  // a folder source, so the loader lists the figure's Morphs folder as the app does
+  const { FolderSource } = await import('../../src/lib/ipc')
+  const source = Object.assign(Object.create(FolderSource.prototype), {
+    dirs: [libraryDir],
+    rootId: 'parity',
+    names: new Map(),
+    known: new Set(),
+    url: (rel: string) => `http://lib/${encodeURI(rel)}`,
+    findByName: () => null,
+  })
   // textures play no part in what is compared: every image loads as an empty texture
   const ctx = { warnings: [] as string[], manager: { getHandler: () => ({ load: () => new THREE.Texture() }) } }
+  type ParityModel = {
+    morphs: { channels: { name: string }[]; weightOf(n: string): number; setMany(v: [string, number][]): void; settled(): Promise<void> }
+    rig?: { setMany(v: { bone: string; kind: string; axis: string; value: number }[]): void; loadCorrectivesOnce(): Promise<void> }
+  }
   const dumps: Record<string, unknown> = {}
   let root: THREE.Object3D | null = null
+  let model: ParityModel | null = null
   for (const step of c.steps) {
     if ('load' in step) {
       const raw = await loadDson({ source, rel: step.load, subdivision: step.subdivision ?? 0, fallbacks: [], maxTextureSize: 0 } as never, ctx as never)
       root = raw.root
+      model = raw as unknown as ParityModel
+    } else if ('morph' in step) {
+      if (!model) throw new Error(`${name}: morph before load`)
+      model.morphs.setMany(Object.entries(step.morph))
+      await model.morphs.settled()
+    } else if ('pose' in step) {
+      if (!model?.rig) throw new Error(`${name}: pose before a figure loads`)
+      // keys are "bone/kind/axis", as the native renderer takes them
+      model.rig.setMany(
+        Object.entries(step.pose).map(([k, value]) => {
+          const [bone, kind, axis] = k.split("/")
+          return { bone, kind, axis, value }
+        }),
+      )
+      await model.rig.loadCorrectivesOnce()
+      await model.morphs.settled()
     } else {
       if (!root) throw new Error(`${name}: dump before load`)
-      dumps[step.dump] = dumpScene(root)
+      dumps[step.dump] = dumpScene(root, model?.morphs as never)
     }
   }
   mkdirSync(outDir, { recursive: true })

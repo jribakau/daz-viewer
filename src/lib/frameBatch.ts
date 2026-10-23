@@ -8,6 +8,8 @@ export interface FrameBatch<V> {
   push(key: string, value: V): void
   /** Applies what is waiting now, instead of at the next frame. */
   flush(): void
+  /** Drops what is waiting, without applying it. */
+  discard(): void
 }
 
 export function frameBatch<V>(
@@ -31,5 +33,10 @@ export function frameBatch<V>(
       handle ??= schedule(flush)
     },
     flush,
+    discard() {
+      if (handle !== null) cancel(handle)
+      handle = null
+      waiting = new Map()
+    },
   }
 }

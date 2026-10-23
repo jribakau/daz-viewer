@@ -46,6 +46,12 @@ for (const name of cases) {
       problems.push(`${label}: missing`)
       continue
     }
+    // the weights every morph is applied at
+    const wantW = want.weights ?? {}
+    const gotW = got.weights ?? {}
+    for (const k of new Set([...Object.keys(wantW), ...Object.keys(gotW)])) {
+      if (Math.abs((wantW[k] ?? 0) - (gotW[k] ?? 0)) > 1e-5) problems.push(`${label}: morph ${k} applied at ${gotW[k] ?? 0}, want ${wantW[k] ?? 0}`)
+    }
     const gotBones = new Map(got.bones.map((b) => [b.name, b]))
     for (const b of want.bones) {
       const g = gotBones.get(b.name)

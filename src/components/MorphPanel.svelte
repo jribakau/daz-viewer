@@ -3,10 +3,57 @@
   import { app } from '../lib/state/app.svelte'
   import { morphUi } from '../lib/state/morphUi.svelte'
   import { morphRows } from '../lib/morphList'
+  import { native } from '../lib/state/native.svelte'
+  import type { MorphChannel } from '../lib/morphs/MorphSet'
   import { gridWindow } from './virtualGrid'
   import Slider from './Slider.svelte'
   import { frameBatch } from '../lib/frameBatch'
   import { traceInput, traceMorphed } from '../lib/rtx/trace'
+
+  // What the list and the sliders talk to: the three.js morph set, or the renderer's morphs topic.
+  interface MorphSource {
+    channels: readonly MorphChannel[]
+    weightOf(name: string): number
+    get(name: string): number
+    setMany(latest: Map<string, number>): void
+    resetAll(): void
+  }
+
+  interface NativeChannel {
+    label: string
+    group: string
+    value: number
+    min: number
+    max: number
+    weight: number
+    order: number
+  }
+
+  function nativeSource(): MorphSource | null {
+    const key = Object.keys(native.topics).find((k) => k.startsWith('morphs/'))
+    const topic = key ? (native.topics[key] as { figure?: string; channels?: Record<string, NativeChannel> } | null) : null
+    if (!topic?.figure || !topic.channels) return null
+    const figure = topic.figure
+    const list = Object.entries(topic.channels)
+      .map(([name, c]) => ({ name, ...c }))
+      .sort((a, b) => a.order - b.order)
+    const weight = new Map(list.map((c) => [c.name, c.weight]))
+    const value = new Map(list.map((c) => [c.name, c.value]))
+    const channels: MorphChannel[] = list.map((c) => ({ name: c.name, label: c.label, group: c.group, value: c.value, min: c.min, max: c.max }))
+    return {
+      channels,
+      weightOf: (n) => weight.get(n) ?? 0,
+      get: (n) => value.get(n) ?? 0,
+      setMany(latest) {
+        const values: Record<string, number> = {}
+        for (const [name, v] of latest) values[name] = v
+        native.cmd('morph.set', { figure, values }).catch(() => {})
+      },
+      resetAll() {
+        native.cmd('morph.reset', { figure }).catch(() => {})
+      },
+    }
+  }
 
   // The list renders only the rows in view (virtualGrid.ts, one column): a figure has thousands of
   // morphs. Every row is ROW px tall, a group's heading included, so the window is plain arithmetic.
@@ -14,20 +61,27 @@
 
   let tick = $state(0)
 
-  const rows = $derived.by(() => {
+  const source = $derived.by((): MorphSource | null => {
     void tick
     void app.version
+    if (app.settings.nativeViewport) return nativeSource()
     const set = app.model?.morphs
-    if (!set) return []
-    return morphRows(set.channels, (n) => set.weightOf(n), morphUi)
+    if (!set) return null
+    return {
+      channels: set.channels,
+      weightOf: (n) => set.weightOf(n),
+      get: (n) => set.get(n),
+      setMany: (latest) => set.setMany(latest),
+      resetAll: () => set.resetAll(),
+    }
   })
 
+  const rows = $derived(source ? morphRows(source.channels, (n) => source.weightOf(n), morphUi) : [])
+
   const total = $derived.by(() => {
-    void tick
-    const set = app.model?.morphs
-    if (!set) return { all: 0, active: 0 }
-    const visible = set.channels.filter((c) => !c.hidden)
-    return { all: visible.length, active: visible.filter((c) => c.value !== 0 || set.weightOf(c.name) !== 0).length }
+    if (!source) return { all: 0, active: 0 }
+    const visible = source.channels.filter((c) => !c.hidden)
+    return { all: visible.length, active: visible.filter((c) => c.value !== 0 || source.weightOf(c.name) !== 0).length }
   })
 
   let host = $state<HTMLElement>()
@@ -73,14 +127,14 @@
 
   /** The slider's tooltip; a morph a controller moves says where it is applied, past its own dial. */
   function titleOf(name: string): string {
-    const w = app.model?.morphs.weightOf(name) ?? 0
-    const dial = app.model?.morphs.get(name) ?? 0
+    const w = source?.weightOf(name) ?? 0
+    const dial = source?.get(name) ?? 0
     return Math.abs(w - dial) > 1e-4 ? `${name}: applied at ${w.toFixed(2)} with what drives it` : name
   }
 
   // slider events arrive faster than frames: the newest value of each morph is applied once per frame
   const pending = frameBatch<number>((latest) => {
-    app.model?.morphs.setMany(latest)
+    source?.setMany(latest)
     traceMorphed()
     tick++
   })
@@ -94,7 +148,7 @@
 </script>
 
 <div bind:this={host}>
-  {#if !app.model}
+  {#if !source}
     <div class="empty">No model loaded.</div>
   {:else if total.all === 0}
     <div class="empty">This model has no morph targets.<br /><span class="muted">DAZ FBX exports only include morphs selected in the exporter's Morphs tab.</span></div>
@@ -107,8 +161,8 @@
           class="ghost"
           disabled={total.active === 0}
           onclick={() => {
-            pending.flush()
-            app.model?.morphs.resetAll()
+            pending.discard()
+            source?.resetAll()
             tick++
           }}>Reset all</button
         >

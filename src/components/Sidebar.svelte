@@ -26,9 +26,14 @@
   const posable = $derived(app.settings.nativeViewport ? Object.keys(native.topics).some((k) => k.startsWith('pose/')) : !!app.model?.rig)
   const tabs = $derived(allTabs.filter((t) => t.id !== 'pose' || posable))
 
-  const counts = $derived({
-    morphs: app.model?.morphs.size ?? 0,
-    animation: app.model?.animations.length ?? 0,
+  const counts = $derived.by(() => {
+    let morphs = app.model?.morphs.size ?? 0
+    if (app.settings.nativeViewport) {
+      const key = Object.keys(native.topics).find((k) => k.startsWith('morphs/'))
+      const channels = key ? (native.topics[key] as { channels?: object } | null)?.channels : null
+      morphs = channels ? Object.keys(channels).length : 0
+    }
+    return { morphs, animation: app.model?.animations.length ?? 0 }
   })
 </script>
 
