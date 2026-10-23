@@ -28,3 +28,6 @@ vite.config.ts.timestamp-*
 bench/.out/
 bench/.baseline/
 .bench-page/
+
+# transpiled Svelte files written by svelte-check --tsgo
+.svelte-check/
