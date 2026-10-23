@@ -44,7 +44,7 @@ const outDir = join(__dirname, 'out', 'ts')
 
 interface Case {
   library: string
-  steps: ({ load: string; subdivision?: number } | { dump: string } | { morph: Record<string, number> } | { pose: Record<string, number> })[]
+  steps: ({ load: string; subdivision?: number } | { dump: string } | { morph: Record<string, number> } | { pose: Record<string, number> } | { preset: string })[]
   pending?: string
 }
 
@@ -127,7 +127,11 @@ async function runCase(name: string, c: Case) {
   const ctx = { warnings: [] as string[], manager: { getHandler: () => ({ load: () => new THREE.Texture() }) } }
   type ParityModel = {
     morphs: { channels: { name: string }[]; weightOf(n: string): number; setMany(v: [string, number][]): void; settled(): Promise<void> }
-    rig?: { setMany(v: { bone: string; kind: string; axis: string; value: number }[]): void; loadCorrectivesOnce(): Promise<void> }
+    rig?: {
+      setMany(v: { bone: string; kind: string; axis: string; value: number }[]): void
+      loadCorrectivesOnce(): Promise<void>
+      applyPreset(doc: { scene?: { animations?: { url?: string; keys?: unknown[][] }[] } }): unknown
+    }
   }
   const dumps: Record<string, unknown> = {}
   let root: THREE.Object3D | null = null
@@ -150,6 +154,13 @@ async function runCase(name: string, c: Case) {
           return { bone, kind, axis, value }
         }),
       )
+      await model.rig.loadCorrectivesOnce()
+      await model.morphs.settled()
+    } else if ('preset' in step) {
+      if (!model?.rig) throw new Error(`${name}: preset before a figure loads`)
+      const { DsonStore } = await import('../../src/lib/loaders/dson/parse')
+      const doc = await new DsonStore(source as never).load(step.preset)
+      model.rig.applyPreset(doc as never)
       await model.rig.loadCorrectivesOnce()
       await model.morphs.settled()
     } else {

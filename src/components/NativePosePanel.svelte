@@ -2,7 +2,11 @@
   // Posing in the native scene: the renderer's pose topic ("pose/<figure>", published by its pose
   // rig) as one slider per bone channel, with the figure's own limits. Slider moves go to the
   // renderer once per frame (pose.set); the values shown are the ones it took (clamped).
+  import { open } from '@tauri-apps/plugin-dialog'
   import { native } from '../lib/state/native.svelte'
+  import { app } from '../lib/state/app.svelte'
+  import { inTauri } from '../lib/ipc'
+  import { loadPath } from '../lib/actions'
   import { frameBatch } from '../lib/frameBatch'
   import Slider from './Slider.svelte'
 
@@ -26,6 +30,7 @@
   interface Pose {
     figure: string
     changed: number
+    eyes?: boolean
     bones: Record<string, Bone>
   }
 
@@ -78,6 +83,20 @@
     if (pose) native.cmd('pose.reset', { figure: pose.figure }).catch(() => {})
   }
 
+  async function loadPose() {
+    const root = app.settings.dazLibraryRoot
+    const path = await open({
+      title: 'Open a DAZ pose preset',
+      defaultPath: root ? `${root}/People` : undefined,
+      filters: [{ name: 'DAZ pose preset', extensions: ['duf'] }],
+    })
+    if (typeof path === 'string') await loadPath(path)
+  }
+
+  function eyesOnCamera() {
+    if (pose) native.cmd('pose.eyes', { figure: pose.figure }).catch((e) => app.notify(String(e), 'error'))
+  }
+
   function axisLabel(a: Axis): string {
     if (a.kind === 'rotation') return a.label
     if (a.kind === 'translation') return `Move ${a.axis.toUpperCase()}`
@@ -98,8 +117,12 @@
     <input type="search" placeholder="Search bones" bind:value={filter} />
     <div class="row between">
       <label class="row muted"><input type="checkbox" bind:checked={onlyChanged} /> Posed only ({pose.changed})</label>
-      <button class="ghost" disabled={pose.changed === 0} onclick={reset}>Reset pose</button>
+      <div class="row">
+        {#if inTauri}<button class="ghost" onclick={loadPose} title="Apply a DAZ pose preset (.duf) to this figure">Load pose…</button>{/if}
+        <button class="ghost" disabled={pose.changed === 0} onclick={reset}>Reset pose</button>
+      </div>
     </div>
+    <button class="eyes" onclick={eyesOnCamera} disabled={!pose.eyes} title="Rotate the eyes so they look at the camera">Eyes on camera</button>
   </div>
   {#each groups as [group, bones] (group)}
     <details class="section" open={isOpen(group)} ontoggle={(e) => (openGroups[group] = (e.currentTarget as HTMLDetailsElement).open)}>
@@ -172,5 +195,10 @@
 
   .posed .name {
     color: var(--accent);
+  }
+
+  .eyes {
+    width: 100%;
+    margin-top: 6px;
   }
 </style>

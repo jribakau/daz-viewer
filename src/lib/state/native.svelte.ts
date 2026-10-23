@@ -95,6 +95,10 @@ class NativeClient {
       maxTextureSize: app.settings.maxTextureSize,
       subdivision: app.settings.subdivision,
     })
+    const v = app.settings.view
+    const c = app.settings.camera
+    await this.cmd('view.set', { display: v.display, grid: v.grid, gizmo: v.gizmo })
+    await this.cmd('camera.set', { focalLength: c.focalLength, dof: c.dof, fStop: c.fStop, focusMode: c.focusMode, focusDistance: c.focusDistance })
   }
 
   /** Runs a command; throws with the renderer's message when it fails. */

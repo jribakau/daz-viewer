@@ -1,6 +1,7 @@
 <script lang="ts">
   import { app, type Tab } from '../lib/state/app.svelte'
   import SceneTree from './SceneTree.svelte'
+  import NativeSceneTree from './NativeSceneTree.svelte'
   import MaterialPanel from './MaterialPanel.svelte'
   import MorphPanel from './MorphPanel.svelte'
   import PosePanel from './PosePanel.svelte'
@@ -24,7 +25,12 @@
   // Pose only for figures that can be posed; animation clips cover everything else. In the native
   // scene, the renderer's figure has a pose topic when it can be posed.
   const posable = $derived(app.settings.nativeViewport ? Object.keys(native.topics).some((k) => k.startsWith('pose/')) : !!app.model?.rig)
-  const tabs = $derived(allTabs.filter((t) => t.id !== 'pose' || posable))
+  // A DSON figure has no animation clips; playback arrives with glTF import.
+  const tabs = $derived(allTabs.filter((t) => (t.id !== 'pose' || posable) && !(app.settings.nativeViewport && t.id === 'animation')))
+
+  $effect(() => {
+    if (app.settings.nativeViewport && app.tab === 'animation') app.tab = 'scene'
+  })
 
   const counts = $derived.by(() => {
     let morphs = app.model?.morphs.size ?? 0
@@ -48,7 +54,9 @@
     {/each}
   </nav>
   <div class="body">
-    {#if app.tab === 'scene'}
+    {#if app.tab === 'scene' && app.settings.nativeViewport}
+      <NativeSceneTree />
+    {:else if app.tab === 'scene'}
       <SceneTree />
     {:else if app.tab === 'material'}
       <MaterialPanel />

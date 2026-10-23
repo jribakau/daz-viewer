@@ -10,6 +10,7 @@ import { defaultLighting, type LightingState } from '../viewer/Lighting'
 import type { LoadedModel } from '../loaders'
 import type { LibraryScope } from './library.svelte'
 import type { ViewOptions, CameraOptions, CameraBookmark } from '../viewer/view'
+import { native } from './native.svelte'
 
 export type Tab = 'scene' | 'material' | 'morphs' | 'pose' | 'animation' | 'lighting' | 'view' | 'render'
 
@@ -102,22 +103,50 @@ class AppState {
   /** Viewport display options; saved with the settings. */
   setView(patch: Partial<ViewOptions>) {
     this.updateSettings({ view: { ...this.settings.view, ...patch } })
+    if (this.settings.nativeViewport) {
+      const v = this.settings.view
+      void native.cmd('view.set', { display: v.display, grid: v.grid, gizmo: v.gizmo }).catch(() => {})
+      return
+    }
     this.viewer?.setView(patch)
   }
 
   /** Lens, depth of field and orbit controls; saved with the settings. */
   setCamera(patch: Partial<CameraOptions>) {
     this.updateSettings({ camera: { ...this.settings.camera, ...patch } })
+    if (this.settings.nativeViewport) {
+      const c = this.settings.camera
+      void native.cmd('camera.set', {
+        focalLength: c.focalLength,
+        dof: c.dof,
+        fStop: c.fStop,
+        focusMode: c.focusMode,
+        focusDistance: c.focusDistance,
+      }).catch(() => {})
+      return
+    }
     this.viewer?.setCamera(patch)
   }
 
   saveBookmark(name: string) {
+    if (this.settings.nativeViewport) {
+      void native
+        .cmd<{ position: [number, number, number]; target: [number, number, number]; focalLength: number }>('camera.get')
+        .then((state) => this.updateSettings({ cameraBookmarks: [...this.settings.cameraBookmarks, { name, ...state }] }))
+        .catch((e) => this.notify(String(e), 'error'))
+      return
+    }
     const state = this.viewer?.getCameraState()
     if (!state) return
     this.updateSettings({ cameraBookmarks: [...this.settings.cameraBookmarks, { name, ...state }] })
   }
 
   goToBookmark(b: CameraBookmark) {
+    if (this.settings.nativeViewport) {
+      void native.cmd('camera.goto', { position: b.position, target: b.target, focalLength: b.focalLength }).catch((e) => this.notify(String(e), 'error'))
+      if (b.focalLength !== this.settings.camera.focalLength) this.updateSettings({ camera: { ...this.settings.camera, focalLength: b.focalLength } })
+      return
+    }
     this.viewer?.setCameraState(b)
     if (b.focalLength !== this.settings.camera.focalLength) this.updateSettings({ camera: { ...this.settings.camera, focalLength: b.focalLength } })
   }

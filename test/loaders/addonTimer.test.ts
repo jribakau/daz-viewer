@@ -2,7 +2,7 @@
 // the add-on's own `read file` / `build nodes` marks can be checked before the figure moves on.
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { LoadTimer } from '../../src/lib/perf'
+import type { LoadTimer as Timer } from '../../src/lib/perf'
 
 const fixture = vi.hoisted(() => {
   const eyes = 'data/Daz 3D/Genesis 9/Genesis 9 Eyes/Tools/Script Loads/Genesis 9 Eyes.duf'
@@ -43,11 +43,11 @@ const { LoadTimer } = await import('../../src/lib/perf')
 const { DsonStore } = await import('../../src/lib/loaders/dson/parse')
 const { wearPostLoadAddons } = await import('../../src/lib/actions')
 
-function stageNames(timer: LoadTimer): string[] {
+function stageNames(timer: Timer): string[] {
   return (timer as unknown as { stages: [string, number][] }).stages.map(([name]) => name)
 }
 
-function totalCount(timer: LoadTimer, name: string): number {
+function totalCount(timer: Timer, name: string): number {
   return (timer as unknown as { totals: Map<string, { count: number }> }).totals.get(name)?.count ?? 0
 }
 
@@ -68,11 +68,11 @@ describe('wearPostLoadAddons timers', () => {
 
     const parent = new LoadTimer('Genesis 9.duf')
     const store = new DsonStore(source, parent)
-    type Gate = { rel: string; timer: LoadTimer; parsed: Promise<unknown>; resolve: () => void }
+    type Gate = { rel: string; timer: Timer; parsed: Promise<unknown>; resolve: () => void }
     const calls: Gate[] = []
     const wardrobe = {
       items: [] as { nodeNames: Set<string> }[],
-      wear: (rel: string, env: { timer?: LoadTimer; store?: { load(file: string): Promise<unknown> } }) => {
+      wear: (rel: string, env: { timer?: Timer; store?: { load(file: string): Promise<unknown> } }) => {
         let resolve!: () => void
         const gate = new Promise<void>((r) => {
           resolve = r

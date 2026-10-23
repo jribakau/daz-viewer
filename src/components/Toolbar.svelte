@@ -71,9 +71,12 @@
       if (app.viewer) app.exportOpen = true
     } else if (digit && VIEW_KEYS[digit] && !e.altKey && !e.shiftKey) {
       e.preventDefault()
-      app.viewer?.viewFrom(VIEW_KEYS[digit][ctrl ? 1 : 0])
+      const name = VIEW_KEYS[digit][ctrl ? 1 : 0]
+      if (app.settings.nativeViewport) native.cmd('camera.view', { name }).catch(() => {})
+      else app.viewer?.viewFrom(name)
     } else if (e.key.toLowerCase() === 'f' && !ctrl && app.settings.nativeViewport) {
-      frame()
+      if (e.shiftKey) native.cmd('camera.frame', { selected: true }).catch(() => {})
+      else frame()
     } else if (e.key.toLowerCase() === 'f' && !ctrl) {
       if (e.shiftKey) app.viewer?.frameSelection()
       else app.viewer?.fitCamera(undefined, true)

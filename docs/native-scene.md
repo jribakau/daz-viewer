@@ -61,9 +61,12 @@ Never dense glTF morph targets for DSON.
 | `POST /input` | pointer, wheel, key events, batched per animation frame |
 | `/stream`, `/frame`, `/size`, `/stats` | the MJPEG stream and friends |
 
-Commands so far: `settings.apply`, `load`, `pose.set`, `pose.reset`, `morph.set`, `morph.reset`,
-`render.mode`, `camera.frame`, `session.shutdown`. Topics: `session`, `jobs`, `notices`, `scene`,
-`pose/<fig>`, `morphs/<fig>`, `render`. `morph.set` is coalesced and applied once per frame.
+Commands so far: `settings.apply`, `load`, `pose.set`, `pose.reset`, `pose.eyes`, `morph.set`,
+`morph.reset`, `render.mode`, `session.shutdown`, and in `fv_view`: `select`, `camera.view`,
+`camera.frame`, `camera.set`, `camera.get`, `camera.goto`, `view.set`. Topics: `session`, `jobs`,
+`notices`, `scene` (the figure, its node hierarchy and model stats), `selection`, `pose/<fig>`
+(with `eyes`), `morphs/<fig>`, `render`. `load` of a pose preset `.duf` applies it to the loaded
+figure; other presets are reported in `notices`. `morph.set` is coalesced and applied once per frame.
 `morphs/<fig>` is the visible channel list (a snapshot when it changes, value and weight patches
 otherwise). A figure's `busy()` line is a `jobs` entry and `takeWarnings()` goes to `notices`.
 Stable ids: `fig:1`, `fig:1/bone/<name>`, `fig:1/morph/<id>`, ...
@@ -82,7 +85,8 @@ stops it by `session.shutdown`. At cutover it replaces `rtx.rs`.
 | P0 | Branches, `figure/` library, protocol skeleton, parity harness | done |
 | P1 | First light: load G9/Mirel, orbit, pose, Real-time to RTX | done (user-verified: fast) |
 | P2 | Morphs, ERC formulas, driver, joint correctives, rebind, scene dials | done in code: host, protocol, Morph panel and unit tests; the user's visual checks remain |
-| P3 | Full pose, selection, gizmo, animation, eyes, pose presets; Scene/Anim/View panels | |
+| P3a | Pose presets, eyes, selection, View and Scene panels | done in code; the user's visual checks remain |
+| P3b | Gizmo, animation, Anim panel | |
 | P4 | Material surfaces, lighting/HDRI/sun, raster sun shadow map | |
 | P5 | Wardrobe, add-ons, fitting, grafts, followers via aliases | |
 | P6 | dForce, glTF/OBJ imports, `.fvscene`, GLB export | |
@@ -132,15 +136,39 @@ the topic. `test/pose/eyes.test.ts` waits for P3.
 **Left:** the user's P2 visual checks (body and face dials, a character preset, elbow and knee
 correctives).
 
+### P3a status
+
+- `dson/presets`: `describePreset()` names a `.duf` preset (pose, material, camera, light, render
+  settings, ...) and reads a render-settings environment. `Figure::applyPosePreset` applies the last
+  key of each animation: `@selection` and hierarchical bone urls, and `#modifier?value` dials.
+- `PoseRig::hasEyes` / `aimEyes`: the eyeball rotation channels that turn each eye's rest gaze onto
+  a world point, within the bone limits and net of formula offsets. `pose.eyes` aims at the camera.
+- `fv_host::load` sniffs presets on the worker; a preset takes no load generation, so it never
+  cancels a figure load in flight. The figure's pose topic goes out before `scene`.
+- `fv_view`: a click in the stream (down and up under 4 px apart) ray-picks through
+  `GltfRenderer::pickAt`; the `selection` topic follows the renderer's selection. Camera views,
+  framing, focal length (horizontal 35 mm film), depth of field and display mode (shaded, clay,
+  wireframe, normals, grid) map onto renderer setters. The grid now draws in a headless `--stream`.
+- Panels: `NativeSceneTree` (stats, hierarchy, click to select), Pose panel "Load pose…" and "Eyes
+  on camera", View panel and the 1/3/7, F, Shift+F, G shortcuts routed to the renderer. Navigation
+  speeds, the axis gizmo, stats overlay, selection box and focus picking are hidden on the native
+  path until the renderer has them; the Anim tab is hidden (no clips on a DSON figure).
+- Tests: gtest `test_eyes` (`test/pose/eyes.test.ts` ported) and `test_presets`; parity case
+  `g9-pose-preset` (LW G9 Feminine 01 Leg Back) matches. A headless smoke run loaded G9, applied
+  the preset (62 bones changed), aimed both eyes, selected the body by a click and framed it in clay.
+- A click selects the primitive under the cursor, so the outline covers that surface (the torso
+  skin, say); selecting from the Scene panel outlines the whole mesh.
+
 ## Verification
 
 - **Unit tests** (gtest, `vk_gltf_renderer_tests`): ported from the vitest suites as each area
   moves. `test_catmark`, `test_gzip`, `test_fv_protocol`, `test_formulas`, `test_erc`,
-  `test_morph_set` and `test_figure_driver` exist. Viewer, sync and frame-loop tests are deleted,
-  not ported. `test/pose/eyes.test.ts` waits for P3.
+  `test_morph_set`, `test_figure_driver`, `test_eyes` and `test_presets` exist. Viewer, sync and
+  frame-loop tests are deleted, not ported.
 - **Parity harness.** The TS loader stays as the reference until cutover. `test/parity/cases/*.json`
   lists steps: `load`, `morph` (`{name: value}`, then settle), `pose` (`{"bone/kind/axis": value}`,
-  then load the correctives and settle) and `dump`. `pnpm parity:ts` runs the TS side under Node
+  then load the correctives and settle), `preset` (a pose preset `.duf`, applied then settled) and
+  `dump`. `pnpm parity:ts` runs the TS side under Node
   (with a `FolderSource` and a disk walk standing in for the Rust `findFiles`, so the Morphs folder
   is listed as in the app), `pnpm parity:native` runs `fv_parity.exe`, `pnpm parity:compare` diffs
   positions, normals, skin and bone matrices (about 1e-4 cm for positions) and the weight every

@@ -401,7 +401,7 @@ describe('cross-generation fit cache', () => {
     const itemHip = bone('hip', [0, 0, 0])
     for (const mesh of meshes) meshOf(mesh).cageSkin!.bones = [itemHip]
     const figure: DsonFigure = {
-      library: {} as FitEnv['library'],
+      library: {} as DsonFigure['library'],
       group: new THREE.Group(),
       rig: { root: figureHip, bones: new Map([['hip', figureHip]]) },
       body: {

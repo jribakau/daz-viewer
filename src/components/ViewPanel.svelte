@@ -1,5 +1,6 @@
 <script lang="ts">
   import { app } from '../lib/state/app.svelte'
+  import { native } from '../lib/state/native.svelte'
   import Slider from './Slider.svelte'
   import { fovForFocalLength, type DisplayMode, type ViewName } from '../lib/viewer/view'
 
@@ -26,9 +27,16 @@
   ]
 
   // aspect isn't reactive; the readout follows lens changes, which is what it's for
+  const nativeOn = $derived(app.settings.nativeViewport)
   const fov = $derived(fovForFocalLength(C.focalLength, app.viewer?.camera.aspect ?? 16 / 9))
   const focusMax = $derived(Math.max(10, Math.ceil((app.viewer?.targetDistance ?? 3) * 3)))
-  const hasSelection = $derived(!!app.selected)
+  const hasSelection = $derived(nativeOn ? (native.topics.selection as { node?: number | null } | undefined)?.node != null : !!app.selected)
+  const hasScene = $derived(nativeOn ? !!(native.topics.scene as { figure?: string } | undefined)?.figure : !!app.model)
+
+  function viewFrom(name: ViewName) {
+    if (nativeOn) native.cmd('camera.view', { name }).catch((e) => app.notify(String(e), 'error'))
+    else app.viewer?.viewFrom(name)
+  }
 
   function saveView() {
     app.saveBookmark(`View ${bookmarks.length + 1}`)
@@ -56,11 +64,14 @@
 
   <div class="views">
     {#each VIEWS as v (v.id)}
-      <button onclick={() => app.viewer?.viewFrom(v.id)} title="{v.label} view ({v.key})">{v.label}</button>
+      <button onclick={() => viewFrom(v.id)} title="{v.label} view ({v.key})">{v.label}</button>
     {/each}
-    <button onclick={() => app.viewer?.viewFrom('threeQuarter')} title="Three-quarter view">¾</button>
-    <button onclick={() => app.viewer?.fitCamera(undefined, true)} disabled={!app.model} title="Frame the whole model (F)">Frame all</button>
-    <button onclick={frameSelection} disabled={!hasSelection} title="Frame the selected mesh (Shift+F)">Frame selected</button>
+    <button onclick={() => viewFrom('threeQuarter')} title="Three-quarter view">¾</button>
+    <button onclick={() => (nativeOn ? native.cmd('camera.frame').catch(() => {}) : app.viewer?.fitCamera(undefined, true))} disabled={!hasScene} title="Frame the whole model (F)">Frame all</button>
+    <button
+      onclick={() => (nativeOn ? native.cmd('camera.frame', { selected: true }).catch(() => {}) : frameSelection())}
+      disabled={!hasSelection}
+      title="Frame the selected mesh (Shift+F)">Frame selected</button>
   </div>
 </div>
 
@@ -108,14 +119,16 @@
     {#if C.focusMode === 'manual'}
       <Slider label="Distance (m)" value={C.focusDistance} min={0.05} max={focusMax} step={0.01} oninput={(v) => app.setCamera({ focusDistance: v })} />
     {/if}
-    <div class="row focus-tools">
-      {#if app.pickingFocus}
-        <button class="primary" onclick={() => app.cancelPickFocus()}>Click the model… (cancel)</button>
-      {:else}
-        <button onclick={() => app.pickFocus()} disabled={!app.model} title="Click a point on the model to focus there">Pick focus point</button>
-      {/if}
-      <button onclick={focusSelection} disabled={!hasSelection} title="Focus on the centre of the selected mesh">Focus selected</button>
-    </div>
+    {#if !nativeOn}
+      <div class="row focus-tools">
+        {#if app.pickingFocus}
+          <button class="primary" onclick={() => app.cancelPickFocus()}>Click the model… (cancel)</button>
+        {:else}
+          <button onclick={() => app.pickFocus()} disabled={!app.model} title="Click a point on the model to focus there">Pick focus point</button>
+        {/if}
+        <button onclick={focusSelection} disabled={!hasSelection} title="Focus on the centre of the selected mesh">Focus selected</button>
+      </div>
+    {/if}
     <label class="field" title="Shape of out-of-focus highlights (path tracer)">
       <span>Bokeh shape</span>
       <select value={String(C.apertureBlades)} onchange={(e) => app.setCamera({ apertureBlades: +e.currentTarget.value })}>
@@ -127,6 +140,7 @@
   <p class="muted small">Rendered by the path tracer and the RTX renderer; the real-time view stays sharp.</p>
 </div>
 
+{#if !nativeOn}
 <div class="section">
   <h3>Navigation</h3>
   <Slider label="Orbit speed" value={C.rotateSpeed} min={0.1} max={3} reset={1} oninput={(v) => app.setCamera({ rotateSpeed: v })} />
@@ -145,6 +159,7 @@
     <Slider label="Turntable speed" value={C.autoRotateSpeed} min={0.2} max={12} step={0.1} digits={1} reset={2} oninput={(v) => app.setCamera({ autoRotateSpeed: v })} />
   {/if}
 </div>
+{/if}
 
 <div class="section">
   <h3>Display</h3>
@@ -154,13 +169,15 @@
     {/each}
   </div>
   <label class="field" title="Ground grid under the model (G)"><span>Grid</span><input type="checkbox" checked={V.grid} onchange={(e) => app.setView({ grid: e.currentTarget.checked })} /><span></span></label>
-  <label class="field" title="Axis gizmo in the corner; click an axis to look along it"
-    ><span>Axis gizmo</span><input type="checkbox" checked={V.gizmo} onchange={(e) => app.setView({ gizmo: e.currentTarget.checked })} /><span></span></label
-  >
-  <label class="field"><span>Stats overlay</span><input type="checkbox" checked={V.stats} onchange={(e) => app.setView({ stats: e.currentTarget.checked })} /><span></span></label>
-  <label class="field"
-    ><span>Selection box</span><input type="checkbox" checked={V.selectionBox} onchange={(e) => app.setView({ selectionBox: e.currentTarget.checked })} /><span></span></label
-  >
+  {#if !nativeOn}
+    <label class="field" title="Axis gizmo in the corner; click an axis to look along it"
+      ><span>Axis gizmo</span><input type="checkbox" checked={V.gizmo} onchange={(e) => app.setView({ gizmo: e.currentTarget.checked })} /><span></span></label
+    >
+    <label class="field"><span>Stats overlay</span><input type="checkbox" checked={V.stats} onchange={(e) => app.setView({ stats: e.currentTarget.checked })} /><span></span></label>
+    <label class="field"
+      ><span>Selection box</span><input type="checkbox" checked={V.selectionBox} onchange={(e) => app.setView({ selectionBox: e.currentTarget.checked })} /><span></span></label
+    >
+  {/if}
   <p class="muted small">Shortcuts: F frame · Shift+F frame selected · 1 / 3 / 7 front, right, top (Ctrl: opposite) · G grid · P path trace · Ctrl+S save image · Ctrl+E export</p>
 </div>
 
