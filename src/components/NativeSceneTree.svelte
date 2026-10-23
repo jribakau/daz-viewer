@@ -3,6 +3,7 @@
   // hierarchy. A click selects that node; a click in the viewport comes back on the "selection" topic.
   // What the figure wears, and editing a node's transform, wait for later phases.
   import { native } from '../lib/state/native.svelte'
+  import { app } from '../lib/state/app.svelte'
 
   interface SceneNode {
     name: string
@@ -28,6 +29,19 @@
     node?: number | null
     name?: string
   }
+
+  interface WornItem {
+    label: string
+    kind: string
+    rel: string
+    visible: boolean
+    own: boolean
+  }
+  const wardrobe = $derived(((native.topics.wardrobe as { items?: Record<string, WornItem> } | undefined)?.items ?? {}) as Record<string, WornItem>)
+  const worn = $derived(Object.entries(wardrobe).map(([id, item]) => ({ id, item })))
+  const fail = (e: unknown) => app.notify(String((e as Error).message ?? e), 'error')
+  const show = (id: string, visible: boolean) => native.cmd('wardrobe.visible', { item: id, visible }).catch(fail)
+  const takeOff = (id: string) => native.cmd('wardrobe.remove', { item: id }).catch(fail)
 
   let filter = $state('')
   let showBones = $state(false)
@@ -69,6 +83,21 @@
         <span>Bones</span><b>{s.bones}</b>
         <span>Morphs</span><b>{s.morphs}</b>
       </div>
+    </div>
+  {/if}
+  {#if worn.length}
+    <div class="section">
+      <h3>Wardrobe</h3>
+      <ul class="worn">
+        {#each worn as w (w.id)}
+          <li>
+            <input type="checkbox" checked={w.item.visible} onchange={(e) => show(w.id, e.currentTarget.checked)} title="Show" />
+            <span class="name" title={w.item.rel || 'From the scene file'}>{w.item.label}<small class="muted"> {w.item.kind}</small></span>
+            <button class="ghost" onclick={() => takeOff(w.id)} title="Take off">✕</button>
+          </li>
+        {/each}
+      </ul>
+      <p class="muted small">Open clothing, hair or props from the library to put them on.</p>
     </div>
   {/if}
   <div class="section">
@@ -136,6 +165,16 @@
     overflow: hidden;
     text-overflow: ellipsis;
     padding: 3px 4px;
+  }
+
+  .worn li {
+    gap: 6px;
+    padding: 2px 4px;
+  }
+
+  .small {
+    font-size: 11px;
+    margin: 6px 0 0;
   }
 
   .icon {
