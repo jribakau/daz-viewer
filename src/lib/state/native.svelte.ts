@@ -168,6 +168,20 @@ class NativeClient {
     return answer.result as T
   }
 
+  /** Resolves when a job the renderer started (a load, a wear) is done; rejects when it failed. */
+  async waitJob(id: unknown, timeoutMs = 20 * 60_000): Promise<void> {
+    const key = String(id)
+    const until = Date.now() + timeoutMs
+    for (;;) {
+      const job = (this.topics.jobs as Record<string, { state?: string; error?: string }> | undefined)?.[key]
+      if (job?.state === 'done') return
+      if (job?.state === 'failed') throw new Error(job.error ?? 'the job failed')
+      if (!this.base) throw new Error('The renderer is not running')
+      if (Date.now() > until) throw new Error('the job took too long')
+      await new Promise((r) => setTimeout(r, 100))
+    }
+  }
+
   /** Queues a viewport input event; the queue goes out once per animation frame. */
   sendInput(event: Record<string, unknown>) {
     if (!this.base) return

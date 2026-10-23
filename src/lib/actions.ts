@@ -639,6 +639,7 @@ function currentScene(): SceneFile | null {
 
 /** Saves the loaded model, what it wears, dials, pose, edits, lighting, camera and render mode as a .fvscene file. */
 export async function saveScene() {
+  if (app.settings.nativeViewport) return saveNativeScene()
   if (!app.model) return
   if (!app.model.source) {
     app.notify('This model has no file path to remember (it was dropped into the browser build), so the scene cannot be saved.', 'warn', 9000)
@@ -651,6 +652,21 @@ export async function saveScene() {
   if (saved) app.notify(`Saved scene ${saved}`)
 }
 
+/** The renderer owns the figure: its state and the app's go into one file. */
+async function saveNativeScene() {
+  try {
+    const { nativeScene } = await import('./native/scene')
+    const scene = await nativeScene()
+    if (!scene) return app.notify('Open a figure first: there is no scene to save.', 'warn')
+    const name = (scene.model.name || 'scene').replace(/[\\/:*?"<>|]+/g, '_')
+    const blob = new Blob([JSON.stringify(scene, null, 2)], { type: 'application/json' })
+    const saved = await saveBlob(blob, `${name}.${SCENE_EXTENSION}`, { name: 'Figure Viewer scene', extensions: [SCENE_EXTENSION] }, 'Save scene')
+    if (saved) app.notify(`Saved scene ${saved}`)
+  } catch (e) {
+    app.notify(`Could not save the scene: ${(e as Error).message ?? e}`, 'error', 9000)
+  }
+}
+
 /** Opens a .fvscene file: the model and everything the file recorded about the scene. */
 export async function loadScene(path: string) {
   if (app.busy) return
@@ -660,8 +676,16 @@ export async function loadScene(path: string) {
     const res = await fetch(src.url(name))
     if (!res.ok) throw new Error(`${res.status} ${res.statusText}`)
     const scene = parseScene(await res.text())
-    const { applyScene } = await import('./scene/sceneLoad')
-    await applyScene(scene)
+    if (app.settings.nativeViewport) {
+      const { applyNativeScene } = await import('./native/scene')
+      await applyNativeScene(scene, async (args) => {
+        const answer = await native.cmd<{ job?: unknown }>('load', args)
+        return answer
+      })
+    } else {
+      const { applyScene } = await import('./scene/sceneLoad')
+      await applyScene(scene)
+    }
     app.updateSettings({ lastDir: dir })
     app.notify(`Loaded scene ${name}`)
   } catch (e) {
