@@ -266,7 +266,9 @@ async function loadNow(signal: AbortSignal, source: AssetSource, rel: string, ex
     if (model.dson?.figure) model.wardrobe = new Wardrobe(model, model.dson.figure, figureFolderOf(rel))
     viewer.setModel(model)
     timer.mark('set model')
-    timeShown(timer, model.textures)
+    // started before the summary can end, so the `add-ons` stage is part of it
+    const addons = model.wardrobe && /\.duf$/i.test(rel) ? wearPostLoadAddons(model.wardrobe, rel, env) : undefined
+    timeShown(timer, model.textures, addons)
     void model.textures.then((late) => notifyWarnings(late, 4))
     model.morphs.onListChange = () => app.bump()
     // one notice for the morphs that failed together, details in the console
@@ -279,7 +281,7 @@ async function loadNow(signal: AbortSignal, source: AssetSource, rel: string, ex
     // Iray "Scene Only": the scene lights itself (a night interior)
     if (model.lighting?.environmentMode === 3) app.notify(`${model.name} lights itself, as set in DAZ Studio: path tracing and RTX render it without the environment and sun.`, 'info', 9000)
     notifyWarnings(model.warnings, 6)
-    if (model.wardrobe && /\.duf$/i.test(rel)) await wearPostLoadAddons(model.wardrobe, rel, env)
+    if (addons) await addons
   } catch (e) {
     // cancelled: another load replaced this one, which has nothing to report
     if (signal.aborted) return
@@ -307,9 +309,10 @@ const ITEM_PRESETS = new Set(['material preset', 'shape preset', 'property prese
  * Ends a load's timing once it is on screen and its textures have arrived, which now come after
  * the first frame (the model shows with placeholders): "first frame" is what the user waited for,
  * "textures" when it is fully dressed. The first frame uploads textures and compiles every
- * material's pipeline.
+ * material's pipeline. `until` holds the summary open (post-load add-ons) so a stage marked
+ * while they run is still in it; a mark after `end()` would be dropped.
  */
-function timeShown(timer: LoadTimer, textures: Promise<unknown> | undefined) {
+function timeShown(timer: LoadTimer, textures: Promise<unknown> | undefined, until?: Promise<unknown>) {
   const frame = new Promise<void>((resolve) =>
     requestAnimationFrame(() =>
       requestAnimationFrame(() => {
@@ -318,10 +321,14 @@ function timeShown(timer: LoadTimer, textures: Promise<unknown> | undefined) {
       }),
     ),
   )
-  void Promise.all([frame, textures]).finally(() => {
-    if (textures) timer.mark('textures')
-    timer.end()
-  })
+  // `until` rejects when the load is cancelled; the await in loadNow reports that. This chain only
+  // has to end the summary, so the rejection stops here.
+  void Promise.all([frame, textures, until])
+    .finally(() => {
+      if (textures) timer.mark('textures')
+      timer.end()
+    })
+    .catch(() => {})
 }
 
 /** Shows up to `max` warnings and logs them all. */
@@ -345,24 +352,32 @@ function wardrobeChanged(changes?: Edit[]) {
  * mouth, eyelashes and tear), then applies their presets, each once. An add-on the file already
  * has is left alone.
  */
-async function wearPostLoadAddons(wardrobe: Wardrobe, rel: string, env: LoadEnv) {
+export async function wearPostLoadAddons(wardrobe: Wardrobe, rel: string, env: LoadEnv) {
   const library = env.library ?? env.source
   const store = env.store ?? new DsonStore(library)
   const addons = postLoadAddons(await store.load(rel.replace(/^\/+/, '')).catch(() => null))
   if (!addons.length) return
-  const wearEnv = { ...env, source: library }
+  // The figure's timer stays out of the wear. loadDson marks `read file` and `build nodes` on
+  // the timer it is given, and this store adds parse time to whichever timer started the fetch.
+  // Each add-on times itself; the figure records one `add-ons` stage for the whole pass.
+  const wearEnv = { ...env, source: library, store }
   for (const a of addons) {
     env.signal?.throwIfAborted()
     if (a.name && wardrobe.items.some((i) => i.nodeNames.has(a.name))) continue
     app.busy = `Putting on ${a.name || a.file.split('/').pop()}`
+    const timer = new LoadTimer(a.file.split('/').pop() ?? a.file)
+    const restore = store.timeOn(timer)
     try {
-      const r = await wardrobe.wear(a.file, wearEnv)
+      const r = await wardrobe.wear(a.file, { ...wearEnv, timer })
       r.warnings.forEach((w) => console.warn(w))
       void r.textures.then((late) => late.forEach((w) => console.warn(w)))
     } catch (e) {
       env.signal?.throwIfAborted()
       console.warn(`[addons] ${a.file}:`, e)
       app.notify(`Could not put on ${a.name || a.file}: ${(e as Error).message ?? e}`, 'warn', 8000)
+    } finally {
+      restore()
+      timer.end()
     }
   }
   for (const file of new Set(addons.flatMap((a) => a.presets))) {
@@ -375,6 +390,7 @@ async function wearPostLoadAddons(wardrobe: Wardrobe, rel: string, env: LoadEnv)
     app.busy = `Applying ${file.split('/').pop()}`
     await wardrobe.applyPreset(doc as Parameters<Wardrobe['applyPreset']>[0], file, wearEnv)
   }
+  env.timer?.mark('add-ons')
   wardrobeChanged()
 }
 
