@@ -3,6 +3,7 @@
   import SceneTree from './SceneTree.svelte'
   import NativeSceneTree from './NativeSceneTree.svelte'
   import MaterialPanel from './MaterialPanel.svelte'
+  import NativeMaterialPanel from './NativeMaterialPanel.svelte'
   import MorphPanel from './MorphPanel.svelte'
   import PosePanel from './PosePanel.svelte'
   import NativePosePanel from './NativePosePanel.svelte'
@@ -62,6 +63,8 @@
       <NativeSceneTree />
     {:else if app.tab === 'scene'}
       <SceneTree />
+    {:else if app.tab === 'material' && app.settings.nativeViewport}
+      <NativeMaterialPanel />
     {:else if app.tab === 'material'}
       <MaterialPanel />
     {:else if app.tab === 'morphs'}

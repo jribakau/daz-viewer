@@ -37,7 +37,8 @@ panels stay and talk to the renderer by id.
 | `gltf/gltf_build` (scene graph to `tinygltf::Model`) | `rtx/export.ts`, `gltf.ts`, `material.ts` |
 | `jobs/pool` | web workers / `rpc.ts` |
 | `tools/fv_parity.cpp` | the parity harness |
-| later: `wardrobe/`, `dforce/`, `materials/`, `scene/` (.fvscene, animator) | same-named TS dirs |
+| `materials/` (surface, lobes, lower, hair strands), `dson/materials`, `dson/material_preset` | `materials/*.ts`, `rtx/gltf.ts`, `rtx/hairAnisotropy.ts` |
+| later: `wardrobe/`, `dforce/`, `scene/` (.fvscene, animator) | same-named TS dirs |
 
 **Renderer glue** (`src/`): `fv_host` applies figure output to `nvvkgltf::Scene`; `fv_protocol`
 and `fv_events` are the HTTP routes and topics; hooks in `frame_stream`, `renderer`, `main`.
@@ -61,7 +62,7 @@ Never dense glTF morph targets for DSON.
 | `POST /input` | pointer, wheel, key events, batched per animation frame |
 | `/stream`, `/frame`, `/size`, `/stats` | the MJPEG stream and friends |
 
-Commands so far: `settings.apply`, `load`, `pose.set`, `pose.reset`, `pose.eyes`, `morph.set`,
+Commands so far: `material.set`, `material.reset` (P4b), `settings.apply`, `load`, `pose.set`, `pose.reset`, `pose.eyes`, `morph.set`,
 `morph.reset`, `render.mode`, `session.shutdown`, and in `fv_view`: `select`, `camera.view`,
 `camera.frame`, `camera.set`, `camera.get`, `camera.goto`, `view.set` (`display`, `grid`, `pick`:
 `mesh` or `bone`), `lighting.set` (a merge patch, see P4a), `params.get {names?}` and
@@ -92,7 +93,7 @@ stops it by `session.shutdown`. At cutover it replaces `rtx.rs`.
 | P3a | Pose presets, eyes, selection, View and Scene panels | done in code; the user's visual checks remain |
 | P3b | Gizmo posing through the pose rig, bone picking, the axis widget | done in code; the user's visual checks remain |
 | P4a | Lighting (studio, HDRI, physical sky, plain colour), a sun that lights both renderers, DAZ environment presets, the raster sun shadow map, a floor or shadow catcher | done in code; the user's visual checks remain |
-| P4b | Material surfaces and the Material panel | |
+| P4b | Material surfaces and the Material panel | done in code; the user's visual checks remain |
 | P5 | Wardrobe, add-ons, fitting, grafts, followers via aliases | |
 | P6 | dForce, glTF/OBJ imports with animation clips and the Anim panel, `.fvscene` (with edit history), GLB export | |
 | P7 | Cutover; delete the TS paths, three.js, the Rust `rtx_*` commands | |
@@ -281,12 +282,57 @@ notice, the Maui Dome preset applied its HDR, intensity and rotation with the su
 **Out of scope:** materials (P4b), shadows from point and spot lights, DAZ light presets with their
 own lights, screen-space ambient occlusion, moving the sun with the gizmo.
 
+### P4b status
+
+**Library** (`figure/materials`, `figure/dson/materials`, `figure/dson/material_preset`):
+- `Surface` (what DAZ describes: Iray Uber, PBRSkin, legacy channels, OmniHair colour) is parsed by
+  `parseSurface`, a port of `parseDsonSurface`. Textures are library paths. `Material` in the scene
+  graph holds the surface, the panel's `Edits`, and the merged `Channels` it came from.
+- `lower()` (port of `toGltf`) folds Iray's layers into metallic-roughness plus the `KHR_materials_*`
+  and `FV_materials_detail` extensions: one specular lobe and a clearcoat from the dual lobes, skin as
+  a volume (or thin scatter), corneas as glass, makeup baked into the base colour, hair
+  anisotropy from the strand direction measured on the cards (`hair_strands`), emission against the
+  scene exposure. It returns the glTF as JSON with texture *requests* (`TextureRequest`: image,
+  `ch=ng|bn|mr`, bump blend, makeup, cutout alpha, the cooker's own vocabulary), and the values the
+  panel shows (`Effective`). `toGltf()` resolves the requests into texture infos.
+- **Skin is lowered per render mode** (`SkinMode`): the path tracer gets the volume; the rasterizer
+  would show transmission as see-through skin, so Real-time gets plain diffuse and specular
+  (`render.mode` re-lowers the materials that differ). This replaces the TS raster-only SSS material;
+  Real-time skin is plainer, as the Risks table accepted.
+- Differences from the TS export: a flat base colour baked under a cutout is not applied a second
+  time by `baseColorFactor`; a separate metalness map is not merged into metallic-roughness (the
+  cooker has no such op); the real-time-only skin material and `presetSurface` (FBX/OBJ name presets)
+  are not ported (P6 brings glTF/OBJ imports).
+- Material presets (`.duf` with `#materials/<surface>:?<channel>/value|image_file|image` keys) override
+  channels of every surface of that name and parse them again. The preset's node chain is not used
+  (one figure per scene); P5 routes it by worn item.
+
+**Host** (`src/fv_materials.*`): `material.set` / `material.reset` edit `Material::edits`, lower the
+surface again and write the scene's glTF material in place (`markMaterialDirty`, and the RTX
+instance flags when alpha, sidedness or transmission change). An edit that changes a texture (a bump
+strength baked into the normal map, a colour baked under makeup) asks the texture server for the
+image on a worker (a `jobs` entry) and imports it with `importImageAsTexture` when it arrives; the
+material is written then. Topic `materials`: `{figure, items: {"m:<i>": {name, kind, shader, meshes,
+textures, values, edited}}}`. Without the cooker (first load of a library whose textures aren't
+cooked), a normal map is read from its source with `FV_texture_flip_green`; height, roughness and
+bump blends wait for the cooker (`fallbackTexture` in `fv_host.cpp`).
+
+**App:** `NativeMaterialPanel.svelte` (the Material tab on the native path): surface list that follows
+the selected mesh, colour, roughness, metalness, normal and bump strength, opacity and alpha mode,
+double sided, specular, clearcoat, emission; edited values are marked and reset.
+
+**Tests:** gtest `test_materials` (classification, Iray parse, lobe folding, skin volume vs raster,
+cooker requests, edits, cornea, slot resolution, material presets).
+
+**Out of scope here:** per-surface material variants for worn items (P5), saving edits in a scene file
+(P6), the TS real-time skin look.
+
 ## Verification
 
 - **Unit tests** (gtest, `vk_gltf_renderer_tests`): ported from the vitest suites as each area
   moves. `test_catmark`, `test_gzip`, `test_fv_protocol`, `test_formulas`, `test_erc`,
   `test_morph_set`, `test_figure_driver`, `test_eyes`, `test_presets`, `test_pose_gizmo`,
-  `test_fv_lighting` and `test_shadow_fit` exist. Viewer, sync and
+  `test_fv_lighting`, `test_shadow_fit` and `test_materials` exist. Viewer, sync and
   frame-loop tests are deleted, not ported.
 - **Parity harness.** The TS loader stays as the reference until cutover. `test/parity/cases/*.json`
   lists steps: `load`, `morph` (`{name: value}`, then settle), `pose` (`{"bone/kind/axis": value}`,
