@@ -77,7 +77,7 @@ export class WorkerClient<H extends Handlers> {
 
   /**
    * Calls `method`. Typed arrays in `args` listed in `transfer` move to the worker and become
-   * unusable here; everything else is copied.
+   * unusable here; everything else is copied. A `postMessage` that throws rejects this call.
    */
   async call<M extends keyof H & string>(method: M, args: Parameters<H[M]>[0], transfer: Transferable[] = []): Promise<Awaited<ReturnType<H[M]>>> {
     const w = this.start()
@@ -89,12 +89,36 @@ export class WorkerClient<H extends Handlers> {
     const id = this.next++
     return new Promise<Awaited<ReturnType<H[M]>>>((resolve, reject) => {
       this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject })
-      w.postMessage({ id, method, args } satisfies Request, transfer)
+      try {
+        w.postMessage({ id, method, args } satisfies Request, transfer)
+      } catch (err) {
+        // DataCloneError or a detached buffer: the worker never sees the request. The slot would
+        // otherwise stay forever, and a pool would keep avoiding this client.
+        this.pending.delete(id)
+        reject(err as Error)
+      }
     })
   }
 }
 
-/** Several workers running the same handlers; each call goes to the least busy one. */
+/** FNV-1a over a string, as an unsigned 32-bit integer. */
+function fnv1a(s: string): number {
+  let h = 2166136261
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619)
+  return h >>> 0
+}
+
+/** `hash(key) % n`, with a negative hash brought back into range. A number is already a hash. */
+function pinSlot(key: string | number, n: number): number {
+  const h = typeof key === 'number' ? key : fnv1a(key)
+  const m = h % n
+  return m < 0 ? m + n : m
+}
+
+/**
+ * Several workers running the same handlers. A call goes to the least busy one, or with `pin` to
+ * the worker that key hashes to, so a cache that lives in one worker is found again.
+ */
 export class WorkerPool<H extends Handlers> {
   private clients: WorkerClient<H>[]
 
@@ -102,7 +126,13 @@ export class WorkerPool<H extends Handlers> {
     this.clients = Array.from({ length: Math.max(1, size) }, () => new WorkerClient<H>(make, local))
   }
 
-  call<M extends keyof H & string>(method: M, args: Parameters<H[M]>[0], transfer: Transferable[] = []): Promise<Awaited<ReturnType<H[M]>>> {
+  call<M extends keyof H & string>(
+    method: M,
+    args: Parameters<H[M]>[0],
+    transfer: Transferable[] = [],
+    pin?: string | number,
+  ): Promise<Awaited<ReturnType<H[M]>>> {
+    if (pin !== undefined) return this.clients[pinSlot(pin, this.clients.length)].call(method, args, transfer)
     let best = this.clients[0]
     for (const c of this.clients) if (c.busy < best.busy) best = c
     return best.call(method, args, transfer)
