@@ -44,10 +44,7 @@
   let onlyChanged = $state(false)
   let openGroups = $state<Record<string, boolean>>({})
 
-  const pose = $derived.by(() => {
-    const key = Object.keys(native.topics).find((k) => k.startsWith('pose/'))
-    return key ? (native.topics[key] as unknown as Pose) : null
-  })
+  const pose = $derived(native.figureTopic<Pose>('pose/'))
 
   const selectedBone = $derived((native.topics.selection as { bone?: string } | undefined)?.bone ?? null)
   let list = $state<HTMLElement | null>(null)

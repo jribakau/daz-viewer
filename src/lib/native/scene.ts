@@ -17,7 +17,7 @@ interface HostState {
 
 const round = (n: number, digits = 5) => +n.toFixed(digits)
 
-/** The scene as a file records it, or null when no figure is loaded. */
+/** The scene as a file records it, or null when nothing is loaded. */
 export async function nativeScene(): Promise<SceneFile | null> {
   const scene = native.topics.scene as { figure?: string; name?: string } | undefined
   if (!scene?.figure) return null
@@ -28,7 +28,14 @@ export async function nativeScene(): Promise<SceneFile | null> {
   return {
     version: SCENE_VERSION,
     app: 'Figure Viewer',
-    model: { path: host.source.path ?? null, rel: host.source.rel ?? host.source.path ?? '', libraryRoot: null, format: 'duf', name: scene.name ?? '' },
+    model: {
+      path: host.source.path ?? null,
+      rel: host.source.rel ?? host.source.path ?? '',
+      libraryRoot: null,
+      // a figure ("fig:N") or an imported glTF, GLB or OBJ ("model:N")
+      format: scene.figure.startsWith('model:') ? (host.source.path?.split('.').pop()?.toLowerCase() ?? 'gltf') : 'duf',
+      name: scene.name ?? '',
+    },
     subdivision: app.settings.subdivision,
     worn: host.worn,
     morphs: host.morphs,

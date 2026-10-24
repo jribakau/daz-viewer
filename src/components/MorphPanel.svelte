@@ -28,8 +28,7 @@
   }
 
   function nativeSource(): MorphSource | null {
-    const key = Object.keys(native.topics).find((k) => k.startsWith('morphs/'))
-    const topic = key ? (native.topics[key] as { figure?: string; channels?: Record<string, NativeChannel> } | null) : null
+    const topic = native.figureTopic<{ figure?: string; channels?: Record<string, NativeChannel> }>('morphs/')
     if (!topic?.figure || !topic.channels) return null
     const figure = topic.figure
     const list = Object.entries(topic.channels)

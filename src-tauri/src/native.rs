@@ -18,7 +18,12 @@ use crate::renderer::{free_port, locate, scratch, shader_cache_dir, startup_fail
 use crate::texserve::{random_token, TexServer};
 
 #[derive(Default)]
-pub struct Native(Arc<Mutex<Option<Session>>>);
+pub struct Native(Arc<Mutex<Option<Session>>>, StartLock);
+
+/// Held for the whole of a start, so a second start (a reloaded webview) waits for the first and
+/// gets its renderer, ready, instead of spawning another and orphaning it.
+#[derive(Default)]
+struct StartLock(tauri::async_runtime::Mutex<()>);
 
 impl Native {
     /// A renderer process is alive.
@@ -76,6 +81,7 @@ fn get(agent: &ureq::Agent, port: u16, token: &str, path: &str) -> Result<String
 /// server answers. Returns where it is. A renderer already running is kept.
 #[tauri::command]
 pub async fn native_start(app: AppHandle, native: State<'_, Native>, width: u32, height: u32) -> Result<NativeStatus, String> {
+    let _starting = native.1 .0.lock().await;
     {
         let mut guard = native.0.lock().unwrap();
         if guard.as_mut().is_some_and(alive) {
@@ -159,7 +165,9 @@ pub async fn native_status(app: AppHandle, native: State<'_, Native>) -> Result<
 
 /// Stops the renderer, asking it to shut down first (DLSS/NGX close cleanly), then ending it.
 fn stop_session(shared: &Mutex<Option<Session>>) {
-    if let Some(mut s) = shared.lock().unwrap().take() {
+    // taken out first: the lock isn't held through the seconds the shutdown can take
+    let taken = shared.lock().unwrap().take();
+    if let Some(mut s) = taken {
         if alive(&mut s) {
             let agent = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(1)).build();
             let _ = agent

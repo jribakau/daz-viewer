@@ -20,9 +20,8 @@
     { id: 'view', label: 'View' },
     { id: 'render', label: 'Render' },
   ]
-  // Pose only for a figure that can be posed (its pose topic lists bones; a replaced figure leaves
-  // its topic behind, emptied); Anim only for a model with clips (an imported glTF's)
-  const posable = $derived(Object.entries(native.topics).some(([k, v]) => k.startsWith('pose/') && Object.keys((v as { bones?: object } | null)?.bones ?? {}).length > 0))
+  // Pose only for a figure that can be posed; Anim only for a model with clips (an imported glTF's)
+  const posable = $derived(native.posable)
   const clips = $derived(Object.keys((native.topics.animation as { clips?: object } | undefined)?.clips ?? {}).length)
   const tabs = $derived(allTabs.filter((t) => (t.id !== 'pose' || posable) && (t.id !== 'animation' || clips > 0)))
 
@@ -36,8 +35,7 @@
   })
 
   const morphCount = $derived.by(() => {
-    const key = Object.keys(native.topics).find((k) => k.startsWith('morphs/'))
-    const channels = key ? (native.topics[key] as { channels?: object } | null)?.channels : null
+    const channels = native.figureTopic<{ channels?: object }>('morphs/')?.channels
     return channels ? Object.keys(channels).length : 0
   })
 </script>

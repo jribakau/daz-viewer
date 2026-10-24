@@ -140,8 +140,7 @@
   // the figure being dressed (one with a skeleton): its clothing, hair and anatomy are what the list shows first
   const wardrobe = $derived.by(() => {
     const scene = native.topics.scene as { figure?: string; name?: string } | undefined
-    const posable = Object.entries(native.topics).some(([k, v]) => k.startsWith('pose/') && Object.keys((v as { bones?: object } | null)?.bones ?? {}).length > 0)
-    return scene?.figure && posable ? { id: scene.figure, name: scene.name || 'the figure', folder: app.figureFolder } : null
+    return scene?.figure && native.posable ? { id: scene.figure, name: scene.name || 'the figure', folder: app.figureFolder } : null
   })
   $effect(() => {
     const w = wardrobe

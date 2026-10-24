@@ -132,7 +132,10 @@
   {:else if loading || app.busy}
     <div class="msg"><span class="spinner"></span>{loading ?? app.busy}</div>
   {:else if native.error}
-    <div class="msg error">{native.error}</div>
+    <div class="msg error">
+      {native.error}
+      {#if !native.base}<button onpointerdown={(e) => e.stopPropagation()} onclick={() => native.start(native.size.width, native.size.height)}>Restart the renderer</button>{/if}
+    </div>
   {/if}
 </div>
 

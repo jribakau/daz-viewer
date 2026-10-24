@@ -27,8 +27,14 @@ interface NativeStatus {
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
 
-/** Commands that only read: they don't change the image, so they don't wake RTX from refining. */
+/** Commands that don't change the image, so they don't wake RTX from refining (params.set: RTX's own). */
 const READS = new Set(['camera.get', 'params.get', 'params.set', 'render.status', 'scene.state'])
+/**
+ * Commands that only read, sent at once. The renderer serves requests on a thread pool, so the
+ * others go one after another: a later edit (a slider's newer value, the refine switch) must not
+ * land before an earlier one.
+ */
+const UNORDERED = new Set(['camera.get', 'params.get', 'render.status', 'scene.state'])
 
 /** RFC 7386: the patch's keys replace the target's, null removes, objects merge recursively. */
 export function mergePatch(target: Json, patch: Json): Json {
@@ -49,8 +55,8 @@ class NativeClient {
   error = $state<string | null>(null)
   /** Every topic's current state, by topic name ("scene", "pose/fig:1", ...). */
   topics = $state<Record<string, Json>>({})
-  /** The size last asked of the renderer's frame, in device pixels. */
-  size = { width: 0, height: 0 }
+  /** The size last asked of the renderer's frame, in device pixels (asked before it runs too). */
+  size = $state({ width: 0, height: 0 })
   private texServer: string | null = null
   private events: EventSource | null = null
   private nextId = 1
@@ -61,6 +67,14 @@ class NativeClient {
   /** A `lighting.set` is queued or on its way; the topic isn't copied back meanwhile, so a slider doesn't jump back to a value it just left. */
   private lightingSending = false
   private flushing: Promise<void> | null = null
+  /** A start in progress, which a second start or a stop waits for. */
+  private startJob: Promise<void> | null = null
+  /** Bumped by stop(): a start that was under way when it came drops what it gets. */
+  private session = 0
+  /** When the renderer last started, so a crash right after a start doesn't restart it in a loop. */
+  private startedAt = 0
+  /** The ordered commands, one after another. */
+  private chain: Promise<unknown> = Promise.resolve()
   /** The render mode last published, to notice entering and leaving RTX. */
   private mode: RenderMode = 'raster'
   /** RTX quality: the Render tab's settings and the refine switch (native/rtx.ts). */
@@ -71,6 +85,25 @@ class NativeClient {
     settings: () => app.settings,
     raster: () => app.raster,
   })
+
+  /** The id of the figure (or imported model) the renderer shows: "fig:2", "model:3"; null with none. */
+  get figure(): string | null {
+    return (this.topics.scene as { figure?: string } | undefined)?.figure ?? null
+  }
+
+  /**
+   * A topic of the figure shown, "pose/<figure>" or "morphs/<figure>". A replaced figure's topics
+   * stay behind (emptied), so the prefix alone would find the wrong one.
+   */
+  figureTopic<T>(prefix: 'pose/' | 'morphs/'): T | null {
+    const id = this.figure
+    return id ? ((this.topics[prefix + id] as T | undefined) ?? null) : null
+  }
+
+  /** The shown figure can be posed: its pose topic lists bones. */
+  get posable(): boolean {
+    return Object.keys(this.figureTopic<{ bones?: object }>('pose/')?.bones ?? {}).length > 0
+  }
 
   /** An environment image is decoding in the renderer. */
   get envLoading(): boolean {
@@ -86,29 +119,48 @@ class NativeClient {
 
   /** Starts the renderer (or finds it running), follows its events and hands it the app's settings. */
   async start(width: number, height: number) {
-    if (this.base || this.starting) return
+    this.size = { width: Math.round(width), height: Math.round(height) }
+    if (this.base) return
+    this.startJob ??= this.run().finally(() => (this.startJob = null))
+    return this.startJob
+  }
+
+  private async run() {
+    const session = this.session
     this.starting = true
     this.error = null
     try {
-      const s = await invoke<NativeStatus>('native_start', { width: Math.round(width), height: Math.round(height) })
+      const start = { ...this.size }
+      const s = await invoke<NativeStatus>('native_start', start)
       if (!s.base || !s.token) throw new Error('The renderer did not report where it is')
+      // stopped while it started: that stop has the process
+      if (session !== this.session) return
+      this.startedAt = Date.now()
       this.base = s.base
       this.token = s.token
       this.texServer = s.texServer
       // the app's lighting goes over the renderer's, not the other way round
       this.lightingDirty = this.lightingSending = true
       this.follow()
+      // resized while it started
+      if (this.size.width !== start.width || this.size.height !== start.height) this.resize(this.size.width, this.size.height)
       await this.applySettings()
     } catch (e) {
       this.error = String(e)
-      this.lightingSending = false
       app.notify(`Renderer: ${e}`, 'error')
+      // running but not set up: the app's lighting still goes over the renderer's before any comes back
+      if (this.base) {
+        this.lightingDirty = true
+        void this.flushLighting()
+      } else this.lightingSending = false
     } finally {
       this.starting = false
     }
   }
 
   async stop() {
+    this.session++
+    await this.startJob?.catch(() => {})
     this.rtx.stop()
     this.mode = 'raster'
     this.events?.close()
@@ -186,6 +238,14 @@ class NativeClient {
   async cmd<T = Json>(name: string, args: Record<string, unknown> = {}): Promise<T> {
     if (!this.base) throw new Error('The renderer is not running')
     if (!READS.has(name)) this.rtx.touch()
+    if (UNORDERED.has(name)) return this.send<T>(name, args)
+    const next = this.chain.then(() => this.send<T>(name, args))
+    this.chain = next.catch(() => {})
+    return next
+  }
+
+  private async send<T>(name: string, args: Record<string, unknown>): Promise<T> {
+    if (!this.base) throw new Error('The renderer is not running')
     // text/plain posts without a CORS preflight
     const res = await fetch(this.url('/cmd'), { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ id: this.nextId++, cmd: name, args }) })
     const answer = (await res.json()) as { ok: boolean; result?: T; error?: string }
@@ -224,8 +284,8 @@ class NativeClient {
 
   /** The renderer's frame size, in device pixels. */
   resize(width: number, height: number) {
-    if (!this.base) return
     this.size = { width: Math.round(width), height: Math.round(height) }
+    if (!this.base) return
     void fetch(this.url(`/size?w=${Math.max(16, Math.round(width))}&h=${Math.max(16, Math.round(height))}`)).catch(() => {})
   }
 
@@ -239,7 +299,22 @@ class NativeClient {
       else if (e.topic === 'lighting') this.syncLighting()
       else if (e.topic === 'render') this.modeChanged()
     }
+    // the stream dropped: the renderer may have died (a lost device), which nothing else would notice
+    es.onerror = () => void this.checkAlive(es)
     this.events = es
+  }
+
+  private async checkAlive(es: EventSource) {
+    if (es !== this.events) return
+    const s = await invoke<NativeStatus>('native_status').catch(() => null)
+    if (es !== this.events || s?.running) return
+    const quick = Date.now() - this.startedAt < 60_000
+    const { width, height } = this.size
+    await this.stop()
+    this.error = `The renderer stopped unexpectedly${s?.log ? ` (its log: ${s.log})` : ''}.`
+    app.notify(this.error, 'error', 12000)
+    // once, not in a loop: a renderer that dies right after starting is reported instead
+    if (!quick) void this.start(width, height)
   }
 
   /** Entering RTX sets its quality up; leaving it stops the refine countdown. */
