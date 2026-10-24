@@ -3,10 +3,13 @@
   import { native } from '../lib/state/native.svelte'
   import Slider from './Slider.svelte'
   import { fovForFocalLength, type DisplayMode, type ViewName } from '../lib/options'
+  import { addCamera, lookThrough } from '../lib/native/sceneActions'
 
-  const C = $derived(app.settings.camera)
+  // the lens of the view in use: the free view's, or the camera's the viewport looks through
+  const C = $derived(app.lens)
   const V = $derived(app.settings.view)
-  const bookmarks = $derived(app.settings.cameraBookmarks)
+  const cameras = $derived(native.props.filter((p) => p.kind === 'camera'))
+  const viewCamera = $derived(native.prop(native.viewCamera))
 
   const LENSES = [24, 35, 50, 85, 135]
   const F_STOPS = [1.2, 1.4, 2, 2.8, 4, 5.6, 8, 11, 16, 22]
@@ -34,20 +37,36 @@
     return Math.hypot(cam.position[0] - cam.target[0], cam.position[1] - cam.target[1], cam.position[2] - cam.target[2])
   })
   const focusMax = $derived(Math.max(10, Math.ceil(targetDistance * 3)))
-  const hasSelection = $derived((native.topics.selection as { node?: number | null } | undefined)?.node != null)
-  const hasScene = $derived(!!(native.topics.scene as { figure?: string } | undefined)?.figure)
+  const hasSelection = $derived(native.selectedProp != null)
+  const hasScene = $derived(native.props.length > 0)
 
   function viewFrom(name: ViewName) {
     native.cmd('camera.view', { name }).catch((e) => app.notify(String(e), 'error'))
   }
-
-  function saveView() {
-    app.saveBookmark(`View ${bookmarks.length + 1}`)
-  }
 </script>
 
 <div class="section">
-  <h3>Camera</h3>
+  <div class="row between">
+    <h3>View</h3>
+    <button onclick={addCamera} disabled={!native.base} title="Place a camera where the view is, to come back to it or render from it">Camera from view</button>
+  </div>
+  <label class="field" title="The free view orbits on its own; looking through a camera, orbiting moves that camera unless it is locked (0 cycles the cameras)">
+    <span>Look through</span>
+    <select value={viewCamera?.id ?? ''} onchange={(e) => void lookThrough(e.currentTarget.value || null)}>
+      <option value="">Perspective (free view)</option>
+      {#each cameras as c (c.id)}<option value={c.id}>{c.name}{c.camera?.locked ? ' (locked)' : ''}</option>{/each}
+    </select>
+    <span></span>
+  </label>
+  {#if viewCamera}
+    <p class="muted small">
+      {viewCamera.camera?.locked ? `${viewCamera.name} is locked: unlock it in the Scene tab to move it.` : `Orbiting, panning and zooming move ${viewCamera.name}.`}
+    </p>
+  {/if}
+</div>
+
+<div class="section">
+  <h3>{viewCamera ? `Lens of ${viewCamera.name}` : 'Lens'}</h3>
   <Slider label="Focal length" title="Lens focal length in mm (35 mm film)" value={C.focalLength} min={14} max={200} step={1} digits={0} reset={40} oninput={(v) => app.setCamera({ focalLength: v })} />
   <div class="chips">
     {#each LENSES as mm (mm)}
@@ -61,32 +80,12 @@
       <button onclick={() => viewFrom(v.id)} title="{v.label} view ({v.key})">{v.label}</button>
     {/each}
     <button onclick={() => viewFrom('threeQuarter')} title="Three-quarter view">¾</button>
-    <button onclick={() => native.cmd('camera.frame').catch(() => {})} disabled={!hasScene} title="Frame the whole model (F)">Frame all</button>
+    <button onclick={() => native.cmd('camera.frame').catch(() => {})} disabled={!hasScene} title="Frame the whole scene (F)">Frame all</button>
     <button
       onclick={() => native.cmd('camera.frame', { selected: true }).catch(() => {})}
       disabled={!hasSelection}
-      title="Frame the selected mesh (Shift+F)">Frame selected</button>
+      title="Frame the selection (Shift+F)">Frame selected</button>
   </div>
-</div>
-
-<div class="section">
-  <div class="row between">
-    <h3>Saved views</h3>
-    <button onclick={saveView} disabled={!native.base} title="Remember the camera position, target and lens">Save view</button>
-  </div>
-  {#if bookmarks.length}
-    <ul class="bookmarks">
-      {#each bookmarks as b, i (i)}
-        <li>
-          <button class="go" onclick={() => app.goToBookmark(b)} title="{b.focalLength.toFixed(0)} mm">{b.name}</button>
-          <span class="muted small">{b.focalLength.toFixed(0)} mm</span>
-          <button class="ghost" onclick={() => app.deleteBookmark(i)} title="Delete" aria-label="Delete {b.name}">✕</button>
-        </li>
-      {/each}
-    </ul>
-  {:else}
-    <p class="muted small">Save a camera view to come back to it, for example to render several models from the same angle.</p>
-  {/if}
 </div>
 
 <div class="section">
@@ -126,10 +125,16 @@
     {/each}
   </div>
   <label class="field" title="Ground grid under the model (G)"><span>Grid</span><input type="checkbox" checked={V.grid} onchange={(e) => app.setView({ grid: e.currentTarget.checked })} /><span></span></label>
+  <label class="field" title="Cameras and lights have no mesh: they show as line markers you can click"
+    ><span>Helpers</span><input type="checkbox" checked={V.helpers} onchange={(e) => app.setView({ helpers: e.currentTarget.checked })} /><span></span></label
+  >
   <label class="field" title="Axis gizmo in the corner; click an axis to look along it"
     ><span>Axis gizmo</span><input type="checkbox" checked={V.gizmo} onchange={(e) => app.setView({ gizmo: e.currentTarget.checked })} /><span></span></label
   >
-  <p class="muted small">Shortcuts: F frame · Shift+F frame selected · 1 / 3 / 7 front, right, top (Ctrl: opposite) · G grid · Ctrl+S save image · Ctrl+E export</p>
+  <p class="muted small">
+    Shortcuts: F frame · Shift+F frame selected · 1 / 3 / 7 front, right, top (Ctrl: opposite) · 0 next camera · Numpad 5 free view · W / E / S move, rotate,
+    scale · Delete remove · Ctrl+D duplicate · G grid · Ctrl+S save image · Ctrl+E export
+  </p>
 </div>
 
 <style>
@@ -185,33 +190,6 @@
   .views button:nth-last-child(-n + 3) {
     grid-column: span 2;
   }
-
-  .bookmarks {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: grid;
-    gap: 3px;
-  }
-
-  .bookmarks li {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
-
-  .bookmarks .go {
-    flex: 1;
-    text-align: left;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .bookmarks .ghost {
-    padding: 2px 6px;
-    color: var(--muted);
-  }
-
 
   .seg {
     display: flex;

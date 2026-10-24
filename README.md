@@ -41,18 +41,44 @@ it exits.
 | OBJ + MTL | Static meshes with textures. |
 | HDR / EXR | Drop or open one to use as the environment. |
 
-Open files with **Open**, drag them onto the window, or pick them in **Library**, which also lists the
-test models and HDRIs from `pnpm samples`. FBX is not read.
+Add files to the scene with **Open**, by dragging them onto the window, or by picking them in
+**Library**, which also lists the test models and HDRIs from `pnpm samples`. FBX is not read.
 
 ## Scenes
 
-**Save scene…** writes a `.fvscene` file (JSON): which figure is open and where it came from, what it
-wears, every morph dial, the pose, material edits, lighting (environment file, intensity, rotation,
-background, sun), exposure and tone mapping, the camera (position, target, lens, depth of field), the
-render options and the render mode. **Load scene…**, **Open** and drag-drop read it back. Files are
+A scene holds any number of **props**: DAZ figures, glTF, GLB and OBJ models, cameras and lights.
+Opening a figure or model adds it to the scene; nothing is replaced. **New** empties the scene.
+
+- **Scene tab**: the props as an outliner. Click one to select it, double-click to rename it, use the
+  eye to hide it. Drag a prop onto another to make it ride on it (a figure carrying a prop, a camera
+  following a car); drag it to the empty space below the list to detach it. Its place in the world
+  stays put either way. **Add** places a camera where the view is, or a point, spot or directional
+  light. **Duplicate** (Ctrl+D) and **Remove** (Delete) act on the selection.
+- **Moving props**: a click in the viewport selects the prop under the pointer and puts the gizmo on
+  it. W, E and S switch it between move, rotate and scale, as the buttons over the viewport do. The
+  Scene tab has the same values as numbers: position in metres, rotation in degrees about X, Y and Z,
+  and scale. Cameras and lights have no mesh, so they show as line markers (a frustum, a star, a
+  cone, an arrow) that can be clicked; **View › Helpers** hides the markers.
+- **Per-prop panels**: Morphs, Pose and Material edit the selected prop, or the only one there is, and
+  name it when the scene has several. Clothing and hair from the Library go on the selected figure.
+- **Cameras**: the viewport has a free **Perspective** view and can look through any camera prop,
+  from the menu over the viewport, the View tab or the camera's own button; 0 cycles through the
+  cameras and Numpad 5 goes back to the free view. Orbiting, panning and zooming through a camera
+  move it, unless it is **Locked**. Each camera has its own lens and depth of field; the View tab's
+  lens settings are those of the view in use.
+- **Lights**: point, spot and directional lights with a colour, a strength, a size that softens their
+  shadows, and a spot's cone. They light both renderers. The sun and the environment stay in the
+  Light tab.
+
+**Save scene…** writes a `.fvscene` file (JSON): every prop, where it stands and what it rides on. For
+a figure, where it came from, what it wears, every morph dial, the pose and material edits; for a
+model, its file and material edits; for a camera, its lens and lock; for a light, its settings. It
+also records the lighting (environment file, intensity, rotation, background, sun), exposure and
+tone mapping, the free view and the camera looked through, the render options and the render mode.
+**Load scene…**, **Open** and drag-drop read it back in place of the scene there is. Files are
 referred to by path (a DAZ figure also by its library-relative path), so a scene opens on another
-machine only when its content sits in the same places. Ctrl+Shift+S saves a scene. Scene files saved
-by the earlier TypeScript viewer open too; their Scene-tab node transforms are not applied.
+machine only when its content sits in the same places. Ctrl+Shift+S saves a scene. Scene files from
+before the scene of props (one figure, version 1) are no longer read.
 
 ## DAZ content
 
@@ -80,12 +106,12 @@ It unpacks nested archives, installs Install Manager packages (`Manifest.dsx` + 
 
 ### Dressing a figure
 
-With a DAZ figure open, clothing, hair, anatomy (eyes, mouth, lashes, brows, geografts) and hand props from the Library go **on** the figure instead of replacing it, as in DAZ Studio. The Library filters to the loaded figure's content and marks what it wears; click a worn item again to take it off, or Shift+click to open an item on its own. Dropping or opening a wearable .duf does the same.
+Clothing, hair, anatomy (eyes, mouth, lashes, brows, geografts) and hand props from the Library go **on** the selected figure (or the only one in the scene), as in DAZ Studio. The Library filters to that figure's content and marks what it wears; click a worn item again to take it off, or Shift+click to add an item to the scene as a prop of its own. Dropping or opening a wearable .duf does the same. With several figures and none selected, select one first.
 
 - **Fit**: items conform to the figure's skeleton and pose, and bind at the joint centres a character's shape moved. Body morphs carry over to every item: an item's own fitted copy of a morph is used when there is one, otherwise the morph is projected from the closest point on the body. Rigid parts move as a block, and geograft seams stay welded while the body polygons they replace are hidden. Items made for another Genesis generation are refitted to its skeleton and, when that generation's base figure is installed, to its shape.
 - **Adjustments**: an item's own morphs (Loosen Neck, Expand All, hair styles) appear in the Morphs tab.
 - **Presets**: material and pose presets apply to the figure and what it wears.
-- The Scene tab's **Wardrobe** list hides or takes off each item.
+- The Scene tab's **Wardrobe** list, under the selected figure, hides or takes off each item.
 
 **dForce.** Polygon dForce surfaces (a Dynamic Surface on clothing, hair cards, a cape) settle on the current pose: the surface's stiffness, density and influence map are read from the scene, the cage is draped against the posed figure on a worker thread, and the result is kept as a hidden morph. It runs when the item is worn and again after the pose or shape stops changing. The wardrobe list's **dForce** checkbox turns the drape off, and **Resimulate** runs it again. It is this viewer's solver, so a preset reads as the same kind of fabric rather than a frame copied from DAZ Studio.
 
@@ -109,13 +135,14 @@ Iray lights are glowing surfaces: a lamp's diffuser or a screen with a luminance
 
 The **View** tab has the camera and viewport settings, saved between sessions:
 
-- **Camera**: focal length (35 mm film, fitted to the viewport's long edge) with lens presets, named views, *Frame all* / *Frame selected*, and saved views (position, target and lens).
+- **View**: which camera the viewport looks through, and **Camera from view**, which places a camera prop where the view is (cameras replace the saved views of earlier versions).
+- **Lens**: focal length (35 mm film, fitted to the viewport's long edge) with lens presets, named views, *Frame all* / *Frame selected*. It is the lens of the view in use: the free view's, or the camera's.
 - **Depth of field**: f-stop and focus on the orbit target or at a fixed distance. RTX renders it; the real-time view stays sharp.
 - **Display**: Shaded, Clay, Wire or Normals display, ground grid, axis gizmo (click an axis to look along it).
 
-Shortcuts: F frame all, Shift+F frame selected, 1 / 3 / 7 front, right and top (Ctrl for the opposite side), G grid, R Real-time / RTX, Ctrl+S save image, Ctrl+E export.
+Shortcuts: F frame all, Shift+F frame selected, 1 / 3 / 7 front, right and top (Ctrl for the opposite side), 0 next camera, Numpad 5 free view, W / E / S move, rotate, scale, Delete remove, Ctrl+D duplicate, G grid, R Real-time / RTX, Ctrl+S save image, Ctrl+E export.
 
-**Export…** renders an image at any size (presets up to 4K and posters, or custom; PNG or JPEG) in the mode the renderer is in; an RTX still is left to refine first. The **Model** tab saves the figure as GLB with its current pose, morphs and materials, skeleton and skin weights, for Blender and similar tools.
+**Export…** renders an image at any size (presets up to 4K and posters, or custom; PNG or JPEG) in the mode the renderer is in; an RTX still is left to refine first. The **Model** tab saves the selected figure or model as GLB with its current pose, morphs and materials, skeleton and skin weights, for Blender and similar tools, or the whole scene in one GLB.
 
 The Render tab's **RTX** section sets bounces, how a still view refines (accumulation with the OptiX denoiser, or DLSS with more samples), the DLSS input size and network, the skin model and the largest frame the renderer streams.
 

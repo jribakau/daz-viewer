@@ -9,10 +9,22 @@
   import { app } from '../lib/state/app.svelte'
   import { discoverSamples, loadDroppedPaths } from '../lib/actions'
   import ViewGizmo from './ViewGizmo.svelte'
+  import { lookThrough, setTransformMode, type TransformMode } from '../lib/native/sceneActions'
+  import { PROTOCOL } from '../lib/native/props'
 
   let el = $state<HTMLDivElement | null>(null)
   let dragging = $state(false)
-  const hasScene = $derived(!!(native.topics.scene as { figure?: string } | undefined)?.figure)
+  const hasScene = $derived(native.props.length > 0)
+  const cameras = $derived(native.props.filter((p) => p.kind === 'camera'))
+  const viewCamera = $derived(native.viewCamera)
+  const selected = $derived(native.prop(native.selectedProp))
+  // the gizmo moves props everywhere but in the Pose and Material tabs
+  const moving = $derived(!!selected && app.tab !== 'pose' && app.tab !== 'material')
+  const MODES: { id: TransformMode; label: string; key: string }[] = [
+    { id: 'move', label: 'Move', key: 'W' },
+    { id: 'rotate', label: 'Rotate', key: 'E' },
+    { id: 'scale', label: 'Scale', key: 'S' },
+  ]
   const streamUrl = $derived(native.base ? native.url('/stream') : null)
   const loading = $derived.by(() => {
     const jobs = native.topics.jobs as Record<string, { label?: string; state?: string }> | undefined
@@ -110,7 +122,7 @@
   onpointercancel={up}
   onlostpointercapture={() => native.sendInput({ t: 'leave' })}
   oncontextmenu={(e) => e.preventDefault()}
-  ondblclick={() => native.cmd('camera.frame').catch(() => {})}
+  ondblclick={() => native.cmd('camera.frame', native.selectedProp ? { selected: true } : {}).catch(() => {})}
 >
   {#if streamUrl}
     <img class="frame" src={streamUrl} alt="" draggable="false" />
@@ -118,7 +130,32 @@
   {#if native.base && app.settings.view.gizmo}
     <ViewGizmo />
   {/if}
-  {#if native.base && !hasScene && !loading && !app.busy}
+  {#if native.base && hasScene}
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="overlay" onpointerdown={(e) => e.stopPropagation()} ondblclick={(e) => e.stopPropagation()}>
+      <select
+        value={viewCamera ?? ''}
+        onchange={(e) => void lookThrough(e.currentTarget.value || null)}
+        title="Look through a camera (0 cycles them, Numpad 5 back to the free view)"
+      >
+        <option value="">Perspective</option>
+        {#each cameras as c (c.id)}<option value={c.id}>{c.name}{c.camera?.locked ? ' 🔒' : ''}</option>{/each}
+      </select>
+      {#if moving}
+        <div class="seg">
+          {#each MODES as m (m.id)}
+            <button class:on={app.transformMode === m.id} onclick={() => setTransformMode(m.id)} title="{m.label} the selected prop ({m.key})">{m.label}</button>
+          {/each}
+        </div>
+      {/if}
+    </div>
+  {/if}
+  {#if native.base && native.rendererOutdated}
+    <div class="hint">
+      <p>The renderer is older than this app (protocol {native.protocol}, the app needs {PROTOCOL})</p>
+      <p class="muted">Close the app, run <b>pnpm renderer:build</b> and start it again</p>
+    </div>
+  {:else if native.base && !hasScene && !loading && !app.busy}
     <div class="hint">
       <p>Drop a model here or use <b>Open</b> or the <b>Library</b></p>
       <p class="muted">DAZ .duf · glTF / GLB · OBJ · HDR / EXR environments · .fvscene</p>
@@ -162,6 +199,49 @@
     display: block;
     pointer-events: none;
     user-select: none;
+  }
+
+  .overlay {
+    position: absolute;
+    left: 10px;
+    top: 10px;
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    cursor: default;
+  }
+
+  .overlay select,
+  .overlay button {
+    background: rgb(20 22 26 / 0.8);
+    font-size: 12px;
+  }
+
+  .overlay .seg {
+    display: flex;
+  }
+
+  .overlay .seg button {
+    border-radius: 0;
+    padding: 3px 8px;
+  }
+
+  .overlay .seg button:first-child {
+    border-radius: var(--radius) 0 0 var(--radius);
+  }
+
+  .overlay .seg button:last-child {
+    border-radius: 0 var(--radius) var(--radius) 0;
+  }
+
+  .overlay .seg button + button {
+    margin-left: -1px;
+  }
+
+  .overlay .seg button.on {
+    background: var(--accent-2);
+    border-color: var(--accent-2);
+    color: white;
   }
 
   .hint {

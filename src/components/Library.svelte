@@ -56,8 +56,9 @@ import { pushRecent, resolveRecent } from '../lib/libraryRecent'
     if (!L.showUtilities && L.kind === 'utilities') L.kind = ''
   })
 
-  const scene = $derived(native.topics.scene as { figure?: string; name?: string; source?: string; generation?: string } | undefined)
-  const wardrobe = $derived(scene?.figure && native.posable ? { id: scene.figure, name: scene.name || 'the figure' } : null)
+  // the figure clothing goes on: the selected one, or the only one in the scene
+  const scene = $derived(native.prop(native.figure))
+  const wardrobe = $derived(scene && native.posable ? { id: scene.id, name: scene.name || 'the figure' } : null)
   $effect(() => {
     const id = wardrobe?.id
     const generation = scene?.generation
@@ -80,7 +81,7 @@ import { pushRecent, resolveRecent } from '../lib/libraryRecent'
   })
 
   const worn = $derived.by(() => {
-    const items = (native.topics.wardrobe as { items?: Record<string, { rel?: string }> } | undefined)?.items ?? {}
+    const items = native.propTopic<{ items?: Record<string, { rel?: string }> }>('wardrobe/')?.items ?? {}
     return new Set(Object.values(items).map((i) => i.rel?.toLowerCase()).filter((rel): rel is string => !!rel))
   })
 
@@ -125,8 +126,8 @@ import { pushRecent, resolveRecent } from '../lib/libraryRecent'
     const wornFile = item.files.find((f) => worn.has(f.file.toLowerCase()))
     const choice = wornFile ?? pickFile(item.files, L.figureFit)
     if (!choice) return
-    if (item.productKey.startsWith('sample:')) return loadPath(choice.file, { replace: !!ev?.shiftKey })
-    await loadLibraryItem(choice.file, { replace: !!ev?.shiftKey })
+    if (item.productKey.startsWith('sample:')) return loadPath(choice.file, { asProp: !!ev?.shiftKey })
+    await loadLibraryItem(choice.file, { asProp: !!ev?.shiftKey })
     remember(choice.file)
   }
 
@@ -146,7 +147,7 @@ import { pushRecent, resolveRecent } from '../lib/libraryRecent'
       if (item && !wornFits.length) {
         const file = pickFile(item.files, L.figureFit)
         if (file) {
-          const answer = await native.cmd<{ job?: number }>('load', { rel: file.file })
+          const answer = await native.cmd<{ job?: number }>('load', { rel: file.file, ...(native.figure ? { prop: native.figure } : {}) })
           if (answer?.job !== undefined) await native.waitJob(answer.job)
         }
       }
@@ -262,7 +263,7 @@ import { pushRecent, resolveRecent } from '../lib/libraryRecent'
           <div class="banner info">
             <b>Dressing {wardrobe.name}.</b>
             {#if L.figureFit}Fits {generationLabel(L.figureFit)}.{/if}
-            Clothing, hair and props go on the figure. Shift+click opens an item on its own.
+            Clothing and hair go on this figure; select another in the Scene tab to dress it. Shift+click adds an item to the scene as a prop of its own.
           </div>
           {#if L.figureFit}
             <label class="util">

@@ -1,0 +1,171 @@
+// The scene of props as the renderer publishes it (native/vk_gltf_renderer/src/fv_host.hpp):
+// topic "scene" lists every prop, a DAZ figure, a model read from a file, a camera or a light, with
+// where it stands; each figure or model also has topics of its own ("nodes/<prop>",
+// "materials/<prop>", "pose/<prop>", ...), dropped when it leaves the scene.
+
+/** The renderer protocol this app speaks (kProtocolVersion in fv_protocol.cpp): 2 is the scene of props. */
+export const PROTOCOL = 2
+
+export type PropKind = 'figure' | 'model' | 'camera' | 'light'
+export type Vec3 = [number, number, number]
+
+export interface PropTransform {
+  /** translation, metres */
+  t: Vec3
+  /** rotation as a quaternion, x y z w */
+  r: [number, number, number, number]
+  /** rotation as the panel shows it: degrees about X, then Y, then Z */
+  e: Vec3
+  s: Vec3
+}
+
+export interface CameraLens {
+  focalLength: number
+  dof: boolean
+  fStop: number
+  focusMode: 'target' | 'manual'
+  focusDistance: number
+}
+
+export interface PropCamera extends CameraLens {
+  locked: boolean
+  targetDistance: number
+}
+
+export type LightType = 'point' | 'spot' | 'directional'
+
+export interface PropLight {
+  type: LightType
+  /** "#rrggbb", sRGB */
+  color: string
+  /** candela for point and spot lights, lux for a directional one */
+  intensity: number
+  /** metres: how wide the light is, so how soft its shadows */
+  radius: number
+  /** a spot's cones, radians from its axis */
+  inner: number
+  outer: number
+}
+
+export interface PropStats {
+  meshes: number
+  triangles: number
+  materials: number
+  bones: number
+  morphs: number
+}
+
+export interface PropInfo {
+  id: string
+  kind: PropKind
+  name: string
+  parent: string | null
+  visible: boolean
+  order: number
+  transform: PropTransform
+  stats?: PropStats
+  /** a figure's library path, or a model's file */
+  source?: string
+  format?: string
+  /** a DAZ figure's generation, "Genesis 9 Female" */
+  generation?: string
+  /** a DAZ figure with a skeleton */
+  posable?: boolean
+  camera?: PropCamera
+  light?: PropLight
+}
+
+export interface SceneTopic {
+  props: Record<string, Omit<PropInfo, 'id'>>
+  order: string[]
+  /** the camera prop the viewport looks through; absent for the free view */
+  view?: string | null
+}
+
+/** The props of a scene topic, in scene order. */
+export function propsOf(scene: unknown): PropInfo[] {
+  const s = scene as Partial<SceneTopic> | null | undefined
+  if (!s?.props) return []
+  const ids = Array.isArray(s.order) ? s.order.filter((id) => id in s.props!) : Object.keys(s.props)
+  return ids.map((id) => ({ ...(s.props![id] as Omit<PropInfo, 'id'>), id }))
+}
+
+/** A prop is in a row of its own, below the prop it rides on. */
+export interface PropRow {
+  prop: PropInfo
+  depth: number
+}
+
+/** The props as an outliner lists them: each under its parent, in scene order. */
+export function propRows(props: PropInfo[]): PropRow[] {
+  const ids = new Set(props.map((p) => p.id))
+  const children = new Map<string | null, PropInfo[]>()
+  for (const p of props) {
+    const parent = p.parent && ids.has(p.parent) && p.parent !== p.id ? p.parent : null
+    const list = children.get(parent) ?? []
+    list.push(p)
+    children.set(parent, list)
+  }
+  const rows: PropRow[] = []
+  const seen = new Set<string>()
+  const walk = (parent: string | null, depth: number) => {
+    for (const p of children.get(parent) ?? []) {
+      if (seen.has(p.id)) continue
+      seen.add(p.id)
+      rows.push({ prop: p, depth })
+      walk(p.id, depth + 1)
+    }
+  }
+  walk(null, 0)
+  // a loop of parents never reaches the root: listed at the top level
+  for (const p of props) if (!seen.has(p.id)) rows.push({ prop: p, depth: 0 })
+  return rows
+}
+
+/** Whether `id` rides on `ancestor`, however far up. */
+export function ridesOn(props: PropInfo[], id: string, ancestor: string): boolean {
+  const byId = new Map(props.map((p) => [p.id, p]))
+  let at = byId.get(id)?.parent ?? null
+  for (let steps = 0; at && steps <= props.length; steps++) {
+    if (at === ancestor) return true
+    at = byId.get(at)?.parent ?? null
+  }
+  return false
+}
+
+type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
+
+export interface TopicEvent {
+  topic: string
+  kind: 'snapshot' | 'patch' | 'drop' | 'reset'
+  data: Json
+}
+
+/** RFC 7386: the patch's keys replace the target's, null removes, objects merge recursively. */
+export function mergePatch(target: Json, patch: Json): Json {
+  if (patch === null || typeof patch !== 'object' || Array.isArray(patch)) return patch
+  const out: { [key: string]: Json } = target && typeof target === 'object' && !Array.isArray(target) ? { ...target } : {}
+  for (const [k, v] of Object.entries(patch)) {
+    if (v === null) delete out[k]
+    else out[k] = mergePatch(out[k] ?? null, v)
+  }
+  return out
+}
+
+/** One event from the renderer's stream on the topics it keeps. */
+export function applyEvent(topics: Record<string, Json>, e: TopicEvent) {
+  if (e.kind === 'reset') {
+    for (const k of Object.keys(topics)) delete topics[k]
+  } else if (e.kind === 'drop') delete topics[e.topic]
+  else topics[e.topic] = e.kind === 'snapshot' ? e.data : mergePatch(topics[e.topic] ?? null, e.data)
+}
+
+/** A rotation the panel shows, from a quaternion: degrees about X, then Y, then Z (glm's eulerAngles). */
+export function eulerOf(q: [number, number, number, number]): Vec3 {
+  const [x, y, z, w] = q
+  const deg = 180 / Math.PI
+  const roll = Math.atan2(2 * (y * z + w * x), w * w - x * x - y * y + z * z)
+  const pitch = Math.asin(Math.max(-1, Math.min(1, -2 * (x * z - w * y))))
+  const yaw = Math.atan2(2 * (x * y + w * z), w * w + x * x - y * y - z * z)
+  return [roll * deg, pitch * deg, yaw * deg]
+}

@@ -77,12 +77,15 @@ export interface ViewOptions {
   grid: boolean
   /** Axis gizmo in the viewport corner (UI only). */
   gizmo: boolean
+  /** Line markers for the props without a mesh: camera frustums, lights. */
+  helpers: boolean
 }
 
 export const defaultView: ViewOptions = {
   display: 'shaded',
   grid: false,
   gizmo: true,
+  helpers: true,
 }
 
 export interface CameraOptions {
@@ -103,13 +106,6 @@ export const defaultCamera: CameraOptions = {
   fStop: 2.8,
   focusMode: 'target',
   focusDistance: 3,
-}
-
-export interface CameraBookmark {
-  name: string
-  position: [number, number, number]
-  target: [number, number, number]
-  focalLength: number
 }
 
 type Vec3 = readonly [number, number, number]

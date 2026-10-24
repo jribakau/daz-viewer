@@ -20,8 +20,8 @@
     { id: 'view', label: 'View' },
     { id: 'render', label: 'Render' },
   ]
-  // Pose only for a figure that can be posed; Anim only for a model with clips (an imported glTF's)
-  const posable = $derived(native.posable)
+  // Pose only for a figure that can be posed; Anim only for a scene with clips (an imported glTF's)
+  const posable = $derived(native.anyPosable)
   const clips = $derived(Object.keys((native.topics.animation as { clips?: object } | undefined)?.clips ?? {}).length)
   const tabs = $derived(allTabs.filter((t) => (t.id !== 'pose' || posable) && (t.id !== 'animation' || clips > 0)))
 
@@ -29,16 +29,17 @@
     if (app.tab === 'animation' && !clips) app.tab = 'scene'
     if (app.tab === 'pose' && !posable) app.tab = 'scene'
   })
-  // In the Pose tab a click on the figure picks the nearest bone and shows the rotate gizmo.
-  // Sent only when that choice changes: every tab used to send it, and a command wakes RTX out of
-  // a settled refine even when the picture is the same.
-  let pickSent: 'bone' | 'mesh' | null = null
+  // What a click in the viewport picks: in the Pose tab the nearest bone of a figure, with the
+  // rotate gizmo on it; in the Material tab the surface hit; elsewhere the prop hit, with the move,
+  // rotate or scale gizmo on it. Sent only when that choice changes: a command wakes RTX out of a
+  // settled refine even when the picture is the same.
+  let pickSent: 'bone' | 'mesh' | 'object' | null = null
   let pickGen = 0
   // Bumped when a send fails, so the effect runs again. Capped so a renderer that keeps refusing
   // does not retry forever.
   let pickAttempt = $state(0)
   $effect(() => {
-    const pick = app.tab === 'pose' ? 'bone' : 'mesh'
+    const pick = app.tab === 'pose' ? 'bone' : app.tab === 'material' ? 'mesh' : 'object'
     const base = native.base
     const attempt = pickAttempt
     if (!base) {
@@ -59,7 +60,7 @@
   })
 
   const morphCount = $derived.by(() => {
-    const channels = native.figureTopic<{ channels?: object }>('morphs/')?.channels
+    const channels = native.propTopic<{ channels?: object }>('morphs/')?.channels
     return channels ? Object.keys(channels).length : 0
   })
 </script>

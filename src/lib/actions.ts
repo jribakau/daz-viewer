@@ -90,30 +90,35 @@ export function assetsChanged() {
 // ------------------------------------------------------------ opening
 
 export interface OpenOptions {
-  /** Open a wearable on its own instead of putting it on the loaded figure. */
-  replace?: boolean
+  /** Add a wearable to the scene as a prop of its own instead of putting it on the figure. */
+  asProp?: boolean
 }
 
-/** Whether a worn item is the one at `rel`: a second click on it takes it off, as in DAZ Studio. */
-function wornItemFor(rel: string): string | null {
-  const items = (native.topics.wardrobe as { items?: Record<string, { rel?: string }> } | undefined)?.items ?? {}
+/** Whether the figure wears the item at `rel`: a second click on it takes it off, as in DAZ Studio. */
+function wornItemFor(figure: string | null, rel: string): string | null {
+  const items = native.propTopic<{ items?: Record<string, { rel?: string }> }>('wardrobe/', figure)?.items ?? {}
   const key = rel.replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase()
   return Object.entries(items).find(([, i]) => i.rel?.replace(/^\/+/, '').toLowerCase() === key)?.[0] ?? null
 }
 
-/** Asks the renderer to open a file. It loads on its own threads and reports the load as a job. */
+/**
+ * Asks the renderer to open a file. A figure or model becomes a new prop of the scene; clothing,
+ * hair and presets go on the figure the panels are for. It loads on its own threads and reports
+ * the load as a job.
+ */
 async function nativeLoad(args: { path: string } | { rel: string }, opts: OpenOptions = {}) {
   try {
     if (!native.base) throw new Error('The renderer is not running')
     const where = 'path' in args ? args.path : args.rel
-    if (/\.duf$/i.test(where) && !opts.replace) {
-      const worn = wornItemFor('rel' in args ? args.rel : where)
+    const figure = native.figure
+    if (/\.duf$/i.test(where) && !opts.asProp) {
+      const worn = wornItemFor(figure, 'rel' in args ? args.rel : where)
       if (worn) {
-        await native.cmd('wardrobe.remove', { item: worn })
+        await native.cmd('wardrobe.remove', { prop: figure, item: worn })
         return
       }
     }
-    await native.cmd('load', { ...args, ...(opts.replace ? { replace: true } : {}) })
+    await native.cmd('load', { ...args, ...(figure ? { prop: figure } : {}), ...(opts.asProp ? { as: 'prop' } : {}) })
   } catch (e) {
     app.notify(String((e as Error).message ?? e), 'error')
   }
@@ -133,8 +138,9 @@ export async function loadPath(path: string, opts: OpenOptions = {}) {
 }
 
 /**
- * Opens a .duf from the content library by library-relative path. With a DAZ figure loaded,
- * clothing, hair and anatomy go on it and presets apply to it; `replace` opens the file on its own.
+ * Opens a .duf from the content library by library-relative path. A figure or prop is added to the
+ * scene; clothing, hair and anatomy go on the selected figure and presets apply to it, and `asProp`
+ * adds a wearable as a prop of its own.
  */
 export async function loadLibraryItem(rel: string, opts: OpenOptions = {}) {
   await nativeLoad({ rel }, opts)
@@ -143,8 +149,8 @@ export async function loadLibraryItem(rel: string, opts: OpenOptions = {}) {
 export async function openDialog() {
   if (!inTauri) return
   const picked = await open({
-    multiple: false,
-    title: 'Open model',
+    multiple: true,
+    title: 'Add to the scene',
     defaultPath: app.settings.lastDir ?? undefined,
     filters: [
       { name: 'Models', extensions: MODEL_EXTENSIONS },
@@ -152,23 +158,30 @@ export async function openDialog() {
       { name: 'Figure Viewer scene', extensions: [SCENE_EXTENSION] },
     ],
   })
-  if (typeof picked === 'string') await loadPath(picked)
+  const paths = Array.isArray(picked) ? picked : typeof picked === 'string' ? [picked] : []
+  // a scene file replaces the scene: it goes first, and what else was picked is added to it
+  const scenes = paths.filter((p) => extOf(p) === SCENE_EXTENSION)
+  if (scenes.length > 1) app.notify(`Opening ${scenes[0].split(/[\\/]/).pop()} only: one scene at a time`, 'warn')
+  if (scenes.length) await loadPath(scenes[0])
+  for (const path of paths.filter((p) => extOf(p) !== SCENE_EXTENSION)) await loadPath(path)
 }
 
 /**
  * Drag-drop: archives are installed as assets, a scene file opens with everything it recorded;
- * otherwise the first model opens and an HDRI becomes the environment.
+ * otherwise every model is added to the scene and an HDRI becomes the environment.
  */
 export async function loadDroppedPaths(paths: string[]) {
   const archives = paths.filter((p) => ARCHIVE_EXTENSIONS.includes(extOf(p)))
   if (archives.length) return installArchives(archives)
+  // a scene file replaces the scene: it goes first, and the models dropped with it are added to it
   const scene = paths.find((p) => extOf(p) === SCENE_EXTENSION)
-  if (scene) return loadScene(scene)
-  const model = paths.find((p) => MODEL_EXTENSIONS.includes(extOf(p)))
+  if (scene) await loadScene(scene)
+  const models = paths.filter((p) => MODEL_EXTENSIONS.includes(extOf(p)))
   const hdri = paths.find((p) => HDRI_EXTENSIONS.includes(extOf(p)))
-  if (model) await loadPath(model)
+  if (scene && !models.length && !hdri) return
+  for (const model of models) await loadPath(model)
   if (hdri) await loadHdri(hdri)
-  if (!model && !hdri) app.notify('Drop a .duf, .glb, .gltf, .obj, .hdr, .exr or .fvscene file, or a .zip/.rar/.7z to install', 'warn')
+  if (!models.length && !hdri) app.notify('Drop a .duf, .glb, .gltf, .obj, .hdr, .exr or .fvscene file, or a .zip/.rar/.7z to install', 'warn')
 }
 
 // ------------------------------------------------------------ environment
@@ -203,12 +216,12 @@ export async function chooseLibraryRoot() {
 
 // ------------------------------------------------------------ scene files
 
-/** Saves the figure, what it wears, dials, pose, edits, lighting, camera and render mode as a .fvscene file. */
+/** Saves every prop with what it wears, dials, pose and edits, the lighting, view and render mode as a .fvscene file. */
 export async function saveScene() {
   try {
     const scene = await nativeScene()
-    if (!scene) return app.notify('Open a figure first: there is no scene to save.', 'warn')
-    const name = (scene.model.name || 'scene').replace(/[\\/:*?"<>|]+/g, '_')
+    if (!scene) return app.notify('The scene is empty: there is nothing to save.', 'warn')
+    const name = exportBaseName('scene')
     const blob = new Blob([JSON.stringify(scene, null, 2)], { type: 'application/json' })
     const saved = await saveBlob(blob, `${name}.${SCENE_EXTENSION}`, { name: 'Figure Viewer scene', extensions: [SCENE_EXTENSION] }, 'Save scene')
     if (saved) app.notify(`Saved scene ${saved}`)
@@ -217,7 +230,7 @@ export async function saveScene() {
   }
 }
 
-/** Opens a .fvscene file: the figure and everything the file recorded about the scene. */
+/** Opens a .fvscene file in place of the scene: every prop and everything the file recorded about them. */
 export async function loadScene(path: string) {
   if (app.busy) return
   const { dir, name } = splitPath(path)
@@ -227,7 +240,7 @@ export async function loadScene(path: string) {
     const res = await fetch(src.url(name))
     if (!res.ok) throw new Error(`${res.status} ${res.statusText}`)
     const scene = parseScene(await res.text())
-    await applyNativeScene(scene, (args) => native.cmd<{ job?: unknown }>('load', args))
+    await applyNativeScene(scene)
     app.updateSettings({ lastDir: dir })
     app.notify(`Loaded scene ${name}`)
   } catch (e) {
@@ -269,10 +282,10 @@ export async function discoverSamples() {
   app.hdris = all.filter((p) => HDRI_EXTENSIONS.includes(extOf(p))).map((p) => ({ name: splitPath(p).name, path: p }))
 }
 
-/** File name stem for exports: the scene's name, or "render". */
-export function exportBaseName(): string {
-  const name = (native.topics.scene as { name?: string } | undefined)?.name
-  return (name || 'render').replace(/\.[^.]+$/, '').replace(/[\\/:*?"<>|]+/g, '_')
+/** File name stem for exports: the selected prop's name, else the first figure's or model's, else `fallback`. */
+export function exportBaseName(fallback = 'render'): string {
+  const name = native.activeProp?.name ?? native.props.find((p) => p.kind === 'figure' || p.kind === 'model')?.name
+  return (name || fallback).replace(/\.[^.]+$/, '').replace(/[\\/:*?"<>|]+/g, '_')
 }
 
 export function timestamp(): string {
@@ -332,14 +345,18 @@ export async function exportNativeImage(opts: { width: number; height: number; f
 }
 
 /**
- * Saves the loaded model as GLB at its current pose, morphs and materials, with its skeleton,
- * e.g. to take a DAZ character into Blender. The renderer writes it, textures included.
+ * Saves a figure or model as GLB at its current pose, morphs and materials, with its skeleton,
+ * e.g. to take a DAZ character into Blender; or, with `scene`, everything in the scene. The
+ * renderer writes it, textures included.
  */
-export async function exportModel() {
-  const path = await save({ title: 'Export model', defaultPath: `${exportBaseName()}.glb`, filters: [{ name: 'glTF binary', extensions: ['glb'] }] })
+export async function exportModel(opts: { prop?: string; scene?: boolean } = {}) {
+  const prop = opts.scene ? null : (opts.prop ?? native.activeProp?.id ?? null)
+  if (!opts.scene && !prop) return app.notify('Select a figure or a model to export.', 'warn')
+  const base = opts.scene ? 'scene' : (native.prop(prop)?.name ?? exportBaseName()).replace(/[\\/:*?"<>|]+/g, '_')
+  const path = await save({ title: opts.scene ? 'Export scene' : 'Export model', defaultPath: `${base}.glb`, filters: [{ name: 'glTF binary', extensions: ['glb'] }] })
   if (!path) return
   try {
-    const answer = await native.cmd<{ job?: number }>('export.glb', { path: path.replace(/\\/g, '/') })
+    const answer = await native.cmd<{ job?: number }>('export.glb', { path: path.replace(/\\/g, '/'), ...(opts.scene ? { scene: true } : { prop }) })
     if (answer?.job !== undefined) await native.waitJob(answer.job)
   } catch (e) {
     app.notify(`Export failed: ${(e as Error).message ?? e}`, 'error', 10000)

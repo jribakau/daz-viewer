@@ -1,0 +1,311 @@
+<script lang="ts">
+  // The scene's props as an outliner: each under the prop it rides on. A click selects one (as a
+  // click on it in the viewport does), a double click renames it, the eye shows or hides it, and a
+  // camera's button looks through it. Dragging a row onto another makes it ride on that one; onto
+  // the list's empty space, on nothing.
+  import { native } from '../lib/state/native.svelte'
+  import { app } from '../lib/state/app.svelte'
+  import { openDialog } from '../lib/actions'
+  import { propRows, ridesOn, type LightType, type PropInfo } from '../lib/native/props'
+  import { addCamera, addLight, duplicateSelected, removeSelected } from '../lib/native/sceneActions'
+
+  const props = $derived(native.props)
+  const rows = $derived(propRows(props))
+  const selected = $derived(native.selectedProp)
+  const viewCamera = $derived(native.viewCamera)
+
+  const icons: Record<PropInfo['kind'], string> = { figure: '◆', model: '▲', camera: '◎', light: '✦' }
+  const fail = (e: unknown) => app.notify(String((e as Error).message ?? e), 'error')
+
+  let renaming = $state<string | null>(null)
+  let draft = $state('')
+  let menu = $state(false)
+  let dragged = $state<string | null>(null)
+  let over = $state<string | null>(null)
+
+  function select(id: string) {
+    native.cmd('select', { prop: selected === id ? null : id }, { touch: false }).catch(() => {})
+  }
+
+  function startRename(p: PropInfo) {
+    renaming = p.id
+    draft = p.name
+  }
+
+  function rename(id: string) {
+    if (renaming !== id) return
+    renaming = null
+    const name = draft.trim()
+    if (name && name !== native.prop(id)?.name) native.cmd('prop.set', { prop: id, name }).catch(fail)
+  }
+
+  function lookThrough(id: string) {
+    native.cmd('view.use', { camera: viewCamera === id ? null : id }).catch(fail)
+  }
+
+  function add(what: 'file' | 'library' | 'camera' | LightType) {
+    menu = false
+    if (what === 'file') void openDialog()
+    else if (what === 'library') app.openLibrary()
+    else if (what === 'camera') void addCamera()
+    else void addLight(what)
+  }
+
+  function canDrop(target: string | null) {
+    return !!dragged && dragged !== target && (target === null || !ridesOn(props, target, dragged))
+  }
+
+  function drop(target: string | null) {
+    const id = dragged
+    dragged = over = null
+    if (!id || !canDrop(target)) return
+    if ((native.prop(id)?.parent ?? null) !== target) native.cmd('prop.set', { prop: id, parent: target }).catch(fail)
+  }
+</script>
+
+<div class="section">
+  <div class="row head">
+    <h3>Scene</h3>
+    <div class="actions">
+      <button class="ghost" disabled={!selected} onclick={duplicateSelected} title="Duplicate the selected prop (Ctrl+D)">Duplicate</button>
+      <button class="ghost" disabled={!selected} onclick={removeSelected} title="Remove the selected prop from the scene (Delete)">Remove</button>
+      <div class="add">
+        <button class="primary" disabled={!native.base} onclick={() => (menu = !menu)} aria-expanded={menu}>Add ▾</button>
+        {#if menu}
+          <!-- svelte-ignore a11y_no_static_element_interactions -->
+          <div class="menu" onmouseleave={() => (menu = false)}>
+            <button onclick={() => add('file')}>Model or figure file…</button>
+            <button onclick={() => add('library')}>From the library…</button>
+            <hr />
+            <button onclick={() => add('camera')} title="A camera where the view is now">Camera from view</button>
+            <hr />
+            <button onclick={() => add('point')}>Point light</button>
+            <button onclick={() => add('spot')}>Spot light</button>
+            <button onclick={() => add('directional')}>Directional light</button>
+          </div>
+        {/if}
+      </div>
+    </div>
+  </div>
+
+  {#if !rows.length}
+    <div class="empty">
+      The scene is empty.<br /><span class="muted">Add figures and models from the library or drop files on the viewport; add cameras and lights with Add.</span>
+    </div>
+  {:else}
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+    <ul
+      class="props"
+      class:target={dragged && over === '' && canDrop(null)}
+      ondragover={(e) => {
+        if (canDrop(null)) {
+          e.preventDefault()
+          over = ''
+        }
+      }}
+      ondrop={(e) => {
+        e.preventDefault()
+        drop(null)
+      }}
+    >
+      {#each rows as r (r.prop.id)}
+        {@const p = r.prop}
+        <li
+          class:sel={selected === p.id}
+          class:hidden={!p.visible}
+          class:target={over === p.id && canDrop(p.id)}
+          style:padding-left="{r.depth * 14 + 2}px"
+          draggable={renaming !== p.id}
+          ondragstart={(e) => {
+            dragged = p.id
+            e.dataTransfer?.setData('text/plain', p.id)
+          }}
+          ondragend={() => (dragged = over = null)}
+          ondragover={(e) => {
+            e.stopPropagation()
+            if (canDrop(p.id)) {
+              e.preventDefault()
+              over = p.id
+            }
+          }}
+          ondrop={(e) => {
+            e.preventDefault()
+            e.stopPropagation()
+            drop(p.id)
+          }}
+        >
+          <span class="icon {p.kind}" title={p.kind === 'light' ? `${p.light?.type ?? ''} light` : p.kind}>{icons[p.kind]}</span>
+          {#if renaming === p.id}
+            <!-- svelte-ignore a11y_autofocus -->
+            <input
+              class="rename"
+              type="text"
+              bind:value={draft}
+              autofocus
+              onblur={() => rename(p.id)}
+              onkeydown={(e) => {
+                if (e.key === 'Enter') rename(p.id)
+                else if (e.key === 'Escape') renaming = null
+              }}
+            />
+          {:else}
+            <button class="ghost name" onclick={(e) => e.detail < 2 && select(p.id)} ondblclick={() => startRename(p)} title="{p.name} (double-click to rename)">{p.name}</button>
+          {/if}
+          {#if p.kind === 'camera'}
+            <button class="ghost tool" class:on={viewCamera === p.id} onclick={() => lookThrough(p.id)} title={viewCamera === p.id ? 'Back to the free view' : 'Look through this camera'}
+              >{viewCamera === p.id ? '◉' : '○'}</button
+            >
+          {/if}
+          <button class="ghost tool" class:off={!p.visible} onclick={() => native.cmd('prop.set', { prop: p.id, visible: !p.visible }).catch(fail)} title={p.visible ? 'Hide' : 'Show'}
+            >{p.visible ? '👁' : '–'}</button
+          >
+        </li>
+      {/each}
+    </ul>
+    <p class="muted small">Drag a prop onto another to make it ride on it; drag it to the empty space below to undo that.</p>
+  {/if}
+</div>
+
+<style>
+  .head {
+    justify-content: space-between;
+    margin-bottom: 6px;
+  }
+
+  .head h3 {
+    margin: 0;
+  }
+
+  .actions {
+    display: flex;
+    gap: 2px;
+    align-items: center;
+  }
+
+  .actions .ghost {
+    padding: 3px 6px;
+    font-size: 12px;
+  }
+
+  .add {
+    position: relative;
+  }
+
+  .add .primary {
+    padding: 3px 10px;
+  }
+
+  .menu {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 2px);
+    z-index: 5;
+    display: grid;
+    min-width: 190px;
+    padding: 4px;
+    background: var(--panel-2);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    box-shadow: 0 6px 18px rgb(0 0 0 / 0.4);
+  }
+
+  .menu button {
+    text-align: left;
+    background: transparent;
+    border-color: transparent;
+  }
+
+  .menu hr {
+    border: none;
+    border-top: 1px solid var(--line);
+    margin: 3px 0;
+    width: 100%;
+  }
+
+  .props {
+    list-style: none;
+    margin: 0;
+    padding: 0 0 18px;
+    border-radius: 4px;
+  }
+
+  .props.target {
+    outline: 1px dashed var(--accent);
+  }
+
+  li {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    border-radius: 4px;
+  }
+
+  li.sel {
+    background: rgb(77 163 255 / 0.15);
+  }
+
+  li.target {
+    outline: 1px solid var(--accent);
+  }
+
+  li.hidden .name {
+    color: var(--muted);
+  }
+
+  .name {
+    flex: 1;
+    min-width: 0;
+    text-align: left;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    padding: 3px 4px;
+  }
+
+  .rename {
+    flex: 1;
+    min-width: 0;
+    padding: 2px 4px;
+  }
+
+  .tool {
+    padding: 1px 5px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+
+  .tool.on {
+    color: var(--accent);
+  }
+
+  .tool.off {
+    opacity: 0.6;
+  }
+
+  .icon {
+    display: inline-block;
+    width: 16px;
+    text-align: center;
+    color: var(--muted);
+  }
+
+  .icon.figure {
+    color: #c58cff;
+  }
+
+  .icon.model {
+    color: var(--accent);
+  }
+
+  .icon.camera {
+    color: var(--ok);
+  }
+
+  .icon.light {
+    color: var(--warn);
+  }
+
+  .small {
+    font-size: 11px;
+    margin: 4px 0 0;
+  }
+</style>

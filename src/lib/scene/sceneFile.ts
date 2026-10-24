@@ -1,68 +1,80 @@
 // The app's scene file (.fvscene): a JSON record of everything the viewer shows that it can put
-// back by itself. The model and worn items are stored as where they came from, not as geometry;
-// the rest is the state the panels edit: dial values, pose channels, material edits, lighting,
-// camera, render options and the render mode. native/scene.ts writes and applies it.
+// back by itself. Every prop of the scene (a DAZ figure, a model, a camera, a light) is stored with
+// where it stands and what it rides on; figures and models as where they came from, not as
+// geometry, with the state the panels edit: what a figure wears, dial values, pose channels,
+// material edits. Then lighting, the view, render options and the render mode. native/scene.ts
+// writes and applies it.
 //
 // Morph dials are stored whole (every non-zero dial), not as a diff: a character preset sets
 // hundreds of dials at load, and whether the user moved one later makes no difference to what
 // the figure looks like. Pose channels are stored where they differ from what loaded.
 //
-// Files written by the TypeScript viewer before the cutover have the same shape; their `nodes`
-// (Scene tab transforms) and real-time skin parameters are read and ignored.
+// Version 2 is the scene of props. Files from before it (one figure, version 1) are not read.
 
-import type { LightingState, RasterOptions, RenderMode, CameraOptions, CameraBookmark } from '../options'
+import type { LightingState, RasterOptions, RenderMode } from '../options'
 import type { Settings } from '../ipc'
+import type { CameraLens, PropCamera, PropKind, PropLight, Vec3 } from '../native/props'
 
 export const SCENE_EXTENSION = 'fvscene'
-export const SCENE_VERSION = 1
+export const SCENE_VERSION = 2
 
 export type PoseChannelKind = 'rotation' | 'translation' | 'scale'
-
-export interface SceneNode {
-  visible?: boolean
-  p?: [number, number, number]
-  /** Quaternion x, y, z, w. */
-  q?: [number, number, number, number]
-  s?: [number, number, number]
-}
 
 export interface SceneMaterial {
   /** The Material panel's edits, as `material.set` takes them. */
   edits?: Record<string, unknown>
 }
 
-export interface SceneCamera extends Omit<CameraBookmark, 'name'> {
-  dof: boolean
-  fStop: number
-  focusMode: CameraOptions['focusMode']
-  focusDistance: number
+export interface SceneFigure {
+  /** Items put on from the content library (items in the figure's own file come with it). */
+  worn: { rel: string; visible: boolean; label: string }[]
+  morphs: Record<string, number>
+  pose: { bone: string; kind: PoseChannelKind; axis: string; value: number }[]
+  materials: Record<string, SceneMaterial>
+  /** Material presets opened onto the figure from the library, in order; applied before `materials`. */
+  materialPresets: string[]
+  /** Whether dForce drapes the dynamic garments; absent leaves the renderer's default. */
+  dforce?: boolean
+}
+
+export interface SceneProp {
+  /** The prop's id when it was saved: what `parent` and `view.active` refer to. */
+  id: string
+  kind: PropKind
+  name: string
+  parent: string | null
+  visible: boolean
+  /** translation (metres), rotation as a quaternion x y z w and as the panel's degrees, scale */
+  transform: { t: Vec3; r: [number, number, number, number]; e?: Vec3; s: Vec3 }
+  /** a figure's or model's file: a DAZ library path, or a path on disk */
+  source?: { path: string | null; rel: string | null; format: string }
+  figure?: SceneFigure
+  model?: { materials: Record<string, SceneMaterial> }
+  camera?: PropCamera
+  light?: PropLight
+}
+
+export interface SceneView {
+  /** The camera prop the viewport looks through, or null for the free view. */
+  active: string | null
+  free: { position: Vec3; target: Vec3; up?: Vec3; lens: CameraLens }
 }
 
 export interface SceneFile {
   version: typeof SCENE_VERSION
   /** Name of the app that wrote it, for a reader that finds the file by chance. */
   app: 'Figure Viewer'
-  model: { path: string | null; rel: string; libraryRoot: string | null; format: string; name: string }
   subdivision: number
-  /** Items put on from the content library (items in the figure's own file come with it). */
-  worn: { rel: string; visible: boolean; label: string }[]
-  morphs: Record<string, number>
-  pose: { bone: string; kind: PoseChannelKind; axis: string; value: number }[]
-  nodes: Record<string, SceneNode>
-  materials: Record<string, SceneMaterial>
-  /** Material presets opened onto the figure from the library, in order; applied before `materials`. */
-  materialPresets?: string[]
-  /** Whether dForce drapes the dynamic garments; absent leaves the renderer's default. */
-  dforce?: boolean
+  props: SceneProp[]
+  view: SceneView
   lighting: LightingState & { hdri: string | null }
   raster: RasterOptions
-  camera: SceneCamera
-  /** `pathtrace` in files from the TypeScript viewer, read as Real-time. */
-  render: { mode: RenderMode | 'pathtrace'; rtxSkinMode: Settings['rtxSkinMode'] }
-  animation: { clip: string | null; time: number; speed: number; loop: boolean }
+  render: { mode: RenderMode; rtxSkinMode: Settings['rtxSkinMode'] }
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
+const isVec3 = (v: unknown): v is Vec3 => Array.isArray(v) && v.length === 3 && v.every((n) => typeof n === 'number' && Number.isFinite(n))
+const KINDS: PropKind[] = ['figure', 'model', 'camera', 'light']
 
 /** Parses a scene file's text; throws with a readable message when it isn't one this version reads. */
 export function parseScene(text: string): SceneFile {
@@ -72,16 +84,64 @@ export function parseScene(text: string): SceneFile {
   } catch {
     throw new Error('not a JSON file')
   }
-  if (!isObj(doc) || !isObj(doc.model) || typeof doc.model.rel !== 'string') throw new Error('not a Figure Viewer scene file')
+  if (!isObj(doc) || (doc.app !== 'Figure Viewer' && !isObj(doc.model))) throw new Error('not a Figure Viewer scene file')
+  if (doc.version === 1 || (doc.version === undefined && isObj(doc.model)))
+    throw new Error('it was saved by an older Figure Viewer, with one figure in it, and is no longer supported')
   if (doc.version !== SCENE_VERSION) throw new Error(`scene file version ${String(doc.version)} is not supported (this build reads version ${SCENE_VERSION})`)
+  if (!Array.isArray(doc.props)) throw new Error('not a Figure Viewer scene file: it lists no props')
   const s = doc as unknown as SceneFile
-  // older or hand-edited files: every section is optional, and absent sections apply nothing
-  s.worn = Array.isArray(s.worn) ? s.worn : []
-  s.morphs = isObj(s.morphs) ? s.morphs : {}
-  s.pose = Array.isArray(s.pose) ? s.pose : []
-  s.nodes = isObj(s.nodes) ? s.nodes : {}
-  s.materials = isObj(s.materials) ? s.materials : {}
-  s.materialPresets = Array.isArray(s.materialPresets) ? s.materialPresets.filter((p) => typeof p === 'string') : []
-  if (typeof s.dforce !== 'boolean') delete s.dforce
+  // hand-edited files: a prop that can't be read is left out; absent sections apply nothing
+  s.props = s.props.filter((p): p is SceneProp => isObj(p) && typeof p.id === 'string' && KINDS.includes(p.kind as PropKind))
+  for (const p of s.props) {
+    p.name = typeof p.name === 'string' ? p.name : p.kind
+    p.parent = typeof p.parent === 'string' ? p.parent : null
+    p.visible = p.visible !== false
+    const t = isObj(p.transform) ? p.transform : ({} as Partial<SceneProp['transform']>)
+    p.transform = {
+      t: isVec3(t.t) ? t.t : [0, 0, 0],
+      r: Array.isArray(t.r) && t.r.length === 4 && t.r.every((n) => typeof n === 'number') ? t.r : [0, 0, 0, 1],
+      ...(isVec3(t.e) ? { e: t.e } : {}),
+      s: isVec3(t.s) ? t.s : [1, 1, 1],
+    }
+    if ((p.kind === 'figure' || p.kind === 'model') && !(isObj(p.source) && (typeof p.source.rel === 'string' || typeof p.source.path === 'string')))
+      throw new Error(`${p.name} doesn't say which file it is`)
+    if (p.figure) {
+      const f = p.figure
+      f.worn = Array.isArray(f.worn) ? f.worn : []
+      f.morphs = isObj(f.morphs) ? f.morphs : {}
+      f.pose = Array.isArray(f.pose) ? f.pose : []
+      f.materials = isObj(f.materials) ? f.materials : {}
+      f.materialPresets = Array.isArray(f.materialPresets) ? f.materialPresets.filter((m) => typeof m === 'string') : []
+      if (typeof f.dforce !== 'boolean') delete f.dforce
+    }
+    if (p.model) p.model.materials = isObj(p.model.materials) ? p.model.materials : {}
+    // materials are {surface: {values}}; anything else is left out
+    for (const holder of [p.figure, p.model])
+      if (holder) holder.materials = Object.fromEntries(Object.entries(holder.materials).filter(([, v]) => isObj(v)))
+    if (p.camera !== undefined && !isObj(p.camera)) delete p.camera
+    if (p.light !== undefined && !(isObj(p.light) && (p.light.color === undefined || /^#[0-9a-f]{6}$/i.test(String(p.light.color))))) delete p.light
+  }
+  const ids = new Set(s.props.map((p) => p.id))
+  for (const p of s.props) if (p.parent && !ids.has(p.parent)) p.parent = null
+  // a loop of parents rides on nothing: each prop in it goes to the scene's root
+  const parentOf = new Map(s.props.map((p) => [p.id, p.parent ?? null]))
+  for (const p of s.props) {
+    const seen = new Set([p.id])
+    for (let at = p.parent ?? null; at; at = parentOf.get(at) ?? null) {
+      if (seen.has(at)) {
+        p.parent = null
+        parentOf.set(p.id, null)
+        break
+      }
+      seen.add(at)
+    }
+  }
+  const free = isObj(s.view) && isObj(s.view.free) ? s.view.free : null
+  if (!free || !isVec3(free.position) || !isVec3(free.target) || !isObj(free.lens) || typeof free.lens.focalLength !== 'number')
+    delete (s as Partial<SceneFile>).view
+  else {
+    if (!isVec3(free.up)) delete (free as { up?: unknown }).up
+    if (typeof s.view!.active !== 'string' || !ids.has(s.view!.active)) s.view!.active = null
+  }
   return s
 }

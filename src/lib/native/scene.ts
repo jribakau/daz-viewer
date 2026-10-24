@@ -1,11 +1,12 @@
-// The scene file (.fvscene) on the native path: the renderer owns the figure, so what it knows (how
-// the figure was opened, what it wears, dials, pose, material edits) comes from `scene.state`, and
-// the app adds what it holds itself (lighting, Render tab options, camera, render mode). The file
-// keeps the shape the TypeScript viewer wrote, so its files still open.
+// The scene file (.fvscene) on the native path: the renderer owns the props, so what it knows of a
+// figure or model (how it was opened, what it wears, dials, pose, material edits) comes from
+// `scene.state`, where each prop stands and what cameras and lights hold from the scene topic, and
+// the app adds what it holds itself (lighting, Render tab options, the view, render mode).
 
 import { app } from '../state/app.svelte'
 import { native } from '../state/native.svelte'
-import { SCENE_VERSION, type SceneFile } from '../scene/sceneFile'
+import { SCENE_VERSION, type SceneFile, type SceneMaterial, type SceneProp } from '../scene/sceneFile'
+import type { CameraLens, Vec3 } from './props'
 
 interface HostState {
   source: { rel?: string; path?: string }
@@ -18,68 +19,164 @@ interface HostState {
 }
 
 const round = (n: number, digits = 5) => +n.toFixed(digits)
+const round3 = (v: number[] | undefined, d: Vec3): Vec3 => (v && v.length >= 3 ? [round(v[0]), round(v[1]), round(v[2])] : d)
 
-/** The scene as a file records it, or null when nothing is loaded. */
-export async function nativeScene(): Promise<SceneFile | null> {
-  const scene = native.topics.scene as { figure?: string; name?: string } | undefined
-  if (!scene?.figure) return null
-  const host = await native.cmd<HostState>('scene.state')
-  const cam = native.topics.camera as { position?: number[]; target?: number[]; focalLength?: number } | undefined
+/** The renderer's material edits, by material name, as the file keeps them. */
+const fileMaterials = (m: HostState['materials']) => Object.fromEntries(Object.entries(m).map(([key, edits]) => [key, { edits: edits as never }]))
+const hostMaterials = (m: Record<string, SceneMaterial>) => Object.fromEntries(Object.entries(m).filter(([, v]) => v.edits).map(([k, v]) => [k, v.edits]))
+
+/** The lens of the free view, as the app last set it. */
+function freeLens(): CameraLens {
   const c = app.settings.camera
+  return { focalLength: c.focalLength, dof: c.dof, fStop: c.fStop, focusMode: c.focusMode, focusDistance: c.focusDistance }
+}
+
+/** The scene as a file records it, or null when the scene is empty. */
+export async function nativeScene(): Promise<SceneFile | null> {
+  const props = native.props
+  if (!props.length) return null
+  const out: SceneProp[] = []
+  for (const p of props) {
+    const prop: SceneProp = {
+      id: p.id,
+      kind: p.kind,
+      name: p.name,
+      parent: p.parent,
+      visible: p.visible,
+      transform: {
+        t: round3(p.transform.t, [0, 0, 0]),
+        r: p.transform.r.map((n) => round(n, 7)) as [number, number, number, number],
+        e: round3(p.transform.e, [0, 0, 0]),
+        s: round3(p.transform.s, [1, 1, 1]),
+      },
+    }
+    if (p.kind === 'figure' || p.kind === 'model') {
+      const host = await native.cmd<HostState>('scene.state', { prop: p.id })
+      prop.source = {
+        path: host.source.path ?? null,
+        rel: host.source.rel ?? null,
+        format: p.kind === 'model' ? (host.source.path?.split('.').pop()?.toLowerCase() ?? 'gltf') : 'duf',
+      }
+      if (p.kind === 'figure')
+        prop.figure = {
+          worn: host.worn,
+          morphs: host.morphs,
+          pose: host.pose as NonNullable<SceneProp['figure']>['pose'],
+          // the renderer's edits are the panel's own values, by material name
+          materials: fileMaterials(host.materials),
+          materialPresets: host.materialPresets ?? [],
+          ...(host.dforce !== undefined ? { dforce: host.dforce } : {}),
+        }
+      else prop.model = { materials: fileMaterials(host.materials) }
+    }
+    if (p.camera) prop.camera = { ...p.camera }
+    if (p.light) prop.light = { ...p.light }
+    out.push(prop)
+  }
+  const cam = native.topics.camera as { position?: number[]; target?: number[]; up?: number[]; free?: { position?: number[]; target?: number[]; up?: number[] } } | undefined
+  // looking through a camera, the free view is where it was left
+  const free = cam?.free ?? cam
   const render = native.topics.render as { mode?: string } | undefined
   return {
     version: SCENE_VERSION,
     app: 'Figure Viewer',
-    model: {
-      path: host.source.path ?? null,
-      rel: host.source.rel ?? host.source.path ?? '',
-      libraryRoot: null,
-      // a figure ("fig:N") or an imported glTF, GLB or OBJ ("model:N")
-      format: scene.figure.startsWith('model:') ? (host.source.path?.split('.').pop()?.toLowerCase() ?? 'gltf') : 'duf',
-      name: scene.name ?? '',
-    },
     subdivision: app.settings.subdivision,
-    worn: host.worn,
-    morphs: host.morphs,
-    pose: host.pose as SceneFile['pose'],
-    nodes: {},
-    // the renderer's edits are the panel's own values, by material name
-    materials: Object.fromEntries(Object.entries(host.materials).map(([key, edits]) => [key, { edits: edits as never }])),
-    materialPresets: host.materialPresets ?? [],
-    ...(host.dforce !== undefined ? { dforce: host.dforce } : {}),
+    props: out,
+    view: {
+      active: native.viewCamera,
+      free: { position: round3(free?.position, [0, 1, 3]), target: round3(free?.target, [0, 1, 0]), up: round3(free?.up, [0, 1, 0]), lens: freeLens() },
+    },
     lighting: { ...app.lighting, hdri: app.settings.hdri },
     raster: { ...app.raster },
-    camera: {
-      position: (cam?.position ?? [0, 1, 3]).map((n) => round(n)) as [number, number, number],
-      target: (cam?.target ?? [0, 1, 0]).map((n) => round(n)) as [number, number, number],
-      focalLength: cam?.focalLength ?? c.focalLength,
-      dof: c.dof,
-      fStop: c.fStop,
-      focusMode: c.focusMode,
-      focusDistance: c.focusDistance,
-    },
     render: { mode: render?.mode === 'rtx' ? 'rtx' : 'raster', rtxSkinMode: app.settings.rtxSkinMode },
-    animation: { clip: null, time: 0, speed: 1, loop: true },
-  } as SceneFile
+  }
 }
 
-/** Opens the figure a scene file names and puts everything it recorded back. */
-export async function applyNativeScene(scene: SceneFile, load: (args: { path: string } | { rel: string }) => Promise<unknown>) {
+/** The prop a load job made, from its end state. */
+async function loadedProp(answer: { job?: unknown; prop?: string } | undefined): Promise<string> {
+  if (answer?.prop) return answer.prop
+  if (answer?.job === undefined) throw new Error('the renderer did not start a load')
+  const done = await native.waitJob(answer.job)
+  const id = done.prop
+  if (typeof id !== 'string') throw new Error('the load added nothing to the scene')
+  return id
+}
+
+/** Opens what a scene file lists, in place of the scene there is, and puts everything it recorded back. */
+export async function applyNativeScene(scene: SceneFile) {
   app.updateSettings({ subdivision: scene.subdivision ?? app.settings.subdivision })
   await native.applySettings()
-  const m = scene.model
-  const opened = (await load(m.path ? { path: m.path } : { rel: m.rel })) as { job?: unknown } | undefined
-  if (opened?.job !== undefined) await native.waitJob(opened.job)
+  await native.cmd('scene.clear')
 
-  const restore = await native.cmd<{ job?: unknown }>('scene.restore', {
-    worn: scene.worn,
-    morphs: scene.morphs,
-    pose: scene.pose,
-    materialPresets: scene.materialPresets ?? [],
-    materials: Object.fromEntries(Object.entries(scene.materials).filter(([, v]) => v.edits).map(([k, v]) => [k, v.edits])),
-    ...(scene.dforce !== undefined ? { dforce: scene.dforce } : {}),
-  })
-  if (restore?.job !== undefined) await native.waitJob(restore.job)
+  // everything loads at once; the file's ids map to the new ones as each arrives
+  const ids = new Map<string, string>()
+  const problems: string[] = []
+  await Promise.all(
+    scene.props.map(async (p) => {
+      try {
+        let answer: { job?: unknown; prop?: string }
+        if (p.kind === 'figure' || p.kind === 'model') {
+          const s = p.source!
+          answer = await native.cmd('prop.add', s.rel && p.kind === 'figure' ? { rel: s.rel } : { path: s.path ?? s.rel })
+        } else answer = await native.cmd('prop.add', { kind: p.kind, name: p.name, ...(p.light ? { type: p.light.type } : {}) })
+        ids.set(p.id, await loadedProp(answer))
+      } catch (e) {
+        problems.push(`${p.name}: ${(e as Error).message ?? e}`)
+      }
+    }),
+  )
+  // what each rides on and the order the file has them in, then where each stands. The parent goes
+  // first: a new parent keeps the prop where it is in the world, so the file's transform, relative to
+  // the parent, has to come after it.
+  let order = 0
+  for (const p of scene.props) {
+    const id = ids.get(p.id)
+    if (!id) continue
+    try {
+      await native.cmd('prop.set', { prop: id, name: p.name, visible: p.visible, order: order++, parent: p.parent ? (ids.get(p.parent) ?? null) : null })
+    } catch (e) {
+      problems.push(`${p.name}: ${(e as Error).message ?? e}`)
+    }
+  }
+  for (const p of scene.props) {
+    const id = ids.get(p.id)
+    if (!id) continue
+    const t = p.transform
+    try {
+      await native.cmd('prop.set', {
+        prop: id,
+        // the rotation itself; the degrees only say how the panel showed it
+        transform: { t: t.t, r: t.r, ...(t.e ? { e: t.e } : {}), s: t.s },
+        ...(p.camera ? { camera: p.camera } : {}),
+        ...(p.light ? { light: p.light } : {}),
+      })
+    } catch (e) {
+      problems.push(`${p.name}: ${(e as Error).message ?? e}`)
+    }
+  }
+  await Promise.all(
+    scene.props.map(async (p) => {
+      const id = ids.get(p.id)
+      if (!id) return
+      try {
+        if (p.figure) {
+          const f = p.figure
+          const restore = await native.cmd<{ job?: unknown }>('scene.restore', {
+            prop: id,
+            worn: f.worn,
+            morphs: f.morphs,
+            pose: f.pose,
+            materialPresets: f.materialPresets,
+            materials: hostMaterials(f.materials),
+            ...(f.dforce !== undefined ? { dforce: f.dforce } : {}),
+          })
+          if (restore?.job !== undefined) await native.waitJob(restore.job)
+        } else if (p.model) await native.cmd('scene.restore', { prop: id, materials: hostMaterials(p.model.materials) })
+      } catch (e) {
+        problems.push(`${p.name}: ${(e as Error).message ?? e}`)
+      }
+    }),
+  )
 
   if (scene.lighting) {
     const { hdri, envName: _envName, ...rest } = scene.lighting
@@ -87,14 +184,21 @@ export async function applyNativeScene(scene: SceneFile, load: (args: { path: st
     app.setLighting(rest)
   }
   if (scene.raster) {
-    // files from the TypeScript viewer carry its own options too (ao, taa, floor); the renderer takes these
     const { shadows, ground, shadowSize, contactHardening, toneMap, exposure } = scene.raster
     app.setRaster(Object.fromEntries(Object.entries({ shadows, ground, shadowSize, contactHardening, toneMap, exposure }).filter(([, v]) => v !== undefined)))
   }
-  const c = scene.camera
-  if (c) {
-    app.setCamera({ focalLength: c.focalLength, dof: c.dof, fStop: c.fStop, focusMode: c.focusMode, focusDistance: c.focusDistance })
-    await native.cmd('camera.goto', { position: c.position, target: c.target, focalLength: c.focalLength })
+  if (scene.view) {
+    const free = scene.view.free
+    try {
+      await native.cmd('view.use', { camera: null })
+      app.setCamera(free.lens, { free: true })
+      await native.cmd('camera.goto', { position: free.position, target: free.target, up: free.up ?? [0, 1, 0], focalLength: free.lens.focalLength })
+      const active = scene.view.active ? ids.get(scene.view.active) : undefined
+      if (active) await native.cmd('view.use', { camera: active })
+    } catch (e) {
+      problems.push(`The view: ${(e as Error).message ?? e}`)
+    }
   }
   await native.setMode(scene.render?.mode === 'rtx' ? 'rtx' : 'raster')
+  for (const p of problems.slice(0, 5)) app.notify(p, 'warn', 9000)
 }

@@ -1,23 +1,52 @@
 // The scene file: a file this version reads is filled in where sections are absent, and one it
-// can't read is refused with a reason.
+// can't read is refused with a reason, a one-figure file from before the scene of props among them.
 
 import { describe, expect, it } from 'vitest'
 import { parseScene, SCENE_VERSION } from '../../src/lib/scene/sceneFile'
 
+const file = (props: unknown[], extra: Record<string, unknown> = {}) => JSON.stringify({ version: SCENE_VERSION, app: 'Figure Viewer', props, ...extra })
+
 describe('parseScene', () => {
-  it('reads a current file and fills absent sections', () => {
-    const s = parseScene(JSON.stringify({ version: SCENE_VERSION, model: { rel: 'People/Genesis 9/Genesis 9.duf', path: null, libraryRoot: null } }))
-    expect(s.model.rel).toBe('People/Genesis 9/Genesis 9.duf')
-    expect(s.worn).toEqual([])
-    expect(s.morphs).toEqual({})
-    expect(s.pose).toEqual([])
-    expect(s.nodes).toEqual({})
-    expect(s.materials).toEqual({})
+  it('reads a current file and fills what a prop leaves out', () => {
+    const s = parseScene(
+      file([
+        { id: 'p:1', kind: 'figure', name: 'Victoria', source: { rel: 'People/Genesis 9/Genesis 9.duf', path: null, format: 'duf' }, figure: {} },
+        { id: 'p:2', kind: 'camera', parent: 'p:1', transform: { t: [0, 1.6, 3] } },
+      ]),
+    )
+    expect(s.props).toHaveLength(2)
+    const [fig, cam] = s.props
+    expect(fig.figure).toEqual({ worn: [], morphs: {}, pose: [], materials: {}, materialPresets: [] })
+    expect(fig.transform).toEqual({ t: [0, 0, 0], r: [0, 0, 0, 1], s: [1, 1, 1] })
+    expect(fig.visible).toBe(true)
+    expect(cam.name).toBe('camera')
+    expect(cam.parent).toBe('p:1')
+    expect(cam.transform.t).toEqual([0, 1.6, 3])
+  })
+
+  it('leaves out what it cannot read and lets go of a parent that is not there', () => {
+    const s = parseScene(
+      file([{ id: 'p:1', kind: 'light', parent: 'p:9' }, { id: 'p:2', kind: 'spaceship' }, 'nonsense'], {
+        view: { active: 'p:7', free: { position: [0, 1, 3], target: [0, 1, 0], lens: { focalLength: 50 } } },
+      }),
+    )
+    expect(s.props.map((p) => p.id)).toEqual(['p:1'])
+    expect(s.props[0].parent).toBeNull()
+    expect(s.view.active).toBeNull()
+  })
+
+  it('wants the file of every figure and model', () => {
+    expect(() => parseScene(file([{ id: 'p:1', kind: 'model', name: 'Chair' }]))).toThrow(/Chair/)
   })
 
   it('refuses other files with a reason', () => {
     expect(() => parseScene('not json')).toThrow(/JSON/)
     expect(() => parseScene('{"asset":{"version":"2.0"}}')).toThrow(/not a Figure Viewer scene/)
-    expect(() => parseScene(JSON.stringify({ version: 99, model: { rel: 'x.duf' } }))).toThrow(/version 99/)
+    expect(() => parseScene(JSON.stringify({ version: 99, app: 'Figure Viewer', props: [] }))).toThrow(/version 99/)
+  })
+
+  it('refuses a one-figure file from before props', () => {
+    expect(() => parseScene(JSON.stringify({ version: 1, app: 'Figure Viewer', model: { rel: 'x.duf' } }))).toThrow(/older Figure Viewer/)
+    expect(() => parseScene(JSON.stringify({ model: { rel: 'x.duf' } }))).toThrow(/older Figure Viewer/)
   })
 })

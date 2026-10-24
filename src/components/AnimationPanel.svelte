@@ -1,11 +1,12 @@
 <script lang="ts">
-  // The clips of a glTF or GLB the renderer loaded (the "animation" topic), and playback of them.
+  // The clips of the glTF and GLB models in the scene (the "animation" topic), each with the prop it
+  // moves, and playback of them: one clip plays at a time.
   import { native } from '../lib/state/native.svelte'
   import { app } from '../lib/state/app.svelte'
   import Slider from './Slider.svelte'
 
   interface Anim {
-    clips?: Record<string, { name: string; duration: number; order: number }>
+    clips?: Record<string, { name: string; duration: number; order: number; prop?: string | null }>
     current?: number
     playing?: boolean
     time?: number
@@ -19,11 +20,13 @@
       .sort((a, b) => a.order - b.order),
   )
   const clip = $derived(clips.find((c) => c.id === anim.current) ?? null)
+  // with clips of several props, each says whose it is
+  const owners = $derived(new Set(clips.map((c) => c.prop ?? null)).size > 1)
   const send = (cmd: string, args: Record<string, unknown> = {}) => native.cmd(`anim.${cmd}`, args).catch((e) => app.notify(String((e as Error).message ?? e), 'warn'))
 </script>
 
 {#if !clips.length}
-  <div class="empty">This model has no animations.</div>
+  <div class="empty">Nothing in the scene has animations.</div>
 {:else}
   <div class="section">
     <h3>Clips</h3>
@@ -31,7 +34,7 @@
       {#each clips as c (c.id)}
         <li>
           <button class="ghost" class:on={anim.current === c.id} onclick={() => send('select', { clip: c.id, play: true })}>
-            <span>{c.name}</span><span class="muted">{c.duration.toFixed(2)} s</span>
+            <span>{c.name}{#if owners && c.prop}<small class="muted"> · {native.prop(c.prop)?.name ?? ''}</small>{/if}</span><span class="muted">{c.duration.toFixed(2)} s</span>
           </button>
         </li>
       {/each}

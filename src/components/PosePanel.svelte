@@ -11,6 +11,7 @@
   import { loadPath } from '../lib/actions'
   import { frameBatch } from '../lib/frameBatch'
   import Slider from './Slider.svelte'
+  import PanelTarget from './PanelTarget.svelte'
 
   interface Axis {
     label: string
@@ -44,7 +45,7 @@
   let onlyChanged = $state(false)
   let openGroups = $state<Record<string, boolean>>({})
 
-  const pose = $derived(native.figureTopic<Pose>('pose/'))
+  const pose = $derived(native.propTopic<Pose>('pose/'))
 
   const selectedBone = $derived((native.topics.selection as { bone?: string } | undefined)?.bone ?? null)
   let list = $state<HTMLElement | null>(null)
@@ -60,7 +61,7 @@
   })
 
   function select(b: Bone) {
-    native.cmd('select', { node: b.node }).catch(() => {})
+    if (pose) native.cmd('select', { prop: pose.figure, node: b.node }, { touch: false }).catch(() => {})
   }
 
   const changed = (b: Bone) => Object.values(b.axes).some((a) => a.value !== a.initial)
@@ -129,8 +130,10 @@
 </script>
 
 {#if !pose}
-  <div class="empty">No posable figure loaded.</div>
+  <PanelTarget id={null} kinds={['figure']} />
+  <div class="empty">No posable figure selected.<br /><span class="muted">Select a DAZ figure in the Scene tab or the viewport.</span></div>
 {:else}
+  <PanelTarget id={pose.figure} kinds={['figure']} />
   <div class="section sticky">
     <input type="search" placeholder="Search bones" bind:value={filter} />
     <div class="row between">

@@ -1,4 +1,4 @@
-// The native scene: the renderer process owns the figures (it loads, poses and renders them) and
+// The native scene: the renderer process owns the scene's props (it loads, poses and renders them) and
 // this client is the UI's side of it. It starts the renderer through Tauri (src-tauri/src/native.rs),
 // then talks to it directly over loopback HTTP (native/vk_gltf_renderer/src/fv_protocol.hpp):
 //   - commands: POST /cmd {id, cmd, args} -> {ok, rev, result | error}
@@ -13,6 +13,7 @@ import { app } from './app.svelte'
 import { contentDirs } from '../actions'
 import { mountRoots } from '../ipc'
 import { fromTopic, lightingPatch } from '../native/lighting'
+import { applyEvent, propsOf, PROTOCOL, type PropInfo, type TopicEvent } from '../native/props'
 import { RtxQuality } from '../native/rtx'
 import type { RenderMode } from '../options'
 
@@ -36,16 +37,6 @@ const READS = new Set(['camera.get', 'params.get', 'params.set', 'render.status'
  */
 const UNORDERED = new Set(['camera.get', 'params.get', 'render.status', 'scene.state'])
 
-/** RFC 7386: the patch's keys replace the target's, null removes, objects merge recursively. */
-export function mergePatch(target: Json, patch: Json): Json {
-  if (patch === null || typeof patch !== 'object' || Array.isArray(patch)) return patch
-  const out: { [key: string]: Json } = target && typeof target === 'object' && !Array.isArray(target) ? { ...target } : {}
-  for (const [k, v] of Object.entries(patch)) {
-    if (v === null) delete out[k]
-    else out[k] = mergePatch(out[k] ?? null, v)
-  }
-  return out
-}
 
 class NativeClient {
   /** `http://127.0.0.1:<port>` of the running renderer, or null before it started. */
@@ -53,7 +44,7 @@ class NativeClient {
   token = $state<string | null>(null)
   starting = $state(false)
   error = $state<string | null>(null)
-  /** Every topic's current state, by topic name ("scene", "pose/fig:1", ...). */
+  /** Every topic's current state, by topic name ("scene", "pose/p:1", ...). */
   topics = $state<Record<string, Json>>({})
   /** The size last asked of the renderer's frame, in device pixels (asked before it runs too). */
   size = $state({ width: 0, height: 0 })
@@ -86,23 +77,65 @@ class NativeClient {
     raster: () => app.raster,
   })
 
-  /** The id of the figure (or imported model) the renderer shows: "fig:2", "model:3"; null with none. */
-  get figure(): string | null {
-    return (this.topics.scene as { figure?: string } | undefined)?.figure ?? null
+  /** The protocol the running renderer speaks (its `session` topic), or null until it has said. */
+  get protocol(): number | null {
+    const s = this.topics.session as { protocol?: number } | undefined
+    return typeof s?.protocol === 'number' ? s.protocol : null
   }
 
-  /**
-   * A topic of the figure shown, "pose/<figure>" or "morphs/<figure>". A replaced figure's topics
-   * stay behind (emptied), so the prefix alone would find the wrong one.
-   */
-  figureTopic<T>(prefix: 'pose/' | 'morphs/'): T | null {
-    const id = this.figure
+  /** The renderer is older than this app: it was not rebuilt, so its topics have another shape. */
+  get rendererOutdated(): boolean {
+    return this.protocol !== null && this.protocol < PROTOCOL
+  }
+
+  /** The scene's props, in scene order. */
+  get props(): PropInfo[] {
+    return propsOf(this.topics.scene)
+  }
+
+  prop(id: string | null | undefined): PropInfo | null {
+    return id ? (this.props.find((p) => p.id === id) ?? null) : null
+  }
+
+  /** The prop the selection is in ("p:3"), or null. */
+  get selectedProp(): string | null {
+    return (this.topics.selection as { prop?: string | null } | undefined)?.prop ?? null
+  }
+
+  /** What the per-prop panels (materials, nodes, export) show: the selected figure or model, else the only one there is. */
+  get activeProp(): PropInfo | null {
+    const selected = this.prop(this.selectedProp)
+    if (selected?.kind === 'figure' || selected?.kind === 'model') return selected
+    const withSurfaces = this.props.filter((p) => p.kind === 'figure' || p.kind === 'model')
+    return withSurfaces.length === 1 ? withSurfaces[0] : null
+  }
+
+  /** The figure the figure panels (morphs, pose, wardrobe) are for: the selected prop when it is one, else the only figure. */
+  get figure(): string | null {
+    const selected = this.prop(this.selectedProp)
+    if (selected?.kind === 'figure') return selected.id
+    const figures = this.props.filter((p) => p.kind === 'figure')
+    return figures.length === 1 ? figures[0].id : null
+  }
+
+  /** A topic of a prop ("pose/p:3"): of `id`, or of the figure the panels are for. */
+  propTopic<T>(prefix: 'pose/' | 'morphs/' | 'wardrobe/' | 'dforce/' | 'materials/' | 'nodes/', id: string | null = this.figure): T | null {
     return id ? ((this.topics[prefix + id] as T | undefined) ?? null) : null
   }
 
-  /** The shown figure can be posed: its pose topic lists bones. */
+  /** The camera prop the viewport looks through, or null for the free view. */
+  get viewCamera(): string | null {
+    return (this.topics.scene as { view?: string | null } | undefined)?.view ?? null
+  }
+
+  /** The figure the panels are for can be posed: its pose topic lists bones. */
   get posable(): boolean {
-    return Object.keys(this.figureTopic<{ bones?: object }>('pose/')?.bones ?? {}).length > 0
+    return Object.keys(this.propTopic<{ bones?: object }>('pose/')?.bones ?? {}).length > 0
+  }
+
+  /** Some figure in the scene can be posed: the Pose tab is there, and picks which one when none is selected. */
+  get anyPosable(): boolean {
+    return this.props.some((p) => p.kind === 'figure' && Object.keys(this.propTopic<{ bones?: object }>('pose/', p.id)?.bones ?? {}).length > 0)
   }
 
   /** An environment image is decoding in the renderer. */
@@ -185,8 +218,10 @@ class NativeClient {
     })
     const v = app.settings.view
     const c = app.settings.camera
-    await this.cmd('view.set', { display: v.display, grid: v.grid })
-    await this.cmd('camera.set', { focalLength: c.focalLength, dof: c.dof, fStop: c.fStop, focusMode: c.focusMode, focusDistance: c.focusDistance })
+    await this.cmd('view.set', { display: v.display, grid: v.grid, helpers: v.helpers, transform: app.transformMode })
+    // the free view's lens: through a camera, camera.set would give it to the camera
+    if (!this.viewCamera)
+      await this.cmd('camera.set', { focalLength: c.focalLength, dof: c.dof, fStop: c.fStop, focusMode: c.focusMode, focusDistance: c.focusDistance })
     this.lightingDirty = true
     await this.flushLighting()
   }
@@ -265,10 +300,10 @@ class NativeClient {
     for (const check of [...this.jobWaiters]) check()
   }
 
-  /** Resolves when a job the renderer started (a load, a wear) is done; rejects when it failed. */
-  waitJob(id: unknown, timeoutMs = 20 * 60_000): Promise<void> {
+  /** Resolves with its end state when a job the renderer started (a load, a wear) is done; rejects when it failed. */
+  waitJob(id: unknown, timeoutMs = 20 * 60_000): Promise<Record<string, Json>> {
     const key = String(id)
-    return new Promise<void>((resolve, reject) => {
+    return new Promise<Record<string, Json>>((resolve, reject) => {
       const settle = (finish: () => void) => {
         this.jobWaiters.delete(check)
         clearTimeout(timer)
@@ -276,7 +311,7 @@ class NativeClient {
       }
       const check = () => {
         const job = (this.topics.jobs as Record<string, { state?: string; error?: string }> | undefined)?.[key]
-        if (job?.state === 'done') settle(resolve)
+        if (job?.state === 'done') settle(() => resolve({ ...(job as Record<string, Json>) }))
         else if (job?.state === 'failed') settle(() => reject(new Error(job.error ?? 'the job failed')))
         else if (!this.base) settle(() => reject(new Error('The renderer is not running')))
       }
@@ -311,13 +346,22 @@ class NativeClient {
   private follow() {
     this.events?.close()
     const es = new EventSource(this.url('/events'))
+    // the browser reconnects on its own after a transport error, and the renderer then sends every
+    // live topic's snapshot again: what it dropped meanwhile must not linger
+    let opened = false
+    es.onopen = () => {
+      if (opened) for (const key of Object.keys(this.topics)) delete this.topics[key]
+      opened = true
+    }
     es.onmessage = (m) => {
-      const e = JSON.parse(m.data) as { topic: string; kind: 'snapshot' | 'patch'; data: Json }
-      this.topics[e.topic] = e.kind === 'snapshot' ? e.data : mergePatch(this.topics[e.topic] ?? null, e.data)
+      const e = JSON.parse(m.data) as TopicEvent
+      applyEvent(this.topics, e)
       if (e.topic === 'notices' && e.kind === 'patch') this.announce(e.data)
       else if (e.topic === 'lighting') this.syncLighting()
       else if (e.topic === 'render') this.modeChanged()
       else if (e.topic === 'jobs') this.checkJobs()
+      else if (e.topic === 'session' && this.rendererOutdated)
+        app.notify(`The renderer is older than this app (protocol ${this.protocol}, the app needs ${PROTOCOL}): close the app and run pnpm renderer:build.`, 'error', 20000)
     }
     // the stream dropped: the renderer may have died (a lost device), which nothing else would notice
     es.onerror = () => void this.checkAlive(es)

@@ -44,7 +44,8 @@
   const megapixels = $derived((size.w * size.h) / 1e6)
   const preset = $derived(useViewport ? 'Viewport size' : (PRESETS.find((p) => p.w === width && p.h === height)?.label ?? 'Custom'))
   const tooBig = $derived(size.w > MAX_SIZE || size.h > MAX_SIZE)
-  const scene = $derived(native.topics.scene as { figure?: string; name?: string; stats?: { meshes: number; triangles: number; materials: number; bones: number } } | undefined)
+  // the figure or model exported: the selected one, or the only one
+  const scene = $derived(native.activeProp)
 
   function pickPreset(name: string) {
     const p = PRESETS.find((x) => x.label === name)
@@ -97,7 +98,12 @@
 
   async function saveModel() {
     app.exportOpen = false
-    await exportModel()
+    await exportModel({ prop: scene?.id })
+  }
+
+  async function saveScene() {
+    app.exportOpen = false
+    await exportModel({ scene: true })
   }
 
   function onKey(e: KeyboardEvent) {
@@ -162,7 +168,7 @@
       </div>
     {:else}
       <div class="body">
-        {#if scene?.figure}
+        {#if scene && (scene.kind === 'figure' || scene.kind === 'model')}
           <p>Saves <b>{scene.name}</b> as a binary glTF (.glb) as it looks now: current pose, morphs and material settings, with its skeleton and skin weights, so it can be posed further in Blender or another tool.</p>
           {#if scene.stats}
             {@const s = scene.stats}
@@ -170,10 +176,17 @@
           {/if}
           <div class="actions">
             <button onclick={close}>Cancel</button>
+            <button onclick={saveScene} disabled={!!app.busy} title="Every figure, model, camera and light in one GLB, as the renderer has them">Export the whole scene…</button>
             <button class="primary" onclick={saveModel} disabled={!!app.busy}>Export GLB…</button>
           </div>
+        {:else if native.props.length}
+          <p class="muted">Select a figure or a model to export it on its own, or export everything in the scene.</p>
+          <div class="actions">
+            <button onclick={close}>Cancel</button>
+            <button class="primary" onclick={saveScene} disabled={!!app.busy}>Export the whole scene…</button>
+          </div>
         {:else}
-          <p class="muted">Load a model first.</p>
+          <p class="muted">The scene is empty.</p>
         {/if}
       </div>
     {/if}

@@ -1,10 +1,11 @@
 <script lang="ts">
-  // The loaded figure's surfaces as the renderer published them (the "materials" topic). A change
+  // The surfaces of the figure or model in use, as the renderer published them ("materials/<prop>"). A change
   // goes back as `material.set`: the renderer lowers the surface to glTF again, so Real-time and RTX
   // both follow. Values a person changed are marked, and "Reset" returns a surface to what DAZ says.
   import { untrack } from 'svelte'
   import { native } from '../lib/state/native.svelte'
   import Slider from './Slider.svelte'
+  import PanelTarget from './PanelTarget.svelte'
 
   interface Values {
     color: string
@@ -32,10 +33,12 @@
     translucency?: number
   }
   interface Selection {
+    prop?: string | null
     mesh?: number
   }
 
-  const items = $derived(((native.topics.materials as { items?: Record<string, Item> } | undefined)?.items ?? {}) as Record<string, Item>)
+  const prop = $derived(native.activeProp)
+  const items = $derived((native.propTopic<{ items?: Record<string, Item> }>('materials/', prop?.id ?? null)?.items ?? {}) as Record<string, Item>)
   const list = $derived(
     Object.entries(items)
       .map(([id, m]) => ({ id, m }))
@@ -44,11 +47,16 @@
   const selection = $derived(native.topics.selection as Selection | undefined)
 
   let picked = $state<string | null>(null)
+  // another prop: its own surfaces
+  $effect(() => {
+    void prop?.id
+    untrack(() => (picked = null))
+  })
   // selecting a mesh picks its first surface, unless the one picked is on it (both eyes are one
   // mesh). Only the selection drives this: an edit's materials patch must not move the pick.
   $effect(() => {
     const mesh = selection?.mesh
-    if (mesh === undefined || mesh < 0) return
+    if (mesh === undefined || mesh < 0 || selection?.prop !== prop?.id) return
     untrack(() => {
       if (picked && items[picked]?.meshes.includes(mesh)) return
       const hit = list.find((e) => e.m.meshes.includes(mesh))
@@ -85,19 +93,22 @@
       scheduled = false
       const batch = pending
       pending = {}
-      native.cmd('material.set', { material: ids, values: batch }).catch((e) => console.warn('material.set', e))
+      native.cmd('material.set', { prop: prop?.id, material: ids, values: batch }).catch((e) => console.warn('material.set', e))
     })
   }
-  const reset = () => targets.length && native.cmd('material.reset', { material: targets }).catch(() => {})
+  const reset = () => targets.length && native.cmd('material.reset', { prop: prop?.id, material: targets }).catch(() => {})
   const groupEdited = $derived(targets.some((id) => items[id]?.edited.length))
-  const resetAll = () => native.cmd('material.reset', {}).catch(() => {})
+  const resetAll = () => native.cmd('material.reset', { prop: prop?.id }).catch(() => {})
   const edited = (k: string) => !!current?.edited.includes(k)
   const anyEdited = $derived(list.some((e) => e.m.edited.length))
 </script>
 
-{#if !list.length}
-  <div class="empty">No figure loaded.</div>
+{#if !prop}
+  <div class="empty">No figure or model selected.<br /><span class="muted">Select one in the Scene tab, or click it in the viewport.</span></div>
+{:else if !list.length}
+  <div class="empty">{prop.name} has no surfaces to edit.</div>
 {:else}
+  <PanelTarget id={prop.id} kinds={['figure', 'model']} />
   <div class="section">
     <h3>Material</h3>
     <select bind:value={picked}>

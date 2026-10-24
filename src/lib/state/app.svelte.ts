@@ -2,7 +2,7 @@
 // what the panels edit and show, and is the single place UI components read from and call into.
 
 import { defaultSettings, type Settings, type InstallSummary, setSettings } from '../ipc'
-import { defaultLighting, defaultRaster, type LightingState, type RasterOptions, type ViewOptions, type CameraOptions, type CameraBookmark } from '../options'
+import { defaultLighting, defaultRaster, type LightingState, type RasterOptions, type ViewOptions, type CameraOptions } from '../options'
 import type { LibraryScope } from './library.svelte'
 import { native } from './native.svelte'
 import { savedLighting, type TopicValues } from '../native/lighting'
@@ -34,6 +34,8 @@ class AppState {
   raster = $state<RasterOptions>({ ...defaultRaster })
   libraryOpen = $state(false)
   exportOpen = $state(false)
+  /** What the gizmo on a selected prop does (sceneActions.setTransformMode). */
+  transformMode = $state<'move' | 'rotate' | 'scale'>('move')
   /** What the Library window shows; kept while it's closed. */
   libraryScope = $state<LibraryScope>('all')
   install = $state<InstallState | null>(null)
@@ -101,30 +103,28 @@ class AppState {
   setView(patch: Partial<ViewOptions>) {
     this.updateSettings({ view: { ...this.settings.view, ...patch } })
     const v = this.settings.view
-    void native.cmd('view.set', { display: v.display, grid: v.grid }).catch(() => {})
+    void native.cmd('view.set', { display: v.display, grid: v.grid, helpers: v.helpers }).catch(() => {})
   }
 
-  /** Lens and depth of field; saved with the settings. */
-  setCamera(patch: Partial<CameraOptions>) {
+  /** The lens of the view in use: the camera prop's the viewport looks through, else the free view's. */
+  get lens(): CameraOptions {
+    return native.prop(native.viewCamera)?.camera ?? this.settings.camera
+  }
+
+  /**
+   * Lens and depth of field of the view in use: a camera prop's, or the free view's, which is
+   * saved with the settings.
+   */
+  /** The lens of the view in use: the camera looked through, else the free view (`free`: the free view's, whatever is in use). */
+  setCamera(patch: Partial<CameraOptions>, opts: { free?: boolean } = {}) {
+    const camera = opts.free ? null : native.viewCamera
+    if (camera) {
+      void native.cmd('prop.set', { prop: camera, camera: patch }).catch((e) => this.notify(String((e as Error).message ?? e), 'error'))
+      return
+    }
     this.updateSettings({ camera: { ...this.settings.camera, ...patch } })
     const c = this.settings.camera
     void native.cmd('camera.set', { focalLength: c.focalLength, dof: c.dof, fStop: c.fStop, focusMode: c.focusMode, focusDistance: c.focusDistance }).catch(() => {})
-  }
-
-  saveBookmark(name: string) {
-    void native
-      .cmd<{ position: [number, number, number]; target: [number, number, number]; focalLength: number }>('camera.get')
-      .then((state) => this.updateSettings({ cameraBookmarks: [...this.settings.cameraBookmarks, { name, ...state }] }))
-      .catch((e) => this.notify(String(e), 'error'))
-  }
-
-  goToBookmark(b: CameraBookmark) {
-    void native.cmd('camera.goto', { position: b.position, target: b.target, focalLength: b.focalLength }).catch((e) => this.notify(String(e), 'error'))
-    if (b.focalLength !== this.settings.camera.focalLength) this.updateSettings({ camera: { ...this.settings.camera, focalLength: b.focalLength } })
-  }
-
-  deleteBookmark(index: number) {
-    this.updateSettings({ cameraBookmarks: this.settings.cameraBookmarks.filter((_, i) => i !== index) })
   }
 
   openLibrary(scope?: LibraryScope) {

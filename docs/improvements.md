@@ -26,6 +26,32 @@ Effort: **S** = hours, **M** = a day or two, **L** = multi-day.
 Left by the cutover and its 2026-10-24 review. None of the host code has run against a real DAZ
 library on the development machine.
 
+- **The scene of props: what the first version leaves out** — 2026-10-24. *Checked* against a
+  headless renderer driven over the protocol: four models, two DAZ figures (one dressed, one posed),
+  cameras and lights, looking through and orbiting, lock, remove, duplicate, export, a figure's
+  state saved and put back. Not yet looked at in the app.
+  - *Every composition builds every figure again* — M. `compose()` builds each figure's glTF from
+    its scene graph (in parallel), so adding a lamp to a scene of three dressed figures pays three
+    `buildGltf`s. A figure whose graph hasn't changed since its last build could reuse it, given a
+    revision the figure bumps on every dial, pose, wardrobe, drape and material change (live edits
+    reach the GPU as uploads that `loadModel` drops, so the cached glTF must include them).
+  - *Cameras, lights and empty props compose too* — S. Adding or removing one reloads the scene,
+    where `SceneEditor::addNode` and a light node would do; removing still needs a renumber-free way
+    (hide, and leave it out of the next composition).
+  - *No undo for prop edits* — M. The renderer's undo stack is cleared on every load and the host
+    doesn't use it; prop edits would want their own (transform, parent, visibility, add, remove).
+  - *The gizmo is world space only* — S–M. `TransformHelperVk` has no local space; rotating a turned
+    prop about its own axes needs it.
+  - *A camera has no frame of its own* — S. It shows the viewport's aspect; a resolution gate (the
+    camera's aspect drawn over the stream, and Export using it) would make a camera a shot.
+  - *Area lights* — M. The renderer has only punctual lights; an emissive plane prop would do for
+    RTX, and the raster view would show it as a glow.
+  - *One clip plays at a time* — S–M. `AnimationControl` has one current animation for the whole
+    scene, so two animated models can't play together.
+  - *Duplicating a figure loads it again* — S–M. It reads the source and restores the state, a few
+    seconds for a dressed figure, where copying the `fv::Figure` would be instant.
+  - *Not verified:* whether **Save image** (`screenshot`) includes the markers and the gizmo, which
+    are drawn on the tonemapped image.
 - **Wearing an item reloads the whole scene** — L, measure first. *Checked 2026-10-24:* `wear`
   ends in `rebuildScene`, which builds the glTF again from the scene graph and hands it to
   `GltfRenderer::loadModel`: new vertex buffers, every BLAS, the TLAS, `AnimationVk`, the materials

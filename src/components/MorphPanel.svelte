@@ -6,6 +6,7 @@
   import { native } from '../lib/state/native.svelte'
   import { gridWindow } from './virtualGrid'
   import Slider from './Slider.svelte'
+  import PanelTarget from './PanelTarget.svelte'
   import { frameBatch } from '../lib/frameBatch'
 
   // What the list and the sliders talk to: the renderer's morphs topic.
@@ -28,7 +29,7 @@
   }
 
   function nativeSource(): MorphSource | null {
-    const topic = native.figureTopic<{ figure?: string; channels?: Record<string, NativeChannel> }>('morphs/')
+    const topic = native.propTopic<{ figure?: string; channels?: Record<string, NativeChannel> }>('morphs/')
     if (!topic?.figure || !topic.channels) return null
     const figure = topic.figure
     const list = Object.entries(topic.channels)
@@ -134,10 +135,12 @@
 
 <div bind:this={host}>
   {#if !source}
-    <div class="empty">No model loaded.</div>
+    <PanelTarget id={null} kinds={['figure']} />
+    <div class="empty">No figure selected.<br /><span class="muted">Select a DAZ figure in the Scene tab or the viewport.</span></div>
   {:else if total.all === 0}
     <div class="empty">This model has no morph dials.</div>
   {:else}
+    <PanelTarget id={native.figure} kinds={['figure']} />
     <div class="section sticky">
       <input type="search" placeholder="Search {total.all} morphs" bind:value={morphUi.filter} />
       <div class="row between">
