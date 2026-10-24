@@ -1,26 +1,16 @@
-// Thin wrappers over the Rust commands, plus asset sources that turn a path relative to a
-// mounted folder into a URL the three.js loaders can fetch.
+// Thin wrappers over the Rust commands, plus mounted folders that turn a library path into a URL
+// the webview can fetch (thumbnails, scene files).
 
 import { Channel, invoke, isTauri } from '@tauri-apps/api/core'
-import { defaultView, defaultCamera, type ViewOptions, type CameraOptions, type CameraBookmark } from './viewer/view'
+import { defaultView, defaultCamera, type ViewOptions, type CameraOptions, type CameraBookmark } from './options'
 import type { SavedLighting } from './native/lighting'
 
 export const inTauri = isTauri()
 
 export interface Settings {
   dazLibraryRoot: string | null
-  /** The native scene: the renderer process owns the figures and draws every view (native.svelte.ts), in place of the WebGPU viewer. */
-  nativeViewport: boolean
   maxTextureSize: number
-  /** Load textures through the BC7 disk cache (Rust texcache.rs) instead of decoding images. */
-  textureCache: boolean
-  /** GPU memory for streamed textures in GB; 0 = half of the graphics card's memory. */
-  textureBudget: number
   lastDir: string | null
-  ptMaxBounces: number
-  ptTargetSamples: number
-  ptRenderScale: number
-  ptDenoise: boolean
   /** RTX renderer: bounce limit (ptMaxDepth). */
   rtxMaxBounces: number
   /** RTX renderer: leave DLSS for accumulation + OptiX once the view is still. */
@@ -68,21 +58,14 @@ export interface ExportImageSettings {
   /** 0 × 0 = the viewport's size. */
   width: number
   height: number
-  format: 'png' | 'jpeg' | 'webp'
+  format: 'png' | 'jpeg'
   quality: number
 }
 
 export const defaultSettings: Settings = {
   dazLibraryRoot: null,
-  nativeViewport: false,
   maxTextureSize: 4096,
-  textureCache: true,
-  textureBudget: 0,
   lastDir: null,
-  ptMaxBounces: 8,
-  ptTargetSamples: 256,
-  ptRenderScale: 1,
-  ptDenoise: true,
   rtxMaxBounces: 8,
   rtxRefine: true,
   rtxMaxFrames: 500,
@@ -197,26 +180,17 @@ export async function setSettings(settings: Settings): Promise<void> {
 export const mountRoot = (path: string) => invoke<string>('mount_root', { path })
 export const mountRoots = (paths: string[]) => invoke<string>('mount_roots', { paths })
 export const listDir = (path: string) => invoke<DirEntry[]>('list_dir', { path })
-export const indexTextures = (path: string, refresh = false) =>
-  invoke<string[]>('index_textures', { path, refresh })
 export const scanLibrary = (path: string) => invoke<LibraryItem[]>('scan_library', { path })
-export const findFiles = (root: string, rel: string, exts: string[]) =>
-  invoke<string[]>('find_files', { root, rel, exts })
 export const assetsDir = () => invoke<string>('assets_dir')
 export const assetPackages = () => invoke<AssetPackage[]>('assets_packages')
 export const uninstallAsset = (id: string) => invoke<void>('assets_uninstall', { id })
 /** Compressed texture cache: entries, bytes on disk and the folder. */
 export const textureCacheInfo = () => invoke<{ files: number; bytes: number; dir: string }>('texture_cache_info')
 export const clearTextureCache = () => invoke<void>('texture_cache_clear')
-/** The RTX renderer's shader cache (its `--cacheDir`): compiled SPIR-V and the pipeline cache. */
-export const rtxShaderCacheInfo = () => invoke<{ files: number; bytes: number }>('rtx_shader_cache_info')
-/** Deletes the RTX renderer's shader cache; rejected while the renderer runs. */
-export const clearRtxShaderCache = () => invoke<void>('rtx_shader_cache_clear')
-/** Dedicated memory of the largest GPU in bytes (DXGI), null when unknown. */
-export const gpuMemory = () => (inTauri ? invoke<number | null>('gpu_memory').catch(() => null) : Promise.resolve(null))
-let cacheBase: Promise<string | null> | null = null
-/** Base URL of the loopback server for cached textures (texserve.rs), null outside Tauri or if it didn't start. */
-export const textureCacheBase = () => (cacheBase ??= inTauri ? invoke<string | null>('texture_cache_base').catch(() => null) : Promise.resolve(null))
+/** The renderer's shader cache (its `--cacheDir`): compiled SPIR-V and the pipeline cache. */
+export const shaderCacheInfo = () => invoke<{ files: number; bytes: number }>('shader_cache_info')
+/** Deletes the renderer's shader cache; rejected while the renderer runs. */
+export const clearShaderCache = () => invoke<void>('shader_cache_clear')
 /** Per package id, the library files it references that none of `dirs` has. */
 export const missingAssetDeps = (dirs: string[]) => invoke<Record<string, string[]>>('assets_missing', { dirs })
 
@@ -242,26 +216,6 @@ export function extOf(name: string): string {
   return i < 0 ? '' : base.slice(i + 1).toLowerCase()
 }
 
-/**
- * The cooker's `mk=` query value (texcache.rs `Makeup`): a colour map at `color` (or the flat
- * `tint`) laid over the cooked image (or the flat `factor`, when the image isn't the base) by
- * `weightFactor` times a weight map at `weight`, in linear light. Sources are `<rootId>/<path>`.
- */
-export function makeupParam(mk: { baseIsSource: boolean; factor: [number, number, number]; color: string | null; tint: [number, number, number]; weight: string | null; weightFactor: number }): string {
-  const rgb = (c: [number, number, number]) => c.map((v) => +v.toFixed(5)).join(',')
-  const src = (p: string | null) => (p === null ? '-' : encodeURIComponent(p))
-  return encodeURIComponent([mk.baseIsSource ? '1' : '0', src(mk.color), src(mk.weight), +mk.weightFactor.toFixed(5), rgb(mk.tint), rgb(mk.factor)].join('|'))
-}
-
-/** Another image (or a flat colour) blended over a texture by the cooker, in linear light. */
-export interface TextureBlend {
-  /** Library path of the image laid over; null for the flat `tint`. */
-  path: string | null
-  /** Linear colour the image is multiplied by. */
-  tint: [number, number, number]
-  weight: number
-}
-
 export function encodeRel(rel: string): string {
   return rel
     .replace(/\\/g, '/')
@@ -269,18 +223,6 @@ export function encodeRel(rel: string): string {
     .filter((s) => s.length > 0)
     .map(encodeURIComponent)
     .join('/')
-}
-
-/**
- * Somewhere model files live. `url()` resolves a path relative to the source root; `findByName()`
- * locates a file by bare name, which is how DAZ FBX exports with absolute texture paths get fixed up.
- */
-export interface AssetSource {
-  readonly label: string
-  /** Absolute folder path on disk, when the source is a real folder. */
-  readonly dir: string | null
-  url(rel: string): string
-  findByName(name: string): string | null
 }
 
 const protocolBase = () =>
@@ -294,10 +236,7 @@ const normDir = (dir: string) => dir.replace(/\\/g, '/').replace(/\/$/, '')
  * A folder on disk served by the Rust `model://` protocol. It can span several folders, searched
  * in order like DAZ Studio's content directories; `dir` is the first.
  */
-export class FolderSource implements AssetSource {
-  private names = new Map<string, string>()
-  private known = new Set<string>()
-
+export class FolderSource {
   private constructor(
     readonly dirs: string[],
     readonly rootId: string,
@@ -305,10 +244,6 @@ export class FolderSource implements AssetSource {
 
   get dir() {
     return this.dirs[0]
-  }
-
-  get label() {
-    return this.dirs.join(' + ')
   }
 
   static async mount(dir: string): Promise<FolderSource> {
@@ -322,105 +257,5 @@ export class FolderSource implements AssetSource {
 
   url(rel: string): string {
     return `${protocolBase()}/${this.rootId}/${encodeRel(rel)}`
-  }
-
-  /**
-   * The image at `rel` from the compressed texture cache server at `base`, cooked on first
-   * request, with `blend` laid over it; `normal` for a normal map, which is compressed more carefully.
-   */
-  cachedUrl(base: string, rel: string, opts: { srgb: boolean; flipY: boolean; maxSize: number; blend?: TextureBlend; normal?: boolean }): string {
-    let url = `${base}/${this.rootId}/${encodeRel(rel)}?srgb=${+opts.srgb}&flip=${+opts.flipY}&max=${opts.maxSize}`
-    if (opts.normal) url += '&nm=1'
-    if (opts.blend) {
-      const b = opts.blend
-      url += `&mk=${makeupParam({ baseIsSource: true, factor: [1, 1, 1], color: b.path ? `${this.rootId}/${b.path}` : null, tint: b.tint, weight: null, weightFactor: b.weight })}`
-    }
-    return url
-  }
-
-  /** Indexes every image under the folder so textures can be found by name. */
-  async indexImages(refresh = false): Promise<number> {
-    const rels = (await Promise.all(this.dirs.map((d) => indexTextures(d, refresh)))).flat()
-    for (const rel of rels) {
-      this.known.add(rel.toLowerCase())
-      const base = rel.split('/').pop()!.toLowerCase()
-      if (!this.names.has(base)) this.names.set(base, rel)
-    }
-    return rels.length
-  }
-
-  /** Path relative to this folder for one of our own URLs, or null for foreign URLs. */
-  relOf(url: string): string | null {
-    const prefix = `${protocolBase()}/${this.rootId}/`
-    if (!url.startsWith(prefix)) return null
-    try {
-      // URL() resolves "../" segments, which FBX relative texture paths often contain
-      const path = new URL(url).pathname
-      const rest = path.slice(path.indexOf('/', 1) + 1)
-      return decodeURIComponent(rest)
-    } catch {
-      return null
-    }
-  }
-
-  /** True when the index knows this relative path. Always true before `indexImages`. */
-  has(rel: string): boolean {
-    return this.known.size === 0 || this.known.has(rel.toLowerCase())
-  }
-
-  findByName(name: string): string | null {
-    const rel = this.names.get(name.toLowerCase())
-    return rel === undefined ? null : this.url(rel)
-  }
-}
-
-/** Files under a URL prefix, e.g. the Vite dev server. Used by the browser build and tests. */
-export class UrlSource implements AssetSource {
-  readonly dir = null
-  constructor(
-    readonly label: string,
-    private base: string,
-  ) {
-    if (!this.base.endsWith('/')) this.base += '/'
-  }
-
-  url(rel: string): string {
-    return new URL(encodeRel(rel), new URL(this.base, location.href)).href
-  }
-
-  findByName(): string | null {
-    return null
-  }
-}
-
-/** Files dropped into a plain browser tab (no Tauri). */
-export class FileMapSource implements AssetSource {
-  readonly dir = null
-  private urls = new Map<string, string>()
-  private byName = new Map<string, string>()
-
-  constructor(
-    readonly label: string,
-    files: Map<string, File>,
-  ) {
-    for (const [rel, file] of files) {
-      const url = URL.createObjectURL(file)
-      this.urls.set(rel.toLowerCase(), url)
-      const base = rel.split('/').pop()!.toLowerCase()
-      if (!this.byName.has(base)) this.byName.set(base, url)
-    }
-  }
-
-  url(rel: string): string {
-    const clean = rel.replace(/\\/g, '/').replace(/^\.\//, '').toLowerCase()
-    return this.urls.get(clean) ?? this.byName.get(clean.split('/').pop()!) ?? `missing:${rel}`
-  }
-
-  findByName(name: string): string | null {
-    return this.byName.get(name.toLowerCase()) ?? null
-  }
-
-  dispose() {
-    for (const u of this.urls.values()) URL.revokeObjectURL(u)
   }
 }

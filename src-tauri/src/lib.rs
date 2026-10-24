@@ -4,7 +4,7 @@ mod native;
 mod placement;
 mod protocol;
 mod refcache;
-mod rtx;
+mod renderer;
 mod settings_file;
 pub mod texcache;
 mod texserve;
@@ -18,7 +18,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tauri::ipc::Channel;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Manager};
 
 /// The frontend's settings (src/lib/ipc.ts), stored as they come. Only the fields Rust reads are
 /// typed; everything else is kept as it is in `extra`. The frontend owns every default: a typed
@@ -40,9 +40,6 @@ impl Default for Settings {
         Self { daz_library_root: None, last_dir: None, hdri: None, extra: serde_json::Map::new() }
     }
 }
-
-#[derive(Default)]
-struct TextureIndexCache(Mutex<HashMap<PathBuf, Vec<String>>>);
 
 fn settings_path(app: &AppHandle) -> PathBuf {
     app.path().app_config_dir().unwrap_or_else(|_| PathBuf::from(".")).join("settings.json")
@@ -90,42 +87,14 @@ async fn list_dir(path: String) -> Result<Vec<library::DirEntry>, String> {
     tauri::async_runtime::spawn_blocking(move || library::list_dir(Path::new(&path))).await.map_err(|e| e.to_string())?
 }
 
-/// Indexes every image under `path`, cached per folder for the session. Used to find the
-/// textures a DAZ FBX export references by absolute path.
-#[tauri::command]
-async fn index_textures(
-    cache: State<'_, TextureIndexCache>,
-    path: String,
-    refresh: Option<bool>,
-) -> Result<Vec<String>, String> {
-    let key = PathBuf::from(&path);
-    if !refresh.unwrap_or(false) {
-        if let Some(hit) = cache.0.lock().map_err(|e| e.to_string())?.get(&key) {
-            return Ok(hit.clone());
-        }
-    }
-    let k2 = key.clone();
-    let map = tauri::async_runtime::spawn_blocking(move || library::index_images(&k2)).await.map_err(|e| e.to_string())?;
-    cache.0.lock().map_err(|e| e.to_string())?.insert(key, map.clone());
-    Ok(map)
-}
-
 #[tauri::command]
 async fn scan_library(path: String) -> Result<Vec<library::LibraryItem>, String> {
     tauri::async_runtime::spawn_blocking(move || library::scan_library(Path::new(&path))).await.map_err(|e| e.to_string())
 }
 
-#[tauri::command]
-async fn find_files(root: String, rel: String, exts: Vec<String>) -> Result<Vec<String>, String> {
-    tauri::async_runtime::spawn_blocking(move || library::find_files(Path::new(&root), &rel, &exts))
-        .await
-        .map_err(|e| e.to_string())
-}
-
-/// Writes a raw request body to the path in the percent-encoded `path` header. Used to save
-/// renders (the path comes from the native save dialog) and the RTX export, a GLB of a hundred MB
-/// or more: written on a blocking worker, since a sync command runs on the main thread and would
-/// stall the window for the length of the write.
+/// Writes a raw request body to the path in the percent-encoded `path` header (the path comes from
+/// the native save dialog). Used to save scene files: written on a blocking worker, since a sync
+/// command runs on the main thread and would stall the window for the length of the write.
 #[tauri::command]
 async fn write_file(request: tauri::ipc::Request<'_>) -> Result<(), String> {
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
@@ -326,42 +295,9 @@ async fn texture_cache_info(app: AppHandle) -> Result<TextureCacheInfo, String> 
     .map_err(|e| e.to_string())
 }
 
-/// Base URL of the loopback server for cached textures, or null when it didn't start.
-#[tauri::command]
-fn texture_cache_base(app: AppHandle) -> Option<String> {
-    app.try_state::<texserve::TexServer>().map(|s| s.0.clone())
-}
-
 #[tauri::command]
 async fn texture_cache_clear(app: AppHandle) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || app.state::<TexCache>().clear()).await.map_err(|e| e.to_string())?
-}
-
-/// Dedicated memory of the largest hardware GPU, in bytes, for the texture budget. WebGPU
-/// doesn't tell pages how much memory the card has.
-#[tauri::command]
-async fn gpu_memory() -> Option<u64> {
-    // the adapter enumeration can take a while: a blocking thread, not the main one
-    tauri::async_runtime::spawn_blocking(gpu_memory_blocking).await.ok().flatten()
-}
-
-fn gpu_memory_blocking() -> Option<u64> {
-    #[cfg(windows)]
-    {
-        use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE};
-        let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1() }.ok()?;
-        let mut best = 0u64;
-        for i in 0.. {
-            let Ok(adapter) = (unsafe { factory.EnumAdapters1(i) }) else { break };
-            let Ok(desc) = (unsafe { adapter.GetDesc1() }) else { continue };
-            if desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 == 0 {
-                best = best.max(desc.DedicatedVideoMemory as u64);
-            }
-        }
-        (best > 0).then_some(best)
-    }
-    #[cfg(not(windows))]
-    None
 }
 
 /// Earlier builds kept the texture cache in the app's cache folder. Same drive: move it over;
@@ -388,9 +324,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(Roots::default())
-        .manage(TextureIndexCache::default())
         .manage(InstallLock::default())
-        .manage(rtx::Rtx::default())
         .manage(native::Native::default())
         .setup(|app| {
             // the cache lives with the library it's cooked from, so it grows on that drive
@@ -414,9 +348,7 @@ pub fn run() {
             mount_root,
             mount_roots,
             list_dir,
-            index_textures,
             scan_library,
-            find_files,
             samples_dir,
             write_file,
             assets_dir,
@@ -426,17 +358,8 @@ pub fn run() {
             assets_missing,
             texture_cache_info,
             texture_cache_clear,
-            texture_cache_base,
-            gpu_memory,
-            rtx::rtx_status,
-            rtx::rtx_start,
-                        rtx::rtx_set,
-            rtx::rtx_call,
-            rtx::rtx_stream_get,
-            rtx::rtx_stop,
-            rtx::rtx_scratch_dir,
-            rtx::rtx_shader_cache_info,
-            rtx::rtx_shader_cache_clear,
+            renderer::shader_cache_info,
+            renderer::shader_cache_clear,
             native::native_start,
             native::native_status,
             native::native_stop

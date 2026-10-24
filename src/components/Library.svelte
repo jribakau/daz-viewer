@@ -2,10 +2,11 @@
   import { untrack } from 'svelte'
   import { ask } from '@tauri-apps/plugin-dialog'
   import { app } from '../lib/state/app.svelte'
+  import { native } from '../lib/state/native.svelte'
   import { library as L, type Entry, type LibraryScope } from '../lib/state/library.svelte'
   import { uninstallAsset, extOf, type AssetPackage } from '../lib/ipc'
   import { loadLibraryItem, loadPath, chooseLibraryRoot, pickArchivesToInstall, pickFolderToInstall, assetsChanged } from '../lib/actions'
-  import { baseProductFor, productsFor } from '../lib/loaders/dson/products'
+  import { baseProductFor, productsFor } from '../lib/products'
   import { fitColumns, gridWindow } from './virtualGrid'
   import { matchesTerms, searchTerms } from '../lib/libraryText'
 
@@ -136,19 +137,23 @@
     showMissing = false
   }
 
-  // the figure being dressed: its clothing, hair and anatomy are what the list shows first
-  const wardrobe = $derived(app.model?.wardrobe ?? null)
+  // the figure being dressed (one with a skeleton): its clothing, hair and anatomy are what the list shows first
+  const wardrobe = $derived.by(() => {
+    const scene = native.topics.scene as { figure?: string; name?: string } | undefined
+    const posable = Object.entries(native.topics).some(([k, v]) => k.startsWith('pose/') && Object.keys((v as { bones?: object } | null)?.bones ?? {}).length > 0)
+    return scene?.figure && posable ? { id: scene.figure, name: scene.name || 'the figure', folder: app.figureFolder } : null
+  })
   $effect(() => {
     const w = wardrobe
     untrack(() => {
-      if (!w || L.dressing === w) return
-      L.dressing = w
-      if (w.figureFolder && (L.entries.some((e) => e.figure === w.figureFolder) || L.dazLoading || L.installedLoading)) L.figure = w.figureFolder
+      if (!w || L.dressing === w.id) return
+      L.dressing = w.id
+      if (w.folder && (L.entries.some((e) => e.figure === w.folder) || L.dazLoading || L.installedLoading)) L.figure = w.folder
     })
   })
   const worn = $derived.by(() => {
-    void app.version
-    return new Set((wardrobe?.items ?? []).map((i) => i.rel?.toLowerCase()).filter(Boolean))
+    const items = (native.topics.wardrobe as { items?: Record<string, { rel?: string }> } | undefined)?.items ?? {}
+    return new Set(Object.values(items).map((i) => i.rel?.toLowerCase()).filter(Boolean))
   })
 
   async function pick(e: Entry, ev?: MouseEvent) {
@@ -308,7 +313,7 @@
 
         {#if wardrobe && scope !== 'samples'}
           <div class="banner info">
-            <b>Dressing {wardrobe.figure.group.name}.</b>
+            <b>Dressing {wardrobe.name}.</b>
             Clothing, hair, anatomy and props go on the figure, fitted to its shape and pose; click a worn item again to take it off.
             Material, shape and pose presets apply to whatever they were made for. <span class="muted">Shift+click opens an item on its own.</span>
           </div>

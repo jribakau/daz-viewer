@@ -1,44 +1,20 @@
 <script lang="ts">
   import { app } from '../lib/state/app.svelte'
-  import { openDialog, saveScreenshot, saveRtxImage, saveScene, openSceneDialog } from '../lib/actions'
-  import { inTauri } from '../lib/ipc'
-  import { rtx } from '../lib/rtx/rtx.svelte'
+  import { openDialog, saveScreenshot, saveScene, openSceneDialog } from '../lib/actions'
   import { native } from '../lib/state/native.svelte'
-  import type { ViewName } from '../lib/viewer/view'
+  import type { ViewName } from '../lib/options'
 
-  // the native scene's renderer: its rasterizer or its path tracer
-  const nativeMode = $derived((native.topics.render as { mode?: string } | undefined)?.mode ?? 'raster')
-  function pickNative(mode: 'raster' | 'rtx') {
-    native.cmd('render.mode', { mode }).catch((e) => app.notify(String(e), 'error'))
-  }
+  // the renderer's two views: its rasterizer or its path tracer
+  const mode = $derived((native.topics.render as { mode?: string } | undefined)?.mode ?? 'raster')
+  const hasScene = $derived(!!(native.topics.scene as { figure?: string } | undefined)?.figure)
+  const sceneName = $derived((native.topics.scene as { name?: string } | undefined)?.name ?? '')
 
-  // switching engines: the native renderer stops when the WebGPU viewer comes back, and the
-  // WebGPU viewer's RTX bridge stops when the native one takes over (both use the renderer exe)
-  async function toggleNative() {
-    const on = !app.settings.nativeViewport
-    if (on && rtx.running) await rtx.toggle()
-    if (!on) await native.stop()
-    app.updateSettings({ nativeViewport: on })
+  function pick(m: 'raster' | 'rtx') {
+    native.setMode(m).catch((e) => app.notify(String(e), 'error'))
   }
 
   function frame() {
-    if (app.settings.nativeViewport) native.cmd('camera.frame').catch(() => {})
-    else app.viewer?.fitCamera()
-  }
-
-  // While the RTX renderer covers the viewport, "Save image" saves its full-quality frame.
-  function saveImage() {
-    return rtx.running ? saveRtxImage() : saveScreenshot()
-  }
-
-  // The three renderers are one choice: picking a web renderer while RTX runs exits RTX first.
-  async function pickRenderer(mode: 'raster' | 'pathtrace' | 'rtx') {
-    if (mode === 'rtx') {
-      if (!rtx.running) await rtx.toggle()
-      return
-    }
-    if (rtx.running) await rtx.toggle()
-    app.setMode(mode)
+    native.cmd('camera.frame').catch(() => {})
   }
 
   // number row or numpad, Blender style; Ctrl looks from the opposite side
@@ -62,31 +38,25 @@
       openDialog()
     } else if (e.key.toLowerCase() === 's' && ctrl && e.shiftKey) {
       e.preventDefault()
-      if (app.model) saveScene()
+      if (hasScene) saveScene()
     } else if (e.key === 's' && ctrl) {
       e.preventDefault()
-      if (app.viewer) saveImage()
+      if (native.base) saveScreenshot()
     } else if (e.key === 'e' && ctrl) {
       e.preventDefault()
-      if (app.viewer) app.exportOpen = true
+      if (native.base) app.exportOpen = true
     } else if (digit && VIEW_KEYS[digit] && !e.altKey && !e.shiftKey) {
       e.preventDefault()
-      const name = VIEW_KEYS[digit][ctrl ? 1 : 0]
-      if (app.settings.nativeViewport) native.cmd('camera.view', { name }).catch(() => {})
-      else app.viewer?.viewFrom(name)
-    } else if (e.key.toLowerCase() === 'f' && !ctrl && app.settings.nativeViewport) {
+      native.cmd('camera.view', { name: VIEW_KEYS[digit][ctrl ? 1 : 0] }).catch(() => {})
+    } else if (e.key.toLowerCase() === 'f' && !ctrl) {
       if (e.shiftKey) native.cmd('camera.frame', { selected: true }).catch(() => {})
       else frame()
-    } else if (e.key.toLowerCase() === 'f' && !ctrl) {
-      if (e.shiftKey) app.viewer?.frameSelection()
-      else app.viewer?.fitCamera(undefined, true)
     } else if (e.key === 'g' && !ctrl) {
       app.setView({ grid: !app.settings.view.grid })
-    } else if (e.key === 'p' && !ctrl) {
-      app.setMode(app.mode === 'raster' ? 'pathtrace' : 'raster')
+    } else if (e.key === 'r' && !ctrl && native.base) {
+      pick(mode === 'rtx' ? 'raster' : 'rtx')
     } else if (e.key === 'Escape') {
-      if (app.pickingFocus) app.cancelPickFocus()
-      else app.select(null)
+      native.cmd('select', { node: null }).catch(() => {})
     }
   }
 </script>
@@ -98,70 +68,29 @@
 
   <button class="primary" onclick={openDialog} disabled={!!app.busy} title="Open a model or HDRI (Ctrl+O)">Open</button>
 
-  {#if inTauri}
-    <button onclick={() => (app.libraryOpen = !app.libraryOpen)} title="Browse installed packages, the DAZ library and samples, and install product archives">Library</button>
-  {/if}
+  <button onclick={() => (app.libraryOpen = !app.libraryOpen)} title="Browse installed packages, the DAZ library and samples, and install product archives">Library</button>
 
   <div class="sep"></div>
 
-  {#if app.settings.nativeViewport}
-    <div class="seg" role="group" aria-label="Renderer">
-      <button class:on={nativeMode === 'raster'} onclick={() => pickNative('raster')} disabled={!native.base} title="Real-time preview, rasterized by the renderer">Real-time</button>
-      <button class:on={nativeMode === 'rtx'} onclick={() => pickNative('rtx')} disabled={!native.base} title="Path traced by the renderer, with DLSS Ray Reconstruction">RTX</button>
-    </div>
-  {:else}
   <div class="seg" role="group" aria-label="Renderer">
-    <button class:on={!rtx.running && app.mode === 'raster'} onclick={() => pickRenderer('raster')} disabled={!!rtx.busy} title="Real-time view (P toggles with the path tracer)">Real-time</button>
-    <button class:on={!rtx.running && app.mode === 'pathtrace'} onclick={() => pickRenderer('pathtrace')} disabled={!app.viewer || !!rtx.busy} title="Progressive path tracing in the browser (P toggles)">Path trace</button>
-    {#if inTauri}
-      <button
-        class:on={rtx.running}
-        onclick={() => pickRenderer('rtx')}
-        disabled={!app.viewer || !!rtx.busy}
-        title={rtx.exe ? 'Native Vulkan path tracer with DLSS Ray Reconstruction' : 'Build native/vk_gltf_renderer first (see native/README.md)'}>RTX</button
-      >
-    {/if}
+    <button class:on={mode === 'raster'} onclick={() => pick('raster')} disabled={!native.base} title="Real-time preview, rasterized (R toggles)">Real-time</button>
+    <button class:on={mode === 'rtx'} onclick={() => pick('rtx')} disabled={!native.base} title="Path traced, with DLSS Ray Reconstruction while the view moves (R toggles)">RTX</button>
   </div>
-  {/if}
-
-  {#if inTauri}
-    <button
-      class:on={app.settings.nativeViewport}
-      onclick={toggleNative}
-      title="Native scene: the renderer loads, poses and draws the figure itself (the WebGPU viewer stays available to compare)">Native</button
-    >
-  {/if}
-
-  {#if app.mode === 'pathtrace' && !rtx.running && !app.settings.nativeViewport}
-    <button
-      onclick={() => {
-        app.ptPaused = !app.ptPaused
-        if (app.viewer) app.viewer.ptPaused = app.ptPaused
-      }}>{app.ptPaused ? 'Resume' : 'Pause'}</button
-    >
-  {/if}
-
-  {#if rtx.running}
-    <button onclick={() => rtx.reloadScene()} disabled={!!rtx.busy} title="Export and reload the whole scene (edits are mirrored live; use this after texture changes)">Reload RTX</button>
-  {/if}
 
   <div class="sep"></div>
 
-  <button onclick={frame} disabled={app.settings.nativeViewport ? !native.base : !app.model} title="Frame the model (F)">Frame</button>
-  <button onclick={saveImage} disabled={!app.viewer} title="Save the current frame as PNG (Ctrl+S)">Save image</button>
-  <button onclick={() => (app.exportOpen = true)} disabled={!app.viewer} title="Render an image at any resolution, or export the model as GLB (Ctrl+E)">Export…</button>
+  <button onclick={frame} disabled={!native.base} title="Frame the model (F)">Frame</button>
+  <button onclick={saveScreenshot} disabled={!native.base} title="Save the current frame as PNG (Ctrl+S)">Save image</button>
+  <button onclick={() => (app.exportOpen = true)} disabled={!native.base} title="Render an image at any resolution, or export the model as GLB (Ctrl+E)">Export…</button>
 
-  {#if inTauri}
-    <div class="sep"></div>
-    <button onclick={saveScene} disabled={!app.model || !!app.busy} title="Save the model, what it wears, dials, pose, edits, lighting, camera and render mode as a scene file (Ctrl+Shift+S)">Save scene…</button>
-    <button onclick={openSceneDialog} disabled={!app.viewer || !!app.busy} title="Open a scene file saved by Figure Viewer (.fvscene); Open and drag-drop take them too">Load scene…</button>
-  {/if}
+  <div class="sep"></div>
+  <button onclick={saveScene} disabled={!hasScene || !!app.busy} title="Save the model, what it wears, dials, pose, edits, lighting, camera and render mode as a scene file (Ctrl+Shift+S)">Save scene…</button>
+  <button onclick={openSceneDialog} disabled={!native.base || !!app.busy} title="Open a scene file saved by Figure Viewer (.fvscene); Open and drag-drop take them too">Load scene…</button>
 
   <div class="grow"></div>
-  {#if app.model}
-    <span class="muted model" title={app.model.name}>{app.model.name}</span>
+  {#if sceneName}
+    <span class="muted model" title={sceneName}>{sceneName}</span>
   {/if}
-  <span class="muted adapter" title={app.adapter}>{app.adapter}</span>
 </header>
 
 <style>
@@ -218,8 +147,7 @@
     color: white;
   }
 
-  .model,
-  .adapter {
+  .model {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

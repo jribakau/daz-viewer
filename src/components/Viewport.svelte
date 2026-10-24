@@ -1,223 +1,164 @@
 <script lang="ts">
+  // The viewport: the renderer's frame stream, with the pointer and wheel forwarded to it (it owns
+  // the camera), and files dropped on the window opened. Positions are in device pixels, as it
+  // renders; the frame is the viewport's size in device pixels, capped at the Render tab's
+  // Max resolution.
   import { onMount } from 'svelte'
   import { getCurrentWebview } from '@tauri-apps/api/webview'
-  import { Viewer } from '../lib/viewer/Viewer'
+  import { native } from '../lib/state/native.svelte'
   import { app } from '../lib/state/app.svelte'
-  import { inTauri } from '../lib/ipc'
-  import RtxView from './RtxView.svelte'
+  import { discoverSamples, loadDroppedPaths } from '../lib/actions'
   import ViewGizmo from './ViewGizmo.svelte'
-  import { rtx } from '../lib/rtx/rtx.svelte'
-  import { loadDroppedPaths, loadDataTransfer, loadHdri, discoverSamples, loadFromUrl, loadHdriUrl, applyTextureBudget } from '../lib/actions'
 
-  const gb = (b: number) => (b >= 2 ** 30 ? `${(b / 2 ** 30).toFixed(1)} GB` : `${Math.round(b / 2 ** 20)} MB`)
-
-  let canvas = $state<HTMLCanvasElement | null>(null)
+  let el = $state<HTMLDivElement | null>(null)
   let dragging = $state(false)
+  const hasScene = $derived(!!(native.topics.scene as { figure?: string } | undefined)?.figure)
+  const streamUrl = $derived(native.base ? native.url('/stream') : null)
+  const loading = $derived.by(() => {
+    const jobs = native.topics.jobs as Record<string, { label?: string; state?: string }> | undefined
+    return Object.values(jobs ?? {}).find((j) => j?.state === 'running')?.label ?? null
+  })
+
+  /** Device pixels per CSS pixel of the frame: the display's, or less where Max resolution caps the frame. */
+  let scale = $state(window.devicePixelRatio || 1)
+  function frameScale(cssW: number, cssH: number) {
+    const dpr = window.devicePixelRatio || 1
+    const cap = app.settings.rtxMaxPixels > 0 ? app.settings.rtxMaxPixels * 1e6 : Infinity
+    return Math.min(dpr, Math.sqrt(cap / Math.max(1, cssW * cssH)))
+  }
+
+  let measure = () => {}
+  // a new Max resolution resizes the frame
+  $effect(() => {
+    void app.settings.rtxMaxPixels
+    measure()
+  })
 
   onMount(() => {
-    let viewer: Viewer | null = null
+    let resizeTimer: ReturnType<typeof setTimeout> | undefined
     let unlisten: (() => void) | null = null
     let cancelled = false
-
-    Viewer.create(
-      canvas!,
-      {
-        onFrame: (s) => {
-          app.frame = s
-        },
-        onPathTrace: (s) => {
-          app.pt = { ...s }
-        },
-        onBuilding: (b) => {
-          app.building = b
-        },
-        onSelect: (m) => {
-          app.selected = m
-          if (m && app.tab === 'scene') app.bump()
-        },
-        onModeForced: (mode, reason) => {
-          app.mode = mode
-          app.pt = null
-          app.notify(reason, 'info')
-        },
-        onDeviceLost: (msg) => {
-          app.fatal = `${msg}. Reload the window (Ctrl+R) to recover.`
-        },
-      },
-      {
-        maxBounces: app.settings.ptMaxBounces,
-        targetSamples: app.settings.ptTargetSamples,
-        renderScale: app.settings.ptRenderScale,
-        denoise: app.settings.ptDenoise,
-      },
-    )
-      .then(async (v) => {
-        if (cancelled) return v.dispose()
-        viewer = v
-        app.viewer = v
-        app.adapter = v.adapterInfo
-        v.setRaster({ ...app.raster })
-        const { envName: _name, ...light } = app.lighting
-        v.setLighting(light)
-        v.setView(app.settings.view)
-        // the turntable starts off each session; everything else is as it was left
-        if (app.settings.camera.autoRotate) app.updateSettings({ camera: { ...app.settings.camera, autoRotate: false } })
-        v.setCamera(app.settings.camera)
-        await applyTextureBudget()
-        if (inTauri) {
-          if (app.settings.hdri) await loadHdri(app.settings.hdri)
-          discoverSamples().catch(() => {})
-        } else {
-          // dev/test hooks: ?load=…&library=…&hdri=…&mode=pathtrace
-          const q = new URLSearchParams(location.search)
-          if (q.get('hdri')) await loadHdriUrl(q.get('hdri')!)
-          if (q.get('load')) await loadFromUrl(q.get('load')!, q.get('library'))
-          if (q.get('mode') === 'pathtrace') app.setMode('pathtrace')
-        }
-        if (import.meta.env.DEV) (window as unknown as { __app: typeof app }).__app = app
-      })
-      .catch((e) => {
-        console.error(e)
-        app.fatal = (e as Error).message ?? String(e)
-      })
-
-    if (inTauri) {
-      getCurrentWebview()
-        .onDragDropEvent((e) => {
-          const p = e.payload
-          if (p.type === 'enter' || p.type === 'over') dragging = true
-          else if (p.type === 'leave') dragging = false
-          else if (p.type === 'drop') {
-            dragging = false
-            loadDroppedPaths(p.paths)
-          }
-        })
-        .then((u) => (cancelled ? u() : (unlisten = u)))
+    measure = () => {
+      if (!el) return
+      scale = frameScale(el.clientWidth, el.clientHeight)
+      const w = el.clientWidth * scale
+      const h = el.clientHeight * scale
+      if (!native.base) void native.start(w, h)
+      else {
+        clearTimeout(resizeTimer)
+        resizeTimer = setTimeout(() => native.resize(w, h), 150)
+      }
     }
-
+    const ro = new ResizeObserver(() => measure())
+    ro.observe(el!)
+    measure()
+    discoverSamples().catch(() => {})
+    // not passive: the wheel zooms the view, not the page
+    el!.addEventListener('wheel', wheel, { passive: false })
+    getCurrentWebview()
+      .onDragDropEvent((e) => {
+        const p = e.payload
+        if (p.type === 'enter' || p.type === 'over') dragging = true
+        else if (p.type === 'leave') dragging = false
+        else if (p.type === 'drop') {
+          dragging = false
+          void loadDroppedPaths(p.paths)
+        }
+      })
+      .then((u) => (cancelled ? u() : (unlisten = u)))
+    if (import.meta.env.DEV) Object.assign(window, { __app: app, __native: native })
     return () => {
       cancelled = true
       unlisten?.()
-      viewer?.dispose()
-      app.viewer = null
+      ro.disconnect()
+      clearTimeout(resizeTimer)
+      el?.removeEventListener('wheel', wheel)
     }
   })
 
-  function onDragOver(e: DragEvent) {
-    if (inTauri) return
-    e.preventDefault()
-    dragging = true
+  function at(e: PointerEvent | WheelEvent) {
+    const r = el!.getBoundingClientRect()
+    return { x: (e.clientX - r.left) * scale, y: (e.clientY - r.top) * scale, shift: e.shiftKey, ctrl: e.ctrlKey, alt: e.altKey }
   }
 
-  function onDrop(e: DragEvent) {
-    if (inTauri) return
-    e.preventDefault()
-    dragging = false
-    if (e.dataTransfer) loadDataTransfer(e.dataTransfer)
+  function down(e: PointerEvent) {
+    el!.setPointerCapture(e.pointerId)
+    native.sendInput({ t: 'down', b: e.button, ...at(e) })
   }
-
-  const progress = $derived(app.pt && app.pt.target > 0 ? Math.min(1, app.pt.samples / app.pt.target) : 0)
+  function move(e: PointerEvent) {
+    if (e.buttons) native.sendInput({ t: 'move', ...at(e) })
+  }
+  function up(e: PointerEvent) {
+    native.sendInput({ t: 'up', b: e.button, ...at(e) })
+  }
+  function wheel(e: WheelEvent) {
+    e.preventDefault()
+    // lines and pages to pixels, as a mouse notch is about 100
+    const scale = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 600 : 1
+    native.sendInput({ t: 'wheel', dy: e.deltaY * scale, ...at(e) })
+  }
 </script>
 
 <div
-  class="viewport"
+  class="host"
+  bind:this={el}
   role="application"
-  ondragover={onDragOver}
-  ondragleave={() => (dragging = false)}
-  ondrop={onDrop}
+  aria-label="3D viewport"
+  onpointerdown={down}
+  onpointermove={move}
+  onpointerup={up}
+  onpointercancel={up}
+  onlostpointercapture={() => native.sendInput({ t: 'leave' })}
+  oncontextmenu={(e) => e.preventDefault()}
+  ondblclick={() => native.cmd('camera.frame').catch(() => {})}
 >
-  <canvas bind:this={canvas} class:pick={app.pickingFocus}></canvas>
-  {#if inTauri}<RtxView />{/if}
-
-  {#if !app.model && !app.busy && !app.fatal}
-    <div class="hint">
-      <p>Drop a model here or use <b>Open</b></p>
-      <p class="muted">glTF / GLB · FBX (DAZ export) · OBJ · DAZ .duf · HDR / EXR environments</p>
-    </div>
+  {#if streamUrl}
+    <img class="frame" src={streamUrl} alt="" draggable="false" />
   {/if}
-
-  {#if dragging}
-    <div class="drop">Drop to load</div>
-  {/if}
-
-  {#if app.busy}
-    <div class="busy"><span class="spinner"></span>{app.busy}</div>
-  {/if}
-
-  {#if app.building}
-    <div class="busy"><span class="spinner"></span>Building path tracer scene</div>
-  {/if}
-
-  {#if app.mode === 'pathtrace' && app.pt}
-    <div class="pt">
-      <div class="pt-bar"><div style:width="{progress * 100}%"></div></div>
-      <div class="row">
-        <span>{app.pt.samples} / {app.pt.target} spp</span>
-        <span class="muted">{app.pt.seconds.toFixed(1)} s</span>
-        {#if app.pt.samplesPerSecond > 0}<span class="muted">{app.pt.samplesPerSecond.toFixed(0)} spp/s</span>{/if}
-        {#if app.pt.denoising}<span class="tag">denoising</span>{/if}
-        {#if app.pt.denoised}<span class="tag ok">denoised</span>{/if}
-        {#if app.ptPaused}<span class="tag">paused</span>{/if}
-      </div>
-    </div>
-  {/if}
-
-  {#if app.viewer && app.settings.view.gizmo && !app.fatal}
+  {#if native.base && app.settings.view.gizmo}
     <ViewGizmo />
   {/if}
-
-  {#if app.pickingFocus}
-    <div class="busy">Click the model where it should be sharp · Esc cancels</div>
-  {/if}
-
-  {#if app.settings.view.stats}
-    <div class="stats">
-      {#if rtx.running}
-        RTX · {!rtx.refining ? 'DLSS-RR' : app.settings.rtxRefineMode === 'dlss' ? `DLSS-RR · ${app.settings.rtxStillSamples} spp` : app.settings.rtxDenoise ? 'refining (OptiX)' : 'refining'}{#if rtx.stats} · {rtx.stats.fps.toFixed(0)} fps · {rtx.stats.width}×{rtx.stats.height}{/if}
-      {:else if app.frame.idle}
-        idle
-      {:else}
-        {app.frame.fps.toFixed(0)} fps{#if app.frame.gpuMs !== null} · GPU {app.frame.gpuMs.toFixed(1)} ms{/if} · CPU {app.frame.cpuMs.toFixed(1)} ms
-      {/if}
-      {#if app.model}· {app.model.stats.triangles.toLocaleString()} tris{/if}
-      {#if app.frame.textures.resident}
-        <br />textures {gb(app.frame.textures.resident)}{#if app.frame.textures.elsewhere}
-          + {gb(app.frame.textures.elsewhere)} in other renderers{/if} / {gb(app.frame.textures.budget)}{#if app.frame.textures.loading}
-          · loading {app.frame.textures.loading}{:else if app.frame.textures.below}
-          · {app.frame.textures.below} below screen quality{/if}
-      {/if}
+  {#if native.base && !hasScene && !loading && !app.busy}
+    <div class="hint">
+      <p>Drop a model here or use <b>Open</b> or the <b>Library</b></p>
+      <p class="muted">DAZ .duf · glTF / GLB · OBJ · HDR / EXR environments · .fvscene</p>
     </div>
   {/if}
-
-  {#if app.fatal}
-    <div class="fatal">
-      <h2>Renderer error</h2>
-      <p>{app.fatal}</p>
-      <p class="muted">This viewer needs WebGPU. On Windows it ships with the Microsoft Edge WebView2 Runtime; update it and your GPU driver, then restart.</p>
-    </div>
+  {#if dragging}
+    <div class="drop">Drop to open</div>
+  {/if}
+  {#if native.starting}
+    <div class="msg"><span class="spinner"></span>Starting the renderer</div>
+  {:else if loading || app.busy}
+    <div class="msg"><span class="spinner"></span>{loading ?? app.busy}</div>
+  {:else if native.error}
+    <div class="msg error">{native.error}</div>
   {/if}
 </div>
 
 <style>
-  .viewport {
+  .host {
     position: relative;
-    min-width: 0;
-    min-height: 0;
+    width: 100%;
+    height: 100%;
     overflow: hidden;
     background: #101215;
+    touch-action: none;
+    cursor: grab;
   }
 
-  canvas {
+  .host:active {
+    cursor: grabbing;
+  }
+
+  .frame {
     position: absolute;
     inset: 0;
     width: 100%;
     height: 100%;
     display: block;
-    outline: none;
-  }
-
-  canvas.pick {
-    cursor: crosshair;
+    pointer-events: none;
+    user-select: none;
   }
 
   .hint {
@@ -227,45 +168,50 @@
     place-content: center;
     text-align: center;
     pointer-events: none;
-    font-size: 15px;
-    gap: 2px;
+    color: var(--text);
   }
 
   .hint p {
-    margin: 4px;
+    margin: 4px 0;
   }
 
   .drop {
     position: absolute;
     inset: 12px;
-    border: 2px dashed var(--accent);
-    border-radius: 12px;
     display: grid;
     place-content: center;
-    font-size: 18px;
+    border: 2px dashed var(--accent);
+    border-radius: 10px;
     background: rgb(77 163 255 / 0.08);
+    color: var(--text);
+    font-size: 16px;
     pointer-events: none;
   }
 
-  .busy {
+  .msg {
     position: absolute;
-    top: 14px;
-    left: 50%;
-    transform: translateX(-50%);
+    left: 12px;
+    bottom: 12px;
     display: flex;
     align-items: center;
-    gap: 10px;
-    padding: 8px 14px;
-    background: rgb(20 22 26 / 0.92);
-    border: 1px solid var(--line);
-    border-radius: 999px;
-    pointer-events: none;
+    gap: 8px;
+    padding: 6px 10px;
+    border-radius: 6px;
+    background: rgb(0 0 0 / 0.6);
+    color: var(--text);
+    font-size: 12px;
+  }
+
+  .msg.error {
+    color: var(--error);
+    white-space: pre-wrap;
+    max-width: 70%;
   }
 
   .spinner {
-    width: 14px;
-    height: 14px;
-    border: 2px solid var(--line);
+    width: 12px;
+    height: 12px;
+    border: 2px solid rgb(255 255 255 / 0.25);
     border-top-color: var(--accent);
     border-radius: 50%;
     animation: spin 0.8s linear infinite;
@@ -275,77 +221,5 @@
     to {
       transform: rotate(360deg);
     }
-  }
-
-  .pt {
-    position: absolute;
-    left: 12px;
-    right: 12px;
-    bottom: 12px;
-    max-width: 520px;
-    padding: 8px 10px;
-    background: rgb(20 22 26 / 0.85);
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    display: grid;
-    gap: 6px;
-    font-variant-numeric: tabular-nums;
-    pointer-events: none;
-  }
-
-  .pt-bar {
-    height: 4px;
-    background: var(--line);
-    border-radius: 2px;
-    overflow: hidden;
-  }
-
-  .pt-bar div {
-    height: 100%;
-    background: var(--accent);
-    transition: width 0.3s;
-  }
-
-  .tag {
-    padding: 0 6px;
-    border-radius: 4px;
-    background: var(--panel-2);
-    color: var(--warn);
-  }
-
-  .tag.ok {
-    color: var(--ok);
-  }
-
-  .stats {
-    position: absolute;
-    top: 8px;
-    right: 10px;
-    color: var(--muted);
-    font-size: 11px;
-    font-variant-numeric: tabular-nums;
-    pointer-events: none;
-    text-shadow: 0 1px 2px #000;
-  }
-
-  .fatal {
-    position: absolute;
-    inset: 0;
-    display: grid;
-    place-content: center;
-    padding: 40px;
-    text-align: center;
-    background: #101215;
-    max-width: none;
-  }
-
-  .fatal h2 {
-    color: var(--error);
-    margin: 0 0 8px;
-  }
-
-  .fatal p {
-    max-width: 640px;
-    margin: 6px auto;
   }
 </style>

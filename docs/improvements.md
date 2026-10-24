@@ -1,5 +1,9 @@
 # Improvements: open, done, rejected
 
+> **Since the P7 cutover (2026-10-24, [native-scene.md](native-scene.md))** the three.js viewer, the
+> web path tracer, the RTX bridge and `pnpm bench` are deleted. Entries about them are history; the
+> renderer-side entries (materials, DLSS, OptiX, the texture cooker) still apply to the native scene.
+
 The backlog for loading speed, the real-time viewer, RTX mode and image quality: places where a
 library, a built-in feature or a rewrite would beat the current code, and upgrades that would
 improve the experience; what has been done and measured; what was looked at and turned down. First

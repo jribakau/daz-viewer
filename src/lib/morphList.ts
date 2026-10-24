@@ -1,7 +1,17 @@
 // The morph panel's list as flat rows, so a long list renders only what is in view (virtualGrid.ts,
 // one column): a group's heading, then its sliders. A figure has thousands of morphs.
 
-import type { MorphChannel } from './morphs/MorphSet'
+/** A morph dial as the renderer's morphs topic lists it. */
+export interface MorphChannel {
+  name: string
+  label: string
+  group: string
+  value: number
+  min: number
+  max: number
+  /** Driven by something else (joint correctives follow bone rotations); not shown as a dial. */
+  hidden?: boolean
+}
 
 export type MorphRow = { kind: 'group'; group: string; count: number } | { kind: 'morph'; ch: MorphChannel }
 

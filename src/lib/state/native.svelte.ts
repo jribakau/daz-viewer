@@ -13,6 +13,8 @@ import { app } from './app.svelte'
 import { contentDirs } from '../actions'
 import { mountRoots } from '../ipc'
 import { fromTopic, lightingPatch } from '../native/lighting'
+import { RtxQuality } from '../native/rtx'
+import type { RenderMode } from '../options'
 
 interface NativeStatus {
   exe: string | null
@@ -24,6 +26,9 @@ interface NativeStatus {
 }
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
+
+/** Commands that only read: they don't change the image, so they don't wake RTX from refining. */
+const READS = new Set(['camera.get', 'params.get', 'params.set', 'render.status', 'scene.state'])
 
 /** RFC 7386: the patch's keys replace the target's, null removes, objects merge recursively. */
 export function mergePatch(target: Json, patch: Json): Json {
@@ -56,6 +61,16 @@ class NativeClient {
   /** A `lighting.set` is queued or on its way; the topic isn't copied back meanwhile, so a slider doesn't jump back to a value it just left. */
   private lightingSending = false
   private flushing: Promise<void> | null = null
+  /** The render mode last published, to notice entering and leaving RTX. */
+  private mode: RenderMode = 'raster'
+  /** RTX quality: the Render tab's settings and the refine switch (native/rtx.ts). */
+  readonly rtx = new RtxQuality({
+    set: (values) => this.cmd('params.set', { values }),
+    rtx: () => this.mode === 'rtx',
+    playing: () => !!(this.topics.animation as { playing?: boolean } | undefined)?.playing,
+    settings: () => app.settings,
+    raster: () => app.raster,
+  })
 
   /** An environment image is decoding in the renderer. */
   get envLoading(): boolean {
@@ -94,6 +109,8 @@ class NativeClient {
   }
 
   async stop() {
+    this.rtx.stop()
+    this.mode = 'raster'
     this.events?.close()
     this.events = null
     this.base = this.token = null
@@ -160,9 +177,15 @@ class NativeClient {
     if (values) app.syncLighting(values)
   }
 
+  /** Real-time or RTX, with the Render tab's skin model for RTX. */
+  async setMode(mode: RenderMode) {
+    await this.cmd('render.mode', { mode, skin: app.settings.rtxSkinMode })
+  }
+
   /** Runs a command; throws with the renderer's message when it fails. */
   async cmd<T = Json>(name: string, args: Record<string, unknown> = {}): Promise<T> {
     if (!this.base) throw new Error('The renderer is not running')
+    if (!READS.has(name)) this.rtx.touch()
     // text/plain posts without a CORS preflight
     const res = await fetch(this.url('/cmd'), { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ id: this.nextId++, cmd: name, args }) })
     const answer = (await res.json()) as { ok: boolean; result?: T; error?: string }
@@ -187,6 +210,7 @@ class NativeClient {
   /** Queues a viewport input event; the queue goes out once per animation frame. */
   sendInput(event: Record<string, unknown>) {
     if (!this.base) return
+    this.rtx.touch()
     this.input.push(event)
     if (this.inputScheduled) return
     this.inputScheduled = true
@@ -213,8 +237,18 @@ class NativeClient {
       this.topics[e.topic] = e.kind === 'snapshot' ? e.data : mergePatch(this.topics[e.topic] ?? null, e.data)
       if (e.topic === 'notices' && e.kind === 'patch') this.announce(e.data)
       else if (e.topic === 'lighting') this.syncLighting()
+      else if (e.topic === 'render') this.modeChanged()
     }
     this.events = es
+  }
+
+  /** Entering RTX sets its quality up; leaving it stops the refine countdown. */
+  private modeChanged() {
+    const mode: RenderMode = (this.topics.render as { mode?: string } | undefined)?.mode === 'rtx' ? 'rtx' : 'raster'
+    if (mode === this.mode) return
+    this.mode = mode
+    if (mode === 'rtx') void this.rtx.start()
+    else this.rtx.stop()
   }
 
   /** New notices from the renderer, as the app's own. */

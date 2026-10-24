@@ -2,15 +2,13 @@
   import { untrack } from 'svelte'
   import { app } from '../lib/state/app.svelte'
   import { morphUi } from '../lib/state/morphUi.svelte'
-  import { morphRows } from '../lib/morphList'
+  import { morphRows, type MorphChannel } from '../lib/morphList'
   import { native } from '../lib/state/native.svelte'
-  import type { MorphChannel } from '../lib/morphs/MorphSet'
   import { gridWindow } from './virtualGrid'
   import Slider from './Slider.svelte'
   import { frameBatch } from '../lib/frameBatch'
-  import { traceInput, traceMorphed } from '../lib/rtx/trace'
 
-  // What the list and the sliders talk to: the three.js morph set, or the renderer's morphs topic.
+  // What the list and the sliders talk to: the renderer's morphs topic.
   interface MorphSource {
     channels: readonly MorphChannel[]
     weightOf(name: string): number
@@ -63,17 +61,7 @@
 
   const source = $derived.by((): MorphSource | null => {
     void tick
-    void app.version
-    if (app.settings.nativeViewport) return nativeSource()
-    const set = app.model?.morphs
-    if (!set) return null
-    return {
-      channels: set.channels,
-      weightOf: (n) => set.weightOf(n),
-      get: (n) => set.get(n),
-      setMany: (latest) => set.setMany(latest),
-      resetAll: () => set.resetAll(),
-    }
+    return nativeSource()
   })
 
   const rows = $derived(source ? morphRows(source.channels, (n) => source.weightOf(n), morphUi) : [])
@@ -135,14 +123,12 @@
   // slider events arrive faster than frames: the newest value of each morph is applied once per frame
   const pending = frameBatch<number>((latest) => {
     source?.setMany(latest)
-    traceMorphed()
     tick++
   })
   // a value still waiting when the panel closes (a tab change) is applied, not lost
   $effect(() => () => pending.flush())
 
   function set(name: string, v: number) {
-    traceInput()
     pending.push(name, v)
   }
 </script>
@@ -151,7 +137,7 @@
   {#if !source}
     <div class="empty">No model loaded.</div>
   {:else if total.all === 0}
-    <div class="empty">This model has no morph targets.<br /><span class="muted">DAZ FBX exports only include morphs selected in the exporter's Morphs tab.</span></div>
+    <div class="empty">This model has no morph dials.</div>
   {:else}
     <div class="section sticky">
       <input type="search" placeholder="Search {total.all} morphs" bind:value={morphUi.filter} />

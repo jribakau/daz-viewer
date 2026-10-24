@@ -1,7 +1,7 @@
 // The scene file (.fvscene) on the native path: the renderer owns the figure, so what it knows (how
 // the figure was opened, what it wears, dials, pose, material edits) comes from `scene.state`, and
 // the app adds what it holds itself (lighting, Render tab options, camera, render mode). The file
-// has the same shape the TypeScript viewer writes, so either can open the other's.
+// keeps the shape the TypeScript viewer wrote, so its files still open.
 
 import { app } from '../state/app.svelte'
 import { native } from '../state/native.svelte'
@@ -46,7 +46,6 @@ export async function nativeScene(): Promise<SceneFile | null> {
       fStop: c.fStop,
       focusMode: c.focusMode,
       focusDistance: c.focusDistance,
-      apertureBlades: c.apertureBlades,
     },
     render: { mode: render?.mode === 'rtx' ? 'rtx' : 'raster', rtxSkinMode: app.settings.rtxSkinMode },
     animation: { clip: null, time: 0, speed: 1, loop: true },
@@ -74,12 +73,15 @@ export async function applyNativeScene(scene: SceneFile, load: (args: { path: st
     app.updateSettings({ hdri: hdri ?? null })
     app.setLighting(rest)
   }
-  if (scene.raster) app.setRaster(scene.raster)
+  if (scene.raster) {
+    // files from the TypeScript viewer carry its own options too (ao, taa, floor); the renderer takes these
+    const { shadows, ground, shadowSize, contactHardening, toneMap, exposure } = scene.raster
+    app.setRaster(Object.fromEntries(Object.entries({ shadows, ground, shadowSize, contactHardening, toneMap, exposure }).filter(([, v]) => v !== undefined)))
+  }
   const c = scene.camera
   if (c) {
-    app.setCamera({ focalLength: c.focalLength, dof: c.dof, fStop: c.fStop, focusMode: c.focusMode, focusDistance: c.focusDistance, apertureBlades: c.apertureBlades })
+    app.setCamera({ focalLength: c.focalLength, dof: c.dof, fStop: c.fStop, focusMode: c.focusMode, focusDistance: c.focusDistance })
     await native.cmd('camera.goto', { position: c.position, target: c.target, focalLength: c.focalLength })
   }
-  const mode = scene.render?.mode === 'rtx' ? 'rtx' : 'raster'
-  await native.cmd('render.mode', { mode })
+  await native.setMode(scene.render?.mode === 'rtx' ? 'rtx' : 'raster')
 }

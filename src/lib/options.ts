@@ -1,55 +1,99 @@
-// Viewport and camera settings shared by the Viewer, the settings file and the View tab.
+// What the panels set and the settings file keeps: the Light tab, the Render tab's real-time
+// options, the View tab's display and lens. The renderer takes them through `lighting.set`,
+// `view.set` and `camera.set` (native/lighting.ts, state/native.svelte.ts).
+
+export type BackgroundMode = 'environment' | 'blurred' | 'color'
+/** Where the environment comes from: the built-in studio, an HDRI, the physical sky, a plain colour or none. */
+export type EnvSource = 'studio' | 'hdr' | 'sky' | 'plain' | 'none'
+
+export interface LightingState {
+  envSource: EnvSource
+  envName: string
+  /** The plain-colour environment. */
+  plainColor: string
+  envIntensity: number
+  envRotation: number // degrees
+  background: BackgroundMode
+  backgroundColor: string
+  backgroundBlur: number
+  sunEnabled: boolean
+  sunIntensity: number
+  sunAzimuth: number // degrees
+  sunElevation: number // degrees
+  sunColor: string
+  sunShadowSoftness: number
+}
+
+export const defaultLighting: LightingState = {
+  envSource: 'studio',
+  envName: 'Studio (built-in)',
+  plainColor: '#808080',
+  envIntensity: 1,
+  envRotation: 0,
+  background: 'blurred',
+  backgroundColor: '#2a2d33',
+  backgroundBlur: 0.35,
+  sunEnabled: true,
+  sunIntensity: 2.2,
+  sunAzimuth: 35,
+  sunElevation: 50,
+  sunColor: '#fff4e6',
+  sunShadowSoftness: 3,
+}
+
+/** The renderer's two views: its rasterizer (Real-time) and its path tracer (RTX). */
+export type RenderMode = 'raster' | 'rtx'
+export type ToneMap = 'aces' | 'agx' | 'neutral' | 'filmic'
+
+export interface RasterOptions {
+  shadows: boolean
+  /** Under the figures: a lit floor, a shadow catcher over the background, or none. */
+  ground: 'floor' | 'catcher' | 'off'
+  /** The sun's shadow map, in texels. */
+  shadowSize: number
+  /** Shadow penumbrae widen away from the occluder. */
+  contactHardening: boolean
+  toneMap: ToneMap
+  exposure: number
+}
+
+export const defaultRaster: RasterOptions = {
+  shadows: true,
+  ground: 'floor',
+  shadowSize: 4096,
+  contactHardening: true,
+  toneMap: 'aces',
+  exposure: 1,
+}
 
 export type DisplayMode = 'shaded' | 'clay' | 'wireframe' | 'normals'
 
 export type ViewName = 'front' | 'back' | 'left' | 'right' | 'top' | 'bottom' | 'threeQuarter'
 
 export interface ViewOptions {
-  /** How the real-time view draws surfaces. Path tracing and RTX always render shaded. */
+  /** How the real-time view draws surfaces. RTX always renders shaded. */
   display: DisplayMode
   grid: boolean
   /** Axis gizmo in the viewport corner (UI only). */
   gizmo: boolean
-  /** Frame rate and triangle count overlay (UI only). */
-  stats: boolean
-  /** Box around the selected mesh. */
-  selectionBox: boolean
-  /** Render resolution as a multiple of CSS pixels; 0 = device pixels, capped at 2. */
-  pixelRatio: number
-  /** Stop drawing once the view has been still for a moment. */
-  idle: boolean
 }
 
 export const defaultView: ViewOptions = {
   display: 'shaded',
   grid: false,
   gizmo: true,
-  stats: true,
-  selectionBox: true,
-  pixelRatio: 0,
-  idle: true,
 }
 
 export interface CameraOptions {
-  /** Lens focal length in mm, with a 35 mm film gauge across the viewport's long edge (three's convention). */
+  /** Lens focal length in mm, with a 35 mm film gauge across the viewport's long edge. */
   focalLength: number
-  /** Depth of field in the path tracer and the RTX renderer. */
+  /** Depth of field in RTX. */
   dof: boolean
   fStop: number
   /** 'target' keeps the orbit target in focus; 'manual' uses `focusDistance`. */
   focusMode: 'target' | 'manual'
   /** Metres from the camera, for manual focus. */
   focusDistance: number
-  /** 0 = round aperture, otherwise the blade count (path tracer only). */
-  apertureBlades: number
-  rotateSpeed: number
-  zoomSpeed: number
-  panSpeed: number
-  damping: boolean
-  zoomToCursor: boolean
-  autoRotate: boolean
-  /** Turntable speed in OrbitControls units: 2 = one turn every 30 s. */
-  autoRotateSpeed: number
 }
 
 export const defaultCamera: CameraOptions = {
@@ -58,14 +102,6 @@ export const defaultCamera: CameraOptions = {
   fStop: 2.8,
   focusMode: 'target',
   focusDistance: 3,
-  apertureBlades: 0,
-  rotateSpeed: 1,
-  zoomSpeed: 1,
-  panSpeed: 1,
-  damping: true,
-  zoomToCursor: false,
-  autoRotate: false,
-  autoRotateSpeed: 2,
 }
 
 export interface CameraBookmark {
@@ -75,23 +111,11 @@ export interface CameraBookmark {
   focalLength: number
 }
 
-/** Camera direction from the target for each named view. Figures face +Z. */
-export const VIEW_DIRECTIONS: Record<ViewName, [number, number, number]> = {
-  front: [0, 0, 1],
-  back: [0, 0, -1],
-  right: [1, 0, 0],
-  left: [-1, 0, 0],
-  // a hair off the pole: looking straight down the up axis leaves the orbit undefined
-  top: [0, 1, 1e-4],
-  bottom: [0, -1, 1e-4],
-  threeQuarter: [0.35, 0.18, 1],
-}
-
 type Vec3 = readonly [number, number, number]
 
 /**
  * A camera's orientation as an [x, y, z, w] quaternion, from where it is, what it looks at and its
- * up: three's Matrix4.lookAt (a camera looks down its -Z) and Quaternion.setFromRotationMatrix.
+ * up (a camera looks down its -Z).
  */
 export function quatFromLookAt(position: Vec3, target: Vec3, up: Vec3): [number, number, number, number] {
   const sub = (a: Vec3, b: Vec3): [number, number, number] => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
@@ -137,7 +161,7 @@ export function quatFromLookAt(position: Vec3, target: Vec3, up: Vec3): [number,
 
 /** Vertical field of view in degrees for a focal length, given the viewport aspect (w / h). */
 export function fovForFocalLength(mm: number, aspect: number): number {
-  // three's PerspectiveCamera.setFocalLength with filmGauge 35 mm fitted to the long edge
+  // a 35 mm film gauge fitted to the long edge
   const filmHeight = 35 / Math.max(aspect, 1)
   return (2 * Math.atan(filmHeight / 2 / mm) * 180) / Math.PI
 }

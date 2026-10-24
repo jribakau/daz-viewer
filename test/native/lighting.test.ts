@@ -3,39 +3,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { fromTopic, lightingPatch, savedLighting, type LightingTopic } from '../../src/lib/native/lighting'
-import type { LightingState } from '../../src/lib/viewer/Lighting'
-import type { RasterOptions } from '../../src/lib/viewer/Viewer'
-
-// the viewer's defaults, written out: importing them would load three and the denoiser
-const defaultLighting: LightingState = {
-  envSource: 'studio',
-  envName: 'Studio (built-in)',
-  plainColor: '#808080',
-  envIntensity: 1,
-  envRotation: 0,
-  background: 'blurred',
-  backgroundColor: '#2a2d33',
-  backgroundBlur: 0.35,
-  sunEnabled: true,
-  sunIntensity: 2.2,
-  sunAzimuth: 35,
-  sunElevation: 50,
-  sunColor: '#fff4e6',
-  sunShadowSoftness: 3,
-}
-const defaultRaster: RasterOptions = {
-  ao: true,
-  aoRadius: 0.35,
-  aoIntensity: 1,
-  taa: true,
-  shadows: true,
-  floor: true,
-  ground: 'floor',
-  shadowSize: 4096,
-  contactHardening: true,
-  toneMap: 'aces',
-  exposure: 1,
-}
+import { defaultLighting, defaultRaster, type LightingState, type RasterOptions } from '../../src/lib/options'
 
 /** What the renderer publishes after applying `patch` to its defaults (fv_lighting.cpp's toJson). */
 function topicAfter(patch: ReturnType<typeof lightingPatch>, extra: Partial<LightingTopic['env']> = {}): LightingTopic {
@@ -68,7 +36,7 @@ describe('native lighting mapping', () => {
     sunElevation: 12,
     sunShadowSoftness: 6,
   }
-  const raster: RasterOptions = { ...defaultRaster, shadows: false, ground: 'catcher', floor: true, shadowSize: 2048, contactHardening: false, toneMap: 'agx', exposure: 1.3 }
+  const raster: RasterOptions = { ...defaultRaster, shadows: false, ground: 'catcher', shadowSize: 2048, contactHardening: false, toneMap: 'agx', exposure: 1.3 }
 
   it('sends what the panel shows, in its units', () => {
     const p = lightingPatch(light, raster, 'C:/hdri/studio_small.hdr')
@@ -116,9 +84,9 @@ describe('native lighting mapping', () => {
     expect(fromTopic(topicAfter(lightingPatch({ ...defaultLighting, envSource: 'sky' }, defaultRaster, null)))!.hdri).toBeUndefined()
   })
 
-  it('keeps the floor checkbox in step with the ground', () => {
+  it('reads the ground back', () => {
     const v = fromTopic(topicAfter(lightingPatch(defaultLighting, { ...defaultRaster, ground: 'off' }, null)))!
-    expect(v.raster).toMatchObject({ ground: 'off', floor: false })
+    expect(v.raster).toMatchObject({ ground: 'off' })
   })
 
   it('ignores what is not a lighting topic', () => {
@@ -130,6 +98,6 @@ describe('native lighting mapping', () => {
     const s = savedLighting(light, raster)
     expect(s.light).not.toHaveProperty('envName')
     expect(s.light.envRotation).toBe(-75)
-    expect(s.raster).toEqual({ shadows: false, floor: true, ground: 'catcher', shadowSize: 2048, contactHardening: false, toneMap: 'agx', exposure: 1.3 })
+    expect(s.raster).toEqual({ shadows: false, ground: 'catcher', shadowSize: 2048, contactHardening: false, toneMap: 'agx', exposure: 1.3 })
   })
 })

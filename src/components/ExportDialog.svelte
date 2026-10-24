@@ -1,10 +1,9 @@
 <script lang="ts">
-  // Export: an image at any resolution from the current renderer, or the model as GLB.
+  // Export: an image at any resolution from the renderer, in the mode it is in, or the model as GLB.
   import { app } from '../lib/state/app.svelte'
-  import Slider from './Slider.svelte'
-  import { rtx } from '../lib/rtx/rtx.svelte'
-  import { inTauri, type ExportImageSettings } from '../lib/ipc'
-  import { saveBlob, saveRtxImage, exportModel, exportBaseName, timestamp, exportNativeImage } from '../lib/actions'
+  import { native } from '../lib/state/native.svelte'
+  import type { ExportImageSettings } from '../lib/ipc'
+  import { exportModel, exportNativeImage } from '../lib/actions'
 
   type Tab = 'image' | 'model'
   let tab = $state<Tab>('image')
@@ -20,44 +19,32 @@
     { label: 'Story 9:16 1080 × 1920', w: 1080, h: 1920 },
     { label: 'Poster 2:3 3000 × 4500', w: 3000, h: 4500 },
   ]
+  // the renderer writes PNG and JPEG itself
   const FORMATS = [
-    { id: 'png', label: 'PNG (lossless)', mime: 'image/png', ext: 'png' },
-    { id: 'jpeg', label: 'JPEG', mime: 'image/jpeg', ext: 'jpg' },
-    { id: 'webp', label: 'WebP', mime: 'image/webp', ext: 'webp' },
+    { id: 'png', label: 'PNG (lossless)' },
+    { id: 'jpeg', label: 'JPEG' },
   ] as const
+  /** The largest side the renderer's frame takes. */
+  const MAX_SIZE = 8192
 
-  const viewportSize = () => {
-    const c = app.viewer?.canvas
-    return { w: c?.width ?? 1920, h: c?.height ?? 1080 }
-  }
+  const viewportSize = () => ({ w: native.size.width || 1920, h: native.size.height || 1080 })
 
   const saved = app.settings.exportImage
   let width = $state(saved.width || viewportSize().w)
   let height = $state(saved.height || viewportSize().h)
   let useViewport = $state(saved.width === 0)
-  let format = $state<ExportImageSettings['format']>(saved.format)
-  let quality = $state(saved.quality)
+  let format = $state<ExportImageSettings['format']>(saved.format === 'jpeg' ? 'jpeg' : 'png')
+  const quality = saved.quality
   let lockAspect = $state(true)
 
   let running = $state(false)
-  let progress = $state(0)
   let label = $state('')
-  let controller: AbortController | null = null
 
-  const maxSize = $derived(app.viewer?.maxImageSize ?? 8192)
   const size = $derived(useViewport ? viewportSize() : { w: width, h: height })
   const megapixels = $derived((size.w * size.h) / 1e6)
   const preset = $derived(useViewport ? 'Viewport size' : (PRESETS.find((p) => p.w === width && p.h === height)?.label ?? 'Custom'))
-  const tooBig = $derived(size.w > maxSize || size.h > maxSize)
-  const formats = $derived(app.settings.nativeViewport ? FORMATS.filter((f) => f.id !== 'webp') : FORMATS)
-  const fmt = $derived(FORMATS.find((f) => f.id === format)!)
-  const how = $derived(
-    app.settings.nativeViewport
-      ? 'The renderer saves its frame at this size, in the mode it is in (a path-traced still is left to refine first).'
-      : app.mode === 'pathtrace'
-      ? `Path traced to ${app.settings.ptTargetSamples} samples${app.settings.ptDenoise ? ', then denoised' : ''}. Large images take longer: the time grows with the pixel count.`
-      : 'Real-time renderer, with temporal anti-aliasing settled over 48 frames.',
-  )
+  const tooBig = $derived(size.w > MAX_SIZE || size.h > MAX_SIZE)
+  const scene = $derived(native.topics.scene as { figure?: string; name?: string; stats?: { meshes: number; triangles: number; materials: number; bones: number } } | undefined)
 
   function pickPreset(name: string) {
     const p = PRESETS.find((x) => x.label === name)
@@ -88,13 +75,12 @@
     app.exportOpen = false
   }
 
-  // the renderer saves PNG or JPEG itself, at the frame's size
-  async function renderNativeImage() {
+  async function renderImage() {
     if (running) return
-    const { w, h } = size
-    app.updateSettings({ exportImage: { width: useViewport ? 0 : width, height: useViewport ? 0 : height, format: format === 'webp' ? 'png' : format, quality } })
+    const w = Math.min(MAX_SIZE, size.w)
+    const h = Math.min(MAX_SIZE, size.h)
+    app.updateSettings({ exportImage: { width: useViewport ? 0 : width, height: useViewport ? 0 : height, format, quality } })
     running = true
-    progress = 0
     label = 'Starting'
     try {
       const file = await exportNativeImage({ width: w, height: h, format: format === 'jpeg' ? 'jpeg' : 'png' }, (l) => (label = l))
@@ -109,58 +95,13 @@
     }
   }
 
-  async function renderImage() {
-    if (app.settings.nativeViewport) return renderNativeImage()
-    const viewer = app.viewer
-    if (!viewer || running) return
-    app.updateSettings({ exportImage: { width: useViewport ? 0 : width, height: useViewport ? 0 : height, format, quality } })
-    running = true
-    progress = 0
-    label = 'Starting'
-    controller = new AbortController()
-    const { w, h } = size
-    try {
-      const blob = await viewer.renderImage({
-        width: w,
-        height: h,
-        type: fmt.mime,
-        quality,
-        signal: controller.signal,
-        onProgress: (f, l) => {
-          progress = f
-          label = l
-        },
-      })
-      running = false
-      const name = `${exportBaseName()}-${w}x${h}-${timestamp()}.${fmt.ext}`
-      const file = await saveBlob(blob, name, { name: fmt.label, extensions: [fmt.ext] }, 'Save image')
-      if (file) {
-        app.notify(`Saved ${file} (${w} × ${h})`)
-        app.exportOpen = false
-      }
-    } catch (e) {
-      if ((e as Error).name !== 'AbortError') app.notify(`Image export failed: ${(e as Error).message ?? e}`, 'error', 10000)
-    } finally {
-      running = false
-      controller = null
-    }
-  }
-
-  async function saveRtx() {
-    app.exportOpen = false
-    await saveRtxImage()
-  }
-
   async function saveModel() {
     app.exportOpen = false
     await exportModel()
   }
 
   function onKey(e: KeyboardEvent) {
-    if (e.key === 'Escape') {
-      if (running) controller?.abort()
-      else close()
-    }
+    if (e.key === 'Escape') close()
   }
 </script>
 
@@ -180,14 +121,6 @@
 
     {#if tab === 'image'}
       <div class="body">
-        {#if rtx.running}
-          <p>The RTX renderer is showing. Its frame is saved at the size it renders ({rtx.stats ? `${rtx.stats.width} × ${rtx.stats.height}` : 'the viewport size'}), with refining and denoising as set in the Render tab.</p>
-          <p class="muted small">To render at another size, exit RTX and export from the real-time view or the path tracer.</p>
-          <div class="actions">
-            <button onclick={close}>Cancel</button>
-            <button class="primary" onclick={saveRtx} disabled={!inTauri}>Save RTX frame…</button>
-          </div>
-        {:else}
           <label class="field">
             <span>Size</span>
             <select value={preset} onchange={(e) => pickPreset(e.currentTarget.value)} disabled={running}>
@@ -199,49 +132,42 @@
           <div class="field">
             <span>Width × height</span>
             <div class="row dims">
-              <input type="number" min="16" max={maxSize} value={size.w} onchange={(e) => setWidth(+e.currentTarget.value)} disabled={running} aria-label="Width" />
+              <input type="number" min="16" max={MAX_SIZE} value={size.w} onchange={(e) => setWidth(+e.currentTarget.value)} disabled={running} aria-label="Width" />
               <span class="muted">×</span>
-              <input type="number" min="16" max={maxSize} value={size.h} onchange={(e) => setHeight(+e.currentTarget.value)} disabled={running} aria-label="Height" />
+              <input type="number" min="16" max={MAX_SIZE} value={size.h} onchange={(e) => setHeight(+e.currentTarget.value)} disabled={running} aria-label="Height" />
             </div>
             <label class="lock" title="Keep the aspect ratio when editing one side"><input type="checkbox" bind:checked={lockAspect} disabled={running} /> Lock</label>
           </div>
           <label class="field">
             <span>Format</span>
             <select bind:value={format} disabled={running}>
-              {#each formats as f (f.id)}<option value={f.id}>{f.label}</option>{/each}
+              {#each FORMATS as f (f.id)}<option value={f.id}>{f.label}</option>{/each}
             </select>
             <span></span>
           </label>
-          {#if format !== 'png'}
-            <Slider label="Quality" value={Math.round(quality * 100)} min={50} max={100} step={1} digits={0} disabled={running} oninput={(v) => (quality = v / 100)} />
-          {/if}
 
-          <p class="muted small">{how} The framing follows the image's aspect ratio around the current camera; the grid and selection box are left out. {megapixels.toFixed(1)} MP.</p>
-          {#if tooBig}<p class="warn small">This GPU renders at most {maxSize} pixels per side; the image will be clamped.</p>{/if}
+          <p class="muted small">The renderer saves its frame at this size, in the mode it is in (an RTX still is left to refine first). The framing follows the image's aspect ratio around the current camera. {megapixels.toFixed(1)} MP.</p>
+          {#if tooBig}<p class="warn small">The renderer takes at most {MAX_SIZE} pixels per side; the image will be clamped.</p>{/if}
 
           {#if running}
             <div class="progress">
-              <div class="bar"><div style:width="{Math.round(progress * 100)}%"></div></div>
-              <span class="muted small">{label}</span>
+              <span class="muted small">{label}…</span>
             </div>
           {/if}
 
           <div class="actions">
-            {#if running}
-              <button onclick={() => controller?.abort()}>Cancel render</button>
-            {:else}
-              <button onclick={close}>Cancel</button>
-              <button class="primary" onclick={renderImage} disabled={!app.viewer || app.building}>Render and save…</button>
-            {/if}
+            <button onclick={close} disabled={running}>Cancel</button>
+            <button class="primary" onclick={renderImage} disabled={!native.base || running}>Render and save…</button>
           </div>
-        {/if}
       </div>
     {:else}
       <div class="body">
-        {#if app.model}
-          {@const s = app.model.stats}
-          <p>Saves <b>{app.model.name}</b> as a binary glTF (.glb) as it looks now: current pose, morphs and material settings, with its skeleton, skin weights and animation clips, so it can be posed further in Blender or another tool.</p>
-          <p class="muted small">{s.meshes} meshes · {s.triangles.toLocaleString()} triangles · {s.materials} materials · {s.textures} textures · {s.bones} bones. Textures are embedded at up to {app.settings.maxTextureSize} px (Render tab › Max texture size). Hidden objects and toon outline shells are left out.</p>
+        {#if scene?.figure}
+          <p>Saves <b>{scene.name}</b> as a binary glTF (.glb) as it looks now: current pose, morphs and material settings, with its skeleton and skin weights, so it can be posed further in Blender or another tool.</p>
+          {#if scene.stats}
+            {@const s = scene.stats}
+            <p class="muted small">{s.meshes} meshes · {s.triangles.toLocaleString()} triangles · {s.materials} materials · {s.bones} bones. Textures are embedded as PNG. Hidden objects are left out.</p>
+          {/if}
           <div class="actions">
             <button onclick={close}>Cancel</button>
             <button class="primary" onclick={saveModel} disabled={!!app.busy}>Export GLB…</button>
@@ -340,19 +266,6 @@
     display: grid;
     gap: 6px;
     margin-top: 6px;
-  }
-
-  .bar {
-    height: 4px;
-    background: var(--line);
-    border-radius: 2px;
-    overflow: hidden;
-  }
-
-  .bar div {
-    height: 100%;
-    background: var(--accent);
-    transition: width 0.2s;
   }
 
   .actions {

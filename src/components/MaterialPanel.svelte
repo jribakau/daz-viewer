@@ -1,220 +1,160 @@
 <script lang="ts">
-  import * as THREE from 'three/webgpu'
-  import { app } from '../lib/state/app.svelte'
-  import { edits } from '../lib/state/edits'
+  // The loaded figure's surfaces as the renderer published them (the "materials" topic). A change
+  // goes back as `material.set`: the renderer lowers the surface to glTF again, so Real-time and RTX
+  // both follow. Values a person changed are marked, and "Reset" returns a surface to what DAZ says.
+  import { native } from '../lib/state/native.svelte'
   import Slider from './Slider.svelte'
-  import { isSkin, readSkin, writeSkin, createSkinMaterial, type SkinParams } from '../lib/materials/skin'
-  import { materialTextures } from '../lib/viewer/Textures'
-  import { shadowKey } from '../lib/viewer/shadows'
-  import { surfaceOf } from '../lib/materials/surface'
-  import { inspectorValues, recordEdits } from '../lib/materials/edits'
 
-  type PM = THREE.MeshPhysicalMaterial
+  interface Values {
+    color: string
+    roughness: number
+    metalness: number
+    opacity: number
+    alphaMode: 'opaque' | 'cutout' | 'blend'
+    doubleSided: boolean
+    normalStrength?: number
+    bumpStrength?: number
+    specular: number
+    clearcoat: number
+    clearcoatRoughness: number
+    emissive: string
+    emissiveIntensity: number
+  }
+  interface Item {
+    name: string
+    kind: string
+    shader: string
+    meshes: number[]
+    textures: { label: string; file: string }[]
+    values: Values
+    edited: string[]
+    translucency?: number
+  }
+  interface Selection {
+    mesh?: number
+  }
 
-  let tick = $state(0)
-  let pickedUuid = $state<string | null>(null)
-  let allSkin = $state(true)
+  const items = $derived(((native.topics.materials as { items?: Record<string, Item> } | undefined)?.items ?? {}) as Record<string, Item>)
+  const list = $derived(
+    Object.entries(items)
+      .map(([id, m]) => ({ id, m }))
+      .sort((a, b) => a.m.name.localeCompare(b.m.name)),
+  )
+  const selection = $derived(native.topics.selection as Selection | undefined)
 
-  const materials = $derived.by(() => {
-    void app.version
-    const set = new Map<string, THREE.Material>()
-    app.model?.root.traverse((o) => {
-      const mesh = o as THREE.Mesh
-      if (!mesh.isMesh) return
-      ;(Array.isArray(mesh.material) ? mesh.material : [mesh.material]).forEach((m) => m && set.set(m.uuid, m))
-    })
-    return [...set.values()].sort((a, b) => a.name.localeCompare(b.name))
-  })
-
-  const selectedMats = $derived.by(() => {
-    const mesh = app.selected
-    if (!mesh) return [] as THREE.Material[]
-    return Array.isArray(mesh.material) ? mesh.material : [mesh.material]
-  })
-
-  // selecting a mesh in the viewport picks its first material
+  let picked = $state<string | null>(null)
+  // selecting a mesh picks its first surface
   $effect(() => {
-    const first = selectedMats[0]
-    if (first) pickedUuid = first.uuid
+    const mesh = selection?.mesh
+    if (mesh === undefined || mesh < 0) return
+    const hit = list.find((e) => e.m.meshes.includes(mesh))
+    if (hit) picked = hit.id
   })
+  const current = $derived(picked ? (items[picked] ?? null) : null)
 
-  const mat = $derived.by(() => {
-    void tick
-    return (materials.find((m) => m.uuid === pickedUuid) ?? null) as PM | null
-  })
-
-  const skin = $derived.by(() => {
-    void tick
-    return mat && isSkin(mat) ? readSkin(mat) : null
-  })
-
-  function targets(): THREE.Material[] {
-    if (!mat) return []
-    if (allSkin && isSkin(mat)) return materials.filter(isSkin)
-    return [mat]
-  }
-
-  // the real-time material is edited directly; a DAZ surface records the change too, so the
-  // RTX material and the GLB export (both derived from the surface) follow
-  function edit(fn: (m: PM) => void, needsUpdate = false) {
-    let shadows = false
-    for (const m of targets() as PM[]) {
-      const before = surfaceOf(m) ? inspectorValues(m) : null
-      const cast = shadowKey(m)
-      fn(m)
-      if (shadowKey(m) !== cast) shadows = true
-      if (before) recordEdits(m, before, inspectorValues(m))
-      if (needsUpdate) m.needsUpdate = true
-    }
-    tick++
-    app.viewer?.materialsChanged({ shadows })
-    edits.emit({ type: 'material', materials: targets(), shadows })
-  }
-
-  function editSkin(p: Partial<SkinParams>) {
-    for (const m of targets()) if (isSkin(m)) writeSkin(m, p)
-    tick++
-    edits.emit({ type: 'material', materials: targets(), shadows: false })
-  }
-
-  function replaceMaterial(from: THREE.Material, to: THREE.Material) {
-    app.model?.root.traverse((o) => {
-      const mesh = o as THREE.Mesh
-      if (!mesh.isMesh) return
-      if (Array.isArray(mesh.material)) mesh.material = mesh.material.map((m) => (m === from ? to : m))
-      else if (mesh.material === from) mesh.material = to
+  // changes within a frame go as one command
+  let pending: Record<string, unknown> = {}
+  let scheduled = false
+  function edit(values: Record<string, unknown>) {
+    if (!picked) return
+    Object.assign(pending, values)
+    if (scheduled) return
+    scheduled = true
+    const id = picked
+    requestAnimationFrame(() => {
+      scheduled = false
+      const batch = pending
+      pending = {}
+      native.cmd('material.set', { material: id, values: batch }).catch((e) => console.warn('material.set', e))
     })
   }
-
-  function makeSkin() {
-    if (!mat || isSkin(mat)) return
-    const s = createSkinMaterial(mat)
-    replaceMaterial(mat, s)
-    pickedUuid = s.uuid
-    app.bump()
-    edits.emit({ type: 'structure' })
-    app.viewer?.invalidateGeometry()
-  }
-
-  const hex = (c: THREE.Color) => `#${c.getHexString()}`
-  const texList = $derived(mat ? materialTextures(mat).map((t) => t.name || (t.image as { src?: string })?.src?.split('/').pop() || 'texture') : [])
+  const reset = () => picked && native.cmd('material.reset', { material: picked }).catch(() => {})
+  const resetAll = () => native.cmd('material.reset', {}).catch(() => {})
+  const edited = (k: string) => !!current?.edited.includes(k)
+  const anyEdited = $derived(list.some((e) => e.m.edited.length))
 </script>
 
-{#if !app.model}
-  <div class="empty">No model loaded.</div>
+{#if !list.length}
+  <div class="empty">No figure loaded.</div>
 {:else}
   <div class="section">
     <h3>Material</h3>
-    <select bind:value={pickedUuid}>
+    <select bind:value={picked}>
       <option value={null}>Choose a material…</option>
-      {#each materials as m (m.uuid)}
-        <option value={m.uuid}>{m.name || '(unnamed)'}{isSkin(m) ? ' · skin' : ''}</option>
+      {#each list as e (e.id)}
+        <option value={e.id}>{e.m.name || '(unnamed)'}{e.m.edited.length ? ' •' : ''}</option>
       {/each}
     </select>
-    {#if selectedMats.length > 1}
-      <p class="muted small">Selected mesh uses {selectedMats.length} materials.</p>
+    {#if current}
+      <p class="muted small">{current.kind} · {current.shader === 'pbrskin' ? 'PBRSkin' : current.shader === 'iray' ? 'Iray Uber' : 'legacy shader'}</p>
     {/if}
   </div>
 
-  {#if mat}
-    {#key mat.uuid + ':' + tick}
+  {#if current}
+    {@const v = current.values}
+    {#key picked}
       <div class="section">
-        <h3>Surface</h3>
+        <h3>Surface {#if current.edited.length}<button class="link" onclick={reset}>Reset</button>{/if}</h3>
         <label class="field"
-          ><span>Base color</span>
-          <input type="color" value={hex(mat.color)} oninput={(e) => edit((m) => m.color.set(e.currentTarget.value))} />
+          ><span>Base color{edited('color') ? ' •' : ''}</span>
+          <input type="color" value={v.color} oninput={(e) => edit({ color: e.currentTarget.value })} />
           <span></span>
         </label>
-        <Slider label="Roughness" value={mat.roughness} oninput={(v) => edit((m) => (m.roughness = v))} />
-        <Slider label="Metalness" value={mat.metalness} oninput={(v) => edit((m) => (m.metalness = v))} />
-        {#if mat.normalMap}
-          <Slider label="Normal strength" value={mat.normalScale.x} max={3} oninput={(v) => edit((m) => m.normalScale.set(v, v))} />
+        <Slider label="Roughness" value={v.roughness} oninput={(x) => edit({ roughness: x })} />
+        <Slider label="Metalness" value={v.metalness} oninput={(x) => edit({ metalness: x })} />
+        {#if v.normalStrength !== undefined}
+          <Slider label="Normal strength" value={v.normalStrength} max={3} oninput={(x) => edit({ normalStrength: x })} />
         {/if}
-        {#if mat.bumpMap}
-          <Slider label="Bump strength" value={mat.bumpScale} max={5} oninput={(v) => edit((m) => (m.bumpScale = v))} />
+        {#if v.bumpStrength !== undefined}
+          <Slider label="Bump strength" value={v.bumpStrength} max={2} oninput={() => {}} onchange={(x) => edit({ bumpStrength: x })} title="Baked into the normal map: applied when you let go" />
         {/if}
-        <Slider label="Opacity" value={mat.opacity} oninput={(v) => edit((m) => (m.opacity = v))} />
+        <Slider label="Opacity" value={v.opacity} oninput={(x) => edit({ opacity: x })} />
         <label class="field"
           ><span>Alpha mode</span>
-          <select
-            value={mat.alphaHash ? 'hash' : mat.transparent ? 'blend' : mat.alphaTest > 0 ? 'cutout' : 'opaque'}
-            onchange={(e) => {
-              const v = e.currentTarget.value
-              edit((m) => {
-                m.alphaHash = v === 'hash'
-                m.transparent = v === 'blend'
-                m.alphaTest = v === 'cutout' ? 0.5 : 0
-                m.depthWrite = v !== 'blend'
-              }, true)
-            }}
-          >
+          <select value={v.alphaMode} onchange={(e) => edit({ alphaMode: e.currentTarget.value })}>
             <option value="opaque">Opaque</option>
             <option value="cutout">Cutout</option>
-            <option value="hash">Hashed (hair)</option>
-            <option value="blend">Blend</option>
+            <option value="blend">Blend (hashed)</option>
           </select>
           <span></span>
         </label>
         <label class="field"
           ><span>Double sided</span>
-          <input type="checkbox" checked={mat.side === THREE.DoubleSide} onchange={(e) => edit((m) => (m.side = e.currentTarget.checked ? THREE.DoubleSide : THREE.FrontSide), true)} />
+          <input type="checkbox" checked={v.doubleSided} onchange={(e) => edit({ doubleSided: e.currentTarget.checked })} />
           <span></span>
         </label>
       </div>
 
-      {#if mat.isMeshPhysicalMaterial}
-        <div class="section">
-          <h3>Physical</h3>
-          <Slider label="Specular" value={mat.specularIntensity} oninput={(v) => edit((m) => (m.specularIntensity = v))} />
-          <Slider label="Clearcoat" value={mat.clearcoat} oninput={(v) => edit((m) => (m.clearcoat = v))} onchange={() => edit(() => {}, true)} />
-          {#if mat.clearcoat > 0}
-            <Slider label="Coat roughness" value={mat.clearcoatRoughness} oninput={(v) => edit((m) => (m.clearcoatRoughness = v))} />
-          {/if}
-          <Slider label="Sheen" value={mat.sheen} oninput={(v) => edit((m) => (m.sheen = v))} onchange={() => edit(() => {}, true)} />
-          <Slider label="Transmission" value={mat.transmission} oninput={(v) => edit((m) => (m.transmission = v))} onchange={() => edit(() => {}, true)} />
-          {#if mat.transmission > 0}
-            <Slider label="IOR" value={mat.ior} min={1} max={2.4} oninput={(v) => edit((m) => (m.ior = v))} />
-          {/if}
-          <label class="field"
-            ><span>Emissive</span>
-            <input type="color" value={hex(mat.emissive)} oninput={(e) => edit((m) => m.emissive.set(e.currentTarget.value))} />
-            <span></span>
-          </label>
-          <Slider label="Emissive power" value={mat.emissiveIntensity} max={20} step={0.1} digits={1} oninput={(v) => edit((m) => (m.emissiveIntensity = v))} />
-        </div>
-      {/if}
+      <div class="section">
+        <h3>Physical</h3>
+        <Slider label="Specular" value={v.specular} oninput={(x) => edit({ specular: x })} />
+        <Slider label="Clearcoat" value={v.clearcoat} oninput={(x) => edit({ clearcoat: x })} />
+        {#if v.clearcoat > 0}
+          <Slider label="Coat roughness" value={v.clearcoatRoughness} oninput={(x) => edit({ clearcoatRoughness: x })} />
+        {/if}
+        <label class="field"
+          ><span>Emissive</span>
+          <input type="color" value={v.emissive} oninput={(e) => edit({ emissive: e.currentTarget.value })} />
+          <span></span>
+        </label>
+        <Slider label="Emissive power" value={v.emissiveIntensity} max={20} step={0.1} digits={1} oninput={(x) => edit({ emissiveIntensity: x })} />
+        {#if current.translucency}
+          <p class="muted small">Translucency {current.translucency.toFixed(2)}: the path tracer scatters light under the skin; Real-time shows plain skin.</p>
+        {/if}
+      </div>
 
-      {#if skin}
-        <div class="section">
-          <h3>Subsurface (real-time)</h3>
-          <label class="row muted small"><input type="checkbox" bind:checked={allSkin} /> Edit all skin materials together</label>
-          <label class="field"
-            ><span>Scatter color</span>
-            <input type="color" value={skin.sssColor} oninput={(e) => editSkin({ sssColor: e.currentTarget.value })} />
-            <span></span>
-          </label>
-          <Slider label="Strength" value={skin.sssScale} max={12} step={0.1} digits={1} oninput={(v) => editSkin({ sssScale: v })} />
-          <Slider label="Falloff power" value={skin.sssPower} min={0.5} max={8} step={0.1} digits={1} oninput={(v) => editSkin({ sssPower: v })} />
-          <Slider label="Distortion" value={skin.sssDistortion} max={1} oninput={(v) => editSkin({ sssDistortion: v })} />
-          <Slider label="Ambient" value={skin.sssAmbient} max={0.5} oninput={(v) => editSkin({ sssAmbient: v })} />
-          <Slider label="Light tint" value={skin.sssAttenuation} max={2} oninput={(v) => editSkin({ sssAttenuation: v })} />
-          <p class="muted small">Scattering is a real-time effect. The path tracers render skin from its base values.</p>
-        </div>
-      {:else if !surfaceOf(mat)}
-        <div class="section">
-          <button onclick={makeSkin}>Convert to skin material</button>
-        </div>
-      {/if}
-
-      {#if texList.length}
+      {#if current.textures.length}
         <div class="section">
           <h3>Textures</h3>
           <ul class="tex">
-            {#each texList as t, i (i)}<li>{t}</li>{/each}
+            {#each current.textures as t, i (i)}<li>{t.label}: {t.file}</li>{/each}
           </ul>
         </div>
       {/if}
     {/key}
+  {/if}
+  {#if anyEdited}
+    <div class="section"><button onclick={resetAll}>Reset all materials</button></div>
   {/if}
 {/if}
 
@@ -222,16 +162,21 @@
   select {
     width: 100%;
   }
-
   .field select {
     width: auto;
   }
-
   .small {
     font-size: 11px;
     margin: 6px 0;
   }
-
+  .link {
+    float: right;
+    font-size: 11px;
+    background: none;
+    border: none;
+    color: var(--accent, inherit);
+    cursor: pointer;
+  }
   .tex {
     margin: 0;
     padding-left: 16px;

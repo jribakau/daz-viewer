@@ -1,54 +1,36 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
+  // The clips of a glTF or GLB the renderer loaded (the "animation" topic), and playback of them.
+  import { native } from '../lib/state/native.svelte'
   import { app } from '../lib/state/app.svelte'
-  import type { AnimState } from '../lib/anim/Animator'
   import Slider from './Slider.svelte'
 
-  let st = $state<AnimState | null>(null)
-
-  // the animator lives outside Svelte; mirror its state while this panel is open
-  onMount(() => {
-    let raf = 0
-    const loop = () => {
-      const a = app.viewer?.animator.state
-      st = a ? { ...a } : null
-      raf = requestAnimationFrame(loop)
-    }
-    loop()
-    return () => cancelAnimationFrame(raf)
-  })
-
-  const anim = () => app.viewer?.animator
-
-  function play(i: number) {
-    if (app.mode === 'pathtrace') app.setMode('raster')
-    anim()?.select(i, true)
+  interface Anim {
+    clips?: Record<string, { name: string; duration: number; order: number }>
+    current?: number
+    playing?: boolean
+    time?: number
+    speed?: number
+    loop?: boolean
   }
-
-  function toggle() {
-    const a = anim()
-    if (!a) return
-    if (a.state.playing) a.pause()
-    else {
-      if (app.mode === 'pathtrace') app.setMode('raster')
-      a.play()
-    }
-  }
-
-  const clip = $derived(st && st.current >= 0 ? st.clips[st.current] : null)
+  const anim = $derived((native.topics.animation as Anim | undefined) ?? {})
+  const clips = $derived(
+    Object.entries(anim.clips ?? {})
+      .map(([id, c]) => ({ id: Number(id), ...c }))
+      .sort((a, b) => a.order - b.order),
+  )
+  const clip = $derived(clips.find((c) => c.id === anim.current) ?? null)
+  const send = (cmd: string, args: Record<string, unknown> = {}) => native.cmd(`anim.${cmd}`, args).catch((e) => app.notify(String((e as Error).message ?? e), 'warn'))
 </script>
 
-{#if !app.model}
-  <div class="empty">No model loaded.</div>
-{:else if !st || st.clips.length === 0}
+{#if !clips.length}
   <div class="empty">This model has no animations.</div>
 {:else}
   <div class="section">
     <h3>Clips</h3>
     <ul>
-      {#each st.clips as c, i (i)}
+      {#each clips as c (c.id)}
         <li>
-          <button class="ghost" class:on={st.current === i} onclick={() => play(i)}>
+          <button class="ghost" class:on={anim.current === c.id} onclick={() => send('select', { clip: c.id, play: true })}>
             <span>{c.name}</span><span class="muted">{c.duration.toFixed(2)} s</span>
           </button>
         </li>
@@ -58,31 +40,15 @@
   <div class="section">
     <h3>Playback</h3>
     <div class="row">
-      <button onclick={toggle}>{st.playing ? 'Pause' : 'Play'}</button>
-      <button
-        onclick={() => {
-          anim()?.stop()
-          app.viewer?.invalidateGeometry()
-        }}>Rest pose</button
-      >
-      <label class="row muted"><input type="checkbox" checked={st.loop} onchange={(e) => anim()?.setLoop(e.currentTarget.checked)} /> Loop</label>
+      <button onclick={() => send(anim.playing ? 'pause' : 'play')}>{anim.playing ? 'Pause' : 'Play'}</button>
+      <button onclick={() => send('stop')}>Rest pose</button>
+      <label class="row muted"><input type="checkbox" checked={anim.loop ?? true} onchange={(e) => send('loop', { loop: e.currentTarget.checked })} /> Loop</label>
     </div>
     {#if clip}
-      <Slider
-        label="Time"
-        value={st.time}
-        max={clip.duration}
-        step={0.001}
-        unit=" s"
-        oninput={(v) => {
-          anim()?.pause()
-          anim()?.seek(v)
-          app.viewer?.invalidateGeometry()
-        }}
-      />
+      <Slider label="Time" value={anim.time ?? 0} max={clip.duration} step={0.001} unit=" s" oninput={(v) => send('seek', { time: v })} />
     {/if}
-    <Slider label="Speed" value={st.speed} min={0.1} max={2} step={0.05} unit="×" reset={1} oninput={(v) => anim()?.setSpeed(v)} />
-    <p class="muted small">Pause on a frame, then switch to Path trace to render that pose.</p>
+    <Slider label="Speed" value={anim.speed ?? 1} min={0.1} max={2} step={0.05} unit="×" reset={1} oninput={(v) => send('speed', { speed: v })} />
+    <p class="muted small">Pause on a frame, then switch to RTX to render that pose.</p>
   </div>
 {/if}
 

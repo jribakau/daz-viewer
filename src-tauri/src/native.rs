@@ -1,11 +1,11 @@
-//! The renderer as the Figure Viewer's scene host (native scene): the same executable as the RTX
-//! bridge (`rtx.rs`), started without a scene. It loads, poses and renders figures itself, and the
-//! webview talks to it directly over loopback HTTP on its frame-stream port (commands, events,
-//! input and the MJPEG stream; see native/vk_gltf_renderer/src/fv_protocol.hpp), with a random
-//! token on every request. This module only starts and stops the process and tells the webview
-//! where it is.
+//! The renderer as the Figure Viewer's scene host (`renderer.rs` finds it), started without a scene.
+//! It loads, poses and renders figures itself, and the webview talks to it directly over loopback
+//! HTTP on its frame-stream port (commands, events, input and the MJPEG stream; see
+//! native/vk_gltf_renderer/src/fv_protocol.hpp), with a random token on every request. This module
+//! only starts and stops the process and tells the webview where it is.
 //!
-//! The child is placed in the same kill-on-close job object as the RTX renderer's.
+//! The child is placed in a kill-on-close job object, so it can never outlive the app, even when
+//! the app is killed.
 
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -14,11 +14,18 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager, State};
 
-use crate::rtx::{free_port, locate, scratch, shader_cache_dir, startup_failure, win};
+use crate::renderer::{free_port, locate, scratch, shader_cache_dir, startup_failure, win};
 use crate::texserve::{random_token, TexServer};
 
 #[derive(Default)]
 pub struct Native(Arc<Mutex<Option<Session>>>);
+
+impl Native {
+    /// A renderer process is alive.
+    pub fn running(&self) -> bool {
+        self.0.lock().unwrap().as_mut().is_some_and(alive)
+    }
+}
 
 struct Session {
     child: Child,

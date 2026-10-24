@@ -1,8 +1,8 @@
 # Native scene: one C++ renderer owns the figure, the real-time preview and RTX
 
-Branch `native-scene` (app) and `fv-native` (renderer, `native/vk_gltf_renderer`). The old
-TypeScript/three.js viewer stays as an A/B fallback until cutover (`settings.nativeViewport`, the
-toolbar's **Native** button). Updated 2026-10-23.
+Branch `native-scene` (app) and `fv-native` (renderer, `native/vk_gltf_renderer`). Since the P7
+cutover the renderer is the only viewer: the TypeScript/three.js viewer, the web path tracer and the
+RTX bridge are deleted. Updated 2026-10-24.
 
 ## Why
 
@@ -36,7 +36,7 @@ panels stay and talk to the renderer by id.
 | `figure.{hpp,cpp}` (engine: loader + morphs + driver + rig) | the tail of `loaders/dson/figure.ts` |
 | `gltf/gltf_build` (scene graph to `tinygltf::Model`) | `rtx/export.ts`, `gltf.ts`, `material.ts` |
 | `jobs/pool` | web workers / `rpc.ts` |
-| `tools/fv_parity.cpp` | the parity harness |
+| `tools/fv_parity.cpp` | the parity harness (its TS side is deleted; the tool dumps a load for inspection) |
 | `materials/` (surface, lobes, lower, hair strands), `dson/materials`, `dson/material_preset` | `materials/*.ts`, `rtx/gltf.ts`, `rtx/hairAnisotropy.ts` |
 | later: `wardrobe/`, `dforce/`, `scene/` (.fvscene, animator) | same-named TS dirs |
 
@@ -81,7 +81,8 @@ cooked paths on pool threads and references them through `KHR_texture_basisu`; w
 images are used.
 
 **Shell.** `src-tauri/src/native.rs` starts the renderer headless with `--stream --fvToken`, and
-stops it by `session.shutdown`. At cutover it replaces `rtx.rs`.
+stops it by `session.shutdown`. `renderer.rs` finds the executable and owns the shader cache; the
+old `rtx.rs` bridge is deleted.
 
 ## Phases
 
@@ -96,7 +97,7 @@ stops it by `session.shutdown`. At cutover it replaces `rtx.rs`.
 | P4b | Material surfaces and the Material panel | done in code; the user's visual checks remain |
 | P5 | Wardrobe, add-ons, fitting, grafts, followers via aliases | done in code; the user's visual checks remain |
 | P6 | dForce, glTF/OBJ imports with animation clips and the Anim panel, `.fvscene` (with edit history), GLB export | done in code; the user's visual checks remain |
-| P7 | Cutover; delete the TS paths, three.js, the Rust `rtx_*` commands | |
+| P7 | Cutover; delete the TS paths, three.js, the Rust `rtx_*` commands | done in code; the user's visual checks remain |
 
 ### P2 status
 
@@ -434,28 +435,56 @@ solver's constants are the TS ones, not re-tuned. Not done: an append-primitives
 the wardrobe, a `fmt=png` option on the Rust texture server (the export composes from the sources
 instead), dForce on strand hair (no polygons) and per-item dForce toggles.
 
+### P7 status
+
+**App** (Svelte): the renderer is the only viewport. `Viewport.svelte` (was `NativeViewport`) shows its
+stream, forwards input, opens dropped files (Tauri drag-drop) and sizes the frame under the Render
+tab's Max resolution. The panels that had a TS and a native version keep the native one under the old
+name (`SceneTree`, `MaterialPanel`, `PosePanel`, `AnimationPanel`); `MorphPanel`, `LightingPanel`,
+`ViewPanel`, `RenderPanel`, `ExportDialog`, `Toolbar`, `ViewGizmo` and `Library` lost their TS branches.
+`actions.ts` asks the renderer for everything: `load` (with `replace` for Shift+click), a second click
+on a worn item takes it off (`wardrobe.remove`), scene files through `native/scene.ts`, images through
+the `screenshot` parameter, GLB through `export.glb`. Types the panels share moved to `lib/options.ts`;
+`scene/sceneFile.ts` is types and `parseScene` only (old files' `nodes` and skin parameters are read
+and ignored).
+
+**RTX quality** (`lib/native/rtx.ts`): the old bridge's Render-tab parameters and refine switch, now
+over `params.set`: the moving view (DLSS RR at 1 spp, thin skin, fast stream), and after 500 ms of
+stillness the refine (accumulation with OptiX, or DLSS with more samples). Any command that changes
+the scene or any input wakes it; read-only commands don't. `render.mode` takes `skin: volume | thin`.
+
+**Deleted:** `src/lib/{viewer,loaders,materials,morphs,pose,dforce,wardrobe,subdiv,workers,rtx,anim}`,
+the TS-only components, the parity harness and fixtures, `bench/`, the OIDN weights, the three.js,
+three-gpu-pathtracer, three-mesh-bvh, oidn-web and upscaler packages and their patch, and the Rust
+`rtx.rs` (`rtx_*` commands), `index_textures`, `find_files`, `texture_cache_base` and `gpu_memory`
+(with the DXGI dependency). Settings lost `nativeViewport`, the web path tracer's and the texture
+budget's fields; old settings files keep them as unknown fields, unused.
+
+**Verified here:** `pnpm check` (0 errors), `pnpm test`, `vite build`, `cargo check` and `cargo test`
+on Linux. Not run: the app itself (it needs Windows and the built renderer).
+
+**Not done:** the browser build is gone (the renderer is a desktop process), as the Decisions say;
+FBX is not read; per-item SubD levels; the `pnpm rtx:build` script keeps its name.
+
 ## Verification
 
 - **Unit tests** (gtest, `vk_gltf_renderer_tests`): ported from the vitest suites as each area
   moves. `test_catmark`, `test_gzip`, `test_fv_protocol`, `test_formulas`, `test_erc`,
   `test_morph_set`, `test_figure_driver`, `test_eyes`, `test_presets`, `test_pose_gizmo`,
   `test_fv_lighting`, `test_shadow_fit`, `test_materials`, `test_wardrobe`, `test_export` and `test_dforce` exist. Viewer, sync and
-  frame-loop tests are deleted, not ported.
-- **Parity harness.** The TS loader stays as the reference until cutover. `test/parity/cases/*.json`
-  lists steps: `load`, `morph` (`{name: value}`, then settle), `pose` (`{"bone/kind/axis": value}`,
-  then load the correctives and settle), `preset` (a pose preset `.duf`, applied then settled) and
-  `dump`. `pnpm parity:ts` runs the TS side under Node
-  (with a `FolderSource` and a disk walk standing in for the Rust `findFiles`, so the Morphs folder
-  is listed as in the app), `pnpm parity:native` runs `fv_parity.exe`, `pnpm parity:compare` diffs
-  positions, normals, skin and bone matrices (about 1e-4 cm for positions) and the weight every
-  morph is applied at (1e-5, formula-driven ones included). Real-library cases need `DAZ_LIBRARY`
-  (`assets/daz`); a case names what is `pending` until the port covers it. `parity:native` runs
-  the Release exe as built: rebuild the `fv_parity` target first, or it compares stale code.
+  frame-loop tests are deleted, not ported. The app keeps vitest for its own modules (`test/`: the
+  lighting patch, scene file parsing, morph list, virtual grid, library search).
+- **Parity harness** (retired at P7). Until the cutover the TS loader was the reference: `pnpm
+  parity:ts` dumped positions, normals, skin, bone matrices and morph weights for each case in
+  `test/parity/cases`, and `parity:compare` diffed them against `fv_parity.exe`. All seven cases
+  matched (P2 status). The TS side, the cases and the scripts are deleted with the TS loader;
+  `fv_parity` stays in the renderer for dumping a load.
 - **Visual checks** are the user's, per phase: P1 orbit and pose feel; P2 body and face dials, a
   character preset, elbow/knee correctives; P3 select, gizmo (a limit holds, correctives follow,
   hip moves), pose preset, axis widget; P4a sun shadow, softness alike in Real-time and RTX, hair
   shadows, floor and catcher, HDRI rotation, environment presets; P4b skin, hair, eyes raster vs
-  RTX; P5 wear 5+ items, G8 on G9; P6 save, restart, reopen.
+  RTX; P5 wear 5+ items, G8 on G9; P6 save, restart, reopen, dForce on a dress; P7 the app
+  without the Native button: open, drop, Library, export, Render tab RTX settings, shader cache clear.
 
 ## Risks
 
@@ -464,6 +493,6 @@ instead), dForce on strand hair (no polygons) and per-item dForce toggles.
 | Input latency through MJPEG | lower quality while dragging, render on change, batch input per frame (P1 measured fast) |
 | Morph upload cost: each material group is its own primitive with a full vertex copy | sparse uploads now; split vertices per group in `gltf_build` if it shows |
 | Morph CPU cost | sparse CSR morph compute pass if deformation passes about 8 ms |
-| Wardrobe rebuild cost | append-primitives rebuild mode; measure in P5 |
+| Wardrobe rebuild cost | append-primitives rebuild mode (not done; a wear rebuilds the glTF) |
 | Preview skin plainer than the old TSL skin | accept, or add a cheap wrap term in P4b |
-| Two-repo drift | fixtures and goldens live in the renderer repo |
+| Two-repo drift | fixtures and goldens live in the renderer repo; the protocol is listed once, in `fv_host.hpp` |

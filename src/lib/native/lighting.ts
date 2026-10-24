@@ -2,8 +2,7 @@
 // patch, and its `lighting` topic back into them (native/vk_gltf_renderer/src/fv_lighting.hpp).
 // Units are the panel's: the renderer converts.
 
-import type { EnvSource, LightingState, BackgroundMode } from '../viewer/Lighting'
-import type { RasterOptions, ToneMap } from '../viewer/Viewer'
+import type { EnvSource, LightingState, BackgroundMode, RasterOptions, ToneMap } from '../options'
 
 export interface LightingTopic {
   env: {
@@ -94,7 +93,6 @@ export function fromTopic(topic: unknown): TopicValues | null {
       shadowSize: shadow.size,
       contactHardening: shadow.contactHardening,
       ground: ground.mode,
-      floor: ground.mode !== 'off',
       toneMap: tonemap.method,
       exposure: tonemap.exposure,
     },
@@ -106,13 +104,13 @@ export function fromTopic(topic: unknown): TopicValues | null {
 /** The Light tab's state as settings keep it: not the environment's name, which comes from what loads. */
 export interface SavedLighting {
   light: Partial<LightingState>
-  raster: Partial<Pick<RasterOptions, 'shadows' | 'floor' | 'ground' | 'shadowSize' | 'contactHardening' | 'toneMap' | 'exposure'>>
+  raster: Partial<RasterOptions>
 }
 
 export function savedLighting(L: LightingState, R: RasterOptions): SavedLighting {
   const { envName: _name, ...light } = L
   return {
     light,
-    raster: { shadows: R.shadows, floor: R.floor, ground: R.ground, shadowSize: R.shadowSize, contactHardening: R.contactHardening, toneMap: R.toneMap, exposure: R.exposure },
+    raster: { shadows: R.shadows, ground: R.ground, shadowSize: R.shadowSize, contactHardening: R.contactHardening, toneMap: R.toneMap, exposure: R.exposure },
   }
 }

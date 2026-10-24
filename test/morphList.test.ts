@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { morphRows } from '../src/lib/morphList'
+import { morphRows, type MorphChannel } from '../src/lib/morphList'
 import { gridWindow } from '../src/components/virtualGrid'
-import type { MorphChannel } from '../src/lib/morphs/MorphSet'
 
 const ch = (name: string, group: string, value = 0, hidden = false): MorphChannel => ({ name, label: name.toUpperCase(), group, value, min: 0, max: 1, hidden })
 const none = () => 0

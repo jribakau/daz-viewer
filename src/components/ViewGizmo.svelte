@@ -1,14 +1,8 @@
 <script lang="ts">
-  // Axis gizmo: the world axes as the camera sees them. Clicking an axis end looks along it.
-  // Plain SVG updated on camera change events, so it costs nothing while the view is still and
-  // keeps working over the RTX frame, which shares the camera. Over the native scene the camera
-  // is the renderer's, followed through its camera topic.
-  import * as THREE from 'three/webgpu'
-  import { app } from '../lib/state/app.svelte'
+  // Axis gizmo: the world axes as the renderer's camera sees them, followed through its camera
+  // topic. Plain SVG, so it costs nothing while the view is still. Clicking an axis end looks along it.
   import { native } from '../lib/state/native.svelte'
-  import { quatFromLookAt, type ViewName } from '../lib/viewer/view'
-
-  let { onNative = false }: { onNative?: boolean } = $props()
+  import { quatFromLookAt, type ViewName } from '../lib/options'
 
   interface End {
     id: string
@@ -29,45 +23,38 @@
   ] as const
 
   const R = 0.72
-  let ends = $state<End[]>([])
+  type V3 = [number, number, number]
 
-  /** The axis ends for a camera orientation. */
-  function endsFor(camera: THREE.Quaternion): End[] {
-    const inv = camera.clone().invert()
-    const v = new THREE.Vector3()
+  /** v rotated by the inverse of the unit quaternion q (the camera's view of a world direction). */
+  function unrotate(v: readonly number[], [qx, qy, qz, qw]: [number, number, number, number]): V3 {
+    // the conjugate rotates the other way
+    const x = -qx, y = -qy, z = -qz
+    const tx = 2 * (y * v[2] - z * v[1]), ty = 2 * (z * v[0] - x * v[2]), tz = 2 * (x * v[1] - y * v[0])
+    return [v[0] + qw * tx + y * tz - z * ty, v[1] + qw * ty + z * tx - x * tz, v[2] + qw * tz + x * ty - y * tx]
+  }
+
+  /** The axis ends for a camera orientation, far ends first so near ones draw on top. */
+  function endsFor(q: [number, number, number, number]): End[] {
     const out: End[] = []
     for (const a of AXES) {
       for (const positive of [true, false]) {
-        v.set(a.dir[0], a.dir[1], a.dir[2]).multiplyScalar(positive ? 1 : -1).applyQuaternion(inv)
+        const s = positive ? 1 : -1
+        const [x, y, z] = unrotate([a.dir[0] * s, a.dir[1] * s, a.dir[2] * s], q)
         const view = (positive ? a.pos : a.neg) as ViewName
-        out.push({ id: `${a.label}${positive ? '+' : '-'}`, x: v.x * R, y: -v.y * R, z: v.z, color: a.color, label: a.label, positive, view, title: `${view[0].toUpperCase()}${view.slice(1)} view` })
+        out.push({ id: `${a.label}${positive ? '+' : '-'}`, x: x * R, y: -y * R, z, color: a.color, label: a.label, positive, view, title: `${view[0].toUpperCase()}${view.slice(1)} view` })
       }
     }
-    // far ends first so near ones draw on top
     return out.sort((p, q) => p.z - q.z)
   }
 
-  $effect(() => {
-    const viewer = app.viewer
-    if (onNative || !viewer) return
-    const update = () => (ends = endsFor(viewer.camera.quaternion))
-    update()
-    viewer.controls.addEventListener('change', update)
-    return () => viewer.controls.removeEventListener('change', update)
-  })
-
-  type V3 = [number, number, number]
-  $effect(() => {
-    if (!onNative) return
+  const ends = $derived.by(() => {
     const cam = native.topics.camera as { position?: V3; target?: V3; up?: V3 } | undefined
-    if (!cam?.position || !cam.target) return
-    const [x, y, z, w] = quatFromLookAt(cam.position, cam.target, cam.up ?? [0, 1, 0])
-    ends = endsFor(new THREE.Quaternion(x, y, z, w))
+    if (!cam?.position || !cam.target) return [] as End[]
+    return endsFor(quatFromLookAt(cam.position, cam.target, cam.up ?? [0, 1, 0]))
   })
 
   function look(view: ViewName) {
-    if (onNative) native.cmd('camera.view', { name: view }).catch(() => {})
-    else app.viewer?.viewFrom(view)
+    native.cmd('camera.view', { name: view }).catch(() => {})
   }
 </script>
 

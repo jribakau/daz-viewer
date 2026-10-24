@@ -2,14 +2,12 @@
   import { onMount } from 'svelte'
   import Toolbar from './components/Toolbar.svelte'
   import Viewport from './components/Viewport.svelte'
-  import NativeViewport from './components/NativeViewport.svelte'
   import Sidebar from './components/Sidebar.svelte'
   import Library from './components/Library.svelte'
   import Notices from './components/Notices.svelte'
   import ExportDialog from './components/ExportDialog.svelte'
   import { app } from './lib/state/app.svelte'
   import { getSettings } from './lib/ipc'
-  import { setSkinMode } from './lib/rtx/gltf'
 
   let ready = $state(false)
   const SIDEBAR_MIN = 300
@@ -33,7 +31,6 @@
 
   onMount(async () => {
     app.settings = await getSettings()
-    setSkinMode(app.settings.rtxSkinMode)
     app.raster.exposure = app.settings.exposure
     // the environment's name comes from what loads, not from the settings
     const saved = app.settings.lighting
@@ -48,9 +45,7 @@
 <div class="shell">
   <Toolbar />
   <main style:grid-template-columns="1fr {sidebarWidth}px" style:--sidebar="{sidebarWidth}px">
-    {#if ready && app.settings.nativeViewport}
-      <NativeViewport />
-    {:else if ready}
+    {#if ready}
       <Viewport />
     {:else}
       <div></div>

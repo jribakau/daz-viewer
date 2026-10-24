@@ -1,73 +1,108 @@
 <script lang="ts">
-  // Posing for DAZ figures: one slider per unlocked bone channel, with the figure's own limits.
-  // Pose presets (.duf) open from the library or the file dialog and apply to the loaded figure.
+  // Posing in the native scene: the renderer's pose topic ("pose/<figure>", published by its pose
+  // rig) as one slider per bone channel, with the figure's own limits. Slider moves go to the
+  // renderer once per frame (pose.set); the values shown are the ones it took (clamped). A bone
+  // picked in the viewport (or here, by its name) is selected for the renderer's rotate gizmo.
+  import { tick, untrack } from 'svelte'
   import { open } from '@tauri-apps/plugin-dialog'
+  import { native } from '../lib/state/native.svelte'
   import { app } from '../lib/state/app.svelte'
   import { inTauri } from '../lib/ipc'
   import { loadPath } from '../lib/actions'
-  import type { PoseAxis, PoseBone } from '../lib/pose/PoseRig'
-  import Slider from './Slider.svelte'
   import { frameBatch } from '../lib/frameBatch'
+  import Slider from './Slider.svelte'
 
-  let filter = $state('')
-  let onlyChanged = $state(false)
-  let tick = $state(0)
-  let openGroups = $state<Record<string, boolean>>({})
+  interface Axis {
+    label: string
+    kind: 'rotation' | 'translation' | 'scale'
+    axis: string
+    min: number
+    max: number
+    value: number
+    initial: number
+    order: number
+  }
+  interface Bone {
+    name: string
+    label: string
+    group: string
+    order: number
+    /** its scene node, to select it */
+    node: number
+    axes: Record<string, Axis>
+  }
+  interface Pose {
+    figure: string
+    changed: number
+    eyes?: boolean
+    bones: Record<string, Bone>
+  }
 
   const GROUP_ORDER = ['Figure', 'Torso', 'Head & neck', 'Left arm', 'Right arm', 'Left leg', 'Right leg', 'Face', 'Other']
 
-  // the rig's values are plain fields and the keyed {#each} keeps the same bone objects, so the
-  // template reads them through `tick` (this panel's edits) and `app.version` (presets, scene loads)
-  const changed = (pb: PoseBone) => (void tick, void app.version, pb.axes.some((a) => a.value !== a.initial))
-  const valueOf = (a: PoseAxis) => (void tick, void app.version, a.value)
+  let filter = $state('')
+  let onlyChanged = $state(false)
+  let openGroups = $state<Record<string, boolean>>({})
+
+  const pose = $derived.by(() => {
+    const key = Object.keys(native.topics).find((k) => k.startsWith('pose/'))
+    return key ? (native.topics[key] as unknown as Pose) : null
+  })
+
+  const selectedBone = $derived((native.topics.selection as { bone?: string } | undefined)?.bone ?? null)
+  let list = $state<HTMLElement | null>(null)
+
+  // a bone picked in the viewport: open its group and bring it into view (once: not on every pose
+  // patch while it's dragged)
+  $effect(() => {
+    const id = selectedBone
+    const group = id ? untrack(() => pose?.bones[id]?.group) : undefined
+    if (!id || !group) return
+    openGroups[group] = true
+    void tick().then(() => list?.querySelector(`[data-bone="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest' }))
+  })
+
+  function select(b: Bone) {
+    native.cmd('select', { node: b.node }).catch(() => {})
+  }
+
+  const changed = (b: Bone) => Object.values(b.axes).some((a) => a.value !== a.initial)
+  const axesOf = (b: Bone) => Object.entries(b.axes).sort((x, y) => x[1].order - y[1].order)
 
   const groups = $derived.by(() => {
-    void tick
-    void app.version
-    const rig = app.model?.rig
-    if (!rig) return []
+    if (!pose) return []
     const f = filter.trim().toLowerCase()
-    const out = new Map<string, PoseBone[]>()
-    for (const pb of rig.bones) {
-      if (!pb.axes.length) continue
-      if (onlyChanged && !changed(pb)) continue
-      if (f && !pb.label.toLowerCase().includes(f) && !pb.name.toLowerCase().includes(f)) continue
-      const list = out.get(pb.group) ?? []
-      list.push(pb)
-      out.set(pb.group, list)
+    const out = new Map<string, [string, Bone][]>()
+    const bones = Object.entries(pose.bones).sort((a, b) => a[1].order - b[1].order)
+    for (const [id, b] of bones) {
+      if (onlyChanged && !changed(b)) continue
+      if (f && !b.label.toLowerCase().includes(f) && !b.name.toLowerCase().includes(f)) continue
+      const list = out.get(b.group) ?? []
+      list.push([id, b])
+      out.set(b.group, list)
     }
     return [...out.entries()].sort((a, b) => GROUP_ORDER.indexOf(a[0]) - GROUP_ORDER.indexOf(b[0]))
   })
 
-  const changedCount = $derived.by(() => {
-    void tick
-    void app.version
-    return app.model?.rig?.changed ?? 0
+  // slider events arrive faster than frames: the newest value of each channel goes once per frame
+  const pending = frameBatch<{ key: string; value: number }>((latest) => {
+    if (!pose) return
+    const values: Record<string, number> = {}
+    for (const { key, value } of latest.values()) values[key] = value
+    native.cmd('pose.set', { figure: pose.figure, values }).catch(() => {})
   })
-
-  // slider events arrive faster than frames: the newest value of each channel is applied once per frame
-  type Channel = { bone: string; kind: PoseAxis['kind']; axis: string; value: number }
-  const pending = frameBatch<Channel>((latest) => {
-    app.model?.rig?.setMany([...latest.values()])
-    tick++
-  })
-  // a value still waiting when the panel closes (a tab change) is applied, not lost
+  // a value still waiting when the panel closes (a tab change) is sent, not lost
   $effect(() => () => pending.flush())
 
-  function set(pb: PoseBone, a: PoseAxis, v: number) {
-    pending.push(`${pb.name}|${a.kind}|${a.axis}`, { bone: pb.name, kind: a.kind, axis: a.axis, value: v })
+  function set(boneId: string, axisKey: string, value: number) {
+    const key = `${boneId}/${axisKey}`
+    pending.push(key, { key, value })
   }
 
-  function axisLabel(a: PoseAxis): string {
-    if (a.kind === 'rotation') return a.label
-    if (a.kind === 'translation') return `Move ${a.axis.toUpperCase()}`
-    return a.axis === 'general' ? 'Scale' : `Scale ${a.axis.toUpperCase()}`
+  function reset() {
+    pending.flush()
+    if (pose) native.cmd('pose.reset', { figure: pose.figure }).catch(() => {})
   }
-
-  const step = (a: PoseAxis) => (a.kind === 'rotation' ? 0.5 : a.kind === 'translation' ? 0.1 : 0.01)
-  // free channels (figure root, hip) have huge limits; keep their sliders usable
-  const range = (a: PoseAxis): [number, number] =>
-    a.kind === 'rotation' ? [Math.max(a.min, -180), Math.min(a.max, 180)] : a.kind === 'translation' ? [Math.max(a.min, -200), Math.min(a.max, 200)] : [Math.max(a.min, 0), Math.min(a.max, 3)]
 
   async function loadPose() {
     const root = app.settings.dazLibraryRoot
@@ -77,71 +112,68 @@
       filters: [{ name: 'DAZ pose preset', extensions: ['duf'] }],
     })
     if (typeof path === 'string') await loadPath(path)
-    tick++
   }
-
-  const isOpen = (g: string) => openGroups[g] ?? (!!filter || onlyChanged || g === 'Figure' || g === 'Torso')
-  const hasEyes = $derived(app.model?.rig?.hasEyes ?? false)
 
   function eyesOnCamera() {
-    const rig = app.model?.rig
-    const camera = app.viewer?.camera
-    if (!rig || !camera) return
-    rig.aimEyes(camera.position)
-    tick++
+    if (pose) native.cmd('pose.eyes', { figure: pose.figure }).catch((e) => app.notify(String(e), 'error'))
   }
+
+  function axisLabel(a: Axis): string {
+    if (a.kind === 'rotation') return a.label
+    if (a.kind === 'translation') return `Move ${a.axis.toUpperCase()}`
+    return a.axis === 'general' ? 'Scale' : `Scale ${a.axis.toUpperCase()}`
+  }
+  const step = (a: Axis) => (a.kind === 'rotation' ? 0.5 : a.kind === 'translation' ? 0.1 : 0.01)
+  // free channels (figure root, hip) have huge limits; keep their sliders usable
+  const range = (a: Axis): [number, number] =>
+    a.kind === 'rotation' ? [Math.max(a.min, -180), Math.min(a.max, 180)] : a.kind === 'translation' ? [Math.max(a.min, -200), Math.min(a.max, 200)] : [Math.max(a.min, 0), Math.min(a.max, 3)]
+
+  const isOpen = (g: string) => openGroups[g] ?? (!!filter || onlyChanged || g === 'Figure' || g === 'Torso')
 </script>
 
-{#if !app.model}
-  <div class="empty">No model loaded.</div>
-{:else if !app.model.rig}
-  <div class="empty">Posing works on DAZ figures opened as .duf from the DAZ library.<br /><span class="muted">glTF and FBX models can be moved and rotated in the Scene tab.</span></div>
+{#if !pose}
+  <div class="empty">No posable figure loaded.</div>
 {:else}
   <div class="section sticky">
     <input type="search" placeholder="Search bones" bind:value={filter} />
     <div class="row between">
-      <label class="row muted"><input type="checkbox" bind:checked={onlyChanged} /> Posed only ({changedCount})</label>
+      <label class="row muted"><input type="checkbox" bind:checked={onlyChanged} /> Posed only ({pose.changed})</label>
       <div class="row">
         {#if inTauri}<button class="ghost" onclick={loadPose} title="Apply a DAZ pose preset (.duf) to this figure">Load pose…</button>{/if}
-        <button
-          class="ghost"
-          disabled={changedCount === 0}
-          onclick={() => {
-            pending.flush()
-            app.model?.rig?.reset()
-            tick++
-          }}>Reset pose</button
-        >
+        <button class="ghost" disabled={pose.changed === 0} onclick={reset}>Reset pose</button>
       </div>
     </div>
-    <button class="eyes" onclick={eyesOnCamera} disabled={!hasEyes} title="Rotate the eyes so they look at the camera">Eyes on camera</button>
+    <button class="eyes" onclick={eyesOnCamera} disabled={!pose.eyes} title="Rotate the eyes so they look at the camera">Eyes on camera</button>
+    <p class="muted hint">Click the body to pick a bone, drag the rings to rotate</p>
   </div>
-  {#each groups as [group, bones] (group)}
-    <details class="section" open={isOpen(group)} ontoggle={(e) => (openGroups[group] = (e.currentTarget as HTMLDetailsElement).open)}>
-      <summary><h3>{group} <small class="muted">{bones.length}</small></h3></summary>
-      {#if isOpen(group)}
-        {#each bones as pb (pb.id)}
-          <div class="bone" class:posed={changed(pb)}>
-            <div class="name" title={pb.name}>{pb.label}</div>
-            {#each pb.axes as a (a.kind + a.axis)}
-              {@const [lo, hi] = range(a)}
-              <Slider
-                label={axisLabel(a)}
-                title="{pb.name} {a.kind} {a.axis} ({a.min}…{a.max})"
-                value={valueOf(a)}
-                min={lo}
-                max={hi}
-                step={step(a)}
-                digits={a.kind === 'scale' ? 2 : 1}
-                reset={a.initial}
-                oninput={(v) => set(pb, a, v)}
-              />
-            {/each}
-          </div>
-        {/each}
-      {/if}
-    </details>
-  {/each}
+  <div bind:this={list}>
+    {#each groups as [group, bones] (group)}
+      <details class="section" open={isOpen(group)} ontoggle={(e) => (openGroups[group] = (e.currentTarget as HTMLDetailsElement).open)}>
+        <summary><h3>{group} <small class="muted">{bones.length}</small></h3></summary>
+        {#if isOpen(group)}
+          {#each bones as [id, b] (id)}
+            <div class="bone" class:posed={changed(b)} class:selected={id === selectedBone} data-bone={id}>
+              <button class="name" title="Select {b.name} for the rotate gizmo" onclick={() => select(b)}>{b.label}</button>
+              {#each axesOf(b) as [key, a] (key)}
+                {@const [lo, hi] = range(a)}
+                <Slider
+                  label={axisLabel(a)}
+                  title="{b.name} {a.kind} {a.axis} ({a.min}…{a.max})"
+                  value={a.value}
+                  min={lo}
+                  max={hi}
+                  step={step(a)}
+                  digits={a.kind === 'scale' ? 2 : 1}
+                  reset={a.initial}
+                  oninput={(v) => set(id, key, v)}
+                />
+              {/each}
+            </div>
+          {/each}
+        {/if}
+      </details>
+    {/each}
+  </div>
 {/if}
 
 <style>
@@ -153,11 +185,6 @@
   .between {
     justify-content: space-between;
     flex-wrap: wrap;
-  }
-
-  .eyes {
-    width: 100%;
-    margin-top: 6px;
   }
 
   .sticky {
@@ -186,11 +213,39 @@
   }
 
   .name {
+    display: block;
+    width: 100%;
+    padding: 1px 4px;
+    margin: 0 -4px 2px;
+    border: none;
+    border-radius: 4px;
+    background: transparent;
+    color: inherit;
     font-weight: 500;
-    margin-bottom: 2px;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .name:hover {
+    background: var(--panel-2);
   }
 
   .posed .name {
     color: var(--accent);
+  }
+
+  .selected .name {
+    background: rgb(77 163 255 / 0.18);
+    box-shadow: inset 2px 0 0 var(--accent);
+  }
+
+  .hint {
+    margin: 6px 0 0;
+    font-size: 11px;
+  }
+
+  .eyes {
+    width: 100%;
+    margin-top: 6px;
   }
 </style>

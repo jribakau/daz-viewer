@@ -2,22 +2,20 @@
   import { app } from '../lib/state/app.svelte'
   import Slider from './Slider.svelte'
   import { openHdriDialog, loadHdri, useBuiltinEnvironment } from '../lib/actions'
-  import { inTauri } from '../lib/ipc'
   import { native } from '../lib/state/native.svelte'
 
   const L = $derived(app.lighting)
-  const isNative = $derived(app.settings.nativeViewport)
   const BUILTIN = 'Studio (built-in)'
-  // the loaded environment as the picker shows it: a library HDRI by path, the built-in studio,
-  // or one that came from elsewhere (a drop, a lighting preset) under its own name; the native
-  // renderer also has the physical sky and a plain colour
+  // the loaded environment as the picker shows it: the built-in studio, the physical sky, a plain
+  // colour, a library HDRI by path, or one that came from elsewhere (a drop, a lighting preset)
+  // under its own name
   const current = $derived.by(() => {
-    if (isNative && L.envSource === 'sky') return '__sky'
-    if (isNative && L.envSource === 'plain') return '__plain'
-    if (isNative ? L.envSource === 'studio' : L.envName === BUILTIN) return '__builtin'
+    if (L.envSource === 'sky') return '__sky'
+    if (L.envSource === 'plain') return '__plain'
+    if (L.envSource === 'studio') return '__builtin'
     return app.hdris.find((h) => h.path === app.settings.hdri)?.path ?? '__other'
   })
-  const otherName = $derived(isNative && L.envSource === 'hdr' && app.settings.hdri ? app.settings.hdri.replace(/\\/g, '/').split('/').pop() : L.envName)
+  const otherName = $derived(L.envSource === 'hdr' && app.settings.hdri ? app.settings.hdri.replace(/\\/g, '/').split('/').pop() : L.envName)
 </script>
 
 <div class="section">
@@ -35,19 +33,17 @@
       }}
     >
       <option value="__builtin">{BUILTIN}</option>
-      {#if isNative}
-        <option value="__sky">Physical sky</option>
-        <option value="__plain">Plain colour</option>
-      {/if}
+      <option value="__sky">Physical sky</option>
+      <option value="__plain">Plain colour</option>
       {#if current === '__other'}<option value="__other">{otherName}</option>{/if}
       {#each app.hdris as h (h.path)}<option value={h.path}>{h.name}</option>{/each}
     </select>
-    {#if inTauri}<button onclick={openHdriDialog} title="Load an HDR or EXR environment from a file">Load…</button>{/if}
+    <button onclick={openHdriDialog} title="Load an HDR or EXR environment from a file">Load…</button>
   </div>
-  {#if isNative && native.envLoading}<p class="muted small loading">Loading the environment…</p>{/if}
-  {#if isNative && L.envSource === 'sky'}
+  {#if native.envLoading}<p class="muted small loading">Loading the environment…</p>{/if}
+  {#if L.envSource === 'sky'}
     <p class="muted small">The sky follows the sun's direction and lights the scene with it.</p>
-  {:else if isNative && L.envSource === 'plain'}
+  {:else if L.envSource === 'plain'}
     <label class="field"
       ><span>Colour</span><input type="color" value={L.plainColor} oninput={(e) => app.setLighting({ plainColor: e.currentTarget.value })} /><span></span></label
     >
