@@ -69,11 +69,11 @@ describe('RtxQuality parameters', () => {
     expect(sets.some((s) => 'ptFireflyClamp' in s)).toBe(false)
   })
 
-  it('the still denoises every other frame at full chroma', async () => {
+  it('the still denoises every other sample at full chroma', async () => {
     const { q, sets } = setup()
     await q.start()
     await vi.advanceTimersByTimeAsync(600)
-    expect(sets.at(-1)).toMatchObject({ dlssEnable: false, optixAutoDenoiseInterval: 2, streamQuality: 95, streamFullChroma: true })
+    expect(sets.at(-1)).toMatchObject({ dlssEnable: false, optixAutoDenoiseSpp: 2, streamQuality: 95, streamFullChroma: true })
   })
 
   it('the DLSS still sends no sample count, which the renderer would ignore', async () => {

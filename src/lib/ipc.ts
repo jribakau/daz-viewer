@@ -15,7 +15,7 @@ export interface Settings {
   rtxMaxBounces: number
   /** RTX renderer: leave DLSS for accumulation + OptiX once the view is still. */
   rtxRefine: boolean
-  /** RTX renderer: frames accumulated while refining (ptMaxFrames). */
+  /** RTX renderer: samples per pixel accumulated while refining (ptMaxSamples; one a frame at 1 spp). */
   rtxMaxFrames: number
   /** RTX renderer: how a still view converges, accumulation (+ OptiX) or DLSS with more samples per pixel. */
   rtxRefineMode: 'accumulate' | 'dlss'

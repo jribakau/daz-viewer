@@ -104,15 +104,34 @@ Done when a still that starts during a wear keeps the app's clamp, a click leave
 still alone, and a drag after a still starts without a full-chroma encode: the last is measured,
 the first two wait for a look in the app.
 
-## 2. Merge upstream — M
+## 2. Merge upstream — done 2026-10-24
 
-*Upstream is three commits ahead*. Before any path-tracer or OptiX work, since phases 4 and 5 edit
-the same files and c1059f4 brings a denoise schedule and OIDN. Resolve the fork's changes listed
-in `native/README.md` one by one; volume skin is the riskiest (75fd8cb changes the volume
-medium).
+*Upstream merged* in the Done table of improvements.md: `vk_gltf_renderer` b66fdcf and
+`nvpro_core2` 471b5df, protocol 3. Seventeen renderer files conflicted; the fork's changes from
+`native/README.md` were re-applied one by one, our scatter shadow rules on upstream's restructured
+`getShadowTransmission`, the shadow catcher with the hit's ray offset, our two path-tracer flags
+renumbered after upstream's new ones. Measured after (`--tag phase2`, same scene and settings as
+`phase1-rtx`): the still before and after match (pooled 96×54 mean difference 0.1/255, 0.25 on
+the face, no cell over 6); a 64-sample still 4.0 → 2.5 s, its frames 48.5 → 20.7 ms; the moving
+frame 22.1 → 23.9 ms GPU and 41 → 40 fps, not attributed (the per-pass timers were missed in that
+run; phase 5's capture will tell); input to frame 58 → 66 ms moving over six trials spread 56–78,
+50 → 54 from a still. A renderer update now compiles three pipelines on a cold cache, 7.5–8.4 s
+each. What needs your eye in the app: the still, skin above all, next to the phase 1 still
+(`output/baseline/20261024-220611-phase2/still-phase1-vs-phase2.jpg`, left before, right after;
+`still-diff-x8.jpg` is the difference times eight), and the first switch to a still after the
+update, which freezes for about 8 s once.
+
+What upstream brought that changes the plan: the sample loop is a runtime count and the renderer
+counts its accumulation in samples (`ptMaxSamples`, `optixAutoDenoiseSpp`); `AutoDenoiseSchedule`
+denoises at sample multiples and the final image, with no frame-0 denoise above 1 spp; and the
+DLSS → OptiX/OIDN hand-off (`DenoiserHandoff`, `dlssHandoffSpp`) keeps DLSS's image while the
+accumulation's first denoises come in, with `dlssEnable` left on and no variant swap. Phase 4
+shrinks to adopting the hand-off and moving the timer; see its list. `logPipelineStatistics`
+gives phase 5 register and spill counts per stage.
 
 Done when both path-tracer variants build and embed, the renderer's tests pass, and stills of the
-same scene before and after the merge match by eye, skin above all.
+same scene before and after the merge match by eye, skin above all: the first two hold, the
+numbers say the third does, your eye decides.
 
 ## 3. Latency and idle work — S–M
 
@@ -140,19 +159,25 @@ idle view uses next to no CPU.
 ## 4. The renderer owns the RTX policy — M
 
 *The moving/still policy is split between the app and the renderer*. Add `rtx.set` and move the
-switch between moving and still into `FvHost`. On that base:
+switch between moving and still into `FvHost`. On that base, smaller since the merge:
 
-- *Switching between moving and still stalls the queue*: the sample loop as a runtime branch, so
-  the variant stays and *Refine with DLSS ignores Still samples* comes back working.
+- *Switching between moving and still stalls the queue*: adopt upstream's hand-off. The still
+  leaves `dlssEnable` on and turns OptiX on; `getEffectiveDlssEnabled` makes frame 0 DLSS and the
+  rest the accumulation, `DenoiserHandoff` blends the shown image over `dlssHandoffSpp` samples.
+  No variant swap, and the two raw frames at the start of a still go with it. Measure the switch
+  and the still against `phase2`, and look at the blend by eye (a soft DLSS image fading into a
+  sharper one may read as a focus pull). *Refine with DLSS ignores Still samples* becomes a
+  decision: more samples under DLSS, or the mode stays at 1 spp and the entry closes.
 - *Every still restarts adaptive sampling at 1 spp*.
-- *OptiX denoises every frame at interval 1* (the schedule from upstream, no frame-0 denoise) and
-  *OptiX blocks four times per denoise* (asynchronous, half4 buffers).
-- *RTX pipelines are created synchronously on first use*: both variants deferred at start-up.
-  Here rather than in phase 1 because it edits `renderer_pathtracer.cpp`, which the merge touches.
+- *OptiX denoises every frame at interval 1*: the schedule is in; what is left is ours, the
+  interval the app sends once the hand-off runs. *OptiX blocks four times per denoise*
+  (asynchronous, half4 buffers) stays.
+- *RTX pipelines are created synchronously on first use*: both variants deferred at start-up. Dearer
+  since the merge: three creations of about 8 s each on a cold cache.
 - The real refining signal fixes `render.status.refining` for Export.
 
 Done when the switch has no queue wait, the app's `RtxQuality` timer, `touch` and `OPTIONAL` are
-gone, and a still is clean in fewer seconds than in phase 0.
+gone, and a still is clean in fewer seconds than in phase 2.
 
 ## 5. Path tracer per-ray cost — M each
 

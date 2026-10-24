@@ -34,8 +34,11 @@ library on the development machine.
   `PathTracer::setupPushConstant` sets `numSamples = 1` whenever DLSS is on, and the DLSS variant
   compiles the sample loop out (`#if !USE_DLSS_SHADER` in `gltf_pathtrace.slang`), so
   `ptSamples: rtxStillSamples` does nothing and this refine mode runs at 1 spp. *2026-10-24:* the
-  control is gone from the Render tab and `ptSamples` is not sent; the entry stays for the runtime
-  loop (which the variant-swap item below needs too).
+  control is gone from the Render tab and `ptSamples` is not sent. *After the merge (2026-10-24):*
+  the sample count is a per-frame push constant upstream (`m_frameSamples`), so the loop is no
+  longer compiled out, but `samplesPerFrame` is still forced to 1 while DLSS is effective. What is
+  left is a decision, in phase 4: let the DLSS still take more samples, or keep the mode at 1 spp
+  and say so.
 - **The scene of props: what the first version leaves out** — 2026-10-24. *Checked* against a
   headless renderer driven over the protocol: four models, two DAZ figures (one dressed, one posed),
   cameras and lights, looking through and orbiting, lock, remove, duplicate, export, a figure's
@@ -185,8 +188,9 @@ stale re-encode of the unchanged image that a touch's quality drop used to trigg
   converged RTX still and 19% on a static Real-time view, the loop at 57 iterations a second with
   nothing encoded. Less than the ~40% estimated above.
 - **Up to 499 unpaced frames after every interaction** — S. `isRefiningStill()` is
-  `frameCount >= 1 && frameCount < maxFrames`, and the app sends `ptMaxFrames` 500
-  (`rtxMaxFrames`). Each pause runs the rest as fast as the GPU allows, in the DLSS refine mode too,
+  `frameCount >= 1 && !accumulationComplete()` (since the merge the renderer counts samples:
+  `accumulatedSamples >= maxSamples`, `ptMaxSamples`, which the app sends from `rtxMaxFrames`).
+  Each pause runs the rest as fast as the GPU allows, in the DLSS refine mode too,
   where Ray Reconstruction stops improving after a few dozen frames. Don't count DLSS frames as
   refining, or cap them. Once the frames run out, sleep on a condition variable that a command, an
   input, a client or a resize wakes. *Checked 2026-10-24:* `isRefiningStill()` is also true for
@@ -194,7 +198,8 @@ stale re-encode of the unchanged image that a touch's quality drop used to trigg
   unpaced too, and `render.status.refining`, which Export waits on, can't tell them from
   accumulation.
 - **OptiX denoises every frame at interval 1** — S. *Checked:* the still view sends
-  `optixAutoDenoiseInterval: 1` (`refining()` in `lib/native/rtx.ts`), and `denoiseOneShot` begins
+  `optixAutoDenoiseInterval: 1` (`refining()` in `lib/native/rtx.ts`; since the merge the parameter
+  is `optixAutoDenoiseSpp` and counts samples), and `denoiseOneShot` begins
   with a queue wait and ends with a CUDA stream sync, so the GPU idles on the denoiser instead of
   tracing. Denoise at frames 1, 2, 4, 8… up to the configured interval (a pure function, easy to
   test), in the renderer. *Checked 2026-10-24:* `denoiseOneShot` runs while the frame is recorded
@@ -205,7 +210,13 @@ stale re-encode of the unchanged image that a touch's quality drop used to trigg
   has an `AutoDenoiseSchedule` that denoises the final frame; take it with the merge (see "Open:
   structure"). *2026-10-24:* the app sends interval 2 (a 64-frame still 5.2 → 4.0 s, frames 0 and
   1 of a still show the raw accumulation); the schedule, the frame-0 denoise and the final frame are
-  the renderer's part, still open. *Measured 2026-10-24* (`scripts/pipeline-baseline.py`, Mirel dressed, 4K, RTX 4080): a 64-frame still took 5.2 s,
+  the renderer's part, still open. *After the merge (2026-10-24):* `AutoDenoiseSchedule`
+  (`denoiser_schedule.hpp`) is in: it denoises at every multiple of `optixAutoDenoiseSpp` samples,
+  the final image of the accumulation off the interval, and during a hand-off from DLSS at every
+  doubling of the samples. The frame-0 denoise is now gated (`everyFrame` in `optix_denoiser.cpp`,
+  only at spp 1), and `DenoiserHandoff` keeps DLSS's image until the first denoise. What is left is
+  ours: the app still toggles `dlssEnable` instead of letting the hand-off run (phase 4). *Measured
+  2026-10-24* (`scripts/pipeline-baseline.py`, Mirel dressed, 4K, RTX 4080): a 64-frame still took 5.2 s,
   81 ms a frame: 52 ms of path trace (1 spp, volume skin, 20 bounces) and about 29 ms of denoise and
   its syncs. OptiX has no profiler section (it submits its own command buffers), so its share is the
   frame less the trace.
@@ -220,12 +231,25 @@ stale re-encode of the unchanged image that a touch's quality drop used to trigg
   already gates it. *Checked 2026-10-24:* that alone would cap the still at 1 spp, since the DLSS
   variant compiles the sample loop out (`#if !USE_DLSS_SHADER`) and carries the guide scratch. Make
   the loop a runtime branch first, which also fixes "Refine with DLSS ignores Still samples".
+  *After the merge (2026-10-24):* the loop is a runtime count now; the variant key still has
+  `dlss` (the specular guide and the clear-glass albedo are compiled only into the DLSS variant).
+  Upstream's own answer is the hand-off: with `dlssEnable` left on and OptiX or OIDN on,
+  `getEffectiveDlssEnabled` is true for frame 0 only, the accumulation runs without DLSS from
+  frame 1, and `DenoiserHandoff` blends the shown image from DLSS's to the denoised one over
+  `dlssHandoffSpp` samples. No variant swap, no queue wait, and the first still frames keep
+  DLSS's image instead of the raw accumulation. The app's `refining()` should stop sending
+  `dlssEnable: false` and send `optixEnable` with the hand-off instead; the thin-skin flag and the
+  stream quality stay the app's. Measured against the current toggle in phase 4.
 - **RTX pipelines are created synchronously on first use** — S. *Measured 2026-10-24* on a cold
   pipeline cache: entering RTX created the DLSS pipeline in 2.9 s and the first still created the
   DLSS-off one in 5.7 s, both on the application thread (`createRtxPipeline`, logged as "cache miss,
   deferred=no"); warm, 8–17 ms. The app's cache persists, so it is once per renderer build and
   variant, but the first still after an update freezes the view for 5.7 s. Create both variants at
-  start-up, deferred, while the scene loads.
+  start-up, deferred, while the scene loads. *After the merge (2026-10-24):* on the new shaders the
+  three creations (raster start, entering RTX, the first still) took 7.9, 8.4 and 7.5 s each, so a
+  renderer update now costs about 24 s of frozen views before the cache is warm. The merge also
+  brought `logPipelineStatistics` (register and spill counts per stage, in the log): the first
+  number to look at in phase 5.
 - **Headless builds the whole ImGui UI every frame** — S–M. *Checked:* `renderUI()` runs unless
   benchmarking. Estimated 0.5–3 ms of CPU per frame. First move the state wiring that lives in
   `renderUI` (the selection callback, `m_agentic.tick()`).
@@ -470,12 +494,6 @@ stale re-encode of the unchanged image that a touch's quality drop used to trigg
 From the 2026-10-24 review. Each of these removes a class of bugs or maintainer time rather than
 frame time.
 
-- **Upstream is three commits ahead** — M. *Checked 2026-10-24:* the merge-base is 4e02cfe
-  (2026-10-12); since then upstream has c1059f4 (the OIDN denoiser, a denoise schedule, glTF 2.1
-  core loading, a faster path tracer), 75fd8cb (volume medium fixes, a precise ray offset, an NEE
-  shadow-ray skip) and a CI commit. Conflicts are likely in `renderer_pathtracer.cpp` and
-  `optix_denoiser.cpp`, the files most of the path-tracer items here touch. Merge before them;
-  it only gets dearer.
 - **The moving/still policy is split between the app and the renderer** — M. The app's
   `RtxQuality` timer, the `touch` flags on commands, `READS` / `UNORDERED` in `native.svelte.ts` and
   the `OPTIONAL` parameters sent one by one on every RTX start decide the mode; the renderer's
@@ -484,6 +502,10 @@ frame time.
   typed `rtx.set` in a fork file (`fv_rtx.cpp`, modelled on `fv_lighting`: state, patch, renderer
   parameters, diff); `FvHost` switches to moving on input, a compose or an edit, refines after the
   delay, and gives the pacer a real refining signal. The app sends settings only. No merge cost.
+  *After the merge (2026-10-24):* the renderer side has most of the pieces: the DLSS → OptiX/OIDN
+  hand-off (`DenoiserHandoff`, `dlssHandoffSpp`), the sample-counted accumulation
+  (`accumulationComplete`, `ptMaxSamples`) and the denoise schedule. `rtx.set` becomes mostly the
+  still's thin-skin flag, the stream quality and the timer.
 - **`fv_host.cpp` is one Impl for everything** — M, no merge cost. About 4,100 lines and one
   `FvHost::Impl` with about 150 members. Seams: the texture-server client (`TextureCalls`,
   `cookedTexture`, `cookLater`, `fallbackTexture`), props and compose, figures and wear (load,
@@ -513,11 +535,12 @@ still in use are kept.
 | The newest frame waits for the encoder | `harvest` replaces a frame the encoder has not taken instead of dropping the new one; `/stats` counts them as `replaced` | — |
 | A refining still feeds the stream at 20 fps | `FramePacer::setCopyPeriod`, `FrameStreamCreateInfo::refineFps`; paced frames are all still copied | `FramePacing` tests (7). A 64-frame still sends 34–36 frames instead of 65–69 (the image changes every other frame and repeats are skipped) |
 | The MJPEG boundary follows each frame | `--frame` once on connect, then `\r\n--frame\r\n` right after every frame's bytes, so a browser that ends a part on the boundary shows the frame at once | The Python client reads it. *Not seen in the app:* check that the last frame of a drag, and a still's full-chroma re-send, appear without a further move |
-| OptiX every other frame | `refining()` sends `optixAutoDenoiseInterval: 2`; the frame between shows the last denoise, and frames 0 and 1 of a still show the raw accumulation | 64-frame still 5.2 → 4.0–4.2 s (`pipeline-baseline.py`). The two raw frames *not seen in the app* |
+| OptiX every other frame | `refining()` sends `optixAutoDenoiseInterval: 2` (`optixAutoDenoiseSpp` since the merge; it counts samples, one a frame here); the frame between shows the last denoise, and frames 0 and 1 of a still show the raw accumulation | 64-frame still 5.2 → 4.0–4.2 s (`pipeline-baseline.py`). The two raw frames *not seen in the app* |
 | Still samples control removed | The Render tab's samples-per-pixel control for the DLSS refine is gone and `ptSamples` is not sent: the renderer forces 1 under DLSS, so it did nothing | — |
 | A hidden window drops the stream | `Viewport.svelte` removes the `<img>` while `document.hidden`; with no client the renderer paces to 10 fps and encodes nothing | *Not seen in the app* |
 | Camera topic looked at once per 33 ms | `FvView::publishCamera` stamps its throttle before comparing, so an unchanged camera is built and compared 30 times a second instead of 60 | — |
 | Morph topic follows a version | `MorphSet::version()` moves when a dial's value or an applied weight changes; `publishMorphs` republishes on it, so a pose drag no longer walks every channel; the per-figure `touched` flag and its eleven writers are gone | `FigureMorphSet.VersionMovesOnlyWhenAValueOrAWeightChanges` |
+| Upstream merged (2026-10-24) | `vk_gltf_renderer` b66fdcf and `nvpro_core2` 471b5df take upstream's c1059f4, 75fd8cb and the CI commit: the OIDN denoiser, `AutoDenoiseSchedule`, the DLSS → OptiX/OIDN hand-off (`DenoiserHandoff`, `dlssHandoffSpp`), the sample loop as a runtime count, accumulation counted in samples (`ptMaxSamples`, `optixAutoDenoiseSpp`; the app's `rtx.ts` renamed), glTF 2.1 instance sets (`ExternalAssetPlacer`; our `mergeUnder` kept on top), `safeOffsetRay` with the hit's offset, `probeCameraMedium`, shadow rays that accept the first hit, `logPipelineStatistics`, `ptSeed`. Our scatter shadow rules, the thin preview flag and the shadow catcher re-applied on the restructured `getShadowTransmission`; `ePtScatterAsThin`/`ePtVolumeDiffuseExit` renumbered after upstream's flags. Protocol 3 | 506 renderer tests, the app's 135. `--tag phase2` against `phase1-rtx`, same scene and settings: the still before and after match (pooled 96×54 mean difference 0.1/255, face 0.25/255, max 6); a 64-sample still 4.0 → 2.5 s at 20.7 ms a frame (was 48.5); moving frame 22.1 → 23.9 ms GPU, 41 → 40 fps; input to frame 58 → 66 ms moving (trials 56–78), 50 → 54 from a still. *The look in the app not yet seen* |
 | Dial timing | `[fv-time] dial:` once a second while dials move: `MorphSet::setMany` per step and the `applyMesh` uploads per frame (`DialTiming`, fv_host.cpp) | Mirel dressed, full-body dial at 60 Hz: setMany 38–41 ms a step, applyMesh 15 ms a frame |
 | Shadow rays stop at the first opaque hit | `TraceShadow` traces with `RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH` in the ray-query, SER and non-SER paths: a `FORCE_OPAQUE` instance ends traversal where it is met instead of after a search for the closest. The non-SER path also skips closest-hit and reads `ShadowPayload::missed`, set in `rmissShadow`; `rchitShadow` and its stage are gone. Any-hit transmission through glass and skin is unchanged, and any committed hit already meant fully blocked, so the image should not change | The renderer and both path tracer variants compile. Not measured, not seen running |
 | Library reads what the files say | The installed library's `.duf` files are read whole once and kept by stamp in `library-meta.json` (version 2, metadata.rs `Depth::Body`): type, author, the `/data` files each refers to, the surfaces and nodes a material sets, and for a loadable no product describes the `presentation` of the asset it loads. A color links to the piece whose item folder it refers to (libraryTargets.ts), to the outfit's "!All" piece when it names several items, to the whole set when no piece loads them all; figure materials go to Skin by surface (Nails, Lips, Mouth, Eyes, Eyelashes); a wearable loading its own geometry beats metadata calling it a material. Every file says what decided its tab and every color how it was linked. Overrides in `assets/.installer/library-overrides.json`: move, attach, hide, favourite. The color tray is drawn, Other items show on a product page, search results wear, Rescan, grouped sidebar, vendor filter, promo images kept, plain-archive names cleaned. The dependency check reads the cache instead of every file. `pnpm library:index` rebuilds the index without the app | Installed library, 17,371 files, against the earlier baseline: colors on a piece 78% → 91%, whole-set colors 1,927 → 760 on 83 → 38 products, Other items 1 → 0, Outfits catch-all cards 351 → 205; 4,888 colors linked by item folder. First full read 3.5 s on 16 threads, then 0.3 s; dependency check 0.27 s from the cache. `buildLibrary` about 330 ms. Not seen in the app |

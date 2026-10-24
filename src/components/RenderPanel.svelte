@@ -129,8 +129,8 @@
            Ray Reconstruction whatever it is asked, so the setting did nothing (the loop is compiled out of
            that shader variant); it comes back when the loop is a runtime branch -->
       {#if S.rtxRefineMode !== 'dlss'}
-        <label class="field" title="Frames accumulated while refining; each frame traces several samples per pixel">
-          <span>Refine frames</span>
+        <label class="field" title="Samples per pixel accumulated while refining, one a frame unless the adaptive sampler fits more into a frame">
+          <span>Refine samples</span>
           <select value={String(S.rtxMaxFrames)} onchange={(e) => rtxSet({ rtxMaxFrames: +e.currentTarget.value })}>
             {#each REFINE_FRAMES as n (n)}<option value={String(n)}>{n}</option>{/each}
           </select>

@@ -26,7 +26,8 @@ function interactive(): Record<string, unknown> {
 
 /**
  * The still view. Accumulate: samples add up (adaptive sampling picks how many per frame) and OptiX
- * denoises every other frame (each denoise waits on the GPU; the frame between shows the last one),
+ * denoises every other sample per pixel, one frame at 1 spp (each denoise waits on the GPU; the frame
+ * between shows the last one),
  * with rtxDenoiseBlend of the raw accumulation mixed back in by the last frame. DLSS: Ray
  * Reconstruction keeps its history. Its samples per pixel stay at 1: the renderer forces that under
  * DLSS, so Still samples would do nothing and is not sent. Both leave the thin skin preview for the
@@ -40,7 +41,7 @@ function refining(s: Settings): Record<string, unknown> {
     dlssEnable: false,
     optixEnable: s.rtxDenoise,
     optixAutoDenoiseEnabled: true,
-    optixAutoDenoiseInterval: 2,
+    optixAutoDenoiseSpp: 2,
     optixBlendMax: s.rtxDenoiseBlend,
     ptAdaptiveSampling: true,
   }
@@ -48,7 +49,8 @@ function refining(s: Settings): Record<string, unknown> {
 
 /** Quality settings from the Render tab, as renderer parameters. */
 function quality(s: Settings): Record<string, unknown> {
-  return { ptMaxDepth: s.rtxMaxBounces, ptMaxFrames: s.rtxMaxFrames, dlssInputSize: s.rtxDlssInput, dlssPreset: s.rtxDlssPreset }
+  // rtxMaxFrames is a cap in samples per pixel since the renderer counts its accumulation in samples (one a frame at 1 spp)
+  return { ptMaxDepth: s.rtxMaxBounces, ptMaxSamples: s.rtxMaxFrames, dlssInputSize: s.rtxDlssInput, dlssPreset: s.rtxDlssPreset }
 }
 
 /**

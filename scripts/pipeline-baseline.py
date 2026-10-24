@@ -77,11 +77,11 @@ def refining(s, raster):
     if s.get("rtxRefineMode") == "dlss":
         return {**common, "ptSamples": s.get("rtxStillSamples", 4)}
     return {**common, "dlssEnable": False, "optixEnable": s.get("rtxDenoise", True), "optixAutoDenoiseEnabled": True,
-            "optixAutoDenoiseInterval": 2, "optixBlendMax": s.get("rtxDenoiseBlend", 0.2), "ptAdaptiveSampling": True}
+            "optixAutoDenoiseSpp": 2, "optixBlendMax": s.get("rtxDenoiseBlend", 0.2), "ptAdaptiveSampling": True}
 
 
 def quality(s):
-    return {"ptMaxDepth": s.get("rtxMaxBounces", 8), "ptMaxFrames": s.get("rtxMaxFrames", 500),
+    return {"ptMaxDepth": s.get("rtxMaxBounces", 8), "ptMaxSamples": s.get("rtxMaxFrames", 500),
             "dlssInputSize": s.get("rtxDlssInput", 1), "dlssPreset": s.get("rtxDlssPreset", 0)}
 
 
