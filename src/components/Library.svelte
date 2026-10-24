@@ -3,10 +3,11 @@
   import { ask } from '@tauri-apps/plugin-dialog'
   import { app } from '../lib/state/app.svelte'
   import { native } from '../lib/state/native.svelte'
-  import { library as L, visibleTabs, type LibraryScope } from '../lib/state/library.svelte'
+  import { library as L, groupedTabs, type LibraryScope } from '../lib/state/library.svelte'
   import { uninstallAsset, type AssetPackage } from '../lib/ipc'
   import { loadLibraryItem, loadPath, chooseLibraryRoot, pickArchivesToInstall, pickFolderToInstall, assetsChanged } from '../lib/actions'
   import { baseProductFor, productsFor } from '../lib/products'
+  import { hiddenFiles, productOverride } from '../lib/libraryOverrides'
   import { matchesTerms, searchTerms } from '../lib/libraryText'
   import { TABS, type AssetKind } from '../lib/libraryKinds'
   import { fitFromGeneration, fitLabel, fitsFromFolder, generationLabel } from '../lib/libraryFigures'
@@ -14,6 +15,7 @@
   import { pushRecent, resolveRecent } from '../lib/libraryRecent'
   import CardGrid from './library/CardGrid.svelte'
   import ProductCard from './library/ProductCard.svelte'
+  import ColorTray from './library/ColorTray.svelte'
   import ProductPage from './library/ProductPage.svelte'
   import SearchResults from './library/SearchResults.svelte'
   import PackagesList from './library/PackagesList.svelte'
@@ -32,7 +34,7 @@
   const dazRoot = $derived(app.settings.dazLibraryRoot)
   const terms = $derived(searchTerms(L.filter))
   const searching = $derived(terms.length > 0 && L.area === 'assets' && !L.openProduct)
-  const tabs = $derived(visibleTabs(L.categoryCounts, L.showUtilities))
+  const groups = $derived(groupedTabs(L.categoryCounts, L.showUtilities))
   const product = $derived(L.openProduct ? L.productByKey(L.openProduct) : undefined)
   const kindLabel = $derived(TABS.find((t) => t.id === L.kind)?.label ?? 'All')
   const heading = $derived(searching ? `Search: ${L.filter.trim()}` : `${kindLabel} · ${L.grid.length.toLocaleString()} products`)
@@ -186,7 +188,13 @@
   const close = () => (app.libraryOpen = false)
   const install = $derived(app.install)
   const variantHit = (name: string) => terms.length > 0 && matchesTerms(name.toLowerCase(), terms)
+  const openPiece = (p: Product) => p.items.find((i) => i.key === L.openKey)
 </script>
+
+{#snippet productTray(p: Product)}
+  {@const piece = openPiece(p)}
+  {#if piece}<ColorTray item={piece} onswatch={(i, v, ev) => applySwatch(i, v, ev)} onclose={() => (L.openKey = '')} />{/if}
+{/snippet}
 
 <svelte:window
   onkeydown={(e) => {
@@ -211,20 +219,33 @@
           <span class="sname">Recent</span>
           <span class="count muted">{app.settings.libraryRecent.length}</span>
         </button>
+        <button class="src" class:on={L.area === 'favorites'} onclick={() => { L.area = 'favorites'; L.openProduct = '' }}>
+          <span class="sname">Favourites</span>
+          <span class="count muted">{L.favorites.length}</span>
+        </button>
         <button class="src" class:on={L.area === 'assets' && L.kind === '' && !L.openProduct} onclick={() => L.showKind('')}>
           <span class="sname">All</span>
           <span class="count muted">{L.listed.length.toLocaleString()}</span>
         </button>
-        {#each tabs as t (t.id)}
-          <button class="src" class:on={L.area === 'assets' && L.kind === t.id && !L.openProduct} onclick={() => L.showKind(t.id)}>
-            <span class="sname">{t.label}</span>
-            <span class="count muted">{(L.categoryCounts.get(t.id) ?? 0).toLocaleString()}</span>
-          </button>
+        {#each groups as g (g.label)}
+          <span class="group muted">{g.label}</span>
+          {#each g.tabs as t (t.id)}
+            <button class="src" class:on={L.area === 'assets' && L.kind === t.id && !L.openProduct} onclick={() => L.showKind(t.id)}>
+              <span class="sname">{t.label}</span>
+              <span class="count muted">{(L.categoryCounts.get(t.id) ?? 0).toLocaleString()}</span>
+            </button>
+          {/each}
         {/each}
         <label class="util">
           <input type="checkbox" bind:checked={L.showUtilities} />
           Show utilities
         </label>
+        {#if L.hiddenCount || L.showHidden}
+          <label class="util">
+            <input type="checkbox" bind:checked={L.showHidden} />
+            Show hidden ({L.hiddenCount})
+          </label>
+        {/if}
         <button class="src packages" class:on={L.area === 'packages'} onclick={() => (L.area = 'packages')}>
           <span class="sname">Packages</span>
           {#if L.installedLoading && !L.packages.length}
@@ -309,6 +330,12 @@
               <option value="daz">{dazRoot ? `DAZ library · ${folderName(dazRoot)}` : 'DAZ library (not set)'}</option>
               {#if app.samples.length || app.hdris.length}<option value="samples">Samples</option>{/if}
             </select>
+            {#if L.vendors.length > 1}
+              <select bind:value={L.vendor} aria-label="Vendor">
+                <option value="">Any vendor</option>
+                {#each L.vendors as [v, n] (v)}<option value={v}>{v} ({n})</option>{/each}
+              </select>
+            {/if}
             {#if !L.figureFit && L.fitChoices.length}
               <select bind:value={L.fitChoice} aria-label="Figure">
                 <option value="">Any figure</option>
@@ -317,7 +344,7 @@
                 {/each}
               </select>
             {/if}
-            {#if loading}<span class="spinner" title="Still loading"></span>{/if}
+            {#if loading}<span class="spinner" title="Still loading"></span>{:else}<button class="ghost" onclick={() => L.rescan()} title="Read the library folders again, for files added outside the app">Rescan</button>{/if}
           </div>
         {/if}
 
@@ -337,6 +364,19 @@
               </button>
             {/each}
           {/if}
+        {:else if L.area === 'favorites'}
+          <div class="detail">
+            <div class="dtext"><h3>Favourites</h3></div>
+          </div>
+          {#if !L.favorites.length}
+            <div class="empty">Products you keep with ☆ Favourite on their page show up here.</div>
+          {:else}
+            <CardGrid items={L.favorites} {scroller}>
+              {#snippet card(item, style)}
+                <ProductCard product={item} kind="" image={imageOf(item)} {worn} {style} onopen={(p) => L.open(p, '')} onpick={pick} onswatch={applySwatch} onmore={(piece) => (L.openKey = piece.key)} />
+              {/snippet}
+            </CardGrid>
+          {/if}
         {:else if L.area === 'packages'}
           <PackagesList packages={L.packages} missing={L.missing} loading={L.installedLoading} {scope} image={(rel) => L.assetUrl(rel)} onopen={openPackage} />
         {:else if product}
@@ -349,11 +389,21 @@
             openKey={L.openKey}
             figure={L.figureFit}
             showOthers={L.otherFigures}
+            favorite={!!productOverride(L.overrides, product.key)?.favorite}
+            hidden={!!productOverride(L.overrides, product.key)?.hidden}
+            hiddenRels={hiddenFiles(L.overrides, product.key)}
             onback={() => (L.openProduct = '')}
             onuninstall={() => product.pkg && uninstall(product.pkg)}
             onpick={pick}
             onswatch={applySwatch}
             onmore={(item) => (L.openKey = item.key)}
+            onclosetray={() => (L.openKey = '')}
+            onmove={(item, tab, sub) => L.moveItem(item, tab, sub)}
+            onhide={(item) => L.hideItem(item, true)}
+            onunhide={(rels) => L.unhideFiles(rels)}
+            onattach={(variant, rel) => L.attachVariant(variant, rel)}
+            onfavorite={() => L.setProduct(product.key, { favorite: !productOverride(L.overrides, product.key)?.favorite || undefined })}
+            onhideproduct={() => L.setProduct(product.key, { hidden: !productOverride(L.overrides, product.key)?.hidden || undefined })}
           />
         {:else if scope === 'daz' && !dazRoot}
           <div class="empty">
@@ -361,7 +411,14 @@
             <button class="primary" onclick={chooseLibraryRoot}>Choose folder…</button>
           </div>
         {:else if searching}
-          <SearchResults products={L.searchResults.products} items={L.searchResults.items} image={imageOf} {scroller} onopen={(p) => L.open(p, (L.kind || '') as AssetKind | '')} />
+          <SearchResults
+            products={L.searchResults.products}
+            items={L.searchResults.items}
+            image={imageOf}
+            {scroller}
+            onopen={(p) => L.open(p, (L.kind || '') as AssetKind | '')}
+            onwear={(found) => (found.variant ? applySwatch(found.item, found.variant) : found.item ? pick(found.item) : L.open(found.product, ''))}
+          />
         {:else if scope === 'daz' && L.dazInAssets && !loading}
           <div class="empty">
             Everything in this folder is in the installed assets folder inside it, so it's listed under
@@ -387,7 +444,7 @@
               {/each}
             </div>
           {/if}
-          <CardGrid items={L.grid} {scroller} openKey={L.openKey} tray={true}>
+          <CardGrid items={L.grid} {scroller} openKey={L.openKey} isOpen={(p) => !!openPiece(p)} tray={productTray}>
             {#snippet card(item, style)}
               <ProductCard
                 product={item}
@@ -472,6 +529,7 @@
 
   .src.on { background: var(--panel-2); border-color: var(--accent-2); }
   .sname { flex: 1; }
+  .group { font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; padding: 8px 8px 2px; }
   .count { font-size: 11px; font-variant-numeric: tabular-nums; }
 
   section {

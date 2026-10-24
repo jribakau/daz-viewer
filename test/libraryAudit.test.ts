@@ -5,8 +5,10 @@
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { place, TABS, type AssetKind } from '../src/lib/libraryKinds'
+import { classify, place, TABS, type AssetKind } from '../src/lib/libraryKinds'
 import { buildLibrary, categoryCounts, type LibraryFile } from '../src/lib/libraryProducts'
+import { parseOverrides } from '../src/lib/libraryOverrides'
+import { writeOverrideRows, type OverrideRow } from './audit/overrideRows'
 import { libraryPresent, loadAuditFiles, type AuditFile } from './audit/libraryData'
 
 const BASELINE = join(process.cwd(), 'assets', '.cache', 'library-audit-baseline.json')
@@ -95,7 +97,7 @@ function report(files: AuditFile[], rows: Record<string, Row>, baseline: Baselin
 
 describe.skipIf(process.env.LIBRARY_AUDIT !== '1')('library audit', () => {
   it('measures the installed library and writes the baseline on the first run', () => {
-    expect(libraryPresent(), 'assets/.installer and assets/.cache/library-meta.json').toBe(true)
+    expect(libraryPresent(), 'assets/.cache/library-installed.json (pnpm library:index)').toBe(true)
     const files = loadAuditFiles()
     expect(files.length).toBeGreaterThan(1000)
     const started = performance.now()
@@ -138,14 +140,50 @@ describe.skipIf(process.env.LIBRARY_AUDIT !== '1')('library audit', () => {
     lines.push(`products ${index.products.length}, add-ons ${index.products.filter((p) => p.addOnOf).length}, set-color rows ${looseCards}`)
     const merged = index.products.reduce((n, p) => n + p.items.filter((i) => i.files.length > 1).length, 0)
     lines.push(`items with more than one file: ${merged}`)
+    // what decided each file's tab, and how each color found its piece
+    const sources = new Map<string, number>()
+    for (const f of files) {
+      const s = classify(f).source
+      sources.set(s, (sources.get(s) ?? 0) + 1)
+    }
+    lines.push(`decided by: ${[...sources].sort((a, b) => b[1] - a[1]).map(([s, n]) => `${s} ${n}`).join(', ')}`)
+    const links = new Map<string, number>()
+    for (const product of index.products) {
+      for (const variant of [...product.colors, ...product.items.flatMap((i) => i.variants)]) links.set(variant.link, (links.get(variant.link) ?? 0) + variant.files.length)
+    }
+    lines.push(`colors linked by: ${[...links].sort((a, b) => b[1] - a[1]).map(([s, n]) => `${s} ${n}`).join(', ')}`)
+    const skinSubs = new Map<string, number>()
+    for (const item of index.products.flatMap((p) => p.items)) if (item.kind === 'skin') skinSubs.set(item.sub || '-', (skinSubs.get(item.sub || '-') ?? 0) + 1)
+    lines.push(`skin chips: ${[...skinSubs].sort((a, b) => b[1] - a[1]).map(([s, n]) => `${s} ${n}`).join(', ')}`)
+    const other = index.products.flatMap((p) => p.items.filter((i) => i.kind === 'other' && !i.isUtility).map((i) => ({ p, i })))
+    lines.push(`items in Other: ${other.length}${other.length ? ` (${other.slice(0, 6).map((o) => o.i.name).join('; ')})` : ''}`)
+    const setRows = index.products.filter((p) => !p.addOnOf && p.colors.length)
+    lines.push(`products with whole-set colors: ${setRows.length}, colors on them ${setRows.reduce((n, p) => n + p.colors.length, 0)}`)
     const hairEarrings = index.products.flatMap((p) => p.items).filter((i) => i.kind === 'hair' && /earring/i.test(i.name))
     const creatures = index.products.flatMap((p) => p.items).filter((i) => i.kind === 'characters' && /dragon|vehicle|eyebrow|brow/i.test(i.name))
     lines.push(`earrings listed as hair: ${hairEarrings.length}; creatures or brows listed as characters: ${creatures.length}`)
+    // the user's moves, as rows the classifier is measured against (test/libraryOverrideRows.test.ts)
+    const overridesFile = join(process.cwd(), 'assets', '.installer', 'library-overrides.json')
+    if (existsSync(overridesFile)) {
+      const o = parseOverrides(JSON.parse(readFileSync(overridesFile, 'utf8')))
+      const byRel = new Map(files.map((f) => [f.rel.toLowerCase(), f]))
+      const rows: OverrideRow[] = []
+      for (const [rel, fo] of Object.entries(o.files)) {
+        const f = byRel.get(rel)
+        if (!f || !fo.tab) continue
+        const c = classify(f)
+        rows.push({ rel: f.rel, name: f.name, meta: f.meta, dufType: f.dufType, duf: f.duf, dsf: f.dsf, tab: fo.tab, sub: fo.sub ?? '', agreed: c.kind === fo.tab && (fo.sub ?? '') === c.sub })
+      }
+      const attached = Object.values(o.files).filter((f) => f.attachTo !== undefined).length
+      lines.push(`overrides: ${rows.length} moves (${rows.filter((r) => r.agreed).length} the library now agrees with), ${attached} attached colors, ${Object.keys(o.products).length} products`)
+      if (rows.length) lines.push(`wrote ${writeOverrideRows(rows)}`)
+    }
     console.log(lines.join('\n'))
     expect(ms).toBeLessThan(500)
     expect(hairEarrings).toHaveLength(0)
     expect(creatures).toHaveLength(0)
     // the rest name a whole set, or two pieces equally; they sit on the product rather than a piece
-    expect(onPiece / colorFiles).toBeGreaterThan(0.75)
+    expect(onPiece / colorFiles).toBeGreaterThan(0.88)
+    expect(other.length).toBeLessThan(5)
   }, 180_000)
 })

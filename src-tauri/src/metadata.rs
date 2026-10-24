@@ -1,14 +1,18 @@
 //! What each library file is, for the Library window to sort by type: the product metadata DAZ
-//! packages install in `Runtime/Support/*.dsx` (content type, categories, what an item fits), and,
-//! for files no product describes, the `asset_info.type` the file itself declares.
+//! packages install in `Runtime/Support/*.dsx` (content type, categories, what an item fits), and
+//! what the file itself says. A `Head` read takes only `asset_info.type` from the first 16 KB, for
+//! files no product describes. A `Body` read takes the whole file: its type and author, the library
+//! files it refers to, and for a material preset the surfaces and nodes it sets; and, for a
+//! loadable no product gives a content type, the `presentation` of the asset it loads (its
+//! vendor-given content type and the figure it was made for).
 //!
-//! Both are kept in one cache file next to the library, keyed by each source file's size and
+//! All of it is kept in one cache file next to the library, keyed by each source file's size and
 //! modification time, so a rescan reads only what changed: a DAZ library can hold thousands of
 //! metadata files and tens of thousands of .duf files.
 
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
@@ -38,12 +42,61 @@ pub struct AssetMeta {
     pub artist: String,
 }
 
-/// What is known about one .duf: its product metadata, or failing that its declared type.
+/// What a .duf's body says. Empty fields are left out of the JSON.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DufFacts {
+    /// `asset_info.type`, e.g. "wearable", "preset_material".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ty: Option<String>,
+    /// `asset_info.contributor.author`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub author: String,
+    /// Library files it refers to ("data/Vendor/Item/Item.dsf"), the most referred to first: for a
+    /// wearable that is its geometry, which every bone and binding names.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub refs: Vec<String>,
+    /// Material surfaces a preset sets, lowercase ("fingernails", "legging").
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub surfaces: Vec<String>,
+    /// Nodes a hierarchical preset addresses, lowercase ("genesis9", "top_3491", "hip").
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub nodes: Vec<String>,
+}
+
+/// The `presentation` block of the asset a loadable loads: what its vendor says it is.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DsfFacts {
+    /// e.g. "Follower/Wardrobe/Footwear", "Prop"; the same vocabulary as `AssetMeta::content_type`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub ty: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub label: String,
+    /// e.g. "/Genesis 9/Base": the figure it was made for.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub preferred_base: String,
+}
+
+/// What is known about one .duf.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Described {
     pub meta: Option<AssetMeta>,
-    /// `asset_info.type`, e.g. "wearable", "preset_material"; only read for files without `meta`.
+    /// `asset_info.type`, e.g. "wearable", "preset_material"; only given for files without `meta`.
     pub duf_type: Option<String>,
+    /// The body facts; only from a `Body` read.
+    pub duf: Option<DufFacts>,
+    /// The loaded asset's presentation; only from a `Body` read, for loadables without a content type.
+    pub dsf: Option<DsfFacts>,
+}
+
+/// How much of each .duf `describe` reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Depth {
+    /// `asset_info.type` from the first 16 KB, and only for files no product describes.
+    Head,
+    /// Every file, whole.
+    Body,
 }
 
 /// The key a library path is looked up by: forward slashes, no leading slash, lowercase.
@@ -73,11 +126,22 @@ struct DsxEntry {
 #[derive(Serialize, Deserialize)]
 struct DufEntry {
     stamp: Stamp,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    ty: Option<String>,
+    /// The whole file was read, not only its head.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    full: bool,
+    #[serde(default)]
+    facts: DufFacts,
 }
 
-const CACHE_VERSION: u32 = 1;
+#[derive(Serialize, Deserialize)]
+struct DsfEntry {
+    stamp: Stamp,
+    /// `None`: the file has no presentation block, which is kept too so it isn't read again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    facts: Option<DsfFacts>,
+}
+
+const CACHE_VERSION: u32 = 2;
 
 /// The cache file: entries for every content root, by absolute path in `key` form.
 #[derive(Serialize, Deserialize)]
@@ -85,11 +149,13 @@ struct CacheFile {
     version: u32,
     dsx: HashMap<String, DsxEntry>,
     duf: HashMap<String, DufEntry>,
+    #[serde(default)]
+    dsf: HashMap<String, DsfEntry>,
 }
 
 impl Default for CacheFile {
     fn default() -> Self {
-        Self { version: CACHE_VERSION, dsx: HashMap::new(), duf: HashMap::new() }
+        Self { version: CACHE_VERSION, dsx: HashMap::new(), duf: HashMap::new(), dsf: HashMap::new() }
     }
 }
 
@@ -116,10 +182,13 @@ fn save(path: &Path, cache: &CacheFile) {
 /// each write the cache over the other's entries.
 static CACHE_LOCK: Mutex<()> = Mutex::new(());
 
-/// Describes `rels` (library paths of .duf files under `root`), reading `root`'s
-/// `Runtime/Support/*.dsx` and, for files none of them names, the files themselves. `cache` is
-/// where results are kept between runs; `None` reads everything every time.
-pub fn describe(root: &Path, rels: &[String], cache: Option<&Path>) -> Vec<Described> {
+/// Declared types of the loadables whose asset's presentation is worth reading.
+const LOADABLE: [&str; 6] = ["wearable", "prop", "character", "figure", "scene_subset", "scene"];
+
+/// Describes `rels` (library paths of .duf files under `root`) from `root`'s
+/// `Runtime/Support/*.dsx` and the files themselves, as deep as `depth`. `cache` is where results
+/// are kept between runs; `None` reads everything every time.
+pub fn describe(root: &Path, rels: &[String], cache: Option<&Path>, depth: Depth) -> Vec<Described> {
     let _guard = CACHE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut file = load(cache);
     let root_key = format!("{}/", key(&root.to_string_lossy()).trim_end_matches('/'));
@@ -141,7 +210,7 @@ pub fn describe(root: &Path, rels: &[String], cache: Option<&Path>) -> Vec<Descr
     dirty |= !fresh.is_empty();
     file.dsx.extend(fresh);
     // metadata files that were removed from this root
-    let present: std::collections::HashSet<&str> = dsx.iter().map(|(k, _, _)| k.as_str()).collect();
+    let present: HashSet<&str> = dsx.iter().map(|(k, _, _)| k.as_str()).collect();
     let before = file.dsx.len();
     file.dsx.retain(|k, _| !k.starts_with(&root_key) || present.contains(k.as_str()));
     dirty |= file.dsx.len() != before;
@@ -150,47 +219,74 @@ pub fn describe(root: &Path, rels: &[String], cache: Option<&Path>) -> Vec<Descr
     // the order the folder was read in
     let mut names: Vec<&str> = present.iter().copied().collect();
     names.sort();
-    let mut meta: HashMap<&str, &AssetMeta> = HashMap::new();
+    let mut meta: HashMap<String, AssetMeta> = HashMap::new();
     for e in names.iter().filter_map(|n| file.dsx.get(*n)) {
         for (rel, m) in &e.assets {
-            meta.entry(rel.as_str()).or_insert(m);
+            meta.entry(rel.clone()).or_insert_with(|| m.clone());
         }
     }
 
-    // ---- declared types of the files no product describes
-    // per file: its metadata, or the cache key and path of the file to read the type from
-    let found: Vec<Result<&AssetMeta, (String, PathBuf)>> = rels
+    // ---- the files themselves: a head read for the ones no product describes, or every file whole
+    let found: Vec<(Option<AssetMeta>, String, PathBuf)> = rels
         .iter()
         .map(|r| {
-            meta.get(key(r).as_str()).copied().ok_or_else(|| {
-                let p = root.join(r);
-                (key(&p.to_string_lossy()), p)
+            let p = root.join(r);
+            (meta.get(key(r).as_str()).cloned(), key(&p.to_string_lossy()), p)
+        })
+        .collect();
+    let full = depth == Depth::Body;
+    let asked: Vec<(&str, &Path)> = found.iter().filter(|(m, _, _)| full || m.is_none()).map(|(_, k, p)| (k.as_str(), p.as_path())).collect();
+    dirty |= read_files(&mut file, &asked, full);
+
+    // ---- the asset a loadable loads, for loadables no product gives a content type
+    let mut used_dsf: HashSet<String> = HashSet::new();
+    let mut dsf_of: Vec<Vec<String>> = vec![Vec::new(); found.len()];
+    if full {
+        for (i, (m, k, _)) in found.iter().enumerate() {
+            if m.as_ref().is_some_and(|m| !m.content_type.is_empty()) {
+                continue;
+            }
+            let Some(e) = file.duf.get(k) else { continue };
+            if !e.facts.ty.as_deref().is_some_and(|t| LOADABLE.contains(&t)) {
+                continue;
+            }
+            dsf_of[i] = asset_candidates(&e.facts.refs).into_iter().map(|r| key(&root.join(r).to_string_lossy())).collect();
+            used_dsf.extend(dsf_of[i].iter().cloned());
+        }
+        let wanted: Vec<(String, PathBuf, Stamp)> = used_dsf
+            .iter()
+            .filter_map(|k| {
+                let p = PathBuf::from(k);
+                let s = stamp(&p)?;
+                file.dsf.get(k).is_none_or(|e| e.stamp != s).then_some((k.clone(), p, s))
             })
-        })
-        .collect();
-    let read: Vec<(String, DufEntry)> = found
-        .par_iter()
-        .filter_map(|f| {
-            let (k, p) = f.as_ref().err()?;
-            let s = stamp(p)?;
-            let current = file.duf.get(k).is_some_and(|e| e.stamp == s);
-            (!current).then(|| (k.clone(), DufEntry { stamp: s, ty: read_duf_type(p) }))
-        })
-        .collect();
-    dirty |= !read.is_empty();
-    file.duf.extend(read);
+            .collect();
+        let fresh: Vec<(String, DsfEntry)> =
+            wanted.par_iter().map(|(k, p, s)| (k.clone(), DsfEntry { stamp: *s, facts: read_body(p).and_then(|t| presentation(&t)) })).collect();
+        dirty |= !fresh.is_empty();
+        file.dsf.extend(fresh);
+        let before = file.dsf.len();
+        file.dsf.retain(|k, _| !k.starts_with(&root_key) || used_dsf.contains(k));
+        dirty |= file.dsf.len() != before;
+    }
 
     let out = found
         .iter()
-        .map(|f| match f {
-            Ok(m) => Described { meta: Some((*m).clone()), duf_type: None },
-            Err((k, _)) => Described { meta: None, duf_type: file.duf.get(k).and_then(|e| e.ty.clone()) },
+        .zip(&dsf_of)
+        .map(|((m, k, _), dsf)| {
+            let entry = file.duf.get(k);
+            let facts = entry.filter(|e| e.full).map(|e| e.facts.clone());
+            let dsf = dsf.iter().find_map(|d| file.dsf.get(d).and_then(|e| e.facts.clone()).filter(|f| !f.ty.is_empty()));
+            match m {
+                Some(m) => Described { meta: Some(m.clone()), duf_type: None, duf: facts, dsf },
+                None => Described { meta: None, duf_type: entry.and_then(|e| e.facts.ty.clone()), duf: facts, dsf },
+            }
         })
         .collect();
 
     // .duf entries under this root that weren't asked about are files that are gone; the
     // installed library and a DAZ library are always described whole, so they can go
-    let asked: std::collections::HashSet<&str> = found.iter().filter_map(|f| f.as_ref().err()).map(|(k, _)| k.as_str()).collect();
+    let asked: HashSet<&str> = asked.iter().map(|(k, _)| *k).collect();
     let before = file.duf.len();
     file.duf.retain(|k, _| !k.starts_with(&root_key) || asked.contains(k.as_str()));
     dirty |= file.duf.len() != before;
@@ -201,6 +297,78 @@ pub fn describe(root: &Path, rels: &[String], cache: Option<&Path>) -> Vec<Descr
         }
     }
     out
+}
+
+/// Body facts of `rels` under `root`, from the cache where their stamps match, read otherwise.
+/// Unlike `describe` it keeps every other entry: the dependency check asks about package files the
+/// Library never lists (the .duf files under `data/`).
+pub fn body_facts(root: &Path, rels: &[String], cache: Option<&Path>) -> Vec<Option<DufFacts>> {
+    let _guard = CACHE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut file = load(cache);
+    let paths: Vec<(String, PathBuf)> = rels.iter().map(|r| root.join(r)).map(|p| (key(&p.to_string_lossy()), p)).collect();
+    let asked: Vec<(&str, &Path)> = paths.iter().map(|(k, p)| (k.as_str(), p.as_path())).collect();
+    if read_files(&mut file, &asked, true) {
+        if let Some(p) = cache {
+            save(p, &file);
+        }
+    }
+    paths.iter().map(|(k, _)| file.duf.get(k).filter(|e| e.full).map(|e| e.facts.clone())).collect()
+}
+
+/// Reads the files in `asked` (cache key, path) whose entry is missing, stale, or only a head read
+/// when `full` is asked for. Returns whether anything was read.
+fn read_files(file: &mut CacheFile, asked: &[(&str, &Path)], full: bool) -> bool {
+    let read: Vec<(String, DufEntry)> = asked
+        .par_iter()
+        .filter_map(|(k, p)| {
+            let s = stamp(p)?;
+            let current = file.duf.get(*k).is_some_and(|e| e.stamp == s && (e.full || !full));
+            if current {
+                return None;
+            }
+            let entry = if full {
+                // a file too big to read whole still says what it is
+                let facts = read_body(p).map(|t| duf_facts(&t)).unwrap_or_else(|| DufFacts { ty: read_duf_type(p), ..Default::default() });
+                DufEntry { stamp: s, full: true, facts }
+            } else {
+                DufEntry { stamp: s, full: false, facts: DufFacts { ty: read_duf_type(p), ..Default::default() } }
+            };
+            Some((k.to_string(), entry))
+        })
+        .collect();
+    let dirty = !read.is_empty();
+    file.duf.extend(read);
+    dirty
+}
+
+/// The referenced files that may be the asset a loadable loads: `.dsf` files outside the base
+/// figure, UV sets, morphs and tools, the most referred to first, at most three.
+fn asset_candidates(refs: &[String]) -> Vec<&str> {
+    refs.iter()
+        .map(String::as_str)
+        .filter(|r| {
+            let l = r.to_lowercase();
+            l.ends_with(".dsf") && !figure_folder(&l) && !["/uv sets/", "/morphs/", "/tools/", "/projection templates/"].iter().any(|s| l.contains(s))
+        })
+        .take(3)
+        .collect()
+}
+
+/// A lowercase library path in the base figure's own folders: `data/daz 3d/genesis 9/base/`,
+/// `genesis 8/female 8_1/`, `genesis 9/genesis 9 eyes/` (libraryTargets.ts `figurePart`). DAZ's
+/// Starter Essentials clothing lives beside them (`data/daz 3d/genesis 9 starter essentials/`)
+/// and is not the figure.
+fn figure_folder(l: &str) -> bool {
+    let p: Vec<&str> = l.split('/').collect();
+    if p.len() < 5 || p[0] != "data" || p[1] != "daz 3d" {
+        return false;
+    }
+    let genesis = p[2] == "genesis" || p[2].strip_prefix("genesis ").is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit() || c == '.'));
+    let folder = p[3];
+    let base = ["base", "female", "male", "female 8_1", "male 8_1"].contains(&folder);
+    let part = ["eyes", "eyelashes", "mouth", "tear"].iter().any(|x| folder.ends_with(&format!(" {x}")))
+        && (folder.starts_with("genesis ") || folder.starts_with("female ") || folder.starts_with("male "));
+    genesis && (base || part)
 }
 
 /// The assets a ContentDBInstall .dsx describes, by `key(rel)`. A malformed file gives the assets
@@ -272,6 +440,9 @@ fn parse_dsx(xml: &str) -> HashMap<String, AssetMeta> {
 /// How much of a .duf is read for its type: `asset_info` comes first in every file DAZ writes.
 const HEAD: u64 = 16 * 1024;
 
+/// The most of a file read whole, inflated. The largest .duf in a big library is under 50 MB.
+const BODY: u64 = 64 * 1024 * 1024;
+
 /// `asset_info.type` of a .duf, gzipped or not; `None` when it can't be read or doesn't say.
 fn read_duf_type(path: &Path) -> Option<String> {
     let mut r = BufReader::new(fs::File::open(path).ok()?);
@@ -286,44 +457,119 @@ fn read_duf_type(path: &Path) -> Option<String> {
     asset_type(&String::from_utf8_lossy(&head))
 }
 
-/// The `type` member of the top-level `asset_info` object in (the start of) a DSON document.
-fn asset_type(text: &str) -> Option<String> {
-    let at = text.find("\"asset_info\"")? + "\"asset_info\"".len();
-    let b = text[at..].as_bytes();
-    let mut i = b.iter().position(|&c| c == b'{')? + 1;
-    let mut depth = 1;
-    // a JSON string starting at the quote at `i`: its contents and the index after it
-    let string = |mut i: usize| -> Option<(String, usize)> {
-        let start = i + 1;
-        i = start;
-        while i < b.len() {
-            match b[i] {
-                b'\\' => i += 2,
-                b'"' => return Some((String::from_utf8_lossy(&b[start..i]).into_owned(), i + 1)),
-                _ => i += 1,
-            }
+/// A whole DSON file (.duf or .dsf), gzipped or not; `None` when it can't be read or is over `BODY`.
+fn read_body(path: &Path) -> Option<String> {
+    let mut r = BufReader::new(fs::File::open(path).ok()?);
+    let gz = r.fill_buf().ok()?.starts_with(&[0x1f, 0x8b]);
+    let mut out = Vec::new();
+    if gz {
+        flate2::read::GzDecoder::new(r).take(BODY + 1).read_to_end(&mut out).ok()?;
+    } else {
+        r.take(BODY + 1).read_to_end(&mut out).ok()?;
+    }
+    (out.len() as u64 <= BODY).then(|| String::from_utf8_lossy(&out).into_owned())
+}
+
+/// What a .duf's body says (see `DufFacts`).
+fn duf_facts(text: &str) -> DufFacts {
+    let (ty, author) = asset_info(text);
+    let (surfaces, nodes) = selections(text);
+    DufFacts { ty, author, refs: data_refs(text), surfaces, nodes }
+}
+
+/// Every "/data/..." file a DSON document refers to, library-relative ("data/..."), percent-decoded,
+/// the most referred to first and then by name.
+pub(crate) fn data_refs(text: &str) -> Vec<String> {
+    let mut counts: HashMap<String, usize> = HashMap::new();
+    // asset URIs look like "/data/DAZ%203D/Genesis%208/Female/Genesis8Female.dsf#Genesis8Female"
+    for (i, _) in text.match_indices("\"/data/") {
+        let rest = &text[i + 2..];
+        let end = rest.find(['"', '#', '?']).unwrap_or(rest.len());
+        *counts.entry(percent_encoding::percent_decode_str(&rest[..end]).decode_utf8_lossy().into_owned()).or_default() += 1;
+    }
+    let mut refs: Vec<(String, usize)> = counts.into_iter().collect();
+    refs.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    refs.into_iter().map(|(r, _)| r).collect()
+}
+
+/// The material surfaces and the nodes a preset addresses through `name://@selection` URLs:
+/// `name://@selection#materials/Fingernails:` and `name://@selection/Top_3491:#materials/Top:`.
+/// Lowercase, percent-decoded, in first-seen order without repeats.
+fn selections(text: &str) -> (Vec<String>, Vec<String>) {
+    const MARK: &str = "name://@selection";
+    let (mut surfaces, mut nodes) = (Vec::<String>::new(), Vec::<String>::new());
+    let push = |list: &mut Vec<String>, raw: &str| {
+        let v = percent_encoding::percent_decode_str(raw).decode_utf8_lossy().trim().to_lowercase();
+        if !v.is_empty() && !list.contains(&v) {
+            list.push(v);
         }
-        None
     };
-    let skip_ws = |mut i: usize| {
-        while i < b.len() && b[i].is_ascii_whitespace() {
-            i += 1;
+    for (i, _) in text.match_indices(MARK) {
+        let rest = &text[i + MARK.len()..];
+        let url = &rest[..rest.find(['"', '?']).unwrap_or(rest.len())];
+        if let Some(node) = url.strip_prefix('/') {
+            push(&mut nodes, &node[..node.find([':', '#']).unwrap_or(node.len())]);
         }
-        i
-    };
+        if let Some(at) = url.find("#materials/") {
+            let s = &url[at + "#materials/".len()..];
+            push(&mut surfaces, &s[..s.find(':').unwrap_or(s.len())]);
+        }
+    }
+    (surfaces, nodes)
+}
+
+/// A JSON string whose opening quote is at `i`: its contents, with escaped quotes undone, and the
+/// index after it.
+fn json_string(b: &[u8], i: usize) -> Option<(String, usize)> {
+    let start = i + 1;
+    let mut j = start;
+    while j < b.len() {
+        match b[j] {
+            b'\\' => j += 2,
+            b'"' => return Some((String::from_utf8_lossy(&b[start..j]).replace("\\\"", "\""), j + 1)),
+            _ => j += 1,
+        }
+    }
+    None
+}
+
+fn skip_ws(b: &[u8], mut i: usize) -> usize {
+    while i < b.len() && b[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    i
+}
+
+/// The `{` of the object that is the value of the first member named `name`.
+fn object_named(text: &str, name: &str) -> Option<usize> {
+    let b = text.as_bytes();
+    let quoted = format!("\"{name}\"");
+    let at = text.find(&quoted)? + quoted.len();
+    let colon = skip_ws(b, at);
+    if b.get(colon) != Some(&b':') {
+        return None;
+    }
+    let open = skip_ws(b, colon + 1);
+    (b.get(open) == Some(&b'{')).then_some(open)
+}
+
+/// The members of the object whose `{` is at `open`: (name, index of the value). Stops at the
+/// object's end, or at the end of a truncated text.
+fn members(text: &str, open: usize) -> Vec<(String, usize)> {
+    let b = text.as_bytes();
+    let mut out = Vec::new();
+    let mut depth = 0;
+    let mut i = open;
     while i < b.len() {
         match b[i] {
             b'"' => {
-                let (s, next) = string(i)?;
-                let after = skip_ws(next);
-                i = next;
-                if depth == 1 && s == "type" && b.get(after) == Some(&b':') {
-                    let v = skip_ws(after + 1);
-                    if b.get(v) == Some(&b'"') {
-                        let (ty, _) = string(v)?;
-                        return (!ty.is_empty()).then_some(ty);
-                    }
-                    return None;
+                let Some((s, next)) = json_string(b, i) else { break };
+                let after = skip_ws(b, next);
+                if depth == 1 && b.get(after) == Some(&b':') {
+                    out.push((s, skip_ws(b, after + 1)));
+                    i = after + 1;
+                } else {
+                    i = next;
                 }
             }
             b'{' | b'[' => {
@@ -333,14 +579,50 @@ fn asset_type(text: &str) -> Option<String> {
             b'}' | b']' => {
                 depth -= 1;
                 if depth == 0 {
-                    return None;
+                    break;
                 }
                 i += 1;
             }
             _ => i += 1,
         }
     }
-    None
+    out
+}
+
+/// The string value of member `name` in a member list; `None` when absent, empty or not a string.
+fn member_string(text: &str, list: &[(String, usize)], name: &str) -> Option<String> {
+    let (_, at) = list.iter().find(|(k, _)| k == name)?;
+    let b = text.as_bytes();
+    if b.get(*at) != Some(&b'"') {
+        return None;
+    }
+    json_string(b, *at).map(|(s, _)| s).filter(|s| !s.is_empty())
+}
+
+/// `asset_info.type` and `asset_info.contributor.author` of (the start of) a DSON document.
+fn asset_info(text: &str) -> (Option<String>, String) {
+    let Some(open) = object_named(text, "asset_info") else { return (None, String::new()) };
+    let list = members(text, open);
+    let ty = member_string(text, &list, "type");
+    let author = list
+        .iter()
+        .find(|(k, at)| k == "contributor" && text.as_bytes().get(*at) == Some(&b'{'))
+        .and_then(|(_, at)| member_string(text, &members(text, *at), "author"))
+        .unwrap_or_default();
+    (ty, author)
+}
+
+/// The `type` member of the top-level `asset_info` object in (the start of) a DSON document.
+fn asset_type(text: &str) -> Option<String> {
+    asset_info(text).0
+}
+
+/// The first `presentation` block of a .dsf: what its vendor says the asset is.
+fn presentation(text: &str) -> Option<DsfFacts> {
+    let open = object_named(text, "presentation")?;
+    let list = members(text, open);
+    let get = |n: &str| member_string(text, &list, n).unwrap_or_default();
+    Some(DsfFacts { ty: get("type"), label: get("label"), preferred_base: get("preferred_base") })
 }
 
 #[cfg(test)]
@@ -421,7 +703,7 @@ mod tests {
         let cache = root.join(".cache/library-meta.json");
 
         let rels: Vec<String> = ["PEOPLE/Genesis 9/Clothing/Bow/CBSO Coat.duf", "Props/Loose/Chair.duf", "Props/Loose/Pose.duf", "Props/Loose/Gone.duf"].map(String::from).to_vec();
-        let d = describe(&root, &rels, Some(&cache));
+        let d = describe(&root, &rels, Some(&cache), Depth::Head);
         assert_eq!(d[0].meta.as_ref().unwrap().content_type, "Follower/Wardrobe/Outerwear/Top");
         assert_eq!(d[0].duf_type, None);
         assert_eq!((d[1].meta.as_ref(), d[1].duf_type.as_deref()), (None, Some("prop")));
@@ -431,19 +713,110 @@ mod tests {
 
         // answered from the cache: a file whose stamp didn't change isn't read again
         let saved = fs::read(&cache).unwrap();
-        let again = describe(&root, &rels, Some(&cache));
+        let again = describe(&root, &rels, Some(&cache), Depth::Head);
         assert_eq!(again, d);
         assert_eq!(fs::read(&cache).unwrap(), saved, "nothing changed, so nothing is written");
 
         // a changed file is read again
         fs::write(root.join("Props/Loose/Chair.duf"), r#"{"asset_info":{"type":"scene_subset"}}  "#).unwrap();
-        assert_eq!(describe(&root, &rels, Some(&cache))[1].duf_type.as_deref(), Some("scene_subset"));
+        assert_eq!(describe(&root, &rels, Some(&cache), Depth::Head)[1].duf_type.as_deref(), Some("scene_subset"));
 
         // a removed metadata file takes its descriptions with it
         fs::remove_file(root.join("Runtime/Support/DAZ_3D_1_Bow.dsx")).unwrap();
-        let d = describe(&root, &rels, Some(&cache));
+        let d = describe(&root, &rels, Some(&cache), Depth::Head);
         assert_eq!(d[0].meta, None);
         assert_eq!(d[0].duf_type, None, "the coat has no asset_info");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn reads_body_facts() {
+        let duf = r#"{"asset_info":{"id":"/x.duf","type":"preset_hierarchical_material","contributor":{"author":"V8 \"Inf\"","email":""}},
+          "scene":{"materials":[
+            {"url":"name://@selection/Top_3491:#materials/Fingernails:?extra/x/value","v":"/data/Vendor/Top/UV%20Sets/Vendor/Base/default.dsf"},
+            {"url":"name://@selection#materials/Lips%20Gloss:?a"},
+            {"url":"name://@selection#materials/Fingernails:?b"},
+            {"url":"name://@selection#geometries/geometry:"},
+            {"url":"/data/Vendor/Top/Top.dsf#Top"},{"url":"/data/Vendor/Top/Top.dsf#hip"},
+            {"url":"/data/DAZ%203D/Genesis%209/Base/Genesis9.dsf#hip"}]}}"#;
+        let f = duf_facts(duf);
+        assert_eq!(f.ty.as_deref(), Some("preset_hierarchical_material"));
+        assert_eq!(f.author, "V8 \"Inf\"");
+        // the geometry every bone names comes first, then by name
+        assert_eq!(f.refs, vec!["data/Vendor/Top/Top.dsf", "data/DAZ 3D/Genesis 9/Base/Genesis9.dsf", "data/Vendor/Top/UV Sets/Vendor/Base/default.dsf"]);
+        assert_eq!(f.surfaces, vec!["fingernails", "lips gloss"]);
+        assert_eq!(f.nodes, vec!["top_3491"]);
+        assert_eq!(duf_facts("{}"), DufFacts::default());
+    }
+
+    #[test]
+    fn reads_the_presentation_of_an_asset() {
+        let dsf = r#"{"asset_info":{"type":"figure"},"node_library":[{"id":"Boot","presentation":{"type":"Follower/Wardrobe/Footwear","label":"","icon_large":"","colors":[[0.3,0.3,0.3],[1,1,1]],"preferred_base":"/Genesis 9/Base"}}]}"#;
+        let p = presentation(dsf).unwrap();
+        assert_eq!((p.ty.as_str(), p.label.as_str(), p.preferred_base.as_str()), ("Follower/Wardrobe/Footwear", "", "/Genesis 9/Base"));
+        assert_eq!(presentation(r#"{"node_library":[]}"#), None);
+    }
+
+    #[test]
+    fn the_asset_a_loadable_loads_is_not_a_figure_uv_set_or_morph() {
+        let refs: Vec<String> = [
+            "data/DAZ 3D/Genesis 9/Base/Genesis9.dsf",
+            "data/Vendor/Boot/UV Sets/Vendor/Base/default.dsf",
+            "data/Vendor/Boot/Morphs/Vendor/Base/Fit.dsf",
+            "data/Vendor/Boot/Boot.dsf",
+            "data/Vendor/Boot/Boot.png",
+            "data/DAZ 3D/Genesis 9/Genesis 9 Eyes/Genesis9Eyes.dsf",
+            "data/DAZ 3D/Genesis 9 Starter Essentials/G9 Base Shirt/G9BaseShirt.dsf",
+        ]
+        .map(String::from)
+        .to_vec();
+        assert_eq!(asset_candidates(&refs), vec!["data/Vendor/Boot/Boot.dsf", "data/DAZ 3D/Genesis 9 Starter Essentials/G9 Base Shirt/G9BaseShirt.dsf"]);
+    }
+
+    #[test]
+    fn a_body_read_finds_what_a_loose_wearable_is_and_what_a_color_sets() {
+        let root = std::env::temp_dir().join(format!("fv metadata body {}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("People/Genesis 9/Clothing/V/Boot")).unwrap();
+        fs::create_dir_all(root.join("data/V/Boot/UV Sets/V/Base")).unwrap();
+        fs::write(
+            root.join("People/Genesis 9/Clothing/V/Boot/Boot.duf"),
+            r#"{"asset_info":{"type":"wearable","contributor":{"author":"V"}},"scene":{"nodes":[{"url":"/data/V/Boot/Boot.dsf#Boot"},{"url":"/data/V/Boot/Boot.dsf#foot"}],"uv":"/data/V/Boot/UV%20Sets/V/Base/default.dsf"}}"#,
+        )
+        .unwrap();
+        write_gz(&root.join("data/V/Boot/Boot.dsf"), r#"{"node_library":[{"presentation":{"type":"Follower/Wardrobe/Footwear","preferred_base":"/Genesis 9/Base"}}]}"#);
+        fs::write(root.join("data/V/Boot/UV Sets/V/Base/default.dsf"), r#"{"presentation":{"type":"wrong"}}"#).unwrap();
+        fs::write(
+            root.join("People/Genesis 9/Clothing/V/Boot/Red.duf"),
+            r#"{"asset_info":{"type":"preset_material"},"scene":{"materials":[{"url":"name://@selection#materials/Sole:?d","uv":"/data/V/Boot/UV%20Sets/V/Base/default.dsf"}]}}"#,
+        )
+        .unwrap();
+        let cache = root.join(".cache/library-meta.json");
+        let rels: Vec<String> = ["People/Genesis 9/Clothing/V/Boot/Boot.duf", "People/Genesis 9/Clothing/V/Boot/Red.duf"].map(String::from).to_vec();
+
+        // a head read knows only the type
+        let head = describe(&root, &rels, Some(&cache), Depth::Head);
+        assert_eq!((head[0].duf_type.as_deref(), head[0].duf.as_ref(), head[0].dsf.as_ref()), (Some("wearable"), None, None));
+
+        // a body read of the same files reads them again, whole
+        let d = describe(&root, &rels, Some(&cache), Depth::Body);
+        let boot = d[0].duf.as_ref().unwrap();
+        assert_eq!(boot.author, "V");
+        assert_eq!(boot.refs[0], "data/V/Boot/Boot.dsf");
+        let dsf = d[0].dsf.as_ref().unwrap();
+        assert_eq!((dsf.ty.as_str(), dsf.preferred_base.as_str()), ("Follower/Wardrobe/Footwear", "/Genesis 9/Base"));
+        let red = d[1].duf.as_ref().unwrap();
+        assert_eq!(red.surfaces, vec!["sole"]);
+        assert_eq!(d[1].dsf, None, "a color loads nothing");
+
+        // nothing changed: answered from the cache without a write
+        let saved = fs::read(&cache).unwrap();
+        assert_eq!(describe(&root, &rels, Some(&cache), Depth::Body), d);
+        assert_eq!(fs::read(&cache).unwrap(), saved);
+        // the dependency check gets the same facts, including for files the Library doesn't list
+        let facts = body_facts(&root, &["People/Genesis 9/Clothing/V/Boot/Boot.duf".to_string(), "missing.duf".to_string()], Some(&cache));
+        assert_eq!(facts[0].as_ref(), Some(boot));
+        assert_eq!(facts[1], None);
         let _ = fs::remove_dir_all(&root);
     }
 }

@@ -88,8 +88,14 @@ impl Store {
         self.root.join(".cache")
     }
 
-    pub(crate) fn records_dir(&self) -> PathBuf {
+    pub fn records_dir(&self) -> PathBuf {
         self.root.join(".installer").join("packages")
+    }
+
+    /// What the user changed about where library items go (moved, attached, hidden, favourite).
+    /// User data, so it sits with the package records rather than in the cache.
+    pub fn overrides_file(&self) -> PathBuf {
+        self.root.join(".installer").join("library-overrides.json")
     }
 
     fn staging_dir(&self) -> PathBuf {
@@ -116,7 +122,7 @@ impl Store {
 
     /// Installs every archive or folder in `inputs`. `report` receives one line per step.
     pub fn install(&self, inputs: &[PathBuf], opts: Options, report: &mut dyn FnMut(&str)) -> Summary {
-        let mut run = Run { store: self, opts, records: self.list(), summary: Summary::default(), report, staging_count: 0 };
+        let mut run = Run { store: self, opts, records: self.list(), summary: Summary::default(), report, staging_count: 0, promo: None, promo_used: false };
         let _ = fs::remove_dir_all(self.staging_dir());
         for input in inputs {
             let label = file_name(input);
@@ -163,6 +169,11 @@ struct Run<'a> {
     summary: Summary,
     report: &'a mut dyn FnMut(&str),
     staging_count: usize,
+    /// A picture beside the archives being installed (a download's promo image): the product
+    /// image of the packages found here that ship none of their own.
+    promo: Option<PathBuf>,
+    /// The promo was given to a package, so it isn't reported as skipped.
+    promo_used: bool,
 }
 
 impl Run<'_> {
@@ -193,22 +204,63 @@ impl Run<'_> {
         if entries.iter().any(|e| is_dir(e) && LIBRARY_MARKERS.contains(&e.file_name().to_string_lossy().to_lowercase().as_str())) {
             return self.install_loose(dir, label, staged);
         }
+        // a picture beside the archives is the download's promo image
+        let image = entries.iter().find(|e| is_file(e) && is_image(&e.file_name().to_string_lossy())).map(|e| e.path());
+        let outer = (self.promo.take(), self.promo_used);
+        self.promo = image.clone().or_else(|| outer.0.clone());
+        self.promo_used = false;
+        let mut result = Ok(());
         for e in &entries {
             let name = e.file_name().to_string_lossy().into_owned();
             let child = format!("{label}/{name}");
             if is_dir(e) {
-                self.scan(&e.path(), &child, staged)?;
+                result = self.scan(&e.path(), &child, staged);
+                if result.is_err() {
+                    break;
+                }
             } else if is_file(e) && is_archive(&name) {
                 self.install_archive(&e.path(), &child);
                 // free the space now rather than when the parent folder goes
                 if staged {
                     let _ = fs::remove_file(e.path());
                 }
-            } else if is_file(e) {
-                self.summary.skipped.push(child);
             }
         }
-        Ok(())
+        let used = self.promo_used;
+        for e in &entries {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if is_file(e) && !is_archive(&name) && !(used && image.as_deref() == Some(e.path().as_path())) {
+                self.summary.skipped.push(format!("{label}/{name}"));
+            }
+        }
+        // a promo from further out stays used if a package here took it
+        self.promo_used = outer.1 || (used && image.is_none());
+        self.promo = outer.0;
+        result
+    }
+
+    /// Gives a package that ships no product image the promo image found beside it, as
+    /// `Runtime/Support/<id>.<ext>`, where DAZ keeps product images; it is uninstalled with the package.
+    fn attach_promo(&mut self, files: &mut Vec<(PathBuf, String)>, id: &str) {
+        let Some(promo) = self.promo.clone() else { return };
+        let has_image = files.iter().any(|(_, rel)| {
+            let l = rel.to_lowercase();
+            l.starts_with("runtime/support/") && (l.ends_with(".jpg") || l.ends_with(".png"))
+        });
+        if has_image || self.opts.dry_run {
+            return;
+        }
+        let ext = promo.extension().map(|x| x.to_string_lossy().to_lowercase()).filter(|x| x == "png").unwrap_or_else(|| "jpg".into());
+        // a copy per package: one picture can serve every package in a bundle, and commit may move it
+        self.staging_count += 1;
+        let dir = self.store.staging_dir();
+        let copy = dir.join(format!("promo {}.{ext}", self.staging_count));
+        if fs::create_dir_all(&dir).is_err() || fs::copy(&promo, &copy).is_err() {
+            return;
+        }
+        let safe: String = id.chars().map(|c| if c.is_ascii_alphanumeric() || "_.-".contains(c) { c } else { '_' }).collect();
+        files.push((copy, format!("Runtime/Support/{safe}.{ext}")));
+        self.promo_used = true;
     }
 
     fn install_dim(&mut self, dir: &Path, manifest: &Path, label: &str, staged: bool) -> Result<(), String> {
@@ -264,12 +316,14 @@ impl Run<'_> {
             .map(|_| base[2..].chars().take_while(char::is_ascii_digit).collect::<String>())
             .filter(|d| !d.is_empty() && base[2 + d.len()..].starts_with('-'))
             .map(|d| d.trim_start_matches('0').to_string());
+        self.attach_promo(&mut files, &id);
         let pkg = Package { id, name, sku, source: label.to_string(), kind: "dim".into(), installed_at: String::new(), files: Vec::new() };
         self.commit(pkg, files, staged)
     }
 
     fn install_loose(&mut self, root: &Path, label: &str, staged: bool) -> Result<(), String> {
         let mut files = Vec::new();
+        let mut root_image = None;
         // links aren't followed, and aren't files: nothing in the package points outside it
         for e in walkdir::WalkDir::new(root).into_iter().filter_map(Result::ok).filter(|e| e.file_type().is_file()) {
             let p = e.path();
@@ -278,13 +332,23 @@ impl Run<'_> {
             if rel.contains('/') {
                 files.push((p.to_path_buf(), rel));
             } else {
+                if root_image.is_none() && is_image(&rel) {
+                    root_image = Some(p.to_path_buf());
+                }
                 self.summary.skipped.push(format!("{label}/{rel}"));
             }
         }
         // name it after the innermost archive, not a wrapper folder like "My Library"
         let parts: Vec<&str> = label.split('/').collect();
-        let name = strip_ext(parts.iter().rev().find(|p| is_archive(p)).unwrap_or(&parts[0])).trim().to_string();
-        let pkg = Package { id: format!("loose-{}", hash(label)), name, sku: None, source: label.to_string(), kind: "loose".into(), installed_at: String::new(), files: Vec::new() };
+        let name = loose_name(strip_ext(parts.iter().rev().find(|p| is_archive(p)).unwrap_or(&parts[0])));
+        let id = format!("loose-{}", hash(label));
+        let outer = self.promo.clone();
+        if let Some(image) = root_image {
+            self.promo = Some(image);
+        }
+        self.attach_promo(&mut files, &id);
+        self.promo = outer;
+        let pkg = Package { id, name, sku: None, source: label.to_string(), kind: "loose".into(), installed_at: String::new(), files: Vec::new() };
         self.commit(pkg, files, staged)
     }
 
@@ -366,7 +430,36 @@ fn remove_package(store: &Store, records: &[Package], pkg: &Package) -> Result<(
 /// Library files that the package's `.duf` files reference but no content folder in `dirs`
 /// has, e.g. the base figure from a Starter Essentials pack. Sorted, library-relative.
 pub fn missing_dependencies(pkg: &Package, library: &Path, dirs: &[PathBuf]) -> Vec<String> {
-    let refs = package_references(pkg, library);
+    missing_given(pkg, &package_references(pkg, library), dirs)
+}
+
+/// `missing_dependencies` for every package, by id, leaving out the ones with nothing missing.
+/// The references come from the metadata cache (`metadata::body_facts`), read in one go for the
+/// packages this session hasn't asked about yet; `cache` of `None` reads the files.
+pub fn missing_all(packages: &[Package], library: &Path, dirs: &[PathBuf], cache: Option<&Path>) -> HashMap<String, Vec<String>> {
+    let version = |p: &Package| format!("{}|{}|{}", library.display(), p.installed_at, p.files.len());
+    let todo: Vec<&Package> = packages.iter().filter(|p| refs_cache().get(&p.id, &version(p)).is_none()).collect();
+    if cache.is_some() && !todo.is_empty() {
+        let rels: Vec<String> = todo.iter().flat_map(|p| p.files.iter().filter(|f| f.to_lowercase().ends_with(".duf")).cloned()).collect();
+        let mut facts = crate::metadata::body_facts(library, &rels, cache).into_iter();
+        for p in &todo {
+            let mut refs = BTreeSet::new();
+            for _ in p.files.iter().filter(|f| f.to_lowercase().ends_with(".duf")) {
+                if let Some(f) = facts.next().flatten() {
+                    refs.extend(f.refs);
+                }
+            }
+            refs_cache().get_or_compute(&p.id, &version(p), || refs);
+        }
+    }
+    packages
+        .par_iter()
+        .map(|p| (p.id.clone(), missing_given(p, &package_references(p, library), dirs)))
+        .filter(|(_, m)| !m.is_empty())
+        .collect()
+}
+
+fn missing_given(pkg: &Package, refs: &BTreeSet<String>, dirs: &[PathBuf]) -> Vec<String> {
     let own: HashSet<String> = pkg.files.iter().map(|f| f.to_lowercase()).collect();
     refs.par_iter()
         .cloned()
@@ -537,8 +630,13 @@ fn strip_ext(name: &str) -> &str {
 /// A readable product name from a store file name, for packages without a Supplement.dsx:
 /// "IM00015429-02_SantaBabyPoserCF" -> "Santa Baby Poser CF".
 fn pretty_name(stem: &str) -> String {
+    // "IM00043673-01_Victoria8", and vendors that copy DAZ's naming ("DW00000017-01_DWGley")
     let s = match stem.split_once('_') {
-        Some((pre, rest)) if pre.len() > 2 && pre[..2].eq_ignore_ascii_case("im") && pre[2..].chars().all(|c| c.is_ascii_digit() || c == '-') => rest,
+        Some((pre, rest))
+            if pre.len() > 2 && pre[..2].chars().all(|c| c.is_ascii_alphabetic()) && pre[2..].contains('-') && pre[2..].chars().all(|c| c.is_ascii_digit() || c == '-') =>
+        {
+            rest
+        }
         _ => stem,
     };
     let chars: Vec<char> = s.chars().collect();
@@ -559,6 +657,95 @@ fn pretty_name(stem: &str) -> String {
         out.push(c);
     }
     out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn is_image(name: &str) -> bool {
+    let l = name.to_lowercase();
+    [".jpg", ".jpeg", ".png", ".webp"].iter().any(|x| l.ends_with(x))
+}
+
+/// The name of a package installed from a plain archive, from the archive's name: the store's
+/// number, "-Detracked" and a part marker taken off, an underscore or dash slug made words.
+/// "Cai-DenimShorts_G9_8.1_G8F_341865" is "Cai Denim Shorts G9 8.1 G8F";
+/// "autumn-leather-pants-for-g8f-g8-1f" is "Autumn Leather Pants for G8F G8.1F".
+pub fn loose_name(stem: &str) -> String {
+    let mut s = stem.trim().to_string();
+    loop {
+        let before = s.len();
+        let lower = s.to_lowercase();
+        if lower.ends_with("-detracked") {
+            s.truncate(s.len() - "-detracked".len());
+        }
+        // a trailing store number: "_336951", "-336951", " 336951"
+        let digits = s.chars().rev().take_while(char::is_ascii_digit).count();
+        if (5..=7).contains(&digits) && s.len() > digits {
+            let cut = s.len() - digits;
+            if s[..cut].ends_with(['_', '-', ' ']) {
+                s.truncate(cut - 1);
+            }
+        }
+        // a part marker: "Boots p1"
+        let t = s.trim_end();
+        let digits = t.chars().rev().take_while(char::is_ascii_digit).count();
+        if (1..=2).contains(&digits) && t.len() > digits + 2 {
+            let cut = t.len() - digits;
+            if t[..cut].to_lowercase().ends_with(" p") || t[..cut].to_lowercase().ends_with("_p") {
+                s.truncate(cut - 2);
+            }
+        }
+        s = s.trim_end_matches([' ', '_', '-']).to_string();
+        if s.len() == before {
+            break;
+        }
+    }
+    let slug = !s.contains(' ');
+    // "back view pose pack for g9" was typed in lowercase; words get capitals
+    let lower_slug = !s.chars().any(|c| c.is_uppercase());
+    // "g8-1f" is Genesis 8.1 Female, not two words
+    let chars: Vec<char> = s.chars().collect();
+    let mut joined = String::new();
+    for (i, &c) in chars.iter().enumerate() {
+        let dot = c == '-' && i >= 2 && chars[i - 1] == '8' && chars[i - 2].eq_ignore_ascii_case(&'g') && chars.get(i + 1) == Some(&'1');
+        joined.push(if dot { '.' } else if c == '_' || (slug && c == '-') { ' ' } else { c });
+    }
+    let words: Vec<String> = joined
+        .split_whitespace()
+        .map(|w| {
+            let figure = w.len() <= 6 && w.chars().next().is_some_and(|c| c.eq_ignore_ascii_case(&'g')) && w.chars().nth(1).is_some_and(|c| c.is_ascii_digit());
+            if figure {
+                return w.to_uppercase();
+            }
+            if lower_slug {
+                return if ["for", "and", "of", "the", "with"].contains(&w) { w.to_string() } else { capitalize(w) };
+            }
+            split_camel(w)
+        })
+        .collect();
+    let name = words.join(" ");
+    if name.is_empty() { stem.trim().to_string() } else { name }
+}
+
+fn capitalize(w: &str) -> String {
+    let mut c = w.chars();
+    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+}
+
+/// "DenimShorts" is "Denim Shorts"; "dForce", "3DLoki" and "G8FG8.1F" stay whole.
+fn split_camel(w: &str) -> String {
+    let chars: Vec<char> = w.chars().collect();
+    if chars.len() < 8 {
+        return w.to_string();
+    }
+    let mut out = String::new();
+    let mut run = 0;
+    for (i, &c) in chars.iter().enumerate() {
+        if c.is_uppercase() && i > 0 && chars[i - 1].is_lowercase() && run >= 2 {
+            out.push(' ');
+        }
+        run = if c.is_lowercase() { run + 1 } else { 0 };
+        out.push(c);
+    }
+    out
 }
 
 /// FNV-1a: stable across builds, unlike `DefaultHasher`, so ids survive upgrades.
@@ -755,7 +942,8 @@ mod tests {
         let s = store.install(std::slice::from_ref(&bundle_src), Options::default(), &mut |l| lines.push(l.to_string()));
         assert_eq!(s.installed.len(), 1, "{s:?}");
         assert_eq!(s.installed[0].name, "Thing & Co");
-        assert_eq!(s.skipped, vec!["bundle/promo.jpg".to_string()]);
+        // the promo image beside the archive is the product's image
+        assert!(s.skipped.is_empty(), "{:?}", s.skipped);
         assert_eq!(s.warnings.len(), 2, "{:?}", s.warnings);
         assert!(store.library().join("People/Fig/Thing.duf").is_file());
         assert!(!dir.join("evil.txt").exists() && !dir.join("assets/evil.txt").exists());
@@ -764,6 +952,9 @@ mod tests {
 
         let pkgs = store.list();
         assert_eq!(pkgs[0].sku.as_deref(), Some("12345"));
+        assert!(pkgs[0].files.contains(&"Runtime/Support/g1.jpg".to_string()), "{:?}", pkgs[0].files);
+        assert!(store.library().join("Runtime/Support/g1.jpg").is_file());
+        assert!(bundle_src.join("promo.jpg").is_file(), "the user's picture is copied, not moved");
         assert_eq!(missing_dependencies(&pkgs[0], &store.library(), &[store.library()]), vec!["data/DAZ 3D/Base/Base.dsf".to_string()]);
 
         let again = store.install(&[bundle_src], Options::default(), &mut |_| {});
@@ -772,5 +963,20 @@ mod tests {
         store.uninstall("12345").unwrap();
         assert!(store.list().is_empty());
         assert!(!store.library().join("People").exists());
+        assert!(!store.library().join("Runtime/Support/g1.jpg").exists());
+    }
+
+    #[test]
+    fn names_a_plain_archive_after_its_product() {
+        assert_eq!(loose_name("Cai-DenimShorts_G9_8.1_G8F_341865"), "Cai Denim Shorts G9 8.1 G8F");
+        assert_eq!(loose_name("autumn-leather-pants-for-g8f-g8-1f"), "Autumn Leather Pants for G8F G8.1F");
+        assert_eq!(loose_name("dForce_TPRP_G8G8.1F_339068-Detracked"), "dForce TPRP G8G8.1F");
+        assert_eq!(loose_name("3DLoki_Lots_O_Socks_G9_336951"), "3DLoki Lots O Socks G9");
+        assert_eq!(loose_name("BasicLingerieSet_228155"), "Basic Lingerie Set");
+        assert_eq!(loose_name("DTT Pointed Toe Extreme Platform Boots p1_337894"), "DTT Pointed Toe Extreme Platform Boots");
+        assert_eq!(loose_name("Bunny Ultimate Suit for G9"), "Bunny Ultimate Suit for G9");
+        assert_eq!(loose_name("2000 Legging for G8F and G8.1F"), "2000 Legging for G8F and G8.1F");
+        assert_eq!(loose_name("back view pose pack for g9-Detracked"), "Back View Pose Pack for G9");
+        assert_eq!(pretty_name("DW00000017-01_DWGleyforGenesis9"), "DW Gleyfor Genesis 9");
     }
 }

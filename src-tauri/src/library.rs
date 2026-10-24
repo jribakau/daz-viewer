@@ -1,7 +1,8 @@
 //! Filesystem helpers: directory listing, texture indexing for DAZ FBX exports, and the
 //! DAZ content library scan for `.duf` files.
 
-use crate::metadata::{self, AssetMeta};
+use crate::installer;
+use crate::metadata::{self, AssetMeta, Depth, DsfFacts, DufFacts};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -52,6 +53,12 @@ pub struct LibraryItem {
     /// The type the file declares, for files no product describes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     duf_type: Option<String>,
+    /// What the whole file says, when it was read whole (metadata.rs `Depth::Body`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    duf: Option<DufFacts>,
+    /// What its vendor says the asset it loads is, for loadables no product describes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dsf: Option<DsfFacts>,
 }
 
 /// Lists user-facing `.duf` files. `data/` holds `.dsf` assets and is skipped, as are
@@ -108,15 +115,126 @@ pub fn scan_library(root: &Path, cache: Option<&Path>, exclude: Option<&Path>) -
             .and_then(|t| rel_string(root, t));
         let parts: Vec<&str> = rel.split('/').collect();
         let category = if parts.len() > 2 { parts[..2].join("/") } else if parts.len() == 2 { parts[0].to_string() } else { String::new() };
-        out.push(LibraryItem { rel, name, thumb, category, meta: None, duf_type: None });
+        out.push(LibraryItem { rel, name, thumb, category, meta: None, duf_type: None, duf: None, dsf: None });
     }
     let rels: Vec<String> = out.iter().map(|i| i.rel.clone()).collect();
-    for (item, d) in out.iter_mut().zip(metadata::describe(root, &rels, cache)) {
+    // a head read: an outside DAZ library can hold tens of gigabytes of .duf files
+    for (item, d) in out.iter_mut().zip(metadata::describe(root, &rels, cache, Depth::Head)) {
         item.meta = d.meta;
         item.duf_type = d.duf_type;
+        item.duf = d.duf.map(slim);
+        item.dsf = d.dsf;
     }
     out.sort_by(|a, b| a.category.cmp(&b.category).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
     out
+}
+
+/// One loadable file of an installed package.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AssetItem {
+    rel: String,
+    name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    thumb: Option<String>,
+    /// What its product's metadata says it is (metadata.rs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    meta: Option<AssetMeta>,
+    /// The type the file declares, for files no product describes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    duf_type: Option<String>,
+    /// What the whole file says (metadata.rs), with its references cut to the ones the Library uses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    duf: Option<DufFacts>,
+    /// What its vendor says the asset it loads is, for loadables no product describes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dsf: Option<DsfFacts>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PackageView {
+    id: String,
+    name: String,
+    sku: Option<String>,
+    source: String,
+    installed_at: String,
+    file_count: usize,
+    /// Product image DAZ packages ship in Runtime/Support.
+    #[serde(default)]
+    image: Option<String>,
+    /// The package's .duf files: what a user can load.
+    items: Vec<AssetItem>,
+}
+
+/// A user-facing .duf of a package: not under `data/` or `Runtime/` (same as `scan_library`).
+fn loadable(rel: &str) -> bool {
+    let l = rel.to_lowercase();
+    l.ends_with(".duf") && !l.starts_with("data/") && !l.starts_with("runtime/")
+}
+
+fn package_view(p: installer::Package) -> PackageView {
+    let by_lower: HashMap<String, &String> = p.files.iter().map(|f| (f.to_lowercase(), f)).collect();
+    let find = |rel: String| by_lower.get(&rel.to_lowercase()).map(|s| (*s).clone());
+    let items = p
+        .files
+        .iter()
+        .filter(|f| loadable(f))
+        .map(|rel| {
+            let stem = &rel[..rel.len() - 4];
+            let thumb = find(format!("{rel}.png")).or_else(|| find(format!("{stem}.png"))).or_else(|| find(format!("{stem}.tip.png")));
+            let name = stem.rsplit('/').next().unwrap_or(stem).to_string();
+            AssetItem { rel: rel.clone(), name, thumb, meta: None, duf_type: None, duf: None, dsf: None }
+        })
+        .collect();
+    let image = p.files.iter().find(|f| {
+        let l = f.to_lowercase();
+        l.starts_with("runtime/support/") && (l.ends_with(".jpg") || l.ends_with(".png"))
+    });
+    PackageView {
+        image: image.cloned(),
+        items,
+        file_count: p.files.len(),
+        id: p.id,
+        // packages installed before plain-archive names were cleaned up read the same as new ones
+        name: if p.kind == "loose" { installer::loose_name(&p.name) } else { p.name },
+        sku: p.sku,
+        source: p.source,
+        installed_at: p.installed_at,
+    }
+}
+
+/// The most references a Library item carries: enough for the asset it loads, its UV set and the
+/// figure, not a scene's hundreds. The metadata cache keeps them all for the dependency check.
+const ITEM_REFS: usize = 12;
+
+/// Body facts as the Library uses them: `.dsf` references only, at most `ITEM_REFS`.
+fn slim(mut f: DufFacts) -> DufFacts {
+    f.refs.retain(|r| r.to_lowercase().ends_with(".dsf"));
+    f.refs.truncate(ITEM_REFS);
+    f
+}
+
+/// Every installed package with what each of its files is. The files are read whole, once, and
+/// kept in `cache`; the package files under `data/` are read with them, so the dependency check
+/// (`installer::missing_all`) finds them all in the cache.
+pub fn installed_views(store: &installer::Store, cache: &Path) -> Vec<PackageView> {
+    let packages = store.list();
+    let support: Vec<String> = packages.iter().flat_map(|p| p.files.iter().filter(|f| !loadable(f) && f.to_lowercase().ends_with(".duf")).cloned()).collect();
+    let mut views: Vec<PackageView> = packages.into_iter().map(package_view).collect();
+    // every package installs into the one library, whose Runtime/Support holds all their metadata
+    let mut rels: Vec<String> = views.iter().flat_map(|v| v.items.iter().map(|i| i.rel.clone())).collect();
+    let items = rels.len();
+    rels.extend(support);
+    let mut described = metadata::describe(&store.library(), &rels, Some(cache), Depth::Body).into_iter().take(items);
+    for item in views.iter_mut().flat_map(|v| v.items.iter_mut()) {
+        let d = described.next().unwrap_or_default();
+        item.meta = d.meta;
+        item.duf_type = d.duf_type;
+        item.duf = d.duf.map(slim);
+        item.dsf = d.dsf;
+    }
+    views
 }
 
 #[cfg(test)]

@@ -3,10 +3,11 @@
 // is never mutated in place.
 
 import { app } from './app.svelte'
-import { assetPackages, libraryCached, missingAssetDeps, scanLibrary, FolderSource, type AssetPackage } from '../ipc'
+import { assetPackages, libraryCached, libraryOverrides, missingAssetDeps, scanLibrary, setLibraryOverrides, FolderSource, type AssetPackage, type Described } from '../ipc'
+import { emptyOverrides, parseOverrides, productOverride, withFiles, withProduct, type LibraryOverrides, type ProductOverride } from '../libraryOverrides'
 import { getAssetsDir, contentDirs } from '../actions'
 import { searchTerms } from '../libraryText'
-import { SUBS, TABS, type AssetKind } from '../libraryKinds'
+import { GROUPS, SUBS, TABS, type AssetKind } from '../libraryKinds'
 import { fitLabel, suits, type Fit } from '../libraryFigures'
 import {
   buildLibrary,
@@ -14,8 +15,10 @@ import {
   productsIn,
   searchLibrary,
   type Found,
+  type Item,
   type LibraryFile,
   type Product,
+  type Variant,
 } from '../libraryProducts'
 
 export type { Found, Product }
@@ -35,8 +38,8 @@ function assetsUnder(root: string, assets: string): string | null {
 
 const message = (e: unknown) => (e as Error)?.message ?? String(e)
 
-function contentFile(source: EntrySource, rel: string, name: string, thumb: string | null, pkg: AssetPackage | null, meta?: LibraryFile['meta'], dufType?: string): LibraryFile {
-  return { source, rel, name, thumb, pkg, meta, dufType }
+function contentFile(source: EntrySource, item: Described & { rel: string; name: string }, thumb: string | null, pkg: AssetPackage | null): LibraryFile {
+  return { source, rel: item.rel, name: item.name, thumb, pkg, meta: item.meta, dufType: item.dufType, duf: item.duf, dsf: item.dsf }
 }
 
 function sampleFile(name: string, path: string, kind: AssetKind, sub: string): LibraryFile {
@@ -52,8 +55,15 @@ class LibraryStore {
   sub = $state('')
   /** Scripts, shaders, reset poses and readmes. */
   showUtilities = $state(false)
-  /** 'packages' is the install list; 'assets' is the type browser; 'recent' is stage 5. */
-  area = $state<'assets' | 'packages' | 'recent'>('assets')
+  /** 'packages' is the install list; 'assets' is the type browser; 'recent' and 'favorites' are lists of their own. */
+  area = $state<'assets' | 'packages' | 'recent' | 'favorites'>('assets')
+  /** Products and items the user hid stay listed, marked. */
+  showHidden = $state(false)
+  /** Only this vendor's products, or '' for every vendor. */
+  vendor = $state('')
+  /** What the user changed about where items go (libraryOverrides.ts). */
+  overrides = $state.raw<LibraryOverrides>(emptyOverrides())
+  private overridesLoaded = false
   /** The piece whose colors are open in a grid. */
   openKey = $state('')
   /** The product page, or '' for the category grid. */
@@ -101,7 +111,7 @@ class LibraryStore {
     return [...this.installed, ...daz, ...this.samples]
   })
 
-  index = $derived.by(() => buildLibrary(this.files))
+  index = $derived.by(() => buildLibrary(this.files, this.overrides))
 
   private scoped = $derived.by(() => {
     const scope = app.libraryScope
@@ -134,6 +144,8 @@ class LibraryStore {
     const want = figure && !this.otherFigures ? figure : chosen
     return this.scoped.filter((p) => {
       if (p.addOnOf) return false
+      if (!this.showHidden && productOverride(this.overrides, p.key)?.hidden) return false
+      if (this.vendor && p.vendor !== this.vendor) return false
       if (!this.showUtilities && p.kinds.every((k) => k === 'utilities') && !p.colors.length) return false
       if (!want) return true
       return !p.fits.length || p.fits.some((f) => suits([f], want))
@@ -141,6 +153,19 @@ class LibraryStore {
   })
 
   categoryCounts = $derived(countCategories(this.listed))
+
+  /** The products kept as favourites, in this source, whatever figure they fit. */
+  favorites = $derived(this.scoped.filter((p) => productOverride(this.overrides, p.key)?.favorite))
+
+  /** Vendors in this source with their product counts, most products first. */
+  vendors = $derived.by(() => {
+    const counts = new Map<string, number>()
+    for (const p of this.scoped) if (!p.addOnOf && p.vendor) counts.set(p.vendor, (counts.get(p.vendor) ?? 0) + 1)
+    return [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], undefined, { sensitivity: 'base' }))
+  })
+
+  /** Products hidden in this source. */
+  hiddenCount = $derived(this.scoped.filter((p) => productOverride(this.overrides, p.key)?.hidden).length)
 
   /** Products in the open category. */
   grid = $derived(productsIn(this.listed, (this.kind || '') as AssetKind | '', this.sub))
@@ -171,6 +196,13 @@ class LibraryStore {
     return this.scoped.filter((p) => !p.addOnOf && !shown.has(p.key)).length
   })
 
+  /** Reads both sources again: files added to the DAZ folder outside the app, a package changed on disk. */
+  rescan() {
+    this.installedKey = ''
+    void this.loadInstalled()
+    void this.loadDaz(true)
+  }
+
   /** Loads both sources unless they're current; cheap to call on every open. */
   refresh() {
     void this.loadInstalled()
@@ -179,6 +211,7 @@ class LibraryStore {
 
   /** Shows the saved index at once, then refreshes it. A refresh that started first is left alone. */
   async warm() {
+    void this.loadOverrides()
     try {
       const cached = await libraryCached(app.settings.dazLibraryRoot)
       if (this.installedToken === 0 && cached.installed) {
@@ -188,13 +221,13 @@ class LibraryStore {
           this.assetsSource ??= await FolderSource.mount(dir)
           const src = this.assetsSource
           this.packages = cached.installed
-          this.installed = cached.installed.flatMap((p) => p.items.map((i) => contentFile('installed', i.rel, i.name, i.thumb && src.url(i.thumb), p, i.meta, i.dufType)))
+          this.installed = cached.installed.flatMap((p) => p.items.map((i) => contentFile('installed', i, i.thumb && src.url(i.thumb), p)))
         }
       }
       const root = app.settings.dazLibraryRoot
       if (this.dazToken === 0 && cached.daz && root) {
         const src = await FolderSource.mount(root)
-        if (this.dazToken === 0) this.daz = cached.daz.map((i) => contentFile('daz', i.rel, i.name, i.thumb && src.url(i.thumb), null, i.meta, i.dufType))
+        if (this.dazToken === 0) this.daz = cached.daz.map((i) => contentFile('daz', i, i.thumb && src.url(i.thumb), null))
       }
     } catch (e) {
       console.warn('library cache', e)
@@ -219,7 +252,7 @@ class LibraryStore {
       const packages = await assetPackages()
       if (token !== this.installedToken) return
       this.packages = packages
-      this.installed = packages.flatMap((p) => p.items.map((i) => contentFile('installed', i.rel, i.name, i.thumb && src.url(i.thumb), p, i.meta, i.dufType)))
+      this.installed = packages.flatMap((p) => p.items.map((i) => contentFile('installed', i, i.thumb && src.url(i.thumb), p)))
       this.installedLoading = false
       const missing = await missingAssetDeps(await contentDirs())
       if (token === this.installedToken) this.missing = missing
@@ -257,7 +290,7 @@ class LibraryStore {
       const assetsN = assets ? norm(assets) : ''
       const covers = !!assetsN && (rootN === assetsN || assetsN.startsWith(`${rootN}/`) || rootN.startsWith(`${assetsN}/`))
       this.dazInAssets = covers && own.length === 0 ? 1 : items.length - own.length
-      this.daz = own.map((i) => contentFile('daz', i.rel, i.name, i.thumb && src.url(i.thumb), null, i.meta, i.dufType))
+      this.daz = own.map((i) => contentFile('daz', i, i.thumb && src.url(i.thumb), null))
     } catch (e) {
       if (token !== this.dazToken) return
       this.daz = []
@@ -265,6 +298,45 @@ class LibraryStore {
     } finally {
       if (token === this.dazToken) this.dazLoading = false
     }
+  }
+
+  async loadOverrides() {
+    if (this.overridesLoaded) return
+    this.overridesLoaded = true
+    try {
+      this.overrides = parseOverrides(await libraryOverrides())
+    } catch (e) {
+      console.warn('library overrides', e)
+    }
+  }
+
+  private saveOverrides(next: LibraryOverrides) {
+    this.overrides = next
+    setLibraryOverrides(next).catch((e) => app.notify(`Could not save the Library change: ${message(e)}`, 'error', 8000))
+  }
+
+  /** Puts an item on another tab and chip, or back where the library puts it with `tab` undefined. */
+  moveItem(item: Item, tab: AssetKind | undefined, sub?: string) {
+    this.saveOverrides(withFiles(this.overrides, item.files.map((f) => f.file), { tab, sub: tab ? (sub ?? '') : undefined }))
+  }
+
+  /** Hides an item, or shows it again. */
+  hideItem(item: Item, hidden: boolean) {
+    this.saveOverrides(withFiles(this.overrides, item.files.map((f) => f.file), { hidden: hidden || undefined, product: item.productKey }))
+  }
+
+  /** Shows files hidden from a product again. */
+  unhideFiles(rels: string[]) {
+    this.saveOverrides(withFiles(this.overrides, rels, { hidden: undefined }))
+  }
+
+  /** Puts a color on the piece that holds `pieceRel`, on the whole set with '', or back where the library puts it with undefined. */
+  attachVariant(variant: Variant, pieceRel: string | undefined) {
+    this.saveOverrides(withFiles(this.overrides, variant.files.map((f) => f.file), { attachTo: pieceRel }))
+  }
+
+  setProduct(key: string, patch: Partial<Omit<ProductOverride, 'at'>>) {
+    this.saveOverrides(withProduct(this.overrides, key, patch))
   }
 
   /** URL of a file in the assets folder, e.g. a package's product image. */
@@ -292,4 +364,10 @@ export const library = new LibraryStore()
 /** Tabs that have a product, utilities included only when asked for. */
 export function visibleTabs(counts: Map<AssetKind, number>, utilities: boolean) {
   return TABS.filter((t) => (t.id === 'utilities' ? utilities : true) && (counts.get(t.id) ?? 0) > 0)
+}
+
+/** The visible tabs under the sidebar's group headings; a group with none is left out. */
+export function groupedTabs(counts: Map<AssetKind, number>, utilities: boolean) {
+  const shown = visibleTabs(counts, utilities)
+  return GROUPS.map((g) => ({ label: g.label, tabs: g.tabs.map((id) => shown.find((t) => t.id === id)).filter((t): t is (typeof TABS)[number] => !!t) })).filter((g) => g.tabs.length)
 }

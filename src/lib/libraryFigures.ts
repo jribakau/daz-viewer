@@ -2,6 +2,8 @@
 // An empty fit list is figure-neutral and suits every figure. Pure, so the product index and the
 // tests can run without the renderer.
 
+import { figurePart } from './libraryTargets'
+
 export type Gen = 'g9' | 'g81' | 'g8' | 'g3' | 'g2' | 'g1'
 
 export interface Fit {
@@ -96,23 +98,48 @@ export function fitsFromName(name: string): Fit[] {
   return dedupe(listed.map((f) => ({ gen: f.gen, gender: f.gender ?? shared })))
 }
 
-/** The figure a file was built for: its name, else what it says it fits, else the folder it is in. */
-export function fileFits(file: { rel: string; name: string; meta?: { compatibilities?: string[] } }): Fit[] {
+interface FitSource {
+  rel: string
+  name: string
+  meta?: { compatibilities?: string[] }
+  /** The presentation of the asset it loads: `preferredBase` is "/Genesis 9/Base". */
+  dsf?: { preferredBase?: string }
+  /** What it refers to: the base figure's own files say which figure. */
+  duf?: { refs?: string[] }
+}
+
+/**
+ * The figure a file was built for: its name, else what its product says it fits or its asset was
+ * made for, else the folder it is in, else the base figure it refers to.
+ */
+export function fileFits(file: FitSource): Fit[] {
   const named = fitsFromName(file.name)
   const folder = fitsFromFolder(file.rel)
   const fromCompat: Fit[] = []
   let neutral = false
-  for (const compat of file.meta?.compatibilities ?? []) {
+  const compats = [...(file.meta?.compatibilities ?? []), ...(file.dsf?.preferredBase ? [file.dsf.preferredBase] : [])]
+  for (const compat of compats) {
     const fit = fitsFromCompat(compat)
     if (fit === 'neutral') neutral = true
     else if (fit) fromCompat.push(fit)
   }
-  let fits = named.length ? named : fromCompat.length ? fromCompat : folder
+  let fits = named.length ? named : fromCompat.length ? fromCompat : folder.length ? folder : figureRefs(file.duf?.refs ?? [])
   // "Boots G8" in People/Genesis 8 Female/ is the female copy; the folder knows the gender
   if (named.length && folder.length === 1 && folder[0].gender) {
     fits = fits.map((fit) => (sameGen(fit.gen, folder[0].gen) && !fit.gender ? { ...fit, gender: folder[0].gender } : fit))
   }
   if (!fits.length && neutral) return []
+  return dedupe(fits)
+}
+
+/** "data/DAZ 3D/Genesis 8/Female 8_1/…" is Genesis 8.1 Female. */
+function figureRefs(refs: string[]): Fit[] {
+  const fits: Fit[] = []
+  for (const ref of refs) {
+    if (figurePart(ref) !== 'figure') continue
+    const fit = figureIn(ref.toLowerCase().split('/').slice(2, 4).join('/'))
+    if (fit) fits.push(fit)
+  }
   return dedupe(fits)
 }
 

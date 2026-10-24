@@ -3,8 +3,9 @@
 // product when it recolors the whole set. Returns new objects and never mutates its input.
 
 import type { AssetPackage } from './ipc'
-import { classify, displayName, isMaterialFolder, TABS, type AssetKind, type FileInfo } from './libraryKinds'
+import { classify, displayName, isMaterialFolder, TABS, type AssetKind, type FileInfo, type Source } from './libraryKinds'
 import { fileFits, stripFigureTokens, suits, type Fit } from './libraryFigures'
+import { fileOverride, type LibraryOverrides } from './libraryOverrides'
 
 export interface LibraryFile extends FileInfo {
   source: 'installed' | 'daz' | 'sample'
@@ -23,6 +24,12 @@ export interface FileChoice {
   renderer: Renderer
 }
 
+/**
+ * How a color found its piece: the user said so, the item folder both refer to, the
+ * compatibility base, or names and folders. `set` colors recolor the whole product.
+ */
+export type Link = 'user' | 'folder' | 'base' | 'name' | 'set'
+
 export interface Variant {
   key: string
   name: string
@@ -31,6 +38,8 @@ export interface Variant {
   thumb: string | null
   files: FileChoice[]
   addOn?: boolean
+  /** How its files were linked, the surest first. */
+  link: Link
 }
 
 export interface Item {
@@ -39,6 +48,8 @@ export interface Item {
   name: string
   kind: AssetKind
   sub: string
+  /** What decided its tab (libraryKinds.ts). */
+  source: Source
   isUtility: boolean
   role: 'piece' | 'preset'
   thumb: string | null
@@ -120,10 +131,12 @@ interface Draft {
   file: LibraryFile
   kind: AssetKind
   sub: string
+  source: Source
   utility: boolean
   foldable: boolean
   bases: string[]
   compat: string[]
+  folders: string[]
   productName: string
   productKey: string
   choice: FileChoice
@@ -135,20 +148,24 @@ interface Piece {
   name: string
   kind: AssetKind
   sub: string
+  source: Source
   utility: boolean
   role: 'piece' | 'preset'
   files: { draft: Draft; choice: FileChoice }[]
   bases: string[]
+  /** Item folders its files load (libraryTargets.ts). */
+  folders: Set<string>
   tokens: string[]
 }
 
-export function buildLibrary(files: LibraryFile[]): LibraryIndex {
+/** The index of `files`, with what the user changed (`overrides`) applied: moves, attachments, hidden files. */
+export function buildLibrary(files: LibraryFile[], overrides?: LibraryOverrides | null): LibraryIndex {
   if (!files.length) return empty()
   const seen = new Set<string>()
   const kept: LibraryFile[] = []
   for (const file of files) {
     const key = file.rel.toLowerCase()
-    if (seen.has(key)) continue
+    if (seen.has(key) || fileOverride(overrides, file.rel)?.hidden) continue
     seen.add(key)
     kept.push(file)
   }
@@ -156,18 +173,25 @@ export function buildLibrary(files: LibraryFile[]): LibraryIndex {
   const drafts: Draft[] = kept.map((file) => {
     const choice = choiceOf(file)
     if (file.sampleKind) {
-      return { file, choice, kind: file.sampleKind, sub: file.sampleSub ?? '', utility: false, foldable: false, bases: [], compat: [], productName: '', productKey: `sample:${file.rel}` }
+      return { file, choice, kind: file.sampleKind, sub: file.sampleSub ?? '', source: 'path', utility: false, foldable: false, bases: [], compat: [], folders: [], productName: '', productKey: `sample:${file.rel}` }
     }
     const c = classify(file)
+    const moved = fileOverride(overrides, file.rel)?.tab
+    if (moved) {
+      // a file the user put on another tab is a card of its own there, even when it was a color
+      Object.assign(c, { kind: moved, sub: fileOverride(overrides, file.rel)?.sub ?? '', isUtility: moved === 'utilities', foldable: false, source: 'user' })
+    }
     return {
       file,
       choice,
       kind: c.kind,
       sub: c.sub,
+      source: c.source,
       utility: c.isUtility,
       foldable: c.foldable,
       bases: c.bases,
       compat: c.compat,
+      folders: c.folders,
       productName: c.product,
       productKey: keyFor(file, c.product),
     }
@@ -191,10 +215,12 @@ export function buildLibrary(files: LibraryFile[]): LibraryIndex {
         name,
         kind: draft.kind,
         sub: draft.sub,
+        source: draft.source,
         utility: draft.utility,
         role: !draft.utility && (PIECE.has(draft.kind) || draft.kind === 'characters') ? 'piece' : 'preset',
         files: [],
         bases: [],
+        folders: new Set(),
         tokens: sigTokens(name, new Set()),
       }
       pieces.set(id, piece)
@@ -202,6 +228,7 @@ export function buildLibrary(files: LibraryFile[]): LibraryIndex {
     if (!piece.sub && draft.sub) piece.sub = draft.sub
     piece.files.push({ draft, choice: draft.choice })
     for (const base of draft.bases) if (!piece.bases.includes(base)) piece.bases.push(base)
+    for (const folder of draft.folders) piece.folders.add(folder)
   }
   for (const piece of pieces.values()) piece.files.sort((a, b) => RANK[a.choice.renderer] - RANK[b.choice.renderer] || a.choice.file.localeCompare(b.choice.file))
 
@@ -222,6 +249,16 @@ export function buildLibrary(files: LibraryFile[]): LibraryIndex {
       const list = byBase.get(base) ?? []
       list.push(piece)
       byBase.set(base, list)
+    }
+  }
+
+  const byFolder = new Map<string, Piece[]>()
+  for (const piece of pieces.values()) {
+    if (piece.utility || piece.role !== 'piece' || !PIECE.has(piece.kind)) continue
+    for (const folder of piece.folders) {
+      const list = byFolder.get(folder) ?? []
+      list.push(piece)
+      byFolder.set(folder, list)
     }
   }
 
@@ -252,8 +289,22 @@ export function buildLibrary(files: LibraryFile[]): LibraryIndex {
   interface Linked {
     draft: Draft
     piece: Piece | null
+    link: Link
   }
-  const linked: Linked[] = colors.map((draft) => ({ draft, piece: linkColor(draft, byBase, byName, byProduct, sharedOf, pieceTokens, productTitle) }))
+  const pieceOfRel = new Map<string, Piece>()
+  for (const piece of pieces.values()) for (const f of piece.files) pieceOfRel.set(f.choice.file.toLowerCase(), piece)
+  const linked: Linked[] = colors.map((draft) => {
+    const attach = fileOverride(overrides, draft.file.rel)?.attachTo
+    if (attach === '') return { draft, piece: null, link: 'user' }
+    const chosen = attach ? pieceOfRel.get(attach.toLowerCase()) : undefined
+    if (chosen) return { draft, piece: chosen, link: 'user' }
+    const byItem = folderLink(draft, byFolder)
+    if (byItem !== undefined) return { draft, piece: byItem, link: byItem ? 'folder' : 'set' }
+    const piece = linkColor(draft, byBase, byName, byProduct, sharedOf, pieceTokens, productTitle)
+    const base = piece !== null && draft.compat.some((c) => piece.bases.includes(c))
+    return { draft, piece, link: piece ? (base ? 'base' : 'name') : 'set' }
+  })
+  const linkOf = new Map<Draft, Link>(linked.map((l) => [l.draft, l.link]))
 
   const received = new Map<string, string[]>()
   for (const { draft, piece } of linked) {
@@ -289,12 +340,13 @@ export function buildLibrary(files: LibraryFile[]): LibraryIndex {
   for (const key of keys) {
     const own = draftsOf.get(key) ?? []
     const pieceList = byProduct.get(key) ?? []
-    const items = pieceList.map((piece) => toItem(piece, (colorsOf.get(piece) ?? []).map((draft) => ({ draft }))))
+    const items = pieceList.map((piece) => toItem(piece, (colorsOf.get(piece) ?? []).map((draft) => ({ draft })), linkOf))
     const loose = looseOf.get(key) ?? []
-    const colorsForSet = groupVariants(`${key}|set`, loose, null)
+    const colorsForSet = groupVariants(`${key}|set`, loose, null, linkOf)
     const pkg = own.find((d) => d.file.pkg)?.file.pkg ?? null
     const name = productName(own, pkg)
-    const vendor = own.map((d) => d.file.meta?.artist).find(Boolean) || vendorOf(own[0]?.file.rel ?? '')
+    // the store's artist, else the author the files name, else the vendor folder
+    const vendor = own.map((d) => d.file.meta?.artist).find(Boolean) || mode(own.map((d) => d.file.duf?.author ?? '').filter(Boolean), '') || vendorOf(own[0]?.file.rel ?? '')
     const fits = dedupeFits(items.flatMap((i) => i.fits))
     const kinds = [...new Set(items.filter((i) => !i.isUtility).map((i) => i.kind))]
     if (items.some((i) => i.isUtility) && !kinds.length) kinds.push('utilities')
@@ -382,6 +434,32 @@ function vendorOf(rel: string): string {
 
 function choiceOf(file: LibraryFile): FileChoice {
   return { file: file.rel, fits: fileFits(file), renderer: rendererOf(file.rel) }
+}
+
+/**
+ * The piece whose item folder a color refers to (libraryTargets.ts): its own product's pieces
+ * first, then any (a texture add-on). Of several, the one covering most of the color's folders,
+ * then the one with the fewest folders of its own (the boots, not the outfit preset that loads
+ * them). `null` for a color of several items that no one piece loads: a color for the whole set.
+ * `undefined` when no piece shares a folder, or a tie is left, and the other links decide.
+ */
+function folderLink(draft: Draft, byFolder: Map<string, Piece[]>): Piece | null | undefined {
+  if (!draft.folders.length) return undefined
+  const cover = new Map<Piece, number>()
+  for (const folder of draft.folders) for (const piece of byFolder.get(folder) ?? []) cover.set(piece, (cover.get(piece) ?? 0) + 1)
+  let found = [...cover.keys()]
+  const own = found.filter((p) => p.productKey === draft.productKey)
+  if (own.length) found = own
+  if (!found.length) return undefined
+  const best = Math.max(...found.map((p) => cover.get(p) ?? 0))
+  let top = found.filter((p) => cover.get(p) === best)
+  const fewest = Math.min(...top.map((p) => p.folders.size))
+  top = top.filter((p) => p.folders.size === fewest)
+  if (top.length !== 1) return undefined
+  // it names several items and no one piece loads them all: the whole set's color. When one does
+  // (the outfit's "!All" preset) the color goes on it, so a click wears the set and colors it.
+  if (best < draft.folders.length) return null
+  return top[0]
 }
 
 function linkColor(
@@ -519,15 +597,16 @@ function overlap(color: string[], piece: string[]): number {
   return color.filter((t) => have.has(t)).length / color.length
 }
 
-function toItem(piece: Piece, colors: { draft: Draft }[]): Item {
+function toItem(piece: Piece, colors: { draft: Draft }[], linkOf: Map<Draft, Link>): Item {
   const files = piece.files.map((f) => f.choice)
-  const variants = groupVariants(piece.key, colors.map((c) => c.draft), piece.productKey)
+  const variants = groupVariants(piece.key, colors.map((c) => c.draft), piece.productKey, linkOf)
   return {
     key: piece.key,
     productKey: piece.productKey,
     name: piece.name,
     kind: piece.kind,
     sub: piece.sub,
+    source: piece.source,
     isUtility: piece.utility,
     role: piece.role,
     thumb: piece.files.find((f) => f.draft.file.thumb)?.draft.file.thumb ?? null,
@@ -538,7 +617,9 @@ function toItem(piece: Piece, colors: { draft: Draft }[]): Item {
   }
 }
 
-function groupVariants(prefix: string, drafts: Draft[], home: string | null): Variant[] {
+const LINK_RANK: Record<Link, number> = { user: 0, folder: 1, base: 2, name: 3, set: 4 }
+
+function groupVariants(prefix: string, drafts: Draft[], home: string | null, linkOf: Map<Draft, Link>): Variant[] {
   const groups = new Map<string, Draft[]>()
   for (const draft of drafts) {
     const name = stripFigureTokens(displayName(draft.file.name)) || displayName(draft.file.name).toLowerCase()
@@ -558,6 +639,7 @@ function groupVariants(prefix: string, drafts: Draft[], home: string | null): Va
       thumb: list.find((d) => d.file.thumb)?.file.thumb ?? null,
       files,
       addOn: home !== null && list.some((d) => d.productKey !== home) ? true : undefined,
+      link: list.map((d) => linkOf.get(d) ?? 'name').sort((a, b) => LINK_RANK[a] - LINK_RANK[b])[0],
     })
   }
   variants.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true }))
@@ -600,7 +682,8 @@ function dedupeFits(fits: Fit[]): Fit[] {
   return out
 }
 
-function mode(values: string[]): string {
+function mode(values: string[], none?: string): string {
+  if (!values.length && none !== undefined) return none
   const counts = new Map<string, number>()
   for (const value of values) counts.set(value, (counts.get(value) ?? 0) + 1)
   return [...counts].sort((a, b) => b[1] - a[1])[0][0]

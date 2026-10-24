@@ -135,11 +135,38 @@ export interface AssetMeta {
   artist?: string
 }
 
-/** What is known about a .duf beyond its path: its product metadata or, without any, its declared type. */
+/** What a .duf's whole body says (metadata.rs `DufFacts`). */
+export interface DufFacts {
+  /** `asset_info.type`, e.g. "wearable", "preset_material". */
+  ty?: string
+  /** `asset_info.contributor.author`. */
+  author?: string
+  /** `.dsf` files it refers to ("data/Vendor/Item/Item.dsf"), the most referred to first. */
+  refs?: string[]
+  /** Material surfaces a preset sets, lowercase. */
+  surfaces?: string[]
+  /** Nodes a hierarchical preset addresses, lowercase ("genesis9", "top_3491"). */
+  nodes?: string[]
+}
+
+/** The presentation of the asset a loadable loads: what its vendor says it is. */
+export interface DsfFacts {
+  /** e.g. "Follower/Wardrobe/Footwear", "Prop"; the vocabulary of `AssetMeta.contentType`. */
+  ty?: string
+  label?: string
+  /** e.g. "/Genesis 9/Base". */
+  preferredBase?: string
+}
+
+/** What is known about a .duf beyond its path: its product metadata, what the file says, and what the asset it loads is. */
 export interface Described {
   meta?: AssetMeta
-  /** `asset_info.type`, e.g. "wearable", "preset_material". */
+  /** `asset_info.type`, e.g. "wearable", "preset_material"; only for files without `meta`. */
   dufType?: string
+  /** Body facts, for files read whole (the installed library). */
+  duf?: DufFacts
+  /** For a loadable no product gives a content type. */
+  dsf?: DsfFacts
 }
 
 export interface LibraryItem extends Described {
@@ -205,6 +232,9 @@ export const scanLibrary = (path: string) => invoke<LibraryItem[]>('scan_library
 /** The saved library index. A part is missing when its folder or package records have changed. */
 export const libraryCached = (dazRoot: string | null) => invoke<{ installed: AssetPackage[] | null; daz: LibraryItem[] | null }>('library_cached', { dazRoot })
 export const assetsDir = () => invoke<string>('assets_dir')
+/** The Library's saved overrides (libraryOverrides.ts), or null when there are none. */
+export const libraryOverrides = () => (inTauri ? invoke<unknown>('library_overrides') : Promise.resolve(null))
+export const setLibraryOverrides = (value: unknown) => (inTauri ? invoke<void>('set_library_overrides', { value }) : Promise.resolve())
 export const assetPackages = () => invoke<AssetPackage[]>('assets_packages')
 export const uninstallAsset = (id: string) => invoke<void>('assets_uninstall', { id })
 /** Compressed texture cache: entries, bytes on disk and the folder. */

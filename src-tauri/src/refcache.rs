@@ -27,6 +27,11 @@ impl RefCache {
         refs
     }
 
+    /// The references kept for package `id`, if they were made for `version`.
+    pub fn get(&self, id: &str, version: &str) -> Option<Arc<BTreeSet<String>>> {
+        self.map.lock().unwrap().get(id).filter(|(v, _)| v == version).map(|(_, r)| r.clone())
+    }
+
     /// Forgets the packages that are not in `ids` (uninstalled).
     pub fn retain(&self, ids: &HashSet<String>) {
         self.map.lock().unwrap().retain(|id, _| ids.contains(id));

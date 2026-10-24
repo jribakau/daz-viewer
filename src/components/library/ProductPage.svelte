@@ -4,9 +4,11 @@
   import { generationLabel, suits, type Fit } from '../../lib/libraryFigures'
   import type { Item, Product, Variant } from '../../lib/libraryProducts'
   import CardGrid from './CardGrid.svelte'
+  import ColorTray from './ColorTray.svelte'
+  import ItemMenu from './ItemMenu.svelte'
 
   const PIECE = new Set<AssetKind>(['characters', 'outfits', 'tops', 'bottoms', 'fullbody', 'shoes', 'headwear', 'accessories', 'hair', 'body', 'props'])
-  const LATER: AssetKind[] = ['skin', 'shapes', 'poses', 'scene']
+  const LATER: AssetKind[] = ['skin', 'shapes', 'poses', 'scene', 'other']
 
   let {
     product,
@@ -17,11 +19,21 @@
     openKey,
     figure,
     showOthers,
+    favorite,
+    hidden,
+    hiddenRels,
     onback,
     onuninstall,
     onpick,
     onswatch,
     onmore,
+    onclosetray,
+    onmove,
+    onhide,
+    onunhide,
+    onattach,
+    onfavorite,
+    onhideproduct,
   }: {
     product: Product
     from: AssetKind | ''
@@ -31,12 +43,37 @@
     openKey: string
     figure: Fit | null
     showOthers: boolean
+    favorite: boolean
+    hidden: boolean
+    /** Files of this product the user hid. */
+    hiddenRels: string[]
     onback: () => void
     onuninstall: () => void
     onpick: (item: Item, ev?: MouseEvent) => void
     onswatch: (item: Item | undefined, variant: Variant, ev: MouseEvent) => void
     onmore: (item: Item) => void
+    onclosetray: () => void
+    onmove: (item: Item, tab: AssetKind | undefined, sub?: string) => void
+    onhide: (item: Item) => void
+    onunhide: (rels: string[]) => void
+    /** A color onto the piece holding `pieceRel`, onto the whole set with '', back where the library puts it with undefined. */
+    onattach: (variant: Variant, pieceRel: string | undefined) => void
+    onfavorite: () => void
+    onhideproduct: () => void
   } = $props()
+
+  /** The color whose right-click menu is open, and where. */
+  let attach = $state<{ variant: Variant; from?: Item; x: number; y: number } | null>(null)
+  const wearables = $derived(product.items.filter((i) => i.role === 'piece' && !i.isUtility))
+  function openAttach(from: Item | undefined, variant: Variant, ev: MouseEvent) {
+    ev.preventDefault()
+    ev.stopPropagation()
+    attach = { variant, from, x: ev.clientX, y: ev.clientY }
+  }
+  function attachTo(rel: string | undefined) {
+    if (attach) onattach(attach.variant, rel)
+    attach = null
+  }
 
   let expanded = $state<Record<string, boolean>>({})
   const label = (id: AssetKind) => TABS.find((t) => t.id === id)?.label ?? id
@@ -68,10 +105,17 @@
   const backLabel = $derived(from ? label(from) : 'All')
 </script>
 
+<svelte:window onclick={() => (attach = null)} onkeydown={(ev) => ev.key === 'Escape' && (attach = null)} />
+
+{#snippet colors(item: Item)}
+  <ColorTray {item} onswatch={(i, v, ev) => onswatch(i, v, ev)} onclose={onclosetray} oncontext={(i, v, ev) => openAttach(i, v, ev)} />
+{/snippet}
+
 {#snippet items(list: Item[])}
-  <CardGrid {scroller} items={list} {openKey} tray={true}>
+  <CardGrid {scroller} items={list} {openKey} tray={colors}>
     {#snippet card(item, style)}
       <div class="item" class:worn={item.files.some((f) => worn.has(f.file.toLowerCase()))} class:open={item.key === openKey} style={style}>
+        <ItemMenu {item} {onmove} {onhide} />
         <button class="main" onclick={(ev) => onpick(item, ev)}>
           {#if item.files.some((f) => worn.has(f.file.toLowerCase()))}<span class="badge">Wearing</span>{/if}
           {#if item.thumb}<img src={item.thumb} alt="" loading="lazy" />{:else}<div class="noimg">{item.name.slice(0, 2)}</div>{/if}
@@ -80,7 +124,7 @@
         </button>
         <div class="swatches">
           {#each item.variants.slice(0, 5) as variant (variant.key)}
-            <button class="dot" title={variant.name} onclick={(ev) => onswatch(item, variant, ev)}>
+            <button class="dot" title={variant.name} onclick={(ev) => onswatch(item, variant, ev)} oncontextmenu={(ev) => openAttach(item, variant, ev)}>
               {#if variant.thumb}<img src={variant.thumb} alt="" />{:else}<i></i>{/if}
             </button>
           {/each}
@@ -105,8 +149,11 @@
       </span>
       {#if product.pkg}<span class="muted small path" title={product.pkg.source}>{product.pkg.source}</span>{/if}
     </div>
+    <button class:on={favorite} onclick={onfavorite} title={favorite ? 'Remove from favourites' : 'Keep in favourites'}>{favorite ? '★ Favourite' : '☆ Favourite'}</button>
+    <button onclick={onhideproduct} title={hidden ? 'List it again' : 'Leave it out of the lists'}>{hidden ? 'Unhide' : 'Hide'}</button>
     {#if product.pkg}<button class="danger" onclick={onuninstall}>Uninstall</button>{/if}
   </div>
+  <span class="muted small">Right-click a color to put it on another piece. The … on a card moves or hides it.</span>
 
   {#if first.length}
     <h4>{label(from as AssetKind)}</h4>
@@ -120,7 +167,7 @@
     <h4>Colors for the whole set</h4>
     <div class="colors">
       {#each product.colors as variant (variant.key)}
-        <button class="swatch" title={variant.name} onclick={(ev) => onswatch(product.items.find((i) => i.role === 'piece' && !i.isUtility), variant, ev)}>
+        <button class="swatch" title={variant.name} onclick={(ev) => onswatch(product.items.find((i) => i.role === 'piece' && !i.isUtility), variant, ev)} oncontextmenu={(ev) => openAttach(undefined, variant, ev)}>
           {#if variant.thumb}<img src={variant.thumb} alt="" />{:else}<i></i>{/if}
           <span>{variant.name}</span>
         </button>
@@ -141,7 +188,21 @@
       {@render items(utilities)}
     </details>
   {/if}
+  {#if hiddenRels.length}
+    <button class="link" onclick={() => onunhide(hiddenRels)}>{hiddenRels.length === 1 ? '1 hidden file' : `${hiddenRels.length} hidden files`}, show again</button>
+  {/if}
 </div>
+
+{#if attach}
+  <div class="attach" role="menu" tabindex="-1" style="left:{attach.x}px;top:{attach.y}px" onclick={(ev) => ev.stopPropagation()} onkeydown={(ev) => ev.key === 'Escape' && (attach = null)}>
+    <span class="muted small">Put {attach.variant.name} on</span>
+    {#each wearables as piece (piece.key)}
+      <button role="menuitem" disabled={piece === attach.from} onclick={() => attachTo(piece.files[0]?.file)}>{piece.name}</button>
+    {/each}
+    <button role="menuitem" disabled={!attach.from} onclick={() => attachTo('')}>The whole set</button>
+    {#if attach.variant.link === 'user'}<button role="menuitem" onclick={() => attachTo(undefined)}>Where the library puts it</button>{/if}
+  </div>
+{/if}
 
 <style>
   .page {
@@ -350,5 +411,29 @@
   details summary {
     cursor: pointer;
     font-size: 13px;
+  }
+
+  button.on {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+
+  .attach {
+    position: fixed;
+    z-index: 50;
+    display: grid;
+    gap: 2px;
+    min-width: 180px;
+    max-height: 60vh;
+    overflow-y: auto;
+    padding: 6px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    box-shadow: 0 6px 20px rgb(0 0 0 / 0.4);
+  }
+
+  .attach button {
+    text-align: left;
   }
 </style>

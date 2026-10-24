@@ -6,20 +6,23 @@
   // can stack several of these in the one scrolling column.
   const CARD_MIN = 120
   const GAP = 10
-  const TRAY = 96
+  const TRAY = 132
 
   let {
     items,
     scroller,
     openKey = '',
-    tray = false,
+    isOpen,
+    tray,
     card,
   }: {
     items: T[]
     scroller?: HTMLElement
     openKey?: string
-    /** The open card grows a color tray under its row. */
-    tray?: boolean
+    /** Which card is open, when that isn't the one whose key is `openKey` (a product holding the open piece). */
+    isOpen?: (item: T) => boolean
+    /** What the open card shows in a tray under its row: its colors. */
+    tray?: Snippet<[T]>
     card: Snippet<[T, string]>
   } = $props()
 
@@ -32,7 +35,7 @@
   const columns = $derived(fitColumns(gridWidth, CARD_MIN, GAP))
   const estimate = $derived((gridWidth - (columns - 1) * GAP) / columns + 96 + GAP)
   const rowPitch = $derived(pitch || estimate)
-  const openIndex = $derived(openKey ? items.findIndex((item) => item.key === openKey) : -1)
+  const openIndex = $derived(openKey ? items.findIndex((item) => (isOpen ? isOpen(item) : item.key === openKey)) : -1)
   const trayRow = $derived(tray && openIndex >= 0 ? { afterRow: Math.floor(openIndex / columns), height: TRAY } : undefined)
   const win = $derived(placedWindow(items.length, columns, rowPitch, top, viewHeight, trayRow))
 
@@ -71,6 +74,11 @@
   {#each items.slice(win.start, win.end) as item, i (item.key)}
     {@render card(item, cardStyle(win.start + i))}
   {/each}
+  {#if tray && trayRow}
+    <div class="tray" style="top:{(trayRow.afterRow + 1) * rowPitch}px;height:{TRAY - GAP}px">
+      {@render tray(items[openIndex])}
+    </div>
+  {/if}
   {#if !items.length}<p class="muted none">Nothing matches.</p>{/if}
 </div>
 
@@ -82,5 +90,11 @@
   .none {
     position: absolute;
     top: 0;
+  }
+
+  .tray {
+    position: absolute;
+    left: 0;
+    right: 0;
   }
 </style>

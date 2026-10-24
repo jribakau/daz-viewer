@@ -1,6 +1,6 @@
 pub mod installer;
-mod library;
-mod library_index;
+pub mod library;
+pub mod library_index;
 mod metadata;
 mod native;
 mod placement;
@@ -12,7 +12,6 @@ pub mod texcache;
 mod texserve;
 
 use protocol::Roots;
-use rayon::prelude::*;
 use texcache::TexCache;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -120,6 +119,34 @@ async fn library_cached(app: AppHandle, daz_root: Option<String>) -> Result<Libr
     .map_err(|e| e.to_string())?
 }
 
+/// The Library's overrides (src/lib/libraryOverrides.ts), or `null` when none were saved. The
+/// shape is the window's; this side only keeps the file.
+#[tauri::command]
+async fn library_overrides(app: AppHandle) -> Result<Option<serde_json::Value>, String> {
+    let path = asset_store(&app).overrides_file();
+    tauri::async_runtime::spawn_blocking(move || match fs::read(&path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map(Some).map_err(|e| format!("{}: {e}", path.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn set_library_overrides(app: AppHandle, value: serde_json::Value) -> Result<(), String> {
+    let path = asset_store(&app).overrides_file();
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
+        let bytes = serde_json::to_vec_pretty(&value).map_err(|e| e.to_string())?;
+        settings_file::write_atomic(&path, &bytes).map_err(|e| format!("{}: {e}", path.display()))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Writes a raw request body to the path in the percent-encoded `path` header (the path comes from
 /// the native save dialog). Used to save scene files: written on a blocking worker, since a sync
 /// command runs on the main thread and would stall the window for the length of the write.
@@ -207,84 +234,12 @@ async fn assets_dir(app: AppHandle) -> Result<String, String> {
     .map_err(|e| e.to_string())?
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct AssetItem {
-    rel: String,
-    name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    thumb: Option<String>,
-    /// What its product's metadata says it is, or the type the file declares (metadata.rs).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    meta: Option<metadata::AssetMeta>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    duf_type: Option<String>,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct PackageView {
-    id: String,
-    name: String,
-    sku: Option<String>,
-    source: String,
-    installed_at: String,
-    file_count: usize,
-    /// Product image DAZ packages ship in Runtime/Support.
-    #[serde(default)]
-    image: Option<String>,
-    /// The package's .duf files: what a user can load.
-    items: Vec<AssetItem>,
-}
-
-fn package_view(p: installer::Package) -> PackageView {
-    let by_lower: HashMap<String, &String> = p.files.iter().map(|f| (f.to_lowercase(), f)).collect();
-    let find = |rel: String| by_lower.get(&rel.to_lowercase()).map(|s| (*s).clone());
-    let items = p
-        .files
-        .iter()
-        // .duf files under data/ and Runtime/ are support files, not things to load (same as scan_library)
-        .filter(|f| {
-            let l = f.to_lowercase();
-            l.ends_with(".duf") && !l.starts_with("data/") && !l.starts_with("runtime/")
-        })
-        .map(|rel| {
-            let stem = &rel[..rel.len() - 4];
-            let thumb = find(format!("{rel}.png")).or_else(|| find(format!("{stem}.png"))).or_else(|| find(format!("{stem}.tip.png")));
-            let name = stem.rsplit('/').next().unwrap_or(stem).to_string();
-            AssetItem { rel: rel.clone(), name, thumb, meta: None, duf_type: None }
-        })
-        .collect();
-    let image = p.files.iter().find(|f| {
-        let l = f.to_lowercase();
-        l.starts_with("runtime/support/") && (l.ends_with(".jpg") || l.ends_with(".png"))
-    });
-    PackageView {
-        image: image.cloned(),
-        items,
-        file_count: p.files.len(),
-        id: p.id,
-        name: p.name,
-        sku: p.sku,
-        source: p.source,
-        installed_at: p.installed_at,
-    }
-}
-
 #[tauri::command]
-async fn assets_packages(app: AppHandle) -> Result<Vec<PackageView>, String> {
+async fn assets_packages(app: AppHandle) -> Result<Vec<library::PackageView>, String> {
     let store = asset_store(&app);
     let cache = meta_cache(&app);
     tauri::async_runtime::spawn_blocking(move || {
-        let mut views: Vec<PackageView> = store.list().into_iter().map(package_view).collect();
-        // every package installs into the one library, whose Runtime/Support holds all their metadata
-        let rels: Vec<String> = views.iter().flat_map(|v| v.items.iter().map(|i| i.rel.clone())).collect();
-        let mut described = metadata::describe(&store.library(), &rels, Some(&cache)).into_iter();
-        for item in views.iter_mut().flat_map(|v| v.items.iter_mut()) {
-            let d = described.next().unwrap_or_default();
-            item.meta = d.meta;
-            item.duf_type = d.duf_type;
-        }
+        let views = library::installed_views(&store, &cache);
         let sig = library_index::directory_signature(&store.records_dir());
         let _ = library_index::write(&library_index::installed_path(&store.cache()), &sig, None, &views);
         views
@@ -295,7 +250,7 @@ async fn assets_packages(app: AppHandle) -> Result<Vec<PackageView>, String> {
 
 #[derive(Serialize)]
 struct LibraryCached {
-    installed: Option<Vec<PackageView>>,
+    installed: Option<Vec<library::PackageView>>,
     daz: Option<Vec<library::LibraryItem>>,
 }
 
@@ -334,15 +289,10 @@ async fn assets_uninstall(app: AppHandle, id: String) -> Result<(), String> {
 async fn assets_missing(app: AppHandle, dirs: Vec<String>) -> Result<HashMap<String, Vec<String>>, String> {
     let store = asset_store(&app);
     tauri::async_runtime::spawn_blocking(move || {
-        let library = store.library();
         let dirs: Vec<PathBuf> = dirs.iter().map(PathBuf::from).collect();
         let packages = store.list();
         installer::forget_uninstalled(&packages);
-        packages
-            .par_iter()
-            .map(|p| (p.id.clone(), installer::missing_dependencies(p, &library, &dirs)))
-            .filter(|(_, m)| !m.is_empty())
-            .collect()
+        installer::missing_all(&packages, &store.library(), &dirs, Some(&meta_cache(&app)))
     })
     .await
     .map_err(|e| e.to_string())
@@ -421,6 +371,8 @@ pub fn run() {
             list_dir,
             scan_library,
             library_cached,
+            library_overrides,
+            set_library_overrides,
             samples_dir,
             write_file,
             assets_dir,
