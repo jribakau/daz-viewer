@@ -59,23 +59,37 @@
   const labelOf = (name: string) => (name ? name.replace(/\b(Left|Right)\b/, (side) => `${side} (figure's ${side.toLowerCase()})`) : '(unnamed)')
   const current = $derived(picked ? (items[picked] ?? null) : null)
 
+  // An edit goes to the picked surface, or to every surface of its group: one kind (all of the
+  // skin: head, body, arms, legs...), or for clothing and props ("other"), the surfaces on its meshes.
+  let scope = $state<'surface' | 'group'>('surface')
+  const group = $derived.by(() => {
+    if (!picked || !current) return [] as string[]
+    const meshes = current.meshes
+    return list
+      .filter((e) => (current.kind === 'other' ? e.m.kind === 'other' && e.m.meshes.some((m) => meshes.includes(m)) : e.m.kind === current.kind))
+      .map((e) => e.id)
+  })
+  const groupLabel = $derived(current?.kind === 'other' ? 'surfaces of this item' : `${current?.kind ?? ''} surfaces`)
+  const targets = $derived(scope === 'group' && group.length > 1 ? group : picked ? [picked] : [])
+
   // changes within a frame go as one command
   let pending: Record<string, unknown> = {}
   let scheduled = false
   function edit(values: Record<string, unknown>) {
-    if (!picked) return
+    if (!targets.length) return
     Object.assign(pending, values)
     if (scheduled) return
     scheduled = true
-    const id = picked
+    const ids = targets
     requestAnimationFrame(() => {
       scheduled = false
       const batch = pending
       pending = {}
-      native.cmd('material.set', { material: id, values: batch }).catch((e) => console.warn('material.set', e))
+      native.cmd('material.set', { material: ids, values: batch }).catch((e) => console.warn('material.set', e))
     })
   }
-  const reset = () => picked && native.cmd('material.reset', { material: picked }).catch(() => {})
+  const reset = () => targets.length && native.cmd('material.reset', { material: targets }).catch(() => {})
+  const groupEdited = $derived(targets.some((id) => items[id]?.edited.length))
   const resetAll = () => native.cmd('material.reset', {}).catch(() => {})
   const edited = (k: string) => !!current?.edited.includes(k)
   const anyEdited = $derived(list.some((e) => e.m.edited.length))
@@ -94,6 +108,15 @@
     </select>
     {#if current}
       <p class="muted small">{current.kind} · {current.shader === 'pbrskin' ? 'PBRSkin' : current.shader === 'iray' ? 'Iray Uber' : 'legacy shader'}</p>
+      {#if group.length > 1}
+        <div class="scope" role="radiogroup" aria-label="Apply edits to">
+          <label><input type="radio" bind:group={scope} value="surface" /> This surface</label>
+          <label><input type="radio" bind:group={scope} value="group" /> All {groupLabel} ({group.length})</label>
+        </div>
+        {#if scope === 'group'}
+          <p class="muted small" title={group.map((id) => items[id]?.name).join(', ')}>Showing {current.name}'s values; a change applies to all {group.length} surfaces.</p>
+        {/if}
+      {/if}
     {/if}
   </div>
 
@@ -101,7 +124,7 @@
     {@const v = current.values}
     {#key picked}
       <div class="section">
-        <h3>Surface {#if current.edited.length}<button class="link" onclick={reset}>Reset</button>{/if}</h3>
+        <h3>Surface {#if groupEdited}<button class="link" onclick={reset}>{targets.length > 1 ? `Reset ${targets.length}` : 'Reset'}</button>{/if}</h3>
         <label class="field"
           ><span>Base color{edited('color') ? ' •' : ''}</span>
           <input type="color" value={v.color} oninput={(e) => edit({ color: e.currentTarget.value })} />
@@ -175,6 +198,12 @@
   .small {
     font-size: 11px;
     margin: 6px 0;
+  }
+  .scope {
+    display: flex;
+    gap: 12px;
+    font-size: 12px;
+    margin-top: 4px;
   }
   .link {
     float: right;

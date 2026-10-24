@@ -363,12 +363,15 @@ strength baked into the normal map, a colour baked under makeup) asks the textur
 image on a worker (a `jobs` entry) and imports it with `importImageAsTexture` when it arrives; the
 material is written then. Topic `materials`: `{figure, items: {"m:<i>": {name, kind, shader, meshes,
 textures, values, edited}}}`. Without the cooker (first load of a library whose textures aren't
-cooked), a normal map is read from its source with `FV_texture_flip_green`; height, roughness and
-bump blends wait for the cooker (`fallbackTexture` in `fv_host.cpp`).
+cooked), a normal map is read from its source with `FV_texture_flip_green`; roughness and height
+maps are composed beside cutouts and makeup, and bump blends wait for the cooker (`fallbackTexture`
+in `fv_host.cpp`).
 
-**App:** `NativeMaterialPanel.svelte` (the Material tab on the native path): surface list that follows
+**App:** `MaterialPanel.svelte` (the Material tab on the native path): surface list that follows
 the selected mesh, colour, roughness, metalness, normal and bump strength, opacity and alpha mode,
-double sided, specular, clearcoat, emission; edited values are marked and reset.
+double sided, specular, clearcoat, emission; edited values are marked and reset. An edit goes to the
+picked surface or to its group (every surface of its kind, so all of the skin at once; for clothing
+and props, the surfaces on its meshes), as one `material.set` with a list of materials.
 
 **Tests:** gtest `test_materials` (classification, Iray parse, lobe folding, skin volume vs raster,
 cooker requests, edits, cornea, slot resolution, material presets).
