@@ -50,6 +50,10 @@ export interface SceneFile {
   pose: { bone: string; kind: PoseChannelKind; axis: string; value: number }[]
   nodes: Record<string, SceneNode>
   materials: Record<string, SceneMaterial>
+  /** Material presets opened onto the figure from the library, in order; applied before `materials`. */
+  materialPresets?: string[]
+  /** Whether dForce drapes the dynamic garments; absent leaves the renderer's default. */
+  dforce?: boolean
   lighting: LightingState & { hdri: string | null }
   raster: RasterOptions
   camera: SceneCamera
@@ -77,5 +81,7 @@ export function parseScene(text: string): SceneFile {
   s.pose = Array.isArray(s.pose) ? s.pose : []
   s.nodes = isObj(s.nodes) ? s.nodes : {}
   s.materials = isObj(s.materials) ? s.materials : {}
+  s.materialPresets = Array.isArray(s.materialPresets) ? s.materialPresets.filter((p) => typeof p === 'string') : []
+  if (typeof s.dforce !== 'boolean') delete s.dforce
   return s
 }

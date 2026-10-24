@@ -380,9 +380,12 @@ cooker requests, edits, cornea, slot resolution, material presets).
 
 **Scene files.** `scene.state` returns what a scene is made of: how the figure was opened (`source`),
 what is worn (library path, visibility), every non-zero morph dial, every posed bone channel that
-differs from how it loaded, and the Material panel's edits (`FvMaterials::editState`, keyed by
-material name or `name#n`). `scene.restore` loads the source, wears the items, then applies dials, pose
-and edits, and returns what could not be put back. The app writes and reads these as `.fvscene`
+differs from how it loaded, the material presets opened from the library (`materialPresets`, in order),
+the Material panel's edits (`FvMaterials::editState`, keyed by material name or `name#n`) and whether
+dForce is on (`dforce`). `scene.restore` waits for the figure's own add-ons (eyes, mouth, lashes, brows:
+they go on with the presets the character lists, so the file's entries for them are skipped rather
+than worn again bare), wears the other items, then applies dials, pose, material presets, edits and
+the dForce toggle, and returns what could not be put back. The app writes and reads these as `.fvscene`
 files (`src/lib/native/scene.ts`: `nativeScene`, `applyNativeScene`, plus the camera and render mode);
 `actions.ts` `saveScene` / `loadScene` take the native branch when the native scene is on. The edit
 history (undo) stays in the app, in the file, as before.
@@ -420,7 +423,8 @@ viewer reads it. An imported model exports through the renderer's own `save`. Im
   channel `dforce:<mesh>` through `MorphSet::replaceCpuTarget` (so the renderer sees it as any morph).
   It skips while a clip plays, and the echo of its own write is not a reason to settle again.
 
-Host: `Loaded::dforce` is made with the figure and poked after every wardrobe rebuild; `onUpdate` pumps
+Host: `Loaded::dforce` is made with the figure, off until the wardrobe toggle or a scene file turns
+it on (its drape still mangles garments), and poked after every wardrobe rebuild; `onUpdate` pumps
 it before the figure's pump, and feeds it the pose and dial changes. Commands `dforce.enable {on}` and
 `dforce.resimulate`; topic `dforce` ({figure, enabled, active, busy, draped}). The app's wardrobe list
 shows a dForce toggle and a Resimulate button when something worn simulates.

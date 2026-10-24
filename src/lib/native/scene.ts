@@ -13,6 +13,8 @@ interface HostState {
   morphs: Record<string, number>
   pose: { bone: string; kind: string; axis: string; value: number }[]
   materials: Record<string, Record<string, unknown>>
+  materialPresets?: string[]
+  dforce?: boolean
 }
 
 const round = (n: number, digits = 5) => +n.toFixed(digits)
@@ -43,6 +45,8 @@ export async function nativeScene(): Promise<SceneFile | null> {
     nodes: {},
     // the renderer's edits are the panel's own values, by material name
     materials: Object.fromEntries(Object.entries(host.materials).map(([key, edits]) => [key, { edits: edits as never }])),
+    materialPresets: host.materialPresets ?? [],
+    ...(host.dforce !== undefined ? { dforce: host.dforce } : {}),
     lighting: { ...app.lighting, hdri: app.settings.hdri },
     raster: { ...app.raster },
     camera: {
@@ -71,7 +75,9 @@ export async function applyNativeScene(scene: SceneFile, load: (args: { path: st
     worn: scene.worn,
     morphs: scene.morphs,
     pose: scene.pose,
+    materialPresets: scene.materialPresets ?? [],
     materials: Object.fromEntries(Object.entries(scene.materials).filter(([, v]) => v.edits).map(([k, v]) => [k, v.edits])),
+    ...(scene.dforce !== undefined ? { dforce: scene.dforce } : {}),
   })
   if (restore?.job !== undefined) await native.waitJob(restore.job)
 
