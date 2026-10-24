@@ -11,6 +11,7 @@
   import { TABS, type AssetKind } from '../lib/libraryKinds'
   import { fitFromGeneration, fitLabel, fitsFromFolder, generationLabel } from '../lib/libraryFigures'
   import { pickFile, variantFile, type Item, type Product, type Variant } from '../lib/libraryProducts'
+import { pushRecent, resolveRecent } from '../lib/libraryRecent'
   import CardGrid from './library/CardGrid.svelte'
   import ProductCard from './library/ProductCard.svelte'
   import ProductPage from './library/ProductPage.svelte'
@@ -126,10 +127,15 @@
     if (!choice) return
     if (item.productKey.startsWith('sample:')) return loadPath(choice.file, { replace: !!ev?.shiftKey })
     await loadLibraryItem(choice.file, { replace: !!ev?.shiftKey })
+    remember(choice.file)
   }
 
-  async function applySwatch(item: Item | undefined, variant: Variant, ev: MouseEvent) {
-    ev.stopPropagation()
+  function remember(rel: string, color?: string) {
+    app.updateSettings({ libraryRecent: pushRecent(app.settings.libraryRecent, { rel, color, at: Date.now() }) })
+  }
+
+  async function applySwatch(item: Item | undefined, variant: Variant, ev?: MouseEvent) {
+    ev?.stopPropagation()
     app.libraryOpen = false
     const wornFits = item?.files.find((f) => worn.has(f.file.toLowerCase()))?.fits ?? []
     const choice = variantFile(variant, wornFits)
@@ -145,6 +151,8 @@
         }
       }
       await loadLibraryItem(choice.file)
+      const piece = item?.files.find((f) => worn.has(f.file.toLowerCase()))?.file ?? item?.files[0]?.file
+      if (piece) remember(piece, choice.file)
     } catch (e) {
       app.notify(`Could not apply ${variant.name}: ${(e as Error).message ?? e}`, 'error', 8000)
     }
@@ -190,6 +198,10 @@
 
     <div class="body">
       <aside>
+        <button class="src" class:on={L.area === 'recent'} onclick={() => { L.area = 'recent'; L.openProduct = '' }}>
+          <span class="sname">Recent</span>
+          <span class="count muted">{app.settings.libraryRecent.length}</span>
+        </button>
         <button class="src" class:on={L.area === 'assets' && L.kind === '' && !L.openProduct} onclick={() => L.showKind('')}>
           <span class="sname">All</span>
           <span class="count muted">{L.listed.length.toLocaleString()}</span>
@@ -277,7 +289,23 @@
           </div>
         {/if}
 
-        {#if L.area === 'packages'}
+        {#if L.area === 'recent'}
+          {@const recent = resolveRecent(app.settings.libraryRecent, (rel) => L.index.byRel.get(rel.toLowerCase()))}
+          <div class="detail">
+            <div class="dtext"><h3>Recent</h3></div>
+            {#if recent.length}<button onclick={() => app.updateSettings({ libraryRecent: [] })}>Clear</button>{/if}
+          </div>
+          {#if !recent.length}
+            <div class="empty">Pieces and colors you wear show up here.</div>
+          {:else}
+            {#each recent as row (`${row.entry.rel}\n${row.entry.color ?? ''}`)}
+              <button class="src" onclick={() => (row.hit.variant && row.hit.item ? applySwatch(row.hit.item, row.hit.variant) : row.hit.item ? pick(row.hit.item) : undefined)}>
+                <span class="sname">{row.hit.variant?.name ?? row.hit.item?.name ?? row.hit.product.name}</span>
+                <span class="count muted">{row.hit.product.name}</span>
+              </button>
+            {/each}
+          {/if}
+        {:else if L.area === 'packages'}
           <PackagesList packages={L.packages} missing={L.missing} loading={L.installedLoading} {scope} image={(rel) => L.assetUrl(rel)} onopen={openPackage} />
         {:else if product}
           <ProductPage

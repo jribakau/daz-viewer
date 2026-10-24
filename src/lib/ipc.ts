@@ -50,6 +50,8 @@ export interface Settings {
   sidebarWidth: number
   /** Bumped when a default changes for everyone: stored settings below it get the new default once. */
   settingsVersion: number
+  /** Pieces and colors worn from the Library, newest first. */
+  libraryRecent: { rel: string; color?: string; at: number }[]
 }
 
 export const SETTINGS_VERSION = 4
@@ -87,6 +89,7 @@ export const defaultSettings: Settings = {
   subdivision: 0,
   sidebarWidth: 400,
   settingsVersion: SETTINGS_VERSION,
+  libraryRecent: [],
 }
 
 /**
@@ -112,6 +115,7 @@ export function withDefaults(stored: Partial<Settings>): Settings {
     lighting: stored.lighting && typeof stored.lighting === 'object' ? { light: { ...stored.lighting.light }, raster: { ...stored.lighting.raster } } : null,
     exportImage: { ...d.exportImage, ...stored.exportImage },
     settingsVersion: SETTINGS_VERSION,
+    libraryRecent: Array.isArray(stored.libraryRecent) ? stored.libraryRecent.filter((e) => e && typeof e.rel === 'string') : [],
   }
 }
 
