@@ -62,7 +62,8 @@ export const defaultRaster: RasterOptions = {
   ground: 'floor',
   shadowSize: 4096,
   contactHardening: true,
-  toneMap: 'aces',
+  // hue-preserving: ACES's per-channel curve turns bright skin salmon as red clips first
+  toneMap: 'neutral',
   exposure: 1,
 }
 

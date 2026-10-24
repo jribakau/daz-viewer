@@ -2,6 +2,7 @@
   // The loaded figure's surfaces as the renderer published them (the "materials" topic). A change
   // goes back as `material.set`: the renderer lowers the surface to glTF again, so Real-time and RTX
   // both follow. Values a person changed are marked, and "Reset" returns a surface to what DAZ says.
+  import { untrack } from 'svelte'
   import { native } from '../lib/state/native.svelte'
   import Slider from './Slider.svelte'
 
@@ -43,13 +44,19 @@
   const selection = $derived(native.topics.selection as Selection | undefined)
 
   let picked = $state<string | null>(null)
-  // selecting a mesh picks its first surface
+  // selecting a mesh picks its first surface, unless the one picked is on it (both eyes are one
+  // mesh). Only the selection drives this: an edit's materials patch must not move the pick.
   $effect(() => {
     const mesh = selection?.mesh
     if (mesh === undefined || mesh < 0) return
-    const hit = list.find((e) => e.m.meshes.includes(mesh))
-    if (hit) picked = hit.id
+    untrack(() => {
+      if (picked && items[picked]?.meshes.includes(mesh)) return
+      const hit = list.find((e) => e.m.meshes.includes(mesh))
+      if (hit) picked = hit.id
+    })
   })
+  // DAZ names sides as the figure sees them: "Eye Left" is on the right of a front view
+  const labelOf = (name: string) => (name ? name.replace(/\b(Left|Right)\b/, (side) => `${side} (figure's ${side.toLowerCase()})`) : '(unnamed)')
   const current = $derived(picked ? (items[picked] ?? null) : null)
 
   // changes within a frame go as one command
@@ -82,7 +89,7 @@
     <select bind:value={picked}>
       <option value={null}>Choose a material…</option>
       {#each list as e (e.id)}
-        <option value={e.id}>{e.m.name || '(unnamed)'}{e.m.edited.length ? ' •' : ''}</option>
+        <option value={e.id}>{labelOf(e.m.name)}{e.m.edited.length ? ' •' : ''}</option>
       {/each}
     </select>
     {#if current}

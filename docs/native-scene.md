@@ -326,8 +326,8 @@ loaded figure.
 **Tests:** gtest `test_wardrobe` (binding, grafts, a body morph reaching a following item and stopping
 when it is removed, hidden polygons, bone aliases, twist inheritance, generation ids, the rigid plan).
 
-**Not ported / not verified:** the TS `scene` file edit history for the wardrobe (P6); presets applied
-to a worn item through its node chain (a material preset reaches every surface of its name); shape and
+**Not ported / not verified:** the TS `scene` file edit history for the wardrobe (P6); a material
+preset's node chain beyond its last node (the 2026-10-24 fixes route a surface by that node); shape and
 property presets (`.duf` morph presets are applied only as pose-preset dials); the base-mesh shape
 correction has not been run against real Genesis 8 content here.
 
@@ -477,6 +477,35 @@ a real edit on that mesh hides the edit from dForce's echo check; shutdown can w
 
 **Not done:** the browser build is gone (the renderer is a desktop process), as the Decisions say;
 FBX is not read; per-item SubD levels; the `pnpm rtx:build` script keeps its name.
+
+**Rendering fixes (2026-10-24).**
+- *Grid and axes over the figure, grid through the body at a distance:* the overlay compared its own
+  wide-range depth with the scene's. It now reprojects each line point with the scene camera
+  (`GridPushConstants::sceneViewProj`) and tests grid and axes alike, reading depth with `Load`. The
+  rasterizer under DLSS rendered depth only into DLSS's inner buffer; it now blits it up to the G-buffer
+  depth (`Dlss::blitInnerToOuter` with a depth aspect).
+- *Eyes, lashes and brows missing or grey:* a character's add-on presets are given to every add-on of
+  the batch (an "all add-ons" preset sits on one add-on and holds the others' surfaces). A preset surface
+  goes under the node its URL names (`presetTargets`), falls back to the surfaces it was split into
+  (`Eyelashes` for `Eyelashes Upper`/`Lower`) and to its name without a product prefix (`FE Base` for
+  `Base`); surfaces nothing worn has are reported as an info notice. Genesis 9 brows get DAZ's default
+  `Card`/`Fiber Eyebrows MAT.duf` (the post-load script DAZ runs is encrypted). Without the texture
+  cooker a cutout or makeup is composed into a PNG (`composeImage` with `bottomUp = false`).
+- *Left eye edits changing the right eye:* the Material panel re-picked the mesh's first surface on
+  every materials patch; it now follows only a change of selected mesh and keeps a pick already on it.
+  Left/Right surfaces are labelled as the figure's own side.
+- *Pink skin under the physical sky:* the sky was calibrated alone into the HDR range, and its sun came
+  on top at about twice that. `SKY_LUMINANCE_CALIBRATION` is now 1/27, matching sky plus sun. The Sun
+  panel's strength and on/off scale the sky's sun (`skySunScale`). The default tone map is Khronos
+  Neutral (ACES clips red first). RTX volume skin no longer multiplies its base colour by the
+  translucency tint: the walk leaves through it, so the tint was applied twice.
+- *Strand hair too dark:* the OmniHair colour fit's exponent scale is 0.45 (melanin 0.5 at redness 0.5
+  gives the albedo measured for medium brown hair), Diffuse Strength blends the dye in, and ribbon
+  hair gets IOR 1.55 at full specular plus 0.4 diffuse transmission in its colour.
+
+Tests: gtest `test_materials` (preset node, split and prefix matching; volume skin base colour; the
+hair colour, dye blend and ribbon lowering). Not run: the headless screenshot checks; the fixes were
+verified by build, unit tests and `pnpm check` only.
 
 ## Verification
 
