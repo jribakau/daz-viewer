@@ -6,6 +6,7 @@ import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { place, TABS, type AssetKind } from '../src/lib/libraryKinds'
+import { buildLibrary, categoryCounts, type LibraryFile } from '../src/lib/libraryProducts'
 import { libraryPresent, loadAuditFiles, type AuditFile } from './audit/libraryData'
 
 const BASELINE = join(process.cwd(), 'assets', '.cache', 'library-audit-baseline.json')
@@ -108,5 +109,43 @@ describe.skipIf(process.env.LIBRARY_AUDIT !== '1')('library audit', () => {
       writeFileSync(BASELINE, JSON.stringify(fresh))
       console.log(`wrote ${BASELINE}`)
     }
+
+    const libraryFiles: LibraryFile[] = files.map((f) => ({
+      ...f,
+      source: 'installed',
+      thumb: null,
+      pkg: { id: f.pkgId, name: f.pkgName, sku: null, source: '', installedAt: '', fileCount: 0, image: null, items: [] },
+    }))
+    const builtAt = performance.now()
+    const index = buildLibrary(libraryFiles)
+    const ms = Math.round(performance.now() - builtAt)
+    const counts = categoryCounts(index.products)
+    const lines: string[] = [`buildLibrary ${files.length} files in ${ms} ms`, 'category        products']
+    for (const tab of TABS) lines.push(`${tab.label.padEnd(16)} ${String(counts.get(tab.id) ?? 0).padStart(8)}`)
+    let onPiece = 0
+    let onProduct = 0
+    for (const product of index.products) {
+      onProduct += product.colors.reduce((n, c) => n + c.files.length, 0)
+      for (const item of product.items) onPiece += item.variants.reduce((n, c) => n + c.files.length, 0)
+    }
+    const colorFiles = onPiece + onProduct
+    const looseCards = index.products.filter((p) => !p.addOnOf).reduce((n, p) => n + p.colors.length, 0)
+    lines.push(`colors ${colorFiles}: on a piece ${onPiece} (${colorFiles ? Math.round((100 * onPiece) / colorFiles) : 0}%), on a product ${onProduct}`)
+    for (const product of index.products.filter((p) => p.colors.length).slice(0, 8)) {
+      const pieces = product.items.filter((i) => i.role === 'piece' && !i.isUtility).slice(0, 4).map((i) => `${i.kind}:${i.name}`)
+      lines.push(`  set ${product.colors.slice(0, 3).map((c) => c.name).join(', ')} | ${pieces.join('; ')}`)
+    }
+    lines.push(`products ${index.products.length}, add-ons ${index.products.filter((p) => p.addOnOf).length}, set-color rows ${looseCards}`)
+    const merged = index.products.reduce((n, p) => n + p.items.filter((i) => i.files.length > 1).length, 0)
+    lines.push(`items with more than one file: ${merged}`)
+    const hairEarrings = index.products.flatMap((p) => p.items).filter((i) => i.kind === 'hair' && /earring/i.test(i.name))
+    const creatures = index.products.flatMap((p) => p.items).filter((i) => i.kind === 'characters' && /dragon|vehicle|eyebrow|brow/i.test(i.name))
+    lines.push(`earrings listed as hair: ${hairEarrings.length}; creatures or brows listed as characters: ${creatures.length}`)
+    console.log(lines.join('\n'))
+    expect(ms).toBeLessThan(500)
+    expect(hairEarrings).toHaveLength(0)
+    expect(creatures).toHaveLength(0)
+    // the rest name a whole set, or two pieces equally; they sit on the product rather than a piece
+    expect(onPiece / colorFiles).toBeGreaterThan(0.75)
   }, 180_000)
 })

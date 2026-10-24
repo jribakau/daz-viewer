@@ -306,9 +306,11 @@ function pathKind(rel: string, name: string): Slot {
 }
 
 function materialFromPath(rel: string, name: string): Slot {
+  const { tokens, category } = scopeOf(rel, name)
+  // an earring color that lives under Hair/ is still an earring color
+  if (hasAny(tokens, ACCESSORY)) return { kind: 'accessories', sub: 'Colors' }
   const skin = skinSub([], rel, name)
   if (skin) return { kind: 'skin', sub: skin }
-  const { tokens, category } = scopeOf(rel, name)
   if (category === 'hair' || tokens.has('hair')) return { kind: 'hair', sub: 'Colors' }
   const clothing = clothingFromTokens(tokens)
   if (clothing.kind !== 'outfits' || category === 'clothing' || category === 'wardrobe' || hasAny(tokens, ['outfit', 'wardrobe', 'clothing'])) {
@@ -422,12 +424,13 @@ export function classify(file: FileInfo): Classified {
 
   if (isMaterial(contentType, file.dufType ?? '')) {
     const cats = categories.map(lower)
-    if (cats.some((c) => c.includes('/hair')) || lower(file.rel).includes('/hair/')) return { ...blank, kind: 'hair', sub: 'Colors', isUtility: false, foldable: true }
+    const slot = materialFromPath(file.rel, file.name)
+    if (slot.kind === 'accessories') return { ...blank, kind: 'accessories', sub: 'Colors', isUtility: false, foldable: true }
+    if (cats.some((c) => c.includes('/hair')) || lower(file.rel).includes('/hair/') || slot.kind === 'hair') return { ...blank, kind: 'hair', sub: 'Colors', isUtility: false, foldable: true }
     const skin = skinSub(categories, file.rel, file.name)
     // a wardrobe or accessory material stays with that piece even when its name mentions skin
     const wardrobe = cats.some((c) => c.includes('/wardrobe') || c.includes('/accessories'))
     if (skin && !wardrobe) return { ...blank, kind: 'skin', sub: skin, isUtility: false, foldable: false }
-    const slot = materialFromPath(file.rel, file.name)
     return { ...blank, kind: slot.kind === 'skin' ? 'other' : slot.kind, sub: 'Colors', isUtility: false, foldable: true }
   }
 
