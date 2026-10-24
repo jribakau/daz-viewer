@@ -3,7 +3,7 @@ import { editsScene, eventEditsScene } from '../../src/lib/native/edits'
 
 describe('editsScene', () => {
   it('counts what a scene file records', () => {
-    for (const cmd of ['load', 'wear', 'prop.add', 'prop.set', 'prop.remove', 'prop.duplicate', 'morph.set', 'morph.reset', 'pose.set', 'pose.eyes', 'material.set', 'wardrobe.remove', 'dforce.enable'])
+    for (const cmd of ['load', 'wear', 'prop.add', 'prop.set', 'prop.remove', 'prop.duplicate', 'morph.set', 'morph.reset', 'pose.set', 'pose.eyes', 'material.set', 'wardrobe.remove', 'dforce.enable', 'dforce.mode'])
       expect(editsScene(cmd), cmd).toBe(true)
   })
 

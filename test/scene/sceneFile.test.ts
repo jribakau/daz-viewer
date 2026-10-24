@@ -24,6 +24,18 @@ describe('parseScene', () => {
     expect(cam.transform.t).toEqual([0, 1.6, 3])
   })
 
+  it("keeps a figure's dForce switch and mode when they read, and drops them when they do not", () => {
+    const s = parseScene(
+      file([
+        { id: 'p:1', kind: 'figure', name: 'A', source: { rel: 'a.duf', path: null, format: 'duf' }, figure: { dforce: true, dforceMode: 'live' } },
+        { id: 'p:2', kind: 'figure', name: 'B', source: { rel: 'b.duf', path: null, format: 'duf' }, figure: { dforce: 'yes', dforceMode: 'fast' } },
+      ]),
+    )
+    expect(s.props[0].figure).toMatchObject({ dforce: true, dforceMode: 'live' })
+    expect(s.props[1].figure).not.toHaveProperty('dforce')
+    expect(s.props[1].figure).not.toHaveProperty('dforceMode')
+  })
+
   it('leaves out what it cannot read and lets go of a parent that is not there', () => {
     const s = parseScene(
       file([{ id: 'p:1', kind: 'light', parent: 'p:9' }, { id: 'p:2', kind: 'spaceship' }, 'nonsense'], {

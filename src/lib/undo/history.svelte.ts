@@ -457,6 +457,17 @@ function dforceEnable(args: Record<string, unknown>): After {
     })
 }
 
+function dforceMode(args: Record<string, unknown>): After {
+  const prop = args.prop as string
+  const was = topic<{ mode?: string }>(`dforce/${prop}`)?.mode ?? 'settle'
+  return () =>
+    stack.push({
+      label: `dForce ${args.mode === 'live' ? 'live' : 'settle'}`,
+      undo: () => send('dforce.mode', { prop, mode: was }).then(() => {}),
+      redo: () => send('dforce.mode', args).then(() => {}),
+    })
+}
+
 /** A load or a wear: a new prop, a worn item, or a preset's dials, pose and surfaces; read once its job ends. */
 function loadLike(name: string, args: Record<string, unknown>): After {
   const figure = (typeof args.prop === 'string' ? args.prop : null) ?? native.figure
@@ -518,6 +529,8 @@ async function beforeEdit(name: string, args: Record<string, unknown>): Promise<
       return wardrobeRemove(args)
     case 'dforce.enable':
       return dforceEnable(args)
+    case 'dforce.mode':
+      return dforceMode(args)
     case 'load':
     case 'wear':
       return loadLike(name, args)

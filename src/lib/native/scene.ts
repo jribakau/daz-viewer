@@ -16,6 +16,7 @@ interface HostState {
   materials: Record<string, Record<string, unknown>>
   materialPresets?: string[]
   dforce?: boolean
+  dforceMode?: 'settle' | 'live'
 }
 
 const round = (n: number, digits = 5) => +n.toFixed(digits)
@@ -62,6 +63,7 @@ export async function recordProp(p: PropInfo): Promise<SceneProp> {
         materials: fileMaterials(host.materials),
         materialPresets: host.materialPresets ?? [],
         ...(host.dforce !== undefined ? { dforce: host.dforce } : {}),
+        ...(host.dforceMode !== undefined ? { dforceMode: host.dforceMode } : {}),
       }
     else prop.model = { materials: fileMaterials(host.materials) }
   }
@@ -124,7 +126,16 @@ export async function restoreProp(p: SceneProp, parent: string | null): Promise<
     const f = p.figure
     const restore = await native.cmd<{ job?: unknown }>(
       'scene.restore',
-      { prop: id, worn: f.worn, morphs: f.morphs, pose: f.pose, materialPresets: f.materialPresets, materials: hostMaterials(f.materials), ...(f.dforce !== undefined ? { dforce: f.dforce } : {}) },
+      {
+        prop: id,
+        worn: f.worn,
+        morphs: f.morphs,
+        pose: f.pose,
+        materialPresets: f.materialPresets,
+        materials: hostMaterials(f.materials),
+        ...(f.dforce !== undefined ? { dforce: f.dforce } : {}),
+        ...(f.dforceMode !== undefined ? { dforceMode: f.dforceMode } : {}),
+      },
       quiet,
     )
     if (restore?.job !== undefined) await native.waitJob(restore.job)
@@ -217,6 +228,7 @@ async function openScene(scene: SceneFile) {
             materialPresets: f.materialPresets,
             materials: hostMaterials(f.materials),
             ...(f.dforce !== undefined ? { dforce: f.dforce } : {}),
+            ...(f.dforceMode !== undefined ? { dforceMode: f.dforceMode } : {}),
           })
           if (restore?.job !== undefined) await native.waitJob(restore.job)
         } else if (p.model) await native.cmd('scene.restore', { prop: id, materials: hostMaterials(p.model.materials) })

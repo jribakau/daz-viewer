@@ -128,14 +128,17 @@ Clothing, hair, anatomy (eyes, mouth, lashes, brows, geografts) and hand props f
 - **Presets**: material and pose presets apply to the figure and what it wears.
 - The Scene tab's **Wardrobe** list, under the selected figure, hides or takes off each item.
 
-**dForce.** Polygon dForce surfaces (a Dynamic Surface on clothing, hair cards, a cape) settle on the
-current pose: the surface's stiffness, density and influence map are read from the scene, the figure
-moves from its memorized pose to the pose along its bones while the cage falls and drapes against it
-on a worker thread, holds there until the cloth is still, and the result is kept as a hidden morph.
-It runs when the item is worn and again after the pose or shape stops changing. The wardrobe list's
-**dForce** checkbox turns the drape off, and **Resimulate** runs it again. It is this viewer's solver
-(`figure/dforce` in the renderer), so a preset reads as the same kind of fabric rather than a frame
-copied from DAZ Studio; a settle takes a few seconds on a dressed figure.
+**dForce.** Polygon dForce surfaces (a Dynamic Surface on clothing, hair cards, a cape) drape against
+the posed figure: the surface's stiffness, density and influence map are read from the scene, the
+cage is simulated on a worker thread and the result is kept as a hidden morph. The wardrobe list's
+**dForce** checkbox turns the drape off, **Resimulate** runs it again, and the mode next to it picks
+how it runs. **Settle** (the default) runs once the pose or shape stops changing: the figure moves
+from its memorized pose to the pose along its bones while the cloth falls, then holds until the
+cloth is still; a few seconds on a dressed figure. **Live** keeps the simulation going and steps it
+every frame against the bones as you pose them or as a clip plays, so the cloth follows a drag a
+frame behind; it starts with a settle and settles again, after a short pause, when a dial changes a
+shape or something is put on. It is this viewer's solver (`figure/dforce` in the renderer), so a
+preset reads as the same kind of fabric rather than a frame copied from DAZ Studio.
 
 ### Posing DAZ figures
 

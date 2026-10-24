@@ -35,6 +35,8 @@ export interface SceneFigure {
   materialPresets: string[]
   /** Whether dForce drapes the dynamic garments; absent leaves the renderer's default. */
   dforce?: boolean
+  /** How: one settle once the pose stops changing, or a step every frame; absent leaves the renderer's default. */
+  dforceMode?: 'settle' | 'live'
 }
 
 export interface SceneProp {
@@ -113,6 +115,7 @@ export function parseScene(text: string): SceneFile {
       f.materials = isObj(f.materials) ? f.materials : {}
       f.materialPresets = Array.isArray(f.materialPresets) ? f.materialPresets.filter((m) => typeof m === 'string') : []
       if (typeof f.dforce !== 'boolean') delete f.dforce
+      if (f.dforceMode !== 'settle' && f.dforceMode !== 'live') delete f.dforceMode
     }
     if (p.model) p.model.materials = isObj(p.model.materials) ? p.model.materials : {}
     // materials are {surface: {values}}; anything else is left out
