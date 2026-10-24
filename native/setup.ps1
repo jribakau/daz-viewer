@@ -2,7 +2,7 @@
 # (Apache 2.0), checked out as git submodules on their figure-viewer branches (see README.md).
 # Safe to re-run: it only checks out submodules that are missing and rebuilds incrementally.
 #
-#   pnpm rtx:build          (or: powershell -File native/setup.ps1)
+#   pnpm renderer:build     (or: powershell -File native/setup.ps1)
 #
 # Needs: Git, CMake 3.22+, Visual Studio 2022 C++ build tools, Vulkan SDK 1.4, an RTX GPU for DLSS.
 # The first configure downloads Slang, the DLSS SDK, OptiX headers, libjpeg-turbo and NASM (~10 minutes).

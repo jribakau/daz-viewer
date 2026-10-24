@@ -13,13 +13,14 @@ draws it two ways:
 The renderer is our fork of NVIDIA's [vk_gltf_renderer](https://github.com/nvpro-samples/vk_gltf_renderer)
 in `native/`, with the DAZ figure logic as a C++ library inside it (`figure/`). The UI is Tauri 2 and
 Svelte 5: the panels talk to the renderer over loopback HTTP and show its frames as a stream.
-[docs/native-scene.md](docs/native-scene.md) has the design.
+[native/README.md](native/README.md) describes how the app drives it;
+[docs/improvements.md](docs/improvements.md) is the backlog.
 
 ## Run it
 
 ```
 pnpm install
-pnpm rtx:build        # builds the renderer (native/vk_gltf_renderer) once; Windows, needs Visual Studio 2022
+pnpm renderer:build   # builds the renderer (native/vk_gltf_renderer) once; Windows, needs Visual Studio 2022
 pnpm samples          # optional: downloads free test models and HDRIs into samples/
 pnpm tauri dev        # desktop app with hot reload
 pnpm tauri build      # NSIS installer in src-tauri/target/release/bundle/nsis

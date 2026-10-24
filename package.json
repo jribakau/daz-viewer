@@ -13,7 +13,7 @@
     "samples": "node scripts/fetch-samples.mjs",
     "assets": "cargo run -q --manifest-path src-tauri/Cargo.toml --example assets --",
     "tauri": "tauri",
-    "rtx:build": "powershell -NoProfile -ExecutionPolicy Bypass -File native/setup.ps1"
+    "renderer:build": "powershell -NoProfile -ExecutionPolicy Bypass -File native/setup.ps1"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",

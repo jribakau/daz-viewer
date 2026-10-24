@@ -7,7 +7,7 @@ morphs and dresses them, draws the real-time view with its rasterizer and RTX wi
 ## Build
 
 ```sh
-pnpm rtx:build
+pnpm renderer:build
 ```
 
 That runs `native/setup.ps1`. It checks out the `nvpro_core2` and `vk_gltf_renderer` submodules if they're missing (or clone this repo with `--recursive`) and builds `vk_gltf_renderer/_bin/Release/vk_gltf_renderer.exe`. It needs Git, CMake 3.22+, Visual Studio 2022 C++ build tools and the Vulkan SDK 1.4. The first configure downloads Slang, the DLSS SDK, OptiX headers, libjpeg-turbo and NASM (to build libjpeg-turbo's SIMD code) and takes about ten minutes.
@@ -17,8 +17,12 @@ The app finds the executable by walking up from its working directory. Set `FIGU
 ## How the app drives it
 
 The renderer runs as a **headless scene host**. It has no window of its own; the app shows its frames
-and forwards the input. [docs/native-scene.md](../docs/native-scene.md) has the design and the
-protocol; the commands and topics are listed in `vk_gltf_renderer/src/fv_host.hpp`.
+and forwards the input. The DAZ figure logic is a Vulkan-free C++ library (`vk_gltf_renderer/figure/`,
+target `fv_figure`) hosted by `src/fv_*`; the commands and topics are listed in
+`vk_gltf_renderer/src/fv_host.hpp` and `fv_view.hpp`. Only the application thread touches the
+renderer's scene: a figure loads on a worker, morph files are read on a pool and taken on the
+owner's thread (`Figure::pump()`), and DSON morphs reach the GPU as sparse vertex uploads, never as
+dense glTF morph targets.
 
 - **Launch:** `src-tauri/src/native.rs` starts `vk_gltf_renderer.exe --headless --frames 0 --stream --streamPort <p> --fvToken <t> --size <w> <h> --cacheDir …` (the executable is found by `renderer.rs`). Its output goes to `native.log` in the app's cache folder (`rtx/` there, its old name), and `--cacheDir` points it at `rtx/cache`: `pipeline_cache.bin` and `shaders/`, the compiled path-tracer SPIR-V keyed by its macros, compiler options and build. A renderer built before a flag the app passes exits on it; the app says to rebuild. The process is placed in a kill-on-close job object, so it never outlives the app, and is asked to shut down (`session.shutdown`) when the app stops it.
 - **Protocol:** loopback HTTP on the stream port, every request with the session's token: `POST /cmd` runs a command, `GET /events` is a server-sent stream of topic snapshots and JSON merge patches the panels read, `POST /input` takes the viewport's pointer, wheel and key events once per animation frame, and `/stream` is the MJPEG frame stream the viewport shows in an `<img>`. Changing frames are sent with 4:2:0 chroma for speed; once the image stops changing, that frame is sent once more with full 4:4:4 chroma.
@@ -26,7 +30,7 @@ protocol; the commands and topics are listed in `vk_gltf_renderer/src/fv_host.hp
 - **Settings:** lighting, tone mapping, the shadow map and the ground go as one `lighting.set` patch; any other renderer parameter through `params.set`. The Render tab's **RTX** section sets the bounce limit (`ptMaxDepth`), refining on or off and how, refine frames (`ptMaxFrames`), samples per pixel for DLSS refining (`ptSamples`), the OptiX denoiser and how much raw accumulation it keeps (`optixBlendMax`), the DLSS input size (`dlssInputSize`), the DLSS-RR network preset (`dlssPreset`) and the frame size cap; all apply live (`src/lib/native/rtx.ts`).
 - **Firefly clamp:** the app sends `ptFireflyClamp` as 16 divided by the tone mapper's exposure: with ACES, AgX and filmic curves everything above that is white anyway, so no visible highlight is cut, while the outliers Ray Reconstruction smears still are.
 - **Render modes:** while the camera or scene changes, RTX runs DLSS Ray Reconstruction at one sample per pixel (`ptSamples 1`), with frames encoded for speed. After 500 ms without changes (and no animation playing) the app refines: by default DLSS off and the OptiX denoiser on with `optixAutoDenoiseInterval 1` and adaptive sampling, accumulating up to `ptMaxFrames` frames; with **Refine with: DLSS** it stays on Ray Reconstruction and raises `ptSamples`. Either way the skin leaves the thin preview for the volume walk (`scatterAsThin 0`) and the stream switches to full-chroma frames at JPEG quality 95. The next command or input returns to the moving mode.
-- **Materials:** DAZ surfaces are lowered to glTF in the renderer (`figure/materials`, see `docs/native-scene.md`): one specular lobe plus a clearcoat from Iray's dual lobes, skin as `KHR_materials_volume` + `KHR_materials_scatter` from Iray's own measurements for RTX (the **Skin** setting picks the volume walk or thin-walled scattering) and without transmission for the real-time view, PBRSkin makeup baked into the base colour, PBRSkin's detail layer as `FV_materials_detail`. Textures come from the app's cooker (`src-tauri/src/texcache.rs`) as BC7 KTX2 files read straight from disk.
+- **Materials:** DAZ surfaces are lowered to glTF in the renderer (`figure/materials`): one specular lobe plus a clearcoat from Iray's dual lobes, skin as `KHR_materials_volume` + `KHR_materials_scatter` from Iray's own measurements for RTX (the **Skin** setting picks the volume walk or thin-walled scattering) and without transmission for the real-time view, PBRSkin makeup baked into the base colour, PBRSkin's detail layer as `FV_materials_detail`. Textures come from the app's cooker (`src-tauri/src/texcache.rs`) as BC7 KTX2 files read straight from disk.
 - **Save image:** the `screenshot` parameter writes the full-quality tonemapped frame as PNG or JPEG, independent of the JPEG stream.
 
 ## What our forks change

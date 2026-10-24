@@ -83,7 +83,7 @@ pub(crate) fn startup_failure(log: &str) -> String {
     let tail = tail_of(log);
     match log.lines().find(|l| l.contains("unknown parameter")) {
         Some(line) => format!(
-            "The renderer exited during startup: {}\nThis renderer build does not accept a flag the app passes; rebuild it (pnpm rtx:build).",
+            "The renderer exited during startup: {}\nThis renderer build does not accept a flag the app passes; rebuild it (pnpm renderer:build).",
             line.trim()
         ),
         None => format!("The renderer exited during startup.\n{tail}"),
@@ -194,7 +194,7 @@ mod tests {
         let log = format!("Creating Vulkan Context\nparser: 12: --cacheDir - unknown parameter\n{help}");
         let message = startup_failure(&log);
         assert!(message.contains("parser: 12: --cacheDir - unknown parameter"), "{message}");
-        assert!(message.contains("pnpm rtx:build"), "{message}");
+        assert!(message.contains("pnpm renderer:build"), "{message}");
         assert!(!message.contains("--option39"), "{message}");
         assert!(!message.ends_with('\n') && !message.contains("\n\n"), "{message:?}");
 
