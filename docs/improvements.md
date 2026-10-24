@@ -259,9 +259,6 @@ Input now arrives on `/input` instead of MCP, so the old ~8 ms MCP wait is repla
 
 ## Open: library, installer, features
 
-- **The DAZ library is walked on every launch** — M. The texture index (`index_images`) is gone with
-  the TS loader, but the library walk still runs each session. Save the scan per root, show it at
-  once and rescan in the background.
 - **The installer** — M. No cancel (`extract` blocks on the extractor), progress is the last line
   only, and no free-space check while nested archives stage at two to three times the bundle.
 - **Archive extraction fallback** — S / L. One extractor is chosen for good (Windows `tar.exe` over
@@ -288,7 +285,7 @@ Input now arrives on `/input` instead of MCP, so the old ~8 ms MCP wait is repla
     count instead of "Refining".
   - **Morph usability:** favourites and recently changed dials.
   - **Posing:** mirror left ↔ right.
-  - **Library:** several DAZ content folders, filtering by asset type, recent and favourite items.
+  - **Library:** several DAZ content folders.
 - **Bounded protocol reads for HDDs** — untested. `protocol::handle` runs on tokio's blocking pool
   (512 threads); fewer parallel reads would need a limit of our own.
 - **Verbatim paths sent to the frontend** — edge case. `dunce` keeps the `\\?\` prefix where
@@ -304,6 +301,7 @@ still in use are kept.
 
 | Item | What changed | Measured |
 |---|---|---|
+| Library browses products | One card per package. G8/G9 and Iray/3Delight copies are one piece; a color sits on the piece it recolors, or on the product when it recolors the set. The list defaults to the loaded figure's generation. Recent keeps the last 48 wears. The scan is saved and shown at startup, and a DAZ library pointed at the assets folder is not walked | Installed library, 16,659 user-facing `.duf`: 7,878 cards with 2,044 loose color cards, then 247 products. 7,338 of 9,328 colors (79%) on a piece, the rest on the product, none left as cards. 1,312 pieces merged across a figure or a renderer. `buildLibrary` about 280 ms. No earrings under Hair, no creatures or brows under Characters |
 | One renderer for figure, preview and RTX | The DAZ figure (loading, SubD, morphs, ERC formulas, posing, wardrobe and fitting, materials, dForce, GLB export) ported to a Vulkan-free C++ library (`figure/`) hosted in the renderer (`src/fv_*`); the rasterizer is the Real-time preview, the path tracer RTX, both streamed; the panels talk to it by id over loopback HTTP. Deleted the three.js viewer, the web path tracer and the GLB-export-plus-diff RTX bridge, which wrote every feature twice | Parity harness before the TS side was deleted: all seven cases (G9, Mirel, morphs and correctives under a pose, a pose preset) matched positions, normals, skin, bone matrices and morph weights. Native load 0.3–0.45 s per G9 case. P1 orbit and pose felt fast to the user |
 | Review leftovers after the cutover | dForce settles again after an edit to a mesh it just draped: the host flushes a frame's edits, reports them, then writes the drape and drains it on its own, so the echo set is gone. Stopping the renderer cuts off texture-server requests in flight (`TextureCalls`, httplib's `Client::stop`) instead of joining workers that wait on a cook. Imported glTF/OBJ models get the host sun (added through the scene editor, left out of the scene tree and of the exported file). A removed item leaves `LoadResult::morphs`. A material preset's whole node chain routes its surfaces (longest known suffix, then the innermost known node). Shape and property presets apply `name://<node>#<modifier>` dials (a geograft's), node `Visible` channels on worn items, and a property preset's material URLs. `pnpm rtx:build` is `pnpm renderer:build` | gtest: `Dforce.anEditToADrapedMeshSettlesAgain`, `Materials.APresetNodeChainNarrowsToTheLongestPartTheSceneHas`, `Presets.aShapeOrPropertyPresetReachesNamedNodesAndReportsVisibility`; the figure suites pass (42). `fv_parity` on the real library: G9 wearing Cai DenimShorts with "01 Undo Zipper Belt" applied its 4 item dials and the belt cutout on 2 surfaces (before, the cutout was ignored); G8F garments refit to G9 (see the footwear item). Not run in the app: shutdown during a cook, an import's sun, the export without it |
 | Renderer exit while opening a subdivided scene | `Stencils::transpose()` built its table on first use without a lock, and the HD morphs of a scene at subdivision 2 refine on pool threads at once (`refineSparse`), so two of them built it over each other: an access violation in about one of five loads of `Mirel.fvscene`, 1 in 6 offline. A mutex now guards it, with a test that refines on eight threads against fresh refinements. | 8 of 40 loads crashed; 0 of 80 after |
