@@ -76,6 +76,8 @@ def free_port():
 # still, in the renderer. The app sends everything once; its own modes (refine with DLSS, accumulate without the
 # denoiser) send a still half a second after the view stops.
 HANDOFF_SPP = 64
+# --param: renderer parameters for an experiment, sent with every interactive() so a re-send cannot undo them
+EXTRA_PARAMS = {}
 
 
 def hands_off(s):
@@ -87,7 +89,7 @@ def interactive(raster):  # rtx.ts rendering() less quality(); the raster argume
     return {"dlssEnable": True, "ptSamples": 1, "scatterAsThin": 2, "optixEnable": hands_off(s),
             "optixAutoDenoiseEnabled": True, "optixAutoDenoiseSpp": 2, "optixBlendMax": s.get("rtxDenoiseBlend", 0.2),
             "ptAdaptiveSampling": True, "dlssHandoffSpp": HANDOFF_SPP, "dlssHandoffDelayMs": int(REFINE_DELAY_S * 1000),
-            "streamQuality": 92, "streamFullChroma": False}
+            "streamQuality": 92, "streamFullChroma": False, **EXTRA_PARAMS}
 
 
 def refining(s, raster):  # rtx.ts refining(): empty when the renderer hands off
@@ -510,6 +512,10 @@ def save_frame(r, path):
         path.write_bytes(data)
 
 
+class QuickDone(Exception):
+    """--quick: the RTX measurements that matter for a per-ray change are in."""
+
+
 def still_cycle(r, settings, raster, timers=None):
     """From the moving view, once it stops: how long until the still has converged, counted from the stop.
 
@@ -559,6 +565,9 @@ def main():
     ap.add_argument("--skip-rtx", action="store_true")
     ap.add_argument("--orbit-seconds", type=float, default=8.0)
     ap.add_argument("--latency-trials", type=int, default=12)
+    ap.add_argument("--quick", action="store_true", help="RTX only the moving orbit and the still: the per-ray cost of a change")
+    ap.add_argument("--param", action="append", default=[], metavar="NAME=JSON",
+                    help="a renderer parameter sent after the app's (ptOptimalShader=true, ptTexGradScale=1), for an experiment")
     ap.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
                     help="override a saved Render setting for this run (e.g. rtxDlssInput=1); the settings file is not touched")
     ap.add_argument("--tag", default="", help="suffix for the output folder name")
@@ -575,6 +584,9 @@ def main():
         k, _, v = kv.partition("=")
         settings[k] = json.loads(v)
     SETTINGS_LOADED.update(settings)
+    for kv in args.param:
+        k, _, v = kv.partition("=")
+        EXTRA_PARAMS[k] = json.loads(v)
     scene = json.loads(SCENE.read_text(encoding="utf-8"))
     raster = scene["raster"]
     results = {"when": stamp, "size": size, "exe": {"path": str(EXE), "mtime": time.ctime(EXE.stat().st_mtime)},
@@ -734,7 +746,7 @@ def main():
                     r.params({k: v})
                 except Exception as e:
                     log("optional parameter", k, e)
-            res = {"enterRtxS": round(time.perf_counter() - t, 2)}
+            res = {"enterRtxS": round(time.perf_counter() - t, 2), "params": args.param}
             r.wait_frame_after(t, 30)
             time.sleep(1)
             # warm-up: the first moving -> still switch creates the DLSS-off pipeline when the cache lacks it
@@ -754,6 +766,9 @@ def main():
             res["still"] = still_cycle(r, settings, raster, timers=["Frame", "Path Trace (RTX)"])
             save_frame(r, out / "rtx-still.jpg")
             log("rtx still", json.dumps({k: v for k, v in res["still"].items() if k != "timers"}))
+            if args.quick:
+                results["rtx"] = res
+                raise QuickDone()
             res["idleConverged"] = sample_stats(r, ps, 4)
 
             # latency from a converged still: the app's touch() sends interactive() as the input goes out
@@ -770,6 +785,9 @@ def main():
             res["drags"] = drags(r, ps, PT_TIMERS)
             results["rtx"] = res
 
+    except QuickDone:
+        pass
+    finally:
         results["gpuEnd"] = gpu_memory_mb()
         text = (out / "native.log").read_text(encoding="utf-8", errors="replace").splitlines()
         results["fvTime"] = [l for l in text if "[fv-time]" in l]
@@ -777,7 +795,6 @@ def main():
         tex_tail = (out / "texserve.log").read_text(encoding="utf-8", errors="replace").splitlines()
         counts = [l for l in tex_tail if l.startswith("[texserve-count]")]
         results["textureRequests"] = counts[-1] if counts else None
-    finally:
         if r:
             r.running = False
             try:

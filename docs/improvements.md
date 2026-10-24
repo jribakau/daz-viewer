@@ -273,50 +273,41 @@ first trial after a long still 260 ms (see the entry below).
   Optimal is not judged yet: compare by eye in the Render tab (DLSS input size) before changing
   the default. A smaller output while moving ("Half size while moving", above) would cut the RR pass
   further.
-- **Skin runs any-hit on every ray** — S–M. `getInstanceFlag` (`gltf_scene_rtx.cpp`) sets
-  `FORCE_OPAQUE` only when transmission and diffuse transmission are both 0 and the alpha mode is
-  `OPAQUE`. DAZ skin has diffuse transmission, so `rahitMain` runs for every skin candidate only to
-  return 1. Decide opacity from what changes shadows (alpha, transmission × (1 − scatter), the
-  shadow-transmission flag), and refresh the instance flags when those change. *Checked 2026-10-24:*
-  diffuse transmission never enters `getShadowTransmission`, and with `ptVolumeDiffuseExit` on (the
-  app sends it) a shadow ray treats skin as opaque in both modes. If diffuse exit is off,
-  `volumeScatterNEE` needs skin's any-hit from inside, so tie the flag to it.
 - **Every texture is sampled at mip 0, on every bounce** — S. *Checked:* `texGradScale` defaults to
   0 and the app doesn't send it, so each incoherent bounce fetches full-size 4K maps. Keep the camera
   ray sharp for Ray Reconstruction, and use the ray-cone footprint, or a fixed mip bias, from the
-  second hit on. *Checked 2026-10-24:* still so; the app doesn't send `ptTexGradScale`.
+  second hit on. *Checked 2026-10-24:* still so; the app doesn't send `ptTexGradScale`. *Measured
+  2026-10-24* (`--quick --param ptTexGradScale=1.0`, before the volume-walk change): the moving
+  trace 9.2 → 8.6 ms, the still's 19.9 → 18.9 ms a frame, 2.10 → 2.08 s to 64 samples: within
+  the run-to-run noise (about 10%). Not sent. A footprint from the second hit on, with the camera
+  ray kept sharp, is the version still worth trying; a global bias is not.
 - **Opacity micromaps for hair and lashes** — M as an export step in `gltf_build`, L as a GPU baker.
   The renderer reads `EXT_mesh_opacity_micromap` but nothing bakes one, so hair pays the full any-hit
   on every card layer. A 4-state bake from mip 0 × base-colour factor × vertex alpha matches the
   alpha test exactly at texels of 0 and 1; the states are barycentric, so skinning keeps them.
   Likely the biggest hair win, most of all for self-shadow rays. *Not verified:* the refit path with
   micromaps, and hardware support.
-- **SER reorders without a hint** — S. `ReorderThread(hitObj)` runs with one hit group, so the sort
-  is only hit versus miss. Pass a material class (hair, skin, eye, other, inside or not) as the hint.
 - **`ptOptimalShader` is off by default** — S. Iridescence, dispersion, retroreflection, spec-gloss
   and unlit stay compiled in. Turn it on and compare register counts and occupancy. With it on, the
   scene's feature set is in the variant key, so a material edit that adds or removes a feature
-  recompiles the path tracer synchronously in headless.
+  recompiles the path tracer synchronously in headless. *Measured 2026-10-24* (`--quick --param
+  ptOptimalShader=true`, before the volume-walk change): the moving trace 9.2 → 9.3 ms, the still's
+  19.9 → 18.0 ms a frame, 2.10 → 2.05 s: within the noise, and the recompile on a material edit
+  is a real cost in the app. Left off.
 - **Too much state is live across `TraceRay`** — M. `PathTracerState` carries the DLSS guide scratch
   through every bounce, though all but `specularHitDist` is final at the first hit; `ePtScatterAsThin`
   is a push-constant flag, so the interactive variant still contains the volume walk. Write the
   guides at the first hit, and make the flag a specialization constant.
-- **The volume walk traces a full ray at every scatter** — M, high. *Checked 2026-10-24:* path rays
-  keep `TMax = INFINITE`. Each step of a walk inside skin traces to the next surface, builds
-  `getHitState` for it, and only then does `processVolumeSegment` sample the scatter distance and
-  test it against the hit. With a free path well under a millimetre almost every step scatters, so
-  almost every step pays a closest-hit traversal, with skin's any-hit, and a hit state it throws
-  away. Sample the distance first and trace with `TMax` set to it: a miss is a scatter with no hit
-  state, a hit is handled as now. The estimator is the same; only the order of random numbers
-  changes. Skin is most of a figure's still, so this is likely the biggest convergence win.
 - **Punctual lights are picked uniformly** — M. *Checked 2026-10-24:* `sampleLights` picks
   `int(rand * numPunctual)` with a selection pdf of `punctualWeight / numPunctual`; emitters and the
   environment have alias tables. With a key light and dim fills, the fills get as many shadow rays
   as the key. A power-weighted alias table on the host, and the light/environment split by power
   (the fixed 50/50 below).
 - **Smaller items:** with the camera moving, `traceSelectionRay` adds a camera ray per pixel every
-  frame (reuse the path's first hit); the still-mode SSS walk builds `getHitState` before it knows
-  whether a scatter comes first (the volume walk item above); `maxPipelineRayRecursionDepth` is 2 where 1 would do; the last
+  frame (reuse the path's first hit); a walk that reaches a back face with the diffuse exit off (the
+  refractive exit) runs `processVolumeSegment` twice for the one segment (before the front-face
+  test and again before the surface), charging its transmittance twice, *not verified* (the app's
+  mode has the diffuse exit on, which clears the medium between the two); `maxPipelineRayRecursionDepth` is 2 where 1 would do; the last
   bounce still runs `bsdfSample`; the light/environment choice is a fixed 50/50 whatever the sun's
   power; `NO_DUPLICATE_ANY_HIT_INVOCATION` is set on all geometry (low confidence that it costs).
 - *Checked, fine as is:* staging through `nvvk::FrameUploader`, idle frames upload nothing, the TLAS
@@ -331,6 +322,14 @@ first trial after a long still 260 ms (see the entry below).
 
 ## Open: image quality
 
+- **The volume walk and the thin preview look alike on Mirel** — S to find out. *Seen 2026-10-24*
+  in the app: no visible difference between the volume skin and the surface skin on this figure,
+  and the numbers agree (a still with the walk against one with the preview differs by 0.35/255
+  pooled). Either the measured medium of this skin is dense enough that the walk's light leaves
+  where it entered, which the preview's diffuse lobe already is, or the walk's contribution is
+  being lost. Check a backlit ear or nostril, where the walk should glow and the preview cannot,
+  and the medium's extinction and albedo the material carries (`makeVolumeMedium`); compare with
+  the web path tracer side by side as before.
 - **Tangents that follow a shape dial** — M, in the renderer. The renderer generates tangents at
   load (`createMissingTangentsForModel`); skinning and morph targets transform them, but a dial
   arrives as a vertex upload (`VertexUpload`: positions and optional normals), so the tangents stay
@@ -474,10 +473,11 @@ still in use are kept.
 | An idle loop runs at 10 fps | `FramePacer::idle`: nothing drawn (`GltfRenderer::drawnFrameCount`, `Resources::drawnFrameCount`) and no request for half a second, the loop paces to `idleFps` (10); the sleep is a condition variable any POST, `/size` or a `/stream` connection wakes at once (the server's pre-routing handler), and `/stats` reports `idle`. The rasterizer stops drawing after one frame unless DLSS is on (`updateFrameCounter`): its image is complete then, and before it drew until the sample cap (2000 by default) | RTX converged still 57 → 10 iterations a second, 16 → 5% of a core; Real-time static view 57 → 10, 20 → 8%. `FramePacing` tests (11) |
 | One socket write per frame | The MJPEG part's head, JPEG and tail go as one `sink.write`, with `set_tcp_nodelay` | Not separable from the latency numbers above |
 | The pacing sleep at 1 ms | `timeBeginPeriod(1)` for the life of the stream (Windows) | Not separable; the paced Real-time loop runs at 57 fps before and after |
-| The renderer owns the switch between its views | Upstream's hand-off, adopted: the app sends everything once on entering RTX (`rendering()` in `rtx.ts`: `dlssEnable`, `optixEnable`, `optixAutoDenoiseSpp 2`, `optixBlendMax`, `ptAdaptiveSampling`, `dlssHandoffSpp 64`, `dlssHandoffDelayMs 500`, `scatterAsThin 2`), and the renderer renders DLSS while the view changes and, half a second after it stops, an accumulation that OptiX denoises on its schedule (at each doubling of the samples during the hand-off, then every other, and the final image), shown blended from DLSS's image over 64 samples. No variant swap, no queue wait, no raw frames at the start of a still. Fork additions on top of upstream: `dlssHandoffDelayMs` (upstream hands off the frame after frame 0, and input arrives slower than frames render: a pause of one frame started an accumulation and a 27 ms denoise the next input threw away, 98% of a core and 13 ms more latency while orbiting), the delay's DLSS frames held out of the accumulation's counts (`dlssHandoffDelayPending`: they ended stills at 41–51 of 64 samples), `scatterAsThin 2` (the thin preview on DLSS frames, the volume walk on the accumulation's, so nothing resets the accumulation at the switch), the stream's still quality from `GltfRenderer::isStill` (`FrameStreamCreateInfo::still`), `render.status` with `still`, `converged`, `complete`, and a DLSS-rendered view never counted as refining (so its frames are paced, closing *Up to 499 unpaced frames*). Protocol 4 | `phase4` against `phase3`, 4K, same scene: a 64-sample still 2.9 → 2.2 s from the view's stop (47 frames; before, 0.5 s of DLSS frames then 2.4 s), its image within 0.35/255 of phase 3's (pooled; `still-phase3-vs-phase4.jpg` and `still-diff-x8.jpg` in the run's folder); the moving frame 23.1 ms GPU (trace 9.4, DLSS 13.6, as phase 1), 41 fps; input to frame 57–69 ms moving and 52–65 from a still over two runs, phase 3's 56 and 54 within that spread; renderer CPU while orbiting 58–80% of a core, phase 3's 53%, not attributed. *The blend from DLSS's image into the denoised one, and the look of the still, need your eye* |
+| The renderer owns the switch between its views | Upstream's hand-off, adopted: the app sends everything once on entering RTX (`rendering()` in `rtx.ts`: `dlssEnable`, `optixEnable`, `optixAutoDenoiseSpp 2`, `optixBlendMax`, `ptAdaptiveSampling`, `dlssHandoffSpp 64`, `dlssHandoffDelayMs 500`, `scatterAsThin 2`), and the renderer renders DLSS while the view changes and, half a second after it stops, an accumulation that OptiX denoises on its schedule (at each doubling of the samples during the hand-off, 1 to 32, and the final image; with the hand-off as long as the sample cap the interval never applies), shown blended from DLSS's image over 64 samples. No variant swap, no queue wait, no raw frames at the start of a still. Fork additions on top of upstream: `dlssHandoffDelayMs` (upstream hands off the frame after frame 0, and input arrives slower than frames render: a pause of one frame started an accumulation and a 27 ms denoise the next input threw away, 98% of a core and 13 ms more latency while orbiting), the delay's DLSS frames held out of the accumulation's counts (`dlssHandoffDelayPending`: they ended stills at 41–51 of 64 samples), `scatterAsThin 2` (the thin preview on DLSS frames, the volume walk on the accumulation's, so nothing resets the accumulation at the switch), the stream's still quality from `GltfRenderer::isStill` (`FrameStreamCreateInfo::still`), `render.status` with `still`, `converged`, `complete`, and a DLSS-rendered view never counted as refining (so its frames are paced, closing *Up to 499 unpaced frames*). Protocol 4 | `phase4` against `phase3`, 4K, same scene: a 64-sample still 2.9 → 2.2 s from the view's stop (47 frames; before, 0.5 s of DLSS frames then 2.4 s), its image within 0.35/255 of phase 3's (pooled; `still-phase3-vs-phase4.jpg` and `still-diff-x8.jpg` in the run's folder); the moving frame 23.1 ms GPU (trace 9.4, DLSS 13.6, as phase 1), 41 fps; input to frame 57–69 ms moving and 52–65 from a still over two runs, phase 3's 56 and 54 within that spread; renderer CPU while orbiting 58–80% of a core, phase 3's 53%, not attributed. *The blend from DLSS's image into the denoised one, and the look of the still, need your eye* |
 | Adaptive sampling keeps half its count across stills | `updateAdaptiveSampling` restarts a view at half the count the last one settled on instead of one sample per pixel, and climbs from there; the hand-off frame restarts it like frame 0, and the accumulation's own frames (not DLSS's) count toward its five-frame settling | Part of the still time above |
 | The DLSS still stays at one sample per pixel | Decided with the hand-off: Ray Reconstruction forces one sample per frame (`samplesPerFrame`), and the still it keeps rendering is its history converging, not an accumulation; `rtxStillSamples` has no renderer side and the Render tab shows no control for it. *Refine with DLSS ignores Still samples* closes | — |
-| The denoise schedule is upstream's | *OptiX denoises every frame at interval 1* closes: `AutoDenoiseSchedule` (merged in phase 2) denoises at sample multiples and the final image, with no frame-0 denoise above 1 spp; the app sends `optixAutoDenoiseSpp 2` | A 64-sample still: 6 denoises during the hand-off (1, 2, 4, 8, 16, 32 spp), then every other sample, then the final; each 27 ms of GPU with 7 ms of CPU wait (`native.log`) |
+| The volume walk traces only to its next scatter | `sampleFreeFlight` draws the step's free-flight distance before the trace and the ray is traced with `TMax` set to it (`pathTraceOneBounce`); a miss is the scatter, and the traversal to the surface, the any-hit on the way and the hit state are paid only by the steps that reach it. `handleVolumeScatter` takes the drawn distance (`FreeFlight`), so the estimator is the same and only the order of the random numbers changed | `--quick` runs, 4K, the dressed figure, 64-sample stills: the still's path trace 19.9 → 12.0 ms a frame, 2.10 → 1.62 s to 64 samples (46 → 41 frames); the moving view (thin preview, no walk) unchanged; the still's image within 0.03/255 of the one before (pooled), 0.07 on the face |
+| The denoise schedule is upstream's | *OptiX denoises every frame at interval 1* closes: `AutoDenoiseSchedule` (merged in phase 2) denoises at sample multiples and the final image, with no frame-0 denoise above 1 spp; the app sends `optixAutoDenoiseSpp 2` | A 64-sample still: 6 denoises during the hand-off (1, 2, 4, 8, 16, 32 spp) and the final one, 7 in all, each 27 ms of GPU with 7 ms of CPU wait (`native.log`); the interval would apply only past `dlssHandoffSpp`, which is the cap |
 | Dial timing | `[fv-time] dial:` once a second while dials move: `MorphSet::setMany` per step and the `applyMesh` uploads per frame (`DialTiming`, fv_host.cpp) | Mirel dressed, full-body dial at 60 Hz: setMany 38–41 ms a step, applyMesh 15 ms a frame |
 | Shadow rays stop at the first opaque hit | `TraceShadow` traces with `RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH` in the ray-query, SER and non-SER paths: a `FORCE_OPAQUE` instance ends traversal where it is met instead of after a search for the closest. The non-SER path also skips closest-hit and reads `ShadowPayload::missed`, set in `rmissShadow`; `rchitShadow` and its stage are gone. Any-hit transmission through glass and skin is unchanged, and any committed hit already meant fully blocked, so the image should not change | The renderer and both path tracer variants compile. Not measured, not seen running |
 | Library reads what the files say | The installed library's `.duf` files are read whole once and kept by stamp in `library-meta.json` (version 2, metadata.rs `Depth::Body`): type, author, the `/data` files each refers to, the surfaces and nodes a material sets, and for a loadable no product describes the `presentation` of the asset it loads. A color links to the piece whose item folder it refers to (libraryTargets.ts), to the outfit's "!All" piece when it names several items, to the whole set when no piece loads them all; figure materials go to Skin by surface (Nails, Lips, Mouth, Eyes, Eyelashes); a wearable loading its own geometry beats metadata calling it a material. Every file says what decided its tab and every color how it was linked. Overrides in `assets/.installer/library-overrides.json`: move, attach, hide, favourite. The color tray is drawn, Other items show on a product page, search results wear, Rescan, grouped sidebar, vendor filter, promo images kept, plain-archive names cleaned. The dependency check reads the cache instead of every file. `pnpm library:index` rebuilds the index without the app | Installed library, 17,371 files, against the earlier baseline: colors on a piece 78% → 91%, whole-set colors 1,927 → 760 on 83 → 38 products, Other items 1 → 0, Outfits catch-all cards 351 → 205; 4,888 colors linked by item folder. First full read 3.5 s on 16 threads, then 0.3 s; dependency check 0.27 s from the cache. `buildLibrary` about 330 ms. Not seen in the app |
@@ -524,6 +524,9 @@ still in use are kept.
 
 | Candidate | Why not |
 |---|---|
+| Skin traced as opaque (no any-hit) | *Measured 2026-10-24:* `FORCE_OPAQUE` on materials with diffuse transmission alone (tied to `ptVolumeDiffuseExit`, whose shadow rays treat skin as opaque anyway) left the still's trace at 12.0 → 12.1 ms a frame and the moving trace at 9.7 → 9.8: skin's any-hit returns 1 at once and costs nothing measurable. Hair's any-hit is the one that costs (opacity micromaps). Reverted. |
+| A denoise interval of four samples | *Measured 2026-10-24* (`--param optixAutoDenoiseSpp=4`): 1.62 → 1.57 s to 64 samples, the same denoises (1, 2, 4, 8, 16, 32 and the final): with the hand-off as long as the sample cap the schedule denoises at the doublings only, and the interval never applies. Seven denoises of 27 ms are 0.2 s of a 1.6 s still. |
+| A material coherence hint for SER | *Measured 2026-10-24:* `ReorderThread(hitObj, materialID & 0x3F, 6)` in place of the plain hit-object reorder: the still's trace 12.0 → 13.3 ms a frame, the moving trace 9.7 → 9.5, within the noise and no better. The hit object's own sort already separates the hit groups the scene has; the materials' shading does not diverge enough to pay for the sort. SER itself is worth a third (`ptUseSER=false`: moving trace 9.2 → 13.8 ms, the still's 19.9 → 28.5). Reverted. |
 | Dense glTF morph targets for DSON | Hundreds of targets per figure; morphs are applied as sparse CPU deltas with normals re-welded around what moved, and sent as sparse vertex uploads. |
 | meshoptimizer | Figures shouldn't be simplified, and reordering vertices breaks the DSON vertex mapping. |
 | fast_image_resize | The cooker's own area filter resizes too: no dependency, no second filter to drift from the mips. Decoding and BC7 encoding dominate a cook. |

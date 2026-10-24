@@ -187,21 +187,35 @@ Done when the switch has no queue wait, the app's `RtxQuality` sends nothing for
 and a still is clean in fewer seconds than in phase 2: all three hold; `touch` stays for the badge
 and the two app-driven modes.
 
-## 5. Path tracer per-ray cost — M each
+## 5. Path tracer per-ray cost — done 2026-10-24, what paid
 
-Ranked by the phase 0 capture; this is the expected order.
+Measured with `--quick` runs (the moving orbit and the still only, `--param` for a renderer
+parameter) on the dressed figure at 4K, each change on its own against the run before it. The
+first base run was an outlier (the still at 37 ms a frame against 20 in every other run); every
+comparison below is against a repeated base.
 
-1. *The volume walk traces a full ray at every scatter*.
-2. *Skin runs any-hit on every ray*.
-3. *Every texture is sampled at mip 0, on every bounce*: from the second hit on.
-4. *Too much state is live across `TraceRay`*.
-5. *SER reorders without a hint* and *`ptOptimalShader` is off by default*.
-6. *Punctual lights are picked uniformly*, and the fixed 50/50 split in *Smaller items*.
-7. *Opacity micromaps for hair and lashes*, also the next try for *Hair shimmers in motion under
-   DLSS*.
+- *The volume walk traces a full ray at every scatter*: done, the one that paid. The still's trace
+  19.9 → 12.0 ms a frame, 2.10 → 1.62 s to 64 samples, the image unchanged (0.03/255). In the
+  Done table as *The volume walk traces only to its next scatter*.
+- *Skin runs any-hit on every ray*: measured, nothing; rejected (Checked and rejected).
+- *SER reorders without a hint*: measured, nothing; rejected. SER itself is a third of the trace.
+- *`ptOptimalShader` is off by default* and *Every texture is sampled at mip 0*: measured at about
+  10%, within the noise; left as they were, with the numbers in their entries.
+- A denoise interval of four samples: nothing, the hand-off's doublings are the only denoises
+  while it lasts the whole cap; rejected with the numbers.
+- Not tried, with their entries: *Too much state is live across `TraceRay`* (the guide scratch at
+  the first hit, the thin flag as a specialization constant; M, needs a capture to size), *Punctual
+  lights are picked uniformly* (the app's scenes light with the sun and the environment), *Opacity
+  micromaps for hair and lashes* (the likely next large win now that skin is cheap: hair's any-hit
+  is what remains in the trace; M as an export step).
 
-Done when GPU ms per moving frame and the time to a clean still have both dropped against
-phase 0, and stills match the earlier ones by eye apart from noise.
+What needs your eye: the still against the one before the walk change, in
+`output/baseline/<p5-walk run>/still-base2-vs-walk.jpg` (left before, right after) and
+`still-diff-x8.jpg`; the numbers say identical.
+
+Done when GPU ms per moving frame and the time to a clean still have both dropped against phase 0,
+and stills match the earlier ones by eye apart from noise: the still is 5.2 s (phase 0) →
+1.6 s; the moving frame is DLSS-bound at 23 ms (input size Max) as in phase 0, its trace 9 ms.
 
 ## 6. Deforming figures — M–L
 
