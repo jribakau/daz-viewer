@@ -66,8 +66,8 @@
   }
   interface Dforce {
     enabled: boolean
-    /** "settle": one settle once the pose stops changing; "live": a step every frame, following a drag */
-    mode: 'settle' | 'live'
+    /** "settle": one settle once the pose stops changing; "live": a step every frame, following a drag; "gpu": live on the experimental GPU solver */
+    mode: 'settle' | 'live' | 'gpu'
     active: boolean
     busy: boolean
   }
@@ -240,6 +240,7 @@
         <select value={dforce.mode ?? 'settle'} disabled={!dforce.enabled} onchange={(e) => native.cmd('dforce.mode', { prop: prop.id, mode: e.currentTarget.value }).catch(fail)} title="Settle: the cloth settles once the pose stops changing. Live: it follows every frame, as you pose">
           <option value="settle">Settle</option>
           <option value="live">Live</option>
+          <option value="gpu">Live (GPU, experimental)</option>
         </select>
         <button class="ghost" disabled={!dforce.enabled || dforce.busy} onclick={() => native.cmd('dforce.resimulate', { prop: prop.id }).catch(fail)} title="Settle the cloth again">
           {dforce.busy ? 'Settling…' : 'Resimulate'}

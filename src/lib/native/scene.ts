@@ -16,7 +16,7 @@ interface HostState {
   materials: Record<string, Record<string, unknown>>
   materialPresets?: string[]
   dforce?: boolean
-  dforceMode?: 'settle' | 'live'
+  dforceMode?: 'settle' | 'live' | 'gpu'
 }
 
 const round = (n: number, digits = 5) => +n.toFixed(digits)

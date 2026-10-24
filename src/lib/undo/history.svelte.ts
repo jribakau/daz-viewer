@@ -462,7 +462,7 @@ function dforceMode(args: Record<string, unknown>): After {
   const was = topic<{ mode?: string }>(`dforce/${prop}`)?.mode ?? 'settle'
   return () =>
     stack.push({
-      label: `dForce ${args.mode === 'live' ? 'live' : 'settle'}`,
+      label: `dForce ${args.mode === 'live' ? 'live' : args.mode === 'gpu' ? 'live on the GPU' : 'settle'}`,
       undo: () => send('dforce.mode', { prop, mode: was }).then(() => {}),
       redo: () => send('dforce.mode', args).then(() => {}),
     })

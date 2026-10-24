@@ -137,8 +137,10 @@ from its memorized pose to the pose along its bones while the cloth falls, then 
 cloth is still; a few seconds on a dressed figure. **Live** keeps the simulation going and steps it
 every frame against the bones as you pose them or as a clip plays, so the cloth follows a drag a
 frame behind; it starts with a settle and settles again, after a short pause, when a dial changes a
-shape or something is put on. It is this viewer's solver (`figure/dforce` in the renderer), so a
-preset reads as the same kind of fabric rather than a frame copied from DAZ Studio.
+shape or something is put on. **Live (GPU, experimental)** is the same on a compute solver in the
+renderer, offered only by a renderer built with `FV_DFORCE_GPU`; it has not been run yet. It is this
+viewer's solver (`figure/dforce` in the renderer), so a preset reads as the same kind of fabric
+rather than a frame copied from DAZ Studio.
 
 ### Posing DAZ figures
 
