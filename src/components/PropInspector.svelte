@@ -7,9 +7,10 @@
   import { app } from '../lib/state/app.svelte'
   import { exportModel } from '../lib/actions'
   import { lookThrough } from '../lib/native/sceneActions'
-  import type { CameraLens, PropInfo, PropLight, Vec3 } from '../lib/native/props'
+  import { ridesOn, type CameraLens, type PropInfo, type PropLight, type Vec3 } from '../lib/native/props'
   import Slider from './Slider.svelte'
   import Vec3Input from './Vec3Input.svelte'
+  import { frameBatch } from '../lib/frameBatch'
 
   interface Props {
     prop: PropInfo
@@ -17,7 +18,26 @@
   let { prop }: Props = $props()
 
   const fail = (e: unknown) => app.notify(String((e as Error).message ?? e), 'error')
-  const set = (args: Record<string, unknown>) => native.cmd('prop.set', { prop: prop.id, ...args }).catch(fail)
+  // Slider and scrub events arrive faster than frames, and prop.set is an ordered command: sent one
+  // by one they pile up and keep applying after the pointer stops. The newest value of each field
+  // goes once per frame, as in the Morphs and Pose tabs. A field is "transform.t", "light.radius"...
+  const pending = frameBatch<unknown>((latest) => {
+    const args: Record<string, unknown> = {}
+    for (const [key, value] of latest) {
+      const [group, field] = key.split('.')
+      if (field === undefined) args[group] = value
+      else args[group] = { ...((args[group] as object) ?? {}), [field]: value }
+    }
+    native.cmd('prop.set', { prop: prop.id, ...args }).catch(fail)
+  })
+  // a value still waiting when the inspector goes (another prop, another tab) is sent, not lost
+  $effect(() => () => pending.flush())
+  function set(args: Record<string, unknown>) {
+    for (const [group, value] of Object.entries(args)) {
+      if (value && typeof value === 'object' && !Array.isArray(value)) for (const [field, v] of Object.entries(value)) pending.push(`${group}.${field}`, v)
+      else pending.push(group, value)
+    }
+  }
 
   const t = $derived(prop.transform)
   let uniform = $state(true)
@@ -64,7 +84,8 @@
           ? 'Camera'
           : `${light?.type ?? ''} light`.replace(/^./, (c) => c.toUpperCase()),
   )
-  const parentName = $derived(native.prop(prop.parent)?.name ?? null)
+  // what it can ride on: anything but itself and what rides on it (that would be a loop)
+  const carriers = $derived(native.props.filter((p) => p.id !== prop.id && !ridesOn(native.props, p.id, prop.id)))
 </script>
 
 <div class="section">
@@ -72,16 +93,31 @@
     <h3 title={prop.source ?? prop.name}>{prop.name}</h3>
     <span class="muted small">{kindLabel}</span>
   </div>
-  {#if parentName}
-    <p class="muted small">Rides on {parentName}: its place is relative to it.</p>
+  {#if carriers.length}
+    <label class="field" title="A prop that rides on another moves with it, and its place below is relative to it. It stays where it is in the world when this changes">
+      <span>Rides on</span>
+      <select value={prop.parent ?? ''} onchange={(e) => set({ parent: e.currentTarget.value || null })}>
+        <option value="">Nothing</option>
+        {#each carriers as c (c.id)}<option value={c.id}>{c.name}</option>{/each}
+      </select>
+      <span></span>
+    </label>
   {/if}
-  <Vec3Input label="Position" value={t.t} step={0.01} digits={3} onchange={(v) => set({ transform: { t: v } })} />
+  <Vec3Input label="Position" title="Metres from the origin, or from the prop it rides on" value={t.t} step={0.01} digits={3} unit="m" onchange={(v) => set({ transform: { t: v } })} />
   <Vec3Input label="Rotation" value={t.e} step={1} digits={1} unit="°" onchange={(v) => set({ transform: { e: v } })} />
   {#if prop.kind === 'figure' || prop.kind === 'model'}
-    <div class="scale">
-      <Vec3Input label="Scale" value={t.s} step={0.01} digits={3} linked={uniform && evenScale} onchange={(v: Vec3) => set({ transform: { s: v } })} />
-      <label class="row muted small" title="One scale for all three axes"><input type="checkbox" bind:checked={uniform} /> Uniform</label>
-    </div>
+    <Vec3Input label="Scale" value={t.s} step={0.01} digits={3} min={0.001} linked={uniform && evenScale} onchange={(v: Vec3) => set({ transform: { s: v } })} />
+    <!-- ticked only while it is so: ticking it on an uneven scale gives all three axes X's scale -->
+    <label class="row muted small uniform" title="One scale for all three axes; ticking it gives all three the X scale"
+      ><input
+        type="checkbox"
+        checked={uniform && evenScale}
+        onchange={(e) => {
+          uniform = e.currentTarget.checked
+          if (uniform && !evenScale) set({ transform: { s: [t.s[0], t.s[0], t.s[0]] } })
+        }}
+      /> Uniform</label
+    >
   {/if}
   <div class="row buttons">
     <button onclick={() => set({ transform: { t: [0, 0, 0], e: [0, 0, 0], s: [1, 1, 1] } })} title="Back to the origin, unturned, at its own size">Reset</button>
@@ -98,10 +134,10 @@
       <h3>Camera</h3>
       <button class:primary={!looking} onclick={() => lookThrough(looking ? null : prop.id)}>{looking ? 'Back to the free view' : 'Look through'}</button>
     </div>
-    <Slider label="Focal length" title="Lens focal length in mm (35 mm film)" value={cam.focalLength} min={14} max={200} step={1} digits={0} reset={50} oninput={(v) => setCamera({ focalLength: v })} />
+    <Slider label="Focal length" title="Lens focal length in mm (35 mm film)" value={cam.focalLength} min={14} max={200} step={1} digits={0} reset={40} oninput={(v) => setCamera({ focalLength: v })} />
     <div class="chips">
       {#each LENSES as mm (mm)}
-        <button class:on={Math.round(cam.focalLength) === mm} onclick={() => setCamera({ focalLength: mm })}>{mm}</button>
+        <button class:on={Math.round(cam.focalLength) === mm} aria-pressed={Math.round(cam.focalLength) === mm} onclick={() => setCamera({ focalLength: mm })}>{mm}</button>
       {/each}
     </div>
     <label class="field" title="Orbiting while looking through a locked camera doesn't move it"
@@ -160,7 +196,7 @@
       oninput={(v) => setLight({ radius: v })}
     />
     {#if light.type === 'spot'}
-      <Slider label="Cone" unit="°" value={deg(light.outer)} min={1} max={89} step={1} digits={0} oninput={(v) => setLight({ outer: rad(v) })} />
+      <Slider label="Cone" unit="°" value={deg(light.outer)} min={1} max={89} step={1} digits={0} oninput={(v) => setLight({ outer: rad(v), ...(deg(light.inner) > v ? { inner: rad(v) } : {}) })} />
       <Slider label="Hard centre" unit="°" title="Inside this angle the spot is at full strength" value={deg(light.inner)} min={0} max={deg(light.outer)} step={1} digits={0} oninput={(v) => setLight({ inner: rad(v) })} />
     {/if}
     <p class="muted small">Lights show in RTX and in the real-time view. Move them with the gizmo, like any prop.</p>
@@ -222,11 +258,10 @@
     white-space: nowrap;
   }
 
-  .scale {
-    display: grid;
-    grid-template-columns: 1fr auto;
-    align-items: center;
-    gap: 6px;
+  .uniform {
+    justify-content: flex-end;
+    gap: 4px;
+    margin: 0 0 2px;
   }
 
   .buttons {
@@ -241,20 +276,7 @@
   }
 
   .chips {
-    display: flex;
-    gap: 4px;
     margin: 2px 0 8px;
-  }
-
-  .chips button {
-    padding: 2px 8px;
-    font-size: 12px;
-  }
-
-  .chips button.on {
-    background: var(--accent-2);
-    border-color: var(--accent-2);
-    color: white;
   }
 
   .info {

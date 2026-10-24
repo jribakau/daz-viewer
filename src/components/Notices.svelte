@@ -2,10 +2,11 @@
   import { app } from '../lib/state/app.svelte'
 </script>
 
-<!-- the native RTX window covers the viewport, so notices move over the sidebar meanwhile -->
-<div class="notices">
+<!-- the viewport's bottom right: its bottom left has the loading and renderer messages -->
+<div class="notices" role="status" aria-live="polite">
   {#each app.notices as n (n.id)}
-    <div class="notice {n.kind}">
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="notice {n.kind}" onmouseenter={() => app.hold(n.id)} onmouseleave={() => app.release(n.id)}>
       <span>{n.text}</span>
       <button class="ghost" onclick={() => app.dismiss(n.id)} aria-label="Dismiss">✕</button>
     </div>
@@ -15,14 +16,14 @@
 <style>
   .notices {
     position: fixed;
-    left: 14px;
+    right: calc(var(--sidebar, 400px) + 14px);
     bottom: 14px;
     display: grid;
+    justify-items: end;
     gap: 6px;
-    max-width: 520px;
+    max-width: min(520px, calc(100vw - var(--sidebar, 400px) - 28px));
     z-index: 50;
   }
-
 
   .notice {
     display: flex;
@@ -36,9 +37,12 @@
     box-shadow: 0 6px 20px rgb(0 0 0 / 0.35);
   }
 
+  /* a path or a renderer message can be copied for a search or a bug report */
   .notice span {
     flex: 1;
     line-height: 1.4;
+    user-select: text;
+    overflow-wrap: anywhere;
   }
 
   .notice.warn {

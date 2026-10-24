@@ -4,7 +4,7 @@
   // renderer once per frame (pose.set); the values shown are the ones it took (clamped). A bone
   // picked in the viewport (or here, by its name) is selected for the renderer's rotate gizmo.
   import { tick, untrack } from 'svelte'
-  import { open } from '@tauri-apps/plugin-dialog'
+  import { ask, open } from '@tauri-apps/plugin-dialog'
   import { native } from '../lib/state/native.svelte'
   import { app } from '../lib/state/app.svelte'
   import { inTauri } from '../lib/ipc'
@@ -97,9 +97,12 @@
     pending.push(key, { key, value })
   }
 
-  function reset() {
+  async function reset() {
     pending.flush()
-    if (pose) native.cmd('pose.reset', { figure: pose.figure }).catch(() => {})
+    if (!pose) return
+    // there is no undo: a pose preset or an hour of posing is one click away
+    if (!(await ask(`Put all ${pose.changed} posed bones back to the rest pose? This can't be undone.`, { title: 'Reset pose', kind: 'warning', okLabel: 'Reset' }))) return
+    native.cmd('pose.reset', { figure: pose.figure }).catch((e) => app.notify(`Reset pose: ${(e as Error).message ?? e}`, 'error'))
   }
 
   async function loadPose() {
@@ -117,7 +120,8 @@
   }
 
   function axisLabel(a: Axis): string {
-    if (a.kind === 'rotation') return a.label
+    // a rotation is in degrees; the unit goes on the label, the number column has no room for it
+    if (a.kind === 'rotation') return `${a.label} (°)`
     if (a.kind === 'translation') return `Move ${a.axis.toUpperCase()}`
     return a.axis === 'general' ? 'Scale' : `Scale ${a.axis.toUpperCase()}`
   }
@@ -130,6 +134,7 @@
 </script>
 
 {#if !pose}
+  <PanelTarget id={null} kinds={['figure']} />
   <PanelTarget id={null} kinds={['figure']} />
   <div class="empty">No posable figure selected.<br /><span class="muted">Select a DAZ figure in the Scene tab or the viewport.</span></div>
 {:else}

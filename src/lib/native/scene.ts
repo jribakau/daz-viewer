@@ -199,6 +199,8 @@ export async function applyNativeScene(scene: SceneFile) {
       problems.push(`The view: ${(e as Error).message ?? e}`)
     }
   }
-  await native.setMode(scene.render?.mode === 'rtx' ? 'rtx' : 'raster')
+  await native.setMode(scene.render?.mode === 'rtx' ? 'rtx' : 'raster').catch((e) => problems.push(`The render mode: ${(e as Error).message ?? e}`))
   for (const p of problems.slice(0, 5)) app.notify(p, 'warn', 9000)
+  if (problems.length > 5) app.notify(`${problems.length - 5} more problems opening the scene; the console lists them all.`, 'warn', 9000)
+  if (problems.length) console.warn('[scene] problems opening the scene', problems)
 }

@@ -6,7 +6,8 @@
   --text: #d9dde3;
   --muted: #8b93a0;
   --accent: #4da3ff;
-  --accent-2: #2f7fd6;
+  /* white text on it passes WCAG AA (about 4.9:1) */
+  --accent-2: #2a72c4;
   --warn: #e0a347;
   --error: #e5616a;
   --ok: #57c27a;
@@ -112,9 +113,10 @@ input[type='color'] {
   gap: 8px;
 }
 
+/* label, control, number. The label column gives way on a narrow sidebar, so a slider keeps its track */
 .field {
   display: grid;
-  grid-template-columns: 128px 1fr 52px;
+  grid-template-columns: minmax(84px, min(128px, 36%)) minmax(0, 1fr) 56px;
   align-items: center;
   gap: 8px;
   padding: 3px 0;
@@ -157,4 +159,47 @@ input[type='color'] {
   background: #333944;
   border-radius: 5px;
   border: 2px solid var(--panel);
+}
+
+/* joined buttons, one of them on: the renderer, the gizmo mode, the display mode */
+.seg {
+  display: flex;
+}
+
+.seg > button {
+  border-radius: 0;
+}
+
+.seg > button:first-child {
+  border-radius: var(--radius) 0 0 var(--radius);
+}
+
+.seg > button:last-child {
+  border-radius: 0 var(--radius) var(--radius) 0;
+}
+
+.seg > button + button {
+  margin-left: -1px;
+}
+
+/* a row of small choices: the lens presets */
+.chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.chips > button {
+  padding: 2px 8px;
+  font-size: 12px;
+}
+
+/* a choice that is on looks the same everywhere */
+.seg > button.on,
+.chips > button.on,
+button.chip.on {
+  background: var(--accent-2);
+  border-color: var(--accent-2);
+  color: white;
 }

@@ -26,10 +26,7 @@
     { id: 'scale', label: 'Scale', key: 'S' },
   ]
   const streamUrl = $derived(native.base ? native.url('/stream') : null)
-  const loading = $derived.by(() => {
-    const jobs = native.topics.jobs as Record<string, { label?: string; state?: string }> | undefined
-    return Object.values(jobs ?? {}).find((j) => j?.state === 'running')?.label ?? null
-  })
+  const loading = $derived(native.runningJob)
 
   /** Device pixels per CSS pixel of the frame: the display's, or less where Max resolution caps the frame. */
   let scale = $state(window.devicePixelRatio || 1)
@@ -40,6 +37,7 @@
   }
 
   let measure = () => {}
+  let autoStarted = false
   // a new Max resolution resizes the frame
   $effect(() => {
     void app.settings.rtxMaxPixels
@@ -55,7 +53,12 @@
       scale = frameScale(el.clientWidth, el.clientHeight)
       const w = el.clientWidth * scale
       const h = el.clientHeight * scale
-      if (!native.base) void native.start(w, h)
+      // the renderer starts once on its own; after a failed start the Restart button starts it, not
+      // every resize (each would spawn the process again and raise another error)
+      if (!native.base && !autoStarted) {
+        autoStarted = true
+        void native.start(w, h)
+      } else if (!native.base) native.resize(w, h)
       else {
         clearTimeout(resizeTimer)
         resizeTimer = setTimeout(() => native.resize(w, h), 150)
@@ -144,9 +147,18 @@
       {#if moving}
         <div class="seg">
           {#each MODES as m (m.id)}
-            <button class:on={app.transformMode === m.id} onclick={() => setTransformMode(m.id)} title="{m.label} the selected prop ({m.key})">{m.label}</button>
+            <button class:on={app.transformMode === m.id} aria-pressed={app.transformMode === m.id} onclick={() => setTransformMode(m.id)} title="{m.label} the selected prop ({m.key})">{m.label}</button>
           {/each}
         </div>
+      {/if}
+      {#if native.rtxPhase === 'refining' || native.rtxPhase === 'done'}
+        <span
+          class="phase"
+          class:done={native.rtxPhase === 'done'}
+          role="status"
+          title={native.rtxPhase === 'done' ? 'The still is as refined as the Render tab asks; anything that changes the view starts again' : 'The view is still: the path tracer is refining it (Render tab, Refine when still)'}
+          >{native.rtxPhase === 'done' ? 'Refined' : 'Refining…'}</span
+        >
       {/if}
     </div>
   {/if}
@@ -211,33 +223,30 @@
     cursor: default;
   }
 
+  .phase {
+    padding: 3px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    color: var(--muted);
+    background: rgb(20 22 26 / 0.8);
+    border: 1px solid var(--line);
+  }
+
+  .phase.done {
+    color: var(--ok);
+  }
+
   .overlay select,
   .overlay button {
     background: rgb(20 22 26 / 0.8);
     font-size: 12px;
   }
 
-  .overlay .seg {
-    display: flex;
-  }
-
   .overlay .seg button {
-    border-radius: 0;
     padding: 3px 8px;
   }
 
-  .overlay .seg button:first-child {
-    border-radius: var(--radius) 0 0 var(--radius);
-  }
-
-  .overlay .seg button:last-child {
-    border-radius: 0 var(--radius) var(--radius) 0;
-  }
-
-  .overlay .seg button + button {
-    margin-left: -1px;
-  }
-
+  /* over the overlay's translucent buttons, which outrank the shared rule in app.css */
   .overlay .seg button.on {
     background: var(--accent-2);
     border-color: var(--accent-2);
@@ -289,6 +298,8 @@
     color: var(--error);
     white-space: pre-wrap;
     max-width: 70%;
+    /* the renderer's log path, to copy */
+    user-select: text;
   }
 
   .spinner {

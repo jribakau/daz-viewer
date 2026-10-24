@@ -70,7 +70,7 @@
   <Slider label="Focal length" title="Lens focal length in mm (35 mm film)" value={C.focalLength} min={14} max={200} step={1} digits={0} reset={40} oninput={(v) => app.setCamera({ focalLength: v })} />
   <div class="chips">
     {#each LENSES as mm (mm)}
-      <button class:on={Math.round(C.focalLength) === mm} onclick={() => app.setCamera({ focalLength: mm })}>{mm}</button>
+      <button class:on={Math.round(C.focalLength) === mm} aria-pressed={Math.round(C.focalLength) === mm} onclick={() => app.setCamera({ focalLength: mm })}>{mm}</button>
     {/each}
     <span class="muted small fov">{fov.toFixed(1)}° vertical</span>
   </div>
@@ -121,7 +121,7 @@
   <h3>Display</h3>
   <div class="seg" role="group" aria-label="Display mode">
     {#each DISPLAY as d (d.id)}
-      <button class:on={V.display === d.id} onclick={() => app.setView({ display: d.id })} title={d.title}>{d.label}</button>
+      <button class:on={V.display === d.id} aria-pressed={V.display === d.id} onclick={() => app.setView({ display: d.id })} title={d.title}>{d.label}</button>
     {/each}
   </div>
   <label class="field" title="Ground grid under the model (G)"><span>Grid</span><input type="checkbox" checked={V.grid} onchange={(e) => app.setView({ grid: e.currentTarget.checked })} /><span></span></label>
@@ -132,8 +132,7 @@
     ><span>Axis gizmo</span><input type="checkbox" checked={V.gizmo} onchange={(e) => app.setView({ gizmo: e.currentTarget.checked })} /><span></span></label
   >
   <p class="muted small">
-    Shortcuts: F frame · Shift+F frame selected · 1 / 3 / 7 front, right, top (Ctrl: opposite) · 0 next camera · Numpad 5 free view · W / E / S move, rotate,
-    scale · Delete remove · Ctrl+D duplicate · G grid · Ctrl+S save image · Ctrl+E export
+    Press ? (or F1) for the keyboard shortcuts.
   </p>
 </div>
 
@@ -153,22 +152,7 @@
   }
 
   .chips {
-    display: flex;
-    align-items: center;
-    gap: 4px;
     margin: 2px 0 10px;
-  }
-
-  .chips button {
-    padding: 2px 8px;
-    font-size: 12px;
-  }
-
-  .chips button.on,
-  .seg button.on {
-    background: var(--accent-2);
-    border-color: var(--accent-2);
-    color: white;
   }
 
   .fov {
@@ -192,26 +176,12 @@
   }
 
   .seg {
-    display: flex;
     margin-bottom: 6px;
   }
 
   .seg button {
     flex: 1;
-    border-radius: 0;
     padding: 4px 2px;
     font-size: 12px;
-  }
-
-  .seg button + button {
-    margin-left: -1px;
-  }
-
-  .seg button:first-child {
-    border-radius: var(--radius) 0 0 var(--radius);
-  }
-
-  .seg button:last-child {
-    border-radius: 0 var(--radius) var(--radius) 0;
   }
 </style>

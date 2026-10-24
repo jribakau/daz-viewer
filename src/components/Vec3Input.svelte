@@ -12,10 +12,14 @@
     unit?: string
     /** One number for all three (a uniform scale), shown when the three are equal. */
     linked?: boolean
+    /** The smallest value taken, typed or scrubbed (a scale above 0). */
+    min?: number
+    /** Says what the numbers are, on the label. */
+    title?: string
     onchange: (v: Vec3) => void
   }
 
-  let { label, value, step = 0.01, digits = 3, unit = '', linked = false, onchange }: Props = $props()
+  let { label, value, step = 0.01, digits = 3, unit = '', linked = false, min = -Infinity, title, onchange }: Props = $props()
 
   const axes = ['X', 'Y', 'Z'] as const
   let editing = $state<number | null>(null)
@@ -25,6 +29,7 @@
 
   function set(i: number, n: number) {
     if (!Number.isFinite(n)) return
+    n = Math.max(min, n)
     const next: Vec3 = linked ? [n, n, n] : [...value]
     if (!linked) next[i] = n
     onchange(next)
@@ -46,7 +51,9 @@
       ;(e.currentTarget as HTMLInputElement).blur()
     } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
       e.preventDefault()
-      const n = value[i] + (e.key === 'ArrowUp' ? 1 : -1) * step * (e.shiftKey ? 10 : 1)
+      // from the number shown: the renderer's answer to the last step may not be back yet
+      const shown = editing === i ? Number(draft) : NaN
+      const n = Math.max(min, (Number.isFinite(shown) ? shown : value[i]) + (e.key === 'ArrowUp' ? 1 : -1) * step * (e.shiftKey ? 10 : 1))
       // still editing: what is typed next commits on Enter or blur
       draft = fmt(n)
       set(i, n)
@@ -60,23 +67,29 @@
     const x0 = e.clientX
     const v0 = value[i]
     const move = (m: PointerEvent) => set(i, v0 + Math.round(m.clientX - x0) * step * (m.shiftKey ? 10 : 1))
+    // a drag can also end by losing the pointer (a window switch, a cancelled pen)
     const up = () => {
       el.removeEventListener('pointermove', move)
       el.removeEventListener('pointerup', up)
+      el.removeEventListener('pointercancel', up)
+      el.removeEventListener('lostpointercapture', up)
     }
     el.addEventListener('pointermove', move)
     el.addEventListener('pointerup', up)
+    el.addEventListener('pointercancel', up)
+    el.addEventListener('lostpointercapture', up)
   }
 </script>
 
 <div class="vec3">
-  <span class="label">{label}</span>
+  <span class="label" {title}>{label}</span>
   {#each linked ? [0] : [0, 1, 2] as i (i)}
     <label class="axis">
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <span class="letter {linked ? '' : axes[i].toLowerCase()}" onpointerdown={(e) => scrub(e, i)} title="Drag to change">{linked ? '⇔' : axes[i]}</span>
       <input
         type="text"
+        aria-label={linked ? label : `${label} ${axes[i]}`}
         value={editing === i ? draft : fmt(value[i]) + unit}
         onfocus={(e) => {
           const input = e.currentTarget
@@ -95,7 +108,7 @@
 <style>
   .vec3 {
     display: grid;
-    grid-template-columns: 64px repeat(3, 1fr);
+    grid-template-columns: 64px repeat(3, minmax(0, 1fr));
     gap: 4px;
     align-items: center;
     margin: 3px 0;

@@ -14,6 +14,10 @@ date; *Not verified* means nobody has seen or measured the effect. Code is refer
 code is the source of truth. The protocol is listed in `fv_host.hpp` and `fv_view.hpp`, the launch
 and the RTX switch in `native/README.md`.
 
+The pipeline review of 2026-10-24 read the frame-time, path-tracer and image-quality entries
+against the code again; what it added or corrected is marked *Checked 2026-10-24*. The order to do
+the work in is [pipeline-roadmap.md](pipeline-roadmap.md).
+
 There is no benchmark since `bench/` was deleted. The renderer's own headless benchmark
 (`benchmarking.cpp`, `HEADLESS_SUMMARY`) times frames; loads, wears and dial drags have no gate.
 
@@ -26,6 +30,28 @@ Effort: **S** = hours, **M** = a day or two, **L** = multi-day.
 Left by the cutover and its 2026-10-24 review. None of the host code has run against a real DAZ
 library on the development machine.
 
+- **The renderer resets the firefly clamp on every load** — S. *Checked 2026-10-24:*
+  `GltfRenderer::calibrateFireflyClamp` sets `fireflyClampThreshold` (the `ptFireflyClamp`
+  parameter) from `defaultFireflyClamp()`, and `finalizeSceneSetup` calls it, so every `loadModel`
+  does: every compose, wear and scene load. HDR environment loads call it too. The app sends its
+  clamp (16 / exposure, `lib/native/rtx.ts`) only when it switches between the moving and the still
+  view, so a load that lands after the still began converges on the renderer's own clamp, the one
+  that dulls catchlights, until the next orbit. An exposure change leaves the moving view's clamp
+  stale as well. Send the clamp with the lighting (`fv::lighting::rendererParams` already has the
+  exposure) and drop it from `appliedParams` after a load or an environment change so the host
+  sends it again.
+- **Skinned writes have no barrier against the frame before** — S. *Checked 2026-10-24:* the static
+  upload path in `GltfRenderer` orders the previous frame's readers before its copy (an
+  `ALL_COMMANDS` → `COPY` barrier). The skin path's first barrier (`AnimationVk`) is transfer →
+  compute, so the skinning shader's writes to the vertex buffers are not ordered after the frame
+  in flight that still traces or rasterizes them. The only other cover is the barrier in
+  `PrevPositionsVk::cmdCopy`, and `snapshotPrevPositions` returns early in a session that never had
+  DLSS on, which is Real-time. One barrier at the top of `reconcileAnimationGpuState`. *Not seen.*
+- **Refine with DLSS ignores Still samples** — S. *Checked 2026-10-24:*
+  `PathTracer::setupPushConstant` sets `numSamples = 1` whenever DLSS is on, and the DLSS variant
+  compiles the sample loop out (`#if !USE_DLSS_SHADER` in `gltf_pathtrace.slang`), so
+  `ptSamples: rtxStillSamples` does nothing and this refine mode runs at 1 spp. Make the loop a
+  runtime branch (Ray Reconstruction takes more than one sample per pixel), or drop the setting.
 - **The scene of props: what the first version leaves out** — 2026-10-24. *Checked* against a
   headless renderer driven over the protocol: four models, two DAZ figures (one dressed, one posed),
   cameras and lights, looking through and orbiting, lock, remove, duplicate, export, a figure's
@@ -89,7 +115,25 @@ library on the development machine.
 - **Not done at the cutover:** FBX (ufbx is the candidate), per-item SubD levels, per-item dForce
   toggles, dForce on strand hair (no polygons), a `fmt=png` option on the texture server (the GLB
   export composes from the sources instead).
-
+- **The front end: what the 2026-10-24 review left open** — *Checked* against the code; the renderer
+  side was driven headless, the app was not looked at. Done in the same pass: confirmations for
+  Remove (a figure), loading a scene over one and the bulk resets; per-frame batching of the Scene
+  inspector, Anim and Vec3 scrubbing; an unsaved mark, a question on closing, a 60 s autosave
+  (`autosave.fvscene` beside the settings, `sceneGuard.ts`) offered back after a renderer crash;
+  Ctrl+Shift+S into the scene's own file; panels that stay on the last figure or model when a
+  camera or light is selected; one shortcut table with a ? list; a Rides on select; an RTX
+  Refining/Refined badge; notices at the viewport's bottom right, errors kept until dismissed; the
+  Library's search box and source menu in every assets view; a 340 px sidebar minimum and a fluid
+  field grid; shared `.seg` and `.chips` styles. In the renderer, `order` composes only when a prop
+  moves, and the jobs and notices topics keep their latest entries only.
+  - *Undo* — L. Still none for prop and panel edits (see the scene of props, above); the
+    confirmations and the autosave stand in for it.
+  - *A scene file still reorders as it opens* — S. Props load in parallel and arrive in any order,
+    so most still move once (one composition each). Loading them in file order, or a single
+    `scene.order` command, would leave none.
+  - *Smaller ones*: Export can't be cancelled and doesn't name the mode it renders in; the Add menu
+    has no Escape; Library and Export don't hold focus; the Pose tab forgets its search and open
+    groups between visits; R and G are Blender's rotate and grab.
 ---
 
 ## Open: frame time and stream latency
@@ -112,18 +156,24 @@ Input now arrives on `/input` instead of MCP, so the old ~8 ms MCP wait is repla
   of a move (and the 4:4:4 re-send of a still) waits until something else changes. Send the boundary
   once on connect, then after each frame. *Not verified:* the browser's behaviour. Stream one
   distinctive frame and see whether it appears.
-- **Readbacks are collected two frames late** — S–M, ~20 ms. *Checked:* `FrameStream::onRender`
-  harvests a ring slot only when `getFrameCycleIndex()` comes round to it again, and memcpys 33 MB
-  (4K RGBA) on the application thread. Have the encoder thread wait on the frame's timeline value
-  (`vkWaitSemaphores`) and read the mapped buffer directly, with three or more slots and an "owned
-  by the encoder" flag.
+- **Readbacks are collected two frames late** — S–M, ~33 ms at 60 fps. *Checked 2026-10-24:*
+  `FrameStream::onRender` harvests a ring slot only when `getFrameCycleIndex()` comes round to it
+  again, and headless has two frames in flight (`createFrameSubmission(2)`), so a copy waits two
+  loop periods however early the GPU finished. The harvest memcpys 33 MB (4K RGBA) under `rawMutex`
+  on the application thread while the frame is recorded, so it also delays that frame's submit.
+  S: keep each slot's timeline value when its copy is recorded and `vkWaitSemaphores` on it in
+  `FrameStream::onUpdate`, with the pacing deadline as the timeout. M: the encoder thread waits and
+  reads the mapped buffer directly, with three or more slots and an "owned by the encoder" flag.
 - **The encoder keeps the oldest waiting frame** — S. *Checked:* `harvest` returns when `rawReady`
   is set, dropping the new frame and keeping the stale one. At 4K, encoding (~18 ms) is slower than
-  a frame, so the frame that waits should be the newest.
+  a frame, so the frame that waits should be the newest. Do this before skipping the idle copy
+  (below): with no new frames while idle, a dropped last frame of a move would never be replaced.
 - **Input and camera are taken before the GPU wait** — S, in `nvpro_core2`. *Checked:*
   `nvapp::Application` calls every element's `onUpdate` (so `FvHost::onUpdate`: input, camera,
   gizmo, the figure's pump) before `waitForFrameCompletion`, so a GPU-bound frame renders input up
-  to a frame old. In headless, take it after the wait.
+  to a frame old. In headless, take it after the wait. *Checked 2026-10-24:* it bites only when
+  the GPU is the bottleneck. When the stream paces the loop, input is already taken late:
+  `FrameStream` is added before `FvHost` (`main.cpp`), so its pacing sleep comes first.
 - **JPEG encoding costs about a frame at 4K** — S to M. `encodeLoop` is one thread running
   `tj3Compress8` from RGBX. Options, cheapest first: a lower `streamQuality` while moving (app side,
   `interactive()` in `lib/native/rtx.ts`, RTX only today); RGB to YUV 4:2:0 on the GPU and
@@ -137,6 +187,33 @@ Input now arrives on `/input` instead of MCP, so the old ~8 ms MCP wait is repla
 - **Three socket writes per frame, with Nagle on** — S. *Checked:* nothing calls `set_tcp_nodelay`.
   Turn it on, and build the head, JPEG and tail as one buffer per client. Little gain is likely on
   loopback.
+- **A converged still is encoded again when the quality drops** — S. *Checked 2026-10-24:*
+  `encodeLoop` skips a repeated image only when `lastFullChroma && lastQuality == wantQuality` and
+  re-sends it at 4:4:4 otherwise. The first touch after a still lowers `streamQuality` from 95 to 92
+  (`interactive()`), so the unchanged frames still in the readback ring are encoded once more at
+  full chroma: a slow encode of the image already on screen, just as the drag starts. The header
+  (`setQuality`) says a still is re-sent "when they rise". Re-send a repeat only when the quality
+  or the chroma rose.
+- **Refine frames keep the encoder busy** — S. *Checked 2026-10-24:* while a still refines and a
+  client is connected, `FramePacing` copies out a frame every 1/60 s, and `refining()` asks for Q95
+  at 4:4:4, which at 4K takes longer than a frame (*not measured*). The encoder is never idle, so
+  the first moving frames of a drag wait behind a still frame's encode, and are dropped (see the
+  oldest-frame item). A converging still needs 15–20 frames a second: give the pacer a refine
+  copy period.
+- **Leaving RTX keeps the still's stream encoding** — S. *Checked 2026-10-24:* `RtxQuality.stop()`
+  only clears the timer, and nothing else sends `streamQuality` or `streamFullChroma`, so after an
+  RTX still the Real-time view streams every frame at Q95 4:4:4. Reset them on stop, or let the
+  renderer pick them by mode (see "Open: structure").
+- **A click throws away a converged still** — S. *Checked 2026-10-24:* `NativeClient.sendInput`
+  calls `rtx.touch()` for every viewport event, `down`, `up` and `leave` included, so a click to
+  select switches to DLSS, waits 500 ms and accumulates from zero. Touch on a move with buttons and
+  on a wheel only. A selection change still restarts accumulation (`selectSceneNodeFromScript`
+  calls `resetFrame()`), without the switch of mode.
+- **The pacing sleep may run at the default timer resolution** — S, *Not verified*.
+  `FrameStream::onUpdate` paces with `sleep_until`, and nothing on the headless path calls
+  `timeBeginPeriod` (nvapp does in its windowed `FramePacer` only). At 15.6 ms granularity the loop
+  would settle near 32 or 64 fps; the measured 4K 54 fps suggests something else in the process
+  raises it. Check `/stats` fps while orbiting; if it is off, `timeBeginPeriod(1)` in `onAttach`.
 
 ### Work done when nothing changes, and stalls
 
@@ -144,18 +221,29 @@ Input now arrives on `/input` instead of MCP, so the old ~8 ms MCP wait is repla
   full `memcmp` (*Checked:* `frame_stream.cpp`) run on an identical image: ~40% of a core and
   ~4 GB/s of memory traffic beside the webview, in Real-time as much as in RTX. The renderer should
   expose a counter that changes only when the image does; `FrameStream` skips the copy while it is
-  unchanged and re-encodes its last frame for the 4:4:4 re-send.
+  unchanged and re-encodes its last frame for the 4:4:4 re-send. *Checked 2026-10-24:* with no client
+  it still copies at 10 fps and encodes frames nobody reads (`copyFrame` doesn't look at
+  `clients`). It needs the newest-frame hand-off first (see above).
 - **Up to 499 unpaced frames after every interaction** — S. `isRefiningStill()` is
   `frameCount >= 1 && frameCount < maxFrames`, and the app sends `ptMaxFrames` 500
   (`rtxMaxFrames`). Each pause runs the rest as fast as the GPU allows, in the DLSS refine mode too,
   where Ray Reconstruction stops improving after a few dozen frames. Don't count DLSS frames as
   refining, or cap them. Once the frames run out, sleep on a condition variable that a command, an
-  input, a client or a resize wakes.
+  input, a client or a resize wakes. *Checked 2026-10-24:* `isRefiningStill()` is also true for
+  DLSS frames once the camera stops, so the 500 ms before the app switches to the still run
+  unpaced too, and `render.status.refining`, which Export waits on, can't tell them from
+  accumulation.
 - **OptiX denoises every frame at interval 1** — S. *Checked:* the still view sends
   `optixAutoDenoiseInterval: 1` (`refining()` in `lib/native/rtx.ts`), and `denoiseOneShot` begins
   with a queue wait and ends with a CUDA stream sync, so the GPU idles on the denoiser instead of
   tracing. Denoise at frames 1, 2, 4, 8… up to the configured interval (a pure function, easy to
-  test), in the renderer.
+  test), in the renderer. *Checked 2026-10-24:* `denoiseOneShot` runs while the frame is recorded
+  and reads the previous frame's `eImgRendered` ("always one frame behind"). The first still frame
+  therefore shows the last DLSS image refiltered with albedo and normal guides from the previous
+  still, possibly another camera position, and the last accumulated frame is never denoised. Skip
+  the frame-0 denoise and keep the DLSS frame on screen until frame 1's is ready. Upstream c1059f4
+  has an `AutoDenoiseSchedule` that denoises the final frame; take it with the merge (see "Open:
+  structure"). Until then the app can send an interval of 4 to 8.
 - **OptiX blocks four times per denoise** — M. `denoiseOneShot` waits on the queue, submits and waits
   for the image-to-buffer copy, syncs the CUDA stream, and submits and waits for the copy back. Its
   buffers are float4 (~530 MB of copies at 4K), and it logs a line every frame. `vk_cuda` already
@@ -164,21 +252,50 @@ Input now arrives on `/input` instead of MCP, so the old ~8 ms MCP wait is repla
   `dlssEnable` on every still and every move, which changes `makeVariantKey`, so
   `PathTracer::prepareFrame` swaps the shader variant (a queue wait, a synchronous compile on a cache
   miss). Key the variant on whether the Ray Reconstruction feature exists, since the runtime flag
-  already gates it.
+  already gates it. *Checked 2026-10-24:* that alone would cap the still at 1 spp, since the DLSS
+  variant compiles the sample loop out (`#if !USE_DLSS_SHADER`) and carries the guide scratch. Make
+  the loop a runtime branch first, which also fixes "Refine with DLSS ignores Still samples".
 - **Headless builds the whole ImGui UI every frame** — S–M. *Checked:* `renderUI()` runs unless
   benchmarking. Estimated 0.5–3 ms of CPU per frame. First move the state wiring that lives in
   `renderUI` (the selection callback, `m_agentic.tick()`).
-- **Vertex uploads stage whole buffers, once per material group** — S–M. *Checked:* a sparse upload
-  (`queueVertexUpload` with `indices`) patches the CPU copy, then stages the full primitive
-  (`updateBaseGeometry`, or `appendBuffer` from offset 0). The host sends a dial's change to every
-  render primitive of the mesh, and each material group is its own primitive with a full vertex
-  copy, so a body dial uploads the body several times over. Upload the dirty range only, skip
-  unchanged normals; if it still shows, split vertices per group in `gltf_build`.
+  *Checked 2026-10-24:* the early return in `onUIRender` must keep `m_cameraManip->updateAnim()`
+  (camera transitions, `camera.frame`) and the `applyPending*` calls before it. Agentic is off in
+  our build (`-DUSE_AGENTIC=OFF` in `setup.ps1`). The comment "a headless stream has no UI pass" in
+  `selectSceneNodeFromScript` is wrong.
+- **A hidden window keeps the renderer at full speed** — S. *Checked 2026-10-24:* `clients` drops
+  only when the socket closes, and `Viewport.svelte` keeps `/stream` open while the renderer runs;
+  nothing handles `visibilitychange` or a minimized window. A minimized app keeps refining
+  (unpaced, up to `ptMaxFrames`) and encoding at 60 fps. Drop the `<img>` source while hidden.
+- **The camera topic is built every idle frame** — S. *Checked 2026-10-24:* `FvView::publishCamera`
+  returns on an unchanged camera before it sets `m_cameraAt`, so the 33 ms throttle never applies
+  and a JSON object is built and compared every frame. Set the time before comparing.
+- **A pose drag walks every morph channel** — S. *Checked 2026-10-24:* `poseSet` marks the figure
+  `touched`, so `publishMorphs` visits every channel (`weightOf` and a lookup each) though no dial
+  moved. Mark it only when a corrective's weight changed.
+- **Every material group is a full copy of its mesh** — M, high. *Checked 2026-10-24:* `gltf_build`
+  writes one primitive per material group, all sharing the mesh's POSITION, NORMAL, TEXCOORD and
+  skin accessors and differing only in `indices`. The renderer keys render primitives by
+  attributes and indices (`generatePrimitiveKey`), so each group gets its own vertex buffers
+  (`SceneVk`), skin task and GPU skin buffers, a skin dispatch over every vertex of the mesh
+  (`pc.vertexCount = task.weights.size()`), its own `m_liveVertices` and previous-position copies,
+  and, when normal-mapped, its own TANGENT accessor. A bone drag on a body of G groups skins it G
+  times a frame, a dial stages G full buffers, and memory holds G copies. Split each group's
+  vertices in `gltf_build`, with a per-group remap that the indices and the host's vertex uploads
+  go through, or share one vertex set and skin task per POSITION accessor in the renderer with a
+  BLAS per group. G per figure *not measured*.
+- **Vertex uploads stage whole buffers** — S–M. *Checked:* a sparse upload (`queueVertexUpload` with
+  `indices`) patches the CPU copy, then stages the full primitive (`updateBaseGeometry`, or
+  `appendBuffer` from offset 0), and the host sends a dial's change to every render primitive of
+  the mesh, one per material group (see the item above). Upload the dirty range only, and skip
+  unchanged normals.
 - **Every reconcile re-skins and refits everything** — M. `updateBottomLevelAS` refits every morph
   primitive and then every skin task (a primitive that is both is refit twice), and
   `dispatchAnimation` skins and morphs everything, on any pose change, vertex upload, rebound skin or
   animation frame. Skip a task whose joint matrices and morph weights match the last upload, mark
-  only the uploaded primitive, and dedupe the two lists.
+  only the uploaded primitive, and dedupe the two lists. *Checked 2026-10-24:* joint matrices are
+  computed and staged once per skin task, not per skin: every group of a mesh shares the skin and
+  the reference node, so a pose frame computes and uploads G identical sets. Key them by skin and
+  reference node.
 - **BLAS refits run one at a time** — S. *Checked:* one `cmdUpdateAccelerationStructure` per
   primitive on the same scratch address, with a barrier after each. One batched call with per-
   primitive scratch offsets and one barrier lets 30–80 primitives overlap.
@@ -188,9 +305,26 @@ Input now arrives on `/input` instead of MCP, so the old ~8 ms MCP wait is repla
 - **Editable sessions never compact** — M, mostly memory. `--stream` implies editable, so every BLAS
   gets `ALLOW_UPDATE`, none is compacted, and the full build scratch stays allocated. Choose flags
   per primitive and compact those that don't deform.
+- **Previous positions are copied for every deforming primitive** — M, low. *Checked 2026-10-24:*
+  after a frame that wrote vertices, `snapshotPrevPositions` copies the whole position buffer of
+  every skinned, morphed and live-edited primitive (G times per mesh, see the material-group item),
+  and keeps doing so after DLSS is turned off, since it is gated on `prevPositions.hasBuffers()`.
+  Gate it on DLSS, or ping-pong the position buffers so the previous frame is a swap.
+- **A dial step evaluates the whole formula graph on the render thread** — M, *not measured*.
+  `MorphSet::setMany` runs `FigureDriver::run`, which visits every channel and evaluates every
+  output of the graph, then sets the rig's driven values and centre offsets; a pose step does the
+  same through the rig. Time it with `fv::timing` before narrowing it to what the changed dials
+  reach.
 - **Every texture staged at once on load** — M. `createTextureImages` decodes every image, then
   stages all of them into one command buffer; submit in batches of a few hundred MB. It matters most
   on a cold cache, where the sources go in uncompressed (see the known issue above).
+- **Every load generates tangents for the whole scene on the render thread** — M. *Checked
+  2026-10-24:* the figure glTF has no TANGENT, so `loadModel` runs `createMissingTangentsForModel`
+  over every normal-mapped group of every figure, one serial face loop each, and resizes
+  `buffers[0]` once per primitive, which can copy the whole composed buffer. It is part of a wear's
+  `loadModel` time (0.25 s measured; its share *not measured*). Write tangents in `buildGltf`,
+  which runs on a thread per figure; that is also where tangents that follow a dial belong (see
+  "Tangents that follow a shape dial").
 
 ### GPU cost per frame (path tracer)
 
@@ -198,11 +332,14 @@ Input now arrives on `/input` instead of MCP, so the old ~8 ms MCP wait is repla
   `FORCE_OPAQUE` only when transmission and diffuse transmission are both 0 and the alpha mode is
   `OPAQUE`. DAZ skin has diffuse transmission, so `rahitMain` runs for every skin candidate only to
   return 1. Decide opacity from what changes shadows (alpha, transmission × (1 − scatter), the
-  shadow-transmission flag), and refresh the instance flags when those change.
+  shadow-transmission flag), and refresh the instance flags when those change. *Checked 2026-10-24:*
+  diffuse transmission never enters `getShadowTransmission`, and with `ptVolumeDiffuseExit` on (the
+  app sends it) a shadow ray treats skin as opaque in both modes. If diffuse exit is off,
+  `volumeScatterNEE` needs skin's any-hit from inside, so tie the flag to it.
 - **Every texture is sampled at mip 0, on every bounce** — S. *Checked:* `texGradScale` defaults to
   0 and the app doesn't send it, so each incoherent bounce fetches full-size 4K maps. Keep the camera
   ray sharp for Ray Reconstruction, and use the ray-cone footprint, or a fixed mip bias, from the
-  second hit on.
+  second hit on. *Checked 2026-10-24:* still so; the app doesn't send `ptTexGradScale`.
 - **Opacity micromaps for hair and lashes** — M as an export step in `gltf_build`, L as a GPU baker.
   The renderer reads `EXT_mesh_opacity_micromap` but nothing bakes one, so hair pays the full any-hit
   on every card layer. A 4-state bake from mip 0 × base-colour factor × vertex alpha matches the
@@ -212,20 +349,43 @@ Input now arrives on `/input` instead of MCP, so the old ~8 ms MCP wait is repla
 - **SER reorders without a hint** — S. `ReorderThread(hitObj)` runs with one hit group, so the sort
   is only hit versus miss. Pass a material class (hair, skin, eye, other, inside or not) as the hint.
 - **`ptOptimalShader` is off by default** — S. Iridescence, dispersion, retroreflection, spec-gloss
-  and unlit stay compiled in. Turn it on and compare register counts and occupancy.
+  and unlit stay compiled in. Turn it on and compare register counts and occupancy. With it on, the
+  scene's feature set is in the variant key, so a material edit that adds or removes a feature
+  recompiles the path tracer synchronously in headless.
 - **Too much state is live across `TraceRay`** — M. `PathTracerState` carries the DLSS guide scratch
   through every bounce, though all but `specularHitDist` is final at the first hit; `ePtScatterAsThin`
   is a push-constant flag, so the interactive variant still contains the volume walk. Write the
   guides at the first hit, and make the flag a specialization constant.
+- **The volume walk traces a full ray at every scatter** — M, high. *Checked 2026-10-24:* path rays
+  keep `TMax = INFINITE`. Each step of a walk inside skin traces to the next surface, builds
+  `getHitState` for it, and only then does `processVolumeSegment` sample the scatter distance and
+  test it against the hit. With a free path well under a millimetre almost every step scatters, so
+  almost every step pays a closest-hit traversal, with skin's any-hit, and a hit state it throws
+  away. Sample the distance first and trace with `TMax` set to it: a miss is a scatter with no hit
+  state, a hit is handled as now. The estimator is the same; only the order of random numbers
+  changes. Skin is most of a figure's still, so this is likely the biggest convergence win.
+- **Every still restarts adaptive sampling at 1 spp** — S. *Checked 2026-10-24:*
+  `updateAdaptiveSampling` sets `numSamples` to 1 at frame 0, holds it until frame 5, then adds one
+  sample a frame while the trace stays under 80% of the performance target, which the app never
+  sends (`eBalanced`, 33 ms). The first still frames are 1 spp volume frames, each with a blocking
+  OptiX run, and once the target is reached a move waits behind a ~33 ms frame (the variant swap's
+  queue wait). Keep the last count between stills, grow it multiplicatively, and send a target
+  that keeps a still frame short.
+- **Punctual lights are picked uniformly** — M. *Checked 2026-10-24:* `sampleLights` picks
+  `int(rand * numPunctual)` with a selection pdf of `punctualWeight / numPunctual`; emitters and the
+  environment have alias tables. With a key light and dim fills, the fills get as many shadow rays
+  as the key. A power-weighted alias table on the host, and the light/environment split by power
+  (the fixed 50/50 below).
 - **Smaller items:** with the camera moving, `traceSelectionRay` adds a camera ray per pixel every
   frame (reuse the path's first hit); the still-mode SSS walk builds `getHitState` before it knows
-  whether a scatter comes first; `maxPipelineRayRecursionDepth` is 2 where 1 would do; the last
+  whether a scatter comes first (the volume walk item above); `maxPipelineRayRecursionDepth` is 2 where 1 would do; the last
   bounce still runs `bsdfSample`; the light/environment choice is a fixed 50/50 whatever the sun's
   power; `NO_DUPLICATE_ANY_HIT_INVOCATION` is set on all geometry (low confidence that it costs).
 - *Checked, fine as is:* staging through `nvvk::FrameUploader`, idle frames upload nothing, the TLAS
-  is updated rather than rebuilt; no queue or device waits in the steady-state frame; push
+  is updated rather than rebuilt; no queue or device waits in the steady-state frame while moving (every accumulate frame waits
+  in `denoiseOneShot`, *Checked 2026-10-24*); push
   descriptors; gizmos and grid skipped in headless unless shown; 6–7 dword payloads, one shadow ray
-  per bounce, alias-table light sampling; Russian roulette from depth 3; a host-cached readback
+  per bounce, alias-table sampling of emitters and the environment (not of punctual lights, above); Russian roulette from depth 3; a host-cached readback
   buffer; clients share one JPEG and skip to the newest; DLSS makes no extra copies and its feature
   survives `dlssEnable` toggles.
 
@@ -239,6 +399,9 @@ Input now arrives on `/input` instead of MCP, so the old ~8 ms MCP wait is repla
   those of the loaded shape. Recompute them for the changed vertices and their triangles from UVs.
   The effect grows with how far the surface turns: big proportion changes, normal-mapped detail,
   hair anisotropy.
+  *Checked 2026-10-24:* `VertexUpload` has no tangents and skinning reads the load-time
+  `baseTangents`. Their natural home is `buildGltf` (see "Every load generates tangents for the
+  whole scene on the render thread").
 - **Dual-quaternion skinning, more than four influences** — M–L. The figure keeps the four
   strongest weights (`mesh_build.hpp`, `dforce/skin.hpp`), approximates TriAx weights
   (`dson/rig.cpp`), and the renderer skins linearly. Genesis 8/9 default to blended DQ/linear. One
@@ -316,6 +479,39 @@ Input now arrives on `/input` instead of MCP, so the old ~8 ms MCP wait is repla
 
 ---
 
+## Open: structure
+
+From the 2026-10-24 review. Each of these removes a class of bugs or maintainer time rather than
+frame time.
+
+- **Upstream is three commits ahead** — M. *Checked 2026-10-24:* the merge-base is 4e02cfe
+  (2026-10-12); since then upstream has c1059f4 (the OIDN denoiser, a denoise schedule, glTF 2.1
+  core loading, a faster path tracer), 75fd8cb (volume medium fixes, a precise ray offset, an NEE
+  shadow-ray skip) and a CI commit. Conflicts are likely in `renderer_pathtracer.cpp` and
+  `optix_denoiser.cpp`, the files most of the path-tracer items here touch. Merge before them;
+  it only gets dearer.
+- **The moving/still policy is split between the app and the renderer** — M. The app's
+  `RtxQuality` timer, the `touch` flags on commands, `READS` / `UNORDERED` in `native.svelte.ts` and
+  the `OPTIONAL` parameters sent one by one on every RTX start decide the mode; the renderer's
+  frame counter decides pacing and `render.status.refining`. The firefly clamp reset, the click
+  that throws away a still and the stream quality left high after RTX all come from this split. A
+  typed `rtx.set` in a fork file (`fv_rtx.cpp`, modelled on `fv_lighting`: state, patch, renderer
+  parameters, diff); `FvHost` switches to moving on input, a compose or an edit, refines after the
+  delay, and gives the pacer a real refining signal. The app sends settings only. No merge cost.
+- **`fv_host.cpp` is one Impl for everything** — M, no merge cost. About 4,100 lines and one
+  `FvHost::Impl` with about 150 members. Seams: the texture-server client (`TextureCalls`,
+  `cookedTexture`, `cookLater`, `fallbackTexture`), props and compose, figures and wear (load,
+  install, wardrobe, dForce), import and animation, scene files (`exportGlb`, `sceneState`,
+  `sceneRestore`), the lighting host, and the pumps and input. A private `fv_host_impl.hpp` and one
+  file per seam that registers its own commands, as `FvView` does. After `rtx.set`, so it lands in
+  its own file.
+- **Smaller:** `Settings.exposure` duplicates `lighting.raster.exposure` (`app.svelte.ts`); the
+  viewport has no `devicePixelRatio` listener, so moving to a monitor of another scale keeps the old
+  frame size; the stream `<img>` has no error handler and reconnects only when the renderer's
+  address changes.
+
+---
+
 ## Done
 
 Measured on 4 cores unless noted; details are in the commit messages. Only entries whose code is
@@ -382,3 +578,4 @@ still in use are kept.
 | notify (file watching) | A refresh flag already exists. |
 | Debounce helpers, tauri-plugin-store, chrono | A few lines each, already correct. |
 | nvJPEG / NVENC for throughput | libjpeg-turbo already reaches 4K at the render rate. Reopened for latency: see "JPEG encoding costs about a frame at 4K". |
+| Keeping DLSS history across a refine still | The reset after a still is the measured fix in Done ("Reset DLSS history after a missed frame"): without it the old seam is doubled and a screen-space grid sits on the ball. |

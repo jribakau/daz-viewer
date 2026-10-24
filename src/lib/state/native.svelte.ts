@@ -14,7 +14,8 @@ import { contentDirs } from '../actions'
 import { mountRoots } from '../ipc'
 import { fromTopic, lightingPatch } from '../native/lighting'
 import { applyEvent, propsOf, PROTOCOL, type PropInfo, type TopicEvent } from '../native/props'
-import { RtxQuality } from '../native/rtx'
+import { RtxQuality, type RtxPhase } from '../native/rtx'
+import { editsScene, eventEditsScene } from '../native/edits'
 import type { RenderMode } from '../options'
 
 interface NativeStatus {
@@ -46,8 +47,20 @@ class NativeClient {
   error = $state<string | null>(null)
   /** Every topic's current state, by topic name ("scene", "pose/p:1", ...). */
   topics = $state<Record<string, Json>>({})
+  /** RTX's view: moving, refining a still, done refining; null in Real-time. */
+  rtxPhase = $state<RtxPhase | null>(null)
   /** The size last asked of the renderer's frame, in device pixels (asked before it runs too). */
   size = $state({ width: 0, height: 0 })
+  /** The scene was edited since it was opened or saved (native/edits.ts says what an edit is). */
+  edited = $state(false)
+  /** Bumped by every edit, so an autosave can tell whether there is anything new to keep. */
+  editCount = 0
+  /** Called once the renderer is back after a crash took a scene with it, to offer it back. */
+  onRecover: (() => void) | null = null
+  /** The renderer stopped with props in the scene; the next start offers them back. */
+  private lostScene = false
+  /** Events up to then come from opening or saving the scene, not from the user: they are not edits. */
+  private quietUntil = 0
   private texServer: string | null = null
   private events: EventSource | null = null
   private nextId = 1
@@ -71,6 +84,8 @@ class NativeClient {
   /** RTX quality: the Render tab's settings and the refine switch (native/rtx.ts). */
   readonly rtx = new RtxQuality({
     set: (values) => this.cmd('params.set', { values }),
+    status: () => this.cmd<{ refining: boolean }>('render.status'),
+    phase: (p) => (this.rtxPhase = p),
     rtx: () => this.mode === 'rtx',
     playing: () => !!(this.topics.animation as { playing?: boolean } | undefined)?.playing,
     settings: () => app.settings,
@@ -88,13 +103,38 @@ class NativeClient {
     return this.protocol !== null && this.protocol < PROTOCOL
   }
 
-  /** The scene's props, in scene order. */
-  get props(): PropInfo[] {
-    return propsOf(this.topics.scene)
+  /** There is something in the scene that was not saved. */
+  get unsaved(): boolean {
+    return this.edited && this.props.length > 0
   }
 
+  /**
+   * The scene was just saved or opened: what it holds is in a file. `quiet` after opening one: the
+   * restore's last patches can arrive just after the load finishes, and are not edits.
+   */
+  markSaved(opts: { quiet?: boolean } = {}) {
+    this.edited = false
+    if (opts.quiet) this.quietUntil = Date.now() + 1500
+  }
+
+  private noteEdit() {
+    this.edited = true
+    this.editCount++
+  }
+
+  /** The scene's props, in scene order: built once per change of the scene topic, not on every read. */
+  readonly props: PropInfo[] = $derived(propsOf(this.topics.scene))
+  #byId = $derived(new Map(this.props.map((p) => [p.id, p])))
+
   prop(id: string | null | undefined): PropInfo | null {
-    return id ? (this.props.find((p) => p.id === id) ?? null) : null
+    return id ? (this.#byId.get(id) ?? null) : null
+  }
+
+  /** The label of a job the renderer is running (a load, a wear, a duplicate), or null. */
+  get runningJob(): string | null {
+    const jobs = this.topics.jobs as Record<string, { label?: string; state?: string }> | undefined
+    for (const j of Object.values(jobs ?? {})) if (j?.state === 'running') return j.label ?? 'Working'
+    return null
   }
 
   /** The prop the selection is in ("p:3"), or null. */
@@ -106,16 +146,35 @@ class NativeClient {
   get activeProp(): PropInfo | null {
     const selected = this.prop(this.selectedProp)
     if (selected?.kind === 'figure' || selected?.kind === 'model') return selected
+    // a camera or a light selected, or nothing: the panels stay on the figure or model they were on
+    const last = this.prop(this.lastSurfaced)
+    if (last?.kind === 'figure' || last?.kind === 'model') return last
     const withSurfaces = this.props.filter((p) => p.kind === 'figure' || p.kind === 'model')
     return withSurfaces.length === 1 ? withSurfaces[0] : null
   }
 
-  /** The figure the figure panels (morphs, pose, wardrobe) are for: the selected prop when it is one, else the only figure. */
+  /**
+   * The figure the figure panels (morphs, pose, wardrobe) are for: the selected prop when it is one,
+   * else the figure last selected (so selecting a light keeps the Pose tab), else the only figure.
+   */
   get figure(): string | null {
     const selected = this.prop(this.selectedProp)
     if (selected?.kind === 'figure') return selected.id
+    const last = this.prop(this.lastFigure)
+    if (last?.kind === 'figure') return last.id
     const figures = this.props.filter((p) => p.kind === 'figure')
     return figures.length === 1 ? figures[0].id : null
+  }
+
+  /** The figure, and the figure or model, last selected: what the panels go on editing. */
+  private lastFigure = $state<string | null>(null)
+  private lastSurfaced = $state<string | null>(null)
+
+  /** A new selection: a figure or a model becomes what the panels edit until another is selected. */
+  private selectionChanged() {
+    const p = this.prop(this.selectedProp)
+    if (p?.kind === 'figure') this.lastFigure = p.id
+    if (p?.kind === 'figure' || p?.kind === 'model') this.lastSurfaced = p.id
   }
 
   /** A topic of a prop ("pose/p:3"): of `id`, or of the figure the panels are for. */
@@ -178,6 +237,10 @@ class NativeClient {
       // resized while it started
       if (this.size.width !== start.width || this.size.height !== start.height) this.resize(this.size.width, this.size.height)
       await this.applySettings()
+      if (this.lostScene) {
+        this.lostScene = false
+        this.onRecover?.()
+      }
     } catch (e) {
       this.error = String(e)
       app.notify(`Renderer: ${e}`, 'error')
@@ -200,6 +263,8 @@ class NativeClient {
     this.events = null
     this.base = this.token = null
     this.topics = {}
+    // a renderer started again numbers its props afresh
+    this.lastFigure = this.lastSurfaced = null
     this.checkJobs()
     this.lightingDirty = this.lightingSending = false
     await invoke('native_stop').catch(() => {})
@@ -278,6 +343,7 @@ class NativeClient {
   async cmd<T = Json>(name: string, args: Record<string, unknown> = {}, opts?: { touch?: boolean }): Promise<T> {
     if (!this.base) throw new Error('The renderer is not running')
     if (opts?.touch !== false && !READS.has(name)) this.rtx.touch()
+    if (editsScene(name)) this.noteEdit()
     if (UNORDERED.has(name)) return this.send<T>(name, args)
     const next = this.chain.then(() => this.send<T>(name, args))
     this.chain = next.catch(() => {})
@@ -356,10 +422,12 @@ class NativeClient {
     es.onmessage = (m) => {
       const e = JSON.parse(m.data) as TopicEvent
       applyEvent(this.topics, e)
+      if (eventEditsScene(e) && Date.now() > this.quietUntil) this.noteEdit()
       if (e.topic === 'notices' && e.kind === 'patch') this.announce(e.data)
       else if (e.topic === 'lighting') this.syncLighting()
       else if (e.topic === 'render') this.modeChanged()
       else if (e.topic === 'jobs') this.checkJobs()
+      else if (e.topic === 'selection') this.selectionChanged()
       else if (e.topic === 'session' && this.rendererOutdated)
         app.notify(`The renderer is older than this app (protocol ${this.protocol}, the app needs ${PROTOCOL}): close the app and run pnpm renderer:build.`, 'error', 20000)
     }
@@ -374,6 +442,12 @@ class NativeClient {
     if (es !== this.events || s?.running) return
     const quick = Date.now() - this.startedAt < 60_000
     const { width, height } = this.size
+    // the scene went with the process: once a renderer runs again, the autosave is offered
+    if (this.props.length) {
+      this.lostScene = true
+      // what comes next is not that file's scene: Ctrl+Shift+S must not write over it
+      app.scenePath = null
+    }
     await this.stop()
     this.error = `The renderer stopped unexpectedly${s?.log ? ` (its log: ${s.log})` : ''}.`
     app.notify(this.error, 'error', 12000)

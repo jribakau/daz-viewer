@@ -3,6 +3,7 @@
   import Slider from './Slider.svelte'
   import { openHdriDialog, loadHdri, useBuiltinEnvironment } from '../lib/actions'
   import { native } from '../lib/state/native.svelte'
+  import { defaultLighting as D } from '../lib/options'
 
   const L = $derived(app.lighting)
   const BUILTIN = 'Studio (built-in)'
@@ -48,8 +49,8 @@
       ><span>Colour</span><input type="color" value={L.plainColor} oninput={(e) => app.setLighting({ plainColor: e.currentTarget.value })} /><span></span></label
     >
   {/if}
-  <Slider label="Intensity" value={L.envIntensity} max={4} oninput={(v) => app.setLighting({ envIntensity: v })} />
-  <Slider label="Rotation" value={L.envRotation} min={-180} max={180} step={1} digits={0} oninput={(v) => app.setLighting({ envRotation: v })} />
+  <Slider label="Intensity" value={L.envIntensity} max={4} reset={D.envIntensity} oninput={(v) => app.setLighting({ envIntensity: v })} />
+  <Slider label="Rotation" value={L.envRotation} min={-180} max={180} step={1} digits={0} reset={D.envRotation} oninput={(v) => app.setLighting({ envRotation: v })} />
   <label class="field">
     <span>Background</span>
     <select value={L.background} onchange={(e) => app.setLighting({ background: e.currentTarget.value as typeof L.background })}>
@@ -60,7 +61,7 @@
     <span></span>
   </label>
   {#if L.background === 'blurred'}
-    <Slider label="Blur" value={L.backgroundBlur} max={1} oninput={(v) => app.setLighting({ backgroundBlur: v })} />
+    <Slider label="Blur" value={L.backgroundBlur} max={1} reset={D.backgroundBlur} oninput={(v) => app.setLighting({ backgroundBlur: v })} />
   {:else if L.background === 'color'}
     <label class="field"
       ><span>Color</span><input type="color" value={L.backgroundColor} oninput={(e) => app.setLighting({ backgroundColor: e.currentTarget.value })} /><span></span></label
@@ -74,16 +75,16 @@
     <input type="checkbox" checked={L.sunEnabled} onchange={(e) => app.setLighting({ sunEnabled: e.currentTarget.checked })} />
   </div>
   {#if L.sunEnabled}
-    <Slider label="Intensity" value={L.sunIntensity} max={10} step={0.05} oninput={(v) => app.setLighting({ sunIntensity: v })} />
-    <Slider label="Azimuth" value={L.sunAzimuth} min={-180} max={180} step={1} digits={0} oninput={(v) => app.setLighting({ sunAzimuth: v })} />
-    <Slider label="Elevation" value={L.sunElevation} min={-10} max={90} step={1} digits={0} oninput={(v) => app.setLighting({ sunElevation: v })} />
+    <Slider label="Intensity" value={L.sunIntensity} max={10} step={0.05} reset={D.sunIntensity} oninput={(v) => app.setLighting({ sunIntensity: v })} />
+    <Slider label="Azimuth" value={L.sunAzimuth} min={-180} max={180} step={1} digits={0} reset={D.sunAzimuth} oninput={(v) => app.setLighting({ sunAzimuth: v })} />
+    <Slider label="Elevation" value={L.sunElevation} min={-10} max={90} step={1} digits={0} reset={D.sunElevation} oninput={(v) => app.setLighting({ sunElevation: v })} />
     <label class="field"
       ><span>Color</span><input type="color" value={L.sunColor} oninput={(e) => app.setLighting({ sunColor: e.currentTarget.value })} /><span></span></label
     >
     <label class="field"
       ><span>Cast shadows</span><input type="checkbox" checked={app.raster.shadows} onchange={(e) => app.setRaster({ shadows: e.currentTarget.checked })} /><span></span></label
     >
-    <Slider label="Shadow softness" value={L.sunShadowSoftness} min={0} max={12} step={0.5} digits={1} oninput={(v) => app.setLighting({ sunShadowSoftness: v })} />
+    <Slider label="Shadow softness" value={L.sunShadowSoftness} min={0} max={12} step={0.5} digits={1} reset={D.sunShadowSoftness} oninput={(v) => app.setLighting({ sunShadowSoftness: v })} />
   {/if}
 </div>
 

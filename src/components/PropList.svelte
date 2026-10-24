@@ -51,8 +51,10 @@
     else void addLight(what)
   }
 
+  // onto nothing only what rides on something; onto a prop anything but itself and what rides on it
   function canDrop(target: string | null) {
-    return !!dragged && dragged !== target && (target === null || !ridesOn(props, target, dragged))
+    if (!dragged || dragged === target) return false
+    return target === null ? !!native.prop(dragged)?.parent : !ridesOn(props, target, dragged)
   }
 
   function drop(target: string | null) {
@@ -67,7 +69,7 @@
   <div class="row head">
     <h3>Scene</h3>
     <div class="actions">
-      <button class="ghost" disabled={!selected} onclick={duplicateSelected} title="Duplicate the selected prop (Ctrl+D)">Duplicate</button>
+      <button class="ghost" disabled={!selected || app.duplicating} onclick={duplicateSelected} title="Duplicate the selected prop (Ctrl+D)">{app.duplicating ? 'Duplicating…' : 'Duplicate'}</button>
       <button class="ghost" disabled={!selected} onclick={removeSelected} title="Remove the selected prop from the scene (Delete)">Remove</button>
       <div class="add">
         <button class="primary" disabled={!native.base} onclick={() => (menu = !menu)} aria-expanded={menu}>Add ▾</button>
@@ -161,8 +163,9 @@
           >
         </li>
       {/each}
+      <!-- a drop here (on the list, not on a row) is a drop on nothing -->
+      <li class="dropzone muted small" class:armed={canDrop(null)}>{canDrop(null) ? 'Drop here to ride on nothing' : 'Drag a prop onto another to make it ride on it, or set Rides on below'}</li>
     </ul>
-    <p class="muted small">Drag a prop onto another to make it ride on it; drag it to the empty space below to undo that.</p>
   {/if}
 </div>
 
@@ -225,7 +228,7 @@
   .props {
     list-style: none;
     margin: 0;
-    padding: 0 0 18px;
+    padding: 0 0 4px;
     border-radius: 4px;
   }
 
@@ -238,6 +241,18 @@
     align-items: center;
     gap: 2px;
     border-radius: 4px;
+  }
+
+  /* the place to drop a prop on nothing: visible, as tall as a row */
+  li.dropzone {
+    margin-top: 4px;
+    padding: 6px 8px;
+    border: 1px dashed transparent;
+    line-height: 1.35;
+  }
+
+  li.dropzone.armed {
+    border-color: var(--line);
   }
 
   li.sel {

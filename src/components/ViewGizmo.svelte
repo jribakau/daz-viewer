@@ -82,10 +82,11 @@
 </svg>
 
 <style>
+  /* top right: the camera menu and the move, rotate and scale buttons have the top left */
   .gizmo {
     position: absolute;
     top: 10px;
-    left: 10px;
+    right: 10px;
     width: 84px;
     height: 84px;
     overflow: visible;

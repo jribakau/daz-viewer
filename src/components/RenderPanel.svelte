@@ -9,12 +9,13 @@
   const S = $derived(app.settings)
   const rtxOn = $derived((native.topics.render as { mode?: string } | undefined)?.mode === 'rtx')
 
-  // compressed texture cache: size on disk, refreshed when the panel opens and after a load
+  // compressed texture cache: size on disk (a listing of the folder), refreshed when the panel opens
+  // and when the renderer's loads finish, not on every scene change (a gizmo drag is one per frame)
   let cacheInfo = $state<{ files: number; bytes: number } | null>(null)
   const refreshCache = () => textureCacheInfo().then((i) => (cacheInfo = i), () => (cacheInfo = null))
+  const working = $derived(!!native.runningJob)
   $effect(() => {
-    void native.topics.scene
-    refreshCache()
+    if (!working) refreshCache()
   })
   async function clearCache() {
     await clearTextureCache()

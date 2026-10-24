@@ -19,6 +19,9 @@ export interface InstallState {
   summary: InstallSummary | null
 }
 
+/** Notices shown at once; a new one pushes the oldest out. */
+const MAX_NOTICES = 5
+
 export interface Notice {
   id: number
   kind: 'info' | 'warn' | 'error'
@@ -34,6 +37,10 @@ class AppState {
   raster = $state<RasterOptions>({ ...defaultRaster })
   libraryOpen = $state(false)
   exportOpen = $state(false)
+  /** The scene file the scene was opened from or last saved to; Save scene writes there again. */
+  scenePath = $state<string | null>(null)
+  /** A duplicate is loading (a figure loads again): Duplicate and Ctrl+D wait for it. */
+  duplicating = $state(false)
   /** What the gizmo on a selected prop does (sceneActions.setTransformMode). */
   transformMode = $state<'move' | 'rotate' | 'scale'>('move')
   /** What the Library window shows; kept while it's closed. */
@@ -45,24 +52,66 @@ class AppState {
   hdris = $state<{ name: string; path: string }[]>([])
 
   private noticeId = 0
+  private noticeLife = new Map<number, number>()
+  private noticeTimers = new Map<number, ReturnType<typeof setTimeout>>()
   private saveTimer: ReturnType<typeof setTimeout> | null = null
 
+  /**
+   * Shows a notice. Info and warnings go after `ms`; an error stays until it is dismissed, so it can
+   * be read and copied. The oldest go once more than MAX_NOTICES are up.
+   */
   notify(text: string, kind: Notice['kind'] = 'info', ms = 5000) {
     const id = ++this.noticeId
-    this.notices = [...this.notices, { id, kind, text }]
-    if (ms > 0) setTimeout(() => this.dismiss(id), ms)
+    // String(error) reads "Error: ...": the message is what the user needs
+    const shown = text.replace(/^Error: /, '')
+    const kept = this.notices.slice(-(MAX_NOTICES - 1))
+    for (const n of this.notices) if (!kept.includes(n)) this.clearNoticeTimer(n.id)
+    this.notices = [...kept, { id, kind, text: shown }]
+    const life = kind === 'error' ? 0 : ms
+    if (life > 0) this.noticeLife.set(id, life)
+    this.release(id)
   }
 
   dismiss(id: number) {
+    this.clearNoticeTimer(id)
+    this.noticeLife.delete(id)
     this.notices = this.notices.filter((n) => n.id !== id)
+  }
+
+  /** The pointer is over a notice: it stays while it is read. */
+  hold(id: number) {
+    this.clearNoticeTimer(id)
+  }
+
+  /** The pointer left a notice (or it was just shown): it goes after its time. */
+  release(id: number) {
+    const life = this.noticeLife.get(id)
+    if (!life) return
+    this.clearNoticeTimer(id)
+    this.noticeTimers.set(id, setTimeout(() => this.dismiss(id), life))
+  }
+
+  private clearNoticeTimer(id: number) {
+    const t = this.noticeTimers.get(id)
+    if (t) clearTimeout(t)
+    this.noticeTimers.delete(id)
   }
 
   updateSettings(patch: Partial<Settings>) {
     Object.assign(this.settings, patch)
     if (this.saveTimer) clearTimeout(this.saveTimer)
     this.saveTimer = setTimeout(() => {
+      this.saveTimer = null
       setSettings($state.snapshot(this.settings)).catch((e) => this.notify(`Could not save settings: ${e}`, 'warn'))
     }, 400)
+  }
+
+  /** Writes settings still waiting on the debounce now, e.g. as the window closes. */
+  async flushSettings() {
+    if (!this.saveTimer) return
+    clearTimeout(this.saveTimer)
+    this.saveTimer = null
+    await setSettings($state.snapshot(this.settings)).catch(() => {})
   }
 
   setLighting(patch: Partial<LightingState>) {

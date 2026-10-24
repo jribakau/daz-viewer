@@ -63,9 +63,19 @@ const OPTIONAL: Record<string, unknown> = {
   ptVolumeDiffuseExit: true,
 }
 
+/** Where RTX is, for the viewport's badge: the moving view, refining a still, or done refining. */
+export type RtxPhase = 'moving' | 'refining' | 'done'
+
+/** How often a refining still is asked whether it is done. */
+const STATUS_MS = 1000
+
 export interface RtxHost {
   /** Sets renderer parameters as one batch. */
   set(values: Record<string, unknown>): Promise<unknown>
+  /** Whether the renderer is still refining (`render.status`). */
+  status(): Promise<{ refining: boolean }>
+  /** The phase changed; null when RTX is off. */
+  phase(p: RtxPhase | null): void
   rtx(): boolean
   /** A clip is playing: nothing to converge. */
   playing(): boolean
@@ -76,6 +86,7 @@ export interface RtxHost {
 export class RtxQuality {
   private refining = false
   private timer: ReturnType<typeof setTimeout> | null = null
+  private poll: ReturnType<typeof setTimeout> | null = null
 
   constructor(private host: RtxHost) {}
 
@@ -83,6 +94,7 @@ export class RtxQuality {
   async start() {
     const s = this.host.settings()
     this.refining = false
+    this.moving()
     await this.host.set({ ...quality(s), ...interactive(this.host.raster()) }).catch((e) => console.warn('[rtx]', e))
     for (const [name, value] of Object.entries(OPTIONAL)) await this.host.set({ [name]: value }).catch(() => console.warn(`[rtx] this renderer build has no ${name}`))
     this.schedule()
@@ -92,6 +104,7 @@ export class RtxQuality {
   applySettings() {
     if (!this.host.rtx()) return
     this.refining = false
+    this.moving()
     void this.host.set({ ...quality(this.host.settings()), ...interactive(this.host.raster()) }).catch((e) => console.warn('[rtx]', e))
     this.schedule()
   }
@@ -102,6 +115,7 @@ export class RtxQuality {
     this.schedule()
     if (!this.refining) return
     this.refining = false
+    this.moving()
     void this.host.set(interactive(this.host.raster())).catch((e) => console.warn('[rtx]', e))
   }
 
@@ -109,6 +123,31 @@ export class RtxQuality {
     if (this.timer) clearTimeout(this.timer)
     this.timer = null
     this.refining = false
+    this.stopPolling()
+    this.host.phase(null)
+  }
+
+  private moving() {
+    this.stopPolling()
+    this.host.phase('moving')
+  }
+
+  private stopPolling() {
+    if (this.poll) clearTimeout(this.poll)
+    this.poll = null
+  }
+
+  /** Asks the renderer, once a second while it refines, whether the still is done. */
+  private watch() {
+    this.stopPolling()
+    this.poll = setTimeout(async () => {
+      this.poll = null
+      if (!this.refining) return
+      const s = await this.host.status().catch(() => null)
+      if (!this.refining) return
+      if (s && !s.refining) this.host.phase('done')
+      else this.watch()
+    }, STATUS_MS)
   }
 
   private schedule(delayMs = REFINE_DELAY_MS) {
@@ -125,9 +164,16 @@ export class RtxQuality {
     // a playing clip changes every frame; look again later
     if (this.host.playing()) return this.schedule(1000)
     this.refining = true
-    await this.host.set(refining(s, this.host.raster())).catch((e) => {
-      console.warn('[rtx]', e)
-      this.refining = false
-    })
+    this.host.phase('refining')
+    const ok = await this.host.set(refining(s, this.host.raster())).then(
+      () => true,
+      (e) => {
+        console.warn('[rtx]', e)
+        this.refining = false
+        this.host.phase('moving')
+        return false
+      },
+    )
+    if (ok && this.refining) this.watch()
   }
 }

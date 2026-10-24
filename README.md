@@ -51,9 +51,10 @@ Opening a figure or model adds it to the scene; nothing is replaced. **New** emp
 
 - **Scene tab**: the props as an outliner. Click one to select it, double-click to rename it, use the
   eye to hide it. Drag a prop onto another to make it ride on it (a figure carrying a prop, a camera
-  following a car); drag it to the empty space below the list to detach it. Its place in the world
-  stays put either way. **Add** places a camera where the view is, or a point, spot or directional
-  light. **Duplicate** (Ctrl+D) and **Remove** (Delete) act on the selection.
+  following a car), or pick what it rides on in its **Rides on** menu; drop it on the row under the
+  list to detach it. Its place in the world stays put either way. **Add** places a camera where the view is, or a point, spot or directional
+  light. **Duplicate** (Ctrl+D) and **Remove** (Delete) act on the selection; there is no undo, so
+  removing a figure asks first.
 - **Moving props**: a click in the viewport selects the prop under the pointer and puts the gizmo on
   it. W, E and S switch it between move, rotate and scale, as the buttons over the viewport do. The
   Scene tab has the same values as numbers: position in metres, rotation in degrees about X, Y and Z,
@@ -75,10 +76,17 @@ a figure, where it came from, what it wears, every morph dial, the pose and mate
 model, its file and material edits; for a camera, its lens and lock; for a light, its settings. It
 also records the lighting (environment file, intensity, rotation, background, sun), exposure and
 tone mapping, the free view and the camera looked through, the render options and the render mode.
-**Load scene…**, **Open** and drag-drop read it back in place of the scene there is. Files are
-referred to by path (a DAZ figure also by its library-relative path), so a scene opens on another
-machine only when its content sits in the same places. Ctrl+Shift+S saves a scene. Scene files from
-before the scene of props (one figure, version 1) are no longer read.
+**Load scene…**, **Open** and drag-drop read it back in place of the scene there is, after asking
+when the scene has something in it. Files are referred to by path (a DAZ figure also by its
+library-relative path), so a scene opens on another machine only when its content sits in the same
+places. Ctrl+Shift+S saves again into the scene's own file (the one it was opened from or last
+saved to); the toolbar shows that file and a dot while there are changes it doesn't have. Scene
+files from before the scene of props (one figure, version 1) are no longer read.
+
+There is no undo, so the app guards the scene as a whole: closing the window with unsaved changes
+asks first, and while there are changes a copy is saved every minute as `autosave.fvscene` next to
+the settings. If the renderer stops unexpectedly, the app offers that copy once the renderer runs
+again. Press **?** (or F1) for the keyboard shortcuts.
 
 ## DAZ content
 

@@ -2,6 +2,7 @@
 // or a light, duplicate or remove the selected prop, look through a camera, and choose what the
 // gizmo does.
 
+import { ask } from '@tauri-apps/plugin-dialog'
 import { app } from '../state/app.svelte'
 import { native } from '../state/native.svelte'
 import type { LightType } from './props'
@@ -10,10 +11,11 @@ export type TransformMode = 'move' | 'rotate' | 'scale'
 
 const fail = (e: unknown) => app.notify(String((e as Error).message ?? e), 'error')
 
-/** A camera where the view is now, with the free view's lens. */
+/** A camera where the view is now, with the lens of the view in use: a camera's looked through, else the free view's. */
 export async function addCamera() {
+  const { focalLength, dof, fStop, focusMode, focusDistance } = app.lens
   try {
-    await native.cmd('prop.add', { kind: 'camera', camera: app.settings.camera })
+    await native.cmd('prop.add', { kind: 'camera', camera: { focalLength, dof, fStop, focusMode, focusDistance } })
   } catch (e) {
     fail(e)
   }
@@ -28,20 +30,31 @@ export async function addLight(type: LightType) {
   }
 }
 
+/** Duplicates the selected prop; a figure loads again, so a second press waits for the first (`app.duplicating`). */
 export async function duplicateSelected() {
   const id = native.selectedProp
-  if (!id) return
+  if (!id || app.duplicating) return
+  app.duplicating = true
   try {
     const answer = await native.cmd<{ job?: unknown }>('prop.duplicate', { prop: id })
     if (answer?.job !== undefined) await native.waitJob(answer.job)
   } catch (e) {
     fail(e)
+  } finally {
+    app.duplicating = false
   }
 }
 
+/**
+ * Removes the selected prop. There is no undo, so a figure (its dials, pose and wardrobe) is removed
+ * only once the user says so. What rides on it stays where it is in the world.
+ */
 export async function removeSelected() {
   const id = native.selectedProp
-  if (!id) return
+  const prop = native.prop(id)
+  if (!id || !prop) return
+  if (prop.kind === 'figure' && !(await ask(`Remove ${prop.name} from the scene? Its morphs, pose and clothing go with it, and this can't be undone.`, { title: 'Remove', kind: 'warning', okLabel: 'Remove' })))
+    return
   await native.cmd('prop.remove', { prop: id }).catch(fail)
 }
 

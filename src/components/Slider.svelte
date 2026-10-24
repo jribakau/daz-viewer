@@ -14,11 +14,14 @@
     disabled?: boolean
     oninput: (v: number) => void
     onchange?: (v: number) => void
-    /** Value a double click returns to; defaults to 0 for 0..n ranges. */
+    /** Value a double click on the slider returns to; without it a double click does nothing. */
     reset?: number
   }
 
   let { label, value, min = 0, max = 1, step = 0.01, digits = 2, title, unit = '', disabled = false, oninput, onchange, reset }: Props = $props()
+
+  // the reset gesture is said where the slider is, not left to be found
+  const tip = $derived(reset === undefined ? title : `${title ? `${title}. ` : ''}Double-click the slider to reset to ${reset.toFixed(digits)}${unit}`)
 
   // The number beside the slider is a text field: click it, type a value, Enter or leaving the
   // field applies it (clamped to the slider's range), Escape gives up. Arrow keys step it.
@@ -71,16 +74,27 @@
       field.blur()
     } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
       e.preventDefault()
-      // Shift steps ten times further
+      // Shift steps ten times further, from the number shown: the value the last step sent may not be back yet
       const by = step * (e.shiftKey ? 10 : 1) * (e.key === 'ArrowUp' ? 1 : -1)
-      const v = clamp(+(value + by).toFixed(10))
-      set(v)
+      const shown = editing ? Number(draft.trim().replace(',', '.')) : NaN
+      const v = clamp(+((Number.isFinite(shown) ? shown : value) + by).toFixed(10))
+      // a held key repeats: each step is an input, and the change (a bake, for some) comes on release
+      oninput(v)
+      stepped = v
       draft = v.toFixed(digits)
+    }
+  }
+
+  let stepped: number | null = null
+  function onkeyup(e: KeyboardEvent) {
+    if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && stepped !== null) {
+      onchange?.(stepped)
+      stepped = null
     }
   }
 </script>
 
-<label class="field" {title}>
+<label class="field" title={tip}>
   <span>{label}</span>
   <input
     type="range"
@@ -92,9 +106,8 @@
     oninput={(e) => oninput(+e.currentTarget.value)}
     onchange={(e) => onchange?.(+e.currentTarget.value)}
     ondblclick={() => {
-      // double click resets: to `reset` when given, else to 0 for 0..n ranges (morph workflow)
-      const to = reset ?? (min === 0 ? 0 : undefined)
-      if (to !== undefined) set(to)
+      // only to a value the panel names: 0 is no default for an opacity or a light's strength
+      if (reset !== undefined) set(reset)
     }}
   />
   <span class="num-wrap">
@@ -124,6 +137,7 @@
     oninput={(e) => (draft = e.currentTarget.value)}
     onblur={commit}
     {onkeydown}
+    {onkeyup}
   />
   {#if notice}<span class="notice" role="status">{notice}</span>{/if}
   </span>

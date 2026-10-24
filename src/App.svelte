@@ -9,9 +9,11 @@
   import { app } from './lib/state/app.svelte'
   import { library } from './lib/state/library.svelte'
   import { getSettings } from './lib/ipc'
+  import { guardScene } from './lib/sceneGuard'
 
   let ready = $state(false)
-  const SIDEBAR_MIN = 300
+  // below about 340 px a slider's track and the X, Y, Z fields get too narrow to use
+  const SIDEBAR_MIN = 340
   const SIDEBAR_MAX = 720
   const sidebarWidth = $derived(Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, app.settings.sidebarWidth)))
 
@@ -42,12 +44,13 @@
       Object.assign(app.raster, saved.raster)
     }
     ready = true
+    guardScene()
   })
 </script>
 
-<div class="shell">
+<div class="shell" style:--sidebar="{sidebarWidth}px">
   <Toolbar />
-  <main style:grid-template-columns="1fr {sidebarWidth}px" style:--sidebar="{sidebarWidth}px">
+  <main style:grid-template-columns="1fr {sidebarWidth}px">
     {#if ready}
       <Viewport />
     {:else}

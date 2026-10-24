@@ -131,7 +131,13 @@ async fn write_file(request: tauri::ipc::Request<'_>) -> Result<(), String> {
     let header = request.headers().get("path").ok_or("missing path header")?.to_str().map_err(|e| e.to_string())?;
     let path = percent_encoding::percent_decode_str(header).decode_utf8().map_err(|e| e.to_string())?.into_owned();
     let bytes = bytes.clone();
-    tauri::async_runtime::spawn_blocking(move || fs::write(&path, bytes).map_err(|e| format!("{path}: {e}")))
+    tauri::async_runtime::spawn_blocking(move || {
+        // the autosave goes next to the settings, whose folder may not exist yet
+        if let Some(parent) = Path::new(&path).parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        fs::write(&path, bytes).map_err(|e| format!("{path}: {e}"))
+    })
         .await
         .map_err(|e| e.to_string())?
 }

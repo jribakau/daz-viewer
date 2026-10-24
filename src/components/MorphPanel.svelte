@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte'
+  import { ask } from '@tauri-apps/plugin-dialog'
   import { app } from '../lib/state/app.svelte'
   import { morphUi } from '../lib/state/morphUi.svelte'
   import { morphRows, type MorphChannel } from '../lib/morphList'
@@ -113,11 +114,15 @@
     untrack(() => scroller?.scrollTo({ top: 0 }))
   })
 
-  /** The slider's tooltip; a morph a controller moves says where it is applied, past its own dial. */
-  function titleOf(name: string): string {
+  /**
+   * The slider's tooltip: its whole label (a long one is cut short beside the slider) and its name;
+   * a morph a controller moves says where it is applied, past its own dial.
+   */
+  function titleOf(name: string, label: string): string {
     const w = source?.weightOf(name) ?? 0
     const dial = source?.get(name) ?? 0
-    return Math.abs(w - dial) > 1e-4 ? `${name}: applied at ${w.toFixed(2)} with what drives it` : name
+    const what = label && label !== name ? `${label} (${name})` : name
+    return Math.abs(w - dial) > 1e-4 ? `${what}: applied at ${w.toFixed(2)} with what drives it` : what
   }
 
   // slider events arrive faster than frames: the newest value of each morph is applied once per frame
@@ -136,6 +141,7 @@
 <div bind:this={host}>
   {#if !source}
     <PanelTarget id={null} kinds={['figure']} />
+    <PanelTarget id={null} kinds={['figure']} />
     <div class="empty">No figure selected.<br /><span class="muted">Select a DAZ figure in the Scene tab or the viewport.</span></div>
   {:else if total.all === 0}
     <div class="empty">This model has no morph dials.</div>
@@ -148,7 +154,11 @@
         <button
           class="ghost"
           disabled={total.active === 0}
-          onclick={() => {
+          title="Every dial back to 0, the character's own shape included: the base figure"
+          onclick={async () => {
+            // there is no undo, and a character's shape is its dials: ask first
+            if (!(await ask(`Set all ${total.active} active morphs back to 0? The character's own shape goes too, back to the base figure. This can't be undone.`, { title: 'Reset morphs', kind: 'warning', okLabel: 'Reset' })))
+              return
             pending.discard()
             source?.resetAll()
             tick++
@@ -162,7 +172,7 @@
           {#if row.kind === 'group'}
             <h3>{row.group}</h3>
           {:else}
-            <Slider label={row.ch.label} title={titleOf(row.ch.name)} value={row.ch.value} min={row.ch.min} max={row.ch.max} oninput={(v) => set(row.ch.name, v)} />
+            <Slider label={row.ch.label} title={titleOf(row.ch.name, row.ch.label)} value={row.ch.value} min={row.ch.min} max={row.ch.max} reset={0} oninput={(v) => set(row.ch.name, v)} />
           {/if}
         </div>
       {/each}

@@ -11,7 +11,7 @@
   import { TABS, type AssetKind } from '../lib/libraryKinds'
   import { fitFromGeneration, fitLabel, fitsFromFolder, generationLabel } from '../lib/libraryFigures'
   import { pickFile, variantFile, type Item, type Product, type Variant } from '../lib/libraryProducts'
-import { pushRecent, resolveRecent } from '../lib/libraryRecent'
+  import { pushRecent, resolveRecent } from '../lib/libraryRecent'
   import CardGrid from './library/CardGrid.svelte'
   import ProductCard from './library/ProductCard.svelte'
   import ProductPage from './library/ProductPage.svelte'
@@ -187,6 +187,13 @@ import { pushRecent, resolveRecent } from '../lib/libraryRecent'
   const variantHit = (name: string) => terms.length > 0 && matchesTerms(name.toLowerCase(), terms)
 </script>
 
+<svelte:window
+  onkeydown={(e) => {
+    // the toolbar's keys skip text fields: Escape in the search box closes the Library here
+    if (e.key === 'Escape' && (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement)) close()
+  }}
+/>
+
 <div class="backdrop" role="presentation" onclick={(e) => e.target === e.currentTarget && close()}>
   <div class="panel" role="dialog" aria-label="Library">
     <header class="row">
@@ -290,6 +297,29 @@ import { pushRecent, resolveRecent } from '../lib/libraryRecent'
           </div>
         {/if}
 
+        {#if L.area === 'assets' && !product}
+          <!-- above every view of the assets: the search box stays while its results show, and the
+               source menu is there when a source is still empty -->
+          <div class="filters row">
+            <input type="search" placeholder="Search {plural(L.grid.length, 'product')}" bind:value={L.filter} />
+            <select aria-label="Source" value={scope} onchange={(e) => setScope(e.currentTarget.value as LibraryScope)}>
+              <option value="all">Everything</option>
+              <option value="installed">Installed</option>
+              <option value="daz">{dazRoot ? `DAZ library · ${folderName(dazRoot)}` : 'DAZ library (not set)'}</option>
+              {#if app.samples.length || app.hdris.length}<option value="samples">Samples</option>{/if}
+            </select>
+            {#if !L.figureFit && L.fitChoices.length}
+              <select bind:value={L.fitChoice} aria-label="Figure">
+                <option value="">Any figure</option>
+                {#each L.fitChoices as f (fitLabel(f))}
+                  <option value={fitLabel(f)}>{generationLabel(f)}</option>
+                {/each}
+              </select>
+            {/if}
+            {#if loading}<span class="spinner" title="Still loading"></span>{/if}
+          </div>
+        {/if}
+
         {#if L.area === 'recent'}
           {@const recent = resolveRecent(app.settings.libraryRecent, (rel) => L.index.byRel.get(rel.toLowerCase()))}
           <div class="detail">
@@ -337,26 +367,17 @@ import { pushRecent, resolveRecent } from '../lib/libraryRecent'
             <button class="link" onclick={() => setScope('installed')}>Installed</button>.
           </div>
         {:else if !L.grid.length}
-          <div class="empty">{loading ? 'Loading…' : 'Nothing here yet.'}</div>
+          {#if loading}
+            <div class="empty">Loading…</div>
+          {:else}
+            <div class="empty">
+              Nothing here yet.<br />
+              <span class="muted">Install product archives you downloaded, or choose the DAZ Studio content library you already have.</span><br />
+              <button class="primary" onclick={pickArchivesToInstall} disabled={install?.running}>Install archives…</button>
+              {#if !dazRoot}<button onclick={chooseLibraryRoot}>Choose DAZ library folder…</button>{/if}
+            </div>
+          {/if}
         {:else}
-          <div class="filters row">
-            <input type="search" placeholder="Search {plural(L.grid.length, 'product')}" bind:value={L.filter} />
-            <select aria-label="Source" value={scope} onchange={(e) => setScope(e.currentTarget.value as LibraryScope)}>
-              <option value="all">Everything</option>
-              <option value="installed">Installed</option>
-              <option value="daz">{dazRoot ? `DAZ library · ${folderName(dazRoot)}` : 'DAZ library (not set)'}</option>
-              {#if app.samples.length || app.hdris.length}<option value="samples">Samples</option>{/if}
-            </select>
-            {#if !L.figureFit && L.fitChoices.length}
-              <select bind:value={L.fitChoice} aria-label="Figure">
-                <option value="">Any figure</option>
-                {#each L.fitChoices as f (fitLabel(f))}
-                  <option value={fitLabel(f)}>{generationLabel(f)}</option>
-                {/each}
-              </select>
-            {/if}
-            {#if loading}<span class="spinner" title="Still loading"></span>{/if}
-          </div>
           {#if L.kind && L.subs.length}
             <div class="chips row" role="group" aria-label="Within {L.kind}">
               <button class="chip" class:on={L.sub === ''} onclick={() => (L.sub = '')}>All</button>
@@ -489,10 +510,9 @@ import { pushRecent, resolveRecent } from '../lib/libraryRecent'
 
   button.link { background: none; border: none; padding: 0; color: var(--warn); text-decoration: underline; }
   .filters input { flex: 1; }
-  .chips { flex-wrap: wrap; gap: 4px; }
   .chip { padding: 3px 9px; border-radius: 999px; font-size: 12px; }
-  .chip.on { background: var(--accent-2); border-color: var(--accent-2); color: white; }
   .util { display: flex; align-items: center; gap: 8px; margin: 10px 6px 4px; font-size: 12px; color: var(--muted); }
   .packages { margin-top: 8px; }
   .empty { padding: 40px 20px; text-align: center; line-height: 1.6; }
+  .empty button { margin: 10px 4px 0; }
 </style>

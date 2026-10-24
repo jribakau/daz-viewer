@@ -2,7 +2,7 @@
 // install products, save and load scenes, export. The renderer process owns the scene
 // (state/native.svelte.ts): opening a file asks it to load, and it reports progress as jobs.
 
-import { open, save } from '@tauri-apps/plugin-dialog'
+import { ask, open, save } from '@tauri-apps/plugin-dialog'
 import { invoke } from '@tauri-apps/api/core'
 import { app } from './state/app.svelte'
 import { native } from './state/native.svelte'
@@ -216,24 +216,51 @@ export async function chooseLibraryRoot() {
 
 // ------------------------------------------------------------ scene files
 
-/** Saves every prop with what it wears, dials, pose and edits, the lighting, view and render mode as a .fvscene file. */
-export async function saveScene() {
+/** Writes text to a file on disk (the Rust shell's write_file). */
+export async function writeTextFile(path: string, text: string) {
+  await invoke('write_file', new TextEncoder().encode(text), { headers: { path: encodeURIComponent(path) } })
+}
+
+/**
+ * Saves every prop with what it wears, dials, pose and edits, the lighting, view and render mode as a
+ * .fvscene file. Into the scene's own file once it has one (Ctrl+Shift+S); `as` asks where first
+ * (Save scene…), starting from that file.
+ */
+export async function saveScene(opts: { as?: boolean } = {}) {
   try {
+    // edits made while it saves are not in the file: the scene stays unsaved for them
+    const edits = native.editCount
     const scene = await nativeScene()
     if (!scene) return app.notify('The scene is empty: there is nothing to save.', 'warn')
-    const name = exportBaseName('scene')
-    const blob = new Blob([JSON.stringify(scene, null, 2)], { type: 'application/json' })
-    const saved = await saveBlob(blob, `${name}.${SCENE_EXTENSION}`, { name: 'Figure Viewer scene', extensions: [SCENE_EXTENSION] }, 'Save scene')
-    if (saved) app.notify(`Saved scene ${saved}`)
+    let path = opts.as ? null : app.scenePath
+    if (!path) {
+      const current = app.scenePath ? splitPath(app.scenePath) : null
+      const fileName = current?.name ?? `${exportBaseName('scene')}.${SCENE_EXTENSION}`
+      const dir = current?.dir ?? app.settings.lastDir
+      path = await save({ title: 'Save scene', defaultPath: dir ? `${dir}/${fileName}` : fileName, filters: [{ name: 'Figure Viewer scene', extensions: [SCENE_EXTENSION] }] })
+      if (!path) return
+    }
+    await writeTextFile(path, JSON.stringify(scene, null, 2))
+    app.scenePath = path
+    app.updateSettings({ lastDir: splitPath(path).dir })
+    if (native.editCount === edits) native.markSaved()
+    app.notify(`Saved scene ${splitPath(path).name}`)
   } catch (e) {
     app.notify(`Could not save the scene: ${(e as Error).message ?? e}`, 'error', 9000)
   }
 }
 
-/** Opens a .fvscene file in place of the scene: every prop and everything the file recorded about them. */
-export async function loadScene(path: string) {
+/**
+ * Opens a .fvscene file in place of the scene: every prop and everything the file recorded about
+ * them. `recovered`: an autosave, which stays unsaved and does not become the scene's own file.
+ */
+export async function loadScene(path: string, opts: { recovered?: boolean } = {}) {
   if (app.busy) return
   const { dir, name } = splitPath(path)
+  // it replaces the scene there is, as New does, and there is no undo: ask as New does
+  const unsaved = native.unsaved ? ' It has changes that were not saved.' : ''
+  if (native.props.length && !(await ask(`Open ${name} in place of the scene? Everything in the scene now is removed.${unsaved}`, { title: 'Open scene', kind: 'warning', okLabel: 'Open' })))
+    return
   app.busy = `Opening ${name}`
   try {
     const src = await FolderSource.mount(dir)
@@ -241,8 +268,15 @@ export async function loadScene(path: string) {
     if (!res.ok) throw new Error(`${res.status} ${res.statusText}`)
     const scene = parseScene(await res.text())
     await applyNativeScene(scene)
-    app.updateSettings({ lastDir: dir })
-    app.notify(`Loaded scene ${name}`)
+    if (opts.recovered) {
+      app.scenePath = null
+      app.notify('Opened the autosaved scene. Save it to keep it.')
+    } else {
+      app.scenePath = path
+      app.updateSettings({ lastDir: dir })
+      native.markSaved({ quiet: true })
+      app.notify(`Loaded scene ${name}`)
+    }
   } catch (e) {
     console.error(e)
     app.notify(`Could not load scene ${name}: ${(e as Error).message ?? e}`, 'error', 12000)
@@ -290,15 +324,6 @@ export function exportBaseName(fallback = 'render'): string {
 
 export function timestamp(): string {
   return new Date().toISOString().replace(/[:T]/g, '-').slice(0, 19)
-}
-
-/** Saves a blob through the native save dialog. Returns the saved file's name, or null when the dialog was cancelled. */
-export async function saveBlob(blob: Blob, fileName: string, filter: { name: string; extensions: string[] }, title = 'Save'): Promise<string | null> {
-  const path = await save({ title, defaultPath: app.settings.lastDir ? `${app.settings.lastDir}/${fileName}` : fileName, filters: [filter] })
-  if (!path) return null
-  const bytes = new Uint8Array(await blob.arrayBuffer())
-  await invoke('write_file', bytes, { headers: { path: encodeURIComponent(path) } })
-  return splitPath(path).name
 }
 
 /** Saves the renderer's frame as it is, at the viewport's size (Ctrl+S). */
