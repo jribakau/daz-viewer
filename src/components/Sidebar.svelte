@@ -29,9 +29,33 @@
     if (app.tab === 'animation' && !clips) app.tab = 'scene'
     if (app.tab === 'pose' && !posable) app.tab = 'scene'
   })
-  // in the Pose tab a click on the figure picks the nearest bone and shows the rotate gizmo
+  // In the Pose tab a click on the figure picks the nearest bone and shows the rotate gizmo.
+  // Sent only when that choice changes: every tab used to send it, and a command wakes RTX out of
+  // a settled refine even when the picture is the same.
+  let pickSent: 'bone' | 'mesh' | null = null
+  let pickGen = 0
+  // Bumped when a send fails, so the effect runs again. Capped so a renderer that keeps refusing
+  // does not retry forever.
+  let pickAttempt = $state(0)
   $effect(() => {
-    if (native.base) void native.cmd('view.set', { pick: app.tab === 'pose' ? 'bone' : 'mesh' }).catch(() => {})
+    const pick = app.tab === 'pose' ? 'bone' : 'mesh'
+    const base = native.base
+    const attempt = pickAttempt
+    if (!base) {
+      pickSent = null
+      return
+    }
+    if (pick === pickSent) return
+    const sent = pick
+    const gen = ++pickGen
+    void native.cmd('view.set', { pick: sent }, { touch: false }).then(
+      () => {
+        if (gen === pickGen) pickSent = sent
+      },
+      () => {
+        if (gen === pickGen && attempt < 2) pickAttempt = attempt + 1
+      },
+    )
   })
 
   const morphCount = $derived.by(() => {

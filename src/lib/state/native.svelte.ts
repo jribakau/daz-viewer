@@ -235,10 +235,14 @@ class NativeClient {
     await this.cmd('render.mode', { mode, skin: app.settings.rtxSkinMode })
   }
 
-  /** Runs a command; throws with the renderer's message when it fails. */
-  async cmd<T = Json>(name: string, args: Record<string, unknown> = {}): Promise<T> {
+  /**
+   * Runs a command; throws with the renderer's message when it fails.
+   * `touch: false` leaves a settled RTX view refining. Use it for a command that does not change
+   * the picture, such as which thing a click selects.
+   */
+  async cmd<T = Json>(name: string, args: Record<string, unknown> = {}, opts?: { touch?: boolean }): Promise<T> {
     if (!this.base) throw new Error('The renderer is not running')
-    if (!READS.has(name)) this.rtx.touch()
+    if (opts?.touch !== false && !READS.has(name)) this.rtx.touch()
     if (UNORDERED.has(name)) return this.send<T>(name, args)
     const next = this.chain.then(() => this.send<T>(name, args))
     this.chain = next.catch(() => {})
