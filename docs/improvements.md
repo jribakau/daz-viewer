@@ -26,18 +26,21 @@ Effort: **S** = hours, **M** = a day or two, **L** = multi-day.
 Left by the cutover and its 2026-10-24 review. None of the host code has run against a real DAZ
 library on the development machine; the user's visual checks are listed at the end of this section.
 
-- **Every wardrobe change reloads the whole scene** — S for visibility, M–L for wear and take-off.
-  *Checked:* `wear`, `wardrobe.remove` and `wardrobe.visible` all end in `rebuildScene`, which builds
-  the glTF again from the scene graph and hands it to `GltfRenderer::loadModel`: new vertex buffers,
-  every BLAS, the TLAS, the materials and the RTX pipeline's scene data. File-backed textures are
-  adopted rather than read again (see Done), but showing or hiding a jacket costs most of a load.
-  - Visibility needs no rebuild: hide the item's render nodes (instance mask or the node's visible
-    flag) and leave the scene alone.
-  - Wear and take-off: the renderer already has an append merge (`eMergeAppend`, built for the old
-    bridge's `vk_gltf_add_scene`) that keeps textures and reads only the item's. An incremental mode
-    would build buffers and BLAS for the new primitives only, skin and morph buffers in
-    `AnimationVk` too, then rebuild the TLAS. A taken-off item could stay hidden until the next
-    rebuild, as `Node::removed` already keeps indices stable.
+- **Wearing an item reloads the whole scene** — L, measure first. *Checked 2026-10-24:* `wear`
+  ends in `rebuildScene`, which builds the glTF again from the scene graph and hands it to
+  `GltfRenderer::loadModel`: new vertex buffers, every BLAS, the TLAS, `AnimationVk`, the materials
+  and the RTX pipeline's scene data. File-backed textures are adopted rather than read again (see
+  Done). Showing, hiding and taking off no longer rebuild, except for a geograft (see Done).
+  - The append merge (`eMergeAppend`) is no shortcut: `SceneGpu::rebuild` destroys every BLAS and
+    the animation buffers in every mode, and `recreatePreservingTextures` rebuilds all the geometry.
+    It saves only texture work, which adoption already saves.
+  - An incremental wear needs new renderer code: vertex buffers and a BLAS for the new primitives
+    only, `AnimationVk`'s skin buffers grown, a parse that keeps the existing primitive ids (new
+    meshes are appended, as `appendSceneFile` relies on), and a merge of a sub-model whose skins
+    use the figure's bone nodes already in the scene as joints.
+  - First read the timings `rebuildScene` now logs (`[fv] rebuild`, with `buildGltf` and
+    `loadModel` nested) on a real figure, to see whether the glTF build and parse (tangents) or the
+    GPU side dominate.
   - Wears are serial (a merge grows the scene the next one reads); one rebuild covers all of a
     figure's add-ons.
 - **A figure loaded on a cold texture cache keeps its source images** — S–M. *Checked:* the load
@@ -294,6 +297,7 @@ still in use are kept.
 |---|---|---|
 | One renderer for figure, preview and RTX | The DAZ figure (loading, SubD, morphs, ERC formulas, posing, wardrobe and fitting, materials, dForce, GLB export) ported to a Vulkan-free C++ library (`figure/`) hosted in the renderer (`src/fv_*`); the rasterizer is the Real-time preview, the path tracer RTX, both streamed; the panels talk to it by id over loopback HTTP. Deleted the three.js viewer, the web path tracer and the GLB-export-plus-diff RTX bridge, which wrote every feature twice | Parity harness before the TS side was deleted: all seven cases (G9, Mirel, morphs and correctives under a pose, a pose preset) matched positions, normals, skin, bone matrices and morph weights. Native load 0.3–0.45 s per G9 case. P1 orbit and pose felt fast to the user |
 | Review leftovers after the cutover | dForce settles again after an edit to a mesh it just draped: the host flushes a frame's edits, reports them, then writes the drape and drains it on its own, so the echo set is gone. Stopping the renderer cuts off texture-server requests in flight (`TextureCalls`, httplib's `Client::stop`) instead of joining workers that wait on a cook. Imported glTF/OBJ models get the host sun (added through the scene editor, left out of the scene tree and of the exported file). A removed item leaves `LoadResult::morphs`. A material preset's whole node chain routes its surfaces (longest known suffix, then the innermost known node). Shape and property presets apply `name://<node>#<modifier>` dials (a geograft's), node `Visible` channels on worn items, and a property preset's material URLs. `pnpm rtx:build` is `pnpm renderer:build` | gtest: `Dforce.anEditToADrapedMeshSettlesAgain`, `Materials.APresetNodeChainNarrowsToTheLongestPartTheSceneHas`, `Presets.aShapeOrPropertyPresetReachesNamedNodesAndReportsVisibility`; the figure suites pass (42). `fv_parity` on the real library: G9 wearing Cai DenimShorts with "01 Undo Zipper Belt" applied its 4 item dials and the belt cutout on 2 surfaces (before, the cutout was ignored); G8F garments refit to G9 (see the footwear item). Not run in the app: shutdown during a cook, an import's sun, the export without it |
+| Show, hide and take off without a rebuild | `wardrobe.visible` sets `KHR_node_visibility` on the item's nodes in the renderer's scene (`SceneEditor::updateVisibility`: render nodes, TLAS, emitters); `wardrobe.remove` hides the item the same way, and the next rebuild (a wear, a load) leaves it out, so its buffers stay until then. A geograft gives the body its polygons back, an index change, so it still rebuilds. Hidden emitters no longer light the scene (`uploadEmissiveTriangles` kept hidden nodes) | `UpdateVisibilityHidesTheSubtreeAndRebuildsEmitters` test. Not seen running |
 | Reset DLSS history after a missed frame | `Dlss::evaluate` sets the reset bit when the drawn frame before it did not evaluate (`Resources::drawnFrameCount`): the accumulate-mode still, a renderer switch, a frame skipped by a pipeline compile, OptiX frames. Frames not drawn after `maxFrames` don't count, so with DLSS left on a move keeps the history | RTX 4080, shader ball, headless: without the reset the old seam is doubled and a screen-space grid sits on the ball; with it that frame is soft and the grid gone (mean difference 6.3/255). The same move with DLSS left on matches to 0.005/255 |
 | Motion vectors for deforming meshes | `PrevPositionsVk` keeps each deforming primitive's previous positions (copied in `snapshotPrevPositions` only when a writer ran the frame before), and `dlssPrevHitPos` interpolates the hit triangle's previous corners for the primary guide and the clear-glass replacement surface | The path tracer Slang and the renderer compile. Not seen running |
 | A stable alpha edge under DLSS | `stochasticOpacityU` uses `xxhash32` of the render node, the triangle and quantized barycentrics while `ePtUseDlss` is set, so camera and shadow rays agree on a cell and the pattern holds still; otherwise `rand(seed)`. Hashed alpha testing (Wyman and McGuire 2017) was tried and dropped: frizzy, grainy hair | Mirel: the lashes hold still while orbiting; the hair still shimmers (Open) |
