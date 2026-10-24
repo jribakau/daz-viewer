@@ -2,7 +2,7 @@
 // it recolors. These are the content types a real library holds, plus the bow suit's links.
 
 import { describe, expect, it } from 'vitest'
-import { place, productFolder, type FileInfo } from '../src/lib/libraryKinds'
+import { displayName, place, productFolder, type FileInfo } from '../src/lib/libraryKinds'
 
 const file = (rel: string, meta?: FileInfo['meta'], dufType?: string): FileInfo => ({
   rel,
@@ -32,7 +32,7 @@ describe('type tabs', () => {
     [file('People/Genesis 9/Clothing/Bow/Hat.duf', { contentType: 'Follower/Wardrobe/Headwear' }), 'headwear'],
     [file('People/Genesis 9/Clothing/Bow/Gloves.duf', { contentType: 'Follower/Wardrobe/Gloves' }), 'accessories'],
     [file('People/Genesis 9/Accessories/Bow/Necklace.duf', { contentType: 'Follower/Accessory/Neck' }), 'accessories'],
-    [file('People/Genesis 9/Props/Mug.duf', { contentType: 'Prop/Arm/Right/Hand' }), 'accessories'],
+    [file('People/Genesis 9/Props/Mug.duf', { contentType: 'Prop/Arm/Right/Hand' }), 'props', 'Hand-held'],
     [file('People/Genesis 9/Hair/Voss/Voss.duf', { contentType: 'Follower/Hair' }), 'hair'],
     [file('People/Genesis 9/Anatomy/Brows.duf', { contentType: 'Follower/Attachment/Head/Forehead/Eyebrows' }), 'body', 'Eyebrows'],
     [file('People/Genesis 9/Anatomy/Lashes.duf', { contentType: 'Follower/Attachment/Head/Face/Eyelashes' }), 'body', 'Eyelashes'],
@@ -66,6 +66,49 @@ describe('type tabs', () => {
     const reset = kindOf(file('People/Genesis 9/Poses/Reset.duf', { contentType: 'Preset/Pose', categories: ['/Default/Poses/Other/Reset'] }))
     expect(reset.isUtility).toBe(true)
     expect(kindOf(file('People/Genesis 8 Female/Clothing/Pretty3D/Set/Materials/BLS Set !Info.duf')).isUtility).toBe(true)
+  })
+
+  it('sorts the pieces a real library was putting in the wrong tab', () => {
+    const hair = file('People/Genesis 8 Female/Hair/FeSoul/FE Messy High Ponytail Hair/!!FE Messy High Ponytail Hair.duf', undefined, 'wearable')
+    expect(kindOf(hair).isUtility).toBe(false)
+    expect(kindOf(hair).kind).toBe('hair')
+    expect(displayName(hair.name)).toBe('FE Messy High Ponytail Hair')
+    const earrings = file('People/Genesis 9/Hair/FeSoul/FE Messy High Ponytail Hair/FE Messy High Ponytail Hair Left Earrings 01.duf', undefined, 'wearable')
+    expect(kindOf(earrings).kind).toBe('accessories')
+    expect(kindOf(file('People/Genesis 9/Accessories/esha/Exquisite Jewelry/ExJ ! Full Set.duf', undefined, 'wearable')).isUtility).toBe(false)
+    expect(kindOf(file('Animals/Millennium SubDragon/SubDragon LE.duf', { contentType: 'Actor' })).kind).toBe('props')
+    expect(kindOf(file('People/Genesis 9/Characters/Mirel.duf', { contentType: 'Actor' })).kind).toBe('characters')
+    expect(kindOf(file('Vehicles/PinkSlip/Mercury LXV/Mercury LXV.duf', { contentType: 'Actor' })).kind).toBe('props')
+    const phone = file('People/Genesis 9/3d sugar/text & chill/T&C 0 Wearable Left Hand.duf', {
+      contentType: 'Preset/Wearables',
+      categories: ['/Default/Props/Electrical'],
+    })
+    expect(kindOf(phone)).toMatchObject({ kind: 'props', sub: 'Hand-held' })
+    expect(kindOf(file('People/Genesis 9/Characters/morghana/MOR Astiza/MOR Astiza Eyebrows.duf', undefined, 'wearable'))).toMatchObject({
+      kind: 'body',
+      sub: 'Eyebrows',
+    })
+    expect(kindOf(file('People/Genesis 9/Characters/morghana/MOR Astiza/MOR Astiza.duf', undefined, 'character')).kind).toBe('characters')
+    // whole tokens: "Cobra" is not a bra, "What" is not a hat, "Chair" is not hair
+    expect(kindOf(file('People/Genesis 9/Clothing/Vendor/Cobra.duf', undefined, 'wearable')).kind).toBe('outfits')
+    expect(kindOf(file('People/Genesis 9/Clothing/Vendor/What.duf', undefined, 'wearable')).kind).toBe('outfits')
+    expect(kindOf(file('People/Genesis 9/Clothing/Vendor/Chair.duf', undefined, 'wearable')).kind).not.toBe('hair')
+    expect(kindOf(file('People/Genesis 9/Clothing/Vendor/Cobra Bra.duf', undefined, 'wearable')).kind).toBe('tops')
+    expect(kindOf(file('People/Genesis 9/Accessories/Vendor/Hat Pin.duf', undefined, 'wearable')).kind).toBe('accessories')
+  })
+
+  it('reads categories and the types the file declares', () => {
+    expect(kindOf(file('People/Genesis 9/Accessories/Ring.duf', { contentType: 'Follower/Wardrobe/Jewelry' })).kind).toBe('accessories')
+    expect(kindOf(file('People/Genesis 8 Female/Clothing/Moyu/Boots/Left.duf', { contentType: 'Prop/Leg/Left/Foot' })).kind).toBe('accessories')
+    expect(kindOf(file('People/Genesis 9/Characters/Ear.duf', { contentType: 'Prop/Head/Ear/Left' })).kind).toBe('accessories')
+    expect(kindOf(file('People/Genesis 9/Shapes/Smooth.duf', { contentType: 'Modifier/Shape' })).kind).toBe('shapes')
+    expect(kindOf(file('People/Genesis 9/Shapes/Smooth.duf', { contentType: 'Modifier/Smoothing' })).isUtility).toBe(true)
+    expect(kindOf(file('Scenes/Room.duf', { contentType: 'Scene/Subset' })).kind).toBe('scene')
+    expect(kindOf(file('People/Genesis 9/Clothing/Bow/Subset.duf', { contentType: 'Scene/Subset' })).kind).toBe('outfits')
+    expect(kindOf(file('Camera Presets/Close.duf', undefined, 'preset_camera'))).toMatchObject({ kind: 'scene', sub: 'Cameras' })
+    expect(kindOf(file('People/Genesis 9/Shapes/Bulge.duf', undefined, 'preset_dform')).isUtility).toBe(true)
+    expect(kindOf(file('Scene Builder/Starter Essentials/Barefoot Dancer Outfit.duf', { contentType: 'Preset/Wearables', categories: ['/Default/Scene Builder/Wardrobe'] })).kind).toBe('scene')
+    expect(kindOf(file('People/Genesis 9/Clothing/Bow/Shoes.duf', { contentType: 'Preset/Wearables', categories: ['/Default/Wardrobe/Footwear'] })).kind).toBe('shoes')
   })
 
   it('falls back to the type the file declares, then to its folders', () => {
@@ -155,6 +198,13 @@ describe('color presets', () => {
       file('People/Genesis 9/Hair/Voss/Materials/Voss Hair Blonde.duf', undefined, 'preset_material'),
     ]
     expect(productFolder(files[0].rel)).toBe(productFolder(files[2].rel))
+    expect(productFolder('People/Genesis 8/Clothing/priap/dForce GHoth Outfit G8/Iray Materials/GHoth/GHoth Skirt G8.duf')).toBe(
+      'people/genesis 8/clothing/priap/dforce ghoth outfit g8',
+    )
+    expect(productFolder('Materials/fesoul/fe messy high ponytail hair/dye colors/Red.duf')).toBe('materials/fesoul/fe messy high ponytail hair')
+    expect(productFolder('People/Genesis 9/Hair/FeSoul/FE Messy High Ponytail Hair/Earrings Colors/Gem.duf')).toBe(
+      'people/genesis 9/hair/fesoul/fe messy high ponytail hair',
+    )
     const placed = place(files)
     expect(placed[2].parent).toBe(0)
     expect(placed[4].parent).toBe(3)
