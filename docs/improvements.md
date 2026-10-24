@@ -140,23 +140,16 @@ decode and vsync not included; `scripts/pipeline-baseline.py`, [pipeline-roadmap
 §0): Real-time 73 ms median on a 4 ms GPU frame, a paused RTX moving view 53–59 ms, a converged RTX
 still 50 ms to a frame whose picture changed. (A first measurement of 32 ms from a still counted the
 stale re-encode of the unchanged image that a touch's quality drop used to trigger; fixed, see Done.)
+*After phase 3 (2026-10-24):* Real-time 41 ms (trials 22–50), RTX moving 56 ms, from a still 54 ms.
 
 ### Latency: the view following the mouse
 
-- **Readbacks are collected two frames late** — S–M, ~33 ms at 60 fps. *Checked 2026-10-24:*
-  `FrameStream::onRender` harvests a ring slot only when `getFrameCycleIndex()` comes round to it
-  again, and headless has two frames in flight (`createFrameSubmission(2)`), so a copy waits two
-  loop periods however early the GPU finished. The harvest memcpys 33 MB (4K RGBA) under `rawMutex`
-  on the application thread while the frame is recorded, so it also delays that frame's submit.
-  S: keep each slot's timeline value when its copy is recorded and `vkWaitSemaphores` on it in
-  `FrameStream::onUpdate`, with the pacing deadline as the timeout. M: the encoder thread waits and
-  reads the mapped buffer directly, with three or more slots and an "owned by the encoder" flag.
-- **Input and camera are taken before the GPU wait** — S, in `nvpro_core2`. *Checked:*
-  `nvapp::Application` calls every element's `onUpdate` (so `FvHost::onUpdate`: input, camera,
-  gizmo, the figure's pump) before `waitForFrameCompletion`, so a GPU-bound frame renders input up
-  to a frame old. In headless, take it after the wait. *Checked 2026-10-24:* it bites only when
-  the GPU is the bottleneck. When the stream paces the loop, input is already taken late:
-  `FrameStream` is added before `FvHost` (`main.cpp`), so its pacing sleep comes first.
+- **Readbacks: the encoder reads the mapped buffer itself** — M. The S half is done (see Done,
+  *Readbacks are collected as the GPU finishes them*): the copy is handed over as soon as the frame's
+  timeline value is reached. What remains is the 33 MB memcpy under `rawMutex` on the application
+  thread (a few ms at 4K, during what would be the pacing sleep when paced, on the critical path when
+  GPU-bound). M: the encoder thread waits on the timeline and reads the mapped buffer directly, with
+  three or more slots and an "owned by the encoder" flag so the slot is not re-recorded under it.
 - **JPEG encoding costs about a frame at 4K** — S to M. `encodeLoop` is one thread running
   `tj3Compress8` from RGBX. Options, cheapest first: a lower `streamQuality` while moving (app side,
   `interactive()` in `lib/native/rtx.ts`, RTX only today); RGB to YUV 4:2:0 on the GPU and
@@ -167,33 +160,26 @@ stale re-encode of the unchanged image that a touch's quality drop used to trigg
   (nvpro_core2) calls `vkDeviceWaitIdle`, and `PathTracer::onResize` recreates the DLSS feature and
   resets its history, the OptiX targets, the G-buffers and the readback ring. Blit the tonemapped
   image to a half-size image inside `FrameStream` and read that back instead.
-- **Three socket writes per frame, with Nagle on** — S. *Checked:* nothing calls `set_tcp_nodelay`.
-  Turn it on, and build the head, JPEG and tail as one buffer per client. Little gain is likely on
-  loopback.
-- **The pacing sleep may run at the default timer resolution** — S, *Not verified*.
-  `FrameStream::onUpdate` paces with `sleep_until`, and nothing on the headless path calls
-  `timeBeginPeriod` (nvapp does in its windowed `FramePacer` only). At 15.6 ms granularity the loop
-  would settle near 32 or 64 fps; the measured 4K 54 fps suggests something else in the process
-  raises it. Check `/stats` fps while orbiting; if it is off, `timeBeginPeriod(1)` in `onAttach`.
 
 ### Work done when nothing changes, and stalls
 
-- **An idle view still copies 33 MB 60 times a second** — S. `tonemap()`, the copy, the memcpy and a
-  full `memcmp` (*Checked:* `frame_stream.cpp`) run on an identical image: ~40% of a core and
-  ~4 GB/s of memory traffic beside the webview, in Real-time as much as in RTX. The renderer should
-  expose a counter that changes only when the image does; `FrameStream` skips the copy while it is
-  unchanged and re-encodes its last frame for the 4:4:4 re-send. *Checked 2026-10-24:* with no client
-  it still copies at 10 fps and encodes frames nobody reads (`copyFrame` doesn't look at
-  `clients`). It needs the newest-frame hand-off first (see above). *Measured 2026-10-24* (`scripts/pipeline-baseline.py`, Mirel dressed, 4K, RTX 4080): 15% of a core on a
-  converged RTX still and 19% on a static Real-time view, the loop at 57 iterations a second with
-  nothing encoded. Less than the ~40% estimated above.
+- **An idle view still copies 33 MB ten times a second** — S. Phase 3 slowed the loop to 10 fps
+  once nothing has drawn and no request has come in for half a second (see Done, *An idle loop runs
+  at 10 fps*); each idle frame still tonemaps, copies and compares the image, as the guard against a
+  change that reached the image without a draw or a request (a tonemapper parameter, the helper
+  lines). *Measured 2026-10-24:* 5% of a core on a converged RTX still and 8% on a static Real-time
+  view, from 16% and 20%. To go further the renderer would expose a counter that moves only when the
+  tonemapped image can differ (a draw, a denoise, a tonemapper or display-buffer change, the helpers,
+  a resize), and the stream would skip the copy while it stands still and sleep until a request. With
+  no client it still copies at 10 fps and encodes frames nobody reads (`copyFrame` doesn't look at
+  `clients`).
 - **Up to 499 unpaced frames after every interaction** — S. `isRefiningStill()` is
   `frameCount >= 1 && !accumulationComplete()` (since the merge the renderer counts samples:
   `accumulatedSamples >= maxSamples`, `ptMaxSamples`, which the app sends from `rtxMaxFrames`).
   Each pause runs the rest as fast as the GPU allows, in the DLSS refine mode too,
   where Ray Reconstruction stops improving after a few dozen frames. Don't count DLSS frames as
-  refining, or cap them. Once the frames run out, sleep on a condition variable that a command, an
-  input, a client or a resize wakes. *Checked 2026-10-24:* `isRefiningStill()` is also true for
+  refining, or cap them. *2026-10-24:* once the frames run out the loop now idles (see Done, *An
+  idle loop runs at 10 fps*), woken by any request. *Checked 2026-10-24:* `isRefiningStill()` is also true for
   DLSS frames once the camera stops, so the 500 ms before the app switches to the still run
   unpaced too, and `render.status.refining`, which Export waits on, can't tell them from
   accumulation.
@@ -541,6 +527,11 @@ still in use are kept.
 | Camera topic looked at once per 33 ms | `FvView::publishCamera` stamps its throttle before comparing, so an unchanged camera is built and compared 30 times a second instead of 60 | — |
 | Morph topic follows a version | `MorphSet::version()` moves when a dial's value or an applied weight changes; `publishMorphs` republishes on it, so a pose drag no longer walks every channel; the per-figure `touched` flag and its eleven writers are gone | `FigureMorphSet.VersionMovesOnlyWhenAValueOrAWeightChanges` |
 | Upstream merged (2026-10-24) | `vk_gltf_renderer` b66fdcf and `nvpro_core2` 471b5df take upstream's c1059f4, 75fd8cb and the CI commit: the OIDN denoiser, `AutoDenoiseSchedule`, the DLSS → OptiX/OIDN hand-off (`DenoiserHandoff`, `dlssHandoffSpp`), the sample loop as a runtime count, accumulation counted in samples (`ptMaxSamples`, `optixAutoDenoiseSpp`; the app's `rtx.ts` renamed), glTF 2.1 instance sets (`ExternalAssetPlacer`; our `mergeUnder` kept on top), `safeOffsetRay` with the hit's offset, `probeCameraMedium`, shadow rays that accept the first hit, `logPipelineStatistics`, `ptSeed`. Our scatter shadow rules, the thin preview flag and the shadow catcher re-applied on the restructured `getShadowTransmission`; `ePtScatterAsThin`/`ePtVolumeDiffuseExit` renumbered after upstream's flags. Protocol 3 | 506 renderer tests, the app's 135. `--tag phase2` against `phase1-rtx`, same scene and settings: the still before and after match (pooled 96×54 mean difference 0.1/255, face 0.25/255, max 6); a 64-sample still 4.0 → 2.5 s at 20.7 ms a frame (was 48.5); moving frame 22.1 → 23.9 ms GPU, 41 → 40 fps; input to frame 58 → 66 ms moving (trials 56–78), 50 → 54 from a still. *The look in the app not yet seen* |
+| Readbacks are collected as the GPU finishes them | Each ring slot keeps its frame's timeline value (`getFrameSignalSemaphore`); `FrameStream::onUpdate` waits for the slot the frame is about to record into (the application's own wait, moved before `FvHost` takes its input) and, while the loop would otherwise sleep, `vkWaitSemaphores` on the other copies with the pacing start as the timeout, handing each to the encoder as it completes, oldest first. The harvest on slot reuse in `onRender` stays as the fallback | `--tag phase3` against `phase2`, 4K: input to frame at the socket, Real-time 73 → 41 ms (trials 22–50), RTX moving 66 → 56 ms, from a still 54 → 54 ms (its wait is the renderer's variant swap) |
+| Input is taken after the GPU wait | Follows from the row above: the wait for the ring slot happens in `FrameStream::onUpdate`, which runs before `FvHost::onUpdate`, so the application's `waitForFrameCompletion` finds the frame already done | Part of the latency numbers above |
+| An idle loop runs at 10 fps | `FramePacer::idle`: nothing drawn (`GltfRenderer::drawnFrameCount`, `Resources::drawnFrameCount`) and no request for half a second, the loop paces to `idleFps` (10); the sleep is a condition variable any POST, `/size` or a `/stream` connection wakes at once (the server's pre-routing handler), and `/stats` reports `idle`. The rasterizer stops drawing after one frame unless DLSS is on (`updateFrameCounter`): its image is complete then, and before it drew until the sample cap (2000 by default) | RTX converged still 57 → 10 iterations a second, 16 → 5% of a core; Real-time static view 57 → 10, 20 → 8%. `FramePacing` tests (11) |
+| One socket write per frame | The MJPEG part's head, JPEG and tail go as one `sink.write`, with `set_tcp_nodelay` | Not separable from the latency numbers above |
+| The pacing sleep at 1 ms | `timeBeginPeriod(1)` for the life of the stream (Windows) | Not separable; the paced Real-time loop runs at 57 fps before and after |
 | Dial timing | `[fv-time] dial:` once a second while dials move: `MorphSet::setMany` per step and the `applyMesh` uploads per frame (`DialTiming`, fv_host.cpp) | Mirel dressed, full-body dial at 60 Hz: setMany 38–41 ms a step, applyMesh 15 ms a frame |
 | Shadow rays stop at the first opaque hit | `TraceShadow` traces with `RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH` in the ray-query, SER and non-SER paths: a `FORCE_OPAQUE` instance ends traversal where it is met instead of after a search for the closest. The non-SER path also skips closest-hit and reads `ShadowPayload::missed`, set in `rmissShadow`; `rchitShadow` and its stage are gone. Any-hit transmission through glass and skin is unchanged, and any committed hit already meant fully blocked, so the image should not change | The renderer and both path tracer variants compile. Not measured, not seen running |
 | Library reads what the files say | The installed library's `.duf` files are read whole once and kept by stamp in `library-meta.json` (version 2, metadata.rs `Depth::Body`): type, author, the `/data` files each refers to, the surfaces and nodes a material sets, and for a loadable no product describes the `presentation` of the asset it loads. A color links to the piece whose item folder it refers to (libraryTargets.ts), to the outfit's "!All" piece when it names several items, to the whole set when no piece loads them all; figure materials go to Skin by surface (Nails, Lips, Mouth, Eyes, Eyelashes); a wearable loading its own geometry beats metadata calling it a material. Every file says what decided its tab and every color how it was linked. Overrides in `assets/.installer/library-overrides.json`: move, attach, hide, favourite. The color tray is drawn, Other items show on a product page, search results wear, Rescan, grouped sidebar, vendor filter, promo images kept, plain-archive names cleaned. The dependency check reads the cache instead of every file. `pnpm library:index` rebuilds the index without the app | Installed library, 17,371 files, against the earlier baseline: colors on a piece 78% → 91%, whole-set colors 1,927 → 760 on 83 → 38 products, Other items 1 → 0, Outfits catch-all cards 351 → 205; 4,888 colors linked by item folder. First full read 3.5 s on 16 threads, then 0.3 s; dependency check 0.27 s from the cache. `buildLibrary` about 330 ms. Not seen in the app |

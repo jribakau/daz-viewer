@@ -133,28 +133,28 @@ Done when both path-tracer variants build and embed, the renderer's tests pass, 
 same scene before and after the merge match by eye, skin above all: the first two hold, the
 numbers say the third does, your eye decides.
 
-## 3. Latency and idle work — S–M
+## 3. Latency and idle work — done 2026-10-24
 
-The stream, from the GPU to the socket, and the size of the moving view.
+The stream, from the GPU to the socket. In the Done table of improvements.md: *Readbacks are
+collected as the GPU finishes them*, *Input is taken after the GPU wait*, *An idle loop runs at
+10 fps*, *One socket write per frame*, *The pacing sleep at 1 ms*. Measured after (`--tag phase3`
+and `phase3-raster` against `phase2`, 4K): input to frame at the socket, Real-time 73 → 41 ms,
+RTX moving 66 → 56 ms, from a still 54 ms both times (that one waits on the renderer's variant
+swap, phase 4); a converged RTX still 57 → 10 loop iterations a second and 16 → 5% of a core, a
+static Real-time view 57 → 10 and 20 → 8%. What needs your eye in the app: a static view staying
+responsive, the first frame after an idle (a click, a wheel notch, a slider in the Render or
+Lighting tabs) arriving without a hitch, and the Real-time view showing every scene and lighting
+change although the rasterizer now draws only when something is dirty.
 
-- *DLSS Ray Reconstruction at native input is most of a moving frame*: input size Optimal was
-  measured before phase 1 (see the baseline's "Input size Optimal" line); what remains is
-  *"Half size while moving" must not go through `/size`* as the blit, if the look at Optimal is not
-  acceptable or the frame is still DLSS-bound. Judge the look while orbiting by eye before keeping
-  either.
-- *Readbacks are collected two frames late*: the S variant first (wait on the timeline in
-  `onUpdate`).
-- *Input and camera are taken before the GPU wait*.
-- *Three socket writes per frame, with Nagle on*.
-- *An idle view still copies 33 MB 60 times a second*: needs the newest-frame hand-off from phase
-  1.
-- *Up to 499 unpaced frames after every interaction*: sleep when the frames run out.
-- *The pacing sleep may run at the default timer resolution*: check `/stats` first.
-- *JPEG encoding costs about a frame at 4K*: measured 9–11 ms while moving, not the limit in
-  either view; leave it unless a smaller moving view changes that.
+Left open, with their entries: *Readbacks: the encoder reads the mapped buffer itself* (the
+memcpy, M); *An idle view still copies 33 MB ten times a second* (an image counter in the
+renderer, so the loop can sleep until a request); the DLSS frames counted as refining, in *Up to
+499 unpaced frames after every interaction* (phase 4, with the hand-off); *"Half size while
+moving" must not go through `/size`* if the look at DLSS input size Optimal is not acceptable
+(judge by eye); *JPEG encoding costs about a frame at 4K*, 9–11 ms while moving, not the limit.
 
 Done when the drag-to-encoded time has dropped by about the two frames the readback costs, and an
-idle view uses next to no CPU.
+idle view uses next to no CPU: 32 ms off the Real-time latency, 5–8% of a core idle.
 
 ## 4. The renderer owns the RTX policy — M
 

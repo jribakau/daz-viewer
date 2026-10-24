@@ -430,7 +430,9 @@ def sample_stats(r, proc, seconds):
     cpu = proc.cpu_percent(None)
     return {"renderedPerS": round((b["rendered"] - a["rendered"]) / dt, 1), "encodedPerS": round((b["encoded"] - a["encoded"]) / dt, 1),
             "sentPerS": round((b["sent"] - a["sent"]) / dt, 1), "clientFramesPerS": round((len(r.frames_since(0)) - f0) / dt, 1),
-            "fps": round(b["fps"], 1), "encodeMs": round(b["encodeMs"], 2), "cpuPercentOfOneCore": round(cpu, 0), "width": b["width"], "height": b["height"]}
+            "fps": round(b["fps"], 1), "encodeMs": round(b["encodeMs"], 2), "cpuPercentOfOneCore": round(cpu, 0), "width": b["width"], "height": b["height"],
+            # the loop slowed to its idle rate (nothing drew, nothing came in); renderers before 2026-10-24 have no such field
+            "idle": b.get("idle")}
 
 
 def measure_while(r, proc, driver, timers, seconds):
