@@ -7,7 +7,7 @@ import { assetPackages, missingAssetDeps, scanLibrary, FolderSource, type AssetP
 import { getAssetsDir, contentDirs } from '../actions'
 import { searchTerms } from '../libraryText'
 import { SUBS, TABS, type AssetKind } from '../libraryKinds'
-import { suits, type Fit } from '../libraryFigures'
+import { fitLabel, suits, type Fit } from '../libraryFigures'
 import {
   buildLibrary,
   categoryCounts as countCategories,
@@ -64,6 +64,8 @@ class LibraryStore {
   otherFigures = $state(false)
   /** The loaded figure. Null shows every figure; the window sets it when a figure is on screen. */
   figureFit = $state<Fit | null>(null)
+  /** Without a figure loaded: '' is any figure, otherwise a `fitLabel`. */
+  fitChoice = $state('')
   /** Which figure the list last took its fit from, so it is set once per loaded figure. */
   dressed: string | null = null
 
@@ -112,15 +114,29 @@ class LibraryStore {
     })
   })
 
+  /** The generations present in this source, for the figure select used when nothing is loaded. */
+  fitChoices = $derived.by(() => {
+    const seen = new Map<string, Fit>()
+    for (const product of this.scoped) {
+      if (product.addOnOf) continue
+      for (const fit of product.fits) {
+        const key = fitLabel(fit)
+        if (!seen.has(key)) seen.set(key, fit)
+      }
+    }
+    return [...seen.values()]
+  })
+
   /** Source, utilities and figure, before the category narrows it. Add-ons stay out of the grids. */
   listed = $derived.by(() => {
     const figure = this.figureFit
-    const others = this.otherFigures
+    const chosen = !figure && this.fitChoice ? this.fitChoices.find((f) => fitLabel(f) === this.fitChoice) : undefined
+    const want = figure && !this.otherFigures ? figure : chosen
     return this.scoped.filter((p) => {
       if (p.addOnOf) return false
       if (!this.showUtilities && p.kinds.every((k) => k === 'utilities') && !p.colors.length) return false
-      if (!figure || others) return true
-      return !p.fits.length || p.fits.some((f) => suits([f], figure))
+      if (!want) return true
+      return !p.fits.length || p.fits.some((f) => suits([f], want))
     })
   })
 

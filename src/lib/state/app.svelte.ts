@@ -41,8 +41,6 @@ class AppState {
   assetsVersion = $state(0)
   samples = $state<{ name: string; path: string }[]>([])
   hdris = $state<{ name: string; path: string }[]>([])
-  /** The library folder of the figure last opened ("Genesis 9" for People/Genesis 9/...), for the Library's first view. */
-  figureFolder = $state('')
 
   private noticeId = 0
   private saveTimer: ReturnType<typeof setTimeout> | null = null

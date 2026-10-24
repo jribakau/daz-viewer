@@ -9,7 +9,7 @@
   import { baseProductFor, productsFor } from '../lib/products'
   import { matchesTerms, searchTerms } from '../lib/libraryText'
   import { TABS, type AssetKind } from '../lib/libraryKinds'
-  import { fitFromGeneration, fitsFromFolder, generationLabel } from '../lib/libraryFigures'
+  import { fitFromGeneration, fitLabel, fitsFromFolder, generationLabel } from '../lib/libraryFigures'
   import { pickFile, variantFile, type Item, type Product, type Variant } from '../lib/libraryProducts'
   import CardGrid from './library/CardGrid.svelte'
   import ProductCard from './library/ProductCard.svelte'
@@ -66,12 +66,14 @@
         if (L.dressed) {
           L.dressed = null
           L.figureFit = null
+          L.fitChoice = ''
         }
         return
       }
       if (L.dressed === id) return
       L.dressed = id
       L.otherFigures = false
+      L.fitChoice = ''
       L.figureFit = (generation && fitFromGeneration(generation)) || (source ? (fitsFromFolder(source)[0] ?? null) : null)
     })
   })
@@ -307,6 +309,14 @@
               <option value="daz">{dazRoot ? `DAZ library · ${folderName(dazRoot)}` : 'DAZ library (not set)'}</option>
               {#if app.samples.length || app.hdris.length}<option value="samples">Samples</option>{/if}
             </select>
+            {#if !L.figureFit && L.fitChoices.length}
+              <select bind:value={L.fitChoice} aria-label="Figure">
+                <option value="">Any figure</option>
+                {#each L.fitChoices as f (fitLabel(f))}
+                  <option value={fitLabel(f)}>{generationLabel(f)}</option>
+                {/each}
+              </select>
+            {/if}
             {#if loading}<span class="spinner" title="Still loading"></span>{/if}
           </div>
           {#if L.kind && L.subs.length}

@@ -94,12 +94,6 @@ export interface OpenOptions {
   replace?: boolean
 }
 
-/** The library folder a DAZ figure's clothing lives under, e.g. "Genesis 9" for People/Genesis 9/... */
-function figureFolderOf(path: string): string {
-  const m = /(?:^|\/)People\/([^/]+)\//i.exec(path.replace(/\\/g, '/'))
-  return m ? m[1] : ''
-}
-
 /** Whether a worn item is the one at `rel`: a second click on it takes it off, as in DAZ Studio. */
 function wornItemFor(rel: string): string | null {
   const items = (native.topics.wardrobe as { items?: Record<string, { rel?: string }> } | undefined)?.items ?? {}
@@ -119,8 +113,6 @@ async function nativeLoad(args: { path: string } | { rel: string }, opts: OpenOp
         return
       }
     }
-    const folder = figureFolderOf(where)
-    if (folder) app.figureFolder = folder
     await native.cmd('load', { ...args, ...(opts.replace ? { replace: true } : {}) })
   } catch (e) {
     app.notify(String((e as Error).message ?? e), 'error')
