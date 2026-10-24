@@ -7,13 +7,16 @@
   import { uninstallAsset, extOf, type AssetPackage } from '../lib/ipc'
   import { loadLibraryItem, loadPath, chooseLibraryRoot, pickArchivesToInstall, pickFolderToInstall, assetsChanged } from '../lib/actions'
   import { baseProductFor, productsFor } from '../lib/products'
-  import { fitColumns, gridWindow } from './virtualGrid'
+  import { fitColumns, placedWindow, rowTop } from './virtualGrid'
   import { matchesTerms, searchTerms } from '../lib/libraryText'
+  import { SUBS, TABS, type AssetKind } from '../lib/libraryKinds'
 
   // The grid renders only the rows in view (virtualGrid.ts): a DAZ library lists tens of thousands
   // of items. Its columns are set here rather than by CSS auto-fill, so both agree on the count.
   const CARD_MIN = 120
   const GAP = 10
+  /** The color tray inserted under the open card's row. */
+  const TRAY = 96
 
   let showMissing = $state(false)
 
@@ -28,12 +31,13 @@
   const pkg = $derived(scope.startsWith('pkg:') ? (L.packages.find((p) => `pkg:${p.id}` === scope) ?? null) : null)
   const dazRoot = $derived(app.settings.dazLibraryRoot)
 
+  // color presets hang off the piece they recolor, so the grid lists cards
   const scoped = $derived.by(() => {
-    const all = L.entries
+    const all = L.cards
     if (scope === 'all') return all
-    if (scope === 'installed') return all.filter((e) => e.kind === 'installed')
-    if (scope === 'daz') return all.filter((e) => e.kind === 'daz')
-    if (scope === 'samples') return all.filter((e) => e.kind === 'sample')
+    if (scope === 'installed') return all.filter((e) => e.source === 'installed')
+    if (scope === 'daz') return all.filter((e) => e.source === 'daz')
+    if (scope === 'samples') return all.filter((e) => e.source === 'sample')
     return all.filter((e) => e.pkg === pkg)
   })
 
@@ -47,17 +51,28 @@
   )
 
   const figures = $derived([...new Set(scoped.map((e) => e.figure).filter(Boolean))].sort())
-  const categories = $derived.by(() => {
+  const terms = $derived(searchTerms(L.filter))
+  const searched = (e: Entry) => !terms.length || matchesTerms(e.haystack, terms) || e.variants.some((v) => matchesTerms(v.haystack, terms))
+  const tabCounts = $derived.by(() => {
     const counts = new Map<string, number>()
-    for (const e of scoped) if (!L.figure || e.figure === L.figure) counts.set(e.category, (counts.get(e.category) ?? 0) + 1)
-    return [...counts].sort((a, b) => a[0].localeCompare(b[0]))
+    for (const e of scoped) {
+      if ((L.figure && e.figure !== L.figure) || (!L.showUtilities && e.isUtility)) continue
+      counts.set(e.kind, (counts.get(e.kind) ?? 0) + 1)
+    }
+    return counts
   })
+  const tabs = $derived(TABS.filter((t) => (t.id === 'utilities' ? L.showUtilities : true) && (tabCounts.get(t.id) ?? 0) > 0))
+  const allCount = $derived([...tabCounts.values()].reduce((n, c) => n + c, 0))
 
-  const shown = $derived.by(() => {
-    // every word must match, wherever it is: "voss hair g9" finds Voss's hair for Genesis 9
-    const terms = searchTerms(L.filter)
-    return scoped.filter((e) => (!L.figure || e.figure === L.figure) && (!L.category || e.category === L.category) && matchesTerms(e.haystack, terms))
+  // the open tab, before the sub-chip narrows it, so every chip keeps its count
+  const inTab = $derived(scoped.filter((e) => (!L.figure || e.figure === L.figure) && (L.showUtilities || !e.isUtility) && (!L.kind || e.kind === L.kind) && searched(e)))
+  const subs = $derived.by(() => {
+    const counts = new Map<string, number>()
+    for (const e of inTab) if (e.sub) counts.set(e.sub, (counts.get(e.sub) ?? 0) + 1)
+    const order = (L.kind && SUBS[L.kind as AssetKind]) || []
+    return [...counts].sort((a, b) => (order.indexOf(a[0]) < 0 ? 99 : order.indexOf(a[0])) - (order.indexOf(b[0]) < 0 ? 99 : order.indexOf(b[0])) || a[0].localeCompare(b[0]))
   })
+  const shown = $derived(L.sub ? inTab.filter((e) => e.sub === L.sub) : inTab)
 
   let scroller = $state<HTMLElement>()
   let grid = $state<HTMLElement>()
@@ -68,9 +83,20 @@
   let top = $state(0)
   let viewHeight = $state(0)
   const columns = $derived(fitColumns(gridWidth, CARD_MIN, GAP))
-  // until a card has been measured: square thumbnails plus about two lines of text
-  const estimate = $derived((gridWidth - (columns - 1) * GAP) / columns + 70 + GAP)
-  const win = $derived(gridWindow(shown.length, columns, pitch || estimate, top, viewHeight))
+  // until a card has been measured: square thumbnail, two lines of text, and the swatch row
+  const estimate = $derived((gridWidth - (columns - 1) * GAP) / columns + 96 + GAP)
+  const rowPitch = $derived(pitch || estimate)
+  const openIndex = $derived(shown.findIndex((e) => e.key === L.openKey))
+  const openCard = $derived(openIndex >= 0 ? shown[openIndex] : null)
+  const tray = $derived(openCard && openCard.variants.length ? { afterRow: Math.floor(openIndex / columns), height: TRAY } : undefined)
+  const win = $derived(placedWindow(shown.length, columns, rowPitch, top, viewHeight, tray))
+
+  /** Cards are positioned, so a tray can sit under one row and push the rows below it down. */
+  function cardStyle(index: number): string {
+    const col = index % columns
+    const width = `((100% - ${(columns - 1) * GAP}px) / ${columns})`
+    return `top:${rowTop(Math.floor(index / columns), rowPitch, tray)}px;left:calc(${col} * (${width} + ${GAP}px));width:calc(${width})`
+  }
 
   function measure() {
     if (!scroller || !grid) return
@@ -99,7 +125,7 @@
 
   // a new search or filter starts at the top of its results
   $effect(() => {
-    void [L.filter, L.figure, L.category, scope]
+    void [L.filter, L.figure, L.kind, L.sub, scope, L.area]
     untrack(() => scroller?.scrollTo({ top: 0 }))
   })
 
@@ -112,7 +138,8 @@
   $effect(() => {
     if (loading) return
     if (L.figure && !figures.includes(L.figure)) L.figure = ''
-    if (L.category && !categories.some(([c]) => c === L.category)) L.category = ''
+    if (L.sub && !subs.some(([s]) => s === L.sub)) L.sub = ''
+    if (!L.showUtilities && L.kind === 'utilities') L.kind = ''
   })
 
   /** Missing base figures across the packages in view, with the product that provides each. */
@@ -134,7 +161,14 @@
 
   function setScope(s: LibraryScope) {
     app.libraryScope = s
+    L.area = 'assets'
     showMissing = false
+  }
+
+  function showKind(kind: string) {
+    L.area = 'assets'
+    L.kind = kind
+    L.sub = ''
   }
 
   // the figure being dressed (one with a skeleton): its clothing, hair and anatomy are what the list shows first
@@ -155,14 +189,35 @@
     return new Set(Object.values(items).map((i) => i.rel?.toLowerCase()).filter(Boolean))
   })
 
-  async function pick(e: Entry, ev?: MouseEvent) {
-    app.libraryOpen = false
-    if (e.kind === 'sample') return loadPath(e.path)
-    // the loader explains missing files itself; this just says it up front for the whole package
+  function warnMissing(e: Entry) {
     const bases = e.pkg ? productsFor(L.missing[e.pkg.id] ?? []) : []
     if (bases.length) app.notify(`${e.pkg!.name} needs ${bases.join(' and ')}, which isn't installed`, 'warn', 8000)
+  }
+
+  async function pick(e: Entry, ev?: MouseEvent) {
+    // a piece with colors stays open, so one of them can be chosen; anything else closes
+    if (e.variants.length && !ev?.shiftKey) L.openKey = e.key
+    else app.libraryOpen = false
+    if (e.source === 'sample') return loadPath(e.path)
+    warnMissing(e)
     // Shift+click opens it on its own instead of putting it on the figure
     await loadLibraryItem(e.path, { replace: !!ev?.shiftKey })
+  }
+
+  /** Wears the piece when it isn't on yet, then applies the color. The wear finishes first, or the color has nothing to land on. */
+  async function applySwatch(card: Entry, variant: Entry, ev: MouseEvent) {
+    ev.stopPropagation()
+    app.libraryOpen = false
+    warnMissing(card)
+    try {
+      if (!worn.has(card.path.toLowerCase())) {
+        const answer = await native.cmd<{ job?: number }>('load', { rel: card.path })
+        if (answer?.job !== undefined) await native.waitJob(answer.job)
+      }
+      await loadLibraryItem(variant.path)
+    } catch (e) {
+      app.notify(`Could not apply ${variant.name}: ${(e as Error).message ?? e}`, 'error', 8000)
+    }
   }
 
   async function uninstall(p: AssetPackage) {
@@ -182,7 +237,8 @@
   const plural = (n: number, word: string) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`
   const fmtDate = (iso: string) => (iso ? new Date(iso).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : '')
   const folderName = (path: string) => path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() ?? path
-  const sourceOf = (e: Entry) => e.pkg?.name ?? (e.kind === 'daz' ? 'DAZ library' : 'Samples')
+  const sourceOf = (e: Entry) => e.pkg?.name ?? (e.source === 'daz' ? 'DAZ library' : 'Samples')
+  const variantHit = (v: Entry) => terms.length > 0 && matchesTerms(v.haystack, terms)
   const close = () => (app.libraryOpen = false)
   const install = $derived(app.install)
 </script>
@@ -199,52 +255,28 @@
 
     <div class="body">
       <aside>
-        <button class="src" class:on={scope === 'all'} onclick={() => setScope('all')}>
-          <span class="sname">Everything</span>
-          <span class="count muted">{L.entries.length.toLocaleString()}</span>
+        <button class="src" class:on={L.area === 'assets' && L.kind === ''} onclick={() => showKind('')}>
+          <span class="sname">All</span>
+          <span class="count muted">{allCount.toLocaleString()}</span>
         </button>
-        <button class="src" class:on={scope === 'daz'} onclick={() => setScope('daz')} title={dazRoot ?? 'Choose your DAZ content library folder'}>
-          <span class="sname">DAZ library</span>
-          {#if !dazRoot}
-            <span class="count muted">not set</span>
-          {:else if L.dazLoading}
-            <span class="spinner" aria-label="Scanning"></span>
-          {:else}
-            <span class="count muted">{L.counts.daz.toLocaleString()}</span>
-          {/if}
-        </button>
-        {#if L.counts.sample}
-          <button class="src" class:on={scope === 'samples'} onclick={() => setScope('samples')}>
-            <span class="sname">Samples</span>
-            <span class="count muted">{L.counts.sample}</span>
+        {#each tabs as t (t.id)}
+          <button class="src" class:on={L.area === 'assets' && L.kind === t.id} onclick={() => showKind(t.id)}>
+            <span class="sname">{t.label}</span>
+            <span class="count muted">{(tabCounts.get(t.id) ?? 0).toLocaleString()}</span>
           </button>
-        {/if}
-
-        <div class="heading">Installed</div>
-        <button class="src" class:on={scope === 'installed'} onclick={() => setScope('installed')}>
-          <span class="sname">All packages</span>
+        {/each}
+        <label class="util">
+          <input type="checkbox" bind:checked={L.showUtilities} />
+          Show utilities
+        </label>
+        <button class="src packages" class:on={L.area === 'packages'} onclick={() => (L.area = 'packages')}>
+          <span class="sname">Packages</span>
           {#if L.installedLoading && !L.packages.length}
             <span class="spinner" aria-label="Loading"></span>
           {:else}
             <span class="count muted">{L.packages.length}</span>
           {/if}
         </button>
-        {#each L.packages as p (p.id)}
-          <button class="pkg" class:on={scope === `pkg:${p.id}`} onclick={() => setScope(`pkg:${p.id}`)} title={p.source}>
-            {#if p.image}
-              <img class="pimg" src={L.assetUrl(p.image)} alt="" loading="lazy" />
-            {:else}
-              <div class="pimg">{p.name.slice(0, 2)}</div>
-            {/if}
-            <div class="ptext">
-              <span class="pname">{p.name}</span>
-              <span class="muted small">
-                {plural(p.items.length, 'item')}
-                {#if L.missing[p.id]?.length}<span class="warn-dot" title="Needs content that isn't installed">●</span>{/if}
-              </span>
-            </div>
-          </button>
-        {/each}
       </aside>
 
       <section bind:this={scroller}>
@@ -275,7 +307,12 @@
         {/if}
 
         <div class="detail">
-          {#if pkg}
+          {#if L.area === 'packages'}
+            <div class="dtext">
+              <h3>Packages</h3>
+              <span class="muted small path" title={L.assetsDir}>{plural(L.packages.length, 'package')} in {L.assetsDir || 'the assets folder'}. Choose one to browse it by type.</span>
+            </div>
+          {:else if pkg}
             {#if pkg.image}<img src={L.assetUrl(pkg.image)} alt="" />{/if}
             <div class="dtext">
               <h3>{pkg.name}</h3>
@@ -314,7 +351,7 @@
           <div class="banner info">
             <b>Dressing {wardrobe.name}.</b>
             Clothing, hair, anatomy and props go on the figure, fitted to its shape and pose; click a worn item again to take it off.
-            Material, shape and pose presets apply to whatever they were made for. <span class="muted">Shift+click opens an item on its own.</span>
+            A piece's colors are the swatches on its card. <span class="muted">Shift+click opens an item on its own.</span>
           </div>
         {/if}
         {#each errors as err (err)}
@@ -337,7 +374,37 @@
           </div>
         {/if}
 
-        {#if scope === 'daz' && !dazRoot}
+        {#if L.area === 'packages'}
+          {#if !L.packages.length}
+            <div class="empty">
+              {#if L.installedLoading}
+                Loading…
+              {:else}
+                <b>No packages installed yet.</b><br />
+                Press <b>Install archives…</b> or drop .zip, .rar or .7z product archives onto the window.
+              {/if}
+            </div>
+          {:else}
+            <div class="packages-list">
+              {#each L.packages as p (p.id)}
+                <button class="pkg" class:on={scope === `pkg:${p.id}`} onclick={() => setScope(`pkg:${p.id}`)} title={p.source}>
+                  {#if p.image}
+                    <img class="pimg" src={L.assetUrl(p.image)} alt="" loading="lazy" />
+                  {:else}
+                    <div class="pimg">{p.name.slice(0, 2)}</div>
+                  {/if}
+                  <div class="ptext">
+                    <span class="pname">{p.name}</span>
+                    <span class="muted small">
+                      {plural(p.items.length, 'item')} · {plural(p.fileCount, 'file')}
+                      {#if L.missing[p.id]?.length}<span class="warn-dot" title="Needs content that isn't installed">●</span>{/if}
+                    </span>
+                  </div>
+                </button>
+              {/each}
+            </div>
+          {/if}
+        {:else if scope === 'daz' && !dazRoot}
           <div class="empty">
             Choose your DAZ Studio content library: the folder that contains <b>data</b>, <b>People</b> and <b>Runtime</b>.<br />
             Its figures, clothing, hair and poses show up here alongside installed packages, and DAZ files resolve against it.<br />
@@ -369,7 +436,18 @@
           {/if}
         {:else}
           <div class="filters row">
-            <input type="search" placeholder="Search {plural(scoped.length, 'item')}" bind:value={L.filter} />
+            <input type="search" placeholder="Search {plural(L.kind ? (tabCounts.get(L.kind) ?? 0) : allCount, 'item')}" bind:value={L.filter} />
+            <select
+              aria-label="Source"
+              value={scope}
+              onchange={(e) => setScope(e.currentTarget.value as LibraryScope)}
+            >
+              <option value="all">Everything</option>
+              <option value="installed">Installed</option>
+              <option value="daz">{dazRoot ? 'DAZ library' : 'DAZ library (not set)'}</option>
+              {#if L.counts.sample}<option value="samples">Samples</option>{/if}
+              {#if pkg}<option value={scope}>{pkg.name}</option>{/if}
+            </select>
             {#if figures.length > 1}
               <select bind:value={L.figure} aria-label="Figure">
                 <option value="">All figures</option>
@@ -378,35 +456,52 @@
             {/if}
             {#if loading}<span class="spinner" title="Still loading"></span>{/if}
           </div>
-          <div class="chips row" role="group" aria-label="Category">
-            <button class="chip" class:on={L.category === ''} onclick={() => (L.category = '')}>All</button>
-            {#each categories as [c, n] (c)}
-              <button class="chip" class:on={L.category === c} onclick={() => (L.category = c)}>{c} <span class="muted">{n.toLocaleString()}</span></button>
-            {/each}
-          </div>
-          <div
-            class="grid"
-            bind:this={grid}
-            style:grid-template-columns="repeat({columns}, minmax(0, 1fr))"
-            style:gap="{GAP}px"
-            style:padding-top="{win.before}px"
-            style:padding-bottom="{win.after}px"
-          >
-            {#each shown.slice(win.start, win.end) as e (e.key)}
-              <button class="item" class:worn={worn.has(e.path.toLowerCase())} onclick={(ev) => pick(e, ev)} title={`${e.name}
+          {#if L.kind && subs.length}
+            <div class="chips row" role="group" aria-label="Within {L.kind}">
+              <button class="chip" class:on={L.sub === ''} onclick={() => (L.sub = '')}>All</button>
+              {#each subs as [s, n] (s)}
+                <button class="chip" class:on={L.sub === s} onclick={() => (L.sub = s)}>{s} <span class="muted">{n.toLocaleString()}</span></button>
+              {/each}
+            </div>
+          {/if}
+          <div class="grid" bind:this={grid} style:height="{win.span}px">
+            {#each shown.slice(win.start, win.end) as e, i (e.key)}
+              <div class="item" class:worn={worn.has(e.path.toLowerCase())} class:open={e.key === L.openKey} style={cardStyle(win.start + i)}>
+                <button class="main" onclick={(ev) => pick(e, ev)} title={`${e.name}
 ${sourceOf(e)}
-${e.path}`}>
-                {#if worn.has(e.path.toLowerCase())}<span class="badge">Wearing</span>{/if}
-                {#if e.thumb}
-                  <img src={e.thumb} alt="" loading="lazy" decoding="async" />
-                {:else}
-                  <div class="noimg">{extOf(e.path).toUpperCase()}</div>
-                {/if}
-                <span class="name">{e.name}</span>
-                <span class="cat muted">{e.label}</span>
-              </button>
+${e.path}${e.variants.length ? `\n${e.variants.length} colors` : ''}`}>
+                  {#if worn.has(e.path.toLowerCase())}<span class="badge">Wearing</span>{/if}
+                  {#if e.thumb}
+                    <img src={e.thumb} alt="" loading="lazy" decoding="async" />
+                  {:else}
+                    <div class="noimg">{extOf(e.path).toUpperCase()}</div>
+                  {/if}
+                  <span class="name">{e.name}</span>
+                  <span class="cat muted">{e.label}</span>
+                </button>
+                <div class="swatches">
+                  {#each e.variants.slice(0, 5) as v (v.key)}
+                    <button class="dot" class:hit={variantHit(v)} title={v.name} onclick={(ev) => applySwatch(e, v, ev)}>
+                      {#if v.thumb}<img src={v.thumb} alt="" loading="lazy" />{:else}<i></i>{/if}
+                    </button>
+                  {/each}
+                  {#if e.variants.length > 5}
+                    <button class="more" title="All colors" onclick={(ev) => { ev.stopPropagation(); L.openKey = e.key }}>+{e.variants.length - 5}</button>
+                  {/if}
+                </div>
+              </div>
             {/each}
-            {#if !shown.length}<p class="muted">Nothing matches.</p>{/if}
+            {#if openCard && tray}
+              <div class="tray" style:top="{rowTop(tray.afterRow, rowPitch) + rowPitch - GAP}px">
+                {#each openCard.variants as v (v.key)}
+                  <button class="swatch" class:hit={variantHit(v)} onclick={(ev) => applySwatch(openCard, v, ev)} title={v.name}>
+                    {#if v.thumb}<img src={v.thumb} alt="" />{:else}<i></i>{/if}
+                    <span>{v.name}</span>
+                  </button>
+                {/each}
+              </div>
+            {/if}
+            {#if !shown.length}<p class="muted none">Nothing matches.</p>{/if}
           </div>
         {/if}
       </section>
@@ -464,15 +559,6 @@ ${e.path}`}>
     display: grid;
     gap: 2px;
     align-content: start;
-  }
-
-  .heading {
-    margin: 12px 6px 4px;
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    color: var(--muted);
   }
 
   .src,
@@ -706,22 +792,139 @@ ${e.path}`}>
     color: rgb(255 255 255 / 0.75);
   }
 
-  .grid {
+  .util {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 10px 6px 4px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+
+  .packages {
+    margin-top: 8px;
+  }
+
+  .packages-list {
     display: grid;
-    align-content: start;
+    gap: 4px;
+  }
+
+  .grid {
+    position: relative;
   }
 
   .item {
+    position: absolute;
+    display: grid;
+    gap: 4px;
+  }
+
+  .main {
     position: relative;
     display: grid;
     gap: 4px;
     padding: 6px;
     text-align: left;
     white-space: normal;
+    background: transparent;
+    border-color: transparent;
   }
 
-  .item.worn {
+  .item.open .main,
+  .item:hover .main {
+    border-color: var(--line);
+  }
+
+  .item.worn .main {
     border-color: var(--accent);
+  }
+
+  .swatches {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 22px;
+    padding: 0 6px;
+  }
+
+  .dot,
+  .swatch i,
+  .dot i {
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    padding: 0;
+    overflow: hidden;
+    flex: none;
+  }
+
+  .dot img,
+  .swatch img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+
+  .dot.hit,
+  .swatch.hit {
+    outline: 2px solid var(--accent);
+  }
+
+  .more {
+    padding: 0 4px;
+    font-size: 11px;
+    color: var(--muted);
+    background: none;
+    border: none;
+  }
+
+  .tray {
+    position: absolute;
+    left: 0;
+    right: 0;
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+    padding: 6px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--bg);
+  }
+
+  .swatch {
+    display: grid;
+    justify-items: center;
+    gap: 3px;
+    width: 72px;
+    flex: none;
+    padding: 4px;
+    background: transparent;
+    text-align: center;
+  }
+
+  .swatch img,
+  .swatch i {
+    width: 48px;
+    height: 48px;
+    border-radius: 4px;
+  }
+
+  .swatch span {
+    font-size: 10px;
+    line-height: 1.2;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .none {
+    position: absolute;
+    top: 0;
   }
 
   .badge {
@@ -735,7 +938,7 @@ ${e.path}`}>
     color: #fff;
   }
 
-  .item img,
+  .main img,
   .noimg {
     width: 100%;
     aspect-ratio: 1;

@@ -16,6 +16,7 @@
 
   // drag the sidebar's left edge to resize it; the width is saved with the settings
   function startResize(e: PointerEvent) {
+    e.preventDefault()
     const handle = e.currentTarget as HTMLElement
     handle.setPointerCapture(e.pointerId)
     const startX = e.clientX
@@ -67,6 +68,13 @@
     display: grid;
     grid-template-rows: auto 1fr;
     height: 100%;
+    /* a drag, such as resizing the sidebar, must not highlight labels along the way */
+    user-select: none;
+  }
+
+  .shell :global(input),
+  .shell :global(textarea) {
+    user-select: text;
   }
 
   main {

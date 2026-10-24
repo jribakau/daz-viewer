@@ -3,7 +3,7 @@
 // as all its rows.
 
 import { describe, expect, it } from 'vitest'
-import { fitColumns, gridWindow } from '../../src/components/virtualGrid'
+import { fitColumns, gridWindow, placedWindow, rowTop } from '../../src/components/virtualGrid'
 
 describe('virtual grid', () => {
   it('fits columns as repeat(auto-fill, minmax(min, 1fr)) does', () => {
@@ -48,6 +48,21 @@ describe('virtual grid', () => {
       // and not much more: the overscan either side
       expect(shownRows).toBeLessThanOrEqual(Math.ceil(height / pitch) + 1 + 4)
     }
+  })
+
+  it('shifts rows below a tray and still covers the viewport', () => {
+    const tray = { afterRow: 2, height: 40 }
+    expect(rowTop(2, 100, tray)).toBe(200)
+    expect(rowTop(3, 100, tray)).toBe(340)
+    const w = placedWindow(20, 4, 100, 0, 250, tray)
+    expect(w.span).toBe(5 * 100 + 40)
+    expect(w.start).toBe(0)
+    // 250px of viewport plus two rows of overscan reaches past the tray
+    expect(w.end).toBeGreaterThan(8)
+    // scrolled just below the tray: the first rows are skipped, and the padding math agrees
+    const below = placedWindow(20, 4, 100, 340, 100, tray)
+    expect(below.start).toBeLessThanOrEqual(12)
+    expect(rowTop(below.start / 4, 100, tray)).toBeLessThanOrEqual(340)
   })
 
   it('renders everything until a row has been measured, and nothing for an empty list', () => {

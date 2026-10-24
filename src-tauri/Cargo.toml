@@ -43,6 +43,11 @@ strip = true
 
 [profile.dev]
 opt-level = 1
+# "off" disables the thin local LTO rustc otherwise runs whenever
+# opt-level > 0. That pass emits a cross-codegen-unit call to an
+# LLVM helper inside copy_within and then drops the defining object,
+# which link.exe reports as LNK2019 (unresolved anon.*.llvm.*).
+lto = "off"
 
 [profile.dev.package."*"]
 opt-level = 2

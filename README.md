@@ -57,10 +57,10 @@ by the earlier TypeScript viewer open too; their Scene-tab node transforms are n
 ## DAZ content
 
 1. Install *Genesis 9 Starter Essentials* (free) with DAZ Central or Daz Install Manager.
-2. In the app, press **Library**, select **DAZ library** and choose the library folder. It is the folder that contains `data`, `People` and `Runtime`.
+2. In the app, press **Library**, choose **DAZ library** in the source menu and choose the library folder. It is the folder that contains `data`, `People` and `Runtime`.
 3. Pick a figure or character from the grid.
 
-The **Library** window is one browser for everything: installed packages, the DAZ library folder and the samples, in a single grid with the same search, figure filter and category chips. The sidebar narrows it to one source or one package. Items that are both installed and in the DAZ library folder are listed once.
+The **Library** window is one browser for everything: installed packages, the DAZ library folder and the samples. The sidebar sorts it by type (Characters, Tops, Hair, Poses, and so on) instead of by folder, using the product metadata DAZ installs in `Runtime/Support`. A color or material preset is a swatch on the piece it recolors rather than its own card: the card shows a few, and clicking it opens the rest. Clicking a swatch puts the piece on the figure, when it isn't already, and applies the color. Scripts, shaders, reset poses and readmes stay hidden until **Show utilities**. The source menu narrows the grid to installed packages, the DAZ library or the samples, and **Packages** lists installed products, uninstalls them, and warns when a base figure is missing. Items that are both installed and in the DAZ library folder are listed once.
 
 ### Installing product archives
 

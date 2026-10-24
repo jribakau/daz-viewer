@@ -121,14 +121,34 @@ export interface DirEntry {
   size: number
 }
 
-export interface LibraryItem {
+/** What a library file's product metadata (Runtime/Support/*.dsx) says it is. */
+export interface AssetMeta {
+  /** e.g. "Follower/Wardrobe/Shirt", "Preset/Materials/MDL". */
+  contentType?: string
+  categories?: string[]
+  /** What it applies to; for a material preset, the item it recolors. */
+  compatibilities?: string[]
+  /** The name other assets use for this one in their compatibilities. */
+  compatibilityBase?: string
+  product?: string
+  artist?: string
+}
+
+/** What is known about a .duf beyond its path: its product metadata or, without any, its declared type. */
+export interface Described {
+  meta?: AssetMeta
+  /** `asset_info.type`, e.g. "wearable", "preset_material". */
+  dufType?: string
+}
+
+export interface LibraryItem extends Described {
   rel: string
   name: string
   thumb: string | null
   category: string
 }
 
-export interface AssetItem {
+export interface AssetItem extends Described {
   /** Path relative to the assets library, forward slashes. */
   rel: string
   name: string

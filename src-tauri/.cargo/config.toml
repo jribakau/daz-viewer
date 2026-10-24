@@ -1,0 +1,5 @@
+# The machine outliner, which opt-level 1 turns on, emits a function the MSVC linker never
+# receives when this crate is built as a cdylib: LNK2019 on an `anon.*.llvm.*` symbol referenced
+# from `slice::copy_within`. `tauri dev` builds that cdylib. The outliner stays off here.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-Cllvm-args=-enable-machine-outliner=never"]

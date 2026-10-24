@@ -3,11 +3,12 @@
 // the window doesn't rescan a large DAZ library, and the search and filters stay as they were left.
 
 import { app } from './app.svelte'
-import { assetPackages, missingAssetDeps, scanLibrary, extOf, FolderSource, type AssetPackage } from '../ipc'
+import { assetPackages, missingAssetDeps, scanLibrary, extOf, FolderSource, type AssetMeta, type AssetPackage } from '../ipc'
 import { getAssetsDir, contentDirs } from '../actions'
 import { mergeSorted } from '../libraryText'
+import { place, type AssetKind } from '../libraryKinds'
 
-export type EntryKind = 'installed' | 'daz' | 'sample'
+export type EntrySource = 'installed' | 'daz' | 'sample'
 
 /** Which part of the library the window shows: everything, all installed packages, one package, a folder. */
 export type LibraryScope = 'all' | 'installed' | `pkg:${string}` | 'daz' | 'samples'
@@ -15,7 +16,8 @@ export type LibraryScope = 'all' | 'installed' | `pkg:${string}` | 'daz' | 'samp
 export interface Entry {
   /** Unique across sources. */
   key: string
-  kind: EntryKind
+  /** Where the file was found. */
+  source: EntrySource
   /** Content-relative path for installed and DAZ library items; an absolute path for samples. */
   path: string
   name: string
@@ -25,7 +27,7 @@ export interface Entry {
   pkg: AssetPackage | null
   /** e.g. "Genesis 8 Female"; empty outside People/. */
   figure: string
-  /** e.g. "Characters", "Clothing", "Hair", "Poses". */
+  /** Folder category, e.g. "Clothing". Kept for the card subtitle and the search. */
   category: string
   /** Product folder under the category, e.g. "Voss Hair". */
   group: string
@@ -33,6 +35,18 @@ export interface Entry {
   label: string
   /** Lowercased text the search matches. */
   haystack: string
+  /** The type tab it belongs on. */
+  kind: AssetKind
+  /** Chip within that tab. */
+  sub: string
+  /** A script, shader, reset pose or readme, hidden until asked for. */
+  isUtility: boolean
+  /** Color and material presets of this piece. */
+  variants: Entry[]
+  /** The piece this preset recolors, when it is a swatch rather than its own card. */
+  parent?: Entry
+  meta?: AssetMeta
+  dufType?: string
 }
 
 /** The assets folder's path inside `root` as a lowercase prefix ("daz/"), or null when it isn't inside. */
@@ -60,12 +74,27 @@ function describe(rel: string): Pick<Entry, 'figure' | 'category' | 'group' | 'l
   return { figure, category, group, label }
 }
 
-function contentEntry(kind: EntryKind, rel: string, name: string, thumb: string | null, pkg: AssetPackage | null): Entry {
+function contentEntry(source: EntrySource, rel: string, name: string, thumb: string | null, pkg: AssetPackage | null, meta?: AssetMeta, dufType?: string): Entry {
   const d = describe(rel)
   // what the search matches: the name, where it sits in the library (product, figure, category,
-  // path) and the package it came from
-  const haystack = [name, d.group, d.figure, d.category, rel, pkg?.name].filter(Boolean).join('\n').toLowerCase()
-  return { key: `${kind}:${pkg?.id ?? ''}:${rel}`, kind, path: rel, name, thumb, pkg, ...d, haystack }
+  // path), the package it came from, and the product metadata's own names
+  const haystack = [name, d.group, d.figure, d.category, rel, pkg?.name, meta?.product, meta?.artist, meta?.contentType].filter(Boolean).join('\n').toLowerCase()
+  return {
+    key: `${source}:${pkg?.id ?? ''}:${rel}`,
+    source,
+    path: rel,
+    name,
+    thumb,
+    pkg,
+    ...d,
+    haystack,
+    kind: 'other',
+    sub: '',
+    isUtility: false,
+    variants: [],
+    meta,
+    dufType,
+  }
 }
 
 /** A sample model or HDRI; `name` is its path under samples/, e.g. "khronos/DamagedHelmet.glb". */
@@ -76,7 +105,7 @@ function sampleEntry(name: string, path: string, category: string): Entry {
   const base = file.replace(/\.[^.]+$/, '')
   return {
     key: `sample:${path}`,
-    kind: 'sample',
+    source: 'sample',
     path,
     name: base,
     thumb: null,
@@ -86,13 +115,52 @@ function sampleEntry(name: string, path: string, category: string): Entry {
     group,
     label: [group, extOf(file).toUpperCase()].filter(Boolean).join(' · '),
     haystack: `${base}\n${group}\n${category}`.toLowerCase(),
+    kind: category === 'HDRIs' ? 'scene' : 'props',
+    sub: category === 'HDRIs' ? 'HDRIs' : 'Models',
+    isUtility: false,
+    variants: [],
   }
+}
+
+/**
+ * Fills in each file's tab and folds color presets under the piece they recolor. One pass over
+ * the merged list; the pieces and their presets may come from different sources.
+ */
+function linkEntries(entries: Entry[]) {
+  for (const e of entries) {
+    e.variants = []
+    e.parent = undefined
+  }
+  const content = entries.filter((e) => e.source !== 'sample')
+  const placed = place(content.map((e) => ({ rel: e.path, name: e.name, meta: e.meta, dufType: e.dufType })))
+  content.forEach((e, i) => {
+    e.kind = placed[i].kind
+    e.sub = placed[i].sub
+    e.isUtility = placed[i].isUtility
+  })
+  content.forEach((e, i) => {
+    const parent = placed[i].parent
+    if (parent === undefined) return
+    const card = content[parent]
+    e.parent = card
+    card.variants.push(e)
+  })
+  for (const e of content) e.variants.sort((a, b) => collator.compare(a.name, b.name))
 }
 
 class LibraryStore {
   filter = $state('')
   figure = $state('')
-  category = $state('')
+  /** The type tab, or '' for every type. */
+  kind = $state('')
+  /** The chip within `kind`, or '' for all of them. */
+  sub = $state('')
+  /** Scripts, shaders, reset poses and readmes. */
+  showUtilities = $state(false)
+  /** 'packages' is the install list; 'assets' is the type browser. */
+  area = $state<'assets' | 'packages'>('assets')
+  /** The card whose colors are open. Survives closing the window, so a color can be tried and the list reopened. */
+  openKey = $state('')
   /** The wardrobe the figure filter was last set for, so it's set once per loaded figure. */
   /** The figure the list last picked the folder for. */
   dressing: string | null = null
@@ -132,12 +200,17 @@ class LibraryStore {
   entries = $derived.by(() => {
     const installedRels = new Set(this.installedSorted.map((e) => e.path.toLowerCase()))
     const daz = this.dazSorted.filter((e) => !installedRels.has(e.path.toLowerCase()))
-    return mergeSorted([this.installedSorted, daz, this.samplesSorted], compareEntries)
+    const merged = mergeSorted([this.installedSorted, daz, this.samplesSorted], compareEntries)
+    linkEntries(merged)
+    return merged
   })
 
+  /** Cards only: color presets are on the piece they recolor, not cards of their own. */
+  cards = $derived(this.entries.filter((e) => !e.parent))
+
   counts = $derived.by(() => {
-    const out = { installed: 0, daz: 0, sample: 0 } satisfies Record<EntryKind, number>
-    for (const e of this.entries) out[e.kind]++
+    const out = { installed: 0, daz: 0, sample: 0 } satisfies Record<EntrySource, number>
+    for (const e of this.entries) out[e.source]++
     return out
   })
 
@@ -164,7 +237,7 @@ class LibraryStore {
       const packages = await assetPackages()
       if (token !== this.installedToken) return
       this.packages = packages
-      this.installed = packages.flatMap((p) => p.items.map((i) => contentEntry('installed', i.rel, i.name, i.thumb && src.url(i.thumb), p)))
+      this.installed = packages.flatMap((p) => p.items.map((i) => contentEntry('installed', i.rel, i.name, i.thumb && src.url(i.thumb), p, i.meta, i.dufType)))
       this.installedLoading = false
       // the dependency scan reads every .duf, so it fills in after the list shows
       const missing = await missingAssetDeps(await contentDirs())
@@ -199,7 +272,7 @@ class LibraryStore {
       const inside = assets ? assetsUnder(root, assets) : null
       const own = items.filter((i) => inside === null || !i.rel.toLowerCase().startsWith(inside))
       this.dazInAssets = items.length - own.length
-      this.daz = own.map((i) => contentEntry('daz', i.rel, i.name, i.thumb && src.url(i.thumb), null))
+      this.daz = own.map((i) => contentEntry('daz', i.rel, i.name, i.thumb && src.url(i.thumb), null, i.meta, i.dufType))
     } catch (e) {
       if (token !== this.dazToken) return
       this.daz = []

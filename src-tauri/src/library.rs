@@ -1,6 +1,7 @@
 //! Filesystem helpers: directory listing, texture indexing for DAZ FBX exports, and the
 //! DAZ content library scan for `.duf` files.
 
+use crate::metadata::{self, AssetMeta};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -44,6 +45,12 @@ pub struct LibraryItem {
     thumb: Option<String>,
     /// First two folders, e.g. "People/Genesis 9".
     category: String,
+    /// What its product's metadata says it is (metadata.rs).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    meta: Option<AssetMeta>,
+    /// The type the file declares, for files no product describes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    duf_type: Option<String>,
 }
 
 /// Lists user-facing `.duf` files. `data/` holds `.dsf` assets and is skipped, as are
@@ -52,7 +59,10 @@ pub struct LibraryItem {
 /// Folders are read in parallel (jwalk, on rayon's pool), and each file's thumbnail is looked up
 /// among the PNGs the walk saw rather than asked of the disk: three stats per `.duf` cost more than
 /// the walk on Windows. Thumbnail names match regardless of case, as on Windows and macOS.
-pub fn scan_library(root: &Path) -> Vec<LibraryItem> {
+///
+/// Each item carries what `root`'s product metadata or the file itself says it is; `cache` is
+/// where that is kept between scans (metadata.rs).
+pub fn scan_library(root: &Path, cache: Option<&Path>) -> Vec<LibraryItem> {
     let walker = walk(root).process_read_dir(|depth, _, _, children| {
         // `depth` is the folder being read; its children are one deeper
         let top = depth == Some(0);
@@ -88,7 +98,12 @@ pub fn scan_library(root: &Path) -> Vec<LibraryItem> {
             .and_then(|t| rel_string(root, t));
         let parts: Vec<&str> = rel.split('/').collect();
         let category = if parts.len() > 2 { parts[..2].join("/") } else if parts.len() == 2 { parts[0].to_string() } else { String::new() };
-        out.push(LibraryItem { rel, name, thumb, category });
+        out.push(LibraryItem { rel, name, thumb, category, meta: None, duf_type: None });
+    }
+    let rels: Vec<String> = out.iter().map(|i| i.rel.clone()).collect();
+    for (item, d) in out.iter_mut().zip(metadata::describe(root, &rels, cache)) {
+        item.meta = d.meta;
+        item.duf_type = d.duf_type;
     }
     out.sort_by(|a, b| a.category.cmp(&b.category).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
     out
@@ -109,12 +124,17 @@ mod tests {
         std::fs::write(root.join("People/Genesis 9/Genesis 9.duf.png"), b"").unwrap();
         std::fs::write(root.join("data/DAZ 3D/hidden.duf"), b"{}").unwrap();
         std::fs::write(root.join("Runtime/Textures/DAZ/G9/Body_D.JPG"), b"").unwrap();
+        // Runtime/ isn't listed, but its product metadata describes what is
+        std::fs::create_dir_all(root.join("Runtime/Support")).unwrap();
+        let dsx = r#"<ContentDBInstall><Products><Product VALUE="G9"><Assets><Asset VALUE="People/Genesis 9/Genesis 9.duf"><ContentType VALUE="Actor/Character"/></Asset></Assets></Product></Products></ContentDBInstall>"#;
+        std::fs::write(root.join("Runtime/Support/G9.dsx"), dsx).unwrap();
 
-        let items = scan_library(&root);
+        let items = scan_library(&root, None);
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].rel, "People/Genesis 9/Genesis 9.duf");
         assert_eq!(items[0].thumb.as_deref(), Some("People/Genesis 9/Genesis 9.duf.png"));
         assert_eq!(items[0].category, "People/Genesis 9");
+        assert_eq!(items[0].meta.as_ref().map(|m| m.content_type.as_str()), Some("Actor/Character"));
 
         // hidden folders and files, top-level data/ and Runtime/ in any case, but not a nested data/
         for d in [".hidden", "RUNTIME/Poses", "People/Genesis 9/data", "Props/Box"] {
@@ -128,7 +148,7 @@ mod tests {
         for f in ["Props/Box/Box.duf", "Props/Box/Box.duf.png", "Props/Box/Box.png", "Props/Box/Box.tip.png", "Props/Box/Lid.duf", "Props/Box/Lid.tip.png", "Props/Box/Cap.duf", "Props/Box/CAP.PNG"] {
             std::fs::write(root.join(f), b"").unwrap();
         }
-        let items = scan_library(&root);
+        let items = scan_library(&root, None);
         let found: Vec<(&str, Option<&str>)> = items.iter().map(|i| (i.rel.as_str(), i.thumb.as_deref())).collect();
         assert_eq!(
             found,

@@ -1,5 +1,6 @@
 pub mod installer;
 mod library;
+mod metadata;
 mod native;
 mod placement;
 mod protocol;
@@ -88,8 +89,9 @@ async fn list_dir(path: String) -> Result<Vec<library::DirEntry>, String> {
 }
 
 #[tauri::command]
-async fn scan_library(path: String) -> Result<Vec<library::LibraryItem>, String> {
-    tauri::async_runtime::spawn_blocking(move || library::scan_library(Path::new(&path))).await.map_err(|e| e.to_string())
+async fn scan_library(app: AppHandle, path: String) -> Result<Vec<library::LibraryItem>, String> {
+    let cache = meta_cache(&app);
+    tauri::async_runtime::spawn_blocking(move || library::scan_library(Path::new(&path), Some(&cache))).await.map_err(|e| e.to_string())
 }
 
 /// Writes a raw request body to the path in the percent-encoded `path` header (the path comes from
@@ -148,6 +150,11 @@ fn asset_store(app: &AppHandle) -> installer::Store {
     installer::Store::new(assets_root(app))
 }
 
+/// Where what each library file is (metadata.rs) is kept between scans.
+fn meta_cache(app: &AppHandle) -> PathBuf {
+    asset_store(app).cache().join("library-meta.json")
+}
+
 /// Held while an install or uninstall runs, so two can't interleave.
 #[derive(Default)]
 struct InstallLock(Mutex<()>);
@@ -171,6 +178,11 @@ struct AssetItem {
     rel: String,
     name: String,
     thumb: Option<String>,
+    /// What its product's metadata says it is, or the type the file declares (metadata.rs).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    meta: Option<metadata::AssetMeta>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    duf_type: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -203,7 +215,7 @@ fn package_view(p: installer::Package) -> PackageView {
             let stem = &rel[..rel.len() - 4];
             let thumb = find(format!("{rel}.png")).or_else(|| find(format!("{stem}.png"))).or_else(|| find(format!("{stem}.tip.png")));
             let name = stem.rsplit('/').next().unwrap_or(stem).to_string();
-            AssetItem { rel: rel.clone(), name, thumb }
+            AssetItem { rel: rel.clone(), name, thumb, meta: None, duf_type: None }
         })
         .collect();
     let image = p.files.iter().find(|f| {
@@ -225,7 +237,21 @@ fn package_view(p: installer::Package) -> PackageView {
 #[tauri::command]
 async fn assets_packages(app: AppHandle) -> Result<Vec<PackageView>, String> {
     let store = asset_store(&app);
-    tauri::async_runtime::spawn_blocking(move || store.list().into_iter().map(package_view).collect()).await.map_err(|e| e.to_string())
+    let cache = meta_cache(&app);
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut views: Vec<PackageView> = store.list().into_iter().map(package_view).collect();
+        // every package installs into the one library, whose Runtime/Support holds all their metadata
+        let rels: Vec<String> = views.iter().flat_map(|v| v.items.iter().map(|i| i.rel.clone())).collect();
+        let mut described = metadata::describe(&store.library(), &rels, Some(&cache)).into_iter();
+        for item in views.iter_mut().flat_map(|v| v.items.iter_mut()) {
+            let d = described.next().unwrap_or_default();
+            item.meta = d.meta;
+            item.duf_type = d.duf_type;
+        }
+        views
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 /// Installs archives or folders, streaming progress lines to `on_progress`.
