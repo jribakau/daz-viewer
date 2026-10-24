@@ -463,6 +463,18 @@ budget's fields; old settings files keep them as unknown fields, unused.
 **Verified here:** `pnpm check` (0 errors), `pnpm test`, `vite build`, `cargo check` and `cargo test`
 on Linux. Not run: the app itself (it needs Windows and the built renderer).
 
+**Review (2026-10-24).** A pass over P4b–P7 with the host compiled against the real headers
+(Vulkan 1.4, cpp-httplib, Slang) and the figure tests under googletest. Fixed: two host compile
+errors, dForce running at a hundredth of its scale under the metres root, material arrays overrun
+while a wear merges, baked textures lost on a wardrobe rebuild, restore and install jobs that never
+finished, wears reading joint centres the app thread moves (now a `wearBase()` copy), item dials
+left on the mesh after take-off, duplicate dials for an item's copy of a lazy figure morph, the app
+reading a replaced figure's topics, frame-size bookkeeping, start/stop races and crash detection,
+unordered edits, and scene files for imported models. Left: a drape that lands in the same frame as
+a real edit on that mesh hides the edit from dForce's echo check; shutdown can wait on a texture cook
+(the cooker's read timeout); imported models get no host sun; removed items stay listed in
+`LoadResult::morphs`.
+
 **Not done:** the browser build is gone (the renderer is a desktop process), as the Decisions say;
 FBX is not read; per-item SubD levels; the `pnpm rtx:build` script keeps its name.
 
