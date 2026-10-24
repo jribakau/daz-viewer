@@ -113,7 +113,7 @@
 <div class="section">
     <h3>RTX</h3>
     <Slider label="Max bounces" value={S.rtxMaxBounces} min={1} max={20} step={1} digits={0} oninput={(v) => rtxSet({ rtxMaxBounces: v })} />
-    <label class="field" title="Half a second after the view stops, leave DLSS and accumulate samples into a converged image"
+    <label class="field" title="Once the view stops, accumulate samples into a converged image: with the denoiser the renderer takes over from DLSS the next frame and blends the denoised image in as the samples come; otherwise it leaves DLSS half a second later"
       ><span>Refine when still</span><input type="checkbox" checked={S.rtxRefine} onchange={(e) => rtxSet({ rtxRefine: e.currentTarget.checked })} /><span></span></label
     >
     {#if S.rtxRefine}
@@ -136,7 +136,7 @@
           </select>
           <span></span>
         </label>
-        <label class="field" title="NVIDIA OptiX denoiser on the refined image, every frame"
+        <label class="field" title="NVIDIA OptiX denoiser on the refined image, every other sample per pixel and at the end, taking over from DLSS the frame after the view stops"
           ><span>Denoise (OptiX)</span><input type="checkbox" checked={S.rtxDenoise} onchange={(e) => rtxSet({ rtxDenoise: e.currentTarget.checked })} /><span></span></label
         >
         {#if S.rtxDenoise}

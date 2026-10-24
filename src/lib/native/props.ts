@@ -4,7 +4,7 @@
 // "materials/<prop>", "pose/<prop>", ...), dropped when it leaves the scene.
 
 /** The renderer protocol this app speaks (kProtocolVersion in fv_protocol.cpp): 2 is the scene of props, 3 the accumulation counted in samples (ptMaxSamples, optixAutoDenoiseSpp). */
-export const PROTOCOL = 3
+export const PROTOCOL = 4
 
 export type PropKind = 'figure' | 'model' | 'camera' | 'light'
 export type Vec3 = [number, number, number]

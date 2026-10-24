@@ -156,28 +156,36 @@ moving" must not go through `/size`* if the look at DLSS input size Optimal is n
 Done when the drag-to-encoded time has dropped by about the two frames the readback costs, and an
 idle view uses next to no CPU: 32 ms off the Real-time latency, 5–8% of a core idle.
 
-## 4. The renderer owns the RTX policy — M
+## 4. The renderer owns the RTX policy — done 2026-10-24
 
-*The moving/still policy is split between the app and the renderer*. Add `rtx.set` and move the
-switch between moving and still into `FvHost`. On that base, smaller since the merge:
+In the Done table of improvements.md: *The renderer owns the switch between its views*, *Adaptive
+sampling keeps half its count across stills*, *The DLSS still stays at one sample per pixel*, *The
+denoise schedule is upstream's*; *Up to 499 unpaced frames after every interaction* closed with
+the first (a DLSS-rendered view is never refining, so its frames are paced). Upstream's hand-off
+carried most of it; the fork added the half-second delay (`dlssHandoffDelayMs`: upstream hands off
+the frame after frame 0, which with input slower than frames turned every one-frame pause into an
+accumulation and a denoise), held the delay's DLSS frames out of the accumulation's counts (they
+ended stills at 41–51 of 64 samples), put the thin preview on DLSS frames only (`scatterAsThin 2`)
+and the stream's still quality on the renderer's own still state. Measured after (`phase4` against
+`phase3`, 4K): a 64-sample still 2.9 → 2.2 s from the view's stop, no variant swap or queue wait,
+the moving frame as phase 1 (trace 9.4 ms, DLSS 13.6); input to frame within phase 3's spread.
 
-- *Switching between moving and still stalls the queue*: adopt upstream's hand-off. The still
-  leaves `dlssEnable` on and turns OptiX on; `getEffectiveDlssEnabled` makes frame 0 DLSS and the
-  rest the accumulation, `DenoiserHandoff` blends the shown image over `dlssHandoffSpp` samples.
-  No variant swap, and the two raw frames at the start of a still go with it. Measure the switch
-  and the still against `phase2`, and look at the blend by eye (a soft DLSS image fading into a
-  sharper one may read as a focus pull). *Refine with DLSS ignores Still samples* becomes a
-  decision: more samples under DLSS, or the mode stays at 1 spp and the entry closes.
-- *Every still restarts adaptive sampling at 1 spp*.
-- *OptiX denoises every frame at interval 1*: the schedule is in; what is left is ours, the
-  interval the app sends once the hand-off runs. *OptiX blocks four times per denoise*
-  (asynchronous, half4 buffers) stays.
-- *RTX pipelines are created synchronously on first use*: both variants deferred at start-up. Dearer
-  since the merge: three creations of about 8 s each on a cold cache.
-- The real refining signal fixes `render.status.refining` for Export.
+What needs your eye in the app: the blend from DLSS's soft image into the denoised accumulation
+after a view stops (a crossfade over about a second; a focus-pull feel would be the thing to say),
+the still's look against phase 3's (`output/baseline/20261024-232218-phase4/still-phase3-vs-phase4.jpg`,
+left before, right after), the thin-preview-to-volume skin change at the hand-off, and the first
+drag after a long still (see the new latency entry *The first frame after a long still takes a
+quarter of a second*: 260 ms in the harness).
 
-Done when the switch has no queue wait, the app's `RtxQuality` timer, `touch` and `OPTIONAL` are
-gone, and a still is clean in fewer seconds than in phase 2.
+Left for later, with their entries: *RTX pipelines are created synchronously on first use* (three
+creations of about 8 s on a cold cache after a renderer update; deferred creation exists in the
+code behind `USE_DEFERRED_RTX_COMPILE`), *OptiX blocks four times per denoise* (asynchronous,
+half4 buffers; 27 ms of GPU and 7 ms of CPU wait per denoise today), and *The app still hands two
+refine modes their still* (structure).
+
+Done when the switch has no queue wait, the app's `RtxQuality` sends nothing for the default still,
+and a still is clean in fewer seconds than in phase 2: all three hold; `touch` stays for the badge
+and the two app-driven modes.
 
 ## 5. Path tracer per-ray cost — M each
 

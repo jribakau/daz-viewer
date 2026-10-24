@@ -52,7 +52,9 @@ SETTINGS = Path(os.path.expandvars(r"%APPDATA%\io.github.jribakau.figureviewer\s
 # rtx.ts: the constants and the parameter sets the app sends
 REFINE_DELAY_S = 0.5
 OPTIONAL = {"ptVolumeDiffuseExit": True, "ptCameraMedium": False}  # rtx.ts OPTIONAL
-PT_TIMERS = ["Frame", "GltfRenderer::onRender", "Path Trace (RTX)", "Path Trace (RQ)", "DLSS", "Optix denoiser", "GltfRenderer::tonemap",
+# the moving view's timers: the OptiX denoiser is listed once enabled but runs only in a still, and a
+# timer with no samples holds vk_gltf_measure for its 60 s limit
+PT_TIMERS = ["Frame", "GltfRenderer::onRender", "Path Trace (RTX)", "Path Trace (RQ)", "DLSS", "GltfRenderer::tonemap",
              "Update animation", "SyncTopLevelAS", "Snapshot prev positions", "GltfRenderer::updateSceneChanges"]
 RASTER_TIMERS = ["Frame", "GltfRenderer::onRender", "Raster", "Update animation", "SyncTopLevelAS", "GltfRenderer::tonemap", "Sorting blend nodes"]
 
@@ -67,33 +69,33 @@ def free_port():
         return s.getsockname()[1]
 
 
-# --handoff: the renderer's own DLSS -> OptiX hand-off (DenoiserHandoff) instead of the app's DLSS toggle. DLSS
-# renders frame 0 (every frame while the camera moves), the accumulation takes over from frame 1 with OptiX on
-# its schedule, and the shown image blends from DLSS's over dlssHandoffSpp samples. The still then starts the
-# frame after the camera stops; the app's 500 ms and its refining() parameters are not sent (only the stream's).
-HANDOFF = False
+# rtx.ts (2026-10-24): the renderer hands off from DLSS to OptiX itself (DenoiserHandoff). DLSS renders frame 0
+# (every frame while the camera moves), the accumulation takes over from frame 1 with OptiX on its schedule, and
+# the shown image blends from DLSS's over dlssHandoffSpp samples. The still starts the frame after the camera
+# stops; the thin skin preview goes with the DLSS frames (scatterAsThin 2) and the stream's quality with the
+# still, in the renderer. The app sends everything once; its own modes (refine with DLSS, accumulate without the
+# denoiser) send a still half a second after the view stops.
 HANDOFF_SPP = 64
 
 
-def interactive(raster):  # rtx.ts interactive(); the raster options are no longer needed, kept for the call sites
-    p = {"dlssEnable": True, "optixEnable": False, "scatterAsThin": True, "ptSamples": 1,
-         "streamQuality": 92, "streamFullChroma": False}
-    if HANDOFF:
-        s = SETTINGS_LOADED
-        p.update({"optixEnable": s.get("rtxDenoise", True), "optixAutoDenoiseEnabled": True, "optixAutoDenoiseSpp": 2,
-                  "optixBlendMax": s.get("rtxDenoiseBlend", 0.2), "ptAdaptiveSampling": True, "dlssHandoffSpp": HANDOFF_SPP})
-    return p
+def hands_off(s):
+    return s.get("rtxRefine", True) and s.get("rtxRefineMode", "accumulate") != "dlss" and s.get("rtxDenoise", True)
 
 
-def refining(s, raster):
-    common = {"scatterAsThin": False, "streamQuality": 95, "streamFullChroma": True}
-    if HANDOFF:
-        # the thin-skin flag resets the accumulation; the hand-off trial keeps it, the still is timed as is
-        return {"streamQuality": 95, "streamFullChroma": True}
+def interactive(raster):  # rtx.ts rendering() less quality(); the raster argument is kept for the call sites
+    s = SETTINGS_LOADED
+    return {"dlssEnable": True, "ptSamples": 1, "scatterAsThin": 2, "optixEnable": hands_off(s),
+            "optixAutoDenoiseEnabled": True, "optixAutoDenoiseSpp": 2, "optixBlendMax": s.get("rtxDenoiseBlend", 0.2),
+            "ptAdaptiveSampling": True, "dlssHandoffSpp": HANDOFF_SPP, "dlssHandoffDelayMs": int(REFINE_DELAY_S * 1000),
+            "streamQuality": 92, "streamFullChroma": False}
+
+
+def refining(s, raster):  # rtx.ts refining(): empty when the renderer hands off
+    if hands_off(s):
+        return {}
     if s.get("rtxRefineMode") == "dlss":
-        return {**common, "ptSamples": s.get("rtxStillSamples", 4)}
-    return {**common, "dlssEnable": False, "optixEnable": s.get("rtxDenoise", True), "optixAutoDenoiseEnabled": True,
-            "optixAutoDenoiseSpp": 2, "optixBlendMax": s.get("rtxDenoiseBlend", 0.2), "ptAdaptiveSampling": True}
+        return {"scatterAsThin": 0}
+    return {"dlssEnable": False, "scatterAsThin": 0}
 
 
 SETTINGS_LOADED = {}
@@ -169,6 +171,8 @@ class Renderer:
         return a.get("result")
 
     def params(self, values):
+        if not values:  # a mode the renderer runs on its own has nothing to send
+            return None
         return self.cmd("params.set", {"values": values})
 
     def input(self, events):
@@ -507,15 +511,19 @@ def save_frame(r, path):
 
 
 def still_cycle(r, settings, raster, timers=None):
-    """From the moving view: the app's 500 ms, then refining(); how long until the still has converged.
+    """From the moving view, once it stops: how long until the still has converged, counted from the stop.
 
+    The renderer's own hand-off begins the still half a second after the view stops; a mode the app drives
+    waits the same, then sends refining().
     Returns the time to the first streamed still frame, to render.status turning refining on and then off,
     to the last frame the stream sent, and the frames sent. `timers` measured while it accumulates."""
-    time.sleep(REFINE_DELAY_S)
-    t0 = time.perf_counter()
-    r.params(refining(settings, raster))
+    values = refining(settings, raster)
+    t0 = time.perf_counter()  # the view stopped: the renderer's hand-off and the app's modes both wait REFINE_DELAY_S
+    if values:
+        time.sleep(REFINE_DELAY_S)
+        r.params(values)
     t_params = time.perf_counter() - t0
-    out = {"paramsCallMs": round(t_params * 1e3, 1)}
+    out = {"paramsCallMs": round(t_params * 1e3, 1), "appDriven": bool(values)}
     first = r.wait_frame_after(t0, 120)
     out["firstFrameS"] = None if first is None else round(first - t0, 3)
     # refining is false at frame 0 and after maxFrames: wait for it to turn on, then off
@@ -551,8 +559,6 @@ def main():
     ap.add_argument("--skip-rtx", action="store_true")
     ap.add_argument("--orbit-seconds", type=float, default=8.0)
     ap.add_argument("--latency-trials", type=int, default=12)
-    ap.add_argument("--handoff", action="store_true", help="the renderer's DLSS -> OptiX hand-off instead of the app's DLSS toggle (see HANDOFF)")
-    ap.add_argument("--handoff-spp", type=int, default=64, help="dlssHandoffSpp with --handoff")
     ap.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
                     help="override a saved Render setting for this run (e.g. rtxDlssInput=1); the settings file is not touched")
     ap.add_argument("--tag", default="", help="suffix for the output folder name")
@@ -568,8 +574,6 @@ def main():
     for kv in args.set:
         k, _, v = kv.partition("=")
         settings[k] = json.loads(v)
-    global HANDOFF, HANDOFF_SPP
-    HANDOFF, HANDOFF_SPP = args.handoff, args.handoff_spp
     SETTINGS_LOADED.update(settings)
     scene = json.loads(SCENE.read_text(encoding="utf-8"))
     raster = scene["raster"]

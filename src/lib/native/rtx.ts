@@ -1,56 +1,75 @@
 // RTX quality on the renderer: the Render tab's settings as renderer parameters (`params.set`), and
-// the switch between its two RTX views. A port of what the old bridge (src/lib/rtx) did over MCP.
+// the phase of its view for the viewport's badge.
 //
-// While the camera or the scene changes, DLSS Ray Reconstruction rebuilds each frame from one
-// sample per pixel (fast, but soft), skin as the thin preview. Once the view has been still for
-// REFINE_DELAY_MS the renderer refines (rtxRefineMode): by default it leaves DLSS and accumulates
-// samples with the OptiX denoiser on top, converging to a clean image; or it stays on DLSS with more
-// samples per pixel. Anything that changes the image switches back.
+// The renderer switches between its two RTX views itself. DLSS Ray Reconstruction rebuilds each
+// frame from one sample per pixel while the camera or the scene changes (fast, but soft), skin as
+// the thin preview; the frame after the view stops begins an accumulation that the OptiX denoiser
+// cleans on its schedule, shown blended from DLSS's last image as the samples come in; it waits half
+// a second of stillness first, as input arrives slower than frames render and a pause of one frame
+// is no still. The thin
+// preview goes with the DLSS frames (`scatterAsThin` 2), the stream's quality with the still (the
+// renderer's frame stream), so nothing here resets the accumulation once it runs. Anything that
+// changes the image starts it over in the renderer.
+//
+// Two of the Render tab's modes still need a hand half a second after the view stops, since the
+// renderer hands off only from DLSS to a denoiser: refining with DLSS (the volume skin under DLSS,
+// which restarts its accumulation once), and accumulating without the denoiser (DLSS is left).
 
 import type { Settings } from '../ipc'
 
-/** Stillness before the renderer leaves DLSS and accumulates a converged image. */
+/** Stillness before the still begins: the renderer's hand-off waits this long, and so do the app's own modes. */
 const REFINE_DELAY_MS = 500
 
-/** The stream while the image moves: the default quality at 4:2:0 chroma, encoded for speed. What Real-time streams with too. */
+/** The stream while the image moves: the default quality at 4:2:0 chroma, encoded for speed. The renderer raises both for a still. */
 const STREAM_MOVING = { streamQuality: 92, streamFullChroma: false }
 
-/**
- * The moving view: DLSS from one sample per pixel, skin as the thin preview, frames encoded for speed.
- * The firefly clamp is not set here: the host sends it with the lighting, from the exposure, and
- * again after every load (the renderer recalibrates it on each).
- */
-function interactive(): Record<string, unknown> {
-  return { dlssEnable: true, optixEnable: false, scatterAsThin: true, ptSamples: 1, ...STREAM_MOVING }
+/** Samples per pixel over which the shown image blends from DLSS's to the denoised accumulation. */
+const HANDOFF_SPP = 64
+
+/** Whether the renderer runs the still on its own: an accumulation the denoiser takes over from DLSS. */
+function handsOff(s: Settings): boolean {
+  return s.rtxRefine && s.rtxRefineMode !== 'dlss' && s.rtxDenoise
 }
 
 /**
- * The still view. Accumulate: samples add up (adaptive sampling picks how many per frame) and OptiX
- * denoises every other sample per pixel, one frame at 1 spp (each denoise waits on the GPU; the frame
- * between shows the last one),
- * with rtxDenoiseBlend of the raw accumulation mixed back in by the last frame. DLSS: Ray
- * Reconstruction keeps its history. Its samples per pixel stay at 1: the renderer forces that under
- * DLSS, so Still samples would do nothing and is not sent. Both leave the thin skin preview for the
- * volume walk and stream full-chroma frames at a higher JPEG quality.
+ * Everything the renderer renders RTX with: the Render tab's quality, the moving view (DLSS from one
+ * sample per pixel, skin as the thin preview on those frames, frames encoded for speed) and, when the
+ * renderer hands off, the still's denoiser and sampling. The firefly clamp is not here: the host
+ * sends it with the lighting, from the exposure, and again after every load.
  */
-function refining(s: Settings): Record<string, unknown> {
-  const common = { scatterAsThin: false, streamQuality: 95, streamFullChroma: true }
-  if (s.rtxRefineMode === 'dlss') return common
+function rendering(s: Settings): Record<string, unknown> {
   return {
-    ...common,
-    dlssEnable: false,
-    optixEnable: s.rtxDenoise,
+    // rtxMaxFrames is a cap in samples per pixel since the renderer counts its accumulation in samples (one a frame at 1 spp)
+    ptMaxDepth: s.rtxMaxBounces,
+    ptMaxSamples: s.rtxMaxFrames,
+    dlssInputSize: s.rtxDlssInput,
+    dlssPreset: s.rtxDlssPreset,
+    dlssEnable: true,
+    ptSamples: 1,
+    scatterAsThin: 2,
+    optixEnable: handsOff(s),
     optixAutoDenoiseEnabled: true,
     optixAutoDenoiseSpp: 2,
     optixBlendMax: s.rtxDenoiseBlend,
     ptAdaptiveSampling: true,
+    dlssHandoffSpp: HANDOFF_SPP,
+    dlssHandoffDelayMs: REFINE_DELAY_MS,
+    ...STREAM_MOVING,
   }
 }
 
-/** Quality settings from the Render tab, as renderer parameters. */
-function quality(s: Settings): Record<string, unknown> {
-  // rtxMaxFrames is a cap in samples per pixel since the renderer counts its accumulation in samples (one a frame at 1 spp)
-  return { ptMaxDepth: s.rtxMaxBounces, ptMaxSamples: s.rtxMaxFrames, dlssInputSize: s.rtxDlssInput, dlssPreset: s.rtxDlssPreset }
+/** What the app's own modes send once the view has been still: null when the renderer's hand-off runs. */
+function refining(s: Settings): Record<string, unknown> | null {
+  if (handsOff(s)) return null
+  // DLSS keeps its history while the view is still; the volume skin under it restarts the accumulation once
+  if (s.rtxRefineMode === 'dlss') return { scatterAsThin: 0 }
+  // no denoiser to hand off to: leave DLSS and accumulate the raw samples
+  return { dlssEnable: false, scatterAsThin: 0 }
+}
+
+/** Back to the moving view after a still the app set up. */
+function moving(s: Settings): Record<string, unknown> {
+  return s.rtxRefineMode === 'dlss' ? { scatterAsThin: 2 } : { dlssEnable: true, scatterAsThin: 2 }
 }
 
 /**
@@ -71,11 +90,18 @@ export type RtxPhase = 'moving' | 'refining' | 'done'
 /** How often a refining still is asked whether it is done. */
 const STATUS_MS = 1000
 
+/** The renderer's `render.status`: accumulating a still, holding a converged one, and the raw sample cap reached. */
+export interface RtxStatus {
+  refining: boolean
+  converged?: boolean
+  complete?: boolean
+}
+
 export interface RtxHost {
   /** Sets renderer parameters as one batch. */
   set(values: Record<string, unknown>): Promise<unknown>
-  /** Whether the renderer is still refining (`render.status`). */
-  status(): Promise<{ refining: boolean }>
+  /** Where the still is (`render.status`). */
+  status(): Promise<RtxStatus>
   /** The phase changed; null when RTX is off. */
   phase(p: RtxPhase | null): void
   rtx(): boolean
@@ -85,7 +111,10 @@ export interface RtxHost {
 }
 
 export class RtxQuality {
+  /** The still phase is on: the badge polls, and the app's own modes have sent their still. */
   private refining = false
+  /** The app's own mode sent its still parameters, which a touch takes back. */
+  private sent = false
   private timer: ReturnType<typeof setTimeout> | null = null
   private poll: ReturnType<typeof setTimeout> | null = null
 
@@ -94,40 +123,42 @@ export class RtxQuality {
   /** The renderer started or entered RTX: everything from the settings, then the moving view. */
   async start() {
     const s = this.host.settings()
-    this.refining = false
+    this.refining = this.sent = false
     this.moving()
-    await this.host.set({ ...quality(s), ...interactive() }).catch((e) => console.warn('[rtx]', e))
+    await this.host.set(rendering(s)).catch((e) => console.warn('[rtx]', e))
     for (const [name, value] of Object.entries(OPTIONAL)) await this.host.set({ [name]: value }).catch(() => console.warn(`[rtx] this renderer build has no ${name}`))
     this.schedule()
   }
 
-  /** The Render tab changed: the quality parameters, and back to the moving view to converge again. */
+  /** The Render tab changed: everything again, and the moving view to converge again. */
   applySettings() {
     if (!this.host.rtx()) return
-    this.refining = false
+    this.refining = this.sent = false
     this.moving()
-    void this.host.set({ ...quality(this.host.settings()), ...interactive() }).catch((e) => console.warn('[rtx]', e))
+    void this.host.set(rendering(this.host.settings())).catch((e) => console.warn('[rtx]', e))
     this.schedule()
   }
 
-  /** Something is about to change the image: back to the moving view, and the countdown restarts. */
+  /** Something is about to change the image: the badge back to moving, and the countdown restarts. */
   touch() {
     if (!this.host.rtx()) return
     this.schedule()
     if (!this.refining) return
     this.refining = false
     this.moving()
-    void this.host.set(interactive()).catch((e) => console.warn('[rtx]', e))
+    if (this.sent) {
+      this.sent = false
+      void this.host.set(moving(this.host.settings())).catch((e) => console.warn('[rtx]', e))
+    }
   }
 
-  /** RTX is left (or the renderer stops): the stream encodes for speed again, as Real-time wants it. */
+  /** RTX is left (or the renderer stops). */
   stop() {
     if (this.timer) clearTimeout(this.timer)
     this.timer = null
-    this.refining = false
+    this.refining = this.sent = false
     this.stopPolling()
     this.host.phase(null)
-    void this.host.set(STREAM_MOVING).catch(() => {})
   }
 
   private moving() {
@@ -140,17 +171,19 @@ export class RtxQuality {
     this.poll = null
   }
 
-  /** Asks the renderer, once a second while it refines, whether the still is done. */
-  private watch() {
+  /** Asks the renderer where the still is: refining until it says converged, then done. */
+  private watch(delayMs = STATUS_MS) {
     this.stopPolling()
     this.poll = setTimeout(async () => {
       this.poll = null
       if (!this.refining) return
       const s = await this.host.status().catch(() => null)
       if (!this.refining) return
-      if (s && !s.refining) this.host.phase('done')
+      // the DLSS still has no accumulation to converge: done when the sample cap is reached
+      const done = s ? s.converged || (this.host.settings().rtxRefineMode === 'dlss' && s.complete) : false
+      if (done) this.host.phase('done')
       else this.watch()
-    }, STATUS_MS)
+    }, delayMs)
   }
 
   private schedule(delayMs = REFINE_DELAY_MS) {
@@ -168,15 +201,20 @@ export class RtxQuality {
     if (this.host.playing()) return this.schedule(1000)
     this.refining = true
     this.host.phase('refining')
-    const ok = await this.host.set(refining(s)).then(
-      () => true,
-      (e) => {
-        console.warn('[rtx]', e)
-        this.refining = false
-        this.host.phase('moving')
-        return false
-      },
-    )
-    if (ok && this.refining) this.watch()
+    const values = refining(s)
+    if (values) {
+      this.sent = true
+      const ok = await this.host.set(values).then(
+        () => true,
+        (e) => {
+          console.warn('[rtx]', e)
+          this.refining = this.sent = false
+          this.host.phase('moving')
+          return false
+        },
+      )
+      if (!ok || !this.refining) return
+    }
+    this.watch(0)
   }
 }
