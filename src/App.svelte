@@ -10,6 +10,7 @@
   import { library } from './lib/state/library.svelte'
   import { getSettings } from './lib/ipc'
   import { guardScene } from './lib/sceneGuard'
+  import { installHistory } from './lib/undo/history.svelte'
 
   let ready = $state(false)
   // below about 340 px a slider's track and the X, Y, Z fields get too narrow to use
@@ -45,6 +46,7 @@
     }
     ready = true
     guardScene()
+    installHistory()
   })
 </script>
 

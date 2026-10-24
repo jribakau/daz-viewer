@@ -46,14 +46,15 @@ export async function duplicateSelected() {
 }
 
 /**
- * Removes the selected prop. There is no undo, so a figure (its dials, pose and wardrobe) is removed
- * only once the user says so. What rides on it stays where it is in the world.
+ * Removes the selected prop. A figure is asked about first: Ctrl+Z brings it back, but by loading it
+ * again with its dials, pose and wardrobe, which takes a while. What rides on it stays where it is in
+ * the world.
  */
 export async function removeSelected() {
   const id = native.selectedProp
   const prop = native.prop(id)
   if (!id || !prop) return
-  if (prop.kind === 'figure' && !(await ask(`Remove ${prop.name} from the scene? Its morphs, pose and clothing go with it, and this can't be undone.`, { title: 'Remove', kind: 'warning', okLabel: 'Remove' })))
+  if (prop.kind === 'figure' && !(await ask(`Remove ${prop.name} from the scene? Ctrl+Z brings it back, loading it again with its morphs, pose and clothing.`, { title: 'Remove', kind: 'warning', okLabel: 'Remove' })))
     return
   await native.cmd('prop.remove', { prop: id }).catch(fail)
 }

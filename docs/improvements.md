@@ -64,8 +64,8 @@ library on the development machine.
   - *Cameras, lights and empty props compose too* — S. Adding or removing one reloads the scene,
     where `SceneEditor::addNode` and a light node would do; removing still needs a renumber-free way
     (hide, and leave it out of the next composition).
-  - *No undo for prop edits* — M. The renderer's undo stack is cleared on every load and the host
-    doesn't use it; prop edits would want their own (transform, parent, visibility, add, remove).
+  - *Undo is the app's* — done 2026-10-24, see the front end entry below. The renderer's own undo
+    stack is still cleared on every load and unused by the host.
   - *The gizmo is world space only* — S–M. `TransformHelperVk` has no local space; rotating a turned
     prop about its own axes needs it.
   - *A camera has no frame of its own* — S. It shows the viewport's aspect; a resolution gate (the
@@ -126,14 +126,14 @@ library on the development machine.
   Library's search box and source menu in every assets view; a 340 px sidebar minimum and a fluid
   field grid; shared `.seg` and `.chips` styles. In the renderer, `order` composes only when a prop
   moves, and the jobs and notices topics keep their latest entries only.
-  - *Undo* — L. Still none for prop and panel edits (see the scene of props, above); the
-    confirmations and the autosave stand in for it.
-  - *A scene file still reorders as it opens* — S. Props load in parallel and arrive in any order,
-    so most still move once (one composition each). Loading them in file order, or a single
-    `scene.order` command, would leave none.
-  - *Smaller ones*: Export can't be cancelled and doesn't name the mode it renders in; the Add menu
-    has no Escape; Library and Export don't hold focus; the Pose tab forgets its search and open
-    groups between visits; R and G are Blender's rotate and grab.
+  - Done after it: undo and redo (`src/lib/undo`, *Not verified* in the app: each step's commands
+    are the panels' own, checked by unit tests against a mocked renderer); one `scene.order` as a
+    scene file opens (checked headless: one composition for any order); a cancellable image export
+    that names its mode; the Add menu's Escape, arrows and outside click; F2 to rename; focus held
+    by the Library, Export and the shortcut list; the Pose tab keeps its search, groups and scroll.
+  - *Undo across a renderer restart* — M. The history is cleared, since props come back with new
+    ids; the crash recovery opens the autosave instead.
+  - *R and G are Blender's rotate and grab* — S, a choice to make, not a bug.
 ---
 
 ## Open: frame time and stream latency
@@ -459,10 +459,10 @@ Input now arrives on `/input` instead of MCP, so the old ~8 ms MCP wait is repla
   Target", "Instance Mode", `instance_items`), and whether an instance's transform composes with the
   target's is unverified.
 - **Features that would add the most value:**
-  - **Undo / redo** for morph, pose, material and wardrobe edits. Nothing exists: the old edit bus
-    (`state/edits.ts`) went with the TS scene. The renderer has an undo stack for its own editor;
-    the host's commands (`morph.set`, `pose.set`, gizmo edits, `material.set`, `wear`) would need
-    to record their inverse, and `.fvscene` already captures the full state to diff against.
+  - **Undo / redo** — done 2026-10-24 in the app (`src/lib/undo`): each edit command's inverse is
+    read from the topics just before it goes, viewport drags are read across press and release,
+    and a removed prop comes back from its scene-file record. Not covered: the Light, View and
+    Render tabs, and lighting changes a preset makes.
   - **Cancel** for loads and installs. Loads report `jobs` entries and a replacing load cancels the
     one in flight, but there is no cancel button.
   - **Turntables and image sequences** on the image-export loop (it already sets `/size`, waits for

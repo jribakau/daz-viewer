@@ -4,7 +4,7 @@
   // renderer once per frame (pose.set); the values shown are the ones it took (clamped). A bone
   // picked in the viewport (or here, by its name) is selected for the renderer's rotate gizmo.
   import { tick, untrack } from 'svelte'
-  import { ask, open } from '@tauri-apps/plugin-dialog'
+  import { open } from '@tauri-apps/plugin-dialog'
   import { native } from '../lib/state/native.svelte'
   import { app } from '../lib/state/app.svelte'
   import { inTauri } from '../lib/ipc'
@@ -12,6 +12,7 @@
   import { frameBatch } from '../lib/frameBatch'
   import Slider from './Slider.svelte'
   import PanelTarget from './PanelTarget.svelte'
+  import { poseUi } from '../lib/state/poseUi.svelte'
 
   interface Axis {
     label: string
@@ -41,9 +42,6 @@
 
   const GROUP_ORDER = ['Figure', 'Torso', 'Head & neck', 'Left arm', 'Right arm', 'Left leg', 'Right leg', 'Face', 'Other']
 
-  let filter = $state('')
-  let onlyChanged = $state(false)
-  let openGroups = $state<Record<string, boolean>>({})
 
   const pose = $derived(native.propTopic<Pose>('pose/'))
 
@@ -56,7 +54,7 @@
     const id = selectedBone
     const group = id ? untrack(() => pose?.bones[id]?.group) : undefined
     if (!id || !group) return
-    openGroups[group] = true
+    poseUi.open[group] = true
     void tick().then(() => list?.querySelector(`[data-bone="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest' }))
   })
 
@@ -69,11 +67,11 @@
 
   const groups = $derived.by(() => {
     if (!pose) return []
-    const f = filter.trim().toLowerCase()
+    const f = poseUi.filter.trim().toLowerCase()
     const out = new Map<string, [string, Bone][]>()
     const bones = Object.entries(pose.bones).sort((a, b) => a[1].order - b[1].order)
     for (const [id, b] of bones) {
-      if (onlyChanged && !changed(b)) continue
+      if (poseUi.onlyChanged && !changed(b)) continue
       if (f && !b.label.toLowerCase().includes(f) && !b.name.toLowerCase().includes(f)) continue
       const list = out.get(b.group) ?? []
       list.push([id, b])
@@ -97,11 +95,10 @@
     pending.push(key, { key, value })
   }
 
-  async function reset() {
+  // Ctrl+Z puts the pose back
+  function reset() {
     pending.flush()
     if (!pose) return
-    // there is no undo: a pose preset or an hour of posing is one click away
-    if (!(await ask(`Put all ${pose.changed} posed bones back to the rest pose? This can't be undone.`, { title: 'Reset pose', kind: 'warning', okLabel: 'Reset' }))) return
     native.cmd('pose.reset', { figure: pose.figure }).catch((e) => app.notify(`Reset pose: ${(e as Error).message ?? e}`, 'error'))
   }
 
@@ -130,7 +127,17 @@
   const range = (a: Axis): [number, number] =>
     a.kind === 'rotation' ? [Math.max(a.min, -180), Math.min(a.max, 180)] : a.kind === 'translation' ? [Math.max(a.min, -200), Math.min(a.max, 200)] : [Math.max(a.min, 0), Math.min(a.max, 3)]
 
-  const isOpen = (g: string) => openGroups[g] ?? (!!filter || onlyChanged || g === 'Figure' || g === 'Torso')
+  const isOpen = (g: string) => poseUi.open[g] ?? (!!poseUi.filter || poseUi.onlyChanged || g === 'Figure' || g === 'Torso')
+
+  // the sidebar's body scrolls; back from another tab, the list is where it was
+  $effect(() => {
+    const s = list?.parentElement
+    if (!s) return
+    s.scrollTop = untrack(() => poseUi.scroll)
+    const keep = () => (poseUi.scroll = s.scrollTop)
+    s.addEventListener('scroll', keep, { passive: true })
+    return () => s.removeEventListener('scroll', keep)
+  })
 </script>
 
 {#if !pose}
@@ -140,9 +147,9 @@
 {:else}
   <PanelTarget id={pose.figure} kinds={['figure']} />
   <div class="section sticky">
-    <input type="search" placeholder="Search bones" bind:value={filter} />
+    <input type="search" placeholder="Search bones" bind:value={poseUi.filter} />
     <div class="row between">
-      <label class="row muted"><input type="checkbox" bind:checked={onlyChanged} /> Posed only ({pose.changed})</label>
+      <label class="row muted"><input type="checkbox" bind:checked={poseUi.onlyChanged} /> Posed only ({pose.changed})</label>
       <div class="row">
         {#if inTauri}<button class="ghost" onclick={loadPose} title="Apply a DAZ pose preset (.duf) to this figure">Load pose…</button>{/if}
         <button class="ghost" disabled={pose.changed === 0} onclick={reset}>Reset pose</button>
@@ -153,7 +160,11 @@
   </div>
   <div bind:this={list}>
     {#each groups as [group, bones] (group)}
-      <details class="section" open={isOpen(group)} ontoggle={(e) => (openGroups[group] = (e.currentTarget as HTMLDetailsElement).open)}>
+      <details class="section" open={isOpen(group)} ontoggle={(e) => {
+          // only what the user opened or closed: a search opening every group is not a choice to keep
+          const open = (e.currentTarget as HTMLDetailsElement).open
+          if (open !== isOpen(group)) poseUi.open[group] = open
+        }}>
         <summary><h3>{group} <small class="muted">{bones.length}</small></h3></summary>
         {#if isOpen(group)}
           {#each bones as [id, b] (id)}

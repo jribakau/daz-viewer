@@ -6,7 +6,7 @@
 import { app } from '../state/app.svelte'
 import { native } from '../state/native.svelte'
 import { SCENE_VERSION, type SceneFile, type SceneMaterial, type SceneProp } from '../scene/sceneFile'
-import type { CameraLens, Vec3 } from './props'
+import type { CameraLens, PropInfo, Vec3 } from './props'
 
 interface HostState {
   source: { rel?: string; path?: string }
@@ -31,48 +31,51 @@ function freeLens(): CameraLens {
   return { focalLength: c.focalLength, dof: c.dof, fStop: c.fStop, focusMode: c.focusMode, focusDistance: c.focusDistance }
 }
 
+/** One prop as a scene file records it: where it stands, and for a figure or model what the renderer knows of it. */
+export async function recordProp(p: PropInfo): Promise<SceneProp> {
+  const prop: SceneProp = {
+    id: p.id,
+    kind: p.kind,
+    name: p.name,
+    parent: p.parent,
+    visible: p.visible,
+    transform: {
+      t: round3(p.transform.t, [0, 0, 0]),
+      r: p.transform.r.map((n) => round(n, 7)) as [number, number, number, number],
+      e: round3(p.transform.e, [0, 0, 0]),
+      s: round3(p.transform.s, [1, 1, 1]),
+    },
+  }
+  if (p.kind === 'figure' || p.kind === 'model') {
+    const host = await native.cmd<HostState>('scene.state', { prop: p.id })
+    prop.source = {
+      path: host.source.path ?? null,
+      rel: host.source.rel ?? null,
+      format: p.kind === 'model' ? (host.source.path?.split('.').pop()?.toLowerCase() ?? 'gltf') : 'duf',
+    }
+    if (p.kind === 'figure')
+      prop.figure = {
+        worn: host.worn,
+        morphs: host.morphs,
+        pose: host.pose as NonNullable<SceneProp['figure']>['pose'],
+        // the renderer's edits are the panel's own values, by material name
+        materials: fileMaterials(host.materials),
+        materialPresets: host.materialPresets ?? [],
+        ...(host.dforce !== undefined ? { dforce: host.dforce } : {}),
+      }
+    else prop.model = { materials: fileMaterials(host.materials) }
+  }
+  if (p.camera) prop.camera = { ...p.camera }
+  if (p.light) prop.light = { ...p.light }
+  return prop
+}
+
 /** The scene as a file records it, or null when the scene is empty. */
 export async function nativeScene(): Promise<SceneFile | null> {
   const props = native.props
   if (!props.length) return null
   const out: SceneProp[] = []
-  for (const p of props) {
-    const prop: SceneProp = {
-      id: p.id,
-      kind: p.kind,
-      name: p.name,
-      parent: p.parent,
-      visible: p.visible,
-      transform: {
-        t: round3(p.transform.t, [0, 0, 0]),
-        r: p.transform.r.map((n) => round(n, 7)) as [number, number, number, number],
-        e: round3(p.transform.e, [0, 0, 0]),
-        s: round3(p.transform.s, [1, 1, 1]),
-      },
-    }
-    if (p.kind === 'figure' || p.kind === 'model') {
-      const host = await native.cmd<HostState>('scene.state', { prop: p.id })
-      prop.source = {
-        path: host.source.path ?? null,
-        rel: host.source.rel ?? null,
-        format: p.kind === 'model' ? (host.source.path?.split('.').pop()?.toLowerCase() ?? 'gltf') : 'duf',
-      }
-      if (p.kind === 'figure')
-        prop.figure = {
-          worn: host.worn,
-          morphs: host.morphs,
-          pose: host.pose as NonNullable<SceneProp['figure']>['pose'],
-          // the renderer's edits are the panel's own values, by material name
-          materials: fileMaterials(host.materials),
-          materialPresets: host.materialPresets ?? [],
-          ...(host.dforce !== undefined ? { dforce: host.dforce } : {}),
-        }
-      else prop.model = { materials: fileMaterials(host.materials) }
-    }
-    if (p.camera) prop.camera = { ...p.camera }
-    if (p.light) prop.light = { ...p.light }
-    out.push(prop)
-  }
+  for (const p of props) out.push(await recordProp(p))
   const cam = native.topics.camera as { position?: number[]; target?: number[]; up?: number[]; free?: { position?: number[]; target?: number[]; up?: number[] } } | undefined
   // looking through a camera, the free view is where it was left
   const free = cam?.free ?? cam
@@ -102,8 +105,46 @@ async function loadedProp(answer: { job?: unknown; prop?: string } | undefined):
   return id
 }
 
+/**
+ * Puts one recorded prop back into the scene (undoing its removal): loads it, sets where it stands,
+ * what it rides on and what it holds, and returns its new id. Its commands are not recorded for undo.
+ */
+export async function restoreProp(p: SceneProp, parent: string | null): Promise<string> {
+  const quiet = { record: false } as const
+  let answer: { job?: unknown; prop?: string }
+  if (p.kind === 'figure' || p.kind === 'model') {
+    const s = p.source!
+    answer = await native.cmd('prop.add', s.rel && p.kind === 'figure' ? { rel: s.rel } : { path: s.path ?? s.rel }, quiet)
+  } else answer = await native.cmd('prop.add', { kind: p.kind, name: p.name, ...(p.light ? { type: p.light.type } : {}) }, quiet)
+  const id = await loadedProp(answer)
+  await native.cmd('prop.set', { prop: id, name: p.name, visible: p.visible, parent }, quiet)
+  const t = p.transform
+  await native.cmd('prop.set', { prop: id, transform: { t: t.t, r: t.r, ...(t.e ? { e: t.e } : {}), s: t.s }, ...(p.camera ? { camera: p.camera } : {}), ...(p.light ? { light: p.light } : {}) }, quiet)
+  if (p.figure) {
+    const f = p.figure
+    const restore = await native.cmd<{ job?: unknown }>(
+      'scene.restore',
+      { prop: id, worn: f.worn, morphs: f.morphs, pose: f.pose, materialPresets: f.materialPresets, materials: hostMaterials(f.materials), ...(f.dforce !== undefined ? { dforce: f.dforce } : {}) },
+      quiet,
+    )
+    if (restore?.job !== undefined) await native.waitJob(restore.job)
+  } else if (p.model) await native.cmd('scene.restore', { prop: id, materials: hostMaterials(p.model.materials) }, quiet)
+  return id
+}
+
 /** Opens what a scene file lists, in place of the scene there is, and puts everything it recorded back. */
 export async function applyNativeScene(scene: SceneFile) {
+  // opening a file is not an edit to undo, and the history before it was of another scene
+  native.history = false
+  try {
+    await openScene(scene)
+  } finally {
+    native.history = true
+    native.onHistoryReset?.()
+  }
+}
+
+async function openScene(scene: SceneFile) {
   app.updateSettings({ subdivision: scene.subdivision ?? app.settings.subdivision })
   await native.applySettings()
   await native.cmd('scene.clear')
@@ -128,15 +169,22 @@ export async function applyNativeScene(scene: SceneFile) {
   // what each rides on and the order the file has them in, then where each stands. The parent goes
   // first: a new parent keeps the prop where it is in the world, so the file's transform, relative to
   // the parent, has to come after it.
-  let order = 0
   for (const p of scene.props) {
     const id = ids.get(p.id)
     if (!id) continue
     try {
-      await native.cmd('prop.set', { prop: id, name: p.name, visible: p.visible, order: order++, parent: p.parent ? (ids.get(p.parent) ?? null) : null })
+      await native.cmd('prop.set', { prop: id, name: p.name, visible: p.visible, parent: p.parent ? (ids.get(p.parent) ?? null) : null })
     } catch (e) {
       problems.push(`${p.name}: ${(e as Error).message ?? e}`)
     }
+  }
+  // the loads arrive in any order: the file's order goes in one command, one composition. A renderer
+  // from before scene.order takes each prop's place in turn.
+  const order = scene.props.map((p) => ids.get(p.id)).filter((id): id is string => !!id)
+  try {
+    await native.cmd('scene.order', { order })
+  } catch {
+    for (const [i, id] of order.entries()) await native.cmd('prop.set', { prop: id, order: i }).catch(() => {})
   }
   for (const p of scene.props) {
     const id = ids.get(p.id)

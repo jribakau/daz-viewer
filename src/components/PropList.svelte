@@ -20,6 +20,29 @@
   let renaming = $state<string | null>(null)
   let draft = $state('')
   let menu = $state(false)
+  let addEl = $state<HTMLElement>()
+
+  // The Add menu closes on Escape (which then does not go on to deselect, as the toolbar's Escape
+  // would) and on a press outside it; the arrow keys move through it.
+  function menuKey(e: KeyboardEvent) {
+    if (!menu || !addEl) return
+    const items = [...addEl.querySelectorAll<HTMLButtonElement>('.menu button')]
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      menu = false
+      addEl.querySelector<HTMLButtonElement>('button')?.focus()
+    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      const at = items.indexOf(document.activeElement as HTMLButtonElement)
+      const next = e.key === 'ArrowDown' ? (at + 1) % items.length : (at <= 0 ? items.length : at) - 1
+      items[next]?.focus()
+    }
+  }
+  function menuOutside(e: PointerEvent) {
+    if (menu && addEl && !addEl.contains(e.target as Node)) menu = false
+  }
   let dragged = $state<string | null>(null)
   let over = $state<string | null>(null)
 
@@ -65,25 +88,26 @@
   }
 </script>
 
+<svelte:window onkeydowncapture={menuKey} onpointerdowncapture={menuOutside} />
+
 <div class="section">
   <div class="row head">
     <h3>Scene</h3>
     <div class="actions">
       <button class="ghost" disabled={!selected || app.duplicating} onclick={duplicateSelected} title="Duplicate the selected prop (Ctrl+D)">{app.duplicating ? 'Duplicating…' : 'Duplicate'}</button>
       <button class="ghost" disabled={!selected} onclick={removeSelected} title="Remove the selected prop from the scene (Delete)">Remove</button>
-      <div class="add">
-        <button class="primary" disabled={!native.base} onclick={() => (menu = !menu)} aria-expanded={menu}>Add ▾</button>
+      <div class="add" bind:this={addEl}>
+        <button class="primary" disabled={!native.base} onclick={() => (menu = !menu)} aria-expanded={menu} aria-haspopup="menu">Add ▾</button>
         {#if menu}
-          <!-- svelte-ignore a11y_no_static_element_interactions -->
-          <div class="menu" onmouseleave={() => (menu = false)}>
-            <button onclick={() => add('file')}>Model or figure file…</button>
-            <button onclick={() => add('library')}>From the library…</button>
+          <div class="menu" role="menu">
+            <button role="menuitem" onclick={() => add('file')}>Model or figure file…</button>
+            <button role="menuitem" onclick={() => add('library')}>From the library…</button>
             <hr />
-            <button onclick={() => add('camera')} title="A camera where the view is now">Camera from view</button>
+            <button role="menuitem" onclick={() => add('camera')} title="A camera where the view is now">Camera from view</button>
             <hr />
-            <button onclick={() => add('point')}>Point light</button>
-            <button onclick={() => add('spot')}>Spot light</button>
-            <button onclick={() => add('directional')}>Directional light</button>
+            <button role="menuitem" onclick={() => add('point')}>Point light</button>
+            <button role="menuitem" onclick={() => add('spot')}>Spot light</button>
+            <button role="menuitem" onclick={() => add('directional')}>Directional light</button>
           </div>
         {/if}
       </div>
@@ -151,7 +175,7 @@
               }}
             />
           {:else}
-            <button class="ghost name" onclick={(e) => e.detail < 2 && select(p.id)} ondblclick={() => startRename(p)} title="{p.name} (double-click to rename)">{p.name}</button>
+            <button class="ghost name" onclick={(e) => e.detail < 2 && select(p.id)} ondblclick={() => startRename(p)} onkeydown={(e) => e.key === 'F2' && startRename(p)} title="{p.name} (double-click or F2 to rename)">{p.name}</button>
           {/if}
           {#if p.kind === 'camera'}
             <button class="ghost tool" class:on={viewCamera === p.id} onclick={() => lookThrough(p.id)} title={viewCamera === p.id ? 'Back to the free view' : 'Look through this camera'}

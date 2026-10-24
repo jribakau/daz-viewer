@@ -343,7 +343,7 @@ export async function saveScreenshot() {
  * An image from the renderer at any size: the frame is resized, left to refine (an RTX still
  * converges), saved by the renderer as PNG or JPEG, and put back to the viewport's size.
  */
-export async function exportNativeImage(opts: { width: number; height: number; format: 'png' | 'jpeg' }, onProgress: (label: string) => void) {
+export async function exportNativeImage(opts: { width: number; height: number; format: 'png' | 'jpeg'; signal?: AbortSignal }, onProgress: (label: string) => void) {
   const ext = opts.format === 'png' ? 'png' : 'jpg'
   const path = await save({ title: 'Save image', defaultPath: `${exportBaseName()}-${opts.width}x${opts.height}-${timestamp()}.${ext}`, filters: [{ name: opts.format.toUpperCase(), extensions: [ext] }] })
   if (!path) return null
@@ -355,12 +355,15 @@ export async function exportNativeImage(opts: { width: number; height: number; f
     const until = Date.now() + 10 * 60_000
     let settled = 0
     await new Promise((r) => setTimeout(r, 700))
+    // cancelled: nothing is saved, and the frame goes back to the viewport's size
     while (settled < 3 && Date.now() < until) {
+      if (opts.signal?.aborted) return null
       const status = await native.cmd<{ refining: boolean; rtx: boolean }>('render.status')
       settled = status.refining ? 0 : settled + 1
       onProgress(status.rtx && status.refining ? 'Refining' : 'Settling')
       await new Promise((r) => setTimeout(r, 400))
     }
+    if (opts.signal?.aborted) return null
     onProgress('Saving')
     await native.cmd('params.set', { values: { screenshot: path.replace(/\\/g, '/') } })
     return path

@@ -1,6 +1,5 @@
 <script lang="ts">
   import { untrack } from 'svelte'
-  import { ask } from '@tauri-apps/plugin-dialog'
   import { app } from '../lib/state/app.svelte'
   import { morphUi } from '../lib/state/morphUi.svelte'
   import { morphRows, type MorphChannel } from '../lib/morphList'
@@ -154,11 +153,8 @@
         <button
           class="ghost"
           disabled={total.active === 0}
-          title="Every dial back to 0, the character's own shape included: the base figure"
-          onclick={async () => {
-            // there is no undo, and a character's shape is its dials: ask first
-            if (!(await ask(`Set all ${total.active} active morphs back to 0? The character's own shape goes too, back to the base figure. This can't be undone.`, { title: 'Reset morphs', kind: 'warning', okLabel: 'Reset' })))
-              return
+          title="Every dial back to 0, the character's own shape included: the base figure (Ctrl+Z brings it back)"
+          onclick={() => {
             pending.discard()
             source?.resetAll()
             tick++

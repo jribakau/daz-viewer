@@ -11,6 +11,7 @@
   import ViewGizmo from './ViewGizmo.svelte'
   import { lookThrough, setTransformMode, type TransformMode } from '../lib/native/sceneActions'
   import { PROTOCOL } from '../lib/native/props'
+  import { viewportDown, viewportUp } from '../lib/undo/history.svelte'
 
   let el = $state<HTMLDivElement | null>(null)
   let dragging = $state(false)
@@ -98,6 +99,8 @@
 
   function down(e: PointerEvent) {
     el!.setPointerCapture(e.pointerId)
+    // a gizmo drag, a bone's rings or orbiting through an unlocked camera edit the scene: undo reads what changed
+    viewportDown()
     native.sendInput({ t: 'down', b: e.button, ...at(e) })
   }
   function move(e: PointerEvent) {
@@ -105,6 +108,7 @@
   }
   function up(e: PointerEvent) {
     native.sendInput({ t: 'up', b: e.button, ...at(e) })
+    viewportUp()
   }
   function wheel(e: WheelEvent) {
     e.preventDefault()

@@ -3,7 +3,6 @@
   // goes back as `material.set`: the renderer lowers the surface to glTF again, so Real-time and RTX
   // both follow. Values a person changed are marked, and "Reset" returns a surface to what DAZ says.
   import { untrack } from 'svelte'
-  import { ask } from '@tauri-apps/plugin-dialog'
   import { app } from '../lib/state/app.svelte'
   import { native } from '../lib/state/native.svelte'
   import Slider from './Slider.svelte'
@@ -100,10 +99,8 @@
   }
   const reset = () => targets.length && native.cmd('material.reset', { prop: prop?.id, material: targets }).catch(() => {})
   const groupEdited = $derived(targets.some((id) => items[id]?.edited.length))
-  async function resetAll() {
-    const count = list.filter((e) => e.m.edited.length).length
-    // there is no undo for material edits
-    if (!(await ask(`Undo the edits on ${count} ${count === 1 ? 'surface' : 'surfaces'} of ${prop?.name ?? 'this prop'}? This can't be undone.`, { title: 'Reset all materials', kind: 'warning', okLabel: 'Reset' }))) return
+  // Ctrl+Z puts the edits back
+  function resetAll() {
     native.cmd('material.reset', { prop: prop?.id }).catch((e) => app.notify(`Reset materials: ${(e as Error).message ?? e}`, 'error'))
   }
   const edited = (k: string) => !!current?.edited.includes(k)

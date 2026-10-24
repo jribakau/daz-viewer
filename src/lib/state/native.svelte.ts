@@ -57,6 +57,15 @@ class NativeClient {
   editCount = 0
   /** Called once the renderer is back after a crash took a scene with it, to offer it back. */
   onRecover: (() => void) | null = null
+  /**
+   * Undo's look at an ordered command just before it goes (undo/history.svelte.ts): it notes what
+   * the command will replace, and returns what to do with the answer. Not called for `record: false`.
+   */
+  beforeEdit: ((name: string, args: Record<string, unknown>) => Promise<((result: unknown) => void) | void>) | null = null
+  /** Commands are not recorded for undo while false: a scene file is opening. */
+  history = true
+  /** The history no longer fits the scene (the renderer stopped, a scene file opened). */
+  onHistoryReset: (() => void) | null = null
   /** The renderer stopped with props in the scene; the next start offers them back. */
   private lostScene = false
   /** Events up to then come from opening or saving the scene, not from the user: they are not edits. */
@@ -265,6 +274,7 @@ class NativeClient {
     this.topics = {}
     // a renderer started again numbers its props afresh
     this.lastFigure = this.lastSurfaced = null
+    this.onHistoryReset?.()
     this.checkJobs()
     this.lightingDirty = this.lightingSending = false
     await invoke('native_stop').catch(() => {})
@@ -338,14 +348,22 @@ class NativeClient {
   /**
    * Runs a command; throws with the renderer's message when it fails.
    * `touch: false` leaves a settled RTX view refining. Use it for a command that does not change
-   * the picture, such as which thing a click selects.
+   * the picture, such as which thing a click selects. `record: false` keeps it out of the undo
+   * history (undo's own commands, putting a prop back).
    */
-  async cmd<T = Json>(name: string, args: Record<string, unknown> = {}, opts?: { touch?: boolean }): Promise<T> {
+  async cmd<T = Json>(name: string, args: Record<string, unknown> = {}, opts?: { touch?: boolean; record?: boolean }): Promise<T> {
     if (!this.base) throw new Error('The renderer is not running')
     if (opts?.touch !== false && !READS.has(name)) this.rtx.touch()
     if (editsScene(name)) this.noteEdit()
     if (UNORDERED.has(name)) return this.send<T>(name, args)
-    const next = this.chain.then(() => this.send<T>(name, args))
+    const hook = opts?.record === false || !this.history ? null : this.beforeEdit
+    // the look happens in turn, after the commands before this one: what it reads is what this replaces
+    const next = this.chain.then(async () => {
+      const after = hook ? await hook(name, args).catch((e) => console.warn('[undo]', e)) : undefined
+      const result = await this.send<T>(name, args)
+      if (after) after(result)
+      return result
+    })
     this.chain = next.catch(() => {})
     return next
   }

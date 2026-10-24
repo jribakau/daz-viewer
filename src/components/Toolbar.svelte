@@ -6,6 +6,8 @@
   import { duplicateSelected, lookThrough, nextCamera, removeSelected, setTransformMode } from '../lib/native/sceneActions'
   import type { ViewName } from '../lib/options'
   import { splitPath } from '../lib/ipc'
+  import { trapFocus } from '../lib/trapFocus'
+  import { redo, undo, undoHistory } from '../lib/undo/history.svelte'
 
   // the renderer's two views: its rasterizer or its path tracer
   const mode = $derived((native.topics.render as { mode?: string } | undefined)?.mode ?? 'raster')
@@ -67,6 +69,8 @@
 
   /** Every shortcut, in the order they are tried; the list under ? reads the same table. */
   const SHORTCUTS: Shortcut[] = [
+    { keys: 'Ctrl+Z', does: 'Undo', match: (p) => p.k === 'z' && p.ctrl && !p.e.shiftKey, run: () => void undo() },
+    { keys: 'Ctrl+Shift+Z or Ctrl+Y', does: 'Redo', match: (p) => p.ctrl && ((p.k === 'z' && p.e.shiftKey) || p.k === 'y'), run: () => void redo() },
     { keys: 'Ctrl+O', does: 'Open a file into the scene', match: (p) => p.k === 'o' && p.ctrl, run: () => void openDialog() },
     {
       keys: 'Ctrl+Shift+S',
@@ -156,6 +160,10 @@
   <div class="brand">Figure Viewer</div>
 
   <button onclick={newScene} disabled={!native.base || working} title="Start an empty scene">New</button>
+  <div class="seg history" role="group" aria-label="History">
+    <button onclick={() => void undo()} disabled={!undoHistory.undo} title={undoHistory.undo ? `Undo ${undoHistory.undo} (Ctrl+Z)` : 'Nothing to undo'} aria-label="Undo">↶</button>
+    <button onclick={() => void redo()} disabled={!undoHistory.redo} title={undoHistory.redo ? `Redo ${undoHistory.redo} (Ctrl+Shift+Z)` : 'Nothing to redo'} aria-label="Redo">↷</button>
+  </div>
   <button class="primary" onclick={openDialog} disabled={!!app.busy} title="Add figures and models to the scene, or open an HDRI or scene file (Ctrl+O)">Open</button>
 
   <button onclick={() => (app.libraryOpen = !app.libraryOpen)} title="Browse installed packages, the DAZ library and samples, and install product archives">Library</button>
@@ -186,7 +194,7 @@
 
 {#if keysOpen}
   <div class="backdrop" role="presentation" onclick={(e) => e.target === e.currentTarget && (keysOpen = false)}>
-    <div class="sheet" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts">
+    <div class="sheet" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts" tabindex="-1" use:trapFocus>
       <div class="row">
         <h2>Keyboard shortcuts</h2>
         <div class="grow"></div>
@@ -236,6 +244,10 @@
     color: var(--warn);
   }
 
+  .history button {
+    padding: 4px 9px;
+  }
+
   .keys {
     padding: 4px 9px;
     font-weight: 600;
@@ -260,6 +272,10 @@
     border: 1px solid var(--line);
     border-radius: 10px;
     box-shadow: 0 20px 60px rgb(0 0 0 / 0.5);
+  }
+
+  .sheet:focus {
+    outline: none;
   }
 
   .sheet h2 {

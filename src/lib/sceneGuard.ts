@@ -1,7 +1,8 @@
 // Keeps a scene that was not saved from being lost: a copy is autosaved while it has edits, closing
 // the window asks first, and when the renderer dies with the scene in it the copy is offered back
-// once a renderer runs again. The copy is `autosave.fvscene` next to the settings; there is no undo
-// for edits, so this guards the whole scene, not each change.
+// once a renderer runs again. The copy is `autosave.fvscene` next to the settings. Undo
+// (undo/history.svelte.ts) takes back single edits; this guards the whole scene, which a crash or a
+// closed window would take with it.
 
 import { appConfigDir, join } from '@tauri-apps/api/path'
 import { getCurrentWindow } from '@tauri-apps/api/window'

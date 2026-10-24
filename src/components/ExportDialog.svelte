@@ -4,6 +4,7 @@
   import { native } from '../lib/state/native.svelte'
   import type { ExportImageSettings } from '../lib/ipc'
   import { exportModel, exportNativeImage } from '../lib/actions'
+  import { trapFocus } from '../lib/trapFocus'
 
   type Tab = 'image' | 'model'
   let tab = $state<Tab>('image')
@@ -38,6 +39,10 @@
   let lockAspect = $state(true)
 
   let running = $state(false)
+  /** Cancels a render under way: the Cancel button, Escape. */
+  let abort: AbortController | null = null
+  // the mode the image is rendered in is the one the renderer is in
+  const rtx = $derived((native.topics.render as { mode?: string } | undefined)?.mode === 'rtx')
   let label = $state('')
 
   const size = $derived(useViewport ? viewportSize() : { w: width, h: height })
@@ -72,7 +77,10 @@
   }
 
   function close() {
-    if (running) return
+    if (running) {
+      abort?.abort()
+      return
+    }
     app.exportOpen = false
   }
 
@@ -83,8 +91,11 @@
     app.updateSettings({ exportImage: { width: useViewport ? 0 : width, height: useViewport ? 0 : height, format, quality } })
     running = true
     label = 'Starting'
+    abort = new AbortController()
+    const signal = abort.signal
     try {
-      const file = await exportNativeImage({ width: w, height: h, format: format === 'jpeg' ? 'jpeg' : 'png' }, (l) => (label = l))
+      const file = await exportNativeImage({ width: w, height: h, format: format === 'jpeg' ? 'jpeg' : 'png', signal }, (l) => (label = l))
+      if (signal.aborted) app.notify('Image export cancelled')
       if (file) {
         app.notify(`Saved ${file} (${w} × ${h})`)
         app.exportOpen = false
@@ -93,6 +104,7 @@
       app.notify(`Image export failed: ${(e as Error).message ?? e}`, 'error', 10000)
     } finally {
       running = false
+      abort = null
     }
   }
 
@@ -114,7 +126,7 @@
 <svelte:window onkeydown={onKey} />
 
 <div class="backdrop" role="presentation" onclick={(e) => e.target === e.currentTarget && close()}>
-  <div class="panel" role="dialog" aria-modal="true" aria-label="Export">
+  <div class="panel" role="dialog" aria-modal="true" aria-label="Export" tabindex="-1" use:trapFocus={{ initial: 'button.primary' }}>
     <header class="row">
       <h2>Export</h2>
       <div class="tabs" role="tablist">
@@ -152,7 +164,10 @@
             <span></span>
           </label>
 
-          <p class="muted small">The renderer saves its frame at this size, in the mode it is in (an RTX still is left to refine first). The framing follows the image's aspect ratio around the current camera. {megapixels.toFixed(1)} MP.</p>
+          <p class="muted small">
+            Rendered in <b>{rtx ? 'RTX' : 'Real-time'}</b>, the mode the viewport is in{rtx ? ': the still is left to refine first' : '; switch to RTX first for a path-traced image'}. The framing
+            follows the image's aspect ratio around the current camera. {megapixels.toFixed(1)} MP.
+          </p>
           {#if tooBig}<p class="warn small">The renderer takes at most {MAX_SIZE} pixels per side; the image will be clamped.</p>{/if}
 
           {#if running}
@@ -162,7 +177,7 @@
           {/if}
 
           <div class="actions">
-            <button onclick={close} disabled={running}>Cancel</button>
+            <button onclick={close} title={running ? 'Stop the render; nothing is saved' : undefined}>Cancel</button>
             <button class="primary" onclick={renderImage} disabled={!native.base || running}>Render and save…</button>
           </div>
       </div>
@@ -210,6 +225,11 @@
     border-radius: 10px;
     overflow: hidden;
     box-shadow: 0 20px 60px rgb(0 0 0 / 0.5);
+  }
+
+  /* focused only to hold the keyboard when nothing in it can take the focus */
+  .panel:focus {
+    outline: none;
   }
 
   header {

@@ -17,6 +17,7 @@
   import ProductPage from './library/ProductPage.svelte'
   import SearchResults from './library/SearchResults.svelte'
   import PackagesList from './library/PackagesList.svelte'
+  import { trapFocus } from '../lib/trapFocus'
 
   let showMissing = $state(false)
   let scroller = $state<HTMLElement>()
@@ -195,7 +196,7 @@
 />
 
 <div class="backdrop" role="presentation" onclick={(e) => e.target === e.currentTarget && close()}>
-  <div class="panel" role="dialog" aria-label="Library">
+  <div class="panel" role="dialog" aria-modal="true" aria-label="Library" tabindex="-1" use:trapFocus={{ initial: 'input[type=search]' }}>
     <header class="row">
       <h2>Library</h2>
       <div class="grow"></div>
@@ -429,6 +430,11 @@
     grid-template-rows: auto 1fr;
     overflow: hidden;
     box-shadow: 0 20px 60px rgb(0 0 0 / 0.5);
+  }
+
+  /* focused only to hold the keyboard when nothing in it can take the focus */
+  .panel:focus {
+    outline: none;
   }
 
   header {

@@ -53,8 +53,8 @@ Opening a figure or model adds it to the scene; nothing is replaced. **New** emp
   eye to hide it. Drag a prop onto another to make it ride on it (a figure carrying a prop, a camera
   following a car), or pick what it rides on in its **Rides on** menu; drop it on the row under the
   list to detach it. Its place in the world stays put either way. **Add** places a camera where the view is, or a point, spot or directional
-  light. **Duplicate** (Ctrl+D) and **Remove** (Delete) act on the selection; there is no undo, so
-  removing a figure asks first.
+  light. **Duplicate** (Ctrl+D) and **Remove** (Delete) act on the selection; removing a figure asks
+  first, since undoing it loads the figure again.
 - **Moving props**: a click in the viewport selects the prop under the pointer and puts the gizmo on
   it. W, E and S switch it between move, rotate and scale, as the buttons over the viewport do. The
   Scene tab has the same values as numbers: position in metres, rotation in degrees about X, Y and Z,
@@ -83,10 +83,17 @@ places. Ctrl+Shift+S saves again into the scene's own file (the one it was opene
 saved to); the toolbar shows that file and a dot while there are changes it doesn't have. Scene
 files from before the scene of props (one figure, version 1) are no longer read.
 
-There is no undo, so the app guards the scene as a whole: closing the window with unsaved changes
-asks first, and while there are changes a copy is saved every minute as `autosave.fvscene` next to
-the settings. If the renderer stops unexpectedly, the app offers that copy once the renderer runs
-again. Press **?** (or F1) for the keyboard shortcuts.
+**Undo** (Ctrl+Z, or the arrows in the toolbar) and **Redo** (Ctrl+Shift+Z or Ctrl+Y) cover the
+scene's edits: a prop's place (the gizmo too), name, visibility and what it rides on, a camera's
+lens, a light; adding, duplicating and removing props; morphs, pose (the bone rings too), material
+edits and presets; wearing, taking off and hiding clothing, dForce. A slider drag is one step. The
+Light, View and Render tabs are settings and are not undone, and New, opening a scene file or a
+renderer restart start the history again.
+
+The scene is also guarded as a whole: closing the window with unsaved changes asks first, and while
+there are changes a copy is saved every minute as `autosave.fvscene` next to the settings. If the
+renderer stops unexpectedly, the app offers that copy once the renderer runs again. Press **?** (or
+F1) for the keyboard shortcuts.
 
 ## DAZ content
 
