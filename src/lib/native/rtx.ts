@@ -60,6 +60,9 @@ function quality(s: Settings): Record<string, unknown> {
 const OPTIONAL: Record<string, unknown> = {
   // volume skin as a random walk with a diffuse exit: the walk gathers light where it leaves the skin
   ptVolumeDiffuseExit: true,
+  // the camera is never inside a figure's skin: the renderer's probe for the camera's medium passes
+  // through an eye socket or a mouth, meets the skin from inside, and starts every path in it (black)
+  ptCameraMedium: false,
 }
 
 /** Where RTX is, for the viewport's badge: the moving view, refining a still, or done refining. */

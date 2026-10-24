@@ -51,7 +51,7 @@ SETTINGS = Path(os.path.expandvars(r"%APPDATA%\io.github.jribakau.figureviewer\s
 
 # rtx.ts: the constants and the parameter sets the app sends
 REFINE_DELAY_S = 0.5
-OPTIONAL = {"ptVolumeDiffuseExit": True}
+OPTIONAL = {"ptVolumeDiffuseExit": True, "ptCameraMedium": False}  # rtx.ts OPTIONAL
 PT_TIMERS = ["Frame", "GltfRenderer::onRender", "Path Trace (RTX)", "Path Trace (RQ)", "DLSS", "Optix denoiser", "GltfRenderer::tonemap",
              "Update animation", "SyncTopLevelAS", "Snapshot prev positions", "GltfRenderer::updateSceneChanges"]
 RASTER_TIMERS = ["Frame", "GltfRenderer::onRender", "Raster", "Update animation", "SyncTopLevelAS", "GltfRenderer::tonemap", "Sorting blend nodes"]
@@ -67,17 +67,36 @@ def free_port():
         return s.getsockname()[1]
 
 
+# --handoff: the renderer's own DLSS -> OptiX hand-off (DenoiserHandoff) instead of the app's DLSS toggle. DLSS
+# renders frame 0 (every frame while the camera moves), the accumulation takes over from frame 1 with OptiX on
+# its schedule, and the shown image blends from DLSS's over dlssHandoffSpp samples. The still then starts the
+# frame after the camera stops; the app's 500 ms and its refining() parameters are not sent (only the stream's).
+HANDOFF = False
+HANDOFF_SPP = 64
+
+
 def interactive(raster):  # rtx.ts interactive(); the raster options are no longer needed, kept for the call sites
-    return {"dlssEnable": True, "optixEnable": False, "scatterAsThin": True, "ptSamples": 1,
-            "streamQuality": 92, "streamFullChroma": False}
+    p = {"dlssEnable": True, "optixEnable": False, "scatterAsThin": True, "ptSamples": 1,
+         "streamQuality": 92, "streamFullChroma": False}
+    if HANDOFF:
+        s = SETTINGS_LOADED
+        p.update({"optixEnable": s.get("rtxDenoise", True), "optixAutoDenoiseEnabled": True, "optixAutoDenoiseSpp": 2,
+                  "optixBlendMax": s.get("rtxDenoiseBlend", 0.2), "ptAdaptiveSampling": True, "dlssHandoffSpp": HANDOFF_SPP})
+    return p
 
 
 def refining(s, raster):
     common = {"scatterAsThin": False, "streamQuality": 95, "streamFullChroma": True}
+    if HANDOFF:
+        # the thin-skin flag resets the accumulation; the hand-off trial keeps it, the still is timed as is
+        return {"streamQuality": 95, "streamFullChroma": True}
     if s.get("rtxRefineMode") == "dlss":
         return {**common, "ptSamples": s.get("rtxStillSamples", 4)}
     return {**common, "dlssEnable": False, "optixEnable": s.get("rtxDenoise", True), "optixAutoDenoiseEnabled": True,
             "optixAutoDenoiseSpp": 2, "optixBlendMax": s.get("rtxDenoiseBlend", 0.2), "ptAdaptiveSampling": True}
+
+
+SETTINGS_LOADED = {}
 
 
 def quality(s):
@@ -532,6 +551,8 @@ def main():
     ap.add_argument("--skip-rtx", action="store_true")
     ap.add_argument("--orbit-seconds", type=float, default=8.0)
     ap.add_argument("--latency-trials", type=int, default=12)
+    ap.add_argument("--handoff", action="store_true", help="the renderer's DLSS -> OptiX hand-off instead of the app's DLSS toggle (see HANDOFF)")
+    ap.add_argument("--handoff-spp", type=int, default=64, help="dlssHandoffSpp with --handoff")
     ap.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
                     help="override a saved Render setting for this run (e.g. rtxDlssInput=1); the settings file is not touched")
     ap.add_argument("--tag", default="", help="suffix for the output folder name")
@@ -547,6 +568,9 @@ def main():
     for kv in args.set:
         k, _, v = kv.partition("=")
         settings[k] = json.loads(v)
+    global HANDOFF, HANDOFF_SPP
+    HANDOFF, HANDOFF_SPP = args.handoff, args.handoff_spp
+    SETTINGS_LOADED.update(settings)
     scene = json.loads(SCENE.read_text(encoding="utf-8"))
     raster = scene["raster"]
     results = {"when": stamp, "size": size, "exe": {"path": str(EXE), "mtime": time.ctime(EXE.stat().st_mtime)},
