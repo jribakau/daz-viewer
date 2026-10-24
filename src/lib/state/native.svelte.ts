@@ -167,6 +167,7 @@ class NativeClient {
     this.events = null
     this.base = this.token = null
     this.topics = {}
+    this.checkJobs()
     this.lightingDirty = this.lightingSending = false
     await invoke('native_stop').catch(() => {})
   }
@@ -253,18 +254,32 @@ class NativeClient {
     return answer.result as T
   }
 
+  /** Jobs being waited for, each checked again whenever the jobs topic changes or the renderer stops. */
+  private jobWaiters = new Set<() => void>()
+
+  private checkJobs() {
+    for (const check of [...this.jobWaiters]) check()
+  }
+
   /** Resolves when a job the renderer started (a load, a wear) is done; rejects when it failed. */
-  async waitJob(id: unknown, timeoutMs = 20 * 60_000): Promise<void> {
+  waitJob(id: unknown, timeoutMs = 20 * 60_000): Promise<void> {
     const key = String(id)
-    const until = Date.now() + timeoutMs
-    for (;;) {
-      const job = (this.topics.jobs as Record<string, { state?: string; error?: string }> | undefined)?.[key]
-      if (job?.state === 'done') return
-      if (job?.state === 'failed') throw new Error(job.error ?? 'the job failed')
-      if (!this.base) throw new Error('The renderer is not running')
-      if (Date.now() > until) throw new Error('the job took too long')
-      await new Promise((r) => setTimeout(r, 100))
-    }
+    return new Promise<void>((resolve, reject) => {
+      const settle = (finish: () => void) => {
+        this.jobWaiters.delete(check)
+        clearTimeout(timer)
+        finish()
+      }
+      const check = () => {
+        const job = (this.topics.jobs as Record<string, { state?: string; error?: string }> | undefined)?.[key]
+        if (job?.state === 'done') settle(resolve)
+        else if (job?.state === 'failed') settle(() => reject(new Error(job.error ?? 'the job failed')))
+        else if (!this.base) settle(() => reject(new Error('The renderer is not running')))
+      }
+      const timer = setTimeout(() => settle(() => reject(new Error('the job took too long'))), timeoutMs)
+      this.jobWaiters.add(check)
+      check()
+    })
   }
 
   /** Queues a viewport input event; the queue goes out once per animation frame. */
@@ -298,6 +313,7 @@ class NativeClient {
       if (e.topic === 'notices' && e.kind === 'patch') this.announce(e.data)
       else if (e.topic === 'lighting') this.syncLighting()
       else if (e.topic === 'render') this.modeChanged()
+      else if (e.topic === 'jobs') this.checkJobs()
     }
     // the stream dropped: the renderer may have died (a lost device), which nothing else would notice
     es.onerror = () => void this.checkAlive(es)

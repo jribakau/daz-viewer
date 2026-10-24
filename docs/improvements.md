@@ -24,7 +24,7 @@ Effort: **S** = hours, **M** = a day or two, **L** = multi-day.
 ## Open: known issues
 
 Left by the cutover and its 2026-10-24 review. None of the host code has run against a real DAZ
-library on the development machine; the user's visual checks are listed at the end of this section.
+library on the development machine.
 
 - **Wearing an item reloads the whole scene** — L, measure first. *Checked 2026-10-24:* `wear`
   ends in `rebuildScene`, which builds the glTF again from the scene graph and hands it to
@@ -38,9 +38,10 @@ library on the development machine; the user's visual checks are listed at the e
     only, `AnimationVk`'s skin buffers grown, a parse that keeps the existing primitive ids (new
     meshes are appended, as `appendSceneFile` relies on), and a merge of a sub-model whose skins
     use the figure's bone nodes already in the scene as joints.
-  - First read the timings `rebuildScene` now logs (`[fv] rebuild`, with `buildGltf` and
-    `loadModel` nested) on a real figure, to see whether the glTF build and parse (tangents) or the
-    GPU side dominate.
+  - *Measured 2026-10-24* (`samples/nativeTest.fvscene`, the app's log): the rebuild after the
+    outfit and strand hair took 1.35 s on the render thread, `buildGltf` 1.1 s of it (the hair's
+    strand directions, now measured on the wear's worker, see Done) and `loadModel` 0.25 s. An
+    incremental wear would save part of that 0.25 s here, so it waits for a heavier scene.
   - Wears are serial (a merge grows the scene the next one reads); one rebuild covers all of a
     figure's add-ons.
 - **A figure loaded on a cold texture cache keeps its source images** — S–M. *Checked:* the load
@@ -62,12 +63,6 @@ library on the development machine; the user's visual checks are listed at the e
 - **Not done at the cutover:** FBX (ufbx is the candidate), per-item SubD levels, per-item dForce
   toggles, dForce on strand hair (no polygons), a `fmt=png` option on the texture server (the GLB
   export composes from the sources instead).
-- **The user's visual checks** are still open for P2–P7: body and face dials, a character preset,
-  elbow and knee correctives; select, gizmo limits, hip move, pose preset, axis widget; sun shadow
-  and softness alike in Real-time and RTX, hair shadows, floor and catcher, HDRI rotation,
-  environment presets; skin, hair and eyes in Real-time against RTX; five or more items worn, G8 on
-  G9; save, restart and reopen, dForce on a dress; open, drop, Library, export, the Render tab's RTX
-  settings, clearing the shader cache.
 
 ---
 
@@ -241,10 +236,24 @@ Input now arrives on `/input` instead of MCP, so the old ~8 ms MCP wait is repla
   the app opens. With the old bridge one start measured Vulkan context 1.45 s and onAttach 0.7 s
   before any scene; the shader and pipeline caches (see Done) took the Slang compile off a warm
   start. Measure from launch to first streamed frame before changing anything.
-- **Native load times** were 0.3–0.45 s per Genesis 9 case in the parity harness (morphs and a pose
-  included, warm). The TS-era load items (morphs waiting for meshes, formula chains resolved one
-  level at a time, one mesh worker) described the deleted loader; re-measure the C++ loader on real
-  characters with hundreds of dials before porting any of them.
+- **What a scene's load still costs** — measured 2026-10-24 with
+  `figure/tools/cases/native_test.json` (`fv_parity`, no GPU; `samples/nativeTest.fvscene`: Mirel,
+  the G9 add-ons, an outfit and strand hair), 4.6 s in all after the fixes in Done (11.9 s before).
+  The host logs the same phases (`[fv-time]`) to `native.log`. Biggest first:
+  - **Parsing huge DSON files** — M. The hair's geometry is 76 MB of plain JSON: 1.76 s to parse,
+    and its UV set (11 MB) 0.28 s. `parseDoc` builds the whole nlohmann tree (objects are vectors of
+    pairs) and then packs the number tables. A SAX parse that writes the tables straight into `Rows`,
+    or a binary cache of the parsed file keyed by path, size and mtime, would remove most of it.
+  - **Binding strand hair to the body** — S–M, 0.47 s on 16 threads. Strands far from the body widen
+    the ring search; a cap on the search distance, or binding only the strand roots and carrying the
+    rest along each strand, would cut it.
+  - **Measuring strand directions** — S, 0.5 s on the wear's worker: each hair material welds the
+    whole mesh again (`strandVotes`). Weld once per mesh.
+  - Smaller: the hair's `mesh::build` 0.19 s; indexing the G9 morph folder 0.11 s per load
+    (`fs::relative` and about ten regexes per file); the hair's `commitWear` 0.12 s on the render
+    thread (follower projection).
+  - Positions are not bit-identical run to run (within 2e-5 cm): morph deltas are summed in an order
+    that follows memory addresses.
 
 ---
 
@@ -297,6 +306,8 @@ still in use are kept.
 |---|---|---|
 | One renderer for figure, preview and RTX | The DAZ figure (loading, SubD, morphs, ERC formulas, posing, wardrobe and fitting, materials, dForce, GLB export) ported to a Vulkan-free C++ library (`figure/`) hosted in the renderer (`src/fv_*`); the rasterizer is the Real-time preview, the path tracer RTX, both streamed; the panels talk to it by id over loopback HTTP. Deleted the three.js viewer, the web path tracer and the GLB-export-plus-diff RTX bridge, which wrote every feature twice | Parity harness before the TS side was deleted: all seven cases (G9, Mirel, morphs and correctives under a pose, a pose preset) matched positions, normals, skin, bone matrices and morph weights. Native load 0.3–0.45 s per G9 case. P1 orbit and pose felt fast to the user |
 | Review leftovers after the cutover | dForce settles again after an edit to a mesh it just draped: the host flushes a frame's edits, reports them, then writes the drape and drains it on its own, so the echo set is gone. Stopping the renderer cuts off texture-server requests in flight (`TextureCalls`, httplib's `Client::stop`) instead of joining workers that wait on a cook. Imported glTF/OBJ models get the host sun (added through the scene editor, left out of the scene tree and of the exported file). A removed item leaves `LoadResult::morphs`. A material preset's whole node chain routes its surfaces (longest known suffix, then the innermost known node). Shape and property presets apply `name://<node>#<modifier>` dials (a geograft's), node `Visible` channels on worn items, and a property preset's material URLs. `pnpm rtx:build` is `pnpm renderer:build` | gtest: `Dforce.anEditToADrapedMeshSettlesAgain`, `Materials.APresetNodeChainNarrowsToTheLongestPartTheSceneHas`, `Presets.aShapeOrPropertyPresetReachesNamedNodesAndReportsVisibility`; the figure suites pass (42). `fv_parity` on the real library: G9 wearing Cai DenimShorts with "01 Undo Zipper Belt" applied its 4 item dials and the belt cutout on 2 surfaces (before, the cutout was ignored); G8F garments refit to G9 (see the footwear item). Not run in the app: shutdown during a cook, an import's sun, the export without it |
+| Renderer exit while opening a subdivided scene | `Stencils::transpose()` built its table on first use without a lock, and the HD morphs of a scene at subdivision 2 refine on pool threads at once (`refineSparse`), so two of them built it over each other: an access violation in about one of five loads of `Mirel.fvscene`, 1 in 6 offline. A mutex now guards it, with a test that refines on eight threads against fresh refinements. | 8 of 40 loads crashed; 0 of 80 after |
+| Faster strand hair wears and rebuilds | `bindToSurface` binds the item's vertices in chunks on the figure's pool (`jobs::parallelFor`, which the calling thread works on too); a hair's strand directions are measured once per geometry, on the wear's worker (`build::measureStrands`), instead of in every `buildGltf`; big files are read in one go and inflated into a buffer sized by the gzip trailer. Loads, wears and builds log their phases (`fv::timing`, `[fv-time]`), and `fv_parity` times each step. The app's `waitJob` wakes on the jobs topic instead of polling every 100 ms | `cases/native_test.json`, 16 threads: the hair's wear 8.2 → 3.4 s (binding 5.3 → 0.47 s, reading 80 MB 0.29 → 0.04 s); each `buildGltf` with the hair 1.1–1.2 s → 38 ms; the case 11.9 → 4.6 s. Positions match the earlier build to within run-to-run noise |
 | Show, hide and take off without a rebuild | `wardrobe.visible` sets `KHR_node_visibility` on the item's nodes in the renderer's scene (`SceneEditor::updateVisibility`: render nodes, TLAS, emitters); `wardrobe.remove` hides the item the same way, and the next rebuild (a wear, a load) leaves it out, so its buffers stay until then. A geograft gives the body its polygons back, an index change, so it still rebuilds. Hidden emitters no longer light the scene (`uploadEmissiveTriangles` kept hidden nodes) | `UpdateVisibilityHidesTheSubtreeAndRebuildsEmitters` test. Not seen running |
 | Reset DLSS history after a missed frame | `Dlss::evaluate` sets the reset bit when the drawn frame before it did not evaluate (`Resources::drawnFrameCount`): the accumulate-mode still, a renderer switch, a frame skipped by a pipeline compile, OptiX frames. Frames not drawn after `maxFrames` don't count, so with DLSS left on a move keeps the history | RTX 4080, shader ball, headless: without the reset the old seam is doubled and a screen-space grid sits on the ball; with it that frame is soft and the grid gone (mean difference 6.3/255). The same move with DLSS left on matches to 0.005/255 |
 | Motion vectors for deforming meshes | `PrevPositionsVk` keeps each deforming primitive's previous positions (copied in `snapshotPrevPositions` only when a writer ran the frame before), and `dlssPrevHitPos` interpolates the hit triangle's previous corners for the primary guide and the clear-glass replacement surface | The path tracer Slang and the renderer compile. Not seen running |
