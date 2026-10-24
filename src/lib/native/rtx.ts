@@ -8,42 +8,39 @@
 // samples per pixel. Anything that changes the image switches back.
 
 import type { Settings } from '../ipc'
-import type { RasterOptions } from '../options'
 
 /** Stillness before the renderer leaves DLSS and accumulates a converged image. */
 const REFINE_DELAY_MS = 500
 
+/** The stream while the image moves: the default quality at 4:2:0 chroma, encoded for speed. What Real-time streams with too. */
+const STREAM_MOVING = { streamQuality: 92, streamFullChroma: false }
+
 /**
- * The renderer's firefly clamp scales a path down when its mean radiance, before exposure, passes
- * the threshold. Set from the exposure: with ACES, AgX and filmic curves, linear values above about
- * 16 after exposure come out white, so 16 keeps every highlight that could be seen (sun catchlights,
- * lip speculars) and still removes the outliers that Ray Reconstruction smears.
+ * The moving view: DLSS from one sample per pixel, skin as the thin preview, frames encoded for speed.
+ * The firefly clamp is not set here: the host sends it with the lighting, from the exposure, and
+ * again after every load (the renderer recalibrates it on each).
  */
-const FIREFLY_CLAMP = 16
-
-/** The tone mapper's own exposure (fv_lighting.cpp `tmExposure`): ACES is scaled. */
-const tmExposure = (r: RasterOptions) => (r.toneMap === 'aces' ? r.exposure / 0.6 : r.exposure)
-
-/** The moving view: DLSS from one sample per pixel, skin as the thin preview, frames encoded for speed. */
-function interactive(r: RasterOptions): Record<string, unknown> {
-  return { dlssEnable: true, optixEnable: false, scatterAsThin: true, ptSamples: 1, ptFireflyClamp: FIREFLY_CLAMP / tmExposure(r), streamQuality: 92, streamFullChroma: false }
+function interactive(): Record<string, unknown> {
+  return { dlssEnable: true, optixEnable: false, scatterAsThin: true, ptSamples: 1, ...STREAM_MOVING }
 }
 
 /**
  * The still view. Accumulate: samples add up (adaptive sampling picks how many per frame) and OptiX
- * denoises every frame, with rtxDenoiseBlend of the raw accumulation mixed back in by the last frame.
- * DLSS: Ray Reconstruction keeps its history, fed more samples per pixel. Both leave the thin skin
- * preview for the volume walk and stream full-chroma frames at a higher JPEG quality.
+ * denoises every other frame (each denoise waits on the GPU; the frame between shows the last one),
+ * with rtxDenoiseBlend of the raw accumulation mixed back in by the last frame. DLSS: Ray
+ * Reconstruction keeps its history. Its samples per pixel stay at 1: the renderer forces that under
+ * DLSS, so Still samples would do nothing and is not sent. Both leave the thin skin preview for the
+ * volume walk and stream full-chroma frames at a higher JPEG quality.
  */
-function refining(s: Settings, r: RasterOptions): Record<string, unknown> {
-  const common = { scatterAsThin: false, ptFireflyClamp: FIREFLY_CLAMP / tmExposure(r), streamQuality: 95, streamFullChroma: true }
-  if (s.rtxRefineMode === 'dlss') return { ...common, ptSamples: s.rtxStillSamples }
+function refining(s: Settings): Record<string, unknown> {
+  const common = { scatterAsThin: false, streamQuality: 95, streamFullChroma: true }
+  if (s.rtxRefineMode === 'dlss') return common
   return {
     ...common,
     dlssEnable: false,
     optixEnable: s.rtxDenoise,
     optixAutoDenoiseEnabled: true,
-    optixAutoDenoiseInterval: 1,
+    optixAutoDenoiseInterval: 2,
     optixBlendMax: s.rtxDenoiseBlend,
     ptAdaptiveSampling: true,
   }
@@ -80,7 +77,6 @@ export interface RtxHost {
   /** A clip is playing: nothing to converge. */
   playing(): boolean
   settings(): Settings
-  raster(): RasterOptions
 }
 
 export class RtxQuality {
@@ -95,7 +91,7 @@ export class RtxQuality {
     const s = this.host.settings()
     this.refining = false
     this.moving()
-    await this.host.set({ ...quality(s), ...interactive(this.host.raster()) }).catch((e) => console.warn('[rtx]', e))
+    await this.host.set({ ...quality(s), ...interactive() }).catch((e) => console.warn('[rtx]', e))
     for (const [name, value] of Object.entries(OPTIONAL)) await this.host.set({ [name]: value }).catch(() => console.warn(`[rtx] this renderer build has no ${name}`))
     this.schedule()
   }
@@ -105,7 +101,7 @@ export class RtxQuality {
     if (!this.host.rtx()) return
     this.refining = false
     this.moving()
-    void this.host.set({ ...quality(this.host.settings()), ...interactive(this.host.raster()) }).catch((e) => console.warn('[rtx]', e))
+    void this.host.set({ ...quality(this.host.settings()), ...interactive() }).catch((e) => console.warn('[rtx]', e))
     this.schedule()
   }
 
@@ -116,15 +112,17 @@ export class RtxQuality {
     if (!this.refining) return
     this.refining = false
     this.moving()
-    void this.host.set(interactive(this.host.raster())).catch((e) => console.warn('[rtx]', e))
+    void this.host.set(interactive()).catch((e) => console.warn('[rtx]', e))
   }
 
+  /** RTX is left (or the renderer stops): the stream encodes for speed again, as Real-time wants it. */
   stop() {
     if (this.timer) clearTimeout(this.timer)
     this.timer = null
     this.refining = false
     this.stopPolling()
     this.host.phase(null)
+    void this.host.set(STREAM_MOVING).catch(() => {})
   }
 
   private moving() {
@@ -165,7 +163,7 @@ export class RtxQuality {
     if (this.host.playing()) return this.schedule(1000)
     this.refining = true
     this.host.phase('refining')
-    const ok = await this.host.set(refining(s, this.host.raster())).then(
+    const ok = await this.host.set(refining(s)).then(
       () => true,
       (e) => {
         console.warn('[rtx]', e)

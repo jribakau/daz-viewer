@@ -58,7 +58,6 @@
 
   // choices rather than sliders: a long linear slider is too easy to drop to its minimum
   const REFINE_FRAMES = [64, 128, 256, 500, 1000, 2000, 4000]
-  const STILL_SAMPLES = [2, 4, 8, 16]
   const DLSS_INPUT = [
     { value: 2, label: 'Full resolution' },
     { value: 1, label: 'Optimal (faster)' },
@@ -126,15 +125,10 @@
         </select>
         <span></span>
       </label>
-      {#if S.rtxRefineMode === 'dlss'}
-        <label class="field" title="Samples per pixel each frame while the view is still; the frame rate drops with more">
-          <span>Samples per pixel</span>
-          <select value={String(S.rtxStillSamples)} onchange={(e) => rtxSet({ rtxStillSamples: +e.currentTarget.value })}>
-            {#each STILL_SAMPLES as n (n)}<option value={String(n)}>{n}</option>{/each}
-          </select>
-          <span></span>
-        </label>
-      {:else}
+      <!-- no samples-per-pixel control for the DLSS refine: the renderer traces one sample per pixel under
+           Ray Reconstruction whatever it is asked, so the setting did nothing (the loop is compiled out of
+           that shader variant); it comes back when the loop is a runtime branch -->
+      {#if S.rtxRefineMode !== 'dlss'}
         <label class="field" title="Frames accumulated while refining; each frame traces several samples per pixel">
           <span>Refine frames</span>
           <select value={String(S.rtxMaxFrames)} onchange={(e) => rtxSet({ rtxMaxFrames: +e.currentTarget.value })}>

@@ -26,7 +26,10 @@
     { id: 'rotate', label: 'Rotate', key: 'E' },
     { id: 'scale', label: 'Scale', key: 'S' },
   ]
-  const streamUrl = $derived(native.base ? native.url('/stream') : null)
+  // a hidden or minimized window drops the stream: with no client the renderer paces itself to 10 fps
+  // and encodes nothing, instead of refining and encoding at full speed for nobody
+  let pageVisible = $state(!document.hidden)
+  const streamUrl = $derived(native.base && pageVisible ? native.url('/stream') : null)
   const loading = $derived(native.runningJob)
 
   /** Device pixels per CSS pixel of the frame: the display's, or less where Max resolution caps the frame. */
@@ -71,6 +74,8 @@
     discoverSamples().catch(() => {})
     // not passive: the wheel zooms the view, not the page
     el!.addEventListener('wheel', wheel, { passive: false })
+    const onVisibility = () => (pageVisible = !document.hidden)
+    document.addEventListener('visibilitychange', onVisibility)
     getCurrentWebview()
       .onDragDropEvent((e) => {
         const p = e.payload
@@ -89,6 +94,7 @@
       ro.disconnect()
       clearTimeout(resizeTimer)
       el?.removeEventListener('wheel', wheel)
+      document.removeEventListener('visibilitychange', onVisibility)
     }
   })
 

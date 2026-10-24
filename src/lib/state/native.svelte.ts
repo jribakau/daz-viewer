@@ -98,7 +98,6 @@ class NativeClient {
     rtx: () => this.mode === 'rtx',
     playing: () => !!(this.topics.animation as { playing?: boolean } | undefined)?.playing,
     settings: () => app.settings,
-    raster: () => app.raster,
   })
 
   /** The protocol the running renderer speaks (its `session` topic), or null until it has said. */
@@ -408,7 +407,9 @@ class NativeClient {
   /** Queues a viewport input event; the queue goes out once per animation frame. */
   sendInput(event: Record<string, unknown>) {
     if (!this.base) return
-    this.rtx.touch()
+    // only a drag (a move with a button down; the viewport sends no others) or the wheel changes the
+    // image; a click selects, which must not throw a converged still away
+    if (event.t === 'move' || event.t === 'wheel') this.rtx.touch()
     this.input.push(event)
     if (this.inputScheduled) return
     this.inputScheduled = true

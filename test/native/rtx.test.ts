@@ -1,22 +1,24 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RtxQuality, type RtxPhase } from '../../src/lib/native/rtx'
-import { defaultSettings } from '../../src/lib/ipc'
-import { defaultRaster } from '../../src/lib/options'
+import { defaultSettings, type Settings } from '../../src/lib/ipc'
 
-function setup(opts: { refiningFor?: number } = {}) {
+function setup(opts: { refiningFor?: number; settings?: Partial<Settings> } = {}) {
   const phases: (RtxPhase | null)[] = []
+  const sets: Record<string, unknown>[] = []
   let polls = 0
   const q = new RtxQuality({
-    set: () => Promise.resolve(),
+    set: (values) => {
+      sets.push(values)
+      return Promise.resolve()
+    },
     // refining for the first `refiningFor` polls, then done
     status: () => Promise.resolve({ refining: polls++ < (opts.refiningFor ?? 1) }),
     phase: (p) => phases.push(p),
     rtx: () => true,
     playing: () => false,
-    settings: () => ({ ...defaultSettings, rtxRefine: true }),
-    raster: () => ({ ...defaultRaster }),
+    settings: () => ({ ...defaultSettings, rtxRefine: true, ...opts.settings }),
   })
-  return { q, phases, polls: () => polls }
+  return { q, phases, sets, polls: () => polls }
 }
 
 describe('RtxQuality phases', () => {
@@ -52,5 +54,41 @@ describe('RtxQuality phases', () => {
     await q.start()
     q.stop()
     expect(phases.at(-1)).toBeNull()
+  })
+})
+
+describe('RtxQuality parameters', () => {
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => vi.useRealTimers())
+
+  it('leaves the firefly clamp to the lighting, in both views', async () => {
+    const { q, sets } = setup()
+    await q.start()
+    await vi.advanceTimersByTimeAsync(600)
+    expect(sets.length).toBeGreaterThan(1)
+    expect(sets.some((s) => 'ptFireflyClamp' in s)).toBe(false)
+  })
+
+  it('the still denoises every other frame at full chroma', async () => {
+    const { q, sets } = setup()
+    await q.start()
+    await vi.advanceTimersByTimeAsync(600)
+    expect(sets.at(-1)).toMatchObject({ dlssEnable: false, optixAutoDenoiseInterval: 2, streamQuality: 95, streamFullChroma: true })
+  })
+
+  it('the DLSS still sends no sample count, which the renderer would ignore', async () => {
+    const { q, sets } = setup({ settings: { rtxRefineMode: 'dlss', rtxStillSamples: 8 } })
+    await q.start()
+    await vi.advanceTimersByTimeAsync(600)
+    expect(sets.at(-1)).not.toHaveProperty('ptSamples')
+    expect(sets.at(-1)).not.toHaveProperty('dlssEnable')
+  })
+
+  it('stop puts the stream back to the moving encoding', async () => {
+    const { q, sets } = setup()
+    await q.start()
+    await vi.advanceTimersByTimeAsync(600)
+    q.stop()
+    expect(sets.at(-1)).toEqual({ streamQuality: 92, streamFullChroma: false })
   })
 })

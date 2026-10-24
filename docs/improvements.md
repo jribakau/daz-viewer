@@ -30,28 +30,12 @@ Effort: **S** = hours, **M** = a day or two, **L** = multi-day.
 Left by the cutover and its 2026-10-24 review. None of the host code has run against a real DAZ
 library on the development machine.
 
-- **The renderer resets the firefly clamp on every load** — S. *Checked 2026-10-24:*
-  `GltfRenderer::calibrateFireflyClamp` sets `fireflyClampThreshold` (the `ptFireflyClamp`
-  parameter) from `defaultFireflyClamp()`, and `finalizeSceneSetup` calls it, so every `loadModel`
-  does: every compose, wear and scene load. HDR environment loads call it too. The app sends its
-  clamp (16 / exposure, `lib/native/rtx.ts`) only when it switches between the moving and the still
-  view, so a load that lands after the still began converges on the renderer's own clamp, the one
-  that dulls catchlights, until the next orbit. An exposure change leaves the moving view's clamp
-  stale as well. Send the clamp with the lighting (`fv::lighting::rendererParams` already has the
-  exposure) and drop it from `appliedParams` after a load or an environment change so the host
-  sends it again.
-- **Skinned writes have no barrier against the frame before** — S. *Checked 2026-10-24:* the static
-  upload path in `GltfRenderer` orders the previous frame's readers before its copy (an
-  `ALL_COMMANDS` → `COPY` barrier). The skin path's first barrier (`AnimationVk`) is transfer →
-  compute, so the skinning shader's writes to the vertex buffers are not ordered after the frame
-  in flight that still traces or rasterizes them. The only other cover is the barrier in
-  `PrevPositionsVk::cmdCopy`, and `snapshotPrevPositions` returns early in a session that never had
-  DLSS on, which is Real-time. One barrier at the top of `reconcileAnimationGpuState`. *Not seen.*
 - **Refine with DLSS ignores Still samples** — S. *Checked 2026-10-24:*
   `PathTracer::setupPushConstant` sets `numSamples = 1` whenever DLSS is on, and the DLSS variant
   compiles the sample loop out (`#if !USE_DLSS_SHADER` in `gltf_pathtrace.slang`), so
-  `ptSamples: rtxStillSamples` does nothing and this refine mode runs at 1 spp. Make the loop a
-  runtime branch (Ray Reconstruction takes more than one sample per pixel), or drop the setting.
+  `ptSamples: rtxStillSamples` does nothing and this refine mode runs at 1 spp. *2026-10-24:* the
+  control is gone from the Render tab and `ptSamples` is not sent; the entry stays for the runtime
+  loop (which the variant-swap item below needs too).
 - **The scene of props: what the first version leaves out** — 2026-10-24. *Checked* against a
   headless renderer driven over the protocol: four models, two DAZ figures (one dressed, one posed),
   cameras and lights, looking through and orbiting, lock, remove, duplicate, export, a figure's
@@ -148,14 +132,14 @@ webview in about 100–120 ms, against a floor of about 45 ms. Roughly: the read
 copy ~4, the encoder queue 0–18, encoding ~18, the next MJPEG boundary ~17, decode and vsync ~18.
 Input now arrives on `/input` instead of MCP, so the old ~8 ms MCP wait is replaced by the HTTP hop.
 
+*Measured 2026-10-24* at the stream socket (input POST to the frame's last byte, the browser's
+decode and vsync not included; `scripts/pipeline-baseline.py`, [pipeline-roadmap.md](pipeline-roadmap.md)
+§0): Real-time 73 ms median on a 4 ms GPU frame, a paused RTX moving view 53–59 ms, a converged RTX
+still 50 ms to a frame whose picture changed. (A first measurement of 32 ms from a still counted the
+stale re-encode of the unchanged image that a touch's quality drop used to trigger; fixed, see Done.)
+
 ### Latency: the view following the mouse
 
-- **The MJPEG boundary comes before each frame** — S. *Checked:* `FrameStream::Impl::serve` writes
-  `--frame`, the headers and the JPEG, then `\r\n`. If WebView2 ends a part only when the next
-  boundary arrives, ignoring `Content-Length`, every frame shows one frame late, and the last frame
-  of a move (and the 4:4:4 re-send of a still) waits until something else changes. Send the boundary
-  once on connect, then after each frame. *Not verified:* the browser's behaviour. Stream one
-  distinctive frame and see whether it appears.
 - **Readbacks are collected two frames late** — S–M, ~33 ms at 60 fps. *Checked 2026-10-24:*
   `FrameStream::onRender` harvests a ring slot only when `getFrameCycleIndex()` comes round to it
   again, and headless has two frames in flight (`createFrameSubmission(2)`), so a copy waits two
@@ -164,10 +148,6 @@ Input now arrives on `/input` instead of MCP, so the old ~8 ms MCP wait is repla
   S: keep each slot's timeline value when its copy is recorded and `vkWaitSemaphores` on it in
   `FrameStream::onUpdate`, with the pacing deadline as the timeout. M: the encoder thread waits and
   reads the mapped buffer directly, with three or more slots and an "owned by the encoder" flag.
-- **The encoder keeps the oldest waiting frame** — S. *Checked:* `harvest` returns when `rawReady`
-  is set, dropping the new frame and keeping the stale one. At 4K, encoding (~18 ms) is slower than
-  a frame, so the frame that waits should be the newest. Do this before skipping the idle copy
-  (below): with no new frames while idle, a dropped last frame of a move would never be replaced.
 - **Input and camera are taken before the GPU wait** — S, in `nvpro_core2`. *Checked:*
   `nvapp::Application` calls every element's `onUpdate` (so `FvHost::onUpdate`: input, camera,
   gizmo, the figure's pump) before `waitForFrameCompletion`, so a GPU-bound frame renders input up
@@ -187,28 +167,6 @@ Input now arrives on `/input` instead of MCP, so the old ~8 ms MCP wait is repla
 - **Three socket writes per frame, with Nagle on** — S. *Checked:* nothing calls `set_tcp_nodelay`.
   Turn it on, and build the head, JPEG and tail as one buffer per client. Little gain is likely on
   loopback.
-- **A converged still is encoded again when the quality drops** — S. *Checked 2026-10-24:*
-  `encodeLoop` skips a repeated image only when `lastFullChroma && lastQuality == wantQuality` and
-  re-sends it at 4:4:4 otherwise. The first touch after a still lowers `streamQuality` from 95 to 92
-  (`interactive()`), so the unchanged frames still in the readback ring are encoded once more at
-  full chroma: a slow encode of the image already on screen, just as the drag starts. The header
-  (`setQuality`) says a still is re-sent "when they rise". Re-send a repeat only when the quality
-  or the chroma rose.
-- **Refine frames keep the encoder busy** — S. *Checked 2026-10-24:* while a still refines and a
-  client is connected, `FramePacing` copies out a frame every 1/60 s, and `refining()` asks for Q95
-  at 4:4:4, which at 4K takes longer than a frame (*not measured*). The encoder is never idle, so
-  the first moving frames of a drag wait behind a still frame's encode, and are dropped (see the
-  oldest-frame item). A converging still needs 15–20 frames a second: give the pacer a refine
-  copy period.
-- **Leaving RTX keeps the still's stream encoding** — S. *Checked 2026-10-24:* `RtxQuality.stop()`
-  only clears the timer, and nothing else sends `streamQuality` or `streamFullChroma`, so after an
-  RTX still the Real-time view streams every frame at Q95 4:4:4. Reset them on stop, or let the
-  renderer pick them by mode (see "Open: structure").
-- **A click throws away a converged still** — S. *Checked 2026-10-24:* `NativeClient.sendInput`
-  calls `rtx.touch()` for every viewport event, `down`, `up` and `leave` included, so a click to
-  select switches to DLSS, waits 500 ms and accumulates from zero. Touch on a move with buttons and
-  on a wheel only. A selection change still restarts accumulation (`selectSceneNodeFromScript`
-  calls `resetFrame()`), without the switch of mode.
 - **The pacing sleep may run at the default timer resolution** — S, *Not verified*.
   `FrameStream::onUpdate` paces with `sleep_until`, and nothing on the headless path calls
   `timeBeginPeriod` (nvapp does in its windowed `FramePacer` only). At 15.6 ms granularity the loop
@@ -223,7 +181,9 @@ Input now arrives on `/input` instead of MCP, so the old ~8 ms MCP wait is repla
   expose a counter that changes only when the image does; `FrameStream` skips the copy while it is
   unchanged and re-encodes its last frame for the 4:4:4 re-send. *Checked 2026-10-24:* with no client
   it still copies at 10 fps and encodes frames nobody reads (`copyFrame` doesn't look at
-  `clients`). It needs the newest-frame hand-off first (see above).
+  `clients`). It needs the newest-frame hand-off first (see above). *Measured 2026-10-24* (`scripts/pipeline-baseline.py`, Mirel dressed, 4K, RTX 4080): 15% of a core on a
+  converged RTX still and 19% on a static Real-time view, the loop at 57 iterations a second with
+  nothing encoded. Less than the ~40% estimated above.
 - **Up to 499 unpaced frames after every interaction** — S. `isRefiningStill()` is
   `frameCount >= 1 && frameCount < maxFrames`, and the app sends `ptMaxFrames` 500
   (`rtxMaxFrames`). Each pause runs the rest as fast as the GPU allows, in the DLSS refine mode too,
@@ -243,7 +203,12 @@ Input now arrives on `/input` instead of MCP, so the old ~8 ms MCP wait is repla
   still, possibly another camera position, and the last accumulated frame is never denoised. Skip
   the frame-0 denoise and keep the DLSS frame on screen until frame 1's is ready. Upstream c1059f4
   has an `AutoDenoiseSchedule` that denoises the final frame; take it with the merge (see "Open:
-  structure"). Until then the app can send an interval of 4 to 8.
+  structure"). *2026-10-24:* the app sends interval 2 (a 64-frame still 5.2 → 4.0 s, frames 0 and
+  1 of a still show the raw accumulation); the schedule, the frame-0 denoise and the final frame are
+  the renderer's part, still open. *Measured 2026-10-24* (`scripts/pipeline-baseline.py`, Mirel dressed, 4K, RTX 4080): a 64-frame still took 5.2 s,
+  81 ms a frame: 52 ms of path trace (1 spp, volume skin, 20 bounces) and about 29 ms of denoise and
+  its syncs. OptiX has no profiler section (it submits its own command buffers), so its share is the
+  frame less the trace.
 - **OptiX blocks four times per denoise** — M. `denoiseOneShot` waits on the queue, submits and waits
   for the image-to-buffer copy, syncs the CUDA stream, and submits and waits for the copy back. Its
   buffers are float4 (~530 MB of copies at 4K), and it logs a line every frame. `vk_cuda` already
@@ -255,6 +220,12 @@ Input now arrives on `/input` instead of MCP, so the old ~8 ms MCP wait is repla
   already gates it. *Checked 2026-10-24:* that alone would cap the still at 1 spp, since the DLSS
   variant compiles the sample loop out (`#if !USE_DLSS_SHADER`) and carries the guide scratch. Make
   the loop a runtime branch first, which also fixes "Refine with DLSS ignores Still samples".
+- **RTX pipelines are created synchronously on first use** — S. *Measured 2026-10-24* on a cold
+  pipeline cache: entering RTX created the DLSS pipeline in 2.9 s and the first still created the
+  DLSS-off one in 5.7 s, both on the application thread (`createRtxPipeline`, logged as "cache miss,
+  deferred=no"); warm, 8–17 ms. The app's cache persists, so it is once per renderer build and
+  variant, but the first still after an update freezes the view for 5.7 s. Create both variants at
+  start-up, deferred, while the scene loads.
 - **Headless builds the whole ImGui UI every frame** — S–M. *Checked:* `renderUI()` runs unless
   benchmarking. Estimated 0.5–3 ms of CPU per frame. First move the state wiring that lives in
   `renderUI` (the selection callback, `m_agentic.tick()`).
@@ -262,16 +233,6 @@ Input now arrives on `/input` instead of MCP, so the old ~8 ms MCP wait is repla
   (camera transitions, `camera.frame`) and the `applyPending*` calls before it. Agentic is off in
   our build (`-DUSE_AGENTIC=OFF` in `setup.ps1`). The comment "a headless stream has no UI pass" in
   `selectSceneNodeFromScript` is wrong.
-- **A hidden window keeps the renderer at full speed** — S. *Checked 2026-10-24:* `clients` drops
-  only when the socket closes, and `Viewport.svelte` keeps `/stream` open while the renderer runs;
-  nothing handles `visibilitychange` or a minimized window. A minimized app keeps refining
-  (unpaced, up to `ptMaxFrames`) and encoding at 60 fps. Drop the `<img>` source while hidden.
-- **The camera topic is built every idle frame** — S. *Checked 2026-10-24:* `FvView::publishCamera`
-  returns on an unchanged camera before it sets `m_cameraAt`, so the 33 ms throttle never applies
-  and a JSON object is built and compared every frame. Set the time before comparing.
-- **A pose drag walks every morph channel** — S. *Checked 2026-10-24:* `poseSet` marks the figure
-  `touched`, so `publishMorphs` visits every channel (`weightOf` and a lookup each) though no dial
-  moved. Mark it only when a corrective's weight changed.
 - **Every material group is a full copy of its mesh** — M, high. *Checked 2026-10-24:* `gltf_build`
   writes one primitive per material group, all sharing the mesh's POSITION, NORMAL, TEXCOORD and
   skin accessors and differing only in `indices`. The renderer keys render primitives by
@@ -282,7 +243,12 @@ Input now arrives on `/input` instead of MCP, so the old ~8 ms MCP wait is repla
   times a frame, a dial stages G full buffers, and memory holds G copies. Split each group's
   vertices in `gltf_build`, with a per-group remap that the indices and the host's vertex uploads
   go through, or share one vertex set and skin task per POSITION accessor in the renderer with a
-  BLAS per group. G per figure *not measured*.
+  BLAS per group. *Measured 2026-10-24* (`scripts/pipeline-baseline.py`, Mirel dressed, 4K, RTX 4080): a 60 Hz drag of a
+  full-body dial renders 10–13 frames a second in both views, the renderer's thread at 100–130% of
+  a core, the GPU frame 23 ms in Real-time (the raster pass 4 ms of it, so 19 ms of uploads, skinning
+  and refits) and 33 ms in RTX (22 ms orbiting). A bone drag: 56 frames a second in Real-time, 36 in
+  RTX (26.6 ms a frame against 22). G per figure not counted; the CPU side of a dial (formula graph,
+  deltas, normals, the staging of every group) wants `fv::timing` before anything is cut.
 - **Vertex uploads stage whole buffers** — S–M. *Checked:* a sparse upload (`queueVertexUpload` with
   `indices`) patches the CPU copy, then stages the full primitive (`updateBaseGeometry`, or
   `appendBuffer` from offset 0), and the host sends a dial's change to every render primitive of
@@ -310,11 +276,14 @@ Input now arrives on `/input` instead of MCP, so the old ~8 ms MCP wait is repla
   every skinned, morphed and live-edited primitive (G times per mesh, see the material-group item),
   and keeps doing so after DLSS is turned off, since it is gated on `prevPositions.hasBuffers()`.
   Gate it on DLSS, or ping-pong the position buffers so the previous frame is a swap.
-- **A dial step evaluates the whole formula graph on the render thread** — M, *not measured*.
-  `MorphSet::setMany` runs `FigureDriver::run`, which visits every channel and evaluates every
-  output of the graph, then sets the rig's driven values and centre offsets; a pose step does the
-  same through the rig. Time it with `fv::timing` before narrowing it to what the changed dials
-  reach.
+- **A dial step evaluates the whole formula graph on the render thread** — M. `MorphSet::setMany`
+  runs `FigureDriver::run`, which visits every channel and evaluates every output of the graph, then
+  sets the rig's driven values and centre offsets; a pose step does the same through the rig.
+  *Measured 2026-10-24* (`[fv-time] dial`, Mirel dressed, a full-body dial at 60 Hz): `setMany`
+  38–41 ms a step (the graph, the deltas and the re-welded normals together, not split further) and
+  `applyMesh` 15 ms a frame, on the application thread: that is the 10–13 frames a second of a dial
+  drag, with the GPU at 23–33 ms. Split `setMany` next (a `fv::timing::Scope` per phase, under a
+  flag) before narrowing the graph to what the changed dials reach.
 - **Every texture staged at once on load** — M. `createTextureImages` decodes every image, then
   stages all of them into one command buffer; submit in batches of a few hundred MB. It matters most
   on a cold cache, where the sources go in uncompressed (see the known issue above).
@@ -328,6 +297,19 @@ Input now arrives on `/input` instead of MCP, so the old ~8 ms MCP wait is repla
 
 ### GPU cost per frame (path tracer)
 
+- **DLSS Ray Reconstruction at native input is most of a moving frame** — S to try. *Measured
+  2026-10-24:* at 4K with `dlssInputSize` 2 (Max, the app's default `rtxDlssInput`; the log says
+  "input 3840x2160 for output 3840x2160") a moving frame is 22.1 ms: 13.8 ms of DLSS-RR and 7.8 ms
+  of path trace at 1 spp. The upscaler, not the shader, sets the moving frame rate (41 frames a
+  second). *Measured 2026-10-24* with input size 1 (Optimal, `--set rtxDlssInput=1` in the baseline
+  script; the renderer traces 2560×1440 for the 4K output): the moving frame is 10.8 ms, DLSS-RR
+  6.0 and the trace 3.6, so the GPU half of the frame halves. The stream only went from 41 to 48
+  frames a second: the renderer's thread is then at 110% of a core and sets the rate (the ImGui
+  build, the 33 MB harvest memcpy, the input and the HTTP work, all on that thread). Latency at the
+  socket stayed 55 ms. A bone drag went 36 → 50 frames a second, a dial drag 9.6 → 14. The look at
+  Optimal is not judged yet: compare by eye in the Render tab (DLSS input size) before changing
+  the default. A smaller output while moving ("Half size while moving", above) would cut the RR pass
+  further.
 - **Skin runs any-hit on every ray** — S–M. `getInstanceFlag` (`gltf_scene_rtx.cpp`) sets
   `FORCE_OPAQUE` only when transmission and diffuse transmission are both 0 and the alpha mode is
   `OPAQUE`. DAZ skin has diffuse transmission, so `rahitMain` runs for every skin candidate only to
@@ -370,7 +352,8 @@ Input now arrives on `/input` instead of MCP, so the old ~8 ms MCP wait is repla
   sends (`eBalanced`, 33 ms). The first still frames are 1 spp volume frames, each with a blocking
   OptiX run, and once the target is reached a move waits behind a ~33 ms frame (the variant swap's
   queue wait). Keep the last count between stills, grow it multiplicatively, and send a target
-  that keeps a still frame short.
+  that keeps a still frame short. *Measured 2026-10-24* (`scripts/pipeline-baseline.py`, Mirel dressed, 4K, RTX 4080): a 1 spp still frame traces 52 ms, over the 33 ms
+  target, so the count never leaves 1 and a 64-frame still is 64 spp.
 - **Punctual lights are picked uniformly** — M. *Checked 2026-10-24:* `sampleLights` picks
   `int(rand * numPunctual)` with a selection pdf of `punctualWeight / numPunctual`; emitters and the
   environment have alias tables. With a key light and dim fills, the fills get as many shadow rays
@@ -519,6 +502,20 @@ still in use are kept.
 
 | Item | What changed | Measured |
 |---|---|---|
+| The firefly clamp goes with the lighting | `fv::lighting::rendererParams` carries `ptFireflyClamp` (16 over the tone mapper's exposure); the host drops it from `appliedParams` after a scene or environment load, which recalibrates the renderer's own, so it is sent again. `rtx.ts` no longer sends it | `test_fv_lighting`; a still begun during a wear keeping the clamp *not seen in the app* |
+| Skinned writes wait for the frame before | `AnimationVk::dispatchAnimation` opens with an all-commands → transfer + compute barrier, as the static upload path does, so the matrix upload and the skinning pass wait for the in-flight frame's reads | Compiles and runs; the race was never seen |
+| Only a drag or the wheel leaves a still | `NativeClient.sendInput` touches RTX on a move or a wheel; a click (down, up, leave) selects without the switch to DLSS and the 500 ms wait | `rtx.test.ts`; *not seen in the app* |
+| Leaving RTX resets the stream encoding | `RtxQuality.stop()` sends quality 92 at 4:2:0, what Real-time wants | `rtx.test.ts` |
+| A repeated frame is re-sent only when the quality rose | `encodeLoop` skips a repeat that already went out at full chroma and at this quality or higher; the 95 → 92 of a touch no longer encodes the still again | Input to a *new* frame from a converged still: 50 ms median. The 32 ms measured before was that stale re-encode arriving |
+| The newest frame waits for the encoder | `harvest` replaces a frame the encoder has not taken instead of dropping the new one; `/stats` counts them as `replaced` | — |
+| A refining still feeds the stream at 20 fps | `FramePacer::setCopyPeriod`, `FrameStreamCreateInfo::refineFps`; paced frames are all still copied | `FramePacing` tests (7). A 64-frame still sends 34–36 frames instead of 65–69 (the image changes every other frame and repeats are skipped) |
+| The MJPEG boundary follows each frame | `--frame` once on connect, then `\r\n--frame\r\n` right after every frame's bytes, so a browser that ends a part on the boundary shows the frame at once | The Python client reads it. *Not seen in the app:* check that the last frame of a drag, and a still's full-chroma re-send, appear without a further move |
+| OptiX every other frame | `refining()` sends `optixAutoDenoiseInterval: 2`; the frame between shows the last denoise, and frames 0 and 1 of a still show the raw accumulation | 64-frame still 5.2 → 4.0–4.2 s (`pipeline-baseline.py`). The two raw frames *not seen in the app* |
+| Still samples control removed | The Render tab's samples-per-pixel control for the DLSS refine is gone and `ptSamples` is not sent: the renderer forces 1 under DLSS, so it did nothing | — |
+| A hidden window drops the stream | `Viewport.svelte` removes the `<img>` while `document.hidden`; with no client the renderer paces to 10 fps and encodes nothing | *Not seen in the app* |
+| Camera topic looked at once per 33 ms | `FvView::publishCamera` stamps its throttle before comparing, so an unchanged camera is built and compared 30 times a second instead of 60 | — |
+| Morph topic follows a version | `MorphSet::version()` moves when a dial's value or an applied weight changes; `publishMorphs` republishes on it, so a pose drag no longer walks every channel; the per-figure `touched` flag and its eleven writers are gone | `FigureMorphSet.VersionMovesOnlyWhenAValueOrAWeightChanges` |
+| Dial timing | `[fv-time] dial:` once a second while dials move: `MorphSet::setMany` per step and the `applyMesh` uploads per frame (`DialTiming`, fv_host.cpp) | Mirel dressed, full-body dial at 60 Hz: setMany 38–41 ms a step, applyMesh 15 ms a frame |
 | Shadow rays stop at the first opaque hit | `TraceShadow` traces with `RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH` in the ray-query, SER and non-SER paths: a `FORCE_OPAQUE` instance ends traversal where it is met instead of after a search for the closest. The non-SER path also skips closest-hit and reads `ShadowPayload::missed`, set in `rmissShadow`; `rchitShadow` and its stage are gone. Any-hit transmission through glass and skin is unchanged, and any committed hit already meant fully blocked, so the image should not change | The renderer and both path tracer variants compile. Not measured, not seen running |
 | Library browses products | One card per package. G8/G9 and Iray/3Delight copies are one piece; a color sits on the piece it recolors, or on the product when it recolors the set. The list defaults to the loaded figure's generation. Recent keeps the last 48 wears. The scan is saved and shown at startup, and a DAZ library pointed at the assets folder is not walked | Installed library, 16,659 user-facing `.duf`: 7,878 cards with 2,044 loose color cards, then 247 products. 7,338 of 9,328 colors (79%) on a piece, the rest on the product, none left as cards. 1,312 pieces merged across a figure or a renderer. `buildLibrary` about 280 ms. No earrings under Hair, no creatures or brows under Characters |
 | One renderer for figure, preview and RTX | The DAZ figure (loading, SubD, morphs, ERC formulas, posing, wardrobe and fitting, materials, dForce, GLB export) ported to a Vulkan-free C++ library (`figure/`) hosted in the renderer (`src/fv_*`); the rasterizer is the Real-time preview, the path tracer RTX, both streamed; the panels talk to it by id over loopback HTTP. Deleted the three.js viewer, the web path tracer and the GLB-export-plus-diff RTX bridge, which wrote every feature twice | Parity harness before the TS side was deleted: all seven cases (G9, Mirel, morphs and correctives under a pose, a pose preset) matched positions, normals, skin, bone matrices and morph weights. Native load 0.3–0.45 s per G9 case. P1 orbit and pose felt fast to the user |
