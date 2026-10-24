@@ -201,6 +201,8 @@ export const mountRoot = (path: string) => invoke<string>('mount_root', { path }
 export const mountRoots = (paths: string[]) => invoke<string>('mount_roots', { paths })
 export const listDir = (path: string) => invoke<DirEntry[]>('list_dir', { path })
 export const scanLibrary = (path: string) => invoke<LibraryItem[]>('scan_library', { path })
+/** The saved library index. A part is missing when its folder or package records have changed. */
+export const libraryCached = (dazRoot: string | null) => invoke<{ installed: AssetPackage[] | null; daz: LibraryItem[] | null }>('library_cached', { dazRoot })
 export const assetsDir = () => invoke<string>('assets_dir')
 export const assetPackages = () => invoke<AssetPackage[]>('assets_packages')
 export const uninstallAsset = (id: string) => invoke<void>('assets_uninstall', { id })

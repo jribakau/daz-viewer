@@ -1,5 +1,6 @@
 pub mod installer;
 mod library;
+mod library_index;
 mod metadata;
 mod native;
 mod placement;
@@ -91,7 +92,32 @@ async fn list_dir(path: String) -> Result<Vec<library::DirEntry>, String> {
 #[tauri::command]
 async fn scan_library(app: AppHandle, path: String) -> Result<Vec<library::LibraryItem>, String> {
     let cache = meta_cache(&app);
-    tauri::async_runtime::spawn_blocking(move || library::scan_library(Path::new(&path), Some(&cache))).await.map_err(|e| e.to_string())
+    let exclude = assets_root(&app);
+    let store = asset_store(&app);
+    tauri::async_runtime::spawn_blocking(move || {
+        let items = library::scan_library(Path::new(&path), Some(&cache), Some(exclude.as_path()));
+        let _ = library_index::write(&library_index::daz_path(&store.cache()), &path, Some(&path), &items);
+        items
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// The saved index, with any part that no longer matches left out. `installed` is stale when the
+/// package records changed; `daz` is stale when it was scanned from a different folder.
+#[tauri::command]
+async fn library_cached(app: AppHandle, daz_root: Option<String>) -> Result<LibraryCached, String> {
+    let store = asset_store(&app);
+    tauri::async_runtime::spawn_blocking(move || {
+        let sig = library_index::directory_signature(&store.records_dir());
+        let cache = store.cache();
+        Ok(LibraryCached {
+            installed: library_index::read(&library_index::installed_path(&cache), &sig, None),
+            daz: daz_root.as_deref().and_then(|root| library_index::read(&library_index::daz_path(&cache), root, Some(root))),
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Writes a raw request body to the path in the percent-encoded `path` header (the path comes from
@@ -139,11 +165,14 @@ async fn mount_roots(app: AppHandle, paths: Vec<String>) -> Result<String, Strin
 /// Where `pnpm assets` and the Assets window install to: the repo's `assets/` when running
 /// from source, the app's data folder in a packaged build.
 fn assets_root(app: &AppHandle) -> PathBuf {
-    if cfg!(debug_assertions) {
+    let path = if cfg!(debug_assertions) {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("assets")
     } else {
         app.path().app_local_data_dir().unwrap_or_else(|_| PathBuf::from(".")).join("assets")
-    }
+    };
+    // one spelling of the path, so the metadata cache isn't keyed twice (src-tauri/../assets and assets)
+    let _ = fs::create_dir_all(&path);
+    dunce::canonicalize(&path).unwrap_or(path)
 }
 
 fn asset_store(app: &AppHandle) -> installer::Store {
@@ -172,20 +201,21 @@ async fn assets_dir(app: AppHandle) -> Result<String, String> {
     .map_err(|e| e.to_string())?
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct AssetItem {
     rel: String,
     name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     thumb: Option<String>,
     /// What its product's metadata says it is, or the type the file declares (metadata.rs).
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     meta: Option<metadata::AssetMeta>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     duf_type: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct PackageView {
     id: String,
@@ -195,6 +225,7 @@ struct PackageView {
     installed_at: String,
     file_count: usize,
     /// Product image DAZ packages ship in Runtime/Support.
+    #[serde(default)]
     image: Option<String>,
     /// The package's .duf files: what a user can load.
     items: Vec<AssetItem>,
@@ -248,10 +279,18 @@ async fn assets_packages(app: AppHandle) -> Result<Vec<PackageView>, String> {
             item.meta = d.meta;
             item.duf_type = d.duf_type;
         }
+        let sig = library_index::directory_signature(&store.records_dir());
+        let _ = library_index::write(&library_index::installed_path(&store.cache()), &sig, None, &views);
         views
     })
     .await
     .map_err(|e| e.to_string())
+}
+
+#[derive(Serialize)]
+struct LibraryCached {
+    installed: Option<Vec<PackageView>>,
+    daz: Option<Vec<library::LibraryItem>>,
 }
 
 /// Installs archives or folders, streaming progress lines to `on_progress`.
@@ -375,6 +414,7 @@ pub fn run() {
             mount_roots,
             list_dir,
             scan_library,
+            library_cached,
             samples_dir,
             write_file,
             assets_dir,

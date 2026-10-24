@@ -88,7 +88,7 @@ impl Store {
         self.root.join(".cache")
     }
 
-    fn records_dir(&self) -> PathBuf {
+    pub(crate) fn records_dir(&self) -> PathBuf {
         self.root.join(".installer").join("packages")
     }
 

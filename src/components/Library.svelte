@@ -239,7 +239,11 @@
         {/if}
 
         {#if L.area !== 'packages' && !product}
-          <div class="detail"><div class="dtext"><h3>{heading}</h3></div></div>
+          <div class="detail">
+            <div class="dtext">
+              <h3>{heading}{#if loading} <span class="muted">Updating…</span>{/if}</h3>
+            </div>
+          </div>
         {/if}
 
         {#if wardrobe && scope !== 'samples' && !product}
@@ -298,6 +302,11 @@
           </div>
         {:else if searching}
           <SearchResults products={L.searchResults.products} items={L.searchResults.items} image={imageOf} {scroller} onopen={(p) => L.open(p, (L.kind || '') as AssetKind | '')} />
+        {:else if scope === 'daz' && L.dazInAssets && !loading}
+          <div class="empty">
+            Everything in this folder is in the installed assets folder inside it, so it's listed under
+            <button class="link" onclick={() => setScope('installed')}>Installed</button>.
+          </div>
         {:else if !L.grid.length}
           <div class="empty">{loading ? 'Loading…' : 'Nothing here yet.'}</div>
         {:else}

@@ -7,6 +7,7 @@
   import Notices from './components/Notices.svelte'
   import ExportDialog from './components/ExportDialog.svelte'
   import { app } from './lib/state/app.svelte'
+  import { library } from './lib/state/library.svelte'
   import { getSettings } from './lib/ipc'
 
   let ready = $state(false)
@@ -32,6 +33,7 @@
 
   onMount(async () => {
     app.settings = await getSettings()
+    void library.warm()
     app.raster.exposure = app.settings.exposure
     // the environment's name comes from what loads, not from the settings
     const saved = app.settings.lighting

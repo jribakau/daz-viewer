@@ -3,7 +3,7 @@
 // is never mutated in place.
 
 import { app } from './app.svelte'
-import { assetPackages, missingAssetDeps, scanLibrary, FolderSource, type AssetPackage } from '../ipc'
+import { assetPackages, libraryCached, missingAssetDeps, scanLibrary, FolderSource, type AssetPackage } from '../ipc'
 import { getAssetsDir, contentDirs } from '../actions'
 import { searchTerms } from '../libraryText'
 import { SUBS, TABS, type AssetKind } from '../libraryKinds'
@@ -177,6 +177,31 @@ class LibraryStore {
     void this.loadDaz()
   }
 
+  /** Shows the saved index at once, then refreshes it. A refresh that started first is left alone. */
+  async warm() {
+    try {
+      const cached = await libraryCached(app.settings.dazLibraryRoot)
+      if (this.installedToken === 0 && cached.installed) {
+        const dir = await getAssetsDir()
+        if (dir && this.installedToken === 0) {
+          this.assetsDir = dir
+          this.assetsSource ??= await FolderSource.mount(dir)
+          const src = this.assetsSource
+          this.packages = cached.installed
+          this.installed = cached.installed.flatMap((p) => p.items.map((i) => contentFile('installed', i.rel, i.name, i.thumb && src.url(i.thumb), p, i.meta, i.dufType)))
+        }
+      }
+      const root = app.settings.dazLibraryRoot
+      if (this.dazToken === 0 && cached.daz && root) {
+        const src = await FolderSource.mount(root)
+        if (this.dazToken === 0) this.daz = cached.daz.map((i) => contentFile('daz', i.rel, i.name, i.thumb && src.url(i.thumb), null, i.meta, i.dufType))
+      }
+    } catch (e) {
+      console.warn('library cache', e)
+    }
+    this.refresh()
+  }
+
   /** Lists installed packages, again after installs, uninstalls or a change of DAZ library. */
   async loadInstalled() {
     const key = `${app.assetsVersion}|${app.settings.dazLibraryRoot}`
@@ -226,7 +251,12 @@ class LibraryStore {
       if (token !== this.dazToken) return
       const inside = assets ? assetsUnder(root, assets) : null
       const own = items.filter((i) => inside === null || !i.rel.toLowerCase().startsWith(inside))
-      this.dazInAssets = items.length - own.length
+      // the scan prunes the assets folder, so a library pointed at it comes back empty
+      const norm = (p: string) => p.replace(/\\/g, '/').replace(/\/$/, '').toLowerCase()
+      const rootN = norm(root)
+      const assetsN = assets ? norm(assets) : ''
+      const covers = !!assetsN && (rootN === assetsN || assetsN.startsWith(`${rootN}/`) || rootN.startsWith(`${assetsN}/`))
+      this.dazInAssets = covers && own.length === 0 ? 1 : items.length - own.length
       this.daz = own.map((i) => contentFile('daz', i.rel, i.name, i.thumb && src.url(i.thumb), null, i.meta, i.dufType))
     } catch (e) {
       if (token !== this.dazToken) return

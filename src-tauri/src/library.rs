@@ -2,7 +2,7 @@
 //! DAZ content library scan for `.duf` files.
 
 use crate::metadata::{self, AssetMeta};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -35,21 +35,22 @@ fn walk(root: &Path) -> jwalk::WalkDir {
     jwalk::WalkDir::new(root).follow_links(false).skip_hidden(false)
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LibraryItem {
     /// Path relative to the library root, forward slashes.
     rel: String,
     name: String,
     /// Relative path of the thumbnail, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     thumb: Option<String>,
     /// First two folders, e.g. "People/Genesis 9".
     category: String,
     /// What its product's metadata says it is (metadata.rs).
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     meta: Option<AssetMeta>,
     /// The type the file declares, for files no product describes.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     duf_type: Option<String>,
 }
 
@@ -62,12 +63,21 @@ pub struct LibraryItem {
 ///
 /// Each item carries what `root`'s product metadata or the file itself says it is; `cache` is
 /// where that is kept between scans (metadata.rs).
-pub fn scan_library(root: &Path, cache: Option<&Path>) -> Vec<LibraryItem> {
-    let walker = walk(root).process_read_dir(|depth, _, _, children| {
+pub fn scan_library(root: &Path, cache: Option<&Path>, exclude: Option<&Path>) -> Vec<LibraryItem> {
+    let exclude = exclude.and_then(|p| dunce::canonicalize(p).ok());
+    // the folder being scanned is the installed assets folder: there is nothing else to list
+    if exclude.as_ref().is_some_and(|ex| dunce::canonicalize(root).ok().as_ref() == Some(ex)) {
+        return Vec::new();
+    }
+    let skip = exclude.clone();
+    let walker = walk(root).process_read_dir(move |depth, _, _, children| {
         // `depth` is the folder being read; its children are one deeper
         let top = depth == Some(0);
         children.retain(|c| {
             c.as_ref().map_or(true, |c| {
+                if skip.as_ref().is_some_and(|ex| c.path().starts_with(ex)) {
+                    return false;
+                }
                 let n = c.file_name.to_string_lossy();
                 !n.starts_with('.') && !(top && (n.eq_ignore_ascii_case("data") || n.eq_ignore_ascii_case("runtime")))
             })
@@ -129,7 +139,7 @@ mod tests {
         let dsx = r#"<ContentDBInstall><Products><Product VALUE="G9"><Assets><Asset VALUE="People/Genesis 9/Genesis 9.duf"><ContentType VALUE="Actor/Character"/></Asset></Assets></Product></Products></ContentDBInstall>"#;
         std::fs::write(root.join("Runtime/Support/G9.dsx"), dsx).unwrap();
 
-        let items = scan_library(&root, None);
+        let items = scan_library(&root, None, None);
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].rel, "People/Genesis 9/Genesis 9.duf");
         assert_eq!(items[0].thumb.as_deref(), Some("People/Genesis 9/Genesis 9.duf.png"));
@@ -148,7 +158,7 @@ mod tests {
         for f in ["Props/Box/Box.duf", "Props/Box/Box.duf.png", "Props/Box/Box.png", "Props/Box/Box.tip.png", "Props/Box/Lid.duf", "Props/Box/Lid.tip.png", "Props/Box/Cap.duf", "Props/Box/CAP.PNG"] {
             std::fs::write(root.join(f), b"").unwrap();
         }
-        let items = scan_library(&root, None);
+        let items = scan_library(&root, None, None);
         let found: Vec<(&str, Option<&str>)> = items.iter().map(|i| (i.rel.as_str(), i.thumb.as_deref())).collect();
         assert_eq!(
             found,
@@ -160,6 +170,20 @@ mod tests {
                 ("Props/Box/Lid.duf", Some("Props/Box/Lid.tip.png")),
             ]
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_excluded_folder_is_not_walked() {
+        let root = std::env::temp_dir().join(format!("fv library exclude {}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("People")).unwrap();
+        std::fs::create_dir_all(root.join("assets/daz/People")).unwrap();
+        std::fs::write(root.join("People/Kept.duf"), b"{}").unwrap();
+        std::fs::write(root.join("assets/daz/People/Installed.duf"), b"{}").unwrap();
+        let items = scan_library(&root, None, Some(&root.join("assets")));
+        assert_eq!(items.iter().map(|i| i.rel.as_str()).collect::<Vec<_>>(), vec!["People/Kept.duf"]);
+        assert!(scan_library(&root.join("assets"), None, Some(&root.join("assets"))).is_empty());
         let _ = std::fs::remove_dir_all(&root);
     }
 }
