@@ -110,7 +110,7 @@ where skin faces skin is where it should show.
 
 ### 4. Denoiser guides — done 2026-10-25
 
-In (renderer, after 1b31b15): RR's guides as below, and clear glass seen through by default
+In (renderer 1c9f319): RR's guides as below, and clear glass seen through by default
 (`dlssTransparency` Improved) and on the accumulation's frames. For OptiX and OIDN that reuses the
 existing glass replacement (`dlssTraceClearGlass`) rather than Unreal's path-weighted guides: it covers
 corneas, eye moisture and glasses, not mirrors or tinted layers, and only in the DLSS shader variant
