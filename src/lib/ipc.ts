@@ -4,6 +4,7 @@
 import { Channel, invoke, isTauri } from '@tauri-apps/api/core'
 import { defaultView, defaultCamera, type ViewOptions, type CameraOptions } from './options'
 import type { SavedLighting } from './native/lighting'
+import { RECENT_MORPHS } from './morphList'
 
 export const inTauri = isTauri()
 
@@ -57,6 +58,10 @@ export interface Settings {
   libraryRecent: { rel: string; color?: string; at: number }[]
   /** Colours picked last in any colour picker, '#rrggbb', newest first. */
   recentColors: string[]
+  /** Morph dials starred in the Morphs tab, by channel name, across figures. */
+  morphFavorites: string[]
+  /** Morph dials changed from the Morphs tab, newest first (RECENT_MORPHS, morphList.ts). */
+  morphRecent: string[]
   /** Gzip plain geometry and presets as packages are installed; DAZ Studio reads them either way. */
   compressInstalls: boolean
 }
@@ -102,6 +107,8 @@ export const defaultSettings: Settings = {
   settingsVersion: SETTINGS_VERSION,
   libraryRecent: [],
   recentColors: [],
+  morphFavorites: [],
+  morphRecent: [],
   compressInstalls: true,
 }
 
@@ -130,6 +137,8 @@ export function withDefaults(stored: Partial<Settings>): Settings {
     settingsVersion: SETTINGS_VERSION,
     libraryRecent: Array.isArray(stored.libraryRecent) ? stored.libraryRecent.filter((e) => e && typeof e.rel === 'string') : [],
     recentColors: Array.isArray(stored.recentColors) ? stored.recentColors.filter((c) => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c)).slice(0, RECENT_COLORS) : [],
+    morphFavorites: Array.isArray(stored.morphFavorites) ? [...new Set(stored.morphFavorites.filter((n) => typeof n === 'string'))] : [],
+    morphRecent: Array.isArray(stored.morphRecent) ? [...new Set(stored.morphRecent.filter((n) => typeof n === 'string'))].slice(0, RECENT_MORPHS) : [],
   }
 }
 

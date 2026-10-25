@@ -160,6 +160,8 @@ dForce on. The scene file keeps the choices.
 
 DAZ figures wire their dials together with ERC formulas, and they run as DAZ Studio runs them: a character preset's controller drives its shape morphs, an expression or hand-pose controller drives morphs and bone rotations, a bone's bend drives its joint correctives, and a body shape moves the joint centres (every skin re-binds there). Figures get a **Pose** tab: a slider for every movable bone channel, with the figure's own limits and labels, grouped by body region, and a rotate gizmo on the bone you click in the viewport. Opening a DAZ pose preset applies it. **Mirror** swaps the pose's left and right sides, as DAZ Studio's mirror tools do (left bones take the right ones' values and back, rotations about Y and Z flip); it is one undo step.
 
+The **Morphs** tab lists every dial a figure has, searchable. A dial's star keeps it in **Favourites**, and **Recent** lists the dials changed last, newest first; both are saved with the settings and work across figures (a figure shows the ones it has).
+
 ### Subdivision
 
 **Render › Geometry › Subdivision** smooths DAZ figures and clothing as DAZ Studio does: Catmull-Clark subdivision with OpenSubdiv's rules, at level 1 or 2 (DAZ Studio renders figures at level 2). It applies to the next figure you load. Only meshes DSON marks as SubD are subdivided. Skin weights are refined like positions and the subdivided mesh is skinned, where DAZ subdivides the posed base mesh instead; the two differ slightly at bent elbows.

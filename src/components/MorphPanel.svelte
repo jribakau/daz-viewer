@@ -2,7 +2,7 @@
   import { untrack } from 'svelte'
   import { app } from '../lib/state/app.svelte'
   import { morphUi } from '../lib/state/morphUi.svelte'
-  import { morphRows, type MorphChannel } from '../lib/morphList'
+  import { morphRows, pushRecentMorphs, toggleFavorite, type MorphChannel, type MorphShow } from '../lib/morphList'
   import { native } from '../lib/state/native.svelte'
   import { gridWindow } from './virtualGrid'
   import Slider from './Slider.svelte'
@@ -64,7 +64,17 @@
     return nativeSource()
   })
 
-  const rows = $derived(source ? morphRows(source.channels, (n) => source.weightOf(n), morphUi) : [])
+  const rows = $derived(
+    source
+      ? morphRows(source.channels, (n) => source.weightOf(n), { ...morphUi, favorites: app.settings.morphFavorites, recent: app.settings.morphRecent })
+      : [],
+  )
+  const starred = $derived(new Set(app.settings.morphFavorites))
+  const SHOW: [MorphShow, string][] = [
+    ['all', 'All'],
+    ['favorites', 'Favourites'],
+    ['recent', 'Recent'],
+  ]
 
   const total = $derived.by(() => {
     if (!source) return { all: 0, active: 0 }
@@ -105,9 +115,9 @@
   })
 
   // a new search starts at the top of its results, not on the return to this tab
-  let lastQuery = untrack(() => `${morphUi.filter}|${morphUi.onlyActive}`)
+  let lastQuery = untrack(() => `${morphUi.filter}|${morphUi.onlyActive}|${morphUi.show}`)
   $effect(() => {
-    const q = `${morphUi.filter}|${morphUi.onlyActive}`
+    const q = `${morphUi.filter}|${morphUi.onlyActive}|${morphUi.show}`
     if (q === lastQuery) return
     lastQuery = q
     untrack(() => scroller?.scrollTo({ top: 0 }))
@@ -124,11 +134,18 @@
     return Math.abs(w - dial) > 1e-4 ? `${what}: applied at ${w.toFixed(2)} with what drives it` : what
   }
 
-  // slider events arrive faster than frames: the newest value of each morph is applied once per frame
+  // slider events arrive faster than frames: the newest value of each morph is applied once per
+  // frame, and goes to the front of the recent dials (saved with the settings, which debounce)
   const pending = frameBatch<number>((latest) => {
     source?.setMany(latest)
+    const recent = pushRecentMorphs(app.settings.morphRecent, latest.keys())
+    if (recent.join('\n') !== app.settings.morphRecent.join('\n')) app.updateSettings({ morphRecent: recent })
     tick++
   })
+
+  function star(name: string) {
+    app.updateSettings({ morphFavorites: toggleFavorite(app.settings.morphFavorites, name) })
+  }
   // a value still waiting when the panel closes (a tab change) is applied, not lost
   $effect(() => () => pending.flush())
 
@@ -148,6 +165,11 @@
     <PanelTarget id={native.figure} kinds={['figure']} />
     <div class="section sticky">
       <input type="search" placeholder="Search {total.all} morphs" bind:value={morphUi.filter} />
+      <div class="seg show" role="group" aria-label="Which dials">
+        {#each SHOW as [value, label] (value)}
+          <button class:on={morphUi.show === value} aria-pressed={morphUi.show === value} onclick={() => (morphUi.show = value)}>{label}</button>
+        {/each}
+      </div>
       <div class="row between">
         <label class="row muted"><input type="checkbox" bind:checked={morphUi.onlyActive} /> Active only ({total.active})</label>
         <button
@@ -168,7 +190,16 @@
           {#if row.kind === 'group'}
             <h3>{row.group}</h3>
           {:else}
-            <Slider label={row.ch.label} title={titleOf(row.ch.name, row.ch.label)} value={row.ch.value} min={row.ch.min} max={row.ch.max} reset={0} oninput={(v) => set(row.ch.name, v)} />
+            <div class="dial">
+              <button
+                class="ghost star"
+                class:on={starred.has(row.ch.name)}
+                aria-pressed={starred.has(row.ch.name)}
+                title={starred.has(row.ch.name) ? 'Remove from favourites' : 'Add to favourites'}
+                onclick={() => star(row.ch.name)}>{starred.has(row.ch.name) ? '★' : '☆'}</button
+              >
+              <Slider label={row.ch.label} title={titleOf(row.ch.name, row.ch.label)} value={row.ch.value} min={row.ch.min} max={row.ch.max} reset={0} oninput={(v) => set(row.ch.name, v)} />
+            </div>
           {/if}
         </div>
       {/each}
@@ -200,6 +231,31 @@
     display: flex;
     flex-direction: column;
     justify-content: center;
+  }
+
+  .show {
+    margin-bottom: 6px;
+  }
+
+  .dial {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+  }
+
+  .dial > :global(:last-child) {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .star {
+    padding: 0 4px;
+    color: var(--muted);
+    line-height: 1;
+  }
+
+  .star.on {
+    color: var(--accent);
   }
 
   .vrow h3 {
