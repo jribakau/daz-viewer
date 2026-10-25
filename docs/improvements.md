@@ -423,11 +423,6 @@ frame time.
   `sceneRestore`), the lighting host, and the pumps and input. A private `fv_host_impl.hpp` and one
   file per seam that registers its own commands, as `FvView` does. After `rtx.set`, so it lands in
   its own file.
-- **Smaller:** `Settings.exposure` duplicates `lighting.raster.exposure` (`app.svelte.ts`); the
-  viewport has no `devicePixelRatio` listener, so moving to a monitor of another scale keeps the old
-  frame size; the stream `<img>` has no error handler and reconnects only when the renderer's
-  address changes.
-
 ---
 
 ## Done
@@ -437,6 +432,7 @@ still in use are kept.
 
 | Item | What changed | Measured |
 |---|---|---|
+| Three small front-end leftovers | The exposure was saved twice (`Settings.exposure` beside the saved lighting's raster exposure, which overrode it at start-up): it is the lighting's alone now, and a settings file from before the saved lighting moves its exposure in there (`withDefaults`). The viewport re-measures when the display scale changes (`watchDisplayScale`, a media query on the current resolution, armed again for each new one), so a window moved to a monitor of another scale gets a frame of its device pixels. The stream image tries again on an error, 0.5 s then doubling to 5 s, by a counter in its URL (`StreamRetry`), and starts the delays over on a frame or a new renderer | vitest `settings.test.ts` (1 new), `displayScale.test.ts` (3). *Not verified* on two monitors or a dropped stream |
 | Undo carries on after a crash | A renderer that died with the scene cleared the history, since the recovered props come back with new ids. Now the stop after such a crash keeps it (`NativeClient.stop`), undo waits while the scene is gone (a step run against an empty renderer would fail and be lost), and opening the autosaved copy aliases each id the file records to its new one (`applyNativeScene`'s `keepHistory`, the stack's aliases); leaving the copy, or nothing autosaved, clears it as before. A worn item's colour step now finds its items by file when it runs, as the other wardrobe steps do (a figure loaded again numbers its items afresh; this was already wrong after undo brought a figure back). The copy can be up to a minute older than the history: a step on a prop the copy lacks fails and is dropped with a notice | vitest `history.test.ts` (3 new). *Not verified* with a real crash in the app |
 | Morph favourites and recent dials | The Morphs tab has **All / Favourites / Recent**: a star on each dial keeps it in Favourites, and a dial changed from the panel goes to the front of Recent (the newest 24, `RECENT_MORPHS`). Both are settings (`morphFavorites`, `morphRecent`), by channel name across figures; a figure lists the ones it has. List logic in `src/lib/morphList.ts` | vitest `morphList.test.ts` (4 new), `settings.test.ts` (2) |
 | Mirror pose | The Pose tab's **Mirror** swaps the pose's left and right sides in one `pose.set` (one undo step, labelled; two in a row are two steps): `l_`/`r_` (Genesis 9) and `l`/`r` before a capital (Genesis 8 and older) trade values, rotations about Y and Z and a move along X flip, centre bones take the same flips (`src/lib/poseMirror.ts`). The sign convention is DAZ's mirror tools'; *not verified* on a figure in the app | vitest `poseMirror.test.ts` (5), `history.test.ts` (2 new) |

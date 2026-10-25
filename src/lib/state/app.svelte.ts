@@ -125,7 +125,6 @@ class AppState {
   setRaster(patch: Partial<RasterOptions>) {
     Object.assign(this.raster, patch)
     if (LIGHTING_RASTER.some((k) => k in patch)) native.sendLighting()
-    if (patch.exposure !== undefined) this.updateSettings({ exposure: patch.exposure })
     this.saveLighting()
   }
 
@@ -142,7 +141,6 @@ class AppState {
     copy(this.lighting, values.lighting)
     copy(this.raster, values.raster)
     if (values.hdri !== undefined && values.hdri !== this.settings.hdri) this.updateSettings({ hdri: values.hdri })
-    if (values.raster.exposure !== undefined && values.raster.exposure !== this.settings.exposure) this.updateSettings({ exposure: values.raster.exposure })
     if (changed) this.saveLighting()
   }
 

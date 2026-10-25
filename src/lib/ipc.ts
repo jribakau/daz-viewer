@@ -39,8 +39,7 @@ export interface Settings {
   /** RTX renderer: skin as thin-walled scattering at the surface, or Iray's volume under it. */
   rtxSkinMode: 'thin' | 'volume'
   hdri: string | null
-  exposure: number
-  /** The Light tab and the Render tab's shadow, ground and tone mapping choices; null until first changed. */
+  /** The Light tab and the Render tab's shadow, ground, tone mapping and exposure choices; null until first changed. */
   lighting: SavedLighting | null
   /** Viewport display (View tab). Stored by the Rust side as an opaque extra field. */
   view: ViewOptions
@@ -97,7 +96,6 @@ export const defaultSettings: Settings = {
   rtxMaxPixels: 8.3,
   rtxSkinMode: 'volume',
   hdri: null,
-  exposure: 1,
   lighting: null,
   view: { ...defaultView },
   camera: { ...defaultCamera },
@@ -126,13 +124,15 @@ export function withDefaults(stored: Partial<Settings>): Settings {
   const migrated: Partial<Settings> = {}
   if (version < 2 && stored.rtxDenoiseBlend === 0) migrated.rtxDenoiseBlend = d.rtxDenoiseBlend
   if (version === 3 && stored.rtxSkinMode === 'thin') migrated.rtxSkinMode = d.rtxSkinMode
+  // the old exposure field moved into the lighting (storedLighting): it is not saved again
+  const { exposure: _exposure, ...kept } = stored as Partial<Settings> & { exposure?: unknown }
   return {
     ...d,
-    ...stored,
+    ...kept,
     ...migrated,
     view: { ...d.view, ...stored.view },
     camera: { ...d.camera, ...stored.camera },
-    lighting: stored.lighting && typeof stored.lighting === 'object' ? { light: { ...stored.lighting.light }, raster: { ...stored.lighting.raster } } : null,
+    lighting: storedLighting(stored),
     exportImage: { ...d.exportImage, ...stored.exportImage },
     settingsVersion: SETTINGS_VERSION,
     libraryRecent: Array.isArray(stored.libraryRecent) ? stored.libraryRecent.filter((e) => e && typeof e.rel === 'string') : [],
@@ -140,6 +140,16 @@ export function withDefaults(stored: Partial<Settings>): Settings {
     morphFavorites: Array.isArray(stored.morphFavorites) ? [...new Set(stored.morphFavorites.filter((n) => typeof n === 'string'))] : [],
     morphRecent: Array.isArray(stored.morphRecent) ? [...new Set(stored.morphRecent.filter((n) => typeof n === 'string'))].slice(0, RECENT_MORPHS) : [],
   }
+}
+
+/**
+ * The saved lighting. A file from before it was saved kept only the exposure, as a field of its
+ * own (`exposure`, which the lighting's raster exposure has replaced): it moves in there.
+ */
+function storedLighting(stored: Partial<Settings>): SavedLighting | null {
+  if (stored.lighting && typeof stored.lighting === 'object') return { light: { ...stored.lighting.light }, raster: { ...stored.lighting.raster } }
+  const exposure = (stored as { exposure?: unknown }).exposure
+  return typeof exposure === 'number' && Number.isFinite(exposure) && exposure !== 1 ? { light: {}, raster: { exposure } } : null
 }
 
 export interface DirEntry {

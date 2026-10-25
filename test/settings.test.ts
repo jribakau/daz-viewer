@@ -23,4 +23,14 @@ describe('stored settings', () => {
     expect(s.morphRecent[0]).toBe('m0')
     expect(withDefaults({ morphFavorites: 'x' } as unknown as Parameters<typeof withDefaults>[0]).morphFavorites).toEqual([])
   })
+
+  it("moves a file's old exposure field into the saved lighting, which replaced it", () => {
+    const old = { exposure: 1.6 } as unknown as Parameters<typeof withDefaults>[0]
+    expect(withDefaults(old).lighting).toEqual({ light: {}, raster: { exposure: 1.6 } })
+    expect(withDefaults({ exposure: 1 } as unknown as Parameters<typeof withDefaults>[0]).lighting).toBeNull()
+    const both = { exposure: 2, lighting: { light: {}, raster: { exposure: 0.5 } } } as unknown as Parameters<typeof withDefaults>[0]
+    expect(withDefaults(both).lighting?.raster.exposure).toBe(0.5)
+    expect('exposure' in withDefaults({})).toBe(false)
+    expect('exposure' in withDefaults(old)).toBe(false)
+  })
 })

@@ -13,6 +13,8 @@
   import { lookThrough, setTransformMode, type TransformMode } from '../lib/native/sceneActions'
   import { PROTOCOL } from '../lib/native/props'
   import { viewportDown, viewportUp } from '../lib/undo/history.svelte'
+  import { watchDisplayScale } from '../lib/displayScale'
+  import { StreamRetry } from '../lib/streamRetry'
 
   let el = $state<HTMLDivElement | null>(null)
   let dragging = $state(false)
@@ -30,7 +32,14 @@
   // a hidden or minimized window drops the stream: with no client the renderer paces itself to 10 fps
   // and encodes nothing, instead of refining and encoding at full speed for nobody
   let pageVisible = $state(!document.hidden)
-  const streamUrl = $derived(native.base && pageVisible ? native.url('/stream') : null)
+  // a stream that drops while the renderer keeps its address is opened again (streamRetry.ts)
+  let streamAttempt = $state(0)
+  const retry = new StreamRetry((a) => (streamAttempt = a))
+  $effect(() => {
+    void native.base
+    retry.reset()
+  })
+  const streamUrl = $derived(native.base && pageVisible ? native.url(streamAttempt ? `/stream?r=${streamAttempt}` : '/stream') : null)
   const loading = $derived(native.runningJob)
 
   /** Device pixels per CSS pixel of the frame: the display's, or less where Max resolution caps the frame. */
@@ -78,6 +87,8 @@
     }
     const ro = new ResizeObserver(() => measure())
     ro.observe(el!)
+    // a monitor of another scale changes the device pixels, not the CSS size the observer sees
+    const stopScale = watchDisplayScale(() => measure())
     measure()
     discoverSamples().catch(() => {})
     // not passive: the wheel zooms the view, not the page
@@ -100,6 +111,8 @@
       cancelled = true
       unlisten?.()
       ro.disconnect()
+      stopScale()
+      retry.reset()
       clearTimeout(resizeTimer)
       el?.removeEventListener('wheel', wheel)
       document.removeEventListener('visibilitychange', onVisibility)
@@ -165,7 +178,7 @@
   ondblclick={() => native.cmd('camera.frame', native.selectedProp ? { selected: true } : {}).catch(() => {})}
 >
   {#if streamUrl}
-    <img class="frame" src={streamUrl} alt="" draggable="false" />
+    <img class="frame" src={streamUrl} alt="" draggable="false" onerror={() => native.base && retry.failed()} onload={() => retry.reset()} />
   {/if}
   {#if native.base && app.settings.view.gizmo}
     <ViewGizmo />

@@ -37,7 +37,6 @@
   onMount(async () => {
     app.settings = await getSettings()
     void library.warm()
-    app.raster.exposure = app.settings.exposure
     // the environment's name comes from what loads, not from the settings
     const saved = app.settings.lighting
     if (saved) {
