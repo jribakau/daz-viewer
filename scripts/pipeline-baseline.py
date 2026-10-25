@@ -57,6 +57,10 @@ OPTIONAL = {"ptVolumeDiffuseExit": True, "ptCameraMedium": False}  # rtx.ts OPTI
 PT_TIMERS = ["Frame", "GltfRenderer::onRender", "Path Trace (RTX)", "Path Trace (RQ)", "DLSS", "GltfRenderer::tonemap",
              "Update animation", "SyncTopLevelAS", "Snapshot prev positions", "GltfRenderer::updateSceneChanges"]
 RASTER_TIMERS = ["Frame", "GltfRenderer::onRender", "Raster", "Update animation", "SyncTopLevelAS", "GltfRenderer::tonemap", "Sorting blend nodes"]
+# --drags: the timers of a deforming frame (renderer.cpp's frame sections); the previous-position
+# snapshot runs under DLSS only, so it is measured in RTX alone
+RASTER_DRAG_TIMERS = ["Frame", "GltfRenderer::onRender", "Live vertex edits", "Live edit reconcile", "Morph or Skin", "AS update", "SyncTopLevelAS"]
+RTX_DRAG_TIMERS = ["Frame", "GltfRenderer::onRender", "Live vertex edits", "Live edit reconcile", "Morph or Skin", "AS update", "Snapshot prev positions"]
 
 
 def log(*a):
@@ -460,8 +464,11 @@ def sample_stats(r, proc, seconds):
             "idle": b.get("idle")}
 
 
-def measure_while(r, proc, driver, timers, seconds):
-    """Run a driver (orbit, dial, bone) while sampling the stream stats and the GPU timers."""
+def measure_while(r, proc, driver, timers, seconds, frames=40):
+    """Run a driver (orbit, dial, bone) while sampling the stream stats and the GPU timers.
+
+    `frames` per timer: the timers are measured one after another while the driver runs, so a long list
+    needs a long drive (a timer measured after the driver stopped waits a minute for samples it never gets)."""
     out = {"timers": {}}
     driver.start()
     time.sleep(0.6)
@@ -471,7 +478,7 @@ def measure_while(r, proc, driver, timers, seconds):
     st = threading.Thread(target=lambda: stats.update(sample_stats(r, proc, max(1.0, seconds - 1.5))))
     st.start()
     for name in [n for n in timers if n in listed]:
-        out["timers"][name] = r.measure(name, frames=40, warmup=3)
+        out["timers"][name] = r.measure(name, frames=frames, warmup=3)
     st.join()
     driver.join()
     if hasattr(driver, "finish"):
@@ -566,6 +573,8 @@ def main():
     ap.add_argument("--orbit-seconds", type=float, default=8.0)
     ap.add_argument("--latency-trials", type=int, default=12)
     ap.add_argument("--quick", action="store_true", help="RTX only the moving orbit and the still: the per-ray cost of a change")
+    ap.add_argument("--drags", action="store_true",
+                    help="only a dial drag and a bone drag in each view, with the deforming frame's timers and a frame of each held pose")
     ap.add_argument("--param", action="append", default=[], metavar="NAME=JSON",
                     help="a renderer parameter sent after the app's (ptOptimalShader=true, ptTexGradScale=1), for an experiment")
     ap.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
@@ -709,18 +718,59 @@ def main():
         results["dragTargets"] = {"dial": dial[0] if dial else None, "bone": bone[0] if bone else None}
         log("drag targets", results["dragTargets"])
 
-        def drags(r, ps, timers, seconds=4.0):
+        def drags(r, ps, timers, seconds=4.0, frames=40, hold=None):
+            """A dial drag, then a bone drag. `hold`: a view name; the dial at its end and the bone at its
+            angle are each held until the view is quiet and the frame saved as <hold>-dial.jpg / -bone.jpg."""
             d = {}
             if dial:
                 lo, hi = 0.0, min(1.0, dial[1].get("max", 1.0))
-                d["dial"] = measure_while(r, ps, dial_driver(r, prop, dial[0], lo, hi, seconds), timers, seconds)
+                d["dial"] = measure_while(r, ps, dial_driver(r, prop, dial[0], lo, hi, seconds), timers, seconds, frames)
                 r.wait_quiet(0.5, 10)
+                if hold:
+                    r.cmd("morph.set", {"prop": prop, "values": {dial[0]: hi}})
+                    r.wait_quiet(1.0, 30)
+                    save_frame(r, out / f"{hold}-dial.jpg")
+                    r.cmd("morph.set", {"prop": prop, "values": {dial[0]: 0.0}})
+                    r.wait_quiet(0.5, 10)
             if bone:
                 a = bone[1]
                 hi = min(45.0, a.get("max", 45.0)) if a.get("max", 0) > 0 else max(-45.0, a.get("min", -45.0))
-                d["bone"] = measure_while(r, ps, bone_driver(r, prop, bone[0], 0.0, hi, seconds), timers, seconds)
+                d["bone"] = measure_while(r, ps, bone_driver(r, prop, bone[0], 0.0, hi, seconds), timers, seconds, frames)
                 r.wait_quiet(0.5, 10)
+                if hold:
+                    r.cmd("pose.set", {"prop": prop, "values": {bone[0]: hi}})
+                    r.wait_quiet(1.0, 30)
+                    save_frame(r, out / f"{hold}-bone.jpg")
+                    r.cmd("pose.set", {"prop": prop, "values": {bone[0]: 0.0}})
+                    r.wait_quiet(0.5, 10)
             return d
+
+        # --- drags only: what a dial and a bone drag cost in each view (phase 6)
+        if args.drags:
+            for view in ("raster", "rtx"):
+                if (view == "raster" and args.skip_raster) or (view == "rtx" and args.skip_rtx):
+                    continue
+                if view == "raster":
+                    r.cmd("render.mode", {"mode": "raster"})
+                    r.params({"streamQuality": 92, "streamFullChroma": False})
+                    timers = RASTER_DRAG_TIMERS
+                else:
+                    r.cmd("render.mode", {"mode": "rtx", "skin": settings.get("rtxSkinMode", "volume")})
+                    r.params({**quality(settings), **interactive(raster)})
+                    for k, v in OPTIONAL.items():
+                        try:
+                            r.params({k: v})
+                        except Exception as e:
+                            log("optional parameter", k, e)
+                    timers = RTX_DRAG_TIMERS
+                r.wait_quiet(1.0, 60)
+                save_frame(r, out / f"{view}.jpg")
+                # seven timers at ten frames each take about eight seconds of a 12 fps drag
+                res = {"drags": drags(r, ps, timers, seconds=12.0, frames=10, hold=view)}
+                results[view] = res
+                for which, m in res["drags"].items():
+                    log(view, which, json.dumps(m["stats"]), json.dumps({k: round(v["median"], 2) for k, v in m["timers"].items() if "median" in v}))
+            raise QuickDone()
 
         # --- Real-time
         if not args.skip_raster:
