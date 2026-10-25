@@ -1,6 +1,7 @@
 <script lang="ts">
   // The eye presets to choose from, as pictures: the character's own first, then the presets made
-  // for this figure by product, then (muted, folded) the ones that name no figure. The tile on now is
+  // for this figure by product, then (muted, folded) the ones that name no figure. A worn piece's
+  // colours use it too, with their own wording for the first tile. The tile on now is
   // pressed; the one going on shows a spinner and the others wait. The arrow keys move between tiles.
   import type { EyeGroup } from '../lib/eyes'
   import { countTiles, relKey } from '../lib/eyes'
@@ -14,10 +15,13 @@
     busy: string | null
     ownThumb: string | null
     disabled?: boolean
+    /** The first tile, which picks null: "Character's own" for eyes. */
+    ownLabel?: string
+    ownHint?: string
     onpick: (rel: string | null) => void
   }
 
-  let { fitting, unmarked, current, busy, ownThumb, disabled = false, onpick }: Props = $props()
+  let { fitting, unmarked, current, busy, ownThumb, disabled = false, ownLabel = "Character's own", ownHint = 'The eyes the character came with', onpick }: Props = $props()
 
   let box = $state<HTMLElement>()
   const unmarkedCount = $derived(countTiles(unmarked))
@@ -83,7 +87,7 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="box" class:disabled bind:this={box} {onkeydown}>
   <div class="tiles">
-    {@render tile(null, "Character's own", ownThumb, "The eyes the character came with")}
+    {@render tile(null, ownLabel, ownThumb, ownHint)}
   </div>
   {#each fitting as g (g.key)}
     <div class="group">

@@ -17,7 +17,7 @@ use percent_encoding::percent_decode_str;
 use tauri::http::{header, Request, Response, StatusCode};
 use tauri::{Manager, Runtime, UriSchemeContext, UriSchemeResponder};
 
-use crate::texcache::{BumpLayer, Channels, Compose, CookOptions, IrisRecolour, Makeup, TexCache};
+use crate::texcache::{BumpLayer, Channels, Compose, CookOptions, IrisRecolour, Makeup, Recolour, TexCache};
 use crate::thumbs::Thumbs;
 
 #[derive(Default)]
@@ -153,7 +153,8 @@ fn source_param(roots: &Roots, value: Option<&str>) -> Result<Option<PathBuf>, H
 /// makeup; sources as `<rootId>/<path>`, percent-encoded within the percent-encoded value), and
 /// `ir=<r,g,b | ->|<strength>|<eye|iris>|<cx,cy,r>[;...]|<r,g,b | ->` (an eye map's iris recoloured
 /// and sclera tinted, colours linear; `IrisRecolour::parse`), and `ly=<source>[;<source>...]` (a
-/// layered image's upper layers, laid over the source by their alpha; percent-encoded as a whole).
+/// layered image's upper layers, laid over the source by their alpha; percent-encoded as a whole),
+/// and `rc=<r,g,b>|<strength>` (the whole image moved to a colour, linear; `Recolour::parse`).
 fn cook_options(roots: &Roots, query: &str) -> Result<CookOptions, HttpError> {
     let param = |name: &str| query.split('&').find_map(|kv| kv.strip_prefix(name)?.strip_prefix('='));
     let mut compose = Compose { alpha: source_param(roots, param("alpha"))?, ..Default::default() };
@@ -187,6 +188,9 @@ fn cook_options(roots: &Roots, query: &str) -> Result<CookOptions, HttpError> {
     }
     if let Some(ir) = param("ir") {
         compose.iris = Some(IrisRecolour::parse(&percent_decode_str(ir).decode_utf8_lossy()).map_err(|e| (400, format!("ir: {e}")))?);
+    }
+    if let Some(rc) = param("rc") {
+        compose.recolour = Some(Recolour::parse(&percent_decode_str(rc).decode_utf8_lossy()).map_err(|e| (400, format!("rc: {e}")))?);
     }
     Ok(CookOptions { srgb: param("srgb") == Some("1"), flip: param("flip") == Some("1"), channels: Channels::parse(param("ch")), compose, normal: param("nm") == Some("1") })
 }
@@ -355,6 +359,17 @@ mod tests {
         for bad in ["0,0,0|1|eye|0.25,0.25,0.1", "0,0,0|1|both|0.25,0.25,0.1|-", "0,0,0|1|eye|0.25,0.25,0.6|-"] {
             assert_eq!(cook_options(&roots, &format!("ir={}", enc(bad))).unwrap_err().0, 400, "{bad}");
         }
+    }
+
+    /// `rc=` reaches the cook as a `Recolour`, percent-decoded; a malformed one is a 400.
+    #[test]
+    fn cook_options_reads_a_recolour() {
+        let roots = Roots::default();
+        let enc = |v: &str| percent_encoding::utf8_percent_encode(v, percent_encoding::NON_ALPHANUMERIC).to_string();
+        let rc = cook_options(&roots, &format!("srgb=1&rc={}", enc("0.62,0.48,0.28|0.5"))).unwrap().compose.recolour.unwrap();
+        assert_eq!((rc.color, rc.strength), ([0.62, 0.48, 0.28], 0.5));
+        assert!(cook_options(&roots, "srgb=1").unwrap().compose.recolour.is_none());
+        assert_eq!(cook_options(&roots, &format!("rc={}", enc("0.5,0.5|1"))).unwrap_err().0, 400);
     }
 
     #[test]

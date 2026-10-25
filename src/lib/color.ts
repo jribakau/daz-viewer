@@ -109,6 +109,22 @@ export const EYE_SWATCHES: Swatch[] = [
   { color: '#6e5a9e', name: 'Violet' },
 ]
 
+/** Hair colours: natural shades first, then a few dyes. A tint moves the hair's average colour here, keeping its strands. */
+export const HAIR_SWATCHES: Swatch[] = [
+  { color: '#1c1714', name: 'Black' },
+  { color: '#3b2a20', name: 'Dark brown' },
+  { color: '#6a4a33', name: 'Brown' },
+  { color: '#8a4a2a', name: 'Auburn' },
+  { color: '#b0562b', name: 'Copper' },
+  { color: '#b58a5c', name: 'Dark blonde' },
+  { color: '#d9b77e', name: 'Golden blonde' },
+  { color: '#e8dcc4', name: 'Platinum' },
+  { color: '#9a9590', name: 'Grey' },
+  { color: '#d9a0b8', name: 'Pastel pink' },
+  { color: '#4f6fb0', name: 'Blue' },
+  { color: '#6a3a7a', name: 'Plum' },
+]
+
 /** The white of the eye: a multiply, so white leaves it as the texture has it. */
 export const SCLERA_SWATCHES: Swatch[] = [
   { color: '#ffffff', name: 'White (as painted)' },

@@ -22,6 +22,10 @@ export interface MaterialValues {
   irisStrength?: number
   /** A multiply on the white of the eye; null leaves it. */
   scleraColor?: string | null
+  /** The surface's average colour moved here ('#rrggbb', sRGB) with its detail kept (a hair's), baked into its map; null leaves it. */
+  recolor?: string | null
+  /** How far it goes to `recolor`, 0..1. */
+  recolorStrength?: number
 }
 
 /** What part of the eye a surface is. `baked` means a change to it cooks a texture, so it applies on release. */
@@ -59,6 +63,24 @@ export interface EyesState {
   ready: boolean
   /** The ids of the eye surfaces; empty for a figure without eyes. */
   surfaces: string[]
+}
+
+/** A worn item as the wardrobe topic has it ("wardrobe/<prop>".items["i:N"]). */
+export interface WornItemInfo {
+  label?: string
+  /** Clothing, Hair, Anatomy, Prop. */
+  kind?: string
+  rel?: string
+  visible?: boolean
+  /** Its scene meshes, as a material item lists its own: the surfaces on them are this item's. */
+  meshes?: number[]
+  /** The colour preset on it (a library path), null for its own; absent, it is as it was worn. */
+  color?: string | null
+}
+
+export interface WardrobeTopic {
+  figure?: string
+  items?: Record<string, WornItemInfo>
 }
 
 export interface MaterialsTopic {

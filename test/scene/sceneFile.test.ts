@@ -45,6 +45,21 @@ describe('parseScene', () => {
     for (const p of s.props.slice(2)) expect(p.figure, p.id).not.toHaveProperty('eyes')
   })
 
+  it("keeps a worn item's colour, a preset or its own, and drops one that does not read", () => {
+    const worn = [
+      { rel: 'Hair/A.duf', visible: true, label: 'A', color: 'Hair/A Blonde.duf' },
+      { rel: 'Hair/B.duf', visible: true, label: 'B', color: null },
+      { rel: 'Hair/C.duf', visible: true, label: 'C', color: 7 },
+      { rel: 'Hair/D.duf', visible: true, label: 'D' },
+    ]
+    const s = parseScene(file([{ id: 'p:1', kind: 'figure', name: 'p:1', source: { rel: 'p.duf', path: null, format: 'duf' }, figure: { worn } }]))
+    const w = s.props[0].figure!.worn
+    expect(w[0].color).toBe('Hair/A Blonde.duf')
+    expect(w[1].color).toBeNull()
+    expect(w[2]).not.toHaveProperty('color')
+    expect(w[3]).not.toHaveProperty('color')
+  })
+
   it('leaves out what it cannot read and lets go of a parent that is not there', () => {
     const s = parseScene(
       file([{ id: 'p:1', kind: 'light', parent: 'p:9' }, { id: 'p:2', kind: 'spaceship' }, 'nonsense'], {

@@ -1,0 +1,72 @@
+// A figure's surfaces by the worn item they belong to, for the Material tab: the surface list grouped
+// as Character, Hair, each garment; which worn item is a hair, and what its tint goes to; and a worn
+// piece's colour presets from the library. An item's surfaces are those on its meshes (the wardrobe
+// and the materials topics list the same scene meshes).
+
+import { relKey, type EyeTile } from './eyes'
+import { variantFile, type RelHit, type Variant } from './libraryProducts'
+import type { MaterialItem, WornItemInfo } from './native/materials'
+
+/** The ids of the surfaces on a worn item's meshes. */
+export function itemSurfaces(items: Record<string, MaterialItem>, worn: Pick<WornItemInfo, 'meshes'>): string[] {
+  const meshes = new Set(worn.meshes ?? [])
+  return Object.entries(items)
+    .filter(([, m]) => m.meshes.some((x) => meshes.has(x)))
+    .map(([id]) => id)
+}
+
+export interface SurfaceGroup {
+  /** 'own' for the figure's own surfaces, else the worn item's id ("i:3"). */
+  key: string
+  label: string
+  /** The worn item's kind (Hair, Clothing...); null for the figure's own. */
+  kind: string | null
+  /** Its surfaces, by name. */
+  ids: string[]
+}
+
+/**
+ * The surfaces grouped by what they belong to: the figure's own first (`ownLabel`), then each worn
+ * item by label. A surface two items list goes with the first; an item without surfaces is left out.
+ */
+export function surfaceGroups(items: Record<string, MaterialItem>, worn: Record<string, WornItemInfo>, ownLabel: string): SurfaceGroup[] {
+  const byName = (a: string, b: string) => (items[a]?.name ?? '').localeCompare(items[b]?.name ?? '')
+  const claimed = new Set<string>()
+  const groups: SurfaceGroup[] = []
+  for (const [key, w] of Object.entries(worn).sort(([, a], [, b]) => (a.label ?? '').localeCompare(b.label ?? ''))) {
+    const ids = itemSurfaces(items, w).filter((id) => !claimed.has(id))
+    if (!ids.length) continue
+    ids.forEach((id) => claimed.add(id))
+    groups.push({ key, label: w.label || w.rel || key, kind: w.kind ?? null, ids: ids.sort(byName) })
+  }
+  const own = Object.keys(items).filter((id) => !claimed.has(id))
+  return own.length ? [{ key: 'own', label: ownLabel, kind: null, ids: own.sort(byName) }, ...groups] : groups
+}
+
+export const isHair = (w: Pick<WornItemInfo, 'kind'> | undefined | null) => w?.kind?.toLowerCase() === 'hair'
+
+/** What a hair's tint goes to: its hair surfaces (not a scalp cap), or all of them when none reads as hair. */
+export function tintTargets(items: Record<string, MaterialItem>, ids: string[]): string[] {
+  const hair = ids.filter((id) => items[id]?.kind === 'hair')
+  return hair.length ? hair : ids
+}
+
+/**
+ * A worn piece's colour presets: its own colours, then its product's colours for the whole set, each
+ * as the file that suits the piece as it is worn. `hit` is the library's entry for the worn file.
+ */
+export function colorChoices(hit: RelHit | undefined, wornRel: string): EyeTile[] {
+  if (!hit?.item) return []
+  const fits = hit.item.files.find((f) => relKey(f.file) === relKey(wornRel))?.fits ?? []
+  const seen = new Set<string>()
+  const out: EyeTile[] = []
+  const add = (v: Variant) => {
+    const file = variantFile(v, fits)
+    if (!file || seen.has(relKey(file.file))) return
+    seen.add(relKey(file.file))
+    out.push({ key: v.key, name: v.name, rel: file.file, thumb: v.thumb, product: hit.product.name, haystack: `${v.name} ${hit.product.name}`.toLowerCase(), marked: true })
+  }
+  hit.item.variants.forEach(add)
+  hit.product.colors.forEach(add)
+  return out
+}

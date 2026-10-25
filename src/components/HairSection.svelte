@@ -1,0 +1,111 @@
+<script lang="ts">
+  // A worn hair, in the Material tab: its colour presets from the library (a click swaps them
+  // cleanly; "As worn" brings back the colour it came with) and a tint that moves its average colour
+  // anywhere while keeping its strands, roots and highlights. The tint bakes into the hair's
+  // texture, so it applies when you let go.
+  import { app } from '../lib/state/app.svelte'
+  import { library } from '../lib/state/library.svelte'
+  import { native } from '../lib/state/native.svelte'
+  import { HAIR_SWATCHES } from '../lib/color'
+  import { fileTitle, relKey } from '../lib/eyes'
+  import { colorChoices, tintTargets } from '../lib/wornSurfaces'
+  import { chooseItemColor } from '../lib/native/colors'
+  import type { MaterialItem, WornItemInfo } from '../lib/native/materials'
+  import type { PropInfo } from '../lib/native/props'
+  import ColorPicker from './ColorPicker.svelte'
+  import EyeGrid from './EyeGrid.svelte'
+  import Slider from './Slider.svelte'
+
+  interface Props {
+    prop: PropInfo
+    /** The worn item's id ("i:3"). */
+    item: string
+    worn: WornItemInfo
+    items: Record<string, MaterialItem>
+    /** Its surfaces. */
+    surfaces: string[]
+  }
+  let { prop, item, worn, items, surfaces }: Props = $props()
+
+  const label = $derived(worn.label || 'Hair')
+  const hit = $derived(library.index.byRel.get(relKey(worn.rel ?? '')))
+  const tiles = $derived(colorChoices(hit, worn.rel ?? ''))
+  const groups = $derived(tiles.length ? [{ key: 'colours', product: 'Colours', tiles }] : [])
+  // as worn until a colour went on
+  const nowKey = $derived(typeof worn.color === 'string' ? relKey(worn.color) : null)
+  const nowName = $derived(
+    typeof worn.color === 'string' ? (tiles.find((t) => relKey(t.rel) === nowKey)?.name ?? fileTitle(worn.color)) : 'As worn',
+  )
+  const reading = $derived(library.installedLoading || library.dazLoading)
+
+  let busy = $state<string | null>(null)
+  async function choose(rel: string | null) {
+    if (busy !== null) return
+    busy = rel === null ? 'own' : relKey(rel)
+    try {
+      await chooseItemColor(prop.id, item, rel)
+    } finally {
+      busy = null
+    }
+  }
+
+  // ---- the tint: every hair surface of it at once
+  const targets = $derived(tintTargets(items, surfaces))
+  const values = $derived(targets.length ? items[targets[0]]?.values : undefined)
+  const tint = $derived(values?.recolor ?? null)
+  const strength = $derived(values?.recolorStrength ?? 1)
+
+  function set(values: Record<string, unknown>) {
+    if (!targets.length) return
+    native.cmd('material.set', { prop: prop.id, material: targets, values }).catch((e) => app.notify(`Could not tint ${label}: ${(e as Error).message ?? e}`, 'error', 8000))
+  }
+  const BAKED = "Baked into the hair's texture: applied when you let go"
+</script>
+
+<div class="section hair">
+  <h3>
+    Hair <span class="muted name" title={label}>· {label}</span>
+    {#if tint !== null}<button class="link" onclick={() => set({ recolor: null, recolorStrength: null })} title="Back to the colour of the preset on it">Reset tint</button>{/if}
+  </h3>
+
+  {#if tiles.length}
+    <p class="muted small now">Colour: <b>{nowName}</b></p>
+    <EyeGrid fitting={groups} unmarked={[]} current={nowKey} {busy} ownThumb={hit?.item?.thumb ?? null} ownLabel="As worn" ownHint="The colour {label} was worn with" onpick={choose} />
+  {:else if reading}
+    <p class="muted small">Reading the library…</p>
+  {:else}
+    <p class="muted small">No colour presets for {label} in the library: the tint below colours it.</p>
+  {/if}
+
+  <ColorPicker label="Tint" value={tint} start="#6a4a33" swatches={HAIR_SWATCHES} swatchesLabel="Hair colours" title={BAKED} onchange={(c) => set({ recolor: c })} />
+  {#if tint !== null}
+    <Slider label="Strength" value={strength} reset={1} title={BAKED} oninput={() => {}} onchange={(x) => set({ recolorStrength: x })} />
+  {/if}
+</div>
+
+<style>
+  .name {
+    font-weight: 400;
+  }
+
+  .now {
+    margin: 0 0 6px;
+  }
+
+  .small {
+    font-size: 11px;
+  }
+
+  .hair :global(.box) {
+    margin-bottom: 8px;
+  }
+
+  .link {
+    float: right;
+    font-size: 11px;
+    background: none;
+    border: none;
+    color: var(--accent, inherit);
+    cursor: pointer;
+  }
+</style>

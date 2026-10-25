@@ -2,7 +2,9 @@
   // The surfaces of the figure or model in use, as the renderer published them ("materials/<prop>"). A change
   // goes back as `material.set`: the renderer lowers the surface to glTF again, so Real-time and RTX
   // both follow. Values a person changed are marked, and "Reset" returns a surface to what DAZ says.
-  // A figure's eyes have a section of their own above the surfaces (EyesSection).
+  // A figure's eyes and the hair it wears have sections of their own above the surfaces (EyesSection,
+  // HairSection). A click in the viewport picks the surface under the pointer; the list groups the
+  // surfaces by what they belong to: the figure, then each worn item.
   import { untrack } from 'svelte'
   import { app } from '../lib/state/app.svelte'
   import { native } from '../lib/state/native.svelte'
@@ -10,12 +12,16 @@
   import PanelTarget from './PanelTarget.svelte'
   import ColorPicker from './ColorPicker.svelte'
   import EyesSection from './EyesSection.svelte'
+  import HairSection from './HairSection.svelte'
   import { LIGHT_SWATCHES } from '../lib/color'
-  import type { MaterialItem, MaterialsTopic } from '../lib/native/materials'
+  import { isHair, surfaceGroups } from '../lib/wornSurfaces'
+  import type { MaterialItem, MaterialsTopic, WardrobeTopic } from '../lib/native/materials'
 
   interface Selection {
     prop?: string | null
     mesh?: number
+    /** The surface a click hit ("m:3"). */
+    surface?: string
   }
 
   const prop = $derived(native.activeProp)
@@ -29,6 +35,9 @@
       .sort((a, b) => a.m.name.localeCompare(b.m.name)),
   )
   const selection = $derived(native.topics.selection as Selection | undefined)
+  const worn = $derived(prop?.kind === 'figure' ? (native.propTopic<WardrobeTopic>('wardrobe/', prop.id)?.items ?? {}) : {})
+  const groups = $derived(surfaceGroups(items, worn, prop?.name || 'Figure'))
+  const hairs = $derived(groups.filter((g) => isHair(worn[g.key])))
 
   let picked = $state<string | null>(null)
   // another prop: its own surfaces
@@ -36,12 +45,19 @@
     void prop?.id
     untrack(() => (picked = null))
   })
-  // selecting a mesh picks its first surface, unless the one picked is on it (both eyes are one
-  // mesh). Only the selection drives this: an edit's materials patch must not move the pick.
+  // a click picks the surface it hit; selecting a mesh otherwise picks its first surface, unless the
+  // one picked is on it (both eyes are one mesh). Only the selection drives this: an edit's
+  // materials patch must not move the pick.
   $effect(() => {
+    const surface = selection?.surface
     const mesh = selection?.mesh
-    if (mesh === undefined || mesh < 0 || selection?.prop !== prop?.id) return
+    if (selection?.prop !== prop?.id) return
     untrack(() => {
+      if (surface && items[surface]) {
+        picked = surface
+        return
+      }
+      if (mesh === undefined || mesh < 0) return
       if (picked && items[picked]?.meshes.includes(mesh)) return
       const hit = list.find((e) => e.m.meshes.includes(mesh))
       if (hit) picked = hit.id
@@ -100,14 +116,30 @@
   {#if eyes}
     {#key prop.id}<EyesSection {prop} {items} {eyes} />{/key}
   {/if}
+  {#each hairs as h (h.key)}
+    <HairSection {prop} item={h.key} worn={worn[h.key]} {items} surfaces={h.ids} />
+  {/each}
   <div class="section">
     <h3>Material</h3>
     <select bind:value={picked}>
       <option value={null}>Choose a material…</option>
-      {#each list as e (e.id)}
-        <option value={e.id}>{labelOf(e.m.name)}{e.m.edited.length ? ' •' : ''}</option>
-      {/each}
+      {#if groups.length > 1}
+        {#each groups as g (g.key)}
+          <optgroup label={g.kind ? `${g.label} · ${g.kind.toLowerCase()}` : g.label}>
+            {#each g.ids as id (id)}
+              <option value={id}>{labelOf(items[id].name)}{items[id].edited.length ? ' •' : ''}</option>
+            {/each}
+          </optgroup>
+        {/each}
+      {:else}
+        {#each list as e (e.id)}
+          <option value={e.id}>{labelOf(e.m.name)}{e.m.edited.length ? ' •' : ''}</option>
+        {/each}
+      {/if}
     </select>
+    {#if !current}
+      <p class="muted small">Or click {prop.name} in the viewport: the surface under the pointer is picked.</p>
+    {/if}
     {#if current}
       <p class="muted small">{current.kind} · {current.shader === 'pbrskin' ? 'PBRSkin' : current.shader === 'iray' ? 'Iray Uber' : 'legacy shader'}</p>
       {#if current.eye?.iris && current.eye.sclera}

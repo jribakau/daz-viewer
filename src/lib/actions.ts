@@ -148,8 +148,8 @@ export interface OpenOptions {
   asProp?: boolean
 }
 
-/** Whether the figure wears the item at `rel`: a second click on it takes it off, as in DAZ Studio. */
-function wornItemFor(figure: string | null, rel: string): string | null {
+/** Whether the figure wears the item at `rel`: its worn item's id ("i:3"), or null. A second click on it takes it off, as in DAZ Studio. */
+export function wornItemFor(figure: string | null, rel: string): string | null {
   const items = native.propTopic<{ items?: Record<string, { rel?: string }> }>('wardrobe/', figure)?.items ?? {}
   const key = rel.replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase()
   return Object.entries(items).find(([, i]) => i.rel?.replace(/^\/+/, '').toLowerCase() === key)?.[0] ?? null

@@ -314,3 +314,73 @@ describe('eyes and material colours', () => {
     expect(sent[1]).toEqual({ name: 'material.eyes', args: { prop: 'p:1', rel: 'Eyes A.duf' }, record: false })
   })
 })
+
+describe("worn items' colours", () => {
+  const job = (n: number) => ({ job: n })
+  const settled = () => new Promise((r) => setTimeout(r, 0))
+  const hair = (name: string, values: Record<string, unknown>, edited: string[] = []) => ({ name, kind: 'hair', meshes: [3], values, edited })
+
+  beforeEach(() => {
+    native.waitJob.mockReset()
+    native.waitJob.mockResolvedValue({ state: 'done' })
+    native.cmd.mockImplementation(async (name: string, args: Record<string, unknown>, opts?: { record?: boolean }) => {
+      sent.push({ name, args, record: opts?.record })
+      return name === 'wardrobe.color' ? job(9) : { ok: true }
+    })
+  })
+
+  it("puts the colour before back, then the tint the swap cleared; redo swaps again", async () => {
+    native.topics['wardrobe/p:1'] = { items: { 'i:1': { label: 'Bob Hair', kind: 'Hair', meshes: [3], color: 'Hair/Brown.duf' } } }
+    native.topics['materials/p:1'] = { items: { 'm:2': hair('Hair', { recolor: '#d9b77e', recolorStrength: 1 }, ['recolor']), 'm:0': { name: 'Body', kind: 'skin', meshes: [0], values: {}, edited: ['color'] } } }
+    await edit('wardrobe.color', { prop: 'p:1', item: 'i:1', rel: 'Hair\\Blonde.duf' }, job(5))
+    await settled()
+    expect(undoHistory.undo).toBe('Bob Hair: Blonde')
+    await undo()
+    expect(sent).toEqual([
+      { name: 'wardrobe.color', args: { prop: 'p:1', item: 'i:1', rel: 'Hair/Brown.duf' }, record: false },
+      { name: 'material.set', args: { prop: 'p:1', material: ['m:2'], values: { recolor: '#d9b77e' } }, record: false },
+    ])
+    sent.length = 0
+    await redo()
+    expect(sent).toEqual([{ name: 'wardrobe.color', args: { prop: 'p:1', item: 'i:1', rel: 'Hair\\Blonde.duf' }, record: false }])
+  })
+
+  it('goes back to as worn when no colour was on, and keeps no step for a swap the renderer refused', async () => {
+    native.topics['wardrobe/p:1'] = { items: { 'i:1': { label: 'Bob Hair', kind: 'Hair', meshes: [3] } } }
+    native.topics['materials/p:1'] = { items: { 'm:2': hair('Hair', {}) } }
+    await edit('wardrobe.color', { prop: 'p:1', item: 'i:1', rel: 'b.duf' }, job(5))
+    await settled()
+    await undo()
+    expect(sent[0]).toEqual({ name: 'wardrobe.color', args: { prop: 'p:1', item: 'i:1', rel: null }, record: false })
+
+    native.waitJob.mockRejectedValue(new Error("None of b's surfaces are Bob Hair's."))
+    await edit('wardrobe.color', { prop: 'p:1', item: 'i:1', rel: 'b.duf' }, job(6))
+    await settled()
+    expect(undoHistory.undo).toBeNull()
+  })
+
+  it("undoes a preset that recoloured a worn item with the item's colour first, leaving its surfaces to it", async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    try {
+      native.topics['wardrobe/p:1'] = { items: { 'i:1': { label: 'Bob Hair', kind: 'Hair', meshes: [3] } } }
+      native.topics['materials/p:1'] = { items: { 'm:2': hair('Hair', { color: '#ffffff', recolor: '#1c1714' }, ['recolor']), 'm:0': { name: 'Body', kind: 'skin', meshes: [0], values: { color: '#ff0000' }, edited: [] } } }
+      // a character preset that coloured the hair and the skin
+      native.waitJob.mockImplementation(async () => {
+        native.topics['wardrobe/p:1'] = { items: { 'i:1': { label: 'Bob Hair', kind: 'Hair', meshes: [3], color: 'Skin and Hair.duf' } } }
+        native.topics['materials/p:1'] = { items: { 'm:2': hair('Hair', { color: '#eeeeee' }), 'm:0': { name: 'Body', kind: 'skin', meshes: [0], values: { color: '#00ff00' }, edited: [] } } }
+        return { state: 'done' }
+      })
+      await edit('load', { rel: 'Skin and Hair.duf', prop: 'p:1' }, job(3))
+      await vi.advanceTimersByTimeAsync(500)
+      native.waitJob.mockResolvedValue({ state: 'done' })
+      await undo()
+      expect(sent).toEqual([
+        { name: 'wardrobe.color', args: { prop: 'p:1', item: 'i:1', rel: null }, record: false },
+        { name: 'material.set', args: { prop: 'p:1', material: ['m:0'], values: { color: '#ff0000' } }, record: false },
+        { name: 'material.set', args: { prop: 'p:1', material: ['m:2'], values: { recolor: '#1c1714' } }, record: false },
+      ])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})

@@ -73,9 +73,35 @@ pub struct Compose {
     pub bump: Option<BumpLayer>,
     /// The iris recoloured (and on Genesis 9 the sclera tinted), before the makeup.
     pub iris: Option<IrisRecolour>,
+    /// The whole image moved to another colour (a hair's), after the makeup and the cutout.
+    pub recolour: Option<Recolour>,
     /// A DAZ layered image's upper layers, laid over the source in order by their own alpha
     /// (Genesis 9's default eyes: the iris over the sclera), before anything else.
     pub layers: Vec<PathBuf>,
+}
+
+/// The `rc=` query: the whole image's mean colour moved to `color` (linear) by `strength`, its
+/// detail kept (`recolour`; figure/materials/texture_request.hpp RecolorRequest).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Recolour {
+    pub color: [f32; 3],
+    pub strength: f32,
+}
+
+impl Recolour {
+    /// `<r,g,b>|<strength>`, already percent-decoded. Colour and strength are clamped to 0..1.
+    pub fn parse(v: &str) -> Result<Self, String> {
+        let (c, s) = v.split_once('|').ok_or_else(|| format!("{v:?}: expected <r,g,b>|<strength>"))?;
+        let color: Vec<f32> = c.split(',').map(|x| x.trim().parse::<f32>().map_err(|e| format!("{x:?}: {e}"))).collect::<Result<_, _>>()?;
+        let strength: f32 = s.trim().parse().map_err(|e| format!("{s:?}: {e}"))?;
+        if color.len() != 3 {
+            return Err(format!("{c:?}: expected 3 numbers"));
+        }
+        if let Some(bad) = color.iter().chain([&strength]).find(|x| !x.is_finite()) {
+            return Err(format!("{bad} isn't finite"));
+        }
+        Ok(Self { color: [0, 1, 2].map(|i| color[i].clamp(0.0, 1.0)), strength: strength.clamp(0.0, 1.0) })
+    }
 }
 
 /// Which part of the image an iris recolour changes.
@@ -487,6 +513,9 @@ fn entry_key(src: &Path, meta: &fs::Metadata, opts: &CookOptions) -> Result<Stri
     if let Some(ir) = &opts.compose.iris {
         desc += &format!("|ir:{:?}:{:.4}:{:?}:{:?}:{:?}", ir.color, ir.strength, ir.mask, ir.discs, ir.sclera);
     }
+    if let Some(rc) = &opts.compose.recolour {
+        desc += &format!("|rc:{:?}:{:.4}", rc.color, rc.strength);
+    }
     // two seeds: 128 bits, so collisions across a large library are not a concern
     Ok(format!("{:016x}{:016x}", fnv1a(desc.as_bytes(), 0xcbf29ce484222325), fnv1a(desc.as_bytes(), 0x84222325cbf29ce4)))
 }
@@ -557,6 +586,10 @@ pub fn cook(src: &Path, opts: &CookOptions) -> Result<Vec<u8>, String> {
         for (p, q) in rgba.pixels_mut().zip(a.pixels()) {
             p.0[3] = q.0[1];
         }
+    }
+    // last of the colour: the hair as it shows, translucency laid in and its gaps (alpha) left out
+    if let Some(rc) = &opts.compose.recolour {
+        rgba = recolour(&rgba, rc, opts.srgb);
     }
     // The bump normal is already in glTF's green convention, so the normal map is brought into
     // it before the blend and the later FlipGreen is skipped.
@@ -967,6 +1000,65 @@ fn recolour_texel(lab: [f32; 3], mean: [f32; 3], target: [f32; 3]) -> [f32; 3] {
     let chroma = (l / mean[0]).clamp(0.0, IRIS_CHROMA_MAX);
     let lab = [l * gain, (target[1] + (a - mean[1]) * IRIS_VARIATION) * chroma, (target[2] + (b - mean[2]) * IRIS_VARIATION) * chroma];
     oklab_to_linear(lab).map(|v| v.clamp(0.0, 1.0))
+}
+
+/// How far a texel's lightness departure from the mean follows the target's lightness over the
+/// mean: dark hair made blonde keeps its strands distinct without blowing its highlights out.
+const RECOLOUR_GAIN: (f32, f32) = (0.5, 1.5);
+/// The share of a texel's own hue and chroma departure from the mean it keeps.
+const RECOLOUR_VARIATION: f32 = 0.5;
+/// The most a texel's chroma is scaled by its lightness over the target's.
+const RECOLOUR_CHROMA_MAX: f32 = 1.5;
+
+/// The whole image moved to `rc.color`, in Oklab, blended in by `rc.strength` in linear light;
+/// alpha untouched. The mean is taken over the image weighted by its alpha. A texel's lightness
+/// becomes the target's plus its departure from the mean times the target's lightness over the
+/// mean (RECOLOUR_GAIN); its hue and chroma the target's plus RECOLOUR_VARIATION of its own
+/// departure, scaled by its lightness over the target's, so roots, strands and highlights stay.
+pub fn recolour(img: &image::RgbaImage, rc: &Recolour, srgb: bool) -> image::RgbaImage {
+    if rc.strength <= 0.0 {
+        return img.clone();
+    }
+    let texels = Texels::new(img, srgb);
+    let (w, h) = (img.width() as usize, img.height() as usize);
+    let raw = img.as_raw();
+    let (sum, weight) = (0..h)
+        .into_par_iter()
+        .map(|y| {
+            let (mut s, mut n) = ([0f64; 3], 0f64);
+            for x in 0..w {
+                let a = raw[(y * w + x) * 4 + 3] as f64 / 255.0;
+                if a > 0.0 {
+                    let lab = oklab(texels.linear(x, y));
+                    (0..3).for_each(|c| s[c] += lab[c] as f64 * a);
+                    n += a;
+                }
+            }
+            (s, n)
+        })
+        .reduce(|| ([0.0; 3], 0.0), |a, b| ([a.0[0] + b.0[0], a.0[1] + b.0[1], a.0[2] + b.0[2]], a.1 + b.1));
+    if weight <= 0.0 {
+        return img.clone();
+    }
+    let mean = sum.map(|v| (v / weight) as f32);
+    let target = oklab(rc.color);
+    let gain = (target[0] / mean[0].max(1e-3)).clamp(RECOLOUR_GAIN.0, RECOLOUR_GAIN.1);
+    let to_byte = |v: f32| ((if srgb { linear_to_srgb(v) } else { v }).clamp(0.0, 1.0) * 255.0).round() as u8;
+    let mut out = img.clone();
+    out.par_chunks_mut(w * 4).enumerate().for_each(|(y, row)| {
+        for x in 0..w {
+            let c = texels.linear(x, y);
+            let [l, a, b] = oklab(c);
+            let l2 = (target[0] + (l - mean[0]) * gain).max(0.0);
+            let chroma = (l2 / target[0].max(1e-3)).clamp(0.0, RECOLOUR_CHROMA_MAX);
+            let lab = [l2, (target[1] + (a - mean[1]) * RECOLOUR_VARIATION) * chroma, (target[2] + (b - mean[2]) * RECOLOUR_VARIATION) * chroma];
+            let n = oklab_to_linear(lab).map(|v| v.clamp(0.0, 1.0));
+            for ch in 0..3 {
+                row[x * 4 + ch] = to_byte(c[ch] + (n[ch] - c[ch]) * rc.strength);
+            }
+        }
+    });
+    out
 }
 
 /// What `recolour_iris` found, for the offline check.
@@ -1935,6 +2027,46 @@ mod tests {
         let meta = fs::metadata(&src).unwrap();
         let plain = entry_key(&src, &meta, &CookOptions::default()).unwrap();
         assert_ne!(plain, entry_key(&src, &meta, &CookOptions { channels: Channels::FlipGreen, ..Default::default() }).unwrap());
+    }
+
+    /// A hair recolour: the mean goes to the target, strands stay apart, the cutout's gaps don't
+    /// count, alpha stays, and strength 0 is the image as it was.
+    #[test]
+    fn recolours_the_whole_image_keeping_its_detail() {
+        // dark brown strands, light and dark in stripes, and a transparent gap of pure red
+        let img = RgbaImage::from_fn(32, 32, |x, y| {
+            if y >= 24 {
+                image::Rgba([255, 0, 0, 0])
+            } else if x % 2 == 0 {
+                image::Rgba([70, 45, 30, 255])
+            } else {
+                image::Rgba([40, 25, 15, 255])
+            }
+        });
+        let blonde = [0.62, 0.48, 0.28];
+        let out = recolour(&img, &Recolour { color: blonde, strength: 1.0 }, true);
+        let lab = |p: &image::Rgba<u8>| oklab([0, 1, 2].map(|c| srgb_to_linear(p.0[c] as f32 / 255.0)));
+        let opaque: Vec<[f32; 3]> = out.pixels().filter(|p| p.0[3] == 255).map(lab).collect();
+        let mean = [0, 1, 2].map(|c| opaque.iter().map(|v| v[c]).sum::<f32>() / opaque.len() as f32);
+        let t = oklab(blonde);
+        assert!((mean[0] - t[0]).abs() < 0.03, "lightness {} vs {}", mean[0], t[0]);
+        assert!((mean[1] - t[1]).abs() < 0.02 && (mean[2] - t[2]).abs() < 0.02, "hue {mean:?} vs {t:?}");
+        // the stripes stay apart
+        let (light, dark) = (lab(out.get_pixel(0, 0)), lab(out.get_pixel(1, 0)));
+        assert!(light[0] - dark[0] > 0.05, "{light:?} {dark:?}");
+        // alpha as it was
+        assert_eq!(out.get_pixel(0, 30).0[3], 0);
+        assert_eq!(out.get_pixel(0, 0).0[3], 255);
+        // none of it: the image unchanged
+        assert_eq!(recolour(&img, &Recolour { color: blonde, strength: 0.0 }, true), img);
+    }
+
+    #[test]
+    fn parses_a_recolour() {
+        assert_eq!(Recolour::parse("0.5,0.25,2|1.5").unwrap(), Recolour { color: [0.5, 0.25, 1.0], strength: 1.0 });
+        for bad in ["", "0.5,0.5|1", "0.5,0.5,0.5", "a,b,c|1", "0.5,0.5,0.5|NaN"] {
+            assert!(Recolour::parse(bad).is_err(), "{bad}");
+        }
     }
 
     /// A layered image (Genesis 9's default eyes): each layer over the source by its alpha, at

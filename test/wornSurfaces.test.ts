@@ -1,0 +1,62 @@
+import { describe, expect, it } from 'vitest'
+import { colorChoices, isHair, itemSurfaces, surfaceGroups, tintTargets } from '../src/lib/wornSurfaces'
+import type { MaterialItem } from '../src/lib/native/materials'
+import type { Item, Product, RelHit, Variant } from '../src/lib/libraryProducts'
+import type { Fit } from '../src/lib/libraryFigures'
+
+const surface = (name: string, kind: string, meshes: number[]): MaterialItem =>
+  ({ name, kind, shader: 'iray', meshes, textures: [], values: {} as MaterialItem['values'], edited: [] }) as MaterialItem
+
+const items: Record<string, MaterialItem> = {
+  'm:0': surface('Body', 'skin', [0]),
+  'm:1': surface('Head', 'skin', [0]),
+  'm:2': surface('Hair', 'hair', [3]),
+  'm:3': surface('Cap', 'other', [3]),
+  'm:4': surface('Shirt', 'other', [5]),
+}
+const worn = {
+  'i:2': { label: 'Shirt', kind: 'Clothing', meshes: [5] },
+  'i:1': { label: 'Bob Hair', kind: 'Hair', meshes: [3] },
+  'i:3': { label: 'Ring', kind: 'Prop', meshes: [9] },
+}
+
+describe('worn surfaces', () => {
+  it("finds an item's surfaces by its meshes", () => {
+    expect(itemSurfaces(items, worn['i:1'])).toEqual(['m:2', 'm:3'])
+    expect(itemSurfaces(items, {})).toEqual([])
+  })
+
+  it('groups the figure first, then each worn item by label, by name within, and leaves out an item without surfaces', () => {
+    expect(surfaceGroups(items, worn, 'Leyla')).toEqual([
+      { key: 'own', label: 'Leyla', kind: null, ids: ['m:0', 'm:1'] },
+      { key: 'i:1', label: 'Bob Hair', kind: 'Hair', ids: ['m:3', 'm:2'] },
+      { key: 'i:2', label: 'Shirt', kind: 'Clothing', ids: ['m:4'] },
+    ])
+    // a model: one group of its own
+    expect(surfaceGroups({ 'm:0': items['m:0'] }, {}, 'Chair')).toEqual([{ key: 'own', label: 'Chair', kind: null, ids: ['m:0'] }])
+  })
+
+  it("tints a hair's hair surfaces, or all of them when none reads as hair", () => {
+    expect(isHair(worn['i:1'])).toBe(true)
+    expect(isHair(worn['i:2'])).toBe(false)
+    expect(tintTargets(items, ['m:2', 'm:3'])).toEqual(['m:2'])
+    expect(tintTargets(items, ['m:3', 'm:4'])).toEqual(['m:3', 'm:4'])
+  })
+
+  it("offers a worn piece's colours, then its set's, each as the file that suits the piece as worn", () => {
+    const file = (f: string, fits: Fit[] = []) => ({ file: f, fits, renderer: 'iray' as const })
+    const variant = (key: string, files: ReturnType<typeof file>[]): Variant => ({ key, name: key, label: key, group: '', thumb: `${key}.png`, files, link: 'name' })
+    const g9: Fit = { gen: 'g9', gender: 'female' }
+    const g8: Fit = { gen: 'g8', gender: 'female' }
+    const item = { key: 'bob', name: 'Bob Hair', files: [file('Hair/Bob G9.duf', [g9])], variants: [variant('Blonde', [file('Hair/Blonde G8.duf', [g8]), file('Hair/Blonde G9.duf', [g9])]), variant('Black', [file('Hair/Black.duf')])] } as unknown as Item
+    const product = { key: 'p', name: 'Bob', items: [item], colors: [variant('Set red', [file('Hair/Red.duf')]), variant('Black again', [file('Hair/Black.duf')])] } as unknown as Product
+    const hit: RelHit = { rel: 'Hair/Bob G9.duf', product, item }
+    const tiles = colorChoices(hit, 'hair/bob g9.duf')
+    expect(tiles.map((t) => [t.name, t.rel])).toEqual([
+      ['Blonde', 'Hair/Blonde G9.duf'],
+      ['Black', 'Hair/Black.duf'],
+      ['Set red', 'Hair/Red.duf'],
+    ])
+    expect(colorChoices(undefined, 'x.duf')).toEqual([])
+  })
+})

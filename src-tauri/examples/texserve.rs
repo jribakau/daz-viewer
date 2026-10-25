@@ -8,7 +8,7 @@
 //! answers the renderer's two requests (`src/texserve.rs`): `&path=1` (the cooked file's path,
 //! cooking it on a miss) and `&path=1&cached=1` (202 while it isn't cooked). The query parsing
 //! mirrors `protocol::cook_options`, which is private to the app; keep the two in step.
-use figure_viewer_lib::texcache::{BumpLayer, Channels, Compose, CookOptions, IrisRecolour, Makeup, TexCache};
+use figure_viewer_lib::texcache::{BumpLayer, Channels, Compose, CookOptions, IrisRecolour, Makeup, Recolour, TexCache};
 use percent_encoding::percent_decode_str;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -101,6 +101,9 @@ impl Roots {
         }
         if let Some(ir) = param("ir") {
             compose.iris = Some(IrisRecolour::parse(&percent_decode_str(ir).decode_utf8_lossy()).map_err(|e| (400, format!("ir: {e}")))?);
+        }
+        if let Some(rc) = param("rc") {
+            compose.recolour = Some(Recolour::parse(&percent_decode_str(rc).decode_utf8_lossy()).map_err(|e| (400, format!("rc: {e}")))?);
         }
         Ok(CookOptions { srgb: param("srgb") == Some("1"), flip: param("flip") == Some("1"), channels: Channels::parse(param("ch")), compose, normal: param("nm") == Some("1") })
     }

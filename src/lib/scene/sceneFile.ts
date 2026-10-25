@@ -27,7 +27,7 @@ export interface SceneMaterial {
 
 export interface SceneFigure {
   /** Items put on from the content library (items in the figure's own file come with it). `cloth` is dForce on the item as the user set it: on (null leaves it to the file) and the dynamics strength. */
-  worn: { rel: string; visible: boolean; label: string; cloth?: { on: boolean | null; strength: number } }[]
+  worn: { rel: string; visible: boolean; label: string; cloth?: { on: boolean | null; strength: number }; color?: string | null }[]
   morphs: Record<string, number>
   pose: { bone: string; kind: PoseChannelKind; axis: string; value: number }[]
   materials: Record<string, SceneMaterial>
@@ -122,6 +122,8 @@ export function parseScene(text: string): SceneFile {
           const c = w.cloth as { on?: unknown; strength?: unknown } | null
           if (!isObj(c) || !(typeof c.on === 'boolean' || c.on === null) || typeof c.strength !== 'number') delete w.cloth
         }
+      // a worn item's colour preset, null for as it was worn
+      for (const w of f.worn) if (isObj(w) && w.color !== undefined && w.color !== null && typeof w.color !== 'string') delete w.color
       f.morphs = isObj(f.morphs) ? f.morphs : {}
       f.pose = Array.isArray(f.pose) ? f.pose : []
       f.materials = isObj(f.materials) ? f.materials : {}
