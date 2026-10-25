@@ -148,6 +148,14 @@ the renderer), so a preset reads as the same kind of fabric rather than a frame 
 Studio. A pose beyond the garment (a long stride in a tight skirt) still pinches cloth between the
 limbs.
 
+Every worn item with polygons has a **Cloth** switch in the Wardrobe list, and a dynamics strength
+slider while it is on. An item whose file carries no dForce settings (a bra, a belt, a jacket that
+only conforms) is simulated at DAZ Studio's defaults, as *Add dForce Modifier: Dynamic Surface*
+would (strength 1: fully simulated; lower it to keep a tight item closer to the skin). An item that
+brings its own settings can be switched off, which holds it as it conforms while the others drape
+around it, and its strength scales the file's weights. Turning an item's cloth on turns the figure's
+dForce on. The scene file keeps the choices.
+
 ### Posing DAZ figures
 
 DAZ figures wire their dials together with ERC formulas, and they run as DAZ Studio runs them: a character preset's controller drives its shape morphs, an expression or hand-pose controller drives morphs and bone rotations, a bone's bend drives its joint correctives, and a body shape moves the joint centres (every skin re-binds there). Figures get a **Pose** tab: a slider for every movable bone channel, with the figure's own limits and labels, grouped by body region, and a rotate gizmo on the bone you click in the viewport. Opening a DAZ pose preset applies it.

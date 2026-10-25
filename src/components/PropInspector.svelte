@@ -63,6 +63,8 @@
     rel: string
     visible: boolean
     own: boolean
+    /** dForce on this item: whether it has polygons to simulate, whether its file brings settings, whether it drapes now, and the dynamics strength set */
+    cloth?: { able: boolean; native: boolean; on: boolean; strength: number }
   }
   interface Dforce {
     enabled: boolean
@@ -238,6 +240,29 @@
         <li>
           <input type="checkbox" checked={w.item.visible} onchange={(e) => show(w.id, e.currentTarget.checked)} title="Show" />
           <span class="name" title={w.item.rel || 'From the scene file'}>{w.item.label}<small class="muted"> {w.item.kind}</small></span>
+          {#if w.item.cloth?.able}
+            <label
+              class="cloth"
+              title={w.item.cloth.native
+                ? 'Simulate this item as cloth (its file brings the dForce settings); off holds it as it conforms'
+                : "Simulate this item as cloth at DAZ Studio's default dForce settings, as Add dForce Modifier would"}
+            >
+              <input type="checkbox" checked={w.item.cloth.on} onchange={(e) => native.cmd('wardrobe.cloth', { prop: prop.id, item: w.id, on: e.currentTarget.checked }).catch(fail)} />
+              Cloth
+            </label>
+            {#if w.item.cloth.on}
+              <input
+                class="strength"
+                type="range"
+                min="0"
+                max="1"
+                step="0.05"
+                value={w.item.cloth.strength}
+                title="Dynamics strength: 1 fully simulated, lower keeps it closer to the skin"
+                onchange={(e) => native.cmd('wardrobe.cloth', { prop: prop.id, item: w.id, strength: +e.currentTarget.value }).catch(fail)}
+              />
+            {/if}
+          {/if}
           <button class="ghost" onclick={() => takeOff(w.id)} title="Take off">✕</button>
         </li>
       {/each}
@@ -340,5 +365,16 @@
   .small {
     font-size: 11px;
     margin: 4px 0 0;
+  }
+  .worn .cloth {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    font-size: 0.85em;
+    opacity: 0.85;
+    white-space: nowrap;
+  }
+  .worn .strength {
+    width: 56px;
   }
 </style>

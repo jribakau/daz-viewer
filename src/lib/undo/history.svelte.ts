@@ -457,6 +457,21 @@ function wardrobeCollision(args: Record<string, unknown>): After {
     })
 }
 
+function wardrobeCloth(args: Record<string, unknown>): After {
+  const prop = args.prop as string
+  const item = worn(prop)[args.item as string] as (WornItem & { cloth?: { on: boolean; native: boolean; strength: number } }) | undefined
+  if (!item?.rel) return
+  const rel = item.rel
+  // what the item had: on as the file says (null) unless the user set it, and its strength
+  const was = item.cloth ? { on: item.cloth.on === item.cloth.native ? null : item.cloth.on, strength: item.cloth.strength } : { on: null, strength: 1 }
+  const set = async (v: { on?: unknown; strength?: unknown }) => {
+    const id = await itemByRel(prop, rel, 0)
+    if (id) await send('wardrobe.cloth', { prop, item: id, ...v })
+  }
+  const label = 'on' in args ? `Cloth ${args.on ? 'on' : 'off'}: ${item.label ?? rel}` : `Cloth strength ${args.strength}: ${item.label ?? rel}`
+  return () => stack.push({ label, undo: () => set(was), redo: () => set({ ...('on' in args ? { on: args.on } : {}), ...('strength' in args ? { strength: args.strength } : {}) }) })
+}
+
 function dforceEnable(args: Record<string, unknown>): After {
   const prop = args.prop as string
   const was = !!topic<{ enabled?: boolean }>(`dforce/${prop}`)?.enabled
@@ -540,6 +555,8 @@ async function beforeEdit(name: string, args: Record<string, unknown>): Promise<
       return wardrobeRemove(args)
     case 'wardrobe.collision':
       return wardrobeCollision(args)
+    case 'wardrobe.cloth':
+      return wardrobeCloth(args)
     case 'dforce.enable':
       return dforceEnable(args)
     case 'dforce.mode':
