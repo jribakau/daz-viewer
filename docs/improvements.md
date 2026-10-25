@@ -55,7 +55,7 @@ library on the development machine.
   - *One clip plays at a time* — S–M. `AnimationControl` has one current animation for the whole
     scene, so two animated models can't play together.
   - *Duplicating a figure loads it again* — S–M. It reads the source and restores the state, a few
-    seconds for a dressed figure, where copying the `fv::Figure` would be instant.
+    seconds for a dressed figure, where copying the `fv::Figure` would be instant. *Looked at 2026-10-26:* not a copy of `fv::Figure`'s members. Its `MorphSet`, `FigureDriver` and `PoseRig` hold closures over the figure's meshes and store (the morph set's mesh lookup, every follower's projection, lazy loaders), and morphs write `BuiltMesh` positions in place, so the meshes have to be cloned and each of those rebuilt against the clones. Needs a dressed figure to verify against; the test library has only the box figure.
   - **Save image** (`screenshot`) took the markers, the gizmo, the grid and the selection outline with
     it: fixed 2026-10-25 (see Done, *The screenshot is the frame without its overlays*).
 - **Wearing an item reloads the whole scene** — L, measure first. *Checked 2026-10-24:* `wear`
