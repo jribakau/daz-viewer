@@ -158,7 +158,7 @@ dForce on. The scene file keeps the choices.
 
 ### Posing DAZ figures
 
-DAZ figures wire their dials together with ERC formulas, and they run as DAZ Studio runs them: a character preset's controller drives its shape morphs, an expression or hand-pose controller drives morphs and bone rotations, a bone's bend drives its joint correctives, and a body shape moves the joint centres (every skin re-binds there). Figures get a **Pose** tab: a slider for every movable bone channel, with the figure's own limits and labels, grouped by body region, and a rotate gizmo on the bone you click in the viewport. Opening a DAZ pose preset applies it.
+DAZ figures wire their dials together with ERC formulas, and they run as DAZ Studio runs them: a character preset's controller drives its shape morphs, an expression or hand-pose controller drives morphs and bone rotations, a bone's bend drives its joint correctives, and a body shape moves the joint centres (every skin re-binds there). Figures get a **Pose** tab: a slider for every movable bone channel, with the figure's own limits and labels, grouped by body region, and a rotate gizmo on the bone you click in the viewport. Opening a DAZ pose preset applies it. **Mirror** swaps the pose's left and right sides, as DAZ Studio's mirror tools do (left bones take the right ones' values and back, rotations about Y and Z flip); it is one undo step.
 
 ### Subdivision
 
