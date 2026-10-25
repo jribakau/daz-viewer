@@ -25,6 +25,10 @@ export interface CameraLens {
   fStop: number
   focusMode: 'target' | 'manual'
   focusDistance: number
+  /** 0 round, else 3 to 16 straight blades (a scene file from before them has none) */
+  blades: number
+  /** degrees */
+  bladeRotation: number
 }
 
 export interface PropCamera extends CameraLens {

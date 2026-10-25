@@ -231,7 +231,13 @@ and the volume walk's exit lobe are both `brdf_diffuse_*`, so they have the term
 - **Effect:** no dark rims or black pixels at normal-mapped silhouettes (cheeks, nose, shoulders),
   which DLSS smears today; softer key-light terminators on pore-mapped skin and woven cloth.
 
-### 8. Aperture blades — about a day
+### 8. Aperture blades — done 2026-10-25
+
+Straight blades are in (renderer 785020e): the lens's `blades` (0 round, 3 to 16) and
+`bladeRotation` (degrees) reach `camera.set`, camera props, scene files and the push constants. The
+View tab and a camera's inspector have Blades (Round, 5–9) and Blade rotation under Aperture. The
+sampler (`shaders/aperture.h.slang`) uses the disc's two random numbers, so a round aperture renders as
+before. Rounded blades were left out; they would need a roundness control as well.
 
 - **Unreal:** the path tracer has none; the raster DOF's bokeh model does (`DiaphragmDOFUtils.cpp`
   `FBokehModel::Compile`, `Shaders/Private/DiaphragmDOF/DOFBokehLUT.usf`

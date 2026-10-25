@@ -48,6 +48,7 @@
   // ---- camera
   const LENSES = [24, 35, 50, 85, 135]
   const F_STOPS = [1.2, 1.4, 2, 2.8, 4, 5.6, 8, 11, 16, 22]
+  const BLADES = [0, 5, 6, 7, 8, 9]
   const cam = $derived(prop.camera)
   const looking = $derived(native.viewCamera === prop.id)
   const setCamera = (patch: Partial<CameraLens> & { locked?: boolean }) => set({ camera: patch })
@@ -166,6 +167,16 @@
         </select>
         <span></span>
       </label>
+      <label class="field" title="The aperture's shape, which out-of-focus highlights take">
+        <span>Blades</span>
+        <select value={String(cam.blades)} onchange={(e) => setCamera({ blades: +e.currentTarget.value })}>
+          {#each BLADES as n (n)}<option value={String(n)}>{n ? n : 'Round'}</option>{/each}
+        </select>
+        <span></span>
+      </label>
+      {#if cam.blades}
+        <Slider label="Blade rotation (°)" value={cam.bladeRotation} min={0} max={Math.round(360 / cam.blades)} step={1} digits={0} reset={0} oninput={(v) => setCamera({ bladeRotation: v })} />
+      {/if}
       <label class="field">
         <span>Focus on</span>
         <select value={cam.focusMode} onchange={(e) => setCamera({ focusMode: e.currentTarget.value as 'target' | 'manual' })}>

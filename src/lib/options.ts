@@ -101,6 +101,10 @@ export interface CameraOptions {
   focusMode: 'target' | 'manual'
   /** Metres from the camera, for manual focus. */
   focusDistance: number
+  /** Aperture blades: 0 a round aperture, else 3 to 16 straight blades (the bokeh's shape in RTX). */
+  blades: number
+  /** Degrees, the first blade's corner from the camera's right toward its up. */
+  bladeRotation: number
 }
 
 export const defaultCamera: CameraOptions = {
@@ -109,6 +113,8 @@ export const defaultCamera: CameraOptions = {
   fStop: 2.8,
   focusMode: 'target',
   focusDistance: 3,
+  blades: 0,
+  bladeRotation: 0,
 }
 
 type Vec3 = readonly [number, number, number]

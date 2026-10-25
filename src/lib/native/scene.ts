@@ -51,7 +51,7 @@ const restoreArgs = (id: string, f: SceneFigure) => ({
 /** The lens of the free view, as the app last set it. */
 function freeLens(): CameraLens {
   const c = app.settings.camera
-  return { focalLength: c.focalLength, dof: c.dof, fStop: c.fStop, focusMode: c.focusMode, focusDistance: c.focusDistance }
+  return { focalLength: c.focalLength, dof: c.dof, fStop: c.fStop, focusMode: c.focusMode, focusDistance: c.focusDistance, blades: c.blades, bladeRotation: c.bladeRotation }
 }
 
 /** One prop as a scene file records it: where it stands, and for a figure or model what the renderer knows of it. */
@@ -253,7 +253,8 @@ async function openScene(scene: SceneFile) {
     const free = scene.view.free
     try {
       await native.cmd('view.use', { camera: null })
-      app.setCamera(free.lens, { free: true })
+      // a file from before aperture blades: a round aperture, not the one the app has now
+      app.setCamera({ ...free.lens, blades: free.lens.blades ?? 0, bladeRotation: free.lens.bladeRotation ?? 0 }, { free: true })
       await native.cmd('camera.goto', { position: free.position, target: free.target, up: free.up ?? [0, 1, 0], focalLength: free.lens.focalLength })
       const active = scene.view.active ? ids.get(scene.view.active) : undefined
       if (active) await native.cmd('view.use', { camera: active })

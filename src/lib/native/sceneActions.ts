@@ -13,9 +13,9 @@ const fail = (e: unknown) => app.notify(String((e as Error).message ?? e), 'erro
 
 /** A camera where the view is now, with the lens of the view in use: a camera's looked through, else the free view's. */
 export async function addCamera() {
-  const { focalLength, dof, fStop, focusMode, focusDistance } = app.lens
+  const { focalLength, dof, fStop, focusMode, focusDistance, blades, bladeRotation } = app.lens
   try {
-    await native.cmd('prop.add', { kind: 'camera', camera: { focalLength, dof, fStop, focusMode, focusDistance } })
+    await native.cmd('prop.add', { kind: 'camera', camera: { focalLength, dof, fStop, focusMode, focusDistance, blades, bladeRotation } })
   } catch (e) {
     fail(e)
   }

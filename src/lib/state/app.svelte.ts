@@ -175,7 +175,9 @@ class AppState {
     }
     this.updateSettings({ camera: { ...this.settings.camera, ...patch } })
     const c = this.settings.camera
-    void native.cmd('camera.set', { focalLength: c.focalLength, dof: c.dof, fStop: c.fStop, focusMode: c.focusMode, focusDistance: c.focusDistance }).catch(() => {})
+    void native
+      .cmd('camera.set', { focalLength: c.focalLength, dof: c.dof, fStop: c.fStop, focusMode: c.focusMode, focusDistance: c.focusDistance, blades: c.blades, bladeRotation: c.bladeRotation })
+      .catch(() => {})
   }
 
   openLibrary(scope?: LibraryScope) {
