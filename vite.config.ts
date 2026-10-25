@@ -14,7 +14,8 @@ export default defineConfig({
     strictPort: true,
     host: host || false,
     hmr: host ? { protocol: 'ws', host, port: 1421 } : undefined,
-    watch: { ignored: ['**/src-tauri/**', '**/samples/**', '**/assets/**', '**/native/**'] },
+    // not the app's source: UnrealEngine (a reference checkout, ~224k files) made startup take half a minute
+    watch: { ignored: ['**/src-tauri/**', '**/samples/**', '**/assets/**', '**/native/**', '**/UnrealEngine/**', '**/output/**'] },
   },
   test: { include: ['test/**/*.test.ts'], environment: 'node' },
   build: {

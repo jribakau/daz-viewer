@@ -2,44 +2,27 @@
   // The surfaces of the figure or model in use, as the renderer published them ("materials/<prop>"). A change
   // goes back as `material.set`: the renderer lowers the surface to glTF again, so Real-time and RTX
   // both follow. Values a person changed are marked, and "Reset" returns a surface to what DAZ says.
+  // A figure's eyes have a section of their own above the surfaces (EyesSection).
   import { untrack } from 'svelte'
   import { app } from '../lib/state/app.svelte'
   import { native } from '../lib/state/native.svelte'
   import Slider from './Slider.svelte'
   import PanelTarget from './PanelTarget.svelte'
+  import ColorPicker from './ColorPicker.svelte'
+  import EyesSection from './EyesSection.svelte'
+  import { LIGHT_SWATCHES } from '../lib/color'
+  import type { MaterialItem, MaterialsTopic } from '../lib/native/materials'
 
-  interface Values {
-    color: string
-    roughness: number
-    metalness: number
-    opacity: number
-    alphaMode: 'opaque' | 'cutout' | 'blend'
-    doubleSided: boolean
-    normalStrength?: number
-    bumpStrength?: number
-    specular: number
-    clearcoat: number
-    clearcoatRoughness: number
-    emissive: string
-    emissiveIntensity: number
-  }
-  interface Item {
-    name: string
-    kind: string
-    shader: string
-    meshes: number[]
-    textures: { label: string; file: string }[]
-    values: Values
-    edited: string[]
-    translucency?: number
-  }
   interface Selection {
     prop?: string | null
     mesh?: number
   }
 
   const prop = $derived(native.activeProp)
-  const items = $derived((native.propTopic<{ items?: Record<string, Item> }>('materials/', prop?.id ?? null)?.items ?? {}) as Record<string, Item>)
+  const topic = $derived(native.propTopic<MaterialsTopic>('materials/', prop?.id ?? null))
+  const items = $derived((topic?.items ?? {}) as Record<string, MaterialItem>)
+  // a figure's eyes: while its add-ons go on (Genesis 9's eyes are one), and then if it has any
+  const eyes = $derived(prop?.kind === 'figure' && topic?.eyes && (!topic.eyes.ready || topic.eyes.surfaces?.length) ? topic.eyes : null)
   const list = $derived(
     Object.entries(items)
       .map(([id, m]) => ({ id, m }))
@@ -114,6 +97,9 @@
   <div class="empty">{prop.name} has no surfaces to edit.</div>
 {:else}
   <PanelTarget id={prop.id} kinds={['figure', 'model']} />
+  {#if eyes}
+    {#key prop.id}<EyesSection {prop} {items} {eyes} />{/key}
+  {/if}
   <div class="section">
     <h3>Material</h3>
     <select bind:value={picked}>
@@ -124,6 +110,9 @@
     </select>
     {#if current}
       <p class="muted small">{current.kind} · {current.shader === 'pbrskin' ? 'PBRSkin' : current.shader === 'iray' ? 'Iray Uber' : 'legacy shader'}</p>
+      {#if current.eye?.iris && current.eye.sclera}
+        <p class="muted small note">The iris and the white of this eye are one surface: Base color below tints both. The Eyes section above colours them apart.</p>
+      {/if}
       {#if group.length > 1}
         <div class="scope" role="radiogroup" aria-label="Apply edits to">
           <label><input type="radio" bind:group={scope} value="surface" /> This surface</label>
@@ -141,11 +130,7 @@
     {#key picked}
       <div class="section">
         <h3>Surface {#if groupEdited}<button class="link" onclick={reset}>{targets.length > 1 ? `Reset ${targets.length}` : 'Reset'}</button>{/if}</h3>
-        <label class="field"
-          ><span>Base color{edited('color') ? ' •' : ''}</span>
-          <input type="color" value={v.color} oninput={(e) => edit({ color: e.currentTarget.value })} />
-          <span></span>
-        </label>
+        <ColorPicker label="Base color{edited('color') ? ' •' : ''}" value={v.color} oninput={(c) => edit({ color: c })} />
         <Slider label="Roughness" value={v.roughness} oninput={(x) => edit({ roughness: x })} />
         <Slider label="Metalness" value={v.metalness} oninput={(x) => edit({ metalness: x })} />
         {#if v.normalStrength !== undefined}
@@ -178,11 +163,7 @@
         {#if v.clearcoat > 0}
           <Slider label="Coat roughness" value={v.clearcoatRoughness} oninput={(x) => edit({ clearcoatRoughness: x })} />
         {/if}
-        <label class="field"
-          ><span>Emissive</span>
-          <input type="color" value={v.emissive} oninput={(e) => edit({ emissive: e.currentTarget.value })} />
-          <span></span>
-        </label>
+        <ColorPicker label="Emissive{edited('emissive') ? ' •' : ''}" value={v.emissive} swatches={LIGHT_SWATCHES} swatchesLabel="Colour temperature" oninput={(c) => edit({ emissive: c })} />
         <Slider label="Emissive power" value={v.emissiveIntensity} max={20} step={0.1} digits={1} oninput={(x) => edit({ emissiveIntensity: x })} />
         {#if current.translucency}
           <p class="muted small">Translucency {current.translucency.toFixed(2)}: the path tracer scatters light under the skin; Real-time shows plain skin.</p>
@@ -214,6 +195,9 @@
   .small {
     font-size: 11px;
     margin: 6px 0;
+  }
+  .note {
+    line-height: 1.4;
   }
   .scope {
     display: flex;

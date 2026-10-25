@@ -25,6 +25,7 @@ vi.mock('../../src/lib/state/app.svelte', () => ({ app: { tab: 'scene', notify: 
 vi.mock('../../src/lib/native/scene', () => ({ recordProp: fake.recordProp, restoreProp: fake.restoreProp }))
 
 import { installHistory, redo, undo, undoHistory } from '../../src/lib/undo/history.svelte'
+import { app } from '../../src/lib/state/app.svelte'
 
 const native = fake.native
 
@@ -117,5 +118,199 @@ describe('undo history', () => {
     expect(undoHistory.undo).toBe('Hide Model p:1')
     await edit('scene.clear', {})
     expect(undoHistory.undo).toBeNull()
+  })
+})
+
+describe('eyes and material colours', () => {
+  const eyeItem = (name: string, values: Record<string, unknown>, edited: string[] = []) => ({ name, kind: 'eye', values, edited, eye: { iris: true, sclera: true, baked: true } })
+  const materialsTopic = (eyes: Record<string, unknown>, items: Record<string, unknown>) => ({ eyes: { own: [], ready: true, surfaces: ['m:1', 'm:2'], ...eyes }, items })
+  const job = (n: number) => ({ job: n })
+  const settled = () => new Promise((r) => setTimeout(r, 0))
+
+  beforeEach(() => {
+    native.waitJob.mockReset()
+    native.waitJob.mockResolvedValue({ state: 'done' })
+    native.cmd.mockImplementation(async (name: string, args: Record<string, unknown>, opts?: { record?: boolean }) => {
+      sent.push({ name, args, record: opts?.record })
+      return name === 'material.eyes' ? job(9) : { ok: true }
+    })
+  })
+
+  it('puts the eyes before back, then the eye edits the swap cleared; redo swaps again', async () => {
+    native.topics['materials/p:1'] = materialsTopic(
+      { rel: 'People/Genesis 9/Eyes A.duf' },
+      {
+        'm:1': eyeItem('Eye Left', { color: '#ffffff', irisColor: '#3f6fa8', irisStrength: 0.8 }, ['irisColor', 'irisStrength']),
+        'm:2': eyeItem('Eye Right', { color: '#ffffff' }),
+        'm:3': { name: 'Skin', kind: 'skin', values: { color: '#ff0000' }, edited: ['color'] },
+      },
+    )
+    await edit('material.eyes', { prop: 'p:1', rel: 'People\\Genesis 9\\Eyes B.duf' }, job(5))
+    await settled()
+    expect(undoHistory.undo).toBe('Eyes: Eyes B')
+    await undo()
+    expect(sent).toEqual([
+      { name: 'material.eyes', args: { prop: 'p:1', rel: 'People/Genesis 9/Eyes A.duf' }, record: false },
+      { name: 'material.set', args: { prop: 'p:1', material: ['m:1'], values: { irisColor: '#3f6fa8', irisStrength: 0.8 } }, record: false },
+    ])
+    expect(native.waitJob).toHaveBeenCalledWith(9)
+    sent.length = 0
+    await redo()
+    expect(sent).toEqual([{ name: 'material.eyes', args: { prop: 'p:1', rel: 'People\\Genesis 9\\Eyes B.duf' }, record: false }])
+  })
+
+  it("goes back to the character's own, and to the eye part of a mixed preset", async () => {
+    native.topics['materials/p:1'] = materialsTopic({}, { 'm:1': eyeItem('Eye Left', {}) })
+    await edit('material.eyes', { prop: 'p:1', rel: 'b.duf' }, job(5))
+    await settled()
+    await undo()
+    expect(sent[0]).toEqual({ name: 'material.eyes', args: { prop: 'p:1', rel: null }, record: false })
+
+    sent.length = 0
+    native.topics['materials/p:1'] = materialsTopic({ preset: 'Addy Skin.duf' }, { 'm:1': eyeItem('Eye Left', {}) })
+    await edit('material.eyes', { prop: 'p:1', rel: null }, job(6))
+    await settled()
+    expect(undoHistory.undo).toBe("Eyes: character's own")
+    await undo()
+    expect(sent[0]).toEqual({ name: 'material.eyes', args: { prop: 'p:1', rel: 'Addy Skin.duf' }, record: false })
+  })
+
+  it('keeps no step for a swap the renderer refused', async () => {
+    native.topics['materials/p:1'] = materialsTopic({ rel: 'a.duf' }, {})
+    native.waitJob.mockRejectedValue(new Error("None of Chair's surfaces are this figure's eyes"))
+    await edit('material.eyes', { prop: 'p:1', rel: 'b.duf' }, job(5))
+    await settled()
+    expect(undoHistory.undo).toBeNull()
+  })
+
+  it('makes one step of three iris colours in a row, which resets a surface nobody had edited', async () => {
+    native.topics['materials/p:1'] = materialsTopic({}, { 'm:1': eyeItem('Eye Left', { color: '#ffffff', irisStrength: 1 }), 'm:2': eyeItem('Eye Right', { color: '#ffffff', irisStrength: 1 }) })
+    for (const c of ['#3f6fa8', '#4f7a3a', '#6b4226']) await edit('material.set', { prop: 'p:1', material: ['m:1', 'm:2'], values: { irisColor: c } })
+    expect(undoHistory.undo).toBe('Material Eye Left and 1 more')
+    await undo()
+    expect(sent).toEqual([
+      { name: 'material.reset', args: { prop: 'p:1', material: ['m:1'] }, record: false },
+      { name: 'material.reset', args: { prop: 'p:1', material: ['m:2'] }, record: false },
+    ])
+    expect(undoHistory.undo).toBeNull()
+  })
+
+  it('undoes the first iris colour on an edited surface to null, which a patch had left out', async () => {
+    // the topic dropped `irisColor: null`, as a patch does
+    native.topics['materials/p:1'] = materialsTopic({}, { 'm:1': eyeItem('Eye Left', { color: '#ff8080', irisStrength: 1 }, ['color']) })
+    await edit('material.set', { prop: 'p:1', material: ['m:1'], values: { irisColor: '#3f6fa8' } })
+    await undo()
+    expect(sent).toEqual([{ name: 'material.set', args: { prop: 'p:1', material: ['m:1'], values: { irisColor: null } }, record: false }])
+  })
+
+  it('undoes a preset that changed the eyes with the eyes first, leaving their surfaces to them', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    try {
+      const before = materialsTopic(
+        { rel: 'Eyes A.duf' },
+        {
+          'm:1': eyeItem('Eye Left', { color: '#ffffff' }),
+          'm:3': { name: 'Skin', kind: 'skin', values: { color: '#ff0000' }, edited: [] },
+        },
+      )
+      native.topics['materials/p:1'] = before
+      // the preset opened (File > Open) went to the eyes and also coloured the skin
+      native.waitJob.mockImplementation(async () => {
+        native.topics['materials/p:1'] = materialsTopic(
+          { rel: 'Eyes B.duf' },
+          {
+            'm:1': eyeItem('Eye Left', { color: '#eeeeee' }),
+            'm:3': { name: 'Skin', kind: 'skin', values: { color: '#00ff00' }, edited: [] },
+          },
+        )
+        return { state: 'done' }
+      })
+      await edit('load', { rel: 'Eyes B.duf', prop: 'p:1' }, job(3))
+      await vi.advanceTimersByTimeAsync(500)
+      expect(undoHistory.undo).toBe('Apply Eyes B')
+      native.waitJob.mockResolvedValue({ state: 'done' })
+      await undo()
+      expect(sent).toEqual([
+        { name: 'material.eyes', args: { prop: 'p:1', rel: 'Eyes A.duf' }, record: false },
+        { name: 'material.set', args: { prop: 'p:1', material: ['m:3'], values: { color: '#ff0000' } }, record: false },
+      ])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  /** A preset opened over eyes whose iris was coloured: the eyes go to Eyes B, the skin to green. */
+  async function loadOverColouredIris() {
+    native.topics['materials/p:1'] = materialsTopic(
+      { rel: 'Eyes A.duf' },
+      {
+        'm:1': eyeItem('Eye Left', { color: '#ffffff', irisColor: '#3f6fa8' }, ['irisColor']),
+        'm:3': { name: 'Skin', kind: 'skin', values: { color: '#ff0000' }, edited: [] },
+      },
+    )
+    native.waitJob.mockImplementation(async () => {
+      native.topics['materials/p:1'] = materialsTopic(
+        { rel: 'Eyes B.duf' },
+        {
+          'm:1': eyeItem('Eye Left', { color: '#eeeeee' }),
+          'm:3': { name: 'Skin', kind: 'skin', values: { color: '#00ff00' }, edited: [] },
+        },
+      )
+      return { state: 'done' }
+    })
+    await edit('load', { rel: 'Eyes B.duf', prop: 'p:1' }, job(3))
+    await vi.advanceTimersByTimeAsync(500)
+  }
+
+  it('undoes a preset that changed the eyes back to the eyes before and the iris colour they had', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    try {
+      await loadOverColouredIris()
+      native.waitJob.mockResolvedValue({ state: 'done' })
+      await undo()
+      expect(sent).toEqual([
+        { name: 'material.eyes', args: { prop: 'p:1', rel: 'Eyes A.duf' }, record: false },
+        { name: 'material.set', args: { prop: 'p:1', material: ['m:3'], values: { color: '#ff0000' } }, record: false },
+        { name: 'material.set', args: { prop: 'p:1', material: ['m:1'], values: { irisColor: '#3f6fa8' } }, record: false },
+      ])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('undoes the rest of a preset when its eyes cannot go back, and says so', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    try {
+      await loadOverColouredIris()
+      native.waitJob.mockRejectedValue(new Error('Eyes A.duf is not in the library'))
+      vi.mocked(app.notify).mockClear()
+      await undo()
+      // the eye surfaces get the values back that the eyes could not
+      expect(sent.slice(1)).toEqual([
+        { name: 'material.set', args: { prop: 'p:1', material: ['m:1'], values: { color: '#ffffff', irisColor: '#3f6fa8' } }, record: false },
+        { name: 'material.set', args: { prop: 'p:1', material: ['m:3'], values: { color: '#ff0000' } }, record: false },
+      ])
+      expect(app.notify).toHaveBeenCalledWith(expect.stringContaining('Eyes A.duf is not in the library'), 'error')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('undoes an edit made while the eyes were still changing before the eyes', async () => {
+    native.topics['materials/p:1'] = materialsTopic(
+      { rel: 'Eyes A.duf' },
+      { 'm:1': eyeItem('Eye Left', {}), 'm:3': { name: 'Skin', kind: 'skin', values: { color: '#ff0000' }, edited: ['color'] } },
+    )
+    let swapped!: (v: unknown) => void
+    native.waitJob.mockImplementationOnce(() => new Promise((r) => (swapped = r)))
+    await edit('material.eyes', { prop: 'p:1', rel: 'b.duf' }, job(5))
+    await edit('material.set', { prop: 'p:1', material: ['m:3'], values: { color: '#00ff00' } })
+    expect(undoHistory.undo).toBe('Material Skin')
+    await undo()
+    expect(sent).toEqual([{ name: 'material.set', args: { prop: 'p:1', material: ['m:3'], values: { color: '#ff0000' } }, record: false }])
+    expect(undoHistory.undo).toBe('Eyes: b')
+    swapped({ state: 'done' })
+    await undo()
+    expect(sent[1]).toEqual({ name: 'material.eyes', args: { prop: 'p:1', rel: 'Eyes A.duf' }, record: false })
   })
 })

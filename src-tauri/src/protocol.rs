@@ -17,7 +17,7 @@ use percent_encoding::percent_decode_str;
 use tauri::http::{header, Request, Response, StatusCode};
 use tauri::{Manager, Runtime, UriSchemeContext, UriSchemeResponder};
 
-use crate::texcache::{BumpLayer, Channels, Compose, CookOptions, Makeup, TexCache};
+use crate::texcache::{BumpLayer, Channels, Compose, CookOptions, IrisRecolour, Makeup, TexCache};
 use crate::thumbs::Thumbs;
 
 #[derive(Default)]
@@ -150,7 +150,10 @@ fn source_param(roots: &Roots, value: Option<&str>) -> Result<Option<PathBuf>, H
 /// the compositing the RTX export asks for: `bump=<source>&bs=<strength>` (a bump map blended onto
 /// a normal map), `alpha=<source>` (cutout map),
 /// `mk=<base 1|0>|<color source>|<weight source>|<weight>|<r,g,b tint>|<r,g,b factor>` (PBRSkin
-/// makeup; sources as `<rootId>/<path>`, percent-encoded within the percent-encoded value).
+/// makeup; sources as `<rootId>/<path>`, percent-encoded within the percent-encoded value), and
+/// `ir=<r,g,b | ->|<strength>|<eye|iris>|<cx,cy,r>[;...]|<r,g,b | ->` (an eye map's iris recoloured
+/// and sclera tinted, colours linear; `IrisRecolour::parse`), and `ly=<source>[;<source>...]` (a
+/// layered image's upper layers, laid over the source by their alpha; percent-encoded as a whole).
 fn cook_options(roots: &Roots, query: &str) -> Result<CookOptions, HttpError> {
     let param = |name: &str| query.split('&').find_map(|kv| kv.strip_prefix(name)?.strip_prefix('='));
     let mut compose = Compose { alpha: source_param(roots, param("alpha"))?, ..Default::default() };
@@ -176,6 +179,14 @@ fn cook_options(roots: &Roots, query: &str) -> Result<CookOptions, HttpError> {
     if let Some(bump) = source_param(roots, param("bump"))? {
         let strength = param("bs").unwrap_or("1").parse::<f32>().map_err(|e| (400, format!("bs: {e}")))?;
         compose.bump = Some(BumpLayer { path: bump, strength });
+    }
+    if let Some(ly) = param("ly") {
+        for layer in percent_decode_str(ly).decode_utf8_lossy().split(';') {
+            compose.layers.extend(source_param(roots, Some(layer))?);
+        }
+    }
+    if let Some(ir) = param("ir") {
+        compose.iris = Some(IrisRecolour::parse(&percent_decode_str(ir).decode_utf8_lossy()).map_err(|e| (400, format!("ir: {e}")))?);
     }
     Ok(CookOptions { srgb: param("srgb") == Some("1"), flip: param("flip") == Some("1"), channels: Channels::parse(param("ch")), compose, normal: param("nm") == Some("1") })
 }
@@ -323,6 +334,27 @@ mod tests {
         assert_eq!(image::load_from_memory(whole.body()).unwrap().width(), 800);
         assert_eq!(serve(&roots, Some(&thumbs), &format!("/{id}/none.jpg"), "s=200", None).status(), StatusCode::NOT_FOUND);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `ir=` reaches the cook as an `IrisRecolour`, percent-decoded; a malformed one is a 400.
+    #[test]
+    fn cook_options_reads_iris() {
+        use crate::texcache::IrisMask;
+        let roots = Roots::default();
+        let enc = |v: &str| percent_encoding::utf8_percent_encode(v, percent_encoding::NON_ALPHANUMERIC).to_string();
+        let opts = cook_options(&roots, &format!("srgb=1&ir={}", enc("0.05,0.2,0.6|0.8|eye|0.249,0.249,0.108;0.749,0.249,0.108|1,0.95,0.9"))).unwrap();
+        assert!(opts.srgb);
+        let ir = opts.compose.iris.unwrap();
+        assert_eq!(ir.color, Some([0.05, 0.2, 0.6]));
+        assert_eq!((ir.strength, ir.mask), (0.8, IrisMask::Eye));
+        assert_eq!(ir.discs, vec![[0.249, 0.249, 0.108], [0.749, 0.249, 0.108]]);
+        assert_eq!(ir.sclera, Some([1.0, 0.95, 0.9]));
+        let none = cook_options(&roots, &format!("ir={}", enc("-|1|iris|0.25,0.75,0.2|-"))).unwrap().compose.iris.unwrap();
+        assert_eq!((none.color, none.mask, none.sclera), (None, IrisMask::Iris, None));
+        assert!(cook_options(&roots, "srgb=1").unwrap().compose.iris.is_none());
+        for bad in ["0,0,0|1|eye|0.25,0.25,0.1", "0,0,0|1|both|0.25,0.25,0.1|-", "0,0,0|1|eye|0.25,0.25,0.6|-"] {
+            assert_eq!(cook_options(&roots, &format!("ir={}", enc(bad))).unwrap_err().0, 400, "{bad}");
+        }
     }
 
     #[test]

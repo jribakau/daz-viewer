@@ -25,7 +25,7 @@ fn main() {
                 let cache = cache.clone();
                 std::thread::spawn(move || {
                     let t = Instant::now();
-                    let r = cache.cooked(&f, CookOptions { srgb: true, flip: true, ..Default::default() });
+                    let r = cache.cooked(&f, &CookOptions { srgb: true, flip: true, ..Default::default() });
                     (f, r, t.elapsed())
                 })
             })

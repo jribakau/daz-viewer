@@ -6,6 +6,9 @@
 //! (sRGB colour or linear data, and whether three.js flips it), so editing a texture re-cooks it.
 //! The base level's sides are multiples of 32, which lets `serve` drop up to three top levels
 //! and still hand WebGPU a base whose sides are whole 4x4 blocks.
+//!
+//! A cook can also compose: a cutout map into the alpha, PBRSkin makeup, a bump map onto a normal
+//! map, and an eye map's iris recoloured (`recolour_iris`), the last as the C++ export does it.
 
 use std::collections::HashMap;
 use std::fs;
@@ -68,6 +71,88 @@ pub struct Compose {
     pub makeup: Option<Makeup>,
     /// A bump map blended onto a normal map by reoriented normal mapping.
     pub bump: Option<BumpLayer>,
+    /// The iris recoloured (and on Genesis 9 the sclera tinted), before the makeup.
+    pub iris: Option<IrisRecolour>,
+    /// A DAZ layered image's upper layers, laid over the source in order by their own alpha
+    /// (Genesis 9's default eyes: the iris over the sclera), before anything else.
+    pub layers: Vec<PathBuf>,
+}
+
+/// Which part of the image an iris recolour changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IrisMask {
+    /// Genesis 9 'Eye Left'/'Eye Right': iris and sclera share the map, so only a soft disc fitted
+    /// to each limbus changes, and the sclera colour multiplies the rest.
+    Eye,
+    /// Genesis 8 'Irises': the map shows only on iris geometry, so all of it changes; the discs
+    /// (the surface's UV islands) only bound the statistics, and aren't fitted.
+    Iris,
+}
+
+/// The `ir=` query: the iris's mean colour moved to `color` (linear) by `strength`, keeping its
+/// detail, and the sclera multiplied by `sclera` (linear) outside the iris. Discs are (cx, cy, r)
+/// in UV-like fractions of the image, file orientation (x right, y down): x a fraction of the
+/// width, y of the height, and r a distance in those fractions (texel centres at (x + 0.5) / w,
+/// (y + 0.5) / h). On a non-square map a disc is therefore an ellipse in texels, as it is a circle
+/// in UV space; a port (the GLB export's) must measure the same way to match.
+#[derive(Clone, Debug, PartialEq)]
+pub struct IrisRecolour {
+    pub color: Option<[f32; 3]>,
+    pub strength: f32,
+    pub mask: IrisMask,
+    pub discs: Vec<[f32; 3]>,
+    pub sclera: Option<[f32; 3]>,
+}
+
+impl IrisRecolour {
+    /// `<r,g,b | ->|<strength>|<eye|iris>|<cx,cy,r>[;<cx,cy,r>...]|<r,g,b | ->`, already
+    /// percent-decoded. Strength is clamped to 0..1; one to four discs, r in (0, 0.5].
+    pub fn parse(v: &str) -> Result<Self, String> {
+        let parts: Vec<&str> = v.split('|').collect();
+        if parts.len() != 5 {
+            return Err(format!("expected 5 fields, got {}", parts.len()));
+        }
+        let nums = |s: &str, n: usize| -> Result<Vec<f32>, String> {
+            let v: Vec<f32> = s.split(',').map(|x| x.trim().parse::<f32>().map_err(|e| format!("{x:?}: {e}"))).collect::<Result<_, _>>()?;
+            if v.len() != n {
+                return Err(format!("{s:?}: expected {n} numbers"));
+            }
+            if let Some(bad) = v.iter().find(|x| !x.is_finite()) {
+                return Err(format!("{s:?}: {bad} isn't finite"));
+            }
+            Ok(v)
+        };
+        let rgb = |s: &str| -> Result<Option<[f32; 3]>, String> {
+            if s == "-" {
+                return Ok(None);
+            }
+            let v = nums(s, 3)?;
+            if v.iter().any(|x| *x < 0.0) {
+                return Err(format!("{s:?}: a colour can't be negative"));
+            }
+            Ok(Some([v[0], v[1], v[2]]))
+        };
+        let strength = nums(parts[1], 1)?[0].clamp(0.0, 1.0);
+        let mask = match parts[2] {
+            "eye" => IrisMask::Eye,
+            "iris" => IrisMask::Iris,
+            m => return Err(format!("mode {m:?}: expected eye or iris")),
+        };
+        let discs = parts[3]
+            .split(';')
+            .map(|d| {
+                let v = nums(d, 3)?;
+                if !(v[2] > 0.0 && v[2] <= 0.5) {
+                    return Err(format!("{d:?}: r must be in (0, 0.5]"));
+                }
+                Ok([v[0], v[1], v[2]])
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        if discs.len() > IRIS_MAX_DISCS {
+            return Err(format!("{} discs, at most {IRIS_MAX_DISCS}", discs.len()));
+        }
+        Ok(Self { color: rgb(parts[0])?, strength, mask, discs, sclera: rgb(parts[4])? })
+    }
 }
 
 /// A height map turned into a normal and blended over the cooked normal map. `strength` scales
@@ -396,6 +481,12 @@ fn entry_key(src: &Path, meta: &fs::Metadata, opts: &CookOptions) -> Result<Stri
     if let Some(bump) = &opts.compose.bump {
         desc += &format!("|bump:{}:{:.5}", file_desc(&bump.path)?, bump.strength);
     }
+    for layer in &opts.compose.layers {
+        desc += &format!("|ly:{}", file_desc(layer)?);
+    }
+    if let Some(ir) = &opts.compose.iris {
+        desc += &format!("|ir:{:?}:{:.4}:{:?}:{:?}:{:?}", ir.color, ir.strength, ir.mask, ir.discs, ir.sclera);
+    }
     // two seeds: 128 bits, so collisions across a large library are not a concern
     Ok(format!("{:016x}{:016x}", fnv1a(desc.as_bytes(), 0xcbf29ce484222325), fnv1a(desc.as_bytes(), 0x84222325cbf29ce4)))
 }
@@ -426,12 +517,37 @@ fn decode_at(path: &Path, w: u32, h: u32) -> Result<image::RgbaImage, String> {
     Ok(if img.dimensions() == (w, h) { img } else { resize(&img, w, h, false) })
 }
 
+/// `top` over `base` by its alpha (source over), as DAZ composites a layered image's layers: at
+/// its own size from the top left, not stretched (Genesis 9's iris layer is the top half of the
+/// sclera's square).
+fn lay_over(base: &mut image::RgbaImage, top: &image::RgbaImage) {
+    for y in 0..top.height().min(base.height()) {
+        for x in 0..top.width().min(base.width()) {
+            let (t, b) = (top.get_pixel(x, y).0, base.get_pixel_mut(x, y));
+            let a = t[3] as u32;
+            for c in 0..3 {
+                b.0[c] = ((t[c] as u32 * a + b.0[c] as u32 * (255 - a) + 127) / 255) as u8;
+            }
+            b.0[3] = (a + (b.0[3] as u32 * (255 - a) + 127) / 255) as u8;
+        }
+    }
+}
+
 /// Decodes, resizes, composes, builds mips and BC7-encodes `src` into a KTX2 file.
 pub fn cook(src: &Path, opts: &CookOptions) -> Result<Vec<u8>, String> {
     let mut rgba = decode(src)?;
+    // at the source's size, where the layers' own sizes place them
+    for layer in &opts.compose.layers {
+        lay_over(&mut rgba, &decode(layer)?);
+    }
     let (w, h) = base_size(rgba.width(), rgba.height());
     if (w, h) != rgba.dimensions() {
         rgba = resize(&rgba, w, h, opts.srgb);
+    }
+    // at base size and in file orientation, as the discs are given; the C++ export's
+    // composeImage keeps the same order (iris, makeup, alpha)
+    if let Some(ir) = &opts.compose.iris {
+        rgba = recolour_iris(&rgba, ir, opts.srgb).0;
     }
     if let Some(mk) = &opts.compose.makeup {
         rgba = bake_makeup(&rgba, mk, opts.srgb)?;
@@ -516,6 +632,417 @@ fn bake_makeup(base: &image::RgbaImage, mk: &Makeup, srgb: bool) -> Result<image
         }
     });
     Ok(out)
+}
+
+// ------------------------------------------------------------------ iris recolour
+//
+// The C++ export composes the same image (figure/materials/iris.cpp): keep the constants and
+// the steps of the two in step. The golden test (`iris_golden`) pins both.
+
+/// Most discs an `ir=` value may name: two eyes, with room to spare.
+const IRIS_MAX_DISCS: usize = 4;
+/// The soft iris edge, as fractions of the disc's radius: all iris inside 0.9r, none past r.
+/// The fitted radius is the limbus's steepest rise, which on soft-edged maps (G9_Eyes01) lies
+/// past a pale shadow band: an edge reaching beyond it (to 1.1r) gave light targets a glowing
+/// ring there, and one starting further in (0.85r) left the outer fibres of G9_Eyes03 grey.
+const IRIS_EDGE: (f32, f32) = (0.9, 1.0);
+/// Oklab L over which a texel comes to count towards the iris's mean, leaving out the pupil
+/// (L 0.0-0.2); iris means are 0.45-0.65.
+const IRIS_PUPIL_L: (f32, f32) = (0.20, 0.35);
+/// A disc whose plain mean lightness (soft disc weight only, pupil included) is under this is a
+/// dark iris, and IRIS_PUPIL_L scales down with it: G8.1's base brown iris (mean 0.22) is as dark
+/// as the cut-off, and would otherwise count as pupil.
+const IRIS_DARK_L: f32 = 0.4;
+/// Bounds on the lightness scale towards the target's: multiplied, so the pupil and the limbal
+/// ring stay dark, and bounded, so detail isn't crushed or blown out. 3 lets G8.1's dark brown
+/// reach a light blue; G9 irises (means 0.45-0.65) never need over 2.
+const IRIS_GAIN: (f32, f32) = (0.5, 3.0);
+/// How much of the source's own colour variation (collarette, flecks) stays around the new mean.
+const IRIS_VARIATION: f32 = 0.5;
+/// Chroma goes with a texel's lightness over the mean's, up to this: none in the pupil, a bounded
+/// amount in highlights.
+const IRIS_CHROMA_MAX: f32 = 1.5;
+
+/// Limbus fit: rays cast from the given centre, each sampled from FIT_INNER r to FIT_OUTER r for
+/// the steepest rise in lightness (iris to sclera).
+const FIT_RAYS: usize = 64;
+const FIT_SAMPLES: usize = 48;
+const FIT_INNER: f32 = 0.75;
+const FIT_OUTER: f32 = 1.3;
+/// Samples each side of an edge whose mean lightness gives the ray's contrast (about 0.1r).
+const FIT_CONTRAST_SAMPLES: usize = 8;
+/// Median edge contrast in Oklab L under which there is no clear limbus (a grey iris on grey
+/// sclera, stylised eyes) and the given disc is kept. Real G9 eyes measure 0.09-0.5.
+const FIT_MIN_CONTRAST: f32 = 0.04;
+/// Edges a vein or fleck pulled off the circle are dropped: those further from it than FIT_REJECT
+/// times the median distance (never under FIT_REJECT_FLOOR r), in each of FIT_REJECT_ROUNDS fits.
+const FIT_REJECT: f64 = 2.0;
+const FIT_REJECT_FLOOR: f32 = 0.01;
+const FIT_REJECT_ROUNDS: usize = 2;
+/// Fewest edges a circle is fitted to.
+const FIT_MIN_RAYS: usize = 24;
+/// RMS distance of the kept edges from the circle, over its radius, past which the fit isn't trusted.
+const FIT_MAX_RESIDUAL: f32 = 0.05;
+/// Furthest the centre may move from the given one (Addy Florence's limbus sits about 0.001
+/// off the G9 centre, other sets' pupils up to 0.011).
+const FIT_MAX_SHIFT: f32 = 0.02;
+
+/// Oklab (Björn Ottosson) from linear sRGB. The matrices are his published ones, digit for digit,
+/// as the C++ port writes them.
+#[allow(clippy::excessive_precision)]
+pub fn oklab(c: [f32; 3]) -> [f32; 3] {
+    let l = (0.4122214708 * c[0] + 0.5363325363 * c[1] + 0.0514459929 * c[2]).cbrt();
+    let m = (0.2119034982 * c[0] + 0.6806995451 * c[1] + 0.1073969566 * c[2]).cbrt();
+    let s = (0.0883024619 * c[0] + 0.2817188376 * c[1] + 0.6299787005 * c[2]).cbrt();
+    [
+        0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+        1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+        0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s,
+    ]
+}
+
+/// Linear sRGB from Oklab, unclamped.
+#[allow(clippy::excessive_precision)]
+pub fn oklab_to_linear(lab: [f32; 3]) -> [f32; 3] {
+    let l = lab[0] + 0.3963377774 * lab[1] + 0.2158037573 * lab[2];
+    let m = lab[0] - 0.1055613458 * lab[1] - 0.0638541728 * lab[2];
+    let s = lab[0] - 0.0894841775 * lab[1] - 1.2914855480 * lab[2];
+    let (l, m, s) = (l * l * l, m * m * m, s * s * s);
+    [
+        4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+        -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+        -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s,
+    ]
+}
+
+fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
+    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn median(mut v: Vec<f64>) -> f64 {
+    v.sort_by(f64::total_cmp);
+    let n = v.len();
+    match n {
+        0 => 0.0,
+        _ if n % 2 == 1 => v[n / 2],
+        _ => (v[n / 2 - 1] + v[n / 2]) * 0.5,
+    }
+}
+
+/// An image's texels as linear colour and Oklab L, sampled by image fraction (texel centres at
+/// (x + 0.5) / w): bilinear, edges clamped.
+struct Texels<'a> {
+    raw: &'a [u8],
+    w: usize,
+    h: usize,
+    lut: Vec<f32>,
+}
+
+impl<'a> Texels<'a> {
+    fn new(img: &'a image::RgbaImage, srgb: bool) -> Self {
+        Self { raw: img.as_raw(), w: img.width() as usize, h: img.height() as usize, lut: decode_lut(srgb) }
+    }
+
+    fn linear(&self, x: usize, y: usize) -> [f32; 3] {
+        let i = (y * self.w + x) * 4;
+        [self.lut[self.raw[i] as usize], self.lut[self.raw[i + 1] as usize], self.lut[self.raw[i + 2] as usize]]
+    }
+
+    fn lightness(&self, u: f32, v: f32) -> f32 {
+        let x = (u * self.w as f32 - 0.5).clamp(0.0, (self.w - 1) as f32);
+        let y = (v * self.h as f32 - 0.5).clamp(0.0, (self.h - 1) as f32);
+        let (x0, y0) = (x.floor() as usize, y.floor() as usize);
+        let (x1, y1) = ((x0 + 1).min(self.w - 1), (y0 + 1).min(self.h - 1));
+        let (fx, fy) = (x - x0 as f32, y - y0 as f32);
+        let l = |x, y| oklab(self.linear(x, y))[0];
+        let top = l(x0, y0) * (1.0 - fx) + l(x1, y0) * fx;
+        let bottom = l(x0, y1) * (1.0 - fx) + l(x1, y1) * fx;
+        top * (1.0 - fy) + bottom * fy
+    }
+}
+
+/// A disc as `fit_limbus` settled it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LimbusFit {
+    /// The fitted disc, or the given one when the fit isn't trusted.
+    pub disc: [f32; 3],
+    pub fitted: bool,
+    /// Median lightness step (Oklab L) across the edges found.
+    pub contrast: f32,
+    /// RMS distance of the kept edges from the circle, over its radius.
+    pub residual: f32,
+    /// Edges the circle went through.
+    pub rays: usize,
+}
+
+/// The limbus around a nominal disc (cx, cy, r in image fractions): along FIT_RAYS rays, the
+/// steepest rise in lightness between FIT_INNER r and FIT_OUTER r, then a least-squares circle
+/// through those edges with the outliers dropped. The given disc is kept when the limbus is
+/// faint or the edges aren't a circle; the centre moves at most FIT_MAX_SHIFT.
+pub fn fit_limbus(img: &image::RgbaImage, srgb: bool, disc: [f32; 3]) -> LimbusFit {
+    let texels = Texels::new(img, srgb);
+    let [cx, cy, r] = disc;
+    let keep = |contrast: f32, residual: f32, rays: usize| LimbusFit { disc, fitted: false, contrast, residual, rays };
+    let step = (FIT_OUTER - FIT_INNER) * r / (FIT_SAMPLES - 1) as f32;
+    let radius = |i: f32| r * (FIT_INNER + (FIT_OUTER - FIT_INNER) * i / (FIT_SAMPLES - 1) as f32);
+    // a 3x3 box of taps one sample apart, so the texture's grain doesn't make edges
+    let sample = |u: f32, v: f32| {
+        let mut sum = 0.0;
+        for j in -1..=1 {
+            for i in -1..=1 {
+                sum += texels.lightness(u + i as f32 * step, v + j as f32 * step);
+            }
+        }
+        sum / 9.0
+    };
+    let mut edges: Vec<[f64; 2]> = Vec::with_capacity(FIT_RAYS);
+    let mut contrasts = Vec::with_capacity(FIT_RAYS);
+    let mut p = [0f32; FIT_SAMPLES];
+    for k in 0..FIT_RAYS {
+        let (sin, cos) = (std::f32::consts::TAU * k as f32 / FIT_RAYS as f32).sin_cos();
+        for (i, s) in p.iter_mut().enumerate() {
+            let rho = radius(i as f32);
+            *s = sample(cx + rho * cos, cy + rho * sin);
+        }
+        // [1 2 1] smoothed (ends repeated), then the steepest rise outwards
+        let smooth = |i: usize| (p[i.saturating_sub(1)] + 2.0 * p[i] + p[(i + 1).min(FIT_SAMPLES - 1)]) * 0.25;
+        let rise = |i: usize| smooth(i + 1) - smooth(i - 1);
+        let (mut best, mut top) = (0, 0.0f32);
+        for i in 1..FIT_SAMPLES - 1 {
+            let g = rise(i);
+            if g > top {
+                (best, top) = (i, g);
+            }
+        }
+        if best == 0 {
+            continue;
+        }
+        // a parabola through the peak and its neighbours places the edge between samples
+        let mut off = 0.0;
+        if best > 1 && best < FIT_SAMPLES - 2 {
+            let (a, c) = (rise(best - 1), rise(best + 1));
+            let d = a - 2.0 * top + c;
+            if d < 0.0 {
+                off = (0.5 * (a - c) / d).clamp(-0.5, 0.5);
+            }
+        }
+        let mean = |s: &[f32]| s.iter().sum::<f32>() / s.len() as f32;
+        let inside = &p[best.saturating_sub(FIT_CONTRAST_SAMPLES)..best];
+        let outside = &p[best + 1..(best + 1 + FIT_CONTRAST_SAMPLES).min(FIT_SAMPLES)];
+        contrasts.push((mean(outside) - mean(inside)) as f64);
+        let rho = radius(best as f32 + off);
+        // relative to the given centre
+        edges.push([(rho * cos) as f64, (rho * sin) as f64]);
+    }
+    let contrast = median(contrasts) as f32;
+    if edges.len() < FIT_MIN_RAYS || contrast < FIT_MIN_CONTRAST {
+        return keep(contrast, 0.0, edges.len());
+    }
+    let dist = |e: &[f64; 2], c: [f64; 2]| (e[0] - c[0]).hypot(e[1] - c[1]);
+    for _ in 0..FIT_REJECT_ROUNDS {
+        let Some(c) = fit_circle(&edges) else { return keep(contrast, 0.0, edges.len()) };
+        let d: Vec<f64> = edges.iter().map(|e| dist(e, c)).collect();
+        let mean = d.iter().sum::<f64>() / d.len() as f64;
+        let off: Vec<f64> = d.iter().map(|x| (x - mean).abs()).collect();
+        let limit = (FIT_REJECT * median(off.clone())).max((FIT_REJECT_FLOOR * r) as f64);
+        edges = edges.into_iter().zip(off).filter(|(_, o)| *o <= limit).map(|(e, _)| e).collect();
+        if edges.len() < FIT_MIN_RAYS {
+            return keep(contrast, 0.0, edges.len());
+        }
+    }
+    let Some(mut c) = fit_circle(&edges) else { return keep(contrast, 0.0, edges.len()) };
+    let mean_dist = |c: [f64; 2]| edges.iter().map(|e| dist(e, c)).sum::<f64>() / edges.len() as f64;
+    // how round the edges are, about the circle's own centre
+    let rf = mean_dist(c);
+    let residual = ((edges.iter().map(|e| (dist(e, c) - rf).powi(2)).sum::<f64>() / edges.len() as f64).sqrt() / rf) as f32;
+    if residual > FIT_MAX_RESIDUAL {
+        return keep(contrast, residual, edges.len());
+    }
+    let shift = c[0].hypot(c[1]);
+    if shift > FIT_MAX_SHIFT as f64 {
+        c = [c[0] * FIT_MAX_SHIFT as f64 / shift, c[1] * FIT_MAX_SHIFT as f64 / shift];
+    }
+    // the radius from the (maybe moved) centre
+    let rf = (mean_dist(c) as f32).clamp(FIT_INNER * r, FIT_OUTER * r);
+    LimbusFit { disc: [cx + c[0] as f32, cy + c[1] as f32, rf], fitted: true, contrast, residual, rays: edges.len() }
+}
+
+/// The centre of the least-squares circle through `points` (Kåsa: x² + y² + Dx + Ey + F = 0 by
+/// linear least squares, the centre at -D/2, -E/2); None when they are on a line.
+fn fit_circle(points: &[[f64; 2]]) -> Option<[f64; 2]> {
+    let (mut sxx, mut sxy, mut syy, mut sx, mut sy, n) = (0.0, 0.0, 0.0, 0.0, 0.0, points.len() as f64);
+    let (mut bx, mut by, mut b1) = (0.0, 0.0, 0.0);
+    for &[x, y] in points {
+        let b = -(x * x + y * y);
+        (sxx, sxy, syy, sx, sy) = (sxx + x * x, sxy + x * y, syy + y * y, sx + x, sy + y);
+        (bx, by, b1) = (bx + x * b, by + y * b, b1 + b);
+    }
+    // Cramer's rule on [[sxx sxy sx] [sxy syy sy] [sx sy n]] [D E F] = [bx by b1]
+    let det3 = |m: [[f64; 3]; 3]| m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+    let a = [[sxx, sxy, sx], [sxy, syy, sy], [sx, sy, n]];
+    let det = det3(a);
+    if det.abs() < 1e-30 {
+        return None;
+    }
+    let d = det3([[bx, sxy, sx], [by, syy, sy], [b1, sy, n]]) / det;
+    let e = det3([[sxx, bx, sx], [sxy, by, sy], [sx, b1, n]]) / det;
+    Some([-d / 2.0, -e / 2.0])
+}
+
+/// A texel centre's distance from a disc's centre over its radius.
+fn disc_ratio(disc: &[f32; 3], u: f32, v: f32) -> f32 {
+    (u - disc[0]).hypot(v - disc[1]) / disc[2]
+}
+
+/// The iris part of a texel at `ratio` (distance over radius) from its disc: 1 inside, 0 outside.
+fn iris_weight(ratio: f32) -> f32 {
+    1.0 - smoothstep(IRIS_EDGE.0, IRIS_EDGE.1, ratio)
+}
+
+/// Each disc's mean Oklab colour, weighted by the soft disc and by IRIS_PUPIL_L (the pupil left
+/// out; scaled down for a dark iris, see IRIS_DARK_L), summed in row order; None for a disc with
+/// nothing to weigh.
+pub fn iris_means(img: &image::RgbaImage, srgb: bool, discs: &[[f32; 3]]) -> Vec<Option<[f32; 3]>> {
+    iris_means_of(img, img, srgb, discs)
+}
+
+/// `iris_means` of `values` with the weights `weights` gives (the same size): a recoloured
+/// image's mean over the texels the source's mean counted.
+pub fn iris_means_of(weights: &image::RgbaImage, values: &image::RgbaImage, srgb: bool, discs: &[[f32; 3]]) -> Vec<Option<[f32; 3]>> {
+    disc_stats(weights, values, srgb, discs).into_iter().map(|s| s.map(|s| s.mean)).collect()
+}
+
+/// A disc's statistics: its iris's mean Oklab colour, and the lightness band (IRIS_PUPIL_L,
+/// scaled for a dark iris) over which a texel goes from pupil to iris.
+#[derive(Clone, Copy)]
+struct DiscStats {
+    mean: [f32; 3],
+    pupil: (f32, f32),
+}
+
+fn disc_stats(weights: &image::RgbaImage, values: &image::RgbaImage, srgb: bool, discs: &[[f32; 3]]) -> Vec<Option<DiscStats>> {
+    let texels = Texels::new(weights, srgb);
+    let other = Texels::new(values, srgb);
+    let (w, h) = (texels.w as f32, texels.h as f32);
+    discs
+        .iter()
+        .map(|disc| {
+            // texels whose centres can be inside IRIS_EDGE.1 r: (soft disc weight, Oklab, x, y)
+            let reach = disc[2] * IRIS_EDGE.1;
+            let span = |c: f32, size: f32| (((c - reach) * size).floor().max(0.0) as usize, (((c + reach) * size).ceil().max(0.0) as usize).min(size as usize));
+            let ((x0, x1), (y0, y1)) = (span(disc[0], w), span(disc[1], h));
+            let mut inside = Vec::new();
+            let mut plain = [0f64; 2];
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let m = iris_weight(disc_ratio(disc, (x as f32 + 0.5) / w, (y as f32 + 0.5) / h));
+                    if m > 0.0 {
+                        let lab = oklab(texels.linear(x, y));
+                        plain = [plain[0] + m as f64, plain[1] + (m * lab[0]) as f64];
+                        inside.push((m, lab, x, y));
+                    }
+                }
+            }
+            let dark = if plain[0] > 0.0 { ((plain[1] / plain[0]) as f32 / IRIS_DARK_L).min(1.0) } else { 1.0 };
+            let pupil = (IRIS_PUPIL_L.0 * dark, IRIS_PUPIL_L.1 * dark);
+            let mut sum = [0f64; 4];
+            for (m, mut lab, x, y) in inside {
+                let wt = (m * smoothstep(pupil.0, pupil.1, lab[0])) as f64;
+                if !std::ptr::eq(weights, values) {
+                    lab = oklab(other.linear(x, y));
+                }
+                sum = [sum[0] + wt, sum[1] + wt * lab[0] as f64, sum[2] + wt * lab[1] as f64, sum[3] + wt * lab[2] as f64];
+            }
+            (sum[0] > 1e-6).then(|| DiscStats { mean: [(sum[1] / sum[0]) as f32, (sum[2] / sum[0]) as f32, (sum[3] / sum[0]) as f32], pupil })
+        })
+        .collect()
+}
+
+/// One texel (Oklab) recoloured, to linear: lightness scaled towards the target's, colour moved
+/// to the target's keeping IRIS_VARIATION of the source's variation, and fading with darkness.
+fn recolour_texel(lab: [f32; 3], mean: [f32; 3], target: [f32; 3]) -> [f32; 3] {
+    let [l, a, b] = lab;
+    let gain = (target[0] / mean[0]).clamp(IRIS_GAIN.0, IRIS_GAIN.1);
+    let chroma = (l / mean[0]).clamp(0.0, IRIS_CHROMA_MAX);
+    let lab = [l * gain, (target[1] + (a - mean[1]) * IRIS_VARIATION) * chroma, (target[2] + (b - mean[2]) * IRIS_VARIATION) * chroma];
+    oklab_to_linear(lab).map(|v| v.clamp(0.0, 1.0))
+}
+
+/// What `recolour_iris` found, for the offline check.
+#[derive(Clone, Debug, Default)]
+pub struct IrisReport {
+    /// Eye mode's fits, one per disc; empty in iris mode.
+    pub fits: Vec<LimbusFit>,
+    /// The discs used.
+    pub discs: Vec<[f32; 3]>,
+    /// Each disc's mean Oklab colour before the recolour.
+    pub means: Vec<Option<[f32; 3]>>,
+}
+
+/// The iris moved to `ir.color` and the sclera tinted, in linear light; alpha untouched. Eye mode
+/// fits each disc to its limbus first and changes only inside it (softly, per IRIS_EDGE), the
+/// sclera colour multiplying the rest; iris mode changes the whole image. A texel takes the
+/// statistics of its nearest disc (by distance over radius), and fades back to the source over
+/// the disc's pupil band.
+pub fn recolour_iris(img: &image::RgbaImage, ir: &IrisRecolour, srgb: bool) -> (image::RgbaImage, IrisReport) {
+    let fits: Vec<LimbusFit> = match ir.mask {
+        IrisMask::Eye => ir.discs.iter().map(|d| fit_limbus(img, srgb, *d)).collect(),
+        IrisMask::Iris => Vec::new(),
+    };
+    let discs: Vec<[f32; 3]> = if fits.is_empty() { ir.discs.clone() } else { fits.iter().map(|f| f.disc).collect() };
+    let stats = disc_stats(img, img, srgb, &discs);
+    // a disc with nothing to measure borrows the others' average
+    let found: Vec<DiscStats> = stats.iter().flatten().copied().collect();
+    let pooled = (!found.is_empty()).then(|| {
+        let n = found.len() as f32;
+        found.iter().fold(DiscStats { mean: [0.0; 3], pupil: (0.0, 0.0) }, |s, d| DiscStats {
+            mean: [0, 1, 2].map(|c| s.mean[c] + d.mean[c] / n),
+            pupil: (s.pupil.0 + d.pupil.0 / n, s.pupil.1 + d.pupil.1 / n),
+        })
+    });
+    let report = IrisReport { fits, discs: discs.clone(), means: stats.iter().map(|s| s.map(|s| s.mean)).collect() };
+    let target = ir.color.filter(|_| ir.strength > 0.0 && pooled.is_some()).map(oklab);
+    let sclera = ir.sclera.filter(|_| ir.mask == IrisMask::Eye);
+    if (target.is_none() && sclera.is_none()) || discs.is_empty() {
+        return (img.clone(), report);
+    }
+    let texels = Texels::new(img, srgb);
+    let (w, h) = img.dimensions();
+    let to_byte = |v: f32| ((if srgb { linear_to_srgb(v) } else { v }).clamp(0.0, 1.0) * 255.0).round() as u8;
+    let mut out = img.clone();
+    out.par_chunks_mut(w as usize * 4).enumerate().for_each(|(y, row)| {
+        let v = (y as f32 + 0.5) / h as f32;
+        for x in 0..w as usize {
+            let u = (x as f32 + 0.5) / w as f32;
+            let (near, ratio) = discs.iter().enumerate().map(|(i, d)| (i, disc_ratio(d, u, v))).fold((0, f32::INFINITY), |a, b| if b.1 < a.1 { b } else { a });
+            let m = match ir.mask {
+                IrisMask::Eye => iris_weight(ratio),
+                IrisMask::Iris => 1.0,
+            };
+            let iris = if target.is_some() { m * ir.strength } else { 0.0 };
+            if iris <= 0.0 && (sclera.is_none() || m >= 1.0) {
+                continue;
+            }
+            let c = texels.linear(x, y);
+            let mut px = match sclera {
+                Some(s) => [0, 1, 2].map(|ch| c[ch] * (1.0 + (s[ch] - 1.0) * (1.0 - m))),
+                None => c,
+            };
+            if let (Some(t), true) = (target, iris > 0.0) {
+                let st = stats[near].or(pooled).expect("statistics when there is a target");
+                let lab = oklab(c);
+                // the pupil stays as it is, as the statistics leave it out
+                let iris = iris * smoothstep(st.pupil.0, st.pupil.1, lab[0]);
+                let n = recolour_texel(lab, st.mean, t);
+                px = [0, 1, 2].map(|ch| px[ch] + (n[ch] - px[ch]) * iris);
+            }
+            for ch in 0..3 {
+                row[x * 4 + ch] = to_byte(px[ch]);
+            }
+        }
+    });
+    (out, report)
 }
 
 /// Slope per unit of height difference between neighbouring texels: how steep a bump map's normals
@@ -1410,6 +1937,34 @@ mod tests {
         assert_ne!(plain, entry_key(&src, &meta, &CookOptions { channels: Channels::FlipGreen, ..Default::default() }).unwrap());
     }
 
+    /// A layered image (Genesis 9's default eyes): each layer over the source by its alpha, at
+    /// its own size from the top left; the layers are part of the cache key.
+    #[test]
+    fn lays_layers_over_the_source() {
+        let dir = std::env::temp_dir().join("fv texcache layers");
+        fs::create_dir_all(&dir).unwrap();
+        let (sclera, iris) = (dir.join("sclera.png"), dir.join("iris.png"));
+        RgbaImage::from_pixel(32, 32, image::Rgba([230, 220, 215, 255])).save(&sclera).unwrap();
+        // the iris layer, half the height and laid at its own size: opaque on the left, half on the
+        // right; nothing below it
+        RgbaImage::from_fn(32, 16, |x, _| image::Rgba([40, 120, 60, if x < 16 { 255 } else { 128 }])).save(&iris).unwrap();
+        let opts = CookOptions { srgb: true, compose: Compose { layers: vec![iris.clone()], ..Default::default() }, ..Default::default() };
+        let ktx = cook(&sclera, &opts).unwrap();
+        let o = u64_at(&ktx, HEADER_LEN) as usize;
+        let mut px = vec![0u32; 32 * 32];
+        texture2ddecoder::decode_bc7(&ktx[o..o + 8 * 8 * 16], 32, 32, &mut px).unwrap();
+        let at = |x: usize, y: usize| {
+            let p = px[y * 32 + x];
+            [(p >> 16) as u8, (p >> 8) as u8, p as u8, (p >> 24) as u8]
+        };
+        let near = |a: [u8; 4], b: [u8; 4]| a.iter().zip(b).all(|(x, y)| x.abs_diff(y) <= 3);
+        assert!(near(at(2, 2), [40, 120, 60, 255]), "opaque layer: {:?}", at(2, 2));
+        assert!(near(at(24, 2), [135, 170, 137, 255]), "half layer: {:?}", at(24, 2));
+        assert!(near(at(2, 24), [230, 220, 215, 255]), "clear layer: {:?}", at(2, 24));
+        let meta = fs::metadata(&sclera).unwrap();
+        assert_ne!(entry_key(&sclera, &meta, &opts).unwrap(), entry_key(&sclera, &meta, &CookOptions { srgb: true, ..Default::default() }).unwrap());
+    }
+
     /// The RTX export's two-source textures: a cutout map's green as the alpha, and makeup over
     /// the base colour, blended in linear light.
     #[test]
@@ -1455,5 +2010,279 @@ mod tests {
         let k2 = entry_key(&base, &meta, &with_makeup).unwrap();
         assert_ne!(k1, k2);
         assert_ne!(k1, entry_key(&base, &meta, &CookOptions::default()).unwrap());
+    }
+
+    /// Synthetic eye map, the golden vectors' generator (golden.md has it for the C++ port). For
+    /// texel (x, y), u = (x + 0.5) / w and v = (y + 0.5) / h; q² = squared distance in (u, v) over
+    /// squared radius, of the eye with the smallest q², in f64. q² < 0.4² pupil (3, 3, 4); q² <
+    /// 0.85² iris, `iris` plus (12s, 6s, 0) with s = (7x + 3y) mod 3 for streaks; q² < 1 limbal
+    /// ring (70, 45, 30); else sclera (225, 218, 212). Alpha 255.
+    fn synthetic_eyes(w: u32, h: u32, eyes: &[[f64; 3]], iris: [u8; 3]) -> RgbaImage {
+        RgbaImage::from_fn(w, h, |x, y| {
+            let (u, v) = ((x as f64 + 0.5) / w as f64, (y as f64 + 0.5) / h as f64);
+            let q2 = eyes.iter().map(|e| ((u - e[0]) * (u - e[0]) + (v - e[1]) * (v - e[1])) / (e[2] * e[2])).fold(f64::INFINITY, f64::min);
+            let s = ((7 * x + 3 * y) % 3) as u8;
+            image::Rgba(if q2 < 0.4 * 0.4 {
+                [3, 3, 4, 255]
+            } else if q2 < 0.85 * 0.85 {
+                [iris[0] + 12 * s, iris[1] + 6 * s, iris[2], 255]
+            } else if q2 < 1.0 {
+                [70, 45, 30, 255]
+            } else {
+                [225, 218, 212, 255]
+            })
+        })
+    }
+
+    /// Oklab of the texels of `img` (sRGB) at q (distance over radius) in [lo, hi) of `disc`.
+    fn labs_in(img: &RgbaImage, disc: [f32; 3], lo: f32, hi: f32) -> Vec<[f32; 3]> {
+        let (w, h) = img.dimensions();
+        let lut = decode_lut(true);
+        img.enumerate_pixels()
+            .filter(|(x, y, _)| (lo..hi).contains(&disc_ratio(&disc, (*x as f32 + 0.5) / w as f32, (*y as f32 + 0.5) / h as f32)))
+            .map(|(_, _, p)| oklab([lut[p.0[0] as usize], lut[p.0[1] as usize], lut[p.0[2] as usize]]))
+            .collect()
+    }
+
+    fn lab_mean(labs: &[[f32; 3]]) -> [f32; 3] {
+        let n = labs.len() as f32;
+        labs.iter().fold([0.0; 3], |s, l| [s[0] + l[0] / n, s[1] + l[1] / n, s[2] + l[2] / n])
+    }
+
+    fn lab_dist(a: [f32; 3], b: [f32; 3]) -> f32 {
+        ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
+    }
+
+    /// The base level of a cooked KTX2, BC7-decoded.
+    fn base_level(ktx: &[u8]) -> RgbaImage {
+        let (w, h) = (u32_at(ktx, 20), u32_at(ktx, 24));
+        let o = u64_at(ktx, HEADER_LEN) as usize;
+        let mut px = vec![0u32; (w * h) as usize];
+        texture2ddecoder::decode_bc7(&ktx[o..o + (w * h) as usize], w as usize, h as usize, &mut px).unwrap();
+        // BGRA
+        RgbaImage::from_fn(w, h, |x, y| {
+            let p = px[(y * w + x) as usize];
+            image::Rgba([(p >> 16) as u8, (p >> 8) as u8, p as u8, (p >> 24) as u8])
+        })
+    }
+
+    const GOLDEN_EYES: [[f64; 3]; 2] = [[0.26, 0.52, 0.18], [0.75, 0.5, 0.17]];
+    const GOLDEN_EYE_FITS: [[f32; 3]; 2] = [[0.2589558, 0.51788276, 0.18084212], [0.75077856, 0.4996965, 0.16930746]];
+    const GOLDEN_EYE_MEANS: [[f32; 3]; 2] = [[0.41793665, 0.04346719, 0.059550393], [0.42456797, 0.044587053, 0.061321534]];
+    const GOLDEN_EYE_BYTES: [[u8; 3]; 8] = [[3, 3, 4], [86, 131, 210], [33, 75, 131], [52, 64, 104], [225, 208, 192], [3, 3, 4], [73, 118, 193], [225, 208, 192]];
+    const GOLDEN_IRIS_MEANS: [[f32; 3]; 2] = [[0.41902345, 0.04366561, 0.05985973], [0.4237762, 0.04445539, 0.061115064]];
+    const GOLDEN_IRIS_BYTES: [[u8; 3]; 8] = [[3, 3, 4], [125, 148, 57], [59, 87, 44], [59, 87, 44], [235, 241, 239], [3, 3, 4], [111, 135, 56], [235, 241, 239]];
+
+    /// Golden vectors shared with the C++ port (figure/materials/iris.cpp, tests/figure/
+    /// test_export.cpp; written out in golden.md): `synthetic_eyes(64, 32, GOLDEN_EYES, (110, 66,
+    /// 36))`, sRGB, recoloured in eye mode from nominal discs (fitted to the painted ones) and in
+    /// iris mode with the painted discs. The texels: left pupil, iris, limbal ring, ring in the soft
+    /// edge, near sclera; right pupil, iris; far sclera. C++ should match the bytes within 1 and the
+    /// fits and means within 1e-4 (cbrt, sin and cos may differ in the last bit).
+    #[test]
+    fn iris_golden() {
+        let img = synthetic_eyes(64, 32, &GOLDEN_EYES, [110, 66, 36]);
+        let texels = [(16, 16), (23, 16), (26, 16), (27, 16), (30, 16), (47, 15), (52, 16), (0, 0)];
+        let near = |a: &[f32], b: &[f32]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-5);
+        let check = |ir: &IrisRecolour, fits: &[[f32; 3]], means: &[[f32; 3]], bytes: &[[u8; 3]]| {
+            let (out, report) = recolour_iris(&img, ir, true);
+            assert_eq!(report.fits.len(), fits.len());
+            for (f, want) in report.fits.iter().zip(fits) {
+                assert!(f.fitted && near(&f.disc, want), "{f:?} vs {want:?}");
+            }
+            for (m, want) in report.means.iter().zip(means) {
+                assert!(near(&m.unwrap(), want), "{m:?} vs {want:?}");
+            }
+            for (&(x, y), want) in texels.iter().zip(bytes) {
+                let p = out.get_pixel(x, y).0;
+                assert_eq!(&p[..3], want, "texel ({x}, {y})");
+                assert_eq!(p[3], 255);
+            }
+        };
+        let eye = IrisRecolour { color: Some([0.05, 0.15, 0.45]), strength: 1.0, mask: IrisMask::Eye, discs: vec![[0.25, 0.5, 0.16], [0.75, 0.5, 0.16]], sclera: Some([1.0, 0.9, 0.8]) };
+        check(&eye, &GOLDEN_EYE_FITS, &GOLDEN_EYE_MEANS, &GOLDEN_EYE_BYTES);
+        let iris = IrisRecolour { color: Some([0.1, 0.3, 0.05]), strength: 0.6, mask: IrisMask::Iris, discs: vec![[0.26, 0.52, 0.18], [0.75, 0.5, 0.17]], sclera: None };
+        check(&iris, &[], &GOLDEN_IRIS_MEANS, &GOLDEN_IRIS_BYTES);
+        // the fit lands near the painted discs
+        for (f, e) in GOLDEN_EYE_FITS.iter().zip(GOLDEN_EYES) {
+            assert!((f[0] - e[0] as f32).abs() < 0.003 && (f[1] - e[1] as f32).abs() < 0.004 && (f[2] - e[2] as f32).abs() < 0.002, "{f:?} vs {e:?}");
+        }
+    }
+
+    /// A G9-like map recoloured blue through a cook: the iris's mean lands on the target with its
+    /// detail kept, the pupil stays dark, the sclera is untouched; flipped rows are the same texels.
+    #[test]
+    fn iris_recolour_keeps_sclera_and_pupil() {
+        let dir = std::env::temp_dir().join("fv texcache iris");
+        fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("eyes.png");
+        let img = synthetic_eyes(256, 256, &[[0.25, 0.25, 0.11], [0.75, 0.25, 0.11]], [110, 66, 36]);
+        img.save(&src).unwrap();
+        let blue = [0.08, 0.2, 0.55];
+        let ir = IrisRecolour { color: Some(blue), strength: 1.0, mask: IrisMask::Eye, discs: vec![[0.249, 0.249, 0.108], [0.749, 0.249, 0.108]], sclera: None };
+        let opts = |flip| CookOptions { srgb: true, flip, compose: Compose { iris: Some(ir.clone()), ..Default::default() }, ..Default::default() };
+        let out = base_level(&cook(&src, &opts(false)).unwrap());
+        let disc = [0.25, 0.25, 0.11];
+        // the iris's mean, over the texels the source's counted, is the target's
+        let used = recolour_iris(&img, &ir, true).1.discs;
+        for mean in iris_means_of(&img, &out, true, &used) {
+            let mean = mean.unwrap();
+            assert!(lab_dist(mean, oklab(blue)) < 0.02, "{mean:?} vs {:?}", oklab(blue));
+        }
+        let (iris, before) = (labs_in(&out, disc, 0.45, 0.8), labs_in(&img, disc, 0.45, 0.8));
+        // its streaks survive: a lightness spread within 0.5-2x the source's
+        let spread = |labs: &[[f32; 3]]| {
+            let m = lab_mean(labs)[0];
+            (labs.iter().map(|l| (l[0] - m) * (l[0] - m)).sum::<f32>() / labs.len() as f32).sqrt()
+        };
+        let ratio = spread(&iris) / spread(&before);
+        assert!((0.5..2.0).contains(&ratio), "detail ratio {ratio}");
+        // the pupil stays dark and nearly colourless
+        let pupil = lab_mean(&labs_in(&out, disc, 0.0, 0.3));
+        assert!(pupil[0] < 0.2 && pupil[1].hypot(pupil[2]) < 0.03, "{pupil:?}");
+        // the sclera is the source's, within BC7's error
+        for (x, y) in [(5, 5), (64, 110), (128, 40), (200, 200)] {
+            let (a, b) = (out.get_pixel(x, y).0, img.get_pixel(x, y).0);
+            assert!(a.iter().zip(b).all(|(p, q)| p.abs_diff(q) <= 3), "({x}, {y}) {a:?} vs {b:?}");
+        }
+        // flipped: the same texels, rows mirrored (discs are in file orientation)
+        let mut flipped = base_level(&cook(&src, &opts(true)).unwrap());
+        imageops::flip_vertical_in_place(&mut flipped);
+        assert!(flipped.pixels().zip(out.pixels()).all(|(a, b)| a.0.iter().zip(b.0).all(|(p, q)| p.abs_diff(q) <= 3)));
+    }
+
+    /// Grey irises carry little colour of their own, so they take the target's.
+    #[test]
+    fn grey_irises_take_the_colour() {
+        let img = synthetic_eyes(256, 256, &[[0.25, 0.25, 0.11], [0.75, 0.25, 0.11]], [128, 128, 128]);
+        let ir = IrisRecolour { color: Some([0.1, 0.3, 0.05]), strength: 1.0, mask: IrisMask::Eye, discs: vec![[0.249, 0.249, 0.108], [0.749, 0.249, 0.108]], sclera: None };
+        let (out, _) = recolour_iris(&img, &ir, true);
+        let (mut sum, mut n) = ([0u32; 3], 0);
+        // q 0.6-0.85 of the left eye
+        for y in 60..68 {
+            for x in 80..88 {
+                for (s, v) in sum.iter_mut().zip(out.get_pixel(x, y).0) {
+                    *s += v as u32;
+                }
+                n += 1;
+            }
+        }
+        let [r, g, b] = sum.map(|s| s / n);
+        assert!(g > r + 20 && g > b + 20, "{r} {g} {b}");
+    }
+
+    /// The limbus is found from a nominal disc: a smaller one and an offset centre fit the painted
+    /// disc, a centre further off moves only FIT_MAX_SHIFT, and a flat image keeps the nominal disc.
+    #[test]
+    fn limbus_fit() {
+        let img = synthetic_eyes(256, 256, &[[0.26, 0.255, 0.11]], [110, 66, 36]);
+        let f = fit_limbus(&img, true, [0.25, 0.25, 0.095]);
+        let px = 1.0 / 256.0;
+        assert!(f.fitted && (f.disc[0] - 0.26).abs() < px && (f.disc[1] - 0.255).abs() < px && (f.disc[2] - 0.11).abs() < px, "{f:?}");
+        // 0.03 away: moved 0.02 towards it
+        let far = synthetic_eyes(256, 256, &[[0.28, 0.25, 0.11]], [110, 66, 36]);
+        let f = fit_limbus(&far, true, [0.25, 0.25, 0.11]);
+        assert!(f.fitted && (f.disc[0] - 0.27).abs() < 0.001 && (f.disc[1] - 0.25).abs() < 0.001, "{f:?}");
+        let flat = RgbaImage::from_pixel(128, 128, image::Rgba([120, 110, 100, 255]));
+        let f = fit_limbus(&flat, true, [0.25, 0.25, 0.1]);
+        assert!(!f.fitted && f.disc == [0.25, 0.25, 0.1], "{f:?}");
+        // and the recolour keeps it: the disc used is the given one
+        let ir = IrisRecolour { color: Some([0.1, 0.3, 0.05]), strength: 1.0, mask: IrisMask::Eye, discs: vec![[0.25, 0.25, 0.1]], sclera: None };
+        assert_eq!(recolour_iris(&flat, &ir, true).1.discs, vec![[0.25, 0.25, 0.1]]);
+    }
+
+    /// Iris mode (G8 Irises) changes every texel, but takes its statistics from the discs only: a
+    /// bright patch outside them doesn't move the result. The sclera colour is eye mode's only.
+    #[test]
+    fn iris_mode_recolours_whole_image() {
+        let eyes = [[0.25, 0.75, 0.2], [0.75, 0.75, 0.2]];
+        let img = synthetic_eyes(128, 128, &eyes, [110, 66, 36]);
+        let mut patched = img.clone();
+        for y in 0..20 {
+            for x in 0..20 {
+                patched.put_pixel(x, y, image::Rgba([250, 250, 250, 255]));
+            }
+        }
+        let ir = IrisRecolour { color: Some([0.08, 0.2, 0.55]), strength: 1.0, mask: IrisMask::Iris, discs: eyes.map(|e| e.map(|v| v as f32)).to_vec(), sclera: Some([0.5, 0.5, 0.5]) };
+        let (a, ra) = recolour_iris(&img, &ir, true);
+        let (b, rb) = recolour_iris(&patched, &ir, true);
+        assert!(ra.fits.is_empty() && ra.discs == ir.discs);
+        assert_eq!(ra.means, rb.means);
+        // outside the discs it changed too, the same way in both
+        assert_ne!(a.get_pixel(64, 10).0, img.get_pixel(64, 10).0);
+        assert_eq!(a.get_pixel(64, 10).0, b.get_pixel(64, 10).0);
+        assert_eq!(a.get_pixel(32, 96).0, b.get_pixel(32, 96).0);
+        // without the sclera colour: the same image
+        assert_eq!(recolour_iris(&img, &IrisRecolour { sclera: None, ..ir }, true).0, a);
+    }
+
+    /// Strength 0 changes nothing (a cook gives the plain cook's bytes); 0.5 lands halfway in
+    /// linear light; the sclera colour multiplies outside the iris, not inside it.
+    #[test]
+    fn iris_strength_and_sclera() {
+        let dir = std::env::temp_dir().join("fv texcache iris strength");
+        fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("eyes.png");
+        let img = synthetic_eyes(128, 128, &[[0.25, 0.25, 0.11], [0.75, 0.25, 0.11]], [110, 66, 36]);
+        img.save(&src).unwrap();
+        let ir = |strength, sclera| IrisRecolour { color: Some([0.08, 0.2, 0.55]), strength, mask: IrisMask::Eye, discs: vec![[0.25, 0.25, 0.11], [0.75, 0.25, 0.11]], sclera };
+        let none = CookOptions { srgb: true, compose: Compose { iris: Some(ir(0.0, None)), ..Default::default() }, ..Default::default() };
+        assert_eq!(cook(&src, &none).unwrap(), cook(&src, &CookOptions { srgb: true, ..Default::default() }).unwrap());
+        // an iris texel (q 0.6): half strength is the linear mean of none and full
+        let (full, _) = recolour_iris(&img, &ir(1.0, None), true);
+        let (half, _) = recolour_iris(&img, &ir(0.5, None), true);
+        let lin = |p: [u8; 4], c: usize| srgb_to_linear(p[c] as f32 / 255.0);
+        let (x, y) = (40, 32);
+        for c in 0..3 {
+            let want = (lin(img.get_pixel(x, y).0, c) + lin(full.get_pixel(x, y).0, c)) * 0.5;
+            assert!((lin(half.get_pixel(x, y).0, c) - want).abs() < 0.004, "channel {c}");
+        }
+        // the sclera colour halves red outside, and leaves the iris centre alone
+        let (tinted, _) = recolour_iris(&img, &ir(0.0, Some([0.5, 1.0, 1.0])), true);
+        let s = (5, 100);
+        assert!((lin(tinted.get_pixel(s.0, s.1).0, 0) - 0.5 * lin(img.get_pixel(s.0, s.1).0, 0)).abs() < 0.004);
+        assert_eq!(tinted.get_pixel(s.0, s.1).0[1], img.get_pixel(s.0, s.1).0[1]);
+        assert_eq!(tinted.get_pixel(x, y).0, img.get_pixel(x, y).0);
+    }
+
+    #[test]
+    fn iris_parse_and_key() {
+        let ok = IrisRecolour::parse("0.1,0.2,0.3|1.5|eye|0.249,0.249,0.108;0.749,0.249,0.108|-").unwrap();
+        assert_eq!(ok, IrisRecolour { color: Some([0.1, 0.2, 0.3]), strength: 1.0, mask: IrisMask::Eye, discs: vec![[0.249, 0.249, 0.108], [0.749, 0.249, 0.108]], sclera: None });
+        assert_eq!(IrisRecolour::parse("-|0|iris|0.5,0.5,0.5|1,1,1").unwrap().sclera, Some([1.0, 1.0, 1.0]));
+        for bad in [
+            "0,0,0|1|eye|0.25,0.25,0.1",
+            "0,0,0|1|eye|0.25,0.25,0.1|-|-",
+            "0,0,0|1|both|0.25,0.25,0.1|-",
+            "0,0,0|1|eye||-",
+            "0,0,0|1|eye|0.2,0.2,0.1;0.4,0.2,0.1;0.6,0.2,0.1;0.8,0.2,0.1;0.5,0.5,0.1|-",
+            "0,0,0|1|eye|0.25,0.25,0|-",
+            "0,0,0|1|eye|0.25,0.25,0.6|-",
+            "0,0,0|1|eye|0.25,0.25|-",
+            "0,0,NaN|1|eye|0.25,0.25,0.1|-",
+            "0,0,0|inf|eye|0.25,0.25,0.1|-",
+            "0,0,0|1|eye|0.25,inf,0.1|-",
+            "0,-0.1,0|1|eye|0.25,0.25,0.1|-",
+            "0,0,0|x|eye|0.25,0.25,0.1|-",
+        ] {
+            assert!(IrisRecolour::parse(bad).is_err(), "{bad}");
+        }
+        let dir = std::env::temp_dir().join("fv texcache iris key");
+        fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("flat.png");
+        RgbaImage::from_pixel(8, 8, image::Rgba([1, 2, 3, 255])).save(&src).unwrap();
+        let meta = fs::metadata(&src).unwrap();
+        let key = |iris: Option<IrisRecolour>| entry_key(&src, &meta, &CookOptions { srgb: true, compose: Compose { iris, ..Default::default() }, ..Default::default() }).unwrap();
+        // the plain key is the one cooked before `ir` existed
+        let plain = key(None);
+        assert_eq!(plain, entry_key(&src, &meta, &CookOptions { srgb: true, ..Default::default() }).unwrap());
+        let k = key(Some(ok.clone()));
+        assert_ne!(k, plain);
+        assert_ne!(k, key(Some(IrisRecolour { color: Some([0.1, 0.2, 0.31]), ..ok.clone() })));
+        assert_ne!(k, key(Some(IrisRecolour { strength: 0.5, ..ok.clone() })));
+        assert_ne!(k, key(Some(IrisRecolour { mask: IrisMask::Iris, ..ok.clone() })));
+        assert_ne!(k, key(Some(IrisRecolour { discs: vec![[0.249, 0.249, 0.11]], ..ok.clone() })));
+        assert_ne!(k, key(Some(IrisRecolour { sclera: Some([1.0, 0.9, 0.9]), ..ok.clone() })));
+        assert_eq!(k, key(Some(ok)));
     }
 }

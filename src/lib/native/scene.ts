@@ -5,7 +5,7 @@
 
 import { app } from '../state/app.svelte'
 import { native } from '../state/native.svelte'
-import { SCENE_VERSION, type SceneFile, type SceneMaterial, type SceneProp } from '../scene/sceneFile'
+import { SCENE_VERSION, type SceneFigure, type SceneFile, type SceneMaterial, type SceneProp } from '../scene/sceneFile'
 import type { CameraLens, PropInfo, Vec3 } from './props'
 
 interface HostState {
@@ -15,6 +15,8 @@ interface HostState {
   pose: { bone: string; kind: string; axis: string; value: number }[]
   materials: Record<string, Record<string, unknown>>
   materialPresets?: string[]
+  /** The eye preset chosen, null for the character's own; absent while none was. */
+  eyes?: string | null
   collision?: boolean
   dforce?: boolean
   dforceMode?: 'settle' | 'live' | 'gpu'
@@ -26,6 +28,20 @@ const round3 = (v: number[] | undefined, d: Vec3): Vec3 => (v && v.length >= 3 ?
 /** The renderer's material edits, by material name, as the file keeps them. */
 const fileMaterials = (m: HostState['materials']) => Object.fromEntries(Object.entries(m).map(([key, edits]) => [key, { edits: edits as never }]))
 const hostMaterials = (m: Record<string, SceneMaterial>) => Object.fromEntries(Object.entries(m).filter(([, v]) => v.edits).map(([k, v]) => [k, v.edits]))
+
+/** What `scene.restore` puts back on a figure, in its order: worn items, presets, eyes, then edits. */
+const restoreArgs = (id: string, f: SceneFigure) => ({
+  prop: id,
+  worn: f.worn,
+  morphs: f.morphs,
+  pose: f.pose,
+  materialPresets: f.materialPresets,
+  ...(f.eyes !== undefined ? { eyes: f.eyes } : {}),
+  materials: hostMaterials(f.materials),
+  ...(f.collision !== undefined ? { collision: f.collision } : {}),
+  ...(f.dforce !== undefined ? { dforce: f.dforce } : {}),
+  ...(f.dforceMode !== undefined ? { dforceMode: f.dforceMode } : {}),
+})
 
 /** The lens of the free view, as the app last set it. */
 function freeLens(): CameraLens {
@@ -63,6 +79,7 @@ export async function recordProp(p: PropInfo): Promise<SceneProp> {
         // the renderer's edits are the panel's own values, by material name
         materials: fileMaterials(host.materials),
         materialPresets: host.materialPresets ?? [],
+        ...(host.eyes !== undefined ? { eyes: host.eyes } : {}),
         ...(host.collision !== undefined ? { collision: host.collision } : {}),
         ...(host.dforce !== undefined ? { dforce: host.dforce } : {}),
         ...(host.dforceMode !== undefined ? { dforceMode: host.dforceMode } : {}),
@@ -125,22 +142,7 @@ export async function restoreProp(p: SceneProp, parent: string | null): Promise<
   const t = p.transform
   await native.cmd('prop.set', { prop: id, transform: { t: t.t, r: t.r, ...(t.e ? { e: t.e } : {}), s: t.s }, ...(p.camera ? { camera: p.camera } : {}), ...(p.light ? { light: p.light } : {}) }, quiet)
   if (p.figure) {
-    const f = p.figure
-    const restore = await native.cmd<{ job?: unknown }>(
-      'scene.restore',
-      {
-        prop: id,
-        worn: f.worn,
-        morphs: f.morphs,
-        pose: f.pose,
-        materialPresets: f.materialPresets,
-        materials: hostMaterials(f.materials),
-        ...(f.collision !== undefined ? { collision: f.collision } : {}),
-        ...(f.dforce !== undefined ? { dforce: f.dforce } : {}),
-        ...(f.dforceMode !== undefined ? { dforceMode: f.dforceMode } : {}),
-      },
-      quiet,
-    )
+    const restore = await native.cmd<{ job?: unknown }>('scene.restore', restoreArgs(id, p.figure), quiet)
     if (restore?.job !== undefined) await native.waitJob(restore.job)
   } else if (p.model) await native.cmd('scene.restore', { prop: id, materials: hostMaterials(p.model.materials) }, quiet)
   return id
@@ -222,18 +224,7 @@ async function openScene(scene: SceneFile) {
       if (!id) return
       try {
         if (p.figure) {
-          const f = p.figure
-          const restore = await native.cmd<{ job?: unknown }>('scene.restore', {
-            prop: id,
-            worn: f.worn,
-            morphs: f.morphs,
-            pose: f.pose,
-            materialPresets: f.materialPresets,
-            materials: hostMaterials(f.materials),
-            ...(f.collision !== undefined ? { collision: f.collision } : {}),
-            ...(f.dforce !== undefined ? { dforce: f.dforce } : {}),
-            ...(f.dforceMode !== undefined ? { dforceMode: f.dforceMode } : {}),
-          })
+          const restore = await native.cmd<{ job?: unknown }>('scene.restore', restoreArgs(id, p.figure))
           if (restore?.job !== undefined) await native.waitJob(restore.job)
         } else if (p.model) await native.cmd('scene.restore', { prop: id, materials: hostMaterials(p.model.materials) })
       } catch (e) {

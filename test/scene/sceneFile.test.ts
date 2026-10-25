@@ -37,6 +37,14 @@ describe('parseScene', () => {
     expect(s.props[1].figure).not.toHaveProperty('dforceMode')
   })
 
+  it("keeps a figure's chosen eyes, a preset or the character's own, and drops them when they do not read", () => {
+    const fig = (id: string, eyes: unknown) => ({ id, kind: 'figure', name: id, source: { rel: `${id}.duf`, path: null, format: 'duf' }, figure: { eyes } })
+    const s = parseScene(file([fig('p:1', 'People/Genesis 9/Eyes Blue.duf'), fig('p:2', null), fig('p:3', 4), fig('p:4', { rel: 'x.duf' }), { ...fig('p:5', 0), figure: {} }]))
+    expect(s.props[0].figure!.eyes).toBe('People/Genesis 9/Eyes Blue.duf')
+    expect(s.props[1].figure!.eyes).toBeNull()
+    for (const p of s.props.slice(2)) expect(p.figure, p.id).not.toHaveProperty('eyes')
+  })
+
   it('leaves out what it cannot read and lets go of a parent that is not there', () => {
     const s = parseScene(
       file([{ id: 'p:1', kind: 'light', parent: 'p:9' }, { id: 'p:2', kind: 'spaceship' }, 'nonsense'], {

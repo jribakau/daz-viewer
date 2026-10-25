@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { fileFits, fitsFromCompat, fitsFromFolder, fitsFromName, stripFigureTokens, suits } from '../src/lib/libraryFigures'
+import { figureFit, fileFits, fitsFromCompat, fitsFromFolder, fitsFromName, stripFigureTokens, suits } from '../src/lib/libraryFigures'
 
 describe('figure fits', () => {
   it('reads a People folder', () => {
@@ -44,5 +44,13 @@ describe('figure fits', () => {
     expect(suits([{ gen: 'g8' }], { gen: 'g8', gender: 'female' })).toBe(true)
     expect(suits([{ gen: 'g9' }], { gen: 'g8', gender: 'female' })).toBe(false)
     expect(suits([{ gen: 'g9' }], null)).toBe(true)
+  })
+
+  it("reads a figure prop's generation, else the folder it was opened from", () => {
+    expect(figureFit({ generation: 'Genesis 9 Female', source: 'People/Genesis 8 Female/Victoria 8.duf' })).toEqual({ gen: 'g9', gender: 'female' })
+    expect(figureFit({ generation: 'Genesis 8.1 Male' })).toEqual({ gen: 'g81', gender: 'male' })
+    expect(figureFit({ source: 'People/Genesis 8 Female/Characters/Rachael.duf' })).toEqual({ gen: 'g8', gender: 'female' })
+    expect(figureFit({ generation: '', source: 'Props/Chair.duf' })).toBeNull()
+    expect(figureFit(null)).toBeNull()
   })
 })

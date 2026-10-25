@@ -10,6 +10,8 @@
   import { ridesOn, type CameraLens, type PropInfo, type PropLight, type Vec3 } from '../lib/native/props'
   import Slider from './Slider.svelte'
   import Vec3Input from './Vec3Input.svelte'
+  import ColorPicker from './ColorPicker.svelte'
+  import { LIGHT_SWATCHES } from '../lib/color'
   import { frameBatch } from '../lib/frameBatch'
 
   interface Props {
@@ -191,7 +193,7 @@
       </select>
       <span></span>
     </label>
-    <label class="field"><span>Colour</span><input type="color" value={light.color} oninput={(e) => setLight({ color: e.currentTarget.value })} /><span></span></label>
+    <ColorPicker label="Colour" value={light.color} swatches={LIGHT_SWATCHES} swatchesLabel="Colour temperature" oninput={(c) => setLight({ color: c })} />
     {#if light.type === 'directional'}
       <Slider label="Strength (lux)" value={light.intensity} min={0} max={20} step={0.1} digits={1} oninput={(v) => setLight({ intensity: v })} />
     {:else}

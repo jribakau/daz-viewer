@@ -80,6 +80,29 @@ describe('UndoStack', () => {
     expect(s.undoLabel).toBe('a')
   })
 
+  it('forgets a step it was handed back, done or undone, and leaves the others', async () => {
+    const { log, step } = counter()
+    const changed = vi.fn()
+    const s = new UndoStack({ changed })
+    s.push(step('a'))
+    const b = s.push(step('b'))
+    s.push(step('c'))
+    changed.mockClear()
+    s.drop(b)
+    expect(changed).toHaveBeenCalledTimes(1)
+    await s.undo()
+    await s.undo()
+    expect(log).toEqual(['undo c', 'undo a'])
+    // already gone: nothing changes
+    changed.mockClear()
+    s.drop(b)
+    expect(changed).not.toHaveBeenCalled()
+    const c = s.push(step('d'))
+    await s.undo()
+    s.drop(c)
+    expect(s.redoLabel).toBeNull()
+  })
+
   it('drops a step that fails and says so', async () => {
     const failed = vi.fn()
     const s = new UndoStack({ failed })

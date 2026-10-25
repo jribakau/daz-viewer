@@ -11,9 +11,11 @@
   import { hiddenFiles, productOverride } from '../lib/libraryOverrides'
   import { matchesTerms, searchTerms } from '../lib/libraryText'
   import { TABS, type AssetKind } from '../lib/libraryKinds'
-  import { fitFromGeneration, fitLabel, fitsFromFolder, generationLabel } from '../lib/libraryFigures'
+  import { figureFit, fitLabel, generationLabel } from '../lib/libraryFigures'
   import { pickFile, variantFile, type Item, type Product, type Variant } from '../lib/libraryProducts'
   import { pushRecent, resolveRecent } from '../lib/libraryRecent'
+  import { isEyesItem } from '../lib/eyes'
+  import { chooseEyes } from '../lib/native/eyes'
   import CardGrid from './library/CardGrid.svelte'
   import ProductCard from './library/ProductCard.svelte'
   import ColorTray from './library/ColorTray.svelte'
@@ -88,7 +90,7 @@
       L.dressed = id
       L.otherFigures = false
       L.fitChoice = ''
-      L.figureFit = (generation && fitFromGeneration(generation)) || (source ? (fitsFromFolder(source)[0] ?? null) : null)
+      L.figureFit = figureFit({ generation, source })
     })
   })
 
@@ -144,9 +146,13 @@
     const choice = pickFile(item.files, L.figureFit)
     if (!choice) return
     if (item.productKey.startsWith('sample:')) return loadPath(choice.file, { asProp: !!ev?.shiftKey })
+    // eyes swap cleanly, as the Material tab's Eyes section does, instead of stacking on the ones there
+    const eyesOn = isEyesItem(item) ? native.figure : null
     L.busy.add(item.key)
     try {
-      await loadLibraryItem(choice.file, { asProp: !!ev?.shiftKey })
+      if (eyesOn) {
+        if (!(await chooseEyes(eyesOn, choice.file))) return
+      } else await loadLibraryItem(choice.file, { asProp: !!ev?.shiftKey })
     } finally {
       L.busy.delete(item.key)
     }
@@ -187,10 +193,16 @@
     ev?.stopPropagation()
     app.libraryOpen = false
     const wornFits = item?.files.find((f) => worn.has(f.file.toLowerCase()))?.fits ?? []
-    const choice = variantFile(variant, wornFits)
+    const eyesOn = isEyesItem(item) ? native.figure : null
+    // eyes go on the figure itself: the file made for it, not for a worn piece
+    const choice = eyesOn ? pickFile(variant.files, L.figureFit) : variantFile(variant, wornFits)
     if (!choice) return
     const owner = item ? L.productByKey(item.productKey) : product
     warnMissing(owner?.pkg ?? null)
+    if (eyesOn) {
+      if (await chooseEyes(eyesOn, choice.file)) recent(choice.file)
+      return
+    }
     try {
       if (item && !wornFits.length) {
         const file = pickFile(item.files, L.figureFit)

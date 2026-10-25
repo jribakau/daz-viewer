@@ -59,20 +59,35 @@ export class UndoStack {
     return this.undone.at(-1)?.label ?? null
   }
 
-  /** A new edit: a step of its own, or the same drag as the last step. What was undone can't be redone after it. */
-  push(step: Step) {
+  /**
+   * A new edit: a step of its own, or the same drag as the last step. What was undone can't be redone
+   * after it. Returns the step as kept, for `drop`.
+   */
+  push(step: Step): Step {
     const top = this.done.at(-1)
     const at = this.now()
+    let kept: Kept
     if (step.key !== undefined && top?.key === step.key && at - top.at <= this.mergeMs && !this.undone.length) {
       // the first edit's undo is the one that goes back to before the drag
       top.redo = step.redo
       top.at = at
+      kept = top
     } else {
-      this.done.push({ ...step, at })
+      kept = { ...step, at }
+      this.done.push(kept)
       if (this.done.length > this.limit) this.done.shift()
     }
     this.undone = []
     this.changed()
+    return kept
+  }
+
+  /** Forgets one step, wherever it is: an edit pushed when it was sent that turned out to change nothing. */
+  drop(step: Step) {
+    const before = this.done.length + this.undone.length
+    this.done = this.done.filter((s) => s !== step)
+    this.undone = this.undone.filter((s) => s !== step)
+    if (this.done.length + this.undone.length !== before) this.changed()
   }
 
   undo(): Promise<void> {

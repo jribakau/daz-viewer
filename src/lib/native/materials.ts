@@ -1,0 +1,69 @@
+// The renderer's "materials/<prop>" topic: a figure's or model's surfaces with the values the
+// Material tab edits, and for a figure the eyes it has on. Edits go back as `material.set`; another
+// pair of eyes as `material.eyes` (native/eyes.ts).
+
+export interface MaterialValues {
+  color: string
+  roughness: number
+  metalness: number
+  opacity: number
+  alphaMode: 'opaque' | 'cutout' | 'blend'
+  doubleSided: boolean
+  normalStrength?: number
+  bumpStrength?: number
+  specular: number
+  clearcoat: number
+  clearcoatRoughness: number
+  emissive: string
+  emissiveIntensity: number
+  /** The iris's average colour once recoloured ('#rrggbb', sRGB), baked into the texture; null leaves the iris as painted. */
+  irisColor?: string | null
+  /** How far the iris goes to `irisColor`, 0..1. */
+  irisStrength?: number
+  /** A multiply on the white of the eye; null leaves it. */
+  scleraColor?: string | null
+}
+
+/** What part of the eye a surface is. `baked` means a change to it cooks a texture, so it applies on release. */
+export interface EyeFlags {
+  iris: boolean
+  sclera: boolean
+  baked: boolean
+}
+
+export interface MaterialItem {
+  name: string
+  kind: string
+  shader: string
+  meshes: number[]
+  textures: { label: string; file: string }[]
+  values: MaterialValues
+  edited: string[]
+  translucency?: number
+  /** Only on the surfaces of a figure's eyes. */
+  eye?: EyeFlags
+}
+
+/**
+ * The eyes a figure has on, published for every figure. A patch drops null keys, so read `rel` and
+ * `preset` as `?? null`.
+ */
+export interface EyesState {
+  /** The eye preset chosen in the Material tab (a library path); null is the character's own. */
+  rel: string | null
+  /** A material preset that set the eyes along with other surfaces (a character's skin), when that came last. */
+  preset: string | null
+  /** The presets the character's add-ons applied at load: what "Character's own" is. */
+  own: string[]
+  /** False while the add-ons (Genesis 9's eyes among them) are still going on. */
+  ready: boolean
+  /** The ids of the eye surfaces; empty for a figure without eyes. */
+  surfaces: string[]
+}
+
+export interface MaterialsTopic {
+  /** The prop the surfaces are on. */
+  figure?: string
+  items?: Record<string, MaterialItem>
+  eyes?: EyesState
+}

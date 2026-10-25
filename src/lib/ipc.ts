@@ -55,11 +55,16 @@ export interface Settings {
   settingsVersion: number
   /** Pieces and colors worn from the Library, newest first. */
   libraryRecent: { rel: string; color?: string; at: number }[]
+  /** Colours picked last in any colour picker, '#rrggbb', newest first. */
+  recentColors: string[]
   /** Gzip plain geometry and presets as packages are installed; DAZ Studio reads them either way. */
   compressInstalls: boolean
 }
 
 export const SETTINGS_VERSION = 5
+
+/** How many recent colours the pickers keep. */
+export const RECENT_COLORS = 12
 
 export interface ExportImageSettings {
   /** 0 × 0 = the viewport's size. */
@@ -96,6 +101,7 @@ export const defaultSettings: Settings = {
   sidebarWidth: 400,
   settingsVersion: SETTINGS_VERSION,
   libraryRecent: [],
+  recentColors: [],
   compressInstalls: true,
 }
 
@@ -123,6 +129,7 @@ export function withDefaults(stored: Partial<Settings>): Settings {
     exportImage: { ...d.exportImage, ...stored.exportImage },
     settingsVersion: SETTINGS_VERSION,
     libraryRecent: Array.isArray(stored.libraryRecent) ? stored.libraryRecent.filter((e) => e && typeof e.rel === 'string') : [],
+    recentColors: Array.isArray(stored.recentColors) ? stored.recentColors.filter((c) => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c)).slice(0, RECENT_COLORS) : [],
   }
 }
 

@@ -165,6 +165,12 @@ export function fitFromGeneration(label: string): Fit | null {
   return figureIn(label.toLowerCase())
 }
 
+/** A figure prop's fit: the generation the renderer published, else the People folder it was opened from. */
+export function figureFit(p: { generation?: string; source?: string } | null | undefined): Fit | null {
+  if (!p) return null
+  return (p.generation ? fitFromGeneration(p.generation) : null) ?? (p.source ? (fitsFromFolder(p.source)[0] ?? null) : null)
+}
+
 function figureIn(text: string): Fit | null {
   const gender = genderIn(text)
   let gen: Gen | null = null
