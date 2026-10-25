@@ -202,11 +202,11 @@ def main():
         for mode in modes:
             d = np.linalg.norm(meshes[mode][name] - meshes["off"][name], axis=1)
             row[f"{mode}VsOff"] = {"meanCm": round(float(d.mean()), 3), "p95Cm": round(float(np.percentile(d, 95)), 3), "maxCm": round(float(d.max()), 3)}
-        if len(modes) >= 2:
-            a, b = modes[0], modes[1]
-            d = np.linalg.norm(meshes[a][name] - meshes[b][name], axis=1)
-            row[f"{a}Vs{b.capitalize()}"] = {"meanCm": round(float(d.mean()), 3), "p95Cm": round(float(np.percentile(d, 95)), 3),
-                                              "maxCm": round(float(d.max()), 3), "over1cm": int((d > 1).sum())}
+        for i, a in enumerate(modes):
+            for b in modes[i + 1:]:
+                d = np.linalg.norm(meshes[a][name] - meshes[b][name], axis=1)
+                row[f"{a}Vs{b.capitalize()}"] = {"meanCm": round(float(d.mean()), 3), "p95Cm": round(float(np.percentile(d, 95)), 3),
+                                                  "maxCm": round(float(d.max()), 3), "over1cm": int((d > 1).sum())}
         comparison[name] = row
     results["comparison"] = comparison
     (out / "compare.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
