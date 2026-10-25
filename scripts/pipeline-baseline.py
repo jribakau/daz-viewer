@@ -679,10 +679,17 @@ def main():
                 r.cmd("morph.set", {"prop": prop, "values": scene["morphs"]})
             except Exception as e:
                 log("morphs not applied:", e)
+        # the host frames the scene two frames after a composition (frameCamera); place the camera only
+        # once the view is quiet, or the framing lands after it (runs before 2026-10-25 measured that
+        # framed view, not the scene's camera)
+        r.wait_jobs()
+        r.wait_quiet(1.0, 30)
         cam = scene["camera"]
         r.cmd("camera.goto", {"position": cam["position"], "target": cam["target"], "focalLength": cam["focalLength"]})
-        r.wait_jobs()
-        time.sleep(2)
+        r.wait_quiet(1.0, 30)
+        time.sleep(1)
+        results["cameraTopic"] = r.topic("camera")
+        log("camera", json.dumps(results["cameraTopic"])[:200])
         results["scene"] = timings
         results["sceneStats"] = ((r.topic("scene") or {}).get("props") or {}).get(prop, {}).get("stats")
         results["wardrobe"] = sorted(i.get("label", "") for i in ((r.topic(f"wardrobe/{prop}") or {}).get("items", {}) or {}).values())
@@ -727,8 +734,15 @@ def main():
                 d["dial"] = measure_while(r, ps, dial_driver(r, prop, dial[0], lo, hi, seconds), timers, seconds, frames)
                 r.wait_quiet(0.5, 10)
                 if hold:
+                    t_hold = time.perf_counter()
                     r.cmd("morph.set", {"prop": prop, "values": {dial[0]: hi}})
-                    r.wait_quiet(1.0, 30)
+                    status = [r.cmd("render.status")]
+                    time.sleep(0.4)
+                    status.append(r.cmd("render.status"))
+                    quiet = r.wait_quiet(1.0, 30)
+                    status.append(r.cmd("render.status"))
+                    d["dialHold"] = {"status": status, "quietS": None if quiet is None else round(quiet - t_hold, 2), "frames": len(r.frames_since(t_hold))}
+                    log(hold, "dial held", json.dumps(d["dialHold"]))
                     save_frame(r, out / f"{hold}-dial.jpg")
                     r.cmd("morph.set", {"prop": prop, "values": {dial[0]: 0.0}})
                     r.wait_quiet(0.5, 10)
@@ -769,7 +783,8 @@ def main():
                 res = {"drags": drags(r, ps, timers, seconds=12.0, frames=10, hold=view)}
                 results[view] = res
                 for which, m in res["drags"].items():
-                    log(view, which, json.dumps(m["stats"]), json.dumps({k: round(v["median"], 2) for k, v in m["timers"].items() if "median" in v}))
+                    if "stats" in m:
+                        log(view, which, json.dumps(m["stats"]), json.dumps({k: round(v["median"], 2) for k, v in m["timers"].items() if "median" in v}))
             raise QuickDone()
 
         # --- Real-time
