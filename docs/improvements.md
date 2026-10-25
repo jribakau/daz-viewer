@@ -190,57 +190,22 @@ first trial after a long still 260 ms (see the entry below).
   (camera transitions, `camera.frame`) and the `applyPending*` calls before it. Agentic is off in
   our build (`-DUSE_AGENTIC=OFF` in `setup.ps1`). The comment "a headless stream has no UI pass" in
   `selectSceneNodeFromScript` is wrong.
-- **Every material group is a full copy of its mesh** — M, high. *Checked 2026-10-24:* `gltf_build`
-  writes one primitive per material group, all sharing the mesh's POSITION, NORMAL, TEXCOORD and
-  skin accessors and differing only in `indices`. The renderer keys render primitives by
-  attributes and indices (`generatePrimitiveKey`), so each group gets its own vertex buffers
-  (`SceneVk`), skin task and GPU skin buffers, a skin dispatch over every vertex of the mesh
-  (`pc.vertexCount = task.weights.size()`), its own `m_liveVertices` and previous-position copies,
-  and, when normal-mapped, its own TANGENT accessor. A bone drag on a body of G groups skins it G
-  times a frame, a dial stages G full buffers, and memory holds G copies. Split each group's
-  vertices in `gltf_build`, with a per-group remap that the indices and the host's vertex uploads
-  go through, or share one vertex set and skin task per POSITION accessor in the renderer with a
-  BLAS per group. *Measured 2026-10-24* (`scripts/pipeline-baseline.py`, Mirel dressed, 4K, RTX 4080): a 60 Hz drag of a
-  full-body dial renders 10–13 frames a second in both views, the renderer's thread at 100–130% of
-  a core, the GPU frame 23 ms in Real-time (the raster pass 4 ms of it, so 19 ms of uploads, skinning
-  and refits) and 33 ms in RTX (22 ms orbiting). A bone drag: 56 frames a second in Real-time, 36 in
-  RTX (26.6 ms a frame against 22). G per figure not counted; the CPU side of a dial (formula graph,
-  deltas, normals, the staging of every group) wants `fv::timing` before anything is cut.
-- **Vertex uploads stage whole buffers** — S–M. *Checked:* a sparse upload (`queueVertexUpload` with
-  `indices`) patches the CPU copy, then stages the full primitive (`updateBaseGeometry`, or
-  `appendBuffer` from offset 0), and the host sends a dial's change to every render primitive of
-  the mesh, one per material group (see the item above). Upload the dirty range only, and skip
-  unchanged normals.
-- **Every reconcile re-skins and refits everything** — M. `updateBottomLevelAS` refits every morph
-  primitive and then every skin task (a primitive that is both is refit twice), and
-  `dispatchAnimation` skins and morphs everything, on any pose change, vertex upload, rebound skin or
-  animation frame. Skip a task whose joint matrices and morph weights match the last upload, mark
-  only the uploaded primitive, and dedupe the two lists. *Checked 2026-10-24:* joint matrices are
-  computed and staged once per skin task, not per skin: every group of a mesh shares the skin and
-  the reference node, so a pose frame computes and uploads G identical sets. Key them by skin and
-  reference node.
-- **BLAS refits run one at a time** — S. *Checked:* one `cmdUpdateAccelerationStructure` per
-  primitive on the same scratch address, with a barrier after each. One batched call with per-
-  primitive scratch offsets and one barrier lets 30–80 primitives overlap.
 - **Deforming BLASes are only ever refit** — S–M. Built in the load pose and refit after; a pose far
   from it inflates the boxes and slows every later trace. Once a pose settles, or every K refits,
-  rebuild them with `PREFER_FAST_TRACE`, batched as above.
+  rebuild them with `PREFER_FAST_TRACE` in the batched refit call (`SceneRtx::updateBottomLevelAS`
+  batches since phase 6). *Checked 2026-10-25:* the bone drag's RTX frame is the hair's trace, not
+  the refits (AS update 0.8 ms); low until a pose far from the load pose is measured.
 - **Editable sessions never compact** — M, mostly memory. `--stream` implies editable, so every BLAS
   gets `ALLOW_UPDATE`, none is compacted, and the full build scratch stays allocated. Choose flags
   per primitive and compact those that don't deform.
-- **Previous positions are copied for every deforming primitive** — M, low. *Checked 2026-10-24:*
-  after a frame that wrote vertices, `snapshotPrevPositions` copies the whole position buffer of
-  every skinned, morphed and live-edited primitive (G times per mesh, see the material-group item),
-  and keeps doing so after DLSS is turned off, since it is gated on `prevPositions.hasBuffers()`.
-  Gate it on DLSS, or ping-pong the position buffers so the previous frame is a swap.
-- **A dial step evaluates the whole formula graph on the render thread** — M. `MorphSet::setMany`
-  runs `FigureDriver::run`, which visits every channel and evaluates every output of the graph, then
-  sets the rig's driven values and centre offsets; a pose step does the same through the rig.
-  *Measured 2026-10-24* (`[fv-time] dial`, Mirel dressed, a full-body dial at 60 Hz): `setMany`
-  38–41 ms a step (the graph, the deltas and the re-welded normals together, not split further) and
-  `applyMesh` 15 ms a frame, on the application thread: that is the 10–13 frames a second of a dial
-  drag, with the GPU at 23–33 ms. Split `setMany` next (a `fv::timing::Scope` per phase, under a
-  flag) before narrowing the graph to what the changed dials reach.
+- **A dial step's remaining cost is the body's deltas and the host's copies** — S–M. *Measured
+  2026-10-25* (phase 6, Mirel dressed, scene camera, a full-body dial at 60 Hz): `setMany` 11 ms a
+  step, of which the body mesh's deltas 8 ms (its targets are each under the 16384-vertex parallel
+  threshold, so they add serially) and its full weld 3 ms; the formula graph 1 ms; `applyMesh`
+  5–6 ms a frame, the copy of every changed mesh's positions and normals into the upload (13 meshes,
+  1.7 M vertices). Lower the deltas threshold or add several small targets' deltas side by side (they
+  may share vertices, so per-vertex ownership or a merge is needed), and hand `applyMesh` a span the
+  renderer copies on its own thread.
 - **Every texture staged at once on load** — M. `createTextureImages` decodes every image, then
   stages all of them into one command buffer; submit in batches of a few hundred MB. It matters most
   on a cold cache, where the sources go in uncompressed (see the known issue above).
@@ -486,7 +451,13 @@ still in use are kept.
 | The DLSS still stays at one sample per pixel | Decided with the hand-off: Ray Reconstruction forces one sample per frame (`samplesPerFrame`), and the still it keeps rendering is its history converging, not an accumulation; `rtxStillSamples` has no renderer side and the Render tab shows no control for it. *Refine with DLSS ignores Still samples* closes | — |
 | The volume walk traces only to its next scatter | `sampleFreeFlight` draws the step's free-flight distance before the trace and the ray is traced with `TMax` set to it (`pathTraceOneBounce`); a miss is the scatter, and the traversal to the surface, the any-hit on the way and the hit state are paid only by the steps that reach it. `handleVolumeScatter` takes the drawn distance (`FreeFlight`), so the estimator is the same and only the order of the random numbers changed | `--quick` runs, 4K, the dressed figure, 64-sample stills: the still's path trace 19.9 → 12.0 ms a frame, 2.10 → 1.62 s to 64 samples (46 → 41 frames); the moving view (thin preview, no walk) unchanged; the still's image within 0.03/255 of the one before (pooled), 0.07 on the face |
 | The denoise schedule is upstream's | *OptiX denoises every frame at interval 1* closes: `AutoDenoiseSchedule` (merged in phase 2) denoises at sample multiples and the final image, with no frame-0 denoise above 1 spp; the app sends `optixAutoDenoiseSpp 2` | A 64-sample still: 6 denoises during the hand-off (1, 2, 4, 8, 16, 32 spp) and the final one, 7 in all, each 27 ms of GPU with 7 ms of CPU wait (`native.log`); the interval would apply only past `dlssHandoffSpp`, which is the cap |
-| Dial timing | `[fv-time] dial:` once a second while dials move: `MorphSet::setMany` per step and the `applyMesh` uploads per frame (`DialTiming`, fv_host.cpp) | Mirel dressed, full-body dial at 60 Hz: setMany 38–41 ms a step, applyMesh 15 ms a frame |
+| The morph flush runs its meshes side by side | `MorphSet::flush` updates its dirty meshes with `jobs::parallelFor` (each mesh's buffers, welder and state are its own) and records the changes afterwards in mesh order | setMany 40 → 21 ms a step on the dressed figure (13 meshes); images identical |
+| One set of vertex buffers per mesh | Render primitives over one set of vertex accessors (a mesh's material groups) share one `Scene::VertexSet`: one set of `SceneVk` buffers (the lowest id owns, the others hold its handles), one TANGENT over the union of their indices, one `SkinTask` and one joint-matrix set and skin dispatch per set, one previous-positions copy, one `m_liveVertices` copy; each group keeps its own `RenderPrimitive`, index buffer, BLAS and TLAS instance, and every member is refit after its set deforms. Fixture `deform/two_groups_skinned.gltf` | Scene GPU memory 1083.7 → 922.5 MB, RSS 2851 → 2584 MB; the skin pass 8.1 → 2.4 ms, the reconcile 11.5 → 6.8 ms; raster dial 15.8 → 19.4 fps; images identical |
+| The host uploads a mesh once per set; a sparse upload stages its runs | `FvHost` keeps the vertex-set owners of each mesh (`vertexSetOwnersOfMesh`), so a dial queues one `VertexUpload` per mesh instead of one deep copy per group; `GltfRenderer::uploadRuns` turns a sparse upload's indices into runs (gaps under 64 bridged; over 1024 runs or half the vertices means the whole buffer) that `updateBaseGeometry`, `setBaseGeometry` and the static path stage alone | applyMesh 15 → 5 ms a step; raster dial 15.8 → 29.8 fps (Frame 20.2 → 11.8 ms); RTX dial 11.3 → 13.2 fps |
+| BLAS refits go out batched | `SceneRtx::updateBottomLevelAS` puts as many refits as the scratch buffer holds side by side into one `vkCmdBuildAccelerationStructuresKHR` (offsets aligned to `minAccelerationStructureScratchOffsetAlignment`) with one barrier per batch; a refit too large for the buffer goes alone | AS update 2.9 → 1.0 ms a deforming frame, the reconcile 5.3 → 3.5 ms (dial) and 3.2 → 1.3 ms (bone) |
+| The full weld and a large target's deltas run in parallel chunks | `NormalWelder::full` takes triangle normals in parallel and sums them per render vertex through the adjacency in triangle order (what the serial weld wrote, float for float: a test checks); a target over 16384 vertices adds its deltas in chunks whose found-moved lists are joined in chunk order (the serial order) | setMany 20.4 → 11.4 ms a step (the body's weld 13.7 → 2.9 ms); raster dial 25 → 41 fps, RTX dial 12.2 → 14.2, RTX bone 14.7 → 15.8 |
+| Unchanged skin and morph tasks are skipped; only written sets are refit | `AnimationVk::dispatchAnimation` keeps each task's last joint matrices or morph weights (cleared by a base-geometry upload, `invalidateOutputs` after a vertex re-upload) and skips a task whose inputs match; `primitivesWritten()` lists the members of the sets it wrote, which is what the reconcile refits and what counts as vertices written for the DLSS previous positions. `snapshotPrevPositions` returns while DLSS is off and copies everything on its first frame back | the bone drag's reconcile 1.13 → 0.50 ms (Morph or Skin 0.32 → 0.16, AS update 0.84 → 0.33: the meshes the dragged bone does not reach are skipped); the dial drag unchanged, every mesh changing each step |
+| Dial timing | `[fv-time] dial:` once a second while dials move: `MorphSet::setMany` per step, pose steps, `applyNodes`/`applyMesh`/`applyRebind` per frame with the uploads and whole-mesh count (`DialTiming`, fv_host.cpp); `fv::timing::Accum` lines for the driver's run, the morph deltas, the partial and full welds and the rig's rebind (`takeSummary`, once a second). The harness's `--drags` measures a dial and a bone drag in each view with the deforming frame's timers and keeps the held-pose frames | Mirel dressed, full-body dial at 60 Hz: setMany 38–41 ms a step, applyMesh 15 ms a frame; phase 6 found the step in the per-mesh flush (deltas + a full weld per mesh), the graph at 0.9 ms |
 | Shadow rays stop at the first opaque hit | `TraceShadow` traces with `RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH` in the ray-query, SER and non-SER paths: a `FORCE_OPAQUE` instance ends traversal where it is met instead of after a search for the closest. The non-SER path also skips closest-hit and reads `ShadowPayload::missed`, set in `rmissShadow`; `rchitShadow` and its stage are gone. Any-hit transmission through glass and skin is unchanged, and any committed hit already meant fully blocked, so the image should not change | The renderer and both path tracer variants compile. Not measured, not seen running |
 | Library reads what the files say | The installed library's `.duf` files are read whole once and kept by stamp in `library-meta.json` (version 2, metadata.rs `Depth::Body`): type, author, the `/data` files each refers to, the surfaces and nodes a material sets, and for a loadable no product describes the `presentation` of the asset it loads. A color links to the piece whose item folder it refers to (libraryTargets.ts), to the outfit's "!All" piece when it names several items, to the whole set when no piece loads them all; figure materials go to Skin by surface (Nails, Lips, Mouth, Eyes, Eyelashes); a wearable loading its own geometry beats metadata calling it a material. Every file says what decided its tab and every color how it was linked. Overrides in `assets/.installer/library-overrides.json`: move, attach, hide, favourite. The color tray is drawn, Other items show on a product page, search results wear, Rescan, grouped sidebar, vendor filter, promo images kept, plain-archive names cleaned. The dependency check reads the cache instead of every file. `pnpm library:index` rebuilds the index without the app | Installed library, 17,371 files, against the earlier baseline: colors on a piece 78% → 91%, whole-set colors 1,927 → 760 on 83 → 38 products, Other items 1 → 0, Outfits catch-all cards 351 → 205; 4,888 colors linked by item folder. First full read 3.5 s on 16 threads, then 0.3 s; dependency check 0.27 s from the cache. `buildLibrary` about 330 ms. Not seen in the app |
 | Library browses products | One card per package. G8/G9 and Iray/3Delight copies are one piece; a color sits on the piece it recolors, or on the product when it recolors the set. The list defaults to the loaded figure's generation. Recent keeps the last 48 wears. The scan is saved and shown at startup, and a DAZ library pointed at the assets folder is not walked | Installed library, 16,659 user-facing `.duf`: 7,878 cards with 2,044 loose color cards, then 247 products. 7,338 of 9,328 colors (79%) on a piece, the rest on the product, none left as cards. 1,312 pieces merged across a figure or a renderer. `buildLibrary` about 280 ms. No earrings under Hair, no creatures or brows under Characters |
@@ -533,6 +504,7 @@ still in use are kept.
 | Candidate | Why not |
 |---|---|
 | Skin traced as opaque (no any-hit) | *Measured 2026-10-24:* `FORCE_OPAQUE` on materials with diffuse transmission alone (tied to `ptVolumeDiffuseExit`, whose shadow rays treat skin as opaque anyway) left the still's trace at 12.0 → 12.1 ms a frame and the moving trace at 9.7 → 9.8: skin's any-hit returns 1 at once and costs nothing measurable. Hair's any-hit is the one that costs (opacity micromaps). Reverted. |
+| Coalescing `pose.set` like `morph.set` | *Checked 2026-10-25:* the app and the harness send one `pose.set` a frame and the formula graph runs in 0.9 ms a step (`[fv-time] driver.run`): nothing to save. Left as it is |
 | A denoise interval of four samples | *Measured 2026-10-24* (`--param optixAutoDenoiseSpp=4`): 1.62 → 1.57 s to 64 samples, the same denoises (1, 2, 4, 8, 16, 32 and the final): with the hand-off as long as the sample cap the schedule denoises at the doublings only, and the interval never applies. Seven denoises of 27 ms are 0.2 s of a 1.6 s still. |
 | A material coherence hint for SER | *Measured 2026-10-24:* `ReorderThread(hitObj, materialID & 0x3F, 6)` in place of the plain hit-object reorder: the still's trace 12.0 → 13.3 ms a frame, the moving trace 9.7 → 9.5, within the noise and no better. The hit object's own sort already separates the hit groups the scene has; the materials' shading does not diverge enough to pay for the sort. SER itself is worth a third (`ptUseSER=false`: moving trace 9.2 → 13.8 ms, the still's 19.9 → 28.5). Reverted. |
 | Dense glTF morph targets for DSON | Hundreds of targets per figure; morphs are applied as sparse CPU deltas with normals re-welded around what moved, and sent as sparse vertex uploads. |

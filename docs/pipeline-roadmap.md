@@ -217,23 +217,48 @@ Done when GPU ms per moving frame and the time to a clean still have both droppe
 and stills match the earlier ones by eye apart from noise: the still is 5.2 s (phase 0) →
 1.6 s; the moving frame is DLSS-bound at 23 ms (input size Max) as in phase 0, its trace 9 ms.
 
-## 6. Deforming figures — M–L
+## 6. Deforming figures — done 2026-10-25
 
-What a dial drag and a bone drag cost. Measured 2026-10-24 (phase 1's `[fv-time] dial`): a dial
-step is 38–41 ms of `MorphSet::setMany` and 15 ms of `applyMesh` on the application thread, so the
-CPU, not the GPU, sets the 10–13 frames a second; split `setMany` before cutting anything.
+What a dial drag and a bone drag cost. Measured with the harness's `--drags` (a 12 s dial drag and
+a 12 s bone drag in each view, the deforming frame's timers, the held-pose frames kept) on the
+dressed figure at the scene camera (head and shoulders; the runs before 2026-10-25 measured a
+framed torso view through a camera race the harness now avoids, so phase 0's drag numbers are not
+directly comparable). Each step on its own against the run before it; frames compared at the
+run-to-run noise floor (held-pose frames differ by ~0.6/255 between identical builds).
 
-1. *Every material group is a full copy of its mesh*. First, because it multiplies every item
-   after it.
-2. *Vertex uploads stage whole buffers*, *Every reconcile re-skins and refits everything*.
-3. *BLAS refits run one at a time*, *Deforming BLASes are only ever refit*.
-4. *Previous positions are copied for every deforming primitive*, *Editable sessions never
-   compact*.
-5. *A dial step evaluates the whole formula graph on the render thread*: time it first.
-6. *Tangents that follow a shape dial*.
+- Step 0, the split: the dial step was the per-mesh morph flush (deltas and a full normal weld for
+  each of 13 meshes), not the formula graph (0.9 ms). The flush now runs its meshes side by side:
+  setMany 40 → 21 ms.
+- Step 1, *Every material group is a full copy of its mesh*: one vertex set per mesh, shared by its
+  groups' render primitives. Scene GPU memory 1084 → 923 MB, RSS −270 MB, the skin pass 8.1 → 2.4 ms.
+- Step 2, *Vertex uploads stage whole buffers*: the host uploads a mesh once per set and a sparse
+  upload stages only its runs. applyMesh 15 → 5 ms; raster dial 15.8 → 29.8 fps.
+- Step 3, *BLAS refits run one at a time*: batched. AS update 2.9 → 1.0 ms.
+- Step 4, the flush again: the full weld and a large target's deltas in parallel chunks, in the
+  serial order. setMany 20 → 11 ms; raster dial 25 → 41 fps, RTX dial 12 → 14, RTX bone 14.7 → 15.8.
+  *A dial step evaluates the whole formula graph*: not the cost; pose coalescing rejected (one
+  message a frame).
+- Step 5, *Every reconcile re-skins and refits everything*, *Previous positions are copied for
+  every deforming primitive*: a task whose inputs did not change is skipped, only written sets are
+  refit, previous positions are copied only under DLSS. the bone drag's reconcile 1.13 → 0.50 ms (Morph or Skin 0.32 → 0.16, AS update 0.84 → 0.33: the meshes the dragged bone does not reach are skipped); the dial drag unchanged, every mesh changing each step
+- Step 6, the GPU dForce solver: brought up by the dForce work of the same days (commits
+  `380afa5`, `ecdbf98`, `55c1486`; the Done rows *dForce GPU solver, brought up* and *Cloth on any
+  worn item*): it drapes as the CPU solver does at a third of the time a frame and is the default
+  build. What it still lacks is the entry *The GPU solver's gaps*. Every drape reaches the GPU
+  through the same morph → `applyMesh` → upload path a dial uses, so steps 1–4 sped it up too.
+- Left, with their entries: *Deforming BLASes are only ever refit* (the bone drag is hair-bound),
+  *Editable sessions never compact*, *Tangents that follow a shape dial*, and the new entry on the
+  dial step's remaining cost (the body's small targets add serially; `applyMesh` copies 1.7 M
+  vertices a frame).
+
+What needs your eye: a dial and a bone drag on the dressed figure in both views (seams between
+material groups, hair, no tearing: the groups now read one set of buffers and one tangent), and a
+dForce garment in settle and live mode.
 
 Done when the ms per frame of a dial drag and a bone drag on a dressed figure have dropped against
-phase 0, and GPU memory for the scene is lower.
+phase 0, and GPU memory for the scene is lower: a dial step 55 → 17 ms of application thread
+(setMany 40 → 11, applyMesh 15 → 5), the raster dial 15.8 → 41 frames a second at the scene camera,
+the deforming frame's reconcile 11.5 → 3.2 ms; scene GPU memory 1084 → 923 MB.
 
 ## 7. Loads and wears — M–L
 
