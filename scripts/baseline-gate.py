@@ -22,9 +22,10 @@ BASELINE = os.path.join(ROOT, "output", "baseline")
 # percentages and frame rates jump by one between identical runs). A key missing on either side is
 # skipped (a --quick run has fewer).
 MEASURES = [
-    ("raster.latency.medianMs", True, "Real-time input to frame, ms", 2),
-    ("rtx.latencyMoving.medianMs", True, "RTX moving input to frame, ms", 2),
-    ("rtx.latencyFromStill.medianMs", True, "RTX from a still, input to frame, ms", 2),
+    # latency is a median of 12 trials of 27-73 ms each: five runs of one Real-time path gave 39.6-48.6
+    ("raster.latency.medianMs", True, "Real-time input to frame, ms", 10),
+    ("rtx.latencyMoving.medianMs", True, "RTX moving input to frame, ms", 10),
+    ("rtx.latencyFromStill.medianMs", True, "RTX from a still, input to frame, ms", 10),
     ("raster.orbit.timers.GltfRenderer::onRender.median", True, "Real-time frame GPU, ms", 0.3),
     ("rtx.orbitMoving.timers.Frame.median", True, "RTX moving frame GPU, ms", 0.5),
     ("rtx.orbitMoving.timers.Path Trace (RTX).median", True, "RTX moving trace, ms", 0.5),
@@ -43,7 +44,10 @@ MEASURES = [
     ("startToFirstFrameS", True, "Start to first frame, s", 0.3),
     ("gpuEnd.usedMB", True, "GPU memory at the end, MB", 200),
 ]
-# saved frames compared when both runs have them (the still is the image gate; the moving frames are noisy)
+# Saved frames, gated when both runs have them (the moving frames are noisy and not saved for this).
+# raster.jpg only between runs that recorded `rasterFrameStale` false: before 2026-10-25 15:30 the
+# harness could save the RTX picture under that name (improvements.md, *The harness saved an RTX frame
+# as raster.jpg*), so an older run's raster.jpg says nothing.
 IMAGES = ["rtx-still.jpg", "raster.jpg"]
 
 
@@ -93,6 +97,15 @@ def main() -> int:
 
     failures = []
     rows = []
+    notes = []
+    # the harness reads the app's saved Render settings: runs made under other settings measure another thing
+    rs, bs = r.get("renderSettings") or {}, b.get("renderSettings") or {}
+    differ = sorted(k for k in set(rs) | set(bs) if rs.get(k) != bs.get(k))
+    if differ:
+        notes.append("Render settings differ, so the measures they drive are not comparable: "
+                     + ", ".join(f"{k} {bs.get(k)} -> {rs.get(k)}" for k in differ))
+    if r.get("size") != b.get("size") or (r.get("cameraTopic") or {}).get("focalLength") != (b.get("cameraTopic") or {}).get("focalLength"):
+        notes.append("the frame size or the camera differs (another --view?): compare runs of the same view")
     for key, lower, label, least in MEASURES:
         x, y = get(r, key), get(b, key)
         if x is None or y is None or y == 0:
@@ -106,6 +119,9 @@ def main() -> int:
         a_path, b_path = os.path.join(run, name), os.path.join(base, name)
         if not (os.path.isfile(a_path) and os.path.isfile(b_path)):
             continue
+        if name == "raster.jpg" and not (r.get("rasterFrameStale") is False and b.get("rasterFrameStale") is False):
+            notes.append("raster.jpg not compared: a run from before the harness checked its Real-time frame (2026-10-25), or one that saved a stale frame")
+            continue
         try:
             d = pooled_difference(a_path, b_path)
         except ImportError:
@@ -115,7 +131,7 @@ def main() -> int:
             rows.append((f"{name} (sizes differ)", 0, 0, 0, False))
             continue
         mean, worst = d
-        worse = name == "rtx-still.jpg" and mean > args.image
+        worse = mean > args.image
         rows.append((f"{name} pooled difference /255 (worst cell {worst:.1f})", 0, mean, 0, worse))
         if worse:
             failures.append(f"{name}: pooled difference {mean:.2f}/255 over {args.image}")
@@ -129,6 +145,8 @@ def main() -> int:
                 print(f"{mark} {label.ljust(width)}  {y:9.3g} -> {x:9.3g}  {change:+6.1%}")
             else:
                 print(f"{mark} {label.ljust(width)}  {x:9.3g}")
+    for note in notes:
+        print(note)
     if failures:
         print(f"\n{len(failures)} regression(s) beyond the noise")
         return 1

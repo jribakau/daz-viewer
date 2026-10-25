@@ -315,8 +315,10 @@ numbers: tangents in `buildGltf` (6–24 ms a load now), the composer's buffer c
 the hair's `wearBase` hop (20–100 ms of waiting for the previous compose; the parse could start before
 it), compose reuse for an unchanged figure (one-figure scene: nothing to reuse), an incremental wear.
 
-Caveats of the runs: the phase 6 reference `20261025-105116-p6-full-frame` has a different scene
-(2010 morphs; 2097 since), so its raster differs by 2.5/255 while step 0's is identical to the end's;
+Caveats of the runs: the phase 6 reference `20261025-105116-p6-full-frame` saved an RTX frame as
+its `raster.jpg` (a harness race, improvements.md *The harness saved an RTX frame as raster.jpg*), so
+its raster differs by 2.5/255 while step 0's is identical to the end's; its scene also differs (2010
+morphs; 2097 since);
 the app's Render settings changed mid-phase (Refine off), hence the pin; and the still's GPU frame
 went 10.9 → 20.5 ms in the exes built after 13:46 while "Path Trace (RTX)" stayed at 10.5: that
 came with the renderer's DLSS commit 7d203a8 (another session), not with this phase, and is open.

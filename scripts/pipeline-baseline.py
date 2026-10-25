@@ -519,6 +519,46 @@ def save_frame(r, path):
         path.write_bytes(data)
 
 
+def settle_after(r, t0, quiet_s, timeout, reference=None):
+    """After a command sent at t0: the first frame after it (with `reference`, the first whose picture
+    differs from it), then quiet_s without frames. None on a timeout, logged.
+
+    wait_quiet alone settles on the silence before the command: a converged view sends nothing, so
+    after a mode switch it returned at once and the frame saved was whatever came first, which on
+    2026-10-25 was the old RTX picture four runs out of about twenty (see improvements.md, *The harness
+    saved an RTX frame as raster.jpg*)."""
+    end = time.perf_counter() + timeout
+    arrived = r.wait_new_image_after(t0, reference, timeout) if reference is not None else r.wait_frame_after(t0, timeout)
+    if arrived is None:
+        log(f"no {'new picture' if reference is not None else 'frame'} within {timeout} s of the command")
+        return None
+    last = r.wait_quiet(quiet_s, max(0.1, end - time.perf_counter()))
+    if last is None:
+        log(f"the view did not settle within {timeout} s of the command")
+    return last
+
+
+def switch_to_raster(r):
+    """render.mode raster as the app sends it, alone, and the first raster picture settled.
+
+    The app leaves RTX with the mode alone (native.svelte.ts setMode; RtxQuality sends nothing on the
+    way out), and the stream is at the host's 92 / 4:2:0 when this runs (main.cpp's defaults; the RTX
+    sections come after). Sending streamQuality and streamFullChroma right after the switch, as this
+    script did, made the stream send the old RTX picture first and the raster frame a draw later,
+    sometimes over a second later. Returns whether the picture changed from the one before."""
+    with r.stream_lock:
+        before = r.last_jpeg
+    t0 = time.perf_counter()
+    r.cmd("render.mode", {"mode": "raster"})
+    settled = settle_after(r, t0, 1.0, 20, reference=before)
+    with r.stream_lock:
+        now = r.last_jpeg
+    stale = before is not None and now is not None and float(np.abs(pooled(now) - pooled(before)).mean()) <= 0.3
+    if stale:
+        log("WARNING: the Real-time frame is the picture from before the switch")
+    return settled is not None and not stale
+
+
 class QuickDone(Exception):
     """--quick: the RTX measurements that matter for a per-ray change are in."""
 
@@ -692,8 +732,9 @@ def main():
         r.wait_quiet(1.0, 30)
         if args.view == "scene":
             cam = scene["camera"]
+            t_goto = time.perf_counter()
             r.cmd("camera.goto", {"position": cam["position"], "target": cam["target"], "focalLength": cam["focalLength"]})
-            r.wait_quiet(1.0, 30)
+            settle_after(r, t_goto, 1.0, 30)
         time.sleep(1)
         results["cameraTopic"] = r.topic("camera")
         log("camera", json.dumps(results["cameraTopic"])[:200])
@@ -771,9 +812,9 @@ def main():
             for view in ("raster", "rtx"):
                 if (view == "raster" and args.skip_raster) or (view == "rtx" and args.skip_rtx):
                     continue
+                t_switch = time.perf_counter()
                 if view == "raster":
-                    r.cmd("render.mode", {"mode": "raster"})
-                    r.params({"streamQuality": 92, "streamFullChroma": False})
+                    results["rasterFrameStale"] = not switch_to_raster(r)
                     timers = RASTER_DRAG_TIMERS
                 else:
                     r.cmd("render.mode", {"mode": "rtx", "skin": settings.get("rtxSkinMode", "volume")})
@@ -784,7 +825,7 @@ def main():
                         except Exception as e:
                             log("optional parameter", k, e)
                     timers = RTX_DRAG_TIMERS
-                r.wait_quiet(1.0, 60)
+                    settle_after(r, t_switch, 1.0, 60)
                 save_frame(r, out / f"{view}.jpg")
                 # seven timers at ten frames each take about eight seconds of a 12 fps drag
                 res = {"drags": drags(r, ps, timers, seconds=12.0, frames=10, hold=view)}
@@ -796,9 +837,7 @@ def main():
 
         # --- Real-time
         if not args.skip_raster:
-            r.cmd("render.mode", {"mode": "raster"})
-            r.params({"streamQuality": 92, "streamFullChroma": False})
-            r.wait_quiet(1.0, 20)
+            results["rasterFrameStale"] = not switch_to_raster(r)
             save_frame(r, out / "raster.jpg")
             res = {"idle": sample_stats(r, ps, 4)}
             res["orbit"] = measure_while(r, ps, orbit_driver(r, size, args.orbit_seconds), RASTER_TIMERS, args.orbit_seconds)
