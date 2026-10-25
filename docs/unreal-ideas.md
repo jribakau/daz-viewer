@@ -1,0 +1,440 @@
+# Ideas from Unreal Engine's renderer
+
+Candidate techniques for the renderer (`native/vk_gltf_renderer`), found by reading Unreal Engine
+5.8.4's renderer (the 5.8.4 release, at `F:\Games\Projects\UnrealEngine`) against ours on
+2026-10-25. Eight readers each took one area (path tracer core, skin, eyes and other materials,
+hair, real-time lighting, post-processing, temporal reconstruction, engine infrastructure). For
+each idea, a second reader opened the cited code in both trees and kept it only if Unreal really
+does it, we really don't, and it pays for a DAZ figure viewer.
+
+**Nothing here is measured** unless it says so. Each idea says how to check it: a render test in
+`tests/render/`, `scripts/pipeline-baseline.py --quick` with `scripts/baseline-gate.py`, or a
+side-by-side for your eye. An entry taken up moves to [improvements.md](improvements.md), the
+backlog; [pipeline-roadmap.md](pipeline-roadmap.md) is the order work is done in. Code is
+referenced by symbol. Unreal paths are relative to `Engine/`, ours to `native/vk_gltf_renderer/`
+(`nvshaders/` is `native/nvpro_core2/nvshaders/`) unless they start with `src-tauri/` or `src/lib/`.
+
+Effort: **S** = hours, **M** = a day or two, **L** = multi-day.
+
+---
+
+## Done from this review (2026-10-25)
+
+The review found four bugs, and checking the fix found a fifth. All are fixed with render tests. Details
+and numbers are in improvements.md's Done table.
+
+- **A walk's diffuse exit divided out the wrong albedo**: that of the surface reached, not the medium
+  walked in (the back of a lash card gave the 0.05 floor, a speck twenty times its colour).
+- **The walk's scatter budget was per path**, not per walk.
+- **Hair lobe probabilities did not sum to 1** (`hairOrders`), biasing coloured hair.
+- **Depth of field focused on a sphere**, not a plane.
+- **The aperture disc was tilted on any turned camera** (the view matrix read transposed in
+  `samplePixel`; upstream's code).
+
+---
+
+## Ranked picks
+
+Ordered by what they give a DAZ figure for their effort. 1 and 2 are the cheapest wins for the eyes:
+an RTX close-up on 2026-10-25 (Refined, Volume skin) shows the corneas with almost no catchlight,
+where Iray shows the key light in each.
+
+### 1. Clamp each indirect contribution on its own; track path roughness by the lobe sampled — S
+
+- **Unreal:** `Shaders/Private/PathTracing/PathTracingCore.ush`, `FPathState::AccumulateRadiance`,
+  scales each contribution by `Max / max(Max, maxChannel)`, keeping its colour. In the camera kernel
+  (`PathTracing.usf`), first-vertex direct light, both its light sample and its BSDF ray, is never
+  clamped; every later bounce is clamped per contribution to `MaxPathIntensity`. Path roughness is
+  `max(previous, sample roughness)`, a Lambert sample counting as 1 (`Material/PathTracingLambert.ush`),
+  and `AdjustMaterialRoughness` (`PathTracingMaterialHitShader.usf`) widens every later lobe to it. A
+  subsurface walk under a camera-visible surface leaves path roughness alone, so it stays "direct".
+- **Ours:** `samplePixel` (`shaders/gltf_pathtrace.slang`) scales the whole path once its RGB mean
+  passes `fireflyClampThreshold` (`fireflyClampStill` in a still); the host sends 16/exposure and four
+  times that (`src/fv_lighting.cpp`). One outlier on a path scales down its direct light too: a tight
+  clamp dulls the cornea and lip catchlights, a loose one speckles the skin. `pt.maxRoughness`
+  takes the material's roughness whichever lobe was sampled, so a diffuse bounce off skin leaves the
+  next glossy hit only lightly regularised.
+- **Change:**
+  - Keep a perceptual `pathRoughness` and a `prefixRoughness` in `PathTracerState`
+    (`shaders/pathtrace_functions.h.slang`). After `bsdfSample`, set the path roughness to 1 for a
+    diffuse or volume event and to sqrt(alpha) for a glossy one; leave it for an impulse.
+  - Route every radiance add through one `accumulate(pt, c)` that clamps by max channel only when
+    the prefix roughness is above about 0.1. The adds are: environment and sun disc, emission, NEE,
+    and `volumeScatterNEE` (a site only when the diffuse exit is off).
+  - Keep the whole-path clamp as a high safety cap only.
+  - Prefix roughness instead of Unreal's bounce index is our own variant. It keeps camera → cornea →
+    iris "direct", and an NEE sample and its BSDF-hit MIS partner always get the same treatment.
+  - **Decide the walk case explicitly.** With the diffuse exit, all of the skin's light is NEE at the
+    exit; if the walk set path roughness to 1, the tightened clamp would land on the skin's main light
+    and darken it. As in Unreal, a walk entered from a direct vertex stays direct until it leaves.
+  - Recalibrate the host's clamps (`fv_lighting.cpp`). Max channel cuts harder than the RGB mean, so
+    the old numbers don't carry over.
+  - Widen `betaM` by the path roughness after `makeHairHit`: fibre ribbons skip the clamp today.
+- **Effect:** catchlights at full brightness in DLSS frames and stills; the indirect clamp can tighten
+  towards the 4/exposure that removed volume-skin speckle; diffuse-then-specular fireflies go.
+- **Check:** the skin's brightness pooled (not only speckle) with the gate; a face close-up.
+
+### 2. Evaluate every lobe for direct light — S for punctual lights, M for the full mixture
+
+- **Unreal:** `Shaders/Private/MonteCarlo.ush` `AddLobeWithMIS`, with `LobeSelectionCdf`
+  (`Material/PathTracingMaterialCommon.ush`): evaluating a material returns the sum of its lobes with
+  the mixture pdf. `Material/PathTracingEye.ush` and `PathTracingSubstrate.ush` evaluate every lobe on
+  every light sample.
+- **Ours:** `bsdfEvaluateCore` (`nvshaders/bsdf_functions.h.slang`) picks one lobe with `findLobe`
+  and evaluates it alone. A DAZ cornea (transmission 1, IOR 1.376) picks transmission 97.5% of the
+  time, and that lobe gives nothing for a light on the viewer's side: a point light's catchlight
+  appears in about 1 light sample in 40, at 40 times its value, which is what the clamp then cuts.
+  Skin's specular behaves the same way.
+- **Change:**
+  - **Phase 0 (S):** in the path tracer's NEE, when the light sample's pdf is `DIRAC`, use the
+    weighted sum over all lobes. This is unbiased alone: a delta light never uses the BSDF pdf.
+  - **Phase 1 (M):** for environment and emitter MIS, switch `bsdfEvaluate` and `bsdfSample`
+    (`pt.lastSamplePdf`) to the mixture pdf together, with the selection weights as the mixture
+    weights so the mean is unchanged. Changing one side alone biases the pair. Keep `xi.z` for the
+    dispersion wavelength.
+  - Keep the old path behind a parameter (`ptFullLobeEval`) for A/B.
+- **Effect:** a steady, correctly bright catchlight in every one-sample DLSS frame instead of a rare
+  outlier; less variance on eyes, lips and glossy cloth in stills. The converged image does not change.
+- **Check:** a render test with a glossy sphere under a point light (the one-sample frame's mean equals
+  the converged one, and its variance drops); a face close-up.
+
+### 3. Walk only on sharp paths — S
+
+- **Unreal:** `PathTracingCore.ush`: `bSimplifySSS = PathRoughness >= 0.15` calls `RemoveMaterialSSS`
+  (`Material/PathTracingMaterialSampling.ush`), which turns the walk into a plain diffuse lobe after
+  any rough bounce. `ProcessSubsurfaceRandomWalk` also has its own bounce budget per walk, which we now
+  match.
+- **Ours:** the walk runs on every hit of the skin's transmission lobe, however rough the path
+  before it.
+- **Change:** pass `simplify = ePtScatterAsThin || pathRoughness >= 0.15` (from pick 1, read before
+  it is updated) to `evaluateMaterial` and to the `previewThin` test at the transmission toggle.
+  - Don't gate on `maxRoughness`: the skin's own alpha is about 0.1–0.25, so skin-to-skin bounces would
+    still walk.
+  - Skip a density gate: DAZ skin's mean free paths, about 0.7–1.3 mm, would never trip one.
+- **Effect:** fewer, cheaper secondary walks in a still; skin-to-skin bounce light from the diffuse
+  lobe instead.
+- **Check:** the still's path trace with `--quick`; the still's image within the noise.
+
+### 4. Denoiser guides — S + S
+
+- **Unreal:** `Shaders/Private/PathTracing/PathTracingCommon.ush` `DenoiserAOVWeight` and
+  `DenoiserRoughnessWeight` (0.10 → 0.15), and `AccumulateAlbedoNormal`
+  (`Material/PathTracingMaterialSampling.ush`), build the albedo and normal guides as integrals along
+  the path, weighted by throughput until the path roughness passes 0.15, so smooth glass and corneas
+  pass on the surface seen through them. `ComputeDiffuseAlbedo` and `ComputeF0` split the albedo by
+  metalness. NVIDIA's DLSS-RR integration guide asks for the same: sky albedo 0.5, linear roughness,
+  `EnvBRDFApprox2(F0, r², NdotV)` for specular albedo.
+- **Ours:** `gltf_pathtrace.slang` writes the DLSS guides with the base colour as albedo (metallic
+  ignored), a specular albedo from a dielectric F0 only (no metal tint, no `specular` weight, no
+  clearcoat, though DAZ skin's top lobe *is* the clearcoat), GGX alpha as roughness, and sky albedo 0.
+  For OptiX, the clear-glass guide is gated off by `!ePtDenoiserGuides`, so the cornea and the eye's
+  moisture give a white, smooth guide over the iris.
+- **Change (DLSS-RR):**
+  - Roughness: `sqrt(alpha.x)`. Keep alpha as `EnvBRDFApprox2`'s argument.
+  - Specular: `F0 = lerp(F0_dielectric · specular, base, metallic)`, plus a clearcoat term at 0.04.
+  - Diffuse: `base · (1 − metallic)`. Don't subtract transmission for skin: lowering skin's
+    transmission (up to 0.95) would give RR a near-black albedo.
+  - Write 0.5 to `eDlssAlbedo` on a primary miss.
+- **Change (OptiX):**
+  - Gate on `!ePtUseDlss` at run time inside the DLSS variant, which also traces the accumulation's
+    frames.
+  - Accumulate throughput-weighted guides with Unreal's weights (roughness from alpha, read before
+    it is overwritten). Scatter, volume and hair materials keep their base colour at every hit.
+- **Effect:** steadier skin sheen and metal highlights under RR while orbiting, less boil at the sky's
+  edge; the iris pattern and limbal ring survive the hand-off's early denoises, as do glasses and
+  jewellery. No frame cost.
+- **Check:** A/B with the guide overlay. The DLSS shader is embedded in the exe: rebuild, don't reload.
+
+### 5. An exposure change keeps the still — S
+
+- **Unreal:** `Source/Runtime/Renderer/Private/PathTracing.cpp` `IsExposureDifferentEnough`
+  (`Max > 16 · Min`) keeps an accumulation's base exposure across smaller changes.
+- **Ours:** the host resends both clamps on every exposure change (`fv_lighting.cpp`,
+  `rendererParams`); ACES divides exposure by 0.6, so changing the tone curve counts as one too. Both
+  clamps reset the accumulation (`renderer_pathtracer.cpp`), so each slider tick costs a new hand-off,
+  accumulation and denoises, about 2 s.
+- **Change:**
+  - An accumulation's frames use `fireflyClampStill` whenever it is above zero, so `ptFireflyClamp`
+    can drop its reset and keep being sent; DLSS frames stay exact.
+  - Resend `ptFireflyClampStill` only when exposure leaves a 4× band around the value it was set
+    for. Inside that band, 64 display units become 16–256, white under every curve.
+  - Add a `test_fv_lighting` case, and a harness check that `converged` stays true across an exposure
+    change.
+- **Effect:** exposure and tone-curve edits on a converged RTX still are instant.
+
+### 6. Hair: Unreal's cheaper fibre evaluation, then the fibre model on DAZ cards — M
+
+The lobe probability bug is fixed. What remains:
+
+- **Unreal:** `Material/PathTracingHair.ush`:
+  - a rational fit for `LogI0`, a stable `Mp`, closed-form `TrimmedLogistic` and
+    `SampleTrimmedLogistic`;
+  - one `h` per hit (0 on cards, through `SetHairPrimitiveUV(0.5)` in `PathTracingMaterialHitShader.usf`);
+  - one weight function for the lobe CDF.
+
+  Cards get the same fibre model, with absorption from the textured colour by Chiang's fit
+  (`HairShadingCommon.ush` `HairColorToAbsorption`).
+- **Ours:** `shaders/hair_bsdf.h.slang` evaluates a fibre 8 times per vertex (`hairMarginal`'s four
+  offsets, in evaluate and in sample). DAZ cards, most hair, are GGX, usually isotropic (16 of 19 hair
+  files write Glossy Anisotropy 0), with the translucency baked into the colour (`figure/materials`,
+  `hairTranslucency`). The DLSS guides are written before `makeHairHit`, so RR gets a GGX description
+  of a fibre.
+- **Change:**
+  - **(a)** One `h` per vertex, shared by NEE, the sample and `lastSamplePdf`: 0 on cards, or the
+    alpha-hash cell under `ePtUseDlss` so it adds no shimmer. Port the fits, and precompute the
+    variances and tilt in `gltf_material_cache.cpp`.
+  - **(b)** Emit `FV_materials_hair` for every card material, with absorption from the base colour by
+    `HairColorToAbsorption`.
+    - Clamp the colour to [0.02, 0.98], or take it from a blurred mip: painted root shading inverts
+      to a huge sigma.
+    - The strand direction is the anisotropy rotation ±90°, falling back to UV v.
+  - **(c)** Guides that describe the fibre: base colour as albedo, a small achromatic specular for the
+    R lobe, roughness from beta_m.
+- **Effect:** about 4–8 times less shading work per hair bounce (most for opaque ribbons; on cards the
+  any-hit still dominates); then a white primary highlight, a tinted secondary band and back-lit TT on
+  most DAZ hair.
+- **Check:** a white-furnace hair test; against Iray renders of the same hair.
+
+### 7. Shading-normal clip and bump-terminator softening — S
+
+- **Unreal:** `Shaders/Private/PathTracing/PathTracingCommon.ush` `AdjustShadingNormal` (iq's
+  "don't flip") on the specular normal only (`PathTracingSubstrate.ush`); `ShadowTerminatorTerm`
+  (`Material/PathTracingMaterialCommon.ush`; Conty et al. 2019, `G = 2 / (1 + sqrt(1 + α² tan² θ_i))`
+  with `α² = saturate(0.125 · tan² ∠(N_bump, N_smooth))`) on diffuse and fuzz, against the smooth
+  normal.
+- **Ours:** `gltf_material_eval.h.slang` builds `pbrMat.N` from the normal map and the detail layer
+  with no clip, and `pbrMat.Ng` is never used for it. `get_hit.h.slang` clips only the smooth normal,
+  before normal mapping (its offset fixes the smooth-normal terminator, not the bump one).
+  `brdf_ggx_smith_sample` absorbs when the direction falls below the shading normal.
+- **Change:**
+  - Add a clipped specular normal to `PbrMaterial` and use it in the GGX, clearcoat and sheen code.
+  - Multiply the terminator term into `brdf_diffuse_eval` and its sampler, and into the thin-scatter
+    diffuse.
+  - In the raster, add the terminator term only.
+- **Effect:** no dark rims or black pixels at normal-mapped silhouettes (cheeks, nose, shoulders),
+  which DLSS smears today; softer key-light terminators on pore-mapped skin and woven cloth.
+
+### 8. Aperture blades — about a day
+
+- **Unreal:** the path tracer has none; the raster DOF's bokeh model does (`DiaphragmDOFUtils.cpp`
+  `FBokehModel::Compile`, `Shaders/Private/DiaphragmDOF/DOFBokehLUT.usf`
+  `ComputeCocRadiusToBokehEdgeFactor`).
+- **Ours:** a round aperture (`samplePixel`). Plane focus is done (above).
+- **Change:**
+  - Sample straight blades exactly: pick a wedge, then a uniform point in its triangle.
+  - For rounded blades, use rejection against Unreal's edge function, capped at 8 tries, never falling
+    back to a point outside the shape.
+  - Carry `bladeCount` and `bladeRotation` through the push constants (`shaders/shaderio.h`), `Lens`
+    (`src/fv_view.hpp`) and `camera.set`.
+- **Effect:** polygonal bokeh on HDRI highlights and catchlights.
+
+### 9. Real-time view: shadows for every light, and occlusion of the environment — M
+
+- **Unreal:**
+  - GTAO: `Shaders/Private/PostProcessAmbientOcclusion.usf`.
+  - AO applied per lobe: `AOMultiBounce` on diffuse (`DeferredShadingCommon.ush`),
+    `GetSpecularOcclusion` on specular (`ReflectionEnvironmentShared.ush`).
+  - Ray-traced visibility: `RayTracing/RayTracingOcclusionRGS.usf` and
+    `RayTracingAmbientOcclusionRGS.usf`.
+- **Ours:** `gltf_raster.slang` multiplies the whole IBL by the material's occlusion and nothing else;
+  only one directional light casts a shadow (the shadow map), so point and spot lights shadow nothing.
+  The TLAS is kept valid and refit in raster mode, and ray query is enabled.
+- **Change:**
+  - Bind the TLAS in the raster. In `lightShadow`, trace one or more ray-query shadow rays per light
+    towards a point on its sphere (`GltfLight.radius`) or the sun's disc, through the path tracer's
+    opacity any-hit so hair casts.
+  - Add short cosine AO rays: about 0.3 m on the figure, about 1 m from `fragmentGroundMain` for the
+    floor.
+  - Apply AO per lobe in an `evalKhronosIBL` overload (`nvshaders/pbr_ibl_eval.h.slang`).
+  - The raster draws once when the view settles, so that frame can afford 8–16 rays. While moving,
+    use 1–2 rays with a bilateral filter, or a half-resolution GTAO pass.
+- **Effect:** the largest change to the preview: contact darkening and grounding under an HDRI,
+  shadows from added lights with penumbrae that match RTX, hair occluding the scalp.
+
+### 10. Pick lights per shading point, with the environment as one light — M
+
+Builds on improvements.md's open entry on uniformly picked punctual lights. Phase 5 skipped it
+because the scenes light with the sun and the environment; that is where it pays, since on the shadow
+side half of all light samples go to a sun below the horizon.
+
+- **Unreal:** `Light/PathTracingLightSampling.ush` `InitLightPickingCdf` / `SelectLight` over each
+  light's estimate:
+  - point and spot (`PathTracingPointLight.ush`): luminance × falloff / d² × spot;
+  - directional: luminance;
+  - sky (`RayTracing/RayTracingSkyLightCommon.ush` `SkyLight_Estimate`): 4π × mean.
+
+  The pick probability goes into the power-heuristic MIS on both sides. Unreal does no horizon culling.
+- **Ours:** `getDirectLightingTechniqueProbabilities` (`pathtrace_functions.h.slang`) is a fixed
+  50/50 between environment and lights; `sampleLights` picks uniformly and discards a light below the
+  horizon after picking it. All MIS uses the balance heuristic.
+- **Change:**
+  - Weights for the punctual lights plus the environment and the sun.
+  - Horizon culling with a tolerance for the light's radius (our addition; nearly free at 2–6 lights).
+    Exempt lights seen from both sides and volume samples.
+  - The environment's estimate is its integral times intensity (`createEnvironmentAccel` in
+    `nvvk/hdr_ibl.cpp`), in the same channel measure as the lights.
+  - Carry the vertex's pick probabilities in `PathTracerState`, since our BSDF-hit MIS runs on the
+    next bounce. Unreal's overflow-safe power heuristic.
+  - Fall back to uniform above about 16 lights. Run a furnace test, and recheck the shadow catcher.
+- **Effect:** about 1/√2 the noise on shadow sides lit by the environment (under the chin, in folds)
+  in a sun and environment scene, at one sample and in the still; dim fills stop taking the key's share.
+
+---
+
+## Also worth doing
+
+**Path tracer**
+- **MIS compensation for the environment** (M, after pick 10): `PathTracingSkylightMISCompensation.usf`,
+  a second alias table of `max(pdf − mean, 0)` for the MIS side (`hdr_ibl.cpp`, `env_aliasmap.cpp`);
+  `volumeScatterNEE` and `handleShadowCatcher` keep the full one. Moderate on studio maps, near nothing
+  on sun HDRIs.
+- **Owen-scrambled Sobol for the accumulation's frames** (M): `Utilities/PathTracingRandomSequence.ush`.
+  Keep it apart from `seed`, which the opacity test, the walk and Russian roulette consume a variable
+  number of times, and advance it only at fixed points. DLSS frames keep PCG. Gains on edges, DOF and
+  environment-lit cloth, little on skin and hair; measure RMSE against a reference before keeping it.
+- **Bounded VNDF sampling** (S): `MonteCarlo.ush` `ImportanceSampleVisibleGGX` / `VisibleGGXPDF` in
+  place of `hvd_ggx_sample_vndf`, with the matching pdf in `brdf_ggx_smith_eval`. Variance only, mostly
+  rough metal.
+- **Albedo-based lobe weights and Fresnel at VoH inside the GGX lobe** (M, after pick 2's mixture):
+  `ShadingEnergyConservation.ush` `GGXEnergyLookup`. The raster's punctual path already uses Schlick at
+  VoH (`nvshaders/pbr_direct_eval.h.slang`), so RTX is the odd one out on rim Fresnel. Keep
+  multiple-scattering compensation off by default, for Iray parity.
+
+**Skin**
+- **Walk rays see only the body's shell** (S–M): Unreal's `TraceSSSProbeRay` with
+  `PATHTRACER_MASK_SSS_RANDOM_WALK`. Mask by body-mesh membership, not "has scatter" (nails and teeth
+  are thin scatter on the body). Removes false exits on lashes, brows, geografts and cloth inside the
+  skin. Today such an exit is no longer bright, but it still ends the walk early.
+- **Diffuse entry** (S): `PathTracingCore.ush` `GetMaterialSSSInfo`. Move the volumetric transmission's
+  share into the diffuse-transmission lobe, which matches Iray's translucency, and drop the 0.95 cap in
+  `figure/materials`.
+- **Dwivedi-guided walk** (M–L): `ComputeDwivediScale`, `SampleGuidedSpectralTransmittance`,
+  `SampleDwivediPhaseFunction`. The two reviewers disagreed. Do it only after improvements.md's "The
+  volume walk and the thin preview look alike on Mirel" shows the walk matters (a back-lit ear or
+  nostril); guide only when |g| < 0.25, with a slab furnace test.
+- **Internal reflection at the boundary** (M, after the above): `SSS_USE_TIR`. The exit divisor must
+  become the inverse of the Hyperion fit at Iray's albedo, or front-lit skin darkens.
+- **Real-time skin** (M–L): a pre-integrated Burley lookup by curvature (`SSProfilePreIntegratedMobile.usf`,
+  `ShadingModels.ush`). Helps punctual-light diffuse only.
+
+**Hair**
+- **Fibre transmittance on shadow rays** (M, a look option only): the A_front^n of
+  `HairStrandsDeepTransmittanceDualScattering.ush`. Unreal never traces it and keeps hair opaque in
+  its path tracer. It counts the next fibre's TT twice, so it is biased; measure the extra any-hit cost.
+- **Real-time card hair** (M, after pick 6): `HairBsdf.ush` `HairShading` with
+  `KajiyaKayDiffuseAttenuation`, without the lookup tables or dual scattering at first.
+- **Blended hair writes depth for clear texels** (S): `renderBlendOnly`. Two passes instead: alpha-test
+  at about 0.9 with depth writes, then blend without.
+- **A deep opacity map for the sun** (M): `HairStrandsDeepShadowCommon.ush` `ComputeHairCount`.
+
+**Real-time lighting**
+- **Diffuse transmission culled for the sun** (S, a bug): `nvshaders/light_contrib.h.slang` returns
+  nothing for a directional light behind the surface, so the raster skin's sun transmission never
+  runs. Use the path tracer's `cullNormal` rule.
+- **Transmission through the shadow map's thickness** (S, after that): `ShadowFilteringCommon.ush`
+  `CalculateShadowVisibilityTransmittanceFactor`, `TransmissionThickness.ush`. Use σ_a or σ_tr, not σ_t
+  (about 0 through skin), and clamp the optical depth as Unreal does.
+- **Sphere-light size** (S): `BRDF.ush` `SphereMaxNoH`, `ShadingModels.ush` `New_a2` /
+  `EnergyNormalization`, `CapsuleLight.ush` `SphereHorizonCosWrap`, in
+  `_bsdfEvaluatePunctualKhronosCore`. Keep the original alpha in D and multiply by a²/a′²; widening D
+  too dims the highlight twice. Relax the directional cull to `NoL > −sinA`.
+- **PCSS receiver-plane bias and an umbra early-out** (S): `ShadowPercentageCloserFiltering.ush`
+  `DirectionalPCSS`. Take the derivatives at the top of the fragment shaders: `sunShadow` runs in
+  divergent control flow.
+- **Shadow-fit bounds from the current node matrices** (S): `Scene::getSceneBounds` is cached at load.
+  Keep it for the path tracer and compute separate bounds for `fillShadowAndGround`.
+- **Rect lights** (L): builds on improvements.md's "Area lights". LTC in the raster
+  (`RectLight.ush` `RectApproxLTC`, Heitz's tables), `SampleApproxProjectionSphericalRect` in RTX from
+  the start.
+
+**Post**
+- **Local exposure** (M): exposure fusion (`PostProcessLocalExposure.usf` `FusionSetupCS` /
+  `FusionBlendCS`) suits stills and avoids silhouette halos; the bilateral grid
+  (`PostProcessHistogram.usf`) is the other option. Needs UI; check against the firefly clamp's
+  "white anyway" assumption.
+- **Unreal's parametric filmic curve** (S): `TonemapCommon.ush` `FilmToneMap` with the gamut parts of
+  `PostProcessCombineLUTs.usf`. Checked offline: 16 maps to 1.01, so the clamp's assumption holds. The
+  gain is toe and shoulder handles and the red roll-off.
+- **Energy-conserving bloom for stills** (M): a mip chain with the (1−k)/k split of
+  `BloomFinalizeApplyConstants.usf`, faded in with the hand-off.
+- **Sharpening masked by HDR** (S): `PostProcessTonemap.usf` `USE_SHARPEN`, weighted by the hand-off.
+
+**Performance and infrastructure**
+- **Prewarm the RTX pipeline in the background** (S): `PathTracing.cpp` `PreparePathTracingRTPSO`.
+  After a load or a wear, with the post-load `makeVariantKey`, into the shared pipeline cache. The
+  raster pipelines too.
+- **Rebuild deforming BLASes at the hand-off** (S, measure first): `RayTracingDynamicGeometryUpdateManager.cpp`.
+  Rebuild every refit BLAS in place when the hand-off's delay starts (`dlssHandoffDelayPending`). The
+  triangles are the same, so the accumulation needs no reset.
+- **GPU normals and tangents** (M): `RecomputeTangentsPerTrianglePass.usf` / `PerVertexPass.usf`,
+  before skinning. Closes improvements.md's "Tangents that follow a shape dial". The CPU weld still runs
+  before the collider, export and dForce.
+- **Up to 8 skin influences** (S–M): `refineInfluences` already caps at 8; 8 × (uint16, unorm16) is the
+  same 32 bytes per vertex as today. Count the weight now dropped first, and weigh it against the
+  dual-quaternion half of the skinning entry.
+
+---
+
+## Where we're level or ahead
+
+- **Interactive path tracing:**
+  - DLSS-RR while moving, then an OptiX-denoised accumulation with a cross-fade.
+  - Unreal's viewport shows a raw accumulation and denoises only the final sample; its
+    spatial-temporal denoiser is offline, for Movie Render Queue.
+- **Motion vectors**, exact per hit, including skinned, morphed and host-uploaded meshes and sky
+  rotation. Unreal's path tracer emits none.
+- **Light sampling:**
+  - emissive triangles get light sampling with an alias table and MIS; Unreal has none;
+  - environment sampling is an O(1) alias table, against Unreal's mip descent;
+  - the camera sky is separate from the lighting, with MIS for the sun's disc.
+- **The volume walk**: traced only to the sampled distance, hero-channel spectral MIS, the diffuse exit
+  with albedo inversion. This is Unreal's family of estimators.
+- **Eyes**: `ePtShadowTransmission` lights a real iris through separate cornea and moisture meshes;
+  Unreal fakes it on one shell.
+- **Hair**: a four-offset near-field Chiang model with root and tip absorption and exact Fresnel, a
+  DLSS-stable alpha hash, opacity micromaps (Unreal 5.8 has none).
+- **Regularisation in place**: path-roughness clamping (`pt.maxRoughness`), SER, NaN drop, a Gaussian
+  pixel filter like Unreal's default, first-hit shadow rays, the clear-glass guide.
+- **Raster**:
+  - PCSS whose softness comes from the same angular size RTX samples;
+  - a texel-snapped shadow fit, IES;
+  - Fdez-Agüera IBL, AgX and Khronos Neutral;
+  - a triangular-dither R2 sequence (better than Unreal's).
+- **Plumbing**: batched refits, skipped skin and morph tasks, TLAS refit, render-on-demand pacing,
+  refusing a frame size the GPU can't hold.
+
+## Looked at and dropped
+
+- **Per-pixel adaptive sampling and early stop** (`PathTracingBuildAdaptiveError.usf`): experimental
+  and off by default in Unreal; the still is OptiX-denoised and dark hair would stop early. Only a
+  global stop test is worth anything.
+- **A per-pixel hand-off driven by variance**: the variance is 0 at one sample, the denoised image only
+  refreshes at doublings, and a patchy wipe would replace a fade nobody complained about.
+- **Two-roughness "haze" specular**: the base lobe plus clearcoat already gives a core in a broad lobe.
+- **Unreal's eye caustic lobe** (`ShadingModels.ush` `EyeBxDF`): L, for a look Iray doesn't show; G9
+  has no iris mask.
+- **LTC sheen**: no DAZ surface produces sheen.
+- **Screen-space contact shadows**: superseded by pick 9's ray-query visibility.
+- **Point and spot shadow maps**: L, where ray query does it at M with penumbrae matching RTX.
+- **Capsule sky occlusion**: little survives the port, and it competes with the sun for the one
+  shadow map.
+- **Linear grading and a cos⁴ vignette**: no UI sends contrast, saturation or vignette.
+- **CombineLUTs and ACES 2.0**: about 1,900 lines for little over Neutral; a full AgX is cheaper.
+- **GPU DSON morphs** (`MorphTargets.usf`): the CPU fixes in the backlog come first, and the RTX dial
+  isn't CPU-bound.
+- **Not at our scale**: the light grid and MegaLights, virtual shadow maps, TSR and the Lumen and
+  MegaLights denoisers, the strands pipeline, async BLAS builds, GPU Scene, RDG aliasing.
+
+## Gaps
+
+- **Not read:** heterogeneous volumes and sky atmosphere against our aerial perspective, Substrate's
+  glints, screen-space Burley SSS, Nanite displacement against DAZ HD morphs, virtual texturing.
+- **Not pulled:** Unreal 6. Everything is from 5.8.4.
+- **Unmeasured:** every estimate here (noise ratios, milliseconds, "4–8 times").
+- **The reference for looks** is Iray and DAZ Studio renders and the Real-time view; the web path tracer
+  the older notes name is gone.
+- **The walk exit ignores scatter textures:** it divides by the material's scatter strength and
+  multiscatter colour factors only. That is right for the figures, whose exporter writes neither
+  texture, but off by the texture's value for a glTF that has them.
+- **Point lights through a refracting cornea:** a thick cornea, from DAZ's EyeMoisture thin-walled
+  channel, is our own idea, not Unreal's. Light sampling through it needs its own design.

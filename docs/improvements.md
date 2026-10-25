@@ -16,7 +16,9 @@ and the RTX switch in `native/README.md`.
 
 The pipeline review of 2026-10-24 read the frame-time, path-tracer and image-quality entries
 against the code again; what it added or corrected is marked *Checked 2026-10-24*. The order to do
-the work in is [pipeline-roadmap.md](pipeline-roadmap.md).
+the work in is [pipeline-roadmap.md](pipeline-roadmap.md). Candidate techniques from reading Unreal
+Engine 5.8's renderer against ours (2026-10-25), ranked, are in [unreal-ideas.md](unreal-ideas.md);
+one taken up moves here.
 
 There is no benchmark since `bench/` was deleted. The renderer's own headless benchmark
 (`benchmarking.cpp`, `HEADLESS_SUMMARY`) times frames; loads, wears and dial drags have no gate.
