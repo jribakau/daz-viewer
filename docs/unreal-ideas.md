@@ -206,7 +206,13 @@ The lobe probability bug is fixed. What remained:
   most DAZ hair.
 - **Check:** a white-furnace hair test; against Iray renders of the same hair.
 
-### 7. Shading-normal clip and bump-terminator softening — S
+### 7. Shading-normal clip and bump-terminator softening — done 2026-10-25
+
+In (renderer 6b6dbdb, nvshaders eeb3366) as below, with one change: the clipped normal is not a
+`PbrMaterial` field. It depends only on the view, which every lobe call already has, so
+`bsdfSpecularFrame` derives it inside the GGX and sheen code (the clearcoat goes through the GGX
+code). `PbrMaterial` gains `Ns`, the smooth normal, for the terminator term. The thin-scatter diffuse
+and the volume walk's exit lobe are both `brdf_diffuse_*`, so they have the term too.
 
 - **Unreal:** `Shaders/Private/PathTracing/PathTracingCommon.ush` `AdjustShadingNormal` (iq's
   "don't flip") on the specular normal only (`PathTracingSubstrate.ush`); `ShadowTerminatorTerm`
