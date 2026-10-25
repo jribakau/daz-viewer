@@ -52,7 +52,14 @@ refracting mesh, which is itself a caustic; Unreal fakes its cornea on one shell
 mean never roughening a material that refracts without scattering (cornea, eye moisture, glasses), and
 it showed no firefly gain to pay for that on the harness figure.
 
-### 2. Evaluate every lobe for direct light — S for punctual lights, M for the full mixture
+### 2. Evaluate every lobe for direct light — done 2026-10-25
+
+Both phases are in as `ptFullLobeEval` (0 the old single lobe, 1 punctual lights only, 2 the default:
+every light, with the lobe-mixture pdf on both MIS sides; renderer fa2f3fe, nvshaders 59d8b27). It also
+fixed four upstream BSDF defects (retroreflection sampling 2x bright, GGX reflection below its
+hemisphere, the refraction Jacobian, the clearcoat eval frame) and weighs last-vertex light samples 1.
+Not verified by a render test; the analysis below is what it was built from.
+
 
 - **Unreal:** `Shaders/Private/MonteCarlo.ush` `AddLobeWithMIS`, with `LobeSelectionCdf`
   (`Material/PathTracingMaterialCommon.ush`): evaluating a material returns the sum of its lobes with
