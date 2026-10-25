@@ -9,6 +9,7 @@
   import { app } from '../lib/state/app.svelte'
   import { discoverSamples, loadDroppedPaths } from '../lib/actions'
   import ViewGizmo from './ViewGizmo.svelte'
+  import StatsOverlay from './StatsOverlay.svelte'
   import { lookThrough, setTransformMode, type TransformMode } from '../lib/native/sceneActions'
   import { PROTOCOL } from '../lib/native/props'
   import { viewportDown, viewportUp } from '../lib/undo/history.svelte'
@@ -168,6 +169,9 @@
   {/if}
   {#if native.base && app.settings.view.gizmo}
     <ViewGizmo />
+  {/if}
+  {#if native.base && app.settings.view.stats}
+    <StatsOverlay />
   {/if}
   {#if native.base && hasScene}
     <!-- svelte-ignore a11y_no_static_element_interactions -->

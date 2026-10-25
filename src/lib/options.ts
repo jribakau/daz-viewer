@@ -79,6 +79,8 @@ export interface ViewOptions {
   gizmo: boolean
   /** Line markers for the props without a mesh: camera frustums, lights. */
   helpers: boolean
+  /** Frame rate, CPU and GPU time, input latency and GPU memory over the viewport (UI only). */
+  stats: boolean
 }
 
 export const defaultView: ViewOptions = {
@@ -86,6 +88,7 @@ export const defaultView: ViewOptions = {
   grid: false,
   gizmo: true,
   helpers: true,
+  stats: false,
 }
 
 export interface CameraOptions {

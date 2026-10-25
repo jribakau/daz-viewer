@@ -131,6 +131,9 @@
   <label class="field" title="Axis gizmo in the corner; click an axis to look along it"
     ><span>Axis gizmo</span><input type="checkbox" checked={V.gizmo} onchange={(e) => app.setView({ gizmo: e.currentTarget.checked })} /><span></span></label
   >
+  <label class="field" title="Frame rate, CPU and GPU time per renderer pass, input latency and GPU memory, in the viewport's corner"
+    ><span>Performance stats</span><input type="checkbox" checked={V.stats} onchange={(e) => app.setView({ stats: e.currentTarget.checked })} /><span></span></label
+  >
   <p class="muted small">
     Press ? (or F1) for the keyboard shortcuts.
   </p>
