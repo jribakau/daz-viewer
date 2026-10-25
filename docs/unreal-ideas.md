@@ -20,7 +20,7 @@ Effort: **S** = hours, **M** = a day or two, **L** = multi-day.
 
 ## Done from this review (2026-10-25)
 
-The review found four bugs, and checking the fix found a fifth. All are fixed with render tests. Details
+The review found four bugs, and checking the fix found a fifth; pick 1 followed. All have render tests. Details
 and numbers are in improvements.md's Done table.
 
 - **A walk's diffuse exit divided out the wrong albedo**: that of the surface reached, not the medium
@@ -30,6 +30,10 @@ and numbers are in improvements.md's Done table.
 - **Depth of field focused on a sphere**, not a plane.
 - **The aperture disc was tilted on any turned camera** (the view matrix read transposed in
   `samplePixel`; upstream's code).
+- **Pick 1, the firefly clamp cuts indirect light only**, each contribution on its own by its largest
+  channel (`ptFireflyClampMode` 1, the default): a highlight under a tight clamp keeps all of its
+  brightness, where the whole-path clamp kept 0.2% of it. Unreal's path roughness classes the light;
+  a skin walk under a surface seen directly stays direct.
 
 ---
 
@@ -37,42 +41,16 @@ and numbers are in improvements.md's Done table.
 
 Ordered by what they give a DAZ figure for their effort. 1 and 2 are the cheapest wins for the eyes:
 an RTX close-up on 2026-10-25 (Refined, Volume skin) shows the corneas with almost no catchlight,
-where Iray shows the key light in each.
+where Iray shows the key light in each. With 1 done, 2 is what is left between a point light and its
+catchlight in a one-sample DLSS frame.
 
-### 1. Clamp each indirect contribution on its own; track path roughness by the lobe sampled — S
+### 1. Clamp each indirect contribution on its own — done 2026-10-25
 
-- **Unreal:** `Shaders/Private/PathTracing/PathTracingCore.ush`, `FPathState::AccumulateRadiance`,
-  scales each contribution by `Max / max(Max, maxChannel)`, keeping its colour. In the camera kernel
-  (`PathTracing.usf`), first-vertex direct light, both its light sample and its BSDF ray, is never
-  clamped; every later bounce is clamped per contribution to `MaxPathIntensity`. Path roughness is
-  `max(previous, sample roughness)`, a Lambert sample counting as 1 (`Material/PathTracingLambert.ush`),
-  and `AdjustMaterialRoughness` (`PathTracingMaterialHitShader.usf`) widens every later lobe to it. A
-  subsurface walk under a camera-visible surface leaves path roughness alone, so it stays "direct".
-- **Ours:** `samplePixel` (`shaders/gltf_pathtrace.slang`) scales the whole path once its RGB mean
-  passes `fireflyClampThreshold` (`fireflyClampStill` in a still); the host sends 16/exposure and four
-  times that (`src/fv_lighting.cpp`). One outlier on a path scales down its direct light too: a tight
-  clamp dulls the cornea and lip catchlights, a loose one speckles the skin. `pt.maxRoughness`
-  takes the material's roughness whichever lobe was sampled, so a diffuse bounce off skin leaves the
-  next glossy hit only lightly regularised.
-- **Change:**
-  - Keep a perceptual `pathRoughness` and a `prefixRoughness` in `PathTracerState`
-    (`shaders/pathtrace_functions.h.slang`). After `bsdfSample`, set the path roughness to 1 for a
-    diffuse or volume event and to sqrt(alpha) for a glossy one; leave it for an impulse.
-  - Route every radiance add through one `accumulate(pt, c)` that clamps by max channel only when
-    the prefix roughness is above about 0.1. The adds are: environment and sun disc, emission, NEE,
-    and `volumeScatterNEE` (a site only when the diffuse exit is off).
-  - Keep the whole-path clamp as a high safety cap only.
-  - Prefix roughness instead of Unreal's bounce index is our own variant. It keeps camera → cornea →
-    iris "direct", and an NEE sample and its BSDF-hit MIS partner always get the same treatment.
-  - **Decide the walk case explicitly.** With the diffuse exit, all of the skin's light is NEE at the
-    exit; if the walk set path roughness to 1, the tightened clamp would land on the skin's main light
-    and darken it. As in Unreal, a walk entered from a direct vertex stays direct until it leaves.
-  - Recalibrate the host's clamps (`fv_lighting.cpp`). Max channel cuts harder than the RGB mean, so
-    the old numbers don't carry over.
-  - Widen `betaM` by the path roughness after `makeHairHit`: fibre ribbons skip the clamp today.
-- **Effect:** catchlights at full brightness in DLSS frames and stills; the indirect clamp can tighten
-  towards the 4/exposure that removed volume-skin speckle; diffuse-then-specular fireflies go.
-- **Check:** the skin's brightness pooled (not only speckle) with the gate; a face close-up.
+See *Done* above. Approximate caustics, the other half, is in as `ptApproximateCaustics` but off: on a
+DAZ figure it turns the irises nearly black. Their light comes through the cornea, a separate
+refracting mesh, which is itself a caustic; Unreal fakes its cornea on one shell. Making it safe would
+mean never roughening a material that refracts without scattering (cornea, eye moisture, glasses), and
+it showed no firefly gain to pay for that on the harness figure.
 
 ### 2. Evaluate every lobe for direct light — S for punctual lights, M for the full mixture
 
