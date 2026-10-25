@@ -295,6 +295,14 @@ impl TexCache {
         self.cap_bytes.store(bytes, Ordering::Relaxed);
     }
 
+    /// Evicts down under the cap now, when the cache is over it (a lowered cap); otherwise the
+    /// next write would. Lists the folder, so off the UI thread.
+    pub fn trim(&self) {
+        if self.measured_total() > self.cap_bytes.load(Ordering::Relaxed) {
+            self.evict();
+        }
+    }
+
     /// The cooked KTX2 for `src`, cooking it first if needed, with levels larger than `max`
     /// on their long edge left out, and the size of the full chain's base level.
     pub fn serve(&self, src: &Path, opts: &CookOptions, max: u32) -> Result<(Vec<u8>, (u32, u32)), String> {
@@ -1650,8 +1658,62 @@ fn read_index(path: &Path) -> Result<Ktx2Index, String> {
     Ok(Ktx2Index { file: f, vk, w, h, levels, dfd, kvd })
 }
 
+/// The cache's size cap from the setting (`textureCacheGb`, GB): the default without one, and
+/// kept between 1 GB and 1 TB.
+pub fn cap_from_setting(gb: Option<f64>) -> u64 {
+    match gb {
+        Some(g) if g.is_finite() => (g.clamp(1.0, 1024.0) * (1u64 << 30) as f64) as u64,
+        _ => DEFAULT_CAP_BYTES,
+    }
+}
+
+/// Where the cache lives: beside the library (`default`), or in a folder of its own inside the
+/// one the setting names (`textureCacheDir`), so it never mixes with what else is there.
+pub fn dir_from_setting(default: PathBuf, chosen: Option<&str>) -> PathBuf {
+    match chosen.map(str::trim).filter(|c| !c.is_empty()) {
+        Some(c) => PathBuf::from(c).join("fv-texture-cache"),
+        None => default,
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_cache_settings_read_as_a_cap_and_a_place() {
+        use super::*;
+        assert_eq!(cap_from_setting(None), DEFAULT_CAP_BYTES);
+        assert_eq!(cap_from_setting(Some(5.0)), 5 << 30);
+        assert_eq!(cap_from_setting(Some(0.1)), 1 << 30);
+        assert_eq!(cap_from_setting(Some(1e9)), 1024 << 30);
+        assert_eq!(cap_from_setting(Some(f64::NAN)), DEFAULT_CAP_BYTES);
+        let d = PathBuf::from("lib/.cache/textures");
+        assert_eq!(dir_from_setting(d.clone(), None), d);
+        assert_eq!(dir_from_setting(d.clone(), Some("  ")), d);
+        assert_eq!(dir_from_setting(d, Some("D:/Cache")), PathBuf::from("D:/Cache").join("fv-texture-cache"));
+    }
+
+    #[test]
+    fn a_lowered_cap_trims_the_cache_now() {
+        use super::*;
+        let dir = std::env::temp_dir().join(format!("fv texcache trim {}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let cache = TexCache::new(dir.clone());
+        // three cooked entries of 1 MB, as entries() counts them
+        for i in 0..3 {
+            fs::write(dir.join(format!("{i:032x}.ktx2")), vec![0u8; 1 << 20]).unwrap();
+        }
+        let (files, bytes) = cache.usage();
+        assert_eq!(files, 3, "the test's files are not counted as entries");
+        cache.set_cap(bytes * 2);
+        cache.trim();
+        assert_eq!(cache.usage().0, 3);
+        cache.set_cap(bytes / 2);
+        cache.trim();
+        assert!(cache.usage().1 <= bytes / 2 / 10 * 9, "{:?}", cache.usage());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     use super::*;
     use image::RgbaImage;
 

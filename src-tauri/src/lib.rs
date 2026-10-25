@@ -47,8 +47,13 @@ impl Default for Settings {
 /// Whether installs gzip plain geometry (`compressInstalls`, src/lib/ipc.ts). The frontend owns
 /// the default (true); a settings file from before the field, or none, means yes.
 fn compress_installs(app: &AppHandle) -> bool {
+    stored_setting(app, "compressInstalls").and_then(|v| v.as_bool()).unwrap_or(true)
+}
+
+/// A field of the stored settings that only the frontend writes, read as it is.
+fn stored_setting(app: &AppHandle, key: &str) -> Option<serde_json::Value> {
     let settings: Settings = fs::read_to_string(settings_path(app)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-    settings.extra.get("compressInstalls").and_then(|v| v.as_bool()).unwrap_or(true)
+    settings.extra.get(key).cloned()
 }
 
 fn settings_path(app: &AppHandle) -> PathBuf {
@@ -353,6 +358,18 @@ async fn texture_cache_info(app: AppHandle) -> Result<TextureCacheInfo, String> 
     .map_err(|e| e.to_string())
 }
 
+/// The cache's size cap, in GB (`textureCacheGb`): applied now, evicting down under it when lowered.
+#[tauri::command]
+async fn texture_cache_set_cap(app: AppHandle, gb: f64) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let cache = app.state::<TexCache>();
+        cache.set_cap(texcache::cap_from_setting(Some(gb)));
+        cache.trim();
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 async fn texture_cache_clear(app: AppHandle) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || app.state::<TexCache>().clear()).await.map_err(|e| e.to_string())?
@@ -386,12 +403,20 @@ pub fn run() {
         .manage(InstallCancel::default())
         .manage(native::Native::default())
         .setup(|app| {
-            // the cache lives with the library it's cooked from, so it grows on that drive
-            let dir = asset_store(app.handle()).cache().join("textures");
+            // the cache lives with the library it's cooked from, so it grows on that drive, unless
+            // the settings put it elsewhere (textureCacheDir; read at start, so a move waits for one)
+            let beside = asset_store(app.handle()).cache().join("textures");
+            let chosen = stored_setting(app.handle(), "textureCacheDir").and_then(|v| v.as_str().map(str::to_string));
+            let dir = texcache::dir_from_setting(beside.clone(), chosen.as_deref());
             if let Ok(old) = app.path().app_cache_dir().map(|d| d.join("textures")) {
                 move_old_cache(old, &dir);
             }
-            app.manage(TexCache::new(dir));
+            if dir != beside {
+                move_old_cache(beside, &dir);
+            }
+            let cache = TexCache::new(dir);
+            cache.set_cap(texcache::cap_from_setting(stored_setting(app.handle(), "textureCacheGb").and_then(|v| v.as_f64())));
+            app.manage(cache);
             // small copies of the library's pictures for the Library window (thumbs.rs)
             app.manage(thumbs::Thumbs::new(asset_store(app.handle()).cache().join("thumbs")));
             match texserve::start(app.handle().clone()) {
@@ -423,6 +448,7 @@ pub fn run() {
             assets_compact,
             assets_missing,
             texture_cache_info,
+            texture_cache_set_cap,
             texture_cache_clear,
             renderer::shader_cache_info,
             renderer::shader_cache_clear,

@@ -3,7 +3,8 @@
   import { native } from '../lib/state/native.svelte'
   import Slider from './Slider.svelte'
   import { chooseLibraryRoot } from '../lib/actions'
-  import { textureCacheInfo, clearTextureCache, shaderCacheInfo, clearShaderCache, type Settings } from '../lib/ipc'
+  import { textureCacheInfo, clearTextureCache, setTextureCacheCap, shaderCacheInfo, clearShaderCache, inTauri, type Settings } from '../lib/ipc'
+  import { open, ask } from '@tauri-apps/plugin-dialog'
 
   const R = $derived(app.raster)
   const S = $derived(app.settings)
@@ -11,7 +12,7 @@
 
   // compressed texture cache: size on disk (a listing of the folder), refreshed when the panel opens
   // and when the renderer's loads finish, not on every scene change (a gizmo drag is one per frame)
-  let cacheInfo = $state<{ files: number; bytes: number } | null>(null)
+  let cacheInfo = $state<{ files: number; bytes: number; dir: string } | null>(null)
   const refreshCache = () => textureCacheInfo().then((i) => (cacheInfo = i), () => (cacheInfo = null))
   const working = $derived(!!native.runningJob)
   $effect(() => {
@@ -20,6 +21,27 @@
   async function clearCache() {
     await clearTextureCache()
     refreshCache()
+  }
+  const CACHE_GB = [5, 10, 20, 50, 100]
+  // the folder is read when the app starts: until then the cache is where it was
+  const cacheMovePending = $derived(!!cacheInfo && (S.textureCacheDir ? !cacheInfo.dir.startsWith(S.textureCacheDir) : cacheInfo.dir.includes('fv-texture-cache')))
+  async function setCacheCap(gb: number) {
+    app.updateSettings({ textureCacheGb: gb })
+    await setTextureCacheCap(gb).catch((e) => app.notify(`Texture cache: ${(e as Error).message ?? e}`, 'error'))
+    refreshCache()
+  }
+  /** Moves the cache to a folder of the user's choosing (null: back beside the library), from the next start. */
+  async function moveCache(dir: string | null) {
+    if (dir === (S.textureCacheDir ?? null)) return
+    const where = dir ? `a folder in ${dir}` : 'beside the library'
+    if (!(await ask(`The texture cache moves to ${where} the next time the app starts. What is cached now is cleared, and textures are compressed again as they load.`, { title: 'Move the texture cache', okLabel: 'Move' }))) return
+    await clearTextureCache().catch(() => {})
+    app.updateSettings({ textureCacheDir: dir })
+    refreshCache()
+  }
+  async function pickCacheDir() {
+    const picked = await open({ directory: true, title: 'Folder for the texture cache', defaultPath: S.textureCacheDir ?? undefined })
+    if (typeof picked === 'string') await moveCache(picked)
   }
   // the renderer's shader cache: it writes there while it runs, so clearing restarts it
   let shaderCache = $state<{ files: number; bytes: number } | null>(null)
@@ -227,6 +249,20 @@
       <span class="muted small">Texture cache · {cacheInfo.files} textures · {gb(cacheInfo.bytes)} on disk</span>
       {#if cacheInfo.files}<button onclick={clearCache}>Clear</button>{/if}
     </div>
+    <label class="field" title="The least recently used textures are deleted when the cache grows past this">
+      <span>Texture cache size</span>
+      <select value={String(S.textureCacheGb)} onchange={(e) => setCacheCap(Number(e.currentTarget.value))}>
+        {#each CACHE_GB as g (g)}<option value={String(g)}>{g} GB</option>{/each}
+      </select>
+      <span></span>
+    </label>
+    {#if inTauri}
+      <div class="row" title={cacheInfo.dir}>
+        <span class="muted small">{S.textureCacheDir ? `In ${S.textureCacheDir}` : 'Beside the library'}{cacheMovePending ? ' (from the next start)' : ''}</span>
+        <button onclick={pickCacheDir}>Move…</button>
+        {#if S.textureCacheDir}<button onclick={() => moveCache(null)}>Default</button>{/if}
+      </div>
+    {/if}
   {/if}
   <p class="muted small">Max texture size applies to the next model you load. 4096 keeps an 8K DAZ figure within a few GB of VRAM. Original textures skips the compressed cache, so it ignores Max texture size.</p>
 </div>

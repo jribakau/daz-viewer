@@ -33,4 +33,14 @@ describe('stored settings', () => {
     expect('exposure' in withDefaults({})).toBe(false)
     expect('exposure' in withDefaults(old)).toBe(false)
   })
+
+  it('reads the texture cache size and folder, or their defaults', () => {
+    expect(withDefaults({}).textureCacheGb).toBe(20)
+    expect(withDefaults({}).textureCacheDir).toBeNull()
+    expect(withDefaults({ textureCacheGb: 50, textureCacheDir: 'D:/Cache' }).textureCacheGb).toBe(50)
+    expect(withDefaults({ textureCacheGb: 50, textureCacheDir: 'D:/Cache' }).textureCacheDir).toBe('D:/Cache')
+    const junk = { textureCacheGb: -3, textureCacheDir: '  ' } as unknown as Parameters<typeof withDefaults>[0]
+    expect(withDefaults(junk).textureCacheGb).toBe(20)
+    expect(withDefaults(junk).textureCacheDir).toBeNull()
+  })
 })

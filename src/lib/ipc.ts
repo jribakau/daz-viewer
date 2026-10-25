@@ -63,6 +63,10 @@ export interface Settings {
   morphRecent: string[]
   /** Gzip plain geometry and presets as packages are installed; DAZ Studio reads them either way. */
   compressInstalls: boolean
+  /** The compressed texture cache's size cap, GB (texcache.rs `cap_from_setting`). */
+  textureCacheGb: number
+  /** A folder for the texture cache instead of beside the library; read when the app starts. */
+  textureCacheDir: string | null
 }
 
 export const SETTINGS_VERSION = 5
@@ -108,6 +112,8 @@ export const defaultSettings: Settings = {
   morphFavorites: [],
   morphRecent: [],
   compressInstalls: true,
+  textureCacheGb: 20,
+  textureCacheDir: null,
 }
 
 /**
@@ -137,6 +143,8 @@ export function withDefaults(stored: Partial<Settings>): Settings {
     settingsVersion: SETTINGS_VERSION,
     libraryRecent: Array.isArray(stored.libraryRecent) ? stored.libraryRecent.filter((e) => e && typeof e.rel === 'string') : [],
     recentColors: Array.isArray(stored.recentColors) ? stored.recentColors.filter((c) => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c)).slice(0, RECENT_COLORS) : [],
+    textureCacheGb: typeof stored.textureCacheGb === 'number' && Number.isFinite(stored.textureCacheGb) && stored.textureCacheGb > 0 ? stored.textureCacheGb : d.textureCacheGb,
+    textureCacheDir: typeof stored.textureCacheDir === 'string' && stored.textureCacheDir.trim() ? stored.textureCacheDir : null,
     morphFavorites: Array.isArray(stored.morphFavorites) ? [...new Set(stored.morphFavorites.filter((n) => typeof n === 'string'))] : [],
     morphRecent: Array.isArray(stored.morphRecent) ? [...new Set(stored.morphRecent.filter((n) => typeof n === 'string'))].slice(0, RECENT_MORPHS) : [],
   }
@@ -296,6 +304,8 @@ export const uninstallAsset = (id: string) => invoke<void>('assets_uninstall', {
 /** Compressed texture cache: entries, bytes on disk and the folder. */
 export const textureCacheInfo = () => invoke<{ files: number; bytes: number; dir: string }>('texture_cache_info')
 export const clearTextureCache = () => invoke<void>('texture_cache_clear')
+/** The cache's size cap, GB: applied now, trimming the cache when lowered. */
+export const setTextureCacheCap = (gb: number) => invoke<void>('texture_cache_set_cap', { gb })
 /** The renderer's shader cache (its `--cacheDir`): compiled SPIR-V and the pipeline cache. */
 export const shaderCacheInfo = () => invoke<{ files: number; bytes: number }>('shader_cache_info')
 /** Deletes the renderer's shader cache; rejected while the renderer runs. */
