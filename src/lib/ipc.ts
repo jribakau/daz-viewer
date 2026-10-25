@@ -11,6 +11,8 @@ export interface Settings {
   dazLibraryRoot: string | null
   maxTextureSize: number
   lastDir: string | null
+  /** Where product archives were last picked from; the Downloads folder until then. */
+  lastInstallDir: string | null
   /** RTX renderer: bounce limit (ptMaxDepth). */
   rtxMaxBounces: number
   /** RTX renderer: leave DLSS for accumulation + OptiX once the view is still. */
@@ -69,6 +71,7 @@ export const defaultSettings: Settings = {
   dazLibraryRoot: null,
   maxTextureSize: 4096,
   lastDir: null,
+  lastInstallDir: null,
   rtxMaxBounces: 8,
   rtxRefine: true,
   rtxMaxFrames: 500,
@@ -219,6 +222,8 @@ export interface InstallSummary {
   installed: { id: string; name: string; files: number }[]
   skipped: string[]
   alreadyInstalled: string[]
+  /** The inputs the already-installed packages came from: what a reinstall is given again. */
+  alreadyInstalledPaths: string[]
   warnings: string[]
   failed: string[]
 }

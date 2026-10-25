@@ -10,6 +10,7 @@
     busy,
     onopen,
     oncompact,
+    onuninstall,
   }: {
     packages: AssetPackage[]
     missing: Record<string, string[]>
@@ -20,6 +21,7 @@
     busy: boolean
     onopen: (pkg: AssetPackage) => void
     oncompact: () => void
+    onuninstall: (pkg: AssetPackage) => void
   } = $props()
 
   const plural = (n: number, word: string) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`
@@ -34,7 +36,7 @@
       Loading…
     {:else}
       <b>No packages installed yet.</b><br />
-      Press <b>Install archives…</b> or drop .zip, .rar or .7z product archives onto the window.
+      Press <b>Install archives…</b> or drop product archives (or a folder of them) onto the window.
     {/if}
   </div>
 {:else}
@@ -47,20 +49,23 @@
   </div>
   <div class="packages-list">
     {#each packages as p (p.id)}
-      <button class="pkg" class:on={scope === `pkg:${p.id}`} onclick={() => onopen(p)} title={p.source}>
-        {#if p.image}
-          <img class="pimg" src={image(p.image)} alt="" loading="lazy" />
-        {:else}
-          <div class="pimg">{p.name.slice(0, 2)}</div>
-        {/if}
-        <div class="ptext">
-          <span class="pname">{p.name}</span>
-          <span class="muted small">
-            {plural(p.items.length, 'item')} · {plural(p.fileCount, 'file')}{#if p.bytes} · {size(p.bytes)}{/if}
-            {#if missing[p.id]?.length}<span class="warn-dot" title="Needs content that isn't installed">●</span>{/if}
-          </span>
-        </div>
-      </button>
+      <div class="prow" class:on={scope === `pkg:${p.id}`}>
+        <button class="pkg" onclick={() => onopen(p)} title={p.source}>
+          {#if p.image}
+            <img class="pimg" src={image(p.image)} alt="" loading="lazy" decoding="async" />
+          {:else}
+            <div class="pimg">{p.name.slice(0, 2)}</div>
+          {/if}
+          <div class="ptext">
+            <span class="pname">{p.name}</span>
+            <span class="muted small">
+              {plural(p.items.length, 'item')} · {plural(p.fileCount, 'file')}{#if p.bytes} · {size(p.bytes)}{/if}
+              {#if missing[p.id]?.length}<span class="warn-dot" title="Needs content that isn't installed">●</span>{/if}
+            </span>
+          </div>
+        </button>
+        <button class="ghost small off" disabled={busy} onclick={() => onuninstall(p)} title="Remove {p.name} and its files from the library">Uninstall</button>
+      </div>
     {/each}
   </div>
 {/if}
@@ -83,6 +88,20 @@
     gap: 4px;
   }
 
+  .prow {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    gap: 4px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+  }
+
+  .prow.on {
+    background: var(--panel-2);
+    border-color: var(--accent-2);
+  }
+
   .pkg {
     display: grid;
     grid-template-columns: 44px 1fr;
@@ -95,9 +114,14 @@
     border-color: transparent;
   }
 
-  .pkg.on {
-    background: var(--panel-2);
-    border-color: var(--accent-2);
+  .off {
+    margin-right: 6px;
+    visibility: hidden;
+  }
+
+  .prow:hover .off,
+  .prow:focus-within .off {
+    visibility: visible;
   }
 
   .pimg {

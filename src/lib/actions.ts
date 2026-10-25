@@ -3,6 +3,7 @@
 // (state/native.svelte.ts): opening a file asks it to load, and it reports progress as jobs.
 
 import { ask, open, save } from '@tauri-apps/plugin-dialog'
+import { downloadDir } from '@tauri-apps/api/path'
 import { invoke } from '@tauri-apps/api/core'
 import { app } from './state/app.svelte'
 import { native } from './state/native.svelte'
@@ -13,7 +14,8 @@ import { nativeScene, applyNativeScene } from './native/scene'
 /** What the renderer opens: DAZ files, glTF and OBJ models. */
 export const MODEL_EXTENSIONS = ['duf', 'dsf', 'gltf', 'glb', 'obj']
 const HDRI_EXTENSIONS = ['hdr', 'exr']
-export const ARCHIVE_EXTENSIONS = ['zip', 'rar', '7z']
+/** What the installer extracts (installer.rs ARCHIVE_EXT). */
+export const ARCHIVE_EXTENSIONS = ['zip', 'rar', '7z', 'tar', 'tgz', 'gz', 'bz2', 'xz']
 
 let assetsLibrary: Promise<string | null> | null = null
 
@@ -58,7 +60,11 @@ export async function installArchives(paths: string[], force = false) {
       if (state.lines.length > 300) state.lines.splice(0, state.lines.length - 300)
     })
     const n = state.summary.installed.length
-    if (n) app.notify(`Installed ${n} package${n === 1 ? '' : 's'}`)
+    const old = state.summary.alreadyInstalled
+    if (n) app.notify(`Installed ${n} package${n === 1 ? '' : 's'}${old.length ? `; ${old.length} already installed` : ''}`)
+    else if (old.length) app.notify(`Already installed: ${old.slice(0, 3).join(', ')}${old.length > 3 ? '…' : ''}. Reinstall from the Library.`, 'warn', 8000)
+    else if (state.summary.failed.length) app.notify(`Nothing installed: ${state.summary.failed[0]}`, 'error', 10000)
+    else app.notify('Nothing to install in what was given', 'warn')
   } catch (e) {
     app.notify(`Install failed: ${(e as Error).message ?? e}`, 'error', 12000)
   } finally {
@@ -94,19 +100,39 @@ export async function compactLibrary(link = true) {
   }
 }
 
+/** Where the install pickers open: where the last pick was made, else the Downloads folder. */
+async function installPickDir(): Promise<string | undefined> {
+  return app.settings.lastInstallDir ?? (await downloadDir().catch(() => undefined))
+}
+
+function rememberInstallDir(path: string) {
+  app.updateSettings({ lastInstallDir: splitPath(path).dir })
+}
+
 export async function pickArchivesToInstall() {
   const picked = await open({
     multiple: true,
     title: 'Install product archives',
+    defaultPath: await installPickDir(),
     filters: [{ name: 'Archives', extensions: ARCHIVE_EXTENSIONS }],
   })
-  if (Array.isArray(picked)) await installArchives(picked)
-  else if (typeof picked === 'string') await installArchives([picked])
+  const paths = Array.isArray(picked) ? picked : typeof picked === 'string' ? [picked] : []
+  if (!paths.length) return
+  rememberInstallDir(paths[0])
+  await installArchives(paths)
 }
 
 export async function pickFolderToInstall() {
-  const picked = await open({ directory: true, title: 'Install a folder of archives or a DAZ library folder' })
-  if (typeof picked === 'string') await installArchives([picked])
+  const picked = await open({ directory: true, title: 'Install a folder of archives or a DAZ library folder', defaultPath: await installPickDir() })
+  if (typeof picked !== 'string') return
+  rememberInstallDir(picked)
+  await installArchives([picked])
+}
+
+/** A dropped path with no known file type is a folder when it can be listed. */
+async function isFolder(path: string): Promise<boolean> {
+  if (extOf(path) && [...MODEL_EXTENSIONS, ...HDRI_EXTENSIONS, ...ARCHIVE_EXTENSIONS, SCENE_EXTENSION].includes(extOf(path))) return false
+  return listDir(path).then(() => true).catch(() => false)
 }
 
 /** Call after uninstalling so loads stop seeing the removed files. */
@@ -206,21 +232,22 @@ export async function openDialog() {
 }
 
 /**
- * Drag-drop: archives are installed as assets, a scene file opens with everything it recorded;
- * otherwise every model is added to the scene and an HDRI becomes the environment.
+ * Drag-drop: archives and folders are installed as assets, a scene file opens with everything it
+ * recorded, every model dropped is added to the scene and an HDRI becomes the environment.
  */
 export async function loadDroppedPaths(paths: string[]) {
-  const archives = paths.filter((p) => ARCHIVE_EXTENSIONS.includes(extOf(p)))
-  if (archives.length) return installArchives(archives)
+  const folders: string[] = []
+  for (const p of paths) if (await isFolder(p)) folders.push(p)
+  const archives = [...paths.filter((p) => ARCHIVE_EXTENSIONS.includes(extOf(p))), ...folders]
   // a scene file replaces the scene: it goes first, and the models dropped with it are added to it
   const scene = paths.find((p) => extOf(p) === SCENE_EXTENSION)
   if (scene) await loadScene(scene)
   const models = paths.filter((p) => MODEL_EXTENSIONS.includes(extOf(p)))
   const hdri = paths.find((p) => HDRI_EXTENSIONS.includes(extOf(p)))
-  if (scene && !models.length && !hdri) return
   for (const model of models) await loadPath(model)
   if (hdri) await loadHdri(hdri)
-  if (!models.length && !hdri) app.notify('Drop a .duf, .glb, .gltf, .obj, .hdr, .exr or .fvscene file, or a .zip/.rar/.7z to install', 'warn')
+  if (archives.length) return installArchives(archives)
+  if (!scene && !models.length && !hdri) app.notify('Drop a .duf, .glb, .gltf, .obj, .hdr, .exr or .fvscene file, or a product archive or folder to install', 'warn')
 }
 
 // ------------------------------------------------------------ environment

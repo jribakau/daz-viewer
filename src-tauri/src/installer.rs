@@ -71,6 +71,8 @@ pub struct Summary {
     pub skipped: Vec<String>,
     /// Packages left alone because they are already installed.
     pub already_installed: Vec<String>,
+    /// The inputs those were found in, for a reinstall with `force`.
+    pub already_installed_paths: Vec<String>,
     pub warnings: Vec<String>,
     pub failed: Vec<String>,
 }
@@ -126,18 +128,30 @@ impl Store {
         out
     }
 
-    /// Installs every archive or folder in `inputs`. `report` receives one line per step.
+    /// Installs every archive or folder in `inputs`. `report` receives one line per step. An
+    /// archive whose package is already installed is told apart from its listing and left
+    /// unextracted, unless `force` reinstalls it.
     pub fn install(&self, inputs: &[PathBuf], opts: Options, report: &mut dyn FnMut(&str)) -> Summary {
-        let mut run = Run { store: self, opts, records: self.list(), summary: Summary::default(), report, staging_count: 0, promo: None, promo_used: false };
+        let mut run = Run { store: self, opts, records: self.list(), summary: Summary::default(), report, staging_count: 0, promo: None, promo_used: false, prefix: String::new(), input: PathBuf::new() };
         let _ = fs::remove_dir_all(self.staging_dir());
-        for input in inputs {
+        for (i, input) in inputs.iter().enumerate() {
             let label = file_name(input);
+            run.prefix = if inputs.len() > 1 { format!("{} of {}: ", i + 1, inputs.len()) } else { String::new() };
+            run.input = input.clone();
             if input.is_dir() {
-                (run.report)(&format!("Scanning {label}"));
+                (run.report)(&format!("{}Scanning {label}", run.prefix));
                 if let Err(e) = run.scan(input, &label, false) {
                     run.summary.failed.push(format!("{label}: {e}"));
                 }
             } else if input.is_file() && is_archive(&label) {
+                if !opts.force {
+                    if let Some(existing) = peek_id(input, &label).and_then(|id| run.records.iter().find(|r| r.id == id)) {
+                        (run.report)(&format!("{}Already installed: {} (skipped)", run.prefix, existing.name));
+                        run.summary.already_installed.push(existing.name.clone());
+                        run.summary.already_installed_paths.push(input.to_string_lossy().into_owned());
+                        continue;
+                    }
+                }
                 run.install_archive(input, &label);
             } else if input.exists() {
                 run.summary.failed.push(format!("{label}: not an archive or folder"));
@@ -227,12 +241,16 @@ struct Run<'a> {
     promo: Option<PathBuf>,
     /// The promo was given to a package, so it isn't reported as skipped.
     promo_used: bool,
+    /// "2 of 5: " while several inputs install, before each progress line.
+    prefix: String,
+    /// The input being installed, which a reinstall would be given again.
+    input: PathBuf,
 }
 
 impl Run<'_> {
     /// Extracts an archive into a fresh staging folder, then scans it.
     fn install_archive(&mut self, archive: &Path, label: &str) {
-        (self.report)(&format!("Extracting {}", file_name(archive)));
+        (self.report)(&format!("{}Extracting {}", self.prefix, file_name(archive)));
         // numbered folders: archive names often end in spaces or dots, which Windows can't create
         self.staging_count += 1;
         let dir = self.store.staging_dir().join(self.staging_count.to_string());
@@ -410,6 +428,10 @@ impl Run<'_> {
         let existing = self.records.iter().find(|r| r.id == pkg.id).cloned();
         if existing.is_some() && !self.opts.force {
             self.summary.already_installed.push(pkg.name);
+            let input = self.input.to_string_lossy().into_owned();
+            if !self.summary.already_installed_paths.contains(&input) {
+                self.summary.already_installed_paths.push(input);
+            }
             return Ok(());
         }
         if self.opts.dry_run {
@@ -440,7 +462,7 @@ impl Run<'_> {
             placement.undo();
             return Err(e);
         }
-        (self.report)(&format!("Installed {} ({} files)", pkg.name, pkg.files.len()));
+        (self.report)(&format!("{}Installed {} ({} files)", self.prefix, pkg.name, pkg.files.len()));
         self.summary.installed.push(Installed { id: pkg.id.clone(), name: pkg.name.clone(), files: pkg.files.len() });
         self.records.push(pkg);
         Ok(())
@@ -624,16 +646,23 @@ fn extractor() -> Option<&'static Extractor> {
         .as_ref()
 }
 
-fn extract(archive: &Path, dest: &Path) -> Result<(), String> {
+/// Extracts `archive` into `dest`; with `only`, that one entry (named as `list` gives it).
+fn extract_some(archive: &Path, dest: &Path, only: Option<&str>) -> Result<(), String> {
     let mut cmd = match extractor() {
         Some(Extractor::Bsdtar(t)) => {
             let mut c = command(t);
             c.arg("-xf").arg(archive).arg("-C").arg(dest);
+            if let Some(entry) = only {
+                c.arg(entry);
+            }
             c
         }
         Some(Extractor::SevenZip(z)) => {
             let mut c = command(z);
-            c.arg("x").arg(archive).arg(format!("-o{}", dest.display())).args(["-y", "-bso0", "-bsp0"]);
+            c.arg(if only.is_some() { "e" } else { "x" }).arg(archive).arg(format!("-o{}", dest.display())).args(["-y", "-bso0", "-bsp0"]);
+            if let Some(entry) = only {
+                c.arg(entry);
+            }
             c
         }
         None => return Err("no archive extractor found: install 7-Zip".into()),
@@ -644,6 +673,63 @@ fn extract(archive: &Path, dest: &Path) -> Result<(), String> {
     }
     let msg = String::from_utf8_lossy(if out.stderr.is_empty() { &out.stdout } else { &out.stderr }).trim().to_string();
     Err(if msg.is_empty() { "extraction failed".into() } else { msg })
+}
+
+fn extract(archive: &Path, dest: &Path) -> Result<(), String> {
+    extract_some(archive, dest, None)
+}
+
+/// The entries of an archive, as the extractor names them.
+fn list(archive: &Path) -> Result<Vec<String>, String> {
+    let mut cmd = match extractor() {
+        Some(Extractor::Bsdtar(t)) => {
+            let mut c = command(t);
+            c.arg("-tf").arg(archive);
+            c
+        }
+        Some(Extractor::SevenZip(z)) => {
+            let mut c = command(z);
+            c.arg("l").arg("-ba").arg("-slt").arg(archive);
+            c
+        }
+        None => return Err("no archive extractor found: install 7-Zip".into()),
+    };
+    let out = cmd.output().map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        let msg = String::from_utf8_lossy(if out.stderr.is_empty() { &out.stdout } else { &out.stderr }).trim().to_string();
+        return Err(if msg.is_empty() { "could not list the archive".into() } else { msg });
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let seven = matches!(extractor(), Some(Extractor::SevenZip(_)));
+    Ok(text
+        .lines()
+        .filter_map(|l| if seven { l.strip_prefix("Path = ") } else { Some(l) })
+        .map(|l| l.trim_end_matches(['\r', '\n']).replace('\\', "/"))
+        .filter(|l| !l.is_empty())
+        .collect())
+}
+
+/// The id the package in `archive` would get, from its listing alone: a DAZ Install Manager
+/// package's `GlobalID` (its manifest is extracted on its own), or the name hash a plain library
+/// archive gets. `None` for a bundle of archives or a wrapper folder, which needs extracting.
+fn peek_id(archive: &Path, label: &str) -> Option<String> {
+    let entries = list(archive).ok()?;
+    let root = |e: &str| e.trim_start_matches("./").trim_start_matches('/').to_string();
+    let manifest = entries.iter().find(|e| root(e).eq_ignore_ascii_case("manifest.dsx"));
+    if let Some(entry) = manifest {
+        let dir = std::env::temp_dir().join(format!("fv peek {} {}", std::process::id(), hash(label)));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).ok()?;
+        let text = extract_some(archive, &dir, Some(entry)).ok().and_then(|_| fs::read(dir.join("Manifest.dsx")).ok()).map(|b| decode_text(&b));
+        let _ = fs::remove_dir_all(&dir);
+        let text = text?;
+        return Some(elements(&text, "GlobalID").into_iter().next().and_then(|mut a| a.remove("VALUE")).unwrap_or_else(|| format!("dim-{}", hash(label))));
+    }
+    let loose = entries.iter().any(|e| {
+        let r = root(e).to_lowercase();
+        LIBRARY_MARKERS.iter().any(|m| r == *m || r.starts_with(&format!("{m}/")))
+    });
+    loose.then(|| format!("loose-{}", hash(label)))
 }
 
 pub fn is_archive(name: &str) -> bool {
@@ -1016,8 +1102,24 @@ mod tests {
         assert!(bundle_src.join("promo.jpg").is_file(), "the user's picture is copied, not moved");
         assert_eq!(missing_dependencies(&pkgs[0], &store.library(), &[store.library()]), vec!["data/DAZ 3D/Base/Base.dsf".to_string()]);
 
-        let again = store.install(&[bundle_src], Options::default(), &mut |_| {});
+        let again = store.install(&[bundle_src.clone()], Options::default(), &mut |_| {});
         assert_eq!(again.already_installed, vec!["Thing & Co".to_string()]);
+        assert_eq!(again.already_installed_paths, vec![bundle_src.to_string_lossy().into_owned()]);
+
+        // the archive itself again: told apart from its listing, not extracted
+        assert_eq!(peek_id(&inner, "IM00012345-01_Thing.zip").as_deref(), Some("g1"));
+        let mut lines = Vec::new();
+        let direct = store.install(std::slice::from_ref(&inner), Options::default(), &mut |l| lines.push(l.to_string()));
+        assert_eq!(direct.already_installed, vec!["Thing & Co".to_string()]);
+        assert_eq!(direct.already_installed_paths, vec![inner.to_string_lossy().into_owned()]);
+        assert!(lines.iter().all(|l| !l.contains("Extracting")), "{lines:?}");
+        assert!(lines.iter().any(|l| l.contains("Already installed")), "{lines:?}");
+        // force reinstalls it, and several inputs are counted
+        let mut lines = Vec::new();
+        let forced = store.install(&[inner.clone(), dir.join("missing.zip")], Options { force: true, ..Options::default() }, &mut |l| lines.push(l.to_string()));
+        assert_eq!(forced.installed.len(), 1, "{forced:?}");
+        assert!(lines.iter().any(|l| l.starts_with("1 of 2: Extracting")), "{lines:?}");
+        assert_eq!(store.list().len(), 1);
 
         store.uninstall("12345").unwrap();
         assert!(store.list().is_empty());
@@ -1064,6 +1166,25 @@ mod tests {
         store.uninstall("a").unwrap();
         assert_eq!(fs::read(lib.join("Runtime/Textures/V/u.jpg")).unwrap(), texture);
         assert!(compress::is_gzip(&lib.join("data/V/B/B.dsf")).unwrap());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_plain_archive_is_known_from_its_listing_and_a_bundle_is_not() {
+        let dir = std::env::temp_dir().join(format!("fv installer peek {}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let loose = zip_with(&dir, "Nice Hair for G9", &[("People/Genesis 9/Hair/Nice.duf", "{}"), ("data/V/Nice/Nice.dsf", "{}")]);
+        assert_eq!(peek_id(&loose, "Nice Hair for G9.zip").as_deref(), Some(format!("loose-{}", hash("Nice Hair for G9.zip")).as_str()));
+        let bundle = zip_with(&dir, "Bundle", &[("readme.txt", "x"), ("inner/Nice Hair.zip", "not really")]);
+        assert_eq!(peek_id(&bundle, "Bundle.zip"), None);
+        let listed = list(&loose).unwrap();
+        assert!(listed.iter().any(|e| e.ends_with("People/Genesis 9/Hair/Nice.duf")), "{listed:?}");
+        // the id matches what installing it records
+        let store = Store::new(dir.join("assets"));
+        let s = store.install(std::slice::from_ref(&loose), Options::default(), &mut |_| {});
+        assert_eq!(s.installed.len(), 1, "{s:?}");
+        assert_eq!(store.list()[0].id, peek_id(&loose, "Nice Hair for G9.zip").unwrap());
         let _ = fs::remove_dir_all(&dir);
     }
 

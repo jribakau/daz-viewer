@@ -5,7 +5,7 @@
   import { native } from '../lib/state/native.svelte'
   import { library as L, groupedTabs, type LibraryScope } from '../lib/state/library.svelte'
   import { uninstallAsset, THUMB_SIZE, type AssetPackage } from '../lib/ipc'
-  import { loadLibraryItem, loadPath, chooseLibraryRoot, pickArchivesToInstall, pickFolderToInstall, assetsChanged, compactLibrary, takeOffLibraryItem } from '../lib/actions'
+  import { loadLibraryItem, loadPath, chooseLibraryRoot, pickArchivesToInstall, pickFolderToInstall, assetsChanged, compactLibrary, takeOffLibraryItem, installArchives } from '../lib/actions'
   import { escapeTarget, pickAction } from '../lib/libraryPick'
   import { baseProductFor, productsFor } from '../lib/products'
   import { hiddenFiles, productOverride } from '../lib/libraryOverrides'
@@ -229,6 +229,11 @@
   }
 
   const plural = (n: number, word: string) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`
+  /** Base figures the packages an install just added need and no content folder has. */
+  const installNeeds = $derived.by(() => {
+    const ids = install?.summary?.installed.map((i) => i.id) ?? []
+    return [...new Set(ids.flatMap((id) => productsFor(L.missing[id] ?? [])))]
+  })
   const folderName = (path: string) => path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() ?? path
   const close = () => (app.libraryOpen = false)
   const install = $derived(app.install)
@@ -320,7 +325,11 @@
               {@const s = install.summary}
               <div class="log">
                 Installed {plural(s.installed.length, 'package')}, {plural(s.installed.reduce((n, i) => n + i.files, 0), 'file')}.
-                {#if s.alreadyInstalled.length}<br /><span class="muted">Already installed: {s.alreadyInstalled.join(', ')}</span>{/if}
+                {#if s.alreadyInstalled.length}
+                  <br /><span class="muted">Already installed: {s.alreadyInstalled.join(', ')}</span>
+                  {#if s.alreadyInstalledPaths?.length}<button class="ghost small" onclick={() => installArchives(s.alreadyInstalledPaths, true)} title="Remove what is installed from these and install them again">Reinstall</button>{/if}
+                {/if}
+                {#if installNeeds.length}<br /><span class="warn">Needs {installNeeds.join(' and ')}, which isn't installed.</span>{/if}
                 {#if s.skipped.length}<br /><span class="muted">Skipped {plural(s.skipped.length, 'file')} that aren't content (promo images, UV templates, readmes).</span>{/if}
                 {#each s.warnings as w (w)}<br /><span class="warn">{w}</span>{/each}
                 {#each s.failed as f (f)}<br /><span class="err">{f}</span>{/each}
@@ -427,7 +436,7 @@
             </CardGrid>
           {/if}
         {:else if L.area === 'packages'}
-          <PackagesList packages={L.packages} missing={L.missing} loading={L.installedLoading} {scope} image={(rel) => L.assetUrl(rel, THUMB_SIZE)} busy={!!install?.running} onopen={openPackage} oncompact={() => compactLibrary()} />
+          <PackagesList packages={L.packages} missing={L.missing} loading={L.installedLoading} {scope} image={(rel) => L.assetUrl(rel, THUMB_SIZE)} busy={!!install?.running} onopen={openPackage} oncompact={() => compactLibrary()} onuninstall={uninstall} />
         {:else if product}
           <ProductPage
             {product}
