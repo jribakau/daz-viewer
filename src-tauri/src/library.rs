@@ -163,11 +163,19 @@ pub struct PackageView {
     /// Bytes on disk, as placed or last compacted; 0 when not yet known.
     #[serde(default)]
     bytes: u64,
-    /// Product image DAZ packages ship in Runtime/Support.
+    /// The product's picture: the one DAZ packages ship in Runtime/Support, else the folder icon
+    /// DAZ Studio shows for the product's folder.
     #[serde(default)]
     image: Option<String>,
     /// The package's .duf files: what a user can load.
     items: Vec<AssetItem>,
+}
+
+impl PackageView {
+    /// The product's picture, library-relative.
+    pub fn image(&self) -> Option<&str> {
+        self.image.as_deref()
+    }
 }
 
 /// A user-facing .duf of a package: not under `data/` or `Runtime/` (same as `scan_library`).
@@ -176,10 +184,15 @@ fn loadable(rel: &str) -> bool {
     l.ends_with(".duf") && !l.starts_with("data/") && !l.starts_with("runtime/")
 }
 
-fn package_view(p: installer::Package) -> PackageView {
+/// `all` is every installed file by lowercase path, for a thumbnail another package installed
+/// (DAZ's Starter Essentials share theirs).
+fn package_view(p: installer::Package, all: &HashMap<String, String>) -> PackageView {
     let by_lower: HashMap<String, &String> = p.files.iter().map(|f| (f.to_lowercase(), f)).collect();
-    let find = |rel: String| by_lower.get(&rel.to_lowercase()).map(|s| (*s).clone());
-    let items = p
+    let find = |rel: String| {
+        let l = rel.to_lowercase();
+        by_lower.get(&l).map(|s| (*s).clone()).or_else(|| all.get(&l).cloned())
+    };
+    let items: Vec<AssetItem> = p
         .files
         .iter()
         .filter(|f| loadable(f))
@@ -190,12 +203,9 @@ fn package_view(p: installer::Package) -> PackageView {
             AssetItem { rel: rel.clone(), name, thumb, meta: None, duf_type: None, duf: None, dsf: None }
         })
         .collect();
-    let image = p.files.iter().find(|f| {
-        let l = f.to_lowercase();
-        l.starts_with("runtime/support/") && (l.ends_with(".jpg") || l.ends_with(".png"))
-    });
+    let image = product_image(&p.files, items.iter().map(|i| i.rel.as_str()), &find);
     PackageView {
-        image: image.cloned(),
+        image,
         items,
         file_count: p.files.len(),
         bytes: p.bytes,
@@ -206,6 +216,42 @@ fn package_view(p: installer::Package) -> PackageView {
         source: p.source,
         installed_at: p.installed_at,
     }
+}
+
+/// The product's picture among `files`: the Runtime/Support image named like the package's
+/// metadata (`.dsx`), else any image there, else the icon DAZ Studio shows for the folder the
+/// loadables share (`<folder>.png` beside it; the deepest such folder).
+fn product_image<'a>(files: &[String], loadables: impl Iterator<Item = &'a str>, find: &dyn Fn(String) -> Option<String>) -> Option<String> {
+    let is_image = |l: &str| l.ends_with(".jpg") || l.ends_with(".png");
+    let support: Vec<&String> = files.iter().filter(|f| f.to_lowercase().starts_with("runtime/support/")).collect();
+    let stems: Vec<String> = support.iter().filter_map(|f| f.to_lowercase().strip_suffix(".dsx").map(String::from)).collect();
+    if let Some(named) = support.iter().find(|f| {
+        let l = f.to_lowercase();
+        is_image(&l) && stems.iter().any(|s| l.rsplit_once('.').is_some_and(|(stem, _)| stem == s))
+    }) {
+        return Some((*named).clone());
+    }
+    if let Some(any) = support.iter().find(|f| is_image(&f.to_lowercase())) {
+        return Some((*any).clone());
+    }
+    // the folder every loadable sits in, or under
+    let mut common: Option<Vec<&str>> = None;
+    for rel in loadables {
+        let parts: Vec<&str> = rel.split('/').collect();
+        let dir = &parts[..parts.len().saturating_sub(1)];
+        common = Some(match common {
+            None => dir.to_vec(),
+            Some(c) => c.iter().zip(dir).take_while(|(a, b)| a.eq_ignore_ascii_case(b)).map(|(a, _)| *a).collect(),
+        });
+    }
+    let mut dir = common?;
+    while !dir.is_empty() {
+        if let Some(icon) = find(format!("{}.png", dir.join("/"))) {
+            return Some(icon);
+        }
+        dir.pop();
+    }
+    None
 }
 
 /// The most references a Library item carries: enough for the asset it loads, its UV set and the
@@ -225,7 +271,8 @@ fn slim(mut f: DufFacts) -> DufFacts {
 pub fn installed_views(store: &installer::Store, cache: &Path) -> Vec<PackageView> {
     let packages = store.list();
     let support: Vec<String> = packages.iter().flat_map(|p| p.files.iter().filter(|f| !loadable(f) && f.to_lowercase().ends_with(".duf")).cloned()).collect();
-    let mut views: Vec<PackageView> = packages.into_iter().map(package_view).collect();
+    let all: HashMap<String, String> = packages.iter().flat_map(|p| p.files.iter()).filter(|f| f.to_lowercase().ends_with(".png")).map(|f| (f.to_lowercase(), f.clone())).collect();
+    let mut views: Vec<PackageView> = packages.into_iter().map(|p| package_view(p, &all)).collect();
     // every package installs into the one library, whose Runtime/Support holds all their metadata
     let mut rels: Vec<String> = views.iter().flat_map(|v| v.items.iter().map(|i| i.rel.clone())).collect();
     let items = rels.len();
@@ -293,6 +340,37 @@ mod tests {
             ]
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_product_picture_is_the_named_support_image_or_the_folder_icon() {
+        let files: Vec<String> = [
+            "People/Genesis 9/Clothing/Mytilus/Urban Elegance/Outfit/Urban Elegance ALL.duf",
+            "People/Genesis 9/Clothing/Mytilus/Urban Elegance/Outfit/Urban Elegance ALL.png",
+            "People/Genesis 9/Clothing/Mytilus/Urban Elegance/Materials/Shirt Blue.duf",
+            "People/Genesis 9/Clothing/Mytilus/Urban Elegance.png",
+            "People/Genesis 9/Clothing/Mytilus.png",
+            "Runtime/Support/DAZ_3D_104705_Urban_Elegance.dsx",
+            "Runtime/Support/other_product.jpg",
+            "Runtime/Support/DAZ_3D_104705_Urban_Elegance.jpg",
+        ]
+        .map(String::from)
+        .to_vec();
+        let by_lower: HashMap<String, String> = files.iter().map(|f| (f.to_lowercase(), f.clone())).collect();
+        let find = |rel: String| by_lower.get(&rel.to_lowercase()).cloned();
+        let loadables = || files.iter().filter(|f| loadable(f)).map(String::as_str);
+        // the support image named like the .dsx wins over another one there
+        assert_eq!(product_image(&files, loadables(), &find).as_deref(), Some("Runtime/Support/DAZ_3D_104705_Urban_Elegance.jpg"));
+        let no_named: Vec<String> = files.iter().filter(|f| !f.ends_with("Urban_Elegance.jpg")).cloned().collect();
+        assert_eq!(product_image(&no_named, loadables(), &find).as_deref(), Some("Runtime/Support/other_product.jpg"));
+        // no support image: the icon of the deepest folder the loadables share
+        let loose: Vec<String> = files.iter().filter(|f| !f.starts_with("Runtime/")).cloned().collect();
+        assert_eq!(product_image(&loose, loadables(), &find).as_deref(), Some("People/Genesis 9/Clothing/Mytilus/Urban Elegance.png"));
+        assert_eq!(product_image(&loose, std::iter::empty(), &find), None);
+        // a thumbnail another package installed is found through `all`
+        let pkg = installer::Package { id: "a".into(), name: "A".into(), sku: None, source: String::new(), kind: "dim".into(), installed_at: String::new(), files: vec!["Render Presets/Iray/Advanced.duf".into()], bytes: 0 };
+        let all: HashMap<String, String> = [("render presets/iray/advanced.png".to_string(), "Render Presets/Iray/Advanced.png".to_string())].into();
+        assert_eq!(package_view(pkg, &all).items[0].thumb.as_deref(), Some("Render Presets/Iray/Advanced.png"));
     }
 
     #[test]

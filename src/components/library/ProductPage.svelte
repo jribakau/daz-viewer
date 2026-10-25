@@ -118,14 +118,14 @@
         <ItemMenu {item} {onmove} {onhide} />
         <button class="main" onclick={(ev) => onpick(item, ev)}>
           {#if item.files.some((f) => worn.has(f.file.toLowerCase()))}<span class="badge">Wearing</span>{/if}
-          {#if item.thumb}<img src={item.thumb} alt="" loading="lazy" />{:else}<div class="noimg">{item.name.slice(0, 2)}</div>{/if}
+          {#if item.thumb}<img src={item.thumb} alt="" loading="lazy" decoding="async" />{:else}<div class="noimg">{item.name.slice(0, 2)}</div>{/if}
           <span class="name">{item.name}</span>
           <span class="cat muted">{item.sub || label(item.kind)}</span>
         </button>
         <div class="swatches">
           {#each item.variants.slice(0, 5) as variant (variant.key)}
             <button class="dot" title={variant.name} onclick={(ev) => onswatch(item, variant, ev)} oncontextmenu={(ev) => openAttach(item, variant, ev)}>
-              {#if variant.thumb}<img src={variant.thumb} alt="" />{:else}<i></i>{/if}
+              {#if variant.thumb}<img src={variant.thumb} alt="" loading="lazy" decoding="async" />{:else}<i></i>{/if}
             </button>
           {/each}
           {#if item.variants.length > 5}
@@ -140,7 +140,7 @@
 <div class="page">
   <button class="link back" onclick={onback}>← {backLabel}</button>
   <div class="detail">
-    {#if image}<img src={image} alt="" />{/if}
+    {#if image}<img src={image} alt="" decoding="async" />{/if}
     <div class="dtext">
       <h3>{product.name}</h3>
       <span class="muted small">

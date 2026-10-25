@@ -3,7 +3,11 @@
 //! the three.js loaders' relative lookups (`.bin`, textures, `.mtl`, `../`) working.
 //!
 //! Images from the compressed texture cache go through texserve.rs instead, which moves large
-//! files several times faster; `cached_texture` is the part the two share.
+//! files several times faster; `cached_texture` is the part the two share. A picture asked for
+//! with `?s=<pixels>` is served as a thumbnail fitting that size (thumbs.rs). Every file goes out
+//! with an ETag of its size and stamp and `no-cache`, so the webview revalidates (mount ids follow
+//! mount order, so a cached body could be another folder's after a restart) and gets a bodiless
+//! 304 while the file is unchanged.
 
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
@@ -14,6 +18,7 @@ use tauri::http::{header, Request, Response, StatusCode};
 use tauri::{Manager, Runtime, UriSchemeContext, UriSchemeResponder};
 
 use crate::texcache::{BumpLayer, Channels, Compose, CookOptions, Makeup, TexCache};
+use crate::thumbs::Thumbs;
 
 #[derive(Default)]
 pub struct Roots {
@@ -97,11 +102,14 @@ fn join_inside(root: &Path, rel: &str) -> Option<PathBuf> {
 pub fn handle<R: Runtime>(ctx: UriSchemeContext<'_, R>, request: Request<Vec<u8>>, responder: UriSchemeResponder) {
     let app = ctx.app_handle().clone();
     let path = request.uri().path().to_string();
+    let query = request.uri().query().unwrap_or_default().to_string();
+    let etag = request.headers().get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()).map(String::from);
     // on tokio's blocking pool, whose threads are reused: a figure load makes hundreds of requests,
     // and a new thread for each costs several times what reading a morph file does
     tauri::async_runtime::spawn_blocking(move || {
         let roots = app.state::<Roots>();
-        responder.respond(serve(&roots, &path));
+        let thumbs = app.try_state::<Thumbs>();
+        responder.respond(serve(&roots, thumbs.as_deref(), &path, &query, etag.as_deref()));
     });
 }
 
@@ -192,12 +200,34 @@ pub fn cached_texture_path_if_cooked(roots: &Roots, cache: &TexCache, uri_path: 
     Ok(Some(abs.to_string_lossy().replace('\\', "/")))
 }
 
-fn serve(roots: &Roots, uri_path: &str) -> Response<Vec<u8>> {
+/// The file `<rootId>/<path>` names, or with `s=<pixels>` in `query` and `thumbs` a copy of the
+/// picture fitting that size; 304 when `if_none_match` is the file's current ETag.
+fn serve(roots: &Roots, thumbs: Option<&Thumbs>, uri_path: &str, query: &str, if_none_match: Option<&str>) -> Response<Vec<u8>> {
     let decoded = percent_decode_str(uri_path.trim_start_matches('/')).decode_utf8_lossy().replace('\\', "/");
     let (id, rel) = decoded.split_once('/').unwrap_or((decoded.as_str(), ""));
-    let Some(file) = roots.resolve(id, rel) else {
+    let Some(mut file) = roots.resolve(id, rel) else {
         return error(StatusCode::FORBIDDEN, "path outside mounted roots");
     };
+    let size = query.split('&').find_map(|kv| kv.strip_prefix("s=")).and_then(|v| v.parse::<u32>().ok()).filter(|s| *s > 0);
+    if let (Some(size), Some(thumbs)) = (size, thumbs) {
+        match thumbs.thumbnail(&file, size) {
+            Ok(small) => file = small,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return error(StatusCode::NOT_FOUND, "not found"),
+            // a picture that can't be resized goes out whole
+            Err(_) => {}
+        }
+    }
+    let Ok(meta) = std::fs::metadata(&file) else { return error(StatusCode::NOT_FOUND, "not found") };
+    let etag = etag_of(&meta);
+    if if_none_match.is_some_and(|v| v.split(',').any(|t| t.trim() == etag)) {
+        return Response::builder()
+            .status(StatusCode::NOT_MODIFIED)
+            .header(header::ETAG, &etag)
+            .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+            .header(header::CACHE_CONTROL, "no-cache")
+            .body(Vec::new())
+            .unwrap_or_else(|_| error(StatusCode::INTERNAL_SERVER_ERROR, "response"));
+    }
     match std::fs::read(&file) {
         Ok(bytes) => {
             let mime = mime_guess::from_path(&file).first_or_octet_stream();
@@ -205,6 +235,7 @@ fn serve(roots: &Roots, uri_path: &str) -> Response<Vec<u8>> {
                 .status(StatusCode::OK)
                 .header(header::CONTENT_TYPE, mime.essence_str())
                 .header(header::CONTENT_LENGTH, bytes.len())
+                .header(header::ETAG, &etag)
                 .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
                 .header(header::CACHE_CONTROL, "no-cache")
                 .body(bytes)
@@ -213,6 +244,12 @@ fn serve(roots: &Roots, uri_path: &str) -> Response<Vec<u8>> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => error(StatusCode::NOT_FOUND, "not found"),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
     }
+}
+
+/// `"<size>-<modified, in seconds>"`: changes whenever the file is written.
+fn etag_of(meta: &std::fs::Metadata) -> String {
+    let mtime = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
+    format!("\"{}-{mtime}\"", meta.len())
 }
 
 fn error(status: StatusCode, msg: &str) -> Response<Vec<u8>> {
@@ -248,11 +285,44 @@ mod tests {
         std::fs::create_dir_all(dir.join("sub dir")).unwrap();
         std::fs::write(dir.join("sub dir").join("a b.txt"), b"hi").unwrap();
         let id = roots.mount(&dir).unwrap();
-        let res = serve(&roots, &format!("/{id}/sub%20dir/a%20b.txt"));
+        let res = serve(&roots, None, &format!("/{id}/sub%20dir/a%20b.txt"), "", None);
         assert_eq!(res.status(), StatusCode::OK);
         assert_eq!(res.body(), b"hi");
-        assert_eq!(serve(&roots, &format!("/{id}/missing.txt")).status(), StatusCode::NOT_FOUND);
-        assert_eq!(serve(&roots, &format!("/{id}/..%2F..%2Fx")).status(), StatusCode::FORBIDDEN);
+        assert_eq!(serve(&roots, None, &format!("/{id}/missing.txt"), "", None).status(), StatusCode::NOT_FOUND);
+        assert_eq!(serve(&roots, None, &format!("/{id}/..%2F..%2Fx"), "", None).status(), StatusCode::FORBIDDEN);
+    }
+
+    #[test]
+    fn an_unchanged_file_answers_304_and_a_picture_can_be_asked_for_small() {
+        let roots = Roots::default();
+        let dir = std::env::temp_dir().join(format!("fv protocol etag {}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.txt"), b"one").unwrap();
+        let id = roots.mount(&dir).unwrap();
+        let first = serve(&roots, None, &format!("/{id}/a.txt"), "", None);
+        let etag = first.headers().get(header::ETAG).unwrap().to_str().unwrap().to_string();
+        assert!(etag.starts_with("\"3-"));
+        let again = serve(&roots, None, &format!("/{id}/a.txt"), "", Some(&etag));
+        assert_eq!(again.status(), StatusCode::NOT_MODIFIED);
+        assert!(again.body().is_empty());
+        // a changed file is sent again, with a new tag
+        std::fs::write(dir.join("a.txt"), b"three").unwrap();
+        let changed = serve(&roots, None, &format!("/{id}/a.txt"), "", Some(&etag));
+        assert_eq!(changed.status(), StatusCode::OK);
+        assert_ne!(changed.headers().get(header::ETAG).unwrap().to_str().unwrap(), etag);
+
+        // a thumbnail: the picture resized, with its own tag; without a cache the picture itself
+        image::RgbImage::from_fn(800, 400, |x, _| image::Rgb([x as u8, 0, 0])).save(dir.join("promo.jpg")).unwrap();
+        let thumbs = Thumbs::new(dir.join("thumbs"));
+        let small = serve(&roots, Some(&thumbs), &format!("/{id}/promo.jpg"), "s=200", None);
+        assert_eq!(small.status(), StatusCode::OK);
+        let img = image::load_from_memory(small.body()).unwrap();
+        assert_eq!((img.width(), img.height()), (200, 100));
+        let whole = serve(&roots, None, &format!("/{id}/promo.jpg"), "s=200", None);
+        assert_eq!(image::load_from_memory(whole.body()).unwrap().width(), 800);
+        assert_eq!(serve(&roots, Some(&thumbs), &format!("/{id}/none.jpg"), "s=200", None).status(), StatusCode::NOT_FOUND);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -266,10 +336,10 @@ mod tests {
         std::fs::write(b.join("data/only_b.txt"), b"b").unwrap();
         let roots = Roots::default();
         let id = roots.mount_all(&[a.clone(), base.join("missing"), b.clone()]).unwrap();
-        assert_eq!(serve(&roots, &format!("/{id}/data/both.txt")).body(), b"a");
-        assert_eq!(serve(&roots, &format!("/{id}/data/only_b.txt")).body(), b"b");
-        assert_eq!(serve(&roots, &format!("/{id}/data/none.txt")).status(), StatusCode::NOT_FOUND);
-        assert_eq!(serve(&roots, &format!("/{id}/../x")).status(), StatusCode::FORBIDDEN);
+        assert_eq!(serve(&roots, None, &format!("/{id}/data/both.txt"), "", None).body(), b"a");
+        assert_eq!(serve(&roots, None, &format!("/{id}/data/only_b.txt"), "", None).body(), b"b");
+        assert_eq!(serve(&roots, None, &format!("/{id}/data/none.txt"), "", None).status(), StatusCode::NOT_FOUND);
+        assert_eq!(serve(&roots, None, &format!("/{id}/../x"), "", None).status(), StatusCode::FORBIDDEN);
         assert!(roots.mount_all(&[base.join("missing")]).is_err());
     }
 }

@@ -5,8 +5,11 @@
 //!   pnpm assets list
 //!   pnpm assets uninstall <id, name or sku>...
 //!   pnpm assets compact [--no-link]
+//!   pnpm assets thumbs                      make every package picture's thumbnail, report the bytes
 
 use figure_viewer_lib::installer::{Options, Store};
+use figure_viewer_lib::library::installed_views;
+use figure_viewer_lib::thumbs::Thumbs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -16,7 +19,8 @@ fn usage() -> ExitCode {
   pnpm assets install <archive or folder>... [--force] [--dry-run] [--no-compress]
   pnpm assets list
   pnpm assets uninstall <id, name or sku>...
-  pnpm assets compact [--no-link]      gzip plain geometry in place, link duplicate files"
+  pnpm assets compact [--no-link]      gzip plain geometry in place, link duplicate files
+  pnpm assets thumbs                   make the packages' picture thumbnails, report the bytes saved"
     );
     ExitCode::FAILURE
 }
@@ -85,6 +89,38 @@ fn main() -> ExitCode {
             for s in &done.skipped {
                 eprintln!("Skipped: {s}");
             }
+            ExitCode::SUCCESS
+        }
+        "thumbs" => {
+            // what the Library's cards ask for: each package's picture at THUMB_SIZE (ipc.ts)
+            let started = std::time::Instant::now();
+            let cache = store.cache();
+            let thumbs = Thumbs::new(cache.join("thumbs"));
+            let library = store.library();
+            let (mut pictures, mut before, mut after, mut passed) = (0usize, 0u64, 0u64, 0usize);
+            for view in installed_views(&store, &cache.join("library-meta.json")) {
+                let Some(rel) = view.image() else { continue };
+                let src = library.join(rel);
+                let Ok(size) = std::fs::metadata(&src).map(|m| m.len()) else { continue };
+                match thumbs.thumbnail(&src, 256) {
+                    Ok(out) => {
+                        pictures += 1;
+                        before += size;
+                        after += std::fs::metadata(&out).map(|m| m.len()).unwrap_or(size);
+                        if out == src {
+                            passed += 1;
+                        }
+                    }
+                    Err(e) => eprintln!("{rel}: {e}"),
+                }
+            }
+            println!(
+                "{pictures} package pictures ({passed} already small): {:.1} MB as shipped, {:.1} MB as thumbnails, in {:.1} s; cache {}",
+                before as f64 / 1e6,
+                after as f64 / 1e6,
+                started.elapsed().as_secs_f64(),
+                thumbs.dir().display()
+            );
             ExitCode::SUCCESS
         }
         "uninstall" | "remove" if !rest.is_empty() => {

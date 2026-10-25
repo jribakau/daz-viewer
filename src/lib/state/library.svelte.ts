@@ -3,7 +3,7 @@
 // is never mutated in place.
 
 import { app } from './app.svelte'
-import { assetPackages, libraryCached, libraryOverrides, missingAssetDeps, scanLibrary, setLibraryOverrides, FolderSource, type AssetPackage, type Described } from '../ipc'
+import { assetPackages, libraryCached, libraryOverrides, missingAssetDeps, scanLibrary, setLibraryOverrides, FolderSource, THUMB_SIZE, type AssetPackage, type Described } from '../ipc'
 import { emptyOverrides, parseOverrides, productOverride, withFiles, withProduct, type LibraryOverrides, type ProductOverride } from '../libraryOverrides'
 import { getAssetsDir, contentDirs } from '../actions'
 import { searchTerms } from '../libraryText'
@@ -221,13 +221,13 @@ class LibraryStore {
           this.assetsSource ??= await FolderSource.mount(dir)
           const src = this.assetsSource
           this.packages = cached.installed
-          this.installed = cached.installed.flatMap((p) => p.items.map((i) => contentFile('installed', i, i.thumb && src.url(i.thumb), p)))
+          this.installed = cached.installed.flatMap((p) => p.items.map((i) => contentFile('installed', i, i.thumb && src.url(i.thumb, THUMB_SIZE), p)))
         }
       }
       const root = app.settings.dazLibraryRoot
       if (this.dazToken === 0 && cached.daz && root) {
         const src = await FolderSource.mount(root)
-        if (this.dazToken === 0) this.daz = cached.daz.map((i) => contentFile('daz', i, i.thumb && src.url(i.thumb), null))
+        if (this.dazToken === 0) this.daz = cached.daz.map((i) => contentFile('daz', i, i.thumb && src.url(i.thumb, THUMB_SIZE), null))
       }
     } catch (e) {
       console.warn('library cache', e)
@@ -252,7 +252,7 @@ class LibraryStore {
       const packages = await assetPackages()
       if (token !== this.installedToken) return
       this.packages = packages
-      this.installed = packages.flatMap((p) => p.items.map((i) => contentFile('installed', i, i.thumb && src.url(i.thumb), p)))
+      this.installed = packages.flatMap((p) => p.items.map((i) => contentFile('installed', i, i.thumb && src.url(i.thumb, THUMB_SIZE), p)))
       this.installedLoading = false
       const missing = await missingAssetDeps(await contentDirs())
       if (token === this.installedToken) this.missing = missing
@@ -290,7 +290,7 @@ class LibraryStore {
       const assetsN = assets ? norm(assets) : ''
       const covers = !!assetsN && (rootN === assetsN || assetsN.startsWith(`${rootN}/`) || rootN.startsWith(`${assetsN}/`))
       this.dazInAssets = covers && own.length === 0 ? 1 : items.length - own.length
-      this.daz = own.map((i) => contentFile('daz', i, i.thumb && src.url(i.thumb), null))
+      this.daz = own.map((i) => contentFile('daz', i, i.thumb && src.url(i.thumb, THUMB_SIZE), null))
     } catch (e) {
       if (token !== this.dazToken) return
       this.daz = []
@@ -339,9 +339,9 @@ class LibraryStore {
     this.saveOverrides(withProduct(this.overrides, key, patch))
   }
 
-  /** URL of a file in the assets folder, e.g. a package's product image. */
-  assetUrl(rel: string | null): string | null {
-    return rel && this.assetsSource ? this.assetsSource.url(rel) : null
+  /** URL of a file in the assets folder, e.g. a package's product image; with `size`, as a thumbnail. */
+  assetUrl(rel: string | null, size?: number): string | null {
+    return rel && this.assetsSource ? this.assetsSource.url(rel, size) : null
   }
 
   showKind(kind: string) {

@@ -4,7 +4,7 @@
   import { app } from '../lib/state/app.svelte'
   import { native } from '../lib/state/native.svelte'
   import { library as L, groupedTabs, type LibraryScope } from '../lib/state/library.svelte'
-  import { uninstallAsset, type AssetPackage } from '../lib/ipc'
+  import { uninstallAsset, THUMB_SIZE, type AssetPackage } from '../lib/ipc'
   import { loadLibraryItem, loadPath, chooseLibraryRoot, pickArchivesToInstall, pickFolderToInstall, assetsChanged, compactLibrary } from '../lib/actions'
   import { baseProductFor, productsFor } from '../lib/products'
   import { hiddenFiles, productOverride } from '../lib/libraryOverrides'
@@ -112,8 +112,9 @@
     showMissing = false
   }
 
-  function imageOf(p: Product): string | null {
-    return p.pkg?.image ? L.assetUrl(p.pkg.image) : p.image
+  /** A card's picture, small; the product page's hero asks for the whole picture. */
+  function imageOf(p: Product, size: number | undefined = THUMB_SIZE): string | null {
+    return p.pkg?.image ? L.assetUrl(p.pkg.image, size) : p.image
   }
 
   function warnMissing(pkg: AssetPackage | null) {
@@ -386,12 +387,12 @@
             </CardGrid>
           {/if}
         {:else if L.area === 'packages'}
-          <PackagesList packages={L.packages} missing={L.missing} loading={L.installedLoading} {scope} image={(rel) => L.assetUrl(rel)} busy={!!install?.running} onopen={openPackage} oncompact={() => compactLibrary()} />
+          <PackagesList packages={L.packages} missing={L.missing} loading={L.installedLoading} {scope} image={(rel) => L.assetUrl(rel, THUMB_SIZE)} busy={!!install?.running} onopen={openPackage} oncompact={() => compactLibrary()} />
         {:else if product}
           <ProductPage
             {product}
             from={L.openedFrom}
-            image={imageOf(product)}
+            image={imageOf(product, undefined)}
             {scroller}
             {worn}
             openKey={L.openKey}

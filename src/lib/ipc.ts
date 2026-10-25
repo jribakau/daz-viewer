@@ -333,7 +333,11 @@ export class FolderSource {
     return new FolderSource(dirs.map(normDir), await mountRoots(dirs))
   }
 
-  url(rel: string): string {
-    return `${protocolBase()}/${this.rootId}/${encodeRel(rel)}`
+  /** With `size`, a picture comes back as a thumbnail fitting that many pixels (thumbs.rs). */
+  url(rel: string, size?: number): string {
+    return `${protocolBase()}/${this.rootId}/${encodeRel(rel)}${size ? `?s=${size}` : ''}`
   }
 }
+
+/** The side of the thumbnails the Library's cards and swatches show; DAZ's own 91 px ones pass through. */
+export const THUMB_SIZE = 256

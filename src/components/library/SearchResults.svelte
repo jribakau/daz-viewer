@@ -25,8 +25,9 @@
 {#if products.length}
   <div class="strip">
     {#each products as product (product.key)}
+      {@const src = image(product)}
       <button class="hit" onclick={() => onopen(product)}>
-        {#if image(product)}<img src={image(product)} alt="" />{:else}<span class="noimg">{product.name.slice(0, 2)}</span>{/if}
+        {#if src}<img {src} alt="" loading="lazy" decoding="async" />{:else}<span class="noimg">{product.name.slice(0, 2)}</span>{/if}
         <span class="name">{product.name}</span>
         <span class="muted small">{product.vendor}</span>
       </button>

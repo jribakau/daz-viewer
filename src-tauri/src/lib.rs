@@ -10,6 +10,7 @@ mod refcache;
 mod renderer;
 mod settings_file;
 pub mod texcache;
+pub mod thumbs;
 mod texserve;
 
 use protocol::Roots;
@@ -378,6 +379,8 @@ pub fn run() {
                 move_old_cache(old, &dir);
             }
             app.manage(TexCache::new(dir));
+            // small copies of the library's pictures for the Library window (thumbs.rs)
+            app.manage(thumbs::Thumbs::new(asset_store(app.handle()).cache().join("thumbs")));
             match texserve::start(app.handle().clone()) {
                 Ok(server) => {
                     app.manage(server);
