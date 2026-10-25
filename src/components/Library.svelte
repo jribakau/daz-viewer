@@ -5,7 +5,7 @@
   import { native } from '../lib/state/native.svelte'
   import { library as L, groupedTabs, type LibraryScope } from '../lib/state/library.svelte'
   import { uninstallAsset, THUMB_SIZE, type AssetPackage } from '../lib/ipc'
-  import { loadLibraryItem, loadPath, chooseLibraryRoot, pickArchivesToInstall, pickFolderToInstall, assetsChanged, compactLibrary, takeOffLibraryItem, installArchives, wornItemFor } from '../lib/actions'
+  import { loadLibraryItem, loadPath, chooseLibraryRoot, pickArchivesToInstall, pickFolderToInstall, assetsChanged, compactLibrary, takeOffLibraryItem, installArchives, wornItemsFor } from '../lib/actions'
   import { chooseItemColor } from '../lib/native/colors'
   import { escapeTarget, pickAction } from '../lib/libraryPick'
   import { baseProductFor, productsFor } from '../lib/products'
@@ -216,11 +216,12 @@
       if (await swap(choice.file)) recent(choice.file)
       return
     }
-    // a colour for a piece the figure wears swaps cleanly, as the Material tab's hair colours do
+    // a colour for a piece the figure wears swaps cleanly, as the Material tab's hair colours do,
+    // on every piece that file put on (a hair's cap, base and curls)
     const wornFile = item?.files.find((f) => worn.has(f.file.toLowerCase()))?.file
-    const wornId = wornFile && native.figure ? wornItemFor(native.figure, wornFile) : null
-    if (wornId && native.figure) {
-      if (await chooseItemColor(native.figure, wornId, choice.file)) recent(wornFile!, choice.file)
+    const wornIds = wornFile && native.figure ? wornItemsFor(native.figure, wornFile) : []
+    if (wornIds.length && native.figure) {
+      if (await chooseItemColor(native.figure, wornIds.length === 1 ? wornIds[0] : wornIds, choice.file)) recent(wornFile!, choice.file)
       return
     }
     try {

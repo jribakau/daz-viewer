@@ -165,8 +165,8 @@ async function sendJob(name: string, args: Record<string, unknown>) {
 
 /** Puts eyes on a figure (a preset, or null for the character's own). */
 const sendEyes = (prop: string, rel: string | null) => sendJob('material.eyes', { prop, rel })
-/** Puts a colour on a worn item (a preset, or null for as worn). */
-const sendItemColor = (prop: string, item: string, rel: string | null) => sendJob('wardrobe.color', { prop, item, rel })
+/** Puts a colour on a worn item, or on several as one (a preset, or null for as worn). */
+const sendItemColor = (prop: string, item: string | string[], rel: string | null) => sendJob('wardrobe.color', { prop, item, rel })
 /** Puts a skin, or makeup, on a figure (a preset, or null for its own). */
 const sendSkin = (prop: string, rel: string | null) => sendJob('material.skin', { prop, rel })
 const sendMakeup = (prop: string, rel: string | null) => sendJob('material.makeup', { prop, rel })
@@ -601,22 +601,27 @@ function materialMakeup(args: Record<string, unknown>): After {
   )
 }
 
-/** A worn item's colour: back to the one before, then its surfaces' edits the swap cleared. */
+/**
+ * A worn item's colour, or several items' as one (a hair's pieces): each back to the colour it had
+ * (those that had the same, together), then their surfaces' edits the swap cleared.
+ */
 function wardrobeColor(args: Record<string, unknown>): After {
   const prop = args.prop as string
-  const item = args.item as string
-  const w = prop && item ? worn(prop)[item] : undefined
-  if (!w) return
-  const was = w.color ?? null
-  const edits = editsOf(prop, surfacesOf(prop, w))
+  const ids = (Array.isArray(args.item) ? args.item : [args.item]).filter((i): i is string => typeof i === 'string')
+  const pieces = prop ? ids.map((id) => ({ id, w: worn(prop)[id] })).filter((p) => p.w) : []
+  if (!pieces.length) return
+  const was = new Map<string | null, string[]>()
+  for (const p of pieces) was.set(p.w.color ?? null, [...(was.get(p.w.color ?? null) ?? []), p.id])
+  const edits = editsOf(prop, [...new Set(pieces.flatMap((p) => surfacesOf(prop, p.w)))])
   const rel = typeof args.rel === 'string' ? args.rel : null
+  const one = (items: string[]) => (items.length === 1 ? items[0] : items)
   return swapStep(
-    `${w.label ?? 'Item'}: ${rel ? fileTitle(rel) : 'as worn'}`,
+    `${pieces[0].w.label ?? 'Item'}: ${rel ? fileTitle(rel) : 'as worn'}`,
     async () => {
-      await sendItemColor(prop, item, was)
+      for (const [color, items] of was) await sendItemColor(prop, one(items), color)
       await putBack(prop, edits)
     },
-    () => sendItemColor(prop, item, rel),
+    () => sendItemColor(prop, args.item as string | string[], rel),
   )
 }
 

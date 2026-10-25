@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { colorChoices, isHair, itemSurfaces, surfaceGroups, tintTargets } from '../src/lib/wornSurfaces'
+import { colorChoices, hairSets, isHair, itemSurfaces, surfaceGroups, tintTargets } from '../src/lib/wornSurfaces'
 import type { MaterialItem } from '../src/lib/native/materials'
 import type { Item, Product, RelHit, Variant } from '../src/lib/libraryProducts'
 import type { Fit } from '../src/lib/libraryFigures'
@@ -21,6 +21,28 @@ const worn = {
 }
 
 describe('worn surfaces', () => {
+  it("makes one hair of the pieces worn from one file (Lena's cap, base and curls), and leaves brows and the rest apart", () => {
+    const lena = 'People/Genesis 9/Hair/Lena Festival Curls and Braid.duf'
+    const pieces = {
+      'i:5': { label: 'Lena Festival Base G9', kind: 'Hair', rel: lena, meshes: [5] },
+      'i:6': { label: 'Lena Festival Haircap G9', kind: 'Hair', rel: lena.replace(/\//g, '\\'), meshes: [6] },
+      'i:7': { label: 'Lena Festival Long Curls G9', kind: 'Hair', rel: lena, meshes: [7] },
+      'i:8': { label: 'Card Eyebrows', kind: 'Hair', rel: 'Eyebrows/Card Eyebrows.duf', meshes: [8] },
+      'i:9': { label: 'Shirt', kind: 'Clothing', rel: lena, meshes: [9] },
+    }
+    const groups = [
+      { key: 'i:8', label: 'Card Eyebrows', kind: 'Hair', ids: ['m:8'] },
+      { key: 'i:5', label: 'Lena Festival Base G9', kind: 'Hair', ids: ['m:5'] },
+      { key: 'i:6', label: 'Lena Festival Haircap G9', kind: 'Hair', ids: ['m:6'] },
+      { key: 'i:7', label: 'Lena Festival Long Curls G9', kind: 'Hair', ids: ['m:7', 'm:70'] },
+      { key: 'i:9', label: 'Shirt', kind: 'Clothing', ids: ['m:9'] },
+    ]
+    expect(hairSets(groups, pieces)).toEqual([
+      { key: 'i:8', items: ['i:8'], label: 'Card Eyebrows', ids: ['m:8'] },
+      { key: 'i:5', items: ['i:5', 'i:6', 'i:7'], label: 'Lena Festival Curls and Braid', ids: ['m:5', 'm:6', 'm:7', 'm:70'] },
+    ])
+  })
+
   it("finds an item's surfaces by its meshes", () => {
     expect(itemSurfaces(items, worn['i:1'])).toEqual(['m:2', 'm:3'])
     expect(itemSurfaces(items, {})).toEqual([])

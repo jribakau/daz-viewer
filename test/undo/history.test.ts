@@ -345,6 +345,29 @@ describe("worn items' colours", () => {
     expect(sent).toEqual([{ name: 'wardrobe.color', args: { prop: 'p:1', item: 'i:1', rel: 'Hair\\Blonde.duf' }, record: false }])
   })
 
+  it("puts a hair's pieces back together, those that had one colour in one swap", async () => {
+    native.topics['wardrobe/p:1'] = {
+      items: {
+        'i:1': { label: 'Lena Base', kind: 'Hair', meshes: [3], color: 'Lena Black.duf' },
+        'i:2': { label: 'Lena Cap', kind: 'Hair', meshes: [4], color: 'Lena Black.duf' },
+        'i:3': { label: 'Lena Curls', kind: 'Hair', meshes: [5] },
+      },
+    }
+    native.topics['materials/p:1'] = { items: { 'm:2': hair('Hair', {}), 'm:4': { ...hair('Curls', { recolor: '#d9b77e' }, ['recolor']), meshes: [5] } } }
+    await edit('wardrobe.color', { prop: 'p:1', item: ['i:1', 'i:2', 'i:3'], rel: 'Lena Red.duf' }, job(5))
+    await settled()
+    expect(undoHistory.undo).toBe('Lena Base: Lena Red')
+    await undo()
+    expect(sent).toEqual([
+      { name: 'wardrobe.color', args: { prop: 'p:1', item: ['i:1', 'i:2'], rel: 'Lena Black.duf' }, record: false },
+      { name: 'wardrobe.color', args: { prop: 'p:1', item: 'i:3', rel: null }, record: false },
+      { name: 'material.set', args: { prop: 'p:1', material: ['m:4'], values: { recolor: '#d9b77e' } }, record: false },
+    ])
+    sent.length = 0
+    await redo()
+    expect(sent).toEqual([{ name: 'wardrobe.color', args: { prop: 'p:1', item: ['i:1', 'i:2', 'i:3'], rel: 'Lena Red.duf' }, record: false }])
+  })
+
   it('goes back to as worn when no colour was on, and keeps no step for a swap the renderer refused', async () => {
     native.topics['wardrobe/p:1'] = { items: { 'i:1': { label: 'Bob Hair', kind: 'Hair', meshes: [3] } } }
     native.topics['materials/p:1'] = { items: { 'm:2': hair('Hair', {}) } }

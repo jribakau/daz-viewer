@@ -1,5 +1,6 @@
 <script lang="ts">
-  // A worn piece in the Material tab (a hair always, a garment when one of its surfaces is picked):
+  // A worn piece in the Material tab (a hair always, a garment when one of its surfaces is picked; a
+  // hair worn as several pieces from one file is one section, coloured together):
   // its colour presets from the library (a click swaps them cleanly; "As worn" brings back the colour
   // it came with) and a tint that moves its average colour anywhere while keeping its detail (a
   // hair's strands, roots and highlights; a fabric's weave). The tint bakes into its texture, so it
@@ -19,18 +20,21 @@
 
   interface Props {
     prop: PropInfo
-    /** The worn item's id ("i:3"). */
-    item: string
+    /** The worn items' ids ("i:3"): one, or a hair's pieces. */
+    pieces: string[]
+    /** The first piece: its kind, file and colour stand for them all. */
     worn: WornItemInfo
+    /** The name the section shows. */
+    name?: string
     items: Record<string, MaterialItem>
-    /** Its surfaces. */
+    /** Their surfaces. */
     surfaces: string[]
   }
-  let { prop, item, worn, items, surfaces }: Props = $props()
+  let { prop, pieces, worn, name, items, surfaces }: Props = $props()
 
   const hair = $derived(isHair(worn))
   const kind = $derived(hair ? 'Hair' : worn.kind || 'Item')
-  const label = $derived(worn.label || kind)
+  const label = $derived(name || worn.label || kind)
   const hit = $derived(library.index.byRel.get(relKey(worn.rel ?? '')))
   const tiles = $derived(colorChoices(hit, worn.rel ?? ''))
   const groups = $derived(tiles.length ? [{ key: 'colours', product: 'Colours', tiles }] : [])
@@ -46,7 +50,7 @@
     if (busy !== null) return
     busy = rel === null ? 'own' : relKey(rel)
     try {
-      await chooseItemColor(prop.id, item, rel)
+      await chooseItemColor(prop.id, pieces.length === 1 ? pieces[0] : pieces, rel)
     } finally {
       busy = null
     }

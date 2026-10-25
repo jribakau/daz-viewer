@@ -18,7 +18,7 @@
   import WornItemSection from './WornItemSection.svelte'
   import { LIGHT_SWATCHES } from '../lib/color'
   import { LOOKS, lookOf, lookValues } from '../lib/materialLooks'
-  import { isHair, surfaceGroups } from '../lib/wornSurfaces'
+  import { hairSets, isHair, surfaceGroups } from '../lib/wornSurfaces'
   import type { MaterialItem, MaterialsTopic, WardrobeTopic } from '../lib/native/materials'
 
   interface Selection {
@@ -42,7 +42,8 @@
   const selection = $derived(native.topics.selection as Selection | undefined)
   const worn = $derived(prop?.kind === 'figure' ? (native.propTopic<WardrobeTopic>('wardrobe/', prop.id)?.items ?? {}) : {})
   const groups = $derived(surfaceGroups(items, worn, prop?.name || 'Figure'))
-  const hairs = $derived(groups.filter((g) => isHair(worn[g.key])))
+  // a hair worn as several pieces (cap, base, curls) is one section
+  const hairs = $derived(hairSets(groups, worn))
 
   let picked = $state<string | null>(null)
   // another prop: its own surfaces
@@ -129,10 +130,10 @@
     {#key prop.id}<SkinSection {prop} {items} {skin} />{/key}
   {/if}
   {#each hairs as h (h.key)}
-    <WornItemSection {prop} item={h.key} worn={worn[h.key]} {items} surfaces={h.ids} />
+    <WornItemSection {prop} pieces={h.items} worn={worn[h.key]} name={h.label} {items} surfaces={h.ids} />
   {/each}
   {#if pickedItem}
-    {#key pickedItem.key}<WornItemSection {prop} item={pickedItem.key} worn={worn[pickedItem.key]} {items} surfaces={pickedItem.ids} />{/key}
+    {#key pickedItem.key}<WornItemSection {prop} pieces={[pickedItem.key]} worn={worn[pickedItem.key]} {items} surfaces={pickedItem.ids} />{/key}
   {/if}
   <div class="section">
     <h3>Material</h3>

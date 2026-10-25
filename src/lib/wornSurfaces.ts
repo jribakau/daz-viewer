@@ -3,7 +3,7 @@
 // piece's colour presets from the library. An item's surfaces are those on its meshes (the wardrobe
 // and the materials topics list the same scene meshes).
 
-import { relKey, type EyeTile } from './eyes'
+import { fileTitle, relKey, type EyeTile } from './eyes'
 import { variantFile, type RelHit, type Variant } from './libraryProducts'
 import type { MaterialItem, WornItemInfo } from './native/materials'
 
@@ -44,6 +44,37 @@ export function surfaceGroups(items: Record<string, MaterialItem>, worn: Record<
 }
 
 export const isHair = (w: Pick<WornItemInfo, 'kind'> | undefined | null) => w?.kind?.toLowerCase() === 'hair'
+
+/** Worn pieces coloured as one: a hair worn from one file as several (a cap, a base, its curls). */
+export interface WornSet {
+  /** The first piece's id: a key for the section. */
+  key: string
+  items: string[]
+  /** The piece's label, or for several the file's title. */
+  label: string
+  /** Their surfaces. */
+  ids: string[]
+}
+
+/**
+ * The worn hairs, the pieces worn from one library file together, in the order of `groups`
+ * (surfaceGroups). Pieces that came with the figure's own file (no `rel`) stay apart.
+ */
+export function hairSets(groups: SurfaceGroup[], worn: Record<string, WornItemInfo>): WornSet[] {
+  const sets: (WornSet & { rel: string })[] = []
+  for (const g of groups) {
+    const w = worn[g.key]
+    if (!isHair(w)) continue
+    const rel = w.rel ? relKey(w.rel) : ''
+    const set = rel ? sets.find((s) => s.rel === rel) : undefined
+    if (set) {
+      set.items.push(g.key)
+      set.ids.push(...g.ids)
+      set.label = fileTitle(w.rel!)
+    } else sets.push({ key: g.key, items: [g.key], label: g.label, ids: [...g.ids], rel })
+  }
+  return sets.map(({ rel: _, ...s }) => s)
+}
 
 /** What a hair's tint goes to: its hair surfaces (not a scalp cap), or all of them when none reads as hair. */
 export function tintTargets(items: Record<string, MaterialItem>, ids: string[]): string[] {
