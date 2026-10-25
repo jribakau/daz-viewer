@@ -46,7 +46,7 @@
   /** A setting the renderer loads with: it takes it for the next load. */
   function loadSetting(patch: Partial<Settings>) {
     app.updateSettings(patch)
-    native.applySettings().catch(() => {})
+    native.applySettings().catch((e) => app.notify(`Render settings: ${(e as Error).message ?? e}`, 'error'))
   }
 
   function rtxSet(patch: Partial<Settings>) {

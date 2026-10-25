@@ -30,13 +30,13 @@ interface NativeStatus {
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
 
 /** Commands that don't change the image, so they don't wake RTX from refining (params.set: RTX's own). */
-const READS = new Set(['camera.get', 'params.get', 'params.set', 'render.status', 'scene.state'])
+const READS = new Set(['camera.get', 'params.get', 'params.set', 'render.status', 'render.budget', 'scene.state'])
 /**
  * Commands that only read, sent at once. The renderer serves requests on a thread pool, so the
  * others go one after another: a later edit (a slider's newer value, the refine switch) must not
  * land before an earlier one.
  */
-const UNORDERED = new Set(['camera.get', 'params.get', 'render.status', 'scene.state'])
+const UNORDERED = new Set(['camera.get', 'params.get', 'render.status', 'render.budget', 'scene.state'])
 
 
 class NativeClient {
@@ -45,6 +45,12 @@ class NativeClient {
   token = $state<string | null>(null)
   starting = $state(false)
   error = $state<string | null>(null)
+  /** The renderer runs but has not answered a command for half a minute: the viewport offers Restart. */
+  hung = $state(false)
+  private watchdog: ReturnType<typeof setInterval> | null = null
+  private watchdogMisses = 0
+  /** Numbers the input batches (`seq` on each event), so the renderer can put two that crossed in order. */
+  private inputSeq = 0
   /** Every topic's current state, by topic name ("scene", "pose/p:1", ...). */
   topics = $state<Record<string, Json>>({})
   /** RTX's view: moving, refining a still, done refining; null in Real-time. */
@@ -94,6 +100,7 @@ class NativeClient {
   readonly rtx = new RtxQuality({
     set: (values) => this.cmd('params.set', { values }),
     status: () => this.cmd<{ refining: boolean }>('render.status'),
+    warn: (message) => app.notify(message, 'error', 15000),
     phase: (p) => (this.rtxPhase = p),
     rtx: () => this.mode === 'rtx',
     playing: () => !!(this.topics.animation as { playing?: boolean } | undefined)?.playing,
@@ -248,6 +255,7 @@ class NativeClient {
       // the app's lighting goes over the renderer's, not the other way round
       this.lightingDirty = this.lightingSending = true
       this.follow()
+      this.startWatchdog()
       // resized while it started
       if (this.size.width !== start.width || this.size.height !== start.height) void this.resize(this.size.width, this.size.height).catch((e) => console.warn('[native]', e))
       await this.applySettings()
@@ -269,6 +277,7 @@ class NativeClient {
   }
 
   async stop() {
+    this.stopWatchdog()
     this.session++
     await this.startJob?.catch(() => {})
     this.rtx.stop()
@@ -425,7 +434,10 @@ class NativeClient {
       this.inputScheduled = false
       const batch = this.input
       this.input = []
-      if (batch.length) void fetch(this.url('/input'), { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(batch) }).catch(() => {})
+      if (!batch.length) return
+      const seq = ++this.inputSeq
+      for (const e of batch) (e as Record<string, unknown>).seq = seq
+      void fetch(this.url('/input'), { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(batch) }).catch(() => {})
     })
   }
 
@@ -439,6 +451,57 @@ class NativeClient {
     if (!this.base) return
     const res = await fetch(this.url(`/size?w=${Math.max(16, Math.round(width))}&h=${Math.max(16, Math.round(height))}`)).catch(() => null)
     if (res && !res.ok) throw new Error(`size refused: ${await res.text().catch(() => res.statusText)}`)
+  }
+
+  /** Stops the renderer and starts it again at the viewport's size: the Restart button, for a hung one too. */
+  async restart() {
+    const { width, height } = this.size
+    await this.stop()
+    await this.start(width || 1280, height || 720)
+  }
+
+  /**
+   * Every ten seconds a command is sent (`render.status`, answered on the application thread) with
+   * ten seconds to answer. Three misses in a row (a load, a cold pipeline cache and a dForce settle
+   * all hold that thread for seconds, none for half a minute) mark the renderer hung and offer
+   * Restart; nothing restarts on its own. A process that died is the event stream's to report.
+   */
+  private startWatchdog() {
+    this.stopWatchdog()
+    this.watchdogMisses = 0
+    this.watchdog = setInterval(() => void this.checkResponsive(), 10_000)
+  }
+
+  private stopWatchdog() {
+    if (this.watchdog) clearInterval(this.watchdog)
+    this.watchdog = null
+    this.hung = false
+  }
+
+  private async checkResponsive() {
+    if (!this.base) return
+    const ctl = new AbortController()
+    const timer = setTimeout(() => ctl.abort(), 10_000)
+    const ok = await fetch(this.url('/cmd'), { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ id: 0, cmd: 'render.status', args: {} }), signal: ctl.signal }).then(
+      (r) => r.ok,
+      () => false,
+    )
+    clearTimeout(timer)
+    if (!this.base) return
+    if (ok) {
+      this.watchdogMisses = 0
+      if (this.hung) {
+        this.hung = false
+        this.error = null
+      }
+      return
+    }
+    if (++this.watchdogMisses < 3 || this.hung) return
+    const s = await invoke<NativeStatus>('native_status').catch(() => null)
+    if (!s?.running) return
+    this.hung = true
+    this.error = 'The renderer is not answering. Restart it to go on; the scene is loaded again from the autosave.'
+    app.notify(this.error, 'error', 12000)
   }
 
   private follow() {

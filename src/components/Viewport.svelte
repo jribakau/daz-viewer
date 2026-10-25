@@ -54,18 +54,25 @@
     let cancelled = false
     measure = () => {
       if (!el) return
-      scale = frameScale(el.clientWidth, el.clientHeight)
-      const w = el.clientWidth * scale
-      const h = el.clientHeight * scale
+      const s = frameScale(el.clientWidth, el.clientHeight)
+      const w = el.clientWidth * s
+      const h = el.clientHeight * s
+      // the pointer's mapping changes with the frame it maps to: when the size goes out, not before,
+      // so an event's coordinates and the size it is tagged with (`at`) agree
+      const send = () => {
+        scale = s
+        return native.resize(w, h).catch((e) => console.warn('[viewport]', e))
+      }
       // the renderer starts once on its own; after a failed start the Restart button starts it, not
       // every resize (each would spawn the process again and raise another error)
       if (!native.base && !autoStarted) {
         autoStarted = true
+        scale = s
         void native.start(w, h)
-      } else if (!native.base) native.resize(w, h)
+      } else if (!native.base) void send()
       else {
         clearTimeout(resizeTimer)
-        resizeTimer = setTimeout(() => native.resize(w, h), 150)
+        resizeTimer = setTimeout(() => void send(), 150)
       }
     }
     const ro = new ResizeObserver(() => measure())
@@ -98,22 +105,38 @@
     }
   })
 
+  /** The pointer in the pixels of the frame the app asked for last, tagged with that frame's size (the renderer scales to the frame it draws). */
   function at(e: PointerEvent | WheelEvent) {
     const r = el!.getBoundingClientRect()
-    return { x: (e.clientX - r.left) * scale, y: (e.clientY - r.top) * scale, shift: e.shiftKey, ctrl: e.ctrlKey, alt: e.altKey }
+    return { x: (e.clientX - r.left) * scale, y: (e.clientY - r.top) * scale, w: native.size.width, h: native.size.height, shift: e.shiftKey, ctrl: e.ctrlKey, alt: e.altKey }
+  }
+
+  // The buttons held, as the renderer was told. A second button pressed while one is held fires no
+  // pointerdown (nor pointerup when released before it): the change shows in `buttons` on a move
+  let buttonsDown = 0
+  const BUTTON_OF_BIT = [0, 2, 1] // bit 1 left, bit 2 right, bit 4 middle, in PointerEvent.button's numbering
+  function syncButtons(e: PointerEvent) {
+    const now = e.buttons
+    for (let bit = 0; bit < 3; bit++) {
+      const m = 1 << bit
+      if (now & m && !(buttonsDown & m)) native.sendInput({ t: 'down', b: BUTTON_OF_BIT[bit], ...at(e) })
+      else if (!(now & m) && buttonsDown & m) native.sendInput({ t: 'up', b: BUTTON_OF_BIT[bit], ...at(e) })
+    }
+    buttonsDown = now
   }
 
   function down(e: PointerEvent) {
     el!.setPointerCapture(e.pointerId)
     // a gizmo drag, a bone's rings or orbiting through an unlocked camera edit the scene: undo reads what changed
     viewportDown()
-    native.sendInput({ t: 'down', b: e.button, ...at(e) })
+    syncButtons(e)
   }
   function move(e: PointerEvent) {
+    if (e.buttons !== buttonsDown) syncButtons(e)
     if (e.buttons) native.sendInput({ t: 'move', ...at(e) })
   }
   function up(e: PointerEvent) {
-    native.sendInput({ t: 'up', b: e.button, ...at(e) })
+    syncButtons(e)
     viewportUp()
   }
   function wheel(e: WheelEvent) {
@@ -133,7 +156,10 @@
   onpointermove={move}
   onpointerup={up}
   onpointercancel={up}
-  onlostpointercapture={() => native.sendInput({ t: 'leave' })}
+  onlostpointercapture={() => {
+    buttonsDown = 0
+    native.sendInput({ t: 'leave' })
+  }}
   oncontextmenu={(e) => e.preventDefault()}
   ondblclick={() => native.cmd('camera.frame', native.selectedProp ? { selected: true } : {}).catch(() => {})}
 >
@@ -193,7 +219,7 @@
   {:else if native.error}
     <div class="msg error">
       {native.error}
-      {#if !native.base}<button onpointerdown={(e) => e.stopPropagation()} onclick={() => native.start(native.size.width, native.size.height)}>Restart the renderer</button>{/if}
+      {#if !native.base || native.hung}<button onpointerdown={(e) => e.stopPropagation()} onclick={() => native.restart()}>Restart the renderer</button>{/if}
     </div>
   {/if}
 </div>

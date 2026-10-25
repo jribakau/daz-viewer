@@ -77,22 +77,38 @@ fn get(agent: &ureq::Agent, port: u16, token: &str, path: &str) -> Result<String
         .map_err(|e| e.to_string())
 }
 
+/// What `start_once` returns when the renderer could not bind the port it was given: `free_port`
+/// finds a free one and lets it go before the renderer binds it, so another program can take it in
+/// between. The caller tries another.
+const PORT_TAKEN: &str = "The renderer could not open its port: another program took it first.";
+
 /// Starts the renderer with a `width`x`height` viewport and no scene, and waits until its frame
-/// server answers. Returns where it is. A renderer already running is kept.
+/// server answers. Returns where it is. A renderer already running is kept. A port taken between
+/// its choice and the renderer's bind is tried again with another, twice.
 #[tauri::command]
 pub async fn native_start(app: AppHandle, native: State<'_, Native>, width: u32, height: u32) -> Result<NativeStatus, String> {
     let _starting = native.1 .0.lock().await;
+    let mut attempt = 0;
+    loop {
+        match start_once(&app, native.inner(), width, height).await {
+            Err(e) if e == PORT_TAKEN && attempt < 2 => attempt += 1,
+            result => return result,
+        }
+    }
+}
+
+async fn start_once(app: &AppHandle, native: &Native, width: u32, height: u32) -> Result<NativeStatus, String> {
     {
         let mut guard = native.0.lock().unwrap();
         if guard.as_mut().is_some_and(alive) {
-            return Ok(status_of(&app, &guard));
+            return Ok(status_of(app, &guard));
         }
         *guard = None;
     }
-    let exe = locate(&app).ok_or("The renderer is not built. See native/README.md.")?;
+    let exe = locate(app).ok_or("The renderer is not built. See native/README.md.")?;
     let port = free_port()?;
     let token = random_token();
-    let scratch_dir = scratch(&app)?;
+    let scratch_dir = scratch(app)?;
     let log = scratch_dir.join("native.log");
     let cache_dir = shader_cache_dir(&scratch_dir);
     let cache_arg = if std::fs::create_dir_all(&cache_dir).is_ok() { Some(cache_dir.to_string_lossy().to_string()) } else { None };
@@ -127,7 +143,9 @@ pub async fn native_start(app: AppHandle, native: State<'_, Native>, width: u32,
                     Some(s) if s.port == port => {
                         if !alive(s) {
                             *guard = None;
-                            return Err(startup_failure(&std::fs::read_to_string(&log).unwrap_or_default()));
+                            let text = std::fs::read_to_string(&log).unwrap_or_default();
+                            // the stream ends the run when it cannot bind (frame_stream.cpp)
+                            return Err(if text.contains("could not bind") { PORT_TAKEN.to_string() } else { startup_failure(&text) });
                         }
                     }
                     _ => return Err("The renderer was stopped".into()),
@@ -146,7 +164,7 @@ pub async fn native_start(app: AppHandle, native: State<'_, Native>, width: u32,
         return Err(e);
     }
     let guard = native.0.lock().unwrap();
-    Ok(status_of(&app, &guard))
+    Ok(status_of(app, &guard))
 }
 
 #[tauri::command]

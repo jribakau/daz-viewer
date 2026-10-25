@@ -10,6 +10,8 @@ Rules that hold for every phase:
 
 - Measure before and after, with the same scene and the same tools as phase 0. An entry moves to
   the Done table of improvements.md with what was measured, or with *not measured* if nothing was.
+  `python -I scripts/baseline-gate.py <run> <baseline-run>` says whether a run regressed beyond the
+  noise against the phase-end run of the same view (exit 1 and the measures it names).
 - A shader change needs a relink: the DLSS path tracer is embedded in the executable, and Reload
   doesn't rebuild it. Check the executable's time before judging a screenshot.
 - Prefer a gate or a fork file to deleting upstream code: every deletion is paid again at each

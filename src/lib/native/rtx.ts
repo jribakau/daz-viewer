@@ -72,10 +72,7 @@ function moving(s: Settings): Record<string, unknown> {
   return s.rtxRefineMode === 'dlss' ? { scatterAsThin: 2 } : { dlssEnable: true, scatterAsThin: 2 }
 }
 
-/**
- * Parameters a renderer built before them may not know. Sent on their own so an older build
- * rejecting one does not reject the batch.
- */
+/** Parameters a renderer built before them may not know; `set` drops the one such a build refuses and sends the rest. */
 const OPTIONAL: Record<string, unknown> = {
   // volume skin as a random walk with a diffuse exit: the walk gathers light where it leaves the skin
   ptVolumeDiffuseExit: true,
@@ -168,6 +165,8 @@ export interface RtxHost {
   /** A clip is playing: nothing to converge. */
   playing(): boolean
   settings(): Settings
+  /** Something the user should know: a parameter this renderer build lacks. */
+  warn?(message: string): void
 }
 
 export class RtxQuality {
@@ -177,16 +176,41 @@ export class RtxQuality {
   private sent = false
   private timer: ReturnType<typeof setTimeout> | null = null
   private poll: ReturnType<typeof setTimeout> | null = null
+  /** Parameters this renderer build has refused as unknown, each said once. */
+  private unknown = new Set<string>()
 
   constructor(private host: RtxHost) {}
+
+  /**
+   * Sets a batch. The renderer refuses a batch whole when one parameter is unknown to its build
+   * (`unknown parameter selected for MCP: name`), which would leave every other setting unapplied:
+   * the one it names is dropped and the rest sent again, and the user is told once per parameter.
+   */
+  private async set(values: Record<string, unknown>): Promise<void> {
+    const rest = { ...values }
+    while (Object.keys(rest).length) {
+      try {
+        await this.host.set(rest)
+        return
+      } catch (e) {
+        const m = /unknown parameter[^:]*:\s*([A-Za-z0-9_]+)/.exec(String((e as Error)?.message ?? e))
+        if (!m || !(m[1] in rest)) throw e
+        delete rest[m[1]]
+        if (!this.unknown.has(m[1])) {
+          this.unknown.add(m[1])
+          this.host.warn?.(`This renderer build has no ${m[1]}: close the app and run pnpm renderer:build for the Render tab's full effect.`)
+        }
+      }
+    }
+  }
 
   /** The renderer started or entered RTX: everything from the settings, then the moving view. */
   async start() {
     const s = this.host.settings()
     this.refining = this.sent = false
     this.moving()
-    await this.host.set(rendering(s)).catch((e) => console.warn('[rtx]', e))
-    for (const [name, value] of Object.entries(OPTIONAL)) await this.host.set({ [name]: value }).catch(() => console.warn(`[rtx] this renderer build has no ${name}`))
+    await this.set(rendering(s)).catch((e) => console.warn('[rtx]', e))
+    await this.set(OPTIONAL).catch((e) => console.warn('[rtx]', e))
     this.schedule()
   }
 
@@ -195,7 +219,7 @@ export class RtxQuality {
     if (!this.host.rtx()) return
     this.refining = this.sent = false
     this.moving()
-    void this.host.set(rendering(this.host.settings())).catch((e) => console.warn('[rtx]', e))
+    void this.set(rendering(this.host.settings())).catch((e) => console.warn('[rtx]', e))
     this.schedule()
   }
 
@@ -208,7 +232,7 @@ export class RtxQuality {
     this.moving()
     if (this.sent) {
       this.sent = false
-      void this.host.set(moving(this.host.settings())).catch((e) => console.warn('[rtx]', e))
+      void this.set(moving(this.host.settings())).catch((e) => console.warn('[rtx]', e))
     }
   }
 
@@ -264,7 +288,7 @@ export class RtxQuality {
     const values = refining(s)
     if (values) {
       this.sent = true
-      const ok = await this.host.set(values).then(
+      const ok = await this.set(values).then(
         () => true,
         (e) => {
           console.warn('[rtx]', e)

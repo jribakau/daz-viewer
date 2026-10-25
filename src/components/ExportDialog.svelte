@@ -46,6 +46,17 @@
   let label = $state('')
 
   const size = $derived(useViewport ? viewportSize() : { w: width, h: height })
+  /** GPU memory as the renderer sees it (`render.budget`): the driver's budget, what is in use, and what a pixel of the frame costs in its mode. Null for a renderer without it. */
+  type Budget = { known: boolean; budgetBytes: number; usageBytes: number; bytesPerPixel: number; width: number; height: number }
+  let budget = $state<Budget | null>(null)
+  native.cmd<Budget>('render.budget').then((b) => (budget = b.known ? b : null), () => (budget = null))
+  // what the size asks for over the frame drawn now; the renderer refuses a size over nine tenths of what is free
+  const memory = $derived.by(() => {
+    if (!budget) return null
+    const more = (size.w * size.h - budget.width * budget.height) * budget.bytesPerPixel
+    const free = budget.budgetBytes - budget.usageBytes
+    return { needGB: Math.max(0, more) / 1e9, freeGB: Math.max(0, free) / 1e9, over: more > free * 0.9 }
+  })
   const megapixels = $derived((size.w * size.h) / 1e6)
   const preset = $derived(useViewport ? 'Viewport size' : (PRESETS.find((p) => p.w === width && p.h === height)?.label ?? 'Custom'))
   const tooBig = $derived(size.w > MAX_SIZE || size.h > MAX_SIZE)
@@ -170,6 +181,7 @@
             follows the image's aspect ratio around the current camera. {megapixels.toFixed(1)} MP.
           </p>
           {#if tooBig}<p class="warn small">The renderer takes at most {MAX_SIZE} pixels per side; the image will be clamped.</p>{/if}
+          {#if memory?.over}<p class="warn small">This size needs about {memory.needGB.toFixed(1)} GB more of GPU memory and {memory.freeGB.toFixed(1)} GB is free: the renderer will refuse it. Free memory (a smaller viewport, fewer figures) or pick a smaller size.</p>{/if}
 
           {#if running}
             <div class="progress">

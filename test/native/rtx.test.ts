@@ -121,6 +121,51 @@ describe('RtxQuality parameters', () => {
   })
 })
 
+describe('RtxQuality parameter batches', () => {
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => vi.useRealTimers())
+
+  it('a parameter this renderer build lacks is dropped, the rest sent, and the user told once', async () => {
+    const sets: Record<string, unknown>[] = []
+    const warned: string[] = []
+    const q = new RtxQuality({
+      set: (v) => {
+        sets.push({ ...v })
+        return 'dlssHandoffDelayMs' in v ? Promise.reject(new Error('unknown parameter selected for MCP: dlssHandoffDelayMs')) : Promise.resolve()
+      },
+      status: () => Promise.resolve({ refining: false }),
+      phase: () => {},
+      rtx: () => true,
+      playing: () => false,
+      settings: () => ({ ...defaultSettings, rtxRefine: true }),
+      warn: (m) => warned.push(m),
+    })
+    await q.start()
+    expect(sets[0]).toHaveProperty('dlssHandoffDelayMs')
+    expect(sets[1]).not.toHaveProperty('dlssHandoffDelayMs')
+    expect(sets[1]).toHaveProperty('ptMaxDepth')
+    q.applySettings()
+    await vi.advanceTimersByTimeAsync(10)
+    expect(warned).toHaveLength(1)
+    expect(warned[0]).toContain('dlssHandoffDelayMs')
+  })
+
+  it("any other refusal is the caller's", async () => {
+    const q = new RtxQuality({
+      set: () => Promise.reject(new Error('the renderer is stopping')),
+      status: () => Promise.resolve({ refining: false }),
+      phase: () => {},
+      rtx: () => true,
+      playing: () => false,
+      settings: () => ({ ...defaultSettings, rtxRefine: true }),
+    })
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    await q.start()
+    expect(warn).toHaveBeenCalled()
+    warn.mockRestore()
+  })
+})
+
 describe('stillDone', () => {
   it('real-time is done as soon as it has drawn', () => {
     expect(stillDone({ refining: false, rtx: false })).toBe(true)
