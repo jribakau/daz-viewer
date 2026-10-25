@@ -25,10 +25,11 @@ export interface FileChoice {
 }
 
 /**
- * How a color found its piece: the user said so, the item folder both refer to, the
- * compatibility base, or names and folders. `set` colors recolor the whole product.
+ * How a color found its piece: the user said so, the item folder both refer to, the surfaces it
+ * sets being the piece's, the compatibility base, or names and folders. `set` colors recolor the
+ * whole product.
  */
-export type Link = 'user' | 'folder' | 'base' | 'name' | 'set'
+export type Link = 'user' | 'folder' | 'surface' | 'base' | 'name' | 'set'
 
 export interface Variant {
   key: string
@@ -155,6 +156,8 @@ interface Piece {
   bases: string[]
   /** Item folders its files load (libraryTargets.ts). */
   folders: Set<string>
+  /** The material surfaces of the geometry its files load, lowercase. */
+  surfaces: Set<string>
   tokens: string[]
 }
 
@@ -221,6 +224,7 @@ export function buildLibrary(files: LibraryFile[], overrides?: LibraryOverrides 
         files: [],
         bases: [],
         folders: new Set(),
+        surfaces: new Set(),
         tokens: sigTokens(name, new Set()),
       }
       pieces.set(id, piece)
@@ -229,6 +233,7 @@ export function buildLibrary(files: LibraryFile[], overrides?: LibraryOverrides 
     piece.files.push({ draft, choice: draft.choice })
     for (const base of draft.bases) if (!piece.bases.includes(base)) piece.bases.push(base)
     for (const folder of draft.folders) piece.folders.add(folder)
+    for (const surface of draft.file.dsf?.surfaces ?? []) piece.surfaces.add(surface)
   }
   for (const piece of pieces.values()) piece.files.sort((a, b) => RANK[a.choice.renderer] - RANK[b.choice.renderer] || a.choice.file.localeCompare(b.choice.file))
 
@@ -300,6 +305,8 @@ export function buildLibrary(files: LibraryFile[], overrides?: LibraryOverrides 
     if (chosen) return { draft, piece: chosen, link: 'user' }
     const byItem = folderLink(draft, byFolder)
     if (byItem !== undefined) return { draft, piece: byItem, link: byItem ? 'folder' : 'set' }
+    const bySurface = surfaceLink(draft, byProduct.get(draft.productKey) ?? [])
+    if (bySurface !== undefined) return { draft, piece: bySurface, link: bySurface ? 'surface' : 'set' }
     const piece = linkColor(draft, byBase, byName, byProduct, sharedOf, pieceTokens, productTitle)
     const base = piece !== null && draft.compat.some((c) => piece.bases.includes(c))
     return { draft, piece, link: piece ? (base ? 'base' : 'name') : 'set' }
@@ -444,9 +451,11 @@ function choiceOf(file: LibraryFile): FileChoice {
  * `undefined` when no piece shares a folder, or a tie is left, and the other links decide.
  */
 function folderLink(draft: Draft, byFolder: Map<string, Piece[]>): Piece | null | undefined {
-  if (!draft.folders.length) return undefined
+  // a folder no piece loads is a shader's (AoA Subsurface, a vendor's Iray base), not an item's
+  const folders = draft.folders.filter((folder) => byFolder.has(folder))
+  if (!folders.length) return undefined
   const cover = new Map<Piece, number>()
-  for (const folder of draft.folders) for (const piece of byFolder.get(folder) ?? []) cover.set(piece, (cover.get(piece) ?? 0) + 1)
+  for (const folder of folders) for (const piece of byFolder.get(folder) ?? []) cover.set(piece, (cover.get(piece) ?? 0) + 1)
   let found = [...cover.keys()]
   const own = found.filter((p) => p.productKey === draft.productKey)
   if (own.length) found = own
@@ -454,12 +463,53 @@ function folderLink(draft: Draft, byFolder: Map<string, Piece[]>): Piece | null 
   const best = Math.max(...found.map((p) => cover.get(p) ?? 0))
   let top = found.filter((p) => cover.get(p) === best)
   const fewest = Math.min(...top.map((p) => p.folders.size))
-  top = top.filter((p) => p.folders.size === fewest)
+  top = nearest(top.filter((p) => p.folders.size === fewest), draft)
   if (top.length !== 1) return undefined
   // it names several items and no one piece loads them all: the whole set's color. When one does
   // (the outfit's "!All" preset) the color goes on it, so a click wears the set and colors it.
-  if (best < draft.folders.length) return null
+  if (best < folders.length) return null
   return top[0]
+}
+
+/**
+ * The piece whose geometry has every surface a color sets, for a color that names no file (a
+ * texture pack's presets name surfaces alone): of its own product's pieces, the one with the
+ * fewest surfaces (the garment, not the outfit preset that loads it too). `null` when the color's
+ * surfaces are spread over pieces no one of which has them all: the whole set's color. `undefined`
+ * when the color names no surfaces, no piece has surfaces, or none has them all.
+ */
+function surfaceLink(draft: Draft, own: Piece[]): Piece | null | undefined {
+  const wanted = draft.file.duf?.surfaces ?? []
+  if (!wanted.length) return undefined
+  const wear = own.filter((p) => p.role === 'piece' && !p.utility && PIECE.has(p.kind) && p.surfaces.size)
+  if (!wear.length) return undefined
+  const all = wear.filter((p) => wanted.every((s) => p.surfaces.has(s)))
+  if (all.length) {
+    const fewest = Math.min(...all.map((p) => p.surfaces.size))
+    const top = nearest(all.filter((p) => p.surfaces.size === fewest), draft)
+    return top.length === 1 ? top[0] : undefined
+  }
+  // every surface is some piece's, just not one piece's: the color is for the set
+  const covered = wanted.every((s) => wear.some((p) => p.surfaces.has(s)))
+  return covered ? null : undefined
+}
+
+/**
+ * Of pieces that tie, the ones whose file sits closest to the color's in the library: the hair in
+ * the color's own folder, not the tutorial scene or the outfit that load the same hair.
+ */
+function nearest(pieces: Piece[], draft: Draft): Piece[] {
+  if (pieces.length < 2) return pieces
+  const color = draft.file.rel.toLowerCase().split('/')
+  const shared = (rel: string) => {
+    const parts = rel.toLowerCase().split('/')
+    let n = 0
+    while (n < parts.length - 1 && n < color.length - 1 && parts[n] === color[n]) n++
+    return n
+  }
+  const scores = pieces.map((p) => Math.max(...p.files.map((f) => shared(f.choice.file))))
+  const best = Math.max(...scores)
+  return pieces.filter((_, i) => scores[i] === best)
 }
 
 function linkColor(
@@ -617,7 +667,7 @@ function toItem(piece: Piece, colors: { draft: Draft }[], linkOf: Map<Draft, Lin
   }
 }
 
-const LINK_RANK: Record<Link, number> = { user: 0, folder: 1, base: 2, name: 3, set: 4 }
+const LINK_RANK: Record<Link, number> = { user: 0, folder: 1, surface: 2, base: 3, name: 4, set: 5 }
 
 function groupVariants(prefix: string, drafts: Draft[], home: string | null, linkOf: Map<Draft, Link>): Variant[] {
   const groups = new Map<string, Draft[]>()

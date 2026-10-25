@@ -122,6 +122,31 @@ describe('colors by item folder', () => {
     expect(by('Set Pants').variants).toHaveLength(0)
   })
 
+  it('links a color that names no file to the piece whose geometry has its surfaces', () => {
+    const pack = pkg('dress', 'dForce Sophisticated Collar Dress G9')
+    const dir = 'People/Genesis 9/Clothing/OOT Sophisticated Collar Dress'
+    const files = [
+      file(`${dir}/Sophisticated Collar Dress.duf`, { ty: 'wearable', refs: ['data/oot/SoCoDr/Dress/Dress.dsf'] }, { dsf: { ty: 'Follower/Wardrobe/Dress', surfaces: ['cloth1', 'cloth2', 'collar'] } }, pack),
+      file(`${dir}/Sophisticated Collar Belt.duf`, { ty: 'wearable', refs: ['data/oot/SoCoDr/Belt/Belt.dsf'] }, { dsf: { ty: 'Follower/Accessory/Belt', surfaces: ['belt', 'buckle'] } }, pack),
+      file(`${dir}/Sophisticated Collar Dress !All.duf`, { ty: 'wearable', refs: ['data/oot/SoCoDr/Dress/Dress.dsf', 'data/oot/SoCoDr/Belt/Belt.dsf'] }, { dsf: { ty: 'Follower/Wardrobe/Dress', surfaces: ['cloth1', 'cloth2', 'collar', 'belt', 'buckle'] } }, pack),
+      // the texture pack's presets: surfaces, no file
+      file(`${dir}/MATS/Cloth 01 Colors/SoCoDr Cloth 1 Color Grey.duf`, { ty: 'preset_material', surfaces: ['cloth1'] }, {}, pack),
+      file(`${dir}/MATS/Belt/SoCoDr Belt Brown.duf`, { ty: 'preset_material', surfaces: ['belt', 'buckle'] }, {}, pack),
+      file(`${dir}/MATS/Styles/SoCoDr Style Night.duf`, { ty: 'preset_material', surfaces: ['cloth1', 'belt'] }, {}, pack),
+      file(`${dir}/MATS/Odd/SoCoDr Lace.duf`, { ty: 'preset_material', surfaces: ['lace'] }, {}, pack),
+    ]
+    const index = buildLibrary(files)
+    const [product] = index.products
+    const by = (name: string) => product.items.find((i) => i.name === name)!
+    // the dress, not the !All preset that has those surfaces too
+    expect(by('Sophisticated Collar Dress').variants.map((v) => [v.name, v.link])).toEqual([['SoCoDr Cloth 1 Color Grey', 'surface']])
+    expect(by('Sophisticated Collar Belt').variants.map((v) => v.name)).toEqual(['SoCoDr Belt Brown'])
+    // a style over the dress's and the belt's surfaces goes on the one piece that has them all: the outfit preset
+    expect(by('Sophisticated Collar Dress !All').variants.map((v) => v.name)).toEqual(['SoCoDr Style Night'])
+    // a surface no piece has is left to the other links
+    expect(index.byRel.get(`${dir}/MATS/Odd/SoCoDr Lace.duf`.toLowerCase())?.variant?.link).not.toBe('surface')
+  })
+
   it('attaches a vehicle color to the vehicle', () => {
     const yacht = pkg('yacht', 'PW Ultimate Yacht Nexus')
     const files = [

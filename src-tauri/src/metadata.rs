@@ -64,7 +64,8 @@ pub struct DufFacts {
     pub nodes: Vec<String>,
 }
 
-/// The `presentation` block of the asset a loadable loads: what its vendor says it is.
+/// The asset a loadable loads: the `presentation` block (what its vendor says it is) and the
+/// surfaces of its geometry.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DsfFacts {
@@ -76,6 +77,10 @@ pub struct DsfFacts {
     /// e.g. "/Genesis 9/Base": the figure it was made for.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub preferred_base: String,
+    /// The material surfaces of the geometry (`polygon_material_groups`), lowercase: what a
+    /// color that names no file can be matched to.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub surfaces: Vec<String>,
 }
 
 /// What is known about one .duf.
@@ -86,7 +91,7 @@ pub struct Described {
     pub duf_type: Option<String>,
     /// The body facts; only from a `Body` read.
     pub duf: Option<DufFacts>,
-    /// The loaded asset's presentation; only from a `Body` read, for loadables without a content type.
+    /// The loaded asset's presentation and surfaces; only from a `Body` read, for loadables.
     pub dsf: Option<DsfFacts>,
 }
 
@@ -136,12 +141,12 @@ struct DufEntry {
 #[derive(Serialize, Deserialize)]
 struct DsfEntry {
     stamp: Stamp,
-    /// `None`: the file has no presentation block, which is kept too so it isn't read again.
+    /// `None`: the file has neither a presentation block nor surfaces, kept so it isn't read again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     facts: Option<DsfFacts>,
 }
 
-const CACHE_VERSION: u32 = 2;
+const CACHE_VERSION: u32 = 3;
 
 /// The cache file: entries for every content root, by absolute path in `key` form.
 #[derive(Serialize, Deserialize)]
@@ -238,14 +243,12 @@ pub fn describe(root: &Path, rels: &[String], cache: Option<&Path>, depth: Depth
     let asked: Vec<(&str, &Path)> = found.iter().filter(|(m, _, _)| full || m.is_none()).map(|(_, k, p)| (k.as_str(), p.as_path())).collect();
     dirty |= read_files(&mut file, &asked, full);
 
-    // ---- the asset a loadable loads, for loadables no product gives a content type
+    // ---- the asset a loadable loads: its presentation, for loadables no product gives a content
+    // type, and its surfaces for every one
     let mut used_dsf: HashSet<String> = HashSet::new();
     let mut dsf_of: Vec<Vec<String>> = vec![Vec::new(); found.len()];
     if full {
-        for (i, (m, k, _)) in found.iter().enumerate() {
-            if m.as_ref().is_some_and(|m| !m.content_type.is_empty()) {
-                continue;
-            }
+        for (i, (_, k, _)) in found.iter().enumerate() {
             let Some(e) = file.duf.get(k) else { continue };
             if !e.facts.ty.as_deref().is_some_and(|t| LOADABLE.contains(&t)) {
                 continue;
@@ -262,7 +265,7 @@ pub fn describe(root: &Path, rels: &[String], cache: Option<&Path>, depth: Depth
             })
             .collect();
         let fresh: Vec<(String, DsfEntry)> =
-            wanted.par_iter().map(|(k, p, s)| (k.clone(), DsfEntry { stamp: *s, facts: read_body(p).and_then(|t| presentation(&t)) })).collect();
+            wanted.par_iter().map(|(k, p, s)| (k.clone(), DsfEntry { stamp: *s, facts: read_body(p).and_then(|t| dsf_facts(&t)) })).collect();
         dirty |= !fresh.is_empty();
         file.dsf.extend(fresh);
         let before = file.dsf.len();
@@ -276,7 +279,7 @@ pub fn describe(root: &Path, rels: &[String], cache: Option<&Path>, depth: Depth
         .map(|((m, k, _), dsf)| {
             let entry = file.duf.get(k);
             let facts = entry.filter(|e| e.full).map(|e| e.facts.clone());
-            let dsf = dsf.iter().find_map(|d| file.dsf.get(d).and_then(|e| e.facts.clone()).filter(|f| !f.ty.is_empty()));
+            let dsf = combined(dsf.iter().filter_map(|d| file.dsf.get(d).and_then(|e| e.facts.as_ref())));
             match m {
                 Some(m) => Described { meta: Some(m.clone()), duf_type: None, duf: facts, dsf },
                 None => Described { meta: None, duf_type: entry.and_then(|e| e.facts.ty.clone()), duf: facts, dsf },
@@ -599,6 +602,29 @@ fn member_string(text: &str, list: &[(String, usize)], name: &str) -> Option<Str
     json_string(b, *at).map(|(s, _)| s).filter(|s| !s.is_empty())
 }
 
+/// The strings in the array that is member `name` of a member list; empty when absent or not an array.
+fn member_strings(text: &str, list: &[(String, usize)], name: &str) -> Vec<String> {
+    let Some((_, at)) = list.iter().find(|(k, _)| k == name) else { return Vec::new() };
+    let b = text.as_bytes();
+    if b.get(*at) != Some(&b'[') {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut i = skip_ws(b, at + 1);
+    while i < b.len() {
+        match b[i] {
+            b'"' => {
+                let Some((s, next)) = json_string(b, i) else { break };
+                out.push(s);
+                i = skip_ws(b, next);
+            }
+            b',' => i = skip_ws(b, i + 1),
+            _ => break,
+        }
+    }
+    out
+}
+
 /// `asset_info.type` and `asset_info.contributor.author` of (the start of) a DSON document.
 fn asset_info(text: &str) -> (Option<String>, String) {
     let Some(open) = object_named(text, "asset_info") else { return (None, String::new()) };
@@ -617,12 +643,65 @@ fn asset_type(text: &str) -> Option<String> {
     asset_info(text).0
 }
 
+/// The first `presentation` block of a .dsf (what its vendor says the asset is) and the surfaces
+/// of its geometry; `None` when it has neither.
+fn dsf_facts(text: &str) -> Option<DsfFacts> {
+    let mut facts = presentation(text).unwrap_or_default();
+    facts.surfaces = surfaces(text);
+    (!facts.ty.is_empty() || !facts.surfaces.is_empty()).then_some(facts)
+}
+
 /// The first `presentation` block of a .dsf: what its vendor says the asset is.
 fn presentation(text: &str) -> Option<DsfFacts> {
     let open = object_named(text, "presentation")?;
     let list = members(text, open);
     let get = |n: &str| member_string(text, &list, n).unwrap_or_default();
-    Some(DsfFacts { ty: get("type"), label: get("label"), preferred_base: get("preferred_base") })
+    Some(DsfFacts { ty: get("type"), label: get("label"), preferred_base: get("preferred_base"), surfaces: Vec::new() })
+}
+
+/// The material surfaces of every geometry in a .dsf (`polygon_material_groups.values`),
+/// lowercase, in order, without repeats.
+fn surfaces(text: &str) -> Vec<String> {
+    const NAME: &str = "\"polygon_material_groups\"";
+    let mut out = Vec::new();
+    let b = text.as_bytes();
+    for (i, _) in text.match_indices(NAME) {
+        let colon = skip_ws(b, i + NAME.len());
+        if b.get(colon) != Some(&b':') {
+            continue;
+        }
+        let open = skip_ws(b, colon + 1);
+        if b.get(open) != Some(&b'{') {
+            continue;
+        }
+        for v in member_strings(text, &members(text, open), "values") {
+            let v = v.trim().to_lowercase();
+            if !v.is_empty() && !out.contains(&v) {
+                out.push(v);
+            }
+        }
+    }
+    out
+}
+
+/// What is described by several candidate assets: the presentation of the first that has one,
+/// the surfaces of all of them (an outfit preset loads several items).
+fn combined<'a>(facts: impl Iterator<Item = &'a DsfFacts>) -> Option<DsfFacts> {
+    let mut out: Option<DsfFacts> = None;
+    for f in facts {
+        let o = out.get_or_insert_with(DsfFacts::default);
+        if o.ty.is_empty() && !f.ty.is_empty() {
+            o.ty = f.ty.clone();
+            o.label = f.label.clone();
+            o.preferred_base = f.preferred_base.clone();
+        }
+        for s in &f.surfaces {
+            if !o.surfaces.contains(s) {
+                o.surfaces.push(s.clone());
+            }
+        }
+    }
+    out.filter(|o| !o.ty.is_empty() || !o.surfaces.is_empty())
 }
 
 #[cfg(test)]
@@ -755,6 +834,13 @@ mod tests {
         let p = presentation(dsf).unwrap();
         assert_eq!((p.ty.as_str(), p.label.as_str(), p.preferred_base.as_str()), ("Follower/Wardrobe/Footwear", "", "/Genesis 9/Base"));
         assert_eq!(presentation(r#"{"node_library":[]}"#), None);
+        // the geometry's surfaces, in order, lowercase; a file with neither says nothing
+        let geo = r#"{"geometry_library":[{"id":"Dress","polygon_material_groups":{"count":3,"values":["Cloth 1","Cloth 2","Belt"]},"polygon_groups":{"values":["x"]}}]}"#;
+        assert_eq!(dsf_facts(geo).unwrap().surfaces, vec!["cloth 1", "cloth 2", "belt"]);
+        assert_eq!(dsf_facts(geo).unwrap().ty, "");
+        assert_eq!(dsf_facts(r#"{"node_library":[]}"#), None);
+        let both = combined([dsf_facts(geo).unwrap(), p].iter());
+        assert_eq!(both.as_ref().map(|b| (b.ty.as_str(), b.surfaces.len())), Some(("Follower/Wardrobe/Footwear", 3)));
     }
 
     #[test]

@@ -160,6 +160,8 @@ export interface DsfFacts {
   label?: string
   /** e.g. "/Genesis 9/Base". */
   preferredBase?: string
+  /** The geometry's material surfaces, lowercase, for colors that name no file. */
+  surfaces?: string[]
 }
 
 /** What is known about a .duf beyond its path: its product metadata, what the file says, and what the asset it loads is. */

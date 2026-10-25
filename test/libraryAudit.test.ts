@@ -183,7 +183,7 @@ describe.skipIf(process.env.LIBRARY_AUDIT !== '1')('library audit', () => {
     expect(hairEarrings).toHaveLength(0)
     expect(creatures).toHaveLength(0)
     // the rest name a whole set, or two pieces equally; they sit on the product rather than a piece
-    expect(onPiece / colorFiles).toBeGreaterThan(0.88)
+    expect(onPiece / colorFiles).toBeGreaterThan(0.93)
     expect(other.length).toBeLessThan(5)
   }, 180_000)
 })
