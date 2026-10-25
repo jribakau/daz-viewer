@@ -11,6 +11,8 @@ const fake = vi.hoisted(() => ({
     topics: {} as Record<string, unknown>,
     beforeEdit: null as null | ((name: string, args: Record<string, unknown>) => Promise<unknown>),
     onHistoryReset: null as null | (() => void),
+    onHistoryRemap: null as null | ((ids: Map<string, string>) => void),
+    sceneLost: false,
     prop(id: string | null) {
       return (this.props as { id: string }[]).find((p) => p.id === id) ?? null
     },
@@ -128,6 +130,27 @@ describe('undo history', () => {
     await edit('pose.set', args)
     await undo()
     expect(undoHistory.undo).toBe('Mirror pose')
+  })
+
+  it('carries on into a recovered scene, whose props answer to their new ids', async () => {
+    native.props = [prop('p:1', [0, 0, 0])]
+    await edit('prop.set', { prop: 'p:1', transform: { t: [1, 2, 3] } })
+    native.onHistoryRemap!(new Map([['p:1', 'p:4']]))
+    await undo()
+    expect(sent[0].args.prop).toBe('p:4')
+  })
+
+  it('waits while a crash has the scene, and keeps the step for the copy', async () => {
+    native.props = [prop('p:1', [0, 0, 0])]
+    await edit('prop.set', { prop: 'p:1', transform: { t: [1, 2, 3] } })
+    ;(native as unknown as { sceneLost: boolean }).sceneLost = true
+    try {
+      await undo()
+      expect(sent).toEqual([])
+      expect(undoHistory.undo).toBe('Move Model p:1')
+    } finally {
+      ;(native as unknown as { sceneLost: boolean }).sceneLost = false
+    }
   })
 
   it('New starts the history again', async () => {
@@ -361,6 +384,17 @@ describe("worn items' colours", () => {
     sent.length = 0
     await redo()
     expect(sent).toEqual([{ name: 'wardrobe.color', args: { prop: 'p:1', item: 'i:1', rel: 'Hair\\Blonde.duf' }, record: false }])
+  })
+
+  it('finds the item again by its file when the figure numbered its items afresh', async () => {
+    native.topics['wardrobe/p:1'] = { items: { 'i:2': { label: 'Bob Hair', rel: 'Hair/Bob.duf', meshes: [3], color: 'Hair/Brown.duf' } } }
+    native.topics['materials/p:1'] = { items: {} }
+    await edit('wardrobe.color', { prop: 'p:1', item: 'i:2', rel: 'Hair/Blonde.duf' }, job(5))
+    await settled()
+    // loaded again (a recovered scene): the same hair is i:7 now
+    native.topics['wardrobe/p:1'] = { items: { 'i:7': { label: 'Bob Hair', rel: 'Hair/Bob.duf', meshes: [3], color: 'Hair/Blonde.duf' } } }
+    await undo()
+    expect(sent[0]).toEqual({ name: 'wardrobe.color', args: { prop: 'p:1', item: 'i:7', rel: 'Hair/Brown.duf' }, record: false })
   })
 
   it("puts a hair's pieces back together, those that had one colour in one swap", async () => {

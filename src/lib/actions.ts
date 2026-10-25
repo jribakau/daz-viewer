@@ -341,7 +341,8 @@ export async function loadScene(path: string, opts: { recovered?: boolean } = {}
     const res = await fetch(src.url(name))
     if (!res.ok) throw new Error(`${res.status} ${res.statusText}`)
     const scene = parseScene(await res.text())
-    await applyNativeScene(scene)
+    // the autosaved copy after a crash is the scene the history was of: it carries on
+    await applyNativeScene(scene, { keepHistory: opts.recovered })
     if (opts.recovered) {
       app.scenePath = null
       app.notify('Opened the autosaved scene. Save it to keep it.')

@@ -30,8 +30,14 @@ const stack = new UndoStack({
   failed: (label, e) => app.notify(`Could not undo or redo "${label}": ${(e as Error).message ?? e}`, 'error'),
 })
 
-export const undo = () => stack.undo()
-export const redo = () => stack.redo()
+// while a crash's scene waits to be recovered, a step would run against an empty renderer, fail and
+// be lost; undo waits for the copy instead
+const waitForScene = () => {
+  app.notify('Undo waits for the scene: it comes back with the autosaved copy once the renderer runs again.', 'warn')
+  return Promise.resolve()
+}
+export const undo = () => (native.sceneLost ? waitForScene() : stack.undo())
+export const redo = () => (native.sceneLost ? waitForScene() : stack.redo())
 
 // ------------------------------------------------------------ reading the renderer's topics
 
@@ -614,19 +620,33 @@ function wardrobeColor(args: Record<string, unknown>): After {
   const ids = (Array.isArray(args.item) ? args.item : [args.item]).filter((i): i is string => typeof i === 'string')
   const pieces = prop ? ids.map((id) => ({ id, w: worn(prop)[id] })).filter((p) => p.w) : []
   if (!pieces.length) return
-  const was = new Map<string | null, string[]>()
-  for (const p of pieces) was.set(p.w.color ?? null, [...(was.get(p.w.color ?? null) ?? []), p.id])
+  // items are found again by what they are when the step runs: a figure loaded again (undo bringing
+  // it back, a recovered scene) numbers its items afresh
+  const was = new Map<string | null, WornItem[]>()
+  for (const p of pieces) was.set(p.w.color ?? null, [...(was.get(p.w.color ?? null) ?? []), p.w])
   const edits = editsOf(prop, [...new Set(pieces.flatMap((p) => surfacesOf(prop, p.w)))])
   const rel = typeof args.rel === 'string' ? args.rel : null
-  const one = (items: string[]) => (items.length === 1 ? items[0] : items)
+  const now = (items: WornItem[], fallback: string[]) => {
+    const found = itemsNow(prop, items, fallback)
+    return found.length === 1 ? found[0] : found
+  }
   return swapStep(
     `${pieces[0].w.label ?? 'Item'}: ${rel ? fileTitle(rel) : 'as worn'}`,
     async () => {
-      for (const [color, items] of was) await sendItemColor(prop, one(items), color)
+      for (const [color, items] of was) await sendItemColor(prop, now(items, pieces.filter((p) => items.includes(p.w)).map((p) => p.id)), color)
       await putBack(prop, edits)
     },
-    () => sendItemColor(prop, args.item as string | string[], rel),
+    () => sendItemColor(prop, now(pieces.map((p) => p.w), ids), rel),
   )
+}
+
+/** What identifies a worn item across loads: the file it was worn from, or the scene file's own by its label. */
+const itemKey = (w: WornItem) => (w.rel ? `rel:${w.rel.toLowerCase()}` : `label:${w.label ?? ''}`)
+
+/** The ids those worn items have now; one that is no longer found keeps the id it had. */
+function itemsNow(prop: string, items: WornItem[], fallback: string[]): string[] {
+  const current = Object.entries(worn(stack.resolve(prop)))
+  return items.map((w, i) => current.find(([, c]) => itemKey(c) === itemKey(w))?.[0] ?? fallback[i] ?? '').filter((id) => id)
 }
 
 function materialReset(args: Record<string, unknown>): After {
@@ -866,4 +886,9 @@ function push(step: Step) {
 export function installHistory() {
   native.beforeEdit = beforeEdit
   native.onHistoryReset = () => stack.clear()
+  // a crash that took the scene keeps the history (NativeClient.stop); the recovered copy's
+  // props answer to the ids the history names
+  native.onHistoryRemap = (ids) => {
+    for (const [from, to] of ids) stack.alias(from, to)
+  }
 }

@@ -88,11 +88,14 @@ scene's edits: a prop's place (the gizmo too), name, visibility and what it ride
 lens, a light; adding, duplicating and removing props; morphs, pose (the bone rings too), material
 edits and presets; wearing, taking off and hiding clothing, dForce. A slider drag is one step. The
 Light, View and Render tabs are settings and are not undone, and New, opening a scene file or a
-renderer restart start the history again.
+renderer restart start the history again; after a crash the history carries on into the recovered
+copy (below).
 
 The scene is also guarded as a whole: closing the window with unsaved changes asks first, and while
 there are changes a copy is saved every minute as `autosave.fvscene` next to the settings. If the
-renderer stops unexpectedly, the app offers that copy once the renderer runs again. Press **?** (or
+renderer stops unexpectedly, the app offers that copy once the renderer runs again, and undo carries
+on in it (until then it waits). The copy can be up to a minute older than the last edit: redo brings
+those edits back where its props still exist. Press **?** (or
 F1) for the keyboard shortcuts.
 
 ## DAZ content

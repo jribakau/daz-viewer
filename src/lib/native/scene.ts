@@ -155,19 +155,26 @@ export async function restoreProp(p: SceneProp, parent: string | null): Promise<
   return id
 }
 
-/** Opens what a scene file lists, in place of the scene there is, and puts everything it recorded back. */
-export async function applyNativeScene(scene: SceneFile) {
-  // opening a file is not an edit to undo, and the history before it was of another scene
+/**
+ * Opens what a scene file lists, in place of the scene there is, and puts everything it recorded
+ * back. Opening a file is not an edit to undo, and the history before it was of another scene;
+ * except with `keepHistory` (the autosaved copy after a crash), when it was of this scene and its
+ * props answer to their new ids.
+ */
+export async function applyNativeScene(scene: SceneFile, opts: { keepHistory?: boolean } = {}) {
   native.history = false
+  let ids = new Map<string, string>()
   try {
-    await openScene(scene)
+    ids = await openScene(scene)
   } finally {
     native.history = true
-    native.onHistoryReset?.()
+    if (opts.keepHistory) native.onHistoryRemap?.(ids)
+    else native.onHistoryReset?.()
   }
 }
 
-async function openScene(scene: SceneFile) {
+/** Returns the file's prop ids mapped to the ones the renderer gave them. */
+async function openScene(scene: SceneFile): Promise<Map<string, string>> {
   app.updateSettings({ subdivision: scene.subdivision ?? app.settings.subdivision })
   await native.applySettings()
   await native.cmd('scene.clear')
@@ -266,4 +273,5 @@ async function openScene(scene: SceneFile) {
   for (const p of problems.slice(0, 5)) app.notify(p, 'warn', 9000)
   if (problems.length > 5) app.notify(`${problems.length - 5} more problems opening the scene; the console lists them all.`, 'warn', 9000)
   if (problems.length) console.warn('[scene] problems opening the scene', problems)
+  return ids
 }

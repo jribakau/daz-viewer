@@ -72,8 +72,14 @@ class NativeClient {
   history = true
   /** The history no longer fits the scene (the renderer stopped, a scene file opened). */
   onHistoryReset: (() => void) | null = null
+  /** The scene's props came back with new ids (a recovered copy): old id -> new id. */
+  onHistoryRemap: ((ids: Map<string, string>) => void) | null = null
   /** The renderer stopped with props in the scene; the next start offers them back. */
   private lostScene = false
+  /** A crash took the scene and the renderer is not back with it yet: undo waits (undo/history). */
+  get sceneLost(): boolean {
+    return this.lostScene
+  }
   /** Events up to then come from opening or saving the scene, not from the user: they are not edits. */
   private quietUntil = 0
   private texServer: string | null = null
@@ -286,9 +292,10 @@ class NativeClient {
     this.events = null
     this.base = this.token = null
     this.topics = {}
-    // a renderer started again numbers its props afresh
+    // a renderer started again numbers its props afresh. After a crash that took the scene the
+    // history waits: the autosaved copy, if it is opened, maps its props to their new ids
     this.lastFigure = this.lastSurfaced = null
-    this.onHistoryReset?.()
+    if (!this.lostScene) this.onHistoryReset?.()
     this.checkJobs()
     this.lightingDirty = this.lightingSending = false
     await invoke('native_stop').catch(() => {})
