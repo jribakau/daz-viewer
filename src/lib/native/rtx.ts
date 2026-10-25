@@ -90,11 +90,71 @@ export type RtxPhase = 'moving' | 'refining' | 'done'
 /** How often a refining still is asked whether it is done. */
 const STATUS_MS = 1000
 
-/** The renderer's `render.status`: accumulating a still, holding a converged one, and the raw sample cap reached. */
+/**
+ * The renderer's `render.status`: accumulating a still, holding a converged one, the raw sample cap
+ * reached (a DLSS view counts its frames too), which renderer draws, and the frame's size (protocol 7).
+ */
 export interface RtxStatus {
   refining: boolean
+  still?: boolean
   converged?: boolean
   complete?: boolean
+  rtx?: boolean
+  width?: number
+  height?: number
+}
+
+/**
+ * Whether the image the renderer shows is the one to keep: the accumulation converged, or under
+ * DLSS (the DLSS refine mode, or refining off) the sample cap reached. Real-time is done as soon as
+ * it has drawn. The hand-off's first frames are DLSS's with the count held, so neither bound fires
+ * before the accumulation begins.
+ */
+export function stillDone(s: RtxStatus): boolean {
+  if (s.rtx === false) return true
+  return s.converged === true || (s.still === false && s.complete === true)
+}
+
+/** What a wait for the still ends with. */
+export type StillOutcome = 'done' | 'timeout' | 'cancelled'
+
+/**
+ * Waits for a frame of the given size that is done refining (`stillDone`), asking the renderer every
+ * `pollMs`. The size is waited for first: `/size` is applied before the renderer's next frame, and
+ * until then the status is the old frame's. A renderer whose status has no size (protocol 6) is
+ * given `legacyDelayMs` instead. `onProgress` gets 'Resizing', 'Refining' or 'Settling'.
+ */
+export async function waitForStill(
+  status: () => Promise<RtxStatus>,
+  opts: { width: number; height: number; timeoutMs: number; sizeTimeoutMs?: number; pollMs?: number; legacyDelayMs?: number; signal?: AbortSignal; onProgress?: (label: string) => void },
+): Promise<StillOutcome> {
+  const pollMs = opts.pollMs ?? 400
+  const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
+  const start = Date.now()
+  const sizeUntil = start + (opts.sizeTimeoutMs ?? 15_000)
+  // the size first
+  let s = await status()
+  if (s.width === undefined || s.height === undefined) {
+    await sleep(opts.legacyDelayMs ?? 700)
+  } else {
+    while (s.width !== opts.width || s.height !== opts.height) {
+      if (opts.signal?.aborted) return 'cancelled'
+      if (Date.now() >= sizeUntil) throw new Error(`the renderer did not take the size ${opts.width} × ${opts.height}`)
+      opts.onProgress?.('Resizing')
+      await sleep(pollMs)
+      s = await status()
+    }
+  }
+  // then the image: the first frame at the new size is the view moving again, so ask until it is done
+  const until = start + opts.timeoutMs
+  for (;;) {
+    if (opts.signal?.aborted) return 'cancelled'
+    if (stillDone(s)) return 'done'
+    if (Date.now() >= until) return 'timeout'
+    opts.onProgress?.(s.rtx === false ? 'Settling' : 'Refining')
+    await sleep(pollMs)
+    s = await status()
+  }
 }
 
 export interface RtxHost {

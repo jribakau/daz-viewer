@@ -94,10 +94,11 @@
     abort = new AbortController()
     const signal = abort.signal
     try {
-      const file = await exportNativeImage({ width: w, height: h, format: format === 'jpeg' ? 'jpeg' : 'png', signal }, (l) => (label = l))
+      const saved = await exportNativeImage({ width: w, height: h, format: format === 'jpeg' ? 'jpeg' : 'png', signal }, (l) => (label = l))
       if (signal.aborted) app.notify('Image export cancelled')
-      if (file) {
-        app.notify(`Saved ${file} (${w} × ${h})`)
+      if (saved) {
+        if (saved.converged) app.notify(`Saved ${saved.path} (${w} × ${h})`)
+        else app.notify(`Saved ${saved.path} (${w} × ${h}) before the image finished refining`, 'error', 10000)
         app.exportOpen = false
       }
     } catch (e) {

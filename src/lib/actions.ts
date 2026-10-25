@@ -10,6 +10,7 @@ import { native } from './state/native.svelte'
 import { inTauri, FolderSource, listDir, splitPath, extOf, samplesDir, assetsDir, installAssets, compactAssets } from './ipc'
 import { parseScene, SCENE_EXTENSION } from './scene/sceneFile'
 import { nativeScene, applyNativeScene } from './native/scene'
+import { waitForStill, type RtxStatus } from './native/rtx'
 
 /** What the renderer opens: DAZ files, glTF and OBJ models. */
 export const MODEL_EXTENSIONS = ['duf', 'dsf', 'gltf', 'glb', 'obj']
@@ -406,8 +407,10 @@ export async function saveScreenshot() {
 }
 
 /**
- * An image from the renderer at any size: the frame is resized, left to refine (an RTX still
- * converges), saved by the renderer as PNG or JPEG, and put back to the viewport's size.
+ * An image from the renderer at any size: the frame is resized, the renderer asked until the frame
+ * has that size and is done (an RTX still converged, or under DLSS its sample cap reached; the
+ * real-time view once drawn), saved by the renderer as PNG or JPEG, and put back to the viewport's
+ * size. `converged` is false when the wait ran out and the image was saved as it was.
  */
 export async function exportNativeImage(opts: { width: number; height: number; format: 'png' | 'jpeg'; signal?: AbortSignal }, onProgress: (label: string) => void) {
   const ext = opts.format === 'png' ? 'png' : 'jpg'
@@ -416,25 +419,16 @@ export async function exportNativeImage(opts: { width: number; height: number; f
   const before = { ...native.size }
   try {
     onProgress('Resizing')
-    native.resize(opts.width, opts.height)
-    // the new size reaches the renderer, then the image settles
-    const until = Date.now() + 10 * 60_000
-    let settled = 0
-    await new Promise((r) => setTimeout(r, 700))
+    await native.resize(opts.width, opts.height)
     // cancelled: nothing is saved, and the frame goes back to the viewport's size
-    while (settled < 3 && Date.now() < until) {
-      if (opts.signal?.aborted) return null
-      const status = await native.cmd<{ refining: boolean; rtx: boolean }>('render.status')
-      settled = status.refining ? 0 : settled + 1
-      onProgress(status.rtx && status.refining ? 'Refining' : 'Settling')
-      await new Promise((r) => setTimeout(r, 400))
-    }
-    if (opts.signal?.aborted) return null
+    const outcome = await waitForStill(() => native.cmd<RtxStatus>('render.status'), { width: opts.width, height: opts.height, timeoutMs: 10 * 60_000, signal: opts.signal, onProgress })
+    if (outcome === 'cancelled') return null
     onProgress('Saving')
     await native.cmd('params.set', { values: { screenshot: path.replace(/\\/g, '/') } })
-    return path
+    return { path, converged: outcome === 'done' }
   } finally {
-    if (before.width > 0) native.resize(before.width, before.height)
+    // the viewport's size again, unless something else (a window resize) set a size meanwhile
+    if (before.width > 0 && native.size.width === opts.width && native.size.height === opts.height) void native.resize(before.width, before.height).catch((e) => console.warn('[export]', e))
   }
 }
 

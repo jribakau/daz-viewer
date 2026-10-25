@@ -249,7 +249,7 @@ class NativeClient {
       this.lightingDirty = this.lightingSending = true
       this.follow()
       // resized while it started
-      if (this.size.width !== start.width || this.size.height !== start.height) this.resize(this.size.width, this.size.height)
+      if (this.size.width !== start.width || this.size.height !== start.height) void this.resize(this.size.width, this.size.height).catch((e) => console.warn('[native]', e))
       await this.applySettings()
       if (this.lostScene) {
         this.lostScene = false
@@ -377,6 +377,8 @@ class NativeClient {
     if (!this.base) throw new Error('The renderer is not running')
     // text/plain posts without a CORS preflight
     const res = await fetch(this.url('/cmd'), { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ id: this.nextId++, cmd: name, args }) })
+    // a refused request (a wrong token, a body too large) answers text, not the command's JSON
+    if (!res.ok) throw new Error(`${name}: the renderer answered ${res.status} ${await res.text().catch(() => '')}`.trim())
     const answer = (await res.json()) as { ok: boolean; result?: T; error?: string }
     if (!answer.ok) throw new Error(answer.error ?? `${name} failed`)
     return answer.result as T
@@ -427,11 +429,16 @@ class NativeClient {
     })
   }
 
-  /** The renderer's frame size, in device pixels. */
-  resize(width: number, height: number) {
+  /**
+   * The renderer's frame size, in device pixels. Resolves once the renderer has taken the request
+   * (it applies it before its next frame; `render.status` says when the frame has the size), or
+   * with the reason it refused it.
+   */
+  async resize(width: number, height: number): Promise<void> {
     this.size = { width: Math.round(width), height: Math.round(height) }
     if (!this.base) return
-    void fetch(this.url(`/size?w=${Math.max(16, Math.round(width))}&h=${Math.max(16, Math.round(height))}`)).catch(() => {})
+    const res = await fetch(this.url(`/size?w=${Math.max(16, Math.round(width))}&h=${Math.max(16, Math.round(height))}`)).catch(() => null)
+    if (res && !res.ok) throw new Error(`size refused: ${await res.text().catch(() => res.statusText)}`)
   }
 
   private follow() {
