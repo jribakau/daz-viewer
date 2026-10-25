@@ -112,6 +112,24 @@ describe('undo history', () => {
     expect(sent.at(-1)).toEqual({ name: 'prop.set', args: { prop: 'p:7', name: 'Model p:1' }, record: false })
   })
 
+  it('names a whole-pose edit by its label and puts every channel back', async () => {
+    native.topics['pose/p:1'] = { bones: { l_thigh: { axes: { 'rotation/x': { value: -30 } } }, r_thigh: { axes: { 'rotation/x': { value: 0 } } } } }
+    await edit('pose.set', { figure: 'p:1', values: { 'r_thigh/rotation/x': -30, 'l_thigh/rotation/x': 0 }, label: 'Mirror pose' })
+    expect(undoHistory.undo).toBe('Mirror pose')
+    await undo()
+    expect(sent[0].name).toBe('pose.set')
+    expect(sent[0].args.values).toEqual({ 'l_thigh/rotation/x': -30, 'r_thigh/rotation/x': 0 })
+  })
+
+  it('keeps two mirrors in a row as two steps', async () => {
+    native.topics['pose/p:1'] = { bones: { l_thigh: { axes: { 'rotation/x': { value: -30 } } }, r_thigh: { axes: { 'rotation/x': { value: 0 } } } } }
+    const args = { figure: 'p:1', values: { 'r_thigh/rotation/x': -30, 'l_thigh/rotation/x': 0 }, label: 'Mirror pose' }
+    await edit('pose.set', args)
+    await edit('pose.set', args)
+    await undo()
+    expect(undoHistory.undo).toBe('Mirror pose')
+  })
+
   it('New starts the history again', async () => {
     native.props = [prop('p:1')]
     await edit('prop.set', { prop: 'p:1', visible: false })

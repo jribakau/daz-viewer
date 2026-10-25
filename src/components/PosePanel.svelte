@@ -13,6 +13,7 @@
   import Slider from './Slider.svelte'
   import PanelTarget from './PanelTarget.svelte'
   import { poseUi } from '../lib/state/poseUi.svelte'
+  import { mirrorPose } from '../lib/poseMirror'
 
   interface Axis {
     label: string
@@ -102,6 +103,18 @@
     native.cmd('pose.reset', { figure: pose.figure }).catch((e) => app.notify(`Reset pose: ${(e as Error).message ?? e}`, 'error'))
   }
 
+  // the whole pose as the panel has it, mirrored left <-> right, in one pose.set (one undo step)
+  function mirror() {
+    pending.flush()
+    if (!pose) return
+    const values: Record<string, number> = {}
+    for (const [id, b] of Object.entries(pose.bones)) for (const [key, a] of Object.entries(b.axes)) values[`${id}/${key}`] = a.value
+    const mirrored = mirrorPose(values)
+    const changed = Object.fromEntries(Object.entries(mirrored).filter(([k, v]) => values[k] !== v))
+    if (!Object.keys(changed).length) return
+    native.cmd('pose.set', { figure: pose.figure, values: changed, label: 'Mirror pose' }).catch((e) => app.notify(`Mirror pose: ${(e as Error).message ?? e}`, 'error'))
+  }
+
   async function loadPose() {
     const root = app.settings.dazLibraryRoot
     const path = await open({
@@ -152,6 +165,7 @@
       <label class="row muted"><input type="checkbox" bind:checked={poseUi.onlyChanged} /> Posed only ({pose.changed})</label>
       <div class="row">
         {#if inTauri}<button class="ghost" onclick={loadPose} title="Apply a DAZ pose preset (.duf) to this figure">Load pose…</button>{/if}
+        <button class="ghost" disabled={pose.changed === 0} onclick={mirror} title="Swap the left and right sides of the pose">Mirror</button>
         <button class="ghost" disabled={pose.changed === 0} onclick={reset}>Reset pose</button>
       </div>
     </div>

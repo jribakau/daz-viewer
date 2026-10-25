@@ -465,10 +465,14 @@ function poseSet(args: Record<string, unknown>): After {
   if (!figure || !keys.length) return
   const before = poseValues(figure)
   const old = Object.fromEntries(keys.filter((k) => k in before).map((k) => [k, before[k]]))
+  // a whole-pose edit sent as one pose.set (Mirror pose) names itself and is a step of its own (two
+  // mirrors in a row are two steps); a slider is named by its bone and its drag is one step
+  const whole = typeof args.label === 'string'
+  const label = whole ? (args.label as string) : `Pose ${boneLabel(figure, keys[0])}`
   return () =>
     stack.push({
-      label: `Pose ${boneLabel(figure, keys[0])}`,
-      key: `pose:${figure}:${keys.sort().join(',')}`,
+      label,
+      key: whole ? undefined : `pose:${figure}:${keys.sort().join(',')}`,
       undo: () => send('pose.set', { figure, values: old }).then(() => {}),
       redo: () => send('pose.set', args).then(() => {}),
     })
