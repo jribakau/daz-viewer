@@ -580,6 +580,8 @@ def main():
     ap.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
                     help="override a saved Render setting for this run (e.g. rtxDlssInput=1); the settings file is not touched")
     ap.add_argument("--tag", default="", help="suffix for the output folder name")
+    ap.add_argument("--view", choices=["scene", "frame"], default="scene",
+                    help="scene: the scene file's camera; frame: the host's framing after the compose (what runs before 2026-10-25 measured)")
     args = ap.parse_args()
     size = tuple(int(v) for v in args.size.lower().split("x"))
 
@@ -684,9 +686,10 @@ def main():
         # framed view, not the scene's camera)
         r.wait_jobs()
         r.wait_quiet(1.0, 30)
-        cam = scene["camera"]
-        r.cmd("camera.goto", {"position": cam["position"], "target": cam["target"], "focalLength": cam["focalLength"]})
-        r.wait_quiet(1.0, 30)
+        if args.view == "scene":
+            cam = scene["camera"]
+            r.cmd("camera.goto", {"position": cam["position"], "target": cam["target"], "focalLength": cam["focalLength"]})
+            r.wait_quiet(1.0, 30)
         time.sleep(1)
         results["cameraTopic"] = r.topic("camera")
         log("camera", json.dumps(results["cameraTopic"])[:200])

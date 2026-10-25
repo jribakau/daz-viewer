@@ -251,6 +251,16 @@ run-to-run noise floor (held-pose frames differ by ~0.6/255 between identical bu
   dial step's remaining cost (the body's small targets add serially; `applyMesh` copies 1.7 M
   vertices a frame).
 
+Phase-end full runs (`output/baseline/20261025-105116-p6-full-frame`, the host's framing of the
+whole figure, `--view frame`; `20261025-104237-p6-full`, the scene camera): at the framed view the
+RTX moving frame is 23.9 ms (DLSS-bound, 23.1 in phase 4), the still 1.57 s to 64 samples (1.62 in
+phase 5), the RTX dial drag 12 → 31 frames a second and the bone drag 34 → 37, the Real-time dial
+9.5 → 39, input to frame 56 ms RTX and 40 ms Real-time (57 and 42); scene GPU memory 561.5 → 483.3 MB
+with the wardrobe as it is now. The view the runs before 2026-10-25 measured (the clothing's framing
+from the compose race, a torso crop) cannot be reproduced, so the step-by-step numbers above, all at
+the scene camera against the run before, are the evidence; at the scene camera the RTX frame is the
+hair's (72 ms moving, 14 frames a second; the still 3.8 s), the next target (opacity micromaps).
+
 What needs your eye: a dial and a bone drag on the dressed figure in both views (seams between
 material groups, hair, no tearing: the groups now read one set of buffers and one tangent), and a
 dForce garment in settle and live mode.
