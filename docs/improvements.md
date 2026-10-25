@@ -349,12 +349,14 @@ first trial after a long still 260 ms (see the entry below).
   progress; three crates, `unrar` is C++ under its own licence.
 - **The texture cache's size and place** — S. `set_cap` is never called (20 GB always), and the cache
   sits under app-local data on the system drive.
-- **DAZ Studio instances** — M, needs a sample scene. A node instance or an instance group
-  (UltraScatter and similar) has no geometry of its own; `figure_loader.cpp` skips it. `gltf_build`
-  could write `EXT_mesh_gpu_instancing`, which the renderer reads. First get a scene saved from DAZ
-  Studio with both kinds; field names come from the Diffeomorphic Blender importer ("Instance
-  Target", "Instance Mode", `instance_items`), and whether an instance's transform composes with the
-  target's is unverified.
+- **DAZ Studio instances** — node instances done 2026-10-25 (renderer afdc750). The loader draws the
+  target's mesh nodes again under the instance's group, sharing the `fv::Mesh`, and `buildGltf`
+  gives them one glTF mesh, so the renderer builds one BLAS for every copy. An instance's transform
+  takes the target's place rather than composing with it: only that lines the Stylish Apartment's
+  stools up along the kitchen island. "Node and Children" (Instance Mode 0) also draws the target's
+  child nodes, leaving out instances among them. A True Dream Home: 542 of 550 drawn, the rest have
+  no target in the file. Left: instance groups (`instance_items`, UltraScatter), which no installed
+  scene uses yet; `EXT_mesh_gpu_instancing` would suit their thousands of copies.
 - **Features that would add the most value:**
   - **Undo / redo** — done 2026-10-24 in the app (`src/lib/undo`): each edit command's inverse is
     read from the topics just before it goes, viewport drags are read across press and release,
