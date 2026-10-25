@@ -60,6 +60,101 @@ DIAL_RE = re.compile(
     r".*?applyMesh ([\d.]+) ms mean, ([\d.]+) max(?: \((\d+) uploads, (\d+) whole meshes, (\d+) vertices\))?")
 ACCUM_RE = re.compile(r"\[fv-time\] ([\w.]+): (\d+) calls, ([\d.]+) ms mean, ([\d.]+) max")
 SCENE_MEM_RE = re.compile(r"GPU memory: scene ([\d.]+) MB")
+# a scope line: "[fv-time] <two spaces per depth><name> <ms> ms"; children print before their parent
+SCOPE_RE = re.compile(r"\[fv-time\] ( *)(.*?) ([\d.]+) ms\s*$")
+TEX_RE = re.compile(r"textures: (\d+) decoded, (\d+) adopted, decode ([\d.]+) ms, upload ([\d.]+) ms")
+PARSE_RE = re.compile(r"^parse \d+ MB$")
+WEAR_SLUGS = [("SITB", "outfit"), ("Bob Hair", "hair")]  # the harness scene's wears; the rest sum under "addons"
+COMMIT_CHILDREN = {"other dials", "followers and own morphs", "flush", "list own morphs", "addFollower", "adjustment dials"}
+
+
+def scope_blocks(lines):
+    """The depth-0 scopes in order, each with its children (depth, name, ms, extra) and any texture stats line."""
+    blocks, pending = [], []
+    for line in lines:
+        if DIAL_RE.search(line) or ACCUM_RE.search(line):
+            continue
+        tex = TEX_RE.search(line)
+        if tex:
+            pending.append((1, "textures", None, {"decoded": int(tex.group(1)), "adopted": int(tex.group(2)),
+                                                  "decodeMs": float(tex.group(3)), "uploadMs": float(tex.group(4))}))
+            continue
+        m = SCOPE_RE.search(line)
+        if not m:
+            continue
+        depth, name, ms = len(m.group(1)) // 2, m.group(2), float(m.group(3))
+        if depth == 0:
+            # depth is per thread: the render thread's commitWear prints at depth 0 in the middle of the
+            # worker's wear, so it takes only its own children and leaves the worker's for the wear line
+            if name.startswith(("commitWear ", "wearBase copy")):
+                mine = [c for c in pending if c[1] in COMMIT_CHILDREN]
+                pending = [c for c in pending if c[1] not in COMMIT_CHILDREN]
+                blocks.append({"name": name, "ms": ms, "children": mine})
+                continue
+            blocks.append({"name": name, "ms": ms, "children": pending})
+            pending = []
+        else:
+            pending.append((depth, name, ms, None))
+    return blocks
+
+
+def load_metrics(blocks):
+    """The Load metrics of a run from its scope blocks: per wear (slug) the worker and render-thread parts."""
+    def child(block, name):
+        vals = [c[2] for c in block["children"] if c[2] is not None and c[1] == name]
+        return vals[0] if vals else None
+
+    def parse_total(block):
+        vals = [c[2] for c in block["children"] if c[2] is not None and PARSE_RE.match(c[1])]
+        return sum(vals) if vals else None
+
+    def add(d, key, v):
+        if v is not None:
+            d[key] = d.get(key, 0.0) + v
+
+    out = {}
+    wears = [(i, b) for i, b in enumerate(blocks) if b["name"].startswith("wear ") and not b["name"].startswith("wear summary")]
+    composes = [(i, b) for i, b in enumerate(blocks) if b["name"].startswith("compose ")]
+    wear_index = {i for i, _ in wears}
+    render_all = 0.0
+    for i, b in wears:
+        label = b["name"][5:]
+        slug = next((s for key, s in WEAR_SLUGS if key in label), "addons")
+        d = out.setdefault(slug, {"wallMs": 0.0, "count": 0})
+        d["count"] += 1
+        d["wallMs"] += b["ms"]
+        add(d, "parseMs", parse_total(b))
+        for key, name in (("bindMs", "bindToSurface"), ("strandsMs", "strand directions"), ("wearBaseMs", "wearBase (render thread)"),
+                          ("commitMs", "commit (render thread)"), ("loadDsonMs", "loadDson"), ("followersMs", "followers and own morphs")):
+            add(d, key, child(b, name))
+        render_all += (child(b, "wearBase (render thread)") or 0) + (child(b, "commit (render thread)") or 0)
+        # the composition that followed this wear; a batch of add-ons composes once, after its last wear
+        nxt = next(((j, c) for j, c in composes if j > i and "Wearing" in c["name"]), None)
+        if nxt and not any(i < k < nxt[0] for k in wear_index):
+            c = nxt[1]
+            add(d, "composeMs", c["ms"])
+            for key, name in (("buildWaitMs", "buildGltf wait"), ("mergeMs", "merge"), ("loadModelMs", "loadModel"), ("tangentsMs", "tangents"),
+                              ("blasMs", "BLAS record"), ("tlasMs", "TLAS record"), ("attachMs", "attach"), ("parseSceneMs", "parseScene")):
+                add(d, key, child(c, name))
+            tex = next((x[3] for x in c["children"] if x[3]), None)
+            if tex:
+                d["texDecoded"], d["texAdopted"], d["texDecodeMs"] = tex["decoded"], tex["adopted"], tex["decodeMs"]
+    for slug, d in out.items():
+        d["renderThreadMs"] = d.get("wearBaseMs", 0.0) + d.get("commitMs", 0.0) + d.get("composeMs", 0.0)
+    for _, c in composes:
+        if "Wearing" in c["name"]:
+            render_all += c["ms"]
+    out["renderThreadAllWearsMs"] = render_all if wears else None
+    fig = next((b for b in blocks if b["name"].startswith("Figure::load")), None)
+    if fig:
+        out["figure"] = {"wallMs": fig["ms"], "parseMs": parse_total(fig), "loadDsonMs": child(fig, "loadDson"),
+                         "indexMorphsMs": child(fig, "index morphs"), "characterDialsMs": child(fig, "character dials")}
+        first = next((c for _, c in composes if "Adding" in c["name"]), None)
+        if first:
+            out["figure"]["composeMs"] = first["ms"]
+            out["figure"]["loadModelMs"] = child(first, "loadModel")
+            out["figure"]["tangentsMs"] = child(first, "tangents")
+    return out
 
 
 def parse_fv(lines):
@@ -98,11 +193,14 @@ def parse_fv(lines):
 
     pose = [d for d in dial_lines if d["poseSteps"] > 0 and d["poseSet"] is not None]
     pose_ms = sum(d["poseSet"] * d["poseSteps"] for d in pose) / sum(d["poseSteps"] for d in pose) if pose else None
+    blocks = scope_blocks(lines)
+    tops = [f"{b['name']} {b['ms']:.1f} ms" for b in blocks if b["name"].startswith(("wear ", "compose ", "Figure::load"))]
     return {"dial": weighted(dial_lines),
             "dialPlateau": weighted([d for d in dial_lines if d["steps"] >= 10]),
             "poseSetMs": pose_ms,
             "accum": accum,
-            "raw": raw_dial[-6:] + raw_acc[-6:],
+            "load": load_metrics(blocks),
+            "raw": raw_dial[-6:] + raw_acc[-6:] + tops[-12:],
             "count": len(lines)}
 
 
@@ -236,7 +334,26 @@ METRICS = [
     ("mem.gpuBeforeMB", "Memory", "GPU used before launch (other processes)", "MB", None, lambda r, fv: g(r, "gpuBefore", "usedMB"), 0),
     ("mem.rendererRssMB", "Memory", "Renderer working set", "MB", False, lambda r, fv: g(r, "rendererMemoryMB"), 0),
 
-    ("load.figureS", "Load", "Figure load", "s", False, lambda r, fv: g(r, "scene", "loadFigureS"), 2),
+    # the wears of the harness scene, from the [fv-time] scope tree: the worker's parts against the render thread's
+    *[(f"load.{slug}.{key}", "Load", f"{label}: {text}", unit, better, (lambda slug, key: lambda r, fv: g(fv, "load", slug, key))(slug, key), digits)
+      for slug, label in (("hair", "Hair wear"), ("outfit", "Outfit wear"), ("addons", "Add-on wears"))
+      for key, text, unit, better, digits in (
+          ("wallMs", "wall time", "ms", False, 0), ("parseMs", "DSON parse", "ms", False, 0), ("loadDsonMs", "loadDson", "ms", False, 0),
+          ("bindMs", "bind to surface", "ms", False, 0), ("strandsMs", "strand directions", "ms", False, 0),
+          ("renderThreadMs", "render thread (wearBase + commit + compose)", "ms", False, 0),
+          ("wearBaseMs", "wearBase hop", "ms", False, 0), ("commitMs", "commit", "ms", False, 0), ("followersMs", "followers and own morphs", "ms", False, 0),
+          ("composeMs", "compose", "ms", False, 0), ("buildWaitMs", "compose: buildGltf wait", "ms", False, 0), ("mergeMs", "compose: merge", "ms", False, 0),
+          ("loadModelMs", "compose: loadModel", "ms", False, 0), ("parseSceneMs", "loadModel: parseScene", "ms", False, 0), ("tangentsMs", "loadModel: tangents", "ms", False, 0),
+          ("blasMs", "loadModel: BLAS record", "ms", False, 0), ("tlasMs", "loadModel: TLAS record", "ms", False, 0), ("attachMs", "compose: attach", "ms", False, 0),
+          ("texDecoded", "textures decoded", "", None, 0), ("texAdopted", "textures adopted", "", None, 0))],
+    ("load.renderThreadAllWearsMs", "Load", "Render thread, all wears", "ms", False, lambda r, fv: g(fv, "load", "renderThreadAllWearsMs"), 0),
+    ("load.figure.wallMs", "Load", "Figure load (library)", "ms", False, lambda r, fv: g(fv, "load", "figure", "wallMs"), 0),
+    ("load.figure.parseMs", "Load", "Figure load: DSON parse", "ms", False, lambda r, fv: g(fv, "load", "figure", "parseMs"), 0),
+    ("load.figure.indexMorphsMs", "Load", "Figure load: index morphs", "ms", False, lambda r, fv: g(fv, "load", "figure", "indexMorphsMs"), 0),
+    ("load.figure.characterDialsMs", "Load", "Figure load: character dials", "ms", False, lambda r, fv: g(fv, "load", "figure", "characterDialsMs"), 0),
+    ("load.figure.composeMs", "Load", "Figure's first compose", "ms", False, lambda r, fv: g(fv, "load", "figure", "composeMs"), 0),
+    ("load.figure.tangentsMs", "Load", "Figure's first compose: tangents", "ms", False, lambda r, fv: g(fv, "load", "figure", "tangentsMs"), 0),
+    ("load.figureS", "Load", "Figure load (harness)", "s", False, lambda r, fv: g(r, "scene", "loadFigureS"), 2),
     ("load.withAddOnsS", "Load", "Figure with its add-ons", "s", False, lambda r, fv: g(r, "scene", "loadWithAddOnsS"), 2),
     ("load.wearsTotalS", "Load", "Wears, total", "s", False, lambda r, fv: wears_total(r), 2),
     ("load.startToFirstFrameS", "Load", "Launch to first frame", "s", False, lambda r, fv: g(r, "startToFirstFrameS"), 2),
