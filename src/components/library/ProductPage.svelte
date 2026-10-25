@@ -279,6 +279,9 @@
     position: relative;
     display: grid;
     gap: 4px;
+    /* a promo picture's own width must not widen the card: the square crop is of the column */
+    min-width: 0;
+    overflow: hidden;
     padding: 6px;
     text-align: left;
     white-space: normal;
@@ -309,6 +312,8 @@
   .main img,
   .noimg {
     width: 100%;
+    max-width: 100%;
+    min-width: 0;
     aspect-ratio: 1;
     object-fit: cover;
     border-radius: 4px;
