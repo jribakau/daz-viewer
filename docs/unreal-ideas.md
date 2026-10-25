@@ -84,7 +84,14 @@ was built from.
 - **Check:** a render test with a glossy sphere under a point light (the one-sample frame's mean equals
   the converged one, and its variance drops); a face close-up.
 
-### 3. Walk only on sharp paths — S
+### 3. Walk only on sharp paths — done 2026-10-25
+
+In as `ptSimplifyScatter` (default on, renderer 1b31b15): at path roughness 0.15 or more, from outside
+any medium, the skin shades as its thin preview. On the harness figure (full body, `--quick`, same exe)
+it gained nothing measurable: still and moving trace times within noise, the still 0.67/255 from the
+walk against 0.46 between two walk runs. Few rough paths reach skin in a full-body shot; a close-up
+where skin faces skin is where it should show.
+
 
 - **Unreal:** `PathTracingCore.ush`: `bSimplifySSS = PathRoughness >= 0.15` calls `RemoveMaterialSSS`
   (`Material/PathTracingMaterialSampling.ush`), which turns the walk into a plain diffuse lobe after
