@@ -108,7 +108,14 @@ where skin faces skin is where it should show.
   lobe instead.
 - **Check:** the still's path trace with `--quick`; the still's image within the noise.
 
-### 4. Denoiser guides — S + S
+### 4. Denoiser guides — done 2026-10-25
+
+In (renderer, after 1b31b15): RR's guides as below, and clear glass seen through by default
+(`dlssTransparency` Improved) and on the accumulation's frames. For OptiX and OIDN that reuses the
+existing glass replacement (`dlssTraceClearGlass`) rather than Unreal's path-weighted guides: it covers
+corneas, eye moisture and glasses, not mirrors or tinted layers, and only in the DLSS shader variant
+(the one the app runs whenever DLSS is available).
+
 
 - **Unreal:** `Shaders/Private/PathTracing/PathTracingCommon.ush` `DenoiserAOVWeight` and
   `DenoiserRoughnessWeight` (0.10 → 0.15), and `AccumulateAlbedoNormal`
