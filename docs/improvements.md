@@ -370,8 +370,7 @@ first trial after a long still 260 ms (see the entry below).
     read from the topics just before it goes, viewport drags are read across press and release,
     and a removed prop comes back from its scene-file record. Not covered: the Light, View and
     Render tabs, and lighting changes a preset makes.
-  - **Cancel** for loads and installs. Loads report `jobs` entries and a replacing load cancels the
-    one in flight, but there is no cancel button.
+  - **Cancel** for loads — S–M, in the renderer. Installs have it (see Done, *Installer: cancel, progress, free space, renames, updates*). A load reports a `jobs` entry, and a replacing load or `scene.clear` drops loads in flight through `loadGeneration`, but nothing cancels one job: a `job.cancel {job}` that marks it, read at the same checkpoints as the generation (`loadFigure`, `install`, `importModel`), and a Cancel beside the job in the app. The load itself still runs to its end on its worker; only its result is dropped.
   - **Turntables and image sequences** on the image-export loop (it already sets `/size`, waits for
     `render.status` to settle and saves through `screenshot`), and a convergence bar from the frame
     count instead of "Refining".
