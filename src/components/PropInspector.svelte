@@ -254,7 +254,9 @@
         <select value={dforce.mode ?? 'settle'} disabled={!dforce.enabled} onchange={(e) => native.cmd('dforce.mode', { prop: prop.id, mode: e.currentTarget.value }).catch(fail)} title="Settle: the cloth settles once the pose stops changing. Live: it follows every frame, as you pose">
           <option value="settle">Settle</option>
           <option value="live">Live</option>
-          <option value="gpu">Live (GPU, experimental)</option>
+          {#if native.features.dforceGpu || dforce.mode === 'gpu'}
+            <option value="gpu">Live (GPU, experimental)</option>
+          {/if}
         </select>
         <button class="ghost" disabled={!dforce.enabled || dforce.busy} onclick={() => native.cmd('dforce.resimulate', { prop: prop.id }).catch(fail)} title="Settle the cloth again">
           {dforce.busy ? 'Settling…' : 'Resimulate'}

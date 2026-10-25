@@ -124,24 +124,29 @@ It unpacks nested archives, installs Install Manager packages (`Manifest.dsx` + 
 Clothing, hair, anatomy (eyes, mouth, lashes, brows, geografts) and hand props from the Library go **on** the selected figure (or the only one in the scene), as in DAZ Studio. The Library filters to that figure's content and marks what it wears; click a worn item again to take it off, or Shift+click to add an item to the scene as a prop of its own. Dropping or opening a wearable .duf does the same. With several figures and none selected, select one first.
 
 - **Fit**: items conform to the figure's skeleton and pose, and bind at the joint centres a character's shape moved. Body morphs carry over to every item: an item's own fitted copy of a morph is used when there is one, otherwise the morph is projected from the closest point on the body (a left leg's cloth from the left leg, never across to the other). Rigid parts move as a block, and geograft seams stay welded while the body polygons they replace are hidden. Items made for another Genesis generation are refitted to its skeleton and, when that generation's base figure is installed, to its shape; footwear keeps its sole and is pushed out of the foot.
-- **Collision**: where a pose or a body shape still puts a garment inside the skin, it is pushed out of the posed body to a small clearance and the push smoothed over the cloth, as DAZ Studio's smoothing modifier does. The pass runs on a worker a moment after the pose or a dial stops changing, for every clothing item and for any item whose file carries a smoothing modifier (its collision iterations are used); hair, anatomy and dForce-draped items are left alone. The Wardrobe list's **Collide with body** checkbox turns it off for the figure, and the scene file keeps the choice.
+- **Collision**: where a pose or a body shape still puts a garment inside the skin, it is pushed out of the posed body to a small clearance and the push smoothed over the cloth, as DAZ Studio's smoothing modifier does. Items are layered inside out, each pushed out of the body and of the items under it (the order is how close each lies to the body in its rest shape, a bra under a shirt), so a shirt clears the bra by the same clearance it clears the skin. The pass runs on a worker a moment after the pose or a dial stops changing, for every clothing item and for any item whose file carries a smoothing modifier (its collision iterations are used); hair, anatomy and dForce-draped items are left alone. The Wardrobe list's **Collide with body** checkbox turns it off for the figure, and the scene file keeps the choice.
 - **Adjustments**: an item's own morphs (Loosen Neck, Expand All, hair styles) appear in the Morphs tab.
 - **Presets**: material and pose presets apply to the figure and what it wears.
 - The Scene tab's **Wardrobe** list, under the selected figure, hides or takes off each item.
 
 **dForce.** Polygon dForce surfaces (a Dynamic Surface on clothing, hair cards, a cape) drape against
-the posed figure: the surface's stiffness, density and influence map are read from the scene, the
-cage is simulated on a worker thread and the result is kept as a hidden morph. The wardrobe list's
-**dForce** checkbox turns the drape off, **Resimulate** runs it again, and the mode next to it picks
-how it runs. **Settle** (the default) runs once the pose or shape stops changing: the figure moves
-from its memorized pose to the pose along its bones while the cloth falls, then holds until the
-cloth is still; a few seconds on a dressed figure. **Live** keeps the simulation going and steps it
-every frame against the bones as you pose them or as a clip plays, so the cloth follows a drag a
-frame behind; it starts with a settle and settles again, after a short pause, when a dial changes a
-shape or something is put on. **Live (GPU, experimental)** is the same on a compute solver in the
-renderer, offered only by a renderer built with `FV_DFORCE_GPU`; it has not been run yet. It is this
-viewer's solver (`figure/dforce` in the renderer), so a preset reads as the same kind of fabric
-rather than a frame copied from DAZ Studio.
+the posed figure: the surface's stiffness, density and influence map are read from the scene (a
+vertex the map leaves out follows the skin, as a skirt's waistband does; a partial weight is a
+tether to the skin as loose as the weight makes it), the cage is simulated on a worker thread
+against the body and the plain items worn (a belt, a bra), and the result is kept as a hidden morph.
+The wardrobe list's **dForce** checkbox turns the drape off, **Resimulate** runs it again, and the
+mode next to it picks how it runs. **Settle** (the default) runs once the pose or shape stops
+changing: the figure moves from its memorized pose to the pose along its bones while the cloth
+falls, then holds until the cloth is still; a few seconds on a dressed figure. **Live** keeps the
+simulation going and steps it every frame against the bones as you pose them or as a clip plays, so
+the cloth follows a drag a frame behind; it starts with a settle and settles again, after a short
+pause, when a dial changes a shape or something is put on. **Live (GPU, experimental)** is the same
+on a compute solver in the renderer, about three times as fast a frame, offered only by a renderer
+built with `FV_DFORCE_GPU` (the default build); it does not yet put cloth back that a limb has
+swept through, nor collide the cloth with itself. It is this viewer's solver (`figure/dforce` in
+the renderer), so a preset reads as the same kind of fabric rather than a frame copied from DAZ
+Studio. A pose beyond the garment (a long stride in a tight skirt) still pinches cloth between the
+limbs.
 
 ### Posing DAZ figures
 

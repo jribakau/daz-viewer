@@ -111,6 +111,12 @@ class NativeClient {
     return this.protocol !== null && this.protocol < PROTOCOL
   }
 
+  /** What this renderer build can do beyond the protocol (its `session` topic): `dforceGpu`, the GPU cloth solver. */
+  get features(): { dforceGpu?: boolean } {
+    const s = this.topics.session as { features?: { dforceGpu?: boolean } } | undefined
+    return s?.features ?? {}
+  }
+
   /** There is something in the scene that was not saved. */
   get unsaved(): boolean {
     return this.edited && this.props.length > 0
