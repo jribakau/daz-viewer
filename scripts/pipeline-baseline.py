@@ -52,8 +52,8 @@ SETTINGS = Path(os.path.expandvars(r"%APPDATA%\io.github.jribakau.figureviewer\s
 # rtx.ts: the constants and the parameter sets the app sends
 REFINE_DELAY_S = 0.5
 OPTIONAL = {"ptVolumeDiffuseExit": True, "ptCameraMedium": False}  # rtx.ts OPTIONAL
-# the moving view's timers: the OptiX denoiser is listed once enabled but runs only in a still, and a
-# timer with no samples holds vk_gltf_measure for its 60 s limit
+# the moving view's timers: the OptiX denoiser is listed once enabled but runs only in a still. Each
+# list is read on the same frames (measure_all); one that does not run in them costs nothing
 PT_TIMERS = ["Frame", "GltfRenderer::onRender", "Path Trace (RTX)", "Path Trace (RQ)", "DLSS", "GltfRenderer::tonemap",
              "Update animation", "SyncTopLevelAS", "Snapshot prev positions", "GltfRenderer::updateSceneChanges"]
 RASTER_TIMERS = ["Frame", "GltfRenderer::onRender", "Raster", "Update animation", "SyncTopLevelAS", "GltfRenderer::tonemap", "Sorting blend nodes"]
@@ -110,6 +110,18 @@ SETTINGS_LOADED = {}
 def quality(s):
     return {"ptMaxDepth": s.get("rtxMaxBounces", 8), "ptMaxSamples": s.get("rtxMaxFrames", 500),
             "dlssInputSize": s.get("rtxDlssInput", 1), "dlssPreset": s.get("rtxDlssPreset", 0)}
+
+
+def enter_rtx(r, settings, raster):
+    """RTX as the app enters it (rtx.ts rendering()): the mode, the Render tab's quality and the moving
+    view's parameters, then the optional ones a build may lack."""
+    r.cmd("render.mode", {"mode": "rtx", "skin": settings.get("rtxSkinMode", "volume")})
+    r.params({**quality(settings), **interactive(raster)})
+    for k, v in OPTIONAL.items():
+        try:
+            r.params({k: v})
+        except Exception as e:
+            log("optional parameter", k, e)
 
 
 def lighting_patch(L, R):
@@ -368,6 +380,23 @@ class Renderer:
         except Exception as e:
             return {"error": str(e)}
 
+    def measure_all(self, names, frames=60, warmup=5, listed=None):
+        """Several timers over the same frames, {name: result}. One call: every timer is read while
+        the drive lasts, and one that does not run in those frames comes back with an error at once.
+
+        A renderer before the `timers` list (2026-10-25) ignores it and times its default timer; then
+        each listed timer is measured on its own, as before, where one that does not tick holds the
+        call for the renderer's 60 s first-sample budget."""
+        if not names:
+            return {}
+        try:
+            t = self.tool("vk_gltf_measure", {"timers": names, "frames": frames, "warmup": warmup})
+        except Exception as e:
+            return {n: {"error": str(e)} for n in names}
+        if isinstance(t, dict) and isinstance(t.get("timers"), list):
+            return {e.get("timer"): e for e in t["timers"]}
+        return {n: self.measure(n, frames=frames, warmup=warmup) for n in names if listed is None or n in listed}
+
 
 def pooled(jpeg_bytes):
     """A 96x54 grey average of a frame, as float32 0-255."""
@@ -467,8 +496,8 @@ def sample_stats(r, proc, seconds):
 def measure_while(r, proc, driver, timers, seconds, frames=40):
     """Run a driver (orbit, dial, bone) while sampling the stream stats and the GPU timers.
 
-    `frames` per timer: the timers are measured one after another while the driver runs, so a long list
-    needs a long drive (a timer measured after the driver stopped waits a minute for samples it never gets)."""
+    `frames` per timer, all timers on the same frames (measure_all), so the drive must last about
+    `frames` frames plus a few of warm-up at the view's frame rate."""
     out = {"timers": {}}
     driver.start()
     time.sleep(0.6)
@@ -477,8 +506,8 @@ def measure_while(r, proc, driver, timers, seconds, frames=40):
     stats = {}
     st = threading.Thread(target=lambda: stats.update(sample_stats(r, proc, max(1.0, seconds - 1.5))))
     st.start()
-    for name in [n for n in timers if n in listed]:
-        out["timers"][name] = r.measure(name, frames=frames, warmup=3)
+    # all of them while the driver runs: one after another, the later ones were read after it stopped
+    out["timers"] = r.measure_all(list(timers), frames=frames, warmup=3, listed=listed)
     st.join()
     driver.join()
     if hasattr(driver, "finish"):
@@ -534,7 +563,13 @@ def settle_after(r, t0, quiet_s, timeout, reference=None):
         return None
     last = r.wait_quiet(quiet_s, max(0.1, end - time.perf_counter()))
     if last is None:
-        log(f"the view did not settle within {timeout} s of the command")
+        # what kept it busy: how many frames came, how they were spaced, and what the renderer says
+        times = [f[0] for f in r.frames_since(t0)]
+        gaps = sorted(b - a for a, b in zip(times, times[1:]))
+        status = r.cmd("render.status")
+        log(f"the view did not settle within {timeout} s of the command: {len(times)} frames, gap median "
+            f"{gaps[len(gaps) // 2] * 1e3 if gaps else 0:.0f} ms, longest {gaps[-1] * 1e3 if gaps else 0:.0f} ms; status",
+            json.dumps({k: status.get(k) for k in ("mode", "refining", "still", "converged", "complete", "frame", "samples")}))
     return last
 
 
@@ -589,8 +624,8 @@ def still_cycle(r, settings, raster, timers=None):
         time.sleep(0.02)
     out["refiningOnS"] = None if on is None else round(on - t0, 3)
     if timers:
-        # a 64-frame still has few frames to sample: two timers, ten frames each
-        out["timers"] = {n: r.measure(n, frames=10, warmup=1) for n in timers[:2]}
+        # a 64-frame still has few frames to sample: ten, the timers on the same ones
+        out["timers"] = r.measure_all(list(timers), frames=10, warmup=1)
     end = time.perf_counter() + 120
     off = None
     while time.perf_counter() < end:
@@ -695,6 +730,10 @@ def main():
         r.cmd("settings.apply", {"libraryRoots": roots, "rootId": "r0", "texServer": f"http://127.0.0.1:{tex_port}/{tex_token}",
                                  "maxTextureSize": settings.get("maxTextureSize", 4096), "subdivision": settings.get("subdivision", scene.get("subdivision", 0))})
         r.cmd("lighting.set", lighting_patch(scene["lighting"], raster))
+        # the renderer starts in RTX: with the app's settings from the start, as the app has them. On
+        # its own defaults the still after the load and after the camera move ran to a sample count
+        # no app sets, and the settles waiting on it ran out (30 s each)
+        enter_rtx(r, settings, raster)
         timings = {}
         t = time.perf_counter()
         job = r.cmd("load", {"rel": scene["model"]["rel"]})["job"]
@@ -817,17 +856,11 @@ def main():
                     results["rasterFrameStale"] = not switch_to_raster(r)
                     timers = RASTER_DRAG_TIMERS
                 else:
-                    r.cmd("render.mode", {"mode": "rtx", "skin": settings.get("rtxSkinMode", "volume")})
-                    r.params({**quality(settings), **interactive(raster)})
-                    for k, v in OPTIONAL.items():
-                        try:
-                            r.params({k: v})
-                        except Exception as e:
-                            log("optional parameter", k, e)
+                    enter_rtx(r, settings, raster)
                     timers = RTX_DRAG_TIMERS
                     settle_after(r, t_switch, 1.0, 60)
                 save_frame(r, out / f"{view}.jpg")
-                # seven timers at ten frames each take about eight seconds of a 12 fps drag
+                # the timers read together over ten frames; the drag's length is for its frame rate
                 res = {"drags": drags(r, ps, timers, seconds=12.0, frames=10, hold=view)}
                 results[view] = res
                 for which, m in res["drags"].items():
@@ -848,15 +881,8 @@ def main():
 
         # --- RTX
         if not args.skip_rtx:
-            skin = settings.get("rtxSkinMode", "volume")
             t = time.perf_counter()
-            r.cmd("render.mode", {"mode": "rtx", "skin": skin})
-            r.params({**quality(settings), **interactive(raster)})
-            for k, v in OPTIONAL.items():
-                try:
-                    r.params({k: v})
-                except Exception as e:
-                    log("optional parameter", k, e)
+            enter_rtx(r, settings, raster)
             res = {"enterRtxS": round(time.perf_counter() - t, 2), "params": args.param}
             r.wait_frame_after(t, 30)
             time.sleep(1)
