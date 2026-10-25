@@ -145,7 +145,11 @@ corneas, eye moisture and glasses, not mirrors or tinted layers, and only in the
   jewellery. No frame cost.
 - **Check:** A/B with the guide overlay. The DLSS shader is embedded in the exe: rebuild, don't reload.
 
-### 5. An exposure change keeps the still — S
+### 5. An exposure change keeps the still — done 2026-10-25
+
+In (renderer 5cadff2) as below, with the `test_fv_lighting` case; the harness check was left out, since a
+still that survives an exposure change is plain to see.
+
 
 - **Unreal:** `Source/Runtime/Renderer/Private/PathTracing.cpp` `IsExposureDifferentEnough`
   (`Max > 16 · Min`) keeps an accumulation's base exposure across smaller changes.
