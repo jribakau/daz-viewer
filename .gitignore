@@ -21,3 +21,12 @@ vite.config.ts.timestamp-*
 
 # transpiled Svelte files written by svelte-check --tsgo
 .svelte-check/
+
+# a local reference checkout, not part of the app
+/UnrealEngine
+
+# Python bytecode (scripts/)
+__pycache__/
+
+# editor settings with this machine's paths
+/.vscode
