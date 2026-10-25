@@ -116,7 +116,7 @@ describe.skipIf(process.env.LIBRARY_AUDIT !== '1')('library audit', () => {
       ...f,
       source: 'installed',
       thumb: null,
-      pkg: { id: f.pkgId, name: f.pkgName, sku: null, source: '', installedAt: '', fileCount: 0, image: null, items: [] },
+      pkg: { id: f.pkgId, name: f.pkgName, sku: null, source: '', installedAt: '', fileCount: 0, image: null, bytes: 0, items: [] },
     }))
     const builtAt = performance.now()
     const index = buildLibrary(libraryFiles)

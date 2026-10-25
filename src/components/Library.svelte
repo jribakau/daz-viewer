@@ -5,7 +5,7 @@
   import { native } from '../lib/state/native.svelte'
   import { library as L, groupedTabs, type LibraryScope } from '../lib/state/library.svelte'
   import { uninstallAsset, type AssetPackage } from '../lib/ipc'
-  import { loadLibraryItem, loadPath, chooseLibraryRoot, pickArchivesToInstall, pickFolderToInstall, assetsChanged } from '../lib/actions'
+  import { loadLibraryItem, loadPath, chooseLibraryRoot, pickArchivesToInstall, pickFolderToInstall, assetsChanged, compactLibrary } from '../lib/actions'
   import { baseProductFor, productsFor } from '../lib/products'
   import { hiddenFiles, productOverride } from '../lib/libraryOverrides'
   import { matchesTerms, searchTerms } from '../lib/libraryText'
@@ -260,13 +260,21 @@
         {#if install}
           <div class="install" class:running={install.running}>
             <div class="row">
-              <b>{install.running ? 'Installing…' : 'Install finished'}</b>
+              <b>{install.running ? (install.compact !== undefined ? 'Compacting the library…' : 'Installing…') : install.compact !== undefined ? 'Compaction finished' : 'Install finished'}</b>
               {#if install.running}<span class="spinner" aria-hidden="true"></span>{/if}
               <div class="grow"></div>
               {#if !install.running}<button class="ghost" onclick={() => (app.install = null)}>Dismiss</button>{/if}
             </div>
             {#if install.running}
               <div class="muted log">{install.lines.at(-1) ?? 'Starting'}</div>
+            {:else if install.compact}
+              {@const c = install.compact}
+              {@const gb = (b: number) => `${(b / 1e9).toFixed(2)} GB`}
+              <div class="log">
+                Compressed {plural(c.compressed, 'file')}: {gb(c.before)} → {gb(c.after)}. Linked {plural(c.linked, 'duplicate copy').replace('copys', 'copies')}, {gb(c.linkedBytes)}.
+                <b>{gb(c.before - c.after + c.linkedBytes)} freed.</b>
+                {#if c.skipped.length}<br /><span class="warn">Skipped {plural(c.skipped.length, 'file')}: {c.skipped.slice(0, 3).join('; ')}{c.skipped.length > 3 ? '…' : ''}</span>{/if}
+              </div>
             {:else if install.summary}
               {@const s = install.summary}
               <div class="log">
@@ -378,7 +386,7 @@
             </CardGrid>
           {/if}
         {:else if L.area === 'packages'}
-          <PackagesList packages={L.packages} missing={L.missing} loading={L.installedLoading} {scope} image={(rel) => L.assetUrl(rel)} onopen={openPackage} />
+          <PackagesList packages={L.packages} missing={L.missing} loading={L.installedLoading} {scope} image={(rel) => L.assetUrl(rel)} busy={!!install?.running} onopen={openPackage} oncompact={() => compactLibrary()} />
         {:else if product}
           <ProductPage
             {product}

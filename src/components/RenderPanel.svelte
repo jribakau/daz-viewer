@@ -234,6 +234,8 @@
       {#if S.dazLibraryRoot}<button onclick={() => app.openLibrary('daz')}>Browse</button>{/if}
     </div>
     <p class="muted small">Where .duf figures, clothing and their textures are found, besides the installed packages.</p>
+    <label class="field"><span>Compress geometry on install</span><input type="checkbox" checked={S.compressInstalls} onchange={(e) => app.updateSettings({ compressInstalls: e.currentTarget.checked })} /><span></span></label>
+    <p class="muted small">Plain-text .dsf and .duf files are gzipped as they are installed, at about a quarter of the size. DAZ Studio and this app read them either way. The Library's Packages list can compact what is already installed.</p>
 </div>
 
 <style>

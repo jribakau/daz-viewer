@@ -160,6 +160,9 @@ pub struct PackageView {
     source: String,
     installed_at: String,
     file_count: usize,
+    /// Bytes on disk, as placed or last compacted; 0 when not yet known.
+    #[serde(default)]
+    bytes: u64,
     /// Product image DAZ packages ship in Runtime/Support.
     #[serde(default)]
     image: Option<String>,
@@ -195,6 +198,7 @@ fn package_view(p: installer::Package) -> PackageView {
         image: image.cloned(),
         items,
         file_count: p.files.len(),
+        bytes: p.bytes,
         id: p.id,
         // packages installed before plain-archive names were cleaned up read the same as new ones
         name: if p.kind == "loose" { installer::loose_name(&p.name) } else { p.name },

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { AssetPackage } from '../src/lib/ipc'
 import { buildLibrary, pickFile, type LibraryFile } from '../src/lib/libraryProducts'
 
-const pkg = (id: string, name: string): AssetPackage => ({ id, name, sku: null, source: '', installedAt: '', fileCount: 1, image: null, items: [] })
+const pkg = (id: string, name: string): AssetPackage => ({ id, name, sku: null, source: '', installedAt: '', fileCount: 1, image: null, bytes: 0, items: [] })
 
 function file(rel: string, meta?: LibraryFile['meta'], dufType?: string, pack?: AssetPackage): LibraryFile {
   return { rel, name: rel.split('/').pop()!.replace(/\.duf$/i, ''), meta, dufType, source: 'installed', thumb: null, pkg: pack ?? null }

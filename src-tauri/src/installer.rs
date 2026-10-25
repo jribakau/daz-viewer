@@ -8,6 +8,7 @@
 //! so uninstalling removes exactly those (unless another package also installed them).
 //! Extraction runs bsdtar (Windows ships it as `System32\tar.exe`) or 7-Zip.
 
+use crate::compress::{self, Compacted};
 use crate::placement::{prune_empty, Placement};
 use crate::refcache::RefCache;
 use rayon::prelude::*;
@@ -39,6 +40,9 @@ pub struct Package {
     pub installed_at: String,
     /// Library-relative paths, forward slashes.
     pub files: Vec<String>,
+    /// Bytes its files take on disk, as placed or last compacted. 0 for a record from before this was kept.
+    #[serde(default)]
+    pub bytes: u64,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -47,6 +51,8 @@ pub struct Options {
     pub force: bool,
     /// Extract and report, but leave the library untouched.
     pub dry_run: bool,
+    /// Gzip plain `.dsf`/`.duf` files as they are placed (compress.rs).
+    pub compress: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -159,6 +165,53 @@ impl Store {
             [] => Err(format!("{key}: no such package")),
             _ => Err(format!("{key}: matches several packages, use the id")),
         }
+    }
+
+    /// Makes the installed packages smaller where nothing that reads them can tell: gzips their
+    /// plain `.dsf`/`.duf` files in place and, with `link`, makes byte-identical files of 100 KB or
+    /// more hard links to one copy (compress.rs). Only files the records list are touched. Each
+    /// record's `bytes` is brought up to date. `report` receives one line per step.
+    pub fn compact(&self, link: bool, report: &mut dyn FnMut(&str)) -> Compacted {
+        let library = self.library();
+        let records = self.list();
+        let mut seen = HashSet::new();
+        let paths: Vec<PathBuf> = records
+            .iter()
+            .flat_map(|r| r.files.iter())
+            .filter_map(|rel| safe_rel(rel))
+            .filter(|rel| seen.insert(rel.to_lowercase()))
+            .map(|rel| library.join(rel))
+            .collect();
+        let mut last = 0;
+        let mut out = compress::compress_all(&paths, &mut |done, total| {
+            if done == total || done - last >= 1024 {
+                last = done;
+                report(&format!("Compressed {done} of {total} geometry and preset files"));
+            }
+        });
+        if link {
+            report("Looking for duplicate files");
+            compress::link_duplicates(&paths, 100 * 1024, &mut out, &mut |_, _| {});
+            report(&format!("Linked {} duplicate copies", out.linked));
+        }
+        // what each package takes now; a hard link counts for every package that lists it
+        let mut sizes: HashMap<String, u64> = HashMap::new();
+        for p in &paths {
+            if let Ok(m) = fs::metadata(p) {
+                sizes.insert(p.to_string_lossy().to_lowercase(), m.len());
+            }
+        }
+        for mut r in records {
+            let bytes = r.files.iter().filter_map(|rel| safe_rel(rel)).map(|rel| sizes.get(&library.join(rel).to_string_lossy().to_lowercase()).copied().unwrap_or(0)).sum();
+            if bytes != r.bytes {
+                r.bytes = bytes;
+                if let Err(e) = write_record(self, &r) {
+                    out.skipped.push(format!("{}: {e}", r.name));
+                }
+            }
+        }
+        report(&format!("Saved {} MB", (out.before.saturating_sub(out.after) + out.linked_bytes) / 1_000_000));
+        out
     }
 }
 
@@ -317,7 +370,7 @@ impl Run<'_> {
             .filter(|d| !d.is_empty() && base[2 + d.len()..].starts_with('-'))
             .map(|d| d.trim_start_matches('0').to_string());
         self.attach_promo(&mut files, &id);
-        let pkg = Package { id, name, sku, source: label.to_string(), kind: "dim".into(), installed_at: String::new(), files: Vec::new() };
+        let pkg = Package { id, name, sku, source: label.to_string(), kind: "dim".into(), installed_at: String::new(), files: Vec::new(), bytes: 0 };
         self.commit(pkg, files, staged)
     }
 
@@ -348,7 +401,7 @@ impl Run<'_> {
         }
         self.attach_promo(&mut files, &id);
         self.promo = outer;
-        let pkg = Package { id, name, sku: None, source: label.to_string(), kind: "loose".into(), installed_at: String::new(), files: Vec::new() };
+        let pkg = Package { id, name, sku: None, source: label.to_string(), kind: "loose".into(), installed_at: String::new(), files: Vec::new(), bytes: 0 };
         self.commit(pkg, files, staged)
     }
 
@@ -373,9 +426,12 @@ impl Run<'_> {
         // are ones Uninstall cannot find
         let mut placement = Placement::new(&library);
         for (src, rel) in files {
-            if let Err(e) = placement.place(&src, &rel, staged) {
-                placement.undo();
-                return Err(format!("{rel}: {e}"));
+            match placement.place(&src, &rel, staged, self.opts.compress) {
+                Ok(size) => pkg.bytes += size,
+                Err(e) => {
+                    placement.undo();
+                    return Err(format!("{rel}: {e}"));
+                }
             }
             pkg.files.push(rel);
         }
@@ -939,7 +995,7 @@ mod tests {
 
         let store = Store::new(dir.join("assets"));
         let mut lines = Vec::new();
-        let s = store.install(std::slice::from_ref(&bundle_src), Options::default(), &mut |l| lines.push(l.to_string()));
+        let s = store.install(std::slice::from_ref(&bundle_src), Options { compress: true, ..Options::default() }, &mut |l| lines.push(l.to_string()));
         assert_eq!(s.installed.len(), 1, "{s:?}");
         assert_eq!(s.installed[0].name, "Thing & Co");
         // the promo image beside the archive is the product's image
@@ -952,6 +1008,9 @@ mod tests {
 
         let pkgs = store.list();
         assert_eq!(pkgs[0].sku.as_deref(), Some("12345"));
+        // the .duf went in gzipped, which the dependency check reads like a plain one
+        assert!(compress::is_gzip(&store.library().join("People/Fig/Thing.duf")).unwrap());
+        assert!(pkgs[0].bytes > 0 && pkgs[0].bytes < 200, "{}", pkgs[0].bytes);
         assert!(pkgs[0].files.contains(&"Runtime/Support/g1.jpg".to_string()), "{:?}", pkgs[0].files);
         assert!(store.library().join("Runtime/Support/g1.jpg").is_file());
         assert!(bundle_src.join("promo.jpg").is_file(), "the user's picture is copied, not moved");
@@ -964,6 +1023,48 @@ mod tests {
         assert!(store.list().is_empty());
         assert!(!store.library().join("People").exists());
         assert!(!store.library().join("Runtime/Support/g1.jpg").exists());
+    }
+
+    #[test]
+    fn compacts_what_is_installed_and_counts_the_bytes() {
+        let dir = std::env::temp_dir().join(format!("fv installer compact {}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let store = Store::new(dir.join("assets"));
+        let lib = store.library();
+        let big = format!("{{\"geometry\":\"{}\"}}", "g".repeat(300_000));
+        // the same texture shipped twice, too big to be left as two copies
+        let texture: Vec<u8> = (0..150_000u32).map(|i| (i.wrapping_mul(2654435761) >> 24) as u8).collect();
+        for (rel, bytes) in [("data/V/A/A.dsf", big.as_bytes()), ("data/V/B/B.dsf", big.as_bytes()), ("Runtime/Textures/V/t.jpg", &texture[..]), ("Runtime/Textures/V/u.jpg", &texture[..]), ("People/Fig/A.duf", b"{}")] {
+            let p = lib.join(rel);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(&p, bytes).unwrap();
+        }
+        // two records from before sizes were kept
+        let rec = |id: &str, files: &[&str]| Package { id: id.into(), name: id.into(), sku: None, source: String::new(), kind: "loose".into(), installed_at: String::new(), files: files.iter().map(|f| f.to_string()).collect(), bytes: 0 };
+        write_record(&store, &rec("a", &["data/V/A/A.dsf", "Runtime/Textures/V/t.jpg", "People/Fig/A.duf"])).unwrap();
+        write_record(&store, &rec("b", &["data/V/B/B.dsf", "Runtime/Textures/V/u.jpg"])).unwrap();
+
+        let mut lines = Vec::new();
+        let done = store.compact(true, &mut |l| lines.push(l.to_string()));
+        assert_eq!(done.compressed, 3, "{:?}", done.skipped);
+        assert!(done.after < done.before / 4);
+        // the textures become one file; the geometry pair is identical too but now too small to bother
+        assert_eq!((done.linked, done.linked_bytes), (1, texture.len() as u64), "{:?}", done.skipped);
+        assert!(compress::is_gzip(&lib.join("data/V/A/A.dsf")).unwrap());
+        assert_eq!(fs::read(lib.join("Runtime/Textures/V/u.jpg")).unwrap(), texture);
+        let pkgs = store.list();
+        let a = pkgs.iter().find(|p| p.id == "a").unwrap();
+        let b = pkgs.iter().find(|p| p.id == "b").unwrap();
+        assert!(a.bytes > 0 && b.bytes > 0 && a.bytes > b.bytes, "{} {}", a.bytes, b.bytes);
+        assert!(lines.iter().any(|l| l.starts_with("Saved")), "{lines:?}");
+        // a second pass has nothing left to do
+        let again = store.compact(true, &mut |_| {});
+        assert_eq!((again.compressed, again.linked), (0, 0));
+        // uninstalling one leaves the other's linked copy readable
+        store.uninstall("a").unwrap();
+        assert_eq!(fs::read(lib.join("Runtime/Textures/V/u.jpg")).unwrap(), texture);
+        assert!(compress::is_gzip(&lib.join("data/V/B/B.dsf")).unwrap());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

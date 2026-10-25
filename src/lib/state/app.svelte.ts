@@ -1,7 +1,7 @@
 // Reactive app state. The renderer process owns the scene (state/native.svelte.ts); this store holds
 // what the panels edit and show, and is the single place UI components read from and call into.
 
-import { defaultSettings, type Settings, type InstallSummary, setSettings } from '../ipc'
+import { defaultSettings, type Settings, type CompactSummary, type InstallSummary, setSettings } from '../ipc'
 import { defaultLighting, defaultRaster, type LightingState, type RasterOptions, type ViewOptions, type CameraOptions } from '../options'
 import type { LibraryScope } from './library.svelte'
 import { native } from './native.svelte'
@@ -17,6 +17,8 @@ export interface InstallState {
   /** Progress lines, newest last. */
   lines: string[]
   summary: InstallSummary | null
+  /** Set instead of `summary` when the job was a compaction of the library. */
+  compact?: CompactSummary | null
 }
 
 /** Notices shown at once; a new one pushes the oldest out. */

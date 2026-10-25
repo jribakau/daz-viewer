@@ -9,7 +9,7 @@ import { buildLibrary, type LibraryFile } from '../src/lib/libraryProducts'
 import { figureMaterialSub, figurePart, itemFolder, targetOf } from '../src/lib/libraryTargets'
 import { fileFits } from '../src/lib/libraryFigures'
 
-const pkg = (id: string, name: string): AssetPackage => ({ id, name, sku: null, source: '', installedAt: '', fileCount: 1, image: null, items: [] })
+const pkg = (id: string, name: string): AssetPackage => ({ id, name, sku: null, source: '', installedAt: '', fileCount: 1, image: null, bytes: 0, items: [] })
 
 function file(rel: string, duf: DufFacts, extra: Partial<FileInfo> = {}, pack?: AssetPackage): LibraryFile {
   return { rel, name: rel.split('/').pop()!.replace(/\.duf$/i, ''), duf, dufType: extra.meta ? undefined : duf.ty, source: 'installed', thumb: null, pkg: pack ?? null, ...extra }

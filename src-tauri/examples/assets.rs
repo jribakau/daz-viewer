@@ -1,9 +1,10 @@
 //! Command-line front end for the asset installer, run through `pnpm assets`. Installs into the
 //! repo's `assets/` folder, the same place the app uses when running from source.
 //!
-//!   pnpm assets install <archive or folder>...   [--force] [--dry-run]
+//!   pnpm assets install <archive or folder>...   [--force] [--dry-run] [--no-compress]
 //!   pnpm assets list
 //!   pnpm assets uninstall <id, name or sku>...
+//!   pnpm assets compact [--no-link]
 
 use figure_viewer_lib::installer::{Options, Store};
 use std::path::{Path, PathBuf};
@@ -12,9 +13,10 @@ use std::process::ExitCode;
 fn usage() -> ExitCode {
     println!(
         "Usage:
-  pnpm assets install <archive or folder>... [--force] [--dry-run]
+  pnpm assets install <archive or folder>... [--force] [--dry-run] [--no-compress]
   pnpm assets list
-  pnpm assets uninstall <id, name or sku>..."
+  pnpm assets uninstall <id, name or sku>...
+  pnpm assets compact [--no-link]      gzip plain geometry in place, link duplicate files"
     );
     ExitCode::FAILURE
 }
@@ -32,7 +34,7 @@ fn main() -> ExitCode {
 
     match cmd.as_str() {
         "install" if !rest.is_empty() => {
-            let opts = Options { force: has("--force"), dry_run: has("--dry-run") };
+            let opts = Options { force: has("--force"), dry_run: has("--dry-run"), compress: !has("--no-compress") };
             // pnpm runs us from the repo root but cargo from src-tauri; resolve against the caller's dir
             let base = std::env::var_os("INIT_CWD").map_or_else(|| std::env::current_dir().unwrap_or_default(), PathBuf::from);
             let inputs: Vec<PathBuf> = rest.iter().map(|p| base.join(p)).collect();
@@ -61,7 +63,27 @@ fn main() -> ExitCode {
             }
             for p in pkgs {
                 let sku = p.sku.map(|s| format!(", sku {s}")).unwrap_or_default();
-                println!("{}  ({} files)\n  id {}{sku}\n  from {}", p.name, p.files.len(), p.id, p.source);
+                let size = if p.bytes > 0 { format!(", {} MB", p.bytes / 1_000_000) } else { String::new() };
+                println!("{}  ({} files{size})\n  id {}{sku}\n  from {}", p.name, p.files.len(), p.id, p.source);
+            }
+            ExitCode::SUCCESS
+        }
+        "compact" => {
+            let started = std::time::Instant::now();
+            let done = store.compact(!has("--no-link"), &mut |line| println!("  {line}"));
+            let mb = |b: u64| format!("{:.2} GB", b as f64 / 1e9);
+            println!(
+                "\nCompressed {} files: {} -> {}. Linked {} duplicate copies, {}. Saved {} in {:.0} s.",
+                done.compressed,
+                mb(done.before),
+                mb(done.after),
+                done.linked,
+                mb(done.linked_bytes),
+                mb(done.before.saturating_sub(done.after) + done.linked_bytes),
+                started.elapsed().as_secs_f64()
+            );
+            for s in &done.skipped {
+                eprintln!("Skipped: {s}");
             }
             ExitCode::SUCCESS
         }

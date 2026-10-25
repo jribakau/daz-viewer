@@ -1,3 +1,4 @@
+mod compress;
 pub mod installer;
 pub mod library;
 pub mod library_index;
@@ -40,6 +41,13 @@ impl Default for Settings {
     fn default() -> Self {
         Self { daz_library_root: None, last_dir: None, hdri: None, extra: serde_json::Map::new() }
     }
+}
+
+/// Whether installs gzip plain geometry (`compressInstalls`, src/lib/ipc.ts). The frontend owns
+/// the default (true); a settings file from before the field, or none, means yes.
+fn compress_installs(app: &AppHandle) -> bool {
+    let settings: Settings = fs::read_to_string(settings_path(app)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    settings.extra.get("compressInstalls").and_then(|v| v.as_bool()).unwrap_or(true)
 }
 
 fn settings_path(app: &AppHandle) -> PathBuf {
@@ -262,7 +270,7 @@ async fn assets_install(app: AppHandle, paths: Vec<String>, force: bool, on_prog
         let lock = app.state::<InstallLock>();
         let _guard = lock.0.try_lock().map_err(|_| "Another install is still running".to_string())?;
         let inputs: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
-        let opts = installer::Options { force, dry_run: false };
+        let opts = installer::Options { force, dry_run: false, compress: compress_installs(&app) };
         Ok(store.install(&inputs, opts, &mut |line| {
             let _ = on_progress.send(line.to_string());
         }))
@@ -278,6 +286,22 @@ async fn assets_uninstall(app: AppHandle, id: String) -> Result<(), String> {
         let lock = app.state::<InstallLock>();
         let _guard = lock.0.try_lock().map_err(|_| "An install is still running".to_string())?;
         store.uninstall(&id).map(|_| ())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Gzips the installed packages' plain geometry and presets in place and, with `link`, makes
+/// duplicate files one; progress lines go to `on_progress`.
+#[tauri::command]
+async fn assets_compact(app: AppHandle, link: bool, on_progress: Channel<String>) -> Result<compress::Compacted, String> {
+    let store = asset_store(&app);
+    tauri::async_runtime::spawn_blocking(move || {
+        let lock = app.state::<InstallLock>();
+        let _guard = lock.0.try_lock().map_err(|_| "An install is still running".to_string())?;
+        Ok(store.compact(link, &mut |line| {
+            let _ = on_progress.send(line.to_string());
+        }))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -379,6 +403,7 @@ pub fn run() {
             assets_packages,
             assets_install,
             assets_uninstall,
+            assets_compact,
             assets_missing,
             texture_cache_info,
             texture_cache_clear,

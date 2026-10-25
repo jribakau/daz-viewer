@@ -6,7 +6,7 @@ import { ask, open, save } from '@tauri-apps/plugin-dialog'
 import { invoke } from '@tauri-apps/api/core'
 import { app } from './state/app.svelte'
 import { native } from './state/native.svelte'
-import { inTauri, FolderSource, listDir, splitPath, extOf, samplesDir, assetsDir, installAssets } from './ipc'
+import { inTauri, FolderSource, listDir, splitPath, extOf, samplesDir, assetsDir, installAssets, compactAssets } from './ipc'
 import { parseScene, SCENE_EXTENSION } from './scene/sceneFile'
 import { nativeScene, applyNativeScene } from './native/scene'
 
@@ -61,6 +61,33 @@ export async function installArchives(paths: string[], force = false) {
     if (n) app.notify(`Installed ${n} package${n === 1 ? '' : 's'}`)
   } catch (e) {
     app.notify(`Install failed: ${(e as Error).message ?? e}`, 'error', 12000)
+  } finally {
+    state.running = false
+    contentChanged()
+  }
+}
+
+/**
+ * Gzips the installed packages' plain geometry in place and makes duplicate files one, with the
+ * progress shown where an install's is. Nothing that reads the files can tell: names stay, and
+ * DAZ Studio reads gzipped geometry as it does plain.
+ */
+export async function compactLibrary(link = true) {
+  if (app.install?.running) {
+    app.notify('An install is already running', 'warn')
+    return
+  }
+  app.install = { running: true, lines: [], summary: null, compact: null }
+  const state = app.install
+  try {
+    state.compact = await compactAssets(link, (line) => {
+      state.lines.push(line)
+      if (state.lines.length > 300) state.lines.splice(0, state.lines.length - 300)
+    })
+    const saved = state.compact.before - state.compact.after + state.compact.linkedBytes
+    app.notify(saved > 0 ? `Compacted the library: ${(saved / 1e9).toFixed(2)} GB freed` : 'The library was already compact')
+  } catch (e) {
+    app.notify(`Compacting failed: ${(e as Error).message ?? e}`, 'error', 12000)
   } finally {
     state.running = false
     contentChanged()

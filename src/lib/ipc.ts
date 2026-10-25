@@ -51,9 +51,11 @@ export interface Settings {
   settingsVersion: number
   /** Pieces and colors worn from the Library, newest first. */
   libraryRecent: { rel: string; color?: string; at: number }[]
+  /** Gzip plain geometry and presets as packages are installed; DAZ Studio reads them either way. */
+  compressInstalls: boolean
 }
 
-export const SETTINGS_VERSION = 4
+export const SETTINGS_VERSION = 5
 
 export interface ExportImageSettings {
   /** 0 × 0 = the viewport's size. */
@@ -88,6 +90,7 @@ export const defaultSettings: Settings = {
   sidebarWidth: 400,
   settingsVersion: SETTINGS_VERSION,
   libraryRecent: [],
+  compressInstalls: true,
 }
 
 /**
@@ -95,7 +98,8 @@ export const defaultSettings: Settings = {
  * defaults. A stored file saves every field, so a default that changes for everyone reaches
  * existing files through `settingsVersion`: below 2, "Keep detail" was 0 (fully denoised);
  * version 3 (one day, 2026-10-21) moved the RTX skin default to the surface model while the
- * volume walk was broken; version 4 moves it back now that the walk is fixed.
+ * volume walk was broken; version 4 moves it back now that the walk is fixed. Version 5 adds
+ * `compressInstalls`, which a missing field already defaults to.
  */
 export function withDefaults(stored: Partial<Settings>): Settings {
   const d = defaultSettings
@@ -193,8 +197,20 @@ export interface AssetPackage {
   fileCount: number
   /** Product image from Runtime/Support, relative to the assets library. */
   image: string | null
+  /** Bytes on disk, as placed or last compacted; 0 when not yet known. */
+  bytes: number
   /** The package's .duf files. */
   items: AssetItem[]
+}
+
+/** What compacting the library did (compress.rs). */
+export interface CompactSummary {
+  compressed: number
+  before: number
+  after: number
+  linked: number
+  linkedBytes: number
+  skipped: string[]
 }
 
 export interface InstallSummary {
@@ -252,6 +268,13 @@ export function installAssets(paths: string[], force: boolean, onLine: (line: st
   const onProgress = new Channel<string>()
   onProgress.onmessage = onLine
   return invoke<InstallSummary>('assets_install', { paths, force, onProgress })
+}
+
+/** Gzips the installed packages' plain geometry in place and, with `link`, makes duplicate files one. */
+export function compactAssets(link: boolean, onLine: (line: string) => void) {
+  const onProgress = new Channel<string>()
+  onProgress.onmessage = onLine
+  return invoke<CompactSummary>('assets_compact', { link, onProgress })
 }
 
 export const samplesDir = () => (inTauri ? invoke<string | null>('samples_dir') : Promise.resolve(null))

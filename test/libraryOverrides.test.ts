@@ -6,7 +6,7 @@ import type { AssetPackage } from '../src/lib/ipc'
 import { buildLibrary, type LibraryFile } from '../src/lib/libraryProducts'
 import { emptyOverrides, fileOverride, hiddenFiles, parseOverrides, withFiles, withProduct } from '../src/lib/libraryOverrides'
 
-const pack: AssetPackage = { id: 'set', name: 'Set', sku: null, source: '', installedAt: '', fileCount: 1, image: null, items: [] }
+const pack: AssetPackage = { id: 'set', name: 'Set', sku: null, source: '', installedAt: '', fileCount: 1, image: null, bytes: 0, items: [] }
 const file = (rel: string, ty: string, refs: string[] = []): LibraryFile => ({
   rel,
   name: rel.split('/').pop()!.replace(/\.duf$/i, ''),
