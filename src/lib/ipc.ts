@@ -253,8 +253,12 @@ export interface InstallSummary {
   alreadyInstalled: string[]
   /** The inputs the already-installed packages came from: what a reinstall is given again. */
   alreadyInstalledPaths: string[]
+  /** Packages installed over another version of themselves. */
+  updated?: string[]
   warnings: string[]
   failed: string[]
+  /** Cancel stopped it; what was placed before stays installed. */
+  cancelled?: boolean
 }
 
 const SETTINGS_KEY = 'figure-viewer.settings'
@@ -305,6 +309,9 @@ export function installAssets(paths: string[], force: boolean, onLine: (line: st
   onProgress.onmessage = onLine
   return invoke<InstallSummary>('assets_install', { paths, force, onProgress })
 }
+
+/** Stops the install that is running (its extraction is killed); it answers with what it got done. */
+export const cancelInstall = () => invoke<void>('assets_install_cancel')
 
 /** Gzips the installed packages' plain geometry in place and, with `link`, makes duplicate files one. */
 export function compactAssets(link: boolean, onLine: (line: string) => void) {

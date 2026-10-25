@@ -4,7 +4,7 @@
   import { app } from '../lib/state/app.svelte'
   import { native } from '../lib/state/native.svelte'
   import { library as L, groupedTabs, type LibraryScope } from '../lib/state/library.svelte'
-  import { uninstallAsset, THUMB_SIZE, type AssetPackage } from '../lib/ipc'
+  import { uninstallAsset, cancelInstall, THUMB_SIZE, type AssetPackage } from '../lib/ipc'
   import { loadLibraryItem, loadPath, chooseLibraryRoot, pickArchivesToInstall, pickFolderToInstall, assetsChanged, compactLibrary, takeOffLibraryItem, installArchives, wornItemsFor } from '../lib/actions'
   import { chooseItemColor } from '../lib/native/colors'
   import { escapeTarget, pickAction } from '../lib/libraryPick'
@@ -339,9 +339,10 @@
         {#if install}
           <div class="install" class:running={install.running}>
             <div class="row">
-              <b>{install.running ? (install.compact !== undefined ? 'Compacting the library…' : 'Installing…') : install.compact !== undefined ? 'Compaction finished' : 'Install finished'}</b>
+              <b>{install.running ? (install.compact !== undefined ? 'Compacting the library…' : 'Installing…') : install.compact !== undefined ? 'Compaction finished' : install.summary?.cancelled ? 'Install cancelled' : 'Install finished'}</b>
               {#if install.running}<span class="spinner" aria-hidden="true"></span>{/if}
               <div class="grow"></div>
+              {#if install.running && install.compact === undefined}<button class="ghost" onclick={() => cancelInstall().catch(() => {})} title="Stop after the step running now; what is already installed stays">Cancel</button>{/if}
               {#if !install.running}<button class="ghost" onclick={() => (app.install = null)}>Dismiss</button>{/if}
             </div>
             {#if install.running}
@@ -357,7 +358,9 @@
             {:else if install.summary}
               {@const s = install.summary}
               <div class="log">
+                {#if s.cancelled}<span class="warn">Cancelled.</span>{/if}
                 Installed {plural(s.installed.length, 'package')}, {plural(s.installed.reduce((n, i) => n + i.files, 0), 'file')}.
+                {#if s.updated?.length}<br /><span class="muted">Updated to the version given: {s.updated.join(', ')}</span>{/if}
                 {#if s.alreadyInstalled.length}
                   <br /><span class="muted">Already installed: {s.alreadyInstalled.join(', ')}</span>
                   {#if s.alreadyInstalledPaths?.length}<button class="ghost small" onclick={() => installArchives(s.alreadyInstalledPaths, true)} title="Remove what is installed from these and install them again">Reinstall</button>{/if}

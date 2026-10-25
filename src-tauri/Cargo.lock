@@ -842,6 +842,7 @@ dependencies = [
  "image",
  "intel_tex_2",
  "jwalk",
+ "libc",
  "mime_guess",
  "percent-encoding",
  "quick-xml",

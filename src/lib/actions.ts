@@ -62,7 +62,8 @@ export async function installArchives(paths: string[], force = false) {
     })
     const n = state.summary.installed.length
     const old = state.summary.alreadyInstalled
-    if (n) app.notify(`Installed ${n} package${n === 1 ? '' : 's'}${old.length ? `; ${old.length} already installed` : ''}`)
+    if (state.summary.cancelled) app.notify(`Install cancelled${n ? `; ${n} package${n === 1 ? '' : 's'} installed before it stopped` : ''}`, 'warn')
+    else if (n) app.notify(`Installed ${n} package${n === 1 ? '' : 's'}${old.length ? `; ${old.length} already installed` : ''}`)
     else if (old.length) app.notify(`Already installed: ${old.slice(0, 3).join(', ')}${old.length > 3 ? '…' : ''}. Reinstall from the Library.`, 'warn', 8000)
     else if (state.summary.failed.length) app.notify(`Nothing installed: ${state.summary.failed[0]}`, 'error', 10000)
     else app.notify('Nothing to install in what was given', 'warn')

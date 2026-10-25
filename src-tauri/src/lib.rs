@@ -230,6 +230,10 @@ fn meta_cache(app: &AppHandle) -> PathBuf {
 #[derive(Default)]
 struct InstallLock(Mutex<()>);
 
+/// Set by Cancel while an install runs (installer::Store::install_cancellable); cleared as one starts.
+#[derive(Default)]
+struct InstallCancel(std::sync::atomic::AtomicBool);
+
 /// The installed-content library folder, created if missing.
 #[tauri::command]
 async fn assets_dir(app: AppHandle) -> Result<String, String> {
@@ -272,12 +276,20 @@ async fn assets_install(app: AppHandle, paths: Vec<String>, force: bool, on_prog
         let _guard = lock.0.try_lock().map_err(|_| "Another install is still running".to_string())?;
         let inputs: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
         let opts = installer::Options { force, dry_run: false, compress: compress_installs(&app) };
-        Ok(store.install(&inputs, opts, &mut |line| {
+        let cancel = app.state::<InstallCancel>();
+        cancel.0.store(false, std::sync::atomic::Ordering::Relaxed);
+        Ok(store.install_cancellable(&inputs, opts, &cancel.0, &mut |line| {
             let _ = on_progress.send(line.to_string());
         }))
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// Stops the install that is running: its extraction is killed and no further package starts.
+#[tauri::command]
+fn assets_install_cancel(app: AppHandle) {
+    app.state::<InstallCancel>().0.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
 #[tauri::command]
@@ -371,6 +383,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(Roots::default())
         .manage(InstallLock::default())
+        .manage(InstallCancel::default())
         .manage(native::Native::default())
         .setup(|app| {
             // the cache lives with the library it's cooked from, so it grows on that drive
@@ -405,6 +418,7 @@ pub fn run() {
             assets_dir,
             assets_packages,
             assets_install,
+            assets_install_cancel,
             assets_uninstall,
             assets_compact,
             assets_missing,
