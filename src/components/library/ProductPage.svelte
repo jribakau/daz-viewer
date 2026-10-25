@@ -34,6 +34,7 @@
     onattach,
     onfavorite,
     onhideproduct,
+    ontakeoff,
   }: {
     product: Product
     from: AssetKind | ''
@@ -60,6 +61,7 @@
     onattach: (variant: Variant, pieceRel: string | undefined) => void
     onfavorite: () => void
     onhideproduct: () => void
+    ontakeoff: (item: Item) => void
   } = $props()
 
   /** The color whose right-click menu is open, and where. */
@@ -114,10 +116,11 @@
 {#snippet items(list: Item[])}
   <CardGrid {scroller} items={list} {openKey} tray={colors}>
     {#snippet card(item, style)}
-      <div class="item" class:worn={item.files.some((f) => worn.has(f.file.toLowerCase()))} class:open={item.key === openKey} style={style}>
+      {@const wearing = item.files.some((f) => worn.has(f.file.toLowerCase()))}
+      <div class="item" class:worn={wearing} class:open={item.key === openKey} style={style}>
         <ItemMenu {item} {onmove} {onhide} />
-        <button class="main" onclick={(ev) => onpick(item, ev)}>
-          {#if item.files.some((f) => worn.has(f.file.toLowerCase()))}<span class="badge">Wearing</span>{/if}
+        {#if wearing}<button class="badge" onclick={() => ontakeoff(item)} title="Take {item.name} off">Wearing ✕</button>{/if}
+        <button class="main" onclick={(ev) => onpick(item, ev)} title={wearing ? `Colors of ${item.name}` : item.role === 'piece' ? `Wear ${item.name}` : `Apply ${item.name}`}>
           {#if item.thumb}<img src={item.thumb} alt="" loading="lazy" decoding="async" />{:else}<div class="noimg">{item.name.slice(0, 2)}</div>{/if}
           <span class="name">{item.name}</span>
           <span class="cat muted">{item.sub || label(item.kind)}</span>
@@ -153,7 +156,7 @@
     <button onclick={onhideproduct} title={hidden ? 'List it again' : 'Leave it out of the lists'}>{hidden ? 'Unhide' : 'Hide'}</button>
     {#if product.pkg}<button class="danger" onclick={onuninstall}>Uninstall</button>{/if}
   </div>
-  <span class="muted small">Right-click a color to put it on another piece. The … on a card moves or hides it.</span>
+  <span class="muted small">Right-click a color to put it on another piece. The … on a card moves or hides it. Escape goes back.</span>
 
   {#if first.length}
     <h4>{label(from as AssetKind)}</h4>
@@ -299,6 +302,9 @@
   }
 
   .badge {
+    z-index: 2;
+    border: none;
+    line-height: 1.5;
     position: absolute;
     top: 10px;
     left: 10px;

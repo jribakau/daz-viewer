@@ -2,6 +2,7 @@
 // and the search and filters stay as they were left. The index is rebuilt from the file lists; it
 // is never mutated in place.
 
+import { SvelteSet } from 'svelte/reactivity'
 import { app } from './app.svelte'
 import { assetPackages, libraryCached, libraryOverrides, missingAssetDeps, scanLibrary, setLibraryOverrides, FolderSource, THUMB_SIZE, type AssetPackage, type Described } from '../ipc'
 import { emptyOverrides, parseOverrides, productOverride, withFiles, withProduct, type LibraryOverrides, type ProductOverride } from '../libraryOverrides'
@@ -9,6 +10,7 @@ import { getAssetsDir, contentDirs } from '../actions'
 import { searchTerms } from '../libraryText'
 import { GROUPS, SUBS, TABS, type AssetKind } from '../libraryKinds'
 import { fitLabel, suits, type Fit } from '../libraryFigures'
+import { viewKey } from '../libraryPick'
 import {
   buildLibrary,
   categoryCounts as countCategories,
@@ -78,6 +80,27 @@ class LibraryStore {
   fitChoice = $state('')
   /** Which figure the list last took its fit from, so it is set once per loaded figure. */
   dressed: string | null = null
+  /** Pieces whose load is in flight, by item key: a second click does nothing. */
+  busy = new SvelteSet<string>()
+  /** How far each list was scrolled, by `viewKey`, kept while the window is closed. */
+  scroll = new Map<string, number>()
+
+  /** The list on screen, for `scroll` (libraryPick.ts). */
+  get viewKey() {
+    return viewKey({ area: this.area, scope: app.libraryScope, kind: this.kind, sub: this.sub, product: this.openProduct, filter: this.filter })
+  }
+
+  /** Clears the search and every filter the user set, for an empty list. */
+  clearFilters() {
+    this.filter = ''
+    this.vendor = ''
+    this.fitChoice = ''
+    this.sub = ''
+  }
+
+  get filtered() {
+    return !!(this.filter.trim() || this.vendor || this.fitChoice || this.sub)
+  }
 
   assetsDir = $state('')
   packages = $state.raw<AssetPackage[]>([])

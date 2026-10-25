@@ -133,11 +133,8 @@
 
   function onKey(e: KeyboardEvent) {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement) return
-    // the export dialog and the library own the keyboard while open
-    if (app.exportOpen || app.libraryOpen) {
-      if (e.key === 'Escape' && app.libraryOpen) app.libraryOpen = false
-      return
-    }
+    // the export dialog and the library own the keyboard while open (the Library's Escape is its own)
+    if (app.exportOpen || app.libraryOpen) return
     // the list of shortcuts closes on Escape, ? or F1 and passes nothing else on
     if (keysOpen) {
       if (e.key === 'Escape' || e.key === '?' || e.key === 'F1') {

@@ -14,6 +14,7 @@
     openKey = '',
     isOpen,
     tray,
+    onclear,
     card,
   }: {
     items: T[]
@@ -23,6 +24,8 @@
     isOpen?: (item: T) => boolean
     /** What the open card shows in a tray under its row: its colors. */
     tray?: Snippet<[T]>
+    /** Offered when the list is empty because of the search or a filter. */
+    onclear?: () => void
     card: Snippet<[T, string]>
   } = $props()
 
@@ -79,7 +82,7 @@
       {@render tray(items[openIndex])}
     </div>
   {/if}
-  {#if !items.length}<p class="muted none">Nothing matches.</p>{/if}
+  {#if !items.length}<p class="muted none">Nothing matches.{#if onclear} <button class="link" onclick={onclear}>Clear the search and filters</button>{/if}</p>{/if}
 </div>
 
 <style>

@@ -1,11 +1,12 @@
 <script lang="ts">
-  import { untrack } from 'svelte'
+  import { tick, untrack } from 'svelte'
   import { ask } from '@tauri-apps/plugin-dialog'
   import { app } from '../lib/state/app.svelte'
   import { native } from '../lib/state/native.svelte'
   import { library as L, groupedTabs, type LibraryScope } from '../lib/state/library.svelte'
   import { uninstallAsset, THUMB_SIZE, type AssetPackage } from '../lib/ipc'
-  import { loadLibraryItem, loadPath, chooseLibraryRoot, pickArchivesToInstall, pickFolderToInstall, assetsChanged, compactLibrary } from '../lib/actions'
+  import { loadLibraryItem, loadPath, chooseLibraryRoot, pickArchivesToInstall, pickFolderToInstall, assetsChanged, compactLibrary, takeOffLibraryItem } from '../lib/actions'
+  import { escapeTarget, pickAction } from '../lib/libraryPick'
   import { baseProductFor, productsFor } from '../lib/products'
   import { hiddenFiles, productOverride } from '../lib/libraryOverrides'
   import { matchesTerms, searchTerms } from '../lib/libraryText'
@@ -23,6 +24,7 @@
 
   let showMissing = $state(false)
   let scroller = $state<HTMLElement>()
+  let panel = $state<HTMLElement>()
 
   $effect(() => {
     void app.assetsVersion
@@ -44,10 +46,17 @@
     [scope !== 'daz' && scope !== 'samples' ? L.installedError : null, scope === 'all' || scope === 'daz' ? L.dazError : null].filter((e): e is string => !!e),
   )
 
+  // each list keeps its scroll position, across a product page and across closing the window:
+  // the saved position is read before the browser clamps the scroll to the new content, and put
+  // back once the new grid has measured itself
   $effect(() => {
-    void [L.filter, L.kind, L.sub, scope, L.area, L.openProduct]
-    untrack(() => scroller?.scrollTo({ top: 0 }))
+    const key = L.viewKey
+    const top = untrack(() => L.scroll.get(key) ?? 0)
+    void tick().then(() => requestAnimationFrame(() => {
+      if (L.viewKey === key) scroller?.scrollTo({ top })
+    }))
   })
+  const remember = (ev: Event) => L.scroll.set(untrack(() => L.viewKey), (ev.currentTarget as HTMLElement).scrollTop)
 
   $effect(() => {
     if (scope.startsWith('pkg:') && !L.packages.some((p) => `pkg:${p.id}` === scope) && !L.installedLoading) app.libraryScope = 'installed'
@@ -123,19 +132,54 @@
   }
 
   async function pick(item: Item, ev?: MouseEvent) {
-    if (item.variants.length && !ev?.shiftKey) L.openKey = item.key
-    else app.libraryOpen = false
+    const action = pickAction(item, worn, L.busy, !!ev?.shiftKey)
+    if (action === 'ignore') return
+    if (action === 'tray') L.openKey = item.key
+    if (action === 'worn') return app.notify(`Already wearing ${item.name}. Its card's Wearing ✕ takes it off.`)
+    // a worn piece's click opens its colors; it is not loaded again
+    if (item.files.some((f) => worn.has(f.file.toLowerCase())) && !ev?.shiftKey) return
+    if (action === 'wear') app.libraryOpen = false
     const productOf = L.productByKey(item.productKey)
     warnMissing(productOf?.pkg ?? null)
-    const wornFile = item.files.find((f) => worn.has(f.file.toLowerCase()))
-    const choice = wornFile ?? pickFile(item.files, L.figureFit)
+    const choice = pickFile(item.files, L.figureFit)
     if (!choice) return
     if (item.productKey.startsWith('sample:')) return loadPath(choice.file, { asProp: !!ev?.shiftKey })
-    await loadLibraryItem(choice.file, { asProp: !!ev?.shiftKey })
-    remember(choice.file)
+    L.busy.add(item.key)
+    try {
+      await loadLibraryItem(choice.file, { asProp: !!ev?.shiftKey })
+    } finally {
+      L.busy.delete(item.key)
+    }
+    recent(choice.file)
   }
 
-  function remember(rel: string, color?: string) {
+  async function takeOff(item: Item) {
+    const wornFile = item.files.find((f) => worn.has(f.file.toLowerCase()))
+    if (wornFile) await takeOffLibraryItem(wornFile.file)
+  }
+
+  /** Escape undoes one thing at a time: a menu, the color tray, the search, the product page, the window. */
+  function onEscape(e: KeyboardEvent) {
+    if (e.key !== 'Escape' || !panel) return
+    const search = panel.querySelector<HTMLInputElement>('input[type=search]')
+    const target = escapeTarget({
+      menuOpen: !!panel.querySelector('details[open], .attach'),
+      trayOpen: !!L.openKey,
+      searchFocused: document.activeElement === search,
+      searchText: !!search?.value,
+      productOpen: !!L.openProduct,
+    })
+    // the menus close themselves on their own Escape
+    if (target === 'menu') return
+    e.preventDefault()
+    e.stopPropagation()
+    if (target === 'tray') L.openKey = ''
+    else if (target === 'search') L.filter = ''
+    else if (target === 'product') L.openProduct = ''
+    else close()
+  }
+
+  function recent(rel: string, color?: string) {
     app.updateSettings({ libraryRecent: pushRecent(app.settings.libraryRecent, { rel, color, at: Date.now() }) })
   }
 
@@ -157,7 +201,7 @@
       }
       await loadLibraryItem(choice.file)
       const piece = item?.files.find((f) => worn.has(f.file.toLowerCase()))?.file ?? item?.files[0]?.file
-      if (piece) remember(piece, choice.file)
+      if (piece) recent(piece, choice.file)
     } catch (e) {
       app.notify(`Could not apply ${variant.name}: ${(e as Error).message ?? e}`, 'error', 8000)
     }
@@ -197,15 +241,11 @@
   {#if piece}<ColorTray item={piece} onswatch={(i, v, ev) => applySwatch(i, v, ev)} onclose={() => (L.openKey = '')} />{/if}
 {/snippet}
 
-<svelte:window
-  onkeydown={(e) => {
-    // the toolbar's keys skip text fields: Escape in the search box closes the Library here
-    if (e.key === 'Escape' && (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement)) close()
-  }}
-/>
+<!-- in the capture phase, so it decides before the toolbar's and the menus' own handlers -->
+<svelte:window onkeydowncapture={onEscape} />
 
 <div class="backdrop" role="presentation" onclick={(e) => e.target === e.currentTarget && close()}>
-  <div class="panel" role="dialog" aria-modal="true" aria-label="Library" tabindex="-1" use:trapFocus={{ initial: 'input[type=search]' }}>
+  <div class="panel" role="dialog" aria-modal="true" aria-label="Library" tabindex="-1" bind:this={panel} use:trapFocus={{ initial: 'input[type=search]' }}>
     <header class="row">
       <h2>Library</h2>
       <div class="grow"></div>
@@ -257,7 +297,7 @@
         </button>
       </aside>
 
-      <section bind:this={scroller}>
+      <section bind:this={scroller} onscroll={remember}>
         {#if install}
           <div class="install" class:running={install.running}>
             <div class="row">
@@ -332,7 +372,7 @@
           <!-- above every view of the assets: the search box stays while its results show, and the
                source menu is there when a source is still empty -->
           <div class="filters row">
-            <input type="search" placeholder="Search {plural(L.grid.length, 'product')}" bind:value={L.filter} />
+            <input type="search" placeholder="Search {plural(L.listed.length, 'product')}" bind:value={L.filter} />
             <select aria-label="Source" value={scope} onchange={(e) => setScope(e.currentTarget.value as LibraryScope)}>
               <option value="all">Everything</option>
               <option value="installed">Installed</option>
@@ -367,7 +407,7 @@
             <div class="empty">Pieces and colors you wear show up here.</div>
           {:else}
             {#each recent as row (`${row.entry.rel}\n${row.entry.color ?? ''}`)}
-              <button class="src" onclick={() => (row.hit.variant && row.hit.item ? applySwatch(row.hit.item, row.hit.variant) : row.hit.item ? pick(row.hit.item) : undefined)}>
+              <button class="src" onclick={() => (row.hit.variant && row.hit.item ? applySwatch(row.hit.item, row.hit.variant) : row.hit.item ? (worn.has(row.entry.rel.toLowerCase()) ? L.open(row.hit.product, '') : pick(row.hit.item)) : undefined)} title={worn.has(row.entry.rel.toLowerCase()) ? 'Wearing: open the product' : undefined}>
                 <span class="sname">{row.hit.variant?.name ?? row.hit.item?.name ?? row.hit.product.name}</span>
                 <span class="count muted">{row.hit.product.name}</span>
               </button>
@@ -380,9 +420,9 @@
           {#if !L.favorites.length}
             <div class="empty">Products you keep with ☆ Favourite on their page show up here.</div>
           {:else}
-            <CardGrid items={L.favorites} {scroller}>
+            <CardGrid items={L.favorites} {scroller} openKey={L.openKey} isOpen={(p) => !!openPiece(p)} tray={productTray}>
               {#snippet card(item, style)}
-                <ProductCard product={item} kind="" image={imageOf(item)} {worn} {style} onopen={(p) => L.open(p, '')} onpick={pick} onswatch={applySwatch} onmore={(piece) => (L.openKey = piece.key)} />
+                <ProductCard product={item} kind="" image={imageOf(item)} {worn} {style} onopen={(p) => L.open(p, '')} onpick={pick} onswatch={applySwatch} onmore={(piece) => (L.openKey = piece.key)} ontakeoff={takeOff} />
               {/snippet}
             </CardGrid>
           {/if}
@@ -413,6 +453,7 @@
             onattach={(variant, rel) => L.attachVariant(variant, rel)}
             onfavorite={() => L.setProduct(product.key, { favorite: !productOverride(L.overrides, product.key)?.favorite || undefined })}
             onhideproduct={() => L.setProduct(product.key, { hidden: !productOverride(L.overrides, product.key)?.hidden || undefined })}
+            ontakeoff={takeOff}
           />
         {:else if scope === 'daz' && !dazRoot}
           <div class="empty">
@@ -427,6 +468,7 @@
             {scroller}
             onopen={(p) => L.open(p, (L.kind || '') as AssetKind | '')}
             onwear={(found) => (found.variant ? applySwatch(found.item, found.variant) : found.item ? pick(found.item) : L.open(found.product, ''))}
+            onclear={() => L.clearFilters()}
           />
         {:else if scope === 'daz' && L.dazInAssets && !loading}
           <div class="empty">
@@ -453,7 +495,7 @@
               {/each}
             </div>
           {/if}
-          <CardGrid items={L.grid} {scroller} openKey={L.openKey} isOpen={(p) => !!openPiece(p)} tray={productTray}>
+          <CardGrid items={L.grid} {scroller} openKey={L.openKey} isOpen={(p) => !!openPiece(p)} tray={productTray} onclear={L.filtered ? () => L.clearFilters() : undefined}>
             {#snippet card(item, style)}
               <ProductCard
                 product={item}
@@ -467,6 +509,7 @@
                 onpick={pick}
                 onswatch={applySwatch}
                 onmore={(piece) => (L.openKey = piece.key)}
+                ontakeoff={takeOff}
               />
             {/snippet}
           </CardGrid>

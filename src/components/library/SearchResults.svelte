@@ -9,6 +9,7 @@
     scroller,
     onopen,
     onwear,
+    onclear,
   }: {
     products: Product[]
     items: Found[]
@@ -17,6 +18,7 @@
     onopen: (product: Product) => void
     /** A piece found by name is worn, a color applied, from the results. */
     onwear: (found: Found) => void
+    onclear?: () => void
   } = $props()
 
   const rows = $derived(items.map((found, i) => ({ ...found, key: `${found.product.key}:${found.variant?.key ?? found.item?.key ?? i}` })))
@@ -34,7 +36,7 @@
     {/each}
   </div>
 {/if}
-<CardGrid {scroller} items={rows} openKey="">
+<CardGrid {scroller} items={rows} openKey="" onclear={products.length ? undefined : onclear}>
   {#snippet card(row, style)}
     <div class="item" style={style}>
       <button class="main" title={row.variant ? `Apply ${row.name}` : `Wear ${row.name}`} onclick={() => onwear(row)}>

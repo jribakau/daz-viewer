@@ -15,6 +15,7 @@
     onpick,
     onswatch,
     onmore,
+    ontakeoff,
   }: {
     product: Product
     /** The category this card is shown in; '' is every category. */
@@ -29,6 +30,8 @@
     onpick: (item: Item, ev?: MouseEvent) => void
     onswatch: (item: Item, variant: Item['variants'][number], ev: MouseEvent) => void
     onmore: (item: Item) => void
+    /** The worn single piece is taken off from its card. */
+    ontakeoff?: (item: Item) => void
   } = $props()
 
   const pieces = $derived(product.items.filter((item) => item.role === 'piece' && !item.isUtility && (!kind || item.kind === kind)))
@@ -38,23 +41,28 @@
 </script>
 
 <div class="item" class:worn={wearing} class:open style={style}>
-  <button
-    class="main"
-    onclick={(ev) => (one ? onpick(one, ev) : onopen(product))}
-    title={one ? `${one.name}\n${product.name}` : product.name}
-  >
-    {#if wearing}<span class="badge">Wearing</span>{/if}
-    {#if image}
-      <img src={image} alt="" loading="lazy" decoding="async" />
-    {:else}
-      <div class="noimg">{product.name.slice(0, 2)}</div>
-    {/if}
-    <span class="name">{product.name}</span>
+  <!-- the picture wears a single piece or opens a set; the name always opens the product's page -->
+  <div class="main">
+    <button class="pic" onclick={(ev) => (one ? onpick(one, ev) : onopen(product))} title={one ? `${wearing ? 'Colors of' : 'Wear'} ${one.name}\n${product.name}` : `Open ${product.name}`}>
+      {#if image}
+        <img src={image} alt="" loading="lazy" decoding="async" />
+      {:else}
+        <div class="noimg">{product.name.slice(0, 2)}</div>
+      {/if}
+    </button>
+    <button class="name" onclick={() => onopen(product)} title="Open {product.name}">{product.name}</button>
     <span class="cat muted">{kind && names ? names : product.vendor}</span>
     {#if product.fits.length}
       <span class="fits">{product.fits.slice(0, 3).map((f) => fitLabel(f)).join(' ')}</span>
     {/if}
-  </button>
+  </div>
+  {#if wearing}
+    {#if one && ontakeoff}
+      <button class="badge" onclick={() => ontakeoff(one)} title="Take {one.name} off">Wearing ✕</button>
+    {:else}
+      <span class="badge">Wearing</span>
+    {/if}
+  {/if}
   {#if one}
     <div class="swatches">
       {#each one.variants.slice(0, 5) as variant (variant.key)}
@@ -88,8 +96,17 @@
     padding: 6px;
     text-align: left;
     white-space: normal;
+    border: 1px solid transparent;
+    border-radius: 6px;
+  }
+
+  .pic {
+    display: block;
+    padding: 0;
+    min-width: 0;
     background: transparent;
-    border-color: transparent;
+    border: none;
+    border-radius: 4px;
   }
 
   .item.open .main,
@@ -106,13 +123,15 @@
     top: 10px;
     left: 10px;
     padding: 1px 6px;
+    border: none;
     border-radius: 4px;
     font-size: 11px;
+    line-height: 1.5;
     background: var(--accent);
     color: #fff;
   }
 
-  .main img,
+  .pic img,
   .noimg {
     width: 100%;
     max-width: 100%;
@@ -139,6 +158,16 @@
     overflow: hidden;
     overflow-wrap: anywhere;
     height: 2.5em;
+    padding: 0;
+    text-align: left;
+    white-space: normal;
+    background: none;
+    border: none;
+    color: inherit;
+  }
+
+  .name:hover {
+    text-decoration: underline;
   }
 
   .cat,

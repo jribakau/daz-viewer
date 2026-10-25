@@ -173,6 +173,18 @@ export async function loadLibraryItem(rel: string, opts: OpenOptions = {}) {
   await nativeLoad({ rel }, opts)
 }
 
+/** Takes the item at `rel` off the figure the panels are for; nothing happens when it isn't worn. */
+export async function takeOffLibraryItem(rel: string) {
+  const figure = native.figure
+  const worn = wornItemFor(figure, rel)
+  if (!worn) return
+  try {
+    await native.cmd('wardrobe.remove', { prop: figure, item: worn })
+  } catch (e) {
+    app.notify(String((e as Error).message ?? e), 'error')
+  }
+}
+
 export async function openDialog() {
   if (!inTauri) return
   const picked = await open({
