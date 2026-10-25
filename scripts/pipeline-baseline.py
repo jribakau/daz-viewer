@@ -884,6 +884,10 @@ def main():
         (out / "results.json").write_text(json.dumps(results, indent=1), encoding="utf-8")
         write_summary(results, out / "summary.md")
         log("results in", out)
+        try:  # the results page next to the runs (output/baseline/index.html); never a reason for the run to fail
+            subprocess.run([sys.executable, "-I", str(REPO / "scripts" / "baseline-report.py")], timeout=300, check=False)
+        except Exception as e:
+            log("results page not regenerated:", e)
 
 
 def fmt(v, digits=1):

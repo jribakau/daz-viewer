@@ -1,0 +1,523 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pipeline Baseline Runs</title>
+<style>
+/* Layout: one column of sections, a sticky run picker on the left at wide widths; small multiples for the
+   timeline; plain tables for the comparison. Colours are the data-viz reference palette (blue series 1 for B,
+   orange series 2 for A, status green/red for better/worse deltas), ink and surfaces from the same sheet. */
+:root {
+  color-scheme: light;
+  --plane: #f9f9f7; --surface: #fcfcfb; --ink: #0b0b0b; --ink-2: #52514e; --muted: #898781;
+  --grid: #e1e0d9; --axis: #c3c2b7; --ring: rgba(11,11,11,0.10);
+  --b: #2a78d6; --a: #eb6834; --b-soft: #cde2fb; --a-soft: #fbe0d4;
+  --good: #006300; --bad: #d03b3b; --warn: #b36b00;
+  --chip: #efeeea;
+  --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  --sans: system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --plane: #0d0d0d; --surface: #1a1a19; --ink: #f0efec; --ink-2: #c3c2b7; --muted: #898781;
+    --grid: #2c2c2a; --axis: #383835; --ring: rgba(255,255,255,0.10);
+    --b: #3987e5; --a: #d95926; --b-soft: #184f95; --a-soft: #6b2a10;
+    --good: #0ca30c; --bad: #e66767; --warn: #fab219;
+    --chip: #262624;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --plane: #0d0d0d; --surface: #1a1a19; --ink: #f0efec; --ink-2: #c3c2b7; --muted: #898781;
+  --grid: #2c2c2a; --axis: #383835; --ring: rgba(255,255,255,0.10);
+  --b: #3987e5; --a: #d95926; --b-soft: #184f95; --a-soft: #6b2a10;
+  --good: #0ca30c; --bad: #e66767; --warn: #fab219;
+  --chip: #262624;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--plane); color: var(--ink); font: 14px/1.45 var(--sans);
+  padding-block: 0 48px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+a { color: var(--b); }
+h1 { font-size: 22px; font-weight: 600; margin: 0; text-wrap: balance; }
+h2 { font-size: 16px; font-weight: 600; margin: 0 0 10px; }
+h3 { font-size: 13px; font-weight: 600; margin: 18px 0 6px; color: var(--ink-2); text-transform: uppercase; letter-spacing: 0.04em; }
+.page { max-width: 1480px; margin: 0 auto; display: grid; grid-template-columns: 350px minmax(0, 1fr); gap: 20px; align-items: start; }
+@media (max-width: 980px) { .page { grid-template-columns: minmax(0, 1fr); } .picker { position: static !important; max-height: none !important; } }
+header { grid-column: 1 / -1; padding-block: 18px 6px; display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: baseline; }
+header .meta { color: var(--ink-2); }
+header .legend { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; color: var(--ink-2); font-size: 12px; }
+.note { font-size: 12px; color: var(--ink-2); max-width: 70ch; }
+.badge { display: inline-block; font-size: 11px; line-height: 1; padding: 3px 6px; border-radius: 3px; background: var(--chip); color: var(--ink-2); white-space: nowrap; }
+.badge.view-scene { background: var(--b-soft); color: var(--ink); }
+.badge.view-frame { background: var(--a-soft); color: var(--ink); }
+.badge.view-torso-race { border: 1px dashed var(--muted); background: transparent; }
+.badge.kind-failed { color: var(--bad); }
+.badge.warn { color: var(--warn); border: 1px solid var(--warn); background: transparent; }
+
+/* picker */
+.picker { position: sticky; top: 8px; max-height: calc(100vh - 16px); overflow: auto; background: var(--surface); border: 1px solid var(--ring); border-radius: 6px; padding: 10px 10px 12px; font-size: 12px; }
+.picker .tools { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+button, select { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--axis); border-radius: 4px; padding: 3px 8px; cursor: pointer; }
+button:hover { border-color: var(--muted); }
+button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid var(--b); outline-offset: 1px; }
+.picker details { margin-top: 6px; }
+.picker summary { cursor: pointer; color: var(--ink-2); font-weight: 600; padding: 2px 0; }
+.picker table { border-collapse: collapse; width: 100%; }
+.picker td { padding: 2px 3px; vertical-align: middle; white-space: nowrap; border-top: 1px solid var(--grid); }
+.picker td.tag { max-width: 120px; overflow: hidden; text-overflow: ellipsis; }
+.picker .badge { font-size: 10px; padding: 2px 4px; }
+.picker tr.isA td { background: color-mix(in srgb, var(--a) 12%, transparent); }
+.picker tr.isB td { background: color-mix(in srgb, var(--b) 12%, transparent); }
+.picker input[type=radio] { accent-color: var(--b); margin: 0 2px; }
+.picker input[type=radio].ra { accent-color: var(--a); }
+.picker input[type=checkbox] { accent-color: var(--ink-2); margin: 0; }
+.picker .stamp { font-family: var(--mono); font-size: 11px; color: var(--ink-2); }
+.picker .ab { font-weight: 700; font-size: 11px; }
+
+/* sections */
+main { display: grid; gap: 22px; min-width: 0; }
+section { background: var(--surface); border: 1px solid var(--ring); border-radius: 6px; padding: 14px 16px 16px; min-width: 0; }
+.tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 10px; }
+.tabs button { border-radius: 14px; padding: 3px 11px; }
+.tabs button[aria-selected=true] { background: var(--ink); color: var(--surface); border-color: var(--ink); }
+.multiples { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
+.chart { min-width: 0; }
+.chart .ttl { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--ink-2); margin-bottom: 2px; }
+.chart .ttl b { color: var(--ink); font-weight: 600; }
+.chart .ttl .unit { color: var(--muted); }
+.chart svg { width: 100%; height: auto; display: block; overflow: visible; }
+.chart svg text { font: 10px var(--sans); fill: var(--muted); }
+.chart .grid { stroke: var(--grid); stroke-width: 1; }
+.chart .axis { stroke: var(--axis); stroke-width: 1; }
+.chart .line { fill: none; stroke: var(--ink-2); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.chart .dot { fill: var(--surface); stroke: var(--ink-2); stroke-width: 1.5; }
+.chart .dot.race { stroke-dasharray: 2 1.5; }
+.chart .dot.A { fill: var(--a); stroke: var(--a); }
+.chart .dot.B { fill: var(--b); stroke: var(--b); }
+.chart .hit { fill: transparent; cursor: pointer; }
+.chart .caveat { stroke: var(--muted); stroke-dasharray: 3 3; }
+.chart .end { font-weight: 600; fill: var(--ink); }
+.chart .lab { fill: var(--ink-2); }
+#tip { position: fixed; pointer-events: none; background: var(--ink); color: var(--surface); font-size: 12px; padding: 6px 8px; border-radius: 4px; max-width: 360px; z-index: 20; box-shadow: 0 2px 8px rgba(0,0,0,.25); }
+#tip[hidden] { display: none; }
+#tip .v { font-weight: 600; }
+
+/* compare */
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; margin-bottom: 8px; }
+.card { border: 1px solid var(--ring); border-left: 4px solid var(--b); border-radius: 4px; padding: 8px 10px; font-size: 12px; min-width: 0; }
+.card.A { border-left-color: var(--a); }
+.card .id { font-family: var(--mono); font-size: 12px; font-weight: 600; }
+.card .sub { color: var(--ink-2); margin-top: 3px; overflow-wrap: anywhere; }
+.card .who { font-weight: 700; margin-right: 6px; }
+.card.A .who { color: var(--a); } .card.B .who { color: var(--b); }
+.tbl { border-collapse: collapse; width: 100%; font-size: 13px; font-variant-numeric: tabular-nums; }
+.tbl th, .tbl td { text-align: right; padding: 4px 8px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+.tbl th { font-weight: 600; color: var(--ink-2); font-size: 12px; }
+.tbl th:first-child, .tbl td:first-child { text-align: left; white-space: normal; }
+.tbl td.unit { color: var(--muted); text-align: left; font-size: 12px; }
+.tbl td.colA { color: var(--ink); } .tbl td.colB { color: var(--ink); font-weight: 600; }
+.tbl td.d { font-weight: 600; }
+.tbl td.d.better { color: var(--good); } .tbl td.d.worse { color: var(--bad); } .tbl td.d.flat, .tbl td.d.neutral { color: var(--ink-2); font-weight: 400; }
+.tbl tr.na { display: none; } .show-na .tbl tr.na { display: table-row; color: var(--muted); }
+.scroll { overflow-x: auto; }
+.settings-diff span { display: inline-block; background: var(--chip); border-radius: 3px; padding: 1px 5px; margin: 2px 4px 0 0; font-family: var(--mono); font-size: 11px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin-bottom: 8px; }
+.row label { color: var(--ink-2); font-size: 12px; }
+
+/* images */
+.panels { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
+.panel { min-width: 0; }
+.panel .cap { display: flex; justify-content: space-between; font-size: 12px; color: var(--ink-2); margin-bottom: 4px; }
+.panel .cap b { font-weight: 700; }
+.panel img, .panel canvas { width: 100%; height: auto; display: block; background: var(--chip); border-radius: 3px; aspect-ratio: 16/9; object-fit: contain; }
+.numbers { display: flex; flex-wrap: wrap; gap: 6px 22px; margin-top: 10px; font-variant-numeric: tabular-nums; }
+.numbers .k { color: var(--ink-2); font-size: 12px; } .numbers .v { font-weight: 600; margin-left: 6px; }
+pre.cmd { font: 12px/1.5 var(--mono); background: var(--chip); padding: 8px 10px; border-radius: 4px; overflow-x: auto; margin: 6px 0 0; }
+
+/* details */
+.details details { border-top: 1px solid var(--grid); padding: 6px 0; }
+.details summary { cursor: pointer; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.details summary .id { font-family: var(--mono); font-weight: 600; }
+.kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 3px 14px; font-size: 12px; margin: 8px 0 0; }
+.kv dt { color: var(--ink-2); } .kv dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.kv dd code, .raw { font-family: var(--mono); font-size: 11px; }
+.raw { white-space: pre-wrap; color: var(--ink-2); margin: 6px 0 0; }
+.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 6px 24px; }
+.empty { color: var(--muted); font-style: italic; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <h1>Pipeline baseline runs</h1>
+    <span class="meta" id="meta"></span>
+    <span class="legend" id="legend"></span>
+    <p class="note" id="caveat" style="grid-column:1/-1;margin:0"></p>
+  </header>
+  <aside class="picker" id="picker" aria-label="Runs"></aside>
+  <main>
+    <section id="timeline"><h2>Timeline</h2><div class="tabs" id="tabs" role="tablist"></div><div class="multiples" id="multiples"></div></section>
+    <section id="compare"><h2>A vs B</h2><div id="compareBody"></div></section>
+    <section id="images"><h2>Frames</h2><div id="imagesBody"></div></section>
+    <section id="details" class="details"><h2>Run details</h2><div id="detailsBody"></div></section>
+  </main>
+</div>
+<div id="tip" hidden></div>
+<script>
+/*__DATA__*/
+(function () {
+  'use strict';
+  const runs = DATA.runs.slice().sort((x, y) => x.stamp < y.stamp ? -1 : 1);
+  const byId = new Map(runs.map(r => [r.id, r]));
+  const metrics = DATA.metrics;
+  const byGroup = new Map(DATA.groups.map(gname => [gname, metrics.filter(m => m.group === gname)]));
+  const measured = runs.filter(r => r.kind !== 'failed');
+  const STORE = 'pipeline-baseline-report';
+  const isFile = location.protocol === 'file:';
+
+  // ---------------------------------------------------------------- state
+  const state = { checked: new Set(runs.map(r => r.id)), a: null, b: null, tab: DATA.groups[0], img: null, showNa: false, open: new Set() };
+  try {
+    const s = JSON.parse(localStorage.getItem(STORE) || 'null');
+    if (s) {
+      if (Array.isArray(s.checked)) { const known = s.checked.filter(id => byId.has(id)); if (known.length) state.checked = new Set(known); }
+      if (byId.has(s.a)) state.a = s.a;
+      if (byId.has(s.b)) state.b = s.b;
+      if (DATA.groups.includes(s.tab)) state.tab = s.tab;
+      if (s.img) state.img = s.img;
+    }
+  } catch (e) { /* storage may be unavailable */ }
+  // a run newer than anything stored gets checked, so a fresh run shows up without a click
+  try { const s = JSON.parse(localStorage.getItem(STORE) || 'null'); if (s && Array.isArray(s.checked)) { const seen = new Set(s.seen || s.checked); runs.forEach(r => { if (!seen.has(r.id)) state.checked.add(r.id); }); } } catch (e) {}
+  if (!state.b || !state.a) {
+    const last = measured[measured.length - 1], prev = measured[measured.length - 2];
+    if (!state.b && last) state.b = last.id;
+    if (!state.a && prev) state.a = prev.id;
+  }
+  function save() {
+    try { localStorage.setItem(STORE, JSON.stringify({ checked: [...state.checked], seen: runs.map(r => r.id), a: state.a, b: state.b, tab: state.tab, img: state.img })); } catch (e) {}
+  }
+
+  // ---------------------------------------------------------------- helpers
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  const fmt = (v, d) => (v == null || Number.isNaN(v)) ? '—' : Number(v).toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d });
+  const shortStamp = s => s.slice(5, 16).replace('T', ' ');
+  const runLabel = r => r.tag ? `${r.tag} · ${shortStamp(r.stamp)}` : shortStamp(r.stamp);
+  const viewBadge = r => `<span class="badge view-${esc(r.view)}" title="${esc(viewTitle(r.view))}">${esc(viewName(r.view))}</span>`;
+  const kindBadge = r => `<span class="badge kind-${esc(r.kind)}">${esc(r.kind)}</span>`;
+  function viewShort(v) { return v === 'scene' ? 'scene' : v === 'frame' ? 'frame' : v === 'torso-race' ? 'torso' : v; }
+  function viewName(v) { return v === 'scene' ? 'scene camera' : v === 'frame' ? 'framed figure' : v === 'torso-race' ? 'torso crop' : v; }
+  function viewTitle(v) { return v === 'scene' ? 'The scene file’s camera, 85 mm, head and shoulders' : v === 'frame' ? 'The host’s framing of the whole figure, 40 mm' : v === 'torso-race' ? 'Before the camera fix: the clothing’s framing from a race, not reproducible' : 'View not recorded'; }
+  const metric = id => metrics.find(m => m.id === id);
+  function delta(m, a, b) {
+    if (a == null || b == null) return { cls: 'na', txt: '—', pct: '' };
+    const d = b - a, pct = a !== 0 ? d / Math.abs(a) * 100 : null;
+    const flat = Math.abs(d) < Math.pow(10, -m.digits) / 2 || (pct != null && Math.abs(pct) < 0.5);
+    let cls = 'neutral';
+    if (m.better !== null && !flat) cls = ((m.better && d > 0) || (!m.better && d < 0)) ? 'better' : 'worse';
+    if (flat) cls = 'flat';
+    const arrow = flat ? '=' : (d > 0 ? '▲' : '▼');
+    return { cls, txt: `${arrow} ${d > 0 ? '+' : ''}${fmt(d, m.digits)}`, pct: pct == null ? '' : `${pct > 0 ? '+' : ''}${fmt(pct, Math.abs(pct) < 10 ? 1 : 0)}%` };
+  }
+  const tip = document.getElementById('tip');
+  function showTip(ev, html) { tip.innerHTML = html; tip.hidden = false; moveTip(ev); }
+  function moveTip(ev) { const x = Math.min(ev.clientX + 14, window.innerWidth - tip.offsetWidth - 8), y = Math.min(ev.clientY + 14, window.innerHeight - tip.offsetHeight - 8); tip.style.left = x + 'px'; tip.style.top = y + 'px'; }
+  function hideTip() { tip.hidden = true; }
+
+  // ---------------------------------------------------------------- header
+  document.getElementById('meta').textContent = `${runs.length} runs · generated ${DATA.generatedAt} · python -I scripts/baseline-report.py regenerates this page`;
+  document.getElementById('legend').innerHTML = `Views: <span class="badge view-torso-race">torso crop</span> <span class="badge view-scene">scene camera</span> <span class="badge view-frame">framed figure</span>`;
+  document.getElementById('caveat').textContent = DATA.caveat.text;
+
+  // ---------------------------------------------------------------- picker
+  const picker = document.getElementById('picker');
+  function renderPicker() {
+    const groups = new Map();
+    runs.forEach(r => { const k = r.family || 'untagged'; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); });
+    let h = `<div class="tools">
+      <button data-act="all">all</button><button data-act="none">none</button><button data-act="latest">latest 10</button><button data-act="sameTag">same tag as B</button>
+      <button data-act="adjacent" title="A = the run before B">A = before B</button></div>
+      <div class="note" style="margin-bottom:6px">Tick: in the timeline. <span class="ab" style="color:var(--a)">A</span> / <span class="ab" style="color:var(--b)">B</span>: the pair compared below.</div>`;
+    for (const [fam, list] of groups) {
+      const open = list.some(r => r.id === state.a || r.id === state.b) || fam === [...groups.keys()].pop();
+      h += `<details ${open ? 'open' : ''}><summary>${esc(fam)} <span class="badge">${list.length}</span></summary><table>`;
+      for (const r of list) {
+        const cls = r.id === state.a ? 'isA' : r.id === state.b ? 'isB' : '';
+        const title = (r.commit ? `${r.commit.hash} ${r.commit.subject}` : '') + (r.otherProcesses && r.otherProcesses.length ? `\nother renderers running: ${r.otherProcesses.join(', ')}` : '');
+        h += `<tr class="${cls}" title="${esc(title)}">
+          <td><input type="checkbox" data-check="${esc(r.id)}" ${state.checked.has(r.id) ? 'checked' : ''} ${r.kind === 'failed' ? 'disabled' : ''} aria-label="in the timeline"></td>
+          <td><input type="radio" name="A" class="ra" data-a="${esc(r.id)}" ${r.id === state.a ? 'checked' : ''} ${r.kind === 'failed' ? 'disabled' : ''} aria-label="A"></td>
+          <td><input type="radio" name="B" data-b="${esc(r.id)}" ${r.id === state.b ? 'checked' : ''} ${r.kind === 'failed' ? 'disabled' : ''} aria-label="B"></td>
+          <td class="stamp">${esc(shortStamp(r.stamp))}</td><td class="tag">${esc(r.tag || '')}</td>
+          <td><span class="badge kind-${esc(r.kind)}">${esc(r.kind)}</span></td><td><span class="badge view-${esc(r.view)}" title="${esc(viewTitle(r.view))}">${esc(viewShort(r.view))}</span></td></tr>`;
+      }
+      h += '</table></details>';
+    }
+    picker.innerHTML = h;
+  }
+  picker.addEventListener('change', ev => {
+    const t = ev.target;
+    if (t.dataset.check) { if (t.checked) state.checked.add(t.dataset.check); else state.checked.delete(t.dataset.check); }
+    if (t.dataset.a) state.a = t.dataset.a;
+    if (t.dataset.b) state.b = t.dataset.b;
+    save(); render(t.dataset.check ? ['timeline', 'details'] : null);
+  });
+  picker.addEventListener('click', ev => {
+    const act = ev.target.dataset && ev.target.dataset.act; if (!act) return;
+    if (act === 'all') state.checked = new Set(measured.map(r => r.id));
+    if (act === 'none') state.checked = new Set();
+    if (act === 'latest') state.checked = new Set(measured.slice(-10).map(r => r.id));
+    if (act === 'sameTag') { const b = byId.get(state.b); const tag = b ? b.tag : ''; state.checked = new Set(measured.filter(r => r.tag === tag).map(r => r.id)); }
+    if (act === 'adjacent') { const i = measured.findIndex(r => r.id === state.b); if (i > 0) state.a = measured[i - 1].id; }
+    save(); render();
+  });
+
+  // ---------------------------------------------------------------- timeline
+  const tabs = document.getElementById('tabs'), multiples = document.getElementById('multiples');
+  function renderTabs() {
+    tabs.innerHTML = DATA.groups.map(gname => `<button role="tab" aria-selected="${gname === state.tab}" data-tab="${esc(gname)}">${esc(gname)}</button>`).join('');
+  }
+  tabs.addEventListener('click', ev => { const t = ev.target.dataset && ev.target.dataset.tab; if (t) { state.tab = t; save(); renderTabs(); renderTimeline(); } });
+  function renderTimeline() {
+    const list = measured.filter(r => state.checked.has(r.id));
+    const ms = byGroup.get(state.tab) || [];
+    let h = '';
+    for (const m of ms) {
+      const pts = list.map((r, i) => ({ i, r, v: r.metrics[m.id] })).filter(p => p.v != null);
+      if (!pts.length) continue;
+      h += chartCard(m, list, pts);
+    }
+    multiples.innerHTML = h || `<p class="empty">No run in the timeline has a value in this group. Tick runs on the left, or pick another group.</p>`;
+  }
+  function chartCard(m, list, pts) {
+    const W = 320, H = 110, L = 40, R = 14, T = 10, Bm = 18;
+    const n = list.length, xs = i => n > 1 ? L + (W - L - R) * i / (n - 1) : (L + W - R) / 2;
+    let lo = Math.min(...pts.map(p => p.v)), hi = Math.max(...pts.map(p => p.v));
+    if (m.better !== null || lo >= 0) lo = Math.min(0, lo);  // a magnitude starts at zero
+    if (hi === lo) hi = lo + 1;
+    const pad = (hi - lo) * 0.08; hi += pad; if (lo < 0) lo -= pad;
+    const ys = v => T + (H - T - Bm) * (1 - (v - lo) / (hi - lo));
+    const ticks = niceTicks(lo, hi, 3);
+    let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(m.label)} over ${n} runs">`;
+    for (const t of ticks) svg += `<line class="grid" x1="${L}" x2="${W - R}" y1="${ys(t).toFixed(1)}" y2="${ys(t).toFixed(1)}"/><text x="${L - 4}" y="${(ys(t) + 3).toFixed(1)}" text-anchor="end">${fmt(t, t % 1 === 0 ? 0 : m.digits)}</text>`;
+    svg += `<line class="axis" x1="${L}" x2="${W - R}" y1="${ys(Math.max(lo, 0)).toFixed(1)}" y2="${ys(Math.max(lo, 0)).toFixed(1)}"/>`;
+    // the caveat boundary: between the last pre-fix run and the first after it
+    const firstAfter = list.findIndex(r => r.stamp >= DATA.caveat.before);
+    if (firstAfter > 0) { const x = (xs(firstAfter - 1) + xs(firstAfter)) / 2; svg += `<line class="caveat" x1="${x.toFixed(1)}" x2="${x.toFixed(1)}" y1="${T}" y2="${H - Bm}"/>`; }
+    // the line, broken where runs lack the value
+    let d = '', prevI = null;
+    for (const p of pts) { d += (prevI !== null && p.i === prevI + 1 ? 'L' : 'M') + xs(p.i).toFixed(1) + ' ' + ys(p.v).toFixed(1); prevI = p.i; }
+    svg += `<path class="line" d="${d}"/>`;
+    for (const p of pts) {
+      const cls = p.r.id === state.a ? 'A' : p.r.id === state.b ? 'B' : (p.r.view === 'torso-race' ? 'race' : '');
+      svg += `<circle class="dot ${cls}" cx="${xs(p.i).toFixed(1)}" cy="${ys(p.v).toFixed(1)}" r="${cls === 'A' || cls === 'B' ? 5 : 3.5}"/>`;
+    }
+    const last = pts[pts.length - 1];
+    svg += `<text class="end" x="${(xs(last.i) + 6).toFixed(1)}" y="${(ys(last.v) + 3).toFixed(1)}">${fmt(last.v, m.digits)}</text>`;
+    svg += `<text class="lab" x="${L}" y="${H - 4}">${esc(shortStamp(list[0].stamp))}</text><text class="lab" x="${W - R}" y="${H - 4}" text-anchor="end">${esc(shortStamp(list[n - 1].stamp))}</text>`;
+    for (const p of pts) svg += `<rect class="hit" data-run="${esc(p.r.id)}" data-m="${esc(m.id)}" x="${(xs(p.i) - (n > 1 ? (W - L - R) / (n - 1) / 2 : 20)).toFixed(1)}" y="${T}" width="${(n > 1 ? (W - L - R) / (n - 1) : 40).toFixed(1)}" height="${H - T - Bm}"/>`;
+    svg += '</svg>';
+    return `<div class="chart"><div class="ttl"><b>${esc(m.label)}</b><span class="unit">${esc(m.unit)}${m.better === null ? '' : m.better ? ' · higher is better' : ' · lower is better'}</span></div>${svg}</div>`;
+  }
+  function niceTicks(lo, hi, count) {
+    const span = hi - lo, raw = span / count, mag = Math.pow(10, Math.floor(Math.log10(raw))), norm = raw / mag;
+    const step = (norm < 1.5 ? 1 : norm < 3.5 ? 2 : norm < 7.5 ? 5 : 10) * mag;
+    const out = []; for (let t = Math.ceil(lo / step) * step; t <= hi + 1e-9; t += step) out.push(Math.round(t * 1e6) / 1e6); return out;
+  }
+  multiples.addEventListener('mousemove', ev => {
+    const hit = ev.target.closest('.hit'); if (!hit) { hideTip(); return; }
+    const r = byId.get(hit.dataset.run), m = metric(hit.dataset.m);
+    showTip(ev, `<div>${esc(runLabel(r))} ${r.id === state.a ? '(A)' : r.id === state.b ? '(B)' : ''}</div><div class="v">${esc(m.label)}: ${fmt(r.metrics[m.id], m.digits)} ${esc(m.unit)}</div>` +
+      `<div>${esc(viewName(r.view))} · ${esc(r.kind)}${r.commit ? ` · ${esc(r.commit.hash)} ${esc(r.commit.subject)}` : ''}</div><div style="opacity:.7">click: B · shift-click: A</div>`);
+  });
+  multiples.addEventListener('mouseleave', hideTip);
+  multiples.addEventListener('click', ev => {
+    const hit = ev.target.closest('.hit'); if (!hit) return;
+    if (ev.shiftKey) state.a = hit.dataset.run; else state.b = hit.dataset.run;
+    save(); render();
+  });
+
+  // ---------------------------------------------------------------- A vs B
+  const compareBody = document.getElementById('compareBody');
+  function card(r, who) {
+    if (!r) return `<div class="card ${who}"><span class="who">${who}</span><span class="empty">pick a run</span></div>`;
+    const other = r.otherProcesses && r.otherProcesses.length ? `<div><span class="badge warn">other renderers ran: ${esc(r.otherProcesses.join(', '))}</span></div>` : '';
+    return `<div class="card ${who}"><div><span class="who">${who}</span><span class="id">${esc(r.id)}</span> ${kindBadge(r)} ${viewBadge(r)}</div>
+      <div class="sub">${r.commit ? `${esc(r.commit.hash)} · ${esc(r.commit.subject)}` : 'renderer commit unknown'}</div>
+      <div class="sub">exe ${esc(r.exeMtime || '?')} · ${r.size ? esc(r.size.join('×')) : ''}${r.params && r.params.length ? ` · params ${esc(r.params.join(' '))}` : ''}</div>${other}</div>`;
+  }
+  function settingsDiff(a, b) {
+    if (!a || !b) return '';
+    const keys = new Set([...Object.keys(a.renderSettings || {}), ...Object.keys(b.renderSettings || {})]);
+    const diff = [...keys].filter(k => JSON.stringify(a.renderSettings[k]) !== JSON.stringify(b.renderSettings[k]));
+    const w = JSON.stringify(a.wardrobe) !== JSON.stringify(b.wardrobe) ? '<span>wardrobe differs</span>' : '';
+    const v = a.view !== b.view ? `<span>view ${esc(viewName(a.view))} → ${esc(viewName(b.view))}</span>` : '';
+    if (!diff.length && !w && !v) return `<div class="note" style="margin-bottom:8px">Same render settings, wardrobe and view.</div>`;
+    return `<div class="settings-diff note" style="margin-bottom:8px">Differs: ${diff.map(k => `<span>${esc(k)}: ${esc(JSON.stringify(a.renderSettings[k]))} → ${esc(JSON.stringify(b.renderSettings[k]))}</span>`).join('')}${w}${v}</div>`;
+  }
+  function metricTable(gname, a, b) {
+    const rows = (byGroup.get(gname) || []).map(m => {
+      const va = a ? a.metrics[m.id] : null, vb = b ? b.metrics[m.id] : null;
+      if (va == null && vb == null) return `<tr class="na"><td>${esc(m.label)}</td><td class="unit">${esc(m.unit)}</td><td>—</td><td>—</td><td></td><td></td></tr>`;
+      const d = delta(m, va, vb);
+      return `<tr><td>${esc(m.label)}</td><td class="unit">${esc(m.unit)}</td><td class="colA">${fmt(va, m.digits)}</td><td class="colB">${fmt(vb, m.digits)}</td><td class="d ${d.cls}">${d.txt}</td><td class="d ${d.cls}">${d.pct}</td></tr>`;
+    });
+    if (!rows.some(r => !r.startsWith('<tr class="na"'))) return '';
+    return `<h3>${esc(gname)}</h3><div class="scroll"><table class="tbl"><thead><tr><th>Metric</th><th></th><th>A</th><th>B</th><th>Δ (B − A)</th><th>Δ %</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>`;
+  }
+  function timersTable(a, b) {
+    const views = Object.keys({ ...(a && a.timers), ...(b && b.timers) });
+    if (!views.length) return '';
+    const names = new Set(); views.forEach(v => { [a, b].forEach(r => { if (r && r.timers[v]) Object.keys(r.timers[v]).forEach(n => names.add(n)); }); });
+    const m = { digits: 2, better: false };
+    let h = `<h3>GPU timers, median ms</h3><div class="scroll"><table class="tbl"><thead><tr><th>Timer</th>${views.map(v => `<th colspan="3">${esc(v)}</th>`).join('')}</tr><tr><th></th>${views.map(() => '<th>A</th><th>B</th><th>Δ</th>').join('')}</tr></thead><tbody>`;
+    for (const n of [...names].sort()) {
+      h += `<tr><td>${esc(n)}</td>`;
+      for (const v of views) {
+        const va = a && a.timers[v] ? a.timers[v][n] : null, vb = b && b.timers[v] ? b.timers[v][n] : null;
+        const d = delta(m, va == null ? null : va, vb == null ? null : vb);
+        h += `<td class="colA">${fmt(va, 2)}</td><td class="colB">${fmt(vb, 2)}</td><td class="d ${d.cls}">${d.txt}</td>`;
+      }
+      h += '</tr>';
+    }
+    return h + '</tbody></table></div>';
+  }
+  function accumTable(a, b) {
+    const names = new Set(); [a, b].forEach(r => { if (r && r.fv && r.fv.accum) Object.keys(r.fv.accum).forEach(n => names.add(n)); });
+    if (!names.size) return '';
+    const m = { digits: 2, better: false };
+    let h = `<h3>[fv-time] accumulators, last report (mean ms per call, max)</h3><div class="scroll"><table class="tbl"><thead><tr><th>Name</th><th>A calls</th><th>A mean</th><th>A max</th><th>B calls</th><th>B mean</th><th>B max</th><th>Δ mean</th></tr></thead><tbody>`;
+    for (const n of [...names].sort()) {
+      const xa = a && a.fv.accum ? a.fv.accum[n] : null, xb = b && b.fv.accum ? b.fv.accum[n] : null;
+      const d = delta(m, xa ? xa.meanMs : null, xb ? xb.meanMs : null);
+      h += `<tr><td>${esc(n)}</td><td>${xa ? xa.calls : '—'}</td><td class="colA">${fmt(xa && xa.meanMs, 2)}</td><td>${fmt(xa && xa.maxMs, 2)}</td><td>${xb ? xb.calls : '—'}</td><td class="colB">${fmt(xb && xb.meanMs, 2)}</td><td>${fmt(xb && xb.maxMs, 2)}</td><td class="d ${d.cls}">${d.txt}</td></tr>`;
+    }
+    return h + '</tbody></table></div>';
+  }
+  function renderCompare() {
+    const a = byId.get(state.a), b = byId.get(state.b);
+    let h = `<div class="cards">${card(a, 'A')}${card(b, 'B')}</div>${settingsDiff(a, b)}
+      <div class="row"><label><input type="checkbox" id="showNa" ${state.showNa ? 'checked' : ''}> show rows neither run measured</label>
+      <span class="note">Δ is B − A; green is the better direction for that metric, red the worse, grey within half a percent or a metric with no better direction.</span></div>
+      <div class="${state.showNa ? 'show-na' : ''}" id="cmpTables">`;
+    for (const gname of DATA.groups) h += metricTable(gname, a, b);
+    h += timersTable(a, b) + accumTable(a, b) + '</div>';
+    compareBody.innerHTML = h;
+    document.getElementById('showNa').addEventListener('change', ev => { state.showNa = ev.target.checked; document.getElementById('cmpTables').classList.toggle('show-na', state.showNa); });
+  }
+
+  // ---------------------------------------------------------------- frames
+  const imagesBody = document.getElementById('imagesBody');
+  let blinkTimer = null;
+  function renderImages() {
+    if (blinkTimer) { clearInterval(blinkTimer); blinkTimer = null; }
+    const a = byId.get(state.a), b = byId.get(state.b);
+    if (!a || !b) { imagesBody.innerHTML = '<p class="empty">Pick A and B.</p>'; return; }
+    const names = a.images.map(i => i.name).filter(n => b.images.some(j => j.name === n));
+    if (!names.length) { imagesBody.innerHTML = `<p class="empty">A and B have no frame in common (A: ${esc(a.images.map(i => i.name).join(', ') || 'none')}; B: ${esc(b.images.map(i => i.name).join(', ') || 'none')}).</p>`; return; }
+    if (!names.includes(state.img)) state.img = names[0];
+    const name = state.img, fa = a.images.find(i => i.name === name), fb = b.images.find(i => i.name === name);
+    const srcA = `${a.id}/${fa.file}`, srcB = `${b.id}/${fb.file}`;
+    const pre = DATA.diffs[`${a.id}|${b.id}|${name}`] || DATA.diffs[`${b.id}|${a.id}|${name}`];
+    let h = `<div class="row"><label>Frame <select id="imgSel">${names.map(n => `<option ${n === name ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label>
+      <button id="blink">blink A/B</button><span class="note">The heatmap is the largest channel difference × ${DATA.diffGain}, dark = none, white = ${Math.round(255 / DATA.diffGain)}/255 or more; both frames scaled to ${DATA.diffWidth} px wide first.</span></div>
+      <div class="panels">
+        <div class="panel"><div class="cap"><span><b style="color:var(--a)">A</b> ${esc(runLabel(a))}</span><a href="${esc(srcA)}" target="_blank" rel="noopener">full size</a></div><img id="imgA" src="${esc(srcA)}" alt="A ${esc(name)}" loading="lazy"></div>
+        <div class="panel"><div class="cap"><span><b style="color:var(--b)">B</b> ${esc(runLabel(b))}</span><a href="${esc(srcB)}" target="_blank" rel="noopener">full size</a></div><img id="imgB" src="${esc(srcB)}" alt="B ${esc(name)}" loading="lazy"></div>
+        <div class="panel"><div class="cap"><span><b>difference</b></span><span id="diffSrc" class="note"></span></div><div id="diffHolder"></div></div>
+      </div><div class="numbers" id="diffNums"></div><div id="diffNote"></div>`;
+    imagesBody.innerHTML = h;
+    document.getElementById('imgSel').addEventListener('change', ev => { state.img = ev.target.value; save(); renderImages(); });
+    const imgA = document.getElementById('imgA'), imgB = document.getElementById('imgB');
+    document.getElementById('blink').addEventListener('click', ev => {
+      if (blinkTimer) { clearInterval(blinkTimer); blinkTimer = null; imgA.src = srcA; imgB.src = srcB; ev.target.textContent = 'blink A/B'; return; }
+      let on = false; ev.target.textContent = 'stop blinking';
+      blinkTimer = setInterval(() => { on = !on; imgA.src = on ? srcB : srcA; imgB.src = on ? srcA : srcB; }, 700);
+    });
+    const holder = document.getElementById('diffHolder'), nums = document.getElementById('diffNums'), note = document.getElementById('diffNote'), src = document.getElementById('diffSrc');
+    const showNums = (d, where) => {
+      nums.innerHTML = `<span><span class="k">mean |Δ|</span><span class="v">${fmt(d.meanAbs, 3)}</span></span><span><span class="k">max |Δ|</span><span class="v">${d.maxAbs}</span></span><span><span class="k">pixels over 8/255</span><span class="v">${fmt(d.pctOver8, 2)} %</span></span><span class="k">of 255 per channel · ${where}</span>`;
+    };
+    if (pre && !pre.error) {
+      holder.innerHTML = `<img src="${esc(pre.png)}" alt="difference heatmap">`; src.textContent = 'precomputed'; showNums(pre, 'computed by the generator'); note.innerHTML = '';
+    } else if (!isFile) {
+      holder.innerHTML = '<canvas id="diffCanvas"></canvas>'; src.textContent = 'computed here';
+      computeDiff(srcA, srcB, document.getElementById('diffCanvas')).then(d => showNums(d, 'computed in this browser')).catch(e => { note.innerHTML = `<p class="note">Could not compute the difference here: ${esc(e.message || e)}.</p>`; });
+    } else {
+      holder.innerHTML = '<img alt="" style="opacity:.3">'; src.textContent = 'not available';
+      nums.innerHTML = '';
+      note.innerHTML = `<p class="note">${pre && pre.error ? `The generator could not compare these (${esc(pre.error)}).` : 'This pair’s difference is not precomputed (the generator does consecutive runs), and a page opened from a file cannot read its images into a canvas.'} Either of these makes it available:</p>
+        <pre class="cmd">python -I scripts/baseline-report.py --diff ${esc(a.id)} ${esc(b.id)}
+python -m http.server -d output/baseline 8765   # then open http://localhost:8765/</pre>`;
+    }
+  }
+  function loadImage(src) { return new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error('image failed to load: ' + src)); im.src = src; }); }
+  async function computeDiff(srcA, srcB, canvas) {
+    const [ia, ib] = await Promise.all([loadImage(srcA), loadImage(srcB)]);
+    const W = DATA.diffWidth, Ha = Math.round(W * ia.height / ia.width), Hb = Math.round(W * ib.height / ib.width);
+    if (Ha !== Hb) throw new Error('the frames have different aspect ratios');
+    const draw = im => { const c = document.createElement('canvas'); c.width = W; c.height = Ha; const g = c.getContext('2d'); g.drawImage(im, 0, 0, W, Ha); return g.getImageData(0, 0, W, Ha).data; };
+    const A = draw(ia), B = draw(ib);
+    canvas.width = W; canvas.height = Ha;
+    const g = canvas.getContext('2d'), out = g.createImageData(W, Ha), o = out.data;
+    let sum = 0, max = 0, over = 0;
+    const stops = [[17, 17, 16], [16, 66, 129], [57, 135, 229], [205, 226, 251], [255, 255, 255]], pos = [0, 0.25, 0.5, 0.8, 1];
+    for (let i = 0; i < A.length; i += 4) {
+      const dr = Math.abs(A[i] - B[i]), dg = Math.abs(A[i + 1] - B[i + 1]), db = Math.abs(A[i + 2] - B[i + 2]);
+      sum += dr + dg + db; const m = Math.max(dr, dg, db); if (m > max) max = m; if (m > 8) over++;
+      let v = Math.min(1, m * DATA.diffGain / 255), k = 0; while (k < pos.length - 2 && v > pos[k + 1]) k++;
+      const t = (v - pos[k]) / (pos[k + 1] - pos[k]);
+      o[i] = stops[k][0] * (1 - t) + stops[k + 1][0] * t; o[i + 1] = stops[k][1] * (1 - t) + stops[k + 1][1] * t; o[i + 2] = stops[k][2] * (1 - t) + stops[k + 1][2] * t; o[i + 3] = 255;
+    }
+    g.putImageData(out, 0, 0);
+    const n = A.length / 4;
+    return { meanAbs: sum / (n * 3), maxAbs: max, pctOver8: over / n * 100 };
+  }
+
+  // ---------------------------------------------------------------- details
+  const detailsBody = document.getElementById('detailsBody');
+  function kv(pairs) { return `<dl class="kv">${pairs.filter(p => p[1] !== undefined && p[1] !== null && p[1] !== '').map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join('')}</dl>`; }
+  function renderDetails() {
+    const list = runs.filter(r => state.checked.has(r.id) || r.id === state.a || r.id === state.b).slice().reverse();
+    detailsBody.innerHTML = list.map(r => {
+      const open = r.id === state.b || state.open.has(r.id);
+      const head = `<summary><span class="id">${esc(r.id)}</span>${r.id === state.a ? '<span class="badge" style="color:var(--a)">A</span>' : ''}${r.id === state.b ? '<span class="badge" style="color:var(--b)">B</span>' : ''} ${kindBadge(r)} ${viewBadge(r)} <span class="note">${r.commit ? esc(r.commit.hash + ' ' + r.commit.subject) : esc(r.error || '')}</span></summary>`;
+      if (r.kind === 'failed') return `<details data-run="${esc(r.id)}">${head}<p class="note">${esc(r.error || 'The run recorded no measurements.')} <a href="${esc(r.id)}/native.log">native.log</a></p></details>`;
+      const fvd = r.fv && r.fv.dial, fvp = r.fv && r.fv.dialPlateau;
+      const body = `<div class="cols">
+        ${kv([['renderer', r.commit ? `<code>${esc(r.commit.hash)}</code> ${esc(r.commit.date)} ${esc(r.commit.subject)}` : '—'], ['exe', esc(r.exeMtime)], ['size', r.size ? esc(r.size.join('×')) : ''],
+              ['camera', r.cameraTopic ? `${esc(viewName(r.view))}, ${esc(r.cameraTopic.focalLength)} mm, target ${esc((r.cameraTopic.target || []).map(x => Number(x).toFixed(2)).join(', '))}` : esc(viewName(r.view))],
+              ['render settings', esc(Object.entries(r.renderSettings).map(([k, v]) => `${k}=${v}`).join(' '))], ['params', r.params && r.params.length ? esc(r.params.join(' ')) : ''],
+              ['other renderers', r.otherProcesses.length ? `<span class="badge warn">${esc(r.otherProcesses.join(', '))}</span>` : 'none']])}
+        ${kv([['scene', esc(Object.entries(r.sceneStats).map(([k, v]) => `${k} ${v}`).join(', '))], ['wardrobe', esc(r.wardrobe.join(', '))], ['drag targets', esc(Object.entries(r.dragTargets).map(([k, v]) => `${k}: ${v}`).join(' · '))],
+              ['load', [r.load.figureS != null ? `figure ${fmt(r.load.figureS, 2)} s` : '', r.load.withAddOnsS != null ? `with add-ons ${fmt(r.load.withAddOnsS, 2)} s` : '', r.startToFirstFrameS != null ? `launch to first frame ${fmt(r.startToFirstFrameS, 2)} s` : ''].filter(Boolean).join(' · ')],
+              ['wears', r.load.wears.length ? esc(r.load.wears.map(w => `${w.label} ${fmt(w.s, 2)} s`).join(' · ')) : ''],
+              ['GPU memory', `before ${fmt(r.gpu.beforeMB, 0)} · after load ${fmt(r.gpu.afterLoadMB, 0)} · end ${fmt(r.gpu.endMB, 0)} MB · scene ${fmt(r.gpu.sceneMB, 1)} MB · renderer working set ${fmt(r.rendererMemoryMB, 0)} MB`],
+              ['textures', esc(r.textureRequests)],
+              ['dial steps', fvd ? `${fvd.steps} steps in ${fvd.lines} reports: setMany ${fmt(fvd.setManyMs, 1)} ms (max ${fmt(fvd.setManyMaxMs, 1)}), applyMesh ${fmt(fvd.applyMeshMs, 1)} ms (max ${fmt(fvd.applyMeshMaxMs, 1)})${fvp ? `; plateau lines: setMany ${fmt(fvp.setManyMs, 1)}, applyMesh ${fmt(fvp.applyMeshMs, 1)}` : ''}` : ''],
+              ['files', `<a href="${esc(r.id)}/summary.md">summary.md</a> · <a href="${esc(r.id)}/native.log">native.log</a> · <a href="${esc(r.id)}/texserve.log">texserve.log</a> · <a href="${esc(r.id)}/results.json">results.json</a>${r.extraFiles.length ? ' · ' + r.extraFiles.map(f => `<a href="${esc(r.id)}/${esc(f)}">${esc(f)}</a>`).join(' · ') : ''}`]])}
+        </div>
+        ${r.pipelineLog && r.pipelineLog.length ? `<details><summary class="note">pipeline log (${r.pipelineLog.length})</summary><pre class="raw">${esc(r.pipelineLog.join('\n'))}</pre></details>` : ''}
+        ${r.fv && r.fv.raw && r.fv.raw.length ? `<details><summary class="note">[fv-time] lines (${r.fv.count} in the log, the last of each kind)</summary><pre class="raw">${esc(r.fv.raw.join('\n'))}</pre></details>` : ''}`;
+      return `<details data-run="${esc(r.id)}" ${open ? 'open' : ''}>${head}${body}</details>`;
+    }).join('') || '<p class="empty">No run ticked.</p>';
+  }
+  detailsBody.addEventListener('toggle', ev => { const d = ev.target; if (d.dataset && d.dataset.run) { if (d.open) state.open.add(d.dataset.run); else state.open.delete(d.dataset.run); } }, true);
+
+  // ---------------------------------------------------------------- render
+  function render(only) {
+    renderPicker();
+    if (!only || only.includes('timeline')) { renderTabs(); renderTimeline(); }
+    if (!only || only.includes('compare')) renderCompare();
+    if (!only || only.includes('images')) renderImages();
+    if (!only || only.includes('details')) renderDetails();
+  }
+  render();
+})();
+</script>
+</body>
+</html>

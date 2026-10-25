@@ -17,6 +17,12 @@ Rules that hold for every phase:
 
 ---
 
+Every run's numbers are on one page: `output/baseline/index.html` (regenerated after each run and
+by `python -I scripts/baseline-report.py`; open it from the folder). It has the metrics over all
+runs, any two runs side by side with their deltas, their saved frames with a difference heatmap
+(precomputed for consecutive runs; `--diff A B` for any other pair, or serve the folder with
+`python -m http.server -d output/baseline 8765` for live comparisons), and each run's details.
+
 ## 0. Baseline — done 2026-10-24
 
 `scripts/pipeline-baseline.py` runs it: the renderer headless with the app's texture cache served
