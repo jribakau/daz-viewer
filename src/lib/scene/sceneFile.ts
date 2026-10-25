@@ -33,6 +33,8 @@ export interface SceneFigure {
   materials: Record<string, SceneMaterial>
   /** Material presets opened onto the figure from the library, in order; applied before `materials`. */
   materialPresets: string[]
+  /** Whether worn items are pushed out of the posed body; absent leaves the renderer's default (on). */
+  collision?: boolean
   /** Whether dForce drapes the dynamic garments; absent leaves the renderer's default. */
   dforce?: boolean
   /** How: one settle once the pose stops changing, a step every frame, or that on the GPU; absent leaves the renderer's default. */
@@ -114,6 +116,7 @@ export function parseScene(text: string): SceneFile {
       f.pose = Array.isArray(f.pose) ? f.pose : []
       f.materials = isObj(f.materials) ? f.materials : {}
       f.materialPresets = Array.isArray(f.materialPresets) ? f.materialPresets.filter((m) => typeof m === 'string') : []
+      if (typeof f.collision !== 'boolean') delete f.collision
       if (typeof f.dforce !== 'boolean') delete f.dforce
       if (f.dforceMode !== 'settle' && f.dforceMode !== 'live' && f.dforceMode !== 'gpu') delete f.dforceMode
     }

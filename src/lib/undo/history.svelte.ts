@@ -446,6 +446,17 @@ function wardrobeRemove(args: Record<string, unknown>): After {
     })
 }
 
+function wardrobeCollision(args: Record<string, unknown>): After {
+  const prop = args.prop as string
+  const was = topic<{ collision?: { enabled?: boolean } }>(`wardrobe/${prop}`)?.collision?.enabled ?? true
+  return () =>
+    stack.push({
+      label: `Collision ${args.on ? 'on' : 'off'}`,
+      undo: () => send('wardrobe.collision', { prop, on: was }).then(() => {}),
+      redo: () => send('wardrobe.collision', args).then(() => {}),
+    })
+}
+
 function dforceEnable(args: Record<string, unknown>): After {
   const prop = args.prop as string
   const was = !!topic<{ enabled?: boolean }>(`dforce/${prop}`)?.enabled
@@ -527,6 +538,8 @@ async function beforeEdit(name: string, args: Record<string, unknown>): Promise<
       return wardrobeVisible(args)
     case 'wardrobe.remove':
       return wardrobeRemove(args)
+    case 'wardrobe.collision':
+      return wardrobeCollision(args)
     case 'dforce.enable':
       return dforceEnable(args)
     case 'dforce.mode':

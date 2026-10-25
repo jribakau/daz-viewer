@@ -71,8 +71,16 @@
     active: boolean
     busy: boolean
   }
-  const wardrobe = $derived(native.propTopic<{ items?: Record<string, WornItem> }>('wardrobe/', prop.id)?.items ?? {})
+  interface Collision {
+    enabled: boolean
+    busy: boolean
+    /** meshes held out of the body right now */
+    corrected: number
+  }
+  const wardrobeTopic = $derived(native.propTopic<{ items?: Record<string, WornItem>; collision?: Collision }>('wardrobe/', prop.id))
+  const wardrobe = $derived(wardrobeTopic?.items ?? {})
   const worn = $derived(Object.entries(wardrobe).map(([id, item]) => ({ id, item })))
+  const collision = $derived(wardrobeTopic?.collision)
   const dforce = $derived(native.propTopic<Dforce>('dforce/', prop.id))
   const show = (id: string, visible: boolean) => native.cmd('wardrobe.visible', { prop: prop.id, item: id, visible }).catch(fail)
   const takeOff = (id: string) => native.cmd('wardrobe.remove', { prop: prop.id, item: id }).catch(fail)
@@ -234,6 +242,12 @@
         </li>
       {/each}
     </ul>
+    {#if collision}
+      <label class="row" title="Push worn items out of the body where a pose or a shape puts them inside it (DAZ Studio's smoothing modifier). Items dForce drapes collide in the simulation instead">
+        <input type="checkbox" checked={collision.enabled} onchange={(e) => native.cmd('wardrobe.collision', { prop: prop.id, on: e.currentTarget.checked }).catch(fail)} />
+        Collide with body{#if collision.enabled && collision.busy}<small class="muted"> fitting…</small>{/if}
+      </label>
+    {/if}
     {#if dforce?.active}
       <div class="row">
         <label class="row"><input type="checkbox" checked={dforce.enabled} onchange={(e) => native.cmd('dforce.enable', { prop: prop.id, on: e.currentTarget.checked }).catch(fail)} /> dForce</label>

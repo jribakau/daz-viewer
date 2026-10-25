@@ -15,6 +15,7 @@ interface HostState {
   pose: { bone: string; kind: string; axis: string; value: number }[]
   materials: Record<string, Record<string, unknown>>
   materialPresets?: string[]
+  collision?: boolean
   dforce?: boolean
   dforceMode?: 'settle' | 'live' | 'gpu'
 }
@@ -62,6 +63,7 @@ export async function recordProp(p: PropInfo): Promise<SceneProp> {
         // the renderer's edits are the panel's own values, by material name
         materials: fileMaterials(host.materials),
         materialPresets: host.materialPresets ?? [],
+        ...(host.collision !== undefined ? { collision: host.collision } : {}),
         ...(host.dforce !== undefined ? { dforce: host.dforce } : {}),
         ...(host.dforceMode !== undefined ? { dforceMode: host.dforceMode } : {}),
       }
@@ -133,6 +135,7 @@ export async function restoreProp(p: SceneProp, parent: string | null): Promise<
         pose: f.pose,
         materialPresets: f.materialPresets,
         materials: hostMaterials(f.materials),
+        ...(f.collision !== undefined ? { collision: f.collision } : {}),
         ...(f.dforce !== undefined ? { dforce: f.dforce } : {}),
         ...(f.dforceMode !== undefined ? { dforceMode: f.dforceMode } : {}),
       },
@@ -227,6 +230,7 @@ async function openScene(scene: SceneFile) {
             pose: f.pose,
             materialPresets: f.materialPresets,
             materials: hostMaterials(f.materials),
+            ...(f.collision !== undefined ? { collision: f.collision } : {}),
             ...(f.dforce !== undefined ? { dforce: f.dforce } : {}),
             ...(f.dforceMode !== undefined ? { dforceMode: f.dforceMode } : {}),
           })
