@@ -605,7 +605,7 @@ def main():
     scene = json.loads(SCENE.read_text(encoding="utf-8"))
     raster = scene["raster"]
     results = {"when": stamp, "size": size, "exe": {"path": str(EXE), "mtime": time.ctime(EXE.stat().st_mtime)},
-               "renderSettings": {k: settings.get(k) for k in ("rtxMaxBounces", "rtxMaxFrames", "rtxDlssInput", "rtxDlssPreset", "rtxRefineMode",
+               "renderSettings": {k: settings.get(k) for k in ("rtxMaxBounces", "rtxMaxFrames", "rtxDlssInput", "rtxDlssPreset", "rtxRefine", "rtxRefineMode",
                                                                 "rtxDenoise", "rtxDenoiseBlend", "rtxStillSamples", "rtxSkinMode", "maxTextureSize", "subdivision")}}
     results["rendererCommit"] = subprocess.run(["git", "-C", str(REPO / "native" / "vk_gltf_renderer"), "log", "-1", "--format=%h %ci %s"], capture_output=True, text=True).stdout.strip()
     results["gpuBefore"] = gpu_memory_mb()

@@ -206,16 +206,17 @@ first trial after a long still 260 ms (see the entry below).
   1.7 M vertices). Lower the deltas threshold or add several small targets' deltas side by side (they
   may share vertices, so per-vertex ownership or a merge is needed), and hand `applyMesh` a span the
   renderer copies on its own thread.
-- **Every texture staged at once on load** — M. `createTextureImages` decodes every image, then
-  stages all of them into one command buffer; submit in batches of a few hundred MB. It matters most
-  on a cold cache, where the sources go in uncompressed (see the known issue above).
+- **Every texture staged at once on load** — M. `createTextureImages` stages every image into one
+  command buffer; submit in batches of a few hundred MB. It matters most on a cold cache, where the
+  sources go in uncompressed (see the known issue above). The decode itself has left the render
+  thread (see Done, *A wear's textures decoded on its worker*).
 - **Every load generates tangents for the whole scene on the render thread** — M. *Checked
   2026-10-24:* the figure glTF has no TANGENT, so `loadModel` runs `createMissingTangentsForModel`
   over every normal-mapped group of every figure, one serial face loop each, and resizes
-  `buffers[0]` once per primitive, which can copy the whole composed buffer. It is part of a wear's
-  `loadModel` time (0.25 s measured; its share *not measured*). Write tangents in `buildGltf`,
-  which runs on a thread per figure; that is also where tangents that follow a dial belong (see
-  "Tangents that follow a shape dial").
+  `buffers[0]` once per primitive, which can copy the whole composed buffer. *Measured 2026-10-25*
+  (`tangents` in `[fv-time]`): 6–24 ms of a wear's `loadModel`, 9 ms of a figure's; small now.
+  Write tangents in `buildGltf`, which runs on a thread per figure; that is also where tangents
+  that follow a dial belong (see "Tangents that follow a shape dial").
 
 ### GPU cost per frame (path tracer)
 
@@ -319,20 +320,17 @@ first trial after a long still 260 ms (see the entry below).
   start. Measure from launch to first streamed frame before changing anything.
 - **What a scene's load still costs** — measured 2026-10-24 with
   `figure/tools/cases/native_test.json` (`fv_parity`, no GPU; `samples/nativeTest.fvscene`: Mirel,
-  the G9 add-ons, an outfit and strand hair), 4.6 s in all after the fixes in Done (11.9 s before).
-  The host logs the same phases (`[fv-time]`) to `native.log`. Biggest first:
-  - **Parsing huge DSON files** — M. The hair's geometry is 76 MB of plain JSON: 1.76 s to parse,
-    and its UV set (11 MB) 0.28 s. `parseDoc` builds the whole nlohmann tree (objects are vectors of
-    pairs) and then packs the number tables. A SAX parse that writes the tables straight into `Rows`,
-    or a binary cache of the parsed file keyed by path, size and mtime, would remove most of it.
-  - **Binding strand hair to the body** — S–M, 0.47 s on 16 threads. Strands far from the body widen
-    the ring search; a cap on the search distance, or binding only the strand roots and carrying the
-    rest along each strand, would cut it.
-  - **Measuring strand directions** — S, 0.5 s on the wear's worker: each hair material welds the
-    whole mesh again (`strandVotes`). Weld once per mesh.
+  the G9 add-ons, an outfit and strand hair), 4.6 s in all after the fixes in Done (11.9 s before);
+  3.1 s after phase 7 (2026-10-25), 2.3 s with the parsed cache warm. The host logs the same phases
+  (`[fv-time]`) to `native.log`; the harness's results page shows them per wear. Left, biggest first:
+  - **Binding strand hair to the body** — S–M, 0.48 s on 16 threads: the closest-triangle search
+    for each of 300k strand vertices (the ring skip through rejected cells gave nothing, see
+    rejected). Binding only the strand roots and carrying the rest along each strand would cut it.
+  - **The hair's first parse** — the SAX parse takes 0.8 s for the 76 MB geometry before the cache
+    has it (Done); the parsed cache then reads it in 0.13 s. A worn-before item costs the read.
   - Smaller: the hair's `mesh::build` 0.19 s; indexing the G9 morph folder 0.11 s per load
-    (`fs::relative` and about ten regexes per file); the hair's `commitWear` 0.12 s on the render
-    thread (follower projection).
+    (`fs::relative` and about ten regexes per file); the hair's `wearBase` hop, 0.1 s of waiting
+    for the render thread to finish composing the previous wear (the parse could start before it).
   - Positions are not bit-identical run to run (within 2e-5 cm): morph deltas are summed in an order
     that follows memory addresses.
 
@@ -513,6 +511,12 @@ still in use are kept.
 | Loose-folder install | `walkdir` replaces a hand-written recursion | — |
 | Settings file | `set_settings` writes through a temporary file and renames it; an unreadable file is kept as `settings.json.bak` | Unit tests |
 | Disk commands off the main thread | Settings, mounts, `list_dir`, `assets_dir`, `samples_dir`, `write_file` and `scan_library` run in `spawn_blocking` | — |
+| DSON parsed by SAX | `parseDoc` streams the bulk tables into `Rows` while nlohmann's own tree builder makes the rest (`figure/dson/parse_sax.cpp`); a table holding anything but rows of numbers falls back to the tree parse | Equality tests over the test library and the real hair files; the hair's 76 MB geometry 1768 → 807 ms, `Figure::load` 574 → 492 |
+| Parsed DSON files cached on disk | Files of 2 MB and more under `<cacheDir>/dson/<hash>.fvd`: the tree as CBOR, the tables raw, stamped by path, size and mtime, written on a pool thread after the parse (`figure/dson/parsed_cache.cpp`); `fv_parity --cache` | Round-trip and stale-stamp tests; `fv_parity`: the hair's wear step 2015 → 1278 ms warm (cached 16 MB 130 ms in place of read 60 + parse 583) |
+| A wear's textures decoded on its worker | `SceneVk::prefetchImage` decodes the resolved images into a pool the next `createTextureImages` takes from, keyed as the reuse pool is (minus the mipmap flag, which `create()` sets only once it runs); the host calls it after resolving a load's or a wear's textures | Outfit `loadModel` 181 → 124 ms, add-ons 87 → 67, first load 76 → 50 (warm file cache; cold, 228 ms of decode left the render thread) |
+| Strand directions once per mesh, in parallel | `weldPositions` shared by a hair mesh's materials (`measureStrands` welds each mesh once); the votes counted in parallel chunks, concatenated in triangle order (`hair_strands.cpp`) | `strands` lines identical; strand directions 557 → 277 ms on the hair wear |
+| Followers projected on the wear's worker | The `wearBase` hop also takes the body's active targets (`Figure::activeBodyTargets`); `prepareWear` projects them per bound part on the pool and lists the item's Morphs folders; `Follower::preprojected` seeds `addFollower` | Test: bit-identical to projecting at commit; commit on the render thread, outfit 141 → 44 ms, hair 139 → 26 |
+| A wear and a load timed in parts | `[fv-time]` scopes for the worker (parse, bind, strands, textures, project followers) and the render thread (`wearBase`, `commit`, `compose`: buildGltf wait, merge, `loadModel` with parseScene, tangents, textures, BLAS and TLAS), a `wear summary` line; the results page reads them as the Load group | `scripts/baseline-report.py`, `output/baseline/index.html` |
 
 ---
 
@@ -521,6 +525,7 @@ still in use are kept.
 | Candidate | Why not |
 |---|---|
 | Skin traced as opaque (no any-hit) | *Measured 2026-10-24:* `FORCE_OPAQUE` on materials with diffuse transmission alone (tied to `ptVolumeDiffuseExit`, whose shadow rays treat skin as opaque anyway) left the still's trace at 12.0 → 12.1 ms a frame and the moving trace at 9.7 → 9.8: skin's any-hit returns 1 at once and costs nothing measurable. Hair's any-hit is the one that costs (opacity micromaps). Reverted. |
+| Binding: starting the ring search at the first ring with an acceptable triangle | *Measured 2026-10-25:* a breadth-first ring table per limb mask, so a strand near the torso would not widen through cells its filter rejects. The hair's search was 480 ms without it and 491 with, the outfit's 96 both ways: the cost is the per-vertex closest-triangle work over 300k strand vertices, not rejected cells. Reverted. |
 | Coalescing `pose.set` like `morph.set` | *Checked 2026-10-25:* the app and the harness send one `pose.set` a frame and the formula graph runs in 0.9 ms a step (`[fv-time] driver.run`): nothing to save. Left as it is |
 | A denoise interval of four samples | *Measured 2026-10-24* (`--param optixAutoDenoiseSpp=4`): 1.62 → 1.57 s to 64 samples, the same denoises (1, 2, 4, 8, 16, 32 and the final): with the hand-off as long as the sample cap the schedule denoises at the doublings only, and the interval never applies. Seven denoises of 27 ms are 0.2 s of a 1.6 s still. |
 | A material coherence hint for SER | *Measured 2026-10-24:* `ReorderThread(hitObj, materialID & 0x3F, 6)` in place of the plain hit-object reorder: the still's trace 12.0 → 13.3 ms a frame, the moving trace 9.7 → 9.5, within the noise and no better. The hit object's own sort already separates the hit groups the scene has; the materials' shading does not diverge enough to pay for the sort. SER itself is worth a third (`ptUseSER=false`: moving trace 9.2 → 13.8 ms, the still's 19.9 → 28.5). Reverted. |

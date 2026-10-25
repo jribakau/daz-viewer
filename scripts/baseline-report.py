@@ -62,8 +62,9 @@ ACCUM_RE = re.compile(r"\[fv-time\] ([\w.]+): (\d+) calls, ([\d.]+) ms mean, ([\
 SCENE_MEM_RE = re.compile(r"GPU memory: scene ([\d.]+) MB")
 # a scope line: "[fv-time] <two spaces per depth><name> <ms> ms"; children print before their parent
 SCOPE_RE = re.compile(r"\[fv-time\] ( *)(.*?) ([\d.]+) ms\s*$")
-TEX_RE = re.compile(r"textures: (\d+) decoded, (\d+) adopted, decode ([\d.]+) ms, upload ([\d.]+) ms")
+TEX_RE = re.compile(r"textures: (\d+) decoded, (\d+) adopted, decode ([\d.]+) ms, upload ([\d.]+) ms(?:, (\d+) prefetched)?")
 PARSE_RE = re.compile(r"^parse \d+ MB$")
+CACHED_RE = re.compile(r"^cached \d+ MB$")  # read from the parsed-file cache instead
 WEAR_SLUGS = [("SITB", "outfit"), ("Bob Hair", "hair")]  # the harness scene's wears; the rest sum under "addons"
 COMMIT_CHILDREN = {"other dials", "followers and own morphs", "flush", "list own morphs", "addFollower", "adjustment dials"}
 
@@ -77,7 +78,8 @@ def scope_blocks(lines):
         tex = TEX_RE.search(line)
         if tex:
             pending.append((1, "textures", None, {"decoded": int(tex.group(1)), "adopted": int(tex.group(2)),
-                                                  "decodeMs": float(tex.group(3)), "uploadMs": float(tex.group(4))}))
+                                                  "decodeMs": float(tex.group(3)), "uploadMs": float(tex.group(4)),
+                                                  "prefetched": int(tex.group(5) or 0)}))
             continue
         m = SCOPE_RE.search(line)
         if not m:
@@ -104,8 +106,8 @@ def load_metrics(blocks):
         vals = [c[2] for c in block["children"] if c[2] is not None and c[1] == name]
         return vals[0] if vals else None
 
-    def parse_total(block):
-        vals = [c[2] for c in block["children"] if c[2] is not None and PARSE_RE.match(c[1])]
+    def parse_total(block, regex=PARSE_RE):
+        vals = [c[2] for c in block["children"] if c[2] is not None and regex.match(c[1])]
         return sum(vals) if vals else None
 
     def add(d, key, v):
@@ -124,8 +126,10 @@ def load_metrics(blocks):
         d["count"] += 1
         d["wallMs"] += b["ms"]
         add(d, "parseMs", parse_total(b))
+        add(d, "cachedMs", parse_total(b, CACHED_RE))
         for key, name in (("bindMs", "bindToSurface"), ("strandsMs", "strand directions"), ("wearBaseMs", "wearBase (render thread)"),
-                          ("commitMs", "commit (render thread)"), ("loadDsonMs", "loadDson"), ("followersMs", "followers and own morphs")):
+                          ("commitMs", "commit (render thread)"), ("loadDsonMs", "loadDson"), ("followersMs", "followers and own morphs"),
+                          ("decodeTexturesMs", "decode textures")):
             add(d, key, child(b, name))
         render_all += (child(b, "wearBase (render thread)") or 0) + (child(b, "commit (render thread)") or 0)
         # the composition that followed this wear; a batch of add-ons composes once, after its last wear
@@ -139,6 +143,7 @@ def load_metrics(blocks):
             tex = next((x[3] for x in c["children"] if x[3]), None)
             if tex:
                 d["texDecoded"], d["texAdopted"], d["texDecodeMs"] = tex["decoded"], tex["adopted"], tex["decodeMs"]
+                d["texPrefetched"], d["texUploadMs"] = tex["prefetched"], tex["uploadMs"]
     for slug, d in out.items():
         d["renderThreadMs"] = d.get("wearBaseMs", 0.0) + d.get("commitMs", 0.0) + d.get("composeMs", 0.0)
     for _, c in composes:
@@ -147,7 +152,7 @@ def load_metrics(blocks):
     out["renderThreadAllWearsMs"] = render_all if wears else None
     fig = next((b for b in blocks if b["name"].startswith("Figure::load")), None)
     if fig:
-        out["figure"] = {"wallMs": fig["ms"], "parseMs": parse_total(fig), "loadDsonMs": child(fig, "loadDson"),
+        out["figure"] = {"wallMs": fig["ms"], "parseMs": parse_total(fig), "cachedMs": parse_total(fig, CACHED_RE), "loadDsonMs": child(fig, "loadDson"),
                          "indexMorphsMs": child(fig, "index morphs"), "characterDialsMs": child(fig, "character dials")}
         first = next((c for _, c in composes if "Adding" in c["name"]), None)
         if first:
@@ -338,17 +343,21 @@ METRICS = [
     *[(f"load.{slug}.{key}", "Load", f"{label}: {text}", unit, better, (lambda slug, key: lambda r, fv: g(fv, "load", slug, key))(slug, key), digits)
       for slug, label in (("hair", "Hair wear"), ("outfit", "Outfit wear"), ("addons", "Add-on wears"))
       for key, text, unit, better, digits in (
-          ("wallMs", "wall time", "ms", False, 0), ("parseMs", "DSON parse", "ms", False, 0), ("loadDsonMs", "loadDson", "ms", False, 0),
+          ("wallMs", "wall time", "ms", False, 0), ("parseMs", "DSON parse", "ms", False, 0), ("cachedMs", "DSON read from the parsed cache", "ms", False, 0),
+          ("loadDsonMs", "loadDson", "ms", False, 0),
           ("bindMs", "bind to surface", "ms", False, 0), ("strandsMs", "strand directions", "ms", False, 0),
           ("renderThreadMs", "render thread (wearBase + commit + compose)", "ms", False, 0),
           ("wearBaseMs", "wearBase hop", "ms", False, 0), ("commitMs", "commit", "ms", False, 0), ("followersMs", "followers and own morphs", "ms", False, 0),
           ("composeMs", "compose", "ms", False, 0), ("buildWaitMs", "compose: buildGltf wait", "ms", False, 0), ("mergeMs", "compose: merge", "ms", False, 0),
           ("loadModelMs", "compose: loadModel", "ms", False, 0), ("parseSceneMs", "loadModel: parseScene", "ms", False, 0), ("tangentsMs", "loadModel: tangents", "ms", False, 0),
           ("blasMs", "loadModel: BLAS record", "ms", False, 0), ("tlasMs", "loadModel: TLAS record", "ms", False, 0), ("attachMs", "compose: attach", "ms", False, 0),
-          ("texDecoded", "textures decoded", "", None, 0), ("texAdopted", "textures adopted", "", None, 0))],
+          ("texDecodeMs", "loadModel: texture decode", "ms", False, 0), ("texUploadMs", "loadModel: texture upload", "ms", False, 0),
+          ("decodeTexturesMs", "worker: texture decode", "ms", None, 0),
+          ("texDecoded", "textures decoded", "", None, 0), ("texPrefetched", "textures prefetched", "", None, 0), ("texAdopted", "textures adopted", "", None, 0))],
     ("load.renderThreadAllWearsMs", "Load", "Render thread, all wears", "ms", False, lambda r, fv: g(fv, "load", "renderThreadAllWearsMs"), 0),
     ("load.figure.wallMs", "Load", "Figure load (library)", "ms", False, lambda r, fv: g(fv, "load", "figure", "wallMs"), 0),
     ("load.figure.parseMs", "Load", "Figure load: DSON parse", "ms", False, lambda r, fv: g(fv, "load", "figure", "parseMs"), 0),
+    ("load.figure.cachedMs", "Load", "Figure load: DSON read from the parsed cache", "ms", False, lambda r, fv: g(fv, "load", "figure", "cachedMs"), 0),
     ("load.figure.indexMorphsMs", "Load", "Figure load: index morphs", "ms", False, lambda r, fv: g(fv, "load", "figure", "indexMorphsMs"), 0),
     ("load.figure.characterDialsMs", "Load", "Figure load: character dials", "ms", False, lambda r, fv: g(fv, "load", "figure", "characterDialsMs"), 0),
     ("load.figure.composeMs", "Load", "Figure's first compose", "ms", False, lambda r, fv: g(fv, "load", "figure", "composeMs"), 0),

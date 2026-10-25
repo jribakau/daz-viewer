@@ -276,18 +276,48 @@ phase 0, and GPU memory for the scene is lower: a dial step 55 → 17 ms of appl
 (setMany 40 → 11, applyMesh 15 → 5), the raster dial 15.8 → 41 frames a second at the scene camera,
 the deforming frame's reconcile 11.5 → 3.2 ms; scene GPU memory 1084 → 923 MB.
 
-## 7. Loads and wears — M–L
+## 7. Loads and wears — done 2026-10-25
 
-- *Every load generates tangents for the whole scene on the render thread*: tangents in
-  `buildGltf`.
-- *Every composition builds every figure again* and *Cameras, lights and empty props compose too*
-  (both under *The scene of props*).
-- *Every texture staged at once on load*, *A figure loaded on a cold texture cache keeps its
-  source images*.
-- *Wearing an item reloads the whole scene*, only if the numbers after the above still justify an
-  incremental wear.
+What a wear costs, split first (step 0: `[fv-time]` scopes for the worker and the render thread, a
+`wear summary` line, the results page's Load group), then taken apart step by step, each with its
+harness run, the `fv_parity` dump within the run-to-run floor (1.6e-5) and the frames unchanged:
 
-Done when a wear's time on the render thread has dropped against phase 0.
+1. DSON parsed by SAX, the tables streamed into `Rows`: the hair's 76 MB geometry 1768 → 807 ms.
+2. Parsed files of 2 MB and more cached on disk (`<cacheDir>/dson`): the same file 807 → 149 ms warm.
+3. A wear's textures decoded on its worker, taken ready by the reload: outfit `loadModel` 181 → 124 ms
+   (warm file cache; cold, 228 ms of decode had been on the render thread).
+4. Strand directions: one weld per hair mesh, the votes in parallel chunks: 557 → 277 ms.
+5. Followers projected and Morphs folders listed on the worker: commit on the render thread, outfit
+   141 → 44 ms, hair 139 → 26.
+
+Harness scene (Mirel, the G9 add-ons, the SITB outfit, the strand-hair bob), framed view,
+`20261025-120809-p7-step0` → `20261025-140556-p7-full` (parsed cache warm, `--set rtxRefine=true`):
+
+| | step 0 | phase end |
+|---|---|---|
+| Hair wear, wall (harness) | 3.91 s | 1.84 s |
+| Hair wear, worker | 3494 ms (parse 1768, bind 515, strands 573) | 1503 ms (cached read 149, bind ~500, strands 335) |
+| Hair wear, render thread | 199 ms (wearBase 106, commit 93) | 136 ms (wearBase 20, commit 116; 26–28 in the three runs before) |
+| Outfit wear, render thread | 210 ms (commit 209) | 56 ms (wearBase 18, commit 38) |
+| Outfit `loadModel` | 375 ms (17 images decoded, 228 ms, cold) | 81 ms (17 prefetched) |
+| `Figure::load` Mirel | 574 ms | 514 ms (index morphs 183 untouched) |
+| `fv_parity` native_test | 3.17 s (after step 1) | 3.07 s cold, 2.31 s warm |
+
+Against the done statement: the hair wear's wall 5.1 → 1.8 s (target ≤ 2.4, ≤ 1.6 warm), its render
+thread about 600 → 310 ms with the compose (target ≤ 400), the outfit's commit ≤ 50; the figure load
+missed its 450 ms (the morph-folder index is where the rest is).
+
+Tried and dropped: starting the bind's ring search at the first ring with an acceptable triangle
+(hair search 480 ms without, 491 with: the cost is the closest-triangle work itself). Left with
+numbers: tangents in `buildGltf` (6–24 ms a load now), the composer's buffer copies (`merge` 5–13 ms),
+the hair's `wearBase` hop (20–100 ms of waiting for the previous compose; the parse could start before
+it), compose reuse for an unchanged figure (one-figure scene: nothing to reuse), an incremental wear.
+
+Caveats of the runs: the phase 6 reference `20261025-105116-p6-full-frame` has a different scene
+(2010 morphs; 2097 since), so its raster differs by 2.5/255 while step 0's is identical to the end's;
+the app's Render settings changed mid-phase (Refine off), hence the pin; and the still's GPU frame
+went 10.9 → 20.5 ms in the exes built after 13:46 while "Path Trace (RTX)" stayed at 10.5: that
+came with the renderer's DLSS commit 7d203a8 (another session), not with this phase, and is open.
 
 ## 8. Structure — M
 
