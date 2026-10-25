@@ -217,13 +217,18 @@
     </select>
     <span></span>
   </label>
+  <label class="field" title="Load DAZ textures from their source images instead of the BC7-compressed cache (on the next load). Full resolution and no compression artefacts, at about four times the texture memory or more; .tif and similar formats are still converted">
+    <span>Original textures</span>
+    <input type="checkbox" checked={S.originalTextures} onchange={(e) => loadSetting({ originalTextures: e.currentTarget.checked })} />
+    <span></span>
+  </label>
   {#if cacheInfo}
     <div class="row" title="DAZ textures are decoded once, given mipmaps and BC7-compressed, and kept on disk for the renderer.">
       <span class="muted small">Texture cache · {cacheInfo.files} textures · {gb(cacheInfo.bytes)} on disk</span>
       {#if cacheInfo.files}<button onclick={clearCache}>Clear</button>{/if}
     </div>
   {/if}
-  <p class="muted small">Max texture size applies to the next model you load. 4096 keeps an 8K DAZ figure within a few GB of VRAM.</p>
+  <p class="muted small">Max texture size applies to the next model you load. 4096 keeps an 8K DAZ figure within a few GB of VRAM. Original textures skips the compressed cache, so it ignores Max texture size.</p>
 </div>
 
 <div class="section">

@@ -303,6 +303,7 @@ class NativeClient {
       rootId,
       texServer: this.texServer ?? '',
       maxTextureSize: app.settings.maxTextureSize,
+      originalTextures: app.settings.originalTextures,
       subdivision: app.settings.subdivision,
     })
     const v = app.settings.view

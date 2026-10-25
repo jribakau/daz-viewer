@@ -10,6 +10,8 @@ export const inTauri = isTauri()
 export interface Settings {
   dazLibraryRoot: string | null
   maxTextureSize: number
+  /** DAZ textures from their source images instead of the BC7 cache (on the next load). */
+  originalTextures: boolean
   lastDir: string | null
   /** Where product archives were last picked from; the Downloads folder until then. */
   lastInstallDir: string | null
@@ -70,6 +72,7 @@ export interface ExportImageSettings {
 export const defaultSettings: Settings = {
   dazLibraryRoot: null,
   maxTextureSize: 4096,
+  originalTextures: false,
   lastDir: null,
   lastInstallDir: null,
   rtxMaxBounces: 8,
