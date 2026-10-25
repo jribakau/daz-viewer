@@ -168,7 +168,14 @@ still that survives an exposure change is plain to see.
 
 ### 6. Hair: Unreal's cheaper fibre evaluation, then the fibre model on DAZ cards — M
 
-The lobe probability bug is fixed. What remains:
+**(a) and (c) done 2026-10-25** (renderer b59325b): one offset per hit, the logistic's mass in closed
+form, and fibre guides. Unreal's rational fits were not ported (the source was not at hand to check
+their coefficients); the offsets were the cost. One offset per hit is the fibre's whole integral: the
+four fixed offsets under-counted the reflection near the fibre's edge, so OmniHair highlights are
+about 8% brighter. **(b), DAZ cards as fibres, is still open**: it needs the absorption from the
+textured colour per hit, and must leave scalp caps and brows (also `Kind::eHair`) alone.
+
+The lobe probability bug is fixed. What remained:
 
 - **Unreal:** `Material/PathTracingHair.ush`:
   - a rational fit for `LogI0`, a stable `Mp`, closed-form `TrimmedLogistic` and
