@@ -384,3 +384,83 @@ describe("worn items' colours", () => {
     }
   })
 })
+
+describe('skin and makeup', () => {
+  const job = (n: number) => ({ job: n })
+  const settled = () => new Promise((r) => setTimeout(r, 0))
+  const surface = (name: string, kind: string, values: Record<string, unknown>, edited: string[] = []) => ({ name, kind, meshes: [0], values, edited })
+  const skinTopic = (skin: Record<string, unknown>, items: Record<string, unknown>) => ({ skin: { ready: true, surfaces: ['m:0', 'm:1'], ...skin }, items })
+
+  beforeEach(() => {
+    native.waitJob.mockReset()
+    native.waitJob.mockResolvedValue({ state: 'done' })
+    native.cmd.mockImplementation(async (name: string, args: Record<string, unknown>, opts?: { record?: boolean }) => {
+      sent.push({ name, args, record: opts?.record })
+      return name === 'material.skin' || name === 'material.makeup' ? job(9) : { ok: true }
+    })
+  })
+
+  it('puts the skin before back with the makeup that was over it, then the tone the swap cleared', async () => {
+    native.topics['materials/p:1'] = skinTopic(
+      { rel: 'Skin A.duf', makeup: 'Lips Red.duf' },
+      { 'm:0': surface('Body', 'skin', { tone: '#7c4c30', toneStrength: 1 }, ['tone']), 'm:1': surface('Lips', 'skin', {}) },
+    )
+    await edit('material.skin', { prop: 'p:1', rel: 'People\\Skin B.duf' }, job(5))
+    await settled()
+    expect(undoHistory.undo).toBe('Skin: Skin B')
+    await undo()
+    expect(sent).toEqual([
+      { name: 'material.skin', args: { prop: 'p:1', rel: 'Skin A.duf' }, record: false },
+      { name: 'material.makeup', args: { prop: 'p:1', rel: 'Lips Red.duf' }, record: false },
+      { name: 'material.set', args: { prop: 'p:1', material: ['m:0'], values: { tone: '#7c4c30' } }, record: false },
+    ])
+    sent.length = 0
+    await redo()
+    expect(sent).toEqual([{ name: 'material.skin', args: { prop: 'p:1', rel: 'People\\Skin B.duf' }, record: false }])
+  })
+
+  it("puts the makeup before back (the skin's own here) and only the makeup colours the swap cleared", async () => {
+    native.topics['materials/p:1'] = skinTopic(
+      { rel: null },
+      { 'm:1': surface('Lips', 'skin', { color: '#ff8080', makeupColor: '#b3141f', makeupWeight: 0.8 }, ['color', 'makeupColor']) },
+    )
+    await edit('material.makeup', { prop: 'p:1', rel: 'Lips Pink.duf' }, job(5))
+    await settled()
+    expect(undoHistory.undo).toBe('Makeup: Lips Pink')
+    await undo()
+    expect(sent).toEqual([
+      { name: 'material.makeup', args: { prop: 'p:1', rel: null }, record: false },
+      { name: 'material.set', args: { prop: 'p:1', material: ['m:1'], values: { makeupColor: '#b3141f' } }, record: false },
+    ])
+  })
+
+  it('keeps no step for a skin the renderer refused', async () => {
+    native.topics['materials/p:1'] = skinTopic({}, {})
+    native.waitJob.mockRejectedValue(new Error("None of Chair's surfaces are Addy's skin."))
+    await edit('material.skin', { prop: 'p:1', rel: 'b.duf' }, job(5))
+    await settled()
+    expect(undoHistory.undo).toBeNull()
+  })
+
+  it('undoes a preset that reached the skin with the skin first, leaving its surfaces to it', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    try {
+      native.topics['materials/p:1'] = skinTopic({ rel: 'Skin A.duf' }, { 'm:0': surface('Body', 'skin', { color: '#ffffff' }), 'm:5': surface('Shirt', 'other', { color: '#ff0000' }) })
+      // a character preset opened with File > Open: the skin and a shirt
+      native.waitJob.mockImplementation(async () => {
+        native.topics['materials/p:1'] = skinTopic({ rel: null, preset: 'Character.duf' }, { 'm:0': surface('Body', 'skin', { color: '#eeeeee' }), 'm:5': surface('Shirt', 'other', { color: '#00ff00' }) })
+        return { state: 'done' }
+      })
+      await edit('load', { rel: 'Character.duf', prop: 'p:1' }, job(3))
+      await vi.advanceTimersByTimeAsync(500)
+      native.waitJob.mockResolvedValue({ state: 'done' })
+      await undo()
+      expect(sent).toEqual([
+        { name: 'material.skin', args: { prop: 'p:1', rel: 'Skin A.duf' }, record: false },
+        { name: 'material.set', args: { prop: 'p:1', material: ['m:5'], values: { color: '#ff0000' } }, record: false },
+      ])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})

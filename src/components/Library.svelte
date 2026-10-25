@@ -17,6 +17,8 @@
   import { pushRecent, resolveRecent } from '../lib/libraryRecent'
   import { isEyesItem } from '../lib/eyes'
   import { chooseEyes } from '../lib/native/eyes'
+  import { isMakeupItem, isSkinItem } from '../lib/skin'
+  import { chooseMakeup, chooseSkin } from '../lib/native/skin'
   import CardGrid from './library/CardGrid.svelte'
   import ProductCard from './library/ProductCard.svelte'
   import ColorTray from './library/ColorTray.svelte'
@@ -147,12 +149,12 @@
     const choice = pickFile(item.files, L.figureFit)
     if (!choice) return
     if (item.productKey.startsWith('sample:')) return loadPath(choice.file, { asProp: !!ev?.shiftKey })
-    // eyes swap cleanly, as the Material tab's Eyes section does, instead of stacking on the ones there
-    const eyesOn = isEyesItem(item) ? native.figure : null
+    // eyes, skin and makeup swap cleanly, as the Material tab's sections do, instead of stacking
+    const swap = swapOf(item)
     L.busy.add(item.key)
     try {
-      if (eyesOn) {
-        if (!(await chooseEyes(eyesOn, choice.file))) return
+      if (swap) {
+        if (!(await swap(choice.file))) return
       } else await loadLibraryItem(choice.file, { asProp: !!ev?.shiftKey })
     } finally {
       L.busy.delete(item.key)
@@ -186,6 +188,16 @@
     else close()
   }
 
+  /** How a library item goes on the figure when it is a part of it chosen cleanly (eyes, skin, makeup); null otherwise. */
+  function swapOf(item: Item | undefined): ((rel: string) => Promise<boolean>) | null {
+    const figure = native.figure
+    if (!figure) return null
+    if (isEyesItem(item)) return (rel) => chooseEyes(figure, rel)
+    if (isSkinItem(item)) return (rel) => chooseSkin(figure, rel)
+    if (isMakeupItem(item)) return (rel) => chooseMakeup(figure, rel)
+    return null
+  }
+
   function recent(rel: string, color?: string) {
     app.updateSettings({ libraryRecent: pushRecent(app.settings.libraryRecent, { rel, color, at: Date.now() }) })
   }
@@ -194,14 +206,14 @@
     ev?.stopPropagation()
     app.libraryOpen = false
     const wornFits = item?.files.find((f) => worn.has(f.file.toLowerCase()))?.fits ?? []
-    const eyesOn = isEyesItem(item) ? native.figure : null
-    // eyes go on the figure itself: the file made for it, not for a worn piece
-    const choice = eyesOn ? pickFile(variant.files, L.figureFit) : variantFile(variant, wornFits)
+    const swap = swapOf(item)
+    // eyes, skin and makeup go on the figure itself: the file made for it, not for a worn piece
+    const choice = swap ? pickFile(variant.files, L.figureFit) : variantFile(variant, wornFits)
     if (!choice) return
     const owner = item ? L.productByKey(item.productKey) : product
     warnMissing(owner?.pkg ?? null)
-    if (eyesOn) {
-      if (await chooseEyes(eyesOn, choice.file)) recent(choice.file)
+    if (swap) {
+      if (await swap(choice.file)) recent(choice.file)
       return
     }
     // a colour for a piece the figure wears swaps cleanly, as the Material tab's hair colours do

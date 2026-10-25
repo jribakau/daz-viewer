@@ -110,6 +110,36 @@ export const EYE_SWATCHES: Swatch[] = [
 ]
 
 /** Hair colours: natural shades first, then a few dyes. A tint moves the hair's average colour here, keeping its strands. */
+/** Skin tones, palest to deepest: what a skin tone's swatches offer. */
+export const SKIN_SWATCHES: Swatch[] = [
+  { color: '#f3d9c9', name: 'Porcelain' },
+  { color: '#e8c1a5', name: 'Fair' },
+  { color: '#dbaa88', name: 'Light' },
+  { color: '#cfa178', name: 'Light olive' },
+  { color: '#c08a62', name: 'Medium' },
+  { color: '#a9784f', name: 'Olive' },
+  { color: '#9a6440', name: 'Tan' },
+  { color: '#7c4c30', name: 'Brown' },
+  { color: '#5e3a24', name: 'Dark brown' },
+  { color: '#432a1b', name: 'Deep' },
+]
+
+/** Makeup colours: lipsticks, then shadows and blush. */
+export const MAKEUP_SWATCHES: Swatch[] = [
+  { color: '#b9796a', name: 'Nude' },
+  { color: '#c0596b', name: 'Rose' },
+  { color: '#e0708f', name: 'Pink' },
+  { color: '#e2624f', name: 'Coral' },
+  { color: '#b3141f', name: 'Red' },
+  { color: '#7a1f3d', name: 'Berry' },
+  { color: '#5a2a48', name: 'Plum' },
+  { color: '#6b3b2a', name: 'Brown' },
+  { color: '#3a3438', name: 'Smoky' },
+  { color: '#b88a3c', name: 'Gold' },
+  { color: '#3d5a8c', name: 'Blue' },
+  { color: '#e59a80', name: 'Peach blush' },
+]
+
 export const HAIR_SWATCHES: Swatch[] = [
   { color: '#1c1714', name: 'Black' },
   { color: '#3b2a20', name: 'Dark brown' },

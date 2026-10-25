@@ -17,6 +17,9 @@ interface HostState {
   materialPresets?: string[]
   /** The eye preset chosen, null for the character's own; absent while none was. */
   eyes?: string | null
+  /** The same for the skin and the makeup. */
+  skin?: string | null
+  makeup?: string | null
   collision?: boolean
   dforce?: boolean
   dforceMode?: 'settle' | 'live' | 'gpu'
@@ -29,7 +32,7 @@ const round3 = (v: number[] | undefined, d: Vec3): Vec3 => (v && v.length >= 3 ?
 const fileMaterials = (m: HostState['materials']) => Object.fromEntries(Object.entries(m).map(([key, edits]) => [key, { edits: edits as never }]))
 const hostMaterials = (m: Record<string, SceneMaterial>) => Object.fromEntries(Object.entries(m).filter(([, v]) => v.edits).map(([k, v]) => [k, v.edits]))
 
-/** What `scene.restore` puts back on a figure, in its order: worn items, presets, eyes, then edits. */
+/** What `scene.restore` puts back on a figure, in its order: worn items, presets, skin, eyes, makeup, then edits. */
 const restoreArgs = (id: string, f: SceneFigure) => ({
   prop: id,
   worn: f.worn,
@@ -37,6 +40,8 @@ const restoreArgs = (id: string, f: SceneFigure) => ({
   pose: f.pose,
   materialPresets: f.materialPresets,
   ...(f.eyes !== undefined ? { eyes: f.eyes } : {}),
+  ...(f.skin !== undefined ? { skin: f.skin } : {}),
+  ...(f.makeup !== undefined ? { makeup: f.makeup } : {}),
   materials: hostMaterials(f.materials),
   ...(f.collision !== undefined ? { collision: f.collision } : {}),
   ...(f.dforce !== undefined ? { dforce: f.dforce } : {}),
@@ -80,6 +85,8 @@ export async function recordProp(p: PropInfo): Promise<SceneProp> {
         materials: fileMaterials(host.materials),
         materialPresets: host.materialPresets ?? [],
         ...(host.eyes !== undefined ? { eyes: host.eyes } : {}),
+        ...(host.skin !== undefined ? { skin: host.skin } : {}),
+        ...(host.makeup !== undefined ? { makeup: host.makeup } : {}),
         ...(host.collision !== undefined ? { collision: host.collision } : {}),
         ...(host.dforce !== undefined ? { dforce: host.dforce } : {}),
         ...(host.dforceMode !== undefined ? { dforceMode: host.dforceMode } : {}),

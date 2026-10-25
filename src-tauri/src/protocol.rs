@@ -154,7 +154,8 @@ fn source_param(roots: &Roots, value: Option<&str>) -> Result<Option<PathBuf>, H
 /// `ir=<r,g,b | ->|<strength>|<eye|iris>|<cx,cy,r>[;...]|<r,g,b | ->` (an eye map's iris recoloured
 /// and sclera tinted, colours linear; `IrisRecolour::parse`), and `ly=<source>[;<source>...]` (a
 /// layered image's upper layers, laid over the source by their alpha; percent-encoded as a whole),
-/// and `rc=<r,g,b>|<strength>` (the whole image moved to a colour, linear; `Recolour::parse`).
+/// and `rc=<r,g,b>|<strength>[|<reference source>]` (the whole image moved to a colour, linear;
+/// `Recolour::parse`; a skin tone names the map whose mean it moves from).
 fn cook_options(roots: &Roots, query: &str) -> Result<CookOptions, HttpError> {
     let param = |name: &str| query.split('&').find_map(|kv| kv.strip_prefix(name)?.strip_prefix('='));
     let mut compose = Compose { alpha: source_param(roots, param("alpha"))?, ..Default::default() };
@@ -190,7 +191,11 @@ fn cook_options(roots: &Roots, query: &str) -> Result<CookOptions, HttpError> {
         compose.iris = Some(IrisRecolour::parse(&percent_decode_str(ir).decode_utf8_lossy()).map_err(|e| (400, format!("ir: {e}")))?);
     }
     if let Some(rc) = param("rc") {
-        compose.recolour = Some(Recolour::parse(&percent_decode_str(rc).decode_utf8_lossy()).map_err(|e| (400, format!("rc: {e}")))?);
+        let rc = percent_decode_str(rc).decode_utf8_lossy().into_owned();
+        let (value, reference) = Recolour::split_reference(&rc);
+        let mut recolour = Recolour::parse(value).map_err(|e| (400, format!("rc: {e}")))?;
+        recolour.reference = source_param(roots, reference)?;
+        compose.recolour = Some(recolour);
     }
     Ok(CookOptions { srgb: param("srgb") == Some("1"), flip: param("flip") == Some("1"), channels: Channels::parse(param("ch")), compose, normal: param("nm") == Some("1") })
 }
@@ -370,6 +375,17 @@ mod tests {
         assert_eq!((rc.color, rc.strength), ([0.62, 0.48, 0.28], 0.5));
         assert!(cook_options(&roots, "srgb=1").unwrap().compose.recolour.is_none());
         assert_eq!(cook_options(&roots, &format!("rc={}", enc("0.5,0.5|1"))).unwrap_err().0, 400);
+        // a skin tone names its reference as a source, encoded within the encoded value
+        let dir = std::env::temp_dir().join(format!("fv protocol tone {}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("body d.png"), b"x").unwrap();
+        let id = roots.mount(&dir).unwrap();
+        let source = enc(&format!("{id}/body d.png"));
+        let tone = cook_options(&roots, &format!("rc={}", enc(&format!("0.4,0.3,0.2|1|{source}")))).unwrap().compose.recolour.unwrap();
+        assert_eq!(tone.reference.unwrap().file_name().unwrap(), "body d.png");
+        assert_eq!(rc.reference, None);
+        assert_eq!(cook_options(&roots, &format!("rc={}", enc(&format!("0.4,0.3,0.2|1|{}", enc(&format!("{id}/none.png")))))).unwrap_err().0, 404);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

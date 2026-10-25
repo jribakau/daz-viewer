@@ -1,14 +1,15 @@
 <script lang="ts">
-  // A worn hair, in the Material tab: its colour presets from the library (a click swaps them
-  // cleanly; "As worn" brings back the colour it came with) and a tint that moves its average colour
-  // anywhere while keeping its strands, roots and highlights. The tint bakes into the hair's
-  // texture, so it applies when you let go.
+  // A worn piece in the Material tab (a hair always, a garment when one of its surfaces is picked):
+  // its colour presets from the library (a click swaps them cleanly; "As worn" brings back the colour
+  // it came with) and a tint that moves its average colour anywhere while keeping its detail (a
+  // hair's strands, roots and highlights; a fabric's weave). The tint bakes into its texture, so it
+  // applies when you let go.
   import { app } from '../lib/state/app.svelte'
   import { library } from '../lib/state/library.svelte'
   import { native } from '../lib/state/native.svelte'
   import { HAIR_SWATCHES } from '../lib/color'
   import { fileTitle, relKey } from '../lib/eyes'
-  import { colorChoices, tintTargets } from '../lib/wornSurfaces'
+  import { colorChoices, isHair, tintTargets } from '../lib/wornSurfaces'
   import { chooseItemColor } from '../lib/native/colors'
   import type { MaterialItem, WornItemInfo } from '../lib/native/materials'
   import type { PropInfo } from '../lib/native/props'
@@ -27,7 +28,9 @@
   }
   let { prop, item, worn, items, surfaces }: Props = $props()
 
-  const label = $derived(worn.label || 'Hair')
+  const hair = $derived(isHair(worn))
+  const kind = $derived(hair ? 'Hair' : worn.kind || 'Item')
+  const label = $derived(worn.label || kind)
   const hit = $derived(library.index.byRel.get(relKey(worn.rel ?? '')))
   const tiles = $derived(colorChoices(hit, worn.rel ?? ''))
   const groups = $derived(tiles.length ? [{ key: 'colours', product: 'Colours', tiles }] : [])
@@ -59,12 +62,12 @@
     if (!targets.length) return
     native.cmd('material.set', { prop: prop.id, material: targets, values }).catch((e) => app.notify(`Could not tint ${label}: ${(e as Error).message ?? e}`, 'error', 8000))
   }
-  const BAKED = "Baked into the hair's texture: applied when you let go"
+  const BAKED = 'Baked into its texture: applied when you let go'
 </script>
 
-<div class="section hair">
+<div class="section worn">
   <h3>
-    Hair <span class="muted name" title={label}>· {label}</span>
+    {kind} <span class="muted name" title={label}>· {label}</span>
     {#if tint !== null}<button class="link" onclick={() => set({ recolor: null, recolorStrength: null })} title="Back to the colour of the preset on it">Reset tint</button>{/if}
   </h3>
 
@@ -77,7 +80,11 @@
     <p class="muted small">No colour presets for {label} in the library: the tint below colours it.</p>
   {/if}
 
-  <ColorPicker label="Tint" value={tint} start="#6a4a33" swatches={HAIR_SWATCHES} swatchesLabel="Hair colours" title={BAKED} onchange={(c) => set({ recolor: c })} />
+  {#if hair}
+    <ColorPicker label="Tint" value={tint} start="#6a4a33" swatches={HAIR_SWATCHES} swatchesLabel="Hair colours" title={BAKED} onchange={(c) => set({ recolor: c })} />
+  {:else}
+    <ColorPicker label="Tint" value={tint} start="#808080" title={BAKED} onchange={(c) => set({ recolor: c })} />
+  {/if}
   {#if tint !== null}
     <Slider label="Strength" value={strength} reset={1} title={BAKED} oninput={() => {}} onchange={(x) => set({ recolorStrength: x })} />
   {/if}
@@ -96,7 +103,7 @@
     font-size: 11px;
   }
 
-  .hair :global(.box) {
+  .worn :global(.box) {
     margin-bottom: 8px;
   }
 

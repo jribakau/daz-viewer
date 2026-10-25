@@ -31,12 +31,25 @@ export interface EyeGroup {
 export const isEyesItem = (item: Pick<Item, 'kind' | 'sub'> | undefined | null) => item?.kind === 'skin' && item.sub === 'Eyes'
 const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name)
 
+export interface PresetGroups {
+  fitting: EyeGroup[]
+  unmarked: EyeGroup[]
+}
+
 /**
  * The library's eye presets by product. `fitting` are the ones made for this figure; `unmarked`
  * name no figure (a DAZ library file without metadata), so they may be for another generation.
  * Presets made for other figures are left out.
  */
-export function eyePresets(products: Product[], fit: Fit | null, hidden?: (p: Product) => boolean): { fitting: EyeGroup[]; unmarked: EyeGroup[] } {
+export const eyePresets = (products: Product[], fit: Fit | null, hidden?: (p: Product) => boolean) => presetGroups(products, fit, hidden, isEyesItem)
+
+/** The same for any kind of material preset a figure takes: the library items `match` picks. */
+export function presetGroups(
+  products: Product[],
+  fit: Fit | null,
+  hidden: ((p: Product) => boolean) | undefined,
+  match: (item: Item) => boolean,
+): PresetGroups {
   const fitting: EyeGroup[] = []
   const unmarked: EyeGroup[] = []
   for (const product of products) {
@@ -44,7 +57,7 @@ export function eyePresets(products: Product[], fit: Fit | null, hidden?: (p: Pr
     const marked: EyeTile[] = []
     const neutral: EyeTile[] = []
     for (const item of product.items) {
-      if (!isEyesItem(item)) continue
+      if (!match(item)) continue
       const named = item.fits.length > 0
       if (named && !suits(item.fits, fit)) continue
       const file = pickFile(item.files, fit)
@@ -110,7 +123,7 @@ export const relKey = (rel: string) => rel.replace(/\\/g, '/').toLowerCase()
 export const fileTitle = (rel: string) => rel.replace(/\\/g, '/').split('/').pop()!.replace(/\.duf$/i, '')
 
 export interface CurrentEyes {
-  /** The character's own eyes: no preset chosen since it loaded. */
+  /** The character's own (eyes, skin, makeup): no preset chosen since it loaded. */
   own: boolean
   name: string
   thumb: string | null

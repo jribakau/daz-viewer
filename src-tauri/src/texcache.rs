@@ -73,7 +73,8 @@ pub struct Compose {
     pub bump: Option<BumpLayer>,
     /// The iris recoloured (and on Genesis 9 the sclera tinted), before the makeup.
     pub iris: Option<IrisRecolour>,
-    /// The whole image moved to another colour (a hair's), after the makeup and the cutout.
+    /// The whole image moved to another colour: a hair's after the makeup and the cutout, a skin
+    /// tone (one with a reference) before the makeup, so a lipstick keeps its colour.
     pub recolour: Option<Recolour>,
     /// A DAZ layered image's upper layers, laid over the source in order by their own alpha
     /// (Genesis 9's default eyes: the iris over the sclera), before anything else.
@@ -81,15 +82,19 @@ pub struct Compose {
 }
 
 /// The `rc=` query: the whole image's mean colour moved to `color` (linear) by `strength`, its
-/// detail kept (`recolour`; figure/materials/texture_request.hpp RecolorRequest).
+/// detail kept (`recolour`; figure/materials/texture_request.hpp RecolorRequest). With a
+/// `reference` (a skin tone), that image's mean instead, and all of the image's own variation kept
+/// (`tone`): every image toned against one reference moves by the same shift.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Recolour {
     pub color: [f32; 3],
     pub strength: f32,
+    pub reference: Option<PathBuf>,
 }
 
 impl Recolour {
-    /// `<r,g,b>|<strength>`, already percent-decoded. Colour and strength are clamped to 0..1.
+    /// `<r,g,b>|<strength>`, already percent-decoded, with no reference (the query's third field,
+    /// a source, is the server's to resolve: `split_reference`). Colour and strength are clamped to 0..1.
     pub fn parse(v: &str) -> Result<Self, String> {
         let (c, s) = v.split_once('|').ok_or_else(|| format!("{v:?}: expected <r,g,b>|<strength>"))?;
         let color: Vec<f32> = c.split(',').map(|x| x.trim().parse::<f32>().map_err(|e| format!("{x:?}: {e}"))).collect::<Result<_, _>>()?;
@@ -100,7 +105,16 @@ impl Recolour {
         if let Some(bad) = color.iter().chain([&strength]).find(|x| !x.is_finite()) {
             return Err(format!("{bad} isn't finite"));
         }
-        Ok(Self { color: [0, 1, 2].map(|i| color[i].clamp(0.0, 1.0)), strength: strength.clamp(0.0, 1.0) })
+        Ok(Self { color: [0, 1, 2].map(|i| color[i].clamp(0.0, 1.0)), strength: strength.clamp(0.0, 1.0), reference: None })
+    }
+
+    /// An `rc=` value split into what `parse` reads and the reference's source, when it has one:
+    /// `<r,g,b>|<strength>|<source>`.
+    pub fn split_reference(v: &str) -> (&str, Option<&str>) {
+        match v.match_indices('|').nth(1) {
+            Some((at, _)) => (&v[..at], Some(&v[at + 1..])),
+            None => (v, None),
+        }
     }
 }
 
@@ -515,6 +529,9 @@ fn entry_key(src: &Path, meta: &fs::Metadata, opts: &CookOptions) -> Result<Stri
     }
     if let Some(rc) = &opts.compose.recolour {
         desc += &format!("|rc:{:?}:{:.4}", rc.color, rc.strength);
+        if let Some(reference) = &rc.reference {
+            desc += &format!(":{}", file_desc(reference)?);
+        }
     }
     // two seeds: 128 bits, so collisions across a large library are not a concern
     Ok(format!("{:016x}{:016x}", fnv1a(desc.as_bytes(), 0xcbf29ce484222325), fnv1a(desc.as_bytes(), 0x84222325cbf29ce4)))
@@ -578,6 +595,10 @@ pub fn cook(src: &Path, opts: &CookOptions) -> Result<Vec<u8>, String> {
     if let Some(ir) = &opts.compose.iris {
         rgba = recolour_iris(&rgba, ir, opts.srgb).0;
     }
+    // a skin tone under the makeup: a lipstick isn't moved with the skin
+    if let Some(rc) = opts.compose.recolour.as_ref().filter(|rc| rc.reference.is_some()) {
+        rgba = tone(&rgba, rc, opts.srgb)?;
+    }
     if let Some(mk) = &opts.compose.makeup {
         rgba = bake_makeup(&rgba, mk, opts.srgb)?;
     }
@@ -588,7 +609,7 @@ pub fn cook(src: &Path, opts: &CookOptions) -> Result<Vec<u8>, String> {
         }
     }
     // last of the colour: the hair as it shows, translucency laid in and its gaps (alpha) left out
-    if let Some(rc) = &opts.compose.recolour {
+    if let Some(rc) = opts.compose.recolour.as_ref().filter(|rc| rc.reference.is_none()) {
         rgba = recolour(&rgba, rc, opts.srgb);
     }
     // The bump normal is already in glTF's green convention, so the normal map is brought into
@@ -1010,6 +1031,10 @@ const RECOLOUR_VARIATION: f32 = 0.5;
 /// The most a texel's chroma is scaled by its lightness over the target's.
 const RECOLOUR_CHROMA_MAX: f32 = 1.5;
 
+/// How far a skin tone's lightness may scale the image's: wider than a hair's, as a tone goes from
+/// the palest skin to the deepest.
+const TONE_GAIN: (f32, f32) = (0.25, 2.5);
+
 /// The whole image moved to `rc.color`, in Oklab, blended in by `rc.strength` in linear light;
 /// alpha untouched. The mean is taken over the image weighted by its alpha. A texel's lightness
 /// becomes the target's plus its departure from the mean times the target's lightness over the
@@ -1019,6 +1044,31 @@ pub fn recolour(img: &image::RgbaImage, rc: &Recolour, srgb: bool) -> image::Rgb
     if rc.strength <= 0.0 {
         return img.clone();
     }
+    match image_mean(img, srgb) {
+        Some(mean) => shift(img, rc, srgb, mean, RECOLOUR_GAIN, RECOLOUR_VARIATION),
+        None => img.clone(),
+    }
+}
+
+/// A skin tone: the image moved as `recolour` moves it, but against the mean of `rc.reference`
+/// (the figure's body map), with all of its own variation kept (TONE_GAIN), so each of a figure's
+/// skin maps moves by the same shift and their seams stay matched. Without a reference, against its own mean.
+pub fn tone(img: &image::RgbaImage, rc: &Recolour, srgb: bool) -> Result<image::RgbaImage, String> {
+    if rc.strength <= 0.0 {
+        return Ok(img.clone());
+    }
+    let mean = match &rc.reference {
+        Some(reference) => Some(reference_mean(reference, srgb)?),
+        None => image_mean(img, srgb),
+    };
+    Ok(match mean {
+        Some(mean) => shift(img, rc, srgb, mean, TONE_GAIN, 1.0),
+        None => img.clone(),
+    })
+}
+
+/// An image's mean Oklab colour weighted by its alpha; none when it is all transparent.
+fn image_mean(img: &image::RgbaImage, srgb: bool) -> Option<[f32; 3]> {
     let texels = Texels::new(img, srgb);
     let (w, h) = (img.width() as usize, img.height() as usize);
     let raw = img.as_raw();
@@ -1037,12 +1087,34 @@ pub fn recolour(img: &image::RgbaImage, rc: &Recolour, srgb: bool) -> image::Rgb
             (s, n)
         })
         .reduce(|| ([0.0; 3], 0.0), |a, b| ([a.0[0] + b.0[0], a.0[1] + b.0[1], a.0[2] + b.0[2]], a.1 + b.1));
-    if weight <= 0.0 {
-        return img.clone();
+    (weight > 0.0).then(|| sum.map(|v| (v / weight) as f32))
+}
+
+/// A tone reference's mean, decoded once per file as it is now: every skin map of a figure asks for it.
+fn reference_mean(path: &Path, srgb: bool) -> Result<[f32; 3], String> {
+    static MEANS: std::sync::OnceLock<Mutex<HashMap<(String, bool), [f32; 3]>>> = std::sync::OnceLock::new();
+    let key = (file_desc(path)?, srgb);
+    let means = MEANS.get_or_init(Default::default);
+    if let Some(m) = means.lock().unwrap().get(&key) {
+        return Ok(*m);
     }
-    let mean = sum.map(|v| (v / weight) as f32);
+    let img = decode(path)?;
+    // a mean needs no more than a quarter of a 4K map
+    let (w, h) = (img.width().min(1024), img.height().min(1024));
+    let img = if (w, h) == img.dimensions() { img } else { resize(&img, w, h, srgb) };
+    let mean = image_mean(&img, srgb).ok_or_else(|| format!("{}: nothing opaque to take a tone from", path.display()))?;
+    means.lock().unwrap().insert(key, mean);
+    Ok(mean)
+}
+
+/// `img` moved from `mean` to `rc.color` (Oklab), by `rc.strength` in linear light: lightness the
+/// target's plus the departure from the mean scaled by the target's over the mean (within `gains`),
+/// hue and chroma the target's plus `variation` of the departure, scaled by lightness over the target's.
+fn shift(img: &image::RgbaImage, rc: &Recolour, srgb: bool, mean: [f32; 3], gains: (f32, f32), variation: f32) -> image::RgbaImage {
+    let texels = Texels::new(img, srgb);
+    let w = img.width() as usize;
     let target = oklab(rc.color);
-    let gain = (target[0] / mean[0].max(1e-3)).clamp(RECOLOUR_GAIN.0, RECOLOUR_GAIN.1);
+    let gain = (target[0] / mean[0].max(1e-3)).clamp(gains.0, gains.1);
     let to_byte = |v: f32| ((if srgb { linear_to_srgb(v) } else { v }).clamp(0.0, 1.0) * 255.0).round() as u8;
     let mut out = img.clone();
     out.par_chunks_mut(w * 4).enumerate().for_each(|(y, row)| {
@@ -1051,7 +1123,7 @@ pub fn recolour(img: &image::RgbaImage, rc: &Recolour, srgb: bool) -> image::Rgb
             let [l, a, b] = oklab(c);
             let l2 = (target[0] + (l - mean[0]) * gain).max(0.0);
             let chroma = (l2 / target[0].max(1e-3)).clamp(0.0, RECOLOUR_CHROMA_MAX);
-            let lab = [l2, (target[1] + (a - mean[1]) * RECOLOUR_VARIATION) * chroma, (target[2] + (b - mean[2]) * RECOLOUR_VARIATION) * chroma];
+            let lab = [l2, (target[1] + (a - mean[1]) * variation) * chroma, (target[2] + (b - mean[2]) * variation) * chroma];
             let n = oklab_to_linear(lab).map(|v| v.clamp(0.0, 1.0));
             for ch in 0..3 {
                 row[x * 4 + ch] = to_byte(c[ch] + (n[ch] - c[ch]) * rc.strength);
@@ -2044,7 +2116,7 @@ mod tests {
             }
         });
         let blonde = [0.62, 0.48, 0.28];
-        let out = recolour(&img, &Recolour { color: blonde, strength: 1.0 }, true);
+        let out = recolour(&img, &Recolour { color: blonde, strength: 1.0, reference: None }, true);
         let lab = |p: &image::Rgba<u8>| oklab([0, 1, 2].map(|c| srgb_to_linear(p.0[c] as f32 / 255.0)));
         let opaque: Vec<[f32; 3]> = out.pixels().filter(|p| p.0[3] == 255).map(lab).collect();
         let mean = [0, 1, 2].map(|c| opaque.iter().map(|v| v[c]).sum::<f32>() / opaque.len() as f32);
@@ -2058,12 +2130,49 @@ mod tests {
         assert_eq!(out.get_pixel(0, 30).0[3], 0);
         assert_eq!(out.get_pixel(0, 0).0[3], 255);
         // none of it: the image unchanged
-        assert_eq!(recolour(&img, &Recolour { color: blonde, strength: 0.0 }, true), img);
+        assert_eq!(recolour(&img, &Recolour { color: blonde, strength: 0.0, reference: None }, true), img);
+    }
+
+    /// A skin tone: two maps toned against one reference move by the same shift (a texel the same in
+    /// both comes out the same, so a seam stays matched), keep all of their own variation (lips stay
+    /// redder than cheeks), and the reference's mean lands on the target.
+    #[test]
+    fn a_tone_moves_every_map_by_the_same_shift() {
+        let dir = std::env::temp_dir().join(format!("fv texcache tone {}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let skin = |x: u32, y: u32| image::Rgba([200 + (x % 8) as u8, 150 + (y % 8) as u8, 130, 255]);
+        let body = RgbaImage::from_fn(32, 32, skin);
+        let reference = dir.join("body.png");
+        body.save(&reference).unwrap();
+        // the face: the same skin, with lips
+        let face = RgbaImage::from_fn(32, 32, |x, y| if (12..20).contains(&x) && y > 24 { image::Rgba([180, 60, 70, 255]) } else { skin(x, y) });
+        let target = [0.12, 0.06, 0.035];
+        let rc = Recolour { color: target, strength: 1.0, reference: Some(reference.clone()) };
+        let (b, f) = (tone(&body, &rc, true).unwrap(), tone(&face, &rc, true).unwrap());
+        for (x, y) in [(0, 0), (5, 3), (31, 10)] {
+            assert_eq!(b.get_pixel(x, y), f.get_pixel(x, y), "({x}, {y})");
+        }
+        let lab = |p: &image::Rgba<u8>| oklab(p.0[..3].iter().map(|&c| srgb_to_linear(c as f32 / 255.0)).collect::<Vec<_>>().try_into().unwrap());
+        let (cheek, lip) = (lab(f.get_pixel(2, 2)), lab(f.get_pixel(15, 28)));
+        assert!(lip[1] > cheek[1] + 0.05, "lips {lip:?} cheek {cheek:?}");
+        let mean = image_mean(&b, true).unwrap();
+        let want = oklab(target);
+        assert!((mean[0] - want[0]).abs() < 0.02 && (mean[1] - want[1]).abs() < 0.02, "{mean:?} vs {want:?}");
+        // nothing at strength 0, and the reference is part of the key
+        assert_eq!(tone(&face, &Recolour { strength: 0.0, ..rc.clone() }, true).unwrap(), face);
+        let key = |rc: Recolour| {
+            let opts = CookOptions { compose: Compose { recolour: Some(rc), ..Default::default() }, ..Default::default() };
+            entry_key(&reference, &fs::metadata(&reference).unwrap(), &opts).unwrap()
+        };
+        assert_ne!(key(rc.clone()), key(Recolour { reference: None, ..rc.clone() }));
+        assert_eq!(Recolour::split_reference("1,1,1|1|r0/a%7Cb.png"), ("1,1,1|1", Some("r0/a%7Cb.png")));
+        assert_eq!(Recolour::split_reference("1,1,1|1"), ("1,1,1|1", None));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn parses_a_recolour() {
-        assert_eq!(Recolour::parse("0.5,0.25,2|1.5").unwrap(), Recolour { color: [0.5, 0.25, 1.0], strength: 1.0 });
+        assert_eq!(Recolour::parse("0.5,0.25,2|1.5").unwrap(), Recolour { color: [0.5, 0.25, 1.0], strength: 1.0, reference: None });
         for bad in ["", "0.5,0.5|1", "0.5,0.5,0.5", "a,b,c|1", "0.5,0.5,0.5|NaN"] {
             assert!(Recolour::parse(bad).is_err(), "{bad}");
         }

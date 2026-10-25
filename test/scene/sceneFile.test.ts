@@ -45,6 +45,16 @@ describe('parseScene', () => {
     for (const p of s.props.slice(2)) expect(p.figure, p.id).not.toHaveProperty('eyes')
   })
 
+  it("keeps a figure's chosen skin and makeup the way it keeps its eyes", () => {
+    const fig = (id: string, skin: unknown, makeup: unknown) => ({ id, kind: 'figure', name: id, source: { rel: `${id}.duf`, path: null, format: 'duf' }, figure: { skin, makeup } })
+    const s = parseScene(file([fig('p:1', 'Skin A.duf', null), fig('p:2', 3, { rel: 'x' }), { ...fig('p:3', 0, 0), figure: {} }]))
+    expect(s.props[0].figure).toMatchObject({ skin: 'Skin A.duf', makeup: null })
+    for (const p of s.props.slice(1)) {
+      expect(p.figure, p.id).not.toHaveProperty('skin')
+      expect(p.figure, p.id).not.toHaveProperty('makeup')
+    }
+  })
+
   it("keeps a worn item's colour, a preset or its own, and drops one that does not read", () => {
     const worn = [
       { rel: 'Hair/A.duf', visible: true, label: 'A', color: 'Hair/A Blonde.duf' },

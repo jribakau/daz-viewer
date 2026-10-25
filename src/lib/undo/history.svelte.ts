@@ -6,7 +6,7 @@
 // `record: false`, so undoing is not itself recorded.
 //
 // What is undone: a prop's place, name, visibility, what it rides on, a camera's lens, a light;
-// adding, duplicating and removing props; morphs, pose, material edits, eyes, worn items' colours, presets; wearing and
+// adding, duplicating and removing props; morphs, pose, material edits, eyes, skin, makeup, worn items' colours, presets; wearing and
 // taking off, hiding worn items, dForce. Not: the Light, View and Render tabs, which are settings, not the
 // scene. Opening a scene file, New, and a renderer restart start the history again.
 
@@ -88,6 +88,12 @@ function eyesOf(prop: string | null): { from: string | null; surfaces: string[] 
   return eyes ? { from: eyes.rel ?? eyes.preset ?? null, surfaces: eyes.surfaces ?? [] } : undefined
 }
 
+/** The skin and makeup a figure has on, as `eyesOf` has its eyes. */
+function skinOf(prop: string | null): { from: string | null; makeup: string | null; surfaces: string[] } | undefined {
+  const skin = prop ? topic<MaterialsTopic>(`materials/${prop}`)?.skin : undefined
+  return skin ? { from: skin.rel ?? skin.preset ?? null, makeup: skin.makeup ?? null, surfaces: skin.surfaces ?? [] } : undefined
+}
+
 type Edits = { id: string; values: Record<string, unknown> }[]
 
 /** The edits of some surfaces of a prop: what a swap of eyes or of a worn item's colour clears. */
@@ -161,6 +167,9 @@ async function sendJob(name: string, args: Record<string, unknown>) {
 const sendEyes = (prop: string, rel: string | null) => sendJob('material.eyes', { prop, rel })
 /** Puts a colour on a worn item (a preset, or null for as worn). */
 const sendItemColor = (prop: string, item: string, rel: string | null) => sendJob('wardrobe.color', { prop, item, rel })
+/** Puts a skin, or makeup, on a figure (a preset, or null for its own). */
+const sendSkin = (prop: string, rel: string | null) => sendJob('material.skin', { prop, rel })
+const sendMakeup = (prop: string, rel: string | null) => sendJob('material.makeup', { prop, rel })
 
 // ------------------------------------------------------------ a whole figure's state, for presets and wears
 
@@ -173,6 +182,8 @@ interface Snapshot {
   materials: Record<string, Record<string, unknown>>
   eyes: ReturnType<typeof eyesOf>
   eyeEdits: Edits
+  skin: ReturnType<typeof skinOf>
+  skinEdits: Edits
   colors: ReturnType<typeof colorsOf>
 }
 
@@ -188,6 +199,8 @@ function snapshot(figure: string | null): Snapshot {
     materials: figure ? Object.fromEntries(Object.entries(materials(figure)).map(([id, m]) => [id, { ...m.values }])) : {},
     eyes: eyesOf(figure),
     eyeEdits: eyeEdits(figure),
+    skin: skinOf(figure),
+    skinEdits: figure ? editsOf(figure, skinOf(figure)?.surfaces ?? []) : [],
     colors: colorsOf(figure),
   }
 }
@@ -203,6 +216,8 @@ interface Changes {
    * surfaces go back with them, and then the edits they had, which the swap back clears.
    */
   eyes?: { from: string | null; surfaces: string[]; edits: Edits }
+  /** The same for the skin, with the makeup that was over it. */
+  skin?: { from: string | null; makeup: string | null; surfaces: string[]; edits: Edits }
   /** The same for each worn item whose colour a preset changed. */
   colors?: { item: string; from: string | null; surfaces: string[]; edits: Edits }[]
 }
@@ -224,6 +239,11 @@ function changesSince(before: Snapshot): Changes {
   }
   const eyesNow = eyesOf(f)
   const eyes = before.eyes && eyesNow && eyesNow.from !== before.eyes.from ? { from: before.eyes.from, surfaces: [...new Set([...before.eyes.surfaces, ...eyesNow.surfaces])], edits: before.eyeEdits } : undefined
+  const skinNow = skinOf(f)
+  const skin =
+    before.skin && skinNow && skinNow.from !== before.skin.from
+      ? { from: before.skin.from, makeup: before.skin.makeup, surfaces: [...new Set([...before.skin.surfaces, ...skinNow.surfaces])], edits: before.skinEdits }
+      : undefined
   const colorsNow = colorsOf(f)
   const colors = Object.entries(before.colors)
     .filter(([id, c]) => colorsNow[id] && colorsNow[id].color !== c.color)
@@ -235,21 +255,23 @@ function changesSince(before: Snapshot): Changes {
     pose: Object.fromEntries(changedValues(before.pose, pose).map((k) => [k, before.pose[k]])),
     materials: matOld,
     ...(eyes ? { eyes } : {}),
+    ...(skin ? { skin } : {}),
     ...(colors.length ? { colors } : {}),
   }
 }
 
 const isEmpty = (c: Changes) =>
-  !c.added.length && !c.wornAdded.length && !Object.keys(c.morphs).length && !Object.keys(c.pose).length && !Object.keys(c.materials).length && !c.eyes && !c.colors?.length
+  !c.added.length && !c.wornAdded.length && !Object.keys(c.morphs).length && !Object.keys(c.pose).length && !Object.keys(c.materials).length && !c.eyes && !c.skin && !c.colors?.length
 
 /**
  * Puts back what a load or a wear changed: takes off and removes what it added, and resets what it
- * set. Eyes or a colour that can't go back (their preset since uninstalled) don't stop the rest; the
- * step still fails after, saying so.
+ * set. Eyes, a skin or a colour that can't go back (their preset since uninstalled) don't stop the
+ * rest; the step still fails after, saying so.
  */
 async function revert(c: Changes, figure: string | null) {
-  // the eyes and the worn items' colours first: they put their surfaces back whole, texture maps and
-  // all, which values can't; then the edits those surfaces had, which the swap back clears
+  // the skin (with the makeup over it), the eyes and the worn items' colours first: they put their
+  // surfaces back whole, texture maps and all, which values can't; then the edits those surfaces
+  // had, which the swap back clears
   let failed: unknown = null
   const whole = new Set<string>()
   const edits: Edits = []
@@ -258,6 +280,16 @@ async function revert(c: Changes, figure: string | null) {
     surfaces.forEach((id) => whole.add(id))
     edits.push(...had)
   }
+  const skin = c.skin
+  if (figure && skin)
+    await swap(
+      async () => {
+        await sendSkin(figure, skin.from)
+        if (skin.makeup) await sendMakeup(figure, skin.makeup)
+      },
+      skin.surfaces,
+      skin.edits,
+    )
   if (figure && c.eyes) await swap(() => sendEyes(figure, c.eyes!.from), c.eyes.surfaces, c.eyes.edits)
   if (figure) for (const k of c.colors ?? []) await swap(() => sendItemColor(figure, k.item, k.from), k.surfaces, k.edits)
   for (const w of c.wornAdded) {
@@ -486,7 +518,34 @@ function materialSet(args: Record<string, unknown>): After {
     })
 }
 
-/** Another pair of eyes: back to the ones before, then the eye surfaces' edits the swap cleared. Never merged. */
+/**
+ * A swap (eyes, a skin, makeup, a worn item's colour), never merged: on the stack now, in the order
+ * the edit was made, so an edit made while it still runs (it bakes textures) comes after it. Undo
+ * waits for it to end, then runs `back`; a swap the renderer refused changed nothing and goes.
+ */
+function swapStep(label: string, back: () => Promise<void>, again: () => Promise<void>): After {
+  return (result) => {
+    const done = finished(result)
+    const step = stack.push({
+      label,
+      undo: async () => {
+        if (!(await done)) return
+        await back()
+      },
+      redo: again,
+    })
+    void done.then((ok) => {
+      if (!ok) stack.drop(step)
+    })
+  }
+}
+
+/** Puts edits back on a prop's surfaces: those a swap cleared. */
+async function putBack(prop: string, edits: Edits) {
+  for (const e of edits) await send('material.set', { prop, material: [e.id], values: e.values })
+}
+
+/** Another pair of eyes: back to the ones before, then the eye surfaces' edits the swap cleared. */
 function materialEyes(args: Record<string, unknown>): After {
   const prop = args.prop as string
   const t = topic<MaterialsTopic>(`materials/${prop}`)
@@ -495,28 +554,54 @@ function materialEyes(args: Record<string, unknown>): After {
   const was = t.eyes.rel ?? t.eyes.preset ?? null
   const edits = eyeEdits(prop)
   const rel = typeof args.rel === 'string' ? args.rel : null
-  const label = `Eyes: ${rel ? fileTitle(rel) : "character's own"}`
-  // the step goes on the stack now, in the order the edit was made: an edit made while the swap
-  // still runs (it bakes textures) comes after it. Undo waits for the swap to end first.
-  return (result) => {
-    const done = finished(result)
-    const step = stack.push({
-      label,
-      undo: async () => {
-        if (!(await done)) return
-        await sendEyes(prop, was)
-        for (const e of edits) await send('material.set', { prop, material: [e.id], values: e.values })
-      },
-      redo: () => sendEyes(prop, rel),
-    })
-    // a swap the renderer refused changed nothing
-    void done.then((ok) => {
-      if (!ok) stack.drop(step)
-    })
-  }
+  return swapStep(
+    `Eyes: ${rel ? fileTitle(rel) : "character's own"}`,
+    async () => {
+      await sendEyes(prop, was)
+      await putBack(prop, edits)
+    },
+    () => sendEyes(prop, rel),
+  )
 }
 
-/** A worn item's colour: back to the one before, then its surfaces' edits the swap cleared. Never merged. */
+/** Another skin: back to the one before and the makeup that was over it, then the skin's edits. */
+function materialSkin(args: Record<string, unknown>): After {
+  const prop = args.prop as string
+  const skin = prop ? skinOf(prop) : undefined
+  if (!skin) return
+  const edits = editsOf(prop, skin.surfaces)
+  const rel = typeof args.rel === 'string' ? args.rel : null
+  return swapStep(
+    `Skin: ${rel ? fileTitle(rel) : "character's own"}`,
+    async () => {
+      await sendSkin(prop, skin.from)
+      if (skin.makeup) await sendMakeup(prop, skin.makeup)
+      await putBack(prop, edits)
+    },
+    () => sendSkin(prop, rel),
+  )
+}
+
+/** Other makeup: back to the makeup before, then the makeup colours the swap cleared. */
+function materialMakeup(args: Record<string, unknown>): After {
+  const prop = args.prop as string
+  const skin = prop ? skinOf(prop) : undefined
+  if (!skin) return
+  const edits = editsOf(prop, skin.surfaces)
+    .map((e) => ({ id: e.id, values: pick(e.values, ['makeupColor', 'makeupWeight']) }))
+    .filter((e) => Object.keys(e.values).length)
+  const rel = typeof args.rel === 'string' ? args.rel : null
+  return swapStep(
+    `Makeup: ${rel ? fileTitle(rel) : "the skin's own"}`,
+    async () => {
+      await sendMakeup(prop, skin.makeup)
+      await putBack(prop, edits)
+    },
+    () => sendMakeup(prop, rel),
+  )
+}
+
+/** A worn item's colour: back to the one before, then its surfaces' edits the swap cleared. */
 function wardrobeColor(args: Record<string, unknown>): After {
   const prop = args.prop as string
   const item = args.item as string
@@ -525,23 +610,14 @@ function wardrobeColor(args: Record<string, unknown>): After {
   const was = w.color ?? null
   const edits = editsOf(prop, surfacesOf(prop, w))
   const rel = typeof args.rel === 'string' ? args.rel : null
-  const label = `${w.label ?? 'Item'}: ${rel ? fileTitle(rel) : 'as worn'}`
-  // on the stack now, in the order the edit was made, as an eye swap is
-  return (result) => {
-    const done = finished(result)
-    const step = stack.push({
-      label,
-      undo: async () => {
-        if (!(await done)) return
-        await sendItemColor(prop, item, was)
-        for (const e of edits) await send('material.set', { prop, material: [e.id], values: e.values })
-      },
-      redo: () => sendItemColor(prop, item, rel),
-    })
-    void done.then((ok) => {
-      if (!ok) stack.drop(step)
-    })
-  }
+  return swapStep(
+    `${w.label ?? 'Item'}: ${rel ? fileTitle(rel) : 'as worn'}`,
+    async () => {
+      await sendItemColor(prop, item, was)
+      await putBack(prop, edits)
+    },
+    () => sendItemColor(prop, item, rel),
+  )
 }
 
 function materialReset(args: Record<string, unknown>): After {
@@ -703,6 +779,10 @@ async function beforeEdit(name: string, args: Record<string, unknown>): Promise<
       return materialReset(args)
     case 'material.eyes':
       return materialEyes(args)
+    case 'material.skin':
+      return materialSkin(args)
+    case 'material.makeup':
+      return materialMakeup(args)
     case 'wardrobe.color':
       return wardrobeColor(args)
     case 'wardrobe.visible':

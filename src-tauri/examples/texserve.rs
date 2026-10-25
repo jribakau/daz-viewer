@@ -103,7 +103,11 @@ impl Roots {
             compose.iris = Some(IrisRecolour::parse(&percent_decode_str(ir).decode_utf8_lossy()).map_err(|e| (400, format!("ir: {e}")))?);
         }
         if let Some(rc) = param("rc") {
-            compose.recolour = Some(Recolour::parse(&percent_decode_str(rc).decode_utf8_lossy()).map_err(|e| (400, format!("rc: {e}")))?);
+            let rc = percent_decode_str(rc).decode_utf8_lossy().into_owned();
+            let (value, reference) = Recolour::split_reference(&rc);
+            let mut recolour = Recolour::parse(value).map_err(|e| (400, format!("rc: {e}")))?;
+            recolour.reference = self.source_param(reference)?;
+            compose.recolour = Some(recolour);
         }
         Ok(CookOptions { srgb: param("srgb") == Some("1"), flip: param("flip") == Some("1"), channels: Channels::parse(param("ch")), compose, normal: param("nm") == Some("1") })
     }

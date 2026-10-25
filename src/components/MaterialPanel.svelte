@@ -2,9 +2,11 @@
   // The surfaces of the figure or model in use, as the renderer published them ("materials/<prop>"). A change
   // goes back as `material.set`: the renderer lowers the surface to glTF again, so Real-time and RTX
   // both follow. Values a person changed are marked, and "Reset" returns a surface to what DAZ says.
-  // A figure's eyes and the hair it wears have sections of their own above the surfaces (EyesSection,
-  // HairSection). A click in the viewport picks the surface under the pointer; the list groups the
-  // surfaces by what they belong to: the figure, then each worn item.
+  // A figure's eyes, its skin and makeup, and the hair it wears have sections of their own above the
+  // surfaces (EyesSection, SkinSection, WornItemSection), as does a garment while one of its surfaces
+  // is picked. A click in the viewport picks the surface under the pointer; the list groups the
+  // surfaces by what they belong to: the figure, then each worn item. A prop's or garment's surface
+  // takes a look (Matte, Glossy, Metal...) in one click.
   import { untrack } from 'svelte'
   import { app } from '../lib/state/app.svelte'
   import { native } from '../lib/state/native.svelte'
@@ -12,8 +14,10 @@
   import PanelTarget from './PanelTarget.svelte'
   import ColorPicker from './ColorPicker.svelte'
   import EyesSection from './EyesSection.svelte'
-  import HairSection from './HairSection.svelte'
+  import SkinSection from './SkinSection.svelte'
+  import WornItemSection from './WornItemSection.svelte'
   import { LIGHT_SWATCHES } from '../lib/color'
+  import { LOOKS, lookOf, lookValues } from '../lib/materialLooks'
   import { isHair, surfaceGroups } from '../lib/wornSurfaces'
   import type { MaterialItem, MaterialsTopic, WardrobeTopic } from '../lib/native/materials'
 
@@ -29,6 +33,7 @@
   const items = $derived((topic?.items ?? {}) as Record<string, MaterialItem>)
   // a figure's eyes: while its add-ons go on (Genesis 9's eyes are one), and then if it has any
   const eyes = $derived(prop?.kind === 'figure' && topic?.eyes && (!topic.eyes.ready || topic.eyes.surfaces?.length) ? topic.eyes : null)
+  const skin = $derived(prop?.kind === 'figure' && topic?.skin && (!topic.skin.ready || topic.skin.surfaces?.length) ? topic.skin : null)
   const list = $derived(
     Object.entries(items)
       .map(([id, m]) => ({ id, m }))
@@ -66,6 +71,10 @@
   // DAZ names sides as the figure sees them: "Eye Left" is on the right of a front view
   const labelOf = (name: string) => (name ? name.replace(/\b(Left|Right)\b/, (side) => `${side} (figure's ${side.toLowerCase()})`) : '(unnamed)')
   const current = $derived(picked ? (items[picked] ?? null) : null)
+  // the garment (or other worn piece) the picked surface is on; hairs have their sections anyway
+  const pickedItem = $derived(picked ? (groups.find((g) => g.key !== 'own' && g.ids.includes(picked!) && !isHair(worn[g.key]) && worn[g.key]?.kind !== 'Anatomy') ?? null) : null)
+  // looks are for what is made of stuff: props and garments, not skin, eyes or hair
+  const look = $derived(current && current.kind === 'other' ? lookOf(current.values, current.edited) : null)
 
   // An edit goes to the picked surface, or to every surface of its group: one kind (all of the
   // skin: head, body, arms, legs...), or for clothing and props ("other"), the surfaces on its meshes.
@@ -116,9 +125,15 @@
   {#if eyes}
     {#key prop.id}<EyesSection {prop} {items} {eyes} />{/key}
   {/if}
+  {#if skin}
+    {#key prop.id}<SkinSection {prop} {items} {skin} />{/key}
+  {/if}
   {#each hairs as h (h.key)}
-    <HairSection {prop} item={h.key} worn={worn[h.key]} {items} surfaces={h.ids} />
+    <WornItemSection {prop} item={h.key} worn={worn[h.key]} {items} surfaces={h.ids} />
   {/each}
+  {#if pickedItem}
+    {#key pickedItem.key}<WornItemSection {prop} item={pickedItem.key} worn={worn[pickedItem.key]} {items} surfaces={pickedItem.ids} />{/key}
+  {/if}
   <div class="section">
     <h3>Material</h3>
     <select bind:value={picked}>
@@ -162,6 +177,13 @@
     {#key picked}
       <div class="section">
         <h3>Surface {#if groupEdited}<button class="link" onclick={reset}>{targets.length > 1 ? `Reset ${targets.length}` : 'Reset'}</button>{/if}</h3>
+        {#if current.kind === 'other'}
+          <div class="looks" role="group" aria-label="Look">
+            {#each LOOKS as l (l.key)}
+              <button class:on={look === l.key} aria-pressed={look === l.key} title={l.title} onclick={() => edit(lookValues(l))}>{l.label}</button>
+            {/each}
+          </div>
+        {/if}
         <ColorPicker label="Base color{edited('color') ? ' •' : ''}" value={v.color} oninput={(c) => edit({ color: c })} />
         <Slider label="Roughness" value={v.roughness} oninput={(x) => edit({ roughness: x })} />
         <Slider label="Metalness" value={v.metalness} oninput={(x) => edit({ metalness: x })} />
@@ -236,6 +258,19 @@
     gap: 12px;
     font-size: 12px;
     margin-top: 4px;
+  }
+  .looks {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 4px;
+    margin-bottom: 8px;
+  }
+  .looks button {
+    padding: 3px 4px;
+    font-size: 11px;
+  }
+  .looks button.on {
+    border-color: var(--accent-2);
   }
   .link {
     float: right;

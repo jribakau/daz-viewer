@@ -1,6 +1,7 @@
 // The renderer's "materials/<prop>" topic: a figure's or model's surfaces with the values the
-// Material tab edits, and for a figure the eyes it has on. Edits go back as `material.set`; another
-// pair of eyes as `material.eyes` (native/eyes.ts).
+// Material tab edits, and for a figure the eyes, skin and makeup it has on. Edits go back as
+// `material.set`; another pair of eyes as `material.eyes` (native/eyes.ts), another skin or makeup as
+// `material.skin` and `material.makeup` (native/skin.ts).
 
 export interface MaterialValues {
   color: string
@@ -26,6 +27,14 @@ export interface MaterialValues {
   recolor?: string | null
   /** How far it goes to `recolor`, 0..1. */
   recolorStrength?: number
+  /** A skin tone: the figure's body map's mean moved here, every skin surface by the same shift; null leaves it. */
+  tone?: string | null
+  /** How far it goes to `tone`, 0..1. */
+  toneStrength?: number
+  /** A makeup layer's colour once changed (a lipstick's), null as its preset made it. Only with `makeup`. */
+  makeupColor?: string | null
+  /** The makeup's weight, 0..1. Only with `makeup`. */
+  makeupWeight?: number
 }
 
 /** What part of the eye a surface is. `baked` means a change to it cooks a texture, so it applies on release. */
@@ -46,6 +55,8 @@ export interface MaterialItem {
   translucency?: number
   /** Only on the surfaces of a figure's eyes. */
   eye?: EyeFlags
+  /** Only on a surface with a PBRSkin makeup layer; `mapped`: a map gives it its shape. */
+  makeup?: { mapped: boolean }
 }
 
 /**
@@ -62,6 +73,19 @@ export interface EyesState {
   /** False while the add-ons (Genesis 9's eyes among them) are still going on. */
   ready: boolean
   /** The ids of the eye surfaces; empty for a figure without eyes. */
+  surfaces: string[]
+}
+
+/** The skin and makeup a figure has on, as `EyesState` (read the paths as `?? null`). */
+export interface SkinState {
+  /** The skin preset chosen in the Material tab; null is the character's own. */
+  rel: string | null
+  /** A material preset that set the skin along with other surfaces, when that came last. */
+  preset: string | null
+  /** The makeup chosen over it; null is the skin's own. */
+  makeup: string | null
+  ready: boolean
+  /** The surfaces a skin or makeup preset may change: the character's, not its eyes or what it wears. */
   surfaces: string[]
 }
 
@@ -88,4 +112,5 @@ export interface MaterialsTopic {
   figure?: string
   items?: Record<string, MaterialItem>
   eyes?: EyesState
+  skin?: SkinState
 }

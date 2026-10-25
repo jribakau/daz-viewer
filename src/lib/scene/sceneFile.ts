@@ -38,6 +38,9 @@ export interface SceneFigure {
    * `materialPresets`, before `materials`; absent when the eyes were never changed.
    */
   eyes?: string | null
+  /** The same for the skin preset (applied before the eyes) and the makeup (after them). */
+  skin?: string | null
+  makeup?: string | null
   /** Whether worn items are pushed out of the posed body; absent leaves the renderer's default (on). */
   collision?: boolean
   /** Whether dForce drapes the dynamic garments; absent leaves the renderer's default. */
@@ -128,7 +131,7 @@ export function parseScene(text: string): SceneFile {
       f.pose = Array.isArray(f.pose) ? f.pose : []
       f.materials = isObj(f.materials) ? f.materials : {}
       f.materialPresets = Array.isArray(f.materialPresets) ? f.materialPresets.filter((m) => typeof m === 'string') : []
-      if (f.eyes !== undefined && f.eyes !== null && typeof f.eyes !== 'string') delete f.eyes
+      for (const key of ['eyes', 'skin', 'makeup'] as const) if (f[key] !== undefined && f[key] !== null && typeof f[key] !== 'string') delete f[key]
       if (typeof f.collision !== 'boolean') delete f.collision
       if (typeof f.dforce !== 'boolean') delete f.dforce
       if (f.dforceMode !== 'settle' && f.dforceMode !== 'live' && f.dforceMode !== 'gpu') delete f.dforceMode
