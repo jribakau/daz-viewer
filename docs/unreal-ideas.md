@@ -58,7 +58,8 @@ Both phases are in as `ptFullLobeEval` (0 the old single lobe, 1 punctual lights
 every light, with the lobe-mixture pdf on both MIS sides; renderer fa2f3fe, nvshaders 59d8b27). It also
 fixed four upstream BSDF defects (retroreflection sampling 2x bright, GGX reflection below its
 hemisphere, the refraction Jacobian, the clearcoat eval frame) and weighs last-vertex light samples 1.
-Not verified by a render test; the analysis below is what it was built from.
+Tested on the CPU (`tests/test_bsdf_lobes.cpp`) and checked by eye in the app; the analysis below is what it
+was built from.
 
 
 - **Unreal:** `Shaders/Private/MonteCarlo.ush` `AddLobeWithMIS`, with `LobeSelectionCdf`
