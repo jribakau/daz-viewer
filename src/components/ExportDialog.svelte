@@ -3,7 +3,8 @@
   import { app } from '../lib/state/app.svelte'
   import { native } from '../lib/state/native.svelte'
   import type { ExportImageSettings } from '../lib/ipc'
-  import { exportModel, exportNativeImage } from '../lib/actions'
+  import { exportModel, exportNativeImage, exportSequence, type SequenceKind } from '../lib/actions'
+  import { clipTimes } from '../lib/sequence'
   import { trapFocus } from '../lib/trapFocus'
 
   type Tab = 'image' | 'model'
@@ -37,6 +38,18 @@
   let format = $state<ExportImageSettings['format']>(saved.format === 'jpeg' ? 'jpeg' : 'png')
   const quality = saved.quality
   let lockAspect = $state(true)
+
+  // one image, or a sequence: the free view turning about its target, or the current clip's frames
+  let what = $state<'image' | SequenceKind>('image')
+  let turnFrames = $state(36)
+  let clipFps = $state(24)
+  const TURN_FRAMES = [12, 24, 36, 72]
+  const CLIP_FPS = [12, 24, 30]
+  // a turntable orbits the free view; a camera being looked through has its own place
+  const lookingThrough = $derived(!!native.viewCamera)
+  const anim = $derived(native.topics.animation as { clips?: Record<string, { name: string; duration: number }>; current?: number } | undefined)
+  const clip = $derived(anim?.clips?.[String(anim?.current ?? 0)] ?? null)
+  const sequenceFrames = $derived(what === 'turntable' ? turnFrames : what === 'clip' ? clipTimes(clip?.duration ?? 0, clipFps).length : 1)
 
   let running = $state(false)
   /** Cancels a render under way: the Cancel button, Escape. */
@@ -95,8 +108,36 @@
     app.exportOpen = false
   }
 
+  async function renderSequence() {
+    if (running || what === 'image') return
+    const w = Math.min(MAX_SIZE, size.w)
+    const h = Math.min(MAX_SIZE, size.h)
+    app.updateSettings({ exportImage: { width: useViewport ? 0 : width, height: useViewport ? 0 : height, format, quality } })
+    running = true
+    label = 'Starting'
+    abort = new AbortController()
+    const signal = abort.signal
+    try {
+      const done = await exportSequence({ kind: what, frames: turnFrames, fps: clipFps, width: w, height: h, format: format === 'jpeg' ? 'jpeg' : 'png', signal }, (l) => (label = l))
+      if (done) {
+        const r = done.result
+        const saved = `${r.saved} frame${r.saved === 1 ? '' : 's'} in ${done.dir}`
+        if (r.cancelled) app.notify(`Sequence cancelled: ${saved}`, 'warn')
+        else if (r.unconverged) app.notify(`Saved ${saved}; ${r.unconverged} before they finished refining`, 'error', 10000)
+        else app.notify(`Saved ${saved}`)
+        if (!r.cancelled) app.exportOpen = false
+      }
+    } catch (e) {
+      app.notify(`Sequence export failed: ${(e as Error).message ?? e}`, 'error', 10000)
+    } finally {
+      running = false
+      abort = null
+    }
+  }
+
   async function renderImage() {
     if (running) return
+    if (what !== 'image') return renderSequence()
     const w = Math.min(MAX_SIZE, size.w)
     const h = Math.min(MAX_SIZE, size.h)
     app.updateSettings({ exportImage: { width: useViewport ? 0 : width, height: useViewport ? 0 : height, format, quality } })
@@ -175,10 +216,37 @@
             </select>
             <span></span>
           </label>
+          <label class="field">
+            <span>Render</span>
+            <select bind:value={what} disabled={running}>
+              <option value="image">One image</option>
+              <option value="turntable" disabled={lookingThrough}>Turntable{lookingThrough ? ' (free view only)' : ''}</option>
+              <option value="clip" disabled={!clip}>Clip sequence{clip ? '' : ' (no clip)'}</option>
+            </select>
+            <span></span>
+          </label>
+          {#if what === 'turntable'}
+            <label class="field" title="Views around the camera's target, turning about the vertical; the first is the view now">
+              <span>Frames</span>
+              <select value={String(turnFrames)} onchange={(e) => (turnFrames = Number(e.currentTarget.value))} disabled={running}>
+                {#each TURN_FRAMES as n (n)}<option value={String(n)}>{n} ({(360 / n).toFixed(0)}° apart)</option>{/each}
+              </select>
+              <span></span>
+            </label>
+          {:else if what === 'clip' && clip}
+            <label class="field" title="Frames of the clip playing in the Anim tab, from its start">
+              <span>Frame rate</span>
+              <select value={String(clipFps)} onchange={(e) => (clipFps = Number(e.currentTarget.value))} disabled={running}>
+                {#each CLIP_FPS as f (f)}<option value={String(f)}>{f} fps</option>{/each}
+              </select>
+              <span></span>
+            </label>
+          {/if}
 
           <p class="muted small">
             Rendered in <b>{rtx ? 'RTX' : 'Real-time'}</b>, the mode the viewport is in{rtx ? ': the still is left to refine first' : '; switch to RTX first for a path-traced image'}. The framing
             follows the image's aspect ratio around the current camera. {megapixels.toFixed(1)} MP.
+            {#if what !== 'image'}{sequenceFrames} numbered files go into a folder you pick{what === 'clip' && clip ? `, ${clip.name} at ${clipFps} fps` : ''}; each frame refines to its still first.{/if}
           </p>
           {#if tooBig}<p class="warn small">The renderer takes at most {MAX_SIZE} pixels per side; the image will be clamped.</p>{/if}
           {#if memory?.over}<p class="warn small">This size needs about {memory.needGB.toFixed(1)} GB more of GPU memory and {memory.freeGB.toFixed(1)} GB is free: the renderer will refuse it. Free memory (a smaller viewport, fewer figures) or pick a smaller size.</p>{/if}
@@ -191,7 +259,7 @@
 
           <div class="actions">
             <button onclick={close} title={running ? 'Stop the render; nothing is saved' : undefined}>Cancel</button>
-            <button class="primary" onclick={renderImage} disabled={!native.base || running}>Render and save…</button>
+            <button class="primary" onclick={renderImage} disabled={!native.base || running || (what === 'turntable' && lookingThrough) || (what === 'clip' && !clip)}>{what === 'image' ? 'Render and save…' : `Render ${sequenceFrames} frames…`}</button>
           </div>
       </div>
     {:else}

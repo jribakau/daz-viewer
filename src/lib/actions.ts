@@ -10,7 +10,8 @@ import { native } from './state/native.svelte'
 import { inTauri, FolderSource, listDir, splitPath, extOf, samplesDir, assetsDir, installAssets, compactAssets } from './ipc'
 import { parseScene, SCENE_EXTENSION } from './scene/sceneFile'
 import { nativeScene, applyNativeScene } from './native/scene'
-import { waitForStill, type RtxStatus } from './native/rtx'
+import { stillDone, waitForStill, type RtxStatus } from './native/rtx'
+import { clipTimes, frameFile, runSequence, turntableViews, type SequenceResult, type V3, type View } from './sequence'
 
 /** What the renderer opens: DAZ files, glTF and OBJ models. */
 export const MODEL_EXTENSIONS = ['duf', 'dsf', 'gltf', 'glb', 'obj']
@@ -437,6 +438,75 @@ export async function exportNativeImage(opts: { width: number; height: number; f
     return { path, converged: outcome === 'done' }
   } finally {
     // the viewport's size again, unless something else (a window resize) set a size meanwhile
+    if (before.width > 0 && native.size.width === opts.width && native.size.height === opts.height) void native.resize(before.width, before.height).catch((e) => console.warn('[export]', e))
+  }
+}
+
+/** What an image sequence turns through: the free view orbiting its target, or the current clip. */
+export type SequenceKind = 'turntable' | 'clip'
+
+/**
+ * Saves an image sequence into a folder the user picks: a turntable of `frames` views around the
+ * free view's target, or the current clip at `fps`, each frame refined to its still as a single
+ * export is. The view, the clip's time and the frame size go back to what they were.
+ */
+export async function exportSequence(
+  opts: { kind: SequenceKind; frames: number; fps: number; width: number; height: number; format: 'png' | 'jpeg'; signal?: AbortSignal },
+  onProgress: (label: string) => void,
+): Promise<{ dir: string; result: SequenceResult } | null> {
+  const dir = await open({ directory: true, title: 'Folder for the image sequence', defaultPath: app.settings.lastDir ?? undefined })
+  if (typeof dir !== 'string') return null
+  const ext = opts.format === 'png' ? 'png' : 'jpg'
+  const base = `${exportBaseName()}-${opts.kind}-${timestamp()}`
+  const status = () => native.cmd<RtxStatus>('render.status')
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+  const cam = native.topics.camera as { position?: V3; target?: V3; up?: V3 } | undefined
+  const view: View = { position: cam?.position ?? [0, 1, 3], target: cam?.target ?? [0, 1, 0], up: cam?.up ?? [0, 1, 0] }
+  const anim = native.topics.animation as { clips?: Record<string, { duration: number }>; current?: number; time?: number; playing?: boolean } | undefined
+  const clip = anim?.clips?.[String(anim.current ?? 0)]
+  const views = opts.kind === 'turntable' ? turntableViews(view, opts.frames) : []
+  const times = opts.kind === 'clip' ? clipTimes(clip?.duration ?? 0, opts.fps) : []
+  const count = opts.kind === 'turntable' ? views.length : times.length
+  const goto = (v: View) => native.cmd('camera.goto', { position: v.position, target: v.target, up: v.up })
+  const before = { ...native.size }
+  try {
+    onProgress('Resizing')
+    await native.resize(opts.width, opts.height)
+    if (opts.kind === 'clip') await native.cmd('anim.pause')
+    let first = true
+    const result = await runSequence(
+      count,
+      {
+        apply: async (i) => {
+          if (opts.kind === 'turntable') await goto(views[i])
+          else await native.cmd('anim.seek', { time: times[i] })
+        },
+        waitStill: async () => {
+          // the status may still be the last frame's until the renderer has drawn the change: wait
+          // for it to leave the still (a moment at most) before waiting for the next one
+          if (!first) {
+            const until = Date.now() + 1000
+            while (Date.now() < until && stillDone(await status())) await sleep(100)
+          }
+          first = false
+          return waitForStill(status, { width: opts.width, height: opts.height, timeoutMs: 10 * 60_000, signal: opts.signal })
+        },
+        save: async (path) => {
+          await native.cmd('params.set', { values: { screenshot: path.replace(/\\/g, '/') } })
+        },
+      },
+      (i) => frameFile(dir, base, i, count, ext),
+      opts.signal,
+      onProgress,
+    )
+    app.updateSettings({ lastDir: dir })
+    return { dir, result }
+  } finally {
+    if (opts.kind === 'turntable') await goto(view).catch(() => {})
+    else {
+      await native.cmd('anim.seek', { time: anim?.time ?? 0 }).catch(() => {})
+      if (anim?.playing) await native.cmd('anim.play').catch(() => {})
+    }
     if (before.width > 0 && native.size.width === opts.width && native.size.height === opts.height) void native.resize(before.width, before.height).catch((e) => console.warn('[export]', e))
   }
 }

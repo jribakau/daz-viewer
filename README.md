@@ -188,7 +188,7 @@ The **View** tab has the camera and viewport settings, saved between sessions:
 
 Shortcuts: F frame all, Shift+F frame selected, 1 / 3 / 7 front, right and top (Ctrl for the opposite side), 0 next camera, Numpad 5 free view, W / E / S move, rotate, scale, Delete remove, Ctrl+D duplicate, G grid, R Real-time / RTX, Ctrl+S save image, Ctrl+E export.
 
-**Export…** renders an image at any size (presets up to 4K and posters, or custom; PNG or JPEG) in the mode the renderer is in; an RTX still is left to refine first. The **Model** tab saves the selected figure or model as GLB with its current pose, morphs and materials, skeleton and skin weights, for Blender and similar tools, or the whole scene in one GLB.
+**Export…** renders an image at any size (presets up to 4K and posters, or custom; PNG or JPEG) in the mode the renderer is in; an RTX still is left to refine first. **Render** can also be a **turntable** (12 to 72 views of the free view turning about its target) or a **clip sequence** (the Anim tab's clip at 12, 24 or 30 fps), saved as numbered files in a folder you pick, each frame refined to its still; the view and the clip are put back after. The **Model** tab saves the selected figure or model as GLB with its current pose, morphs and materials, skeleton and skin weights, for Blender and similar tools, or the whole scene in one GLB.
 
 The Render tab's **RTX** section sets bounces, how a still view refines (accumulation with the OptiX denoiser, or DLSS with more samples), the DLSS input size and network, the skin model and the largest frame the renderer streams.
 
