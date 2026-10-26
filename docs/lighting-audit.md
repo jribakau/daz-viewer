@@ -105,11 +105,6 @@ and ask for one look.
     - The panel's Sun scales it.
     - A clip warning, and an opt-in restore of a clipped sun.
     - Only discs under 1.5°, so softboxes are not taken for suns.
-- **Textured emitters are not light-sampled** — S–M.
-  - **Now:** `getConstantEmissiveRadiance` returns 0 for them, so `uploadEmissiveTriangles` leaves
-    them out and only BSDF rays find them (white pixels around small screens and signs).
-  - **Change:** weight them by area × average texel luminance. NEE reads the texel; the hit pdf
-    uses the stored constant.
 - **No rect or disk area lights** — L. Tracked as "Area lights" / "Rect lights". The sized-light
   hit they would extend is done (`sizedLightHits`).
 
