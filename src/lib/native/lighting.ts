@@ -19,6 +19,8 @@ export interface LightingTopic {
     name?: string
     size?: [number, number]
     loading?: boolean
+    /** read-only: where the HDR's own sun is, as the sun's angles at the current rotation; null without one */
+    sun?: { azimuth: number; elevation: number } | null
   }
   sun: { enabled: boolean; intensity: number; azimuth: number; elevation: number; color: string; softness: number; shadows: boolean }
   shadow: { size: number; contactHardening: boolean; bias: number; normalBias: number }
@@ -99,6 +101,13 @@ export function fromTopic(topic: unknown): TopicValues | null {
     hdri: env.source === 'hdr' ? env.path : env.source === 'studio' ? null : undefined,
     loading: !!env.loading,
   }
+}
+
+/** The sun angles that aim the Sun at the HDR's own, within the panel's ranges; null when the topic has none. */
+export function hdrSunAngles(topic: unknown): { sunAzimuth: number; sunElevation: number } | null {
+  const sun = (topic as Partial<LightingTopic> | null)?.env?.sun
+  if (!sun) return null
+  return { sunAzimuth: Math.max(-180, Math.min(180, sun.azimuth)), sunElevation: Math.max(-10, Math.min(90, sun.elevation)) }
 }
 
 /** The Light tab's state as settings keep it: not the environment's name, which comes from what loads. */

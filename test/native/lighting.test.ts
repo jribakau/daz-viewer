@@ -2,7 +2,7 @@
 // the panel sends comes back as the same values, so a topic update leaves an unchanged panel alone.
 
 import { describe, expect, it } from 'vitest'
-import { fromTopic, lightingPatch, savedLighting, type LightingTopic } from '../../src/lib/native/lighting'
+import { fromTopic, hdrSunAngles, lightingPatch, savedLighting, type LightingTopic } from '../../src/lib/native/lighting'
 import { defaultLighting, defaultRaster, type LightingState, type RasterOptions } from '../../src/lib/options'
 
 /** What the renderer publishes after applying `patch` to its defaults (fv_lighting.cpp's toJson). */
@@ -99,5 +99,15 @@ describe('native lighting mapping', () => {
     expect(s.light).not.toHaveProperty('envName')
     expect(s.light.envRotation).toBe(-75)
     expect(s.raster).toEqual({ shadows: false, ground: 'catcher', shadowSize: 2048, contactHardening: false, toneMap: 'agx', exposure: 1.3 })
+  })
+})
+
+describe('hdrSunAngles', () => {
+  it("aims the sun at the HDR's own, within the sliders' ranges", () => {
+    expect(hdrSunAngles({ env: { sun: { azimuth: 120.5, elevation: 30 } } })).toEqual({ sunAzimuth: 120.5, sunElevation: 30 })
+    // a sun below the horizon goes to the slider's lowest
+    expect(hdrSunAngles({ env: { sun: { azimuth: -30, elevation: -25 } } })).toEqual({ sunAzimuth: -30, sunElevation: -10 })
+    expect(hdrSunAngles({ env: { sun: null } })).toBeNull()
+    expect(hdrSunAngles(null)).toBeNull()
   })
 })

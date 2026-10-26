@@ -6,6 +6,7 @@
   import { native } from '../lib/state/native.svelte'
   import { defaultLighting as D } from '../lib/options'
   import { LIGHT_SWATCHES } from '../lib/color'
+  import { hdrSunAngles } from '../lib/native/lighting'
 
   const L = $derived(app.lighting)
   const BUILTIN = 'Studio (built-in)'
@@ -19,6 +20,12 @@
     return app.hdris.find((h) => h.path === app.settings.hdri)?.path ?? '__other'
   })
   const otherName = $derived(L.envSource === 'hdr' && app.settings.hdri ? app.settings.hdri.replace(/\\/g, '/').split('/').pop() : L.envName)
+  // the physical sky defines its own sun's colour and size (the renderer's applySkySunLight); its
+  // direction and strength (skySunScale) are still the panel's
+  const skySun = $derived(L.envSource === 'sky')
+  const SKY_SETS = 'The sky sets this: its sun is the one the atmosphere gives'
+  // the HDR's own sun, when the renderer found one in the image
+  const hdrSun = $derived(L.envSource === 'hdr' ? hdrSunAngles(native.topics.lighting) : null)
 </script>
 
 <div class="section">
@@ -76,11 +83,39 @@
     <Slider label="Intensity" value={L.sunIntensity} max={10} step={0.05} reset={D.sunIntensity} oninput={(v) => app.setLighting({ sunIntensity: v })} />
     <Slider label="Azimuth" value={L.sunAzimuth} min={-180} max={180} step={1} digits={0} reset={D.sunAzimuth} oninput={(v) => app.setLighting({ sunAzimuth: v })} />
     <Slider label="Elevation" value={L.sunElevation} min={-10} max={90} step={1} digits={0} reset={D.sunElevation} oninput={(v) => app.setLighting({ sunElevation: v })} />
-    <ColorPicker label="Color" value={L.sunColor} reset={D.sunColor} swatches={LIGHT_SWATCHES} swatchesLabel="Colour temperature" oninput={(c) => app.setLighting({ sunColor: c })} />
+    {#if hdrSun}
+      <div class="row">
+        <button onclick={() => hdrSun && app.setLighting(hdrSun)} title="Point the sun where the HDR's own sun is, at the environment's current rotation, so the shadows fall the way the picture's do"
+          >Aim at the HDR's sun</button
+        >
+      </div>
+    {/if}
+    <ColorPicker
+      label="Color"
+      value={L.sunColor}
+      reset={D.sunColor}
+      swatches={LIGHT_SWATCHES}
+      swatchesLabel="Colour temperature"
+      disabled={skySun}
+      title={skySun ? SKY_SETS : undefined}
+      oninput={(c) => app.setLighting({ sunColor: c })}
+    />
     <label class="field"
       ><span>Cast shadows</span><input type="checkbox" checked={app.raster.shadows} onchange={(e) => app.setRaster({ shadows: e.currentTarget.checked })} /><span></span></label
     >
-    <Slider label="Shadow softness" value={L.sunShadowSoftness} min={0} max={12} step={0.5} digits={1} reset={D.sunShadowSoftness} oninput={(v) => app.setLighting({ sunShadowSoftness: v })} />
+    <Slider
+      label="Shadow softness"
+      value={L.sunShadowSoftness}
+      min={0}
+      max={12}
+      step={0.5}
+      digits={1}
+      reset={D.sunShadowSoftness}
+      disabled={skySun}
+      title={skySun ? SKY_SETS : undefined}
+      oninput={(v) => app.setLighting({ sunShadowSoftness: v })}
+    />
+    {#if skySun}<p class="muted small">The sky sets the sun's colour and size: the atmosphere's, warmer and dimmer as it sets.</p>{/if}
   {/if}
 </div>
 
