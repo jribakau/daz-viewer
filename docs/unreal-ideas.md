@@ -389,7 +389,7 @@ sky): 0.4913 against 0.4912 before.
   and the eyes' wet films by surface kind, and every worn item but anatomy and geografts (a graft
   hides body polygons, whatever its path calls it). The body, its grafts, Genesis 9's eye and mouth
   add-ons (they close the head) and non-figure props still bound the walk, so nails and teeth stay in.
-- **Diffuse entry** — done 2026-10-26: with `ptDiffuseEntry` (default on), a scatter walk entered
+- **Diffuse entry** — built 2026-10-26, off by default (the user preferred the refraction entry's look): with `ptDiffuseEntry` on, a scatter walk entered
   from outside gets the transmission's share as a Lambertian diffuse-transmission lobe, not a rough
   refraction (`gltf_pathtrace.slang`, after the hit's material); the glTF is unchanged, so the thin
   preview and the shadow rays are too. The lowering's 0.95 cap on Iray's translucency (volume and
