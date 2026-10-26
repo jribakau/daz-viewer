@@ -50,7 +50,7 @@ SCENE = REPO / "samples" / "nativeTest.fvscene"
 SETTINGS = Path(os.path.expandvars(r"%APPDATA%\io.github.jribakau.figureviewer\settings.json"))
 
 # rtx.ts: the constants and the parameter sets the app sends
-REFINE_DELAY_S = 0.5
+REFINE_DELAY_S = 0.4
 OPTIONAL = {"ptVolumeDiffuseExit": True, "ptCameraMedium": False}  # rtx.ts OPTIONAL
 # the moving view's timers: the OptiX denoiser is listed once enabled but runs only in a still. Each
 # list is read on the same frames (measure_all); one that does not run in them costs nothing
@@ -78,8 +78,8 @@ def free_port():
 # the shown image blends from DLSS's over dlssHandoffSpp samples. The still starts the frame after the camera
 # stops; the thin skin preview goes with the DLSS frames (scatterAsThin 2) and the stream's quality with the
 # still, in the renderer. The app sends everything once; its own modes (refine with DLSS, accumulate without the
-# denoiser) send a still half a second after the view stops.
-HANDOFF_SPP = 64
+# denoiser) send a still 0.4 s after the view stops.
+HANDOFF_SPP = 32
 # --param: renderer parameters for an experiment, sent with every interactive() so a re-send cannot undo them
 EXTRA_PARAMS = {}
 

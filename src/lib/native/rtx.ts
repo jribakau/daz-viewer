@@ -4,27 +4,28 @@
 // The renderer switches between its two RTX views itself. DLSS Ray Reconstruction rebuilds each
 // frame from one sample per pixel while the camera or the scene changes (fast, but soft), skin as
 // the thin preview; the frame after the view stops begins an accumulation that the OptiX denoiser
-// cleans on its schedule, shown blended from DLSS's last image as the samples come in; it waits half
-// a second of stillness first, as input arrives slower than frames render and a pause of one frame
+// cleans on its schedule, shown blended from DLSS's last image as the samples come in; it waits 0.4 s
+// of stillness first, as input arrives slower than frames render and a pause of one frame
 // is no still. The thin
 // preview goes with the DLSS frames (`scatterAsThin` 2), the stream's quality with the still (the
 // renderer's frame stream), so nothing here resets the accumulation once it runs. Anything that
 // changes the image starts it over in the renderer.
 //
-// Two of the Render tab's modes still need a hand half a second after the view stops, since the
+// Two of the Render tab's modes still need a hand 0.4 s after the view stops, since the
 // renderer hands off only from DLSS to a denoiser: refining with DLSS (the volume skin under DLSS,
 // which restarts its accumulation once), and accumulating without the denoiser (DLSS is left).
 
 import type { Settings } from '../ipc'
 
 /** Stillness before the still begins: the renderer's hand-off waits this long, and so do the app's own modes. */
-const REFINE_DELAY_MS = 500
+const REFINE_DELAY_MS = 400
 
 /** The stream while the image moves: the default quality at 4:2:0 chroma, encoded for speed. The renderer raises both for a still. */
 const STREAM_MOVING = { streamQuality: 92, streamFullChroma: false }
 
-/** Samples per pixel over which the shown image blends from DLSS's to the denoised accumulation. */
-const HANDOFF_SPP = 64
+/** Samples per pixel over which the shown image blends from DLSS's to the denoised accumulation: 32, a second at the still's
+ * 30 fps on a figure, where 64 kept DLSS's thin skin preview on screen for two. */
+const HANDOFF_SPP = 32
 
 /** Whether the renderer runs the still on its own: an accumulation the denoiser takes over from DLSS. */
 function handsOff(s: Settings): boolean {
