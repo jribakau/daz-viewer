@@ -318,10 +318,13 @@ sky): 0.4913 against 0.4912 before.
 ## Also worth doing
 
 **Path tracer**
-- **MIS compensation for the environment** (M, after pick 10): `PathTracingSkylightMISCompensation.usf`,
-  a second alias table of `max(pdf − mean, 0)` for the MIS side (`hdr_ibl.cpp`, `env_aliasmap.cpp`);
-  `volumeScatterNEE` and `handleShadowCatcher` keep the full one. Moderate on studio maps, near nothing
-  on sun HDRIs.
+- **MIS compensation for the environment** — done 2026-10-26 (nvshaders b1a074d, renderer 78b1d90):
+  `buildCompensatedEnvAliasmap` (`env_aliasmap.cpp`) builds a second alias table of
+  `max(radiance − mean, 0)` with each cell's exact pdf, bound at `eImpSamplesCompensated`; surface
+  vertices whose BSDF ray is traced sample it and the escaped ray weighs against it. The last
+  vertex, `volumeScatterNEE` and `handleShadowCatcher` keep the full one; a near-uniform map (within
+  0.1%) keeps the full one too. Measured: 1.45× lower error on a studio map at 4 and 16 samples,
+  1.5× on a sky map with its sun, more than the doc expected for the latter.
 - **Owen-scrambled Sobol for the accumulation's frames** (M): `Utilities/PathTracingRandomSequence.ush`.
   Keep it apart from `seed`, which the opacity test, the walk and Russian roulette consume a variable
   number of times, and advance it only at fixed points. DLSS frames keep PCG. Gains on edges, DOF and
