@@ -172,8 +172,14 @@ still that survives an exposure change is plain to see.
 form, and fibre guides. Unreal's rational fits were not ported (the source was not at hand to check
 their coefficients); the offsets were the cost. One offset per hit is the fibre's whole integral: the
 four fixed offsets under-counted the reflection near the fibre's edge, so OmniHair highlights are
-about 8% brighter. **(b), DAZ cards as fibres, is still open**: it needs the absorption from the
-textured colour per hit, and must leave scalp caps and brows (also `Kind::eHair`) alone.
+about 8% brighter. **(b) done 2026-10-26** (renderer 6b60e11): `hairCards` (an `eHair` surface
+that is not OmniHair, cut out by an opacity map, and not a cap, scalp or brows) lowers with
+`FV_materials_hair` in the RTX skin modes. `absorptionFromColor` takes each hit's σ_a from its base
+colour (`hairColorToAbsorption`, clamped to [0.02, 0.98]); `strandRotation` is the measured
+anisotropy rotation, the strand across it, UV v without one. β_m is the glossy roughness, β_n fixed
+at pbrt's 0.3 (DAZ cards author none). The translucency stays baked into the colour, so it lightens
+the absorption; the strand's sign is unknown on cards, so the cuticle tilt may shift R and TRT the
+wrong way (2°). The real-time view keeps the GGX sheet. Not compared against Iray yet.
 
 The lobe probability bug is fixed. What remained:
 
