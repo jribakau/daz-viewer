@@ -182,15 +182,33 @@ async function openScene(scene: SceneFile): Promise<Map<string, string>> {
   // everything loads at once; the file's ids map to the new ones as each arrives
   const ids = new Map<string, string>()
   const problems: string[] = []
+  // each prop's restore goes as soon as it is in: a figure's worn items take seconds, and need
+  // neither its parent nor where it stands
+  const restores: Promise<void>[] = []
+  const restore = async (p: SceneProp, id: string) => {
+    try {
+      if (p.figure) {
+        const answer = await native.cmd<{ job?: unknown }>('scene.restore', restoreArgs(id, p.figure))
+        if (answer?.job !== undefined) await native.waitJob(answer.job)
+      } else if (p.model) await native.cmd('scene.restore', { prop: id, materials: hostMaterials(p.model.materials) })
+    } catch (e) {
+      problems.push(`${p.name}: ${(e as Error).message ?? e}`)
+    }
+  }
   await Promise.all(
     scene.props.map(async (p) => {
       try {
         let answer: { job?: unknown; prop?: string }
         if (p.kind === 'figure' || p.kind === 'model') {
           const s = p.source!
-          answer = await native.cmd('prop.add', s.rel && p.kind === 'figure' ? { rel: s.rel } : { path: s.path ?? s.rel })
+          // a figure's worn files are read from the start of its load (a renderer from before
+          // `prefetch` ignores it)
+          const prefetch = [...new Set(p.figure?.worn.map((w) => w.rel) ?? [])]
+          answer = await native.cmd('prop.add', s.rel && p.kind === 'figure' ? { rel: s.rel, ...(prefetch.length ? { prefetch } : {}) } : { path: s.path ?? s.rel })
         } else answer = await native.cmd('prop.add', { kind: p.kind, name: p.name, ...(p.light ? { type: p.light.type } : {}) })
-        ids.set(p.id, await loadedProp(answer))
+        const id = await loadedProp(answer)
+        ids.set(p.id, id)
+        restores.push(restore(p, id))
       } catch (e) {
         problems.push(`${p.name}: ${(e as Error).message ?? e}`)
       }
@@ -232,20 +250,7 @@ async function openScene(scene: SceneFile): Promise<Map<string, string>> {
       problems.push(`${p.name}: ${(e as Error).message ?? e}`)
     }
   }
-  await Promise.all(
-    scene.props.map(async (p) => {
-      const id = ids.get(p.id)
-      if (!id) return
-      try {
-        if (p.figure) {
-          const restore = await native.cmd<{ job?: unknown }>('scene.restore', restoreArgs(id, p.figure))
-          if (restore?.job !== undefined) await native.waitJob(restore.job)
-        } else if (p.model) await native.cmd('scene.restore', { prop: id, materials: hostMaterials(p.model.materials) })
-      } catch (e) {
-        problems.push(`${p.name}: ${(e as Error).message ?? e}`)
-      }
-    }),
-  )
+  await Promise.all(restores)
 
   if (scene.lighting) {
     const { hdri, envName: _envName, ...rest } = scene.lighting

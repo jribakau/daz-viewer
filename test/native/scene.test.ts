@@ -1,0 +1,91 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+// The renderer client and the app as openScene sees them: every command is recorded in order, and a
+// load answers with a job that ends with the new prop's id.
+const fake = vi.hoisted(() => ({
+  sent: [] as { name: string; args: Record<string, unknown> }[],
+  native: {
+    history: true,
+    onHistoryReset: null as null | (() => void),
+    onHistoryRemap: null as null | ((ids: Map<string, string>) => void),
+    applySettings: vi.fn(async () => {}),
+    setMode: vi.fn(async () => {}),
+    cmd: vi.fn(),
+    waitJob: vi.fn(),
+  },
+  app: {
+    settings: { subdivision: 1 },
+    updateSettings: vi.fn(),
+    setLighting: vi.fn(),
+    setRaster: vi.fn(),
+    setCamera: vi.fn(),
+    notify: vi.fn(),
+  },
+}))
+vi.mock('../../src/lib/state/native.svelte', () => ({ native: fake.native }))
+vi.mock('../../src/lib/state/app.svelte', () => ({ app: fake.app }))
+
+import { applyNativeScene } from '../../src/lib/native/scene'
+import type { SceneFile, SceneProp } from '../../src/lib/scene/sceneFile'
+
+const transform = { t: [0, 0, 0], r: [0, 0, 0, 1], e: [0, 0, 0], s: [1, 1, 1] }
+const camera = (id: string): SceneProp => ({ id, kind: 'camera', name: id, parent: null, visible: true, transform }) as unknown as SceneProp
+const figure: SceneProp = {
+  id: 'p:2',
+  kind: 'figure',
+  name: 'Leyla 9',
+  parent: null,
+  visible: true,
+  transform,
+  source: { path: null, rel: 'People/Genesis 9/Characters/Leyla 9.duf', format: 'duf' },
+  figure: {
+    worn: [
+      { label: 'NC Bodysuit', rel: 'People/Outfit/Outfit.duf', visible: true },
+      { label: 'NC Boots', rel: 'People/Outfit/Outfit.duf', visible: true },
+      { label: 'Hair', rel: 'People/Hair/Hair.duf', visible: true },
+    ],
+    morphs: {},
+    pose: [],
+    materials: {},
+  },
+} as unknown as SceneProp
+
+let nextJob = 0
+beforeEach(() => {
+  fake.sent.length = 0
+  nextJob = 0
+  fake.native.cmd.mockReset()
+  fake.native.cmd.mockImplementation(async (name: string, args: Record<string, unknown> = {}) => {
+    fake.sent.push({ name, args })
+    if (name === 'prop.add') return args.kind ? { prop: `n:${args.name}` } : { job: ++nextJob }
+    if (name === 'scene.restore') return { job: ++nextJob }
+    return { ok: true }
+  })
+  fake.native.waitJob.mockReset()
+  fake.native.waitJob.mockImplementation(async (job: number) => (job === 1 ? { state: 'done', prop: 'n:figure' } : { state: 'done' }))
+})
+
+describe('openScene', () => {
+  it("restores a figure as soon as it is in, before the scene's parents, order and transforms", async () => {
+    await applyNativeScene({ version: 2, props: [camera('p:1'), figure, camera('p:3')] } as unknown as SceneFile)
+    const names = fake.sent.map((c) => c.name)
+    const restore = names.indexOf('scene.restore')
+    expect(restore).toBeGreaterThan(-1)
+    expect(fake.sent[restore].args.prop).toBe('n:figure')
+    expect(restore).toBeLessThan(names.indexOf('scene.order'))
+    expect(restore).toBeLessThan(names.indexOf('prop.set'))
+    expect(names.filter((n) => n === 'scene.restore')).toHaveLength(1)
+  })
+
+  it("asks the figure's load to read its worn files, each once", async () => {
+    await applyNativeScene({ version: 2, props: [figure] } as unknown as SceneFile)
+    const add = fake.sent.find((c) => c.name === 'prop.add')!
+    expect(add.args).toEqual({ rel: 'People/Genesis 9/Characters/Leyla 9.duf', prefetch: ['People/Outfit/Outfit.duf', 'People/Hair/Hair.duf'] })
+  })
+
+  it('sends no prefetch for a figure that wears nothing', async () => {
+    const bare = { ...figure, figure: { ...figure.figure!, worn: [] } } as SceneProp
+    await applyNativeScene({ version: 2, props: [bare] } as unknown as SceneFile)
+    expect(fake.sent.find((c) => c.name === 'prop.add')!.args).toEqual({ rel: 'People/Genesis 9/Characters/Leyla 9.duf' })
+  })
+})
