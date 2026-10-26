@@ -165,7 +165,7 @@
     font-weight: 600;
     letter-spacing: 0.06em;
     text-transform: uppercase;
-    color: var(--faint);
+    color: var(--muted);
   }
 
   [role='option'] {
@@ -212,7 +212,7 @@
 
   .where {
     font-size: 11px;
-    color: var(--faint);
+    color: var(--muted);
   }
 
   .keys {

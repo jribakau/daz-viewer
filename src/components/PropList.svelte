@@ -202,7 +202,7 @@
 
   li.hidden .name,
   li.hidden .kind {
-    color: var(--faint);
+    color: var(--muted);
   }
 
   /* the place to drop a prop on nothing: as tall as a row */
@@ -211,7 +211,7 @@
     padding: 6px 10px;
     border: 1px dashed transparent;
     font-size: 11px;
-    color: var(--faint);
+    color: var(--muted);
     line-height: 1.35;
   }
 

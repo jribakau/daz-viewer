@@ -13,6 +13,7 @@
   /* text */
   --text: #e2e5ea;
   --muted: #8b939f;
+  /* icons and rules only: about 3:1 on the panels, too faint for text (text uses --muted) */
   --faint: #5d6570;
   /* accent: the selection, a choice that is on, focus */
   --accent: #5aa9ff;

@@ -455,7 +455,7 @@
 
   .formats {
     font-size: 11px;
-    color: var(--faint);
+    color: var(--muted);
   }
 
   .formats kbd {
