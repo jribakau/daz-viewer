@@ -276,16 +276,34 @@ Deviations: one fixed ray count, moving or still (no settle-frame boost, no bila
 GTAO), and the shadow light keeps its shadow map. The recorded raster commands re-record when the
 TLAS handle or a ray count changes.
 
-**Occlusion off by default (2026-10-26).** Measured on the dressed figure at 4K (pipeline harness,
-real-time orbit), each occlusion ray per fragment cost about 60 ms. 4 rays took the raster from 7.3
-to 290 ms and the stream from 57 to 4 frames/s. The cost was in the traversal, not the cards'
-opacity: forcing every hit opaque changed nothing, and nor did skipping the blended surfaces. The
-likely causes are ray queries in the large fragment shader, which hides their latency poorly, and
-no depth prepass, so every overdrawn fragment traces. `rasterAoRays` now defaults to 0. A ray's
-walk through alpha-tested cards also stops after 8 of them, or once less than 1/64 gets through.
-Next: a depth prepass, then a lean compute pass at half resolution that traces the occlusion per
-pixel. The traced shadows for the other lights cost the same per ray, so a scene with point
-lights is slow too; they belong in the same pass.
+**Rays moved out of the fragment shader (2026-10-26).** As first built, each occlusion ray per
+fragment cost about 60 ms at 4K (pipeline harness, dressed figure, real-time orbit): 4 rays took
+the raster from 7.3 to 290 ms and the stream from 57 to 4 frames/s. The cost was the traversal
+from the fragment shader, not the cards' opacity: forcing every hit opaque changed nothing. The same
+rays from a lean compute shader cost 5 ms for the frame. Now:
+
+- **Depth prepass** (`fragmentPrepassMain`): the opaque buckets' final depth, cutouts tested there,
+  and a G-buffer (world position, octahedral geometric normal). The main pass draws those buckets
+  with EQUAL and no depth write, so the early depth test rejects every hidden fragment. A figure's
+  ribbon hair is dozens of layers deep, and with the main shader's `discard` the early test had been
+  off: hidden layers shaded and traced. Blended and transmitting surfaces (a cornea is in both an
+  opaque bucket and the blend one) are left to the blend pass.
+- **Occlusion pass** (`raster_occlusion.slang`): per half-resolution texel, 4 occlusion rays
+  (0.3 m on surfaces, 1 m from the floor where no surface covers it) and 4 shadow rays for each of
+  the first 6 lights the shadow map does not cover; then a 5x5 filter over the texels within 1% of
+  the same distance.
+- **Main pass:** a bilinear, depth-weighted upsample, falling back to the nearest texel in depth
+  (a hair's ribbons are thinner than a texel). Only blended surfaces still trace their own rays,
+  where the pass has nothing for them.
+- **Rays:** a hit's opacity is less what a transmitting surface lets through, as the shadow map
+  takes it. Without that the eye inside its cornea and moisture shell saw only the shell, and went
+  black. A ray's walk through alpha-tested cards stops after 8 of them, or once less than 1/64 gets
+  through.
+- **Hair takes no occlusion:** the rays see its ribbons as solid, where fibres pass most of the
+  light on, so the volume went far too dark and blotchy. The surfaces under it still see the hair.
+
+Measured after: raster 10.3 ms a frame (prepass 0.8, occlusion 5.0, opaque 3.4, blend 0.4), the
+stream at its 57 frames/s cap, and no validation errors over a load, orbit and drags.
 
 - **Unreal:**
   - GTAO: `Shaders/Private/PostProcessAmbientOcclusion.usf`.

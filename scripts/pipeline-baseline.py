@@ -56,7 +56,7 @@ OPTIONAL = {"ptVolumeDiffuseExit": True, "ptCameraMedium": False}  # rtx.ts OPTI
 # list is read on the same frames (measure_all); one that does not run in them costs nothing
 PT_TIMERS = ["Frame", "GltfRenderer::onRender", "Path Trace (RTX)", "Path Trace (RQ)", "DLSS", "GltfRenderer::tonemap",
              "Update animation", "SyncTopLevelAS", "Snapshot prev positions", "GltfRenderer::updateSceneChanges"]
-RASTER_TIMERS = ["Frame", "GltfRenderer::onRender", "Raster", "Update animation", "SyncTopLevelAS", "GltfRenderer::tonemap", "Sorting blend nodes"]
+RASTER_TIMERS = ["Frame", "GltfRenderer::onRender", "Raster", "Raster Prepass", "Raster Occlusion", "Raster Scene", "Render Opaque Only", "Render Blend Only", "Shadow Map", "Update animation", "SyncTopLevelAS", "GltfRenderer::tonemap", "Sorting blend nodes"]
 # --drags: the timers of a deforming frame (renderer.cpp's frame sections); the previous-position
 # snapshot runs under DLSS only, so it is measured in RTX alone
 RASTER_DRAG_TIMERS = ["Frame", "GltfRenderer::onRender", "Live vertex edits", "Live edit reconcile", "Morph or Skin", "AS update", "SyncTopLevelAS"]
@@ -705,7 +705,8 @@ def main():
         native_log = open(out / "native.log", "w", encoding="utf-8")
         t_launch = time.perf_counter()
         proc = subprocess.Popen([str(EXE_COPY), "--headless", "--frames", "0", "--stream", "--streamPort", str(port), "--fvToken", token,
-                                 "--size", str(size[0]), str(size[1]), "--cacheDir", str(cache_dir), "--mcp", "--mcpPort", str(mcp_port)],
+                                 "--size", str(size[0]), str(size[1]), "--cacheDir", str(cache_dir), "--mcp", "--mcpPort", str(mcp_port)]
+                                + os.environ.get("FV_RENDERER_EXTRA_ARGS", "").split(),  # e.g. "--vvl 1" for the validation layers
                                 cwd=str(BIN), stdout=native_log, stderr=subprocess.STDOUT)
         procs.append(proc)
         ps = psutil.Process(proc.pid)
