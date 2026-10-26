@@ -20,27 +20,6 @@ and ask for one look.
 
 ### Eyes
 
-- **The wet films are not one tear interface** — S, exporter plus one shader helper.
-  - **Now:** `lobes.cpp specularLobes` writes glossy weight × reflectivity × 2 as `specularFactor`.
-    On G9 EyeMoisture that is 0.40: F0 about 1% and 40% of Fresnel at grazing. G8.1 stacks
-    EyeMoisture and Cornea (0.59 each) plus a clearcoat at a fixed IOR 1.5, and copies the
-    iris-depth normal map onto both. `getShadowTransmission` ignores `specularFactor` and the
-    clearcoat.
-  - **Physics:** an eye in air has one smooth tear film, F0 2–2.5% and full Fresnel at grazing.
-  - **What you see:**
-    - G9 catchlights are about 2.5× too dim.
-    - G8 shows a milky veil, and the normal map ripples its catchlight.
-  - **Change:**
-    - In `lower.cpp`, a refractive `Kind::eCornea` gets specular 1, the authored IOR if it is in
-      [1.30, 1.40] (else 1.376), no clearcoat, no normal map, and roughness ≤ 0.02.
-    - Exactly one reflecting shell per eye. On G8 the outer moisture reflects and the cornea is
-      index-matched.
-    - Irises and sclera get specular 0 when a shell covers them (`eyeSurfaces`).
-    - Shadow transmission: 1 − (1 − cc·E_coat)(1 − spec·E_spec(ior)), through a helper shared with
-      `computeLobeWeights`.
-  - **Check:**
-    - `test_materials`: one reflecting shell per eye.
-    - `test_bsdf_lobes`: reflection albedo 0.025 ± 0.002 head-on and exact Fresnel at 80°.
 - **Straight-through shadow rays and the BSDF ray both count light behind glass** — M.
   - **Now:** `getShadowTransmission` passes shadow rays through transmissive surfaces
     (`ePtShadowTransmission`, always on). The glass vertex then overwrites `pt.lightPick`, so an
@@ -52,7 +31,8 @@ and ask for one look.
       for MIS: keep `lastSamplePdf` and `lightPick` across it.
     - Carry the summed hit distance for the emitter weight.
     - A rough crossing keeps DIRAC at every depth and stops passing shadow rays.
-    - Replace `lerp(0.65, 1, 1 − r²)` with the shared reflectance helper above.
+    - Replace `lerp(0.65, 1, 1 − r²)` in `getShadowTransmission` with the lobe's reflectance (its
+      specular and clearcoat weights are in since the tear-film change).
   - **Check:** a CPU MIS-sum test for one crossing.
 - **Path regularisation runs in stills too** — S.
   - **Now:** with approximate caustics off, `pathTraceOneBounce` raises every later lobe to
@@ -70,7 +50,7 @@ and ask for one look.
   - **Then:** one refracting shell, with the eye's interior exempt from the front-face medium rule
     and shaded with ior1 = the medium's IOR. Add one-vertex manifold NEE (Hanika 2015) for
     punctual keys later.
-  - **Depends on:** the three items above. Approximate caustics stays off.
+  - **Depends on:** the two items above and the tear film (done). Approximate caustics stays off.
 
 ### Hair
 
