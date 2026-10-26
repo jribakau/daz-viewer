@@ -378,8 +378,9 @@ sky): 0.4913 against 0.4912 before.
   its path tracer. It counts the next fibre's TT twice, so it is biased; measure the extra any-hit cost.
 - **Real-time card hair** (M, after pick 6): `HairBsdf.ush` `HairShading` with
   `KajiyaKayDiffuseAttenuation`, without the lookup tables or dual scattering at first.
-- **Blended hair writes depth for clear texels** (S): `renderBlendOnly`. Two passes instead: alpha-test
-  at about 0.9 with depth writes, then blend without.
+- **Blended hair writes depth for clear texels** — done 2026-10-26 (renderer 63021f9): `renderBlendOnly`
+  draws the blended nodes twice (`RasterBlendPass`), texels of opacity 0.9 or more writing depth, then
+  the rest sorted without. By the material's opacity, not its transmission, so glass keeps writing depth.
 - **A deep opacity map for the sun** (M): `HairStrandsDeepShadowCommon.ush` `ComputeHairCount`.
 
 **Real-time lighting**
@@ -395,13 +396,17 @@ sky): 0.4913 against 0.4912 before.
   in the real-time view it first needs the raster skin to get a transmission lobe, and the shadow
   term to measure thickness instead of zeroing the far side (the traced shadow ray from an ear's
   front meets the ear itself).
-- **Sphere-light size** (S): `BRDF.ush` `SphereMaxNoH`, `ShadingModels.ush` `New_a2` /
-  `EnergyNormalization`, `CapsuleLight.ush` `SphereHorizonCosWrap`, in
-  `_bsdfEvaluatePunctualKhronosCore`. Keep the original alpha in D and multiply by a²/a′²; widening D
-  too dims the highlight twice. Relax the directional cull to `NoL > −sinA`.
-- **PCSS receiver-plane bias and an umbra early-out** (S): `ShadowPercentageCloserFiltering.ush`
-  `DirectionalPCSS`. Take the derivatives at the top of the fragment shaders: `sunShadow` runs in
-  divergent control flow.
+- **Sphere-light size** — done 2026-10-26 (nvshaders 785e676, renderer 63021f9): the raster passes each
+  light's angular size to `bsdfEvaluatePunctualKhronos`, which widens the GGX lobes (and the clearcoat)
+  by Unreal's `New_a2` (`sphereLightAlpha`); the directional cull is `NoL > −sinA`. Without
+  `SphereMaxNoH`'s representative point, D is evaluated at the widened alpha with no a²/a′² factor:
+  the widened D is still normalised, so the highlight keeps its energy (that factor belongs with the
+  representative point, where D keeps the original alpha). `SphereHorizonCosWrap` was not ported.
+- **PCSS receiver-plane bias and an umbra early-out** — done 2026-10-26 (renderer 63021f9):
+  `shadowReceiverSlope` takes d(depth)/d(u, v) from the shadow coordinates' screen derivatives at the
+  top of `fragmentMain` (clamped at 85°); `sunShadow` tilts each blocker-search and PCF tap's
+  comparison by it, and returns 0 when all 16 search taps are blocked. The ground's fragment shader
+  keeps the flat comparison (a plane needs none).
 - **Shadow-fit bounds from the current node matrices** (S): `Scene::getSceneBounds` is cached at load.
   Keep it for the path tracer and compute separate bounds for `fillShadowAndGround`.
 - **Rect lights** (L): builds on improvements.md's "Area lights". LTC in the raster
