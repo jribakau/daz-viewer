@@ -73,14 +73,10 @@ and ask for one look.
     - Hair has its own budget since the fibre change (`ptHairBounces`, `ptHairBouncesDlss`).
     - The clear-glass PSR's `glassCount >= maxDepth` must use the frame's own depth.
   - Still cost rises in bright interiors; measuring needs the harness.
-- **GGX multiple scattering and correlated Smith** — S–M.
-  - **Now:** all lobes are single-scattering, so rough metals lose 5–15% at alpha 0.16–0.5.
-    `ggx_smith_shadow_mask` uses G1·G1, while the raster is height-correlated.
-  - **Change, in order:**
-    1. Height-correlated G2 (the VNDF pdf keeps G1).
-    2. Turquin's compensation as a separate multiplier 1 + F0(1/E − 1). Validate E against the RT
-       lobe up to alpha 1 first, and give the DLSS specular guide the same factor.
-  - **Check:** white metal albedo ≥ 0.97 for alpha 0.1–1.
+- **Multiple scattering in the dielectric lobes** — S, low. Only the metal lobe gets Turquin's
+  compensation (improvements.md); a dielectric's F0 of 0.04 would gain at most 3% of its 4%, and
+  its layering would have to take it from the base. The transmission lobe keeps the uncorrelated
+  Smith (its height-correlated form is a Beta function).
 - **The diffuse exit on thin or dilute media** — S–M. glTF scatter assets only.
   - **Now:** `diffuseExit` has no density or event test, and a non-figure exit albedo can reach 20×.
   - **Change:**
