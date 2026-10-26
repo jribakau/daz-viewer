@@ -7,6 +7,8 @@
   import Slider from './Slider.svelte'
   import { isDefaultUv, isSquare, tileValues, uvOf, uvResetValues, UV_KEYS } from '../lib/textureSlots'
   import type { MaterialItem } from '../lib/native/materials'
+  import Section from './ui/Section.svelte'
+  import Icon from './ui/Icon.svelte'
 
   interface Props {
     item: MaterialItem
@@ -21,8 +23,10 @@
   let square = $state(untrack(() => isSquare(uvOf(item.values))))
 </script>
 
-<div class="section">
-  <h3>Tiling {#if changed}<button class="link" onclick={() => edit(uvResetValues())} title="The maps as the surface came: its own tiling, no offset, no turn">Reset</button>{/if}</h3>
+<Section title="Tiling" id="clothes.tiling">
+  {#snippet actions()}
+    {#if changed}<button class="ghost" onclick={() => edit(uvResetValues())} title="The maps as the surface came: its own tiling, no offset, no turn"><Icon name="reset" size={13} />Reset</button>{/if}
+  {/snippet}
   {#if square}
     <Slider label="Tiles{mark('uvScaleU', 'uvScaleV')}" value={uv.uvScaleU} min={0.1} max={20} step={0.05} unit="×" reset={1} title="How many times the maps repeat, times the surface's own tiling" oninput={(x) => edit(tileValues('u', x, true))} />
   {:else}
@@ -43,7 +47,7 @@
   <Slider label="Offset across{mark('uvOffsetU')}" value={uv.uvOffsetU} min={-1} max={1} step={0.01} reset={0} title="Slides the maps across, in tiles" oninput={(x) => edit({ uvOffsetU: x })} />
   <Slider label="Offset down{mark('uvOffsetV')}" value={uv.uvOffsetV} min={-1} max={1} step={0.01} reset={0} title="Slides the maps down, in tiles" oninput={(x) => edit({ uvOffsetV: x })} />
   <Slider label="Rotation{mark('uvRotation')}" value={uv.uvRotation} min={-180} max={180} step={1} digits={0} unit="°" reset={0} title="Turns the maps counter-clockwise" oninput={(x) => edit({ uvRotation: x })} />
-</div>
+</Section>
 
 <style>
   .small {
@@ -52,13 +56,5 @@
   .square {
     margin: 2px 0 4px;
     color: var(--muted);
-  }
-  .link {
-    float: right;
-    font-size: 11px;
-    background: none;
-    border: none;
-    color: var(--accent, inherit);
-    cursor: pointer;
   }
 </style>

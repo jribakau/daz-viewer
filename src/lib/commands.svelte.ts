@@ -1,0 +1,154 @@
+// Every command the app offers by name: the toolbar's File menu, the keyboard and the command
+// palette (Ctrl+K) all read this one list, so a command's label, shortcut and whether it can run now
+// are said once. A command that can't run now is shown dimmed and its key does nothing.
+
+import { app } from './state/app.svelte'
+import { native } from './state/native.svelte'
+import { openDialog, openSceneDialog, pickArchivesToInstall, saveScene, saveScreenshot } from './actions'
+import {
+  addCamera,
+  addLight,
+  duplicateSelected,
+  lookThrough,
+  newScene,
+  nextCamera,
+  removeSelected,
+  renderMode,
+  setRenderMode,
+  setTransformMode,
+} from './native/sceneActions'
+import { redo, undo, undoHistory } from './undo/history.svelte'
+import { TABS, selectTab, tabAvailable } from './state/tabs.svelte'
+import type { DisplayMode, ViewName } from './options'
+import type { IconName } from './ui/icons'
+import { matches, parseBinding, type Binding } from './ui/keys'
+
+export interface Command {
+  id: string
+  label: string
+  group: 'File' | 'Edit' | 'Add' | 'View' | 'Display' | 'Render' | 'Panels' | 'Help'
+  icon?: IconName
+  /** Its shortcuts, as `keys.ts` reads them; the first is the one menus show. */
+  keys?: string[]
+  /** Shortcuts that work while typing in a field too (the palette's own). */
+  globalKeys?: string[]
+  /** More words the palette finds it by. */
+  keywords?: string
+  /** Whether it can run now. */
+  enabled?: () => boolean
+  run: () => unknown
+}
+
+const hasRenderer = () => !!native.base
+const hasScene = () => native.props.length > 0
+/** A load or a wear is running: clearing, saving or replacing the scene waits for it. */
+const working = () => !!app.busy || !!native.runningJob
+const selected = () => !!native.selectedProp
+/** The move, rotate and scale gizmo shows on a selected prop outside the Pose, Material and Clothes tabs. */
+export const gizmoActive = () => selected() && app.tab !== 'pose' && app.tab !== 'material' && app.tab !== 'clothes'
+
+const look = (name: ViewName) => () => native.cmd('camera.view', { name }).catch(() => {})
+const display = (mode: DisplayMode) => () => app.setView({ display: mode })
+
+const VIEWS: [ViewName, string, string][] = [
+  ['front', 'Front view', '1'],
+  ['back', 'Back view', 'Ctrl+1'],
+  ['right', 'Right view', '3'],
+  ['left', 'Left view', 'Ctrl+3'],
+  ['top', 'Top view', '7'],
+  ['bottom', 'Bottom view', 'Ctrl+7'],
+]
+
+const DISPLAYS: [DisplayMode, string][] = [
+  ['shaded', 'Shaded'],
+  ['clay', 'Clay'],
+  ['wireframe', 'Wireframe'],
+  ['normals', 'Normals'],
+]
+
+export const COMMANDS: readonly Command[] = [
+  // ---- File
+  { id: 'file.new', group: 'File', label: 'New scene', icon: 'file-plus', keys: ['Ctrl+N'], keywords: 'clear empty', enabled: () => hasRenderer() && !working(), run: newScene },
+  { id: 'file.open', group: 'File', label: 'Open…', icon: 'folder', keys: ['Ctrl+O'], keywords: 'add figure model duf gltf glb obj hdr exr fvscene', enabled: () => !app.busy, run: openDialog },
+  { id: 'file.openScene', group: 'File', label: 'Open scene…', icon: 'folder', keywords: 'load fvscene', enabled: () => hasRenderer() && !working(), run: openSceneDialog },
+  { id: 'file.save', group: 'File', label: 'Save scene', icon: 'save', keys: ['Ctrl+Shift+S'], keywords: 'fvscene', enabled: () => hasScene() && !working(), run: () => saveScene() },
+  { id: 'file.saveAs', group: 'File', label: 'Save scene as…', icon: 'save', keywords: 'fvscene copy', enabled: () => hasScene() && !working(), run: () => saveScene({ as: true }) },
+  { id: 'file.saveImage', group: 'File', label: 'Save image', icon: 'image', keys: ['Ctrl+S'], keywords: 'screenshot png frame', enabled: hasRenderer, run: saveScreenshot },
+  { id: 'file.export', group: 'File', label: 'Export…', icon: 'export', keys: ['Ctrl+E'], keywords: 'render image resolution glb turntable sequence', enabled: hasRenderer, run: () => (app.exportOpen = true) },
+  { id: 'file.library', group: 'File', label: 'Library', icon: 'library', keys: ['L'], keywords: 'browse daz products clothing hair poses', run: () => app.openLibrary() },
+  { id: 'file.install', group: 'File', label: 'Install archives…', icon: 'download', keywords: 'zip rar 7z product package', run: pickArchivesToInstall },
+
+  // ---- Edit
+  { id: 'edit.undo', group: 'Edit', label: 'Undo', icon: 'undo', keys: ['Ctrl+Z'], enabled: () => !!undoHistory.undo, run: () => undo() },
+  { id: 'edit.redo', group: 'Edit', label: 'Redo', icon: 'redo', keys: ['Ctrl+Shift+Z', 'Ctrl+Y'], enabled: () => !!undoHistory.redo, run: () => redo() },
+  { id: 'edit.duplicate', group: 'Edit', label: 'Duplicate the selected prop', icon: 'copy', keys: ['Ctrl+D'], enabled: () => selected() && !app.duplicating, run: duplicateSelected },
+  { id: 'edit.remove', group: 'Edit', label: 'Remove the selected prop', icon: 'trash', keys: ['Delete'], keywords: 'delete', enabled: selected, run: removeSelected },
+  { id: 'edit.deselect', group: 'Edit', label: 'Select nothing', keys: ['Escape'], keywords: 'deselect clear selection', run: () => native.cmd('select', { prop: null }, { touch: false }).catch(() => {}) },
+  { id: 'edit.move', group: 'Edit', label: 'Move the selected prop', icon: 'move', keys: ['W'], keywords: 'gizmo translate', enabled: gizmoActive, run: () => setTransformMode('move') },
+  { id: 'edit.rotate', group: 'Edit', label: 'Rotate the selected prop', icon: 'rotate', keys: ['E'], keywords: 'gizmo turn', enabled: gizmoActive, run: () => setTransformMode('rotate') },
+  { id: 'edit.scale', group: 'Edit', label: 'Scale the selected prop', icon: 'scale', keys: ['S'], keywords: 'gizmo size', enabled: gizmoActive, run: () => setTransformMode('scale') },
+
+  // ---- Add
+  { id: 'add.camera', group: 'Add', label: 'Camera from view', icon: 'camera', keywords: 'add shot', enabled: hasRenderer, run: addCamera },
+  { id: 'add.point', group: 'Add', label: 'Point light', icon: 'bulb', keywords: 'add lamp', enabled: hasRenderer, run: () => addLight('point') },
+  { id: 'add.spot', group: 'Add', label: 'Spot light', icon: 'spot', keywords: 'add cone', enabled: hasRenderer, run: () => addLight('spot') },
+  { id: 'add.directional', group: 'Add', label: 'Directional light', icon: 'sun', keywords: 'add sun parallel', enabled: hasRenderer, run: () => addLight('directional') },
+
+  // ---- View
+  { id: 'view.frameAll', group: 'View', label: 'Frame all', icon: 'frame', keys: ['F'], keywords: 'fit zoom scene', enabled: hasRenderer, run: () => native.cmd('camera.frame').catch(() => {}) },
+  { id: 'view.frameSelected', group: 'View', label: 'Frame selected', icon: 'frame', keys: ['Shift+F'], keywords: 'fit zoom selection', enabled: selected, run: () => native.cmd('camera.frame', { selected: true }).catch(() => {}) },
+  ...VIEWS.map(([name, label, key]): Command => ({ id: `view.${name}`, group: 'View', label, keys: [key], keywords: 'camera look', enabled: hasRenderer, run: look(name) })),
+  { id: 'view.threeQuarter', group: 'View', label: 'Three-quarter view', keywords: 'camera look', enabled: hasRenderer, run: look('threeQuarter') },
+  { id: 'view.nextCamera', group: 'View', label: 'Look through the next camera', icon: 'camera', keys: ['0'], keywords: 'cycle cameras', enabled: hasRenderer, run: nextCamera },
+  { id: 'view.free', group: 'View', label: 'Back to the free view', icon: 'viewfinder', keys: ['Numpad5'], keywords: 'perspective camera', enabled: () => !!native.viewCamera, run: () => lookThrough(null) },
+
+  // ---- Display
+  ...DISPLAYS.map(([mode, label]): Command => ({ id: `display.${mode}`, group: 'Display', label: `${label} display`, keywords: 'shading mode', run: display(mode) })),
+  { id: 'display.grid', group: 'Display', label: 'Show or hide the grid', icon: 'grid', keys: ['G'], keywords: 'floor toggle', run: () => app.setView({ grid: !app.settings.view.grid }) },
+  { id: 'display.helpers', group: 'Display', label: 'Show or hide camera and light markers', keywords: 'helpers toggle', run: () => app.setView({ helpers: !app.settings.view.helpers }) },
+  { id: 'display.gizmo', group: 'Display', label: 'Show or hide the axis gizmo', keywords: 'toggle orientation', run: () => app.setView({ gizmo: !app.settings.view.gizmo }) },
+  { id: 'display.stats', group: 'Display', label: 'Show or hide performance stats', keywords: 'fps gpu toggle', run: () => app.setView({ stats: !app.settings.view.stats }) },
+
+  // ---- Render
+  { id: 'render.toggle', group: 'Render', label: 'Switch between Real-time and RTX', keys: ['R'], keywords: 'path tracer raster mode', enabled: hasRenderer, run: () => setRenderMode(renderMode() === 'rtx' ? 'raster' : 'rtx') },
+  { id: 'render.raster', group: 'Render', label: 'Real-time', icon: 'bolt', keywords: 'raster preview mode', enabled: hasRenderer, run: () => setRenderMode('raster') },
+  { id: 'render.rtx', group: 'Render', label: 'RTX', icon: 'sparkles', keywords: 'path tracer dlss mode', enabled: hasRenderer, run: () => setRenderMode('rtx') },
+
+  // ---- Panels
+  ...TABS.map((t): Command => ({ id: `panel.${t.id}`, group: 'Panels', label: `${t.label} tab`, icon: t.icon, keywords: `go to panel ${t.title}`, enabled: () => tabAvailable(t.id), run: () => selectTab(t.id) })),
+
+  // ---- Help
+  { id: 'help.commands', group: 'Help', label: 'Commands and keyboard shortcuts', icon: 'keyboard', keys: ['Ctrl+K', '?', 'F1'], globalKeys: ['Ctrl+K', 'F1'], keywords: 'palette help keys', run: () => (app.paletteOpen = !app.paletteOpen) },
+]
+
+export const commandById = (id: string) => COMMANDS.find((c) => c.id === id)
+
+export const canRun = (c: Command) => !c.enabled || c.enabled()
+
+/** Runs a command if it can run now. */
+export function runCommand(c: Command) {
+  if (canRun(c)) void c.run()
+}
+
+// every binding parsed once, in the list's order: the first command a press matches takes it
+const BINDINGS: { c: Command; b: Binding; global: boolean }[] = COMMANDS.flatMap((c) => (c.keys ?? []).map((k) => ({ c, b: parseBinding(k), global: !!c.globalKeys?.includes(k) })))
+
+/** Whether a key went to a field being typed in, where only the global shortcuts act. */
+const isField = (target: EventTarget | null) => /^(INPUT|SELECT|TEXTAREA)$/.test((target as Element | null)?.tagName ?? '')
+
+/** A key pressed in the window: runs the command it is the shortcut of. */
+export function handleKey(e: KeyboardEvent) {
+  // the export dialog and the library own the keyboard while open (the Library's Escape is its own)
+  if (app.exportOpen || app.libraryOpen) return
+  // the palette takes the keyboard too: its own keys work, the rest wait until it closes
+  if (app.paletteOpen && e.key === 'Escape') {
+    e.preventDefault()
+    app.paletteOpen = false
+    return
+  }
+  const typing = isField(e.target) || app.paletteOpen
+  const hit = BINDINGS.find((x) => (x.global || !typing) && matches(x.b, e))
+  if (!hit) return
+  e.preventDefault()
+  runCommand(hit.c)
+}

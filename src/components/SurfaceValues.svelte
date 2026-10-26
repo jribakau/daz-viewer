@@ -9,6 +9,16 @@
   import { LIGHT_SWATCHES } from '../lib/color'
   import { LOOKS, lookOf, lookValues } from '../lib/materialLooks'
   import type { MaterialItem } from '../lib/native/materials'
+  import Section from './ui/Section.svelte'
+  import SelectField from './ui/SelectField.svelte'
+  import Switch from './ui/Switch.svelte'
+  import Icon from './ui/Icon.svelte'
+
+  const ALPHA = [
+    { value: 'opaque', label: 'Opaque' },
+    { value: 'cutout', label: 'Cutout' },
+    { value: 'blend', label: 'Blend (hashed)' },
+  ]
 
   interface Props {
     item: MaterialItem
@@ -26,8 +36,10 @@
   const sheen = $derived(v.sheenColor ?? null)
 </script>
 
-<div class="section">
-  <h3>Surface {#if reset}<button class="link" onclick={reset.run}>{reset.label}</button>{/if}</h3>
+<Section title="Surface" id="material.surface">
+  {#snippet actions()}
+    {#if reset}<button class="ghost" onclick={reset.run}><Icon name="reset" size={13} />{reset.label}</button>{/if}
+  {/snippet}
   {#if stuff}
     <div class="looks" role="group" aria-label="Look">
       {#each LOOKS as l (l.key)}
@@ -45,24 +57,11 @@
     <Slider label="Bump strength" value={v.bumpStrength} max={2} oninput={() => {}} onchange={(x) => edit({ bumpStrength: x })} title="Baked into the normal map: applied when you let go" />
   {/if}
   <Slider label="Opacity" value={v.opacity} oninput={(x) => edit({ opacity: x })} />
-  <label class="field"
-    ><span>Alpha mode</span>
-    <select value={v.alphaMode} onchange={(e) => edit({ alphaMode: e.currentTarget.value })}>
-      <option value="opaque">Opaque</option>
-      <option value="cutout">Cutout</option>
-      <option value="blend">Blend (hashed)</option>
-    </select>
-    <span></span>
-  </label>
-  <label class="field"
-    ><span>Double sided</span>
-    <input type="checkbox" checked={v.doubleSided} onchange={(e) => edit({ doubleSided: e.currentTarget.checked })} />
-    <span></span>
-  </label>
-</div>
+  <SelectField label="Alpha mode" value={v.alphaMode} options={ALPHA} onchange={(a) => edit({ alphaMode: a })} />
+  <Switch label="Double sided" checked={v.doubleSided} onchange={(on) => edit({ doubleSided: on })} />
+</Section>
 
-<div class="section">
-  <h3>Physical</h3>
+<Section title="Physical" id="material.physical">
   <Slider label="Specular" value={v.specular} oninput={(x) => edit({ specular: x })} />
   <Slider label="Clearcoat" value={v.clearcoat} oninput={(x) => edit({ clearcoat: x })} />
   {#if v.clearcoat > 0}
@@ -86,12 +85,9 @@
   {#if item.translucency}
     <p class="muted small">Translucency {item.translucency.toFixed(2)}: the path tracer scatters light under the skin; Real-time shows plain skin.</p>
   {/if}
-</div>
+</Section>
 
 <style>
-  .field select {
-    width: auto;
-  }
   .small {
     font-size: 11px;
     margin: 6px 0;
@@ -107,22 +103,12 @@
     font-size: 11px;
   }
   .looks button.on {
-    border-color: var(--accent-2);
-  }
-  .link {
-    float: right;
-    font-size: 11px;
-    background: none;
-    border: none;
-    color: var(--accent, inherit);
-    cursor: pointer;
+    background: var(--accent-soft);
+    border-color: var(--accent-line);
+    color: var(--text);
   }
   .end {
     justify-content: flex-end;
     margin: 0 0 4px;
-  }
-  .end .link {
-    float: none;
-    padding: 0;
   }
 </style>

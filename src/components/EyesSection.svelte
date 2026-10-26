@@ -17,6 +17,8 @@
   import ColorPicker from './ColorPicker.svelte'
   import PresetChooser from './PresetChooser.svelte'
   import Slider from './Slider.svelte'
+  import Section from './ui/Section.svelte'
+  import Icon from './ui/Icon.svelte'
 
   interface Props {
     prop: PropInfo
@@ -57,8 +59,10 @@
   const BAKED = 'Baked into the eye texture: applied when you let go'
 </script>
 
-<div class="section eyes">
-  <h3>Eyes {#if coloured}<button class="link" onclick={resetColours} disabled={!ready} title="Back to the colours the eyes came with">Reset colours</button>{/if}</h3>
+<Section title="Eyes" id="material.eyes">
+  {#snippet actions()}
+    {#if coloured}<button class="ghost" onclick={resetColours} disabled={!ready} title="Back to the colours the eyes came with"><Icon name="reset" size={13} />Reset colours</button>{/if}
+  {/snippet}
 
   <PresetChooser
     id="eyes"
@@ -96,15 +100,5 @@
       <ColorPicker label="Sclera" value={scleraColor} start="#ffffff" swatches={SCLERA_SWATCHES} swatchesLabel="Whites" disabled={!ready} oninput={setSclera} />
     {/if}
   {/if}
-</div>
+</Section>
 
-<style>
-  .link {
-    float: right;
-    font-size: 11px;
-    background: none;
-    border: none;
-    color: var(--accent, inherit);
-    cursor: pointer;
-  }
-</style>

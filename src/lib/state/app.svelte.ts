@@ -39,6 +39,8 @@ class AppState {
   raster = $state<RasterOptions>({ ...defaultRaster })
   libraryOpen = $state(false)
   exportOpen = $state(false)
+  /** The command palette (Ctrl+K), which also lists the keyboard shortcuts. */
+  paletteOpen = $state(false)
   /** The scene file the scene was opened from or last saved to; Save scene writes there again. */
   scenePath = $state<string | null>(null)
   /** A duplicate is loading (a figure loads again): Duplicate and Ctrl+D wait for it. */

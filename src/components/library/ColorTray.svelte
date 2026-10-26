@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../ui/Icon.svelte'
   import type { Item, Variant } from '../../lib/libraryProducts'
 
   // Every color of one piece, under its card's row: the "+N" a card shows opens it. A click
@@ -21,7 +22,7 @@
     <b>{item.name}</b>
     <span class="muted">{item.variants.length.toLocaleString()} colors</span>
     <div class="grow"></div>
-    <button class="ghost" onclick={onclose} aria-label="Close colors">✕</button>
+    <button class="ghost icon" onclick={onclose} aria-label="Close colors"><Icon name="close" size={14} /></button>
   </div>
   <div class="list">
     {#each item.variants as variant (variant.key)}

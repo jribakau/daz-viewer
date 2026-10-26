@@ -17,6 +17,8 @@
   import ColorPicker from './ColorPicker.svelte'
   import EyeGrid from './EyeGrid.svelte'
   import Slider from './Slider.svelte'
+  import Section from './ui/Section.svelte'
+  import Icon from './ui/Icon.svelte'
 
   interface Props {
     prop: PropInfo
@@ -69,36 +71,32 @@
   const BAKED = 'Baked into its texture: applied when you let go'
 </script>
 
-<div class="section worn">
-  <h3>
-    {kind} <span class="muted name" title={label}>· {label}</span>
-    {#if tint !== null}<button class="link" onclick={() => set({ recolor: null, recolorStrength: null })} title="Back to the colour of the preset on it">Reset tint</button>{/if}
-  </h3>
+<Section title="{kind} · {label}" id="material.worn.{hair ? 'hair' : 'item'}">
+  {#snippet actions()}
+    {#if tint !== null}<button class="ghost" onclick={() => set({ recolor: null, recolorStrength: null })} title="Back to the colour of the preset on it"><Icon name="reset" size={13} />Reset tint</button>{/if}
+  {/snippet}
+  <div class="worn">
+    {#if tiles.length}
+      <p class="muted small now">Colour: <b>{nowName}</b></p>
+      <EyeGrid fitting={groups} unmarked={[]} current={nowKey} {busy} ownThumb={hit?.item?.thumb ?? null} ownLabel="As worn" ownHint="The colour {label} was worn with" onpick={choose} />
+    {:else if reading}
+      <p class="muted small">Reading the library…</p>
+    {:else}
+      <p class="muted small">No colour presets for {label} in the library: the tint below colours it.</p>
+    {/if}
 
-  {#if tiles.length}
-    <p class="muted small now">Colour: <b>{nowName}</b></p>
-    <EyeGrid fitting={groups} unmarked={[]} current={nowKey} {busy} ownThumb={hit?.item?.thumb ?? null} ownLabel="As worn" ownHint="The colour {label} was worn with" onpick={choose} />
-  {:else if reading}
-    <p class="muted small">Reading the library…</p>
-  {:else}
-    <p class="muted small">No colour presets for {label} in the library: the tint below colours it.</p>
-  {/if}
-
-  {#if hair}
-    <ColorPicker label="Tint" value={tint} start="#6a4a33" swatches={HAIR_SWATCHES} swatchesLabel="Hair colours" title={BAKED} onchange={(c) => set({ recolor: c })} />
-  {:else}
-    <ColorPicker label="Tint" value={tint} start="#808080" title={BAKED} onchange={(c) => set({ recolor: c })} />
-  {/if}
-  {#if tint !== null}
-    <Slider label="Strength" value={strength} reset={1} title={BAKED} oninput={() => {}} onchange={(x) => set({ recolorStrength: x })} />
-  {/if}
-</div>
+    {#if hair}
+      <ColorPicker label="Tint" value={tint} start="#6a4a33" swatches={HAIR_SWATCHES} swatchesLabel="Hair colours" title={BAKED} onchange={(c) => set({ recolor: c })} />
+    {:else}
+      <ColorPicker label="Tint" value={tint} start="#808080" title={BAKED} onchange={(c) => set({ recolor: c })} />
+    {/if}
+    {#if tint !== null}
+      <Slider label="Strength" value={strength} reset={1} title={BAKED} oninput={() => {}} onchange={(x) => set({ recolorStrength: x })} />
+    {/if}
+  </div>
+</Section>
 
 <style>
-  .name {
-    font-weight: 400;
-  }
-
   .now {
     margin: 0 0 6px;
   }
@@ -109,14 +107,5 @@
 
   .worn :global(.box) {
     margin-bottom: 8px;
-  }
-
-  .link {
-    float: right;
-    font-size: 11px;
-    background: none;
-    border: none;
-    color: var(--accent, inherit);
-    cursor: pointer;
   }
 </style>

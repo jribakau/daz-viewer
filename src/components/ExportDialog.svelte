@@ -6,6 +6,7 @@
   import { exportModel, exportNativeImage, exportSequence, type SequenceKind } from '../lib/actions'
   import { clipTimes } from '../lib/sequence'
   import { trapFocus } from '../lib/trapFocus'
+  import Icon from './ui/Icon.svelte'
 
   type Tab = 'image' | 'model'
   let tab = $state<Tab>('image')
@@ -181,13 +182,14 @@
 <div class="backdrop" role="presentation" onclick={(e) => e.target === e.currentTarget && close()}>
   <div class="panel" role="dialog" aria-modal="true" aria-label="Export" tabindex="-1" use:trapFocus={{ initial: 'button.primary' }}>
     <header class="row">
+      <span class="badge-icon"><Icon name="export" size={16} /></span>
       <h2>Export</h2>
-      <div class="tabs" role="tablist">
-        <button role="tab" aria-selected={tab === 'image'} class:on={tab === 'image'} onclick={() => (tab = 'image')} disabled={running}>Image</button>
-        <button role="tab" aria-selected={tab === 'model'} class:on={tab === 'model'} onclick={() => (tab = 'model')} disabled={running}>Model</button>
+      <div class="seg tabs" role="tablist">
+        <button role="tab" aria-selected={tab === 'image'} class:on={tab === 'image'} onclick={() => (tab = 'image')} disabled={running}><Icon name="image" size={13} />Image</button>
+        <button role="tab" aria-selected={tab === 'model'} class:on={tab === 'model'} onclick={() => (tab = 'model')} disabled={running}><Icon name="cube" size={13} />Model</button>
       </div>
       <div class="grow"></div>
-      <button class="ghost" onclick={close} disabled={running} aria-label="Close">✕</button>
+      <button class="ghost icon" onclick={close} disabled={running} aria-label="Close"><Icon name="close" size={15} /></button>
     </header>
 
     {#if tab === 'image'}
@@ -198,7 +200,6 @@
               {#each PRESETS as p (p.label)}<option value={p.label}>{p.label}</option>{/each}
               {#if preset === 'Custom'}<option value="Custom">Custom</option>{/if}
             </select>
-            <span></span>
           </label>
           <div class="field">
             <span>Width × height</span>
@@ -214,7 +215,6 @@
             <select bind:value={format} disabled={running}>
               {#each FORMATS as f (f.id)}<option value={f.id}>{f.label}</option>{/each}
             </select>
-            <span></span>
           </label>
           <label class="field">
             <span>Render</span>
@@ -223,7 +223,6 @@
               <option value="turntable" disabled={lookingThrough}>Turntable{lookingThrough ? ' (free view only)' : ''}</option>
               <option value="clip" disabled={!clip}>Clip sequence{clip ? '' : ' (no clip)'}</option>
             </select>
-            <span></span>
           </label>
           {#if what === 'turntable'}
             <label class="field" title="Views around the camera's target, turning about the vertical; the first is the view now">
@@ -231,7 +230,6 @@
               <select value={String(turnFrames)} onchange={(e) => (turnFrames = Number(e.currentTarget.value))} disabled={running}>
                 {#each TURN_FRAMES as n (n)}<option value={String(n)}>{n} ({(360 / n).toFixed(0)}° apart)</option>{/each}
               </select>
-              <span></span>
             </label>
           {:else if what === 'clip' && clip}
             <label class="field" title="Frames of the clip playing in the Anim tab, from its start">
@@ -239,7 +237,6 @@
               <select value={String(clipFps)} onchange={(e) => (clipFps = Number(e.currentTarget.value))} disabled={running}>
                 {#each CLIP_FPS as f (f)}<option value={String(f)}>{f} fps</option>{/each}
               </select>
-              <span></span>
             </label>
           {/if}
 
@@ -252,14 +249,14 @@
           {#if memory?.over}<p class="warn small">This size needs about {memory.needGB.toFixed(1)} GB more of GPU memory and {memory.freeGB.toFixed(1)} GB is free: the renderer will refuse it. Free memory (a smaller viewport, fewer figures) or pick a smaller size.</p>{/if}
 
           {#if running}
-            <div class="progress">
-              <span class="muted small">{label}…</span>
+            <div class="progress row">
+              <span class="spinner"></span><span class="small">{label}…</span>
             </div>
           {/if}
 
           <div class="actions">
             <button onclick={close} title={running ? 'Stop the render; nothing is saved' : undefined}>Cancel</button>
-            <button class="primary" onclick={renderImage} disabled={!native.base || running || (what === 'turntable' && lookingThrough) || (what === 'clip' && !clip)}>{what === 'image' ? 'Render and save…' : `Render ${sequenceFrames} frames…`}</button>
+            <button class="primary" onclick={renderImage} disabled={!native.base || running || (what === 'turntable' && lookingThrough) || (what === 'clip' && !clip)}><Icon name="image" size={14} />{what === 'image' ? 'Render and save…' : `Render ${sequenceFrames} frames…`}</button>
           </div>
       </div>
     {:else}
@@ -273,7 +270,7 @@
           <div class="actions">
             <button onclick={close}>Cancel</button>
             <button onclick={saveScene} disabled={!!app.busy} title="Every figure, model, camera and light in one GLB, as the renderer has them">Export the whole scene…</button>
-            <button class="primary" onclick={saveModel} disabled={!!app.busy}>Export GLB…</button>
+            <button class="primary" onclick={saveModel} disabled={!!app.busy}><Icon name="export" size={14} />Export GLB…</button>
           </div>
         {:else if native.props.length}
           <p class="muted">Select a figure or a model to export it on its own, or export everything in the scene.</p>
@@ -291,21 +288,17 @@
 
 <style>
   .backdrop {
-    position: fixed;
-    inset: 0;
-    background: rgb(0 0 0 / 0.45);
-    display: grid;
-    place-items: center;
     z-index: 40;
   }
 
   .panel {
-    width: min(520px, 94vw);
+    width: min(540px, 94vw);
     background: var(--panel);
-    border: 1px solid var(--line);
-    border-radius: 10px;
+    border: 1px solid var(--line-2);
+    border-radius: 14px;
     overflow: hidden;
-    box-shadow: 0 20px 60px rgb(0 0 0 / 0.5);
+    box-shadow: var(--shadow-2);
+    animation: rise-in 0.16s var(--ease);
   }
 
   /* focused only to hold the keyboard when nothing in it can take the focus */
@@ -314,38 +307,32 @@
   }
 
   header {
-    padding: 10px 14px;
+    padding: 12px 14px 12px 16px;
     border-bottom: 1px solid var(--line);
+  }
+
+  .badge-icon {
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    color: var(--accent);
+    background: var(--accent-soft);
   }
 
   h2 {
     font-size: 15px;
-    margin: 0 8px 0 0;
-  }
-
-  .grow {
-    flex: 1;
+    font-weight: 600;
+    margin: 0 10px 0 0;
   }
 
   .tabs {
-    display: flex;
-    gap: 2px;
-  }
-
-  .tabs button {
-    background: transparent;
-    border-color: transparent;
-    color: var(--muted);
-  }
-
-  .tabs button.on {
-    color: var(--text);
-    background: var(--panel-2);
-    border-color: var(--line);
+    width: 200px;
   }
 
   .body {
-    padding: 12px 16px 16px;
+    padding: 14px 18px 18px;
     display: grid;
     gap: 4px;
   }
@@ -355,12 +342,12 @@
     line-height: 1.5;
   }
 
-  .small {
-    font-size: 11.5px;
+  .field > select {
+    grid-column: 2 / 4;
   }
 
-  .warn {
-    color: var(--warn);
+  .small {
+    font-size: 11.5px;
   }
 
   .dims input {
@@ -377,15 +364,18 @@
   }
 
   .progress {
-    display: grid;
-    gap: 6px;
     margin-top: 6px;
+    padding: 8px 10px;
+    border-radius: var(--radius);
+    background: var(--accent-soft);
   }
 
   .actions {
     display: flex;
     justify-content: flex-end;
     gap: 8px;
-    margin-top: 10px;
+    margin-top: 14px;
+    padding-top: 14px;
+    border-top: 1px solid var(--line);
   }
 </style>

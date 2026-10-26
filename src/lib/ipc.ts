@@ -69,6 +69,10 @@ export interface Settings {
   textureCacheGb: number
   /** A folder for the texture cache instead of beside the library; read when the app starts. */
   textureCacheDir: string | null
+  /** The sidebar's tab the app opens on: the one in use when it closed. */
+  sidebarTab: string
+  /** Panel sections not as they start: the ids of those folded shut ("light.sun"), "+id" for one that starts shut and was opened (folds.ts). */
+  folded: string[]
 }
 
 export const SETTINGS_VERSION = 6
@@ -117,6 +121,8 @@ export const defaultSettings: Settings = {
   compressInstalls: true,
   textureCacheGb: 20,
   textureCacheDir: null,
+  sidebarTab: 'scene',
+  folded: [],
 }
 
 /**

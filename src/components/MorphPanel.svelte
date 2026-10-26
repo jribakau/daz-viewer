@@ -8,6 +8,7 @@
   import Slider from './Slider.svelte'
   import PanelTarget from './PanelTarget.svelte'
   import { frameBatch } from '../lib/frameBatch'
+  import Icon from './ui/Icon.svelte'
 
   // What the list and the sliders talk to: the renderer's morphs topic.
   interface MorphSource {
@@ -157,7 +158,6 @@
 <div bind:this={host}>
   {#if !source}
     <PanelTarget id={null} kinds={['figure']} />
-    <PanelTarget id={null} kinds={['figure']} />
     <div class="empty">No figure selected.<br /><span class="muted">Select a DAZ figure in the Scene tab or the viewport.</span></div>
   {:else if total.all === 0}
     <div class="empty">This model has no morph dials.</div>
@@ -171,16 +171,16 @@
         {/each}
       </div>
       <div class="row between">
-        <label class="row muted"><input type="checkbox" bind:checked={morphUi.onlyActive} /> Active only ({total.active})</label>
+        <label class="row muted small only"><input type="checkbox" class="switch" bind:checked={morphUi.onlyActive} /> Changed only <span class="tally">{total.active}</span></label>
         <button
-          class="ghost"
+          class="ghost reset"
           disabled={total.active === 0}
           title="Every dial back to 0, the character's own shape included: the base figure (Ctrl+Z brings it back)"
           onclick={() => {
             pending.discard()
             source?.resetAll()
             tick++
-          }}>Reset all</button
+          }}><Icon name="reset" size={13} />Reset all</button
         >
       </div>
     </div>
@@ -196,7 +196,7 @@
                 class:on={starred.has(row.ch.name)}
                 aria-pressed={starred.has(row.ch.name)}
                 title={starred.has(row.ch.name) ? 'Remove from favourites' : 'Add to favourites'}
-                onclick={() => star(row.ch.name)}>{starred.has(row.ch.name) ? '★' : '☆'}</button
+                onclick={() => star(row.ch.name)}><Icon name="star" size={13} fill={starred.has(row.ch.name)} /></button
               >
               <Slider label={row.ch.label} title={titleOf(row.ch.name, row.ch.label)} value={row.ch.value} min={row.ch.min} max={row.ch.max} reset={0} oninput={(v) => set(row.ch.name, v)} />
             </div>
@@ -220,14 +220,15 @@
   .sticky {
     position: sticky;
     top: 0;
-    background: var(--panel);
+    background: rgb(21 24 28 / 0.94);
+    backdrop-filter: blur(8px);
     z-index: 2;
   }
 
   /* every row is ROW tall (set inline): the window is arithmetic. A slider's label never wraps (app.css). */
   .vrow {
     box-sizing: border-box;
-    padding: 0 12px;
+    padding: 0 14px 0 8px;
     display: flex;
     flex-direction: column;
     justify-content: center;
@@ -249,17 +250,36 @@
   }
 
   .star {
-    padding: 0 4px;
+    width: 22px;
+    min-height: 22px;
+    padding: 0;
+    color: var(--faint);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .star:hover:not(:disabled) {
     color: var(--muted);
-    line-height: 1;
   }
 
   .star.on {
-    color: var(--accent);
+    color: var(--warn);
+  }
+
+  .only {
+    gap: 6px;
+    cursor: pointer;
+  }
+
+  .reset {
+    min-height: 24px;
+    padding: 1px 8px;
+    font-size: 12px;
   }
 
   .vrow h3 {
-    margin: 0;
+    margin: 0 0 0 6px;
     font-size: 11px;
     font-weight: 600;
     letter-spacing: 0.06em;

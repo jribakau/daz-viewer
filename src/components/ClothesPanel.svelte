@@ -24,6 +24,8 @@
   import GarmentMaps from './GarmentMaps.svelte'
   import GarmentTiling from './GarmentTiling.svelte'
   import GarmentFabric from './GarmentFabric.svelte'
+  import Section from './ui/Section.svelte'
+  import Icon from './ui/Icon.svelte'
 
   interface Selection {
     prop?: string | null
@@ -133,52 +135,54 @@
   {#if !list.length}
     <div class="empty">{prop.name} wears no clothes.</div>
   {:else}
-    <div class="section">
-      <h3>Garments</h3>
+    <Section title="Garments" count={list.length}>
+      {#snippet actions()}
+        {#if garment && garmentChanged}<button class="ghost" onclick={resetGarment} title="Every surface of {garment.label} as it was worn: values, maps, tiling and fabric"><Icon name="reset" size={13} />Reset garment</button>{/if}
+      {/snippet}
       <ul class="garments" aria-label="Garments">
         {#each list as g (g.key)}
           <li>
             <button class:on={garment?.key === g.key} aria-pressed={garment?.key === g.key} title={g.rel || 'From the scene file'} onclick={() => ((chosen = g.key), (picked = null))}>
+              <Icon name="shirt" size={13} />
               <span class="name" class:hidden={!g.visible}>{g.label}</span>
               {#if g.kind !== 'Clothing'}<small class="muted">{g.kind}</small>{/if}
-              {#if edited(g.key)}<span class="mark" title="Changed">•</span>{/if}
+              {#if edited(g.key)}<span class="edit-mark" title="Changed"></span>{/if}
             </button>
           </li>
         {/each}
       </ul>
       {#if !garment}
-        <p class="muted small">Pick a garment, or click it on {prop.name} in the viewport.</p>
+        <p class="hint">Pick a garment, or click it on {prop.name} in the viewport.</p>
       {/if}
-    </div>
+    </Section>
 
     {#if garment}
       {#key garment.key}
         {#if !surfaces.length}
           <div class="empty">{garment.label} has no surfaces to edit.</div>
         {:else}
-          <div class="section">
-            <h3>Surface</h3>
+          <Section title="Surface" count={surfaces.length > 1 ? surfaces.length : undefined}>
             {#if surfaces.length > 1}
-              <select value={surface} onchange={(e) => (picked = e.currentTarget.value)}>
+              <select class="pick" value={surface} onchange={(e) => (picked = e.currentTarget.value)} aria-label="Surface">
                 {#each surfaces as id (id)}
                   <option value={id}>{labelOf(id)}{items[id]?.edited.length ? ' •' : ''}</option>
                 {/each}
               </select>
-              <div class="scope" role="radiogroup" aria-label="Apply edits to">
-                <label><input type="radio" bind:group={scope} value="surface" /> This surface</label>
-                <label><input type="radio" bind:group={scope} value="garment" /> All {surfaces.length} surfaces</label>
+              <div class="seg scope" role="radiogroup" aria-label="Apply edits to">
+                <button role="radio" aria-checked={scope === 'surface'} class:on={scope === 'surface'} onclick={() => (scope = 'surface')}>This surface</button>
+                <button role="radio" aria-checked={scope === 'garment'} class:on={scope === 'garment'} onclick={() => (scope = 'garment')} title={surfaces.map(labelOf).join(', ')}>All {surfaces.length} surfaces</button>
               </div>
               {#if scoped && current}
-                <p class="muted small" title={surfaces.map(labelOf).join(', ')}>Showing {current.name}'s values; a change applies to all {surfaces.length} surfaces.</p>
+                <p class="hint">Showing {current.name}'s values; a change applies to all {surfaces.length} surfaces.</p>
               {/if}
             {:else if current}
-              <p class="muted small">{labelOf(surface!)}</p>
+              <p class="hint">{labelOf(surface!)}</p>
             {/if}
-            <div class="seg sub" role="group" aria-label="Show">
-              <button class:on={sub === 'material'} aria-pressed={sub === 'material'} onclick={() => (sub = 'material')}>Material</button>
-              <button class:on={sub === 'textures'} aria-pressed={sub === 'textures'} onclick={() => (sub = 'textures')}>Textures</button>
+            <div class="seg sub" role="tablist" aria-label="Show">
+              <button role="tab" aria-selected={sub === 'material'} class:on={sub === 'material'} onclick={() => (sub = 'material')}><Icon name="sphere" size={13} />Material</button>
+              <button role="tab" aria-selected={sub === 'textures'} class:on={sub === 'textures'} onclick={() => (sub = 'textures')}><Icon name="image" size={13} />Textures</button>
             </div>
-          </div>
+          </Section>
 
           {#if current}
             {#if sub === 'material'}
@@ -188,18 +192,13 @@
               {/key}
             {:else}
               {#key surface}
-                <div class="section">
-                  <h3>Maps</h3>
+                <Section title="Maps" id="clothes.maps">
                   <GarmentMaps prop={figure} item={current} {targets} />
-                </div>
+                </Section>
                 <GarmentTiling item={current} {edit} />
                 <GarmentFabric item={current} {edit} />
               {/key}
             {/if}
-          {/if}
-
-          {#if garmentChanged}
-            <div class="section"><button onclick={resetGarment} title="Every surface of {garment.label} as it was worn: values, maps, tiling and fabric">Reset garment</button></div>
           {/if}
         {/if}
       {/key}
@@ -208,63 +207,69 @@
 {/if}
 
 <style>
-  select {
+  .pick {
     width: 100%;
   }
-  .small {
-    font-size: 11px;
-    margin: 6px 0;
-  }
+
   .garments {
     list-style: none;
-    margin: 0;
+    margin: 0 -6px;
     padding: 0;
     display: grid;
-    gap: 2px;
+    gap: 1px;
     max-height: 220px;
     overflow-y: auto;
   }
+
   .garments button {
     display: flex;
-    align-items: baseline;
-    gap: 6px;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 8px;
     width: 100%;
     text-align: left;
     background: transparent;
     border-color: transparent;
     padding: 4px 8px;
+    color: var(--muted);
   }
-  .garments button:hover {
+
+  .garments button:hover:not(:disabled) {
     background: var(--panel-2);
+    border-color: transparent;
   }
+
   .garments button.on {
-    background: rgb(77 163 255 / 0.12);
-    border-color: var(--accent-2);
+    background: var(--accent-soft);
+    border-color: var(--accent-line);
   }
+
+  .garments button.on :global(.icon) {
+    color: var(--accent);
+  }
+
   .name {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
     min-width: 0;
+    color: var(--text);
   }
+
   .name.hidden {
     color: var(--muted);
     font-style: italic;
   }
-  .mark {
+
+  .edit-mark {
     margin-left: auto;
-    color: var(--accent);
   }
+
   .scope {
-    display: flex;
-    gap: 12px;
-    font-size: 12px;
-    margin-top: 6px;
+    margin-top: 8px;
   }
+
   .sub {
     margin-top: 10px;
-  }
-  .sub > button {
-    flex: 1;
   }
 </style>

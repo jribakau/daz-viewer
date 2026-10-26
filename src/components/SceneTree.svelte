@@ -5,6 +5,9 @@
   import { native } from '../lib/state/native.svelte'
   import PropList from './PropList.svelte'
   import PropInspector from './PropInspector.svelte'
+  import Section from './ui/Section.svelte'
+  import Icon from './ui/Icon.svelte'
+  import type { IconName } from '../lib/ui/icons'
 
   interface SceneNode {
     name: string
@@ -20,7 +23,6 @@
 
   let filter = $state('')
   let showBones = $state(false)
-  let open = $state(false)
 
   const selection = $derived(native.topics.selection as Selection | undefined)
   const prop = $derived(native.prop(native.selectedProp))
@@ -36,7 +38,7 @@
       .sort((a, b) => a.node.order - b.node.order)
   })
 
-  const icons: Record<string, string> = { skinned: '◆', mesh: '▲', bone: '·', group: '▸', camera: '◎', light: '✦' }
+  const icons: Record<string, IconName> = { skinned: 'figure', mesh: 'cube', bone: 'pose', group: 'layers', camera: 'camera', light: 'bulb' }
 
   function select(id: number) {
     if (!prop) return
@@ -51,89 +53,98 @@
     <PropInspector {prop} />
   {/key}
   {#if nodes && Object.keys(nodes).length}
-    <div class="section">
-      <div class="row head">
-        <button class="ghost fold" onclick={() => (open = !open)} aria-expanded={open}><h3>{open ? '▾' : '▸'} Nodes <small class="muted">{Object.keys(nodes).length}</small></h3></button>
-        {#if open && prop.kind === 'figure'}
-          <label class="row muted"><input type="checkbox" bind:checked={showBones} /> Bones</label>
+    <Section title="Nodes" id="scene.nodes" closed count={Object.keys(nodes).length}>
+      <div class="row filter">
+        <input type="search" placeholder="Filter nodes" bind:value={filter} />
+        {#if prop.kind === 'figure'}
+          <label class="row muted small"><input type="checkbox" class="switch" bind:checked={showBones} /> Bones</label>
         {/if}
       </div>
-      {#if open}
-        <input type="search" placeholder="Filter" bind:value={filter} />
-        <ul>
-          {#each rows as r (r.id)}
-            <li class:sel={selected === r.id} style:padding-left="{r.node.depth * 12 + 4}px">
-              <button class="ghost name" onclick={() => select(r.id)} title={r.node.name}>
-                <span class="icon {r.node.kind}">{icons[r.node.kind] ?? '▸'}</span>{r.node.name}
-              </button>
-            </li>
-          {/each}
-        </ul>
-      {/if}
-    </div>
+      <ul>
+        {#each rows as r (r.id)}
+          <li class:sel={selected === r.id} style:padding-left="{r.node.depth * 14 + 4}px">
+            <button class="name" onclick={() => select(r.id)} title={r.node.name}>
+              <span class="icon {r.node.kind}"><Icon name={icons[r.node.kind] ?? 'layers'} size={12} /></span><span class="label">{r.node.name}</span>
+            </button>
+          </li>
+        {/each}
+      </ul>
+    </Section>
   {/if}
 {:else if native.props.length}
-  <p class="muted hint">Select a prop to place it and change its settings: click it here or in the viewport.</p>
+  <p class="hint pick">Select a prop to place it and change its settings: click it here or in the viewport.</p>
 {/if}
 
 <style>
-  .head {
-    justify-content: space-between;
+  .pick {
+    padding: 4px 14px;
   }
 
-  .fold {
-    padding: 0;
+  .filter {
+    margin-bottom: 6px;
   }
 
-  .fold h3 {
-    margin: 0;
-  }
-
-  .hint {
-    padding: 0 12px;
-    font-size: 12px;
-  }
-
-  input[type='search'] {
-    width: 100%;
-    margin: 6px 0;
+  .filter input {
+    flex: 1;
   }
 
   ul {
     list-style: none;
-    margin: 0;
+    margin: 0 -6px;
     padding: 0;
+    max-height: 420px;
+    overflow-y: auto;
   }
 
   li {
     display: flex;
     align-items: center;
-    border-radius: 4px;
+    border-radius: var(--radius);
+  }
+
+  li:hover {
+    background: var(--panel-2);
   }
 
   li.sel {
-    background: rgb(77 163 255 / 0.15);
+    background: var(--accent-soft);
   }
 
   .name {
     flex: 1;
+    min-width: 0;
+    min-height: 24px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 6px;
+    background: none;
+    border: none;
     text-align: left;
+    font-size: 12px;
+  }
+
+  .label {
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
-    padding: 3px 4px;
+    white-space: nowrap;
+  }
+
+  .name:hover:not(:disabled) {
+    background: none;
   }
 
   .icon {
-    display: inline-block;
-    width: 16px;
-    color: var(--muted);
+    display: inline-flex;
+    color: var(--faint);
   }
 
   .icon.skinned {
-    color: #c58cff;
+    color: var(--kind-figure);
   }
 
   .icon.mesh {
-    color: var(--accent);
+    color: var(--kind-model);
   }
 </style>

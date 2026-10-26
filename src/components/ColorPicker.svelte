@@ -134,7 +134,7 @@
     place = { left: p.left, top: p.top, maxHeight: p.maxHeight }
   }
 
-  // Escape closes it (and goes no further: not the toolbar's "select nothing"); so does a press
+  // Escape closes it (and goes no further: not the app's "select nothing"); so does a press
   // outside it, or the focus leaving it. Every picker on a panel listens, so each checks it is the one open.
   function onWindowKey(e: KeyboardEvent) {
     if (!open || picking || e.key !== 'Escape') return
@@ -189,7 +189,7 @@
   let keyed = false
   function squareKey(e: KeyboardEvent) {
     if (!SQUARE_KEYS.has(e.key)) return
-    // handled here only: the toolbar's shortcuts listen on the window
+    // handled here only: the app's shortcuts (commands.svelte.ts) listen on the window
     e.preventDefault()
     e.stopPropagation()
     const by = e.shiftKey ? 0.1 : 0.01

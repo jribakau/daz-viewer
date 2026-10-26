@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../ui/Icon.svelte'
   import type { AssetKind } from '../../lib/libraryKinds'
   import { TABS } from '../../lib/libraryKinds'
   import { generationLabel, suits, type Fit } from '../../lib/libraryFigures'
@@ -152,7 +153,7 @@
       </span>
       {#if product.pkg}<span class="muted small path" title={product.pkg.source}>{product.pkg.source}</span>{/if}
     </div>
-    <button class:on={favorite} onclick={onfavorite} title={favorite ? 'Remove from favourites' : 'Keep in favourites'}>{favorite ? '★ Favourite' : '☆ Favourite'}</button>
+    <button class:on={favorite} onclick={onfavorite} title={favorite ? 'Remove from favourites' : 'Keep in favourites'}><Icon name="star" size={14} fill={favorite} />Favourite</button>
     <button onclick={onhideproduct} title={hidden ? 'List it again' : 'Leave it out of the lists'}>{hidden ? 'Unhide' : 'Hide'}</button>
     {#if product.pkg}<button class="danger" onclick={onuninstall}>Uninstall</button>{/if}
   </div>

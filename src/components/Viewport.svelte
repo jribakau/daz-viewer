@@ -7,7 +7,9 @@
   import { getCurrentWebview } from '@tauri-apps/api/webview'
   import { native } from '../lib/state/native.svelte'
   import { app } from '../lib/state/app.svelte'
-  import { discoverSamples, loadDroppedPaths } from '../lib/actions'
+  import { discoverSamples, loadDroppedPaths, openDialog } from '../lib/actions'
+  import Icon from './ui/Icon.svelte'
+  import { gizmoActive } from '../lib/commands.svelte'
   import ViewGizmo from './ViewGizmo.svelte'
   import StatsOverlay from './StatsOverlay.svelte'
   import { lookThrough, setTransformMode, type TransformMode } from '../lib/native/sceneActions'
@@ -21,9 +23,8 @@
   const hasScene = $derived(native.props.length > 0)
   const cameras = $derived(native.props.filter((p) => p.kind === 'camera'))
   const viewCamera = $derived(native.viewCamera)
-  const selected = $derived(native.prop(native.selectedProp))
-  // the gizmo moves props everywhere but in the Pose and Material tabs
-  const moving = $derived(!!selected && app.tab !== 'pose' && app.tab !== 'material' && app.tab !== 'clothes')
+  // the gizmo moves props everywhere but in the Pose, Material and Clothes tabs
+  const moving = $derived(gizmoActive())
   const MODES: { id: TransformMode; label: string; key: string }[] = [
     { id: 'move', label: 'Move', key: 'W' },
     { id: 'rotate', label: 'Rotate', key: 'E' },
@@ -189,45 +190,68 @@
   {#if native.base && hasScene}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="overlay" onpointerdown={(e) => e.stopPropagation()} ondblclick={(e) => e.stopPropagation()}>
-      <select
-        value={viewCamera ?? ''}
-        onchange={(e) => void lookThrough(e.currentTarget.value || null)}
-        title="Look through a camera (0 cycles them, Numpad 5 back to the free view)"
-      >
-        <option value="">Perspective</option>
-        {#each cameras as c (c.id)}<option value={c.id}>{c.name}{c.camera?.locked ? ' 🔒' : ''}</option>{/each}
-      </select>
-      {#if moving}
-        <div class="seg">
+      <div class="bar">
+        <span class="cam-icon"><Icon name={viewCamera ? 'camera' : 'viewfinder'} size={14} /></span>
+        <select
+          class="cam"
+          value={viewCamera ?? ''}
+          onchange={(e) => void lookThrough(e.currentTarget.value || null)}
+          title="Look through a camera (0 cycles them, Numpad 5 back to the free view)"
+          aria-label="View"
+        >
+          <option value="">Perspective</option>
+          {#each cameras as c (c.id)}<option value={c.id}>{c.name}{c.camera?.locked ? ' (locked)' : ''}</option>{/each}
+        </select>
+        <span class="div"></span>
+        <button class="icon" onclick={() => native.cmd('camera.frame', native.selectedProp ? { selected: true } : {}).catch(() => {})} title={native.selectedProp ? 'Frame the selection (Shift+F; F the whole scene)' : 'Frame the whole scene (F)'} aria-label="Frame">
+          <Icon name="frame" size={15} />
+        </button>
+        {#if moving}
+          <span class="div"></span>
           {#each MODES as m (m.id)}
-            <button class:on={app.transformMode === m.id} aria-pressed={app.transformMode === m.id} onclick={() => setTransformMode(m.id)} title="{m.label} the selected prop ({m.key})">{m.label}</button>
+            <button class="icon" class:on={app.transformMode === m.id} aria-pressed={app.transformMode === m.id} onclick={() => setTransformMode(m.id)} title="{m.label} the selected prop ({m.key})" aria-label={m.label}>
+              <Icon name={m.id} size={15} />
+            </button>
           {/each}
-        </div>
-      {/if}
+        {/if}
+      </div>
       {#if native.rtxPhase === 'refining' || native.rtxPhase === 'done'}
         <span
           class="phase"
           class:done={native.rtxPhase === 'done'}
           role="status"
           title={native.rtxPhase === 'done' ? 'The still is as refined as the Render tab asks; anything that changes the view starts again' : 'The view is still: the path tracer is refining it (Render tab, Refine when still)'}
-          >{native.rtxPhase === 'done' ? 'Refined' : 'Refining…'}</span
+          ><span class="pulse"></span>{native.rtxPhase === 'done' ? 'Refined' : 'Refining'}</span
         >
       {/if}
     </div>
   {/if}
   {#if native.base && native.rendererOutdated}
-    <div class="hint">
-      <p>The renderer is older than this app (protocol {native.protocol}, the app needs {PROTOCOL})</p>
-      <p class="muted">Close the app, run <b>pnpm renderer:build</b> and start it again</p>
+    <div class="center">
+      <div class="card">
+        <span class="card-icon warn"><Icon name="warn" size={22} /></span>
+        <p class="title">The renderer is older than this app</p>
+        <p class="muted">It speaks protocol {native.protocol}; the app needs {PROTOCOL}. Close the app, run <b>pnpm renderer:build</b> and start it again.</p>
+      </div>
     </div>
   {:else if native.base && !hasScene && !loading && !app.busy}
-    <div class="hint">
-      <p>Drop a model here or use <b>Open</b> or the <b>Library</b></p>
-      <p class="muted">DAZ .duf · glTF / GLB · OBJ · HDR / EXR environments · .fvscene</p>
+    <div class="center">
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <div class="card welcome" onpointerdown={(e) => e.stopPropagation()} ondblclick={(e) => e.stopPropagation()}>
+        <span class="card-icon"><Icon name="figure" size={24} /></span>
+        <p class="title">Start with a figure or a model</p>
+        <p class="muted">Drop files anywhere on the window, or</p>
+        <div class="row actions">
+          <button class="primary" onclick={() => void openDialog()}><Icon name="folder" size={15} />Open…</button>
+          <button onclick={() => app.openLibrary()}><Icon name="library" size={15} />Library</button>
+        </div>
+        <p class="formats">DAZ .duf · glTF / GLB · OBJ · HDR / EXR · .fvscene</p>
+        <p class="formats"><kbd>Ctrl</kbd> <kbd>K</kbd> finds any command</p>
+      </div>
     </div>
   {/if}
   {#if dragging}
-    <div class="drop">Drop to open</div>
+    <div class="drop"><Icon name="download" size={28} /><span>Drop to open</span></div>
   {/if}
   {#if native.starting}
     <div class="msg"><span class="spinner"></span>Starting the renderer</div>
@@ -235,7 +259,8 @@
     <div class="msg"><span class="spinner"></span>{loading ?? app.busy}</div>
   {:else if native.error}
     <div class="msg error">
-      {native.error}
+      <Icon name="error" size={15} />
+      <span class="err-text">{native.error}</span>
       {#if !native.base || native.hung}<button onpointerdown={(e) => e.stopPropagation()} onclick={() => native.restart()}>Restart the renderer</button>{/if}
     </div>
   {/if}
@@ -247,7 +272,7 @@
     width: 100%;
     height: 100%;
     overflow: hidden;
-    background: #101215;
+    background: radial-gradient(ellipse at 50% 40%, #171a1f, #0b0c0f 75%);
     touch-action: none;
     cursor: grab;
   }
@@ -266,71 +291,198 @@
     user-select: none;
   }
 
+  /* ---- the bar over the image's top left */
+
   .overlay {
     position: absolute;
     left: 10px;
     top: 10px;
     display: flex;
-    gap: 6px;
+    gap: 8px;
     align-items: center;
     cursor: default;
   }
 
-  .phase {
-    padding: 3px 8px;
-    border-radius: 999px;
-    font-size: 11px;
+  .bar {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 3px;
+    background: var(--glass);
+    border: 1px solid var(--glass-line);
+    border-radius: calc(var(--radius) + 3px);
+    box-shadow: var(--shadow-1);
+    backdrop-filter: blur(10px);
+  }
+
+  .cam-icon {
+    display: inline-flex;
+    padding-left: 6px;
     color: var(--muted);
-    background: rgb(20 22 26 / 0.8);
-    border: 1px solid var(--line);
   }
 
-  .phase.done {
-    color: var(--ok);
-  }
-
-  .overlay select,
-  .overlay button {
-    background: rgb(20 22 26 / 0.8);
+  .cam {
+    max-width: 200px;
+    min-height: 26px;
+    padding: 2px 22px 2px 6px;
+    background-color: transparent;
+    border-color: transparent;
     font-size: 12px;
   }
 
-  .overlay .seg button {
-    padding: 3px 8px;
+  .cam:hover:not(:disabled) {
+    background-color: rgb(255 255 255 / 0.06);
+    border-color: transparent;
   }
 
-  /* over the overlay's translucent buttons, which outrank the shared rule in app.css */
-  .overlay .seg button.on {
-    background: var(--accent-2);
-    border-color: var(--accent-2);
-    color: white;
+  .div {
+    width: 1px;
+    height: 16px;
+    margin: 0 3px;
+    background: var(--glass-line);
   }
 
-  .hint {
-    position: absolute;
-    inset: 0;
-    display: grid;
-    place-content: center;
-    text-align: center;
-    pointer-events: none;
+  .bar button {
+    background: transparent;
+    border-color: transparent;
+    color: var(--muted);
+  }
+
+  .bar button:hover:not(:disabled) {
+    background: rgb(255 255 255 / 0.08);
+    border-color: transparent;
     color: var(--text);
   }
 
-  .hint p {
-    margin: 4px 0;
+  .bar button.on {
+    background: var(--accent-2);
+    color: white;
   }
+
+  .phase {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    height: 28px;
+    padding: 0 11px 0 10px;
+    border-radius: 14px;
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--text);
+    background: var(--glass);
+    border: 1px solid var(--glass-line);
+    backdrop-filter: blur(10px);
+  }
+
+  .pulse {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--accent);
+    animation: pulse 1.2s ease-in-out infinite;
+  }
+
+  .phase.done .pulse {
+    background: var(--ok);
+    animation: none;
+  }
+
+  @keyframes pulse {
+    50% {
+      opacity: 0.3;
+    }
+  }
+
+  /* ---- the middle: the welcome, the renderer that needs a rebuild */
+
+  .center {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    pointer-events: none;
+  }
+
+  .card {
+    display: grid;
+    justify-items: center;
+    gap: 2px;
+    max-width: 380px;
+    padding: 26px 30px 22px;
+    text-align: center;
+    background: rgb(21 24 28 / 0.82);
+    border: 1px solid var(--glass-line);
+    border-radius: 14px;
+    box-shadow: var(--shadow-2);
+    backdrop-filter: blur(12px);
+    animation: rise-in 0.25s var(--ease);
+  }
+
+  .welcome {
+    pointer-events: auto;
+    cursor: default;
+  }
+
+  .card p {
+    margin: 2px 0;
+  }
+
+  .card-icon {
+    display: grid;
+    place-items: center;
+    width: 46px;
+    height: 46px;
+    margin-bottom: 10px;
+    border-radius: 12px;
+    color: var(--accent);
+    background: var(--accent-soft);
+  }
+
+  .card-icon.warn {
+    color: var(--warn);
+    background: rgb(224 163 71 / 0.12);
+  }
+
+  .title {
+    font-size: 15px;
+    font-weight: 600;
+  }
+
+  .actions {
+    justify-content: center;
+    margin: 12px 0 10px;
+  }
+
+  .formats {
+    font-size: 11px;
+    color: var(--faint);
+  }
+
+  .formats kbd {
+    font-size: 10px;
+    line-height: 15px;
+  }
+
+  /* ---- a drag over the window, and the status at the bottom left */
 
   .drop {
     position: absolute;
     inset: 12px;
     display: grid;
     place-content: center;
+    justify-items: center;
+    gap: 10px;
     border: 2px dashed var(--accent);
-    border-radius: 10px;
-    background: rgb(77 163 255 / 0.08);
+    border-radius: 14px;
+    background: rgb(90 169 255 / 0.08);
     color: var(--text);
-    font-size: 16px;
+    font-size: 15px;
+    font-weight: 500;
     pointer-events: none;
+  }
+
+  .drop :global(.icon) {
+    color: var(--accent);
   }
 
   .msg {
@@ -339,34 +491,37 @@
     bottom: 12px;
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 6px 10px;
-    border-radius: 6px;
-    background: rgb(0 0 0 / 0.6);
+    gap: 9px;
+    padding: 7px 12px;
+    border-radius: var(--radius-lg);
+    background: var(--glass);
+    border: 1px solid var(--glass-line);
+    backdrop-filter: blur(10px);
     color: var(--text);
     font-size: 12px;
+    box-shadow: var(--shadow-1);
   }
 
   .msg.error {
-    color: var(--error);
-    white-space: pre-wrap;
+    align-items: flex-start;
     max-width: 70%;
+    color: var(--text);
+    border-color: rgb(229 97 106 / 0.4);
     /* the renderer's log path, to copy */
     user-select: text;
   }
 
-  .spinner {
-    width: 12px;
-    height: 12px;
-    border: 2px solid rgb(255 255 255 / 0.25);
-    border-top-color: var(--accent);
-    border-radius: 50%;
-    animation: spin 0.8s linear infinite;
+  .msg.error :global(.icon) {
+    color: var(--error);
+    margin-top: 1px;
   }
 
-  @keyframes spin {
-    to {
-      transform: rotate(360deg);
-    }
+  .err-text {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .msg.error button {
+    align-self: center;
   }
 </style>

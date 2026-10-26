@@ -31,6 +31,10 @@
   const shown = $derived(`${value.toFixed(digits)}${unit}`)
 
   const clamp = (v: number) => Math.min(max, Math.max(min, v))
+  // how far along its track the value is, for the filled part (app.css): the value dragged to, until
+  // the caller's comes back (a value the renderer takes arrives a frame or more later)
+  let dragged = $derived(value)
+  const fill = $derived(max > min ? `${((clamp(dragged) - min) / (max - min)) * 100}%` : '0%')
 
   // a typed value outside the range is limited to it, and the field says so for a moment
   let notice = $state<string | null>(null)
@@ -103,7 +107,11 @@
     {step}
     {value}
     {disabled}
-    oninput={(e) => oninput(+e.currentTarget.value)}
+    style:--fill={fill}
+    oninput={(e) => {
+      dragged = +e.currentTarget.value
+      oninput(dragged)
+    }}
     onchange={(e) => onchange?.(+e.currentTarget.value)}
     ondblclick={() => {
       // only to a value the panel names: 0 is no default for an opacity or a light's strength
@@ -162,6 +170,10 @@
 
   .num-wrap {
     position: relative;
+  }
+
+  .num:disabled {
+    opacity: 0.45;
   }
 
   .num.limited {

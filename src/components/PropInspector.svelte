@@ -12,6 +12,11 @@
   import Vec3Input from './Vec3Input.svelte'
   import ColorPicker from './ColorPicker.svelte'
   import { LIGHT_SWATCHES } from '../lib/color'
+  import LensControls from './LensControls.svelte'
+  import Section from './ui/Section.svelte'
+  import SelectField from './ui/SelectField.svelte'
+  import Switch from './ui/Switch.svelte'
+  import Icon from './ui/Icon.svelte'
   import { frameBatch } from '../lib/frameBatch'
   import type { WornItemInfo } from '../lib/native/materials'
 
@@ -47,9 +52,6 @@
   const evenScale = $derived(Math.abs(t.s[0] - t.s[1]) < 1e-6 && Math.abs(t.s[1] - t.s[2]) < 1e-6)
 
   // ---- camera
-  const LENSES = [24, 35, 50, 85, 135]
-  const F_STOPS = [1.2, 1.4, 2, 2.8, 4, 5.6, 8, 11, 16, 22]
-  const BLADES = [0, 5, 6, 7, 8, 9]
   const cam = $derived(prop.camera)
   const looking = $derived(native.viewCamera === prop.id)
   const setCamera = (patch: Partial<CameraLens> & { locked?: boolean }) => set({ camera: patch })
@@ -57,6 +59,11 @@
   // ---- light
   const light = $derived(prop.light)
   const setLight = (patch: Partial<PropLight>) => set({ light: patch })
+  const LIGHT_TYPES = [
+    { value: 'point', label: 'Point' },
+    { value: 'spot', label: 'Spot' },
+    { value: 'directional', label: 'Directional' },
+  ]
   const deg = (r: number) => (r * 180) / Math.PI
   const rad = (d: number) => (d * Math.PI) / 180
 
@@ -79,6 +86,11 @@
   const worn = $derived(Object.entries(wardrobe).map(([id, item]) => ({ id, item })))
   const collision = $derived(wardrobeTopic?.collision)
   const dforce = $derived(native.propTopic<Dforce>('dforce/', prop.id))
+  const DFORCE_MODES = $derived([
+    { value: 'settle', label: 'Settle' },
+    { value: 'live', label: 'Live' },
+    ...(native.features.dforceGpu || dforce?.mode === 'gpu' ? [{ value: 'gpu', label: 'Live (GPU, experimental)' }] : []),
+  ])
   const show = (id: string, visible: boolean) => native.cmd('wardrobe.visible', { prop: prop.id, item: id, visible }).catch(fail)
   const takeOff = (id: string) => native.cmd('wardrobe.remove', { prop: prop.id, item: id }).catch(fail)
 
@@ -93,22 +105,34 @@
   )
   // what it can ride on: anything but itself and what rides on it (that would be a loop)
   const carriers = $derived(native.props.filter((p) => p.id !== prop.id && !ridesOn(native.props, p.id, prop.id)))
+  const carrierOptions = $derived([{ value: '', label: 'Nothing' }, ...carriers.map((c) => ({ value: c.id, label: c.name }))])
+  const kindIcon = $derived(prop.kind === 'figure' ? 'figure' : prop.kind === 'model' ? 'cube' : prop.kind === 'camera' ? 'camera' : light?.type === 'spot' ? 'spot' : light?.type === 'directional' ? 'sun' : 'bulb')
 </script>
 
-<div class="section">
-  <div class="row head">
-    <h3 title={prop.source ?? prop.name}>{prop.name}</h3>
+<div class="section head">
+  <span class="kind {prop.kind}"><Icon name={kindIcon} size={16} /></span>
+  <div class="title">
+    <b title={prop.source ?? prop.name}>{prop.name}</b>
     <span class="muted small">{kindLabel}</span>
   </div>
+  {#if prop.kind === 'figure' || prop.kind === 'model'}
+    <button class="ghost icon" onclick={() => native.cmd('camera.frame', { prop: prop.id }).catch(() => {})} title="Frame this prop in the view" aria-label="Frame"><Icon name="frame" size={15} /></button>
+    <button class="ghost icon" onclick={() => exportModel({ prop: prop.id })} title="Save this prop as GLB, as it is now" aria-label="Export GLB"><Icon name="export" size={15} /></button>
+  {/if}
+</div>
+
+<Section title="Transform" id="scene.transform">
+  {#snippet actions()}
+    <button class="ghost" onclick={() => set({ transform: { t: [0, 0, 0], e: [0, 0, 0], s: [1, 1, 1] } })} title="Back to the origin, unturned, at its own size"><Icon name="reset" size={13} />Reset</button>
+  {/snippet}
   {#if carriers.length}
-    <label class="field" title="A prop that rides on another moves with it, and its place below is relative to it. It stays where it is in the world when this changes">
-      <span>Rides on</span>
-      <select value={prop.parent ?? ''} onchange={(e) => set({ parent: e.currentTarget.value || null })}>
-        <option value="">Nothing</option>
-        {#each carriers as c (c.id)}<option value={c.id}>{c.name}</option>{/each}
-      </select>
-      <span></span>
-    </label>
+    <SelectField
+      label="Rides on"
+      title="A prop that rides on another moves with it, and its place below is relative to it. It stays where it is in the world when this changes"
+      value={prop.parent ?? ''}
+      options={carrierOptions}
+      onchange={(v) => set({ parent: v || null })}
+    />
   {/if}
   <Vec3Input label="Position" title="Metres from the origin, or from the prop it rides on" value={t.t} step={0.01} digits={3} unit="m" onchange={(v) => set({ transform: { t: v } })} />
   <Vec3Input label="Rotation" value={t.e} step={1} digits={1} unit="°" onchange={(v) => set({ transform: { e: v } })} />
@@ -123,79 +147,24 @@
           uniform = e.currentTarget.checked
           if (uniform && !evenScale) set({ transform: { s: [t.s[0], t.s[0], t.s[0]] } })
         }}
-      /> Uniform</label
+      /> Uniform scale</label
     >
   {/if}
-  <div class="row buttons">
-    <button onclick={() => set({ transform: { t: [0, 0, 0], e: [0, 0, 0], s: [1, 1, 1] } })} title="Back to the origin, unturned, at its own size">Reset</button>
-    {#if prop.kind === 'figure' || prop.kind === 'model'}
-      <button onclick={() => native.cmd('camera.frame', { prop: prop.id }).catch(() => {})} title="Frame this prop in the view">Frame</button>
-      <button onclick={() => exportModel({ prop: prop.id })} title="Save this prop as GLB, as it is now">Export GLB…</button>
-    {/if}
-  </div>
-</div>
+</Section>
 
 {#if cam}
-  <div class="section">
-    <div class="row head">
-      <h3>Camera</h3>
-      <button class:primary={!looking} onclick={() => lookThrough(looking ? null : prop.id)}>{looking ? 'Back to the free view' : 'Look through'}</button>
-    </div>
-    <Slider label="Focal length" title="Lens focal length in mm (35 mm film)" value={cam.focalLength} min={14} max={200} step={1} digits={0} reset={40} oninput={(v) => setCamera({ focalLength: v })} />
-    <div class="chips">
-      {#each LENSES as mm (mm)}
-        <button class:on={Math.round(cam.focalLength) === mm} aria-pressed={Math.round(cam.focalLength) === mm} onclick={() => setCamera({ focalLength: mm })}>{mm}</button>
-      {/each}
-    </div>
-    <label class="field" title="Orbiting while looking through a locked camera doesn't move it"
-      ><span>Locked</span><input type="checkbox" checked={cam.locked} onchange={(e) => setCamera({ locked: e.currentTarget.checked })} /><span></span></label
-    >
-    <label class="field"><span>Depth of field</span><input type="checkbox" checked={cam.dof} onchange={(e) => setCamera({ dof: e.currentTarget.checked })} /><span></span></label>
-    {#if cam.dof}
-      <label class="field" title="Lower numbers blur more">
-        <span>Aperture</span>
-        <select value={String(cam.fStop)} onchange={(e) => setCamera({ fStop: +e.currentTarget.value })}>
-          {#each F_STOPS as f (f)}<option value={String(f)}>f/{f}</option>{/each}
-        </select>
-        <span></span>
-      </label>
-      <label class="field" title="The aperture's shape, which out-of-focus highlights take">
-        <span>Blades</span>
-        <select value={String(cam.blades)} onchange={(e) => setCamera({ blades: +e.currentTarget.value })}>
-          {#each BLADES as n (n)}<option value={String(n)}>{n ? n : 'Round'}</option>{/each}
-        </select>
-        <span></span>
-      </label>
-      {#if cam.blades}
-        <Slider label="Blade rotation (°)" value={cam.bladeRotation} min={0} max={Math.round(360 / cam.blades)} step={1} digits={0} reset={0} oninput={(v) => setCamera({ bladeRotation: v })} />
-      {/if}
-      <label class="field">
-        <span>Focus on</span>
-        <select value={cam.focusMode} onchange={(e) => setCamera({ focusMode: e.currentTarget.value as 'target' | 'manual' })}>
-          <option value="target">Orbit target</option>
-          <option value="manual">Fixed distance</option>
-        </select>
-        <span></span>
-      </label>
-      {#if cam.focusMode === 'manual'}
-        <Slider label="Distance (m)" value={cam.focusDistance} min={0.05} max={Math.max(10, Math.ceil(cam.targetDistance * 3))} step={0.01} oninput={(v) => setCamera({ focusDistance: v })} />
-      {/if}
-    {/if}
-  </div>
+  <Section title="Camera" id="scene.camera">
+    {#snippet actions()}
+      <button class:primary={!looking} class:ghost={looking} onclick={() => lookThrough(looking ? null : prop.id)}><Icon name={looking ? 'viewfinder' : 'camera'} size={13} />{looking ? 'Free view' : 'Look through'}</button>
+    {/snippet}
+    <Switch label="Locked" title="Orbiting while looking through a locked camera doesn't move it" checked={cam.locked} onchange={(on) => setCamera({ locked: on })} />
+  </Section>
+  <LensControls id="camera" lens={cam} set={setCamera} focusMax={Math.max(10, Math.ceil(cam.targetDistance * 3))} />
 {/if}
 
 {#if light}
-  <div class="section">
-    <h3>Light</h3>
-    <label class="field">
-      <span>Type</span>
-      <select value={light.type} onchange={(e) => setLight({ type: e.currentTarget.value as PropLight['type'] })}>
-        <option value="point">Point</option>
-        <option value="spot">Spot</option>
-        <option value="directional">Directional</option>
-      </select>
-      <span></span>
-    </label>
+  <Section title="Light" id="scene.light">
+    <SelectField label="Type" value={light.type} options={LIGHT_TYPES} onchange={(v) => setLight({ type: v as PropLight['type'] })} />
     <ColorPicker label="Colour" value={light.color} swatches={LIGHT_SWATCHES} swatchesLabel="Colour temperature" oninput={(c) => setLight({ color: c })} />
     {#if light.type === 'directional'}
       <Slider label="Strength (lux)" value={light.intensity} min={0} max={20} step={0.1} digits={1} oninput={(v) => setLight({ intensity: v })} />
@@ -216,14 +185,76 @@
       <Slider label="Cone" unit="°" value={deg(light.outer)} min={1} max={89} step={1} digits={0} oninput={(v) => setLight({ outer: rad(v), ...(deg(light.inner) > v ? { inner: rad(v) } : {}) })} />
       <Slider label="Hard centre" unit="°" title="Inside this angle the spot is at full strength" value={deg(light.inner)} min={0} max={deg(light.outer)} step={1} digits={0} oninput={(v) => setLight({ inner: rad(v) })} />
     {/if}
-    <p class="muted small">Lights show in RTX and in the real-time view. Move them with the gizmo, like any prop.</p>
-  </div>
+    <p class="hint">Lights show in RTX and in the real-time view. Move them with the gizmo, like any prop.</p>
+  </Section>
+{/if}
+
+{#if prop.kind === 'figure' && worn.length}
+  <Section title="Wardrobe" id="scene.wardrobe" count={worn.length}>
+    <ul class="worn">
+      {#each worn as w (w.id)}
+        <li class:hidden={!w.item.visible}>
+          <button class="ghost icon eye" onclick={() => show(w.id, !w.item.visible)} title={w.item.visible ? 'Hide' : 'Show'} aria-label={w.item.visible ? `Hide ${w.item.label}` : `Show ${w.item.label}`} aria-pressed={!w.item.visible}>
+            <Icon name={w.item.visible ? 'eye' : 'eye-off'} size={14} />
+          </button>
+          <span class="name" title={w.item.rel || 'From the scene file'}>{w.item.label}<small class="muted"> {w.item.kind}</small></span>
+          {#if w.item.cloth?.able}
+            {#if w.item.cloth.on}
+              <input
+                class="strength"
+                type="range"
+                min="0"
+                max="1"
+                step="0.05"
+                value={w.item.cloth.strength}
+                style:--fill="{w.item.cloth.strength * 100}%"
+                title="Dynamics strength: 1 fully simulated, lower keeps it closer to the skin"
+                onchange={(e) => native.cmd('wardrobe.cloth', { prop: prop.id, item: w.id, strength: +e.currentTarget.value }).catch(fail)}
+              />
+            {/if}
+            <label
+              class="cloth"
+              title={w.item.cloth.native
+                ? 'Simulate this item as cloth (its file brings the dForce settings); off holds it as it conforms'
+                : "Simulate this item as cloth at DAZ Studio's default dForce settings, as Add dForce Modifier would"}
+            >
+              Cloth
+              <input type="checkbox" class="switch" checked={w.item.cloth.on} onchange={(e) => native.cmd('wardrobe.cloth', { prop: prop.id, item: w.id, on: e.currentTarget.checked }).catch(fail)} />
+            </label>
+          {/if}
+          <button class="ghost icon off" onclick={() => takeOff(w.id)} title="Take off" aria-label="Take off {w.item.label}"><Icon name="close" size={13} /></button>
+        </li>
+      {/each}
+    </ul>
+    {#if collision}
+      <Switch
+        label={collision.enabled && collision.busy ? 'Collide with body · fitting…' : 'Collide with body'}
+        title="Push worn items out of the body where a pose or a shape puts them inside it (DAZ Studio's smoothing modifier). Items dForce drapes collide in the simulation instead"
+        checked={collision.enabled}
+        onchange={(on) => native.cmd('wardrobe.collision', { prop: prop.id, on }).catch(fail)}
+      />
+    {/if}
+    {#if dforce?.active}
+      <Switch label="dForce" title="Drape the cloth over the posed body" checked={dforce.enabled} onchange={(on) => native.cmd('dforce.enable', { prop: prop.id, on }).catch(fail)} />
+      {#if dforce.enabled}
+        <div class="field">
+          <span>Simulation</span>
+          <select value={dforce.mode ?? 'settle'} onchange={(e) => native.cmd('dforce.mode', { prop: prop.id, mode: e.currentTarget.value }).catch(fail)} title="Settle: the cloth settles once the pose stops changing. Live: it follows every frame, as you pose">
+            {#each DFORCE_MODES as m (m.value)}<option value={m.value}>{m.label}</option>{/each}
+          </select>
+          <button class="ghost icon" disabled={dforce.busy} onclick={() => native.cmd('dforce.resimulate', { prop: prop.id }).catch(fail)} title={dforce.busy ? 'Settling…' : 'Settle the cloth again'} aria-label="Resimulate">
+            {#if dforce.busy}<span class="spinner"></span>{:else}<Icon name="reset" size={14} />{/if}
+          </button>
+        </div>
+      {/if}
+    {/if}
+    <p class="hint">Open clothing or hair from the library to put it on this figure.</p>
+  </Section>
 {/if}
 
 {#if prop.stats && (prop.kind === 'figure' || prop.kind === 'model')}
   {@const s = prop.stats}
-  <div class="section">
-    <h3>Model</h3>
+  <Section title="Model" id="scene.model">
     <div class="info">
       <span>Format</span><b>{prop.kind === 'figure' ? 'DUF · DAZ figure' : prop.format}</b>
       <span>Meshes</span><b>{s.meshes}</b>
@@ -234,78 +265,53 @@
         <span>Morphs</span><b>{s.morphs}</b>
       {/if}
     </div>
-  </div>
-{/if}
-
-{#if prop.kind === 'figure' && worn.length}
-  <div class="section">
-    <h3>Wardrobe</h3>
-    <ul class="worn">
-      {#each worn as w (w.id)}
-        <li>
-          <input type="checkbox" checked={w.item.visible} onchange={(e) => show(w.id, e.currentTarget.checked)} title="Show" />
-          <span class="name" title={w.item.rel || 'From the scene file'}>{w.item.label}<small class="muted"> {w.item.kind}</small></span>
-          {#if w.item.cloth?.able}
-            <label
-              class="cloth"
-              title={w.item.cloth.native
-                ? 'Simulate this item as cloth (its file brings the dForce settings); off holds it as it conforms'
-                : "Simulate this item as cloth at DAZ Studio's default dForce settings, as Add dForce Modifier would"}
-            >
-              <input type="checkbox" checked={w.item.cloth.on} onchange={(e) => native.cmd('wardrobe.cloth', { prop: prop.id, item: w.id, on: e.currentTarget.checked }).catch(fail)} />
-              Cloth
-            </label>
-            {#if w.item.cloth.on}
-              <input
-                class="strength"
-                type="range"
-                min="0"
-                max="1"
-                step="0.05"
-                value={w.item.cloth.strength}
-                title="Dynamics strength: 1 fully simulated, lower keeps it closer to the skin"
-                onchange={(e) => native.cmd('wardrobe.cloth', { prop: prop.id, item: w.id, strength: +e.currentTarget.value }).catch(fail)}
-              />
-            {/if}
-          {/if}
-          <button class="ghost" onclick={() => takeOff(w.id)} title="Take off">✕</button>
-        </li>
-      {/each}
-    </ul>
-    {#if collision}
-      <label class="row" title="Push worn items out of the body where a pose or a shape puts them inside it (DAZ Studio's smoothing modifier). Items dForce drapes collide in the simulation instead">
-        <input type="checkbox" checked={collision.enabled} onchange={(e) => native.cmd('wardrobe.collision', { prop: prop.id, on: e.currentTarget.checked }).catch(fail)} />
-        Collide with body{#if collision.enabled && collision.busy}<small class="muted"> fitting…</small>{/if}
-      </label>
-    {/if}
-    {#if dforce?.active}
-      <div class="row">
-        <label class="row"><input type="checkbox" checked={dforce.enabled} onchange={(e) => native.cmd('dforce.enable', { prop: prop.id, on: e.currentTarget.checked }).catch(fail)} /> dForce</label>
-        <select value={dforce.mode ?? 'settle'} disabled={!dforce.enabled} onchange={(e) => native.cmd('dforce.mode', { prop: prop.id, mode: e.currentTarget.value }).catch(fail)} title="Settle: the cloth settles once the pose stops changing. Live: it follows every frame, as you pose">
-          <option value="settle">Settle</option>
-          <option value="live">Live</option>
-          {#if native.features.dforceGpu || dforce.mode === 'gpu'}
-            <option value="gpu">Live (GPU, experimental)</option>
-          {/if}
-        </select>
-        <button class="ghost" disabled={!dforce.enabled || dforce.busy} onclick={() => native.cmd('dforce.resimulate', { prop: prop.id }).catch(fail)} title="Settle the cloth again">
-          {dforce.busy ? 'Settling…' : 'Resimulate'}
-        </button>
-      </div>
-    {/if}
-    <p class="muted small">Open clothing or hair from the library to put it on this figure.</p>
-  </div>
+  </Section>
 {/if}
 
 <style>
   .head {
-    justify-content: space-between;
-    margin-bottom: 4px;
-    gap: 8px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding-top: 12px;
   }
 
-  .head h3 {
-    margin: 0;
+  .kind {
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
+    background: var(--panel-2);
+    border: 1px solid var(--line);
+    flex: none;
+  }
+
+  .kind.figure {
+    color: var(--kind-figure);
+  }
+
+  .kind.model {
+    color: var(--kind-model);
+  }
+
+  .kind.camera {
+    color: var(--kind-camera);
+  }
+
+  .kind.light {
+    color: var(--kind-light);
+  }
+
+  .title {
+    flex: 1;
+    min-width: 0;
+    display: grid;
+  }
+
+  .title b {
+    font-weight: 600;
+    font-size: 13.5px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -313,29 +319,15 @@
 
   .uniform {
     justify-content: flex-end;
-    gap: 4px;
-    margin: 0 0 2px;
-  }
-
-  .buttons {
-    gap: 4px;
-    margin-top: 6px;
-    flex-wrap: wrap;
-  }
-
-  .buttons button {
-    padding: 3px 8px;
-    font-size: 12px;
-  }
-
-  .chips {
-    margin: 2px 0 8px;
+    gap: 6px;
+    margin: 2px 0 0;
+    cursor: pointer;
   }
 
   .info {
     display: grid;
     grid-template-columns: 1fr auto;
-    gap: 3px 12px;
+    gap: 4px 12px;
   }
 
   .info span {
@@ -345,11 +337,12 @@
   .info b {
     font-weight: 500;
     text-align: right;
+    font-variant-numeric: tabular-nums;
   }
 
   .worn {
     list-style: none;
-    margin: 0;
+    margin: 0 0 6px;
     padding: 0;
   }
 
@@ -357,7 +350,28 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    padding: 2px 4px;
+    min-height: 30px;
+    padding: 0 2px;
+    border-radius: var(--radius);
+  }
+
+  .worn li:hover {
+    background: var(--panel-2);
+  }
+
+  .worn li.hidden .name {
+    color: var(--muted);
+  }
+
+  .worn .icon {
+    width: 24px;
+    min-height: 24px;
+    color: var(--muted);
+  }
+
+  .worn .eye:hover,
+  .worn .off:hover {
+    color: var(--text);
   }
 
   .worn .name {
@@ -365,21 +379,28 @@
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
-  .small {
-    font-size: 11px;
-    margin: 4px 0 0;
-  }
   .worn .cloth {
     display: inline-flex;
     align-items: center;
-    gap: 2px;
-    font-size: 0.85em;
-    opacity: 0.85;
+    gap: 6px;
+    font-size: 11px;
+    color: var(--muted);
     white-space: nowrap;
+    cursor: pointer;
   }
+
   .worn .strength {
     width: 56px;
+  }
+
+  .field select {
+    width: 100%;
+  }
+
+  .field .icon {
+    justify-self: end;
   }
 </style>

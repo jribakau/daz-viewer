@@ -2,6 +2,7 @@
   // Which prop a panel edits, once the scene has more than one it could be: the panels follow the
   // selection (the Scene tab, a click in the viewport).
   import { native } from '../lib/state/native.svelte'
+  import Icon from './ui/Icon.svelte'
 
   interface Props {
     /** the prop the panel edits */
@@ -12,18 +13,20 @@
   let { id, kinds }: Props = $props()
 
   const candidates = $derived(native.props.filter((p) => kinds.includes(p.kind)))
-  const name = $derived(native.prop(id)?.name ?? null)
+  const target = $derived(native.prop(id))
 </script>
 
 {#if candidates.length > 1}
-  <div class="target muted">
-    <b>{name ?? 'Choose one'}</b>
+  <div class="target">
+    <span class="ic" class:figure={target?.kind === 'figure'}><Icon name={target?.kind === 'model' ? 'cube' : 'figure'} size={14} /></span>
+    <span class="muted">Editing</span>
     <select
-      value={name ? id : ''}
+      value={target ? id : ''}
       onchange={(e) => e.currentTarget.value && native.cmd('select', { prop: e.currentTarget.value }, { touch: false }).catch(() => {})}
-      title={name ? 'Edit another one' : 'Which one to edit'}
+      title={target ? 'Edit another one' : 'Which one to edit'}
+      aria-label="Which one to edit"
     >
-      {#if !name}<option value="" disabled>Choose…</option>{/if}
+      {#if !target}<option value="" disabled>Choose…</option>{/if}
       {#each candidates as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
     </select>
   </div>
@@ -34,21 +37,24 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 6px 12px;
+    padding: 8px 14px;
+    background: var(--panel-2);
     border-bottom: 1px solid var(--line);
     font-size: 12px;
   }
 
-  .target b {
-    color: var(--text);
-    font-weight: 500;
-    flex: 1;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+  .ic {
+    display: inline-flex;
+    color: var(--kind-model);
+  }
+
+  .ic.figure {
+    color: var(--kind-figure);
   }
 
   select {
-    max-width: 50%;
+    flex: 1;
+    min-width: 0;
+    font-weight: 500;
   }
 </style>

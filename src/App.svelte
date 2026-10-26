@@ -6,16 +6,21 @@
   import Library from './components/Library.svelte'
   import Notices from './components/Notices.svelte'
   import ExportDialog from './components/ExportDialog.svelte'
+  import CommandPalette from './components/CommandPalette.svelte'
   import { app } from './lib/state/app.svelte'
   import { library } from './lib/state/library.svelte'
   import { getSettings } from './lib/ipc'
   import { guardScene } from './lib/sceneGuard'
   import { installHistory } from './lib/undo/history.svelte'
+  import { handleKey } from './lib/commands.svelte'
+  import { isTab } from './lib/state/tabs.svelte'
 
   let ready = $state(false)
   // below about 340 px a slider's track and the X, Y, Z fields get too narrow to use
   const SIDEBAR_MIN = 340
   const SIDEBAR_MAX = 720
+  /** The tab rail at the sidebar's outer edge. */
+  const RAIL = 60
   const sidebarWidth = $derived(Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, app.settings.sidebarWidth)))
 
   // drag the sidebar's left edge to resize it; the width is saved with the settings
@@ -36,6 +41,8 @@
 
   onMount(async () => {
     app.settings = await getSettings()
+    // the tab the app closed on; one that isn't offered yet (Pose before a figure) falls back to Scene
+    if (isTab(app.settings.sidebarTab)) app.tab = app.settings.sidebarTab
     void library.warm()
     // the environment's name comes from what loads, not from the settings
     const saved = app.settings.lighting
@@ -49,9 +56,11 @@
   })
 </script>
 
-<div class="shell" style:--sidebar="{sidebarWidth}px">
+<svelte:window onkeydown={handleKey} />
+
+<div class="shell" style:--sidebar="{sidebarWidth + RAIL}px" style:--rail="{RAIL}px">
   <Toolbar />
-  <main style:grid-template-columns="1fr {sidebarWidth}px">
+  <main style:grid-template-columns="1fr {sidebarWidth + RAIL}px">
     {#if ready}
       <Viewport />
     {:else}
@@ -65,6 +74,9 @@
   {/if}
   {#if app.exportOpen}
     <ExportDialog />
+  {/if}
+  {#if app.paletteOpen}
+    <CommandPalette />
   {/if}
   <Notices />
 </div>
@@ -85,7 +97,7 @@
 
   main {
     display: grid;
-    grid-template-columns: 1fr 400px;
+    grid-template-columns: 1fr 460px;
     min-height: 0;
     position: relative;
   }
@@ -102,7 +114,21 @@
     z-index: 3;
   }
 
-  .resize:hover {
-    background: rgb(77 163 255 / 0.25);
+  .resize::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 3px;
+    width: 1px;
+    background: transparent;
+    transition: background-color 0.15s var(--ease);
+  }
+
+  .resize:hover::after,
+  .resize:active::after {
+    width: 2px;
+    left: 2px;
+    background: var(--accent);
   }
 </style>

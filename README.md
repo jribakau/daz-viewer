@@ -47,7 +47,7 @@ Add files to the scene with **Open**, by dragging them onto the window, or by pi
 ## Scenes
 
 A scene holds any number of **props**: DAZ figures, glTF, GLB and OBJ models, cameras and lights.
-Opening a figure or model adds it to the scene; nothing is replaced. **New** empties the scene.
+Opening a figure or model adds it to the scene; nothing is replaced. **File › New scene** (Ctrl+N) empties the scene.
 
 - **Scene tab**: the props as an outliner. Click one to select it, double-click to rename it, use the
   eye to hide it. Drag a prop onto another to make it ride on it (a figure carrying a prop, a camera
@@ -71,15 +71,15 @@ Opening a figure or model adds it to the scene; nothing is replaced. **New** emp
   shadows, and a spot's cone. They light both renderers. The sun and the environment stay in the
   Light tab.
 
-**Save scene…** writes a `.fvscene` file (JSON): every prop, where it stands and what it rides on. For
+**File › Save scene as…** writes a `.fvscene` file (JSON): every prop, where it stands and what it rides on. For
 a figure, where it came from, what it wears, every morph dial, the pose and material edits; for a
 model, its file and material edits; for a camera, its lens and lock; for a light, its settings. It
 also records the lighting (environment file, intensity, rotation, background, sun), exposure and
 tone mapping, the free view and the camera looked through, the render options and the render mode.
-**Load scene…**, **Open** and drag-drop read it back in place of the scene there is, after asking
+**File › Open scene…**, **Open** and drag-drop read it back in place of the scene there is, after asking
 when the scene has something in it. Files are referred to by path (a DAZ figure also by its
 library-relative path), so a scene opens on another machine only when its content sits in the same
-places. Ctrl+Shift+S saves again into the scene's own file (the one it was opened from or last
+places. **Save scene** (Ctrl+Shift+S) saves again into the scene's own file (the one it was opened from or last
 saved to); the toolbar shows that file and a dot while there are changes it doesn't have. Scene
 files from before the scene of props (one figure, version 1) are no longer read.
 
@@ -95,8 +95,12 @@ The scene is also guarded as a whole: closing the window with unsaved changes as
 there are changes a copy is saved every minute as `autosave.fvscene` next to the settings. If the
 renderer stops unexpectedly, the app offers that copy once the renderer runs again, and undo carries
 on in it (until then it waits). The copy can be up to a minute older than the last edit: redo brings
-those edits back where its props still exist. Press **?** (or
-F1) for the keyboard shortcuts.
+those edits back where its props still exist.
+
+The sidebar's tabs sit in a rail at the window's edge; the app opens on the tab it was closed on, and
+each panel's sections fold under their headings and stay as you left them. **Ctrl+K** (or **?**, or
+F1) opens the command palette: every command by name with its shortcut, found by typing a few letters
+of it; with nothing typed it is the list of keyboard shortcuts.
 
 ## DAZ content
 
@@ -184,9 +188,9 @@ The **View** tab has the camera and viewport settings, saved between sessions:
 - **View**: which camera the viewport looks through, and **Camera from view**, which places a camera prop where the view is (cameras replace the saved views of earlier versions).
 - **Lens**: focal length (35 mm film, fitted to the viewport's long edge) with lens presets, named views, *Frame all* / *Frame selected*. It is the lens of the view in use: the free view's, or the camera's.
 - **Depth of field**: f-stop and focus on the orbit target or at a fixed distance. RTX renders it; the real-time view stays sharp.
-- **Display**: Shaded, Clay, Wire or Normals display, ground grid, axis gizmo (click an axis to look along it).
+- **Display**: Shaded, Clay, Wire or Normals display, ground grid, camera and light markers, axis gizmo (click an axis to look along it), performance stats.
 
-Shortcuts: F frame all, Shift+F frame selected, 1 / 3 / 7 front, right and top (Ctrl for the opposite side), 0 next camera, Numpad 5 free view, W / E / S move, rotate, scale, Delete remove, Ctrl+D duplicate, G grid, R Real-time / RTX, Ctrl+S save image, Ctrl+E export.
+Shortcuts: Ctrl+K command palette, F frame all, Shift+F frame selected, 1 / 3 / 7 front, right and top (Ctrl for the opposite side), 0 next camera, Numpad 5 free view, W / E / S move, rotate, scale, Delete remove, Ctrl+D duplicate, G grid, R Real-time / RTX, L Library, Ctrl+N new scene, Ctrl+S save image, Ctrl+E export.
 
 **Export…** renders an image at any size (presets up to 4K and posters, or custom; PNG or JPEG) in the mode the renderer is in; an RTX still is left to refine first. **Render** can also be a **turntable** (12 to 72 views of the free view turning about its target) or a **clip sequence** (the Anim tab's clip at 12, 24 or 30 fps), saved as numbered files in a folder you pick, each frame refined to its still; the view and the clip are put back after. The **Model** tab saves the selected figure or model as GLB with its current pose, morphs and materials, skeleton and skin weights, for Blender and similar tools, or the whole scene in one GLB.
 
@@ -195,7 +199,12 @@ The Render tab's **RTX** section sets bounces, how a still view refines (accumul
 ## Layout
 
 ```
-src/components/      Svelte UI: the viewport (the renderer's frame stream), the sidebar panels, Library, Export
+src/components/      Svelte UI: the viewport (the renderer's frame stream), the sidebar panels, Library, Export,
+                     the command palette
+src/components/ui/   shared controls: Icon, Section (a foldable group), Switch, SelectField, Menu
+src/lib/commands.svelte.ts  every command with its label and shortcut: the File menu, the keyboard and
+                     the palette read it
+src/lib/ui/          the icon set, key bindings, command search and section folds (pure, unit-tested)
 src/lib/state/       app state, the renderer client (native.svelte.ts: commands, topics, input), the library index
 src/lib/native/      lighting, RTX quality and scene files as the renderer takes them
 src/lib/actions.ts   open, drop, install, save and load scenes, export

@@ -1,0 +1,118 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+// the registry's commands call into the app; here they only need to be told apart
+const { ran, mark } = vi.hoisted(() => {
+  const ran: string[] = []
+  return { ran, mark: (name: string) => () => void ran.push(name) }
+})
+const state = vi.hoisted(() => ({
+  app: { busy: null, tab: 'scene', exportOpen: false, libraryOpen: false, paletteOpen: false, duplicating: false, settings: { view: { grid: true, helpers: true, gizmo: true, stats: false } }, setView: vi.fn(), openLibrary: vi.fn() },
+  native: { base: 'http://127.0.0.1:1', props: [{ id: 'p:1' }], selectedProp: 'p:1' as string | null, runningJob: null, viewCamera: null, cmd: vi.fn(async () => ({})) },
+}))
+
+vi.mock('../src/lib/state/app.svelte', () => ({ app: state.app }))
+vi.mock('../src/lib/state/native.svelte', () => ({ native: state.native }))
+vi.mock('../src/lib/actions', () => ({ openDialog: mark('open'), openSceneDialog: mark('openScene'), pickArchivesToInstall: mark('install'), saveScene: mark('saveScene'), saveScreenshot: mark('saveImage') }))
+vi.mock('../src/lib/native/sceneActions', () => ({
+  addCamera: mark('addCamera'),
+  addLight: mark('addLight'),
+  duplicateSelected: mark('duplicate'),
+  lookThrough: mark('lookThrough'),
+  newScene: mark('new'),
+  nextCamera: mark('nextCamera'),
+  removeSelected: mark('remove'),
+  renderMode: () => 'raster',
+  setRenderMode: mark('renderMode'),
+  setTransformMode: mark('transform'),
+}))
+vi.mock('../src/lib/undo/history.svelte', () => ({ undo: mark('undo'), redo: mark('redo'), undoHistory: { undo: 'Move', redo: null } }))
+vi.mock('../src/lib/state/tabs.svelte', () => ({ TABS: [{ id: 'scene', label: 'Scene', icon: 'layers', title: '' }], selectTab: mark('tab'), tabAvailable: () => true }))
+
+import { COMMANDS, handleKey } from '../src/lib/commands.svelte'
+import { parseBinding } from '../src/lib/ui/keys'
+
+/** A key press, as the window would see it, aimed at `tag`. */
+function key(k: string, opts: { ctrl?: boolean; shift?: boolean; code?: string; tag?: string } = {}) {
+  const e = {
+    key: k,
+    code: opts.code ?? '',
+    ctrlKey: !!opts.ctrl,
+    metaKey: false,
+    shiftKey: !!opts.shift,
+    altKey: false,
+    target: { tagName: opts.tag ?? 'BODY' },
+    preventDefault: vi.fn(),
+  }
+  handleKey(e as unknown as KeyboardEvent)
+  return e
+}
+
+describe('the command registry', () => {
+  beforeEach(() => {
+    ran.length = 0
+    state.app.exportOpen = state.app.libraryOpen = state.app.paletteOpen = false
+    state.native.selectedProp = 'p:1'
+  })
+
+  it('gives every shortcut to one command only', () => {
+    const seen = new Map<string, string>()
+    for (const c of COMMANDS)
+      for (const k of c.keys ?? []) {
+        const b = parseBinding(k)
+        const id = `${b.ctrl}|${b.shift}|${b.alt}|${b.key}`
+        expect(seen.get(id), `${k} is ${seen.get(id)}'s and ${c.id}'s`).toBeUndefined()
+        seen.set(id, c.id)
+      }
+  })
+
+  it('has unique ids', () => {
+    expect(new Set(COMMANDS.map((c) => c.id)).size).toBe(COMMANDS.length)
+  })
+
+  it('runs the command a key is the shortcut of, and keeps the key from the page', () => {
+    const e = key('S', { ctrl: true, shift: true })
+    expect(ran).toEqual(['saveScene'])
+    expect(e.preventDefault).toHaveBeenCalled()
+    key('s', { ctrl: true })
+    expect(ran).toEqual(['saveScene', 'saveImage'])
+  })
+
+  it('leaves keys typed into a field to the field, but for the palette', () => {
+    key('z', { ctrl: true, tag: 'INPUT' })
+    key('Delete', { tag: 'TEXTAREA' })
+    expect(ran).toEqual([])
+    key('k', { ctrl: true, tag: 'INPUT' })
+    expect(state.app.paletteOpen).toBe(true)
+  })
+
+  it("doesn't run a command that can't run now", () => {
+    state.native.selectedProp = null
+    key('Delete')
+    // nothing to redo
+    key('y', { ctrl: true })
+    expect(ran).toEqual([])
+  })
+
+  it('closes the palette on Escape, wherever the focus is in it, and runs nothing else meanwhile', () => {
+    state.app.paletteOpen = true
+    key('Delete')
+    expect(ran).toEqual([])
+    key('Escape')
+    expect(state.app.paletteOpen).toBe(false)
+    expect(state.native.cmd).not.toHaveBeenCalledWith('select', { prop: null }, { touch: false })
+  })
+
+  it('leaves the keyboard to the Library and Export while they are open', () => {
+    state.app.libraryOpen = true
+    const e = key('s', { ctrl: true })
+    expect(ran).toEqual([])
+    expect(e.preventDefault).not.toHaveBeenCalled()
+  })
+
+  it('reads the view keys from the number row and the numpad', () => {
+    key('1', { code: 'Digit1' })
+    key('End', { code: 'Numpad1', ctrl: true })
+    expect(state.native.cmd).toHaveBeenCalledWith('camera.view', { name: 'front' })
+    expect(state.native.cmd).toHaveBeenCalledWith('camera.view', { name: 'back' })
+  })
+})

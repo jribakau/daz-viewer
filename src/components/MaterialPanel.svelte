@@ -21,6 +21,8 @@
   import { clothes } from '../lib/state/clothes.svelte'
   import { hairSets, surfaceGroups } from '../lib/wornSurfaces'
   import type { MaterialItem, MaterialsTopic, WardrobeTopic } from '../lib/native/materials'
+  import Section from './ui/Section.svelte'
+  import Icon from './ui/Icon.svelte'
 
   interface Selection {
     prop?: string | null
@@ -139,10 +141,12 @@
   {#if pickedItem}
     {#key pickedItem.key}<WornItemSection {prop} pieces={[pickedItem.key]} worn={worn[pickedItem.key]} {items} surfaces={pickedItem.ids} />{/key}
   {/if}
-  <div class="section">
-    <h3>Material</h3>
-    <select bind:value={picked}>
-      <option value={null}>Choose a material…</option>
+  <Section title="Material">
+    {#snippet actions()}
+      {#if anyEdited}<button class="ghost" onclick={resetAll} title="Every surface of {prop.name} as it came (Ctrl+Z brings the edits back)"><Icon name="reset" size={13} />Reset all</button>{/if}
+    {/snippet}
+    <select class="pick" bind:value={picked} aria-label="Surface">
+      <option value={null}>Choose a surface…</option>
       {#if groups.length > 1}
         {#each groups as g (g.key)}
           <optgroup label={g.kind ? `${g.label} · ${g.kind.toLowerCase()}` : g.label}>
@@ -158,77 +162,81 @@
       {/if}
     </select>
     {#if !current}
-      <p class="muted small">Or click {prop.name} in the viewport: the surface under the pointer is picked.</p>
-    {/if}
-    {#if current}
-      <p class="muted small">{current.kind} · {current.shader === 'pbrskin' ? 'PBRSkin' : current.shader === 'iray' ? 'Iray Uber' : 'legacy shader'}</p>
+      <p class="hint">Or click {prop.name} in the viewport: the surface under the pointer is picked.</p>
+    {:else}
+      <p class="hint">{current.kind} · {current.shader === 'pbrskin' ? 'PBRSkin' : current.shader === 'iray' ? 'Iray Uber' : 'legacy shader'}</p>
       {#if current.eye?.iris && current.eye.sclera}
-        <p class="muted small note">The iris and the white of this eye are one surface: Base color below tints both. The Eyes section above colours them apart.</p>
+        <p class="hint">The iris and the white of this eye are one surface: Base color below tints both. The Eyes section above colours them apart.</p>
       {/if}
       {#if group.length > 1}
-        <div class="scope" role="radiogroup" aria-label="Apply edits to">
-          <label><input type="radio" bind:group={scope} value="surface" /> This surface</label>
-          <label><input type="radio" bind:group={scope} value="group" /> All {groupLabel} ({group.length})</label>
+        <div class="seg scope" role="radiogroup" aria-label="Apply edits to">
+          <button role="radio" aria-checked={scope === 'surface'} class:on={scope === 'surface'} onclick={() => (scope = 'surface')}>This surface</button>
+          <button role="radio" aria-checked={scope === 'group'} class:on={scope === 'group'} onclick={() => (scope = 'group')} title={group.map((id) => items[id]?.name).join(', ')}>All {groupLabel} <span class="n">{group.length}</span></button>
         </div>
         {#if scope === 'group'}
-          <p class="muted small" title={group.map((id) => items[id]?.name).join(', ')}>Showing {current.name}'s values; a change applies to all {group.length} surfaces.</p>
+          <p class="hint">Showing {current.name}'s values; a change applies to all {group.length} surfaces.</p>
         {/if}
       {/if}
       {#if pickedItem}
-        <p class="muted small"><button class="go" onclick={openInClothes} title="The Clothes tab: this garment's maps, their tiling and a fabric weave">Maps, tiling and fabric in Clothes →</button></p>
+        <button class="link go" onclick={openInClothes} title="The Clothes tab: this garment's maps, their tiling and a fabric weave">Maps, tiling and fabric in Clothes <Icon name="chevron-right" size={12} stroke={2.2} /></button>
       {/if}
     {/if}
-  </div>
+  </Section>
 
   {#if current}
     {#key picked}
       <SurfaceValues item={current} {edit} reset={groupEdited ? { label: targets.length > 1 ? `Reset ${targets.length}` : 'Reset', run: reset } : null} />
 
       {#if current.textures.length}
-        <div class="section">
-          <h3>Textures</h3>
+        <Section title="Textures" id="material.textures" closed count={current.textures.length}>
           <ul class="tex">
-            {#each current.textures as t, i (i)}<li>{t.label}: {fileName(t.file)}</li>{/each}
+            {#each current.textures as t, i (i)}<li><span class="muted">{t.label}</span><span class="file" title={t.file}>{fileName(t.file)}</span></li>{/each}
           </ul>
-        </div>
+        </Section>
       {/if}
     {/key}
-  {/if}
-  {#if anyEdited}
-    <div class="section"><button onclick={resetAll}>Reset all materials</button></div>
   {/if}
 {/if}
 
 <style>
-  select {
+  .pick {
     width: 100%;
   }
-  .small {
-    font-size: 11px;
-    margin: 6px 0;
-  }
-  .note {
-    line-height: 1.4;
-  }
+
   .scope {
-    display: flex;
-    gap: 12px;
-    font-size: 12px;
-    margin-top: 4px;
+    margin-top: 8px;
   }
+
+  .scope .n {
+    opacity: 0.75;
+    font-size: 11px;
+  }
+
   .go {
-    padding: 0;
-    font-size: 11px;
-    background: none;
-    border: none;
-    color: var(--accent, inherit);
-    cursor: pointer;
+    margin-top: 6px;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
   }
+
   .tex {
+    list-style: none;
     margin: 0;
-    padding-left: 16px;
-    color: var(--muted);
-    font-size: 11px;
-    word-break: break-all;
+    padding: 0;
+    display: grid;
+    gap: 3px;
+    font-size: 11.5px;
+  }
+
+  .tex li {
+    display: grid;
+    grid-template-columns: minmax(80px, 36%) 1fr;
+    gap: 8px;
+  }
+
+  .file {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 </style>

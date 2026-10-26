@@ -99,11 +99,13 @@
     right: 10px;
     bottom: 10px;
     max-width: calc(100% - 20px);
-    padding: 6px 8px;
-    border-radius: 6px;
-    background: rgb(16 18 21 / 0.72);
+    padding: 7px 10px;
+    border-radius: var(--radius-lg);
+    background: var(--glass);
+    border: 1px solid var(--glass-line);
+    backdrop-filter: blur(10px);
     color: var(--text);
-    font: 11px/1.45 ui-monospace, 'Cascadia Mono', Consolas, monospace;
+    font: 11px/1.45 var(--mono);
     pointer-events: none;
     white-space: nowrap;
     overflow: hidden;

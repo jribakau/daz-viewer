@@ -10,6 +10,8 @@
   import { fabricsReady, thumbUrl } from '../lib/native/textures'
   import type { EyeGroup } from '../lib/eyes'
   import type { MaterialItem } from '../lib/native/materials'
+  import Section from './ui/Section.svelte'
+  import Icon from './ui/Icon.svelte'
 
   interface Props {
     item: MaterialItem
@@ -39,25 +41,29 @@
   const changed = $derived(FABRIC_KEYS.some((k) => item.edited.includes(k)))
 </script>
 
-<div class="section fabric">
-  <h3>Fabric {#if changed}<button class="link" onclick={() => edit(fabricValues(null))} title="No fabric weave on this surface">Reset</button>{/if}</h3>
-  <EyeGrid
-    fitting={groups}
-    unmarked={[]}
-    {current}
-    busy={null}
-    ownThumb={null}
-    ownLabel="None"
-    ownHint="No fabric weave: the surface's own maps alone"
-    onpick={(key) => edit(fabricValues(FABRICS.find((f) => f.key === key) ?? null))}
-  />
-  {#if current}
-    <Slider label="Scale" value={scale} min={0.1} max={5} step={0.05} unit="×" reset={1} title="The weave's size, times its natural size: 2 is twice as coarse" oninput={(x) => edit({ fabricScale: x })} />
-    <Slider label="Strength" value={strength} max={2} reset={1} title="How deep the weave's relief looks" oninput={(x) => edit({ fabricStrength: x })} />
-  {:else}
-    <p class="muted small">A weave laid over the surface as fine relief and roughness, at its real size.</p>
-  {/if}
-</div>
+<Section title="Fabric" id="clothes.fabric">
+  {#snippet actions()}
+    {#if changed}<button class="ghost" onclick={() => edit(fabricValues(null))} title="No fabric weave on this surface"><Icon name="reset" size={13} />Reset</button>{/if}
+  {/snippet}
+  <div class="fabric">
+    <EyeGrid
+      fitting={groups}
+      unmarked={[]}
+      {current}
+      busy={null}
+      ownThumb={null}
+      ownLabel="None"
+      ownHint="No fabric weave: the surface's own maps alone"
+      onpick={(key) => edit(fabricValues(FABRICS.find((f) => f.key === key) ?? null))}
+    />
+    {#if current}
+      <Slider label="Scale" value={scale} min={0.1} max={5} step={0.05} unit="×" reset={1} title="The weave's size, times its natural size: 2 is twice as coarse" oninput={(x) => edit({ fabricScale: x })} />
+      <Slider label="Strength" value={strength} max={2} reset={1} title="How deep the weave's relief looks" oninput={(x) => edit({ fabricStrength: x })} />
+    {:else}
+      <p class="muted small">A weave laid over the surface as fine relief and roughness, at its real size.</p>
+    {/if}
+  </div>
+</Section>
 
 <style>
   .small {
@@ -66,13 +72,5 @@
   }
   .fabric :global(.box) {
     margin-bottom: 8px;
-  }
-  .link {
-    float: right;
-    font-size: 11px;
-    background: none;
-    border: none;
-    color: var(--accent, inherit);
-    cursor: pointer;
   }
 </style>

@@ -14,6 +14,7 @@
   import PanelTarget from './PanelTarget.svelte'
   import { poseUi } from '../lib/state/poseUi.svelte'
   import { mirrorPose } from '../lib/poseMirror'
+  import Icon from './ui/Icon.svelte'
 
   interface Axis {
     label: string
@@ -155,21 +156,20 @@
 
 {#if !pose}
   <PanelTarget id={null} kinds={['figure']} />
-  <PanelTarget id={null} kinds={['figure']} />
   <div class="empty">No posable figure selected.<br /><span class="muted">Select a DAZ figure in the Scene tab or the viewport.</span></div>
 {:else}
   <PanelTarget id={pose.figure} kinds={['figure']} />
   <div class="section sticky">
     <input type="search" placeholder="Search bones" bind:value={poseUi.filter} />
     <div class="row between">
-      <label class="row muted"><input type="checkbox" bind:checked={poseUi.onlyChanged} /> Posed only ({pose.changed})</label>
-      <div class="row">
-        {#if inTauri}<button class="ghost" onclick={loadPose} title="Apply a DAZ pose preset (.duf) to this figure">Load pose…</button>{/if}
-        <button class="ghost" disabled={pose.changed === 0} onclick={mirror} title="Swap the left and right sides of the pose">Mirror</button>
-        <button class="ghost" disabled={pose.changed === 0} onclick={reset}>Reset pose</button>
+      <label class="row muted small only"><input type="checkbox" class="switch" bind:checked={poseUi.onlyChanged} /> Posed only <span class="tally">{pose.changed}</span></label>
+      <div class="row tools">
+        {#if inTauri}<button class="ghost" onclick={loadPose} title="Apply a DAZ pose preset (.duf) to this figure"><Icon name="folder" size={13} />Load…</button>{/if}
+        <button class="ghost icon" disabled={pose.changed === 0} onclick={mirror} title="Swap the left and right sides of the pose" aria-label="Mirror"><Icon name="mirror" size={14} /></button>
+        <button class="ghost icon" disabled={pose.changed === 0} onclick={reset} title="Reset the pose (Ctrl+Z brings it back)" aria-label="Reset pose"><Icon name="reset" size={14} /></button>
       </div>
     </div>
-    <button class="eyes" onclick={eyesOnCamera} disabled={!pose.eyes} title="Rotate the eyes so they look at the camera">Eyes on camera</button>
+    <button class="eyes" onclick={eyesOnCamera} disabled={!pose.eyes} title="Rotate the eyes so they look at the camera"><Icon name="eye" size={14} />Eyes on camera</button>
     <p class="muted hint">Click the body to pick a bone, drag the rings to rotate</p>
   </div>
   <div bind:this={list}>
@@ -179,7 +179,7 @@
           const open = (e.currentTarget as HTMLDetailsElement).open
           if (open !== isOpen(group)) poseUi.open[group] = open
         }}>
-        <summary><h3>{group} <small class="muted">{bones.length}</small></h3></summary>
+        <summary><span class="chev"><Icon name="chevron-right" size={12} stroke={2.4} /></span><h3>{group}<span class="tally">{bones.length}</span></h3></summary>
         {#if isOpen(group)}
           {#each bones as [id, b] (id)}
             <div class="bone" class:posed={changed(b)} class:selected={id === selectedBone} data-bone={id}>
@@ -220,17 +220,61 @@
   .sticky {
     position: sticky;
     top: 0;
-    background: var(--panel);
+    background: rgb(21 24 28 / 0.94);
+    backdrop-filter: blur(8px);
     z-index: 2;
   }
 
+  .only {
+    gap: 6px;
+    cursor: pointer;
+  }
+
+  .tools {
+    gap: 2px;
+  }
+
+  .tools button {
+    min-height: 24px;
+    font-size: 12px;
+  }
+
+  .tools .icon {
+    width: 24px;
+  }
+
   summary {
+    display: flex;
+    align-items: center;
+    gap: 4px;
     cursor: pointer;
     list-style: none;
   }
 
+  summary::-webkit-details-marker {
+    display: none;
+  }
+
   summary h3 {
-    display: inline;
+    margin: 0;
+  }
+
+  summary:hover h3 {
+    color: var(--text);
+  }
+
+  .chev {
+    display: inline-flex;
+    color: var(--faint);
+    transition: transform 0.15s var(--ease);
+  }
+
+  details[open] > summary .chev {
+    transform: rotate(90deg);
+  }
+
+  details[open] > summary {
+    margin-bottom: 6px;
   }
 
   .bone {
@@ -256,7 +300,7 @@
     cursor: pointer;
   }
 
-  .name:hover {
+  .name:hover:not(:disabled) {
     background: var(--panel-2);
   }
 
@@ -265,13 +309,12 @@
   }
 
   .selected .name {
-    background: rgb(77 163 255 / 0.18);
+    background: var(--accent-soft);
     box-shadow: inset 2px 0 0 var(--accent);
   }
 
   .hint {
     margin: 6px 0 0;
-    font-size: 11px;
   }
 
   .eyes {

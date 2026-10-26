@@ -106,6 +106,15 @@ library on the development machine.
     scene file opens (checked headless: one composition for any order); a cancellable image export
     that names its mode; the Add menu's Escape, arrows and outside click; F2 to rename; focus held
     by the Library, Export and the shortcut list; the Pose tab keeps its search, groups and scroll.
+  - Done 2026-10-26, the UI pass (*Not verified* in the app: type-checked, built and unit-tested,
+    not looked at): one command registry (`src/lib/commands.svelte.ts`) that the File menu, the
+    keyboard and a Ctrl+K command palette read, replacing the toolbar's shortcut table and the ?
+    list; a toolbar of a File menu, Open, Library, the renderer switch and Export; the sidebar's
+    tabs as an icon rail, the tab in use remembered; foldable panel sections that stay as left
+    (`Section.svelte`, `settings.folded`); shared Switch, SelectField, Menu and LensControls (the View
+    tab and a camera prop had each a copy of the lens); an SVG icon set for the emoji and glyphs;
+    the design tokens in `app.css`. Pose and Morphs no longer show their figure picker twice when no
+    figure is selected.
   - *R and G are Blender's rotate and grab* — S, a choice to make, not a bug.
 ---
 

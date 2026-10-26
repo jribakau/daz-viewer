@@ -18,6 +18,8 @@
   import ColorPicker from './ColorPicker.svelte'
   import PresetChooser from './PresetChooser.svelte'
   import Slider from './Slider.svelte'
+  import Section from './ui/Section.svelte'
+  import Icon from './ui/Icon.svelte'
 
   interface Props {
     prop: PropInfo
@@ -72,8 +74,10 @@
   const BAKED = "Baked into the skin's textures: applied when you let go"
 </script>
 
-<div class="section skin">
-  <h3>Skin {#if coloured}<button class="link" onclick={resetColours} disabled={!ready} title="Back to the tone and makeup colours the skin came with">Reset colours</button>{/if}</h3>
+<Section title="Skin" id="material.skin">
+  {#snippet actions()}
+    {#if coloured}<button class="ghost" onclick={resetColours} disabled={!ready} title="Back to the tone and makeup colours the skin came with"><Icon name="reset" size={13} />Reset colours</button>{/if}
+  {/snippet}
 
   <PresetChooser
     id="skin"
@@ -144,7 +148,7 @@
   {:else}
     <p class="muted small">No makeup layer on {prop.name}'s skin: a makeup preset brings one.</p>
   {/each}
-</div>
+</Section>
 
 <style>
   h4 {
@@ -158,12 +162,4 @@
     margin: 0 0 6px;
   }
 
-  .link {
-    float: right;
-    font-size: 11px;
-    background: none;
-    border: none;
-    color: var(--accent, inherit);
-    cursor: pointer;
-  }
 </style>

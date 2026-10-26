@@ -26,6 +26,7 @@
   import SearchResults from './library/SearchResults.svelte'
   import PackagesList from './library/PackagesList.svelte'
   import { trapFocus } from '../lib/trapFocus'
+  import Icon from './ui/Icon.svelte'
 
   let showMissing = $state(false)
   let scroller = $state<HTMLElement>()
@@ -279,17 +280,18 @@
   {#if piece}<ColorTray item={piece} onswatch={(i, v, ev) => applySwatch(i, v, ev)} onclose={() => (L.openKey = '')} />{/if}
 {/snippet}
 
-<!-- in the capture phase, so it decides before the toolbar's and the menus' own handlers -->
+<!-- in the capture phase, so it decides before the app's shortcuts (commands.svelte.ts) and the menus' own handlers -->
 <svelte:window onkeydowncapture={onEscape} />
 
 <div class="backdrop" role="presentation" onclick={(e) => e.target === e.currentTarget && close()}>
   <div class="panel" role="dialog" aria-modal="true" aria-label="Library" tabindex="-1" bind:this={panel} use:trapFocus={{ initial: 'input[type=search]' }}>
     <header class="row">
+      <span class="badge-icon"><Icon name="library" size={16} /></span>
       <h2>Library</h2>
       <div class="grow"></div>
-      <button class="primary" onclick={pickArchivesToInstall} disabled={install?.running}>Install archives…</button>
-      <button onclick={pickFolderToInstall} disabled={install?.running} title="Install every archive in a folder, or a folder laid out like a DAZ library">Install folder…</button>
-      <button class="ghost" onclick={close} aria-label="Close">✕</button>
+      <button class="primary" onclick={pickArchivesToInstall} disabled={install?.running}><Icon name="download" size={14} />Install archives…</button>
+      <button onclick={pickFolderToInstall} disabled={install?.running} title="Install every archive in a folder, or a folder laid out like a DAZ library"><Icon name="folder" size={14} />Install folder…</button>
+      <button class="ghost icon" onclick={close} aria-label="Close" title="Close (Esc)"><Icon name="close" size={15} /></button>
     </header>
 
     <div class="body">
@@ -463,7 +465,7 @@
             <div class="dtext"><h3>Favourites</h3></div>
           </div>
           {#if !L.favorites.length}
-            <div class="empty">Products you keep with ☆ Favourite on their page show up here.</div>
+            <div class="empty">Products you keep with Favourite on their page show up here.</div>
           {:else}
             <CardGrid items={L.favorites} {scroller} openKey={L.openKey} isOpen={(p) => !!openPiece(p)} tray={productTray}>
               {#snippet card(item, style)}
@@ -578,12 +580,23 @@
     width: min(1280px, 94vw);
     height: min(860px, 90vh);
     background: var(--panel);
-    border: 1px solid var(--line);
-    border-radius: 10px;
+    border: 1px solid var(--line-2);
+    border-radius: 14px;
     display: grid;
     grid-template-rows: auto 1fr;
     overflow: hidden;
-    box-shadow: 0 20px 60px rgb(0 0 0 / 0.5);
+    box-shadow: var(--shadow-2);
+    animation: rise-in 0.16s var(--ease);
+  }
+
+  .badge-icon {
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    color: var(--accent);
+    background: var(--accent-soft);
   }
 
   /* focused only to hold the keyboard when nothing in it can take the focus */
@@ -592,7 +605,7 @@
   }
 
   header {
-    padding: 10px 14px;
+    padding: 10px 14px 10px 16px;
     border-bottom: 1px solid var(--line);
   }
 
@@ -624,7 +637,8 @@
     border-color: transparent;
   }
 
-  .src.on { background: var(--panel-2); border-color: var(--accent-2); }
+  .src:hover:not(:disabled) { background: var(--panel-2); border-color: transparent; }
+  .src.on { background: var(--accent-soft); border-color: transparent; box-shadow: inset 2px 0 0 var(--accent); }
   .sname { flex: 1; }
   .group { font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; padding: 8px 8px 2px; }
   .count { font-size: 11px; font-variant-numeric: tabular-nums; }
