@@ -34,23 +34,12 @@ and ask for one look.
 
 ### Hair
 
-- **A fixed 35% Lambert lobe on every fibre** — S for step 1.
-  - **Now:** `hair_bsdf.h.slang hairCombined` returns (1 − `HAIR_MS`)·fibre + a two-sided Lambert,
-    with `HAIR_MS` = 0.35. R, TT and TRT are all scaled by 0.65.
-  - **Physics:** Chiang's fit already gives the lock's multiply scattered colour, so the Lambert
-    counts that light twice, in the wrong colour and direction.
-  - **What you see:** a 35% weak highlight, ashy brown hair, and grey near-black cards.
-  - **Step 1:** make the share a per-material value aiming at 0, and drop the 0.65 scale. In the
-    same change, give hair-fibre events their own bounce budget (about 32, with roulette ending
-    the path), or blond hair loses the energy the lobe now fakes.
-  - **Step 2:** one colour convention for the fibre's σ, through one helper used by four sites:
-    `recolorFibre`, `dyeHair`, the `omniHairShade` albedo and `hairColorToAbsorption`. The 0.45
-    exponent in `recolorFibre` and the swatch read-back makes a recoloured fibre about X^2.22.
-  - **Contested:** whether ribbons go to 0 at once (sparse ribbons may darken).
-  - **Check:**
-    - White furnace at σ = 0 within 1%.
-    - A slab of parallel fibres giving Chiang's c within 10%.
-    - Recolour and dye give equal σ.
+- **One colour convention for the fibre's absorption** — S, contested. The Lambert lobe and its
+  0.45 albedo are gone (improvements.md), but the swatch read-back (`dson/materials.cpp`) and
+  `recolorFibre` still turn a colour X into σ by `exp(-0.45 √σ fit)`, while `dyeHair` and the card
+  shader's `hairColorToAbsorption` use Chiang's unscaled inverse: the same X gives 4.9× the σ when
+  recoloured. Pick one, through one helper used by all four; keep any display mapping at the UI.
+  Recolouring hair to its own swatch must stay the identity.
 - **The strand direction flips with the side a ray hits** — S.
   - **Now:** `getHitState` negates the bitangent on back faces, and `makeHairHit` uses it as the
     strand.
@@ -107,7 +96,7 @@ and ask for one look.
     keeps 6.1 of 10 Le.
   - **Change:**
     - `ptMaxDepthStill` (24–32) with the range raised to 64; DLSS frames keep 8.
-    - Give hair its own budget.
+    - Hair has its own budget since the fibre change (`ptHairBounces`, `ptHairBouncesDlss`).
     - The clear-glass PSR's `glassCount >= maxDepth` must use the frame's own depth.
   - Still cost rises in bright interiors; measuring needs the harness.
 - **GGX multiple scattering and correlated Smith** — S–M.
