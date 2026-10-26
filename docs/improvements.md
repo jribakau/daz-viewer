@@ -291,8 +291,9 @@ first trial after a long still 260 ms (see the entry below).
 - **The full environment table's pdf is the filtered alpha** — S. *Found 2026-10-26:* the full
   table's light sample divides by the pdf `env_write_pdf` writes into the image's alpha, read
   bilinearly, though the alias method samples each cell at its own constant pdf; near a cell whose
-  neighbours differ the two disagree. A studio map renders 0.22% bright against a BSDF-only
-  reference. The compensated table already uses the cell's exact pdf (`EnvCompensatedCell`); the
+  neighbours differ the two disagree. Likely why a studio map rendered with that table comes out
+  0.22% bright against a BSDF-only reference (0.07% with the compensated one); not isolated. The
+  compensated table already uses the cell's exact pdf (`EnvCompensatedCell`); the
   full one is left for the last vertex, volume scatter and the shadow catcher. Give it the same.
 - **`volume_transmittance.py` fails its lit panel** — S to find out. *Seen 2026-10-25*: "panel lit
   and seen through the medium" gives a ratio of 0.2275 against the expected 0.1409 (±5%), with both
