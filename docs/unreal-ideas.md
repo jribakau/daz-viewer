@@ -389,9 +389,16 @@ sky): 0.4913 against 0.4912 before.
   and the eyes' wet films by surface kind, and every worn item but anatomy and geografts (a graft
   hides body polygons, whatever its path calls it). The body, its grafts, Genesis 9's eye and mouth
   add-ons (they close the head) and non-figure props still bound the walk, so nails and teeth stay in.
-- **Diffuse entry** (S): `PathTracingCore.ush` `GetMaterialSSSInfo`. Move the volumetric transmission's
-  share into the diffuse-transmission lobe, which matches Iray's translucency, and drop the 0.95 cap in
-  `figure/materials`.
+- **Diffuse entry** — done 2026-10-26: with `ptDiffuseEntry` (default on), a scatter walk entered
+  from outside gets the transmission's share as a Lambertian diffuse-transmission lobe, not a rough
+  refraction (`gltf_pathtrace.slang`, after the hit's material); the glTF is unchanged, so the thin
+  preview and the shadow rays are too. The lowering's 0.95 cap on Iray's translucency (volume and
+  thin modes) is gone. Measured with `tests/render/skin_furnace.py` (a slab of measured skin with
+  no specular layer in a white furnace): the front face came back at 0.94, 0.88, 0.85 of its base
+  colour with the refraction entry and 0.99, 0.99, 0.98 with the diffuse one. Chiang's albedo
+  inversion assumes a diffuse entry, so measured skin had been 6–15% darker than its map, most in
+  blue. On Mirel's face the still is about 5–9% brighter (sRGB), a little paler; the frame cost is
+  unchanged (55 ms moving, the still 39 s either way).
 - **Dwivedi-guided walk** (M–L): `ComputeDwivediScale`, `SampleGuidedSpectralTransmittance`,
   `SampleDwivediPhaseFunction`. The two reviewers disagreed. Do it only after improvements.md's "The
   volume walk and the thin preview look alike on Mirel" shows the walk matters (a back-lit ear or
