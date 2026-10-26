@@ -251,7 +251,22 @@ before. Rounded blades were left out; they would need a roundness control as wel
     (`src/fv_view.hpp`) and `camera.set`.
 - **Effect:** polygonal bokeh on HDRI highlights and catchlights.
 
-### 9. Real-time view: shadows for every light, and occlusion of the environment — M
+### 9. Real-time view: shadows for every light, and occlusion of the environment — done 2026-10-26
+
+In (renderer 0aebcd1, 960cfbf; nvshaders 1c85e6e). The raster binds the TLAS as a push descriptor
+(set 3) and traces ray queries through the path tracer's opacity (`getOpacity`, now in
+`shaders/surface_opacity.h.slang`):
+
+- **Shadows:** `rasterShadowRays` (4) rays per light over its sphere or the sun's disc, for every
+  light but the shadow-mapped one. Alpha-tested hits let (1 − opacity) through, so hair and lash
+  shadows are soft without noise.
+- **Occlusion:** `rasterAoRays` (4) cosine rays per pixel, 0.3 m on the figure and 1 m from the
+  floor, applied per lobe through an `evalKhronosIBL` overload: multi-bounce on diffuse and sheen,
+  specular occlusion on the glossy lobes.
+
+Deviations: one fixed ray count, moving or still (no settle-frame boost, no bilateral filter or
+GTAO), and the shadow light keeps its shadow map. The recorded raster commands re-record when the
+TLAS handle or a ray count changes.
 
 - **Unreal:**
   - GTAO: `Shaders/Private/PostProcessAmbientOcclusion.usf`.
