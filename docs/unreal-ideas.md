@@ -333,10 +333,13 @@ sky): 0.4913 against 0.4912 before.
   vertex, `volumeScatterNEE` and `handleShadowCatcher` keep the full one; a near-uniform map (within
   0.1%) keeps the full one too. Measured: 1.45× lower error on a studio map at 4 and 16 samples,
   1.5× on a sky map with its sun, more than the doc expected for the latter.
-- **Owen-scrambled Sobol for the accumulation's frames** (M): `Utilities/PathTracingRandomSequence.ush`.
-  Keep it apart from `seed`, which the opacity test, the walk and Russian roulette consume a variable
-  number of times, and advance it only at fixed points. DLSS frames keep PCG. Gains on edges, DOF and
-  environment-lit cloth, little on skin and hair; measure RMSE against a reference before keeping it.
+- **Owen-scrambled Sobol for the accumulation's frames** — done 2026-10-26 (renderer 844ebc2): the pixel's
+  jitter, the lens and each surface vertex's light and BSDF samples are 4D Owen-scrambled Sobol points
+  at the pixel's sample index, padded per decision by hashing (Burley 2020, `shaders/sobol.h.slang`)
+  rather than Unreal's higher-dimensional table; the rest keeps `seed`, DLSS frames keep PCG
+  (`ptSampler`). Measured on spheres under the physical sky with depth of field: 1.4×, 1.9× and 2.0×
+  lower RMSE at 4, 16 and 64 samples (fireflies clamped). Skin and hair, mostly walk and fibre
+  sampling, gain less.
 - **Bounded VNDF sampling** (S): `MonteCarlo.ush` `ImportanceSampleVisibleGGX` / `VisibleGGXPDF` in
   place of `hvd_ggx_sample_vndf`, with the matching pdf in `brdf_ggx_smith_eval`. Variance only, mostly
   rough metal.
