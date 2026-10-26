@@ -289,33 +289,29 @@ TLAS handle or a ray count changes.
 - **Effect:** the largest change to the preview: contact darkening and grounding under an HDRI,
   shadows from added lights with penumbrae that match RTX, hair occluding the scalp.
 
-### 10. Pick lights per shading point, with the environment as one light — M
+### 10. Pick lights per shading point, with the environment as one light — done 2026-10-26
 
-Builds on improvements.md's open entry on uniformly picked punctual lights. Phase 5 skipped it
-because the scenes light with the sun and the environment; that is where it pays, since on the shadow
-side half of all light samples go to a sun below the horizon.
+In (renderer a661cbe). `sampleLights` (`pathtrace_functions.h.slang`) picks each punctual light and
+the environment in proportion to an estimate at the shading point (`shaders/light_pick.h.slang`):
 
-- **Unreal:** `Light/PathTracingLightSampling.ush` `InitLightPickingCdf` / `SelectLight` over each
-  light's estimate:
-  - point and spot (`PathTracingPointLight.ush`): luminance × falloff / d² × spot;
-  - directional: luminance;
-  - sky (`RayTracing/RayTracingSkyLightCommon.ush` `SkyLight_Estimate`): 4π × mean.
+- **Estimates:** the irradiance `singleLightContribution` gives a point or spot light there, a
+  directional light's illuminance, and the environment's integral over 4 (the irradiance of a
+  uniform sky of that power; `SceneFrameInfo::envPickEstimate`), all in the largest channel, the
+  alias table's measure.
+- **Horizon culling:** a light wholly below the plane of the normal gets nothing: a directional
+  light by its centre (the test `singleLightContribution` already made), a sphere by its top. Not
+  for vertices lit from both sides or volume samples.
+- **MIS:** the vertex's pick for the environment, the sky's sun and the emitters rides in
+  `PathTracerState::lightPick` to the next bounce, and both sides use Unreal's overflow-safe power
+  heuristic.
+- **Deviations:** 10% of the pick spread evenly over the candidates, for lights the estimate
+  underrates (occluded, or seen in a glossy lobe); the emissive triangles keep a fixed share (a half
+  beside one other kind, a third beside both); uniform above 16 lights.
 
-  The pick probability goes into the power-heuristic MIS on both sides. Unreal does no horizon culling.
-- **Ours:** `getDirectLightingTechniqueProbabilities` (`pathtrace_functions.h.slang`) is a fixed
-  50/50 between environment and lights; `sampleLights` picks uniformly and discards a light below the
-  horizon after picking it. All MIS uses the balance heuristic.
-- **Change:**
-  - Weights for the punctual lights plus the environment and the sun.
-  - Horizon culling with a tolerance for the light's radius (our addition; nearly free at 2–6 lights).
-    Exempt lights seen from both sides and volume samples.
-  - The environment's estimate is its integral times intensity (`createEnvironmentAccel` in
-    `nvvk/hdr_ibl.cpp`), in the same channel measure as the lights.
-  - Carry the vertex's pick probabilities in `PathTracerState`, since our BSDF-hit MIS runs on the
-    next bounce. Unreal's overflow-safe power heuristic.
-  - Fall back to uniform above about 16 lights. Run a furnace test, and recheck the shadow catcher.
-- **Effect:** about 1/√2 the noise on shadow sides lit by the environment (under the chin, in folds)
-  in a sun and environment scene, at one sample and in the still; dim fills stop taking the key's share.
+Measured headless (a sphere on a floor, physical sky with sun, a point fill; the same exe with the
+old and the new shaders): 2048-sample means agree within 0.1%, with the shadow catcher too, and the
+4- and 16-sample error is 3.3× lower, beyond the 1/√2 expected. Furnace (a grey sphere under a uniform
+sky): 0.4913 against 0.4912 before.
 
 ---
 
