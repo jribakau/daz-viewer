@@ -176,8 +176,10 @@ about 8% brighter. **(b) done 2026-10-26** (renderer 6b60e11): `hairCards` (an `
 that is not OmniHair, cut out by an opacity map, and not a cap, scalp or brows) lowers with
 `FV_materials_hair` in the RTX skin modes. `absorptionFromColor` takes each hit's σ_a from its base
 colour (`hairColorToAbsorption`, clamped to [0.02, 0.98]); `strandRotation` is the measured
-anisotropy rotation, the strand across it, UV v without one. β_m is the glossy roughness, β_n fixed
-at pbrt's 0.3 (DAZ cards author none). The translucency stays baked into the colour, so it lightens
+anisotropy rotation, the strand across it, UV v without one. β_m gives the highlight the GGX lobe's
+width along the strand (`cardLongitudinalRoughness`, renderer 2f309df: the roughness itself made it
+about 2.4 times as wide and the hair read soft), β_n is fixed at pbrt's 0.3 (DAZ cards author none),
+and the strand lies in the normal-mapped plane, so the map's bumps along it break the band up. The translucency stays baked into the colour, so it lightens
 the absorption; the strand's sign is unknown on cards, so the cuticle tilt may shift R and TRT the
 wrong way (2°). The real-time view keeps the GGX sheet. Not compared against Iray yet.
 
