@@ -340,10 +340,15 @@ sky): 0.4913 against 0.4912 before.
 - **Bounded VNDF sampling** (S): `MonteCarlo.ush` `ImportanceSampleVisibleGGX` / `VisibleGGXPDF` in
   place of `hvd_ggx_sample_vndf`, with the matching pdf in `brdf_ggx_smith_eval`. Variance only, mostly
   rough metal.
-- **Albedo-based lobe weights and Fresnel at VoH inside the GGX lobe** (M, after pick 2's mixture):
-  `ShadingEnergyConservation.ush` `GGXEnergyLookup`. The raster's punctual path already uses Schlick at
-  VoH (`nvshaders/pbr_direct_eval.h.slang`), so RTX is the odd one out on rim Fresnel. Keep
-  multiple-scattering compensation off by default, for Iray parity.
+- **Albedo-based lobe weights and Fresnel at VoH inside the GGX lobe** — done 2026-10-26 (nvshaders
+  a626c02, renderer 706ceda): each microfacet is weighed by its own Fresnel (the exact dielectric's
+  for the specular lobe and the clearcoat, Schlick's from the base colour for metals, which had
+  none), glass transmits what its microfacets do not reflect, and the lobe weights are the lobe's
+  albedo at the view by Ray Tracing Gems chapter 32's fit (`ggxSchlickAlbedo`), standing in for
+  `GGXEnergyLookup`'s table. Each lobe's value is divided by the albedo its weight carries, so the
+  fit's error only moves light between the lobe and the layers below. The old weights reflected
+  about twice too much at a 60° view and 42% too little at grazing on a rough dielectric. A view on
+  the denser side of a boundary and iridescence keep them. No multiple-scattering compensation.
 
 **Skin**
 - **Walk rays see only the body's shell** — done 2026-10-26 (renderer 4ca81b2): walk steps trace
