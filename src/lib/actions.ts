@@ -9,7 +9,7 @@ import { app } from './state/app.svelte'
 import { native } from './state/native.svelte'
 import { inTauri, FolderSource, listDir, splitPath, extOf, samplesDir, assetsDir, installAssets, compactAssets } from './ipc'
 import { parseScene, SCENE_EXTENSION } from './scene/sceneFile'
-import { nativeScene, applyNativeScene } from './native/scene'
+import { nativeScene, applyNativeScene, OpenTimes } from './native/scene'
 import { stillDone, waitForStill, type RtxStatus } from './native/rtx'
 import { clipTimes, frameFile, runSequence, sequencePlayback, turntableViews, type SequenceResult, type V3, type View } from './sequence'
 
@@ -339,13 +339,15 @@ export async function loadScene(path: string, opts: { recovered?: boolean } = {}
   if (native.props.length && !(await ask(`Open ${name} in place of the scene? Everything in the scene now is removed.${unsaved}`, { title: 'Open scene', kind: 'warning', okLabel: 'Open' })))
     return false
   app.busy = `Opening ${name}`
+  const times = new OpenTimes()
   try {
     const src = await FolderSource.mount(dir)
     const res = await fetch(src.url(name))
     if (!res.ok) throw new Error(`${res.status} ${res.statusText}`)
     const scene = parseScene(await res.text())
+    times.mark('read the file')
     // the autosaved copy after a crash is the scene the history was of: it carries on
-    await applyNativeScene(scene, { keepHistory: opts.recovered })
+    await applyNativeScene(scene, { keepHistory: opts.recovered, times })
     if (opts.recovered) {
       app.scenePath = null
       app.notify('Opened the autosaved scene. Save it to keep it.')
@@ -355,6 +357,7 @@ export async function loadScene(path: string, opts: { recovered?: boolean } = {}
       native.markSaved({ quiet: true })
       app.notify(`Loaded scene ${name}`)
     }
+    times.send()
     return true
   } catch (e) {
     console.error(e)

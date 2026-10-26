@@ -123,6 +123,23 @@ export async function nativeScene(): Promise<SceneFile | null> {
   }
 }
 
+/**
+ * When each step of a scene open finished, counted from its start, for the renderer's timing log
+ * (`app.timing`): the part of an open the renderer's own timers do not see.
+ */
+export class OpenTimes {
+  private readonly start = performance.now()
+  readonly lines: string[] = []
+  mark(step: string) {
+    this.lines.push(`${step} at ${Math.round(performance.now() - this.start)} ms`)
+  }
+  /** Into the log; a renderer from before `app.timing` ignores it. */
+  send() {
+    this.mark('done')
+    void native.cmd('app.timing', { lines: this.lines }, { touch: false, record: false }).catch(() => {})
+  }
+}
+
 /** The prop a load job made, from its end state. */
 async function loadedProp(answer: { job?: unknown; prop?: string } | undefined): Promise<string> {
   if (answer?.prop) return answer.prop
@@ -161,11 +178,11 @@ export async function restoreProp(p: SceneProp, parent: string | null): Promise<
  * except with `keepHistory` (the autosaved copy after a crash), when it was of this scene and its
  * props answer to their new ids.
  */
-export async function applyNativeScene(scene: SceneFile, opts: { keepHistory?: boolean } = {}) {
+export async function applyNativeScene(scene: SceneFile, opts: { keepHistory?: boolean; times?: OpenTimes } = {}) {
   native.history = false
   let ids = new Map<string, string>()
   try {
-    ids = await openScene(scene)
+    ids = await openScene(scene, opts.times)
   } finally {
     native.history = true
     if (opts.keepHistory) native.onHistoryRemap?.(ids)
@@ -174,10 +191,12 @@ export async function applyNativeScene(scene: SceneFile, opts: { keepHistory?: b
 }
 
 /** Returns the file's prop ids mapped to the ones the renderer gave them. */
-async function openScene(scene: SceneFile): Promise<Map<string, string>> {
+async function openScene(scene: SceneFile, times?: OpenTimes): Promise<Map<string, string>> {
   app.updateSettings({ subdivision: scene.subdivision ?? app.settings.subdivision })
   await native.applySettings()
+  times?.mark('settings')
   await native.cmd('scene.clear')
+  times?.mark('clear')
 
   // everything loads at once; the file's ids map to the new ones as each arrives
   const ids = new Map<string, string>()
@@ -190,6 +209,7 @@ async function openScene(scene: SceneFile): Promise<Map<string, string>> {
       if (p.figure) {
         const answer = await native.cmd<{ job?: unknown }>('scene.restore', restoreArgs(id, p.figure))
         if (answer?.job !== undefined) await native.waitJob(answer.job)
+        times?.mark(`restored ${p.name}`)
       } else if (p.model) await native.cmd('scene.restore', { prop: id, materials: hostMaterials(p.model.materials) })
     } catch (e) {
       problems.push(`${p.name}: ${(e as Error).message ?? e}`)
@@ -207,6 +227,7 @@ async function openScene(scene: SceneFile): Promise<Map<string, string>> {
           answer = await native.cmd('prop.add', s.rel && p.kind === 'figure' ? { rel: s.rel, ...(prefetch.length ? { prefetch } : {}) } : { path: s.path ?? s.rel })
         } else answer = await native.cmd('prop.add', { kind: p.kind, name: p.name, ...(p.light ? { type: p.light.type } : {}) })
         const id = await loadedProp(answer)
+        if (p.kind === 'figure' || p.kind === 'model') times?.mark(`added ${p.name}`)
         ids.set(p.id, id)
         restores.push(restore(p, id))
       } catch (e) {
@@ -214,6 +235,7 @@ async function openScene(scene: SceneFile): Promise<Map<string, string>> {
       }
     }),
   )
+  times?.mark('all added')
   // what each rides on and the order the file has them in, then where each stands. The parent goes
   // first: a new parent keeps the prop where it is in the world, so the file's transform, relative to
   // the parent, has to come after it.
@@ -250,7 +272,9 @@ async function openScene(scene: SceneFile): Promise<Map<string, string>> {
       problems.push(`${p.name}: ${(e as Error).message ?? e}`)
     }
   }
+  times?.mark('placed')
   await Promise.all(restores)
+  times?.mark('all restored')
 
   if (scene.lighting) {
     const { hdri, envName: _envName, ...rest } = scene.lighting
@@ -274,7 +298,9 @@ async function openScene(scene: SceneFile): Promise<Map<string, string>> {
       problems.push(`The view: ${(e as Error).message ?? e}`)
     }
   }
+  times?.mark('view')
   await native.setMode(scene.render?.mode === 'rtx' ? 'rtx' : 'raster').catch((e) => problems.push(`The render mode: ${(e as Error).message ?? e}`))
+  times?.mark('render mode')
   for (const p of problems.slice(0, 5)) app.notify(p, 'warn', 9000)
   if (problems.length > 5) app.notify(`${problems.length - 5} more problems opening the scene; the console lists them all.`, 'warn', 9000)
   if (problems.length) console.warn('[scene] problems opening the scene', problems)
