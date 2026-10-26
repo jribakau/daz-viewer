@@ -47,25 +47,6 @@ and ask for one look.
     ±4°.
   - **Check:** both sides of a ribbon give identical f.
 
-### Lights
-
-- **Sized lights cannot be hit by BSDF rays** — M.
-  - **Now:** `sampleLights` gives every punctual light DIRAC except the sky's own sun; prop
-    spheres (5 cm) and the HDRI-mode Sun included. Nothing intersects a `GltfLight`.
-  - **What you see:** a smooth cornea, wet lips or chrome never reflects the key. NEE's cone
-    samples almost never land in an alpha ≈ 2e-6 lobe.
-  - **Change:**
-    - Return pdf selection/Ω for sized lights.
-    - Per bounce, behind a host `anySizedLight` flag, run an analytic ray-sphere test, plus a cone
-      test for sized directional lights on escaped rays.
-    - Weigh each hit with the power heuristic against the previous vertex's stored pick, culled as
-      that vertex culled.
-    - Nothing after a volume scatter; skip inside walks. Visibility to the camera is behind a flag.
-    - The exact cone this needs is done.
-  - **Check:**
-    - gtest: NEE plus BSDF weights sum to 1 across the cone for alpha 0.001–0.3.
-    - By eye: the key in both corneas.
-
 ### Skin
 
 - **The diffuse exit has no light-side Fresnel** — S, behind a flag.
@@ -140,8 +121,8 @@ and ask for one look.
     them out and only BSDF rays find them (white pixels around small screens and signs).
   - **Change:** weight them by area × average texel luminance. NEE reads the texel; the hit pdf
     uses the stored constant.
-- **No rect or disk area lights** — L. Tracked as "Area lights" / "Rect lights". Build the
-  sized-light hit first.
+- **No rect or disk area lights** — L. Tracked as "Area lights" / "Rect lights". The sized-light
+  hit they would extend is done (`sizedLightHits`).
 
 ## Noise
 
