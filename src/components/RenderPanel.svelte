@@ -86,7 +86,8 @@
     { value: 0, label: 'Minimum (fastest)' },
   ]
   const DLSS_PRESET = [
-    { value: 2, label: 'E (latest transformer)' },
+    { value: 3, label: 'F (RR2, newest)' },
+    { value: 2, label: 'E (transformer)' },
     { value: 1, label: 'D (transformer)' },
     { value: 0, label: 'Default' },
   ]

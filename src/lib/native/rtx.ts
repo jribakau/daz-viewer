@@ -49,6 +49,8 @@ function rendering(s: Settings): Record<string, unknown> {
     ptSamples: 1,
     scatterAsThin: 2,
     optixEnable: handsOff(s),
+    // the still's denoiser is OptiX's; the renderer turns OIDN on by default and keeps one of the two
+    oidnEnable: false,
     optixAutoDenoiseEnabled: true,
     optixAutoDenoiseSpp: 2,
     optixBlendMax: s.rtxDenoiseBlend,
