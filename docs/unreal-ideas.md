@@ -338,10 +338,12 @@ sky): 0.4913 against 0.4912 before.
   multiple-scattering compensation off by default, for Iray parity.
 
 **Skin**
-- **Walk rays see only the body's shell** (S–M): Unreal's `TraceSSSProbeRay` with
-  `PATHTRACER_MASK_SSS_RANDOM_WALK`. Mask by body-mesh membership, not "has scatter" (nails and teeth
-  are thin scatter on the body). Removes false exits on lashes, brows, geografts and cloth inside the
-  skin. Today such an exit is no longer bright, but it still ends the walk early.
+- **Walk rays see only the body's shell** — done 2026-10-26 (renderer 4ca81b2): walk steps trace
+  with `INSTANCE_MASK_WALK`, which instances lack when their material's extras say
+  `"fvWalkThrough": true`. `walkThroughMaterials` (`figure_wardrobe.cpp`) marks lashes, hair, brows
+  and the eyes' wet films by surface kind, and every worn item but anatomy and geografts (a graft
+  hides body polygons, whatever its path calls it). The body, its grafts, Genesis 9's eye and mouth
+  add-ons (they close the head) and non-figure props still bound the walk, so nails and teeth stay in.
 - **Diffuse entry** (S): `PathTracingCore.ush` `GetMaterialSSSInfo`. Move the volumetric transmission's
   share into the diffuse-transmission lobe, which matches Iray's translucency, and drop the 0.95 cap in
   `figure/materials`.
