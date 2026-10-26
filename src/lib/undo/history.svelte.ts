@@ -134,11 +134,17 @@ const sameTransform = (a: Transform, b: Transform) => [...a.t, ...a.r, ...a.s].e
 const pick = <T extends object>(from: T, keys: string[]) => Object.fromEntries(keys.filter((k) => k in from).map((k) => [k, (from as Record<string, unknown>)[k]]))
 const changedValues = (before: Values, after: Values) => Object.keys(after).filter((k) => k in before && Math.abs(after[k] - before[k]) > 1e-9)
 const settle = (ms = 400) => new Promise((r) => setTimeout(r, ms))
-const nameOf = (id: string) => native.prop(stack.resolve(id))?.name ?? 'the prop'
+// a prop's name as an edit is recorded: its id is the renderer's now (a step that runs meanwhile
+// resolves ids as it recorded them, which may be another renderer's)
+const nameOf = (id: string) => native.prop(id)?.name ?? 'the prop'
 
 // ------------------------------------------------------------ sending, with ids made again
 
-/** The ids a command names, as they are now: a prop that undo put back has a new one. */
+/**
+ * The ids a command names, as they are now: a prop that undo put back has a new one. Each id goes
+ * through it once, as the step recorded it: one resolved already may mean another prop to a step
+ * from before a crash (UndoStack.remap).
+ */
 function resolveArgs(args: Record<string, unknown>): Record<string, unknown> {
   const out = { ...args }
   for (const k of ['prop', 'figure', 'parent']) if (typeof out[k] === 'string') out[k] = stack.resolve(out[k] as string)
@@ -360,7 +366,7 @@ function propSet(args: Record<string, unknown>): After {
 
 async function applyPropSet(id: string, values: Record<string, unknown>) {
   const { parent, transform, ...rest } = values
-  if (parent !== undefined) await send('prop.set', { prop: id, parent: typeof parent === 'string' ? stack.resolve(parent) : null })
+  if (parent !== undefined) await send('prop.set', { prop: id, parent: typeof parent === 'string' ? parent : null })
   if (transform || Object.keys(rest).length) await send('prop.set', { prop: id, ...rest, ...(transform ? { transform } : {}) })
 }
 
@@ -427,7 +433,7 @@ async function propRemove(args: Record<string, unknown>): Promise<After> {
         stack.alias(id, again)
         await send('prop.set', { prop: id, order: index })
         for (const r of riders) {
-          await send('prop.set', { prop: r.id, parent: again })
+          await send('prop.set', { prop: r.id, parent: id })
           await send('prop.set', { prop: r.id, transform: r.transform })
         }
       },
@@ -622,31 +628,47 @@ function wardrobeColor(args: Record<string, unknown>): After {
   if (!pieces.length) return
   // items are found again by what they are when the step runs: a figure loaded again (undo bringing
   // it back, a recovered scene) numbers its items afresh
-  const was = new Map<string | null, WornItem[]>()
-  for (const p of pieces) was.set(p.w.color ?? null, [...(was.get(p.w.color ?? null) ?? []), p.w])
+  const all = worn(prop)
+  const refs = pieces.map((p) => itemRef(all, p.id))
+  const was = new Map<string | null, ItemRef[]>()
+  pieces.forEach((p, i) => was.set(p.w.color ?? null, [...(was.get(p.w.color ?? null) ?? []), refs[i]]))
   const edits = editsOf(prop, [...new Set(pieces.flatMap((p) => surfacesOf(prop, p.w)))])
   const rel = typeof args.rel === 'string' ? args.rel : null
-  const now = (items: WornItem[], fallback: string[]) => {
-    const found = itemsNow(prop, items, fallback)
+  const now = (items: ItemRef[]) => {
+    const found = itemsNow(prop, items)
     return found.length === 1 ? found[0] : found
   }
   return swapStep(
     `${pieces[0].w.label ?? 'Item'}: ${rel ? fileTitle(rel) : 'as worn'}`,
     async () => {
-      for (const [color, items] of was) await sendItemColor(prop, now(items, pieces.filter((p) => items.includes(p.w)).map((p) => p.id)), color)
+      for (const [color, items] of was) await sendItemColor(prop, now(items), color)
       await putBack(prop, edits)
     },
-    () => sendItemColor(prop, now(pieces.map((p) => p.w), ids), rel),
+    () => sendItemColor(prop, now(refs), rel),
   )
 }
 
-/** What identifies a worn item across loads: the file it was worn from, or the scene file's own by its label. */
-const itemKey = (w: WornItem) => (w.rel ? `rel:${w.rel.toLowerCase()}` : `label:${w.label ?? ''}`)
+/**
+ * What identifies a worn item across loads, as the scene file does: the file it was worn from and
+ * its label (a hair worn from one file in several pieces has a piece per label), and which of the
+ * items alike it is, should two have both the same.
+ */
+interface ItemRef {
+  id: string
+  key: string
+  nth: number
+}
+const itemKey = (w: WornItem) => `${(w.rel ?? '').toLowerCase()}|${w.label ?? ''}`
+
+function itemRef(items: Record<string, WornItem>, id: string): ItemRef {
+  const key = itemKey(items[id])
+  return { id, key, nth: Math.max(0, Object.keys(items).filter((i) => itemKey(items[i]) === key).indexOf(id)) }
+}
 
 /** The ids those worn items have now; one that is no longer found keeps the id it had. */
-function itemsNow(prop: string, items: WornItem[], fallback: string[]): string[] {
+function itemsNow(prop: string, items: ItemRef[]): string[] {
   const current = Object.entries(worn(stack.resolve(prop)))
-  return items.map((w, i) => current.find(([, c]) => itemKey(c) === itemKey(w))?.[0] ?? fallback[i] ?? '').filter((id) => id)
+  return items.map((r) => current.filter(([, c]) => itemKey(c) === r.key)[r.nth]?.[0] ?? r.id)
 }
 
 function materialReset(args: Record<string, unknown>): After {
@@ -765,15 +787,17 @@ function loadLike(name: string, args: Record<string, unknown>): After {
       const label = changes.added.length ? `Add ${nameOf(changes.added[0])}` : changes.wornAdded.length ? `Wear ${changes.wornAdded[0].label}` : `Apply ${file.replace(/\.duf$/i, '')}`
       stack.push({
         label,
-        undo: () => revert(changes, figure ? stack.resolve(figure) : null),
+        undo: () => revert(changes, figure),
         redo: async () => {
           const at = snapshot(figure ? stack.resolve(figure) : null)
           await finished(await send(name, args))
           await settle()
           const again = changesSince(at)
-          // the props it adds this time stand for the ones it added the first time
+          // the props it adds this time stand for the ones it added the first time, and what it
+          // wore went on the figure as the step names it
           changes.added.forEach((id, i) => again.added[i] && stack.alias(id, again.added[i]))
-          changes = { ...again, added: changes.added }
+          const wornAdded = again.wornAdded.map((w) => (figure && w.prop === at.figure ? { ...w, prop: figure } : w))
+          changes = { ...again, added: changes.added, wornAdded }
         },
       })
     })
@@ -888,7 +912,5 @@ export function installHistory() {
   native.onHistoryReset = () => stack.clear()
   // a crash that took the scene keeps the history (NativeClient.stop); the recovered copy's
   // props answer to the ids the history names
-  native.onHistoryRemap = (ids) => {
-    for (const [from, to] of ids) stack.alias(from, to)
-  }
+  native.onHistoryRemap = (ids) => stack.remap(ids)
 }

@@ -153,4 +153,73 @@ describe('UndoStack', () => {
     s.clear()
     expect(s.resolve('p:1')).toBe('p:1')
   })
+
+  describe('a recovered scene (remap)', () => {
+    // a step that sends what it names, as history.svelte's do
+    const naming = (sent: string[], s: UndoStack, label: string, ...ids: string[]): Step => ({
+      label,
+      undo: async () => void sent.push(...ids.map((id) => `${label} ${s.resolve(id)}`)),
+      redo: async () => void sent.push(...ids.map((id) => `${label} ${s.resolve(id)}`)),
+    })
+
+    it('maps the steps from before once, though the new ids are the old ones swapped', async () => {
+      const sent: string[] = []
+      const s = new UndoStack()
+      s.push(naming(sent, s, 'a', 'p:1', 'p:2'))
+      s.remap(new Map([['p:1', 'p:2'], ['p:2', 'p:1']]))
+      await s.undo()
+      expect(sent).toEqual(['a p:2', 'a p:1'])
+    })
+
+    it('leaves the ids of steps after it as they are', async () => {
+      const sent: string[] = []
+      const s = new UndoStack({ now: () => 0 })
+      s.push({ ...naming(sent, s, 'old', 'p:1'), key: 'k' })
+      s.remap(new Map([['p:1', 'p:2']]))
+      // the same key in the merge window: still a step of its own, of the new renderer
+      s.push({ ...naming(sent, s, 'new', 'p:1'), key: 'k' })
+      expect(s.resolve('p:1')).toBe('p:1')
+      await s.undo()
+      await s.undo()
+      expect(sent).toEqual(['new p:1', 'old p:2'])
+    })
+
+    it('drops a step whose prop the copy lacks instead of reaching the prop that has its id now', async () => {
+      const sent: string[] = []
+      const failed = vi.fn()
+      const s = new UndoStack({ failed })
+      s.push(naming(sent, s, 'a', 'p:1'))
+      // p:3 was added after the copy was made; the new renderer has a p:3 of its own
+      s.push(naming(sent, s, 'b', 'p:3'))
+      s.remap(new Map([['p:1', 'p:3']]))
+      await s.undo()
+      expect(sent).toEqual([])
+      expect(failed).toHaveBeenCalledWith('b', expect.any(Error))
+      expect(s.redoLabel).toBeNull()
+      await s.undo()
+      expect(sent).toEqual(['a p:3'])
+    })
+
+    it('follows what a step from before makes again into the renderer there is now', async () => {
+      const sent: string[] = []
+      const s = new UndoStack()
+      // undo puts the removed p:4 back; the new renderer gives it p:1, which the copy's p:1 has too
+      s.push(naming(sent, s, 'move', 'p:4'))
+      s.push({ label: 'remove', undo: async () => s.alias('p:4', 'p:1'), redo: async () => {} })
+      s.alias('p:1', 'p:5')
+      s.remap(new Map([['p:5', 'p:2']]))
+      await s.undo()
+      await s.undo()
+      expect(sent).toEqual(['move p:1'])
+      // the old p:1 is still the copy's
+      expect(s.resolve('p:1')).toBe('p:1')
+    })
+
+    it('starts afresh on clear', () => {
+      const s = new UndoStack()
+      s.remap(new Map([['p:1', 'p:2']]))
+      s.clear()
+      expect(s.resolve('p:1')).toBe('p:1')
+    })
+  })
 })

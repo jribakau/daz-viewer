@@ -11,7 +11,7 @@ import { inTauri, FolderSource, listDir, splitPath, extOf, samplesDir, assetsDir
 import { parseScene, SCENE_EXTENSION } from './scene/sceneFile'
 import { nativeScene, applyNativeScene } from './native/scene'
 import { stillDone, waitForStill, type RtxStatus } from './native/rtx'
-import { clipTimes, frameFile, runSequence, turntableViews, type SequenceResult, type V3, type View } from './sequence'
+import { clipTimes, frameFile, runSequence, sequencePlayback, turntableViews, type SequenceResult, type V3, type View } from './sequence'
 
 /** What the renderer opens: DAZ files, glTF and OBJ models. */
 export const MODEL_EXTENSIONS = ['duf', 'dsf', 'gltf', 'glb', 'obj']
@@ -329,14 +329,15 @@ export async function saveScene(opts: { as?: boolean } = {}) {
 /**
  * Opens a .fvscene file in place of the scene: every prop and everything the file recorded about
  * them. `recovered`: an autosave, which stays unsaved and does not become the scene's own file.
+ * Whether it opened.
  */
-export async function loadScene(path: string, opts: { recovered?: boolean } = {}) {
-  if (app.busy) return
+export async function loadScene(path: string, opts: { recovered?: boolean } = {}): Promise<boolean> {
+  if (app.busy) return false
   const { dir, name } = splitPath(path)
   // it replaces the scene there is, as New does, and there is no undo: ask as New does
   const unsaved = native.unsaved ? ' It has changes that were not saved.' : ''
   if (native.props.length && !(await ask(`Open ${name} in place of the scene? Everything in the scene now is removed.${unsaved}`, { title: 'Open scene', kind: 'warning', okLabel: 'Open' })))
-    return
+    return false
   app.busy = `Opening ${name}`
   try {
     const src = await FolderSource.mount(dir)
@@ -354,9 +355,11 @@ export async function loadScene(path: string, opts: { recovered?: boolean } = {}
       native.markSaved({ quiet: true })
       app.notify(`Loaded scene ${name}`)
     }
+    return true
   } catch (e) {
     console.error(e)
     app.notify(`Could not load scene ${name}: ${(e as Error).message ?? e}`, 'error', 12000)
+    return false
   } finally {
     app.busy = null
   }
@@ -468,11 +471,12 @@ export async function exportSequence(
   const times = opts.kind === 'clip' ? clipTimes(clip?.duration ?? 0, opts.fps) : []
   const count = opts.kind === 'turntable' ? views.length : times.length
   const goto = (v: View) => native.cmd('camera.goto', { position: v.position, target: v.target, up: v.up })
+  const playback = sequencePlayback(opts.kind, anim?.playing === true)
   const before = { ...native.size }
   try {
     onProgress('Resizing')
     await native.resize(opts.width, opts.height)
-    if (opts.kind === 'clip') await native.cmd('anim.pause')
+    if (playback.pause) await native.cmd('anim.pause')
     let first = true
     const result = await runSequence(
       count,
@@ -503,10 +507,8 @@ export async function exportSequence(
     return { dir, result }
   } finally {
     if (opts.kind === 'turntable') await goto(view).catch(() => {})
-    else {
-      await native.cmd('anim.seek', { time: anim?.time ?? 0 }).catch(() => {})
-      if (anim?.playing) await native.cmd('anim.play').catch(() => {})
-    }
+    else await native.cmd('anim.seek', { time: anim?.time ?? 0 }).catch(() => {})
+    if (playback.resume) await native.cmd('anim.play').catch(() => {})
     if (before.width > 0 && native.size.width === opts.width && native.size.height === opts.height) void native.resize(before.width, before.height).catch((e) => console.warn('[export]', e))
   }
 }

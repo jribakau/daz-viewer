@@ -28,6 +28,15 @@ export function clipTimes(duration: number, fps: number): number[] {
   return Array.from({ length: n }, (_, i) => (i * Math.max(0, duration)) / n)
 }
 
+/**
+ * What a sequence does with the animation: a playing clip is paused for either kind, or a
+ * turntable's every frame would start its still again and never finish refining; the clip's own
+ * frames pause it whether it plays or not. It plays again after if it was playing.
+ */
+export function sequencePlayback(kind: 'turntable' | 'clip', playing: boolean): { pause: boolean; resume: boolean } {
+  return { pause: kind === 'clip' || playing, resume: playing }
+}
+
 /** The file of frame `i` (from 0) of `count`: `<dir>/<base>_0001.<ext>`, padded to at least four digits. */
 export function frameFile(dir: string, base: string, i: number, count: number, ext: string): string {
   const width = Math.max(4, String(count).length)

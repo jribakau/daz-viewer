@@ -48,15 +48,20 @@ async function autosave() {
 /** The renderer is back after a crash that took the scene: offers the copy. */
 async function recover() {
   if (savedAt === null) {
-    native.onHistoryReset?.()
+    native.endRecovery(false)
     app.notify('The scene was lost with the renderer, and nothing had been autosaved yet.', 'warn', 12000)
     return
   }
   const at = new Date(savedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-  // the history waited for this answer (NativeClient.stop): it carries on into the copy, or goes
-  if (await ask(`The renderer stopped and the scene went with it. Open the copy autosaved at ${at}? Undo carries on in it.`, { title: 'Recover the scene', kind: 'warning', okLabel: 'Open', cancelLabel: 'Leave it' }))
-    await loadScene(await autosaveFile(), { recovered: true })
-  else native.onHistoryReset?.()
+  // the history waits for this answer and the copy (NativeClient.stop): it carries on into the
+  // copy once that opened, or goes
+  let kept = false
+  try {
+    if (await ask(`The renderer stopped and the scene went with it. Open the copy autosaved at ${at}? Undo carries on in it.`, { title: 'Recover the scene', kind: 'warning', okLabel: 'Open', cancelLabel: 'Leave it' }))
+      kept = await loadScene(await autosaveFile(), { recovered: true })
+  } finally {
+    native.endRecovery(kept)
+  }
 }
 
 /** Starts the autosave, the question on closing and the crash recovery. Once, at startup. */

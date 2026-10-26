@@ -1667,13 +1667,35 @@ pub fn cap_from_setting(gb: Option<f64>) -> u64 {
     }
 }
 
+/// The folder of its own the cache gets inside one the setting names.
+const OWN_FOLDER: &str = "fv-texture-cache";
+
 /// Where the cache lives: beside the library (`default`), or in a folder of its own inside the
 /// one the setting names (`textureCacheDir`), so it never mixes with what else is there.
 pub fn dir_from_setting(default: PathBuf, chosen: Option<&str>) -> PathBuf {
     match chosen.map(str::trim).filter(|c| !c.is_empty()) {
-        Some(c) => PathBuf::from(c).join("fv-texture-cache"),
+        Some(c) => PathBuf::from(c).join(OWN_FOLDER),
         None => default,
     }
+}
+
+/// The folder the cache was in when the app last started (`remember_dir` wrote it to `marker`),
+/// when that was a folder of its own in one the setting named and the cache is now elsewhere: what
+/// is left there is moved or deleted, not left to fill that drive. Never `dir`, nor a folder that
+/// holds it or that it holds.
+pub fn previous_dir(marker: &Path, dir: &Path) -> Option<PathBuf> {
+    let last = PathBuf::from(fs::read_to_string(marker).ok()?.trim());
+    let same = |a: &Path, b: &Path| a == b || dunce::canonicalize(a).ok().is_some_and(|a| dunce::canonicalize(b).is_ok_and(|b| a == b));
+    let ours = last.file_name().is_some_and(|n| n == OWN_FOLDER);
+    (ours && !same(&last, dir) && !dir.starts_with(&last) && !last.starts_with(dir)).then_some(last)
+}
+
+/// Notes the folder the cache is in, for `previous_dir` at the next start.
+pub fn remember_dir(marker: &Path, dir: &Path) {
+    if let Some(parent) = marker.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let _ = fs::write(marker, dir.to_string_lossy().as_bytes());
 }
 
 #[cfg(test)]
@@ -1690,6 +1712,32 @@ mod tests {
         assert_eq!(dir_from_setting(d.clone(), None), d);
         assert_eq!(dir_from_setting(d.clone(), Some("  ")), d);
         assert_eq!(dir_from_setting(d, Some("D:/Cache")), PathBuf::from("D:/Cache").join("fv-texture-cache"));
+    }
+
+    /// Moved from one chosen folder to another, or back beside the library: the one it was in is
+    /// found at the next start. Nothing is found the first time, when it has not moved, or when
+    /// the note names a folder that is not the cache's own.
+    #[test]
+    fn the_folder_the_cache_was_in_is_found_once_it_moves() {
+        use super::*;
+        let dir = std::env::temp_dir().join(format!("fv texcache moved {}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let marker = dir.join("config/texture-cache-dir.txt");
+        let beside = dir.join("assets/.cache/textures");
+        let a = dir_from_setting(beside.clone(), Some(dir.join("A").to_str().unwrap()));
+        let b = dir_from_setting(beside.clone(), Some(dir.join("B").to_str().unwrap()));
+        assert_eq!(previous_dir(&marker, &a), None, "no note yet");
+        remember_dir(&marker, &a);
+        assert_eq!(previous_dir(&marker, &a), None, "not moved");
+        assert_eq!(previous_dir(&marker, &b), Some(a.clone()));
+        assert_eq!(previous_dir(&marker, &beside), Some(a.clone()));
+        // a chosen folder inside the cache's own, or holding it, is left alone
+        assert_eq!(previous_dir(&marker, &a.join(OWN_FOLDER)), None);
+        remember_dir(&marker, &beside);
+        assert_eq!(previous_dir(&marker, &a), None, "beside the library is moved by the start-up as before");
+        remember_dir(&marker, &dir.join("Somewhere"));
+        assert_eq!(previous_dir(&marker, &a), None, "only a folder of the cache's own");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

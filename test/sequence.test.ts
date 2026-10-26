@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { clipTimes, frameFile, runSequence, turntableViews, type SequenceHost } from '../src/lib/sequence'
+import { clipTimes, frameFile, runSequence, sequencePlayback, turntableViews, type SequenceHost } from '../src/lib/sequence'
 
 const close = (a: number[], b: number[]) => a.forEach((v, i) => expect(v).toBeCloseTo(b[i], 6))
 
@@ -28,6 +28,15 @@ describe('clip frames', () => {
     expect(clipTimes(1, 4)).toEqual([0, 0.25, 0.5, 0.75])
     expect(clipTimes(2, 24)).toHaveLength(48)
     expect(clipTimes(0, 30)).toEqual([0])
+  })
+})
+
+describe('the animation during a sequence', () => {
+  it('pauses a playing clip for a turntable too, and plays it again after', () => {
+    expect(sequencePlayback('turntable', true)).toEqual({ pause: true, resume: true })
+    expect(sequencePlayback('turntable', false)).toEqual({ pause: false, resume: false })
+    expect(sequencePlayback('clip', true)).toEqual({ pause: true, resume: true })
+    expect(sequencePlayback('clip', false)).toEqual({ pause: true, resume: false })
   })
 })
 

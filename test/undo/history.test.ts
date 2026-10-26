@@ -140,6 +140,25 @@ describe('undo history', () => {
     expect(sent[0].args.prop).toBe('p:4')
   })
 
+  it('maps a recovered scene once, though its ids are the old ones swapped, and drops a step whose prop it lacks', async () => {
+    native.props = [prop('p:1', [0, 0, 0]), prop('p:2', [5, 0, 0]), prop('p:3', [9, 0, 0])]
+    await edit('prop.set', { prop: 'p:1', transform: { t: [1, 0, 0] } })
+    await edit('prop.set', { prop: 'p:2', transform: { t: [6, 0, 0] } })
+    // added after the copy was made: the copy lacks it, and the new renderer has a p:3 of its own
+    await edit('prop.set', { prop: 'p:3', transform: { t: [8, 0, 0] } })
+    native.onHistoryRemap!(new Map([['p:1', 'p:2'], ['p:2', 'p:1']]))
+    native.props = [prop('p:1', [6, 0, 0]), prop('p:2', [1, 0, 0]), prop('p:3', [0, 7, 0])]
+    // after the recovery, an edit of the new renderer's p:1
+    await edit('prop.set', { prop: 'p:1', visible: false })
+    await undo()
+    await undo()
+    await undo()
+    await undo()
+    expect(sent.map((s) => s.args.prop)).toEqual(['p:1', 'p:1', 'p:2'])
+    expect(sent[1].args.transform).toEqual({ t: [5, 0, 0], r: [0, 0, 0, 1], s: [1, 1, 1] })
+    expect(app.notify).toHaveBeenCalledWith(expect.stringContaining('not in the recovered scene'), 'error')
+  })
+
   it('waits while a crash has the scene, and keeps the step for the copy', async () => {
     native.props = [prop('p:1', [0, 0, 0])]
     await edit('prop.set', { prop: 'p:1', transform: { t: [1, 2, 3] } })
@@ -418,6 +437,35 @@ describe("worn items' colours", () => {
     sent.length = 0
     await redo()
     expect(sent).toEqual([{ name: 'wardrobe.color', args: { prop: 'p:1', item: ['i:1', 'i:2', 'i:3'], rel: 'Lena Red.duf' }, record: false }])
+  })
+
+  it("finds each piece of a hair worn from one file again, when the figure numbered its items afresh", async () => {
+    native.topics['wardrobe/p:1'] = {
+      items: {
+        'i:1': { label: 'Lena Base', rel: 'Hair/Lena.duf', meshes: [3], color: 'Lena Black.duf' },
+        'i:2': { label: 'Lena Cap', rel: 'Hair/Lena.duf', meshes: [4], color: 'Lena Black.duf' },
+        'i:3': { label: 'Lena Curls', rel: 'Hair/Lena.duf', meshes: [5] },
+      },
+    }
+    native.topics['materials/p:1'] = { items: {} }
+    await edit('wardrobe.color', { prop: 'p:1', item: ['i:1', 'i:2', 'i:3'], rel: 'Lena Red.duf' }, job(5))
+    await settled()
+    // loaded again: the same pieces, numbered afresh and listed in another order
+    native.topics['wardrobe/p:1'] = {
+      items: {
+        'i:9': { label: 'Lena Curls', rel: 'Hair/Lena.duf', meshes: [5], color: 'Lena Red.duf' },
+        'i:7': { label: 'Lena Base', rel: 'Hair/Lena.duf', meshes: [3], color: 'Lena Red.duf' },
+        'i:8': { label: 'Lena Cap', rel: 'Hair/Lena.duf', meshes: [4], color: 'Lena Red.duf' },
+      },
+    }
+    await undo()
+    expect(sent).toEqual([
+      { name: 'wardrobe.color', args: { prop: 'p:1', item: ['i:7', 'i:8'], rel: 'Lena Black.duf' }, record: false },
+      { name: 'wardrobe.color', args: { prop: 'p:1', item: 'i:9', rel: null }, record: false },
+    ])
+    sent.length = 0
+    await redo()
+    expect(sent).toEqual([{ name: 'wardrobe.color', args: { prop: 'p:1', item: ['i:7', 'i:8', 'i:9'], rel: 'Lena Red.duf' }, record: false }])
   })
 
   it('goes back to as worn when no colour was on, and keeps no step for a swap the renderer refused', async () => {

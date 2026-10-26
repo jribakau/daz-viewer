@@ -235,7 +235,8 @@ fn meta_cache(app: &AppHandle) -> PathBuf {
 #[derive(Default)]
 struct InstallLock(Mutex<()>);
 
-/// Set by Cancel while an install runs (installer::Store::install_cancellable); cleared as one starts.
+/// Set by Cancel while an install runs (installer::Store::install_cancellable); cleared as an
+/// install is asked for (assets_install).
 #[derive(Default)]
 struct InstallCancel(std::sync::atomic::AtomicBool);
 
@@ -276,13 +277,17 @@ struct LibraryCached {
 #[tauri::command]
 async fn assets_install(app: AppHandle, paths: Vec<String>, force: bool, on_progress: Channel<String>) -> Result<installer::Summary, String> {
     let store = asset_store(&app);
+    // cleared here, not in the blocking task, which may start after a Cancel the user clicked; and
+    // only while no other install holds the lock, whose Cancel it would undo (this one is refused)
+    if app.state::<InstallLock>().0.try_lock().is_ok() {
+        app.state::<InstallCancel>().0.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
     tauri::async_runtime::spawn_blocking(move || {
         let lock = app.state::<InstallLock>();
         let _guard = lock.0.try_lock().map_err(|_| "Another install is still running".to_string())?;
         let inputs: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
         let opts = installer::Options { force, dry_run: false, compress: compress_installs(&app) };
         let cancel = app.state::<InstallCancel>();
-        cancel.0.store(false, std::sync::atomic::Ordering::Relaxed);
         Ok(store.install_cancellable(&inputs, opts, &cancel.0, &mut |line| {
             let _ = on_progress.send(line.to_string());
         }))
@@ -413,6 +418,15 @@ pub fn run() {
             }
             if dir != beside {
                 move_old_cache(beside, &dir);
+            }
+            // and from a folder chosen before, when it moved from one to another or back beside the
+            // library: what was cooked there after the move was asked for would stay forever
+            let marker = app.path().app_config_dir().map(|d| d.join("texture-cache-dir.txt"));
+            if let Ok(marker) = &marker {
+                if let Some(last) = texcache::previous_dir(marker, &dir) {
+                    move_old_cache(last, &dir);
+                }
+                texcache::remember_dir(marker, &dir);
             }
             let cache = TexCache::new(dir);
             cache.set_cap(texcache::cap_from_setting(stored_setting(app.handle(), "textureCacheGb").and_then(|v| v.as_f64())));

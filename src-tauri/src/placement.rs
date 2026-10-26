@@ -1,23 +1,30 @@
 //! Putting a package's files into the library so that a failure leaves it as it was. Files are
 //! placed one by one and the package record is written last; a failure between (a full disk, a
 //! locked file, an unreadable source) used to leave files that no record lists, which Uninstall
-//! cannot find. A `Placement` remembers what it created, and `undo` takes it away again.
+//! cannot find. A `Placement` remembers what it created, and `undo` takes it away again. A file
+//! that was already there (another version's, another package's) is set aside rather than written
+//! over, so `undo` puts it back, and `finish` deletes it once the record is written.
 
 use crate::compress;
+use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
 pub struct Placement {
     library: PathBuf,
-    /// Files this placement created. One that was already there is not listed: its content is
-    /// replaced (it cannot be restored) but it is not ours to delete.
+    /// Files this placement put where nothing was, or where a file it set aside was.
     fresh: Vec<PathBuf>,
+    /// `fresh`, lowercase: a package that lists a file twice never sets aside its own first copy.
+    placed: HashSet<String>,
+    /// Files that were there before, renamed beside themselves (`<name>.fvold`, the same folder and
+    /// so the same drive): (where it is kept, where it goes back).
+    kept: Vec<(PathBuf, PathBuf)>,
 }
 
 impl Placement {
     pub fn new(library: &Path) -> Self {
-        Self { library: library.to_path_buf(), fresh: Vec::new() }
+        Self { library: library.to_path_buf(), fresh: Vec::new(), placed: HashSet::new(), kept: Vec::new() }
     }
 
     /// Copies (or, for staged files, moves) `src` to `rel` under the library. With `compress`, a
@@ -27,7 +34,15 @@ impl Placement {
         if let Some(parent) = dest.parent() {
             fs::create_dir_all(parent)?;
         }
-        let existed = dest.is_file();
+        let key = dest.to_string_lossy().to_lowercase();
+        let mut existed = dest.is_file();
+        if existed && !self.placed.contains(&key) {
+            let name = dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let aside = dest.with_file_name(format!("{name}.fvold"));
+            fs::rename(&dest, &aside)?;
+            self.kept.push((aside, dest.clone()));
+            existed = false;
+        }
         let size = if compress && compress::compressible(rel) && !compress::is_gzip(src)? {
             // written through a temporary beside `dest`, so a failure leaves what was there
             let size = compress::gzip_to(src, &dest)?;
@@ -49,12 +64,14 @@ impl Placement {
             fs::metadata(&dest)?.len()
         };
         if !existed {
+            self.placed.insert(key);
             self.fresh.push(dest);
         }
         Ok(size)
     }
 
-    /// Removes what was created, and the folders that leaves empty.
+    /// Removes what was created, puts back what was set aside, and removes the folders that leaves
+    /// empty.
     pub fn undo(self) {
         let mut dirs = std::collections::BTreeSet::new();
         for file in &self.fresh {
@@ -65,7 +82,17 @@ impl Placement {
                 d = dir.parent();
             }
         }
+        for (aside, dest) in &self.kept {
+            let _ = fs::rename(aside, dest);
+        }
         prune_empty(&dirs.into_iter().collect::<Vec<_>>());
+    }
+
+    /// The placement stands: what it set aside is deleted.
+    pub fn finish(self) {
+        for (aside, _) in &self.kept {
+            let _ = fs::remove_file(aside);
+        }
     }
 
     #[cfg(test)]
@@ -167,16 +194,47 @@ mod tests {
     }
 
     #[test]
-    fn a_file_that_was_already_there_is_not_deleted_by_undo() {
+    fn a_file_that_was_already_there_is_put_back_by_undo() {
         let dir = scratch("existing");
         let lib = dir.join("lib");
         write(&lib.join("data/shared.dsf"), "someone else's");
         let src = write(&dir.join("src/shared.dsf"), "ours");
         let mut p = Placement::new(&lib);
         p.place(&src, "data/shared.dsf", false, false).unwrap();
-        assert_eq!(p.created(), 0);
+        assert_eq!(fs::read_to_string(lib.join("data/shared.dsf")).unwrap(), "ours");
         p.undo();
-        assert!(lib.join("data/shared.dsf").is_file());
+        assert_eq!(fs::read_to_string(lib.join("data/shared.dsf")).unwrap(), "someone else's");
+        assert!(!lib.join("data/shared.dsf.fvold").exists());
+    }
+
+    /// Another version placed over the one installed: a failure partway puts back every file it
+    /// replaced (compressed or not), and one that gets through leaves nothing set aside.
+    #[test]
+    fn a_failed_replacement_puts_the_old_files_back_and_a_finished_one_keeps_none() {
+        let dir = scratch("replace");
+        let lib = dir.join("lib");
+        write(&lib.join("data/V/a.dsf"), "old a");
+        write(&lib.join("data/V/b.duf"), "old b");
+        let a = write(&dir.join("src/a.dsf"), "new a");
+        let b = write(&dir.join("src/b.duf"), "new b");
+        let mut p = Placement::new(&lib);
+        p.place(&a, "data/V/a.dsf", false, false).unwrap();
+        p.place(&b, "data/V/b.duf", false, true).unwrap();
+        // the same file listed twice is placed again, not set aside a second time
+        p.place(&a, "data/V/a.dsf", false, false).unwrap();
+        assert!(p.place(&dir.join("src/gone.dsf"), "data/V/c.dsf", false, false).is_err());
+        p.undo();
+        assert_eq!(fs::read_to_string(lib.join("data/V/a.dsf")).unwrap(), "old a");
+        assert_eq!(fs::read_to_string(lib.join("data/V/b.duf")).unwrap(), "old b");
+        assert!(!lib.join("data/V/c.dsf").exists());
+
+        let mut p = Placement::new(&lib);
+        p.place(&a, "data/V/a.dsf", false, false).unwrap();
+        p.finish();
+        assert_eq!(fs::read_to_string(lib.join("data/V/a.dsf")).unwrap(), "new a");
+        let left: Vec<_> = fs::read_dir(lib.join("data/V")).unwrap().filter_map(Result::ok).map(|e| e.file_name()).collect();
+        assert_eq!(left.len(), 2, "{left:?}");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -181,7 +181,7 @@ impl Store {
                 }
             } else if input.is_file() && is_archive(&label) {
                 if !opts.force {
-                    if let Some(existing) = peek(input, &label).and_then(|p| run.records.iter().find(|r| r.id == p.id && !p.updates(r))) {
+                    if let Some(existing) = peek(input, &label, Some(cancel)).and_then(|p| p.installed(&run.records).filter(|r| !p.updates(r))) {
                         (run.report)(&format!("{}Already installed: {} (skipped)", run.prefix, existing.name));
                         run.summary.already_installed.push(existing.name.clone());
                         run.summary.already_installed_paths.push(input.to_string_lossy().into_owned());
@@ -479,9 +479,15 @@ impl Run<'_> {
         let parts: Vec<&str> = label.split('/').collect();
         let name = loose_name(strip_ext(parts.iter().rev().find(|p| is_archive(p)).unwrap_or(&parts[0])));
         // named after what it holds, so the same product under another archive name is the same
-        // package; one installed before that keeps the name-based id it was recorded under
+        // package; one installed before that keeps the name-based id it was recorded under, and
+        // another version of one installed (some files added or dropped) keeps that one's id
         let legacy = format!("loose-{}", hash(label));
-        let id = if self.records.iter().any(|r| r.id == legacy) { legacy } else { loose_id(files.iter().map(|(_, rel)| rel.as_str())) };
+        let exact = loose_id(files.iter().map(|(_, rel)| rel.as_str()));
+        let id = [legacy, exact.clone()]
+            .into_iter()
+            .find(|id| self.records.iter().any(|r| r.id == *id))
+            .or_else(|| same_loose(&self.records, &content_set(files.iter().map(|(_, rel)| rel.as_str()), "")).map(|r| r.id.clone()))
+            .unwrap_or(exact);
         let outer = self.promo.clone();
         if let Some(image) = root_image {
             self.promo = Some(image);
@@ -510,16 +516,13 @@ impl Run<'_> {
             self.summary.installed.push(Installed { id: pkg.id, name: pkg.name, files: files.len() });
             return Ok(());
         }
-        if let Some(old) = existing {
-            if update {
-                (self.report)(&format!("{}Updating {} (another version is installed)", self.prefix, old.name));
-            }
-            remove_package(self.store, &self.records, &old)?;
-            self.records.retain(|r| r.id != old.id);
+        if let Some(old) = existing.as_ref().filter(|_| update) {
+            (self.report)(&format!("{}Updating {} (another version is installed)", self.prefix, old.name));
         }
         let library = self.store.library();
-        // a failure from here to the record leaves the library as it was: files without a record
-        // are ones Uninstall cannot find
+        // a failure from here to the record leaves the library as it was, the version installed
+        // included: the files it shares with this one are set aside, not written over, until the
+        // record is written (files without a record are ones Uninstall cannot find)
         let mut placement = Placement::new(&library);
         for (src, rel) in files {
             match placement.place(&src, &rel, staged, self.opts.compress) {
@@ -536,6 +539,16 @@ impl Run<'_> {
             placement.undo();
             return Err(e);
         }
+        placement.finish();
+        // the record now lists this version: what only the old one had goes
+        if let Some(old) = existing {
+            self.records.retain(|r| r.id != old.id);
+            let now: HashSet<String> = pkg.files.iter().map(|f| f.to_lowercase()).collect();
+            let gone: Vec<String> = old.files.into_iter().filter(|f| !now.contains(&f.to_lowercase())).collect();
+            if let Err(e) = remove_files(self.store, self.records.iter(), &gone) {
+                self.summary.warnings.push(format!("{}: a file of the version it replaced was left: {e}", pkg.name));
+            }
+        }
         (self.report)(&format!("{}Installed {} ({} files)", self.prefix, pkg.name, pkg.files.len()));
         if update {
             self.summary.updated.push(pkg.name.clone());
@@ -546,18 +559,32 @@ impl Run<'_> {
     }
 }
 
+/// Writes a package's record through a temporary, so one written over (another version's) is never
+/// left half written.
 fn write_record(store: &Store, pkg: &Package) -> Result<(), String> {
     fs::create_dir_all(store.records_dir()).map_err(|e| e.to_string())?;
     let json = serde_json::to_vec_pretty(pkg).map_err(|e| e.to_string())?;
-    fs::write(store.record_file(&pkg.id), json).map_err(|e| e.to_string())
+    let path = store.record_file(&pkg.id);
+    let tmp = path.with_extension("json.tmp");
+    fs::write(&tmp, json).and_then(|_| fs::rename(&tmp, &path)).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        e.to_string()
+    })
 }
 
-/// Deletes a package's files, keeping any that another installed package also lists.
+/// Deletes a package's files and its record, keeping any file that another installed package also lists.
 fn remove_package(store: &Store, records: &[Package], pkg: &Package) -> Result<(), String> {
+    remove_files(store, records.iter().filter(|r| r.id != pkg.id), &pkg.files)?;
+    let _ = fs::remove_file(store.record_file(&pkg.id));
+    Ok(())
+}
+
+/// Deletes library files (library-relative) that none of `records` lists, and the folders that leaves empty.
+fn remove_files<'a>(store: &Store, records: impl Iterator<Item = &'a Package>, files: &[String]) -> Result<(), String> {
     let library = store.library();
-    let others: HashSet<String> = records.iter().filter(|r| r.id != pkg.id).flat_map(|r| r.files.iter().map(|f| f.to_lowercase())).collect();
+    let others: HashSet<String> = records.flat_map(|r| r.files.iter().map(|f| f.to_lowercase())).collect();
     let mut dirs = BTreeSet::new();
-    for rel in &pkg.files {
+    for rel in files {
         let Some(rel) = safe_rel(rel) else { continue };
         if others.contains(&rel.to_lowercase()) {
             continue;
@@ -575,7 +602,6 @@ fn remove_package(store: &Store, records: &[Package], pkg: &Package) -> Result<(
         }
     }
     prune_empty(&dirs.into_iter().collect::<Vec<_>>());
-    let _ = fs::remove_file(store.record_file(&pkg.id));
     Ok(())
 }
 
@@ -788,9 +814,10 @@ fn run_command(mut cmd: Command, cancel: Option<&AtomicBool>) -> Result<(bool, V
     Ok((status.success(), out.join().unwrap_or_default(), err.join().unwrap_or_default()))
 }
 
-/// The files in an archive, as the extractor names them (folders left out).
-fn list(archive: &Path) -> Result<Vec<String>, String> {
-    let mut cmd = match extractor() {
+/// The files in an archive, as the extractor names them (folders left out). With `cancel`, the
+/// extractor is killed as soon as it is set.
+fn list(archive: &Path, cancel: Option<&AtomicBool>) -> Result<Vec<String>, String> {
+    let cmd = match extractor() {
         Some(Extractor::Bsdtar(t)) => {
             let mut c = command(t);
             c.arg("-tf").arg(archive);
@@ -803,12 +830,12 @@ fn list(archive: &Path) -> Result<Vec<String>, String> {
         }
         None => return Err("no archive extractor found: install 7-Zip".into()),
     };
-    let out = cmd.output().map_err(|e| e.to_string())?;
-    if !out.status.success() {
-        let msg = String::from_utf8_lossy(if out.stderr.is_empty() { &out.stdout } else { &out.stderr }).trim().to_string();
+    let (ok, stdout, stderr) = run_command(cmd, cancel)?;
+    if !ok {
+        let msg = String::from_utf8_lossy(if stderr.is_empty() { &stdout } else { &stderr }).trim().to_string();
         return Err(if msg.is_empty() { "could not list the archive".into() } else { msg });
     }
-    let text = String::from_utf8_lossy(&out.stdout);
+    let text = String::from_utf8_lossy(&stdout);
     if matches!(extractor(), Some(Extractor::SevenZip(_))) {
         // -slt prints a block per entry: its "Path = " line, and "Folder = +" for a folder
         let mut files: Vec<String> = Vec::new();
@@ -831,36 +858,46 @@ fn list(archive: &Path) -> Result<Vec<String>, String> {
 /// What an archive's listing tells of the package in it, without extracting it.
 struct Peek {
     id: String,
-    /// A DAZ Install Manager package's files, as the manifest lists them and the archive has them
-    /// (lowercase, library-relative): another set than a record's is another version.
-    files: Option<BTreeSet<String>>,
+    /// The package's files (lowercase, library-relative): a DAZ Install Manager package's as the
+    /// manifest lists them and the archive has them, a plain library's as the archive has them
+    /// below its root. Another set than a record's is another version.
+    files: BTreeSet<String>,
+    /// A plain library, whose id is its files: another version of it is found by what it shares.
+    loose: bool,
 }
 
 impl Peek {
+    /// The installed package it is: the one recorded under its id or, for a plain library,
+    /// another version of one (`same_loose`).
+    fn installed<'r>(&self, records: &'r [Package]) -> Option<&'r Package> {
+        records.iter().find(|r| r.id == self.id).or_else(|| if self.loose { same_loose(records, &self.files) } else { None })
+    }
+
     /// Whether installing it would replace `record` with another version of the package.
     fn updates(&self, record: &Package) -> bool {
-        self.files.as_ref().is_some_and(|files| *files != content_set(record.files.iter().map(String::as_str), &record.id))
+        self.files != content_set(record.files.iter().map(String::as_str), &record.id)
     }
 }
 
 /// The package in `archive`, from its listing alone: a DAZ Install Manager package's `GlobalID` and
 /// files (its manifest is extracted on its own), or the id a plain library archive gets from the
-/// files it holds. `None` for a bundle of archives or a wrapper folder, which needs extracting.
-fn peek(archive: &Path, label: &str) -> Option<Peek> {
-    let entries = list(archive).ok()?;
+/// files it holds. `None` for a bundle of archives or a wrapper folder, which needs extracting, or
+/// when `cancel` is set while the extractor runs.
+fn peek(archive: &Path, label: &str, cancel: Option<&AtomicBool>) -> Option<Peek> {
+    let entries = list(archive, cancel).ok()?;
     let root = |e: &str| e.trim_start_matches("./").trim_start_matches('/').to_string();
     let manifest = entries.iter().find(|e| root(e).eq_ignore_ascii_case("manifest.dsx"));
     if let Some(entry) = manifest {
         let dir = std::env::temp_dir().join(format!("fv peek {} {}", std::process::id(), hash(label)));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).ok()?;
-        let text = extract_some(archive, &dir, Some(entry), None).ok().and_then(|_| fs::read(dir.join("Manifest.dsx")).ok()).map(|b| decode_text(&b));
+        let text = extract_some(archive, &dir, Some(entry), cancel).ok().and_then(|_| fs::read(dir.join("Manifest.dsx")).ok()).map(|b| decode_text(&b));
         let _ = fs::remove_dir_all(&dir);
         let text = text?;
         let id = elements(&text, "GlobalID").into_iter().next().and_then(|mut a| a.remove("VALUE")).unwrap_or_else(|| format!("dim-{}", hash(label)));
         let present: HashSet<String> = entries.iter().map(|e| root(e).to_lowercase()).collect();
         let files = manifest_content(&text).into_iter().filter(|(src, _)| present.contains(&src.to_lowercase())).map(|(_, rel)| rel.to_lowercase()).collect();
-        return Some(Peek { id, files: Some(files) });
+        return Some(Peek { id, files, loose: false });
     }
     let loose = entries.iter().any(|e| {
         let r = root(e).to_lowercase();
@@ -868,7 +905,7 @@ fn peek(archive: &Path, label: &str) -> Option<Peek> {
     });
     // a file at the archive's root is a readme or a picture, not content (install_loose)
     let content: Vec<String> = entries.iter().map(|e| root(e)).filter(|r| r.contains('/')).collect();
-    loose.then(|| Peek { id: loose_id(content.iter().map(String::as_str)), files: None })
+    loose.then(|| Peek { id: loose_id(content.iter().map(String::as_str)), files: content_set(content.iter().map(String::as_str), ""), loose: true })
 }
 
 /// The Install entries a manifest lists for the content library: (path in the package, library-relative path).
@@ -891,6 +928,24 @@ fn loose_id<'a>(rels: impl Iterator<Item = &'a str>) -> String {
     all.sort();
     all.dedup();
     format!("loose-{}", hash(&all.join("\n")))
+}
+
+/// The plain library package installed that is another version of the one holding `files`
+/// (`content_set`): at least half of its files are among these and half of these among its, the
+/// most shared winning. An archive with no manifest carries nothing else that names its product,
+/// and a version adds, drops or renames some files but keeps most; two products rarely share
+/// half their files, and an add-on that ships a few of its base product's falls short.
+fn same_loose<'r>(records: &'r [Package], files: &BTreeSet<String>) -> Option<&'r Package> {
+    records
+        .iter()
+        .filter(|r| r.kind == "loose")
+        .filter_map(|r| {
+            let theirs = content_set(r.files.iter().map(String::as_str), &r.id);
+            let shared = theirs.intersection(files).count();
+            (shared > 0 && shared * 2 >= theirs.len() && shared * 2 >= files.len()).then_some((shared, r))
+        })
+        .max_by_key(|(shared, _)| *shared)
+        .map(|(_, r)| r)
 }
 
 /// A package's content files, lowercase, without the product image the installer gives one that
@@ -1325,7 +1380,7 @@ mod tests {
         assert_eq!(again.already_installed_paths, vec![bundle_src.to_string_lossy().into_owned()]);
 
         // the archive itself again: told apart from its listing, not extracted
-        assert_eq!(peek(&inner, "IM00012345-01_Thing.zip").map(|p| p.id).as_deref(), Some("g1"));
+        assert_eq!(peek(&inner, "IM00012345-01_Thing.zip", None).map(|p| p.id).as_deref(), Some("g1"));
         let mut lines = Vec::new();
         let direct = store.install(std::slice::from_ref(&inner), Options::default(), &mut |l| lines.push(l.to_string()));
         assert_eq!(direct.already_installed, vec!["Thing & Co".to_string()]);
@@ -1395,16 +1450,16 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let loose = zip_with(&dir, "Nice Hair for G9", &[("People/Genesis 9/Hair/Nice.duf", "{}"), ("data/V/Nice/Nice.dsf", "{}")]);
         // its id is the files it holds, not its name
-        assert_eq!(peek(&loose, "Nice Hair for G9.zip").map(|p| p.id), Some(loose_id(["People/Genesis 9/Hair/Nice.duf", "data/V/Nice/Nice.dsf"].into_iter())));
+        assert_eq!(peek(&loose, "Nice Hair for G9.zip", None).map(|p| p.id), Some(loose_id(["People/Genesis 9/Hair/Nice.duf", "data/V/Nice/Nice.dsf"].into_iter())));
         let bundle = zip_with(&dir, "Bundle", &[("readme.txt", "x"), ("inner/Nice Hair.zip", "not really")]);
-        assert!(peek(&bundle, "Bundle.zip").is_none());
-        let listed = list(&loose).unwrap();
+        assert!(peek(&bundle, "Bundle.zip", None).is_none());
+        let listed = list(&loose, None).unwrap();
         assert!(listed.iter().any(|e| e.ends_with("People/Genesis 9/Hair/Nice.duf")), "{listed:?}");
         // the id matches what installing it records
         let store = Store::new(dir.join("assets"));
         let s = store.install(std::slice::from_ref(&loose), Options::default(), &mut |_| {});
         assert_eq!(s.installed.len(), 1, "{s:?}");
-        assert_eq!(store.list()[0].id, peek(&loose, "Nice Hair for G9.zip").unwrap().id);
+        assert_eq!(store.list()[0].id, peek(&loose, "Nice Hair for G9.zip", None).unwrap().id);
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1420,6 +1475,9 @@ mod tests {
         assert!(s.cancelled && s.installed.is_empty() && s.failed.is_empty(), "{s:?}");
         assert_eq!(lines, vec!["Cancelled".to_string()]);
         assert!(store.list().is_empty());
+        // the listing that tells an archive's package apart is stopped too
+        assert!(peek(&loose, "Nice Hair.zip", None).is_some());
+        assert!(peek(&loose, "Nice Hair.zip", Some(&AtomicBool::new(true))).is_none());
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1511,7 +1569,7 @@ mod tests {
         // a manifest file the archive lacks does not make it another version
         let gapm = manifest(&["People/Fig/A.duf", "People/Fig/Missing.duf"]);
         let gap = zip_with(&dir, "gap/IM00000777-01_Thing", &[("Manifest.dsx", &gapm), ("Content/People/Fig/A.duf", "{}")]);
-        assert!(!peek(&gap, "IM00000777-01_Thing.zip").unwrap().updates(&store.list()[0]));
+        assert!(!peek(&gap, "IM00000777-01_Thing.zip", None).unwrap().updates(&store.list()[0]));
         // the next version, with another file, replaces it
         let v2m = manifest(&["People/Fig/A.duf", "People/Fig/B.duf"]);
         let v2 = zip_with(&dir, "v2/IM00000777-01_Thing", &[("Manifest.dsx", &v2m), ("Content/People/Fig/A.duf", "{}"), ("Content/People/Fig/B.duf", "{}")]);
@@ -1523,6 +1581,64 @@ mod tests {
         assert_eq!(pkgs.len(), 1);
         assert!(pkgs[0].files.contains(&"People/Fig/B.duf".to_string()), "{:?}", pkgs[0].files);
         assert!(store.library().join("People/Fig/B.duf").is_file());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A plain archive's next version (a file added, then one dropped) is the package installed,
+    /// under its id, and replaces it; an update that fails partway leaves the version that was
+    /// installed, files and record.
+    #[test]
+    fn another_version_of_a_plain_archive_replaces_the_one_installed_or_leaves_it() {
+        let dir = std::env::temp_dir().join(format!("fv installer loose update {}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let v1 = zip_with(&dir, "Nice Hair 1.0", &[("People/Fig/A.duf", "v1"), ("data/V/x.dsf", "x")]);
+        let v2 = zip_with(&dir, "Nice Hair 1.1", &[("People/Fig/A.duf", "v2"), ("data/V/x.dsf", "x"), ("People/Fig/B.duf", "b")]);
+        let v3 = zip_with(&dir, "Nice Hair 2", &[("People/Fig/A.duf", "v3"), ("People/Fig/B.duf", "b"), ("People/Fig/C.duf", "c")]);
+        let store = Store::new(dir.join("assets"));
+        let lib = store.library();
+        assert_eq!(store.install(std::slice::from_ref(&v1), Options::default(), &mut |_| {}).installed.len(), 1);
+        let id = store.list()[0].id.clone();
+        let read = |rel: &str| fs::read_to_string(lib.join(rel)).ok();
+
+        // a folder where B goes: placing the new version fails, and the old one is as it was
+        fs::create_dir_all(lib.join("People/Fig/B.duf/in the way")).unwrap();
+        let failed = store.install(std::slice::from_ref(&v2), Options::default(), &mut |_| {});
+        assert!(failed.updated.is_empty() && failed.failed.len() == 1, "{failed:?}");
+        let pkgs = store.list();
+        assert_eq!(pkgs.len(), 1);
+        assert_eq!((pkgs[0].id.as_str(), pkgs[0].files.len()), (id.as_str(), 2));
+        assert_eq!((read("People/Fig/A.duf").as_deref(), read("data/V/x.dsf").as_deref()), (Some("v1"), Some("x")));
+        let strays: Vec<_> = walkdir::WalkDir::new(&lib).into_iter().filter_map(Result::ok).filter(|e| e.file_name().to_string_lossy().ends_with(".fvold")).collect();
+        assert!(strays.is_empty(), "{strays:?}");
+        fs::remove_dir_all(lib.join("People/Fig/B.duf")).unwrap();
+
+        // a file added: the same package, updated in place
+        let mut lines = Vec::new();
+        let up = store.install(std::slice::from_ref(&v2), Options::default(), &mut |l| lines.push(l.to_string()));
+        assert_eq!(up.updated.len(), 1, "{up:?}");
+        assert!(lines.iter().any(|l| l.contains("Updating")), "{lines:?}");
+        let pkgs = store.list();
+        assert_eq!((pkgs.len(), pkgs[0].id.as_str(), pkgs[0].files.len()), (1, id.as_str(), 3));
+        assert_eq!((read("People/Fig/A.duf").as_deref(), read("People/Fig/B.duf").as_deref()), (Some("v2"), Some("b")));
+
+        // one dropped and one added: still the package, and the dropped file goes
+        let up = store.install(std::slice::from_ref(&v3), Options::default(), &mut |_| {});
+        assert_eq!(up.updated.len(), 1, "{up:?}");
+        let pkgs = store.list();
+        assert_eq!((pkgs.len(), pkgs[0].id.as_str()), (1, id.as_str()));
+        assert!(!lib.join("data/V/x.dsf").exists() && !lib.join("data").exists());
+        assert_eq!((read("People/Fig/A.duf").as_deref(), read("People/Fig/C.duf").as_deref()), (Some("v3"), Some("c")));
+        // and that version again is installed already, told from its listing
+        let mut lines = Vec::new();
+        let again = store.install(std::slice::from_ref(&v3), Options::default(), &mut |l| lines.push(l.to_string()));
+        assert_eq!(again.already_installed.len(), 1, "{again:?}");
+        assert!(lines.iter().all(|l| !l.contains("Extracting")), "{lines:?}");
+
+        // another product that shares a file or two is not this one
+        let set = |files: &[&str]| files.iter().map(|f| f.to_lowercase()).collect::<BTreeSet<String>>();
+        assert!(same_loose(&pkgs, &set(&["People/Fig/A.duf", "People/Other/1.duf", "People/Other/2.duf", "People/Other/3.duf"])).is_none());
+        assert!(same_loose(&pkgs, &set(&["People/Fig/A.duf", "People/Fig/B.duf"])).is_some());
         let _ = fs::remove_dir_all(&dir);
     }
 
