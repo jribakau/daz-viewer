@@ -77,6 +77,25 @@ describe('openScene', () => {
     expect(names.filter((n) => n === 'scene.restore')).toHaveLength(1)
   })
 
+  it('sets the view and the render mode while the figure is still being restored', async () => {
+    let restored!: () => void
+    fake.native.waitJob.mockImplementation(async (job: number) => {
+      if (job === 1) return { state: 'done', prop: 'n:figure' }
+      await new Promise<void>((resolve) => (restored = resolve))
+      return { state: 'done' }
+    })
+    const free = { position: [0, 1, 3], target: [0, 1, 0], lens: { focalLength: 50 } }
+    const opening = applyNativeScene({ version: 2, props: [figure], view: { free, active: null }, render: { mode: 'rtx' } } as unknown as SceneFile)
+    await vi.waitFor(() => expect(fake.native.setMode).toHaveBeenCalledWith('rtx'))
+    expect(fake.sent.map((c) => c.name)).toContain('camera.goto')
+    let done = false
+    void opening.then(() => (done = true))
+    await Promise.resolve()
+    expect(done).toBe(false)
+    restored()
+    await opening
+  })
+
   it("asks the figure's load to read its worn files, each once", async () => {
     await applyNativeScene({ version: 2, props: [figure] } as unknown as SceneFile)
     const add = fake.sent.find((c) => c.name === 'prop.add')!

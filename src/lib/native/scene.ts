@@ -273,9 +273,8 @@ async function openScene(scene: SceneFile, times?: OpenTimes): Promise<Map<strin
     }
   }
   times?.mark('placed')
-  await Promise.all(restores)
-  times?.mark('all restored')
 
+  // the look and the view need no figure: they go while the worn items are still being made, not after
   if (scene.lighting) {
     const { hdri, envName: _envName, ...rest } = scene.lighting
     app.updateSettings({ hdri: hdri ?? null })
@@ -301,6 +300,8 @@ async function openScene(scene: SceneFile, times?: OpenTimes): Promise<Map<strin
   times?.mark('view')
   await native.setMode(scene.render?.mode === 'rtx' ? 'rtx' : 'raster').catch((e) => problems.push(`The render mode: ${(e as Error).message ?? e}`))
   times?.mark('render mode')
+  await Promise.all(restores)
+  times?.mark('all restored')
   for (const p of problems.slice(0, 5)) app.notify(p, 'warn', 9000)
   if (problems.length > 5) app.notify(`${problems.length - 5} more problems opening the scene; the console lists them all.`, 'warn', 9000)
   if (problems.length) console.warn('[scene] problems opening the scene', problems)
