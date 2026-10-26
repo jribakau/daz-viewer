@@ -1,4 +1,6 @@
 mod compress;
+pub mod fabrics;
+mod images;
 pub mod installer;
 pub mod library;
 pub mod library_index;
@@ -345,6 +347,28 @@ async fn assets_missing(app: AppHandle, dirs: Vec<String>) -> Result<HashMap<Str
     .map_err(|e| e.to_string())
 }
 
+/// A picture picked from disk as a library rel (images.rs): where it lies when the content folders
+/// mount `root_id` names hold it, else a copy made once in the installed-content library.
+#[tauri::command]
+async fn import_texture(app: AppHandle, path: String, root_id: Option<String>) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || images::import(&asset_store(&app).library(), &app.state::<Roots>(), root_id.as_deref(), Path::new(&path)))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// The pixel size, size on disk and format of each map rel under mount `root_id`, read from the
+/// headers; null for one that isn't there, isn't a picture or leaves the mount.
+#[tauri::command]
+async fn images_info(app: AppHandle, root_id: String, rels: Vec<String>) -> Result<Vec<Option<images::ImageInfo>>, String> {
+    tauri::async_runtime::spawn_blocking(move || images::info(&app.state::<Roots>(), &root_id, &rels)).await.map_err(|e| e.to_string())
+}
+
+/// Makes the built-in fabric maps the library doesn't have yet (fabrics.rs).
+#[tauri::command]
+async fn ensure_fabrics(app: AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || fabrics::ensure(&asset_store(&app).library()).map(|_| ())).await.map_err(|e| e.to_string())?
+}
+
 #[derive(Serialize)]
 struct TextureCacheInfo {
     files: usize,
@@ -433,6 +457,13 @@ pub fn run() {
             app.manage(cache);
             // small copies of the library's pictures for the Library window (thumbs.rs)
             app.manage(thumbs::Thumbs::new(asset_store(app.handle()).cache().join("thumbs")));
+            // the built-in fabric details' maps, made into the library once, off the main thread
+            let library = asset_store(app.handle()).library();
+            tauri::async_runtime::spawn_blocking(move || {
+                if let Err(e) = fabrics::ensure(&library) {
+                    eprintln!("fabric maps: {e}");
+                }
+            });
             match texserve::start(app.handle().clone()) {
                 Ok(server) => {
                     app.manage(server);
@@ -464,6 +495,9 @@ pub fn run() {
             texture_cache_info,
             texture_cache_set_cap,
             texture_cache_clear,
+            import_texture,
+            images_info,
+            ensure_fabrics,
             renderer::shader_cache_info,
             renderer::shader_cache_clear,
             native::native_start,

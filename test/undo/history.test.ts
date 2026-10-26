@@ -375,6 +375,51 @@ describe('eyes and material colours', () => {
   })
 })
 
+describe("a garment's maps and tiling", () => {
+  const shirt = (values: Record<string, unknown>, edited: string[] = []) => ({ name: 'Shirt', kind: 'other', meshes: [5], values, edited })
+  const denim = '/Runtime/Textures/FigureViewer/User/0123456789abcdef/denim.png'
+
+  it('undoes a map put on a surface nobody had edited with a reset, and redoes it', async () => {
+    native.topics['materials/p:1'] = { items: { 'm:2': shirt({ baseMap: null, uvScaleU: 1 }) } }
+    await edit('material.set', { prop: 'p:1', material: ['m:2'], values: { baseMap: denim } })
+    await undo()
+    expect(sent).toEqual([{ name: 'material.reset', args: { prop: 'p:1', material: ['m:2'] }, record: false }])
+    await redo()
+    expect(sent[1]).toEqual({ name: 'material.set', args: { prop: 'p:1', material: ['m:2'], values: { baseMap: denim } }, record: false })
+  })
+
+  it('puts back a removed map ("") and a tiling, which a later change replaced', async () => {
+    native.topics['materials/p:1'] = { items: { 'm:2': shirt({ normalMap: '', uvScaleU: 2, uvScaleV: 2, uvRotation: 30 }, ['normalMap', 'uvScaleU', 'uvScaleV', 'uvRotation']) } }
+    await edit('material.set', { prop: 'p:1', material: ['m:2'], values: { normalMap: denim, uvScaleU: 4, uvScaleV: 4 } })
+    await undo()
+    expect(sent).toEqual([{ name: 'material.set', args: { prop: 'p:1', material: ['m:2'], values: { normalMap: '', uvScaleU: 2, uvScaleV: 2 } }, record: false }])
+  })
+
+  it('undoes a map key the topic left out (a patch drops nulls) back to null', async () => {
+    native.topics['materials/p:1'] = { items: { 'm:2': shirt({ uvOffsetU: 0.5 }, ['uvOffsetU']) } }
+    await edit('material.set', { prop: 'p:1', material: ['m:2'], values: { roughnessMap: denim } })
+    await undo()
+    expect(sent).toEqual([{ name: 'material.set', args: { prop: 'p:1', material: ['m:2'], values: { roughnessMap: null } }, record: false }])
+  })
+
+  it("undoes a garment's reset with its maps, removed maps and tiling", async () => {
+    native.topics['materials/p:1'] = {
+      items: {
+        'm:2': shirt({ baseMap: denim, opacityMap: '', uvScaleU: 3, uvOffsetV: 0.25, uvRotation: -45, color: '#ffffff' }, ['baseMap', 'opacityMap', 'uvScaleU', 'uvOffsetV', 'uvRotation']),
+        'm:3': shirt({ uvScaleU: 1 }),
+      },
+    }
+    await edit('material.reset', { prop: 'p:1', material: ['m:2', 'm:3'] })
+    expect(undoHistory.undo).toBe('Reset material')
+    await undo()
+    expect(sent).toEqual([
+      { name: 'material.set', args: { prop: 'p:1', material: ['m:2'], values: { baseMap: denim, opacityMap: '', uvScaleU: 3, uvOffsetV: 0.25, uvRotation: -45 } }, record: false },
+    ])
+    await redo()
+    expect(sent[1]).toEqual({ name: 'material.reset', args: { prop: 'p:1', material: ['m:2', 'm:3'] }, record: false })
+  })
+})
+
 describe("worn items' colours", () => {
   const job = (n: number) => ({ job: n })
   const settled = () => new Promise((r) => setTimeout(r, 0))

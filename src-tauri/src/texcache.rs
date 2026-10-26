@@ -493,8 +493,11 @@ fn touch(path: &Path) -> bool {
     }
 }
 
+/// FNV-1a's 64-bit offset basis, the `h` a plain FNV-1a-64 starts from.
+pub(crate) const FNV_OFFSET: u64 = 0xcbf29ce484222325;
+
 /// FNV-1a: stable across builds, unlike std's hasher.
-fn fnv1a(bytes: &[u8], mut h: u64) -> u64 {
+pub(crate) fn fnv1a(bytes: &[u8], mut h: u64) -> u64 {
     for b in bytes {
         h ^= *b as u64;
         h = h.wrapping_mul(0x100000001b3);

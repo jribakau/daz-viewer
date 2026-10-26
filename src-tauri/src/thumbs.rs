@@ -28,7 +28,8 @@ impl Thumbs {
     }
 
     /// The picture at `src` fitting in `size` pixels on its longer side: `src` itself when it
-    /// already fits (or isn't an image this build decodes), else the cached resized copy.
+    /// already fits (or isn't an image this build decodes), else the cached resized copy. A TIFF,
+    /// TGA or BMP is always a copy, as JPEG or PNG: the webview can't show those formats.
     pub fn thumbnail(&self, src: &Path, size: u32) -> io::Result<PathBuf> {
         let meta = fs::metadata(src)?;
         let mtime = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos() as u64);
@@ -42,11 +43,14 @@ impl Thumbs {
             }
         }
         let Ok(reader) = image::ImageReader::open(src).and_then(|r| r.with_guessed_format()) else { return Ok(src.to_path_buf()) };
+        // the webview shows none of these, so they're re-encoded even when they fit
+        let unshowable = matches!(reader.format(), Some(image::ImageFormat::Tiff | image::ImageFormat::Tga | image::ImageFormat::Bmp));
         let Ok(img) = reader.decode() else { return Ok(src.to_path_buf()) };
-        if img.width().max(img.height()) <= size {
+        let fits = img.width().max(img.height()) <= size;
+        if fits && !unshowable {
             return Ok(src.to_path_buf());
         }
-        let small = img.thumbnail(size, size);
+        let small = if fits { img } else { img.thumbnail(size, size) };
         fs::create_dir_all(&self.dir)?;
         let alpha = small.color().has_alpha();
         let out = self.dir.join(format!("{key:016x}.{}", if alpha { "png" } else { "jpg" }));
@@ -157,6 +161,29 @@ mod tests {
         fs::write(&text, b"not a picture").unwrap();
         assert_eq!(thumbs.thumbnail(&text, 200).unwrap(), text);
         assert!(thumbs.thumbnail(&dir.join("missing.png"), 200).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn formats_the_webview_cant_show_are_re_encoded_even_when_they_fit() {
+        let dir = fresh("formats");
+        let thumbs = Thumbs::new(dir.join("cache"));
+        let tga = dir.join("small.tga");
+        image::RgbaImage::from_fn(40, 20, |x, _| image::Rgba([x as u8, 40, 90, if x < 10 { 0 } else { 255 }])).save(&tga).unwrap();
+        let out = thumbs.thumbnail(&tga, 256).unwrap();
+        assert_ne!(out, tga);
+        assert_eq!(out.extension().unwrap(), "png", "its transparency kept");
+        let img = image::open(&out).unwrap();
+        assert_eq!((img.width(), img.height()), (40, 20), "not resized");
+        let bmp = dir.join("small.bmp");
+        picture(&bmp, 30, 30, false);
+        let out = thumbs.thumbnail(&bmp, 256).unwrap();
+        assert_eq!(out.extension().unwrap(), "jpg");
+        assert_eq!(image::open(&out).unwrap().width(), 30);
+        // and a large one is resized as before
+        let big = dir.join("big.bmp");
+        picture(&big, 600, 300, false);
+        assert_eq!(image::open(thumbs.thumbnail(&big, 100).unwrap()).unwrap().width(), 100);
         let _ = fs::remove_dir_all(&dir);
     }
 

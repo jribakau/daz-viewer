@@ -1,7 +1,7 @@
 // One-click looks for a prop's or a garment's surface in the Material tab: Matte, Satin, Glossy,
 // Leather, Latex, Velvet, Metal, Brushed (metal), Glass. Each sets the physical values together, as
 // `material.set` values, and the sliders fine-tune from there. A value a look leaves out goes back
-// to the surface's own (null), so one look never keeps another's opacity or coat.
+// to the surface's own (null), so one look never keeps another's opacity, coat or sheen.
 
 export interface Look {
   key: string
@@ -11,7 +11,7 @@ export interface Look {
 }
 
 /** What a look sets. */
-export const LOOK_KEYS = ['roughness', 'metalness', 'specular', 'clearcoat', 'clearcoatRoughness', 'opacity', 'alphaMode'] as const
+export const LOOK_KEYS = ['roughness', 'metalness', 'specular', 'clearcoat', 'clearcoatRoughness', 'opacity', 'alphaMode', 'sheenColor', 'sheenRoughness'] as const
 export type LookKey = (typeof LOOK_KEYS)[number]
 
 const plain = { metalness: 0, clearcoat: 0 }
@@ -22,7 +22,8 @@ export const LOOKS: Look[] = [
   { key: 'glossy', label: 'Glossy', title: 'A clear coat over the colour: lacquer, polished plastic', values: { metalness: 0, roughness: 0.3, specular: 0.5, clearcoat: 0.8, clearcoatRoughness: 0.05 } },
   { key: 'leather', label: 'Leather', title: 'Supple, a soft coat', values: { metalness: 0, roughness: 0.5, specular: 0.5, clearcoat: 0.3, clearcoatRoughness: 0.35 } },
   { key: 'latex', label: 'Latex', title: 'Tight, wet-look highlights', values: { metalness: 0, roughness: 0.15, specular: 0.6, clearcoat: 1, clearcoatRoughness: 0.02 } },
-  { key: 'velvet', label: 'Velvet', title: 'Deep and soft, almost no highlight', values: { ...plain, roughness: 1, specular: 0.1 } },
+  // the sheen is the pale rim velvet's pile catches at grazing angles; lowercase, as the renderer publishes colours
+  { key: 'velvet', label: 'Velvet', title: 'Deep and soft, a pale sheen at the edges', values: { ...plain, roughness: 1, specular: 0.1, sheenColor: '#cccccc', sheenRoughness: 0.35 } },
   { key: 'metal', label: 'Metal', title: 'Polished metal tinted by the base colour', values: { metalness: 1, roughness: 0.2, specular: 0.5, clearcoat: 0 } },
   { key: 'brushed', label: 'Brushed', title: 'Brushed or satin metal', values: { metalness: 1, roughness: 0.45, specular: 0.5, clearcoat: 0 } },
   { key: 'glass', label: 'Glass', title: 'See-through and smooth', values: { ...plain, roughness: 0.02, specular: 1, opacity: 0.15, alphaMode: 'blend' } },

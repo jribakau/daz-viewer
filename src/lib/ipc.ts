@@ -16,6 +16,8 @@ export interface Settings {
   lastDir: string | null
   /** Where product archives were last picked from; the Downloads folder until then. */
   lastInstallDir: string | null
+  /** Where a garment's map was last picked from (the Clothes tab). */
+  lastTextureDir: string | null
   /** RTX renderer: bounce limit (ptMaxDepth). */
   rtxMaxBounces: number
   /** RTX renderer: leave DLSS for accumulation + OptiX once the view is still. */
@@ -88,6 +90,7 @@ export const defaultSettings: Settings = {
   originalTextures: false,
   lastDir: null,
   lastInstallDir: null,
+  lastTextureDir: null,
   rtxMaxBounces: 8,
   rtxRefine: true,
   rtxMaxFrames: 500,
@@ -147,6 +150,7 @@ export function withDefaults(stored: Partial<Settings>): Settings {
     recentColors: Array.isArray(stored.recentColors) ? stored.recentColors.filter((c) => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c)).slice(0, RECENT_COLORS) : [],
     textureCacheGb: typeof stored.textureCacheGb === 'number' && Number.isFinite(stored.textureCacheGb) && stored.textureCacheGb > 0 ? stored.textureCacheGb : d.textureCacheGb,
     textureCacheDir: typeof stored.textureCacheDir === 'string' && stored.textureCacheDir.trim() ? stored.textureCacheDir : null,
+    lastTextureDir: typeof stored.lastTextureDir === 'string' && stored.lastTextureDir.trim() ? stored.lastTextureDir : null,
     morphFavorites: Array.isArray(stored.morphFavorites) ? [...new Set(stored.morphFavorites.filter((n) => typeof n === 'string'))] : [],
     morphRecent: Array.isArray(stored.morphRecent) ? [...new Set(stored.morphRecent.filter((n) => typeof n === 'string'))].slice(0, RECENT_MORPHS) : [],
   }
@@ -314,6 +318,27 @@ export const shaderCacheInfo = () => invoke<{ files: number; bytes: number }>('s
 export const clearShaderCache = () => invoke<void>('shader_cache_clear')
 /** Per package id, the library files it references that none of `dirs` has. */
 export const missingAssetDeps = (dirs: string[]) => invoke<Record<string, string[]>>('assets_missing', { dirs })
+
+/** A picture's size as `images_info` reads it from the file's header. */
+export interface ImageInfo {
+  width: number
+  height: number
+  /** On disk. */
+  bytes: number
+  /** "png", "jpeg", "tiff"... */
+  format: string
+}
+
+/**
+ * Makes an image on disk a library path the renderer can load: a file inside mounted root `rootId`
+ * gives its path there; any other is copied into the assets library (a folder per content hash) and
+ * gives that copy's, "/Runtime/Textures/FigureViewer/User/<hash>/<name>".
+ */
+export const importTexture = (path: string, rootId?: string) => invoke<string>('import_texture', { path, rootId: rootId ?? null })
+/** The sizes of library images under mounted root `rootId`, null for one that can't be read. */
+export const imagesInfo = (rootId: string, rels: string[]) => invoke<(ImageInfo | null)[]>('images_info', { rootId, rels })
+/** Makes the built-in fabric maps and previews (fabrics.ts) when they are missing. */
+export const ensureFabrics = () => invoke<void>('ensure_fabrics')
 
 /** Installs archives or folders into the assets library; `onLine` gets each progress step. */
 export function installAssets(paths: string[], force: boolean, onLine: (line: string) => void) {

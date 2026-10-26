@@ -64,7 +64,7 @@
   }
 
   // the move, rotate and scale gizmo shows on a selected prop outside the Pose and Material tabs
-  const gizmo = () => !!native.selectedProp && app.tab !== 'pose' && app.tab !== 'material'
+  const gizmo = () => !!native.selectedProp && app.tab !== 'pose' && app.tab !== 'material' && app.tab !== 'clothes'
   const plain = (p: Press) => !p.ctrl && !p.e.altKey
 
   /** Every shortcut, in the order they are tried; the list under ? reads the same table. */

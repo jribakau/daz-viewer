@@ -52,4 +52,12 @@ describe('stored settings', () => {
     expect(withDefaults(junk).textureCacheGb).toBe(20)
     expect(withDefaults(junk).textureCacheDir).toBeNull()
   })
+
+  it("remembers the folder a garment's map was picked from, or none", () => {
+    expect(defaultSettings.lastTextureDir).toBeNull()
+    expect(withDefaults({}).lastTextureDir).toBeNull()
+    expect(withDefaults({ lastTextureDir: 'D:/Textures' }).lastTextureDir).toBe('D:/Textures')
+    expect(withDefaults({ lastTextureDir: ' ' }).lastTextureDir).toBeNull()
+    expect(withDefaults({ lastTextureDir: 4 } as unknown as Parameters<typeof withDefaults>[0]).lastTextureDir).toBeNull()
+  })
 })

@@ -37,6 +37,45 @@ export interface MaterialValues {
   makeupWeight?: number
   /** measured skin: how far light spreads under it, times human skin's; only on flesh under measured skin */
   scatterScale?: number
+  /** KHR_materials_sheen's colour ('#rrggbb', sRGB); null is no sheen. Figures and models. */
+  sheenColor?: string | null
+  /** The sheen's roughness, 0..1 (0.5 unless edited). */
+  sheenRoughness?: number
+  // A figure surface's maps, as edits (protocol 8): a library path ("/Runtime/Textures/..."), "" for
+  // no map in that slot, null for the surface's own.
+  baseMap?: string | null
+  opacityMap?: string | null
+  normalMap?: string | null
+  bumpMap?: string | null
+  roughnessMap?: string | null
+  /** Tiles across and down, times the surface's own tiling (1 unless edited). */
+  uvScaleU?: number
+  uvScaleV?: number
+  /** Added to the maps' offset, in UV units (0 unless edited). */
+  uvOffsetU?: number
+  uvOffsetV?: number
+  /** Degrees, counter-clockwise in UV space about the UV origin (0 unless edited). */
+  uvRotation?: number
+  /** A built-in fabric's weave laid over as a tiled normal and roughness detail (fabrics.ts); "" or null for none. */
+  fabric?: string | null
+  /** The weave's size, times its natural size (1 unless edited). */
+  fabricScale?: number
+  /** The weave's normal strength, 0..2 (1 unless edited). */
+  fabricStrength?: number
+}
+
+/** A map a surface has, as the materials topic lists it. */
+export interface TextureEntry {
+  /** base, opacity, normal, bump, roughness, translucency, emission, detail, makeup (protocol 8). */
+  slot?: string
+  /** "Base colour", "Cutout", "Normal"... */
+  label: string
+  /** The file's name. */
+  file: string
+  /** The map in use after edits, a library path (its first layer for a layered map); "" when an edit removed it. */
+  rel?: string
+  /** The slot's map is an edit: replaced or removed. */
+  edited?: boolean
 }
 
 /** What part of the eye a surface is. `baked` means a change to it cooks a texture, so it applies on release. */
@@ -51,7 +90,7 @@ export interface MaterialItem {
   kind: string
   shader: string
   meshes: number[]
-  textures: { label: string; file: string }[]
+  textures: TextureEntry[]
   values: MaterialValues
   edited: string[]
   translucency?: number
@@ -102,6 +141,10 @@ export interface WornItemInfo {
   meshes?: number[]
   /** The colour preset on it (a library path), null for its own; absent, it is as it was worn. */
   color?: string | null
+  /** It came with the figure's own file. */
+  own?: boolean
+  /** dForce on this item: whether it has polygons to simulate, whether its file brings settings, whether it drapes now, and the dynamics strength set. */
+  cloth?: { able: boolean; native: boolean; on: boolean; strength: number }
 }
 
 export interface WardrobeTopic {

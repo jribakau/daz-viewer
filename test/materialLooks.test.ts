@@ -13,6 +13,17 @@ describe('material looks', () => {
     expect(lookValues(look('glass'))).toMatchObject({ opacity: 0.15, alphaMode: 'blend' })
   })
 
+  it("gives Velvet a sheen, and takes it away with any other look", () => {
+    expect(LOOK_KEYS).toContain('sheenColor')
+    expect(LOOK_KEYS).toContain('sheenRoughness')
+    expect(lookValues(look('velvet'))).toMatchObject({ sheenColor: '#cccccc', sheenRoughness: 0.35, roughness: 1 })
+    expect(lookValues(look('matte'))).toMatchObject({ sheenColor: null, sheenRoughness: null })
+    const velvet = look('velvet').values
+    expect(lookOf(velvet, Object.keys(velvet))).toBe('velvet')
+    // the sheen taken off by hand: no longer Velvet
+    expect(lookOf({ ...velvet, sheenColor: null }, Object.keys(velvet).filter((k) => k !== 'sheenColor'))).toBeNull()
+  })
+
   it('knows a look by its edited values, and none when they were changed since', () => {
     const glossy = look('glossy').values
     const edited = Object.keys(glossy)

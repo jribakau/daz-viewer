@@ -10,7 +10,7 @@ import { savedLighting, type TopicValues } from '../native/lighting'
 /** The Render tab's options the renderer takes, in `lighting.set`. */
 const LIGHTING_RASTER: (keyof RasterOptions)[] = ['shadows', 'shadowSize', 'contactHardening', 'ground', 'toneMap', 'exposure']
 
-export type Tab = 'scene' | 'material' | 'morphs' | 'pose' | 'animation' | 'lighting' | 'view' | 'render'
+export type Tab = 'scene' | 'material' | 'clothes' | 'morphs' | 'pose' | 'animation' | 'lighting' | 'view' | 'render'
 
 export interface InstallState {
   running: boolean

@@ -23,7 +23,7 @@
   const viewCamera = $derived(native.viewCamera)
   const selected = $derived(native.prop(native.selectedProp))
   // the gizmo moves props everywhere but in the Pose and Material tabs
-  const moving = $derived(!!selected && app.tab !== 'pose' && app.tab !== 'material')
+  const moving = $derived(!!selected && app.tab !== 'pose' && app.tab !== 'material' && app.tab !== 'clothes')
   const MODES: { id: TransformMode; label: string; key: string }[] = [
     { id: 'move', label: 'Move', key: 'W' },
     { id: 'rotate', label: 'Rotate', key: 'E' },

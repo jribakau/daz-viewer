@@ -13,6 +13,7 @@
   import ColorPicker from './ColorPicker.svelte'
   import { LIGHT_SWATCHES } from '../lib/color'
   import { frameBatch } from '../lib/frameBatch'
+  import type { WornItemInfo } from '../lib/native/materials'
 
   interface Props {
     prop: PropInfo
@@ -60,15 +61,6 @@
   const rad = (d: number) => (d * Math.PI) / 180
 
   // ---- figure
-  interface WornItem {
-    label: string
-    kind: string
-    rel: string
-    visible: boolean
-    own: boolean
-    /** dForce on this item: whether it has polygons to simulate, whether its file brings settings, whether it drapes now, and the dynamics strength set */
-    cloth?: { able: boolean; native: boolean; on: boolean; strength: number }
-  }
   interface Dforce {
     enabled: boolean
     /** "settle": one settle once the pose stops changing; "live": a step every frame, following a drag; "gpu": live on the experimental GPU solver */
@@ -82,7 +74,7 @@
     /** meshes held out of the body right now */
     corrected: number
   }
-  const wardrobeTopic = $derived(native.propTopic<{ items?: Record<string, WornItem>; collision?: Collision }>('wardrobe/', prop.id))
+  const wardrobeTopic = $derived(native.propTopic<{ items?: Record<string, WornItemInfo>; collision?: Collision }>('wardrobe/', prop.id))
   const wardrobe = $derived(wardrobeTopic?.items ?? {})
   const worn = $derived(Object.entries(wardrobe).map(([id, item]) => ({ id, item })))
   const collision = $derived(wardrobeTopic?.collision)

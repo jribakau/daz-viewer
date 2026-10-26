@@ -79,6 +79,11 @@ impl Roots {
         }
         candidates.into_iter().next()
     }
+
+    /// The folders mount `id` searches, in order.
+    pub fn dirs(&self, id: &str) -> Option<Vec<PathBuf>> {
+        self.inner.read().ok()?.by_id.get(id).cloned()
+    }
 }
 
 fn join_inside(root: &Path, rel: &str) -> Option<PathBuf> {
