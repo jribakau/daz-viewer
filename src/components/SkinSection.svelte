@@ -46,6 +46,9 @@
   const toneValues = $derived(tones.length ? items[tones[0]]?.values : undefined)
   const tone = $derived(toneValues?.tone ?? null)
   const toneStrength = $derived(toneValues?.toneStrength ?? 1)
+  // how far light spreads under it: the flesh surfaces have it under measured skin
+  const scattering = $derived(tones.filter((id) => items[id]?.values.scatterScale !== undefined))
+  const scatterScale = $derived(scattering.length ? (items[scattering[0]].values.scatterScale ?? 1) : 1)
 
   // ---- makeup: one colour per part (lips, face), each over the surfaces that part is on
   const parts = $derived.by(() => {
@@ -92,6 +95,21 @@
     {#if tone !== null}
       <Slider label="Strength" value={toneStrength} reset={1} title={BAKED} disabled={!ready} oninput={() => {}} onchange={(x) => set(tones, { toneStrength: x })} />
     {/if}
+  {/if}
+  {#if scattering.length}
+    <Slider
+      label="Scatter distance"
+      value={scatterScale}
+      min={0.1}
+      max={3}
+      step={0.05}
+      reset={1}
+      unit="×"
+      title="How far light spreads under the skin in RTX, times measured human skin's (1): lower is firmer and shows more pore detail, higher is softer and more translucent"
+      disabled={!ready}
+      oninput={() => {}}
+      onchange={(x) => set(scattering, { scatterScale: x })}
+    />
   {/if}
 
   <h4>Makeup</h4>

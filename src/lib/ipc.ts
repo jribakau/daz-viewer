@@ -69,7 +69,7 @@ export interface Settings {
   textureCacheDir: string | null
 }
 
-export const SETTINGS_VERSION = 5
+export const SETTINGS_VERSION = 6
 
 /** How many recent colours the pickers keep. */
 export const RECENT_COLORS = 12
@@ -98,7 +98,7 @@ export const defaultSettings: Settings = {
   rtxDlssInput: 2,
   rtxDlssPreset: 2,
   rtxMaxPixels: 8.3,
-  rtxSkinMode: 'volume',
+  rtxSkinMode: 'measured',
   hdri: null,
   lighting: null,
   view: { ...defaultView },
@@ -122,7 +122,8 @@ export const defaultSettings: Settings = {
  * existing files through `settingsVersion`: below 2, "Keep detail" was 0 (fully denoised);
  * version 3 (one day, 2026-10-21) moved the RTX skin default to the surface model while the
  * volume walk was broken; version 4 moves it back now that the walk is fixed. Version 5 adds
- * `compressInstalls`, which a missing field already defaults to.
+ * `compressInstalls`, which a missing field already defaults to. Version 6 makes measured skin
+ * the RTX default: a file still on the Iray volume moves to it.
  */
 export function withDefaults(stored: Partial<Settings>): Settings {
   const d = defaultSettings
@@ -130,6 +131,7 @@ export function withDefaults(stored: Partial<Settings>): Settings {
   const migrated: Partial<Settings> = {}
   if (version < 2 && stored.rtxDenoiseBlend === 0) migrated.rtxDenoiseBlend = d.rtxDenoiseBlend
   if (version === 3 && stored.rtxSkinMode === 'thin') migrated.rtxSkinMode = d.rtxSkinMode
+  if (version < 6 && (stored.rtxSkinMode === 'volume' || migrated.rtxSkinMode === 'volume')) migrated.rtxSkinMode = d.rtxSkinMode
   // the old exposure field moved into the lighting (storedLighting): it is not saved again
   const { exposure: _exposure, ...kept } = stored as Partial<Settings> & { exposure?: unknown }
   return {

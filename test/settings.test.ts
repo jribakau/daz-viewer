@@ -6,6 +6,15 @@ import { withDefaults, defaultSettings } from '../src/lib/ipc'
 import { RECENT_MORPHS } from '../src/lib/morphList'
 
 describe('stored settings', () => {
+  it('renders skin measured, and moves a file still on the Iray volume to it once', () => {
+    expect(withDefaults({}).rtxSkinMode).toBe('measured')
+    expect(withDefaults({ settingsVersion: 5, rtxSkinMode: 'volume' }).rtxSkinMode).toBe('measured')
+    expect(withDefaults({ settingsVersion: 3, rtxSkinMode: 'thin' }).rtxSkinMode).toBe('measured')
+    expect(withDefaults({ settingsVersion: 5, rtxSkinMode: 'thin' }).rtxSkinMode).toBe('thin')
+    // chosen again after the move, it stays
+    expect(withDefaults({ settingsVersion: 6, rtxSkinMode: 'volume' }).rtxSkinMode).toBe('volume')
+  })
+
   it('starts with no favourite or recent dials', () => {
     expect(withDefaults({}).morphFavorites).toEqual([])
     expect(withDefaults({}).morphRecent).toEqual([])

@@ -35,6 +35,8 @@ export interface MaterialValues {
   makeupColor?: string | null
   /** The makeup's weight, 0..1. Only with `makeup`. */
   makeupWeight?: number
+  /** measured skin: how far light spreads under it, times human skin's; only on flesh under measured skin */
+  scatterScale?: number
 }
 
 /** What part of the eye a surface is. `baked` means a change to it cooks a texture, so it applies on release. */
