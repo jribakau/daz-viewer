@@ -53,6 +53,10 @@ pub struct CookOptions {
     /// A normal map (the `nm=1` query), compressed at BC7's best preset. The RTX export's normal
     /// map variants (`FlipGreen`, `BumpNormal`) are normal maps without it.
     pub normal: bool,
+    /// A height map's full range in UV units (the `bh` query), for `BumpNormal` and the bump layer:
+    /// a texel's slope is its height step over its width in UV, the same bump at any resolution.
+    /// `None`: `BUMP_NORMAL_SLOPE` per texel.
+    pub bump_height: Option<f32>,
 }
 
 impl CookOptions {
@@ -529,6 +533,9 @@ fn entry_key(src: &Path, meta: &fs::Metadata, opts: &CookOptions) -> Result<Stri
     if let Some(bump) = &opts.compose.bump {
         desc += &format!("|bump:{}:{:.5}", file_desc(&bump.path)?, bump.strength);
     }
+    if let Some(height) = opts.bump_height {
+        desc += &format!("|bh:{height:.6}");
+    }
     for layer in &opts.compose.layers {
         desc += &format!("|ly:{}", file_desc(layer)?);
     }
@@ -625,14 +632,14 @@ pub fn cook(src: &Path, opts: &CookOptions) -> Result<Vec<u8>, String> {
     let mut green_done = false;
     if let Some(bump) = &opts.compose.bump {
         let height = decode_at(&bump.path, w, h)?;
-        let detail = bump_to_normal(&height, opts.flip);
+        let detail = bump_to_normal(&height, opts.flip, opts.bump_height);
         rgba.pixels_mut().for_each(|p| p.0[1] = 255 - p.0[1]);
         rgba = reoriented_normals(&rgba, &detail, bump.strength);
         green_done = true;
     }
     // derived in file orientation: the slope signs assume rows run top-down
     if opts.channels == Channels::BumpNormal {
-        rgba = bump_to_normal(&rgba, opts.flip);
+        rgba = bump_to_normal(&rgba, opts.flip, opts.bump_height);
     }
     if opts.flip {
         imageops::flip_vertical_in_place(&mut rgba);
@@ -1218,8 +1225,8 @@ pub fn recolour_iris(img: &image::RgbaImage, ir: &IrisRecolour, srgb: bool) -> (
 }
 
 /// Slope per unit of height difference between neighbouring texels: how steep a bump map's normals
-/// come out at a glTF normal scale of 1. Tuned for 8-bit DAZ pore maps, whose neighbouring texels
-/// differ by a few levels; the material's normal scale carries the DAZ bump strength on top.
+/// come out at a glTF normal scale of 1 when the map's size on the surface is unknown (no `bh`).
+/// Tuned for 8-bit DAZ pore maps; the material's normal scale carries the DAZ bump strength on top.
 const BUMP_NORMAL_SLOPE: f32 = 10.0;
 
 /// A normal map from a height map, in file orientation (rows top-down, x right, y down), in the
@@ -1227,10 +1234,13 @@ const BUMP_NORMAL_SLOPE: f32 = 10.0;
 /// (see `FlipGreen`). The normal leans away from rising height, red = -dH/du and green = -dH/dv in
 /// three's frame. u runs with x. For a texture three.js flips on upload (`flip`), v runs up the
 /// image, so -dH/dv = +dH/dy, and the inversion makes green -dH/dy; unflipped, v runs down and
-/// green ends up +dH/dy. Edges wrap, as DAZ maps repeat. Height is the pixel's luma.
-fn bump_to_normal(src: &image::RgbaImage, flip: bool) -> image::RgbaImage {
+/// green ends up +dH/dy. Edges wrap, as DAZ maps repeat. Height is the pixel's luma. `height`: the
+/// map's full range in UV units, so the slope along u is the step per texel times w (one texel is
+/// 1/w of u); `None`: `BUMP_NORMAL_SLOPE` per texel.
+fn bump_to_normal(src: &image::RgbaImage, flip: bool, height: Option<f32>) -> image::RgbaImage {
     let sy = if flip { -1.0 } else { 1.0 };
     let (w, h) = src.dimensions();
+    let (su, sv) = height.map_or((BUMP_NORMAL_SLOPE, BUMP_NORMAL_SLOPE), |bh| (bh * w as f32, bh * h as f32));
     let (wu, hu) = (w as usize, h as usize);
     let px = src.as_raw();
     let height: Vec<f32> = px
@@ -1244,7 +1254,7 @@ fn bump_to_normal(src: &image::RgbaImage, flip: bool) -> image::RgbaImage {
             let (x0, x1) = ((x + wu - 1) % wu, (x + 1) % wu);
             let dx = (height[y * wu + x1] - height[y * wu + x0]) * 0.5;
             let dy = (height[y1 * wu + x] - height[y0 * wu + x]) * 0.5;
-            let (nx, ny, nz) = (-dx * BUMP_NORMAL_SLOPE, sy * dy * BUMP_NORMAL_SLOPE, 1.0f32);
+            let (nx, ny, nz) = (-dx * su, sy * dy * sv, 1.0f32);
             let len = (nx * nx + ny * ny + nz * nz).sqrt();
             let enc = |v: f32| ((v / len * 0.5 + 0.5) * 255.0).round().clamp(0.0, 255.0) as u8;
             row[x * 4..x * 4 + 4].copy_from_slice(&[enc(nx), enc(ny), enc(nz), 255]);
@@ -1787,7 +1797,7 @@ mod tests {
             image::Rgba([v.max(hv), v.max(hv), v.max(hv), 255])
         });
         let flat = RgbaImage::from_pixel(4, 4, image::Rgba([90, 90, 90, 255]));
-        assert_eq!(bump_to_normal(&flat, true).get_pixel(1, 1).0, [128, 128, 255, 255]);
+        assert_eq!(bump_to_normal(&flat, true, None).get_pixel(1, 1).0, [128, 128, 255, 255]);
         // a flat detail leaves a unit base normal; strength 0 does too, whatever the detail
         let base = RgbaImage::from_pixel(2, 2, image::Rgba([255, 128, 128, 255]));
         let detail = RgbaImage::from_pixel(2, 2, image::Rgba([128, 128, 255, 255]));
@@ -1796,7 +1806,7 @@ mod tests {
         let tilted = RgbaImage::from_pixel(2, 2, image::Rgba([255, 40, 40, 255]));
         let off = reoriented_normals(&base, &tilted, 0.0).get_pixel(0, 0).0;
         assert!(off[0].abs_diff(255) <= 1 && off[1].abs_diff(128) <= 1 && off[2].abs_diff(128) <= 1, "{off:?}");
-        let n = bump_to_normal(&img, true);
+        let n = bump_to_normal(&img, true, None);
         // at the vertical edge (x = 3 -> 4) in the top rows: slope along +x only
         let p = n.get_pixel(3, 1).0;
         assert!(p[0] < 128 && p[1] == 128 && p[2] < 255, "{p:?}");
@@ -1804,10 +1814,25 @@ mod tests {
         // at the horizontal edge (y = 3 -> 4) in the left columns: a rise down the image
         let q = n.get_pixel(1, 3).0;
         assert!(q[0] == 128 && q[1] < 128, "{q:?}");
-        let r = bump_to_normal(&img, false).get_pixel(1, 3).0;
+        let r = bump_to_normal(&img, false, None).get_pixel(1, 3).0;
         assert!(r[1] > 128 && (r[1] as i32 + q[1] as i32 - 255).abs() <= 1, "{r:?} vs {q:?}");
         // rows wrap: the bottom row sees the top row as its neighbour and leans back up
         assert!(n.get_pixel(1, 7).0[1] > 128);
+    }
+
+    #[test]
+    fn a_bump_height_gives_the_same_slope_at_any_resolution() {
+        // one ramp across u at two resolutions: the same rise per UV unit, so the same normal
+        let ramp = |w: u32| RgbaImage::from_fn(w, 4, |x, _| {
+            let v = (x as f32 / w as f32 * 128.0).round() as u8;
+            image::Rgba([v, v, v, 255])
+        });
+        let (lo, hi) = (bump_to_normal(&ramp(32), true, Some(0.01)), bump_to_normal(&ramp(64), true, Some(0.01)));
+        let (a, b) = (lo.get_pixel(16, 1).0, hi.get_pixel(32, 1).0);
+        assert!(a[0] < 128 && a[0].abs_diff(b[0]) <= 1, "{a:?} vs {b:?}");
+        // the fixed slope per texel halves it at twice the texels
+        let (c, d) = (bump_to_normal(&ramp(32), true, None).get_pixel(16, 1).0, bump_to_normal(&ramp(64), true, None).get_pixel(32, 1).0);
+        assert!(d[0] > c[0] + 2, "{c:?} vs {d:?}");
     }
 
     #[test]

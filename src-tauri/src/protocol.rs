@@ -197,7 +197,15 @@ fn cook_options(roots: &Roots, query: &str) -> Result<CookOptions, HttpError> {
         recolour.reference = source_param(roots, reference)?;
         compose.recolour = Some(recolour);
     }
-    Ok(CookOptions { srgb: param("srgb") == Some("1"), flip: param("flip") == Some("1"), channels: Channels::parse(param("ch")), compose, normal: param("nm") == Some("1") })
+    let bump_height = param("bh").map(|v| v.parse::<f32>().map_err(|e| (400, format!("bh: {e}")))).transpose()?.filter(|h| *h > 0.0);
+    Ok(CookOptions {
+        srgb: param("srgb") == Some("1"),
+        flip: param("flip") == Some("1"),
+        channels: Channels::parse(param("ch")),
+        compose,
+        normal: param("nm") == Some("1"),
+        bump_height,
+    })
 }
 
 /// Absolute path of the full cooked KTX2 for the same request, cooking it if needed. The RTX
