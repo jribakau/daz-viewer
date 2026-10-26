@@ -276,6 +276,17 @@ Deviations: one fixed ray count, moving or still (no settle-frame boost, no bila
 GTAO), and the shadow light keeps its shadow map. The recorded raster commands re-record when the
 TLAS handle or a ray count changes.
 
+**Occlusion off by default (2026-10-26).** Measured on the dressed figure at 4K (pipeline harness,
+real-time orbit), each occlusion ray per fragment cost about 60 ms. 4 rays took the raster from 7.3
+to 290 ms and the stream from 57 to 4 frames/s. The cost was in the traversal, not the cards'
+opacity: forcing every hit opaque changed nothing, and nor did skipping the blended surfaces. The
+likely causes are ray queries in the large fragment shader, which hides their latency poorly, and
+no depth prepass, so every overdrawn fragment traces. `rasterAoRays` now defaults to 0. A ray's
+walk through alpha-tested cards also stops after 8 of them, or once less than 1/64 gets through.
+Next: a depth prepass, then a lean compute pass at half resolution that traces the occlusion per
+pixel. The traced shadows for the other lights cost the same per ray, so a scene with point
+lights is slow too; they belong in the same pass.
+
 - **Unreal:**
   - GTAO: `Shaders/Private/PostProcessAmbientOcclusion.usf`.
   - AO applied per lobe: `AOMultiBounce` on diffuse (`DeferredShadingCommon.ush`),
