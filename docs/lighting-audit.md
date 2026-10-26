@@ -20,26 +20,6 @@ and ask for one look.
 
 ### Eyes
 
-- **Straight-through shadow rays and the BSDF ray both count light behind glass** — M.
-  - **Now:** `getShadowTransmission` passes shadow rays through transmissive surfaces
-    (`ePtShadowTransmission`, always on). The glass vertex then overwrites `pt.lightPick`, so an
-    escaped ray's MIS weight is computed against a pick whose light sample never ran.
-  - **What you see:** the MIS weights do not sum to 1. Light under glass glows, by 1 + w_NEE behind
-    smooth vertices; after a rough vertex it is under-counted instead.
-  - **Change:**
-    - Treat a near-specular crossing (alpha below about 0.01–0.05 before regularisation) as null
-      for MIS: keep `lastSamplePdf` and `lightPick` across it.
-    - Carry the summed hit distance for the emitter weight.
-    - A rough crossing keeps DIRAC at every depth and stops passing shadow rays.
-    - Replace `lerp(0.65, 1, 1 − r²)` in `getShadowTransmission` with the lobe's reflectance (its
-      specular and clearcoat weights are in since the tear-film change).
-  - **Check:** a CPU MIS-sum test for one crossing.
-- **Path regularisation runs in stills too** — S.
-  - **Now:** with approximate caustics off, `pathTraceOneBounce` raises every later lobe to
-    `pt.maxRoughness`. After a skin exit, glass and the cornea are fully rough.
-  - **Change:** add `ptRegularize`: 0 off, 1 on DLSS frames only (the default), 2 always. Never
-    raise a lobe that refracts without scattering.
-  - **Impact:** contested (low to medium). It feeds the glass item above.
 - **Corneas never refract the iris** — L, measure first.
   - **Now:** `lower.cpp` gives refractive shells thickness 0, so `btdf_ggx_smith_sample` passes
     straight through, and `ior1` is hard-coded to 1.
@@ -50,7 +30,7 @@ and ask for one look.
   - **Then:** one refracting shell, with the eye's interior exempt from the front-face medium rule
     and shaded with ior1 = the medium's IOR. Add one-vertex manifold NEE (Hanika 2015) for
     punctual keys later.
-  - **Depends on:** the two items above and the tear film (done). Approximate caustics stays off.
+  - **Depends on:** nothing left (the tear film, clear crossings and regularisation are done). Approximate caustics stays off.
 
 ### Hair
 
