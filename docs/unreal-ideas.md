@@ -367,12 +367,18 @@ sky): 0.4913 against 0.4912 before.
 - **A deep opacity map for the sun** (M): `HairStrandsDeepShadowCommon.ush` `ComputeHairCount`.
 
 **Real-time lighting**
-- **Diffuse transmission culled for the sun** (S, a bug): `nvshaders/light_contrib.h.slang` returns
-  nothing for a directional light behind the surface, so the raster skin's sun transmission never
-  runs. Use the path tracer's `cullNormal` rule.
-- **Transmission through the shadow map's thickness** (S, after that): `ShadowFilteringCommon.ush`
+- **Diffuse transmission culled for the sun** — done 2026-10-26 (renderer 9c7d1d8): the raster light
+  loop hands `singleLightContribution` a normal facing the light for a surface with diffuse or
+  specular transmission, the path tracer's `cullNormal` rule. It reaches glTF assets (leaves,
+  curtains, lampshades), not figures: contrary to what this entry said, the raster skin has no
+  transmission at all (`SkinMode::eRaster` lowers skin to plain diffuse), so nothing glowed there
+  for any light. `tests/render/diffuse_transmission_sun.py`.
+- **Transmission through the shadow map's thickness** (M, not S): `ShadowFilteringCommon.ush`
   `CalculateShadowVisibilityTransmittanceFactor`, `TransmissionThickness.ush`. Use σ_a or σ_tr, not σ_t
-  (about 0 through skin), and clamp the optical depth as Unreal does.
+  (about 0 through skin), and clamp the optical depth as Unreal does. For back-lit ears and fingers
+  in the real-time view it first needs the raster skin to get a transmission lobe, and the shadow
+  term to measure thickness instead of zeroing the far side (the traced shadow ray from an ear's
+  front meets the ear itself).
 - **Sphere-light size** (S): `BRDF.ush` `SphereMaxNoH`, `ShadingModels.ush` `New_a2` /
   `EnergyNormalization`, `CapsuleLight.ush` `SphereHorizonCosWrap`, in
   `_bsdfEvaluatePunctualKhronosCore`. Keep the original alpha in D and multiply by a²/a′²; widening D
