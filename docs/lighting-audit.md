@@ -110,11 +110,10 @@ and ask for one look.
 
 ## Noise
 
-- **The environment alias table breaks Sobol stratification** — M.
-  - **Now:** samples jump through aliases in table order (`environmentSampleCoords`).
-  - **What you see:** softbox shadows converge as white noise in a still's first frames.
-  - **Change:** marginal and conditional CDFs, inverted on Sobol frames. This also closes "the full
-    table's pdf is the filtered alpha".
+- **The full environment table's pdf is the filtered alpha** — S, low. The last vertex, a volume
+  scatter and the shadow catcher sample the full table (alias method) and divide by the bilinear
+  alpha, not the cell's pdf. The compensated table, which every other vertex uses, is exact and
+  stratified on Sobol frames (improvements.md).
 - **One light sample at the first vertex** — M.
   - **Now:** an occluded key starves the fill lights and the map's bright regions.
   - **Try first:** a larger defensive share at depth 0.
