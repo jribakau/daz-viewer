@@ -189,10 +189,11 @@
       </select>
       <span></span>
     </label>
-    <label class="field" title="Volume: once the view is still, light random-walks under the skin with the figure's own Iray scattering and absorption, so cheeks, ears and lips carry its subsurface warmth (the moving view uses the surface model). Surface: the translucent share scattered at the surface, in both views">
+    <label class="field" title="Volume: once the view is still, light random-walks under the skin with the figure's own Iray scattering and absorption, so cheeks, ears and lips carry its subsurface warmth (the moving view uses the surface model). Measured: the same walk through measured human skin, coloured by the skin map, so pores soften and shadow edges and ears glow red. Surface: the translucent share scattered at the surface, in both views">
       <span>Skin</span>
-      <select value={S.rtxSkinMode} onchange={(e) => rtxSet({ rtxSkinMode: e.currentTarget.value as 'thin' | 'volume' })}>
+      <select value={S.rtxSkinMode} onchange={(e) => rtxSet({ rtxSkinMode: e.currentTarget.value as 'thin' | 'volume' | 'measured' })}>
         <option value="volume">Volume</option>
+        <option value="measured">Measured</option>
         <option value="thin">Surface</option>
       </select>
       <span></span>

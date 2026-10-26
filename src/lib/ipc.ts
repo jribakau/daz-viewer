@@ -36,8 +36,8 @@ export interface Settings {
   rtxDlssPreset: number
   /** RTX renderer: frame size cap in megapixels, 0 = the viewport's full device resolution. */
   rtxMaxPixels: number
-  /** RTX renderer: skin as thin-walled scattering at the surface, or Iray's volume under it. */
-  rtxSkinMode: 'thin' | 'volume'
+  /** RTX renderer: skin as thin-walled scattering at the surface, Iray's volume under it, or a volume of measured human skin. */
+  rtxSkinMode: 'thin' | 'volume' | 'measured'
   hdri: string | null
   /** The Light tab and the Render tab's shadow, ground, tone mapping and exposure choices; null until first changed. */
   lighting: SavedLighting | null
