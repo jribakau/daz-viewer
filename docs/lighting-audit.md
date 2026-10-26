@@ -49,13 +49,6 @@ and ask for one look.
 
 ### Skin
 
-- **The diffuse exit has no light-side Fresnel** — S, behind a flag.
-  - **Now:** the exit is a pure Lambert. The camera side pays (1 − F), so the BSSRDF is
-    non-reciprocal.
-  - **What you see:** grazing light is over-counted by about F(θ), +17% at 75°, so terminators
-    roll off softly.
-  - **Change:** multiply the exit's light by Ft(θ)/c, with c the cosine-weighted mean of Ft.
-    Head-on directional light gets about 5% brighter; uniform light is unchanged.
 - **Diffuse entry counts light behind the skin twice** — S. Dormant: `ePtDiffuseEntry` is off.
   - **Now:** with it on, `bothSides` sends a shadow ray straight through the skin, while its BSDF
     partner enters the walk.
