@@ -22,7 +22,7 @@ Sorted by overall value. Effect and usefulness are high, medium or low.
 
 | # | Improvement | Immediate effect | Future usefulness | Difficulty | Depends on |
 | --- | --- | --- | --- | --- | --- |
-| 1 | Native viewport presentation | High: no JPEG encode or stream latency, no blur while moving | Medium: HDR output, exact colour | L | Nothing |
+| 1 | Native viewport presentation: **done** | High: no JPEG encode or stream latency, no JPEG softness while moving | Medium: HDR output, exact colour | Done | Nothing |
 | 2 | Owned retained scene, incremental GPU upload | High: near-instant wear, add and duplicate; model edits persist | High: the base for items 4, 6, 7, 10, 11, 12 | XL | Item 3 |
 | 3 | Settle the fork boundary: **decided**, [fork-boundary.md](fork-boundary.md) | Low: nothing visible | High: merge conflicts stop growing | Done | Nothing |
 | 4 | Figures on the GPU: morphs, subdivision, TriAx skinning | High: smoother dials, live subdivision level, DAZ-matching bends | Medium-high: animated morphs | L | Item 2 helps |
@@ -72,9 +72,12 @@ modules, so generated shaders don't mean compiling from source at run time.
 
 ## Each item in brief
 
-1. **Native viewport presentation.** The renderer would draw into a native viewport inside the app
-   window, with the stream kept for remote use. Today frames are JPEG-encoded and served as an MJPEG
-   stream (`frame_stream.cpp`), shown in the webview as an image.
+1. **Native viewport presentation.** *Done 2026-10-27:* the renderer presents into a DirectComposition
+   layer under the transparent webview, through a D3D11 swapchain on a surface the app hands it
+   (`frame_present*`, `src-tauri/src/viewport.rs`); the MJPEG stream stays as the fallback and for the
+   harnesses ([native/README.md](../native/README.md)). It removes the JPEG softness, not the softness of
+   RTX moving frames, which is DLSS Ray Reconstruction from one sample per pixel. HDR output is still
+   to do: an FP16 swapchain and a display transform from the renderer's linear image.
 2. **Owned retained scene.** A scene of entities over an asset store, uploaded to the GPU piece by
    piece; glTF becomes an import and export format. Today `fv_compose` builds one glTF from every
    prop and `GltfRenderer::loadModel` rebuilds the GPU side from it. *Planned 2026-10-27:*

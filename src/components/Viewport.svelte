@@ -50,6 +50,8 @@
   let presentAvailable = $state(false)
   let presenting = $state(false)
   let attachedFor: string | null = null
+  // a renderer that stopped presenting by itself (a lost device) gets one more surface before the stream
+  let retriedFor: string | null = null
   const streamUrl = $derived(native.base && pageVisible && !presenting ? native.url(streamAttempt ? `/stream?r=${streamAttempt}` : '/stream') : null)
 
   /** The layer follows the viewport, scaled from the frame the renderer was last asked for. */
@@ -85,6 +87,9 @@
     }
     if (attachedFor === base) return
     attachedFor = base
+    attach(base)
+  })
+  function attach(base: string) {
     invoke<AttachAnswer>('viewport_attach')
       .then((answer) => {
         if (native.base !== base) return
@@ -93,7 +98,7 @@
         else setPresenting(true)
       })
       .catch((e) => native.base === base && fallBack(attachFailure(null, e) ?? String(e)))
-  })
+  }
   // a renderer that stopped presenting by itself (frame_present.cpp detaches on a failure) says why
   $effect(() => {
     if (!presenting || !native.base) return
@@ -102,7 +107,11 @@
         .then((r) => (r.ok ? r.json() : null))
         .catch(() => null)
       const why = presentFailure(s)
-      if (why && presenting) fallBack(why)
+      if (!why || !presenting || !native.base) return
+      if (retriedFor === native.base) return fallBack(why)
+      console.warn('[viewport] native presentation stopped, attaching again:', why)
+      retriedFor = native.base
+      attach(native.base)
     }, 2000)
     return () => clearInterval(timer)
   })
