@@ -3,9 +3,10 @@
 The goal is an open-ended, high-quality and performant scene renderer built around DAZ models and
 the other popular 3D asset formats. The one change everything else builds on is owning the scene:
 today any structural edit turns the whole scene into one glTF and rebuilds every GPU buffer and
-ray-tracing structure. Four smaller items can start now without waiting for it: settling where the
-renderer fork stops, translating older DAZ content properly, the texture cooker's settings, and
-presenting frames natively instead of as a JPEG stream.
+ray-tracing structure. Where the renderer fork stops is settled ([fork-boundary.md](fork-boundary.md)).
+Three smaller items can start now without waiting for the owned scene: translating older DAZ
+content properly, the texture cooker's settings, and presenting frames natively instead of as a
+JPEG stream.
 
 An initial draft from reading the code and the backlog. Nothing here was prototyped, and every
 difficulty is an estimate. [pipeline-roadmap.md](pipeline-roadmap.md) is the rendering pipeline's
@@ -23,7 +24,7 @@ Sorted by overall value. Effect and usefulness are high, medium or low.
 | --- | --- | --- | --- | --- | --- |
 | 1 | Native viewport presentation | High: no JPEG encode or stream latency, no blur while moving | Medium: HDR output, exact colour | L | Nothing |
 | 2 | Owned retained scene, incremental GPU upload | High: near-instant wear, add and duplicate; model edits persist | High: the base for items 4, 6, 7, 10, 11, 12 | XL | Item 3 |
-| 3 | Settle the fork boundary | Low: nothing visible | High: merge conflicts stop growing | S to decide | Nothing |
+| 3 | Settle the fork boundary: **decided**, [fork-boundary.md](fork-boundary.md) | Low: nothing visible | High: merge conflicts stop growing | Done | Nothing |
 | 4 | Figures on the GPU: morphs, subdivision, TriAx skinning | High: smoother dials, live subdivision level, DAZ-matching bends | Medium-high: animated morphs | L | Item 2 helps |
 | 5 | Older content: Iray presets when installed, per-shader translation | High for older libraries | Low-medium | S to M | Nothing |
 | 6 | Command journal in the renderer process | Medium: undo covers everything, recovery loses nothing | High: scripting and automation | L | Item 2 |
@@ -41,7 +42,7 @@ Sorted by overall value. Effect and usefulness are high, medium or low.
 ```mermaid
 flowchart LR
   subgraph now["Start now"]
-    i3["3 · Fork boundary<br/>S · decide first"]
+    i3["3 · Fork boundary<br/>decided"]
     i5["5 · Older content<br/>S to M · independent"]
     i10a["10a · Cooker tweaks<br/>S · independent"]
     i1["1 · Native viewport<br/>L · independent"]
@@ -77,9 +78,9 @@ modules, so generated shaders don't mean compiling from source at run time.
 2. **Owned retained scene.** A scene of entities over an asset store, uploaded to the GPU piece by
    piece; glTF becomes an import and export format. Today `fv_compose` builds one glTF from every
    prop and `GltfRenderer::loadModel` rebuilds the GPU side from it.
-3. **Fork boundary.** Keep nvpro_core2 and the shared BSDF library as upstream dependencies; own the
-   scene, upload, host and frame delivery; port path-tracer changes by hand. The 10f2de0 review
-   ([upstream-10f2de0.md](upstream-10f2de0.md)) shows today's merge cost.
+3. **Fork boundary.** *Decided 2026-10-27* ([fork-boundary.md](fork-boundary.md)): nvpro_core2 stays
+   tracked and merged; vk_gltf_renderer is ours, its upstream reviewed and ported by hand area by
+   area. The 10f2de0 review ([upstream-10f2de0.md](upstream-10f2de0.md)) showed the merge cost.
 4. **Figures on the GPU.** Morph deltas resident on the GPU, so a dial sends only its weights;
    subdivision of the posed mesh from precomputed tables; real TriAx skinning. Today morphs and
    subdivision run on the CPU in the figure library, and TriAx keeps only each vertex's strongest
@@ -114,7 +115,6 @@ importer and joint model of their own.
 
 ## Decisions to make before starting
 
-- Where the fork stops: which parts of vk_gltf_renderer stay tracked upstream, and which become ours.
 - Windows only, or Linux too: native presentation and the build both depend on it.
 - Whether the packaged app may ship Slang and shader sources, or must keep every shader prebuilt.
 - OpenPBR as the material model, and whether MDL is in scope given DAZ's shaders come from the

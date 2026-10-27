@@ -10,6 +10,9 @@ conflict, and the real overlap is the path tracer's pipeline code, which both si
 Nothing was merged. Code is referenced by symbol. Nothing here was built, timed or rendered: the
 behaviour comes from the commit's message and code.
 
+*Since decided:* the renderer is no longer merged from upstream ([fork-boundary.md](fork-boundary.md)).
+That doc says which of this commit's changes to port, which to compare first, and which wait.
+
 ---
 
 ## What the commit changes

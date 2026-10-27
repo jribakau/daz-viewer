@@ -413,13 +413,11 @@ first trial after a long still 260 ms (see the entry below).
 From the 2026-10-24 review. Each of these removes a class of bugs or maintainer time rather than
 frame time.
 
-- **Upstream commit 10f2de0 is not merged** — M, a choice to make first. *Checked 2026-10-27:* it
-  is the only NVIDIA commit the fork lacks, and it turns the scene-optimized path-tracer shader on
-  by default. A headless renderer, which is how the app runs it, would build that shader from Slang
-  source before frames after a scene change. Merging conflicts in the path tracer's pipeline code,
-  which the fork rewrote too. Decide first whether the app keeps the shader off
-  (`ptOptimalShader: false` from `rtx.ts`) or builds it in the background, then merge:
-  [upstream-10f2de0.md](upstream-10f2de0.md).
+- **Port what 10f2de0 is worth having** — S–M. *Checked 2026-10-27:* the only NVIDIA commit the
+  fork lacks ([upstream-10f2de0.md](upstream-10f2de0.md)). The renderer is no longer merged from
+  upstream ([fork-boundary.md](fork-boundary.md)), so its changes are ported by hand: the
+  denoiser-guide gate and the camera-medium probe's factor test; the parallel variant builds after a
+  comparison with our warm-up; its optimized shader by default only once Slang modules exist.
 
 - **The app still hands two refine modes their still** — S. Since phase 4 the renderer runs the
   default still itself (see Done, *The renderer owns the switch between its views*); `RtxQuality`

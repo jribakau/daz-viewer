@@ -5,4 +5,4 @@
 [submodule "native/vk_gltf_renderer"]
 	path = native/vk_gltf_renderer
 	url = https://github.com/jribakau/vk_gltf_renderer.git
-	branch = figure-viewer
+	branch = fv-native

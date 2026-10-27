@@ -2,7 +2,7 @@
 
 Figure Viewer's scene lives in a native Vulkan renderer: a scene of props (DAZ figures, glTF and OBJ
 models, cameras and lights) that it loads, places, poses, morphs and dresses, draws the real-time view with its rasterizer and RTX with its path tracer and
-**DLSS Ray Reconstruction**, and streams the frames into the app. It's NVIDIA's open-source [vk_gltf_renderer](https://github.com/nvpro-samples/vk_gltf_renderer) (Apache 2.0) with our changes, built here. We keep those changes in forks, [jribakau/vk_gltf_renderer](https://github.com/jribakau/vk_gltf_renderer) and [jribakau/nvpro_core2](https://github.com/jribakau/nvpro_core2), on a `figure-viewer` branch in each. Both are git submodules of this repo, under `native/`.
+**DLSS Ray Reconstruction**, and streams the frames into the app. It's NVIDIA's open-source [vk_gltf_renderer](https://github.com/nvpro-samples/vk_gltf_renderer) (Apache 2.0) with our changes, built here. We keep those changes in forks, [jribakau/vk_gltf_renderer](https://github.com/jribakau/vk_gltf_renderer) and [jribakau/nvpro_core2](https://github.com/jribakau/nvpro_core2), on the renderer's `fv-native` branch and nvpro_core2's `figure-viewer`. Both are git submodules of this repo, under `native/`.
 
 ## Build
 
@@ -96,14 +96,17 @@ dense glTF morph targets.
 
 ## Working on the renderer
 
-Each submodule is a normal git repo with `origin` set to our fork and `upstream` to NVIDIA's. Work on its `figure-viewer` branch:
+Each submodule is a normal git repo with `origin` set to our fork and `upstream` to NVIDIA's. Work on the renderer's `fv-native` branch and nvpro_core2's `figure-viewer`:
 
 1. Edit, build and commit inside `native/vk_gltf_renderer` (or `native/nvpro_core2`), then `git push`.
 2. In this repo, commit the submodule's new commit (`git add native/vk_gltf_renderer`) so the app pins it.
 
-Push the submodule before pushing this repo, or other checkouts will point at a commit they can't fetch. `git submodule update` checks out the pinned commit detached; run `git switch figure-viewer` in the submodule before committing there.
+Push the submodule before pushing this repo, or other checkouts will point at a commit they can't fetch. `git submodule update` checks out the pinned commit detached; run `git switch fv-native` (the renderer) or `git switch figure-viewer` (nvpro_core2) in the submodule before committing there.
 
-To take NVIDIA's updates: inside the submodule, `git fetch upstream && git merge upstream/main`, resolve any conflicts, rebuild, push, and commit the new submodule commit here.
+NVIDIA's updates come in two ways, as [docs/fork-boundary.md](../docs/fork-boundary.md) decides:
+
+- **nvpro_core2** is tracked: `git fetch upstream && git merge upstream/main`, resolve any conflicts, rebuild, push, and commit the new submodule commit here.
+- **vk_gltf_renderer** is ours and is no longer merged. Each upstream sync is reviewed ([docs/upstream-10f2de0.md](../docs/upstream-10f2de0.md) is the first), and what is worth having is ported by hand in a commit named after it (`Port <sha>: ...`). The boundary doc says which areas are ported closely, which are ours, and which are frozen.
 
 ## Known limitations
 

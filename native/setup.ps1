@@ -1,5 +1,5 @@
 # Builds the native RTX renderer: our forks of NVIDIA's vk_gltf_renderer and nvpro_core2
-# (Apache 2.0), checked out as git submodules on their figure-viewer branches (see README.md).
+# (Apache 2.0), checked out as git submodules on fv-native and figure-viewer (see README.md).
 # Safe to re-run: it only checks out submodules that are missing and rebuilds incrementally.
 #
 #   pnpm renderer:build     (or: powershell -File native/setup.ps1)
