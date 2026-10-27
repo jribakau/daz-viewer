@@ -1087,6 +1087,8 @@ and P0b and P0c are each re-measured narrowly against it.
     primitives, materials, texture-info entries, textures, samplers and BLAS scratch bytes. The
     capacity minimum (est. 256) and the uint16 headroom claim (est. ~600 texture infos per dressed
     figure) are then checked against these numbers.
+    *Line done 2026-10-27 (renderer 0d31015), inside the compose that loaded the scene;
+    baseline-report reads the last compose's as `scene.*` rows. The numbers wait for the rebaseline.*
   - `baseline-report.py`'s new keys and `scope_blocks` special cases (see "Measurements"), with a
     fixture-log test of an interleaved worker wear; an `fv::timing` capture-sink test helper that
     installs a sink and clears the global sink and `g_accum` accumulators on exit.

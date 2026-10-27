@@ -63,6 +63,11 @@ SCENE_MEM_RE = re.compile(r"GPU memory: scene ([\d.]+) MB")
 # a scope line: "[fv-time] <two spaces per depth><name> <ms> ms"; children print before their parent
 SCOPE_RE = re.compile(r"\[fv-time\] ( *)(.*?) ([\d.]+) ms\s*$")
 TEX_RE = re.compile(r"textures: (\d+) decoded, (\d+) adopted, decode ([\d.]+) ms, upload ([\d.]+) ms(?:, (\d+) prefetched)?")
+# the sizes of the scene a compose loaded, one line per compose (renderer createVulkanScene)
+COUNTS_RE = re.compile(r"scene counts: (.*)$")
+COUNT_KEYS = {"render nodes": "renderNodes", "TLAS instances": "tlasInstances", "BLASes": "blases", "render primitives": "renderPrimitives",
+              "materials": "materials", "texture infos": "textureInfos", "textures": "textures", "samplers": "samplers",
+              "BLAS scratch bytes": "blasScratchBytes"}
 PARSE_RE = re.compile(r"^parse \d+ MB$")
 CACHED_RE = re.compile(r"^cached \d+ MB$")  # read from the parsed-file cache instead
 WEAR_SLUGS = [("SITB", "outfit"), ("Bob Hair", "hair")]  # the harness scene's wears; the rest sum under "addons"
@@ -82,6 +87,11 @@ def scope_blocks(lines):
             pending.append((1, "textures", None, {"decoded": int(tex.group(1)), "adopted": int(tex.group(2)),
                                                   "decodeMs": float(tex.group(3)), "uploadMs": float(tex.group(4)),
                                                   "prefetched": int(tex.group(5) or 0)}))
+            continue
+        counts = COUNTS_RE.search(line)
+        if counts:
+            pending.append((1, "counts", None, {COUNT_KEYS[k]: int(n) for n, k in
+                                                (part.strip().split(" ", 1) for part in counts.group(1).split(",")) if k in COUNT_KEYS}))
             continue
         m = SCOPE_RE.search(line)
         if not m:
@@ -162,7 +172,7 @@ def load_metrics(blocks):
             for key, name in (("buildWaitMs", "buildGltf wait"), ("mergeMs", "merge"), ("loadModelMs", "loadModel"), ("tangentsMs", "tangents"),
                               ("blasMs", "BLAS record"), ("tlasMs", "TLAS record"), ("attachMs", "attach"), ("parseSceneMs", "parseScene")):
                 add(d, key, child(c, name))
-            tex = next((x[3] for x in c["children"] if x[3]), None)
+            tex = next((x[3] for x in c["children"] if x[1] == "textures"), None)
             if tex:
                 d["texDecoded"], d["texAdopted"], d["texDecodeMs"] = tex["decoded"], tex["adopted"], tex["decodeMs"]
                 d["texPrefetched"], d["texUploadMs"] = tex["prefetched"], tex["uploadMs"]
@@ -172,6 +182,8 @@ def load_metrics(blocks):
         if "Wearing" in c["name"]:
             render_all += c["ms"]
     out["renderThreadAllWearsMs"] = render_all if wears else None
+    # the whole scene's sizes, from the last compose that loaded one
+    out["counts"] = next((x[3] for _, c in reversed(composes) for x in c["children"] if x[1] == "counts"), None)
     fig = next((b for b in blocks if b["name"].startswith("Figure::load")), None)
     if fig:
         out["figure"] = {"wallMs": fig["ms"], "parseMs": parse_total(fig), "cachedMs": parse_total(fig, CACHED_RE), "loadDsonMs": child(fig, "loadDson"),
@@ -396,6 +408,8 @@ METRICS = [
     ("load.wearsTotalS", "Load", "Wears, total", "s", False, lambda r, fv: wears_total(r), 2),
     ("load.startToFirstFrameS", "Load", "Launch to first frame", "s", False, lambda r, fv: g(r, "startToFirstFrameS"), 2),
     ("scene.triangles", "Load", "Triangles in the scene", "", None, lambda r, fv: g(r, "sceneStats", "triangles"), 0),
+    *[(f"scene.{key}", "Load", f"Scene at the last compose: {text}", "", None, (lambda key: lambda r, fv: g(fv, "load", "counts", key))(key), 0)
+      for text, key in COUNT_KEYS.items()],
 ]
 GROUPS = ["RTX moving", "RTX still", "Real-time", "Dial drag", "Bone drag", "CPU-side dial", "Memory", "Load"]
 
