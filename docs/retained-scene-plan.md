@@ -1217,6 +1217,28 @@ and P0b and P0c are each re-measured narrowly against it.
 - **By eye:** none; nothing is wired.
 - **Exit:** every parity oracle passes on every fixture; the store-level fuzz (2a) runs 10⁴ random
   ops *(est.)* clean.
+- **Status 2026-10-27: in progress.** Done in the renderer:
+  - e4ca3ae: tangents over plain arrays; `primitiveGeometryError` shared.
+  - ed03d2a: the handles and the entity store.
+  - 344c488: the importer. Parity with `Scene::takeModel` on a fixture and 108 sample files
+    (oracle 3).
+  - 3265a0f: the exporter. GLB round trip over 124 files (oracle 9, first half).
+  - a7b6d2f: the feed. Oracle 4 on the Box Figure, plain and PBRSkin, after each of: a load, a dial
+    with a pose and a rebind, hidden polygons (a whole group), a hidden node, a taken-off node, a
+    material edit and a late texture. DAZ instances with a normal map are covered too.
+
+  Deviation: there is no `figure/feed/` directory. The feed's figure half is
+  `build::drawing`, `build::lowering` and `build::figureMaterial` in gltf_build, shared with the
+  build. The rest is `src/fv_figure_feed`, so the `fv_parity` feed step would have to link the
+  store.
+
+  Known simplifications:
+  - The feed keeps one texture list per figure that only grows. A texture no material uses any
+    more stays until the feed goes.
+  - Every sync lowers every material again; there is no per-revision cache yet.
+
+  Open: `ClipPlayer` (oracle 6), feature refcounts (oracle 5), the store fuzz (2a), the tangent
+  one-ring (oracle 7), `checkFeed`, and the `fv_parity` feed step.
 
 ### P3a: retained residency for static content (XL *est.*, two parts)
 
@@ -1436,7 +1458,7 @@ it came back. **Defer** = a marker stays and it is off item 2's path.
 | # | Bug or trap | Where | Disposition | Proof |
 | --- | --- | --- | --- | --- |
 | B1 | `{scene:true}` export mutates the live model: `setSceneCameras` moves a camera prop's node and nulls surplus cameras; `withoutSun` pops the sun so `applySun`'s guard ignores sun edits and an orphaned `RenderLight` becomes a white point light; generator, `syncExtensionsUsed`, `asset.version` | `FvHost::Impl::exportGlb`, `GltfRenderer::save`, `Scene::save` (critic (1)8–9, (3)1) | **Done 2026-10-27** (renderer 8897069: `Scene::saveCopy`, `writeSceneCameras`; `GltfRenderer::save` with an edit writes a copy). **Fix first P0c**: an FV-only `GltfRenderer::exportSceneCopy(path, edit)` saves a copy (`GltfRenderer::save` stays as the windowed File > Save); P1 fresh export from host state | export leaves the live model byte-identical |
-| B2 | A geograft hiding a whole group → 0-count index buffer → VMA error → `NVVK_CHECK` `exit()` | `mesh::drawnTriangles`, `buildGltf`, `primitiveGeometryError`, `createVertexBuffers` (critic (3)5) | **Done 2026-10-27** (renderer eb05b8e). **Fix first P0c** (`primitiveGeometryError` rejects `indexCount == 0`); absorbed (empty submesh = no prim) | gtest; feed test with a fully hidden group |
+| B2 | A geograft hiding a whole group → 0-count index buffer → VMA error → `NVVK_CHECK` `exit()` | `mesh::drawnTriangles`, `buildGltf`, `primitiveGeometryError`, `createVertexBuffers` (critic (3)5) | **Done 2026-10-27** (renderer eb05b8e). **Fix first P0c** (`primitiveGeometryError` rejects `indexCount == 0`); absorbed (empty submesh = no prim) | gtest; feed test with a fully hidden group (renderer a7b6d2f, `test_fv_figure_feed`) |
 | B3 | The CPU animation fallback refits a stale or empty list | `SceneVk::uploadPrimitives`, `m_written` (critic (3)10) | **Done 2026-10-27** (renderer 5867a3f). **Fix first P0c**; not carried to retained (D11) | test of the written list |
 | B4 | `updateInstanceFlagsCache`'s size-mismatch branch leaves TLAS flags stale | `SceneRtx::updateInstanceFlagsCache` | **Done 2026-10-27** (renderer 221d9d8). **Fix first P0c** (a pure instance-flag function); absorbed (per-material derived flags) | oracle checks every row's flags |
 | B5 | A playing clip delays a host reconcile | `GltfRenderer::updateAnimation` | **Done 2026-10-27** (renderer 66881c3). **Fix first P0c** | by eye: dial while a clip plays |
