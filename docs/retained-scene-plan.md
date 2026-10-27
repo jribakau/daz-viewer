@@ -1188,12 +1188,18 @@ and P0b and P0c are each re-measured narrowly against it.
     `aerialPerspectiveEyeAltitudeKm`, `sceneBounds`, the path tracer's bounds, the rasterizer's
     `getScene() == nullptr` checks, the memory log line, `benchmarkMemorySamples`, and the moved
     `pickAt` / `hasValidScene`.
+    *Done 2026-10-27 (renderer c0b9ebd, f050347): src/scene_gpu_view.hpp, `LegacySceneGpuView`,
+    `Resources::gpuView()`. Kept legacy-only, as the inventory says: the scene-load memory log line
+    (it is `createVulkanScene`'s) and `onRender`'s dirty-flag and deform checks for DLSS motion
+    (the frame's sync result, P3a1's `SyncResult`).*
   - **The legacy-scene inventory.** Every `getScene()`, `getModel()`, `editScene()`,
     `hasValidScene()`, `sceneVk` and `sceneRtx` use outside `src/ui_*`, each with a disposition:
     through `SceneGpuView`, legacy-only, or unreachable in stream sessions. It goes into
     developer.md. A debug check on `Resources::getScene()` / `getModel()` logs, once per caller, when
     `sceneBackend=retained` and the caller is not on an allow-list; from P3a1 every by-eye session
     runs with it on.
+    *Inventory done 2026-10-27 (renderer f050347, developer.md "The legacy scene and
+    `SceneGpuView`"). The debug check moves to P3a1, with the `sceneBackend` setting it is keyed on.*
   - The `GpuBackend` interface (Vulkan-free header, handles as opaque `uint64_t`) and
     `FakeGpuBackend` (tests/common) with self-tests, including the frame clock that runs retire
     closures a frame cycle later. `ResidencyOracle` comes in P3a1, with the logic it observes.
@@ -1213,7 +1219,7 @@ and P0b and P0c are each re-measured narrowly against it.
     materials (a new `FvMaterials::currentModelMaterials()`); cameras and lights from the props.
     Fixes B12–B14 and B58.
   - An inventory comment in `scene_gpu_view.hpp` of every per-slot side table (the "side-table
-    registry"), so a new slot-indexed buffer can't be forgotten.
+    registry"), so a new slot-indexed buffer can't be forgotten. *Done 2026-10-27 (renderer c0b9ebd).*
 - **Tests:** `test_fv_scene_map`, fake-backend self-tests, export contents (no sun, current lens,
   real light intensities, no taken-off items, sheen, pointer and interactivity content stripped), the
   export JSON diff against today's on an unedited scene, a `morph.set` during an export leaves its
