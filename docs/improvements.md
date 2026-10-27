@@ -19,7 +19,8 @@ against the code again; what it added or corrected is marked *Checked 2026-10-24
 the work in is [pipeline-roadmap.md](pipeline-roadmap.md). Candidate techniques from reading Unreal
 Engine 5.8's renderer against ours (2026-10-25), ranked, are in [unreal-ideas.md](unreal-ideas.md);
 one taken up moves here. The same holds for the path tracer's lighting audit of 2026-10-26,
-[lighting-audit.md](lighting-audit.md).
+[lighting-audit.md](lighting-audit.md). What NVIDIA's renderer commit 10f2de0 would do to the app,
+and how it conflicts with the fork, is in [upstream-10f2de0.md](upstream-10f2de0.md).
 
 There is no benchmark since `bench/` was deleted. The renderer's own headless benchmark
 (`benchmarking.cpp`, `HEADLESS_SUMMARY`) times frames; loads, wears and dial drags have no gate.
@@ -408,6 +409,14 @@ first trial after a long still 260 ms (see the entry below).
 
 From the 2026-10-24 review. Each of these removes a class of bugs or maintainer time rather than
 frame time.
+
+- **Upstream commit 10f2de0 is not merged** — M, a choice to make first. *Checked 2026-10-27:* it
+  is the only NVIDIA commit the fork lacks, and it turns the scene-optimized path-tracer shader on
+  by default. A headless renderer, which is how the app runs it, would build that shader from Slang
+  source before frames after a scene change. Merging conflicts in the path tracer's pipeline code,
+  which the fork rewrote too. Decide first whether the app keeps the shader off
+  (`ptOptimalShader: false` from `rtx.ts`) or builds it in the background, then merge:
+  [upstream-10f2de0.md](upstream-10f2de0.md).
 
 - **The app still hands two refine modes their still** — S. Since phase 4 the renderer runs the
   default still itself (see Done, *The renderer owns the switch between its views*); `RtxQuality`
