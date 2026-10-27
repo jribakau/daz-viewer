@@ -1870,7 +1870,7 @@ render-thread stall. Reports should say so.
 | --- | --- | --- |
 | D1 | Move every FV-reached runtime function out of frozen `ui_renderer.cpp` into `src/renderer_selection.cpp`, install the `SceneSelection` callback once in `onAttach`, put `focusOnSelection` behind a windowed-only hook; gate `renderUI` in stream sessions; add the scene-upload shaders and the new file names to the "Scene and upload" Own row; classify the unlisted files in fork-boundary.md (`gltf_material_cache`, `gltf_camera_utils`, `gltf_image_loader`, `gltf_create_tangent`, `gltf_compact_*`, `gltf_version`, `gltf_animation_pointer`, `undo_redo`, `hover_picker`, `timeline_pipeline`, `gpu_memory_tracker`, `staging_config`, `ies_profile`, `settings_registry`, `main.cpp`), external assets to Freeze, `sky_sun.cpp`'s lookup allowed to change, `mcp_timing`'s tools a harness contract | Yes, in P0b **Signed off 2026-10-27.** |
 | D2 | Material payload: `tinygltf::Material` in the record until item 8, or an owned struct now | glTF payload |
-| D3 | mcp_scene's edit tools and `vk_gltf_add_scene` in retained sessions: delete, or port to owner tags; and the edit-latency trace only `vk_gltf_edit` feeds | Refuse in retained sessions from P3a1, delete in P6 with the trace (the app never passes `--mcp`; the harness uses only `mcp_timing`) |
+| D3 | mcp_scene's edit tools and `vk_gltf_add_scene` in retained sessions: delete, or port to owner tags; and the edit-latency trace only `vk_gltf_edit` feeds | Refuse in retained sessions from P3a1, delete in P6 with the trace (the app never passes `--mcp`; the harness uses only `mcp_timing`) **Signed off 2026-10-27: refuse in retained sessions from P3a1, delete in P6.** |
 | D4 | Clip ids: stable session numbers with protocol 9, or keep composed indices | Stable numbers |
 | D5 | Selection across structural edits: keep the node, or collapse to the prop root as today | Keep |
 | D6 | Auto ground: re-evaluate on structural changes only, or also on dials and pose | Structural only (today's observable cadence) |
@@ -1880,11 +1880,11 @@ render-thread stall. Reports should say so.
 | D10 | The legacy backend's life (off the FV path at P4, its FV code deleted at P6, kept for windowed sessions until the editor is retired) and the renderer CLAUDE.md invariant text, changed in P3a1 ("derived", "share resources") and P4 ("editing … undoable") | Decide before P3a, as stated **Signed off 2026-10-27.** |
 | D11 | The CPU skin/morph fallback: fixed on legacy, not carried to retained; or deleted with its frozen UI toggle | Not carried |
 | D12 | Tangent algorithm: `simpleCreateTangents` for parity with `strandRotation`, or MikkTSpace (a look change) | `simpleCreateTangents` |
-| D13 | A lavapipe gtest for `VulkanGpuBackend` | Owner's call |
+| D13 | A lavapipe gtest for `VulkanGpuBackend` | Owner's call **Signed off 2026-10-27: no; the fake backend only.** |
 | D14 | BLAS per prim (kept), or per mesh with a `GeometryIndex()` shader change later | Per prim |
-| D15 | Variant activation: grow-only variants mid-session, a `VariantCompileJob` (an immutable snapshot compiled on a worker that never touches `Resources`, installed at frame top with no queue wait) with the group pending | Yes |
+| D15 | Variant activation: grow-only variants mid-session, a `VariantCompileJob` (an immutable snapshot compiled on a worker that never touches `Resources`, installed at frame top with no queue wait) with the group pending | Yes **Signed off 2026-10-27: yes, a `VariantCompileJob` on a worker.** |
 | D16 | Retire `TransformComputeVk` after P7's measurement | Decide on numbers |
-| D17 | Widen texture-info slots to `uint32` (`GltfShadeMaterial` layout change) | Defer until the limit is hit |
+| D17 | Widen texture-info slots to `uint32` (`GltfShadeMaterial` layout change) | Defer until the limit is hit **Signed off 2026-10-27: defer until the limit is hit.** |
 | D18 | A heavier benchmark scene (three dressed figures) | Yes |
 | D19 | Block structural commands during a sequence export | Yes |
 | D20 | A `pnpm renderer:test` script in the app | Yes, first thing in P0a |
