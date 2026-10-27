@@ -26,7 +26,7 @@ Sorted by overall value. Effect and usefulness are high, medium or low.
 | 2 | Owned retained scene, incremental GPU upload | High: near-instant wear, add and duplicate; model edits persist | High: the base for items 4, 6, 7, 10, 11, 12 | XL | Item 3 |
 | 3 | Settle the fork boundary: **decided**, [fork-boundary.md](fork-boundary.md) | Low: nothing visible | High: merge conflicts stop growing | Done | Nothing |
 | 4 | Figures on the GPU: morphs, subdivision, TriAx skinning | High: smoother dials, live subdivision level, DAZ-matching bends | Medium-high: animated morphs | L | Item 2 helps |
-| 5 | Older content: Iray presets when installed, per-shader translation | High for older libraries | Low-medium | S to M | Nothing |
+| 5 | Older content: Iray presets when installed, per-shader translation: **done** | High for older libraries | Low-medium | Done | Nothing |
 | 6 | Command journal in the renderer process | Medium: undo covers everything, recovery loses nothing | High: scripting and automation | L | Item 2 |
 | 7 | Importer layer in its own process | Medium: FBX opens a large asset pool; bad files can't crash it | High | L, then M per format, XL for USD | Item 2 |
 | 8 | Own material model on OpenPBR, optionally MDL | Medium-high: DAZ materials match by construction | High: every format maps into one model | XL | Items 3 and 9 |
@@ -89,10 +89,11 @@ modules, so generated shaders don't mean compiling from source at run time.
    subdivision of the posed mesh from precomputed tables; real TriAx skinning. Today morphs and
    subdivision run on the CPU in the figure library, and TriAx keeps only each vertex's strongest
    axis weight (`figure/dson/rig.cpp`).
-5. **Older content.** Apply an installed Iray preset for a legacy item automatically; translate DAZ's
-   default shader, UberSurface and the Age of Armour skin shaders parameter by parameter. Today
-   legacy surfaces read only colour, cutout, bump, normal and glossiness
-   (`figure/dson/materials.cpp`).
+5. **Older content.** *Done 2026-10-27:* DAZ's Default shader, UberSurface and Age of Armour's
+   Subsurface shader are translated parameter by parameter (`figure/dson/legacy_materials`), and a
+   3Delight item worn from the Library takes its installed Iray preset when one keeps its look
+   (`chooseIrayPreset`). About 200 of the library's loadables are legacy and 17 have an Iray preset,
+   so the translation carries most of it. Its glossiness curve is uncalibrated against DAZ Studio.
 6. **Command journal.** Every edit as a typed operation in the renderer process; undo, recovery and
    scene files built on that record; scripting on the same commands. Today undo lives in the app
    (`src/lib/undo`) and works out inverses from the topics.
@@ -103,7 +104,8 @@ modules, so generated shaders don't mean compiling from source at run time.
    compiled by the MDL SDK where the user has them installed. Today DAZ surfaces lower to glTF plus
    custom extensions (`figure/materials/lower.cpp`).
 9. **Slang modules.** Precompiled shader modules specialized at link time, instead of macro variants
-   compiled from source.
+   compiled from source. *Investigated 2026-10-27* ([slang-modules.md](slang-modules.md)): linking
+   modules is still a run-time Slang compile, and the app never runs the optimized shader today.
 10. **Texture residency.** Mips streamed on demand under a VRAM budget. Today every texture loads
     whole, capped by the max texture size setting. **10a:** encode colour maps at a better BC7
     preset and compress cooked files on disk (`src-tauri/src/texcache.rs`).
