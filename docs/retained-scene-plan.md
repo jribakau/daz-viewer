@@ -1219,8 +1219,7 @@ and P0b and P0c are each re-measured narrowly against it.
 - **By eye:** none; nothing is wired.
 - **Exit:** every parity oracle passes on every fixture; the store-level fuzz (2a) runs 10⁴ random
   ops *(est.)* clean.
-- **Status 2026-10-27: the oracles pass; the benchmarks are open.** Done in the renderer (branch
-  `retained-p2`, on top of `ccr-15dbccca-hgsc1p`; not merged into `fv-native`):
+- **Status 2026-10-27: done.** In the renderer's `fv-native`, which the app pins:
   - e4ca3ae: tangents over plain arrays; `primitiveGeometryError` shared.
   - ed03d2a: the handles and the entity store.
   - 344c488: the importer. Parity with `Scene::takeModel` on a fixture and 108 sample files
@@ -1263,6 +1262,10 @@ and P0b and P0c are each re-measured narrowly against it.
   - 298a03b: legacy `AnimationSystem` fixes the oracle found. A STEP rotation key was read through
     `glm::quat(vec4)`, as Euler angles; exactly on a STEP channel's last key the next-to-last key's
     value was held. Both now as glTF says, in the player too; oracle 6 has no allowance left.
+  - 9e01ea6: the benchmark list gains the retained sources, and five benchmarks on the Box Figure:
+    `BM_BuildGltf` 73 µs, `BM_FeedFigure` 43 µs, `BM_FeedFigureAgain` (a sync with nothing changed)
+    38 µs, `BM_RetainedImport` 15 µs and `BM_SceneTakeModel` 28 µs. The second sync costing nearly
+    a first feed is the per-sync lowering below.
 
   Deviation: there is no `figure/feed/` directory. The feed's figure half is
   `build::drawing`, `build::lowering` and `build::figureMaterial` in gltf_build, shared with the
@@ -1274,9 +1277,7 @@ and P0b and P0c are each re-measured narrowly against it.
   - Every sync lowers every material again; there is no per-revision cache yet. It is 10.4 ms per
     sync on a dressed figure, so the cache is needed before the feed runs per frame (P4).
 
-  Open:
-  - The benchmark list: no retained source is in it, and `BM_RetainedImport` and `BM_FeedFigure`
-    are not written.
+  Open, for the phases that wire it:
   - Can a prop hang from a figure bone (a hat under the head)? If so, `checkFeed` reports it as a
     stray entity (it checks `owner.local`, not `owner.prop`), and `FigureFeed::syncNodes` places a
     new node among fed siblings only. The fuzz keeps props off the figure until this is decided.
