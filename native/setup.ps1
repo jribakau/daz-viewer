@@ -4,7 +4,7 @@
 #
 #   pnpm renderer:build     (or: powershell -File native/setup.ps1)
 #   pnpm renderer:test      (or: powershell -File native/setup.ps1 -Test): the renderer's unit tests
-#                           (the gtest suites, no GPU needed), built into the same tree and run by CTest
+#                           (the gtest suites, no GPU needed), built into the same tree and run side by side
 #
 # Needs: Git, CMake 3.22+, Visual Studio 2022 C++ build tools, Vulkan SDK 1.4, an RTX GPU for DLSS.
 # The first configure downloads Slang, the DLSS SDK, OptiX headers, libjpeg-turbo and NASM (~10 minutes).
@@ -32,14 +32,48 @@ if (-not (Test-Path (Join-Path $build 'CMakeCache.txt'))) {
   if ($LASTEXITCODE -ne 0) { throw 'CMake configure failed' }
 }
 if ($Test) {
-  # BUILD_TESTING stays on in the cache once set; renderer:build still builds only the renderer
-  cmake -B $build -S $renderer -DBUILD_TESTING=ON
-  if ($LASTEXITCODE -ne 0) { throw 'CMake configure failed' }
+  # BUILD_TESTING stays on in the cache once set, and the build re-runs CMake itself when a
+  # CMakeLists changes, so configuring again is needed only the first time (5 s otherwise);
+  # renderer:build still builds only the renderer
+  if (-not (Select-String -Path (Join-Path $build 'CMakeCache.txt') -Pattern '^BUILD_TESTING:BOOL=ON' -Quiet)) {
+    cmake -B $build -S $renderer -DBUILD_TESTING=ON
+    if ($LASTEXITCODE -ne 0) { throw 'CMake configure failed' }
+  }
   Write-Host 'Building the unit tests'
   cmake --build $build --config Release --parallel --target vk_gltf_renderer_tests vk_gltf_renderer_bsdf_tests
   if ($LASTEXITCODE -ne 0) { throw 'Test build failed' }
-  ctest --test-dir $build -C Release --output-on-failure
-  if ($LASTEXITCODE -ne 0) { throw 'Unit tests failed' }
+  # The test executables run directly, side by side, split by suite (CTest's process per test took
+  # 35 s). A suite's fixtures share one temp folder, so each suite stays within one process; the
+  # cloth and collider suites are most of the time, so they get their own.
+  $bin  = Join-Path $renderer '_bin\Release'
+  $runs = @(
+    @('vk_gltf_renderer_tests', 'Dforce.*'),
+    @('vk_gltf_renderer_tests', 'Collider.*'),
+    @('vk_gltf_renderer_tests', '-Dforce.*:Collider.*'),
+    @('vk_gltf_renderer_bsdf_tests', '*')
+  )
+  $started = foreach ($r in $runs) {
+    $log = [IO.Path]::GetTempFileName()
+    $p   = Start-Process -FilePath (Join-Path $bin "$($r[0]).exe") -ArgumentList '--gtest_brief=1', "--gtest_filter=$($r[1])" `
+      -WorkingDirectory $renderer -NoNewWindow -PassThru -RedirectStandardOutput $log -RedirectStandardError "$log.err"
+    $null = $p.Handle  # without it ExitCode stays empty after the exit
+    [pscustomobject]@{ Proc = $p; Log = $log; Name = "$($r[0]) $($r[1])" }
+  }
+  $failed = $false
+  foreach ($s in $started) {
+    $s.Proc.WaitForExit()
+    $out = Get-Content $s.Log
+    if ($s.Proc.ExitCode -ne 0) {
+      $failed = $true
+      Write-Host "FAILED: $($s.Name)"
+      $out | Write-Host
+      Get-Content "$($s.Log).err" | Write-Host
+    } else {
+      Write-Host ("{0}: {1}" -f $s.Name, (($out | Select-String '^\[  (PASSED|SKIPPED) +\]') -join ' '))
+    }
+    Remove-Item $s.Log, "$($s.Log).err"
+  }
+  if ($failed) { throw 'Unit tests failed' }
   exit 0
 }
 
