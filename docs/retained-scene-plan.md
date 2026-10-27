@@ -1363,10 +1363,17 @@ and P0b and P0c are each re-measured narrowly against it.
     `createVulkanScene` at `loadModel`, `syncRetainedScene` in place of the legacy per-frame paths,
     `gpuView()` over the retained scene, the mcp_scene edit refusal, the bitmask's idle wait gone,
     FvHost's recompose on a switch, and the D10 docs. Each retained `loadModel` makes a new
-    backend (so no texture reuse across composes yet). Still open in P3a1: the legacy-accessor
-    debug check, `GPU BLAS build` / `GPU TLAS build` sections for retained, the emissive debounce,
-    IES, `residencyMinInstances`, and the measurements below. The hole skip in
-    `update_render_instances` is not needed while retained runs no GPU transform pass.*
+    backend (so no texture reuse across composes yet). Then (renderer 9f6ec61, f82c532, 79d011c,
+    fc7cba5): `GPU BLAS build` / `GPU TLAS build` at a retained scene replace (timestamps around
+    the backend's BLAS flushes and TLAS builds; a frame's re-import is not timed); the
+    legacy-accessor debug check (`Resources::getScene()` with a `std::source_location`, the
+    allow-list in `rs::legacySceneUseAllowed`, logged once per call site; the two
+    `KHR_interactivity` steps are skipped in a retained session); the emissive debounce (an
+    emitter's vertex writes mark the table stale, one rebuild `emissiveSettleFrames` = 8 frames
+    after they stop, under the `emissive rebuild` summary line; I6 skips while it settles);
+    `residencyMinInstances`, filtered. Still open in P3a1: IES, and the measurements below. The
+    hole skip in `update_render_instances` is not needed while retained runs no GPU transform
+    pass.*
   - `finalizeSceneSetup` split into "scene replaced" and "content changed" hooks. In a retained
     session `loadModel` builds only the CPU `nvvkgltf::Scene`; no legacy GPU object is created, and
     the legacy per-frame GPU paths are bypassed (see "Coexistence").
