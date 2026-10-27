@@ -1432,8 +1432,17 @@ and P0b and P0c are each re-measured narrowly against it.
   the first onto an untextured model), extending the import's texture table; an image replaced, a
   texture removed or a sampler edit still re-imports. Every FV texture add is a bake, and the bake
   worker now prefetches its file, so the decode happens off the app thread and the sync claims it;
-  a renderer-owned decode worker for other incremental adds waits for P5's groups. Next: OMM,
-  variants.*
+  a renderer-owned decode worker for other incremental adds waits for P5's groups. Then (renderer
+  9b1f85e): `EXT_mesh_opacity_micromap` on retained. The importer reads a micromap into one
+  shared record (`rs::OpacityMicromap`) and each primitive's link into its submesh
+  (`rs::MicromapUse`), checked as `SceneOmm::create` checks them and also for links that would read
+  past the micromap; the exporter writes them back. The residency builds a micromap once for the
+  prims that link it (`GpuBackend::buildMicromap`, recorded ahead of the BLAS builds, its inputs
+  freed after the build), gives each prim its micromap index buffer, and retires the micromap
+  after the last BLAS that links it. Each `VulkanGpuBackend` BLAS keeps its link at a stable
+  address. `hasOpacityMicromaps()` counts the prims that link one, and I21 is in the oracle. `auto`
+  no longer falls back for OMM. A first micromap still compiles its variant on the render thread,
+  as legacy does. Next: variants.*
 - **Tests:** `test_retained_textures`, `test_retained_materials` (spans, repack, the uint16 error),
   I18, a fake compiler showing a `VariantCompileJob` holds no reference to `Resources`.
 - **Measure** (asked for in one line, about 5 min *est.*): the variant hitch with `optimalShader` on
@@ -1706,6 +1715,7 @@ on the fake. It generalises `SceneVk::validateGpuSync`. It lands in P3a1 with th
 | I18 | Texture-info spans don't overlap and stay below 65,536 |
 | I19 | Each draw record's (buffer, offset) equals the prim's allocation |
 | I20 | A TLAS UPDATE only with the same `primitiveCount` and the same per-row references as the previous build (the `tlasPolicy=update` fallback) |
+| I21 | On a device that builds them, a prim's BLAS links its submesh's opacity micromap: one built from the record's inputs and shared by the prims that link it, the prim's micromap indices in a live buffer; the micromap outlives every BLAS that links it, and OMM presence is whether any prim links one |
 
 ### The oracles and the headline test
 

@@ -66,7 +66,7 @@ What the app uses on an SER GPU:
 | `{dlss=1, guide=1}` | The moving view with DLSS | Embedded |
 | `{dlss=0, guide=1}` | The OptiX still | Embedded |
 | `{dlss=0, guide=0}` | Refine with the denoiser off (`refining()` in `src/lib/native/rtx.ts`) | **Not embedded:** the disk cache, or a from-source compile, run synchronously in `prepareFrame` in a headless session after an in-memory cache miss |
-| Opacity-micromap variant | Authored `EXT_mesh_opacity_micromap` on the legacy scene backend only | From source |
+| Opacity-micromap variant | Authored `EXT_mesh_opacity_micromap`, on either scene backend | From source |
 
 [native/README.md](../native/README.md) leaves the third row out of its list of from-source
 variants. When the `.slang` sources are missing that variant fails to compile and the embedded
