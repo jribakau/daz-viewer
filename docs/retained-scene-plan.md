@@ -741,7 +741,11 @@ retired (deferred free) ◄── prim freed ◄──────────�
   and `GPU transform + TLAS update` to `pipeline-baseline.py`'s `RASTER_DRAG_TIMERS` /
   `RTX_DRAG_TIMERS` in the same commit. The harness drags a dial and a bone, not a prop: P0a adds a
   prop drag to its `--drags` step, or the prop drag is driven by hand. The policy change is measured
-  on all three drags before and after.
+  on all three drags before and after. *Measured 2026-10-27: in an FV session with a figure, a prop
+  drag does not land in `GPU transform + TLAS update`. The host's edit takes the live-edit path
+  (`Live edit reconcile` > `AS update`, the GPU transform dispatched from
+  `reconcileAnimationGpuState`), and `GPU transform + TLAS update` ticked in none of the three
+  drags; `TLAS build` sees all of them.*
 - **Where the rows come from.** A BUILD reads the instance *buffer*, not the CPU vector, so switching
   the mode changes nothing about which transforms are traced. After a GPU-transform frame the buffer
   holds the compute pass's transforms; the CPU shadow `m_tlasInstances` is stale only for those rows,
@@ -1076,6 +1080,9 @@ and P0b and P0c are each re-measured narrowly against it.
     `SceneRtx::cmdUpdateTlasFromInstanceBuffer`; it and `GPU transform + TLAS update` join
     `pipeline-baseline.py`'s `RASTER_DRAG_TIMERS` / `RTX_DRAG_TIMERS`, and a prop drag joins its
     `--drags` step (or is driven by hand), in the same commit.
+    *Done 2026-10-27 (renderer a9e2a17, with `tlasPolicy`): the section is every per-frame TLAS sync,
+    nested in whichever of the three sections ran it; the harness's prop drag adds a model prop
+    (SheenChair.glb), drags it with `prop.set` and removes it.*
   - A counts line per compose, `[fv-time] scene counts:` render nodes, TLAS instances, BLASes, render
     primitives, materials, texture-info entries, textures, samplers and BLAS scratch bytes. The
     capacity minimum (est. 256) and the uint16 headroom claim (est. ~600 texture infos per dressed
@@ -1551,7 +1558,7 @@ it came back. **Defer** = a marker stays and it is off item 2's path.
 | B41 | Dead code | `SceneRtx::create`, `updateBottomLevelAS(cmd, const Scene&)`, `collectRenderNodeIndices`, `updateRenderNodeDirtyFromNodes`, second `clearSelection` | **Done 2026-10-27** (renderer b704da7; `updateBottomLevelAS(cmd, const Scene&)` kept, B3 uses it). **Delete P0c** | build |
 | B42 | Doc drift: improvements.md ("`wear` ends in `rebuildScene`"; tangents said to be appended to `buffers[0]`, when `createMissingTangentsForModel` makes one buffer named "tangents" for the whole model with one `TANGENT` accessor per vertex-set group; "TLAS updated rather than rebuilt: fine"); RENDERING_ARCHITECTURE.md (mask, `primitivesChanged` attribution, "one sync path", missing host API, `m_uniquePrimitiveIndex`, "1–5 ms"); tests/README.md gaps; `parseScene`'s "first camera" comment; the `selectSceneNodeFromScript` comment | docs, comments | **Partly done 2026-10-27** (renderer b704da7: RENDERING_ARCHITECTURE.md, the camera comment; app 2026-10-27: improvements.md). **Fix P0c** (the comment in P0b, with the gate) | — |
 | B43 | `SceneEditor::addNode` without topological levels; `rebuildRenderNodesAndLights` touches primitives; `AnimationPointerSystem` shadow overwrites host edits; `createSceneFromDescriptor` skips `finalizeSceneSetup` resets; `sceneGeneration` not bumped on append | frozen editor | Defer; `// TODO:` markers | — |
-| B44 | TLAS updated against NVIDIA guidance | `rebuildTopLevelAS`, `cmdUpdateTlasFromInstanceBuffer` | **Fix first P0c**, measured | `TLAS build` frame section on a dial, a bone and a prop drag; I20 for the `update` fallback |
+| B44 | TLAS updated against NVIDIA guidance | `rebuildTopLevelAS`, `cmdUpdateTlasFromInstanceBuffer` | **Setting done 2026-10-27** (renderer a9e2a17: `tlasPolicy`, default `update` until D8 is decided). Measured on the harness scene (43 TLAS instances): `TLAS build` 0.018 ms under `update`, 0.067 ms under `build`, on a dial (same session, switched live, 2×60 frames each); the bone and prop drags run the same TLAS once a frame, 0.018 ms under `update` (10 frames each). **Fix first P0c** | `TLAS build` frame section on a dial, a bone and a prop drag; I20 for the `update` fallback |
 | B45 | GPU AS build time outside every scope | `onRender` drain | **Done 2026-10-27** (renderer a5bdc3c: `drain load pipeline`; baseline-report `gpuBuildWaitMs`. Renderer fc7a201: `GPU BLAS build` / `GPU TLAS build` from timestamps in `buildAccelerationStructures`' command buffers, read in their completion callbacks; children of the drain in an automated run, baseline-report `gpuBlasMs` / `gpuTlasMs`). **Fix first P0a** | `drain load pipeline` scope, `GPU BLAS build` / `GPU TLAS build` lines |
 | B46 | `wearBase` hop waits for the previous compose (20–100 ms) | pipeline-roadmap §7 | Absorb P5 | wear summary |
 | B47 | The light-count change path pushes render-light indices into a glTF-index set (harmless) | `parseScene` (critic (2)) | Absorb | — |
@@ -1715,7 +1722,7 @@ legacy-accessor debug check on. A lavapipe (`USE_SOFTWARE_VULKAN`) gtest that ru
 | AS update, deforming frame / bone drag | 1.0 ms / 0.33 ms (0.8 ms in another run) | pipeline-roadmap.md §6; improvements.md, Done |
 | Scene GPU memory | 483.3 MB (561.5 at phase 6's start) | pipeline-roadmap.md §6, phase-end runs of 2026-10-25, the harness scene with the wardrobe as it was then; the 922.5 MB in improvements.md (Done, "One set of vertex buffers per mesh") is from before |
 | Hair wear, worker | about 1.5 s (cached read 149 ms, bind about 500, strands 335); 1.84 s wall | pipeline-roadmap.md §7, phase end |
-| GPU BLAS/TLAS build after a wear | never measured | — |
+| GPU BLAS/TLAS build after a wear | GPU BLAS build 1.08 ms (figure) / 1.34 (lashes) / 2.15 (outfit) / 3.19 (hair), GPU TLAS build 0.036–0.067 ms; every compose rebuilds every BLAS, so each line is the whole scene so far. The drain around them 13–49 ms | run `20261027-174040-tlas-update` (`--drags --skip-raster`, 4K) |
 | Scene sizes (render nodes, instances, BLASes, texture infos, scratch) | never recorded | — |
 
 **What to collect** through `[fv-time]` and the GPU profiler, on the harness scene
@@ -1844,7 +1851,7 @@ render-thread stall. Reports should say so.
 | D5 | Selection across structural edits: keep the node, or collapse to the prop root as today | Keep |
 | D6 | Auto ground: re-evaluate on structural changes only, or also on dials and pose | Structural only (today's observable cadence) |
 | D7 | Bounds: morphed, unskinned base as today, or skinned | As today |
-| D8 | TLAS policy: always BUILD with an `update` fallback setting that keeps `anyActiveStateChanged` | BUILD, from P0c **Signed off 2026-10-27: measure BUILD against UPDATE first, then set the default.** |
+| D8 | TLAS policy: always BUILD with an `update` fallback setting that keeps `anyActiveStateChanged` | BUILD, from P0c **Signed off 2026-10-27: measure BUILD against UPDATE first, then set the default.** Measured 2026-10-27 (B44); the default is still `update`, the owner's call. |
 | D9 | Taken-off items and removed props: free meshes and materials at retire, or park them by a content key a re-wear reproduces (item rel + geometry options + figure revision); textures on a byte-bounded grace list either way; and whether textures key on the cooker's entry key | Free at retire, textures on the grace list, keep `ReuseKey`; content-keyed parking with item 6 |
 | D10 | The legacy backend's life (off the FV path at P4, its FV code deleted at P6, kept for windowed sessions until the editor is retired) and the renderer CLAUDE.md invariant text, changed in P3a1 ("derived", "share resources") and P4 ("editing … undoable") | Decide before P3a, as stated **Signed off 2026-10-27.** |
 | D11 | The CPU skin/morph fallback: fixed on legacy, not carried to retained; or deleted with its frozen UI toggle | Not carried |

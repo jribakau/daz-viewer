@@ -59,8 +59,14 @@ PT_TIMERS = ["Frame", "GltfRenderer::onRender", "Path Trace (RTX)", "Path Trace 
 RASTER_TIMERS = ["Frame", "GltfRenderer::onRender", "Raster", "Raster Prepass", "Raster Occlusion", "Raster Scene", "Render Opaque Only", "Render Blend Only", "Shadow Map", "Update animation", "SyncTopLevelAS", "GltfRenderer::tonemap", "Sorting blend nodes"]
 # --drags: the timers of a deforming frame (renderer.cpp's frame sections); the previous-position
 # snapshot runs under DLSS only, so it is measured in RTX alone
-RASTER_DRAG_TIMERS = ["Frame", "GltfRenderer::onRender", "Live vertex edits", "Live edit reconcile", "Morph or Skin", "AS update", "SyncTopLevelAS"]
-RTX_DRAG_TIMERS = ["Frame", "GltfRenderer::onRender", "Live vertex edits", "Live edit reconcile", "Morph or Skin", "AS update", "Snapshot prev positions"]
+# "TLAS build" is every per-frame TLAS sync (inside "SyncTopLevelAS", "AS update" or "GPU transform + TLAS
+# update", the last being where a prop drag's transforms land)
+RASTER_DRAG_TIMERS = ["Frame", "GltfRenderer::onRender", "Live vertex edits", "Live edit reconcile", "Morph or Skin", "AS update", "SyncTopLevelAS",
+                      "TLAS build", "GPU transform + TLAS update"]
+RTX_DRAG_TIMERS = ["Frame", "GltfRenderer::onRender", "Live vertex edits", "Live edit reconcile", "Morph or Skin", "AS update", "Snapshot prev positions",
+                   "TLAS build", "GPU transform + TLAS update"]
+# the model prop the --drags step drags across the floor beside the figure
+DRAG_PROP = REPO / "samples" / "khronos" / "SheenChair.glb"
 
 
 def log(*a):
@@ -476,6 +482,16 @@ def bone_driver(r, prop, key, lo, hi, seconds):
     return d
 
 
+def prop_driver(r, prop, start, seconds):
+    def step(i, t):
+        dx = 1.5 * 0.5 * (1 - math.cos(2 * math.pi * t / 2.0))  # 1.5 units across and back every 2 s
+        r.cmd("prop.set", {"prop": prop, "transform": {"t": [start[0] + dx, start[1], start[2]]}})
+
+    d = Driver(step, seconds)
+    d.finish = lambda: r.cmd("prop.set", {"prop": prop, "transform": {"t": list(start)}})
+    return d
+
+
 def sample_stats(r, proc, seconds):
     """Frames rendered, encoded and sent per second, frames at the client, and the renderer's CPU, over a window."""
     a = r.stats()
@@ -649,7 +665,7 @@ def main():
     ap.add_argument("--latency-trials", type=int, default=12)
     ap.add_argument("--quick", action="store_true", help="RTX only the moving orbit and the still: the per-ray cost of a change")
     ap.add_argument("--drags", action="store_true",
-                    help="only a dial drag and a bone drag in each view, with the deforming frame's timers and a frame of each held pose")
+                    help="only a dial drag, a bone drag and a prop drag in each view, with the deforming frame's timers and a frame of each held pose")
     ap.add_argument("--param", action="append", default=[], metavar="NAME=JSON",
                     help="a renderer parameter sent after the app's (ptOptimalShader=true, ptTexGradScale=1), for an experiment")
     ap.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
@@ -813,9 +829,11 @@ def main():
         results["dragTargets"] = {"dial": dial[0] if dial else None, "bone": bone[0] if bone else None}
         log("drag targets", results["dragTargets"])
 
-        def drags(r, ps, timers, seconds=4.0, frames=40, hold=None):
+        def drags(r, ps, timers, seconds=4.0, frames=40, hold=None, prop_drag=False):
             """A dial drag, then a bone drag. `hold`: a view name; the dial at its end and the bone at its
-            angle are each held until the view is quiet and the frame saved as <hold>-dial.jpg / -bone.jpg."""
+            angle are each held until the view is quiet and the frame saved as <hold>-dial.jpg / -bone.jpg.
+            `prop_drag`: then a prop drag, of a model prop added for it and removed after, so a later
+            view's dial and bone see the scene as before."""
             d = {}
             if dial:
                 lo, hi = 0.0, min(1.0, dial[1].get("max", 1.0))
@@ -845,9 +863,19 @@ def main():
                     save_frame(r, out / f"{hold}-bone.jpg")
                     r.cmd("pose.set", {"prop": prop, "values": {bone[0]: 0.0}})
                     r.wait_quiet(0.5, 10)
+            if prop_drag:
+                chair = r.wait_job(r.cmd("prop.add", {"path": str(DRAG_PROP)})["job"]).get("prop")
+                r.wait_jobs()
+                start = [1.0, 0.0, 0.0]
+                r.cmd("prop.set", {"prop": chair, "transform": {"t": start}})
+                r.wait_quiet(1.0, 30)
+                d["prop"] = measure_while(r, ps, prop_driver(r, chair, start, seconds), timers, seconds, frames)
+                r.cmd("prop.remove", {"prop": chair})
+                r.wait_jobs()
+                r.wait_quiet(0.5, 10)
             return d
 
-        # --- drags only: what a dial and a bone drag cost in each view (phase 6)
+        # --- drags only: what a dial, a bone and a prop drag cost in each view (phase 6; the prop drag P0a)
         if args.drags:
             for view in ("raster", "rtx"):
                 if (view == "raster" and args.skip_raster) or (view == "rtx" and args.skip_rtx):
@@ -862,7 +890,7 @@ def main():
                     settle_after(r, t_switch, 1.0, 60)
                 save_frame(r, out / f"{view}.jpg")
                 # the timers read together over ten frames; the drag's length is for its frame rate
-                res = {"drags": drags(r, ps, timers, seconds=12.0, frames=10, hold=view)}
+                res = {"drags": drags(r, ps, timers, seconds=12.0, frames=10, hold=view, prop_drag=True)}
                 results[view] = res
                 for which, m in res["drags"].items():
                     if "stats" in m:
