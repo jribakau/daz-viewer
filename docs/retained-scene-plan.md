@@ -1834,16 +1834,16 @@ render-thread stall. Reports should say so.
 
 | # | Decision | Recommended |
 | --- | --- | --- |
-| D1 | Move every FV-reached runtime function out of frozen `ui_renderer.cpp` into `src/renderer_selection.cpp`, install the `SceneSelection` callback once in `onAttach`, put `focusOnSelection` behind a windowed-only hook; gate `renderUI` in stream sessions; add the scene-upload shaders and the new file names to the "Scene and upload" Own row; classify the unlisted files in fork-boundary.md (`gltf_material_cache`, `gltf_camera_utils`, `gltf_image_loader`, `gltf_create_tangent`, `gltf_compact_*`, `gltf_version`, `gltf_animation_pointer`, `undo_redo`, `hover_picker`, `timeline_pipeline`, `gpu_memory_tracker`, `staging_config`, `ies_profile`, `settings_registry`, `main.cpp`), external assets to Freeze, `sky_sun.cpp`'s lookup allowed to change, `mcp_timing`'s tools a harness contract | Yes, in P0b |
+| D1 | Move every FV-reached runtime function out of frozen `ui_renderer.cpp` into `src/renderer_selection.cpp`, install the `SceneSelection` callback once in `onAttach`, put `focusOnSelection` behind a windowed-only hook; gate `renderUI` in stream sessions; add the scene-upload shaders and the new file names to the "Scene and upload" Own row; classify the unlisted files in fork-boundary.md (`gltf_material_cache`, `gltf_camera_utils`, `gltf_image_loader`, `gltf_create_tangent`, `gltf_compact_*`, `gltf_version`, `gltf_animation_pointer`, `undo_redo`, `hover_picker`, `timeline_pipeline`, `gpu_memory_tracker`, `staging_config`, `ies_profile`, `settings_registry`, `main.cpp`), external assets to Freeze, `sky_sun.cpp`'s lookup allowed to change, `mcp_timing`'s tools a harness contract | Yes, in P0b **Signed off 2026-10-27.** |
 | D2 | Material payload: `tinygltf::Material` in the record until item 8, or an owned struct now | glTF payload |
 | D3 | mcp_scene's edit tools and `vk_gltf_add_scene` in retained sessions: delete, or port to owner tags; and the edit-latency trace only `vk_gltf_edit` feeds | Refuse in retained sessions from P3a1, delete in P6 with the trace (the app never passes `--mcp`; the harness uses only `mcp_timing`) |
 | D4 | Clip ids: stable session numbers with protocol 9, or keep composed indices | Stable numbers |
 | D5 | Selection across structural edits: keep the node, or collapse to the prop root as today | Keep |
 | D6 | Auto ground: re-evaluate on structural changes only, or also on dials and pose | Structural only (today's observable cadence) |
 | D7 | Bounds: morphed, unskinned base as today, or skinned | As today |
-| D8 | TLAS policy: always BUILD with an `update` fallback setting that keeps `anyActiveStateChanged` | BUILD, from P0c |
+| D8 | TLAS policy: always BUILD with an `update` fallback setting that keeps `anyActiveStateChanged` | BUILD, from P0c **Signed off 2026-10-27: measure BUILD against UPDATE first, then set the default.** |
 | D9 | Taken-off items and removed props: free meshes and materials at retire, or park them by a content key a re-wear reproduces (item rel + geometry options + figure revision); textures on a byte-bounded grace list either way; and whether textures key on the cooker's entry key | Free at retire, textures on the grace list, keep `ReuseKey`; content-keyed parking with item 6 |
-| D10 | The legacy backend's life (off the FV path at P4, its FV code deleted at P6, kept for windowed sessions until the editor is retired) and the renderer CLAUDE.md invariant text, changed in P3a1 ("derived", "share resources") and P4 ("editing … undoable") | Decide before P3a, as stated |
+| D10 | The legacy backend's life (off the FV path at P4, its FV code deleted at P6, kept for windowed sessions until the editor is retired) and the renderer CLAUDE.md invariant text, changed in P3a1 ("derived", "share resources") and P4 ("editing … undoable") | Decide before P3a, as stated **Signed off 2026-10-27.** |
 | D11 | The CPU skin/morph fallback: fixed on legacy, not carried to retained; or deleted with its frozen UI toggle | Not carried |
 | D12 | Tangent algorithm: `simpleCreateTangents` for parity with `strandRotation`, or MikkTSpace (a look change) | `simpleCreateTangents` |
 | D13 | A lavapipe gtest for `VulkanGpuBackend` | Owner's call |
@@ -1854,7 +1854,7 @@ render-thread stall. Reports should say so.
 | D18 | A heavier benchmark scene (three dressed figures) | Yes |
 | D19 | Block structural commands during a sequence export | Yes |
 | D20 | A `pnpm renderer:test` script in the app | Yes, first thing in P0a |
-| D21 | The scene export: renderer-faithful as today (live `BuildOptions`, FV extensions), or a file for other tools (`forFile`, a job of seconds) | Renderer-faithful |
+| D21 | The scene export: renderer-faithful as today (live `BuildOptions`, FV extensions), or a file for other tools (`forFile`, a job of seconds) | Renderer-faithful **Signed off 2026-10-27.** |
 | D22 | Drain the deferred-free queue in nvapp's headless loop (a small nvpro_core2 change, offered upstream) | Yes, in P0b |
 | D23 | FV content retained can't take, from P4: import degraded with a notice (OMM supported from P3a2; interactivity and animation pointer dropped; default variant; external assets as `readModelFile` gives them), or keep a legacy FV path alive through P5 (a reverse bridge from handles to the legacy scene) | Degraded import |
 
