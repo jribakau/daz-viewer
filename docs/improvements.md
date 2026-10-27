@@ -21,6 +21,9 @@ Engine 5.8's renderer against ours (2026-10-25), ranked, are in [unreal-ideas.md
 one taken up moves here. The same holds for the path tracer's lighting audit of 2026-10-26,
 [lighting-audit.md](lighting-audit.md). What NVIDIA's renderer commit 10f2de0 would do to the app,
 and how it conflicts with the fork, is in [upstream-10f2de0.md](upstream-10f2de0.md).
+The longer-term rework of the app's foundations (an owned scene, native presentation, importers,
+a material model of our own), ranked by effect and difficulty, is in
+[foundations-roadmap.md](foundations-roadmap.md).
 
 There is no benchmark since `bench/` was deleted. The renderer's own headless benchmark
 (`benchmarking.cpp`, `HEADLESS_SUMMARY`) times frames; loads, wears and dial drags have no gate.
