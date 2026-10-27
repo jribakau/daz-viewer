@@ -6,9 +6,12 @@ every structural edit (a wear, a new lamp, a reparent) runs `fv::composer::compo
 and `GltfRenderer::loadModel` over the result, which waits for the GPU to go idle and rebuilds every
 buffer, texture binding and ray-tracing structure.
 
-**Status: a plan, not started.** It was written from the code (renderer 41c17d2, nvpro_core2 and
-daz-viewer as checked out) and twelve investigation reports. Nothing was built, run or timed for
-it. Every size, duration and saving marked *est.* is an estimate. The fork boundary it works inside
+**Status: in progress.** P0, P1 and P2 are done. P3a is built; its measurements and by-eye checks
+are open. P3b's code is on the renderer's `ccr-15dbccca-hgsc1p` branch, unit-tested and
+compile-checked, not yet merged into `fv-native` (see P3b). Each phase's status is in its section.
+The plan was written from the code (renderer 41c17d2, nvpro_core2 and daz-viewer as then checked out)
+and twelve investigation reports, before anything was built. Every size, duration and saving
+marked *est.* is still an estimate unless its phase says it was measured. The fork boundary it works inside
 is [fork-boundary.md](fork-boundary.md): the scene and upload area is ours to rewrite, the windowed
 editor (`src/ui_*`) is frozen, nvpro_core2 is tracked. Open items it closes or touches are in
 [improvements.md](improvements.md); the measured wear numbers are from
@@ -1468,6 +1471,29 @@ and P0b and P0c are each re-measured narrowly against it.
 
 ### P3b: deformation on retained (L *est.*)
 
+- **Status 2026-10-27: code done, not merged.** On the renderer's `ccr-15dbccca-hgsc1p`, on top of
+  `fv-native` 805af88. D11 is assumed at its recommendation (not carried) until signed off.
+  - 391ea53: the frame-to-write barrier (B62); `DeformDispatch` as the shaders take it; the fake
+    runs deform passes and checks their fences.
+  - 06982d2: drawers, the morph-then-skin passes with their skip cache, the packs, the DLSS
+    motion tables; oracle I10, I12, I14 and I22; `test_retained_deform`; the residency fuzz skins
+    and morphs.
+  - 9b8cfd5: legacy's morphed skin skinned twice on a pose (B63).
+  - 5cb8a62: the passes on Vulkan (`DeformPipelines`, shared with `AnimationVk`); dials, rebinds
+    and morph weights through the bridge, tangents remade over the moved vertices' one-ring; the
+    path tracer binds the retained motion tables.
+  - 6c1e58f: clips play in a retained session (`evaluateClip` on the CPU scene, carried by the
+    bridge).
+
+  Open:
+  - `auto` taking figures. `retainedCannotTake` still lists skins, morphs and animation; it is
+    left for after the by-eye checks below, with `sceneBackend=retained` as the way to try it.
+  - `residencyRetireOnReplace`.
+  - Tangents on the morph-flush pool. The bridge remakes them on the app thread, the whole mesh
+    for a whole-body dial; the measure says whether they move to the pool or wait for the dial's
+    release.
+  - The debug-build readback of the packed normal matrices. Their stride is asserted.
+  - The measurements and the by-eye checks.
 - **Entry:** P3a; D11 signed off.
 - **Work:** slot-keyed deform tasks, clips, `VertexUpload` by `MeshId` behind the v1 translation and
   the bridge, previous positions per prim slot, capacity-sized DLSS instance motion, batched refits,
@@ -1676,6 +1702,8 @@ it came back. **Defer** = a marker stays and it is off item 2's path.
 | B59 | The `SceneSelection` event callback is installed inside `renderUI`, so gating `renderUI` would stop `NodeSelected` from filling `selectedRenderNodes` (mesh-pick mode, unobserved clicks, double-click) | `GltfRenderer::renderUI` | **Done 2026-10-27** (renderer ba25d79): installed once in `onAttach`; a stream host skips `renderUI` | selection-fill test; by eye: mesh pick outlines |
 | B60 | Found 2026-10-27: the merger offset node lights by the `KHR_lights_punctual` JSON array, which lights made in memory (lamp props, the editor's Add light) never reach, so a GLB light composed after a lamp prop pointed at the lamp's light | `computeOffsets`, `remapAndAppendLights`, `remapNodeResources` | **Done 2026-10-27** (renderer be9ab80): offsets and node lights from `model.lights`, the JSON array rebuilt to match | `FvCompose.AModelsLightsFollowALampsLight`, `IndexRemappingTest.MergeAfterALightMadeInMemoryKeepsTheFilesLight` |
 | B61 | Found 2026-10-27: a model prop's unnamed materials were named from the composed scene (`Material-<composed index>`), the key a scene file stores their edits under, so the edits could miss on restore once other props changed the composed order | `FvMaterials::attachModel`, `materialKeys` | **Done 2026-10-27** (renderer 3782c5d): named from the file's own model, `Material-<i>` for an unnamed one; a scene file saved earlier keys such a material by its old composed name | by eye: a GLB with unnamed materials, edited, saved, reopened with another prop added first |
+| B62 | Found 2026-10-27: a retained sync overwrote render-node, prim and material rows, vertex streams, refitted BLASes and rebuilt the TLAS with nothing ordering those writes after the frames still in flight, which may read them (legacy's `AnimationVk` opens its dispatch with that barrier) | `rs::Residency::sync` | **Done 2026-10-27** (renderer 391ea53): `GpuBarrier::eFrameToWrite` at the top of each sync that does work | the fake reports a write into an earlier frame's buffer, BLAS or TLAS without it; every incremental residency test tripped it before the fix |
+| B63 | Found 2026-10-27: `AnimationVk` skips a task whose inputs are unchanged, and a morphed skin reads the vertex buffers its morph writes in place, so a pose alone skinned the last skinned output again (imported GLBs with both; FV figures bake their morphs) | `AnimationVk::dispatchAnimation` | **Done 2026-10-27** (renderer 9b8cfd5): the morph runs whenever its skin does. Retained morphs into intermediates and never has the case | compile-checked; by eye: pose a GLB that is both morphed and skinned |
 
 ---
 
@@ -1730,6 +1758,7 @@ on the fake. It generalises `SceneVk::validateGpuSync`. It lands in P3a1 with th
 | I19 | Each draw record's (buffer, offset) equals the prim's allocation |
 | I20 | A TLAS UPDATE only with the same `primitiveCount` and the same per-row references as the previous build (the `tlasPolicy=update` fallback) |
 | I21 | On a device that builds them, a prim's BLAS links its submesh's opacity micromap: one built from the record's inputs and shared by the prims that link it, the prim's micromap indices in a live buffer; the micromap outlives every BLAS that links it, and OMM presence is whether any prim links one |
+| I22 | A deformed prim's rows and BLAS input name its drawer's outputs, which hold its mesh morphed at the instance's weights (else the mesh's) and skinned at the joint matrices now, computed on the CPU as the shaders do |
 
 ### The oracles and the headline test
 
@@ -1955,7 +1984,7 @@ render-thread stall. Reports should say so.
 | D8 | TLAS policy: always BUILD with an `update` fallback setting that keeps `anyActiveStateChanged` | BUILD, from P0c **Signed off 2026-10-27: measure BUILD against UPDATE first, then set the default.** Measured 2026-10-27 (B44); the default is `build` since renderer ef8b7bc. |
 | D9 | Taken-off items and removed props: free meshes and materials at retire, or park them by a content key a re-wear reproduces (item rel + geometry options + figure revision); textures on a byte-bounded grace list either way; and whether textures key on the cooker's entry key | Free at retire, textures on the grace list, keep `ReuseKey`; content-keyed parking with item 6 |
 | D10 | The legacy backend's life (off the FV path at P4, its FV code deleted at P6, kept for windowed sessions until the editor is retired) and the renderer CLAUDE.md invariant text, changed in P3a1 ("derived", "share resources") and P4 ("editing … undoable") | Decide before P3a, as stated **Signed off 2026-10-27.** |
-| D11 | The CPU skin/morph fallback: fixed on legacy, not carried to retained; or deleted with its frozen UI toggle | Not carried |
+| D11 | The CPU skin/morph fallback: fixed on legacy, not carried to retained; or deleted with its frozen UI toggle | Not carried. *Assumed 2026-10-27 for P3b's code (it carries none); not signed off.* |
 | D12 | Tangent algorithm: `simpleCreateTangents` for parity with `strandRotation`, or MikkTSpace (a look change) | `simpleCreateTangents` |
 | D13 | A lavapipe gtest for `VulkanGpuBackend` | Owner's call **Signed off 2026-10-27: no; the fake backend only.** |
 | D14 | BLAS per prim (kept), or per mesh with a `GeometryIndex()` shader change later | Per prim |
