@@ -1341,6 +1341,12 @@ and P0b and P0c are each re-measured narrowly against it.
     `GltfScene`, BLAS per prim in the frame command buffer over the bounded scratch
     (`blasScratchBudgetMB`), capacity TLAS, residency groups, `GPU BLAS build` / `GPU TLAS build` for
     retained.
+    *In progress 2026-10-27. Done (renderer 5dad1ef): `rs::Residency` for geometry and instances
+    (stream buffers per mesh, a prim per drawn submesh with its index buffer and BLAS, slots with
+    holes, capacity tables, the capacity TLAS, `GltfScene`), `ResidencyOracle` (I1, I2, I3, I13,
+    I17, the leak half of I5) and oracle 2b over store edits. Next: materials, textures, lights, the
+    emissive table and the draw lists; then the Vulkan binding. The BLAS scratch batches (I8) belong
+    to `VulkanGpuBackend`, behind `buildBlas`.*
   - `finalizeSceneSetup` split into "scene replaced" and "content changed" hooks. In a retained
     session `loadModel` builds only the CPU `nvvkgltf::Scene`; no legacy GPU object is created, and
     the legacy per-frame GPU paths are bypassed (see "Coexistence").
