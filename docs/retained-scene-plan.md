@@ -1417,6 +1417,15 @@ and P0b and P0c are each re-measured narrowly against it.
   - Texture-info spans with the per-material allocator, the repack and the uint16 hard error.
   - OMM on retained (per-slot storage, presence refcount); `auto` stops falling back for it.
   - Feature refcounts and the `VariantCompileJob` activation mechanism (D15) for incremental edits.
+  *In progress 2026-10-27. Done (renderer 9ed6618): a residency replace no longer hands out texture
+  and sampler slots still in flight (`clear()` made fresh pools, so a re-import's textures were
+  overwritten by the old slots' default-image writes a frame cycle later). Then (renderer 3f1214f):
+  one decode per image key (`rs::textureKeyOf`: file path, size and write time, or a hash of held
+  bytes or pixels, and the colour space), shared across textures; the grace list under
+  `textureGraceMB`, trimmed after each sync; the `RetainedSceneVk` kept across a cleanup that keeps
+  images (`Resources::retainedSpare`), so a recompose decodes only what is new. Next: decoding a
+  replace's images in parallel and claiming the host's prefetches, then spans, the bridge's texture
+  edits with worker decode, OMM, variants.*
 - **Tests:** `test_retained_textures`, `test_retained_materials` (spans, repack, the uint16 error),
   I18, a fake compiler showing a `VariantCompileJob` holds no reference to `Resources`.
 - **Measure** (asked for in one line, about 5 min *est.*): the variant hitch with `optimalShader` on
