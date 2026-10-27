@@ -462,8 +462,8 @@
     width: 100%;
     height: 22px;
     padding: 0;
-    border: 1px solid var(--line);
-    border-radius: 4px;
+    border: 1px solid var(--line-2);
+    border-radius: var(--radius-sm);
     box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.25);
     transition: border-color 0.1s, box-shadow 0.1s;
   }
@@ -506,7 +506,7 @@
   }
 
   .hex:hover:not(:disabled) {
-    border-color: var(--line);
+    border-color: var(--line-2);
     cursor: text;
   }
 
@@ -547,9 +547,9 @@
     padding: 10px;
     color: var(--text);
     background: var(--panel-2);
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    box-shadow: 0 10px 28px rgb(0 0 0 / 0.5);
+    border: 1px solid var(--line-2);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-2);
   }
 
   .pop:popover-open {
@@ -603,11 +603,18 @@
     cursor: pointer;
   }
 
+  /* the rainbow is the input's own background: no track drawn over it (app.css draws one for sliders) */
+  .hue::-webkit-slider-runnable-track {
+    height: 12px;
+    background: none;
+  }
+
   .hue::-webkit-slider-thumb {
     -webkit-appearance: none;
     appearance: none;
     width: 14px;
     height: 14px;
+    margin-top: -1px;
     border-radius: 50%;
     border: 2px solid #fff;
     background: hsl(calc(var(--hue) * 1deg) 100% 50%);

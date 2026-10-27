@@ -144,8 +144,7 @@
     height: 24px;
     border-radius: 7px;
     color: white;
-    background: linear-gradient(140deg, #5aa9ff, #7a6cff);
-    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.15);
+    background: #3b78d8;
   }
 
   .name {

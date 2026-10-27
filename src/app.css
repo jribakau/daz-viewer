@@ -77,8 +77,9 @@ input {
 
 /* ---- buttons */
 
+/* 26 px tall from its padding and one line of text (--control-h), so a compact button that sets
+   its own padding or height (a swatch, a chip) stays as small as it says */
 button {
-  min-height: var(--control-h);
   padding: 3px 10px;
   background: var(--panel-2);
   border: 1px solid var(--line-2);
@@ -140,6 +141,7 @@ button.icon {
   align-items: center;
   justify-content: center;
   width: var(--control-h);
+  min-height: var(--control-h);
   padding: 0;
   flex: none;
 }
