@@ -54,10 +54,12 @@
   let retriedFor: string | null = null
   const streamUrl = $derived(native.base && pageVisible && !presenting ? native.url(streamAttempt ? `/stream?r=${streamAttempt}` : '/stream') : null)
 
-  /** The layer follows the viewport, scaled from the frame the renderer was last asked for. */
+  /** The layer follows the viewport, and the renderer's swapchain takes its size (it stretches the frame over it). */
   function placeLayer() {
-    if (!el || !presenting) return
-    invoke('viewport_layout', { ...layoutFor(el.getBoundingClientRect(), window.devicePixelRatio || 1, native.size) }).catch((e) => console.warn('[viewport]', e))
+    if (!el || !presenting || !native.base) return
+    const l = layoutFor(el.getBoundingClientRect(), window.devicePixelRatio || 1)
+    invoke('viewport_layout', { x: l.x, y: l.y }).catch((e) => console.warn('[viewport]', e))
+    if (l.width > 0 && l.height > 0) fetch(native.url(`/present/view?w=${l.width}&h=${l.height}`), { method: 'POST' }).catch(() => {})
   }
   function setPresenting(on: boolean) {
     presenting = on
@@ -145,7 +147,7 @@
       .catch(() => {})
     measure = () => {
       if (!el) return
-      // the layer moves now; the frame's new size follows the debounce, the layer's scale with it
+      // the layer and the swapchain follow now; the frame's new size follows the debounce
       placeLayer()
       const s = frameScale(el.clientWidth, el.clientHeight)
       const w = el.clientWidth * s
@@ -154,9 +156,7 @@
       // so an event's coordinates and the size it is tagged with (`at`) agree
       const send = () => {
         scale = s
-        const sent = native.resize(w, h).catch((e) => console.warn('[viewport]', e))
-        placeLayer()
-        return sent
+        return native.resize(w, h).catch((e) => console.warn('[viewport]', e))
       }
       // the renderer starts once on its own; after a failed start the Restart button starts it, not
       // every resize (each would spawn the process again and raise another error)

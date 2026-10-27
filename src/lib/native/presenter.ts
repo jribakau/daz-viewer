@@ -12,31 +12,24 @@ export interface Rect {
   height: number
 }
 
-/** The layer's place in the window's client pixels, and its scale: the viewport over the frame. */
+/** The viewport in the window's client pixels: where the layer goes, and the swapchain's size. */
 export interface Layout {
   x: number
   y: number
-  scaleX: number
-  scaleY: number
+  width: number
+  height: number
 }
 
 /**
- * Where the frame goes for a viewport at `rect` (CSS pixels) and a frame of `frame` device pixels.
- * Edges are rounded on their own, so the frame meets the panels beside it without a seam; the
- * scale stretches a frame capped by Max resolution, or one still at its old size while a resize
- * is on its way, over the whole viewport, as the stream's `<img>` was.
+ * The viewport at `rect` (CSS pixels) in client pixels. Edges are rounded on their own, so the
+ * frame meets the panels beside it without a seam. The renderer's swapchain takes the size
+ * (`/present/view`) and DXGI stretches whatever frame it has over it: one capped by Max
+ * resolution, or one still at its old size while a resize is on its way, fills the viewport in shape.
  */
-export function layoutFor(rect: Rect, dpr: number, frame: { width: number; height: number }): Layout {
+export function layoutFor(rect: Rect, dpr: number): Layout {
   const x = Math.round(rect.left * dpr)
   const y = Math.round(rect.top * dpr)
-  const w = Math.round((rect.left + rect.width) * dpr) - x
-  const h = Math.round((rect.top + rect.height) * dpr) - y
-  return {
-    x,
-    y,
-    scaleX: frame.width > 0 && w > 0 ? w / frame.width : 1,
-    scaleY: frame.height > 0 && h > 0 ? h / frame.height : 1,
-  }
+  return { x, y, width: Math.round((rect.left + rect.width) * dpr) - x, height: Math.round((rect.top + rect.height) * dpr) - y }
 }
 
 /** GET /present (native/vk_gltf_renderer/src/frame_present.hpp). */
@@ -47,6 +40,10 @@ export interface PresentStatus {
   presented: number
   dropped: number
   skipped: number
+  /** From an /input's arrival to the Present() of the first frame drawn after it, in ms (the refresh and the compositor add to it). */
+  inputMs: number
+  inputMsLast: number
+  inputSamples: number
   error: string | null
 }
 

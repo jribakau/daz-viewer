@@ -20,8 +20,7 @@ use tauri::{AppHandle, Manager, State};
 use windows::core::IUnknown;
 use windows::Win32::Foundation::{CloseHandle, DuplicateHandle, DUPLICATE_SAME_ACCESS, HANDLE, HWND};
 use windows::Win32::Graphics::DirectComposition::{
-    DCompositionCreateDevice3, DCompositionCreateSurfaceHandle, IDCompositionDesktopDevice, IDCompositionScaleTransform, IDCompositionTarget,
-    IDCompositionVisual2,
+    DCompositionCreateDevice3, DCompositionCreateSurfaceHandle, IDCompositionDesktopDevice, IDCompositionTarget, IDCompositionVisual2,
 };
 use windows::Win32::System::Threading::GetCurrentProcess;
 
@@ -39,7 +38,6 @@ struct Comp {
     device: IDCompositionDesktopDevice,
     _target: IDCompositionTarget,
     visual: IDCompositionVisual2,
-    scale: IDCompositionScaleTransform,
     /// The surface of the current renderer session, and our handle to it.
     surface: Option<(IUnknown, HANDLE)>,
 }
@@ -77,11 +75,9 @@ fn build(app: &AppHandle) -> Result<(), String> {
         // topmost = false: below the window's child windows, where the WebView2 draws
         let target = device.CreateTargetForHwnd(hwnd, false).map_err(|e| format!("CreateTargetForHwnd: {e}"))?;
         let visual = device.CreateVisual().map_err(|e| format!("CreateVisual: {e}"))?;
-        let scale = device.CreateScaleTransform().map_err(|e| format!("CreateScaleTransform: {e}"))?;
-        visual.SetTransform(&scale).map_err(|e| format!("SetTransform: {e}"))?;
         target.SetRoot(&visual).map_err(|e| format!("SetRoot: {e}"))?;
         device.Commit().map_err(|e| format!("Commit: {e}"))?;
-        COMP.with(|c| *c.borrow_mut() = Some(Comp { device, _target: target, visual, scale, surface: None }));
+        COMP.with(|c| *c.borrow_mut() = Some(Comp { device, _target: target, visual, surface: None }));
     }
     // the window keeps its colour (alpha is ignored there); the webview's alpha 0 lets the page be
     // transparent, which it is only over the viewport and only once a renderer presents
@@ -193,17 +189,15 @@ pub async fn viewport_attach(app: AppHandle, native: State<'_, Native>) -> Resul
     Ok(value)
 }
 
-/// Where the frame goes, in client pixels, and its scale: the viewport over the frame's size (a
-/// frame capped by Max resolution, or one still at its old size while a resize is on its way).
+/// Where the frame goes, in client pixels. Its size is the renderer's (`/present/view`): the
+/// swapchain is the viewport's size and shows at 1:1.
 #[tauri::command]
-pub fn viewport_layout(app: AppHandle, x: f32, y: f32, scale_x: f32, scale_y: f32) -> Result<(), String> {
+pub fn viewport_layout(app: AppHandle, x: f32, y: f32) -> Result<(), String> {
     on_main(&app, move |comp| {
         if let Some(comp) = comp {
             unsafe {
                 let _ = comp.visual.SetOffsetX2(x);
                 let _ = comp.visual.SetOffsetY2(y);
-                let _ = comp.scale.SetScaleX2(scale_x);
-                let _ = comp.scale.SetScaleY2(scale_y);
                 let _ = comp.device.Commit();
             }
         }

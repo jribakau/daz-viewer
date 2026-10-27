@@ -128,10 +128,10 @@ library on the development machine.
 
 Since 2026-10-27 both renderers reach the user through native presentation (native/README.md), and
 the stream is the fallback and what the harnesses measure: the stream items below matter for those.
-Open for native presentation: the frames it presents are capped at the stream's 60 fps (`--streamFps`);
-its shared images and swapchain (about 165 MB at 4K) are not counted by `refuseFrameSize`; for a
-frame or two after a resize the layer scales the old frame by the new size; no latency is measured
-(the harness reads the stream socket).
+Native presentation follows the display's refresh, its memory is counted by `refuseFrameSize`, and
+the swapchain stretches whatever frame it has over the viewport (2026-10-27). Its latency is reported
+to `Present()` (`/present` `inputMs`, the Performance stats) but not measured: the harness reads the
+stream socket, and what the display and compositor add after `Present()` would need PresentMon.
 From a read-through of the renderer on 2026-10-22, re-checked by symbol on 2026-10-24. No gain is
 measured. The shader items need a profiler (Nsight) to rank, so take one capture of an orbiting
 figure first.

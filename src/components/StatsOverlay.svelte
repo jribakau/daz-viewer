@@ -84,7 +84,7 @@
       · {present ? present.width : stats.width}×{present ? present.height : stats.height}{#if triangles} · {triangles.toLocaleString()} tris{/if}
     </div>
     <div>
-      {#if frame}GPU {ms(frame.gpu)} ms · CPU {ms(frame.cpu)} ms · {/if}{#if present}presented natively{:else}encode {ms(stats.encodeMs)} ms
+      {#if frame}GPU {ms(frame.gpu)} ms · CPU {ms(frame.cpu)} ms · {/if}{#if present}input → present {present.inputSamples ? `${present.inputMs.toFixed(0)} ms (last ${present.inputMsLast.toFixed(0)})` : '—'}{:else}encode {ms(stats.encodeMs)} ms
       · input → frame {stats.inputSamples ? `${stats.inputMs.toFixed(0)} ms (last ${stats.inputMsLast.toFixed(0)})` : '—'}{/if}
     </div>
     {#if stats.profile?.gpuBudgetMB}
