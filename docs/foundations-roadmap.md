@@ -77,7 +77,8 @@ modules, so generated shaders don't mean compiling from source at run time.
    stream (`frame_stream.cpp`), shown in the webview as an image.
 2. **Owned retained scene.** A scene of entities over an asset store, uploaded to the GPU piece by
    piece; glTF becomes an import and export format. Today `fv_compose` builds one glTF from every
-   prop and `GltfRenderer::loadModel` rebuilds the GPU side from it.
+   prop and `GltfRenderer::loadModel` rebuilds the GPU side from it. *Planned 2026-10-27:*
+   [retained-scene-plan.md](retained-scene-plan.md).
 3. **Fork boundary.** *Decided 2026-10-27* ([fork-boundary.md](fork-boundary.md)): nvpro_core2 stays
    tracked and merged; vk_gltf_renderer is ours, its upstream reviewed and ported by hand area by
    area. The 10f2de0 review ([upstream-10f2de0.md](upstream-10f2de0.md)) showed the merge cost.
@@ -125,7 +126,9 @@ importer and joint model of their own.
 ## Where the numbers come from
 
 - **Measured, from [improvements.md](improvements.md):** a wear's rebuild took 1.35 s, 1.1 s of it
-  building the figure's glTF; stream latency at the socket was 41 ms in Real-time and 56 to 69 ms
+  building the figure's glTF (since out of date: the 1.1 s was the hair's strand directions, now
+  measured on the wear's worker; [retained-scene-plan.md](retained-scene-plan.md) has the current
+  baseline); stream latency at the socket was 41 ms in Real-time and 56 to 69 ms
   in RTX, before the browser decodes and shows the frame.
 - **Read from the code:** the current behaviour named under each item, by file and symbol.
 - **Estimated:** every difficulty and every effect not listed above. None of it was built, timed

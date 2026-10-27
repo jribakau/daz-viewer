@@ -63,8 +63,10 @@ library on the development machine.
     seconds for a dressed figure, where copying the `fv::Figure` would be instant. *Looked at 2026-10-26:* not a copy of `fv::Figure`'s members. Its `MorphSet`, `FigureDriver` and `PoseRig` hold closures over the figure's meshes and store (the morph set's mesh lookup, every follower's projection, lazy loaders), and morphs write `BuiltMesh` positions in place, so the meshes have to be cloned and each of those rebuilt against the clones. Needs a dressed figure to verify against; the test library has only the box figure.
   - **Save image** (`screenshot`) took the markers, the gizmo, the grid and the selection outline with
     it: fixed 2026-10-25 (see Done, *The screenshot is the frame without its overlays*).
-- **Wearing an item reloads the whole scene** — L, measure first. *Checked 2026-10-24:* `wear`
-  ends in `rebuildScene`, which builds the glTF again from the scene graph and hands it to
+- **Wearing an item reloads the whole scene** — L, measure first; planned in
+  [retained-scene-plan.md](retained-scene-plan.md). *Checked 2026-10-24, corrected 2026-10-27:* a
+  `wear` ends in `FvHost::Impl::requestCompose`, and the next frame's `Impl::compose` builds every
+  figure's glTF again from its scene graph and hands the composed model to
   `GltfRenderer::loadModel`: new vertex buffers, every BLAS, the TLAS, `AnimationVk`, the materials
   and the RTX pipeline's scene data. File-backed textures are adopted rather than read again (see
   Done). Showing, hiding and taking off no longer rebuild, except for a geograft (see Done).
@@ -238,8 +240,9 @@ first trial after a long still 260 ms (see the entry below).
   thread (see Done, *A wear's textures decoded on its worker*).
 - **Every load generates tangents for the whole scene on the render thread** — M. *Checked
   2026-10-24:* the figure glTF has no TANGENT, so `loadModel` runs `createMissingTangentsForModel`
-  over every normal-mapped group of every figure, one serial face loop each, and resizes
-  `buffers[0]` once per primitive, which can copy the whole composed buffer. *Measured 2026-10-25*
+  over every normal-mapped group of every figure, one serial face loop each, into one buffer of
+  its own named "tangents" (one TANGENT accessor per vertex-set group; corrected 2026-10-27, it
+  no longer resizes `buffers[0]`). *Measured 2026-10-25*
   (`tangents` in `[fv-time]`): 6–24 ms of a wear's `loadModel`, 9 ms of a figure's; small now.
   Write tangents in `buildGltf`, which runs on a thread per figure; that is also where tangents
   that follow a dial belong (see "Tangents that follow a shape dial").
