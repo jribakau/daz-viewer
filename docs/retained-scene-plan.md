@@ -1197,8 +1197,16 @@ and P0b and P0c are each re-measured narrowly against it.
   - The `GpuBackend` interface (Vulkan-free header, handles as opaque `uint64_t`) and
     `FakeGpuBackend` (tests/common) with self-tests, including the frame clock that runs retire
     closures a frame cycle later. `ResidencyOracle` comes in P3a1, with the logic it observes.
+    *Done 2026-10-27 (renderer 63edc06): src/scene_gpu_backend.hpp, tests/common/fake_gpu_backend.*,
+    `test_fake_gpu_backend` (13 tests). Misuse the fake can see itself (dead handles, ranges, an
+    invalid refit or TLAS update) goes to `errors()`; the invariants that need the scene are the
+    oracle's.*
   - `fv_scene_map` extracted from `Impl::compose`'s attach and `FvView::setProps` into the test
     build, with the legacy addressing oracle (oracle 8 below).
+    *Done 2026-10-27 (renderer 24276db): `fv::mapFigure` (the figure's rebased maps and each mesh's
+    vertex-set owners, replacing `GltfRenderer::vertexSetOwnersOfMesh`) and `fv::SceneMap` (glTF
+    node or picked render node to prop, topic node and surface; `FvView::PropNodes` is an
+    `fv::PropAddress`); `test_fv_scene_map`.*
   - The `{scene:true}` export built fresh from host state through the composer, replacing P0c's
     copy (see "Export", D21): figures through `buildGltf` with the live `BuildOptions` and
     FvMaterials' resolved textures, on the app thread; models from `prop->model` plus the live
