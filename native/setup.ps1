@@ -3,9 +3,13 @@
 # Safe to re-run: it only checks out submodules that are missing and rebuilds incrementally.
 #
 #   pnpm renderer:build     (or: powershell -File native/setup.ps1)
+#   pnpm renderer:test      (or: powershell -File native/setup.ps1 -Test): the renderer's unit tests
+#                           (the gtest suites, no GPU needed), built into the same tree and run by CTest
 #
 # Needs: Git, CMake 3.22+, Visual Studio 2022 C++ build tools, Vulkan SDK 1.4, an RTX GPU for DLSS.
 # The first configure downloads Slang, the DLSS SDK, OptiX headers, libjpeg-turbo and NASM (~10 minutes).
+
+param([switch]$Test)
 
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -27,6 +31,18 @@ if (-not (Test-Path (Join-Path $build 'CMakeCache.txt'))) {
   cmake -B $build -S $renderer -G 'Visual Studio 17 2022' -A x64 -DUSE_AGENTIC=OFF -DFV_DFORCE_GPU=ON
   if ($LASTEXITCODE -ne 0) { throw 'CMake configure failed' }
 }
+if ($Test) {
+  # BUILD_TESTING stays on in the cache once set; renderer:build still builds only the renderer
+  cmake -B $build -S $renderer -DBUILD_TESTING=ON
+  if ($LASTEXITCODE -ne 0) { throw 'CMake configure failed' }
+  Write-Host 'Building the unit tests'
+  cmake --build $build --config Release --parallel --target vk_gltf_renderer_tests vk_gltf_renderer_bsdf_tests
+  if ($LASTEXITCODE -ne 0) { throw 'Test build failed' }
+  ctest --test-dir $build -C Release --output-on-failure
+  if ($LASTEXITCODE -ne 0) { throw 'Unit tests failed' }
+  exit 0
+}
+
 Write-Host 'Building Release'
 cmake --build $build --config Release --parallel --target vk_gltf_renderer
 if ($LASTEXITCODE -ne 0) { throw 'Build failed' }

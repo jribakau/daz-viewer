@@ -15,7 +15,8 @@
     "samples": "node scripts/fetch-samples.mjs",
     "assets": "cargo run -q --manifest-path src-tauri/Cargo.toml --example assets --",
     "tauri": "tauri",
-    "renderer:build": "powershell -NoProfile -ExecutionPolicy Bypass -File native/setup.ps1"
+    "renderer:build": "powershell -NoProfile -ExecutionPolicy Bypass -File native/setup.ps1",
+    "renderer:test": "powershell -NoProfile -ExecutionPolicy Bypass -File native/setup.ps1 -Test"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",

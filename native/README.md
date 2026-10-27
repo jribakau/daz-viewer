@@ -12,6 +12,8 @@ pnpm renderer:build
 
 That runs `native/setup.ps1`. It checks out the `nvpro_core2` and `vk_gltf_renderer` submodules if they're missing (or clone this repo with `--recursive`) and builds `vk_gltf_renderer/_bin/Release/vk_gltf_renderer.exe`. It needs Git, CMake 3.22+, Visual Studio 2022 C++ build tools and the Vulkan SDK 1.4. The first configure downloads Slang, the DLSS SDK, OptiX headers, libjpeg-turbo and NASM (to build libjpeg-turbo's SIMD code) and takes about ten minutes.
 
+`pnpm renderer:test` builds the renderer's unit tests (the gtest suites; no GPU needed) in the same build tree and runs them with CTest.
+
 The app finds the executable by walking up from its working directory. Set `FIGURE_VIEWER_RTX` to point it somewhere else.
 
 ## How the app drives it

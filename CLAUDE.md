@@ -7,7 +7,8 @@ The renderer fork has its own guide: [native/vk_gltf_renderer/CLAUDE.md](native/
 The user checks the result by eye in the app. Agent-run QA used to take up to 90% of a small
 change's time, so it is not a default step.
 
-- **Do:** write and run unit tests (the renderer's gtest suite, vitest) for the code you change.
+- **Do:** write and run unit tests (the renderer's gtest suite with `pnpm renderer:test`, vitest)
+  for the code you change.
   Build what it touches: a renderer C++ or shader change ships only once the exe is relinked
   (`pnpm renderer:build`). Hand over saying exactly what to look at, and where.
 - **Not by default:** manual QA, meaning anything that checks the result by rendering or driving
