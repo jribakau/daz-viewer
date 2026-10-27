@@ -1427,8 +1427,12 @@ and P0b and P0c are each re-measured narrowly against it.
   3d580b7): a sync's images decoded in one `GpuBackend::createImages` batch, side by side on the
   worker pool, the host's prefetches claimed (`SceneVk::takePrefetchedFile`). Then (renderer
   84f8deb): texture-info spans per material slot (`MaterialCache::convertOne`), an edit uploading
-  its row and span only, the repack and the refusal with notices, I18 in the oracle. Next: the
-  bridge's texture edits (a bake adds a texture instead of a re-import) with worker decode, OMM,
+  its row and span only, the repack and the refusal with notices, I18 in the oracle. Then
+  (renderer 3a094a5): the bridge carries textures appended to the legacy model (a bake, including
+  the first onto an untextured model), extending the import's texture table; an image replaced, a
+  texture removed or a sampler edit still re-imports. Every FV texture add is a bake, and the bake
+  worker now prefetches its file, so the decode happens off the app thread and the sync claims it;
+  a renderer-owned decode worker for other incremental adds waits for P5's groups. Next: OMM,
   variants.*
 - **Tests:** `test_retained_textures`, `test_retained_materials` (spans, repack, the uint16 error),
   I18, a fake compiler showing a `VariantCompileJob` holds no reference to `Resources`.
