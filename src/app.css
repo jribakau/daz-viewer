@@ -63,6 +63,13 @@ body,
   background: var(--bg);
 }
 
+/* the type and text colour again on body, where controls inherit them: a host page's own reset
+   (an embedding, a demo) sets body's font and colour, which would otherwise win over :root's */
+body {
+  font: inherit;
+  color: var(--text);
+}
+
 button,
 select,
 input {
