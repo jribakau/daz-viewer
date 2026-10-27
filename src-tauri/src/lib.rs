@@ -473,9 +473,7 @@ pub fn run() {
                 Err(e) => eprintln!("texture server: {e}"),
             }
             #[cfg(windows)]
-            if viewport::enabled() {
-                viewport::setup(app.handle());
-            }
+            viewport::setup(app.handle());
             Ok(())
         })
         .register_asynchronous_uri_scheme_protocol("model", protocol::handle)
@@ -510,20 +508,18 @@ pub fn run() {
             native::native_status,
             native::native_stop,
             #[cfg(windows)]
-            viewport::spike_present_status,
+            viewport::viewport_status,
             #[cfg(windows)]
-            viewport::spike_present_layout,
+            viewport::viewport_attach,
             #[cfg(windows)]
-            viewport::spike_present_restart
+            viewport::viewport_layout,
+            #[cfg(windows)]
+            viewport::viewport_visible,
+            #[cfg(windows)]
+            viewport::viewport_detach
         ])
-        .build(tauri::generate_context!())
-        .expect("error while running tauri application")
-        .run(|_app, _event| {
-            #[cfg(windows)]
-            if let tauri::RunEvent::Exit = _event {
-                viewport::shutdown(_app);
-            }
-        });
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
 }
 
 #[cfg(test)]

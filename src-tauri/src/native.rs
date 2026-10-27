@@ -30,6 +30,19 @@ impl Native {
     pub fn running(&self) -> bool {
         self.0.lock().unwrap().as_mut().is_some_and(alive)
     }
+
+    /// `f` with the running renderer's port, token and process handle (held for the call), or None.
+    /// viewport.rs duplicates a composition surface handle into the process with it.
+    #[cfg(windows)]
+    pub fn with_session<R>(&self, f: impl FnOnce(u16, &str, *mut std::ffi::c_void) -> R) -> Option<R> {
+        use std::os::windows::io::AsRawHandle;
+        let mut guard = self.0.lock().unwrap();
+        let s = guard.as_mut()?;
+        if !alive(s) {
+            return None;
+        }
+        Some(f(s.port, &s.token, s.child.as_raw_handle()))
+    }
 }
 
 struct Session {
@@ -208,7 +221,11 @@ async fn stop_in_background(shared: Arc<Mutex<Option<Session>>>) {
 }
 
 #[tauri::command]
-pub async fn native_stop(native: State<'_, Native>) -> Result<(), String> {
+pub async fn native_stop(app: AppHandle, native: State<'_, Native>) -> Result<(), String> {
     stop_in_background(Arc::clone(&native.0)).await;
+    #[cfg(windows)]
+    crate::viewport::release(&app);
+    #[cfg(not(windows))]
+    let _ = app;
     Ok(())
 }

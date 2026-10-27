@@ -3,8 +3,12 @@
   // twice a second. Frames shown a second and frames dropped are counted here, from the stream's
   // totals; the input latency runs from an /input request's arrival to the encode of the first frame
   // drawn after it (the decode and display in this window add a few ms); CPU and GPU are the
-  // renderer's profiler sections, averaged over its recent frames.
+  // renderer's profiler sections, averaged over its recent frames. While the renderer presents
+  // natively (`presenting`) nothing is encoded: frames shown and dropped come from its /present.
   import { native } from '../lib/state/native.svelte'
+  import type { PresentStatus } from '../lib/native/presenter'
+
+  let { presenting = false }: { presenting?: boolean } = $props()
 
   interface Section {
     name: string
@@ -27,26 +31,34 @@
   }
 
   let stats = $state<Stats | null>(null)
+  let present = $state<PresentStatus | null>(null)
   let shownFps = $state(0)
   let droppedFps = $state(0)
 
   $effect(() => {
     if (!native.base) return
+    // read here, so the poll starts again when presenting starts or stops
+    const local = presenting
     let prev: { at: number; sent: number; dropped: number } | null = null
     let stopped = false
-    const poll = async () => {
-      const s: Stats | null = await fetch(native.url('/stats'))
+    const json = <T,>(path: string): Promise<T | null> =>
+      fetch(native.url(path))
         .then((r) => (r.ok ? r.json() : null))
         .catch(() => null)
+    const poll = async () => {
+      const [s, p] = await Promise.all([json<Stats>('/stats'), local ? json<PresentStatus>('/present') : null])
       if (stopped || !s) return
       const now = performance.now()
-      const dropped = s.replaced + s.skipped
+      // frames shown: presented natively, or sent down the stream
+      const sent = p ? p.presented : s.sent
+      const dropped = p ? p.dropped : s.replaced + s.skipped
       if (prev && now > prev.at) {
-        shownFps = ((s.sent - prev.sent) * 1000) / (now - prev.at)
+        shownFps = ((sent - prev.sent) * 1000) / (now - prev.at)
         droppedFps = ((dropped - prev.dropped) * 1000) / (now - prev.at)
       }
-      prev = { at: now, sent: s.sent, dropped }
+      prev = { at: now, sent, dropped }
       stats = s
+      present = p
     }
     void poll()
     const timer = setInterval(poll, 500)
@@ -69,11 +81,11 @@
     <div>
       {mode}{#if native.rtxPhase === 'refining'} · refining{:else if native.rtxPhase === 'done'} · refined{/if}
       · {stats.idle ? 'idle' : `${shownFps.toFixed(0)} fps`}{#if droppedFps >= 0.5} ({droppedFps.toFixed(0)} dropped/s){/if}
-      · {stats.width}×{stats.height}{#if triangles} · {triangles.toLocaleString()} tris{/if}
+      · {present ? present.width : stats.width}×{present ? present.height : stats.height}{#if triangles} · {triangles.toLocaleString()} tris{/if}
     </div>
     <div>
-      {#if frame}GPU {ms(frame.gpu)} ms · CPU {ms(frame.cpu)} ms · {/if}encode {ms(stats.encodeMs)} ms
-      · input → frame {stats.inputSamples ? `${stats.inputMs.toFixed(0)} ms (last ${stats.inputMsLast.toFixed(0)})` : '—'}
+      {#if frame}GPU {ms(frame.gpu)} ms · CPU {ms(frame.cpu)} ms · {/if}{#if present}presented natively{:else}encode {ms(stats.encodeMs)} ms
+      · input → frame {stats.inputSamples ? `${stats.inputMs.toFixed(0)} ms (last ${stats.inputMsLast.toFixed(0)})` : '—'}{/if}
     </div>
     {#if stats.profile?.gpuBudgetMB}
       <div>GPU memory {gb(stats.profile.gpuMemoryMB ?? 0)} / {gb(stats.profile.gpuBudgetMB)} GB</div>

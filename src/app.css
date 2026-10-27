@@ -63,7 +63,7 @@ body,
   background: var(--bg);
 }
 
-/* native presentation (roadmap item 1; the M0 spike): the frame is drawn under the webview, so the
+/* native presentation (lib/native/presenter.ts): the frame is drawn under the webview, so the
    page is transparent down to it; the window behind paints --bg elsewhere. Glass can't blur what
    isn't in the page, so it is nearly opaque instead */
 html.native-present,
