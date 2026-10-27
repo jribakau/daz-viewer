@@ -1423,9 +1423,13 @@ and P0b and P0c are each re-measured narrowly against it.
   one decode per image key (`rs::textureKeyOf`: file path, size and write time, or a hash of held
   bytes or pixels, and the colour space), shared across textures; the grace list under
   `textureGraceMB`, trimmed after each sync; the `RetainedSceneVk` kept across a cleanup that keeps
-  images (`Resources::retainedSpare`), so a recompose decodes only what is new. Next: decoding a
-  replace's images in parallel and claiming the host's prefetches, then spans, the bridge's texture
-  edits with worker decode, OMM, variants.*
+  images (`Resources::retainedSpare`), so a recompose decodes only what is new. Then (renderer
+  3d580b7): a sync's images decoded in one `GpuBackend::createImages` batch, side by side on the
+  worker pool, the host's prefetches claimed (`SceneVk::takePrefetchedFile`). Then (renderer
+  84f8deb): texture-info spans per material slot (`MaterialCache::convertOne`), an edit uploading
+  its row and span only, the repack and the refusal with notices, I18 in the oracle. Next: the
+  bridge's texture edits (a bake adds a texture instead of a re-import) with worker decode, OMM,
+  variants.*
 - **Tests:** `test_retained_textures`, `test_retained_materials` (spans, repack, the uint16 error),
   I18, a fake compiler showing a `VariantCompileJob` holds no reference to `Resources`.
 - **Measure** (asked for in one line, about 5 min *est.*): the variant hitch with `optimalShader` on
