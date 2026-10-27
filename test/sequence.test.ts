@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { clipTimes, frameFile, runSequence, sequencePlayback, turntableViews, type SequenceHost } from '../src/lib/sequence'
+import { clipTimes, currentClip, frameFile, runSequence, sequencePlayback, turntableViews, type SequenceHost } from '../src/lib/sequence'
 
 const close = (a: number[], b: number[]) => a.forEach((v, i) => expect(v).toBeCloseTo(b[i], 6))
 
@@ -74,5 +74,29 @@ describe('the sequence loop', () => {
     const abort = new AbortController()
     abort.abort()
     expect((await runSequence(3, host([]).h, (i) => `f${i}`, abort.signal)).saved).toBe(0)
+  })
+})
+
+describe('the current clip', () => {
+  const clips = { '3': { name: 'walk', duration: 2, order: 1 }, '7': { name: 'idle', duration: 5, order: 0 } }
+
+  it('is the clip the topic names', () => {
+    expect(currentClip({ clips, current: 3 })?.name).toBe('walk')
+    expect(currentClip({ clips, current: 7 })?.name).toBe('idle')
+  })
+
+  it('is the first in display order when the topic names none or one that is gone', () => {
+    // ids are not places in the list: clip 0 need not exist
+    expect(currentClip({ clips })?.name).toBe('idle')
+    expect(currentClip({ clips, current: null })?.name).toBe('idle')
+    expect(currentClip({ clips, current: 0 })?.name).toBe('idle')
+    expect(currentClip({ clips, current: 12 })?.name).toBe('idle')
+  })
+
+  it('falls back to the lowest id without an order, and is null without clips', () => {
+    expect(currentClip({ clips: { '5': { duration: 1 }, '2': { duration: 9 } } })?.duration).toBe(9)
+    expect(currentClip({ clips: {} })).toBeNull()
+    expect(currentClip({ current: 0 })).toBeNull()
+    expect(currentClip(undefined)).toBeNull()
   })
 })

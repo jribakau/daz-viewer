@@ -4,7 +4,7 @@
   import { native } from '../lib/state/native.svelte'
   import type { ExportImageSettings } from '../lib/ipc'
   import { exportModel, exportNativeImage, exportSequence, type SequenceKind } from '../lib/actions'
-  import { clipTimes } from '../lib/sequence'
+  import { clipTimes, currentClip, type ClipsTopic } from '../lib/sequence'
   import { trapFocus } from '../lib/trapFocus'
   import Icon from './ui/Icon.svelte'
 
@@ -48,8 +48,8 @@
   const CLIP_FPS = [12, 24, 30]
   // a turntable orbits the free view; a camera being looked through has its own place
   const lookingThrough = $derived(!!native.viewCamera)
-  const anim = $derived(native.topics.animation as { clips?: Record<string, { name: string; duration: number }>; current?: number } | undefined)
-  const clip = $derived(anim?.clips?.[String(anim?.current ?? 0)] ?? null)
+  const anim = $derived(native.topics.animation as ClipsTopic<{ name: string; duration: number }> | undefined)
+  const clip = $derived(currentClip(anim))
   const sequenceFrames = $derived(what === 'turntable' ? turnFrames : what === 'clip' ? clipTimes(clip?.duration ?? 0, clipFps).length : 1)
 
   let running = $state(false)

@@ -22,6 +22,25 @@ export function turntableViews(view: View, frames: number): View[] {
   })
 }
 
+/** The animation topic as far as the current clip goes: clips by id, with their display order, and the current id. */
+export interface ClipsTopic<C> {
+  clips?: Record<string, C & { order?: number }>
+  current?: number | null
+}
+
+/**
+ * The clip the animation topic calls current. A clip id is a name, not a place in the list (ids
+ * may not start at 0, and need not run on), so when the topic names none, or one that is gone, the
+ * first clip in display order stands in, as the Animation panel lists them. Null without clips.
+ */
+export function currentClip<C>(anim: ClipsTopic<C> | null | undefined): C | null {
+  const clips = anim?.clips
+  if (!clips) return null
+  if (anim.current != null && clips[String(anim.current)]) return clips[String(anim.current)]
+  const first = Object.entries(clips).sort(([a, x], [b, y]) => (x.order ?? Number(a)) - (y.order ?? Number(b)) || Number(a) - Number(b))[0]
+  return first ? first[1] : null
+}
+
 /** A clip's frame times at `fps`, evenly spaced from its start, its end left out (a loop's last frame is its first). */
 export function clipTimes(duration: number, fps: number): number[] {
   const n = Math.max(1, Math.round(Math.max(0, duration) * Math.max(1, fps)))

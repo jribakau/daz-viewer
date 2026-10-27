@@ -1022,7 +1022,8 @@ event API; `Figure::Changes` stays `{nodes, meshes, rebound}`.
 2. Two callers read `anim?.clips?.[String(anim.current ?? 0)]`: `src/lib/actions.ts:exportSequence`
    and `src/components/ExportDialog.svelte`. With ids that are never reused, clip `0` may not exist.
    Both move to a shared `currentClip(anim)` helper that falls back to the first clip by `order`,
-   with vitest cases for both callers. The renderer publishes `current: null` when there are no
+   with vitest cases for both callers. *Done 2026-10-27, ahead of protocol 9 (it changes nothing
+   while ids are composed indices): `src/lib/sequence.ts:currentClip`, `test/sequence.test.ts`.* The renderer publishes `current: null` when there are no
    clips (today `ctrl.currentAnimation`, 0 by default).
 3. `scripts/baseline-report.py` and `baseline-gate.py`: new keys (see "Measurements"), in the same
    change as the renderer scopes.

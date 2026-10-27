@@ -11,7 +11,7 @@ import { inTauri, FolderSource, listDir, splitPath, extOf, samplesDir, assetsDir
 import { parseScene, SCENE_EXTENSION } from './scene/sceneFile'
 import { nativeScene, applyNativeScene, OpenTimes } from './native/scene'
 import { stillDone, waitForStill, type RtxStatus } from './native/rtx'
-import { clipTimes, frameFile, runSequence, sequencePlayback, turntableViews, type SequenceResult, type V3, type View } from './sequence'
+import { clipTimes, currentClip, frameFile, runSequence, sequencePlayback, turntableViews, type ClipsTopic, type SequenceResult, type V3, type View } from './sequence'
 
 /** What the renderer opens: DAZ files, glTF and OBJ models. */
 export const MODEL_EXTENSIONS = ['duf', 'dsf', 'gltf', 'glb', 'obj']
@@ -470,8 +470,8 @@ export async function exportSequence(
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
   const cam = native.topics.camera as { position?: V3; target?: V3; up?: V3 } | undefined
   const view: View = { position: cam?.position ?? [0, 1, 3], target: cam?.target ?? [0, 1, 0], up: cam?.up ?? [0, 1, 0] }
-  const anim = native.topics.animation as { clips?: Record<string, { duration: number }>; current?: number; time?: number; playing?: boolean } | undefined
-  const clip = anim?.clips?.[String(anim.current ?? 0)]
+  const anim = native.topics.animation as (ClipsTopic<{ duration: number }> & { time?: number; playing?: boolean }) | undefined
+  const clip = currentClip(anim)
   const views = opts.kind === 'turntable' ? turntableViews(view, opts.frames) : []
   const times = opts.kind === 'clip' ? clipTimes(clip?.duration ?? 0, opts.fps) : []
   const count = opts.kind === 'turntable' ? views.length : times.length
