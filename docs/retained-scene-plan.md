@@ -1357,7 +1357,16 @@ and P0b and P0c are each re-measured narrowly against it.
     unfenced BLAS work, and uploads or builds left unfenced for the frame; that found the residency's
     refits running with no barriers, now fixed. The importer resolves image URIs
     (`ImportOptions::imageSearchPaths`). Compaction and the deform passes stay unimplemented on the
-    backend (P7, P3b). Next: increment 4, the `sceneBackend` setting that makes it reachable.*
+    backend (P7, P3b). Then (renderer 8c42bd6, 0a4c94b): `chooseSceneBackend` /
+    `retainedCannotTake` and `LegacyDirtyBridge` (`scene_coexistence`, with the bridge oracle), and
+    the wiring: `sceneBackend` and `blasScratchBudgetMB`, `createRetainedScene` in place of
+    `createVulkanScene` at `loadModel`, `syncRetainedScene` in place of the legacy per-frame paths,
+    `gpuView()` over the retained scene, the mcp_scene edit refusal, the bitmask's idle wait gone,
+    FvHost's recompose on a switch, and the D10 docs. Each retained `loadModel` makes a new
+    backend (so no texture reuse across composes yet). Still open in P3a1: the legacy-accessor
+    debug check, `GPU BLAS build` / `GPU TLAS build` sections for retained, the emissive debounce,
+    IES, `residencyMinInstances`, and the measurements below. The hole skip in
+    `update_render_instances` is not needed while retained runs no GPU transform pass.*
   - `finalizeSceneSetup` split into "scene replaced" and "content changed" hooks. In a retained
     session `loadModel` builds only the CPU `nvvkgltf::Scene`; no legacy GPU object is created, and
     the legacy per-frame GPU paths are bypassed (see "Coexistence").
