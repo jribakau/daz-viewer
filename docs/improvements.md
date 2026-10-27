@@ -211,7 +211,7 @@ first trial after a long still 260 ms (see the entry below).
   renderer update now costs about 24 s of frozen views before the cache is warm. The merge also
   brought `logPipelineStatistics` (register and spill counts per stage, in the log): the first
   number to look at in phase 5.
-- **Headless builds the whole ImGui UI every frame** — S–M. *Checked:* `renderUI()` runs unless
+- **Headless builds the whole ImGui UI every frame** — S–M. **Done 2026-10-27 for stream hosts** (renderer ba25d79: `setStreamHost` skips `renderUI`, keeping the camera step; the selection callback is installed in `onAttach`). The saving is not measured yet. *Checked:* `renderUI()` runs unless
   benchmarking. Estimated 0.5–3 ms of CPU per frame. First move the state wiring that lives in
   `renderUI` (the selection callback, `m_agentic.tick()`).
   *Checked 2026-10-24:* the early return in `onUIRender` must keep `m_cameraManip->updateAnim()`
