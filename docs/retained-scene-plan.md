@@ -1371,9 +1371,12 @@ and P0b and P0c are each re-measured narrowly against it.
     `KHR_interactivity` steps are skipped in a retained session); the emissive debounce (an
     emitter's vertex writes mark the table stale, one rebuild `emissiveSettleFrames` = 8 frames
     after they stop, under the `emissive rebuild` summary line; I6 skips while it settles);
-    `residencyMinInstances`, filtered. Still open in P3a1: IES, and the measurements below. The
-    hole skip in `update_render_instances` is not needed while retained runs no GPU transform
-    pass.*
+    `residencyMinInstances`, filtered. Then (renderer 08eaac8): IES, the store holding the profiles
+    (file and samples, append-only) and an IES node's light as a `LightRecord` with `ies`, standing
+    alone as legacy draws it; profile loading (`nvvkgltf::loadIesProfiles`) and the light row
+    (`packIesLight`) shared with legacy, the bridge carrying the node's multiplier and colour, the
+    export writing `EXT_lights_ies` back. Still open in P3a1: the measurements below. The hole skip
+    in `update_render_instances` is not needed while retained runs no GPU transform pass.*
   - `finalizeSceneSetup` split into "scene replaced" and "content changed" hooks. In a retained
     session `loadModel` builds only the CPU `nvvkgltf::Scene`; no legacy GPU object is created, and
     the legacy per-frame GPU paths are bypassed (see "Coexistence").
