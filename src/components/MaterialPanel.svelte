@@ -31,6 +31,8 @@
     surface?: string
   }
 
+  // the shader a surface's values came from (fv_materials.cpp shaderName); the last three are 3Delight's, translated
+  const SHADERS: Record<string, string> = { iray: 'Iray Uber', pbrskin: 'PBRSkin', dazdefault: 'DAZ Default (3Delight)', ubersurface: 'UberSurface (3Delight)', aoa: 'AoA Subsurface (3Delight)' }
   const prop = $derived(native.activeProp)
   const topic = $derived(native.propTopic<MaterialsTopic>('materials/', prop?.id ?? null))
   const items = $derived((topic?.items ?? {}) as Record<string, MaterialItem>)
@@ -164,7 +166,7 @@
     {#if !current}
       <p class="hint">Or click {prop.name} in the viewport: the surface under the pointer is picked.</p>
     {:else}
-      <p class="hint">{current.kind} · {current.shader === 'pbrskin' ? 'PBRSkin' : current.shader === 'iray' ? 'Iray Uber' : 'legacy shader'}</p>
+      <p class="hint">{current.kind} · {SHADERS[current.shader] ?? 'legacy shader'}</p>
       {#if current.eye?.iris && current.eye.sclera}
         <p class="hint">The iris and the white of this eye are one surface: Base color below tints both. The Eyes section above colours them apart.</p>
       {/if}
