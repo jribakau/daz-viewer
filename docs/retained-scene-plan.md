@@ -1442,7 +1442,21 @@ and P0b and P0c are each re-measured narrowly against it.
   after the last BLAS that links it. Each `VulkanGpuBackend` BLAS keeps its link at a stable
   address. `hasOpacityMicromaps()` counts the prims that link one, and I21 is in the oracle. `auto`
   no longer falls back for OMM. A first micromap still compiles its variant on the render thread,
-  as legacy does. Next: variants.*
+  as legacy does. Then (renderer a886a41): on retained, the optimal build's feature set comes
+  from the store's refcounted features (materials bound to live instances), grown only until the
+  next scene replace. The residency takes the live variant's features
+  (`Residency::setShaderFeatures`): a material edit needing a feature the variant lacks is held,
+  its slot keeping its row (through a repack too), until a sync whose variant has the feature.
+  Then (renderer 805af88): the `VariantCompileJob`. When the wanted variant only adds scene
+  features and nothing drawn needs them (`SceneGpuView::variantMayBuildOffFrame`), the live variant
+  or a cached one standing in keeps drawing while a worker builds the wanted one. The job is an
+  immutable snapshot built on a Slang compiler of its own (`VariantJobs`, tested with a fake
+  compiler). At frame top the result enters the variant cache with its SBT and the cached swap
+  takes it, with no queue wait; with DLSS on, the other DLSS state's variant builds next. A failed
+  job, a setting change and a scene replace's variant still compile before the frame. Every
+  composition is a scene replace until P5, so in P3a2 only a carried material edit (a Material
+  panel change that adds transmission or volume, say) with the optimal shader on takes this path.
+  The P3a2 work is done; the measure and the by-eye checks remain.*
 - **Tests:** `test_retained_textures`, `test_retained_materials` (spans, repack, the uint16 error),
   I18, a fake compiler showing a `VariantCompileJob` holds no reference to `Resources`.
 - **Measure** (asked for in one line, about 5 min *est.*): the variant hitch with `optimalShader` on
@@ -1650,7 +1664,7 @@ it came back. **Defer** = a marker stays and it is off item 2's path.
 | B47 | The light-count change path pushes render-light indices into a glTF-index set (harmless) | `parseScene` (critic (2)) | Absorb | — |
 | B48 | `walkThroughMaterials` counts a taken-off item's meshes as bounding | figure_wardrobe.cpp | **Done 2026-10-27** (renderer 8215823). **Fix first P0c**, in the lowering helper | Box Figure take-off test |
 | B49 | Every geometry stream and index buffer staged in one unchunked append (> 256 MiB asserts) | `createVertexBuffers`, `updateAttributeBuffer` | **Done 2026-10-27** (renderer 01bb3ce: scene-sized appends through `appendBufferChunked`). **Fix first P0c** (`appendBufferChunked`, through a chunk planner over `CmdUploaderInterface`); absorbed | chunk-planner test (fake uploader) |
-| B50 | `PathTracer::prepareFrame` idle-waits and compiles synchronously, headless, on a variant miss mid-session | renderer_pathtracer.cpp | Absorb: P3a2 for incremental edits (the `VariantCompileJob`, D15), P5 for structural ones; a scene replace keeps today's path through P4 | variant-hitch timer; fake-compiler test |
+| B50 | `PathTracer::prepareFrame` idle-waits and compiles synchronously, headless, on a variant miss mid-session | renderer_pathtracer.cpp | Absorb: P3a2 for incremental edits (the `VariantCompileJob`, D15), P5 for structural ones; a scene replace keeps today's path through P4. **Incremental edits done 2026-10-27** (renderer 805af88) | variant-hitch timer; `test_variant_compile_job` |
 | B51 | Cooked-texture eviction makes `ReuseKey` miss after an undo or re-wear | `TexCache::evict` | Accept (costs a decode); D9 open question | — |
 | B52 | `pPrimitive` raw pointers dangle if `model.meshes` grows without a re-parse | `RenderPrimitive` | Defer (legacy only; the importer holds none) | — |
 | B53 | The headless loop never drains the deferred-free queue: every `submitResourceFree` closure in a stream session waits for exit | `nvapp::Application::headlessRun` (nvpro_core2) | **Done 2026-10-27** (nvpro_core2 10fc20f; compile-checked, not run). **Fix first P0b** (D22): `freeResourcesQueue()` after `waitForFrameCompletion()`; offered upstream | debug drain counter; scene memory over ten wears; the fake's frame clock (I5, I16) |
