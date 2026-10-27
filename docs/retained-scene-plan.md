@@ -235,7 +235,7 @@ only after recording.
   `src/fv_*`, `figure/`. The retained scene is not glTF, so it does not take the `gltf_scene_*`
   prefix. Names: `src/scene_retained*` (the store), `src/scene_import_gltf.*` (the importer),
   `src/scene_residency*.{hpp,cpp}` (Vulkan-free planning) and `src/scene_residency_vk.*`
-  (`RetainedSceneVk`, `RetainedSceneRtx`, `VulkanGpuBackend`), `figure/feed/` (the figure-side half
+  (`RetainedSceneVk`, `VulkanGpuBackend`), `figure/feed/` (the figure-side half
   of the feed), `src/fv_figure_feed.*`, `src/fv_scene_map.*`. D1 also adds the scene-upload shaders
   (`update_render_instances.comp.slang`, `snapshot_prev_transforms.comp.slang`,
   `skinning.comp.slang`, `morph.comp.slang`, `world_matrix_io.h.slang`, `gltf_scene_io.h.slang`) to
@@ -1334,8 +1334,8 @@ and P0b and P0c are each re-measured narrowly against it.
 
 - **Work:**
   - The planning logic in `src/scene_residency.cpp` (Vulkan-free, in `TEST_SOURCES`), observed by
-    `ResidencyOracle`; `RetainedSceneVk` and `RetainedSceneRtx` (`src/scene_residency_vk.*`) only bind
-    it to `VulkanGpuBackend` and implement `SceneGpuView`. Per-stream buffers, capacity-sized slot
+    `ResidencyOracle`; `RetainedSceneVk` (`src/scene_residency_vk.*`) only binds it to
+    `VulkanGpuBackend` and implements `SceneGpuView`. Per-stream buffers, capacity-sized slot
     buffers with holes, the shader's hole skip (`kInvalidRenderNodeMapping`), pending instances,
     materials and their textures created at scene replace, lights, IES, the emissive table,
     `GltfScene`, BLAS per prim in the frame command buffer over the bounded scratch
@@ -1350,8 +1350,14 @@ and P0b and P0c are each re-measured narrowly against it.
     tables converted whole through `MaterialCache::append`, TLAS flags and masks, the raster lists,
     lights in document order and the emissive table, with I4, I6 and the lists in the oracle. The
     emissive rebuild is not debounced yet; IES on retained is not done (the store carries no
-    `EXT_lights_ies`). Next: the Vulkan binding. The BLAS scratch batches (I8) belong to
-    `VulkanGpuBackend`, behind `buildBlas`.*
+    `EXT_lights_ies`). Then (renderer 4518ee8): `VulkanGpuBackend` (BLAS builds queued into scratch
+    batches under `blasScratchBudgetMB`, I8, planned in `scene_residency_vk_util` and unit-tested)
+    and `RetainedSceneVk`, one class for the raster and RTX halves since the view needs both;
+    neither is reachable yet. The fake now flags a build over unfenced uploads, a TLAS build over
+    unfenced BLAS work, and uploads or builds left unfenced for the frame; that found the residency's
+    refits running with no barriers, now fixed. The importer resolves image URIs
+    (`ImportOptions::imageSearchPaths`). Compaction and the deform passes stay unimplemented on the
+    backend (P7, P3b). Next: increment 4, the `sceneBackend` setting that makes it reachable.*
   - `finalizeSceneSetup` split into "scene replaced" and "content changed" hooks. In a retained
     session `loadModel` builds only the CPU `nvvkgltf::Scene`; no legacy GPU object is created, and
     the legacy per-frame GPU paths are bypassed (see "Coexistence").
@@ -1921,7 +1927,7 @@ duplication; texture streaming; Poser Generation 4 figures; items 1, 5, 8, 9, 10
 | **7. Importers in their own process** | `ImportPackage` is plain data (streams, glTF material JSON, texture keys, skins, clips, node template, source tables), serialisable across a process boundary; the glTF importer is its first producer |
 | **10. Texture residency under a VRAM budget** | `TextureStore` owns refcounted slots, the grace list and an LRU; materials reference slots, so an image can change under a stable descriptor slot as mips stream; a per-slot `minLod` is the next field |
 | **11. Timeline** | Stable `ClipId`s with owner tags; a `ClipPlayer` per clip writing entity TRS; per-prop playback is a small step |
-| **12. Geometry at scale** | Persistent instance slots, allocated in per-prop ranges where `IDPool` allows; TLAS row ops carry the owner prop as a partition id; the TLAS builder sits behind `RetainedSceneRtx`, so a partitioned builder can replace it on NVIDIA |
+| **12. Geometry at scale** | Persistent instance slots, allocated in per-prop ranges where `IDPool` allows; TLAS row ops carry the owner prop as a partition id; the TLAS builder sits behind `VulkanGpuBackend::buildTlas`, so a partitioned builder can replace it on NVIDIA |
 
 ---
 
