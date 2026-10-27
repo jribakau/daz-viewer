@@ -197,7 +197,7 @@
           <button class="ghost icon eye" onclick={() => show(w.id, !w.item.visible)} title={w.item.visible ? 'Hide' : 'Show'} aria-label={w.item.visible ? `Hide ${w.item.label}` : `Show ${w.item.label}`} aria-pressed={!w.item.visible}>
             <Icon name={w.item.visible ? 'eye' : 'eye-off'} size={14} />
           </button>
-          <span class="name" title={w.item.rel || 'From the scene file'}>{w.item.label}<small class="muted"> {w.item.kind}</small></span>
+          <span class="name" title={w.item.rel || 'From the scene file'}>{w.item.label}<small class="muted">{w.item.kind}</small></span>
           {#if w.item.cloth?.able}
             {#if w.item.cloth.on}
               <input
@@ -380,6 +380,10 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .worn .name small {
+    margin-left: 6px;
   }
 
   .worn .cloth {

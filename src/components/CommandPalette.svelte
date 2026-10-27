@@ -235,6 +235,11 @@
     font-size: 11px;
   }
 
+  .foot > span:first-child {
+    flex: none;
+    white-space: nowrap;
+  }
+
   .foot kbd {
     margin-right: 2px;
   }

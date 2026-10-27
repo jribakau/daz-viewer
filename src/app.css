@@ -242,7 +242,14 @@ input[type='range'] {
 input[type='range']::-webkit-slider-runnable-track {
   height: 4px;
   border-radius: 2px;
-  background: linear-gradient(to right, var(--accent-2) var(--fill), var(--line-2) var(--fill));
+  /* filled from --from (0%, or where 0 is on a range through it) to --fill */
+  background: linear-gradient(
+    to right,
+    var(--line-2) var(--from, 0%),
+    var(--accent-2) var(--from, 0%),
+    var(--accent-2) var(--fill),
+    var(--line-2) var(--fill)
+  );
 }
 
 input[type='range']::-webkit-slider-thumb {

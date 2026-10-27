@@ -31,10 +31,14 @@
   const shown = $derived(`${value.toFixed(digits)}${unit}`)
 
   const clamp = (v: number) => Math.min(max, Math.max(min, v))
-  // how far along its track the value is, for the filled part (app.css): the value dragged to, until
-  // the caller's comes back (a value the renderer takes arrives a frame or more later)
+  // the filled part of the track (app.css): from the start, or from 0 on a range through it (a morph
+  // dial, a rotation), to the value dragged to until the caller's comes back (a value the renderer
+  // takes arrives a frame or more later)
   let dragged = $derived(value)
-  const fill = $derived(max > min ? `${((clamp(dragged) - min) / (max - min)) * 100}%` : '0%')
+  const at = (v: number) => (max > min ? ((clamp(v) - min) / (max - min)) * 100 : 0)
+  const zero = $derived(min < 0 && max > 0 ? at(0) : 0)
+  const from = $derived(`${Math.min(zero, at(dragged))}%`)
+  const fill = $derived(`${Math.max(zero, at(dragged))}%`)
 
   // a typed value outside the range is limited to it, and the field says so for a moment
   let notice = $state<string | null>(null)
@@ -107,6 +111,7 @@
     {step}
     {value}
     {disabled}
+    style:--from={from}
     style:--fill={fill}
     oninput={(e) => {
       dragged = +e.currentTarget.value
