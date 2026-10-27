@@ -1070,6 +1070,8 @@ and P0b and P0c are each re-measured narrowly against it.
     TLAS build in `GltfRenderer::buildAccelerationStructures`' transient command buffers, read back in
     the `TimelinePipeline` completion callback, reported as `GPU BLAS build` and `GPU TLAS build`
     (see "The GPU cost of the wear frame"; profiler frame sections can't see one-shot work).
+    *Done 2026-10-27 (renderer fc7a201), to three decimals; baseline-report reads them as
+    `gpuBlasMs` / `gpuTlasMs`.*
   - A profiler frame section `TLAS build` around `SceneRtx::rebuildTopLevelAS` and
     `SceneRtx::cmdUpdateTlasFromInstanceBuffer`; it and `GPU transform + TLAS update` join
     `pipeline-baseline.py`'s `RASTER_DRAG_TIMERS` / `RTX_DRAG_TIMERS`, and a prop drag joins its
@@ -1550,7 +1552,7 @@ it came back. **Defer** = a marker stays and it is off item 2's path.
 | B42 | Doc drift: improvements.md ("`wear` ends in `rebuildScene`"; tangents said to be appended to `buffers[0]`, when `createMissingTangentsForModel` makes one buffer named "tangents" for the whole model with one `TANGENT` accessor per vertex-set group; "TLAS updated rather than rebuilt: fine"); RENDERING_ARCHITECTURE.md (mask, `primitivesChanged` attribution, "one sync path", missing host API, `m_uniquePrimitiveIndex`, "1–5 ms"); tests/README.md gaps; `parseScene`'s "first camera" comment; the `selectSceneNodeFromScript` comment | docs, comments | **Partly done 2026-10-27** (renderer b704da7: RENDERING_ARCHITECTURE.md, the camera comment; app 2026-10-27: improvements.md). **Fix P0c** (the comment in P0b, with the gate) | — |
 | B43 | `SceneEditor::addNode` without topological levels; `rebuildRenderNodesAndLights` touches primitives; `AnimationPointerSystem` shadow overwrites host edits; `createSceneFromDescriptor` skips `finalizeSceneSetup` resets; `sceneGeneration` not bumped on append | frozen editor | Defer; `// TODO:` markers | — |
 | B44 | TLAS updated against NVIDIA guidance | `rebuildTopLevelAS`, `cmdUpdateTlasFromInstanceBuffer` | **Fix first P0c**, measured | `TLAS build` frame section on a dial, a bone and a prop drag; I20 for the `update` fallback |
-| B45 | GPU AS build time outside every scope | `onRender` drain | **Done 2026-10-27 for the drain** (renderer a5bdc3c: `drain load pipeline`; baseline-report `gpuBuildWaitMs`); GPU timestamp lines still open. **Fix first P0a** | `drain load pipeline` scope, `GPU BLAS build` / `GPU TLAS build` lines |
+| B45 | GPU AS build time outside every scope | `onRender` drain | **Done 2026-10-27** (renderer a5bdc3c: `drain load pipeline`; baseline-report `gpuBuildWaitMs`. Renderer fc7a201: `GPU BLAS build` / `GPU TLAS build` from timestamps in `buildAccelerationStructures`' command buffers, read in their completion callbacks; children of the drain in an automated run, baseline-report `gpuBlasMs` / `gpuTlasMs`). **Fix first P0a** | `drain load pipeline` scope, `GPU BLAS build` / `GPU TLAS build` lines |
 | B46 | `wearBase` hop waits for the previous compose (20–100 ms) | pipeline-roadmap §7 | Absorb P5 | wear summary |
 | B47 | The light-count change path pushes render-light indices into a glTF-index set (harmless) | `parseScene` (critic (2)) | Absorb | — |
 | B48 | `walkThroughMaterials` counts a taken-off item's meshes as bounding | figure_wardrobe.cpp | **Done 2026-10-27** (renderer 8215823). **Fix first P0c**, in the lowering helper | Box Figure take-off test |
@@ -1740,7 +1742,8 @@ figures) shows the multi-figure saving; the owner provides or approves one (D18)
   block as `residencyMs`. `scope_blocks` hands a depth-0 line every pending indented line, so these
   render-thread blocks would swallow the children of a wear still running on a worker (bindToSurface,
   strand directions, parse), the trap its `commitWear` / `wearBase copy` special case exists for.
-  Both join that special case with their own named child set (empty for the drain).
+  Both join that special case with their own named child set (the drain's is `GPU BLAS build` and
+  `GPU TLAS build`; done for the drain).
 - The `textures:` stats line is emitted inside `createVulkanScene`, under `compose`. Once the texture
   store decodes in the sync, the line is emitted from the structural apply inside the `compose` scope
   with counts handed back by `TextureStore`, so `load_metrics` keeps finding it (or it reads it from

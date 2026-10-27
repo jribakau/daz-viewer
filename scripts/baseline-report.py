@@ -67,6 +67,8 @@ PARSE_RE = re.compile(r"^parse \d+ MB$")
 CACHED_RE = re.compile(r"^cached \d+ MB$")  # read from the parsed-file cache instead
 WEAR_SLUGS = [("SITB", "outfit"), ("Bob Hair", "hair")]  # the harness scene's wears; the rest sum under "addons"
 COMMIT_CHILDREN = {"other dials", "followers and own morphs", "flush", "list own morphs", "addFollower", "adjustment dials"}
+# the GPU times of a load's BLAS and TLAS builds, read back inside the render thread's drain
+DRAIN_CHILDREN = {"GPU BLAS build", "GPU TLAS build"}
 
 
 def scope_blocks(lines):
@@ -88,9 +90,10 @@ def scope_blocks(lines):
         if depth == 0:
             # depth is per thread: the render thread's commitWear prints at depth 0 in the middle of the
             # worker's wear, so it takes only its own children and leaves the worker's for the wear line
-            if name.startswith(("commitWear ", "wearBase copy")):
-                mine = [c for c in pending if c[1] in COMMIT_CHILDREN]
-                pending = [c for c in pending if c[1] not in COMMIT_CHILDREN]
+            own = COMMIT_CHILDREN if name.startswith(("commitWear ", "wearBase copy")) else DRAIN_CHILDREN if name == "drain load pipeline" else None
+            if own is not None:
+                mine = [c for c in pending if c[1] in own]
+                pending = [c for c in pending if c[1] not in own]
                 blocks.append({"name": name, "ms": ms, "children": mine})
                 continue
             blocks.append({"name": name, "ms": ms, "children": pending})
@@ -114,15 +117,23 @@ def load_metrics(blocks):
         if v is not None:
             d[key] = d.get(key, 0.0) + v
 
-    def gpu_wait(j):
+    def drain_after(j):
         """The renderer's wait for the GPU work the compose at block j enqueued ("drain load pipeline",
         a depth-0 scope of its own on the frame that composed), before the next compose."""
         for b in blocks[j + 1:]:
             if b["name"].startswith("compose "):
                 return None
             if b["name"] == "drain load pipeline":
-                return b["ms"]
+                return b
         return None
+
+    def add_gpu_builds(d, j):
+        """The drain after the compose at block j, and the GPU's own time on its BLAS and TLAS builds."""
+        drain = drain_after(j)
+        if drain:
+            add(d, "gpuBuildWaitMs", drain["ms"])
+            add(d, "gpuBlasMs", child(drain, "GPU BLAS build"))
+            add(d, "gpuTlasMs", child(drain, "GPU TLAS build"))
 
     out = {}
     wears = [(i, b) for i, b in enumerate(blocks) if b["name"].startswith("wear ") and not b["name"].startswith("wear summary")]
@@ -147,7 +158,7 @@ def load_metrics(blocks):
         if nxt and not any(i < k < nxt[0] for k in wear_index):
             c = nxt[1]
             add(d, "composeMs", c["ms"])
-            add(d, "gpuBuildWaitMs", gpu_wait(nxt[0]))
+            add_gpu_builds(d, nxt[0])
             for key, name in (("buildWaitMs", "buildGltf wait"), ("mergeMs", "merge"), ("loadModelMs", "loadModel"), ("tangentsMs", "tangents"),
                               ("blasMs", "BLAS record"), ("tlasMs", "TLAS record"), ("attachMs", "attach"), ("parseSceneMs", "parseScene")):
                 add(d, key, child(c, name))
@@ -169,7 +180,7 @@ def load_metrics(blocks):
         if first:
             j, first = first
             out["figure"]["composeMs"] = first["ms"]
-            out["figure"]["gpuBuildWaitMs"] = gpu_wait(j)
+            add_gpu_builds(out["figure"], j)
             out["figure"]["loadModelMs"] = child(first, "loadModel")
             out["figure"]["tangentsMs"] = child(first, "tangents")
     return out
@@ -362,6 +373,7 @@ METRICS = [
           ("renderThreadMs", "render thread (wearBase + commit + compose)", "ms", False, 0),
           ("wearBaseMs", "wearBase hop", "ms", False, 0), ("commitMs", "commit", "ms", False, 0), ("followersMs", "followers and own morphs", "ms", False, 0),
           ("composeMs", "compose", "ms", False, 0), ("gpuBuildWaitMs", "GPU builds after the compose (drain load pipeline)", "ms", False, 0),
+          ("gpuBlasMs", "GPU BLAS build", "ms", False, 1), ("gpuTlasMs", "GPU TLAS build", "ms", False, 2),
           ("buildWaitMs", "compose: buildGltf wait", "ms", False, 0), ("mergeMs", "compose: merge", "ms", False, 0),
           ("loadModelMs", "compose: loadModel", "ms", False, 0), ("parseSceneMs", "loadModel: parseScene", "ms", False, 0), ("tangentsMs", "loadModel: tangents", "ms", False, 0),
           ("blasMs", "loadModel: BLAS record", "ms", False, 0), ("tlasMs", "loadModel: TLAS record", "ms", False, 0), ("attachMs", "compose: attach", "ms", False, 0),
@@ -376,6 +388,8 @@ METRICS = [
     ("load.figure.characterDialsMs", "Load", "Figure load: character dials", "ms", False, lambda r, fv: g(fv, "load", "figure", "characterDialsMs"), 0),
     ("load.figure.composeMs", "Load", "Figure's first compose", "ms", False, lambda r, fv: g(fv, "load", "figure", "composeMs"), 0),
     ("load.figure.gpuBuildWaitMs", "Load", "Figure's first compose: GPU builds after it", "ms", False, lambda r, fv: g(fv, "load", "figure", "gpuBuildWaitMs"), 0),
+    ("load.figure.gpuBlasMs", "Load", "Figure's first compose: GPU BLAS build", "ms", False, lambda r, fv: g(fv, "load", "figure", "gpuBlasMs"), 1),
+    ("load.figure.gpuTlasMs", "Load", "Figure's first compose: GPU TLAS build", "ms", False, lambda r, fv: g(fv, "load", "figure", "gpuTlasMs"), 2),
     ("load.figure.tangentsMs", "Load", "Figure's first compose: tangents", "ms", False, lambda r, fv: g(fv, "load", "figure", "tangentsMs"), 0),
     ("load.figureS", "Load", "Figure load (harness)", "s", False, lambda r, fv: g(r, "scene", "loadFigureS"), 2),
     ("load.withAddOnsS", "Load", "Figure with its add-ons", "s", False, lambda r, fv: g(r, "scene", "loadWithAddOnsS"), 2),
