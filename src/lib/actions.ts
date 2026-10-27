@@ -148,6 +148,8 @@ export function assetsChanged() {
 export interface OpenOptions {
   /** Add a wearable to the scene as a prop of its own instead of putting it on the figure. */
   asProp?: boolean
+  /** Material presets a 3Delight-era wearable may take as it goes on: the renderer picks the installed Iray one that keeps its look (irayCandidates). */
+  iray?: string[]
 }
 
 /** Whether the figure wears the item at `rel`: its worn item's id ("i:3"), or null. A second click on it takes it off, as in DAZ Studio. */
@@ -181,7 +183,7 @@ async function nativeLoad(args: { path: string } | { rel: string }, opts: OpenOp
         return
       }
     }
-    await native.cmd('load', { ...args, ...(figure ? { prop: figure } : {}), ...(opts.asProp ? { as: 'prop' } : {}) })
+    await native.cmd('load', { ...args, ...(figure ? { prop: figure } : {}), ...(opts.asProp ? { as: 'prop' } : {}), ...(opts.iray?.length && !opts.asProp ? { iray: opts.iray } : {}) })
   } catch (e) {
     app.notify(String((e as Error).message ?? e), 'error')
   }

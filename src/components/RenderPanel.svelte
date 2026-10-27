@@ -241,6 +241,8 @@
     {#if S.dazLibraryRoot}<button onclick={() => app.openLibrary('daz')}>Browse</button>{/if}
   </div>
   <p class="hint">Where .duf figures, clothing and their textures are found, besides the installed packages.</p>
+  <Switch label="Iray materials for 3Delight items" checked={S.autoIrayPresets} onchange={(on) => app.updateSettings({ autoIrayPresets: on })} />
+  <p class="hint">An older item worn from the Library takes its installed Iray material preset when one keeps its look (the same textures). The Clothes tab's colours put it back as worn.</p>
   <Switch label="Compress geometry on install" checked={S.compressInstalls} onchange={(on) => app.updateSettings({ compressInstalls: on })} />
   <p class="hint">Plain-text .dsf and .duf files are gzipped as they are installed, at about a quarter of the size. DAZ Studio and this app read them either way. The Library's Packages list can compact what is already installed.</p>
 </Section>

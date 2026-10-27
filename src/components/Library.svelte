@@ -7,6 +7,7 @@
   import { uninstallAsset, cancelInstall, THUMB_SIZE, type AssetPackage } from '../lib/ipc'
   import { loadLibraryItem, loadPath, chooseLibraryRoot, pickArchivesToInstall, pickFolderToInstall, assetsChanged, compactLibrary, takeOffLibraryItem, installArchives, wornItemsFor } from '../lib/actions'
   import { chooseItemColor } from '../lib/native/colors'
+  import { irayCandidates } from '../lib/wornSurfaces'
   import { escapeTarget, pickAction } from '../lib/libraryPick'
   import { baseProductFor, productsFor } from '../lib/products'
   import { hiddenFiles, productOverride } from '../lib/libraryOverrides'
@@ -156,7 +157,11 @@
     try {
       if (swap) {
         if (!(await swap(choice.file))) return
-      } else await loadLibraryItem(choice.file, { asProp: !!ev?.shiftKey })
+      } else {
+        // a 3Delight-era piece takes its installed Iray material, when one keeps its look
+        const iray = app.settings.autoIrayPresets && !ev?.shiftKey ? irayCandidates(item, productOf ?? undefined) : []
+        await loadLibraryItem(choice.file, { asProp: !!ev?.shiftKey, iray })
+      }
     } finally {
       L.busy.delete(item.key)
     }

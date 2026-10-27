@@ -141,6 +141,8 @@ export interface WornItemInfo {
   meshes?: number[]
   /** The colour preset on it (a library path), null for its own; absent, it is as it was worn. */
   color?: string | null
+  /** That colour is the installed Iray preset a 3Delight-era item took as it went on, not one chosen. */
+  colorAuto?: boolean
   /** It came with the figure's own file. */
   own?: boolean
   /** dForce on this item: whether it has polygons to simulate, whether its file brings settings, whether it drapes now, and the dynamics strength set. */

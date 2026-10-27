@@ -77,7 +77,7 @@
   {/snippet}
   <div class="worn">
     {#if tiles.length}
-      <p class="muted small now">Colour: <b>{nowName}</b></p>
+      <p class="muted small now">Colour: <b>{nowName}</b>{#if worn.colorAuto} · its installed Iray material, picked as it went on (a 3Delight item){/if}</p>
       <EyeGrid fitting={groups} unmarked={[]} current={nowKey} {busy} ownThumb={hit?.item?.thumb ?? null} ownLabel="As worn" ownHint="The colour {label} was worn with" onpick={choose} />
     {:else if reading}
       <p class="muted small">Reading the library…</p>

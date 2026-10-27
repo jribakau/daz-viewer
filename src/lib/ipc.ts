@@ -65,6 +65,8 @@ export interface Settings {
   morphRecent: string[]
   /** Gzip plain geometry and presets as packages are installed; DAZ Studio reads them either way. */
   compressInstalls: boolean
+  /** A 3Delight-era item worn from the Library takes its installed Iray material preset, when one keeps its look. */
+  autoIrayPresets: boolean
   /** The compressed texture cache's size cap, GB (texcache.rs `cap_from_setting`). */
   textureCacheGb: number
   /** A folder for the texture cache instead of beside the library; read when the app starts. */
@@ -119,6 +121,7 @@ export const defaultSettings: Settings = {
   morphFavorites: [],
   morphRecent: [],
   compressInstalls: true,
+  autoIrayPresets: true,
   textureCacheGb: 20,
   textureCacheDir: null,
   sidebarTab: 'scene',

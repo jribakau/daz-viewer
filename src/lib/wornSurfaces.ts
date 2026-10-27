@@ -82,6 +82,28 @@ export function tintTargets(items: Record<string, MaterialItem>, ids: string[]):
   return hair.length ? hair : ids
 }
 
+/** How many material presets a wear offers the renderer to choose an Iray one from: a product's colours rarely number more. */
+export const IRAY_CANDIDATES = 40
+
+/**
+ * The material presets a library item could take as it goes on, for the renderer to choose the
+ * installed Iray one that keeps a 3Delight-era item's look (fv::dson::chooseIrayPreset): every file of
+ * its colours and its product's, whatever renderer the path names (most Iray presets' paths name
+ * none), its own first, at most `max`. The renderer reads each and takes none unless one fits.
+ */
+export function irayCandidates(item: { variants: Variant[] } | undefined, product: { colors: Variant[] } | undefined, max = IRAY_CANDIDATES): string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const v of [...(item?.variants ?? []), ...(product?.colors ?? [])])
+    for (const f of v.files) {
+      if (out.length >= max) return out
+      if (seen.has(relKey(f.file))) continue
+      seen.add(relKey(f.file))
+      out.push(f.file)
+    }
+  return out
+}
+
 /**
  * A worn piece's colour presets: its own colours, then its product's colours for the whole set, each
  * as the file that suits the piece as it is worn. `hit` is the library's entry for the worn file.

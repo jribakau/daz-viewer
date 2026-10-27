@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { colorChoices, hairSets, isHair, itemSurfaces, surfaceGroups, tintTargets } from '../src/lib/wornSurfaces'
+import { colorChoices, hairSets, irayCandidates, isHair, itemSurfaces, surfaceGroups, tintTargets } from '../src/lib/wornSurfaces'
 import type { MaterialItem } from '../src/lib/native/materials'
 import type { Item, Product, RelHit, Variant } from '../src/lib/libraryProducts'
 import type { Fit } from '../src/lib/libraryFigures'
@@ -80,5 +80,27 @@ describe('worn surfaces', () => {
       ['Set red', 'Hair/Red.duf'],
     ])
     expect(colorChoices(undefined, 'x.duf')).toEqual([])
+  })
+
+  it('offers the renderer every colour file of a piece and its set, for it to pick an installed Iray one', () => {
+    const file = (f: string, renderer: 'iray' | '3delight' | '' = '') => ({ file: f, fits: [], renderer })
+    const variant = (key: string, files: ReturnType<typeof file>[]): Variant => ({ key, name: key, label: key, group: '', thumb: '', files, link: 'name' })
+    // the Basic Wear Boxers' colours: an Iray and a 3Delight file each; most Iray presets' paths name no renderer
+    const item = {
+      variants: [
+        variant('Black', [file('Materials/Iray/Boxers Black Iray.duf', 'iray'), file('Materials/3Delight/Boxers Black.duf', '3delight')]),
+        variant('Grey', [file('Materials/Iray/Boxers Grey Iray.duf', 'iray'), file('Materials/Boxers Grey.duf')]),
+      ],
+    }
+    const product = { colors: [variant('Black again', [file('materials/iray/boxers black iray.duf', 'iray')]), variant('Set', [file('Materials/Set.duf')])] }
+    expect(irayCandidates(item, product)).toEqual([
+      'Materials/Iray/Boxers Black Iray.duf',
+      'Materials/3Delight/Boxers Black.duf',
+      'Materials/Iray/Boxers Grey Iray.duf',
+      'Materials/Boxers Grey.duf',
+      'Materials/Set.duf',
+    ])
+    expect(irayCandidates(item, product, 2)).toHaveLength(2)
+    expect(irayCandidates(undefined, undefined)).toEqual([])
   })
 })
