@@ -44,12 +44,13 @@ if ($Test) {
   if ($LASTEXITCODE -ne 0) { throw 'Test build failed' }
   # The test executables run directly, side by side, split by suite (CTest's process per test took
   # 35 s). A suite's fixtures share one temp folder, so each suite stays within one process; the
-  # cloth and collider suites are most of the time, so they get their own.
+  # cloth, collider and retained-scene fuzz suites are most of the time, so they get their own.
   $bin  = Join-Path $renderer '_bin\Release'
   $runs = @(
     @('vk_gltf_renderer_tests', 'Dforce.*'),
     @('vk_gltf_renderer_tests', 'Collider.*'),
-    @('vk_gltf_renderer_tests', '-Dforce.*:Collider.*'),
+    @('vk_gltf_renderer_tests', 'RetainedFuzz.*'),
+    @('vk_gltf_renderer_tests', '-Dforce.*:Collider.*:RetainedFuzz.*'),
     @('vk_gltf_renderer_bsdf_tests', '*')
   )
   $started = foreach ($r in $runs) {

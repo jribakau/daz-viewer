@@ -1060,7 +1060,9 @@ and P0b and P0c are each re-measured narrowly against it.
 - **Work:**
   - `pnpm renderer:test` (D20): configures `-DBUILD_TESTING=ON` and runs `ctest`. From here it is
     part of every phase's exit. *Done 2026-10-27, in the renderer's own build tree (a second tree
-    would download and configure everything again).*
+    would download and configure everything again). Since then it configures only the first time
+    and runs the test executables directly, split by suite into processes side by side: about 12 s
+    with nothing to rebuild, where CTest's process per test took 35 s for the tests alone.*
   - A depth-0 `fv::timing` scope `drain load pipeline` around `m_loadPipeline.drain()` when it holds
     work, read by baseline-report as `gpuBuildWaitMs` (the first such block after a `compose` block).
     *Done 2026-10-27.*
@@ -1217,7 +1219,8 @@ and P0b and P0c are each re-measured narrowly against it.
 - **By eye:** none; nothing is wired.
 - **Exit:** every parity oracle passes on every fixture; the store-level fuzz (2a) runs 10⁴ random
   ops *(est.)* clean.
-- **Status 2026-10-27: in progress.** Done in the renderer:
+- **Status 2026-10-27: the oracles pass; the benchmarks are open.** Done in the renderer (branch
+  `retained-p2`, on top of `ccr-15dbccca-hgsc1p`; not merged into `fv-native`):
   - e4ca3ae: tangents over plain arrays; `primitiveGeometryError` shared.
   - ed03d2a: the handles and the entity store.
   - 344c488: the importer. Parity with `Scene::takeModel` on a fixture and 108 sample files
@@ -1226,19 +1229,66 @@ and P0b and P0c are each re-measured narrowly against it.
   - a7b6d2f: the feed. Oracle 4 on the Box Figure, plain and PBRSkin, after each of: a load, a dial
     with a pose and a rebind, hidden polygons (a whole group), a hidden node, a taken-off node, a
     material edit and a late texture. DAZ instances with a normal map are covered too.
+  - 6e3d7e5: feature refcounts (oracle 5). `RetainedScene::features()` counts the materials drawn
+    submeshes use, kept up by every material and instance edit; `detectMaterialFeatures` is the
+    per-material half of `detectSceneFeatures`, which now unions it (same result). Held to
+    `detectSceneFeatures(exportGltf(scene))` after seeded random edits on the 2.1 fixtures, the
+    samples and synthetic materials. `SceneChanges::features` says when the set moved; nothing reads
+    it until P3 rebuilds variants from it.
+  - 7d842c8: the tangent one-ring (oracle 7). `tangentAdjacency` and `updateTangents` beside
+    `computeTangents`, whose arithmetic is now three shared helpers, so the one-ring is a full
+    recompute bit for bit (memcmp) on seeded meshes with seams, degenerate faces and NaNs, at both
+    sides of the side-by-side threshold, and on the Box Figure body under a dial. The feed's moved
+    path uses it.
+  - 450479d: clips (oracle 6). `ClipRecord` under a `ClipId`; the importer hands each clip's
+    reference to its caller (`ImportResult::clips`), the exporter writes them back (oracle 9 compares
+    them). `rs::ClipPlayer` ports `AnimationSystem`'s evaluation; `RetainedScene::jointMatrices`
+    gives `inverse(world[mesh]) · world[joint] · IBM`. Held to `updateAnimation` and
+    `computeSkinning` bit for bit at keys, between them, outside them and looped, on a fixture and
+    13 samples. Morph weights are reported per entity (`SceneChanges::morphWeights`), no longer as a
+    vertex edit of every part mesh.
+  - 038c532: `checkFeed` (src/fv_figure_feed_check.hpp), every `checkBuild` check with a store
+    counterpart. Clean after every feed test step; eleven corruptions of a fed record each give
+    their problem.
+  - 1d7d23b: `fv_parity`'s `{"feed": n}` step, timed beside the build, with `checkFeed`. On
+    native_test: the plain figure's first build 1.3 ms against a feed of 0.9 ms; with the outfit and
+    hair 18.5 ms against 20–21 ms, and 10.4 ms for a sync with nothing changed, 8.6 ms of it the
+    lowering's emitters and strand votes.
+  - 0525cca: the store fuzz (oracle 2a). 20 seeded sequences of 500 ops over the store and the
+    figure feed (24 op kinds), invariants after every op (refcounts counted from scratch, the tree,
+    world and shown, features, `checkFeed`, handles kept, `takeChanges` against what the op must
+    report) and a fresh store replayed from the fuzz's own account every 20 ops, compared as
+    multisets keyed by owner tag. 10⁴ ops in about 7 s, clean; a 3×10⁵-op soak was clean too. Six
+    store bugs planted by hand were each caught.
+  - 298a03b: legacy `AnimationSystem` fixes the oracle found. A STEP rotation key was read through
+    `glm::quat(vec4)`, as Euler angles; exactly on a STEP channel's last key the next-to-last key's
+    value was held. Both now as glTF says, in the player too; oracle 6 has no allowance left.
 
   Deviation: there is no `figure/feed/` directory. The feed's figure half is
   `build::drawing`, `build::lowering` and `build::figureMaterial` in gltf_build, shared with the
-  build. The rest is `src/fv_figure_feed`, so the `fv_parity` feed step would have to link the
-  store.
+  build. The rest is `src/fv_figure_feed`, so `fv_parity` links the store's Vulkan-free sources.
 
   Known simplifications:
   - The feed keeps one texture list per figure that only grows. A texture no material uses any
     more stays until the feed goes.
-  - Every sync lowers every material again; there is no per-revision cache yet.
+  - Every sync lowers every material again; there is no per-revision cache yet. It is 10.4 ms per
+    sync on a dressed figure, so the cache is needed before the feed runs per frame (P4).
 
-  Open: `ClipPlayer` (oracle 6), feature refcounts (oracle 5), the store fuzz (2a), the tangent
-  one-ring (oracle 7), `checkFeed`, and the `fv_parity` feed step.
+  Open:
+  - The benchmark list: no retained source is in it, and `BM_RetainedImport` and `BM_FeedFigure`
+    are not written.
+  - Can a prop hang from a figure bone (a hat under the head)? If so, `checkFeed` reports it as a
+    stray entity (it checks `owner.local`, not `owner.prop`), and `FigureFeed::syncNodes` places a
+    new node among fed siblings only. The fuzz keeps props off the figure until this is decided.
+  - Where clip references live once wired (P4): `AnimationControl` keeps a `ClipId`; today the
+    importer's caller holds the reference.
+  - A channel writes nothing before its first key or after its last (legacy's behaviour, kept);
+    glTF clamps to the first or last key. Changing it is a look change for clips whose channels
+    have different key ranges.
+  - A reorder (`setParent` to the same parent) reports transforms and visibility for the subtree
+    although nothing moved; structure alone would do.
+  - A mesh released once too often while an instance draws it leaves that instance's feature
+    counts behind (caller misuse; unguarded).
 
 ### P3a: retained residency for static content (XL *est.*, two parts)
 
