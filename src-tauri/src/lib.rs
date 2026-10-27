@@ -14,6 +14,8 @@ mod settings_file;
 pub mod texcache;
 pub mod thumbs;
 mod texserve;
+#[cfg(windows)]
+mod viewport;
 
 use protocol::Roots;
 use texcache::TexCache;
@@ -470,6 +472,10 @@ pub fn run() {
                 }
                 Err(e) => eprintln!("texture server: {e}"),
             }
+            #[cfg(windows)]
+            if viewport::enabled() {
+                viewport::setup(app.handle());
+            }
             Ok(())
         })
         .register_asynchronous_uri_scheme_protocol("model", protocol::handle)
@@ -502,10 +508,22 @@ pub fn run() {
             renderer::shader_cache_clear,
             native::native_start,
             native::native_status,
-            native::native_stop
+            native::native_stop,
+            #[cfg(windows)]
+            viewport::spike_present_status,
+            #[cfg(windows)]
+            viewport::spike_present_layout,
+            #[cfg(windows)]
+            viewport::spike_present_restart
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while running tauri application")
+        .run(|_app, _event| {
+            #[cfg(windows)]
+            if let tauri::RunEvent::Exit = _event {
+                viewport::shutdown(_app);
+            }
+        });
 }
 
 #[cfg(test)]

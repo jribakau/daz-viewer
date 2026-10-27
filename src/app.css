@@ -63,6 +63,19 @@ body,
   background: var(--bg);
 }
 
+/* native presentation (roadmap item 1; the M0 spike): the frame is drawn under the webview, so the
+   page is transparent down to it; the window behind paints --bg elsewhere. Glass can't blur what
+   isn't in the page, so it is nearly opaque instead */
+html.native-present,
+html.native-present body,
+html.native-present #app {
+  background: transparent;
+}
+
+html.native-present {
+  --glass: rgb(17 19 23 / 0.94);
+}
+
 /* the type and text colour again on body, where controls inherit them: a host page's own reset
    (an embedding, a demo) sets body's font and colour, which would otherwise win over :root's */
 body {

@@ -17,6 +17,7 @@
   import { viewportDown, viewportUp } from '../lib/undo/history.svelte'
   import { watchDisplayScale } from '../lib/displayScale'
   import { StreamRetry } from '../lib/streamRetry'
+  import { invoke } from '@tauri-apps/api/core'
 
   let el = $state<HTMLDivElement | null>(null)
   let dragging = $state(false)
@@ -40,7 +41,10 @@
     void native.base
     retry.reset()
   })
-  const streamUrl = $derived(native.base && pageVisible ? native.url(streamAttempt ? `/stream?r=${streamAttempt}` : '/stream') : null)
+  // SPIKE (roadmap item 1, M0; src-tauri/src/viewport.rs): with FIGURE_VIEWER_PRESENT_SPIKE=1 a test
+  // pattern from another process shows through the page in place of the stream
+  let spike = $state<{ on: boolean; error: string | null } | null>(null)
+  const streamUrl = $derived(native.base && pageVisible && !spike?.on ? native.url(streamAttempt ? `/stream?r=${streamAttempt}` : '/stream') : null)
   const loading = $derived(native.runningJob)
 
   /** Device pixels per CSS pixel of the frame: the display's, or less where Max resolution caps the frame. */
@@ -63,8 +67,23 @@
     let resizeTimer: ReturnType<typeof setTimeout> | undefined
     let unlisten: (() => void) | null = null
     let cancelled = false
+    const spikeLayout = () => {
+      if (!el || !spike?.on) return
+      const r = el.getBoundingClientRect()
+      invoke('spike_present_layout', { x: r.left, y: r.top, w: r.width, h: r.height, dpr: window.devicePixelRatio || 1 }).catch((e) => console.warn('[present-spike]', e))
+    }
+    invoke<{ on: boolean; error: string | null }>('spike_present_status')
+      .then((s) => {
+        spike = s
+        if (!s.on) return
+        document.documentElement.classList.add('native-present')
+        if (s.error) console.warn('[present-spike]', s.error)
+        spikeLayout()
+      })
+      .catch(() => {})
     measure = () => {
       if (!el) return
+      spikeLayout()
       const s = frameScale(el.clientWidth, el.clientHeight)
       const w = el.clientWidth * s
       const h = el.clientHeight * s
@@ -181,6 +200,13 @@
   {#if streamUrl}
     <img class="frame" src={streamUrl} alt="" draggable="false" onerror={() => native.base && retry.failed()} onload={() => retry.reset()} />
   {/if}
+  {#if spike?.on}
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="spike" onpointerdown={(e) => e.stopPropagation()} ondblclick={(e) => e.stopPropagation()}>
+      <span>Present spike{spike.error ? `: ${spike.error}` : ''}</span>
+      <button onclick={() => invoke('spike_present_restart').catch((e) => console.warn('[present-spike]', e))}>Restart producer</button>
+    </div>
+  {/if}
   {#if native.base && app.settings.view.gizmo}
     <ViewGizmo />
   {/if}
@@ -275,6 +301,24 @@
     background: radial-gradient(ellipse at 50% 40%, #171a1f, #0b0c0f 75%);
     touch-action: none;
     cursor: grab;
+  }
+
+  :global(html.native-present) .host {
+    background: transparent;
+  }
+
+  .spike {
+    position: absolute;
+    left: 10px;
+    bottom: 10px;
+    z-index: 2;
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    padding: 4px 6px 4px 10px;
+    border-radius: var(--radius);
+    background: var(--glass);
+    border: 1px solid var(--glass-line);
   }
 
   .host:active {
