@@ -274,6 +274,10 @@ kept once F5 stores targets as cage deltas only, which saves CPU memory and load
     (character dials 40.6 → 16.5 ms), renderer RSS 2921 → 2821 MB, a dial drag's first
     projections (`morph.project`) 6.3 → 1.3 ms mean, 20 → 2.2 ms max; drags as before (real-time
     dial 57.4 frames/s, bone 57.1). Validation clean.
+  - *Fixed after F5* (renderer 84d97c8): a composition that keeps a refined mesh feeds the cage
+    its morphs moved even though its drawn vertices did not change. A restore that wears something
+    sets its file's dials before its composition, so a character's expression dial and the
+    collider's correction on clothing were lost until then.
 
 ## Risks
 
