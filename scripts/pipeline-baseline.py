@@ -745,7 +745,9 @@ def main():
 
         # the scene, as the app builds it
         r.cmd("settings.apply", {"libraryRoots": roots, "rootId": "r0", "texServer": f"http://127.0.0.1:{tex_port}/{tex_token}",
-                                 "maxTextureSize": settings.get("maxTextureSize", 4096), "subdivision": settings.get("subdivision", scene.get("subdivision", 0))})
+                                 "maxTextureSize": settings.get("maxTextureSize", 4096), "subdivision": settings.get("subdivision", scene.get("subdivision", 0)),
+                                 # host settings the app doesn't save yet, given with --set (gpu-figures-plan.md F1)
+                                 **{k: settings[k] for k in ("figureGpuRefine",) if k in settings}})
         r.cmd("lighting.set", lighting_patch(scene["lighting"], raster))
         # the renderer starts in RTX: with the app's settings from the start, as the app has them. On
         # its own defaults the still after the load and after the camera move ran to a sample count

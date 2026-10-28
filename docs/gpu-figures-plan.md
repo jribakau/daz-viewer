@@ -156,9 +156,19 @@ kept once F5 stores targets as cage deltas only, which saves CPU memory and load
   validation layers clean, the still after the drag matches the path off (mean 0.3 of 255, a few
   hair-tip pixels), `setMany` and `applyMesh` unchanged (8.5 and 5.7 ms against 8.7 and 5.4), as
   expected while the CPU still makes the drawn mesh. The fuzz doesn't make refined meshes yet.
-- **F1b, the saving:** the CPU stops making the drawn positions and normals of a refined mesh
-  during a drag (no drawn-space morph add, no weld, no upload of them), sums the cage
-  incrementally, and makes the drawn mesh once the figure is still (export, the CPU consumers).
+- **F1b done 2026-10-28, the saving:** `MorphSet::cageOnly` (the host points it at the feed's
+  `refines`): a flush keeps a refined mesh's morphed cage incrementally (a rebuild every 400, as
+  the drawn path) and reports a cage change, fed by `FigureFeed::syncCages` →
+  `RetainedScene::setMeshCage`; the drawn positions and normals catch up (`MorphSet::catchUp`)
+  once the mesh is still 100 ms, and at `settled()` (wardrobe builds, exports). Prim bounds follow
+  the fed positions, so they lag during a drag (selection box and scene bounds only). Test
+  `FvPropFeed.ADialMovesARefinedFiguresCageAlone`. Measured (`--drags`, scene camera, off → on,
+  runs `20261028-122546-f1b-off` and `-123220-f1b-on`): raster dial drag 41.5 → 47.9 fps,
+  `setMany` 9.2 → 5.9 ms a step, `applyMesh` 5.8 → 2.8 ms a frame (57.9 M → 15.0 M vertices
+  uploaded), the catch-up 1.6 ms once; RTX dial drag 15.8 → 16.1 fps (hair-bound); held frames
+  within the noise floor (0.6–0.7/255). **Short of the 55 fps exit:** what is left of `setMany`
+  is the formula driver (`driver.run` 5.5 ms), not the meshes, and the dial drag's GPU frame is
+  12.7 ms against the bone drag's 8.3.
 
 ### F2: tangents on the GPU (S–M *est.*)
 
