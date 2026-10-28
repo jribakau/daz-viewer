@@ -28,10 +28,10 @@ MEASURES = [
     ("rtx.latencyFromStill.medianMs", True, "RTX from a still, input to frame, ms", 10),
     ("raster.orbit.timers.GltfRenderer::onRender.median", True, "Real-time frame GPU, ms", 0.3),
     ("rtx.orbitMoving.timers.Frame.median", True, "RTX moving frame GPU, ms", 0.5),
-    ("rtx.orbitMoving.timers.Path Trace (RTX).median", True, "RTX moving trace, ms", 0.5),
+    ("rtx.orbitMoving.timers.Path Trace (RTX).median|rtx.orbitMoving.timers.Path Trace (RQ).median", True, "RTX moving trace, ms", 0.5),
     ("rtx.orbitMoving.timers.DLSS.median", True, "RTX moving DLSS, ms", 0.5),
     ("rtx.still.lastFrameS", True, "RTX still to converged, s", 0.1),
-    ("rtx.still.timers.Path Trace (RTX).median", True, "RTX still trace, ms", 0.5),
+    ("rtx.still.timers.Path Trace (RTX).median|rtx.still.timers.Path Trace (RQ).median", True, "RTX still trace, ms", 0.5),
     ("raster.orbit.stats.fps", False, "Real-time orbit, frames/s", 2),
     ("rtx.orbitMoving.stats.fps", False, "RTX orbit, frames/s", 2),
     ("raster.drags.dial.stats.fps", False, "Real-time dial drag, frames/s", 2),
@@ -56,6 +56,10 @@ def run_dir(name: str) -> str:
 
 
 def get(d, path):
+    """A number at a dotted path; `a|b` takes the first alternative present (the trace timer is named
+    for its technique, RTX or RQ)."""
+    if "|" in path:
+        return next((v for v in (get(d, p) for p in path.split("|")) if v is not None), None)
     for k in path.split("."):
         if not isinstance(d, dict) or k not in d:
             return None

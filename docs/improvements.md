@@ -209,7 +209,10 @@ first trial after a long still 260 ms (see the entry below).
   for the image-to-buffer copy, syncs the CUDA stream, and submits and waits for the copy back. Its
   buffers are float4 (~530 MB of copies at 4K), and it logs a line every frame. `vk_cuda` already
   has the semaphore helpers to make it asynchronous. Use half4 buffers, and drop the log line.
-- **RTX pipelines are created synchronously on first use** — S. *Measured 2026-10-24* on a cold
+- **RTX pipelines are created synchronously on first use** — S. **Mostly done 2026-10-26** (renderer
+  dca9ec8: `startPipelineWarm` builds the embedded variants on threads at attach; warm, 12 and 44 ms in
+  `native.log`). Left: variants that are not embedded, and relinks that discard the SPIR-V disk
+  cache. *Measured 2026-10-24* on a cold
   pipeline cache: entering RTX created the DLSS pipeline in 2.9 s and the first still created the
   DLSS-off one in 5.7 s, both on the application thread (`createRtxPipeline`, logged as "cache miss,
   deferred=no"); warm, 8–17 ms. The app's cache persists, so it is once per renderer build and

@@ -321,7 +321,10 @@ its raster differs by 2.5/255 while step 0's is identical to the end's; its scen
 morphs; 2097 since);
 the app's Render settings changed mid-phase (Refine off), hence the pin; and the still's GPU frame
 went 10.9 → 20.5 ms in the exes built after 13:46 while "Path Trace (RTX)" stayed at 10.5: that
-came with the renderer's DLSS commit 7d203a8 (another session), not with this phase, and is open.
+came with the renderer's DLSS commit 7d203a8 (another session), not with this phase. *Checked
+2026-10-28:* likely a change in what was measured, not a slower still: across the commit the time from
+the stop to the still's end held (off 1.53 → 1.54 s, last frame 1.60 → 1.56 s) while the refining-on
+mark moved 0.61 → 0.06 s, so the timed window took in the hand-off delay's DLSS frames.
 
 ## 8. Structure — M
 

@@ -616,7 +616,7 @@ def main():
             # the still: the app's 500 ms timer, then refining(); GPU timers while it accumulates
             # OptiX runs outside the frame's command buffer (its own submits), so it has no GPU timer:
             # its share is the still's frame time less the path trace
-            res["still"] = still_cycle(r, settings, raster, timers=["Frame", "Path Trace (RTX)"])
+            res["still"] = still_cycle(r, settings, raster, timers=["Frame", "Path Trace (RTX)", "Path Trace (RQ)"])
             save_frame(r, out / "rtx-still.jpg")
             log("rtx still", json.dumps({k: v for k, v in res["still"].items() if k != "timers"}))
             if args.quick:

@@ -54,6 +54,12 @@ def tm(r, *path):
     return g(r, *block, "timers", name, "median")
 
 
+def trace_ms(r, *block):
+    """The path trace's median under whichever technique ran: 'Path Trace (RTX)' or '(RQ)'."""
+    v = tm(r, *block, "Path Trace (RTX)")
+    return v if v is not None else tm(r, *block, "Path Trace (RQ)")
+
+
 DIAL_RE = re.compile(
     r"dial: (\d+) steps, setMany ([\d.]+) ms mean, ([\d.]+) max"
     r"(?:; (\d+) pose steps, poseSet ([\d.]+) ms mean)?"
@@ -318,7 +324,7 @@ METRICS = [
     ("rtxMov.clientFps", "RTX moving", "Stream frames/s while orbiting", "fps", True, lambda r, fv: g(r, "rtx", "orbitMoving", "stats", "clientFramesPerS"), 1),
     ("rtxMov.rendererFps", "RTX moving", "Renderer frames/s while orbiting", "fps", True, lambda r, fv: g(r, "rtx", "orbitMoving", "stats", "fps"), 1),
     ("rtxMov.frameMs", "RTX moving", "GPU frame, median", "ms", False, lambda r, fv: tm(r, "rtx", "orbitMoving", "Frame"), 1),
-    ("rtxMov.ptMs", "RTX moving", "Path trace, median", "ms", False, lambda r, fv: tm(r, "rtx", "orbitMoving", "Path Trace (RTX)"), 1),
+    ("rtxMov.ptMs", "RTX moving", "Path trace, median", "ms", False, lambda r, fv: trace_ms(r, "rtx", "orbitMoving"), 1),
     ("rtxMov.dlssMs", "RTX moving", "DLSS, median", "ms", False, lambda r, fv: tm(r, "rtx", "orbitMoving", "DLSS"), 1),
     ("rtxMov.encodeMs", "RTX moving", "Encode", "ms", False, lambda r, fv: g(r, "rtx", "orbitMoving", "stats", "encodeMs"), 1),
     ("rtxMov.cpuPct", "RTX moving", "Renderer CPU while orbiting", "% core", False, lambda r, fv: g(r, "rtx", "orbitMoving", "stats", "cpuPercentOfOneCore"), 0),
@@ -331,7 +337,7 @@ METRICS = [
     ("still.lastFrameS", "RTX still", "Last frame sent", "s", False, lambda r, fv: g(r, "rtx", "still", "lastFrameS"), 2),
     ("still.framesSent", "RTX still", "Frames sent during the still", "", None, lambda r, fv: g(r, "rtx", "still", "framesSent"), 0),
     ("still.frameMs", "RTX still", "GPU frame while refining, median", "ms", False, lambda r, fv: tm(r, "rtx", "still", "Frame"), 1),
-    ("still.ptMs", "RTX still", "Path trace while refining, median", "ms", False, lambda r, fv: tm(r, "rtx", "still", "Path Trace (RTX)"), 1),
+    ("still.ptMs", "RTX still", "Path trace while refining, median", "ms", False, lambda r, fv: trace_ms(r, "rtx", "still"), 1),
     ("still.idleCpuPct", "RTX still", "Idle CPU, converged", "% core", False, lambda r, fv: g(r, "rtx", "idleConverged", "cpuPercentOfOneCore"), 0),
     ("still.idleRenderedPerS", "RTX still", "Idle frames rendered/s", "/s", False, lambda r, fv: g(r, "rtx", "idleConverged", "renderedPerS"), 1),
     ("still.idleEncodedPerS", "RTX still", "Idle frames encoded/s", "/s", False, lambda r, fv: g(r, "rtx", "idleConverged", "encodedPerS"), 1),
