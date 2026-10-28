@@ -129,6 +129,11 @@ kept once F5 stores targets as cage deltas only, which saves CPU memory and load
   each pass on shadow bytes, as it runs the skin pass today.
 - **Exit:** the reference passes match today's CPU results bit for bit where the arithmetic is the
   same (the stencil apply against `refineDense`, the normals against `NormalWelder`).
+- **Measured 2026-10-28:** the cage sum as `MorphSet::morphedCage` makes it (every active target
+  re-added, every mesh, serially) takes 3.1 ms a dial step over 489 k cage vertices, 426 k of them
+  the strand hair's, which a body dial leaves alone. F1 sums incrementally, as `MorphSet::update`
+  does in drawn space today: only the targets whose weight changed, only the meshes they move, on
+  the pool (E3's "under 1 ms" stands). `setMany` is 9–10 ms today.
 
 ### F1: GPU subdivision of the morphed cage (M *est.*)
 
