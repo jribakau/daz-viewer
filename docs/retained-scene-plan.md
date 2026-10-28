@@ -1616,7 +1616,9 @@ and P0b and P0c are each re-measured narrowly against it.
     failures; topics go again only for the props that changed. "Auto" ground is the store's lowest
     drawn point after each composition (D6). Tests: `test_fv_prop_feed` (handles kept, a cycle
     refused, every delta synced into a residency clean by the oracle with no device wait).
-  - Deviations: a duplicated model imports its file again (no shared meshes or BLASes yet). A
+  - Deviations: a duplicated model imported its file again (no shared meshes or BLASes); since
+    2026-10-28 (renderer 359378b) it takes its source's mesh records, so they share streams, prims
+    and BLASes. A
     structural add whose material needs a feature the variant lacks compiles it before the frame,
     as a replace did, and a sync decodes the images it needs in the frame (the load and wear workers
     prefetch them): no group is held pending, so the job ends when the composition returns, as
