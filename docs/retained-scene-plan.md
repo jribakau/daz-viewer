@@ -7,8 +7,8 @@ and `GltfRenderer::loadModel` over the result, which waits for the GPU to go idl
 buffer, texture binding and ray-tracing structure.
 
 **Status: in progress.** P0, P1 and P2 are done. P3a is built; its measurements and by-eye checks
-are open. P3b's code is on the renderer's `ccr-15dbccca-hgsc1p` branch, unit-tested and
-compile-checked, not yet merged into `fv-native` (see P3b). Each phase's status is in its section.
+are open. P3b's code is on `fv-native` (e0ca635), unit-tested and compile-checked; its
+measurements and by-eye checks are open (see P3b). Each phase's status is in its section.
 The plan was written from the code (renderer 41c17d2, nvpro_core2 and daz-viewer as then checked out)
 and twelve investigation reports, before anything was built. Every size, duration and saving
 marked *est.* is still an estimate unless its phase says it was measured. The fork boundary it works inside
@@ -1472,8 +1472,8 @@ and P0b and P0c are each re-measured narrowly against it.
 
 ### P3b: deformation on retained (L *est.*)
 
-- **Status 2026-10-27: code done, not merged.** On the renderer's `ccr-15dbccca-hgsc1p`, on top of
-  `fv-native` 805af88. D11 is assumed at its recommendation (not carried) until signed off.
+- **Status 2026-10-28: code done, on `fv-native`.** Built on the renderer's `ccr-15dbccca-hgsc1p`
+  over 805af88 and fast-forwarded into `fv-native` at e0ca635. D11 is assumed at its recommendation (not carried) until signed off.
   - 391ea53: the frame-to-write barrier (B62); `DeformDispatch` as the shaders take it; the fake
     runs deform passes and checks their fences.
   - 06982d2: drawers, the morph-then-skin passes with their skip cache, the packs, the DLSS
