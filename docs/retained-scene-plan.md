@@ -1550,6 +1550,11 @@ and P0b and P0c are each re-measured narrowly against it.
     materials to props. Clips keep their numbers while their prop is in the scene: protocol 9,
     with the app (`PROTOCOL`, `current: null`). P4 rebuilds every prop at each composition, so
     handles are new after one; P5 feeds deltas.
+  - bacf1e5: the coexistence goes: `loadModel`, `createRetainedScene`, `LegacyDirtyBridge`,
+    `sceneBackend` and the backend choice, `setNodeTransforms`, `setInverseBindMatrices`,
+    `renderPrimitivesOfMesh`, `scene_coexistence` and the legacy-accessor check (a stream session
+    has no legacy scene). The renderer CLAUDE.md, RENDERING_ARCHITECTURE.md and developer.md say
+    so (D10's invariant text).
 - **Work:**
   - Host API v2: `FvHost`, `FvView`, `FvMaterials`, gizmo hooks, selection, the pick observer and
     the sky sun on handles (the consumer table).

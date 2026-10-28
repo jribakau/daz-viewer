@@ -79,9 +79,10 @@ modules, so generated shaders don't mean compiling from source at run time.
    RTX moving frames, which is DLSS Ray Reconstruction from one sample per pixel. HDR output is still
    to do: an FP16 swapchain and a display transform from the renderer's linear image.
 2. **Owned retained scene.** A scene of entities over an asset store, uploaded to the GPU piece by
-   piece; glTF becomes an import and export format. Today `fv_compose` builds one glTF from every
-   prop and `GltfRenderer::loadModel` rebuilds the GPU side from it. *Planned 2026-10-27:*
-   [retained-scene-plan.md](retained-scene-plan.md).
+   piece; glTF becomes an import and export format. *Planned 2026-10-27:*
+   [retained-scene-plan.md](retained-scene-plan.md). Since P4 the host feeds the retained scene and
+   glTF is import and export only; a structural edit still feeds every prop again and rebuilds the
+   GPU side until P5 feeds deltas.
 3. **Fork boundary.** *Decided 2026-10-27* ([fork-boundary.md](fork-boundary.md)): nvpro_core2 stays
    tracked and merged; vk_gltf_renderer is ours, its upstream reviewed and ported by hand area by
    area. The 10f2de0 review ([upstream-10f2de0.md](upstream-10f2de0.md)) showed the merge cost.
