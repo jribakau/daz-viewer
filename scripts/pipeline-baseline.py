@@ -671,6 +671,7 @@ def main():
     ap.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
                     help="override a saved Render setting for this run (e.g. rtxDlssInput=1); the settings file is not touched")
     ap.add_argument("--tag", default="", help="suffix for the output folder name")
+    ap.add_argument("--tex-cache", default="", help="the texture cache folder texserve cooks into (default: the library's, assets/.cache/textures); a new folder measures a cold cache, then one as the cooker writes it now")
     ap.add_argument("--exe", default="", help="a renderer exe to measure instead of _bin/Release/vk_gltf_renderer.exe (a scratch link while the app holds the installed one); it is copied next to the installed one, where the DLLs and shaders are")
     ap.add_argument("--view", choices=["scene", "frame"], default="scene",
                     help="scene: the scene file's camera; frame: the host's framing after the compose (what runs before 2026-10-25 measured)")
@@ -712,7 +713,7 @@ def main():
         tex_port, tex_token = free_port(), secrets.token_hex(16)
         roots = [str(ASSETS / "daz"), settings.get("dazLibraryRoot") or str(ASSETS)]
         tex_log = open(out / "texserve.log", "w", encoding="utf-8")
-        procs.append(subprocess.Popen([str(TEXSERVE), str(tex_port), tex_token, str(ASSETS / ".cache" / "textures"), *roots], stdout=tex_log, stderr=subprocess.STDOUT))
+        procs.append(subprocess.Popen([str(TEXSERVE), str(tex_port), tex_token, str(Path(args.tex_cache) if args.tex_cache else ASSETS / ".cache" / "textures"), *roots], stdout=tex_log, stderr=subprocess.STDOUT))
 
         # the renderer, as a copy beside the real one so it can still be linked while this runs
         shutil.copy2(EXE, EXE_COPY)

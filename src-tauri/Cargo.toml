@@ -26,6 +26,7 @@ flate2 = "1"
 # the renderer's loopback HTTP (src/native.rs): its readiness check and shutdown
 ureq = { version = "2.12", default-features = false }
 intel_tex_2 = "0.5"
+zstd = "0.13"
 rayon = "1"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "tiff", "bmp", "tga", "webp"] }
 tiny_http = "0.12"

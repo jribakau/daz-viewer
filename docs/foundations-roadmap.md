@@ -25,14 +25,14 @@ Sorted by overall value. Effect and usefulness are high, medium or low.
 | 1 | Native viewport presentation: **done** | High: no JPEG encode or stream latency, no JPEG softness while moving | Medium: HDR output, exact colour | Done | Nothing |
 | 2 | Owned retained scene, incremental GPU upload: **done** | High: near-instant wear, add and duplicate; model edits persist | High: the base for items 4, 6, 7, 10, 11, 12 | Done | Nothing |
 | 3 | Settle the fork boundary: **decided**, [fork-boundary.md](fork-boundary.md) | Low: nothing visible | High: merge conflicts stop growing | Done | Nothing |
-| 4 | Figures on the GPU: morphs, subdivision, TriAx skinning | High: smoother dials, live subdivision level, DAZ-matching bends | Medium-high: animated morphs | L | Item 2 helps |
+| 4 | Figures on the GPU: **done**, DAZ's skinning and order behind switches | High: smoother dials, DAZ-matching bends | Medium-high: animated morphs, live subdivision level | Done | Item 2 helps |
 | 5 | Older content: Iray presets when installed, per-shader translation: **done** | High for older libraries | Low-medium | Done | Nothing |
 | 6 | Command journal in the renderer process | Medium: undo covers everything, recovery loses nothing | High: scripting and automation | L | Item 2 |
 | 7 | Importer layer in its own process | Medium: FBX opens a large asset pool; bad files can't crash it | High | L, then M per format, XL for USD | Item 2 |
 | 8 | Own material model on OpenPBR, optionally MDL | Medium-high: DAZ materials match by construction | High: every format maps into one model | XL | Items 3 and 9 |
 | 9 | Slang modules with link-time specialization | Medium: optimized shader without a run-time compile | Medium: takes upstream's optimized shader | M to L | Nothing |
 | 10 | Texture residency under a VRAM budget | Medium: large scenes fit | Medium-high | L | Item 2 |
-| 10a | Cooker tweaks: better colour preset, compression on disk | Low-medium: cleaner gradients, a bigger effective cache | Low | S | Nothing |
+| 10a | Cooker tweaks: compression on disk **done**; a better colour preset rejected | Low-medium: a cache about 2.6 times smaller | Low | Done | Nothing |
 | 11 | Timeline: time-sampled props, dForce cache, motion blur | Low-medium | High for animation | L | Items 2 and 4 |
 | 12 | Geometry at scale: partitioned and cluster acceleration structures | Low for figure scenes | Medium for large environments | L, NVIDIA-only | Item 2 |
 | 13 | Typed protocol from one schema | Low | Low-medium | M | Nothing |
@@ -92,7 +92,11 @@ modules, so generated shaders don't mean compiling from source at run time.
    subdivision run on the CPU in the figure library, and TriAx keeps only each vertex's strongest
    axis weight (`figure/dson/rig.cpp`). *Planned 2026-10-28:* [gpu-figures-plan.md](gpu-figures-plan.md):
    the morph sum stays on the CPU on the cage; subdivision, normals, tangents and DAZ's skinning
-   (dual quaternion blended with linear, which Genesis 9 asks for) move to the GPU.
+   (dual quaternion blended with linear, which Genesis 9 asks for) move to the GPU. *Done
+   2026-10-28* through F5: the path is the default (raster dial drag about 41 → 57 frames/s, a
+   figure load 569 → 431 ms); DAZ's skinning and its order (pose the cage, then subdivide) are
+   built behind Render › Geometry switches until a by-eye check against DAZ Studio. Left for when
+   asked or measured (F6): a live subdivision level, resident morph deltas, HD morphs, TriAx.
 5. **Older content.** *Done 2026-10-27:* DAZ's Default shader, UberSurface and Age of Armour's
    Subsurface shader are translated parameter by parameter (`figure/dson/legacy_materials`), and a
    3Delight item worn from the Library takes its installed Iray preset when one keeps its look
@@ -111,8 +115,9 @@ modules, so generated shaders don't mean compiling from source at run time.
    compiled from source. *Investigated 2026-10-27* ([slang-modules.md](slang-modules.md)): linking
    modules is still a run-time Slang compile, and the app never runs the optimized shader today.
 10. **Texture residency.** Mips streamed on demand under a VRAM budget. Today every texture loads
-    whole, capped by the max texture size setting. **10a:** encode colour maps at a better BC7
-    preset and compress cooked files on disk (`src-tauri/src/texcache.rs`).
+    whole, capped by the max texture size setting. **10a:** *Done 2026-10-28:* cooked files are
+    zstd-compressed on disk (38% of their size; `src-tauri/src/texcache.rs`). A better BC7 preset
+    for colour maps was measured and rejected: 51.6 dB already, 1.8 dB more at ten times the cook.
 11. **Timeline.** Every prop evaluated at a time: clips, Alembic caches, keyed poses, cameras and
     lights; a dForce cache; motion blur. Today one clip plays at a time across the scene.
 12. **Geometry at scale.** Partitioned acceleration structures and cluster geometry for large

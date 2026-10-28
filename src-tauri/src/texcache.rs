@@ -1,6 +1,7 @@
 //! Compressed texture cache. A texture is decoded once, given a full mip chain and compressed to
-//! BC7, and kept as a KTX2 file in the app's cache folder. Later loads read it straight into the
-//! GPU: no JPEG decode, no mipmap generation, and a quarter of the memory of RGBA8.
+//! BC7, and kept as a KTX2 file in the app's cache folder, each level zstd-compressed on disk
+//! (about 38% of the BC7 size). Later loads read it straight into the GPU: no JPEG decode, no
+//! mipmap generation, and a quarter of the memory of RGBA8.
 //!
 //! Entries are keyed by the source's path, size and modification time plus how it is sampled
 //! (sRGB colour or linear data, and whether three.js flips it), so editing a texture re-cooks it.
@@ -24,6 +25,7 @@ use rayon::prelude::*;
 /// Bump when the cooked output changes, so old entries are cooked again.
 /// 3: resized bases filtered as the mips are (linear light); colour maps averaged by alpha.
 /// 4: normal maps compressed with BC7's best preset (`encode_bc7`).
+/// (Levels zstd-compressed on disk needed no bump: entries cooked before read as they are.)
 const COOKER_VERSION: u32 = 4;
 /// WebGPU's default limit for 2D textures.
 const MAX_SIZE: u32 = 8192;
@@ -1492,6 +1494,10 @@ fn pad(px: &[u8], w: u32, h: u32, bw: u32, bh: u32) -> Vec<u8> {
 
 const KTX2_ID: [u8; 12] = [0xAB, 0x4B, 0x54, 0x58, 0x20, 0x32, 0x30, 0xBB, 0x0D, 0x0A, 0x1A, 0x0A];
 const HEADER_LEN: usize = 12 + 9 * 4 + 4 * 4 + 2 * 8;
+/// KTX2's supercompression schemes: none (entries cooked before compression), Zstandard.
+const SUPERCOMPRESSION_NONE: u32 = 0;
+const SUPERCOMPRESSION_ZSTD: u32 = 2;
+const ZSTD_LEVEL: i32 = 3;
 
 /// Data Format Descriptor for BC7 (Khronos Data Format spec, basic descriptor block).
 fn bc7_dfd(srgb: bool) -> Vec<u8> {
@@ -1532,23 +1538,28 @@ fn kv_entry(key: &str, value: &str) -> Vec<u8> {
     kv
 }
 
+/// Each level zstd-compressed (KTX2 supercompression): a cooked map's BC7 blocks shrink to about
+/// 38% at level 3 and decompress at about 1.7 GB/s a thread, which the renderer's KTX2 reader
+/// does as it loads them.
 fn write_ktx2(w: u32, h: u32, opts: &CookOptions, levels: &[Vec<u8>]) -> Vec<u8> {
     // sorted by key; "ru": rows run upwards when flipped, as three.js expects
     let mut kvd = kv_entry("KTXorientation", if opts.flip { "ru" } else { "rd" });
     kvd.extend(kv_entry("KTXwriter", "figure-viewer texcache"));
     let vk = if opts.srgb { VK_FORMAT_BC7_SRGB } else { VK_FORMAT_BC7_UNORM };
-    let lens: Vec<usize> = levels.iter().map(Vec::len).collect();
-    let (mut out, offsets) = ktx2_head(vk, w, h, &bc7_dfd(opts.srgb), &kvd, &lens);
-    for i in (0..levels.len()).rev() {
+    let packed: Vec<Vec<u8>> = levels.par_iter().map(|l| zstd::bulk::compress(l, ZSTD_LEVEL).expect("zstd")).collect();
+    let lens: Vec<(usize, usize)> = packed.iter().zip(levels).map(|(p, l)| (p.len(), l.len())).collect();
+    let (mut out, offsets) = ktx2_head(vk, w, h, &bc7_dfd(opts.srgb), &kvd, &lens, SUPERCOMPRESSION_ZSTD);
+    for i in (0..packed.len()).rev() {
         out.resize(offsets[i], 0);
-        out.extend_from_slice(&levels[i]);
+        out.extend_from_slice(&packed[i]);
     }
     out
 }
 
 /// A KTX2 file up to its level data (header, level index, data format descriptor, key/values),
 /// and where each level's data starts: smallest level first, each aligned to the 16-byte block.
-fn ktx2_head(vk: u32, w: u32, h: u32, dfd: &[u8], kvd: &[u8], lens: &[usize]) -> (Vec<u8>, Vec<usize>) {
+/// `lens` is each level's (stored, uncompressed) length.
+fn ktx2_head(vk: u32, w: u32, h: u32, dfd: &[u8], kvd: &[u8], lens: &[(usize, usize)], supercompression: u32) -> (Vec<u8>, Vec<usize>) {
     let dfd_offset = HEADER_LEN + lens.len() * 24;
     let kvd_offset = dfd_offset + dfd.len();
     let mut data_offset = kvd_offset + kvd.len();
@@ -1556,11 +1567,11 @@ fn ktx2_head(vk: u32, w: u32, h: u32, dfd: &[u8], kvd: &[u8], lens: &[usize]) ->
     for i in (0..lens.len()).rev() {
         data_offset = data_offset.div_ceil(16) * 16;
         offsets[i] = data_offset;
-        data_offset += lens[i];
+        data_offset += lens[i].0;
     }
     let mut out = Vec::with_capacity(data_offset);
     out.extend_from_slice(&KTX2_ID);
-    for v in [vk, 1, w, h, 0, 0, 1, lens.len() as u32, 0] {
+    for v in [vk, 1, w, h, 0, 0, 1, lens.len() as u32, supercompression] {
         out.extend_from_slice(&v.to_le_bytes());
     }
     for v in [dfd_offset as u32, dfd.len() as u32, kvd_offset as u32, kvd.len() as u32] {
@@ -1568,8 +1579,8 @@ fn ktx2_head(vk: u32, w: u32, h: u32, dfd: &[u8], kvd: &[u8], lens: &[usize]) ->
     }
     out.extend_from_slice(&0u64.to_le_bytes()); // sgd offset
     out.extend_from_slice(&0u64.to_le_bytes()); // sgd length
-    for (i, len) in lens.iter().enumerate() {
-        for v in [offsets[i] as u64, *len as u64, *len as u64] {
+    for (i, &(stored, len)) in lens.iter().enumerate() {
+        for v in [offsets[i] as u64, stored as u64, len as u64] {
             out.extend_from_slice(&v.to_le_bytes());
         }
     }
@@ -1592,7 +1603,7 @@ fn u64_at(b: &[u8], at: usize) -> u64 {
 /// smallest first, so an 8K entry served at 4K reads 21 of its 85 MB. Every offset and size is
 /// checked against the file, so a damaged entry is an error, not a panic.
 fn read_levels(path: &Path, max: u32) -> Result<(Vec<u8>, (u32, u32)), String> {
-    let Ktx2Index { mut file, vk, w, h, levels, dfd, kvd } = read_index(path)?;
+    let Ktx2Index { mut file, vk, w, h, supercompression, levels, dfd, kvd } = read_index(path)?;
     let count = levels.len();
     let mut skip = 0usize;
     while skip + 1 < count {
@@ -1609,11 +1620,11 @@ fn read_levels(path: &Path, max: u32) -> Result<(Vec<u8>, (u32, u32)), String> {
         return Ok((fs::read(path).map_err(|e| e.to_string())?, (w, h)));
     }
     let kept = &levels[skip..];
-    let lens: Vec<usize> = kept.iter().map(|l| l.1).collect();
-    let (mut out, offsets) = ktx2_head(vk, (w >> skip).max(1), (h >> skip).max(1), &dfd, &kvd, &lens);
-    let end = offsets.first().map_or(out.len(), |o| o + lens[0]);
+    let lens: Vec<(usize, usize)> = kept.iter().map(|l| (l.1, l.2)).collect();
+    let (mut out, offsets) = ktx2_head(vk, (w >> skip).max(1), (h >> skip).max(1), &dfd, &kvd, &lens, supercompression);
+    let end = offsets.first().map_or(out.len(), |o| o + lens[0].0);
     out.resize(end, 0);
-    for (&(off, len), &at) in kept.iter().zip(&offsets) {
+    for (&(off, len, _), &at) in kept.iter().zip(&offsets) {
         file.seek(SeekFrom::Start(off)).and_then(|_| file.read_exact(&mut out[at..at + len])).map_err(|e| e.to_string())?;
     }
     Ok((out, (w, h)))
@@ -1625,15 +1636,16 @@ struct Ktx2Index {
     vk: u32,
     w: u32,
     h: u32,
-    /// Each level's (offset, length), base first.
-    levels: Vec<(u64, usize)>,
+    supercompression: u32,
+    /// Each level's (offset, stored length, uncompressed length), base first.
+    levels: Vec<(u64, usize, usize)>,
     dfd: Vec<u8>,
     kvd: Vec<u8>,
 }
 
 /// Reads a cached KTX2's header, level index, data format descriptor and key/values, a few hundred
 /// bytes, checking every offset and size against the file: each level must be the size BC7 makes
-/// it and lie inside the file. A damaged entry is an error, not a panic, and nothing is allocated
+/// it (before supercompression) and lie inside the file. A damaged entry is an error, not a panic, and nothing is allocated
 /// for a length the file can't hold.
 fn read_index(path: &Path) -> Result<Ktx2Index, String> {
     let mut f = fs::File::open(path).map_err(|e| e.to_string())?;
@@ -1651,9 +1663,12 @@ fn read_index(path: &Path) -> Result<Ktx2Index, String> {
     if head[..12] != KTX2_ID || (vk != VK_FORMAT_BC7_UNORM && vk != VK_FORMAT_BC7_SRGB) {
         return Err("not a BC7 KTX2 file".into());
     }
-    let (w, h, count) = (u32_at(&head, 20), u32_at(&head, 24), u32_at(&head, 40) as usize);
+    let (w, h, count, supercompression) = (u32_at(&head, 20), u32_at(&head, 24), u32_at(&head, 40) as usize, u32_at(&head, 44));
     if w == 0 || h == 0 || !(1..=32).contains(&count) {
         return Err(format!("bad header: {w}x{h}, {count} levels"));
+    }
+    if supercompression != SUPERCOMPRESSION_NONE && supercompression != SUPERCOMPRESSION_ZSTD {
+        return Err(format!("supercompression scheme {supercompression}"));
     }
     let index = read_at(HEADER_LEN as u64, count * 24)?;
     let dfd = read_at(u32_at(&head, 48) as u64, u32_at(&head, 52) as usize)?;
@@ -1661,14 +1676,17 @@ fn read_index(path: &Path) -> Result<Ktx2Index, String> {
     // each level where the index says, as long as BC7 makes a level that size
     let mut levels = Vec::with_capacity(count);
     for i in 0..count {
-        let (off, len) = (u64_at(&index, i * 24), u64_at(&index, i * 24 + 8));
+        let (off, stored, len) = (u64_at(&index, i * 24), u64_at(&index, i * 24 + 8), u64_at(&index, i * 24 + 16));
         let (lw, lh) = ((w >> i).max(1) as u64, (h >> i).max(1) as u64);
-        if len != lw.div_ceil(4) * lh.div_ceil(4) * 16 || off.checked_add(len).is_none_or(|end| end > file_len) {
-            return Err(format!("level {i}: {len} bytes at {off} don't fit a {lw}x{lh} level in {file_len} bytes"));
+        if len != lw.div_ceil(4) * lh.div_ceil(4) * 16
+            || (supercompression == SUPERCOMPRESSION_NONE && stored != len)
+            || off.checked_add(stored).is_none_or(|end| end > file_len)
+        {
+            return Err(format!("level {i}: {stored} bytes at {off} don't fit a {lw}x{lh} level in {file_len} bytes"));
         }
-        levels.push((off, len as usize));
+        levels.push((off, stored as usize, len as usize));
     }
-    Ok(Ktx2Index { file: f, vk, w, h, levels, dfd, kvd })
+    Ok(Ktx2Index { file: f, vk, w, h, supercompression, levels, dfd, kvd })
 }
 
 /// The cache's size cap from the setting (`textureCacheGb`, GB): the default without one, and
@@ -1892,9 +1910,8 @@ mod tests {
         let src = dir.join("strands.png");
         strands.save(&src).unwrap();
         let ktx = cook(&src, &CookOptions { srgb: true, ..Default::default() }).unwrap();
-        let o = u64_at(&ktx, HEADER_LEN + 24) as usize;
         let mut px = vec![0u32; 32 * 32];
-        texture2ddecoder::decode_bc7(&ktx[o..o + 8 * 8 * 16], 32, 32, &mut px).unwrap();
+        texture2ddecoder::decode_bc7(&level(&ktx, 1), 32, 32, &mut px).unwrap();
         for &q in &px {
             // BGRA
             let c = [(q >> 16) as u8, (q >> 8) as u8, q as u8, (q >> 24) as u8];
@@ -2045,8 +2062,10 @@ mod tests {
         let ktx = cook(&src, &CookOptions { srgb: true, flip: true, ..Default::default() }).unwrap();
         assert_eq!(&ktx[..12], &KTX2_ID);
         assert_eq!((u32_at(&ktx, 12), u32_at(&ktx, 20), u32_at(&ktx, 24), u32_at(&ktx, 40)), (VK_FORMAT_BC7_SRGB, 256, 128, 9));
-        // level 0 is 64x32 blocks of 16 bytes
-        assert_eq!(u64_at(&ktx, HEADER_LEN + 8), 64 * 32 * 16);
+        // level 0 is 64x32 blocks of 16 bytes, zstd-compressed
+        assert_eq!(u32_at(&ktx, 44), SUPERCOMPRESSION_ZSTD);
+        assert_eq!(u64_at(&ktx, HEADER_LEN + 16), 64 * 32 * 16);
+        assert_eq!(level(&ktx, 0).len(), 64 * 32 * 16);
         let file = dir.join("grad.ktx2");
         fs::write(&file, &ktx).unwrap();
         // nothing to drop: the file as it is
@@ -2054,14 +2073,11 @@ mod tests {
         let (t, full) = read_levels(&file, 64).unwrap();
         assert_eq!(full, (256, 128));
         assert_eq!((u32_at(&t, 20), u32_at(&t, 24), u32_at(&t, 40)), (64, 32, 7));
-        assert_eq!(u64_at(&t, HEADER_LEN + 8), 16 * 8 * 16);
-        // the kept levels are the same bytes
-        let at = |b: &[u8], i: usize| {
-            let o = u64_at(b, HEADER_LEN + i * 24) as usize;
-            b[o..o + u64_at(b, HEADER_LEN + i * 24 + 8) as usize].to_vec()
-        };
-        assert_eq!(at(&t, 0), at(&ktx, 2));
-        assert_eq!(at(&t, 6), at(&ktx, 8));
+        assert_eq!(u64_at(&t, HEADER_LEN + 16), 16 * 8 * 16);
+        // the kept levels are the same bytes, still compressed
+        assert_eq!(u32_at(&t, 44), SUPERCOMPRESSION_ZSTD);
+        assert_eq!(level(&t, 0), level(&ktx, 2));
+        assert_eq!(level(&t, 6), level(&ktx, 8));
         // levels stay when the one below isn't whole 4x4 blocks: 40x20 can't become 20x10
         let odd = dir.join("odd.png");
         RgbaImage::from_pixel(40, 20, image::Rgba([9, 9, 9, 255])).save(&odd).unwrap();
@@ -2103,9 +2119,8 @@ mod tests {
         // mean angle (degrees) between the source normals and the base level's
         let error = |opts: CookOptions| {
             let ktx = cook(&src, &opts).unwrap();
-            let o = u64_at(&ktx, HEADER_LEN) as usize;
             let mut px = vec![0u32; (n * n) as usize];
-            texture2ddecoder::decode_bc7(&ktx[o..o + (n * n) as usize], n as usize, n as usize, &mut px).unwrap();
+            texture2ddecoder::decode_bc7(&level(&ktx, 0), n as usize, n as usize, &mut px).unwrap();
             let v = |r: u32, g: u32, b: u32| [r as f64 / 127.5 - 1.0, g as f64 / 127.5 - 1.0, b as f64 / 127.5 - 1.0];
             let mut sum = 0.0;
             for (p, s) in px.iter().zip(img.pixels()) {
@@ -2128,6 +2143,39 @@ mod tests {
 
     /// A cache file cut short or with a bad level index is an error, never a panic (which would
     /// end a texture server thread for good), and serving it cooks the entry again.
+    /// An entry cooked before levels were compressed (no supercompression) passes the same checks
+    /// and serves the same way, its levels left as they are.
+    #[test]
+    fn entries_cooked_before_compression_still_read() {
+        let dir = std::env::temp_dir().join("fv texcache uncompressed");
+        fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("grad.png");
+        RgbaImage::from_fn(256, 128, |x, y| image::Rgba([x as u8, y as u8 * 2, 40, 255])).save(&src).unwrap();
+        let ktx = cook(&src, &CookOptions { srgb: true, ..Default::default() }).unwrap();
+        let file = dir.join("new.ktx2");
+        fs::write(&file, &ktx).unwrap();
+        let Ktx2Index { vk, w, h, levels, dfd, kvd, .. } = read_index(&file).unwrap();
+        let raw: Vec<Vec<u8>> = (0..levels.len()).map(|i| level(&ktx, i)).collect();
+        let lens: Vec<(usize, usize)> = raw.iter().map(|l| (l.len(), l.len())).collect();
+        let (mut old, offsets) = ktx2_head(vk, w, h, &dfd, &kvd, &lens, SUPERCOMPRESSION_NONE);
+        for i in (0..raw.len()).rev() {
+            old.resize(offsets[i], 0);
+            old.extend_from_slice(&raw[i]);
+        }
+        let file = dir.join("old.ktx2");
+        fs::write(&file, &old).unwrap();
+        assert!(read_index(&file).is_ok());
+        assert_eq!(read_levels(&file, 4096).unwrap(), (old.clone(), (256, 128)));
+        let (t, _) = read_levels(&file, 64).unwrap();
+        assert_eq!(u32_at(&t, 44), SUPERCOMPRESSION_NONE);
+        assert_eq!(level(&t, 0), raw[2]);
+        // a stored length other than the level's is damage when nothing is compressed
+        let mut b = old.clone();
+        b[HEADER_LEN + 8..HEADER_LEN + 16].copy_from_slice(&17u64.to_le_bytes());
+        fs::write(&file, &b).unwrap();
+        assert!(read_index(&file).is_err());
+    }
+
     #[test]
     fn damaged_entries() {
         let dir = std::env::temp_dir().join("fv texcache damaged");
@@ -2142,7 +2190,7 @@ mod tests {
         }
         // a data format descriptor 4 GB long (refused before anything is allocated), a level index
         // pointing past the end, or at a level of the wrong size
-        for (at, v) in [(52, u32::MAX as u64), (HEADER_LEN, u64::MAX - 4), (HEADER_LEN + 8, 17)] {
+        for (at, v) in [(52, u32::MAX as u64), (HEADER_LEN, u64::MAX - 4), (HEADER_LEN + 16, 17)] {
             let mut b = ktx.clone();
             let n = if at == 52 { 4 } else { 8 };
             b[at..at + n].copy_from_slice(&v.to_le_bytes()[..n]);
@@ -2222,9 +2270,8 @@ mod tests {
         RgbaImage::from_pixel(32, 32, image::Rgba([128, 200, 40, 255])).save(&src).unwrap();
         let base_texel = |opts: CookOptions| {
             let ktx = cook(&src, &opts).unwrap();
-            let o = u64_at(&ktx, HEADER_LEN) as usize;
             let mut px = vec![0u32; 32 * 32];
-            texture2ddecoder::decode_bc7(&ktx[o..o + 8 * 8 * 16], 32, 32, &mut px).unwrap();
+            texture2ddecoder::decode_bc7(&level(&ktx, 0), 32, 32, &mut px).unwrap();
             // BGRA
             let p = px[0];
             [(p >> 16) as u8, (p >> 8) as u8, p as u8]
@@ -2329,9 +2376,8 @@ mod tests {
         RgbaImage::from_fn(32, 16, |x, _| image::Rgba([40, 120, 60, if x < 16 { 255 } else { 128 }])).save(&iris).unwrap();
         let opts = CookOptions { srgb: true, compose: Compose { layers: vec![iris.clone()], ..Default::default() }, ..Default::default() };
         let ktx = cook(&sclera, &opts).unwrap();
-        let o = u64_at(&ktx, HEADER_LEN) as usize;
         let mut px = vec![0u32; 32 * 32];
-        texture2ddecoder::decode_bc7(&ktx[o..o + 8 * 8 * 16], 32, 32, &mut px).unwrap();
+        texture2ddecoder::decode_bc7(&level(&ktx, 0), 32, 32, &mut px).unwrap();
         let at = |x: usize, y: usize| {
             let p = px[y * 32 + x];
             [(p >> 16) as u8, (p >> 8) as u8, p as u8, (p >> 24) as u8]
@@ -2360,9 +2406,8 @@ mod tests {
         // left half masked out, right half in
         RgbaImage::from_fn(32, 32, |x, _| image::Rgba([if x < 16 { 0 } else { 255 }, 0, 0, 255])).save(&mask).unwrap();
         let texel = |ktx: &[u8], x: usize| {
-            let o = u64_at(ktx, HEADER_LEN) as usize;
             let mut px = vec![0u32; 32 * 32];
-            texture2ddecoder::decode_bc7(&ktx[o..o + 8 * 8 * 16], 32, 32, &mut px).unwrap();
+            texture2ddecoder::decode_bc7(&level(ktx, 0), 32, 32, &mut px).unwrap();
             let p = px[x];
             [(p >> 16) as u8, (p >> 8) as u8, p as u8, (p >> 24) as u8]
         };
@@ -2432,12 +2477,21 @@ mod tests {
         ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
     }
 
+    /// Level `i` of a KTX2's BC7 blocks, decompressed when it is supercompressed.
+    fn level(ktx: &[u8], i: usize) -> Vec<u8> {
+        let at = HEADER_LEN + i * 24;
+        let (o, stored, len) = (u64_at(ktx, at) as usize, u64_at(ktx, at + 8) as usize, u64_at(ktx, at + 16) as usize);
+        match u32_at(ktx, 44) {
+            SUPERCOMPRESSION_ZSTD => zstd::bulk::decompress(&ktx[o..o + stored], len).unwrap(),
+            _ => ktx[o..o + stored].to_vec(),
+        }
+    }
+
     /// The base level of a cooked KTX2, BC7-decoded.
     fn base_level(ktx: &[u8]) -> RgbaImage {
         let (w, h) = (u32_at(ktx, 20), u32_at(ktx, 24));
-        let o = u64_at(ktx, HEADER_LEN) as usize;
         let mut px = vec![0u32; (w * h) as usize];
-        texture2ddecoder::decode_bc7(&ktx[o..o + (w * h) as usize], w as usize, h as usize, &mut px).unwrap();
+        texture2ddecoder::decode_bc7(&level(ktx, 0), w as usize, h as usize, &mut px).unwrap();
         // BGRA
         RgbaImage::from_fn(w, h, |x, y| {
             let p = px[(y * w + x) as usize];
