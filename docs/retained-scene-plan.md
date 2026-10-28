@@ -503,7 +503,7 @@ MCP, so each one is either applied live with defined semantics or start-up only 
 | `blasScratchBudgetMB` | P3a1 | 512, as `kBlasBuildMemoryBudget` | Live; a larger value regrows the scratch at the next batch, the old one freed at retire |
 | `textureGraceMB` | P3a2 | est. 256 | Live; a decrease trims the grace list at the next retire |
 | `residencyMinInstances` | P3a1 | est. 256 (P0a's counts decide) | Start-up only, filtered |
-| `residencyRetireOnReplace` (debug) | P3b | off | Live, applied at the next scene replace |
+| `residencyRetireOnReplace` (debug) | P4 (end) | off | Live, applied at the next scene replace |
 | `blasCompactStatic` | P7 | off until measured | Live; applies to BLASes built after the change |
 | `blasRefitsBeforeRebuild` | P7 | 0 (off) | Live |
 | `residencyBuildBudgetMB` (per frame) | P7 | off | Live, read each frame |
@@ -1486,10 +1486,17 @@ and P0b and P0c are each re-measured narrowly against it.
   - 6c1e58f: clips play in a retained session (`evaluateClip` on the CPU scene, carried by the
     bridge).
 
+  - (renderer, 2026-10-28): `auto` takes figures. `retainedCannotTake` lists only
+    `KHR_animation_pointer` channels (the bridge carries a clip's node channels, not what a pointer
+    writes), `KHR_interactivity` and external assets. FV runs retained by default;
+    `sceneBackend=legacy` is the way back.
+  - `residencyRetireOnReplace` moves to the end of P4. Through P3b instance slot *i* is render node
+    *i*, which the pickers, the selection outline and `drawRecord(renderNode)` rely on; a replace
+    that retires and reallocates gives the new scene other slots, so a session with it on would
+    pick wrongly. Once P4 puts the host and the pickers on handles it is the stress run before P5's
+    real holes.
+
   Open:
-  - `auto` taking figures. `retainedCannotTake` still lists skins, morphs and animation; it is
-    left for after the by-eye checks below, with `sceneBackend=retained` as the way to try it.
-  - `residencyRetireOnReplace`.
   - Tangents on the morph-flush pool. The bridge remakes them on the app thread, the whole mesh
     for a whole-body dial; the measure says whether they move to the pool or wait for the dial's
     release.
