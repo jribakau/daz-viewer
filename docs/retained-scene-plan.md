@@ -825,6 +825,9 @@ lands only if the measurement asks for it.
     The sparse path pays off for small changes (a dForce collision region, a local morph).
     `VertexUpload` gains tangents; `AnimationVk::updateBaseGeometry` updates base tangents. If the
     pool can't keep up, tangents are debounced to dial release and the drag uses the previous ones.
+    Measured 2026-10-28: debounced (B73). A live edit keeps the mesh's tangents, and the frame loop
+    makes them once it has been still for 100 ms (`FigureFeed::settleTangents`); a sync makes them
+    at once.
   - A material change that adds a normal map or anisotropy to a mesh without tangents generates them
     then.
 - **Previous positions** are per prim slot with a generation; a new or reused slot gets prev =
@@ -1497,9 +1500,9 @@ and P0b and P0c are each re-measured narrowly against it.
     real holes.
 
   Open:
-  - Tangents on the morph-flush pool. The bridge remakes them on the app thread, the whole mesh
-    for a whole-body dial; the measure says whether they move to the pool or wait for the dial's
-    release.
+  - Tangents on the morph-flush pool: **closed 2026-10-28.** On the app thread they halved the
+    raster dial drag, so they wait for the mesh to be still for 100 ms instead (B73; renderer
+    74f8bd0). No pool.
   - The debug-build readback of the packed normal matrices. Their stride is asserted.
   - The measurements and the by-eye checks.
 - **Entry:** P3a; D11 signed off.
@@ -1783,6 +1786,9 @@ it came back. **Defer** = a marker stays and it is off item 2's path.
 | B68 | Found 2026-10-27 (P3a review): a bridge re-import shrank the variant to the re-imported features (a synchronous compile with a queue wait), and drew its frame without the dials | `GltfRenderer::syncRetainedScene` | **Done 2026-10-27** (renderer 51f1fdb): a re-import only grows the variant; the live copies are carried in before it goes resident | compile-checked |
 | B69 | Found 2026-10-27 (P3a review): `buildTlas` passed `accelerationStructureBarrier` a destination mask its assert rejects (debug builds stop at the first retained TLAS build); `dispatchDeform` didn't flush queued uploads | `VulkanGpuBackend` | **Done 2026-10-27** (renderer e51f67c) | compile-checked; a debug build's first retained session |
 | B70 | Found 2026-10-27 (P3b review): raster bound a deformed prim's base positions (`RetainedSceneVk::drawRecord`), so raster drew posed figures in their bind pose | `RetainedSceneVk::drawRecord` | **Done 2026-10-27** (renderer e51f67c) | by eye: a posed figure in raster with `sceneBackend=retained` |
+| B71 | Found 2026-10-28 (first GPU run since P3a): a figure's submeshes share one tangent stream made over the triangles of those whose materials need tangents (the nails'), so the skin's vertices had w = 0, and the hit shader scaled the bitangent by w: measured skin black in RTX stills (the P3b import gave the skin no tangents and so never met it) | `finishTangent`, `getHitState` | **Done 2026-10-28** (renderer 4623867): +1 for an untouched vertex, the shader takes w's sign | `RetainedTangents.EveryVertexHasAHandedness`; the harness still |
+| B72 | Found 2026-10-28 (test4, Camera 3): a scene's restored dials are set inside its wear, writing the body in place with no change, and the composition drained what was pending; the feed keeps the records it has, so the expression and the clothing's fit never reached the GPU (legacy rebuilt every mesh at a composition) | `FigureFeed::syncMeshes`, `Impl::compose` | **Done 2026-10-28** (renderer 0745019): a sync compares each kept mesh with the scene and feeds what moved; no drain at a composition | `FigureFeed.ASyncFeedsTheVerticesOfTheMeshesItKeeps`; test4 against legacy |
+| B73 | Found 2026-10-28 (harness `--drags`, 4K, against legacy at 664b572): the raster dial drag ran at 20.8 fps against 40.2. Every step remade the tangents of each moving mesh on the app thread (`applyMesh` 25 ms a frame against 6) and uploaded all its streams, UVs and unchanged tangents included | `FigureFeed::moveVertices`, `Residency::uploadStreams` | **Done 2026-10-28** (renderer 74f8bd0): a live edit keeps the tangents and the frame loop makes them once the mesh has been still for 100 ms; a vertex edit uploads positions and normals, and tangents only when it set them. 41.3 fps, `applyMesh` 3–6 ms, GPU 13.2 ms (legacy 11.5); RTX dial drag 16.3 fps (legacy 14.7) | `FigureFeed.ADragsTangentsAreMadeOnceItStops`, `RetainedResidency.AVertexEditUploadsOnlyTheStreamsItWrote`; the harness drags |
 
 ---
 
