@@ -1625,8 +1625,9 @@ and P0b and P0c are each re-measured narrowly against it.
   - Measured 2026-10-28 (harness, 4K): the hair wear's render thread is wearBase 23 + commit 25 +
     compose 29 ms, about 77 ms against P0a's 310; the SITB outfit's four items compose in 14 ms,
     the G9 add-ons in 14; five Khronos props in 6–9 ms per composition. Load: the figure 0.80 s,
-    with its add-ons 1.72 s (legacy 0.67 / 1.79). Still open: the emissive rebuild (the harness
-    scene has no emitter) and the by-eye checks below.
+    with its add-ons 1.72 s (legacy 0.67 / 1.79). The emissive rebuild, with DamagedHelmet (an
+    emissive map) added to the harness scene and dragged 30 steps (each moves an emitter): 31
+    rebuilds, 0.52 ms mean, 0.84 max. Open: the by-eye checks below.
 - **Entry:** P4; D5, D6 and D7 signed off.
 - **Work:**
   - Per-prop deltas: add; remove (hidden at once, freed at retire); reparent (`setParent`, keeping
