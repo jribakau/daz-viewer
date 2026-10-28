@@ -2,8 +2,8 @@
 
 Item 4 of [foundations-roadmap.md](foundations-roadmap.md). Builds on the retained scene
 ([retained-scene-plan.md](retained-scene-plan.md)), whose drawers, deform passes and per-drawer
-output streams this plan extends. Decisions are marked **E1–E7** and wait for the owner's sign-off;
-each has a recommendation.
+output streams this plan extends. Decisions are marked **E1–E7**. **Signed off 2026-10-28:** E1–E4
+as recommended; E5–E7 stand as recommended until asked.
 
 ## The plan in one page
 
