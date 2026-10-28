@@ -117,7 +117,11 @@ modules, so generated shaders don't mean compiling from source at run time.
    USD on a prototype; decisions I1–I9 for the owner.
 8. **Own material model.** OpenPBR as the surface every format lowers into; DAZ's Iray shaders
    compiled by the MDL SDK where the user has them installed. Today DAZ surfaces lower to glTF plus
-   custom extensions (`figure/materials/lower.cpp`).
+   custom extensions (`figure/materials/lower.cpp`). *Planned 2026-10-28:*
+   [material-model-plan.md](material-model-plan.md): DAZ's channels read as its MDL defines them
+   first (M0), then an OpenPBR closure behind a switch, then the stored material; the MDL SDK route
+   is recommended against (Uber's mapping is inside DAZ Studio's plugin), and one evaluator with
+   feature gates would drop item 9 as a prerequisite; decisions M1–M14 for the owner.
 9. **Slang modules.** Precompiled shader modules specialized at link time, instead of macro variants
    compiled from source. *Investigated 2026-10-27* ([slang-modules.md](slang-modules.md)): linking
    modules is still a run-time Slang compile, and the app never runs the optimized shader today.
