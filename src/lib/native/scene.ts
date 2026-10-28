@@ -174,16 +174,23 @@ export async function restoreProp(p: SceneProp, parent: string | null): Promise<
 
 /**
  * Opens what a scene file lists, in place of the scene there is, and puts everything it recorded
- * back. Opening a file is not an edit to undo, and the history before it was of another scene;
- * except with `keepHistory` (the autosaved copy after a crash), when it was of this scene and its
- * props answer to their new ids.
+ * back. In the renderer's history opening it is one step, `label`; the autosaved copy after a crash
+ * starts that history again, the one it had having gone with the renderer. In the app's own history
+ * opening a file is not an edit to undo, and the history before it was of another scene; except with
+ * `keepHistory` (the autosaved copy), when it was of this scene and its props answer to their new ids.
  */
-export async function applyNativeScene(scene: SceneFile, opts: { keepHistory?: boolean; times?: OpenTimes } = {}) {
+export async function applyNativeScene(scene: SceneFile, opts: { keepHistory?: boolean; times?: OpenTimes; label?: string } = {}) {
   native.history = false
   let ids = new Map<string, string>()
+  const history = (cmd: string, args: Record<string, unknown> = {}) => native.cmd(cmd, args).catch((e) => console.warn(`[scene] ${cmd}`, e))
   try {
+    await history('history.begin', { label: opts.label ?? 'Open scene' })
     ids = await openScene(scene, opts.times)
+    // the file's lighting goes out a frame after it is set: in the step too
+    await native.lightingSent()
   } finally {
+    await history('history.end')
+    if (opts.keepHistory) await history('history.clear')
     native.history = true
     if (opts.keepHistory) native.onHistoryRemap?.(ids)
     else native.onHistoryReset?.()

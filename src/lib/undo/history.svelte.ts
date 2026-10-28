@@ -9,6 +9,12 @@
 // adding, duplicating and removing props; morphs, pose, material edits, eyes, skin, makeup, worn items' colours, presets; wearing and
 // taking off, hiding worn items, dForce. Not: the Light, View and Render tabs, which are settings, not the
 // scene. Opening a scene file, New, and a renderer restart start the history again.
+//
+// With the rendererUndo setting (the default) the renderer keeps the history instead
+// (docs/command-journal-plan.md, C4): it records each edit as it applies it, the Light tab, the view
+// in use, scene order and opening a scene file included, so undo and redo are two commands and their
+// labels its "history" topic. What follows is the app's own, the fallback for a round of checking by
+// eye.
 
 import { app } from '../state/app.svelte'
 import { native } from '../state/native.svelte'
@@ -19,13 +25,31 @@ import { fileTitle } from '../eyes'
 import { itemSurfaces } from '../wornSurfaces'
 import { UndoStack, type Step } from './stack'
 
+const inRenderer = () => !!app.settings.rendererUndo
+interface HistoryTopic {
+  undo?: string[]
+  redo?: string[]
+  busy?: boolean
+}
+const rendererHistory = () => native.topics.history as HistoryTopic | undefined
+
+// `stale`: edits were made while the renderer kept the history, so the app's own starts again
+const own = $state({ undo: null as string | null, redo: null as string | null, stale: false })
+
 /** What the Undo and Redo buttons say: the label of the step each would take, or null. */
-export const undoHistory = $state({ undo: null as string | null, redo: null as string | null })
+export const undoHistory = {
+  get undo(): string | null {
+    return inRenderer() ? (rendererHistory()?.undo?.[0] ?? null) : own.stale ? null : own.undo
+  },
+  get redo(): string | null {
+    return inRenderer() ? (rendererHistory()?.redo?.[0] ?? null) : own.stale ? null : own.redo
+  },
+}
 
 const stack = new UndoStack({
   changed: () => {
-    undoHistory.undo = stack.undoLabel
-    undoHistory.redo = stack.redoLabel
+    own.undo = stack.undoLabel
+    own.redo = stack.redoLabel
   },
   failed: (label, e) => app.notify(`Could not undo or redo "${label}": ${(e as Error).message ?? e}`, 'error'),
 })
@@ -36,8 +60,29 @@ const waitForScene = () => {
   app.notify('Undo waits for the scene: it comes back with the autosaved copy once the renderer runs again.', 'warn')
   return Promise.resolve()
 }
-export const undo = () => (native.sceneLost ? waitForScene() : stack.undo())
-export const redo = () => (native.sceneLost ? waitForScene() : stack.redo())
+export const undo = () => (native.sceneLost ? waitForScene() : inRenderer() ? rendererStep('history.undo') : ownStack().undo())
+export const redo = () => (native.sceneLost ? waitForScene() : inRenderer() ? rendererStep('history.redo') : ownStack().redo())
+
+function ownStack(): UndoStack {
+  if (own.stale) {
+    own.stale = false
+    stack.clear()
+  }
+  return stack
+}
+
+/** An undo or a redo in the renderer; one that puts a prop back loads it, under a job. */
+async function rendererStep(cmd: 'history.undo' | 'history.redo') {
+  own.stale = true
+  const what = cmd === 'history.undo' ? 'undo' : 'redo'
+  try {
+    const answer = await native.cmd<{ label?: string | null; job?: unknown; problems?: string[] } | null>(cmd)
+    const end = answer?.job !== undefined ? ((await native.waitJob(answer.job)) as { problems?: string[] }) : answer
+    if (end?.problems?.length) app.notify(`Could not ${what} all of "${answer?.label}": ${end.problems.join('; ')}`, 'warn', 9000)
+  } catch (e) {
+    app.notify(`Could not ${what}: ${(e as Error).message ?? e}`, 'error')
+  }
+}
 
 // ------------------------------------------------------------ reading the renderer's topics
 
@@ -862,7 +907,8 @@ let pressed: { transforms: Map<string, Transform>; pose: { figure: string; value
 
 /** A press in the viewport: the props' places, and in the Pose tab the figure's pose, as they are. */
 export function viewportDown() {
-  if (!native.base || !native.history) return
+  // the renderer bounds its own drags, press to release
+  if (!native.base || !native.history || inRenderer()) return
   const figure = app.tab === 'pose' ? native.figure : null
   pressed = {
     transforms: new Map(native.props.map((p) => [p.id, copyTransform(p)])),
@@ -908,8 +954,18 @@ function push(step: Step) {
 
 /** Starts recording. Once, at startup. */
 export function installHistory() {
-  native.beforeEdit = beforeEdit
-  native.onHistoryReset = () => stack.clear()
+  native.beforeEdit = (name, args) => {
+    if (!inRenderer()) {
+      ownStack()
+      return beforeEdit(name, args)
+    }
+    own.stale = true
+    return Promise.resolve()
+  }
+  native.onHistoryReset = () => {
+    own.stale = false
+    stack.clear()
+  }
   // a crash that took the scene keeps the history (NativeClient.stop); the recovered copy's
   // props answer to the ids the history names
   native.onHistoryRemap = (ids) => stack.remap(ids)

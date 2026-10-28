@@ -336,7 +336,7 @@ export async function saveScene(opts: { as?: boolean } = {}) {
 export async function loadScene(path: string, opts: { recovered?: boolean } = {}): Promise<boolean> {
   if (app.busy) return false
   const { dir, name } = splitPath(path)
-  // it replaces the scene there is, as New does, and there is no undo: ask as New does
+  // it replaces the scene there is, as New does: ask as New does
   const unsaved = native.unsaved ? ' It has changes that were not saved.' : ''
   if (native.props.length && !(await ask(`Open ${name} in place of the scene? Everything in the scene now is removed.${unsaved}`, { title: 'Open scene', kind: 'warning', okLabel: 'Open' })))
     return false
@@ -349,7 +349,7 @@ export async function loadScene(path: string, opts: { recovered?: boolean } = {}
     const scene = parseScene(await res.text())
     times.mark('read the file')
     // the autosaved copy after a crash is the scene the history was of: it carries on
-    await applyNativeScene(scene, { keepHistory: opts.recovered, times })
+    await applyNativeScene(scene, { keepHistory: opts.recovered, times, label: `Open ${name.replace(/\.fvscene$/i, '')}` })
     if (opts.recovered) {
       app.scenePath = null
       app.notify('Opened the autosaved scene. Save it to keep it.')

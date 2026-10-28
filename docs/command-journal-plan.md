@@ -325,6 +325,32 @@ a render mode's material lowering computes from the state above: replaying the o
   (`rendererUndo`) for one round of by-eye checking, then the default.
 - **Tests:** vitest for the UI wiring; the C1–C3 oracles stand for the rest.
 - **By eye:** a session of edits across every tab, then undo back to the start and redo forward.
+- **Part 1 done** (renderer 95fb26e, protocol 12), the app on the renderer's history:
+  - The Edit menu, the toolbar, Ctrl+Z and Ctrl+Y send `history.undo`/`redo`, and the labels are
+    the `history` topic's. A step that loads waits for its job; problems are a notice. Behind the
+    `rendererUndo` setting, on by default (Render › Undo). Off, the app's own, which starts again
+    since it saw none of the edits made meanwhile.
+  - The app looks at nothing before an edit and reads no viewport drags while the renderer keeps
+    the history.
+  - Sliders: a press anywhere in the window starts a gesture, and the release ends it a frame later
+    (`src/lib/native/gesture.ts`), so the value a slider batched for that frame goes with it. Every
+    `morph.set`, `pose.set` and `material.set` sent meanwhile carries its id. Arrow keys and typed
+    values fall back to the 800 ms merge.
+  - A scene file opening is one step: `history.begin {label}` and `history.end` around it. The
+    journal adds up the steps between (a group: redo ops in order, undo ops the other way round),
+    since a gesture's merge keeps one scope's last state. `scene.restore` needs no step of its own:
+    it acts on props the same group added, whose undo reads them whole. The file's lighting is
+    waited for (`NativeClient.lightingSent`) before the end. Undo is refused and `busy` is set
+    while a group is open.
+  - `history.clear`: after the renderer starts and takes the app's settings (their lighting is not
+    a step), and after a crash's copy opens.
+  - The unsaved mark: an undo or a redo counts as an edit. Following the journal's revision (back to
+    the saved step is saved again) is left for later.
+  - Tests: `FvJournal.AGroupIsOneStepOfEverythingRecordedInIt`, `FvHost.ASceneFileOpeningIsOneStep`
+    (a clear, a load, its restore, places and lighting; undone to the scene before and redone to the
+    scene opened), vitest `gesture.test.ts`, `rendererHistory.test.ts`, and two in `scene.test.ts`.
+- **Part 2, after the by-eye round:** `src/lib/undo`'s inverses, aliases and viewport settle go, and
+  so do the `beforeEdit` hook and the setting.
 
 ### C5: recovery (M *est.*)
 

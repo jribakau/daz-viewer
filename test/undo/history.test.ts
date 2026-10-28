@@ -23,7 +23,7 @@ const fake = vi.hoisted(() => ({
   recordProp: vi.fn(),
 }))
 vi.mock('../../src/lib/state/native.svelte', () => ({ native: fake.native }))
-vi.mock('../../src/lib/state/app.svelte', () => ({ app: { tab: 'scene', notify: vi.fn() } }))
+vi.mock('../../src/lib/state/app.svelte', () => ({ app: { tab: 'scene', notify: vi.fn(), settings: { rendererUndo: false } } }))
 vi.mock('../../src/lib/native/scene', () => ({ recordProp: fake.recordProp, restoreProp: fake.restoreProp }))
 
 import { installHistory, redo, undo, undoHistory } from '../../src/lib/undo/history.svelte'

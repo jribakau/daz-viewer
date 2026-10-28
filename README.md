@@ -54,7 +54,7 @@ Opening a figure or model adds it to the scene; nothing is replaced. **File › 
   following a car), or pick what it rides on in its **Rides on** menu; drop it on the row under the
   list to detach it. Its place in the world stays put either way. **Add** places a camera where the view is, or a point, spot or directional
   light. **Duplicate** (Ctrl+D) and **Remove** (Delete) act on the selection; removing a figure asks
-  first, since undoing it loads the figure again.
+  first.
 - **Moving props**: a click in the viewport selects the prop under the pointer and puts the gizmo on
   it. W, E and S switch it between move, rotate and scale, as the buttons over the viewport do. The
   Scene tab has the same values as numbers: position in metres, rotation in degrees about X, Y and Z,
@@ -86,16 +86,22 @@ files from before the scene of props (one figure, version 1) are no longer read.
 **Undo** (Ctrl+Z, or the arrows in the toolbar) and **Redo** (Ctrl+Shift+Z or Ctrl+Y) cover the
 scene's edits: a prop's place (the gizmo too), name, visibility and what it rides on, a camera's
 lens, a light; adding, duplicating and removing props; morphs, pose (the bone rings too), material
-edits and presets; wearing, taking off and hiding clothing, dForce. A slider drag is one step. The
-Light, View and Render tabs are settings and are not undone, and New, opening a scene file or a
-renderer restart start the history again; after a crash the history carries on into the recovered
-copy (below).
+edits, presets, skins, eyes and makeup; wearing, taking off and hiding clothing, dForce; the Light
+tab, the camera looked through, the scene's order, New, and opening a scene file (one step). A drag
+of a slider, the gizmo or a bone's rings is one step. A removed figure or a taken-off item comes
+back as it was. The renderer keeps this history, and a renderer restart starts it again. The View
+and Render tabs are settings and are not undone.
+
+**Render › Undo › Undo in the renderer** switched off goes back to the app's own history, kept for
+now as a fallback. It leaves out the Light tab, the camera looked through and the order, and New or
+opening a scene file starts it again.
 
 The scene is also guarded as a whole: closing the window with unsaved changes asks first, and while
 there are changes a copy is saved every minute as `autosave.fvscene` next to the settings. If the
-renderer stops unexpectedly, the app offers that copy once the renderer runs again, and undo carries
-on in it (until then it waits). The copy can be up to a minute older than the last edit: redo brings
-those edits back where its props still exist.
+renderer stops unexpectedly, the app offers that copy once the renderer runs again. The copy can be
+up to a minute older than the last edit. The history starts again from it; with the app's own
+history, undo carries on in it instead (until then it waits), and redo brings those edits back where
+its props still exist.
 
 The sidebar's tabs sit in a rail at the window's edge; the app opens on the tab it was closed on, and
 each panel's sections fold under their headings and stay as you left them. **Ctrl+K** (or **?**, or

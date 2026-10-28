@@ -10,6 +10,7 @@ const fake = vi.hoisted(() => ({
     onHistoryRemap: null as null | ((ids: Map<string, string>) => void),
     applySettings: vi.fn(async () => {}),
     setMode: vi.fn(async () => {}),
+    lightingSent: vi.fn(async () => {}),
     cmd: vi.fn(),
     waitJob: vi.fn(),
   },
@@ -106,5 +107,30 @@ describe('openScene', () => {
     const bare = { ...figure, figure: { ...figure.figure!, worn: [] } } as SceneProp
     await applyNativeScene({ version: 2, props: [bare] } as unknown as SceneFile)
     expect(fake.sent.find((c) => c.name === 'prop.add')!.args).toEqual({ rel: 'People/Genesis 9/Characters/Leyla 9.duf' })
+  })
+
+  it("is one step of the renderer's history, the lighting set in it included", async () => {
+    let lightingSent = false
+    fake.native.lightingSent.mockImplementationOnce(async () => {
+      lightingSent = true
+      fake.sent.push({ name: 'lighting sent', args: {} })
+    })
+    await applyNativeScene({ version: 2, props: [figure] } as unknown as SceneFile, { label: 'Open Beach' })
+    const names = fake.sent.map((c) => c.name)
+    expect(fake.sent[0]).toEqual({ name: 'history.begin', args: { label: 'Open Beach' } })
+    expect(names.at(-1)).toBe('history.end')
+    expect(names.at(-2)).toBe('lighting sent')
+    expect(lightingSent).toBe(true)
+    expect(names).not.toContain('history.clear')
+  })
+
+  it("starts the renderer's history again after a crash's copy, and ends the step when opening fails", async () => {
+    await applyNativeScene({ version: 2, props: [figure] } as unknown as SceneFile, { keepHistory: true })
+    expect(fake.sent.map((c) => c.name).slice(-2)).toEqual(['history.end', 'history.clear'])
+
+    fake.sent.length = 0
+    fake.native.applySettings.mockRejectedValueOnce(new Error('gone'))
+    await expect(applyNativeScene({ version: 2, props: [figure] } as unknown as SceneFile)).rejects.toThrow('gone')
+    expect(fake.sent.map((c) => c.name)).toEqual(['history.begin', 'history.end'])
   })
 })

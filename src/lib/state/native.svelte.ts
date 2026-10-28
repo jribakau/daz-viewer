@@ -17,6 +17,7 @@ import { applyEvent, propsOf, PROTOCOL, type PropInfo, type TopicEvent } from '.
 import { structuralCommand } from '../sequence'
 import { RtxQuality, type RtxPhase } from '../native/rtx'
 import { editsScene, eventEditsScene } from '../native/edits'
+import { withGesture } from '../native/gesture'
 import type { RenderMode } from '../options'
 
 interface NativeStatus {
@@ -283,6 +284,8 @@ class NativeClient {
       // resized while it started
       if (this.size.width !== start.width || this.size.height !== start.height) void this.resize(this.size.width, this.size.height).catch((e) => console.warn('[native]', e))
       await this.applySettings()
+      // the app's lighting going over the renderer's defaults is where the history starts, not a step of it
+      await this.cmd('history.clear').catch((e) => console.warn('[native]', e))
       if (this.lostScene) {
         if (this.onRecover) this.onRecover()
         else this.endRecovery(false)
@@ -353,6 +356,11 @@ class NativeClient {
     requestAnimationFrame(() => void this.flushLighting())
   }
 
+  /** Resolves once the Light tab's changes so far have gone to the renderer. */
+  async lightingSent() {
+    while (this.lightingSending && this.base) await (this.flushing ?? new Promise((r) => requestAnimationFrame(() => r(undefined))))
+  }
+
   // one patch at a time, so the renderer applies them in order
   private flushLighting(): Promise<void> {
     this.flushing ??= this.sendPendingLighting().finally(() => {
@@ -396,6 +404,8 @@ class NativeClient {
    */
   async cmd<T = Json>(name: string, args: Record<string, unknown> = {}, opts?: { touch?: boolean; record?: boolean }): Promise<T> {
     if (!this.base) throw new Error('The renderer is not running')
+    // a slider's drag is one step of the renderer's history
+    args = withGesture(name, args)
     // an image sequence shows the scene it started with (D19)
     if (this.sequenceExporting && structuralCommand(name, args)) throw new Error('Not while an image sequence exports')
     if (opts?.touch !== false && !READS.has(name)) this.rtx.touch()

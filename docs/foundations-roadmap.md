@@ -103,8 +103,9 @@ modules, so generated shaders don't mean compiling from source at run time.
    (`chooseIrayPreset`). About 200 of the library's loadables are legacy and 17 have an Iray preset,
    so the translation carries most of it. Its glossiness curve is uncalibrated against DAZ Studio.
 6. **Command journal.** Every edit as a typed operation in the renderer process; undo, recovery and
-   scene files built on that record; scripting on the same commands. Today undo lives in the app
-   (`src/lib/undo`) and works out inverses from the topics. *Planned 2026-10-28:*
+   scene files built on that record; scripting on the same commands. Undo lived in the app
+   (`src/lib/undo`) and worked out inverses from the topics; since C4 the renderer keeps it, the
+   app's own staying behind a setting for a round. *Planned 2026-10-28:*
    [command-journal-plan.md](command-journal-plan.md): ops with inverses captured in the renderer,
    history as two commands and a topic, the journal on disk for recovery; decisions J1–J8 signed off.
 7. **Importer layer.** One importer per format into the asset store, in its own process: ufbx for

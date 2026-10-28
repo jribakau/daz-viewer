@@ -12,6 +12,7 @@
   import { getSettings } from './lib/ipc'
   import { guardScene } from './lib/sceneGuard'
   import { installHistory } from './lib/undo/history.svelte'
+  import { pressed, released } from './lib/native/gesture'
   import { handleKey } from './lib/commands.svelte'
   import { isTab } from './lib/state/tabs.svelte'
 
@@ -56,7 +57,7 @@
   })
 </script>
 
-<svelte:window onkeydown={handleKey} />
+<svelte:window onkeydown={handleKey} onpointerdowncapture={() => pressed()} onpointerupcapture={() => released()} onpointercancelcapture={() => released()} />
 
 <div class="shell" style:--sidebar="{sidebarWidth + RAIL}px" style:--rail="{RAIL}px">
   <Toolbar />
