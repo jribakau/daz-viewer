@@ -166,9 +166,17 @@ kept once F5 stores targets as cage deltas only, which saves CPU memory and load
   runs `20261028-122546-f1b-off` and `-123220-f1b-on`): raster dial drag 41.5 → 47.9 fps,
   `setMany` 9.2 → 5.9 ms a step, `applyMesh` 5.8 → 2.8 ms a frame (57.9 M → 15.0 M vertices
   uploaded), the catch-up 1.6 ms once; RTX dial drag 15.8 → 16.1 fps (hair-bound); held frames
-  within the noise floor (0.6–0.7/255). **Short of the 55 fps exit:** what is left of `setMany`
-  is the formula driver (`driver.run` 5.5 ms), not the meshes, and the dial drag's GPU frame is
-  12.7 ms against the bone drag's 8.3.
+  within the noise floor (0.6–0.7/255). Short of the 55 fps exit, and not for the formulas: a
+  per-mesh log showed the strand hair (a follower of the body's dials) re-added and welded on the
+  CPU every step, 853 k vertices, 4–5 ms.
+- **F1c done 2026-10-28, strand ribbons on the GPU:** `widenRibbons` (now in `mesh_build`) keeps
+  each drawn vertex's half width, and `RefineTables::offsets` (per refined vertex, side × half
+  width) are added after the last level, so a strand mesh refines as the subdivided ones do. Test
+  `FvPropFeed.StrandRibbonsAreRefinedFromTheirPoints` (a hand-made three-strand mesh, as fed and
+  moved). Measured (`--drags`, run `20261028-125750-ribbons-on` against `-122546-f1b-off`):
+  **raster dial drag 41.5 → 57.0 fps**, level with the bone and prop drags; `setMany` 2.5 ms a
+  step, `applyMesh` 1.3 ms; RTX dial drag 16.3 fps (hair-bound); held frames and stills within
+  the run-to-run noise, `baseline-gate.py` clean. F1's exit is met with the path on.
 
 ### F2: tangents on the GPU (S–M *est.*)
 
