@@ -1,0 +1,194 @@
+# Figures on the GPU: plan (2026-10-28)
+
+Item 4 of [foundations-roadmap.md](foundations-roadmap.md). Builds on the retained scene
+([retained-scene-plan.md](retained-scene-plan.md)), whose drawers, deform passes and per-drawer
+output streams this plan extends. Decisions are marked **E1–E7** and wait for the owner's sign-off;
+each has a recommendation.
+
+## The plan in one page
+
+A dial step today writes the subdivided mesh on the CPU and uploads it whole. The plan keeps the
+morph sum on the CPU but moves it to the cage (the unsubdivided mesh, about 16 times fewer
+vertices), and does everything after it on the GPU: subdivision through the stencil tables the
+loader already builds, normals, tangents, and DAZ's own skinning (dual quaternion blended with
+linear, up to eight influences). A dial then uploads the cage (about 0.3 MB for the body instead of
+about 40 MB for the dressed figure) and the GPU makes the rest in about a millisecond.
+
+| Phase | What | Size *(est.)* |
+| --- | --- | --- |
+| **F0** | Measures and the parity tools: a CPU reference for every new pass, the fake backend running them | S |
+| **F1** | GPU subdivision of the morphed cage, in today's order (subdivide, then skin), behind `figureGpuRefine` | M |
+| **F2** | Tangents on the GPU, every frame the drawer changes; the 100 ms settle goes | S–M |
+| **F3** | DAZ's skinning: up to eight influences, dual quaternion blended with linear by the file's map | M |
+| **F4** | DAZ's order: skin the cage, then subdivide the posed cage (E1) | M |
+| **F5** | Default on; the CPU drawn-mesh path leaves the live loop; morph targets kept as cage deltas only | M |
+| **F6** | Later, each only if measured: GPU-resident cage deltas, live subdivision level, HD morphs, Genesis 2 TriAx | — |
+
+**What the user sees.** Dial drags as smooth as bone drags (raster about 57 fps instead of about
+41); no shading catch-up after a dial is let go; pose drags with correctives stop re-uploading the
+body; shoulders and forearms twist without the linear-blend collapse, as in DAZ Studio; elbows bend
+as DAZ's do once the cage is skinned before it is subdivided. RTX moving frames gain little: they
+spend about 54 ms in the path tracer.
+
+## What the code does today
+
+Measured 2026-10-28 on the harness scene (Mirel dressed, subdivision 2, 4K; runs under
+`output/baseline/`), and read from the code:
+
+- **Subdivision** is our own port of OpenSubdiv's Catmark scheme (`figure/subdiv/catmark.*`,
+  checked vertex for vertex against OpenSubdiv). It runs once, at load: `mesh::build` refines the
+  cage and keeps the stencil tables (`subdiv::Refinement`, one CSR table per level) for the mesh's
+  life. Refined points, not limit positions; infinitely sharp boundaries only; UVs face-varying.
+- **Sizes at level 2:**
+
+  | Mesh | Cage vertices | Drawn vertices | Triangles | Stencil entries |
+  | --- | --- | --- | --- | --- |
+  | Genesis 9 body | 25,182 | 410,202 | 804,992 | 3,144,110 |
+  | All 11 subdivided meshes of the dressed figure | about 52,900 | about 841,000 | about 1.6 M | about 6.3 M |
+  | Strand hair (one-level ribbon refinement) | 426,558 | 853,116 | 814,338 | 853,116 |
+
+- **Morphs** are sparse targets in drawn-vertex space, refined from the DSON cage deltas when their
+  file loads (`mesh::target`); each keeps its cage deltas too. A dial step (`MorphSet::setMany` →
+  `flush`) adds weight × delta into `BuiltMesh::position` per mesh on the job pool, then re-welds the
+  normals (`NormalWelder`, area-weighted over the refined triangles). Then the host copies every
+  moved mesh whole into the retained scene (`FigureFeed::moveVertices`) and the residency uploads
+  its positions and normals.
+- **Dial step cost** (raster dial drag): `setMany` 9–10 ms a step (the body's deltas about 8 ms
+  before the parallel split, the weld about 3), `applyMesh` 3–6 ms a frame for about 1.7 M
+  vertices, 41.3 fps. Tangents wait for 100 ms of stillness, then cost 15–20 ms for the body.
+- **Clothing, dForce and the collider work on the cage.** Followers project the body target's
+  cage deltas onto the item's cage and then refine them (`wardrobe::projectTarget`); dForce and the
+  collider read `MorphSet::morphedCage` and skin it on the CPU (`figure/dforce/skin.*`, linear, top
+  four). None of them reads the drawn positions.
+- **Pose steps** move joint matrices only, except where a joint corrective's weight changes: then
+  the same CPU flush, weld and whole-mesh upload run as for a dial.
+- **Skinning** runs on the GPU over the drawn vertices (`shaders/skinning.comp.slang`): linear
+  blend, four influences. The loader reduces DSON weights to four per drawn vertex (eight per level
+  while refining). Genesis 9's skin settings ask for something else:
+  `general_map_mode: DualQuat`, `blend_mode: BlendLinearDualQuat`, and a blend map that is 0.5 on
+  every vertex: DAZ draws Genesis 9 half dual quaternion, half linear. 1,592 of the body's 25,182
+  cage vertices (6%) have more than four influences; the cut drops 3.1% of their weight on average,
+  25.9% at most; eight influences cover all but 66 vertices.
+- **Order:** base → morphs → subdivide → skin. DAZ subdivides the posed cage (the README notes the
+  difference at bent elbows).
+- **Who reads the drawn CPU positions:** the tangents (`FigureFeed`), the bounds (`fitBounds`, from
+  the unskinned base), the glTF build and export, strand-hair votes (once per geometry), emissive
+  triangles. Picking is on the GPU and reads none.
+
+## Target design
+
+Per figure drawer, the residency's stage list (the hook retained-scene-plan.md left: "morph →
+subdivide → skin → tangents → refit") becomes, in DAZ's order (F4):
+
+1. **Cage in.** The feed sends the morphed cage (`MorphSet::morphedCage`, the sum the collider
+   already makes) instead of the drawn mesh: about 25 k vertices for the body.
+2. **Skin the cage** (F3's model): per cage vertex up to eight influences; linear and
+   dual-quaternion results blended by the file's map. Joint matrices and their dual quaternions
+   packed once a frame, as the joint and normal packs are today.
+3. **Refine** the posed cage level by level through the stencil tables (one dispatch per level,
+   a barrier between): about 3.1 M multiply-adds for the body.
+4. **Split** to drawn vertices at UV seams (the map `mesh::build` already has).
+5. **Normals** from the refined triangles, area-weighted, through a vertex → triangle adjacency in
+   a fixed order (deterministic, as the CPU welder is), so a seam's splits agree.
+6. **Tangents** the same way, over the triangles whose materials need them
+   (`tinygltf::utils::computeTangents`' arithmetic).
+7. **Refit** the drawer's BLAS; previous positions as today.
+
+In F1's order (today's), steps 2 and 3–4 swap: refine the unposed cage, then the existing skin pass
+over the drawn vertices; normals are refined-mesh normals skinned by the normal matrices.
+
+**The CPU keeps:** the morph sum, now on the cage only; followers, dForce and the collider (all on
+the cage already); a drawn mesh made on demand (`subdiv::refineDense` of the morphed cage) for export
+and strand votes. Bounds come from the cage: a refined point is a convex combination of cage points,
+so the cage's box holds the subdivided mesh.
+
+**Memory:** the stencil tables about 6.3 M entries (about 50 MB as int32 + float32) for the dressed
+figure, plus adjacency for normals and tangents (about 30 MB). Drawn-space morph deltas are no longer
+kept once F5 stores targets as cage deltas only, which saves CPU memory and load time
+(`refineSparse` per target at load).
+
+## Decisions for the owner
+
+| # | Decision | Recommendation |
+| --- | --- | --- |
+| **E1** | Order: subdivide then skin (today), or skin the cage then subdivide (DAZ) | Build F1 in today's order, so the look holds while the plumbing changes; switch to DAZ's order in F4 behind a setting, decide by eye at elbows and knees |
+| **E2** | Skinning model: linear, four influences (today), or the file's: dual quaternion blended with linear, up to eight | The file's. Genesis 9 asks for it, and it is what removes the twisting collapse at shoulders and forearms |
+| **E3** | Where the morph sum runs: the CPU on the cage, or the GPU from resident deltas | The CPU on the cage (est. under 1 ms for the body); resident deltas only if F0's measure says otherwise (F6) |
+| **E4** | dForce and the collider skin with the same model as the drawn mesh | Yes: cloth otherwise collides with a linear-blend body drawn as a dual-quaternion one |
+| **E5** | Normals: refined-mesh normals (today's look) or limit normals | Refined-mesh normals; limit normals are a look change for another day |
+| **E6** | Genesis 2 TriAx (per-axis weights, scale and bulge maps) | Not now: little content uses it; it stays reduced to general weights |
+| **E7** | Live subdivision level (today a reload) | After F5, if asked: the tables per level make it a rebuild of the drawer, not of the figure |
+
+## The phases
+
+### F0: measures and parity (S *est.*)
+
+- **Work:** `[fv-time]` scopes for the cage sum, the stencil apply, the weld and the upload per dial
+  step; the counts above as a load-time line. A CPU reference for each new pass (stencil apply,
+  seam split, normals, tangents, DQ/linear skin) beside the code it mirrors; the fake backend runs
+  each pass on shadow bytes, as it runs the skin pass today.
+- **Exit:** the reference passes match today's CPU results bit for bit where the arithmetic is the
+  same (the stencil apply against `refineDense`, the normals against `NormalWelder`).
+
+### F1: GPU subdivision of the morphed cage (M *est.*)
+
+- **Work:** `MeshRecord` gains the cage streams and a refinement reference (tables shared per
+  geometry); the residency uploads the tables once per geometry and runs refine → split → normals
+  into the drawer's base streams before the skin pass. The feed sends the morphed cage on a dial;
+  `figureGpuRefine` (default off) chooses the path.
+- **Tests:** stencil apply, split and normals against the CPU references (tolerance for the GPU's
+  float order where it differs); the residency oracle with cage-fed drawers; the fuzz with them.
+- **Measure:** the dial drag (harness `--drags`): raster fps, `setMany`, `applyMesh`, GPU frame.
+- **By eye:** a dressed figure dialled in raster and RTX, against the path off.
+- **Exit:** raster dial drag at least 55 fps; `applyMesh` under 1 ms; images within the harness's
+  parity tolerance of the path off.
+
+### F2: tangents on the GPU (S–M *est.*)
+
+- **Work:** a tangent pass after the normals, over the tangent triangles' adjacency; the feed's
+  deferred tangents (`settleTangents`) go for figure meshes.
+- **Exit:** tangents within tolerance of `computeTangents` (B71's handedness rule kept); no stale
+  shading during a drag.
+
+### F3: DAZ's skinning model (M *est.*)
+
+- **Work:** the loader keeps up to eight influences and the skin settings (mode, blend map); the skin
+  pass blends linear and dual-quaternion results per vertex; dForce's and the collider's CPU skin
+  match (E4). Export keeps four influences and linear (glTF has nothing else), and says so.
+- **By eye:** shoulders raised and forearms twisted against DAZ Studio renders of the same pose.
+
+### F4: DAZ's order (M *est.*)
+
+- **Work:** skin the cage (F3's model), then refine, split, normals and tangents from the posed
+  cage; a pose step reruns the refine chain for the drawers it moved. Behind a setting until the
+  by-eye check (E1).
+- **Measure:** the bone drag's GPU frame (the chain now runs per pose frame: est. 1–2 ms for the
+  dressed figure).
+
+### F5: default and cleanup (M *est.*)
+
+- **Work:** the path on by default; `MorphSet` stops writing drawn positions in the live loop;
+  targets stored as cage deltas only; export and strand votes refine on demand; docs (README's
+  subdivision section, RENDERING_ARCHITECTURE.md, improvements.md).
+- **Measure:** load time and RSS against today (no per-target refinement at load).
+
+## Risks
+
+- **Seams and grafts.** Body and graft are subdivided separately today; a seam that relies on the CPU
+  welder's handling must still close when the GPU makes the normals. F1's by-eye check includes a
+  geografted figure.
+- **Float order.** GPU sums in another order than the CPU's give other last bits: the tests use a
+  tolerance where the order differs, and the passes sum in a fixed order (adjacency lists), so a
+  frame is reproducible.
+- **Frame cost of F4.** Every pose frame runs the refine chain for the drawers it moved; the measure
+  decides whether F4 ships on by default.
+- **Memory.** About 80 MB more GPU memory for a dressed figure (tables and adjacency); two dressed
+  figures double it. The tables are shared between figures of the same geometry.
+- **Export and tools** that read `BuiltMesh::position` (the glTF build, `fv_parity`) must take the
+  on-demand drawn mesh after F5.
+
+## Where this comes from
+
+Three read-only surveys of the code (2026-10-28: morphs, subdivision, skinning), the harness runs
+of 2026-10-28, a load-time count of the refinement sizes, and the Genesis 9 file's skin settings
+(`data/DAZ 3D/Genesis 9/Base/Genesis9.dsf`).

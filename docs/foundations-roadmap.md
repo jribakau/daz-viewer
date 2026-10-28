@@ -90,7 +90,9 @@ modules, so generated shaders don't mean compiling from source at run time.
 4. **Figures on the GPU.** Morph deltas resident on the GPU, so a dial sends only its weights;
    subdivision of the posed mesh from precomputed tables; real TriAx skinning. Today morphs and
    subdivision run on the CPU in the figure library, and TriAx keeps only each vertex's strongest
-   axis weight (`figure/dson/rig.cpp`).
+   axis weight (`figure/dson/rig.cpp`). *Planned 2026-10-28:* [gpu-figures-plan.md](gpu-figures-plan.md):
+   the morph sum stays on the CPU on the cage; subdivision, normals, tangents and DAZ's skinning
+   (dual quaternion blended with linear, which Genesis 9 asks for) move to the GPU.
 5. **Older content.** *Done 2026-10-27:* DAZ's Default shader, UberSurface and Age of Armour's
    Subsurface shader are translated parameter by parameter (`figure/dson/legacy_materials`), and a
    3Delight item worn from the Library takes its installed Iray preset when one keeps its look
