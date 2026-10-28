@@ -243,7 +243,22 @@ a render mode's material lowering computes from the state above: replaying the o
   the journal.
 - **Tests:** a simulated press, drag and release through `/input` gives one step whose undo restores
   the start; two drags give two; a slider gesture of 50 steps gives one.
-- **By eye:** drag a figure, a bone, a dial; undo each; each undoes as one.
+- **By eye:** drag a figure, a bone, a dial; undo each; each undoes as one. Only once the app
+  undoes through the renderer (C4).
+- **Done** (renderer caa267f):
+  - A step can be a gesture. Its steps share a key with the gesture's id, merge whatever the time
+    between, and its end closes it.
+  - The gizmo's prop moves and the view's drags looking through an unlocked camera prop are
+    journaled where they apply. Both use a gesture counted up at each release; the wheel's steps
+    merge by key, as before.
+  - Bone drags are journaled where the rig takes them, once a frame (`pose.drag`: all the bone's
+    channels).
+  - `morph.set`, `pose.set` and `material.set` take `gesture: {id, end?}`, protocol 11. The app's
+    sliders send it in C4.
+  - Tests: `FvJournal.AGestureIsOneStepWhateverTheTimeUntilItsEnd`, and four host tests: a prop
+    drag, a bone drag, a drag of the view through a camera, and a slider gesture of 50 messages.
+    Each pauses longer than the merge window mid-gesture and stays one step. The view's drag goes
+    through `/input` (`FvProtocol::input`); the gizmo's through its hook, as the renderer calls it.
 
 ### C3: structural ops (L *est.*)
 
@@ -261,7 +276,7 @@ a render mode's material lowering computes from the state above: replaying the o
 ### C4: the app on the renderer's history (M *est.*)
 
 - **Work:** the Edit menu, Ctrl+Z and Ctrl+Y call `history.undo`/`redo`, and the labels come from
-  the topic. `src/lib/undo`'s inverses and aliases go, and so do the viewport settle and the
+  the topic. The sliders send `gesture` with their edits (protocol 11). `src/lib/undo`'s inverses and aliases go, and so do the viewport settle and the
   `beforeEdit` hook. The dirty flag follows the journal's revision. Behind a setting
   (`rendererUndo`) for one round of by-eye checking, then the default.
 - **Tests:** vitest for the UI wiring; the C1–C3 oracles stand for the rest.
