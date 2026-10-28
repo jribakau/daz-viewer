@@ -3,7 +3,7 @@
 Item 6 of [foundations-roadmap.md](foundations-roadmap.md). Builds on the retained scene
 ([retained-scene-plan.md](retained-scene-plan.md)), whose hooks table names what this item needs:
 one typed, app-thread path for every mutation, with an observer; deterministic ops; handles never on
-the wire. Decisions are marked **J1–J8**, each with a recommendation; none are signed off yet.
+the wire. Decisions are marked **J1–J8**. **Signed off 2026-10-28:** J1–J8 as recommended.
 
 ## The plan in one page
 

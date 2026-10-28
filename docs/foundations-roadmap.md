@@ -106,7 +106,7 @@ modules, so generated shaders don't mean compiling from source at run time.
    scene files built on that record; scripting on the same commands. Today undo lives in the app
    (`src/lib/undo`) and works out inverses from the topics. *Planned 2026-10-28:*
    [command-journal-plan.md](command-journal-plan.md): ops with inverses captured in the renderer,
-   history as two commands and a topic, the journal on disk for recovery; decisions J1–J8 open.
+   history as two commands and a topic, the journal on disk for recovery; decisions J1–J8 signed off.
 7. **Importer layer.** One importer per format into the asset store, in its own process: ufbx for
    FBX, fastgltf, VRM, later USD and Alembic. Today glTF, GLB and OBJ load through tinygltf in the
    renderer.
