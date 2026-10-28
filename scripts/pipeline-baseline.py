@@ -1,8 +1,8 @@
 """Phase 0 of docs/pipeline-roadmap.md: the rendering pipeline's numbers on one dressed figure.
 
-Starts the renderer headless (a copy of the built exe, so a parallel build can still link the real
-one) and the app's texture server without the app (src-tauri/examples/texserve.rs, same cache and
-keys), builds the scene of samples/nativeTest.fvscene with the host's commands (Mirel, the Genesis 9
+Starts the renderer headless and the app's texture server through scripts/fv.py's Session (a copy
+of the built exe, so a parallel build can still link the real one; texserve, same cache and keys),
+builds the scene of samples/nativeTest.fvscene with the host's commands (Mirel, the Genesis 9
 add-ons, an outfit and hair), sets the lighting, camera and RTX parameters the app would, and
 measures each view: frame rate and encode time while orbiting, the renderer's GPU timers (through
 its MCP timing tools), input-to-frame latency at the stream socket, idle CPU, a dial drag, a bone
@@ -19,35 +19,24 @@ RTX pipeline creation once, which the run records as firstStillSwitch.
 """
 
 import argparse
-import collections
-import http.client
 import json
 import math
 import os
-import secrets
-import shutil
-import socket
 import statistics
 import subprocess
 import sys
 import threading
 import time
-import urllib.request
-from io import BytesIO
 from pathlib import Path
 
 import numpy as np
 import psutil
-from PIL import Image
 
-REPO = Path(__file__).resolve().parents[1]
-BIN = REPO / "native" / "vk_gltf_renderer" / "_bin" / "Release"
-EXE = BIN / "vk_gltf_renderer.exe"
-EXE_COPY = BIN / "vk_gltf_renderer_baseline.exe"
-TEXSERVE = REPO / "src-tauri" / "target" / "release" / "examples" / "texserve.exe"
-ASSETS = REPO / "assets"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fv  # noqa: E402  (the client: the renderer's protocol and the session's processes)
+from fv import ASSETS, EXE, REPO, SETTINGS, pooled  # noqa: E402
+
 SCENE = REPO / "samples" / "nativeTest.fvscene"
-SETTINGS = Path(os.path.expandvars(r"%APPDATA%\io.github.jribakau.figureviewer\settings.json"))
 
 # rtx.ts: the constants and the parameter sets the app sends
 REFINE_DELAY_S = 0.4
@@ -71,12 +60,6 @@ DRAG_PROP = REPO / "samples" / "khronos" / "SheenChair.glb"
 
 def log(*a):
     print(time.strftime("%H:%M:%S"), *a, flush=True)
-
-
-def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
 
 
 # rtx.ts (2026-10-24): the renderer hands off from DLSS to OptiX itself (DenoiserHandoff). DLSS renders frame 0
@@ -142,272 +125,6 @@ def lighting_patch(L, R):
         "ground": {"mode": R["ground"]},
         "tonemap": {"method": R["toneMap"], "exposure": R["exposure"]},
     }
-
-
-def merge_patch(target, patch):
-    if not isinstance(patch, dict):
-        return patch
-    if not isinstance(target, dict):
-        target = {}
-    for k, v in patch.items():
-        if v is None:
-            target.pop(k, None)
-        else:
-            target[k] = merge_patch(target.get(k), v)
-    return target
-
-
-class Renderer:
-    """The host's protocol: /cmd, /input, /stats, /events, the /stream socket, and the MCP timing tools."""
-
-    def __init__(self, port, token, mcp_port):
-        self.base = f"http://127.0.0.1:{port}"
-        self.port, self.token, self.mcp_port = port, token, mcp_port
-        self.topics = {}
-        self.cv = threading.Condition()
-        self.frames = []  # (arrival perf_counter, jpeg size)
-        self.recent = collections.deque(maxlen=64)  # (arrival, jpeg bytes) of the latest frames
-        self.last_jpeg = None
-        self.stream_lock = threading.Lock()
-        self.running = True
-        self.mcp_session = None
-        self.mcp_id = 0
-        self.mcp_lock = threading.Lock()
-
-    def url(self, path):
-        sep = "&" if "?" in path else "?"
-        return f"{self.base}{path}{sep}t={self.token}"
-
-    def post(self, path, body, timeout=600):
-        req = urllib.request.Request(self.url(path), data=json.dumps(body).encode(), headers={"Content-Type": "application/json"}, method="POST")
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            data = r.read()
-            return json.loads(data) if data else None
-
-    def get(self, path, timeout=10):
-        with urllib.request.urlopen(self.url(path), timeout=timeout) as r:
-            return r.read()
-
-    def cmd(self, name, args=None, timeout=600):
-        a = self.post("/cmd", {"cmd": name, "args": args or {}}, timeout)
-        if not a.get("ok"):
-            raise RuntimeError(f"{name}: {a.get('error')}")
-        return a.get("result")
-
-    def params(self, values):
-        if not values:  # a mode the renderer runs on its own has nothing to send
-            return None
-        return self.cmd("params.set", {"values": values})
-
-    def input(self, events):
-        self.post("/input", events)
-
-    def stats(self):
-        return json.loads(self.get("/stats"))
-
-    def refining_status(self):
-        return bool(self.cmd("render.status").get("refining"))
-
-    # --- topics
-    def events_loop(self):
-        while self.running:
-            try:
-                with urllib.request.urlopen(self.url("/events"), timeout=3600) as r:
-                    for raw in r:
-                        if not self.running:
-                            return
-                        line = raw.decode("utf-8", "replace").rstrip("\r\n")
-                        if not line.startswith("data: "):
-                            continue
-                        e = json.loads(line[6:])
-                        with self.cv:
-                            kind, topic = e["kind"], e["topic"]
-                            if kind == "reset":
-                                self.topics = {}
-                            elif kind == "snapshot":
-                                self.topics[topic] = e["data"]
-                            elif kind == "patch":
-                                self.topics[topic] = merge_patch(self.topics.get(topic), e["data"])
-                            elif kind == "drop":
-                                self.topics.pop(topic, None)
-                            self.cv.notify_all()
-            except Exception:
-                time.sleep(0.2)
-
-    def topic(self, name):
-        with self.cv:
-            return self.topics.get(name)
-
-    def wait_job(self, key, timeout=300):
-        key = str(key)  # the command answers a number; the jobs topic keys it as a string
-        end = time.time() + timeout
-        with self.cv:
-            while time.time() < end:
-                job = (self.topics.get("jobs") or {}).get(key)
-                if job and job.get("state") == "done":
-                    return job
-                if job and job.get("state") == "failed":
-                    raise RuntimeError(f"job {key} failed: {job.get('error')}")
-                self.cv.wait(1.0)
-        raise TimeoutError(f"job {key}")
-
-    def jobs_busy(self):
-        with self.cv:
-            return [k for k, j in (self.topics.get("jobs") or {}).items() if j and j.get("state") not in ("done", "failed")]
-
-    def wait_jobs(self, timeout=300):
-        end = time.time() + timeout
-        while time.time() < end:
-            if not self.jobs_busy():
-                return True
-            time.sleep(0.2)
-        return False
-
-    # --- the MJPEG stream, as one client (the app's viewport)
-    def stream_loop(self):
-        while self.running:
-            try:
-                conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=3600)
-                conn.request("GET", f"/stream?t={self.token}")
-                r = conn.getresponse()  # chunked: HTTPResponse's readline/read decode the chunks
-                while self.running:
-                    line = r.readline()
-                    if not line:
-                        break
-                    if not line.startswith(b"--frame"):
-                        continue
-                    length = 0
-                    while True:
-                        h = r.readline()
-                        if h in (b"\r\n", b"\n", b""):
-                            break
-                        k, _, v = h.decode().partition(":")
-                        if k.strip().lower() == "content-length":
-                            length = int(v.strip())
-                    data = r.read(length)
-                    # the frame's bytes are all here: what a browser that honours Content-Length could show now
-                    t = time.perf_counter()
-                    with self.stream_lock:
-                        self.frames.append((t, len(data)))
-                        self.recent.append((t, data))
-                        self.last_jpeg = data
-            except Exception:
-                time.sleep(0.2)
-
-    def frames_since(self, t0):
-        with self.stream_lock:
-            return [f for f in self.frames if f[0] >= t0]
-
-    def last_frame_time(self):
-        with self.stream_lock:
-            return self.frames[-1][0] if self.frames else 0.0
-
-    def wait_quiet(self, quiet_s, timeout):
-        """Until no frame has arrived for quiet_s. Returns the time of the last frame, or None on timeout."""
-        end = time.perf_counter() + timeout
-        while time.perf_counter() < end:
-            last = self.last_frame_time()
-            if time.perf_counter() - last >= quiet_s:
-                return last
-            time.sleep(0.05)
-        return None
-
-    def wait_frame_after(self, t0, timeout):
-        end = time.perf_counter() + timeout
-        while time.perf_counter() < end:
-            f = self.frames_since(t0)
-            if f:
-                return f[0][0]
-            time.sleep(0.001)
-        return None
-
-    def wait_new_image_after(self, t0, reference, timeout):
-        """The arrival of the first frame after t0 whose picture differs from `reference` (JPEG bytes):
-        a re-encode of the image already shown (a quality change, the full-chroma re-send) does not count."""
-        ref = pooled(reference) if reference else None
-        end = time.perf_counter() + timeout
-        seen = 0
-        while time.perf_counter() < end:
-            with self.stream_lock:
-                frames = [f for f in self.recent if f[0] >= t0][seen:]
-            for t, data in frames:
-                seen += 1
-                if ref is None or float(np.abs(pooled(data) - ref).mean()) > 0.3:  # a re-encode differs by ~0.03, another view by 1 and more
-                    return t
-            time.sleep(0.001)
-        return None
-
-    # --- MCP timing tools (Streamable HTTP, JSON-RPC)
-    def mcp(self, method, params=None, notify=False):
-        with self.mcp_lock:
-            body = {"jsonrpc": "2.0", "method": method}
-            if params is not None:
-                body["params"] = params
-            if not notify:
-                self.mcp_id += 1
-                body["id"] = self.mcp_id
-            headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
-            if self.mcp_session:
-                headers["Mcp-Session-Id"] = self.mcp_session
-            req = urllib.request.Request(f"http://127.0.0.1:{self.mcp_port}/mcp", data=json.dumps(body).encode(), headers=headers, method="POST")
-            with urllib.request.urlopen(req, timeout=600) as r:
-                self.mcp_session = r.headers.get("Mcp-Session-Id") or self.mcp_session
-                text = r.read().decode("utf-8", "replace")
-        if notify or not text.strip():
-            return None
-        if text.lstrip().startswith("{"):
-            msg = json.loads(text)
-        else:
-            msg = next(json.loads(l[5:].strip()) for l in text.splitlines() if l.startswith("data:"))
-        if "error" in msg:
-            raise RuntimeError(f"mcp {method}: {msg['error']}")
-        return msg.get("result")
-
-    def mcp_init(self):
-        self.mcp("initialize", {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "pipeline-baseline", "version": "1"}})
-        self.mcp("notifications/initialized", notify=True)
-
-    def tool(self, name, args):
-        r = self.mcp("tools/call", {"name": name, "arguments": args})
-        text = "".join(c.get("text", "") for c in r.get("content", []))
-        try:
-            return json.loads(text)
-        except json.JSONDecodeError:
-            return {"raw": text, "isError": r.get("isError")}
-
-    def timer_names(self):
-        t = self.tool("vk_gltf_list_timers", {})
-        names = t if isinstance(t, list) else t.get("timers", [])
-        return [n for n in names if isinstance(n, str)]
-
-    def measure(self, name, frames=60, warmup=5):
-        try:
-            return self.tool("vk_gltf_measure", {"timer": name, "frames": frames, "warmup": warmup})
-        except Exception as e:
-            return {"error": str(e)}
-
-    def measure_all(self, names, frames=60, warmup=5, listed=None):
-        """Several timers over the same frames, {name: result}. One call: every timer is read while
-        the drive lasts, and one that does not run in those frames comes back with an error at once.
-
-        A renderer before the `timers` list (2026-10-25) ignores it and times its default timer; then
-        each listed timer is measured on its own, as before, where one that does not tick holds the
-        call for the renderer's 60 s first-sample budget."""
-        if not names:
-            return {}
-        try:
-            t = self.tool("vk_gltf_measure", {"timers": names, "frames": frames, "warmup": warmup})
-        except Exception as e:
-            return {n: {"error": str(e)} for n in names}
-        if isinstance(t, dict) and isinstance(t.get("timers"), list):
-            return {e.get("timer"): e for e in t["timers"]}
-        return {n: self.measure(n, frames=frames, warmup=warmup) for n in names if listed is None or n in listed}
-
-
-def pooled(jpeg_bytes):
-    """A 96x54 grey average of a frame, as float32 0-255."""
-    img = Image.open(BytesIO(jpeg_bytes)).convert("L").resize((96, 54), Image.BOX)
-    return np.asarray(img, dtype=np.float32)
 
 
 def gpu_memory_mb():
@@ -705,50 +422,21 @@ def main():
     if results["otherProcesses"]:
         log("WARNING: other renderer or app processes are running; GPU numbers may be shared:", results["otherProcesses"])
 
-    procs = []
-    copied = False
-    r = None
+    r = fv.Session(size=size, exe=EXE, logs=out, cache_dir=cache_dir, tex_cache=args.tex_cache or None,
+                   roots=[str(ASSETS / "daz"), settings.get("dazLibraryRoot") or str(ASSETS)],
+                   settings={"maxTextureSize": settings.get("maxTextureSize", 4096), "subdivision": settings.get("subdivision", scene.get("subdivision", 0)),
+                             # the figure paths' host settings (gpu-figures-plan.md), off unless given with --set
+                             **{k: settings[k] for k in ("figureGpuRefine", "figureDazSkinning", "figureDazOrder") if k in settings}},
+                   stream=True, mcp=True, copy_name="vk_gltf_renderer_baseline.exe")
     try:
-        # the texture server
-        tex_port, tex_token = free_port(), secrets.token_hex(16)
-        roots = [str(ASSETS / "daz"), settings.get("dazLibraryRoot") or str(ASSETS)]
-        tex_log = open(out / "texserve.log", "w", encoding="utf-8")
-        procs.append(subprocess.Popen([str(TEXSERVE), str(tex_port), tex_token, str(Path(args.tex_cache) if args.tex_cache else ASSETS / ".cache" / "textures"), *roots], stdout=tex_log, stderr=subprocess.STDOUT))
-
-        # the renderer, as a copy beside the real one so it can still be linked while this runs
-        shutil.copy2(EXE, EXE_COPY)
-        copied = True
-        port, token, mcp_port = free_port(), secrets.token_hex(16), free_port()
-        native_log = open(out / "native.log", "w", encoding="utf-8")
-        t_launch = time.perf_counter()
-        proc = subprocess.Popen([str(EXE_COPY), "--headless", "--frames", "0", "--stream", "--streamPort", str(port), "--fvToken", token,
-                                 "--size", str(size[0]), str(size[1]), "--cacheDir", str(cache_dir), "--mcp", "--mcpPort", str(mcp_port)]
-                                + os.environ.get("FV_RENDERER_EXTRA_ARGS", "").split(),  # e.g. "--vvl 1" for the validation layers
-                                cwd=str(BIN), stdout=native_log, stderr=subprocess.STDOUT)
-        procs.append(proc)
-        ps = psutil.Process(proc.pid)
-        r = Renderer(port, token, mcp_port)
-        for _ in range(600):
-            try:
-                r.stats()
-                break
-            except Exception:
-                if proc.poll() is not None:
-                    raise RuntimeError(f"the renderer exited with {proc.returncode}; see {out / 'native.log'}")
-                time.sleep(0.1)
-        results["startToStatsS"] = round(time.perf_counter() - t_launch, 2)
-        threading.Thread(target=r.events_loop, daemon=True).start()
-        threading.Thread(target=r.stream_loop, daemon=True).start()
-        t_first = r.wait_frame_after(0, 15)
-        results["startToFirstFrameS"] = round(t_first - t_launch, 2) if t_first else None
-        r.mcp_init()
+        # the renderer, a copy beside the real one so it can still be linked while this runs, and the
+        # scene's settings as the app applies them
+        r.start()
+        results.update(r.timing)
+        ps = psutil.Process(r.proc.pid)
         log("renderer up,", results["startToFirstFrameS"], "s to the first frame")
 
         # the scene, as the app builds it
-        r.cmd("settings.apply", {"libraryRoots": roots, "rootId": "r0", "texServer": f"http://127.0.0.1:{tex_port}/{tex_token}",
-                                 "maxTextureSize": settings.get("maxTextureSize", 4096), "subdivision": settings.get("subdivision", scene.get("subdivision", 0)),
-                                 # the figure paths' host settings (gpu-figures-plan.md), off unless given with --set
-                                 **{k: settings[k] for k in ("figureGpuRefine", "figureDazSkinning", "figureDazOrder") if k in settings}})
         r.cmd("lighting.set", lighting_patch(scene["lighting"], raster))
         # the renderer starts in RTX: with the app's settings from the start, as the app has them. On
         # its own defaults the still after the load and after the camera move ran to a sample count
@@ -756,10 +444,8 @@ def main():
         enter_rtx(r, settings, raster)
         timings = {}
         t = time.perf_counter()
-        job = r.cmd("load", {"rel": scene["model"]["rel"]})["job"]
-        done = r.wait_job(job)
+        prop = r.load(scene["model"]["rel"], settle=False)
         timings["loadFigureS"] = round(time.perf_counter() - t, 2)
-        prop = done.get("prop")
         # the load wears the figure's own add-ons (lashes, tear, eyes, mouth) by itself: let those finish
         r.wait_jobs()
         time.sleep(0.5)
@@ -774,14 +460,12 @@ def main():
                 continue
             seen.add(w["rel"])
             t = time.perf_counter()
-            job = r.cmd("wear", {"prop": prop, "rel": w["rel"]})["job"]
-            r.wait_job(job)
-            r.wait_jobs()
+            r.wear(prop, w["rel"])
             timings["wears"].append({"label": w["label"], "s": round(time.perf_counter() - t, 2)})
             log("wore", w["label"], f"{timings['wears'][-1]['s']:.2f} s")
         if isinstance(scene.get("morphs"), dict) and scene["morphs"]:
             try:
-                r.cmd("morph.set", {"prop": prop, "values": scene["morphs"]})
+                r.set_dial(prop, scene["morphs"])
             except Exception as e:
                 log("morphs not applied:", e)
         # the host frames the scene two frames after a composition (frameCamera); place the camera only
@@ -964,24 +648,7 @@ def main():
         tex_tail = (out / "texserve.log").read_text(encoding="utf-8", errors="replace").splitlines()
         counts = [l for l in tex_tail if l.startswith("[texserve-count]")]
         results["textureRequests"] = counts[-1] if counts else None
-        if r:
-            r.running = False
-            try:
-                r.cmd("session.shutdown", timeout=10)
-            except Exception:
-                pass
-        for p in reversed(procs):
-            try:
-                p.wait(10)
-            except subprocess.TimeoutExpired:
-                p.kill()  # this run's own processes, by handle
-        if copied:
-            for _ in range(20):
-                try:
-                    EXE_COPY.unlink()
-                    break
-                except PermissionError:
-                    time.sleep(0.5)
+        r.close()
         (out / "results.json").write_text(json.dumps(results, indent=1), encoding="utf-8")
         write_summary(results, out / "summary.md")
         log("results in", out)

@@ -397,6 +397,20 @@ a render mode's material lowering computes from the state above: replaying the o
   and offers the ops as functions (`load`, `set_dial`, `pose`, `wear`, `undo`, `save`). The harness
   moves onto it.
 - **Exit:** the harness runs on the client unchanged in what it measures.
+- **Done** (app only; no renderer change):
+  - `scripts/fv.py`: `Session` starts texserve and a copy of the built renderer headless, applies
+    the library settings, and stops both on close (`with fv.Session() as s:`). The ops: `load` (the
+    prop's id), `wear`, `set_dial`, `pose`, `state`, `undo` and `redo` (the step's label), `group`
+    (a `history.begin`/`end` step), `save` (an .fvscene the app opens: the props as `nativeScene`
+    records them, the view, the render mode; the lighting and Render options stay the app's). An op
+    that starts a job waits for it and for the jobs it set off; `cmd` sends any other command.
+  - The harness imports the protocol (`Renderer`: commands, topics, jobs, stream, MCP timers) and
+    starts through `Session`; its steps, timers and output are as before, its exe copy still
+    `vk_gltf_renderer_baseline.exe`.
+  - Tests: `scripts/test_fv.py` (8, a fake host: jobs waited on, failures raised, a group closed on
+    error, the saved file's shape), and a smoke run on a real headless renderer (Mirel loaded, a
+    dial and a bend as one step, undone and redone, saved).
+  - **Open:** a harness run on the client, to check the numbers against the last baseline.
 
 ## Risks
 

@@ -97,6 +97,10 @@ renderer keeps a copy of the scene as `recovery.json` next to the settings, rewr
 each change. If the renderer stops unexpectedly, or the app does, the copy is offered back once a
 renderer runs again: every prop as it was, up to the last edit. The history starts again from it.
 
+**Scripting.** `scripts/fv.py` drives a headless renderer from Python with the same commands: load
+a figure, wear, set dials and bones, undo and redo, and save an `.fvscene` the app opens. Its
+docstring has an example; it needs the renderer and the texture server example built.
+
 The sidebar's tabs sit in a rail at the window's edge; the app opens on the tab it was closed on, and
 each panel's sections fold under their headings and stay as you left them. **Ctrl+K** (or **?**, or
 F1) opens the command palette: every command by name with its shortcut, found by typing a few letters

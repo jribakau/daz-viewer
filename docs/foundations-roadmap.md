@@ -107,6 +107,9 @@ modules, so generated shaders don't mean compiling from source at run time.
    (`src/lib/undo`) and worked out inverses from the topics; since C4 the renderer keeps it. *Planned 2026-10-28:*
    [command-journal-plan.md](command-journal-plan.md): ops with inverses captured in the renderer,
    history as two commands and a topic, the journal on disk for recovery; decisions J1–J8 signed off.
+   *Done 2026-10-28* (C0–C6): the renderer's history, gestures and groups, the scene kept for a crash
+   (a snapshot of records, not an op journal), and `scripts/fv.py`, a Python client the pipeline
+   harness runs on.
 7. **Importer layer.** One importer per format into the asset store, in its own process: ufbx for
    FBX, fastgltf, VRM, later USD and Alembic. Today glTF, GLB and OBJ load through tinygltf in the
    renderer.
