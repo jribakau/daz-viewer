@@ -15,7 +15,6 @@
   import StatsOverlay from './StatsOverlay.svelte'
   import { lookThrough, setTransformMode, type TransformMode } from '../lib/native/sceneActions'
   import { PROTOCOL } from '../lib/native/props'
-  import { viewportDown, viewportUp } from '../lib/undo/history.svelte'
   import { watchDisplayScale } from '../lib/displayScale'
   import { StreamRetry } from '../lib/streamRetry'
   import { invoke } from '@tauri-apps/api/core'
@@ -229,8 +228,6 @@
 
   function down(e: PointerEvent) {
     el!.setPointerCapture(e.pointerId)
-    // a gizmo drag, a bone's rings or orbiting through an unlocked camera edit the scene: undo reads what changed
-    viewportDown()
     syncButtons(e)
   }
   function move(e: PointerEvent) {
@@ -239,7 +236,6 @@
   }
   function up(e: PointerEvent) {
     syncButtons(e)
-    viewportUp()
   }
   function wheel(e: WheelEvent) {
     e.preventDefault()

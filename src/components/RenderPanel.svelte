@@ -265,11 +265,6 @@
   <p class="hint">Plain-text .dsf and .duf files are gzipped as they are installed, at about a quarter of the size. DAZ Studio and this app read them either way. The Library's Packages list can compact what is already installed.</p>
 </Section>
 
-<Section title="Undo" id="render.undo">
-  <Switch label="Undo in the renderer" checked={S.rendererUndo} onchange={(on) => app.updateSettings({ rendererUndo: on })} />
-  <p class="hint">The renderer keeps the history: the Light tab, the camera in use, scene order and opening a scene file undo too, and a drag undoes as exactly the drag. Off, the app's own history, which starts again when you switch.</p>
-</Section>
-
 <style>
   .cache {
     display: flex;

@@ -136,7 +136,7 @@ export class OpenTimes {
   /** Into the log; a renderer from before `app.timing` ignores it. */
   send() {
     this.mark('done')
-    void native.cmd('app.timing', { lines: this.lines }, { touch: false, record: false }).catch(() => {})
+    void native.cmd('app.timing', { lines: this.lines }, { touch: false }).catch(() => {})
   }
 }
 
@@ -151,49 +151,20 @@ async function loadedProp(answer: { job?: unknown; prop?: string } | undefined):
 }
 
 /**
- * Puts one recorded prop back into the scene (undoing its removal): loads it, sets where it stands,
- * what it rides on and what it holds, and returns its new id. Its commands are not recorded for undo.
- */
-export async function restoreProp(p: SceneProp, parent: string | null): Promise<string> {
-  const quiet = { record: false } as const
-  let answer: { job?: unknown; prop?: string }
-  if (p.kind === 'figure' || p.kind === 'model') {
-    const s = p.source!
-    answer = await native.cmd('prop.add', s.rel && p.kind === 'figure' ? { rel: s.rel } : { path: s.path ?? s.rel }, quiet)
-  } else answer = await native.cmd('prop.add', { kind: p.kind, name: p.name, ...(p.light ? { type: p.light.type } : {}) }, quiet)
-  const id = await loadedProp(answer)
-  await native.cmd('prop.set', { prop: id, name: p.name, visible: p.visible, parent }, quiet)
-  const t = p.transform
-  await native.cmd('prop.set', { prop: id, transform: { t: t.t, r: t.r, ...(t.e ? { e: t.e } : {}), s: t.s }, ...(p.camera ? { camera: p.camera } : {}), ...(p.light ? { light: p.light } : {}) }, quiet)
-  if (p.figure) {
-    const restore = await native.cmd<{ job?: unknown }>('scene.restore', restoreArgs(id, p.figure), quiet)
-    if (restore?.job !== undefined) await native.waitJob(restore.job)
-  } else if (p.model) await native.cmd('scene.restore', { prop: id, materials: hostMaterials(p.model.materials) }, quiet)
-  return id
-}
-
-/**
  * Opens what a scene file lists, in place of the scene there is, and puts everything it recorded
  * back. In the renderer's history opening it is one step, `label`; the autosaved copy after a crash
- * starts that history again, the one it had having gone with the renderer. In the app's own history
- * opening a file is not an edit to undo, and the history before it was of another scene; except with
- * `keepHistory` (the autosaved copy), when it was of this scene and its props answer to their new ids.
+ * (`recovered`) starts that history again, the one it had having gone with the renderer.
  */
-export async function applyNativeScene(scene: SceneFile, opts: { keepHistory?: boolean; times?: OpenTimes; label?: string } = {}) {
-  native.history = false
-  let ids = new Map<string, string>()
+export async function applyNativeScene(scene: SceneFile, opts: { recovered?: boolean; times?: OpenTimes; label?: string } = {}) {
   const history = (cmd: string, args: Record<string, unknown> = {}) => native.cmd(cmd, args).catch((e) => console.warn(`[scene] ${cmd}`, e))
   try {
     await history('history.begin', { label: opts.label ?? 'Open scene' })
-    ids = await openScene(scene, opts.times)
+    await openScene(scene, opts.times)
     // the file's lighting goes out a frame after it is set: in the step too
     await native.lightingSent()
   } finally {
     await history('history.end')
-    if (opts.keepHistory) await history('history.clear')
-    native.history = true
-    if (opts.keepHistory) native.onHistoryRemap?.(ids)
-    else native.onHistoryReset?.()
+    if (opts.recovered) await history('history.clear')
   }
 }
 

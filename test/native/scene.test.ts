@@ -5,9 +5,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const fake = vi.hoisted(() => ({
   sent: [] as { name: string; args: Record<string, unknown> }[],
   native: {
-    history: true,
-    onHistoryReset: null as null | (() => void),
-    onHistoryRemap: null as null | ((ids: Map<string, string>) => void),
     applySettings: vi.fn(async () => {}),
     setMode: vi.fn(async () => {}),
     lightingSent: vi.fn(async () => {}),
@@ -125,7 +122,7 @@ describe('openScene', () => {
   })
 
   it("starts the renderer's history again after a crash's copy, and ends the step when opening fails", async () => {
-    await applyNativeScene({ version: 2, props: [figure] } as unknown as SceneFile, { keepHistory: true })
+    await applyNativeScene({ version: 2, props: [figure] } as unknown as SceneFile, { recovered: true })
     expect(fake.sent.map((c) => c.name).slice(-2)).toEqual(['history.end', 'history.clear'])
 
     fake.sent.length = 0

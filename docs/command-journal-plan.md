@@ -349,8 +349,12 @@ a render mode's material lowering computes from the state above: replaying the o
   - Tests: `FvJournal.AGroupIsOneStepOfEverythingRecordedInIt`, `FvHost.ASceneFileOpeningIsOneStep`
     (a clear, a load, its restore, places and lighting; undone to the scene before and redone to the
     scene opened), vitest `gesture.test.ts`, `rendererHistory.test.ts`, and two in `scene.test.ts`.
-- **Part 2, after the by-eye round:** `src/lib/undo`'s inverses, aliases and viewport settle go, and
-  so do the `beforeEdit` hook and the setting.
+- **Part 2 done** (after the owner's by-eye check, 2026-10-28): the app's own history went:
+  `src/lib/undo/stack.ts`, the inverses, aliases and viewport settle in `history.svelte.ts` (now the
+  two commands and the topic's labels), `NativeClient.beforeEdit`, its `history` flag, the history
+  reset and remap hooks, `record: false`, `restoreProp`, and the `rendererUndo` setting. After a
+  crash the recovered copy starts the history again (the question no longer says undo carries on);
+  C5 brings the edits after the copy back.
 
 ### C5: recovery (M *est.*)
 

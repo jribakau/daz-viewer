@@ -73,8 +73,6 @@ export interface Settings {
   compressInstalls: boolean
   /** A 3Delight-era item worn from the Library takes its installed Iray material preset, when one keeps its look. */
   autoIrayPresets: boolean
-  /** Undo and redo through the renderer's history (docs/command-journal-plan.md, C4); off, the app's own. */
-  rendererUndo: boolean
   /** The compressed texture cache's size cap, GB (texcache.rs `cap_from_setting`). */
   textureCacheGb: number
   /** A folder for the texture cache instead of beside the library; read when the app starts. */
@@ -133,7 +131,6 @@ export const defaultSettings: Settings = {
   morphRecent: [],
   compressInstalls: true,
   autoIrayPresets: true,
-  rendererUndo: true,
   textureCacheGb: 20,
   textureCacheDir: null,
   sidebarTab: 'scene',

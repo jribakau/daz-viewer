@@ -11,7 +11,6 @@
   import { library } from './lib/state/library.svelte'
   import { getSettings } from './lib/ipc'
   import { guardScene } from './lib/sceneGuard'
-  import { installHistory } from './lib/undo/history.svelte'
   import { pressed, released } from './lib/native/gesture'
   import { handleKey } from './lib/commands.svelte'
   import { isTab } from './lib/state/tabs.svelte'
@@ -53,7 +52,6 @@
     }
     ready = true
     guardScene()
-    installHistory()
   })
 </script>
 

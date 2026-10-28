@@ -34,13 +34,13 @@ beforeEach(() => {
 })
 
 describe('recovering the scene after a crash', () => {
-  it('lets the history go when nothing was autosaved', async () => {
+  it('ends the recovery when nothing was autosaved', async () => {
     await recover()
     expect(fake.ask).not.toHaveBeenCalled()
-    expect(fake.native.endRecovery).toHaveBeenCalledWith(false)
+    expect(fake.native.endRecovery).toHaveBeenCalled()
   })
 
-  it('holds undo while the question is open, and lets the history go when declined', async () => {
+  it('ends the recovery once the question is answered, and opens nothing when declined', async () => {
     // a copy is made
     await vi.advanceTimersByTimeAsync(60_000)
     let answer!: (open: boolean) => void
@@ -51,19 +51,19 @@ describe('recovering the scene after a crash', () => {
     answer(false)
     await vi.advanceTimersByTimeAsync(0)
     expect(fake.loadScene).not.toHaveBeenCalled()
-    expect(fake.native.endRecovery).toHaveBeenCalledWith(false)
+    expect(fake.native.endRecovery).toHaveBeenCalled()
   })
 
-  it('keeps the history once the copy opened, and lets it go when the copy failed to open', async () => {
+  it('ends the recovery once the copy opened, or failed to', async () => {
     fake.ask.mockResolvedValue(true)
     fake.loadScene.mockResolvedValue(true)
     await recover()
     expect(fake.loadScene).toHaveBeenCalledWith('C:/cfg/autosave.fvscene', { recovered: true })
-    expect(fake.native.endRecovery).toHaveBeenCalledWith(true)
+    expect(fake.native.endRecovery).toHaveBeenCalled()
 
     fake.native.endRecovery.mockReset()
     fake.loadScene.mockResolvedValue(false)
     await recover()
-    expect(fake.native.endRecovery).toHaveBeenCalledWith(false)
+    expect(fake.native.endRecovery).toHaveBeenCalled()
   })
 })

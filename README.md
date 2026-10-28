@@ -92,16 +92,10 @@ of a slider, the gizmo or a bone's rings is one step. A removed figure or a take
 back as it was. The renderer keeps this history, and a renderer restart starts it again. The View
 and Render tabs are settings and are not undone.
 
-**Render › Undo › Undo in the renderer** switched off goes back to the app's own history, kept for
-now as a fallback. It leaves out the Light tab, the camera looked through and the order, and New or
-opening a scene file starts it again.
-
 The scene is also guarded as a whole: closing the window with unsaved changes asks first, and while
 there are changes a copy is saved every minute as `autosave.fvscene` next to the settings. If the
 renderer stops unexpectedly, the app offers that copy once the renderer runs again. The copy can be
-up to a minute older than the last edit. The history starts again from it; with the app's own
-history, undo carries on in it instead (until then it waits), and redo brings those edits back where
-its props still exist.
+up to a minute older than the last edit, and the history starts again from it.
 
 The sidebar's tabs sit in a rail at the window's edge; the app opens on the tab it was closed on, and
 each panel's sections fold under their headings and stay as you left them. **Ctrl+K** (or **?**, or

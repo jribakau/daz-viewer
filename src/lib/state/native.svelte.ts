@@ -63,41 +63,16 @@ class NativeClient {
   edited = $state(false)
   /** Bumped by every edit, so an autosave can tell whether there is anything new to keep. */
   editCount = 0
-  /**
-   * Called once the renderer is back after a crash took a scene with it, to offer it back. Undo
-   * waits until it calls `endRecovery`.
-   */
+  /** Called once the renderer is back after a crash took a scene with it, to offer it back; it calls `endRecovery`. */
   onRecover: (() => void) | null = null
-  /**
-   * Undo's look at an ordered command just before it goes (undo/history.svelte.ts): it notes what
-   * the command will replace, and returns what to do with the answer. Not called for `record: false`.
-   */
-  beforeEdit: ((name: string, args: Record<string, unknown>) => Promise<((result: unknown) => void) | void>) | null = null
-  /** Commands are not recorded for undo while false: a scene file is opening. */
-  history = true
   // an image sequence's export is running: structural commands are refused (sequence.ts structuralCommand)
   sequenceExporting = false
-  /** The history no longer fits the scene (the renderer stopped, a scene file opened). */
-  onHistoryReset: (() => void) | null = null
-  /** The scene's props came back with new ids (a recovered copy): old id -> new id. */
-  onHistoryRemap: ((ids: Map<string, string>) => void) | null = null
   /** The renderer stopped with props in the scene; the next start offers them back. */
   private lostScene = false
-  /**
-   * A crash took the scene and it is not back yet (the renderer starting again, the question open,
-   * the copy opening): undo waits (undo/history), and edits meanwhile are not recorded.
-   */
-  get sceneLost(): boolean {
-    return this.lostScene
-  }
 
-  /**
-   * The crash's recovery is over: the copy opened (`kept`), the history carrying on in it, or not
-   * (declined, nothing autosaved, the copy failed to open), and the history goes.
-   */
-  endRecovery(kept: boolean) {
+  /** The crash's recovery is over: the copy opened, or not (declined, nothing autosaved, it failed to open). */
+  endRecovery() {
     this.lostScene = false
-    if (!kept) this.onHistoryReset?.()
   }
   /** Events up to then come from opening or saving the scene, not from the user: they are not edits. */
   private quietUntil = 0
@@ -288,7 +263,7 @@ class NativeClient {
       await this.cmd('history.clear').catch((e) => console.warn('[native]', e))
       if (this.lostScene) {
         if (this.onRecover) this.onRecover()
-        else this.endRecovery(false)
+        else this.endRecovery()
       }
     } catch (e) {
       this.error = String(e)
@@ -313,10 +288,7 @@ class NativeClient {
     this.events = null
     this.base = this.token = null
     this.topics = {}
-    // a renderer started again numbers its props afresh. After a crash that took the scene the
-    // history waits: the autosaved copy, if it is opened, maps its props to their new ids
     this.lastFigure = this.lastSurfaced = null
-    if (!this.lostScene) this.onHistoryReset?.()
     this.checkJobs()
     this.lightingDirty = this.lightingSending = false
     await invoke('native_stop').catch(() => {})
@@ -399,10 +371,9 @@ class NativeClient {
   /**
    * Runs a command; throws with the renderer's message when it fails.
    * `touch: false` leaves a settled RTX view refining. Use it for a command that does not change
-   * the picture, such as which thing a click selects. `record: false` keeps it out of the undo
-   * history (undo's own commands, putting a prop back).
+   * the picture, such as which thing a click selects.
    */
-  async cmd<T = Json>(name: string, args: Record<string, unknown> = {}, opts?: { touch?: boolean; record?: boolean }): Promise<T> {
+  async cmd<T = Json>(name: string, args: Record<string, unknown> = {}, opts?: { touch?: boolean }): Promise<T> {
     if (!this.base) throw new Error('The renderer is not running')
     // a slider's drag is one step of the renderer's history
     args = withGesture(name, args)
@@ -411,15 +382,7 @@ class NativeClient {
     if (opts?.touch !== false && !READS.has(name)) this.rtx.touch()
     if (editsScene(name)) this.noteEdit()
     if (UNORDERED.has(name)) return this.send<T>(name, args)
-    // while a crash's scene is being recovered an edit's ids are of a scene the copy replaces
-    const hook = opts?.record === false || !this.history || this.lostScene ? null : this.beforeEdit
-    // the look happens in turn, after the commands before this one: what it reads is what this replaces
-    const next = this.chain.then(async () => {
-      const after = hook ? await hook(name, args).catch((e) => console.warn('[undo]', e)) : undefined
-      const result = await this.send<T>(name, args)
-      if (after) after(result)
-      return result
-    })
+    const next = this.chain.then(() => this.send<T>(name, args))
     this.chain = next.catch(() => {})
     return next
   }
