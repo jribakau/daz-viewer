@@ -41,6 +41,20 @@ export function currentClip<C>(anim: ClipsTopic<C> | null | undefined): C | null
   return first ? first[1] : null
 }
 
+const STRUCTURAL = new Set(['load', 'prop.add', 'prop.remove', 'prop.duplicate', 'scene.clear', 'scene.order', 'scene.restore', 'wear', 'wardrobe.remove', 'wardrobe.visible'])
+
+/**
+ * Whether a renderer command changes the scene's structure (a prop or an item comes or goes, a new
+ * parent, an order, a light's type): what an image sequence's export refuses while it runs (D19),
+ * so its frames show the scene it started with. A clip's place and the camera are the sequence's own.
+ */
+export function structuralCommand(name: string, args: Record<string, unknown> = {}): boolean {
+  if (STRUCTURAL.has(name)) return true
+  if (name !== 'prop.set') return false
+  const light = args.light as { type?: unknown } | undefined
+  return 'parent' in args || light?.type !== undefined
+}
+
 /** A clip's frame times at `fps`, evenly spaced from its start, its end left out (a loop's last frame is its first). */
 export function clipTimes(duration: number, fps: number): number[] {
   const n = Math.max(1, Math.round(Math.max(0, duration) * Math.max(1, fps)))

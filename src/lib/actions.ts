@@ -478,6 +478,7 @@ export async function exportSequence(
   const goto = (v: View) => native.cmd('camera.goto', { position: v.position, target: v.target, up: v.up })
   const playback = sequencePlayback(opts.kind, anim?.playing === true)
   const before = { ...native.size }
+  native.sequenceExporting = true
   try {
     onProgress('Resizing')
     await native.resize(opts.width, opts.height)
@@ -511,6 +512,7 @@ export async function exportSequence(
     app.updateSettings({ lastDir: dir })
     return { dir, result }
   } finally {
+    native.sequenceExporting = false
     if (opts.kind === 'turntable') await goto(view).catch(() => {})
     else await native.cmd('anim.seek', { time: anim?.time ?? 0 }).catch(() => {})
     if (playback.resume) await native.cmd('anim.play').catch(() => {})

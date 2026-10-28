@@ -1555,6 +1555,8 @@ and P0b and P0c are each re-measured narrowly against it.
     `renderPrimitivesOfMesh`, `scene_coexistence` and the legacy-accessor check (a stream session
     has no legacy scene). The renderer CLAUDE.md, RENDERING_ARCHITECTURE.md and developer.md say
     so (D10's invariant text).
+  - (app) D19: an image sequence's export refuses structural commands while it runs
+    (`sequence.ts:structuralCommand`, the gate in `native.cmd`; `test/sequence.test.ts`).
 - **Work:**
   - Host API v2: `FvHost`, `FvView`, `FvMaterials`, gizmo hooks, selection, the pick observer and
     the sky sun on handles (the consumer table).

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { clipTimes, currentClip, frameFile, runSequence, sequencePlayback, turntableViews, type SequenceHost } from '../src/lib/sequence'
+import { clipTimes, currentClip, frameFile, runSequence, sequencePlayback, structuralCommand, turntableViews, type SequenceHost } from '../src/lib/sequence'
 
 const close = (a: number[], b: number[]) => a.forEach((v, i) => expect(v).toBeCloseTo(b[i], 6))
 
@@ -98,5 +98,21 @@ describe('the current clip', () => {
     expect(currentClip({ clips: {} })).toBeNull()
     expect(currentClip({ current: 0 })).toBeNull()
     expect(currentClip(undefined)).toBeNull()
+  })
+})
+
+describe('structural commands during a sequence export (D19)', () => {
+  it('refuses what changes the structure of the scene', () => {
+    for (const name of ['load', 'prop.add', 'prop.remove', 'prop.duplicate', 'scene.clear', 'scene.order', 'scene.restore', 'wear', 'wardrobe.remove', 'wardrobe.visible'])
+      expect(structuralCommand(name)).toBe(true)
+    expect(structuralCommand('prop.set', { prop: 'p:1', parent: 'p:2' })).toBe(true)
+    expect(structuralCommand('prop.set', { prop: 'p:1', light: { type: 'spot' } })).toBe(true)
+  })
+
+  it('lets through what the sequence itself sends and edits in place', () => {
+    for (const name of ['camera.goto', 'anim.seek', 'anim.pause', 'anim.play', 'params.set', 'render.status', 'material.set', 'morph.set', 'pose.set'])
+      expect(structuralCommand(name)).toBe(false)
+    expect(structuralCommand('prop.set', { prop: 'p:1', transform: { t: [0, 1, 0] } })).toBe(false)
+    expect(structuralCommand('prop.set', { prop: 'p:1', light: { intensity: 5 } })).toBe(false)
   })
 })

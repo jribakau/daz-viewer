@@ -14,6 +14,7 @@ import { contentDirs } from '../actions'
 import { mountRoots } from '../ipc'
 import { fromTopic, lightingPatch } from '../native/lighting'
 import { applyEvent, propsOf, PROTOCOL, type PropInfo, type TopicEvent } from '../native/props'
+import { structuralCommand } from '../sequence'
 import { RtxQuality, type RtxPhase } from '../native/rtx'
 import { editsScene, eventEditsScene } from '../native/edits'
 import type { RenderMode } from '../options'
@@ -73,6 +74,8 @@ class NativeClient {
   beforeEdit: ((name: string, args: Record<string, unknown>) => Promise<((result: unknown) => void) | void>) | null = null
   /** Commands are not recorded for undo while false: a scene file is opening. */
   history = true
+  // an image sequence's export is running: structural commands are refused (sequence.ts structuralCommand)
+  sequenceExporting = false
   /** The history no longer fits the scene (the renderer stopped, a scene file opened). */
   onHistoryReset: (() => void) | null = null
   /** The scene's props came back with new ids (a recovered copy): old id -> new id. */
@@ -390,6 +393,8 @@ class NativeClient {
    */
   async cmd<T = Json>(name: string, args: Record<string, unknown> = {}, opts?: { touch?: boolean; record?: boolean }): Promise<T> {
     if (!this.base) throw new Error('The renderer is not running')
+    // an image sequence shows the scene it started with (D19)
+    if (this.sequenceExporting && structuralCommand(name, args)) throw new Error('Not while an image sequence exports')
     if (opts?.touch !== false && !READS.has(name)) this.rtx.touch()
     if (editsScene(name)) this.noteEdit()
     if (UNORDERED.has(name)) return this.send<T>(name, args)
