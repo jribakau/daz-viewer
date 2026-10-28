@@ -112,7 +112,9 @@ modules, so generated shaders don't mean compiling from source at run time.
    harness runs on.
 7. **Importer layer.** One importer per format into the asset store, in its own process: ufbx for
    FBX, fastgltf, VRM, later USD and Alembic. Today glTF, GLB and OBJ load through tinygltf in the
-   renderer.
+   renderer. *Planned 2026-10-28:* [importer-plan.md](importer-plan.md): `fv_import`, a process the
+   renderer starts per file, writes a checked GLB into a cache; FBX through ufbx first, then VRM;
+   USD on a prototype; decisions I1–I9 for the owner.
 8. **Own material model.** OpenPBR as the surface every format lowers into; DAZ's Iray shaders
    compiled by the MDL SDK where the user has them installed. Today DAZ surfaces lower to glTF plus
    custom extensions (`figure/materials/lower.cpp`).
