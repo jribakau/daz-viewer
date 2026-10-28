@@ -184,6 +184,15 @@ kept once F5 stores targets as cage deltas only, which saves CPU memory and load
   deferred tangents (`settleTangents`) go for figure meshes.
 - **Exit:** tangents within tolerance of `computeTangents` (B71's handedness rule kept); no stale
   shading during a drag.
+- **Done 2026-10-28:** `RefineTables::tangentIndices` with their corner adjacency; the residency
+  runs `vertex_tangents.comp.slang` after the gather (each drawn vertex over its corners, in
+  `computeTangents`' order and arithmetic, the zero-sum and +1 handedness rules kept), and skips
+  the tangent upload of such a mesh; the feed sends zeros at first and nothing after, so
+  `settleTangents` and the drag's stale tangents are gone for refined meshes (the 15–20 ms at the
+  end of a body drag). The fake runs the same floats, so the oracle's skinned-drawer check (I22)
+  stays exact against `computeTangents` of the refined base. Test
+  `FvPropFeed.ARefinedNormalMappedFiguresTangentsAreMadeOnTheGpu` (as fed, dialled, a cage step).
+  On the GPU: validation clean on the dial probe; its still matches F1c's (mean 0.25/255, max 27).
 
 ### F3: DAZ's skinning model (M *est.*)
 
