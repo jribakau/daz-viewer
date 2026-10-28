@@ -186,8 +186,8 @@ drag after a long still (see the new latency entry *The first frame after a long
 quarter of a second*: 260 ms in the harness).
 
 Left for later, with their entries: *RTX pipelines are created synchronously on first use* (three
-creations of about 8 s on a cold cache after a renderer update; deferred creation exists in the
-code behind `USE_DEFERRED_RTX_COMPILE`), *OptiX blocks four times per denoise* (asynchronous,
+creations of about 8 s on a cold cache after a renderer update; since done, warmed at start-up:
+improvements.md Done, *RTX pipelines warmed at start-up*), *OptiX blocks four times per denoise* (asynchronous,
 half4 buffers; 27 ms of GPU and 7 ms of CPU wait per denoise today), and *The app still hands two
 refine modes their still* (structure).
 
@@ -254,8 +254,9 @@ run-to-run noise floor (held-pose frames differ by ~0.6/255 between identical bu
   worn item*): it drapes as the CPU solver does at a third of the time a frame and is the default
   build. What it still lacks is the entry *The GPU solver's gaps*. Every drape reaches the GPU
   through the same morph → `applyMesh` → upload path a dial uses, so steps 1–4 sped it up too.
-- Left, with their entries: *Deforming BLASes are only ever refit* (the bone drag is hair-bound),
-  *Editable sessions never compact*, *Tangents that follow a shape dial*, and the new entry on the
+- Left, with their entries: *Deforming BLASes are only ever refit* (the bone drag is hair-bound;
+  now *rebuilt only when asked*), *Editable sessions never compact* (since done: static BLASes
+  compacted), *Tangents that follow a shape dial*, and the new entry on the
   dial step's remaining cost (the body's small targets add serially; `applyMesh` copies 1.7 M
   vertices a frame).
 
