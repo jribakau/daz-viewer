@@ -410,7 +410,10 @@ a render mode's material lowering computes from the state above: replaying the o
   - Tests: `scripts/test_fv.py` (8, a fake host: jobs waited on, failures raised, a group closed on
     error, the saved file's shape), and a smoke run on a real headless renderer (Mirel loaded, a
     dial and a bend as one step, undone and redone, saved).
-  - **Open:** a harness run on the client, to check the numbers against the last baseline.
+  - Exit met: `--quick` on the same build, the harness before the client (`20261028-191935-c6-old`)
+    and on it (`20261028-192308-c6-client2`): `baseline-gate.py`, no regression beyond the noise
+    in 15 measures. The client's first run (`-c6-client`, before the old one) read the add-ons'
+    files cold (3.46 s against 1.63 s); run second, 1.62 s.
 
 ## Risks
 
