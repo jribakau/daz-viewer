@@ -1532,6 +1532,11 @@ and P0b and P0c are each re-measured narrowly against it.
   over a P3b session, holds only the v1 translation and the bridge; D4, D19, D21 and D23 signed off.
   `fv_host.cpp` is split move-only along its seams (one file per area, `fv_host_impl.hpp`), so new
   code lands in the file of its area.
+- **Status 2026-10-28: in progress.**
+  - a86bb9f: a stream session takes the retained scene whatever it holds, leaving out what
+    `retainedCannotTake` names (logged with its prop, D23). `sceneBackend` is start-up only and
+    filtered; `--sceneBackend legacy` is a developer's way back until the host feeds the store, and
+    the live switch (`setRecomposeRequest`) is gone.
 - **Work:**
   - Host API v2: `FvHost`, `FvView`, `FvMaterials`, gizmo hooks, selection, the pick observer and
     the sky sun on handles (the consumer table).
