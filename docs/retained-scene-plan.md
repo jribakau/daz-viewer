@@ -1557,6 +1557,15 @@ and P0b and P0c are each re-measured narrowly against it.
     so (D10's invariant text).
   - (app) D19: an image sequence's export refuses structural commands while it runs
     (`sequence.ts:structuralCommand`, the gate in `native.cmd`; `test/sequence.test.ts`).
+  - 7c7b881: `residencyRetireOnReplace` (debug): the replace syncs the newly fed scene into the backend
+    it has, so every composition retires the old slots and reallocates (the store is the session's,
+    and a composition feeds under new handles). The by-eye run with it on is the user's.
+  - Open: the measurements (the compose children, asked for) and the by-eye checks below. P4 rebuilds
+    every prop at each composition (the feed and the import run again, every BLAS is built again);
+    P5 feeds deltas. A model with IES profiles adds them to the session store again at each
+    composition (the store's profiles are append-only): bounded by compositions, cleared by nothing
+    yet. The opacity-micromap hardware warning createRetainedScene gave is not given by
+    `replaceHostScene` yet.
 - **Work:**
   - Host API v2: `FvHost`, `FvView`, `FvMaterials`, gizmo hooks, selection, the pick observer and
     the sky sun on handles (the consumer table).
