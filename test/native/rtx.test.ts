@@ -75,7 +75,7 @@ describe('RtxQuality parameters', () => {
   it('sets the renderer up for its own hand-off: DLSS moving, the denoiser for the still, the thin preview on DLSS frames', async () => {
     const { q, sets } = setup()
     await q.start()
-    expect(sets[0]).toMatchObject({ dlssEnable: true, optixEnable: true, optixAutoDenoiseSpp: 2, scatterAsThin: 2, ptMaxSamples: defaultSettings.rtxMaxFrames, ptAdaptiveSampling: true })
+    expect(sets[0]).toMatchObject({ dlssEnable: true, optixEnable: true, optixAutoDenoiseSpp: 8, scatterAsThin: 2, ptMaxSamples: defaultSettings.rtxMaxFrames, ptAdaptiveSampling: true })
     expect(sets[0]).toMatchObject({ streamQuality: 92, streamFullChroma: false })
     expect(sets.some((s) => 'ptFireflyClamp' in s)).toBe(false)
   })

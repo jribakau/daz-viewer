@@ -27,6 +27,11 @@ const STREAM_MOVING = { streamQuality: 92, streamFullChroma: false }
  * 30 fps on a figure, where 64 kept DLSS's thin skin preview on screen for two. */
 const HANDOFF_SPP = 32
 
+/** Samples per pixel between the still's denoises once the hand-off has ended (it denoises at each doubling until then).
+ * 8, not 2: past 32 samples a step of 2 is not visible, and each denoise drains the queue and costs OptiX about 30 ms
+ * of GPU, so a 128-sample still ran about 47 of them. */
+const DENOISE_SPP = 8
+
 /** Whether the renderer runs the still on its own: an accumulation the denoiser takes over from DLSS. */
 function handsOff(s: Settings): boolean {
   return s.rtxRefine && s.rtxRefineMode !== 'dlss' && s.rtxDenoise
@@ -52,7 +57,7 @@ function rendering(s: Settings): Record<string, unknown> {
     // the still's denoiser is OptiX's; the renderer turns OIDN on by default and keeps one of the two
     oidnEnable: false,
     optixAutoDenoiseEnabled: true,
-    optixAutoDenoiseSpp: 2,
+    optixAutoDenoiseSpp: DENOISE_SPP,
     optixBlendMax: s.rtxDenoiseBlend,
     ptAdaptiveSampling: true,
     dlssHandoffSpp: HANDOFF_SPP,
