@@ -121,6 +121,16 @@ describe('openScene', () => {
     expect(names).not.toContain('history.clear')
   })
 
+  it("puts a prop back on its figure's bone after its parent, before where it stands", async () => {
+    const hat = { ...camera('p:3'), parent: 'p:2', bone: 'head' } as SceneProp
+    await applyNativeScene({ version: 2, props: [figure, hat] } as unknown as SceneFile)
+    const sets = fake.sent.filter((c) => c.name === 'prop.set' && c.args.prop === 'n:p:3').map((c) => c.args)
+    expect(sets[0]).toMatchObject({ parent: 'n:figure' })
+    expect(sets[0]).not.toHaveProperty('bone')
+    expect(sets[1]).toEqual({ prop: 'n:p:3', bone: 'head' })
+    expect(sets[2]).toHaveProperty('transform')
+  })
+
   it('ends the step when opening fails', async () => {
     fake.native.applySettings.mockRejectedValueOnce(new Error('gone'))
     await expect(applyNativeScene({ version: 2, props: [figure] } as unknown as SceneFile)).rejects.toThrow('gone')

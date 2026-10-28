@@ -55,6 +55,8 @@ export interface SceneProp {
   kind: PropKind
   name: string
   parent: string | null
+  /** The posable bone of the parent figure it rides on (renderer protocol 14), its transform relative to the bone; absent for the figure itself. */
+  bone?: string
   visible: boolean
   /** translation (metres), rotation as a quaternion x y z w and as the panel's degrees, scale */
   transform: { t: Vec3; r: [number, number, number, number]; e?: Vec3; s: Vec3 }
@@ -158,6 +160,8 @@ export function parseScene(text: string): SceneFile {
       seen.add(at)
     }
   }
+  // a bone is the parent figure's: none without one
+  for (const p of s.props) if (typeof p.bone !== 'string' || !p.parent) delete p.bone
   const free = isObj(s.view) && isObj(s.view.free) ? s.view.free : null
   if (!free || !isVec3(free.position) || !isVec3(free.target) || !isObj(free.lens) || typeof free.lens.focalLength !== 'number')
     delete (s as Partial<SceneFile>).view

@@ -61,6 +61,7 @@ export async function recordProp(p: PropInfo): Promise<SceneProp> {
     kind: p.kind,
     name: p.name,
     parent: p.parent,
+    ...(p.parent && p.bone ? { bone: p.bone } : {}),
     visible: p.visible,
     transform: {
       t: round3(p.transform.t, [0, 0, 0]),
@@ -212,14 +213,17 @@ async function openScene(scene: SceneFile, times?: OpenTimes): Promise<Map<strin
     }),
   )
   times?.mark('all added')
-  // what each rides on and the order the file has them in, then where each stands. The parent goes
-  // first: a new parent keeps the prop where it is in the world, so the file's transform, relative to
-  // the parent, has to come after it.
+  // what each rides on (a figure's bone too) and the order the file has them in, then where each
+  // stands. The parent goes first: a new parent keeps the prop where it is in the world, so the file's
+  // transform, relative to the parent, has to come after it.
   for (const p of scene.props) {
     const id = ids.get(p.id)
     if (!id) continue
     try {
-      await native.cmd('prop.set', { prop: id, name: p.name, visible: p.visible, parent: p.parent ? (ids.get(p.parent) ?? null) : null })
+      const parent = p.parent ? (ids.get(p.parent) ?? null) : null
+      await native.cmd('prop.set', { prop: id, name: p.name, visible: p.visible, parent })
+      // on its own: a bone the figure hasn't leaves the prop on the figure, the rest set
+      if (parent && p.bone) await native.cmd('prop.set', { prop: id, bone: p.bone })
     } catch (e) {
       problems.push(`${p.name}: ${(e as Error).message ?? e}`)
     }

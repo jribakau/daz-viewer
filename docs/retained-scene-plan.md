@@ -1319,9 +1319,14 @@ and P0b and P0c are each re-measured narrowly against it.
     sync on a dressed figure, so the cache is needed before the feed runs per frame (P4).
 
   Open, for the phases that wire it:
-  - Can a prop hang from a figure bone (a hat under the head)? If so, `checkFeed` reports it as a
-    stray entity (it checks `owner.local`, not `owner.prop`), and `FigureFeed::syncNodes` places a
-    new node among fed siblings only. The fuzz keeps props off the figure until this is decided.
+  - Can a prop hang from a figure bone (a hat under the head)? **Yes, since 2026-10-28** (renderer
+    protocol 14, `prop.set`'s `bone`): `PropSpec::parentNode` puts the prop root under the bone's
+    entity once the figure is fed, `checkFeed` skips another prop's subtree (by `owner.prop`), and
+    only the figure's posable bones are offered, which no take-off removes. A new node placed among
+    fed siblings only puts it before or after a rider, which orders nothing that matters. Found
+    with it: a prop that went destroyed what rode on it (its root was under the removed one), and
+    the rider came back empty; `PropFeed::sync` now lifts riders out first
+    (`FvPropFeed.WhatRodeOnAPropThatWentStays`).
   - Where clip references live once wired (P4): `AnimationControl` keeps a `ClipId`; today the
     importer's caller holds the reference.
   - A channel writes nothing before its first key or after its last (legacy's behaviour, kept);

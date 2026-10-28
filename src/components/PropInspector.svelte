@@ -106,6 +106,18 @@
   // what it can ride on: anything but itself and what rides on it (that would be a loop)
   const carriers = $derived(native.props.filter((p) => p.id !== prop.id && !ridesOn(native.props, p.id, prop.id)))
   const carrierOptions = $derived([{ value: '', label: 'Nothing' }, ...carriers.map((c) => ({ value: c.id, label: c.name }))])
+  // on a figure, a bone of it, so the pose carries the prop (a hat on the head), in the Pose tab's order
+  const carrierPose = $derived(
+    prop.parent && native.prop(prop.parent)?.kind === 'figure'
+      ? native.propTopic<{ bones?: Record<string, { label?: string; name?: string; order?: number }> }>('pose/', prop.parent)
+      : undefined,
+  )
+  const boneOptions = $derived([
+    { value: '', label: 'The whole figure' },
+    ...Object.entries(carrierPose?.bones ?? {})
+      .sort(([, a], [, b]) => (a.order ?? 0) - (b.order ?? 0))
+      .map(([id, b]) => ({ value: id, label: b.label || b.name || id })),
+  ])
   const kindIcon = $derived(prop.kind === 'figure' ? 'figure' : prop.kind === 'model' ? 'cube' : prop.kind === 'camera' ? 'camera' : light?.type === 'spot' ? 'spot' : light?.type === 'directional' ? 'sun' : 'bulb')
 </script>
 
@@ -133,6 +145,15 @@
       options={carrierOptions}
       onchange={(v) => set({ parent: v || null })}
     />
+    {#if boneOptions.length > 1}
+      <SelectField
+        label="On bone"
+        title="The bone of the figure it rides on: posing the figure carries it, as a hat goes with the head. Its place below is relative to the bone, and it stays where it is in the world when this changes"
+        value={prop.bone ?? ''}
+        options={boneOptions}
+        onchange={(v) => set({ bone: v || null })}
+      />
+    {/if}
   {/if}
   <Vec3Input label="Position" title="Metres from the origin, or from the prop it rides on" value={t.t} step={0.01} digits={3} unit="m" onchange={(v) => set({ transform: { t: v } })} />
   <Vec3Input label="Rotation" value={t.e} step={1} digits={1} unit="°" onchange={(v) => set({ transform: { e: v } })} />

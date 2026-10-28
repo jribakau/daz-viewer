@@ -24,6 +24,19 @@ describe('parseScene', () => {
     expect(cam.transform.t).toEqual([0, 1.6, 3])
   })
 
+  it("keeps the bone a prop rides on, and drops one that doesn't read or has no parent to be on", () => {
+    const fig = { id: 'p:1', kind: 'figure', name: 'V', source: { rel: 'v.duf', path: null, format: 'duf' }, figure: {} }
+    const s = parseScene(
+      file([
+        fig,
+        { id: 'p:2', kind: 'model', source: { path: 'C:/hat.glb', rel: null, format: 'glb' }, parent: 'p:1', bone: 'head' },
+        { id: 'p:3', kind: 'light', parent: 'p:1', bone: 7 },
+        { id: 'p:4', kind: 'light', parent: 'p:9', bone: 'head' },
+      ]),
+    )
+    expect(s.props.map((p) => p.bone)).toEqual([undefined, 'head', undefined, undefined])
+  })
+
   it("keeps a figure's collision and dForce switches and the dForce mode when they read, and drops them when they do not", () => {
     const s = parseScene(
       file([

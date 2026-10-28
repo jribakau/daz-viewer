@@ -134,9 +134,13 @@ class FvClient(unittest.TestCase):
         self.r.set_dial("p1", "body_bs_Heavy", 0.4)
         self.r.set_dial("p1", {"a": 1, "b": 0})
         self.r.pose("p1", {"l_upperarm/rotation/z": -60})
+        self.r.ride("p2", "p1", "head")
+        self.r.ride("p2")
         self.assertEqual(self.host.sent, [("morph.set", {"prop": "p1", "values": {"body_bs_Heavy": 0.4}}),
                                           ("morph.set", {"prop": "p1", "values": {"a": 1, "b": 0}}),
-                                          ("pose.set", {"prop": "p1", "values": {"l_upperarm/rotation/z": -60}})])
+                                          ("pose.set", {"prop": "p1", "values": {"l_upperarm/rotation/z": -60}}),
+                                          ("prop.set", {"prop": "p2", "parent": "p1", "bone": "head"}),
+                                          ("prop.set", {"prop": "p2", "parent": None, "bone": None})])
 
     def test_an_undo_that_loads_a_prop_back_waits_for_it(self):
         self.host.answers["history.undo"] = lambda args: (self.host.later(0.2, "jobs", {"7": {"state": "done"}}), {"label": "Remove Mirel", "job": 7})[1]
@@ -164,7 +168,7 @@ class FvClient(unittest.TestCase):
         h.topics["scene"] = {"order": ["p3", "p1"], "props": {
             "p1": {"kind": "figure", "name": "Mirel", "parent": None, "visible": True,
                    "transform": {"t": [0.123456789, 0, 0], "r": [0, 0.70710678118, 0, 0.70710678118], "e": [0, 90, 0], "s": [1, 1, 1]}},
-            "p2": {"kind": "model", "name": "Chair", "parent": "p1", "visible": False, "transform": {"t": [1, 0, 0], "r": [0, 0, 0, 1], "s": [2, 2, 2]}},
+            "p2": {"kind": "model", "name": "Chair", "parent": "p1", "bone": "head", "visible": False, "transform": {"t": [1, 0, 0], "r": [0, 0, 0, 1], "s": [2, 2, 2]}},
             "p3": {"kind": "camera", "name": "Camera 1", "parent": None, "visible": True, "transform": {"t": [0, 1, 3], "r": [0, 0, 0, 1], "s": [1, 1, 1]},
                    "camera": {"focalLength": 85}}}}
         h.topics["camera"] = {"position": [0, 1.6, 0.5], "target": [0, 1.6, 0], "focalLength": 85, "view": "p3",
@@ -198,7 +202,8 @@ class FvClient(unittest.TestCase):
         self.assertEqual(f["materials"], {"Head": {"edits": {"bumpStrength": 0.5}}})
         self.assertIsNone(f["eyes"])  # chosen: the character's own
         self.assertNotIn("skin", f)  # never chosen
-        self.assertEqual((chair["parent"], chair["visible"]), ("p1", False))
+        self.assertEqual((chair["parent"], chair["bone"], chair["visible"]), ("p1", "head", False))
+        self.assertNotIn("bone", mirel)
         self.assertEqual(chair["transform"]["e"], [0, 0, 0])
         self.assertEqual(chair["source"]["format"], "glb")
         self.assertEqual(chair["model"], {"materials": {}})

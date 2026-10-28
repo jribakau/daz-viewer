@@ -52,7 +52,9 @@ Opening a figure or model adds it to the scene; nothing is replaced. **File › 
 - **Scene tab**: the props as an outliner. Click one to select it, double-click to rename it, use the
   eye to hide it. Drag a prop onto another to make it ride on it (a figure carrying a prop, a camera
   following a car), or pick what it rides on in its **Rides on** menu; drop it on the row under the
-  list to detach it. Its place in the world stays put either way. **Add** places a camera where the view is, or a point, spot or directional
+  list to detach it. Its place in the world stays put either way. On a figure, its **On bone** menu
+  puts it on one of the figure's bones, so posing carries it: a hat on the head, a sword in the hand,
+  a camera on the head for the figure's view. **Add** places a camera where the view is, or a point, spot or directional
   light. **Duplicate** (Ctrl+D) and **Remove** (Delete) act on the selection; removing a figure asks
   first.
 - **Moving props**: a click in the viewport selects the prop under the pointer and puts the gizmo on

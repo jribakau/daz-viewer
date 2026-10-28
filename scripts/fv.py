@@ -226,6 +226,11 @@ class Renderer:
         """Bone channels, {"bone/kind/axis": value}: kind rotation (degrees), translation or scale."""
         self.cmd("pose.set", {"prop": prop, "values": values})
 
+    def ride(self, prop, parent=None, bone=None):
+        """Puts a prop on another (None: on nothing), on one of its bones when that is a figure (a hat
+        on "head", the pose carrying it); it stays where it is in the world."""
+        self.cmd("prop.set", {"prop": prop, "parent": parent, "bone": bone})
+
     def state(self, prop):
         """A figure's or model's part of a scene file, as scene.state gives it."""
         return self.cmd("scene.state", {"prop": prop})
@@ -267,7 +272,8 @@ class Renderer:
         for pid in order:
             p = listed[pid]
             t = p.get("transform") or {}
-            out = {"id": pid, "kind": p.get("kind"), "name": p.get("name", p.get("kind")), "parent": p.get("parent"), "visible": p.get("visible", True),
+            out = {"id": pid, "kind": p.get("kind"), "name": p.get("name", p.get("kind")), "parent": p.get("parent"),
+                   **({"bone": p["bone"]} if p.get("parent") and p.get("bone") else {}), "visible": p.get("visible", True),
                    "transform": {"t": _round3(t.get("t"), [0, 0, 0]), "r": [_round(n, 7) for n in t.get("r") or [0, 0, 0, 1]],
                                  "e": _round3(t.get("e"), [0, 0, 0]), "s": _round3(t.get("s"), [1, 1, 1])}}
             if out["kind"] in ("figure", "model"):
