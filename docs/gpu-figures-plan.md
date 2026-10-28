@@ -200,6 +200,27 @@ kept once F5 stores targets as cage deltas only, which saves CPU memory and load
   pass blends linear and dual-quaternion results per vertex; dForce's and the collider's CPU skin
   match (E4). Export keeps four influences and linear (glTF has nothing else), and says so.
 - **By eye:** shoulders raised and forearms twisted against DAZ Studio renders of the same pose.
+- **Done 2026-10-28, behind `figureDazSkinning`** (a host setting, default off, for figures loaded
+  and fed from then on):
+  - *Loader:* `skinBinding` reads the skin modifier's `skin_settings`: `DualQuat` is all dual
+    quaternion, `BlendLinearDualQuat` blends it with linear by `blend_weights`, read as the dual
+    quaternion share (a uniform map kept as one value). Found: Genesis 2 linear, Genesis 3 and 8
+    all dual quaternion, Genesis 9 0.5 everywhere, so which end of the map is linear is untested
+    by any installed figure. `mesh::skin` keeps the eight strongest beside glTF's four (only where
+    a vertex has more than four) and refines a share map as positions.
+  - *GPU:* `skinning.comp.slang` takes a second set of four, the joints' dual quaternions
+    (`rs::JointDualQuat`: rotation, translation and the stretch left over, Kavan's two-phase
+    scheme, packed beside the normal matrices) and the share, and mixes the linear blend with the
+    dual quaternion skin; legacy's path passes none. The fake and the oracle share one reference
+    skin (`tests/common/skin_reference.hpp`).
+  - *CPU (E4):* dForce's and the collider's `CageSkin` take the eight and the share; a vertex's
+    dual quaternion skin is affine, so `skinLocal` and `drapeDelta` mix it into the matrix they
+    already invert. The solver's pose transition still turns four, linearly.
+  - *Export:* glTF's four, linear, with a notice when the figure was drawn otherwise.
+  - Tests: twisted joints keep their volume (GPU path and CPU), the second set of four counts,
+    the settings parse, the share reaches the records. On the GPU: validation clean; arms raised
+    and forearms twisted keep shoulder and upper-arm volume that the linear blend pinches. The
+    comparison against DAZ Studio renders is the owner's.
 
 ### F4: DAZ's order (M *est.*)
 
