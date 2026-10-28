@@ -26,8 +26,8 @@ export interface SceneMaterial {
 }
 
 export interface SceneFigure {
-  /** Items put on from the content library (items in the figure's own file come with it). `cloth` is dForce on the item as the user set it: on (null leaves it to the file) and the dynamics strength. */
-  worn: { rel: string; visible: boolean; label: string; cloth?: { on: boolean | null; strength: number }; color?: string | null }[]
+  /** Items put on from the content library (items in the figure's own file come with it). `cloth` is dForce on the item as the user set it: on (null leaves it to the file) and the dynamics strength. `id` is the item's number ("i:N"), which it goes back on under (renderer protocol 11 and on). */
+  worn: { rel: string; visible: boolean; label: string; cloth?: { on: boolean | null; strength: number }; color?: string | null; id?: number }[]
   morphs: Record<string, number>
   pose: { bone: string; kind: PoseChannelKind; axis: string; value: number }[]
   materials: Record<string, SceneMaterial>

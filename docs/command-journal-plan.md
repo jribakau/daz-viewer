@@ -272,6 +272,25 @@ a render mode's material lowering computes from the state above: replaying the o
   library's items).
 - **Exit:** a removed figure comes back under its id, with its look, pose and wardrobe; the oracle
   clean.
+- **Part 1 done** (renderer 4159782), the props:
+  - Loads, `prop.add`, `prop.duplicate`, `prop.remove` and `scene.clear` are steps.
+  - A removed prop's objects are kept (`kParked`, 4, the oldest dropped first), so its undo puts the
+    same figure back under its id and a composition feeds it again. This is in place of measuring a
+    reload first: keeping the objects costs nothing to restore.
+  - Past the kept ones, `prop.restore` loads the prop again from its record: its scene-file part
+    plus its place, under its id. The undo is then a job, and `history.busy` holds the next one
+    until it is in.
+  - Undo and redo read each op's way back as they apply it, so a load's redo is what its undo took
+    away.
+  - Worn items keep their `i:N` through a reload: `scene.state` lists each one's `id`, and
+    `Figure::commitWear` takes the ids back.
+  - Prop ids are never reused; `scene.clear` no longer restarts them.
+  - Tests: the oracle now also adds, loads, duplicates and removes props and clears the scene,
+    then undoes to the setup, to empty, and redoes everything. Over its three seeds, 40 restores
+    come from kept props and 33 load figures again. `FvHost.ARemovedFigureComesBackUnderItsIdAsItWas`
+    covers both ways.
+  - Still to come: wear and take-off (`wardrobe.restore`), presets, the looks and `wardrobe.color`,
+    and `scene.restore`.
 
 ### C4: the app on the renderer's history (M *est.*)
 
