@@ -147,6 +147,18 @@ kept once F5 stores targets as cage deltas only, which saves CPU memory and load
 - **By eye:** a dressed figure dialled in raster and RTX, against the path off.
 - **Exit:** raster dial drag at least 55 fps; `applyMesh` under 1 ms; images within the harness's
   parity tolerance of the path off.
+- **F1a done 2026-10-28, the plumbing:** `RefineTables` on the record (shared by the feed's records
+  of one geometry; the residency uploads them per resident mesh), `shaders/stencil.comp.slang` (the
+  levels, and the split as a one-column gather) and `vertex_normals.comp.slang` (area-weighted, the
+  welder's triangles in its order). The feed sends `MorphSet::morphedCage` with each vertex edit;
+  strand ribbons stay on the CPU. Test `FvPropFeed.ASubdividedFigureIsRefinedFromItsCage` (GPU
+  against CPU as fed and after a dial, oracle clean). On the GPU with the dial-drag probe: the
+  validation layers clean, the still after the drag matches the path off (mean 0.3 of 255, a few
+  hair-tip pixels), `setMany` and `applyMesh` unchanged (8.5 and 5.7 ms against 8.7 and 5.4), as
+  expected while the CPU still makes the drawn mesh. The fuzz doesn't make refined meshes yet.
+- **F1b, the saving:** the CPU stops making the drawn positions and normals of a refined mesh
+  during a drag (no drawn-space morph add, no weld, no upload of them), sums the cage
+  incrementally, and makes the drawn mesh once the figure is still (export, the CPU consumers).
 
 ### F2: tangents on the GPU (S–M *est.*)
 
