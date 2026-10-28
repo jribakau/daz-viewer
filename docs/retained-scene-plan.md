@@ -1486,7 +1486,7 @@ and P0b and P0c are each re-measured narrowly against it.
   - 6c1e58f: clips play in a retained session (`evaluateClip` on the CPU scene, carried by the
     bridge).
 
-  - (renderer, 2026-10-28): `auto` takes figures. `retainedCannotTake` lists only
+  - 664b572 (2026-10-28): `auto` takes figures. `retainedCannotTake` lists only
     `KHR_animation_pointer` channels (the bridge carries a clip's node channels, not what a pointer
     writes), `KHR_interactivity` and external assets. FV runs retained by default;
     `sceneBackend=legacy` is the way back.
