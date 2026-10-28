@@ -224,8 +224,8 @@ first trial after a long still 260 ms (see the entry below).
   `renderUI` (the selection callback, `m_agentic.tick()`).
   *Checked 2026-10-24:* the early return in `onUIRender` must keep `m_cameraManip->updateAnim()`
   (camera transitions, `camera.frame`) and the `applyPending*` calls before it. Agentic is off in
-  our build (`-DUSE_AGENTIC=OFF` in `setup.ps1`). The comment "a headless stream has no UI pass" in
-  `selectSceneNodeFromScript` is wrong.
+  our build (`-DUSE_AGENTIC=OFF` in `setup.ps1`). The wrong comment "a headless stream has no UI
+  pass" in `selectSceneNodeFromScript` is gone.
 - **Deforming BLASes are only ever refit** — S–M. Built in the load pose and refit after; a pose far
   from it inflates the boxes and slows every later trace. Once a pose settles, or every K refits,
   rebuild them with `PREFER_FAST_TRACE` in the batched refit call (`SceneRtx::updateBottomLevelAS`
