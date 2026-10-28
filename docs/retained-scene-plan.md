@@ -1540,7 +1540,8 @@ and P0b and P0c are each re-measured narrowly against it.
   over a P3b session, holds only the v1 translation and the bridge; D4, D19, D21 and D23 signed off.
   `fv_host.cpp` is split move-only along its seams (one file per area, `fv_host_impl.hpp`), so new
   code lands in the file of its area.
-- **Status 2026-10-28: in progress.**
+- **Status 2026-10-28: done in code; the by-eye checks are open.** The compose-children
+  measurement is P5's now (compositions feed deltas; see there).
   - a86bb9f: a stream session takes the retained scene whatever it holds, leaving out what
     `retainedCannotTake` names (logged with its prop, D23). `sceneBackend` is start-up only and
     filtered; `--sceneBackend legacy` is a developer's way back until the host feeds the store, and
@@ -1573,7 +1574,8 @@ and P0b and P0c are each re-measured narrowly against it.
     P5 feeds deltas. A model with IES profiles adds them to the session store again at each
     composition (the store's profiles are append-only): bounded by compositions, cleared by nothing
     yet. The opacity-micromap hardware warning createRetainedScene gave is not given by
-    `replaceHostScene` yet.
+    `replaceHostScene` yet. Both closed 2026-10-28 (renderer 8b08f7f): the store gives the index of
+    the same profile already there, and the residency gives the micromap notice once.
 - **Work:**
   - Host API v2: `FvHost`, `FvView`, `FvMaterials`, gizmo hooks, selection, the pick observer and
     the sky sun on handles (the consumer table).
@@ -1705,8 +1707,11 @@ and P0b and P0c are each re-measured narrowly against it.
 - **Status 2026-10-28: done; each item measured.**
   - `blasCompactStatic` (renderer 8c528c3, on by default in 4a5054b; B56): five Khronos props on
     the harness scene, their 14 static BLASes 3.1 MB to 1.3 MB, the still the same (0.13/255
-    mean), validation layers clean. The Vulkan backend reads the compacted size once the building
-    frame has retired, so the copy lands a few frames after the build, with one TLAS build.
+    mean), validation layers clean. `samples/heavyScene.fvscene` (Mirel and the Stylish Apartment
+    Interior): the apartment's 98 static BLASes 65.0 MB to 26.5 MB (every BLAS 169 MB), the open
+    (2.2 s) and the still (3.2–3.4 s) as without, the image within run-to-run noise (0.028/255).
+    The Vulkan backend reads the compacted size once the building frame has retired, so the copy
+    lands a few frames after the build, with one TLAS build.
   - `blasRefitsBeforeRebuild` (8c528c3): off. RTX bone drag (a 45° upper-arm swing) 54.24 ms a
     frame with a rebuild every 16 refits, 54.25 refit-only: nothing to win.
   - `residencyBuildBudgetMB`: not made. P5 builds only the new prims, and the whole-scene builds
