@@ -1661,6 +1661,18 @@ and P0b and P0c are each re-measured narrowly against it.
 
 ### P6: delete and document (M *est.*)
 
+- **Status 2026-10-28: done in code (renderer 0ffda36, 7110448); the full-session check by eye is open.**
+  - Deleted through P4–P6: the legacy backend's FV paths (`loadModel`, the bridge, `sceneBackend`,
+    `setNodeTransforms`, `setInverseBindMatrices`, `renderPrimitivesOfMesh`,
+    `vertexSetOwnersOfMesh`, `mapFigure`, `Placement`, `addSun`); `buildGltf`, `compose` and
+    `SceneMerger` are off the live path (the scene export keeps them); and, D3, mcp_scene's edit
+    tools with what only they reached (`queueVertexUpload` and the live vertex copies,
+    `appendSceneFile`, the frame stream's `/blob`, the edit-latency trace). `rebuildVulkanSceneInternal`
+    and `eMergeAppend` stay for the frozen editor.
+  - Docs: the renderer CLAUDE.md's invariants (P4), RENDERING_ARCHITECTURE.md's retained-scene
+    section with the slot and side-table contract, the BLAS lifecycle and the sync order,
+    developer.md's source map and stream-session sections, native/README.md, mcp.md,
+    improvements.md (the three items done in code, not measured) and foundations-roadmap.md.
 - **Entry:** P5; D3's deletions confirmed.
 - **Deleted:** the legacy backend's FV code paths and `sceneBackend` for stream; FvHost's
   `loadModel` use; `buildGltf`, `compose` and `SceneMerger` from the live path (kept for export and

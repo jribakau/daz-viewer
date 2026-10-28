@@ -130,10 +130,10 @@ importer and joint model of their own.
 
 ## Where the numbers come from
 
-- **Measured, from [improvements.md](improvements.md):** a wear's rebuild took 1.35 s, 1.1 s of it
-  building the figure's glTF (since out of date: the 1.1 s was the hair's strand directions, now
-  measured on the wear's worker; [retained-scene-plan.md](retained-scene-plan.md) has the current
-  baseline); stream latency at the socket was 41 ms in Real-time and 56 to 69 ms
+- **Measured, from [improvements.md](improvements.md):** before the retained scene, a wear's rebuild
+  took 1.35 s, 1.1 s of it building the figure's glTF (the hair's strand directions, since measured on
+  the wear's worker); a wear now feeds deltas with no rebuild, not measured yet
+  ([retained-scene-plan.md](retained-scene-plan.md), P5); stream latency at the socket was 41 ms in Real-time and 56 to 69 ms
   in RTX, before the browser decodes and shows the frame.
 - **Read from the code:** the current behaviour named under each item, by file and symbol.
 - **Estimated:** every difficulty and every effect not listed above. None of it was built, timed

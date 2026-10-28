@@ -41,14 +41,12 @@ library on the development machine.
   headless renderer driven over the protocol: four models, two DAZ figures (one dressed, one posed),
   cameras and lights, looking through and orbiting, lock, remove, duplicate, export, a figure's
   state saved and put back. Not yet looked at in the app.
-  - *Every composition builds every figure again* — M. `compose()` builds each figure's glTF from
-    its scene graph (in parallel), so adding a lamp to a scene of three dressed figures pays three
-    `buildGltf`s. A figure whose graph hasn't changed since its last build could reuse it, given a
-    revision the figure bumps on every dial, pose, wardrobe, drape and material change (live edits
-    reach the GPU as uploads that `loadModel` drops, so the cached glTF must include them).
-  - *Cameras, lights and empty props compose too* — S. Adding or removing one reloads the scene,
-    where `SceneEditor::addNode` and a light node would do; removing still needs a renumber-free way
-    (hide, and leave it out of the next composition).
+  - *Every composition builds every figure again* — *done in code 2026-10-28, not measured*
+    ([retained-scene-plan.md](retained-scene-plan.md), P5): a composition feeds the props' changes
+    into the retained scene (`fv_prop_feed.hpp`); a figure is fed again only when its wardrobe
+    changed, and no glTF is built.
+  - *Cameras, lights and empty props compose too* — *done in code 2026-10-28, not measured* (P5):
+    adding or removing one adds or destroys its entity and record, with no reload.
   - *Undo is the app's* — done 2026-10-24, see the front end entry below. The renderer's own undo
     stack is still cleared on every load and unused by the host.
   - *The gizmo is world space only* — S–M. `TransformHelperVk` has no local space; rotating a turned
@@ -63,8 +61,10 @@ library on the development machine.
     seconds for a dressed figure, where copying the `fv::Figure` would be instant. *Looked at 2026-10-26:* not a copy of `fv::Figure`'s members. Its `MorphSet`, `FigureDriver` and `PoseRig` hold closures over the figure's meshes and store (the morph set's mesh lookup, every follower's projection, lazy loaders), and morphs write `BuiltMesh` positions in place, so the meshes have to be cloned and each of those rebuilt against the clones. Needs a dressed figure to verify against; the test library has only the box figure.
   - **Save image** (`screenshot`) took the markers, the gizmo, the grid and the selection outline with
     it: fixed 2026-10-25 (see Done, *The screenshot is the frame without its overlays*).
-- **Wearing an item reloads the whole scene** — L, measure first; planned in
-  [retained-scene-plan.md](retained-scene-plan.md). *Checked 2026-10-24, corrected 2026-10-27:* a
+- **Wearing an item reloads the whole scene** — *done in code 2026-10-28, not measured*
+  ([retained-scene-plan.md](retained-scene-plan.md), P5): a wear feeds the worn figure's new nodes,
+  meshes and materials into the retained scene, keeping the BLASes it has, with no device wait.
+  What follows is how it was before. *Checked 2026-10-24, corrected 2026-10-27:* a
   `wear` ends in `FvHost::Impl::requestCompose`, and the next frame's `Impl::compose` builds every
   figure's glTF again from its scene graph and hands the composed model to
   `GltfRenderer::loadModel`: new vertex buffers, every BLAS, the TLAS, `AnimationVk`, the materials
@@ -88,7 +88,7 @@ library on the development machine.
   its source (`fallbackTexture`: JPEG/PNG decoded by the renderer, mipmaps generated on load, four
   times the memory of BC7), and `cookLater` cooks the set on 4 threads for the *next* load. The
   figure on screen never switches. Keep the cooked maps that were found, and swap each remaining
-  one in as its cook lands (`importImageAsTexture`, as `material.set` does for a baked texture).
+  one in as its cook lands (kept with the figure, where its feed finds it, as a baked texture is).
   Colour maps first: normal maps cook at BC7 `basic`, about 10× slower.
 - **Hair shimmers in motion under DLSS** — cause not found. The alpha hash (see Done) holds lashes
   still, and motion vectors cover deforming meshes, but hair cards still shimmer while orbiting.
