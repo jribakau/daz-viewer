@@ -1596,6 +1596,24 @@ and P0b and P0c are each re-measured narrowly against it.
 
 ### P5: incremental structure (L *est.*)
 
+- **Status 2026-10-28: code done; measurements and by-eye checks open.**
+  - 3fe9e48: `fv::PropFeed` (Vulkan-free) feeds the props' changes in place: what came, what went
+    (destroyed, its instances retiring at their frame), a figure whose wardrobe changed fed again
+    keeping the handles of what it still has, the rest set in place. Only the first composition is a
+    scene replace; after it each frame's sync takes the changes, with no device wait. The
+    selection, the clip and the camera stay (D5); the first geometry is framed once. A worn
+    figure's materials are extended (`FvMaterials::extend`), keeping edits, bakes in flight and
+    failures; topics go again only for the props that changed. "Auto" ground is the store's lowest
+    drawn point after each composition (D6). Tests: `test_fv_prop_feed` (handles kept, a cycle
+    refused, every delta synced into a residency clean by the oracle with no device wait).
+  - Deviations: a duplicated model imports its file again (no shared meshes or BLASes yet). A
+    structural add whose material needs a feature the variant lacks compiles it before the frame,
+    as a replace did, and a sync decodes the images it needs in the frame (the load and wear workers
+    prefetch them): no group is held pending, so the job ends when the composition returns, as
+    through P4. Bakes carry the attach generation, not one per material. `drain()` after a figure is
+    fed again stays, as a saving: what it drops the feed has already taken.
+  - Open: the measurements (wear render thread and GPU time against P0a, emissive rebuild) and the
+    by-eye checks below.
 - **Entry:** P4; D5, D6 and D7 signed off.
 - **Work:**
   - Per-prop deltas: add; remove (hidden at once, freed at retire); reparent (`setParent`, keeping
