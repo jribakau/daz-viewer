@@ -119,6 +119,67 @@ Read from the code (`src/lib/undo`, `src/lib/state/native.svelte.ts`, `src/lib/s
 - **What is not journaled:** the free view's camera navigation, selection, animation playback,
   render mode and quality settings (`render.*`, `params.*`), and `settings.apply`.
 
+## Every mutation path (C0)
+
+Read from `fv_host.cpp`, `fv_view.cpp` and the `fv_host_*.cpp` files they call. "Journaled" follows
+J3; the inverse is what the handler reads from the host's own objects before it applies. The phase is
+where it joins the journal.
+
+**Commands, panel edits (C1).** Each applies on the app thread and changes one thing it can read
+first.
+
+| Path | Journaled | Inverse captured from |
+| --- | --- | --- |
+| `prop.set` | Yes | The prop's transform, name, visibility, parent, and its light or camera fields |
+| `morph.set` | Yes | The dials' values before the frame's `setMany` (the pending map applies in `onUpdate`, so the capture is there, per frame) |
+| `morph.reset` | Yes | Every dial not at its default |
+| `pose.set` | Yes | The named bones' axes |
+| `pose.reset` | Yes | Every bone axis not at rest |
+| `pose.eyes` | Yes | The eye bones' axes |
+| `material.set`, `material.reset` | Yes | The surface's edit record in `FvMaterials` (what `scene.state` writes for it) |
+| `wardrobe.color` | Yes | The item's surfaces' edit records |
+| `wardrobe.visible`, `wardrobe.collision`, `wardrobe.cloth` | Yes | The item's flag or cloth settings |
+| `dforce.enable`, `dforce.mode` | Yes | The figure's dForce state |
+| `lighting.set` | Yes | The lighting fields the args name (`fv_host_lighting.cpp`'s state) |
+| `scene.order` | Yes | The props' order |
+| `view.use` | Yes | The view in use: a camera prop's id or the free view |
+| `camera.set` | Looking through a camera prop; the free view's lens goes with navigation | The camera prop's lens |
+| `prop.add` (camera, light) | Yes | `prop.remove` of the new id |
+
+**Commands, structural (C3).** Each reloads through the worker or composes, and its inverse is a
+recorded state replayed under the same ids (J5).
+
+| Path | Journaled | Inverse captured from |
+| --- | --- | --- |
+| `load` (figure, library prop, glTF/OBJ model) | Yes, one step with what it settles into: a figure's add-ons going on, and the presets queued behind them (`afterAddons`) | `prop.remove` of the new id |
+| `load` (pose, shape, property preset) | Yes | The figure's `scene.state` part the preset touches: the dials and bones it names, the surfaces it changes, the items it shows or hides |
+| `load` (material preset), `material.skin`, `material.makeup`, `material.eyes` | Yes | The surfaces' edit records and the figure's looks (`materialPresets`, the chosen skin, makeup and eyes) |
+| `load` (environment preset) | Yes | The lighting before its `lightingSet` (today a side effect no undo sees) |
+| `load` or `wear` of a wearable | Yes | `wardrobe.remove` of the new item |
+| `wardrobe.remove` | Yes | The item's record, restored under its `i:N` (`wardrobe.restore`) |
+| `prop.remove` | Yes | The prop's record (`scene.state` plus placement), restored under its `p:N` (`prop.restore`) |
+| `prop.duplicate` | Yes | `prop.remove` of the copy |
+| `scene.restore` | Yes | The figure's `scene.state` before |
+| `scene.clear` | Yes | Every prop's record, the lighting and the view in use |
+
+**Paths that skip `/cmd` (C2).** Each becomes an op through `applyOp`.
+
+| Path | Journaled | Inverse captured from |
+| --- | --- | --- |
+| Gizmo prop move (`GizmoHooks::edit` → `movedProps`) | Yes, press to release | The prop's transform at the press |
+| Gizmo bone drag (`applyGizmoEdit`) | Yes, press to release | The bone's local transform at the press |
+| Navigation looking through an unlocked camera prop (`cameraFromView`) | Yes, press to release; wheel steps by key and 800 ms | The camera prop's transform and target distance at the press |
+| Free-view navigation (`applyInput`), the first-load fit (`frameIn`) | No (J3) | — |
+
+**Not journaled (J3), or reads.** `select`, `camera.view`, `camera.frame`, `camera.goto` (its
+`focalLength` journals as `camera.set`), `view.set` (display, grid, gizmo, pick), `anim.*`,
+`dforce.resimulate` (recomputes from journaled settings), `render.mode`, `params.set`,
+`settings.apply`; and the reads `hello`, `camera.get`, `scene.state`, `render.status`,
+`render.budget`, `params.get`, `export.glb`, `app.timing`, `session.shutdown`.
+
+**Derived state, never journaled.** What a composition, the collider's correction, dForce's drape or
+a render mode's material lowering computes from the state above: replaying the ops recomputes it.
+
 ## Decisions for the owner
 
 | # | Decision | Recommendation |
@@ -146,6 +207,10 @@ Read from the code (`src/lib/undo`, `src/lib/state/native.svelte.ts`, `src/lib/s
     and how its inverse is captured.
 - **Tests:** the first host tests over the fake (a command applied, its topic patch, `scene.state`).
 - **Exit:** a host test drives the box figure through each command family with no GPU.
+- **Done** (renderer f6c624d, f3d9214, 2572c53): `HostRenderer` (`src/host_renderer.hpp`), the
+  fake (`tests/common/fake_host_renderer.hpp`), and `tests/test_fv_host.cpp`: load, dial, place,
+  pose, material, wear and take off (the test library's new Box Shirt), and remove. The table is
+  [Every mutation path](#every-mutation-path-c0) above.
 
 ### C1: the journal core (M *est.*)
 
