@@ -1504,7 +1504,12 @@ and P0b and P0c are each re-measured narrowly against it.
     raster dial drag, so they wait for the mesh to be still for 100 ms instead (B73; renderer
     74f8bd0). No pool.
   - The debug-build readback of the packed normal matrices. Their stride is asserted.
-  - The measurements and the by-eye checks.
+  - The measurements: **taken 2026-10-28** (harness `--drags`, 4K, HEAD against legacy at
+    664b572, after B71–B73). Raster dial drag 41.3 fps (legacy 40.2), `applyMesh` 3–6 ms a
+    frame (legacy 6.0), GPU 13.2 ms (11.5); RTX dial drag 16.3 fps (14.7). Bone drag raster 57.2
+    fps (57.2), RTX 18.0 (16.3); prop drag raster 57.3, RTX 18.1. Validation layers (with
+    synchronization) clean over a full drags run, prop add and remove included.
+  - The by-eye checks.
 - **Entry:** P3a; D11 signed off.
 - **Work:** slot-keyed deform tasks, clips, `VertexUpload` by `MeshId` behind the v1 translation and
   the bridge, previous positions per prim slot, capacity-sized DLSS instance motion, batched refits,
@@ -1615,8 +1620,11 @@ and P0b and P0c are each re-measured narrowly against it.
     prefetch them): no group is held pending, so the job ends when the composition returns, as
     through P4. Bakes carry the attach generation, not one per material. `drain()` after a figure is
     fed again stays, as a saving: what it drops the feed has already taken.
-  - Open: the measurements (wear render thread and GPU time against P0a, emissive rebuild) and the
-    by-eye checks below.
+  - Measured 2026-10-28 (harness, 4K): the hair wear's render thread is wearBase 23 + commit 25 +
+    compose 29 ms, about 77 ms against P0a's 310; the SITB outfit's four items compose in 14 ms,
+    the G9 add-ons in 14; five Khronos props in 6–9 ms per composition. Load: the figure 0.80 s,
+    with its add-ons 1.72 s (legacy 0.67 / 1.79). Still open: the emissive rebuild (the harness
+    scene has no emitter) and the by-eye checks below.
 - **Entry:** P4; D5, D6 and D7 signed off.
 - **Work:**
   - Per-prop deltas: add; remove (hidden at once, freed at retire); reparent (`setParent`, keeping
@@ -1694,6 +1702,21 @@ and P0b and P0c are each re-measured narrowly against it.
 ### P7: measured optimisations (S–M each *est.*)
 
 - **Entry:** P5 (P6 not required); D16 decided on numbers.
+- **Status 2026-10-28: done; each item measured.**
+  - `blasCompactStatic` (renderer 8c528c3, on by default in 4a5054b; B56): five Khronos props on
+    the harness scene, their 14 static BLASes 3.1 MB to 1.3 MB, the still the same (0.13/255
+    mean), validation layers clean. The Vulkan backend reads the compacted size once the building
+    frame has retired, so the copy lands a few frames after the build, with one TLAS build.
+  - `blasRefitsBeforeRebuild` (8c528c3): off. RTX bone drag (a 45° upper-arm swing) 54.24 ms a
+    frame with a rebuild every 16 refits, 54.25 refit-only: nothing to win.
+  - `residencyBuildBudgetMB`: not made. P5 builds only the new prims, and the whole-scene builds
+    before it were at most 3.19 ms of GPU (hair, `20261027-174040-tlas-update`).
+  - Geometry arenas and the tracker's sub-allocation accounting: not made. A whole session
+    (figure, add-ons, outfit, hair, five props) creates 262 buffers in 2.1 ms in all, about 8 µs
+    each, and VMA already pools their memory.
+  - D16: decided. Retained's CPU transforms plus TLAS build drag as fast as legacy's GPU path or
+    faster (above), and FV no longer reaches `TransformComputeVk`. The frozen editor's legacy
+    scene keeps it, as it also takes that scene's DLSS motion snapshot; it goes with that backend.
 
 Each ships behind a setting, then becomes the default after its measurement:
 - geometry arenas on `BufferSubAllocator`, non-zero raster offsets (by eye: raster against RTX on
@@ -1771,7 +1794,7 @@ it came back. **Defer** = a marker stays and it is off item 2's path.
 | B53 | The headless loop never drains the deferred-free queue: every `submitResourceFree` closure in a stream session waits for exit | `nvapp::Application::headlessRun` (nvpro_core2) | **Done 2026-10-27** (nvpro_core2 10fc20f; compile-checked, not run). **Fix first P0b** (D22): `freeResourcesQueue()` after `waitForFrameCompletion()`; offered upstream | debug drain counter; scene memory over ten wears; the fake's frame clock (I5, I16) |
 | B54 | `SceneVk::createGeometry` / `destroyGeometry` neither rebuild nor destroy `m_sceneOmm`, so an `eGeometryOnly` rebuild attaches stale per-`renderPrimID` OMM linkage | gltf_scene_vk.cpp | Defer: legacy only, `// TODO:` in `createGeometry`; retained absorbs it (per-prim OMM storage) | — |
 | B55 | `updateAttributeBuffer` overwrites an existing buffer without checking its size | `SceneVk::updateAttributeBuffer` | **Done 2026-10-27, differently** (renderer 01bb3ce): a too-small buffer refuses the write with a warning instead of being replaced, since nothing on that path rebuilds the BLAS that reads it. **Fix first P0c** (size check, recreate on mismatch); the retained side is absorbed by I3 | gtest over the extracted chunk planner |
-| B56 | The compaction path's `trackBlasMemory` tracks the original BLASes, not the compacted copies | `SceneRtx::trackBlasMemory`, `buildAccelerationStructures` | Absorb P7: compaction tracks the compacted allocation and frees the original at retire | oracle I5 (no unreferenced live resource) |
+| B56 | The compaction path's `trackBlasMemory` tracks the original BLASes, not the compacted copies | `SceneRtx::trackBlasMemory`, `buildAccelerationStructures` | **Done 2026-10-28 for the retained scene** (renderer 8c528c3): the backend tracks the compacted allocation and frees the original at retire; legacy's `trackBlasMemory` stays with the frozen editor | oracle I5 (no unreferenced live resource) |
 | B57 | A stale `line ~1073` reference in a comment in `Scene::reconcileShadedNodesCache` (the renderer forbids line numbers in docs and comments) | gltf_scene.cpp | **Done 2026-10-27** (renderer b704da7). **Fix P0c** under B42 | — |
 | B58 | `SceneMerger` does not rebase `KHR_animation_pointer` paths, `KHR_interactivity` graphs or the root `KHR_materials_variants` list, and stays the export assembler | gltf_scene_merger.cpp | **Done 2026-10-27** (renderer 48f3cab: `fv::composer::stripForFile`, `test_fv_compose`). **Fix P1** in the fresh export: stripped with a notice (D23) | export test: that content is stripped, with the notice |
 | B59 | The `SceneSelection` event callback is installed inside `renderUI`, so gating `renderUI` would stop `NodeSelected` from filling `selectedRenderNodes` (mesh-pick mode, unobserved clicks, double-click) | `GltfRenderer::renderUI` | **Done 2026-10-27** (renderer ba25d79): installed once in `onAttach`; a stream host skips `renderUI` | selection-fill test; by eye: mesh pick outlines |
@@ -2074,7 +2097,7 @@ render-thread stall. Reports should say so.
 | D13 | A lavapipe gtest for `VulkanGpuBackend` | Owner's call **Signed off 2026-10-27: no; the fake backend only.** |
 | D14 | BLAS per prim (kept), or per mesh with a `GeometryIndex()` shader change later | Per prim **Signed off 2026-10-28: as recommended.** |
 | D15 | Variant activation: grow-only variants mid-session, a `VariantCompileJob` (an immutable snapshot compiled on a worker that never touches `Resources`, installed at frame top with no queue wait) with the group pending | Yes **Signed off 2026-10-27: yes, a `VariantCompileJob` on a worker.** |
-| D16 | Retire `TransformComputeVk` after P7's measurement | Decide on numbers **Signed off 2026-10-28: decided on P7's numbers.** |
+| D16 | Retire `TransformComputeVk` after P7's measurement | Decide on numbers **Signed off 2026-10-28: decided on P7's numbers.** Decided 2026-10-28 (P7): FV no longer reaches it; the frozen editor keeps it until its legacy backend goes. |
 | D17 | Widen texture-info slots to `uint32` (`GltfShadeMaterial` layout change) | Defer until the limit is hit **Signed off 2026-10-27: defer until the limit is hit.** |
 | D18 | A heavier benchmark scene (three dressed figures) | Yes **Signed off 2026-10-28: as recommended.** |
 | D19 | Block structural commands during a sequence export | Yes **Signed off 2026-10-28: as recommended.** |

@@ -41,11 +41,12 @@ library on the development machine.
   headless renderer driven over the protocol: four models, two DAZ figures (one dressed, one posed),
   cameras and lights, looking through and orbiting, lock, remove, duplicate, export, a figure's
   state saved and put back. Not yet looked at in the app.
-  - *Every composition builds every figure again* — *done in code 2026-10-28, not measured*
+  - *Every composition builds every figure again* — *done 2026-10-28, measured* (four outfit items
+    compose in 14 ms, five models in 6–9 ms)
     ([retained-scene-plan.md](retained-scene-plan.md), P5): a composition feeds the props' changes
     into the retained scene (`fv_prop_feed.hpp`); a figure is fed again only when its wardrobe
     changed, and no glTF is built.
-  - *Cameras, lights and empty props compose too* — *done in code 2026-10-28, not measured* (P5):
+  - *Cameras, lights and empty props compose too* — *done in code 2026-10-28, not measured alone* (P5):
     adding or removing one adds or destroys its entity and record, with no reload.
   - *Undo is the app's* — done 2026-10-24, see the front end entry below. The renderer's own undo
     stack is still cleared on every load and unused by the host.
@@ -61,7 +62,8 @@ library on the development machine.
     seconds for a dressed figure, where copying the `fv::Figure` would be instant. *Looked at 2026-10-26:* not a copy of `fv::Figure`'s members. Its `MorphSet`, `FigureDriver` and `PoseRig` hold closures over the figure's meshes and store (the morph set's mesh lookup, every follower's projection, lazy loaders), and morphs write `BuiltMesh` positions in place, so the meshes have to be cloned and each of those rebuilt against the clones. Needs a dressed figure to verify against; the test library has only the box figure.
   - **Save image** (`screenshot`) took the markers, the gizmo, the grid and the selection outline with
     it: fixed 2026-10-25 (see Done, *The screenshot is the frame without its overlays*).
-- **Wearing an item reloads the whole scene** — *done in code 2026-10-28, not measured*
+- **Wearing an item reloads the whole scene** — *done 2026-10-28, measured: the hair wear's render
+  thread about 77 ms (wearBase 23, commit 25, compose 29) against about 310*
   ([retained-scene-plan.md](retained-scene-plan.md), P5): a wear feeds the worn figure's new nodes,
   meshes and materials into the retained scene, keeping the BLASes it has, with no device wait.
   What follows is how it was before. *Checked 2026-10-24, corrected 2026-10-27:* a
