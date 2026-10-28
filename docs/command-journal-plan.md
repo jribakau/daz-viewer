@@ -300,7 +300,22 @@ a render mode's material lowering computes from the state above: replaying the o
     the dead one's edits. The keys now count only the surfaces in use.
   - Tests: `FvHost.AnItemTakenOffComesBackUnderItsIdAsItWas`, and the oracle wears and takes off
     the box shirt among its edits.
-- Still to come: presets, the looks and `wardrobe.color`, and `scene.restore`.
+- **Part 3 done** (renderer b508673), presets and looks:
+  - A pose, shape, property or material preset, `material.skin`/`eyes`/`makeup` and
+    `wardrobe.color` are steps, journaled where they apply (after their file is read, after the
+    add-ons). They rewrite surfaces, which no command puts back, so their step keeps the figure's
+    whole look: its materials (surfaces and edits), the looks chosen, its dials, pose and which
+    items show. `figure.look` puts a kept one back. A kept look goes once no step names it.
+  - Whether one changed anything is read from the figure's `scene.state`.
+  - An environment preset is a `lighting.set` step.
+  - Not a step: `scene.restore`. It is how a scene file opens, which C4 makes one step with the
+    loads around it.
+  - Tests: `FvHost.APresetOrALookChoiceUndoesToTheLookBefore` (the surfaces as the Material tab
+    shows them, undone and redone), and the oracle applies presets, skins, makeup and item colours
+    among its edits. Three test presets were added to the test library.
+- **Measure, still open:** a removed figure comes back from its kept objects, a composition and no
+  load. A taken-off item is worn again from its file, so its undo takes as long as wearing it. That
+  is measured on the owner's figures when asked.
 
 ### C4: the app on the renderer's history (M *est.*)
 
