@@ -6,9 +6,10 @@ every structural edit (a wear, a new lamp, a reparent) runs `fv::composer::compo
 and `GltfRenderer::loadModel` over the result, which waits for the GPU to go idle and rebuilds every
 buffer, texture binding and ray-tracing structure.
 
-**Status: in progress.** P0, P1 and P2 are done. P3a is built; its measurements and by-eye checks
-are open. P3b's code is on `fv-native` (e0ca635), unit-tested and compile-checked; its
-measurements and by-eye checks are open (see P3b). Each phase's status is in its section.
+**Status 2026-10-28: done in code, P0 through P7.** FV sessions run on the retained scene only; the
+legacy backend's FV paths are deleted. Open: the by-eye checks of P3a–P6 (the owner's), P3a2's
+variant-hitch measurement, and the questions P2 left for later. Each phase's status is in its
+section.
 The plan was written from the code (renderer 41c17d2, nvpro_core2 and daz-viewer as then checked out)
 and twelve investigation reports, before anything was built. Every size, duration and saving
 marked *est.* is still an estimate unless its phase says it was measured. The fork boundary it works inside
