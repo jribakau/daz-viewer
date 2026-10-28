@@ -51,6 +51,12 @@ export interface Settings {
   exportImage: ExportImageSettings
   /** Times DAZ SubD geometry is subdivided when loaded: 0 draws the base mesh, 2 is what DAZ Studio renders. */
   subdivision: number
+  /** Subdivided figures refined on the GPU from their morphed cages (figures loaded from then on; docs/gpu-figures-plan.md). */
+  figureGpuRefine: boolean
+  /** Figures skinned as their files ask: eight influences, dual quaternions blended with linear (figures loaded from then on). */
+  figureDazSkinning: boolean
+  /** With figureGpuRefine: the cage posed, then subdivided, as DAZ Studio does (figures loaded from then on). */
+  figureDazOrder: boolean
   /** Sidebar width in CSS pixels; the sidebar's edge drags. */
   sidebarWidth: number
   /** Bumped when a default changes for everyone: stored settings below it get the new default once. */
@@ -114,6 +120,9 @@ export const defaultSettings: Settings = {
   camera: { ...defaultCamera },
   exportImage: { width: 1920, height: 1080, format: 'png', quality: 0.92 },
   subdivision: 0,
+  figureGpuRefine: false,
+  figureDazSkinning: false,
+  figureDazOrder: false,
   sidebarWidth: 400,
   settingsVersion: SETTINGS_VERSION,
   libraryRecent: [],

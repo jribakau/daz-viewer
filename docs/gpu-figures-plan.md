@@ -229,6 +229,23 @@ kept once F5 stores targets as cage deltas only, which saves CPU memory and load
   by-eye check (E1).
 - **Measure:** the bone drag's GPU frame (the chain now runs per pose frame: est. 1–2 ms for the
   dressed figure).
+- **Done 2026-10-28, behind `figureDazOrder`** (a host setting, default off, with
+  `figureGpuRefine`; for figures loaded from then on):
+  - *Feed:* a refined mesh's record carries its cage's own influences (`dforce::cageSkin`, the
+    eight and the shares with DAZ's skinning).
+  - *GPU:* the mesh's drawer skins the cage, positions only, then runs the refine chain the
+    unposed base runs (stencils, normals, splits, tangents) on the posed cage into its outputs
+    (`Residency::refineChains`), so every pose step refines again. The oracle poses and refines
+    the cage the same way, so the drawer's streams stay checked exactly.
+  - *Fix (from F1b):* a catch-up of the CPU's drawn vertices counted as an edit, so the collider
+    ran again and its correction set off the next catch-up, several times a second while a posed
+    figure stood; in RTX the still restarted each time (60 s instead of 12.6 s).
+    `MeshChange::caughtUp` marks a catch-up, and the host leaves it out of what moved.
+  - *Measured* (dressed Genesis 9 at 4K, 2462058 triangles, the same exe with and without
+    DAZ's skinning and order): bone drag GPU frame 8.3 → 8.6 ms in real time, 54.0 → 54.4 ms in
+    RTX; 57.0 frames/s in real time and 18.0 → 17.7 in RTX. The chain costs well under the
+    estimate. Validation clean.
+  - The check at elbows and knees against DAZ Studio is the owner's.
 
 ### F5: default and cleanup (M *est.*)
 

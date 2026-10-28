@@ -201,6 +201,24 @@
 <Section title="Geometry" id="render.geometry">
   <SelectField label="Subdivision" title="Catmull-Clark subdivision of DAZ SubD meshes (figures and most clothing), as DAZ Studio applies it" value={S.subdivision} options={SUBDIVISION} onchange={(v) => loadSetting({ subdivision: +v })} />
   <p class="hint">Smooths DAZ figures and clothing the way DAZ Studio does, on the next model you load. Each level has four times the polygons of the one before.</p>
+  <Switch
+    label="Figures on the GPU"
+    title="Subdivided figures and strand hair are made on the GPU from their morphed cage, so dials redraw faster (figures loaded from now on)"
+    checked={S.figureGpuRefine}
+    onchange={(on) => loadSetting({ figureGpuRefine: on })}
+  />
+  <Switch
+    label="DAZ skinning"
+    title="Skin figures as their files ask: up to eight bones a vertex and dual quaternions (Genesis 3, 8 and 9), which keeps raised shoulders and twisted forearms from pinching. Exports stay linear with four (figures loaded from now on)"
+    checked={S.figureDazSkinning}
+    onchange={(on) => loadSetting({ figureDazSkinning: on })}
+  />
+  <Switch
+    label="Pose before subdividing"
+    title="Pose the figure's cage and subdivide it after, in DAZ Studio's order, instead of subdividing first: bent elbows and knees as in DAZ Studio. Needs Figures on the GPU (figures loaded from now on)"
+    checked={S.figureDazOrder}
+    onchange={(on) => loadSetting({ figureDazOrder: on })}
+  />
 </Section>
 
 <Section title="Textures" id="render.textures">
