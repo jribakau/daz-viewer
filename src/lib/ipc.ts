@@ -83,7 +83,7 @@ export interface Settings {
   folded: string[]
 }
 
-export const SETTINGS_VERSION = 6
+export const SETTINGS_VERSION = 7
 
 /** How many recent colours the pickers keep. */
 export const RECENT_COLORS = 12
@@ -120,7 +120,7 @@ export const defaultSettings: Settings = {
   camera: { ...defaultCamera },
   exportImage: { width: 1920, height: 1080, format: 'png', quality: 0.92 },
   subdivision: 0,
-  figureGpuRefine: false,
+  figureGpuRefine: true,
   figureDazSkinning: false,
   figureDazOrder: false,
   sidebarWidth: 400,
@@ -144,7 +144,9 @@ export const defaultSettings: Settings = {
  * version 3 (one day, 2026-10-21) moved the RTX skin default to the surface model while the
  * volume walk was broken; version 4 moves it back now that the walk is fixed. Version 5 adds
  * `compressInstalls`, which a missing field already defaults to. Version 6 makes measured skin
- * the RTX default: a file still on the Iray volume moves to it.
+ * the RTX default: a file still on the Iray volume moves to it. Version 7 makes figures on the GPU
+ * the default (docs/gpu-figures-plan.md F5): a file saved with the switch off, its old default,
+ * turns it on.
  */
 export function withDefaults(stored: Partial<Settings>): Settings {
   const d = defaultSettings
@@ -153,6 +155,7 @@ export function withDefaults(stored: Partial<Settings>): Settings {
   if (version < 2 && stored.rtxDenoiseBlend === 0) migrated.rtxDenoiseBlend = d.rtxDenoiseBlend
   if (version === 3 && stored.rtxSkinMode === 'thin') migrated.rtxSkinMode = d.rtxSkinMode
   if (version < 6 && (stored.rtxSkinMode === 'volume' || migrated.rtxSkinMode === 'volume')) migrated.rtxSkinMode = d.rtxSkinMode
+  if (version < 7) migrated.figureGpuRefine = d.figureGpuRefine
   // the old exposure field moved into the lighting (storedLighting): it is not saved again
   const { exposure: _exposure, ...kept } = stored as Partial<Settings> & { exposure?: unknown }
   return {

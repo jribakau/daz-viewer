@@ -173,9 +173,9 @@ The **Morphs** tab lists every dial a figure has, searchable. A dial's star keep
 
 **Render › Geometry › Subdivision** smooths DAZ figures and clothing as DAZ Studio does: Catmull-Clark subdivision with OpenSubdiv's rules, at level 1 or 2 (DAZ Studio renders figures at level 2). It applies to the next figure you load. Only meshes DSON marks as SubD are subdivided. Skin weights are refined like positions and the subdivided mesh is skinned, where DAZ subdivides the posed base mesh instead; the two differ slightly at bent elbows.
 
-Three switches below it change how figures are made and posed, for figures loaded after they change; all are off by default while they are checked against DAZ Studio:
+Three switches below it change how figures are made and posed, for figures loaded after they change. Figures on the GPU is on by default; the other two are off while they are checked against DAZ Studio:
 
-- **Figures on the GPU** makes subdivided figures and strand hair on the GPU from their morphed base mesh, so a dial drag redraws faster (the raster view's dial drag went from about 41 to 57 frames a second on a dressed Genesis 9).
+- **Figures on the GPU** makes subdivided figures and strand hair on the GPU from their morphed base mesh, so a dial drag redraws faster (the raster view's dial drag went from about 41 to 57 frames a second on a dressed Genesis 9). Morphs then move only the base mesh, and the subdivided one is made on the CPU only for an export.
 - **DAZ skinning** skins a figure as its file asks: up to eight bones a vertex, and dual quaternions where the file wants them (Genesis 3 and 8 all, Genesis 9 half and half with the linear blend), so raised shoulders and twisted forearms keep their volume. dForce and the clothing collider use the same skin. A glTF export stays linear with four bones a vertex, which is all glTF has, and says so.
 - **Pose before subdividing** (with Figures on the GPU) poses the base mesh and subdivides it after, in DAZ Studio's order, so bent elbows and knees come out as DAZ draws them.
 

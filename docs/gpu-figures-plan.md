@@ -253,6 +253,27 @@ kept once F5 stores targets as cage deltas only, which saves CPU memory and load
   targets stored as cage deltas only; export and strand votes refine on demand; docs (README's
   subdivision section, RENDERING_ARCHITECTURE.md, improvements.md).
 - **Measure:** load time and RSS against today (no per-target refinement at load).
+- **Done 2026-10-28** (the path on; DAZ's skinning and order stay off until the by-eye check):
+  - *Default:* `figureGpuRefine` is on in the host and the app; settings version 7 turns it on
+    once for a file saved with its old default.
+  - *Live loop:* a refined mesh's CPU drawn vertices are never written while dials move or after:
+    no 100 ms catch-up. `MorphSet::catchUp()` brings them up for an export only; a mesh the feed
+    does not refine catches up at the next pump. A figure loaded with the path on moves only
+    cages from the start (`dson::LoadOptions::cageMorphs`, by `mesh::drawnFromCage`, the rule the
+    feed refines by).
+  - *Targets:* a `RenderTarget` keeps its cage deltas and refines its drawn deltas the first time
+    a flush or a catch-up asks (`RenderTarget::drawn`), so a character's shape, a follower's
+    projections and dForce's drape steps refine none. The normal welder is made on first use too.
+  - *Bounds:* a refined prim's bounds are its cage's around the cage vertices its vertices are
+    made from (a refined point is a convex sum of them), widened by the longest strand offset, so
+    the selection box and the auto ground follow a dial without the drawn vertices. They can sit
+    a little outside the drawn surface where subdivision pulls it in.
+  - *Kept:* strand votes, the UV scale and an emissive area read the drawn positions as loaded
+    (the base shape and the fit), as before.
+  - *Measured* (same scene, against F4's run with the path on): Figure::load 569 → 431 ms
+    (character dials 40.6 → 16.5 ms), renderer RSS 2921 → 2821 MB, a dial drag's first
+    projections (`morph.project`) 6.3 → 1.3 ms mean, 20 → 2.2 ms max; drags as before (real-time
+    dial 57.4 frames/s, bone 57.1). Validation clean.
 
 ## Risks
 

@@ -53,6 +53,14 @@ describe('stored settings', () => {
     expect(withDefaults(junk).textureCacheDir).toBeNull()
   })
 
+  it('makes figures on the GPU, once, for a file saved before it was the default', () => {
+    expect(withDefaults({}).figureGpuRefine).toBe(true)
+    expect(withDefaults({ settingsVersion: 6, figureGpuRefine: false }).figureGpuRefine).toBe(true)
+    expect(withDefaults({ settingsVersion: 7, figureGpuRefine: false }).figureGpuRefine).toBe(false)
+    expect(withDefaults({}).figureDazSkinning).toBe(false)
+    expect(withDefaults({}).figureDazOrder).toBe(false)
+  })
+
   it("remembers the folder a garment's map was picked from, or none", () => {
     expect(defaultSettings.lastTextureDir).toBeNull()
     expect(withDefaults({}).lastTextureDir).toBeNull()

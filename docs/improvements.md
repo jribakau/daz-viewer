@@ -252,8 +252,8 @@ first trial after a long still 260 ms (see the entry below).
   its own named "tangents" (one TANGENT accessor per vertex-set group; corrected 2026-10-27, it
   no longer resizes `buffers[0]`). *Measured 2026-10-25*
   (`tangents` in `[fv-time]`): 6–24 ms of a wear's `loadModel`, 9 ms of a figure's; small now.
-  Write tangents in `buildGltf`, which runs on a thread per figure; that is also where tangents
-  that follow a dial belong (see "Tangents that follow a shape dial").
+  Write tangents in `buildGltf`, which runs on a thread per figure. (Tangents that follow a dial
+  are done: a refined figure mesh's are made on the GPU, gpu-figures-plan.md F2.)
 
 ### GPU cost per frame (path tracer)
 
@@ -334,21 +334,12 @@ first trial after a long still 260 ms (see the entry below).
   being lost. Check a backlit ear or nostril, where the walk should glow and the preview cannot,
   and the medium's extinction and albedo the material carries (`makeVolumeMedium`); compare with
   the web path tracer side by side as before.
-- **Tangents that follow a shape dial** — M, in the renderer. The renderer generates tangents at
-  load (`createMissingTangentsForModel`); skinning and morph targets transform them, but a dial
-  arrives as a vertex upload (`VertexUpload`: positions and optional normals), so the tangents stay
-  those of the loaded shape. Recompute them for the changed vertices and their triangles from UVs.
-  The effect grows with how far the surface turns: big proportion changes, normal-mapped detail,
-  hair anisotropy.
-  *Checked 2026-10-24:* `VertexUpload` has no tangents and skinning reads the load-time
-  `baseTangents`. Their natural home is `buildGltf` (see "Every load generates tangents for the
-  whole scene on the render thread").
-- **Dual-quaternion skinning, more than four influences** — M–L. The figure keeps the four
-  strongest weights (`mesh_build.hpp`, `dforce/skin.hpp`), approximates TriAx weights
-  (`dson/rig.cpp`), and the renderer skins linearly. Genesis 8/9 default to blended DQ/linear. One
-  renderer now does both views, so the change is one skinning compute shader (`skinning.comp.slang`)
-  with a second index/weight pair, plus `nearestBone` and the dForce skin inverse. Fixes the twisting
-  collapse at shoulders and forearms.
+- **DAZ's skinning and order on by default** — S, once checked by eye. Built behind the
+  Render › Geometry switches DAZ skinning and Pose before subdividing (`figureDazSkinning`,
+  `figureDazOrder`; [gpu-figures-plan.md](gpu-figures-plan.md) F3, F4): up to eight influences, the
+  file's dual quaternion share, and the cage posed before it is subdivided. They become the default
+  after a comparison with DAZ Studio renders: raised shoulders, twisted forearms, bent elbows and
+  knees. Genesis 2's TriAx weights stay reduced to general weights (E6).
 - **BC5 for normal maps** — M. A little better than BC7 `basic` (2.1° / 28° against 2.8° / 31°), at
   the same size and a fraction of the cook time. BC5 stores two channels, so the rasterizer's and
   the path tracer's normal decode and the GLB export's composition would rebuild z. Before the
