@@ -1,5 +1,8 @@
 # Command journal: plan (2026-10-28)
 
+**Status 2026-10-28: done, C0 through C6.** The renderer keeps the history; the app, scripts and
+the crash copy go through it. Open: the by-eye checks each phase lists, the owner's.
+
 Item 6 of [foundations-roadmap.md](foundations-roadmap.md). Builds on the retained scene
 ([retained-scene-plan.md](retained-scene-plan.md)), whose hooks table names what this item needs:
 one typed, app-thread path for every mutation, with an observer; deterministic ops; handles never on
@@ -316,9 +319,10 @@ a render mode's material lowering computes from the state above: replaying the o
   - Tests: `FvHost.APresetOrALookChoiceUndoesToTheLookBefore` (the surfaces as the Material tab
     shows them, undone and redone), and the oracle applies presets, skins, makeup and item colours
     among its edits. Three test presets were added to the test library.
-- **Measure, still open:** a removed figure comes back from its kept objects, a composition and no
-  load. A taken-off item is worn again from its file, so its undo takes as long as wearing it. That
-  is measured on the owner's figures when asked.
+- **Measured 2026-10-28** (fv.py, headless, the harness's Mirel with the SITB outfit and the bob
+  hair): a removed figure comes back from its kept objects in 0.09 s (its composition 41 ms), where
+  loading her took 2.40 s. A taken-off item is worn again from its file, so its undo takes as long
+  as wearing it: 2.0 s for the hair, 5.5 s for the outfit's full load.
 
 ### C4: the app on the renderer's history (M *est.*)
 
@@ -388,8 +392,8 @@ a render mode's material lowering computes from the state above: replaying the o
     camera riding on it and looked through, a light, the order and the lighting, kept and put back in
     a fresh host as it was; a look chosen after it kept too; a torn copy refused; closing takes it
     away), vitest `sceneGuard.test.ts` (4).
-  - **Measure, open:** the capture's time on the owner's figures (each figure's `scene.state`); it
-    logs as "recovery copy" past 5 ms.
+  - **Measured 2026-10-28** (the same dressed Mirel, four copies after dial edits): the capture
+    never reached the 5 ms it logs at; the copy is 3 KB.
 
 ### C6: scripting (S–M *est.*)
 
