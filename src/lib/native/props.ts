@@ -3,8 +3,8 @@
 // where it stands; each figure or model also has topics of its own ("nodes/<prop>",
 // "materials/<prop>", "pose/<prop>", ...), dropped when it leaves the scene.
 
-/** The renderer protocol this app speaks (kProtocolVersion in fv_protocol.cpp): 2 is the scene of props, 3 the accumulation counted in samples (ptMaxSamples, optixAutoDenoiseSpp), 4 the renderer's own switch between its views, 5 dForce's live mode (dforce.mode), 6 the wardrobe's collision, 7 the frame's size in the RTX status, 8 the Clothes tab: map, UV, fabric and sheen values, texture slots. The `session` topic also carries `features` ({dforceGpu}), what the build has beyond the protocol. */
-export const PROTOCOL = 8
+/** The renderer protocol this app speaks (kProtocolVersion in fv_protocol.cpp): 2 is the scene of props, 3 the accumulation counted in samples (ptMaxSamples, optixAutoDenoiseSpp), 4 the renderer's own switch between its views, 5 dForce's live mode (dforce.mode), 6 the wardrobe's collision, 7 the frame's size in the RTX status, 8 the Clothes tab: map, UV, fabric and sheen values, texture slots, 9 clip numbers that stay a clip's while its prop is in the scene (`current` null without clips). The `session` topic also carries `features` ({dforceGpu}), what the build has beyond the protocol. */
+export const PROTOCOL = 9
 
 export type PropKind = 'figure' | 'model' | 'camera' | 'light'
 export type Vec3 = [number, number, number]

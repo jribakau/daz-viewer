@@ -11,7 +11,7 @@
 
   interface Anim {
     clips?: Record<string, { name: string; duration: number; order: number; prop?: string | null }>
-    current?: number
+    current?: number | null
     playing?: boolean
     time?: number
     speed?: number

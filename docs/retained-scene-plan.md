@@ -1537,6 +1537,19 @@ and P0b and P0c are each re-measured narrowly against it.
     `retainedCannotTake` names (logged with its prop, D23). `sceneBackend` is start-up only and
     filtered; `--sceneBackend legacy` is a developer's way back until the host feeds the store, and
     the live switch (`setRecomposeRequest`) is gone.
+  - 18a9ae6: the feed's narrow syncs (`syncTransforms`, `syncVertices`, `syncSkins`, `syncMaterials`),
+    which leave the store as a sync would for that change alone, without lowering every material.
+  - d9c5605: the flip. A composition clears what the host fed and feeds `GltfRenderer::hostScene`
+    (a session-long store) from host state: prop roots, figures through their feeds, models through
+    `importGltf` under their roots (D23 notices once per prop), cameras, lights and the sun as
+    records; `replaceHostScene` makes it resident. FV sessions create no `nvvkgltf::Scene`. Live
+    edits write the store (the feed's narrow syncs, entity and record edits); FvMaterials lowers a
+    figure edit with its own options and the feed writes it. Selection, the gizmo, the pick
+    observer, framing, the sky sun and clips are on handles (`selectEntity`, `GizmoHooks` and
+    `InstancePick` on `EntityId`, `ClipPlayer` on the store); `fv::SceneMap` maps entities and
+    materials to props. Clips keep their numbers while their prop is in the scene: protocol 9,
+    with the app (`PROTOCOL`, `current: null`). P4 rebuilds every prop at each composition, so
+    handles are new after one; P5 feeds deltas.
 - **Work:**
   - Host API v2: `FvHost`, `FvView`, `FvMaterials`, gizmo hooks, selection, the pick observer and
     the sky sun on handles (the consumer table).
