@@ -137,14 +137,12 @@ first.
 | `pose.reset` | Yes | Every bone axis not at rest |
 | `pose.eyes` | Yes | The eye bones' axes |
 | `material.set`, `material.reset` | Yes | The surface's edit record in `FvMaterials` (what `scene.state` writes for it) |
-| `wardrobe.color` | Yes | The item's surfaces' edit records |
 | `wardrobe.visible`, `wardrobe.collision`, `wardrobe.cloth` | Yes | The item's flag or cloth settings |
 | `dforce.enable`, `dforce.mode` | Yes | The figure's dForce state |
 | `lighting.set` | Yes | The lighting fields the args name (`fv_host_lighting.cpp`'s state) |
 | `scene.order` | Yes | The props' order |
 | `view.use` | Yes | The view in use: a camera prop's id or the free view |
 | `camera.set` | Looking through a camera prop; the free view's lens goes with navigation | The camera prop's lens |
-| `prop.add` (camera, light) | Yes | `prop.remove` of the new id |
 
 **Commands, structural (C3).** Each reloads through the worker or composes, and its inverse is a
 recorded state replayed under the same ids (J5).
@@ -153,12 +151,12 @@ recorded state replayed under the same ids (J5).
 | --- | --- | --- |
 | `load` (figure, library prop, glTF/OBJ model) | Yes, one step with what it settles into: a figure's add-ons going on, and the presets queued behind them (`afterAddons`) | `prop.remove` of the new id |
 | `load` (pose, shape, property preset) | Yes | The figure's `scene.state` part the preset touches: the dials and bones it names, the surfaces it changes, the items it shows or hides |
-| `load` (material preset), `material.skin`, `material.makeup`, `material.eyes` | Yes | The surfaces' edit records and the figure's looks (`materialPresets`, the chosen skin, makeup and eyes) |
+| `load` (material preset), `material.skin`, `material.makeup`, `material.eyes`, `wardrobe.color` (each a job that reads a preset) | Yes | The surfaces' edit records and the figure's looks (`materialPresets`, the chosen skin, makeup and eyes) |
 | `load` (environment preset) | Yes | The lighting before its `lightingSet` (today a side effect no undo sees) |
 | `load` or `wear` of a wearable | Yes | `wardrobe.remove` of the new item |
 | `wardrobe.remove` | Yes | The item's record, restored under its `i:N` (`wardrobe.restore`) |
 | `prop.remove` | Yes | The prop's record (`scene.state` plus placement), restored under its `p:N` (`prop.restore`) |
-| `prop.duplicate` | Yes | `prop.remove` of the copy |
+| `prop.duplicate`, `prop.add` (camera, light) | Yes | `prop.remove` of the new prop; redone under the same id |
 | `scene.restore` | Yes | The figure's `scene.state` before |
 | `scene.clear` | Yes | Every prop's record, the lighting and the view in use |
 
@@ -215,7 +213,7 @@ a render mode's material lowering computes from the state above: replaying the o
 ### C1: the journal core (M *est.*)
 
 - **Work:** `fv::Journal` (steps, merge, limit, the undo and redo cursors); `applyOp` for the panel
-  edits (`prop.set`, `morph.*`, `pose.*`, `material.*`, `wardrobe.color`/`visible`/`collision`/`cloth`,
+  edits (`prop.set`, `morph.*`, `pose.*`, `material.set`/`reset`, `wardrobe.visible`/`collision`/`cloth`,
   `dforce.enable`/`mode`, `lighting.set`, `scene.order`, `view.use`, `camera.set` on a camera
   prop), each capturing its inverse. `history.undo`/`redo` and the `history` topic. The app keeps its
   own undo until C4; the renderer's history runs beside it, unused by the UI.
@@ -223,6 +221,20 @@ a render mode's material lowering computes from the state above: replaying the o
   lighting and placement equal the start; redo all, and they equal the end. A fuzz over random
   sequences of these ops, as `RetainedFuzz` does for the store.
 - **Exit:** the oracle clean over the fuzz; protocol 10 lists the new commands and topic.
+- **Done** (renderer 8a3309f):
+  - `fv::Journal` (`src/fv_journal.hpp`) keeps the steps. `src/fv_host_journal.cpp` names what
+    each edit touches (its scope) and reads that scope as ops before and after it applies. The two
+    reads are the step's undo and redo, so a redo puts back the state the edit left, not the command
+    as sent. An edit that changes nothing records nothing; one that throws after changing something
+    still records what it changed.
+  - The pending dials are read where they land, once a frame, in `applyPendingMorphs`.
+  - `wardrobe.color` and `prop.add` moved to C3: the first is a job that reads a preset, and the
+    second can only be redone under the same id.
+  - `scene.clear` empties the history until C3 journals removals.
+  - The app stays on protocol 9 and its own undo until C4.
+  - Tests: `FvJournal.*` covers the steps; `FvHost.UndoingEveryEditPutsTheSceneBackAndRedoingThemBringsItForward`
+    is the oracle, over three seeds of 120 edits, undos and redos on the box figure, its shirt, a
+    camera and a spot light. It fails when one edit's scope is left out.
 
 ### C2: gestures (M *est.*)
 
