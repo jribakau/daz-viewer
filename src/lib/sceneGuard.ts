@@ -1,76 +1,58 @@
-// Keeps a scene that was not saved from being lost: a copy is autosaved while it has edits, closing
-// the window asks first, and when the renderer dies with the scene in it the copy is offered back
-// once a renderer runs again. The copy is `autosave.fvscene` next to the settings. Undo
-// (undo/history.svelte.ts) takes back single edits; this guards the whole scene, which a crash or a
-// closed window would take with it.
+// Keeps a scene that was not saved from being lost. Closing the window with changes asks first. The
+// renderer keeps a copy of the scene on disk, `recovery.json` next to the settings, rewritten a moment
+// after each change (fv_host.hpp's recovery.file). When the renderer or the app stopped without the
+// scene being closed, the copy is offered back once a renderer runs again: every prop as it was, under
+// the same ids. Undo (undo/history.svelte.ts) takes back single edits; this guards the whole scene.
 
 import { appConfigDir, join } from '@tauri-apps/api/path'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { ask } from '@tauri-apps/plugin-dialog'
 import { app } from './state/app.svelte'
 import { native } from './state/native.svelte'
-import { nativeScene } from './native/scene'
 import { inTauri } from './ipc'
-import { loadScene, writeTextFile } from './actions'
-
-/** How often an edited scene is copied. Saving asks the renderer for each figure's state, a few ms. */
-const AUTOSAVE_MS = 60_000
 
 let file: string | null = null
-/** When the copy was last written in this session, and the edit it holds. */
-let savedAt: number | null = null
-let savedEdits = -1
-let saving = false
 
-async function autosaveFile(): Promise<string> {
-  file ??= await join(await appConfigDir(), 'autosave.fvscene')
+async function recoveryFile(): Promise<string> {
+  file ??= await join(await appConfigDir(), 'recovery.json')
   return file
 }
 
-/** Writes the copy, when there are edits it doesn't hold yet and nothing is loading. */
-async function autosave() {
-  if (saving || !native.base || !native.unsaved || app.busy || native.runningJob || native.editCount === savedEdits) return
-  saving = true
+/**
+ * A renderer runs (`first`: as the app starts; else again, after one stopped): offers back the scene
+ * the last one kept, then has this one keep its own there.
+ */
+async function recover(first: boolean) {
+  const path = await recoveryFile()
   try {
-    const edits = native.editCount
-    const scene = await nativeScene()
-    if (!scene) return
-    await writeTextFile(await autosaveFile(), JSON.stringify(scene))
-    savedEdits = edits
-    savedAt = Date.now()
+    const kept = await native.cmd<{ props?: number; at?: number | null }>('recovery.peek', { path })
+    if (!kept?.props || native.props.length) return
+    const at = kept.at ? ` (kept at ${new Date(kept.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})` : ''
+    const what = first ? 'The app closed without its scene being closed' : 'The renderer stopped and the scene went with it'
+    if (!(await ask(`${what}. Bring the scene back as it was${at}?`, { title: 'Recover the scene', kind: 'warning', okLabel: 'Bring it back', cancelLabel: 'Leave it' }))) return
+    const answer = await native.cmd<{ job?: unknown; problems?: string[] } | null>('scene.recover', { path })
+    const end = answer?.job !== undefined ? ((await native.waitJob(answer.job)) as { problems?: string[] }) : answer
+    if (end?.problems?.length) app.notify(`Some of the scene could not come back: ${end.problems.join('; ')}`, 'warn', 12000)
+    else app.notify('The scene is back as it was. Save it to keep it.')
   } catch (e) {
-    console.warn('[autosave]', e)
+    app.notify(`Could not bring the scene back: ${(e as Error).message ?? e}`, 'error', 12000)
   } finally {
-    saving = false
+    // this renderer keeps its scene there from now on, in place of the one offered
+    await native.cmd('recovery.file', { path }).catch((e) => console.warn('[recovery]', e))
   }
 }
 
-/** The renderer is back after a crash that took the scene: offers the copy. */
-async function recover() {
-  if (savedAt === null) {
-    native.endRecovery()
-    app.notify('The scene was lost with the renderer, and nothing had been autosaved yet.', 'warn', 12000)
-    return
-  }
-  const at = new Date(savedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-  try {
-    if (await ask(`The renderer stopped and the scene went with it. Open the copy autosaved at ${at}?`, { title: 'Recover the scene', kind: 'warning', okLabel: 'Open', cancelLabel: 'Leave it' }))
-      await loadScene(await autosaveFile(), { recovered: true })
-  } finally {
-    native.endRecovery()
-  }
-}
-
-/** Starts the autosave, the question on closing and the crash recovery. Once, at startup. */
+/** Starts the question on closing and the crash recovery. Once, at startup. */
 export function guardScene() {
   if (!inTauri) return
-  setInterval(() => void autosave(), AUTOSAVE_MS)
-  native.onRecover = () => void recover()
+  native.onRecover = (first) => void recover(first)
   void getCurrentWindow().onCloseRequested(async (event) => {
     if (native.unsaved && !(await ask('The scene has changes that were not saved. Close anyway?', { title: 'Close', kind: 'warning', okLabel: 'Close without saving', cancelLabel: 'Cancel' }))) {
       event.preventDefault()
       return
     }
+    // closed as meant: nothing to offer back at the next start
+    await native.cmd('recovery.file', { path: null }).catch(() => {})
     // a change made in the last moment before closing is still saved
     await app.flushSettings()
   })

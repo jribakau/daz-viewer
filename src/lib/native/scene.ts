@@ -152,10 +152,9 @@ async function loadedProp(answer: { job?: unknown; prop?: string } | undefined):
 
 /**
  * Opens what a scene file lists, in place of the scene there is, and puts everything it recorded
- * back. In the renderer's history opening it is one step, `label`; the autosaved copy after a crash
- * (`recovered`) starts that history again, the one it had having gone with the renderer.
+ * back. In the renderer's history opening it is one step, `label`.
  */
-export async function applyNativeScene(scene: SceneFile, opts: { recovered?: boolean; times?: OpenTimes; label?: string } = {}) {
+export async function applyNativeScene(scene: SceneFile, opts: { times?: OpenTimes; label?: string } = {}) {
   const history = (cmd: string, args: Record<string, unknown> = {}) => native.cmd(cmd, args).catch((e) => console.warn(`[scene] ${cmd}`, e))
   try {
     await history('history.begin', { label: opts.label ?? 'Open scene' })
@@ -164,7 +163,6 @@ export async function applyNativeScene(scene: SceneFile, opts: { recovered?: boo
     await native.lightingSent()
   } finally {
     await history('history.end')
-    if (opts.recovered) await history('history.clear')
   }
 }
 

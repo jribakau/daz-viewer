@@ -330,10 +330,9 @@ export async function saveScene(opts: { as?: boolean } = {}) {
 
 /**
  * Opens a .fvscene file in place of the scene: every prop and everything the file recorded about
- * them. `recovered`: an autosave, which stays unsaved and does not become the scene's own file.
- * Whether it opened.
+ * them. Whether it opened.
  */
-export async function loadScene(path: string, opts: { recovered?: boolean } = {}): Promise<boolean> {
+export async function loadScene(path: string): Promise<boolean> {
   if (app.busy) return false
   const { dir, name } = splitPath(path)
   // it replaces the scene there is, as New does: ask as New does
@@ -348,16 +347,11 @@ export async function loadScene(path: string, opts: { recovered?: boolean } = {}
     if (!res.ok) throw new Error(`${res.status} ${res.statusText}`)
     const scene = parseScene(await res.text())
     times.mark('read the file')
-    await applyNativeScene(scene, { recovered: opts.recovered, times, label: `Open ${name.replace(/\.fvscene$/i, '')}` })
-    if (opts.recovered) {
-      app.scenePath = null
-      app.notify('Opened the autosaved scene. Save it to keep it.')
-    } else {
-      app.scenePath = path
-      app.updateSettings({ lastDir: dir })
-      native.markSaved({ quiet: true })
-      app.notify(`Loaded scene ${name}`)
-    }
+    await applyNativeScene(scene, { times, label: `Open ${name.replace(/\.fvscene$/i, '')}` })
+    app.scenePath = path
+    app.updateSettings({ lastDir: dir })
+    native.markSaved({ quiet: true })
+    app.notify(`Loaded scene ${name}`)
     times.send()
     return true
   } catch (e) {

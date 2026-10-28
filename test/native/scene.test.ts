@@ -121,11 +121,7 @@ describe('openScene', () => {
     expect(names).not.toContain('history.clear')
   })
 
-  it("starts the renderer's history again after a crash's copy, and ends the step when opening fails", async () => {
-    await applyNativeScene({ version: 2, props: [figure] } as unknown as SceneFile, { recovered: true })
-    expect(fake.sent.map((c) => c.name).slice(-2)).toEqual(['history.end', 'history.clear'])
-
-    fake.sent.length = 0
+  it('ends the step when opening fails', async () => {
     fake.native.applySettings.mockRejectedValueOnce(new Error('gone'))
     await expect(applyNativeScene({ version: 2, props: [figure] } as unknown as SceneFile)).rejects.toThrow('gone')
     expect(fake.sent.map((c) => c.name)).toEqual(['history.begin', 'history.end'])

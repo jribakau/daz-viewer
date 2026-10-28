@@ -92,10 +92,10 @@ of a slider, the gizmo or a bone's rings is one step. A removed figure or a take
 back as it was. The renderer keeps this history, and a renderer restart starts it again. The View
 and Render tabs are settings and are not undone.
 
-The scene is also guarded as a whole: closing the window with unsaved changes asks first, and while
-there are changes a copy is saved every minute as `autosave.fvscene` next to the settings. If the
-renderer stops unexpectedly, the app offers that copy once the renderer runs again. The copy can be
-up to a minute older than the last edit, and the history starts again from it.
+The scene is also guarded as a whole: closing the window with unsaved changes asks first, and the
+renderer keeps a copy of the scene as `recovery.json` next to the settings, rewritten a second after
+each change. If the renderer stops unexpectedly, or the app does, the copy is offered back once a
+renderer runs again: every prop as it was, up to the last edit. The history starts again from it.
 
 The sidebar's tabs sit in a rail at the window's edge; the app opens on the tab it was closed on, and
 each panel's sections fold under their headings and stay as you left them. **Ctrl+K** (or **?**, or

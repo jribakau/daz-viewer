@@ -61,19 +61,17 @@ class NativeClient {
   size = $state({ width: 0, height: 0 })
   /** The scene was edited since it was opened or saved (native/edits.ts says what an edit is). */
   edited = $state(false)
-  /** Bumped by every edit, so an autosave can tell whether there is anything new to keep. */
+  /** Bumped by every edit, so a save can tell whether the scene changed while it was written. */
   editCount = 0
-  /** Called once the renderer is back after a crash took a scene with it, to offer it back; it calls `endRecovery`. */
-  onRecover: (() => void) | null = null
+  /**
+   * Called each time a renderer runs, its settings applied (`first`: as the app starts): offers back
+   * the scene the last one kept for a crash (sceneGuard.ts).
+   */
+  onRecover: ((first: boolean) => void) | null = null
   // an image sequence's export is running: structural commands are refused (sequence.ts structuralCommand)
   sequenceExporting = false
-  /** The renderer stopped with props in the scene; the next start offers them back. */
-  private lostScene = false
-
-  /** The crash's recovery is over: the copy opened, or not (declined, nothing autosaved, it failed to open). */
-  endRecovery() {
-    this.lostScene = false
-  }
+  /** A renderer ran in this session already. */
+  private ranBefore = false
   /** Events up to then come from opening or saving the scene, not from the user: they are not edits. */
   private quietUntil = 0
   private texServer: string | null = null
@@ -261,10 +259,8 @@ class NativeClient {
       await this.applySettings()
       // the app's lighting going over the renderer's defaults is where the history starts, not a step of it
       await this.cmd('history.clear').catch((e) => console.warn('[native]', e))
-      if (this.lostScene) {
-        if (this.onRecover) this.onRecover()
-        else this.endRecovery()
-      }
+      this.onRecover?.(!this.ranBefore)
+      this.ranBefore = true
     } catch (e) {
       this.error = String(e)
       app.notify(`Renderer: ${e}`, 'error')
@@ -505,7 +501,7 @@ class NativeClient {
     const s = await invoke<NativeStatus>('native_status').catch(() => null)
     if (!s?.running) return
     this.hung = true
-    this.error = 'The renderer is not answering. Restart it to go on; the scene is loaded again from the autosave.'
+    this.error = 'The renderer is not answering. Restart it to go on; the scene it kept is offered back.'
     app.notify(this.error, 'error', 12000)
   }
 
@@ -542,12 +538,9 @@ class NativeClient {
     if (es !== this.events || s?.running) return
     const quick = Date.now() - this.startedAt < 60_000
     const { width, height } = this.size
-    // the scene went with the process: once a renderer runs again, the autosave is offered
-    if (this.props.length) {
-      this.lostScene = true
-      // what comes next is not that file's scene: Ctrl+Shift+S must not write over it
-      app.scenePath = null
-    }
+    // the scene went with the process (once a renderer runs again, its kept copy is offered): what
+    // comes next is not that file's scene, and Ctrl+Shift+S must not write over it
+    if (this.props.length) app.scenePath = null
     await this.stop()
     this.error = `The renderer stopped unexpectedly${s?.log ? ` (its log: ${s.log})` : ''}.`
     app.notify(this.error, 'error', 12000)

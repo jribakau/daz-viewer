@@ -116,6 +116,9 @@ Read from the code (`src/lib/undo`, `src/lib/state/native.svelte.ts`, `src/lib/s
 - **The journal on disk.** An append-only `journal.jsonl` beside the autosave, one line per
   committed step: its ops, not its inverse. Replayed over the last snapshot, it gives the scene back
   exactly. The snapshot is today's autosave, written by the app, and it truncates the journal.
+  *Changed in C5 (owner, 2026-10-28):* a step's ops can't all be replayed by a renderer started
+  afresh (a look step names a look kept in memory), so the renderer keeps a snapshot of records
+  instead; see C5.
 - **What is not journaled:** the free view's camera navigation, selection, animation playback,
   render mode and quality settings (`render.*`, `params.*`), and `settings.apply`.
 
@@ -187,7 +190,7 @@ a render mode's material lowering computes from the state above: replaying the o
 | **J3** | What is undoable | Scene content (props, figures, materials, wardrobe, dForce settings), lighting, camera lenses, `view.use`, scene order. Not navigation, selection, playback or render settings |
 | **J4** | Gesture boundaries | Renderer-bounded for viewport drags (press to release); explicit gesture ids from sliders; key and 800 ms as the fallback |
 | **J5** | Ids after undoing a remove or a take-off | Restored under the same `p:N` / `i:N`; the app's alias table goes |
-| **J6** | Recovery | An append-only journal written by the renderer beside the autosave; replayed after a renderer crash, and offered at the next start after an app crash |
+| **J6** | Recovery | An append-only journal written by the renderer beside the autosave; replayed after a renderer crash, and offered at the next start after an app crash. *Changed in C5:* a snapshot of records the renderer rewrites, not an op journal |
 | **J7** | Whether history persists in the scene file | No: a scene file is a state, not a history (the journal file only bridges a crash) |
 | **J8** | Scripting surface | A Python client over `/cmd`, on its own headless renderer first; attaching to the app's renderer later if asked. MCP edit tools stay out (D3) |
 
@@ -366,6 +369,27 @@ a render mode's material lowering computes from the state above: replaying the o
   before; a torn last line is ignored.
 - **By eye:** end the renderer's process in Task Manager mid-session; the scene comes back with the
   last edit.
+- **Done** (renderer 80259f2, protocol 13), with the mechanism changed (owner, 2026-10-28):
+  - Why: replaying a step's ops needs what the renderer held in memory. A preset's or a look's step
+    names a look kept there (`figure.look`), and a removed prop's undo the objects kept there; a
+    renderer started afresh has neither.
+  - The renderer keeps the scene itself (`recovery.file {path}`): the ops that put every prop back
+    under its id, as `scene.clear`'s undo has them (each prop's record, then what rides on what),
+    then the order, the lighting, the view in use and the free view. It is rewritten a second after
+    the changes pause (a step recorded, undone or redone, a job ended), captured on the application
+    thread and written on a worker, whole, then renamed into place.
+  - `scene.recover {path}` runs those ops as an undo runs its own, the props loading again under
+    their ids; `recovery.peek` says how many props a copy holds and when it was kept.
+  - The app: each time a renderer runs, the copy the last one kept is offered back ("the renderer
+    stopped", or at the start "the app closed without its scene being closed"), then the renderer
+    keeps this scene there. Closing the window as meant takes the copy away. The app's 60 s
+    `autosave.fvscene` is gone. A scene brought back counts as unsaved.
+  - Tests: `FvHost.AKeptSceneComesBackInAnotherRendererAsItWas` (a dressed, posed, edited figure, a
+    camera riding on it and looked through, a light, the order and the lighting, kept and put back in
+    a fresh host as it was; a look chosen after it kept too; a torn copy refused; closing takes it
+    away), vitest `sceneGuard.test.ts` (4).
+  - **Measure, open:** the capture's time on the owner's figures (each figure's `scene.state`); it
+    logs as "recovery copy" past 5 ms.
 
 ### C6: scripting (S–M *est.*)
 
