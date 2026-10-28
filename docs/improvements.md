@@ -46,7 +46,8 @@ library on the development machine.
     ([retained-scene-plan.md](retained-scene-plan.md), P5): a composition feeds the props' changes
     into the retained scene (`fv_prop_feed.hpp`); a figure is fed again only when its wardrobe
     changed, and no glTF is built.
-  - *Cameras, lights and empty props compose too* — *done in code 2026-10-28, not measured alone* (P5):
+  - *Cameras, lights and empty props compose too* — *done 2026-10-28, measured: adding a camera
+    beside a dressed figure composes in 3.6–3.7 ms* (P5):
     adding or removing one adds or destroys its entity and record, with no reload.
   - *Undo is the app's* — done 2026-10-24, see the front end entry below. The renderer's own undo
     stack is still cleared on every load and unused by the host.
