@@ -104,7 +104,9 @@ modules, so generated shaders don't mean compiling from source at run time.
    so the translation carries most of it. Its glossiness curve is uncalibrated against DAZ Studio.
 6. **Command journal.** Every edit as a typed operation in the renderer process; undo, recovery and
    scene files built on that record; scripting on the same commands. Today undo lives in the app
-   (`src/lib/undo`) and works out inverses from the topics.
+   (`src/lib/undo`) and works out inverses from the topics. *Planned 2026-10-28:*
+   [command-journal-plan.md](command-journal-plan.md): ops with inverses captured in the renderer,
+   history as two commands and a topic, the journal on disk for recovery; decisions J1–J8 open.
 7. **Importer layer.** One importer per format into the asset store, in its own process: ufbx for
    FBX, fastgltf, VRM, later USD and Alembic. Today glTF, GLB and OBJ load through tinygltf in the
    renderer.
