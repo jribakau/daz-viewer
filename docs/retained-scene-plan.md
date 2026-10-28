@@ -1155,7 +1155,7 @@ and P0b and P0c are each re-measured narrowly against it.
     `anyActiveStateChanged` stays and guards the `update` fallback.
   - **Fixes** (register rows marked P0c): B1–B5, B7, B8, B10, B11, B15, B16, B38–B42, B44, B48, B49,
     B55, B57.
-  - **Pure extractions, one per test**, so the tests stay GPU-free (renderer.cpp, fv_host.cpp,
+  - **Pure extractions, one per test**, so the tests stay GPU-free (renderer.cpp, fv_host*.cpp,
     gltf_scene_vk.cpp and gltf_scene_rtx.cpp are not in `TEST_SOURCES`): the export-model preparation
     behind `GltfRenderer::exportSceneCopy` (B1); a `PrefetchPool` class for `SceneVk`'s
     `m_prefetched` (B8); a chunk planner over `CmdUploaderInterface` (B49); the instance-flag
@@ -1523,8 +1523,8 @@ and P0b and P0c are each re-measured narrowly against it.
 - **Entry:** P3b default; tangents current within est. 2 frames of a dial's settle (without them,
   removing compositions would stop the accidental tangent refresh); the legacy-accessor allow-list,
   over a P3b session, holds only the v1 translation and the bridge; D4, D19, D21 and D23 signed off.
-  Recommended: split `fv_host.cpp` (about 5,700 lines) move-only along its seams first, so new code
-  lands in new files.
+  `fv_host.cpp` is split move-only along its seams (one file per area, `fv_host_impl.hpp`), so new
+  code lands in the file of its area.
 - **Work:**
   - Host API v2: `FvHost`, `FvView`, `FvMaterials`, gizmo hooks, selection, the pick observer and
     the sky sun on handles (the consumer table).

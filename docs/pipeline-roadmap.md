@@ -327,7 +327,8 @@ came with the renderer's DLSS commit 7d203a8 (another session), not with this ph
 
 - *Headless builds the whole ImGui UI every frame*: one early return that keeps the camera
   animation.
-- *`fv_host.cpp` is one Impl for everything*: split along its seams, after phase 4.
+- *`fv_host.cpp` is one Impl for everything*: split move-only along its seams (done, see
+  improvements.md); moving each area's commands into its own file is still open.
 - *Smaller* under *Open: structure*: one source for each parameter.
 
 These can run beside any phase; the ImGui gate is worth doing early, since it is one hunk.
