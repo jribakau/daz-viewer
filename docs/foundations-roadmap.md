@@ -23,7 +23,7 @@ Sorted by overall value. Effect and usefulness are high, medium or low.
 | # | Improvement | Immediate effect | Future usefulness | Difficulty | Depends on |
 | --- | --- | --- | --- | --- | --- |
 | 1 | Native viewport presentation: **done** | High: no JPEG encode or stream latency, no JPEG softness while moving | Medium: HDR output, exact colour | Done | Nothing |
-| 2 | Owned retained scene, incremental GPU upload | High: near-instant wear, add and duplicate; model edits persist | High: the base for items 4, 6, 7, 10, 11, 12 | XL | Item 3 |
+| 2 | Owned retained scene, incremental GPU upload: **done** | High: near-instant wear, add and duplicate; model edits persist | High: the base for items 4, 6, 7, 10, 11, 12 | Done | Nothing |
 | 3 | Settle the fork boundary: **decided**, [fork-boundary.md](fork-boundary.md) | Low: nothing visible | High: merge conflicts stop growing | Done | Nothing |
 | 4 | Figures on the GPU: morphs, subdivision, TriAx skinning | High: smoother dials, live subdivision level, DAZ-matching bends | Medium-high: animated morphs | L | Item 2 helps |
 | 5 | Older content: Iray presets when installed, per-shader translation: **done** | High for older libraries | Low-medium | Done | Nothing |
@@ -82,6 +82,8 @@ modules, so generated shaders don't mean compiling from source at run time.
    piece; glTF becomes an import and export format. *Planned 2026-10-27:*
    [retained-scene-plan.md](retained-scene-plan.md). Since P4 the host feeds the retained scene and
    glTF is import and export only; since P5 a structural edit feeds deltas, with no device wait.
+   *Done 2026-10-28* through P7: a hair wear's render thread about 77 ms (was about 310), static
+   BLASes compacted, a duplicated model sharing its source's meshes. The by-eye checks are open.
 3. **Fork boundary.** *Decided 2026-10-27* ([fork-boundary.md](fork-boundary.md)): nvpro_core2 stays
    tracked and merged; vk_gltf_renderer is ours, its upstream reviewed and ported by hand area by
    area. The 10f2de0 review ([upstream-10f2de0.md](upstream-10f2de0.md)) showed the merge cost.
