@@ -1503,7 +1503,9 @@ and P0b and P0c are each re-measured narrowly against it.
   - Tangents on the morph-flush pool: **closed 2026-10-28.** On the app thread they halved the
     raster dial drag, so they wait for the mesh to be still for 100 ms instead (B73; renderer
     74f8bd0). No pool.
-  - The debug-build readback of the packed normal matrices. Their stride is asserted.
+  - The readback of the packed normal matrices: closed 2026-10-28 on the fake, which reads them at
+    their stride as the shader does (`RetainedDeform.ASkinTurnsTheNormalsByItsBones`, renderer d6e813c); the stride
+    is a `static_assert`.
   - The measurements: **taken 2026-10-28** (harness `--drags`, 4K, HEAD against legacy at
     664b572, after B71–B73). Raster dial drag 41.3 fps (legacy 40.2), `applyMesh` 3–6 ms a
     frame (legacy 6.0), GPU 13.2 ms (11.5); RTX dial drag 16.3 fps (14.7). Bone drag raster 57.2
