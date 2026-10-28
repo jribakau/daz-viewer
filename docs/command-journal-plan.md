@@ -289,8 +289,18 @@ a render mode's material lowering computes from the state above: replaying the o
     then undoes to the setup, to empty, and redoes everything. Over its three seeds, 40 restores
     come from kept props and 33 load figures again. `FvHost.ARemovedFigureComesBackUnderItsIdAsItWas`
     covers both ways.
-  - Still to come: wear and take-off (`wardrobe.restore`), presets, the looks and `wardrobe.color`,
-    and `scene.restore`.
+- **Part 2 done** (renderer 6f54b8c), the wardrobe:
+  - A wear the user starts (`wear`, or `load` of a wearable) is a step once it is committed. Its
+    undo takes the new items off and puts back what it replaced (the same garment worn again).
+  - `wardrobe.remove` is a step. Its undo is `wardrobe.restore`: the item's file worn again, its
+    other items left off, the item under its `i:N` with its visibility, cloth, colour and its
+    surfaces' edits. The undo is a job, as a reloaded prop's is.
+  - Found on the way: `scene.state` counted a taken-off item's surfaces in its edit keys
+    ("Shirt#2"), so a file written after a take-off and a re-wear named the wrong surface, and kept
+    the dead one's edits. The keys now count only the surfaces in use.
+  - Tests: `FvHost.AnItemTakenOffComesBackUnderItsIdAsItWas`, and the oracle wears and takes off
+    the box shirt among its edits.
+- Still to come: presets, the looks and `wardrobe.color`, and `scene.restore`.
 
 ### C4: the app on the renderer's history (M *est.*)
 
