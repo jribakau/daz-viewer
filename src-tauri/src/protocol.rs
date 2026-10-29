@@ -133,7 +133,7 @@ fn mounted_file(roots: &Roots, uri_path: &str) -> Result<PathBuf, HttpError> {
     Ok(file)
 }
 
-/// The cached BC7 KTX2 for `<rootId>/<path>` (percent-encoded), with `srgb=1&flip=1&max=N&ch=ng|mr&nm=1`
+/// The cached BC7 KTX2 for `<rootId>/<path>` (percent-encoded), with `srgb=1&flip=1&max=N&ch=ng|mr|mt&nm=1`
 /// query options. Errors carry an HTTP status: 422 when the source exists but can't be cooked
 /// (format, corrupt file), so the frontend falls back to the image itself. Also returns the
 /// full chain's base size, which `max` may have trimmed.
@@ -151,9 +151,10 @@ fn source_param(roots: &Roots, value: Option<&str>) -> Result<Option<PathBuf>, H
     mounted_file(roots, value).map(Some)
 }
 
-/// `srgb=1`, `flip=1`, `ch=ng|bn|mr`, `nm=1` (a normal map, compressed at BC7's best preset), and
-/// the compositing the RTX export asks for: `bump=<source>&bs=<strength>` (a bump map blended onto
-/// a normal map), `alpha=<source>` (cutout map; `aa=1`: its alpha channel, not its green),
+/// `srgb=1`, `flip=1`, `ch=ng|bn|mr|mt`, `nm=1` (a normal map, compressed at BC7's best preset),
+/// and the compositing the RTX export asks for: `bump=<source>&bs=<strength>` (a bump map blended
+/// onto a normal map), `alpha=<source>` (cutout map; `aa=1`: its alpha channel, not its green),
+/// `metal=<source>` (a metal mask whose grey goes in `mr`'s blue),
 /// `mk=<base 1|0>|<color source>|<weight source>|<weight>|<r,g,b tint>|<r,g,b factor>` (PBRSkin
 /// makeup; sources as `<rootId>/<path>`, percent-encoded within the percent-encoded value), and
 /// `ir=<r,g,b | ->|<strength>|<eye|iris>|<cx,cy,r>[;...]|<r,g,b | ->` (an eye map's iris recoloured
@@ -163,7 +164,12 @@ fn source_param(roots: &Roots, value: Option<&str>) -> Result<Option<PathBuf>, H
 /// `Recolour::parse`; a skin tone names the map whose mean it moves from).
 fn cook_options(roots: &Roots, query: &str) -> Result<CookOptions, HttpError> {
     let param = |name: &str| query.split('&').find_map(|kv| kv.strip_prefix(name)?.strip_prefix('='));
-    let mut compose = Compose { alpha: source_param(roots, param("alpha"))?, alpha_from_alpha: param("aa") == Some("1"), ..Default::default() };
+    let mut compose = Compose {
+        alpha: source_param(roots, param("alpha"))?,
+        alpha_from_alpha: param("aa") == Some("1"),
+        metal: source_param(roots, param("metal"))?,
+        ..Default::default()
+    };
     if let Some(mk) = param("mk") {
         let mk = percent_decode_str(mk).decode_utf8_lossy().into_owned();
         let parts: Vec<&str> = mk.split('|').collect();
@@ -398,6 +404,24 @@ mod tests {
         assert_eq!(tone.reference.unwrap().file_name().unwrap(), "body d.png");
         assert_eq!(rc.reference, None);
         assert_eq!(cook_options(&roots, &format!("rc={}", enc(&format!("0.4,0.3,0.2|1|{}", enc(&format!("{id}/none.png")))))).unwrap_err().0, 404);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `metal=` names the mask whose grey goes in `mr`'s blue; `mt` is the mask alone.
+    #[test]
+    fn cook_options_reads_a_metal_map() {
+        let roots = Roots::default();
+        let enc = |v: &str| percent_encoding::utf8_percent_encode(v, percent_encoding::NON_ALPHANUMERIC).to_string();
+        let dir = std::env::temp_dir().join(format!("fv protocol metal {}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("belt m.png"), b"x").unwrap();
+        let id = roots.mount(&dir).unwrap();
+        let opts = cook_options(&roots, &format!("ch=mr&metal={}", enc(&format!("{id}/belt m.png")))).unwrap();
+        assert_eq!(opts.channels, Channels::RoughnessMetal);
+        assert_eq!(opts.compose.metal.unwrap().file_name().unwrap(), "belt m.png");
+        let alone = cook_options(&roots, "ch=mt").unwrap();
+        assert_eq!((alone.channels, alone.compose.metal), (Channels::Metal, None));
+        assert_eq!(cook_options(&roots, &format!("ch=mr&metal={}", enc(&format!("{id}/none.png")))).unwrap_err().0, 404);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

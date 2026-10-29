@@ -77,6 +77,9 @@ pub struct Compose {
     /// The cutout is the map's own alpha channel instead (DAZ's texture instance grayscale_mode
     /// "alpha": a logo whose RGB is white where its alpha cuts the panel away).
     pub alpha_from_alpha: bool,
+    /// A metal mask whose grey (the mean of R, G, B, read as data) becomes `RoughnessMetal`'s blue:
+    /// Iray's metal is Metallic Weight times this map.
+    pub metal: Option<PathBuf>,
     pub makeup: Option<Makeup>,
     /// A bump map blended onto a normal map by reoriented normal mapping.
     pub bump: Option<BumpLayer>,
@@ -234,20 +237,24 @@ pub enum Channels {
     AsIs,
     /// Green inverted: a normal map in the convention glTF uses for meshes without tangents.
     FlipGreen,
-    /// glTF metallic-roughness from a roughness map: roughness in green, full metalness in blue
-    /// (the material's metalness factor scales it).
+    /// glTF metallic-roughness from a roughness map: roughness in green, and in blue full
+    /// metalness, or `Compose::metal`'s grey (the material's metalness factor scales it).
     RoughnessMetal,
+    /// glTF metallic-roughness from a metal map alone: its grey in blue, green white (roughness is
+    /// the material's factor).
+    Metal,
     /// A tangent-space normal map derived from a bump (height) map, green already inverted as
     /// `FlipGreen` does: glTF has no bump maps, and DAZ skin keeps its pores in them.
     BumpNormal,
 }
 
 impl Channels {
-    /// The `ch=` query value: `ng`, `mr` or `bn`.
+    /// The `ch=` query value: `ng`, `mr`, `mt` or `bn`.
     pub fn parse(v: Option<&str>) -> Self {
         match v {
             Some("ng") => Self::FlipGreen,
             Some("mr") => Self::RoughnessMetal,
+            Some("mt") => Self::Metal,
             Some("bn") => Self::BumpNormal,
             _ => Self::AsIs,
         }
@@ -537,6 +544,9 @@ fn entry_key(src: &Path, meta: &fs::Metadata, opts: &CookOptions) -> Result<Stri
             desc += "|aa";
         }
     }
+    if let Some(metal) = &opts.compose.metal {
+        desc += &format!("|metal:{}", file_desc(metal)?);
+    }
     if let Some(mk) = &opts.compose.makeup {
         let f = |p: &Option<PathBuf>| p.as_deref().map(file_desc).transpose().map(|d| d.unwrap_or_default());
         desc += &format!("|mk:{}:{:?}:{}:{:?}:{}:{}", mk.base_is_source as u8, mk.factor, f(&mk.color)?, mk.tint, f(&mk.weight)?, mk.weight_factor);
@@ -589,6 +599,12 @@ fn decode_at(path: &Path, w: u32, h: u32) -> Result<image::RgbaImage, String> {
     Ok(if img.dimensions() == (w, h) { img } else { resize(&img, w, h, false) })
 }
 
+/// A mask's grey: the mean of R, G and B, rounded (DAZ's grayscale_mode "average", which the
+/// presets that set a metal map name). figure/gltf/export_glb.cpp reads it the same way.
+fn grey(p: [u8; 4]) -> u8 {
+    ((p[0] as u32 + p[1] as u32 + p[2] as u32 + 1) / 3) as u8
+}
+
 /// `top` over `base` by its alpha (source over), as DAZ composites a layered image's layers: at
 /// its own size from the top left, not stretched (Genesis 9's iris layer is the top half of the
 /// sclera's square).
@@ -635,6 +651,12 @@ pub fn cook(src: &Path, opts: &CookOptions) -> Result<Vec<u8>, String> {
             p.0[3] = q.0[from];
         }
     }
+    if let Some(metal) = &opts.compose.metal {
+        let m = decode_at(metal, w, h)?;
+        for (p, q) in rgba.pixels_mut().zip(m.pixels()) {
+            p.0[2] = grey(q.0);
+        }
+    }
     // last of the colour: the hair as it shows, translucency laid in and its gaps (alpha) left out
     if let Some(rc) = opts.compose.recolour.as_ref().filter(|rc| rc.reference.is_none()) {
         rgba = recolour(&rgba, rc, opts.srgb);
@@ -660,7 +682,11 @@ pub fn cook(src: &Path, opts: &CookOptions) -> Result<Vec<u8>, String> {
         Channels::AsIs | Channels::BumpNormal => {}
         Channels::FlipGreen if !green_done => rgba.pixels_mut().for_each(|p| p.0[1] = 255 - p.0[1]),
         Channels::FlipGreen => {}
-        Channels::RoughnessMetal => rgba.pixels_mut().for_each(|p| p.0 = [p.0[0], p.0[1], 255, 255]),
+        Channels::RoughnessMetal => {
+            let metal = opts.compose.metal.is_some();
+            rgba.pixels_mut().for_each(|p| p.0 = [p.0[0], p.0[1], if metal { p.0[2] } else { 255 }, 255])
+        }
+        Channels::Metal => rgba.pixels_mut().for_each(|p| p.0 = [255, 255, grey(p.0), 255]),
     }
     let alpha = rgba.pixels().any(|p| p.0[3] != 255);
 
@@ -2287,10 +2313,20 @@ mod tests {
         assert!(near(base_texel(CookOptions::default()), [128, 200, 40]));
         assert!(near(base_texel(CookOptions { channels: Channels::FlipGreen, ..Default::default() }), [128, 55, 40]));
         assert!(near(base_texel(CookOptions { channels: Channels::RoughnessMetal, ..Default::default() }), [128, 200, 255]));
+        // a metal mask's grey, (30 + 60 + 90) / 3, in the roughness map's blue; a mask alone fills
+        // blue with its own grey, (128 + 200 + 40) / 3, and leaves the rest white
+        let metal = dir.join("metal.png");
+        RgbaImage::from_pixel(32, 32, image::Rgba([30, 60, 90, 255])).save(&metal).unwrap();
+        let masked = CookOptions { channels: Channels::RoughnessMetal, compose: Compose { metal: Some(metal.clone()), ..Default::default() }, ..Default::default() };
+        assert!(near(base_texel(masked.clone()), [128, 200, 60]));
+        assert!(near(base_texel(CookOptions { channels: Channels::Metal, ..Default::default() }), [255, 255, 123]));
         // variants are separate entries; the plain key is unchanged by the option existing
         let meta = fs::metadata(&src).unwrap();
         let plain = entry_key(&src, &meta, &CookOptions::default()).unwrap();
         assert_ne!(plain, entry_key(&src, &meta, &CookOptions { channels: Channels::FlipGreen, ..Default::default() }).unwrap());
+        let roughness_metal = entry_key(&src, &meta, &CookOptions { channels: Channels::RoughnessMetal, ..Default::default() }).unwrap();
+        assert_ne!(roughness_metal, entry_key(&src, &meta, &masked).unwrap());
+        assert_ne!(roughness_metal, entry_key(&src, &meta, &CookOptions { channels: Channels::Metal, ..Default::default() }).unwrap());
     }
 
     /// A hair recolour: the mean goes to the target, strands stay apart, the cutout's gaps don't
