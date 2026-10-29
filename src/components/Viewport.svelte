@@ -299,12 +299,19 @@
         {/if}
       </div>
       {#if native.rtxPhase === 'refining' || native.rtxPhase === 'done'}
+        {@const count = native.rtxSamples}
+        {@const done = native.rtxPhase === 'done'}
         <span
           class="phase"
-          class:done={native.rtxPhase === 'done'}
+          class:done
           role="status"
-          title={native.rtxPhase === 'done' ? 'The still is as refined as the Render tab asks; anything that changes the view starts again' : 'The view is still: the path tracer is refining it (Render tab, Refine when still)'}
-          ><span class="pulse"></span>{native.rtxPhase === 'done' ? 'Refined' : 'Refining'}</span
+          style:--progress={count && count.max > 0 ? `${Math.min(100, (100 * count.done) / count.max)}%` : '0%'}
+          title={done
+            ? 'The still is as refined as the Render tab asks; anything that changes the view starts again'
+            : 'The view is still: the path tracer is refining it (Render tab, Refine when still). Samples per pixel so far, of the Refine samples'}
+          ><span class="pulse"></span>{done ? 'Refined' : 'Refining'}{#if count}<span class="count"
+              >{done ? `${count.done} samples` : `${count.done} / ${count.max}`}</span
+            >{/if}</span
         >
       {/if}
     </div>
@@ -459,6 +466,29 @@
     background: var(--glass);
     border: 1px solid var(--glass-line);
     backdrop-filter: blur(10px);
+    position: relative;
+    overflow: hidden;
+  }
+
+  /* how far the refining still is: a bar along the badge's foot */
+  .phase::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    height: 2px;
+    width: var(--progress, 0%);
+    background: var(--accent);
+    transition: width 0.25s linear;
+  }
+
+  .phase.done::after {
+    display: none;
+  }
+
+  .count {
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
   }
 
   .pulse {

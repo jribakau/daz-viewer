@@ -109,8 +109,8 @@ const OPTIONAL: Record<string, unknown> = {
 /** Where RTX is, for the viewport's badge: the moving view, refining a still, or done refining. */
 export type RtxPhase = 'moving' | 'refining' | 'done'
 
-/** How often a refining still is asked whether it is done. */
-const STATUS_MS = 1000
+/** How often a refining still is asked whether it is done, and how far it is (the badge's sample count). */
+const STATUS_MS = 250
 
 /**
  * The renderer's `render.status`: accumulating a still, holding a converged one, the raw sample cap
@@ -126,6 +126,9 @@ export interface RtxStatus {
   height?: number
   /** A pipeline built on an earlier run compiled again: the graphics driver's shader cache is full. */
   driverCacheFull?: boolean
+  /** Samples per pixel the still has accumulated, and the cap it refines to (absent from older renderers). */
+  samples?: number
+  maxSamples?: number
 }
 
 /**
@@ -188,6 +191,8 @@ export interface RtxHost {
   status(): Promise<RtxStatus>
   /** The phase changed; null when RTX is off. */
   phase(p: RtxPhase | null): void
+  /** How far a refining still is: samples per pixel so far, and the cap. */
+  progress?(samples: number, maxSamples: number): void
   rtx(): boolean
   /** A clip is playing: nothing to converge. */
   playing(): boolean
@@ -302,6 +307,7 @@ export class RtxQuality {
         this.host.notice?.(DRIVER_CACHE_FULL)
       }
       if (!this.refining) return
+      if (typeof s?.samples === 'number' && typeof s.maxSamples === 'number') this.host.progress?.(s.samples, s.maxSamples)
       // the DLSS still has no accumulation to converge: done when the sample cap is reached
       const done = s ? s.converged || (this.host.settings().rtxRefineMode === 'dlss' && s.complete) : false
       if (done) this.host.phase('done')

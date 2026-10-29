@@ -5,6 +5,7 @@ import { defaultSettings, type Settings } from '../../src/lib/ipc'
 function setup(opts: { statuses?: RtxStatus[]; settings?: Partial<Settings> } = {}) {
   const phases: (RtxPhase | null)[] = []
   const sets: Record<string, unknown>[] = []
+  const progress: [number, number][] = []
   let polls = 0
   // the renderer's answers in turn; the last one repeats
   const statuses = opts.statuses ?? [{ refining: true }, { refining: false, converged: true }]
@@ -15,11 +16,12 @@ function setup(opts: { statuses?: RtxStatus[]; settings?: Partial<Settings> } = 
     },
     status: () => Promise.resolve(statuses[Math.min(polls++, statuses.length - 1)]),
     phase: (p) => phases.push(p),
+    progress: (done, max) => progress.push([done, max]),
     rtx: () => true,
     playing: () => false,
     settings: () => ({ ...defaultSettings, rtxRefine: true, ...opts.settings }),
   })
-  return { q, phases, sets, polls: () => polls }
+  return { q, phases, sets, progress, polls: () => polls }
 }
 
 describe('RtxQuality phases', () => {
@@ -32,10 +34,20 @@ describe('RtxQuality phases', () => {
     expect(phases.at(-1)).toBe('moving')
     await vi.advanceTimersByTimeAsync(500)
     expect(phases.at(-1)).toBe('refining')
-    await vi.advanceTimersByTimeAsync(1000)
+    await vi.advanceTimersByTimeAsync(250)
     expect(phases.at(-1)).toBe('refining')
-    await vi.advanceTimersByTimeAsync(1100)
+    await vi.advanceTimersByTimeAsync(300)
     expect(phases.at(-1)).toBe('done')
+  })
+
+  it("counts the still's samples for the badge, up to the last", async () => {
+    const { q, phases, progress } = setup({
+      statuses: [{ refining: true, samples: 12, maxSamples: 256 }, { refining: true, samples: 140, maxSamples: 256 }, { refining: false, converged: true, samples: 256, maxSamples: 256 }],
+    })
+    await q.start()
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(phases.at(-1)).toBe('done')
+    expect(progress).toEqual([[12, 256], [140, 256], [256, 256]])
   })
 
   it('a touch while refining is back to moving and stops asking', async () => {
