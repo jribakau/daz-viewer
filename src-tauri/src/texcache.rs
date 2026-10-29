@@ -74,6 +74,9 @@ impl CookOptions {
 pub struct Compose {
     /// Cutout map whose green channel becomes the alpha (three.js samples alpha maps' green).
     pub alpha: Option<PathBuf>,
+    /// The cutout is the map's own alpha channel instead (DAZ's texture instance grayscale_mode
+    /// "alpha": a logo whose RGB is white where its alpha cuts the panel away).
+    pub alpha_from_alpha: bool,
     pub makeup: Option<Makeup>,
     /// A bump map blended onto a normal map by reoriented normal mapping.
     pub bump: Option<BumpLayer>,
@@ -530,6 +533,9 @@ fn entry_key(src: &Path, meta: &fs::Metadata, opts: &CookOptions) -> Result<Stri
     }
     if let Some(alpha) = &opts.compose.alpha {
         desc += &format!("|alpha:{}", file_desc(alpha)?);
+        if opts.compose.alpha_from_alpha {
+            desc += "|aa";
+        }
     }
     if let Some(mk) = &opts.compose.makeup {
         let f = |p: &Option<PathBuf>| p.as_deref().map(file_desc).transpose().map(|d| d.unwrap_or_default());
@@ -624,8 +630,9 @@ pub fn cook(src: &Path, opts: &CookOptions) -> Result<Vec<u8>, String> {
     }
     if let Some(alpha) = &opts.compose.alpha {
         let a = decode_at(alpha, w, h)?;
+        let from = if opts.compose.alpha_from_alpha { 3 } else { 1 };
         for (p, q) in rgba.pixels_mut().zip(a.pixels()) {
-            p.0[3] = q.0[1];
+            p.0[3] = q.0[from];
         }
     }
     // last of the colour: the hair as it shows, translucency laid in and its gaps (alpha) left out
@@ -2434,6 +2441,37 @@ mod tests {
         let k2 = entry_key(&base, &meta, &with_makeup).unwrap();
         assert_ne!(k1, k2);
         assert_ne!(k1, entry_key(&base, &meta, &CookOptions::default()).unwrap());
+    }
+
+    /// DAZ's grayscale_mode "alpha" on a cutout: the map's own alpha cuts, not its colour. A logo
+    /// (booperfooper's Gamer Girl Outfit) is white where its alpha is clear; read as grey, its
+    /// panel would stay a solid rectangle.
+    #[test]
+    fn a_cutout_can_be_its_maps_alpha() {
+        let dir = std::env::temp_dir().join("fv texcache alpha channel");
+        fs::create_dir_all(&dir).unwrap();
+        let base = dir.join("base.png");
+        let logo = dir.join("logo.png");
+        RgbaImage::from_pixel(32, 32, image::Rgba([200, 100, 50, 255])).save(&base).unwrap();
+        // white throughout, opaque only in the right half
+        RgbaImage::from_fn(32, 32, |x, _| image::Rgba([255, 255, 255, if x < 16 { 0 } else { 255 }])).save(&logo).unwrap();
+        let texel = |ktx: &[u8], x: usize| {
+            let mut px = vec![0u32; 32 * 32];
+            texture2ddecoder::decode_bc7(&level(ktx, 0), 32, 32, &mut px).unwrap();
+            (px[x] >> 24) as u8
+        };
+        let compose = |alpha_from_alpha| CookOptions {
+            srgb: true,
+            compose: Compose { alpha: Some(logo.clone()), alpha_from_alpha, ..Default::default() },
+            ..Default::default()
+        };
+        let ktx = cook(&base, &compose(true)).unwrap();
+        assert!(texel(&ktx, 2) <= 3, "clear: {}", texel(&ktx, 2));
+        assert!(texel(&ktx, 30) >= 252, "opaque: {}", texel(&ktx, 30));
+        // as grey the white is opaque everywhere
+        assert!(texel(&cook(&base, &compose(false)).unwrap(), 2) >= 252);
+        let meta = fs::metadata(&base).unwrap();
+        assert_ne!(entry_key(&base, &meta, &compose(true)).unwrap(), entry_key(&base, &meta, &compose(false)).unwrap());
     }
 
     /// Synthetic eye map, the golden vectors' generator (golden.md has it for the C++ port). For

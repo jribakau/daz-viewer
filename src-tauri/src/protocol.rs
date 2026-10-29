@@ -153,7 +153,7 @@ fn source_param(roots: &Roots, value: Option<&str>) -> Result<Option<PathBuf>, H
 
 /// `srgb=1`, `flip=1`, `ch=ng|bn|mr`, `nm=1` (a normal map, compressed at BC7's best preset), and
 /// the compositing the RTX export asks for: `bump=<source>&bs=<strength>` (a bump map blended onto
-/// a normal map), `alpha=<source>` (cutout map),
+/// a normal map), `alpha=<source>` (cutout map; `aa=1`: its alpha channel, not its green),
 /// `mk=<base 1|0>|<color source>|<weight source>|<weight>|<r,g,b tint>|<r,g,b factor>` (PBRSkin
 /// makeup; sources as `<rootId>/<path>`, percent-encoded within the percent-encoded value), and
 /// `ir=<r,g,b | ->|<strength>|<eye|iris>|<cx,cy,r>[;...]|<r,g,b | ->` (an eye map's iris recoloured
@@ -163,7 +163,7 @@ fn source_param(roots: &Roots, value: Option<&str>) -> Result<Option<PathBuf>, H
 /// `Recolour::parse`; a skin tone names the map whose mean it moves from).
 fn cook_options(roots: &Roots, query: &str) -> Result<CookOptions, HttpError> {
     let param = |name: &str| query.split('&').find_map(|kv| kv.strip_prefix(name)?.strip_prefix('='));
-    let mut compose = Compose { alpha: source_param(roots, param("alpha"))?, ..Default::default() };
+    let mut compose = Compose { alpha: source_param(roots, param("alpha"))?, alpha_from_alpha: param("aa") == Some("1"), ..Default::default() };
     if let Some(mk) = param("mk") {
         let mk = percent_decode_str(mk).decode_utf8_lossy().into_owned();
         let parts: Vec<&str> = mk.split('|').collect();
