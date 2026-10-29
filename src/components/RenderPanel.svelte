@@ -196,7 +196,7 @@
       <SelectField label="Refine samples" title="Samples per pixel accumulated while refining, one a frame unless the adaptive sampler fits more into a frame" value={S.rtxMaxFrames} options={REFINE_FRAMES} onchange={(v) => rtxSet({ rtxMaxFrames: +v })} />
       <SelectField
         label="Still quality"
-        title="When a pixel of the still stops sampling. Balanced: once its noise is small for its brightness, about 30% sooner than Exact with the skin's pores kept. Fast: sooner again, about a quarter faster than Balanced, but the denoiser then smooths away fine detail such as pores. Exact: every pixel takes every sample"
+        title="When a pixel of the still stops sampling. Balanced: after at least 128 samples, once its noise is small for its brightness; at 256 refine samples about 40% sooner than Exact on a lit portrait and 15% in a dim room lit by small lamps, with the skin's pores kept. Fast: after at least 64, sooner again (about 60% and 25%), but the denoiser then smooths away fine detail such as pores, and a dim room's shadows can come out a little patchy. Exact: every pixel takes every sample"
         value={S.rtxStillQuality}
         options={STILL_QUALITY}
         onchange={(v) => rtxSet({ rtxStillQuality: v as 'fast' | 'balanced' | 'exact' })}

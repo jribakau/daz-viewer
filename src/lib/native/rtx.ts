@@ -36,6 +36,11 @@ const DENOISE_SPP = 8
  * (test4: still 9.0 → 6.5 s, where OptiX smooths the skin's pores away). Exact turns the stop off. */
 const STILL_THRESHOLD = { fast: 0.13, balanced: 0.09, exact: 0.09 } as const
 
+/** The samples a pixel of the still takes before it may stop (ptAdaptiveMin). A dark pixel lit by small lamps that its
+ * first samples happen to miss looks converged and stops too dark: at the renderer's 32, a bar lit by candles and
+ * spots came out 2.5% dark in its shadows, in patches. 64: within 1.5%; 128: within 1%. */
+const STILL_MIN_SAMPLES = { fast: 64, balanced: 128, exact: 128 } as const
+
 /** The fibre event a moving view's path through hair ends at (ptHairCutDlss): the renderer's 3, or 0, never. */
 const MOVING_HAIR_CUT = { fast: 3, full: 0 } as const
 
@@ -58,6 +63,7 @@ function rendering(s: Settings): Record<string, unknown> {
     ptHairCutDlss: MOVING_HAIR_CUT[s.rtxMovingHair],
     ptAdaptiveStop: s.rtxStillQuality !== 'exact',
     ptAdaptiveThreshold: STILL_THRESHOLD[s.rtxStillQuality],
+    ptAdaptiveMin: STILL_MIN_SAMPLES[s.rtxStillQuality],
     ptMaxSamples: s.rtxMaxFrames,
     dlssInputSize: s.rtxDlssInput,
     dlssPreset: s.rtxDlssPreset,
