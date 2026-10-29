@@ -212,6 +212,15 @@ first trial after a long still 260 ms (see the entry below).
   blends; opaque, 60.5 ms), a BLAS rebuilt instead of refit is the same (63.9), DLSS transparency
   Default is the same (30.0 moving). Volume skin 57.8 ms (−9%, moving unchanged). SER off: still
   122.8 ms, moving 35.0. So what is left is rays through the lock, and the still's skin walk.
+  Direct light only on the moving view (1 bounce, `ptHairBouncesDlss` 0) is a 6.2 ms trace: the
+  light a lock scatters between its fibres is three quarters of a moving frame.
+- **Moving hair: the lock's multiple scattering** — L, biased, DLSS frames only. A roulette is no
+  answer: `ptHairRouletteDlss` (renderer 4085f57, off at 1) caps a DLSS path's continuation from its
+  second fibre event; moving trace 28.0 → 20.6 ms at 0.5, 17.7 at 0.25, but Ray Reconstruction
+  takes the rarer, brighter survivors for fireflies and the hair goes darker and loses its warm
+  highlight (one side's mean 22.7 → 19.4 → 16.2 against the still's 24.0), so the hand-off would
+  pop. Next: a precomputed multiple-scattering lobe for the lock (dual scattering, Zinke 2008) after
+  the first fibre event, checked against the converged still's hair brightness before it ships.
 - **DLSS Ray Reconstruction at native input is most of a moving frame** — *Superseded 2026-10-28:*
   the user's saved input is Minimum (1920×1080 for 4K) and DLSS is 3.8 ms of the moving frame. *Measured
   2026-10-24:* at 4K with `dlssInputSize` 2 (Max, the app's default `rtxDlssInput`; the log says
