@@ -1,154 +1,152 @@
 # Path tracer: clear performance wins
 
+*Status, checked against the code on 2026-10-29:* four of the six tier-1 items and two tier-2 items
+are done (see each item). Open from tier 1: the diffuse exit's frame-only evaluation (5) and,
+of little value now, the camera-probe constant (6). The measured numbers live in
+`docs/improvements.md` (Done table and "GPU cost per frame"); this page keeps only what the audit
+proposed and where each item stands.
+
 ## Context
 
 The user asked for an analysis of the RTX path tracer looking for clear rendering-performance
-improvements. A read-only audit ran with six finders (traversal, integrator, materials, lights,
-host/dispatch, occupancy), a merge pass, and two independent skeptics per finding: one tried to
-refute the speed-up, the other judged what it does to the image. A completeness critic added a
-final round. 28 raw findings were merged to 22, 12 survived the perf skeptic, and the critic
-added 3 more. Each finding was checked against `docs/improvements.md` (measured / rejected log)
-and `docs/unreal-ideas.md`, so nothing already measured and turned down is proposed again.
+improvements. A read-only audit ran on 2026-10-27 with six finders (traversal, integrator,
+materials, lights, host/dispatch, occupancy), a merge pass, and two independent skeptics per
+finding: one tried to refute the speed-up, the other judged what it does to the image. A
+completeness critic added a final round. 28 raw findings were merged to 22, 12 survived the perf
+skeptic, and the critic added 3 more. Each finding was checked against `docs/improvements.md`
+(measured / rejected log) and `docs/unreal-ideas.md`, so nothing already measured and turned down
+is proposed again.
 
-The headline: **since the Oct 26 upstream merge, the app runs the ray-query kernel and SER never
-runs.** Upstream commit `48b53ac` changed `m_renderTechnique` from `RayTracing` to `RayQuery`
-([renderer_pathtracer.hpp:249](native/vk_gltf_renderer/src/renderer_pathtracer.hpp)). The app
-starts the renderer `--headless`, which skips the ini, and never sends `ptTechnique`. The live
-`native.log` says "RQ pipeline warm-up". SER, measured on Oct 24 as worth a third of the trace
-(9.2 → 13.8 ms moving without it), exists only in `TraditionalRaytracer`. Harness runs either
-side of the merge show the still about 4.7× slower per sample, but that comparison is confounded
-by the switch to measured skin.
+The headline then: **since the Oct 26 upstream merge, the app ran the ray-query kernel and SER
+never ran.** Upstream commit `48b53ac` (merged as `e33c30b`) changed `m_renderTechnique` from
+`RayTracing` to `RayQuery`, and the app never sent `ptTechnique`. *Resolved 2026-10-29:* each view
+now has its own technique (`m_techniqueStill`, `m_techniqueDlss` in
+[renderer_pathtracer.hpp](native/vk_gltf_renderer/src/renderer_pathtracer.hpp)), both
+`RayTracing` with SER; `m_renderTechnique` is set per frame from them in `onRender`. The bisection
+in improvements.md found a second cause of the still's regression the audit had not: Sobol's
+direction table read at run time (renderer 844ebc2). With both fixed a still frame went
+235 → 62 ms.
 
-## Scope: tier 1 (implement now)
+## Tier 1
 
-Each item is small and either bit-identical, noise-only, or a timing-only change.
+1. **Technique back to the RT pipeline with SER.** *Done* (renderer 80d0453, d0c9ecc; Done row
+   *Each view its own technique*).
+   - The audit's option (b), a technique per view, is what shipped, but with RT on both views:
+     the per-view split came first with RQ on the still, because with Sobol's table RT was the
+     slower still (312 → 361 ms). Once Sobol read no table, the still moved to RT too.
+   - `ptTechnique` sets the accumulation's technique and `ptTechniqueDlss` the DLSS frames'. A
+     device without SER falls back to RT without reordering; without ray query, to RT.
+   - Moving trace 31 → 18.7 ms; still frame 162 → 62 ms.
 
-1. **Technique back to the RT pipeline with SER.**
-   - Measure first: `scripts/pipeline-baseline.py --quick --param ptTechnique=1` against a run
-     without it, same build. About 2 minutes each. This is allowed under the QA rules because the
-     user can't judge timing by eye.
-   - If the pipeline wins both modes: change the default at `renderer_pathtracer.hpp:249` to
-     `RayTracing`. `startPipelineWarm` (`renderer_pathtracer.cpp` ~1313) reads it at attach, so
-     both embedded builds warm the RT pipelines. A device without SER falls back to the pipeline
-     without reordering, which is the pre-merge behaviour.
-   - If ray query wins only the moving view (thin skin is the "surfaces" case): choose the
-     technique per frame. Use RayQuery on DLSS frames and RayTracing with SER on accumulation
-     frames, decided where `ePtScatterAsThin` is set (~2733). `VariantCacheEntry` already holds
-     both pipelines and the SBT, so the switch is a handle swap. Warm DLSS as RQ and the still as
-     RT.
-   - Image: identical estimator. `tests/render/*.py` already cross-check both techniques.
+2. **Fewer OptiX denoises after the hand-off.** *Done*, in a different form (renderer ebda6d5;
+   Done rows *A still denoises every 8 samples after the hand-off* and *A still denoises 10 times,
+   not 18*).
+   - `rtx.ts` `DENOISE_SPP` is 8, not 2, and `scripts/pipeline-baseline.py` sends the same.
+   - `AutoDenoiseSchedule::isDue`
+     ([denoiser_schedule.hpp](native/vk_gltf_renderer/src/denoiser_schedule.hpp)) denoises at
+     each doubling from 4 spp until the hand-off ends, then steps by `max(interval, last / 4)`
+     (the audit proposed `last / 2`), and skips a denoise within a step of the cap, which the final
+     one covers. A 128-sample still denoises 10 times.
+   - No new setting: the geometric step is always on after a hand-off. Covered by
+     `tests/test_denoiser_schedule.cpp`.
+   - 128-sample still 9.39 → 9.07 s.
+   - Still open, separately: each denoise blocks the queue four times (improvements.md, *OptiX
+     blocks four times per denoise*).
 
-2. **OptiX denoise every 2 spp after the hand-off.** `AutoDenoiseSchedule::isDue`
-   ([denoiser_schedule.hpp](native/vk_gltf_renderer/src/denoiser_schedule.hpp)) doubles up to
-   32 spp, then fires every `interval` samples. `rtx.ts:55` sends 2. Each `denoiseOneShot` runs
-   `vkQueueWaitIdle` and synchronous copies (logged at about 44 ms each: drain 11, OptiX 27.5,
-   copies 5).
-   - Add a geometric mode after the hand-off: denoise when
-     `samples >= last + max(interval, last / 2)`, which is about 1.5× steps.
-   - Send it from `rtx.ts` and from `scripts/pipeline-baseline.py:94`, so the harness matches the
-     app.
-   - The final image is always denoised (`denoiseFinal`), so the converged still is unchanged.
-     Only the refresh rate of the still's preview changes.
-   - Extend `tests/test_denoiser_schedule.cpp`.
+3. **Sobol: bit-identical, cheaper.** *Done*, in a different form (renderer 5a7e13b).
+   - In [sobol.h.slang](native/vk_gltf_renderer/shaders/sobol.h.slang), dimension 0 is
+     `reversebits(i)`. Dimensions 1–3 make their direction numbers by each polynomial's recurrence
+     in registers instead of the audit's transposed table walked over set bits; the loop still
+     walks every bit up to the index's highest.
+   - `SOBOL_DIRECTIONS` stays as the test reference: `tests/test_sobol.cpp`
+     `TheRecurrenceMatchesTheTable`.
+   - Sobol against PCG on the still is now 62.5 against 60.7 ms (improvements.md, *Probes
+     2026-10-29*), under the 2 ms that would justify more work here.
 
-3. **Sobol: bit-identical, cheaper.** `sobolBits` walks every bit of a scrambled 32-bit index, so
-   a warp runs about 124 table steps per decision. In
-   [sobol.h.slang](native/vk_gltf_renderer/shaders/sobol.h.slang):
-   - Dimension 0 becomes `reversebits(i)`.
-   - Dimensions 1–3 use a transposed `uint3 SOBOL_DIR123[32]`, walked over set bits only
-     (`j &= j - 1`, `firstbitlow`).
-   - Keep `sobolBits` as the test reference. In `tests/test_sobol.cpp`, add a `countr_zero` shim
-     and an equality test on random and edge-case indices.
-   - Still only: DLSS frames use PCG.
+4. **Last vertex skips BSDF sampling.** *Done* (renderer 80d0453; Done row *No BSDF sample at the
+   last vertex*).
+   - In `pathTraceOneBounce`
+     ([gltf_pathtrace.slang](native/vk_gltf_renderer/shaders/gltf_pathtrace.slang) ~850) the BSDF
+     sample runs under `if(!lastVertex || firstRay)`: the camera ray keeps it for Ray
+     Reconstruction's specular-hit guide. The lobe-mixture pdf is skipped at the last vertex
+     (`mixturePdf`, ~868), and its light samples take MIS weight 1.
+   - `lastVertex` now also covers the DLSS hair cut (`hairCutHere`).
+   - Not timed alone. improvements.md's "Smaller items" still lists "the last bounce still runs
+     `bsdfSample`", which is out of date.
 
-4. **Last vertex skips BSDF sampling.** Wrap the BSDF-sample scope in `pathTraceOneBounce`
-   ([gltf_pathtrace.slang](native/vk_gltf_renderer/shaders/gltf_pathtrace.slang) ~767–911) in
-   `if(!lastVertex)`. Drop the now-redundant depth term in `mixturePdf` (~785), and skip the RR
-   draw when the loop ends anyway.
-   - Noise-only, because the RNG stream shifts. Already listed in improvements.md's "Smaller
-     items".
-
-5. **Diffuse exit evaluates only the frame.** At ~423 the walk's exit runs the full
-   `evaluateMaterial`, then keeps N/Ng/T/B/Ns (and baseColor only when the walk material has no
-   `scatterDistance`).
+5. **Diffuse exit evaluates only the frame.** *Open.* At ~455 the walk's exit still runs the full
+   `evaluateMaterial`, then the diffuse-exit block keeps the frame (and the base colour only for a
+   walk material without `scatterDistance`).
    - Add an exit-mode argument to `evaluateMaterial`
      ([gltf_material_eval.h.slang](native/vk_gltf_renderer/shaders/gltf_material_eval.h.slang)):
      0 = full, 1 = frame, 2 = frame + base colour.
    - That mode skips the other texture fetches and the volume/scatter block.
-   - Hoist `albedoMaterial` above the call.
-   - Bit-identical.
+   - Hoist the albedo material choice above the call.
+   - Bit-identical. Expect little: a second material evaluation at every hit cost only +1.6% of a
+     still (improvements.md, *Probes 2026-10-29, after the hair cut*), and this saves part of one
+     evaluation at skin exits only. Measure before keeping.
 
-6. **Camera-medium probe as a specialization constant.** Add `[[vk::constant_id(2)]] int
-   USE_CAMERA_PROBE` guarding the branches in `computeMain` and `rgenMain`.
-   - Set it in `createRqPipeline`, `createRtxPipeline` and the warm-up lambda from
-     `m_probeCameraMedium`.
-   - Add it to stale-pipeline detection next to `m_pipelineUseSER`.
-   - The app always sends `ptCameraMedium: false`. Upstream measured the branch at 1–2% of
-     throughput.
+6. **Camera-medium probe as a specialization constant.** *Open, low value.* The probe is now its
+   own one-thread dispatch (`PathTracer::probeCameraMedium`) that sets `ePtProbeCameraMedium`;
+   `computeMain` and `rgenMain` test that flag once at entry and return. The app sends
+   `ptCameraMedium: false`, so the probe never dispatches. What is left for a specialization
+   constant is one uniform branch per thread; the 1–2% upstream figure the audit cited is not
+   verified against this layout. Measure before doing it.
 
-## Tier 2 (follow-ups, each measure-first; not in this change)
+## Tier 2 (each measure-first)
 
-Medium or large items, or gains nobody has measured. Record them in `docs/improvements.md` under
-"GPU cost per frame":
+- **Selection ray on every moving frame.** *Done* (renderer 4d036ad; Done row *A DLSS frame
+  traces the selection image only while it is read*). `ePtWriteSelection`, decided by
+  `selection_write.hpp`: moving trace 30.2 → 27.9 ms.
+- **Dwivedi-guided skin walk.** *Done* (renderer 1584747, `ptWalkGuiding` on; Done row *Skin walks
+  guided back to the surface*). Skin furnace 3.2× faster; the figure still about even.
+- **DLSS variant at 255 registers** (still: 168). *Checked, nothing there:* NVIDIA reports no
+  register count for ray-tracing pipelines, and the 255 / 168 are the ray-query build's. DLSS
+  Transparency Default left the moving frame the same (30.0 ms), so the clear-glass chain is not
+  the cost. The live-state half (*Too much state live across TraceRay*) measured nothing for the
+  DLSS guides.
+- **One BLAS per mesh with N geometries.** *Partly done:* contiguous groups with the same material
+  are now one BLAS (renderer a300155; moving trace −14%, still −11%). Groups with different
+  materials are still a BLAS each; merging those needs `GeometryIndex` in the shaders. Large.
+- **Aerial perspective sun shadow ray.** *Open.* Still one `TraceShadow` per camera path whenever
+  the sun's share is nonzero (`gltf_pathtrace.slang` ~1197). Russian roulette on it is unbiased.
+  Only the physical sky uses it.
+- **Rebuild refit BLASes and the TLAS once the pose settles.** *Open.* The TLAS is rebuilt each
+  sync; the BLAS half is `blasRefitsBeforeRebuild`, off by default (improvements.md, *Deforming
+  BLASes are rebuilt only when asked*). A refit-vs-rebuild BLAS measured the same on the still
+  (63.9 against 63.8 ms).
+- **Opacity micromap baker** for hair, lashes and cutouts. *Open* (improvements.md, *Opacity
+  micromaps for hair and lashes*). Bake from texture alpha only and gate per instance, so a factor
+  edit doesn't invalidate it. Traversal through the lock is about half the moving trace, so this
+  is still the likeliest hair win; most hair ribbons are already `FORCE_OPAQUE` (only the cap
+  blends), which narrows what it can save.
 
-- **Selection ray on every moving frame:** every DLSS frame is `ePtFirstFrame`, so it traces
-  `traceSelectionRay` per pixel. Gate it on a new `ePtWriteSelection` flag, driven by whether
-  anything reads the selection (selection or hover). Keep the depth write on `firstFrame`.
-- **DLSS variant at 255 registers** (still: 168). Suspect: the clear-glass primary-surface
-  replacement chain inlined at the first hit (~545–561). Check first by setting DLSS
-  Transparency to Default and reading the register count in native.log. Pair with improvements.md's
-  "Too much state live across TraceRay".
-- **Aerial perspective sun shadow ray:** apply Russian roulette (unbiased). Only the physical sky
-  uses it.
-- **Rebuild refit BLASes and the TLAS once the pose settles** (improvements.md already lists the
-  BLAS half).
-- **One BLAS per mesh with N geometries** instead of one per material group. Needs
-  `GeometryIndex` in the shaders. Large.
-- **Opacity micromap baker** for hair, lashes and cutouts (already open). Bake from texture alpha
-  only and gate per instance, so a factor edit doesn't invalidate it.
-- **Dwivedi-guided skin walk.** Unreal-ideas says to do it only after the walk is shown to matter.
+## Checked and rejected by the skeptics
 
-## Checked and rejected by the skeptics (add to improvements.md's table)
+Of these, improvements.md's rejected table has only the SER coherence hint and skin as
+FORCE_OPAQUE; `ptOptimalShader` and the ray-cone mip are in its open list as measured. The rest are
+recorded only here.
 
 - Shadow-ray cutoff inside skin: the app's settings (thin skin on DLSS frames, diffuse exit on)
   mean almost none of these rays exist.
 - Texture mip from the ray cone: already measured as noise.
-- SER coherence hint: already measured, and it doesn't run under ray query.
+- SER coherence hint: already measured, and measured again on 2026-10-29 with Khronos' layout:
+  nothing.
 - `ptOptimalShader`: already measured.
 - Hair BSDF invariants, lobe-mixture value reuse, clearcoat normal fetched twice, light-pick
   rebuild, env texel fetch before the hemisphere test, OptiX guide images: each real but
-  negligible.
+  negligible. (Hair BSDF terms shared by the light and BSDF samples were later tried and made the
+  still 17% slower.)
 - Back-side light samples on thin skin: the proposed change is biased.
 - Skin as FORCE_OPAQUE: already measured.
 
-## Files touched (tier 1)
+## If items 5 or 6 are taken up
 
-- `native/vk_gltf_renderer/src/renderer_pathtracer.{hpp,cpp}`: technique default or per-frame
-  choice; probe specialization constant.
-- `native/vk_gltf_renderer/src/denoiser_schedule.hpp` and the matching settings registration
-  (allow the geometric mode).
-- `native/vk_gltf_renderer/shaders/gltf_pathtrace.slang`, `sobol.h.slang`,
-  `gltf_material_eval.h.slang`.
-- `native/vk_gltf_renderer/tests/test_sobol.cpp`, `tests/test_denoiser_schedule.cpp`.
-- `src/lib/native/rtx.ts`, `scripts/pipeline-baseline.py` (denoise schedule).
-- Docs:
-  - `native/vk_gltf_renderer/docs/benchmarking.md`: note the default technique.
-  - `docs/improvements.md`: Done entries, tier-2 items, rejected rows.
-
-Stage by explicit path. Parallel sessions share the worktree.
-
-## Verification
-
-- Build: `pnpm renderer:build`. The DLSS shader is embedded, so the exe must be relinked.
-- Unit tests: the renderer gtest suite (`test_sobol`, `test_denoiser_schedule`), plus vitest if
-  `rtx.ts` changes.
-- Timing, which the user can't check by eye:
-  - one `--quick` harness A/B for the technique before choosing (a) or (b);
-  - one `--quick` run after all tier-1 changes against the pre-change baseline, comparing the
-    still's spp/s and time to 64 spp, and the moving view's Path Trace ms.
-  - Check native.log for the technique ("RTX pipeline" vs "RQ pipeline") and the DLSS input
-    mode.
-- Hand-over for the user's eye:
-  - the still should converge to the same image;
-  - the still's preview updates less often after 32 spp;
-  - skin, hair and eyes look unchanged in both views.
+- Files: `native/vk_gltf_renderer/shaders/gltf_pathtrace.slang`, `gltf_material_eval.h.slang`
+  (5); `gltf_pathtrace.slang` and `src/renderer_pathtracer.cpp` pipeline creation and stale-pipeline
+  detection next to `m_pipelineUseSER` (6).
+- Build: `pnpm renderer:build`. Both views' shaders are embedded, so the exe must be relinked; an
+  A/B that swaps shader source measures nothing.
+- Timing, which the user can't check by eye: one `--quick` harness run per exe, comparing the
+  still frame and the moving trace.
+- Stage by explicit path. Parallel sessions share the worktree.
