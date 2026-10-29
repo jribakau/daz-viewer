@@ -197,9 +197,12 @@ first trial after a long still 260 ms (see the entry below).
   `ptTechnique=1` moving trace 31 → 18.7 ms but the still 312 → 361 ms; `ptFullLobeEval` 0 the
   still 214 ms (1: 278); volume skin 259 ms; `ptHairBounces=4` 359 ms (no gain). Now (see Done,
   *Each view its own technique* and *Every lobe only where the path is direct*): moving 22.8 ms
-  (42 fps), still 235 ms a frame, 32 s. **Open:** the still frame was about 50 ms on 2026-10-25
-  (`20261025-202906-scatter-walk2`) and none of the levers above explains the rest of the ~6×; the
-  next step is to bisect the renderer commits of 10-25/26 at the scene camera.
+  (42 fps), still 235 ms a frame, 32 s. *Bisected 2026-10-28* (each parent commit with its own
+  harness, volume skin, 64 samples): the still frame was 50 ms through renderer ac0259d, 143 ms from
+  upstream's merge e33c30b (ray query became the default; nothing else in it touches the path
+  tracer) and 222 ms from 844ebc2 (Owen-scrambled Sobol, its direction table read at run time).
+  *Fixed 2026-10-29:* Sobol's directions by recurrence (renderer 5a7e13b, the same points) and the
+  RT pipeline for the still too: a still frame 235 → 62 ms, 32 → 9.4 s, the image within the gate.
 - **DLSS Ray Reconstruction at native input is most of a moving frame** — *Superseded 2026-10-28:*
   the user's saved input is Minimum (1920×1080 for 4K) and DLSS is 3.8 ms of the moving frame. *Measured
   2026-10-24:* at 4K with `dlssInputSize` 2 (Max, the app's default `rtxDlssInput`; the log says
@@ -382,7 +385,7 @@ still in use are kept.
 
 | Item | What changed | Measured |
 |---|---|---|
-| Each view its own technique | `ptTechnique` (the accumulation, ray query) and `ptTechniqueDlss` (DLSS frames, the RT pipeline with SER): `onRender` takes the frame's from the bit that picks the variant, the warm-up and a variant built off the frame use the view's own | `--quick` 4K, 2026-10-28: moving trace 31 → 18.7 ms (27 → 42 fps); RT for the still would have been 312 → 361 ms a frame |
+| Each view its own technique | `ptTechnique` (the accumulation) and `ptTechniqueDlss` (DLSS frames), both the RT pipeline with SER since 2026-10-29: `onRender` takes the frame's from the bit that picks the variant, the warm-up and a variant built off the frame use the view's own | `--quick` 4K: moving trace 31 → 18.7 ms (27 → 42 fps); the still 162 → 62 ms a frame once Sobol read no table (with the table, RT was the slower one: 312 → 361 ms) |
 | Every lobe only where the path is direct | `ptFullLobeEval` 3, the default (`ePtLobeMixtureDirect`): the lobe mixture for a vertex's light and BSDF samples while `pathRoughness` ≤ `DIRECT_PATH_ROUGHNESS` (catchlights, the cornea), one lobe past a rough bounce; the NEE-cannot-reach weight-1 rule stays on the mode | Mode 0 everywhere 312 → 214 ms a still frame, the converged still within the gate's 0.3/255; with 3 and the technique split, 235 ms, 40 → 32 s. *Not verified:* catchlights by eye |
 | A still denoises every 8 samples after the hand-off | `rtx.ts` `DENOISE_SPP` (was 2): about 18 OptiX runs in a 128-sample still, not 54 | — |
 | Surfaces no ray keeps leave the TLAS | `scene_material_bits.hpp` `invisible`: a non-opaque material whose base alpha factor is under its cutoff (or 0) and that emits nothing gets instance mask 0 (the bob's face dummy); ghost lights stay; legacy reassignments dirty the node for the TLAS | gtest; not timed alone |
