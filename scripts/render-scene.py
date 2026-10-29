@@ -100,6 +100,8 @@ def main():
     ap.add_argument("--size", default="3840x2160")
     ap.add_argument("--out", type=Path, help="the PNG (default: beside the scene file)")
     ap.add_argument("--timeout", type=float, default=600, help="seconds to wait for the still to converge")
+    ap.add_argument("--param", action="append", default=[], metavar="NAME=JSON",
+                    help="a renderer parameter set once RTX is on (e.g. ptAdaptiveStop=false); repeatable")
     args = ap.parse_args()
 
     scene = json.loads(args.scene.read_text(encoding="utf-8"))
@@ -123,6 +125,8 @@ def main():
         if camera:
             r.cmd("view.use", {"camera": ids[camera]})
         pb.enter_rtx(r, settings, raster)
+        if args.param:
+            r.params({k: json.loads(v) for k, v in (p.split("=", 1) for p in args.param)})
         values = pb.refining(settings, raster)
         if values:
             time.sleep(pb.REFINE_DELAY_S)
