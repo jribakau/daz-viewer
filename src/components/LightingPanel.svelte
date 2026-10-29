@@ -7,6 +7,7 @@
   import { defaultLighting as D } from '../lib/options'
   import { LIGHT_SWATCHES } from '../lib/color'
   import { hdrSunAngles } from '../lib/native/lighting'
+  import { LIGHTING_PRESETS, applyLightingPreset } from '../lib/lightingPresets'
   import Section from './ui/Section.svelte'
   import SelectField from './ui/SelectField.svelte'
   import Switch from './ui/Switch.svelte'
@@ -45,6 +46,21 @@
 </script>
 
 <Section title="Environment" id="light.env">
+  <div class="row env">
+    <!-- a set-up, not a state: the menu goes back to its prompt once one is applied -->
+    <select
+      value=""
+      aria-label="Lighting preset"
+      title="Replace the environment, background and sun with a set-up for looking at materials"
+      onchange={(e) => {
+        applyLightingPreset(e.currentTarget.value)
+        e.currentTarget.value = ''
+      }}
+    >
+      <option value="" disabled>Preset…</option>
+      {#each LIGHTING_PRESETS as p (p.id)}<option value={p.id} title={p.title}>{p.label}</option>{/each}
+    </select>
+  </div>
   <div class="row env">
     <select
       value={current}

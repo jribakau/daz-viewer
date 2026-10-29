@@ -2,6 +2,7 @@
 // can't read is refused with a reason, a one-figure file from before the scene of props among them.
 
 import { describe, expect, it } from 'vitest'
+import { existsSync, readFileSync } from 'node:fs'
 import { parseScene, SCENE_VERSION } from '../../src/lib/scene/sceneFile'
 
 const file = (props: unknown[], extra: Record<string, unknown> = {}) => JSON.stringify({ version: SCENE_VERSION, app: 'Figure Viewer', props, ...extra })
@@ -107,5 +108,13 @@ describe('parseScene', () => {
   it('refuses a one-figure file from before props', () => {
     expect(() => parseScene(JSON.stringify({ version: 1, app: 'Figure Viewer', model: { rel: 'x.duf' } }))).toThrow(/older Figure Viewer/)
     expect(() => parseScene(JSON.stringify({ model: { rel: 'x.duf' } }))).toThrow(/older Figure Viewer/)
+  })
+
+  // samples/ is the owner's own folder, not in the repo
+  it.skipIf(!existsSync('samples/materialTest.fvscene'))('reads the material test scene, written by hand', () => {
+    const s = parseScene(readFileSync('samples/materialTest.fvscene', 'utf-8'))
+    expect(s.props.map((p) => p.name)).toEqual(['CJ Evangeline', 'Polina 9', 'Leyla 9', 'Addy Florence'])
+    expect(s.props.every((p) => p.figure && p.figure.worn.length === 4)).toBe(true)
+    expect(s.view?.active).toBeNull()
   })
 })
