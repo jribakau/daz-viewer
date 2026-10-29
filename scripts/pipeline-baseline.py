@@ -117,8 +117,9 @@ def enter_rtx(r, settings, raster):
 def lighting_patch(L, R):
     # lighting.ts lightingPatch, for a scene without an HDR file
     source = "studio" if L.get("envSource") == "hdr" and not L.get("hdri") else L.get("envSource", "studio")
+    path = {"path": L["hdri"]} if source == "hdr" else {}
     return {
-        "env": {"source": source, "intensity": L["envIntensity"], "rotation": L["envRotation"], "background": L["background"],
+        "env": {"source": source, **path, "intensity": L["envIntensity"], "rotation": L["envRotation"], "background": L["background"],
                 "blur": L["backgroundBlur"], "color": L["backgroundColor"], "plainColor": L["plainColor"]},
         "sun": {"enabled": L["sunEnabled"], "intensity": L["sunIntensity"], "azimuth": L["sunAzimuth"], "elevation": L["sunElevation"],
                 "color": L["sunColor"], "softness": L["sunShadowSoftness"], "shadows": R["shadows"]},
