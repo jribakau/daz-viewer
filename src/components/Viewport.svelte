@@ -177,6 +177,10 @@
     discoverSamples().catch(() => {})
     // not passive: the wheel zooms the view, not the page
     el!.addEventListener('wheel', wheel, { passive: false })
+    // ahead of the shortcuts (App.svelte's window keydown), which the fly keys would otherwise run
+    window.addEventListener('keydown', flyKey, true)
+    window.addEventListener('keyup', flyKey, true)
+    window.addEventListener('blur', flyStop)
     const onVisibility = () => {
       pageVisible = !document.hidden
       if (presenting) invoke('viewport_visible', { visible: pageVisible }).catch(() => {})
@@ -202,12 +206,16 @@
       retry.reset()
       clearTimeout(resizeTimer)
       el?.removeEventListener('wheel', wheel)
+      window.removeEventListener('keydown', flyKey, true)
+      window.removeEventListener('keyup', flyKey, true)
+      window.removeEventListener('blur', flyStop)
+      flyStop()
       document.removeEventListener('visibilitychange', onVisibility)
     }
   })
 
   /** The pointer in the pixels of the frame the app asked for last, tagged with that frame's size (the renderer scales to the frame it draws). */
-  function at(e: PointerEvent | WheelEvent) {
+  function at(e: MouseEvent) {
     const r = el!.getBoundingClientRect()
     return { x: (e.clientX - r.left) * scale, y: (e.clientY - r.top) * scale, w: native.size.width, h: native.size.height, shift: e.shiftKey, ctrl: e.ctrlKey, alt: e.altKey }
   }
@@ -224,6 +232,53 @@
       else if (!(now & m) && buttonsDown & m) native.sendInput({ t: 'up', b: BUTTON_OF_BIT[bit], ...at(e) })
     }
     buttonsDown = now
+    if (!flying()) flyStop()
+  }
+
+  // Flying (applyFly in the renderer's fv_host_live.cpp): with the right button held, W A S D move
+  // the view, E and Q raise and lower it, and Shift speeds it up, as in a game engine's editor. The
+  // keys are the viewport's while the button is held, so W, E and S don't also switch the gizmo. The
+  // held keys go to the renderer each frame, and it stops on its own when they stop coming.
+  const FLY_KEYS: Record<string, [number, number, number]> = {
+    KeyD: [1, 0, 0],
+    KeyA: [-1, 0, 0],
+    KeyE: [0, 1, 0],
+    KeyQ: [0, -1, 0],
+    KeyW: [0, 0, 1],
+    KeyS: [0, 0, -1],
+  }
+  const flyKeys = new Set<string>()
+  let flyFast = false
+  let flyFrame = 0
+  const flying = () => (buttonsDown & 2) !== 0
+  function sendFly() {
+    const m = [0, 0, 0]
+    for (const k of flyKeys) FLY_KEYS[k].forEach((v, i) => (m[i] += v))
+    native.sendInput({ t: 'fly', m, fast: flyFast })
+  }
+  function flyTick() {
+    flyFrame = 0
+    if (!flying() || !flyKeys.size) return
+    sendFly()
+    flyFrame = requestAnimationFrame(flyTick)
+  }
+  function flyKey(e: KeyboardEvent) {
+    if (!flying()) return
+    flyFast = e.shiftKey
+    if (!(e.code in FLY_KEYS)) return
+    e.preventDefault()
+    e.stopPropagation()
+    if (e.type === 'keydown') flyKeys.add(e.code)
+    else flyKeys.delete(e.code)
+    if (!flyKeys.size) sendFly()
+    else if (!flyFrame) flyTick()
+  }
+  function flyStop() {
+    cancelAnimationFrame(flyFrame)
+    flyFrame = 0
+    if (!flyKeys.size) return
+    flyKeys.clear()
+    sendFly()
   }
 
   function down(e: PointerEvent) {
@@ -256,10 +311,11 @@
   onpointercancel={up}
   onlostpointercapture={() => {
     buttonsDown = 0
+    flyStop()
     native.sendInput({ t: 'leave' })
   }}
   oncontextmenu={(e) => e.preventDefault()}
-  ondblclick={() => native.cmd('camera.frame', native.selectedProp ? { selected: true } : {}).catch(() => {})}
+  ondblclick={(e) => native.sendInput({ t: 'dblclick', ...at(e) })}
 >
   {#if streamUrl}
     <img class="frame" src={streamUrl} alt="" draggable="false" onerror={() => native.base && retry.failed()} onload={() => retry.reset()} />

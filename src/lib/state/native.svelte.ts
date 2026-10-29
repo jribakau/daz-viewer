@@ -433,9 +433,10 @@ class NativeClient {
   /** Queues a viewport input event; the queue goes out once per animation frame. */
   sendInput(event: Record<string, unknown>) {
     if (!this.base) return
-    // only a drag (a move with a button down; the viewport sends no others) or the wheel changes the
-    // image; a click selects, which must not throw a converged still away
-    if (event.t === 'move' || event.t === 'wheel') this.rtx.touch()
+    // only a drag (a move with a button down; the viewport sends no others), the wheel, flying or a
+    // double-click (it turns the view) changes the image; a click selects, which must not throw a
+    // converged still away
+    if (event.t === 'move' || event.t === 'wheel' || event.t === 'fly' || event.t === 'dblclick') this.rtx.touch()
     this.input.push(event)
     if (this.inputScheduled) return
     this.inputScheduled = true

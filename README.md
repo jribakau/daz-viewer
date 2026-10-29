@@ -57,6 +57,11 @@ Opening a figure or model adds it to the scene; nothing is replaced. **File › 
   a camera on the head for the figure's view. **Add** places a camera where the view is, or a point, spot or directional
   light. **Duplicate** (Ctrl+D) and **Remove** (Delete) act on the selection; removing a figure asks
   first.
+- **The view**: drag to orbit the point of interest, middle-drag (or Ctrl+drag) to pan, the wheel to
+  dolly toward it (Shift+wheel toward the pointer). Double-click a surface to turn the view to it, the
+  point it then orbits; double-click empty space to frame the whole scene. Hold the right button to
+  look around, and with it W A S D to fly, E and Q to rise and sink, Shift to go faster and the wheel
+  to set the speed.
 - **Moving props**: a click in the viewport selects the prop under the pointer and puts the gizmo on
   it. W, E and S switch it between move, rotate and scale, as the buttons over the viewport do. The
   Scene tab has the same values as numbers: position in metres, rotation in degrees about X, Y and Z,
