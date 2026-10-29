@@ -133,7 +133,7 @@ fn mounted_file(roots: &Roots, uri_path: &str) -> Result<PathBuf, HttpError> {
     Ok(file)
 }
 
-/// The cached BC7 KTX2 for `<rootId>/<path>` (percent-encoded), with `srgb=1&flip=1&max=N&ch=ng|mr|mt&nm=1`
+/// The cached BC7 KTX2 for `<rootId>/<path>` (percent-encoded), with `srgb=1&flip=1&max=N&ch=ng|mr|mt|wa&nm=1`
 /// query options. Errors carry an HTTP status: 422 when the source exists but can't be cooked
 /// (format, corrupt file), so the frontend falls back to the image itself. Also returns the
 /// full chain's base size, which `max` may have trimmed.
@@ -151,7 +151,7 @@ fn source_param(roots: &Roots, value: Option<&str>) -> Result<Option<PathBuf>, H
     mounted_file(roots, value).map(Some)
 }
 
-/// `srgb=1`, `flip=1`, `ch=ng|bn|mr|mt`, `nm=1` (a normal map, compressed at BC7's best preset),
+/// `srgb=1`, `flip=1`, `ch=ng|bn|mr|mt|wa`, `nm=1` (a normal map, compressed at BC7's best preset),
 /// and the compositing the RTX export asks for: `bump=<source>&bs=<strength>` (a bump map blended
 /// onto a normal map), `alpha=<source>` (cutout map; `aa=1`: its alpha channel, not its green),
 /// `metal=<source>` (a metal mask whose grey goes in `mr`'s blue),
@@ -160,6 +160,8 @@ fn source_param(roots: &Roots, value: Option<&str>) -> Result<Option<PathBuf>, H
 /// `ir=<r,g,b | ->|<strength>|<eye|iris>|<cx,cy,r>[;...]|<r,g,b | ->` (an eye map's iris recoloured
 /// and sclera tinted, colours linear; `IrisRecolour::parse`), and `ly=<source>[;<source>...]` (a
 /// layered image's upper layers, laid over the source by their alpha; percent-encoded as a whole),
+/// `mul=<source>[;<source>...]` (maps whose grey multiplies the colour: a lobe's weight map times
+/// its reflectivity map; percent-encoded as a whole),
 /// and `rc=<r,g,b>|<strength>[|<reference source>]` (the whole image moved to a colour, linear;
 /// `Recolour::parse`; a skin tone names the map whose mean it moves from).
 fn cook_options(roots: &Roots, query: &str) -> Result<CookOptions, HttpError> {
@@ -196,6 +198,11 @@ fn cook_options(roots: &Roots, query: &str) -> Result<CookOptions, HttpError> {
     if let Some(ly) = param("ly") {
         for layer in percent_decode_str(ly).decode_utf8_lossy().split(';') {
             compose.layers.extend(source_param(roots, Some(layer))?);
+        }
+    }
+    if let Some(mul) = param("mul") {
+        for m in percent_decode_str(mul).decode_utf8_lossy().split(';') {
+            compose.multiply.extend(source_param(roots, Some(m))?);
         }
     }
     if let Some(ir) = param("ir") {
@@ -422,6 +429,26 @@ mod tests {
         let alone = cook_options(&roots, "ch=mt").unwrap();
         assert_eq!((alone.channels, alone.compose.metal), (Channels::Metal, None));
         assert_eq!(cook_options(&roots, &format!("ch=mr&metal={}", enc(&format!("{id}/none.png")))).unwrap_err().0, 404);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `mul=` names the maps multiplied in, each a source, the list percent-encoded as a whole.
+    #[test]
+    fn cook_options_reads_maps_to_multiply() {
+        let roots = Roots::default();
+        let enc = |v: &str| percent_encoding::utf8_percent_encode(v, percent_encoding::NON_ALPHANUMERIC).to_string();
+        let dir = std::env::temp_dir().join(format!("fv protocol mul {}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("head s.jpg"), b"x").unwrap();
+        std::fs::write(dir.join("gloss.jpg"), b"x").unwrap();
+        let id = roots.mount(&dir).unwrap();
+        let list = format!("{};{}", enc(&format!("{id}/head s.jpg")), enc(&format!("{id}/gloss.jpg")));
+        let opts = cook_options(&roots, &format!("ch=wa&mul={}", enc(&list))).unwrap();
+        assert_eq!(opts.channels, Channels::Weight);
+        let names: Vec<_> = opts.compose.multiply.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
+        assert_eq!(names, ["head s.jpg", "gloss.jpg"]);
+        assert!(cook_options(&roots, "ch=wa").unwrap().compose.multiply.is_empty());
+        assert_eq!(cook_options(&roots, &format!("mul={}", enc(&enc(&format!("{id}/none.jpg"))))).unwrap_err().0, 404);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -91,6 +91,10 @@ pub struct Compose {
     /// A DAZ layered image's upper layers, laid over the source in order by their own alpha
     /// (Genesis 9's default eyes: the iris over the sclera), before anything else.
     pub layers: Vec<PathBuf>,
+    /// Maps whose grey (`grey`: DAZ's grayscale_mode "average") multiplies the colour channels,
+    /// right after the layers: a lobe's weight map times its reflectivity map, each DAZ texture
+    /// instance being its value times its map.
+    pub multiply: Vec<PathBuf>,
 }
 
 /// The `rc=` query: the whole image's mean colour moved to `color` (linear) by `strength`, its
@@ -246,16 +250,20 @@ pub enum Channels {
     /// A tangent-space normal map derived from a bump (height) map, green already inverted as
     /// `FlipGreen` does: glTF has no bump maps, and DAZ skin keeps its pores in them.
     BumpNormal,
+    /// A weight map's grey in all four channels, so glTF's specularTexture (alpha) and
+    /// clearcoatTexture (red) read the same weight from one image.
+    Weight,
 }
 
 impl Channels {
-    /// The `ch=` query value: `ng`, `mr`, `mt` or `bn`.
+    /// The `ch=` query value: `ng`, `mr`, `mt`, `bn` or `wa`.
     pub fn parse(v: Option<&str>) -> Self {
         match v {
             Some("ng") => Self::FlipGreen,
             Some("mr") => Self::RoughnessMetal,
             Some("mt") => Self::Metal,
             Some("bn") => Self::BumpNormal,
+            Some("wa") => Self::Weight,
             _ => Self::AsIs,
         }
     }
@@ -560,6 +568,9 @@ fn entry_key(src: &Path, meta: &fs::Metadata, opts: &CookOptions) -> Result<Stri
     for layer in &opts.compose.layers {
         desc += &format!("|ly:{}", file_desc(layer)?);
     }
+    for m in &opts.compose.multiply {
+        desc += &format!("|mul:{}", file_desc(m)?);
+    }
     if let Some(ir) = &opts.compose.iris {
         desc += &format!("|ir:{:?}:{:.4}:{:?}:{:?}:{:?}", ir.color, ir.strength, ir.mask, ir.discs, ir.sclera);
     }
@@ -632,6 +643,16 @@ pub fn cook(src: &Path, opts: &CookOptions) -> Result<Vec<u8>, String> {
     if (w, h) != rgba.dimensions() {
         rgba = resize(&rgba, w, h, opts.srgb);
     }
+    // data maps multiplied in, before anything is laid over them
+    for m in &opts.compose.multiply {
+        let q = decode_at(m, w, h)?;
+        for (p, q) in rgba.pixels_mut().zip(q.pixels()) {
+            let g = grey(q.0) as u32;
+            for c in 0..3 {
+                p.0[c] = ((p.0[c] as u32 * g + 127) / 255) as u8;
+            }
+        }
+    }
     // at base size and in file orientation, as the discs are given; the C++ export's
     // composeImage keeps the same order (iris, makeup, alpha)
     if let Some(ir) = &opts.compose.iris {
@@ -687,6 +708,10 @@ pub fn cook(src: &Path, opts: &CookOptions) -> Result<Vec<u8>, String> {
             rgba.pixels_mut().for_each(|p| p.0 = [p.0[0], p.0[1], if metal { p.0[2] } else { 255 }, 255])
         }
         Channels::Metal => rgba.pixels_mut().for_each(|p| p.0 = [255, 255, grey(p.0), 255]),
+        Channels::Weight => rgba.pixels_mut().for_each(|p| {
+            let m = grey(p.0);
+            p.0 = [m, m, m, m];
+        }),
     }
     let alpha = rgba.pixels().any(|p| p.0[3] != 255);
 
@@ -2327,6 +2352,44 @@ mod tests {
         let roughness_metal = entry_key(&src, &meta, &CookOptions { channels: Channels::RoughnessMetal, ..Default::default() }).unwrap();
         assert_ne!(roughness_metal, entry_key(&src, &meta, &masked).unwrap());
         assert_ne!(roughness_metal, entry_key(&src, &meta, &CookOptions { channels: Channels::Metal, ..Default::default() }).unwrap());
+    }
+
+    /// A weight map's grey (the mean of R, G and B) in all four channels, and maps multiplied in by
+    /// their grey before it: Skin_SLW's flat 153 times a 128 map is 77.
+    #[test]
+    fn weight_maps_and_products() {
+        let dir = std::env::temp_dir().join("fv texcache weights");
+        fs::create_dir_all(&dir).unwrap();
+        let texel = |src: &Path, opts: CookOptions| {
+            let ktx = cook(src, &opts).unwrap();
+            let mut px = vec![0u32; 32 * 32];
+            texture2ddecoder::decode_bc7(&level(&ktx, 0), 32, 32, &mut px).unwrap();
+            // BGRA
+            let p = px[0];
+            [(p >> 16) as u8, (p >> 8) as u8, p as u8, (p >> 24) as u8]
+        };
+        let near = |a: [u8; 4], b: [u8; 4]| a.iter().zip(b).all(|(x, y)| x.abs_diff(y) <= 2);
+        let flat = dir.join("slw.png");
+        RgbaImage::from_pixel(32, 32, image::Rgba([153, 153, 153, 255])).save(&flat).unwrap();
+        let weight = CookOptions { channels: Channels::Weight, ..Default::default() };
+        assert!(near(texel(&flat, weight.clone()), [153, 153, 153, 153]));
+        // a coloured texel gives its average, not its red
+        let coloured = dir.join("coloured.png");
+        RgbaImage::from_pixel(32, 32, image::Rgba([200, 100, 0, 255])).save(&coloured).unwrap();
+        assert!(near(texel(&coloured, weight.clone()), [100, 100, 100, 100]));
+        assert_eq!(Channels::parse(Some("wa")), Channels::Weight);
+        // the product, in every channel with the weight op and in the colour alone without
+        let half = dir.join("half.png");
+        RgbaImage::from_pixel(32, 32, image::Rgba([128, 128, 128, 255])).save(&half).unwrap();
+        let multiply = Compose { multiply: vec![half.clone()], ..Default::default() };
+        let product = CookOptions { channels: Channels::Weight, compose: multiply.clone(), ..Default::default() };
+        assert!(near(texel(&flat, product.clone()), [77, 77, 77, 77]));
+        assert!(near(texel(&flat, CookOptions { compose: multiply, ..Default::default() }), [77, 77, 77, 255]));
+        let meta = fs::metadata(&flat).unwrap();
+        let plain = entry_key(&flat, &meta, &CookOptions::default()).unwrap();
+        let alone = entry_key(&flat, &meta, &weight).unwrap();
+        assert_ne!(plain, alone);
+        assert_ne!(alone, entry_key(&flat, &meta, &product).unwrap());
     }
 
     /// A hair recolour: the mean goes to the target, strands stay apart, the cutout's gaps don't
