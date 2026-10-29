@@ -223,6 +223,16 @@ first trial after a long still 260 ms (see the entry below).
   event 22.7 ms and 20.6, at the third 25.5 ms and 21.9 (that side's mean over nine unchanged runs:
   22.3–22.9). Next: a precomputed multiple-scattering lobe for the lock (dual scattering, Zinke 2008) after
   the first fibre event, checked against the converged still's hair brightness before it ships.
+- *Tried 2026-10-29, not kept:* SER coherence hints (Khronos' SER guide). A material class (fibre,
+  scattering medium, other) in 2 bits: still 62.9 ms, moving 27.8 (base 63.7, 28.0). The guide's
+  layout, material ID in the upper 7 bits and the last vertex in bit 0, interleaved with the base on
+  two exes: still 61.7/62.0 against 62.1/62.8, moving 27.6/27.9 against 27.2/27.5, nothing. No reorder
+  on a scattering walk's steps: the still 63.7 → 86.7 ms, so the reorder pays at every walk step.
+- *Tried 2026-10-29, not kept:* the DLSS guides written to their images at the first hit instead of
+  carried through every trace (about 11 dwords: specular albedo, NR mask, the clear-glass position,
+  the previous position for motion). Moving trace 27.2/27.4 ms against 27.2/27.5, the still the
+  same. A probe that carried 12 dummy dwords to the end cost +6.5% on the still and +4.5% moving,
+  so live state can cost here, but not this state.
 - **DLSS Ray Reconstruction at native input is most of a moving frame** — *Superseded 2026-10-28:*
   the user's saved input is Minimum (1920×1080 for 4K) and DLSS is 3.8 ms of the moving frame. *Measured
   2026-10-24:* at 4K with `dlssInputSize` 2 (Max, the app's default `rtxDlssInput`; the log says
@@ -262,7 +272,8 @@ first trial after a long still 260 ms (see the entry below).
   ptOptimalShader=true`, before the volume-walk change): the moving trace 9.2 → 9.3 ms, the still's
   19.9 → 18.0 ms a frame, 2.10 → 2.05 s: within the noise, and the recompile on a material edit
   is a real cost in the app. Left off.
-- **Too much state is live across `TraceRay`** — M. `PathTracerState` carries the DLSS guide scratch
+- **Too much state is live across `TraceRay`** — M. *2026-10-29:* the DLSS guide half measured at
+  nothing (see *Tried, not kept* above). `PathTracerState` carries the DLSS guide scratch
   through every bounce, though all but `specularHitDist` is final at the first hit; `ePtScatterAsThin`
   is a push-constant flag, so the interactive variant still contains the volume walk. Write the
   guides at the first hit, and make the flag a specialization constant.
