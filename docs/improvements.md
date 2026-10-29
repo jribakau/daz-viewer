@@ -219,7 +219,9 @@ first trial after a long still 260 ms (see the entry below).
   second fibre event; moving trace 28.0 → 20.6 ms at 0.5, 17.7 at 0.25, but Ray Reconstruction
   takes the rarer, brighter survivors for fireflies and the hair goes darker and loses its warm
   highlight (one side's mean 22.7 → 19.4 → 16.2 against the still's 24.0), so the hand-off would
-  pop. Next: a precomputed multiple-scattering lobe for the lock (dual scattering, Zinke 2008) after
+  pop. A single coin at one fibre event (survivors weigh at most 2) darkens it too: at the second
+  event 22.7 ms and 20.6, at the third 25.5 ms and 21.9 (that side's mean over nine unchanged runs:
+  22.3–22.9). Next: a precomputed multiple-scattering lobe for the lock (dual scattering, Zinke 2008) after
   the first fibre event, checked against the converged still's hair brightness before it ships.
 - **DLSS Ray Reconstruction at native input is most of a moving frame** — *Superseded 2026-10-28:*
   the user's saved input is Minimum (1920×1080 for 4K) and DLSS is 3.8 ms of the moving frame. *Measured
