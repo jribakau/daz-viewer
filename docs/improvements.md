@@ -241,7 +241,7 @@ first trial after a long still 260 ms (see the entry below).
   event 16 instead of 64: still 63.1 ms (32: 64.1), within the noise, not taken. Sobol against PCG:
   62.5 against 60.7 ms, under the 2 ms that would justify unrolling it. The bob's four strand
   groups were four BLASes overlapping through the whole lock: one BLAS for them is now Done
-  (renderer a300155).
+  (renderer a300155). After it (moving trace 23.6 ms, still frame 56.4): the walk's roulette from 16 or 32 again within the noise (56.2, 56.3); DLSS paths through hair ended at their second fibre event (`ptHairRouletteDlss` 0.06 from 2, timing only, it loses the lock's scattered light) take the moving trace to 18.6 ms and the frame from 29.7 to 24.6: the ceiling for a multiple-scattering tail there.
 - **DLSS Ray Reconstruction at native input is most of a moving frame** — *Superseded 2026-10-28:*
   the user's saved input is Minimum (1920×1080 for 4K) and DLSS is 3.8 ms of the moving frame. *Measured
   2026-10-24:* at 4K with `dlssInputSize` 2 (Max, the app's default `rtxDlssInput`; the log says
