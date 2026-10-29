@@ -264,8 +264,12 @@ first trial after a long still 260 ms (see the entry below).
   second hit on. *Checked 2026-10-24:* still so; the app doesn't send `ptTexGradScale`. *Measured
   2026-10-24* (`--quick --param ptTexGradScale=1.0`, before the volume-walk change): the moving
   trace 9.2 → 8.6 ms, the still's 19.9 → 18.9 ms a frame, 2.10 → 2.08 s to 64 samples: within
-  the run-to-run noise (about 10%). Not sent. A footprint from the second hit on, with the camera
-  ray kept sharp, is the version still worth trying; a global bias is not.
+  the run-to-run noise (about 10%). Not sent. *Tried 2026-10-29, not kept:* the footprint version
+  (the camera ray, mirrors, glass and corneas kept at mip 0; after a rough bounce the cone widened
+  by 0.1 rad × roughness and textures read at its footprint). 1TEST Camera 3, 2560×1440, 64
+  samples: 7.6 → 7.4 s, the same noise, the image 0.5% brighter (the bounce sees mip averages of
+  maps whose products are not linear). Not a texture-bound frame; worth again only on a scene that
+  is, with the brightness shift checked first.
 - **Opacity micromaps for hair and lashes** — M as a bake in the figure feed filling
   `rs::Submesh::micromap` (the residency already links micromaps), L as a GPU baker. The renderer
   reads `EXT_mesh_opacity_micromap` but nothing bakes one, so hair pays the full any-hit
