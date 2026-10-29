@@ -32,6 +32,13 @@ const HANDOFF_SPP = 32
  * of GPU, so a 128-sample still ran about 47 of them. */
 const DENOISE_SPP = 8
 
+/** The still's adaptive stop (ptAdaptiveThreshold) by the Render tab's still quality: the renderer's 0.09, and 0.13
+ * (test4: still 9.0 → 6.5 s, where OptiX smooths the skin's pores away). Exact turns the stop off. */
+const STILL_THRESHOLD = { fast: 0.13, balanced: 0.09, exact: 0.09 } as const
+
+/** The fibre event a moving view's path through hair ends at (ptHairCutDlss): the renderer's 3, or 0, never. */
+const MOVING_HAIR_CUT = { fast: 3, full: 0 } as const
+
 /** Whether the renderer runs the still on its own: an accumulation the denoiser takes over from DLSS. */
 function handsOff(s: Settings): boolean {
   return s.rtxRefine && s.rtxRefineMode !== 'dlss' && s.rtxDenoise
@@ -47,6 +54,10 @@ function rendering(s: Settings): Record<string, unknown> {
   return {
     // rtxMaxFrames is a cap in samples per pixel since the renderer counts its accumulation in samples (one a frame at 1 spp)
     ptMaxDepth: s.rtxMaxBounces,
+    ptMaxDepthDlss: s.rtxMovingBounces,
+    ptHairCutDlss: MOVING_HAIR_CUT[s.rtxMovingHair],
+    ptAdaptiveStop: s.rtxStillQuality !== 'exact',
+    ptAdaptiveThreshold: STILL_THRESHOLD[s.rtxStillQuality],
     ptMaxSamples: s.rtxMaxFrames,
     dlssInputSize: s.rtxDlssInput,
     dlssPreset: s.rtxDlssPreset,

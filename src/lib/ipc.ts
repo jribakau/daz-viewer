@@ -20,6 +20,12 @@ export interface Settings {
   lastTextureDir: string | null
   /** RTX renderer: bounce limit (ptMaxDepth). */
   rtxMaxBounces: number
+  /** RTX renderer: bounce limit while the view moves, when below rtxMaxBounces; 0 = the same (ptMaxDepthDlss). */
+  rtxMovingBounces: number
+  /** RTX renderer: hair while the view moves: paths end at their third fibre (fast) or go on through the lock (full). */
+  rtxMovingHair: 'fast' | 'full'
+  /** RTX renderer: when a still's pixels stop sampling: once converged, sooner (fast) or never early (exact). */
+  rtxStillQuality: 'fast' | 'balanced' | 'exact'
   /** RTX renderer: leave DLSS for accumulation + OptiX once the view is still. */
   rtxRefine: boolean
   /** RTX renderer: samples per pixel accumulated while refining (ptMaxSamples; one a frame at 1 spp). */
@@ -104,6 +110,9 @@ export const defaultSettings: Settings = {
   lastInstallDir: null,
   lastTextureDir: null,
   rtxMaxBounces: 8,
+  rtxMovingBounces: 0,
+  rtxMovingHair: 'fast',
+  rtxStillQuality: 'balanced',
   rtxRefine: true,
   rtxMaxFrames: 500,
   rtxRefineMode: 'accumulate',

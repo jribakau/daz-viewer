@@ -110,6 +110,21 @@
     { value: 'accumulate', label: 'Accumulation' },
     { value: 'dlss', label: 'DLSS, more samples' },
   ]
+  const MOVING_BOUNCES = [
+    { value: 0, label: 'Same as Max bounces' },
+    { value: 6, label: '6' },
+    { value: 4, label: '4' },
+    { value: 3, label: '3 (fastest)' },
+  ]
+  const MOVING_HAIR = [
+    { value: 'fast', label: 'Fast' },
+    { value: 'full', label: 'Full' },
+  ]
+  const STILL_QUALITY = [
+    { value: 'balanced', label: 'Balanced' },
+    { value: 'fast', label: 'Fast' },
+    { value: 'exact', label: 'Exact' },
+  ]
   const SKIN = [
     { value: 'measured', label: 'Measured' },
     { value: 'volume', label: 'Volume (Iray)' },
@@ -146,6 +161,20 @@
 
 <Section title="RTX" id="render.rtx" tip="Applies live. While you orbit or edit, DLSS builds each frame from one sample per pixel; once the view is still, refining converges it.">
   <Slider label="Max bounces" value={S.rtxMaxBounces} min={1} max={20} step={1} digits={0} oninput={(v) => rtxSet({ rtxMaxBounces: v })} />
+  <SelectField
+    label="Moving bounces"
+    title="Bounces while the view moves. Fewer is faster and loses a little of the light that bounces around a room or under the hair; the still always takes Max bounces"
+    value={S.rtxMovingBounces}
+    options={MOVING_BOUNCES}
+    onchange={(v) => rtxSet({ rtxMovingBounces: +v })}
+  />
+  <SelectField
+    label="Moving hair"
+    title="Hair while the view moves. Fast ends each path at its third hair fibre and stands in for the rest of the lock's light: about 5 ms a frame faster on a full head of hair, a little flatter. Full traces on through the lock. The still always traces the full hair"
+    value={S.rtxMovingHair}
+    options={MOVING_HAIR}
+    onchange={(v) => rtxSet({ rtxMovingHair: v as 'fast' | 'full' })}
+  />
   <Switch
     label="Refine when still"
     title="Once the view stops, accumulate samples into a converged image: with the denoiser the renderer takes over from DLSS the next frame and blends the denoised image in as the samples come; otherwise it leaves DLSS half a second later"
@@ -165,6 +194,13 @@
          that shader variant); it comes back when the loop is a runtime branch -->
     {#if S.rtxRefineMode !== 'dlss'}
       <SelectField label="Refine samples" title="Samples per pixel accumulated while refining, one a frame unless the adaptive sampler fits more into a frame" value={S.rtxMaxFrames} options={REFINE_FRAMES} onchange={(v) => rtxSet({ rtxMaxFrames: +v })} />
+      <SelectField
+        label="Still quality"
+        title="When a pixel of the still stops sampling. Balanced: once its noise is small for its brightness, about 30% sooner than Exact with the skin's pores kept. Fast: sooner again, about a quarter faster than Balanced, but the denoiser then smooths away fine detail such as pores. Exact: every pixel takes every sample"
+        value={S.rtxStillQuality}
+        options={STILL_QUALITY}
+        onchange={(v) => rtxSet({ rtxStillQuality: v as 'fast' | 'balanced' | 'exact' })}
+      />
       <Switch label="Denoise (OptiX)" title="NVIDIA OptiX denoiser on the refined image, every other sample per pixel and at the end, taking over from DLSS the frame after the view stops" checked={S.rtxDenoise} onchange={(on) => rtxSet({ rtxDenoise: on })} />
       {#if S.rtxDenoise}
         <Slider
