@@ -294,9 +294,10 @@ commit with the surfaces to look at.
     - the lowering emits the map.
   - Top Coat Enable; the Top Coat Weight and Roughness maps; PBRSkin's Top Coat Color and
     Reflectivity.
-  - The maps dropped on read channels: Dual Lobe Specular Weight, Reflectivity, Ratio, the two
-    Roughness Mults, Translucency Weight, Glossy Layered Weight, Glossy Reflectivity. In today's
-    two lobes they become map multipliers the cooker packs (M7 decides which).
+  - The maps dropped on read channels: Dual Lobe Specular Weight, Reflectivity, Ratio, Specular
+    Lobe 2 Roughness Mult, Translucency Weight, Glossy Layered Weight, Glossy Reflectivity (Dual
+    Lobe Specular Roughness Mult has no map in PBRSkin's graph). In today's two lobes they become
+    map multipliers the cooker packs (M7 decides which).
   - Glossy Color as `KHR_materials_specular` colour; Makeup Roughness Mult; Bump Enable.
   - Base Mixing:
     - Weighted reads Glossy Weight and Diffuse Weight. Iray mixes them without Fresnel, which
