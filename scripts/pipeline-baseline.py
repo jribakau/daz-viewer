@@ -98,7 +98,8 @@ SETTINGS_LOADED = {}
 
 def quality(s):
     return {"ptMaxDepth": s.get("rtxMaxBounces", 8), "ptMaxSamples": s.get("rtxMaxFrames", 500),
-            "dlssInputSize": s.get("rtxDlssInput", 1), "dlssPreset": s.get("rtxDlssPreset", 0)}
+            "dlssRrQuality": s.get("rtxDlssQuality", {0: 4, 1: 2, 2: 1}.get(s.get("rtxDlssInput"), 2)),
+            "dlssPreset": s.get("rtxDlssPreset", 0)}
 
 
 def enter_rtx(r, settings, raster):
@@ -386,7 +387,7 @@ def main():
     ap.add_argument("--param", action="append", default=[], metavar="NAME=JSON",
                     help="a renderer parameter sent after the app's (ptOptimalShader=true, ptTexGradScale=1), for an experiment")
     ap.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
-                    help="override a saved Render setting for this run (e.g. rtxDlssInput=1); the settings file is not touched")
+                    help="override a saved Render setting for this run (e.g. rtxDlssQuality=2); the settings file is not touched")
     ap.add_argument("--tag", default="", help="suffix for the output folder name")
     ap.add_argument("--tex-cache", default="", help="the texture cache folder texserve cooks into (default: the library's, assets/.cache/textures); a new folder measures a cold cache, then one as the cooker writes it now")
     ap.add_argument("--exe", default="", help="a renderer exe to measure instead of _bin/Release/vk_gltf_renderer.exe (a scratch link while the app holds the installed one); it is copied next to the installed one, where the DLLs and shaders are")
@@ -414,7 +415,7 @@ def main():
     scene = json.loads(SCENE.read_text(encoding="utf-8"))
     raster = scene["raster"]
     results = {"when": stamp, "size": size, "exe": {"path": str(EXE), "mtime": time.ctime(EXE.stat().st_mtime)},
-               "renderSettings": {k: settings.get(k) for k in ("rtxMaxBounces", "rtxMaxFrames", "rtxDlssInput", "rtxDlssPreset", "rtxRefine", "rtxRefineMode",
+               "renderSettings": {k: settings.get(k) for k in ("rtxMaxBounces", "rtxMaxFrames", "rtxDlssQuality", "rtxDlssPreset", "rtxRefine", "rtxRefineMode",
                                                                 "rtxDenoise", "rtxDenoiseBlend", "rtxStillSamples", "rtxSkinMode", "maxTextureSize", "subdivision")}}
     results["rendererCommit"] = subprocess.run(["git", "-C", str(REPO / "native" / "vk_gltf_renderer"), "log", "-1", "--format=%h %ci %s"], capture_output=True, text=True).stdout.strip()
     results["gpuBefore"] = gpu_memory_mb()

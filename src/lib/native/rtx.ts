@@ -65,7 +65,7 @@ function rendering(s: Settings): Record<string, unknown> {
     ptAdaptiveThreshold: STILL_THRESHOLD[s.rtxStillQuality],
     ptAdaptiveMin: STILL_MIN_SAMPLES[s.rtxStillQuality],
     ptMaxSamples: s.rtxMaxFrames,
-    dlssInputSize: s.rtxDlssInput,
+    dlssRrQuality: s.rtxDlssQuality,
     dlssPreset: s.rtxDlssPreset,
     dlssEnable: true,
     ptSamples: 1,

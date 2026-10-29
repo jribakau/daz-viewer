@@ -84,10 +84,13 @@
 
   // choices rather than sliders: a long linear slider is too easy to drop to its minimum
   const REFINE_FRAMES = [64, 128, 256, 500, 1000, 2000, 4000].map((n) => ({ value: n, label: String(n) }))
-  const DLSS_INPUT = [
-    { value: 2, label: 'Full resolution' },
-    { value: 1, label: 'Optimal (faster)' },
-    { value: 0, label: 'Minimum (fastest)' },
+  // DLSS's modes, by the share of the view's width and height traced (Dlss::Quality)
+  const DLSS_QUALITY = [
+    { value: 1, label: 'DLAA (100%)' },
+    { value: 2, label: 'Quality (67%)' },
+    { value: 3, label: 'Balanced (58%)' },
+    { value: 4, label: 'Performance (50%)' },
+    { value: 5, label: 'Ultra Performance (33%)' },
   ]
   const DLSS_PRESET = [
     { value: 3, label: 'F (RR2, newest)' },
@@ -216,7 +219,7 @@
       {/if}
     {/if}
   {/if}
-  <SelectField label="DLSS input" title="Resolution DLSS Ray Reconstruction traces at while the view moves" value={S.rtxDlssInput} options={DLSS_INPUT} onchange={(v) => rtxSet({ rtxDlssInput: +v })} />
+  <SelectField label="DLSS mode" title="DLSS Ray Reconstruction's mode while the view moves: the share of the view's resolution it traces before upscaling" value={S.rtxDlssQuality} options={DLSS_QUALITY} onchange={(v) => rtxSet({ rtxDlssQuality: +v })} />
   <SelectField label="DLSS preset" title="Ray Reconstruction network. The transformer presets resolve hair, pores and specular detail better than the default network" value={S.rtxDlssPreset} options={DLSS_PRESET} onchange={(v) => rtxSet({ rtxDlssPreset: +v })} />
   <SelectField
     label="Skin"

@@ -38,8 +38,8 @@ export interface Settings {
   rtxDenoise: boolean
   /** RTX renderer: share of the raw accumulation mixed back into the denoised image by the last refine frame (optixBlendMax). */
   rtxDenoiseBlend: number
-  /** RTX renderer: DLSS input resolution, 0 = minimum, 1 = NGX optimal, 2 = full. */
-  rtxDlssInput: number
+  /** RTX renderer: DLSS Ray Reconstruction mode, which sets its input resolution: 1 = DLAA (full), 2 = Quality, 3 = Balanced, 4 = Performance, 5 = Ultra Performance. */
+  rtxDlssQuality: number
   /** RTX renderer: DLSS Ray Reconstruction network, 0 = NGX default, 1 = preset D (transformer), 2 = preset E (latest transformer). */
   rtxDlssPreset: number
   /** RTX renderer: frame size cap in megapixels, 0 = the viewport's full device resolution. */
@@ -89,7 +89,7 @@ export interface Settings {
   folded: string[]
 }
 
-export const SETTINGS_VERSION = 7
+export const SETTINGS_VERSION = 8
 
 /** How many recent colours the pickers keep. */
 export const RECENT_COLORS = 12
@@ -119,7 +119,7 @@ export const defaultSettings: Settings = {
   rtxStillSamples: 4,
   rtxDenoise: true,
   rtxDenoiseBlend: 0.4,
-  rtxDlssInput: 2,
+  rtxDlssQuality: 1,
   rtxDlssPreset: 2,
   rtxMaxPixels: 8.3,
   rtxSkinMode: 'measured',
@@ -146,6 +146,9 @@ export const defaultSettings: Settings = {
   folded: [],
 }
 
+/** The old DLSS input sizes (minimum, optimal, full) as the DLSS modes NGX sizes the same: Performance, Quality, DLAA. */
+const DLSS_INPUT_TO_QUALITY: Record<number, number> = { 0: 4, 1: 2, 2: 1 }
+
 /**
  * Stored settings over the defaults; nested groups merge field by field, so new fields get
  * defaults. A stored file saves every field, so a default that changes for everyone reaches
@@ -155,7 +158,8 @@ export const defaultSettings: Settings = {
  * `compressInstalls`, which a missing field already defaults to. Version 6 makes measured skin
  * the RTX default: a file still on the Iray volume moves to it. Version 7 makes figures on the GPU
  * the default (docs/gpu-figures-plan.md F5): a file saved with the switch off, its old default,
- * turns it on.
+ * turns it on. Version 8 names the DLSS input by DLSS's modes (`rtxDlssQuality`): the old
+ * `rtxDlssInput` (0 minimum, 1 optimal, 2 full) moves to the mode with the same size.
  */
 export function withDefaults(stored: Partial<Settings>): Settings {
   const d = defaultSettings
@@ -165,8 +169,9 @@ export function withDefaults(stored: Partial<Settings>): Settings {
   if (version === 3 && stored.rtxSkinMode === 'thin') migrated.rtxSkinMode = d.rtxSkinMode
   if (version < 6 && (stored.rtxSkinMode === 'volume' || migrated.rtxSkinMode === 'volume')) migrated.rtxSkinMode = d.rtxSkinMode
   if (version < 7) migrated.figureGpuRefine = d.figureGpuRefine
-  // the old exposure field moved into the lighting (storedLighting): it is not saved again
-  const { exposure: _exposure, ...kept } = stored as Partial<Settings> & { exposure?: unknown }
+  // the old fields are not saved again: exposure moved into the lighting (storedLighting), the DLSS input into its mode
+  const { exposure: _exposure, rtxDlssInput, ...kept } = stored as Partial<Settings> & { exposure?: unknown; rtxDlssInput?: unknown }
+  if (version < 8 && typeof rtxDlssInput === 'number') migrated.rtxDlssQuality = DLSS_INPUT_TO_QUALITY[rtxDlssInput] ?? d.rtxDlssQuality
   return {
     ...d,
     ...kept,

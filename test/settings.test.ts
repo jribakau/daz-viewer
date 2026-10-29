@@ -61,6 +61,17 @@ describe('stored settings', () => {
     expect(withDefaults({}).figureDazOrder).toBe(false)
   })
 
+  it("moves the old DLSS input size to the DLSS mode of the same size, and doesn't save the old field", () => {
+    type Old = Parameters<typeof withDefaults>[0] & { rtxDlssInput?: number }
+    const from = (rtxDlssInput: number) => withDefaults({ settingsVersion: 7, rtxDlssInput } as Old)
+    expect(from(2).rtxDlssQuality).toBe(1)
+    expect(from(1).rtxDlssQuality).toBe(2)
+    expect(from(0).rtxDlssQuality).toBe(4)
+    expect('rtxDlssInput' in from(1)).toBe(false)
+    expect(withDefaults({}).rtxDlssQuality).toBe(1)
+    expect(withDefaults({ settingsVersion: 8, rtxDlssQuality: 3 }).rtxDlssQuality).toBe(3)
+  })
+
   it("remembers the folder a garment's map was picked from, or none", () => {
     expect(defaultSettings.lastTextureDir).toBeNull()
     expect(withDefaults({}).lastTextureDir).toBeNull()
