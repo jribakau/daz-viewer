@@ -71,7 +71,7 @@
         cx={e.x}
         cy={e.y}
         r={e.positive ? 0.2 : 0.14}
-        fill={e.positive ? e.color : 'rgb(20 22 26 / 0.8)'}
+        fill={e.positive ? e.color : 'rgb(20 20 20 / 0.8)'}
         stroke={e.color}
         stroke-width={e.positive ? 0 : 0.05}
         opacity={e.z < -0.2 ? 0.6 : 1}
@@ -94,12 +94,12 @@
   }
 
   .bg {
-    fill: rgb(20 22 26 / 0.35);
+    fill: rgb(20 20 20 / 0.35);
     transition: fill 0.15s;
   }
 
   .gizmo:hover .bg {
-    fill: rgb(20 22 26 / 0.7);
+    fill: rgb(20 20 20 / 0.7);
   }
 
   .end {
@@ -115,7 +115,7 @@
   text {
     font-size: 0.22px;
     font-weight: 700;
-    fill: #0b0d0f;
+    fill: #0d0d0d;
     text-anchor: middle;
     pointer-events: none;
   }

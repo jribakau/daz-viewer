@@ -220,7 +220,7 @@
   .sticky {
     position: sticky;
     top: 0;
-    background: rgb(21 24 28 / 0.94);
+    background: color-mix(in srgb, var(--panel) 94%, transparent);
     backdrop-filter: blur(8px);
     z-index: 2;
   }
@@ -280,10 +280,8 @@
 
   .vrow h3 {
     margin: 0 0 0 6px;
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 600;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    color: var(--muted);
+    color: var(--text);
   }
 </style>

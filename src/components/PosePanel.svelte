@@ -220,7 +220,7 @@
   .sticky {
     position: sticky;
     top: 0;
-    background: rgb(21 24 28 / 0.94);
+    background: color-mix(in srgb, var(--panel) 94%, transparent);
     backdrop-filter: blur(8px);
     z-index: 2;
   }

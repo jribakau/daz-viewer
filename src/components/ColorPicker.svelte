@@ -469,7 +469,7 @@
   }
 
   .well:hover:not(:disabled) {
-    border-color: #6b7482;
+    border-color: var(--line-hover);
     background-image: linear-gradient(rgb(255 255 255 / 0.06), rgb(255 255 255 / 0.06));
   }
 
@@ -701,10 +701,8 @@
   }
 
   .caption {
-    font-size: 10px;
+    font-size: 11px;
     font-weight: 600;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
     color: var(--muted);
   }
 

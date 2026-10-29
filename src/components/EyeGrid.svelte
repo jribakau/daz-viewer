@@ -139,10 +139,8 @@
     z-index: 1;
     margin: 6px 0 2px;
     padding: 3px 2px;
-    font-size: 10px;
+    font-size: 11px;
     font-weight: 600;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
     color: var(--muted);
     background: var(--bg);
     overflow: hidden;
@@ -177,7 +175,7 @@
   }
 
   .tile.on {
-    background: rgb(77 163 255 / 0.12);
+    background: var(--accent-soft);
     border-color: var(--accent-2);
   }
 

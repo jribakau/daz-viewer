@@ -136,7 +136,7 @@
     align-items: center;
     gap: 10px;
     padding: 0 14px;
-    border-bottom: 1px solid var(--line-2);
+    border-bottom: 1px solid var(--line);
     color: var(--muted);
   }
 
@@ -161,10 +161,8 @@
 
   .group {
     padding: 10px 10px 4px;
-    font-size: 10.5px;
+    font-size: 12px;
     font-weight: 600;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
     color: var(--muted);
   }
 
@@ -187,7 +185,7 @@
   }
 
   [role='option'].on {
-    background: var(--accent-soft);
+    background: var(--raised);
   }
 
   [role='option'].off {
@@ -231,7 +229,7 @@
     justify-content: space-between;
     gap: 12px;
     padding: 8px 14px;
-    border-top: 1px solid var(--line-2);
+    border-top: 1px solid var(--line);
     font-size: 11px;
   }
 

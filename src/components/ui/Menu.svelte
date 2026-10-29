@@ -154,17 +154,9 @@
 
   [role='menuitem']:hover:not(:disabled),
   [role='menuitem']:focus-visible {
-    background: var(--accent-2);
+    background: var(--raised);
     border-color: transparent;
-    color: white;
     outline: none;
-  }
-
-  [role='menuitem']:hover:not(:disabled) kbd,
-  [role='menuitem']:focus-visible kbd {
-    color: rgb(255 255 255 / 0.85);
-    background: transparent;
-    border-color: rgb(255 255 255 / 0.3);
   }
 
   .ic {
@@ -180,7 +172,7 @@
 
   hr {
     border: none;
-    border-top: 1px solid var(--line-2);
+    border-top: 1px solid var(--line);
     margin: 4px 6px;
   }
 </style>

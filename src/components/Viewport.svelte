@@ -8,7 +8,7 @@
   import { getCurrentWebview } from '@tauri-apps/api/webview'
   import { native } from '../lib/state/native.svelte'
   import { app } from '../lib/state/app.svelte'
-  import { discoverSamples, loadDroppedPaths, openDialog } from '../lib/actions'
+  import { discoverSamples, loadDroppedPaths } from '../lib/actions'
   import Icon from './ui/Icon.svelte'
   import { gizmoActive } from '../lib/commands.svelte'
   import ViewGizmo from './ViewGizmo.svelte'
@@ -22,7 +22,6 @@
 
   let el = $state<HTMLDivElement | null>(null)
   let dragging = $state(false)
-  const hasScene = $derived(native.props.length > 0)
   const cameras = $derived(native.props.filter((p) => p.kind === 'camera'))
   const viewCamera = $derived(native.viewCamera)
   // the gizmo moves props everywhere but in the Pose, Material and Clothes tabs
@@ -326,7 +325,7 @@
   {#if native.base && app.settings.view.stats}
     <StatsOverlay {presenting} />
   {/if}
-  {#if native.base && hasScene}
+  {#if native.base}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="overlay" onpointerdown={(e) => e.stopPropagation()} ondblclick={(e) => e.stopPropagation()}>
       <div class="bar">
@@ -380,21 +379,6 @@
         <p class="muted">It speaks protocol {native.protocol}; the app needs {PROTOCOL}. Close the app, run <b>pnpm renderer:build</b> and start it again.</p>
       </div>
     </div>
-  {:else if native.base && !hasScene && !loading && !app.busy}
-    <div class="center">
-      <!-- svelte-ignore a11y_no_static_element_interactions -->
-      <div class="card welcome" onpointerdown={(e) => e.stopPropagation()} ondblclick={(e) => e.stopPropagation()}>
-        <span class="card-icon"><Icon name="figure" size={24} /></span>
-        <p class="title">Start with a figure or a model</p>
-        <p class="muted">Drop files anywhere on the window, or</p>
-        <div class="row actions">
-          <button class="primary" onclick={() => void openDialog()}><Icon name="folder" size={15} />Open…</button>
-          <button onclick={() => app.openLibrary()}><Icon name="library" size={15} />Library</button>
-        </div>
-        <p class="formats">DAZ .duf · glTF / GLB · OBJ · HDR / EXR · .fvscene</p>
-        <p class="formats"><kbd>Ctrl</kbd> <kbd>K</kbd> finds any command</p>
-      </div>
-    </div>
   {/if}
   {#if dragging}
     <div class="drop"><Icon name="download" size={28} /><span>Drop to open</span></div>
@@ -418,7 +402,7 @@
     width: 100%;
     height: 100%;
     overflow: hidden;
-    background: radial-gradient(ellipse at 50% 40%, #171a1f, #0b0c0f 75%);
+    background: radial-gradient(ellipse at 50% 40%, #1e1e1e, #101010 75%);
     touch-action: none;
     cursor: grab;
   }
@@ -461,7 +445,6 @@
     background: var(--glass);
     border: 1px solid var(--glass-line);
     border-radius: calc(var(--radius) + 3px);
-    box-shadow: var(--shadow-1);
     backdrop-filter: blur(10px);
   }
 
@@ -481,15 +464,13 @@
   }
 
   .cam:hover:not(:disabled) {
-    background-color: rgb(255 255 255 / 0.06);
+    background-color: rgb(255 255 255 / 0.07);
     border-color: transparent;
   }
 
+  /* a gap between the bar's groups, not a rule */
   .div {
-    width: 1px;
-    height: 16px;
-    margin: 0 3px;
-    background: var(--glass-line);
+    width: 6px;
   }
 
   .bar button {
@@ -500,13 +481,12 @@
 
   .bar button:hover:not(:disabled) {
     background: rgb(255 255 255 / 0.08);
-    border-color: transparent;
     color: var(--text);
   }
 
   .bar button.on {
-    background: var(--accent-2);
-    color: white;
+    background: rgb(255 255 255 / 0.12);
+    color: var(--accent);
   }
 
   .phase {
@@ -566,7 +546,7 @@
     }
   }
 
-  /* ---- the middle: the welcome, the renderer that needs a rebuild */
+  /* ---- the middle: the renderer that needs a rebuild */
 
   .center {
     position: absolute;
@@ -583,17 +563,12 @@
     max-width: 380px;
     padding: 26px 30px 22px;
     text-align: center;
-    background: rgb(21 24 28 / 0.82);
+    background: var(--glass);
     border: 1px solid var(--glass-line);
     border-radius: 14px;
     box-shadow: var(--shadow-2);
     backdrop-filter: blur(12px);
     animation: rise-in 0.25s var(--ease);
-  }
-
-  .welcome {
-    pointer-events: auto;
-    cursor: default;
   }
 
   .card p {
@@ -613,27 +588,12 @@
 
   .card-icon.warn {
     color: var(--warn);
-    background: rgb(224 163 71 / 0.12);
+    background: color-mix(in srgb, var(--warn) 12%, transparent);
   }
 
   .title {
     font-size: 15px;
     font-weight: 600;
-  }
-
-  .actions {
-    justify-content: center;
-    margin: 12px 0 10px;
-  }
-
-  .formats {
-    font-size: 11px;
-    color: var(--muted);
-  }
-
-  .formats kbd {
-    font-size: 10px;
-    line-height: 15px;
   }
 
   /* ---- a drag over the window, and the status at the bottom left */
@@ -647,7 +607,7 @@
     gap: 10px;
     border: 2px dashed var(--accent);
     border-radius: 14px;
-    background: rgb(90 169 255 / 0.08);
+    background: color-mix(in srgb, var(--accent) 8%, transparent);
     color: var(--text);
     font-size: 15px;
     font-weight: 500;
@@ -672,14 +632,13 @@
     backdrop-filter: blur(10px);
     color: var(--text);
     font-size: 12px;
-    box-shadow: var(--shadow-1);
   }
 
   .msg.error {
     align-items: flex-start;
     max-width: 70%;
     color: var(--text);
-    border-color: rgb(229 97 106 / 0.4);
+    border-color: color-mix(in srgb, var(--error) 40%, transparent);
     /* the renderer's log path, to copy */
     user-select: text;
   }

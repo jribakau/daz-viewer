@@ -39,7 +39,6 @@
     gap: 8px;
     padding: 8px 14px;
     background: var(--panel-2);
-    border-bottom: 1px solid var(--line);
     font-size: 12px;
   }
 

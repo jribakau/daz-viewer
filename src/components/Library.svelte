@@ -645,7 +645,7 @@
   .src:hover:not(:disabled) { background: var(--panel-2); border-color: transparent; }
   .src.on { background: var(--accent-soft); border-color: transparent; box-shadow: inset 2px 0 0 var(--accent); }
   .sname { flex: 1; }
-  .group { font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; padding: 8px 8px 2px; }
+  .group { font-size: 11px; font-weight: 600; padding: 8px 8px 2px; }
   .count { font-size: 11px; font-variant-numeric: tabular-nums; }
 
   section {

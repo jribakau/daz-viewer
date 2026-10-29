@@ -22,6 +22,7 @@ use windows::Win32::Foundation::{CloseHandle, DuplicateHandle, DUPLICATE_SAME_AC
 use windows::Win32::Graphics::DirectComposition::{
     DCompositionCreateDevice3, DCompositionCreateSurfaceHandle, IDCompositionDesktopDevice, IDCompositionTarget, IDCompositionVisual2,
 };
+use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DWM_WINDOW_CORNER_PREFERENCE};
 use windows::Win32::System::Threading::GetCurrentProcess;
 
 use crate::native::Native;
@@ -58,13 +59,31 @@ pub struct ViewportStatus {
     reason: Option<String>,
 }
 
-/// Called from `setup` (the main thread): the transparent webview and the composition tree.
+/// Called from `setup` (the main thread): the window's frame, the transparent webview and the
+/// composition tree.
 pub fn setup(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        frame(&window);
+    }
     let reason = if wanted() { build(app).err() } else { Some("FIGURE_VIEWER_STREAM=1".into()) };
     if let Some(r) = &reason {
         eprintln!("[viewport] native presentation unavailable: {r}");
     }
     app.manage(Viewport { unavailable: Mutex::new(reason) });
+}
+
+/// The window has no system title bar (tauri.conf.json): the page's toolbar is one. Windows 11 still
+/// draws its edge, in the accent colour when the user has title bars coloured, and leaves the corners
+/// square; this rounds them and makes the edge a grey of the page's own (src/app.css). Ignored
+/// before Windows 11, where neither attribute exists.
+fn frame(window: &tauri::WebviewWindow) {
+    let Ok(hwnd) = window.hwnd() else { return };
+    // COLORREF is 0x00BBGGRR: #2a2a2a
+    let edge: u32 = 0x002a_2a2a;
+    unsafe {
+        let _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, (&DWMWCP_ROUND as *const DWM_WINDOW_CORNER_PREFERENCE).cast(), size_of::<DWM_WINDOW_CORNER_PREFERENCE>() as u32);
+        let _ = DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, (&edge as *const u32).cast(), size_of::<u32>() as u32);
+    }
 }
 
 fn build(app: &AppHandle) -> Result<(), String> {
@@ -81,7 +100,7 @@ fn build(app: &AppHandle) -> Result<(), String> {
     }
     // the window keeps its colour (alpha is ignored there); the webview's alpha 0 lets the page be
     // transparent, which it is only over the viewport and only once a renderer presents
-    window.set_background_color(Some(tauri::window::Color(0x0e, 0x10, 0x13, 0))).map_err(|e| e.to_string())?;
+    window.set_background_color(Some(tauri::window::Color(0x14, 0x14, 0x14, 0))).map_err(|e| e.to_string())?;
     Ok(())
 }
 

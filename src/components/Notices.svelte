@@ -32,8 +32,8 @@
     align-items: flex-start;
     gap: 9px;
     padding: 8px 6px 8px 11px;
-    background: rgb(28 32 37 / 0.94);
-    border: 1px solid var(--line-2);
+    background: color-mix(in srgb, var(--panel-2) 94%, transparent);
+    border: 1px solid var(--line);
     border-radius: var(--radius-lg);
     box-shadow: var(--shadow-2);
     backdrop-filter: blur(10px);
@@ -51,7 +51,7 @@
   }
 
   .error {
-    border-color: rgb(229 97 106 / 0.45);
+    border-color: color-mix(in srgb, var(--error) 45%, transparent);
   }
 
   .error .ic {

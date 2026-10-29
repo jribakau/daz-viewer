@@ -3,42 +3,50 @@
  * own layout in <style>; colours, radii, heights and shadows come from here so every panel reads alike.
  */
 :root {
-  /* surfaces, back to front */
-  --bg: #0e1013;
-  --panel: #15181c;
-  --panel-2: #1c2025;
-  --panel-3: #242930;
-  --line: #252a31;
-  --line-2: #333a44;
+  /* surfaces, back to front: neutral greys, no tint */
+  --bg: #141414;
+  --panel: #1b1b1b;
+  --panel-2: #232323;
+  --panel-3: #2c2c2c;
+  /* a choice that is on, among choices that are off: a step up from --panel-3, not the accent */
+  --raised: #3a3a3a;
+  --line: #262626;
+  --line-2: #333333;
+  /* a control's edge under the pointer */
+  --line-hover: #4a4a4a;
   /* text */
-  --text: #e2e5ea;
-  --muted: #8b939f;
+  --text: #e8e8e8;
+  --muted: #9a9a9a;
   /* icons and rules only: about 3:1 on the panels, too faint for text (text uses --muted) */
-  --faint: #5d6570;
-  /* accent: the selection, a choice that is on, focus */
-  --accent: #5aa9ff;
-  /* white text on it passes WCAG AA (about 4.9:1) */
-  --accent-2: #2a72c4;
-  --accent-soft: rgb(90 169 255 / 0.14);
-  --accent-line: rgb(90 169 255 / 0.45);
+  --faint: #666666;
+  /* accent, kept for few things so it stands out: the selection, focus, the primary action, a
+     filled track. Hover and a choice that is on stay grey. About 4.7:1 on the panels, so it can be text */
+  --accent: #ff2a45;
+  /* filled under white text: passes WCAG AA (about 5:1) */
+  --accent-2: #d91a34;
+  --accent-soft: rgb(255 42 69 / 0.14);
+  /* the accent as text on --accent-soft, a little lighter so it keeps AA (about 4.9:1) */
+  --accent-text: #ff5468;
+  --accent-line: rgb(255 42 69 / 0.5);
   --warn: #e0a347;
-  --error: #e5616a;
+  /* orange of a red, so a fault doesn't read as the accent */
+  --error: #ff7a50;
   --ok: #57c27a;
-  /* the kinds of prop, wherever they are marked */
-  --kind-figure: #c58cff;
-  --kind-model: #5aa9ff;
-  --kind-camera: #57c27a;
-  --kind-light: #e0a347;
+  /* the kinds of prop, wherever they are marked: the icon tells them apart, so they share one grey */
+  --kind-figure: var(--muted);
+  --kind-model: var(--muted);
+  --kind-camera: var(--muted);
+  --kind-light: var(--muted);
   /* shape */
   --radius-sm: 4px;
   --radius: 6px;
   --radius-lg: 10px;
   --control-h: 26px;
-  --shadow-1: 0 1px 2px rgb(0 0 0 / 0.3), 0 4px 12px rgb(0 0 0 / 0.25);
-  --shadow-2: 0 2px 6px rgb(0 0 0 / 0.35), 0 18px 48px rgb(0 0 0 / 0.5);
+  --shadow-1: 0 2px 8px rgb(0 0 0 / 0.25);
+  --shadow-2: 0 12px 36px rgb(0 0 0 / 0.5);
   /* glass over the viewport's image */
-  --glass: rgb(17 19 23 / 0.78);
-  --glass-line: rgb(255 255 255 / 0.08);
+  --glass: rgb(20 20 20 / 0.78);
+  --glass-line: rgb(255 255 255 / 0.07);
   --ease: cubic-bezier(0.2, 0, 0, 1);
   --mono: ui-monospace, 'Cascadia Mono', Consolas, monospace;
   color-scheme: dark;
@@ -73,7 +81,7 @@ html.native-present #app {
 }
 
 html.native-present {
-  --glass: rgb(17 19 23 / 0.94);
+  --glass: rgb(20 20 20 / 0.94);
 }
 
 /* the type and text colour again on body, where controls inherit them: a host page's own reset
@@ -98,11 +106,12 @@ input {
 /* ---- buttons */
 
 /* 26 px tall from its padding and one line of text (--control-h), so a compact button that sets
-   its own padding or height (a swatch, a chip) stays as small as it says */
+   its own padding or height (a swatch, a chip) stays as small as it says. A fill, no outline: the
+   border is there (transparent) so a button that draws one keeps its size */
 button {
   padding: 3px 10px;
-  background: var(--panel-2);
-  border: 1px solid var(--line-2);
+  background: var(--panel-3);
+  border: 1px solid transparent;
   border-radius: var(--radius);
   cursor: pointer;
   white-space: nowrap;
@@ -113,12 +122,11 @@ button {
 }
 
 button:hover:not(:disabled) {
-  background: var(--panel-3);
-  border-color: #414955;
+  background: var(--raised);
 }
 
 button:active:not(:disabled) {
-  background: #2b313a;
+  background: var(--panel-2);
 }
 
 button:disabled {
@@ -126,15 +134,20 @@ button:disabled {
   cursor: default;
 }
 
+/* tonal: the accent in its text on a tint of it, filled only under the pointer, so the one action
+   that matters most is marked without a block of red */
 button.primary {
-  background: var(--accent-2);
-  border-color: var(--accent-2);
-  color: white;
+  background: var(--accent-soft);
+  color: var(--accent-text);
 }
 
 button.primary:hover:not(:disabled) {
-  background: #3381d6;
-  border-color: #3381d6;
+  background: var(--accent-2);
+  color: white;
+}
+
+button.primary:active:not(:disabled) {
+  background: color-mix(in srgb, var(--accent-2) 85%, black);
 }
 
 button.ghost {
@@ -144,7 +157,6 @@ button.ghost {
 
 button.ghost:hover:not(:disabled) {
   background: var(--panel-3);
-  border-color: transparent;
 }
 
 /* an icon and its label side by side; a button of text alone stays a block, so it can align left and ellipsize */
@@ -192,7 +204,7 @@ input[type='number'],
 input[type='search'] {
   min-height: var(--control-h);
   background: var(--bg);
-  border: 1px solid var(--line-2);
+  border: 1px solid transparent;
   border-radius: var(--radius);
   padding: 3px 7px;
   min-width: 0;
@@ -202,7 +214,7 @@ input[type='search'] {
 select:hover:not(:disabled),
 input[type='text']:hover:not(:disabled),
 input[type='search']:hover:not(:disabled) {
-  border-color: #414955;
+  border-color: var(--line-hover);
 }
 
 select:focus,
@@ -216,7 +228,7 @@ input[type='search']:focus {
 select {
   appearance: none;
   padding-right: 24px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 24 24' fill='none' stroke='%238b939f' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 24 24' fill='none' stroke='%239a9a9a' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
   background-position: right 8px center;
   text-overflow: ellipsis;
@@ -235,7 +247,7 @@ optgroup {
 
 input[type='search'] {
   padding-left: 26px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='13' height='13' viewBox='0 0 24 24' fill='none' stroke='%238b939f' stroke-width='2.2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.5-3.5'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='13' height='13' viewBox='0 0 24 24' fill='none' stroke='%239a9a9a' stroke-width='2.2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.5-3.5'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
   background-position: 8px center;
 }
@@ -278,7 +290,7 @@ input[type='range']::-webkit-slider-thumb {
   height: 12px;
   margin-top: -4px;
   border-radius: 50%;
-  background: #e8ecf1;
+  background: #e8e8e8;
   border: none;
   box-shadow: 0 0 0 1px rgb(0 0 0 / 0.35), 0 1px 3px rgb(0 0 0 / 0.4);
   transition: transform 0.12s var(--ease);
@@ -313,7 +325,7 @@ input[type='range']::-moz-range-thumb {
   height: 12px;
   border: none;
   border-radius: 50%;
-  background: #e8ecf1;
+  background: #e8e8e8;
 }
 
 input[type='range']:disabled {
@@ -342,7 +354,7 @@ input[type='checkbox'].switch::after {
   width: 12px;
   height: 12px;
   border-radius: 50%;
-  background: #cfd5dd;
+  background: #d0d0d0;
   box-shadow: 0 1px 2px rgb(0 0 0 / 0.4);
   transition: transform 0.15s var(--ease), background-color 0.15s var(--ease);
 }
@@ -368,9 +380,7 @@ kbd {
   font: 500 11px/17px var(--mono);
   text-align: center;
   color: var(--muted);
-  background: var(--panel-2);
-  border: 1px solid var(--line-2);
-  border-bottom-width: 2px;
+  background: var(--panel-3);
   border-radius: var(--radius-sm);
   white-space: nowrap;
 }
@@ -427,10 +437,9 @@ kbd {
   white-space: nowrap;
 }
 
-/* A panel's group of controls (Section.svelte draws its heading). */
+/* A panel's group of controls (Section.svelte draws its heading). Space sets the groups apart, not a rule */
 .section {
-  padding: 10px 14px 12px;
-  border-bottom: 1px solid var(--line);
+  padding: 12px 14px 14px;
 }
 
 .section h3 {
@@ -438,11 +447,9 @@ kbd {
   align-items: center;
   gap: 6px;
   margin: 0 0 8px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--muted);
+  color: var(--text);
 }
 
 .empty {
@@ -456,12 +463,10 @@ kbd {
 .tally {
   display: inline-block;
   min-width: 16px;
-  padding: 0 5px;
-  border-radius: 8px;
-  background: var(--panel-3);
+  padding: 0 2px;
   color: var(--muted);
-  font-size: 10px;
-  font-weight: 600;
+  font-size: 11px;
+  font-weight: 500;
   line-height: 15px;
   letter-spacing: 0;
   text-align: center;
@@ -488,14 +493,14 @@ kbd {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #2c323b;
+  background: #2e2e2e;
   border-radius: 5px;
   border: 3px solid transparent;
   background-clip: padding-box;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background-color: #3a414c;
+  background-color: #444444;
 }
 
 /* joined buttons, one of them on: the renderer, the gizmo mode, the display mode */
@@ -504,7 +509,6 @@ kbd {
   padding: 2px;
   gap: 2px;
   background: var(--bg);
-  border: 1px solid var(--line);
   border-radius: calc(var(--radius) + 2px);
 }
 
@@ -541,19 +545,19 @@ button.chip {
   font-size: 12px;
 }
 
-/* a choice that is on looks the same everywhere */
+/* a choice that is on looks the same everywhere: raised and bright, so a row of them isn't a row of accent */
 .seg > button.on,
 .chips > button.on,
 button.chip.on {
-  background: var(--accent-2);
-  border-color: var(--accent-2);
-  color: white;
+  background: var(--raised);
+  border-color: transparent;
+  color: var(--text);
 }
 
 /* a floating surface: menus, popovers */
 .popover {
   background: var(--panel-2);
-  border: 1px solid var(--line-2);
+  border: 1px solid var(--line);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-2);
 }

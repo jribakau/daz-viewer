@@ -102,7 +102,6 @@
     grid-template-columns: minmax(0, 1fr) var(--rail);
     min-height: 0;
     background: var(--panel);
-    border-left: 1px solid var(--line);
   }
 
   .panel {
@@ -117,14 +116,13 @@
     gap: 2px;
     padding: 6px 4px;
     background: var(--bg);
-    border-left: 1px solid var(--line);
     overflow-y: auto;
   }
 
   hr {
     width: 60%;
     border: none;
-    border-top: 1px solid var(--line-2);
+    border-top: 1px solid var(--line);
     margin: 6px auto;
   }
 
@@ -148,25 +146,14 @@
     color: var(--text);
   }
 
+  /* the tab in use: raised, its icon in the accent */
   .tab.on {
-    background: var(--accent-soft);
+    background: var(--panel-3);
     color: var(--text);
   }
 
   .tab.on :global(.icon) {
     color: var(--accent);
-  }
-
-  /* the tab in use, marked at the panel's edge */
-  .tab.on::before {
-    content: '';
-    position: absolute;
-    left: -4px;
-    top: 12px;
-    bottom: 12px;
-    width: 2px;
-    border-radius: 0 2px 2px 0;
-    background: var(--accent);
   }
 
   .tab-label {
@@ -181,8 +168,6 @@
     right: 3px;
     min-width: 15px;
     padding: 0 4px;
-    border-radius: 7px;
-    background: var(--panel-3);
     color: var(--muted);
     font-size: 9px;
     font-weight: 600;
@@ -191,7 +176,6 @@
   }
 
   .tab.on .count {
-    background: var(--accent-2);
-    color: white;
+    color: var(--text);
   }
 </style>
