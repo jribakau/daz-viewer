@@ -343,7 +343,7 @@ the environment in proportion to an estimate at the shading point (`shaders/ligh
   heuristic.
 - **Deviations:** 10% of the pick spread evenly over the candidates, for lights the estimate
   underrates (occluded, or seen in a glossy lobe); the emissive triangles keep a fixed share (a half
-  beside one other kind, a third beside both); uniform above 16 lights.
+  beside one other kind, a third beside both); uniform above 64 lights (16 until 2026-10-29).
 
 Measured headless (a sphere on a floor, physical sky with sun, a point fill; the same exe with the
 old and the new shaders): 2048-sample means agree within 0.1%, with the shadow catcher too, and the
