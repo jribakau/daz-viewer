@@ -6,7 +6,7 @@ every structural edit (a wear, a new lamp, a reparent) runs `fv::composer::compo
 and `GltfRenderer::loadModel` over the result, which waits for the GPU to go idle and rebuilds every
 buffer, texture binding and ray-tracing structure.
 
-**Status 2026-10-28: done in code, P0 through P7.** FV sessions run on the retained scene only; the
+**Status 2026-10-28: done in code, P0 through P7.** FV sessions run on the retained scene only (the renderer's `fv-native`); the
 legacy backend's FV paths are deleted. Open: the by-eye checks of P3a–P6 (the owner's), P3a2's
 variant-hitch measurement, and the questions P2 left for later. Each phase's status is in its
 section.

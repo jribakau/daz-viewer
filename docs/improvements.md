@@ -41,77 +41,40 @@ library on the development machine.
   headless renderer driven over the protocol: four models, two DAZ figures (one dressed, one posed),
   cameras and lights, looking through and orbiting, lock, remove, duplicate, export, a figure's
   state saved and put back. Not yet looked at in the app.
-  - *Every composition builds every figure again* — *done 2026-10-28, measured* (four outfit items
-    compose in 14 ms, five models in 6–9 ms)
-    ([retained-scene-plan.md](retained-scene-plan.md), P5): a composition feeds the props' changes
-    into the retained scene (`fv_prop_feed.hpp`); a figure is fed again only when its wardrobe
-    changed, and no glTF is built.
-  - *Cameras, lights and empty props compose too* — *done 2026-10-28, measured: adding a camera
-    beside a dressed figure composes in 3.6–3.7 ms* (P5):
-    adding or removing one adds or destroys its entity and record, with no reload.
-  - *Undo is the app's* — done 2026-10-24, see the front end entry below. The renderer's own undo
-    stack is still cleared on every load and unused by the host.
   - *The gizmo is world space only* — S–M. `TransformHelperVk` has no local space; rotating a turned
     prop about its own axes needs it.
   - *A camera has no frame of its own* — S. It shows the viewport's aspect; a resolution gate (the
     camera's aspect drawn over the stream, and Export using it) would make a camera a shot.
   - *Area lights* — M. The renderer has only punctual lights; an emissive plane prop would do for
     RTX, and the raster view would show it as a glow.
-  - *One clip plays at a time* — S–M. `AnimationControl` has one current animation for the whole
-    scene, so two animated models can't play together.
+  - *One clip plays at a time* — S–M. A stream session plays one host clip
+    (`GltfRenderer::m_hostClip`, an `rs::ClipPlayer` set by `setHostClip`) under the one
+    `AnimationControl`, so two animated models can't play together. A player is already one per
+    clip, so a list of them is most of the fix.
   - *Duplicating a figure loads it again* — S–M. It reads the source and restores the state, a few
     seconds for a dressed figure, where copying the `fv::Figure` would be instant. *Looked at 2026-10-26:* not a copy of `fv::Figure`'s members. Its `MorphSet`, `FigureDriver` and `PoseRig` hold closures over the figure's meshes and store (the morph set's mesh lookup, every follower's projection, lazy loaders), and morphs write `BuiltMesh` positions in place, so the meshes have to be cloned and each of those rebuilt against the clones. Needs a dressed figure to verify against; the test library has only the box figure.
   - **Save image** (`screenshot`) took the markers, the gizmo, the grid and the selection outline with
     it: fixed 2026-10-25 (see Done, *The screenshot is the frame without its overlays*).
-- **Wearing an item reloads the whole scene** — *done 2026-10-28, measured: the hair wear's render
-  thread about 77 ms (wearBase 23, commit 25, compose 29) against about 310*
-  ([retained-scene-plan.md](retained-scene-plan.md), P5): a wear feeds the worn figure's new nodes,
-  meshes and materials into the retained scene, keeping the BLASes it has, with no device wait.
-  What follows is how it was before. *Checked 2026-10-24, corrected 2026-10-27:* a
-  `wear` ends in `FvHost::Impl::requestCompose`, and the next frame's `Impl::compose` builds every
-  figure's glTF again from its scene graph and hands the composed model to
-  `GltfRenderer::loadModel`: new vertex buffers, every BLAS, the TLAS, `AnimationVk`, the materials
-  and the RTX pipeline's scene data. File-backed textures are adopted rather than read again (see
-  Done). Showing, hiding and taking off no longer rebuild, except for a geograft (see Done).
-  - The append merge (`eMergeAppend`) is no shortcut: `SceneGpu::rebuild` destroys every BLAS and
-    the animation buffers in every mode, and `recreatePreservingTextures` rebuilds all the geometry.
-    It saves only texture work, which adoption already saves.
-  - An incremental wear needs new renderer code: vertex buffers and a BLAS for the new primitives
-    only, `AnimationVk`'s skin buffers grown, a parse that keeps the existing primitive ids (new
-    meshes are appended, as `appendSceneFile` relies on), and a merge of a sub-model whose skins
-    use the figure's bone nodes already in the scene as joints.
-  - *Measured 2026-10-24* (`samples/nativeTest.fvscene`, the app's log): the rebuild after the
-    outfit and strand hair took 1.35 s on the render thread, `buildGltf` 1.1 s of it (the hair's
-    strand directions, now measured on the wear's worker, see Done) and `loadModel` 0.25 s. An
-    incremental wear would save part of that 0.25 s here, so it waits for a heavier scene.
-  - Wears are serial (a merge grows the scene the next one reads); one rebuild covers all of a
-    figure's add-ons.
-- **A figure loaded on a cold texture cache keeps its source images** — S–M. *Checked:* the load
-  asks the cooker for every map with `cached=1`; if even one is not cooked, *every* map falls back to
-  its source (`fallbackTexture`: JPEG/PNG decoded by the renderer, mipmaps generated on load, four
-  times the memory of BC7), and `cookLater` cooks the set on 4 threads for the *next* load. The
-  figure on screen never switches. Keep the cooked maps that were found, and swap each remaining
-  one in as its cook lands (kept with the figure, where its feed finds it, as a baked texture is).
-  Colour maps first: normal maps cook at BC7 `basic`, about 10× slower.
 - **Hair shimmers in motion under DLSS** — cause not found. The alpha hash (see Done) holds lashes
   still, and motion vectors cover deforming meshes, but hair cards still shimmer while orbiting.
   Opacity micromaps (below) would remove most of the any-hit noise and are the next thing to try.
-- **Not done at the cutover:** FBX (ufbx is the candidate), per-item SubD levels, per-item dForce
-  toggles, dForce on strand hair (no polygons), a `fmt=png` option on the texture server (the GLB
+- **Not done at the cutover:** FBX (ufbx is the candidate), per-item SubD levels, dForce on strand
+  hair (no polygons), a `fmt=png` option on the texture server (the GLB
   export composes from the sources instead).
 - **The front end: what the 2026-10-24 review left open** — *Checked* against the code; the renderer
   side was driven headless, the app was not looked at. Done in the same pass: confirmations for
   Remove (a figure), loading a scene over one and the bulk resets; per-frame batching of the Scene
-  inspector, Anim and Vec3 scrubbing; an unsaved mark, a question on closing, a 60 s autosave
-  (`autosave.fvscene` beside the settings, `sceneGuard.ts`) offered back after a renderer crash;
+  inspector, Anim and Vec3 scrubbing; an unsaved mark, a question on closing, a recovery copy
+  the renderer keeps (`recovery.json` beside the settings, `recovery.file`, rewritten a moment after
+  each change) that `sceneGuard.ts` offers back after a renderer crash;
   Ctrl+Shift+S into the scene's own file; panels that stay on the last figure or model when a
   camera or light is selected; one shortcut table with a ? list; a Rides on select; an RTX
   Refining/Refined badge; notices at the viewport's bottom right, errors kept until dismissed; the
   Library's search box and source menu in every assets view; a 340 px sidebar minimum and a fluid
   field grid; shared `.seg` and `.chips` styles. In the renderer, `order` composes only when a prop
   moves, and the jobs and notices topics keep their latest entries only.
-  - Done after it: undo and redo (`src/lib/undo`, *Not verified* in the app: each step's commands
-    are the panels' own, checked by unit tests against a mocked renderer); one `scene.order` as a
+  - Done after it: undo and redo (since 2026-10-28 the renderer's, see Done, *Undo is the
+    renderer's*); one `scene.order` as a
     scene file opens (checked headless: one composition for any order); a cancellable image export
     that names its mode; the Add menu's Escape, arrows and outside click; F2 to rename; focus held
     by the Library, Export and the shortcut list; the Pose tab keeps its search, groups and scroll.
@@ -176,15 +139,10 @@ first trial after a long still 260 ms (see the entry below).
   DLSS frame after an accumulation (the DLSS history reset after missed frames, the hand-off's
   cancel, OptiX's guides restarting). Trace one with `LatencyTrace` and the GPU timers of that frame;
   if it is the clock, a frame or two of warm-up on the wake, or a higher idle rate, is the price.
-- **Readbacks: the encoder reads the mapped buffer itself** — M. The S half is done (see Done,
-  *Readbacks are collected as the GPU finishes them*): the copy is handed over as soon as the frame's
-  timeline value is reached. What remains is the 33 MB memcpy under `rawMutex` on the application
-  thread (a few ms at 4K, during what would be the pacing sleep when paced, on the critical path when
-  GPU-bound). M: the encoder thread waits on the timeline and reads the mapped buffer directly, with
-  three or more slots and an "owned by the encoder" flag so the slot is not re-recorded under it.
 - **JPEG encoding costs about a frame at 4K** — S to M. `encodeLoop` is one thread running
-  `tj3Compress8` from RGBX. Options, cheapest first: a lower `streamQuality` while moving (app side,
-  `interactive()` in `lib/native/rtx.ts`, RTX only today); RGB to YUV 4:2:0 on the GPU and
+  `tj3Compress8` from RGBX. Moving frames already go at quality 92, 4:2:0
+  (`STREAM_MOVING` in `lib/native/rtx.ts`), raised by the renderer for a still. Options, cheapest
+  first: a lower moving quality; RGB to YUV 4:2:0 on the GPU and
   `tj3CompressFromYUVPlanes8` (the readback drops from 33 to 12 MB); strips encoded in parallel,
   joined with restart markers; nvJPEG through the existing CUDA interop. NVENC into WebCodecs over a
   WebSocket (M) stays an option, but it is 4:2:0 only (keep JPEG 4:4:4 for stills).
@@ -203,40 +161,17 @@ first trial after a long still 260 ms (see the entry below).
   view, from 16% and 20%. To go further the renderer would expose a counter that moves only when the
   tonemapped image can differ (a draw, a denoise, a tonemapper or display-buffer change, the helpers,
   a resize), and the stream would skip the copy while it stands still and sleep until a request. With
-  no client it still copies at 10 fps and encodes frames nobody reads (`copyFrame` doesn't look at
-  `clients`).
+  native presentation and no stream client nothing is copied or encoded (`present_policy::copyOut`);
+  without a local viewer, the stream-only fallback, it still copies at 10 fps for nobody.
 - **OptiX blocks four times per denoise** — M. `denoiseOneShot` waits on the queue, submits and waits
   for the image-to-buffer copy, syncs the CUDA stream, and submits and waits for the copy back. Its
   buffers are float4 (~530 MB of copies at 4K), and it logs a line every frame. `vk_cuda` already
   has the semaphore helpers to make it asynchronous. Use half4 buffers, and drop the log line.
-- **RTX pipelines are created synchronously on first use** — S. **Mostly done 2026-10-26** (renderer
-  dca9ec8: `startPipelineWarm` builds the embedded variants on threads at attach; warm, 12 and 44 ms in
-  `native.log`). Left: variants that are not embedded, and relinks that discard the SPIR-V disk
-  cache. *Measured 2026-10-24* on a cold
-  pipeline cache: entering RTX created the DLSS pipeline in 2.9 s and the first still created the
-  DLSS-off one in 5.7 s, both on the application thread (`createRtxPipeline`, logged as "cache miss,
-  deferred=no"); warm, 8–17 ms. The app's cache persists, so it is once per renderer build and
-  variant, but the first still after an update freezes the view for 5.7 s. Create both variants at
-  start-up, deferred, while the scene loads. *After the merge (2026-10-24):* on the new shaders the
-  three creations (raster start, entering RTX, the first still) took 7.9, 8.4 and 7.5 s each, so a
-  renderer update now costs about 24 s of frozen views before the cache is warm. The merge also
-  brought `logPipelineStatistics` (register and spill counts per stage, in the log): the first
-  number to look at in phase 5.
-- **Headless builds the whole ImGui UI every frame** — S–M. **Done 2026-10-27 for stream hosts** (renderer ba25d79: `setStreamHost` skips `renderUI`, keeping the camera step; the selection callback is installed in `onAttach`). The saving is not measured yet. *Checked:* `renderUI()` runs unless
-  benchmarking. Estimated 0.5–3 ms of CPU per frame. First move the state wiring that lives in
-  `renderUI` (the selection callback, `m_agentic.tick()`).
-  *Checked 2026-10-24:* the early return in `onUIRender` must keep `m_cameraManip->updateAnim()`
-  (camera transitions, `camera.frame`) and the `applyPending*` calls before it. Agentic is off in
-  our build (`-DUSE_AGENTIC=OFF` in `setup.ps1`). The wrong comment "a headless stream has no UI
-  pass" in `selectSceneNodeFromScript` is gone.
-- **Deforming BLASes are only ever refit** — S–M. Built in the load pose and refit after; a pose far
-  from it inflates the boxes and slows every later trace. Once a pose settles, or every K refits,
-  rebuild them with `PREFER_FAST_TRACE` in the batched refit call (`SceneRtx::updateBottomLevelAS`
-  batches since phase 6). *Checked 2026-10-25:* the bone drag's RTX frame is the hair's trace, not
-  the refits (AS update 0.8 ms); low until a pose far from the load pose is measured.
-- **Editable sessions never compact** — M, mostly memory. `--stream` implies editable, so every BLAS
-  gets `ALLOW_UPDATE`, none is compacted, and the full build scratch stays allocated. Choose flags
-  per primitive and compact those that don't deform.
+- **Deforming BLASes are rebuilt only when asked** — S. Built in the load pose and refit after; a
+  pose far from it inflates the boxes and slows every later trace. The retained residency rebuilds a
+  BLAS after N refits (`blasRefitsBeforeRebuild`, renderer 8c528c3), off by default: a 45° bone
+  drag measured nothing to win (retained-scene-plan.md, P7). Measure a pose far from the load pose
+  before turning it on.
 - **A dial step's remaining cost is the body's deltas and the host's copies** — S–M. *Measured
   2026-10-25* (phase 6, Mirel dressed, scene camera, a full-body dial at 60 Hz): `setMany` 11 ms a
   step, of which the body mesh's deltas 8 ms (its targets are each under the 16384-vertex parallel
@@ -244,20 +179,14 @@ first trial after a long still 260 ms (see the entry below).
   5–6 ms a frame, the copy of every changed mesh's positions and normals into the upload (13 meshes,
   1.7 M vertices). Lower the deltas threshold or add several small targets' deltas side by side (they
   may share vertices, so per-vertex ownership or a merge is needed), and hand `applyMesh` a span the
-  renderer copies on its own thread.
-- **Every texture staged at once on load** — M. `createTextureImages` stages every image into one
-  command buffer; submit in batches of a few hundred MB. It matters most on a cold cache, where the
-  sources go in uncompressed (see the known issue above). The decode itself has left the render
+  renderer copies on its own thread. *Measured before GPU figures:* since F5 (renderer 2fc1e31) a
+  refined mesh's dial adds only its cage's deltas and feeds the cage (`applyMesh` →
+  `syncCages`), with no drawn deltas and no weld; the deltas threshold and the weld matter only for
+  meshes the GPU doesn't refine. Measure again with `[fv-time] dial:` before acting.
+- **Every texture staged at once on load** — M. `VulkanGpuBackend::createImages` stages every image
+  of a sync into the frame's one command buffer; submit in batches of a few hundred MB. It matters
+  most on a cold cache, where the fallbacks go in uncompressed until their cooks land. The decode itself has left the render
   thread (see Done, *A wear's textures decoded on its worker*).
-- **Every load generates tangents for the whole scene on the render thread** — M. *Checked
-  2026-10-24:* the figure glTF has no TANGENT, so `loadModel` runs `createMissingTangentsForModel`
-  over every normal-mapped group of every figure, one serial face loop each, into one buffer of
-  its own named "tangents" (one TANGENT accessor per vertex-set group; corrected 2026-10-27, it
-  no longer resizes `buffers[0]`). *Measured 2026-10-25*
-  (`tangents` in `[fv-time]`): 6–24 ms of a wear's `loadModel`, 9 ms of a figure's; small now.
-  Write tangents in `buildGltf`, which runs on a thread per figure. (Tangents that follow a dial
-  are done: a refined figure mesh's are made on the GPU, gpu-figures-plan.md F2.)
-
 ### GPU cost per frame (path tracer)
 
 - **Where a frame goes, 2026-10-28** — the numbers below this entry were taken on 2026-10-24/25 on the
@@ -280,7 +209,9 @@ first trial after a long still 260 ms (see the entry below).
   script; the renderer traces 2560×1440 for the 4K output): the moving frame is 10.8 ms, DLSS-RR
   6.0 and the trace 3.6, so the GPU half of the frame halves. The stream only went from 41 to 48
   frames a second: the renderer's thread is then at 110% of a core and sets the rate (the ImGui
-  build, the 33 MB harvest memcpy, the input and the HTTP work, all on that thread). Latency at the
+  build, the 33 MB harvest memcpy, the input and the HTTP work, all on that thread). The first two
+  have gone since (see Done, *A stream host builds no ImGui UI* and *The encoder reads the mapped
+  readback in place*), so that ceiling is to measure again. Latency at the
   socket stayed 55 ms. A bone drag went 36 → 50 frames a second, a dial drag 9.6 → 14. The look at
   Optimal is not judged yet: compare by eye in the Render tab (DLSS input size) before changing
   the default. A smaller output while moving ("Half size while moving", above) would cut the RR pass
@@ -293,16 +224,18 @@ first trial after a long still 260 ms (see the entry below).
   trace 9.2 → 8.6 ms, the still's 19.9 → 18.9 ms a frame, 2.10 → 2.08 s to 64 samples: within
   the run-to-run noise (about 10%). Not sent. A footprint from the second hit on, with the camera
   ray kept sharp, is the version still worth trying; a global bias is not.
-- **Opacity micromaps for hair and lashes** — M as an export step in `gltf_build`, L as a GPU baker.
-  The renderer reads `EXT_mesh_opacity_micromap` but nothing bakes one, so hair pays the full any-hit
+- **Opacity micromaps for hair and lashes** — M as a bake in the figure feed filling
+  `rs::Submesh::micromap` (the residency already links micromaps), L as a GPU baker. The renderer
+  reads `EXT_mesh_opacity_micromap` but nothing bakes one, so hair pays the full any-hit
   on every card layer. A 4-state bake from mip 0 × base-colour factor × vertex alpha matches the
   alpha test exactly at texels of 0 and 1; the states are barycentric, so skinning keeps them.
   Likely the biggest hair win, most of all for self-shadow rays. *Not verified:* the refit path with
   micromaps, and hardware support.
 - **`ptOptimalShader` is off by default** — S. Iridescence, dispersion, retroreflection, spec-gloss
   and unlit stay compiled in. Turn it on and compare register counts and occupancy. With it on, the
-  scene's feature set is in the variant key, so a material edit that adds or removes a feature
-  recompiles the path tracer synchronously in headless. *Measured 2026-10-24* (`--quick --param
+  scene's feature set is in the variant key, so a material edit that removes a feature recompiles
+  the path tracer before the frame (one that adds a feature builds off the frame since renderer
+  805af88). *Measured 2026-10-24* (`--quick --param
   ptOptimalShader=true`, before the volume-walk change): the moving trace 9.2 → 9.3 ms, the still's
   19.9 → 18.0 ms a frame, 2.10 → 2.05 s: within the noise, and the recompile on a material edit
   is a real cost in the app. Left off.
@@ -317,7 +250,7 @@ first trial after a long still 260 ms (see the entry below).
   mode has the diffuse exit on, which clears the medium between the two); `maxPipelineRayRecursionDepth` is 2 where 1 would do; the last
   bounce still runs `bsdfSample`; `NO_DUPLICATE_ANY_HIT_INVOCATION` is set on all geometry (low confidence that it costs).
 - *Checked, fine as is:* staging through `nvvk::FrameUploader`, idle frames upload nothing, the TLAS
-  is updated rather than rebuilt; no queue or device waits in the steady-state frame while moving (every accumulate frame waits
+  is rebuilt each sync (`tlasPolicy` build, measured as cheap in retained-scene-plan.md D8); no queue or device waits in the steady-state frame while moving (every accumulate frame waits
   in `denoiseOneShot`, *Checked 2026-10-24*); push
   descriptors; gizmos and grid skipped in headless unless shown; 6–7 dword payloads, one shadow ray
   per bounce, alias-table sampling of emitters and the environment; Russian roulette from depth 3; a host-cached readback
@@ -348,7 +281,7 @@ first trial after a long still 260 ms (see the entry below).
   where it entered, which the preview's diffuse lobe already is, or the walk's contribution is
   being lost. Check a backlit ear or nostril, where the walk should glow and the preview cannot,
   and the medium's extinction and albedo the material carries (`makeVolumeMedium`); compare with
-  the web path tracer side by side as before.
+  a DAZ Studio render.
 - **DAZ's skinning and order on by default** — S, once checked by eye. Built behind the
   Render › Geometry switches DAZ skinning and Pose before subdividing (`figureDazSkinning`,
   `figureDazOrder`; [gpu-figures-plan.md](gpu-figures-plan.md) F3, F4): up to eight influences, the
@@ -356,9 +289,9 @@ first trial after a long still 260 ms (see the entry below).
   after a comparison with DAZ Studio renders: raised shoulders, twisted forearms, bent elbows and
   knees. Genesis 2's TriAx weights stay reduced to general weights (E6).
 - **BC5 for normal maps** — M. A little better than BC7 `basic` (2.1° / 28° against 2.8° / 31°), at
-  the same size and a fraction of the cook time. BC5 stores two channels, so the rasterizer's and
-  the path tracer's normal decode and the GLB export's composition would rebuild z. Before the
-  cutover this also meant the three.js node and the web path tracer.
+  the same size and a fraction of the cook time. BC5 stores two channels; both renderers already rebuild z
+  for a two-channel map (`decodeTangentSpaceNormal`). Left: the cooker (`encode_bc7` for `nm=1` in
+  `texcache.rs`, a `COOKER_VERSION` bump) and the GLB export's composition.
 
 ---
 
@@ -390,18 +323,14 @@ first trial after a long still 260 ms (see the entry below).
   `.7z`, not verified). L: extract in-process with `zip` + `sevenz-rust2` + `unrar`, for per-entry
   progress; three crates, `unrar` is C++ under its own licence.
 - **DAZ Studio instances** — node instances done 2026-10-25 (renderer afdc750). The loader draws the
-  target's mesh nodes again under the instance's group, sharing the `fv::Mesh`, and `buildGltf`
-  gives them one glTF mesh, so the renderer builds one BLAS for every copy. An instance's transform
+  target's mesh nodes again under the instance's group, sharing the `fv::Mesh`, and the figure feed
+  gives them one `rs::Mesh` (`FigureFeed::syncMeshes`), so the residency builds one BLAS for every copy. An instance's transform
   takes the target's place rather than composing with it: only that lines the Stylish Apartment's
   stools up along the kitchen island. "Node and Children" (Instance Mode 0) also draws the target's
   child nodes, leaving out instances among them. A True Dream Home: 542 of 550 drawn, the rest have
   no target in the file. Left: instance groups (`instance_items`, UltraScatter), which no installed
-  scene uses yet; `EXT_mesh_gpu_instancing` would suit their thousands of copies.
+  scene uses yet; retained entities already instance their meshes.
 - **Features that would add the most value:**
-  - **Undo / redo** — done 2026-10-24 in the app (`src/lib/undo`): each edit command's inverse is
-    read from the topics just before it goes, viewport drags are read across press and release,
-    and a removed prop comes back from its scene-file record. Not covered: the Light, View and
-    Render tabs, and lighting changes a preset makes.
   - **Cancel** for loads — S–M, in the renderer. Installs have it (see Done, *Installer: cancel, progress, free space, renames, updates*). A load reports a `jobs` entry, and a replacing load or `scene.clear` drops loads in flight through `loadGeneration`, but nothing cancels one job: a `job.cancel {job}` that marks it, read at the same checkpoints as the generation (`loadFigure`, `install`, `importModel`), and a Cancel beside the job in the app. The load itself still runs to its end on its worker; only its result is dropped.
   - **A convergence bar** for the export and the viewport's badge, from the still's sample count instead of "Refining" — S, in the renderer first: `render.status` reports no sample count (turntables and clip sequences are done, see Done).
   - **Library:** several DAZ content folders; the same product installed as separate G8 and G9
@@ -457,7 +386,15 @@ still in use are kept.
 | Every lobe only where the path is direct | `ptFullLobeEval` 3, the default (`ePtLobeMixtureDirect`): the lobe mixture for a vertex's light and BSDF samples while `pathRoughness` ≤ `DIRECT_PATH_ROUGHNESS` (catchlights, the cornea), one lobe past a rough bounce; the NEE-cannot-reach weight-1 rule stays on the mode | Mode 0 everywhere 312 → 214 ms a still frame, the converged still within the gate's 0.3/255; with 3 and the technique split, 235 ms, 40 → 32 s. *Not verified:* catchlights by eye |
 | A still denoises every 8 samples after the hand-off | `rtx.ts` `DENOISE_SPP` (was 2): about 18 OptiX runs in a 128-sample still, not 54 | — |
 | Surfaces no ray keeps leave the TLAS | `scene_material_bits.hpp` `invisible`: a non-opaque material whose base alpha factor is under its cutoff (or 0) and that emits nothing gets instance mask 0 (the bob's face dummy); ghost lights stay; legacy reassignments dirty the node for the TLAS | gtest; not timed alone |
-| No BSDF sample at the last vertex; Sobol over set bits | The loop ends before the last vertex's continuation is traced (the camera ray keeps it for RR's guide); `sobolBits` walks set bits, dimension 0 is the index reversed | gtest (`TheSetBitWalkMatchesTheMatrix`); not timed alone |
+| No BSDF sample at the last vertex; Sobol directions by recurrence | The loop ends before the last vertex's continuation is traced (the camera ray keeps it for RR's guide); `sobolBits` makes each dimension's directions by its polynomial's recurrence in registers instead of reading the table at run time, dimension 0 is the index reversed (renderer 5a7e13b) | gtest (`TheRecurrenceMatchesTheTable`: the same points bit for bit); not timed |
+| A figure load builds no glTF | The load worker still built the whole figure's glTF after P4 and only logged it; the feed lowers from the scene graph, so the worker now measures the hair's strand directions alone (`measureStrands`, as a wear does; renderer 62334d6) | Not measured (`strand directions` in `[fv-time]` is what is left of it) |
+| A figure on a cold texture cache takes each cook as it lands | It used to show every map from its source (four times the memory of BC7) when even one was uncooked, until a reload. The figure is built for the cooked images whenever the cooker is there: the cache's maps are cooked, the rest show their fallbacks sampled with V turned over (`mat::ResolvedTexture::flipRows`), and each cook, colour maps first, takes its fallback's place as it lands (`FvHost::Impl::cookInPlace`, `FigureFeed::retexture`), the materials lowered again with their edits. A wear does the same instead of waiting on its cooks (renderer b79a203) | Unit-tested against a fake texture server; not looked at |
+| Undo is the renderer's | The command journal ([command-journal-plan.md](command-journal-plan.md)): every edit a step with its inverse in the renderer (`fv_journal.*`, `history.undo`/`history.redo`, the `history` topic), lighting included; the app's own inverses went (renderer 8a3309f to 95fb26e, app 56d92ed). The View and Render tabs are settings and are not undone; a renderer restart starts the history again | — |
+| A wear feeds deltas, with no rebuild | [retained-scene-plan.md](retained-scene-plan.md) P5: a wear feeds the figure's new nodes, meshes and materials into the retained scene, keeping its BLASes, with no device wait. A composition feeds only what changed (`fv_prop_feed.hpp`); a figure is fed again only when its wardrobe changed, and no glTF is built. Cameras, lights and empty props add or destroy their entity and record | Hair wear's render thread about 77 ms (wearBase 23, commit 25, compose 29) against about 310; four outfit items compose in 14 ms, five models in 6–9 ms, a camera beside a dressed figure in 3.6–3.7 ms |
+| RTX pipelines warmed at start-up | `PathTracer::startPipelineWarm` builds the DLSS and still pipelines on threads at attach, and `createRtxPipeline` finds them in the cache; a variant that adds scene features builds off the frame (renderer dca9ec8, 805af88) | Was 2.9 s and 5.7 s frozen on a cold cache |
+| Static BLASes compacted in editable sessions | `blasCompactStatic`, on by default: static prims build for compaction, deforming ones keep `ALLOW_UPDATE`; build scratch is a shared per-batch budget (renderer 8c528c3, 4a5054b) | Five Khronos props 3.1 → 1.3 MB; an apartment's 98 static BLASes 65.0 → 26.5 MB |
+| The encoder reads the mapped readback in place | `FrameStream`'s readback ring (`eEncoding`, `eLast`): the encoder compresses from the mapped buffer, no copy of the pixels on the application thread | — |
+| A stream host builds no ImGui UI | `setStreamHost` skips `renderUI`, keeping the camera step; the selection callback is installed in `onAttach` (renderer ba25d79) | Not measured |
 | Cooked textures compressed on disk | Roadmap item 10a. The cooker writes each KTX2 level zstd-compressed (level 3, KTX2 supercompression scheme 2), which the renderer's KTX2 reader (`nv_ktx`, built with zstd) unpacks as it loads; entries cooked before read as they are, so nothing is cooked again. `read_index` checks a level's uncompressed size against BC7's and its stored bytes against the file | Cargo `texcache::tests::entries_cooked_before_compression_still_read` and the level tests through the zstd levels; gtest `ImageLoader.KtxReadsTheCookersZstdLevels` on a file the cooker wrote. The harness scene's 53 entries 948 → 362 MB (38%; the 22 GB cache would be about 8.4 GB once recooked). Warm load: first frame 2.41 s both ways, the scene's texture decodes about 140 → 270 ms in all, on the workers |
 | `fv_host.cpp` split along its seams | Move-only: `FvHost::Impl` and the host's types in `fv_host_impl.hpp`, the free helpers in `fv_host_support.cpp`, the members in one file per area (`fv_host_props`, `_figure`, `_wardrobe`, `_scene`, `_looks`, `_lighting`, `_live`). The command table stays in `fv_host.cpp`: moving each area's commands next to its code is a later, non-move change. The timing log names each call site's own file | — |
 | Older content: legacy shaders and installed Iray presets | Item 5 of [foundations-roadmap.md](foundations-roadmap.md). Legacy surfaces read only colour, cutout, bump, normal and 1 − glossiness with half a glossy layer: the G8M Basic Wear Boxers were a Fresnel mirror, and AoA skin (G3F, G3M) took its *velvet* roughness. Now: an id outranks another channel's label (AoA's `color4`, labelled "Ambient Color", no longer replaces its Subsurface Color); DAZ Default, UberSurface and AoA are classified by their own channels and translated (`figure/dson/legacy_materials`): specular strength as the weight, `legacyRoughness` per shader with a 0.3 floor (1 − g for a surface that reflects), skin with measured skin's specular (weight 1, reflectivity 0.35, roughness 0.4, as DAZ's Iray Optimized Genesis 2), Diffuse Strength off skin, the Active switches, Map Tiling, refraction with a usable index, Lighting Model; bump depth from the shader's own range (`Surface::bumpRange`). Ambient, reflection coats, velvet, a tinted specular and AoA's medium are left out on purpose. A piece worn from the Library sends its colour files (`iray`); `chooseIrayPreset` takes the installed Iray one that keeps its look (whole material, same maps), applied before its textures and kept as its colour. Scenes saved with legacy items look different now | gtest `Materials.AnIdOutranksAnotherChannelsLabel`, `.AoaRoughnessIsNotVelvet`, `.DazDefaultTranslates`, `.UberSurfaceTranslates`, `.AoaTranslates`, `.LegacyRoughnessCurve`, `.LegacyBumpRangeScalesTheBakedHeight`, `.ChooseIrayPresetKeepsTheItemsLook` and others, fixtures from real files; vitest `irayCandidates`. *Uncalibrated*: the glossiness curves come from DAZ forum comparisons and DAZ's Iray Boxers, not from DAZ Studio renders. Look at the Boxers (Black Iray taken automatically), the G3F Basic Wear Top, the G3F base skin (AoA), the G2F base (Iray Optimized taken), Aikanaro's Columnwall |
