@@ -58,9 +58,22 @@ describe('type tabs', () => {
     if (sub) expect(p.sub).toBe(sub)
   })
 
+  it("lists a shader preset made for one item as that item's colour", () => {
+    const hair = 'People/Genesis 9/Hair/FeSoul/dForce Strand-Based FE Shawl Long Hair'
+    const p = kindOf(
+      file(`${hair}/MATs/FE SH Material 01 Yellowish Orange.duf`, {
+        contentType: 'Preset/Shader/MDL',
+        categories: ['/Default/Shaders/Iray/Hair'],
+        compatibilities: ['/dForce Strand-Based FE Shawl Long Hair for Genesis 9/dForce Strand-Based FE Shawl Long Hair'],
+      }),
+    )
+    expect([p.kind, p.sub, p.isUtility]).toEqual(['hair', 'Colors', false])
+  })
+
   it('hides scripts, shaders, reset poses and info files until asked', () => {
     expect(kindOf(file('Scripts/Fix.duf', { contentType: 'Script/Utility' })).isUtility).toBe(true)
     expect(kindOf(file('Shader Presets/Color.duf', { contentType: 'Preset/Shader/MDL' })).kind).toBe('utilities')
+    expect(kindOf(file('Shader Presets/Iray/DAZ Uber/!Iray Uber Base.duf', { contentType: 'Preset/Shader/MDL', categories: ['/Default/Shaders/Iray/Uber'], compatibilities: ['/AnySurface'] })).kind).toBe('utilities')
     expect(kindOf(file('People/Genesis 9/Shapes/Remove.duf', { contentType: 'Preset/Morph/Remove' })).isUtility).toBe(true)
     expect(kindOf(file('People/Genesis 9/Hair/Voss/Materials/Settings.duf', { contentType: 'Preset/Materials/MDL', categories: ['/Default/Materials/Iray/Hair/Settings'] })).isUtility).toBe(true)
     const reset = kindOf(file('People/Genesis 9/Poses/Reset.duf', { contentType: 'Preset/Pose', categories: ['/Default/Poses/Other/Reset'] }))

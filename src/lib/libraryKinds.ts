@@ -434,7 +434,10 @@ function fromDufType(dufType: string, rel: string, name: string): { kind: AssetK
 
 export function classify(file: FileInfo): Classified {
   const meta = file.meta
-  const contentType = meta?.contentType ?? ''
+  // a shader preset made for one item is that item's material: FeSoul ships its hair colours as
+  // "Preset/Shader/MDL" for the hair alone; DAZ's bare shaders are for "/AnySurface"
+  const forItem = (meta?.compatibilities ?? []).length > 0 && !(meta?.compatibilities ?? []).some((c) => lower(c).trim() === '/anysurface')
+  const contentType = forItem && lower(meta?.contentType ?? '').startsWith('preset/shader') ? 'Preset/Materials' : (meta?.contentType ?? '')
   const categories = meta?.categories ?? []
   const bases = (meta?.compatibilityBase ? [meta.compatibilityBase] : []).map(compatKey).filter(Boolean)
   const compat = (meta?.compatibilities ?? []).map(compatKey).filter(Boolean)
