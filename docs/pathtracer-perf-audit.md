@@ -108,6 +108,13 @@ direction table read at run time (renderer 844ebc2). With both fixed a still fra
 - **One BLAS per mesh with N geometries.** *Partly done:* contiguous groups with the same material
   are now one BLAS (renderer a300155; moving trace −14%, still −11%). Groups with different
   materials are still a BLAS each; merging those needs `GeometryIndex` in the shaders. Large.
+  *Probed 2026-10-29, not worth it:* merging also the neighbouring groups whose materials take the
+  same shader path (alpha mode, extensions, emissive alike; a temporary switch in `mergePlan`)
+  took 1TEST from 514 BLASes to 362 and its 64-sample still (Camera 3, 2560×1440) from 7.5 s to
+  7.5–7.6 s: no change. The hair's groups were the ones that overlapped; the rest lie side by side
+  over the body and the room, where a ray descends one of them anyway. Merging every group
+  regardless of material read 6.5 s, but its face had lost the skin's walk and the eyes: shading,
+  not traversal.
 - **Aerial perspective sun shadow ray.** *Open.* Still one `TraceShadow` per camera path whenever
   the sun's share is nonzero (`gltf_pathtrace.slang` ~1197). Russian roulette on it is unbiased.
   Only the physical sky uses it.
