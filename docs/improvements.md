@@ -239,8 +239,9 @@ first trial after a long still 260 ms (see the entry below).
   trace; a fibre's shadow ray traced twice adds 7.8 and 12.3; no shadow ray at fibre vertices past
   the first (timing only, it loses light) saves 5.0 and 6.8. The skin walk's roulette from scatter
   event 16 instead of 64: still 63.1 ms (32: 64.1), within the noise, not taken. Sobol against PCG:
-  62.5 against 60.7 ms, under the 2 ms that would justify unrolling it. Next: the bob's four strand
-  groups are four BLASes overlapping through the whole lock; one BLAS for them is exact.
+  62.5 against 60.7 ms, under the 2 ms that would justify unrolling it. The bob's four strand
+  groups were four BLASes overlapping through the whole lock: one BLAS for them is now Done
+  (renderer a300155).
 - **DLSS Ray Reconstruction at native input is most of a moving frame** — *Superseded 2026-10-28:*
   the user's saved input is Minimum (1920×1080 for 4K) and DLSS is 3.8 ms of the moving frame. *Measured
   2026-10-24:* at 4K with `dlssInputSize` 2 (Max, the app's default `rtxDlssInput`; the log says
@@ -423,6 +424,7 @@ still in use are kept.
 
 | Item | What changed | Measured |
 |---|---|---|
+| A mesh's groups with the same material are one BLAS | `FigureFeed::mergePlan`: contiguous groups whose lowered materials match but for name and `fvId` are drawn and traced by the first (`Submesh::mergedInto`, `MeshRecord::drawnRun`/`submeshAt`); each group keeps its submesh (export, the feed check, tangents unchanged); a click names the group of the triangle hit; an edit that sets one apart makes the narrow material sync ask for a sync, which parts it (renderer a300155) | Harness: moving trace 27.6 → 23.8 ms (−14%), still frame 64.1 → 56.3 ms, 128-sample still 9.08 → 8.19 s, the image within run-to-run noise. gtest `FigureFeed.GroupsWithTheSameMaterialAreDrawnAsOne`. *Look at:* the hair unchanged; a click on the hair in the Material tab selects the group clicked; an edit to one hair group changes only that group |
 | A still denoises 10 times, not 18 | `AutoDenoiseSchedule::isDue`: a hand-off's first denoise at 4 spp (1 and 2 were shown at 0.3% and 1.1%), then a step of max(interval, last / 4) past it, and none within a step of the cap (renderer ebda6d5) | 128-sample still 9.39 → 9.07 s, the image within the gate; gtests for the sequence, the near-cap skip, one-frame-behind OptiX |
 | A DLSS frame traces the selection image only while it is read | Every DLSS frame is a frame 0, so each traced `traceSelectionRay` per pixel for an image only a selection's silhouette and the ImGui hover read. `ePtWriteSelection` (`selection_write.hpp`): a still's frame 0, a DLSS frame while one of them reads it, and once more when a reader appears after a frame that left it out (renderer 4d036ad) | `--quick`, Optimal input: moving trace 30.2 → 27.9 ms, frame 36.3 → 34.0; the still within the gate. gtest `SelectionWrite.*`. *Look at:* select a prop while orbiting in RTX (its outline follows), and select one while the view rests |
 | Each view its own technique | `ptTechnique` (the accumulation) and `ptTechniqueDlss` (DLSS frames), both the RT pipeline with SER since 2026-10-29: `onRender` takes the frame's from the bit that picks the variant, the warm-up and a variant built off the frame use the view's own | `--quick` 4K: moving trace 31 → 18.7 ms (27 → 42 fps); the still 162 → 62 ms a frame once Sobol read no table (with the table, RT was the slower one: 312 → 361 ms) |
