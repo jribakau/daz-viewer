@@ -1,5 +1,9 @@
 # Own material model on OpenPBR: plan (2026-10-28)
 
+**Status 2026-10-29: M0 done** (renderer 9023f58 to 68e5c93). What it reads but can't carry in
+today's lowering is listed in [improvements.md](improvements.md), under "DAZ inputs M0 reads but
+does not use yet". Open: M0's by-eye checks, and decisions M1–M14 before M1 starts.
+
 Item 8 of [foundations-roadmap.md](foundations-roadmap.md). Builds on the retained scene
 ([retained-scene-plan.md](retained-scene-plan.md)), whose material record keeps a glTF material
 until this item ("Item 8 replaces the payload behind the same record"). Decisions are marked
