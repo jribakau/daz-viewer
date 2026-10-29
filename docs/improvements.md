@@ -203,6 +203,15 @@ first trial after a long still 260 ms (see the entry below).
   tracer) and 222 ms from 844ebc2 (Owen-scrambled Sobol, its direction table read at run time).
   *Fixed 2026-10-29:* Sobol's directions by recurrence (renderer 5a7e13b, the same points) and the
   RT pipeline for the still too: a still frame 235 → 62 ms, 32 → 9.4 s, the image within the gate.
+  *Ablations 2026-10-29* (`--quick --skip-raster --set rtxDlssInput=1`, renderer 45037d3, runs
+  `20261029-07*-abl-*`; base: moving trace 30.2 ms, DLSS 5.8, still frame 63.8 ms, 9.3 s): **the hair
+  is the frame**. Without it (and its face dummy) the moving trace is 6.8 ms and the still frame
+  35.4 ms. Path depth is not: 10 → 4 bounces 62.5 ms, → 2 55.6, → 1 34.9 (moving 23.0); the hair
+  budget changes nothing (`ptHairBounces` 4, `ptHairBouncesDlss` 1 or 2: within 1%), because a path
+  past it carries on as surface bounces. The ribbons are already `FORCE_OPAQUE` (only the cap
+  blends; opaque, 60.5 ms), a BLAS rebuilt instead of refit is the same (63.9), DLSS transparency
+  Default is the same (30.0 moving). Volume skin 57.8 ms (−9%, moving unchanged). SER off: still
+  122.8 ms, moving 35.0. So what is left is rays through the lock, and the still's skin walk.
 - **DLSS Ray Reconstruction at native input is most of a moving frame** — *Superseded 2026-10-28:*
   the user's saved input is Minimum (1920×1080 for 4K) and DLSS is 3.8 ms of the moving frame. *Measured
   2026-10-24:* at 4K with `dlssInputSize` 2 (Max, the app's default `rtxDlssInput`; the log says
@@ -246,8 +255,7 @@ first trial after a long still 260 ms (see the entry below).
   through every bounce, though all but `specularHitDist` is final at the first hit; `ePtScatterAsThin`
   is a push-constant flag, so the interactive variant still contains the volume walk. Write the
   guides at the first hit, and make the flag a specialization constant.
-- **Smaller items:** with the camera moving, `traceSelectionRay` adds a camera ray per pixel every
-  frame (reuse the path's first hit); a walk that reaches a back face with the diffuse exit off (the
+- **Smaller items:** a walk that reaches a back face with the diffuse exit off (the
   refractive exit) runs `processVolumeSegment` twice for the one segment (before the front-face
   test and again before the surface), charging its transmittance twice, *not verified* (the app's
   mode has the diffuse exit on, which clears the medium between the two); `maxPipelineRayRecursionDepth` is 2 where 1 would do; the last
@@ -385,6 +393,7 @@ still in use are kept.
 
 | Item | What changed | Measured |
 |---|---|---|
+| A DLSS frame traces the selection image only while it is read | Every DLSS frame is a frame 0, so each traced `traceSelectionRay` per pixel for an image only a selection's silhouette and the ImGui hover read. `ePtWriteSelection` (`selection_write.hpp`): a still's frame 0, a DLSS frame while one of them reads it, and once more when a reader appears after a frame that left it out (renderer 4d036ad) | `--quick`, Optimal input: moving trace 30.2 → 27.9 ms, frame 36.3 → 34.0; the still within the gate. gtest `SelectionWrite.*`. *Look at:* select a prop while orbiting in RTX (its outline follows), and select one while the view rests |
 | Each view its own technique | `ptTechnique` (the accumulation) and `ptTechniqueDlss` (DLSS frames), both the RT pipeline with SER since 2026-10-29: `onRender` takes the frame's from the bit that picks the variant, the warm-up and a variant built off the frame use the view's own | `--quick` 4K: moving trace 31 → 18.7 ms (27 → 42 fps); the still 162 → 62 ms a frame once Sobol read no table (with the table, RT was the slower one: 312 → 361 ms) |
 | Every lobe only where the path is direct | `ptFullLobeEval` 3, the default (`ePtLobeMixtureDirect`): the lobe mixture for a vertex's light and BSDF samples while `pathRoughness` ≤ `DIRECT_PATH_ROUGHNESS` (catchlights, the cornea), one lobe past a rough bounce; the NEE-cannot-reach weight-1 rule stays on the mode | Mode 0 everywhere 312 → 214 ms a still frame, the converged still within the gate's 0.3/255; with 3 and the technique split, 235 ms, 40 → 32 s. *Not verified:* catchlights by eye |
 | A still denoises every 8 samples after the hand-off | `rtx.ts` `DENOISE_SPP` (was 2): about 18 OptiX runs in a 128-sample still, not 54 | — |
