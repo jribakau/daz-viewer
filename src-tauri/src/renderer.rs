@@ -70,6 +70,24 @@ pub(crate) fn folder_usage(dir: &Path) -> (usize, u64) {
     usage
 }
 
+/// The NVIDIA driver's Vulkan shader cache: the compiled pipelines the renderer's pipeline cache
+/// points into. At its size cap it keeps nothing new, and every start compiles the path tracer again
+/// (`render.status` says `driverCacheFull`). None where there is no such folder.
+fn driver_cache_dir() -> Option<PathBuf> {
+    let dir = PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("NVIDIA").join("GLCache");
+    dir.is_dir().then_some(dir)
+}
+
+/// Empties `dir` as far as it can: what another program holds open stays, and the driver
+/// rebuilds the rest as it needs it.
+fn empty_folder(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let _ = if path.is_dir() { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) };
+    }
+}
+
 /// The last six non-empty lines of a log.
 fn tail_of(text: &str) -> String {
     let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
@@ -151,7 +169,8 @@ pub async fn shader_cache_info(app: AppHandle) -> Result<ShaderCacheInfo, String
     .map_err(|e| e.to_string())?
 }
 
-/// Deletes the renderer's shader cache. Refused while the renderer runs: it holds the pipeline
+/// Deletes the renderer's shader cache, and empties the graphics driver's (driver_cache_dir), which
+/// fills up and then keeps nothing new. Refused while the renderer runs: it holds the pipeline
 /// cache and writes to both folders (the app stops it first, then starts it again). The next start
 /// creates the folder again and rebuilds what it needs.
 #[tauri::command]
@@ -160,6 +179,9 @@ pub async fn shader_cache_clear(app: AppHandle, native: State<'_, Native>) -> Re
         return Err("Stop the renderer before clearing its shader cache".to_string());
     }
     tauri::async_runtime::spawn_blocking(move || {
+        if let Some(driver) = driver_cache_dir() {
+            empty_folder(&driver);
+        }
         let dir = shader_cache_dir(&scratch(&app)?);
         match std::fs::remove_dir_all(&dir) {
             Ok(()) => Ok(()),
@@ -174,6 +196,20 @@ pub async fn shader_cache_clear(app: AppHandle, native: State<'_, Native>) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn emptying_a_folder_keeps_the_folder() {
+        let dir = std::env::temp_dir().join(format!("fv driver cache test {}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("a").join("b")).unwrap();
+        std::fs::write(dir.join("a").join("b").join("x.bin"), [0u8; 10]).unwrap();
+        std::fs::write(dir.join("y.toc"), [0u8; 4]).unwrap();
+        empty_folder(&dir);
+        assert!(dir.is_dir());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+        empty_folder(&dir.join("missing"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn shader_cache_usage_counts_nested_files() {

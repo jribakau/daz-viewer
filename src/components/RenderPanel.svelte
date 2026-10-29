@@ -227,7 +227,7 @@
   />
   <SelectField label="Max resolution" title="Largest frame the renderer streams; larger frames cost GPU time and frame rate" value={S.rtxMaxPixels} options={MAX_PIXELS} onchange={(v) => rtxSet({ rtxMaxPixels: +v })} />
   {#if shaderCache}
-    <div class="cache" title="Shaders compiled for your GPU and driver, kept so RTX starts without compiling them again. Clearing restarts the renderer, which rebuilds them; that takes a few seconds once.">
+    <div class="cache" title="Shaders compiled for your GPU and driver, kept so RTX starts without compiling them again. Clearing also empties the graphics driver's own shader cache, which stops keeping new shaders once full, and restarts the renderer, which rebuilds them; that takes a few seconds once.">
       <span>Shader cache <b>{gb(shaderCache.bytes)}</b></span>
       {#if shaderCache.files}<button class="ghost" onclick={clearShaders} disabled={clearingShaders} title="Restarts the renderer">{clearingShaders ? 'Clearing…' : 'Clear'}</button>{/if}
     </div>

@@ -118,6 +118,8 @@ export interface RtxStatus {
   rtx?: boolean
   width?: number
   height?: number
+  /** A pipeline built on an earlier run compiled again: the graphics driver's shader cache is full. */
+  driverCacheFull?: boolean
 }
 
 /**
@@ -186,7 +188,13 @@ export interface RtxHost {
   settings(): Settings
   /** Something the user should know: a parameter this renderer build lacks. */
   warn?(message: string): void
+  /** Something the user can fix: the driver's shader cache is full. */
+  notice?(message: string): void
 }
+
+/** The driver's shader cache is full; said once a session. The Render tab's shader cache Clear empties it too. */
+export const DRIVER_CACHE_FULL = "The graphics driver's shader cache is full, so RTX starts slowly. Clear it under Render → RTX → Shader cache."
+
 
 export class RtxQuality {
   /** The still phase is on: the badge polls, and the app's own modes have sent their still. */
@@ -197,6 +205,8 @@ export class RtxQuality {
   private poll: ReturnType<typeof setTimeout> | null = null
   /** Parameters this renderer build has refused as unknown, each said once. */
   private unknown = new Set<string>()
+  /** The driver's full shader cache was said. */
+  private toldCache = false
 
   constructor(private host: RtxHost) {}
 
@@ -281,6 +291,10 @@ export class RtxQuality {
       this.poll = null
       if (!this.refining) return
       const s = await this.host.status().catch(() => null)
+      if (s?.driverCacheFull && !this.toldCache) {
+        this.toldCache = true
+        this.host.notice?.(DRIVER_CACHE_FULL)
+      }
       if (!this.refining) return
       // the DLSS still has no accumulation to converge: done when the sample cap is reached
       const done = s ? s.converged || (this.host.settings().rtxRefineMode === 'dlss' && s.complete) : false

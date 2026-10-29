@@ -99,6 +99,7 @@ class NativeClient {
     set: (values) => this.cmd('params.set', { values }),
     status: () => this.cmd<{ refining: boolean }>('render.status'),
     warn: (message) => app.notify(message, 'error', 15000),
+    notice: (message) => app.notify(message, 'warn', 15000),
     phase: (p) => (this.rtxPhase = p),
     rtx: () => this.mode === 'rtx',
     playing: () => !!(this.topics.animation as { playing?: boolean } | undefined)?.playing,

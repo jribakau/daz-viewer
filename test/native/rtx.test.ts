@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { RtxQuality, stillDone, waitForStill, type RtxPhase, type RtxStatus } from '../../src/lib/native/rtx'
+import { DRIVER_CACHE_FULL, RtxQuality, stillDone, waitForStill, type RtxPhase, type RtxStatus } from '../../src/lib/native/rtx'
 import { defaultSettings, type Settings } from '../../src/lib/ipc'
 
 function setup(opts: { statuses?: RtxStatus[]; settings?: Partial<Settings> } = {}) {
@@ -175,6 +175,29 @@ describe('RtxQuality parameter batches', () => {
     await q.start()
     expect(warn).toHaveBeenCalled()
     warn.mockRestore()
+  })
+})
+
+describe('RtxQuality driver cache', () => {
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => vi.useRealTimers())
+
+  it("says once that the driver's shader cache is full", async () => {
+    const notices: string[] = []
+    const q = new RtxQuality({
+      set: () => Promise.resolve(),
+      status: () => Promise.resolve({ refining: true, driverCacheFull: true }),
+      notice: (m) => notices.push(m),
+      phase: () => {},
+      rtx: () => true,
+      playing: () => false,
+      settings: () => ({ ...defaultSettings, rtxRefine: true }),
+    })
+    await q.start()
+    await vi.advanceTimersByTimeAsync(5000)
+    q.touch()
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(notices).toEqual([DRIVER_CACHE_FULL])
   })
 })
 
