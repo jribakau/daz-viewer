@@ -63,6 +63,36 @@ pub struct NativeStatus {
     /// The texture server the renderer asks for cooked textures (`settings.apply`).
     tex_server: Option<String>,
     log: Option<String>,
+    /// Why the last renderer stopped, where its log says; none while one runs.
+    stop_reason: Option<String>,
+}
+
+/// What a renderer's log says ended it: the error of its last Vulkan check, which exits on one.
+fn stop_reason(log: &str) -> Option<String> {
+    const ERROR: &str = "Vulkan error: ";
+    let at = log.rfind(ERROR)? + ERROR.len();
+    let code = log[at..].split_whitespace().next()?;
+    Some(
+        match code {
+            "VK_ERROR_OUT_OF_DEVICE_MEMORY" => "it ran out of GPU memory",
+            "VK_ERROR_OUT_OF_HOST_MEMORY" => "it ran out of system memory",
+            "VK_ERROR_DEVICE_LOST" => "the GPU stopped responding",
+            _ => return None,
+        }
+        .to_string(),
+    )
+}
+
+/// The end of the log, where a stopping renderer's last words are; it can be long.
+fn log_tail(path: &Path) -> Option<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    const TAIL: u64 = 64 * 1024;
+    let mut file = std::fs::File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    file.seek(SeekFrom::Start(len.saturating_sub(TAIL))).ok()?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).ok()?;
+    Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 fn alive(s: &mut Session) -> bool {
@@ -70,13 +100,16 @@ fn alive(s: &mut Session) -> bool {
 }
 
 fn status_of(app: &AppHandle, guard: &Option<Session>) -> NativeStatus {
+    // no session: the last one's log, which the next one's start replaces
+    let last_log = if guard.is_none() { scratch(app).ok().map(|dir| dir.join("native.log")).filter(|p| p.exists()) } else { None };
     NativeStatus {
         exe: locate(app).map(|p| p.to_string_lossy().into_owned()),
         running: guard.is_some(),
         base: guard.as_ref().map(|s| format!("http://127.0.0.1:{}", s.port)),
         token: guard.as_ref().map(|s| s.token.clone()),
         tex_server: app.try_state::<TexServer>().map(|s| s.0.clone()),
-        log: guard.as_ref().map(|s| s.log.to_string_lossy().into_owned()),
+        log: guard.as_ref().map(|s| s.log.as_path()).or(last_log.as_deref()).map(|p| p.to_string_lossy().into_owned()),
+        stop_reason: last_log.as_deref().and_then(log_tail).and_then(|tail| stop_reason(&tail)),
     }
 }
 
@@ -228,4 +261,21 @@ pub async fn native_stop(app: AppHandle, native: State<'_, Native>) -> Result<()
     #[cfg(not(windows))]
     let _ = app;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::stop_reason;
+
+    #[test]
+    fn a_log_says_why_the_renderer_stopped() {
+        let log = "starting\nVulkan error: VK_ERROR_OUT_OF_DEVICE_MEMORY from createBuffer, a.cpp:12\n";
+        assert_eq!(stop_reason(log).as_deref(), Some("it ran out of GPU memory"));
+        // the last error is the one that ended it
+        let log = "Vulkan error: VK_ERROR_DEVICE_LOST from x, a.cpp:1\nVulkan error: VK_ERROR_OUT_OF_HOST_MEMORY from y, a.cpp:2\n";
+        assert_eq!(stop_reason(log).as_deref(), Some("it ran out of system memory"));
+        // nothing to say of an error it doesn't explain, or of a log without one
+        assert_eq!(stop_reason("Vulkan error: VK_ERROR_UNKNOWN from x, a.cpp:1"), None);
+        assert_eq!(stop_reason("all well\n"), None);
+    }
 }

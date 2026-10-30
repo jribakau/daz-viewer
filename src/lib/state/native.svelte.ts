@@ -27,6 +27,7 @@ interface NativeStatus {
   token: string | null
   texServer: string | null
   log: string | null
+  stopReason: string | null
 }
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
@@ -556,7 +557,9 @@ class NativeClient {
     // comes next is not that file's scene, and Ctrl+Shift+S must not write over it
     if (this.props.length) app.scenePath = null
     await this.stop()
-    this.error = `The renderer stopped unexpectedly${s?.log ? ` (its log: ${s.log})` : ''}.`
+    this.error = s?.stopReason
+      ? `The renderer stopped: ${s.stopReason}. Fewer items, a lower Subdivision or a lower Max texture size will help.`
+      : `The renderer stopped unexpectedly${s?.log ? ` (its log: ${s.log})` : ''}.`
     app.notify(this.error, 'error', 12000)
     // once, not in a loop: a renderer that dies right after starting is reported instead
     if (!quick) void this.start(width, height)
