@@ -5,6 +5,7 @@
   // drawn after it (the decode and display in this window add a few ms); CPU and GPU are the
   // renderer's profiler sections, averaged over its recent frames. While the renderer presents
   // natively (`presenting`) nothing is encoded: frames shown and dropped come from its /present.
+  import { app } from '../lib/state/app.svelte'
   import { native } from '../lib/state/native.svelte'
   import type { PresentStatus } from '../lib/native/presenter'
   import FrameTimeGraph from './FrameTimeGraph.svelte'
@@ -92,7 +93,7 @@
       <div>GPU memory {gb(stats.profile.gpuMemoryMB ?? 0)} / {gb(stats.profile.gpuBudgetMB)} GB</div>
     {/if}
     <FrameTimeGraph />
-    {#if sections.length > 1}
+    {#if app.settings.view.statsFunctions && sections.length > 1}
       <table>
         <thead><tr><th></th><th>CPU ms</th><th>GPU ms</th></tr></thead>
         <tbody>

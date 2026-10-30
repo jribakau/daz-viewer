@@ -81,6 +81,8 @@ export interface ViewOptions {
   helpers: boolean
   /** Frame rate, CPU and GPU time, input latency and GPU memory over the viewport (UI only). */
   stats: boolean
+  /** Those stats' table of CPU and GPU time per renderer function (UI only). */
+  statsFunctions: boolean
 }
 
 export const defaultView: ViewOptions = {
@@ -89,6 +91,7 @@ export const defaultView: ViewOptions = {
   gizmo: true,
   helpers: true,
   stats: false,
+  statsFunctions: false,
 }
 
 export interface CameraOptions {

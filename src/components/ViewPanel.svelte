@@ -85,7 +85,8 @@
   <Switch label="Grid" title="Ground grid under the model (G)" checked={V.grid} onchange={(on) => app.setView({ grid: on })} />
   <Switch label="Camera and light markers" title="Cameras and lights have no mesh: they show as line markers you can click" checked={V.helpers} onchange={(on) => app.setView({ helpers: on })} />
   <Switch label="Axis gizmo" title="Axis gizmo in the corner; click an axis to look along it" checked={V.gizmo} onchange={(on) => app.setView({ gizmo: on })} />
-  <Switch label="Performance stats" title="Frame rate, CPU and GPU time per renderer pass, input latency and GPU memory, in the viewport's corner" checked={V.stats} onchange={(on) => app.setView({ stats: on })} />
+  <Switch label="Performance stats" title="Frame rate, total CPU and GPU time, input latency and GPU memory, in the viewport's corner" checked={V.stats} onchange={(on) => app.setView({ stats: on })} />
+  <Switch label="Function times" title="Add CPU and GPU time per renderer function to the performance stats" checked={V.statsFunctions} disabled={!V.stats} onchange={(on) => app.setView({ statsFunctions: on })} />
   <p class="hint">Ctrl+K, ? or F1 lists every command and its shortcut.</p>
 </Section>
 
