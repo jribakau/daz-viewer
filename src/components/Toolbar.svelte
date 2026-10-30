@@ -67,7 +67,7 @@
       </button>
     </div>
 
-    <button class="primary" class:active={app.libraryOpen} onclick={() => (app.libraryOpen = !app.libraryOpen)} title={tip('file.library', 'Browse installed packages, the DAZ library and samples, and install product archives')}>
+    <button class="ghost" class:active={app.libraryOpen} onclick={() => (app.libraryOpen = !app.libraryOpen)} title={tip('file.library', 'Browse installed packages, the DAZ library and samples, and install product archives')}>
       <Icon name="library" size={15} />Library
     </button>
   </div>
