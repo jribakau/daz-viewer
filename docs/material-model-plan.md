@@ -1,9 +1,9 @@
 # Own material model on OpenPBR: plan (2026-10-28)
 
-**Status 2026-10-30: M0 done** (renderer 9023f58 to 68e5c93), **phase M1 under way.** Decisions
-M1–M14 are signed off as recommended below (the owner, 2026-10-30). What M0 reads but can't carry in
-today's lowering is listed in [improvements.md](improvements.md), under "DAZ inputs M0 reads but
-does not use yet". Open: M0's by-eye checks.
+**Status 2026-10-30: M0 and M1 done** (M0: renderer 9023f58 to 68e5c93). Decisions M1–M14 are
+signed off as recommended below (the owner, 2026-10-30). What M0 reads but can't carry in today's
+lowering is listed in [improvements.md](improvements.md), under "DAZ inputs M0 reads but does not use
+yet". Open: M0's by-eye checks. Next: phase M2.
 
 Item 8 of [foundations-roadmap.md](foundations-roadmap.md). Builds on the retained scene
 ([retained-scene-plan.md](retained-scene-plan.md)), whose material record keeps a glTF material
@@ -162,11 +162,12 @@ and the investigation found that route closed:
   - the GGX albedo fit, Fresnel, and furnace bounds;
   - the terminator and the softened diffuse.
 
-  They don't check reciprocity, chi-square, or layered albedo.
-- Nothing compiles `evaluateMaterial`, the glTF-to-closure step. It isn't a C++/Slang polyglot:
-  it samples `Texture2D[]` arrays.
-- `fv_parity`'s `surfaces` step dumps only relief maps. It compares no factors or extensions.
-- No host command captures a linear image.
+  Phase M1 added chi-square, layered albedo and reciprocity.
+- `evaluateMaterial`, the glTF-to-closure step, compiles as C++ since phase M1
+  (`figure/tools/closure_probe`), with its texture arrays neutral.
+- `fv_parity`'s `surfaces` step dumps only relief maps. Its `sweep` step (phase M1) measures factors,
+  extensions and closures over the library.
+- `render.capture` (phase M1) saves a linear image.
 
 ### What DAZ's MDL says the parser gets wrong
 
@@ -346,6 +347,41 @@ A migration that changes looks on purpose needs numbers that say what changed an
 - **Tests:** the new tests themselves pass on today's closure. They are the baseline that M2's
   changes are read against.
 - **Exit:** a change to the closure or to the lowering shows up as numbers before anyone looks.
+- **Done 2026-10-30:**
+  - `figure/tools/closure_probe` compiles the evaluator and BSDF as C++, textures neutral (a map's
+    factor is measured, not its pixels, which only the cooker reads). Fifteen real materials are held
+    in `tests/figure/data/closure_baseline.json` (`MaterialClosure.TheBaselineHolds`), which lists
+    every number a change moved; `FV_UPDATE_CLOSURE_BASELINE=1` rewrites it.
+  - `pnpm library:materials` sweeps the library in under two minutes, keeping
+    `assets/.cache/material-sweep-baseline.json`. A second run moved 0 surfaces.
+  - `render.capture {path}`, with `capture()`, `read_hdr` and `region_mean` in `scripts/fv.py`. Not
+    run against a real render yet: the host's side is tested on a fake renderer and the reader on
+    hand-written files and one real `.hdr`.
+  - `BsdfLobes.SamplesFollowTheReportedPdf`, `.ALayerOverAWhiteBaseAddsNoEnergy`,
+    `.ALoneLobeIsReciprocal`.
+- **What the oracles found, for M2 to read:**
+  - **A bug, fixed:** sheen's V-cavity flip reused the `xi.z` that had just chosen the lobe, so at some
+    views it always flipped (nvpro_core2 94c7566).
+  - **Today's mixture isn't energy conserving:** over a white base it gains up to 2.6% (a coat at a view
+    cosine of 0.6) and 1.4% with no layer. The test's 1.03 ceiling records this; M2's should be lower.
+  - **A metal isn't reciprocal:** `ggxMultiScatterFactor` reads the view alone, about 5–8% near grazing
+    at alpha 0.09. Lone Lambert and GGX lobes are.
+  - **The library is mostly Iray:** of 19,833 surfaces, 16,702 are Iray Uber, 623 PBRSkin, 1,497 DAZ
+    Default, 614 UberSurface, 31 AoA and 366 unclassified (`Shader::eLegacy`: strand hair's shader,
+    transition and hairline surfaces). So M2's mapping and M3's Uber lowering carry most of the
+    library. No surface's albedo at a view along the normal is over 1.017.
+  - **Authored channels nothing reads,** counted where they hold a value or map, are in the report's
+    `dropped`. Those with the most maps, for M2's lobes: Iray's Top Coat Color (534 mapped), Top Coat
+    Bump (367), Diffuse Overlay Weight (270), Metallic Flakes Weight (249), Metallic Flakes Color
+    (187), Diffuse Roughness (145); PBRSkin's Ambient Occlusion Weight (243). Displacement Strength
+    (716 mapped) is outside this plan. A channel read only under a switch counts as dropped while the
+    switch is off, so a count is an upper bound.
+  - **A loader bug, fixed:** a file name outside the system's code page threw in the folder listing, so
+    an item with such a morph would not load (MantaMade's M7UP Top, `Reina_Xiāo_Body_Morph.dsf`).
+  - **What doesn't load:** 60 of 2,767 files. 58 have no geometry or scene to show, and two name
+    data files that aren't installed.
+  - **Not swept:** the 17,389 material and hierarchical material presets, and 1,261 shader presets. A
+    preset names no item, so it has no surfaces of its own. M3 needs a way to read them.
 
 ### M2: the OpenPBR closure in the path tracer (L *est.*)
 

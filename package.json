@@ -11,6 +11,7 @@
     "check": "svelte-check --tsconfig ./tsconfig.app.json --tsgo",
     "test": "vitest run",
     "library:audit": "node scripts/library-audit.mjs",
+    "library:materials": "node scripts/material-sweep.mjs",
     "library:index": "cargo run -q --manifest-path src-tauri/Cargo.toml --example library_index",
     "samples": "node scripts/fetch-samples.mjs",
     "assets": "cargo run -q --manifest-path src-tauri/Cargo.toml --example assets --",
