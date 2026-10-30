@@ -2,7 +2,7 @@
 
 From reading code only; nothing was run. Severities are the verifiers', after merging duplicates.
 
-Worked through since, each finding marked where it stands: fixed on 2026-10-30, H1, H2, H3, H5, H6, H7, H8, H13, H14, H16, H17, H18, M11, M46 and L29; partly fixed, M29 and M51. By unit tests unless a finding says otherwise; none has been looked at in the app yet. Every other finding is as first written.
+Worked through since, each finding marked where it stands: fixed on 2026-10-30, H1, H2, H3, H5, H6, H7, H8, H9, H13, H14, H16, H17, H18, M11, M46 and L29; partly fixed, M29 and M51. By unit tests unless a finding says otherwise; none has been looked at in the app yet. Every other finding is as first written.
 
 ## Verdict
 
@@ -234,13 +234,15 @@ These four parameters have no reset callback, unlike the ground, shadow and rota
 
 ### H9. Any surface whose name contains 'ear', 'arm', 'leg', 'lip', 'neck' or 'brow' is classed as skin or hair, whatever item it is on
 
-- Kind: bug. Status: confirmed. Effort: M. Ids: presets-and-looks-3
+- Kind: bug. Status: fixed 2026-10-30 (renderer 41f1457). Effort: M. Ids: presets-and-looks-3
 - Where: native/vk_gltf_renderer/figure/materials/surface.cpp:18,24 classify; figure/materials/lobes.cpp:107-122 skinRole; figure/materials/lower.cpp:651-678
 - Checked by hand: read: holds; Measured is the app default
 
 classify runs unanchored regexes over the surface name alone, and lowering trusts the result with no item context. Surfaces called Underwear, Pearl, Armor, Leggings, Necklace, Clip, Handbag, Body, Garment or Surface become skin, and Brown Leather becomes hair. In the app's default Measured skin mode such a surface takes the skin walk regardless of its translucency weight, so under RTX a pearl necklace or leather armour renders as translucent flesh. A 3Delight item also loses its own specular for skin's. The result silently depends on how the product's author named the surface. How bad it looks needs a look in the app; the wrong lowering does not.
 
 **Fix:** Pass context to the role: flesh only for the figure's own mesh or an Anatomy item, not clothing. Use word boundaries in the regexes. Add tests for these names.
+
+**Done:** Names match by whole words, split at capitals, digits and punctuation, and a surface reads its name knowing what its mesh belongs to: a body, a hair item, or anything else. Only a body has flesh, except a surface that says "skin" ("Skin_Mat" on an outfit that shows skin). Across the library 1,712 of 19,833 surfaces moved, and all 560 on the Genesis 8 Female and Genesis 9 base figures and characters kept their kind and lowered row. Clothing read as skin fell from 514 surfaces to 18 and props and environments still read as flesh on 14, such as "Skin" and "WAll_Back". What stays: a rigged prop that is its file's main figure and isn't marked wearable or prop still reads as a body. A 3Delight item's specular changes with its kind, so older clothing can look different. Not looked at in the app.
 
 ### H10. Shadow rays hit back faces that path rays cull, and every opaque DAZ surface is single-sided, so light leaks under clothing
 
