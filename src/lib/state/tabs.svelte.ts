@@ -42,8 +42,8 @@ export function garmentCount(): number {
 
 /** Morph dials of the figure the panels are for. */
 export function morphCount(): number {
-  const channels = native.propTopic<{ channels?: object }>('morphs/')?.channels
-  return channels ? Object.keys(channels).length : 0
+  const channels = native.propTopic<{ channels?: Record<string, { helper?: boolean }> }>('morphs/')?.channels
+  return channels ? Object.values(channels).filter((c) => !c.helper).length : 0
 }
 
 /** Whether a tab is offered now: Pose for a posable figure, Anim with clips, Clothes while a garment is worn. */

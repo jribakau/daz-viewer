@@ -2,7 +2,7 @@
   import { untrack } from 'svelte'
   import { app } from '../lib/state/app.svelte'
   import { morphUi } from '../lib/state/morphUi.svelte'
-  import { morphRows, pushRecentMorphs, toggleFavorite, type MorphChannel, type MorphShow } from '../lib/morphList'
+  import { MORPH_TABS, dialLabel, morphRows, morphTabs, pushRecentMorphs, toggleFavorite, type MorphChannel, type MorphShow, type MorphTab } from '../lib/morphList'
   import { native } from '../lib/state/native.svelte'
   import { gridWindow } from './virtualGrid'
   import Slider from './Slider.svelte'
@@ -27,6 +27,10 @@
     max: number
     weight: number
     order: number
+    path?: string
+    region?: string
+    kind?: string
+    helper?: boolean
   }
 
   function nativeSource(): MorphSource | null {
@@ -38,7 +42,7 @@
       .sort((a, b) => a.order - b.order)
     const weight = new Map(list.map((c) => [c.name, c.weight]))
     const value = new Map(list.map((c) => [c.name, c.value]))
-    const channels: MorphChannel[] = list.map((c) => ({ name: c.name, label: c.label, group: c.group, value: c.value, min: c.min, max: c.max }))
+    const channels: MorphChannel[] = list.map((c) => ({ name: c.name, label: c.label, group: c.group, value: c.value, min: c.min, max: c.max, path: c.path, region: c.region, kind: c.kind, hidden: c.helper }))
     return {
       channels,
       weightOf: (n) => weight.get(n) ?? 0,
@@ -65,17 +69,47 @@
     return nativeSource()
   })
 
+  const tabs = $derived(source ? morphTabs(source.channels, (n) => source.weightOf(n)) : [])
+  // the tab left open, or the first with dials when this figure has none in it
+  const tab = $derived(tabs.find((t) => t.tab === morphUi.tab) ?? tabs[0])
+  const section = $derived.by(() => {
+    const picked = tab ? morphUi.sections[tab.tab] : undefined
+    return picked && tab?.sections.some((s) => s.section === picked) ? picked : null
+  })
+  // a search, Changed, Favourites or Recent looks across every tab, so the tabs stand aside
+  const acrossTabs = $derived(morphUi.show !== 'all' || morphUi.onlyActive || morphUi.filter.trim() !== '')
+
   const rows = $derived(
     source
-      ? morphRows(source.channels, (n) => source.weightOf(n), { ...morphUi, favorites: app.settings.morphFavorites, recent: app.settings.morphRecent })
+      ? morphRows(source.channels, (n) => source.weightOf(n), {
+          filter: morphUi.filter,
+          onlyActive: morphUi.onlyActive,
+          show: morphUi.show,
+          favorites: app.settings.morphFavorites,
+          recent: app.settings.morphRecent,
+          tab: tab?.tab,
+          section,
+        })
       : [],
   )
   const starred = $derived(new Set(app.settings.morphFavorites))
-  const SHOW: [MorphShow, string][] = [
-    ['all', 'All'],
+  const SHOW: [Exclude<MorphShow, 'all'>, string][] = [
     ['favorites', 'Favourites'],
     ['recent', 'Recent'],
   ]
+
+  function openTab(id: MorphTab) {
+    morphUi.tab = id
+    morphUi.show = 'all'
+    morphUi.onlyActive = false
+    morphUi.filter = ''
+  }
+
+  function pickSection(name: string | null) {
+    if (!tab) return
+    if (name) morphUi.sections[tab.tab] = name
+    else delete morphUi.sections[tab.tab]
+  }
 
   const total = $derived.by(() => {
     if (!source) return { all: 0, active: 0 }
@@ -116,9 +150,9 @@
   })
 
   // a new search starts at the top of its results, not on the return to this tab
-  let lastQuery = untrack(() => `${morphUi.filter}|${morphUi.onlyActive}|${morphUi.show}`)
+  let lastQuery = untrack(() => `${morphUi.filter}|${morphUi.onlyActive}|${morphUi.show}|${morphUi.tab}|${section}`)
   $effect(() => {
-    const q = `${morphUi.filter}|${morphUi.onlyActive}|${morphUi.show}`
+    const q = `${morphUi.filter}|${morphUi.onlyActive}|${morphUi.show}|${morphUi.tab}|${section}`
     if (q === lastQuery) return
     lastQuery = q
     untrack(() => scroller?.scrollTo({ top: 0 }))
@@ -165,13 +199,35 @@
     <PanelTarget id={native.figure} kinds={['figure']} />
     <div class="section sticky">
       <input type="search" placeholder="Search {total.all} morphs" bind:value={morphUi.filter} />
-      <div class="seg show" role="group" aria-label="Which dials">
-        {#each SHOW as [value, label] (value)}
-          <button class:on={morphUi.show === value} aria-pressed={morphUi.show === value} onclick={() => (morphUi.show = value)}>{label}</button>
+      <div class="seg tabs" role="tablist" aria-label="Part of the character">
+        {#each tabs as t (t.tab)}
+          <button
+            role="tab"
+            class:on={!acrossTabs && tab?.tab === t.tab}
+            aria-selected={!acrossTabs && tab?.tab === t.tab}
+            title="{MORPH_TABS.find((x) => x.id === t.tab)?.title}: {t.count} dials{t.changed ? `, ${t.changed} changed` : ''}"
+            onclick={() => openTab(t.tab)}
+            >{MORPH_TABS.find((x) => x.id === t.tab)?.label}{#if t.changed}<span class="dot" aria-hidden="true"></span>{/if}</button
+          >
         {/each}
       </div>
-      <div class="row between">
-        <label class="row muted small only"><input type="checkbox" class="switch" bind:checked={morphUi.onlyActive} /> Changed only <span class="tally">{total.active}</span></label>
+      {#if !acrossTabs && tab && tab.sections.length > 1}
+        <div class="chips parts" role="group" aria-label="Within {tab.tab}">
+          <button class:on={!section} aria-pressed={!section} onclick={() => pickSection(null)}>All</button>
+          {#each tab.sections as s (s.section)}
+            <button class:on={section === s.section} aria-pressed={section === s.section} title="{s.count} dials{s.changed ? `, ${s.changed} changed` : ''}" onclick={() => pickSection(s.section)}
+              >{s.section}{#if s.changed}<span class="dot" aria-hidden="true"></span>{/if}</button
+            >
+          {/each}
+        </div>
+      {/if}
+      <div class="row between views">
+        <div class="chips" role="group" aria-label="Across every tab">
+          <button class:on={morphUi.onlyActive} aria-pressed={morphUi.onlyActive} title="Every dial that isn't at 0, whichever tab it is in" onclick={() => (morphUi.onlyActive = !morphUi.onlyActive)}>Changed <span class="tally">{total.active}</span></button>
+          {#each SHOW as [value, label] (value)}
+            <button class:on={morphUi.show === value} aria-pressed={morphUi.show === value} onclick={() => (morphUi.show = morphUi.show === value ? 'all' : value)}>{label}</button>
+          {/each}
+        </div>
         <button
           class="ghost reset"
           disabled={total.active === 0}
@@ -184,6 +240,15 @@
         >
       </div>
     </div>
+    {#if rows.length === 0}
+      <div class="empty">
+        {#if morphUi.filter.trim()}No morph matches "{morphUi.filter.trim()}".
+        {:else if morphUi.show === 'favorites'}No favourites yet. Star a dial to keep it here.
+        {:else if morphUi.show === 'recent'}No dials changed yet.
+        {:else if morphUi.onlyActive}Every dial is at 0.
+        {:else}Nothing here for this figure.{/if}
+      </div>
+    {/if}
     <div bind:this={list} style:padding-top="{win.before}px" style:padding-bottom="{win.after}px">
       {#each rows.slice(win.start, win.end) as row (row.kind === 'group' ? `#${row.group}` : row.ch.name)}
         <div class="vrow" style:height="{ROW}px">
@@ -198,7 +263,7 @@
                 title={starred.has(row.ch.name) ? 'Remove from favourites' : 'Add to favourites'}
                 onclick={() => star(row.ch.name)}><Icon name="star" size={13} fill={starred.has(row.ch.name)} /></button
               >
-              <Slider label={row.ch.label} title={titleOf(row.ch.name, row.ch.label)} value={row.ch.value} min={row.ch.min} max={row.ch.max} reset={0} oninput={(v) => set(row.ch.name, v)} />
+              <Slider label={dialLabel(row.ch)} title={titleOf(row.ch.name, row.ch.label)} value={row.ch.value} min={row.ch.min} max={row.ch.max} reset={0} oninput={(v) => set(row.ch.name, v)} />
             </div>
           {/if}
         </div>
@@ -234,8 +299,35 @@
     justify-content: center;
   }
 
-  .show {
+  .tabs {
     margin-bottom: 6px;
+  }
+
+  .tabs > button {
+    padding: 2px 4px;
+    white-space: nowrap;
+  }
+
+  /* a product's expressions make long rows of these: they scroll rather than push the sliders away */
+  .parts {
+    margin-bottom: 6px;
+    max-height: 56px;
+    overflow-y: auto;
+  }
+
+  .views {
+    gap: 6px;
+  }
+
+  /* something in here is changed */
+  .dot {
+    display: inline-block;
+    width: 5px;
+    height: 5px;
+    margin-left: 4px;
+    vertical-align: middle;
+    border-radius: 50%;
+    background: var(--accent);
   }
 
   .dial {
@@ -265,11 +357,6 @@
 
   .star.on {
     color: var(--warn);
-  }
-
-  .only {
-    gap: 6px;
-    cursor: pointer;
   }
 
   .reset {
