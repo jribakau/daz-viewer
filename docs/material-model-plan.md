@@ -27,11 +27,27 @@ stop after any of them with a working app.
 | Step | What | Check |
 | --- | --- | --- |
 | **1. Remove Adobe's closure** | The vendored code, its switch and its table buffer. Tests that aren't about it stay. **Done 2026-10-30.** | The closure baseline's entries unchanged |
-| **2. Physics in our closure** | Coat darkening, emission under a coat, energy compensation; coat colour and EON if they're worth it. One at a time, each against the budget (+10% on the trace at 4K, today 35 ms/sample) | Unit tests; 4K interleaved A/B; the owner by eye |
+| **2. Physics in our closure** | Coat darkening, emission under a coat, energy compensation. **Built and measured 2026-10-30; the owner's by-eye check is open.** Coat colour goes to step 4, as it needs a row field and a lowering. EON is left out: 145 mapped surfaces in the library, and a look nobody has asked for | Unit tests; 4K A/B: +3.2% (36.2 to 37.4 ms/sample, budget +10%); the owner by eye |
 | **3. Our own material, no visual change** | DAZ and glTF convert into it, and it feeds today's row unchanged. Edits, the Material panel, scene files and export move onto it. Unsized until those paths are traced | The closure baseline and `pnpm library:materials` unchanged |
 | **4. What glTF can't carry** | A real second specular lobe, a coloured top coat, then one skin description in place of the four lowerings | Unit tests; the owner by eye |
 
 Decide on steps 3 and 4 after seeing step 2.
+
+**What step 2 changed:**
+
+- **Energy.** The lobes weigh microfacets by the exact Fresnel, but the layers below were charged by Schlick's
+  albedo, up to 0.02 short at index 1.5. A white base gave back 2.0% too much, 3.7% under a coat. Now 0.5% and
+  0.7% (`ggxDielectricAlbedo`, no new table). Over the fixtures, totals move by at most 1.4%, at grazing views.
+- **Coat darkening** is OpenPBR 1.1's (1 - K) / (1 - E K), at full strength (decision M10). A base of 0.3 under a
+  full coat keeps about 0.53 of its colour, and dark colours deepen. White and clear glass don't change, nor does
+  DAZ's second specular lobe, which shares the coat's slot (`fvDualLobe`), so skin doesn't. **This is what shows:**
+  surfaces with a real top coat get darker, about 25% on a mid colour at DAZ's common weight of 0.5, which Iray doesn't do. If
+  it reads as wrong by eye, the strength is one number.
+- **Emission** under a coat loses what the coat reflects and gives back to the base, in the BSDF hit and the light
+  sample alike. The light sample reads the row's factors, not the base's textures.
+
+Items to look at, with real top coats: `Genesis 8 Female/Clothing/Boho Shorts Outfit`, `.../Lingerie Robe Set`,
+`.../Throne Defender Armor`.
 
 Item 8 of [foundations-roadmap.md](foundations-roadmap.md). Builds on the retained scene
 ([retained-scene-plan.md](retained-scene-plan.md)), whose material record keeps a glTF material
