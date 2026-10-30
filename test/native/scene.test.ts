@@ -10,8 +10,11 @@ const fake = vi.hoisted(() => ({
     lightingSent: vi.fn(async () => {}),
     cmd: vi.fn(),
     waitJob: vi.fn(),
+    markSaved: vi.fn(),
+    markUnsaved: vi.fn(),
   },
   app: {
+    scenePath: 'C:/scenes/before.fvscene' as string | null,
     settings: { subdivision: 1 },
     updateSettings: vi.fn(),
     setLighting: vi.fn(),
@@ -23,7 +26,7 @@ const fake = vi.hoisted(() => ({
 vi.mock('../../src/lib/state/native.svelte', () => ({ native: fake.native }))
 vi.mock('../../src/lib/state/app.svelte', () => ({ app: fake.app }))
 
-import { applyNativeScene } from '../../src/lib/native/scene'
+import { adoptOpenedScene, applyNativeScene } from '../../src/lib/native/scene'
 import type { SceneFile, SceneProp } from '../../src/lib/scene/sceneFile'
 
 const transform = { t: [0, 0, 0], r: [0, 0, 0, 1], e: [0, 0, 0], s: [1, 1, 1] }
@@ -63,7 +66,42 @@ beforeEach(() => {
   fake.native.waitJob.mockImplementation(async (job: number) => (job === 1 ? { state: 'done', prop: 'n:figure' } : { state: 'done' }))
 })
 
+describe('adoptOpenedScene', () => {
+  beforeEach(() => {
+    fake.app.scenePath = 'C:/scenes/before.fvscene'
+    fake.app.notify.mockReset()
+    fake.native.markSaved.mockReset()
+    fake.native.markUnsaved.mockReset()
+  })
+
+  it('makes a scene that came back whole its file\'s, and saved', () => {
+    adoptOpenedScene('C:/scenes/a.fvscene', 'a.fvscene', [])
+    expect(fake.app.scenePath).toBe('C:/scenes/a.fvscene')
+    expect(fake.native.markSaved).toHaveBeenCalledWith({ quiet: true })
+    expect(fake.native.markUnsaved).not.toHaveBeenCalled()
+  })
+
+  it('keeps one that did not from the file, unsaved, so a save cannot lose what is missing', () => {
+    adoptOpenedScene('C:/scenes/a.fvscene', 'a.fvscene', ['Boots: not in the library', 'Hair wasn\'t added: no room'])
+    expect(fake.app.scenePath).toBeNull()
+    expect(fake.native.markSaved).not.toHaveBeenCalled()
+    expect(fake.native.markUnsaved).toHaveBeenCalled()
+    expect(fake.app.notify).toHaveBeenCalledWith('a.fvscene opened without 2 things it holds. Save asks for a new name, so that file keeps them.', 'error')
+  })
+})
+
 describe('openScene', () => {
+  it('reports what the renderer could not put back, and what never loaded', async () => {
+    fake.native.waitJob.mockImplementation(async (job: number) =>
+      job === 1 ? { state: 'done', prop: 'n:figure' } : { state: 'done', problems: ["Hair wasn't added: no room"] },
+    )
+    expect(await applyNativeScene({ version: 2, props: [figure] } as unknown as SceneFile)).toEqual(["Hair wasn't added: no room"])
+    fake.native.waitJob.mockImplementation(async () => {
+      throw new Error('it needs about 2 GB')
+    })
+    expect(await applyNativeScene({ version: 2, props: [figure] } as unknown as SceneFile)).toEqual(['Leyla 9: it needs about 2 GB'])
+  })
+
   it("restores a figure as soon as it is in, before the scene's parents, order and transforms", async () => {
     await applyNativeScene({ version: 2, props: [camera('p:1'), figure, camera('p:3')] } as unknown as SceneFile)
     const names = fake.sent.map((c) => c.name)

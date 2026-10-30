@@ -155,20 +155,39 @@ async function loadedProp(answer: { job?: unknown; prop?: string } | undefined):
  * Opens what a scene file lists, in place of the scene there is, and puts everything it recorded
  * back. In the renderer's history opening it is one step, `label`.
  */
-export async function applyNativeScene(scene: SceneFile, opts: { times?: OpenTimes; label?: string } = {}) {
+export async function applyNativeScene(scene: SceneFile, opts: { times?: OpenTimes; label?: string } = {}): Promise<string[]> {
   const history = (cmd: string, args: Record<string, unknown> = {}) => native.cmd(cmd, args).catch((e) => console.warn(`[scene] ${cmd}`, e))
   try {
     await history('history.begin', { label: opts.label ?? 'Open scene' })
-    await openScene(scene, opts.times)
+    const problems = await openScene(scene, opts.times)
     // the file's lighting goes out a frame after it is set: in the step too
     await native.lightingSent()
+    return problems
   } finally {
     await history('history.end')
   }
 }
 
-/** Returns the file's prop ids mapped to the ones the renderer gave them. */
-async function openScene(scene: SceneFile, times?: OpenTimes): Promise<Map<string, string>> {
+/**
+ * The scene just opened from `path` is the one on screen. Whole, it is that file's, and saved. With
+ * `problems` it holds less than the file, and a save over the file would lose the rest for good: it
+ * has no file, so Save asks where, and it stays unsaved.
+ */
+export function adoptOpenedScene(path: string, name: string, problems: string[]) {
+  if (!problems.length) {
+    app.scenePath = path
+    native.markSaved({ quiet: true })
+    app.notify(`Loaded scene ${name}`)
+    return
+  }
+  app.scenePath = null
+  native.markUnsaved()
+  const what = problems.length === 1 ? '1 thing' : `${problems.length} things`
+  app.notify(`${name} opened without ${what} it holds. Save asks for a new name, so that file keeps them.`, 'error')
+}
+
+/** What could not be put back, for the caller; the ones only this function hears of are shown here. */
+async function openScene(scene: SceneFile, times?: OpenTimes): Promise<string[]> {
   app.updateSettings({ subdivision: scene.subdivision ?? app.settings.subdivision })
   await native.applySettings()
   times?.mark('settings')
@@ -178,6 +197,7 @@ async function openScene(scene: SceneFile, times?: OpenTimes): Promise<Map<strin
   // everything loads at once; the file's ids map to the new ones as each arrives
   const ids = new Map<string, string>()
   const problems: string[] = []
+  const restoreProblems: string[] = []  // the renderer gave notice of these
   // each prop's restore goes as soon as it is in: a figure's worn items take seconds, and need
   // neither its parent nor where it stands
   const restores: Promise<void>[] = []
@@ -185,9 +205,15 @@ async function openScene(scene: SceneFile, times?: OpenTimes): Promise<Map<strin
     try {
       if (p.figure) {
         const answer = await native.cmd<{ job?: unknown }>('scene.restore', restoreArgs(id, p.figure))
-        if (answer?.job !== undefined) await native.waitJob(answer.job)
+        if (answer?.job !== undefined) {
+          const end = (await native.waitJob(answer.job)) as { problems?: string[] }
+          restoreProblems.push(...(end.problems ?? []))
+        }
         times?.mark(`restored ${p.name}`)
-      } else if (p.model) await native.cmd('scene.restore', { prop: id, materials: hostMaterials(p.model.materials) })
+      } else if (p.model) {
+        const answer = await native.cmd<{ problems?: string[] } | null>('scene.restore', { prop: id, materials: hostMaterials(p.model.materials) })
+        restoreProblems.push(...(answer?.problems ?? []))
+      }
     } catch (e) {
       problems.push(`${p.name}: ${(e as Error).message ?? e}`)
     }
@@ -285,5 +311,5 @@ async function openScene(scene: SceneFile, times?: OpenTimes): Promise<Map<strin
   for (const p of problems.slice(0, 5)) app.notify(p, 'warn', 9000)
   if (problems.length > 5) app.notify(`${problems.length - 5} more problems opening the scene; the console lists them all.`, 'warn', 9000)
   if (problems.length) console.warn('[scene] problems opening the scene', problems)
-  return ids
+  return [...problems, ...restoreProblems]
 }

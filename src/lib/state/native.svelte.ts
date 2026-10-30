@@ -89,6 +89,7 @@ class NativeClient {
   private flushing: Promise<void> | null = null
   /** A start in progress, which a second start or a stop waits for. */
   private startJob: Promise<void> | null = null
+  private fileBeforeStop: string | null = null
   /** Bumped by stop(): a start that was under way when it came drops what it gets. */
   private session = 0
   /** When the renderer last started, so a crash right after a start doesn't restart it in a loop. */
@@ -143,6 +144,18 @@ class NativeClient {
   markSaved(opts: { quiet?: boolean } = {}) {
     this.edited = false
     if (opts.quiet) this.quietUntil = Date.now() + 1500
+  }
+
+  /** What the scene holds now is in no file: it opened with problems, or an undo crossed an Open. */
+  markUnsaved() {
+    this.edited = true
+  }
+
+  /** The scene's file as the renderer stopped, for a recovery to give back. */
+  takeFileBeforeStop(): string | null {
+    const file = this.fileBeforeStop
+    this.fileBeforeStop = null
+    return file
   }
 
   private noteEdit() {
@@ -284,6 +297,10 @@ class NativeClient {
   }
 
   async stop() {
+    // the scene goes with the process (once a renderer runs again, its kept copy is offered): what
+    // comes next is not that file's scene, and Ctrl+Shift+S must not write over it
+    this.fileBeforeStop = this.props.length ? app.scenePath : null
+    if (this.props.length) app.scenePath = null
     this.stopWatchdog()
     this.session++
     await this.startJob?.catch(() => {})
@@ -553,9 +570,6 @@ class NativeClient {
     if (es !== this.events || s?.running) return
     const quick = Date.now() - this.startedAt < 60_000
     const { width, height } = this.size
-    // the scene went with the process (once a renderer runs again, its kept copy is offered): what
-    // comes next is not that file's scene, and Ctrl+Shift+S must not write over it
-    if (this.props.length) app.scenePath = null
     await this.stop()
     this.error = s?.stopReason
       ? `The renderer stopped: ${s.stopReason}. Fewer items, a lower Subdivision or a lower Max texture size will help.`

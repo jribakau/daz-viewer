@@ -8,8 +8,8 @@ import { invoke } from '@tauri-apps/api/core'
 import { app } from './state/app.svelte'
 import { native } from './state/native.svelte'
 import { inTauri, FolderSource, listDir, splitPath, extOf, samplesDir, assetsDir, installAssets, compactAssets } from './ipc'
-import { parseScene, SCENE_EXTENSION } from './scene/sceneFile'
-import { nativeScene, applyNativeScene, OpenTimes } from './native/scene'
+import { openStepLabel, parseScene, SCENE_EXTENSION } from './scene/sceneFile'
+import { nativeScene, applyNativeScene, adoptOpenedScene, OpenTimes } from './native/scene'
 import { stillDone, waitForStill, type RtxStatus } from './native/rtx'
 import { clipTimes, currentClip, frameFile, runSequence, sequencePlayback, turntableViews, type ClipsTopic, type SequenceResult, type V3, type View } from './sequence'
 
@@ -330,7 +330,7 @@ export async function saveScene(opts: { as?: boolean } = {}) {
 
 /**
  * Opens a .fvscene file in place of the scene: every prop and everything the file recorded about
- * them. Whether it opened.
+ * them, or as much as it can (adoptOpenedScene). Whether it opened.
  */
 export async function loadScene(path: string): Promise<boolean> {
   if (app.busy) return false
@@ -347,11 +347,9 @@ export async function loadScene(path: string): Promise<boolean> {
     if (!res.ok) throw new Error(`${res.status} ${res.statusText}`)
     const scene = parseScene(await res.text())
     times.mark('read the file')
-    await applyNativeScene(scene, { times, label: `Open ${name.replace(/\.fvscene$/i, '')}` })
-    app.scenePath = path
+    const problems = await applyNativeScene(scene, { times, label: openStepLabel(name) })
     app.updateSettings({ lastDir: dir })
-    native.markSaved({ quiet: true })
-    app.notify(`Loaded scene ${name}`)
+    adoptOpenedScene(path, name, problems)
     times.send()
     return true
   } catch (e) {

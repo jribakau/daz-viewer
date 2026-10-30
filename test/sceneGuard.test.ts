@@ -7,7 +7,10 @@ const fake = vi.hoisted(() => ({
     onRecover: null as null | ((first: boolean) => void),
     cmd: vi.fn(),
     waitJob: vi.fn(),
+    markUnsaved: vi.fn(),
+    takeFileBeforeStop: vi.fn(() => 'C:/scenes/a.fvscene' as string | null),
   },
+  app: { scenePath: null as string | null },
   sent: [] as { name: string; args: Record<string, unknown> }[],
   kept: { props: 0, at: null as number | null },
   ask: vi.fn(),
@@ -17,7 +20,7 @@ vi.mock('../src/lib/ipc', () => ({ inTauri: true }))
 vi.mock('@tauri-apps/api/path', () => ({ appConfigDir: async () => 'C:/cfg', join: async (...parts: string[]) => parts.join('/') }))
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ onCloseRequested: async () => () => {} }) }))
 vi.mock('@tauri-apps/plugin-dialog', () => ({ ask: fake.ask }))
-vi.mock('../src/lib/state/app.svelte', () => ({ app: { notify: fake.notify, flushSettings: vi.fn() } }))
+vi.mock('../src/lib/state/app.svelte', () => ({ app: Object.assign(fake.app, { notify: fake.notify, flushSettings: vi.fn() }) }))
 vi.mock('../src/lib/state/native.svelte', () => ({ native: fake.native }))
 
 import { guardScene } from '../src/lib/sceneGuard'
@@ -34,6 +37,7 @@ beforeEach(() => {
   fake.sent.length = 0
   fake.kept = { props: 0, at: null }
   fake.native.props = []
+  fake.app.scenePath = null
   fake.ask.mockReset()
   fake.notify.mockReset()
   fake.native.cmd.mockReset()
@@ -65,6 +69,9 @@ describe('recovering the scene', () => {
     expect(names()).toEqual(['recovery.peek', 'scene.recover', 'recovery.file'])
     expect(fake.native.waitJob).toHaveBeenCalledWith(4)
     expect(fake.notify).toHaveBeenCalledWith('The scene is back as it was. Save it to keep it.')
+    // all of it is back: it is its file's again, with what wasn't saved still to save
+    expect(fake.app.scenePath).toBe('C:/scenes/a.fvscene')
+    expect(fake.native.markUnsaved).toHaveBeenCalled()
   })
 
   it('leaves it when declined, and the copy is this scene from then on', async () => {
@@ -73,6 +80,7 @@ describe('recovering the scene', () => {
     await recover(true)
     expect(fake.ask.mock.calls[0][0]).toBe('The app closed without its scene being closed. Bring the scene back as it was?')
     expect(names()).toEqual(['recovery.peek', 'recovery.file'])
+    expect(fake.app.scenePath).toBeNull()
   })
 
   it('says what could not come back, and keeps the scene still', async () => {
@@ -82,5 +90,7 @@ describe('recovering the scene', () => {
     await recover()
     expect(fake.notify).toHaveBeenCalledWith('Some of the scene could not come back: prop.restore: no such file', 'warn', 12000)
     expect(names().at(-1)).toBe('recovery.file')
+    // and a save must not write what did come back over the file
+    expect(fake.app.scenePath).toBeNull()
   })
 })

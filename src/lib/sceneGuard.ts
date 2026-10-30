@@ -24,6 +24,7 @@ async function recoveryFile(): Promise<string> {
  */
 async function recover(first: boolean) {
   const path = await recoveryFile()
+  const file = native.takeFileBeforeStop()
   try {
     const kept = await native.cmd<{ props?: number; at?: number | null }>('recovery.peek', { path })
     if (!kept?.props || native.props.length) return
@@ -33,7 +34,12 @@ async function recover(first: boolean) {
     const answer = await native.cmd<{ job?: unknown; problems?: string[] } | null>('scene.recover', { path })
     const end = answer?.job !== undefined ? ((await native.waitJob(answer.job)) as { problems?: string[] }) : answer
     if (end?.problems?.length) app.notify(`Some of the scene could not come back: ${end.problems.join('; ')}`, 'warn', 12000)
-    else app.notify('The scene is back as it was. Save it to keep it.')
+    else {
+      // all of it: the scene is that file's again, with what wasn't saved still to save
+      app.scenePath = file
+      native.markUnsaved()
+      app.notify('The scene is back as it was. Save it to keep it.')
+    }
   } catch (e) {
     app.notify(`Could not bring the scene back: ${(e as Error).message ?? e}`, 'error', 12000)
   } finally {

@@ -7,6 +7,7 @@
 
 import { app } from '../state/app.svelte'
 import { native } from '../state/native.svelte'
+import { isOpenStep } from '../scene/sceneFile'
 
 interface HistoryTopic {
   undo?: string[]
@@ -34,6 +35,12 @@ async function step(cmd: 'history.undo' | 'history.redo') {
   try {
     const answer = await native.cmd<{ label?: string | null; job?: unknown; problems?: string[] } | null>(cmd)
     const end = answer?.job !== undefined ? ((await native.waitJob(answer.job)) as { problems?: string[] }) : answer
+    // back or forward over an Open: what is there now is not the file the scene had, and Ctrl+Shift+S
+    // must not write over it
+    if (isOpenStep(answer?.label)) {
+      app.scenePath = null
+      native.markUnsaved()
+    }
     if (end?.problems?.length) app.notify(`Could not ${what} all of "${answer?.label}": ${end.problems.join('; ')}`, 'warn', 9000)
   } catch (e) {
     app.notify(`Could not ${what}: ${(e as Error).message ?? e}`, 'error')
