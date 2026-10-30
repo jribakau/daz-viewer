@@ -18,7 +18,8 @@ Difficulty: **S** = hours, **M** = a day or two, **L** = multi-day, **XL** = a m
 
 ## The improvements
 
-Sorted by overall value. Effect and usefulness are high, medium or low.
+Sorted by overall value, except item 7, which the owner put last whatever its value. Numbers stay
+as they were, since other documents refer to them. Effect and usefulness are high, medium or low.
 
 | # | Improvement | Immediate effect | Future usefulness | Difficulty | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -28,7 +29,6 @@ Sorted by overall value. Effect and usefulness are high, medium or low.
 | 4 | Figures on the GPU: **done**, DAZ's skinning and order behind switches | High: smoother dials, DAZ-matching bends | Medium-high: animated morphs, live subdivision level | Done | Item 2 helps |
 | 5 | Older content: Iray presets when installed, per-shader translation: **done** | High for older libraries | Low-medium | Done | Nothing |
 | 6 | Command journal in the renderer process | Medium: undo covers everything, recovery loses nothing | High: scripting and automation | L | Item 2 |
-| 7 | Importer layer in its own process | Medium: FBX opens a large asset pool; bad files can't crash it | High | L, then M per format, XL for USD | Item 2 |
 | 8 | Own material model on OpenPBR, optionally MDL | Medium-high: DAZ materials match by construction | High: every format maps into one model | XL | Items 3 and 9 |
 | 9 | Slang modules with link-time specialization | Medium: optimized shader without a run-time compile | Medium: takes upstream's optimized shader | M to L | Nothing |
 | 10 | Texture residency under a VRAM budget | Medium: large scenes fit | Medium-high | L | Item 2 |
@@ -36,6 +36,7 @@ Sorted by overall value. Effect and usefulness are high, medium or low.
 | 11 | Timeline: time-sampled props, dForce cache, motion blur | Low-medium | High for animation | L | Items 2 and 4 |
 | 12 | Geometry at scale: partitioned and cluster acceleration structures | Low for figure scenes | Medium for large environments | L, NVIDIA-only | Item 2 |
 | 13 | Typed protocol from one schema | Low | Low-medium | M | Nothing |
+| 7 | Importer layer in its own process: **bottom of the backlog** (2026-10-30) | Medium: FBX opens a large asset pool; bad files can't crash it | High | L, then M per format, XL for USD | Item 2 |
 
 ## Order of work
 
@@ -54,7 +55,6 @@ flowchart LR
   end
   subgraph onscene["On the new scene"]
     i6["6 · Command journal<br/>L · needs 2"]
-    i7["7 · Importers<br/>L · needs 2"]
     i10["10 · VRAM budget<br/>L · needs 2"]
     i13["13 · Typed protocol<br/>M · independent"]
   end
@@ -63,7 +63,10 @@ flowchart LR
     i11["11 · Timeline<br/>L · needs 2 and 4"]
     i12["12 · Large scenes<br/>L · needs 2"]
   end
-  now --> foundation --> onscene --> long
+  subgraph last["Bottom of the backlog"]
+    i7["7 · Importers<br/>L · needs 2"]
+  end
+  now --> foundation --> onscene --> long --> last
 ```
 
 The first phase needs nothing else and gives the most visible gains. The owned scene in phase two
@@ -114,7 +117,8 @@ modules, so generated shaders don't mean compiling from source at run time.
    FBX, fastgltf, VRM, later USD and Alembic. Today glTF, GLB and OBJ load through tinygltf in the
    renderer. *Planned 2026-10-28:* [importer-plan.md](importer-plan.md): `fv_import`, a process the
    renderer starts per file, writes a checked GLB into a cache; FBX through ufbx first, then VRM;
-   USD on a prototype; decisions I1–I9 for the owner.
+   USD on a prototype; decisions I1–I9 for the owner. *Moved to the bottom of the backlog
+   2026-10-30:* not started; the plan stands for when it is picked up.
 8. **Own material model.** OpenPBR as the surface every format lowers into; DAZ's Iray shaders
    compiled by the MDL SDK where the user has them installed. Today DAZ surfaces lower to glTF plus
    custom extensions (`figure/materials/lower.cpp`). *Planned 2026-10-28:*

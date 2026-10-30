@@ -4,6 +4,8 @@ Item 7 of [foundations-roadmap.md](foundations-roadmap.md). Builds on the retain
 ([retained-scene-plan.md](retained-scene-plan.md)), whose hooks table asked for import data that
 can cross a process boundary. Decisions are marked **I1–I9**; none is signed off yet.
 
+**Status:** not started; at the bottom of the backlog since 2026-10-30.
+
 ## The plan in one page
 
 Today the renderer reads glTF, GLB and OBJ itself, on a load worker. A file that crashes tinygltf,
