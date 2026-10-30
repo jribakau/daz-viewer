@@ -288,7 +288,7 @@
       </div>
     {/if}
   {/if}
-  <p class="hint">Max texture size applies to the next model you load. 4096 keeps an 8K DAZ figure within a few GB of VRAM. Original textures skips the compressed cache, so it ignores Max texture size.</p>
+  <p class="hint">Max texture size applies to the next model you load. 4096 keeps an 8K DAZ figure within a few GB of VRAM. When GPU memory runs short, the largest textures are lowered to fit and a notice says so. Original textures skips the compressed cache, so neither applies to it.</p>
 </Section>
 
 <Section title="DAZ content library" id="render.library">

@@ -31,7 +31,7 @@ as they were, since other documents refer to them. Effect and usefulness are hig
 | 6 | Command journal in the renderer process | Medium: undo covers everything, recovery loses nothing | High: scripting and automation | L | Item 2 |
 | 8 | Own material model, OpenPBR as a reference: **done** | Medium-high: DAZ materials match by construction | High: every format maps into one model | Done | Nothing |
 | 9 | Slang modules with link-time specialization | Medium: optimized shader without a run-time compile | Medium: takes upstream's optimized shader | M to L | Nothing |
-| 10 | Texture residency under a VRAM budget | Medium: large scenes fit | Medium-high | L | Item 2 |
+| 10 | Texture residency under a VRAM budget: **fits at load, streaming by view left** | Medium: large scenes fit | Medium-high | L for what's left | Nothing |
 | 10a | Cooker tweaks: compression on disk **done**; a better colour preset rejected | Low-medium: a cache about 2.6 times smaller | Low | Done | Nothing |
 | 11 | Timeline: time-sampled props, dForce cache, motion blur | Low-medium | High for animation | L | Items 2 and 4 |
 | 12 | Geometry at scale: partitioned and cluster acceleration structures | Low for figure scenes | Medium for large environments | L, NVIDIA-only | Item 2 |
@@ -134,10 +134,17 @@ modules, so generated shaders don't mean compiling from source at run time.
 9. **Slang modules.** Precompiled shader modules specialized at link time, instead of macro variants
    compiled from source. *Investigated 2026-10-27* ([slang-modules.md](slang-modules.md)): linking
    modules is still a run-time Slang compile, and the app never runs the optimized shader today.
-10. **Texture residency.** Mips streamed on demand under a VRAM budget. Today every texture loads
-    whole, capped by the max texture size setting. **10a:** *Done 2026-10-28:* cooked files are
-    zstd-compressed on disk (38% of their size; `src-tauri/src/texcache.rs`). A better BC7 preset
-    for colour maps was measured and rejected: 51.6 dB already, 1.8 dB more at ten times the cook.
+10. **Texture residency.** Mips streamed on demand under a VRAM budget. **10a:** *Done 2026-10-28:*
+    cooked files are zstd-compressed on disk (38% of their size; `src-tauri/src/texcache.rs`). A better
+    BC7 preset for colour maps was measured and rejected: 51.6 dB already, 1.8 dB more at ten times the
+    cook. **10b:** *Done 2026-10-30:* Max texture size works again (the renderer took the whole cooked
+    file whatever it said), and textures are lowered to fit GPU memory as they arrive, resident ones too,
+    with a notice; one that still finds no memory keeps the default image instead of ending the process.
+    **Left, not started:** detail by what the view needs. A dressed figure at 2.67 GB is 1.61 GB of
+    textures, and about 4 to 5 fit a 4080 at 4K, so one level down all round gets about 8: worth doing
+    when a real scene runs out. It needs loading off the render thread and a rule for a still whose
+    textures arrive late, and the path tracer samples mip 0 today, so normal maps, roughness and
+    cutouts would have to stay sharper than the view asks.
 11. **Timeline.** Every prop evaluated at a time: clips, Alembic caches, keyed poses, cameras and
     lights; a dForce cache; motion blur. Today one clip plays at a time across the scene.
 12. **Geometry at scale.** Partitioned acceleration structures and cluster geometry for large
