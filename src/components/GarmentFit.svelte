@@ -25,7 +25,7 @@
     value={info.tight ?? 0}
     reset={0}
     disabled={draped || !collision}
-    title="Pulls the garment onto the body: 0 as it was made, 1 on the skin. Fabric hanging more than a few centimetres off stays free."
+    title="Pulls the garment onto the body: 0 as it was made, 1 on the skin. Fabric hanging more than a few centimetres off stays free, and skin fully under opaque fabric isn't drawn, so it can't show through."
     oninput={(x) => batch.push('amount', x)}
   />
   {#if draped}
