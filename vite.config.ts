@@ -17,7 +17,9 @@ export default defineConfig({
     // not the app's source: UnrealEngine (a reference checkout, ~224k files) made startup take half a minute
     watch: { ignored: ['**/src-tauri/**', '**/samples/**', '**/assets/**', '**/native/**', '**/UnrealEngine/**', '**/output/**'] },
   },
-  test: { include: ['test/**/*.test.ts'], environment: 'node' },
+  // tests take Svelte's client runtime, the one the app runs: on the server one $effect does nothing
+  resolve: process.env.VITEST ? { conditions: ['browser'] } : undefined,
+  test: { include: ['test/**/*.test.ts'], environment: 'node', testTransformMode: { web: ['**/*'] } },
   build: {
     target: 'es2023',
     minify: !process.env.TAURI_ENV_DEBUG,

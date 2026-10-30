@@ -40,6 +40,9 @@ function assetsUnder(root: string, assets: string): string | null {
 
 const message = (e: unknown) => (e as Error)?.message ?? String(e)
 
+/** How long the index's inputs have to stay still before it is built ahead of an open. */
+const INDEX_SETTLE_MS = 1000
+
 function contentFile(source: EntrySource, item: Described & { rel: string; name: string }, thumb: string | null, pkg: AssetPackage | null): LibraryFile {
   return { source, rel: item.rel, name: item.name, thumb, pkg, meta: item.meta, dufType: item.dufType, duf: item.duf, dsf: item.dsf }
 }
@@ -232,8 +235,32 @@ class LibraryStore {
     void this.loadDaz()
   }
 
+  /**
+   * Builds the index ahead of whoever opens the window. It is lazy and takes about half a second on a
+   * big library (35,000 files), which the first open would otherwise wait for. So: once the files
+   * have stopped arriving and nothing is being scanned, at the next idle moment, once per change.
+   */
+  private keepIndexReady() {
+    $effect.root(() => {
+      $effect(() => {
+        void this.files
+        void this.overrides
+        if (this.installedLoading || this.dazLoading) return
+        let idle = 0
+        const settled = setTimeout(() => {
+          idle = requestIdleCallback(() => void this.index, { timeout: 3000 })
+        }, INDEX_SETTLE_MS)
+        return () => {
+          clearTimeout(settled)
+          cancelIdleCallback(idle)
+        }
+      })
+    })
+  }
+
   /** Shows the saved index at once, then refreshes it. A refresh that started first is left alone. */
   async warm() {
+    this.keepIndexReady()
     void this.loadOverrides()
     try {
       const cached = await libraryCached(app.settings.dazLibraryRoot)
