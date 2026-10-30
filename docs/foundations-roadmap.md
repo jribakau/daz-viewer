@@ -123,7 +123,8 @@ modules, so generated shaders don't mean compiling from source at run time.
    compiled by the MDL SDK where the user has them installed. Today DAZ surfaces lower to glTF plus
    custom extensions (`figure/materials/lower.cpp`). *Planned 2026-10-28:*
    [material-model-plan.md](material-model-plan.md): DAZ's channels read as its MDL defines them
-   first (M0), then an OpenPBR closure behind a switch, then the stored material; the MDL SDK route
+   first (M0). An OpenPBR closure was tried behind a switch and dropped at 10x the trace (2026-10-30): the
+   plan is now our own small material over our own closure, with OpenPBR as a reference. The MDL SDK route
    is recommended against (Uber's mapping is inside DAZ Studio's plugin), and one evaluator with
    feature gates drops item 9 as a prerequisite; decisions M1–M14 signed off 2026-10-30. Phases M0 and
    M1 done (a CPU copy of the closure, a sweep of the library's 19,833 surfaces, a linear capture).

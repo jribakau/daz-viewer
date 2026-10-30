@@ -1,11 +1,37 @@
-# Own material model on OpenPBR: plan (2026-10-28)
+# Own material model: plan (2026-10-28, redirected 2026-10-30)
 
-**Status 2026-10-30: M0 and M1 done** (M0: renderer 9023f58 to 68e5c93). Decisions M1–M14 are
-signed off as recommended below (the owner, 2026-10-30). What M0 reads but can't carry in today's
-lowering is listed in [improvements.md](improvements.md), under "DAZ inputs M0 reads but does not use
-yet". M0's by-eye checks passed (the owner, 2026-10-30). **Phase M2 stopped on its cost: Adobe's
-closure is 10x the trace at 4K against a budget of +10%; the way on is the owner's to pick (see
-"What M2 measured").**
+**Status 2026-10-30: M0 and M1 done** (M0: renderer 9023f58 to 68e5c93; by-eye checks passed). What M0
+reads but can't carry in today's lowering is listed in [improvements.md](improvements.md), under "DAZ
+inputs M0 reads but does not use yet".
+
+**The plan changed on 2026-10-30.** M2 brought Adobe's OpenPBR closure into the path tracer and it cost 10x
+the trace at 4K against a budget of +10% ("What M2 measured"). The owner chose to drop it and own the
+pipeline: **see "The plan since M2" just below, which replaces M2 to M6.** Everything further down is the
+original plan and what it found, kept for its findings about DAZ and the code; where it says OpenPBR is
+the closure or the stored material, it no longer holds. Decisions M1–M14 were signed off for that plan;
+M4 (renderer-owned shaders), M6 (physical layering), M7 (a second lobe, not a coat), M8 (coat colour) and
+M10 (full coat darkening) carry over, M3 and M5 are void.
+
+## The plan since M2
+
+```
+DAZ or glTF -> our own small material -> shader row -> our closure       (glTF only when writing a file)
+```
+
+We already own the closure (nvshaders in our nvpro_core2 fork) and the path tracer. What we don't own is
+glTF in the middle. The material holds only what we render: base, two specular lobes, a coloured coat,
+sheen, transmission, scattering, emission and hair. A field earns its place by visibly changing something.
+OpenPBR stays a reference for formulas, with no tie to its spec. Each step lands alone, and the work can
+stop after any of them with a working app.
+
+| Step | What | Check |
+| --- | --- | --- |
+| **1. Remove Adobe's closure** | The vendored code, its switch and its table buffer. Tests that aren't about it stay. **Done 2026-10-30.** | The closure baseline's entries unchanged |
+| **2. Physics in our closure** | Coat darkening, emission under a coat, energy compensation; coat colour and EON if they're worth it. One at a time, each against the budget (+10% on the trace at 4K, today 35 ms/sample) | Unit tests; 4K interleaved A/B; the owner by eye |
+| **3. Our own material, no visual change** | DAZ and glTF convert into it, and it feeds today's row unchanged. Edits, the Material panel, scene files and export move onto it. Unsized until those paths are traced | The closure baseline and `pnpm library:materials` unchanged |
+| **4. What glTF can't carry** | A real second specular lobe, a coloured top coat, then one skin description in place of the four lowerings | Unit tests; the owner by eye |
+
+Decide on steps 3 and 4 after seeing step 2.
 
 Item 8 of [foundations-roadmap.md](foundations-roadmap.md). Builds on the retained scene
 ([retained-scene-plan.md](retained-scene-plan.md)), whose material record keeps a glTF material
@@ -424,6 +450,9 @@ A migration that changes looks on purpose needs numbers that say what changed an
   then defaults to `openpbr`.
 
 #### What M2 measured (2026-10-30)
+
+The code is gone from the tree since step 1: renderer fade2c5 and bd69d8b hold it last, should it be read
+again.
 
 **Built, behind `ptMaterialModel`, default `gltf`:** Adobe's closure vendored unchanged, today's row
 mapped onto it, DAZ's tight lobe beside it (M7), `getShadowTransmission` on its shadow weight, emission
