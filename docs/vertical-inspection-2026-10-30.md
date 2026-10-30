@@ -2,6 +2,8 @@
 
 From reading code only; nothing was run. Severities are the verifiers', after merging duplicates.
 
+Worked through since, each finding marked where it stands: fixed on 2026-10-30, H1, H2, H3, H5, H6, H7, H8, H13, H14, H16, H17, H18, M11, M46 and L29; partly fixed, M29 and M51. By unit tests unless a finding says otherwise; none has been looked at in the app yet. Every other finding is as first written.
+
 ## Verdict
 
 The core of Figure Viewer is better built than its size suggests: the journal, the retained residency layer, the lifecycle lock, the path tracer's estimators, the BSDF lobes and the texture cooker all held up when traced, and no route was found from a web page to IPC or loopback. The damage sits at the seams between those parts. A saved scene is a recipe (reload, then apply a diff), keyed by session-dependent ids and tied to a file path the renderer knows nothing about, so reopening, undoing or recovering can silently produce a different scene, and a normal save can then overwrite the good file. Completion is claimed on acceptance rather than on result, and most failures end in native.log or the console rather than in front of the user. File content is trusted at the load boundary in several places, which gives heap writes and a UNC escape from a hostile or damaged file, and any uncaught exception or failed GPU allocation ends the process. Some everyday controls are also broken outright: shortcuts die after using a slider, the selection outline never draws, and environment controls corrupt a still. Everything here comes from reading the code. Nothing was run, so visual magnitudes and costs are estimates unless a finding says otherwise. No finding is rated critical, because verifiers lowered those to high for needing a missing asset, an unusual sequence or a crafted file. Tests are strong inside each layer, but nothing runs them automatically and the layers holding saving, process lifecycle, HTTP and presentation have almost none.
@@ -138,7 +140,7 @@ Findings: engineering-9, retained-11, figure-feed-gpu-10, engineering-10, rtx-11
 
 ### H1. Fit dials on worn items are saved under a session-dependent key, so reopening loses them or moves them to another garment
 
-- Kind: bug. Status: confirmed. Effort: M. Ids: figure-2
+- Kind: bug. Status: fixed 2026-10-30 (renderer c0daa35). Effort: M. Ids: figure-2
 - Where: native/vk_gltf_renderer/figure/figure_wardrobe.cpp:350 commitWear; src/fv_host_scene.cpp:391-393 sceneState, :471-476 sceneRestore
 - Checked by hand: read: key and channel naming hold
 
@@ -146,9 +148,11 @@ Each wear gets a key 'w' + a counter that only rises, and adjustment channels ar
 
 **Fix:** Save an item's dials with the item as {modifier id: value} and map them to the current key on restore (or derive the key from rel plus piece). Add them to itemRecord so undo keeps them. For existing files, fall back by modifier id when exactly one worn item has that dial.
 
+**Done:** An item keeps its key across a save and a take-off's undo, instead of the file holding {modifier: value} per item: the dial names stay right, and so do history steps that name them. A take-off carries the item's dials. An older file goes to the one worn item with that dial; among several, its old key is all there is to go by, so it can still land on the wrong garment. Found on the way: a wear's new fit dial stayed out of the morphs topic until something else changed the list (addLazy didn't bump the list version).
+
 ### H2. A morph dial set to zero comes back at the character's value on reopen, duplicate, recovery and reload-undo
 
-- Kind: bug. Status: confirmed. Effort: M. Ids: seams-2, scene-4
+- Kind: bug. Status: fixed 2026-10-30 (renderer c0daa35). Effort: M. Ids: seams-2, scene-4
 - Where: native/vk_gltf_renderer/src/fv_host_scene.cpp:391-393 sceneState, :467-477 sceneRestore shape
 - Checked by hand: read: holds
 
@@ -156,15 +160,19 @@ sceneState saves only dials whose value is non-zero, a character load sets its p
 
 **Fix:** Record each channel's value as loaded and save every channel that differs from it, zeros included, as pose does. An absent dial keeps meaning 'as loaded', so old files stay valid. Add a host test that zeroes a preset dial and round-trips it.
 
+**Done:** As proposed: each channel records its loaded value and the file holds what differs, zeros included. Reset morphs round-trips.
+
 ### H3. Ctrl+Z and every other shortcut stop working after using a slider, switch, checkbox or select
 
-- Kind: bug. Status: confirmed. Effort: S. Ids: frontend-2
+- Kind: bug. Status: fixed 2026-10-30 (app a8d5479). Effort: S. Ids: frontend-2
 - Where: src/lib/commands.svelte.ts:137 isField, :149-150 handleKey
 - Checked by hand: read: holds
 
 The 'typing' check looks at the tag name only, so an input of type range or checkbox counts as a text field, and focus stays on it after the click (standard browser behaviour, not observed here). Trigger: drag a morph, pose, light or material slider, tick a switch, or pick from a select, then press Ctrl+Z, Delete, F, R, G or W/E/S. Nothing happens and no error appears, though panel tooltips say Ctrl+Z brings it back. Only clicking elsewhere or the toolbar's undo button helps. A unit test pins this behaviour.
 
 **Fix:** Treat only text entry as typing: textarea, contenteditable, and input types other than range, checkbox, radio, color or button. For a focused select, exempt only its own keys and let Ctrl bindings through. Extend the test to input types.
+
+**Done:** Sliders, switches and checkboxes no longer count as typing; a select does unless Ctrl or Meta is held.
 
 ### H4. A full sync lowers without the tone reference, so toned skin loses its base map after a wardrobe change and a restored scene tones wrongly
 
@@ -178,7 +186,7 @@ Only FvMaterials::refresh sets toneReference, while the feed's full sync lowers 
 
 ### H5. Undoing a take-off from a multi-piece file strips the file's other pieces, and undo then redo of its wear leaves one piece
 
-- Kind: bug. Status: confirmed. Effort: M. Ids: scene-3
+- Kind: bug. Status: fixed 2026-10-30 (renderer c0daa35). Effort: M. Ids: scene-3
 - Where: native/vk_gltf_renderer/figure/figure_wardrobe.cpp:355-366 commitWear; src/fv_host_wardrobe.cpp:352-362 only branch, :596-599 wardrobeRestore
 - Checked by hand: read: holds
 
@@ -186,9 +194,11 @@ wardrobeRestore re-wears the whole file with only=true. commitWear first removes
 
 **Fix:** Skip the replace step for an only wear, or limit it to items whose sources overlap the kept pieces. Add a two-piece item to the test library and the oracle.
 
+**Done:** A piece coming back replaces only its own garment. A piece taken off also stays off when the scene is reopened. The related click count is still open: wornItemFor takes off only the first piece of a multi-piece file, so a hair of three pieces needs three clicks.
+
 ### H6. A partial Library preset erases the chosen skin or eyes from the saved scene
 
-- Kind: bug. Status: confirmed. Effort: M. Ids: presets-and-looks-2
+- Kind: bug. Status: fixed 2026-10-30 (renderer 8447095). Effort: M. Ids: presets-and-looks-2
 - Where: native/vk_gltf_renderer/src/fv_host_looks.cpp:406-412 presetChangedEyes, :608 applySkin; src/fv_host_scene.cpp:404-413
 - Checked by hand: read: holds
 
@@ -196,9 +206,11 @@ Choosing a skin removes it from materialPresets and stores it in f.skin. Then an
 
 **Fix:** Keep f.skin and f.eyes set when a preset is laid over them, add the preset to materialPresets as a later layer, and replay it after the choice. Name a preset as the skin only when it covers the skin, not one surface.
 
+**Done:** A preset over more than half of the skin or eyes is them, as before; over less it lies over the choice and goes in the file as materialPresetsOver, replayed after it. The half is a judgement, not a measurement, so a preset over most of a figure's skin surfaces still takes the name. Eyes share the skin's code, but the test figure has no eye surfaces, so only the skin path is tested.
+
 ### H7. In the app the selection outline is never drawn and Frame selected does nothing
 
-- Kind: bug. Status: confirmed. Effort: S. Ids: retained-2
+- Kind: bug. Status: fixed 2026-10-30 (renderer 27672ce). Effort: S. Ids: retained-2
 - Where: native/vk_gltf_renderer/src/renderer.cpp:3505-3510 silhouette, :4456-4482 selectEntity
 - Checked by hand: read: holds
 
@@ -206,15 +218,19 @@ Host sessions select through m_selectedEntity, but silhouette() still gates on t
 
 **Fix:** Gate the silhouette on selectedRenderNodes in host sessions and do not clear the set there. Audit the remaining m_sceneSelection reads against the plan's legacy gates. Once fixed, re-check the disputed sheer-pass selection finding.
 
+**Done:** Costs something: a selection on a moving DLSS frame now pays the selection ray, about 8% of a moving trace by the earlier measurement in the code (30.2 vs 27.9 ms), not measured again. It was absent while the outline was broken.
+
 ### H8. Environment Intensity, Background, Blur and background colour don't restart the still, so they mix into it or do nothing
 
-- Kind: bug. Status: confirmed. Effort: S. Ids: rtx-1
+- Kind: bug. Status: fixed 2026-10-30 (renderer 27672ce). Effort: S. Ids: rtx-1
 - Where: native/vk_gltf_renderer/src/renderer.cpp:245, 259, 268-269 parameter registration; src/fv_host_lighting.cpp applyLighting
 - Checked by hand: read: holds; only changed params are sent and no change detection covers these
 
 These four parameters have no reset callback, unlike the ground, shadow and rotation ones, and the host has no reset to call. Trigger: move them in the Light tab while a still accumulates or after it converged. On a Refined still the slider appears dead until the view moves, and the static Real-time view behaves the same. On a refining still the result is a blend: raising Intensity from 1 to 4 at sample 100 of 128 converges near 1.66 and is badged Refined and exported as final. A background switch leaves a ghost of both. The comment in rtx.ts assumes the opposite.
 
 **Fix:** Add callbackSuccess = resetFrame to the four parameters. To remove the class, compare the SceneFrameInfo built each frame with the last one drawn and treat a difference as changed, keeping tonemap parameters out.
+
+**Done:** The still restarts on each of the four changes; checked in the harness by the sample count falling back.
 
 ### H9. Any surface whose name contains 'ear', 'arm', 'leg', 'lip', 'neck' or 'brow' is classed as skin or hair, whatever item it is on
 
@@ -258,7 +274,7 @@ MASK materials go only in the blend list, so the prepass that tests the cutoff n
 
 ### H13. A scene opened with missing content is marked saved and keeps its path, so the next save erases what failed to load
 
-- Kind: bug. Status: confirmed. Effort: M. Ids: figure-3, scene-2, frontend-1
+- Kind: bug. Status: fixed 2026-10-30 (renderer 41b1e09, app fbc6365). Effort: M. Ids: figure-3, scene-2, frontend-1
 - Where: src/lib/actions.ts:350-354 loadScene, :313 saveScene; src/lib/native/scene.ts:210-212, :223, :285
 - Checked by hand: read: holds
 
@@ -266,15 +282,19 @@ openScene collects failures and only shows notices, then loadScene adopts the fi
 
 **Fix:** Have openScene return its problems. When any exist, keep the scene unsaved, clear scenePath so Save asks where, and say 'Loaded with N problems' in a notice that stays. Better, carry unresolved props and worn records through the file so a later save loses nothing. Resolve model and HDRI paths relative to the scene file first.
 
+**Done:** As proposed, with the restore job reporting its problems.
+
 ### H14. Ctrl+Shift+S overwrites the wrong file after undoing an Open, or after a renderer restart
 
-- Kind: bug. Status: confirmed. Effort: M. Ids: scene-1, lifecycle-4, frontend-4, denoisers-gpu-failure-1
+- Kind: bug. Status: fixed 2026-10-30 (renderer 41b1e09, app fbc6365). Effort: M. Ids: scene-1, lifecycle-4, frontend-4, denoisers-gpu-failure-1
 - Where: src/lib/actions.ts:313, :351; src/lib/state/native.svelte.ts:285-299 stop, :467-471 restart, :557 checkAlive; src/components/RenderPanel.svelte:55-68 clearShaders; src/lib/undo/history.svelte.ts:32
 - Checked by hand: read: holds for undoing an Open; restart flow not traced
 
 app.scenePath is not tied to what the renderer holds. Flow one: with a.fvscene open, open b.fvscene, press Ctrl+Z, then Ctrl+Shift+S, and scene A's content goes over b.fvscene. Flow two: with a file open, use Render > Clear shader cache (or Restart on a hung renderer), answer 'Leave it' or get a partial recovery, add anything and save, and the old file is replaced by an unrelated or partial scene. No prompt or backup, and the toolbar still shows the old name. checkAlive's comment states the rule 'Ctrl+Shift+S must not write over it', but only that one path applies it. A fully successful recovery saved to the same file is legitimate.
 
 **Fix:** Tie the file to the scene: carry an opaque sceneFile token in the group step and history topic so undo and redo move it, or clear scenePath on undo or redo crossing an Open. Put the 'scene went with the process' rule in stop(), restoring the path only after a full recovery. Ask before Clear shader cache when the scene has props.
+
+**Done:** An undo or redo over an Open, or a renderer stop, lets go of the file; a full recovery takes it back.
 
 ### H15. Live dForce gives the solver matrices in the wrong space, so a pose change can collapse the body and pinned cloth to 1/100 size
 
@@ -288,7 +308,7 @@ The host scales the figure root to metres after binding, and attachSkin cancels 
 
 ### H16. Polygon rows are used unchecked: a malformed DSF writes outside heap buffers
 
-- Kind: bug. Status: confirmed. Effort: S. Ids: figure-1, bsdf-and-hair-2
+- Kind: bug. Status: fixed 2026-10-30 (renderer 3e4cc83). Effort: S. Ids: figure-1, bsdf-and-hair-2
 - Where: native/vk_gltf_renderer/figure/dson/figure_loader.cpp:241, :251-252 meshInput; figure/dson/shell.cpp:124, :140; figure/mesh/mesh_build.cpp:673-689; figure/subdiv/catmark.cpp:71
 - Checked by hand: read: holds
 
@@ -296,9 +316,11 @@ Polygon rows are the one bulk table with no validation. An empty row makes polyS
 
 **Fix:** Validate once in meshInput: throw on a row shorter than 2 and on any corner outside the vertex range, with a sane bound on material index and UV overrides. The existing per-node catch then gives 'Skipped <node>', and every later consumer gets valid input.
 
+**Done:** The whole library sweeps with no surface moved (2707 items, the same 60 failures).
+
 ### H17. A glTF's index values reach a heap write in computeTangents, and BLAS builds and shaders, unchecked
 
-- Kind: bug. Status: confirmed. Effort: S. Ids: retained-1
+- Kind: bug. Status: fixed 2026-10-30 (renderer 3e4cc83). Effort: S. Ids: retained-1
 - Where: native/vk_gltf_renderer/src/tinygltf_utils.cpp:1352, :1366-1381 computeTangents, :1154-1189 primitiveGeometryError; src/scene_import_gltf.cpp:436-438, :493-496
 - Checked by hand: read: the unchecked writes hold; the importer check not traced
 
@@ -306,9 +328,11 @@ The importer checks accessor types and counts but never index values. Trigger: o
 
 **Fix:** Validate where content enters the store, in importGltf and MeshRecord construction: every index below the position count, every attribute count equal or absent, otherwise skip the primitive with a notice. Make computeTangents skip out-of-range faces.
 
+**Done:** A primitive with mismatched counts or indices past its vertices is left out with a notice.
+
 ### H18. A DSON url with a UNC path escapes the content library and opens an SMB connection
 
-- Kind: bug. Status: confirmed. Effort: S. Ids: presets-and-looks-1
+- Kind: bug. Status: fixed 2026-10-30 (renderer 3e4cc83). Effort: S. Ids: presets-and-looks-1
 - Where: native/vk_gltf_renderer/figure/dson/store.cpp:238 parseRef, :269 Library::find
 - Checked by hand: read: holds
 
@@ -317,6 +341,8 @@ parseRef only rejects letters followed by a colon, and Library::find does root /
 **Fix:** Confine Library::find: refuse a relPath with a root name, root directory or .. segment after normalisation, and check the joined path stays under the root. That one choke point covers presets, wears, loads and images.
 
 ## Medium
+
+**Done:** Library::find refuses a root name, a root directory or a path climbing out with "..".
 
 ### M1. Clicks on the viewport's own toolbar and axis gizmo leak through as a scene pick
 
@@ -410,12 +436,14 @@ Only a 202 counts as 'not cooked yet'. Any other answer, including no answer at 
 
 ### M11. The Max texture size setting has no effect: the only path the renderer uses ignores it
 
-- Kind: bug. Status: confirmed. Effort: M. Ids: materials-1, seams-3
+- Kind: bug. Status: fixed 2026-10-30 (renderer 027475a, app 6ad029e). Effort: M. Ids: materials-1, seams-3
 - Where: native/vk_gltf_renderer/src/fv_host_support.cpp:168, :214; src-tauri/src/texserve.rs:62-75; src-tauri/src/protocol.rs:232-247
 
 The renderer always sends max= together with path=1, and that route returns the cached file without reading max. Trigger: choose 1024, 2048 or 4096 under Render > Textures, or just the default 4096 with 8K maps installed. An 8K skin map loads at 8K (four times the memory), and a low-memory GPU user cannot lower it, though any failed allocation ends the process. The picture stays correct, so the harm falls only on users who need the cap. The tooltip and docs/foundations-roadmap.md claim a cap, and harness numbers are full size too.
 
 **Fix:** Apply the cap in the renderer's KTX2 load by skipping top levels and put it in the reuse key, then delete serve, read_levels and cached_texture. Until then, remove the control. Decide separately what the cap means for Original textures.
+
+**Done:** The renderer reads only the levels under the limit: 1,026 MB less from 4096 to 2048.
 
 ### M12. Edits are saved as what the panel displays, so a scatter distance is erased when saved or undone in Real-time
 
@@ -572,12 +600,14 @@ recover() sends recovery.file in a finally block on every exit, and that marks t
 
 ### M29. The crash notice can never name its log, and the automatic restart then truncates that log
 
-- Kind: bug. Status: confirmed. Effort: M. Ids: engineering-2, denoisers-gpu-failure-3
+- Kind: bug. Status: partly fixed 2026-10-30 (app 6875967). Effort: M. Ids: engineering-2, denoisers-gpu-failure-3
 - Where: src-tauri/src/native.rs:79, :128, :187-191; src/lib/state/native.svelte.ts:552, :559-563; native/nvpro_core2/nvvk/check_error.cpp:35-41
 
 native_status clears the session when the child is dead, and status_of builds the log path from that same session, so the path is null exactly when running is false. The exit code is thrown away. Trigger: any renderer death more than 60 s after start. The user sees 'The renderer stopped unexpectedly.' with no reason, whether it was a driver reset, out of memory or a code crash. The automatic restart then truncates native.log, and the logger's own file is reopened with ios::out, so the evidence is gone within seconds. No crash handler or minidump exists.
 
 **Fix:** Keep the session's log path and exit code when the child is found dead, and rotate native.log to native.prev.log at start. Have the renderer write a one-line fatal record from the CheckError callback, so the app can say what happened and offer the log. A small test on status_of would pin it.
+
+**Done:** Open: a restart still overwrites native.log. The reason for the stop is kept and shown.
 
 ### M30. The window can't be closed while the renderer is hung: the close handler awaits it with no time limit
 
@@ -725,12 +755,14 @@ parseShell keeps a source only after a '#', and the library's name://@selection:
 
 ### M46. Coat darkening treats a scattering walk as clear glass, so coated skin is undarkened in the still and darkened in the preview
 
-- Kind: bug. Status: confirmed. Effort: S. Ids: bsdf-and-hair-4
+- Kind: bug. Status: fixed 2026-10-30 (nvpro c1af468, renderer b384f9c). Effort: S. Ids: bsdf-and-hair-4
 - Where: native/nvpro_core2/nvshaders/bsdf_functions.h.slang:411, :449-450; native/vk_gltf_renderer/figure/materials/lower.cpp:658; shaders/thin_scatter.h.slang:51
 
 The darkening formula counts transmission as light that leaves. Measured skin has transmission 1 in the still, so the factor is 1, while the thin preview moves it all to diffuse, so the factor applies. Trigger: skin with a real top coat enabled, in Measured or Volume mode, such as Iray Uber skin with a Top Coat Weight, PBRSkin with the switch on, or gloss on lips. Moving view and refined still differ by up to 30-45% under a full coat (factor about 0.68, 0.58, 0.54) and about 10% at weight 0.25, with the preview warmer. Polina 9 no longer triggers it, since her coat is off after M0. Tests pin only clear glass.
 
 **Fix:** Count only clear transmission as leaving: pass 0 when the material has a scattering medium. Note that with ptDiffuseEntry on the walk uses a colour that ignores tint, so check that path too. Add a test that the volume material and its thin preview get the same factor.
+
+**Done:** Only clear transmission counts as leaving. Diffuse entry needed the factor too, since its lobe doesn't read the tint. Unit tests only; not looked at in the app.
 
 ### M47. The sheen weight ignores sheen colour, so a dim sheen removes about half the base at ordinary views
 
@@ -770,12 +802,14 @@ PosePanel sends one pose.set per display frame, the client waits for each answer
 
 ### M51. A failed GPU allocation during a load or wear ends the process, with no check before the scene grows
 
-- Kind: weak_spot. Status: confirmed. Effort: L. Ids: retained-6, figure-feed-gpu-5
+- Kind: weak_spot. Status: partly fixed 2026-10-30 (renderer 027475a, 9325690, app 6875967). Effort: L. Ids: retained-6, figure-feed-gpu-5
 - Where: native/nvpro_core2/nvvk/check_error.cpp:41; native/vk_gltf_renderer/src/scene_residency_vk.cpp:365, :664, :926, :978; src/gltf_scene_vk.cpp:2124; src/fv_figure_feed.cpp:58-65, :685
 
 Scene buffers, BLASes and images all use NVVK_CHECK, which calls exit mid-frame, and no feed path reads the memory budget. createSampledImage already has a graceful false path but doesn't take it for allocation failure, and it doesn't check device limits, so an embedded image wider than maxImageDimension2D also dies. Trigger: wear a heavy item or load on a GPU where every memory type fails. The dialog says only 'The renderer stopped' and offers the same scene back. VMA tries other memory types first, so a tight GPU may page and slow down before it exits; the exit at '8 GB at 4K' is not established and needs a run. A refined mesh also keeps copies of stencil tables that geo.refinement owns.
 
 **Fix:** Have the image path return false on failure or limit breach, so a texture degrades with a notice. Estimate a wear's or load's bytes against the budget and refuse with a notice, as /size does. Send a last-error reason to the app. Let RefineTables alias stencils through shared_ptr.
+
+**Done:** Textures degrade and a load or wear that can't fit is refused with a notice. Open: a geometry allocation that fails anyway still ends the process, and the mode switch, shadow quality and denoiser allocate unguarded.
 
 ### M52. DLSS and OIDN failures never cross the protocol, and Dlss::evaluate ignores NGX's result
 
@@ -1177,12 +1211,14 @@ A back-face hit negates the bitangent, makeHairHit takes it as the strand, and t
 
 ### L29. The metal lobe never receives the coat darkening computed for it
 
-- Kind: bug. Status: confirmed. Effort: S. Ids: bsdf-and-hair-8
+- Kind: bug. Status: fixed 2026-10-30 (nvpro c1af468, renderer b384f9c). Effort: S. Ids: bsdf-and-hair-8
 - Where: native/nvpro_core2/nvshaders/bsdf_functions.h.slang:408-412, :450, :1429-1434
 
 The darkening is applied to tint, but the metal lobe uses baseColor and never reads it, while coat emission does apply the metal term. Trigger: a metallic surface with a real top coat, such as the Metal look plus Clearcoat. A coated dark metal stays about 14% brighter than the formula for a base of 0.3 at alpha 0.04. The plan calls for full-strength darkening, and tests cover dielectrics only.
 
 **Fix:** Multiply the metal lobe's tint by the factor computed with metallic = 1, or evaluate darkening per layer. Add the metal case to ACoatDarkensADarkBase.
+
+**Done:** The factor multiplies the lobe's value and not its tint, which is the Fresnel's f0.
 
 ### L30. The thin-walled BTDF's eval rejects directions its sampler produces
 
