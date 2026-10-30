@@ -460,9 +460,13 @@ client connected. Today's closure: 35 ms/sample.
   It fits the table: the gates' savings aren't additive, and `[noinline]` still pays when never called.
 - **Feature gates can't reach the budget:** even with all four off it is 1.6x, and that build can't render
   the content.
-- **Cold build of the `openpbr` pipeline:** 70-100 s on the app's thread, once. With `gltf`, the same
-  shader builds in 36 s cold against 19 s before the closure was added. Slang's optimizer (`-O2`) takes over
-  9 minutes on the shader; its effect on the cost wasn't measured.
+- **Cold build:** as a specialization constant in the embedded shaders, the closure took the default
+  path tracer's cold build from 19 s to 36 s, and with both warm-ups the app's first answer past the 30 s
+  its watchdog allowed: "the renderer is not answering" after a relink or a cache clear. So it is a shader
+  macro now (`USE_OPENPBR`, a variant compiled from source): the embedded shaders don't hold it. Switching to
+  `openpbr` takes about 90 s the first time, on the app's thread; `/stats` says `buildingPipeline` meanwhile,
+  and the watchdog waits for that. Slang's optimizer (`-O2`) takes over 9 minutes on the shader; its effect on
+  the cost wasn't measured.
 
 **Measuring this:** a session with no stream client is capped at 10 fps, so anything under 100 ms/sample
 reads as 100 (`fv.Session(stream=True)` lifts it). An early A/B at 720p reported +2.8% that way, which was

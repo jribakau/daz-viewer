@@ -177,7 +177,7 @@
   />
   <SelectField
     label="Material model"
-    title="The closure surfaces shade through in RTX. OpenPBR layers a coat over what is under it and keeps its energy; hair stays the same. It renders about ten times slower for now, so it is for comparing looks. The first switch builds its shader, which freezes the app for a minute or two once and is kept after that."
+    title="The closure surfaces shade through in RTX. OpenPBR layers a coat over what is under it and keeps its energy; hair stays the same. It renders about ten times slower for now, so it is for comparing looks. Each switch to it compiles a shader on the first use, which freezes the app for a few minutes and is kept after that."
     value={S.rtxMaterialModel}
     options={MATERIAL_MODELS}
     onchange={(v) => rtxSet({ rtxMaterialModel: v as 'gltf' | 'openpbr' })}

@@ -472,9 +472,10 @@ class NativeClient {
 
   /**
    * Every ten seconds a command is sent (`render.status`, answered on the application thread) with
-   * ten seconds to answer. Three misses in a row (a load, a cold pipeline cache and a dForce settle
-   * all hold that thread for seconds, none for half a minute) mark the renderer hung and offer
-   * Restart; nothing restarts on its own. A process that died is the event stream's to report.
+   * ten seconds to answer. Three misses in a row (a load and a dForce settle hold that thread for
+   * seconds, none for half a minute) mark the renderer hung and offer Restart, unless `/stats`, which
+   * the stream's own thread answers, says a pipeline is compiling: a cold one can take minutes.
+   * Nothing restarts on its own. A process that died is the event stream's to report.
    */
   private startWatchdog() {
     this.stopWatchdog()
@@ -507,6 +508,10 @@ class NativeClient {
       return
     }
     if (++this.watchdogMisses < 3 || this.hung) return
+    const stats = await fetch(this.url('/stats'), { signal: AbortSignal.timeout(5_000) })
+      .then((r) => r.json() as Promise<{ buildingPipeline?: boolean }>)
+      .catch(() => null)
+    if (stats?.buildingPipeline) return
     const s = await invoke<NativeStatus>('native_status').catch(() => null)
     if (!s?.running) return
     this.hung = true
