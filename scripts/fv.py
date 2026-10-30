@@ -79,6 +79,52 @@ def pooled(jpeg_bytes):
     return np.asarray(img, dtype=np.float32)
 
 
+def read_hdr(path):
+    """A Radiance .hdr (flat or run-length encoded scanlines, as stb_image_write makes them), as a float32
+    array of rows, columns and RGB, in the units the renderer's linear image has."""
+    import numpy as np
+
+    data = Path(path).read_bytes()
+    end = data.find(b"\n\n")
+    if not data.startswith(b"#?") or end < 0:
+        raise ValueError(f"{path}: not a Radiance file")
+    pos = data.index(b"\n", end + 2)
+    y, height, x, width = data[end + 2:pos].split()
+    if y != b"-Y" or x != b"+X":
+        raise ValueError(f"{path}: unsupported orientation {y} {x}")
+    height, width = int(height), int(width)
+    pos += 1
+    rgbe = np.zeros((height, width, 4), dtype=np.uint8)
+    for row in range(height):
+        if width < 8 or width > 32767 or data[pos] != 2 or data[pos + 1] != 2:
+            rgbe[row] = np.frombuffer(data, np.uint8, width * 4, pos).reshape(width, 4)
+            pos += width * 4
+            continue
+        pos += 4
+        for channel in range(4):
+            col = 0
+            while col < width:
+                count = data[pos]
+                pos += 1
+                if count > 128:  # a run of one value
+                    rgbe[row, col : col + count - 128, channel] = data[pos]
+                    pos += 1
+                    col += count - 128
+                else:
+                    rgbe[row, col : col + count, channel] = np.frombuffer(data, np.uint8, count, pos)
+                    pos += count
+                    col += count
+    scale = np.where(rgbe[..., 3] > 0, np.ldexp(1.0, rgbe[..., 3].astype(np.int32) - (128 + 8)), 0.0)
+    return (rgbe[..., :3] * scale[..., None]).astype(np.float32)
+
+
+def region_mean(image, x0=0.0, y0=0.0, x1=1.0, y1=1.0):
+    """An image's mean RGB over a rectangle given in fractions of its size, y down."""
+    h, w = image.shape[:2]
+    part = image[int(y0 * h) : max(int(y1 * h), int(y0 * h) + 1), int(x0 * w) : max(int(x1 * w), int(x0 * w) + 1)]
+    return [float(c) for c in part.reshape(-1, 3).mean(axis=0)]
+
+
 def _round(n, digits=5):
     return round(float(n), digits)
 
@@ -139,6 +185,16 @@ class Renderer:
 
     def refining_status(self):
         return bool(self.cmd("render.status").get("refining"))
+
+    def capture(self, path, timeout=600):
+        """The converged still as a linear .hdr (read_hdr reads it, before tone mapping and any denoiser);
+        returns the host's {samples, converged}. A view that stays under DLSS never converges: an error."""
+        deadline = time.monotonic() + timeout
+        while not self.cmd("render.status").get("converged"):
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"the still did not converge in {timeout} s")
+            time.sleep(0.05)
+        return self.cmd("render.capture", {"path": str(Path(path).resolve()).replace("\\", "/")})
 
     # --- topics
     def events_loop(self):

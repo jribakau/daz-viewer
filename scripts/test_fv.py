@@ -95,6 +95,61 @@ class FakeHost:
         self.server.server_close()
 
 
+def write_hdr(path, width, rows):
+    """What stb_image_write makes: run-length encoded scanlines from a width of 8, flat below it."""
+    out = bytearray(b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\nEXPOSURE=1.0\n\n")
+    out += f"-Y {len(rows)} +X {width}\n".encode()
+    for row in rows:
+        if width < 8:
+            out += bytes(v for px in row for v in px)
+            continue
+        out += bytes([2, 2, width >> 8, width & 255])
+        for channel in range(4):
+            values = [px[channel] for px in row]
+            # a literal of the first two, then the rest as runs of one value
+            out += bytes([2, values[0], values[1]])
+            i = 2
+            while i < width:
+                j = i
+                while j < width and values[j] == values[i] and j - i < 127:
+                    j += 1
+                out += bytes([128 + j - i, values[i]])
+                i = j
+    Path(path).write_bytes(bytes(out))
+
+
+class HdrFile(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.path = Path(self.dir.name) / "x.hdr"
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def test_flat_scanlines(self):
+        # exponent 129: a mantissa m is m / 256 * 2
+        write_hdr(self.path, 2, [[(128, 64, 0, 129), (0, 0, 0, 0)]])
+        image = fv.read_hdr(self.path)
+        self.assertEqual(image.shape, (1, 2, 3))
+        self.assertEqual(image[0, 0].tolist(), [1.0, 0.5, 0.0])
+        self.assertEqual(image[0, 1].tolist(), [0.0, 0.0, 0.0])
+
+    def test_run_length_scanlines(self):
+        left, right = (128, 128, 128, 129), (64, 32, 16, 129)
+        write_hdr(self.path, 8, [[left] * 4 + [right] * 4, [right] * 8])
+        image = fv.read_hdr(self.path)
+        self.assertEqual(image.shape, (2, 8, 3))
+        self.assertEqual(image[0, 3].tolist(), [1.0, 1.0, 1.0])
+        self.assertEqual(image[0, 4].tolist(), [0.5, 0.25, 0.125])
+        self.assertEqual(fv.region_mean(image, 0.0, 0.0, 0.5, 0.5), [1.0, 1.0, 1.0])
+        self.assertEqual(fv.region_mean(image, 0.5, 0.0, 1.0, 1.0), [0.5, 0.25, 0.125])
+
+    def test_not_a_radiance_file(self):
+        self.path.write_bytes(b"PNG")
+        with self.assertRaises(ValueError):
+            fv.read_hdr(self.path)
+
+
 class FvClient(unittest.TestCase):
     def setUp(self):
         self.host = FakeHost()
@@ -106,6 +161,22 @@ class FvClient(unittest.TestCase):
 
     def names(self):
         return [n for n, _ in self.host.sent]
+
+    def test_capture_waits_for_the_still_and_then_saves(self):
+        states = iter([{"converged": False}, {"converged": False}, {"converged": True}])
+        self.host.answers["render.status"] = lambda args: next(states)
+        self.host.answers["render.capture"] = {"samples": 128, "converged": True}
+        answer = self.r.capture(Path(tempfile.gettempdir()) / "still.hdr")
+        self.assertEqual(answer["samples"], 128)
+        self.assertEqual(self.names(), ["render.status"] * 3 + ["render.capture"])
+        self.assertTrue(self.host.sent[-1][1]["path"].endswith("/still.hdr"))
+        self.assertNotIn("\\", self.host.sent[-1][1]["path"])
+
+    def test_a_still_that_never_converges_is_an_error(self):
+        self.host.answers["render.status"] = {"converged": False}
+        with self.assertRaises(TimeoutError):
+            self.r.capture("still.hdr", timeout=0.1)
+        self.assertNotIn("render.capture", self.names())
 
     def test_a_load_waits_for_its_job_and_the_add_ons_then_gives_the_prop(self):
         def load(args):
