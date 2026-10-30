@@ -32,7 +32,7 @@ import { COMMANDS, handleKey } from '../src/lib/commands.svelte'
 import { parseBinding } from '../src/lib/ui/keys'
 
 /** A key press, as the window would see it, aimed at `tag`. */
-function key(k: string, opts: { ctrl?: boolean; shift?: boolean; code?: string; tag?: string } = {}) {
+function key(k: string, opts: { ctrl?: boolean; shift?: boolean; code?: string; tag?: string; type?: string } = {}) {
   const e = {
     key: k,
     code: opts.code ?? '',
@@ -40,7 +40,7 @@ function key(k: string, opts: { ctrl?: boolean; shift?: boolean; code?: string; 
     metaKey: false,
     shiftKey: !!opts.shift,
     altKey: false,
-    target: { tagName: opts.tag ?? 'BODY' },
+    target: { tagName: opts.tag ?? 'BODY', type: opts.type },
     preventDefault: vi.fn(),
   }
   handleKey(e as unknown as KeyboardEvent)
@@ -83,6 +83,22 @@ describe('the command registry', () => {
     expect(ran).toEqual([])
     key('k', { ctrl: true, tag: 'INPUT' })
     expect(state.app.paletteOpen).toBe(true)
+  })
+
+  it('keeps shortcuts working with focus left on a slider, a switch or a select', () => {
+    for (const type of ['range', 'checkbox', 'color']) {
+      ran.length = 0
+      key('s', { ctrl: true, tag: 'INPUT', type })
+      expect(ran, type).toEqual(['saveImage'])
+    }
+    // a number or text box is typed into, and a select takes its own letters
+    ran.length = 0
+    key('s', { ctrl: true, tag: 'INPUT', type: 'text' })
+    key('s', { ctrl: true, tag: 'INPUT', type: 'number' })
+    key('Delete', { tag: 'SELECT' })
+    expect(ran).toEqual([])
+    key('s', { ctrl: true, tag: 'SELECT' })
+    expect(ran).toEqual(['saveImage'])
   })
 
   it("doesn't run a command that can't run now", () => {

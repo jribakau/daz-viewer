@@ -133,8 +133,24 @@ export function runCommand(c: Command) {
 // every binding parsed once, in the list's order: the first command a press matches takes it
 const BINDINGS: { c: Command; b: Binding; global: boolean }[] = COMMANDS.flatMap((c) => (c.keys ?? []).map((k) => ({ c, b: parseBinding(k), global: !!c.globalKeys?.includes(k) })))
 
+// the inputs nothing is typed into: focus stays on a slider or a switch after using it
+const NOT_TYPED = /^(range|checkbox|radio|color|button|submit|reset|file|image)$/i
+
 /** Whether a key went to a field being typed in, where only the global shortcuts act. */
-const isField = (target: EventTarget | null) => /^(INPUT|SELECT|TEXTAREA)$/.test((target as Element | null)?.tagName ?? '')
+function isField(e: KeyboardEvent) {
+  const target = e.target as (Element & { type?: string; isContentEditable?: boolean }) | null
+  switch (target?.tagName) {
+    case 'TEXTAREA':
+      return true
+    case 'INPUT':
+      return !NOT_TYPED.test(target.type ?? 'text')
+    // a select's letters and arrows choose in it; Ctrl's are not for it
+    case 'SELECT':
+      return !e.ctrlKey && !e.metaKey
+    default:
+      return !!target?.isContentEditable
+  }
+}
 
 /** A key pressed in the window: runs the command it is the shortcut of. */
 export function handleKey(e: KeyboardEvent) {
@@ -146,7 +162,7 @@ export function handleKey(e: KeyboardEvent) {
     app.paletteOpen = false
     return
   }
-  const typing = isField(e.target) || app.paletteOpen
+  const typing = isField(e) || app.paletteOpen
   const hit = BINDINGS.find((x) => (x.global || !typing) && matches(x.b, e))
   if (!hit) return
   e.preventDefault()
