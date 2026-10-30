@@ -27,11 +27,36 @@ stop after any of them with a working app.
 | Step | What | Check |
 | --- | --- | --- |
 | **1. Remove Adobe's closure** | The vendored code, its switch and its table buffer. Tests that aren't about it stay. **Done 2026-10-30.** | The closure baseline's entries unchanged |
-| **2. Physics in our closure** | Coat darkening, emission under a coat, energy compensation. **Built and measured 2026-10-30; the owner's by-eye check is open.** Coat colour goes to step 4, as it needs a row field and a lowering. EON is left out: 145 mapped surfaces in the library, and a look nobody has asked for | Unit tests; 4K A/B: +3.2% (36.2 to 37.4 ms/sample, budget +10%); the owner by eye |
-| **3. Our own material, no visual change** | DAZ and glTF convert into it, and it feeds today's row unchanged. Edits, the Material panel, scene files and export move onto it. Unsized until those paths are traced | The closure baseline and `pnpm library:materials` unchanged |
+| **2. Physics in our closure** | Coat darkening, emission under a coat, energy compensation. **Done 2026-10-30; the owner's by-eye check passed.** Coat colour goes to step 4, as it needs a row field and a lowering. EON is left out: 145 mapped surfaces in the library, and a look nobody has asked for | Unit tests; 4K A/B: +3.2% (36.2 to 37.4 ms/sample, budget +10%); the owner by eye |
+| **3. Our own material, no visual change** | DAZ and glTF convert into it, and it feeds today's row unchanged. Edits, the Material panel, scene files and export move onto it. **Done 2026-10-30** | Every row of the library byte for byte, in all four skin modes: 0 of 19,833 surfaces moved |
 | **4. What glTF can't carry** | A real second specular lobe, a coloured top coat, then one skin description in place of the four lowerings | Unit tests; the owner by eye |
 
-Decide on steps 3 and 4 after seeing step 2.
+**What step 3 changed:** nothing on screen, by construction, and the path a material takes.
+
+```
+DAZ Surface -> lower() ------------> fv::mat::Material -> MaterialRecord -> GltfShadeMaterial
+glTF file ---> mat::fromGltf() ----^                   \-> mat::toGltf() -> a file
+```
+
+- **`fv::mat::Material`** (`figure/materials/material.hpp`) is what the retained scene keeps. A lobe is optional,
+  because which are present decides the shader's features. `lower()` fills it directly; glTF JSON is gone from
+  the lowering.
+- **One packer.** `MaterialCache` packs the row from the material, and the frozen editor's glTF materials convert
+  first, so the two scenes can't disagree. Feature detection, TLAS bits, sRGB slots and tangents read it too.
+- **A model's edits** apply to it, and the Material panel reads it. A model's export with no edits on a material
+  still writes the file's own bytes. Scene files and the `material.set` keys don't change.
+- **What a file carried that nothing reads** (other extensions, extras, on a material or a map) is kept and written
+  back. A `pbrMetallicRoughness` object's own extras and extensions and `MSFT_lod` are not: nothing in the library or
+  samples has them.
+- **Checked by:** the sweep hashes each surface's row, texture infos, TLAS bits, features, sRGB slots and tangents,
+  with a texture's number and flips drawn from its request. Baselines from the code before the change, one per skin
+  mode, then the code after: 0 of 19,833 moved in each. Two runs on the old code agreed first. Each material
+  also reads back from `toGltf` identical, over the library (measured and thin modes). The 150 lowering tests read the
+  same JSON keys through `materialJson`. A unit test fills every field and checks its row field by field.
+- **Only tests with fixtures reach the rest:** the library has no iridescence, dispersion, retroreflection or
+  specular-glossiness, which `EveryFieldOfAMaterialReachesItsRow` covers.
+
+Step 4 next: each of its three lands alone and changes looks.
 
 **What step 2 changed:**
 

@@ -128,6 +128,8 @@ modules, so generated shaders don't mean compiling from source at run time.
    is recommended against (Uber's mapping is inside DAZ Studio's plugin), and one evaluator with
    feature gates drops item 9 as a prerequisite; decisions M1–M14 signed off 2026-10-30. Phases M0 and
    M1 done (a CPU copy of the closure, a sweep of the library's 19,833 surfaces, a linear capture).
+   Since then: coat darkening and energy compensation in our closure (+3.2% on the trace), and
+   `fv::mat::Material` in place of glTF in the retained scene, with every row of the library unchanged.
 9. **Slang modules.** Precompiled shader modules specialized at link time, instead of macro variants
    compiled from source. *Investigated 2026-10-27* ([slang-modules.md](slang-modules.md)): linking
    modules is still a run-time Slang compile, and the app never runs the optimized shader today.
