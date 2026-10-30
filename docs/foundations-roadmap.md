@@ -29,7 +29,7 @@ as they were, since other documents refer to them. Effect and usefulness are hig
 | 4 | Figures on the GPU: **done**, DAZ's skinning and order behind switches | High: smoother dials, DAZ-matching bends | Medium-high: animated morphs, live subdivision level | Done | Item 2 helps |
 | 5 | Older content: Iray presets when installed, per-shader translation: **done** | High for older libraries | Low-medium | Done | Nothing |
 | 6 | Command journal in the renderer process | Medium: undo covers everything, recovery loses nothing | High: scripting and automation | L | Item 2 |
-| 8 | Own material model, OpenPBR as a reference: **built**, by-eye checks open | Medium-high: DAZ materials match by construction | High: every format maps into one model | Done but for the checks | Nothing |
+| 8 | Own material model, OpenPBR as a reference: **done** | Medium-high: DAZ materials match by construction | High: every format maps into one model | Done | Nothing |
 | 9 | Slang modules with link-time specialization | Medium: optimized shader without a run-time compile | Medium: takes upstream's optimized shader | M to L | Nothing |
 | 10 | Texture residency under a VRAM budget | Medium: large scenes fit | Medium-high | L | Item 2 |
 | 10a | Cooker tweaks: compression on disk **done**; a better colour preset rejected | Low-medium: a cache about 2.6 times smaller | Low | Done | Nothing |

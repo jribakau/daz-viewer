@@ -4,7 +4,7 @@
 reads but can't carry in today's lowering is listed in [improvements.md](improvements.md), under "DAZ
 inputs M0 reads but does not use yet".
 
-**Status at the end of 2026-10-30: the plan since M2 is built, its by-eye checks of step 4 open.**
+**Status at the end of 2026-10-30: the plan since M2 is done; the owner's by-eye check of step 4 passed.**
 
 **The plan changed on 2026-10-30.** M2 brought Adobe's OpenPBR closure into the path tracer and it cost 10x
 the trace at 4K against a budget of +10% ("What M2 measured"). The owner chose to drop it and own the
@@ -31,7 +31,7 @@ stop after any of them with a working app.
 | **1. Remove Adobe's closure** | The vendored code, its switch and its table buffer. Tests that aren't about it stay. **Done 2026-10-30.** | The closure baseline's entries unchanged |
 | **2. Physics in our closure** | Coat darkening, emission under a coat, energy compensation. **Done 2026-10-30; the owner's by-eye check passed.** Coat colour goes to step 4, as it needs a row field and a lowering. EON is left out: 145 mapped surfaces in the library, and a look nobody has asked for | Unit tests; 4K A/B: +3.2% (36.2 to 37.4 ms/sample, budget +10%); the owner by eye |
 | **3. Our own material, no visual change** | DAZ and glTF convert into it, and it feeds today's row unchanged. Edits, the Material panel, scene files and export move onto it. **Done 2026-10-30** | Every row of the library byte for byte, in all four skin modes: 0 of 19,833 surfaces moved |
-| **4. What glTF can't carry** | A real second specular lobe and a coloured top coat, **both built 2026-10-30, the owner's by-eye check open**. One skin description in place of the four lowerings: **not built**, see below | Unit tests; the sweep; the owner by eye |
+| **4. What glTF can't carry** | A real second specular lobe and a coloured top coat, **both done 2026-10-30; the owner's by-eye check passed, with the coat's colour tinting its reflection (M8 reversed)**. One skin description in place of the four lowerings: **not built**, see below | Unit tests; the sweep; the owner by eye |
 
 **What step 3 changed:** nothing on screen, by construction, and the path a material takes.
 
@@ -89,7 +89,7 @@ glTF file ---> mat::fromGltf() ----^                   \-> mat::toGltf() -> a fi
   this plan's rule is that a field earns its place by visibly changing something. Pick it up if something needs to switch
   skin modes without a lowering (a per-figure mode, or a preview that keeps its look).
 
-**To look at** (RTX, under `People/`):
+**What the by-eye check looked at** (RTX, under `People/`):
 
 - Second lobe: `Genesis 9/Characters/Mitsuki.duf` and `.../CHT Ava for Genesis 9.duf`. Skin keeps its tight highlight under the coat.
 - Coat colour by the base map: `Genesis 8 Female/Clothing/Throne Defender Armor/Throne Defender !All.duf`,
