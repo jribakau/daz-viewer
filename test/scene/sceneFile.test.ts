@@ -99,6 +99,19 @@ describe('parseScene', () => {
     expect(none.props[0].figure).not.toHaveProperty('materialPresetsOver')
   })
 
+  it('keeps how skin tight a worn item was made, and drops what does not read', () => {
+    const worn = [
+      { rel: 'A.duf', visible: true, label: 'A', tight: 0.5 },
+      { rel: 'B.duf', visible: true, label: 'B', tight: 'very' },
+      { rel: 'C.duf', visible: true, label: 'C' },
+    ]
+    const s = parseScene(file([{ id: 'p:1', kind: 'figure', name: 'p:1', source: { rel: 'p.duf', path: null, format: 'duf' }, figure: { worn } }]))
+    const w = s.props[0].figure!.worn
+    expect(w[0].tight).toBe(0.5)
+    expect(w[1]).not.toHaveProperty('tight')
+    expect(w[2]).not.toHaveProperty('tight')
+  })
+
   it('leaves out what it cannot read and lets go of a parent that is not there', () => {
     const s = parseScene(
       file([{ id: 'p:1', kind: 'light', parent: 'p:9' }, { id: 'p:2', kind: 'spaceship' }, 'nonsense'], {

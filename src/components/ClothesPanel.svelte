@@ -24,6 +24,7 @@
   import GarmentMaps from './GarmentMaps.svelte'
   import GarmentTiling from './GarmentTiling.svelte'
   import GarmentFabric from './GarmentFabric.svelte'
+  import GarmentFit from './GarmentFit.svelte'
   import Section from './ui/Section.svelte'
   import Icon from './ui/Icon.svelte'
 
@@ -158,6 +159,9 @@
 
     {#if garment}
       {#key garment.key}
+        {#if worn[garment.key]?.collision}
+          <GarmentFit {figure} id={garment.key} info={worn[garment.key]} />
+        {/if}
         {#if !surfaces.length}
           <div class="empty">{garment.label} has no surfaces to edit.</div>
         {:else}

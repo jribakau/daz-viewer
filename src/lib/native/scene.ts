@@ -10,7 +10,7 @@ import type { CameraLens, PropInfo, Vec3 } from './props'
 
 interface HostState {
   source: { rel?: string; path?: string }
-  worn: { rel: string; visible: boolean; label: string; cloth?: { on: boolean | null; strength: number }; color?: string | null; id?: number; key?: string }[]
+  worn: { rel: string; visible: boolean; label: string; cloth?: { on: boolean | null; strength: number }; color?: string | null; id?: number; key?: string; tight?: number }[]
   morphs: Record<string, number>
   pose: { bone: string; kind: string; axis: string; value: number }[]
   materials: Record<string, Record<string, unknown>>

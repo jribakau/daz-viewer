@@ -147,6 +147,10 @@ export interface WornItemInfo {
   own?: boolean
   /** dForce on this item: whether it has polygons to simulate, whether its file brings settings, whether it drapes now, and the dynamics strength set. */
   cloth?: { able: boolean; native: boolean; on: boolean; strength: number }
+  /** Whether the collider keeps it off the body, which is what can make it tighter. */
+  collision?: boolean
+  /** How skin tight it is, 0 as it was made to 1 on the skin. */
+  tight?: number
 }
 
 export interface WardrobeTopic {
