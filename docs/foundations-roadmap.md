@@ -29,7 +29,7 @@ as they were, since other documents refer to them. Effect and usefulness are hig
 | 4 | Figures on the GPU: **done**, DAZ's skinning and order behind switches | High: smoother dials, DAZ-matching bends | Medium-high: animated morphs, live subdivision level | Done | Item 2 helps |
 | 5 | Older content: Iray presets when installed, per-shader translation: **done** | High for older libraries | Low-medium | Done | Nothing |
 | 6 | Command journal in the renderer process | Medium: undo covers everything, recovery loses nothing | High: scripting and automation | L | Item 2 |
-| 8 | Own material model on OpenPBR, optionally MDL | Medium-high: DAZ materials match by construction | High: every format maps into one model | XL | Items 3 and 9 |
+| 8 | Own material model, OpenPBR as a reference: **built**, by-eye checks open | Medium-high: DAZ materials match by construction | High: every format maps into one model | Done but for the checks | Nothing |
 | 9 | Slang modules with link-time specialization | Medium: optimized shader without a run-time compile | Medium: takes upstream's optimized shader | M to L | Nothing |
 | 10 | Texture residency under a VRAM budget | Medium: large scenes fit | Medium-high | L | Item 2 |
 | 10a | Cooker tweaks: compression on disk **done**; a better colour preset rejected | Low-medium: a cache about 2.6 times smaller | Low | Done | Nothing |
@@ -128,8 +128,9 @@ modules, so generated shaders don't mean compiling from source at run time.
    is recommended against (Uber's mapping is inside DAZ Studio's plugin), and one evaluator with
    feature gates drops item 9 as a prerequisite; decisions M1–M14 signed off 2026-10-30. Phases M0 and
    M1 done (a CPU copy of the closure, a sweep of the library's 19,833 surfaces, a linear capture).
-   Since then: coat darkening and energy compensation in our closure (+3.2% on the trace), and
-   `fv::mat::Material` in place of glTF in the retained scene, with every row of the library unchanged.
+   Since then: coat darkening and energy compensation in our closure (+3.2% on the trace);
+   `fv::mat::Material` in place of glTF in the retained scene, with every row of the library unchanged;
+   a real second specular lobe and a coloured coat, which tints its reflection as DAZ's MDL says (+3.0%).
 9. **Slang modules.** Precompiled shader modules specialized at link time, instead of macro variants
    compiled from source. *Investigated 2026-10-27* ([slang-modules.md](slang-modules.md)): linking
    modules is still a run-time Slang compile, and the app never runs the optimized shader today.

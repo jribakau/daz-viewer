@@ -4,6 +4,8 @@
 reads but can't carry in today's lowering is listed in [improvements.md](improvements.md), under "DAZ
 inputs M0 reads but does not use yet".
 
+**Status at the end of 2026-10-30: the plan since M2 is built, its by-eye checks of step 4 open.**
+
 **The plan changed on 2026-10-30.** M2 brought Adobe's OpenPBR closure into the path tracer and it cost 10x
 the trace at 4K against a budget of +10% ("What M2 measured"). The owner chose to drop it and own the
 pipeline: **see "The plan since M2" just below, which replaces M2 to M6.** Everything further down is the
@@ -29,7 +31,7 @@ stop after any of them with a working app.
 | **1. Remove Adobe's closure** | The vendored code, its switch and its table buffer. Tests that aren't about it stay. **Done 2026-10-30.** | The closure baseline's entries unchanged |
 | **2. Physics in our closure** | Coat darkening, emission under a coat, energy compensation. **Done 2026-10-30; the owner's by-eye check passed.** Coat colour goes to step 4, as it needs a row field and a lowering. EON is left out: 145 mapped surfaces in the library, and a look nobody has asked for | Unit tests; 4K A/B: +3.2% (36.2 to 37.4 ms/sample, budget +10%); the owner by eye |
 | **3. Our own material, no visual change** | DAZ and glTF convert into it, and it feeds today's row unchanged. Edits, the Material panel, scene files and export move onto it. **Done 2026-10-30** | Every row of the library byte for byte, in all four skin modes: 0 of 19,833 surfaces moved |
-| **4. What glTF can't carry** | A real second specular lobe (**done 2026-10-30**), a coloured top coat, then one skin description in place of the four lowerings | Unit tests; the sweep; the owner by eye |
+| **4. What glTF can't carry** | A real second specular lobe and a coloured top coat, **both built 2026-10-30, the owner's by-eye check open**. One skin description in place of the four lowerings: **not built**, see below | Unit tests; the sweep; the owner by eye |
 
 **What step 3 changed:** nothing on screen, by construction, and the path a material takes.
 
@@ -68,6 +70,32 @@ glTF file ---> mat::fromGltf() ----^                   \-> mat::toGltf() -> a fi
     roughness. No new shader variant: it shares the coat's feature gate.
   - The real-time view (its BSDF has no such lobe) and files for other tools keep today's fold. The Material panel's
     clearcoat sliders move the coat where a surface has one, else this lobe, as they did.
+- **The coat's colour. Built 2026-10-30, and not as decision M8 said.** M8 had the colour absorb what lies under
+  the coat, OpenPBR's way. DAZ's own definition is otherwise, and the library's content rules it out:
+  - `irayubermaterial.mdl` tints the coat's **reflection** in all three modes of Top Coat Color Effect, and takes
+    the colour's share out of the weight in the two Scatter & Transmit modes. Nothing absorbs under it. `pbr_skin.mdl` tints the same way.
+  - Authors use it that way. Of 408 mapped colours on surfaces with a coat, 167 are a cloth **height** map and 52
+    the surface's own base colour. Absorbing would multiply the cloth by its height map, and square the armor's base colour.
+  - So `Clearcoat::color` and `colorMap` tint the lobe, and what lies under the coat keeps the share an untinted coat
+    leaves it. PBRSkin's colour no longer dims the coat's weight. Uber's colour and map are read for the first time. The real-time
+    view and files keep the old dimming, and don't ask for the map. Reversing this later means one line in `evaluateMaterial`.
+  - The sweep: 1,200 Iray surfaces in the library have a coloured coat, mapped or flat. 904 surfaces move over 0.005 in
+    total albedo, all with a coat, up to 0.13 (flat near-black coats on office props). The sweep's textures are neutral, so a mapped colour's effect doesn't show in it: that's the by-eye check.
+  - Still unread: Top Coat IOR, Layering Mode, Reflectivity and the curve's parameters. The coat's index stays 1.5.
+- **Both, on the trace:** 4K, DEX Polina 9 in the Boho Shorts Outfit, warm cache: 33.8 to 34.8 ms/sample, +3.0%, against step 3.
+  With step 2's +3.2%, about +6% against the budget of +10%.
+- **One skin description: not built.** The skin mode is a dropdown in the Render tab (thin, Iray volume, measured)
+  that works by lowering again. A single description behind it would change nothing on screen and risk every skin, and
+  this plan's rule is that a field earns its place by visibly changing something. Pick it up if something needs to switch
+  skin modes without a lowering (a per-figure mode, or a preview that keeps its look).
+
+**To look at** (RTX, under `People/`):
+
+- Second lobe: `Genesis 9/Characters/Mitsuki.duf` and `.../CHT Ava for Genesis 9.duf`. Skin keeps its tight highlight under the coat.
+- Coat colour by the base map: `Genesis 8 Female/Clothing/Throne Defender Armor/Throne Defender !All.duf`,
+  `.../Boho Shorts Outfit/Boho Shorts Outfit - 00 Outfit.duf`, `.../Lingerie Robe Set/Lingerie Robe !Outfit.duf`.
+- Coat colour by its own map: `Genesis 9/Hair/FeSoul/FE Natural Short Hair/FE Natural Short Hair.duf`.
+- Coat colour by a height map, the odd one: `Genesis 9/Clothing/Out Of Touch/OOT Front Ruffled Top And Skirt`.
 
 **What step 2 changed:**
 
@@ -654,7 +682,7 @@ the cap and not the closure. A status read costs a frame about 60 ms: read rarel
 | M5 | One evaluator with feature gates, or generated code per material | **One evaluator.** A new variant costs 3–13 s of driver build cold. This removes item 9 as a prerequisite of item 8 |
 | M6 | The layering: OpenPBR's albedo scaling, or keep the view-weighted mixture with new lobes | **OpenPBR's,** with coat darkening on. A mixture can't tint or darken under a coat |
 | M7 | DAZ's dual lobe: a second specular lobe (extension), or keep the fold into specular plus coat | **A second lobe,** shaped as 1.2's haze. Top coat and dual lobe stop competing for one slot. In M0's glTF lowering the fold stays |
-| M8 | Iray's top coat colour (it tints the coat's reflection, with no absorption below) | **OpenPBR's `coat_color`** (absorbing), with Iray's colour as the absorption's colour. The Weighted and Custom Curve modes are approximated by coat IOR from the curve's F0. Physically consistent, not Iray's look |
+| M8 | Iray's top coat colour (it tints the coat's reflection, with no absorption below). **Reversed 2026-10-30, see "The coat's colour": it tints the reflection, as DAZ's MDL does** | **OpenPBR's `coat_color`** (absorbing), with Iray's colour as the absorption's colour. The Weighted and Custom Curve modes are approximated by coat IOR from the curve's F0. Physically consistent, not Iray's look |
 | M9 | Edit keys: keep today's names mapped onto OpenPBR, or rename to OpenPBR's | **Keep the names.** Scene files and the journal keep working; new keys use OpenPBR's names |
 | M10 | glTF clearcoat into OpenPBR: `coat_darkening` 1 (physical) or 0 (as Khronos viewers show it) | **1,** the physical target. Coated glTF models darken slightly under the coat |
 | M11 | Export: KHR only, KHR plus `FV_materials_openpbr`, or wait for the drafts | **KHR plus `FV_materials_openpbr`** now; the drafts once ratified |
