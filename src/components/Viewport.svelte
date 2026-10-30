@@ -13,6 +13,7 @@
   import { gizmoActive } from '../lib/commands.svelte'
   import ViewGizmo from './ViewGizmo.svelte'
   import StatsOverlay from './StatsOverlay.svelte'
+  import { shaderBadge } from '../lib/native/shaderWork'
   import { lookThrough, setTransformMode, type TransformMode } from '../lib/native/sceneActions'
   import { PROTOCOL } from '../lib/native/props'
   import { watchDisplayScale } from '../lib/displayScale'
@@ -24,6 +25,7 @@
   let dragging = $state(false)
   const cameras = $derived(native.props.filter((p) => p.kind === 'camera'))
   const viewCamera = $derived(native.viewCamera)
+  const shaderNote = $derived(shaderBadge(native.shaderWork))
   // the gizmo moves props everywhere but in the Pose, Material and Clothes tabs
   const moving = $derived(gizmoActive())
   const MODES: { id: TransformMode; label: string; key: string }[] = [
@@ -353,7 +355,13 @@
           {/each}
         {/if}
       </div>
-      {#if native.rtxPhase === 'refining' || native.rtxPhase === 'done'}
+      {#if shaderNote}
+        <span class="phase shaders" class:blocking={shaderNote.blocking} role="status" title={shaderNote.title}>
+          <span class="pulse"></span>{shaderNote.label}{#if shaderNote.seconds !== null}<span class="count">{shaderNote.seconds} s</span>{/if}
+        </span>
+      {/if}
+      <!-- a build holds the view: the still isn't refining meanwhile, whatever it was doing before -->
+      {#if !shaderNote?.blocking && (native.rtxPhase === 'refining' || native.rtxPhase === 'done')}
         {@const count = native.rtxSamples}
         {@const done = native.rtxPhase === 'done'}
         <span
@@ -538,6 +546,18 @@
   .phase.done .pulse {
     background: var(--ok);
     animation: none;
+  }
+
+  .phase.shaders::after {
+    display: none;
+  }
+
+  .phase.shaders .pulse {
+    background: var(--muted);
+  }
+
+  .phase.shaders.blocking .pulse {
+    background: var(--warn);
   }
 
   @keyframes pulse {

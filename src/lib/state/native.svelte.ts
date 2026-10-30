@@ -16,6 +16,7 @@ import { fromTopic, lightingPatch } from '../native/lighting'
 import { applyEvent, propsOf, PROTOCOL, type PropInfo, type TopicEvent } from '../native/props'
 import { structuralCommand } from '../sequence'
 import { RtxQuality, type RtxPhase } from '../native/rtx'
+import { watchShaderWork, type ShaderWork } from '../native/shaderWork'
 import { editsScene, eventEditsScene } from '../native/edits'
 import { withGesture } from '../native/gesture'
 import type { RenderMode } from '../options'
@@ -50,6 +51,9 @@ class NativeClient {
   error = $state<string | null>(null)
   /** The renderer runs but has not answered a command for half a minute: the viewport offers Restart. */
   hung = $state(false)
+  /** What the renderer is building, from `/stats` (shaderWork.ts). */
+  shaderWork = $state<ShaderWork | null>(null)
+  private stopShaderWatch: (() => void) | null = null
   private watchdog: ReturnType<typeof setInterval> | null = null
   private watchdogMisses = 0
   /** Numbers the input batches (`seq` on each event), so the renderer can put two that crossed in order. */
@@ -499,11 +503,18 @@ class NativeClient {
     this.stopWatchdog()
     this.watchdogMisses = 0
     this.watchdog = setInterval(() => void this.checkResponsive(), 10_000)
+    this.stopShaderWatch?.()
+    this.stopShaderWatch = watchShaderWork(
+      () => fetch(this.url('/stats'), { signal: AbortSignal.timeout(2_000) }).then((r) => r.json()),
+      (work) => (this.shaderWork = work),
+    )
   }
 
   private stopWatchdog() {
     if (this.watchdog) clearInterval(this.watchdog)
     this.watchdog = null
+    this.stopShaderWatch?.()
+    this.stopShaderWatch = null
     this.hung = false
   }
 
