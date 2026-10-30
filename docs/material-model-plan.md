@@ -339,8 +339,11 @@ inferred from the MDL.
 - **Presets that switch shader** (CJ's, Polina's and Leyla's MATs set `PBRSkin.dsf#PBRSkin`) are
   applied as id-only overrides: `parseOverrides` reads only `scene.animations`, so the url is
   ignored. The old shader's channels survive and can mislead detection.
-- **OmniHair** reads only part of its channels: root and tip blend, dye highlights, cuticle and
-  IOR are unread. The MDL it calls (`OmniHairBase.mdl`) isn't in the installed shader set.
+- **OmniHair** reads only part of its channels: the Hair Dye layer (a diffuse lobe, `Highlight Weight`
+  and its root and tip maps, sampled by each strand's scalp UV), the roughness root to tip blends,
+  cuticle and IOR are unread. The MDL it calls is at `assets/daz-studio/shaders/iray/OmniSurface/OmniHairBase.mdl`,
+  and the brick that wires it is in `OmniHair Root-Tip Blend.dsf`; the root to tip colour blend and
+  the absorption follow them.
 
 ## Target
 
