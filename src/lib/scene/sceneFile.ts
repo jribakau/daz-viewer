@@ -31,13 +31,15 @@ export interface SceneMaterial {
 }
 
 export interface SceneFigure {
-  /** Items put on from the content library (items in the figure's own file come with it). `cloth` is dForce on the item as the user set it: on (null leaves it to the file) and the dynamics strength. `id` is the item's number ("i:N"), which it goes back on under (renderer protocol 11 and on). */
-  worn: { rel: string; visible: boolean; label: string; cloth?: { on: boolean | null; strength: number }; color?: string | null; id?: number }[]
+  /** Items put on from the content library (items in the figure's own file come with it). `cloth` is dForce on the item as the user set it: on (null leaves it to the file) and the dynamics strength. `id` is the item's number ("i:N"), which it goes back on under (renderer protocol 11 and on), and `key` the name its fit dials carry in `morphs` ("Loosen Neck@w3"), which it goes back on under too. */
+  worn: { rel: string; visible: boolean; label: string; cloth?: { on: boolean | null; strength: number }; color?: string | null; id?: number; key?: string }[]
   morphs: Record<string, number>
   pose: { bone: string; kind: PoseChannelKind; axis: string; value: number }[]
   materials: Record<string, SceneMaterial>
   /** Material presets opened onto the figure from the library, in order; applied before `materials`. */
   materialPresets: string[]
+  /** Those laid over the skin or eyes chosen (a lash colour, a nail polish), which stay chosen: applied after them. Absent when there are none. */
+  materialPresetsOver?: string[]
   /**
    * The eye preset chosen in the Material tab; null is the character's own. Applied after
    * `materialPresets`, before `materials`; absent when the eyes were never changed.
@@ -134,10 +136,13 @@ export function parseScene(text: string): SceneFile {
         }
       // a worn item's colour preset, null for as it was worn
       for (const w of f.worn) if (isObj(w) && w.color !== undefined && w.color !== null && typeof w.color !== 'string') delete w.color
+      for (const w of f.worn) if (isObj(w) && w.key !== undefined && typeof w.key !== 'string') delete w.key
       f.morphs = isObj(f.morphs) ? f.morphs : {}
       f.pose = Array.isArray(f.pose) ? f.pose : []
       f.materials = isObj(f.materials) ? f.materials : {}
       f.materialPresets = Array.isArray(f.materialPresets) ? f.materialPresets.filter((m) => typeof m === 'string') : []
+      if (Array.isArray(f.materialPresetsOver)) f.materialPresetsOver = f.materialPresetsOver.filter((m) => typeof m === 'string')
+      else delete f.materialPresetsOver
       for (const key of ['eyes', 'skin', 'makeup'] as const) if (f[key] !== undefined && f[key] !== null && typeof f[key] !== 'string') delete f[key]
       if (typeof f.collision !== 'boolean') delete f.collision
       if (typeof f.dforce !== 'boolean') delete f.dforce

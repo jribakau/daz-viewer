@@ -84,6 +84,21 @@ describe('parseScene', () => {
     expect(w[3]).not.toHaveProperty('color')
   })
 
+  it("keeps a worn item's key and the presets over a chosen skin, and drops what does not read", () => {
+    const worn = [
+      { rel: 'A.duf', visible: true, label: 'A', key: 'w3.1' },
+      { rel: 'B.duf', visible: true, label: 'B', key: 7 },
+    ]
+    const figure = { worn, materialPresetsOver: ['Tint.duf', 3] }
+    const s = parseScene(file([{ id: 'p:1', kind: 'figure', name: 'p:1', source: { rel: 'p.duf', path: null, format: 'duf' }, figure }]))
+    const f = s.props[0].figure!
+    expect(f.worn[0].key).toBe('w3.1')
+    expect(f.worn[1]).not.toHaveProperty('key')
+    expect(f.materialPresetsOver).toEqual(['Tint.duf'])
+    const none = parseScene(file([{ id: 'p:1', kind: 'figure', name: 'p:1', source: { rel: 'p.duf', path: null, format: 'duf' }, figure: { materialPresetsOver: 'x' } }]))
+    expect(none.props[0].figure).not.toHaveProperty('materialPresetsOver')
+  })
+
   it('leaves out what it cannot read and lets go of a parent that is not there', () => {
     const s = parseScene(
       file([{ id: 'p:1', kind: 'light', parent: 'p:9' }, { id: 'p:2', kind: 'spaceship' }, 'nonsense'], {

@@ -10,11 +10,12 @@ import type { CameraLens, PropInfo, Vec3 } from './props'
 
 interface HostState {
   source: { rel?: string; path?: string }
-  worn: { rel: string; visible: boolean; label: string; cloth?: { on: boolean | null; strength: number }; color?: string | null }[]
+  worn: { rel: string; visible: boolean; label: string; cloth?: { on: boolean | null; strength: number }; color?: string | null; id?: number; key?: string }[]
   morphs: Record<string, number>
   pose: { bone: string; kind: string; axis: string; value: number }[]
   materials: Record<string, Record<string, unknown>>
   materialPresets?: string[]
+  materialPresetsOver?: string[]
   /** The eye preset chosen, null for the character's own; absent while none was. */
   eyes?: string | null
   /** The same for the skin and the makeup. */
@@ -39,6 +40,7 @@ const restoreArgs = (id: string, f: SceneFigure) => ({
   morphs: f.morphs,
   pose: f.pose,
   materialPresets: f.materialPresets,
+  ...(f.materialPresetsOver !== undefined ? { materialPresetsOver: f.materialPresetsOver } : {}),
   ...(f.eyes !== undefined ? { eyes: f.eyes } : {}),
   ...(f.skin !== undefined ? { skin: f.skin } : {}),
   ...(f.makeup !== undefined ? { makeup: f.makeup } : {}),
@@ -85,6 +87,7 @@ export async function recordProp(p: PropInfo): Promise<SceneProp> {
         // the renderer's edits are the panel's own values, by material name
         materials: fileMaterials(host.materials),
         materialPresets: host.materialPresets ?? [],
+        ...(host.materialPresetsOver !== undefined ? { materialPresetsOver: host.materialPresetsOver } : {}),
         ...(host.eyes !== undefined ? { eyes: host.eyes } : {}),
         ...(host.skin !== undefined ? { skin: host.skin } : {}),
         ...(host.makeup !== undefined ? { makeup: host.makeup } : {}),
