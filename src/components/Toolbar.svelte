@@ -1,7 +1,7 @@
 <script lang="ts">
   // The window's top bar, which is its title bar too (no system one: tauri.conf.json): the File
-  // menu, undo and redo, the two ways in (Open and the Library), the renderer switch in the middle,
-  // and at the right the scene's file, the command palette, Export and the window's buttons. Its
+  // menu, undo and redo, the Library, the main way in, the renderer switch in the middle, and at the
+  // right the scene's file, the command palette, Export and the window's buttons. Its
   // empty space moves the window, and a double click there maximizes it. Every action here is a
   // command (commands.svelte.ts), so its label, shortcut and whether it can run now are the
   // menus', the palette's and the keyboard's too.
@@ -54,11 +54,6 @@
 
 <header data-tauri-drag-region>
   <div class="start" data-tauri-drag-region>
-    <div class="brand" aria-label="Figure Viewer">
-      <span class="mark"><Icon name="figure" size={15} stroke={2} /></span>
-      <span class="name">Figure Viewer</span>
-    </div>
-
     <Menu items={fileMenu} label="File" variant="ghost">
       {#snippet trigger()}File<Icon name="chevron-down" size={12} stroke={2.2} />{/snippet}
     </Menu>
@@ -72,10 +67,7 @@
       </button>
     </div>
 
-    <button class="primary" onclick={() => run('file.open')} disabled={!!app.busy} title={tip('file.open', 'Add figures and models to the scene, or open an HDRI or scene file')}>
-      <Icon name="plus" size={15} stroke={2.2} />Open
-    </button>
-    <button class="ghost" class:active={app.libraryOpen} onclick={() => (app.libraryOpen = !app.libraryOpen)} title={tip('file.library', 'Browse installed packages, the DAZ library and samples, and install product archives')}>
+    <button class="primary" class:active={app.libraryOpen} onclick={() => (app.libraryOpen = !app.libraryOpen)} title={tip('file.library', 'Browse installed packages, the DAZ library and samples, and install product archives')}>
       <Icon name="library" size={15} />Library
     </button>
   </div>
@@ -132,27 +124,6 @@
     justify-content: flex-end;
   }
 
-  /* the window's name: a click on it reaches the bar under it, which moves the window */
-  .brand {
-    pointer-events: none;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin-right: 6px;
-    white-space: nowrap;
-  }
-
-  .mark {
-    display: grid;
-    place-items: center;
-    color: var(--accent);
-  }
-
-  .name {
-    font-weight: 600;
-    letter-spacing: 0.01em;
-  }
-
   .history {
     display: flex;
     gap: 2px;
@@ -199,9 +170,8 @@
     color: var(--text);
   }
 
-  /* a narrow window keeps the actions: the labels and the brand's name give way first */
+  /* a narrow window keeps the actions: the labels give way first */
   @media (max-width: 1180px) {
-    .name,
     .find span {
       display: none;
     }
