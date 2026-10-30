@@ -74,11 +74,11 @@ glTF file ---> mat::fromGltf() ----^                   \-> mat::toGltf() -> a fi
   the coat, OpenPBR's way. DAZ's own definition is otherwise, and the library's content rules it out:
   - `irayubermaterial.mdl` tints the coat's **reflection** in all three modes of Top Coat Color Effect, and takes
     the colour's share out of the weight in the two Scatter & Transmit modes. Nothing absorbs under it. `pbr_skin.mdl` tints the same way.
-  - Authors use it that way. Of 408 mapped colours on surfaces with a coat, 167 are a cloth **height** map and 52
+  - Authors use it that way. In the clothing, hair and character files, of 408 mapped colours on surfaces with a coat, 167 are a cloth **height** map and 52
     the surface's own base colour. Absorbing would multiply the cloth by its height map, and square the armor's base colour.
   - So `Clearcoat::color` and `colorMap` tint the lobe, and what lies under the coat keeps the share an untinted coat
     leaves it. PBRSkin's colour no longer dims the coat's weight. Uber's colour and map are read for the first time. The real-time
-    view and files keep the old dimming, and don't ask for the map. Reversing this later means one line in `evaluateMaterial`.
+    view and files keep the old dimming, and don't ask for the map. Reversing this later means tinting the lobes under the coat in `evaluateMaterial` and no longer tinting the coat's own.
   - The sweep: 1,200 Iray surfaces in the library have a coloured coat, mapped or flat. 904 surfaces move over 0.005 in
     total albedo, all with a coat, up to 0.13 (flat near-black coats on office props). The sweep's textures are neutral, so a mapped colour's effect doesn't show in it: that's the by-eye check.
   - Still unread: Top Coat IOR, Layering Mode, Reflectivity and the curve's parameters. The coat's index stays 1.5.
