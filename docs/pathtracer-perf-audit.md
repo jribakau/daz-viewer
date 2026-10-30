@@ -115,6 +115,21 @@ direction table read at run time (renderer 844ebc2). With both fixed a still fra
   over the body and the room, where a ray descends one of them anyway. Merging every group
   regardless of material read 6.5 s, but its face had lost the skin's walk and the eyes: shading,
   not traversal.
+- **Where a still's sample goes** (*measured 2026-10-30*, the saved settings: 1TEST Camera 3, the face
+  close-up, 2560×1440, 6 bounces, 128 samples, 12.6 s). 93 ms every frame, 92.4 of it the trace; OptiX
+  under 1 ms averaged. The wide Camera: 22 ms. No one thing dominates:
+  - SER is on and worth 2.2× (`ptUseSER` off: 200 ms).
+  - Hair: hidden at 6 bounces 89 → 84 ms, the rays going on to what is behind it. At `ptMaxDepth` 1 it is
+    52.8 → 10.7 ms, as fibre events do not count as bounces: that depth is not "the first hit alone".
+  - Clothes hidden, `ptHairBounces` 4, `ptSimplifyScatter` off, `ptSampler` 0, `ptFullLobeEval` 0: all
+    within 89–96 ms. Measured skin against thin: about 10%.
+  - The light tree: off 92 → 77 ms, 22 → 17.5 on the wide view. Not its arithmetic: a cut of 4 is 7.25 s
+    at 64 samples against 7.5 at 32, though it scores far fewer nodes. Presumably the samples it sends
+    towards lamps that can reach the point, which off are discarded early, and which are its 3.5× less
+    noise. The cut went from 32 to 64 for noise (`gltf_scene_io.h.slang`).
+  - Bounces: 1 / 3 / 4 / 6: 53 / 75 / 90 / 92 ms, the last two nearly free. Unexplained: **2 bounces
+    is 107 ms, reproducibly, more than 3.** Not offered by the Render tab; worth a look, as it may say
+    something about where roulette starts.
 - **Aerial perspective sun shadow ray.** *Open.* Still one `TraceShadow` per camera path whenever
   the sun's share is nonzero (`gltf_pathtrace.slang` ~1197). Russian roulette on it is unbiased.
   Only the physical sky uses it.
