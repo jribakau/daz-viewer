@@ -29,7 +29,7 @@ stop after any of them with a working app.
 | **1. Remove Adobe's closure** | The vendored code, its switch and its table buffer. Tests that aren't about it stay. **Done 2026-10-30.** | The closure baseline's entries unchanged |
 | **2. Physics in our closure** | Coat darkening, emission under a coat, energy compensation. **Done 2026-10-30; the owner's by-eye check passed.** Coat colour goes to step 4, as it needs a row field and a lowering. EON is left out: 145 mapped surfaces in the library, and a look nobody has asked for | Unit tests; 4K A/B: +3.2% (36.2 to 37.4 ms/sample, budget +10%); the owner by eye |
 | **3. Our own material, no visual change** | DAZ and glTF convert into it, and it feeds today's row unchanged. Edits, the Material panel, scene files and export move onto it. **Done 2026-10-30** | Every row of the library byte for byte, in all four skin modes: 0 of 19,833 surfaces moved |
-| **4. What glTF can't carry** | A real second specular lobe, a coloured top coat, then one skin description in place of the four lowerings | Unit tests; the owner by eye |
+| **4. What glTF can't carry** | A real second specular lobe (**done 2026-10-30**), a coloured top coat, then one skin description in place of the four lowerings | Unit tests; the sweep; the owner by eye |
 
 **What step 3 changed:** nothing on screen, by construction, and the path a material takes.
 
@@ -46,8 +46,8 @@ glTF file ---> mat::fromGltf() ----^                   \-> mat::toGltf() -> a fi
 - **A model's edits** apply to it, and the Material panel reads it. A model's export with no edits on a material
   still writes the file's own bytes. Scene files and the `material.set` keys don't change.
 - **What a file carried that nothing reads** (other extensions, extras, on a material or a map) is kept and written
-  back. A `pbrMetallicRoughness` object's own extras and extensions and `MSFT_lod` are not: nothing in the library or
-  samples has them.
+  back. A `pbrMetallicRoughness` object's own extras and extensions and `MSFT_lod` are not, on a model that has them
+  (not looked for: the lowering writes neither, so only an imported glTF file could).
 - **Checked by:** the sweep hashes each surface's row, texture infos, TLAS bits, features, sRGB slots and tangents,
   with a texture's number and flips drawn from its request. Baselines from the code before the change, one per skin
   mode, then the code after: 0 of 19,833 moved in each. Two runs on the old code agreed first. Each material
@@ -56,7 +56,18 @@ glTF file ---> mat::fromGltf() ----^                   \-> mat::toGltf() -> a fi
 - **Only tests with fixtures reach the rest:** the library has no iridescence, dispersion, retroreflection or
   specular-glossiness, which `EveryFieldOfAMaterialReachesItsRow` covers.
 
-Step 4 next: each of its three lands alone and changes looks.
+**What step 4 changes,** each landing alone:
+
+- **The second specular lobe. Done 2026-10-30.** DAZ's tight dual lobe is `Material::specular2`, its own lobe in the
+  closure, under the coat and over the rest. It used to share the coat's slot, and a surface with both folded the
+  lobe into the base specular, losing its sharp highlight and its roughness.
+  - 265 of 19,833 surfaces have both (108 Iray, 157 PBRSkin). Those are the only ones that move: 101 by more than
+    0.005 in total albedo, up to 0.057. The 617 with only the lobe stay within 0.002, the sweep's noise, with
+    the lobe's weights unchanged under its new name.
+  - 4K, against step 3: 35.3 to 35.7 ms/sample, +1.3%. The row didn't grow in floats: the coat's flag and pad became its weight and
+    roughness. No new shader variant: it shares the coat's feature gate.
+  - The real-time view (its BSDF has no such lobe) and files for other tools keep today's fold. The Material panel's
+    clearcoat sliders move the coat where a surface has one, else this lobe, as they did.
 
 **What step 2 changed:**
 
