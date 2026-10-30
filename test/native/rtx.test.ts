@@ -96,6 +96,11 @@ describe('RtxQuality parameters', () => {
     const { q, sets } = setup()
     await q.start()
     expect(sets[0]).toMatchObject({ ptMaxDepthDlss: 0, ptHairCutDlss: 3, ptAdaptiveStop: true, ptAdaptiveThreshold: 0.09, ptAdaptiveMin: 128 })
+    // the closure stays today's until asked for
+    expect(sets[0]).toMatchObject({ ptMaterialModel: 0 })
+    const openPbr = setup({ settings: { rtxMaterialModel: 'openpbr' } })
+    await openPbr.q.start()
+    expect(openPbr.sets[0]).toMatchObject({ ptMaterialModel: 1 })
     const fast = setup({ settings: { rtxMovingBounces: 4, rtxMovingHair: 'full', rtxStillQuality: 'fast' } })
     await fast.q.start()
     expect(fast.sets[0]).toMatchObject({ ptMaxDepthDlss: 4, ptHairCutDlss: 0, ptAdaptiveStop: true, ptAdaptiveThreshold: 0.13, ptAdaptiveMin: 64 })

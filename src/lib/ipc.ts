@@ -26,6 +26,8 @@ export interface Settings {
   rtxMovingHair: 'fast' | 'full'
   /** RTX renderer: when a still's pixels stop sampling: once converged, sooner (fast) or never early (exact). */
   rtxStillQuality: 'fast' | 'balanced' | 'exact'
+  /** RTX renderer: the closure surfaces shade through (ptMaterialModel): today's glTF lobes, or OpenPBR to compare. */
+  rtxMaterialModel: 'gltf' | 'openpbr'
   /** RTX renderer: leave DLSS for accumulation + OptiX once the view is still. */
   rtxRefine: boolean
   /** RTX renderer: samples per pixel accumulated while refining (ptMaxSamples; one a frame at 1 spp). */
@@ -113,6 +115,7 @@ export const defaultSettings: Settings = {
   rtxMovingBounces: 0,
   rtxMovingHair: 'fast',
   rtxStillQuality: 'balanced',
+  rtxMaterialModel: 'gltf',
   rtxRefine: true,
   rtxMaxFrames: 500,
   rtxRefineMode: 'accumulate',

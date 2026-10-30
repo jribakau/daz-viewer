@@ -58,6 +58,7 @@ function handsOff(s: Settings): boolean {
 function rendering(s: Settings): Record<string, unknown> {
   return {
     // rtxMaxFrames is a cap in samples per pixel since the renderer counts its accumulation in samples (one a frame at 1 spp)
+    ptMaterialModel: s.rtxMaterialModel === 'openpbr' ? 1 : 0,
     ptMaxDepth: s.rtxMaxBounces,
     ptMaxDepthDlss: s.rtxMovingBounces,
     ptHairCutDlss: MOVING_HAIR_CUT[s.rtxMovingHair],

@@ -3,7 +3,9 @@
 **Status 2026-10-30: M0 and M1 done** (M0: renderer 9023f58 to 68e5c93). Decisions M1–M14 are
 signed off as recommended below (the owner, 2026-10-30). What M0 reads but can't carry in today's
 lowering is listed in [improvements.md](improvements.md), under "DAZ inputs M0 reads but does not use
-yet". M0's by-eye checks passed (the owner, 2026-10-30). Phase M2 under way.
+yet". M0's by-eye checks passed (the owner, 2026-10-30). **Phase M2 stopped on its cost: Adobe's
+closure is 10x the trace at 4K against a budget of +10%; the way on is the owner's to pick (see
+"What M2 measured").**
 
 Item 8 of [foundations-roadmap.md](foundations-roadmap.md). Builds on the retained scene
 ([retained-scene-plan.md](retained-scene-plan.md)), whose material record keeps a glTF material
@@ -420,6 +422,60 @@ A migration that changes looks on purpose needs numbers that say what changed an
     since none is in the repo.
 - **Exit:** the owner picks the OpenPBR closure as the look, or names what is wrong. The switch
   then defaults to `openpbr`.
+
+#### What M2 measured (2026-10-30)
+
+**Built, behind `ptMaterialModel`, default `gltf`:** Adobe's closure vendored unchanged, today's row
+mapped onto it, DAZ's tight lobe beside it (M7), `getShadowTransmission` on its shadow weight, emission
+under the coat in both the BSDF hit and the light sample, dispersion by per-channel wavelength bands.
+Passes M1's chi-square and weight tests, and its energy stays within 1.005 (today's: 1.026; 1.0126 with
+the tight lobe). No non-finite pixels and no validation errors on a dressed figure, DLSS frames included.
+
+**Not built:** DLSS-RR guides from the closure's albedos (the formula stays: fed from the same row, and RR
+puts back the albedo it took off, so an error in it costs detail, not colour). Emission's scale leaves out
+coat darkening and fuzz (a coated emitter is up to 20% too bright). The by-eye comparison hasn't happened,
+because at this cost the switch isn't one a look should be picked on.
+
+**Cost.** 4K, DEX Polina 9 with the M7UP Top, 8 bounces, one status read every few seconds, a stream
+client connected. Today's closure: 35 ms/sample.
+
+| Build of the OpenPBR variant | ms/sample | Ratio |
+| --- | --- | --- |
+| As it is | 350 | 10x |
+| Its tables in a buffer, not `static const` arrays | 348 | 10x |
+| Its structures by reference (`__constref`), not by value | 356 | 10x |
+| Compiled in, **never run** (`openPbrHere` false at run time) | 380 | 10.7x |
+| `[noinline]` | 662 | 19x |
+| `[noinline]`, **never run** | 430 | 12x |
+| Its feature gate off: dispersion | 190 | 5.4x |
+| Off: dispersion, metallic | 178 | 5.1x |
+| Off: dispersion, sheen and coat | 134 | 3.8x |
+| Off: dispersion, translucency | 101 | 2.9x |
+| All four gates off (no coat, metal, sheen or transmission) | 54 | 1.6x |
+
+- **The closure's math isn't what costs.** Code that never runs costs as much as code that does. On the CPU
+  the closure is 2-3.3x today's per vertex (about 1 us against 0.3-0.5 us).
+- **Most likely register pressure (not confirmed; it needs a driver-level view):** a shader's register
+  allocation is sized by its peak, so code that never executes still lowers how many threads run at once.
+  It fits the table: the gates' savings aren't additive, and `[noinline]` still pays when never called.
+- **Feature gates can't reach the budget:** even with all four off it is 1.6x, and that build can't render
+  the content.
+- **Cold build of the `openpbr` pipeline:** 70-100 s on the app's thread, once. With `gltf`, the same
+  shader builds in 36 s cold against 19 s before the closure was added. Slang's optimizer (`-O2`) takes over
+  9 minutes on the shader; its effect on the cost wasn't measured.
+
+**Measuring this:** a session with no stream client is capped at 10 fps, so anything under 100 ms/sample
+reads as 100 (`fv.Session(stream=True)` lifts it). An early A/B at 720p reported +2.8% that way, which was
+the cap and not the closure. A status read costs a frame about 60 ms: read rarely.
+
+**The ways on, for the owner:**
+
+1. **Adobe's closure in a callable shader,** to keep its registers out of the path tracer's. Unproven, and
+   ray-query pipelines have no callables, so it may not cover DLSS frames.
+2. **Our own compact closure from the spec** (M3's "our own otherwise"). A bigger job, and the tests above
+   carry over.
+3. **Today's closure with OpenPBR's improvements in it:** coat darkening, energy compensation. The cheapest,
+   but it gives up OpenPBR as the closure, and M3 onward would need rethinking.
 
 ### M3: the material record (XL *est.*)
 

@@ -119,6 +119,10 @@
     { value: 4, label: '4' },
     { value: 3, label: '3 (fastest)' },
   ]
+  const MATERIAL_MODELS = [
+    { value: 'gltf', label: 'glTF' },
+    { value: 'openpbr', label: 'OpenPBR (preview)' },
+  ]
   const MOVING_HAIR = [
     { value: 'fast', label: 'Fast' },
     { value: 'full', label: 'Full' },
@@ -170,6 +174,13 @@
     value={S.rtxMovingBounces}
     options={MOVING_BOUNCES}
     onchange={(v) => rtxSet({ rtxMovingBounces: +v })}
+  />
+  <SelectField
+    label="Material model"
+    title="The closure surfaces shade through in RTX. OpenPBR layers a coat over what is under it and keeps its energy; hair stays the same. It renders about ten times slower for now, so it is for comparing looks. The first switch builds its shader, which freezes the app for a minute or two once and is kept after that."
+    value={S.rtxMaterialModel}
+    options={MATERIAL_MODELS}
+    onchange={(v) => rtxSet({ rtxMaterialModel: v as 'gltf' | 'openpbr' })}
   />
   <SelectField
     label="Moving hair"
