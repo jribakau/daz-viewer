@@ -20,14 +20,14 @@ export interface ShaderBadge {
 
 /** A build quicker than this (from the pipeline cache, about 20 ms) is no wait to explain. */
 const SHOW_BUILD_AFTER_MS = 400
-/** The warm-up takes about 70 ms from the cache: only a real one, after an update or a new driver, is worth a word. */
+/** The warm-up takes about 70 ms from the cache: only real work, after an update or a new driver or for a new scene feature, is worth a word. */
 const SHOW_WARM_AFTER_MS = 1500
 const POLL_MS = 500
 
 const BUILDING =
   "The renderer is building a shader it hasn't used yet, for your GPU and driver. The view is paused until it's done, and changes you make meanwhile apply then. It can take a minute or two, and the result is kept, so it happens once for each shader."
 const WARMING =
-  "Getting RTX's shaders ready in the background after an update or a new driver, so RTX doesn't stop to build them. You can keep working. If RTX needs one before it's ready, the view waits for it."
+  "Getting RTX's shaders ready in the background, after an update, a new driver or a change in the scene, so RTX doesn't stop to build them. You can keep working. If RTX needs one before it's ready, the view waits for it."
 
 /** The badge for what `/stats` reports; null when there is nothing to say. */
 export function shaderBadge(work: ShaderWork | null | undefined): ShaderBadge | null {
