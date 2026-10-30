@@ -127,9 +127,27 @@ direction table read at run time (renderer 844ebc2). With both fixed a still fra
     at 64 samples against 7.5 at 32, though it scores far fewer nodes. Presumably the samples it sends
     towards lamps that can reach the point, which off are discarded early, and which are its 3.5× less
     noise. The cut went from 32 to 64 for noise (`gltf_scene_io.h.slang`).
-  - Bounces: 1 / 3 / 4 / 6: 53 / 75 / 90 / 92 ms, the last two nearly free. Unexplained: **2 bounces
-    is 107 ms, reproducibly, more than 3.** Not offered by the Render tab; worth a look, as it may say
-    something about where roulette starts.
+  - Bounces: 1 / 3 / 4 / 6: 53 / 75 / 90 / 92 ms, the last two nearly free (5 to 10: 92–94). **2 bounces
+    is 107 ms, reproducibly, more than 3**: a cost of how SER reorders, not of the path. Not roulette or
+    any shading feature: with `ptUseSER` off the cost just rises, 65 / 91 / 152 / 185 ms at 1–4 bounces,
+    and turning off the scatter simplification, diffuse entry, walk guiding, full lobe evaluation, the
+    Sobol sampler or shadow transmission leaves the hump in place. It moves with the scene: hair hidden,
+    or the light tree off, it sits at 3 bounces (120, 125 ms). The mechanism is inside the driver's
+    reorder; we can't see in.
+  - Which rays to reorder (*measured 2026-10-30*): `ReorderThread` runs on every traced ray, and that
+    is the best tested policy at the bounces anyone runs. Frame ms at 1 / 2 / 3 / 4 / 6 bounces:
+
+    | Skip the reorder on | 1 | 2 | 3 | 4 | 6 |
+    |---|---|---|---|---|---|
+    | nothing | 54 | 109 | 77 | 91 | 94 |
+    | camera rays | 55 | 114 | 83 | 98 | 101 |
+    | rays after a fibre event | 69 | 75 | 101 | 120 | 124 |
+    | bounces from the third on | 52 | 110 | 78 | 131 | 159 |
+    | the ray to the last vertex | 67 | 79 | 112 | 130 | 104 |
+    | the first bounce's ray | 54 | 79 | 111 | 132 | 137 |
+
+    Only 2 bounces gains (109 → 75), and the Render tab doesn't offer it. Even the last vertex's reorder,
+    with almost no work after it, pays for itself. Don't try to save reorders by ray type again.
 - **Aerial perspective sun shadow ray.** *Open.* Still one `TraceShadow` per camera path whenever
   the sun's share is nonzero (`gltf_pathtrace.slang` ~1197). Russian roulette on it is unbiased.
   Only the physical sky uses it.
