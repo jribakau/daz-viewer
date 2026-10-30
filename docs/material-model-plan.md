@@ -3,7 +3,7 @@
 **Status 2026-10-30: M0 and M1 done** (M0: renderer 9023f58 to 68e5c93). Decisions M1–M14 are
 signed off as recommended below (the owner, 2026-10-30). What M0 reads but can't carry in today's
 lowering is listed in [improvements.md](improvements.md), under "DAZ inputs M0 reads but does not use
-yet". Open: M0's by-eye checks. Next: phase M2.
+yet". M0's by-eye checks passed (the owner, 2026-10-30). Phase M2 under way.
 
 Item 8 of [foundations-roadmap.md](foundations-roadmap.md). Builds on the retained scene
 ([retained-scene-plan.md](retained-scene-plan.md)), whose material record keeps a glTF material
