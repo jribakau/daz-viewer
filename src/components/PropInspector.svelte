@@ -217,7 +217,22 @@
           </button>
           <span class="name" title={w.item.rel || 'From the scene file'}>{w.item.label}<small class="muted">{w.item.kind}</small></span>
           {#if w.item.cloth?.able}
-            {#if w.item.cloth.on}
+            {#if w.item.cloth.on && w.item.cloth.strands}
+              {@const volume = w.item.cloth.volume ?? 0.5}
+              <label class="cloth" title="How much body the hair keeps against gravity: left falls flat to the head, right stands well off it">
+                Volume
+                <input
+                  class="strength"
+                  type="range"
+                  min="0"
+                  max="1"
+                  step="0.05"
+                  value={volume}
+                  style:--fill="{volume * 100}%"
+                  onchange={(e) => native.cmd('wardrobe.cloth', { prop: prop.id, item: w.id, volume: +e.currentTarget.value }).catch(fail)}
+                />
+              </label>
+            {:else if w.item.cloth.on}
               {@const cloth = w.item.cloth}
               <label class="cloth" title={`Keep shape: left moves as cloth, right follows the body. ${(cloth.loosest ?? 1) > 1 ? 'A quarter along' : 'The left end'} is as its file has it`}>
                 Shape
@@ -236,7 +251,9 @@
             <label
               class="cloth"
               title={w.item.cloth.native
-                ? 'Simulate this item as cloth (its file brings the dForce settings); off holds it as it conforms'
+                ? w.item.cloth.strands
+                  ? 'Let this hair fall under gravity; off keeps it as its file styles it'
+                  : 'Simulate this item as cloth (its file brings the dForce settings); off holds it as it conforms'
                 : "Simulate this item as cloth at DAZ Studio's default dForce settings, as Add dForce Modifier would"}
             >
               Cloth

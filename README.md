@@ -173,7 +173,10 @@ limbs.
 Strand hair falls on its own solver (`figure/dforce/strands`), each guide hanging from its root and
 resting on the body at its surface's Collision Offset, in about half a second. A hair whose long
 strands don't hang as authored (Toyen's dForce Long Hair stands straight out) settles by itself;
-any other strand hair keeps its style until its **Cloth** switch is on. It settles once rather than
+any other strand hair keeps its style until its **Cloth** switch is on. Its **Volume** slider sets how
+much body it keeps against gravity: 0 falls flat to the head at the file's offsets, higher lifts the
+roots off the head and shoulders and holds them the way they grow, fading out by the tips (about 4 cm
+of lift at the default, 8 cm at full, on that hair). This viewer's setting, not DAZ's. It settles once rather than
 following a pose live, strands don't collide with each other, and its stiffness is a first guess,
 not matched to DAZ Studio.
 
