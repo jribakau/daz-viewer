@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { untrack } from 'svelte'
+  import { tick as updated, untrack } from 'svelte'
   import { app } from '../lib/state/app.svelte'
   import { morphUi } from '../lib/state/morphUi.svelte'
-  import { MORPH_TABS, MORPH_TINY_CM, changed, changedShapeSliders, dialBadge, dialIsWeak, dialLabel, dialReason, listedInBrowse, morphRows, morphTabs, pushRecentMorphs, toggleFavorite, type MorphChannel, type MorphReach, type MorphShow, type MorphTab } from '../lib/morphList'
+  import { MORPH_TABS, MORPH_TINY_CM, changed, changedShapeSliders, dialBadge, dialIsWeak, dialLabel, dialReason, listedInBrowse, morphRows, morphTabs, pushRecentMorphs, scrollShift, toggleFavorite, type MorphChannel, type MorphReach, type MorphRow, type MorphShow, type MorphTab } from '../lib/morphList'
   import { native } from '../lib/state/native.svelte'
   import { gridWindow } from './virtualGrid'
   import Slider from './Slider.svelte'
@@ -165,10 +165,36 @@
     }
   })
 
+  // what the list is asked to show: asking for something else starts over
+  const query = $derived(`${morphUi.filter}|${morphUi.onlyActive}|${morphUi.show}|${morphUi.tab}|${section}|${morphUi.showAll}`)
+
+  // the dial under the pointer, in a drag
+  let dragging: string | undefined
+
+  // Rows that come or go while the view stays (the audit landing seconds after the list did) would slide
+  // what's in view, and take a dragged dial out of the rows rendered, its slider with it. The window moves
+  // in this same update, before the rows are drawn; the scroll follows once they are, set outright as the
+  // browser's own scroll anchoring may have moved it by then.
+  let drawn: { rows: readonly MorphRow[]; query: string } | null = null
+  $effect.pre(() => {
+    const next = { rows, query }
+    untrack(() => {
+      const shift = drawn && drawn.query === next.query ? scrollShift(drawn.rows, next.rows, top, viewHeight, ROW, dragging) : 0
+      drawn = next
+      if (!shift || !scroller) return
+      const target = scroller.scrollTop + shift
+      top += shift
+      updated().then(() => {
+        if (scroller) scroller.scrollTop = target
+        measure()
+      })
+    })
+  })
+
   // a new search starts at the top of its results, not on the return to this tab
-  let lastQuery = untrack(() => `${morphUi.filter}|${morphUi.onlyActive}|${morphUi.show}|${morphUi.tab}|${section}|${morphUi.showAll}`)
+  let lastQuery = untrack(() => query)
   $effect(() => {
-    const q = `${morphUi.filter}|${morphUi.onlyActive}|${morphUi.show}|${morphUi.tab}|${section}|${morphUi.showAll}`
+    const q = query
     if (q === lastQuery) return
     lastQuery = q
     held = new Set()
@@ -207,6 +233,7 @@
 
   function set(name: string, v: number) {
     if (!held.has(name)) held = new Set(held).add(name)
+    dragging = name
     pending.push(name, v)
   }
 
@@ -219,6 +246,8 @@
     tick++
   }
 </script>
+
+<svelte:window onpointerup={() => (dragging = undefined)} onpointercancel={() => (dragging = undefined)} />
 
 <div bind:this={host}>
   {#if !source}
@@ -262,7 +291,7 @@
             <button
               class:on={morphUi.showAll}
               aria-pressed={morphUi.showAll}
-              title="List the dials that do little or nothing by themselves: under {MORPH_TINY_CM} cm at full range, or only with other dials. Search, Changed, Favourites and Recent always list them"
+              title="List the dials that do little or nothing by themselves: under {MORPH_TINY_CM} cm across their range, or only with other dials. Search, Changed, Favourites and Recent always list them"
               onclick={() => (morphUi.showAll = !morphUi.showAll)}>Show all <span class="tally">{total.hidden}</span></button
             >
           {/if}

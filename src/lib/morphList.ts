@@ -29,7 +29,7 @@ export interface MorphChannel {
   items?: string[]
 }
 
-/** What a dial does at the ends of its range, all else at rest (figure/pose/morph_reach.hpp). */
+/** What a dial does across its range, all else at rest (figure/pose/morph_reach.hpp). */
 export interface MorphReach {
   /** The furthest it moves the skin. */
   cm: number
@@ -194,7 +194,7 @@ export function dialLabel(ch: MorphChannel): string {
   return ch.label.replace(/^Proportion\s+/, '').replace(/_+/g, ' ').trim() || ch.label
 }
 
-/** Below this at full range a dial is left out of browsing. 1 cm would take real lip and eyelid motion with it. */
+/** Below this across its range a dial is left out of browsing. 1 cm would take real lip and eyelid motion with it. */
 export const MORPH_TINY_CM = 0.2
 
 export type DialStrength = 'none' | 'tiny' | 'works-with-others' | 'ok' | 'unknown'
@@ -238,9 +238,9 @@ export function dialReason(ch: MorphChannel): string | null {
   const r = ch.reach
   if (r && r.deg > 0) return `Turns joints up to ${r.deg < 1 ? r.deg.toFixed(1) : Math.round(r.deg)}°`
   if (r && r.bones > 0) return `Moves or scales ${plural(r.bones, 'bone')}`
-  if (r && r.cm >= MORPH_TINY_CM) return `Moves up to ${cmText(r.cm)} at full range`
+  if (r && r.cm >= MORPH_TINY_CM) return `Moves up to ${cmText(r.cm)} across its range`
   if (ch.items?.length) return `Moves ${ch.items.join(', ')}`
-  if (r && r.cm > 0) return r.cm < 0.1 ? 'Moves under 0.1 cm at full range' : `Moves up to ${cmText(r.cm)} at full range`
+  if (r && r.cm > 0) return r.cm < 0.1 ? 'Moves under 0.1 cm across its range' : `Moves up to ${cmText(r.cm)} across its range`
   if (r && r.scales > 0) return `Scales ${plural(r.scales, 'other morph')}: no effect alone`
   if (r && r.morphs > 0) return `Works with other dials on ${plural(r.morphs, 'morph')}: no effect alone`
   return r || ch.inert ? 'Moves nothing on this figure' : null
@@ -248,6 +248,32 @@ export function dialReason(ch: MorphChannel): string | null {
 
 /** A section's heading, or a dial. `open` is on the heading of a pack that folds, and no other. */
 export type MorphRow = { kind: 'group'; group: string; count: number; open?: boolean } | { kind: 'morph'; ch: MorphChannel }
+
+/** What the list knows a row by, from one build of it to the next. */
+export function morphRowKey(row: MorphRow): string {
+  return row.kind === 'group' ? `#${row.group}` : row.ch.name
+}
+
+/**
+ * How far to scroll so that what's in view stays where it is when rows come or go around it (the audit
+ * landing after the list did, a pack folding), with every row `rowHeight` tall and the viewport showing
+ * `viewHeight` starting `top` below the list's top edge. It holds `pin`, a dial being dragged, when that
+ * is in view; else the first row in view; else, with that one gone, the next that stays.
+ */
+export function scrollShift(before: readonly MorphRow[], after: readonly MorphRow[], top: number, viewHeight: number, rowHeight: number, pin?: string): number {
+  const first = Math.max(0, Math.floor(top / rowHeight))
+  const last = Math.min(before.length, Math.ceil((top + viewHeight) / rowHeight))
+  let from = first
+  for (let i = first; i < last; i++) if (morphRowKey(before[i]) === pin) from = i
+  if (from >= before.length) return 0
+  if (after[from] && morphRowKey(after[from]) === morphRowKey(before[from])) return 0
+  const at = new Map(after.map((row, i) => [morphRowKey(row), i]))
+  for (let i = from; i < before.length; i++) {
+    const to = at.get(morphRowKey(before[i]))
+    if (to !== undefined) return (to - i) * rowHeight
+  }
+  return 0
+}
 
 /** Which dials the list shows: a tab's, the starred ones, or the ones changed last. */
 export type MorphShow = 'all' | 'favorites' | 'recent'

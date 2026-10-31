@@ -2,7 +2,7 @@
 // them, using real Genesis 9 values.
 
 import { describe, expect, it } from 'vitest'
-import { MORPH_TINY_CM, changed, changedShapeSliders, dialBadge, dialIsWeak, dialLabel, dialReason, dialStrength, listedInBrowse, morphRows, morphTabs, placeOf, pushRecentMorphs, toggleFavorite, type MorphChannel, type MorphReach } from '../src/lib/morphList'
+import { MORPH_TINY_CM, changed, changedShapeSliders, dialBadge, dialIsWeak, dialLabel, dialReason, dialStrength, listedInBrowse, morphRowKey, morphRows, morphTabs, placeOf, pushRecentMorphs, scrollShift, toggleFavorite, type MorphChannel, type MorphReach, type MorphRow } from '../src/lib/morphList'
 import { gridWindow } from '../src/components/virtualGrid'
 
 function dial(label: string, path: string, region = '', kind = 'Modifier/Shape', over: Partial<MorphChannel> = {}): MorphChannel {
@@ -274,9 +274,9 @@ describe('what a dial can do', () => {
   })
 
   it('says what it does in words', () => {
-    expect(dialReason(of({ cm: 0.3, morphs: 1 }))).toBe('Moves up to 0.3 cm at full range')
-    expect(dialReason(of({ cm: 12.4, morphs: 1 }))).toBe('Moves up to 12 cm at full range')
-    expect(dialReason(of({ cm: 0.04, morphs: 1 }))).toBe('Moves under 0.1 cm at full range')
+    expect(dialReason(of({ cm: 0.3, morphs: 1 }))).toBe('Moves up to 0.3 cm across its range')
+    expect(dialReason(of({ cm: 12.4, morphs: 1 }))).toBe('Moves up to 12 cm across its range')
+    expect(dialReason(of({ cm: 0.04, morphs: 1 }))).toBe('Moves under 0.1 cm across its range')
     expect(dialReason(of({ cm: 3, deg: 24, morphs: 1, bones: 1 }))).toBe('Turns joints up to 24°')
     expect(dialReason(of({ cm: 0.05, bones: 2 }))).toBe('Moves or scales 2 bones')
     expect(dialReason(of({ scales: 10 }))).toBe('Scales 10 other morphs: no effect alone')
@@ -284,7 +284,7 @@ describe('what a dial can do', () => {
     expect(dialReason(of({ morphs: 2 }))).toBe('Works with other dials on 2 morphs: no effect alone')
     expect(dialReason(of({}, { items: ['Genesis 9 Eyelashes'] }))).toBe('Moves Genesis 9 Eyelashes')
     expect(dialReason(of({ cm: 0.05, morphs: 1 }, { items: ['Genesis 9 Mouth'] }))).toBe('Moves Genesis 9 Mouth')
-    expect(dialReason(of({ cm: 3, morphs: 1 }, { items: ['Shirt'] }))).toBe('Moves up to 3.0 cm at full range')
+    expect(dialReason(of({ cm: 3, morphs: 1 }, { items: ['Shirt'] }))).toBe('Moves up to 3.0 cm across its range')
     expect(dialReason(of({}))).toBe('Moves nothing on this figure')
     expect(dialReason(of(undefined, { inert: true }))).toBe('Moves nothing on this figure')
     expect(dialReason(of())).toBeNull()
@@ -414,5 +414,75 @@ describe('expression packs', () => {
   it('leave any tab but Expression alone', () => {
     const face = morphRows([dial('Asymmetry Nose Base Twist', '/Base', 'Nose', 'Modifier/Shape', { reach: big })], none, { ...all, tab: 'face' })
     expect(face[0]).toEqual({ kind: 'group', group: 'Nose', count: 1 })
+  })
+})
+
+describe('when rows come or go under a list scrolled down', () => {
+  const ROW = 32
+  const VIEW = 320
+  const row = (name: string): MorphRow => ({ kind: 'morph', ch: dial(name, '/Base', 'Legs') })
+  const rows = (...names: string[]) => names.map(row)
+  const allRows = rows(...Array.from({ length: 100 }, (_, i) => `m${i}`))
+  // every third row of the first fifty goes
+  const fewer = allRows.filter((_, i) => i >= 50 || i % 3 !== 0)
+  const nameAt = (list: readonly MorphRow[], i: number) => morphRowKey(list[i])
+
+  it('keeps the first row in view where it is', () => {
+    const top = 40 * ROW
+    const shift = scrollShift(allRows, fewer, top, VIEW, ROW)
+    expect(shift).toBe(-14 * ROW)
+    expect(nameAt(fewer, (top + shift) / ROW)).toBe('m40')
+  })
+
+  it('takes the next row that stays when that one goes', () => {
+    const shift = scrollShift(allRows, fewer, 42 * ROW, VIEW, ROW)
+    expect(nameAt(fewer, 43 + shift / ROW)).toBe('m43')
+  })
+
+  it('holds the dial being dragged when it is in view, not when it has scrolled away', () => {
+    const shift = scrollShift(allRows, fewer, 40 * ROW, VIEW, ROW, 'm47')
+    expect(nameAt(fewer, 47 + shift / ROW)).toBe('m47')
+    expect(scrollShift(allRows, fewer, 40 * ROW, VIEW, ROW, 'm99')).toBe(scrollShift(allRows, fewer, 40 * ROW, VIEW, ROW))
+  })
+
+  it('stays put for what changes below the view, and with nothing in common', () => {
+    expect(scrollShift(allRows, allRows, 40 * ROW, VIEW, ROW)).toBe(0)
+    expect(scrollShift(allRows, allRows.slice(0, 60), 40 * ROW, VIEW, ROW)).toBe(0)
+    expect(scrollShift(allRows, rows('other'), 40 * ROW, VIEW, ROW)).toBe(0)
+    expect(scrollShift(allRows, [], 40 * ROW, VIEW, ROW)).toBe(0)
+    expect(scrollShift([], allRows, 40 * ROW, VIEW, ROW)).toBe(0)
+    expect(scrollShift(allRows, allRows, 500 * ROW, VIEW, ROW)).toBe(0)
+  })
+
+  it('reads a list that starts below the viewport from its first row', () => {
+    expect(scrollShift(allRows, allRows.slice(1), -100, VIEW, ROW)).toBe(-ROW)
+  })
+
+  it('moves back down when rows return', () => {
+    expect(scrollShift(fewer, allRows, 26 * ROW, VIEW, ROW)).toBe(14 * ROW)
+  })
+
+  it('knows a heading from a dial of its name', () => {
+    expect(morphRowKey({ kind: 'group', group: 'm0', count: 1 })).toBe('#m0')
+    expect(morphRowKey(row('m0'))).toBe('m0')
+  })
+
+  // the audit lands in the middle of a drag: the dial stays listed, in place, and among the rows rendered
+  it('keeps a dragged dial rendered when the audit hides the weak dials above it', () => {
+    const weak = Array.from({ length: 300 }, (_, i) => dial(`Weak ${String(i).padStart(3, '0')}`, '/Full Body/Base', 'Legs'))
+    const strong = dial('Zed', '/Full Body/Base', 'Legs')
+    const opts = { filter: '', onlyActive: false, tab: 'body' as const, held: new Set([strong.name]) }
+    const before = morphRows([...weak, strong], none, opts)
+    const after = morphRows([...weak.map((c) => ({ ...c, reach: { cm: 0, deg: 0, morphs: 0, bones: 0, scales: 0 } })), strong], none, opts)
+    expect(after).toHaveLength(2)
+
+    const at = before.findIndex((r) => morphRowKey(r) === strong.name)
+    const top = (at - 5) * ROW
+    const rendered = (list: readonly MorphRow[], viewTop: number) => {
+      const win = gridWindow(list.length, 1, ROW, viewTop, VIEW, 4)
+      return list.slice(win.start, win.end).map(morphRowKey)
+    }
+    expect(rendered(after, top)).not.toContain(strong.name)
+    expect(rendered(after, top + scrollShift(before, after, top, VIEW, ROW, strong.name))).toContain(strong.name)
   })
 })
