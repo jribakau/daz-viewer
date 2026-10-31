@@ -88,11 +88,6 @@
   const worn = $derived(Object.entries(wardrobe).map(([id, item]) => ({ id, item })))
   const collision = $derived(wardrobeTopic?.collision)
   const dforce = $derived(native.propTopic<Dforce>('dforce/', prop.id))
-  const DFORCE_MODES = $derived([
-    { value: 'settle', label: 'Settle' },
-    { value: 'live', label: 'Live' },
-    ...(native.features.dforceGpu || dforce?.mode === 'gpu' ? [{ value: 'gpu', label: 'Live (GPU, experimental)' }] : []),
-  ])
   const show = (id: string, visible: boolean) => native.cmd('wardrobe.visible', { prop: prop.id, item: id, visible }).catch(fail)
   const takeOff = (id: string) => native.cmd('wardrobe.remove', { prop: prop.id, item: id }).catch(fail)
 
@@ -264,10 +259,7 @@
       <Switch label="dForce" title="Drape the cloth over the posed body" checked={dforce.enabled} onchange={(on) => native.cmd('dforce.enable', { prop: prop.id, on }).catch(fail)} />
       {#if dforce.enabled}
         <div class="field">
-          <span>Simulation</span>
-          <select value={dforce.mode ?? 'settle'} onchange={(e) => native.cmd('dforce.mode', { prop: prop.id, mode: e.currentTarget.value }).catch(fail)} title="Settle: the cloth settles once the pose stops changing. Live: it follows every frame, as you pose">
-            {#each DFORCE_MODES as m (m.value)}<option value={m.value}>{m.label}</option>{/each}
-          </select>
+          <span title="The cloth settles once the pose stops changing">Drape</span>
           <button class="ghost icon" disabled={dforce.busy} onclick={() => native.cmd('dforce.resimulate', { prop: prop.id }).catch(fail)} title={dforce.busy ? 'Settling…' : 'Settle the cloth again'} aria-label="Resimulate">
             {#if dforce.busy}<span class="spinner"></span>{:else}<Icon name="reset" size={14} />{/if}
           </button>
@@ -424,10 +416,6 @@
 
   .worn .strength {
     width: 56px;
-  }
-
-  .field select {
-    width: 100%;
   }
 
   .field .icon {

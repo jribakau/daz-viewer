@@ -147,7 +147,8 @@ export function parseScene(text: string): SceneFile {
       for (const key of ['eyes', 'skin', 'makeup'] as const) if (f[key] !== undefined && f[key] !== null && typeof f[key] !== 'string') delete f[key]
       if (typeof f.collision !== 'boolean') delete f.collision
       if (typeof f.dforce !== 'boolean') delete f.dforce
-      if (f.dforceMode !== 'settle' && f.dforceMode !== 'live' && f.dforceMode !== 'gpu') delete f.dforceMode
+      // real-time cloth is paused: a scene saved in it settles
+      if (f.dforceMode !== 'settle') delete f.dforceMode
     }
     if (p.model) p.model.materials = isObj(p.model.materials) ? p.model.materials : {}
     // materials are {surface: {values}}; anything else is left out

@@ -38,14 +38,26 @@ describe('parseScene', () => {
     expect(s.props.map((p) => p.bone)).toEqual([undefined, 'head', undefined, undefined])
   })
 
+  it('settles a scene saved with real-time cloth, which is paused', () => {
+    const s = parseScene(
+      file([
+        { id: 'p:1', kind: 'figure', name: 'A', source: { rel: 'a.duf', path: null, format: 'duf' }, figure: { dforce: true, dforceMode: 'live' } },
+        { id: 'p:2', kind: 'figure', name: 'B', source: { rel: 'b.duf', path: null, format: 'duf' }, figure: { dforce: true, dforceMode: 'gpu' } },
+      ]),
+    )
+    expect(s.props[0].figure).toMatchObject({ dforce: true })
+    expect(s.props[0].figure).not.toHaveProperty('dforceMode')
+    expect(s.props[1].figure).not.toHaveProperty('dforceMode')
+  })
+
   it("keeps a figure's collision and dForce switches and the dForce mode when they read, and drops them when they do not", () => {
     const s = parseScene(
       file([
-        { id: 'p:1', kind: 'figure', name: 'A', source: { rel: 'a.duf', path: null, format: 'duf' }, figure: { collision: false, dforce: true, dforceMode: 'live' } },
+        { id: 'p:1', kind: 'figure', name: 'A', source: { rel: 'a.duf', path: null, format: 'duf' }, figure: { collision: false, dforce: true, dforceMode: 'settle' } },
         { id: 'p:2', kind: 'figure', name: 'B', source: { rel: 'b.duf', path: null, format: 'duf' }, figure: { collision: 'no', dforce: 'yes', dforceMode: 'fast' } },
       ]),
     )
-    expect(s.props[0].figure).toMatchObject({ collision: false, dforce: true, dforceMode: 'live' })
+    expect(s.props[0].figure).toMatchObject({ collision: false, dforce: true, dforceMode: 'settle' })
     expect(s.props[1].figure).not.toHaveProperty('collision')
     expect(s.props[1].figure).not.toHaveProperty('dforce')
     expect(s.props[1].figure).not.toHaveProperty('dforceMode')
