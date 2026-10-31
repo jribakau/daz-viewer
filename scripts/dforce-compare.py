@@ -10,6 +10,7 @@ solvers; an export with dForce off gives the drape's own size for scale. Then, i
 a bone that moves no mesh (the hip), which goes to the simulation as a new target rather than building
 it again, waits and exports once more: the drape must have followed, at its size (the exit code says
 so). Given the solver matrices in the wrong space it didn't, and a garment's size alone doesn't show that.
+Then it turns the figure over as the Transform panel does (--turn): the drape must fall the new way.
 Results go to the output folder: the GLBs, native.log and compare.json, and a summary is printed.
 
   python -I scripts/dforce-compare.py [--figure rel] [--wear rel ...] [--pose rel] [--modes live,gpu]
@@ -115,6 +116,7 @@ def main():
     ap.add_argument("--exe", type=Path, default=EXE, help="the renderer, a scratch link for instance")
     ap.add_argument("--move", default="hip/rotation/x", help="the channel moved after each drape: bone/kind/axis")
     ap.add_argument("--moveBy", type=float, default=15.0, help="how far, in that channel's units")
+    ap.add_argument("--turn", type=float, default=180.0, help="the figure turned about x as the Transform panel does it, degrees; 0: not")
     args = ap.parse_args()
     wears = args.wear or ["People/Genesis 9/Clothing/Modu8/She Is The Boss/M8 SITB !Full Load.duf"]
     modes = [m for m in args.modes.split(",") if m]
@@ -196,6 +198,18 @@ def main():
             time.sleep(1.0)
             wait_rest(r, prop)
             log("mode", mode, f"moved {args.move} by {args.moveBy} and back")
+            # the figure turned over as the Transform panel does it: the drape must fall the new way
+            if args.turn:
+                r.cmd("prop.set", {"prop": prop, "transform": {"e": [args.turn, 0, 0]}})
+                time.sleep(1.0)
+                wait_rest(r, prop)
+                time.sleep(3.0)
+                wait_rest(r, prop)
+                exports[f"{mode}Turned"] = export(r, prop, out / f"{mode}-turned.glb")
+                r.cmd("prop.set", {"prop": prop, "transform": {"e": [0, 0, 0]}})
+                time.sleep(1.0)
+                wait_rest(r, prop)
+                log("mode", mode, f"turned by {args.turn} and back")
         r.cmd("dforce.enable", {"prop": prop, "on": False})
         try:
             r.cmd("session.shutdown", {}, timeout=10)
@@ -220,6 +234,7 @@ def main():
     comparison = {}
     problems = []
     followed = {mode: 0.0 for mode in modes}
+    rose = {mode: 0.0 for mode in modes}
     for name in names:
         row = {"vertices": int(len(meshes["off"][name]))}
         for mode in modes:
@@ -231,6 +246,11 @@ def main():
             size = float(np.ptp(moved, axis=0).max() / np.ptp(still, axis=0).max())
             row[f"{mode}Moved"] = {"meanCm": round(float(d.mean()), 3), "p95Cm": round(float(np.percentile(d, 95)), 3), "maxCm": round(float(d.max()), 3), "size": round(size, 3)}
             followed[mode] = max(followed[mode], float(d.mean()))
+            # the figure turned: how far it moved towards its head, in its own space
+            if args.turn:
+                rise = meshes[f"{mode}Turned"][name][:, 1] - still[:, 1]
+                row[f"{mode}Turned"] = {"meanRiseCm": round(float(rise.mean()), 3), "p95RiseCm": round(float(np.percentile(rise, 95)), 3)}
+                rose[mode] = max(rose[mode], float(rise.mean()))
             if not 0.8 < size < 1.25:
                 problems.append(f"{name} in {mode}: {size:.3f} of its size")
         for i, a in enumerate(modes):
@@ -245,6 +265,8 @@ def main():
     print("written to", out)
     # 0.73 cm on the skirt when it follows, 0.00 when it doesn't (2026-10-31)
     problems += [f"the drape in {mode} didn't follow the bone: {cm:.3f} cm at most" for mode, cm in followed.items() if cm < 0.1]
+    if args.turn:
+        problems += [f"the drape in {mode} didn't fall the new way when the figure was turned: {cm:.3f} cm at most" for mode, cm in rose.items() if cm < 0.5]
     if problems:
         print("FAIL:", "; ".join(problems))
         sys.exit(1)
