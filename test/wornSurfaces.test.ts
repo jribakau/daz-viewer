@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { colorChoices, hairSets, irayCandidates, isHair, itemSurfaces, surfaceGroups, tintTargets } from '../src/lib/wornSurfaces'
+import { clothStrength, colorChoices, hairSets, irayCandidates, isHair, itemSurfaces, keepShape, surfaceGroups, tintTargets } from '../src/lib/wornSurfaces'
 import type { MaterialItem } from '../src/lib/native/materials'
 import type { Item, Product, RelHit, Variant } from '../src/lib/libraryProducts'
 import type { Fit } from '../src/lib/libraryFigures'
@@ -19,6 +19,32 @@ const worn = {
   'i:1': { label: 'Bob Hair', kind: 'Hair', meshes: [3] },
   'i:3': { label: 'Ring', kind: 'Prop', meshes: [9] },
 }
+
+describe('Keep shape', () => {
+  it('has the file a quarter along when its weights leave room to loosen', () => {
+    expect(keepShape({ strength: 1, loosest: 2 })).toBe(0.25)
+    expect(clothStrength(0.25, 2)).toBe(1)
+    expect(clothStrength(0, 2)).toBe(2)
+    expect(clothStrength(1, 2)).toBeCloseTo(0.3)
+  })
+
+  it('has the file at the left end when there is nothing looser', () => {
+    expect(keepShape({ strength: 1, loosest: 1 })).toBe(0)
+    expect(keepShape({ strength: 1 })).toBe(0)
+    expect(clothStrength(0)).toBe(1)
+    expect(clothStrength(1)).toBeCloseTo(0.3)
+  })
+
+  it('reads back the position it was set from', () => {
+    for (const loosest of [1, 2])
+      for (let step = 0; step <= 20; step++) expect(keepShape({ strength: clothStrength(step / 20, loosest), loosest })).toBeCloseTo(step / 20)
+  })
+
+  it('keeps a saved strength past either end on the slider', () => {
+    expect(keepShape({ strength: 2, loosest: 1 })).toBe(0)
+    expect(keepShape({ strength: 0, loosest: 2 })).toBe(1)
+  })
+})
 
 describe('worn surfaces', () => {
   it("makes one hair of the pieces worn from one file (Lena's cap, base and curls), and leaves brows and the rest apart", () => {

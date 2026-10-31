@@ -7,6 +7,26 @@ import { fileTitle, relKey, type EyeTile } from './eyes'
 import { variantFile, type RelHit, type Variant } from './libraryProducts'
 import type { MaterialItem, WornItemInfo } from './native/materials'
 
+// Where the file's own weights sit on the Keep shape slider, when it can go looser than them, and the
+// strength at its right end. The tether goes as (s / (1 - s))^4, so a dress's hem answers between about
+// 1 and 0.4 (16 to 0.5 cm on the Kai Dress), and below 0.3 nothing moves any more.
+const KEEP_FILE = 0.25
+const KEEP_TIGHTEST = 0.3
+
+/** The Keep shape slider, 0 moves as cloth to 1 follows the body, for a dynamics strength. */
+export function keepShape(cloth: { strength: number; loosest?: number }): number {
+  const loosest = cloth.loosest ?? 1
+  const file = loosest > 1 ? KEEP_FILE : 0
+  const keep = cloth.strength > 1 ? (loosest > 1 ? file * (1 - (cloth.strength - 1) / (loosest - 1)) : 0) : file + ((1 - file) * (1 - cloth.strength)) / (1 - KEEP_TIGHTEST)
+  return Math.min(1, Math.max(0, keep))
+}
+
+/** The dynamics strength that slider position asks for; exactly 1 at the file's place. */
+export function clothStrength(keep: number, loosest = 1): number {
+  const file = loosest > 1 ? KEEP_FILE : 0
+  return keep < file ? 1 + (1 - keep / file) * (loosest - 1) : 1 - ((keep - file) / (1 - file)) * (1 - KEEP_TIGHTEST)
+}
+
 /** The ids of the surfaces on a worn item's meshes. */
 export function itemSurfaces(items: Record<string, MaterialItem>, worn: Pick<WornItemInfo, 'meshes'>): string[] {
   const meshes = new Set(worn.meshes ?? [])

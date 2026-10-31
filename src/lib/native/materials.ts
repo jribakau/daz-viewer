@@ -147,8 +147,8 @@ export interface WornItemInfo {
   colorAuto?: boolean
   /** It came with the figure's own file. */
   own?: boolean
-  /** dForce on this item: whether it has polygons to simulate, whether its file brings settings, whether it drapes now, and the dynamics strength set. */
-  cloth?: { able: boolean; native: boolean; on: boolean; strength: number }
+  /** dForce on this item: whether it has polygons to simulate, whether its file brings settings, whether it drapes now, the dynamics strength set (1 is the file's), and the strength past which nothing changes. */
+  cloth?: { able: boolean; native: boolean; on: boolean; strength: number; loosest?: number }
   /** Whether the collider keeps it off the body, which is what can make it tighter. */
   collision?: boolean
   /** How skin tight it is, 0 as it was made to 1 on the skin. */

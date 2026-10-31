@@ -19,6 +19,7 @@
   import Icon from './ui/Icon.svelte'
   import { frameBatch } from '../lib/frameBatch'
   import type { WornItemInfo } from '../lib/native/materials'
+  import { clothStrength, keepShape } from '../lib/wornSurfaces'
 
   interface Props {
     prop: PropInfo
@@ -222,17 +223,20 @@
           <span class="name" title={w.item.rel || 'From the scene file'}>{w.item.label}<small class="muted">{w.item.kind}</small></span>
           {#if w.item.cloth?.able}
             {#if w.item.cloth.on}
-              <input
-                class="strength"
-                type="range"
-                min="0"
-                max="1"
-                step="0.05"
-                value={w.item.cloth.strength}
-                style:--fill="{w.item.cloth.strength * 100}%"
-                title="Dynamics strength: 1 fully simulated, lower keeps it closer to the skin"
-                onchange={(e) => native.cmd('wardrobe.cloth', { prop: prop.id, item: w.id, strength: +e.currentTarget.value }).catch(fail)}
-              />
+              {@const cloth = w.item.cloth}
+              <label class="cloth" title={`Keep shape: left moves as cloth, right follows the body. ${(cloth.loosest ?? 1) > 1 ? 'A quarter along' : 'The left end'} is as its file has it`}>
+                Shape
+                <input
+                  class="strength"
+                  type="range"
+                  min="0"
+                  max="1"
+                  step="0.05"
+                  value={keepShape(cloth)}
+                  style:--fill="{keepShape(cloth) * 100}%"
+                  onchange={(e) => native.cmd('wardrobe.cloth', { prop: prop.id, item: w.id, strength: clothStrength(+e.currentTarget.value, cloth.loosest) }).catch(fail)}
+                />
+              </label>
             {/if}
             <label
               class="cloth"
