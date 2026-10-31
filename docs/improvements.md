@@ -37,6 +37,15 @@ Effort: **S** = hours, **M** = a day or two, **L** = multi-day.
 Left by the cutover and its 2026-10-24 review. None of the host code has run against a real DAZ
 library on the development machine.
 
+- **`volume_transmittance` render test fails** — found 2026-10-31. "Panel lit and seen through the
+  medium" reads 0.2274 against an expected 0.1409, on both integrators. Not caused by moving
+  `--scenefile` to the retained scene: the build before that gives the same number. When it started
+  is unknown, as the render tests aren't part of the normal run.
+
+- **`FvMaterialsBake.ADragMakesTheFirstAndTheLastNotEveryStep` is flaky** — seen once, 2026-10-31,
+  in a full run (2 cooks where it expects 3). It passed 8 of 8 alone and in the full rerun. The test
+  counts on the first bake's first texture having started, which is a race with its worker.
+
 - **The scene of props: what the first version leaves out** — 2026-10-24. *Checked* against a
   headless renderer driven over the protocol: four models, two DAZ figures (one dressed, one posed),
   cameras and lights, looking through and orbiting, lock, remove, duplicate, export, a figure's
@@ -457,6 +466,15 @@ first trial after a long still 260 ms (see the entry below).
 
 From the 2026-10-24 review. Each of these removes a class of bugs or maintainer time rather than
 frame time.
+
+- **Renderer fork cut down, step 3: delete the CPU glTF scene** — L. Paused 2026-10-31 at a checkpoint.
+  Done: `--scenefile` imports into the retained scene, and what the live path borrowed (meshopt,
+  deform pipelines, sampled images, image prefetch) has moved out, so nothing loads the old scene.
+  Left: record reference values for `test_retained_import` and `test_retained_animation` while the old
+  scene can still vouch for them; delete `src/gltf_scene*`, `gltf_compact_scene` and the old branches of
+  `renderer.cpp`, about 20 test files with them, moving the tests that cover live code (the merger's in
+  `test_index_remapping_basic`). Then split `renderer.cpp`, `fv_host.cpp`, `renderer_pathtracer.cpp`
+  and `test_materials.cpp`.
 
 - **Port what 10f2de0 is worth having** — S–M. *Checked 2026-10-27:* the only NVIDIA commit the
   fork lacks ([upstream-10f2de0.md](upstream-10f2de0.md)). The renderer is no longer merged from
