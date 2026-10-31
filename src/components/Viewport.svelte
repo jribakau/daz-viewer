@@ -19,6 +19,7 @@
   import { watchDisplayScale } from '../lib/displayScale'
   import { StreamRetry } from '../lib/streamRetry'
   import { buttonChanges, heldButtons } from '../lib/viewportButtons'
+  import { viewportMessage } from '../lib/viewportMessage'
   import { invoke } from '@tauri-apps/api/core'
   import { attachFailure, layoutFor, presentFailure, type AttachAnswer, type PresentStatus } from '../lib/native/presenter'
 
@@ -119,6 +120,7 @@
     return () => clearInterval(timer)
   })
   const loading = $derived(native.runningJob)
+  const message = $derived(viewportMessage({ hung: native.hung, starting: native.starting, busy: !!(loading || app.busy), error: !!native.error }))
 
   /** Device pixels per CSS pixel of the frame: the display's, or less where Max resolution caps the frame. */
   let scale = $state(window.devicePixelRatio || 1)
@@ -389,14 +391,14 @@
   {#if dragging}
     <div class="drop"><Icon name="download" size={28} /><span>Drop to open</span></div>
   {/if}
-  {#if native.starting}
+  {#if message === 'starting'}
     <div class="msg"><span class="spinner"></span>Starting the renderer</div>
-  {:else if loading || app.busy}
+  {:else if message === 'busy'}
     <div class="msg"><span class="spinner"></span>{loading ?? app.busy}</div>
-  {:else if native.error}
+  {:else if message === 'error'}
     <div class="msg error">
       <Icon name="error" size={15} />
-      <span class="err-text">{native.error}</span>
+      <span class="err-text">{native.error ?? 'The renderer stopped answering'}</span>
       {#if !native.base || native.hung}<button onpointerdown={(e) => e.stopPropagation()} onclick={() => native.restart()}>Restart the renderer</button>{/if}
     </div>
   {/if}

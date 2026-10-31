@@ -181,7 +181,8 @@ async fn write_file(request: tauri::ipc::Request<'_>) -> Result<(), String> {
         if let Some(parent) = Path::new(&path).parent() {
             let _ = fs::create_dir_all(parent);
         }
-        fs::write(&path, bytes).map_err(|e| format!("{path}: {e}"))
+        // whole or not at all: a full disk or a crash mid-save mustn't cost the file it was saving over
+        settings_file::write_atomic(Path::new(&path), &bytes).map_err(|e| format!("{path}: {e}"))
     })
         .await
         .map_err(|e| e.to_string())?

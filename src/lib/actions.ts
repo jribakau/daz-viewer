@@ -40,7 +40,7 @@ export async function contentDirs(): Promise<string[]> {
 /** The content folders changed (an install, an uninstall, a new library root): the renderer resolves against the new ones. */
 function contentChanged() {
   app.assetsVersion++
-  if (native.base) void native.applySettings().catch((e) => app.notify(`Renderer: ${(e as Error).message ?? e}`, 'warn'))
+  if (native.base) void native.applySettings({ contentChanged: true }).catch((e) => app.notify(`Renderer: ${(e as Error).message ?? e}`, 'warn'))
 }
 
 // ------------------------------------------------------------ asset installer

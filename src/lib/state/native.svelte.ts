@@ -320,11 +320,12 @@ class NativeClient {
     await invoke('native_stop').catch(() => {})
   }
 
-  /** The content folders, texture server and quality settings the renderer loads with. */
-  async applySettings() {
+  /** The content folders, texture server and quality settings the renderer loads with; `contentChanged`: what it has read of them is out of date. */
+  async applySettings(changes: { contentChanged?: boolean } = {}) {
     const dirs = await contentDirs()
     const rootId = dirs.length ? await mountRoots(dirs) : ''
     await this.cmd('settings.apply', {
+      ...changes,
       libraryRoots: dirs,
       rootId,
       texServer: this.texServer ?? '',

@@ -6,10 +6,13 @@
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Writes `bytes` to `path` all or nothing: to a sibling temporary file, flushed to disk, then renamed over it.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let tmp = sibling(path, "tmp");
+    // its own name: two saves of one file at once are two temporaries, and the last rename wins
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let tmp = sibling(path, &format!("tmp{}", NEXT.fetch_add(1, Ordering::Relaxed)));
     let write = || -> io::Result<()> {
         let mut f = fs::File::create(&tmp)?;
         f.write_all(bytes)?;
@@ -67,7 +70,9 @@ mod tests {
         let blocked = d.join("blocked");
         fs::create_dir(&blocked).unwrap();
         assert!(write_atomic(&blocked, b"new").is_err());
-        assert!(!sibling(&blocked, "tmp").exists(), "the temporary is removed");
+        let mut names: Vec<_> = fs::read_dir(&d).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        assert_eq!(names, vec!["blocked", "settings.json"], "the temporary is removed");
         assert_eq!(fs::read_to_string(&p).unwrap(), "old");
         let _ = fs::remove_dir_all(&d);
     }

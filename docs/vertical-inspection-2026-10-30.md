@@ -2,7 +2,7 @@
 
 From reading code only; nothing was run. Severities are the verifiers', after merging duplicates.
 
-Worked through since, each finding marked where it stands, with a tag in its heading: fixed on 2026-10-30, H1, H2, H3, H5, H6, H7, H8, H9, H13, H14, H16, H17, H18, M11, M46 and L29; on 2026-10-31, H4, H10, H11, H15, H12, M1, M2, M9, M13, M14, M15, M18, M19, M20 and M21; partly fixed, M29 and M51. By unit tests unless a finding says otherwise; none has been looked at in the app yet. Every other finding is as first written.
+Worked through since, each finding marked where it stands, with a tag in its heading: fixed on 2026-10-30, H1, H2, H3, H5, H6, H7, H8, H9, H13, H14, H16, H17, H18, M11, M46 and L29; on 2026-10-31, H4, H10, H11, H15, H12, M1, M2, M9, M13, M14, M15, M18, M19, M20, M21, M26, M27, M28, M30, M31, M32, M33 and M35; partly fixed, M29 and M51. By unit tests unless a finding says otherwise; none has been looked at in the app yet. Every other finding is as first written.
 
 ## Verdict
 
@@ -595,32 +595,38 @@ native.resize sets size before the fetch and throws on a 507, and the viewport o
 
 **Fix:** Split native.size into wanted and accepted. On a 507, notify once with the reason (one per refused size), try the largest pixel count that fits at the viewport's aspect, and retry on the next resize or memory change. Show the effective frame size beside Max resolution.
 
-### M26. F5, Ctrl+R or the panels' right-click Refresh keeps the scene but forgets it is unsaved, wipes undo, and the next close deletes the crash copy
+### M26. [Done] F5, Ctrl+R or the panels' right-click Refresh keeps the scene but forgets it is unsaved, wipes undo, and the next close deletes the crash copy
 
-- Kind: bug. Status: confirmed. Effort: S. Ids: lifecycle-7, frontend-9
+- Kind: bug. Status: fixed 2026-10-31 (app). Effort: S. Ids: lifecycle-7, frontend-9
 - Where: src/lib/commands.svelte.ts:150-152; src/components/Viewport.svelte:316; src/lib/state/native.svelte.ts:65, :262-270; src-tauri/src/native.rs:116-118; src/lib/sceneGuard.ts:29, :50, :55
 
 wry leaves browser accelerators and the default context menu on, and only bound keys are prevented, so Ctrl+R (one modifier from R) reloads. The renderer stays alive and the page starts fresh: edited is false, scenePath is null, and history.clear empties undo. The scene looks intact but is no longer protected. If the user then closes with no further edit, nothing asks and recovery.file null deletes the copy, so unsaved work is gone with no prompt. Any further edit restores the prompt, but undo loss is unconditional and Save asks for a path again. Read from config, not observed running.
 
 **Fix:** Disable reload at the webview, or preventDefault on F5, Ctrl+R, Ctrl+Shift+R and contextmenu on the shell. Keep edited in the renderer through the history topic, and skip history.clear and the lighting push when native_start found a running renderer.
 
-### M27. Saving a scene or GLB truncates the destination in place, so a failed save destroys the previous good file
+**Result:** F5, Ctrl+R, Ctrl+Shift+R and the browser refresh key are stopped, and the webview's own right-click menu with Refresh in it is off, outside fields being typed in. A reload can still come from elsewhere, and if it does the page still forgets the scene is unsaved: keeping edited in the renderer through the history topic isn't done. Unit test on the keys; the menu wasn't driven.
 
-- Kind: bug. Status: confirmed. Effort: S. Ids: lifecycle-5, figure-4, scene-7, seams-6, frontend-3, engineering-1
+### M27. [Done] Saving a scene or GLB truncates the destination in place, so a failed save destroys the previous good file
+
+- Kind: bug. Status: fixed 2026-10-31 (app, renderer a5a61f2). Effort: S. Ids: lifecycle-5, figure-4, scene-7, seams-6, frontend-3, engineering-1
 - Where: src-tauri/src/lib.rs:179-185 write_file; src/lib/actions.ts:298-299, :321; native/vk_gltf_renderer/figure/gltf/export_glb.cpp:425
 
 write_file is fs::write, which truncates and then writes, while settings and overrides use settings_file::write_atomic one module away. Trigger: a full disk, a crash or power loss during Ctrl+Shift+S over the scene's own file, or a GLB overwrite. The old file is left empty or partial, and parseScene later refuses it. Limits: a lock at open fails before truncation and loses nothing, the JSON is small so the window is short, and truncation frees space. After a failed save the scene stays live and unsaved, so the user can Save As unless they quit. No test covers it, and the comment about an autosave is stale.
 
 **Fix:** Use settings_file::write_atomic in write_file (a unique temporary name only if saves can overlap), and optionally keep a .bak. Do the same for GLB output. Add a cargo test where the write fails over an existing file.
 
-### M28. A failed or partial crash recovery overwrites the only copy of the scene
+**Result:** write_file goes through write_atomic, whose temporary now has a name of its own so two saves don't share one, and a GLB is written beside its file and renamed over it. A .bak isn't kept. The GLB's path isn't covered by a test of a failure.
 
-- Kind: bug. Status: confirmed. Effort: S. Ids: lifecycle-2, scene-6, denoisers-gpu-failure-2
+### M28. [Done] A failed or partial crash recovery overwrites the only copy of the scene
+
+- Kind: bug. Status: fixed 2026-10-31 (app, renderer a5a61f2). Effort: S. Ids: lifecycle-2, scene-6, denoisers-gpu-failure-2
 - Where: src/lib/sceneGuard.ts:37-42 recover; native/vk_gltf_renderer/src/fv_host_journal.cpp:760-763, :711-731
 
 recover() sends recovery.file in a finally block on every exit, and that marks the copy dirty so the next frame writes the current scene over it. Trigger: after a crash, the library drive isn't mounted or a product is gone and 'Bring it back' restores only part, or peek or scene.recover throws. The user sees 'Some of the scene could not come back', remounts and restarts, and is offered nothing or the partial scene, though the old copy held the full unsaved work. A renderer that dies during the restore does not overwrite it. 'Leave it' overwriting is deliberate.
 
 **Fix:** Arm the new copy over the old one only after a full restore or an explicit 'Leave it'. Otherwise rename the kept file to recovery.prev.json or a timestamped name and offer it again. A peek that errored should leave the file alone.
+
+**Result:** A copy that came back only in part, threw, or can't be read goes to recovery.prev.json before anything is written over it, and is offered again at the next start when nothing newer is kept; it goes once it's back whole or declined. Unit tests on both sides; nobody has run a real partial recovery.
 
 ### M29. [Partly done] The crash notice can never name its log, and the automatic restart then truncates that log
 
@@ -633,41 +639,49 @@ native_status clears the session when the child is dead, and status_of builds th
 
 **Result:** Open: a restart still overwrites native.log. The reason for the stop is kept and shown.
 
-### M30. The window can't be closed while the renderer is hung: the close handler awaits it with no time limit
+### M30. [Done] The window can't be closed while the renderer is hung: the close handler awaits it with no time limit
 
-- Kind: bug. Status: confirmed. Effort: S. Ids: lifecycle-6, frontend-8
+- Kind: bug. Status: fixed 2026-10-31 (app). Effort: S. Ids: lifecycle-6, frontend-8
 - Where: src/lib/sceneGuard.ts:55-57; src/lib/state/native.svelte.ts:388-397; native/vk_gltf_renderer/src/fv_host_impl.hpp:612-617
 
 onCloseRequested awaits the handler before destroying the window, and the handler awaits recovery.file on the ordered chain. Each queued command takes up to 30 s to fail, and one already running on a stuck thread waits without limit. Trigger: click close while the application thread is stuck or held for a long time. The X appears dead for 30 s or more, possibly forever, with no feedback, and pending settings aren't flushed because that step comes after. The window has no system title bar. Pressing Restart kills the process, the chain drains and the window then closes, but Restart appears only after about 30 s.
 
 **Fix:** Flush settings first, then race recovery.file against 1-2 s outside the chain, or have the shell delete recovery.json itself. A copy left behind is only offered back next time, which is safe. Consider a timeout on send() generally.
 
-### M31. The Restart button is hidden while a job or a start is under way, which is when the renderer has most likely hung
+**Result:** Closing saves the settings first, then gives the renderer 1.5 s to drop the copy. A copy left behind is only offered back next time. A timeout on send() generally isn't added.
 
-- Kind: bug. Status: confirmed. Effort: S. Ids: frontend-7
+### M31. [Done] The Restart button is hidden while a job or a start is under way, which is when the renderer has most likely hung
+
+- Kind: bug. Status: fixed 2026-10-31 (app). Effort: S. Ids: frontend-7
 - Where: src/components/Viewport.svelte:386-395, :118; src/lib/state/native.svelte.ts:512-514
 
 The viewport's message block tests starting, then loading or busy, and only then the error with Restart. A hung renderer can't finish its job, so the jobs topic stays running and the error branch is never reached. Trigger: the application thread hangs during a load, wear or duplicate, during a scene open, or during start-up. The user sees a spinner saying 'Loading X' forever plus a notice saying 'Restart it to go on', with no Restart anywhere. native.restart has no other caller, not the palette and not a menu.
 
 **Fix:** Test native.hung first and show the error with Restart above the job spinner. Register a 'Restart the renderer' command too.
 
-### M32. RTX settings are silently dropped when a pipeline build holds the application thread past 30 s
+**Result:** A hung renderer's error and Restart now come before any job's spinner (`viewportMessage`), and the palette has Restart the renderer. Unit test on the order; not seen in the app.
 
-- Kind: bug. Status: confirmed. Effort: S. Ids: lifecycle-3
+### M32. [Done] RTX settings are silently dropped when a pipeline build holds the application thread past 30 s
+
+- Kind: bug. Status: fixed 2026-10-31 (app, renderer a5a61f2). Effort: S. Ids: lifecycle-3
 - Where: native/vk_gltf_renderer/src/fv_host_impl.hpp:612-618 onApp; src/lib/native/rtx.ts:253-254 start; src/renderer_pathtracer.cpp:1089-1095
 
 params.set waits on the application thread, is dropped after 30 s, and rtx.start() swallows the error with console.warn, and nothing resends until the Render tab changes. Trigger: the first frame at start-up (the renderer starts in RTX and builds inline when headless), or a from-source variant, taking over 30 s. RTX then runs on renderer defaults while the Render tab shows the user's values, for example the wrong bounce limit or sample count. Renderer commit bd69d8b puts the default cold build at 19 s on the 4080, so on this machine it needs a slower CPU or driver. 'Can take minutes' is only a code comment. The watchdog change stops the false 'hung' message but not this.
 
 **Fix:** Don't drop a queued command on time alone while pipelineBuildsRunning() is above zero, since the client already orders commands and has a watchdog. At minimum, retry the batch once render.status answers and report failures with host.warn.
 
-### M33. One non-UTF-8 string in a topic kills the renderer from the /events thread
+**Result:** A queued command isn't dropped on time alone while a pipeline builds, and if the start's settings are still refused the user is told, rather than a console line. Nothing resends them automatically. The wait has no unit test: it needs a real build.
 
-- Kind: bug. Status: confirmed. Effort: S. Ids: lifecycle-1, seams-1, presets-and-looks-10
+### M33. [Done] One non-UTF-8 string in a topic kills the renderer from the /events thread
+
+- Kind: bug. Status: fixed 2026-10-31 (renderer a5a61f2). Effort: S. Ids: lifecycle-1, seams-1, presets-and-looks-10
 - Where: native/vk_gltf_renderer/src/fv_events.cpp:200-202 EventHub::sse; src/fv_protocol.cpp:94-100; src/tinygltf_converter.cpp:231,256,307; src/fv_host_figure.cpp:176-179
 
 EventHub stores strings unchecked, and the strict body.dump() throws inside the chunked provider, which httplib runs outside its try with no catch on the worker, so std::terminate. Triggers: an OBJ with Latin-1, CP1251 or GBK material or group names; a malformed or binary .duf or .dsf, because the parse error text carries raw bytes; an unreadable file or failed GLB export with a non-ASCII path on a non-UTF-8 code page; or a character's add-on preset naming a percent-encoded non-UTF-8 surface. The whole renderer dies instead of showing a load error, and if it started under 60 s earlier the app doesn't restart it. The recovery copy waits 1 s of quiet, so it normally predates the bad file and there is no crash loop. glTF names are safe because the parser rejects bad bytes. /cmd only gives a 500.
 
 **Fix:** Dump all outgoing JSON with error_handler_t::replace (sse, /cmd answer, writeRecovery) and wrap the /events and /stream providers in try/catch. Fix sources too: use utf8Of instead of path.string() and filter OBJ names and parse-error text.
+
+**Result:** sse, /cmd's answer and the recovery copy replace what isn't UTF-8 with U+FFFD. The /events and /stream providers aren't wrapped in a catch, and the sources (OBJ names, parse errors) aren't filtered, so a wrong name shows with a replacement character.
 
 ### M34. Exceptions reach std::terminate or leave a job running forever
 
@@ -678,14 +692,16 @@ Several paths have no catch, while their neighbours do. An onApp outside any try
 
 **Fix:** Catch in FvWorkers::spawn with a log and notice. Wrap each figure's frame section in try/catch with a re-feed. Move line 448 into a try and end applyPreset's job with a guard object as failed. Run each deferred waiter and after-callback in its own try, and give the removed-figure case its own message. Use a scope guard for old records in syncMeshes.
 
-### M35. Parsed-file and listing caches are never invalidated: the library's 'changed' calls have no callers
+### M35. [Done] Parsed-file and listing caches are never invalidated: the library's 'changed' calls have no callers
 
-- Kind: bug. Status: confirmed. Effort: S. Ids: figure-10
+- Kind: bug. Status: fixed 2026-10-31 (app, renderer a5a61f2). Effort: S. Ids: figure-10
 - Where: native/vk_gltf_renderer/figure/dson/store.cpp:351-355, :478 clearShared; figure/dson/listing.cpp:15, :43-44, :78; src/fv_host.cpp:47-60
 
 Store::clearShared has no caller at all and clearListings is called only from a test, while the app's contentChanged only replaces the root list. Trigger: install or reinstall a product while the renderer runs, then load within the same session, or within 2 minutes for listings. A character loaded right after installing its morph pack is missing panel dials and formula-driven morphs, silently. An updated product shows its old content until LRU eviction or a restart, which the user cannot guess. A character's own dial values are unaffected, and a reinstall of the same files changes nothing.
 
 **Fix:** Call both from settings.apply when libraryRoots came with it (the app already sends it), or add a library.changed command. Add a size and mtime check to the shared hit, as the parsed cache has.
+
+**Result:** An install, an uninstall or a new library root now sends contentChanged, which clears the parsed-file and listing caches; other settings changes don't. The size and mtime check on a shared hit isn't added, so a file changed by hand outside the app still shows its old content.
 
 ### M36. Generation logic is loose: a cross-generation geograft punches wrong holes, and a bare '8_1' in a path means Genesis 8.1
 

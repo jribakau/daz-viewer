@@ -249,7 +249,11 @@ export class RtxQuality {
     const s = this.host.settings()
     this.refining = this.sent = false
     this.moving()
-    await this.set(rendering(s)).catch((e) => console.warn('[rtx]', e))
+    // told, or RTX runs on the renderer's defaults while the Render tab shows these
+    await this.set(rendering(s)).catch((e) => {
+      console.warn('[rtx]', e)
+      this.host.warn?.(`The renderer didn't take the Render tab's settings: ${(e as Error)?.message ?? e}. Changing one sends them again.`)
+    })
     await this.set(OPTIONAL).catch((e) => console.warn('[rtx]', e))
     this.schedule()
   }

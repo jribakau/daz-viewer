@@ -47,6 +47,14 @@ function key(k: string, opts: { ctrl?: boolean; shift?: boolean; code?: string; 
   return e
 }
 
+describe('a reload', () => {
+  it('is stopped, as it would forget the scene is unsaved and wipe undo', () => {
+    ran.length = 0
+    for (const e of [key('F5'), key('r', { ctrl: true }), key('R', { ctrl: true, shift: true }), key('r', { ctrl: true, tag: 'INPUT' })]) expect(e.preventDefault).toHaveBeenCalled()
+    expect(ran).toEqual([])
+  })
+})
+
 describe('the command registry', () => {
   beforeEach(() => {
     ran.length = 0

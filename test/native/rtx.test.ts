@@ -149,6 +149,22 @@ describe('RtxQuality parameter batches', () => {
   beforeEach(() => vi.useFakeTimers())
   afterEach(() => vi.useRealTimers())
 
+  it('tells the user when the renderer refuses the settings at the start', async () => {
+    const warned: string[] = []
+    const q = new RtxQuality({
+      set: () => Promise.reject(new Error('timed out waiting for the renderer; the command was dropped')),
+      status: () => Promise.resolve({ refining: false }),
+      phase: () => {},
+      rtx: () => true,
+      playing: () => false,
+      settings: () => ({ ...defaultSettings, rtxRefine: true }),
+      warn: (m) => warned.push(m),
+    })
+    await q.start()
+    expect(warned).toHaveLength(1)
+    expect(warned[0]).toContain('timed out')
+  })
+
   it('a parameter this renderer build lacks is dropped, the rest sent, and the user told once', async () => {
     const sets: Record<string, unknown>[] = []
     const warned: string[] = []

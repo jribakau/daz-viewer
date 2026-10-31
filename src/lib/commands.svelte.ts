@@ -95,6 +95,7 @@ export const COMMANDS: readonly Command[] = [
   { id: 'add.directional', group: 'Add', label: 'Directional light', icon: 'sun', keywords: 'add sun parallel', enabled: hasRenderer, run: () => addLight('directional') },
 
   // ---- View
+  { id: 'view.restartRenderer', group: 'View', label: 'Restart the renderer', icon: 'reset', keywords: 'hung stuck frozen', run: () => void native.restart() },
   { id: 'view.frameAll', group: 'View', label: 'Frame all', icon: 'frame', keys: ['F'], keywords: 'fit zoom scene', enabled: hasRenderer, run: () => native.cmd('camera.frame').catch(() => {}) },
   { id: 'view.frameSelected', group: 'View', label: 'Frame selected', icon: 'frame', keys: ['Shift+F'], keywords: 'fit zoom selection', enabled: selected, run: () => native.cmd('camera.frame', { selected: true }).catch(() => {}) },
   ...VIEWS.map(([name, label, key]): Command => ({ id: `view.${name}`, group: 'View', label, keys: [key], keywords: 'camera look', enabled: hasRenderer, run: look(name) })),
@@ -152,8 +153,25 @@ function isField(e: KeyboardEvent) {
   }
 }
 
+/**
+ * F5 and Ctrl+R, which the webview leaves on: a reload keeps the renderer and its scene and forgets
+ * that the scene is unsaved, its undo and its file, so the next close deletes the crash copy unasked.
+ */
+function isReload(e: KeyboardEvent) {
+  return e.key === 'F5' || e.key === 'BrowserRefresh' || (e.ctrlKey && e.key.toLowerCase() === 'r')
+}
+
+/** The webview's own right-click menu has Refresh in it (see isReload). A field being typed in keeps its copy and paste. */
+export function handleContextMenu(e: MouseEvent) {
+  if (!isField(e as unknown as KeyboardEvent)) e.preventDefault()
+}
+
 /** A key pressed in the window: runs the command it is the shortcut of. */
 export function handleKey(e: KeyboardEvent) {
+  if (isReload(e)) {
+    e.preventDefault()
+    return
+  }
   // the export dialog and the library own the keyboard while open (the Library's Escape is its own)
   if (app.exportOpen || app.libraryOpen) return
   // the palette takes the keyboard too: its own keys work, the rest wait until it closes
