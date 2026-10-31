@@ -14,7 +14,7 @@
   const collision = $derived(native.propTopic<{ collision?: { enabled?: boolean } }>('wardrobe/', figure)?.collision?.enabled !== false)
 
   const batch = frameBatch<unknown>((latest) => {
-    native.cmd('wardrobe.tight', { prop: figure, item: id, amount: latest.get('amount') }).catch((e) => app.notify(`Could not change ${info.label}: ${(e as Error).message ?? e}`, 'error', 8000))
+    return native.cmd('wardrobe.tight', { prop: figure, item: id, amount: latest.get('amount') }).catch((e) => app.notify(`Could not change ${info.label}: ${(e as Error).message ?? e}`, 'error', 8000))
   })
   $effect(() => () => batch.discard())
 </script>

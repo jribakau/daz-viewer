@@ -65,7 +65,8 @@
 
   const batch = frameBatch<string>((latest) => {
     const c = latest.get('c')
-    if (c) oninput?.(c)
+    // (a caller that returns its command's answer holds the next colour for it)
+    return c ? oninput?.(c) : undefined
   })
   // a colour still waiting when the picker goes is dropped: the caller may be on another surface by
   // then (the Material tab remounts it per surface). Only a drag leaves one waiting.

@@ -28,7 +28,8 @@
   const fail = (e: unknown) => app.notify(String((e as Error).message ?? e), 'error')
   // Slider and scrub events arrive faster than frames, and prop.set is an ordered command: sent one
   // by one they pile up and keep applying after the pointer stops. The newest value of each field
-  // goes once per frame, as in the Morphs and Pose tabs. A field is "transform.t", "light.radius"...
+  // goes at most once per frame and once per answer, as in the Morphs and Pose tabs. A field is
+  // "transform.t", "light.radius"...
   const pending = frameBatch<unknown>((latest) => {
     const args: Record<string, unknown> = {}
     for (const [key, value] of latest) {
@@ -36,7 +37,7 @@
       if (field === undefined) args[group] = value
       else args[group] = { ...((args[group] as object) ?? {}), [field]: value }
     }
-    native.cmd('prop.set', { prop: prop.id, ...args }).catch(fail)
+    return native.cmd('prop.set', { prop: prop.id, ...args }).catch(fail)
   })
   // a value still waiting when the inspector goes (another prop, another tab) is sent, not lost
   $effect(() => () => pending.flush())

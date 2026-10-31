@@ -97,7 +97,7 @@
   const batch = frameBatch<unknown>((latest) => {
     const ids = batchIds
     if (!figure || !ids.length) return
-    native
+    return native
       .cmd('material.set', { prop: figure, material: ids, values: Object.fromEntries(latest) })
       .catch((e) => app.notify(`Could not change ${garment?.label ?? 'the garment'}: ${(e as Error).message ?? e}`, 'error', 8000))
   })

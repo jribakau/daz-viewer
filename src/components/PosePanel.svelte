@@ -87,7 +87,7 @@
     if (!pose) return
     const values: Record<string, number> = {}
     for (const { key, value } of latest.values()) values[key] = value
-    native.cmd('pose.set', { figure: pose.figure, values }).catch(() => {})
+    return native.cmd('pose.set', { figure: pose.figure, values }).catch(() => {})
   })
   // a value still waiting when the panel closes (a tab change) is sent, not lost
   $effect(() => () => pending.flush())

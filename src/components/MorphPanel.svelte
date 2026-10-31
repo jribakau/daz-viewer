@@ -15,7 +15,7 @@
     channels: readonly MorphChannel[]
     weightOf(name: string): number
     get(name: string): number
-    setMany(latest: Map<string, number>): void
+    setMany(latest: Map<string, number>): Promise<unknown>
     resetAll(): void
   }
 
@@ -50,7 +50,7 @@
       setMany(latest) {
         const values: Record<string, number> = {}
         for (const [name, v] of latest) values[name] = v
-        native.cmd('morph.set', { figure, values }).catch(() => {})
+        return native.cmd('morph.set', { figure, values }).catch(() => {})
       },
       resetAll() {
         native.cmd('morph.reset', { figure }).catch(() => {})
@@ -172,10 +172,11 @@
   // slider events arrive faster than frames: the newest value of each morph is applied once per
   // frame, and goes to the front of the recent dials (saved with the settings, which debounce)
   const pending = frameBatch<number>((latest) => {
-    source?.setMany(latest)
+    const answer = source?.setMany(latest)
     const recent = pushRecentMorphs(app.settings.morphRecent, latest.keys())
     if (recent.join('\n') !== app.settings.morphRecent.join('\n')) app.updateSettings({ morphRecent: recent })
     tick++
+    return answer
   })
 
   function star(name: string) {

@@ -30,7 +30,7 @@
   // the scrubber and the speed move faster than frames: the newest of each goes once per frame,
   // not one ordered command per event piling up behind the pointer
   const sliding = frameBatch<Record<string, unknown>>((latest) => {
-    for (const [cmd, args] of latest) void send(cmd, args)
+    return Promise.all([...latest].map(([cmd, args]) => send(cmd, args)))
   })
   $effect(() => () => sliding.flush())
 </script>
