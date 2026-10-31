@@ -36,7 +36,7 @@
       Loading…
     {:else}
       <b>No packages installed yet.</b><br />
-      Press <b>Install archives…</b> or drop product archives (or a folder of them) onto the window.
+      Press <b>Install</b> or drop product archives (or a folder of them) onto the window.
     {/if}
   </div>
 {:else}
