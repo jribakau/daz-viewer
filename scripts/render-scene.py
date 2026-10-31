@@ -52,40 +52,52 @@ def restore_args(prop, f):
     return args
 
 
+def standing(p):
+    t = p["transform"]
+    return {"transform": {"t": t["t"], "r": t["r"], **({"e": t["e"]} if t.get("e") else {}), "s": t["s"]}}
+
+
 def open_scene(r, scene):
-    """scene.ts openScene: every prop added, its file state restored, parents, order and transforms set.
-    Returns the file's prop ids mapped to the renderer's."""
-    ids, restores = {}, []
-    for p in scene["props"]:
-        if p["kind"] in ("figure", "model"):
-            s = p["source"]
-            if s.get("rel") and p["kind"] == "figure":
-                prefetch = sorted({w["rel"] for w in (p.get("figure") or {}).get("worn", [])})
-                answer = r.cmd("prop.add", {"rel": s["rel"], **({"prefetch": prefetch} if prefetch else {})})
-            else:
-                answer = r.cmd("prop.add", {"path": s.get("path") or s.get("rel")})
-        else:
-            answer = r.cmd("prop.add", {"kind": p["kind"], "name": p["name"], **({"type": p["light"]["type"]} if p.get("light") else {})})
-        if isinstance(answer, dict) and answer.get("prop"):
-            ids[p["id"]] = answer["prop"]
-        else:
-            ids[p["id"]] = r.wait_job(answer["job"], timeout=600)["prop"]
-        fv_id = ids[p["id"]]
+    """scene.ts openScene: every prop added where the file has it, side by side, its file state restored as
+    it comes in, and what rides on another placed after. Returns the file's prop ids mapped to the renderer's."""
+    ids, restores, jobs = {}, [], {}
+
+    def restore(p, fv_id):
         if p.get("figure"):
             restores.append(r.cmd("scene.restore", restore_args(fv_id, p["figure"])))
         elif p.get("model"):
             r.cmd("scene.restore", {"prop": fv_id, "materials": host_materials(p["model"].get("materials"))})
         print(f"added {p['name']} as {fv_id}", flush=True)
+
+    for p in sorted(scene["props"], key=lambda q: q["kind"] in ("figure", "model")):
+        place = {"name": p["name"], "visible": p.get("visible", True), **({"camera": p["camera"]} if p.get("camera") else {}),
+                 **({"light": p["light"]} if p.get("light") else {}), **({} if p.get("parent") else standing(p))}
+        if p["kind"] in ("figure", "model"):
+            s = p["source"]
+            if s.get("rel") and p["kind"] == "figure":
+                prefetch = sorted({w["rel"] for w in (p.get("figure") or {}).get("worn", [])})
+                answer = r.cmd("prop.add", {"rel": s["rel"], "place": place, **({"prefetch": prefetch} if prefetch else {})})
+            else:
+                answer = r.cmd("prop.add", {"path": s.get("path") or s.get("rel"), "place": place})
+        else:
+            answer = r.cmd("prop.add", {"kind": p["kind"], "name": p["name"], "place": place, **({"type": p["light"]["type"]} if p.get("light") else {})})
+        if isinstance(answer, dict) and answer.get("prop"):
+            ids[p["id"]] = answer["prop"]
+            restore(p, answer["prop"])
+        else:
+            jobs[p["id"]] = (p, answer["job"])
+    for pid, (p, job) in jobs.items():
+        ids[pid] = r.wait_job(job, timeout=600)["prop"]
+        restore(p, ids[pid])
     for p in scene["props"]:
-        parent = ids.get(p["parent"]) if p.get("parent") else None
-        r.cmd("prop.set", {"prop": ids[p["id"]], "name": p["name"], "visible": p.get("visible", True), "parent": parent})
+        if not p.get("parent"):
+            continue
+        parent = ids.get(p["parent"])
+        r.cmd("prop.set", {"prop": ids[p["id"]], "parent": parent})
         if parent and p.get("bone"):
             r.cmd("prop.set", {"prop": ids[p["id"]], "bone": p["bone"]})
+        r.cmd("prop.set", {"prop": ids[p["id"]], **standing(p)})
     r.cmd("scene.order", {"order": [ids[p["id"]] for p in scene["props"]]})
-    for p in scene["props"]:
-        t = p["transform"]
-        r.cmd("prop.set", {"prop": ids[p["id"]], "transform": {"t": t["t"], "r": t["r"], **({"e": t["e"]} if t.get("e") else {}), "s": t["s"]},
-                           **({"camera": p["camera"]} if p.get("camera") else {}), **({"light": p["light"]} if p.get("light") else {})})
     for answer in restores:
         if isinstance(answer, dict) and answer.get("job") is not None:
             r.wait_job(answer["job"], timeout=900)
