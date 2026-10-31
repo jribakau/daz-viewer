@@ -2,7 +2,7 @@
 
 From reading code only; nothing was run. Severities are the verifiers', after merging duplicates.
 
-Worked through since, each finding marked where it stands, with a tag in its heading: fixed on 2026-10-30, H1, H2, H3, H5, H6, H7, H8, H9, H13, H14, H16, H17, H18, M11, M46 and L29; on 2026-10-31, H4, H10, H11, H15, H12, M1, M2, M9, M13, M14, M15, M18, M19, M20, M21, M26, M27, M28, M30, M31, M32, M33 and M35; partly fixed, M29 and M51. By unit tests unless a finding says otherwise; none has been looked at in the app yet. Every other finding is as first written.
+Worked through since, each finding marked where it stands, with a tag in its heading: fixed on 2026-10-30, H1, H2, H3, H5, H6, H7, H8, H9, H13, H14, H16, H17, H18, M11, M46 and L29; on 2026-10-31, H4, H10, H11, H15, H12, M1, M2, M9, M13, M14, M15, M18, M19, M20, M21, M26, M27, M28, M30, M31, M32, M33, M35, M37, M38, M39, M40, M41, M42, M43 and M44; partly fixed, M29 and M51. By unit tests unless a finding says otherwise; none has been looked at in the app yet. Every other finding is as first written.
 
 ## Verdict
 
@@ -712,77 +712,93 @@ commitWear adds a graft's hidden polygons without checking whether the item was 
 
 **Fix:** When an item is fitted, drop the graft's hidden polygons and seam pairs and add a note, or refuse the graft. Anchor the bare form to the folder ('female 8_1', 'male 8_1') and let unambiguous bone names decide when path and bones disagree.
 
-### M37. Narrow path conversions fail every figure load or wear when a folder name is outside the system code page
+### M37. [Done] Narrow path conversions fail every figure load or wear when a folder name is outside the system code page
 
-- Kind: bug. Status: confirmed. Effort: S. Ids: figure-6
+- Kind: bug. Status: fixed 2026-10-31 (renderer bf38ca3). Effort: S. Ids: figure-6
 - Where: native/vk_gltf_renderer/figure/dson/listing.cpp:38; figure/wardrobe/bind_cache.cpp:213, :256; figure/dson/parsed_cache.cpp:113
 
 Commit 7d7486d fixed this for the relative path and explains why in a comment, but root.generic_string() on line 38 remains, and writeBinding builds a temporary name from file.string(). Trigger: a content folder such as D:/3D/ライブラリ on a non-Japanese system, or a cache under a profile name outside the code page. Every figure load fails with 'No mapping for the Unicode character...', or every conforming wear on a bind miss fails with 'Nothing was put on', although the cache is optional. The parsed cache is silently never written. Total for that user and rare otherwise.
 
 **Fix:** Use generic_u8string or wstring in those keys and path operations for temporaries. Wrap writeBinding in try/catch so a cache failure never fails the work. A grep rule or a test with a non-ACP root keeps it fixed.
 
-### M38. Exporting a figure to a GLB path with a non-ASCII character writes a mangled file or fails
+**Result:** The listing's key, the bind cache's and the parsed cache's temporaries no longer go through the code page, and a failure to keep a binding no longer fails the wear. Tested with a Japanese folder on this machine's code page. A grep rule isn't added, so a new narrow conversion wouldn't be caught.
 
-- Kind: bug. Status: confirmed. Effort: S. Ids: scene-10
+### M38. [Done] Exporting a figure to a GLB path with a non-ASCII character writes a mangled file or fails
+
+- Kind: bug. Status: fixed 2026-10-31 (renderer bf38ca3). Effort: S. Ids: scene-10
 - Where: native/vk_gltf_renderer/figure/gltf/export_glb.cpp:425 finishGlb, :37-38 decode
 
 finishGlb passes out.string(), which is the ANSI code page, to tinygltf, which reads the name as UTF-8, so non-ASCII bytes become replacement characters. Trigger: Export GLB for a figure to a name like Šeima.glb, common for this user's language. The file lands under a garbled name while the notice names the right one, and a non-ASCII folder makes the export fail. The model and scene paths use utf8Of correctly, so only the figure path is affected. decode() has a similar flaw, so texture paths outside the code page become neutral images. The error text can also feed the UTF-8 crash finding. A machine with the UTF-8 system locale is exempt.
 
 **Fix:** Use nvutils::utf8FromPath(out) in finishGlb. In decode, read bytes through a wide-path stream and use stbi_load_from_memory.
 
-### M39. Morphs 'Reset all' zeroes hidden dForce channels, and no later settle can bring the drape back
+**Result:** finishGlb gives tinygltf a UTF-8 name, and images are read through a wide path. Tested with a figure exported under Šeima and Japanese characters in a Japanese folder.
 
-- Kind: bug. Status: confirmed. Effort: S. Ids: live-3
+### M39. [Done] Morphs 'Reset all' zeroes hidden dForce channels, and no later settle can bring the drape back
+
+- Kind: bug. Status: fixed 2026-10-31 (renderer dfded8b). Effort: S. Ids: live-3
 - Where: native/vk_gltf_renderer/figure/morph/morph_set.cpp:693-700 resetAll, :238-240 replaceCpuTarget; figure/dforce/dforce.cpp:559-562
 
 resetAll zeroes every non-zero channel including the hidden 'dforce:<mesh>' at 1.0, and replaceCpuTarget only activates a target whose weight is non-zero. Trigger: a figure with dForce on and a drape applied, then Reset all on the Morphs tab (the button needs some visible dial set). The cloth snaps back to the conforming shape and stays there while the panel still shows draped, and every later settle runs for seconds and writes a target at weight 0. Only toggling dForce or Undo restores it. Hidden corrective copies of items are zeroed too.
 
 **Fix:** Skip hidden channels in resetAll, as keepLook and sceneState do. Also set the channel back to 1 in Dforce::apply, as the collider does.
 
-### M40. Any clip playing blocks dForce settles, and nothing catches up after playback stops
+**Result:** Reset all skips hidden channels, and a settle sets its channel back to 1 before writing its target.
 
-- Kind: bug. Status: confirmed. Effort: S. Ids: live-10
+### M40. [Done] Any clip playing blocks dForce settles, and nothing catches up after playback stops
+
+- Kind: bug. Status: fixed 2026-10-31 (renderer dfded8b). Effort: S. Ids: live-10
 - Where: native/vk_gltf_renderer/figure/dforce/dforce.cpp:119-120 poke; src/fv_host_figure.cpp:280; figure/dforce/dforce.hpp:64
 
 poke returns early in settle mode while the global play flag is on, recording nothing. Trigger: a glTF prop's clip plays while a DAZ figure with dForce is posed, dialled, worn on, or has dForce turned on, then playback stops. The drape stays computed for the earlier pose until the next edit, silently, and the panel shows it on. The header's 'until playback stops' implies a resume that doesn't exist. Resimulate is the one-click workaround. Figure-only scenes are safe.
 
 **Fix:** Record a skipped poke and schedule the settle in pump() when playing falls to false. Narrow the check to a clip that moves this figure, or drop it if none can.
 
-### M41. Decoded image prefetches that residency doesn't take stay in CPU memory for the session
+**Result:** An edit that arrives while a clip plays is remembered and settles once it stops. Any clip still blocks, not just one that moves this figure.
 
-- Kind: bug. Status: confirmed. Effort: S. Ids: retained-4
+### M41. [Done] Decoded image prefetches that residency doesn't take stay in CPU memory for the session
+
+- Kind: bug. Status: fixed 2026-10-31 (renderer 1bb34e1). Effort: S. Ids: retained-4
 - Where: native/vk_gltf_renderer/src/renderer.cpp:4430 dropPrefetched; src/scene_residency.cpp:843-851 acquireTexture; src/gltf_scene_vk.hpp:165
 
 Load and wear workers decode every texture ahead of time into a pool. The contract says what isn't taken is dropped, but a retained session never reaches the code that drops it, and a texture already resident is never taken. Trigger: Duplicate a dressed figure, load a second figure sharing textures, or cancel a load after decoding. RAM grows by the full decoded mip chains, up to gigabytes of BC7 by the finder's estimate, and stays until exit, not visible in GPU stats. The pool is keyed per file, so it is bounded by distinct textures seen, and a later true miss can take a stale entry.
 
 **Fix:** Have acquireTexture drop the prefetch on a decoded hit, skip the prefetch when the file is resident, or evict at a job's end with a byte cap. Correct the header and host_renderer.hpp comments.
 
-### M42. refreshEntitySelection dereferences a null entity between a compose and the next sync
+**Result:** A texture found already decoded lets go of what a worker decoded for it. A cancelled load's prefetches still stay until exit: no byte cap or eviction is added, and the memory wasn't measured.
 
-- Kind: bug. Status: confirmed. Effort: S. Ids: retained-5
+### M42. [Done] refreshEntitySelection dereferences a null entity between a compose and the next sync
+
+- Kind: bug. Status: fixed 2026-10-31 (renderer 1bb34e1). Effort: S. Ids: retained-5
 - Where: native/vk_gltf_renderer/src/renderer.cpp:4474-4476; src/fv_host.cpp:509-530; src/fv_host_props.cpp:842, :1040
 
 Compose destroys entities, then runs after-callbacks and input, and the sync that refreshes residency instances runs later in onRender. In that gap, instances name a destroyed entity, store.entity returns null and ->parent faults. Trigger: a live selection plus a destruction in the same frame, such as an async load's or duplicate's selectProp landing in a compose that also removed a prop, a marker click after such a compose, or a pick on a surviving prop that frame. The renderer crashes with an access violation and only the recovery copy remains. Rare, timing-dependent, and it will look random.
 
 **Fix:** Walk with a null check, and mark the selection dirty and resolve it after the sync, since stale or new instances make the set wrong anyway.
 
-### M43. A bone scaled to zero gives NaN normals to every vertex weighted to it
+**Result:** The selection walk uses `RetainedScene::isWithin`, which is false for an id already gone. The selection isn't re-resolved after the sync, so it can be stale for the frame. No test reaches `refreshEntitySelection` itself: it needs a device.
 
-- Kind: bug. Status: confirmed. Effort: S. Ids: figure-feed-gpu-3
+### M43. [Done] A bone scaled to zero gives NaN normals to every vertex weighted to it
+
+- Kind: bug. Status: fixed 2026-10-31 (renderer 1bb34e1). Effort: S. Ids: figure-feed-gpu-3
 - Where: native/vk_gltf_renderer/src/scene_residency.cpp:1511; shaders/skinning.comp.slang:73, :87, :135; src/components/PosePanel.svelte:142
 
 The joint's matrix goes singular, and glm::inverse then gives NaN normal matrices, which the skin shader adds for any non-zero weight and normalizes. The dual-quaternion path is also affected, because NaN times zero is NaN. Trigger: drag a bone's scale slider to its left end on a channel whose minimum allows 0, a common DAZ trick for hiding a body part. Children inherit it down the limb. A ring of broken shading where the limb meets the body is expected in Real-time and RTX; the exact look and what DLSS does with it need a run. The optional DAZ-order path is unaffected.
 
 **Fix:** Build the normal matrix from cofactors, which stays finite for a singular matrix, as the DQ branch's other code does. In the shader, fall back to the base normal on a zero-length result. Add a gtest for a zero-scale joint.
 
-### M44. A glTF whose morph targets have no POSITION makes the morph pass read through a null device address
+**Result:** The normal matrix comes from cofactors, the same direction and finite for a singular joint, and the skin shader leaves a normal or tangent of no length as it was made. The legacy path's `gltf_scene_animation` still inverts, as it isn't what a figure runs on. The limb's look at the join wasn't seen.
 
-- Kind: bug. Status: confirmed. Effort: S. Ids: figure-feed-gpu-4
+### M44. [Done] A glTF whose morph targets have no POSITION makes the morph pass read through a null device address
+
+- Kind: bug. Status: fixed 2026-10-31 (renderer 1bb34e1). Effort: S. Ids: figure-feed-gpu-4
 - Where: native/vk_gltf_renderer/shaders/morph.comp.slang:50; src/scene_residency.cpp:1242, :1287-1298; src/scene_residency_vk.cpp:262-264
 
 Normal-only morph targets are legal, but pack() then makes no position buffer, the address becomes 0, and the shader guards the normal and tangent streams but not positions. Trigger: such a glTF or GLB with a non-zero default, node or animated weight, or a file crafted to do it. Reading the null address is certain, and device loss is the usual outcome (driver-dependent, needs a run), so the renderer dies when the model loads, and recovery may bring it back. Figures can't reach this. Content can only cause a read.
 
 **Fix:** Guard it in the shader as the other two streams are, or have pack() always produce zero position deltas when a mesh has targets.
+
+**Result:** morph.comp guards the position stream as it does the other two. A shader: no test, and no such file was loaded.
 
 ### M45. Overlay geometry shells (makeup, lip gloss, marks) that name the selected figure as source are never drawn
 
