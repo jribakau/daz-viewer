@@ -501,6 +501,14 @@ impl Run<'_> {
     /// Copies or moves `files` (source, library-relative path) into the library and records the package.
     fn commit(&mut self, mut pkg: Package, files: Vec<(PathBuf, String)>, staged: bool) -> Result<(), String> {
         let existing = self.records.iter().find(|r| r.id == pkg.id).cloned();
+        // an id alone doesn't make it the same product (a copied manifest, a repack): replacing would
+        // delete the other product's files, and they come back only from its archive
+        if let Some(old) = existing.as_ref().filter(|old| pkg.kind == "dim" && !is_another_version(old, &pkg)) {
+            return Err(format!(
+                "{} has the id of {}, installed already, but is not another version of it: not installed, so that product keeps its files",
+                pkg.name, old.name
+            ));
+        }
         // the same package with other files is another version of it: it replaces the one installed
         let update = existing.as_ref().is_some_and(|old| content_set(old.files.iter().map(String::as_str), &old.id) != content_set(files.iter().map(|(_, rel)| rel.as_str()), &pkg.id));
         if existing.is_some() && !self.opts.force && !update {
@@ -928,6 +936,17 @@ fn loose_id<'a>(rels: impl Iterator<Item = &'a str>) -> String {
     all.sort();
     all.dedup();
     format!("loose-{}", hash(&all.join("\n")))
+}
+
+/// Whether two packages under one id are one product: by name, by SKU, or as `same_loose` tells it, with
+/// half of what is installed among the new one's files. A big update keeps its name or its SKU.
+fn is_another_version(old: &Package, new: &Package) -> bool {
+    if old.name.eq_ignore_ascii_case(&new.name) || (old.sku.is_some() && old.sku == new.sku) {
+        return true;
+    }
+    let theirs = content_set(old.files.iter().map(String::as_str), &old.id);
+    let ours = content_set(new.files.iter().map(String::as_str), &new.id);
+    theirs.is_empty() || theirs.intersection(&ours).count() * 2 >= theirs.len()
 }
 
 /// The plain library package installed that is another version of the one holding `files`
@@ -1547,6 +1566,27 @@ mod tests {
         assert_eq!(s.already_installed, vec!["My Hair".to_string()], "{s:?}");
         assert_eq!(store.list().len(), 1);
         assert_eq!(store.list()[0].id, legacy);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn another_product_with_a_copied_id_leaves_the_installed_one_alone() {
+        let dir = std::env::temp_dir().join(format!("fv installer copied id {}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let manifest = |file: &str| format!(r#"<DAZInstallManifest VERSION="0.1"><GlobalID VALUE="g9"/><File TARGET="Content" ACTION="Install" VALUE="Content/{file}"/></DAZInstallManifest>"#);
+        let m1 = manifest("People/Fig/Dress.duf");
+        let first = zip_with(&dir, "IM00000111-01_Dress", &[("Manifest.dsx", &m1), ("Content/People/Fig/Dress.duf", "{}")]);
+        let store = Store::new(dir.join("assets"));
+        assert_eq!(store.install(std::slice::from_ref(&first), Options::default(), &mut |_| {}).installed.len(), 1);
+        let m2 = manifest("People/Fig/Boots.duf");
+        let second = zip_with(&dir, "IM00000222-01_Boots", &[("Manifest.dsx", &m2), ("Content/People/Fig/Boots.duf", "{}")]);
+        let s = store.install(std::slice::from_ref(&second), Options::default(), &mut |_| {});
+        assert!(s.installed.is_empty() && s.updated.is_empty(), "{s:?}");
+        let lib = store.library();
+        assert!(lib.join("People/Fig/Dress.duf").exists());
+        assert!(!lib.join("People/Fig/Boots.duf").exists());
+        assert_eq!(store.list().len(), 1);
         let _ = fs::remove_dir_all(&dir);
     }
 

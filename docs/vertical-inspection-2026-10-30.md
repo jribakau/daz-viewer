@@ -2,7 +2,7 @@
 
 From reading code only; nothing was run. Severities are the verifiers', after merging duplicates.
 
-Worked through since, each finding marked where it stands, with a tag in its heading: fixed on 2026-10-30, H1, H2, H3, H5, H6, H7, H8, H9, H13, H14, H16, H17, H18, M11, M46 and L29; on 2026-10-31, H4, H10, H11, H15, H12, M1, M2, M9, M13, M14, M15, M18, M19, M20, M21, M26, M27, M28, M30, M31, M32, M33, M35, M37, M38, M39, M40, M41, M42, M43 and M44; partly fixed, M29 and M51. By unit tests unless a finding says otherwise; none has been looked at in the app yet. Every other finding is as first written.
+Worked through since, each finding marked where it stands, with a tag in its heading: fixed on 2026-10-30, H1, H2, H3, H5, H6, H7, H8, H9, H13, H14, H16, H17, H18, M11, M46 and L29; on 2026-10-31, H4, H10, H11, H15, H12, M1, M2, M9, M13, M14, M15, M18, M19, M20, M21, M26, M27, M28, M30, M31, M32, M33, M35, M37, M38, M39, M40, M41, M42, M43, M44, M48, M62 and M64; partly fixed, M29 and M51. By unit tests unless a finding says otherwise; none has been looked at in the app yet. Every other finding is as first written.
 
 ## Verdict
 
@@ -829,14 +829,16 @@ The base is reduced by a weight that depends on view and roughness only, with th
 
 **Fix:** Charge the base by what the lobe returns: 1 - max(sheenColor) * E_sheen(NoV, roughness), from a small baked table, with pick probability a separate choice. Add a lower bound to the furnace test.
 
-### M48. Any archive with an installed package's GlobalID replaces that product, with no check that it is the same product
+### M48. [Done] Any archive with an installed package's GlobalID replaces that product, with no check that it is the same product
 
-- Kind: bug. Status: confirmed. Effort: S. Ids: library-1
+- Kind: bug. Status: fixed 2026-10-31 (app). Effort: S. Ids: library-1
 - Where: src-tauri/src/installer.rs:449 install_dim, :503-505, :544-548 Run::commit; :938-949 same_loose
 
 commit finds the existing package by id alone, and any difference in files counts as an update, so old-only files are deleted. Trigger: a DIM archive with a copied manifest template, a repack, or a hostile file whose GlobalID matches an installed package but which lists different files. The other product's files silently disappear, the banner names only the new one, and it can only come back from its source archive. In the real records 286 of 287 ids are plain GUIDs and no collision is evidenced, so a copied or forged GUID is needed. The sanitised-id collision is effectively unreachable.
 
 **Fix:** Treat a same-id package as an update only when it shares a meaningful share of files or the same SKU or name, as same_loose does. Otherwise fail naming both products or use a derived id. Name the replaced product in Summary.updated and hash the id into the record file name.
+
+**Result:** A DIM package under an installed id replaces it only with the same name or SKU, or sharing half the installed files. Otherwise the install fails, naming both products, and the installed one keeps its files. A legitimate update with a new name, a new SKU and mostly new files is refused too. Summary.updated still doesn't name what was replaced, and the id isn't hashed into the record's file name.
 
 ### M49. The memory check is asked only on /size and priced by the drawn mode, so switching to RTX or resizing in Real-time after RTX can still end the process
 
@@ -957,14 +959,16 @@ Each launch, install or uninstall reads every record, parses the whole 34 MB met
 
 **Fix:** First, derive the index from overrides.files only, which is cheap because withProduct keeps that reference. Then cache per-package results by record stamp, possibly in a Worker (mind structured-clone cost). Longer term, keep items in Rust, send slim cards and fetch on open.
 
-### M62. A dForce settle cannot be cancelled: cancel() only drops the result, and a newer edit waits for the stale run
+### M62. [Done] A dForce settle cannot be cancelled: cancel() only drops the result, and a newer edit waits for the stale run
 
-- Kind: design. Status: confirmed. Effort: S. Ids: live-9
+- Kind: design. Status: fixed 2026-10-31 (renderer 703b8e7). Effort: S. Ids: live-9
 - Where: native/vk_gltf_renderer/figure/dforce/dforce.cpp:150-160, :409, :427, :79-86; figure/dforce/solver.cpp:1575-1588
 
 cancel and poke only bump a generation, and the job runs to its end. A new settle starts only when the old one finishes. Trigger: tweak the pose or a dial, or turn dForce off, during a CPU settle (3.1 s on the doc's 11k-vertex synthetic). Each adjustment pays the rest of a run whose result is thrown away, and the destructors wait on the application thread, so pruning a parked figure stalls the frame. The result is correct in the end, so this is delay rather than wrong output.
 
 **Fix:** Pass an atomic or generation token into the settle and check it once per frame in ClothSim::settle, so a cancelled run ends within one frame's solve.
+
+**Result:** A settle on the pool checks a flag once a frame and ends, so the next one needn't wait. A settle on the GPU, which the app now uses, already drops at once. A destructor's wait on a running job is now at most a frame.
 
 ### M63. Every cold load composes PNGs into %TEMP%/fv-composed: unbounded, uncapped, and not what the docs say
 
@@ -975,14 +979,16 @@ On any first load of a surface with a readable roughness, bump, metal or weight 
 
 **Fix:** Put the output under the texture cache folder, counted and cleared with it, and catch exceptions in the worker. Use the source image where channels can be sampled as they are, keeping composition for what needs it.
 
-### M64. Cold cutouts, makeup, irises and every .tif are BC7-cooked twice, and the user waits for the wasted one
+### M64. [Done] Cold cutouts, makeup, irises and every .tif are BC7-cooked twice, and the user waits for the wasted one
 
-- Kind: design. Status: confirmed. Effort: S. Ids: materials-4
+- Kind: design. Status: fixed 2026-10-31 (renderer 4e74731). Effort: S. Ids: materials-4
 - Where: native/vk_gltf_renderer/src/fv_host_support.cpp:240, :267-269, :275-277, :298-299; src-tauri/src/texcache.rs:541
 
 The eCook fallback cooks unflipped and blocks the load, and the same request is then queued with flip=true, which is a different cache key. Trigger: first load of a surface with a cutout, makeup, iris, recolour or layers, or a non-readable source (.tif, .tga, .bmp). Cold hair loads take at least twice the encode time, cache use doubles with entries nothing reads again unless Original textures is on, and workers are held twice. A .tif bump map also shows inverted relief until the second cook lands.
 
 **Fix:** Pass the build's flip into fallbackTexture and cook with flip=true when the figure is built flipped, so the image lands as final. Then leave it out of uncooked.
+
+**Result:** What only a cook can show (something laid in the image, a .tif) is cooked flipped as the load goes and stays, and isn't queued again, so the load waits once and a .tif's bump isn't inverted meanwhile. The test figure's images are all of that kind, so its test no longer sees a fallback swapped for a cook as it lands: that path has no host test now. Cold load time wasn't measured.
 
 ### M65. Export the whole scene runs entirely on the application thread, freezing the view and tripping the hung-renderer watchdog
 
