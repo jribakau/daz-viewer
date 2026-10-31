@@ -68,6 +68,56 @@ impl CookOptions {
     }
 }
 
+/// An upper layer of a DAZ layered image (`lay_over`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Layer {
+    /// `None`: a flat `color`.
+    pub path: Option<PathBuf>,
+    /// "multiply", "overlay", "screen", "hard_light" or "color_burn"; anything else lies over.
+    pub blend: String,
+    /// How much of it shows, 0 to 1.
+    pub opacity: f32,
+    /// An image whose grey weighs it; past its edge nothing of the layer shows.
+    pub mask: Option<PathBuf>,
+    pub color: [f32; 3],
+    /// The width of the image it was made for, when it may go over a map of another size: it is
+    /// scaled by that share. 0: at its own size.
+    pub canvas: u32,
+}
+
+impl Layer {
+    pub fn file(path: PathBuf) -> Self {
+        Self { path: Some(path), blend: String::new(), opacity: 1.0, mask: None, color: [1.0; 3], canvas: 0 }
+    }
+
+    /// One layer of `ly=`: its source, or `<source>^<blend>^<opacity>^<mask source>^<r,g,b>^<canvas>`
+    /// (no source: a flat colour). None for an empty one. `source` finds a file from its source text.
+    pub fn parse(value: &str, source: impl Fn(&str) -> Result<Option<PathBuf>, (u16, String)>) -> Result<Option<Self>, (u16, String)> {
+        let fields: Vec<&str> = value.split('^').collect();
+        if fields.len() == 1 {
+            return Ok(source(value)?.map(Self::file));
+        }
+        let [file, blend, opacity, mask, color, canvas] = fields[..] else {
+            return Err((400, "ly: a layer has 1 or 6 fields".into()));
+        };
+        let rgb: Vec<f32> = color.split(',').map(|x| x.parse::<f32>()).collect::<Result<_, _>>().map_err(|e| (400, format!("ly: {e}")))?;
+        let color: [f32; 3] = rgb.try_into().map_err(|_| (400, "ly: a colour has 3 numbers".to_string()))?;
+        Ok(Some(Self {
+            path: source(file)?,
+            blend: blend.to_string(),
+            opacity: opacity.parse().map_err(|e| (400, format!("ly: {e}")))?,
+            mask: source(mask)?,
+            color,
+            canvas: canvas.parse().map_err(|e| (400, format!("ly: {e}")))?,
+        }))
+    }
+
+    /// A file laid over by its own alpha: all a layer said before opacities, and its key still.
+    fn is_plain(&self) -> bool {
+        self.path.is_some() && self.blend.is_empty() && self.opacity == 1.0 && self.mask.is_none() && self.canvas == 0
+    }
+}
+
 /// A colour's alpha from another image, and PBRSkin makeup laid over it. Paths are resolved
 /// source files; `None` for a map the material lacks.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -88,9 +138,9 @@ pub struct Compose {
     /// The whole image moved to another colour: a hair's after the makeup and the cutout, a skin
     /// tone (one with a reference) before the makeup, so a lipstick keeps its colour.
     pub recolour: Option<Recolour>,
-    /// A DAZ layered image's upper layers, laid over the source in order by their own alpha
-    /// (Genesis 9's default eyes: the iris over the sclera), before anything else.
-    pub layers: Vec<PathBuf>,
+    /// A DAZ layered image's upper layers, laid over the source in order (Genesis 9's default
+    /// eyes: the iris over the sclera), before anything else.
+    pub layers: Vec<Layer>,
     /// Maps whose grey (`grey`: DAZ's grayscale_mode "average") multiplies the colour channels,
     /// right after the layers: a lobe's weight map times its reflectivity map, each DAZ texture
     /// instance being its value times its map.
@@ -566,7 +616,12 @@ fn entry_key(src: &Path, meta: &fs::Metadata, opts: &CookOptions) -> Result<Stri
         desc += &format!("|bh:{height:.6}");
     }
     for layer in &opts.compose.layers {
-        desc += &format!("|ly:{}", file_desc(layer)?);
+        let file = layer.path.as_deref().map(file_desc).transpose()?.unwrap_or_default();
+        desc += &format!("|ly:{file}");
+        if !layer.is_plain() {
+            let mask = layer.mask.as_deref().map(file_desc).transpose()?.unwrap_or_default();
+            desc += &format!(":{}:{:.5}:{mask}:{:?}:{}", layer.blend, layer.opacity, layer.color, layer.canvas);
+        }
     }
     for m in &opts.compose.multiply {
         desc += &format!("|mul:{}", file_desc(m)?);
@@ -616,20 +671,63 @@ fn grey(p: [u8; 4]) -> u8 {
     ((p[0] as u32 + p[1] as u32 + p[2] as u32 + 1) / 3) as u8
 }
 
-/// `top` over `base` by its alpha (source over), as DAZ composites a layered image's layers: at
-/// its own size from the top left, not stretched (Genesis 9's iris layer is the top half of the
-/// sclera's square).
-fn lay_over(base: &mut image::RgbaImage, top: &image::RgbaImage) {
-    for y in 0..top.height().min(base.height()) {
-        for x in 0..top.width().min(base.width()) {
-            let (t, b) = (top.get_pixel(x, y).0, base.get_pixel_mut(x, y));
-            let a = t[3] as u32;
-            for c in 0..3 {
-                b.0[c] = ((t[c] as u32 * a + b.0[c] as u32 * (255 - a) + 127) / 255) as u8;
+/// A layer's blend of what is under it and its own value, 0 to 1. figure/gltf/export_glb.cpp has
+/// the same.
+fn blend_layer(blend: &str, under: f32, top: f32) -> f32 {
+    match blend {
+        "multiply" => under * top,
+        "screen" => 1.0 - (1.0 - under) * (1.0 - top),
+        "overlay" if under < 0.5 => 2.0 * under * top,
+        "overlay" => 1.0 - 2.0 * (1.0 - under) * (1.0 - top),
+        "hard_light" if top < 0.5 => 2.0 * under * top,
+        "hard_light" => 1.0 - 2.0 * (1.0 - under) * (1.0 - top),
+        "color_burn" if top <= 0.0 => 0.0,
+        "color_burn" => 1.0 - ((1.0 - under) / top).min(1.0),
+        _ => top,
+    }
+}
+
+/// A layer over `base`, as DAZ composites a layered image's layers: each pixel moves from what is
+/// under it toward the blend of the two, by the layer's alpha x its opacity x its mask's grey, in
+/// the image's own values. At its own size from the top left, not stretched (Genesis 9's iris layer
+/// is the top half of the sclera's square), unless it was made for another size than `base`.
+/// figure/gltf/export_glb.cpp composeImage keeps the same.
+fn lay_over(base: &mut image::RgbaImage, layer: &Layer, srgb: bool) -> Result<(), String> {
+    let (base_w, base_h) = base.dimensions();
+    let read = |path: &Path, srgb: bool| -> Result<image::RgbaImage, String> {
+        let img = decode(path)?;
+        Ok(if layer.canvas > 0 && layer.canvas != base_w {
+            let scaled = |n: u32| ((n as u64 * base_w as u64 / layer.canvas as u64) as u32).max(1);
+            resize(&img, scaled(img.width()), scaled(img.height()), srgb)
+        } else {
+            img
+        })
+    };
+    let top = layer.path.as_deref().map(|p| read(p, srgb)).transpose()?;
+    let mask = layer.mask.as_deref().map(|p| read(p, false)).transpose()?;
+    let (w, h) = top.as_ref().or(mask.as_ref()).map_or((base_w, base_h), |i| i.dimensions());
+    for y in 0..h.min(base_h) {
+        for x in 0..w.min(base_w) {
+            let mut m = layer.opacity;
+            let mut tc = layer.color;
+            if let Some(top) = &top {
+                let t = top.get_pixel(x, y).0;
+                m *= t[3] as f32 / 255.0;
+                tc = [t[0] as f32 / 255.0, t[1] as f32 / 255.0, t[2] as f32 / 255.0];
             }
-            b.0[3] = (a + (b.0[3] as u32 * (255 - a) + 127) / 255) as u8;
+            if let Some(mask) = &mask {
+                m *= if x < mask.width() && y < mask.height() { grey(mask.get_pixel(x, y).0) as f32 / 255.0 } else { 0.0 };
+            }
+            let b = base.get_pixel_mut(x, y);
+            for c in 0..3 {
+                let under = b.0[c] as f32 / 255.0;
+                let v = under + (blend_layer(&layer.blend, under, tc[c]) - under) * m;
+                b.0[c] = (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+            }
+            b.0[3] = ((m + b.0[3] as f32 / 255.0 * (1.0 - m)) * 255.0).round() as u8;
         }
     }
+    Ok(())
 }
 
 /// Decodes, resizes, composes, builds mips and BC7-encodes `src` into a KTX2 file.
@@ -637,7 +735,7 @@ pub fn cook(src: &Path, opts: &CookOptions) -> Result<Vec<u8>, String> {
     let mut rgba = decode(src)?;
     // at the source's size, where the layers' own sizes place them
     for layer in &opts.compose.layers {
-        lay_over(&mut rgba, &decode(layer)?);
+        lay_over(&mut rgba, layer, opts.srgb)?;
     }
     let (w, h) = base_size(rgba.width(), rgba.height());
     if (w, h) != rgba.dimensions() {
@@ -2480,7 +2578,7 @@ mod tests {
         // the iris layer, half the height and laid at its own size: opaque on the left, half on the
         // right; nothing below it
         RgbaImage::from_fn(32, 16, |x, _| image::Rgba([40, 120, 60, if x < 16 { 255 } else { 128 }])).save(&iris).unwrap();
-        let opts = CookOptions { srgb: true, compose: Compose { layers: vec![iris.clone()], ..Default::default() }, ..Default::default() };
+        let opts = CookOptions { srgb: true, compose: Compose { layers: vec![Layer::file(iris.clone())], ..Default::default() }, ..Default::default() };
         let ktx = cook(&sclera, &opts).unwrap();
         let mut px = vec![0u32; 32 * 32];
         texture2ddecoder::decode_bc7(&level(&ktx, 0), 32, 32, &mut px).unwrap();
@@ -2494,6 +2592,57 @@ mod tests {
         assert!(near(at(2, 24), [230, 220, 215, 255]), "clear layer: {:?}", at(2, 24));
         let meta = fs::metadata(&sclera).unwrap();
         assert_ne!(entry_key(&sclera, &meta, &opts).unwrap(), entry_key(&sclera, &meta, &CookOptions { srgb: true, ..Default::default() }).unwrap());
+    }
+
+    /// A makeup or a tattoo: how much of a layer shows, how it blends, what its mask lets through,
+    /// a flat colour, and a layer made for a map of another size.
+    #[test]
+    fn lays_layers_by_opacity_blend_and_mask() {
+        let dir = std::env::temp_dir().join("fv texcache layer blends");
+        fs::create_dir_all(&dir).unwrap();
+        let (top, mask) = (dir.join("top.png"), dir.join("mask.png"));
+        RgbaImage::from_pixel(8, 8, image::Rgba([100, 200, 50, 255])).save(&top).unwrap();
+        // white on the left half, black on the right
+        RgbaImage::from_fn(8, 8, |x, _| if x < 4 { image::Rgba([255, 255, 255, 255]) } else { image::Rgba([0, 0, 0, 255]) }).save(&mask).unwrap();
+        let under = || RgbaImage::from_pixel(8, 8, image::Rgba([200, 100, 40, 255]));
+        let near = |a: [u8; 4], b: [u8; 4]| a.iter().zip(b).all(|(x, y)| x.abs_diff(y) <= 1);
+        let lay = |layer: Layer| {
+            let mut base = under();
+            lay_over(&mut base, &layer, true).unwrap();
+            base
+        };
+
+        let half = lay(Layer { opacity: 0.5, ..Layer::file(top.clone()) });
+        assert!(near(half.get_pixel(1, 1).0, [150, 150, 45, 255]), "half shows: {:?}", half.get_pixel(1, 1));
+
+        let none = lay(Layer { opacity: 0.0, ..Layer::file(top.clone()) });
+        assert!(near(none.get_pixel(1, 1).0, [200, 100, 40, 255]), "none shows: {:?}", none.get_pixel(1, 1));
+
+        let multiply = lay(Layer { blend: "multiply".into(), ..Layer::file(top.clone()) });
+        assert!(near(multiply.get_pixel(1, 1).0, [78, 78, 8, 255]), "multiply: {:?}", multiply.get_pixel(1, 1));
+
+        let masked = lay(Layer { mask: Some(mask.clone()), ..Layer::file(top.clone()) });
+        assert!(near(masked.get_pixel(1, 1).0, [100, 200, 50, 255]), "white in the mask: {:?}", masked.get_pixel(1, 1));
+        assert!(near(masked.get_pixel(6, 1).0, [200, 100, 40, 255]), "black in the mask: {:?}", masked.get_pixel(6, 1));
+
+        // a lipstick: no file, its colour where the mask says, by overlay
+        let colour = lay(Layer { path: None, mask: Some(mask.clone()), color: [0.5, 0.25, 1.0], blend: "overlay".into(), ..Layer::file(top.clone()) });
+        assert!(near(colour.get_pixel(1, 1).0, [200, 50, 80, 255]), "a flat colour: {:?}", colour.get_pixel(1, 1));
+        assert!(near(colour.get_pixel(6, 1).0, [200, 100, 40, 255]), "outside its mask: {:?}", colour.get_pixel(6, 1));
+
+        // made for 4 wide, over a map 8 wide: it covers all of it
+        let small = dir.join("small.png");
+        RgbaImage::from_pixel(4, 4, image::Rgba([10, 20, 30, 255])).save(&small).unwrap();
+        let scaled = lay(Layer { canvas: 4, ..Layer::file(small.clone()) });
+        assert!(near(scaled.get_pixel(7, 7).0, [10, 20, 30, 255]), "scaled to its map: {:?}", scaled.get_pixel(7, 7));
+        // made for nothing in particular: at its own size
+        let own = lay(Layer::file(small.clone()));
+        assert!(near(own.get_pixel(7, 7).0, [200, 100, 40, 255]), "at its own size: {:?}", own.get_pixel(7, 7));
+
+        // what it is goes in the key: another opacity is another image
+        let meta = fs::metadata(&top).unwrap();
+        let key = |layer: Layer| entry_key(&top, &meta, &CookOptions { srgb: true, compose: Compose { layers: vec![layer], ..Default::default() }, ..Default::default() }).unwrap();
+        assert_ne!(key(Layer::file(small.clone())), key(Layer { opacity: 0.5, ..Layer::file(small.clone()) }));
     }
 
     /// The RTX export's two-source textures: a cutout map's green as the alpha, and makeup over

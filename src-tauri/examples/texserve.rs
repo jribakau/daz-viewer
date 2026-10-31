@@ -8,7 +8,7 @@
 //! answers the renderer's two requests (`src/texserve.rs`): `&path=1` (the cooked file's path,
 //! cooking it on a miss) and `&path=1&cached=1` (202 while it isn't cooked). The query parsing
 //! mirrors `protocol::cook_options`, which is private to the app; keep the two in step.
-use figure_viewer_lib::texcache::{BumpLayer, Channels, Compose, CookOptions, IrisRecolour, Makeup, Recolour, TexCache};
+use figure_viewer_lib::texcache::{BumpLayer, Channels, Compose, CookOptions, IrisRecolour, Layer, Makeup, Recolour, TexCache};
 use percent_encoding::percent_decode_str;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -96,7 +96,7 @@ impl Roots {
         }
         if let Some(ly) = param("ly") {
             for layer in percent_decode_str(ly).decode_utf8_lossy().split(';') {
-                compose.layers.extend(self.source_param(Some(layer))?);
+                compose.layers.extend(Layer::parse(layer, |source| self.source_param(Some(source)))?);
             }
         }
         if let Some(ir) = param("ir") {

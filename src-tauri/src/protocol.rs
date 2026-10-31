@@ -17,7 +17,7 @@ use percent_encoding::percent_decode_str;
 use tauri::http::{header, Request, Response, StatusCode};
 use tauri::{Manager, Runtime, UriSchemeContext, UriSchemeResponder};
 
-use crate::texcache::{BumpLayer, Channels, Compose, CookOptions, IrisRecolour, Makeup, Recolour, TexCache};
+use crate::texcache::{BumpLayer, Channels, Compose, CookOptions, IrisRecolour, Layer, Makeup, Recolour, TexCache};
 use crate::thumbs::Thumbs;
 
 #[derive(Default)]
@@ -158,8 +158,8 @@ fn source_param(roots: &Roots, value: Option<&str>) -> Result<Option<PathBuf>, H
 /// `mk=<base 1|0>|<color source>|<weight source>|<weight>|<r,g,b tint>|<r,g,b factor>` (PBRSkin
 /// makeup; sources as `<rootId>/<path>`, percent-encoded within the percent-encoded value), and
 /// `ir=<r,g,b | ->|<strength>|<eye|iris>|<cx,cy,r>[;...]|<r,g,b | ->` (an eye map's iris recoloured
-/// and sclera tinted, colours linear; `IrisRecolour::parse`), and `ly=<source>[;<source>...]` (a
-/// layered image's upper layers, laid over the source by their alpha; percent-encoded as a whole),
+/// and sclera tinted, colours linear; `IrisRecolour::parse`), and `ly=<layer>[;<layer>...]` (a
+/// layered image's upper layers, laid over the source; `Layer::parse`; percent-encoded as a whole),
 /// `mul=<source>[;<source>...]` (maps whose grey multiplies the colour: a lobe's weight map times
 /// its reflectivity map; percent-encoded as a whole),
 /// and `rc=<r,g,b>|<strength>[|<reference source>]` (the whole image moved to a colour, linear;
@@ -197,7 +197,7 @@ fn cook_options(roots: &Roots, query: &str) -> Result<CookOptions, HttpError> {
     }
     if let Some(ly) = param("ly") {
         for layer in percent_decode_str(ly).decode_utf8_lossy().split(';') {
-            compose.layers.extend(source_param(roots, Some(layer))?);
+            compose.layers.extend(Layer::parse(layer, |source| source_param(roots, Some(source)))?);
         }
     }
     if let Some(mul) = param("mul") {
