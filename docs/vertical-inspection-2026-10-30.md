@@ -2,7 +2,7 @@
 
 From reading code only; nothing was run. Severities are the verifiers', after merging duplicates.
 
-Worked through since, each finding marked where it stands, with a tag in its heading: fixed on 2026-10-30, H1, H2, H3, H5, H6, H7, H8, H9, H13, H14, H16, H17, H18, M11, M46 and L29; on 2026-10-31, H4, H10 and H11; partly fixed, M29 and M51. By unit tests unless a finding says otherwise; none has been looked at in the app yet. Every other finding is as first written.
+Worked through since, each finding marked where it stands, with a tag in its heading: fixed on 2026-10-30, H1, H2, H3, H5, H6, H7, H8, H9, H13, H14, H16, H17, H18, M11, M46 and L29; on 2026-10-31, H4, H10, H11 and H15; partly fixed, M29 and M51. By unit tests unless a finding says otherwise; none has been looked at in the app yet. Every other finding is as first written.
 
 ## Verdict
 
@@ -298,11 +298,11 @@ app.scenePath is not tied to what the renderer holds. Flow one: with a.fvscene o
 
 **Result:** An undo or redo over an Open, or a renderer stop, lets go of the file; a full recovery takes it back.
 
-### H15. Live dForce gives the solver matrices in the wrong space, so a pose change can collapse the body and pinned cloth to 1/100 size
+### H15. [Done] Live dForce gives the solver matrices in the wrong space, so a pose change can collapse the body and pinned cloth to 1/100 size
 
-- Kind: bug. Status: confirmed. Effort: S. Ids: live-1
+- Kind: bug. Status: fixed 2026-10-31 (renderer e13a7a1). Effort: S. Ids: live-1
 - Where: native/vk_gltf_renderer/figure/dforce/dforce.cpp:382 currentBones, :505 pumpLive; src/fv_host_figure.cpp:139-140
-- Checked by hand: read: the space mismatch holds; the visual result is an estimate
+- Checked by hand: measured. The mismatch reaches the solver on a real figure (scale 0.01000). The collapse shows in a unit rig (y = 3 to 0.03); on Mirel in SITB no garment shrank and the drape simply didn't follow (0.00 cm against 0.69), so the stall and device loss estimated below were not seen. Old code not run on the GPU
 
 The host scales the figure root to metres after binding, and attachSkin cancels that scale, but currentBones returns raw bone matrices still carrying 0.01. Trigger: dForce Live or Live (GPU), then a bone change that moves no mesh that frame, such as a root or hip move with no corrective, a bone without one, or any bone before lazy corrective files land. Bones that move a corrective take the correct rebuild path instead, so that drag debounces to a full settle rather than following. When it fires, kinematic vertices sweep to 0.01x position in one frame, the garment should collapse, and by estimate the collision grid reaches tens of millions of entries, meaning a long stall and on the GPU a risk of device loss. Tests use an unscaled root and never move a bone, and the Done row says it wasn't seen in the app.
 

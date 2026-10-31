@@ -6,18 +6,21 @@ link it), loads a figure, wears an outfit, puts it in a pose, then for each dFor
 (live on the CPU, live on the GPU) turns dForce on, waits for the drape to come to rest and exports
 the figure as a GLB. The GLBs hold the drape baked into the base geometry (the "dforce:<mesh>"
 morph applied), so the per-vertex distance between two exports is the difference between the
-solvers; an export with dForce off gives the drape's own size for scale. Results go to the output
-folder: the GLBs, native.log and compare.json, and a summary is printed.
+solvers; an export with dForce off gives the drape's own size for scale. Then, in each mode, it turns
+a bone that moves no mesh (the hip), which goes to the simulation as a new target rather than building
+it again, waits and exports once more: the drape must have followed, at its size (the exit code says
+so). Given the solver matrices in the wrong space it didn't, and a garment's size alone doesn't show that.
+Results go to the output folder: the GLBs, native.log and compare.json, and a summary is printed.
 
   python -I scripts/dforce-compare.py [--figure rel] [--wear rel ...] [--pose rel] [--modes live,gpu]
                                       [--meshes SKIRT,SHIRT] [--out dir] [--size 640x360]
+                                      [--move hip/rotation/x] [--moveBy 15] [--exe path]
 
 Needs the renderer built (pnpm renderer:build); "gpu" needs it built with FV_DFORCE_GPU=ON (the
 session topic's features.dforceGpu says). Python 3.10, psutil; numpy for the comparison.
 """
 
 import argparse
-import importlib.util
 import json
 import os
 import secrets
@@ -37,11 +40,13 @@ EXE = BIN / "vk_gltf_renderer.exe"
 EXE_COPY = BIN / "vk_gltf_renderer_dforce.exe"
 LIBRARY = REPO / "assets" / "daz"
 
-# the protocol client of the pipeline baseline, by path (its file name is no module name)
-_spec = importlib.util.spec_from_file_location("pipeline_baseline", REPO / "scripts" / "pipeline-baseline.py")
-_baseline = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(_baseline)
-Renderer, free_port, log = _baseline.Renderer, _baseline.free_port, _baseline.log
+# the renderer's protocol client (-I leaves this folder off the path)
+sys.path.insert(0, str(REPO / "scripts"))
+from fv import Renderer, free_port  # noqa: E402
+
+
+def log(*a):
+    print(*a, flush=True)
 
 
 def read_glb(path):
@@ -107,6 +112,9 @@ def main():
     ap.add_argument("--meshes", default="SKIRT,SHIRT", help="mesh names to compare, by substring")
     ap.add_argument("--out", default=None)
     ap.add_argument("--size", default="640x360")
+    ap.add_argument("--exe", type=Path, default=EXE, help="the renderer, a scratch link for instance")
+    ap.add_argument("--move", default="hip/rotation/x", help="the channel moved after each drape: bone/kind/axis")
+    ap.add_argument("--moveBy", type=float, default=15.0, help="how far, in that channel's units")
     args = ap.parse_args()
     wears = args.wear or ["People/Genesis 9/Clothing/Modu8/She Is The Boss/M8 SITB !Full Load.duf"]
     modes = [m for m in args.modes.split(",") if m]
@@ -116,13 +124,15 @@ def main():
     cache_dir = REPO / "output" / "dforce" / "cache"
     cache_dir.mkdir(parents=True, exist_ok=True)
 
-    shutil.copy2(EXE, EXE_COPY)
+    exe = args.exe.resolve()
+    exe_copy = exe.with_name(EXE_COPY.name)
+    shutil.copy2(exe, exe_copy)
     port, token = free_port(), secrets.token_hex(16)
     native_log = open(out / "native.log", "w", encoding="utf-8")
-    proc = subprocess.Popen([str(EXE_COPY), "--headless", "--frames", "0", "--stream", "--streamPort", str(port), "--fvToken", token,
+    proc = subprocess.Popen([str(exe_copy), "--headless", "--frames", "0", "--stream", "--streamPort", str(port), "--fvToken", token,
                              "--size", str(size[0]), str(size[1]), "--cacheDir", str(cache_dir)],
-                            cwd=str(BIN), stdout=native_log, stderr=subprocess.STDOUT)
-    results = {"exe": {"path": str(EXE), "mtime": time.ctime(EXE.stat().st_mtime)}, "pid": proc.pid, "modes": {}}
+                            cwd=str(exe.parent), stdout=native_log, stderr=subprocess.STDOUT)
+    results = {"exe": {"path": str(exe), "mtime": time.ctime(exe.stat().st_mtime)}, "pid": proc.pid, "modes": {}}
     r = Renderer(port, token, None)
     try:
         for _ in range(600):
@@ -175,6 +185,17 @@ def main():
             exports[mode] = export(r, prop, out / f"{mode}.glb")
             results["modes"][mode] = {"settleS": round(settle_s, 2), "topic": d}
             log("mode", mode, f"drape in {settle_s:.1f} s (topic {d})")
+            # a target for the simulation, not a build: what a figure moved with live cloth on does
+            r.cmd("pose.set", {"prop": prop, "values": {args.move: args.moveBy}})
+            time.sleep(1.0)
+            t = time.perf_counter()
+            wait_rest(r, prop)
+            results["modes"][mode]["moveS"] = round(time.perf_counter() - t, 2)
+            exports[f"{mode}Moved"] = export(r, prop, out / f"{mode}-moved.glb")
+            r.cmd("pose.set", {"prop": prop, "values": {args.move: 0.0}})
+            time.sleep(1.0)
+            wait_rest(r, prop)
+            log("mode", mode, f"moved {args.move} by {args.moveBy} and back")
         r.cmd("dforce.enable", {"prop": prop, "on": False})
         try:
             r.cmd("session.shutdown", {}, timeout=10)
@@ -187,7 +208,7 @@ def main():
             proc.kill()
         native_log.close()
         try:
-            EXE_COPY.unlink()
+            exe_copy.unlink()
         except OSError:
             pass
 
@@ -197,11 +218,21 @@ def main():
     names = [n for n in meshes["off"] if any(w in n.upper() for w in wanted)]
     log("meshes compared:", names)
     comparison = {}
+    problems = []
+    followed = {mode: 0.0 for mode in modes}
     for name in names:
         row = {"vertices": int(len(meshes["off"][name]))}
         for mode in modes:
             d = np.linalg.norm(meshes[mode][name] - meshes["off"][name], axis=1)
             row[f"{mode}VsOff"] = {"meanCm": round(float(d.mean()), 3), "p95Cm": round(float(np.percentile(d, 95)), 3), "maxCm": round(float(d.max()), 3)}
+            # the bone moved: the drape's change, and the garment's size against the drape before it
+            still, moved = meshes[mode][name], meshes[f"{mode}Moved"][name]
+            d = np.linalg.norm(moved - still, axis=1)
+            size = float(np.ptp(moved, axis=0).max() / np.ptp(still, axis=0).max())
+            row[f"{mode}Moved"] = {"meanCm": round(float(d.mean()), 3), "p95Cm": round(float(np.percentile(d, 95)), 3), "maxCm": round(float(d.max()), 3), "size": round(size, 3)}
+            followed[mode] = max(followed[mode], float(d.mean()))
+            if not 0.8 < size < 1.25:
+                problems.append(f"{name} in {mode}: {size:.3f} of its size")
         for i, a in enumerate(modes):
             for b in modes[i + 1:]:
                 d = np.linalg.norm(meshes[a][name] - meshes[b][name], axis=1)
@@ -212,6 +243,11 @@ def main():
     (out / "compare.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
     print(json.dumps({"modes": results["modes"], "comparison": comparison}, indent=2))
     print("written to", out)
+    # 0.73 cm on the skirt when it follows, 0.00 when it doesn't (2026-10-31)
+    problems += [f"the drape in {mode} didn't follow the bone: {cm:.3f} cm at most" for mode, cm in followed.items() if cm < 0.1]
+    if problems:
+        print("FAIL:", "; ".join(problems))
+        sys.exit(1)
 
 
 if __name__ == "__main__":
