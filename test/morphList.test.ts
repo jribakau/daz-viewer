@@ -2,7 +2,7 @@
 // them, using real Genesis 9 values.
 
 import { describe, expect, it } from 'vitest'
-import { MORPH_TINY_CM, changed, changedShapeSliders, dialBadge, dialIsWeak, dialLabel, dialReason, dialStrength, listedInBrowse, morphRowKey, morphRows, morphTabs, placeOf, pushRecentMorphs, scrollShift, toggleFavorite, type MorphChannel, type MorphReach, type MorphRow } from '../src/lib/morphList'
+import { MORPH_TINY_CM, changed, changedShapeSliders, dialIsWeak, dialLabel, dialReason, dialStrength, listedInBrowse, morphRowKey, morphRows, morphTabs, placeOf, pushRecentMorphs, scrollShift, toggleFavorite, type MorphChannel, type MorphReach, type MorphRow } from '../src/lib/morphList'
 import { gridWindow } from '../src/components/virtualGrid'
 
 function dial(label: string, path: string, region = '', kind = 'Modifier/Shape', over: Partial<MorphChannel> = {}): MorphChannel {
@@ -145,8 +145,8 @@ describe('morphRows', () => {
     expect(names(morphRows(channels, none, { filter: '', onlyActive: false, tab: 'body' }))).toEqual(['# Overall', 'Proportion Height', '# Legs', 'Proportion Legs Length', '# Feet', 'Proportion Foot Length'])
   })
 
-  it('lists one section when one is picked', () => {
-    expect(names(morphRows(channels, none, { filter: '', onlyActive: false, tab: 'body', section: 'Feet' }))).toEqual(['# Feet', 'Proportion Foot Length'])
+  it('lists one section when one is picked, with no heading to say so again', () => {
+    expect(names(morphRows(channels, none, { filter: '', onlyActive: false, tab: 'body', section: 'Feet' }))).toEqual(['Proportion Foot Length'])
   })
 
   it('looks across every tab for a search, Changed and Favourites, saying where each dial is', () => {
@@ -259,18 +259,6 @@ describe('what a dial can do', () => {
     expect(dialIsWeak(of({ scales: 3 }))).toBe(false)
     expect(dialIsWeak(of({ cm: 3, morphs: 1 }))).toBe(false)
     expect(dialIsWeak(of())).toBe(false)
-  })
-
-  it('gives a faint size to what only moves skin, under 1 cm', () => {
-    expect(dialBadge(of({ cm: 0.3, morphs: 1 }))).toBe('0.3 cm')
-    expect(dialBadge(of({ cm: 0.04, morphs: 1 }))).toBe('<0.1 cm')
-    expect(dialBadge(of({ cm: 0.99, morphs: 1 }))).toBe('1.0 cm')
-    expect(dialBadge(of({ cm: 1, morphs: 1 }))).toBeNull()
-    expect(dialBadge(of({ cm: 0, scales: 1 }))).toBeNull()
-    expect(dialBadge(of({ cm: 0.3, deg: 12 }))).toBeNull()
-    expect(dialBadge(of({ cm: 0.3, bones: 1 }))).toBeNull()
-    expect(dialBadge(of({ cm: 0.3 }, { items: ['Mouth'] }))).toBeNull()
-    expect(dialBadge(of())).toBeNull()
   })
 
   it('says what it does in words', () => {
@@ -394,8 +382,8 @@ describe('expression packs', () => {
     expect(names(morphRows(channels, none, { ...all, expanded: ['Misfit'] }))).toEqual(['# Nose 1', 'Sneer', '# Misfit 3 open', 'Misfit 01', 'Misfit 02', 'Misfit 03'])
   })
 
-  it('show in full when their chip is picked, in a search, and under Changed', () => {
-    expect(names(morphRows(channels, none, { ...all, section: 'Misfit' }))).toEqual(['# Misfit 3', 'Misfit 01', 'Misfit 02', 'Misfit 03'])
+  it('show in full when picked, in a search, and under Changed', () => {
+    expect(names(morphRows(channels, none, { ...all, section: 'Misfit' }))).toEqual(['Misfit 01', 'Misfit 02', 'Misfit 03'])
     expect(names(morphRows(channels, none, { ...all, filter: 'misfit' }))).toEqual(['# Expression · Misfit 3', 'Misfit 01', 'Misfit 02', 'Misfit 03'])
     expect(names(morphRows(channels, none, { ...all, onlyActive: true }))).toEqual(['# Expression · Misfit 1', 'Misfit 02'])
   })

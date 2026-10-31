@@ -2,13 +2,14 @@
   import { tick as updated, untrack } from 'svelte'
   import { app } from '../lib/state/app.svelte'
   import { morphUi } from '../lib/state/morphUi.svelte'
-  import { MORPH_TABS, MORPH_TINY_CM, changed, changedShapeSliders, dialBadge, dialIsWeak, dialLabel, dialReason, listedInBrowse, morphRows, morphTabs, pushRecentMorphs, scrollShift, toggleFavorite, type MorphChannel, type MorphReach, type MorphRow, type MorphShow, type MorphTab } from '../lib/morphList'
+  import { MORPH_TABS, MORPH_TINY_CM, changed, changedShapeSliders, dialIsWeak, dialLabel, dialReason, morphRows, morphTabs, pushRecentMorphs, scrollShift, toggleFavorite, type MorphChannel, type MorphReach, type MorphRow, type MorphTab } from '../lib/morphList'
   import { native } from '../lib/state/native.svelte'
   import { gridWindow } from './virtualGrid'
   import Slider from './Slider.svelte'
   import PanelTarget from './PanelTarget.svelte'
   import { frameBatch } from '../lib/frameBatch'
   import Icon from './ui/Icon.svelte'
+  import Menu, { type MenuEntry } from './ui/Menu.svelte'
 
   // What the list and the sliders talk to: the renderer's morphs topic.
   interface MorphSource {
@@ -104,10 +105,6 @@
       : [],
   )
   const starred = $derived(new Set(app.settings.morphFavorites))
-  const SHOW: [Exclude<MorphShow, 'all'>, string][] = [
-    ['favorites', 'Favourites'],
-    ['recent', 'Recent'],
-  ]
 
   function openTab(id: MorphTab) {
     morphUi.tab = id
@@ -127,10 +124,10 @@
   }
 
   const total = $derived.by(() => {
-    if (!source) return { all: 0, active: 0, hidden: 0 }
+    if (!source) return { all: 0, active: 0 }
     const visible = source.channels.filter((c) => !c.hidden)
     const weightOf = (n: string) => source.weightOf(n)
-    return { all: visible.length, active: visible.filter((c) => changed(c, weightOf)).length, hidden: visible.filter((c) => !listedInBrowse(c, weightOf, held)).length }
+    return { all: visible.length, active: visible.filter((c) => changed(c, weightOf)).length }
   })
 
   let host = $state<HTMLElement>()
@@ -245,6 +242,19 @@
     source?.setMany(new Map(movedSliders.map((name): [string, number] => [name, 0])))
     tick++
   }
+
+  function resetAll() {
+    pending.discard()
+    source?.resetAll()
+    held = new Set()
+    tick++
+  }
+
+  const moreItems = $derived.by((): MenuEntry[] => {
+    const all: MenuEntry = { label: 'Reset all dials', icon: 'reset', disabled: total.active === 0, title: "Every dial back to its default, the character's own shape included: the base figure (Ctrl+Z brings it back)", run: resetAll }
+    if (acrossTabs || tab?.tab !== 'shape') return [all]
+    return [{ label: 'Reset these sliders', icon: 'reset', disabled: movedSliders.length === 0, title: 'These sliders back to 0: the character as it loaded (Ctrl+Z brings them back)', run: resetSliders }, all]
+  })
 </script>
 
 <svelte:window onpointerup={() => (dragging = undefined)} onpointercancel={() => (dragging = undefined)} />
@@ -258,7 +268,12 @@
   {:else}
     <PanelTarget id={native.figure} kinds={['figure']} />
     <div class="section sticky">
-      <input type="search" placeholder="Search {total.all} morphs" bind:value={morphUi.filter} />
+      <div class="line">
+        <input type="search" placeholder="Search {total.all} morphs" bind:value={morphUi.filter} />
+        <Menu items={moreItems} label="More" title="More" variant="ghost icon" align="right">
+          {#snippet trigger()}<Icon name="more" size={15} />{/snippet}
+        </Menu>
+      </div>
       <div class="seg tabs" role="tablist" aria-label="Part of the character">
         {#each tabs as t (t.tab)}
           <button
@@ -271,45 +286,30 @@
           >
         {/each}
       </div>
-      {#if !acrossTabs && tab && tab.sections.length > 1}
-        <div class="chips parts" role="group" aria-label="Within {tab.tab}">
-          <button class:on={!section} aria-pressed={!section} onclick={() => pickSection(null)}>All</button>
-          {#each tab.sections as s (s.section)}
-            <button class:on={section === s.section} aria-pressed={section === s.section} title="{s.count} dials{s.changed ? `, ${s.changed} changed` : ''}{s.hidden ? `, ${s.hidden} more with Show all` : ''}" onclick={() => pickSection(s.section)}
-              >{s.section}{#if s.changed}<span class="dot" aria-hidden="true"></span>{/if}</button
-            >
-          {/each}
-        </div>
-      {/if}
-      <div class="row between views">
-        <div class="chips" role="group" aria-label="Across every tab">
-          <button class:on={morphUi.onlyActive} aria-pressed={morphUi.onlyActive} title="Every dial that isn't at its default, whichever tab it is in" onclick={() => (morphUi.onlyActive = !morphUi.onlyActive)}>Changed <span class="tally">{total.active}</span></button>
-          {#each SHOW as [value, label] (value)}
-            <button class:on={morphUi.show === value} aria-pressed={morphUi.show === value} onclick={() => (morphUi.show = morphUi.show === value ? 'all' : value)}>{label}</button>
-          {/each}
-          {#if !acrossTabs && total.hidden > 0}
+      <div class="line">
+        {#if !acrossTabs && tab && tab.sections.length > 1}
+          <select class="part" aria-label="Part of {tab.tab}" value={section ?? ''} onchange={(e) => pickSection(e.currentTarget.value || null)}>
+            <option value="">All · {tab.count}</option>
+            {#each tab.sections as s (s.section)}
+              <option value={s.section}>{s.changed ? '● ' : ''}{s.section} · {s.count}</option>
+            {/each}
+          </select>
+        {/if}
+        <div class="views" role="group" aria-label="Across every tab">
+          <button class="ghost view" class:on={morphUi.onlyActive} aria-pressed={morphUi.onlyActive} aria-label="Changed: {total.active}" title="Changed: every dial that isn't at its default, whichever tab it is in" onclick={() => (morphUi.onlyActive = !morphUi.onlyActive)}><span class="dot" class:off={total.active === 0} aria-hidden="true"></span><span class="tally">{total.active}</span></button>
+          <button class="ghost view" class:on={morphUi.show === 'favorites'} aria-pressed={morphUi.show === 'favorites'} aria-label="Favourites" title="Favourites" onclick={() => (morphUi.show = morphUi.show === 'favorites' ? 'all' : 'favorites')}><Icon name="star" size={14} /></button>
+          <button class="ghost view" class:on={morphUi.show === 'recent'} aria-pressed={morphUi.show === 'recent'} aria-label="Recent" title="Recent: the dials changed last" onclick={() => (morphUi.show = morphUi.show === 'recent' ? 'all' : 'recent')}><Icon name="clock" size={14} /></button>
+          {#if !acrossTabs && tab && (morphUi.showAll || tab.hidden > 0)}
             <button
+              class="ghost view"
               class:on={morphUi.showAll}
               aria-pressed={morphUi.showAll}
-              title="List the dials that do little or nothing by themselves: under {MORPH_TINY_CM} cm across their range, or only with other dials. Search, Changed, Favourites and Recent always list them"
-              onclick={() => (morphUi.showAll = !morphUi.showAll)}>Show all <span class="tally">{total.hidden}</span></button
+              aria-label="Show all{tab.hidden ? `: ${tab.hidden} more` : ''}"
+              title="Show all: also list the dials that do little or nothing by themselves, under {MORPH_TINY_CM} cm across their range or only with other dials. Search, Changed, Favourites and Recent always list them"
+              onclick={() => (morphUi.showAll = !morphUi.showAll)}><Icon name="eye" size={14} />{#if tab.hidden}<span class="tally">{tab.hidden}</span>{/if}</button
             >
           {/if}
         </div>
-        {#if !acrossTabs && tab?.tab === 'shape'}
-          <button class="ghost reset" disabled={movedSliders.length === 0} title="These sliders back to 0: the character as it loaded (Ctrl+Z brings them back)" onclick={resetSliders}><Icon name="reset" size={13} />Reset sliders</button>
-        {/if}
-        <button
-          class="ghost reset"
-          disabled={total.active === 0}
-          title="Every dial back to its default, the character's own shape included: the base figure (Ctrl+Z brings it back)"
-          onclick={() => {
-            pending.discard()
-            source?.resetAll()
-            held = new Set()
-            tick++
-          }}><Icon name="reset" size={13} />Reset all</button
-        >
       </div>
     </div>
     {#if rows.length === 0}
@@ -335,7 +335,6 @@
               <h3>{row.group}</h3>
             {/if}
           {:else}
-            {@const badge = dialBadge(row.ch)}
             <div class="dial" class:weak={dialIsWeak(row.ch)}>
               <button
                 class="ghost star"
@@ -344,7 +343,6 @@
                 title={starred.has(row.ch.name) ? 'Remove from favourites' : 'Add to favourites'}
                 onclick={() => star(row.ch.name)}><Icon name="star" size={13} fill={starred.has(row.ch.name)} /></button
               >
-              {#if badge}<span class="badge" aria-hidden="true">{badge}</span>{/if}
               <Slider label={dialLabel(row.ch)} title={titleOf(row.ch)} value={row.ch.value} min={row.ch.min} max={row.ch.max} reset={row.ch.rest ?? 0} oninput={(v) => set(row.ch.name, v)} />
             </div>
           {/if}
@@ -356,20 +354,26 @@
 
 <style>
   input[type='search'] {
-    width: 100%;
-    margin-bottom: 6px;
-  }
-
-  .between {
-    justify-content: space-between;
+    flex: 1;
   }
 
   .sticky {
     position: sticky;
     top: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 14px;
+    border-bottom: 1px solid var(--line);
     background: color-mix(in srgb, var(--panel) 94%, transparent);
     backdrop-filter: blur(8px);
     z-index: 2;
+  }
+
+  .line {
+    display: flex;
+    align-items: center;
+    gap: 6px;
   }
 
   /* every row is ROW tall (set inline): the window is arithmetic. A slider's label never wraps (app.css). */
@@ -381,41 +385,76 @@
     justify-content: center;
   }
 
-  /* more tabs than a narrow panel's row holds */
+  /* one row at the panel's usual width; it wraps only if the panel is narrower */
   .tabs {
-    margin-bottom: 6px;
     flex-wrap: wrap;
   }
 
   .tabs > button {
-    padding: 2px 4px;
+    position: relative;
+    padding: 2px 3px;
+    font-size: 11.5px;
     white-space: nowrap;
   }
 
-  /* a product's expressions make long rows of these: they scroll rather than push the sliders away */
-  .parts {
-    margin-bottom: 6px;
-    max-height: 56px;
-    overflow-y: auto;
+  /* in the corner, so a tab's width doesn't change with it */
+  .tabs .dot {
+    position: absolute;
+    top: 3px;
+    right: 1px;
+    width: 4px;
+    height: 4px;
+  }
+
+  .part {
+    flex: 1;
+    font-size: 12px;
   }
 
   .views {
-    gap: 6px;
+    display: flex;
+    align-items: center;
+    gap: 1px;
+    margin-left: auto;
+  }
+
+  .view {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    min-width: 26px;
+    min-height: 26px;
+    padding: 0 4px;
+    color: var(--muted);
+  }
+
+  .view.on,
+  .view.on:hover:not(:disabled) {
+    background: var(--raised);
+    color: var(--text);
+  }
+
+  .view .tally {
+    min-width: 0;
+    padding: 0;
   }
 
   /* something in here is changed */
   .dot {
     display: inline-block;
-    width: 5px;
-    height: 5px;
-    margin-left: 4px;
-    vertical-align: middle;
+    flex: none;
+    width: 6px;
+    height: 6px;
     border-radius: 50%;
     background: var(--accent);
   }
 
+  .dot.off {
+    background: var(--faint);
+  }
+
   .dial {
-    position: relative;
     display: flex;
     align-items: center;
     gap: 2px;
@@ -431,17 +470,7 @@
     opacity: 0.55;
   }
 
-  /* above the slider's track, at its far end, out of the thumb's way: the number's column is 56px and a gap */
-  .badge {
-    position: absolute;
-    top: 0;
-    right: 64px;
-    font-size: 10px;
-    line-height: 10px;
-    color: var(--faint);
-    pointer-events: none;
-  }
-
+  /* a row of stars says nothing until one is on: the rest wait for the pointer, in their place so labels line up */
   .star {
     width: 22px;
     min-height: 22px;
@@ -450,6 +479,13 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    opacity: 0;
+  }
+
+  .dial:hover .star,
+  .star:focus-visible,
+  .star.on {
+    opacity: 1;
   }
 
   .star:hover:not(:disabled) {
@@ -458,12 +494,6 @@
 
   .star.on {
     color: var(--warn);
-  }
-
-  .reset {
-    min-height: 24px;
-    padding: 1px 8px;
-    font-size: 12px;
   }
 
   .vrow h3 {

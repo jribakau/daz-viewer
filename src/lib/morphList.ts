@@ -223,13 +223,6 @@ function cmText(cm: number): string {
   return cm < 0.1 ? '<0.1 cm' : `${cm < 10 ? cm.toFixed(1) : Math.round(cm)} cm`
 }
 
-/** The faint size beside a dial that only moves the skin, and under 1 cm; what else a dial moves has no size here. */
-export function dialBadge(ch: MorphChannel): string | null {
-  const r = ch.reach
-  if (!r || ch.kind === SHAPE_KIND || ch.items?.length || r.deg > 0 || r.bones > 0 || r.cm <= 0 || r.cm >= 1) return null
-  return cmText(r.cm)
-}
-
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
 
 /** What a dial does, in words for its tooltip: the most it does, or why it does so little. Nothing when nobody knows. */
@@ -417,7 +410,8 @@ export function morphRows(channels: readonly MorphChannel[], weightOf: (name: st
     const heading = acrossTabs ? `${tabLabel} · ${g.section}` : g.section
     const foldable = folding && g.pack
     const open = !foldable || (opts.expanded ?? []).includes(g.section)
-    rows.push(foldable ? { kind: 'group', group: heading, count: g.list.length, open } : { kind: 'group', group: heading, count: g.list.length })
+    // one section picked: what's picked says it already
+    if (acrossTabs || !opts.section) rows.push(foldable ? { kind: 'group', group: heading, count: g.list.length, open } : { kind: 'group', group: heading, count: g.list.length })
     g.list.sort((a, b) => a.label.localeCompare(b.label))
     for (const ch of g.list) if (open || !placeOf(ch).pack || changed(ch, weightOf) || opts.held?.has(ch.name)) rows.push({ kind: 'morph', ch })
   }
