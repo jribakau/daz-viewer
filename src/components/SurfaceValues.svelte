@@ -25,8 +25,10 @@
     edit: (values: Record<string, unknown>) => void
     /** The Surface heading's reset, shown when given: what it says and what it does. */
     reset?: { label: string; run: () => void } | null
+    /** A colour edit cooks a texture on some surface it goes to, not only `item`. */
+    colorBaked?: boolean
   }
-  let { item, edit, reset = null }: Props = $props()
+  let { item, edit, reset = null, colorBaked = item.colorBaked ?? false }: Props = $props()
 
   const v = $derived(item.values)
   const edited = (k: string) => item.edited.includes(k)
@@ -47,7 +49,14 @@
       {/each}
     </div>
   {/if}
-  <ColorPicker label="Base color{edited('color') ? ' •' : ''}" value={v.color} oninput={(c) => edit({ color: c })} />
+  <!-- a bake per step of a drag would run for long after it: applied on release, as the eyes' and skin's are -->
+  <ColorPicker
+    label="Base color{edited('color') ? ' •' : ''}"
+    value={v.color}
+    title={colorBaked ? "Baked into the surface's texture: applied when you let go" : undefined}
+    oninput={colorBaked ? undefined : (c) => edit({ color: c })}
+    onchange={colorBaked ? (c) => edit({ color: c }) : undefined}
+  />
   <Slider label="Roughness" value={v.roughness} oninput={(x) => edit({ roughness: x })} />
   <Slider label="Metalness" value={v.metalness} oninput={(x) => edit({ metalness: x })} />
   {#if v.normalStrength !== undefined && v.normalStrength !== null}

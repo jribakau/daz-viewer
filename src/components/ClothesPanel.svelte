@@ -192,7 +192,7 @@
             {#if sub === 'material'}
               <WornItemSection prop={prop} pieces={[garment.key]} worn={worn[garment.key]} {items} surfaces={surfaces} />
               {#key surface}
-                <SurfaceValues item={current} {edit} reset={surfacesEdited ? { label: scoped ? `Reset ${targets.length}` : 'Reset', run: resetSurfaces } : null} />
+                <SurfaceValues item={current} {edit} colorBaked={targets.some((id) => items[id]?.colorBaked)} reset={surfacesEdited ? { label: scoped ? `Reset ${targets.length}` : 'Reset', run: resetSurfaces } : null} />
               {/key}
             {:else}
               {#key surface}

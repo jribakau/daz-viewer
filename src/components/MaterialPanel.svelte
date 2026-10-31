@@ -187,7 +187,7 @@
 
   {#if current}
     {#key picked}
-      <SurfaceValues item={current} {edit} reset={groupEdited ? { label: targets.length > 1 ? `Reset ${targets.length}` : 'Reset', run: reset } : null} />
+      <SurfaceValues item={current} {edit} colorBaked={targets.some((id) => items[id]?.colorBaked)} reset={groupEdited ? { label: targets.length > 1 ? `Reset ${targets.length}` : 'Reset', run: reset } : null} />
 
       {#if current.textures.length}
         <Section title="Textures" id="material.textures" closed count={current.textures.length}>

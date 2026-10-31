@@ -2,7 +2,7 @@
 
 From reading code only; nothing was run. Severities are the verifiers', after merging duplicates.
 
-Worked through since, each finding marked where it stands, with a tag in its heading: fixed on 2026-10-30, H1, H2, H3, H5, H6, H7, H8, H9, H13, H14, H16, H17, H18, M11, M46 and L29; on 2026-10-31, H4 and H10; partly fixed, M29 and M51. By unit tests unless a finding says otherwise; none has been looked at in the app yet. Every other finding is as first written.
+Worked through since, each finding marked where it stands, with a tag in its heading: fixed on 2026-10-30, H1, H2, H3, H5, H6, H7, H8, H9, H13, H14, H16, H17, H18, M11, M46 and L29; on 2026-10-31, H4, H10 and H11; partly fixed, M29 and M51. By unit tests unless a finding says otherwise; none has been looked at in the app yet. Every other finding is as first written.
 
 ## Verdict
 
@@ -254,11 +254,11 @@ An opaque garment with no opacity map is single-sided. Path rays cull its inner 
 
 **Fix:** Make the two ray kinds agree in one place. For DAZ content, lower every surface as double-sided. For single-sided glTF, have shadow rays cull too or document that they don't. Add a test that a BSDF ray and a shadow ray see the same occluder on a single-sided quad.
 
-### H11. Dragging Base color on a surface whose colour is baked starts a texture cook per frame
+### H11. [Done] Dragging Base color on a surface whose colour is baked starts a texture cook per frame
 
-- Kind: bug. Status: confirmed. Effort: M. Ids: materials-2
+- Kind: bug. Status: fixed 2026-10-31 (renderer 95ae66f, app panel). Effort: M. Ids: materials-2
 - Where: src/components/SurfaceValues.svelte:50; native/vk_gltf_renderer/figure/materials/texture_request.cpp:66; src/fv_materials.cpp:635-649, :685-702
-- Checked by hand: partly read: the per-frame oninput holds; the bake key and worker cost not traced
+- Checked by hand: traced: the factor is in the key under makeup, a hair's translucency and a flat cutout; each refresh spawned a thread. All three of the fix done, but one runner per figure rather than per material; a flat cutout no longer bakes its colour, the other two apply on release
 
 The picker sends a value each frame, and on these surfaces the colour is part of the bake's key, so every step is a new cook with an uncapped, uncancellable worker thread. Trigger: drag Base color on a hair card with a translucency map, a PBRSkin surface with Makeup Weight above 0, or a cutout with no base map, worse in 'All N surfaces' scope. The colour lags by seconds and the CPU stays pegged long after release. Each frame can add a cache entry of about 8-20 MB plus a full decoded chain in RAM. Up to 16 server workers are held, so a load started then can reach the 30 s probe timeout. Eyes, tone and makeup colours use onchange for this reason; base colour was missed.
 

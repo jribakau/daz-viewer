@@ -93,6 +93,8 @@ export interface MaterialItem {
   textures: TextureEntry[]
   values: MaterialValues
   edited: string[]
+  /** Its colour is in a bake, so a change to it cooks a texture and applies on release. */
+  colorBaked?: boolean
   translucency?: number
   /** Only on the surfaces of a figure's eyes. */
   eye?: EyeFlags
