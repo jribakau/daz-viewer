@@ -19,7 +19,7 @@
   import Icon from './ui/Icon.svelte'
   import { frameBatch } from '../lib/frameBatch'
   import type { WornItemInfo } from '../lib/native/materials'
-  import { clothStrength, keepShape } from '../lib/wornSurfaces'
+  import { clothStrength, clothSwitch, keepShape, STRAND_VOLUME } from '../lib/wornSurfaces'
 
   interface Props {
     prop: PropInfo
@@ -217,22 +217,7 @@
           </button>
           <span class="name" title={w.item.rel || 'From the scene file'}>{w.item.label}<small class="muted">{w.item.kind}</small></span>
           {#if w.item.cloth?.able}
-            {#if w.item.cloth.on && w.item.cloth.strands}
-              {@const volume = w.item.cloth.volume ?? 0.5}
-              <label class="cloth" title="How much body the hair keeps against gravity: left falls flat to the head, right stands well off it">
-                Volume
-                <input
-                  class="strength"
-                  type="range"
-                  min="0"
-                  max="1"
-                  step="0.05"
-                  value={volume}
-                  style:--fill="{volume * 100}%"
-                  onchange={(e) => native.cmd('wardrobe.cloth', { prop: prop.id, item: w.id, volume: +e.currentTarget.value }).catch(fail)}
-                />
-              </label>
-            {:else if w.item.cloth.on}
+            {#if w.item.cloth.on && !w.item.cloth.strands}
               {@const cloth = w.item.cloth}
               <label class="cloth" title={`Keep shape: left moves as cloth, right follows the body. ${(cloth.loosest ?? 1) > 1 ? 'A quarter along' : 'The left end'} is as its file has it`}>
                 Shape
@@ -248,20 +233,25 @@
                 />
               </label>
             {/if}
-            <label
-              class="cloth"
-              title={w.item.cloth.native
-                ? w.item.cloth.strands
-                  ? 'Let this hair fall under gravity; off keeps it as its file styles it'
-                  : 'Simulate this item as cloth (its file brings the dForce settings); off holds it as it conforms'
-                : "Simulate this item as cloth at DAZ Studio's default dForce settings, as Add dForce Modifier would"}
-            >
-              Cloth
+            <label class="cloth" title={clothSwitch(w.item).title}>
+              {clothSwitch(w.item).label}
               <input type="checkbox" class="switch" checked={w.item.cloth.on} onchange={(e) => native.cmd('wardrobe.cloth', { prop: prop.id, item: w.id, on: e.currentTarget.checked }).catch(fail)} />
             </label>
           {/if}
           <button class="ghost icon off" onclick={() => takeOff(w.id)} title="Take off" aria-label="Take off {w.item.label}"><Icon name="close" size={13} /></button>
         </li>
+        {#if w.item.visible && w.item.cloth?.on && w.item.cloth.strands}
+          <li class="volume">
+            <Slider
+              label="Volume"
+              title="How much body the hair keeps against gravity: 0 falls flat to the head, 1 stands well off it"
+              value={w.item.cloth.volume ?? STRAND_VOLUME}
+              step={0.05}
+              reset={STRAND_VOLUME}
+              onchange={(volume) => native.cmd('wardrobe.cloth', { prop: prop.id, item: w.id, volume }).catch(fail)}
+            />
+          </li>
+        {/if}
       {/each}
     </ul>
     {#if collision}
@@ -433,6 +423,15 @@
 
   .worn .strength {
     width: 56px;
+  }
+
+  .worn li.volume {
+    display: block;
+    padding: 0 26px 6px 28px;
+  }
+
+  .worn li.volume:hover {
+    background: none;
   }
 
   .field .icon {

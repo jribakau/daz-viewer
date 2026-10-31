@@ -13,6 +13,23 @@ import type { MaterialItem, WornItemInfo } from './native/materials'
 const KEEP_FILE = 0.25
 const KEEP_TIGHTEST = 0.3
 
+/** A strand hair's Volume until it is moved: the renderer's dson::kStrandVolume. */
+export const STRAND_VOLUME = 0.5
+
+/** What an item's dForce switch is called and says it does: hair falls, it isn't cloth. */
+export function clothSwitch(item: { kind?: string; cloth?: { native: boolean; strands?: boolean } }): { label: string; title: string } {
+  const native = item.cloth?.native ?? false
+  if (item.cloth?.strands || isHair(item))
+    return {
+      label: 'Gravity',
+      title: native ? 'Let this hair fall under gravity; off keeps it as its file styles it' : "Let this hair fall under gravity, at DAZ Studio's default dForce settings; off keeps it as it conforms",
+    }
+  return {
+    label: 'Cloth',
+    title: native ? 'Simulate this item as cloth (its file brings the dForce settings); off holds it as it conforms' : "Simulate this item as cloth at DAZ Studio's default dForce settings, as Add dForce Modifier would",
+  }
+}
+
 /** The Keep shape slider, 0 moves as cloth to 1 follows the body, for a dynamics strength. */
 export function keepShape(cloth: { strength: number; loosest?: number }): number {
   const loosest = cloth.loosest ?? 1

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { clothStrength, colorChoices, hairSets, irayCandidates, isHair, itemSurfaces, keepShape, surfaceGroups, tintTargets } from '../src/lib/wornSurfaces'
+import { clothStrength, clothSwitch, colorChoices, hairSets, irayCandidates, isHair, itemSurfaces, keepShape, surfaceGroups, tintTargets } from '../src/lib/wornSurfaces'
 import type { MaterialItem } from '../src/lib/native/materials'
 import type { Item, Product, RelHit, Variant } from '../src/lib/libraryProducts'
 import type { Fit } from '../src/lib/libraryFigures'
@@ -128,5 +128,16 @@ describe('worn surfaces', () => {
     ])
     expect(irayCandidates(item, product, 2)).toHaveLength(2)
     expect(irayCandidates(undefined, undefined)).toEqual([])
+  })
+})
+
+describe('the dForce switch', () => {
+  it('is Gravity on hair and Cloth on anything else', () => {
+    expect(clothSwitch({ kind: 'Hair', cloth: { native: true, strands: true } }).label).toBe('Gravity')
+    expect(clothSwitch({ kind: 'Hair', cloth: { native: false } }).label).toBe('Gravity')
+    // a strand hair the library files under something else is still hair
+    expect(clothSwitch({ kind: 'Clothing', cloth: { native: true, strands: true } }).label).toBe('Gravity')
+    expect(clothSwitch({ kind: 'Clothing', cloth: { native: true } }).label).toBe('Cloth')
+    expect(clothSwitch({ kind: 'Clothing', cloth: { native: false } }).title).toContain('default dForce settings')
   })
 })
