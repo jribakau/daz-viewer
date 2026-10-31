@@ -2,7 +2,7 @@
 // them, using real Genesis 9 values.
 
 import { describe, expect, it } from 'vitest'
-import { dialLabel, morphRows, morphTabs, placeOf, pushRecentMorphs, toggleFavorite, type MorphChannel } from '../src/lib/morphList'
+import { changedShapeSliders, dialLabel, morphRows, morphTabs, placeOf, pushRecentMorphs, toggleFavorite, type MorphChannel } from '../src/lib/morphList'
 import { gridWindow } from '../src/components/virtualGrid'
 
 function dial(label: string, path: string, region = '', kind = 'Modifier/Shape', over: Partial<MorphChannel> = {}): MorphChannel {
@@ -10,6 +10,24 @@ function dial(label: string, path: string, region = '', kind = 'Modifier/Shape',
 }
 
 const none = () => 0
+
+describe('general body sliders', () => {
+  const slider = (label: string, region: string, over: Partial<MorphChannel> = {}) => dial(label, '', region, 'Modifier/FvShape', { min: -1, max: 1, ...over })
+
+  it('have a tab of their own, first, sorted by the part of the body', () => {
+    expect(placeOf(slider('Height', 'Actor'))).toEqual({ tab: 'shape', section: 'Overall' })
+    expect(placeOf(slider('Waist', 'Waist'))).toEqual({ tab: 'shape', section: 'Torso' })
+    expect(placeOf(slider('Thighs', 'Legs'))).toEqual({ tab: 'shape', section: 'Legs' })
+    const tabs = morphTabs([dial('Proportion Height', '/Full Body/Base', 'Actor'), slider('Thighs', 'Legs'), slider('Height', 'Actor')], none)
+    expect(tabs.map((t) => t.tab)).toEqual(['shape', 'body'])
+    expect(tabs[0].sections.map((s) => s.section)).toEqual(['Overall', 'Legs'])
+  })
+
+  it('say which of them have moved, and nothing else does', () => {
+    const channels = [slider('Waist', 'Waist', { value: -0.5 }), slider('Thighs', 'Legs'), dial('Proportion Height', '/Full Body/Base', 'Actor', 'Modifier/Shape', { value: 1 })]
+    expect(changedShapeSliders(channels)).toEqual(['Waist'])
+  })
+})
 
 describe('placeOf', () => {
   it('finds a whole character, its head and its body, whichever folder they are in', () => {

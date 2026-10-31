@@ -69,6 +69,9 @@ Opening a figure or model adds it to the scene; nothing is replaced. **File › 
   cone, an arrow) that can be clicked; **View › Helpers** hides the markers.
 - **Per-prop panels**: Morphs, Pose and Material edit the selected prop, or the only one there is, and
   name it when the scene has several. Clothing and hair from the Library go on the selected figure.
+- **Body sliders**: the Morphs panel's Shape tab has general sliders from -1 to +1, 0 being the
+  character as loaded. Waist and Thighs work on Genesis 8 and 9 from the figure's own skin and bones;
+  Height drives the figure's Proportion Height dial, where it has one.
 - **Cameras**: the viewport has a free **Perspective** view and can look through any camera prop,
   from the menu over the viewport, the View tab or the camera's own button; 0 cycles through the
   cameras and Numpad 5 goes back to the free view. Orbiting, panning and zooming through a camera

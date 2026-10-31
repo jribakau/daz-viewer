@@ -2,7 +2,7 @@
   import { untrack } from 'svelte'
   import { app } from '../lib/state/app.svelte'
   import { morphUi } from '../lib/state/morphUi.svelte'
-  import { MORPH_TABS, dialLabel, morphRows, morphTabs, pushRecentMorphs, toggleFavorite, type MorphChannel, type MorphShow, type MorphTab } from '../lib/morphList'
+  import { MORPH_TABS, changedShapeSliders, dialLabel, morphRows, morphTabs, pushRecentMorphs, toggleFavorite, type MorphChannel, type MorphShow, type MorphTab } from '../lib/morphList'
   import { native } from '../lib/state/native.svelte'
   import { gridWindow } from './virtualGrid'
   import Slider from './Slider.svelte'
@@ -188,6 +188,15 @@
   function set(name: string, v: number) {
     pending.push(name, v)
   }
+
+  const movedSliders = $derived(source ? changedShapeSliders(source.channels) : [])
+
+  // the sliders alone: unlike Reset all, this leaves the character's own dials
+  function resetSliders() {
+    pending.discard()
+    source?.setMany(new Map(movedSliders.map((name): [string, number] => [name, 0])))
+    tick++
+  }
 </script>
 
 <div bind:this={host}>
@@ -229,6 +238,9 @@
             <button class:on={morphUi.show === value} aria-pressed={morphUi.show === value} onclick={() => (morphUi.show = morphUi.show === value ? 'all' : value)}>{label}</button>
           {/each}
         </div>
+        {#if !acrossTabs && tab?.tab === 'shape'}
+          <button class="ghost reset" disabled={movedSliders.length === 0} title="These sliders back to 0: the character as it loaded (Ctrl+Z brings them back)" onclick={resetSliders}><Icon name="reset" size={13} />Reset sliders</button>
+        {/if}
         <button
           class="ghost reset"
           disabled={total.active === 0}
@@ -300,8 +312,10 @@
     justify-content: center;
   }
 
+  /* more tabs than a narrow panel's row holds */
   .tabs {
     margin-bottom: 6px;
+    flex-wrap: wrap;
   }
 
   .tabs > button {

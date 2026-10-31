@@ -8,7 +8,7 @@ export const morphUi = $state({
   onlyActive: false,
   scroll: 0,
   show: 'all' as MorphShow,
-  tab: 'body' as MorphTab,
+  tab: 'shape' as MorphTab,
   /** The section picked in each tab; none is all of them. */
   sections: {} as Partial<Record<MorphTab, string>>,
 })

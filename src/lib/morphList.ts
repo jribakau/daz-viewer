@@ -21,9 +21,13 @@ export interface MorphChannel {
   kind?: string
 }
 
-export type MorphTab = 'character' | 'body' | 'face' | 'expression' | 'pose' | 'fit' | 'other'
+export type MorphTab = 'shape' | 'character' | 'body' | 'face' | 'expression' | 'pose' | 'fit' | 'other'
+
+/** What the renderer's general body sliders say they are (figure/morph/shape_sliders.hpp). */
+const SHAPE_KIND = 'Modifier/FvShape'
 
 export const MORPH_TABS: { id: MorphTab; label: string; title: string }[] = [
+  { id: 'shape', label: 'Shape', title: 'General body sliders, -1 to +1 from the character as loaded' },
   { id: 'character', label: 'Character', title: 'Whole characters to blend, and their heads and bodies on their own' },
   { id: 'body', label: 'Body', title: 'Size and proportions, by body part' },
   { id: 'face', label: 'Face', title: 'The shape of the face, by feature' },
@@ -41,6 +45,7 @@ export interface MorphPlace {
 
 /** Sections in the order they read best; a section not named here (a product's) follows, A to Z. */
 const SECTION_ORDER: Partial<Record<MorphTab, string[]>> = {
+  shape: ['Overall', 'Head & neck', 'Chest', 'Torso', 'Arms', 'Hands', 'Legs', 'Feet'],
   character: ['Whole character', 'Head only', 'Body only', 'Details'],
   body: ['Overall', 'Head & neck', 'Chest', 'Torso', 'Arms', 'Hands', 'Legs', 'Feet'],
   face: ['Overall', 'Eyes', 'Eyelashes', 'Brow', 'Nose', 'Mouth & lips', 'Cheeks & jaw', 'Ears'],
@@ -87,6 +92,8 @@ function place(ch: MorphChannel): MorphPlace {
   const lowerPath = path.toLowerCase()
   const label = ch.label.toLowerCase().replace(/_+/g, ' ')
   const region = ch.region ?? ''
+
+  if (ch.kind === SHAPE_KIND) return { tab: 'shape', section: BODY_REGION[region] ?? 'Overall' }
 
   // a worn item's own dials, or a dial its file hasn't described (yet)
   if (!path && !region && !ch.kind) return /@/.test(ch.name) ? { tab: 'fit', section: ch.group } : { tab: 'other', section: ch.group }
@@ -151,6 +158,11 @@ export function placeOf(ch: MorphChannel): MorphPlace {
   let p = places.get(key)
   if (!p) places.set(key, (p = place(ch)))
   return p
+}
+
+/** The general body sliders moved from where the character loaded, by name. */
+export function changedShapeSliders(channels: readonly MorphChannel[]): string[] {
+  return channels.filter((c) => c.kind === SHAPE_KIND && c.value !== 0).map((c) => c.name)
 }
 
 /** A dial's label as a row shows it: "Proportion" says nothing on the Body tab, and a maker's underscores nothing anywhere. */
