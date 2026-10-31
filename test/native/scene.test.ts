@@ -109,7 +109,6 @@ describe('openScene', () => {
     expect(restore).toBeGreaterThan(-1)
     expect(fake.sent[restore].args.prop).toBe('n:figure')
     expect(restore).toBeLessThan(names.indexOf('scene.order'))
-    expect(restore).toBeLessThan(names.indexOf('prop.set'))
     expect(names.filter((n) => n === 'scene.restore')).toHaveLength(1)
   })
 
@@ -135,13 +134,13 @@ describe('openScene', () => {
   it("asks the figure's load to read its worn files, each once", async () => {
     await applyNativeScene({ version: 2, props: [figure] } as unknown as SceneFile)
     const add = fake.sent.find((c) => c.name === 'prop.add')!
-    expect(add.args).toEqual({ rel: 'People/Genesis 9/Characters/Leyla 9.duf', prefetch: ['People/Outfit/Outfit.duf', 'People/Hair/Hair.duf'] })
+    expect(add.args).toMatchObject({ rel: 'People/Genesis 9/Characters/Leyla 9.duf', prefetch: ['People/Outfit/Outfit.duf', 'People/Hair/Hair.duf'] })
   })
 
   it('sends no prefetch for a figure that wears nothing', async () => {
     const bare = { ...figure, figure: { ...figure.figure!, worn: [] } } as SceneProp
     await applyNativeScene({ version: 2, props: [bare] } as unknown as SceneFile)
-    expect(fake.sent.find((c) => c.name === 'prop.add')!.args).toEqual({ rel: 'People/Genesis 9/Characters/Leyla 9.duf' })
+    expect(fake.sent.find((c) => c.name === 'prop.add')!.args).not.toHaveProperty('prefetch')
   })
 
   it("is one step of the renderer's history, the lighting set in it included", async () => {
@@ -163,10 +162,53 @@ describe('openScene', () => {
     const hat = { ...camera('p:3'), parent: 'p:2', bone: 'head' } as SceneProp
     await applyNativeScene({ version: 2, props: [figure, hat] } as unknown as SceneFile)
     const sets = fake.sent.filter((c) => c.name === 'prop.set' && c.args.prop === 'n:p:3').map((c) => c.args)
-    expect(sets[0]).toMatchObject({ parent: 'n:figure' })
-    expect(sets[0]).not.toHaveProperty('bone')
+    expect(sets[0]).toEqual({ prop: 'n:p:3', parent: 'n:figure' })
     expect(sets[1]).toEqual({ prop: 'n:p:3', bone: 'head' })
     expect(sets[2]).toHaveProperty('transform')
+  })
+
+  it('sets the mode, the look and the view before anything is loaded, and keeps that view', async () => {
+    const free = { position: [0, 1, 3], target: [0, 1, 0], lens: { focalLength: 50 } }
+    fake.native.setMode.mockImplementationOnce(async () => void fake.sent.push({ name: 'render.mode', args: {} }))
+    fake.app.setLighting.mockImplementationOnce(() => void fake.sent.push({ name: 'lighting', args: {} }))
+    await applyNativeScene({ version: 2, props: [figure], lighting: {}, view: { free, active: null }, render: { mode: 'rtx' } } as unknown as SceneFile)
+    const names = fake.sent.map((c) => c.name)
+    expect(fake.sent.find((c) => c.name === 'scene.clear')!.args).toEqual({ keepView: true })
+    expect(names.indexOf('scene.clear')).toBeLessThan(names.indexOf('render.mode'))
+    for (const first of ['render.mode', 'lighting', 'camera.goto']) expect(names.indexOf(first)).toBeLessThan(names.indexOf('prop.add'))
+  })
+
+  it('leaves a file with no view to be framed', async () => {
+    await applyNativeScene({ version: 2, props: [figure] } as unknown as SceneFile)
+    expect(fake.sent.find((c) => c.name === 'scene.clear')!.args).toEqual({})
+  })
+
+  it('looks through a saved camera without waiting for the figures', async () => {
+    let loaded!: () => void
+    fake.native.waitJob.mockImplementation(async () => {
+      await new Promise<void>((resolve) => (loaded = resolve))
+      return { state: 'done', prop: 'n:figure' }
+    })
+    const free = { position: [0, 1, 3], target: [0, 1, 0], lens: { focalLength: 50 } }
+    const opening = applyNativeScene({ version: 2, props: [figure, camera('p:1')], view: { free, active: 'p:1' } } as unknown as SceneFile)
+    await vi.waitFor(() => expect(fake.sent.find((c) => c.name === 'view.use' && c.args.camera === 'n:p:1')).toBeTruthy())
+    await vi.waitFor(() => expect(loaded).toBeTruthy())
+    fake.native.waitJob.mockImplementation(async () => ({ state: 'done' }))
+    loaded()
+    await opening
+  })
+
+  it('makes a prop where the file has it, with one command, unless it rides on another', async () => {
+    const hat = { ...camera('p:3'), parent: 'p:2', name: 'Hat', visible: false } as SceneProp
+    await applyNativeScene({ version: 2, props: [figure, camera('p:1'), hat] } as unknown as SceneFile)
+    const adds = fake.sent.filter((c) => c.name === 'prop.add').map((c) => c.args.place as Record<string, unknown>)
+    const placeOf = (name: string) => adds.find((a) => a.name === name)!
+    expect(placeOf('Leyla 9')).toMatchObject({ visible: true, transform: { t: [0, 0, 0] } })
+    expect(placeOf('p:1')).toHaveProperty('transform')
+    expect(placeOf('Hat')).toMatchObject({ visible: false })
+    expect(placeOf('Hat')).not.toHaveProperty('transform')
+    const sets = fake.sent.filter((c) => c.name === 'prop.set')
+    expect(sets.every((c) => c.args.prop === 'n:Hat')).toBe(true)
   })
 
   it('ends the step when opening fails', async () => {

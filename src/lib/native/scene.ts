@@ -194,12 +194,39 @@ async function openScene(scene: SceneFile, times?: OpenTimes): Promise<string[]>
   app.updateSettings({ subdivision: scene.subdivision ?? app.settings.subdivision })
   await native.applySettings()
   times?.mark('settings')
-  await native.cmd('scene.clear')
+  // (a saved view stays: the first thing to come isn't framed)
+  await native.cmd('scene.clear', scene.view ? { keepView: true } : {})
   times?.mark('clear')
+  const problems: string[] = []
+
+  // the look and the view first, so what comes shows as the file has it from its first frame. The mode
+  // first of all: a figure asks for its textures by it, and would be lowered again for another
+  await native.setMode(scene.render?.mode === 'rtx' ? 'rtx' : 'raster').catch((e) => problems.push(`The render mode: ${(e as Error).message ?? e}`))
+  times?.mark('render mode')
+  if (scene.lighting) {
+    const { hdri, envName: _envName, ...rest } = scene.lighting
+    app.updateSettings({ hdri: hdri ?? null })
+    app.setLighting(rest)
+  }
+  if (scene.raster) {
+    const { shadows, ground, shadowSize, contactHardening, toneMap, exposure } = scene.raster
+    app.setRaster(Object.fromEntries(Object.entries({ shadows, ground, shadowSize, contactHardening, toneMap, exposure }).filter(([, v]) => v !== undefined)))
+  }
+  if (scene.view) {
+    const free = scene.view.free
+    try {
+      await native.cmd('view.use', { camera: null })
+      // a file from before aperture blades: a round aperture, not the one the app has now
+      app.setCamera({ ...free.lens, blades: free.lens.blades ?? 0, bladeRotation: free.lens.bladeRotation ?? 0 }, { free: true })
+      await native.cmd('camera.goto', { position: free.position, target: free.target, up: free.up ?? [0, 1, 0], focalLength: free.lens.focalLength })
+    } catch (e) {
+      problems.push(`The view: ${(e as Error).message ?? e}`)
+    }
+  }
+  times?.mark('free view')
 
   // everything loads at once; the file's ids map to the new ones as each arrives
   const ids = new Map<string, string>()
-  const problems: string[] = []
   const restoreProblems: string[] = []  // the renderer gave notice of these
   // each prop's restore goes as soon as it is in: a figure's worn items take seconds, and need
   // neither its parent nor where it stands
@@ -221,38 +248,54 @@ async function openScene(scene: SceneFile, times?: OpenTimes): Promise<string[]>
       problems.push(`${p.name}: ${(e as Error).message ?? e}`)
     }
   }
-  await Promise.all(
-    scene.props.map(async (p) => {
-      try {
-        let answer: { job?: unknown; prop?: string }
-        if (p.kind === 'figure' || p.kind === 'model') {
-          const s = p.source!
-          // a figure's worn files are read from the start of its load (a renderer from before
-          // `prefetch` ignores it)
-          const prefetch = [...new Set(p.figure?.worn.map((w) => w.rel) ?? [])]
-          answer = await native.cmd('prop.add', s.rel && p.kind === 'figure' ? { rel: s.rel, ...(prefetch.length ? { prefetch } : {}) } : { path: s.path ?? s.rel })
-        } else answer = await native.cmd('prop.add', { kind: p.kind, name: p.name, ...(p.light ? { type: p.light.type } : {}) })
-        const id = await loadedProp(answer)
-        if (p.kind === 'figure' || p.kind === 'model') times?.mark(`added ${p.name}`)
-        ids.set(p.id, id)
-        restores.push(restore(p, id))
-      } catch (e) {
-        problems.push(`${p.name}: ${(e as Error).message ?? e}`)
-      }
-    }),
-  )
+  const standing = (p: SceneProp) => {
+    const t = p.transform
+    // the rotation itself; the degrees only say how the panel showed it
+    return { transform: { t: t.t, r: t.r, ...(t.e ? { e: t.e } : {}), s: t.s } }
+  }
+  // each prop is made as the file has it. Where one that rides on another stands is relative to that
+  // one, which may not be here yet: it comes with its parent, below
+  const add = async (p: SceneProp) => {
+    try {
+      const place = { name: p.name, visible: p.visible, ...(p.camera ? { camera: p.camera } : {}), ...(p.light ? { light: p.light } : {}), ...(p.parent ? {} : standing(p)) }
+      let answer: { job?: unknown; prop?: string }
+      if (p.kind === 'figure' || p.kind === 'model') {
+        const s = p.source!
+        // a figure's worn files are read from the start of its load
+        const prefetch = [...new Set(p.figure?.worn.map((w) => w.rel) ?? [])]
+        answer = await native.cmd('prop.add', s.rel && p.kind === 'figure' ? { rel: s.rel, place, ...(prefetch.length ? { prefetch } : {}) } : { path: s.path ?? s.rel, place })
+      } else answer = await native.cmd('prop.add', { kind: p.kind, name: p.name, place, ...(p.light ? { type: p.light.type } : {}) })
+      const id = await loadedProp(answer)
+      if (p.kind === 'figure' || p.kind === 'model') times?.mark(`added ${p.name}`)
+      ids.set(p.id, id)
+      restores.push(restore(p, id))
+    } catch (e) {
+      problems.push(`${p.name}: ${(e as Error).message ?? e}`)
+    }
+  }
+  const loads = (p: SceneProp) => p.kind === 'figure' || p.kind === 'model'
+  const made = Promise.all(scene.props.filter((p) => !loads(p)).map(add))
+  const loaded = Promise.all(scene.props.filter(loads).map(add))
+  // a camera is there at once: looking through it needn't wait for the figures
+  await made
+  if (scene.view?.active) {
+    const active = ids.get(scene.view.active)
+    if (active) await native.cmd('view.use', { camera: active }).catch((e) => problems.push(`The view: ${(e as Error).message ?? e}`))
+  }
+  times?.mark('view')
+  await loaded
   times?.mark('all added')
-  // what each rides on (a figure's bone too) and the order the file has them in, then where each
-  // stands. The parent goes first: a new parent keeps the prop where it is in the world, so the file's
-  // transform, relative to the parent, has to come after it.
+  // what each rides on (a figure's bone too), then where it stands, in that order: a new parent keeps
+  // the prop where it is in the world, so the file's transform, relative to the parent, has to come after it
   for (const p of scene.props) {
     const id = ids.get(p.id)
-    if (!id) continue
+    if (!id || !p.parent) continue
     try {
-      const parent = p.parent ? (ids.get(p.parent) ?? null) : null
-      await native.cmd('prop.set', { prop: id, name: p.name, visible: p.visible, parent })
+      const parent = ids.get(p.parent) ?? null
+      await native.cmd('prop.set', { prop: id, parent })
       // on its own: a bone the figure hasn't leaves the prop on the figure, the rest set
       if (parent && p.bone) await native.cmd('prop.set', { prop: id, bone: p.bone })
+      await native.cmd('prop.set', { prop: id, ...standing(p) })
     } catch (e) {
       problems.push(`${p.name}: ${(e as Error).message ?? e}`)
     }
@@ -265,50 +308,7 @@ async function openScene(scene: SceneFile, times?: OpenTimes): Promise<string[]>
   } catch {
     for (const [i, id] of order.entries()) await native.cmd('prop.set', { prop: id, order: i }).catch(() => {})
   }
-  for (const p of scene.props) {
-    const id = ids.get(p.id)
-    if (!id) continue
-    const t = p.transform
-    try {
-      await native.cmd('prop.set', {
-        prop: id,
-        // the rotation itself; the degrees only say how the panel showed it
-        transform: { t: t.t, r: t.r, ...(t.e ? { e: t.e } : {}), s: t.s },
-        ...(p.camera ? { camera: p.camera } : {}),
-        ...(p.light ? { light: p.light } : {}),
-      })
-    } catch (e) {
-      problems.push(`${p.name}: ${(e as Error).message ?? e}`)
-    }
-  }
   times?.mark('placed')
-
-  // the look and the view need no figure: they go while the worn items are still being made, not after
-  if (scene.lighting) {
-    const { hdri, envName: _envName, ...rest } = scene.lighting
-    app.updateSettings({ hdri: hdri ?? null })
-    app.setLighting(rest)
-  }
-  if (scene.raster) {
-    const { shadows, ground, shadowSize, contactHardening, toneMap, exposure } = scene.raster
-    app.setRaster(Object.fromEntries(Object.entries({ shadows, ground, shadowSize, contactHardening, toneMap, exposure }).filter(([, v]) => v !== undefined)))
-  }
-  if (scene.view) {
-    const free = scene.view.free
-    try {
-      await native.cmd('view.use', { camera: null })
-      // a file from before aperture blades: a round aperture, not the one the app has now
-      app.setCamera({ ...free.lens, blades: free.lens.blades ?? 0, bladeRotation: free.lens.bladeRotation ?? 0 }, { free: true })
-      await native.cmd('camera.goto', { position: free.position, target: free.target, up: free.up ?? [0, 1, 0], focalLength: free.lens.focalLength })
-      const active = scene.view.active ? ids.get(scene.view.active) : undefined
-      if (active) await native.cmd('view.use', { camera: active })
-    } catch (e) {
-      problems.push(`The view: ${(e as Error).message ?? e}`)
-    }
-  }
-  times?.mark('view')
-  await native.setMode(scene.render?.mode === 'rtx' ? 'rtx' : 'raster').catch((e) => problems.push(`The render mode: ${(e as Error).message ?? e}`))
-  times?.mark('render mode')
   await Promise.all(restores)
   times?.mark('all restored')
   for (const p of problems.slice(0, 5)) app.notify(p, 'warn', 9000)
