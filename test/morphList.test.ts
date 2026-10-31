@@ -2,7 +2,7 @@
 // them, using real Genesis 9 values.
 
 import { describe, expect, it } from 'vitest'
-import { changedShapeSliders, dialLabel, morphRows, morphTabs, placeOf, pushRecentMorphs, toggleFavorite, type MorphChannel } from '../src/lib/morphList'
+import { MORPH_TINY_CM, changed, changedShapeSliders, dialBadge, dialIsWeak, dialLabel, dialReason, dialStrength, listedInBrowse, morphRows, morphTabs, placeOf, pushRecentMorphs, toggleFavorite, type MorphChannel, type MorphReach } from '../src/lib/morphList'
 import { gridWindow } from '../src/components/virtualGrid'
 
 function dial(label: string, path: string, region = '', kind = 'Modifier/Shape', over: Partial<MorphChannel> = {}): MorphChannel {
@@ -78,8 +78,10 @@ describe('placeOf', () => {
     expect(placeOf(dial('Nose Sneer Left', '/Pose Controls/Head/Nose', '', 'Modifier/Pose'))).toEqual({ tab: 'expression', section: 'Nose' })
     expect(placeOf(dial('Nasal Compress', '/Pose Controls/Head/Nose/Adjustments', '', 'Modifier/Pose'))).toEqual({ tab: 'expression', section: 'Nose' })
     expect(placeOf(dial('AA', '/Pose Controls/Head/Visemes', '', 'Modifier/Pose'))).toEqual({ tab: 'expression', section: 'Visemes' })
-    expect(placeOf(dial('Smile 01', '/Pose Controls/Head/Expressions/Z All Smiles Expressions/Full', '', 'Modifier/Pose'))).toEqual({ tab: 'expression', section: 'Z All Smiles' })
-    expect(placeOf(dial('Misfit 01', '/Pose Controls/Head/Expressions 9/Misfit Expressions 9', '', 'Modifier/Pose'))).toEqual({ tab: 'expression', section: 'Misfit' })
+    expect(placeOf(dial('Smile 01', '/Pose Controls/Head/Expressions/Z All Smiles Expressions/Full', '', 'Modifier/Pose'))).toEqual({ tab: 'expression', section: 'Z All Smiles', pack: true })
+    expect(placeOf(dial('Misfit 01', '/Pose Controls/Head/Expressions 9/Misfit Expressions 9', '', 'Modifier/Pose'))).toEqual({ tab: 'expression', section: 'Misfit', pack: true })
+    // the folder itself holds no product
+    expect(placeOf(dial('Smile', '/Pose Controls/Head/Expressions', '', 'Modifier/Pose'))).toEqual({ tab: 'expression', section: 'Expressions' })
     expect(placeOf(dial('Waist Bend', '/Pose Controls/Torso', '', 'Modifier/Pose'))).toEqual({ tab: 'pose', section: 'Torso' })
     expect(placeOf(dial('Fist Left', '/Pose Controls/Hands/Left', '', 'Modifier/Pose'))).toEqual({ tab: 'pose', section: 'Hands' })
   })
@@ -207,5 +209,210 @@ describe('morph rows, whatever the tab', () => {
   it('stars and unstars', () => {
     expect(toggleFavorite(['a'], 'b')).toEqual(['a', 'b'])
     expect(toggleFavorite(['a', 'b'], 'a')).toEqual(['b'])
+  })
+})
+
+describe('what a dial can do', () => {
+  const reach = (over: Partial<MorphReach> = {}): MorphReach => ({ cm: 0, deg: 0, morphs: 0, bones: 0, scales: 0, ...over })
+  const of = (r?: Partial<MorphReach>, over: Partial<MorphChannel> = {}) => dial('Dial', '/Base', 'Legs', 'Modifier/Shape', { reach: r ? reach(r) : undefined, ...over })
+
+  it('holds a tiny dial to under 0.2 cm', () => {
+    expect(MORPH_TINY_CM).toBe(0.2)
+    expect(dialStrength(of({ cm: 0.199, morphs: 1 }))).toBe('tiny')
+    expect(dialStrength(of({ cm: 0.2, morphs: 1 }))).toBe('ok')
+    expect(dialStrength(of({ cm: 0.001, morphs: 1 }))).toBe('tiny')
+  })
+
+  it('never calls what moves a joint tiny', () => {
+    expect(dialStrength(of({ cm: 0.05, deg: 24, morphs: 1, bones: 1 }))).toBe('ok')
+    expect(dialStrength(of({ deg: 0.5 }))).toBe('ok')
+    // a bone moved or scaled has no number of its own: Height's scale is one of these
+    expect(dialStrength(of({ cm: 0.05, bones: 2 }))).toBe('ok')
+  })
+
+  it('tells a dial that reaches nothing from one that needs another', () => {
+    expect(dialStrength(of({}))).toBe('none')
+    expect(dialStrength(of({ scales: 10 }))).toBe('works-with-others')
+    expect(dialStrength(of({ morphs: 1 }))).toBe('works-with-others')
+  })
+
+  it("doesn't guess: no reach is unknown, unless its file was read and held nothing", () => {
+    expect(dialStrength(of())).toBe('unknown')
+    expect(dialStrength(of(undefined, { inert: true }))).toBe('none')
+    // others can read an empty file
+    expect(dialStrength(of({ scales: 2 }, { inert: true }))).toBe('works-with-others')
+  })
+
+  it("counts a worn item's copy, which reach doesn't measure", () => {
+    expect(dialStrength(of({}, { items: ['Genesis 9 Eyelashes'] }))).toBe('ok')
+    expect(dialStrength(of(undefined, { items: ['Genesis 9 Eyelashes'], inert: true }))).toBe('ok')
+  })
+
+  it('counts a general body slider as working, whatever it says', () => {
+    expect(dialStrength(dial('Waist', '', 'Waist', 'Modifier/FvShape'))).toBe('ok')
+    expect(dialStrength(dial('Waist', '', 'Waist', 'Modifier/FvShape', { reach: reach() }))).toBe('ok')
+  })
+
+  it('dims a tiny dial and one that moves nothing, and no other', () => {
+    expect(dialIsWeak(of({ cm: 0.1, morphs: 1 }))).toBe(true)
+    expect(dialIsWeak(of({}))).toBe(true)
+    expect(dialIsWeak(of({ scales: 3 }))).toBe(false)
+    expect(dialIsWeak(of({ cm: 3, morphs: 1 }))).toBe(false)
+    expect(dialIsWeak(of())).toBe(false)
+  })
+
+  it('gives a faint size to what only moves skin, under 1 cm', () => {
+    expect(dialBadge(of({ cm: 0.3, morphs: 1 }))).toBe('0.3 cm')
+    expect(dialBadge(of({ cm: 0.04, morphs: 1 }))).toBe('<0.1 cm')
+    expect(dialBadge(of({ cm: 0.99, morphs: 1 }))).toBe('1.0 cm')
+    expect(dialBadge(of({ cm: 1, morphs: 1 }))).toBeNull()
+    expect(dialBadge(of({ cm: 0, scales: 1 }))).toBeNull()
+    expect(dialBadge(of({ cm: 0.3, deg: 12 }))).toBeNull()
+    expect(dialBadge(of({ cm: 0.3, bones: 1 }))).toBeNull()
+    expect(dialBadge(of({ cm: 0.3 }, { items: ['Mouth'] }))).toBeNull()
+    expect(dialBadge(of())).toBeNull()
+  })
+
+  it('says what it does in words', () => {
+    expect(dialReason(of({ cm: 0.3, morphs: 1 }))).toBe('Moves up to 0.3 cm at full range')
+    expect(dialReason(of({ cm: 12.4, morphs: 1 }))).toBe('Moves up to 12 cm at full range')
+    expect(dialReason(of({ cm: 0.04, morphs: 1 }))).toBe('Moves under 0.1 cm at full range')
+    expect(dialReason(of({ cm: 3, deg: 24, morphs: 1, bones: 1 }))).toBe('Turns joints up to 24°')
+    expect(dialReason(of({ cm: 0.05, bones: 2 }))).toBe('Moves or scales 2 bones')
+    expect(dialReason(of({ scales: 10 }))).toBe('Scales 10 other morphs: no effect alone')
+    expect(dialReason(of({ scales: 1 }))).toBe('Scales 1 other morph: no effect alone')
+    expect(dialReason(of({ morphs: 2 }))).toBe('Works with other dials on 2 morphs: no effect alone')
+    expect(dialReason(of({}, { items: ['Genesis 9 Eyelashes'] }))).toBe('Moves Genesis 9 Eyelashes')
+    expect(dialReason(of({ cm: 0.05, morphs: 1 }, { items: ['Genesis 9 Mouth'] }))).toBe('Moves Genesis 9 Mouth')
+    expect(dialReason(of({ cm: 3, morphs: 1 }, { items: ['Shirt'] }))).toBe('Moves up to 3.0 cm at full range')
+    expect(dialReason(of({}))).toBe('Moves nothing on this figure')
+    expect(dialReason(of(undefined, { inert: true }))).toBe('Moves nothing on this figure')
+    expect(dialReason(of())).toBeNull()
+    expect(dialReason(dial('Waist', '', 'Waist', 'Modifier/FvShape', { items: ['Shirt'] }))).toBeNull()
+  })
+})
+
+describe('a changed dial', () => {
+  const at = (value: number, rest?: number): MorphChannel => dial('Switch', '/Base', 'Legs', 'Modifier/Shape', { value, rest })
+
+  it('is one away from its default, not from 0', () => {
+    expect(changed(at(1, 1), () => 1)).toBe(false)
+    expect(changed(at(0, 1), () => 0)).toBe(true)
+    expect(changed(at(0), none)).toBe(false)
+    expect(changed(at(0.5), () => 0.5)).toBe(true)
+  })
+
+  it('is one driven away from its default, though its own dial stands there', () => {
+    expect(changed(at(0), () => 0.7)).toBe(true)
+    expect(changed(at(1, 1), () => 0.4)).toBe(true)
+  })
+})
+
+describe('browsing a tab', () => {
+  const reach = (over: Partial<MorphReach> = {}): MorphReach => ({ cm: 0, deg: 0, morphs: 0, bones: 0, scales: 0, ...over })
+  const shape = (label: string, over: Partial<MorphChannel>) => dial(label, '/Base', 'Legs', 'Modifier/Shape', over)
+  const dials = (rows: ReturnType<typeof morphRows>) => rows.flatMap((r) => (r.kind === 'morph' ? [r.ch.label] : []))
+  const legs = [shape('Dead', { reach: reach() }), shape('Tiny', { reach: reach({ cm: 0.1, morphs: 1 }) }), shape('Gate', { reach: reach({ scales: 4 }) }), shape('Long', { reach: reach({ cm: 3, morphs: 1 }) }), shape('Untold', {})]
+  const browse = { filter: '', onlyActive: false, tab: 'body' as const }
+
+  it('leaves out a dial that does little until Show all, and lists what nobody has told of', () => {
+    expect(dials(morphRows(legs, none, browse))).toEqual(['Long', 'Untold'])
+    expect(dials(morphRows(legs, none, { ...browse, showAll: true }))).toEqual(['Dead', 'Gate', 'Long', 'Tiny', 'Untold'])
+  })
+
+  it('keeps a weak dial listed, and its tab and section, while it is changed', () => {
+    const channels = [shape('Dead', { reach: reach(), value: 0.5 }), dial('Other', '/Base', 'Feet', 'Modifier/Shape', { reach: reach() }), dial('Nose', '/Base', 'Nose', 'Modifier/Shape', { reach: reach({ cm: 2, morphs: 1 }) })]
+    expect(dials(morphRows(channels, none, browse))).toEqual(['Dead'])
+    const tabs = morphTabs(channels, none)
+    expect(tabs.map((t) => t.tab)).toEqual(['body', 'face'])
+    expect(tabs[0].sections.map((s) => s.section)).toEqual(['Legs'])
+    expect(tabs[0]).toMatchObject({ count: 1, changed: 1, hidden: 1 })
+    // moved by what drives it, its dial still at 0
+    expect(dials(morphRows([shape('Dead', { reach: reach() })], (n) => (n === 'Dead' ? 0.3 : 0), browse))).toEqual(['Dead'])
+  })
+
+  it('says which tabs and sections hold what it leaves out, and drops those with nothing listed', () => {
+    const channels = [...legs, dial('Dead Foot', '/Base', 'Feet', 'Modifier/Shape', { reach: reach() }), dial('Dead Nose', '/Base', 'Nose', 'Modifier/Shape', { reach: reach() })]
+    const tabs = morphTabs(channels, none)
+    expect(tabs.map((t) => t.tab)).toEqual(['body'])
+    expect(tabs[0].sections).toEqual([{ section: 'Legs', count: 2, changed: 0, hidden: 3 }])
+    expect(tabs[0]).toMatchObject({ count: 2, hidden: 4 })
+    const all = morphTabs(channels, none, { showAll: true })
+    expect(all.map((t) => t.tab)).toEqual(['body', 'face'])
+    expect(all[0]).toMatchObject({ count: 6, hidden: 0 })
+    expect(all[0].sections.map((s) => s.section)).toEqual(['Legs', 'Feet'])
+  })
+
+  it('counts what Show all would add, Show all or not', () => {
+    expect(legs.filter((c) => !listedInBrowse(c, none)).map((c) => c.label)).toEqual(['Dead', 'Tiny', 'Gate'])
+  })
+
+  it('always lists a general body slider', () => {
+    const slider = dial('Waist', '', 'Waist', 'Modifier/FvShape', { min: -1, max: 1, reach: reach() })
+    expect(dials(morphRows([slider], none, { ...browse, tab: 'shape' }))).toEqual(['Waist'])
+    expect(morphTabs([slider], none).map((t) => t.tab)).toEqual(['shape'])
+    expect(changed(slider, none)).toBe(false)
+  })
+
+  it('never thins a search, Changed, Favourites or Recent', () => {
+    const moved = [...legs, shape('Tiny Moved', { value: 0.4, reach: reach({ cm: 0.1, morphs: 1 }) })]
+    expect(dials(morphRows(legs, none, { ...browse, filter: 'dead' }))).toEqual(['Dead'])
+    expect(dials(morphRows(moved, none, { ...browse, onlyActive: true }))).toEqual(['Tiny Moved'])
+    expect(dials(morphRows(legs, none, { ...browse, show: 'favorites', favorites: ['Dead', 'Tiny'] }))).toEqual(['Dead', 'Tiny'])
+    expect(dials(morphRows(legs, none, { ...browse, show: 'recent', recent: ['Gate', 'Dead'] }))).toEqual(['Gate', 'Dead'])
+  })
+
+  it('leaves the Character tab to the same rule and no other', () => {
+    const channels = [dial('Madison 9', '/People/Feminine', 'Actor', 'Modifier/Pose', { reach: reach({ cm: 9, morphs: 4 }) }), dial('Madison 9 Body HD Details', '/People/Feminine', 'Actor', 'Modifier/Shape', { reach: reach() })]
+    expect(dials(morphRows(channels, none, { ...browse, tab: 'character' }))).toEqual(['Madison 9'])
+    expect(dials(morphRows(channels, none, { ...browse, tab: 'character', showAll: true }))).toEqual(['Madison 9', 'Madison 9 Body HD Details'])
+  })
+
+  it("doesn't take a dial away under the pointer: what was moved in this view stays", () => {
+    const back = shape('Dead', { reach: reach() })
+    const held = new Set(['Dead'])
+    expect(dials(morphRows([back], none, browse))).toEqual([])
+    expect(dials(morphRows([back], none, { ...browse, held }))).toEqual(['Dead'])
+    expect(morphTabs([back], none, { held }).map((t) => t.tab)).toEqual(['body'])
+    expect(listedInBrowse(back, none, held)).toBe(true)
+  })
+})
+
+describe('expression packs', () => {
+  const reach = (over: Partial<MorphReach> = {}): MorphReach => ({ cm: 0, deg: 0, morphs: 0, bones: 0, scales: 0, ...over })
+  const big = reach({ cm: 2, morphs: 1 })
+  const pack = (label: string, over: Partial<MorphChannel> = {}) => dial(label, '/Pose Controls/Head/Expressions/Misfit Expressions', '', 'Modifier/Pose', { reach: big, ...over })
+  const channels = [pack('Misfit 01'), pack('Misfit 02', { value: 0.5 }), pack('Misfit 03'), dial('Sneer', '/Pose Controls/Head/Nose', '', 'Modifier/Pose', { reach: big })]
+  const all = { filter: '', onlyActive: false, tab: 'expression' as const }
+  const names = (rows: ReturnType<typeof morphRows>) => rows.map((r) => (r.kind === 'group' ? `# ${r.group} ${r.count}${r.open === undefined ? '' : r.open ? ' open' : ' shut'}` : r.ch.label))
+
+  it('fold in the All view, with a count, and list only their changed dials', () => {
+    expect(names(morphRows(channels, none, all))).toEqual(['# Nose 1', 'Sneer', '# Misfit 3 shut', 'Misfit 02'])
+  })
+
+  it('open when the heading is clicked', () => {
+    expect(names(morphRows(channels, none, { ...all, expanded: ['Misfit'] }))).toEqual(['# Nose 1', 'Sneer', '# Misfit 3 open', 'Misfit 01', 'Misfit 02', 'Misfit 03'])
+  })
+
+  it('show in full when their chip is picked, in a search, and under Changed', () => {
+    expect(names(morphRows(channels, none, { ...all, section: 'Misfit' }))).toEqual(['# Misfit 3', 'Misfit 01', 'Misfit 02', 'Misfit 03'])
+    expect(names(morphRows(channels, none, { ...all, filter: 'misfit' }))).toEqual(['# Expression · Misfit 3', 'Misfit 01', 'Misfit 02', 'Misfit 03'])
+    expect(names(morphRows(channels, none, { ...all, onlyActive: true }))).toEqual(['# Expression · Misfit 1', 'Misfit 02'])
+  })
+
+  it('count only what they would list, and go when that is nothing', () => {
+    const weak = [pack('Misfit 01'), pack('Misfit 02', { reach: reach() }), dial('Dead 01', '/Pose Controls/Head/Expressions 9/Dead Expressions 9', '', 'Modifier/Pose', { reach: reach() })]
+    expect(names(morphRows(weak, none, all))).toEqual(['# Misfit 1 shut'])
+    expect(names(morphRows(weak, none, { ...all, showAll: true }))).toEqual(['# Dead 1 shut', '# Misfit 2 shut'])
+  })
+
+  it('stay as they are while one of their dials is taken back to its default', () => {
+    const rows = morphRows(channels.map((c) => ({ ...c, value: 0 })), none, { ...all, held: new Set(['Misfit_02']) })
+    expect(names(rows)).toEqual(['# Nose 1', 'Sneer', '# Misfit 3 shut', 'Misfit 02'])
+  })
+
+  it('leave any tab but Expression alone', () => {
+    const face = morphRows([dial('Asymmetry Nose Base Twist', '/Base', 'Nose', 'Modifier/Shape', { reach: big })], none, { ...all, tab: 'face' })
+    expect(face[0]).toEqual({ kind: 'group', group: 'Nose', count: 1 })
   })
 })

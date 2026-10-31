@@ -2,7 +2,7 @@
   import { untrack } from 'svelte'
   import { app } from '../lib/state/app.svelte'
   import { morphUi } from '../lib/state/morphUi.svelte'
-  import { MORPH_TABS, changedShapeSliders, dialLabel, morphRows, morphTabs, pushRecentMorphs, toggleFavorite, type MorphChannel, type MorphShow, type MorphTab } from '../lib/morphList'
+  import { MORPH_TABS, MORPH_TINY_CM, changed, changedShapeSliders, dialBadge, dialIsWeak, dialLabel, dialReason, listedInBrowse, morphRows, morphTabs, pushRecentMorphs, toggleFavorite, type MorphChannel, type MorphReach, type MorphShow, type MorphTab } from '../lib/morphList'
   import { native } from '../lib/state/native.svelte'
   import { gridWindow } from './virtualGrid'
   import Slider from './Slider.svelte'
@@ -31,6 +31,10 @@
     region?: string
     kind?: string
     helper?: boolean
+    rest?: number
+    reach?: MorphReach
+    inert?: boolean
+    items?: string[]
   }
 
   function nativeSource(): MorphSource | null {
@@ -42,7 +46,7 @@
       .sort((a, b) => a.order - b.order)
     const weight = new Map(list.map((c) => [c.name, c.weight]))
     const value = new Map(list.map((c) => [c.name, c.value]))
-    const channels: MorphChannel[] = list.map((c) => ({ name: c.name, label: c.label, group: c.group, value: c.value, min: c.min, max: c.max, path: c.path, region: c.region, kind: c.kind, hidden: c.helper }))
+    const channels: MorphChannel[] = list.map((c) => ({ name: c.name, label: c.label, group: c.group, value: c.value, min: c.min, max: c.max, path: c.path, region: c.region, kind: c.kind, hidden: c.helper, rest: c.rest, reach: c.reach, inert: c.inert, items: c.items }))
     return {
       channels,
       weightOf: (n) => weight.get(n) ?? 0,
@@ -69,7 +73,11 @@
     return nativeSource()
   })
 
-  const tabs = $derived(source ? morphTabs(source.channels, (n) => source.weightOf(n)) : [])
+  // dials moved in this view stay listed, or one taken back to its default would vanish under the
+  // pointer; they go when the view changes
+  let held = $state<ReadonlySet<string>>(new Set())
+
+  const tabs = $derived(source ? morphTabs(source.channels, (n) => source.weightOf(n), { showAll: morphUi.showAll, held }) : [])
   // the tab left open, or the first with dials when this figure has none in it
   const tab = $derived(tabs.find((t) => t.tab === morphUi.tab) ?? tabs[0])
   const section = $derived.by(() => {
@@ -89,6 +97,9 @@
           recent: app.settings.morphRecent,
           tab: tab?.tab,
           section,
+          expanded: morphUi.expanded,
+          showAll: morphUi.showAll,
+          held,
         })
       : [],
   )
@@ -111,10 +122,15 @@
     else delete morphUi.sections[tab.tab]
   }
 
+  function togglePack(name: string) {
+    morphUi.expanded = morphUi.expanded.includes(name) ? morphUi.expanded.filter((n) => n !== name) : [...morphUi.expanded, name]
+  }
+
   const total = $derived.by(() => {
-    if (!source) return { all: 0, active: 0 }
+    if (!source) return { all: 0, active: 0, hidden: 0 }
     const visible = source.channels.filter((c) => !c.hidden)
-    return { all: visible.length, active: visible.filter((c) => c.value !== 0 || source.weightOf(c.name) !== 0).length }
+    const weightOf = (n: string) => source.weightOf(n)
+    return { all: visible.length, active: visible.filter((c) => changed(c, weightOf)).length, hidden: visible.filter((c) => !listedInBrowse(c, weightOf, held)).length }
   })
 
   let host = $state<HTMLElement>()
@@ -150,23 +166,27 @@
   })
 
   // a new search starts at the top of its results, not on the return to this tab
-  let lastQuery = untrack(() => `${morphUi.filter}|${morphUi.onlyActive}|${morphUi.show}|${morphUi.tab}|${section}`)
+  let lastQuery = untrack(() => `${morphUi.filter}|${morphUi.onlyActive}|${morphUi.show}|${morphUi.tab}|${section}|${morphUi.showAll}`)
   $effect(() => {
-    const q = `${morphUi.filter}|${morphUi.onlyActive}|${morphUi.show}|${morphUi.tab}|${section}`
+    const q = `${morphUi.filter}|${morphUi.onlyActive}|${morphUi.show}|${morphUi.tab}|${section}|${morphUi.showAll}`
     if (q === lastQuery) return
     lastQuery = q
+    held = new Set()
     untrack(() => scroller?.scrollTo({ top: 0 }))
   })
 
   /**
    * The slider's tooltip: its whole label (a long one is cut short beside the slider) and its name;
-   * a morph a controller moves says where it is applied, past its own dial.
+   * a morph a controller moves says where it is applied, past its own dial; and what the dial does.
    */
-  function titleOf(name: string, label: string): string {
+  function titleOf(ch: MorphChannel): string {
+    const { name, label } = ch
     const w = source?.weightOf(name) ?? 0
     const dial = source?.get(name) ?? 0
     const what = label && label !== name ? `${label} (${name})` : name
-    return Math.abs(w - dial) > 1e-4 ? `${what}: applied at ${w.toFixed(2)} with what drives it` : what
+    const applied = Math.abs(w - dial) > 1e-4 ? `${what}: applied at ${w.toFixed(2)} with what drives it` : what
+    const reason = dialReason(ch)
+    return reason ? `${applied}. ${reason}` : applied
   }
 
   // slider events arrive faster than frames: the newest value of each morph is applied once per
@@ -186,6 +206,7 @@
   $effect(() => () => pending.flush())
 
   function set(name: string, v: number) {
+    if (!held.has(name)) held = new Set(held).add(name)
     pending.push(name, v)
   }
 
@@ -215,7 +236,7 @@
             role="tab"
             class:on={!acrossTabs && tab?.tab === t.tab}
             aria-selected={!acrossTabs && tab?.tab === t.tab}
-            title="{MORPH_TABS.find((x) => x.id === t.tab)?.title}: {t.count} dials{t.changed ? `, ${t.changed} changed` : ''}"
+            title="{MORPH_TABS.find((x) => x.id === t.tab)?.title}: {t.count} dials{t.changed ? `, ${t.changed} changed` : ''}{t.hidden ? `, ${t.hidden} more with Show all` : ''}"
             onclick={() => openTab(t.tab)}
             >{MORPH_TABS.find((x) => x.id === t.tab)?.label}{#if t.changed}<span class="dot" aria-hidden="true"></span>{/if}</button
           >
@@ -225,7 +246,7 @@
         <div class="chips parts" role="group" aria-label="Within {tab.tab}">
           <button class:on={!section} aria-pressed={!section} onclick={() => pickSection(null)}>All</button>
           {#each tab.sections as s (s.section)}
-            <button class:on={section === s.section} aria-pressed={section === s.section} title="{s.count} dials{s.changed ? `, ${s.changed} changed` : ''}" onclick={() => pickSection(s.section)}
+            <button class:on={section === s.section} aria-pressed={section === s.section} title="{s.count} dials{s.changed ? `, ${s.changed} changed` : ''}{s.hidden ? `, ${s.hidden} more with Show all` : ''}" onclick={() => pickSection(s.section)}
               >{s.section}{#if s.changed}<span class="dot" aria-hidden="true"></span>{/if}</button
             >
           {/each}
@@ -233,10 +254,18 @@
       {/if}
       <div class="row between views">
         <div class="chips" role="group" aria-label="Across every tab">
-          <button class:on={morphUi.onlyActive} aria-pressed={morphUi.onlyActive} title="Every dial that isn't at 0, whichever tab it is in" onclick={() => (morphUi.onlyActive = !morphUi.onlyActive)}>Changed <span class="tally">{total.active}</span></button>
+          <button class:on={morphUi.onlyActive} aria-pressed={morphUi.onlyActive} title="Every dial that isn't at its default, whichever tab it is in" onclick={() => (morphUi.onlyActive = !morphUi.onlyActive)}>Changed <span class="tally">{total.active}</span></button>
           {#each SHOW as [value, label] (value)}
             <button class:on={morphUi.show === value} aria-pressed={morphUi.show === value} onclick={() => (morphUi.show = morphUi.show === value ? 'all' : value)}>{label}</button>
           {/each}
+          {#if !acrossTabs && total.hidden > 0}
+            <button
+              class:on={morphUi.showAll}
+              aria-pressed={morphUi.showAll}
+              title="List the dials that do little or nothing by themselves: under {MORPH_TINY_CM} cm at full range, or only with other dials. Search, Changed, Favourites and Recent always list them"
+              onclick={() => (morphUi.showAll = !morphUi.showAll)}>Show all <span class="tally">{total.hidden}</span></button
+            >
+          {/if}
         </div>
         {#if !acrossTabs && tab?.tab === 'shape'}
           <button class="ghost reset" disabled={movedSliders.length === 0} title="These sliders back to 0: the character as it loaded (Ctrl+Z brings them back)" onclick={resetSliders}><Icon name="reset" size={13} />Reset sliders</button>
@@ -244,10 +273,11 @@
         <button
           class="ghost reset"
           disabled={total.active === 0}
-          title="Every dial back to 0, the character's own shape included: the base figure (Ctrl+Z brings it back)"
+          title="Every dial back to its default, the character's own shape included: the base figure (Ctrl+Z brings it back)"
           onclick={() => {
             pending.discard()
             source?.resetAll()
+            held = new Set()
             tick++
           }}><Icon name="reset" size={13} />Reset all</button
         >
@@ -258,7 +288,7 @@
         {#if morphUi.filter.trim()}No morph matches "{morphUi.filter.trim()}".
         {:else if morphUi.show === 'favorites'}No favourites yet. Star a dial to keep it here.
         {:else if morphUi.show === 'recent'}No dials changed yet.
-        {:else if morphUi.onlyActive}Every dial is at 0.
+        {:else if morphUi.onlyActive}Every dial is at its default.
         {:else}Nothing here for this figure.{/if}
       </div>
     {/if}
@@ -266,9 +296,18 @@
       {#each rows.slice(win.start, win.end) as row (row.kind === 'group' ? `#${row.group}` : row.ch.name)}
         <div class="vrow" style:height="{ROW}px">
           {#if row.kind === 'group'}
-            <h3>{row.group}</h3>
+            {#if row.open !== undefined}
+              <h3>
+                <button class="ghost pack" aria-expanded={row.open} title={row.open ? 'Fold this pack: its changed dials stay' : 'List this pack'} onclick={() => togglePack(row.group)}>
+                  <span class="chev" class:open={row.open}><Icon name="chevron-right" size={12} stroke={2.4} /></span>{row.group}<span class="tally">{row.count}</span>
+                </button>
+              </h3>
+            {:else}
+              <h3>{row.group}</h3>
+            {/if}
           {:else}
-            <div class="dial">
+            {@const badge = dialBadge(row.ch)}
+            <div class="dial" class:weak={dialIsWeak(row.ch)}>
               <button
                 class="ghost star"
                 class:on={starred.has(row.ch.name)}
@@ -276,7 +315,8 @@
                 title={starred.has(row.ch.name) ? 'Remove from favourites' : 'Add to favourites'}
                 onclick={() => star(row.ch.name)}><Icon name="star" size={13} fill={starred.has(row.ch.name)} /></button
               >
-              <Slider label={dialLabel(row.ch)} title={titleOf(row.ch.name, row.ch.label)} value={row.ch.value} min={row.ch.min} max={row.ch.max} reset={0} oninput={(v) => set(row.ch.name, v)} />
+              {#if badge}<span class="badge" aria-hidden="true">{badge}</span>{/if}
+              <Slider label={dialLabel(row.ch)} title={titleOf(row.ch)} value={row.ch.value} min={row.ch.min} max={row.ch.max} reset={row.ch.rest ?? 0} oninput={(v) => set(row.ch.name, v)} />
             </div>
           {/if}
         </div>
@@ -346,6 +386,7 @@
   }
 
   .dial {
+    position: relative;
     display: flex;
     align-items: center;
     gap: 2px;
@@ -354,6 +395,22 @@
   .dial > :global(:last-child) {
     flex: 1;
     min-width: 0;
+  }
+
+  /* does little or nothing by itself. Still a dial: a preset may use it */
+  .dial.weak > :global(:last-child) {
+    opacity: 0.55;
+  }
+
+  /* above the slider's track, at its far end, out of the thumb's way: the number's column is 56px and a gap */
+  .badge {
+    position: absolute;
+    top: 0;
+    right: 64px;
+    font-size: 10px;
+    line-height: 10px;
+    color: var(--faint);
+    pointer-events: none;
   }
 
   .star {
@@ -385,5 +442,30 @@
     font-size: 12px;
     font-weight: 600;
     color: var(--text);
+  }
+
+  /* a heading that folds, no taller than a row */
+  .pack {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    width: 100%;
+    min-height: 24px;
+    padding: 0;
+    border-color: transparent;
+    background: transparent;
+    font: inherit;
+    color: inherit;
+    text-align: left;
+  }
+
+  .chev {
+    display: inline-flex;
+    color: var(--faint);
+    transition: transform 0.15s var(--ease);
+  }
+
+  .chev.open {
+    transform: rotate(90deg);
   }
 </style>

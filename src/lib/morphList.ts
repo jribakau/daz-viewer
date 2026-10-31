@@ -19,6 +19,28 @@ export interface MorphChannel {
   region?: string
   /** DAZ's presentation, e.g. "Modifier/Shape". */
   kind?: string
+  /** Where its file's default stands it, when that isn't 0. */
+  rest?: number
+  /** What it can do, once the renderer's audit has told; missing means nobody knows. */
+  reach?: MorphReach
+  /** Its file was read and holds nothing. */
+  inert?: boolean
+  /** The worn items it moves, through their own copy of it. */
+  items?: string[]
+}
+
+/** What a dial does at the ends of its range, all else at rest (figure/pose/morph_reach.hpp). */
+export interface MorphReach {
+  /** The furthest it moves the skin. */
+  cm: number
+  /** The furthest it turns a joint. */
+  deg: number
+  /** Morphs with deltas it adds to, though what else they read may hold them at 0. */
+  morphs: number
+  /** Bones it rotates, moves or scales. */
+  bones: number
+  /** Morphs and bones it only multiplies. */
+  scales: number
 }
 
 export type MorphTab = 'shape' | 'character' | 'body' | 'face' | 'expression' | 'pose' | 'fit' | 'other'
@@ -41,6 +63,8 @@ export const MORPH_TABS: { id: MorphTab; label: string; title: string }[] = [
 export interface MorphPlace {
   tab: MorphTab
   section: string
+  /** A product's set of expressions: long, and folded until asked for. */
+  pack?: true
 }
 
 /** Sections in the order they read best; a section not named here (a product's) follows, A to Z. */
@@ -109,7 +133,7 @@ function place(ch: MorphChannel): MorphPlace {
     const area = parts[1] ?? ''
     if (area === 'Head') {
       const what = parts[2] ?? ''
-      if (/^expressions/i.test(what)) return { tab: 'expression', section: productName(parts[3] ?? 'Expressions') }
+      if (/^expressions/i.test(what)) return parts[3] ? { tab: 'expression', section: productName(parts[3]), pack: true } : { tab: 'expression', section: 'Expressions' }
       if (what === 'Visemes') return { tab: 'expression', section: 'Visemes' }
       return { tab: 'expression', section: faceFeature(what.toLowerCase()) ?? what ?? 'Other' }
     }
@@ -170,7 +194,60 @@ export function dialLabel(ch: MorphChannel): string {
   return ch.label.replace(/^Proportion\s+/, '').replace(/_+/g, ' ').trim() || ch.label
 }
 
-export type MorphRow = { kind: 'group'; group: string; count: number } | { kind: 'morph'; ch: MorphChannel }
+/** Below this at full range a dial is left out of browsing. 1 cm would take real lip and eyelid motion with it. */
+export const MORPH_TINY_CM = 0.2
+
+export type DialStrength = 'none' | 'tiny' | 'works-with-others' | 'ok' | 'unknown'
+
+/**
+ * What a dial does by itself. A joint it rotates, moves or scales counts whatever the skin's number
+ * says, as does a worn item's own copy, which the number doesn't measure. A dial that reaches morphs
+ * but moves none of them works with other dials: a combo, or a gate.
+ */
+export function dialStrength(ch: MorphChannel): DialStrength {
+  if (ch.kind === SHAPE_KIND || ch.items?.length) return 'ok'
+  const r = ch.reach
+  if (!r) return ch.inert ? 'none' : 'unknown'
+  if (r.deg > 0 || r.bones > 0 || r.cm >= MORPH_TINY_CM) return 'ok'
+  if (r.cm > 0) return 'tiny'
+  return r.morphs > 0 || r.scales > 0 ? 'works-with-others' : 'none'
+}
+
+/** The row is dimmed: moving it is free, but little will come of it. */
+export function dialIsWeak(ch: MorphChannel): boolean {
+  const s = dialStrength(ch)
+  return s === 'tiny' || s === 'none'
+}
+
+function cmText(cm: number): string {
+  return cm < 0.1 ? '<0.1 cm' : `${cm < 10 ? cm.toFixed(1) : Math.round(cm)} cm`
+}
+
+/** The faint size beside a dial that only moves the skin, and under 1 cm; what else a dial moves has no size here. */
+export function dialBadge(ch: MorphChannel): string | null {
+  const r = ch.reach
+  if (!r || ch.kind === SHAPE_KIND || ch.items?.length || r.deg > 0 || r.bones > 0 || r.cm <= 0 || r.cm >= 1) return null
+  return cmText(r.cm)
+}
+
+const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
+
+/** What a dial does, in words for its tooltip: the most it does, or why it does so little. Nothing when nobody knows. */
+export function dialReason(ch: MorphChannel): string | null {
+  if (ch.kind === SHAPE_KIND) return null
+  const r = ch.reach
+  if (r && r.deg > 0) return `Turns joints up to ${r.deg < 1 ? r.deg.toFixed(1) : Math.round(r.deg)}°`
+  if (r && r.bones > 0) return `Moves or scales ${plural(r.bones, 'bone')}`
+  if (r && r.cm >= MORPH_TINY_CM) return `Moves up to ${cmText(r.cm)} at full range`
+  if (ch.items?.length) return `Moves ${ch.items.join(', ')}`
+  if (r && r.cm > 0) return r.cm < 0.1 ? 'Moves under 0.1 cm at full range' : `Moves up to ${cmText(r.cm)} at full range`
+  if (r && r.scales > 0) return `Scales ${plural(r.scales, 'other morph')}: no effect alone`
+  if (r && r.morphs > 0) return `Works with other dials on ${plural(r.morphs, 'morph')}: no effect alone`
+  return r || ch.inert ? 'Moves nothing on this figure' : null
+}
+
+/** A section's heading, or a dial. `open` is on the heading of a pack that folds, and no other. */
+export type MorphRow = { kind: 'group'; group: string; count: number; open?: boolean } | { kind: 'morph'; ch: MorphChannel }
 
 /** Which dials the list shows: a tab's, the starred ones, or the ones changed last. */
 export type MorphShow = 'all' | 'favorites' | 'recent'
@@ -187,6 +264,12 @@ export interface MorphListOptions {
   tab?: MorphTab
   /** One section of the tab, or all of them. */
   section?: string | null
+  /** The packs unfolded in the Expression tab's All view, by section. */
+  expanded?: readonly string[]
+  /** List the weak dials a tab leaves out. */
+  showAll?: boolean
+  /** Dials moved in this view: they stay where they are, even back at rest under the pointer. */
+  held?: ReadonlySet<string>
 }
 
 /** How many dials the recent list keeps. */
@@ -215,26 +298,37 @@ function compareSections(tab: MorphTab, a: string, b: string): number {
 
 const TAB_ORDER = new Map(MORPH_TABS.map((t, i) => [t.id, i]))
 
-/** Whether a dial is changed: dialled, or applied through what drives it. */
-function changed(ch: MorphChannel, weightOf: (name: string) => number): boolean {
-  return ch.value !== 0 || weightOf(ch.name) !== 0
+/** Whether a dial is changed: moved from its default, or applied away from it through what drives it. */
+export function changed(ch: MorphChannel, weightOf: (name: string) => number): boolean {
+  const rest = ch.rest ?? 0
+  return ch.value !== rest || weightOf(ch.name) !== rest
+}
+
+/** Whether browsing a tab lists a dial without Show all. Unknown stays: only what's known to do little goes. */
+export function listedInBrowse(ch: MorphChannel, weightOf: (name: string) => number, held?: ReadonlySet<string>): boolean {
+  const s = dialStrength(ch)
+  return s === 'ok' || s === 'unknown' || changed(ch, weightOf) || !!held?.has(ch.name)
 }
 
 export interface MorphSectionCount {
   section: string
+  /** The dials listed. */
   count: number
   changed: number
+  /** The dials left out until Show all. */
+  hidden: number
 }
 
 export interface MorphTabCount {
   tab: MorphTab
   count: number
   changed: number
+  hidden: number
   sections: MorphSectionCount[]
 }
 
-/** The tabs that have dials, with their sections in order and how many of each are changed. */
-export function morphTabs(channels: readonly MorphChannel[], weightOf: (name: string) => number): MorphTabCount[] {
+/** The tabs with dials to list, with their sections in order, how many of each are changed and how many left out. */
+export function morphTabs(channels: readonly MorphChannel[], weightOf: (name: string) => number, opts: Pick<MorphListOptions, 'showAll' | 'held'> = {}): MorphTabCount[] {
   const tabs = new Map<MorphTab, Map<string, MorphSectionCount>>()
   for (const ch of channels) {
     if (ch.hidden) continue
@@ -242,13 +336,16 @@ export function morphTabs(channels: readonly MorphChannel[], weightOf: (name: st
     let sections = tabs.get(tab)
     if (!sections) tabs.set(tab, (sections = new Map()))
     let s = sections.get(section)
-    if (!s) sections.set(section, (s = { section, count: 0, changed: 0 }))
-    s.count++
+    if (!s) sections.set(section, (s = { section, count: 0, changed: 0, hidden: 0 }))
+    if (opts.showAll || listedInBrowse(ch, weightOf, opts.held)) s.count++
+    else s.hidden++
     if (changed(ch, weightOf)) s.changed++
   }
-  return MORPH_TABS.filter((t) => tabs.has(t.id)).map(({ id }) => {
-    const sections = [...tabs.get(id)!.values()].sort((a, b) => compareSections(id, a.section, b.section))
-    return { tab: id, count: sections.reduce((n, s) => n + s.count, 0), changed: sections.reduce((n, s) => n + s.changed, 0), sections }
+  return MORPH_TABS.flatMap(({ id }) => {
+    const all = [...(tabs.get(id)?.values() ?? [])]
+    const sections = all.filter((s) => s.count > 0).sort((a, b) => compareSections(id, a.section, b.section))
+    if (!sections.length) return []
+    return [{ tab: id, count: sections.reduce((n, s) => n + s.count, 0), changed: sections.reduce((n, s) => n + s.changed, 0), hidden: all.reduce((n, s) => n + s.hidden, 0), sections }]
   })
 }
 
@@ -256,7 +353,9 @@ export function morphTabs(channels: readonly MorphChannel[], weightOf: (name: st
  * The channels to list, not hidden: a tab's (or one section's), or across every tab when a search,
  * Changed or Favourites asks, with the tab in each heading. Sections in their order and dials A to Z,
  * so that a slider doesn't move as it is dragged; the recent view is one group in the order they were
- * changed.
+ * changed. Only a tab is thinned: it leaves out weak dials until Show all, and in the Expression tab's
+ * All view a pack folds to its heading and its changed dials. Anything looking across tabs was asked
+ * for by name or by change, and lists them all.
  */
 export function morphRows(channels: readonly MorphChannel[], weightOf: (name: string) => number, opts: MorphListOptions): MorphRow[] {
   const f = opts.filter.trim().toLowerCase()
@@ -270,25 +369,31 @@ export function morphRows(channels: readonly MorphChannel[], weightOf: (name: st
   }
   const starred = show === 'favorites' ? new Set(opts.favorites ?? []) : null
   const acrossTabs = !opts.tab || !!f || opts.onlyActive || !!starred
-  const groups = new Map<string, { tab: MorphTab; section: string; list: MorphChannel[] }>()
+  const folding = !acrossTabs && opts.tab === 'expression' && !opts.section
+  const groups = new Map<string, { tab: MorphTab; section: string; pack: boolean; list: MorphChannel[] }>()
   for (const ch of channels) {
     if (ch.hidden) continue
     if (starred && !starred.has(ch.name)) continue
     if (!keep(ch, weightOf, opts.onlyActive, f)) continue
-    const { tab, section } = placeOf(ch)
+    const { tab, section, pack } = placeOf(ch)
     if (!acrossTabs && (tab !== opts.tab || (opts.section && section !== opts.section))) continue
+    if (!acrossTabs && !opts.showAll && !listedInBrowse(ch, weightOf, opts.held)) continue
     const key = `${tab}/${section}`
     let g = groups.get(key)
-    if (!g) groups.set(key, (g = { tab, section, list: [] }))
+    if (!g) groups.set(key, (g = { tab, section, pack: false, list: [] }))
+    if (pack) g.pack = true
     g.list.push(ch)
   }
   const ordered = [...groups.values()].sort((a, b) => (TAB_ORDER.get(a.tab) ?? 0) - (TAB_ORDER.get(b.tab) ?? 0) || compareSections(a.tab, a.section, b.section))
   const rows: MorphRow[] = []
   for (const g of ordered) {
     const tabLabel = MORPH_TABS.find((t) => t.id === g.tab)?.label ?? g.tab
-    rows.push({ kind: 'group', group: acrossTabs ? `${tabLabel} · ${g.section}` : g.section, count: g.list.length })
+    const heading = acrossTabs ? `${tabLabel} · ${g.section}` : g.section
+    const foldable = folding && g.pack
+    const open = !foldable || (opts.expanded ?? []).includes(g.section)
+    rows.push(foldable ? { kind: 'group', group: heading, count: g.list.length, open } : { kind: 'group', group: heading, count: g.list.length })
     g.list.sort((a, b) => a.label.localeCompare(b.label))
-    for (const ch of g.list) rows.push({ kind: 'morph', ch })
+    for (const ch of g.list) if (open || !placeOf(ch).pack || changed(ch, weightOf) || opts.held?.has(ch.name)) rows.push({ kind: 'morph', ch })
   }
   return rows
 }

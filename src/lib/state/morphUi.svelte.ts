@@ -11,4 +11,8 @@ export const morphUi = $state({
   tab: 'shape' as MorphTab,
   /** The section picked in each tab; none is all of them. */
   sections: {} as Partial<Record<MorphTab, string>>,
+  /** List the weak dials a tab leaves out. */
+  showAll: false,
+  /** The expression packs unfolded, by section. */
+  expanded: [] as string[],
 })
