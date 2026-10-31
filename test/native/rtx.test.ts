@@ -155,7 +155,7 @@ describe('RtxQuality parameter batches', () => {
     const q = new RtxQuality({
       set: (v) => {
         sets.push({ ...v })
-        return 'dlssHandoffDelayMs' in v ? Promise.reject(new Error('unknown parameter selected for MCP: dlssHandoffDelayMs')) : Promise.resolve()
+        return 'dlssHandoffDelayMs' in v ? Promise.reject(new Error('unknown exposed parameter: dlssHandoffDelayMs')) : Promise.resolve()
       },
       status: () => Promise.resolve({ refining: false }),
       phase: () => {},

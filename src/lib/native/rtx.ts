@@ -223,7 +223,7 @@ export class RtxQuality {
 
   /**
    * Sets a batch. The renderer refuses a batch whole when one parameter is unknown to its build
-   * (`unknown parameter selected for MCP: name`), which would leave every other setting unapplied:
+   * (`unknown exposed parameter: name`), which would leave every other setting unapplied:
    * the one it names is dropped and the rest sent again, and the user is told once per parameter.
    */
   private async set(values: Record<string, unknown>): Promise<void> {
@@ -233,7 +233,7 @@ export class RtxQuality {
         await this.host.set(rest)
         return
       } catch (e) {
-        const m = /unknown parameter[^:]*:\s*([A-Za-z0-9_]+)/.exec(String((e as Error)?.message ?? e))
+        const m = /unknown (?:exposed )?parameter[^:]*:\s*([A-Za-z0-9_]+)/.exec(String((e as Error)?.message ?? e))
         if (!m || !(m[1] in rest)) throw e
         delete rest[m[1]]
         if (!this.unknown.has(m[1])) {

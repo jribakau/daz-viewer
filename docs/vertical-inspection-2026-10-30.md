@@ -2,7 +2,7 @@
 
 From reading code only; nothing was run. Severities are the verifiers', after merging duplicates.
 
-Worked through since, each finding marked where it stands, with a tag in its heading: fixed on 2026-10-30, H1, H2, H3, H5, H6, H7, H8, H9, H13, H14, H16, H17, H18, M11, M46 and L29; on 2026-10-31, H4, H10, H11, H15, H12, M1 and M2; partly fixed, M29 and M51. By unit tests unless a finding says otherwise; none has been looked at in the app yet. Every other finding is as first written.
+Worked through since, each finding marked where it stands, with a tag in its heading: fixed on 2026-10-30, H1, H2, H3, H5, H6, H7, H8, H9, H13, H14, H16, H17, H18, M11, M46 and L29; on 2026-10-31, H4, H10, H11, H15, H12, M1, M2, M9, M13, M14, M15, M18, M19, M20 and M21; partly fixed, M29 and M51. By unit tests unless a finding says otherwise; none has been looked at in the app yet. Every other finding is as first written.
 
 ## Verdict
 
@@ -424,14 +424,16 @@ A look is a positional copy of the whole material list. Trigger one: click a pre
 
 **Fix:** Key a look by stable identity (owning item id plus surface name, or the materialKeys restoreEdits uses) and map to current indices on apply. Store eyesOwned, skinOwned and colors the same way.
 
-### M9. The Opacity slider does nothing on an opaque surface, for figures and models
+### M9. [Done] The Opacity slider does nothing on an opaque surface, for figures and models
 
-- Kind: bug. Status: confirmed. Effort: S. Ids: materials-6
+- Kind: bug. Status: fixed 2026-10-31 (renderer 6c7de17). Effort: S. Ids: materials-6
 - Where: native/vk_gltf_renderer/figure/materials/lower.cpp:331-333; src/fv_model_material.cpp:32-39, :50-57; shaders/surface_opacity.h.slang:19-20
 
 Lowering decides the alpha mode from the surface alone and never looks at the edit, so the mode stays OPAQUE and opacity is ignored. Trigger: drag Opacity in the Material or Clothes tab on a surface that loaded opaque, without changing Alpha mode. The slider moves and shows the value, and nothing changes in either renderer. Nothing tells the user that Alpha mode must change first. Only the Glass look works, because it sets the mode too.
 
 **Fix:** When opacity is below 1, no alphaMode edit is set and the mode would be OPAQUE, go to BLEND in both lower() and editedMaterial, and treat it as hashed for doubleSided. Check the renderer's blend and shadow-pass choices against the change.
+
+**Result:** An Opacity edit below 1 on a surface that loaded opaque now blends, in both lower() and editedMaterial, and takes both sides as a hashed surface does; an Alpha mode edit has the last word. Unit tests; not looked at. Dragging it across 1 moves the surface between draw lists, which wasn't timed.
 
 ### M10. A failed texture probe is final and silent: a missing file or a timeout leaves the surface untextured
 
@@ -462,32 +464,38 @@ editsOf reads each edited key from the published panel values, and scatterScale 
 
 **Fix:** Serialise the Edits themselves with an inverse of applyValue beside kColors, kMaps and kNumbers, instead of deriving them from item().
 
-### M13. A layered cutout, bump or makeup map loses the whole texture, not just that layer
+### M13. [Done] A layered cutout, bump or makeup map loses the whole texture, not just that layer
 
-- Kind: bug. Status: confirmed. Effort: S. Ids: materials-7
+- Kind: bug. Status: fixed 2026-10-31 (renderer 6c7de17). Effort: S. Ids: materials-7
 - Where: native/vk_gltf_renderer/figure/materials/lower.cpp:138, :148, :150, :317, :431; figure/dson/materials.cpp:150-158
 
 Image layers are joined as 'a|b'. Only the main source is split later, so secondary sources keep the separator, the cooker looks for a file with that name, and the whole request fails with 404. Trigger: an image_library entry with two or more active layers used by Cutout Opacity, Bump, Makeup Base Color or Weight, a hair's translucency map, or a base map used as the tone reference. The surface loses its base colour or normal map too, and nothing says so. Frequency on these slots is not measured.
 
 **Fix:** Take mapLayers(x).front() for every secondary source in one place in Builder::info, or teach the cooker layered secondaries. Add a test that no request field contains the separator.
 
-### M14. A '+' in a path is turned into a space, so the texture does not open
+**Result:** Builder::info reduces every secondary source to its bottom layer, in one place: cutout, metal, bump, weights, makeup and the tone reference. The surface keeps its base colour and normal map where the request used to fail whole. A secondary map's upper layers are still dropped, as the cooker doesn't lay them; how often that shows isn't measured.
 
-- Kind: bug. Status: confirmed. Effort: S. Ids: materials-10
+### M14. [Done] A '+' in a path is turned into a space, so the texture does not open
+
+- Kind: bug. Status: fixed 2026-10-31 (renderer 12b7311). Effort: S. Ids: materials-10
 - Where: native/vk_gltf_renderer/src/fv_host_support.cpp:120-136 uriOfPath; src/fv_figure_feed.cpp:116
 
 uriOfPath does not encode '+', and the feed decodes with a function that maps '+' to a space, so residency looks for a file that doesn't exist. Trigger: a '+' in the cache folder or library root (D:/3D+Art/...), or in a DAZ file name when the source image is used. With '+' in the cache path, every cooked texture on every figure fails. In a source path, that texture is missing during a cold load and permanently under Original textures. Logs show a missing file with a space that isn't there. The trigger is uncommon, but the failure is total when hit.
 
 **Fix:** Add '+' to uriOfPath, or better pass paths as paths from cookedTexture to textureRecord. Add a '+' folder to the 'fv feed textures' test.
 
-### M15. Corneas, eye moisture and glass cast a full shadow in the sun's shadow map
+**Result:** uriOfPath encodes '+', and the test now uses the host's own function over a folder with a '+' in it.
 
-- Kind: bug. Status: confirmed. Effort: S. Ids: realtime-renderer-2
+### M15. [Done] Corneas, eye moisture and glass cast a full shadow in the sun's shadow map
+
+- Kind: bug. Status: fixed 2026-10-31 (renderer a008951). Effort: S. Ids: realtime-renderer-2
 - Where: native/vk_gltf_renderer/shaders/gltf_raster.slang:865-866 fragmentShadowMain, :883; figure/materials/lower.cpp:329-337
 
 Refractive surfaces lower as OPAQUE with a transmission factor, and the shadow fragment shader returns immediately for OPAQUE, writing full depth. The coverage test is reached only by BLEND. Trigger: any figure's eye or a glass prop under the default sun with shadows on. A glass prop throws a solid black sun shadow where RTX lets light through, which is certain. The iris probably loses direct sun in Real-time, keeping environment light and highlights, but the size is unmeasured and depends on the cornea-to-iris gap against about 1 mm of bias. The comment in raster_rays.h.slang claims the opposite.
 
 **Fix:** Leave the OPAQUE early-out only when transmissionFactor is 0, and hash the rest on opacity * (1 - transmission), the rule rayOpacity uses. Evaluate the transmission map there and in rayOpacity if mapped refraction should shadow correctly.
+
+**Result:** fragmentShadowMain leaves early only for what neither cuts out nor transmits, and hashes the rest on opacity times (1 - transmission), ignoring alpha on an OPAQUE surface as rays do. Glass and corneas now cast what they let through. The iris gets more direct sun in Real-time, which can show in the eyes. A shader: no unit test, and not looked at. rayOpacity still doesn't read a transmission map.
 
 ### M16. The Shadows switch does not stop the sun casting shadows in Real-time
 
@@ -507,41 +515,49 @@ Blended surfaces aren't in the prepass G-buffer, and rasterOcclusion's fallback 
 
 **Fix:** Pass the alpha mode into rasterOcclusion and disable the unbounded fallback for blended draws. Then choose what a card gets otherwise, such as unshadowed or a stochastic low-resolution trace, because per-fragment rays are expensive.
 
-### M18. Switching environment kind overwrites the host's firefly clamp, crushing the moving view's bounces under dark Plain presets
+### M18. [Done] Switching environment kind overwrites the host's firefly clamp, crushing the moving view's bounces under dark Plain presets
 
-- Kind: bug. Status: confirmed. Effort: S. Ids: rtx-6
+- Kind: bug. Status: fixed 2026-10-31 (renderer d67d32d). Effort: S. Ids: rtx-6
 - Where: native/vk_gltf_renderer/src/renderer.cpp:2918, :3292, :3353 calibrateFireflyClamp; src/fv_host_lighting.cpp:117-123
 
 An environment-kind change makes the renderer recalibrate its clamp from the environment's integral, and the host forgets to resend its own value on these paths. Trigger: pick Physical sky, Plain colour, Key light, Backlit, White furnace or Golden hour with no exposure change, or return to a loaded HDR or the studio. With Key light the clamp is about 0.065 rather than 16 divided by exposure, so bounce light nearly vanishes while orbiting and returns when the still takes over, a visible pop at every hand-off. It lasts until an exposure change or a fresh HDR or studio load; a later recomposition does not repair it. This contradicts the README and fv_lighting.cpp's comment.
 
 **Fix:** Have the renderer not calibrate when a host owns the clamp (m_resources.hostFed), which removes the erase-and-resend logic. Failing that, erase ptFireflyClamp from appliedParams on the frame after any envSystem change, minding the deferred refresh's order.
 
-### M19. Keep detail scales with the sample cap, not the final image, so an adaptive stop denoises harder the higher Refine samples is
+**Result:** calibrateFireflyClamp no longer writes the clamp once a host feeds the scene, so changing environment kind keeps the host's value. The host's erase-and-resend stays, as an environment set before the first figure can still calibrate. No test: it needs a device. Not looked at.
 
-- Kind: bug. Status: confirmed. Effort: S. Ids: rtx-7
+### M19. [Done] Keep detail scales with the sample cap, not the final image, so an adaptive stop denoises harder the higher Refine samples is
+
+- Kind: bug. Status: fixed 2026-10-31 (renderer f21023f). Effort: S. Ids: rtx-7
 - Where: native/vk_gltf_renderer/src/optix_denoiser.cpp:495-496, :909-921 denoiseFinal
 
 The blend is blendMax times samples divided by the cap, including on the final denoise. Trigger: still quality Balanced or Fast with Refine samples above where the adaptive stop lands (default cap 500, Balanced minimum 128). With Keep detail 0.4 and a stop at 200 samples the blend is 0.16 at cap 500 and 0.08 at cap 1000. Raising Refine samples makes pores smoother on the same converged image, the opposite of what the user expects and of the tooltip. A saved cap of 128 hides it.
 
 **Fix:** Use blendMax in full for the final denoise, and ramp interim denoises against adaptiveMin or the cap, whichever comes first. Watch for a visible step at the final denoise.
 
-### M20. The shadow catcher's shadow ray ignores the light sample's distance, so emissive meshes shadow themselves
+**Result:** The final denoise uses Keep detail in full, so raising Refine samples no longer smooths the same converged image. Interim denoises still ramp against the cap rather than against the adaptive minimum as offered, since the denoiser can't see that setting, so where an adaptive stop lands before the cap the final image steps up in detail. Not looked at.
 
-- Kind: bug. Status: confirmed. Effort: S. Ids: rtx-8
+### M20. [Done] The shadow catcher's shadow ray ignores the light sample's distance, so emissive meshes shadow themselves
+
+- Kind: bug. Status: fixed 2026-10-31 (renderer a008951). Effort: S. Ids: rtx-8
 - Where: native/vk_gltf_renderer/shaders/pathtrace_functions.h.slang:1239 handleShadowCatcher, :858-866
 
 The catcher traces with an infinite ray, while every other light sample stops at the light's distance. An emissive pick therefore hits its own emitter and counts as shadow. Trigger: Ground = Shadow catcher in a scene with an emissive mesh, or a point or spot light with geometry beyond it. The whole ground plane darkens by about the emitters' pick share, with no shadow to explain it. Not the default ground mode. The audit lists only the catcher's estimator, not this.
 
 **Fix:** Set TMax = directLight.distance with the same aim handling as surface NEE. Consider it together with the audit's Σ(V·c)/Σc change.
 
-### M21. The unknown-parameter fallback never fires: its regex doesn't match the renderer's message, and the test feeds it the wrong string
+**Result:** The catcher's shadow ray stops at the light sample's distance, as the volume's does. The audit's change to the catcher's estimator isn't part of this. A shader: no unit test, not looked at.
 
-- Kind: bug. Status: confirmed. Effort: S. Ids: rtx-2
+### M21. [Done] The unknown-parameter fallback never fires: its regex doesn't match the renderer's message, and the test feeds it the wrong string
+
+- Kind: bug. Status: fixed 2026-10-31 (app). Effort: S. Ids: rtx-2
 - Where: src/lib/native/rtx.ts:236-237 RtxQuality.set; native/nvpro_core2/nvmcp/parameter_tools.cpp:56, :431; test/native/rtx.test.ts:158
 
 The code looks for 'unknown parameter', but the path in use throws 'unknown exposed parameter: X', so the retry never runs. Trigger: a renderer built before a parameter was added, a build without OIDN or OptiX, or a saved rtx setting out of range. The whole batch is lost, the renderer stays on defaults, and there is only a devtools console line, not a notice. This is the wrong-look-with-no-message symptom the fallback was added to end, recorded in the user's notes. The unit test passes because it rejects with a string the real code never sends. Mostly reachable with a stale dev renderer.
 
 **Fix:** Match 'unknown (exposed )?parameter' and take the test's string from the real one. Better, have params.set return structured {unknown, outOfRange} and apply the rest, reporting through warn. Clamp rtx fields in withDefaults.
+
+**Result:** The regex matches the message the renderer really sends, and the test now rejects with it. Out-of-range values still lose the batch: the structured answer and the clamp offered aren't done.
 
 ### M22. With OptiX unavailable the still never starts, the badge sticks on Refining, and export saves the DLSS preview as converged
 
