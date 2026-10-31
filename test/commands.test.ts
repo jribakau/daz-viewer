@@ -12,7 +12,7 @@ const state = vi.hoisted(() => ({
 
 vi.mock('../src/lib/state/app.svelte', () => ({ app: state.app }))
 vi.mock('../src/lib/state/native.svelte', () => ({ native: state.native }))
-vi.mock('../src/lib/actions', () => ({ openDialog: mark('open'), openSceneDialog: mark('openScene'), pickArchivesToInstall: mark('install'), saveScene: mark('saveScene'), saveScreenshot: mark('saveImage') }))
+vi.mock('../src/lib/actions', () => ({ openDialog: mark('open'), openSceneDialog: mark('openScene'), pickToInstall: mark('install'), saveScene: mark('saveScene'), saveScreenshot: mark('saveImage') }))
 vi.mock('../src/lib/native/sceneActions', () => ({
   addCamera: mark('addCamera'),
   addLight: mark('addLight'),

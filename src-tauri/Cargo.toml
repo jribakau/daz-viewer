@@ -48,7 +48,14 @@ windows = { version = "0.62", features = [
   "Win32_Graphics_DirectComposition",
   "Win32_Graphics_Dwm",
   "Win32_Graphics_Dxgi_Common",
+  # the install dialog's own button (install_picker.rs)
+  "Win32_System_Com",
+  "Win32_UI_Shell",
+  "Win32_UI_Shell_Common",
 ] }
+
+# what #[implement] names (install_picker.rs); the version `windows` already builds
+windows-core = "0.62"
 
 [profile.release]
 opt-level = 3

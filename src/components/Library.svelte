@@ -5,7 +5,7 @@
   import { native } from '../lib/state/native.svelte'
   import { library as L, groupedTabs, type LibraryScope } from '../lib/state/library.svelte'
   import { uninstallAsset, cancelInstall, THUMB_SIZE, type AssetPackage } from '../lib/ipc'
-  import { loadLibraryItem, loadPath, chooseLibraryRoot, pickArchivesToInstall, pickFolderToInstall, assetsChanged, compactLibrary, takeOffLibraryItem, installArchives, wornItemsFor } from '../lib/actions'
+  import { loadLibraryItem, loadPath, chooseLibraryRoot, pickToInstall, assetsChanged, compactLibrary, takeOffLibraryItem, installArchives, wornItemsFor } from '../lib/actions'
   import { chooseItemColor } from '../lib/native/colors'
   import { irayCandidates } from '../lib/wornSurfaces'
   import { escapeTarget, pickAction } from '../lib/libraryPick'
@@ -28,7 +28,6 @@
   import PackagesList from './library/PackagesList.svelte'
   import { trapFocus } from '../lib/trapFocus'
   import Icon from './ui/Icon.svelte'
-  import Menu, { type MenuEntry } from './ui/Menu.svelte'
 
   let showMissing = $state(false)
   let scroller = $state<HTMLElement>()
@@ -196,12 +195,6 @@
   }
 
   /** How a library item goes on the figure when it is a part of it chosen cleanly (eyes, skin, makeup); null otherwise. */
-  // the system's picker takes files or a folder, never both in one
-  const installItems: MenuEntry[] = [
-    { label: 'Archives…', icon: 'download', title: 'One or more .zip, .rar or .7z files', run: pickArchivesToInstall },
-    { label: 'Folder…', icon: 'folder', title: 'Every archive in a folder, or a folder laid out like a DAZ library', run: pickFolderToInstall },
-  ]
-
   function swapOf(item: Item | undefined): ((rel: string) => Promise<boolean>) | null {
     const figure = native.figure
     if (!figure) return null
@@ -296,10 +289,8 @@
 <!-- in the capture phase, so it decides before the app's shortcuts (commands.svelte.ts) and the menus' own handlers -->
 <svelte:window onkeydowncapture={onEscape} />
 
-{#snippet installMenu(align: 'left' | 'right')}
-  <Menu items={installItems} label="Install" variant="primary" {align} disabled={install?.running}>
-    {#snippet trigger()}<Icon name="download" size={14} />Install<Icon name="chevron-down" size={12} stroke={2.2} />{/snippet}
-  </Menu>
+{#snippet installButton()}
+  <button class="primary" onclick={pickToInstall} disabled={install?.running} title="Product archives, a folder of them, or a folder laid out like a DAZ library"><Icon name="download" size={14} />Install…</button>
 {/snippet}
 
 <div class="backdrop" role="presentation" onclick={(e) => e.target === e.currentTarget && close()}>
@@ -308,7 +299,7 @@
       <span class="badge-icon"><Icon name="library" size={16} /></span>
       <h2>Library</h2>
       <div class="grow"></div>
-      {@render installMenu('right')}
+      {@render installButton()}
       <button class="ghost icon" onclick={close} aria-label="Close" title="Close (Esc)"><Icon name="close" size={15} /></button>
     </header>
 
@@ -547,7 +538,7 @@
             <div class="empty">
               Nothing here yet.<br />
               <span class="muted">Install product archives you downloaded, or choose the DAZ Studio content library you already have.</span><br />
-              {@render installMenu('left')}
+              {@render installButton()}
               {#if !dazRoot}<button onclick={chooseLibraryRoot}>Choose DAZ library folder…</button>{/if}
             </div>
           {/if}
@@ -592,11 +583,6 @@
     display: grid;
     place-items: center;
     z-index: 40;
-  }
-
-  /* beside the button next to it, in the empty library's centred line */
-  .empty :global(.menu-host) {
-    display: inline-block;
   }
 
   .panel {

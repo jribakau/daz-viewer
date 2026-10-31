@@ -112,24 +112,20 @@ function rememberInstallDir(path: string) {
   app.updateSettings({ lastInstallDir: splitPath(path).dir })
 }
 
-export async function pickArchivesToInstall() {
-  const picked = await open({
-    multiple: true,
-    title: 'Install product archives',
-    defaultPath: await installPickDir(),
-    filters: [{ name: 'Archives', extensions: ARCHIVE_EXTENSIONS }],
-  })
-  const paths = Array.isArray(picked) ? picked : typeof picked === 'string' ? [picked] : []
+/**
+ * Asks what to install, archives or a folder, in one dialog (install_picker.rs); the installer works
+ * out what it was given. Where that dialog doesn't exist, the plain picker's archives.
+ */
+export async function pickToInstall() {
+  const start = await installPickDir()
+  let paths = await invoke<string[] | null>('pick_install_paths', { start, extensions: ARCHIVE_EXTENSIONS })
+  if (!paths) {
+    const picked = await open({ multiple: true, title: 'Install product archives', defaultPath: start, filters: [{ name: 'Archives', extensions: ARCHIVE_EXTENSIONS }] })
+    paths = Array.isArray(picked) ? picked : typeof picked === 'string' ? [picked] : []
+  }
   if (!paths.length) return
   rememberInstallDir(paths[0])
   await installArchives(paths)
-}
-
-export async function pickFolderToInstall() {
-  const picked = await open({ directory: true, title: 'Install a folder of archives or a DAZ library folder', defaultPath: await installPickDir() })
-  if (typeof picked !== 'string') return
-  rememberInstallDir(picked)
-  await installArchives([picked])
 }
 
 /** A dropped path with no known file type is a folder when it can be listed. */

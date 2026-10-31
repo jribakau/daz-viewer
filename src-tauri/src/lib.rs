@@ -2,6 +2,7 @@ mod compress;
 pub mod fabrics;
 mod images;
 pub mod installer;
+mod install_picker;
 pub mod library;
 pub mod library_index;
 mod metadata;
@@ -505,6 +506,7 @@ pub fn run() {
             ensure_fabrics,
             renderer::shader_cache_info,
             renderer::shader_cache_clear,
+            install_picker::pick_install_paths,
             native::native_start,
             native::native_status,
             native::native_stop,

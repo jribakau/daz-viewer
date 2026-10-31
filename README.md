@@ -127,7 +127,7 @@ The **Library** lists one card per installed product (or per product folder, for
 
 ### Installing product archives
 
-Product archives you downloaded can be installed without DAZ Studio. Press **Library**, then **Install** for archives or a folder of them, or drop .zip, .rar or .7z files onto the window. The Library lists installed packages with their product images, lets you browse their characters, clothing, hair and poses, loads an item on click, and uninstalls packages. It warns when a package needs a base figure that isn't installed, e.g. Genesis 8 Starter Essentials (free from DAZ).
+Product archives you downloaded can be installed without DAZ Studio. Press **Library**, then **Install…**: pick archives, or go to a folder and press **Install this folder**. You can also drop .zip, .rar or .7z files or folders onto the window. The Library lists installed packages with their product images, lets you browse their characters, clothing, hair and poses, loads an item on click, and uninstalls packages. It warns when a package needs a base figure that isn't installed, e.g. Genesis 8 Starter Essentials (free from DAZ).
 
 The same installer runs from the command line:
 

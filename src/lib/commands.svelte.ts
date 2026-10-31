@@ -4,7 +4,7 @@
 
 import { app } from './state/app.svelte'
 import { native } from './state/native.svelte'
-import { openDialog, openSceneDialog, pickArchivesToInstall, saveScene, saveScreenshot } from './actions'
+import { openDialog, openSceneDialog, pickToInstall, saveScene, saveScreenshot } from './actions'
 import {
   addCamera,
   addLight,
@@ -76,7 +76,7 @@ export const COMMANDS: readonly Command[] = [
   { id: 'file.saveImage', group: 'File', label: 'Save image', icon: 'image', keys: ['Ctrl+S'], keywords: 'screenshot png frame', enabled: hasRenderer, run: saveScreenshot },
   { id: 'file.export', group: 'File', label: 'Export…', icon: 'export', keys: ['Ctrl+E'], keywords: 'render image resolution glb turntable sequence', enabled: hasRenderer, run: () => (app.exportOpen = true) },
   { id: 'file.library', group: 'File', label: 'Library', icon: 'library', keys: ['L'], keywords: 'browse daz products clothing hair poses', run: () => app.openLibrary() },
-  { id: 'file.install', group: 'File', label: 'Install archives…', icon: 'download', keywords: 'zip rar 7z product package', run: pickArchivesToInstall },
+  { id: 'file.install', group: 'File', label: 'Install…', icon: 'download', keywords: 'archive zip rar 7z product package folder', run: pickToInstall },
 
   // ---- Edit
   { id: 'edit.undo', group: 'Edit', label: 'Undo', icon: 'undo', keys: ['Ctrl+Z'], enabled: () => !!undoHistory.undo, run: () => undo() },
