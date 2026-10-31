@@ -2,7 +2,7 @@
 
 From reading code only; nothing was run. Severities are the verifiers', after merging duplicates.
 
-Worked through since, each finding marked where it stands, with a tag in its heading: fixed on 2026-10-30, H1, H2, H3, H5, H6, H7, H8, H9, H13, H14, H16, H17, H18, M11, M46 and L29; on 2026-10-31, H4, H10, H11 and H15; partly fixed, M29 and M51. By unit tests unless a finding says otherwise; none has been looked at in the app yet. Every other finding is as first written.
+Worked through since, each finding marked where it stands, with a tag in its heading: fixed on 2026-10-30, H1, H2, H3, H5, H6, H7, H8, H9, H13, H14, H16, H17, H18, M11, M46 and L29; on 2026-10-31, H4, H10, H11, H15, H12, M1 and M2; partly fixed, M29 and M51. By unit tests unless a finding says otherwise; none has been looked at in the app yet. Every other finding is as first written.
 
 ## Verdict
 
@@ -264,15 +264,17 @@ The picker sends a value each frame, and on these surfaces the colour is part of
 
 **Fix:** Publish that a colour edit bakes, as eye.baked does, and use onchange there. Better, keep the factor out of the bake where the maths allows. bake() should keep one worker per material with a newer request replacing a queued one, and unused bakes should not be prefetched.
 
-### H12. Alpha cutout (MASK) surfaces lose their holes in the Real-time view
+### H12. [Done] Alpha cutout (MASK) surfaces lose their holes in the Real-time view
 
-- Kind: bug. Status: confirmed. Effort: M. Ids: realtime-renderer-1
+- Kind: bug. Status: fixed 2026-10-31 (renderer 5d276c5). Effort: M. Ids: realtime-renderer-1
 - Where: native/vk_gltf_renderer/shaders/gltf_raster.slang:559, :761-763; src/scene_material_bits.hpp:52-54; src/renderer_rasterizer.cpp:1327,1330
 - Checked by hand: read: holds
 
 MASK materials go only in the blend list, so the prepass that tests the cutoff never draws them, and the blend pass skips its own test because prepassDepth says the prepass already did it. A fully clear texel is shaded and written opaque. Trigger: any glTF with alphaMode MASK (foliage, fences), or Material tab > Alpha mode > Cutout, viewed in Real-time. Holes show as solid surface in the texture's colour in the default preview, while shadows and RTX still have the holes, so the views disagree with no explanation. Stock DAZ cutouts go out as BLEND and are unaffected. The README says cutouts are tested in the prepass, which is false.
 
 **Fix:** Either test the cutoff in fragmentMain whenever the draw comes from the blend list, or put MASK in the opaque buckets so the prepass tests it, which also gives occlusion. The second needs the legacy buckets and rayVisibility checked. Add a unit test on list membership against prepass contents and correct the docs.
+
+**Result:** MASK now goes in the solid lists, the second fix offered: the prepass tests the cutoff, the main pass's EQUAL depth keeps only those texels, and it gets the occlusion and shadows of its own depth rather than what's behind it. A cutout that also transmits stays in the blend list and is tested there, solid draw only. Unit tests only; nobody has looked at a cutout in Real-time.
 
 ### H13. [Done] A scene opened with missing content is marked saved and keeps its path, so the next save erases what failed to load
 
@@ -346,23 +348,27 @@ parseRef only rejects letters followed by a colon, and Library::find does root /
 
 ## Medium
 
-### M1. Clicks on the viewport's own toolbar and axis gizmo leak through as a scene pick
+### M1. [Done] Clicks on the viewport's own toolbar and axis gizmo leak through as a scene pick
 
-- Kind: bug. Status: confirmed. Effort: S. Ids: frame-1
+- Kind: bug. Status: fixed 2026-10-31 (app). Effort: S. Ids: frame-1
 - Where: src/components/Viewport.svelte:330, :226-235 syncButtons, :287-293; src/components/ViewGizmo.svelte:62; native/vk_gltf_renderer/src/fv_view.cpp:288-332
 
 Overlays stop only pointerdown, so pointermove and pointerup still reach the viewport, which infers a press from e.buttons with no capture check. Trigger: press on Frame, Move/Rotate/Scale or a gizmo axis with at least 1 px of movement before release. The renderer treats it as a click at the pixel under the toolbar, so the selection and its gizmo drop or whatever is behind gets selected, and a converged still restarts. It depends on hand tremor, so it looks random. Uncaptured presses dragged in from outside also orbit, and a stale right-press bit can make W A S D E Q get swallowed, even in text fields, until the next hover.
 
 **Fix:** Treat a change in buttons as a press or release only while the host holds capture for this pointer, with down() the only place a drag starts. Clear buttonsDown when capture is not held.
 
-### M2. Any click restarts the still, even one that changes nothing
+**Result:** A button counts only while the viewport holds the pointer's capture (`src/lib/viewportButtons.ts`), which only `down` takes, so a press on the toolbar or the axis gizmo is no longer a click on the scene, a press dragged in from outside doesn't orbit, and a stale right press lets go. Unit tests on the rule; the pointer events themselves weren't driven.
 
-- Kind: bug. Status: confirmed. Effort: S. Ids: retained-3
+### M2. [Done] Any click restarts the still, even one that changes nothing
+
+- Kind: bug. Status: fixed 2026-10-31 (renderer d959e90). Effort: S. Ids: retained-3
 - Where: native/vk_gltf_renderer/src/renderer.cpp:4456-4461 selectEntity; src/renderer_selection.cpp:68-69; src/fv_view.cpp:81-97
 
 selectEntity calls resetFrame unconditionally, with no comparison to the current selection. Trigger: a plain click in the viewport on empty background with nothing selected, or on the prop already selected, while a still refines or has converged. All accumulated samples are thrown away with no visible change. README line 37 promises a click selects without resetting a converged still.
 
 **Fix:** Return early from selectEntity when the entity is unchanged. Better, re-run only the post-frame silhouette and tonemap on a selection change rather than restarting accumulation.
+
+**Result:** selectEntity keeps the still's samples when the selection doesn't change: a click on nothing with nothing selected. A click that does change it still restarts the still, so the better fix offered, re-running only the post-frame silhouette, is not done. A click on the prop already selected still lets it go in a mesh pick, so that does restart. No unit test: `GltfRenderer` doesn't run without a device.
 
 ### M3. What was taken off or hidden on a figure is not saved and returns on reopen, sometimes moving edits to the wrong surface
 

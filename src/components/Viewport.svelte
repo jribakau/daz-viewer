@@ -18,6 +18,7 @@
   import { PROTOCOL } from '../lib/native/props'
   import { watchDisplayScale } from '../lib/displayScale'
   import { StreamRetry } from '../lib/streamRetry'
+  import { buttonChanges, heldButtons } from '../lib/viewportButtons'
   import { invoke } from '@tauri-apps/api/core'
   import { attachFailure, layoutFor, presentFailure, type AttachAnswer, type PresentStatus } from '../lib/native/presenter'
 
@@ -224,14 +225,10 @@
   // The buttons held, as the renderer was told. A second button pressed while one is held fires no
   // pointerdown (nor pointerup when released before it): the change shows in `buttons` on a move
   let buttonsDown = 0
-  const BUTTON_OF_BIT = [0, 2, 1] // bit 1 left, bit 2 right, bit 4 middle, in PointerEvent.button's numbering
+  const heldBy = (e: PointerEvent) => heldButtons(e.buttons, el!.hasPointerCapture(e.pointerId))
   function syncButtons(e: PointerEvent) {
-    const now = e.buttons
-    for (let bit = 0; bit < 3; bit++) {
-      const m = 1 << bit
-      if (now & m && !(buttonsDown & m)) native.sendInput({ t: 'down', b: BUTTON_OF_BIT[bit], ...at(e) })
-      else if (!(now & m) && buttonsDown & m) native.sendInput({ t: 'up', b: BUTTON_OF_BIT[bit], ...at(e) })
-    }
+    const now = heldBy(e)
+    for (const change of buttonChanges(buttonsDown, now)) native.sendInput({ ...change, ...at(e) })
     buttonsDown = now
     if (!flying()) flyStop()
   }
@@ -287,8 +284,9 @@
     syncButtons(e)
   }
   function move(e: PointerEvent) {
-    if (e.buttons !== buttonsDown) syncButtons(e)
-    if (e.buttons) native.sendInput({ t: 'move', ...at(e) })
+    const held = heldBy(e)
+    if (held !== buttonsDown) syncButtons(e)
+    if (held) native.sendInput({ t: 'move', ...at(e) })
   }
   function up(e: PointerEvent) {
     syncButtons(e)
