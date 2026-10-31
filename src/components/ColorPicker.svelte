@@ -14,6 +14,7 @@
   import { hexToHsv, hsvToHex, parseColor, pushRecentColor, type Hsv, type Swatch } from '../lib/color'
   import { placePopover } from '../lib/popover'
   import { RECENT_COLORS } from '../lib/ipc'
+  import EditMark from './ui/EditMark.svelte'
 
   interface Props {
     /** With it, a `.field` row (label | swatch | hex), as a Slider is. */
@@ -32,9 +33,13 @@
     disabled?: boolean
     oninput?: (hex: string) => void
     onchange?: (hex: string) => void
+    /** A person changed it: marked beside the label. */
+    edited?: boolean
+    /** Takes the change off: the mark's click. */
+    onreset?: () => void
   }
 
-  let { label, value, start = '#808080', title, swatches = [], swatchesLabel = 'Swatches', reset, disabled = false, oninput, onchange }: Props = $props()
+  let { label, value, start = '#808080', title, swatches = [], swatchesLabel = 'Swatches', reset, disabled = false, oninput, onchange, edited = false, onreset }: Props = $props()
 
   const uid = $props.id()
   let button = $state<HTMLButtonElement>()
@@ -307,7 +312,7 @@
 
 {#if label}
   <div class="field" {title}>
-    <span>{label}</span>
+    <span class="marked"><span class="text">{label}</span>{#if edited}<EditMark {onreset} />{/if}</span>
     {@render well()}
     <span class="hex-wrap">
       <input

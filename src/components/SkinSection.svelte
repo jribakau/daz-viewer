@@ -97,7 +97,7 @@
   {#if tones.length}
     <ColorPicker label="Skin tone" value={tone} start="#c08a62" swatches={SKIN_SWATCHES} swatchesLabel="Skin tones" title={BAKED} disabled={!ready} onchange={(c) => set(tones, { tone: c })} />
     {#if tone !== null}
-      <Slider label="Strength" value={toneStrength} reset={1} title={BAKED} disabled={!ready} oninput={() => {}} onchange={(x) => set(tones, { toneStrength: x })} />
+      <Slider label="Strength" value={toneStrength} reset={1} title={BAKED} disabled={!ready} onchange={(x) => set(tones, { toneStrength: x })} />
     {/if}
   {/if}
   {#if scattering.length}
@@ -111,7 +111,6 @@
       unit="×"
       title="How far light spreads under the skin in RTX, times measured human skin's (1): lower is firmer and shows more pore detail, higher is softer and more translucent"
       disabled={!ready}
-      oninput={() => {}}
       onchange={(x) => set(scattering, { scatterScale: x })}
     />
   {/if}
@@ -144,7 +143,7 @@
       disabled={!ready}
       onchange={(c) => set(p.ids, { makeupColor: c })}
     />
-    <Slider label="{p.label} strength" value={v.makeupWeight ?? 1} title={BAKED} disabled={!ready} oninput={() => {}} onchange={(x) => set(p.ids, { makeupWeight: x })} />
+    <Slider label="{p.label} strength" value={v.makeupWeight ?? 1} title={BAKED} disabled={!ready} onchange={(x) => set(p.ids, { makeupWeight: x })} />
   {:else}
     <p class="muted small">No makeup layer on {prop.name}'s skin: a makeup preset brings one.</p>
   {/each}

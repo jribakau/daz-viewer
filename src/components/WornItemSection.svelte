@@ -91,7 +91,7 @@
       <ColorPicker label="Tint" value={tint} start="#808080" title={BAKED} onchange={(c) => set({ recolor: c })} />
     {/if}
     {#if tint !== null}
-      <Slider label="Strength" value={strength} reset={1} title={BAKED} oninput={() => {}} onchange={(x) => set({ recolorStrength: x })} />
+      <Slider label="Strength" value={strength} reset={1} title={BAKED} onchange={(x) => set({ recolorStrength: x })} />
     {/if}
   </div>
 </Section>

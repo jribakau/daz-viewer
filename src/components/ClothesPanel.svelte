@@ -14,13 +14,14 @@
   import { app } from '../lib/state/app.svelte'
   import { native } from '../lib/state/native.svelte'
   import { clothes } from '../lib/state/clothes.svelte'
-  import { frameBatch } from '../lib/frameBatch'
+  import { surfaceEdits } from '../lib/surfaceEdits'
   import { garmentEdited, garmentOfSurface, garments, garmentSurfaces } from '../lib/garments'
   import { surfaceGroups } from '../lib/wornSurfaces'
-  import type { MaterialItem, MaterialsTopic, WardrobeTopic } from '../lib/native/materials'
+  import type { MaterialItem, MaterialsTopic, SurfaceSelection, WardrobeTopic } from '../lib/native/materials'
   import PanelTarget from './PanelTarget.svelte'
   import WornItemSection from './WornItemSection.svelte'
   import SurfaceValues from './SurfaceValues.svelte'
+  import SurfaceScope from './SurfaceScope.svelte'
   import GarmentMaps from './GarmentMaps.svelte'
   import GarmentTiling from './GarmentTiling.svelte'
   import GarmentFabric from './GarmentFabric.svelte'
@@ -28,20 +29,13 @@
   import Section from './ui/Section.svelte'
   import Icon from './ui/Icon.svelte'
 
-  interface Selection {
-    prop?: string | null
-    mesh?: number
-    /** The surface a click hit ("m:3"). */
-    surface?: string
-  }
-
   const figure = $derived(native.figure)
   const prop = $derived(native.prop(figure))
   const items = $derived((native.propTopic<MaterialsTopic>('materials/', figure)?.items ?? {}) as Record<string, MaterialItem>)
   const worn = $derived(native.propTopic<WardrobeTopic>('wardrobe/', figure)?.items ?? {})
   const groups = $derived(surfaceGroups(items, worn, prop?.name || 'Figure'))
   const list = $derived(garments(worn))
-  const selection = $derived(native.topics.selection as Selection | undefined)
+  const selection = $derived(native.topics.selection as SurfaceSelection | undefined)
 
   /** The garment picked ("i:3") and its surface picked ("m:7"). */
   let chosen = $state<string | null>(null)
@@ -87,41 +81,26 @@
   const surface = $derived(picked && surfaces.includes(picked) ? picked : (surfaces[0] ?? null))
   const current = $derived(surface ? (items[surface] ?? null) : null)
 
-  // an edit goes to the surface picked, or to every surface of the garment
-  let scope = $state<'surface' | 'garment'>('surface')
-  const targets = $derived(scope === 'garment' && surfaces.length > 1 ? surfaces : surface ? [surface] : [])
-  const scoped = $derived(targets.length > 1)
-
-  // changes within a frame go as one command, to the surfaces they were made on
-  let batchIds: string[] = []
-  const batch = frameBatch<unknown>((latest) => {
-    const ids = batchIds
-    if (!figure || !ids.length) return
-    return native
-      .cmd('material.set', { prop: figure, material: ids, values: Object.fromEntries(latest) })
-      .catch((e) => app.notify(`Could not change ${garment?.label ?? 'the garment'}: ${(e as Error).message ?? e}`, 'error', 8000))
+  // an edit goes to the surface picked, or to every surface of the garment, until another garment
+  let scope = $state<'surface' | 'group'>('surface')
+  const surfacesKey = $derived(surfaces.join())
+  $effect(() => {
+    void surfacesKey
+    untrack(() => (scope = 'surface'))
   })
-  // a value still waiting when the panel goes is dropped
-  $effect(() => () => batch.discard())
-  function edit(values: Record<string, unknown>) {
-    if (!targets.length) return
-    if (batchIds.join() !== targets.join()) {
-      batch.flush()
-      batchIds = targets
-    }
-    for (const [k, v] of Object.entries(values)) batch.push(k, v)
-  }
+  const targets = $derived(scope === 'group' && surfaces.length > 1 ? surfaces : surface ? [surface] : [])
+  const targetItems = $derived(targets.map((id) => items[id]).filter(Boolean))
 
-  const surfacesEdited = $derived(targets.some((id) => items[id]?.edited.length))
-  const resetSurfaces = () => {
-    batch.discard()
-    if (figure && targets.length) native.cmd('material.reset', { prop: figure, material: targets }).catch(() => {})
-  }
+  const edits = surfaceEdits((on, ids, values) => native.cmd('material.set', { prop: on, material: ids, values }).catch((e) => app.notify(`Could not change ${garment?.label ?? 'the garment'}: ${(e as Error).message ?? e}`, 'error', 8000)))
+  // what waits when the panel goes still goes, to the surfaces it was made on
+  $effect(() => () => edits.flush())
+  const edit = (values: Record<string, unknown>) => edits.edit(figure ?? undefined, targets, values)
+
   const edited = (key: string) => garmentEdited(items, garmentSurfaces(groups, key), worn[key])
   // Ctrl+Z puts the edits back
   function resetGarment() {
     if (!figure || !surfaces.length) return
-    batch.discard()
+    edits.discard()
     native.cmd('material.reset', { prop: figure, material: surfaces }).catch((e) => app.notify(`Could not reset ${garment?.label ?? 'the garment'}: ${(e as Error).message ?? e}`, 'error', 8000))
   }
   const garmentChanged = $derived(surfaces.some((id) => items[id]?.edited.length))
@@ -172,13 +151,7 @@
                   <option value={id}>{labelOf(id)}{items[id]?.edited.length ? ' •' : ''}</option>
                 {/each}
               </select>
-              <div class="seg scope" role="radiogroup" aria-label="Apply edits to">
-                <button role="radio" aria-checked={scope === 'surface'} class:on={scope === 'surface'} onclick={() => (scope = 'surface')}>This surface</button>
-                <button role="radio" aria-checked={scope === 'garment'} class:on={scope === 'garment'} onclick={() => (scope = 'garment')} title={surfaces.map(labelOf).join(', ')}>All {surfaces.length} surfaces</button>
-              </div>
-              {#if scoped && current}
-                <p class="hint">Showing {current.name}'s values; a change applies to all {surfaces.length} surfaces.</p>
-              {/if}
+              <SurfaceScope bind:scope count={surfaces.length} label="surfaces" names={surfaces.map(labelOf).join(', ')} />
             {:else if current}
               <p class="hint">{labelOf(surface!)}</p>
             {/if}
@@ -192,7 +165,7 @@
             {#if sub === 'material'}
               <WornItemSection prop={prop} pieces={[garment.key]} worn={worn[garment.key]} {items} surfaces={surfaces} />
               {#key surface}
-                <SurfaceValues item={current} {edit} colorBaked={targets.some((id) => items[id]?.colorBaked)} reset={surfacesEdited ? { label: scoped ? `Reset ${targets.length}` : 'Reset', run: resetSurfaces } : null} />
+                <SurfaceValues item={current} items={targetItems} {edit} />
               {/key}
             {:else}
               {#key surface}
@@ -267,10 +240,6 @@
 
   .edit-mark {
     margin-left: auto;
-  }
-
-  .scope {
-    margin-top: 8px;
   }
 
   .sub {

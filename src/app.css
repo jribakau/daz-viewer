@@ -437,6 +437,20 @@ kbd {
   white-space: nowrap;
 }
 
+/* a label with a mark after it: the words give way, not the mark */
+.field > span.marked:first-child,
+.marked {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.marked > .text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* A panel's group of controls (Section.svelte draws its heading). Space sets the groups apart, not a rule */
 .section {
   padding: 12px 14px 14px;

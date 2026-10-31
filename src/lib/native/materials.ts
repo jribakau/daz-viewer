@@ -85,6 +85,14 @@ export interface EyeFlags {
   baked: boolean
 }
 
+/** The "selection" topic as the surface panels read it. */
+export interface SurfaceSelection {
+  prop?: string | null
+  mesh?: number
+  /** The surface a click hit ("m:3"). */
+  surface?: string
+}
+
 export interface MaterialItem {
   name: string
   kind: string
@@ -95,7 +103,16 @@ export interface MaterialItem {
   edited: string[]
   /** Its colour is in a bake, so a change to it cooks a texture and applies on release. */
   colorBaked?: boolean
-  translucency?: number
+  /** A refracting surface looked straight through: its colour can't be seen. */
+  colorUnused?: boolean
+  /** Strand hair: the path tracer shades the fibre, whose colour isn't the base colour. */
+  fibre?: boolean
+  /** Strand ribbons draw with it: seen from both sides whatever it says. */
+  ribbon?: boolean
+  /** What the clearcoat values move: the file's top coat ("coat"), the sharper dual lobe ("tight"), or neither (""): a change adds a coat. */
+  coatRole?: string
+  /** The values that multiply a map, whose number is a factor. */
+  mapped?: string[]
   /** Only on the surfaces of a figure's eyes. */
   eye?: EyeFlags
   /** Only on a surface with a PBRSkin makeup layer; `mapped`: a map gives it its shape. */

@@ -18,7 +18,7 @@
 
   const uv = $derived(uvOf(item.values))
   const changed = $derived(!isDefaultUv(uv) || UV_KEYS.some((k) => item.edited.includes(k)))
-  const mark = (...keys: string[]) => (keys.some((k) => item.edited.includes(k)) ? ' •' : '')
+  const marked = (...keys: string[]) => keys.some((k) => item.edited.includes(k))
   // square while the two are the same; unticked, they part
   let square = $state(untrack(() => isSquare(uvOf(item.values))))
 </script>
@@ -28,10 +28,10 @@
     {#if changed}<button class="ghost" onclick={() => edit(uvResetValues())} title="The maps as the surface came: its own tiling, no offset, no turn"><Icon name="reset" size={13} />Reset</button>{/if}
   {/snippet}
   {#if square}
-    <Slider label="Tiles{mark('uvScaleU', 'uvScaleV')}" value={uv.uvScaleU} min={0.1} max={20} step={0.05} unit="×" reset={1} title="How many times the maps repeat, times the surface's own tiling" oninput={(x) => edit(tileValues('u', x, true))} />
+    <Slider label="Tiles" edited={marked('uvScaleU', 'uvScaleV')} value={uv.uvScaleU} min={0.1} max={20} step={0.05} unit="×" reset={1} title="How many times the maps repeat, times the surface's own tiling" oninput={(x) => edit(tileValues('u', x, true))} />
   {:else}
-    <Slider label="Tiles across{mark('uvScaleU')}" value={uv.uvScaleU} min={0.1} max={20} step={0.05} unit="×" reset={1} title="How many times the maps repeat across (U), times the surface's own tiling" oninput={(x) => edit(tileValues('u', x, false))} />
-    <Slider label="Tiles down{mark('uvScaleV')}" value={uv.uvScaleV} min={0.1} max={20} step={0.05} unit="×" reset={1} title="How many times the maps repeat down (V), times the surface's own tiling" oninput={(x) => edit(tileValues('v', x, false))} />
+    <Slider label="Tiles across" edited={marked('uvScaleU')} value={uv.uvScaleU} min={0.1} max={20} step={0.05} unit="×" reset={1} title="How many times the maps repeat across (U), times the surface's own tiling" oninput={(x) => edit(tileValues('u', x, false))} />
+    <Slider label="Tiles down" edited={marked('uvScaleV')} value={uv.uvScaleV} min={0.1} max={20} step={0.05} unit="×" reset={1} title="How many times the maps repeat down (V), times the surface's own tiling" oninput={(x) => edit(tileValues('v', x, false))} />
   {/if}
   <label class="row small square" title="Across and down repeat the same number of times, so the tiles keep the shape the surface gave them. Ticking it gives both the tiling across">
     <input
@@ -44,9 +44,9 @@
     />
     Keep square
   </label>
-  <Slider label="Offset across{mark('uvOffsetU')}" value={uv.uvOffsetU} min={-1} max={1} step={0.01} reset={0} title="Slides the maps across, in tiles" oninput={(x) => edit({ uvOffsetU: x })} />
-  <Slider label="Offset down{mark('uvOffsetV')}" value={uv.uvOffsetV} min={-1} max={1} step={0.01} reset={0} title="Slides the maps down, in tiles" oninput={(x) => edit({ uvOffsetV: x })} />
-  <Slider label="Rotation{mark('uvRotation')}" value={uv.uvRotation} min={-180} max={180} step={1} digits={0} unit="°" reset={0} title="Turns the maps counter-clockwise" oninput={(x) => edit({ uvRotation: x })} />
+  <Slider label="Offset across" edited={marked('uvOffsetU')} value={uv.uvOffsetU} min={-1} max={1} step={0.01} reset={0} title="Slides the maps across, in tiles" oninput={(x) => edit({ uvOffsetU: x })} />
+  <Slider label="Offset down" edited={marked('uvOffsetV')} value={uv.uvOffsetV} min={-1} max={1} step={0.01} reset={0} title="Slides the maps down, in tiles" oninput={(x) => edit({ uvOffsetV: x })} />
+  <Slider label="Rotation" edited={marked('uvRotation')} value={uv.uvRotation} min={-180} max={180} step={1} digits={0} unit="°" reset={0} title="Turns the maps counter-clockwise" oninput={(x) => edit({ uvRotation: x })} />
 </Section>
 
 <style>

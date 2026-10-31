@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte'
+  import EditMark from './ui/EditMark.svelte'
 
   interface Props {
     label: string
@@ -12,29 +13,38 @@
     /** Shown after the number, e.g. '×' or '°'. */
     unit?: string
     disabled?: boolean
-    oninput: (v: number) => void
+    /** Each step of a drag. Without it the value goes only on release (a change that cooks a texture). */
+    oninput?: (v: number) => void
     onchange?: (v: number) => void
     /** Value a double click on the slider returns to; without it a double click does nothing. */
     reset?: number
+    /** A person changed it: marked beside the label. */
+    edited?: boolean
+    /** Takes the change off (no number to name: the surface's own): the mark's click and the double click. */
+    onreset?: () => void
+    /** The surfaces it edits don't all have this value: says so in place of the number. */
+    mixed?: boolean
   }
 
-  let { label, value, min = 0, max = 1, step = 0.01, digits = 2, title, unit = '', disabled = false, oninput, onchange, reset }: Props = $props()
+  let { label, value, min = 0, max = 1, step = 0.01, digits = 2, title, unit = '', disabled = false, oninput, onchange, reset, edited = false, onreset, mixed = false }: Props = $props()
 
   // the reset gesture is said where the slider is, not left to be found
-  const tip = $derived(reset === undefined ? title : `${title ? `${title}. ` : ''}Double-click the slider to reset to ${reset.toFixed(digits)}${unit}`)
+  const tip = $derived(onreset ? `${title ? `${title}. ` : ''}Double-click the slider to go back to the surface's own` : reset === undefined ? title : `${title ? `${title}. ` : ''}Double-click the slider to reset to ${reset.toFixed(digits)}${unit}`)
 
   // The number beside the slider is a text field: click it, type a value, Enter or leaving the
   // field applies it (clamped to the slider's range), Escape gives up. Arrow keys step it.
   let editing = $state(false)
   let selectOnMouseUp = false
   let draft = $state('')
-  const shown = $derived(`${value.toFixed(digits)}${unit}`)
+  /** What the field said when it took the focus: leaving it unchanged applies nothing. */
+  let focused = ''
 
   const clamp = (v: number) => Math.min(max, Math.max(min, v))
   // the filled part of the track (app.css): from the start, or from 0 on a range through it (a morph
   // dial, a rotation), to the value dragged to until the caller's comes back (a value the renderer
-  // takes arrives a frame or more later)
+  // takes arrives a frame or more later). The number follows it too, on a change that goes on release.
   let dragged = $derived(value)
+  const shown = $derived(mixed && dragged === value ? 'mixed' : `${dragged.toFixed(digits)}${unit}`)
   const at = (v: number) => (max > min ? ((clamp(v) - min) / (max - min)) * 100 : 0)
   const zero = $derived(min < 0 && max > 0 ? at(0) : 0)
   const from = $derived(`${Math.min(zero, at(dragged))}%`)
@@ -51,13 +61,15 @@
   $effect(() => () => clearTimeout(noticeTimer))
 
   function set(v: number) {
-    oninput(v)
+    oninput?.(v)
     onchange?.(v)
   }
 
   function commit() {
     if (!editing) return
     editing = false
+    // only looked at: the rounded text is not the value (a light of 0.042 reads 0.04, and would become it)
+    if (draft === focused) return
     // accept a comma as the decimal separator, and ignore the unit if it was typed back
     // strict: "4.00abc" is not a number, where parseFloat would read 4
     const text = draft.trim().replace(',', '.')
@@ -87,7 +99,7 @@
       const shown = editing ? Number(draft.trim().replace(',', '.')) : NaN
       const v = clamp(+((Number.isFinite(shown) ? shown : value) + by).toFixed(10))
       // a held key repeats: each step is an input, and the change (a bake, for some) comes on release
-      oninput(v)
+      oninput?.(v)
       stepped = v
       draft = v.toFixed(digits)
     }
@@ -103,7 +115,7 @@
 </script>
 
 <label class="field" title={tip}>
-  <span>{label}</span>
+  <span class="marked"><span class="text">{label}</span>{#if edited}<EditMark {onreset} />{/if}</span>
   <input
     type="range"
     {min}
@@ -115,12 +127,13 @@
     style:--fill={fill}
     oninput={(e) => {
       dragged = +e.currentTarget.value
-      oninput(dragged)
+      oninput?.(dragged)
     }}
     onchange={(e) => onchange?.(+e.currentTarget.value)}
     ondblclick={() => {
       // only to a value the panel names: 0 is no default for an opacity or a light's strength
-      if (reset !== undefined) set(reset)
+      if (onreset) onreset()
+      else if (reset !== undefined) set(reset)
     }}
   />
   <span class="num-wrap">
@@ -135,7 +148,7 @@
     value={editing ? draft : shown}
     onfocus={async (e) => {
       editing = true
-      draft = value.toFixed(digits)
+      draft = focused = value.toFixed(digits)
       const field = e.currentTarget
       // select once the value has swapped, so typing replaces the whole number
       await tick()

@@ -1,7 +1,7 @@
 <script lang="ts">
   // The surfaces of the figure or model in use, as the renderer published them ("materials/<prop>"). A change
   // goes back as `material.set`: the renderer lowers the surface to glTF again, so Real-time and RTX
-  // both follow. Values a person changed are marked, and "Reset" returns a surface to what DAZ says.
+  // both follow. Values a person changed are marked, and each goes back to what DAZ says, alone or all at once.
   // A figure's eyes, its skin and makeup, and the hair it wears have sections of their own above the
   // surfaces (EyesSection, SkinSection, WornItemSection), as does a garment while one of its surfaces
   // is picked. A click in the viewport picks the surface under the pointer; the list groups the
@@ -13,26 +13,20 @@
   import { native } from '../lib/state/native.svelte'
   import PanelTarget from './PanelTarget.svelte'
   import SurfaceValues from './SurfaceValues.svelte'
+  import SurfaceScope from './SurfaceScope.svelte'
   import EyesSection from './EyesSection.svelte'
   import SkinSection from './SkinSection.svelte'
   import WornItemSection from './WornItemSection.svelte'
   import { garmentOfSurface } from '../lib/garments'
   import { fileName } from '../lib/textureSlots'
+  import { SHADER_LABELS, surfaceGroup } from '../lib/surfaceValues'
+  import { surfaceEdits } from '../lib/surfaceEdits'
   import { clothes } from '../lib/state/clothes.svelte'
   import { hairSets, surfaceGroups } from '../lib/wornSurfaces'
-  import type { MaterialItem, MaterialsTopic, WardrobeTopic } from '../lib/native/materials'
+  import type { MaterialItem, MaterialsTopic, SurfaceSelection, WardrobeTopic } from '../lib/native/materials'
   import Section from './ui/Section.svelte'
   import Icon from './ui/Icon.svelte'
 
-  interface Selection {
-    prop?: string | null
-    mesh?: number
-    /** The surface a click hit ("m:3"). */
-    surface?: string
-  }
-
-  // the shader a surface's values came from (fv_materials.cpp shaderName); the last three are 3Delight's, translated
-  const SHADERS: Record<string, string> = { iray: 'Iray Uber', pbrskin: 'PBRSkin', dazdefault: 'DAZ Default (3Delight)', ubersurface: 'UberSurface (3Delight)', aoa: 'AoA Subsurface (3Delight)' }
   const prop = $derived(native.activeProp)
   const topic = $derived(native.propTopic<MaterialsTopic>('materials/', prop?.id ?? null))
   const items = $derived((topic?.items ?? {}) as Record<string, MaterialItem>)
@@ -44,7 +38,7 @@
       .map(([id, m]) => ({ id, m }))
       .sort((a, b) => a.m.name.localeCompare(b.m.name)),
   )
-  const selection = $derived(native.topics.selection as Selection | undefined)
+  const selection = $derived(native.topics.selection as SurfaceSelection | undefined)
   const worn = $derived(prop?.kind === 'figure' ? (native.propTopic<WardrobeTopic>('wardrobe/', prop.id)?.items ?? {}) : {})
   const groups = $derived(surfaceGroups(items, worn, prop?.name || 'Figure'))
   // a hair worn as several pieces (cap, base, curls) is one section
@@ -86,39 +80,28 @@
     app.tab = 'clothes'
   }
 
-  // An edit goes to the picked surface, or to every surface of its group: one kind (all of the
-  // skin: head, body, arms, legs...), or for clothing and props ("other"), the surfaces on its meshes.
+  // An edit goes to the picked surface, or to every surface of its group, until the pick leaves it:
+  // a garment's as the Clothes tab has them, one kind of the figure's own (all of the skin: head,
+  // body, arms, legs...), or for a prop's, those on its meshes.
   let scope = $state<'surface' | 'group'>('surface')
-  const group = $derived.by(() => {
-    if (!picked || !current) return [] as string[]
-    const meshes = current.meshes
-    return list
-      .filter((e) => (current.kind === 'other' ? e.m.kind === 'other' && e.m.meshes.some((m) => meshes.includes(m)) : e.m.kind === current.kind))
-      .map((e) => e.id)
+  const group = $derived(surfaceGroup(items, picked, pickedItem?.ids))
+  const groupKey = $derived(group.join())
+  $effect(() => {
+    void groupKey
+    untrack(() => (scope = 'surface'))
   })
-  const groupLabel = $derived(current?.kind === 'other' ? 'surfaces of this item' : `${current?.kind ?? ''} surfaces`)
+  const groupLabel = $derived(pickedItem || current?.kind === 'other' ? 'surfaces' : `${current?.kind ?? ''} surfaces`)
   const targets = $derived(scope === 'group' && group.length > 1 ? group : picked ? [picked] : [])
+  const targetItems = $derived(targets.map((id) => items[id]).filter(Boolean))
 
-  // changes within a frame go as one command
-  let pending: Record<string, unknown> = {}
-  let scheduled = false
-  function edit(values: Record<string, unknown>) {
-    if (!targets.length) return
-    Object.assign(pending, values)
-    if (scheduled) return
-    scheduled = true
-    const ids = targets
-    requestAnimationFrame(() => {
-      scheduled = false
-      const batch = pending
-      pending = {}
-      native.cmd('material.set', { prop: prop?.id, material: ids, values: batch }).catch((e) => console.warn('material.set', e))
-    })
-  }
-  const reset = () => targets.length && native.cmd('material.reset', { prop: prop?.id, material: targets }).catch(() => {})
-  const groupEdited = $derived(targets.some((id) => items[id]?.edited.length))
+  const edits = surfaceEdits((on, ids, values) => native.cmd('material.set', { prop: on, material: ids, values }).catch((e) => app.notify(`Could not change ${current?.name ?? 'the surface'}: ${(e as Error).message ?? e}`, 'error', 8000)))
+  // what waits when the panel goes still goes, to the surfaces it was made on
+  $effect(() => () => edits.flush())
+  const edit = (values: Record<string, unknown>) => edits.edit(prop?.id, targets, values)
+
   // Ctrl+Z puts the edits back
   function resetAll() {
+    edits.discard()
     native.cmd('material.reset', { prop: prop?.id }).catch((e) => app.notify(`Reset materials: ${(e as Error).message ?? e}`, 'error'))
   }
   const anyEdited = $derived(list.some((e) => e.m.edited.length))
@@ -166,18 +149,12 @@
     {#if !current}
       <p class="hint">Or click {prop.name} in the viewport: the surface under the pointer is picked.</p>
     {:else}
-      <p class="hint">{current.kind} · {SHADERS[current.shader] ?? 'legacy shader'}</p>
+      <p class="hint">{current.kind} · {SHADER_LABELS[current.shader] ?? 'legacy shader'}</p>
       {#if current.eye?.iris && current.eye.sclera}
         <p class="hint">The iris and the white of this eye are one surface: Base color below tints both. The Eyes section above colours them apart.</p>
       {/if}
       {#if group.length > 1}
-        <div class="seg scope" role="radiogroup" aria-label="Apply edits to">
-          <button role="radio" aria-checked={scope === 'surface'} class:on={scope === 'surface'} onclick={() => (scope = 'surface')}>This surface</button>
-          <button role="radio" aria-checked={scope === 'group'} class:on={scope === 'group'} onclick={() => (scope = 'group')} title={group.map((id) => items[id]?.name).join(', ')}>All {groupLabel} <span class="n">{group.length}</span></button>
-        </div>
-        {#if scope === 'group'}
-          <p class="hint">Showing {current.name}'s values; a change applies to all {group.length} surfaces.</p>
-        {/if}
+        <SurfaceScope bind:scope count={group.length} label={groupLabel} names={group.map((id) => items[id]?.name).join(', ')} />
       {/if}
       {#if pickedItem}
         <button class="link go" onclick={openInClothes} title="The Clothes tab: this garment's maps, their tiling and a fabric weave">Maps, tiling and fabric in Clothes <Icon name="chevron-right" size={12} stroke={2.2} /></button>
@@ -187,12 +164,12 @@
 
   {#if current}
     {#key picked}
-      <SurfaceValues item={current} {edit} colorBaked={targets.some((id) => items[id]?.colorBaked)} reset={groupEdited ? { label: targets.length > 1 ? `Reset ${targets.length}` : 'Reset', run: reset } : null} />
+      <SurfaceValues item={current} items={targetItems} {edit} />
 
       {#if current.textures.length}
         <Section title="Textures" id="material.textures" closed count={current.textures.length}>
           <ul class="tex">
-            {#each current.textures as t, i (i)}<li><span class="muted">{t.label}</span><span class="file" title={t.file}>{fileName(t.file)}</span></li>{/each}
+            {#each current.textures as t, i (i)}<li><span class="muted">{t.label}</span><span class="file" title={t.file}>{fileName(t.file) || 'Removed'}</span></li>{/each}
           </ul>
         </Section>
       {/if}
@@ -203,15 +180,6 @@
 <style>
   .pick {
     width: 100%;
-  }
-
-  .scope {
-    margin-top: 8px;
-  }
-
-  .scope .n {
-    opacity: 0.75;
-    font-size: 11px;
   }
 
   .go {

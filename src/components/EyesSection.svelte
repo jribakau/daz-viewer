@@ -90,7 +90,7 @@
       onchange={(c) => setIris({ irisColor: c })}
     />
     {#if irisColor !== null}
-      <Slider label="Strength" value={irisStrength} reset={1} title={BAKED} disabled={!ready} oninput={() => {}} onchange={(x) => setIris({ irisStrength: x })} />
+      <Slider label="Strength" value={irisStrength} reset={1} title={BAKED} disabled={!ready} onchange={(x) => setIris({ irisStrength: x })} />
     {/if}
   {/if}
   {#if targets.sclera.length}
