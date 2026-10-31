@@ -172,14 +172,14 @@ limbs.
 
 Strand hair falls on its own solver (`figure/dforce/strands`), each guide hanging from its root and
 resting on the body at its surface's Collision Offset, in about half a second. A hair whose long
-strands don't hang as authored (Toyen's dForce Long Hair stands straight out) settles by itself;
-any other strand hair keeps its style until its **Gravity** switch is on (hair's name for the Cloth
-switch). Its **Volume** slider, on a line under it, sets how
-much body it keeps against gravity: 0 falls flat to the head at the file's offsets, higher lifts the
-roots off the head and shoulders and holds them the way they grow, fading out by the tips (about 4 cm
-of lift at the default, 8 cm at full, on that hair). This viewer's setting, not DAZ's. It settles once rather than
-following a pose live, strands don't collide with each other, and its stiffness is a first guess,
-not matched to DAZ Studio.
+strands don't hang as authored (Toyen's dForce Long Hair stands straight out) settles by itself and
+falls all the way. Any other strand hair is a style: it stays as it is until its **Gravity** switch
+is on (hair's name for the Cloth switch), and then only droops, keeping its curls, and turning the
+switch off puts it back. The **Volume** slider under the switch sets how much body it keeps against
+gravity, from 0 to 1: on a styled hair, how little it droops; on a hair that falls all the way, how
+far its roots stand off the head and shoulders (about 4 cm at the default, 8 cm at full on Toyen's).
+This viewer's setting, not DAZ's. It settles once rather than following a pose live, strands don't
+collide with each other, and its stiffness is a first guess, not matched to DAZ Studio.
 
 Every worn item with polygons has a **Cloth** switch in the Wardrobe list, and a dynamics strength
 slider while it is on. An item whose file carries no dForce settings (a bra, a belt, a jacket that

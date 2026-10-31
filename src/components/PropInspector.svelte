@@ -244,7 +244,7 @@
           <li class="volume">
             <Slider
               label="Volume"
-              title="How much body the hair keeps against gravity: 0 falls flat to the head, 1 stands well off it"
+              title="How much body the hair keeps against gravity: 0 droops the most, 1 stays fullest"
               value={w.item.cloth.volume ?? STRAND_VOLUME}
               step={0.05}
               reset={STRAND_VOLUME}
