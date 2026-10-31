@@ -170,6 +170,13 @@ the renderer), so a preset reads as the same kind of fabric rather than a frame 
 Studio. A pose beyond the garment (a long stride in a tight skirt) still pinches cloth between the
 limbs.
 
+Strand hair falls on its own solver (`figure/dforce/strands`), each guide hanging from its root and
+resting on the body at its surface's Collision Offset, in about half a second. A hair whose long
+strands don't hang as authored (Toyen's dForce Long Hair stands straight out) settles by itself;
+any other strand hair keeps its style until its **Cloth** switch is on. It settles once rather than
+following a pose live, strands don't collide with each other, and its stiffness is a first guess,
+not matched to DAZ Studio.
+
 Every worn item with polygons has a **Cloth** switch in the Wardrobe list, and a dynamics strength
 slider while it is on. An item whose file carries no dForce settings (a bra, a belt, a jacket that
 only conforms) is simulated at DAZ Studio's defaults, as *Add dForce Modifier: Dynamic Surface*
