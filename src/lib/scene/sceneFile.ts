@@ -48,6 +48,8 @@ export interface SceneFigure {
   /** The same for the skin preset (applied before the eyes) and the makeup (after them). */
   skin?: string | null
   makeup?: string | null
+  /** The tattoos on the skin, bottom up, over all of those. */
+  tattoos?: { rel: string; on?: boolean; opacity?: number }[]
   /** Whether worn items are pushed out of the posed body; absent leaves the renderer's default (on). */
   collision?: boolean
   /** Whether dForce drapes the dynamic garments; absent leaves the renderer's default. */
@@ -145,6 +147,8 @@ export function parseScene(text: string): SceneFile {
       if (Array.isArray(f.materialPresetsOver)) f.materialPresetsOver = f.materialPresetsOver.filter((m) => typeof m === 'string')
       else delete f.materialPresetsOver
       for (const key of ['eyes', 'skin', 'makeup'] as const) if (f[key] !== undefined && f[key] !== null && typeof f[key] !== 'string') delete f[key]
+      if (Array.isArray(f.tattoos)) f.tattoos = f.tattoos.filter((t) => typeof t?.rel === 'string')
+      else delete f.tattoos
       if (typeof f.collision !== 'boolean') delete f.collision
       if (typeof f.dforce !== 'boolean') delete f.dforce
       // real-time cloth is paused: a scene saved in it settles

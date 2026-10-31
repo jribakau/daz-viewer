@@ -12,6 +12,9 @@ export const isSkinItem = (item: Pick<Item, 'kind' | 'sub'> | undefined | null) 
 /** One that is makeup or a lipstick: `chooseMakeup`. */
 export const isMakeupItem = (item: Pick<Item, 'kind' | 'sub'> | undefined | null) => item?.kind === 'skin' && (item.sub === 'Makeup' || item.sub === 'Lips')
 
+/** One that is a tattoo: `addTattoo`, to lie on the list of those on the skin. */
+export const isTattooItem = (item: Pick<Item, 'kind' | 'sub'> | undefined | null) => item?.kind === 'skin' && item.sub === 'Tattoos'
+
 export const skinPresets = (products: Product[], fit: Fit | null, hidden?: (p: Product) => boolean) => presetGroups(products, fit, hidden, isSkinItem)
 export const makeupPresets = (products: Product[], fit: Fit | null, hidden?: (p: Product) => boolean) => presetGroups(products, fit, hidden, isMakeupItem)
 

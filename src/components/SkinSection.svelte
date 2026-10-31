@@ -12,7 +12,7 @@
   import { figureFit, generationLabel } from '../lib/libraryFigures'
   import { productOverride } from '../lib/libraryOverrides'
   import { currentChoice, makeupLabel, makeupPresets, makeupTargets, skinPresets, toneTargets } from '../lib/skin'
-  import { chooseMakeup, chooseSkin } from '../lib/native/skin'
+  import { chooseMakeup, chooseSkin, removeTattoo, setTattoo } from '../lib/native/skin'
   import type { MaterialItem, SkinState } from '../lib/native/materials'
   import type { PropInfo } from '../lib/native/props'
   import ColorPicker from './ColorPicker.svelte'
@@ -72,6 +72,17 @@
   }
 
   const BAKED = "Baked into the skin's textures: applied when you let go"
+
+  // ---- the tattoos on it
+  const tattoos = $derived(skin.tattoos ?? [])
+  function openTattoos() {
+    library.area = 'assets'
+    library.openProduct = ''
+    library.filter = ''
+    library.kind = 'skin'
+    library.sub = 'Tattoos'
+    app.openLibrary()
+  }
 </script>
 
 <Section title="Skin" id="material.skin">
@@ -147,6 +158,26 @@
   {:else}
     <p class="muted small">No makeup layer on {prop.name}'s skin: a makeup preset brings one.</p>
   {/each}
+
+  <div class="tattoos-head">
+    <h4>Tattoos{#if tattoos.length}<span class="tally">{tattoos.length}</span>{/if}</h4>
+    {#if tattoos.length > 1}<button class="ghost" disabled={!ready} onclick={() => removeTattoo(prop.id)} title="Takes every tattoo off (Ctrl+Z brings them back)">Remove all</button>{/if}
+    <button class="ghost" onclick={openTattoos} title="The library's tattoos: one you open goes on top of these"><Icon name="plus" size={13} />Add</button>
+  </div>
+  {#each tattoos as t (t.rel)}
+    {@const shown = currentChoice(t.rel, null, lookup, '')}
+    <div class="tattoo" class:off={!t.on}>
+      <span class="pic">{#if shown.thumb}<img src={shown.thumb} alt="" draggable="false" />{/if}</span>
+      <span class="name" title={shown.product ? `${shown.name}, ${shown.product}` : shown.name}>{shown.name}</span>
+      <button class="ghost icon" disabled={!ready} aria-pressed={!t.on} aria-label="{t.on ? 'Hide' : 'Show'} {shown.name}" title={t.on ? 'Hide' : 'Show'} onclick={() => setTattoo(prop.id, t.rel, { on: !t.on })}><Icon name={t.on ? 'eye' : 'eye-off'} size={14} /></button>
+      <button class="ghost icon" disabled={!ready} aria-label="Remove {shown.name}" title="Remove (Ctrl+Z brings it back)" onclick={() => removeTattoo(prop.id, t.rel)}><Icon name="close" size={14} /></button>
+    </div>
+    {#if t.layered && t.on}
+      <Slider label="Opacity" value={t.opacity} disabled={!ready} reset={1} title={BAKED} onchange={(x) => setTattoo(prop.id, t.rel, { opacity: x })} />
+    {/if}
+  {:else}
+    <p class="muted small">None on {prop.name}. Each one you add stays its own here, to hide, fade or remove.</p>
+  {/each}
 </Section>
 
 <style>
@@ -161,4 +192,69 @@
     margin: 0 0 6px;
   }
 
+  .tattoos-head {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-top: 10px;
+  }
+
+  .tattoos-head h4 {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+  }
+
+  .tattoos-head button {
+    min-height: 24px;
+    padding: 1px 8px;
+    gap: 4px;
+    font-size: 12px;
+  }
+
+  .tattoo {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 32px;
+    margin-top: 4px;
+  }
+
+  .pic {
+    flex: none;
+    width: 28px;
+    height: 28px;
+    overflow: hidden;
+    border-radius: var(--radius-sm);
+    background: var(--panel-2);
+  }
+
+  .pic img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  .name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .tattoo.off .name,
+  .tattoo.off .pic {
+    opacity: 0.45;
+  }
+
+  .tattoo button {
+    flex: none;
+    width: 24px;
+    min-height: 24px;
+    padding: 0;
+  }
 </style>

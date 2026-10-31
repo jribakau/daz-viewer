@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest'
 import { buildLibrary, type LibraryFile } from '../src/lib/libraryProducts'
 import { countTiles } from '../src/lib/eyes'
-import { currentChoice, isMakeupItem, isSkinItem, makeupLabel, makeupPresets, makeupTargets, skinPresets, toneTargets } from '../src/lib/skin'
+import { currentChoice, isMakeupItem, isSkinItem, isTattooItem, makeupLabel, makeupPresets, makeupTargets, skinPresets, toneTargets } from '../src/lib/skin'
 import type { MaterialItem } from '../src/lib/native/materials'
 
 function file(rel: string, category: string, compat: string[]): LibraryFile {
@@ -29,6 +29,14 @@ describe('skin and makeup presets', () => {
     expect(items.filter(isSkinItem).map((i) => i.name)).toEqual(['Addy Florence Skin'])
     expect(items.filter(isMakeupItem).map((i) => i.name)).toEqual(['Addy Florence Makeup Red Lips'])
     expect(isMakeupItem({ kind: 'skin', sub: 'Lips' })).toBe(true)
+  })
+
+  it('tells a tattoo from makeup and skin, which replace each other where tattoos stack', () => {
+    expect(isTattooItem({ kind: 'skin', sub: 'Tattoos' })).toBe(true)
+    expect(isTattooItem({ kind: 'skin', sub: 'Makeup' })).toBe(false)
+    expect(isTattooItem({ kind: 'hair', sub: 'Tattoos' })).toBe(false)
+    expect(isMakeupItem({ kind: 'skin', sub: 'Tattoos' })).toBe(false)
+    expect(isSkinItem({ kind: 'skin', sub: 'Tattoos' })).toBe(false)
   })
 })
 

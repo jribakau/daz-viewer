@@ -136,6 +136,16 @@ export interface EyesState {
   surfaces: string[]
 }
 
+/** A tattoo on a figure's skin. */
+export interface TattooInfo {
+  rel: string
+  on: boolean
+  /** How much of it shows, 0..1. */
+  opacity: number
+  /** A layered image preset, which can fade; another kind of preset can't. */
+  layered: boolean
+}
+
 /** The skin and makeup a figure has on, as `EyesState` (read the paths as `?? null`). */
 export interface SkinState {
   /** The skin preset chosen in the Material tab; null is the character's own. */
@@ -144,6 +154,8 @@ export interface SkinState {
   preset: string | null
   /** The makeup chosen over it; null is the skin's own. */
   makeup: string | null
+  /** The tattoos on it, bottom up, each its own to hide, fade or take off. */
+  tattoos?: TattooInfo[]
   ready: boolean
   /** The surfaces a skin or makeup preset may change: the character's, not its eyes or what it wears. */
   surfaces: string[]

@@ -111,6 +111,14 @@ describe('parseScene', () => {
     expect(none.props[0].figure).not.toHaveProperty('materialPresetsOver')
   })
 
+  it("keeps a figure's tattoos and drops what does not read", () => {
+    const tattoos = [{ rel: 'Arm.duf', on: false, opacity: 0.5 }, { rel: 3 }, null, { on: true }]
+    const s = parseScene(file([{ id: 'p:1', kind: 'figure', name: 'p:1', source: { rel: 'p.duf', path: null, format: 'duf' }, figure: { tattoos } }]))
+    expect(s.props[0].figure!.tattoos).toEqual([{ rel: 'Arm.duf', on: false, opacity: 0.5 }])
+    const none = parseScene(file([{ id: 'p:1', kind: 'figure', name: 'p:1', source: { rel: 'p.duf', path: null, format: 'duf' }, figure: { tattoos: 'x' } }]))
+    expect(none.props[0].figure).not.toHaveProperty('tattoos')
+  })
+
   it('keeps how skin tight a worn item was made, and drops what does not read', () => {
     const worn = [
       { rel: 'A.duf', visible: true, label: 'A', tight: 0.5 },

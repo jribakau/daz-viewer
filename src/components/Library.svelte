@@ -18,8 +18,8 @@
   import { pushRecent, resolveRecent } from '../lib/libraryRecent'
   import { isEyesItem } from '../lib/eyes'
   import { chooseEyes } from '../lib/native/eyes'
-  import { isMakeupItem, isSkinItem } from '../lib/skin'
-  import { chooseMakeup, chooseSkin } from '../lib/native/skin'
+  import { isMakeupItem, isSkinItem, isTattooItem } from '../lib/skin'
+  import { addTattoo, chooseMakeup, chooseSkin } from '../lib/native/skin'
   import CardGrid from './library/CardGrid.svelte'
   import ProductCard from './library/ProductCard.svelte'
   import ColorTray from './library/ColorTray.svelte'
@@ -201,6 +201,7 @@
     if (isEyesItem(item)) return (rel) => chooseEyes(figure, rel)
     if (isSkinItem(item)) return (rel) => chooseSkin(figure, rel)
     if (isMakeupItem(item)) return (rel) => chooseMakeup(figure, rel)
+    if (isTattooItem(item)) return (rel) => addTattoo(figure, rel)
     return null
   }
 
