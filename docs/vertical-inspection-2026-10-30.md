@@ -2,7 +2,7 @@
 
 From reading code only; nothing was run. Severities are the verifiers', after merging duplicates.
 
-Worked through since, each finding marked where it stands, with a tag in its heading: fixed on 2026-10-30, H1, H2, H3, H5, H6, H7, H8, H9, H13, H14, H16, H17, H18, M11, M46 and L29; on 2026-10-31, H4; partly fixed, M29 and M51. By unit tests unless a finding says otherwise; none has been looked at in the app yet. Every other finding is as first written.
+Worked through since, each finding marked where it stands, with a tag in its heading: fixed on 2026-10-30, H1, H2, H3, H5, H6, H7, H8, H9, H13, H14, H16, H17, H18, M11, M46 and L29; on 2026-10-31, H4 and H10; partly fixed, M29 and M51. By unit tests unless a finding says otherwise; none has been looked at in the app yet. Every other finding is as first written.
 
 ## Verdict
 
@@ -244,11 +244,11 @@ classify runs unanchored regexes over the surface name alone, and lowering trust
 
 **Result:** Names match by whole words, split at capitals, digits and punctuation, and a surface reads its name knowing what its mesh belongs to: a body, a hair item, or anything else. Only a body has flesh, except a surface that says "skin" ("Skin_Mat" on an outfit that shows skin). Across the library 1,712 of 19,833 surfaces moved, and all 560 on the Genesis 8 Female and Genesis 9 base figures and characters kept their kind and lowered row. Clothing read as skin fell from 514 surfaces to 18 and props and environments still read as flesh on 14, such as "Skin" and "WAll_Back". What stays: a rigged prop that is its file's main figure and isn't marked wearable or prop still reads as a body. A 3Delight item's specular changes with its kind, so older clothing can look different. Not looked at in the app.
 
-### H10. Shadow rays hit back faces that path rays cull, and every opaque DAZ surface is single-sided, so light leaks under clothing
+### H10. [Done] Shadow rays hit back faces that path rays cull, and every opaque DAZ surface is single-sided, so light leaks under clothing
 
-- Kind: bug. Status: confirmed. Effort: M. Ids: bsdf-and-hair-1
+- Kind: bug. Status: fixed 2026-10-31 (renderer 4c13971). Effort: M. Ids: bsdf-and-hair-1
 - Where: native/vk_gltf_renderer/shaders/raytracer_interface.h.slang:63, :90, :203; figure/materials/lower.cpp:352
-- Checked by hand: read: holds; the code is at lower.cpp:338 and dson/materials.cpp:754 (the cited lower.cpp:352 is stale)
+- Checked by hand: measured: 55% too bright under a single-sided quad, 0 after (tests/render/single_sided.py). The garment scenario had already gone with renderer 62d9868, the same day. Fixed the other way than offered below: bounces see both faces and the camera culls, since shadow rays culling too would stop a roof facing the sun shading anything; so a figure stays one-sided
 
 An opaque garment with no opacity map is single-sided. Path rays cull its inner face and pass through, while shadow rays hit that face and report occlusion, so the two estimators disagree about the same geometry. Trigger: a dressed figure in the path tracer wearing a one-layer garment with no opacity map. Skin under it gets environment light through the cloth at the BSDF's MIS share, contact darkening at necklines and hems is lost, and the inner sides of skirts and sleeves are see-through to the camera, which Iray never does. Garments with a modelled inner layer or an opacity map are unaffected. The size of the leak needs a render; the panel's doubleSided edit is a workaround.
 
