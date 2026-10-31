@@ -2,7 +2,7 @@
 
 From reading code only; nothing was run. Severities are the verifiers', after merging duplicates.
 
-Worked through since, each finding marked where it stands, with a tag in its heading: fixed on 2026-10-30, H1, H2, H3, H5, H6, H7, H8, H9, H13, H14, H16, H17, H18, M11, M46 and L29; partly fixed, M29 and M51. By unit tests unless a finding says otherwise; none has been looked at in the app yet. Every other finding is as first written.
+Worked through since, each finding marked where it stands, with a tag in its heading: fixed on 2026-10-30, H1, H2, H3, H5, H6, H7, H8, H9, H13, H14, H16, H17, H18, M11, M46 and L29; on 2026-10-31, H4; partly fixed, M29 and M51. By unit tests unless a finding says otherwise; none has been looked at in the app yet. Every other finding is as first written.
 
 ## Verdict
 
@@ -174,11 +174,11 @@ The 'typing' check looks at the tag name only, so an input of type range or chec
 
 **Result:** Sliders, switches and checkboxes no longer count as typing; a select does unless Ctrl or Meta is held.
 
-### H4. A full sync lowers without the tone reference, so toned skin loses its base map after a wardrobe change and a restored scene tones wrongly
+### H4. [Done] A full sync lowers without the tone reference, so toned skin loses its base map after a wardrobe change and a restored scene tones wrongly
 
-- Kind: bug. Status: confirmed. Effort: M. Ids: figure-feed-gpu-1
+- Kind: bug. Status: fixed 2026-10-31 (renderer 46cde20). Effort: M. Ids: figure-feed-gpu-1
 - Where: native/vk_gltf_renderer/figure/gltf/gltf_build.cpp:230 requestOptions; src/fv_materials.cpp:625-631 refresh, :167-182 extend
-- Checked by hand: partly read: only fv_materials sets toneReference; the full-sync outcome not traced
+- Checked by hand: traced in full, and held by `FigureFeedTone.*`. Geometry fallbacks still lower materials (an emitter's strength follows its area); with the key agreed they change nothing else
 
 Only FvMaterials::refresh sets toneReference, while the feed's full sync lowers without it, which changes the texture key for every skin surface whose map is not the reference. The key misses, the slot is erased, and extend then records that state, so nothing repairs it. Trigger: set a skin tone, then wear an item, take off or show a geograft, or make an edit that forces a full sync. The torso keeps its toned map while face and limbs go flat, and the panel still shows the tone. A restored scene finds its maps but tones each surface against its own mean, giving seams. A bake in flight also loses its map until it lands.
 
