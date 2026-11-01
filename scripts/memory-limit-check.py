@@ -4,7 +4,9 @@ give, as they are the driver's.
     python -I scripts/memory-limit-check.py
     python -I scripts/memory-limit-check.py --rel "People/Genesis 9/Characters/Mia 9.duf" --parts ledger,frame
 
-Six parts, each printed as it runs and all kept in output/fv/memory-limit/results.json:
+Seven parts, each printed as it runs and all kept in output/fv/memory-limit/results.json:
+- settle: short of memory, what isn't being edited lets go of what only remakes it: what that frees, whether the
+  still is the same, and what the first pose after it costs;
 - ram: the same hair put on and taken off, the renderer's system memory each time;
 - what the scene holds, by who reads it and per mesh, in bytes a triangle (render.ledger), and again at rest;
 - drag: the head turned on the real GPU: its frame's timers, and what the ledger holds while it moves;
@@ -49,7 +51,7 @@ def main():
     ap.add_argument("--step", type=int, default=1024, help="the fill's step, in MB")
     ap.add_argument("--over", type=float, default=3.0, help="how far past the budget to go, in GB")
     ap.add_argument("--write", type=int, default=1024, help="how much of the fill is written whole each frame, in turn, in MB")
-    ap.add_argument("--parts", default="ledger,frame,limit", help="which parts, of ledger, ram, drag, frame, limit and spill")
+    ap.add_argument("--parts", default="ledger,frame,limit", help="which parts, of ledger, ram, settle, drag, frame, limit and spill")
     ap.add_argument("--idle", type=int, default=30, help="how long the ledger's second reading waits, in s")
     args = ap.parse_args()
 
@@ -88,6 +90,9 @@ def main():
         if "ram" in parts:
             with session() as r:
                 out["ram"] = ram_report(r, args.rel, args.wear)
+        if "settle" in parts:
+            with session() as r:
+                out["settle"] = settle_report(r, scene(r))
         if "drag" in parts:
             with session(mcp=True) as r:
                 out["drag"] = drag_report(r, scene(r))
@@ -148,6 +153,63 @@ def ram_report(r, rel, wear, tries=3):
         out["off"].append(reading())
         print(f"  try-on {i + 1}: worn {out['worn'][-1]:.0f} MB, taken off {out['off'][-1]:.0f} MB")
     return out
+
+
+def settle_report(r, prop):
+    """Short of memory, what isn't being edited settles: what it holds, whether the still is the same one, and what
+    the first pose after it costs. The budget falls by little enough that no texture need come down."""
+    r.params({"dlssEnable": False, "ptMaxSamples": 64})
+
+    def still(name):
+        view = r.cmd("camera.get")
+        r.cmd("camera.goto", {"position": [view["position"][0] + 0.01, *view["position"][1:]], "target": view["target"], "up": view["up"]})
+        time.sleep(0.3)
+        r.cmd("camera.goto", {"position": view["position"], "target": view["target"], "up": view["up"]})
+        time.sleep(0.3)
+        path = WORK / f"settle-{name}.hdr"
+        r.capture(path)
+        return fv.read_hdr(path)
+
+    def differ(a, b):
+        return float(((a - b) ** 2).mean() ** 0.5 / max(abs(a).mean(), 1e-6))
+
+    # nothing has been posed: quiet once enough frames have gone by
+    time.sleep(20)
+    still("settling")
+    before = still("before")
+    control = differ(before, still("control"))
+    print("live:")
+    live = ledger_report(r)
+    start = r.cmd("render.budget")
+    r.params({"sceneBudgetMB": int((start["budgetBytes"] - (start["headroomBytes"] + 128 * MB) / 0.9) / MB)})
+    end = time.monotonic() + 60
+    while time.monotonic() < end and not (r.topic("memory") or {}).get("settled"):
+        time.sleep(0.5)
+    memory = r.topic("memory") or {}
+    print(f"settled {memory.get('settled', 0)} meshes, {memory.get('lowered', 0)} textures lowered")
+    r.params({"sceneBudgetMB": 0})
+    time.sleep(10)  # its BVHs, compacted once there is room
+    print("settled:")
+    settled = ledger_report(r)
+    after = still("after")
+    difference = differ(before, after)
+    print(f"the still: relative difference {difference:.5f}, between two stills before {control:.5f}")
+
+    bones = (r.topic(f"pose/{prop}") or {}).get("bones", {}) or {}
+    key = next((f"{bid}/{ak}" for bid, b in bones.items() if "head" in bid.lower() for ak in (b.get("axes") or {}) if ak.startswith("rotation")), None)
+    woke = None
+    if key:
+        t0 = time.monotonic()
+        r.cmd("pose.set", {"prop": prop, "values": {key: 15.0}})
+        last = r.stats()["rendered"]
+        while time.monotonic() - t0 < 20 and r.stats()["rendered"] < last + 3:
+            time.sleep(0.01)
+        woke = time.monotonic() - t0
+        print(f"the first pose after it: {woke * 1000:.0f} ms to three frames")
+        r.cmd("pose.set", {"prop": prop, "values": {key: 0.0}})
+    time.sleep(2)
+    print("woken:")
+    return {"live": live, "settled": settled, "wokenLedger": ledger_report(r), "control": control, "difference": difference, "wakeSeconds": woke, "memory": memory}
 
 
 def drag_report(r, prop, seconds=8.0):

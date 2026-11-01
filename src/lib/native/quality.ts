@@ -21,6 +21,7 @@ type MemoryTopic = {
   parked?: number
   spilledBytes?: number
   letGoHidden?: number
+  settled?: number
   budgetBytes?: number
   usedBytes?: number
   geometryBytes?: number
@@ -80,6 +81,7 @@ export function gpuMemoryBar(topics: Record<string, unknown>): GpuMemoryBar | nu
   const rest = Math.max(Math.min(used / budget, 1) - geometry - textures, 0)
   const lines: string[] = []
   if (m.lowered) lines.push(`${m.lowered} ${m.lowered === 1 ? 'texture' : 'textures'} at ${m.largest ?? 0} pixels or less`)
+  if (m.settled) lines.push(`${m.settled} ${m.settled === 1 ? 'item' : 'items'} settled: looks the same, and the first edit waits a moment`)
   if (m.letGoHidden) lines.push(`${m.letGoHidden} hidden ${m.letGoHidden === 1 ? 'item' : 'items'} let go of until shown`)
   const spilled = pastGpuMemory(topics)
   if (spilled) lines.push(`${spilled} GB in system memory, so frames are slower`)

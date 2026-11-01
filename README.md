@@ -209,7 +209,7 @@ A glTF export stays linear with four bones a vertex after subdividing, which is 
 
 ### GPU memory
 
-**Render › GPU memory** shows what the scene holds against the card's budget, what is giving way and what would next. A scene can grow past the budget: nothing is refused. As memory runs short, what costs least goes first: textures nothing is using, hidden items (until you show them), then the largest textures a size down, the face staying a size above the rest. The star on a worn item in the Wardrobe is **Keep full**: its textures come down only when nothing else can. What doesn't fit at all goes to system memory and frames get slower, and it all comes back by itself when there is room.
+**Render › GPU memory** shows what the scene holds against the card's budget, what is giving way and what would next. A scene can grow past the budget: nothing is refused. As memory runs short, what costs least goes first: textures nothing is using, hidden items (until you show them), then what you aren't editing settles (it looks the same, and your first edit of it waits a moment), then the largest textures a size down, the face staying a size above the rest. The star on a worn item in the Wardrobe is **Keep full**: its textures come down only when nothing else can. What doesn't fit at all goes to system memory and frames get slower, and it all comes back by itself when there is room.
 
 ### Texture cache
 

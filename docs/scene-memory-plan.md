@@ -21,6 +21,10 @@ saved settings: subdivision 2. RKS Dejla 9 wearing FE Elegant Wave.
 2280 MB at rest now: the same drawn, BVH, remake and images, nothing else. While a pose moves it is 2716 MB: 277 of one chain's
 scratch and ribbon axes, 116 of last frame's positions, 43 of BLAS scratch. Those go after 600, 120 and 600 idle frames.
 
+**Settled** (`--parts settle`): under a small squeeze the hair settled and no texture came down. 2489 to 1623 MB with the chain's scratch still there
+(it goes when idle), remake 670 to 91, BVH 636 to 317. The still is the same one to five places, and the first pose after it reaches three frames in
+375 ms.
+
 **Beyond the scene:** at rest at 1080p the allocator has handed out 2773 MB in blocks of 2908, so the frame's targets and the like
 are about 490 MB, and the driver's usage is 4299 MB. About 1.4 GB is outside the allocator, and it is there with the first small
 scene too (1.3 GB at a scene of 504 MB): not the scene's, and not yet attributed. The driver's usage varies by up to 260 MB between
@@ -94,7 +98,9 @@ Each ships alone: a commit and renderer pin, unit tests, and what to look at.
    GPU made. The roughness a lobe shares with the base asks for one image, and new cooks of one grey are BC4. A Render panel bar and per-item
    Keep full, saved in the scene. Not done: raising still decodes the whole chain on the frame (the top level is 75% of it, so reading it
    alone saves little; off the frame is step 8), and the 64 and 256 MiB upload pacing, also step 8. Spilled tables and TLAS stay where they are.
-6. **Settle.** `Residency::settle`/`wake`, only under memory pressure; `layOutPacks` leaves settled drawers alone; compacted BVHs.
+6. **Settle.** Done 2026-11-01. `Residency::settle`/`wake`, only under memory pressure, between hidden items and textures; the selected figure last,
+   and woken as it is selected. Compacted BVHs, one a sync with room for it. `layOutPacks` leaves every drawer's `ran` alone, so a wear no longer skins
+   every other figure.
 7. **Geometry cooks and thin meshes.** `figure/mesh/mesh_cook.*`, prices before building, the retry loop gone.
 8. **The loader.** Off-thread reads, one large BVH a frame, rows flipping when ready, cancel tokens.
 9. **Reduced detail for what is in the scene.** A rung is a second record over the same cage. Strand tiers are prefixes.
