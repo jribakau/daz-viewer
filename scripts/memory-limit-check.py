@@ -4,10 +4,11 @@ give, as they are the driver's.
     python -I scripts/memory-limit-check.py
     python -I scripts/memory-limit-check.py --rel "People/Genesis 9/Characters/Mia 9.duf" --parts ledger,frame
 
-Seven parts, each printed as it runs and all kept in output/fv/memory-limit/results.json:
+Eight parts, each printed as it runs and all kept in output/fv/memory-limit/results.json:
 - settle: short of memory, what isn't being edited lets go of what only remakes it: what that frees, whether the
   still is the same, and what the first pose after it costs;
 - ram: the same hair put on and taken off, the renderer's system memory each time;
+- hitch: how long a moving view stops for a wear, and how soon a clear lets a wear's work go;
 - what the scene holds, by who reads it and per mesh, in bytes a triangle (render.ledger), and again at rest;
 - drag: the head turned on the real GPU: its frame's timers, and what the ledger holds while it moves;
 - what a pixel of the frame costs per mode, from the driver's usage at two sizes;
@@ -51,7 +52,7 @@ def main():
     ap.add_argument("--step", type=int, default=1024, help="the fill's step, in MB")
     ap.add_argument("--over", type=float, default=3.0, help="how far past the budget to go, in GB")
     ap.add_argument("--write", type=int, default=1024, help="how much of the fill is written whole each frame, in turn, in MB")
-    ap.add_argument("--parts", default="ledger,frame,limit", help="which parts, of ledger, ram, settle, drag, frame, limit and spill")
+    ap.add_argument("--parts", default="ledger,frame,limit", help="which parts, of ledger, ram, hitch, settle, drag, frame, limit and spill")
     ap.add_argument("--idle", type=int, default=30, help="how long the ledger's second reading waits, in s")
     args = ap.parse_args()
 
@@ -90,6 +91,9 @@ def main():
         if "ram" in parts:
             with session() as r:
                 out["ram"] = ram_report(r, args.rel, args.wear)
+        if "hitch" in parts:
+            with session() as r:
+                out["hitch"] = hitch_report(r, args.rel, args.wear)
         if "settle" in parts:
             with session() as r:
                 out["settle"] = settle_report(r, scene(r))
@@ -156,6 +160,114 @@ def ram_report(r, rel, wear, tries=3):
         time.sleep(3)
         out["off"].append(reading())
         print(f"  try-on {i + 1}: worn {out['worn'][-1]:.0f} MB, 15 s later {out['wornLater'][-1]:.0f} ({out['wornPrivate'][-1]:.0f} private), taken off {out['off'][-1]:.0f} MB")
+    return out
+
+
+def hitch_report(r, rel, wear):
+    """How long the view stops when something big comes, with the view moving so that no frame is a still's: the gaps
+    between frames through a wear and through taking it off, and how soon a clear lets a wear's work go."""
+    ps = psutil.Process(r.proc.pid)
+    prop = r.load(rel)
+    r.cmd("render.mode", {"mode": "rtx", "skin": SKIN})
+    r.params({"dlssEnable": True})
+    time.sleep(3)
+    view = r.cmd("camera.get")
+    stop = threading.Event()
+
+    def moving():
+        step = 0
+        while not stop.is_set():
+            step += 1
+            nudge = 0.002 * (1 if step % 2 else -1)
+            r.cmd("camera.goto", {"position": [view["position"][0] + nudge, *view["position"][1:]], "target": view["target"], "up": view["up"]})
+            time.sleep(0.05)
+
+    def through(name, action):
+        # read as it goes: the renderer keeps only its last 512 frames
+        since = [json.loads(r.get("/frametimes"))["next"]]
+        gaps = []
+
+        def collect():
+            answer = json.loads(r.get(f"/frametimes?since={since[0]}"))
+            gaps.extend(answer.get("interval") or [])
+            since[0] = answer["next"]
+
+        start = time.monotonic()
+        worker = threading.Thread(target=action)
+        worker.start()
+        while worker.is_alive():
+            worker.join(2)
+            collect()
+        took = time.monotonic() - start
+        time.sleep(1.5)
+        collect()
+        gaps.sort(reverse=True)
+        gaps = gaps or [0]
+        print(f"  {name}: {took:.2f} s; {len(gaps)} frames, median {gaps[len(gaps) // 2]:.0f} ms; worst {[round(g) for g in gaps[:5]]}; "
+              f"{sum(g for g in gaps if g > 100) / 1000:.2f} s in gaps past 100 ms", flush=True)
+        return {"seconds": took, "gaps": gaps[:20], "frames": len(gaps), "stopped": sum(g for g in gaps if g > 100) / 1000}
+
+    def take_off():
+        items = (r.topic(f"wardrobe/{prop}") or {}).get("items", {}) or {}
+        for item in [k for k, v in items.items() if Path(wear).stem in str(v.get("source", v.get("rel", ""))) or Path(wear).stem in str(v.get("label", ""))]:
+            r.cmd("wardrobe.remove", {"prop": prop, "item": item})
+
+    out = {}
+    mover = threading.Thread(target=moving)
+    mover.start()
+    print("the view moving, the gaps between frames:")
+    try:
+        out["still"] = through("nothing happening", lambda: time.sleep(2))
+        for i in range(2):
+            out[f"wear{i + 1}"] = through(f"wearing it, try {i + 1}", lambda: r.wear(prop, wear))
+            out[f"off{i + 1}"] = through(f"taking it off, try {i + 1}", take_off)
+        out["wearKept"] = through("wearing it again", lambda: r.wear(prop, wear))
+        # short of memory far enough for textures to come down, then room again
+        lowered = lambda: (r.topic("memory") or {}).get("lowered", 0)  # noqa: E731
+        budget = r.cmd("render.budget")
+        limit = (budget["budgetBytes"] - (budget["headroomBytes"] + 1100 * MB) / 0.9) / MB
+
+        def wait_for(cond, timeout):
+            end = time.monotonic() + timeout
+            while time.monotonic() < end and not cond():
+                time.sleep(0.05)
+
+        def squeeze():
+            r.params({"sceneBudgetMB": int(limit)})
+            wait_for(lambda: lowered() > 0, 30)
+            time.sleep(4)
+
+        def room():
+            r.params({"sceneBudgetMB": 0})
+            wait_for(lambda: lowered() == 0, 90)
+
+        out["squeeze"] = through("short of memory", squeeze)
+        print(f"    {lowered()} textures lowered", flush=True)
+        out["room"] = through("room again, textures going up", room)
+        others = []
+        out["figure"] = through("a second figure beside it", lambda: others.append(r.load(rel)))
+        others += [r.load(rel), r.load(rel)]
+        take_off()
+        time.sleep(1)
+
+        def together():
+            for p in [prop, *others]:
+                r.cmd("wear", {"prop": p, "rel": wear})
+            r.wait_jobs()
+
+        out["together"] = through("four of it at once", together)
+    finally:
+        stop.set()
+        mover.join()
+    # left to run: how soon the jobs end after a clear, which today lets them run to the end and drops the result
+    for name, start_it in (("wear", lambda: r.cmd("wear", {"prop": r.load(rel), "rel": wear})), ("figure", lambda: r.cmd("load", {"rel": rel}))):
+        start_it()
+        time.sleep(0.2)
+        start = time.monotonic()
+        r.cmd("scene.clear")
+        r.wait_jobs()
+        out[f"clear {name}"] = time.monotonic() - start
+        print(f"  a clear in the middle of a {name}: its work ended after {out[f'clear {name}']:.2f} s", flush=True)
     return out
 
 

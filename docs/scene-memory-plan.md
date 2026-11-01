@@ -37,8 +37,8 @@ and refitting 9.5M triangles is about 9 ms.
 without 209 B, the rasterizer 236 B, since both renderers keep their targets sized whichever draws. The old constants were
 300 and 48, which held back about 1.1 GB too much in Real-time at 4K.
 
-**System memory** (`--parts ram`, the renderer's working set): the figure 1981 MB; with FE Elegant Wave on 3.51 GB, where step 4 left it at 5.65; taken off
-2.13 GB; on and off twice more, 3.52 and 2.14, 3.52 and 2.14, so try-ons don't add up. The hair itself went from 3.65 GB to 1.53. What it holds now, in MB:
+**System memory** (`--parts ram`, the renderer's working set): the figure 1977 MB; with FE Elegant Wave on 3.47 GB, where step 4 left it at 5.65; taken off
+2.09 GB; on and off twice more, 3.47 and 2.09, 3.48 and 2.09, so try-ons don't add up. The sizes that follow are from step 7's 3.51. The hair itself went from 3.65 GB to 1.53. What it holds now, in MB:
 the mesh 905 (positions 109, normals 109, UVs 73, indices 108, each triangle's polygon 36, render indices and splits 108, welded triangles 108, stencils 145,
 offsets 109), the record's UVs and indices 181, normal tables 144, strand votes 94, and about 200 of smaller things. By arithmetic, with 31.6 GB of RAM here and
 13.4 GB of room on the card, about seven such figures fill the RAM and about ten settled ones (1345 MB each) the card, so the two now run out at about the same
@@ -46,6 +46,21 @@ scene. That counts the renderer's own share of the 1981 again for each; a second
 
 **Building a mesh is cheap:** that hair's `mesh::build` takes 783 ms and widening it 131. Its streams are 1163 MB, a third of that with zlib at level 1
 (UVs, material ids and most indices next to nothing, positions and normals about 0.9). See "Not doing" on what that decided.
+
+**What stops the frame** (`--parts hitch`, the longest gaps between frames with the view moving; with no one streaming the renderer holds 10 fps until the view
+moves, which is probably the 100 ms gaps with nothing happening, not checked). The hair and figure first, then what short of memory does:
+
+| With the view moving | Worst gap |
+|---|---|
+| Wearing the hair, step 7 / now | 414 ms / 146 to 156 |
+| Taking it off | about 80 ms |
+| A second figure beside it | about 75 ms |
+| Short of memory, 21 textures coming down | 25 ms |
+| Room again, those textures going up over 30 s, 1850 frames | 107 ms, then 83, then under 50 |
+| Four of the hair at once, on four figures, before / after arrivals | 654, 385, 296 ms / 378, 341, 248, 208 |
+
+A wear on the first figure spends about 15 ms in the feed, where 130 ms went on reading every strand vote each time. Of the four at once, one hair's compose
+(84 to 143 ms with four figures in it) and its upload frame (about 150 ms) land in one gap, 1.54 s in all past 100 ms, against 1.65 before arrivals.
 
 **What the card does at and past its budget:**
 
@@ -105,7 +120,7 @@ Each ships alone: a commit and renderer pin, unit tests, and what to look at.
    back when room returns: an image by a copy, a mesh made again in one sync. Images with no stored levels come down too, by the levels the
    GPU made. The roughness a lobe shares with the base asks for one image, and new cooks of one grey are BC4. A Render panel bar and per-item
    Keep full, saved in the scene. Not done: raising still decodes the whole chain on the frame (the top level is 75% of it, so reading it
-   alone saves little; off the frame is step 8), and the 64 and 256 MiB upload pacing, also step 8. Spilled tables and TLAS stay where they are.
+   alone saves little), and upload pacing: step 8 measured both and left them, see "Not doing". Spilled tables and TLAS stay where they are.
 6. **Settle.** Done 2026-11-01. `Residency::settle`/`wake`, only under memory pressure, between hidden items and textures; the selected figure last,
    and woken as it is selected. Compacted BVHs, one a sync with room for it. `layOutPacks` leaves every drawer's `ran` alone, so a wear no longer skins
    every other figure.
@@ -115,7 +130,11 @@ Each ships alone: a commit and renderer pin, unit tests, and what to look at.
    (`FigureFeed::refinesOnceFed` now). Garments gain from that too. What gives light keeps its vertices, since the emissive table reads them. Left, should it
    be wanted: the record's indices and UVs sharing the mesh's (181 MB), positions and normals made on demand from the cage (218), normal tables made at each
    upload (144). The retry loop for what doesn't fit stays: a try costs a build.
-8. **The loader.** Off-thread reads, one large BVH a frame, rows flipping when ready, cancel tokens.
+8. **The frame, while things arrive.** Done 2026-11-01, measured first, and less than planned: see "Not doing". A wear's freeze went from 414 ms to about 150. The feed
+   adds up each hair's `mat::StrandTally` instead of reading its votes (130 ms to 0.1). `mesh::build` makes the normal tables on the worker. A thin record
+   doesn't copy what it is about to let go of. New meshes come a few at a time (`ResidencyOptions::arrivalTriangles`, 16M triangles a sync and always at
+   least one, waiting in `Residency::arriving()`), so several hairs no longer build their BVHs in one submission. The 16M wasn't measured against the driver's
+   timeout, which nothing here reached, and a single BVH can't be split, so one very large hair still builds in one submission.
 9. **Reduced detail for what is in the scene.** A rung is a second record over the same cage. Strand tiers are prefixes.
 10. **Hit signal, and Cold.** Per material and per instance, a few frames at rest. With it, a mesh rays hardly reach can be put in
     system memory on purpose: it costs only the rays that reach it, and needs no detail given up.
@@ -127,6 +146,11 @@ Each ships alone: a commit and renderer pin, unit tests, and what to look at.
 - **A geometry cook on disk** (step 7 as planned, `mesh_cook.*`): measured first, as the plan said. Reading and unpacking about 400 MB of zstd takes what the
   783 ms build takes, so a wear gets no faster, and what a cook would let go of for the RAM can mostly go without one. It would have cost 30 GB of disk, a key that
   has to cover every input, and readers that ask first.
+- **Cancel tokens** (step 8 as planned): a clear in the middle of a wear lets its work run on for 1.5 s, of a figure 0.44 s, off the frame, and drops the result. The tokens would
+  have to reach every parser and builder for that.
+- **Raising textures off the frame** (step 8 as planned): 1850 frames, one of 107 ms and one of 83. Prefetch already decodes off the frame.
+- **Upload pacing and rows that flip when ready** (steps 5 and 8 as planned): a whole 9.5M-triangle hair costs about 150 ms, once. Rows that flip would touch every
+  reader of a mesh's handles for that one gap, and a BVH can't be split anyway.
 - **Pageable device memory:** spilling already happens without it, and it would lose the out-of-memory signal.
 - **Sparse or tiled textures:** bind cost disputed, no sampler feedback in Vulkan, whole levels win the same 75%.
 - **Cluster acceleration structures / RTX Mega Geometry:** about 0.33 GB on Elegant Wave, NVIDIA-only and unratified, no documented LOD
@@ -139,5 +163,5 @@ Each ships alone: a commit and renderer pin, unit tests, and what to look at.
 
 ## Re-measuring
 
-`python -I scripts/memory-limit-check.py` (parts `ledger`, `ram`, `drag`, `frame`, `spill`, `limit`). It reads the texture cache through hard links, so it
+`python -I scripts/memory-limit-check.py` (parts `ledger`, `settle`, `ram`, `hitch`, `drag`, `frame`, `spill`, `limit`). It reads the texture cache through hard links, so it
 evicts nothing. The `limit` part goes past the budget, so run it with nothing else on the GPU. A real scene's bytes are in `native.log`'s `[memory]` lines.
