@@ -37,8 +37,15 @@ and refitting 9.5M triangles is about 9 ms.
 without 209 B, the rasterizer 236 B, since both renderers keep their targets sized whichever draws. The old constants were
 300 and 48, which held back about 1.1 GB too much in Real-time at 4K.
 
-**System memory** (`--parts ram`, the renderer's working set): the figure 2009 MB; with FE Elegant Wave on 5.64 GB; taken off 2.22 GB; on
-and off twice more, 5.65 and 2.23, 5.70 and 2.22, so try-ons no longer add up. By arithmetic each used to leave about 2 GB behind.
+**System memory** (`--parts ram`, the renderer's working set): the figure 1981 MB; with FE Elegant Wave on 3.51 GB, where step 4 left it at 5.65; taken off
+2.13 GB; on and off twice more, 3.52 and 2.14, 3.52 and 2.14, so try-ons don't add up. The hair itself went from 3.65 GB to 1.53. What it holds now, in MB:
+the mesh 905 (positions 109, normals 109, UVs 73, indices 108, each triangle's polygon 36, render indices and splits 108, welded triangles 108, stencils 145,
+offsets 109), the record's UVs and indices 181, normal tables 144, strand votes 94, and about 200 of smaller things. By arithmetic, with 31.6 GB of RAM here and
+13.4 GB of room on the card, about seven such figures fill the RAM and about ten settled ones (1345 MB each) the card, so the two now run out at about the same
+scene. That counts the renderer's own share of the 1981 again for each; a second figure's RAM hasn't been measured.
+
+**Building a mesh is cheap:** that hair's `mesh::build` takes 783 ms and widening it 131. Its streams are 1163 MB, a third of that with zlib at level 1
+(UVs, material ids and most indices next to nothing, positions and normals about 0.9). See "Not doing" on what that decided.
 
 **What the card does at and past its budget:**
 
@@ -67,7 +74,8 @@ Five concepts, each replacing something ad hoc:
    doesn't change), Cold (in system memory; costs only the rays that reach it), Reduced detail, Parked. Images keep their levels to 256.
 3. **Fit:** one pure, Vulkan-free function picks rungs, cheapest loss per byte first, across images and meshes together. It
    generalises `lowerToFit`/`raiseToFit`; `rs::MemoryWatch` stays the *when*.
-4. **Cooks:** costly data lives in content-keyed files whose headers state each rung's price. Textures already do; geometry will.
+4. **Cooks:** costly data lives in content-keyed files whose headers state each rung's price. Textures do. Geometry doesn't need to: it builds about as fast
+   as it would read.
 5. **Hit signal:** what the path tracer actually hits decides what matters.
 
 Giving up goes: idle memory and hidden items; settling what isn't being edited; what rays rarely reach; what they reach;
@@ -101,7 +109,12 @@ Each ships alone: a commit and renderer pin, unit tests, and what to look at.
 6. **Settle.** Done 2026-11-01. `Residency::settle`/`wake`, only under memory pressure, between hidden items and textures; the selected figure last,
    and woken as it is selected. Compacted BVHs, one a sync with room for it. `layOutPacks` leaves every drawer's `ran` alone, so a wear no longer skins
    every other figure.
-7. **Geometry cooks and thin meshes.** `figure/mesh/mesh_cook.*`, prices before building, the retry loop gone.
+7. **Thin meshes.** Done 2026-11-01, without the cook: see "Not doing". A strand hair whose drawers pose its cage holds no drawn vertices or skin in its record
+   (`MeshRecord::thinVertices`), no drawn skin on the CPU until an export asks, no morph base until a catch-up asks, and of its ribbon only the offsets. The
+   largest piece was a bug: a wear's dials came before its first sync, so the CPU morphed, welded and kept 930 MB for a mesh the GPU refines
+   (`FigureFeed::refinesOnceFed` now). Garments gain from that too. What gives light keeps its vertices, since the emissive table reads them. Left, should it
+   be wanted: the record's indices and UVs sharing the mesh's (181 MB), positions and normals made on demand from the cage (218), normal tables made at each
+   upload (144). The retry loop for what doesn't fit stays: a try costs a build.
 8. **The loader.** Off-thread reads, one large BVH a frame, rows flipping when ready, cancel tokens.
 9. **Reduced detail for what is in the scene.** A rung is a second record over the same cage. Strand tiers are prefixes.
 10. **Hit signal, and Cold.** Per material and per instance, a few frames at rest. With it, a mesh rays hardly reach can be put in
@@ -111,6 +124,9 @@ Each ships alone: a commit and renderer pin, unit tests, and what to look at.
 
 ## Not doing, and why
 
+- **A geometry cook on disk** (step 7 as planned, `mesh_cook.*`): measured first, as the plan said. Reading and unpacking about 400 MB of zstd takes what the
+  783 ms build takes, so a wear gets no faster, and what a cook would let go of for the RAM can mostly go without one. It would have cost 30 GB of disk, a key that
+  has to cover every input, and readers that ask first.
 - **Pageable device memory:** spilling already happens without it, and it would lose the out-of-memory signal.
 - **Sparse or tiled textures:** bind cost disputed, no sampler feedback in Vulkan, whole levels win the same 75%.
 - **Cluster acceleration structures / RTX Mega Geometry:** about 0.33 GB on Elegant Wave, NVIDIA-only and unratified, no documented LOD

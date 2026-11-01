@@ -138,20 +138,24 @@ def ram_report(r, rel, wear, tries=3):
     """System memory through try-ons: the same hair put on and taken off, the renderer's working set each time."""
     ps = psutil.Process(r.proc.pid)
     reading = lambda: ps.memory_info().rss / MB
+    private = lambda: ps.memory_info().private / MB
     prop = r.load(rel)
     time.sleep(2)
-    out = {"figure": reading(), "worn": [], "off": []}
-    print(f"system memory: the figure {out['figure']:.0f} MB")
+    out = {"figure": reading(), "worn": [], "wornLater": [], "wornPrivate": [], "off": []}
+    print(f"system memory: the figure {out['figure']:.0f} MB, {private():.0f} private")
     for i in range(tries):
         r.wear(prop, wear)
         time.sleep(2)
         out["worn"].append(reading())
+        time.sleep(13)  # what uploads and prefetches held has gone by now
+        out["wornLater"].append(reading())
+        out["wornPrivate"].append(private())
         items = (r.topic(f"wardrobe/{prop}") or {}).get("items", {}) or {}
         for item in [k for k, v in items.items() if Path(wear).stem in str(v.get("source", v.get("rel", ""))) or Path(wear).stem in str(v.get("label", ""))]:
             r.cmd("wardrobe.remove", {"prop": prop, "item": item})
         time.sleep(3)
         out["off"].append(reading())
-        print(f"  try-on {i + 1}: worn {out['worn'][-1]:.0f} MB, taken off {out['off'][-1]:.0f} MB")
+        print(f"  try-on {i + 1}: worn {out['worn'][-1]:.0f} MB, 15 s later {out['wornLater'][-1]:.0f} ({out['wornPrivate'][-1]:.0f} private), taken off {out['off'][-1]:.0f} MB")
     return out
 
 
