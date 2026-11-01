@@ -258,7 +258,7 @@
           </p>
           {#if tooBig}<p class="warn small">The renderer takes at most {MAX_SIZE} pixels per side; the image will be clamped.</p>{/if}
           {#if memory?.over}<p class="warn small">This size needs about {memory.needGB.toFixed(1)} GB more of GPU memory and {memory.freeGB.toFixed(1)} GB is free: the renderer will refuse it. Free memory (a smaller viewport, fewer figures) or pick a smaller size.</p>{/if}
-          {#if reduced}<p class="warn small">To fit GPU memory, this will render with less than the scene has: {reduced.text}. Close what else is using the GPU: textures come back by themselves, and an item when it is put on again.</p>{/if}
+          {#if reduced}<p class="warn small">To fit GPU memory, this will render with less than the scene has: {reduced.text}. Close what else is using the GPU: all of it comes back by itself.</p>{/if}
 
           {#if running}
             <div class="progress row">

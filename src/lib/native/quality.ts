@@ -1,13 +1,13 @@
 /**
  * What the scene is drawn without to fit GPU memory, from the renderer's topics: the textures it has
- * lowered for now (`memory`) and the worn items that came in reduced (`wardrobe/<figure>`). The
+ * lowered for now (`memory`) and the worn items drawn with less for now (`wardrobe/<figure>`). The
  * viewport's badge and the Export dialog say it, so a final image never differs without saying so.
  */
 
 export type ReducedQuality = {
   /** Textures below what Max texture size allows, and the long edge of the largest of them. */
   textures: { count: number; largest: number } | null
-  /** Items shown with less than they have: what each is called, and what it came in with. */
+  /** Items shown with less than they have: what each is called, and what it is drawn with. */
   items: { label: string; reduced: string }[]
   /** Meshes that found no memory anywhere, and aren't in the image. */
   parked: number
@@ -83,6 +83,8 @@ export function gpuMemoryBar(topics: Record<string, unknown>): GpuMemoryBar | nu
   if (m.lowered) lines.push(`${m.lowered} ${m.lowered === 1 ? 'texture' : 'textures'} at ${m.largest ?? 0} pixels or less`)
   if (m.settled) lines.push(`${m.settled} ${m.settled === 1 ? 'item' : 'items'} settled: looks the same, and the first edit waits a moment`)
   if (m.letGoHidden) lines.push(`${m.letGoHidden} hidden ${m.letGoHidden === 1 ? 'item' : 'items'} let go of until shown`)
+  const items = reducedQuality(topics)?.items.length ?? 0
+  if (items) lines.push(`${items} ${items === 1 ? 'item' : 'items'} with less detail, until there is room`)
   const spilled = pastGpuMemory(topics)
   if (spilled) lines.push(`${spilled} GB in system memory, so frames are slower`)
   if (m.parked) lines.push(`${m.parked} ${m.parked === 1 ? 'mesh' : 'meshes'} not drawn: no memory anywhere`)

@@ -4,7 +4,10 @@ give, as they are the driver's.
     python -I scripts/memory-limit-check.py
     python -I scripts/memory-limit-check.py --rel "People/Genesis 9/Characters/Mia 9.duf" --parts ledger,frame
 
-Eight parts, each printed as it runs and all kept in output/fv/memory-limit/results.json:
+Nine parts, each printed as it runs and all kept in output/fv/memory-limit/results.json:
+- detail: short of memory past settling and textures at 2K, a worn item comes down a step, and back with room: what
+  each holds, on the GPU and in system memory. It only lowers a setting and allocates nothing, so it can run beside
+  another program, though its times then aren't this program's alone;
 - settle: short of memory, what isn't being edited lets go of what only remakes it: what that frees, whether the
   still is the same, and what the first pose after it costs;
 - ram: the same hair put on and taken off, the renderer's system memory each time;
@@ -52,7 +55,7 @@ def main():
     ap.add_argument("--step", type=int, default=1024, help="the fill's step, in MB")
     ap.add_argument("--over", type=float, default=3.0, help="how far past the budget to go, in GB")
     ap.add_argument("--write", type=int, default=1024, help="how much of the fill is written whole each frame, in turn, in MB")
-    ap.add_argument("--parts", default="ledger,frame,limit", help="which parts, of ledger, ram, hitch, settle, drag, frame, limit and spill")
+    ap.add_argument("--parts", default="ledger,frame,limit", help="which parts, of ledger, ram, hitch, settle, detail, drag, frame, limit and spill")
     ap.add_argument("--idle", type=int, default=30, help="how long the ledger's second reading waits, in s")
     args = ap.parse_args()
 
@@ -97,6 +100,9 @@ def main():
         if "settle" in parts:
             with session() as r:
                 out["settle"] = settle_report(r, scene(r))
+        if "detail" in parts:
+            with session() as r:
+                out["detail"] = detail_report(r, scene(r))
         if "drag" in parts:
             with session(mcp=True) as r:
                 out["drag"] = drag_report(r, scene(r))
@@ -160,6 +166,59 @@ def ram_report(r, rel, wear, tries=3):
         time.sleep(3)
         out["off"].append(reading())
         print(f"  try-on {i + 1}: worn {out['worn'][-1]:.0f} MB, 15 s later {out['wornLater'][-1]:.0f} ({out['wornPrivate'][-1]:.0f} private), taken off {out['off'][-1]:.0f} MB")
+    return out
+
+
+def detail_report(r, prop):
+    """A worn item comes down a step and another as the budget says less, and all the way back when it says what it did."""
+    ps = psutil.Process(r.proc.pid)
+
+    def reduced():
+        items = (r.topic(f"wardrobe/{prop}") or {}).get("items", {}) or {}
+        return {v.get("label"): v["reduced"] for v in items.values() if v.get("reduced")}
+
+    def reading(name):
+        led = r.cmd("render.ledger")
+        memory = r.topic("memory") or {}
+        largest = max(led["meshes"], key=lambda m: m["total"])
+        out = {"scene": led["total"]["total"] / MB, "largest": largest["total"] / MB, "triangles": largest["triangles"], "ram": ps.memory_info().rss / MB, "private": ps.memory_info().private / MB,
+               "lowered": memory.get("lowered", 0), "settled": memory.get("settled", 0), "reduced": reduced(), "next": memory.get("nextToGo", "")}
+        print(f"  {name}: scene {out['scene']:.0f} MB, its largest mesh {out['largest']:.0f} MB of {out['triangles'] / 1000:.0f}K triangles; system memory {out['ram']:.0f} MB, {out['private']:.0f} private; "
+              f"{out['lowered']} textures lowered, {out['settled']} settled; with less: {out['reduced']}; next: {out['next']!r}", flush=True)
+        return out
+
+    def wait_for(cond, timeout):
+        end = time.monotonic() + timeout
+        while time.monotonic() < end and not cond():
+            time.sleep(0.25)
+        return cond()
+
+    print("a worn item's detail:")
+    out = {"before": reading("as it came")}
+    budget = r.cmd("render.budget")
+    limit = (budget["budgetBytes"] - (budget["headroomBytes"] + 256 * MB) / 0.9) / MB
+    start = time.monotonic()
+    for _ in range(12):
+        r.params({"sceneBudgetMB": int(limit)})
+        if wait_for(lambda: reduced(), 8):
+            break
+        reading(f"at {limit:.0f} MB")
+        limit -= 512
+    out["cameDownAfter"] = time.monotonic() - start
+    time.sleep(12)  # what it was is let go of, and what was asked is resident
+    out["down"] = reading(f"down a step, {out['cameDownAfter']:.0f} s on")
+    first = dict(reduced())
+    limit -= 512
+    r.params({"sceneBudgetMB": int(limit)})
+    wait_for(lambda: reduced() != first, 24)
+    time.sleep(12)
+    out["further"] = reading("short again")
+    start = time.monotonic()
+    r.params({"sceneBudgetMB": 0})
+    out["back"] = wait_for(lambda: not reduced(), 180)
+    out["backAfter"] = time.monotonic() - start
+    time.sleep(12)
+    out["up"] = reading(f"room again, back after {out['backAfter']:.0f} s" if out["back"] else "room again, and not back after 180 s")
     return out
 
 

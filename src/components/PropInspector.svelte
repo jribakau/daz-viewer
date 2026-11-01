@@ -225,7 +225,7 @@
           >
             <Icon name="star" size={14} fill={!!w.item.keepFull} />
           </button>
-          <span class="name" title={w.item.rel || 'From the scene file'}>{w.item.label}<small class="muted">{w.item.kind}</small>{#if w.item.reduced}<small class="reduced" title="Came in with {w.item.reduced} to fit GPU memory. Free some and put it on again for all of it.">Reduced</small>{/if}</span>
+          <span class="name" title={w.item.rel || 'From the scene file'}>{w.item.label}<small class="muted">{w.item.kind}</small>{#if w.item.reduced}<small class="reduced" title="Drawn with {w.item.reduced} to fit GPU memory. The rest comes back by itself when there is room.">Reduced</small>{/if}</span>
           {#if w.item.cloth?.able}
             {#if w.item.cloth.on && !w.item.cloth.strands}
               {@const cloth = w.item.cloth}

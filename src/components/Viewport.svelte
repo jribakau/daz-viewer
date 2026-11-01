@@ -364,7 +364,7 @@
         </span>
       {/if}
       {#if reduced}
-        <span class="phase reduced" role="status" title="To fit GPU memory: {reduced.text}. Textures come back by themselves when there is room; an item, when it is put on again.">Reduced</span>
+        <span class="phase reduced" role="status" title="To fit GPU memory: {reduced.text}. All of it comes back by itself when there is room.">Reduced</span>
       {/if}
       {#if pastMemory !== null}
         <span class="phase reduced" role="status" title="{pastMemory} GB of the scene is in system memory, because it doesn't fit on the GPU. The picture is the same and rendering is slower. Removing or hiding something helps.">Past GPU memory</span>

@@ -47,6 +47,19 @@ scene. That counts the renderer's own share of the 1981 again for each; a second
 **Building a mesh is cheap:** that hair's `mesh::build` takes 783 ms and widening it 131. Its streams are 1163 MB, a third of that with zlib at level 1
 (UVs, material ids and most indices next to nothing, positions and normals about 0.9). See "Not doing" on what that decided.
 
+**An item in the scene coming down** (`--parts detail`, FE Elegant Wave, with another program using the card, so its times aren't this program's alone):
+
+| | Triangles | MB on the GPU |
+|---|---|---|
+| All of it, being edited | 9.48M | 1550 |
+| All of it, settled, with the chain's scratch still there | 9.48M | 971 |
+| Half its strands, being edited | 4.74M | 793 |
+| A quarter, being edited | 2.37M | 414 |
+| A quarter, settled | 2.37M | 243 |
+
+Made on a worker in 0.75 s for a half and 0.34 s for a quarter, 0.72 and 1.36 s on the way back. With a quarter on, the renderer's private memory is 2.4 GB less (8215 to 5769 MB) and its
+working set 0.9 GB less (3449 to 2576). All of it was back 13 s after room came. How long a swap stops the frame hasn't been measured with nothing else on the GPU; it goes the way a wear does.
+
 **What stops the frame** (`--parts hitch`, the longest gaps between frames with the view moving; with no one streaming the renderer holds 10 fps until the view
 moves, which is probably the 100 ms gaps with nothing happening, not checked). The hair and figure first, then what short of memory does:
 
@@ -135,7 +148,12 @@ Each ships alone: a commit and renderer pin, unit tests, and what to look at.
    doesn't copy what it is about to let go of. New meshes come a few at a time (`ResidencyOptions::arrivalTriangles`, 16M triangles a sync and always at
    least one, waiting in `Residency::arriving()`), so several hairs no longer build their BVHs in one submission. The 16M wasn't measured against the driver's
    timeout, which nothing here reached, and a single BVH can't be split, so one very large hair still builds in one submission.
-9. **Reduced detail for what is in the scene.** A rung is a second record over the same cage. Strand tiers are prefixes.
+9. **Reduced detail for what is in the scene.** Done 2026-11-01. A worn item is built again a step down over the cage it has (`mesh::remade` from `BuiltMesh::source`; `Figure::remakeInputs`,
+   `buildRemade`, `commitRemade`), on a worker, and goes in through the feed's ordinary swap, so dials, the pose, a drape and bindings stay: half then a quarter of a hair's strands, a subdivision level less
+   for what is subdivided. It goes after settling and after textures reach 2K (`kDetailAfterExtent`), before they go lower: the largest first, the selected figure's last, what is Keep full after every
+   texture, and nothing under 32 MB. What shows waits, for as long as settling takes, for what is about to settle. Room back: textures to 2K, then items a step at a time, then the other textures. No tier files:
+   `Lines::keep` draws nested shares already, and a build takes under a second. `MeshRef` no longer holds a mesh, which would have kept every old one. Left as they are: a body stays full, not being a worn item;
+   no piece-per-strand rung; a swap restarts a still and DLSS's history, with no motion carried across; an export moves no detail while it runs, and says what it began with.
 10. **Hit signal, and Cold.** Per material and per instance, a few frames at rest. With it, a mesh rays hardly reach can be put in
     system memory on purpose: it costs only the rays that reach it, and needs no detail given up.
 11. **Open and export.** `render.plan` says beforehand what stays reduced, `render.settle` applies it. "Render past the limit,
@@ -163,5 +181,5 @@ Each ships alone: a commit and renderer pin, unit tests, and what to look at.
 
 ## Re-measuring
 
-`python -I scripts/memory-limit-check.py` (parts `ledger`, `settle`, `ram`, `hitch`, `drag`, `frame`, `spill`, `limit`). It reads the texture cache through hard links, so it
+`python -I scripts/memory-limit-check.py` (parts `ledger`, `settle`, `ram`, `hitch`, `detail`, `drag`, `frame`, `spill`, `limit`). It reads the texture cache through hard links, so it
 evicts nothing. The `limit` part goes past the budget, so run it with nothing else on the GPU. A real scene's bytes are in `native.log`'s `[memory]` lines.

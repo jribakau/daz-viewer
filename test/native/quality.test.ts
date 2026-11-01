@@ -75,4 +75,9 @@ describe('gpuMemoryBar', () => {
     expect(bar.lines).toEqual(['2 textures at 2048 pixels or less', '1 hidden item let go of until shown', '3 GB in system memory, so frames are slower', '1 mesh not drawn: no memory anywhere'])
     expect(bar.next).toBe('Skin at 4096')
   })
+  it('counts the items drawn with less, and leaves out what is hidden', () => {
+    const items = { a: { label: 'Long Hair', reduced: 'half its strands' }, b: { label: 'Shirt', reduced: 'Subdivision 1' }, c: { label: 'Hat', reduced: 'Subdivision 0', visible: false } }
+    expect(gpuMemoryBar({ memory: { budgetBytes: gb }, 'wardrobe/p:1': { items } })!.lines).toEqual(['2 items with less detail, until there is room'])
+    expect(gpuMemoryBar({ memory: { budgetBytes: gb }, 'wardrobe/p:1': { items: { a: items.a } } })!.lines).toEqual(['1 item with less detail, until there is room'])
+  })
 })
