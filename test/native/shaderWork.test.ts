@@ -16,17 +16,30 @@ describe('shaderBadge', () => {
     const compiling = shaderBadge({ stage: 'compile', ms: 1900 })!
     expect(compiling.label).toBe('Compiling shaders')
     expect(compiling.blocking).toBe(true)
-    expect(compiling.seconds).toBe(1)
+    expect(compiling.detail).toBe('1 s')
     const building = shaderBadge({ stage: 'pipeline', ms: 25600 })!
     expect(building.label).toBe('Building shaders')
-    expect(building.seconds).toBe(25)
+    expect(building.detail).toBe('25 s')
     expect(building.title).toContain('paused')
+  })
+
+  it('shows how many are done and how long the last build took, as far as it knows', () => {
+    const both = { stage: 'pipeline', ms: 21400, done: 1, total: 2, lastMs: 23476 } as const
+    expect(shaderBadge(both)!.detail).toBe('1 of 2 done · 21 of about 23 s')
+    expect(shaderBadge({ ...both, done: 0 })!.detail).toBe('0 of 2 done · 21 of about 23 s')
+    // past it there is nothing to go by
+    expect(shaderBadge({ ...both, ms: 30000 })!.detail).toBe('1 of 2 done · 30 s')
+    // one alone has nothing to count, and with nothing on record there is only the time
+    expect(shaderBadge({ stage: 'pipeline', ms: 21400, done: 0, total: 1, lastMs: 0 })!.detail).toBe('21 s')
+    // a Slang compile is not what the last build's time is of
+    expect(shaderBadge({ ...both, stage: 'compile' })!.detail).toBe('21 s')
   })
 
   it('says work in the background holds nothing up', () => {
     const warm = shaderBadge({ stage: 'warm', ms: 5000 })!
     expect(warm.blocking).toBe(false)
-    expect(warm.seconds).toBeNull()
+    expect(warm.detail).toBe('5 s')
+    expect(shaderBadge({ stage: 'warm', ms: 12000, done: 1, total: 2, lastMs: 20000 })!.detail).toBe('1 of 2 done · 12 of about 20 s')
     expect(warm.title).toContain('keep working')
   })
 })

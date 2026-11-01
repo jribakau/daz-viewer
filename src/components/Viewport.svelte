@@ -360,7 +360,7 @@
       </div>
       {#if shaderNote}
         <span class="phase shaders" class:blocking={shaderNote.blocking} role="status" title={shaderNote.title}>
-          <span class="pulse"></span>{shaderNote.label}{#if shaderNote.seconds !== null}<span class="count">{shaderNote.seconds} s</span>{/if}
+          <span class="pulse"></span>{shaderNote.label}<span class="count">{shaderNote.detail}</span>
         </span>
       {/if}
       {#if reduced}
