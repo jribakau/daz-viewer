@@ -11,6 +11,7 @@ import { searchTerms } from '../libraryText'
 import { GROUPS, SUBS, TABS, type AssetKind } from '../libraryKinds'
 import { fitLabel, suits, type Fit } from '../libraryFigures'
 import { viewKey } from '../libraryPick'
+import { shaderGroups } from '../shaderPresets'
 import {
   buildLibrary,
   categoryCounts as countCategories,
@@ -138,6 +139,9 @@ class LibraryStore {
   })
 
   index = $derived.by(() => buildLibrary(this.files, this.overrides))
+
+  /** The shader presets a surface can take, by folder. */
+  shaders = $derived.by(() => shaderGroups(this.files))
 
   private scoped = $derived.by(() => {
     const scope = app.libraryScope

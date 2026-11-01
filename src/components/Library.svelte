@@ -17,6 +17,9 @@
   import { pickFile, variantFile, type Item, type Product, type Variant } from '../lib/libraryProducts'
   import { pushRecent, resolveRecent } from '../lib/libraryRecent'
   import { isEyesItem } from '../lib/eyes'
+  import { isShaderItem } from '../lib/shaderPresets'
+  import { chooseShader } from '../lib/native/shaders'
+  import type { SurfaceSelection } from '../lib/native/materials'
   import { chooseEyes } from '../lib/native/eyes'
   import { isMakeupItem, isSkinItem, isTattooItem } from '../lib/skin'
   import { addTattoo, chooseMakeup, chooseSkin } from '../lib/native/skin'
@@ -202,6 +205,14 @@
     if (isSkinItem(item)) return (rel) => chooseSkin(figure, rel)
     if (isMakeupItem(item)) return (rel) => chooseMakeup(figure, rel)
     if (isTattooItem(item)) return (rel) => addTattoo(figure, rel)
+    // a shader goes on the surface last clicked in the viewport, as DAZ's goes on the selected surfaces
+    if (isShaderItem(item))
+      return async (rel) => {
+        const picked = native.topics.selection as SurfaceSelection | undefined
+        if (picked?.prop === figure && picked.surface) return chooseShader(figure, [picked.surface], rel)
+        app.notify('Click a surface in the viewport first: a shader goes on the surface picked.')
+        return false
+      }
     return null
   }
 

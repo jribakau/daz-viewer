@@ -11,6 +11,8 @@
     unmarked: EyeGroup[]
     /** `relKey` of the eyes on now; null is the character's own. */
     current: string | null
+    /** `relKey`s also on, over that one: a shader's options. */
+    also?: string[]
     /** `relKey` of the eyes going on, 'own' for the character's own, or null. */
     busy: string | null
     ownThumb: string | null
@@ -21,7 +23,7 @@
     onpick: (rel: string | null) => void
   }
 
-  let { fitting, unmarked, current, busy, ownThumb, disabled = false, ownLabel = "Character's own", ownHint = 'The eyes the character came with', onpick }: Props = $props()
+  let { fitting, unmarked, current, also = [], busy, ownThumb, disabled = false, ownLabel = "Character's own", ownHint = 'The eyes the character came with', onpick }: Props = $props()
 
   let box = $state<HTMLElement>()
   const unmarkedCount = $derived(countTiles(unmarked))
@@ -63,7 +65,7 @@
 
 {#snippet tile(rel: string | null, name: string, thumb: string | null, hint: string)}
   {@const key = rel === null ? null : relKey(rel)}
-  {@const on = current === key}
+  {@const on = current === key || (key !== null && also.includes(key))}
   {@const going = busy !== null && busy === (key ?? 'own')}
   <button
     class="tile"

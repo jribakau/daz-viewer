@@ -13,6 +13,7 @@
   import { native } from '../lib/state/native.svelte'
   import PanelTarget from './PanelTarget.svelte'
   import SurfaceValues from './SurfaceValues.svelte'
+  import SurfaceShader from './SurfaceShader.svelte'
   import SurfaceScope from './SurfaceScope.svelte'
   import EyesSection from './EyesSection.svelte'
   import SkinSection from './SkinSection.svelte'
@@ -164,6 +165,8 @@
 
   {#if current}
     {#key picked}
+      <!-- DAZ's shaders are for what is made of stuff, as the looks are; a model has no DAZ surface for them to replace -->
+      {#if prop.kind === 'figure' && current.kind === 'other' && !current.fibre}<SurfaceShader prop={prop.id} item={current} {targets} />{/if}
       <SurfaceValues item={current} items={targetItems} {edit} />
 
       {#if current.textures.length}

@@ -6,8 +6,8 @@
 <script lang="ts">
   // The garments the figure in use wears (clothing and worn props, not hair or anatomy): pick one in
   // the list or click it in the viewport, then one of its surfaces, or all of them at once. Material
-  // is the garment's colour presets and tint (WornItemSection) and the surface's values
-  // (SurfaceValues, as the Material tab has them); Textures is its maps (GarmentMaps), their tiling
+  // is the garment's colour presets and tint (WornItemSection), a shader preset on the surface
+  // (SurfaceShader) and its values (SurfaceValues, as the Material tab has them); Textures is its maps (GarmentMaps), their tiling
   // (GarmentTiling) and a fabric weave (GarmentFabric). Everything goes as `material.set` values,
   // so undo, scene files and the edited marks follow; "Reset garment" takes all of it off.
   import { untrack } from 'svelte'
@@ -21,6 +21,7 @@
   import PanelTarget from './PanelTarget.svelte'
   import WornItemSection from './WornItemSection.svelte'
   import SurfaceValues from './SurfaceValues.svelte'
+  import SurfaceShader from './SurfaceShader.svelte'
   import SurfaceScope from './SurfaceScope.svelte'
   import GarmentMaps from './GarmentMaps.svelte'
   import GarmentTiling from './GarmentTiling.svelte'
@@ -165,6 +166,7 @@
             {#if sub === 'material'}
               <WornItemSection prop={prop} pieces={[garment.key]} worn={worn[garment.key]} {items} surfaces={surfaces} />
               {#key surface}
+                {#if figure && !current.fibre}<SurfaceShader prop={figure} item={current} {targets} />{/if}
                 <SurfaceValues item={current} items={targetItems} {edit} />
               {/key}
             {:else}

@@ -21,19 +21,23 @@ interface HostState {
   /** The same for the skin and the makeup. */
   skin?: string | null
   makeup?: string | null
+  /** The tattoos on the skin, bottom up; absent when none are on. */
+  tattoos?: { rel: string; on?: boolean; opacity?: number }[]
+  /** The shader presets chosen for surfaces, by material name; absent when none are. */
+  shaders?: Record<string, { rel: string; options: string[] }>
   collision?: boolean
   dforce?: boolean
   dforceMode?: 'settle' | 'live' | 'gpu'
 }
 
-const round = (n: number, digits = 5) => +n.toFixed(digits)
+const round =(n: number, digits = 5) => +n.toFixed(digits)
 const round3 = (v: number[] | undefined, d: Vec3): Vec3 => (v && v.length >= 3 ? [round(v[0]), round(v[1]), round(v[2])] : d)
 
 /** The renderer's material edits, by material name, as the file keeps them. */
 const fileMaterials = (m: HostState['materials']) => Object.fromEntries(Object.entries(m).map(([key, edits]) => [key, { edits: edits as never }]))
 const hostMaterials = (m: Record<string, SceneMaterial>) => Object.fromEntries(Object.entries(m).filter(([, v]) => v.edits).map(([k, v]) => [k, v.edits]))
 
-/** What `scene.restore` puts back on a figure, in its order: worn items, presets, skin, eyes, makeup, then edits. */
+/** What `scene.restore` puts back on a figure, in its order: worn items, presets, skin, eyes, makeup, tattoos, shaders, then edits. */
 const restoreArgs = (id: string, f: SceneFigure) => ({
   prop: id,
   worn: f.worn,
@@ -44,6 +48,8 @@ const restoreArgs = (id: string, f: SceneFigure) => ({
   ...(f.eyes !== undefined ? { eyes: f.eyes } : {}),
   ...(f.skin !== undefined ? { skin: f.skin } : {}),
   ...(f.makeup !== undefined ? { makeup: f.makeup } : {}),
+  ...(f.tattoos !== undefined ? { tattoos: f.tattoos } : {}),
+  ...(f.shaders !== undefined ? { shaders: f.shaders } : {}),
   materials: hostMaterials(f.materials),
   ...(f.collision !== undefined ? { collision: f.collision } : {}),
   ...(f.dforce !== undefined ? { dforce: f.dforce } : {}),
@@ -91,6 +97,8 @@ export async function recordProp(p: PropInfo): Promise<SceneProp> {
         ...(host.eyes !== undefined ? { eyes: host.eyes } : {}),
         ...(host.skin !== undefined ? { skin: host.skin } : {}),
         ...(host.makeup !== undefined ? { makeup: host.makeup } : {}),
+        ...(host.tattoos !== undefined ? { tattoos: host.tattoos } : {}),
+        ...(host.shaders !== undefined ? { shaders: host.shaders } : {}),
         ...(host.collision !== undefined ? { collision: host.collision } : {}),
         ...(host.dforce !== undefined ? { dforce: host.dforce } : {}),
         ...(host.dforceMode !== undefined ? { dforceMode: host.dforceMode } : {}),

@@ -348,9 +348,11 @@ first trial after a long still 260 ms (see the entry below).
     an Uber figure still reads as PBRSkin. DAZ keys its swap on the url; a faithful swap would
     also apply the new shader's defaults (its enables off) to whatever the preset leaves out. An
     owner's decision.
-  - *Shader presets* (`preset_shader`: `!Iray Uber Base.duf`, `Daz Iray PBRSkin.duf`) are pure
-    swaps DAZ applies to the selected surfaces. Their entries name no surface and the app has no
-    per-surface selection, so opening one says nothing matches.
+  - *Shader presets* (`preset_shader`) go on a picked surface since 2026-11-01 (`material.shader`, the
+    Shader section). Not offered: the bare ones (`!Iray Uber Base.duf`, `Daz Iray PBRSkin.duf`, DS Defaults, which
+    set no values) and those that name a shader of their own, which the lowering can't read: NVIDIA's 32 MDL
+    examples (concrete, marble, walnut, carpet...), Shader Mixer's, FilaToon's. The MDL examples' channels
+    (`Diffuse Color`, `Bump Strength`, their `/resources` images) would have to be read per brick.
   - *`image_modification` scale, offset and invert* are kept on the channel, unapplied: Top Coat
     Weight scale 0.5 (307 presets), Glossy Color scale 2–6 on hair, Glossy Layered Weight invert
     (40), Linday Wet Messy Bang Hair's Back Hair diffuse scale 3, 4 and 0.3 (it needs a factor

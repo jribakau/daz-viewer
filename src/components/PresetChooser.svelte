@@ -11,6 +11,7 @@
   import { library } from '../lib/state/library.svelte'
   import { countTiles, filterEyes, relKey, type CurrentEyes, type PresetGroups } from '../lib/eyes'
   import { searchTerms } from '../lib/libraryText'
+  import type { AssetKind } from '../lib/libraryKinds'
   import EyeGrid from './EyeGrid.svelte'
 
   interface Props {
@@ -20,11 +21,15 @@
     noun: string
     /** The library's skin sub-kind its presets are under, for "Open the library". */
     sub: string
+    /** The library's tab they are under, when that isn't Skin. */
+    libraryKind?: AssetKind
     now: CurrentEyes
     /** Under the name: what an own choice is, and a preset without a product. */
     ownCaption: string
     presetCaption: string
     presets: PresetGroups
+    /** `relKey`s also on, over the one on now. */
+    also?: string[]
     ownThumb: string | null
     ownLabel?: string
     ownHint?: string
@@ -35,7 +40,7 @@
     loadingCaption?: string
     onpick: (rel: string | null) => Promise<unknown>
   }
-  let { id, noun, sub, now, ownCaption, presetCaption, presets, ownThumb, ownLabel, ownHint, figureName, ready, loadingCaption = 'Still loading with the character…', onpick }: Props = $props()
+  let { id, noun, sub, libraryKind = 'skin', now, ownCaption, presetCaption, presets, also, ownThumb, ownLabel, ownHint, figureName, ready, loadingCaption = 'Still loading with the character…', onpick }: Props = $props()
 
   const gridOpen = $derived(!!open[id])
   const nowKey = $derived(now.rel ? relKey(now.rel) : null)
@@ -69,7 +74,8 @@
     library.area = 'assets'
     library.openProduct = ''
     library.filter = ''
-    library.kind = 'skin'
+    if (libraryKind === 'utilities') library.showUtilities = true
+    library.kind = libraryKind
     library.sub = sub
     app.openLibrary()
   }
@@ -96,7 +102,7 @@
     {#if total === 0 && reading}
       <p class="muted small state"><span class="dot" aria-hidden="true"></span> Reading the library…</p>
     {:else}
-      <EyeGrid {fitting} {unmarked} current={nowKey} {busy} {ownThumb} {ownLabel} {ownHint} disabled={!ready} onpick={choose} />
+      <EyeGrid {fitting} {unmarked} current={nowKey} {also} {busy} {ownThumb} {ownLabel} {ownHint} disabled={!ready} onpick={choose} />
       {#if total === 0}
         <div class="state">
           <p class="muted small">No {noun} for {figureName} in the library.</p>

@@ -115,6 +115,8 @@ export interface MaterialItem {
   coatRole?: string
   /** The values that multiply a map, whose number is a factor. */
   mapped?: string[]
+  /** The shader preset chosen for it (`material.shader`): a whole one, null for none, and the options over it. Null or absent when none is on; `edited` lists "shaderPreset" then. */
+  shaderPreset?: { rel: string | null; options: string[] } | null
   /** Only on the surfaces of a figure's eyes. */
   eye?: EyeFlags
   /** Only on a surface with a PBRSkin makeup layer; `mapped`: a map gives it its shape. */

@@ -119,6 +119,14 @@ describe('parseScene', () => {
     expect(none.props[0].figure).not.toHaveProperty('tattoos')
   })
 
+  it("keeps the shaders chosen for a figure's surfaces and drops what does not read", () => {
+    const shaders = { Shirt: { rel: 'Gold.duf', options: ['Tile.duf'] } }
+    const s = parseScene(file([{ id: 'p:1', kind: 'figure', name: 'p:1', source: { rel: 'p.duf', path: null, format: 'duf' }, figure: { shaders } }]))
+    expect(s.props[0].figure!.shaders).toEqual(shaders)
+    const none = parseScene(file([{ id: 'p:1', kind: 'figure', name: 'p:1', source: { rel: 'p.duf', path: null, format: 'duf' }, figure: { shaders: 'x' } }]))
+    expect(none.props[0].figure).not.toHaveProperty('shaders')
+  })
+
   it('keeps how skin tight a worn item was made, and drops what does not read', () => {
     const worn = [
       { rel: 'A.duf', visible: true, label: 'A', tight: 0.5 },

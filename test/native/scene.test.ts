@@ -26,7 +26,7 @@ const fake = vi.hoisted(() => ({
 vi.mock('../../src/lib/state/native.svelte', () => ({ native: fake.native }))
 vi.mock('../../src/lib/state/app.svelte', () => ({ app: fake.app }))
 
-import { adoptOpenedScene, applyNativeScene } from '../../src/lib/native/scene'
+import { adoptOpenedScene, applyNativeScene, recordProp } from '../../src/lib/native/scene'
 import type { SceneFile, SceneProp } from '../../src/lib/scene/sceneFile'
 
 const transform = { t: [0, 0, 0], r: [0, 0, 0, 1], e: [0, 0, 0], s: [1, 1, 1] }
@@ -135,6 +135,18 @@ describe('openScene', () => {
     await applyNativeScene({ version: 2, props: [figure] } as unknown as SceneFile)
     const add = fake.sent.find((c) => c.name === 'prop.add')!
     expect(add.args).toMatchObject({ rel: 'People/Genesis 9/Characters/Leyla 9.duf', prefetch: ['People/Outfit/Outfit.duf', 'People/Hair/Hair.duf'] })
+  })
+
+  it("restores a figure's tattoos and shaders from the file, and records them from the renderer", async () => {
+    const tattoos = [{ rel: 'Arm.duf', on: false, opacity: 0.5 }]
+    const shaders = { Shirt: { rel: 'Shader Presets/Iray/DAZ Uber/Metal - Gold.duf', options: [] } }
+    const dressed = { ...figure, figure: { ...figure.figure!, tattoos, shaders } } as SceneProp
+    await applyNativeScene({ version: 2, props: [dressed] } as unknown as SceneFile)
+    expect(fake.sent.find((c) => c.name === 'scene.restore')!.args).toMatchObject({ tattoos, shaders })
+
+    fake.native.cmd.mockResolvedValueOnce({ source: { rel: 'a.duf' }, worn: [], morphs: {}, pose: [], materials: {}, tattoos, shaders })
+    const recorded = await recordProp({ id: 'p:2', kind: 'figure', name: 'a', parent: null, visible: true, transform } as never)
+    expect(recorded.figure).toMatchObject({ tattoos, shaders })
   })
 
   it('sends no prefetch for a figure that wears nothing', async () => {
