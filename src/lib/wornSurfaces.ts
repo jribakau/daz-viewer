@@ -113,6 +113,84 @@ export function hairSets(groups: SurfaceGroup[], worn: Record<string, WornItemIn
   return sets.map(({ rel: _, ...s }) => s)
 }
 
+export interface WornPiece {
+  /** "i:3" */
+  id: string
+  item: WornItemInfo
+}
+
+/** A row of the Wardrobe list: one worn item, or the pieces worn from one library file. */
+export interface WornEntry {
+  /** The first piece's id. */
+  key: string
+  /** The piece's label, or for several the file's title, as hairSets names them. */
+  label: string
+  /** In the order they went on. */
+  pieces: WornPiece[]
+}
+
+/** A heading of the Wardrobe list. */
+export interface WornShelf {
+  key: 'hair' | 'clothing' | 'props' | 'body'
+  title: string
+  entries: WornEntry[]
+}
+
+const SHELVES: Pick<WornShelf, 'key' | 'title'>[] = [
+  { key: 'hair', title: 'Hair' },
+  { key: 'clothing', title: 'Clothing' },
+  { key: 'props', title: 'Props' },
+  { key: 'body', title: 'Body' },
+]
+
+// the renderer calls brows and lashes hair, which is what shades them right; in a list they are part
+// of the face, not what the figure's hair is. "Brown" is neither.
+const BROW_OR_LASH = /(^|[^a-z])(eye)?(brow|lash)(s|es)?($|[^a-z])/i
+
+function shelfOf(w: WornItemInfo): WornShelf['key'] {
+  const kind = w.kind?.toLowerCase()
+  if (kind === 'anatomy' || BROW_OR_LASH.test(w.label ?? '')) return 'body'
+  if (kind === 'hair') return 'hair'
+  return kind === 'prop' ? 'props' : 'clothing'
+}
+
+const idNumber = (id: string) => Number(id.slice(id.indexOf(':') + 1))
+
+/**
+ * The Wardrobe list: under each heading, in the order they went on, the items worn, the pieces of one
+ * library file together however far apart their ids sort (the topic's keys come as text, "i:10" before
+ * "i:2"). A set goes under its first piece's heading. Items from the figure's own file (no `rel`) stay apart.
+ */
+export function wornShelves(worn: Record<string, WornItemInfo> | undefined | null): WornShelf[] {
+  const entries: (WornEntry & { rel: string })[] = []
+  for (const [id, item] of Object.entries(worn ?? {}).sort(([a], [b]) => idNumber(a) - idNumber(b))) {
+    const rel = item.rel ? relKey(item.rel) : ''
+    const entry = rel ? entries.find((e) => e.rel === rel) : undefined
+    if (entry) {
+      entry.pieces.push({ id, item })
+      entry.label = fileTitle(item.rel!)
+    } else entries.push({ key: id, label: item.label || item.rel || id, pieces: [{ id, item }], rel })
+  }
+  return SHELVES.map((shelf) => ({
+    ...shelf,
+    entries: entries.filter((e) => shelfOf(e.pieces[0].item) === shelf.key).map(({ rel: _, ...e }) => e),
+  })).filter((shelf) => shelf.entries.length)
+}
+
+/** What a row's switches show for all its pieces: the pieces shown, kept full, able to simulate, simulating, and of those the strand hairs. */
+export function wornEntryState(entry: Pick<WornEntry, 'pieces'>) {
+  const able = entry.pieces.filter((p) => p.item.cloth?.able)
+  const draped = able.filter((p) => p.item.cloth?.on)
+  return {
+    shown: entry.pieces.filter((p) => p.item.visible),
+    kept: entry.pieces.filter((p) => p.item.keepFull),
+    able,
+    draped,
+    strands: draped.filter((p) => p.item.visible && p.item.cloth?.strands),
+    reduced: entry.pieces.find((p) => p.item.reduced)?.item.reduced ?? '',
+  }
+}
+
 /** What a hair's tint goes to: its hair surfaces (not a scalp cap), or all of them when none reads as hair. */
 export function tintTargets(items: Record<string, MaterialItem>, ids: string[]): string[] {
   const hair = ids.filter((id) => items[id]?.kind === 'hair')
