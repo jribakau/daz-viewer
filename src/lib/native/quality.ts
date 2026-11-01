@@ -9,11 +9,13 @@ export type ReducedQuality = {
   textures: { count: number; largest: number } | null
   /** Items shown with less than they have: what each is called, and what it came in with. */
   items: { label: string; reduced: string }[]
+  /** Meshes that found no memory anywhere, and aren't in the image. */
+  parked: number
   /** All of it in a sentence's words, for a tooltip or a warning. */
   text: string
 }
 
-type MemoryTopic = { lowered?: number; largest?: number }
+type MemoryTopic = { lowered?: number; largest?: number; parked?: number; spilledBytes?: number }
 type WardrobeTopic = { figure?: string; items?: Record<string, { label?: string; reduced?: string; visible?: boolean }> }
 type SceneTopic = { props?: Record<string, unknown> }
 
@@ -30,9 +32,20 @@ export function reducedQuality(topics: Record<string, unknown>): ReducedQuality 
     for (const item of Object.values((value as WardrobeTopic).items ?? {}))
       if (item.reduced && item.visible !== false) items.push({ label: item.label ?? 'An item', reduced: item.reduced })
   }
-  if (!textures && !items.length) return null
+  const parked = memory?.parked ?? 0
+  if (!textures && !items.length && !parked) return null
   const parts: string[] = []
+  if (parked) parts.push(`${parked} ${parked === 1 ? 'mesh' : 'meshes'} not drawn`)
   if (textures) parts.push(`${textures.count} ${textures.count === 1 ? 'texture' : 'textures'} at ${textures.largest} pixels or less`)
   for (const i of items) parts.push(`${i.label} with ${i.reduced}`)
-  return { textures, items, text: parts.join('; ') }
+  return { textures, items, parked, text: parts.join('; ') }
+}
+
+/**
+ * What of the scene lies in system memory, in GB to one figure, when anything does: the image is the
+ * same and the frames slower, so it isn't a reduction. Null when all of it is on the GPU.
+ */
+export function pastGpuMemory(topics: Record<string, unknown>): number | null {
+  const bytes = (topics.memory as MemoryTopic | undefined)?.spilledBytes ?? 0
+  return bytes > 0 ? Math.max(Math.round(bytes / 1e8) / 10, 0.1) : null
 }

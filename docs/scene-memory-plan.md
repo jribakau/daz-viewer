@@ -58,9 +58,10 @@ rises again when room returns.
 Each ships alone: a commit and renderer pin, unit tests, and what to look at.
 
 1. **Ledger, true prices, the limit measured.** Done 2026-11-01.
-2. **Survive the limit.** Recoverable failure instead of `NVVK_CHECK` on buffers, BLASes, scratch, compaction. `Residency::setParked`.
-   `refuseGeometry` becomes admission. Closes M49, L62 and the rest of "any failed allocation exits". `FakeGpuBackend::setMemoryLimit`
-   with failure injection, and a fuzz under random limits.
+2. **Survive the limit.** Done 2026-11-01. Recoverable failure instead of `NVVK_CHECK` on a mesh's buffers, BLASes, scratch, compaction.
+   `Residency::setParked`. `geometryShortfall` and `admitGeometry` in place of a refusal: what can come in smaller does, the rest comes and
+   spills, said so. The floor became spilling, not Parked, since spilling works: Parked is for no memory anywhere. Still exiting, with
+   both heaps full: the scene's tables, the TLAS, the frame's targets.
 3. **Stop holding what nothing reads.** `gpu-figures-plan.md` F5: DAZ order and GPU refine the only path for refined skinned meshes.
    Ribbon offsets turn with the pose (`stencil.comp.slang`'s are in rest space today). No base streams, level outputs, refined
    normals or drawn skin when every user poses. One scratch arena for the chains. `prevPositions` only around writes, its row

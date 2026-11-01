@@ -14,7 +14,7 @@
   import ViewGizmo from './ViewGizmo.svelte'
   import StatsOverlay from './StatsOverlay.svelte'
   import { shaderBadge } from '../lib/native/shaderWork'
-  import { reducedQuality } from '../lib/native/quality'
+  import { pastGpuMemory, reducedQuality } from '../lib/native/quality'
   import { lookThrough, setTransformMode, type TransformMode } from '../lib/native/sceneActions'
   import { PROTOCOL } from '../lib/native/props'
   import { watchDisplayScale } from '../lib/displayScale'
@@ -30,6 +30,7 @@
   const viewCamera = $derived(native.viewCamera)
   const shaderNote = $derived(shaderBadge(native.shaderWork))
   const reduced = $derived(reducedQuality(native.topics))
+  const pastMemory = $derived(pastGpuMemory(native.topics))
   // the gizmo moves props everywhere but in the Pose, Material and Clothes tabs
   const moving = $derived(gizmoActive())
   const MODES: { id: TransformMode; label: string; key: string }[] = [
@@ -364,6 +365,9 @@
       {/if}
       {#if reduced}
         <span class="phase reduced" role="status" title="To fit GPU memory: {reduced.text}. Textures come back by themselves when there is room; an item, when it is put on again.">Reduced</span>
+      {/if}
+      {#if pastMemory !== null}
+        <span class="phase reduced" role="status" title="{pastMemory} GB of the scene is in system memory, because it doesn't fit on the GPU. The picture is the same and rendering is slower. Removing or hiding something helps.">Past GPU memory</span>
       {/if}
       <!-- a build holds the view: the still isn't refining meanwhile, whatever it was doing before -->
       {#if !shaderNote?.blocking && (native.rtxPhase === 'refining' || native.rtxPhase === 'done')}

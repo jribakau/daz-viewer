@@ -840,7 +840,7 @@ commit finds the existing package by id alone, and any difference in files count
 
 **Result:** A DIM package under an installed id replaces it only with the same name or SKU, or sharing half the installed files. Otherwise the install fails, naming both products, and the installed one keeps its files. A legitimate update with a new name, a new SKU and mostly new files is refused too. Summary.updated still doesn't name what was replaced, and the id isn't hashed into the record's file name.
 
-### M49. The memory check is asked only on /size and priced by the drawn mode, so switching to RTX or resizing in Real-time after RTX can still end the process
+### M49. [Done] The memory check is asked only on /size and priced by the drawn mode, so switching to RTX or resizing in Real-time after RTX can still end the process
 
 - Kind: weak_spot. Status: confirmed. Effort: M. Ids: frame-4, denoisers-gpu-failure-4
 - Where: native/vk_gltf_renderer/src/renderer.cpp:1165, :1586-1587, :1663, :1677; src/fv_host.cpp:218-232 render.mode; src/optix_denoiser.cpp:336; src/dlss.cpp:1300
@@ -848,6 +848,8 @@ commit finds the existing package by id alone, and any difference in files count
 refuseFrameSize is called only from GET /size with bytes per pixel from the current mode (48 raster, 300 path tracer). render.mode has no check, and a raster resize still reallocates DLSS and OptiX targets, because leaving RTX turns nothing off. Triggers: on a low-memory GPU or heavy scene, click RTX at a large frame; or visit RTX, return to Real-time, then enlarge or export; or raise the DLSS input. The allocation goes through NVVK_CHECK, so the process exits with a generic notice rather than a refusal. The undercount in Real-time is about 3-4x, since some OptiX buffers rebuild later. Whether an over-budget allocation actually fails depends on the driver and needs a run. The README's 'asked first' holds only at /size.
 
 **Fix:** Compute bytes per pixel from what is actually allocated rather than the mode. Run the check in render.mode and on DLSS input changes and answer an error the UI shows. Have denoiser targets return a VkResult that disables the denoiser with a notice, or free them when leaving RTX.
+
+**Result:** Measured 2026-11-01 (scripts/memory-limit-check.py, RTX 4080): an over-budget allocation doesn't fail, it falls to system memory, so a switch or resize past the budget runs slower and doesn't end the process. Bytes per pixel are now measured per mode (RTX with DLSS 352, without 209, raster 236; the rasterizer keeps the tracer's targets sized). An allocation fails only with system memory's heap full too, and a frame target still exits then.
 
 ### M50. pose.set is served at most once per renderer frame through a strict chain, so a slider drag builds a backlog that keeps playing after release
 
@@ -868,6 +870,8 @@ Scene buffers, BLASes and images all use NVVK_CHECK, which calls exit mid-frame,
 **Fix:** Have the image path return false on failure or limit breach, so a texture degrades with a notice. Estimate a wear's or load's bytes against the budget and refuse with a notice, as /size does. Send a last-error reason to the app. Let RefineTables alias stencils through shared_ptr.
 
 **Result:** Textures degrade and a load or wear that can't fit is refused with a notice. Open: a geometry allocation that fails anyway still ends the process, and the mode switch, shadow quality and denoiser allocate unguarded.
+
+**Result 2026-11-01:** Nothing is refused now: what can come in smaller does, and the rest comes and falls to system memory, with a notice and a viewport badge. A mesh's buffers, BLAS, build scratch and compaction no longer exit: a mesh that finds no memory anywhere is parked (Residency::setParked), named, and tried again. Open: the scene's own tables, the TLAS and the frame's targets still exit, which takes both the device and system memory's heap being full.
 
 ### M52. DLSS and OIDN failures never cross the protocol, and Dlss::evaluate ignores NGX's result
 
@@ -1570,7 +1574,7 @@ A failed createID leaves the slot at 0 and the assert compiles out, so a materia
 
 **Fix:** Treat createID failure as a notice: draw with slot 0's defaults without taking ownership, or skip the instance, and don't release an ID never granted, as the texture-info table does.
 
-### L62. Shadow quality Ultra and the occlusion images are outside the memory budget check
+### L62. [Done] Shadow quality Ultra and the occlusion images are outside the memory budget check
 
 - Kind: weak_spot. Status: confirmed. Effort: S. Ids: realtime-renderer-9
 - Where: native/vk_gltf_renderer/src/renderer_rasterizer.cpp:362, :1281-1285, :1452-1459; src/renderer.cpp:1581-1586
@@ -1578,6 +1582,8 @@ A failed createID leaves the slot at 0 and the assert compiles out, so a materia
 createShadowMap uses NVVK_CHECK with no budget check. Trigger: a GPU truly out of memory, then Shadow quality Ultra (8192², 268 MB, a net add of about 200 MB). A dropdown value can kill the renderer, and the app resends the size so a restart may repeat it (untraced). Whether the allocation fails near budget needs a run, since VMA can try other memory types. kRasterBytesPerPixel of 48 undercounts by about 8% since the prepass, which matters little against the 10% margin.
 
 **Fix:** Check deviceMemoryBudget before creating the map, fall back to the largest size that fits with a notice, and update the constant.
+
+**Result:** createShadowMap falls back a size at a time to 1024 and logs it, and doesn't ask again each frame. An over-budget allocation falls to system memory rather than failing (M49), so this takes both heaps being full.
 
 ### L63. The blend sort restarts from raw slot order on every changed sync, which is quadratic for many blended instances
 
