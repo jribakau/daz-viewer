@@ -20,17 +20,13 @@ and ask for one look.
 
 ### Eyes
 
-- **Corneas never refract the iris** — L, measure first.
-  - **Now:** `lower.cpp` gives refractive shells thickness 0, so `btdf_ggx_smith_sample` passes
-    straight through, and `ior1` is hard-coded to 1.
-  - **Physics:** a real iris looks about 1.13× larger, sits forward, and shows a limbal ring and a
-    caustic crescent.
-  - **Step 0:** measure the G8.1/G9 iris against the cornea apex. A mesh modelled at the apparent
-    size would double the magnification.
-  - **Then:** one refracting shell, with the eye's interior exempt from the front-face medium rule
-    and shaded with ior1 = the medium's IOR. Add one-vertex manifold NEE (Hanika 2015) for
-    punctual keys later.
-  - **Depends on:** nothing left (the tear film, clear crossings and regularisation are done). Approximate caustics stays off.
+- **The cornea's caustic crescent** — L. The refraction itself is done (improvements.md): a ray
+  entering the tear film bends into the chamber, and the mesh was measured for it (G9's shell has
+  an 8.3 mm radius, its apex 2.6 mm off a near-flat iris of 6.2 mm radius; the rim stays put within
+  0.04 mm and the pupil's edge magnifies 1.09×, so no doubled magnification).
+  - **Left:** light leaves the eye straight (`rayIntoEyeChamber`), so nothing focuses on the far side
+    of the iris. A refracted light path needs one-vertex manifold NEE (Hanika 2015) for punctual keys.
+  - **Depends on:** approximate caustics stays off.
 
 ### Hair
 

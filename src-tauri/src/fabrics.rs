@@ -36,6 +36,14 @@ pub const SIZE: u32 = 512;
 /// The preview's side, in pixels.
 pub const PREVIEW: u32 = 256;
 
+/// Skin's micro-relief (figure/materials/fabric.hpp, which names it by this rel): the renderer lays
+/// it over skin as a tiled detail, one tile 25.6 mm on the skin. A height map like the fabrics', with
+/// no roughness or preview: it is no choice in the Clothes tab.
+pub const SKIN_MICRO_REL: &str = "/Runtime/Textures/FigureViewer/Skin/v1/micro-height.png";
+
+/// The micro-relief's side, in pixels: 25 microns a texel, so a crease is two or three texels wide.
+pub const SKIN_MICRO_SIZE: u32 = 1024;
+
 /// The three files of a fabric.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Map {
@@ -98,6 +106,14 @@ pub fn ensure(library: &Path) -> Result<usize, String> {
             write_new(&path, &bytes).map_err(|e| format!("{}: {e}", path.display()))?;
             written += 1;
         }
+    }
+    let micro = library.join(SKIN_MICRO_REL.trim_start_matches('/'));
+    if !micro.is_file() {
+        if let Some(parent) = micro.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        }
+        write_new(&micro, &png(skin_micro().into())).map_err(|e| format!("{}: {e}", micro.display()))?;
+        written += 1;
     }
     Ok(written)
 }
@@ -379,6 +395,45 @@ fn leather(cells: u32, seed: u32, u: f32, v: f32) -> Sample {
     Sample { height, rough: 0.5 + 0.3 * (1.0 - crease) + 0.2 * pores - 0.1 * dome + 0.1 * (fibre - 0.5) }
 }
 
+// ------------------------------------------------------------------ skin's micro-relief
+
+/// The micro-relief's image, its full range used. 2 x 2 samples a pixel, as the fabrics'.
+pub fn skin_micro() -> GrayImage {
+    let n = SKIN_MICRO_SIZE as usize;
+    let mut height = vec![0f32; n * n];
+    height.par_chunks_mut(n).enumerate().for_each(|(y, row)| {
+        for (x, h) in row.iter_mut().enumerate() {
+            for (sx, sy) in [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)] {
+                *h += skin_micro_at((x as f32 + sx) / SKIN_MICRO_SIZE as f32, (y as f32 + sy) / SKIN_MICRO_SIZE as f32) * 0.25;
+            }
+        }
+    });
+    let (lo, hi) = height.iter().fold((f32::MAX, f32::MIN), |(lo, hi), &h| (lo.min(h), hi.max(h)));
+    let span = (hi - lo).max(1e-6);
+    GrayImage::from_raw(SKIN_MICRO_SIZE, SKIN_MICRO_SIZE, height.iter().map(|&h| ((h - lo) / span * 255.0).round() as u8).collect()).expect("a full tile")
+}
+
+/// Skin's surface at (u, v) in the tile: plateaus parted by a network of creases (periodic Worley,
+/// F2 - F1) at two sizes, about 0.55 mm and 0.22 mm, scattered pores about 0.13 to 0.26 mm across,
+/// about 1.3 mm apart, and a little fine grain. Its scale is any: the renderer sets the slopes.
+fn skin_micro_at(u: f32, v: f32) -> f32 {
+    const SEED: u32 = 97;
+    // a periodic wobble of about half a cell, so that creases aren't straight between their points
+    let wu = (fbm(u, v, 24, 3, SEED ^ 0x9e37_79b9) - 0.5) * 0.024;
+    let wv = (fbm(u, v, 24, 3, SEED ^ 0x7f4a_7c15) - 0.5) * 0.024;
+    let (f1, f2, cell) = worley(u + wu, v + wv, 46, SEED);
+    let crease = 1.0 - smoothstep(0.0, 0.2, f2 - f1);
+    let plateau = (1.0 - f1 * 0.6).clamp(0.0, 1.0) * (0.8 + 0.2 * rand(cell.0, cell.1, SEED ^ 0x3c6e_f372));
+    let (g1, g2, _) = worley(u + wv * 0.5, v + wu * 0.5, 116, SEED ^ 0xa54f_f53a);
+    let fine = 1.0 - smoothstep(0.0, 0.22, g2 - g1);
+    let (p1, _, at) = worley(u + wu * 0.3, v + wv * 0.3, 20, SEED ^ 0x510e_527f);
+    // not every feature point is a pore, and pores differ in size; radius in cells of 1.28 mm
+    let radius = 0.05 + 0.05 * rand(at.0, at.1, SEED ^ 0x1b87_3593);
+    let pore = if rand(at.0, at.1, SEED ^ 0x68e3_1da4) < 0.65 { (1.0 - (p1 / radius).powi(2)).max(0.0).powi(2) } else { 0.0 };
+    let grain = fbm(u, v, 256, 2, SEED ^ 0x27d4_eb2f);
+    0.12 * plateau - 0.55 * crease - 0.22 * fine - 1.4 * pore + 0.08 * (grain - 0.5)
+}
+
 // ------------------------------------------------------------------ periodic building blocks
 
 fn wrap(i: i64, n: u32) -> u32 {
@@ -500,6 +555,9 @@ fn worley(u: f32, v: f32, n: u32, seed: u32) -> (f32, f32, (u32, u32)) {
 mod tests {
     use super::*;
 
+    /// figure/materials/fabric.hpp's kSkinMicroRelief.
+    const SKIN_MICRO_RELIEF_FOR_TEST: f64 = 0.00146;
+
     /// Mean absolute step between neighbouring columns (`cols`) or rows, for each pair: index k is
     /// the step from k to k + 1, the last the step across the wrap, from the last back to the first.
     fn steps(img: &[u8], w: usize, h: usize, channels: usize, cols: bool) -> Vec<f64> {
@@ -524,6 +582,48 @@ mod tests {
             let max = inner.iter().cloned().fold(0.0, f64::max);
             assert!(across <= max * 1.1 + 1.0, "{name}: {} step across the wrap {across:.2} > the largest inside {max:.2}", if cols { "column" } else { "row" });
         }
+    }
+
+    /// The per-axis RMS slope a height map makes at `relief` (its range as a fraction of the tile),
+    /// by the central differences the cooker bakes it with (texcache.rs `bump_to_normal`).
+    fn rms_slope(img: &GrayImage, relief: f64) -> f64 {
+        let (w, h) = (img.width() as i64, img.height() as i64);
+        let at = |x: i64, y: i64| img.get_pixel(x.rem_euclid(w) as u32, y.rem_euclid(h) as u32)[0] as f64 / 255.0;
+        let mut sum = 0.0;
+        for y in 0..h {
+            for x in 0..w {
+                let dx = (at(x + 1, y) - at(x - 1, y)) * 0.5 * relief * w as f64;
+                let dy = (at(x, y + 1) - at(x, y - 1)) * 0.5 * relief * h as f64;
+                sum += dx * dx + dy * dy;
+            }
+        }
+        (sum / (2 * w * h) as f64).sqrt()
+    }
+
+    /// figure/materials/fabric.hpp's kSkinMicroRelief gives the slope it says it does. A changed
+    /// pattern moves this, and goes into a new `v<N>` folder.
+    #[test]
+    fn the_skin_micro_relief_has_the_slope_the_renderer_counts_on() {
+        const RELIEF: f64 = SKIN_MICRO_RELIEF_FOR_TEST;
+        let img = skin_micro();
+        let slope = rms_slope(&img, RELIEF);
+        assert!((slope - 0.07).abs() < 0.002, "RMS slope {slope:.4} at relief {RELIEF}");
+    }
+
+    #[test]
+    fn the_skin_micro_relief_tiles() {
+        for y in (0..SKIN_MICRO_SIZE).step_by(7) {
+            for x in (0..SKIN_MICRO_SIZE).step_by(11) {
+                let (u, v) = ((x as f32 + 0.25) / SKIN_MICRO_SIZE as f32, (y as f32 + 0.75) / SKIN_MICRO_SIZE as f32);
+                let here = skin_micro_at(u, v);
+                for (du, dv) in [(1.0, 0.0), (0.0, 1.0), (-1.0, -1.0)] {
+                    let there = skin_micro_at(u + du, v + dv);
+                    assert!((here - there).abs() < 0.02, "({u}, {v}) moved {du}, {dv}: {here} vs {there}");
+                }
+            }
+        }
+        let img = skin_micro();
+        assert_seamless("skin micro", img.as_raw(), SKIN_MICRO_SIZE as usize, SKIN_MICRO_SIZE as usize, 1);
     }
 
     /// The pattern a tile over is the same pattern: what makes the edges continue each other.
@@ -595,12 +695,13 @@ mod tests {
         let base = std::env::temp_dir().join(format!("fv fabrics {}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         let (a, b) = (base.join("a"), base.join("b"));
-        assert_eq!(ensure(&a).unwrap(), KEYS.len() * 3);
+        assert_eq!(ensure(&a).unwrap(), KEYS.len() * 3 + 1);
+        assert!(a.join(SKIN_MICRO_REL.trim_start_matches('/')).is_file());
         assert_eq!(ensure(&a).unwrap(), 0, "nothing missing the second time");
         let gone = a.join(rel("satin", Map::Rough).trim_start_matches('/'));
         fs::remove_file(&gone).unwrap();
         assert_eq!(ensure(&a).unwrap(), 1, "only the missing file");
-        assert_eq!(ensure(&b).unwrap(), KEYS.len() * 3);
+        assert_eq!(ensure(&b).unwrap(), KEYS.len() * 3 + 1);
         for key in KEYS {
             for map in Map::ALL {
                 let path = rel(key, map);

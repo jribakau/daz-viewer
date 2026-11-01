@@ -12,6 +12,8 @@ export interface MaterialValues {
   doubleSided: boolean
   normalStrength?: number
   bumpStrength?: number
+  /** Skin's micro-relief: its strength, where the surface has it (RTX's walked skin). */
+  microDetail?: number
   specular: number
   clearcoat: number
   clearcoatRoughness: number

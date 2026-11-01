@@ -7,7 +7,7 @@ import { LIGHT_SWATCHES, type Swatch } from './color'
 import type { MaterialItem, MaterialValues } from './native/materials'
 
 export type ValueSection = 'surface' | 'highlights' | 'opacity' | 'glow'
-export type ValueKey = 'color' | 'roughness' | 'metalness' | 'normalStrength' | 'bumpStrength' | 'specular' | 'clearcoat' | 'clearcoatRoughness' | 'sheenColor' | 'sheenRoughness' | 'opacity' | 'alphaMode' | 'doubleSided' | 'emissive' | 'emissiveIntensity'
+export type ValueKey = 'color' | 'roughness' | 'metalness' | 'normalStrength' | 'bumpStrength' | 'microDetail' | 'specular' | 'clearcoat' | 'clearcoatRoughness' | 'sheenColor' | 'sheenRoughness' | 'opacity' | 'alphaMode' | 'doubleSided' | 'emissive' | 'emissiveIntensity'
 
 interface Common {
   key: ValueKey
@@ -63,6 +63,15 @@ export const SURFACE_VALUES: ValueDef[] = [
   { key: 'metalness', section: 'surface', control: 'slider', label: 'Metalness', shows: metalMatters },
   { key: 'normalStrength', section: 'surface', control: 'slider', label: 'Normal strength', max: 3, shows: (i) => present(i.values.normalStrength), title: (i) => (hasBoth(i.values) ? 'Scales the normal and bump maps together' : undefined) },
   { key: 'bumpStrength', section: 'surface', control: 'slider', label: 'Bump strength', max: 2, shows: (i) => present(i.values.bumpStrength) },
+  {
+    key: 'microDetail',
+    section: 'surface',
+    control: 'slider',
+    label: 'Micro detail',
+    max: 2,
+    shows: (i) => present(i.values.microDetail),
+    title: () => "Fine creases and pores that break up the skin's highlights. A still shows them, not the moving view, and Keep detail above 0 lets them past the denoiser",
+  },
 
   {
     key: 'specular',
