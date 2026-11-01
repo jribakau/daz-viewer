@@ -278,6 +278,13 @@ def spill_report(session, rel, wear, app_skin=SKIN):
         time.sleep(4)
         measure(r, "the card is full")
         r.params({"memoryFillMB": 0})
+        # room again: what spilled comes back by itself (Residency::bringBack), a piece at a time
+        end = time.monotonic() + 120
+        while time.monotonic() < end and r.cmd("render.ledger")["spilled"] > 64 * MB:
+            time.sleep(2)
+        report["cameBackAfterS"] = 120 - (end - time.monotonic())
+        print(f"  room again: {r.cmd('render.ledger')['spilled'] / MB:.0f} MB in system memory after {report['cameBackAfterS']:.0f} s")
+        measure(r, "room again")
     return report
 
 

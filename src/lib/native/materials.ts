@@ -186,6 +186,8 @@ export interface WornItemInfo {
   tight?: number
   /** What it came in without to fit GPU memory ("half its strands"); empty: all of it. */
   reduced?: string
+  /** Short of GPU memory, its textures come down only when nothing else can. */
+  keepFull?: boolean
 }
 
 export interface WardrobeTopic {

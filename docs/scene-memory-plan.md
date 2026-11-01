@@ -48,6 +48,9 @@ and off twice more, 5.65 and 2.23, 5.70 and 2.22, so try-ons no longer add up. B
 - An allocation in system memory has no way back by itself, by reading: VMA doesn't move it, so what spills in a
   moment's peak would stay slow.
 
+With what step 5 added, room coming back undoes it by itself: the same hair, 1247 MB of it in system memory at 223 ms a frame, was all back on the card
+47 s after the memory was given back, at 35.6 ms (`--parts spill`).
+
 So over-commit isn't a cliff. Pageable device memory isn't needed: spilling already works. What the system has to do is choose
 what spills and bring it back, not avoid it at all costs.
 
@@ -84,10 +87,13 @@ Each ships alone: a commit and renderer pin, unit tests, and what to look at.
 4. **RAM stops growing.** Done 2026-11-01. M59, `RefineTables` sharing stencils, `parked` by bytes, a prefetch cap, `GlobalMemoryStatusEx` in the
    watch, `bad_alloc` caught, `commitWear` rolling back, `.fvd` trimmed (L51), the cooker's eviction leaving what is resident alone, a gate on
    large builds, the cooker on half the threads at below-normal priority. Still in system memory, for step 7: a worn hair's 3.4 GB.
-5. **One Fit, cheap texture moves.** `memory_plan.hpp`'s `planToFit`, closed loop: a step at a time, each settling before the next.
-   `copyImageLevels` so a lowering costs no disk and a raise reads one level. Hidden items' rung. A "same picture" sync result, so
-   compaction and swaps stop resetting a still. What spilled is brought back when room returns (`MemoryLedger::spilled`). Duplicate
-   roughness maps, BC4 for new cooks of grey maps. A Render panel bar and per-item Auto / Keep full.
+5. **One Fit, cheap texture moves.** Done 2026-11-01. `memory_plan.hpp`'s `planToFit`, closed loop: a step at a time (512 MiB), each settling
+   before the next. `copyImageLevels` so a lowering costs no disk or decode. Hidden items' rung: let go of until shown. A "same picture"
+   sync result, so compaction and swaps stop resetting a still, which starts once more when textures stop moving. What spilled is brought
+   back when room returns: an image by a copy, a mesh made again in one sync. Images with no stored levels come down too, by the levels the
+   GPU made. The roughness a lobe shares with the base asks for one image, and new cooks of one grey are BC4. A Render panel bar and per-item
+   Keep full, saved in the scene. Not done: raising still decodes the whole chain on the frame (the top level is 75% of it, so reading it
+   alone saves little; off the frame is step 8), and the 64 and 256 MiB upload pacing, also step 8. Spilled tables and TLAS stay where they are.
 6. **Settle.** `Residency::settle`/`wake`, only under memory pressure; `layOutPacks` leaves settled drawers alone; compacted BVHs.
 7. **Geometry cooks and thin meshes.** `figure/mesh/mesh_cook.*`, prices before building, the retry loop gone.
 8. **The loader.** Off-thread reads, one large BVH a frame, rows flipping when ready, cancel tokens.

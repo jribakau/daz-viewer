@@ -207,6 +207,10 @@ Figures are made and posed as DAZ Studio does, on the GPU:
 
 A glTF export stays linear with four bones a vertex after subdividing, which is all glTF has, and says so.
 
+### GPU memory
+
+**Render › GPU memory** shows what the scene holds against the card's budget, what is giving way and what would next. A scene can grow past the budget: nothing is refused. As memory runs short, what costs least goes first: textures nothing is using, hidden items (until you show them), then the largest textures a size down, the face staying a size above the rest. The star on a worn item in the Wardrobe is **Keep full**: its textures come down only when nothing else can. What doesn't fit at all goes to system memory and frames get slower, and it all comes back by itself when there is room.
+
 ### Texture cache
 
 DAZ textures go to the renderer through a compressed cache. The first time a texture is used, it is decoded, given mipmaps and compressed to BC7 (normal maps at BC7's slowest, best preset), then kept on disk in the asset library's `.cache/textures` folder, so it grows on the same drive as the content. Each file is also zstd-compressed, to about 38% of its BC7 size; the renderer unpacks it as it loads. The renderer reads the cooked KTX2 files straight from disk. Conversions the renderer needs (a cutout folded into alpha, makeup baked into the base colour, bump maps blended into normal maps, roughness as metallic-roughness) are cooked variants. **Render › Textures** shows its size and clears it, and its **Original textures** option loads the source images instead (on the next load; formats the renderer can't read, such as .tif, are still cooked). It is capped at 20 GB by default, dropping the least recently used textures first, though never one in use since the app started, so a scene larger than the cap stays over it until the next start; **Texture cache size** sets the cap (lowering it trims the cache at once), and **Move…** puts the cache in another folder from the next start (what is cached is cleared). The cooker is `src-tauri/src/texcache.rs`, served on loopback by `texserve.rs`.

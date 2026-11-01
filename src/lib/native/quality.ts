@@ -15,7 +15,18 @@ export type ReducedQuality = {
   text: string
 }
 
-type MemoryTopic = { lowered?: number; largest?: number; parked?: number; spilledBytes?: number }
+type MemoryTopic = {
+  lowered?: number
+  largest?: number
+  parked?: number
+  spilledBytes?: number
+  letGoHidden?: number
+  budgetBytes?: number
+  usedBytes?: number
+  geometryBytes?: number
+  textureBytes?: number
+  nextToGo?: string
+}
 type WardrobeTopic = { figure?: string; items?: Record<string, { label?: string; reduced?: string; visible?: boolean }> }
 type SceneTopic = { props?: Record<string, unknown> }
 
@@ -39,6 +50,50 @@ export function reducedQuality(topics: Record<string, unknown>): ReducedQuality 
   if (textures) parts.push(`${textures.count} ${textures.count === 1 ? 'texture' : 'textures'} at ${textures.largest} pixels or less`)
   for (const i of items) parts.push(`${i.label} with ${i.reduced}`)
   return { textures, items, parked, text: parts.join('; ') }
+}
+
+export type GpuMemoryBar = {
+  /** Each a share of the budget, 0 to 1, together at most 1. */
+  geometry: number
+  textures: number
+  /** The frame's targets and what the driver holds for itself: all that isn't the scene. */
+  rest: number
+  /** In GB to one figure. */
+  usedGb: number
+  budgetGb: number
+  /** Past the budget: what doesn't fit lies in system memory, and frames are slower. */
+  over: boolean
+  /** What is giving way, a line each. */
+  lines: string[]
+  /** What gives way next, in a few words; empty when nothing can. */
+  next: string
+}
+
+/** The Render panel's bar; null until the renderer has said what it holds. */
+export function gpuMemoryBar(topics: Record<string, unknown>): GpuMemoryBar | null {
+  const m = topics.memory as MemoryTopic | undefined
+  if (!m?.budgetBytes) return null
+  const budget = m.budgetBytes
+  const used = m.usedBytes ?? 0
+  const geometry = Math.min((m.geometryBytes ?? 0) / budget, 1)
+  const textures = Math.min((m.textureBytes ?? 0) / budget, 1 - geometry)
+  const rest = Math.max(Math.min(used / budget, 1) - geometry - textures, 0)
+  const lines: string[] = []
+  if (m.lowered) lines.push(`${m.lowered} ${m.lowered === 1 ? 'texture' : 'textures'} at ${m.largest ?? 0} pixels or less`)
+  if (m.letGoHidden) lines.push(`${m.letGoHidden} hidden ${m.letGoHidden === 1 ? 'item' : 'items'} let go of until shown`)
+  const spilled = pastGpuMemory(topics)
+  if (spilled) lines.push(`${spilled} GB in system memory, so frames are slower`)
+  if (m.parked) lines.push(`${m.parked} ${m.parked === 1 ? 'mesh' : 'meshes'} not drawn: no memory anywhere`)
+  return {
+    geometry,
+    textures,
+    rest,
+    usedGb: Math.round(used / 1e8) / 10,
+    budgetGb: Math.round(budget / 1e8) / 10,
+    over: used > budget,
+    lines,
+    next: m.nextToGo ?? '',
+  }
 }
 
 /**

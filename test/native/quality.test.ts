@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { pastGpuMemory, reducedQuality } from '../../src/lib/native/quality'
+import { gpuMemoryBar, pastGpuMemory, reducedQuality } from '../../src/lib/native/quality'
 
 describe('reducedQuality', () => {
   it('is nothing when everything is drawn as it is', () => {
@@ -44,5 +44,35 @@ describe('reducedQuality', () => {
     const worn = { items: { 'i:1': { label: 'Hair', reduced: 'half its strands' } } }
     expect(reducedQuality({ scene: { props: { 'p:2': {} } }, 'wardrobe/p:1': worn })).toBeNull()
     expect(reducedQuality({ scene: { props: { 'p:1': {} } }, 'wardrobe/p:1': worn })?.items).toHaveLength(1)
+  })
+})
+
+describe('gpuMemoryBar', () => {
+  const gb = 1e9
+  it('is nothing until the renderer has said what it holds', () => {
+    expect(gpuMemoryBar({})).toBeNull()
+    expect(gpuMemoryBar({ memory: { lowered: 0 } })).toBeNull()
+  })
+  it('shares out the budget, what is not the scene being the rest', () => {
+    const bar = gpuMemoryBar({ memory: { budgetBytes: 10 * gb, usedBytes: 6 * gb, geometryBytes: 2 * gb, textureBytes: gb } })!
+    expect(bar.geometry).toBeCloseTo(0.2)
+    expect(bar.textures).toBeCloseTo(0.1)
+    expect(bar.rest).toBeCloseTo(0.3)
+    expect(bar.usedGb).toBe(6)
+    expect(bar.budgetGb).toBe(10)
+    expect(bar.over).toBe(false)
+    expect(bar.lines).toEqual([])
+  })
+  it('never adds up to more than the bar, and says when past the budget', () => {
+    const bar = gpuMemoryBar({ memory: { budgetBytes: 10 * gb, usedBytes: 14 * gb, geometryBytes: 9 * gb, textureBytes: 5 * gb } })!
+    expect(bar.over).toBe(true)
+    expect(bar.geometry + bar.textures + bar.rest).toBeCloseTo(1)
+  })
+  it('says what is giving way and what would next', () => {
+    const bar = gpuMemoryBar({
+      memory: { budgetBytes: gb, usedBytes: gb, lowered: 2, largest: 2048, letGoHidden: 1, spilledBytes: 3 * gb, parked: 1, nextToGo: 'Skin at 4096' },
+    })!
+    expect(bar.lines).toEqual(['2 textures at 2048 pixels or less', '1 hidden item let go of until shown', '3 GB in system memory, so frames are slower', '1 mesh not drawn: no memory anywhere'])
+    expect(bar.next).toBe('Skin at 4096')
   })
 })

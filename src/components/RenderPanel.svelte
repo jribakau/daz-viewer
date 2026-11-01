@@ -9,9 +9,11 @@
   import SelectField from './ui/SelectField.svelte'
   import Switch from './ui/Switch.svelte'
   import Icon from './ui/Icon.svelte'
+  import { gpuMemoryBar } from '../lib/native/quality'
 
   const R = $derived(app.raster)
   const S = $derived(app.settings)
+  const memory = $derived(gpuMemoryBar(native.topics))
   const rtxOn = $derived((native.topics.render as { mode?: string } | undefined)?.mode === 'rtx')
 
   // compressed texture cache: size on disk (a listing of the folder), refreshed when the panel opens
@@ -237,6 +239,19 @@
   {/if}
 </Section>
 
+{#if memory}
+  <Section title="GPU memory" id="render.memory">
+    <div class="memory-bar" class:over={memory.over} title="What the scene holds on the GPU. Past the budget nothing fails: what doesn't fit goes to system memory and frames get slower, and what gives way comes back by itself when there is room.">
+      <span class="geometry" style:width="{memory.geometry * 100}%"></span>
+      <span class="textures" style:width="{memory.textures * 100}%"></span>
+      <span class="rest" style:width="{memory.rest * 100}%"></span>
+    </div>
+    <p class="memory-sum"><b>{memory.usedGb}</b> of {memory.budgetGb} GB <span class="key geometry">Geometry</span> <span class="key textures">Textures</span> <span class="key rest">Frame and driver</span></p>
+    {#each memory.lines as line (line)}<p class="hint">{line}</p>{/each}
+    {#if memory.next}<p class="hint">Next to give way: {memory.next}</p>{/if}
+  </Section>
+{/if}
+
 <Section title="Geometry" id="render.geometry">
   <SelectField label="Subdivision" title="Catmull-Clark subdivision of DAZ SubD meshes (figures and most clothing), as DAZ Studio applies it" value={S.subdivision} options={SUBDIVISION} onchange={(v) => loadSetting({ subdivision: +v })} />
   <p class="hint">Smooths DAZ figures and clothing the way DAZ Studio does, on the next model you load. Each level has four times the polygons of the one before.</p>
@@ -318,6 +333,58 @@
     font-size: 12px;
   }
 
+  .memory-bar {
+    display: flex;
+    height: 8px;
+    border-radius: 4px;
+    overflow: hidden;
+    background: var(--panel-2, rgba(127, 127, 127, 0.2));
+    margin-bottom: 6px;
+  }
+  .memory-bar.over {
+    outline: 1px solid var(--warn, #d9822b);
+  }
+  .memory-bar span {
+    display: block;
+    height: 100%;
+  }
+  .memory-sum {
+    margin: 0 0 4px;
+    font-size: 12px;
+  }
+  .memory-sum .key {
+    margin-left: 8px;
+    white-space: nowrap;
+  }
+  .memory-sum .key::before {
+    content: '';
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 2px;
+    margin-right: 4px;
+    background: currentColor;
+  }
+  .memory-bar .geometry,
+  .memory-sum .key.geometry {
+    background: #5b8def;
+    color: #5b8def;
+  }
+  .memory-bar .textures,
+  .memory-sum .key.textures {
+    background: #47b39d;
+    color: #47b39d;
+  }
+  .memory-bar .rest,
+  .memory-sum .key.rest {
+    background: #8a8f98;
+    color: #8a8f98;
+  }
+  .memory-sum .key.geometry,
+  .memory-sum .key.textures,
+  .memory-sum .key.rest {
+    background: none;
+  }
   .library {
     display: flex;
     align-items: center;

@@ -38,6 +38,7 @@ pub const DEFAULT_CAP_BYTES: u64 = 20 * 1024 * 1024 * 1024;
 /// app was killed between writing and renaming it); a live write takes seconds.
 const STALE_TMP: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
+const VK_FORMAT_BC4_UNORM: u32 = 139;
 const VK_FORMAT_BC7_UNORM: u32 = 145;
 const VK_FORMAT_BC7_SRGB: u32 = 146;
 
@@ -833,8 +834,14 @@ pub fn cook(src: &Path, opts: &CookOptions) -> Result<Vec<u8>, String> {
     }
     let alpha = rgba.pixels().any(|p| p.0[3] != 255);
 
+    // a map of one grey says so in half the bytes, and a swizzle says where the grey goes
+    let one_grey = if opts.srgb || opts.is_normal_map() { None } else { GreyMap::of(&rgba) };
+    let encode = |px: &[u8], lw: u32, lh: u32, fine: bool| match &one_grey {
+        Some(g) => encode_bc4(px, lw, lh, g.channel),
+        None => encode_bc7(px, lw, lh, alpha, fine),
+    };
     let fine = opts.is_normal_map();
-    let mut levels = vec![encode_bc7(rgba.as_raw(), w, h, alpha, fine)];
+    let mut levels = vec![encode(rgba.as_raw(), w, h, fine)];
     let (mut lw, mut lh) = (w, h);
     // mips are averaged as floats, colour in linear light for sRGB textures (alpha is linear) and
     // by alpha where a colour texture has one; the first one straight from the 8-bit base, which
@@ -850,10 +857,50 @@ pub fn cook(src: &Path, opts: &CookOptions) -> Result<Vec<u8>, String> {
             Some(p) => downsample(|i| p[i], lw, lh, nw, nh, weighted),
         };
         (lw, lh) = (nw, nh);
-        levels.push(encode_bc7(&to_bytes(&next, opts.srgb), lw, lh, alpha, fine));
+        levels.push(encode(&to_bytes(&next, opts.srgb), lw, lh, fine));
         prev = Some(next);
     }
-    Ok(write_ktx2(w, h, opts, &levels))
+    Ok(write_ktx2(w, h, opts, &levels, one_grey.as_ref()))
+}
+
+/// A map whose channels are one grey, and full or empty besides: BC4 holds it in half what BC7 would.
+struct GreyMap {
+    /// The channel holding the grey.
+    channel: usize,
+    /// Where each of red, green, blue and alpha comes from: KTXswizzle's value.
+    swizzle: String,
+}
+
+impl GreyMap {
+    fn of(rgba: &image::RgbaImage) -> Option<GreyMap> {
+        // which channels are the same as which: the first that isn't a constant is the grey
+        let first = rgba.pixels().next()?.0;
+        let mut varies = [false; 4];
+        let mut same_as = [None::<usize>; 4];
+        for c in 0..4 {
+            same_as[c] = (0..c).find(|&d| rgba.pixels().all(|p| p.0[c] == p.0[d]));
+            varies[c] = rgba.pixels().any(|p| p.0[c] != first[c]);
+        }
+        let channel = (0..4).find(|&c| varies[c]).unwrap_or(0);
+        let mut swizzle = String::new();
+        for c in 0..4 {
+            if varies[c] {
+                if c != channel && same_as[c].is_none_or(|d| d != channel && same_as[d] != Some(channel)) {
+                    return None;
+                }
+                swizzle.push('r');
+            } else if first[c] == 255 {
+                swizzle.push('1');
+            } else if first[c] == 0 {
+                swizzle.push('0');
+            } else if !varies[channel] && first[channel] == first[c] {
+                swizzle.push('r');
+            } else {
+                return None;
+            }
+        }
+        Some(GreyMap { channel, swizzle })
+    }
 }
 
 /// PBRSkin makeup over a base colour, blended in linear light as Iray layers it (and as the
@@ -1652,6 +1699,29 @@ fn encode_bc7(px: &[u8], w: u32, h: u32, alpha: bool, fine: bool) -> Vec<u8> {
     out
 }
 
+/// One channel of `px` (RGBA) as BC4 blocks: smaller and better than BC7 at holding one grey.
+fn encode_bc4(px: &[u8], w: u32, h: u32, channel: usize) -> Vec<u8> {
+    let (bw, bh) = (w.div_ceil(4) * 4, h.div_ceil(4) * 4);
+    let padded;
+    let data = if (bw, bh) == (w, h) {
+        px
+    } else {
+        padded = pad(px, w, h, bw, bh);
+        &padded[..]
+    };
+    let grey: Vec<u8> = data.chunks_exact(4).map(|p| p[channel]).collect();
+    const STRIP: u32 = 64;
+    let block_row_bytes = (bw / 4) as usize * 8;
+    let mut out = vec![0u8; (bw / 4) as usize * (bh / 4) as usize * 8];
+    out.par_chunks_mut(block_row_bytes * (STRIP / 4) as usize).enumerate().for_each(|(i, chunk)| {
+        let y0 = i as u32 * STRIP;
+        let rows = STRIP.min(bh - y0);
+        let surface = intel_tex_2::RSurface { data: &grey[(y0 * bw) as usize..((y0 + rows) * bw) as usize], width: bw, height: rows, stride: bw };
+        chunk.copy_from_slice(&intel_tex_2::bc4::compress_blocks(&surface));
+    });
+    out
+}
+
 fn pad(px: &[u8], w: u32, h: u32, bw: u32, bh: u32) -> Vec<u8> {
     let mut out = vec![0u8; (bw * bh * 4) as usize];
     for y in 0..bh {
@@ -1700,6 +1770,29 @@ fn bc7_dfd(srgb: bool) -> Vec<u8> {
     d
 }
 
+/// bc7_dfd's for BC4: one 64-bit sample a block, linear.
+fn bc4_dfd() -> Vec<u8> {
+    let mut d = Vec::new();
+    let block_size: u32 = 24 + 16;
+    let words: [u32; 11] = [
+        4 + block_size,
+        0,
+        2 | (block_size << 16),
+        131 | (1 << 8) | (1 << 16), // colorModel BC4 (131), primaries BT.709, transfer linear
+        3 | (3 << 8),
+        8,
+        0,
+        63 << 16,
+        0,
+        0,
+        u32::MAX,
+    ];
+    for w in words {
+        d.extend_from_slice(&w.to_le_bytes());
+    }
+    d
+}
+
 fn kv_entry(key: &str, value: &str) -> Vec<u8> {
     let mut kv = Vec::new();
     let body_len = key.len() + 1 + value.len() + 1;
@@ -1717,14 +1810,24 @@ fn kv_entry(key: &str, value: &str) -> Vec<u8> {
 /// Each level zstd-compressed (KTX2 supercompression): a cooked map's BC7 blocks shrink to about
 /// 38% at level 3 and decompress at about 1.7 GB/s a thread, which the renderer's KTX2 reader
 /// does as it loads them.
-fn write_ktx2(w: u32, h: u32, opts: &CookOptions, levels: &[Vec<u8>]) -> Vec<u8> {
+fn write_ktx2(w: u32, h: u32, opts: &CookOptions, levels: &[Vec<u8>], grey: Option<&GreyMap>) -> Vec<u8> {
     // sorted by key; "ru": rows run upwards when flipped, as three.js expects
     let mut kvd = kv_entry("KTXorientation", if opts.flip { "ru" } else { "rd" });
+    if let Some(g) = grey {
+        kvd.extend(kv_entry("KTXswizzle", &g.swizzle));
+    }
     kvd.extend(kv_entry("KTXwriter", "figure-viewer texcache"));
-    let vk = if opts.srgb { VK_FORMAT_BC7_SRGB } else { VK_FORMAT_BC7_UNORM };
+    let vk = if grey.is_some() {
+        VK_FORMAT_BC4_UNORM
+    } else if opts.srgb {
+        VK_FORMAT_BC7_SRGB
+    } else {
+        VK_FORMAT_BC7_UNORM
+    };
+    let dfd = if grey.is_some() { bc4_dfd() } else { bc7_dfd(opts.srgb) };
     let packed: Vec<Vec<u8>> = levels.par_iter().map(|l| zstd::bulk::compress(l, ZSTD_LEVEL).expect("zstd")).collect();
     let lens: Vec<(usize, usize)> = packed.iter().zip(levels).map(|(p, l)| (p.len(), l.len())).collect();
-    let (mut out, offsets) = ktx2_head(vk, w, h, &bc7_dfd(opts.srgb), &kvd, &lens, SUPERCOMPRESSION_ZSTD);
+    let (mut out, offsets) = ktx2_head(vk, w, h, &dfd, &kvd, &lens, SUPERCOMPRESSION_ZSTD);
     for i in (0..packed.len()).rev() {
         out.resize(offsets[i], 0);
         out.extend_from_slice(&packed[i]);
@@ -1836,8 +1939,8 @@ fn read_index(path: &Path) -> Result<Ktx2Index, String> {
     };
     let head = read_at(0, HEADER_LEN)?;
     let vk = u32_at(&head, 12);
-    if head[..12] != KTX2_ID || (vk != VK_FORMAT_BC7_UNORM && vk != VK_FORMAT_BC7_SRGB) {
-        return Err("not a BC7 KTX2 file".into());
+    if head[..12] != KTX2_ID || (vk != VK_FORMAT_BC7_UNORM && vk != VK_FORMAT_BC7_SRGB && vk != VK_FORMAT_BC4_UNORM) {
+        return Err("not a cooked KTX2 file".into());
     }
     let (w, h, count, supercompression) = (u32_at(&head, 20), u32_at(&head, 24), u32_at(&head, 40) as usize, u32_at(&head, 44));
     if w == 0 || h == 0 || !(1..=32).contains(&count) {
@@ -1849,12 +1952,13 @@ fn read_index(path: &Path) -> Result<Ktx2Index, String> {
     let index = read_at(HEADER_LEN as u64, count * 24)?;
     let dfd = read_at(u32_at(&head, 48) as u64, u32_at(&head, 52) as usize)?;
     let kvd = read_at(u32_at(&head, 56) as u64, u32_at(&head, 60) as usize)?;
-    // each level where the index says, as long as BC7 makes a level that size
+    // each level where the index says, as long as its format makes a level that size
     let mut levels = Vec::with_capacity(count);
     for i in 0..count {
         let (off, stored, len) = (u64_at(&index, i * 24), u64_at(&index, i * 24 + 8), u64_at(&index, i * 24 + 16));
         let (lw, lh) = ((w >> i).max(1) as u64, (h >> i).max(1) as u64);
-        if len != lw.div_ceil(4) * lh.div_ceil(4) * 16
+        let block_bytes = if vk == VK_FORMAT_BC4_UNORM { 8 } else { 16 };
+        if len != lw.div_ceil(4) * lh.div_ceil(4) * block_bytes
             || (supercompression == SUPERCOMPRESSION_NONE && stored != len)
             || off.checked_add(stored).is_none_or(|end| end > file_len)
         {
@@ -2087,7 +2191,7 @@ mod tests {
         strands.save(&src).unwrap();
         let ktx = cook(&src, &CookOptions { srgb: true, ..Default::default() }).unwrap();
         let mut px = vec![0u32; 32 * 32];
-        texture2ddecoder::decode_bc7(&level(&ktx, 1), 32, 32, &mut px).unwrap();
+        decode_cooked(&ktx, 1, 32, 32, &mut px);
         for &q in &px {
             // BGRA
             let c = [(q >> 16) as u8, (q >> 8) as u8, q as u8, (q >> 24) as u8];
@@ -2228,6 +2332,62 @@ mod tests {
         println!("bc7 ultra fast, all cores: {:.0} ms", t.elapsed().as_secs_f64() * 1e3);
     }
 
+    /// A map of one grey is cooked to BC4 with a swizzle putting the grey back where it was; it survives
+    /// the read that takes its top levels off. Colour stays BC7, and so does any map with two greys in it.
+    #[test]
+    fn a_map_of_one_grey_is_half_the_size() {
+        let dir = std::env::temp_dir().join(format!("fv texcache grey {}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("grey.png");
+        RgbaImage::from_fn(64, 64, |x, y| {
+            let v = ((x * 3 + y * 2) % 256) as u8;
+            image::Rgba([v, v, v, 255])
+        })
+        .save(&src)
+        .unwrap();
+        let swizzle_of = |ktx: &[u8]| {
+            let (at, len) = (u32_at(ktx, 56) as usize, u32_at(ktx, 60) as usize);
+            let kvd = &ktx[at..at + len];
+            let key = b"KTXswizzle\0";
+            kvd.windows(key.len()).position(|w| w == key).map(|p| String::from_utf8_lossy(&kvd[p + key.len()..p + key.len() + 4]).to_string())
+        };
+        let plain = CookOptions::default();
+        let grey = cook(&src, &plain).unwrap();
+        assert_eq!(u32_at(&grey, 12), VK_FORMAT_BC4_UNORM);
+        assert_eq!(swizzle_of(&grey).as_deref(), Some("rrr1"));
+        assert_eq!(level(&grey, 0).len(), 16 * 16 * 8, "half of BC7's 16 a block");
+        // as a colour map it needs sRGB, which BC4 has not
+        assert_eq!(u32_at(&cook(&src, &CookOptions { srgb: true, ..Default::default() }).unwrap(), 12), VK_FORMAT_BC7_SRGB);
+        // roughness and full metalness: green the grey, blue full
+        let mr = cook(&src, &CookOptions { channels: Channels::RoughnessMetal, ..Default::default() }).unwrap();
+        assert_eq!(u32_at(&mr, 12), VK_FORMAT_BC4_UNORM);
+        assert_eq!(swizzle_of(&mr).as_deref(), Some("rr11"));
+        // a metal map: its grey in blue
+        let metal = cook(&src, &CookOptions { channels: Channels::Metal, ..Default::default() }).unwrap();
+        assert_eq!(swizzle_of(&metal).as_deref(), Some("11r1"));
+        // a weight in all four channels
+        let weight = cook(&src, &CookOptions { channels: Channels::Weight, ..Default::default() }).unwrap();
+        assert_eq!(swizzle_of(&weight).as_deref(), Some("rrrr"));
+        // its grey back as it was, near enough
+        let mut px = vec![0u32; 64 * 64];
+        texture2ddecoder::decode_bc4(&level(&grey, 0), 64, 64, &mut px).unwrap();
+        for (i, p) in px.iter().enumerate() {
+            let want = ((i % 64) * 3 + (i / 64) * 2) % 256;
+            let got = ((p >> 16) & 255) as i32;
+            assert!((got - want as i32).abs() <= 32, "{i}: {got} against {want}");
+        }
+        // what takes the top levels off reads it
+        let file = dir.join("grey.ktx2");
+        fs::write(&file, &grey).unwrap();
+        let (t, _) = read_levels(&file, 16).unwrap();
+        assert_eq!((u32_at(&t, 12), u32_at(&t, 20)), (VK_FORMAT_BC4_UNORM, 16));
+        // two greys stay BC7
+        let two = dir.join("two.png");
+        RgbaImage::from_fn(64, 64, |x, y| image::Rgba([(x * 3) as u8, (y * 3) as u8, 0, 255])).save(&two).unwrap();
+        assert_eq!(u32_at(&cook(&two, &plain).unwrap(), 12), VK_FORMAT_BC7_UNORM);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn cook_and_trim() {
         let dir = std::env::temp_dir().join("fv texcache test");
@@ -2310,7 +2470,7 @@ mod tests {
         let error = |opts: CookOptions| {
             let ktx = cook(&src, &opts).unwrap();
             let mut px = vec![0u32; (n * n) as usize];
-            texture2ddecoder::decode_bc7(&level(&ktx, 0), n as usize, n as usize, &mut px).unwrap();
+            decode_cooked(&ktx, 0, n as usize, n as usize, &mut px);
             let v = |r: u32, g: u32, b: u32| [r as f64 / 127.5 - 1.0, g as f64 / 127.5 - 1.0, b as f64 / 127.5 - 1.0];
             let mut sum = 0.0;
             for (p, s) in px.iter().zip(img.pixels()) {
@@ -2461,7 +2621,7 @@ mod tests {
         let base_texel = |opts: CookOptions| {
             let ktx = cook(&src, &opts).unwrap();
             let mut px = vec![0u32; 32 * 32];
-            texture2ddecoder::decode_bc7(&level(&ktx, 0), 32, 32, &mut px).unwrap();
+            decode_cooked(&ktx, 0, 32, 32, &mut px);
             // BGRA
             let p = px[0];
             [(p >> 16) as u8, (p >> 8) as u8, p as u8]
@@ -2495,7 +2655,7 @@ mod tests {
         let texel = |src: &Path, opts: CookOptions| {
             let ktx = cook(src, &opts).unwrap();
             let mut px = vec![0u32; 32 * 32];
-            texture2ddecoder::decode_bc7(&level(&ktx, 0), 32, 32, &mut px).unwrap();
+            decode_cooked(&ktx, 0, 32, 32, &mut px);
             // BGRA
             let p = px[0];
             [(p >> 16) as u8, (p >> 8) as u8, p as u8, (p >> 24) as u8]
@@ -2615,7 +2775,7 @@ mod tests {
         let opts = CookOptions { srgb: true, compose: Compose { layers: vec![Layer::file(iris.clone())], ..Default::default() }, ..Default::default() };
         let ktx = cook(&sclera, &opts).unwrap();
         let mut px = vec![0u32; 32 * 32];
-        texture2ddecoder::decode_bc7(&level(&ktx, 0), 32, 32, &mut px).unwrap();
+        decode_cooked(&ktx, 0, 32, 32, &mut px);
         let at = |x: usize, y: usize| {
             let p = px[y * 32 + x];
             [(p >> 16) as u8, (p >> 8) as u8, p as u8, (p >> 24) as u8]
@@ -2696,7 +2856,7 @@ mod tests {
         RgbaImage::from_fn(32, 32, |x, _| image::Rgba([if x < 16 { 0 } else { 255 }, 0, 0, 255])).save(&mask).unwrap();
         let texel = |ktx: &[u8], x: usize| {
             let mut px = vec![0u32; 32 * 32];
-            texture2ddecoder::decode_bc7(&level(ktx, 0), 32, 32, &mut px).unwrap();
+            decode_cooked(ktx, 0, 32, 32, &mut px);
             let p = px[x];
             [(p >> 16) as u8, (p >> 8) as u8, p as u8, (p >> 24) as u8]
         };
@@ -2739,7 +2899,7 @@ mod tests {
         RgbaImage::from_fn(32, 32, |x, _| image::Rgba([255, 255, 255, if x < 16 { 0 } else { 255 }])).save(&logo).unwrap();
         let texel = |ktx: &[u8], x: usize| {
             let mut px = vec![0u32; 32 * 32];
-            texture2ddecoder::decode_bc7(&level(ktx, 0), 32, 32, &mut px).unwrap();
+            decode_cooked(ktx, 0, 32, 32, &mut px);
             (px[x] >> 24) as u8
         };
         let compose = |alpha_from_alpha| CookOptions {
@@ -2798,6 +2958,30 @@ mod tests {
     }
 
     /// Level `i` of a KTX2's BC7 blocks, decompressed when it is supercompressed.
+    /// A cooked level as the renderer samples it: BGRA, a BC4's grey where its swizzle puts it.
+    fn decode_cooked(ktx: &[u8], i: usize, w: usize, h: usize, px: &mut [u32]) {
+        let blocks = level(ktx, i);
+        if u32_at(ktx, 12) != VK_FORMAT_BC4_UNORM {
+            texture2ddecoder::decode_bc7(&blocks, w, h, px).unwrap();
+            return;
+        }
+        texture2ddecoder::decode_bc4(&blocks, w, h, px).unwrap();
+        let (at, len) = (u32_at(ktx, 56) as usize, u32_at(ktx, 60) as usize);
+        let kvd = &ktx[at..at + len];
+        let key = b"KTXswizzle\0";
+        let start = kvd.windows(key.len()).position(|k| k == key).unwrap() + key.len();
+        let swizzle = &kvd[start..start + 4];
+        for p in px.iter_mut() {
+            let grey = (*p >> 16) & 255;
+            let of = |c: u8| match c {
+                b'r' => grey,
+                b'1' => 255,
+                _ => 0,
+            };
+            *p = of(swizzle[3]) << 24 | of(swizzle[0]) << 16 | of(swizzle[1]) << 8 | of(swizzle[2]);
+        }
+    }
+
     fn level(ktx: &[u8], i: usize) -> Vec<u8> {
         let at = HEADER_LEN + i * 24;
         let (o, stored, len) = (u64_at(ktx, at) as usize, u64_at(ktx, at + 8) as usize, u64_at(ktx, at + 16) as usize);
@@ -2811,7 +2995,7 @@ mod tests {
     fn base_level(ktx: &[u8]) -> RgbaImage {
         let (w, h) = (u32_at(ktx, 20), u32_at(ktx, 24));
         let mut px = vec![0u32; (w * h) as usize];
-        texture2ddecoder::decode_bc7(&level(ktx, 0), w as usize, h as usize, &mut px).unwrap();
+        decode_cooked(ktx, 0, w as usize, h as usize, &mut px);
         // BGRA
         RgbaImage::from_fn(w, h, |x, y| {
             let p = px[(y * w + x) as usize];

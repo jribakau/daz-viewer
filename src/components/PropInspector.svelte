@@ -215,6 +215,16 @@
           <button class="ghost icon eye" onclick={() => show(w.id, !w.item.visible)} title={w.item.visible ? 'Hide' : 'Show'} aria-label={w.item.visible ? `Hide ${w.item.label}` : `Show ${w.item.label}`} aria-pressed={!w.item.visible}>
             <Icon name={w.item.visible ? 'eye' : 'eye-off'} size={14} />
           </button>
+          <button
+            class="ghost icon keep"
+            class:on={w.item.keepFull}
+            aria-pressed={!!w.item.keepFull}
+            onclick={() => native.cmd('wardrobe.keepFull', { prop: prop.id, item: w.id, on: !w.item.keepFull }).catch(fail)}
+            title={w.item.keepFull ? 'Keep full: short of GPU memory, its textures come down only when nothing else can. Click for Auto.' : 'Auto: its textures come down with the others when GPU memory is short. Click for Keep full.'}
+            aria-label={w.item.keepFull ? `Set ${w.item.label} to Auto` : `Keep ${w.item.label} full`}
+          >
+            <Icon name="star" size={14} fill={!!w.item.keepFull} />
+          </button>
           <span class="name" title={w.item.rel || 'From the scene file'}>{w.item.label}<small class="muted">{w.item.kind}</small>{#if w.item.reduced}<small class="reduced" title="Came in with {w.item.reduced} to fit GPU memory. Free some and put it on again for all of it.">Reduced</small>{/if}</span>
           {#if w.item.cloth?.able}
             {#if w.item.cloth.on && !w.item.cloth.strands}
@@ -394,6 +404,12 @@
     color: var(--muted);
   }
 
+  .worn .keep:not(.on) {
+    opacity: 0.35;
+  }
+  .worn .keep.on {
+    color: var(--accent);
+  }
   .worn .eye:hover,
   .worn .off:hover {
     color: var(--text);
