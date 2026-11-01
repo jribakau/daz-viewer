@@ -1774,7 +1774,7 @@ optimalShader defaults to false and the app never sends it, so the hold, retry a
 
 **Fix:** Remove the hold and job path and keep the embedded and DLSS variants, or decide to ship optimal per docs/slang-modules.md. If it stays, publish held materials as notices and correct the comment. This is the owner's call.
 
-### L84. With DAZ's order on, every dial step refines each posed mesh twice, and the base result is thrown away
+### L84. [Done] With DAZ's order on, every dial step refines each posed mesh twice, and the base result is thrown away
 
 - Kind: design. Status: confirmed. Effort: S. Ids: figure-feed-gpu-8
 - Where: native/vk_gltf_renderer/src/scene_residency.cpp:1551-1576, :1599-1603, :1940-1941, :1986; src/fv_host_impl.hpp:129
@@ -1782,6 +1782,8 @@ optimalShader defaults to false and the app never sends it, so the hold, retry a
 syncVertices refines every refined mesh into base streams, and the posed path then refines again into the drawer's own buffers without reading them. Trigger: figureDazOrder on (off by default), during a dial, drape or collision write, not on bone drags. Roughly double the refine time per step by estimate, which understates how the setting would perform, and a full set of base level buffers is held. It matters for the open 'on by default' decision, not for users today.
 
 **Fix:** Skip the base refine when all a mesh's users are posed drawers, with a one-off refine when a static prim appears.
+
+**Done 2026-11-01** (scene-memory-plan.md step 3): a posed mesh has no base to refine; `Residency::ensureBase` makes and refines one when something needs it.
 
 ### L85. The harness's copy of cook_options has drifted: scripted renders cook metal, weight and alpha-cutout maps differently from the app
 

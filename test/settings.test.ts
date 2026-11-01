@@ -53,12 +53,10 @@ describe('stored settings', () => {
     expect(withDefaults(junk).textureCacheDir).toBeNull()
   })
 
-  it('makes figures on the GPU, once, for a file saved before it was the default', () => {
-    expect(withDefaults({}).figureGpuRefine).toBe(true)
-    expect(withDefaults({ settingsVersion: 6, figureGpuRefine: false }).figureGpuRefine).toBe(true)
-    expect(withDefaults({ settingsVersion: 7, figureGpuRefine: false }).figureGpuRefine).toBe(false)
-    expect(withDefaults({}).figureDazSkinning).toBe(false)
-    expect(withDefaults({}).figureDazOrder).toBe(false)
+  it("doesn't save the switches for what is now the only way figures are made", () => {
+    type Old = Parameters<typeof withDefaults>[0] & { figureGpuRefine?: boolean; figureDazSkinning?: boolean; figureDazOrder?: boolean }
+    const settings = withDefaults({ figureGpuRefine: false, figureDazSkinning: true, figureDazOrder: true } as Old)
+    for (const old of ['figureGpuRefine', 'figureDazSkinning', 'figureDazOrder']) expect(old in settings).toBe(false)
   })
 
   it("moves the old DLSS input size to the DLSS mode of the same size, and doesn't save the old field", () => {

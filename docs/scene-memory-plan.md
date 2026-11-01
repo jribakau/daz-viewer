@@ -6,17 +6,28 @@ term. This is the plan, the measurements it stands on, and where it has got to.
 ## What is true today
 
 Measured with `scripts/memory-limit-check.py` on an RTX 4080 (15.67 GiB heap, budget 15.3 GB idle), driver 617.42, with the
-saved settings: subdivision 2, DAZ order and skinning on, GPU refine on. RKS Dejla 9 wearing FE Elegant Wave.
+saved settings: subdivision 2. RKS Dejla 9 wearing FE Elegant Wave.
 
-**What a mesh holds, in bytes a triangle** (`render.ledger`):
+**What a mesh holds, in bytes a triangle** (`render.ledger`), when step 1 measured it and since step 3:
 
 | | Drawn (rays read) | BVH | Remakes a pose | Working | Read by nothing | Total | MB |
 |---|---|---|---|---|---|---|---|
-| FE Elegant Wave, 9.48M triangles | 44 | 63 | 64 | 37 | 80 | 289 | 2615 |
-| Genesis 9 body, 805K triangles | 37 | 63 | 90 | 20 | 67 | 276 | 212 |
+| FE Elegant Wave, 9.48M triangles, step 1 | 44 | 63 | 64 | 37 | 80 | 289 | 2615 |
+| Now, at rest | 44 | 63 | 64 | 0 | 0 | 171 | 1550 |
+| Genesis 9 body, 805K triangles, step 1 | 37 | 63 | 90 | 20 | 67 | 276 | 212 |
+| Now, at rest | 37 | 63 | 90 | 0 | 0 | 190 | 145 |
 
-The whole scene is 3471 MB: drawn 437, BVH 636, remake 670, working 358, unread 795, images 536, tables 39. The driver's usage is
-1.7 GB above that at 1080p: the frame's 0.7 GB, and about 1 GB nothing attributes yet.
+**The whole scene** was 3471 MB at step 1: drawn 437, BVH 636, remake 670, working 358, unread 795, images 536, tables 39. It is
+2280 MB at rest now: the same drawn, BVH, remake and images, nothing else. While a pose moves it is 2716 MB: 277 of one chain's
+scratch and ribbon axes, 116 of last frame's positions, 43 of BLAS scratch. Those go after 600, 120 and 600 idle frames.
+
+**Beyond the scene:** at rest at 1080p the allocator has handed out 2773 MB in blocks of 2908, so the frame's targets and the like
+are about 490 MB, and the driver's usage is 4299 MB. About 1.4 GB is outside the allocator, and it is there with the first small
+scene too (1.3 GB at a scene of 504 MB): not the scene's, and not yet attributed. The driver's usage varies by up to 260 MB between
+runs of the same scene, so the allocator's numbers are the ones to compare (`render.budget`, `native.log`).
+
+**Turning the head** with that hair (`--parts drag`): a GPU frame of 21.5 ms, the path trace 10.9 and DLSS 1.6, so posing, refining
+and refitting 9.5M triangles is about 9 ms.
 
 **What a pixel of the frame holds** (the driver's usage from 1080p to 4K, a session per mode): RTX with DLSS 352 B, RTX
 without 209 B, the rasterizer 236 B, since both renderers keep their targets sized whichever draws. The old constants were
@@ -62,10 +73,11 @@ Each ships alone: a commit and renderer pin, unit tests, and what to look at.
    `Residency::setParked`. `geometryShortfall` and `admitGeometry` in place of a refusal: what can come in smaller does, the rest comes and
    spills, said so. The floor became spilling, not Parked, since spilling works: Parked is for no memory anywhere. Still exiting, with
    both heaps full: the scene's tables, the TLAS, the frame's targets.
-3. **Stop holding what nothing reads.** `gpu-figures-plan.md` F5: DAZ order and GPU refine the only path for refined skinned meshes.
-   Ribbon offsets turn with the pose (`stencil.comp.slang`'s are in rest space today). No base streams, level outputs, refined
-   normals or drawn skin when every user poses. One scratch arena for the chains. `prevPositions` only around writes, its row
-   pointing at the drawn positions at rest.
+3. **Stop holding what nothing reads.** Done 2026-11-01. `gpu-figures-plan.md` F5: DAZ's order, DAZ's skinning and GPU refine the only
+   path, their settings gone. Ribbon offsets turn with the pose (they stayed in rest space). No base streams, level outputs, refined
+   normals or drawn skin when every user poses; `ensureBase` brings them when one doesn't. One scratch buffer for the chains, going
+   when idle with the ribbons' axes and BLAS scratch. `prevPositions` only around writes, its row pointing at the drawn positions at
+   rest. 1191 MB off the scene at rest.
 4. **RAM stops growing.** M59, `RefineTables` sharing stencils, `parked` by bytes, a prefetch cap, `GlobalMemoryStatusEx` in the watch,
    `bad_alloc` caught, `commitWear` rolling back, `.fvd` trimmed (L51), the cooker's eviction leaving what is resident alone.
 5. **One Fit, cheap texture moves.** `memory_plan.hpp`'s `planToFit`, closed loop: a step at a time, each settling before the next.
@@ -95,5 +107,5 @@ Each ships alone: a commit and renderer pin, unit tests, and what to look at.
 
 ## Re-measuring
 
-`python -I scripts/memory-limit-check.py` (parts `ledger`, `frame`, `spill`, `limit`). It reads the texture cache through hard links, so it
+`python -I scripts/memory-limit-check.py` (parts `ledger`, `drag`, `frame`, `spill`, `limit`). It reads the texture cache through hard links, so it
 evicts nothing. The `limit` part goes past the budget, so run it with nothing else on the GPU. A real scene's bytes are in `native.log`'s `[memory]` lines.

@@ -4,8 +4,9 @@ give, as they are the driver's.
     python -I scripts/memory-limit-check.py
     python -I scripts/memory-limit-check.py --rel "People/Genesis 9/Characters/Mia 9.duf" --parts ledger,frame
 
-Four parts, each printed as it runs and all kept in output/fv/memory-limit/results.json:
-- what the scene holds, by who reads it and per mesh, in bytes a triangle (render.ledger);
+Five parts, each printed as it runs and all kept in output/fv/memory-limit/results.json:
+- what the scene holds, by who reads it and per mesh, in bytes a triangle (render.ledger), and again at rest;
+- drag: the head turned on the real GPU: its frame's timers, and what the ledger holds while it moves;
 - what a pixel of the frame costs per mode, from the driver's usage at two sizes;
 - the limit: memoryFillMB takes device memory a block at a time while a moving RTX view runs, writing --write MB
   of it each frame so that a block moved to system memory shows in the frame's time, until an allocation fails,
@@ -19,10 +20,12 @@ touch the app's files. Needs what fv.py needs.
 
 import argparse
 import json
+import math
 import os
 import re
 import shutil
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -43,7 +46,8 @@ def main():
     ap.add_argument("--step", type=int, default=1024, help="the fill's step, in MB")
     ap.add_argument("--over", type=float, default=3.0, help="how far past the budget to go, in GB")
     ap.add_argument("--write", type=int, default=1024, help="how much of the fill is written whole each frame, in turn, in MB")
-    ap.add_argument("--parts", default="ledger,frame,limit", help="which parts, of ledger, frame, limit and spill")
+    ap.add_argument("--parts", default="ledger,frame,limit", help="which parts, of ledger, drag, frame, limit and spill")
+    ap.add_argument("--idle", type=int, default=30, help="how long the ledger's second reading waits, in s")
     args = ap.parse_args()
 
     LINKS.mkdir(parents=True, exist_ok=True)
@@ -52,13 +56,13 @@ def main():
             os.link(f, LINKS / f.name)
 
     app = json.loads(fv.SETTINGS.read_text(encoding="utf-8"))
-    names = ("maxTextureSize", "subdivision", "figureDazOrder", "figureDazSkinning", "figureGpuRefine")
+    names = ("maxTextureSize", "subdivision")
     settings = {k: app[k] for k in names if k in app}
     parts = args.parts.split(",")
     out = {"settings": settings, "rel": args.rel, "wear": args.wear}
 
-    def session():
-        return fv.Session(logs=WORK, tex_cache=LINKS, stream=True, copy_name="vk_gltf_renderer_memlimit.exe", settings=settings)
+    def session(**more):
+        return fv.Session(logs=WORK, tex_cache=LINKS, stream=True, copy_name="vk_gltf_renderer_memlimit.exe", settings=settings, **more)
 
     def scene(r, wear=True):
         prop = r.load(args.rel)
@@ -67,12 +71,20 @@ def main():
         r.cmd("render.mode", {"mode": "rtx", "skin": SKIN})
         r.params({"dlssEnable": True})
         time.sleep(3)
+        return prop
 
     try:
         if "ledger" in parts:
             with session() as r:
                 scene(r)
                 out["ledger"] = ledger_report(r)
+                # what only a pass reads goes once it has been idle a while (600 frames)
+                time.sleep(args.idle)
+                print(f"after {args.idle} s at rest:")
+                out["ledgerIdle"] = ledger_report(r)
+        if "drag" in parts:
+            with session(mcp=True) as r:
+                out["drag"] = drag_report(r, scene(r))
         if "frame" in parts:
             out["frame"] = frame_report(session, scene)
         if "spill" in parts:
@@ -98,7 +110,8 @@ def ledger_report(r):
     led = r.cmd("render.ledger")
     budget = r.cmd("render.budget")
     t = led["total"]
-    print(f"scene {t['total'] / MB:.0f} MB of {budget['usageBytes'] / MB:.0f} MB driver usage, budget {budget['budgetBytes'] / MB:.0f} MB")
+    print(f"scene {t['total'] / MB:.0f} MB; allocated {budget['allocatorAllocationBytes'] / MB:.0f} in blocks of {budget['allocatorBlockBytes'] / MB:.0f}; "
+          f"driver usage {budget['usageBytes'] / MB:.0f}, budget {budget['budgetBytes'] / MB:.0f} MB")
     print("  " + ", ".join(f"{c} {t[c] / MB:.0f}" for c in CLASSES))
     print("  largest meshes, bytes a triangle:")
     print("    " + " ".join(f"{c:>8}" for c in ("MB", "kTris", *CLASSES[:5])))
@@ -106,7 +119,49 @@ def ledger_report(r):
         tris = max(m["triangles"], 1)
         print(f"    {m['total'] / MB:8.0f} {tris / 1000:8.0f} " + " ".join(f"{m[c] / tris:8.1f}" for c in CLASSES[:5]))
     return {"total": t, "idleImages": led["idleImages"], "retiring": led["retiring"], "meshes": led["meshes"],
-            "usageBytes": budget["usageBytes"], "budgetBytes": budget["budgetBytes"]}
+            "usageBytes": budget["usageBytes"], "budgetBytes": budget["budgetBytes"],
+            "allocatorBlockBytes": budget["allocatorBlockBytes"], "allocatorAllocationBytes": budget["allocatorAllocationBytes"]}
+
+
+def drag_report(r, prop, seconds=8.0):
+    """The head turned back and forth on the real GPU, so what it wears is posed and refined each step: the GPU's
+    timers on those frames, the frames a second, and what the ledger holds while it moves and after."""
+    bones = (r.topic(f"pose/{prop}") or {}).get("bones", {}) or {}
+    key = None
+    for want in ("head", "neck"):
+        for bid, b in bones.items():
+            if want in bid.lower() or want in str(b.get("name", "")).lower():
+                key = next((f"{bid}/{ak}" for ak in (b.get("axes") or {}) if ak.startswith("rotation")), None)
+                if key:
+                    break
+        if key:
+            break
+    if not key:
+        raise SystemExit("no head or neck bone to turn")
+
+    moving = threading.Event()
+    def turn():
+        t0 = time.monotonic()
+        while not moving.is_set():
+            r.cmd("pose.set", {"prop": prop, "values": {key: 20.0 * math.sin(time.monotonic() - t0)}})
+    before = r.stats()["rendered"]
+    t0 = time.monotonic()
+    driver = threading.Thread(target=turn)
+    driver.start()
+    time.sleep(1.0)
+    timers = ["Frame", "GltfRenderer::onRender", "Morph or Skin", "AS update", "Path Trace (RTX)", "Path Trace (RQ)", "DLSS"]
+    measured = r.measure_all(timers, frames=40, warmup=3, listed=r.timer_names())
+    during = ledger_report(r)
+    time.sleep(max(0.0, seconds - (time.monotonic() - t0)))
+    moving.set()
+    driver.join()
+    rate = (r.stats()["rendered"] - before) / (time.monotonic() - t0)
+    r.cmd("pose.set", {"prop": prop, "values": {key: 0.0}})
+    print(f"turning {key}: {rate:.1f} frames a second; GPU timers, median ms:")
+    medians = {name: m["median"] for name, m in measured.items() if isinstance(m, dict) and m.get("median") is not None}
+    for name, ms in sorted(medians.items(), key=lambda kv: -kv[1])[:12]:
+        print(f"  {name}: {ms:.2f}")
+    return {"bone": key, "framesPerS": rate, "timers": measured, "during": during}
 
 
 def set_size(r, w, h):

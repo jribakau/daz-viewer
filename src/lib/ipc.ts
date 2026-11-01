@@ -57,12 +57,6 @@ export interface Settings {
   exportImage: ExportImageSettings
   /** Times DAZ SubD geometry is subdivided when loaded: 0 draws the base mesh, 2 is what DAZ Studio renders. */
   subdivision: number
-  /** Subdivided figures refined on the GPU from their morphed cages (figures loaded from then on; docs/gpu-figures-plan.md). */
-  figureGpuRefine: boolean
-  /** Figures skinned as their files ask: eight influences, dual quaternions blended with linear (figures loaded from then on). */
-  figureDazSkinning: boolean
-  /** With figureGpuRefine: the cage posed, then subdivided, as DAZ Studio does (figures loaded from then on). */
-  figureDazOrder: boolean
   /** Sidebar width in CSS pixels; the sidebar's edge drags. */
   sidebarWidth: number
   /** Bumped when a default changes for everyone: stored settings below it get the new default once. */
@@ -129,9 +123,6 @@ export const defaultSettings: Settings = {
   camera: { ...defaultCamera },
   exportImage: { width: 1920, height: 1080, format: 'png', quality: 0.92 },
   subdivision: 0,
-  figureGpuRefine: true,
-  figureDazSkinning: false,
-  figureDazOrder: false,
   sidebarWidth: 400,
   settingsVersion: SETTINGS_VERSION,
   libraryRecent: [],
@@ -156,10 +147,10 @@ const DLSS_INPUT_TO_QUALITY: Record<number, number> = { 0: 4, 1: 2, 2: 1 }
  * version 3 (one day, 2026-10-21) moved the RTX skin default to the surface model while the
  * volume walk was broken; version 4 moves it back now that the walk is fixed. Version 5 adds
  * `compressInstalls`, which a missing field already defaults to. Version 6 makes measured skin
- * the RTX default: a file still on the Iray volume moves to it. Version 7 makes figures on the GPU
- * the default (docs/gpu-figures-plan.md F5): a file saved with the switch off, its old default,
- * turns it on. Version 8 names the DLSS input by DLSS's modes (`rtxDlssQuality`): the old
- * `rtxDlssInput` (0 minimum, 1 optimal, 2 full) moves to the mode with the same size.
+ * the RTX default: a file still on the Iray volume moves to it. Version 7 made figures on the GPU
+ * the default, which is now the only path (docs/gpu-figures-plan.md F5). Version 8 names the DLSS
+ * input by DLSS's modes (`rtxDlssQuality`): the old `rtxDlssInput` (0 minimum, 1 optimal, 2 full)
+ * moves to the mode with the same size.
  */
 export function withDefaults(stored: Partial<Settings>): Settings {
   const d = defaultSettings
@@ -168,9 +159,16 @@ export function withDefaults(stored: Partial<Settings>): Settings {
   if (version < 2 && stored.rtxDenoiseBlend === 0) migrated.rtxDenoiseBlend = d.rtxDenoiseBlend
   if (version === 3 && stored.rtxSkinMode === 'thin') migrated.rtxSkinMode = d.rtxSkinMode
   if (version < 6 && (stored.rtxSkinMode === 'volume' || migrated.rtxSkinMode === 'volume')) migrated.rtxSkinMode = d.rtxSkinMode
-  if (version < 7) migrated.figureGpuRefine = d.figureGpuRefine
-  // the old fields are not saved again: exposure moved into the lighting (storedLighting), the DLSS input into its mode
-  const { exposure: _exposure, rtxDlssInput, ...kept } = stored as Partial<Settings> & { exposure?: unknown; rtxDlssInput?: unknown }
+  // the old fields are not saved again: exposure moved into the lighting (storedLighting), the DLSS input into its mode, and
+  // figures on the GPU, DAZ's skinning and DAZ's order are no longer switches
+  const {
+    exposure: _exposure,
+    rtxDlssInput,
+    figureGpuRefine: _figureGpuRefine,
+    figureDazSkinning: _figureDazSkinning,
+    figureDazOrder: _figureDazOrder,
+    ...kept
+  } = stored as Partial<Settings> & { exposure?: unknown; rtxDlssInput?: unknown; figureGpuRefine?: unknown; figureDazSkinning?: unknown; figureDazOrder?: unknown }
   if (version < 8 && typeof rtxDlssInput === 'number') migrated.rtxDlssQuality = DLSS_INPUT_TO_QUALITY[rtxDlssInput] ?? d.rtxDlssQuality
   return {
     ...d,

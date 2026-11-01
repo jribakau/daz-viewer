@@ -332,9 +332,6 @@ class NativeClient {
       maxTextureSize: app.settings.maxTextureSize,
       originalTextures: app.settings.originalTextures,
       subdivision: app.settings.subdivision,
-      figureGpuRefine: app.settings.figureGpuRefine,
-      figureDazSkinning: app.settings.figureDazSkinning,
-      figureDazOrder: app.settings.figureDazOrder,
     })
     const v = app.settings.view
     const c = app.settings.camera

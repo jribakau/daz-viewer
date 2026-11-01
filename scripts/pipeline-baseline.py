@@ -426,9 +426,7 @@ def main():
 
     r = fv.Session(size=size, exe=EXE, logs=out, cache_dir=cache_dir, tex_cache=args.tex_cache or None,
                    roots=[str(ASSETS / "daz"), settings.get("dazLibraryRoot") or str(ASSETS)],
-                   settings={"maxTextureSize": settings.get("maxTextureSize", 4096), "subdivision": settings.get("subdivision", scene.get("subdivision", 0)),
-                             # the figure paths' host settings (gpu-figures-plan.md), off unless given with --set
-                             **{k: settings[k] for k in ("figureGpuRefine", "figureDazSkinning", "figureDazOrder") if k in settings}},
+                   settings={"maxTextureSize": settings.get("maxTextureSize", 4096), "subdivision": settings.get("subdivision", scene.get("subdivision", 0))},
                    stream=True, mcp=True, copy_name="vk_gltf_renderer_baseline.exe")
     try:
         # the renderer, a copy beside the real one so it can still be linked while this runs, and the

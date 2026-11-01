@@ -253,6 +253,10 @@ kept once F5 stores targets as cage deltas only, which saves CPU memory and load
   targets stored as cage deltas only; export and strand votes refine on demand; docs (README's
   subdivision section, RENDERING_ARCHITECTURE.md, improvements.md).
 - **Measure:** load time and RSS against today (no per-target refinement at load).
+- **Finished 2026-11-01** ([scene-memory-plan.md](scene-memory-plan.md) step 3): the three settings are
+  gone. GPU refine, DAZ's skinning and DAZ's order are the only path, and a posed mesh holds nothing the
+  other route would read. Records still go the old way when they can't pose: no cage influences, a morph
+  target on the record, or tangents with no tables (no UVs).
 - **Done 2026-10-28** (the path on; DAZ's skinning and order stay off until the by-eye check):
   - *Default:* `figureGpuRefine` is on in the host and the app; settings version 7 turns it on
     once for a file saved with its old default.

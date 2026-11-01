@@ -26,7 +26,7 @@ as they were, since other documents refer to them. Effect and usefulness are hig
 | 1 | Native viewport presentation: **done** | High: no JPEG encode or stream latency, no JPEG softness while moving | Medium: HDR output, exact colour | Done | Nothing |
 | 2 | Owned retained scene, incremental GPU upload: **done** | High: near-instant wear, add and duplicate; model edits persist | High: the base for items 4, 6, 7, 10, 11, 12 | Done | Nothing |
 | 3 | Settle the fork boundary: **decided**, [fork-boundary.md](fork-boundary.md) | Low: nothing visible | High: merge conflicts stop growing | Done | Nothing |
-| 4 | Figures on the GPU: **done**, DAZ's skinning and order behind switches | High: smoother dials, DAZ-matching bends | Medium-high: animated morphs, live subdivision level | Done | Item 2 helps |
+| 4 | Figures on the GPU: **done**, DAZ's skinning and order the only path | High: smoother dials, DAZ-matching bends | Medium-high: animated morphs, live subdivision level | Done | Item 2 helps |
 | 5 | Older content: Iray presets when installed, per-shader translation: **done** | High for older libraries | Low-medium | Done | Nothing |
 | 6 | Command journal in the renderer process | Medium: undo covers everything, recovery loses nothing | High: scripting and automation | L | Item 2 |
 | 8 | Own material model, OpenPBR as a reference: **done** | Medium-high: DAZ materials match by construction | High: every format maps into one model | Done | Nothing |
@@ -97,8 +97,8 @@ modules, so generated shaders don't mean compiling from source at run time.
    the morph sum stays on the CPU on the cage; subdivision, normals, tangents and DAZ's skinning
    (dual quaternion blended with linear, which Genesis 9 asks for) move to the GPU. *Done
    2026-10-28* through F5: the path is the default (raster dial drag about 41 → 57 frames/s, a
-   figure load 569 → 431 ms); DAZ's skinning and its order (pose the cage, then subdivide) are
-   built behind Render › Geometry switches until a by-eye check against DAZ Studio. Left for when
+   figure load 569 → 431 ms); DAZ's skinning and its order (pose the cage, then subdivide) are the
+   only path since 2026-11-01 ([scene-memory-plan.md](scene-memory-plan.md) step 3). Left for when
    asked or measured (F6): a live subdivision level, resident morph deltas, HD morphs, TriAx.
 5. **Older content.** *Done 2026-10-27:* DAZ's Default shader, UberSurface and Age of Armour's
    Subsurface shader are translated parameter by parameter (`figure/dson/legacy_materials`), and a
