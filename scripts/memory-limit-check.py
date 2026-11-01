@@ -4,7 +4,8 @@ give, as they are the driver's.
     python -I scripts/memory-limit-check.py
     python -I scripts/memory-limit-check.py --rel "People/Genesis 9/Characters/Mia 9.duf" --parts ledger,frame
 
-Five parts, each printed as it runs and all kept in output/fv/memory-limit/results.json:
+Six parts, each printed as it runs and all kept in output/fv/memory-limit/results.json:
+- ram: the same hair put on and taken off, the renderer's system memory each time;
 - what the scene holds, by who reads it and per mesh, in bytes a triangle (render.ledger), and again at rest;
 - drag: the head turned on the real GPU: its frame's timers, and what the ledger holds while it moves;
 - what a pixel of the frame costs per mode, from the driver's usage at two sizes;
@@ -29,6 +30,8 @@ import threading
 import time
 from pathlib import Path
 
+import psutil
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fv  # noqa: E402
 
@@ -46,7 +49,7 @@ def main():
     ap.add_argument("--step", type=int, default=1024, help="the fill's step, in MB")
     ap.add_argument("--over", type=float, default=3.0, help="how far past the budget to go, in GB")
     ap.add_argument("--write", type=int, default=1024, help="how much of the fill is written whole each frame, in turn, in MB")
-    ap.add_argument("--parts", default="ledger,frame,limit", help="which parts, of ledger, drag, frame, limit and spill")
+    ap.add_argument("--parts", default="ledger,frame,limit", help="which parts, of ledger, ram, drag, frame, limit and spill")
     ap.add_argument("--idle", type=int, default=30, help="how long the ledger's second reading waits, in s")
     args = ap.parse_args()
 
@@ -82,6 +85,9 @@ def main():
                 time.sleep(args.idle)
                 print(f"after {args.idle} s at rest:")
                 out["ledgerIdle"] = ledger_report(r)
+        if "ram" in parts:
+            with session() as r:
+                out["ram"] = ram_report(r, args.rel, args.wear)
         if "drag" in parts:
             with session(mcp=True) as r:
                 out["drag"] = drag_report(r, scene(r))
@@ -121,6 +127,27 @@ def ledger_report(r):
     return {"total": t, "idleImages": led["idleImages"], "retiring": led["retiring"], "meshes": led["meshes"],
             "usageBytes": budget["usageBytes"], "budgetBytes": budget["budgetBytes"],
             "allocatorBlockBytes": budget["allocatorBlockBytes"], "allocatorAllocationBytes": budget["allocatorAllocationBytes"]}
+
+
+def ram_report(r, rel, wear, tries=3):
+    """System memory through try-ons: the same hair put on and taken off, the renderer's working set each time."""
+    ps = psutil.Process(r.proc.pid)
+    reading = lambda: ps.memory_info().rss / MB
+    prop = r.load(rel)
+    time.sleep(2)
+    out = {"figure": reading(), "worn": [], "off": []}
+    print(f"system memory: the figure {out['figure']:.0f} MB")
+    for i in range(tries):
+        r.wear(prop, wear)
+        time.sleep(2)
+        out["worn"].append(reading())
+        items = (r.topic(f"wardrobe/{prop}") or {}).get("items", {}) or {}
+        for item in [k for k, v in items.items() if Path(wear).stem in str(v.get("source", v.get("rel", ""))) or Path(wear).stem in str(v.get("label", ""))]:
+            r.cmd("wardrobe.remove", {"prop": prop, "item": item})
+        time.sleep(3)
+        out["off"].append(reading())
+        print(f"  try-on {i + 1}: worn {out['worn'][-1]:.0f} MB, taken off {out['off'][-1]:.0f} MB")
+    return out
 
 
 def drag_report(r, prop, seconds=8.0):

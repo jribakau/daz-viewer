@@ -33,6 +33,9 @@ and refitting 9.5M triangles is about 9 ms.
 without 209 B, the rasterizer 236 B, since both renderers keep their targets sized whichever draws. The old constants were
 300 and 48, which held back about 1.1 GB too much in Real-time at 4K.
 
+**System memory** (`--parts ram`, the renderer's working set): the figure 2009 MB; with FE Elegant Wave on 5.64 GB; taken off 2.22 GB; on
+and off twice more, 5.65 and 2.23, 5.70 and 2.22, so try-ons no longer add up. By arithmetic each used to leave about 2 GB behind.
+
 **What the card does at and past its budget:**
 
 - Nothing fails. Allocations go on succeeding 5 GB past the budget, and the desktop and the renderer live.
@@ -78,8 +81,9 @@ Each ships alone: a commit and renderer pin, unit tests, and what to look at.
    normals or drawn skin when every user poses; `ensureBase` brings them when one doesn't. One scratch buffer for the chains, going
    when idle with the ribbons' axes and BLAS scratch. `prevPositions` only around writes, its row pointing at the drawn positions at
    rest. 1191 MB off the scene at rest.
-4. **RAM stops growing.** M59, `RefineTables` sharing stencils, `parked` by bytes, a prefetch cap, `GlobalMemoryStatusEx` in the watch,
-   `bad_alloc` caught, `commitWear` rolling back, `.fvd` trimmed (L51), the cooker's eviction leaving what is resident alone.
+4. **RAM stops growing.** Done 2026-11-01. M59, `RefineTables` sharing stencils, `parked` by bytes, a prefetch cap, `GlobalMemoryStatusEx` in the
+   watch, `bad_alloc` caught, `commitWear` rolling back, `.fvd` trimmed (L51), the cooker's eviction leaving what is resident alone, a gate on
+   large builds, the cooker on half the threads at below-normal priority. Still in system memory, for step 7: a worn hair's 3.4 GB.
 5. **One Fit, cheap texture moves.** `memory_plan.hpp`'s `planToFit`, closed loop: a step at a time, each settling before the next.
    `copyImageLevels` so a lowering costs no disk and a raise reads one level. Hidden items' rung. A "same picture" sync result, so
    compaction and swaps stop resetting a still. What spilled is brought back when room returns (`MemoryLedger::spilled`). Duplicate
@@ -107,5 +111,5 @@ Each ships alone: a commit and renderer pin, unit tests, and what to look at.
 
 ## Re-measuring
 
-`python -I scripts/memory-limit-check.py` (parts `ledger`, `drag`, `frame`, `spill`, `limit`). It reads the texture cache through hard links, so it
+`python -I scripts/memory-limit-check.py` (parts `ledger`, `ram`, `drag`, `frame`, `spill`, `limit`). It reads the texture cache through hard links, so it
 evicts nothing. The `limit` part goes past the budget, so run it with nothing else on the GPU. A real scene's bytes are in `native.log`'s `[memory]` lines.

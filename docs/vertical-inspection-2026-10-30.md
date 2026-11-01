@@ -765,7 +765,7 @@ Load and wear workers decode every texture ahead of time into a pool. The contra
 
 **Fix:** Have acquireTexture drop the prefetch on a decoded hit, skip the prefetch when the file is resident, or evict at a job's end with a byte cap. Correct the header and host_renderer.hpp comments.
 
-**Result:** A texture found already decoded lets go of what a worker decoded for it. A cancelled load's prefetches still stay until exit: no byte cap or eviction is added, and the memory wasn't measured.
+**Result:** A texture found already decoded lets go of what a worker decoded for it. A cancelled load's prefetches still stay until exit: no byte cap or eviction is added, and the memory wasn't measured. **Since 2026-11-01** (scene-memory-plan.md step 4): a 1 GiB budget, and what nobody takes for two minutes goes, or at once on a cancelled load or with system memory short.
 
 ### M42. [Done] refreshEntitySelection dereferences a null entity between a compose and the next sync
 
@@ -936,7 +936,7 @@ install_archive and scan call each other with no depth or running total, and roo
 
 **Fix:** Pass a nesting depth (8 is generous) and refuse beyond it. Before extracting, sum uncompressed sizes from the listing and check against free space. Add a budget per top-level input and watch staging size during extraction.
 
-### M59. Per-figure CPU memory only grows: stores pin every parsed file, taken-off items are kept, and every wear copies all of it on the application thread
+### M59. [Done] Per-figure CPU memory only grows: stores pin every parsed file, taken-off items are kept, and every wear copies all of it on the application thread
 
 - Kind: design. Status: confirmed. Effort: L. Ids: figure-5
 - Where: native/vk_gltf_renderer/figure/dson/store.hpp:179; figure/figure_wardrobe.cpp:163-171 wearBase, :669-718 removeItem; src/fv_host_wardrobe.cpp:205
@@ -944,6 +944,8 @@ install_archive and scan call each other with no depth or running total, and roo
 Store::m_cache never evicts, so the 1 GiB SharedCache budget can't release anything a figure's store holds. removeItem leaves the mesh and its skin data in place. wearBase copies the whole scene graph, including taken-off meshes, on the application thread. Trigger: try on several strand hairs or heavy outfits on one figure. Memory rises with every try-on and returns only when the figure is removed and past the 4 parked props, and the wear hitch grows with what was already tried. The amount isn't measured: the 400 MB comment includes text that isn't kept, so the pinned amount per hair is lower.
 
 **Fix:** Let the store keep weak references or drop .dsf entries so SharedCache is the one owner. Have removeItem release a taken-off mesh's data while keeping its slot, with null-tolerant readers. Make wearBase copy nodes and the body mesh only.
+
+**Result (2026-11-01, scene-memory-plan.md step 4):** all three as the fix says. `Store::trim` drops what only the store holds, between loads (`Store::Hold`): a loader's raw pointers into a file are good only while it lives.
 
 ### M60. Saved looks are replayed from five fixed-order slots while live looks stack chronologically
 
@@ -1475,7 +1477,7 @@ A parse failure or wrong version leaves overrides empty with a console line, and
 
 **Fix:** Set the file aside on a parse failure and notify. Serialise saves behind one in-flight promise writing only the newest state.
 
-### L51. The parsed DSON cache has no disk budget or checksum, and throws where its header promises a miss
+### L51. [Done] The parsed DSON cache has no disk budget or checksum, and throws where its header promises a miss
 
 - Kind: weak_spot. Status: confirmed. Effort: S. Ids: figure-15
 - Where: native/vk_gltf_renderer/figure/dson/parsed_cache.cpp:97-146, :174, :182-189; figure/dson/store.cpp:315
@@ -1483,6 +1485,8 @@ A parse failure or wrong version leaves overrides empty with a console line, and
 Unlike the bind cache there's no trim, so a .fvd for every large source file ever loaded stays in AppData, bounded by distinct files, reachable only through the shader-cache clear. readParsed doesn't bound h.tables before resize, escapes through a fetch with no try, and doesn't check each start. Trigger: a damaged .fvd whose stamp still matches, or a power loss after an unsynced rename. Rare damage shows as a persistent load failure or wrong geometry that doesn't clear itself.
 
 **Fix:** Share the bind cache's trim. Wrap readParsed in try/catch returning null and delete the file on failure. Bound h.tables by file size, and validate starts or add an XXH64.
+
+**Result (2026-11-01, scene-memory-plan.md step 4):** a shared `io::trimCacheFolder`, 5 GB. Every count is bounded by what the file can hold and every table's starts are validated, with no checksum: a damaged byte among a table's numbers isn't caught. All 161 files on this machine read back.
 
 ### L52. A large pose jump in Live mode is one 1/30 s sweep, with an unbounded collision grid
 

@@ -11,7 +11,7 @@
 //! A cook can also compose: a cutout map into the alpha, PBRSkin makeup, a bump map onto a normal
 //! map, and an eye map's iris recoloured (`recolour_iris`), the last as the C++ export does it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -327,6 +327,8 @@ pub struct TexCache {
     /// One lock per entry being cooked, so concurrent requests for it cook it once.
     cooking: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     slots: (Mutex<usize>, Condvar),
+    /// What this session has handed out: eviction leaves it.
+    resident: Mutex<HashSet<PathBuf>>,
 }
 
 impl TexCache {
@@ -337,6 +339,7 @@ impl TexCache {
             total: AtomicU64::new(u64::MAX),
             cooking: Mutex::new(HashMap::new()),
             slots: (Mutex::new(0), Condvar::new()),
+            resident: Mutex::new(HashSet::new()),
         };
         cache.sweep_tmp(STALE_TMP);
         cache
@@ -394,7 +397,11 @@ impl TexCache {
     pub fn cached_checked(&self, src: &Path, opts: &CookOptions) -> Result<Option<PathBuf>, String> {
         let meta = fs::metadata(src).map_err(|e| format!("{}: {e}", src.display()))?;
         let path = self.dir.join(format!("{}.ktx2", entry_key(src, &meta, opts)?));
-        Ok((touch(&path) && read_index(&path).is_ok()).then_some(path))
+        let found = touch(&path) && read_index(&path).is_ok();
+        if found {
+            self.handed_out(&path);
+        }
+        Ok(found.then_some(path))
     }
 
     /// `read` of the cooked file for `src`. A damaged entry (the machine stopped before the file
@@ -425,6 +432,7 @@ impl TexCache {
         let meta = fs::metadata(src).map_err(|e| format!("{}: {e}", src.display()))?;
         let key = entry_key(src, &meta, opts)?;
         let path = self.dir.join(format!("{key}.ktx2"));
+        self.handed_out(&path);
         if touch(&path) {
             return Ok(path);
         }
@@ -446,6 +454,13 @@ impl TexCache {
             map.remove(&key);
         }
         result.map(|_| path)
+    }
+
+    /// A file a running renderer may read again, for a texture that comes back up to size.
+    fn handed_out(&self, path: &Path) {
+        if let Ok(mut set) = self.resident.lock() {
+            set.insert(path.to_path_buf());
+        }
     }
 
     fn write_entry(&self, path: &Path, bytes: &[u8]) -> Result<(), String> {
@@ -502,15 +517,20 @@ impl TexCache {
         }
     }
 
-    /// Deletes the least recently used entries until the cache is under 90% of its cap.
+    /// Deletes the least recently used entries until the cache is under 90% of its cap, leaving what this
+    /// session has handed out: a scene that is larger than the cap stays over it until the app next starts.
     fn evict(&self) {
         let mut entries = self.entries();
         entries.sort_by_key(|e| e.2);
         let target = self.cap_bytes.load(Ordering::Relaxed) / 10 * 9;
         let mut total: u64 = entries.iter().map(|e| e.1).sum();
+        let resident = self.resident.lock().map(|set| set.clone()).unwrap_or_default();
         for (path, size, _) in entries {
             if total <= target {
                 break;
+            }
+            if resident.contains(&path) {
+                continue;
             }
             if fs::remove_file(&path).is_ok() {
                 total -= size;
@@ -2243,6 +2263,20 @@ mod tests {
 
         let cache = TexCache::new(dir.join("cache"));
         cache.clear().unwrap();
+        // what this session handed out stays, however far over the cap; the next session's cap holds
+        let other = dir.join("other.png");
+        RgbaImage::from_pixel(64, 64, image::Rgba([1, 2, 3, 255])).save(&other).unwrap();
+        let first = cache.cooked(&src, &CookOptions::default()).unwrap();
+        cache.cap_bytes.store(1, Ordering::Relaxed);
+        let second = cache.cooked(&other, &CookOptions::default()).unwrap();
+        assert!(first.exists() && second.exists());
+        let session = TexCache::new(dir.join("cache"));
+        session.cap_bytes.store(1, Ordering::Relaxed);
+        let third = session.cooked(&other, &CookOptions { srgb: true, ..Default::default() }).unwrap();
+        assert!(third.exists());
+        assert!(!first.exists() && !second.exists());
+        session.clear().unwrap();
+        cache.cap_bytes.store(u64::MAX, Ordering::Relaxed);
         let p1 = cache.cooked(&src, &CookOptions::default()).unwrap();
         let p2 = cache.cooked(&src, &CookOptions::default()).unwrap();
         assert_eq!(p1, p2);

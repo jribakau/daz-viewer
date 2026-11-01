@@ -428,7 +428,29 @@ fn move_old_cache(old: PathBuf, new: &Path) {
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
+/// The cooker's and the library's parallel work, which nobody sits waiting on as they do on the renderer:
+/// half the threads there are, under what the renderer and the desktop run at, so a cold scene doesn't
+/// take the machine.
+fn background_threads() {
+    let threads = std::thread::available_parallelism().map_or(2, |n| (n.get() / 2).max(2));
+    let built = rayon::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .start_handler(|_| {
+            #[cfg(windows)]
+            // SAFETY: the pseudo handle of the calling thread; a failure leaves its priority as it was
+            unsafe {
+                use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL};
+                SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+            }
+        })
+        .build_global();
+    if let Err(e) = built {
+        eprintln!("[threads] {e}");
+    }
+}
+
 pub fn run() {
+    background_threads();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(Roots::default())
