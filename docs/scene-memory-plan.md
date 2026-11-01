@@ -47,7 +47,7 @@ scene. That counts the renderer's own share of the 1981 again for each; a second
 **Building a mesh is cheap:** that hair's `mesh::build` takes 783 ms and widening it 131. Its streams are 1163 MB, a third of that with zlib at level 1
 (UVs, material ids and most indices next to nothing, positions and normals about 0.9). See "Not doing" on what that decided.
 
-**An item in the scene coming down** (`--parts detail`, FE Elegant Wave, with another program using the card, so its times aren't this program's alone):
+**An item in the scene coming down** (`--parts detail`, FE Elegant Wave):
 
 | | Triangles | MB on the GPU |
 |---|---|---|
@@ -57,8 +57,23 @@ scene. That counts the renderer's own share of the 1981 again for each; a second
 | A quarter, being edited | 2.37M | 414 |
 | A quarter, settled | 2.37M | 243 |
 
-Made on a worker in 0.75 s for a half and 0.34 s for a quarter, 0.72 and 1.36 s on the way back. With a quarter on, the renderer's private memory is 2.4 GB less (8215 to 5769 MB) and its
-working set 0.9 GB less (3449 to 2576). All of it was back 13 s after room came. How long a swap stops the frame hasn't been measured with nothing else on the GPU; it goes the way a wear does.
+Made on a worker in 0.46 s for a half and 0.21 s for a quarter; on the way back 0.72 and 1.36 s, measured beside another program. With a quarter on, the renderer's private memory is 2.2 GB less (8091 to 5928 MB)
+and its working set 0.9 GB less (3469 to 2612). All of it was back 9 s after room came. With the view moving through all of that, the frame's longest stops of 5898 frames were 174, 129, 113, 113 and 107 ms.
+
+**What first hits want** (`--parts hits`, at 1920 x 1080: RKS Dejla 9 with FE Elegant Wave, and Mia 9 behind and beside her at nine times the distance). The share of each view's hits, by the largest long edge they could show at two texels a pixel:
+
+| View | Share of hits | 256 or less | 512 | 1K | 2K | 4K | 8K |
+|---|---|---|---|---|---|---|---|
+| Both in frame: the first | 99.1% | 31% | 13% | 52% | 5% | 0 | 0 |
+| Both in frame: the second | 0.9% | 100% | 0 | 0 | 0 | 0 | 0 |
+| The second, framed as the first was | 100% | 19% | 21% | 58% | 1% | 0 | 0 |
+| A close-up of its face | 100% | 1% | 2% | 9% | 33% | 54% | 0 |
+
+So a whole figure at this size has no use for anything over 2K, and hardly any for 2K. Counting costs nothing that shows: a whole rest of 82 to 169 samples with room against counting took 1147 and 1174, 1184 and 1184, 1116 and 1119, 1181 and 1166, 1440 and 1429,
+1396 and 1406 ms, in six runs.
+
+Squeezed with the second in view, what gave way first was the first's: its hair to half, or a quarter when squeezed further, and its textures, while the second's that hits want stayed. The two went from 2947 MB as they arrived to about 720 MB. On a close-up of the second's face, what was out of
+frame gave way in one step 1.4 s after the view moved, and the face's three textures were on their way to 4K 2.5 s after it. All else came up 13 s later, with the room that was left.
 
 **What stops the frame** (`--parts hitch`, the longest gaps between frames with the view moving; with no one streaming the renderer holds 10 fps until the view
 moves, which is probably the 100 ms gaps with nothing happening, not checked). The hair and figure first, then what short of memory does:
@@ -99,7 +114,7 @@ Five concepts, each replacing something ad hoc:
 
 1. **Ledger:** exact bytes per mesh and class, on the GPU and in RAM (`Residency::ledger`, `scene_price.hpp`).
 2. **Rungs:** every resident thing has steps down, each with a byte cost and a visual loss: Live, Settled (the picture
-   doesn't change), Cold (in system memory; costs only the rays that reach it), Reduced detail, Parked. Images keep their levels to 256.
+   doesn't change), Reduced detail, Parked. Images keep their levels to 256.
 3. **Fit:** one pure, Vulkan-free function picks rungs, cheapest loss per byte first, across images and meshes together. It
    generalises `lowerToFit`/`raiseToFit`; `rs::MemoryWatch` stays the *when*.
 4. **Cooks:** costly data lives in content-keyed files whose headers state each rung's price. Textures do. Geometry doesn't need to: it builds about as fast
@@ -154,13 +169,17 @@ Each ships alone: a commit and renderer pin, unit tests, and what to look at.
    texture, and nothing under 32 MB. What shows waits, for as long as settling takes, for what is about to settle. Room back: textures to 2K, then items a step at a time, then the other textures. No tier files:
    `Lines::keep` draws nested shares already, and a build takes under a second. `MeshRef` no longer holds a mesh, which would have kept every old one. Left as they are: a body stays full, not being a worn item;
    no piece-per-strand rung; a swap restarts a still and DLSS's history, with no motion carried across; an export moves no detail while it runs, and says what it began with.
-10. **Hit signal, and Cold.** Per material and per instance, a few frames at rest. With it, a mesh rays hardly reach can be put in
-    system memory on purpose: it costs only the rays that reach it, and needs no detail given up.
-11. **Open and export.** `render.plan` says beforehand what stays reduced, `render.settle` applies it. "Render past the limit,
-    slower" (about 6x for what the view looks at) at that dialog. DLSS off at export where a parity check allows. Open at rungs, then sharpen.
+10. **Hit signal.** Done 2026-11-01, without Cold: see "Not doing". Near full (under a quarter of the budget free, or anything given up already), eight frames of each rest count one pixel in sixteen, per material and by how large a long edge each first hit
+    could show (`shaders/hit_signal.h.slang`, `PathTracer::countHits`). A level then weighs its bytes over the hits that would miss it (`ImageFit::weight`), items likewise (`detailSteps`), and an item no ray reaches goes before any texture. A new count is followed through a step
+    at each reading of the memory (`Residency::followHits`): with room what hits miss comes back at once, and only that; without, what they want at least twice less makes the room (`lowerForExchange`). Items come back most reached first, those none reach after the textures. Left as they are:
+    first hits only, in the path tracer only, so a figure out of view but seen in a mirror counts as out of view; a texture's own tiling isn't in the footprint; moving frames don't count, so what comes down doesn't follow a drag; what hits bring back restarts a still once; a body still isn't a worn item.
+11. **Open and export.** Parked 2026-11-01, by the user's decision: nothing here is built. `render.plan` would say beforehand what stays reduced, `render.settle` apply it, counting hits again at the export's size, which can want twice a viewport's. "Render past the limit,
+    slower" (about 6x for what the view looks at) at that dialog. DLSS off at export where a parity check allows. Open at rungs, then sharpen, once measured: items and textures already adjust while they load. Until then export works as it did: it holds what it found, says what is reduced, and refuses a size that doesn't fit.
 
 ## Not doing, and why
 
+- **Cold** (a mesh in system memory on purpose, step 10 as first written): what rays don't reach gives way with nothing lost in the first hits anyway. All an out-of-view figure with hair still holds by then is about 350 MB, a hair at a quarter (243) and a settled body (about 110), so that is
+  all Cold could move. And first hits can't price it: shadow rays and bounces reach a figure out of view, and through system memory each is about 6x slower. If a scene passes every rung, what spills is still whatever came last, not what rays reach least, and that is where to start should it be seen.
 - **A geometry cook on disk** (step 7 as planned, `mesh_cook.*`): measured first, as the plan said. Reading and unpacking about 400 MB of zstd takes what the
   783 ms build takes, so a wear gets no faster, and what a cook would let go of for the RAM can mostly go without one. It would have cost 30 GB of disk, a key that
   has to cover every input, and readers that ask first.
@@ -181,5 +200,5 @@ Each ships alone: a commit and renderer pin, unit tests, and what to look at.
 
 ## Re-measuring
 
-`python -I scripts/memory-limit-check.py` (parts `ledger`, `settle`, `ram`, `hitch`, `detail`, `drag`, `frame`, `spill`, `limit`). It reads the texture cache through hard links, so it
+`python -I scripts/memory-limit-check.py` (parts `ledger`, `settle`, `ram`, `hitch`, `detail`, `hits`, `drag`, `frame`, `spill`, `limit`). It reads the texture cache through hard links, so it
 evicts nothing. The `limit` part goes past the budget, so run it with nothing else on the GPU. A real scene's bytes are in `native.log`'s `[memory]` lines.

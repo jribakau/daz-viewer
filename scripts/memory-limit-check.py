@@ -4,7 +4,9 @@ give, as they are the driver's.
     python -I scripts/memory-limit-check.py
     python -I scripts/memory-limit-check.py --rel "People/Genesis 9/Characters/Mia 9.duf" --parts ledger,frame
 
-Nine parts, each printed as it runs and all kept in output/fv/memory-limit/results.json:
+Ten parts, each printed as it runs and all kept in output/fv/memory-limit/results.json:
+- hits: what first hits want, with another character far behind the first, what comes down for it, and what the
+  view turning to that one does. It only lowers a setting and allocates nothing, as detail does;
 - detail: short of memory past settling and textures at 2K, a worn item comes down a step, and back with room: what
   each holds, on the GPU and in system memory. It only lowers a setting and allocates nothing, so it can run beside
   another program, though its times then aren't this program's alone;
@@ -52,10 +54,11 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--rel", default="People/Genesis 9/Characters/RKS Dejla 9.duf", help="a character in the library")
     ap.add_argument("--wear", default="People/Genesis 9/Hair/FeSoul/dForce FE Elegant Wave Long Hair/dForce FE Elegant Wave Long Hair.duf", help="what it wears")
+    ap.add_argument("--other", default="People/Genesis 9/Characters/Mia 9.duf", help="the character far behind it (hits): two of one character share their images")
     ap.add_argument("--step", type=int, default=1024, help="the fill's step, in MB")
     ap.add_argument("--over", type=float, default=3.0, help="how far past the budget to go, in GB")
     ap.add_argument("--write", type=int, default=1024, help="how much of the fill is written whole each frame, in turn, in MB")
-    ap.add_argument("--parts", default="ledger,frame,limit", help="which parts, of ledger, ram, hitch, settle, detail, drag, frame, limit and spill")
+    ap.add_argument("--parts", default="ledger,frame,limit", help="which parts, of ledger, ram, hitch, settle, detail, hits, drag, frame, limit and spill")
     ap.add_argument("--idle", type=int, default=30, help="how long the ledger's second reading waits, in s")
     args = ap.parse_args()
 
@@ -103,6 +106,9 @@ def main():
         if "detail" in parts:
             with session() as r:
                 out["detail"] = detail_report(r, scene(r))
+        if "hits" in parts:
+            with session() as r:
+                out["hits"] = hits_report(r, scene(r), args.other)
         if "drag" in parts:
             with session(mcp=True) as r:
                 out["drag"] = drag_report(r, scene(r))
@@ -193,6 +199,26 @@ def detail_report(r, prop):
             time.sleep(0.25)
         return cond()
 
+    # with the view moving, so that no frame is a still's: how long a swap stops the frame
+    view = r.cmd("camera.get")
+    stop = threading.Event()
+    gaps = []
+
+    def moving():
+        since = json.loads(r.get("/frametimes"))["next"]
+        step = 0
+        while not stop.is_set():
+            step += 1
+            nudge = 0.002 * (1 if step % 2 else -1)
+            r.cmd("camera.goto", {"position": [view["position"][0] + nudge, *view["position"][1:]], "target": view["target"], "up": view["up"]})
+            if step % 8 == 0:
+                answer = json.loads(r.get(f"/frametimes?since={since}"))
+                gaps.extend(answer.get("interval") or [])
+                since = answer["next"]
+            time.sleep(0.05)
+
+    worker = threading.Thread(target=moving)
+    worker.start()
     print("a worn item's detail:")
     out = {"before": reading("as it came")}
     budget = r.cmd("render.budget")
@@ -219,6 +245,162 @@ def detail_report(r, prop):
     out["backAfter"] = time.monotonic() - start
     time.sleep(12)
     out["up"] = reading(f"room again, back after {out['backAfter']:.0f} s" if out["back"] else "room again, and not back after 180 s")
+    stop.set()
+    worker.join()
+    worst = sorted(gaps, reverse=True)
+    out["worstGaps"] = worst[:8]
+    print(f"  the frame's longest stops, of {len(gaps)} frames: {[round(g) for g in worst[:8]]} ms", flush=True)
+    return out
+
+
+def hits_report(r, prop, other):
+    """What first hits want and what that decides, with a second character far behind the first."""
+    view = r.cmd("camera.get")
+    far = r.load(other)
+    # A level view, for along the floor stays in the frame: well behind the first and off to its side, in what
+    # the view is far from it, whatever the scene's units
+    along = [t - p for t, p in zip(view["target"], view["position"])]
+    distance = math.sqrt(sum(a * a for a in along)) or 1
+    level = math.hypot(along[0], along[2]) or 1
+    along = [along[0] * distance / level, 0, along[2] * distance / level]
+    view["position"] = [t - a for t, a in zip(view["target"], along)]
+    r.cmd("camera.goto", {"position": view["position"], "target": view["target"], "up": view["up"]})
+    shift = [along[0] * 8 - along[2] * 2.5, 0, along[2] * 8 + along[0] * 2.5]
+    r.cmd("prop.set", {"prop": far, "transform": {"t": shift}})
+
+    fitted_to = [r.cmd("render.budget")["budgetBytes"] / MB]
+
+    def budget_for(headroom):
+        # a tenth of what the scene is fitted to stays free, so headroom moves by 0.9 of it
+        fitted_to[0] += (headroom - r.cmd("render.budget")["headroomBytes"] / MB) / 0.9
+        return fitted_to[0]
+
+    nudged = [0.05]
+
+    def nudge():
+        # a new rest: a view whose samples are done traces nothing, so it counts nothing either
+        nudged[0] = -nudged[0]
+        r.cmd("camera.goto", {"position": [view["position"][0] + nudged[0]] + view["position"][1:], "target": view["target"], "up": view["up"]})
+
+    def counted(previous=None, timeout=30):
+        end = time.monotonic() + timeout
+        hits = []
+        while time.monotonic() < end:
+            hits = r.cmd("render.ledger").get("hits") or []
+            if hits and hits != previous:
+                return hits
+            time.sleep(0.5)
+        return hits
+
+    def show(name, hits):
+        by = {}
+        for h in hits:
+            bins = by.setdefault(h["prop"], [0] * 6)
+            for i, n in enumerate(h["bins"]):
+                bins[i] += n
+        total = sum(sum(b) for b in by.values()) or 1
+        print(f"  {name}: {total} hits")
+        for p, bins in sorted(by.items()):
+            print(f"    prop {p}: {100 * sum(bins) / total:.1f}%, wanting 256 or less to 8K: {bins}", flush=True)
+        return by
+
+    def lowered_lines(since):
+        lines = (WORK / "native.log").read_text(encoding="utf-8", errors="replace").splitlines()[since:]
+        for line in lines:
+            if re.search(r"to fit GPU memory,|makes room:|textures raised:", line):
+                print("    " + line[line.find("Retained scene:") + 16:][:700], flush=True)
+        return since + len(lines)
+
+    def lines_so_far():
+        return len((WORK / "native.log").read_text(encoding="utf-8", errors="replace").splitlines())
+
+    def rests(count):
+        # from a move to its samples done, as the log has it: both ways round the same frames, so a few ms show
+        since = lines_so_far()
+        for _ in range(count):
+            nudge()
+            time.sleep(0.3)
+            end = time.monotonic() + 8
+            while time.monotonic() < end and not r.cmd("render.status").get("complete"):
+                time.sleep(0.1)
+        time.sleep(0.5)
+        r.cmd("render.ledger")  # the log is written out when a next line comes
+        lines = (WORK / "native.log").read_text(encoding="utf-8", errors="replace").splitlines()[since:]
+        return [float(m.group(1)) for m in (re.search(r"Rendering finished: ([\d.]+) ms", l) for l in lines) if m]
+
+    def reduced():
+        items = {}
+        for p in (prop, far):
+            for v in ((r.topic(f"wardrobe/{p}") or {}).get("items", {}) or {}).values():
+                if v.get("reduced"):
+                    items[f"{p}: {v.get('label')}"] = v["reduced"]
+        return items
+
+    def state(name):
+        memory = r.topic("memory") or {}
+        print(f"  {name}: {memory.get('lowered', 0)} textures lowered, the largest to {memory.get('largest', 0)}, {memory.get('settled', 0)} settled; with less: {reduced()}", flush=True)
+
+    print("what first hits want:")
+    time.sleep(3)
+    near_full = int(budget_for(600))
+    # what counting costs: 8 frames of each rest, with the same frames around them
+    cost = {"room": [], "counting": []}
+    for _ in range(6):
+        for name, limit in (("room", 0), ("counting", near_full)):
+            r.params({"sceneBudgetMB": limit})
+            time.sleep(2)  # the watch reads once a second
+            cost[name] += rests(5)
+    for name, times in cost.items():
+        times.sort()
+        print(f"  a rest with {name}: median {times[len(times) // 2]:.1f} ms, {times[0]:.1f} to {times[-1]:.1f}, of {len(times)}", flush=True)
+    status = r.cmd("render.status") or {}
+    print(f"  a rest is {status.get('samples')} samples of a cap of {status.get('maxSamples')}, in a still: {status.get('still')}")
+    out = {"cost": cost}
+    nudge()
+    out["facing"] = show("facing the first", counted())
+    # short of memory: what settles goes first, then what they want least of
+    since = lines_so_far()
+    for _ in range(12):
+        r.params({"sceneBudgetMB": int(budget_for(-400))})
+        end = time.monotonic() + 10
+        while time.monotonic() < end and not (r.topic("memory") or {}).get("lowered"):
+            time.sleep(0.25)
+        state("squeezed")
+        if (r.topic("memory") or {}).get("lowered"):
+            break
+    time.sleep(4)
+    print("  short of memory:")
+    state("came down")
+    since = lowered_lines(since)
+    before = r.cmd("render.ledger").get("hits")
+    # the view turns to the second: what the first has makes way for it, what it has comes up with the room
+    position = [p + s for p, s in zip(view["position"], shift)]
+    target = [t + s for t, s in zip(view["target"], shift)]
+    r.cmd("camera.goto", {"position": position, "target": target, "up": view["up"]})
+    time.sleep(1)
+    out["turned"] = show("facing the second", counted(before))
+    time.sleep(12)
+    print("  after it:")
+    state("turned")
+    since = lowered_lines(since)
+    # short again: the first is out of view, hair and all, and gives way before what is looked at
+    r.params({"sceneBudgetMB": int(budget_for(-400))})
+    time.sleep(20)
+    state("short again")
+    since = lowered_lines(since)
+    # a close-up of the second's face: what it wants back comes back, at the cost of what no ray reaches
+    before = r.cmd("render.ledger").get("hits")
+    face = [target[0], target[1] * 1.85, target[2]]
+    r.cmd("camera.goto", {"position": [f + (p - t) * 0.08 for f, p, t in zip(face, position, target)], "target": face, "up": view["up"]})
+    time.sleep(1)
+    out["closeUp"] = show("a close-up", counted(before))
+    time.sleep(6)
+    state("6 s on")
+    since = lowered_lines(since)
+    time.sleep(40)  # all else a raising waits for: what it finds room for
+    state("46 s on")
+    lowered_lines(since)
+    r.params({"sceneBudgetMB": 0})
     return out
 
 
