@@ -1,0 +1,98 @@
+# Scenes larger than memory
+
+Asked for on 2026-11-01: build up large scenes without being stopped by memory limits; rework what helps in the long
+term. This is the plan, the measurements it stands on, and where it has got to.
+
+## What is true today
+
+Measured with `scripts/memory-limit-check.py` on an RTX 4080 (15.67 GiB heap, budget 15.3 GB idle), driver 617.42, with the
+saved settings: subdivision 2, DAZ order and skinning on, GPU refine on. RKS Dejla 9 wearing FE Elegant Wave.
+
+**What a mesh holds, in bytes a triangle** (`render.ledger`):
+
+| | Drawn (rays read) | BVH | Remakes a pose | Working | Read by nothing | Total | MB |
+|---|---|---|---|---|---|---|---|
+| FE Elegant Wave, 9.48M triangles | 44 | 63 | 64 | 37 | 80 | 289 | 2615 |
+| Genesis 9 body, 805K triangles | 37 | 63 | 90 | 20 | 67 | 276 | 212 |
+
+The whole scene is 3471 MB: drawn 437, BVH 636, remake 670, working 358, unread 795, images 536, tables 39. The driver's usage is
+1.7 GB above that at 1080p: the frame's 0.7 GB, and about 1 GB nothing attributes yet.
+
+**What a pixel of the frame holds** (the driver's usage from 1080p to 4K, a session per mode): RTX with DLSS 352 B, RTX
+without 209 B, the rasterizer 236 B, since both renderers keep their targets sized whichever draws. The old constants were
+300 and 48, which held back about 1.1 GB too much in Real-time at 4K.
+
+**What the card does at and past its budget:**
+
+- Nothing fails. Allocations go on succeeding 5 GB past the budget, and the desktop and the renderer live.
+- Up to about the budget an allocation takes under 1 ms. Past it, VMA's next choice is system memory (memory type 0), and
+  each 256 MB allocation takes 120 to 330 ms.
+- The driver's reported usage goes past the heap's size (20 GB on 16). It counts what went to system memory.
+- A block written whole in system memory costs a frame about 60 to 95 ms per GB, the bus's speed.
+- With the card full when the hair came, 2.2 GB of the scene (its BLASes and streams) lay in system memory and a frame
+  looking at it went from 36 ms to 212 ms: about **6x slower, and it works**.
+- An allocation in system memory has no way back by itself, by reading: VMA doesn't move it, so what spills in a
+  moment's peak would stay slow.
+
+So over-commit isn't a cliff. Pageable device memory isn't needed: spilling already works. What the system has to do is choose
+what spills and bring it back, not avoid it at all costs.
+
+## The design
+
+Five concepts, each replacing something ad hoc:
+
+1. **Ledger:** exact bytes per mesh and class, on the GPU and in RAM (`Residency::ledger`, `scene_price.hpp`).
+2. **Rungs:** every resident thing has steps down, each with a byte cost and a visual loss: Live, Settled (the picture
+   doesn't change), Cold (in system memory; costs only the rays that reach it), Reduced detail, Parked. Images keep their levels to 256.
+3. **Fit:** one pure, Vulkan-free function picks rungs, cheapest loss per byte first, across images and meshes together. It
+   generalises `lowerToFit`/`raiseToFit`; `rs::MemoryWatch` stays the *when*.
+4. **Cooks:** costly data lives in content-keyed files whose headers state each rung's price. Textures already do; geometry will.
+5. **Hit signal:** what the path tracer actually hits decides what matters.
+
+Giving up goes: idle memory and hidden items; settling what isn't being edited; what rays rarely reach; what they reach;
+the face and anything marked Keep full last. Nothing is refused. The floor is Parked: not drawn, listed by name. Everything
+rises again when room returns.
+
+## Steps
+
+Each ships alone: a commit and renderer pin, unit tests, and what to look at.
+
+1. **Ledger, true prices, the limit measured.** Done 2026-11-01.
+2. **Survive the limit.** Recoverable failure instead of `NVVK_CHECK` on buffers, BLASes, scratch, compaction. `Residency::setParked`.
+   `refuseGeometry` becomes admission. Closes M49, L62 and the rest of "any failed allocation exits". `FakeGpuBackend::setMemoryLimit`
+   with failure injection, and a fuzz under random limits.
+3. **Stop holding what nothing reads.** `gpu-figures-plan.md` F5: DAZ order and GPU refine the only path for refined skinned meshes.
+   Ribbon offsets turn with the pose (`stencil.comp.slang`'s are in rest space today). No base streams, level outputs, refined
+   normals or drawn skin when every user poses. One scratch arena for the chains. `prevPositions` only around writes, its row
+   pointing at the drawn positions at rest.
+4. **RAM stops growing.** M59, `RefineTables` sharing stencils, `parked` by bytes, a prefetch cap, `GlobalMemoryStatusEx` in the watch,
+   `bad_alloc` caught, `commitWear` rolling back, `.fvd` trimmed (L51), the cooker's eviction leaving what is resident alone.
+5. **One Fit, cheap texture moves.** `memory_plan.hpp`'s `planToFit`, closed loop: a step at a time, each settling before the next.
+   `copyImageLevels` so a lowering costs no disk and a raise reads one level. Hidden items' rung. A "same picture" sync result, so
+   compaction and swaps stop resetting a still. What spilled is brought back when room returns (`MemoryLedger::spilled`). Duplicate
+   roughness maps, BC4 for new cooks of grey maps. A Render panel bar and per-item Auto / Keep full.
+6. **Settle.** `Residency::settle`/`wake`, only under memory pressure; `layOutPacks` leaves settled drawers alone; compacted BVHs.
+7. **Geometry cooks and thin meshes.** `figure/mesh/mesh_cook.*`, prices before building, the retry loop gone.
+8. **The loader.** Off-thread reads, one large BVH a frame, rows flipping when ready, cancel tokens.
+9. **Reduced detail for what is in the scene.** A rung is a second record over the same cage. Strand tiers are prefixes.
+10. **Hit signal, and Cold.** Per material and per instance, a few frames at rest. With it, a mesh rays hardly reach can be put in
+    system memory on purpose: it costs only the rays that reach it, and needs no detail given up.
+11. **Open and export.** `render.plan` says beforehand what stays reduced, `render.settle` applies it. "Render past the limit,
+    slower" (about 6x for what the view looks at) at that dialog. DLSS off at export where a parity check allows. Open at rungs, then sharpen.
+
+## Not doing, and why
+
+- **Pageable device memory:** spilling already happens without it, and it would lose the out-of-memory signal.
+- **Sparse or tiled textures:** bind cost disputed, no sampler feedback in Vulkan, whole levels win the same 75%.
+- **Cluster acceleration structures / RTX Mega Geometry:** about 0.33 GB on Elegant Wave, NVIDIA-only and unratified, no documented LOD
+  with deformation. Settling gets most of it; revisit if BVH becomes the largest piece.
+- **Ribbons as a closed-form recipe:** with settling and cooks the 56 B/triangle applies only to live hair, for a new compute path and a skin rebuild.
+- **Linear swept spheres:** not on this GPU. **Displacement micromaps:** deprecated.
+- **Dropping mip tails:** 25% in RTX, but raster and cheap lowering need them.
+- **Recooking the cache to BC4:** 22 GB of fan noise. New cooks only.
+- **Neural texture compression, prop decimation:** parked until the above shows what is left.
+
+## Re-measuring
+
+`python -I scripts/memory-limit-check.py` (parts `ledger`, `frame`, `spill`, `limit`). It reads the texture cache through hard links, so it
+evicts nothing. The `limit` part goes past the budget, so run it with nothing else on the GPU. A real scene's bytes are in `native.log`'s `[memory]` lines.

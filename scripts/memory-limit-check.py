@@ -1,0 +1,238 @@
+"""What a real scene costs on the GPU, and what the GPU does at and past its budget: numbers no unit test can
+give, as they are the driver's.
+
+    python -I scripts/memory-limit-check.py
+    python -I scripts/memory-limit-check.py --rel "People/Genesis 9/Characters/Mia 9.duf" --parts ledger,frame
+
+Four parts, each printed as it runs and all kept in output/fv/memory-limit/results.json:
+- what the scene holds, by who reads it and per mesh, in bytes a triangle (render.ledger);
+- what a pixel of the frame costs per mode, from the driver's usage at two sizes;
+- the limit: memoryFillMB takes device memory a block at a time while a moving RTX view runs, writing --write MB
+  of it each frame so that a block moved to system memory shows in the frame's time, until an allocation fails,
+  frames crawl, or --over GB past the budget, then gives it back;
+- spill: the same hair on a card with room and on a full one, whose BLASes and streams then land in system memory.
+
+Past the budget the driver may stall the whole desktop for seconds: run the limit part with nothing else on the GPU.
+About three minutes. Reads the texture cache through hard links of its own, so a cook or an eviction here doesn't
+touch the app's files. Needs what fv.py needs.
+"""
+
+import argparse
+import json
+import os
+import re
+import shutil
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fv  # noqa: E402
+
+MB = 1 << 20
+LINKS = fv.REPO / "output" / "fv" / "memory-limit-links"
+WORK = fv.REPO / "output" / "fv" / "memory-limit"
+SKIN = "measured"
+CLASSES = ("drawn", "bvh", "remake", "working", "unread", "images", "scene")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--rel", default="People/Genesis 9/Characters/RKS Dejla 9.duf", help="a character in the library")
+    ap.add_argument("--wear", default="People/Genesis 9/Hair/FeSoul/dForce FE Elegant Wave Long Hair/dForce FE Elegant Wave Long Hair.duf", help="what it wears")
+    ap.add_argument("--step", type=int, default=1024, help="the fill's step, in MB")
+    ap.add_argument("--over", type=float, default=3.0, help="how far past the budget to go, in GB")
+    ap.add_argument("--write", type=int, default=1024, help="how much of the fill is written whole each frame, in turn, in MB")
+    ap.add_argument("--parts", default="ledger,frame,limit", help="which parts, of ledger, frame, limit and spill")
+    args = ap.parse_args()
+
+    LINKS.mkdir(parents=True, exist_ok=True)
+    for f in (fv.ASSETS / ".cache" / "textures").iterdir():
+        if f.is_file() and not (LINKS / f.name).exists():
+            os.link(f, LINKS / f.name)
+
+    app = json.loads(fv.SETTINGS.read_text(encoding="utf-8"))
+    names = ("maxTextureSize", "subdivision", "figureDazOrder", "figureDazSkinning", "figureGpuRefine")
+    settings = {k: app[k] for k in names if k in app}
+    parts = args.parts.split(",")
+    out = {"settings": settings, "rel": args.rel, "wear": args.wear}
+
+    def session():
+        return fv.Session(logs=WORK, tex_cache=LINKS, stream=True, copy_name="vk_gltf_renderer_memlimit.exe", settings=settings)
+
+    def scene(r, wear=True):
+        prop = r.load(args.rel)
+        if wear and args.wear:
+            r.wear(prop, args.wear)
+        r.cmd("render.mode", {"mode": "rtx", "skin": SKIN})
+        r.params({"dlssEnable": True})
+        time.sleep(3)
+
+    try:
+        if "ledger" in parts:
+            with session() as r:
+                scene(r)
+                out["ledger"] = ledger_report(r)
+        if "frame" in parts:
+            out["frame"] = frame_report(session, scene)
+        if "spill" in parts:
+            out["spill"] = spill_report(session, args.rel, args.wear)
+        if "limit" in parts:
+            with session() as r:
+                scene(r)
+                out["limit"] = limit_report(r, args.step, args.over, args.write)
+    finally:
+        WORK.mkdir(parents=True, exist_ok=True)
+        (WORK / "results.json").write_text(json.dumps(out, indent=1), encoding="utf-8")
+        shutil.rmtree(LINKS, ignore_errors=True)  # the links only
+    print("results:", WORK / "results.json")
+    log = WORK / "native.log"
+    if log.exists():
+        fills = re.findall(r"\[memory fill\] block (\d+): result (-?\d+) in ([\d.]+) ms, memory type (\d+)", log.read_text(encoding="utf-8", errors="replace"))
+        slow = sorted(fills, key=lambda f: -float(f[2]))[:5]
+        print("slowest allocations:", [(int(b), float(ms), f"type {t}") for b, _, ms, t in slow])
+    return 0
+
+
+def ledger_report(r):
+    led = r.cmd("render.ledger")
+    budget = r.cmd("render.budget")
+    t = led["total"]
+    print(f"scene {t['total'] / MB:.0f} MB of {budget['usageBytes'] / MB:.0f} MB driver usage, budget {budget['budgetBytes'] / MB:.0f} MB")
+    print("  " + ", ".join(f"{c} {t[c] / MB:.0f}" for c in CLASSES))
+    print("  largest meshes, bytes a triangle:")
+    print("    " + " ".join(f"{c:>8}" for c in ("MB", "kTris", *CLASSES[:5])))
+    for m in sorted(led["meshes"], key=lambda m: -m["total"])[:8]:
+        tris = max(m["triangles"], 1)
+        print(f"    {m['total'] / MB:8.0f} {tris / 1000:8.0f} " + " ".join(f"{m[c] / tris:8.1f}" for c in CLASSES[:5]))
+    return {"total": t, "idleImages": led["idleImages"], "retiring": led["retiring"], "meshes": led["meshes"],
+            "usageBytes": budget["usageBytes"], "budgetBytes": budget["budgetBytes"]}
+
+
+def set_size(r, w, h):
+    r.get(f"/size?w={w}&h={h}")
+    end = time.monotonic() + 20
+    while time.monotonic() < end:
+        s = r.stats()
+        if s["width"] == w and s["height"] == h:
+            break
+        time.sleep(0.1)
+    time.sleep(2.5)  # what the resize let go of is back by now
+
+
+def frame_report(session, scene):
+    """A session of its own per mode, growing only: what a mode left behind, or a block the allocator kept, would
+    otherwise read as this mode's."""
+    report = {}
+    sizes = ((1920, 1080), (3840, 2160))
+    pixels = sizes[1][0] * sizes[1][1] - sizes[0][0] * sizes[0][1]
+    print("what a pixel of the frame costs, from the driver's usage at 1080p and 4K:")
+    for name, mode, values in (("rtx dlss", "rtx", {"dlssEnable": True}), ("rtx", "rtx", {"dlssEnable": False}), ("raster", "raster", {"dlssEnable": False})):
+        with session() as r:
+            scene(r, wear=False)
+            r.params(values)
+            r.cmd("render.mode", {"mode": mode} | ({"skin": SKIN} if mode == "rtx" else {}))
+            time.sleep(3)
+            usage = []
+            for w, h in sizes:
+                set_size(r, w, h)
+                usage.append(r.cmd("render.budget")["usageBytes"])
+        per_pixel = (usage[1] - usage[0]) / pixels
+        report[name] = {"usage1080p": usage[0], "usage4K": usage[1], "bytesPerPixel": per_pixel}
+        print(f"  {name:10} {per_pixel:6.0f} B/px   ({usage[0] / MB:.0f} MB at 1080p, {usage[1] / MB:.0f} MB at 4K)", flush=True)
+    return report
+
+
+def moving_frames(r, seconds):
+    """Frame times while the view moves, so that it never settles into a finished still: (median, worst) ms."""
+    view = r.cmd("camera.get")
+    start = r.get("/frametimes")
+    since = json.loads(start)["next"]
+    end = time.monotonic() + seconds
+    step = 0
+    while time.monotonic() < end:
+        step += 1
+        nudge = 0.002 * (1 if step % 2 else -1)
+        r.cmd("camera.goto", {"position": [view["position"][0] + nudge, *view["position"][1:]], "target": view["target"], "up": view["up"]})
+        time.sleep(0.1)
+    r.cmd("camera.goto", {"position": view["position"], "target": view["target"], "up": view["up"]})
+    answer = json.loads(r.get(f"/frametimes?since={since}"))
+    times = sorted(answer.get("interval") or [0])
+    gpu = sorted(answer.get("gpu") or [0])
+    return times[len(times) // 2], times[-1], len(times), gpu[len(gpu) // 2]
+
+
+def spill_report(session, rel, wear, app_skin=SKIN):
+    """The same figure and hair on a card with room, then on one that is full when the hair comes, whose buffers
+    and BLASes then land in system memory: what rays pay to read them over the bus."""
+    report = {}
+
+    def measure(r, name):
+        median, worst, frames, gpu = moving_frames(r, 5)
+        led = r.cmd("render.ledger")
+        report[name] = {"medianMs": median, "worstMs": worst, "frames": frames, "gpuMs": gpu, "spilled": led["spilled"], "scene": led["total"]["total"]}
+        print(f"  {name:24} GPU {gpu:7.1f} ms, frame {median:7.1f} ms (worst {worst:7.1f}), scene {led['total']['total'] / MB:6.0f} MB, of it in system memory {led['spilled'] / MB:6.0f} MB", flush=True)
+
+    def view(r, prop):
+        r.cmd("render.mode", {"mode": "rtx", "skin": app_skin})
+        r.params({"dlssEnable": True})
+        r.cmd("camera.goto", {"position": [0, 1.6, 0.9], "target": [0, 1.55, 0], "up": [0, 1, 0]})  # a head and its hair, close
+        time.sleep(3)
+
+    print("the scene's own data in system memory, the view on the hair:")
+    with session() as r:
+        prop = r.load(rel)
+        r.wear(prop, wear)
+        view(r, prop)
+        measure(r, "the card has room")
+    with session() as r:
+        prop = r.load(rel)
+        view(r, prop)
+        b = r.cmd("render.budget")
+        fill = int((b["budgetBytes"] - b["usageBytes"]) / MB + 1024)
+        r.params({"memoryFillMB": fill})
+        time.sleep(4)
+        r.wear(prop, wear)
+        time.sleep(4)
+        measure(r, "the card is full")
+        r.params({"memoryFillMB": 0})
+    return report
+
+
+def limit_report(r, step, over, write):
+    rows = []
+    r.params({"memoryFillWriteMB": write})
+    base, _, _, _ = moving_frames(r, 3)
+    print(f"the limit, {step} MB at a time; a moving view runs at {base:.1f} ms a frame with no fill:")
+    print(f"  {'fill MB':>8} {'usage MB':>9} {'budget MB':>10} {'past MB':>8} {'median ms':>10} {'worst ms':>9} {'frames':>7}")
+    fill = 0
+    try:
+        while True:
+            fill += step
+            r.params({"memoryFillMB": fill})
+            time.sleep(1.5)
+            median, worst, frames, _ = moving_frames(r, 2.5)
+            b = r.cmd("render.budget")
+            rows.append({"fillMB": fill, "usageMB": b["usageBytes"] / MB, "budgetMB": b["budgetBytes"] / MB, "medianMs": median, "worstMs": worst, "frames": frames})
+            past = (b["usageBytes"] - b["budgetBytes"]) / MB
+            print(f"  {fill:8} {b['usageBytes'] / MB:9.0f} {b['budgetBytes'] / MB:10.0f} {past:8.0f} {median:10.1f} {worst:9.1f} {frames:7}", flush=True)
+            if re.search(r"\[memory fill\] block \d+: result -\d+", (WORK / "native.log").read_text(encoding="utf-8", errors="replace")):
+                print("  an allocation failed: the fill stopped there")
+                break
+            if past > over * 1024:
+                print(f"  {over} GB past the budget: far enough")
+                break
+            if median > max(base * 5, 500):
+                print(f"  frames crawl at {median:.0f} ms against {base:.1f}: stopping")
+                break
+    finally:
+        r.params({"memoryFillMB": 0})
+    time.sleep(4)
+    median, worst, _, _ = moving_frames(r, 3)
+    b = r.cmd("render.budget")
+    print(f"  given back: usage {b['usageBytes'] / MB:.0f} MB, {median:.1f} ms a frame (worst {worst:.1f})")
+    return {"baseMs": base, "rows": rows, "afterMs": median, "afterUsageMB": b["usageBytes"] / MB}
+
+
+if __name__ == "__main__":
+    sys.exit(main())
