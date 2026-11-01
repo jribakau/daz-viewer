@@ -5,6 +5,7 @@
   import type { ExportImageSettings } from '../lib/ipc'
   import { exportModel, exportNativeImage, exportSequence, type SequenceKind } from '../lib/actions'
   import { clipTimes, currentClip, type ClipsTopic } from '../lib/sequence'
+  import { reducedQuality } from '../lib/native/quality'
   import { trapFocus } from '../lib/trapFocus'
   import Icon from './ui/Icon.svelte'
 
@@ -74,6 +75,12 @@
   const megapixels = $derived((size.w * size.h) / 1e6)
   const preset = $derived(useViewport ? 'Viewport size' : (PRESETS.find((p) => p.w === width && p.h === height)?.label ?? 'Custom'))
   const tooBig = $derived(size.w > MAX_SIZE || size.h > MAX_SIZE)
+  const reduced = $derived(reducedQuality(native.topics))
+  /** What a render ended with, when it wasn't what it began with: memory ran out while it ran. */
+  function warnIfReducedSince(began: string | undefined) {
+    const now = reducedQuality(native.topics)?.text
+    if (now && now !== began) app.notify(`GPU memory ran short during the render, so it may show less than it should: ${now}`, 'warn', 15000)
+  }
   // the figure or model exported: the selected one, or the only one
   const scene = $derived(native.activeProp)
 
@@ -118,9 +125,11 @@
     label = 'Starting'
     abort = new AbortController()
     const signal = abort.signal
+    const began = reduced?.text
     try {
       const done = await exportSequence({ kind: what, frames: turnFrames, fps: clipFps, width: w, height: h, format: format === 'jpeg' ? 'jpeg' : 'png', signal }, (l) => (label = l))
       if (done) {
+        warnIfReducedSince(began)
         const r = done.result
         const saved = `${r.saved} frame${r.saved === 1 ? '' : 's'} in ${done.dir}`
         if (r.cancelled) app.notify(`Sequence cancelled: ${saved}`, 'warn')
@@ -146,10 +155,12 @@
     label = 'Starting'
     abort = new AbortController()
     const signal = abort.signal
+    const began = reduced?.text
     try {
       const saved = await exportNativeImage({ width: w, height: h, format: format === 'jpeg' ? 'jpeg' : 'png', signal }, (l) => (label = l))
       if (signal.aborted) app.notify('Image export cancelled')
       if (saved) {
+        warnIfReducedSince(began)
         if (saved.converged) app.notify(`Saved ${saved.path} (${w} × ${h})`)
         else app.notify(`Saved ${saved.path} (${w} × ${h}) before the image finished refining`, 'error', 10000)
         app.exportOpen = false
@@ -247,6 +258,7 @@
           </p>
           {#if tooBig}<p class="warn small">The renderer takes at most {MAX_SIZE} pixels per side; the image will be clamped.</p>{/if}
           {#if memory?.over}<p class="warn small">This size needs about {memory.needGB.toFixed(1)} GB more of GPU memory and {memory.freeGB.toFixed(1)} GB is free: the renderer will refuse it. Free memory (a smaller viewport, fewer figures) or pick a smaller size.</p>{/if}
+          {#if reduced}<p class="warn small">To fit GPU memory, this will render with less than the scene has: {reduced.text}. Close what else is using the GPU: textures come back by themselves, and an item when it is put on again.</p>{/if}
 
           {#if running}
             <div class="progress row">

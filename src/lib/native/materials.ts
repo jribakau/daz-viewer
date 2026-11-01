@@ -184,6 +184,8 @@ export interface WornItemInfo {
   collision?: boolean
   /** How skin tight it is, 0 as it was made to 1 on the skin. */
   tight?: number
+  /** What it came in without to fit GPU memory ("half its strands"); empty: all of it. */
+  reduced?: string
 }
 
 export interface WardrobeTopic {

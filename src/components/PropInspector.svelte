@@ -215,7 +215,7 @@
           <button class="ghost icon eye" onclick={() => show(w.id, !w.item.visible)} title={w.item.visible ? 'Hide' : 'Show'} aria-label={w.item.visible ? `Hide ${w.item.label}` : `Show ${w.item.label}`} aria-pressed={!w.item.visible}>
             <Icon name={w.item.visible ? 'eye' : 'eye-off'} size={14} />
           </button>
-          <span class="name" title={w.item.rel || 'From the scene file'}>{w.item.label}<small class="muted">{w.item.kind}</small></span>
+          <span class="name" title={w.item.rel || 'From the scene file'}>{w.item.label}<small class="muted">{w.item.kind}</small>{#if w.item.reduced}<small class="reduced" title="Came in with {w.item.reduced} to fit GPU memory. Free some and put it on again for all of it.">Reduced</small>{/if}</span>
           {#if w.item.cloth?.able}
             {#if w.item.cloth.on && !w.item.cloth.strands}
               {@const cloth = w.item.cloth}
@@ -409,6 +409,10 @@
 
   .worn .name small {
     margin-left: 6px;
+  }
+
+  .worn .name small.reduced {
+    color: var(--accent-text);
   }
 
   .worn .cloth {

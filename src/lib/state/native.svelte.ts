@@ -34,7 +34,7 @@ interface NativeStatus {
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
 
 /** Commands that don't change the image, so they don't wake RTX from refining (params.set: RTX's own). */
-const READS = new Set(['camera.get', 'params.get', 'params.set', 'render.status', 'render.budget', 'scene.state'])
+const READS = new Set(['camera.get', 'params.get', 'params.set', 'render.status', 'render.budget', 'render.hold', 'scene.state'])
 /**
  * Commands that only read, sent at once. The renderer serves requests on a thread pool, so the
  * others go one after another: a later edit (a slider's newer value, the refine switch) must not

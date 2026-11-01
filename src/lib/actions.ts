@@ -422,6 +422,7 @@ export async function exportNativeImage(opts: { width: number; height: number; f
   const path = await save({ title: 'Save image', defaultPath: `${exportBaseName()}-${opts.width}x${opts.height}-${timestamp()}.${ext}`, filters: [{ name: opts.format.toUpperCase(), extensions: [ext] }] })
   if (!path) return null
   const before = { ...native.size }
+  await holdTextures(true)
   try {
     onProgress('Resizing')
     await native.resize(opts.width, opts.height)
@@ -434,8 +435,12 @@ export async function exportNativeImage(opts: { width: number; height: number; f
   } finally {
     // the viewport's size again, unless something else (a window resize) set a size meanwhile
     if (before.width > 0 && native.size.width === opts.width && native.size.height === opts.height) void native.resize(before.width, before.height).catch((e) => console.warn('[export]', e))
+    void holdTextures(false)
   }
 }
+
+/** An export's whole run: textures don't follow GPU memory, so its frames match and its still isn't restarted. */
+const holdTextures = (on: boolean) => native.cmd('render.hold', { on }).catch((e) => console.warn('[export]', e))
 
 /** What an image sequence turns through: the free view orbiting its target, or the current clip. */
 export type SequenceKind = 'turntable' | 'clip'
@@ -466,6 +471,7 @@ export async function exportSequence(
   const playback = sequencePlayback(opts.kind, anim?.playing === true)
   const before = { ...native.size }
   native.sequenceExporting = true
+  await holdTextures(true)
   try {
     onProgress('Resizing')
     await native.resize(opts.width, opts.height)
@@ -504,6 +510,7 @@ export async function exportSequence(
     else await native.cmd('anim.seek', { time: anim?.time ?? 0 }).catch(() => {})
     if (playback.resume) await native.cmd('anim.play').catch(() => {})
     if (before.width > 0 && native.size.width === opts.width && native.size.height === opts.height) void native.resize(before.width, before.height).catch((e) => console.warn('[export]', e))
+    void holdTextures(false)
   }
 }
 

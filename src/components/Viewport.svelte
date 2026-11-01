@@ -14,6 +14,7 @@
   import ViewGizmo from './ViewGizmo.svelte'
   import StatsOverlay from './StatsOverlay.svelte'
   import { shaderBadge } from '../lib/native/shaderWork'
+  import { reducedQuality } from '../lib/native/quality'
   import { lookThrough, setTransformMode, type TransformMode } from '../lib/native/sceneActions'
   import { PROTOCOL } from '../lib/native/props'
   import { watchDisplayScale } from '../lib/displayScale'
@@ -28,6 +29,7 @@
   const cameras = $derived(native.props.filter((p) => p.kind === 'camera'))
   const viewCamera = $derived(native.viewCamera)
   const shaderNote = $derived(shaderBadge(native.shaderWork))
+  const reduced = $derived(reducedQuality(native.topics))
   // the gizmo moves props everywhere but in the Pose, Material and Clothes tabs
   const moving = $derived(gizmoActive())
   const MODES: { id: TransformMode; label: string; key: string }[] = [
@@ -360,6 +362,9 @@
           <span class="pulse"></span>{shaderNote.label}{#if shaderNote.seconds !== null}<span class="count">{shaderNote.seconds} s</span>{/if}
         </span>
       {/if}
+      {#if reduced}
+        <span class="phase reduced" role="status" title="To fit GPU memory: {reduced.text}. Textures come back by themselves when there is room; an item, when it is put on again.">Reduced</span>
+      {/if}
       <!-- a build holds the view: the still isn't refining meanwhile, whatever it was doing before -->
       {#if !shaderNote?.blocking && (native.rtxPhase === 'refining' || native.rtxPhase === 'done')}
         {@const count = native.rtxSamples}
@@ -526,8 +531,13 @@
     transition: width 0.25s linear;
   }
 
-  .phase.done::after {
+  .phase.done::after,
+  .phase.reduced::after {
     display: none;
+  }
+
+  .phase.reduced {
+    color: var(--accent-text);
   }
 
   .count {
