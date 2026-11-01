@@ -217,9 +217,9 @@ Listed, not started.
 
 ## Where this was checked
 
-- **Our fork:** `src/renderer_pathtracer.cpp` (`compileShader`, `makeVariantKey`,
+- **Our fork:** `src/renderer_pathtracer_shaders.cpp` (`compileShader`, `makeVariantKey`,
   `isEmbeddedDlssVariant`, `isEmbeddedBaseVariant`, `spirvCacheKey`, `loadCachedSpirv`,
-  `prepareFrame`, `startPipelineWarm`), `src/renderer_pathtracer.hpp` (`VariantKey`),
+  `startPipelineWarm`), `src/renderer_pathtracer.cpp` (`prepareFrame`), `src/renderer_pathtracer.hpp` (`VariantKey`),
   `src/scene_shader_macros.cpp`, `src/scene_feature_detection.cpp`, `src/resources.hpp`,
   `src/main.cpp`, `src/utils.hpp` (`getShaderDirs`), `CMakeLists.txt`, the shaders named above;
   `dumpbin /dependents` on `_bin/Release/vk_gltf_renderer.exe`.
