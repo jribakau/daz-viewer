@@ -467,14 +467,12 @@ first trial after a long still 260 ms (see the entry below).
 From the 2026-10-24 review. Each of these removes a class of bugs or maintainer time rather than
 frame time.
 
-- **Renderer fork cut down, step 3: delete the CPU glTF scene** — L. Paused 2026-10-31 at a checkpoint.
-  Done: `--scenefile` imports into the retained scene, and what the live path borrowed (meshopt,
-  deform pipelines, sampled images, image prefetch) has moved out, so nothing loads the old scene.
-  Left: record reference values for `test_retained_import` and `test_retained_animation` while the old
-  scene can still vouch for them; delete `src/gltf_scene*`, `gltf_compact_scene` and the old branches of
-  `renderer.cpp`, about 20 test files with them, moving the tests that cover live code (the merger's in
-  `test_index_remapping_basic`). Then split `renderer.cpp`, `fv_host.cpp`, `renderer_pathtracer.cpp`
-  and `test_materials.cpp`.
+- **Renderer fork cut down: split the big files and clear what's left** — M. Under way 2026-11-01.
+  `renderer.cpp` (3.9k lines), `renderer_pathtracer.cpp` (3.2k) and `test_materials.cpp` (5.1k), each
+  its own commit with no behaviour change. Dead with the ImGui UI and the old scene but still compiled:
+  the ImGui parts of `gizmo_transform_vk.cpp`, `camera_controls::update` and the anchor pick chain,
+  `ImGui::IsAnyItemActive` in `onRender`, `AnimationControl::deltaTime`'s ImGui IO, `renderPassCount`,
+  `nvgpu_monitor` in CMake.
 
 - **Port what 10f2de0 is worth having** — S–M. *Checked 2026-10-27:* the only NVIDIA commit the
   fork lacks ([upstream-10f2de0.md](upstream-10f2de0.md)). The renderer is no longer merged from
@@ -499,6 +497,7 @@ still in use are kept.
 
 | Item | What changed | Measured |
 |---|---|---|
+| Renderer fork cut down, step 3: the CPU glTF scene | `nvvkgltf::Scene`, `SceneVk`, `SceneRtx`, their animation, transform and OMM compute paths, the editor, validator and compact model are deleted; the retained scene is the only scene and `--scenefile` goes through the importer. Gone with it, none of it reachable from the app: `--savefile`, the `tlasPolicy` parameter, MCP `vk_gltf_scene_info`, a file's authored OMI sky on load, `KHR_animation_pointer` and glTF 2.1 external assets on load | 32k lines fewer in code and tests, 1.5k in docs; fork `src` 85k to 64k. Tests 1023 to 847 (+ 49 + 7 + 1, 59 BSDF): the 21 test files that held the old scene went, with digests recorded in `tests/golden/` while parity with it still passed, and a meshopt test added first. Against a build from before the cut, on Addy Florence with OOT Curly Mid Part: `.glb` frame identical, figure frames within sampling noise, stills 1090/1156 and 1027/854 ms against 1094/1099, figure load 3.4 and 2.7 s against 2.2–3.0 (17 s on the first run after shader files changed, a recompile) |
 | Renderer fork cut down, steps 1 and 2 | Upstream is no longer merged, so unused code is deleted rather than compiled out: the Agentic bridge, KHR_interactivity and the hover picker, the benchmark controller with its scripted sequences, every ImGui panel with menus and undo, the standalone window and the user guide. A `.glb` carrying the extension still loads and ignores it. `--headless` is still accepted. The old CPU glTF scene is untouched (step 3) | 32.4k lines fewer in code and tests; fork `src` 111k to 85k. Tests as before (1022 + 49 + 7 + 1, 59 BSDF). Against a build from before the cut, on Addy Florence with OOT Curly Mid Part: `.glb` frame identical, figure frames within sampling noise, stills 1033/888 ms against 1094/1099 |
 | A BLAS built again when its mesh changes shape far | `Residency::syncVertices` samples 512 vertices: on average over 2% of the mesh's size from the shape the BLAS was built for, with what they did together taken out, and its next refit is a build (`reshapedFar`). A drape falling, Cloth off and a large dial all reach it; a pose does not, as it moves the skin pass's output | 64 spp still, Addy Florence, same camera: Toyen Long Hair draped 27.3 s refit, 2.3 s now (2.4 s undraped); FE Elegant Wave 16.1 s to 2.3 s. The build is one frame of about 0.45 s |
 | Styled hair under gravity | Every hair but one left standing out is a style (`DforceData::strandStyled`): each span leans back towards its authored direction every step, so it droops and keeps its curls instead of hanging straight across the face, and Volume means closer to the style. A drape also comes off when its item stops simulating (`Dforce::dropStale`), which it never did alone. *Not verified:* the look in a render, only strand plots | OOT Curly Mid Part on Addy Florence, 15,223 guides, 40 ms: tips move 2.5 cm at Volume 0, 1.2 at 0.5, 0.75 at 1 |
