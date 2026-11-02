@@ -7,7 +7,7 @@ import { LIGHT_SWATCHES, type Swatch } from './color'
 import type { MaterialItem, MaterialValues } from './native/materials'
 
 export type ValueSection = 'surface' | 'highlights' | 'opacity' | 'glow'
-export type ValueKey = 'color' | 'roughness' | 'metalness' | 'normalStrength' | 'bumpStrength' | 'microDetail' | 'specular' | 'clearcoat' | 'clearcoatRoughness' | 'sheenColor' | 'sheenRoughness' | 'opacity' | 'alphaMode' | 'doubleSided' | 'emissive' | 'emissiveIntensity'
+export type ValueKey = 'color' | 'roughness' | 'metalness' | 'normalStrength' | 'bumpStrength' | 'microDetail' | 'sweat' | 'specular' | 'clearcoat' | 'clearcoatRoughness' | 'sheenColor' | 'sheenRoughness' | 'opacity' | 'alphaMode' | 'doubleSided' | 'emissive' | 'emissiveIntensity'
 
 interface Common {
   key: ValueKey
@@ -71,6 +71,14 @@ export const SURFACE_VALUES: ValueDef[] = [
     max: 2,
     shows: (i) => present(i.values.microDetail),
     title: () => "Fine creases and pores that break up the skin's highlights. A still shows them, not the moving view, and Keep detail above 0 lets them past the denoiser",
+  },
+  {
+    key: 'sweat',
+    section: 'surface',
+    control: 'slider',
+    label: 'Sweat',
+    shows: (i) => present(i.values.sweat),
+    title: () => 'A film of sweat that grows from the forehead, spine and underarms as this rises. Beads of it show in a still, not the moving view. Set it on All surfaces so the body matches',
   },
 
   {

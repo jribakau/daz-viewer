@@ -44,6 +44,14 @@ pub const SKIN_MICRO_REL: &str = "/Runtime/Textures/FigureViewer/Skin/v1/micro-h
 /// The micro-relief's side, in pixels: 25 microns a texel, so a crease is two or three texels wide.
 pub const SKIN_MICRO_SIZE: u32 = 1024;
 
+/// Sweat's tile (figure/materials/procedural.hpp, which names these by rel): the beads' height, baked
+/// to a normal map, and what the shader reads per bead and for the film. One tile is 51.2 mm on the skin.
+pub const SWEAT_HEIGHT_REL: &str = "/Runtime/Textures/FigureViewer/Sweat/v3/drops-height.png";
+pub const SWEAT_COVER_REL: &str = "/Runtime/Textures/FigureViewer/Sweat/v3/drops-cover.png";
+
+/// The sweat tile's side, in pixels: 50 microns a texel, so the smallest bead is about 8 across.
+pub const SWEAT_SIZE: u32 = 1024;
+
 /// The three files of a fabric.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Map {
@@ -114,6 +122,20 @@ pub fn ensure(library: &Path) -> Result<usize, String> {
         }
         write_new(&micro, &png(skin_micro().into())).map_err(|e| format!("{}: {e}", micro.display()))?;
         written += 1;
+    }
+    let sweat_height = library.join(SWEAT_HEIGHT_REL.trim_start_matches('/'));
+    let sweat_cover = library.join(SWEAT_COVER_REL.trim_start_matches('/'));
+    if !sweat_height.is_file() || !sweat_cover.is_file() {
+        if let Some(parent) = sweat_height.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        }
+        let (height, cover) = sweat_tile();
+        for (path, bytes) in [(&sweat_height, png(height.into())), (&sweat_cover, png(cover.into()))] {
+            if !path.is_file() {
+                write_new(path, &bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+                written += 1;
+            }
+        }
     }
     Ok(written)
 }
@@ -193,6 +215,99 @@ fn to_srgb(lin: f32) -> u8 {
     let l = lin.clamp(0.0, 1.0);
     let s = if l <= 0.0031308 { l * 12.92 } else { 1.055 * l.powf(1.0 / 2.4) - 0.055 };
     (s * 255.0).round() as u8
+}
+
+// ------------------------------------------------------------------ sweat
+
+/// One size of bead: a jittered grid of cells across the tile, one bead a cell, its radius a fraction
+/// of the tile, and how early that size shows as the skin gets wetter.
+struct BeadSize {
+    cells: u32,
+    radius: (f32, f32),
+    early: (f32, f32),
+    seed: u32,
+}
+
+/// Sweat starts as fine beads at the pores, which grow and run together: the small show first, the
+/// large last, and there are many more small than large (each size about a ninth as many as the one
+/// below it). Diameters, of a tile 51.2 mm across: 0.3-0.6 mm, 0.6-1.2 mm and 1.2-2.2 mm. A cell's
+/// bead stays inside it with its neighbours' reach, so a bead is whole on the lattice.
+const BEADS: [BeadSize; 3] = [
+    BeadSize { cells: 56, radius: (0.00293, 0.00586), early: (0.55, 1.0), seed: 101 },
+    BeadSize { cells: 24, radius: (0.00586, 0.0117), early: (0.25, 0.6), seed: 211 },
+    BeadSize { cells: 9, radius: (0.0117, 0.0215), early: (0.06, 0.3), seed: 307 },
+];
+
+/// A bead is a spherical cap meeting the skin at this angle, so its highlight is a point and a rim, not
+/// a lit disc: flat on top, steep at the edge.
+const BEAD_CONTACT: f32 = std::f32::consts::FRAC_PI_3;
+
+/// A cap's height over its footprint's radius, at `s` of the way out (0 the middle, 1 the edge).
+fn bead_profile(s: f32) -> f32 {
+    let (sin, cos) = BEAD_CONTACT.sin_cos();
+    (((1.0 - (s * sin).powi(2)).max(0.0)).sqrt() - cos) / sin
+}
+
+/// At (u, v): the height as a fraction of the tile, and how early the bead there shows (0 off every
+/// bead). A larger bead lies over what it covers; every lookup wraps, so the tile repeats.
+fn sweat_beads_at(u: f32, v: f32) -> (f32, f32) {
+    let (mut height, mut early) = (0.0f32, 0.0f32);
+    for size in &BEADS {
+        let n = size.cells;
+        let (x, y) = (u * n as f32, v * n as f32);
+        let (cx, cy) = (x.floor() as i64, y.floor() as i64);
+        for dy in -1..=1 {
+            for dx in -1..=1 {
+                let (gx, gy) = (cx + dx, cy + dy);
+                let id = (wrap(gx, n), wrap(gy, n));
+                let at_x = gx as f32 + 0.1 + 0.8 * rand(id.0, id.1, size.seed);
+                let at_y = gy as f32 + 0.1 + 0.8 * rand(id.0, id.1, size.seed ^ 0x2c1b_3c6d);
+                let radius = size.radius.0 + (size.radius.1 - size.radius.0) * rand(id.0, id.1, size.seed ^ 0x51ed_270b);
+                let d = ((x - at_x).powi(2) + (y - at_y).powi(2)).sqrt() / n as f32;
+                if d >= radius {
+                    continue;
+                }
+                let h = radius * bead_profile(d / radius);
+                if h > height {
+                    height = h;
+                    early = size.early.0 + (size.early.1 - size.early.0) * rand(id.0, id.1, size.seed ^ 0x6a09_e667);
+                }
+            }
+        }
+    }
+    (height, early)
+}
+
+/// The tile's two images. The height map is a grey of the height over the largest bead's rise, what
+/// figure/materials/procedural.hpp's kSweatRelief is the full range of. The cover map's red is each
+/// bead's `early`, so it shows once the skin is wet enough for it; green and blue are unused. (v1 had a
+/// patchiness for the film in green, which read as blotches; v2 had paraboloid beads up to 3 mm, which
+/// looked too big on a face and lit like discs.)
+pub fn sweat_tile() -> (GrayImage, RgbImage) {
+    let n = SWEAT_SIZE as usize;
+    let top = bead_profile(0.0) * BEADS[2].radius.1;
+    let rows: Vec<(Vec<u8>, Vec<u8>)> = (0..n)
+        .into_par_iter()
+        .map(|y| {
+            let mut height = vec![0u8; n];
+            let mut cover = vec![0u8; n * 3];
+            for x in 0..n {
+                // 2 x 2 samples a pixel, so a bead's edge doesn't alias
+                let (mut h, mut early) = (0.0, 0.0f32);
+                for (sx, sy) in [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)] {
+                    let (bead, e) = sweat_beads_at((x as f32 + sx) / SWEAT_SIZE as f32, (y as f32 + sy) / SWEAT_SIZE as f32);
+                    h += bead * 0.25;
+                    early = early.max(e);
+                }
+                height[x] = ((h / top).clamp(0.0, 1.0) * 255.0).round() as u8;
+                cover[x * 3] = (early * 255.0).round() as u8;
+            }
+            (height, cover)
+        })
+        .collect();
+    let height = rows.iter().flat_map(|r| r.0.iter().copied()).collect();
+    let cover: Vec<u8> = rows.iter().flat_map(|r| r.1.iter().copied()).collect();
+    (GrayImage::from_raw(SWEAT_SIZE, SWEAT_SIZE, height).expect("a full tile"), RgbImage::from_raw(SWEAT_SIZE, SWEAT_SIZE, cover).expect("a full tile"))
 }
 
 // ------------------------------------------------------------------ the fabrics
@@ -626,6 +741,54 @@ mod tests {
         assert_seamless("skin micro", img.as_raw(), SKIN_MICRO_SIZE as usize, SKIN_MICRO_SIZE as usize, 1);
     }
 
+    /// figure/materials/procedural.hpp's kSweatRelief: the tallest bead's height, as a fraction of the tile.
+    #[test]
+    fn the_sweat_relief_is_the_tallest_bead() {
+        let top = bead_profile(0.0) as f64 * BEADS[2].radius.1 as f64;
+        assert!((top - 0.0124).abs() < 0.0002, "tallest bead {top:.4} of the tile");
+        // a cap: steep at its edge, flat on top
+        assert!(bead_profile(0.95) < 0.25 * bead_profile(0.0) && bead_profile(0.3) > 0.9 * bead_profile(0.0));
+    }
+
+    #[test]
+    fn the_sweat_beads_tile() {
+        for y in (0..SWEAT_SIZE).step_by(7) {
+            for x in (0..SWEAT_SIZE).step_by(11) {
+                let (u, v) = ((x as f32 + 0.25) / SWEAT_SIZE as f32, (y as f32 + 0.75) / SWEAT_SIZE as f32);
+                let here = sweat_beads_at(u, v);
+                for (du, dv) in [(1.0, 0.0), (0.0, 1.0), (-1.0, -1.0)] {
+                    let there = sweat_beads_at(u + du, v + dv);
+                    assert!((here.0 - there.0).abs() < 1e-3 && (here.1 - there.1).abs() < 1e-3, "({u}, {v}) moved {du}, {dv}: {here:?} vs {there:?}");
+                }
+            }
+        }
+    }
+
+    /// What the shader counts on: red 0 between beads, so dry skin stays dry at full reach; the small
+    /// beads ahead of the large; bare skin between them; and height only where a bead shows.
+    #[test]
+    fn the_sweat_tile_holds_what_the_shader_reads() {
+        let (height, cover) = sweat_tile();
+        assert_seamless("sweat cover", cover.as_raw(), SWEAT_SIZE as usize, SWEAT_SIZE as usize, 3);
+        let (mut beads, mut mismatched, mut early_sum, mut early_large, mut large) = (0u64, 0u64, 0f64, 0f64, 0u64);
+        for (h, c) in height.pixels().zip(cover.pixels()) {
+            if c[0] > 0 {
+                beads += 1;
+                early_sum += c[0] as f64;
+                if h[0] > 128 {
+                    early_large += c[0] as f64;
+                    large += 1;
+                }
+            }
+            mismatched += (h[0] > 2 && c[0] == 0) as u64;
+        }
+        let share = beads as f64 / (SWEAT_SIZE as f64 * SWEAT_SIZE as f64);
+        assert!((0.3..0.6).contains(&share), "beads cover {share:.3} of the tile");
+        assert_eq!(mismatched, 0, "height with nothing to say when it shows");
+        assert!(large > 0, "no bead reaches half the relief");
+        assert!(early_large / (large as f64) < early_sum / beads as f64, "the tall beads show after the rest");
+    }
+
     /// The pattern a tile over is the same pattern: what makes the edges continue each other.
     #[test]
     fn every_pattern_repeats_one_tile_over() {
@@ -695,13 +858,19 @@ mod tests {
         let base = std::env::temp_dir().join(format!("fv fabrics {}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         let (a, b) = (base.join("a"), base.join("b"));
-        assert_eq!(ensure(&a).unwrap(), KEYS.len() * 3 + 1);
+        assert_eq!(ensure(&a).unwrap(), KEYS.len() * 3 + 3);
         assert!(a.join(SKIN_MICRO_REL.trim_start_matches('/')).is_file());
+        assert!(a.join(SWEAT_HEIGHT_REL.trim_start_matches('/')).is_file());
+        assert!(a.join(SWEAT_COVER_REL.trim_start_matches('/')).is_file());
         assert_eq!(ensure(&a).unwrap(), 0, "nothing missing the second time");
         let gone = a.join(rel("satin", Map::Rough).trim_start_matches('/'));
         fs::remove_file(&gone).unwrap();
         assert_eq!(ensure(&a).unwrap(), 1, "only the missing file");
-        assert_eq!(ensure(&b).unwrap(), KEYS.len() * 3 + 1);
+        assert_eq!(ensure(&b).unwrap(), KEYS.len() * 3 + 3);
+        for path in [SWEAT_HEIGHT_REL, SWEAT_COVER_REL] {
+            let (fa, fb) = (a.join(path.trim_start_matches('/')), b.join(path.trim_start_matches('/')));
+            assert_eq!(fs::read(&fa).unwrap(), fs::read(&fb).unwrap(), "{path} differs between two runs");
+        }
         for key in KEYS {
             for map in Map::ALL {
                 let path = rel(key, map);

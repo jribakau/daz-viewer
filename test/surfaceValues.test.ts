@@ -30,6 +30,12 @@ describe('which rows a surface shows', () => {
     expect(keysOf([surface()], 'glow')).toEqual(['emissive'])
   })
 
+  it('sweat shows only where the renderer says the surface can take it', () => {
+    expect(keysOf([surface({ kind: 'skin' }, { sweat: 0 })], 'surface')).toContain('sweat')
+    expect(keysOf([surface({}, { sweat: null as never })], 'surface')).not.toContain('sweat')
+    expect(keysOf([surface()], 'surface')).not.toContain('sweat')
+  })
+
   it('a relief strength shows only where the surface has that map', () => {
     expect(keysOf([surface({}, { normalStrength: 1 })], 'surface')).toContain('normalStrength')
     expect(keysOf([surface({}, { bumpStrength: null as never })], 'surface')).not.toContain('bumpStrength')

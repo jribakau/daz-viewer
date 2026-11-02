@@ -14,6 +14,8 @@ export interface MaterialValues {
   bumpStrength?: number
   /** Skin's micro-relief: its strength, where the surface has it (RTX's walked skin). */
   microDetail?: number
+  /** A sweat layer's amount, 0..1, where the surface can take one (a figure's skin). */
+  sweat?: number
   specular: number
   clearcoat: number
   clearcoatRoughness: number
