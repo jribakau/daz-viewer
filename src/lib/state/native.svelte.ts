@@ -383,7 +383,7 @@ class NativeClient {
   private async restoreView() {
     const v = app.settings.view
     const c = app.settings.camera
-    await this.cmd('view.set', { display: v.display, grid: v.grid, helpers: v.helpers, transform: app.transformMode })
+    await this.cmd('view.set', { display: v.display, grid: v.grid, helpers: v.helpers, select: v.select, transform: app.transformMode })
     // the free view's lens: through a camera, camera.set would give it to the camera
     if (!this.viewCamera)
       await this.cmd('camera.set', { focalLength: c.focalLength, dof: c.dof, fStop: c.fStop, focusMode: c.focusMode, focusDistance: c.focusDistance, blades: c.blades, bladeRotation: c.bladeRotation })

@@ -107,6 +107,7 @@ export const COMMANDS: readonly Command[] = [
   ...DISPLAYS.map(([mode, label]): Command => ({ id: `display.${mode}`, group: 'Display', label: `${label} display`, keywords: 'shading mode', run: display(mode) })),
   { id: 'display.grid', group: 'Display', label: 'Show or hide the grid', icon: 'grid', keys: ['G'], keywords: 'floor toggle', run: () => app.setView({ grid: !app.settings.view.grid }) },
   { id: 'display.helpers', group: 'Display', label: 'Show or hide camera and light markers', keywords: 'helpers toggle', run: () => app.setView({ helpers: !app.settings.view.helpers }) },
+  { id: 'display.select', group: 'Display', label: 'Turn click to select on or off', keywords: 'pick selection viewport toggle', run: () => app.setView({ select: !app.settings.view.select }) },
   { id: 'display.gizmo', group: 'Display', label: 'Show or hide the axis gizmo', keywords: 'toggle orientation', run: () => app.setView({ gizmo: !app.settings.view.gizmo }) },
   { id: 'display.stats', group: 'Display', label: 'Show or hide performance stats', keywords: 'fps gpu toggle', run: () => app.setView({ stats: !app.settings.view.stats }) },
 

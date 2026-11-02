@@ -170,6 +170,8 @@ class AppState {
     // only what the renderer draws: a command restarts an RTX still, and stats, the axis gizmo or the
     // frame are the app's own (the frame sends its own, Viewport)
     if (drawn(v) !== before) void native.cmd('view.set', { display: v.display, grid: v.grid, helpers: v.helpers }).catch((e) => console.warn('[view]', e))
+    // what a click does changes nothing on screen: it leaves a settled still refining
+    if (v.select !== was.select) void native.cmd('view.set', { select: v.select }, { touch: false }).catch((e) => console.warn('[view]', e))
   }
 
   /** The lens of the view in use: the camera prop's the viewport looks through, else the free view's. */

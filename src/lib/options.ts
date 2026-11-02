@@ -81,6 +81,8 @@ export interface ViewOptions {
   gizmo: boolean
   /** Line markers for the props without a mesh: camera frustums, lights. */
   helpers: boolean
+  /** A click in the viewport selects what it hits; off, it leaves the selection as it is. */
+  select: boolean
   /** Frame rate, CPU and GPU time, input latency and GPU memory over the viewport (UI only). */
   stats: boolean
   /** Those stats' table of CPU and GPU time per renderer function (UI only). */
@@ -94,6 +96,7 @@ export const defaultView: ViewOptions = {
   grid: false,
   gizmo: true,
   helpers: true,
+  select: true,
   stats: false,
   statsFunctions: false,
   frame: { ...defaultFrame },
