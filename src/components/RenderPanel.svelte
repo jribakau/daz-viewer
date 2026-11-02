@@ -226,7 +226,7 @@
     {/if}
   {/if}
   <SelectField label="DLSS mode" title="DLSS Ray Reconstruction's mode while the view moves: the share of the view's resolution it traces before upscaling" value={S.rtxDlssQuality} options={DLSS_QUALITY} onchange={(v) => rtxSet({ rtxDlssQuality: +v })} />
-  <SelectField label="DLSS preset" title="Ray Reconstruction network. The transformer presets resolve hair, pores and specular detail better than the default network" value={S.rtxDlssPreset} options={DLSS_PRESET} onchange={(v) => rtxSet({ rtxDlssPreset: +v })} />
+  <SelectField label="DLSS preset" title="Ray Reconstruction network. F is DLSS 4.5's model, the newest and the SDK's own default; E and D are the older transformer models, lighter on the GPU" value={S.rtxDlssPreset} options={DLSS_PRESET} onchange={(v) => rtxSet({ rtxDlssPreset: +v })} />
   <SelectField
     label="Skin"
     title="Measured: once the view is still, light random-walks under the skin as it does in measured human skin, coloured by the skin map, so pores soften and shadow edges, ears and fingers glow red (the moving view uses the surface model; the Material tab's Scatter distance tunes it). Volume: the same walk with the figure's own Iray scattering and absorption, much denser. Surface: the translucent share scattered at the surface, in both views"

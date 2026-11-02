@@ -110,7 +110,7 @@ export const defaultSettings: Settings = {
   rtxDenoise: true,
   rtxDenoiseBlend: 0.4,
   rtxDlssQuality: 1,
-  rtxDlssPreset: 2,
+  rtxDlssPreset: 3,
   rtxMaxPixels: 8.3,
   rtxSkinMode: 'measured',
   hdri: null,
