@@ -16,6 +16,17 @@ Svelte 5: the panels talk to the renderer over loopback HTTP and show its frames
 [native/README.md](native/README.md) describes how the app drives it;
 [docs/improvements.md](docs/improvements.md) is the backlog.
 
+## Screenshots
+
+![Leyla 9 in a photo studio, path traced, with the Light tab's presets and HDRI](docs/screenshots/light.png)
+
+| | |
+|---|---|
+| ![The Wardrobe tab on Lena's curls: colour presets, gravity and volume](docs/screenshots/wardrobe.png) | ![The Material tab: eyes, skin, makeup and tattoos](docs/screenshots/material.png) |
+| **Wardrobe**: what the figure has on, each item's colour, fit and surfaces | **Material**: the body's eyes, skin, makeup, brows and lashes |
+| ![The Camera tab looking through a 200 mm camera at f/1.2 in a Santorini street](docs/screenshots/camera.png) | ![The Library on hair for Genesis 9](docs/screenshots/library.png) |
+| **Camera**: the lens, depth of field, exposure and image of the camera looked through | **Library**: installed products by category, filtered to what fits the figure |
+
 ## Run it
 
 ```
