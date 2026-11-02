@@ -13,8 +13,6 @@ import {
   newScene,
   nextCamera,
   removeSelected,
-  renderMode,
-  setRenderMode,
   setTransformMode,
 } from './native/sceneActions'
 import { redo, undo, undoHistory } from './undo/history.svelte'
@@ -26,7 +24,7 @@ import { formatBinding, matches, parseBinding, type Binding } from './ui/keys'
 export interface Command {
   id: string
   label: string
-  group: 'File' | 'Edit' | 'Add' | 'View' | 'Display' | 'Render' | 'Panels' | 'Help'
+  group: 'File' | 'Edit' | 'Add' | 'View' | 'Display' | 'Panels' | 'Help'
   icon?: IconName
   /** Its shortcuts, as `keys.ts` reads them; the first is the one menus show. */
   keys?: string[]
@@ -111,11 +109,6 @@ export const COMMANDS: readonly Command[] = [
   { id: 'display.select', group: 'Display', label: 'Turn click to select on or off', keywords: 'pick selection viewport toggle', run: () => app.setView({ select: !app.settings.view.select }) },
   { id: 'display.gizmo', group: 'Display', label: 'Show or hide the axis gizmo', keywords: 'toggle orientation', run: () => app.setView({ gizmo: !app.settings.view.gizmo }) },
   { id: 'display.stats', group: 'Display', label: 'Show or hide performance stats', keywords: 'fps gpu toggle', run: () => app.setView({ stats: !app.settings.view.stats }) },
-
-  // ---- Render
-  { id: 'render.toggle', group: 'Render', label: 'Switch between Real-time and RTX', keys: ['R'], keywords: 'path tracer raster mode', enabled: hasRenderer, run: () => setRenderMode(renderMode() === 'rtx' ? 'raster' : 'rtx') },
-  { id: 'render.raster', group: 'Render', label: 'Real-time', icon: 'bolt', keywords: 'raster preview mode', enabled: hasRenderer, run: () => setRenderMode('raster') },
-  { id: 'render.rtx', group: 'Render', label: 'RTX', icon: 'sparkles', keywords: 'path tracer dlss mode', enabled: hasRenderer, run: () => setRenderMode('rtx') },
 
   // ---- Panels
   ...TABS.map((t): Command => ({ id: `panel.${t.id}`, group: 'Panels', label: `${t.label} tab`, icon: t.icon, keywords: `go to panel ${t.title}`, enabled: () => tabAvailable(t.id), run: () => selectTab(t.id) })),

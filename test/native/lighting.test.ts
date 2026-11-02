@@ -38,10 +38,7 @@ describe('native lighting mapping', () => {
   }
   const raster: RasterOptions = {
     ...defaultRaster,
-    shadows: false,
     ground: 'catcher',
-    shadowSize: 2048,
-    contactHardening: false,
     toneMap: 'agx',
     exposure: 1.3,
     whiteBalance: 4200,
@@ -114,10 +111,7 @@ describe('native lighting mapping', () => {
     expect(s.light).not.toHaveProperty('envName')
     expect(s.light.envRotation).toBe(-75)
     expect(s.raster).toEqual({
-      shadows: false,
       ground: 'catcher',
-      shadowSize: 2048,
-      contactHardening: false,
       toneMap: 'agx',
       exposure: 1.3,
       exposureMode: 'simple',

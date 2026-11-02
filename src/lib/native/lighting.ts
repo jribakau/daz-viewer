@@ -186,10 +186,7 @@ export function savedLighting(L: LightingState, R: RasterOptions): SavedLighting
   return {
     light,
     raster: {
-      shadows: R.shadows,
       ground: R.ground,
-      shadowSize: R.shadowSize,
-      contactHardening: R.contactHardening,
       toneMap: R.toneMap,
       exposure: R.exposure,
       exposureMode: R.exposureMode,

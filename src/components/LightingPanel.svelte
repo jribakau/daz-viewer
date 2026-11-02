@@ -100,13 +100,6 @@
     { id: 'blurred', label: 'Blurred', title: 'The environment out of focus, as behind a portrait' },
     { id: 'color', label: 'Colour', title: 'One colour; the light still comes from the environment' },
   ] as const
-  // the Real-time view's shadow map; RTX traces the sun's shadows
-  const SHADOW_SIZES = [
-    { value: 1024, label: 'Low (1K)' },
-    { value: 2048, label: 'Medium (2K)' },
-    { value: 4096, label: 'High (4K)' },
-    { value: 8192, label: 'Ultra (8K)' },
-  ]
   const GROUNDS: { id: RasterOptions['ground']; label: string; title: string }[] = [
     { id: 'floor', label: 'Floor', title: 'A grey floor (20%, as average ground) that fades out round the figures, and bounces light up' },
     { id: 'catcher', label: 'Shadows only', title: 'Only the shadows on the background, as a photo composite has them' },
@@ -289,22 +282,6 @@
       title={sky ? SKY_SETS : "How wide the light is, seen from the figure, which sets how soft its shadows are: the real sun is 0.53°, a softbox at arm's length 20–30°"}
       oninput={(t) => app.setLighting({ sunShadowSoftness: trackSoftness(t) })}
     />
-    <Switch label="Shadows" title="The sun's shadows, in Real-time and RTX" checked={app.raster.shadows} onchange={(on) => app.setRaster({ shadows: on })} />
-    {#if app.raster.shadows}
-      <SelectField
-        label="Real-time shadows"
-        title="The sun's shadow map in the Real-time view. Larger is sharper and uses more GPU memory. RTX traces the shadows, whatever this is"
-        value={app.raster.shadowSize}
-        options={SHADOW_SIZES}
-        onchange={(v) => app.setRaster({ shadowSize: +v })}
-      />
-      <Switch
-        label="Contact hardening"
-        title="In the Real-time view, shadows sharpen where they touch what casts them and soften with distance, as RTX has them"
-        checked={app.raster.contactHardening}
-        onchange={(on) => app.setRaster({ contactHardening: on })}
-      />
-    {/if}
     {#if sky}<p class="hint">The sky sets the sun's colour and size: the atmosphere's, warmer and dimmer as it sets.</p>{/if}
     {#if hdrSun}<p class="hint">The HDR has a sun of its own, so this one is a second. Off, the light is the picture's alone; on, aim it at the HDR's (the dashed ring) where the picture's sun is clipped.</p>{/if}
   {:else if sky}

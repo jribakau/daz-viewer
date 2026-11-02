@@ -72,7 +72,6 @@
 
   const sections = $derived((stats?.profile?.sections ?? []).filter((s) => s.level <= 3))
   const frame = $derived(sections.find((s) => s.level === 0))
-  const mode = $derived((native.topics.render as { mode?: string } | undefined)?.mode === 'rtx' ? 'RTX' : 'Real-time')
   const triangles = $derived(native.props.reduce((n, p) => n + (p.stats?.triangles ?? 0), 0))
   const ms = (v: number) => (v >= 10 ? v.toFixed(1) : v.toFixed(2))
   const gb = (mb: number) => (mb / 1024).toFixed(1)
@@ -81,7 +80,7 @@
 {#if stats}
   <div class="stats" aria-label="Performance stats">
     <div>
-      {mode}{#if native.rtxPhase === 'preparing'} · preparing textures{:else if native.rtxPhase === 'refining'} · refining{:else if native.rtxPhase === 'done'} · refined{/if}
+      RTX{#if native.rtxPhase === 'preparing'} · preparing textures{:else if native.rtxPhase === 'refining'} · refining{:else if native.rtxPhase === 'done'} · refined{/if}
       · {stats.idle ? 'idle' : `${shownFps.toFixed(0)} fps`}{#if droppedFps >= 0.5} ({droppedFps.toFixed(0)} dropped/s){/if}
       · {present ? present.width : stats.width}×{present ? present.height : stats.height}{#if triangles} · {triangles.toLocaleString()} tris{/if}
     </div>

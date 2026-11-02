@@ -8,11 +8,8 @@ import { native } from './native.svelte'
 import { savedLighting, type TopicValues } from '../native/lighting'
 import { followElevation } from '../sunPath'
 
-/** The Render tab's options the renderer takes, in `lighting.set`. */
+/** The ground and camera options the renderer takes, in `lighting.set`. */
 const LIGHTING_RASTER: (keyof RasterOptions)[] = [
-  'shadows',
-  'shadowSize',
-  'contactHardening',
   'ground',
   'toneMap',
   'exposure',

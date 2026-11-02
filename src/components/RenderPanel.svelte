@@ -1,7 +1,7 @@
 <script lang="ts">
   // The Render tab: how well the renderer draws, and what that costs. RTX's quality, the detail a
-  // model loads at, and the GPU memory the scene holds. How the sun's shadows draw in Real-time is
-  // with the sun (Light tab); where the library and the caches are is in Preferences.
+  // model loads at, and the GPU memory the scene holds. Where the library and the caches are is in
+  // Preferences.
   import { app } from '../lib/state/app.svelte'
   import { native } from '../lib/state/native.svelte'
   import Slider from './Slider.svelte'
@@ -13,7 +13,6 @@
 
   const S = $derived(app.settings)
   const memory = $derived(gpuMemoryBar(native.topics))
-  const rtxOn = $derived((native.topics.render as { mode?: string } | undefined)?.mode === 'rtx')
 
   /** A setting the renderer loads with: it takes it for the next load. */
   function loadSetting(patch: Partial<Settings>) {
@@ -25,7 +24,7 @@
     app.updateSettings(patch)
     native.rtx.applySettings()
     // the skin model changes materials: the renderer lowers them again
-    if (patch.rtxSkinMode !== undefined && rtxOn) native.setMode('rtx').catch(() => {})
+    if (patch.rtxSkinMode !== undefined && native.base) native.setSkin().catch(() => {})
   }
 
   // choices rather than sliders: a long linear slider is too easy to drop to its minimum

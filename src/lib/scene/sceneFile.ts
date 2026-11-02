@@ -2,7 +2,7 @@
 // back by itself. Every prop of the scene (a DAZ figure, a model, a camera, a light) is stored with
 // where it stands and what it rides on; figures and models as where they came from, not as
 // geometry, with the state the panels edit: what a figure wears, dial values, pose channels,
-// material edits. Then lighting, the view, render options and the render mode. native/scene.ts
+// material edits. Then lighting, the view, render options and the skin model. native/scene.ts
 // writes and applies it.
 //
 // Morph dials are stored whole (every non-zero dial), not as a diff: a character preset sets
@@ -11,7 +11,7 @@
 //
 // Version 2 is the scene of props. Files from before it (one figure, version 1) are not read.
 
-import type { LightingState, RasterOptions, RenderMode } from '../options'
+import type { LightingState, RasterOptions } from '../options'
 import type { Settings } from '../ipc'
 import type { CameraLens, PropCamera, PropKind, PropLight, Vec3 } from '../native/props'
 
@@ -95,7 +95,8 @@ export interface SceneFile {
   view: SceneView
   lighting: LightingState & { hdri: string | null }
   raster: RasterOptions
-  render: { mode: RenderMode; rtxSkinMode: Settings['rtxSkinMode'] }
+  /** A file before 2026-11-02 also has the view it was saved in, `mode` "raster" or "rtx": the renderer path traces only now. */
+  render: { rtxSkinMode: Settings['rtxSkinMode'] }
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)

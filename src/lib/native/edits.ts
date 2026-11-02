@@ -2,7 +2,7 @@
 // what a scene file records (scene.ts), an undo or a redo in the renderer, a scene brought back after
 // a crash (it was never saved), and the edits the renderer makes on its own, from the
 // viewport (a prop moved with the gizmo, a camera orbited while looking through it, a bone rotated).
-// Selecting, the free view, lighting (kept with the settings too) and the render mode are not edits.
+// Selecting, the free view, lighting (kept with the settings too) and the skin model are not edits.
 
 import type { TopicEvent } from './props'
 

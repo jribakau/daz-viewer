@@ -1,7 +1,6 @@
 <script lang="ts">
   // The window's top bar, which is its title bar too (no system one: tauri.conf.json): the File
-  // menu, undo and redo, the Library, the main way in, the renderer switch in the middle, and at the
-  // right the scene's file, the command palette, Export, Preferences and the window's buttons. Its
+  // menu, undo and redo, the Library, the main way in, and at the right the scene's file, the command palette, Export, Preferences and the window's buttons. Its
   // empty space moves the window, and a double click there maximizes it. Every action here is a
   // command (commands.svelte.ts), so its label, shortcut and whether it can run now are the
   // menus', the palette's and the keyboard's too.
@@ -10,13 +9,11 @@
   import { inTauri, splitPath } from '../lib/ipc'
   import { undoHistory } from '../lib/undo/history.svelte'
   import { commandById, menuItem as item, runCommand } from '../lib/commands.svelte'
-  import { renderMode, setRenderMode } from '../lib/native/sceneActions'
   import { formatBinding } from '../lib/ui/keys'
   import Icon from './ui/Icon.svelte'
   import Menu, { SEP, type MenuEntry } from './ui/Menu.svelte'
   import WindowControls from './WindowControls.svelte'
 
-  const mode = $derived(renderMode())
   // the scene's file once it has one, else what is in it
   const sceneName = $derived.by(() => {
     const props = native.props
@@ -69,15 +66,6 @@
     </button>
   </div>
 
-  <div class="seg mode" role="group" aria-label="Renderer">
-    <button class:on={mode === 'raster'} aria-pressed={mode === 'raster'} onclick={() => setRenderMode('raster')} disabled={!native.base} title="Real-time preview, rasterized (R toggles)">
-      <Icon name="bolt" size={13} />Real-time
-    </button>
-    <button class:on={mode === 'rtx'} aria-pressed={mode === 'rtx'} onclick={() => setRenderMode('rtx')} disabled={!native.base} title="Path traced, with DLSS Ray Reconstruction while the view moves (R toggles)">
-      <Icon name="sparkles" size={13} />RTX
-    </button>
-  </div>
-
   <div class="end" data-tauri-drag-region>
     {#if sceneName}
       <span class="scene" title={`${app.scenePath ?? sceneName}${native.unsaved ? ' (not saved)' : ''}`}>
@@ -101,7 +89,7 @@
 <style>
   header {
     display: grid;
-    grid-template-columns: 1fr auto 1fr;
+    grid-template-columns: auto 1fr;
     align-items: center;
     gap: 12px;
     height: 44px;
@@ -131,10 +119,6 @@
 
   button.active {
     background: var(--raised);
-  }
-
-  .mode {
-    width: 220px;
   }
 
   .scene {

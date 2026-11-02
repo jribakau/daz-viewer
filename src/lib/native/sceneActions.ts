@@ -1,6 +1,6 @@
 // What the Scene tab, the viewport's overlay, the menus and the keyboard do to the scene: start an
 // empty one, add a camera or a light, duplicate or remove the selected prop, look through a camera,
-// choose what the gizmo does and which renderer draws.
+// choose what the gizmo does.
 
 import { ask } from '@tauri-apps/plugin-dialog'
 import { app } from '../state/app.svelte'
@@ -22,16 +22,6 @@ export async function newScene() {
     },
     (e) => app.notify(String(e), 'error'),
   )
-}
-
-/** The renderer's view now: its rasterizer ("raster") or its path tracer ("rtx"). */
-export function renderMode(): 'raster' | 'rtx' {
-  return (native.topics.render as { mode?: string } | undefined)?.mode === 'rtx' ? 'rtx' : 'raster'
-}
-
-/** Draws with the rasterizer (Real-time) or the path tracer (RTX). */
-export function setRenderMode(mode: 'raster' | 'rtx') {
-  native.setMode(mode).catch((e) => app.notify(String(e), 'error'))
 }
 
 /** A camera where the view is now, with the lens of the view in use: a camera's looked through, else the free view's. */

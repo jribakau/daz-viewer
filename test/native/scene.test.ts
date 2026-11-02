@@ -6,7 +6,7 @@ const fake = vi.hoisted(() => ({
   sent: [] as { name: string; args: Record<string, unknown> }[],
   native: {
     applySettings: vi.fn(async () => {}),
-    setMode: vi.fn(async () => {}),
+    setSkin: vi.fn(async () => {}),
     lightingSent: vi.fn(async () => {}),
     cmd: vi.fn(),
     waitJob: vi.fn(),
@@ -114,7 +114,7 @@ describe('openScene', () => {
     expect(names.filter((n) => n === 'scene.restore')).toHaveLength(1)
   })
 
-  it('sets the view and the render mode while the figure is still being restored', async () => {
+  it('sets the view and the skin model while the figure is still being restored', async () => {
     let restored!: () => void
     fake.native.waitJob.mockImplementation(async (job: number) => {
       if (job === 1) return { state: 'done', prop: 'n:figure' }
@@ -122,8 +122,9 @@ describe('openScene', () => {
       return { state: 'done' }
     })
     const free = { position: [0, 1, 3], target: [0, 1, 0], lens: { focalLength: 50 } }
-    const opening = applyNativeScene({ version: 2, props: [figure], view: { free, active: null }, render: { mode: 'rtx' } } as unknown as SceneFile)
-    await vi.waitFor(() => expect(fake.native.setMode).toHaveBeenCalledWith('rtx'))
+    fake.native.setSkin.mockClear()
+    const opening = applyNativeScene({ version: 2, props: [figure], view: { free, active: null }, render: { rtxSkinMode: 'measured' } } as unknown as SceneFile)
+    await vi.waitFor(() => expect(fake.native.setSkin).toHaveBeenCalled())
     expect(fake.sent.map((c) => c.name)).toContain('camera.goto')
     let done = false
     void opening.then(() => (done = true))
@@ -183,9 +184,9 @@ describe('openScene', () => {
 
   it('sets the mode, the look and the view before anything is loaded, and keeps that view', async () => {
     const free = { position: [0, 1, 3], target: [0, 1, 0], lens: { focalLength: 50 } }
-    fake.native.setMode.mockImplementationOnce(async () => void fake.sent.push({ name: 'render.mode', args: {} }))
+    fake.native.setSkin.mockImplementationOnce(async () => void fake.sent.push({ name: 'render.mode', args: {} }))
     fake.app.setLighting.mockImplementationOnce(() => void fake.sent.push({ name: 'lighting', args: {} }))
-    await applyNativeScene({ version: 2, props: [figure], lighting: {}, view: { free, active: null }, render: { mode: 'rtx' } } as unknown as SceneFile)
+    await applyNativeScene({ version: 2, props: [figure], lighting: {}, view: { free, active: null }, render: { rtxSkinMode: 'measured' } } as unknown as SceneFile)
     const names = fake.sent.map((c) => c.name)
     expect(fake.sent.find((c) => c.name === 'scene.clear')!.args).toEqual({ keepView: true })
     expect(names.indexOf('scene.clear')).toBeLessThan(names.indexOf('render.mode'))

@@ -57,8 +57,6 @@
   let running = $state(false)
   /** Cancels a render under way: the Cancel button, Escape. */
   let abort: AbortController | null = null
-  // the mode the image is rendered in is the one the renderer is in
-  const rtx = $derived((native.topics.render as { mode?: string } | undefined)?.mode === 'rtx')
   let label = $state('')
 
   const size = $derived(useViewport ? viewportSize() : { w: width, h: height })
@@ -254,7 +252,7 @@
           {/if}
 
           <p class="muted small">
-            Rendered in <b>{rtx ? 'RTX' : 'Real-time'}</b>, the mode the viewport is in{rtx ? ': the still is left to refine first' : '; switch to RTX first for a path-traced image'}. The framing
+            Path traced, the still left to refine first. The framing
             follows the image's aspect ratio around the current camera. {megapixels.toFixed(1)} MP.
             {#if what !== 'image'}{sequenceFrames} numbered files go into a folder you pick{what === 'clip' && clip ? `, ${clip.name} at ${clipFps} fps` : ''}; each frame refines to its still first.{/if}
           </p>

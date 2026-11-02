@@ -309,7 +309,7 @@ export async function writeTextFile(path: string, text: string) {
 }
 
 /**
- * Saves every prop with what it wears, dials, pose and edits, the lighting, view and render mode as a
+ * Saves every prop with what it wears, dials, pose and edits, the lighting, view and skin model as a
  * .fvscene file. Into the scene's own file once it has one (Ctrl+Shift+S); `as` asks where first
  * (Save scene…), starting from that file.
  */
@@ -413,8 +413,7 @@ export function timestamp(): string {
 
 /** Saves the renderer's frame as it is, at the viewport's size (Ctrl+S). */
 export async function saveScreenshot() {
-  const mode = (native.topics.render as { mode?: string } | undefined)?.mode === 'rtx' ? 'rtx' : 'raster'
-  const path = await save({ title: 'Save image', defaultPath: `${exportBaseName()}-${mode}-${timestamp()}.png`, filters: [{ name: 'PNG image', extensions: ['png'] }] })
+  const path = await save({ title: 'Save image', defaultPath: `${exportBaseName()}-${timestamp()}.png`, filters: [{ name: 'PNG image', extensions: ['png'] }] })
   if (!path) return
   try {
     await native.cmd('render.save', { path: path.replace(/\\/g, '/') })
@@ -426,8 +425,8 @@ export async function saveScreenshot() {
 
 /**
  * An image from the renderer at any size: the frame is resized, the renderer asked until the frame
- * has that size and is done (an RTX still converged, or under DLSS its sample cap reached; the
- * real-time view once drawn), saved by the renderer as PNG or JPEG, and put back to the viewport's
+ * has that size and is done (an RTX still converged, or under DLSS its sample cap reached), saved by
+ * the renderer as PNG or JPEG, and put back to the viewport's
  * size. `converged` is false when the wait ran out and the image was saved as it was.
  */
 export async function exportNativeImage(opts: { width: number; height: number; format: 'png' | 'jpeg'; signal?: AbortSignal }, onProgress: (label: string) => void) {

@@ -172,7 +172,7 @@
       <Slider label="Cone" unit="°" value={deg(light.outer)} min={1} max={89} step={1} digits={0} oninput={(v) => setLight({ outer: rad(v), ...(deg(light.inner) > v ? { inner: rad(v) } : {}) })} />
       <Slider label="Hard centre" unit="°" title="Inside this angle the spot is at full strength" value={deg(light.inner)} min={0} max={deg(light.outer)} step={1} digits={0} oninput={(v) => setLight({ inner: rad(v) })} />
     {/if}
-    <p class="hint">Lights show in RTX and in the real-time view. Move them with the gizmo, like any prop.</p>
+    <p class="hint">Move a light with the gizmo, like any prop.</p>
   </Section>
 {/if}
 

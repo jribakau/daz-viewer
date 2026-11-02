@@ -50,7 +50,7 @@
   />
 </Section>
 
-<Section title="Depth of field" id="{id}.dof" tip="Rendered in RTX; the real-time view stays sharp" toggle={{ checked: lens.dof, onchange: (on) => set({ dof: on }) }}>
+<Section title="Depth of field" id="{id}.dof" tip="Out of focus in front of and behind the focus distance, as the lens's aperture has it" toggle={{ checked: lens.dof, onchange: (on) => set({ dof: on }) }}>
   <SelectField label="Blades" title="The aperture's shape, which out-of-focus highlights take" value={lens.blades ?? 0} options={BLADES} onchange={(v) => set({ blades: +v })} />
   {#if lens.blades}
     <Slider label="Blade rotation" unit="°" value={lens.bladeRotation} min={0} max={Math.round(360 / lens.blades)} step={1} digits={0} reset={0} oninput={(v) => set({ bladeRotation: v })} />
@@ -59,7 +59,6 @@
   {#if lens.focusMode === 'manual'}
     <Slider label="Distance (m)" value={lens.focusDistance} min={0.05} max={focusMax} step={0.01} oninput={(v) => set({ focusDistance: v })} />
   {/if}
-  <p class="hint">Rendered in RTX; the real-time view stays sharp.</p>
 </Section>
 
 <style>

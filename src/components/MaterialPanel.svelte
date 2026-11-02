@@ -1,7 +1,6 @@
 <script lang="ts">
   // The surfaces of the figure or model in use, as the renderer published them ("materials/<prop>"). A change
-  // goes back as `material.set`: the renderer lowers the surface to glTF again, so Real-time and RTX
-  // both follow. Values a person changed are marked, and each goes back to what DAZ says, alone or all at once.
+  // goes back as `material.set`: the renderer lowers the surface to glTF again. Values a person changed are marked, and each goes back to what DAZ says, alone or all at once.
   // For a figure this is its body: its own surfaces and those of its anatomy, brows and lashes
   // (wardrobe.ts), with sections of their own above them for its eyes, its skin and makeup, and the
   // brows' and lashes' colour (EyesSection, SkinSection, WornItemSection). What it has on is the

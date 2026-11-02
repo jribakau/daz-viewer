@@ -1,7 +1,7 @@
 // The scene file (.fvscene) on the native path: the renderer owns the props, so what it knows of a
 // figure or model (how it was opened, what it wears, dials, pose, material edits) comes from
 // `scene.state`, where each prop stands and what cameras and lights hold from the scene topic, and
-// the app adds what it holds itself (lighting, Render tab options, the view, render mode).
+// the app adds what it holds itself (lighting, Render tab options, the view, the skin model).
 
 import { app } from '../state/app.svelte'
 import { native } from '../state/native.svelte'
@@ -119,7 +119,6 @@ export async function nativeScene(): Promise<SceneFile | null> {
   const cam = native.topics.camera as { position?: number[]; target?: number[]; up?: number[]; free?: { position?: number[]; target?: number[]; up?: number[] } } | undefined
   // looking through a camera, the free view is where it was left
   const free = cam?.free ?? cam
-  const render = native.topics.render as { mode?: string } | undefined
   return {
     version: SCENE_VERSION,
     app: 'Figure Viewer',
@@ -131,7 +130,7 @@ export async function nativeScene(): Promise<SceneFile | null> {
     },
     lighting: { ...app.lighting, hdri: app.settings.hdri },
     raster: { ...app.raster },
-    render: { mode: render?.mode === 'rtx' ? 'rtx' : 'raster', rtxSkinMode: app.settings.rtxSkinMode },
+    render: { rtxSkinMode: app.settings.rtxSkinMode },
   }
 }
 
@@ -221,10 +220,10 @@ async function openScene(scene: SceneFile, times?: OpenTimes): Promise<string[]>
   times?.mark('clear')
   const problems: string[] = []
 
-  // the look and the view first, so what comes shows as the file has it from its first frame. The mode
-  // first of all: a figure asks for its textures by it, and would be lowered again for another
-  await native.setMode(scene.render?.mode === 'rtx' ? 'rtx' : 'raster').catch((e) => problems.push(`The render mode: ${(e as Error).message ?? e}`))
-  times?.mark('render mode')
+  // the look and the view first, so what comes shows as the file has it from its first frame. The skin
+  // model first of all: a figure asks for its textures by it, and would be lowered again for another
+  await native.setSkin().catch((e) => problems.push(`The skin model: ${(e as Error).message ?? e}`))
+  times?.mark('skin model')
   if (scene.lighting) {
     const { hdri, envName: _envName, ...rest } = scene.lighting
     app.updateSettings({ hdri: hdri ?? null })
@@ -234,10 +233,10 @@ async function openScene(scene: SceneFile, times?: OpenTimes): Promise<string[]>
     app.lightingPreset = null
   }
   if (scene.raster) {
-    const { shadows, ground, shadowSize, contactHardening, toneMap, exposure, exposureMode, shutter, iso, whiteBalance, tint, contrast, saturation, vignette } = scene.raster
+    const { ground, toneMap, exposure, exposureMode, shutter, iso, whiteBalance, tint, contrast, saturation, vignette } = scene.raster
     // a file from before the camera's settings looks as it did: simple exposure, neutral colour
     const before = { exposureMode: 'simple' as const, whiteBalance: 6500, tint: 0, contrast: 1, saturation: 1, vignette: 0 }
-    const saved = { shadows, ground, shadowSize, contactHardening, toneMap, exposure, exposureMode, shutter, iso, whiteBalance, tint, contrast, saturation, vignette }
+    const saved = { ground, toneMap, exposure, exposureMode, shutter, iso, whiteBalance, tint, contrast, saturation, vignette }
     app.setRaster({ ...before, ...Object.fromEntries(Object.entries(saved).filter(([, v]) => v !== undefined)) })
   }
   if (scene.view) {

@@ -19,7 +19,6 @@ import { RtxQuality, type RtxPhase } from '../native/rtx'
 import { watchShaderWork, type ShaderWork } from '../native/shaderWork'
 import { editsScene, eventEditsScene } from '../native/edits'
 import { withGesture } from '../native/gesture'
-import type { RenderMode } from '../options'
 
 interface NativeStatus {
   exe: string | null
@@ -64,7 +63,7 @@ class NativeClient {
   private inputSeq = Date.now()
   /** Every topic's current state, by topic name ("scene", "pose/p:1", ...). */
   topics = $state<Record<string, Json>>({})
-  /** RTX's view: moving, refining a still, done refining; null in Real-time. */
+  /** RTX's view: moving, refining a still, done refining; null until the renderer draws. */
   rtxPhase = $state<RtxPhase | null>(null)
   /** A refining still's samples per pixel and its cap, for the viewport's badge; null until the renderer says. */
   rtxSamples = $state<{ done: number; max: number } | null>(null)
@@ -116,8 +115,8 @@ class NativeClient {
   private startedAt = 0
   /** The ordered commands, one after another. */
   private chain: Promise<unknown> = Promise.resolve()
-  /** The render mode last published, to notice entering and leaving RTX. */
-  private mode: RenderMode = 'raster'
+  /** The renderer draws (its `render` topic came): RTX has its settings. */
+  private drawing = false
   /** RTX quality: the Render tab's settings and the refine switch (native/rtx.ts). */
   readonly rtx = new RtxQuality({
     set: (values) => this.cmd('params.set', { values }),
@@ -132,7 +131,7 @@ class NativeClient {
     },
     progress: (done, max) => (this.rtxSamples = { done, max }),
     cooking: (left) => (this.rtxTextures = { left, total: Math.max(left, this.rtxTextures?.total ?? 0) }),
-    rtx: () => this.mode === 'rtx',
+    rtx: () => this.drawing,
     playing: () => !!(this.topics.animation as { playing?: boolean } | undefined)?.playing,
     settings: () => app.settings,
   })
@@ -339,7 +338,7 @@ class NativeClient {
       await this.startJob.catch(() => {})
     }
     this.rtx.stop()
-    this.mode = 'raster'
+    this.drawing = false
     this.events?.close()
     this.events = null
     this.base = this.token = null
@@ -395,7 +394,7 @@ class NativeClient {
     await this.flushLighting()
   }
 
-  /** Sends the Light tab's state (and the Real-time shadow and ground options); changes within a frame go as one patch. */
+  /** Sends the Light tab's state (and the ground and tone options); changes within a frame go as one patch. */
   sendLighting() {
     if (!this.base) return
     this.lightingDirty = true
@@ -439,9 +438,9 @@ class NativeClient {
     if (values) app.syncLighting(values)
   }
 
-  /** Real-time or RTX, with the Render tab's skin model for RTX. */
-  async setMode(mode: RenderMode) {
-    await this.cmd('render.mode', { mode, skin: app.settings.rtxSkinMode })
+  /** The Render tab's skin model. */
+  async setSkin() {
+    await this.cmd('render.mode', { mode: 'rtx', skin: app.settings.rtxSkinMode })
   }
 
   /**
@@ -613,7 +612,7 @@ class NativeClient {
       if (eventEditsScene(e) && Date.now() > this.quietUntil) this.noteEdit()
       if (e.topic === 'notices' && e.kind === 'patch') this.announce(e.data)
       else if (e.topic === 'lighting') this.syncLighting()
-      else if (e.topic === 'render') this.modeChanged()
+      else if (e.topic === 'render') this.startDrawing()
       else if (e.topic === 'jobs') this.checkJobs()
       else if (e.topic === 'selection') this.selectionChanged()
       else if (e.topic === 'session' && this.rendererOutdated)
@@ -641,13 +640,13 @@ class NativeClient {
     if (!quick) void this.start(width, height)
   }
 
-  /** Entering RTX sets its quality up; leaving it stops the refine countdown. */
-  private modeChanged() {
-    const mode: RenderMode = (this.topics.render as { mode?: string } | undefined)?.mode === 'rtx' ? 'rtx' : 'raster'
-    if (mode === this.mode) return
-    this.mode = mode
-    if (mode === 'rtx') void this.rtx.start()
-    else this.rtx.stop()
+  /** The renderer draws (it publishes `render` once attached): RTX gets the Render tab's settings, once per start. */
+  private startDrawing() {
+    if (this.drawing) return
+    this.drawing = true
+    void this.rtx.start()
+    // the skin model too: a scene file sends it again, but a start without one would keep the renderer's
+    void this.setSkin().catch((e) => console.warn('[native] skin', e))
   }
 
   /** New notices from the renderer, as the app's own. */

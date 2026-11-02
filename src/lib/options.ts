@@ -1,5 +1,5 @@
-// What the panels set and the settings file keeps: the Light tab, the Render tab's real-time
-// options, the viewport's display and the Camera tab's lens. The renderer takes them through `lighting.set`,
+// What the panels set and the settings file keeps: the Light tab, the ground and the camera's
+// exposure and tone, the viewport's display and the Camera tab's lens. The renderer takes them through `lighting.set`,
 // `view.set` and `camera.set` (native/lighting.ts, state/native.svelte.ts).
 import { defaultFrame, type FrameOptions } from './frame'
 
@@ -74,8 +74,6 @@ export interface SavedLightPreset {
   hdri: string | null
 }
 
-/** The renderer's two views: its rasterizer (Real-time) and its path tracer (RTX). */
-export type RenderMode = 'raster' | 'rtx'
 export type ToneMap = 'aces' | 'agx' | 'neutral' | 'filmic'
 
 /**
@@ -85,14 +83,13 @@ export type ToneMap = 'aces' | 'agx' | 'neutral' | 'filmic'
  */
 export type ExposureMode = 'simple' | 'auto' | 'manual'
 
+/**
+ * The ground, and how the camera takes the light. Named for the Real-time view it also set until
+ * 2026-11-02 (its shadow map went with it): the settings file and scene files keep the `raster` key.
+ */
 export interface RasterOptions {
-  shadows: boolean
   /** Under the figures: a lit floor, a shadow catcher over the background, or none. */
   ground: 'floor' | 'catcher' | 'off'
-  /** The sun's shadow map, in texels. */
-  shadowSize: number
-  /** Shadow penumbrae widen away from the occluder. */
-  contactHardening: boolean
   toneMap: ToneMap
   /** A multiplier: the simple exposure, or the physical camera's compensation in auto. */
   exposure: number
@@ -112,10 +109,7 @@ export interface RasterOptions {
 }
 
 export const defaultRaster: RasterOptions = {
-  shadows: true,
   ground: 'floor',
-  shadowSize: 4096,
-  contactHardening: true,
   // hue-preserving: ACES's per-channel curve turns bright skin salmon as red clips first
   toneMap: 'neutral',
   exposure: 1,
@@ -134,7 +128,7 @@ export type DisplayMode = 'shaded' | 'clay' | 'wireframe' | 'normals'
 export type ViewName = 'front' | 'back' | 'left' | 'right' | 'top' | 'bottom' | 'threeQuarter'
 
 export interface ViewOptions {
-  /** How the real-time view draws surfaces. RTX always renders shaded. */
+  /** How the view draws surfaces: shaded, or as clay, wire or normals. */
   display: DisplayMode
   grid: boolean
   /** Axis gizmo in the viewport corner (UI only). */

@@ -119,14 +119,13 @@ const STATUS_MS = 250
 
 /**
  * The renderer's `render.status`: accumulating a still, holding a converged one, the raw sample cap
- * reached (a DLSS view counts its frames too), which renderer draws, and the frame's size (protocol 7).
+ * reached (a DLSS view counts its frames too), and the frame's size (protocol 7).
  */
 export interface RtxStatus {
   refining: boolean
   still?: boolean
   converged?: boolean
   complete?: boolean
-  rtx?: boolean
   width?: number
   height?: number
   /** A pipeline built on an earlier run compiled again: the graphics driver's shader cache is full. */
@@ -140,12 +139,10 @@ export interface RtxStatus {
 
 /**
  * Whether the image the renderer shows is the one to keep: the accumulation converged, or under
- * DLSS (the DLSS refine mode, or refining off) the sample cap reached. Real-time is done as soon as
- * it has drawn. The hand-off's first frames are DLSS's with the count held, so neither bound fires
+ * DLSS (the DLSS refine mode, or refining off) the sample cap reached. The hand-off's first frames are DLSS's with the count held, so neither bound fires
  * before the accumulation begins. Textures still cooking would land in it after.
  */
 export function stillDone(s: RtxStatus): boolean {
-  if (s.rtx === false) return true
   if (s.texturesCooking) return false
   return s.converged === true || (s.still === false && s.complete === true)
 }
@@ -157,7 +154,7 @@ export type StillOutcome = 'done' | 'timeout' | 'cancelled'
  * Waits for a frame of the given size that is done refining (`stillDone`), asking the renderer every
  * `pollMs`. The size is waited for first: `/size` is applied before the renderer's next frame, and
  * until then the status is the old frame's. A renderer whose status has no size (protocol 6) is
- * given `legacyDelayMs` instead. `onProgress` gets 'Resizing', 'Preparing textures', 'Refining' or 'Settling'.
+ * given `legacyDelayMs` instead. `onProgress` gets 'Resizing', 'Preparing textures' or 'Refining'.
  */
 export async function waitForStill(
   status: () => Promise<RtxStatus>,
@@ -186,7 +183,7 @@ export async function waitForStill(
     if (opts.signal?.aborted) return 'cancelled'
     if (stillDone(s)) return 'done'
     if (Date.now() >= until) return 'timeout'
-    opts.onProgress?.(s.rtx === false ? 'Settling' : s.texturesCooking ? 'Preparing textures' : 'Refining')
+    opts.onProgress?.(s.texturesCooking ? 'Preparing textures' : 'Refining')
     await sleep(pollMs)
     s = await status()
   }

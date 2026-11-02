@@ -54,6 +54,8 @@ describe('which rows a surface shows', () => {
   it('strand hair loses what its fibre ignores', () => {
     const hair = surface({ kind: 'hair', fibre: true, ribbon: true })
     expect(keysOf([hair], 'surface')).not.toContain('metalness')
+    // its colour is the Tint's
+    expect(keysOf([hair], 'surface')).not.toContain('color')
     expect(keysOf([hair], 'highlights')).toEqual(['specular'])
     expect(keysOf([hair], 'opacity')).not.toContain('doubleSided')
     expect(keysOf([surface({ kind: 'hair' })], 'highlights')).toContain('clearcoat')
@@ -109,11 +111,6 @@ describe('what a value says', () => {
     expect(isFactor(mapped, 'emissive')).toBe(false)
     expect(titleOf(def('roughness'), mapped, [mapped])).toContain('Multiplies the roughness map')
     expect(titleOf(def('color'), mapped, [mapped])).toContain('Tints the base map')
-  })
-
-  it('says a fibre takes its colour elsewhere', () => {
-    const hair = surface({ kind: 'hair', fibre: true })
-    expect(titleOf(def('color'), hair, [hair])).toContain('Tint')
   })
 
   it('says when surfaces differ', () => {

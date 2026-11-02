@@ -263,21 +263,18 @@ describe('RtxQuality driver cache', () => {
 })
 
 describe('stillDone', () => {
-  it('real-time is done as soon as it has drawn', () => {
-    expect(stillDone({ refining: false, rtx: false })).toBe(true)
-  })
   it('an accumulation is done when converged, not while refining or during the hand-off', () => {
-    expect(stillDone({ refining: true, still: true, converged: false, complete: false, rtx: true })).toBe(false)
+    expect(stillDone({ refining: true, still: true, converged: false, complete: false })).toBe(false)
     // the hand-off delay's DLSS frames: no still yet, the count held
-    expect(stillDone({ refining: false, still: false, converged: false, complete: false, rtx: true })).toBe(false)
-    expect(stillDone({ refining: false, still: true, converged: true, complete: true, rtx: true })).toBe(true)
+    expect(stillDone({ refining: false, still: false, converged: false, complete: false })).toBe(false)
+    expect(stillDone({ refining: false, still: true, converged: true, complete: true })).toBe(true)
   })
   it('a DLSS view is done at its sample cap', () => {
-    expect(stillDone({ refining: false, still: false, converged: false, complete: true, rtx: true })).toBe(true)
+    expect(stillDone({ refining: false, still: false, converged: false, complete: true })).toBe(true)
   })
   it('nothing is done while textures still cook: they would land in the image after', () => {
-    expect(stillDone({ refining: false, still: false, converged: false, complete: true, rtx: true, texturesCooking: 4 })).toBe(false)
-    expect(stillDone({ refining: false, still: true, converged: true, complete: true, rtx: true, texturesCooking: 1 })).toBe(false)
+    expect(stillDone({ refining: false, still: false, converged: false, complete: true, texturesCooking: 4 })).toBe(false)
+    expect(stillDone({ refining: false, still: true, converged: true, complete: true, texturesCooking: 1 })).toBe(false)
   })
 })
 
@@ -291,7 +288,7 @@ describe('waitForStill', () => {
   }
 
   it('waits for the frame to have the size, then for the still to converge', async () => {
-    const old = { refining: false, still: true, converged: true, complete: true, rtx: true, width: 1920, height: 1080 }
+    const old = { refining: false, still: true, converged: true, complete: true, width: 1920, height: 1080 }
     const h = host([old, old, { ...old, width: 3840, height: 2160, converged: false, complete: false, still: false }, { ...old, width: 3840, height: 2160, converged: false, complete: false, refining: true }, { ...old, width: 3840, height: 2160 }])
     const labels: string[] = []
     const p = waitForStill(h.status, { width: 3840, height: 2160, timeoutMs: 60_000, onProgress: (l) => labels.push(l) })
@@ -302,26 +299,26 @@ describe('waitForStill', () => {
   })
 
   it('a renderer without the size in its status is given the old fixed delay', async () => {
-    const h = host([{ refining: false, converged: true, rtx: true }])
+    const h = host([{ refining: false, converged: true }])
     const p = waitForStill(h.status, { width: 100, height: 100, timeoutMs: 60_000 })
     await vi.advanceTimersByTimeAsync(1000)
     await expect(p).resolves.toBe('done')
   })
 
   it('gives up on the size, and on the still, in time', async () => {
-    const h = host([{ refining: false, rtx: true, width: 1, height: 1 }])
+    const h = host([{ refining: false, width: 1, height: 1 }])
     const p = waitForStill(h.status, { width: 2, height: 2, timeoutMs: 60_000, sizeTimeoutMs: 1000 })
     p.catch(() => {})
     await vi.advanceTimersByTimeAsync(2000)
     await expect(p).rejects.toThrow(/did not take the size/)
-    const h2 = host([{ refining: true, still: true, rtx: true, width: 2, height: 2 }])
+    const h2 = host([{ refining: true, still: true, width: 2, height: 2 }])
     const p2 = waitForStill(h2.status, { width: 2, height: 2, timeoutMs: 1500 })
     await vi.advanceTimersByTimeAsync(3000)
     await expect(p2).resolves.toBe('timeout')
   })
 
   it('a cancelled export stops asking', async () => {
-    const h = host([{ refining: true, still: true, rtx: true, width: 2, height: 2 }])
+    const h = host([{ refining: true, still: true, width: 2, height: 2 }])
     const abort = new AbortController()
     const p = waitForStill(h.status, { width: 2, height: 2, timeoutMs: 60_000, signal: abort.signal })
     await vi.advanceTimersByTimeAsync(1000)

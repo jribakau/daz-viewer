@@ -56,8 +56,9 @@ export const SURFACE_VALUES: ValueDef[] = [
     section: 'surface',
     control: 'color',
     label: 'Base color',
-    shows: (i) => !i.colorUnused,
-    title: (i) => (i.fibre ? 'Only Real-time shows this on strand hair: in RTX the hair takes its colour from the Tint' : i.mapped?.includes('color') ? 'Tints the base map: white leaves the map as painted' : undefined),
+    // strand hair takes its colour from the Tint
+    shows: (i) => !i.colorUnused && !i.fibre,
+    title: (i) => (i.mapped?.includes('color') ? 'Tints the base map: white leaves the map as painted' : undefined),
   },
   { key: 'roughness', section: 'surface', control: 'slider', label: 'Roughness', title: (i) => (i.fibre ? "How far the strand's highlight spreads" : i.coatRole === 'tight' ? 'The broad highlight: the sharp one has its own below' : undefined) },
   { key: 'metalness', section: 'surface', control: 'slider', label: 'Metalness', shows: metalMatters },
