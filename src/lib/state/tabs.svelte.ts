@@ -3,7 +3,8 @@
 
 import { app, type Tab } from './app.svelte'
 import { native } from './native.svelte'
-import { garments } from '../garments'
+import { wardrobeCount } from '../wardrobe'
+import { wornShelves } from '../wornSurfaces'
 import type { WardrobeTopic } from '../native/materials'
 import type { IconName } from '../ui/icons'
 
@@ -18,8 +19,9 @@ export interface TabDef {
 
 export const TABS: readonly TabDef[] = [
   { id: 'scene', label: 'Scene', icon: 'layers', title: 'The props in the scene, where they stand and their settings' },
-  { id: 'material', label: 'Material', icon: 'sphere', title: "Surfaces: skin, eyes, hair and a model's materials" },
-  { id: 'clothes', label: 'Clothes', icon: 'shirt', title: 'What the figure wears: colours, maps, tiling and fabric' },
+  { id: 'material', label: 'Material', icon: 'sphere', title: "Surfaces: a figure's skin, eyes, makeup, brows and lashes, and a model's materials" },
+  // its id is still "clothes", as saved settings have it
+  { id: 'clothes', label: 'Wardrobe', icon: 'shirt', title: 'What the figure has on: hair, clothing and props, their colours, fit, surfaces and maps' },
   { id: 'morphs', label: 'Morphs', icon: 'sliders', title: "The figure's shape dials" },
   { id: 'pose', label: 'Pose', icon: 'pose', title: 'Bone by bone, and pose presets' },
   { id: 'animation', label: 'Anim', icon: 'film', title: "The scene's animation clips" },
@@ -35,9 +37,9 @@ export function clipCount(): number {
   return Object.keys((native.topics.animation as { clips?: object } | undefined)?.clips ?? {}).length
 }
 
-/** Garments the figure the panels are for wears. */
-export function garmentCount(): number {
-  return garments(native.propTopic<WardrobeTopic>('wardrobe/')?.items).length
+/** What the figure the panels are for has on: hair, clothing and props, as the Wardrobe's rows. */
+export function wardrobeRows(): number {
+  return wardrobeCount(wornShelves(native.propTopic<WardrobeTopic>('wardrobe/')?.items))
 }
 
 /** Morph dials of the figure the panels are for. */
@@ -46,11 +48,11 @@ export function morphCount(): number {
   return channels ? Object.values(channels).filter((c) => !c.helper).length : 0
 }
 
-/** Whether a tab is offered now: Pose for a posable figure, Anim with clips, Clothes while a garment is worn. */
+/** Whether a tab is offered now: Pose for a posable figure, Anim with clips, the Wardrobe with a figure in the scene. */
 export function tabAvailable(id: Tab): boolean {
   if (id === 'pose') return native.anyPosable
   if (id === 'animation') return clipCount() > 0
-  if (id === 'clothes') return garmentCount() > 0
+  if (id === 'clothes') return native.props.some((p) => p.kind === 'figure')
   return true
 }
 
@@ -58,7 +60,7 @@ export function tabAvailable(id: Tab): boolean {
 export function tabCount(id: Tab): number {
   if (id === 'morphs') return morphCount()
   if (id === 'animation') return clipCount()
-  if (id === 'clothes') return garmentCount()
+  if (id === 'clothes') return wardrobeRows()
   return 0
 }
 

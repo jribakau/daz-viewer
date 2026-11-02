@@ -2,12 +2,13 @@
   // The surfaces of the figure or model in use, as the renderer published them ("materials/<prop>"). A change
   // goes back as `material.set`: the renderer lowers the surface to glTF again, so Real-time and RTX
   // both follow. Values a person changed are marked, and each goes back to what DAZ says, alone or all at once.
-  // A figure's eyes, its skin and makeup, and the hair it wears have sections of their own above the
-  // surfaces (EyesSection, SkinSection, WornItemSection), as does a garment while one of its surfaces
-  // is picked. A click in the viewport picks the surface under the pointer; the list groups the
-  // surfaces by what they belong to: the figure, then each worn item. A prop's or garment's surface
-  // takes a look (Matte, Glossy, Metal...) in one click. The values themselves are SurfaceValues,
-  // shared with the Clothes tab, where a garment's maps, tiling and fabric are too (a link goes there).
+  // For a figure this is its body: its own surfaces and those of its anatomy, brows and lashes
+  // (wardrobe.ts), with sections of their own above them for its eyes, its skin and makeup, and the
+  // brows' and lashes' colour (EyesSection, SkinSection, WornItemSection). What it has on is the
+  // Wardrobe tab's: a click on that in the viewport offers a link there. A click picks the surface
+  // under the pointer; the list groups the surfaces by what they belong to. A prop's surface takes a
+  // look (Matte, Glossy, Metal...) in one click. The values themselves are SurfaceValues, shared with
+  // the Wardrobe tab.
   import { untrack } from 'svelte'
   import { app } from '../lib/state/app.svelte'
   import { native } from '../lib/state/native.svelte'
@@ -18,11 +19,12 @@
   import EyesSection from './EyesSection.svelte'
   import SkinSection from './SkinSection.svelte'
   import WornItemSection from './WornItemSection.svelte'
-  import { garmentOfSurface } from '../lib/garments'
+  import { bodyGroups, wornGroupOf } from '../lib/wardrobe'
   import { fileName } from '../lib/textureSlots'
   import { SHADER_LABELS, surfaceGroup } from '../lib/surfaceValues'
   import { surfaceEdits } from '../lib/surfaceEdits'
-  import { clothes } from '../lib/state/clothes.svelte'
+  import { wardrobe } from '../lib/state/wardrobe.svelte'
+  import { selectTab } from '../lib/state/tabs.svelte'
   import { hairSets, surfaceGroups } from '../lib/wornSurfaces'
   import type { MaterialItem, MaterialsTopic, SurfaceSelection, WardrobeTopic } from '../lib/native/materials'
   import Section from './ui/Section.svelte'
@@ -42,8 +44,12 @@
   const selection = $derived(native.topics.selection as SurfaceSelection | undefined)
   const worn = $derived(prop?.kind === 'figure' ? (native.propTopic<WardrobeTopic>('wardrobe/', prop.id)?.items ?? {}) : {})
   const groups = $derived(surfaceGroups(items, worn, prop?.name || 'Figure'))
-  // a hair worn as several pieces (cap, base, curls) is one section
-  const hairs = $derived(hairSets(groups, worn))
+  // the body's: a model's are all of its own
+  const body = $derived(bodyGroups(groups, worn))
+  const bodyItems = $derived(Object.fromEntries(body.flatMap((g) => g.ids.map((id) => [id, items[id]]))) as Record<string, MaterialItem>)
+  const bodyList = $derived(list.filter((e) => e.id in bodyItems))
+  // the brows and lashes, which are hair to the renderer
+  const hairs = $derived(hairSets(body, worn))
 
   let picked = $state<string | null>(null)
   // another prop: its own surfaces
@@ -71,28 +77,28 @@
   })
   // DAZ names sides as the figure sees them: "Eye Left" is on the right of a front view
   const labelOf = (name: string) => (name ? name.replace(/\b(Left|Right)\b/, (side) => `${side} (figure's ${side.toLowerCase()})`) : '(unnamed)')
-  const current = $derived(picked ? (items[picked] ?? null) : null)
-  // the garment (or other worn piece) the picked surface is on; hairs have their sections anyway
-  const pickedItem = $derived(garmentOfSurface(groups, worn, picked))
-  /** The Clothes tab, on this garment and surface. */
-  function openInClothes() {
-    if (!prop || !pickedItem) return
-    clothes.request = { prop: prop.id, garment: pickedItem.key, surface: picked }
-    app.tab = 'clothes'
+  // what the figure has on, when a click picked a surface of it: the Wardrobe tab's
+  const wornHit = $derived(wornGroupOf(groups, worn, picked))
+  const current = $derived(picked && !wornHit ? (bodyItems[picked] ?? null) : null)
+  /** The Wardrobe tab, on the item and surface picked. */
+  function openInWardrobe() {
+    if (!prop || !wornHit) return
+    wardrobe.request = { prop: prop.id, item: wornHit.key, surface: picked }
+    selectTab('clothes')
   }
 
   // An edit goes to the picked surface, or to every surface of its group, until the pick leaves it:
-  // a garment's as the Clothes tab has them, one kind of the figure's own (all of the skin: head,
-  // body, arms, legs...), or for a prop's, those on its meshes.
+  // one kind of the body's (all of the skin: head, body, arms, legs...), or for a prop's, those on
+  // its meshes.
   let scope = $state<'surface' | 'group'>('surface')
-  const group = $derived(surfaceGroup(items, picked, pickedItem?.ids))
+  const group = $derived(surfaceGroup(bodyItems, current ? picked : null))
   const groupKey = $derived(group.join())
   $effect(() => {
     void groupKey
     untrack(() => (scope = 'surface'))
   })
-  const groupLabel = $derived(pickedItem || current?.kind === 'other' ? 'surfaces' : `${current?.kind ?? ''} surfaces`)
-  const targets = $derived(scope === 'group' && group.length > 1 ? group : picked ? [picked] : [])
+  const groupLabel = $derived(current?.kind === 'other' ? 'surfaces' : `${current?.kind ?? ''} surfaces`)
+  const targets = $derived(scope === 'group' && group.length > 1 ? group : current && picked ? [picked] : [])
   const targetItems = $derived(targets.map((id) => items[id]).filter(Boolean))
 
   const edits = surfaceEdits((on, ids, values) => native.cmd('material.set', { prop: on, material: ids, values }).catch((e) => app.notify(`Could not change ${current?.name ?? 'the surface'}: ${(e as Error).message ?? e}`, 'error', 8000)))
@@ -103,9 +109,9 @@
   // Ctrl+Z puts the edits back
   function resetAll() {
     edits.discard()
-    native.cmd('material.reset', { prop: prop?.id }).catch((e) => app.notify(`Reset materials: ${(e as Error).message ?? e}`, 'error'))
+    native.cmd('material.reset', { prop: prop?.id, material: bodyList.map((e) => e.id) }).catch((e) => app.notify(`Reset materials: ${(e as Error).message ?? e}`, 'error'))
   }
-  const anyEdited = $derived(list.some((e) => e.m.edited.length))
+  const anyEdited = $derived(bodyList.some((e) => e.m.edited.length))
 </script>
 
 {#if !prop}
@@ -122,19 +128,16 @@
     {#key prop.id}<SkinSection {prop} {items} {skin} />{/key}
   {/if}
   {#each hairs as h (h.key)}
-    <WornItemSection {prop} pieces={h.items} worn={worn[h.key]} name={h.label} {items} surfaces={h.ids} />
+    <WornItemSection {prop} pieces={h.items} worn={worn[h.key]} name={h.label} {items} surfaces={h.ids} title={h.label} fold="material.worn.hair" />
   {/each}
-  {#if pickedItem}
-    {#key pickedItem.key}<WornItemSection {prop} pieces={[pickedItem.key]} worn={worn[pickedItem.key]} {items} surfaces={pickedItem.ids} />{/key}
-  {/if}
   <Section title="Material">
     {#snippet actions()}
       {#if anyEdited}<button class="ghost" onclick={resetAll} title="Every surface of {prop.name} as it came (Ctrl+Z brings the edits back)"><Icon name="reset" size={13} />Reset all</button>{/if}
     {/snippet}
-    <select class="pick" bind:value={picked} aria-label="Surface">
+    <select class="pick" value={current ? picked : null} onchange={(e) => (picked = e.currentTarget.value || null)} aria-label="Surface">
       <option value={null}>Choose a surface…</option>
-      {#if groups.length > 1}
-        {#each groups as g (g.key)}
+      {#if body.length > 1}
+        {#each body as g (g.key)}
           <optgroup label={g.kind ? `${g.label} · ${g.kind.toLowerCase()}` : g.label}>
             {#each g.ids as id (id)}
               <option value={id}>{labelOf(items[id].name)}{items[id].edited.length ? ' •' : ''}</option>
@@ -142,12 +145,14 @@
           </optgroup>
         {/each}
       {:else}
-        {#each list as e (e.id)}
+        {#each bodyList as e (e.id)}
           <option value={e.id}>{labelOf(e.m.name)}{e.m.edited.length ? ' •' : ''}</option>
         {/each}
       {/if}
     </select>
-    {#if !current}
+    {#if wornHit}
+      <p class="hint">{prop.name} wears {wornHit.label}. <button class="link" onclick={openInWardrobe}>Edit it in Wardrobe</button></p>
+    {:else if !current}
       <p class="hint">Or click {prop.name} in the viewport: the surface under the pointer is picked.</p>
     {:else}
       <p class="hint">{current.kind} · {SHADER_LABELS[current.shader] ?? 'legacy shader'}</p>
@@ -156,9 +161,6 @@
       {/if}
       {#if group.length > 1}
         <SurfaceScope bind:scope count={group.length} label={groupLabel} names={group.map((id) => items[id]?.name).join(', ')} />
-      {/if}
-      {#if pickedItem}
-        <button class="link go" onclick={openInClothes} title="The Clothes tab: this garment's maps, their tiling and a fabric weave">Maps, tiling and fabric in Clothes <Icon name="chevron-right" size={12} stroke={2.2} /></button>
       {/if}
     {/if}
   </Section>
@@ -183,13 +185,6 @@
 <style>
   .pick {
     width: 100%;
-  }
-
-  .go {
-    margin-top: 6px;
-    display: inline-flex;
-    align-items: center;
-    gap: 2px;
   }
 
   .tex {

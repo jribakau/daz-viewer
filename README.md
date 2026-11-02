@@ -150,14 +150,14 @@ Clothing, hair, anatomy (eyes, mouth, lashes, brows, geografts) and hand props f
 - **Collision**: where a pose or a body shape still puts a garment inside the skin, it is pushed out of the posed body to a small clearance and the push smoothed over the cloth, as DAZ Studio's smoothing modifier does. Items are layered inside out, each pushed out of the body and of the items under it (the order is how close each lies to the body in its rest shape, a bra under a shirt), so a shirt clears the bra by the same clearance it clears the skin. The pass runs on a worker a moment after the pose or a dial stops changing, for every clothing item and for any item whose file carries a smoothing modifier (its collision iterations are used); hair, anatomy and dForce-draped items are left alone. The Wardrobe list's **Collide with body** checkbox turns it off for the figure, and the scene file keeps the choice.
 - **Adjustments**: an item's own morphs (Loosen Neck, Expand All, hair styles) appear in the Morphs tab.
 - **Presets**: material and pose presets apply to the figure and what it wears.
-- The Scene tab's **Wardrobe** list, under the selected figure, hides or takes off each item.
+- The **Wardrobe** tab lists what the figure has on, under Hair, Clothing, Props and Body: each row shows or hides it and takes it off, and a hair worn as several pieces is one row. Pick a row, or click the item on the figure, for its **Colour** (the library's presets and a tint), **Fit**, its parts, and its **Surface**: a shader preset and values, or a garment's maps, tiling and fabric. Anatomy, brows and lashes are part of the body: their colour and surfaces are in the Material tab, with the skin and eyes.
 
 **dForce.** Polygon dForce surfaces (a Dynamic Surface on clothing, hair cards, a cape) drape against
 the posed figure: the surface's stiffness, density and influence map are read from the scene (a
 vertex the map leaves out follows the skin, as a skirt's waistband does; a partial weight is a
 tether to the skin as loose as the weight makes it), the cage is simulated on a worker thread
 against the body and the plain items worn (a belt, a bra), and the result is kept as a hidden morph.
-The wardrobe list's **dForce** checkbox turns the drape off, **Resimulate** runs it again, and the
+The Wardrobe tab's **dForce** checkbox turns the drape off, **Resimulate** runs it again, and the
 mode next to it picks how it runs. **Settle** (the default) runs once the pose or shape stops
 changing: the figure moves from its memorized pose to the pose along its bones while the cloth
 falls, then holds until the cloth is still; a few seconds on a dressed figure. **Live** keeps the
@@ -182,8 +182,8 @@ far its roots stand off the head and shoulders (about 4 cm at the default, 8 cm 
 This viewer's setting, not DAZ's. It settles once rather than following a pose live, strands don't
 collide with each other, and its stiffness is a first guess, not matched to DAZ Studio.
 
-Every worn item with polygons has a **Cloth** switch in the Wardrobe list, and a dynamics strength
-slider while it is on. An item whose file carries no dForce settings (a bra, a belt, a jacket that
+Every worn item with polygons has a **Cloth** switch under its **Fit** in the Wardrobe tab, and a
+**Keep shape** slider (its dynamics strength) while it is on. An item whose file carries no dForce settings (a bra, a belt, a jacket that
 only conforms) is simulated at DAZ Studio's defaults, as *Add dForce Modifier: Dynamic Surface*
 would (strength 1: fully simulated; lower it to keep a tight item closer to the skin). An item that
 brings its own settings can be switched off, which holds it as it conforms while the others drape
@@ -210,7 +210,7 @@ A glTF export stays linear with four bones a vertex after subdividing, which is 
 
 ### GPU memory
 
-**Render › GPU memory** shows what the scene holds against the card's budget, what is giving way and what would next. A scene can grow past the budget: nothing is refused. As memory runs short, what costs least goes first: textures nothing is using, hidden items (until you show them), then what you aren't editing settles (it looks the same, and your first edit of it waits a moment), then the largest textures a size down, the face staying a size above the rest. The star on a worn item in the Wardrobe is **Keep full**: its textures come down only when nothing else can. What doesn't fit at all goes to system memory and frames get slower, and it all comes back by itself when there is room.
+**Render › GPU memory** shows what the scene holds against the card's budget, what is giving way and what would next. A scene can grow past the budget: nothing is refused. As memory runs short, what costs least goes first: textures nothing is using, hidden items (until you show them), then what you aren't editing settles (it looks the same, and your first edit of it waits a moment), then the largest textures a size down, the face staying a size above the rest. **Keep full** on an item picked in the Wardrobe tab keeps its textures until nothing else can give way. What doesn't fit at all goes to system memory and frames get slower, and it all comes back by itself when there is room.
 
 ### Texture cache
 

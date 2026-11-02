@@ -178,7 +178,7 @@ button.icon {
   flex: none;
 }
 
-/* text that acts: "Reset", "Maps in Clothes →" */
+/* text that acts: "Reset", "Edit it in Wardrobe" */
 button.link {
   min-height: 0;
   padding: 0;

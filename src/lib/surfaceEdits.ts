@@ -1,4 +1,4 @@
-// A surface's edits as they go to the renderer, for the Material and Clothes tabs: changes within a
+// A surface's edits as they go to the renderer, for the Material and Wardrobe tabs: changes within a
 // frame are one command, and nothing more goes until its answer is back (frameBatch). A batch is for
 // one prop and one list of surfaces: taken when the change is made, so a value can't land on the
 // surfaces picked since, and what waits goes first when they change.

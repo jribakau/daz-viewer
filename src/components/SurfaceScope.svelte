@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Where an edit goes, for the Material and Clothes tabs: the surface picked or all of a group.
+  // Where an edit goes, for the Material and Wardrobe tabs: the surface picked or all of a group.
   interface Props {
     scope: 'surface' | 'group'
     /** How many the group has. */

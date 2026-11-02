@@ -1,4 +1,4 @@
-// A garment surface's maps in the Clothes tab: the five slots a map can be swapped in (base colour,
+// A garment surface's maps in the Wardrobe tab: the five slots a map can be swapped in (base colour,
 // cutout, normal, bump, roughness), each one's row as the materials topic lists it (a map, one an
 // edit removed, or none), the `material.set` values that replace, remove or restore it, and the
 // surface's UV transform (tiles, offset, rotation) laid over all of its maps.

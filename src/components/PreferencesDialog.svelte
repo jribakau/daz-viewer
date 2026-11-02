@@ -110,7 +110,7 @@
         <p class="hint">Where .duf figures, clothing and their textures are found, besides the installed packages.</p>
         <Switch
           label="Iray materials for 3Delight items"
-          title="An older item worn from the Library takes its installed Iray material preset when one keeps its look (the same textures). The Clothes tab's colours put it back as worn"
+          title="An older item worn from the Library takes its installed Iray material preset when one keeps its look (the same textures). The Wardrobe's colours put it back as worn"
           checked={S.autoIrayPresets}
           onchange={(on) => app.updateSettings({ autoIrayPresets: on })}
         />

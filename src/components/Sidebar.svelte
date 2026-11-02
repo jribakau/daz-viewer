@@ -1,15 +1,15 @@
 <script lang="ts">
   // The sidebar: the panel of the tab in use, and the rail of tabs at the window's edge (the prop's
   // tabs, then below a divider the world's). Pose is offered for a figure that can be posed, Anim
-  // for a scene with clips (an imported glTF's), Clothes while the figure the panels are for wears a
-  // garment (tabs.svelte.ts).
+  // for a scene with clips (an imported glTF's), the Wardrobe while the scene has a figure
+  // (tabs.svelte.ts).
   import { app } from '../lib/state/app.svelte'
   import { native } from '../lib/state/native.svelte'
   import { TABS, selectTab, tabAvailable, tabCount } from '../lib/state/tabs.svelte'
   import Icon from './ui/Icon.svelte'
   import SceneTree from './SceneTree.svelte'
   import MaterialPanel from './MaterialPanel.svelte'
-  import ClothesPanel from './ClothesPanel.svelte'
+  import WardrobePanel from './WardrobePanel.svelte'
   import MorphPanel from './MorphPanel.svelte'
   import PosePanel from './PosePanel.svelte'
   import AnimationPanel from './AnimationPanel.svelte'
@@ -28,7 +28,7 @@
   })
 
   // What a click in the viewport picks: in the Pose tab the nearest bone of a figure, with the
-  // rotate gizmo on it; in the Material and Clothes tabs the surface hit; elsewhere the prop hit,
+  // rotate gizmo on it; in the Material and Wardrobe tabs the surface hit; elsewhere the prop hit,
   // with the move, rotate or scale gizmo on it. Sent only when that choice changes: a command wakes
   // RTX out of a settled refine even when the picture is the same.
   let pickSent: 'bone' | 'mesh' | 'object' | null = null
@@ -74,7 +74,7 @@
     {:else if app.tab === 'material'}
       <MaterialPanel />
     {:else if app.tab === 'clothes'}
-      <ClothesPanel />
+      <WardrobePanel />
     {:else if app.tab === 'morphs'}
       <MorphPanel />
     {:else if app.tab === 'pose'}

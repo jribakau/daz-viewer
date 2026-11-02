@@ -16,7 +16,7 @@ export interface Settings {
   lastDir: string | null
   /** Where product archives were last picked from; the Downloads folder until then. */
   lastInstallDir: string | null
-  /** Where a garment's map was last picked from (the Clothes tab). */
+  /** Where a garment's map was last picked from (the Wardrobe tab). */
   lastTextureDir: string | null
   /** RTX renderer: bounce limit (ptMaxDepth). */
   rtxMaxBounces: number

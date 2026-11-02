@@ -1,4 +1,4 @@
-// The values of a surface the Material and Clothes tabs edit (SurfaceValues.svelte), as data: which
+// The values of a surface the Material and Wardrobe tabs edit (SurfaceValues.svelte), as data: which
 // section each is in, how it is edited, when it can matter and what its number means. What the
 // renderer lets a surface do comes from its item (fibre, ribbon, colorUnused, coatRole, mapped), so a
 // shader's rules stay on that side. A row with an edit always shows, or its edit couldn't be taken off.
@@ -203,7 +203,7 @@ export const valuesReset = (): Record<string, null> => Object.fromEntries(SURFAC
 
 /**
  * The surfaces an edit of `picked` can go to together: a garment's, whatever their kind, as the
- * Clothes tab has them; else one kind of the figure's own (all the skin); else, for a prop, those
+ * Wardrobe tab has them; else one kind of the figure's own (all the skin); else, for a prop, those
  * on the same meshes. By name.
  */
 export function surfaceGroup(items: Record<string, MaterialItem>, picked: string | null, garment?: string[] | null): string[] {

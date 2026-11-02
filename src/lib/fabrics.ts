@@ -1,4 +1,4 @@
-// The built-in fabric details in the Clothes tab: a weave (denim's twill, a knit's loops, leather's
+// The built-in fabric details in the Wardrobe tab: a weave (denim's twill, a knit's loops, leather's
 // grain...) laid over a garment's surface as a tiled normal and roughness detail. The Rust shell
 // makes their maps and previews into the assets library (`ensure_fabrics`); the renderer's fabric
 // table (figure/materials/fabric.cpp) knows each key's physical size and relief. As `material.set`

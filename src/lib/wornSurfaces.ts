@@ -147,7 +147,8 @@ const SHELVES: Pick<WornShelf, 'key' | 'title'>[] = [
 // of the face, not what the figure's hair is. "Brown" is neither.
 const BROW_OR_LASH = /(^|[^a-z])(eye)?(brow|lash)(s|es)?($|[^a-z])/i
 
-function shelfOf(w: WornItemInfo): WornShelf['key'] {
+/** The heading a worn item goes under: brows, lashes and anatomy are the body's. */
+export function wornShelf(w: Pick<WornItemInfo, 'kind' | 'label'>): WornShelf['key'] {
   const kind = w.kind?.toLowerCase()
   if (kind === 'anatomy' || BROW_OR_LASH.test(w.label ?? '')) return 'body'
   if (kind === 'hair') return 'hair'
@@ -173,7 +174,7 @@ export function wornShelves(worn: Record<string, WornItemInfo> | undefined | nul
   }
   return SHELVES.map((shelf) => ({
     ...shelf,
-    entries: entries.filter((e) => shelfOf(e.pieces[0].item) === shelf.key).map(({ rel: _, ...e }) => e),
+    entries: entries.filter((e) => wornShelf(e.pieces[0].item) === shelf.key).map(({ rel: _, ...e }) => e),
   })).filter((shelf) => shelf.entries.length)
 }
 

@@ -1,5 +1,5 @@
 <script lang="ts">
-  // A garment surface's maps in the Clothes tab: a row per slot (base colour, cutout, normal, bump,
+  // A garment surface's maps in the Wardrobe tab: a row per slot (base colour, cutout, normal, bump,
   // roughness) with its thumbnail, file, pixel size and bytes, and Replace… (an image picked from
   // disk, copied into the library when it is not in a content folder), Remove and Restore (the
   // surface's own map again). A slot the surface has no map in offers Add…; the surface's other

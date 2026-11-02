@@ -1,5 +1,5 @@
 <script lang="ts">
-  // A surface's shader in the Clothes and Material tabs: the library's shader presets as a searchable
+  // A surface's shader in the Wardrobe and Material tabs: the library's shader presets as a searchable
   // grid by pack (DAZ's metals, glass and car paint; a fabric pack's), each put on the surface picked or
   // on all those being edited together. A whole one replaces the surface, its maps included; a pack's
   // tilings and colours go over it; "As it came" takes it all off. Undo and scene files follow.

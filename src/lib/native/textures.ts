@@ -1,4 +1,4 @@
-// A garment's maps in the Clothes tab: picking an image on disk for a slot (the folder is
+// A garment's maps in the Wardrobe tab: picking an image on disk for a slot (the folder is
 // remembered), making it a library path (the Rust shell copies a file from outside the content
 // folders into the assets library) and putting it on the surfaces with `material.set`; and the
 // thumbnails and sizes of the maps a surface has, read through the content folders' union root.

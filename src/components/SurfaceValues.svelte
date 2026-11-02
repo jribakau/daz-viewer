@@ -1,5 +1,5 @@
 <script lang="ts">
-  // A surface's values, as the Material tab and the Clothes tab both edit them, by the table in
+  // A surface's values, as the Material tab and the Wardrobe tab both edit them, by the table in
   // surfaceValues.ts: what it is made of (Surface, with a prop's or garment's looks), its Highlights,
   // its Opacity and its Glow, the last two shut until a surface has something to say there. Each
   // change goes to the caller's `edit` as `material.set` values. The caller keys it per surface, so a

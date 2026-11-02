@@ -1,4 +1,4 @@
-// A surface's shader in the Clothes and Material tabs: which of the library's shader presets (DAZ's
+// A surface's shader in the Wardrobe and Material tabs: which of the library's shader presets (DAZ's
 // metals, glass and car paint, a fabric pack's) can go on any surface, by the folder they came in. Each
 // goes on through `material.shader`; the renderer says what is on in the surface's `shaderPreset`.
 // Pure, so the tests can run it without the renderer or the library store.

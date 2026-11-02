@@ -1,5 +1,5 @@
 <script lang="ts">
-  // A garment surface's fabric in the Clothes tab: a built-in weave (denim, canvas, linen, knit,
+  // A garment surface's fabric in the Wardrobe tab: a built-in weave (denim, canvas, linen, knit,
   // satin, corduroy, leather) laid over it as a fine tiled relief and roughness, chosen from preview
   // tiles, "None" first; then its Scale (the weave's size, times its natural size: it keeps that
   // size on any garment, whatever the maps' tiling) and Strength. Live while dragging: the caller

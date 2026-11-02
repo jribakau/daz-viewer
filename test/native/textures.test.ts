@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-// A garment's maps as the Clothes tab changes them: the file dialog, the Rust shell's commands, the
+// A garment's maps as the Wardrobe tab changes them: the file dialog, the Rust shell's commands, the
 // renderer client and the app, faked.
 const fake = vi.hoisted(() => ({
   open: vi.fn(),

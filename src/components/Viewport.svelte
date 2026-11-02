@@ -51,7 +51,7 @@
   const shaderNote = $derived(shaderBadge(native.shaderWork))
   const reduced = $derived(reducedQuality(native.topics))
   const pastMemory = $derived(pastGpuMemory(native.topics))
-  // the gizmo moves props everywhere but in the Pose, Material and Clothes tabs
+  // the gizmo moves props everywhere but in the Pose, Material and Wardrobe tabs
   const moving = $derived(gizmoActive())
   // the standard views and framing, as commands, so the menu shows their keys
   const viewsMenu = $derived<MenuEntry[]>([

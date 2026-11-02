@@ -1,6 +1,6 @@
 <script lang="ts">
-  // A worn piece in the Material tab (a hair always, a garment when one of its surfaces is picked; a
-  // hair worn as several pieces from one file is one section, coloured together):
+  // A worn item's colour, in the Wardrobe tab (the row picked; a hair worn as several pieces from one
+  // file is one row, coloured together) and in the Material tab for the body's brows and lashes:
   // its colour presets from the library (a click swaps them cleanly; "As worn" brings back the colour
   // it came with) and a tint that moves its average colour anywhere while keeping its detail (a
   // hair's strands, roots and highlights; a fabric's weave). The tint bakes into its texture, so it
@@ -31,8 +31,12 @@
     items: Record<string, MaterialItem>
     /** Their surfaces. */
     surfaces: string[]
+    /** The section's heading. */
+    title?: string
+    /** Its fold, remembered under this id. */
+    fold?: string
   }
-  let { prop, pieces, worn, name, items, surfaces }: Props = $props()
+  let { prop, pieces, worn, name, items, surfaces, title = 'Colour', fold = 'wardrobe.colour' }: Props = $props()
 
   const hair = $derived(isHair(worn))
   const kind = $derived(hair ? 'Hair' : worn.kind || 'Item')
@@ -71,7 +75,7 @@
   const BAKED = 'Baked into its texture: applied when you let go'
 </script>
 
-<Section title="{kind} · {label}" id="material.worn.{hair ? 'hair' : 'item'}">
+<Section {title} id={fold}>
   {#snippet actions()}
     {#if tint !== null}<button class="ghost" onclick={() => set({ recolor: null, recolorStrength: null })} title="Back to the colour of the preset on it"><Icon name="reset" size={13} />Reset tint</button>{/if}
   {/snippet}

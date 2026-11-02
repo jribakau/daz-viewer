@@ -189,7 +189,7 @@ describe('the group an edit can go to', () => {
     expect(surfaceGroup(items, 'm:5')).toEqual(['m:5'])
   })
 
-  it("is the garment's whatever their kind, as the Clothes tab has them", () => {
+  it("is the garment's whatever their kind, as the Wardrobe tab has them", () => {
     expect(surfaceGroup(items, 'm:3', ['m:3', 'm:1'])).toEqual(['m:3', 'm:1'])
   })
 

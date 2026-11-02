@@ -1,5 +1,5 @@
 <script lang="ts">
-  // A garment surface's map tiling in the Clothes tab: how many times its maps repeat across and
+  // A garment surface's map tiling in the Wardrobe tab: how many times its maps repeat across and
   // down (times the tiling it came with; "Keep square" moves both together), their offset and their
   // turn. It moves every map that follows the surface's UVs, not a fabric's weave, which keeps its
   // own size. Live while dragging: the caller batches the values once a frame.
