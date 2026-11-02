@@ -125,6 +125,13 @@
     { value: 4, label: '4' },
     { value: 3, label: '3 (fastest)' },
   ]
+  const GLASS = [
+    { value: 16, label: '8 panes' },
+    { value: 8, label: '4 panes' },
+    { value: 4, label: '2 panes' },
+    { value: 2, label: '1 pane' },
+    { value: 0, label: 'None (fastest)' },
+  ]
   const MOVING_HAIR = [
     { value: 'fast', label: 'Fast' },
     { value: 'full', label: 'Full' },
@@ -172,10 +179,17 @@
   <Slider label="Max bounces" value={S.rtxMaxBounces} min={1} max={20} step={1} digits={0} oninput={(v) => rtxSet({ rtxMaxBounces: v })} />
   <SelectField
     label="Moving bounces"
-    title="Bounces while the view moves. Fewer is faster and loses a little of the light that bounces around a room or under the hair; the still always takes Max bounces"
+    title="Bounces while the view moves. Fewer is faster and loses a little of the light that bounces around a room or under the hair; the still always takes Max bounces. Clear glass has its own allowance (Clear glass), so a wall of panes stays see-through"
     value={S.rtxMovingBounces}
     options={MOVING_BOUNCES}
     onchange={(v) => rtxSet({ rtxMovingBounces: +v })}
+  />
+  <SelectField
+    label="Clear glass"
+    title="Panes of clear glass a path sees through before their surfaces count as bounces, in the moving view and the still; a pane has two surfaces. With too few, a pane behind another goes dark while the view moves. It costs only where glass is on screen, for drawing what is behind it: a glass-walled office at 3 moving bounces took 13 ms a frame with None, 18 with 1 pane, 21.5 with 2 and 22.6 with 4"
+    value={S.rtxGlassBounces}
+    options={GLASS}
+    onchange={(v) => rtxSet({ rtxGlassBounces: +v })}
   />
   <SelectField
     label="Moving hair"

@@ -125,13 +125,13 @@ describe('RtxQuality parameters', () => {
     expect(sets.some((s) => 'ptFireflyClamp' in s)).toBe(false)
   })
 
-  it("sends the moving view's bounces and hair and the still's quality", async () => {
+  it("sends the moving view's bounces and hair, the glass allowance and the still's quality", async () => {
     const { q, sets } = setup()
     await q.start()
-    expect(sets[0]).toMatchObject({ ptMaxDepthDlss: 0, ptHairCutDlss: 3, ptAdaptiveStop: true, ptAdaptiveThreshold: 0.09, ptAdaptiveMin: 128 })
-    const fast = setup({ settings: { rtxMovingBounces: 4, rtxMovingHair: 'full', rtxStillQuality: 'fast' } })
+    expect(sets[0]).toMatchObject({ ptMaxDepthDlss: 0, ptHairCutDlss: 3, ptGlassBounces: 8, ptAdaptiveStop: true, ptAdaptiveThreshold: 0.09, ptAdaptiveMin: 128 })
+    const fast = setup({ settings: { rtxMovingBounces: 4, rtxMovingHair: 'full', rtxGlassBounces: 0, rtxStillQuality: 'fast' } })
     await fast.q.start()
-    expect(fast.sets[0]).toMatchObject({ ptMaxDepthDlss: 4, ptHairCutDlss: 0, ptAdaptiveStop: true, ptAdaptiveThreshold: 0.13, ptAdaptiveMin: 64 })
+    expect(fast.sets[0]).toMatchObject({ ptMaxDepthDlss: 4, ptHairCutDlss: 0, ptGlassBounces: 0, ptAdaptiveStop: true, ptAdaptiveThreshold: 0.13, ptAdaptiveMin: 64 })
     const exact = setup({ settings: { rtxStillQuality: 'exact' } })
     await exact.q.start()
     expect(exact.sets[0]).toMatchObject({ ptAdaptiveStop: false })

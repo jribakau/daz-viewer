@@ -61,6 +61,7 @@ function rendering(s: Settings): Record<string, unknown> {
     ptMaxDepth: s.rtxMaxBounces,
     ptMaxDepthDlss: s.rtxMovingBounces,
     ptHairCutDlss: MOVING_HAIR_CUT[s.rtxMovingHair],
+    ptGlassBounces: s.rtxGlassBounces,
     ptAdaptiveStop: s.rtxStillQuality !== 'exact',
     ptAdaptiveThreshold: STILL_THRESHOLD[s.rtxStillQuality],
     ptAdaptiveMin: STILL_MIN_SAMPLES[s.rtxStillQuality],
