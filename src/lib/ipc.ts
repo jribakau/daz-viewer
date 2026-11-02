@@ -49,9 +49,9 @@ export interface Settings {
   hdri: string | null
   /** The Light tab and the Render tab's shadow, ground, tone mapping and exposure choices; null until first changed. */
   lighting: SavedLighting | null
-  /** Viewport display (View tab). Stored by the Rust side as an opaque extra field. */
+  /** Viewport display (the viewport bar's Display). Stored by the Rust side as an opaque extra field. */
   view: ViewOptions
-  /** The free view's lens and depth of field (View tab); camera props have their own. */
+  /** The free view's lens and depth of field (Camera tab); camera props have their own. */
   camera: CameraOptions
   /** Last choices in the Export dialog. */
   exportImage: ExportImageSettings

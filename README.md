@@ -74,10 +74,10 @@ Opening a figure or model adds it to the scene; nothing is replaced. **File › 
   from the figure's own skin and bones, on Genesis 8 and 9. Height, lengths and sizes (head, shoulders,
   hands, feet) drive the figure's Proportion dials, where it has them: Genesis 9, in this library.
 - **Cameras**: the viewport has a free **Perspective** view and can look through any camera prop,
-  from the menu over the viewport, the View tab or the camera's own button; 0 cycles through the
+  from the menu over the viewport, the Camera tab or the camera's own button; 0 cycles through the
   cameras and Numpad 5 goes back to the free view. Orbiting, panning and zooming through a camera
-  move it, unless it is **Locked**. Each camera has its own lens and depth of field; the View tab's
-  lens settings are those of the view in use.
+  move it, unless it is **Locked** (Camera tab). Each camera has its own lens and depth of field; the
+  Camera tab's lens settings are those of the view in use.
 - **Lights**: point, spot and directional lights with a colour, a strength, a size that softens their
   shadows, and a spot's cone. They light both renderers. The sun and the environment stay in the
   Light tab.
@@ -100,8 +100,9 @@ lens, a light; adding, duplicating and removing props; morphs, pose (the bone ri
 edits, presets, skins, eyes and makeup; wearing, taking off and hiding clothing, dForce; the Light
 tab, the camera looked through, the scene's order, New, and opening a scene file (one step). A drag
 of a slider, the gizmo or a bone's rings is one step. A removed figure or a taken-off item comes
-back as it was. The renderer keeps this history, and a renderer restart starts it again. The View
-and Render tabs are settings and are not undone.
+back as it was. The renderer keeps this history, and a renderer restart starts it again. The
+Camera tab's lens and exposure on the free view, the Render tab and Preferences are settings and are
+not undone.
 
 The scene is also guarded as a whole: closing the window with unsaved changes asks first, and the
 renderer keeps a copy of the scene as `recovery.json` next to the settings, rewritten a second after
@@ -197,7 +198,7 @@ The **Morphs** tab lists every dial a figure has, searchable. A dial's star keep
 
 ### Subdivision
 
-**Render › Geometry › Subdivision** smooths DAZ figures and clothing as DAZ Studio does: Catmull-Clark subdivision with OpenSubdiv's rules, at level 1 or 2 (DAZ Studio renders figures at level 2). It applies to the next figure you load. Only meshes DSON marks as SubD are subdivided.
+**Render › Detail › Subdivision** smooths DAZ figures and clothing as DAZ Studio does: Catmull-Clark subdivision with OpenSubdiv's rules, at level 1 or 2 (DAZ Studio renders figures at level 2). It applies to the next figure you load. Only meshes DSON marks as SubD are subdivided.
 
 Figures are made and posed as DAZ Studio does, on the GPU:
 
@@ -213,7 +214,7 @@ A glTF export stays linear with four bones a vertex after subdividing, which is 
 
 ### Texture cache
 
-DAZ textures go to the renderer through a compressed cache. The first time a texture is used, it is decoded, given mipmaps and compressed to BC7 (normal maps at BC7's slowest, best preset), then kept on disk in the asset library's `.cache/textures` folder, so it grows on the same drive as the content. Each file is also zstd-compressed, to about 38% of its BC7 size; the renderer unpacks it as it loads. The renderer reads the cooked KTX2 files straight from disk. Conversions the renderer needs (a cutout folded into alpha, makeup baked into the base colour, bump maps blended into normal maps, roughness as metallic-roughness) are cooked variants. **Render › Textures** shows its size and clears it, and its **Original textures** option loads the source images instead (on the next load; formats the renderer can't read, such as .tif, are still cooked). It is capped at 20 GB by default, dropping the least recently used textures first, though never one in use since the app started, so a scene larger than the cap stays over it until the next start; **Texture cache size** sets the cap (lowering it trims the cache at once), and **Move…** puts the cache in another folder from the next start (what is cached is cleared). The cooker is `src-tauri/src/texcache.rs`, served on loopback by `texserve.rs`.
+DAZ textures go to the renderer through a compressed cache. The first time a texture is used, it is decoded, given mipmaps and compressed to BC7 (normal maps at BC7's slowest, best preset), then kept on disk in the asset library's `.cache/textures` folder, so it grows on the same drive as the content. Each file is also zstd-compressed, to about 38% of its BC7 size; the renderer unpacks it as it loads. The renderer reads the cooked KTX2 files straight from disk. Conversions the renderer needs (a cutout folded into alpha, makeup baked into the base colour, bump maps blended into normal maps, roughness as metallic-roughness) are cooked variants. **Preferences › Texture cache** shows its size and clears it, and **Render › Detail › Original textures** loads the source images instead (on the next load; formats the renderer can't read, such as .tif, are still cooked). It is capped at 20 GB by default, dropping the least recently used textures first, though never one in use since the app started, so a scene larger than the cap stays over it until the next start; **Cache size** sets the cap (lowering it trims the cache at once), and **Move…** puts the cache in another folder from the next start (what is cached is cleared). The cooker is `src-tauri/src/texcache.rs`, served on loopback by `texserve.rs`.
 
 ### Lights in DAZ scenes
 
@@ -221,14 +222,16 @@ Iray lights are glowing surfaces: a lamp's diffuser or a screen with a luminance
 
 ## View, camera and export
 
-The **View** tab has the camera and viewport settings, saved between sessions:
+The **Camera** tab is the camera the viewport looks through, saved between sessions:
 
-- **View**: which camera the viewport looks through, and **Camera from view**, which places a camera prop where the view is (cameras replace the saved views of earlier versions).
-- **Lens**: focal length (35 mm film, fitted to the viewport's long edge) with lens presets, named views, *Frame all* / *Frame selected*. It is the lens of the view in use: the free view's, or the camera's.
+- **Look through**: the free view or a camera prop, whether that camera is **Locked**, and **Camera from view**, which places a camera prop where the view is (cameras replace the saved views of earlier versions).
+- **Lens**: focal length (35 mm film, fitted to the viewport's long edge) with lens presets. It is the lens of the view in use: the free view's, or the camera's.
 - **Depth of field**: f-stop and focus on the orbit target or at a fixed distance. RTX renders it; the real-time view stays sharp.
-- **Display**: Shaded, Clay, Wire or Normals display, ground grid, camera and light markers, axis gizmo (click an axis to look along it), performance stats.
+- **Exposure** and **Image**: simple exposure or a physical camera's, white balance, tint, contrast, saturation, vignette.
 
-Shortcuts: Ctrl+K command palette, F frame all, Shift+F frame selected, 1 / 3 / 7 front, right and top (Ctrl for the opposite side), 0 next camera, Numpad 5 free view, W / E / S move, rotate, scale, Delete remove, Ctrl+D duplicate, G grid, R Real-time / RTX, L Library, Ctrl+N new scene, Ctrl+S save image, Ctrl+E export.
+The bar over the viewport has the rest of the view: the camera looked through, **Views** (front, back, sides, top, three-quarter, *Frame all* / *Frame selected*), the frame's aspect, and **Display**: Shaded, Clay, Wire or Normals, ground grid, camera and light markers, axis gizmo (click an axis to look along it), performance stats, and whether a click selects.
+
+Shortcuts: Ctrl+K command palette, Ctrl+, Preferences, F frame all, Shift+F frame selected, 1 / 3 / 7 front, right and top (Ctrl for the opposite side), 0 next camera, Numpad 5 free view, W / E / S move, rotate, scale, Delete remove, Ctrl+D duplicate, G grid, R Real-time / RTX, L Library, Ctrl+N new scene, Ctrl+S save image, Ctrl+E export.
 
 **Export…** renders an image at any size (presets up to 4K and posters, or custom; PNG or JPEG) in the mode the renderer is in; an RTX still is left to refine first. **Render** can also be a **turntable** (12 to 72 views of the free view turning about its target) or a **clip sequence** (the Anim tab's clip at 12, 24 or 30 fps), saved as numbered files in a folder you pick, each frame refined to its still; the view and the clip are put back after. The **Model** tab saves the selected figure or model as GLB with its current pose, morphs and materials, skeleton and skin weights, for Blender and similar tools, or the whole scene in one GLB.
 

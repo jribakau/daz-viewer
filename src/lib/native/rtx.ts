@@ -213,8 +213,8 @@ export interface RtxHost {
   notice?(message: string): void
 }
 
-/** The driver's shader cache is full; said once a session. The Render tab's shader cache Clear empties it too. */
-export const DRIVER_CACHE_FULL = "The graphics driver's shader cache is full, so RTX starts slowly. Clear it under Render → RTX → Shader cache."
+/** The driver's shader cache is full; said once a session. Preferences' shader cache Clear empties it too. */
+export const DRIVER_CACHE_FULL = "The graphics driver's shader cache is full, so RTX starts slowly. Clear it in Preferences (Ctrl+,) → Shader cache."
 
 
 export class RtxQuality {

@@ -6,7 +6,7 @@ const { ran, mark } = vi.hoisted(() => {
   return { ran, mark: (name: string) => () => void ran.push(name) }
 })
 const state = vi.hoisted(() => ({
-  app: { busy: null, tab: 'scene', exportOpen: false, libraryOpen: false, paletteOpen: false, duplicating: false, settings: { view: { grid: true, helpers: true, gizmo: true, stats: false } }, setView: vi.fn(), openLibrary: vi.fn() },
+  app: { busy: null, tab: 'scene', exportOpen: false, prefsOpen: false, libraryOpen: false, paletteOpen: false, duplicating: false, settings: { view: { grid: true, helpers: true, gizmo: true, stats: false } }, setView: vi.fn(), openLibrary: vi.fn() },
   native: { base: 'http://127.0.0.1:1', props: [{ id: 'p:1' }], selectedProp: 'p:1' as string | null, runningJob: null, viewCamera: null, cmd: vi.fn(async () => ({})) },
 }))
 
@@ -28,7 +28,7 @@ vi.mock('../src/lib/native/sceneActions', () => ({
 vi.mock('../src/lib/undo/history.svelte', () => ({ undo: mark('undo'), redo: mark('redo'), undoHistory: { undo: 'Move', redo: null, busy: false } }))
 vi.mock('../src/lib/state/tabs.svelte', () => ({ TABS: [{ id: 'scene', label: 'Scene', icon: 'layers', title: '' }], selectTab: mark('tab'), tabAvailable: () => true }))
 
-import { COMMANDS, handleKey } from '../src/lib/commands.svelte'
+import { COMMANDS, handleKey, menuItem } from '../src/lib/commands.svelte'
 import { parseBinding } from '../src/lib/ui/keys'
 
 /** A key press, as the window would see it, aimed at `tag`. */
@@ -59,7 +59,7 @@ describe('a reload', () => {
 describe('the command registry', () => {
   beforeEach(() => {
     ran.length = 0
-    state.app.exportOpen = state.app.libraryOpen = state.app.paletteOpen = false
+    state.app.exportOpen = state.app.prefsOpen = state.app.libraryOpen = state.app.paletteOpen = false
     state.native.selectedProp = 'p:1'
   })
 
@@ -136,11 +136,30 @@ describe('the command registry', () => {
     expect(state.native.cmd).not.toHaveBeenCalledWith('select', { prop: null }, { touch: false })
   })
 
-  it('leaves the keyboard to the Library and Export while they are open', () => {
-    state.app.libraryOpen = true
-    const e = key('s', { ctrl: true })
-    expect(ran).toEqual([])
-    expect(e.preventDefault).not.toHaveBeenCalled()
+  it('leaves the keyboard to the Library, Export and Preferences while they are open', () => {
+    for (const open of ['libraryOpen', 'exportOpen', 'prefsOpen'] as const) {
+      state.app.libraryOpen = state.app.exportOpen = state.app.prefsOpen = false
+      state.app[open] = true
+      const e = key('s', { ctrl: true })
+      expect(ran, open).toEqual([])
+      expect(e.preventDefault, open).not.toHaveBeenCalled()
+    }
+  })
+
+  it('opens Preferences on Ctrl+,', () => {
+    key(',', { ctrl: true })
+    expect(state.app.prefsOpen).toBe(true)
+  })
+
+  it('makes a menu item of a command: its label, first key as menus write it, and whether it can run', () => {
+    const save = menuItem('file.saveImage')
+    expect(save).toMatchObject({ label: 'Save image', icon: 'image', keys: 'Ctrl+S', disabled: false })
+    save.run()
+    expect(ran).toEqual(['saveImage'])
+    expect(menuItem('view.free')).toMatchObject({ keys: 'Numpad 5', disabled: true })
+    state.native.selectedProp = null
+    expect(menuItem('view.frameSelected').disabled).toBe(true)
+    expect(() => menuItem('no.such')).toThrow()
   })
 
   it('reads the view keys from the number row and the numpad', () => {

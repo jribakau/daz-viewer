@@ -1,79 +1,19 @@
 <script lang="ts">
+  // The Render tab: how well the renderer draws, and what that costs. RTX's quality, the detail a
+  // model loads at, and the GPU memory the scene holds. How the sun's shadows draw in Real-time is
+  // with the sun (Light tab); where the library and the caches are is in Preferences.
   import { app } from '../lib/state/app.svelte'
   import { native } from '../lib/state/native.svelte'
   import Slider from './Slider.svelte'
-  import { chooseLibraryRoot } from '../lib/actions'
-  import { textureCacheInfo, clearTextureCache, setTextureCacheCap, shaderCacheInfo, clearShaderCache, inTauri, type Settings } from '../lib/ipc'
-  import { open, ask } from '@tauri-apps/plugin-dialog'
+  import type { Settings } from '../lib/ipc'
   import Section from './ui/Section.svelte'
   import SelectField from './ui/SelectField.svelte'
   import Switch from './ui/Switch.svelte'
-  import Icon from './ui/Icon.svelte'
   import { gpuMemoryBar } from '../lib/native/quality'
 
-  const R = $derived(app.raster)
   const S = $derived(app.settings)
   const memory = $derived(gpuMemoryBar(native.topics))
   const rtxOn = $derived((native.topics.render as { mode?: string } | undefined)?.mode === 'rtx')
-
-  // compressed texture cache: size on disk (a listing of the folder), refreshed when the panel opens
-  // and when the renderer's loads finish, not on every scene change (a gizmo drag is one per frame)
-  let cacheInfo = $state<{ files: number; bytes: number; dir: string } | null>(null)
-  const refreshCache = () => textureCacheInfo().then((i) => (cacheInfo = i), () => (cacheInfo = null))
-  const working = $derived(!!native.runningJob)
-  $effect(() => {
-    if (!working) refreshCache()
-  })
-  async function clearCache() {
-    // a file the renderer still has open can't be deleted on Windows: say what was left
-    await clearTextureCache().catch((e) => app.notify(`Texture cache: ${(e as Error).message ?? e}`, 'warn', 8000))
-    refreshCache()
-  }
-  const CACHE_GB = [5, 10, 20, 50, 100].map((g) => ({ value: g, label: `${g} GB` }))
-  // the folder is read when the app starts: until then the cache is where it was
-  const cacheMovePending = $derived(!!cacheInfo && (S.textureCacheDir ? !cacheInfo.dir.startsWith(S.textureCacheDir) : cacheInfo.dir.includes('fv-texture-cache')))
-  async function setCacheCap(gb: number) {
-    app.updateSettings({ textureCacheGb: gb })
-    await setTextureCacheCap(gb).catch((e) => app.notify(`Texture cache: ${(e as Error).message ?? e}`, 'error'))
-    refreshCache()
-  }
-  /** Moves the cache to a folder of the user's choosing (null: back beside the library), from the next start. */
-  async function moveCache(dir: string | null) {
-    if (dir === (S.textureCacheDir ?? null)) return
-    const where = dir ? `a folder in ${dir}` : 'beside the library'
-    if (!(await ask(`The texture cache moves to ${where} the next time the app starts. What is cached now is cleared, and textures are compressed again as they load.`, { title: 'Move the texture cache', okLabel: 'Move' }))) return
-    await clearTextureCache().catch(() => {})
-    app.updateSettings({ textureCacheDir: dir })
-    refreshCache()
-  }
-  async function pickCacheDir() {
-    const picked = await open({ directory: true, title: 'Folder for the texture cache', defaultPath: S.textureCacheDir ?? undefined })
-    if (typeof picked === 'string') await moveCache(picked)
-  }
-  // the renderer's shader cache: it writes there while it runs, so clearing restarts it
-  let shaderCache = $state<{ files: number; bytes: number } | null>(null)
-  let clearingShaders = $state(false)
-  const refreshShaderCache = () => shaderCacheInfo().then((i) => (shaderCache = i), () => (shaderCache = null))
-  refreshShaderCache()
-  async function clearShaders() {
-    // it restarts the renderer, which closes the scene: what isn't saved is offered back from its crash copy
-    const unsaved = native.unsaved ? ' The scene has changes that were not saved; the renderer offers them back when it starts.' : ''
-    if (native.props.length && !(await ask(`Clearing the shader cache restarts the renderer, which closes the scene.${unsaved}`, { title: 'Clear the shader cache', kind: 'warning', okLabel: 'Clear and restart' }))) return
-    clearingShaders = true
-    const { width, height } = native.size
-    try {
-      await native.stop()
-      await clearShaderCache()
-    } catch (e) {
-      app.notify(`Shader cache: ${(e as Error).message ?? e}`, 'error')
-    } finally {
-      await native.start(width || 1280, height || 720)
-      clearingShaders = false
-      refreshShaderCache()
-    }
-  }
-
-  const gb = (b: number) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.round(b / 1e6)} MB`)
 
   /** A setting the renderer loads with: it takes it for the next load. */
   function loadSetting(patch: Partial<Settings>) {
@@ -103,12 +43,6 @@
     { value: 2, label: 'E (transformer)' },
     { value: 1, label: 'D (transformer)' },
     { value: 0, label: 'Default' },
-  ]
-  const SHADOW_SIZES = [
-    { value: 1024, label: 'Low (1K)' },
-    { value: 2048, label: 'Medium (2K)' },
-    { value: 4096, label: 'High (4K)' },
-    { value: 8192, label: 'Ultra (8K)' },
   ]
   const REFINE_WITH = [
     { value: 'accumulate', label: 'Accumulation' },
@@ -160,16 +94,6 @@
     { value: 0, label: 'Full (device pixels)' },
   ]
 </script>
-
-<Section title="Real-time" id="render.raster">
-  <!-- whether the sun casts shadows, and the ground, are the Light tab's: here only how well they draw -->
-  {#if R.shadows}
-    <SelectField label="Shadow quality" title="The sun's shadow map. Larger is sharper and uses more GPU memory." value={R.shadowSize} options={SHADOW_SIZES} onchange={(v) => app.setRaster({ shadowSize: +v })} />
-    <Switch label="Contact hardening" title="Shadows sharpen where they touch what casts them and soften with distance, as in the path tracer" checked={R.contactHardening} onchange={(on) => app.setRaster({ contactHardening: on })} />
-  {:else}
-    <p class="hint">The sun casts no shadows (Light › Sun).</p>
-  {/if}
-</Section>
 
 <Section title="RTX" id="render.rtx" tip="Applies live. While you orbit or edit, DLSS builds each frame from one sample per pixel; once the view is still, refining converges it.">
   <Slider label="Max bounces" value={S.rtxMaxBounces} min={1} max={20} step={1} digits={0} oninput={(v) => rtxSet({ rtxMaxBounces: v })} />
@@ -245,12 +169,30 @@
     onchange={(v) => rtxSet({ rtxSkinMode: v as 'thin' | 'volume' | 'measured' })}
   />
   <SelectField label="Max resolution" title="Largest frame the renderer streams; larger frames cost GPU time and frame rate" value={S.rtxMaxPixels} options={MAX_PIXELS} onchange={(v) => rtxSet({ rtxMaxPixels: +v })} />
-  {#if shaderCache}
-    <div class="cache" title="Shaders compiled for your GPU and driver, kept so RTX starts without compiling them again. Clearing also empties the graphics driver's own shader cache, which stops keeping new shaders once full, and restarts the renderer, which rebuilds them; that takes a few seconds once.">
-      <span>Shader cache <b>{gb(shaderCache.bytes)}</b></span>
-      {#if shaderCache.files}<button class="ghost" onclick={clearShaders} disabled={clearingShaders} title="Restarts the renderer">{clearingShaders ? 'Clearing…' : 'Clear'}</button>{/if}
-    </div>
-  {/if}
+</Section>
+
+<Section title="Detail" id="render.detail">
+  <SelectField
+    label="Subdivision"
+    title="Catmull-Clark subdivision of DAZ SubD meshes (figures and most clothing), as DAZ Studio applies it. Each level has four times the polygons of the one before"
+    value={app.subdivision}
+    options={SUBDIVISION}
+    onchange={(v) => ((app.sceneSubdivision = null), loadSetting({ subdivision: +v }))}
+  />
+  <SelectField
+    label="Max texture size"
+    title="Largest texture loaded. DAZ skin maps are 4K or 8K; 8K keeps their pores at full detail and takes four times the texture memory, and 4096 keeps an 8K figure within a few GB of GPU memory. When GPU memory runs short, the largest textures are lowered to fit and a notice says so"
+    value={S.maxTextureSize}
+    options={TEXTURE_SIZES}
+    onchange={(v) => loadSetting({ maxTextureSize: +v })}
+  />
+  <Switch
+    label="Original textures"
+    title="Load DAZ textures from their source images instead of the BC7-compressed cache. Full resolution and no compression artefacts, at about four times the texture memory or more; .tif and similar formats are still converted. Max texture size doesn't apply to them"
+    checked={S.originalTextures}
+    onchange={(on) => loadSetting({ originalTextures: on })}
+  />
+  <p class="hint">Applies to the next model you load.</p>
 </Section>
 
 {#if memory}
@@ -266,87 +208,7 @@
   </Section>
 {/if}
 
-<Section title="Geometry" id="render.geometry">
-  <SelectField label="Subdivision" title="Catmull-Clark subdivision of DAZ SubD meshes (figures and most clothing), as DAZ Studio applies it" value={app.subdivision} options={SUBDIVISION} onchange={(v) => ((app.sceneSubdivision = null), loadSetting({ subdivision: +v }))} />
-  <p class="hint">Smooths DAZ figures and clothing the way DAZ Studio does, on the next model you load. Each level has four times the polygons of the one before.</p>
-</Section>
-
-<Section title="Textures" id="render.textures">
-  <SelectField
-    label="Max texture size"
-    title="Largest texture loaded (on the next load). DAZ skin maps are 4K or 8K; 8K keeps their pores at full detail and takes four times the texture memory"
-    value={S.maxTextureSize}
-    options={TEXTURE_SIZES}
-    onchange={(v) => loadSetting({ maxTextureSize: +v })}
-  />
-  <Switch
-    label="Original textures"
-    title="Load DAZ textures from their source images instead of the BC7-compressed cache (on the next load). Full resolution and no compression artefacts, at about four times the texture memory or more; .tif and similar formats are still converted"
-    checked={S.originalTextures}
-    onchange={(on) => loadSetting({ originalTextures: on })}
-  />
-  {#if cacheInfo}
-    <div class="cache" title="DAZ textures are decoded once, given mipmaps and BC7-compressed, and kept on disk for the renderer.">
-      <span>Texture cache <b>{cacheInfo.files} textures · {gb(cacheInfo.bytes)}</b></span>
-      {#if cacheInfo.files}<button class="ghost" onclick={clearCache}>Clear</button>{/if}
-    </div>
-    <SelectField label="Cache size" title="The least recently used textures are deleted when the cache grows past this" value={S.textureCacheGb} options={CACHE_GB} onchange={(v) => setCacheCap(Number(v))} />
-    {#if inTauri}
-      <div class="cache" title={cacheInfo.dir}>
-        <span class="where">{S.textureCacheDir ? `In ${S.textureCacheDir}` : 'Beside the library'}{cacheMovePending ? ' (from the next start)' : ''}</span>
-        <button class="ghost" onclick={pickCacheDir}>Move…</button>
-        {#if S.textureCacheDir}<button class="ghost" onclick={() => moveCache(null)}>Default</button>{/if}
-      </div>
-    {/if}
-  {/if}
-  <p class="hint">Max texture size applies to the next model you load. 4096 keeps an 8K DAZ figure within a few GB of VRAM. When GPU memory runs short, the largest textures are lowered to fit and a notice says so. Original textures skips the compressed cache, so neither applies to it.</p>
-</Section>
-
-<Section title="DAZ content library" id="render.library">
-  <div class="library">
-    <span class="path" class:muted={!S.dazLibraryRoot} title={S.dazLibraryRoot ?? undefined}>{S.dazLibraryRoot ?? 'Not set'}</span>
-    <button onclick={chooseLibraryRoot}><Icon name="folder" size={14} />{S.dazLibraryRoot ? 'Change…' : 'Choose…'}</button>
-    {#if S.dazLibraryRoot}<button onclick={() => app.openLibrary('daz')}>Browse</button>{/if}
-  </div>
-  <p class="hint">Where .duf figures, clothing and their textures are found, besides the installed packages.</p>
-  <Switch label="Iray materials for 3Delight items" checked={S.autoIrayPresets} onchange={(on) => app.updateSettings({ autoIrayPresets: on })} />
-  <p class="hint">An older item worn from the Library takes its installed Iray material preset when one keeps its look (the same textures). The Clothes tab's colours put it back as worn.</p>
-  <Switch label="Compress geometry on install" checked={S.compressInstalls} onchange={(on) => app.updateSettings({ compressInstalls: on })} />
-  <p class="hint">Plain-text .dsf and .duf files are gzipped as they are installed, at about a quarter of the size. DAZ Studio and this app read them either way. The Library's Packages list can compact what is already installed.</p>
-</Section>
-
 <style>
-  .cache {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    min-height: 28px;
-    color: var(--muted);
-  }
-
-  .cache > span {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .cache b {
-    margin-left: 4px;
-    font-weight: 500;
-    color: var(--text);
-  }
-
-  .cache button {
-    min-height: 22px;
-    font-size: 12px;
-  }
-
-  .where {
-    font-size: 12px;
-  }
-
   .memory-bar {
     display: flex;
     height: 8px;
@@ -398,23 +260,5 @@
   .memory-sum .key.textures,
   .memory-sum .key.rest {
     background: none;
-  }
-  .library {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
-
-  .path {
-    flex: 1;
-    min-width: 0;
-    padding: 4px 8px;
-    background: var(--bg);
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    font-size: 12px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 </style>

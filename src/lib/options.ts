@@ -1,5 +1,5 @@
 // What the panels set and the settings file keeps: the Light tab, the Render tab's real-time
-// options, the View tab's display and lens. The renderer takes them through `lighting.set`,
+// options, the viewport's display and the Camera tab's lens. The renderer takes them through `lighting.set`,
 // `view.set` and `camera.set` (native/lighting.ts, state/native.svelte.ts).
 import { defaultFrame, type FrameOptions } from './frame'
 
@@ -56,7 +56,7 @@ export const defaultLighting: LightingState = {
 
 /**
  * A lighting set-up as a preset keeps it: the Light tab's values, without the environment's name
- * (the renderer reports it) or whether exposure follows the sky (the camera's, View › Exposure).
+ * (the renderer reports it) or whether exposure follows the sky (the camera's, Camera › Exposure).
  */
 export type LightLook = Omit<LightingState, 'envName' | 'exposureFollowsSun'>
 

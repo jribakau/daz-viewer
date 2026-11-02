@@ -5,19 +5,18 @@
 
 <script lang="ts">
   // The selected prop: where it stands (position, rotation, scale), and what its kind has: a
-  // camera's lens and lock, a light's colour and strength, a figure's or model's statistics, what a
-  // figure wears, and the nodes inside it. Edits go to the renderer at once (prop.set); the gizmo in
+  // camera's look-through (its lens is the Camera tab's), a light's colour and strength, a figure's
+  // or model's statistics, what a figure wears, and the nodes inside it. Edits go to the renderer at once (prop.set); the gizmo in
   // the viewport moves the same values.
   import { native } from '../lib/state/native.svelte'
   import { app } from '../lib/state/app.svelte'
   import { exportModel } from '../lib/actions'
   import { lookThrough } from '../lib/native/sceneActions'
-  import { ridesOn, type CameraLens, type PropInfo, type PropLight, type Vec3 } from '../lib/native/props'
+  import { ridesOn, type PropInfo, type PropLight, type Vec3 } from '../lib/native/props'
   import Slider from './Slider.svelte'
   import Vec3Input from './Vec3Input.svelte'
   import ColorPicker from './ColorPicker.svelte'
   import { LIGHT_SWATCHES } from '../lib/color'
-  import LensControls from './LensControls.svelte'
   import Section from './ui/Section.svelte'
   import SelectField from './ui/SelectField.svelte'
   import Switch from './ui/Switch.svelte'
@@ -61,9 +60,7 @@
   const evenScale = $derived(Math.abs(t.s[0] - t.s[1]) < 1e-6 && Math.abs(t.s[1] - t.s[2]) < 1e-6)
 
   // ---- camera
-  const cam = $derived(prop.camera)
   const looking = $derived(native.viewCamera === prop.id)
-  const setCamera = (patch: Partial<CameraLens> & { locked?: boolean }) => set({ camera: patch })
 
   // ---- light
   const light = $derived(prop.light)
@@ -144,6 +141,12 @@
     <button class="ghost icon" onclick={() => native.cmd('camera.frame', { prop: prop.id }).catch(() => {})} title="Frame this prop in the view" aria-label="Frame"><Icon name="frame" size={15} /></button>
     <button class="ghost icon" onclick={() => exportModel({ prop: prop.id })} title="Save this prop as GLB, as it is now" aria-label="Export GLB"><Icon name="export" size={15} /></button>
   {/if}
+  {#if prop.camera}
+    <!-- its lens, exposure and lock are the Camera tab's, which edits the camera looked through -->
+    <button class:primary={!looking} class:ghost={looking} onclick={() => lookThrough(looking ? null : prop.id)} title={looking ? 'Back to the free view' : 'Look through this camera: the Camera tab then edits its lens and exposure'}
+      ><Icon name={looking ? 'viewfinder' : 'camera'} size={13} />{looking ? 'Free view' : 'Look through'}</button
+    >
+  {/if}
 </div>
 
 <Section title="Transform" id="scene.transform">
@@ -186,15 +189,6 @@
   {/if}
 </Section>
 
-{#if cam}
-  <Section title="Camera" id="scene.camera">
-    {#snippet actions()}
-      <button class:primary={!looking} class:ghost={looking} onclick={() => lookThrough(looking ? null : prop.id)}><Icon name={looking ? 'viewfinder' : 'camera'} size={13} />{looking ? 'Free view' : 'Look through'}</button>
-    {/snippet}
-    <Switch label="Locked" title="Orbiting while looking through a locked camera doesn't move it" checked={cam.locked} onchange={(on) => setCamera({ locked: on })} />
-  </Section>
-  <LensControls id="camera" lens={cam} set={setCamera} focusMax={Math.max(10, Math.ceil(cam.targetDistance * 3))} />
-{/if}
 
 {#if light}
   <Section title="Light" id="scene.light">

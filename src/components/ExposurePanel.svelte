@@ -1,5 +1,5 @@
 <script lang="ts">
-  // How the camera takes the light (View tab): its exposure, simple or a physical camera's (camera.ts),
+  // How the camera takes the light (Camera tab): its exposure, simple or a physical camera's (camera.ts),
   // with a meter as a camera's viewfinder has one, and the picture's colour and tone curve. Exposure
   // follows the physical sky's light by the measured tables (sunPath.ts skyMeter).
   import { app } from '../lib/state/app.svelte'

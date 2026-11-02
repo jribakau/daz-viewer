@@ -1,8 +1,9 @@
 <script lang="ts">
   // A lens: focal length with the common primes and the aperture, and depth of field (blades,
-  // focus). The View tab edits the lens of the view in use with it, the Scene tab a camera prop's.
-  // The aperture is the lens's, not depth of field's: it sets the blur there and the light a
-  // physical camera takes (View › Exposure). The two are separate sections, so each folds on its own.
+  // focus). The Camera tab edits the lens of the view in use with it: the free view's, or the
+  // camera's looked through. The aperture is the lens's, not depth of field's: it sets the blur
+  // there and the light a physical camera takes (Camera › Exposure). The two are separate sections,
+  // so each folds on its own.
   import Slider from './Slider.svelte'
   import Section from './ui/Section.svelte'
   import SelectField from './ui/SelectField.svelte'
@@ -16,7 +17,7 @@
     focusMax: number
     /** The vertical field of view, degrees, shown beside the presets. */
     fov?: number
-    /** The fold ids' prefix ("view", "camera"). */
+    /** The fold ids' prefix ("view"). */
     id: string
     /** The lens section's heading. */
     title?: string
@@ -42,7 +43,7 @@
   </div>
   <SelectField
     label="Aperture"
-    title="The f-number: each stop lower (wider) lets twice the light into a physical camera (View › Exposure) and blurs more where depth of field is on"
+    title="The f-number: each stop lower (wider) lets twice the light into a physical camera (Camera › Exposure) and blurs more where depth of field is on"
     value={lens.fStop}
     options={F_STOPS}
     onchange={(v) => set({ fStop: +v })}

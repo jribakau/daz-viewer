@@ -1,5 +1,5 @@
 <script lang="ts">
-  // The viewport's performance stats (View tab, Performance stats): the renderer's /stats, polled
+  // The viewport's performance stats (the viewport bar's Display, Performance stats): the renderer's /stats, polled
   // twice a second. Frames shown a second and frames dropped are counted here, from the stream's
   // totals; the input latency runs from an /input request's arrival to the encode of the first frame
   // drawn after it (the decode and display in this window add a few ms); CPU and GPU are the

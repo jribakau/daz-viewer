@@ -6,6 +6,7 @@
   import Library from './components/Library.svelte'
   import Notices from './components/Notices.svelte'
   import ExportDialog from './components/ExportDialog.svelte'
+  import PreferencesDialog from './components/PreferencesDialog.svelte'
   import CommandPalette from './components/CommandPalette.svelte'
   import { app } from './lib/state/app.svelte'
   import { native } from './lib/state/native.svelte'
@@ -81,6 +82,9 @@
   {/if}
   {#if app.exportOpen}
     <ExportDialog />
+  {/if}
+  {#if app.prefsOpen}
+    <PreferencesDialog />
   {/if}
   {#if app.paletteOpen}
     <CommandPalette />

@@ -21,7 +21,7 @@ import { redo, undo, undoHistory } from './undo/history.svelte'
 import { TABS, selectTab, tabAvailable } from './state/tabs.svelte'
 import type { DisplayMode, ViewName } from './options'
 import type { IconName } from './ui/icons'
-import { matches, parseBinding, type Binding } from './ui/keys'
+import { formatBinding, matches, parseBinding, type Binding } from './ui/keys'
 
 export interface Command {
   id: string
@@ -77,6 +77,7 @@ export const COMMANDS: readonly Command[] = [
   { id: 'file.export', group: 'File', label: 'Export…', icon: 'export', keys: ['Ctrl+E'], keywords: 'render image resolution glb turntable sequence', enabled: hasRenderer, run: () => (app.exportOpen = true) },
   { id: 'file.library', group: 'File', label: 'Library', icon: 'library', keys: ['L'], keywords: 'browse daz products clothing hair poses', run: () => app.openLibrary() },
   { id: 'file.install', group: 'File', label: 'Install…', icon: 'download', keywords: 'archive zip rar 7z product package folder', run: pickToInstall },
+  { id: 'file.preferences', group: 'File', label: 'Preferences…', icon: 'settings', keys: ['Ctrl+,'], keywords: 'settings options content library folder texture shader cache', run: () => (app.prefsOpen = true) },
 
   // ---- Edit
   { id: 'edit.undo', group: 'Edit', label: 'Undo', icon: 'undo', keys: ['Ctrl+Z'], enabled: () => !!undoHistory.undo && !undoHistory.busy, run: () => undo() },
@@ -127,6 +128,13 @@ export const commandById = (id: string) => COMMANDS.find((c) => c.id === id)
 
 export const canRun = (c: Command) => !c.enabled || c.enabled()
 
+/** A command as a menu's item: its label, icon, first shortcut and whether it can run now. */
+export function menuItem(id: string): { label: string; icon?: IconName; keys?: string; disabled: boolean; run: () => void } {
+  const c = commandById(id)
+  if (!c) throw new Error(`No command ${id}`)
+  return { label: c.label, icon: c.icon, keys: c.keys?.[0] ? formatBinding(c.keys[0]) : undefined, disabled: !canRun(c), run: () => runCommand(c) }
+}
+
 /** Runs a command if it can run now. */
 export function runCommand(c: Command) {
   if (canRun(c)) void c.run()
@@ -173,8 +181,8 @@ export function handleKey(e: KeyboardEvent) {
     e.preventDefault()
     return
   }
-  // the export dialog and the library own the keyboard while open (the Library's Escape is its own)
-  if (app.exportOpen || app.libraryOpen) return
+  // the export and preferences dialogs and the library own the keyboard while open (the Library's Escape is its own)
+  if (app.exportOpen || app.prefsOpen || app.libraryOpen) return
   // the palette takes the keyboard too: its own keys work, the rest wait until it closes
   if (app.paletteOpen && e.key === 'Escape') {
     e.preventDefault()

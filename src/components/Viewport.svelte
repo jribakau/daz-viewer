@@ -10,8 +10,10 @@
   import { app } from '../lib/state/app.svelte'
   import { discoverSamples, loadDroppedPaths } from '../lib/actions'
   import Icon from './ui/Icon.svelte'
-  import { gizmoActive } from '../lib/commands.svelte'
+  import { gizmoActive, menuItem } from '../lib/commands.svelte'
   import ViewGizmo from './ViewGizmo.svelte'
+  import DisplayMenu from './DisplayMenu.svelte'
+  import Menu, { SEP, type MenuEntry } from './ui/Menu.svelte'
   import StatsOverlay from './StatsOverlay.svelte'
   import { shaderBadge } from '../lib/native/shaderWork'
   import { pastGpuMemory, reducedQuality } from '../lib/native/quality'
@@ -51,6 +53,13 @@
   const pastMemory = $derived(pastGpuMemory(native.topics))
   // the gizmo moves props everywhere but in the Pose, Material and Clothes tabs
   const moving = $derived(gizmoActive())
+  // the standard views and framing, as commands, so the menu shows their keys
+  const viewsMenu = $derived<MenuEntry[]>([
+    ...['view.front', 'view.back', 'view.right', 'view.left', 'view.top', 'view.bottom', 'view.threeQuarter'].map(menuItem),
+    SEP,
+    menuItem('view.frameAll'),
+    menuItem('view.frameSelected'),
+  ])
   const MODES: { id: TransformMode; label: string; key: string }[] = [
     { id: 'move', label: 'Move', key: 'W' },
     { id: 'rotate', label: 'Rotate', key: 'E' },
@@ -400,6 +409,9 @@
           <option value="">Perspective</option>
           {#each cameras as c (c.id)}<option value={c.id}>{c.name}{c.camera?.locked ? ' (locked)' : ''}</option>{/each}
         </select>
+        <Menu items={viewsMenu} label="Views" variant="ghost" title="Front, side, top and three-quarter views, and framing">
+          {#snippet trigger()}<Icon name="cube" size={15} /><Icon name="chevron-down" size={11} stroke={2.2} />{/snippet}
+        </Menu>
         <select
           class="cam aspect"
           value={String(frame.aspect)}
@@ -426,6 +438,7 @@
         <button class="icon" onclick={() => native.cmd('camera.frame', native.selectedProp ? { selected: true } : {}).catch(() => {})} title={native.selectedProp ? 'Frame the selection (Shift+F; F the whole scene)' : 'Frame the whole scene (F)'} aria-label="Frame">
           <Icon name="frame" size={15} />
         </button>
+        <DisplayMenu />
         {#if moving}
           <span class="div"></span>
           {#each MODES as m (m.id)}
@@ -616,6 +629,21 @@
   .bar button.on {
     background: rgb(255 255 255 / 0.12);
     color: var(--accent);
+  }
+
+  /* the Views and Display buttons are their own components' (Menu, Dropdown): drawn as the bar's */
+  .bar :global(:is(.menu-host, .dropdown-host) > button) {
+    gap: 3px;
+    min-height: 26px;
+    padding: 2px 7px;
+    color: var(--muted);
+    font-size: 12px;
+  }
+
+  .bar :global(:is(.menu-host, .dropdown-host) > button:hover:not(:disabled)),
+  .bar :global(:is(.menu-host, .dropdown-host) > button.active) {
+    background: rgb(255 255 255 / 0.08);
+    color: var(--text);
   }
 
   .phase {

@@ -1,7 +1,7 @@
 <script lang="ts">
   // The window's top bar, which is its title bar too (no system one: tauri.conf.json): the File
   // menu, undo and redo, the Library, the main way in, the renderer switch in the middle, and at the
-  // right the scene's file, the command palette, Export and the window's buttons. Its
+  // right the scene's file, the command palette, Export, Preferences and the window's buttons. Its
   // empty space moves the window, and a double click there maximizes it. Every action here is a
   // command (commands.svelte.ts), so its label, shortcut and whether it can run now are the
   // menus', the palette's and the keyboard's too.
@@ -9,7 +9,7 @@
   import { native } from '../lib/state/native.svelte'
   import { inTauri, splitPath } from '../lib/ipc'
   import { undoHistory } from '../lib/undo/history.svelte'
-  import { canRun, commandById, runCommand } from '../lib/commands.svelte'
+  import { commandById, menuItem as item, runCommand } from '../lib/commands.svelte'
   import { renderMode, setRenderMode } from '../lib/native/sceneActions'
   import { formatBinding } from '../lib/ui/keys'
   import Icon from './ui/Icon.svelte'
@@ -25,11 +25,6 @@
     return props.length === 1 ? props[0].name : `${props.length} props`
   })
 
-  /** A command as a menu item. */
-  function item(id: string): MenuEntry {
-    const c = commandById(id)!
-    return { label: c.label, icon: c.icon, keys: c.keys?.[0] ? formatBinding(c.keys[0]) : undefined, disabled: !canRun(c), run: () => runCommand(c) }
-  }
   const fileMenu = $derived<MenuEntry[]>([
     item('file.new'),
     item('file.open'),
@@ -43,6 +38,8 @@
     SEP,
     item('file.library'),
     item('file.install'),
+    SEP,
+    item('file.preferences'),
   ])
 
   const run = (id: string) => runCommand(commandById(id)!)
@@ -93,6 +90,9 @@
     </button>
     <button class="ghost" onclick={() => run('file.export')} disabled={!native.base} title={tip('file.export', 'Render an image at any resolution, a turntable or a clip, or export GLB')}>
       <Icon name="export" size={15} />Export
+    </button>
+    <button class="ghost icon" onclick={() => run('file.preferences')} title={tip('file.preferences', 'Preferences: the DAZ content library, the texture and shader caches')} aria-label="Preferences">
+      <Icon name="settings" size={15} />
     </button>
     {#if inTauri}<WindowControls />{/if}
   </div>
