@@ -77,3 +77,12 @@ export function framedSize(size: { w: number; h: number }, aspect: number): { w:
   const s = Math.max(size.w, size.h) / Math.max(r.w, r.h)
   return { w: Math.round(r.w * s), h: Math.round(r.h * s) }
 }
+
+/**
+ * A size the renderer can make: one past `max` on a side is scaled down whole, so the image keeps its
+ * shape (and so its framing), and neither side is below `min`, the renderer's smallest.
+ */
+export function exportSize(size: { w: number; h: number }, max = 8192, min = 16): { w: number; h: number } {
+  const s = Math.min(1, max / Math.max(size.w, size.h, 1))
+  return { w: Math.max(min, Math.round(size.w * s)), h: Math.max(min, Math.round(size.h * s)) }
+}

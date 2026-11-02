@@ -79,8 +79,8 @@ export const COMMANDS: readonly Command[] = [
   { id: 'file.install', group: 'File', label: 'Install…', icon: 'download', keywords: 'archive zip rar 7z product package folder', run: pickToInstall },
 
   // ---- Edit
-  { id: 'edit.undo', group: 'Edit', label: 'Undo', icon: 'undo', keys: ['Ctrl+Z'], enabled: () => !!undoHistory.undo, run: () => undo() },
-  { id: 'edit.redo', group: 'Edit', label: 'Redo', icon: 'redo', keys: ['Ctrl+Shift+Z', 'Ctrl+Y'], enabled: () => !!undoHistory.redo, run: () => redo() },
+  { id: 'edit.undo', group: 'Edit', label: 'Undo', icon: 'undo', keys: ['Ctrl+Z'], enabled: () => !!undoHistory.undo && !undoHistory.busy, run: () => undo() },
+  { id: 'edit.redo', group: 'Edit', label: 'Redo', icon: 'redo', keys: ['Ctrl+Shift+Z', 'Ctrl+Y'], enabled: () => !!undoHistory.redo && !undoHistory.busy, run: () => redo() },
   { id: 'edit.duplicate', group: 'Edit', label: 'Duplicate the selected prop', icon: 'copy', keys: ['Ctrl+D'], enabled: () => selected() && !app.duplicating, run: duplicateSelected },
   { id: 'edit.remove', group: 'Edit', label: 'Remove the selected prop', icon: 'trash', keys: ['Delete'], keywords: 'delete', enabled: selected, run: removeSelected },
   { id: 'edit.deselect', group: 'Edit', label: 'Select nothing', keys: ['Escape'], keywords: 'deselect clear selection', run: () => native.cmd('select', { prop: null }, { touch: false }).catch(() => {}) },
@@ -184,5 +184,10 @@ export function handleKey(e: KeyboardEvent) {
   const hit = BINDINGS.find((x) => (x.global || !typing) && matches(x.b, e))
   if (!hit) return
   e.preventDefault()
+  // a key held down runs its command once: R held would flip the renderer back and forth. Undo and
+  // redo step on while held, as everywhere.
+  if (e.repeat && !REPEATS.has(hit.c.id)) return
   runCommand(hit.c)
 }
+
+const REPEATS = new Set(['edit.undo', 'edit.redo'])

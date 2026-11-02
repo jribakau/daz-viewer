@@ -11,6 +11,7 @@
   import { figureFit, generationLabel } from '../lib/libraryFigures'
   import { productOverride } from '../lib/libraryOverrides'
   import { native } from '../lib/state/native.svelte'
+  import { oneStep, type Command } from '../lib/native/oneStep'
   import { chooseEyes } from '../lib/native/eyes'
   import type { EyesState, MaterialItem } from '../lib/native/materials'
   import type { PropInfo } from '../lib/native/props'
@@ -45,15 +46,20 @@
   const scleraColor = $derived(scleraValues?.scleraColor ?? null)
   const coloured = $derived(irisColor !== null || scleraColor !== null)
 
-  function set(ids: string[], values: Record<string, unknown>) {
+  // the answer is returned: a picker dragged holds its next colour until the renderer has this one
+  function set(ids: string[], values: Record<string, unknown>): Promise<unknown> | undefined {
     if (!ids.length) return
-    native.cmd('material.set', { prop: prop.id, material: ids, values }).catch((e) => app.notify(`Could not colour the eyes: ${(e as Error).message ?? e}`, 'error', 8000))
+    return native.cmd('material.set', { prop: prop.id, material: ids, values }).catch((e) => app.notify(`Could not colour the eyes: ${(e as Error).message ?? e}`, 'error', 8000))
   }
   const setIris = (values: Record<string, unknown>) => set(targets.iris, values)
   const setSclera = (c: string) => set(targets.sclera, { scleraColor: c })
+  // one click, one step of the history: undo puts the iris and the sclera back together
   function resetColours() {
-    if (irisColor !== null) setIris({ irisColor: null, irisStrength: null })
-    if (scleraColor !== null) set(targets.sclera, { scleraColor: null })
+    const commands: Command[] = []
+    const reset = (ids: string[], values: Record<string, unknown>) => ids.length && commands.push(['material.set', { prop: prop.id, material: ids, values }])
+    if (irisColor !== null) reset(targets.iris, { irisColor: null, irisStrength: null })
+    if (scleraColor !== null) reset(targets.sclera, { scleraColor: null })
+    void oneStep((c, a) => native.cmd(c, a), 'Reset the eye colours', commands, (e) => app.notify(`Could not colour the eyes: ${(e as Error).message ?? e}`, 'error', 8000))
   }
 
   const BAKED = 'Baked into the eye texture: applied when you let go'

@@ -82,7 +82,7 @@ describe('eyeTargets', () => {
       'm:3': surface('Eye Moisture Left', 'cornea', { iris: false, sclera: false, baked: false }),
       'm:4': surface('Skin', 'skin'),
     }
-    expect(eyeTargets(items)).toEqual({ iris: ['m:2', 'm:1'], sclera: ['m:2', 'm:1'], irisBaked: true, scleraBaked: true, shared: true })
+    expect(eyeTargets(items)).toEqual({ iris: ['m:2', 'm:1'], sclera: ['m:2', 'm:1'], scleraBaked: true })
   })
 
   it('on Genesis 8 sends the iris to Irises (baked) and the white to Sclera (live)', () => {
@@ -93,11 +93,11 @@ describe('eyeTargets', () => {
       'm:4': surface('Cornea', 'cornea', { iris: false, sclera: false, baked: false }),
       'm:5': surface('EyeMoisture', 'cornea'),
     }
-    expect(eyeTargets(items)).toEqual({ iris: ['m:1'], sclera: ['m:3'], irisBaked: true, scleraBaked: false, shared: false })
+    expect(eyeTargets(items)).toEqual({ iris: ['m:1'], sclera: ['m:3'], scleraBaked: false })
   })
 
   it('goes by the flags, not the names', () => {
-    expect(eyeTargets({ 'm:1': surface('Irises', 'eye') })).toEqual({ iris: [], sclera: [], irisBaked: false, scleraBaked: false, shared: false })
+    expect(eyeTargets({ 'm:1': surface('Irises', 'eye') })).toEqual({ iris: [], sclera: [], scleraBaked: false })
   })
 })
 

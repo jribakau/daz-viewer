@@ -8,7 +8,7 @@ pub mod library_index;
 mod metadata;
 mod native;
 mod placement;
-mod protocol;
+pub mod protocol;
 mod refcache;
 mod renderer;
 mod settings_file;
@@ -138,14 +138,31 @@ async fn library_cached(app: AppHandle, daz_root: Option<String>) -> Result<Libr
     .map_err(|e| e.to_string())?
 }
 
-/// The Library's overrides (src/lib/libraryOverrides.ts), or `null` when none were saved. The
-/// shape is the window's; this side only keeps the file.
+/// The Library's overrides as read: `value` is `null` when none were saved, and `setAside` says
+/// where a file that wasn't JSON was kept (as `.bak`), so the window starts afresh without saving
+/// over it.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OverridesRead {
+    value: Option<serde_json::Value>,
+    set_aside: Option<String>,
+}
+
+/// The Library's overrides (src/lib/libraryOverrides.ts). The shape is the window's; this side only
+/// keeps the file. An error leaves the file where it is, and the window saves nothing over it
+/// (library.svelte.ts).
 #[tauri::command]
-async fn library_overrides(app: AppHandle) -> Result<Option<serde_json::Value>, String> {
+async fn library_overrides(app: AppHandle) -> Result<OverridesRead, String> {
     let path = asset_store(&app).overrides_file();
     tauri::async_runtime::spawn_blocking(move || match fs::read(&path) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map(Some).map_err(|e| format!("{}: {e}", path.display())),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Ok(bytes) => match serde_json::from_slice(&bytes) {
+            Ok(value) => Ok(OverridesRead { value: Some(value), set_aside: None }),
+            Err(e) => match settings_file::set_aside(&path) {
+                Some(bak) => Ok(OverridesRead { value: None, set_aside: Some(format!("{} could not be read ({e}) and was kept as {}", path.display(), bak.display())) }),
+                None => Err(format!("{}: {e}", path.display())),
+            },
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(OverridesRead { value: None, set_aside: None }),
         Err(e) => Err(format!("{}: {e}", path.display())),
     })
     .await
@@ -241,6 +258,18 @@ fn meta_cache(app: &AppHandle) -> PathBuf {
 #[derive(Default)]
 struct InstallLock(Mutex<()>);
 
+impl InstallLock {
+    /// The lock if no install holds it. One that panicked (a bug) gave it up: the lock guards no
+    /// data, so that leaves nothing half-changed in it, and the next install may run.
+    fn try_hold(&self) -> Option<std::sync::MutexGuard<'_, ()>> {
+        match self.0.try_lock() {
+            Ok(guard) => Some(guard),
+            Err(std::sync::TryLockError::Poisoned(e)) => Some(e.into_inner()),
+            Err(std::sync::TryLockError::WouldBlock) => None,
+        }
+    }
+}
+
 /// Set by Cancel while an install runs (installer::Store::install_cancellable); cleared as an
 /// install is asked for (assets_install).
 #[derive(Default)]
@@ -285,12 +314,12 @@ async fn assets_install(app: AppHandle, paths: Vec<String>, force: bool, on_prog
     let store = asset_store(&app);
     // cleared here, not in the blocking task, which may start after a Cancel the user clicked; and
     // only while no other install holds the lock, whose Cancel it would undo (this one is refused)
-    if app.state::<InstallLock>().0.try_lock().is_ok() {
+    if app.state::<InstallLock>().try_hold().is_some() {
         app.state::<InstallCancel>().0.store(false, std::sync::atomic::Ordering::Relaxed);
     }
     tauri::async_runtime::spawn_blocking(move || {
         let lock = app.state::<InstallLock>();
-        let _guard = lock.0.try_lock().map_err(|_| "Another install is still running".to_string())?;
+        let _guard = lock.try_hold().ok_or("Another install is still running")?;
         let inputs: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
         let opts = installer::Options { force, dry_run: false, compress: compress_installs(&app) };
         let cancel = app.state::<InstallCancel>();
@@ -313,7 +342,7 @@ async fn assets_uninstall(app: AppHandle, id: String) -> Result<(), String> {
     let store = asset_store(&app);
     tauri::async_runtime::spawn_blocking(move || {
         let lock = app.state::<InstallLock>();
-        let _guard = lock.0.try_lock().map_err(|_| "An install is still running".to_string())?;
+        let _guard = lock.try_hold().ok_or("An install is still running")?;
         store.uninstall(&id).map(|_| ())
     })
     .await
@@ -327,7 +356,7 @@ async fn assets_compact(app: AppHandle, link: bool, on_progress: Channel<String>
     let store = asset_store(&app);
     tauri::async_runtime::spawn_blocking(move || {
         let lock = app.state::<InstallLock>();
-        let _guard = lock.0.try_lock().map_err(|_| "An install is still running".to_string())?;
+        let _guard = lock.try_hold().ok_or("An install is still running")?;
         Ok(store.compact(link, &mut |line| {
             let _ = on_progress.send(line.to_string());
         }))
@@ -561,5 +590,22 @@ mod tests {
         assert_eq!(back["ptMaxBounces"], 3);
         // a key the file doesn't have is not invented, so the frontend's default applies
         assert!(back.get("rtxMaxPixels").is_none());
+    }
+
+    /// An install that panicked doesn't refuse every later one as "still running".
+    #[test]
+    fn install_lock_outlives_a_panic() {
+        let lock = std::sync::Arc::new(super::InstallLock::default());
+        let held = lock.clone();
+        let _ = std::thread::spawn(move || {
+            let _guard = held.try_hold();
+            panic!("an install's bug");
+        })
+        .join();
+        assert!(lock.0.is_poisoned());
+        let guard = lock.try_hold();
+        assert!(guard.is_some());
+        // and one that runs still keeps the next out
+        assert!(lock.try_hold().is_none());
     }
 }

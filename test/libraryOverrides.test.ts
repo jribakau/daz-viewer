@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest'
 import type { AssetPackage } from '../src/lib/ipc'
 import { buildLibrary, type LibraryFile } from '../src/lib/libraryProducts'
-import { emptyOverrides, fileOverride, hiddenFiles, parseOverrides, withFiles, withProduct } from '../src/lib/libraryOverrides'
+import { emptyOverrides, fileOverride, hiddenFiles, newerOverrides, parseOverrides, withFiles, withProduct } from '../src/lib/libraryOverrides'
 
 const pack: AssetPackage = { id: 'set', name: 'Set', sku: null, source: '', installedAt: '', fileCount: 1, image: null, bytes: 0, items: [] }
 const file = (rel: string, ty: string, refs: string[] = []): LibraryFile => ({
@@ -61,6 +61,12 @@ describe('overrides', () => {
     expect(withProduct(o, 'pkg:set', { favorite: undefined }, 2).products).toEqual({})
     expect(parseOverrides(JSON.parse(JSON.stringify(o)))).toEqual(o)
     expect(parseOverrides({ version: 9 })).toEqual(emptyOverrides())
+    // which the app must not save over: it isn't this app's
+    expect(newerOverrides({ version: 9 })).toBe(true)
+    // this app's, or nothing it knows: shown as none and saved over, as no newer app wrote it
+    expect(newerOverrides(JSON.parse(JSON.stringify(o)))).toBe(false)
+    expect(newerOverrides({})).toBe(false)
+    expect(newerOverrides(null)).toBe(false)
     expect(parseOverrides(null)).toEqual(emptyOverrides())
   })
 })

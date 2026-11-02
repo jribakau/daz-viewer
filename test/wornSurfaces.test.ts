@@ -117,6 +117,15 @@ describe('oneStep', () => {
     expect(sent).toEqual(['history.begin A', 'wardrobe.visible i:2', 'history.end'])
     expect(failed).toHaveLength(1)
   })
+
+  it('sends nothing when the group cannot begin, and says so once', async () => {
+    const { sent, send } = recorder()
+    const failed: unknown[] = []
+    const opening = (cmd: string, args: Record<string, unknown>) => (cmd === 'history.begin' ? Promise.reject(new Error('Not while a scene opens')) : send(cmd, args))
+    await oneStep(opening, 'A', hide('i:1', 'i:2'), (e) => failed.push(e))
+    expect(sent).toEqual([])
+    expect(failed).toHaveLength(1)
+  })
 })
 
 describe('Keep shape', () => {

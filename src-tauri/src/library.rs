@@ -181,7 +181,8 @@ impl PackageView {
 /// A user-facing .duf of a package: not under `data/` or `Runtime/` (same as `scan_library`).
 fn loadable(rel: &str) -> bool {
     let l = rel.to_lowercase();
-    l.ends_with(".duf") && !l.starts_with("data/") && !l.starts_with("runtime/")
+    // (a Mac's `._x.duf` beside each preset, installed before the installer left them out, is not one)
+    l.ends_with(".duf") && !l.starts_with("data/") && !l.starts_with("runtime/") && !l.split('/').any(installer::mac_junk)
 }
 
 /// `all` is every installed file by lowercase path, for a thumbnail another package installed

@@ -5,7 +5,7 @@
 
 import { app } from '../state/app.svelte'
 import { native } from '../state/native.svelte'
-import { SCENE_VERSION, type SceneFigure, type SceneFile, type SceneMaterial, type SceneProp } from '../scene/sceneFile'
+import { SCENE_VERSION, sceneSubdivision, type SceneFigure, type SceneFile, type SceneMaterial, type SceneProp } from '../scene/sceneFile'
 import type { CameraLens, PropInfo, Vec3 } from './props'
 
 interface HostState {
@@ -123,7 +123,7 @@ export async function nativeScene(): Promise<SceneFile | null> {
   return {
     version: SCENE_VERSION,
     app: 'Figure Viewer',
-    subdivision: app.settings.subdivision,
+    subdivision: app.subdivision,
     props: out,
     view: {
       active: native.viewCamera,
@@ -167,14 +167,16 @@ async function loadedProp(answer: { job?: unknown; prop?: string } | undefined):
  * back. In the renderer's history opening it is one step, `label`.
  */
 export async function applyNativeScene(scene: SceneFile, opts: { times?: OpenTimes; label?: string } = {}): Promise<string[]> {
-  const history = (cmd: string, args: Record<string, unknown> = {}) => native.cmd(cmd, args).catch((e) => console.warn(`[scene] ${cmd}`, e))
+  const history = (cmd: string, args: Record<string, unknown> = {}) => native.cmd(cmd, args, OWN).catch((e) => console.warn(`[scene] ${cmd}`, e))
+  native.openingScene = true
   try {
-    await history('history.begin', { label: opts.label ?? 'Open scene' })
+    await history('history.begin', { label: opts.label ?? 'Open scene', open: true })
     const problems = await openScene(scene, opts.times)
     // the file's lighting goes out a frame after it is set: in the step too
     await native.lightingSent()
     return problems
   } finally {
+    native.openingScene = false
     await history('history.end')
   }
 }
@@ -197,13 +199,25 @@ export function adoptOpenedScene(path: string, name: string, problems: string[])
   app.notify(`${name} opened without ${what} it holds. Save asks for a new name, so that file keeps them.`, 'error')
 }
 
+/** The open's own commands: what native.cmd refuses of anything else while a scene opens. */
+const OWN = { opening: true }
+
 /** What could not be put back, for the caller; the ones only this function hears of are shown here. */
 async function openScene(scene: SceneFile, times?: OpenTimes): Promise<string[]> {
-  app.updateSettings({ subdivision: scene.subdivision ?? app.settings.subdivision })
-  await native.applySettings()
-  times?.mark('settings')
-  // (a saved view stays: the first thing to come isn't framed)
-  await native.cmd('scene.clear', scene.view ? { keepView: true } : {})
+  // the scene's own figures load at its level; the Render tab's setting stays the user's
+  const before = app.sceneSubdivision
+  app.sceneSubdivision = sceneSubdivision(scene.subdivision)
+  try {
+    await native.applySettings()
+    times?.mark('settings')
+    // (a saved view stays: the first thing to come isn't framed)
+    await native.cmd('scene.clear', scene.view ? { keepView: true } : {}, OWN)
+  } catch (e) {
+    // nothing of the file came: the scene there is keeps the level it had
+    app.sceneSubdivision = before
+    await native.applySettings().catch(() => {})
+    throw e
+  }
   times?.mark('clear')
   const problems: string[] = []
 
@@ -242,14 +256,14 @@ async function openScene(scene: SceneFile, times?: OpenTimes): Promise<string[]>
   const restore = async (p: SceneProp, id: string) => {
     try {
       if (p.figure) {
-        const answer = await native.cmd<{ job?: unknown }>('scene.restore', restoreArgs(id, p.figure))
+        const answer = await native.cmd<{ job?: unknown }>('scene.restore', restoreArgs(id, p.figure), OWN)
         if (answer?.job !== undefined) {
           const end = (await native.waitJob(answer.job)) as { problems?: string[] }
           restoreProblems.push(...(end.problems ?? []))
         }
         times?.mark(`restored ${p.name}`)
       } else if (p.model) {
-        const answer = await native.cmd<{ problems?: string[] } | null>('scene.restore', { prop: id, materials: hostMaterials(p.model.materials) })
+        const answer = await native.cmd<{ problems?: string[] } | null>('scene.restore', { prop: id, materials: hostMaterials(p.model.materials) }, OWN)
         restoreProblems.push(...(answer?.problems ?? []))
       }
     } catch (e) {
@@ -271,8 +285,8 @@ async function openScene(scene: SceneFile, times?: OpenTimes): Promise<string[]>
         const s = p.source!
         // a figure's worn files are read from the start of its load
         const prefetch = [...new Set(p.figure?.worn.map((w) => w.rel) ?? [])]
-        answer = await native.cmd('prop.add', s.rel && p.kind === 'figure' ? { rel: s.rel, place, ...(prefetch.length ? { prefetch } : {}) } : { path: s.path ?? s.rel, place })
-      } else answer = await native.cmd('prop.add', { kind: p.kind, name: p.name, place, ...(p.light ? { type: p.light.type } : {}) })
+        answer = await native.cmd('prop.add', s.rel && p.kind === 'figure' ? { rel: s.rel, place, ...(prefetch.length ? { prefetch } : {}) } : { path: s.path ?? s.rel, place }, OWN)
+      } else answer = await native.cmd('prop.add', { kind: p.kind, name: p.name, place, ...(p.light ? { type: p.light.type } : {}) }, OWN)
       const id = await loadedProp(answer)
       if (p.kind === 'figure' || p.kind === 'model') times?.mark(`added ${p.name}`)
       ids.set(p.id, id)
@@ -300,7 +314,7 @@ async function openScene(scene: SceneFile, times?: OpenTimes): Promise<string[]>
     if (!id || !p.parent) continue
     try {
       const parent = ids.get(p.parent) ?? null
-      await native.cmd('prop.set', { prop: id, parent })
+      await native.cmd('prop.set', { prop: id, parent }, OWN)
       // on its own: a bone the figure hasn't leaves the prop on the figure, the rest set
       if (parent && p.bone) await native.cmd('prop.set', { prop: id, bone: p.bone })
       await native.cmd('prop.set', { prop: id, ...standing(p) })
@@ -312,7 +326,7 @@ async function openScene(scene: SceneFile, times?: OpenTimes): Promise<string[]>
   // from before scene.order takes each prop's place in turn.
   const order = scene.props.map((p) => ids.get(p.id)).filter((id): id is string => !!id)
   try {
-    await native.cmd('scene.order', { order })
+    await native.cmd('scene.order', { order }, OWN)
   } catch {
     for (const [i, id] of order.entries()) await native.cmd('prop.set', { prop: id, order: i }).catch(() => {})
   }

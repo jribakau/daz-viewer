@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { FRAME_MARGIN, fitRect, frameLabel, framedSize, guideRect } from '../src/lib/frame'
+import { FRAME_MARGIN, exportSize, fitRect, frameLabel, framedSize, guideRect } from '../src/lib/frame'
 
 describe('fit mode', () => {
   it('a portrait frame in a wide viewport is a centred column, as tall as the viewport', () => {
@@ -60,5 +60,16 @@ describe('the frame’s export size and label', () => {
   it('names the listed shapes and writes the rest as a ratio', () => {
     expect(frameLabel(4 / 5)).toBe('4:5')
     expect(frameLabel(1.85)).toBe('1.85:1')
+  })
+})
+
+describe('an export’s size', () => {
+  it('past the renderer’s largest side, is scaled down whole and keeps its shape', () => {
+    expect(exportSize({ w: 12000, h: 6000 })).toEqual({ w: 8192, h: 4096 })
+    expect(exportSize({ w: 3000, h: 9000 })).toEqual({ w: 2731, h: 8192 })
+  })
+  it('is as asked when it fits, and never below the smallest side', () => {
+    expect(exportSize({ w: 1920, h: 1080 })).toEqual({ w: 1920, h: 1080 })
+    expect(exportSize({ w: 5, h: 400 })).toEqual({ w: 16, h: 400 })
   })
 })

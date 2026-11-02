@@ -20,7 +20,7 @@ use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const ARCHIVE_EXT: &[&str] = &["zip", "rar", "7z", "tar", "tgz", "gz", "bz2", "xz"];
 /// Top-level folders that mark the root of a DAZ library. Any one of these is enough.
@@ -116,8 +116,20 @@ impl Store {
         self.root.join(".installer").join("library-overrides.json")
     }
 
+    /// This process's: two apps installing at once (a parallel session's, a test exe's) would each
+    /// empty the other's at their start and end.
     fn staging_dir(&self) -> PathBuf {
-        self.root.join(".installer").join("staging")
+        self.root.join(".installer").join("staging").join(std::process::id().to_string())
+    }
+
+    /// Staging folders a process left behind when it stopped mid-install, a day old: by then no
+    /// install is still extracting there.
+    fn sweep_staging(&self) {
+        let Ok(entries) = fs::read_dir(self.root.join(".installer").join("staging")) else { return };
+        let old = |e: &fs::DirEntry| e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|age| age > Duration::from_secs(24 * 3600)));
+        for e in entries.filter_map(Result::ok).filter(old) {
+            let _ = if e.path().is_dir() { fs::remove_dir_all(e.path()) } else { fs::remove_file(e.path()) };
+        }
     }
 
     fn record_file(&self, id: &str) -> PathBuf {
@@ -162,6 +174,7 @@ impl Store {
             input: PathBuf::new(),
         };
         let _ = fs::remove_dir_all(self.staging_dir());
+        self.sweep_staging();
         // the archives' sizes, for "1.2 of 4.5 GB" in each step (a folder's size isn't walked for this)
         let size_of = |p: &PathBuf| if p.is_file() { fs::metadata(p).map_or(0, |m| m.len()) } else { 0 };
         let total: u64 = inputs.iter().map(size_of).sum();
@@ -326,7 +339,7 @@ impl Run<'_> {
     /// Works out what `dir` holds and installs it. `staged` means the files are our own
     /// extraction and can be moved; otherwise they are the user's and get copied.
     fn scan(&mut self, dir: &Path, label: &str, staged: bool) -> Result<(), String> {
-        let mut entries: Vec<fs::DirEntry> = fs::read_dir(dir).map_err(|e| e.to_string())?.filter_map(Result::ok).collect();
+        let mut entries: Vec<fs::DirEntry> = fs::read_dir(dir).map_err(|e| e.to_string())?.filter_map(Result::ok).filter(|e| !mac_junk(&e.file_name().to_string_lossy())).collect();
         entries.sort_by_key(|e| e.file_name().to_string_lossy().to_lowercase());
         let is_file = |e: &fs::DirEntry| e.file_type().is_ok_and(|t| t.is_file());
         let is_dir = |e: &fs::DirEntry| e.file_type().is_ok_and(|t| t.is_dir());
@@ -417,6 +430,11 @@ impl Run<'_> {
         let mut files = Vec::new();
         let mut ignored = BTreeSet::new();
         let mut missing = 0;
+        // a file listed twice goes once: from an archive the first placing moves it, and the second
+        // would find nothing to move and fail the package (paths differ in case alone on Windows)
+        let mut listed = HashSet::new();
+        // the folders on the way to a file that are known not to be links, each looked at once
+        let mut plain = HashSet::new();
         for a in elements(&text, "File") {
             let Some(value) = a.get("VALUE") else { continue };
             let target = a.get("TARGET").map_or("Content", String::as_str);
@@ -436,6 +454,13 @@ impl Run<'_> {
             // symlink_metadata so a link in the archive is never followed out of the package
             if !fs::symlink_metadata(&src).is_ok_and(|m| m.is_file()) {
                 missing += 1;
+                continue;
+            }
+            if through_link(dir, &src, &mut plain) {
+                self.summary.warnings.push(format!("{name}: skipped {value}, which leads out of the package"));
+                continue;
+            }
+            if !listed.insert(rel.to_lowercase()) {
                 continue;
             }
             files.push((src, rel));
@@ -461,8 +486,10 @@ impl Run<'_> {
     fn install_loose(&mut self, root: &Path, label: &str, staged: bool) -> Result<(), String> {
         let mut files = Vec::new();
         let mut root_image = None;
-        // links aren't followed, and aren't files: nothing in the package points outside it
-        for e in walkdir::WalkDir::new(root).into_iter().filter_map(Result::ok).filter(|e| e.file_type().is_file()) {
+        // links aren't followed, and aren't files: nothing in the package points outside it. A Mac's
+        // archive extras (__MACOSX, ._ files) aren't content.
+        let walk = walkdir::WalkDir::new(root).into_iter().filter_entry(|e| !mac_junk(&e.file_name().to_string_lossy()));
+        for e in walk.filter_map(Result::ok).filter(|e| e.file_type().is_file()) {
             let p = e.path();
             let Some(rel) = p.strip_prefix(root).ok().map(|r| r.to_string_lossy().replace('\\', "/")) else { continue };
             // files sitting at the library root are readmes and promo images, not content
@@ -483,11 +510,18 @@ impl Run<'_> {
         // another version of one installed (some files added or dropped) keeps that one's id
         let legacy = format!("loose-{}", hash(label));
         let exact = loose_id(files.iter().map(|(_, rel)| rel.as_str()));
+        let similar = same_loose(&self.records, &content_set(files.iter().map(|(_, rel)| rel.as_str()), ""));
         let id = [legacy, exact.clone()]
             .into_iter()
             .find(|id| self.records.iter().any(|r| r.id == *id))
-            .or_else(|| same_loose(&self.records, &content_set(files.iter().map(|(_, rel)| rel.as_str()), "")).map(|r| r.id.clone()))
+            // a version replaces the one installed, deleting what only that one had: only when the
+            // names agree too, as a G8 and a G9 version of an outfit share their textures
+            .or_else(|| similar.filter(|r| same_product_name(&r.name, &name)).map(|r| r.id.clone()))
             .unwrap_or(exact);
+        if let Some(other) = similar.filter(|r| r.id != id) {
+            let warning = format!("{name}: shares most of its files with {}, installed already; installed beside it, so uninstall that one if this replaces it", other.name);
+            self.summary.warnings.push(warning);
+        }
         let outer = self.promo.clone();
         if let Some(image) = root_image {
             self.promo = Some(image);
@@ -503,7 +537,8 @@ impl Run<'_> {
         let existing = self.records.iter().find(|r| r.id == pkg.id).cloned();
         // an id alone doesn't make it the same product (a copied manifest, a repack): replacing would
         // delete the other product's files, and they come back only from its archive
-        if let Some(old) = existing.as_ref().filter(|old| pkg.kind == "dim" && !is_another_version(old, &pkg)) {
+        let incoming = || Package { files: files.iter().map(|(_, rel)| rel.clone()).collect(), ..pkg.clone() };
+        if let Some(old) = existing.as_ref().filter(|old| pkg.kind == "dim" && !is_another_version(old, &incoming())) {
             return Err(format!(
                 "{} has the id of {}, installed already, but is not another version of it: not installed, so that product keeps its files",
                 pkg.name, old.name
@@ -912,7 +947,7 @@ fn peek(archive: &Path, label: &str, cancel: Option<&AtomicBool>) -> Option<Peek
         LIBRARY_MARKERS.iter().any(|m| r == *m || r.starts_with(&format!("{m}/")))
     });
     // a file at the archive's root is a readme or a picture, not content (install_loose)
-    let content: Vec<String> = entries.iter().map(|e| root(e)).filter(|r| r.contains('/')).collect();
+    let content: Vec<String> = entries.iter().map(|e| root(e)).filter(|r| r.contains('/') && !r.split('/').any(mac_junk)).collect();
     loose.then(|| Peek { id: loose_id(content.iter().map(String::as_str)), files: content_set(content.iter().map(String::as_str), ""), loose: true })
 }
 
@@ -965,6 +1000,50 @@ fn same_loose<'r>(records: &'r [Package], files: &BTreeSet<String>) -> Option<&'
         })
         .max_by_key(|(shared, _)| *shared)
         .map(|(_, r)| r)
+}
+
+/// What a Mac adds to an archive it makes: the `__MACOSX` folder of resource forks, and a `._name`
+/// beside each file. Not content, though they sit in the content's folders.
+pub fn mac_junk(name: &str) -> bool {
+    name.eq_ignore_ascii_case("__MACOSX") || name.starts_with("._") || name == ".DS_Store"
+}
+
+/// Whether a folder between `root` and its `file` is a link (a symlink or a junction), which an archive
+/// can carry to lead a manifest's file out of its package. The file itself is its caller's to check.
+/// `plain` keeps the folders seen not to be links, so a package's thousands of files look at each
+/// folder once. Read from the path's own entries, not a resolved path's, which differs in form past
+/// 260 characters (`\?\`) and would turn files away for that alone.
+fn through_link(root: &Path, file: &Path, plain: &mut HashSet<PathBuf>) -> bool {
+    let Some(folder) = file.parent() else { return true };
+    let Ok(rel) = folder.strip_prefix(root) else { return true };
+    let mut at = root.to_path_buf();
+    for part in rel.components() {
+        at.push(part);
+        if plain.contains(&at) {
+            continue;
+        }
+        // a link's own entry is not a folder: is_dir is false for symlinks and junctions alike
+        if !fs::symlink_metadata(&at).is_ok_and(|m| m.is_dir()) {
+            return true;
+        }
+        plain.insert(at.clone());
+    }
+    false
+}
+
+/// Whether two plain archives' names are one product's: the same words, version numbers aside.
+/// A version is written as one: "v2", "1.1"; a bare number is part of the name, as in "Genesis 8".
+/// "Nice Hair 1.1" and "Nice Hair v2" are one; "X Dress G8F" and "X Dress G9" are not, nor "X Dress
+/// for Genesis 8" and "X Dress for Genesis 9".
+fn same_product_name(a: &str, b: &str) -> bool {
+    let words = |name: &str| -> Vec<String> {
+        let version = |w: &str| {
+            let digits = |s: &str| s.starts_with(|c: char| c.is_ascii_digit()) && s.chars().all(|c| c.is_ascii_digit() || c == '.');
+            w.strip_prefix('v').is_some_and(digits) || (w.contains('.') && digits(w))
+        };
+        name.split(|c: char| c.is_whitespace() || c == '_' || c == '-').map(str::to_lowercase).filter(|w| !w.is_empty() && !version(w)).collect()
+    };
+    words(a) == words(b)
 }
 
 /// A package's content files, lowercase, without the product image the installer gives one that
@@ -1067,7 +1146,7 @@ fn pretty_name(stem: &str) -> String {
     // "IM00043673-01_Victoria8", and vendors that copy DAZ's naming ("DW00000017-01_DWGley")
     let s = match stem.split_once('_') {
         Some((pre, rest))
-            if pre.len() > 2 && pre[..2].chars().all(|c| c.is_ascii_alphabetic()) && pre[2..].contains('-') && pre[2..].chars().all(|c| c.is_ascii_digit() || c == '-') =>
+            if pre.len() > 2 && pre.as_bytes()[..2].iter().all(u8::is_ascii_alphabetic) && pre[2..].contains('-') && pre[2..].chars().all(|c| c.is_ascii_digit() || c == '-') =>
         {
             rest
         }
@@ -1285,6 +1364,9 @@ mod tests {
         assert_eq!(pretty_name("IM00015429-02_SantaBabyPoserCF"), "Santa Baby Poser CF");
         assert_eq!(pretty_name("IM00042071-01_Genesis8FemaleStarterEssentials"), "Genesis 8 Female Starter Essentials");
         assert_eq!(pretty_name("Plain name"), "Plain name");
+        // a name not in ASCII is a name, not a byte offset to cut at
+        assert_eq!(pretty_name("Ré_Robe"), "Ré Robe");
+        assert_eq!(pretty_name("服_x"), "服 x");
     }
 
     /// A plain library folder: files under it install, a readme at its root doesn't, nor does a
@@ -1569,6 +1651,78 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// A manifest that lists a file twice (or twice in two cases) installs it once, from its archive.
+    #[test]
+    fn a_file_the_manifest_lists_twice_installs_once() {
+        let dir = std::env::temp_dir().join(format!("fv installer listed twice {}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let entry = |f: &str| format!(r#"<File TARGET="Content" ACTION="Install" VALUE="Content/{f}"/>"#);
+        let manifest = format!(r#"<DAZInstallManifest VERSION="0.1"><GlobalID VALUE="g2"/>{}{}{}</DAZInstallManifest>"#, entry("People/Fig/A.duf"), entry("People/Fig/A.duf"), entry("people/fig/a.duf"));
+        let zip = zip_with(&dir, "IM00000333-01_Twice", &[("Manifest.dsx", &manifest), ("Content/People/Fig/A.duf", "{}")]);
+        let store = Store::new(dir.join("assets"));
+        let s = store.install(std::slice::from_ref(&zip), Options::default(), &mut |_| {});
+        assert!(s.failed.is_empty() && s.installed.len() == 1, "{s:?}");
+        assert_eq!(store.list()[0].files.len(), 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A manifest's file behind a folder link (a junction on Windows) isn't installed: it is outside the
+    /// package. One whose path runs past 260 characters is, as any other.
+    #[test]
+    fn a_manifests_file_behind_a_link_is_skipped_and_a_long_one_installed() {
+        let dir = std::env::temp_dir().join(format!("fv installer link {}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let pkg = dir.join("IM00000444-01_Linked");
+        let outside = dir.join("outside");
+        let deep = format!("People/Fig/{}/{}/{}/A.duf", "d".repeat(80), "e".repeat(80), "f".repeat(80));
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("Secret.duf"), "{}").unwrap();
+        fs::create_dir_all(pkg.join("Content").join(&deep).parent().unwrap()).unwrap();
+        fs::write(pkg.join("Content").join(&deep), "{}").unwrap();
+        fs::write(pkg.join("Content/People/Fig/B.duf"), "{}").unwrap();
+        let link = pkg.join("Content/People/escape");
+        #[cfg(windows)]
+        let made = std::process::Command::new("cmd").arg("/C").arg("mklink").arg("/J").arg(&link).arg(&outside).output().is_ok_and(|o| o.status.success());
+        #[cfg(unix)]
+        let made = std::os::unix::fs::symlink(&outside, &link).is_ok();
+        assert!(made, "could not make a link to test with");
+        let entry = |f: &str| format!(r#"<File TARGET="Content" ACTION="Install" VALUE="Content/{f}"/>"#);
+        let manifest = format!(r#"<DAZInstallManifest VERSION="0.1"><GlobalID VALUE="g4"/>{}{}{}</DAZInstallManifest>"#, entry(&deep), entry("People/Fig/B.duf"), entry("People/escape/Secret.duf"));
+        fs::write(pkg.join("Manifest.dsx"), manifest).unwrap();
+        assert!(pkg.join("Content").join(&deep).to_string_lossy().len() > 260);
+
+        let store = Store::new(dir.join("assets"));
+        let s = store.install(std::slice::from_ref(&pkg), Options::default(), &mut |_| {});
+        assert!(s.failed.is_empty() && s.installed.len() == 1, "{s:?}");
+        assert!(s.warnings.iter().any(|w| w.contains("Secret.duf") && w.contains("leads out of the package")), "{s:?}");
+        let mut files = store.list()[0].files.clone();
+        files.sort();
+        assert_eq!(files, vec!["People/Fig/B.duf".to_string(), deep.clone()]);
+        assert!(store.library().join(&deep).exists() && !store.library().join("People/escape").exists());
+        // the link goes, not what it leads to
+        let _ = fs::remove_dir(&link);
+        assert!(outside.join("Secret.duf").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A zip made on a Mac: its __MACOSX folder and ._ files aren't installed, nor a package of their own.
+    #[test]
+    fn a_macs_archive_extras_are_not_installed() {
+        let dir = std::env::temp_dir().join(format!("fv installer mac {}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let zip = zip_with(&dir, "Hair", &[("Product/People/Fig/Hair.duf", "{}"), ("Product/People/Fig/._Hair.duf", "fork"), ("__MACOSX/Product/People/Fig/._Hair.duf", "fork")]);
+        let store = Store::new(dir.join("assets"));
+        let s = store.install(std::slice::from_ref(&zip), Options::default(), &mut |_| {});
+        assert_eq!(s.installed.len(), 1, "{s:?}");
+        let files = &store.list()[0].files;
+        assert!(files.iter().all(|f| !f.contains("._") && !f.contains("__MACOSX")), "{files:?}");
+        assert!(store.library().join("People/Fig/Hair.duf").exists());
+        assert!(mac_junk("__MACOSX") && mac_junk("._x.duf") && !mac_junk("x.duf"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn another_product_with_a_copied_id_leaves_the_installed_one_alone() {
         let dir = std::env::temp_dir().join(format!("fv installer copied id {}", std::process::id()));
@@ -1634,7 +1788,7 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let v1 = zip_with(&dir, "Nice Hair 1.0", &[("People/Fig/A.duf", "v1"), ("data/V/x.dsf", "x")]);
         let v2 = zip_with(&dir, "Nice Hair 1.1", &[("People/Fig/A.duf", "v2"), ("data/V/x.dsf", "x"), ("People/Fig/B.duf", "b")]);
-        let v3 = zip_with(&dir, "Nice Hair 2", &[("People/Fig/A.duf", "v3"), ("People/Fig/B.duf", "b"), ("People/Fig/C.duf", "c")]);
+        let v3 = zip_with(&dir, "Nice Hair v2", &[("People/Fig/A.duf", "v3"), ("People/Fig/B.duf", "b"), ("People/Fig/C.duf", "c")]);
         let store = Store::new(dir.join("assets"));
         let lib = store.library();
         assert_eq!(store.install(std::slice::from_ref(&v1), Options::default(), &mut |_| {}).installed.len(), 1);
@@ -1679,6 +1833,32 @@ mod tests {
         let set = |files: &[&str]| files.iter().map(|f| f.to_lowercase()).collect::<BTreeSet<String>>();
         assert!(same_loose(&pkgs, &set(&["People/Fig/A.duf", "People/Other/1.duf", "People/Other/2.duf", "People/Other/3.duf"])).is_none());
         assert!(same_loose(&pkgs, &set(&["People/Fig/A.duf", "People/Fig/B.duf"])).is_some());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A G9 version of an outfit sharing its G8F version's textures is another product: it installs
+    /// beside that one, which keeps its files, and the summary says why it wasn't an update.
+    #[test]
+    fn a_plain_archive_sharing_most_files_under_another_name_installs_beside_it() {
+        let dir = std::env::temp_dir().join(format!("fv installer loose beside {}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let shared = [("Runtime/Textures/X/a.jpg", "a"), ("Runtime/Textures/X/b.jpg", "b"), ("Runtime/Textures/X/c.jpg", "c")];
+        let g8 = zip_with(&dir, "X Dress G8F", &[shared.as_slice(), &[("People/Genesis 8 Female/X.duf", "g8")]].concat());
+        let g9 = zip_with(&dir, "X Dress G9", &[shared.as_slice(), &[("People/Genesis 9/X.duf", "g9")]].concat());
+        let store = Store::new(dir.join("assets"));
+        let lib = store.library();
+        assert_eq!(store.install(std::slice::from_ref(&g8), Options::default(), &mut |_| {}).installed.len(), 1);
+        let second = store.install(std::slice::from_ref(&g9), Options::default(), &mut |_| {});
+        assert!(second.updated.is_empty() && second.installed.len() == 1, "{second:?}");
+        assert!(second.warnings.iter().any(|w| w.contains("X Dress G8F")), "{second:?}");
+        assert_eq!(store.list().len(), 2);
+        assert!(lib.join("People/Genesis 8 Female/X.duf").exists() && lib.join("People/Genesis 9/X.duf").exists());
+
+        assert!(same_product_name("Nice Hair 1.1", "Nice Hair v2") && same_product_name("Nice_Hair-v1.0", "nice hair") && same_product_name("Nice Hair 1.0.2", "Nice Hair"));
+        assert!(!same_product_name("X Dress G8F", "X Dress G9") && !same_product_name("X Dress G8", "X Dress G9"));
+        // a bare number is the name's: a generation, a sequel
+        assert!(!same_product_name("X Dress for Genesis 8", "X Dress for Genesis 9") && !same_product_name("Nice Hair 2", "Nice Hair 3"));
         let _ = fs::remove_dir_all(&dir);
     }
 

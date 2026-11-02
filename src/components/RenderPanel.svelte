@@ -25,7 +25,8 @@
     if (!working) refreshCache()
   })
   async function clearCache() {
-    await clearTextureCache()
+    // a file the renderer still has open can't be deleted on Windows: say what was left
+    await clearTextureCache().catch((e) => app.notify(`Texture cache: ${(e as Error).message ?? e}`, 'warn', 8000))
     refreshCache()
   }
   const CACHE_GB = [5, 10, 20, 50, 100].map((g) => ({ value: g, label: `${g} GB` }))
@@ -55,6 +56,9 @@
   const refreshShaderCache = () => shaderCacheInfo().then((i) => (shaderCache = i), () => (shaderCache = null))
   refreshShaderCache()
   async function clearShaders() {
+    // it restarts the renderer, which closes the scene: what isn't saved is offered back from its crash copy
+    const unsaved = native.unsaved ? ' The scene has changes that were not saved; the renderer offers them back when it starts.' : ''
+    if (native.props.length && !(await ask(`Clearing the shader cache restarts the renderer, which closes the scene.${unsaved}`, { title: 'Clear the shader cache', kind: 'warning', okLabel: 'Clear and restart' }))) return
     clearingShaders = true
     const { width, height } = native.size
     try {
@@ -253,7 +257,7 @@
 {/if}
 
 <Section title="Geometry" id="render.geometry">
-  <SelectField label="Subdivision" title="Catmull-Clark subdivision of DAZ SubD meshes (figures and most clothing), as DAZ Studio applies it" value={S.subdivision} options={SUBDIVISION} onchange={(v) => loadSetting({ subdivision: +v })} />
+  <SelectField label="Subdivision" title="Catmull-Clark subdivision of DAZ SubD meshes (figures and most clothing), as DAZ Studio applies it" value={app.subdivision} options={SUBDIVISION} onchange={(v) => ((app.sceneSubdivision = null), loadSetting({ subdivision: +v }))} />
   <p class="hint">Smooths DAZ figures and clothing the way DAZ Studio does, on the next model you load. Each level has four times the polygons of the one before.</p>
 </Section>
 

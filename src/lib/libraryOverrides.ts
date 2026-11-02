@@ -83,6 +83,12 @@ export function withProduct(o: LibraryOverrides, key: string, patch: Partial<Omi
   return { ...o, products }
 }
 
+/** Whether `value` was saved by a newer app (a later version): this one must not save over it. */
+export function newerOverrides(value: unknown): boolean {
+  const version = (value as { version?: unknown } | null)?.version
+  return typeof version === 'number' && version > 1
+}
+
 /** A saved file read back: anything that isn't this shape is treated as no overrides. */
 export function parseOverrides(value: unknown): LibraryOverrides {
   const v = value as Partial<LibraryOverrides> | null

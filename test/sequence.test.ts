@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { clipTimes, currentClip, frameFile, runSequence, sequencePlayback, structuralCommand, turntableViews, type SequenceHost } from '../src/lib/sequence'
+import { clipTimes, currentClip, disturbsOpen, frameFile, runSequence, sequencePlayback, structuralCommand, turntableViews, type SequenceHost } from '../src/lib/sequence'
 
 const close = (a: number[], b: number[]) => a.forEach((v, i) => expect(v).toBeCloseTo(b[i], 6))
 
@@ -114,5 +114,18 @@ describe('structural commands during a sequence export (D19)', () => {
       expect(structuralCommand(name)).toBe(false)
     expect(structuralCommand('prop.set', { prop: 'p:1', transform: { t: [0, 1, 0] } })).toBe(false)
     expect(structuralCommand('prop.set', { prop: 'p:1', light: { intensity: 5 } })).toBe(false)
+  })
+})
+
+describe('what an opening scene refuses from anything else', () => {
+  it('refuses structure and a group of the history, which would split the Open', () => {
+    expect(disturbsOpen('prop.add')).toBe(true)
+    expect(disturbsOpen('history.begin', { label: 'Reset the skin colours' })).toBe(true)
+    expect(disturbsOpen('history.end')).toBe(true)
+  })
+
+  it('lets an edit in place through', () => {
+    for (const name of ['material.set', 'morph.set', 'pose.set', 'camera.set', 'history.undo'])
+      expect(disturbsOpen(name)).toBe(false)
   })
 })

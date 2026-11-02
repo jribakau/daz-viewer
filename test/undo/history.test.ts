@@ -11,6 +11,9 @@ vi.mock('../../src/lib/state/app.svelte', () => ({ app: fake.app }))
 
 import { redo, undo, undoHistory } from '../../src/lib/undo/history.svelte'
 
+// an undo first lets a slider's held value go, a frame later
+vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => (run(0), 0))
+
 const native = fake.native
 const sent: string[] = []
 
@@ -27,6 +30,32 @@ beforeEach(() => {
 })
 
 describe("undo in the renderer's history", () => {
+  it('takes one step at a time when Ctrl+Z is held, before the topic says it is busy', async () => {
+    let loaded = () => {}
+    native.cmd.mockImplementation(async (name: string) => (sent.push(name), { label: 'Remove Leyla', job: 7 }))
+    native.waitJob.mockImplementation(() => new Promise<void>((done) => (loaded = done)))
+    const first = undo()
+    await vi.waitFor(() => expect(native.waitJob).toHaveBeenCalled())
+    // the key's repeats while Leyla loads back: the renderer would refuse each with an error
+    await undo()
+    await undo()
+    expect(sent).toEqual(['history.undo'])
+    loaded()
+    await first
+    native.waitJob.mockResolvedValue({ state: 'done' })
+    await undo()
+    expect(sent).toEqual(['history.undo', 'history.undo'])
+    expect(fake.app.notify).not.toHaveBeenCalled()
+  })
+
+  it('sends nothing while the history is busy, which the renderer would refuse', async () => {
+    native.topics = { history: { undo: ['Remove Leyla'], redo: [], busy: true } }
+    expect(undoHistory.busy).toBe(true)
+    await undo()
+    expect(sent).toEqual([])
+    expect(fake.app.notify).not.toHaveBeenCalled()
+  })
+
   it('shows the next step each way from the topic, and sends undo and redo', async () => {
     expect(undoHistory.undo).toBe('Move Box')
     expect(undoHistory.redo).toBe('Lighting')

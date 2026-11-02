@@ -3,7 +3,7 @@
 //! the three.js loaders' relative lookups (`.bin`, textures, `.mtl`, `../`) working.
 //!
 //! Images from the compressed texture cache go through texserve.rs instead, which moves large
-//! files several times faster; `cached_texture` is the part the two share. A picture asked for
+//! files several times faster; `cook_options` reads its requests. A picture asked for
 //! with `?s=<pixels>` is served as a thumbnail fitting that size (thumbs.rs). Every file goes out
 //! with an ETag of its size and stamp and `no-cache`, so the webview revalidates (mount ids follow
 //! mount order, so a cached body could be another folder's after a restart) and gets a bodiless
@@ -86,6 +86,7 @@ impl Roots {
     }
 }
 
+/// `rel` under `root`, or none when it would lead out of it (`..`, a drive or a root of its own).
 fn join_inside(root: &Path, rel: &str) -> Option<PathBuf> {
     let mut out = root.to_path_buf();
     for comp in Path::new(rel).components() {
@@ -133,18 +134,6 @@ fn mounted_file(roots: &Roots, uri_path: &str) -> Result<PathBuf, HttpError> {
     Ok(file)
 }
 
-/// The cached BC7 KTX2 for `<rootId>/<path>` (percent-encoded), with `srgb=1&flip=1&max=N&ch=ng|mr|mt|wa&nm=1`
-/// query options. Errors carry an HTTP status: 422 when the source exists but can't be cooked
-/// (format, corrupt file), so the frontend falls back to the image itself. Also returns the
-/// full chain's base size, which `max` may have trimmed.
-pub fn cached_texture(roots: &Roots, cache: &TexCache, uri_path: &str, query: &str) -> Result<(Vec<u8>, (u32, u32)), HttpError> {
-    let file = mounted_file(roots, uri_path)?;
-    let opts = cook_options(roots, query)?;
-    let param = |name: &str| query.split('&').find_map(|kv| kv.strip_prefix(name)?.strip_prefix('='));
-    let max = param("max").and_then(|v| v.parse().ok()).unwrap_or(u32::MAX);
-    cache.serve(&file, &opts, max).map_err(|e| (422, e))
-}
-
 /// A `<rootId>/<path>` (percent-encoded) from a query value, resolved to a file; `-` is none.
 fn source_param(roots: &Roots, value: Option<&str>) -> Result<Option<PathBuf>, HttpError> {
     let Some(value) = value.filter(|v| !v.is_empty() && *v != "-") else { return Ok(None) };
@@ -165,11 +154,12 @@ fn source_param(roots: &Roots, value: Option<&str>) -> Result<Option<PathBuf>, H
 /// and `rc=<r,g,b>|<strength>[|<reference source>]` (the whole image moved to a colour, linear;
 /// `Recolour::parse`; a skin tone names the map whose mean it moves from).
 fn cook_options(roots: &Roots, query: &str) -> Result<CookOptions, HttpError> {
+    let source = |value: Option<&str>| source_param(roots, value);
     let param = |name: &str| query.split('&').find_map(|kv| kv.strip_prefix(name)?.strip_prefix('='));
     let mut compose = Compose {
-        alpha: source_param(roots, param("alpha"))?,
+        alpha: source(param("alpha"))?,
         alpha_from_alpha: param("aa") == Some("1"),
-        metal: source_param(roots, param("metal"))?,
+        metal: source(param("metal"))?,
         ..Default::default()
     };
     if let Some(mk) = param("mk") {
@@ -184,25 +174,25 @@ fn cook_options(roots: &Roots, query: &str) -> Result<CookOptions, HttpError> {
         };
         compose.makeup = Some(Makeup {
             base_is_source: parts[0] == "1",
-            color: source_param(roots, Some(parts[1]))?,
-            weight: source_param(roots, Some(parts[2]))?,
+            color: source(Some(parts[1]))?,
+            weight: source(Some(parts[2]))?,
             weight_factor: parts[3].parse().map_err(|e| (400, format!("mk: {e}")))?,
             tint: rgb(parts[4])?,
             factor: rgb(parts[5])?,
         });
     }
-    if let Some(bump) = source_param(roots, param("bump"))? {
+    if let Some(bump) = source(param("bump"))? {
         let strength = param("bs").unwrap_or("1").parse::<f32>().map_err(|e| (400, format!("bs: {e}")))?;
         compose.bump = Some(BumpLayer { path: bump, strength });
     }
     if let Some(ly) = param("ly") {
         for layer in percent_decode_str(ly).decode_utf8_lossy().split(';') {
-            compose.layers.extend(Layer::parse(layer, |source| source_param(roots, Some(source)))?);
+            compose.layers.extend(Layer::parse(layer, |s| source(Some(s)))?);
         }
     }
     if let Some(mul) = param("mul") {
         for m in percent_decode_str(mul).decode_utf8_lossy().split(';') {
-            compose.multiply.extend(source_param(roots, Some(m))?);
+            compose.multiply.extend(source(Some(m))?);
         }
     }
     if let Some(ir) = param("ir") {
@@ -212,7 +202,7 @@ fn cook_options(roots: &Roots, query: &str) -> Result<CookOptions, HttpError> {
         let rc = percent_decode_str(rc).decode_utf8_lossy().into_owned();
         let (value, reference) = Recolour::split_reference(&rc);
         let mut recolour = Recolour::parse(value).map_err(|e| (400, format!("rc: {e}")))?;
-        recolour.reference = source_param(roots, reference)?;
+        recolour.reference = source(reference)?;
         compose.recolour = Some(recolour);
     }
     let bump_height = param("bh").map(|v| v.parse::<f32>().map_err(|e| (400, format!("bh: {e}")))).transpose()?.filter(|h| *h > 0.0);
@@ -228,13 +218,42 @@ fn cook_options(roots: &Roots, query: &str) -> Result<CookOptions, HttpError> {
 
 /// Absolute path of the full cooked KTX2 for the same request, cooking it if needed. The RTX
 /// renderer reads cached textures straight from disk, so the file is checked first (a damaged
-/// one is cooked again), as it is when served.
+/// one is cooked again).
 pub fn cached_texture_path(roots: &Roots, cache: &TexCache, uri_path: &str, query: &str) -> Result<String, HttpError> {
     let file = mounted_file(roots, uri_path)?;
     let opts = cook_options(roots, query)?;
     let path = cache.cooked_checked(&file, &opts).map_err(|e| (422, e))?;
     let abs = dunce::canonicalize(&path).map_err(|e| (500, e.to_string()))?;
     Ok(abs.to_string_lossy().replace('\\', "/"))
+}
+
+/// The texture server's answer (status, body) to a request URL,
+/// `/<token>/<rootId>/<path>?srgb=1&flip=1&path=1`: the cooked KTX2's absolute path, cooking it on
+/// first request, for the renderer to read the file itself; with `&cached=1` at once, the path when
+/// it is cooked, else 202 without cooking it. Errors carry an HTTP status: 422 when the source exists
+/// but can't be cooked (format, corrupt file). The app's server (texserve.rs) and the scripts'
+/// (examples/texserve.rs) both answer with this, so the two read a request alike.
+pub fn texture_request(roots: &Roots, cache: &TexCache, token: &str, url: &str) -> (u16, Vec<u8>) {
+    let (path, query) = url.split_once('?').unwrap_or((url, ""));
+    let Some(rest) = path.strip_prefix('/').and_then(|p| p.strip_prefix(token)).and_then(|p| p.strip_prefix('/')) else {
+        return (403, b"forbidden".to_vec());
+    };
+    // `path=1`: where the cooked file is, for the renderer to read it from disk; the only answer
+    if !query.split('&').any(|kv| kv == "path=1") {
+        return (400, b"only path=1 requests are served".to_vec());
+    }
+    // `cached=1`: only an entry cooked already, 202 when it isn't (nothing is cooked)
+    if query.split('&').any(|kv| kv == "cached=1") {
+        return match cached_texture_path_if_cooked(roots, cache, rest, query) {
+            Ok(Some(path)) => (200, path.into_bytes()),
+            Ok(None) => (202, b"not cooked".to_vec()),
+            Err((status, msg)) => (status, msg.into_bytes()),
+        };
+    }
+    match cached_texture_path(roots, cache, rest, query) {
+        Ok(path) => (200, path.into_bytes()),
+        Err((status, msg)) => (status, msg.into_bytes()),
+    }
 }
 
 /// `cached_texture_path` without cooking: `None` when the file isn't cooked yet.
@@ -468,5 +487,31 @@ mod tests {
         assert_eq!(serve(&roots, None, &format!("/{id}/data/none.txt"), "", None).status(), StatusCode::NOT_FOUND);
         assert_eq!(serve(&roots, None, &format!("/{id}/../x"), "", None).status(), StatusCode::FORBIDDEN);
         assert!(roots.mount_all(&[base.join("missing")]).is_err());
+    }
+
+    /// The texture server's answers, as the app's and the scripts' servers give them.
+    #[test]
+    fn a_texture_request_answers_with_the_cooked_files_path() {
+        let dir = std::env::temp_dir().join(format!("fv texture request {}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("content/Tex")).unwrap();
+        image::RgbImage::from_fn(64, 64, |x, y| image::Rgb([x as u8 * 4, y as u8 * 4, 0])).save(dir.join("content/Tex/a b.png")).unwrap();
+        let roots = Roots::default();
+        let id = roots.mount_all(&[dir.join("content")]).unwrap();
+        let cache = TexCache::new(dir.join("cache"));
+        let ask = |url: &str| {
+            let (status, body) = texture_request(&roots, &cache, "tok", url);
+            (status, String::from_utf8(body).unwrap())
+        };
+        assert_eq!(ask(&format!("/other/{id}/Tex/a%20b.png?path=1")).0, 403);
+        assert_eq!(ask(&format!("/tok/{id}/Tex/a%20b.png?srgb=1")).0, 400);
+        assert_eq!(ask(&format!("/tok/{id}/Tex/none.png?path=1")).0, 404);
+        assert_eq!(ask(&format!("/tok/{id}/Tex/a%20b.png?path=1&cached=1")).0, 202);
+        let (status, path) = ask(&format!("/tok/{id}/Tex/a%20b.png?srgb=1&path=1"));
+        assert_eq!(status, 200, "{path}");
+        assert!(path.ends_with(".ktx2") && !path.contains('\\') && std::path::Path::new(&path).is_file(), "{path}");
+        // cooked once, it is found without cooking, and at the same path
+        assert_eq!(ask(&format!("/tok/{id}/Tex/a%20b.png?srgb=1&path=1&cached=1")), (200, path));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

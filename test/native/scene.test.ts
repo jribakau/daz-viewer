@@ -15,6 +15,7 @@ const fake = vi.hoisted(() => ({
   },
   app: {
     scenePath: 'C:/scenes/before.fvscene' as string | null,
+    sceneSubdivision: null as number | null,
     settings: { subdivision: 1 },
     updateSettings: vi.fn(),
     setLighting: vi.fn(),
@@ -163,7 +164,7 @@ describe('openScene', () => {
     })
     await applyNativeScene({ version: 2, props: [figure] } as unknown as SceneFile, { label: 'Open Beach' })
     const names = fake.sent.map((c) => c.name)
-    expect(fake.sent[0]).toEqual({ name: 'history.begin', args: { label: 'Open Beach' } })
+    expect(fake.sent[0]).toEqual({ name: 'history.begin', args: { label: 'Open Beach', open: true } })
     expect(names.at(-1)).toBe('history.end')
     expect(names.at(-2)).toBe('lighting sent')
     expect(lightingSent).toBe(true)
@@ -227,5 +228,27 @@ describe('openScene', () => {
     fake.native.applySettings.mockRejectedValueOnce(new Error('gone'))
     await expect(applyNativeScene({ version: 2, props: [figure] } as unknown as SceneFile)).rejects.toThrow('gone')
     expect(fake.sent.map((c) => c.name)).toEqual(['history.begin', 'history.end'])
+  })
+
+  it('leaves the Subdivision as it was when the scene there could not be cleared', async () => {
+    fake.app.sceneSubdivision = null
+    fake.native.applySettings.mockClear()
+    fake.native.cmd.mockImplementation(async (name: string, args: Record<string, unknown> = {}) => {
+      fake.sent.push({ name, args })
+      if (name === 'scene.clear') throw new Error('busy')
+      return { ok: true }
+    })
+    await expect(applyNativeScene({ version: 2, subdivision: 2, props: [figure] } as unknown as SceneFile)).rejects.toThrow('busy')
+    expect(fake.app.sceneSubdivision).toBeNull()
+    // the file's level went out, and the old one after it
+    expect(fake.native.applySettings).toHaveBeenCalledTimes(2)
+  })
+
+  it('opens at the file’s Subdivision, and its own commands get past the guard on outside ones', async () => {
+    fake.app.sceneSubdivision = null
+    await applyNativeScene({ version: 2, subdivision: 2, props: [figure] } as unknown as SceneFile)
+    expect(fake.app.sceneSubdivision).toBe(2)
+    const own = fake.native.cmd.mock.calls.filter(([name]) => ['history.begin', 'scene.clear', 'prop.add'].includes(name as string))
+    expect(own.every((c) => (c[2] as { opening?: boolean } | undefined)?.opening)).toBe(true)
   })
 })

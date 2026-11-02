@@ -57,8 +57,8 @@
       onpick={(key) => edit(fabricValues(FABRICS.find((f) => f.key === key) ?? null))}
     />
     {#if current}
-      <Slider label="Scale" value={scale} min={0.1} max={5} step={0.05} unit="×" reset={1} title="The weave's size, times its natural size: 2 is twice as coarse" oninput={(x) => edit({ fabricScale: x })} />
-      <Slider label="Strength" value={strength} max={2} reset={1} title="How deep the weave's relief looks" oninput={(x) => edit({ fabricStrength: x })} />
+      <Slider label="Scale" value={scale} min={0.1} max={5} step={0.05} unit="×" reset={1} edited={item.edited.includes('fabricScale')} onreset={() => edit({ fabricScale: null })} title="The weave's size, times its natural size: 2 is twice as coarse" oninput={(x) => edit({ fabricScale: x })} />
+      <Slider label="Strength" value={strength} max={2} reset={1} edited={item.edited.includes('fabricStrength')} onreset={() => edit({ fabricStrength: null })} title="How deep the weave's relief looks" oninput={(x) => edit({ fabricStrength: x })} />
     {:else}
       <p class="muted small">A weave laid over the surface as fine relief and roughness, at its real size.</p>
     {/if}

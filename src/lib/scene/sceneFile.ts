@@ -18,10 +18,11 @@ import type { CameraLens, PropCamera, PropKind, PropLight, Vec3 } from '../nativ
 export const SCENE_EXTENSION = 'fvscene'
 export const SCENE_VERSION = 2
 
+/** A scene file's Subdivision, if it is one the Render tab offers (0 to 2); else null, the setting's. */
+export const sceneSubdivision = (value: unknown): number | null => (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 2 ? value : null)
+
 /** Opening a scene file is one step of the renderer's history, named this. */
 export const openStepLabel = (fileName: string) => `Open ${fileName.replace(/\.fvscene$/i, '')}`
-/** Whether an undo or redo of this step crossed an Open: no other step's name starts this way. */
-export const isOpenStep = (label: string | null | undefined) => !!label?.startsWith('Open ')
 
 export type PoseChannelKind = 'rotation' | 'translation' | 'scale'
 

@@ -29,8 +29,6 @@ export const SLOTS: TextureSlot[] = [
   { key: 'roughness', label: 'Roughness', value: 'roughnessMap', title: 'Where the surface is matte (white) and where it shines (black)' },
 ]
 
-export const MAP_KEYS: MapKey[] = SLOTS.map((s) => s.value)
-
 export interface SlotRow {
   /** The slot it swaps; null for a map that can't be swapped here (translucency, detail...). */
   slot: TextureSlot | null
@@ -72,12 +70,6 @@ export function fileName(file: string): string {
   }
 }
 
-/** `material.set` values putting the map at library path `rel` in a slot. */
-export const replaceValues = (slot: TextureSlot, rel: string) => ({ [slot.value]: rel })
-/** Values taking the slot's map away: the surface goes without one. */
-export const removeValues = (slot: TextureSlot) => ({ [slot.value]: '' })
-/** Values dropping the slot's edit: the surface's own map again. */
-export const restoreValues = (slot: TextureSlot) => ({ [slot.value]: null })
 
 // ---- the UV transform
 

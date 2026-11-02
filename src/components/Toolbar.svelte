@@ -59,10 +59,10 @@
     </Menu>
 
     <div class="history" role="group" aria-label="History">
-      <button class="ghost icon" onclick={() => run('edit.undo')} disabled={!undoHistory.undo} title={undoHistory.undo ? `Undo ${undoHistory.undo} (Ctrl+Z)` : 'Nothing to undo'} aria-label="Undo">
+      <button class="ghost icon" onclick={() => run('edit.undo')} disabled={!undoHistory.undo || undoHistory.busy} title={undoHistory.undo ? `Undo ${undoHistory.undo} (Ctrl+Z)` : 'Nothing to undo'} aria-label="Undo">
         <Icon name="undo" />
       </button>
-      <button class="ghost icon" onclick={() => run('edit.redo')} disabled={!undoHistory.redo} title={undoHistory.redo ? `Redo ${undoHistory.redo} (Ctrl+Shift+Z)` : 'Nothing to redo'} aria-label="Redo">
+      <button class="ghost icon" onclick={() => run('edit.redo')} disabled={!undoHistory.redo || undoHistory.busy} title={undoHistory.redo ? `Redo ${undoHistory.redo} (Ctrl+Shift+Z)` : 'Nothing to redo'} aria-label="Redo">
         <Icon name="redo" />
       </button>
     </div>

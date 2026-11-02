@@ -32,8 +32,6 @@ export interface Settings {
   rtxMaxFrames: number
   /** RTX renderer: how a still view converges, accumulation (+ OptiX) or DLSS with more samples per pixel. */
   rtxRefineMode: 'accumulate' | 'dlss'
-  /** RTX renderer: samples per pixel per frame while a still view stays on DLSS (ptSamples). */
-  rtxStillSamples: number
   /** RTX renderer: OptiX-denoise the refined image. */
   rtxDenoise: boolean
   /** RTX renderer: share of the raw accumulation mixed back into the denoised image by the last refine frame (optixBlendMax). */
@@ -93,7 +91,6 @@ export interface ExportImageSettings {
   width: number
   height: number
   format: 'png' | 'jpeg'
-  quality: number
 }
 
 export const defaultSettings: Settings = {
@@ -110,7 +107,6 @@ export const defaultSettings: Settings = {
   rtxRefine: true,
   rtxMaxFrames: 500,
   rtxRefineMode: 'accumulate',
-  rtxStillSamples: 4,
   rtxDenoise: true,
   rtxDenoiseBlend: 0.4,
   rtxDlssQuality: 1,
@@ -121,7 +117,7 @@ export const defaultSettings: Settings = {
   lighting: null,
   view: { ...defaultView },
   camera: { ...defaultCamera },
-  exportImage: { width: 1920, height: 1080, format: 'png', quality: 0.92 },
+  exportImage: { width: 1920, height: 1080, format: 'png' },
   subdivision: 0,
   sidebarWidth: 400,
   settingsVersion: SETTINGS_VERSION,
@@ -335,8 +331,15 @@ export const scanLibrary = (path: string) => invoke<LibraryItem[]>('scan_library
 /** The saved library index. A part is missing when its folder or package records have changed. */
 export const libraryCached = (dazRoot: string | null) => invoke<{ installed: AssetPackage[] | null; daz: LibraryItem[] | null }>('library_cached', { dazRoot })
 export const assetsDir = () => invoke<string>('assets_dir')
-/** The Library's saved overrides (libraryOverrides.ts), or null when there are none. */
-export const libraryOverrides = () => (inTauri ? invoke<unknown>('library_overrides') : Promise.resolve(null))
+/**
+ * The Library's saved overrides (libraryOverrides.ts): `value` null when there are none, and
+ * `setAside` what became of a file that wasn't JSON (kept aside, so starting afresh loses nothing).
+ */
+export const libraryOverrides = () => (inTauri ? invoke<OverridesRead>('library_overrides') : Promise.resolve<OverridesRead>({ value: null, setAside: null }))
+export interface OverridesRead {
+  value: unknown
+  setAside: string | null
+}
 export const setLibraryOverrides = (value: unknown) => (inTauri ? invoke<void>('set_library_overrides', { value }) : Promise.resolve())
 export const assetPackages = () => invoke<AssetPackage[]>('assets_packages')
 export const uninstallAsset = (id: string) => invoke<void>('assets_uninstall', { id })

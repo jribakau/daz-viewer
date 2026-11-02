@@ -5,10 +5,6 @@ import {
   fileName,
   isDefaultUv,
   isSquare,
-  MAP_KEYS,
-  removeValues,
-  replaceValues,
-  restoreValues,
   sizeText,
   SLOTS,
   slotRows,
@@ -31,7 +27,7 @@ describe('texture slots', () => {
       ['bump', 'Bump', 'bumpMap'],
       ['roughness', 'Roughness', 'roughnessMap'],
     ])
-    expect(MAP_KEYS).toEqual(['baseMap', 'opacityMap', 'normalMap', 'bumpMap', 'roughnessMap'])
+    expect(SLOTS.map((s) => s.value)).toEqual(['baseMap', 'opacityMap', 'normalMap', 'bumpMap', 'roughnessMap'])
     expect(TEXTURE_EXTENSIONS).toEqual(expect.arrayContaining(['png', 'jpg', 'jpeg', 'tif', 'tiff', 'bmp', 'tga', 'webp']))
   })
 
@@ -62,12 +58,6 @@ describe('texture slots', () => {
     const rows = slotRows({ edited: ['bumpMap'], textures: [{ label: 'Translucency', file: 't.jpg' }] })
     expect(rows[3]).toMatchObject({ state: 'empty', edited: true })
     expect(rows[5]).toMatchObject({ slot: null, state: 'map', rel: '', file: 't.jpg' })
-  })
-
-  it('replaces, removes and restores a map through its value key', () => {
-    expect(replaceValues(slot('base'), '/Runtime/Textures/a.png')).toEqual({ baseMap: '/Runtime/Textures/a.png' })
-    expect(removeValues(slot('roughness'))).toEqual({ roughnessMap: '' })
-    expect(restoreValues(slot('normal'))).toEqual({ normalMap: null })
   })
 })
 

@@ -5,7 +5,7 @@
 import { SvelteSet } from 'svelte/reactivity'
 import { app } from './app.svelte'
 import { assetPackages, libraryCached, libraryOverrides, missingAssetDeps, scanLibrary, setLibraryOverrides, FolderSource, THUMB_SIZE, type AssetPackage, type Described } from '../ipc'
-import { emptyOverrides, parseOverrides, productOverride, withFiles, withProduct, type LibraryOverrides, type ProductOverride } from '../libraryOverrides'
+import { emptyOverrides, newerOverrides, parseOverrides, productOverride, withFiles, withProduct, type LibraryOverrides, type ProductOverride } from '../libraryOverrides'
 import { getAssetsDir, contentDirs } from '../actions'
 import { searchTerms } from '../libraryText'
 import { GROUPS, SUBS, TABS, type AssetKind } from '../libraryKinds'
@@ -70,6 +70,8 @@ class LibraryStore {
   /** What the user changed about where items go (libraryOverrides.ts). */
   overrides = $state.raw<LibraryOverrides>(emptyOverrides())
   private overridesLoaded = false
+  /** Why the overrides file can't be saved over (it couldn't be read, or a newer app wrote it), else null. */
+  private overridesLocked: string | null = null
   /** The piece whose colors are open in a grid. */
   openKey = $state('')
   /** The product page, or '' for the category grid. */
@@ -138,7 +140,10 @@ class LibraryStore {
     return [...this.installed, ...daz, ...this.samples]
   })
 
-  index = $derived.by(() => buildLibrary(this.files, this.overrides))
+  // the index reads only the files' overrides: a product's (a favourite, a hidden product) keeps that
+  // object, so it doesn't build the index again, half a second on a big library
+  private fileOverrides = $derived(this.overrides.files)
+  index = $derived.by(() => buildLibrary(this.files, { version: 1, files: this.fileOverrides, products: {} }))
 
   /** The shader presets a surface can take, by folder. */
   shaders = $derived.by(() => shaderGroups(this.files))
@@ -358,16 +363,31 @@ class LibraryStore {
     if (this.overridesLoaded) return
     this.overridesLoaded = true
     try {
-      this.overrides = parseOverrides(await libraryOverrides())
+      const { value, setAside } = await libraryOverrides()
+      // not JSON: kept aside (lib.rs), so starting afresh loses nothing
+      if (setAside) app.notify(`The Library's moves, hides and favourites: ${setAside}`, 'warn', 12000)
+      if (newerOverrides(value)) {
+        this.overridesLocked = 'a newer version of the app wrote them'
+        app.notify(`The Library's moves, hides and favourites were saved by a newer version of the app: they aren't shown, and aren't saved over`, 'warn', 12000)
+      }
+      this.overrides = parseOverrides(value)
     } catch (e) {
-      console.warn('library overrides', e)
+      // the file is there, unread
+      this.overridesLocked = 'they could not be read'
+      app.notify(`Could not read the Library's moves, hides and favourites: ${message(e)}. They aren't saved over until the app starts again.`, 'error', 12000)
     }
   }
 
   private saveOverrides(next: LibraryOverrides) {
+    if (this.overridesLocked) {
+      app.notify(`Not saved: the Library's earlier changes are kept, as ${this.overridesLocked}`, 'warn', 8000)
+      return
+    }
     this.overrides = next
-    setLibraryOverrides(next).catch((e) => app.notify(`Could not save the Library change: ${message(e)}`, 'error', 8000))
+    // one write after another: two clicks' writes racing could leave the older one on disk
+    this.overridesSaving = this.overridesSaving.then(() => setLibraryOverrides(next)).catch((e) => app.notify(`Could not save the Library change: ${message(e)}`, 'error', 8000))
   }
+  private overridesSaving: Promise<unknown> = Promise.resolve()
 
   /** Puts an item on another tab and chip, or back where the library puts it with `tab` undefined. */
   moveItem(item: Item, tab: AssetKind | undefined, sub?: string) {

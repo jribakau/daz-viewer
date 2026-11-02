@@ -8,6 +8,7 @@
   import { app } from '../lib/state/app.svelte'
   import { library } from '../lib/state/library.svelte'
   import { native } from '../lib/state/native.svelte'
+  import { oneStep, type Command } from '../lib/native/oneStep'
   import { MAKEUP_SWATCHES, SKIN_SWATCHES } from '../lib/color'
   import { figureFit, generationLabel } from '../lib/libraryFigures'
   import { productOverride } from '../lib/libraryOverrides'
@@ -66,9 +67,13 @@
   const madeUp = $derived(parts.some((p) => p.ids.some((id) => items[id]?.edited.some((k) => k === 'makeupColor' || k === 'makeupWeight'))))
   const coloured = $derived(tone !== null || madeUp)
 
+  // one click, one step of the history: undo puts the tone and every part's makeup back together
   function resetColours() {
-    if (tone !== null) set(tones, { tone: null, toneStrength: null })
-    for (const p of parts) set(p.ids, { makeupColor: null, makeupWeight: null })
+    const commands: Command[] = []
+    const reset = (ids: string[], values: Record<string, unknown>) => ids.length && commands.push(['material.set', { prop: prop.id, material: ids, values }])
+    if (tone !== null) reset(tones, { tone: null, toneStrength: null })
+    for (const p of parts) reset(p.ids, { makeupColor: null, makeupWeight: null })
+    void oneStep((c, a) => native.cmd(c, a), 'Reset the skin colours', commands, (e) => app.notify(`Could not change the skin: ${(e as Error).message ?? e}`, 'error', 8000))
   }
 
   const BAKED = "Baked into the skin's textures: applied when you let go"

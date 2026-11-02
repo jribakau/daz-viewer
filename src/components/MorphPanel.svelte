@@ -214,8 +214,12 @@
 
   // slider events arrive faster than frames: the newest value of each morph is applied once per
   // frame, and goes to the front of the recent dials (saved with the settings, which debounce)
+  // (to the figure it was set on: another picked before the frame comes doesn't take it)
+  let waitingFor: { figure: string; source: MorphSource } | null = null
   const pending = frameBatch<number>((latest) => {
-    const answer = source?.setMany(latest)
+    const target = waitingFor?.source ?? source
+    waitingFor = null
+    const answer = target?.setMany(latest)
     const recent = pushRecentMorphs(app.settings.morphRecent, latest.keys())
     if (recent.join('\n') !== app.settings.morphRecent.join('\n')) app.updateSettings({ morphRecent: recent })
     tick++
@@ -229,6 +233,9 @@
   $effect(() => () => pending.flush())
 
   function set(name: string, v: number) {
+    const figure = native.propTopic<{ figure?: string }>('morphs/')?.figure ?? null
+    if (waitingFor && waitingFor.figure !== figure) pending.flush()
+    waitingFor = figure && source ? { figure, source } : null
     if (!held.has(name)) held = new Set(held).add(name)
     dragging = name
     pending.push(name, v)

@@ -13,8 +13,8 @@ import { app } from './app.svelte'
 import { contentDirs } from '../actions'
 import { mountRoots } from '../ipc'
 import { fromTopic, lightingPatch } from '../native/lighting'
-import { applyEvent, propsOf, PROTOCOL, type PropInfo, type TopicEvent } from '../native/props'
-import { structuralCommand } from '../sequence'
+import { propsOf, PROTOCOL, topicStream, type PropInfo, type TopicEvent } from '../native/props'
+import { disturbsOpen, structuralCommand } from '../sequence'
 import { RtxQuality, type RtxPhase } from '../native/rtx'
 import { watchShaderWork, type ShaderWork } from '../native/shaderWork'
 import { editsScene, eventEditsScene } from '../native/edits'
@@ -34,7 +34,7 @@ interface NativeStatus {
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
 
 /** Commands that don't change the image, so they don't wake RTX from refining (params.set: RTX's own). */
-const READS = new Set(['camera.get', 'params.get', 'params.set', 'render.status', 'render.budget', 'render.hold', 'scene.state'])
+const READS = new Set(['camera.get', 'params.get', 'params.set', 'render.status', 'render.budget', 'render.hold', 'render.save', 'scene.state'])
 /**
  * Commands that only read, sent at once. The renderer serves requests on a thread pool, so the
  * others go one after another: a later edit (a slider's newer value, the refine switch) must not
@@ -56,8 +56,12 @@ class NativeClient {
   private stopShaderWatch: (() => void) | null = null
   private watchdog: ReturnType<typeof setInterval> | null = null
   private watchdogMisses = 0
-  /** Numbers the input batches (`seq` on each event), so the renderer can put two that crossed in order. */
-  private inputSeq = 0
+  /**
+   * Numbers the input batches (`seq` on each event), so the renderer can put two that crossed in order.
+   * It drops a move numbered below the newest it has seen, and outlives a reloaded page: counting from
+   * the time in milliseconds, at most one batch a frame, a new page starts above any earlier one's.
+   */
+  private inputSeq = Date.now()
   /** Every topic's current state, by topic name ("scene", "pose/p:1", ...). */
   topics = $state<Record<string, Json>>({})
   /** RTX's view: moving, refining a still, done refining; null in Real-time. */
@@ -71,12 +75,22 @@ class NativeClient {
   /** Bumped by every edit, so a save can tell whether the scene changed while it was written. */
   editCount = 0
   /**
+   * A scene file is opening (applyNativeScene): a prop or an item coming or going that isn't the
+   * open's own (`opening` on its commands) is refused, as the open is marked saved when it ends.
+   */
+  openingScene = false
+  /**
    * Called each time a renderer runs, its settings applied (`first`: as the app starts): offers back
    * the scene the last one kept for a crash (sceneGuard.ts).
    */
   onRecover: ((first: boolean) => void) | null = null
   // an image sequence's export is running: structural commands are refused (sequence.ts structuralCommand)
   sequenceExporting = false
+  /**
+   * An export renders at its own size: the viewport's resizes (a window resized or moved to another
+   * screen meanwhile) wait, and once this is false again the viewport sends its size (Viewport.svelte).
+   */
+  sizeHeld = $state(false)
   /** A renderer ran in this session already. */
   private ranBefore = false
   /** Events up to then come from opening or saving the scene, not from the user: they are not edits. */
@@ -282,12 +296,19 @@ class NativeClient {
       this.startWatchdog()
       // resized while it started
       if (this.size.width !== start.width || this.size.height !== start.height) void this.resize(this.size.width, this.size.height).catch((e) => console.warn('[native]', e))
-      await this.applySettings()
+      // a setting the renderer refuses is said and the rest still goes: skipping onRecover would leave
+      // this renderer without a crash copy for its whole run
+      await this.applySettings().catch((e) => app.notify(`Renderer settings: ${(e as Error).message ?? e}`, 'error'))
+      await this.restoreView().catch((e) => console.warn('[native]', e))
+      // stopped meanwhile (Restart, Clear shader cache): the next renderer offers the recovery, not this one
+      if (session !== this.session) return
       // the app's lighting going over the renderer's defaults is where the history starts, not a step of it
       await this.cmd('history.clear').catch((e) => console.warn('[native]', e))
       this.onRecover?.(!this.ranBefore)
       this.ranBefore = true
     } catch (e) {
+      // stopped while it started: that is what the stop asked for, not an error
+      if (session !== this.session) return
       this.error = String(e)
       app.notify(`Renderer: ${e}`, 'error')
       // running but not set up: the app's lighting still goes over the renderer's before any comes back
@@ -307,7 +328,12 @@ class NativeClient {
     if (this.props.length) app.scenePath = null
     this.stopWatchdog()
     this.session++
-    await this.startJob?.catch(() => {})
+    // a start still waiting for its process ends once that is stopped (native.rs), not after its two
+    // minutes: a renderer stuck starting is what Restart is for
+    if (this.startJob) {
+      await invoke('native_stop').catch(() => {})
+      await this.startJob.catch(() => {})
+    }
     this.rtx.stop()
     this.mode = 'raster'
     this.events?.close()
@@ -320,19 +346,41 @@ class NativeClient {
     await invoke('native_stop').catch(() => {})
   }
 
-  /** The content folders, texture server and quality settings the renderer loads with; `contentChanged`: what it has read of them is out of date. */
+  /**
+   * The content folders, texture server and quality settings the renderer loads with; `contentChanged`:
+   * what it has read of them is out of date (an install), which leaves the picture as it is, so an RTX
+   * still keeps refining.
+   */
   async applySettings(changes: { contentChanged?: boolean } = {}) {
     const dirs = await contentDirs()
     const rootId = dirs.length ? await mountRoots(dirs) : ''
-    await this.cmd('settings.apply', {
-      ...changes,
-      libraryRoots: dirs,
-      rootId,
-      texServer: this.texServer ?? '',
-      maxTextureSize: app.settings.maxTextureSize,
-      originalTextures: app.settings.originalTextures,
-      subdivision: app.settings.subdivision,
-    })
+    await this.cmd(
+      'settings.apply',
+      {
+        ...changes,
+        libraryRoots: dirs,
+        rootId,
+        texServer: this.texServer ?? '',
+        maxTextureSize: app.settings.maxTextureSize,
+        originalTextures: app.settings.originalTextures,
+        subdivision: app.subdivision,
+      },
+      { touch: !changes.contentChanged },
+    )
+  }
+
+  /**
+   * The scene on screen is no file's (New scene; an undo or redo over an Open): its figures go back
+   * to the Render tab's Subdivision, and a save writes that level, not the file's.
+   */
+  async dropSceneSubdivision() {
+    if (app.sceneSubdivision === null) return
+    app.sceneSubdivision = null
+    await this.applySettings().catch((e) => app.notify(`Render settings: ${(e as Error).message ?? e}`, 'error'))
+  }
+
+  /** The app's view, the free view's lens and its lighting, to a renderer just started. */
+  private async restoreView() {
     const v = app.settings.view
     const c = app.settings.camera
     await this.cmd('view.set', { display: v.display, grid: v.grid, helpers: v.helpers, transform: app.transformMode })
@@ -397,12 +445,13 @@ class NativeClient {
    * `touch: false` leaves a settled RTX view refining. Use it for a command that does not change
    * the picture, such as which thing a click selects.
    */
-  async cmd<T = Json>(name: string, args: Record<string, unknown> = {}, opts?: { touch?: boolean }): Promise<T> {
+  async cmd<T = Json>(name: string, args: Record<string, unknown> = {}, opts?: { touch?: boolean; opening?: boolean }): Promise<T> {
     if (!this.base) throw new Error('The renderer is not running')
     // a slider's drag is one step of the renderer's history
     args = withGesture(name, args)
     // an image sequence shows the scene it started with (D19)
     if (this.sequenceExporting && structuralCommand(name, args)) throw new Error('Not while an image sequence exports')
+    if (this.openingScene && !opts?.opening && disturbsOpen(name, args)) throw new Error('Not while a scene opens: try again once it has')
     if (opts?.touch !== false && !READS.has(name)) this.rtx.touch()
     if (editsScene(name)) this.noteEdit()
     if (UNORDERED.has(name)) return this.send<T>(name, args)
@@ -551,14 +600,12 @@ class NativeClient {
     const es = new EventSource(this.url('/events'))
     // the browser reconnects on its own after a transport error, and the renderer then sends every
     // live topic's snapshot again: what it dropped meanwhile must not linger
-    let opened = false
-    es.onopen = () => {
-      if (opened) for (const key of Object.keys(this.topics)) delete this.topics[key]
-      opened = true
-    }
+    const stream = topicStream(this.topics)
+    es.onopen = () => stream.open()
     es.onmessage = (m) => {
       const e = JSON.parse(m.data) as TopicEvent
-      applyEvent(this.topics, e)
+      stream.apply(e)
+      if (e.kind === 'reset' || e.kind === 'synced') return
       if (eventEditsScene(e) && Date.now() > this.quietUntil) this.noteEdit()
       if (e.topic === 'notices' && e.kind === 'patch') this.announce(e.data)
       else if (e.topic === 'lighting') this.syncLighting()
@@ -580,9 +627,11 @@ class NativeClient {
     const quick = Date.now() - this.startedAt < 60_000
     const { width, height } = this.size
     await this.stop()
+    // the restart below sets this log aside as native.prev.log (native.rs) before its own takes the name
+    const log = s?.log && !quick ? s.log.replace(/native\.log$/, 'native.prev.log') : s?.log
     this.error = s?.stopReason
       ? `The renderer stopped: ${s.stopReason}. Fewer items, a lower Subdivision or a lower Max texture size will help.`
-      : `The renderer stopped unexpectedly${s?.log ? ` (its log: ${s.log})` : ''}.`
+      : `The renderer stopped unexpectedly${log ? ` (its log: ${log})` : ''}.`
     app.notify(this.error, 'error', 12000)
     // once, not in a loop: a renderer that dies right after starting is reported instead
     if (!quick) void this.start(width, height)

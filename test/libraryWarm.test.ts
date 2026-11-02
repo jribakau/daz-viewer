@@ -15,7 +15,7 @@ vi.mock('../src/lib/ipc', async (original) => ({
   assetPackages: async () => [],
   assetsDir: async () => 'C:/assets',
   libraryCached: async () => ({ installed: [], daz: [{ rel: 'People/A.duf', name: 'A' }] }),
-  libraryOverrides: async () => null,
+  libraryOverrides: async () => ({ value: null, setAside: null }),
   missingAssetDeps: async () => [],
   scanLibrary: () => new Promise((resolve) => (ipc.scan.finish = resolve)),
   setLibraryOverrides: async () => {},

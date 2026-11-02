@@ -5,8 +5,8 @@
 //!
 //! Entries are keyed by the source's path, size and modification time plus how it is sampled
 //! (sRGB colour or linear data, and whether three.js flips it), so editing a texture re-cooks it.
-//! The base level's sides are multiples of 32, which lets `serve` drop up to three top levels
-//! and still hand WebGPU a base whose sides are whole 4x4 blocks.
+//! The base level's sides are multiples of 32, which lets a reader drop up to three top levels
+//! and keep a base whose sides are whole 4x4 blocks (the renderer does, for a texture held smaller).
 //!
 //! A cook can also compose: a cutout map into the alpha, PBRSkin makeup, a bump map onto a normal
 //! map, and an eye map's iris recoloured (`recolour_iris`), the last as the C++ export does it.
@@ -381,15 +381,9 @@ impl TexCache {
         }
     }
 
-    /// The cooked KTX2 for `src`, cooking it first if needed, with levels larger than `max`
-    /// on their long edge left out, and the size of the full chain's base level.
-    pub fn serve(&self, src: &Path, opts: &CookOptions, max: u32) -> Result<(Vec<u8>, (u32, u32)), String> {
-        self.read_checked(src, opts, |path| read_levels(path, max))
-    }
-
     /// Path of the cooked file for `src`, cooking it if it isn't cached, for a reader that takes
-    /// the file itself (the RTX renderer). Its header and level index are checked first, as
-    /// `serve` checks them, so a damaged entry is cooked again rather than failing there.
+    /// the file itself (the RTX renderer). Its header and level index are checked first, so a
+    /// damaged entry is cooked again rather than failing there.
     pub fn cooked_checked(&self, src: &Path, opts: &CookOptions) -> Result<PathBuf, String> {
         self.read_checked(src, opts, |path| read_index(path).map(|_| path.to_path_buf()))
     }
@@ -441,8 +435,9 @@ impl TexCache {
             let mut map = self.cooking.lock().map_err(|e| e.to_string())?;
             map.entry(key.clone()).or_insert_with(|| Arc::new(Mutex::new(()))).clone()
         };
-        let result = {
-            let _guard = lock.lock().map_err(|e| e.to_string())?;
+        // (a failed cook, or a lock a panicking cook left poisoned, still takes its entry out of the map)
+        let result = (|| {
+            let _guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             // another request may have cooked it while this one waited
             if path.exists() {
                 Ok(())
@@ -450,7 +445,7 @@ impl TexCache {
                 let _slot = self.slot(cook_weight(src));
                 self.write_entry(&path, &cook(src, opts)?)
             }
-        };
+        })();
         if let Ok(mut map) = self.cooking.lock() {
             map.remove(&key);
         }
@@ -469,11 +464,19 @@ impl TexCache {
         let tmp = path.with_extension(format!("tmp{}", std::process::id()));
         let mut f = fs::File::create(&tmp).map_err(|e| e.to_string())?;
         f.write_all(bytes).map_err(|e| e.to_string())?;
+        // on the disk before it has the name: a machine stopping right after would otherwise leave an
+        // entry of the right length with nothing in its levels, which the checks don't read
+        f.sync_all().map_err(|e| e.to_string())?;
         drop(f);
-        fs::rename(&tmp, path).map_err(|e| {
+        if let Err(e) = fs::rename(&tmp, path) {
             let _ = fs::remove_file(&tmp);
-            e.to_string()
-        })?;
+            // another process (an app, the harness) cooked the same key first and the renderer has it
+            // open, so it can't be replaced: that one is this one, and it is there
+            if read_index(path).is_ok() {
+                return Ok(());
+            }
+            return Err(e.to_string());
+        }
         let total = self.measured_total().saturating_add(bytes.len() as u64);
         self.total.store(total, Ordering::Relaxed);
         if total > self.cap_bytes.load(Ordering::Relaxed) {
@@ -501,14 +504,25 @@ impl TexCache {
         (entries.len(), bytes)
     }
 
+    /// Deletes every entry. One the renderer has open can't be deleted on Windows: the rest still
+    /// go, and the error says how many stayed.
     pub fn clear(&self) -> Result<(), String> {
+        let mut kept = 0;
+        let mut first = None;
         for (path, _, _) in self.entries() {
-            fs::remove_file(&path).map_err(|e| e.to_string())?;
+            if let Err(e) = fs::remove_file(&path) {
+                kept += 1;
+                first.get_or_insert(e);
+            }
         }
         // and the leftovers of interrupted writes, but not a write in flight
         self.sweep_tmp(STALE_TMP);
-        self.total.store(0, Ordering::Relaxed);
-        Ok(())
+        // what stayed is measured again when next asked
+        self.total.store(if kept == 0 { 0 } else { u64::MAX }, Ordering::Relaxed);
+        match first {
+            None => Ok(()),
+            Some(e) => Err(format!("{kept} {} in use stayed, the rest are cleared ({e})", if kept == 1 { "file" } else { "files" })),
+        }
     }
 
     fn measured_total(&self) -> u64 {
@@ -525,12 +539,13 @@ impl TexCache {
         entries.sort_by_key(|e| e.2);
         let target = self.cap_bytes.load(Ordering::Relaxed) / 10 * 9;
         let mut total: u64 = entries.iter().map(|e| e.1).sum();
-        let resident = self.resident.lock().map(|set| set.clone()).unwrap_or_default();
         for (path, size, _) in entries {
             if total <= target {
                 break;
             }
-            if resident.contains(&path) {
+            // asked for at each file, not once: a request that found an old entry while this ran has
+            // handed it out, and the renderer is about to read it
+            if self.resident.lock().is_ok_and(|set| set.contains(&path)) {
                 continue;
             }
             if fs::remove_file(&path).is_ok() {
@@ -1880,7 +1895,9 @@ fn u64_at(b: &[u8], at: usize) -> u64 {
 /// base size. Only drops levels whose replacement base still has sides that are whole 4x4 blocks.
 /// Reads only the levels it keeps, each straight into its place in the result: levels are stored
 /// smallest first, so an 8K entry served at 4K reads 21 of its 85 MB. Every offset and size is
-/// checked against the file, so a damaged entry is an error, not a panic.
+/// checked against the file, so a damaged entry is an error, not a panic. The renderer reads the
+/// files itself; the tests read what a cook wrote with this.
+#[cfg(test)]
 fn read_levels(path: &Path, max: u32) -> Result<(Vec<u8>, (u32, u32)), String> {
     let Ktx2Index { mut file, vk, w, h, supercompression, levels, dfd, kvd } = read_index(path)?;
     let count = levels.len();
@@ -1909,7 +1926,9 @@ fn read_levels(path: &Path, max: u32) -> Result<(Vec<u8>, (u32, u32)), String> {
     Ok((out, (w, h)))
 }
 
-/// A cached KTX2's header and level index, read and checked, with the file left open on it.
+/// A cached KTX2's header and level index, read and checked, with the file left open on it. The app
+/// only checks an entry with it (`cooked_checked`); the tests read the levels it finds.
+#[cfg_attr(not(test), allow(dead_code))]
 struct Ktx2Index {
     file: fs::File,
     vk: u32,
@@ -2248,6 +2267,37 @@ mod tests {
         });
         assert!(got.load(Ordering::SeqCst));
         assert_eq!(*cache.slots.0.lock().unwrap(), 0);
+
+        // a cook that fails (not an image) leaves no lock behind for its key
+        let bad = dir.join("not an image.png");
+        fs::write(&bad, b"text").unwrap();
+        assert!(cache.cooked(&bad, &CookOptions::default()).is_err());
+        assert!(cache.cooking.lock().unwrap().is_empty());
+    }
+
+    /// Clear goes past an entry it can't delete (the renderer has it open), and says how many stayed.
+    #[cfg(windows)]
+    #[test]
+    fn clear_deletes_what_it_can_and_counts_the_rest() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = std::env::temp_dir().join(format!("fv texcache clear held {}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let names = ["a.ktx2", "b.ktx2", "c.ktx2"];
+        for n in names {
+            fs::write(dir.join(n), b"x").unwrap();
+        }
+        let cache = TexCache::new(dir.clone());
+        // shared for reading only, as the renderer's reader opens it: no delete while it is open
+        let held = fs::File::options().read(true).share_mode(1).open(dir.join("a.ktx2")).unwrap();
+        let err = cache.clear().unwrap_err();
+        assert!(err.starts_with("1 file in use stayed"), "{err}");
+        assert!(dir.join("a.ktx2").exists() && !dir.join("b.ktx2").exists() && !dir.join("c.ktx2").exists());
+        assert_eq!(cache.measured_total(), 1);
+        drop(held);
+        cache.clear().unwrap();
+        assert_eq!(cache.usage(), (0, 0));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     /// Interrupted writes' temporary files go when the cache opens, unless they are recent enough
@@ -2556,15 +2606,12 @@ mod tests {
         // a damaged entry in the cache is cooked again
         let cache = TexCache::new(dir.join("cache"));
         cache.clear().unwrap();
-        let good = cache.serve(&src, &CookOptions::default(), 4096).unwrap();
         let entry = cache.cooked(&src, &CookOptions::default()).unwrap();
-        fs::write(&entry, &fs::read(&entry).unwrap()[..1000]).unwrap();
-        assert_eq!(cache.serve(&src, &CookOptions::default(), 4096).unwrap(), good);
-        assert_eq!(fs::metadata(&entry).unwrap().len() as usize, good.0.len());
-        // and so is one handed to the RTX renderer as a path
-        fs::write(&entry, &fs::read(&entry).unwrap()[..1000]).unwrap();
+        let good = fs::read(&entry).unwrap();
+        // handed to the renderer as a path: checked first, and cooked again
+        fs::write(&entry, &good[..1000]).unwrap();
         assert_eq!(cache.cooked_checked(&src, &CookOptions::default()).unwrap(), entry);
-        assert_eq!(fs::read(&entry).unwrap(), good.0);
+        assert_eq!(fs::read(&entry).unwrap(), good);
         cache.clear().unwrap();
     }
 

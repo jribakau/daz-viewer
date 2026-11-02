@@ -5,11 +5,18 @@ export type Command = [cmd: string, args: Record<string, unknown>]
 
 let last: Promise<unknown> = Promise.resolve()
 
-/** Sends `commands` in order under `label`; one that fails goes to `fail` and the rest still go. */
+/**
+ * Sends `commands` in order under `label`; one that fails goes to `fail` and the rest still go. A
+ * group that can't begin (a scene file opening has it) sends none: the click is one step or nothing.
+ */
 export function oneStep(send: (cmd: string, args: Record<string, unknown>) => Promise<unknown>, label: string, commands: Command[], fail: (e: unknown) => void): Promise<unknown> {
   if (commands.length < 2) return Promise.all(commands.map(([cmd, args]) => send(cmd, args).catch(fail)))
   last = last.then(async () => {
-    await send('history.begin', { label }).catch(fail)
+    const began = await send('history.begin', { label }).then(
+      () => true,
+      (e) => (fail(e), false),
+    )
+    if (!began) return
     try {
       for (const [cmd, args] of commands) await send(cmd, args).catch(fail)
     } finally {

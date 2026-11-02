@@ -126,6 +126,8 @@
 
   function setScope(s: LibraryScope) {
     app.libraryScope = s
+    // a vendor of the source left may have nothing in this one, and its menu hides with one vendor
+    L.vendor = ''
     L.area = 'assets'
     L.openProduct = ''
     showMissing = false
@@ -545,6 +547,11 @@
         {:else if !L.grid.length}
           {#if loading}
             <div class="empty">Loading…</div>
+          {:else if L.filtered}
+            <div class="empty">
+              Nothing here matches the search and filters.<br />
+              <button onclick={() => L.clearFilters()}>Clear the filters</button>
+            </div>
           {:else}
             <div class="empty">
               Nothing here yet.<br />

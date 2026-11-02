@@ -7,7 +7,7 @@
 
 import { app } from '../state/app.svelte'
 import { native } from '../state/native.svelte'
-import { isOpenStep } from '../scene/sceneFile'
+import { afterBatches } from '../frameBatch'
 
 interface HistoryTopic {
   undo?: string[]
@@ -24,25 +24,40 @@ export const undoHistory = {
   get redo(): string | null {
     return topic()?.redo?.[0] ?? null
   },
+  /** A scene file is opening, or the last undo or redo is still loading: the renderer would refuse another. */
+  get busy(): boolean {
+    return !!topic()?.busy
+  },
 }
 
 export const undo = () => step('history.undo')
 export const redo = () => step('history.redo')
 
+// a held Ctrl+Z repeats faster than the topic's `busy` comes back: one step at a time from here too
+let stepping = false
+
 /** An undo or a redo; one that puts a prop back loads it, under a job. */
 async function step(cmd: 'history.undo' | 'history.redo') {
   const what = cmd === 'history.undo' ? 'undo' : 'redo'
+  if (stepping || undoHistory.busy) return
+  stepping = true
   try {
-    const answer = await native.cmd<{ label?: string | null; job?: unknown; problems?: string[] } | null>(cmd)
+    // a slider let go a moment ago still holds its last value (frameBatch.ts): that goes first, so
+    // the undo takes back the whole drag and not all but its end
+    await new Promise<void>((done) => requestAnimationFrame(() => afterBatches(done)))
+    const answer = await native.cmd<{ label?: string | null; open?: boolean; job?: unknown; problems?: string[] } | null>(cmd)
     const end = answer?.job !== undefined ? ((await native.waitJob(answer.job)) as { problems?: string[] }) : answer
     // back or forward over an Open: what is there now is not the file the scene had, and Ctrl+Shift+S
     // must not write over it
-    if (isOpenStep(answer?.label)) {
+    if (answer?.open) {
       app.scenePath = null
       native.markUnsaved()
+      await native.dropSceneSubdivision()
     }
     if (end?.problems?.length) app.notify(`Could not ${what} all of "${answer?.label}": ${end.problems.join('; ')}`, 'warn', 9000)
   } catch (e) {
     app.notify(`Could not ${what}: ${(e as Error).message ?? e}`, 'error')
+  } finally {
+    stepping = false
   }
 }

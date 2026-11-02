@@ -3,8 +3,8 @@
 // where it stands; each figure or model also has topics of its own ("nodes/<prop>",
 // "materials/<prop>", "pose/<prop>", ...), dropped when it leaves the scene.
 
-/** The renderer protocol this app speaks (kProtocolVersion in fv_protocol.cpp): 2 is the scene of props, 3 the accumulation counted in samples (ptMaxSamples, optixAutoDenoiseSpp), 4 the renderer's own switch between its views, 5 dForce's live mode (dforce.mode), 6 the wardrobe's collision, 7 the frame's size in the RTX status, 8 the Clothes tab: map, UV, fabric and sheen values, texture slots, 9 clip numbers that stay a clip's while its prop is in the scene (`current` null without clips), 10 the renderer's edit history (history.undo/redo, the `history` topic), 11 `gesture` on a slider's morph.set, pose.set and material.set, 12 history.begin/end (a scene file opening as one step) and history.clear, 13 the scene kept for a crash (recovery.file, recovery.peek, scene.recover), 14 a prop riding on a figure's bone (prop.set's and the scene topic's `bone`). The `session` topic also carries `features` ({dforceGpu}), what the build has beyond the protocol. 15 prop.add's place and scene.clear's keepView, so a scene opens in its own view and places. */
-export const PROTOCOL = 15
+/** The renderer protocol this app speaks (kProtocolVersion in fv_protocol.cpp): 2 is the scene of props, 3 the accumulation counted in samples (ptMaxSamples, optixAutoDenoiseSpp), 4 the renderer's own switch between its views, 5 dForce's live mode (dforce.mode), 6 the wardrobe's collision, 7 the frame's size in the RTX status, 8 the Clothes tab: map, UV, fabric and sheen values, texture slots, 9 clip numbers that stay a clip's while its prop is in the scene (`current` null without clips), 10 the renderer's edit history (history.undo/redo, the `history` topic), 11 `gesture` on a slider's morph.set, pose.set and material.set, 12 history.begin/end (a scene file opening as one step) and history.clear, 13 the scene kept for a crash (recovery.file, recovery.peek, scene.recover), 14 a prop riding on a figure's bone (prop.set's and the scene topic's `bone`). The `session` topic also carries `features` ({dforceGpu}), what the build has beyond the protocol. 15 prop.add's place and scene.clear's keepView, so a scene opens in its own view and places. 16 view.set's frameAspect, render.save (an image answered once it is on disk), and the stream's `synced` after the snapshots it starts or starts over with. */
+export const PROTOCOL = 16
 
 export type PropKind = 'figure' | 'model' | 'camera' | 'light'
 export type Vec3 = [number, number, number]
@@ -143,7 +143,7 @@ type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
 
 export interface TopicEvent {
   topic: string
-  kind: 'snapshot' | 'patch' | 'drop' | 'reset'
+  kind: 'snapshot' | 'patch' | 'drop' | 'reset' | 'synced'
   data: Json
 }
 
@@ -163,7 +163,35 @@ export function applyEvent(topics: Record<string, Json>, e: TopicEvent) {
   if (e.kind === 'reset') {
     for (const k of Object.keys(topics)) delete topics[k]
   } else if (e.kind === 'drop') delete topics[e.topic]
-  else topics[e.topic] = e.kind === 'snapshot' ? e.data : mergePatch(topics[e.topic] ?? null, e.data)
+  else if (e.kind !== 'synced') topics[e.topic] = e.kind === 'snapshot' ? e.data : mergePatch(topics[e.topic] ?? null, e.data)
+}
+
+/**
+ * The topics through the renderer's stream. Starting over (a reconnect: `open`, or a `reset` for a
+ * subscriber that fell behind) it sends every live topic's snapshot again, then `synced`: what the
+ * app shows stays until then, and only the topics whose snapshot didn't come are dropped. Emptied
+ * first, the panels would see an empty scene in between, and the sidebar leave a tab that has
+ * nothing for a moment.
+ */
+export function topicStream(topics: Record<string, Json>) {
+  let stale: Set<string> | null = null
+  return {
+    /** The stream (re)connected: every live topic's snapshot comes again. */
+    open() {
+      stale = new Set(Object.keys(topics))
+    },
+    /** One event on the topics. */
+    apply(e: TopicEvent) {
+      if (e.kind === 'reset') return this.open()
+      if (e.kind === 'synced') {
+        for (const k of stale ?? []) delete topics[k]
+        stale = null
+        return
+      }
+      applyEvent(topics, e)
+      stale?.delete(e.topic)
+    },
+  }
 }
 
 /** A rotation the panel shows, from a quaternion: degrees about X, then Y, then Z (glm's eulerAngles). */

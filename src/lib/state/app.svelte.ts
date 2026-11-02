@@ -43,6 +43,11 @@ class AppState {
   paletteOpen = $state(false)
   /** The scene file the scene was opened from or last saved to; Save scene writes there again. */
   scenePath = $state<string | null>(null)
+  /**
+   * The open scene's Subdivision, which its figures were saved at: the renderer's while that scene is
+   * open, and not the Render tab's setting, which a scene doesn't change. Null: the setting's.
+   */
+  sceneSubdivision = $state<number | null>(null)
   /** A duplicate is loading (a figure loads again): Duplicate and Ctrl+D wait for it. */
   duplicating = $state(false)
   /** What the gizmo on a selected prop does (sceneActions.setTransformMode). */
@@ -150,11 +155,21 @@ class AppState {
     this.updateSettings({ lighting: savedLighting(this.lighting, this.raster) })
   }
 
+  /** The Subdivision the renderer loads with: the open scene's, else the setting's. */
+  get subdivision(): number {
+    return this.sceneSubdivision ?? this.settings.subdivision
+  }
+
   /** Viewport display options; saved with the settings. */
   setView(patch: Partial<ViewOptions>) {
-    this.updateSettings({ view: { ...this.settings.view, ...patch } })
+    const was = this.settings.view
+    const drawn = (v: ViewOptions) => `${v.display}|${v.grid}|${v.helpers}`
+    const before = drawn(was)
+    this.updateSettings({ view: { ...was, ...patch } })
     const v = this.settings.view
-    void native.cmd('view.set', { display: v.display, grid: v.grid, helpers: v.helpers }).catch(() => {})
+    // only what the renderer draws: a command restarts an RTX still, and stats, the axis gizmo or the
+    // frame are the app's own (the frame sends its own, Viewport)
+    if (drawn(v) !== before) void native.cmd('view.set', { display: v.display, grid: v.grid, helpers: v.helpers }).catch((e) => console.warn('[view]', e))
   }
 
   /** The lens of the view in use: the camera prop's the viewport looks through, else the free view's. */

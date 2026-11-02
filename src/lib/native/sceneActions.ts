@@ -16,7 +16,10 @@ export async function newScene() {
   const unsaved = native.unsaved ? ' It has changes that were not saved.' : ''
   if (native.props.length && !(await ask(`Remove everything from the scene?${unsaved}`, { title: 'New scene', kind: 'warning', okLabel: 'Clear' }))) return
   await native.cmd('scene.clear').then(
-    () => (app.scenePath = null),
+    () => {
+      app.scenePath = null
+      void native.dropSceneSubdivision()
+    },
     (e) => app.notify(String(e), 'error'),
   )
 }

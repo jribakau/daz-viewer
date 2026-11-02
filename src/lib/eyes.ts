@@ -92,12 +92,8 @@ export interface EyeTargets {
   /** The surfaces an iris colour goes to: both eyes, whichever surface is picked in the list. */
   iris: string[]
   sclera: string[]
-  /** Some iris surface cooks a texture: its colour applies on release. */
-  irisBaked: boolean
-  /** The same for the sclera (Genesis 9, where iris and white are one texture). */
+  /** Some sclera surface cooks a texture (Genesis 9, where iris and white are one): its colour applies on release. */
   scleraBaked: boolean
-  /** The iris and the white are one surface (Genesis 9's Eye Left and Eye Right). */
-  shared: boolean
 }
 
 /** Where the Eyes section's colours go, from the flags the renderer puts on each eye surface. */
@@ -110,9 +106,7 @@ export function eyeTargets(items: Record<string, MaterialItem>): EyeTargets {
   return {
     iris: iris.map(([id]) => id),
     sclera: sclera.map(([id]) => id),
-    irisBaked: iris.some(([, m]) => m.eye!.baked),
     scleraBaked: sclera.some(([, m]) => m.eye!.baked),
-    shared: iris.some(([, m]) => m.eye!.sclera),
   }
 }
 

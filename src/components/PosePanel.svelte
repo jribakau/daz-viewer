@@ -82,18 +82,24 @@
     return [...out.entries()].sort((a, b) => GROUP_ORDER.indexOf(a[0]) - GROUP_ORDER.indexOf(b[0]))
   })
 
-  // slider events arrive faster than frames: the newest value of each channel goes once per frame
+  // slider events arrive faster than frames: the newest value of each channel goes once per frame,
+  // to the figure it was set on (another picked before the frame comes doesn't take it)
+  let waitingFor: string | null = null
   const pending = frameBatch<{ key: string; value: number }>((latest) => {
-    if (!pose) return
+    const figure = waitingFor ?? pose?.figure
+    waitingFor = null
+    if (!figure) return
     const values: Record<string, number> = {}
     for (const { key, value } of latest.values()) values[key] = value
-    return native.cmd('pose.set', { figure: pose.figure, values }).catch(() => {})
+    return native.cmd('pose.set', { figure, values }).catch(() => {})
   })
   // a value still waiting when the panel closes (a tab change) is sent, not lost
   $effect(() => () => pending.flush())
 
   function set(boneId: string, axisKey: string, value: number) {
     const key = `${boneId}/${axisKey}`
+    if (waitingFor && waitingFor !== pose?.figure) pending.flush()
+    waitingFor = pose?.figure ?? null
     pending.push(key, { key, value })
   }
 

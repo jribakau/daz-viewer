@@ -7,7 +7,7 @@
   import { clipTimes, currentClip, type ClipsTopic } from '../lib/sequence'
   import { reducedQuality } from '../lib/native/quality'
   import { trapFocus } from '../lib/trapFocus'
-  import { framedSize } from '../lib/frame'
+  import { exportSize, framedSize } from '../lib/frame'
   import Icon from './ui/Icon.svelte'
 
   type Tab = 'image' | 'model'
@@ -40,7 +40,6 @@
   let height = $state(saved.height || viewportSize().h)
   let useViewport = $state(saved.width === 0)
   let format = $state<ExportImageSettings['format']>(saved.format === 'jpeg' ? 'jpeg' : 'png')
-  const quality = saved.quality
   let lockAspect = $state(true)
 
   // one image, or a sequence: the free view turning about its target, or the current clip's frames
@@ -96,8 +95,10 @@
     }
   }
 
+  // (below the renderer's smallest side, 16, a number typed is taken as 16)
   function setWidth(v: number) {
     if (!Number.isFinite(v) || v <= 0) return
+    v = Math.max(16, v)
     if (lockAspect && width > 0) height = Math.round((v * height) / width)
     width = Math.round(v)
     useViewport = false
@@ -105,6 +106,7 @@
 
   function setHeight(v: number) {
     if (!Number.isFinite(v) || v <= 0) return
+    v = Math.max(16, v)
     if (lockAspect && height > 0) width = Math.round((v * width) / height)
     height = Math.round(v)
     useViewport = false
@@ -120,9 +122,8 @@
 
   async function renderSequence() {
     if (running || what === 'image') return
-    const w = Math.min(MAX_SIZE, size.w)
-    const h = Math.min(MAX_SIZE, size.h)
-    app.updateSettings({ exportImage: { width: useViewport ? 0 : width, height: useViewport ? 0 : height, format, quality } })
+    const { w, h } = exportSize(size, MAX_SIZE)
+    app.updateSettings({ exportImage: { width: useViewport ? 0 : width, height: useViewport ? 0 : height, format } })
     running = true
     label = 'Starting'
     abort = new AbortController()
@@ -150,9 +151,8 @@
   async function renderImage() {
     if (running) return
     if (what !== 'image') return renderSequence()
-    const w = Math.min(MAX_SIZE, size.w)
-    const h = Math.min(MAX_SIZE, size.h)
-    app.updateSettings({ exportImage: { width: useViewport ? 0 : width, height: useViewport ? 0 : height, format, quality } })
+    const { w, h } = exportSize(size, MAX_SIZE)
+    app.updateSettings({ exportImage: { width: useViewport ? 0 : width, height: useViewport ? 0 : height, format } })
     running = true
     label = 'Starting'
     abort = new AbortController()
@@ -258,7 +258,7 @@
             follows the image's aspect ratio around the current camera. {megapixels.toFixed(1)} MP.
             {#if what !== 'image'}{sequenceFrames} numbered files go into a folder you pick{what === 'clip' && clip ? `, ${clip.name} at ${clipFps} fps` : ''}; each frame refines to its still first.{/if}
           </p>
-          {#if tooBig}<p class="warn small">The renderer takes at most {MAX_SIZE} pixels per side; the image will be clamped.</p>{/if}
+          {#if tooBig}<p class="warn small">The renderer takes at most {MAX_SIZE} pixels per side; the image is made {exportSize(size, MAX_SIZE).w} × {exportSize(size, MAX_SIZE).h}, its shape kept.</p>{/if}
           {#if memory?.over}<p class="warn small">This size needs about {memory.needGB.toFixed(1)} GB more of GPU memory and {memory.freeGB.toFixed(1)} GB is free: the renderer will refuse it. Free memory (a smaller viewport, fewer figures) or pick a smaller size.</p>{/if}
           {#if reduced}<p class="warn small">To fit GPU memory, this will render with less than the scene has: {reduced.text}. Close what else is using the GPU: all of it comes back by itself.</p>{/if}
 

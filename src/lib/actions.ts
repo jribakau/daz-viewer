@@ -118,7 +118,11 @@ function rememberInstallDir(path: string) {
  */
 export async function pickToInstall() {
   const start = await installPickDir()
-  let paths = await invoke<string[] | null>('pick_install_paths', { start, extensions: ARCHIVE_EXTENSIONS })
+  // the combined dialog failing is the plain picker's turn, not a silent nothing
+  let paths = await invoke<string[] | null>('pick_install_paths', { start, extensions: ARCHIVE_EXTENSIONS }).catch((e) => {
+    console.warn('[install]', e)
+    return null
+  })
   if (!paths) {
     const picked = await open({ multiple: true, title: 'Install product archives', defaultPath: start, filters: [{ name: 'Archives', extensions: ARCHIVE_EXTENSIONS }] })
     paths = Array.isArray(picked) ? picked : typeof picked === 'string' ? [picked] : []
@@ -244,6 +248,11 @@ export async function openDialog() {
  * recorded, every model dropped is added to the scene and an HDRI becomes the environment.
  */
 export async function loadDroppedPaths(paths: string[]) {
+  // as the Open command is: not into an export's render, nor a scene still opening
+  if (app.exportOpen || native.sizeHeld || app.busy) {
+    app.notify(`Not while ${app.busy ? `${app.busy.charAt(0).toLowerCase()}${app.busy.slice(1)}` : 'exporting'}: drop it again once that is done`, 'warn')
+    return
+  }
   const folders: string[] = []
   for (const p of paths) if (await isFolder(p)) folders.push(p)
   const archives = [...paths.filter((p) => ARCHIVE_EXTENSIONS.includes(extOf(p))), ...folders]
@@ -279,7 +288,11 @@ export function useBuiltinEnvironment() {
 export async function chooseLibraryRoot() {
   const picked = await open({ directory: true, title: 'Choose your DAZ content library (the folder that contains "data" and "People")' })
   if (typeof picked !== 'string') return
-  const entries = await listDir(picked)
+  const entries = await listDir(picked).catch((e) => {
+    app.notify(`Could not read ${picked}: ${(e as Error).message ?? e}`, 'error', 9000)
+    return null
+  })
+  if (!entries) return
   if (!entries.some((e) => e.isDir && e.name.toLowerCase() === 'data')) {
     app.notify('That folder has no "data" subfolder, so it is probably not a DAZ content library', 'warn', 9000)
   }
@@ -404,7 +417,7 @@ export async function saveScreenshot() {
   const path = await save({ title: 'Save image', defaultPath: `${exportBaseName()}-${mode}-${timestamp()}.png`, filters: [{ name: 'PNG image', extensions: ['png'] }] })
   if (!path) return
   try {
-    await native.cmd('params.set', { values: { screenshot: path.replace(/\\/g, '/') } })
+    await native.cmd('render.save', { path: path.replace(/\\/g, '/') })
     app.notify(`Saved ${splitPath(path).name}`)
   } catch (e) {
     app.notify(`Could not save the image: ${(e as Error).message ?? e}`, 'error')
@@ -421,7 +434,7 @@ export async function exportNativeImage(opts: { width: number; height: number; f
   const ext = opts.format === 'png' ? 'png' : 'jpg'
   const path = await save({ title: 'Save image', defaultPath: `${exportBaseName()}-${opts.width}x${opts.height}-${timestamp()}.${ext}`, filters: [{ name: opts.format.toUpperCase(), extensions: [ext] }] })
   if (!path) return null
-  const before = { ...native.size }
+  native.sizeHeld = true
   await holdTextures(true)
   try {
     onProgress('Resizing')
@@ -430,11 +443,11 @@ export async function exportNativeImage(opts: { width: number; height: number; f
     const outcome = await waitForStill(() => native.cmd<RtxStatus>('render.status'), { width: opts.width, height: opts.height, timeoutMs: 10 * 60_000, signal: opts.signal, onProgress })
     if (outcome === 'cancelled') return null
     onProgress('Saving')
-    await native.cmd('params.set', { values: { screenshot: path.replace(/\\/g, '/') } })
+    await native.cmd('render.save', { path: path.replace(/\\/g, '/') })
     return { path, converged: outcome === 'done' }
   } finally {
-    // the viewport's size again, unless something else (a window resize) set a size meanwhile
-    if (before.width > 0 && native.size.width === opts.width && native.size.height === opts.height) void native.resize(before.width, before.height).catch((e) => console.warn('[export]', e))
+    // the viewport sends its size again (Viewport.svelte), the window's as it is now
+    native.sizeHeld = false
     void holdTextures(false)
   }
 }
@@ -476,8 +489,8 @@ export async function exportSequence(
   const count = opts.kind === 'turntable' ? views.length : times.length
   const goto = (v: View) => native.cmd('camera.goto', { position: v.position, target: v.target, up: v.up })
   const playback = sequencePlayback(opts.kind, anim?.playing === true)
-  const before = { ...native.size }
   native.sequenceExporting = true
+  native.sizeHeld = true
   await holdTextures(true)
   try {
     onProgress('Resizing')
@@ -502,7 +515,7 @@ export async function exportSequence(
           return waitForStill(status, { width: opts.width, height: opts.height, timeoutMs: 10 * 60_000, signal: opts.signal })
         },
         save: async (path) => {
-          await native.cmd('params.set', { values: { screenshot: path.replace(/\\/g, '/') } })
+          await native.cmd('render.save', { path: path.replace(/\\/g, '/') })
         },
       },
       (i) => frameFile(dir, base, i, count, ext),
@@ -516,7 +529,7 @@ export async function exportSequence(
     if (opts.kind === 'turntable') await goto(view).catch(() => {})
     else await native.cmd('anim.seek', { time: anim?.time ?? 0 }).catch(() => {})
     if (playback.resume) await native.cmd('anim.play').catch(() => {})
-    if (before.width > 0 && native.size.width === opts.width && native.size.height === opts.height) void native.resize(before.width, before.height).catch((e) => console.warn('[export]', e))
+    native.sizeHeld = false
     void holdTextures(false)
   }
 }

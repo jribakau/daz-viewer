@@ -55,6 +55,15 @@ export function structuralCommand(name: string, args: Record<string, unknown> = 
   return 'parent' in args || light?.type !== undefined
 }
 
+/**
+ * What an opening scene file refuses from anything but itself: a structural command, and a group of
+ * the history, which would take the open's place (fv_journal.hpp has one group, no nesting) and split
+ * the Open into steps that no longer say they open a file.
+ */
+export function disturbsOpen(name: string, args: Record<string, unknown> = {}): boolean {
+  return structuralCommand(name, args) || name === 'history.begin' || name === 'history.end'
+}
+
 /** A clip's frame times at `fps`, evenly spaced from its start, its end left out (a loop's last frame is its first). */
 export function clipTimes(duration: number, fps: number): number[] {
   const n = Math.max(1, Math.round(Math.max(0, duration) * Math.max(1, fps)))

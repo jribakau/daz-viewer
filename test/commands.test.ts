@@ -25,16 +25,17 @@ vi.mock('../src/lib/native/sceneActions', () => ({
   setRenderMode: mark('renderMode'),
   setTransformMode: mark('transform'),
 }))
-vi.mock('../src/lib/undo/history.svelte', () => ({ undo: mark('undo'), redo: mark('redo'), undoHistory: { undo: 'Move', redo: null } }))
+vi.mock('../src/lib/undo/history.svelte', () => ({ undo: mark('undo'), redo: mark('redo'), undoHistory: { undo: 'Move', redo: null, busy: false } }))
 vi.mock('../src/lib/state/tabs.svelte', () => ({ TABS: [{ id: 'scene', label: 'Scene', icon: 'layers', title: '' }], selectTab: mark('tab'), tabAvailable: () => true }))
 
 import { COMMANDS, handleKey } from '../src/lib/commands.svelte'
 import { parseBinding } from '../src/lib/ui/keys'
 
 /** A key press, as the window would see it, aimed at `tag`. */
-function key(k: string, opts: { ctrl?: boolean; shift?: boolean; code?: string; tag?: string; type?: string } = {}) {
+function key(k: string, opts: { ctrl?: boolean; shift?: boolean; code?: string; tag?: string; type?: string; repeat?: boolean } = {}) {
   const e = {
     key: k,
+    repeat: !!opts.repeat,
     code: opts.code ?? '',
     ctrlKey: !!opts.ctrl,
     metaKey: false,
@@ -83,6 +84,15 @@ describe('the command registry', () => {
     expect(e.preventDefault).toHaveBeenCalled()
     key('s', { ctrl: true })
     expect(ran).toEqual(['saveScene', 'saveImage'])
+  })
+
+  it('runs a held key’s command once, but for undo and redo, which step on', () => {
+    key('s', { ctrl: true })
+    key('s', { ctrl: true, repeat: true })
+    expect(ran).toEqual(['saveImage'])
+    key('z', { ctrl: true })
+    key('z', { ctrl: true, repeat: true })
+    expect(ran).toEqual(['saveImage', 'undo', 'undo'])
   })
 
   it('leaves keys typed into a field to the field, but for the palette', () => {

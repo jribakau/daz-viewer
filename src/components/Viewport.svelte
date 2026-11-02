@@ -22,7 +22,7 @@
   import { buttonChanges, heldButtons } from '../lib/viewportButtons'
   import { viewportMessage } from '../lib/viewportMessage'
   import { invoke } from '@tauri-apps/api/core'
-  import { attachFailure, layoutFor, presentFailure, type AttachAnswer, type PresentStatus } from '../lib/native/presenter'
+  import { attachFailure, layoutFor, presentFailure, type AttachAnswer, type Layout, type PresentStatus } from '../lib/native/presenter'
   import { defaultFrame, FRAME_ASPECTS, fitRect, frameLabel, guideRect, type Rect } from '../lib/frame'
 
   let el = $state<HTMLDivElement | null>(null)
@@ -77,11 +77,15 @@
   let retriedFor: string | null = null
   const streamUrl = $derived(native.base && pageVisible && !presenting ? native.url(streamAttempt ? `/stream?r=${streamAttempt}` : '/stream') : null)
 
+  /** The stage in the window's client pixels: where the layer goes, and the swapchain's size. */
+  function stageLayout(): Layout {
+    const r = el!.getBoundingClientRect()
+    return layoutFor({ left: r.left + stage.x, top: r.top + stage.y, width: stage.w, height: stage.h }, window.devicePixelRatio || 1)
+  }
   /** The layer follows the viewport, and the renderer's swapchain takes its size (it stretches the frame over it). */
   function placeLayer() {
     if (!el || !presenting || !native.base) return
-    const r = el.getBoundingClientRect()
-    const l = layoutFor({ left: r.left + stage.x, top: r.top + stage.y, width: stage.w, height: stage.h }, window.devicePixelRatio || 1)
+    const l = stageLayout()
     invoke('viewport_layout', { x: l.x, y: l.y }).catch((e) => console.warn('[viewport]', e))
     if (l.width > 0 && l.height > 0) fetch(native.url(`/present/view?w=${l.width}&h=${l.height}`), { method: 'POST' }).catch(() => {})
   }
@@ -160,6 +164,8 @@
     void app.settings.rtxMaxPixels
     void fitted
     void frame.aspect
+    // an export held the frame's size: the viewport's comes back, whatever the window did meanwhile
+    void native.sizeHeld
     untrack(() => measure())
   })
   // a guide widens the renderer's view to hold the frame; none, or a fitted one, leaves it its own
@@ -184,8 +190,12 @@
       // the layer and the swapchain follow now; the frame's new size follows the debounce
       placeLayer()
       const s = frameScale(stage.w, stage.h)
-      const w = Math.round(stage.w * s)
-      const h = Math.round(stage.h * s)
+      // at full resolution the frame is the swapchain's size to the pixel (its edges rounded as the
+      // layer's are), so it shows 1:1 and isn't stretched by a row; one capped smaller is scaled anyway
+      const full = s >= (window.devicePixelRatio || 1)
+      const l = full ? stageLayout() : null
+      const w = l ? l.width : Math.round(stage.w * s)
+      const h = l ? l.height : Math.round(stage.h * s)
       // the pointer's mapping changes with the frame it maps to: when the size goes out, not before,
       // so an event's coordinates and the size it is tagged with (`at`) agree
       const send = () => {
@@ -199,6 +209,7 @@
         scale = s
         void native.start(w, h)
       } else if (!native.base) void send()
+      else if (native.sizeHeld) clearTimeout(resizeTimer)
       else {
         clearTimeout(resizeTimer)
         resizeTimer = setTimeout(() => void send(), 150)

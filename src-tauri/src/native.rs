@@ -83,6 +83,14 @@ fn stop_reason(log: &str) -> Option<String> {
     )
 }
 
+/// The last renderer's log, kept as `native.prev.log` before the next one's replaces it: a renderer
+/// restarted after a crash would otherwise empty the log the crash's message points to.
+fn set_aside(log: &Path) {
+    if log.exists() {
+        let _ = std::fs::rename(log, log.with_file_name("native.prev.log"));
+    }
+}
+
 /// The end of the log, where a stopping renderer's last words are; it can be long.
 fn log_tail(path: &Path) -> Option<String> {
     use std::io::{Read, Seek, SeekFrom};
@@ -136,14 +144,16 @@ pub async fn native_start(app: AppHandle, native: State<'_, Native>, width: u32,
     let _starting = native.1 .0.lock().await;
     let mut attempt = 0;
     loop {
-        match start_once(&app, native.inner(), width, height).await {
+        match start_once(&app, native.inner(), width, height, attempt == 0).await {
             Err(e) if e == PORT_TAKEN && attempt < 2 => attempt += 1,
             result => return result,
         }
     }
 }
 
-async fn start_once(app: &AppHandle, native: &Native, width: u32, height: u32) -> Result<NativeStatus, String> {
+/// `first`: the first try of a start, which keeps the last renderer's log; a retry's would put its
+/// own failed bind there in place of the crash the restart message points to.
+async fn start_once(app: &AppHandle, native: &Native, width: u32, height: u32, first: bool) -> Result<NativeStatus, String> {
     {
         let mut guard = native.0.lock().unwrap();
         if guard.as_mut().is_some_and(alive) {
@@ -158,6 +168,9 @@ async fn start_once(app: &AppHandle, native: &Native, width: u32, height: u32) -
     let log = scratch_dir.join("native.log");
     let cache_dir = shader_cache_dir(&scratch_dir);
     let cache_arg = if std::fs::create_dir_all(&cache_dir).is_ok() { Some(cache_dir.to_string_lossy().to_string()) } else { None };
+    if first {
+        set_aside(&log);
+    }
     let out = std::fs::File::create(&log).map_err(|e| e.to_string())?;
     let err = out.try_clone().map_err(|e| e.to_string())?;
 
@@ -277,5 +290,20 @@ mod tests {
         // nothing to say of an error it doesn't explain, or of a log without one
         assert_eq!(stop_reason("Vulkan error: VK_ERROR_UNKNOWN from x, a.cpp:1"), None);
         assert_eq!(stop_reason("all well\n"), None);
+    }
+
+    #[test]
+    fn a_new_renderer_keeps_the_last_ones_log() {
+        let dir = std::env::temp_dir().join(format!("fv native log {}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("native.log");
+        std::fs::write(&log, "Vulkan error: VK_ERROR_DEVICE_LOST").unwrap();
+        super::set_aside(&log);
+        assert!(!log.exists());
+        assert_eq!(std::fs::read_to_string(dir.join("native.prev.log")).unwrap(), "Vulkan error: VK_ERROR_DEVICE_LOST");
+        // none yet: nothing to keep, and no error
+        super::set_aside(&log);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
