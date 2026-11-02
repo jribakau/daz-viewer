@@ -439,8 +439,15 @@ export async function exportNativeImage(opts: { width: number; height: number; f
   }
 }
 
-/** An export's whole run: textures don't follow GPU memory, so its frames match and its still isn't restarted. */
-const holdTextures = (on: boolean) => native.cmd('render.hold', { on }).catch((e) => console.warn('[export]', e))
+/**
+ * An export's whole run: textures don't follow GPU memory, so its frames match and its still isn't
+ * restarted, and a frame guide's margin is taken off, so the file is the frame drawn in the viewport.
+ */
+const holdTextures = (on: boolean) => {
+  const f = app.settings.view.frame
+  if (f?.aspect > 0 && f.mode === 'guide') native.cmd('view.set', { frameAspect: on ? 0 : f.aspect }).catch((e) => console.warn('[export]', e))
+  return native.cmd('render.hold', { on }).catch((e) => console.warn('[export]', e))
+}
 
 /** What an image sequence turns through: the free view orbiting its target, or the current clip. */
 export type SequenceKind = 'turntable' | 'clip'

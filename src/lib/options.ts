@@ -1,6 +1,8 @@
 // What the panels set and the settings file keeps: the Light tab, the Render tab's real-time
 // options, the View tab's display and lens. The renderer takes them through `lighting.set`,
 // `view.set` and `camera.set` (native/lighting.ts, state/native.svelte.ts).
+import { defaultFrame, type FrameOptions } from './frame'
+
 
 export type BackgroundMode = 'environment' | 'blurred' | 'color'
 /** Where the environment comes from: the built-in studio, an HDRI, the physical sky, a plain colour or none. */
@@ -83,6 +85,8 @@ export interface ViewOptions {
   stats: boolean
   /** Those stats' table of CPU and GPU time per renderer function (UI only). */
   statsFunctions: boolean
+  /** The aspect ratio the view is composed for, and how the viewport shows it (lib/frame.ts). */
+  frame: FrameOptions
 }
 
 export const defaultView: ViewOptions = {
@@ -92,6 +96,7 @@ export const defaultView: ViewOptions = {
   helpers: true,
   stats: false,
   statsFunctions: false,
+  frame: { ...defaultFrame },
 }
 
 export interface CameraOptions {

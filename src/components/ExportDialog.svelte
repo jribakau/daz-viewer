@@ -7,6 +7,7 @@
   import { clipTimes, currentClip, type ClipsTopic } from '../lib/sequence'
   import { reducedQuality } from '../lib/native/quality'
   import { trapFocus } from '../lib/trapFocus'
+  import { framedSize } from '../lib/frame'
   import Icon from './ui/Icon.svelte'
 
   type Tab = 'image' | 'model'
@@ -31,7 +32,8 @@
   /** The largest side the renderer's frame takes. */
   const MAX_SIZE = 8192
 
-  const viewportSize = () => ({ w: native.size.width || 1920, h: native.size.height || 1080 })
+  // the viewport's size, in the frame's shape when the view is composed for one
+  const viewportSize = () => framedSize({ w: native.size.width || 1920, h: native.size.height || 1080 }, app.settings.view.frame?.aspect ?? 0)
 
   const saved = app.settings.exportImage
   let width = $state(saved.width || viewportSize().w)

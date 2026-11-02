@@ -4,7 +4,7 @@
   // the window opened. Positions are in device pixels, as it
   // renders; the frame is the viewport's size in device pixels, capped at the Render tab's
   // Max resolution.
-  import { onMount } from 'svelte'
+  import { onMount, untrack } from 'svelte'
   import { getCurrentWebview } from '@tauri-apps/api/webview'
   import { native } from '../lib/state/native.svelte'
   import { app } from '../lib/state/app.svelte'
@@ -23,9 +23,27 @@
   import { viewportMessage } from '../lib/viewportMessage'
   import { invoke } from '@tauri-apps/api/core'
   import { attachFailure, layoutFor, presentFailure, type AttachAnswer, type PresentStatus } from '../lib/native/presenter'
+  import { defaultFrame, FRAME_ASPECTS, fitRect, frameLabel, guideRect, type Rect } from '../lib/frame'
 
   let el = $state<HTMLDivElement | null>(null)
   let dragging = $state(false)
+  // The frame (lib/frame.ts). Fitted, the renderer's picture is the stage, the largest rectangle of the
+  // frame's shape in the viewport, with bars around it; as a guide the stage is the whole viewport and
+  // the renderer widens its view to hold the frame, drawn over it.
+  const frame = $derived(app.settings.view.frame ?? defaultFrame)
+  const fitted = $derived(frame.aspect > 0 && frame.mode === 'fit')
+  const guided = $derived(frame.aspect > 0 && frame.mode === 'guide')
+  /** Where the renderer's picture is in the viewport, in CSS pixels. */
+  let stage = $state<Rect>({ x: 0, y: 0, w: 0, h: 0 })
+  const gate = $derived.by<Rect | null>(() => {
+    if (fitted) return stage
+    if (!guided || stage.w <= 0 || stage.h <= 0) return null
+    const r = guideRect(stage.w / stage.h, frame.aspect)
+    return { x: stage.x + r.x * stage.w, y: stage.y + r.y * stage.h, w: r.w * stage.w, h: r.h * stage.h }
+  })
+  function setFrame(patch: Partial<typeof frame>) {
+    app.setView({ frame: { ...frame, ...patch } })
+  }
   const cameras = $derived(native.props.filter((p) => p.kind === 'camera'))
   const viewCamera = $derived(native.viewCamera)
   const shaderNote = $derived(shaderBadge(native.shaderWork))
@@ -62,7 +80,8 @@
   /** The layer follows the viewport, and the renderer's swapchain takes its size (it stretches the frame over it). */
   function placeLayer() {
     if (!el || !presenting || !native.base) return
-    const l = layoutFor(el.getBoundingClientRect(), window.devicePixelRatio || 1)
+    const r = el.getBoundingClientRect()
+    const l = layoutFor({ left: r.left + stage.x, top: r.top + stage.y, width: stage.w, height: stage.h }, window.devicePixelRatio || 1)
     invoke('viewport_layout', { x: l.x, y: l.y }).catch((e) => console.warn('[viewport]', e))
     if (l.width > 0 && l.height > 0) fetch(native.url(`/present/view?w=${l.width}&h=${l.height}`), { method: 'POST' }).catch(() => {})
   }
@@ -135,10 +154,18 @@
 
   let measure = () => {}
   let autoStarted = false
-  // a new Max resolution resizes the frame
+  // a new Max resolution resizes the frame, and so does a frame fitted or let go. Untracked: measure()
+  // reads the stage it writes, so tracking it would run this again and again, a resize each time.
   $effect(() => {
     void app.settings.rtxMaxPixels
-    measure()
+    void fitted
+    void frame.aspect
+    untrack(() => measure())
+  })
+  // a guide widens the renderer's view to hold the frame; none, or a fitted one, leaves it its own
+  $effect(() => {
+    const frameAspect = guided ? frame.aspect : 0
+    if (native.base) native.cmd('view.set', { frameAspect }).catch((e) => console.warn('[viewport]', e))
   })
 
   onMount(() => {
@@ -153,11 +180,12 @@
       .catch(() => {})
     measure = () => {
       if (!el) return
+      stage = fitted ? fitRect(el.clientWidth, el.clientHeight, frame.aspect) : { x: 0, y: 0, w: el.clientWidth, h: el.clientHeight }
       // the layer and the swapchain follow now; the frame's new size follows the debounce
       placeLayer()
-      const s = frameScale(el.clientWidth, el.clientHeight)
-      const w = el.clientWidth * s
-      const h = el.clientHeight * s
+      const s = frameScale(stage.w, stage.h)
+      const w = Math.round(stage.w * s)
+      const h = Math.round(stage.h * s)
       // the pointer's mapping changes with the frame it maps to: when the size goes out, not before,
       // so an event's coordinates and the size it is tagged with (`at`) agree
       const send = () => {
@@ -224,7 +252,7 @@
   /** The pointer in the pixels of the frame the app asked for last, tagged with that frame's size (the renderer scales to the frame it draws). */
   function at(e: MouseEvent) {
     const r = el!.getBoundingClientRect()
-    return { x: (e.clientX - r.left) * scale, y: (e.clientY - r.top) * scale, w: native.size.width, h: native.size.height, shift: e.shiftKey, ctrl: e.ctrlKey, alt: e.altKey }
+    return { x: (e.clientX - r.left - stage.x) * scale, y: (e.clientY - r.top - stage.y) * scale, w: native.size.width, h: native.size.height, shift: e.shiftKey, ctrl: e.ctrlKey, alt: e.altKey }
   }
 
   // The buttons held, as the renderer was told. A second button pressed while one is held fires no
@@ -322,7 +350,23 @@
   ondblclick={(e) => native.sendInput({ t: 'dblclick', ...at(e) })}
 >
   {#if streamUrl}
-    <img class="frame" src={streamUrl} alt="" draggable="false" onerror={() => native.base && retry.failed()} onload={() => retry.reset()} />
+    <img
+      class="frame"
+      src={streamUrl}
+      alt=""
+      draggable="false"
+      style:left="{stage.x}px"
+      style:top="{stage.y}px"
+      style:width={fitted ? `${stage.w}px` : undefined}
+      style:height={fitted ? `${stage.h}px` : undefined}
+      onerror={() => native.base && retry.failed()}
+      onload={() => retry.reset()}
+    />
+  {/if}
+  {#if native.base && gate}
+    <div class="gate" class:fitted style:left="{gate.x}px" style:top="{gate.y}px" style:width="{gate.w}px" style:height="{gate.h}px">
+      {#if guided}<span class="gate-label">{frameLabel(frame.aspect)}</span>{/if}
+    </div>
   {/if}
   {#if native.base && app.settings.view.gizmo}
     <ViewGizmo />
@@ -345,6 +389,28 @@
           <option value="">Perspective</option>
           {#each cameras as c (c.id)}<option value={c.id}>{c.name}{c.camera?.locked ? ' (locked)' : ''}</option>{/each}
         </select>
+        <select
+          class="cam aspect"
+          value={String(frame.aspect)}
+          onchange={(e) => setFrame({ aspect: Number(e.currentTarget.value) })}
+          title="The aspect ratio to compose for: what an export of that shape captures"
+          aria-label="Frame"
+        >
+          <option value="0">Free</option>
+          {#each FRAME_ASPECTS as a (a.label)}<option value={String(a.aspect)} title={a.title}>{a.label}</option>{/each}
+        </select>
+        {#if frame.aspect > 0}
+          <button
+            class="icon"
+            class:on={fitted}
+            aria-pressed={fitted}
+            onclick={() => setFrame({ mode: fitted ? 'guide' : 'fit' })}
+            title={fitted ? 'The view is the frame. Click to show the frame as a rectangle in the whole view' : 'The frame is a rectangle in the view. Click to make the view the frame, with bars around it'}
+            aria-label="Fit the view to the frame"
+          >
+            <Icon name="viewfinder" size={15} />
+          </button>
+        {/if}
         <span class="div"></span>
         <button class="icon" onclick={() => native.cmd('camera.frame', native.selectedProp ? { selected: true } : {}).catch(() => {})} title={native.selectedProp ? 'Frame the selection (Shift+F; F the whole scene)' : 'Frame the whole scene (F)'} aria-label="Frame">
           <Icon name="frame" size={15} />
@@ -478,6 +544,31 @@
     background-color: transparent;
     border-color: transparent;
     font-size: 12px;
+  }
+
+  .aspect {
+    max-width: 84px;
+  }
+
+  /* the frame: fitted, bars around the picture; as a guide, its outline over a dimmed rest */
+  .gate {
+    position: absolute;
+    pointer-events: none;
+    box-shadow: 0 0 0 100vmax rgb(0 0 0 / 0.45);
+    outline: 1px solid rgb(255 255 255 / 0.55);
+  }
+
+  .gate.fitted {
+    box-shadow: 0 0 0 100vmax #101010;
+    outline: none;
+  }
+
+  .gate-label {
+    position: absolute;
+    right: 6px;
+    bottom: 4px;
+    font-size: 11px;
+    color: rgb(255 255 255 / 0.7);
   }
 
   .cam:hover:not(:disabled) {
