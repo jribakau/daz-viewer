@@ -24,12 +24,17 @@
     onreset?: () => void
     /** The surfaces it edits don't all have this value: says so in place of the number. */
     mixed?: boolean
+    /** The number as the field shows it, in place of `digits` (a clock's 17:30). */
+    format?: (v: number) => string
+    /** A typed value back to a number, with `format`; NaN when it isn't one. */
+    parse?: (text: string) => number
   }
 
-  let { label, value, min = 0, max = 1, step = 0.01, digits = 2, title, unit = '', disabled = false, oninput, onchange, reset, edited = false, onreset, mixed = false }: Props = $props()
+  let { label, value, min = 0, max = 1, step = 0.01, digits = 2, title, unit = '', disabled = false, oninput, onchange, reset, edited = false, onreset, mixed = false, format, parse }: Props = $props()
+  const written = (v: number) => (format ? format(v) : v.toFixed(digits))
 
   // the reset gesture is said where the slider is, not left to be found
-  const tip = $derived(onreset ? `${title ? `${title}. ` : ''}Double-click the slider to go back to the surface's own` : reset === undefined ? title : `${title ? `${title}. ` : ''}Double-click the slider to reset to ${reset.toFixed(digits)}${unit}`)
+  const tip = $derived(onreset ? `${title ? `${title}. ` : ''}Double-click the slider to go back to the surface's own` : reset === undefined ? title : `${title ? `${title}. ` : ''}Double-click the slider to reset to ${written(reset)}${unit}`)
 
   // The number beside the slider is a text field: click it, type a value, Enter or leaving the
   // field applies it (clamped to the slider's range), Escape gives up. Arrow keys step it.
@@ -44,7 +49,7 @@
   // dial, a rotation), to the value dragged to until the caller's comes back (a value the renderer
   // takes arrives a frame or more later). The number follows it too, on a change that goes on release.
   let dragged = $derived(value)
-  const shown = $derived(mixed && dragged === value ? 'mixed' : `${dragged.toFixed(digits)}${unit}`)
+  const shown = $derived(mixed && dragged === value ? 'mixed' : `${written(dragged)}${unit}`)
   const at = (v: number) => (max > min ? ((clamp(v) - min) / (max - min)) * 100 : 0)
   const zero = $derived(min < 0 && max > 0 ? at(0) : 0)
   const from = $derived(`${Math.min(zero, at(dragged))}%`)
@@ -74,13 +79,13 @@
     // strict: "4.00abc" is not a number, where parseFloat would read 4
     const text = draft.trim().replace(',', '.')
     const bare = unit.trim() && text.endsWith(unit.trim()) ? text.slice(0, -unit.trim().length).trim() : text
-    const v = bare === '' ? NaN : Number(bare)
+    const v = bare === '' ? NaN : parse ? parse(bare) : Number(bare)
     if (!Number.isFinite(v)) {
       if (draft.trim() && draft.trim() !== shown) flash('Enter a number')
       return
     }
     const limited = clamp(v)
-    if (limited !== v) flash(`Limited to ${min.toFixed(digits)}–${max.toFixed(digits)}${unit}`)
+    if (limited !== v) flash(`Limited to ${written(min)}–${written(max)}${unit}`)
     if (limited !== value) set(limited)
   }
 
@@ -96,12 +101,13 @@
       e.preventDefault()
       // Shift steps ten times further, from the number shown: the value the last step sent may not be back yet
       const by = step * (e.shiftKey ? 10 : 1) * (e.key === 'ArrowUp' ? 1 : -1)
-      const shown = editing ? Number(draft.trim().replace(',', '.')) : NaN
+      const typed = draft.trim().replace(',', '.')
+      const shown = !editing ? NaN : parse ? parse(typed) : Number(typed)
       const v = clamp(+((Number.isFinite(shown) ? shown : value) + by).toFixed(10))
       // a held key repeats: each step is an input, and the change (a bake, for some) comes on release
       oninput?.(v)
       stepped = v
-      draft = v.toFixed(digits)
+      draft = written(v)
     }
   }
 
@@ -148,7 +154,7 @@
     value={editing ? draft : shown}
     onfocus={async (e) => {
       editing = true
-      draft = focused = value.toFixed(digits)
+      draft = focused = written(value)
       const field = e.currentTarget
       // select once the value has swapped, so typing replaces the whole number
       await tick()

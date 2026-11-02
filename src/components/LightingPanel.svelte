@@ -1,103 +1,202 @@
 <script lang="ts">
+  // The Light tab: what lights the scene. Presets (the built-in set-ups and the person's own), the
+  // environment, the sun, and what is seen behind and under the figures. How the camera takes the
+  // light (exposure, white balance, the tone curve) is the View tab's.
   import { app } from '../lib/state/app.svelte'
   import Slider from './Slider.svelte'
   import ColorPicker from './ColorPicker.svelte'
+  import SunDial from './SunDial.svelte'
   import { openHdriDialog, loadHdri, useBuiltinEnvironment } from '../lib/actions'
   import { native } from '../lib/state/native.svelte'
-  import { defaultLighting as D } from '../lib/options'
+  import { defaultLighting as D, type EnvSource, type RasterOptions, type Season } from '../lib/options'
   import { LIGHT_SWATCHES } from '../lib/color'
-  import { hdrSunAngles } from '../lib/native/lighting'
-  import { LIGHTING_PRESETS, applyLightingPreset } from '../lib/lightingPresets'
+  import { hdrSunAngles, sizeTrack, sunWidth, trackSoftness, widthSoftness } from '../lib/native/lighting'
+  import { LIGHTING_PRESETS, PRESET_GROUPS, activePreset, applyLightingPreset, deleteLightingPreset, presetName, saveLightingPreset } from '../lib/lightingPresets'
+  import { SEASONS, TIME_STOPS, clock, dayRange, parseClock, stopHour, sunPatch } from '../lib/sunPath'
+  import { dayArc, dayStops, viewAzimuth } from '../lib/sunDial'
   import Section from './ui/Section.svelte'
   import SelectField from './ui/SelectField.svelte'
   import Switch from './ui/Switch.svelte'
   import Icon from './ui/Icon.svelte'
 
-  const BACKGROUNDS = [
-    { value: 'environment', label: 'Environment' },
-    { value: 'blurred', label: 'Blurred' },
-    { value: 'color', label: 'Solid colour' },
-  ]
-  const TONE_MAPS = [
-    { value: 'aces', label: 'ACES Filmic' },
-    { value: 'agx', label: 'AgX' },
-    { value: 'neutral', label: 'Khronos Neutral' },
-    { value: 'filmic', label: 'Cineon' },
-  ]
-
   const L = $derived(app.lighting)
-  const BUILTIN = 'Studio (built-in)'
-  // the loaded environment as the picker shows it: the built-in studio, the physical sky, a plain
-  // colour, a library HDRI by path, or one that came from elsewhere (a drop, a lighting preset)
-  // under its own name
-  const current = $derived.by(() => {
-    if (L.envSource === 'sky') return '__sky'
-    if (L.envSource === 'plain') return '__plain'
-    if (L.envSource === 'studio') return '__builtin'
-    return app.hdris.find((h) => h.path === app.settings.hdri)?.path ?? '__other'
-  })
-  const otherName = $derived(L.envSource === 'hdr' && app.settings.hdri ? app.settings.hdri.replace(/\\/g, '/').split('/').pop() : L.envName)
+
+  // ---- presets
+  const active = $derived(activePreset(L, app.settings.hdri, app.settings.lightPresets))
+  // the preset put on last, once the panel has moved off it: offered back
+  const left = $derived(app.lightingPreset && app.lightingPreset !== active ? presetName(app.lightingPreset) : null)
+  // a name being typed for the panel as it is; null while not saving
+  let naming = $state<string | null>(null)
+  const replaces = $derived(naming !== null && app.settings.lightPresets.some((p) => p.name.trim().toLowerCase() === naming!.trim().toLowerCase()))
+  // a saved preset's delete waits for a second click
+  let deleting = $state<string | null>(null)
+
+  // the name offered: a saved preset's own, to save over it; after a built-in, the person's version of it
+  function startSave() {
+    const mine = app.settings.lightPresets.find((p) => p.id === (active ?? app.lightingPreset))
+    const name = active ? presetName(active) : left
+    naming = mine ? mine.name : name ? `My ${name.charAt(0).toLowerCase()}${name.slice(1)}` : `Light ${app.settings.lightPresets.length + 1}`
+  }
+
+  function save() {
+    if (naming?.trim()) saveLightingPreset(naming)
+    naming = null
+  }
+
+  function focusSelect(el: HTMLInputElement) {
+    el.focus()
+    el.select()
+  }
+
+  // ---- environment
+  const SOURCES: { id: EnvSource; label: string; title: string }[] = [
+    { id: 'studio', label: 'Studio', title: 'The built-in studio: soft, even light from all round' },
+    { id: 'sky', label: 'Sky', title: 'The physical sky: its light and colour follow the sun, by the time of day under Sun' },
+    { id: 'hdr', label: 'HDRI', title: 'A photographed environment: the light of a real place' },
+    { id: 'plain', label: 'Colour', title: 'One colour from every side' },
+  ]
+  // the HDRI the picker shows: a library one by path, or one that came from elsewhere under its own name
+  const hdriPick = $derived(app.hdris.find((h) => h.path === app.settings.hdri)?.path ?? '__other')
+  const otherName = $derived(app.settings.hdri ? app.settings.hdri.replace(/\\/g, '/').split('/').pop() : L.envName)
+
+  function setSource(id: EnvSource) {
+    if (id === L.envSource) return
+    if (id === 'studio') useBuiltinEnvironment()
+    else if (id !== 'hdr') app.setLighting({ envSource: id })
+    else if (app.settings.hdri) loadHdri(app.settings.hdri)
+    else if (app.hdris.length) loadHdri(app.hdris[0].path)
+    else openHdriDialog()
+  }
+
+  // ---- sun
   // the physical sky defines its own sun's colour and size (the renderer's applySkySunLight); its
   // direction and strength (skySunScale) are still the panel's
-  const skySun = $derived(L.envSource === 'sky')
+  const sky = $derived(L.envSource === 'sky')
   const SKY_SETS = 'The sky sets this: its sun is the one the atmosphere gives'
+  const SKY_SUN = 'At 2.2 the sun is the one the atmosphere gives, in step with the sky; other values make it stronger or weaker than the sky would'
   // the HDR's own sun, when the renderer found one in the image
   const hdrSun = $derived(L.envSource === 'hdr' ? hdrSunAngles(native.topics.lighting) : null)
+  // where the view looks from, for the dial and the light's description
+  const view = $derived.by(() => {
+    const cam = native.topics.camera as { position?: number[]; target?: number[] } | undefined
+    return viewAzimuth(cam?.position, cam?.target)
+  })
+  // the physical sky's clock: the season's day, twilight to twilight
+  const day = $derived(dayRange(L.sunSeason))
+  const atStop = (s: (typeof TIME_STOPS)[number]) => L.sunTime !== null && Math.abs(stopHour(s, L.sunSeason) - L.sunTime) < 1 / 60
+  // the sun's width, as the size slider says it
+  const width = (t: number) => {
+    const w = sunWidth(trackSoftness(t))
+    return `${w.toFixed(w < 10 ? 2 : 1)}°`
+  }
+  const typedWidth = (text: string) => {
+    const w = Number(text.replace(/°$/, '').trim())
+    return Number.isFinite(w) ? sizeTrack(widthSoftness(w)) : NaN
+  }
+
+  // ---- background and ground
+  const BACKGROUNDS = [
+    { id: 'environment', label: 'Environment', title: 'The environment itself, sharp' },
+    { id: 'blurred', label: 'Blurred', title: 'The environment out of focus, as behind a portrait' },
+    { id: 'color', label: 'Colour', title: 'One colour; the light still comes from the environment' },
+  ] as const
+  const GROUNDS: { id: RasterOptions['ground']; label: string; title: string }[] = [
+    { id: 'floor', label: 'Floor', title: 'A grey floor (20%, as average ground) that fades out round the figures, and bounces light up' },
+    { id: 'catcher', label: 'Shadows only', title: 'Only the shadows on the background, as a photo composite has them' },
+    { id: 'off', label: 'None', title: 'Nothing under the figures' },
+  ]
 </script>
 
-<Section title="Environment" id="light.env">
-  <div class="row env">
-    <!-- a set-up, not a state: the menu goes back to its prompt once one is applied -->
-    <select
-      value=""
-      aria-label="Lighting preset"
-      title="Replace the environment, background and sun with a set-up for looking at materials"
-      onchange={(e) => {
-        applyLightingPreset(e.currentTarget.value)
-        e.currentTarget.value = ''
+<Section title="Presets" id="light.presets">
+  {#snippet actions()}
+    <button class="ghost" onclick={startSave} title="Keep the Light tab as it is, as a preset of your own"><Icon name="plus" size={13} stroke={2.2} />Save</button>
+  {/snippet}
+  {#if naming !== null}
+    <form
+      class="row naming"
+      onsubmit={(e) => {
+        e.preventDefault()
+        save()
       }}
     >
-      <option value="" disabled>Preset…</option>
-      {#each LIGHTING_PRESETS as p (p.id)}<option value={p.id} title={p.title}>{p.label}</option>{/each}
-    </select>
-  </div>
-  <div class="row env">
-    <select
-      value={current}
-      aria-label="Environment"
-      onchange={(e) => {
-        const v = e.currentTarget.value
-        if (v === '__builtin') useBuiltinEnvironment()
-        else if (v === '__sky') app.setLighting({ envSource: 'sky' })
-        else if (v === '__plain') app.setLighting({ envSource: 'plain' })
-        else if (v !== '__other') loadHdri(v)
-      }}
-    >
-      <option value="__builtin">{BUILTIN}</option>
-      <option value="__sky">Physical sky</option>
-      <option value="__plain">Plain colour</option>
-      {#if current === '__other'}<option value="__other">{otherName}</option>{/if}
-      {#each app.hdris as h (h.path)}<option value={h.path}>{h.name}</option>{/each}
-    </select>
-    <button onclick={openHdriDialog} title="Load an HDR or EXR environment from a file"><Icon name="folder" size={14} />Load…</button>
-  </div>
-  {#if native.envLoading}<p class="hint row"><span class="spinner"></span>Loading the environment…</p>{/if}
-  {#if L.envSource === 'sky'}
-    <p class="hint">The sky follows the sun's direction and lights the scene with it.</p>
-  {:else if L.envSource === 'plain'}
-    <ColorPicker label="Colour" value={L.plainColor} reset={D.plainColor} oninput={(c) => app.setLighting({ plainColor: c })} />
+      <input class="grow" bind:value={naming} aria-label="Preset name" use:focusSelect onkeydown={(e) => e.key === 'Escape' && (naming = null)} />
+      <button type="submit" class="primary" disabled={!naming.trim()} title={replaces ? 'A preset of that name is replaced' : undefined}>{replaces ? 'Replace' : 'Save'}</button>
+      <button type="button" class="ghost" onclick={() => (naming = null)}>Cancel</button>
+    </form>
   {/if}
-  <Slider label="Intensity" value={L.envIntensity} max={4} reset={D.envIntensity} oninput={(v) => app.setLighting({ envIntensity: v })} />
-  <Slider label="Rotation" unit="°" value={L.envRotation} min={-180} max={180} step={1} digits={0} reset={D.envRotation} oninput={(v) => app.setLighting({ envRotation: v })} />
-  <SelectField label="Background" value={L.background} options={BACKGROUNDS} onchange={(v) => app.setLighting({ background: v as typeof L.background })} />
-  {#if L.background === 'blurred'}
-    <Slider label="Blur" value={L.backgroundBlur} max={1} reset={D.backgroundBlur} oninput={(v) => app.setLighting({ backgroundBlur: v })} />
-  {:else if L.background === 'color'}
-    <ColorPicker label="Colour" value={L.backgroundColor} reset={D.backgroundColor} oninput={(c) => app.setLighting({ backgroundColor: c })} />
+  {#each PRESET_GROUPS as g (g)}
+    <div class="group">
+      <span class="group-name">{g}</span>
+      <div class="chips">
+        {#each LIGHTING_PRESETS.filter((p) => p.group === g) as p (p.id)}
+          <button class:on={active === p.id} aria-pressed={active === p.id} title={p.title} onclick={() => applyLightingPreset(p.id)}>{p.label}</button>
+        {/each}
+      </div>
+    </div>
+  {/each}
+  {#if app.settings.lightPresets.length}
+    <div class="group">
+      <span class="group-name">Yours</span>
+      <div class="chips" role="group" onpointerleave={() => (deleting = null)}>
+        {#each app.settings.lightPresets as p (p.id)}
+          <span class="mine" class:on={active === p.id}>
+            <button class="chip" class:on={active === p.id} aria-pressed={active === p.id} title="Put on {p.name}, a preset of yours" onclick={() => applyLightingPreset(p.id)}>{p.name}</button>
+            <button
+              class="drop"
+              class:confirm={deleting === p.id}
+              aria-label="Delete {p.name}"
+              title={deleting === p.id ? 'Click again to delete it' : `Delete ${p.name}`}
+              onclick={() => (deleting === p.id ? (deleteLightingPreset(p.id), (deleting = null)) : (deleting = p.id))}
+              onblur={() => deleting === p.id && (deleting = null)}><Icon name={deleting === p.id ? 'trash' : 'close'} size={10} stroke={2.4} /></button
+            >
+          </span>
+        {/each}
+      </div>
+    </div>
+  {/if}
+  {#if left}
+    <p class="hint">Changed since {left}. <button class="link" onclick={() => app.lightingPreset && applyLightingPreset(app.lightingPreset)}>Put it back</button></p>
   {/if}
 </Section>
 
-<Section title="Sun" id="light.sun" toggle={{ checked: L.sunEnabled, onchange: (on) => app.setLighting({ sunEnabled: on }), label: 'Sun on' }}>
+<Section title="Environment" id="light.env">
+  {#snippet actions()}
+    <button class="ghost" onclick={openHdriDialog} title="Load an HDR or EXR environment from a file"><Icon name="folder" size={13} />Load HDRI…</button>
+  {/snippet}
+  <div class="seg source" role="group" aria-label="Environment">
+    {#each SOURCES as s (s.id)}
+      <button class:on={L.envSource === s.id} aria-pressed={L.envSource === s.id} title={s.title} onclick={() => setSource(s.id)}>{s.label}</button>
+    {/each}
+  </div>
+  {#if L.envSource === 'hdr'}
+    <label class="field">
+      <span>Image</span>
+      <select
+        class="wide"
+        value={hdriPick}
+        onchange={(e) => {
+          const v = e.currentTarget.value
+          if (v !== '__other') loadHdri(v)
+        }}
+      >
+        {#if hdriPick === '__other'}<option value="__other">{otherName}</option>{/if}
+        {#each app.hdris as h (h.path)}<option value={h.path}>{h.name}</option>{/each}
+      </select>
+    </label>
+  {:else if L.envSource === 'plain'}
+    <ColorPicker label="Colour" value={L.plainColor} reset={D.plainColor} oninput={(c) => app.setLighting({ plainColor: c })} />
+  {:else if sky}
+    <p class="hint">The sky's light follows the sun: set the time of day, or drag the sun, under Sun.</p>
+  {/if}
+  {#if native.envLoading}<p class="hint row"><span class="spinner"></span>Loading the environment…</p>{/if}
+  <Slider label="Intensity" value={L.envIntensity} max={4} reset={D.envIntensity} oninput={(v) => app.setLighting({ envIntensity: v })} />
+  <!-- the sky turns with its sun: a rotation of it changes nothing -->
+  {#if !sky}
+    <Slider label="Rotation" unit="°" value={L.envRotation} min={-180} max={180} step={1} digits={0} reset={D.envRotation} oninput={(v) => app.setLighting({ envRotation: v })} />
+  {/if}
+</Section>
+
+<Section title="Sun" id="light.sun">
   {#snippet actions()}
     {#if hdrSun && L.sunEnabled}
       <button class="ghost" onclick={() => hdrSun && app.setLighting(hdrSun)} title="Point the sun where the HDR's own sun is, at the environment's current rotation, so the shadows fall the way the picture's do"
@@ -105,46 +204,189 @@
       >
     {/if}
   {/snippet}
-  <Slider label="Intensity" value={L.sunIntensity} max={10} step={0.05} reset={D.sunIntensity} oninput={(v) => app.setLighting({ sunIntensity: v })} />
-  <Slider label="Azimuth" unit="°" value={L.sunAzimuth} min={-180} max={180} step={1} digits={0} reset={D.sunAzimuth} oninput={(v) => app.setLighting({ sunAzimuth: v })} />
-  <Slider label="Elevation" unit="°" value={L.sunElevation} min={-10} max={90} step={1} digits={0} reset={D.sunElevation} oninput={(v) => app.setLighting({ sunElevation: v })} />
-  <ColorPicker
-    label="Colour"
-    value={L.sunColor}
-    reset={D.sunColor}
-    swatches={LIGHT_SWATCHES}
-    swatchesLabel="Colour temperature"
-    disabled={skySun}
-    title={skySun ? SKY_SETS : undefined}
-    oninput={(c) => app.setLighting({ sunColor: c })}
-  />
-  <Switch label="Cast shadows" checked={app.raster.shadows} onchange={(on) => app.setRaster({ shadows: on })} />
-  <Slider
-    label="Shadow softness"
-    value={L.sunShadowSoftness}
-    min={0}
-    max={12}
-    step={0.5}
-    digits={1}
-    reset={D.sunShadowSoftness}
-    disabled={skySun}
-    title={skySun ? SKY_SETS : undefined}
-    oninput={(v) => app.setLighting({ sunShadowSoftness: v })}
-  />
-  {#if skySun}<p class="hint">The sky sets the sun's colour and size: the atmosphere's, warmer and dimmer as it sets.</p>{/if}
+  <Switch label="Sunlight" title="The sun's direct light and its shadows. Off, the environment alone lights the scene" checked={L.sunEnabled} onchange={(on) => app.setLighting({ sunEnabled: on })} />
+  <!-- off, the sun's place still sets the sky's light -->
+  {#if L.sunEnabled || sky}
+    <SunDial
+      azimuth={L.sunAzimuth}
+      elevation={L.sunElevation}
+      {view}
+      arc={sky ? dayArc(L) : null}
+      stops={sky ? dayStops(L) : []}
+      hdrSun={L.sunEnabled ? hdrSun : null}
+      off={!L.sunEnabled}
+      onmove={(to) => app.setLighting(to)}
+      onstop={(hour) => app.setLighting(sunPatch(L, hour))}
+      onaim={() => hdrSun && app.setLighting(hdrSun)}
+    />
+    {#if sky}
+      <Slider
+        label="Time of day"
+        title="Sun time, noon at the sun's highest, at 45° north: the sun's height and its place along its arc. Azimuth turns the arc around the figure"
+        value={L.sunTime ?? 12}
+        min={day[0]}
+        max={day[1]}
+        step={5 / 60}
+        format={(v) => (L.sunTime === null ? '—' : clock(v))}
+        parse={parseClock}
+        oninput={(v) => app.setLighting(sunPatch(L, v))}
+      />
+      <div class="chips stops">
+        {#each TIME_STOPS as s (s.id)}
+          <button class:on={atStop(s)} aria-pressed={atStop(s)} title={s.title} onclick={() => app.setLighting(sunPatch(L, stopHour(s, L.sunSeason)))}>{s.label}</button>
+        {/each}
+      </div>
+      <SelectField
+        label="Season"
+        title="How high the sun's arc goes: noon at 68° in summer, 45° in spring and autumn, 22° in winter"
+        value={L.sunSeason}
+        options={SEASONS}
+        onchange={(v) => app.setLighting(L.sunTime === null ? { sunSeason: v as Season } : sunPatch(L, L.sunTime, v as Season))}
+      />
+      {#if L.sunTime === null}<p class="hint">The sun is {L.sunElevation < 0 ? 'under the twilight' : 'higher than it gets in this season'}: pick a time to put it on its arc.</p>{/if}
+    {/if}
+    <Slider label="Azimuth" unit="°" title="Round the figure: 0 in front of it, 90 on its left (the picture's right from the front)" value={L.sunAzimuth} min={-180} max={180} step={1} digits={0} reset={D.sunAzimuth} oninput={(v) => app.setLighting({ sunAzimuth: v })} />
+    <Slider label="Elevation" unit="°" title="Above the horizon; below it, only the sky's twilight is left" value={L.sunElevation} min={-10} max={90} step={1} digits={0} reset={D.sunElevation} oninput={(v) => app.setLighting({ sunElevation: v })} />
+  {/if}
+  {#if L.sunEnabled}
+    <Slider
+      label="Intensity"
+      value={L.sunIntensity}
+      max={10}
+      step={0.05}
+      reset={D.sunIntensity}
+      title={sky ? SKY_SUN : undefined}
+      edited={sky && L.sunIntensity !== D.sunIntensity}
+      oninput={(v) => app.setLighting({ sunIntensity: v })}
+    />
+    <ColorPicker
+      label="Colour"
+      value={L.sunColor}
+      reset={D.sunColor}
+      swatches={LIGHT_SWATCHES}
+      swatchesLabel="Colour temperature"
+      disabled={sky}
+      title={sky ? SKY_SETS : undefined}
+      oninput={(c) => app.setLighting({ sunColor: c })}
+    />
+    <Slider
+      label="Size"
+      value={sizeTrack(L.sunShadowSoftness)}
+      min={0}
+      max={1}
+      step={0.005}
+      format={width}
+      parse={typedWidth}
+      reset={sizeTrack(D.sunShadowSoftness)}
+      disabled={sky}
+      title={sky ? SKY_SETS : "How wide the light is, seen from the figure, which sets how soft its shadows are: the real sun is 0.53°, a softbox at arm's length 20–30°"}
+      oninput={(t) => app.setLighting({ sunShadowSoftness: trackSoftness(t) })}
+    />
+    <Switch label="Shadows" title="The sun's shadows, in Real-time and RTX (their quality: Render › Real-time)" checked={app.raster.shadows} onchange={(on) => app.setRaster({ shadows: on })} />
+    {#if sky}<p class="hint">The sky sets the sun's colour and size: the atmosphere's, warmer and dimmer as it sets.</p>{/if}
+    {#if hdrSun}<p class="hint">The HDR has a sun of its own, so this one is a second. Off, the light is the picture's alone; on, aim it at the HDR's (the dashed ring) where the picture's sun is clipped.</p>{/if}
+  {:else if sky}
+    <p class="hint">The sun's light is off, as in a shade; where it stands still sets the sky's.</p>
+  {/if}
 </Section>
 
-<Section title="Exposure" id="light.exposure">
-  <Slider label="Exposure" value={app.raster.exposure} min={0.1} max={4} reset={1} oninput={(v) => app.setRaster({ exposure: v })} />
-  <SelectField label="Tone mapping" value={app.raster.toneMap} options={TONE_MAPS} onchange={(v) => app.setRaster({ toneMap: v as typeof app.raster.toneMap })} />
+<Section title="Background and ground" id="light.background">
+  <div class="field">
+    <span>Background</span>
+    <div class="seg wide" role="group" aria-label="Background">
+      {#each BACKGROUNDS as b (b.id)}
+        <button class:on={L.background === b.id} aria-pressed={L.background === b.id} title={b.title} onclick={() => app.setLighting({ background: b.id })}>{b.label}</button>
+      {/each}
+    </div>
+  </div>
+  {#if L.background === 'blurred'}
+    <Slider label="Blur" value={L.backgroundBlur} max={1} reset={D.backgroundBlur} oninput={(v) => app.setLighting({ backgroundBlur: v })} />
+  {:else if L.background === 'color'}
+    <ColorPicker label="Colour" value={L.backgroundColor} reset={D.backgroundColor} oninput={(c) => app.setLighting({ backgroundColor: c })} />
+  {/if}
+  <div class="field">
+    <span>Ground</span>
+    <div class="seg wide" role="group" aria-label="Ground">
+      {#each GROUNDS as g (g.id)}
+        <button class:on={app.raster.ground === g.id} aria-pressed={app.raster.ground === g.id} title={g.title} onclick={() => app.setRaster({ ground: g.id })}>{g.label}</button>
+      {/each}
+    </div>
+  </div>
 </Section>
 
 <style>
-  .env select {
-    flex: 1;
+  .group {
+    display: grid;
+    grid-template-columns: 58px minmax(0, 1fr);
+    align-items: start;
+    gap: 8px;
+    margin-bottom: 6px;
   }
 
-  .env {
-    margin-bottom: 4px;
+  .group-name {
+    padding-top: 4px;
+    font-size: 11px;
+    color: var(--faint);
+  }
+
+  .naming {
+    margin-bottom: 8px;
+  }
+
+  .naming input {
+    min-width: 0;
+  }
+
+  /* a saved preset: its chip and, joined to it, the button that deletes it */
+  .mine {
+    display: inline-flex;
+    align-items: stretch;
+  }
+
+  .mine .chip {
+    border-top-right-radius: 0;
+    border-bottom-right-radius: 0;
+    padding-right: 6px;
+  }
+
+  .drop {
+    min-height: 22px;
+    padding: 0 6px 0 4px;
+    border-left: none;
+    border-top-left-radius: 0;
+    border-bottom-left-radius: 0;
+    border-top-right-radius: 11px;
+    border-bottom-right-radius: 11px;
+    color: var(--faint);
+  }
+
+  .mine.on .drop {
+    background: var(--raised);
+    border-color: transparent;
+  }
+
+  .drop:hover:not(:disabled) {
+    color: var(--text);
+  }
+
+  .drop.confirm {
+    color: var(--error);
+  }
+
+  .source {
+    margin-bottom: 8px;
+  }
+
+  .wide {
+    grid-column: 2 / 4;
+    width: 100%;
+  }
+
+  .seg.wide > button {
+    padding: 2px 4px;
+  }
+
+  .stops {
+    margin: 2px 0 6px;
   }
 </style>

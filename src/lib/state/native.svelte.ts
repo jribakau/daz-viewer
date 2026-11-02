@@ -425,7 +425,7 @@ class NativeClient {
     while (this.lightingDirty && this.base) {
       this.lightingDirty = false
       try {
-        await this.cmd('lighting.set', lightingPatch(app.lighting, app.raster, app.settings.hdri) as Record<string, unknown>)
+        await this.cmd('lighting.set', lightingPatch(app.lighting, app.raster, app.settings.hdri, app.lens.fStop) as Record<string, unknown>)
       } catch (e) {
         app.notify(`Lighting: ${(e as Error).message ?? e}`, 'warn')
       }
@@ -435,7 +435,7 @@ class NativeClient {
   /** The renderer's lighting into the panels: what presets, clamping and failed loads changed. */
   private syncLighting() {
     if (this.lightingSending) return
-    const values = fromTopic(this.topics.lighting)
+    const values = fromTopic(this.topics.lighting, app)
     if (values) app.syncLighting(values)
   }
 

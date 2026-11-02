@@ -22,6 +22,7 @@ const fake = vi.hoisted(() => ({
     setRaster: vi.fn(),
     setCamera: vi.fn(),
     notify: vi.fn(),
+    lightingPreset: null as string | null,
   },
 }))
 vi.mock('../../src/lib/state/native.svelte', () => ({ native: fake.native }))
@@ -189,6 +190,26 @@ describe('openScene', () => {
     expect(fake.sent.find((c) => c.name === 'scene.clear')!.args).toEqual({ keepView: true })
     expect(names.indexOf('scene.clear')).toBeLessThan(names.indexOf('render.mode'))
     for (const first of ['render.mode', 'lighting', 'camera.goto']) expect(names.indexOf(first)).toBeLessThan(names.indexOf('prop.add'))
+  })
+
+  it("opens a file from before the sky's clock with its exposure as saved, a newer one as it says", async () => {
+    await applyNativeScene({ version: 2, props: [], lighting: { envSource: 'sky', sunElevation: 2 } } as unknown as SceneFile)
+    expect(fake.app.setLighting).toHaveBeenLastCalledWith({ envSource: 'sky', sunElevation: 2, exposureFollowsSun: false })
+    await applyNativeScene({ version: 2, props: [], lighting: { envSource: 'sky', exposureFollowsSun: true } } as unknown as SceneFile)
+    expect(fake.app.setLighting).toHaveBeenLastCalledWith({ envSource: 'sky', exposureFollowsSun: true })
+  })
+
+  it("forgets the preset put on before: the file's lighting is not a change from it", async () => {
+    fake.app.lightingPreset = 'golden'
+    await applyNativeScene({ version: 2, props: [], lighting: { envSource: 'studio' } } as unknown as SceneFile)
+    expect(fake.app.lightingPreset).toBeNull()
+  })
+
+  it("opens a file from before the camera's settings simple and neutral, a newer one as it says", async () => {
+    await applyNativeScene({ version: 2, props: [], raster: { toneMap: 'aces', exposure: 0.65 } } as unknown as SceneFile)
+    expect(fake.app.setRaster).toHaveBeenLastCalledWith({ exposureMode: 'simple', whiteBalance: 6500, tint: 0, contrast: 1, saturation: 1, vignette: 0, toneMap: 'aces', exposure: 0.65 })
+    await applyNativeScene({ version: 2, props: [], raster: { whiteBalance: 4000, vignette: 0.2 } } as unknown as SceneFile)
+    expect(fake.app.setRaster).toHaveBeenLastCalledWith({ exposureMode: 'simple', whiteBalance: 4000, tint: 0, contrast: 1, saturation: 1, vignette: 0.2 })
   })
 
   it('leaves a file with no view to be framed', async () => {

@@ -110,11 +110,6 @@
     { value: 4096, label: 'High (4K)' },
     { value: 8192, label: 'Ultra (8K)' },
   ]
-  const GROUND = [
-    { value: 'floor', label: 'Floor' },
-    { value: 'catcher', label: 'Shadow catcher' },
-    { value: 'off', label: 'Off' },
-  ]
   const REFINE_WITH = [
     { value: 'accumulate', label: 'Accumulation' },
     { value: 'dlss', label: 'DLSS, more samples' },
@@ -167,12 +162,13 @@
 </script>
 
 <Section title="Real-time" id="render.raster">
-  <Switch label="Shadows" checked={R.shadows} onchange={(on) => app.setRaster({ shadows: on })} />
+  <!-- whether the sun casts shadows, and the ground, are the Light tab's: here only how well they draw -->
   {#if R.shadows}
     <SelectField label="Shadow quality" title="The sun's shadow map. Larger is sharper and uses more GPU memory." value={R.shadowSize} options={SHADOW_SIZES} onchange={(v) => app.setRaster({ shadowSize: +v })} />
     <Switch label="Contact hardening" title="Shadows sharpen where they touch what casts them and soften with distance, as in the path tracer" checked={R.contactHardening} onchange={(on) => app.setRaster({ contactHardening: on })} />
+  {:else}
+    <p class="hint">The sun casts no shadows (Light › Sun).</p>
   {/if}
-  <SelectField label="Ground" title="Under the figures, in Real-time and RTX: a floor, or only the shadows over the background" value={R.ground} options={GROUND} onchange={(v) => app.setRaster({ ground: v as typeof R.ground })} />
 </Section>
 
 <Section title="RTX" id="render.rtx" tip="Applies live. While you orbit or edit, DLSS builds each frame from one sample per pixel; once the view is still, refining converges it.">

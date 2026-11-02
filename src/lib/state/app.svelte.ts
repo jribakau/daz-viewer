@@ -6,9 +6,25 @@ import { defaultLighting, defaultRaster, type LightingState, type RasterOptions,
 import type { LibraryScope } from './library.svelte'
 import { native } from './native.svelte'
 import { savedLighting, type TopicValues } from '../native/lighting'
+import { followElevation } from '../sunPath'
 
 /** The Render tab's options the renderer takes, in `lighting.set`. */
-const LIGHTING_RASTER: (keyof RasterOptions)[] = ['shadows', 'shadowSize', 'contactHardening', 'ground', 'toneMap', 'exposure']
+const LIGHTING_RASTER: (keyof RasterOptions)[] = [
+  'shadows',
+  'shadowSize',
+  'contactHardening',
+  'ground',
+  'toneMap',
+  'exposure',
+  'exposureMode',
+  'shutter',
+  'iso',
+  'whiteBalance',
+  'tint',
+  'contrast',
+  'saturation',
+  'vignette',
+]
 
 export type Tab = 'scene' | 'material' | 'clothes' | 'morphs' | 'pose' | 'animation' | 'lighting' | 'view' | 'render'
 
@@ -36,6 +52,8 @@ class AppState {
   notices = $state<Notice[]>([])
   tab = $state<Tab>('scene')
   lighting = $state<LightingState>({ ...defaultLighting })
+  /** The lighting preset put on last (lightingPresets.ts), which the Light tab offers to go back to once changed; null for none. */
+  lightingPreset = $state<string | null>(null)
   raster = $state<RasterOptions>({ ...defaultRaster })
   libraryOpen = $state(false)
   exportOpen = $state(false)
@@ -125,6 +143,8 @@ class AppState {
 
   setLighting(patch: Partial<LightingState>) {
     Object.assign(this.lighting, patch)
+    // the clock is read off the sun's height: a dragged elevation moves it
+    this.lighting.sunTime = followElevation(this.lighting)
     native.sendLighting()
     this.saveLighting()
   }
@@ -147,6 +167,7 @@ class AppState {
     }
     copy(this.lighting, values.lighting)
     copy(this.raster, values.raster)
+    copy(this.lighting, { sunTime: followElevation(this.lighting) })
     if (values.hdri !== undefined && values.hdri !== this.settings.hdri) this.updateSettings({ hdri: values.hdri })
     if (changed) this.saveLighting()
   }

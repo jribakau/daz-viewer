@@ -23,8 +23,8 @@ export const TABS: readonly TabDef[] = [
   { id: 'morphs', label: 'Morphs', icon: 'sliders', title: "The figure's shape dials" },
   { id: 'pose', label: 'Pose', icon: 'pose', title: 'Bone by bone, and pose presets' },
   { id: 'animation', label: 'Anim', icon: 'film', title: "The scene's animation clips" },
-  { id: 'lighting', label: 'Light', icon: 'sun', title: 'Environment, sun and exposure', world: true },
-  { id: 'view', label: 'View', icon: 'viewfinder', title: 'Camera, lens and display', world: true },
+  { id: 'lighting', label: 'Light', icon: 'sun', title: 'What lights the scene: presets, the environment, the sun, the background and ground', world: true },
+  { id: 'view', label: 'View', icon: 'viewfinder', title: 'How the camera sees it: the view, lens, exposure, colour and display', world: true },
   { id: 'render', label: 'Render', icon: 'sparkles', title: 'Real-time and RTX quality, geometry, textures, the library', world: true },
 ]
 

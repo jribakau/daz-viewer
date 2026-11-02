@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
+  import { onMount, untrack } from 'svelte'
   import Toolbar from './components/Toolbar.svelte'
   import Viewport from './components/Viewport.svelte'
   import Sidebar from './components/Sidebar.svelte'
@@ -8,6 +8,7 @@
   import ExportDialog from './components/ExportDialog.svelte'
   import CommandPalette from './components/CommandPalette.svelte'
   import { app } from './lib/state/app.svelte'
+  import { native } from './lib/state/native.svelte'
   import { library } from './lib/state/library.svelte'
   import { getSettings } from './lib/ipc'
   import { guardScene } from './lib/sceneGuard'
@@ -16,6 +17,13 @@
   import { isTab } from './lib/state/tabs.svelte'
 
   let ready = $state(false)
+
+  // a physical camera's exposure takes the aperture of the view's lens: a new f-stop, or a camera
+  // looked through with another, sends the lighting again
+  $effect(() => {
+    void app.lens.fStop
+    if (app.raster.exposureMode !== 'simple') untrack(() => native.sendLighting())
+  })
   // below about 340 px a slider's track and the X, Y, Z fields get too narrow to use
   const SIDEBAR_MIN = 340
   const SIDEBAR_MAX = 720

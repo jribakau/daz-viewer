@@ -2,7 +2,9 @@
 // patch, and its `lighting` topic back into them (native/vk_gltf_renderer/src/fv_lighting.hpp).
 // Units are the panel's: the renderer converts.
 
-import type { EnvSource, LightingState, BackgroundMode, RasterOptions, ToneMap } from '../options'
+import { defaultCamera, type EnvSource, type LightingState, type BackgroundMode, type RasterOptions, type ToneMap } from '../options'
+import { sunExposure } from '../sunPath'
+import { cameraExposure, shutterFor, shutterLimit } from '../camera'
 
 export interface LightingTopic {
   env: {
@@ -31,8 +33,46 @@ export interface LightingTopic {
 type DeepPartial<T> = { [K in keyof T]?: T[K] extends object ? DeepPartial<T[K]> : T[K] }
 export type LightingPatch = DeepPartial<LightingTopic>
 
-/** Everything the panels set, as one patch. `hdri` is the HDRI's path; with none, an HDR source falls back to the studio. */
-export function lightingPatch(L: LightingState, R: RasterOptions, hdri: string | null): LightingPatch {
+// The sun's size: the renderer's softness, 0.15° of the light's width a unit (fv_lighting.cpp
+// sunRadiusKm), up to 200, 30°. The panel's slider runs on its square root, so the real sun's half a
+// degree is not lost at the start of a track that reaches a softbox.
+export const SOFTNESS_MAX = 200
+/** The light's width in degrees, as the figure sees it, for a softness. */
+export const sunWidth = (softness: number) => 0.15 * softness
+export const widthSoftness = (degrees: number) => degrees / 0.15
+/** The size slider's position (0 to 1) for a softness, and back. */
+export const sizeTrack = (softness: number) => Math.sqrt(Math.min(SOFTNESS_MAX, Math.max(0, softness)) / SOFTNESS_MAX)
+export const trackSoftness = (t: number) => SOFTNESS_MAX * t * t
+
+/** The highest exposure the renderer takes (fv_lighting.cpp). */
+const EXPOSURE_MAX = 1e5
+
+type Metered = Parameters<typeof sunExposure>[0]
+type Exposing = Pick<RasterOptions, 'exposure' | 'exposureMode' | 'shutter' | 'iso'>
+
+/**
+ * What the camera does with the light: `metered`, the exposure the meter asks for (the panel's
+ * exposure, times the physical sky's for the light there is; a physical camera always meters), and
+ * `exposure`, what it takes: that in simple and auto, auto's shutter within its dial's range; the
+ * shutter, ISO and aperture as they are in manual. `shutter`, the physical camera's.
+ */
+export function cameraReading(L: Metered, R: Exposing, aperture: number = defaultCamera.fStop): { metered: number; exposure: number; shutter: number | null } {
+  const metered = R.exposure * sunExposure(R.exposureMode === 'simple' ? L : { ...L, exposureFollowsSun: true })
+  if (R.exposureMode === 'simple') return { metered, exposure: metered, shutter: null }
+  const shutter = R.exposureMode === 'auto' ? shutterLimit(shutterFor(metered, aperture, R.iso)) : R.shutter
+  return { metered, exposure: cameraExposure(aperture, shutter, R.iso), shutter }
+}
+
+/** The exposure the renderer gets (cameraReading), within its range. */
+export function sentExposure(L: Metered, R: Exposing, aperture?: number): number {
+  return Math.min(EXPOSURE_MAX, Math.max(0.01, cameraReading(L, R, aperture).exposure))
+}
+
+/**
+ * Everything the panels set, as one patch. `hdri` is the HDRI's path; with none, an HDR source falls
+ * back to the studio. `aperture`, the view's lens's f-stop, for a physical camera's exposure.
+ */
+export function lightingPatch(L: LightingState, R: RasterOptions, hdri: string | null, aperture?: number): LightingPatch {
   const source: EnvSource = L.envSource === 'hdr' && !hdri ? 'studio' : L.envSource
   return {
     env: {
@@ -56,7 +96,15 @@ export function lightingPatch(L: LightingState, R: RasterOptions, hdri: string |
     },
     shadow: { size: R.shadowSize, contactHardening: R.contactHardening },
     ground: { mode: R.ground },
-    tonemap: { method: R.toneMap, exposure: R.exposure },
+    tonemap: {
+      method: R.toneMap,
+      exposure: sentExposure(L, R, aperture),
+      temperature: R.whiteBalance,
+      tint: R.tint,
+      contrast: R.contrast,
+      saturation: R.saturation,
+      vignette: R.vignette,
+    },
   }
 }
 
@@ -68,11 +116,28 @@ export interface TopicValues {
   loading: boolean
 }
 
-/** The topic as panel values; null when it isn't a lighting topic yet. */
-export function fromTopic(topic: unknown): TopicValues | null {
+/**
+ * The topic as panel values; null when it isn't a lighting topic yet. `now`, the panels as they are
+ * (and the view's lens): their exposure stays while it is what the renderer has, else the renderer's
+ * comes back without the sky's part (sentExposure), so an undo across the sun's moves gives back the
+ * slider it had; a manual camera's comes back as its shutter.
+ */
+export function fromTopic(topic: unknown, now?: { lighting: LightingState; raster: RasterOptions; lens?: { fStop: number } }): TopicValues | null {
   const t = topic as Partial<LightingTopic> | null
   if (!t || typeof t !== 'object' || !t.env || !t.sun || !t.shadow || !t.ground || !t.tonemap) return null
   const { env, sun, shadow, ground, tonemap } = t
+  const sky = {
+    envSource: env.source,
+    background: env.background,
+    sunElevation: sun.elevation,
+    sunAzimuth: sun.azimuth,
+    sunEnabled: sun.enabled,
+    exposureFollowsSun: now?.lighting.exposureFollowsSun ?? true,
+  }
+  const ours = now ? sentExposure(sky, now.raster, now.lens?.fStop) : NaN
+  const held = Math.abs(tonemap.exposure - ours) <= 1e-9 * ours
+  const manual = !held && now?.raster.exposureMode === 'manual'
+  const metering = now && now.raster.exposureMode !== 'simple' ? { ...sky, exposureFollowsSun: true } : sky
   return {
     lighting: {
       envSource: env.source,
@@ -96,7 +161,13 @@ export function fromTopic(topic: unknown): TopicValues | null {
       contactHardening: shadow.contactHardening,
       ground: ground.mode,
       toneMap: tonemap.method,
-      exposure: tonemap.exposure,
+      exposure: held || manual ? now!.raster.exposure : tonemap.exposure / sunExposure(metering),
+      ...(manual ? { shutter: (now!.raster.shutter * tonemap.exposure) / ours } : {}),
+      whiteBalance: tonemap.temperature,
+      tint: tonemap.tint,
+      contrast: tonemap.contrast,
+      saturation: tonemap.saturation,
+      vignette: tonemap.vignette,
     },
     hdri: env.source === 'hdr' ? env.path : env.source === 'studio' ? null : undefined,
     loading: !!env.loading,
@@ -120,6 +191,21 @@ export function savedLighting(L: LightingState, R: RasterOptions): SavedLighting
   const { envName: _name, ...light } = L
   return {
     light,
-    raster: { shadows: R.shadows, ground: R.ground, shadowSize: R.shadowSize, contactHardening: R.contactHardening, toneMap: R.toneMap, exposure: R.exposure },
+    raster: {
+      shadows: R.shadows,
+      ground: R.ground,
+      shadowSize: R.shadowSize,
+      contactHardening: R.contactHardening,
+      toneMap: R.toneMap,
+      exposure: R.exposure,
+      exposureMode: R.exposureMode,
+      shutter: R.shutter,
+      iso: R.iso,
+      whiteBalance: R.whiteBalance,
+      tint: R.tint,
+      contrast: R.contrast,
+      saturation: R.saturation,
+      vignette: R.vignette,
+    },
   }
 }

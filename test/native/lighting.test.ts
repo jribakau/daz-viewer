@@ -2,8 +2,10 @@
 // the panel sends comes back as the same values, so a topic update leaves an unchanged panel alone.
 
 import { describe, expect, it } from 'vitest'
-import { fromTopic, hdrSunAngles, lightingPatch, savedLighting, type LightingTopic } from '../../src/lib/native/lighting'
+import { SOFTNESS_MAX, cameraReading, fromTopic, hdrSunAngles, lightingPatch, savedLighting, sizeTrack, sunWidth, trackSoftness, widthSoftness, type LightingTopic } from '../../src/lib/native/lighting'
 import { defaultLighting, defaultRaster, type LightingState, type RasterOptions } from '../../src/lib/options'
+import { sunExposure } from '../../src/lib/sunPath'
+import { cameraExposure, shutterFor } from '../../src/lib/camera'
 
 /** What the renderer publishes after applying `patch` to its defaults (fv_lighting.cpp's toJson). */
 function topicAfter(patch: ReturnType<typeof lightingPatch>, extra: Partial<LightingTopic['env']> = {}): LightingTopic {
@@ -11,7 +13,7 @@ function topicAfter(patch: ReturnType<typeof lightingPatch>, extra: Partial<Ligh
     env: { source: 'studio', path: '', intensity: 1, rotation: 0, background: 'blurred', blur: 0.35, color: '#2a2d33', plainColor: '#808080', skyPreset: 0 },
     sun: { enabled: true, intensity: 2.2, azimuth: 35, elevation: 50, color: '#fff4e6', softness: 3, shadows: true },
     shadow: { size: 4096, contactHardening: true, bias: 1, normalBias: 1.5 },
-    ground: { mode: 'floor', height: 'auto', color: '#5a5d62', roughness: 0.9, darkness: 0.6, fade: 3 },
+    ground: { mode: 'floor', height: 'auto', color: '#7c7c7c', roughness: 0.9, darkness: 0.6, fade: 3 },
     tonemap: { method: 'aces', exposure: 1, contrast: 1, saturation: 1, vignette: 0, temperature: 6500, tint: 0 },
   }
   return {
@@ -36,7 +38,20 @@ describe('native lighting mapping', () => {
     sunElevation: 12,
     sunShadowSoftness: 6,
   }
-  const raster: RasterOptions = { ...defaultRaster, shadows: false, ground: 'catcher', shadowSize: 2048, contactHardening: false, toneMap: 'agx', exposure: 1.3 }
+  const raster: RasterOptions = {
+    ...defaultRaster,
+    shadows: false,
+    ground: 'catcher',
+    shadowSize: 2048,
+    contactHardening: false,
+    toneMap: 'agx',
+    exposure: 1.3,
+    whiteBalance: 4200,
+    tint: -0.012,
+    contrast: 1.15,
+    saturation: 0.8,
+    vignette: 0.2,
+  }
 
   it('sends what the panel shows, in its units', () => {
     const p = lightingPatch(light, raster, 'C:/hdri/studio_small.hdr')
@@ -44,7 +59,7 @@ describe('native lighting mapping', () => {
     expect(p.sun).toMatchObject({ azimuth: -120, elevation: 12, softness: 6, shadows: false })
     expect(p.shadow).toEqual({ size: 2048, contactHardening: false })
     expect(p.ground).toEqual({ mode: 'catcher' })
-    expect(p.tonemap).toEqual({ method: 'agx', exposure: 1.3 })
+    expect(p.tonemap).toEqual({ method: 'agx', exposure: 1.3, temperature: 4200, tint: -0.012, contrast: 1.15, saturation: 0.8, vignette: 0.2 })
     // the panel's name for the image is the renderer's to report
     expect(p.env).not.toHaveProperty('name')
   })
@@ -98,7 +113,114 @@ describe('native lighting mapping', () => {
     const s = savedLighting(light, raster)
     expect(s.light).not.toHaveProperty('envName')
     expect(s.light.envRotation).toBe(-75)
-    expect(s.raster).toEqual({ shadows: false, ground: 'catcher', shadowSize: 2048, contactHardening: false, toneMap: 'agx', exposure: 1.3 })
+    expect(s.raster).toEqual({
+      shadows: false,
+      ground: 'catcher',
+      shadowSize: 2048,
+      contactHardening: false,
+      toneMap: 'agx',
+      exposure: 1.3,
+      exposureMode: 'simple',
+      shutter: 1 / 250,
+      iso: 100,
+      whiteBalance: 4200,
+      tint: -0.012,
+      contrast: 1.15,
+      saturation: 0.8,
+      vignette: 0.2,
+    })
+  })
+})
+
+describe("the physical sky's exposure", () => {
+  const dusk: LightingState = { ...defaultLighting, envSource: 'sky', sunElevation: -2 }
+  const raster: RasterOptions = { ...defaultRaster, exposure: 0.65 }
+  const k = sunExposure(dusk)
+
+  it("sends the panel's exposure times the sky's for the sun's height", () => {
+    expect(k).toBeGreaterThan(10)
+    expect(lightingPatch(dusk, raster, null).tonemap?.exposure).toBeCloseTo(0.65 * k, 9)
+    expect(lightingPatch({ ...dusk, exposureFollowsSun: false }, raster, null).tonemap?.exposure).toBe(0.65)
+    expect(lightingPatch({ ...dusk, envSource: 'studio' }, raster, null).tonemap?.exposure).toBe(0.65)
+    // within the renderer's range
+    expect(lightingPatch({ ...dusk, sunElevation: -10 }, { ...raster, exposure: 1e4 }, null).tonemap?.exposure).toBe(1e5)
+  })
+
+  it('reads it back as the panel had it', () => {
+    const now = { lighting: dusk, raster }
+    const v = fromTopic(topicAfter(lightingPatch(dusk, raster, null)), now)!
+    expect(v.raster.exposure).toBe(0.65)
+    // without the panels to hand: the sky's part taken off
+    expect(fromTopic(topicAfter(lightingPatch(dusk, raster, null)))!.raster.exposure).toBeCloseTo(0.65, 9)
+  })
+
+  it('gives back the slider an undo across the sun takes the renderer to', () => {
+    // the renderer back at sunset with exposure 1.2 then; the panels still at dusk with 0.65
+    const sunset: LightingState = { ...dusk, sunElevation: 0 }
+    const before = topicAfter(lightingPatch(sunset, { ...raster, exposure: 1.2 }, null))
+    const v = fromTopic(before, { lighting: dusk, raster })!
+    expect(v.lighting.sunElevation).toBe(0)
+    expect(v.raster.exposure).toBeCloseTo(1.2, 9)
+  })
+})
+
+describe('a physical camera', () => {
+  const dusk: LightingState = { ...defaultLighting, envSource: 'sky', sunElevation: -2 }
+  const simple: RasterOptions = { ...defaultRaster, exposure: 0.65 }
+
+  it('in auto, picks the shutter that gives what the meter asks for, the same picture as simple', () => {
+    const auto: RasterOptions = { ...simple, exposureMode: 'auto', iso: 400 }
+    const r = cameraReading(dusk, auto, 2.8)
+    expect(r.metered).toBeCloseTo(0.65 * sunExposure(dusk), 9)
+    expect(r.shutter).toBeCloseTo(shutterFor(r.metered, 2.8, 400), 12)
+    expect(lightingPatch(dusk, auto, null, 2.8).tonemap?.exposure).toBeCloseTo(lightingPatch(dusk, simple, null).tonemap!.exposure!, 9)
+    // a meter always reads: with Follows the sun off as well
+    expect(cameraReading({ ...dusk, exposureFollowsSun: false }, auto, 2.8).metered).toBeCloseTo(r.metered, 9)
+  })
+
+  it('in auto, runs out of shutter in bright light wide open, and is over', () => {
+    const noon: LightingState = { ...defaultLighting, envSource: 'sky', sunElevation: 68 }
+    const r = cameraReading(noon, { ...simple, exposure: 1, exposureMode: 'auto', iso: 25600 }, 1.2)
+    expect(r.shutter).toBe(1 / 8000)
+    expect(r.exposure).toBeGreaterThan(r.metered * 4)
+  })
+
+  it('in manual, takes the light as it is: the sun going down darkens it', () => {
+    const manual: RasterOptions = { ...simple, exposureMode: 'manual', shutter: 1 / 2000, iso: 100 }
+    const noon: LightingState = { ...defaultLighting, envSource: 'sky', sunElevation: 68 }
+    expect(lightingPatch(noon, manual, null, 2.8).tonemap?.exposure).toBeCloseTo(cameraExposure(2.8, 1 / 2000, 100), 9)
+    expect(lightingPatch(dusk, manual, null, 2.8).tonemap?.exposure).toBeCloseTo(cameraExposure(2.8, 1 / 2000, 100), 9)
+    // and the aperture is the lens's: two stops wider, four times the light
+    expect(lightingPatch(noon, manual, null, 1.4).tonemap!.exposure! / lightingPatch(noon, manual, null, 2.8).tonemap!.exposure!).toBeCloseTo(4, 9)
+  })
+
+  it('reads its own exposure back as it was, and an undo of it as the shutter', () => {
+    const manual: RasterOptions = { ...simple, exposureMode: 'manual', shutter: 1 / 500, iso: 200 }
+    const now = { lighting: dusk, raster: manual, lens: { fStop: 4 } }
+    const mine = fromTopic(topicAfter(lightingPatch(dusk, manual, null, 4)), now)!
+    expect(mine.raster.exposure).toBe(0.65)
+    expect(mine.raster).not.toHaveProperty('shutter')
+    // the renderer back on 1/125 s: the panel's shutter follows, the rest as it is
+    const before = fromTopic(topicAfter(lightingPatch(dusk, { ...manual, shutter: 1 / 125 }, null, 4)), now)!
+    expect(before.raster.shutter).toBeCloseTo(1 / 125, 12)
+    expect(before.raster.exposure).toBe(0.65)
+  })
+})
+
+describe("the sun's size", () => {
+  it('is the light seen 0.15° wide a unit, up to a 30° softbox', () => {
+    expect(sunWidth(SOFTNESS_MAX)).toBeCloseTo(30, 9)
+    expect(widthSoftness(sunWidth(7.3))).toBeCloseTo(7.3, 9)
+    // the default is the real sun, half a degree across
+    expect(sunWidth(defaultLighting.sunShadowSoftness)).toBeCloseTo(0.525, 9)
+  })
+
+  it('runs its slider on the square root, the real sun a seventh of the way along', () => {
+    expect(sizeTrack(0)).toBe(0)
+    expect(sizeTrack(SOFTNESS_MAX)).toBe(1)
+    expect(sizeTrack(1e4)).toBe(1)
+    expect(trackSoftness(sizeTrack(42))).toBeCloseTo(42, 9)
+    expect(sizeTrack(widthSoftness(0.53))).toBeGreaterThan(0.12)
   })
 })
 

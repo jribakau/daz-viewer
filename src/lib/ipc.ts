@@ -2,7 +2,7 @@
 // the webview can fetch (thumbnails, scene files).
 
 import { Channel, invoke, isTauri } from '@tauri-apps/api/core'
-import { defaultView, defaultCamera, type ViewOptions, type CameraOptions } from './options'
+import { defaultView, defaultCamera, defaultLighting, lookOf, type ViewOptions, type CameraOptions, type SavedLightPreset } from './options'
 import type { SavedLighting } from './native/lighting'
 import { RECENT_MORPHS } from './morphList'
 
@@ -81,6 +81,8 @@ export interface Settings {
   sidebarTab: string
   /** Panel sections not as they start: the ids of those folded shut ("light.sun"), "+id" for one that starts shut and was opened (folds.ts). */
   folded: string[]
+  /** Lighting set-ups saved from the Light tab's presets, in the order saved. */
+  lightPresets: SavedLightPreset[]
 }
 
 export const SETTINGS_VERSION = 8
@@ -134,6 +136,7 @@ export const defaultSettings: Settings = {
   textureCacheDir: null,
   sidebarTab: 'scene',
   folded: [],
+  lightPresets: [],
 }
 
 /** The old DLSS input sizes (minimum, optimal, full) as the DLSS modes NGX sizes the same: Performance, Quality, DLAA. */
@@ -185,7 +188,16 @@ export function withDefaults(stored: Partial<Settings>): Settings {
     lastTextureDir: typeof stored.lastTextureDir === 'string' && stored.lastTextureDir.trim() ? stored.lastTextureDir : null,
     morphFavorites: Array.isArray(stored.morphFavorites) ? [...new Set(stored.morphFavorites.filter((n) => typeof n === 'string'))] : [],
     morphRecent: Array.isArray(stored.morphRecent) ? [...new Set(stored.morphRecent.filter((n) => typeof n === 'string'))].slice(0, RECENT_MORPHS) : [],
+    lightPresets: storedPresets(stored.lightPresets),
   }
+}
+
+/** The saved lighting presets that can be read; one saved before a lighting value was added takes its default. */
+function storedPresets(stored: unknown): SavedLightPreset[] {
+  if (!Array.isArray(stored)) return []
+  return stored
+    .filter((p) => p && typeof p.id === 'string' && typeof p.name === 'string' && p.name.trim() && p.lighting && typeof p.lighting === 'object')
+    .map((p) => ({ id: p.id, name: p.name, hdri: typeof p.hdri === 'string' ? p.hdri : null, lighting: lookOf({ ...defaultLighting, ...p.lighting }) }))
 }
 
 /**

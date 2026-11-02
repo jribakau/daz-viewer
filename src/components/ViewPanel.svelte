@@ -1,11 +1,14 @@
 <script lang="ts">
-  // The View tab: which camera the viewport looks through, the lens of the view in use (the free
-  // view's, or that camera's), the standard views, and how the viewport draws.
+  // The View tab: how the camera sees the scene. Which camera the viewport looks through and the
+  // standard views, the lens of the view in use (the free view's, or that camera's), its exposure
+  // and the picture's colour (ExposurePanel), and how the viewport draws. What lights the scene is
+  // the Light tab's.
   import { app } from '../lib/state/app.svelte'
   import { native } from '../lib/state/native.svelte'
   import { fovForFocalLength, type DisplayMode, type ViewName } from '../lib/options'
   import { addCamera, lookThrough } from '../lib/native/sceneActions'
   import LensControls from './LensControls.svelte'
+  import ExposurePanel from './ExposurePanel.svelte'
   import Section from './ui/Section.svelte'
   import Switch from './ui/Switch.svelte'
   import Icon from './ui/Icon.svelte'
@@ -75,6 +78,8 @@
 </Section>
 
 <LensControls id="view" title={viewCamera ? `Lens of ${viewCamera.name}` : 'Lens'} lens={C} set={(patch) => app.setCamera(patch)} {focusMax} {fov} />
+
+<ExposurePanel />
 
 <Section title="Display" id="view.display">
   <div class="seg display" role="group" aria-label="Display mode">

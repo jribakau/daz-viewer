@@ -77,4 +77,22 @@ describe('stored settings', () => {
     expect(withDefaults({ lastTextureDir: ' ' }).lastTextureDir).toBeNull()
     expect(withDefaults({ lastTextureDir: 4 } as unknown as Parameters<typeof withDefaults>[0]).lastTextureDir).toBeNull()
   })
+
+  it('keeps the saved lighting presets it can read, a value added since taking its default', () => {
+    expect(withDefaults({}).lightPresets).toEqual([])
+    const stored = {
+      lightPresets: [
+        { id: 'saved:a', name: 'Dusk', hdri: null, lighting: { envSource: 'sky', sunAzimuth: 120, envName: 'x', exposureFollowsSun: false } },
+        { id: 'saved:b', name: ' ', lighting: {} },
+        { id: 3, name: 'Bad', lighting: {} },
+        null,
+      ],
+    } as unknown as Parameters<typeof withDefaults>[0]
+    const [dusk, ...rest] = withDefaults(stored).lightPresets
+    expect(rest).toEqual([])
+    expect(dusk).toMatchObject({ id: 'saved:a', name: 'Dusk', hdri: null })
+    expect(dusk.lighting).toMatchObject({ envSource: 'sky', sunAzimuth: 120, sunSeason: 'summer', sunIntensity: 2.2 })
+    expect(dusk.lighting).not.toHaveProperty('envName')
+    expect(dusk.lighting).not.toHaveProperty('exposureFollowsSun')
+  })
 })

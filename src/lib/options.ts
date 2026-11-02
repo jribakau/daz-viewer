@@ -7,6 +7,8 @@ import { defaultFrame, type FrameOptions } from './frame'
 export type BackgroundMode = 'environment' | 'blurred' | 'color'
 /** Where the environment comes from: the built-in studio, an HDRI, the physical sky, a plain colour or none. */
 export type EnvSource = 'studio' | 'hdr' | 'sky' | 'plain' | 'none'
+/** The season the physical sky's clock puts the sun's arc in (sunPath.ts). */
+export type Season = 'summer' | 'equinox' | 'winter'
 
 export interface LightingState {
   envSource: EnvSource
@@ -24,6 +26,11 @@ export interface LightingState {
   sunElevation: number // degrees
   sunColor: string
   sunShadowSoftness: number
+  /** The physical sky's clock: the sun-time hour the sun's elevation comes at, null when it never does in the season (sunPath.ts). */
+  sunTime: number | null
+  sunSeason: Season
+  /** Under the physical sky, exposure opens up as the light goes (the sun going down, or off), and the Exposure slider is set on top of that. */
+  exposureFollowsSun: boolean
 }
 
 export const defaultLighting: LightingState = {
@@ -40,12 +47,43 @@ export const defaultLighting: LightingState = {
   sunAzimuth: 35,
   sunElevation: 50,
   sunColor: '#fff4e6',
-  sunShadowSoftness: 3,
+  // 0.525°, the real sun's width (lighting.ts sunWidth)
+  sunShadowSoftness: 3.5,
+  sunTime: null,
+  sunSeason: 'summer',
+  exposureFollowsSun: true,
+}
+
+/**
+ * A lighting set-up as a preset keeps it: the Light tab's values, without the environment's name
+ * (the renderer reports it) or whether exposure follows the sky (the camera's, View › Exposure).
+ */
+export type LightLook = Omit<LightingState, 'envName' | 'exposureFollowsSun'>
+
+/** The look of a lighting state. */
+export function lookOf(L: LightingState): LightLook {
+  const { envName: _name, exposureFollowsSun: _follows, ...look } = L
+  return look
+}
+
+/** A set-up the person saved from the Light tab's presets: its HDRI by path, when the environment is one. */
+export interface SavedLightPreset {
+  id: string
+  name: string
+  lighting: LightLook
+  hdri: string | null
 }
 
 /** The renderer's two views: its rasterizer (Real-time) and its path tracer (RTX). */
 export type RenderMode = 'raster' | 'rtx'
 export type ToneMap = 'aces' | 'agx' | 'neutral' | 'filmic'
+
+/**
+ * How exposure is set: `simple`, the Exposure slider (times the physical sky's meter); a physical
+ * camera, its aperture the lens's f-stop: `auto` picks the shutter from the meter (aperture
+ * priority), `manual` takes the shutter and ISO as they are (camera.ts).
+ */
+export type ExposureMode = 'simple' | 'auto' | 'manual'
 
 export interface RasterOptions {
   shadows: boolean
@@ -56,7 +94,21 @@ export interface RasterOptions {
   /** Shadow penumbrae widen away from the occluder. */
   contactHardening: boolean
   toneMap: ToneMap
+  /** A multiplier: the simple exposure, or the physical camera's compensation in auto. */
   exposure: number
+  exposureMode: ExposureMode
+  /** The physical camera's shutter time in manual, seconds, and its ISO. */
+  shutter: number
+  iso: number
+  /** The camera's white balance: the colour temperature of light that comes out white, kelvin (6500 neutral). */
+  whiteBalance: number
+  /** Green (below 0) to magenta (above), the renderer's Δuv off the daylight locus: ±0.03. */
+  tint: number
+  /** Around mid-grey after the tone curve: 1 as it is. */
+  contrast: number
+  saturation: number
+  /** How much the corners darken: 0 none, 0.5 to black. */
+  vignette: number
 }
 
 export const defaultRaster: RasterOptions = {
@@ -67,6 +119,14 @@ export const defaultRaster: RasterOptions = {
   // hue-preserving: ACES's per-channel curve turns bright skin salmon as red clips first
   toneMap: 'neutral',
   exposure: 1,
+  exposureMode: 'simple',
+  shutter: 1 / 250,
+  iso: 100,
+  whiteBalance: 6500,
+  tint: 0,
+  contrast: 1,
+  saturation: 1,
+  vignette: 0,
 }
 
 export type DisplayMode = 'shaded' | 'clay' | 'wireframe' | 'normals'

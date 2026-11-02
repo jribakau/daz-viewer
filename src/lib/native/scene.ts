@@ -228,11 +228,17 @@ async function openScene(scene: SceneFile, times?: OpenTimes): Promise<string[]>
   if (scene.lighting) {
     const { hdri, envName: _envName, ...rest } = scene.lighting
     app.updateSettings({ hdri: hdri ?? null })
-    app.setLighting(rest)
+    // a file from before the physical sky's clock had its exposure as it was saved
+    app.setLighting({ ...rest, exposureFollowsSun: 'exposureFollowsSun' in rest && rest.exposureFollowsSun })
+    // the file's lighting is its own, not a change from the preset put on before it
+    app.lightingPreset = null
   }
   if (scene.raster) {
-    const { shadows, ground, shadowSize, contactHardening, toneMap, exposure } = scene.raster
-    app.setRaster(Object.fromEntries(Object.entries({ shadows, ground, shadowSize, contactHardening, toneMap, exposure }).filter(([, v]) => v !== undefined)))
+    const { shadows, ground, shadowSize, contactHardening, toneMap, exposure, exposureMode, shutter, iso, whiteBalance, tint, contrast, saturation, vignette } = scene.raster
+    // a file from before the camera's settings looks as it did: simple exposure, neutral colour
+    const before = { exposureMode: 'simple' as const, whiteBalance: 6500, tint: 0, contrast: 1, saturation: 1, vignette: 0 }
+    const saved = { shadows, ground, shadowSize, contactHardening, toneMap, exposure, exposureMode, shutter, iso, whiteBalance, tint, contrast, saturation, vignette }
+    app.setRaster({ ...before, ...Object.fromEntries(Object.entries(saved).filter(([, v]) => v !== undefined)) })
   }
   if (scene.view) {
     const free = scene.view.free
