@@ -63,6 +63,39 @@ describe('RtxQuality phases', () => {
     expect(polls()).toBe(asked)
   })
 
+  it("prepares while the scene's textures cook, then refines once and is done", async () => {
+    const cooking: number[] = []
+    const phases: (RtxPhase | null)[] = []
+    let polls = 0
+    const statuses: RtxStatus[] = [{ refining: false, texturesCooking: 40 }, { refining: false, texturesCooking: 3 }, { refining: true, samples: 8, maxSamples: 256 }, { refining: false, converged: true }]
+    const q = new RtxQuality({
+      set: () => Promise.resolve(),
+      status: () => Promise.resolve(statuses[Math.min(polls++, statuses.length - 1)]),
+      phase: (p) => phases.push(p),
+      cooking: (left) => cooking.push(left),
+      rtx: () => true,
+      playing: () => false,
+      settings: () => ({ ...defaultSettings, rtxRefine: true }),
+    })
+    await q.start()
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(phases).toEqual(['moving', 'preparing', 'refining', 'done'])
+    expect(cooking).toEqual([40, 3])
+  })
+
+  it("the app's own modes send their still only once the textures are in", async () => {
+    const { q, sets } = setup({ settings: { rtxDenoise: false }, statuses: [{ refining: false, texturesCooking: 2 }, { refining: false, texturesCooking: 1 }, { refining: true }] })
+    await q.start()
+    const before = sets.length
+    await vi.advanceTimersByTimeAsync(700)
+    expect(sets.length).toBe(before)
+    await vi.advanceTimersByTimeAsync(300)
+    expect(sets.slice(before)).toEqual([{ dlssEnable: false, scatterAsThin: 0 }])
+    // asked again, the still isn't sent twice
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(sets.length).toBe(before + 1)
+  })
+
   it('stop clears the phase', async () => {
     const { q, phases } = setup()
     await q.start()
@@ -241,6 +274,10 @@ describe('stillDone', () => {
   })
   it('a DLSS view is done at its sample cap', () => {
     expect(stillDone({ refining: false, still: false, converged: false, complete: true, rtx: true })).toBe(true)
+  })
+  it('nothing is done while textures still cook: they would land in the image after', () => {
+    expect(stillDone({ refining: false, still: false, converged: false, complete: true, rtx: true, texturesCooking: 4 })).toBe(false)
+    expect(stillDone({ refining: false, still: true, converged: true, complete: true, rtx: true, texturesCooking: 1 })).toBe(false)
   })
 })
 

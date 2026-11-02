@@ -447,6 +447,16 @@
         <span class="phase reduced" role="status" title="{pastMemory} GB of the scene is in system memory, because it doesn't fit on the GPU. The picture is the same and rendering is slower. Removing or hiding something helps.">Past GPU memory</span>
       {/if}
       <!-- a build holds the view: the still isn't refining meanwhile, whatever it was doing before -->
+      {#if !shaderNote?.blocking && native.rtxPhase === 'preparing'}
+        {@const t = native.rtxTextures}
+        <span
+          class="phase"
+          role="status"
+          style:--progress={t && t.total > 0 ? `${(100 * (t.total - t.left)) / t.total}%` : '0%'}
+          title="Textures this scene uses for the first time are being prepared for the GPU (once: then they are cached). The still begins when they are all in, so it isn't restarted for each one"
+          ><span class="pulse"></span>Preparing textures{#if t}<span class="count">{t.left} left</span>{/if}</span
+        >
+      {/if}
       {#if !shaderNote?.blocking && (native.rtxPhase === 'refining' || native.rtxPhase === 'done')}
         {@const count = native.rtxSamples}
         {@const done = native.rtxPhase === 'done'}

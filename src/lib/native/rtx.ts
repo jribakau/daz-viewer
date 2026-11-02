@@ -106,8 +106,12 @@ const OPTIONAL: Record<string, unknown> = {
   ptCameraMedium: false,
 }
 
-/** Where RTX is, for the viewport's badge: the moving view, refining a still, or done refining. */
-export type RtxPhase = 'moving' | 'refining' | 'done'
+/**
+ * Where RTX is, for the viewport's badge: the moving view, waiting for the textures a scene took on a
+ * cold cache to be cooked (the still begins once they are in, not again as each lands), refining a
+ * still, or done refining.
+ */
+export type RtxPhase = 'moving' | 'preparing' | 'refining' | 'done'
 
 /** How often a refining still is asked whether it is done, and how far it is (the badge's sample count). */
 const STATUS_MS = 250
@@ -129,16 +133,19 @@ export interface RtxStatus {
   /** Samples per pixel the still has accumulated, and the cap it refines to (absent from older renderers). */
   samples?: number
   maxSamples?: number
+  /** Textures the scene took on a cold cache that are still cooking; the still waits for them (absent from older renderers). */
+  texturesCooking?: number
 }
 
 /**
  * Whether the image the renderer shows is the one to keep: the accumulation converged, or under
  * DLSS (the DLSS refine mode, or refining off) the sample cap reached. Real-time is done as soon as
  * it has drawn. The hand-off's first frames are DLSS's with the count held, so neither bound fires
- * before the accumulation begins.
+ * before the accumulation begins. Textures still cooking would land in it after.
  */
 export function stillDone(s: RtxStatus): boolean {
   if (s.rtx === false) return true
+  if (s.texturesCooking) return false
   return s.converged === true || (s.still === false && s.complete === true)
 }
 
@@ -149,7 +156,7 @@ export type StillOutcome = 'done' | 'timeout' | 'cancelled'
  * Waits for a frame of the given size that is done refining (`stillDone`), asking the renderer every
  * `pollMs`. The size is waited for first: `/size` is applied before the renderer's next frame, and
  * until then the status is the old frame's. A renderer whose status has no size (protocol 6) is
- * given `legacyDelayMs` instead. `onProgress` gets 'Resizing', 'Refining' or 'Settling'.
+ * given `legacyDelayMs` instead. `onProgress` gets 'Resizing', 'Preparing textures', 'Refining' or 'Settling'.
  */
 export async function waitForStill(
   status: () => Promise<RtxStatus>,
@@ -178,7 +185,7 @@ export async function waitForStill(
     if (opts.signal?.aborted) return 'cancelled'
     if (stillDone(s)) return 'done'
     if (Date.now() >= until) return 'timeout'
-    opts.onProgress?.(s.rtx === false ? 'Settling' : 'Refining')
+    opts.onProgress?.(s.rtx === false ? 'Settling' : s.texturesCooking ? 'Preparing textures' : 'Refining')
     await sleep(pollMs)
     s = await status()
   }
@@ -193,6 +200,8 @@ export interface RtxHost {
   phase(p: RtxPhase | null): void
   /** How far a refining still is: samples per pixel so far, and the cap. */
   progress?(samples: number, maxSamples: number): void
+  /** While preparing: the textures still cooking. */
+  cooking?(left: number): void
   rtx(): boolean
   /** A clip is playing: nothing to converge. */
   playing(): boolean
@@ -218,6 +227,8 @@ export class RtxQuality {
   private unknown = new Set<string>()
   /** The driver's full shader cache was said. */
   private toldCache = false
+  /** The phase last passed on (show). */
+  private shown: RtxPhase | null = null
 
   constructor(private host: RtxHost) {}
 
@@ -286,12 +297,13 @@ export class RtxQuality {
     this.timer = null
     this.refining = this.sent = false
     this.stopPolling()
+    this.shown = null
     this.host.phase(null)
   }
 
   private moving() {
     this.stopPolling()
-    this.host.phase('moving')
+    this.show('moving')
   }
 
   private stopPolling() {
@@ -299,7 +311,11 @@ export class RtxQuality {
     this.poll = null
   }
 
-  /** Asks the renderer where the still is: refining until it says converged, then done. */
+  /**
+   * Asks the renderer where the still is: preparing while the scene's textures cook (the renderer's
+   * hand-off waits for them, and the app's own modes send their still only once they are in), then
+   * refining until it says converged, then done.
+   */
   private watch(delayMs = STATUS_MS) {
     this.stopPolling()
     this.poll = setTimeout(async () => {
@@ -311,12 +327,42 @@ export class RtxQuality {
         this.host.notice?.(DRIVER_CACHE_FULL)
       }
       if (!this.refining) return
+      if (s?.texturesCooking) {
+        this.show('preparing')
+        this.host.cooking?.(s.texturesCooking)
+        return this.watch()
+      }
+      if (!(await this.sendStill()) || !this.refining) return
+      this.show('refining')
       if (typeof s?.samples === 'number' && typeof s.maxSamples === 'number') this.host.progress?.(s.samples, s.maxSamples)
       // the DLSS still has no accumulation to converge: done when the sample cap is reached
       const done = s ? s.converged || (this.host.settings().rtxRefineMode === 'dlss' && s.complete) : false
-      if (done) this.host.phase('done')
+      if (done) this.show('done')
       else this.watch()
     }, delayMs)
+  }
+
+  /** Passes the phase on when it changes: a new one clears the badge's count. */
+  private show(p: RtxPhase) {
+    if (this.shown === p) return
+    this.shown = p
+    this.host.phase(p)
+  }
+
+  /** The app's own mode sends its still parameters, once; false when the renderer refused them. */
+  private async sendStill(): Promise<boolean> {
+    const values = refining(this.host.settings())
+    if (!values || this.sent) return true
+    this.sent = true
+    return this.set(values).then(
+      () => true,
+      (e) => {
+        console.warn('[rtx]', e)
+        this.refining = this.sent = false
+        this.moving()
+        return false
+      },
+    )
   }
 
   private schedule(delayMs = REFINE_DELAY_MS) {
@@ -333,21 +379,6 @@ export class RtxQuality {
     // a playing clip changes every frame; look again later
     if (this.host.playing()) return this.schedule(1000)
     this.refining = true
-    this.host.phase('refining')
-    const values = refining(s)
-    if (values) {
-      this.sent = true
-      const ok = await this.set(values).then(
-        () => true,
-        (e) => {
-          console.warn('[rtx]', e)
-          this.refining = this.sent = false
-          this.host.phase('moving')
-          return false
-        },
-      )
-      if (!ok || !this.refining) return
-    }
     this.watch(0)
   }
 }

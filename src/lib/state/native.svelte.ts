@@ -68,6 +68,8 @@ class NativeClient {
   rtxPhase = $state<RtxPhase | null>(null)
   /** A refining still's samples per pixel and its cap, for the viewport's badge; null until the renderer says. */
   rtxSamples = $state<{ done: number; max: number } | null>(null)
+  /** While RTX prepares: the scene's textures still cooking, and the most there were, for the badge's bar. */
+  rtxTextures = $state<{ left: number; total: number } | null>(null)
   /** The size last asked of the renderer's frame, in device pixels (asked before it runs too). */
   size = $state({ width: 0, height: 0 })
   /** The scene was edited since it was opened or saved (native/edits.ts says what an edit is). */
@@ -125,9 +127,11 @@ class NativeClient {
     phase: (p) => {
       // a new still counts from nothing; the moving view and RTX off have no count
       if (p !== 'done') this.rtxSamples = null
+      if (p !== 'preparing') this.rtxTextures = null
       this.rtxPhase = p
     },
     progress: (done, max) => (this.rtxSamples = { done, max }),
+    cooking: (left) => (this.rtxTextures = { left, total: Math.max(left, this.rtxTextures?.total ?? 0) }),
     rtx: () => this.mode === 'rtx',
     playing: () => !!(this.topics.animation as { playing?: boolean } | undefined)?.playing,
     settings: () => app.settings,

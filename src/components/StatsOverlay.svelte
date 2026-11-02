@@ -81,7 +81,7 @@
 {#if stats}
   <div class="stats" aria-label="Performance stats">
     <div>
-      {mode}{#if native.rtxPhase === 'refining'} · refining{:else if native.rtxPhase === 'done'} · refined{/if}
+      {mode}{#if native.rtxPhase === 'preparing'} · preparing textures{:else if native.rtxPhase === 'refining'} · refining{:else if native.rtxPhase === 'done'} · refined{/if}
       · {stats.idle ? 'idle' : `${shownFps.toFixed(0)} fps`}{#if droppedFps >= 0.5} ({droppedFps.toFixed(0)} dropped/s){/if}
       · {present ? present.width : stats.width}×{present ? present.height : stats.height}{#if triangles} · {triangles.toLocaleString()} tris{/if}
     </div>
