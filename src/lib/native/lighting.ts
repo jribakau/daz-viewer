@@ -1,6 +1,6 @@
-// The Light tab and the Real-time shadow and ground options as the native renderer's `lighting.set`
-// patch, and its `lighting` topic back into them (native/vk_gltf_renderer/src/fv_lighting.hpp).
-// Units are the panel's: the renderer converts.
+// The Light tab and the ground and tone options as the native renderer's `lighting.set` patch, and
+// its `lighting` topic back into them (native/vk_gltf_renderer/src/fv_lighting.hpp). Units are the
+// panel's: the renderer converts.
 
 import { defaultCamera, type EnvSource, type LightingState, type BackgroundMode, type RasterOptions, type ToneMap } from '../options'
 import { sunExposure } from '../sunPath'
@@ -24,8 +24,7 @@ export interface LightingTopic {
     /** read-only: where the HDR's own sun is, as the sun's angles at the current rotation; null without one */
     sun?: { azimuth: number; elevation: number } | null
   }
-  sun: { enabled: boolean; intensity: number; azimuth: number; elevation: number; color: string; softness: number; shadows: boolean }
-  shadow: { size: number; contactHardening: boolean; bias: number; normalBias: number }
+  sun: { enabled: boolean; intensity: number; azimuth: number; elevation: number; color: string; softness: number }
   ground: { mode: RasterOptions['ground']; height: 'auto' | number; color: string; roughness: number; darkness: number; fade: number }
   tonemap: { method: ToneMap; exposure: number; contrast: number; saturation: number; vignette: number; temperature: number; tint: number }
 }
@@ -92,9 +91,7 @@ export function lightingPatch(L: LightingState, R: RasterOptions, hdri: string |
       elevation: L.sunElevation,
       color: L.sunColor,
       softness: L.sunShadowSoftness,
-      shadows: R.shadows,
     },
-    shadow: { size: R.shadowSize, contactHardening: R.contactHardening },
     ground: { mode: R.ground },
     tonemap: {
       method: R.toneMap,
@@ -124,8 +121,8 @@ export interface TopicValues {
  */
 export function fromTopic(topic: unknown, now?: { lighting: LightingState; raster: RasterOptions; lens?: { fStop: number } }): TopicValues | null {
   const t = topic as Partial<LightingTopic> | null
-  if (!t || typeof t !== 'object' || !t.env || !t.sun || !t.shadow || !t.ground || !t.tonemap) return null
-  const { env, sun, shadow, ground, tonemap } = t
+  if (!t || typeof t !== 'object' || !t.env || !t.sun || !t.ground || !t.tonemap) return null
+  const { env, sun, ground, tonemap } = t
   const sky = {
     envSource: env.source,
     background: env.background,
@@ -156,9 +153,6 @@ export function fromTopic(topic: unknown, now?: { lighting: LightingState; raste
       sunShadowSoftness: sun.softness,
     },
     raster: {
-      shadows: sun.shadows,
-      shadowSize: shadow.size,
-      contactHardening: shadow.contactHardening,
       ground: ground.mode,
       toneMap: tonemap.method,
       exposure: held || manual ? now!.raster.exposure : tonemap.exposure / sunExposure(metering),

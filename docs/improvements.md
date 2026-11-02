@@ -1,8 +1,8 @@
 # Improvements: open, done, rejected
 
 The backlog for the app since the native-scene cutover: the renderer (`native/vk_gltf_renderer`),
-which owns the figure (`figure/`, the `src/fv_*` host), draws the Real-time preview with its
-rasterizer and RTX with its path tracer, and streams both into the webview; the Rust shell (texture
+which owns the figure (`figure/`, the `src/fv_*` host), draws RTX with its path tracer (the Real-time
+raster preview went on 2026-11-02), and streams it into the webview; the Rust shell (texture
 cooker and server, library, installer); and the Svelte panels. It lists places where a library, a
 built-in feature or a rewrite would beat the current code, and upgrades users would notice; what has
 been done and measured; and what was looked at and turned down.
@@ -54,8 +54,7 @@ library on the development machine.
     prop about its own axes needs it.
   - *A camera has no frame of its own* — S. It shows the viewport's aspect; a resolution gate (the
     camera's aspect drawn over the stream, and Export using it) would make a camera a shot.
-  - *Area lights* — M. The renderer has only punctual lights; an emissive plane prop would do for
-    RTX, and the raster view would show it as a glow.
+  - *Area lights* — M. The renderer has only punctual lights; an emissive plane prop would do.
   - *One clip plays at a time* — S–M. A stream session plays one host clip
     (`GltfRenderer::m_hostClip`, an `rs::ClipPlayer` set by `setHostClip`) under the one
     `AnimationControl`, so two animated models can't play together. A player is already one per
@@ -126,17 +125,14 @@ first trial after a long still 260 ms (see the entry below).
 
 ### Latency: the view following the mouse
 
-- **A stream-parameter write around a mode switch sends the old picture** — S to find, the frame
-  stream's (in flight in another session's encoder rewrite). *Measured 2026-10-25* over fresh 4K
-  renderers (the reproductions `repro_first_switch.py` and `repro_raster_race.py` drove them over the
-  protocol): `render.mode raster` followed by `params.set {streamQuality 92, streamFullChroma
-  false}` makes the stream send the RTX picture again (0.03/255) 60–140 ms after the switch, the
-  raster frame about 80 ms after that; the mode alone sends the raster frame first. The same pair
-  written while a converged RTX still is shown makes the stream send frames of that picture at the
-  refine rate for at least four seconds, from 0.8 s after the write. Not attributed: a quality or
-  chroma change re-encoding the last frame ahead of a newer pending one is the first suspect. The app
-  sends the pair with the mode only on entering RTX (`rendering()` in `rtx.ts`), where it would show
-  the Real-time picture for a frame; *not seen in the app*.
+- **A stream-parameter write sends the old picture** — S to find, the frame stream's. *Measured
+  2026-10-25* over fresh 4K renderers (`repro_first_switch.py` and `repro_raster_race.py` over the
+  protocol): `params.set {streamQuality 92, streamFullChroma false}` written while a converged RTX
+  still is shown makes the stream send frames of that picture at the refine rate for at least four
+  seconds, from 0.8 s after the write. Not attributed: a quality or chroma change re-encoding the
+  last frame ahead of a newer pending one is the first suspect. The same write right after a switch
+  to the raster view once sent the RTX picture again before the raster one; that view is gone
+  (2026-11-02). *Not seen in the app*.
 
 - **The first frame after a long still takes a quarter of a second** — S–M, *not attributed*.
   *Measured 2026-10-24* (`scripts/pipeline-baseline.py`, the first latency trial after a
@@ -494,6 +490,7 @@ still in use are kept.
 
 | Item | What changed | Measured |
 |---|---|---|
+| Real-time is gone: the renderer path traces only | The app's point is the path-traced view live, and DLSS Ray Reconstruction already gives it while the view moves, so the raster preview (its own look: shadow maps, hair coloured from the base map, no depth of field) went: the rasterizer and its shaders, the shadow map and its settings, the prefiltered environment cubes and BRDF/sheen LUTs only it read, fragment barycentrics and nested command buffers on the device, and `USE_SOFTWARE_VULKAN`. Protocol 17: `render.mode` keeps its skin and takes "raster" as the path tracer until the app's switch goes; the lighting has no `sun.shadows` or `shadow` section, still taken from a kept scene; `render.status` has no `rtx`. A host starts on the measured skin, not the raster one. The app's Real-time/RTX switch and its Real-time shadow options are still to go | gtest `FvHost.ARasterModeIsThePathTracer`, `FvLighting.TheRasterShadowMapOfAnOlderSceneIsDropped`; vitest `lighting`. Not rendered or timed |
 | Gravity on a big cloth hair doesn't stop the view | Setup ran on the application thread, and its start step (`separateStart`) passed every vertex over the hair's own faces, which it can never collide with. Those faces stay out of its grid now, a layer's vertices go side by side with the lowest layer first, and setup runs on a worker, with only the buffer upload on the frame. The settle itself is unchanged | Classic Messy Bob Hair on Leyla 9, 342,014 vertices: longest frame 42,310 to 274 ms, the step 40.6 to 1.6 s, gravity on to landed about 50 to 10 s. It still settles for about 7 s at 5 to 6 fps. Standing skirt case against the old order: shirt identical, hem within 0.03 cm. gtest `Dforce.theStartPassesOverFacesNoVertexCanTouch`, `Dforce.theStartStillMovesAClothOutOfOneUnderIt`, `Dforce.theStartMovesTheLowestLayerFirst` |
 | Building shaders shows numbers | The badge says how many builds are done and how long against the last run, such as `1 of 2 done · 21 of about 23 s`. The time is only an estimate, because the driver reports no progress | gtest `ShaderWork.CountsWhatIsBuildingSideBySide`, `PipelineBuildRecord.TheLastRunsLongestCompileIsKept`, vitest `shaderWork`. `/stats` carries the fields. No live build has run through it |
 | What nobody is editing lets go of what only remakes it | Under memory pressure a mesh not written for a while settles (`Residency::settle`): tables, cage, skin inputs, morph deltas and last frame's positions go, its BVH is built again compacted, and what is drawn stays. Anything that would change it wakes it first in the same sync. The selected figure goes last and wakes as it is selected. It comes before any texture coming down. A wear no longer skins every other figure. [scene-memory-plan.md](scene-memory-plan.md) step 6. | RKS Dejla 9 with FE Elegant Wave, the hair settled: 2489 to 1623 MB, BVH 636 to 317, no texture lowered, the still identical; the first pose after it, 375 ms. |

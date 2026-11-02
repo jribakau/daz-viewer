@@ -11,15 +11,13 @@ import { cameraExposure, shutterFor } from '../../src/lib/camera'
 function topicAfter(patch: ReturnType<typeof lightingPatch>, extra: Partial<LightingTopic['env']> = {}): LightingTopic {
   const base: LightingTopic = {
     env: { source: 'studio', path: '', intensity: 1, rotation: 0, background: 'blurred', blur: 0.35, color: '#2a2d33', plainColor: '#808080', skyPreset: 0 },
-    sun: { enabled: true, intensity: 2.2, azimuth: 35, elevation: 50, color: '#fff4e6', softness: 3, shadows: true },
-    shadow: { size: 4096, contactHardening: true, bias: 1, normalBias: 1.5 },
+    sun: { enabled: true, intensity: 2.2, azimuth: 35, elevation: 50, color: '#fff4e6', softness: 3 },
     ground: { mode: 'floor', height: 'auto', color: '#7c7c7c', roughness: 0.9, darkness: 0.6, fade: 3 },
     tonemap: { method: 'aces', exposure: 1, contrast: 1, saturation: 1, vignette: 0, temperature: 6500, tint: 0 },
   }
   return {
     env: { ...base.env, ...patch.env, ...extra } as LightingTopic['env'],
     sun: { ...base.sun, ...patch.sun } as LightingTopic['sun'],
-    shadow: { ...base.shadow, ...patch.shadow } as LightingTopic['shadow'],
     ground: { ...base.ground, ...patch.ground } as LightingTopic['ground'],
     tonemap: { ...base.tonemap, ...patch.tonemap } as LightingTopic['tonemap'],
   }
@@ -56,8 +54,10 @@ describe('native lighting mapping', () => {
   it('sends what the panel shows, in its units', () => {
     const p = lightingPatch(light, raster, 'C:/hdri/studio_small.hdr')
     expect(p.env).toMatchObject({ source: 'hdr', path: 'C:/hdri/studio_small.hdr', intensity: 1.4, rotation: -75, background: 'color', color: '#112233' })
-    expect(p.sun).toMatchObject({ azimuth: -120, elevation: 12, softness: 6, shadows: false })
-    expect(p.shadow).toEqual({ size: 2048, contactHardening: false })
+    expect(p.sun).toMatchObject({ azimuth: -120, elevation: 12, softness: 6 })
+    // the raster view's shadow map went with it (protocol 17)
+    expect(p.sun).not.toHaveProperty('shadows')
+    expect(p).not.toHaveProperty('shadow')
     expect(p.ground).toEqual({ mode: 'catcher' })
     expect(p.tonemap).toEqual({ method: 'agx', exposure: 1.3, temperature: 4200, tint: -0.012, contrast: 1.15, saturation: 0.8, vignette: 0.2 })
     // the panel's name for the image is the renderer's to report

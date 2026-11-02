@@ -628,11 +628,11 @@ def frame_report(session, scene):
     sizes = ((1920, 1080), (3840, 2160))
     pixels = sizes[1][0] * sizes[1][1] - sizes[0][0] * sizes[0][1]
     print("what a pixel of the frame costs, from the driver's usage at 1080p and 4K:")
-    for name, mode, values in (("rtx dlss", "rtx", {"dlssEnable": True}), ("rtx", "rtx", {"dlssEnable": False}), ("raster", "raster", {"dlssEnable": False})):
+    for name, values in (("rtx dlss", {"dlssEnable": True}), ("rtx", {"dlssEnable": False})):
         with session() as r:
             scene(r, wear=False)
             r.params(values)
-            r.cmd("render.mode", {"mode": mode} | ({"skin": SKIN} if mode == "rtx" else {}))
+            r.cmd("render.mode", {"mode": "rtx", "skin": SKIN})
             time.sleep(3)
             usage = []
             for w, h in sizes:

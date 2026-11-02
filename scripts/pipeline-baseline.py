@@ -9,7 +9,7 @@ its MCP timing tools), input-to-frame latency at the stream socket, idle CPU, a 
 drag, and how long an RTX still takes to converge. Results go to output/baseline/<time>/:
 results.json, summary.md, native.log, texserve.log and a few frames.
 
-  python -I scripts/pipeline-baseline.py [--size 3840x2160] [--skip-raster] [--skip-rtx]
+  python -I scripts/pipeline-baseline.py [--size 3840x2160] [--skip-rtx]
 
 Needs: the renderer built (pnpm renderer:build) and the example built
 (cargo build --release --example texserve, in src-tauri). Python 3.10, psutil.
@@ -29,12 +29,11 @@ import threading
 import time
 from pathlib import Path
 
-import numpy as np
 import psutil
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fv  # noqa: E402  (the client: the renderer's protocol and the session's processes)
-from fv import ASSETS, EXE, REPO, SETTINGS, pooled  # noqa: E402
+from fv import ASSETS, EXE, REPO, SETTINGS  # noqa: E402
 
 SCENE = REPO / "samples" / "nativeTest.fvscene"
 
@@ -45,13 +44,10 @@ OPTIONAL = {"ptVolumeDiffuseExit": True, "ptCameraMedium": False}  # rtx.ts OPTI
 # list is read on the same frames (measure_all); one that does not run in them costs nothing
 PT_TIMERS = ["Frame", "GltfRenderer::onRender", "Path Trace (RTX)", "Path Trace (RQ)", "DLSS", "GltfRenderer::tonemap",
              "Update animation", "SyncTopLevelAS", "Snapshot prev positions", "GltfRenderer::updateSceneChanges"]
-RASTER_TIMERS = ["Frame", "GltfRenderer::onRender", "Raster", "Raster Prepass", "Raster Occlusion", "Raster Scene", "Render Opaque Only", "Render Blend Only", "Shadow Map", "Update animation", "SyncTopLevelAS", "GltfRenderer::tonemap", "Sorting blend nodes"]
 # --drags: the timers of a deforming frame (renderer.cpp's frame sections); the previous-position
 # snapshot runs under DLSS only, so it is measured in RTX alone
 # "TLAS build" is every per-frame TLAS sync (inside "SyncTopLevelAS", "AS update" or "GPU transform + TLAS
 # update", the last being where a prop drag's transforms land)
-RASTER_DRAG_TIMERS = ["Frame", "GltfRenderer::onRender", "Live vertex edits", "Live edit reconcile", "Morph or Skin", "AS update", "SyncTopLevelAS",
-                      "TLAS build", "GPU transform + TLAS update"]
 RTX_DRAG_TIMERS = ["Frame", "GltfRenderer::onRender", "Live vertex edits", "Live edit reconcile", "Morph or Skin", "AS update", "Snapshot prev positions",
                    "TLAS build", "GPU transform + TLAS update"]
 # the model prop the --drags step drags across the floor beside the figure
@@ -122,8 +118,7 @@ def lighting_patch(L, R):
         "env": {"source": source, **path, "intensity": L["envIntensity"], "rotation": L["envRotation"], "background": L["background"],
                 "blur": L["backgroundBlur"], "color": L["backgroundColor"], "plainColor": L["plainColor"]},
         "sun": {"enabled": L["sunEnabled"], "intensity": L["sunIntensity"], "azimuth": L["sunAzimuth"], "elevation": L["sunElevation"],
-                "color": L["sunColor"], "softness": L["sunShadowSoftness"], "shadows": R["shadows"]},
-        "shadow": {"size": R["shadowSize"], "contactHardening": R["contactHardening"]},
+                "color": L["sunColor"], "softness": L["sunShadowSoftness"]},
         "ground": {"mode": R["ground"]},
         "tonemap": {"method": R["toneMap"], "exposure": R["exposure"]},
     }
@@ -308,27 +303,6 @@ def settle_after(r, t0, quiet_s, timeout, reference=None):
     return last
 
 
-def switch_to_raster(r):
-    """render.mode raster as the app sends it, alone, and the first raster picture settled.
-
-    The app leaves RTX with the mode alone (native.svelte.ts setMode; RtxQuality sends nothing on the
-    way out), and the stream is at the host's 92 / 4:2:0 when this runs (main.cpp's defaults; the RTX
-    sections come after). Sending streamQuality and streamFullChroma right after the switch, as this
-    script did, made the stream send the old RTX picture first and the raster frame a draw later,
-    sometimes over a second later. Returns whether the picture changed from the one before."""
-    with r.stream_lock:
-        before = r.last_jpeg
-    t0 = time.perf_counter()
-    r.cmd("render.mode", {"mode": "raster"})
-    settled = settle_after(r, t0, 1.0, 20, reference=before)
-    with r.stream_lock:
-        now = r.last_jpeg
-    stale = before is not None and now is not None and float(np.abs(pooled(now) - pooled(before)).mean()) <= 0.3
-    if stale:
-        log("WARNING: the Real-time frame is the picture from before the switch")
-    return settled is not None and not stale
-
-
 class QuickDone(Exception):
     """--quick: the RTX measurements that matter for a per-ray change are in."""
 
@@ -378,7 +352,6 @@ def still_cycle(r, settings, raster, timers=None):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--size", default="3840x2160")
-    ap.add_argument("--skip-raster", action="store_true")
     ap.add_argument("--skip-rtx", action="store_true")
     ap.add_argument("--orbit-seconds", type=float, default=8.0)
     ap.add_argument("--latency-trials", type=int, default=12)
@@ -562,38 +535,20 @@ def main():
                 r.wait_quiet(0.5, 10)
             return d
 
-        # --- drags only: what a dial, a bone and a prop drag cost in each view (phase 6; the prop drag P0a)
+        # --- drags only: what a dial, a bone and a prop drag cost (phase 6; the prop drag P0a)
         if args.drags:
-            for view in ("raster", "rtx"):
-                if (view == "raster" and args.skip_raster) or (view == "rtx" and args.skip_rtx):
-                    continue
+            if not args.skip_rtx:
                 t_switch = time.perf_counter()
-                if view == "raster":
-                    results["rasterFrameStale"] = not switch_to_raster(r)
-                    timers = RASTER_DRAG_TIMERS
-                else:
-                    enter_rtx(r, settings, raster)
-                    timers = RTX_DRAG_TIMERS
-                    settle_after(r, t_switch, 1.0, 60)
-                save_frame(r, out / f"{view}.jpg")
+                enter_rtx(r, settings, raster)
+                settle_after(r, t_switch, 1.0, 60)
+                save_frame(r, out / "rtx.jpg")
                 # the timers read together over ten frames; the drag's length is for its frame rate
-                res = {"drags": drags(r, ps, timers, seconds=12.0, frames=10, hold=view, prop_drag=True)}
-                results[view] = res
+                res = {"drags": drags(r, ps, RTX_DRAG_TIMERS, seconds=12.0, frames=10, hold="rtx", prop_drag=True)}
+                results["rtx"] = res
                 for which, m in res["drags"].items():
                     if "stats" in m:
-                        log(view, which, json.dumps(m["stats"]), json.dumps({k: round(v["median"], 2) for k, v in m["timers"].items() if "median" in v}))
+                        log("rtx", which, json.dumps(m["stats"]), json.dumps({k: round(v["median"], 2) for k, v in m["timers"].items() if "median" in v}))
             raise QuickDone()
-
-        # --- Real-time
-        if not args.skip_raster:
-            results["rasterFrameStale"] = not switch_to_raster(r)
-            save_frame(r, out / "raster.jpg")
-            res = {"idle": sample_stats(r, ps, 4)}
-            res["orbit"] = measure_while(r, ps, orbit_driver(r, size, args.orbit_seconds), RASTER_TIMERS, args.orbit_seconds)
-            res["latency"] = latency_trials(r, size, args.latency_trials)
-            res["drags"] = drags(r, ps, RASTER_TIMERS)
-            results["raster"] = res
-            log("raster", json.dumps(res["orbit"]["stats"]), "latency", res["latency"]["medianMs"])
 
         # --- RTX
         if not args.skip_rtx:

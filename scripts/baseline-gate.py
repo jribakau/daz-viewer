@@ -38,17 +38,13 @@ MEASURES = [
     ("rtx.drags.dial.stats.fps", False, "RTX dial drag, frames/s", 2),
     ("raster.drags.bone.stats.fps", False, "Real-time bone drag, frames/s", 2),
     ("rtx.drags.bone.stats.fps", False, "RTX bone drag, frames/s", 2),
-    ("raster.idle.cpuPercentOfOneCore", True, "Real-time idle CPU, % of a core", 4),
     ("rtx.idleConverged.cpuPercentOfOneCore", True, "RTX idle CPU, % of a core", 4),
     ("scene.loadWithAddOnsS", True, "Figure with add-ons load, s", 0.2),
     ("startToFirstFrameS", True, "Start to first frame, s", 0.3),
     ("gpuEnd.usedMB", True, "GPU memory at the end, MB", 200),
 ]
 # Saved frames, gated when both runs have them (the moving frames are noisy and not saved for this).
-# raster.jpg only between runs that recorded `rasterFrameStale` false: before 2026-10-25 15:30 the
-# harness could save the RTX picture under that name (improvements.md, *The harness saved an RTX frame
-# as raster.jpg*), so an older run's raster.jpg says nothing.
-IMAGES = ["rtx-still.jpg", "raster.jpg"]
+IMAGES = ["rtx-still.jpg"]
 
 
 def run_dir(name: str) -> str:
@@ -122,9 +118,6 @@ def main() -> int:
     for name in IMAGES:
         a_path, b_path = os.path.join(run, name), os.path.join(base, name)
         if not (os.path.isfile(a_path) and os.path.isfile(b_path)):
-            continue
-        if name == "raster.jpg" and not (r.get("rasterFrameStale") is False and b.get("rasterFrameStale") is False):
-            notes.append("raster.jpg not compared: a run from before the harness checked its Real-time frame (2026-10-25), or one that saved a stale frame")
             continue
         try:
             d = pooled_difference(a_path, b_path)
