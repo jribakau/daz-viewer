@@ -94,7 +94,9 @@ library on the development machine.
   first failed to start: under GPU-assisted validation each ray-tracing pipeline takes about two
   minutes to build, the app gave the renderer up after two and ended it, and the log it had
   buffered went with it; the app now waits fifteen minutes when `FV_VVL` is set and the renderer's
-  log is unbuffered. Plain validation (`FV_VVL=1`) found the HDR upload's staging block one row
+  log is unbuffered. Then the app's own watchdog ended it: a frame under validation takes tens of
+  seconds, three missed status calls read as a hang; `/stats` now says `validated` and the watchdog
+  waits. Plain validation (`FV_VVL=1`) found the HDR upload's staging block one row
   short of the alias table (a 12 KB over-read, fixed). *Next:* if live, keep
   the process under the budget (count what is retiring and staged as used, throttle decodes); if
   destroyed, the reference refactor (slots, TLAS rows and draw rows hold counted references, destroy

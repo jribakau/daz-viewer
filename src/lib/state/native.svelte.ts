@@ -593,9 +593,11 @@ class NativeClient {
     }
     if (++this.watchdogMisses < 3 || this.hung) return
     const stats = await fetch(this.url('/stats'), { signal: AbortSignal.timeout(5_000) })
-      .then((r) => r.json() as Promise<{ buildingPipeline?: boolean }>)
+      .then((r) => r.json() as Promise<{ buildingPipeline?: boolean; validated?: boolean }>)
       .catch(() => null)
-    if (stats?.buildingPipeline) return
+    // a pipeline build holds the renderer's thread for as long as it takes; a validated run (FV_VVL
+    // in the environment) takes tens of seconds a frame and minutes a pipeline: neither is a hang
+    if (stats?.buildingPipeline || stats?.validated) return
     const s = await invoke<NativeStatus>('native_status').catch(() => null)
     if (!s?.running) return
     this.hung = true
