@@ -422,3 +422,80 @@ function keep(ch: MorphChannel, weightOf: (name: string) => number, onlyActive: 
   if (onlyActive && !changed(ch, weightOf)) return false
   return !f || ch.label.toLowerCase().includes(f) || ch.name.toLowerCase().includes(f)
 }
+
+/** A dial as the renderer's morphs topic sends it, by name. */
+export interface TopicDial {
+  label: string
+  group: string
+  value: number
+  min: number
+  max: number
+  weight: number
+  /** Its place in the list. */
+  order: number
+  path?: string
+  region?: string
+  kind?: string
+  helper?: boolean
+  rest?: number
+  reach?: MorphReach
+  inert?: boolean
+  items?: string[]
+}
+export type TopicDials = Record<string, TopicDial>
+
+/** The topic's dials as the panel lists them, and the topic's `channels` they were last brought up to. */
+export interface Dials {
+  live: TopicDials
+  count: number
+  channels: MorphChannel[]
+  byName: Map<string, MorphChannel>
+}
+
+// what a drag frame's patch moves; a patch of anything else is another list
+const MOVING = new Set(['value', 'weight'])
+
+function onlyMoved(was: Dials, now: TopicDials): boolean {
+  let count = 0
+  for (const name in now) {
+    count++
+    const a = was.live[name] as unknown as Record<string, unknown> | undefined
+    const b = now[name] as unknown as Record<string, unknown>
+    // a merge patch makes new objects of the dials it names alone
+    if (a === b) continue
+    if (!a) return false
+    for (const k in b) if (!MOVING.has(k) && b[k] !== a[k]) return false
+    for (const k in a) if (!(k in b)) return false
+  }
+  return count === was.count
+}
+
+/**
+ * The dials of the topic's `channels` now, in the list's order. When they differ from `was` in
+ * values and weights alone (a drag frame), `was` itself, its dials' values brought up to them, so what
+ * is built from the list alone needn't be built again: ~3500 dials made, sorted and listed take ~3 ms.
+ */
+export function keepDials(was: Dials | null, now: TopicDials): Dials {
+  if (was && onlyMoved(was, now)) {
+    for (const name in now) if (now[name] !== was.live[name]) was.byName.get(name)!.value = now[name].value
+    was.live = now
+    return was
+  }
+  const list = Object.entries(now)
+    .map(([name, c]) => ({ name, ...c }))
+    .sort((a, b) => a.order - b.order)
+  const channels: MorphChannel[] = list.map((c) => ({ name: c.name, label: c.label, group: c.group, value: c.value, min: c.min, max: c.max, path: c.path, region: c.region, kind: c.kind, hidden: c.helper, rest: c.rest, reach: c.reach, inert: c.inert, items: c.items }))
+  return { live: now, count: list.length, channels, byName: new Map(channels.map((c) => [c.name, c])) }
+}
+
+/**
+ * The names of the dials that stand off their default (changed): `was` itself while they are the same
+ * ones, so what follows them (the tabs' marks, Changed, a folded pack's dials) isn't worked out again on
+ * every frame of a drag.
+ */
+export function changedSet(was: ReadonlySet<string>, channels: readonly MorphChannel[], weightOf: (name: string) => number): ReadonlySet<string> {
+  const now = new Set<string>()
+  for (const ch of channels) if (changed(ch, weightOf)) now.add(ch.name)
+  if (now.size === was.size && [...now].every((n) => was.has(n))) return was
+  return now
+}

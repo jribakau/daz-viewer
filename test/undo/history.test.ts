@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 // Undo in the renderer's history: the app sends history.undo and history.redo and shows the labels
 // of its "history" topic.
 const fake = vi.hoisted(() => ({
-  native: { topics: {} as Record<string, unknown>, cmd: vi.fn(), waitJob: vi.fn() },
+  native: { topics: new Map<string, unknown>(), cmd: vi.fn(), waitJob: vi.fn() },
   app: { notify: vi.fn() },
 }))
 vi.mock('../../src/lib/state/native.svelte', () => ({ native: fake.native }))
@@ -20,7 +20,7 @@ const sent: string[] = []
 beforeEach(() => {
   sent.length = 0
   fake.app.notify.mockReset()
-  native.topics = { history: { undo: ['Move Box', 'Add Box'], redo: ['Lighting'], busy: false } }
+  native.topics = new Map<string, unknown>([['history', { undo: ['Move Box', 'Add Box'], redo: ['Lighting'], busy: false }]])
   native.cmd.mockReset()
   native.cmd.mockImplementation(async (name: string) => {
     sent.push(name)
@@ -49,7 +49,7 @@ describe("undo in the renderer's history", () => {
   })
 
   it('sends nothing while the history is busy, which the renderer would refuse', async () => {
-    native.topics = { history: { undo: ['Remove Leyla'], redo: [], busy: true } }
+    native.topics = new Map<string, unknown>([['history', { undo: ['Remove Leyla'], redo: [], busy: true }]])
     expect(undoHistory.busy).toBe(true)
     await undo()
     expect(sent).toEqual([])
@@ -62,7 +62,7 @@ describe("undo in the renderer's history", () => {
     await undo()
     await redo()
     expect(sent).toEqual(['history.undo', 'history.redo'])
-    native.topics = {}
+    native.topics = new Map<string, unknown>()
     expect(undoHistory.undo).toBeNull()
     expect(undoHistory.redo).toBeNull()
   })

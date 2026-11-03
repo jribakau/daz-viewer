@@ -32,13 +32,15 @@ type WardrobeTopic = { figure?: string; items?: Record<string, { label?: string;
 type SceneTopic = { props?: Record<string, unknown> }
 
 /** Null when the scene is drawn with everything it has. */
-export function reducedQuality(topics: Record<string, unknown>): ReducedQuality | null {
-  const memory = topics.memory as MemoryTopic | undefined
+export function reducedQuality(topics: ReadonlyMap<string, unknown>): ReducedQuality | null {
+  const memory = topics.get('memory') as MemoryTopic | undefined
   const textures = memory?.lowered ? { count: memory.lowered, largest: memory.largest ?? 0 } : null
-  const props = (topics.scene as SceneTopic | undefined)?.props
+  const props = (topics.get('scene') as SceneTopic | undefined)?.props
   const items: ReducedQuality['items'] = []
-  for (const [topic, value] of Object.entries(topics)) {
+  // by key: what reads this follows the wardrobe topics alone, not every dial's patch
+  for (const topic of topics.keys()) {
     if (!topic.startsWith('wardrobe/')) continue
+    const value = topics.get(topic)
     // a figure taken out of the scene leaves its last topic behind
     if (props && !(topic.slice('wardrobe/'.length) in props)) continue
     for (const item of Object.values((value as WardrobeTopic).items ?? {}))
@@ -71,8 +73,8 @@ export type GpuMemoryBar = {
 }
 
 /** The Render panel's bar; null until the renderer has said what it holds. */
-export function gpuMemoryBar(topics: Record<string, unknown>): GpuMemoryBar | null {
-  const m = topics.memory as MemoryTopic | undefined
+export function gpuMemoryBar(topics: ReadonlyMap<string, unknown>): GpuMemoryBar | null {
+  const m = topics.get('memory') as MemoryTopic | undefined
   if (!m?.budgetBytes) return null
   const budget = m.budgetBytes
   const used = m.usedBytes ?? 0
@@ -104,7 +106,7 @@ export function gpuMemoryBar(topics: Record<string, unknown>): GpuMemoryBar | nu
  * What of the scene lies in system memory, in GB to one figure, when anything does: the image is the
  * same and the frames slower, so it isn't a reduction. Null when all of it is on the GPU.
  */
-export function pastGpuMemory(topics: Record<string, unknown>): number | null {
-  const bytes = (topics.memory as MemoryTopic | undefined)?.spilledBytes ?? 0
+export function pastGpuMemory(topics: ReadonlyMap<string, unknown>): number | null {
+  const bytes = (topics.get('memory') as MemoryTopic | undefined)?.spilledBytes ?? 0
   return bytes > 0 ? Math.max(Math.round(bytes / 1e8) / 10, 0.1) : null
 }

@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { gpuMemoryBar, pastGpuMemory, reducedQuality } from '../../src/lib/native/quality'
+import * as quality from '../../src/lib/native/quality'
+
+// the renderer's topics by name, as the app keeps them
+type Topics = Record<string, unknown>
+const of = (topics: Topics) => new Map(Object.entries(topics))
+const reducedQuality = (topics: Topics) => quality.reducedQuality(of(topics))
+const gpuMemoryBar = (topics: Topics) => quality.gpuMemoryBar(of(topics))
+const pastGpuMemory = (topics: Topics) => quality.pastGpuMemory(of(topics))
 
 describe('reducedQuality', () => {
   it('is nothing when everything is drawn as it is', () => {

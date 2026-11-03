@@ -14,7 +14,7 @@ interface HistoryTopic {
   redo?: string[]
   busy?: boolean
 }
-const topic = () => native.topics.history as HistoryTopic | undefined
+const topic = () => native.topics.get('history') as HistoryTopic | undefined
 
 /** What the Undo and Redo buttons say: the label of the step each would take, or null. */
 export const undoHistory = {

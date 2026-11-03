@@ -24,7 +24,7 @@
   let filter = $state('')
   let showBones = $state(false)
 
-  const selection = $derived(native.topics.selection as Selection | undefined)
+  const selection = $derived(native.topics.get('selection') as Selection | undefined)
   const prop = $derived(native.prop(native.selectedProp))
   const nodes = $derived(prop ? native.propTopic<{ nodes?: Record<string, SceneNode> }>('nodes/', prop.id)?.nodes : undefined)
   const selected = $derived(selection?.prop === prop?.id ? (selection?.node ?? null) : null)

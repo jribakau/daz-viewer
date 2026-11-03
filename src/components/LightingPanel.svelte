@@ -75,10 +75,10 @@
   const SKY_SETS = 'The sky sets this: its sun is the one the atmosphere gives'
   const SKY_SUN = 'At 2.2 the sun is the one the atmosphere gives, in step with the sky; other values make it stronger or weaker than the sky would'
   // the HDR's own sun, when the renderer found one in the image
-  const hdrSun = $derived(L.envSource === 'hdr' ? hdrSunAngles(native.topics.lighting) : null)
+  const hdrSun = $derived(L.envSource === 'hdr' ? hdrSunAngles(native.topics.get('lighting')) : null)
   // where the view looks from, for the dial and the light's description
   const view = $derived.by(() => {
-    const cam = native.topics.camera as { position?: number[]; target?: number[] } | undefined
+    const cam = native.topics.get('camera') as { position?: number[]; target?: number[] } | undefined
     return viewAzimuth(cam?.position, cam?.target)
   })
   // the physical sky's clock: the season's day, twilight to twilight

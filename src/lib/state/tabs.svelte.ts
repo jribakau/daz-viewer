@@ -34,7 +34,7 @@ export const isTab = (id: unknown): id is Tab => TABS.some((t) => t.id === id)
 
 /** Clips in the scene (an imported glTF's). */
 export function clipCount(): number {
-  return Object.keys((native.topics.animation as { clips?: object } | undefined)?.clips ?? {}).length
+  return Object.keys((native.topics.get('animation') as { clips?: object } | undefined)?.clips ?? {}).length
 }
 
 /** What the figure the panels are for has on: hair, clothing and props, as the Wardrobe's rows. */

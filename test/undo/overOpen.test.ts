@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 // Undo and redo as the app sees them: over an Open, what is on screen is not the file the scene had.
 const fake = vi.hoisted(() => ({
-  native: { topics: {}, cmd: vi.fn(), waitJob: vi.fn(), markUnsaved: vi.fn(), dropSceneSubdivision: vi.fn(async () => {}) },
+  native: { topics: new Map(), cmd: vi.fn(), waitJob: vi.fn(), markUnsaved: vi.fn(), dropSceneSubdivision: vi.fn(async () => {}) },
   app: { scenePath: 'C:/scenes/b.fvscene' as string | null, notify: vi.fn() },
 }))
 vi.mock('../../src/lib/state/native.svelte', () => ({ native: fake.native }))

@@ -40,7 +40,7 @@
       .map(([id, m]) => ({ id, m }))
       .sort((a, b) => a.m.name.localeCompare(b.m.name)),
   )
-  const selection = $derived(native.topics.selection as SurfaceSelection | undefined)
+  const selection = $derived(native.topics.get('selection') as SurfaceSelection | undefined)
   const worn = $derived(prop?.kind === 'figure' ? (native.propTopic<WardrobeTopic>('wardrobe/', prop.id)?.items ?? {}) : {})
   const groups = $derived(surfaceGroups(items, worn, prop?.name || 'Figure'))
   // the body's: a model's are all of its own

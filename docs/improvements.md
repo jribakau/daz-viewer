@@ -171,21 +171,22 @@ first trial after a long still 260 ms (see the entry below).
   BLAS after N refits (`blasRefitsBeforeRebuild`, renderer 8c528c3), off by default: a 45° bone
   drag measured nothing to win (retained-scene-plan.md, P7). Measure a pose far from the load pose
   before turning it on.
-- **A dial step's remaining cost: the formula graph, the host's copies and the morph topic** — S–M.
+- **A dial step's remaining cost: applying the weights and the host's copies** — S–M.
   *Measured 2026-11-03* (harness `--drags`, Mirel dressed, the dial `Amala_body_bs_body`, run
-  `output/baseline/20261103-130144-cpu-drag-frames`, the `[fv-time] drag frames:` line): a drag
-  frame's application-thread work is about 9 ms of its 19 ms loop. The host update is 7.2 ms:
-  `setMany` 4.0 (the formula graph's `driver.run` 3.8, of which applying the weights 1.6, the rig
-  0.9 and walking the graph's outputs 0.8), `applyMesh` 2.0 (13 meshes, 490k vertices, all whole),
-  the morph topic's patch 1.0 (`publishMorphs` walks every channel) and the pump 0.3. The renderer's
-  recording is 1.8 (its vertex sync 0.9). The GPU had not finished the frame before at any of about
-  430 submits, so on this view the CPU costs no frame rate. It would below a GPU frame of about
-  10 ms (a lighter figure, a smaller view), and under native presentation the CPU's 9 ms counts
-  toward fitting a refresh (`present_pacing.hpp`), so a lighter frame drops to the late wait sooner.
-  Fixes, largest first: an active set for the driver to walk instead of every channel
-  (vertical-inspection L40); `applyMesh` handing a span the renderer copies on its own thread; the
-  patch built from the channels whose weights changed. The 2026-10-25 figures (`setMany` 11 ms,
-  `applyMesh` 5–6 ms) were before refined meshes fed only their cages (renderer 2fc1e31).
+  `output/baseline/20261103-135917-index-lookups`, the `[fv-time] drag frames:` line): a drag
+  frame's host update is 4.2 ms of its 19–20 ms loop, and the renderer's recording 1.6 (its vertex
+  sync 0.9). Of the host update, "input and morphs" is 1.9 (the formula graph's `driver.run` 1.9, of
+  which applying the weights is 1.5: the morph flush, `MorphSet::applyWeights`), "figure changes
+  applied" 1.9 (`applyMesh`, 13 meshes, all whole) and publishing 0.2. The GPU had not finished the
+  frame before at any of about 430 submits, so on this view the CPU costs no frame rate. It would
+  below a GPU frame of about 6 ms, and under native presentation the CPU counts toward fitting a
+  refresh (`present_pacing.hpp`). Fixes, largest first: `applyMesh` handing a span the renderer copies
+  on its own thread (the cage is copied three times and compared once per mesh, `FigureFeed::cageOf`,
+  `RetainedScene::setMeshCage`); the flush diffing only the targets that moved, where it now walks every
+  active target of every dirty mesh and copies the whole active map into `applied` (and `cageApplied`)
+  each time (`MorphSet::update`, `updateCage`). Time the flush's cage updates first: they are untimed.
+  The formula graph's lookups, the rig's string keys and the topic's per-channel lookups are done
+  (Done, *A dial step's lookups by index*).
 - **Every texture staged at once on load** — M. `VulkanGpuBackend::createImages` stages every image
   of a sync into the frame's one command buffer; submit in batches of a few hundred MB. It matters
   most on a cold cache, where the fallbacks go in uncompressed until their cooks land. The decode itself has left the render
@@ -483,6 +484,7 @@ still in use are kept.
 
 | Item | What changed | Measured |
 |---|---|---|
+| A dial step's lookups by index | From the data-structure review of 2026-11-03. Each drag frame's formula run looked every channel, bone and formula key up by name: `FigureDriver::run` hashed all 3469 channels' names for their weights, copied each graph output's key strings, found its bone and axis by string, and handed the rig std::map keys of bone, kind and axis joined in one string, which `PoseRig::apply` rebuilt ten at a time for every bone it posed; the morph topic's patch looked each channel up three times. Now the driver works out once what each graph key reads and writes (a channel index, a bone and its axis slot; kept while `MorphSet::layoutVersion`, the aliases, the files' dials and the rig stand), a bone holds what formulas add to it (`PoseBone::driven`, `centerOffset`), a formula evaluates on one shared stack without allocating, a channel keeps its applied weight (`Channel::weight`) and the topic's patch finds each dial at its place in the list as sent (`fvhost::valuesPatch`). In the app, the topics are a `SvelteMap` of the values as they came, not a deep `$state` proxy, and the morph panel lists its dials again only when a patch changes more than values and weights (`keepDials`, `changedSet`), not twice a frame. Left: applying the weights (the flush) and `applyMesh` (Open, *A dial step's remaining cost*). The rig's rebind was left: 0.10 ms a frame | Harness `--drags` (`output/baseline/20261103-135917-index-lookups` against `20261103-132543-morph-list-diff`), steady dial frames: host update 4.2 ms (was 6.3), `driver.run` 1.9 (3.4), its outputs 0.17 (0.70), the rig 0.22 (0.80), weights 0.02 (0.12), publishing 0.2 (0.6); a bone drag's `driver.run` 0.18 (0.95); drag fps unchanged (GPU-bound). The panel's work per patch on 3469 synthetic dials in Node: 0.5 ms (was 3.0, twice a frame), the merge 0.5. Unit tests: `FigureDriver.KeepsDrivingAfterTheChannelsAreReorderedOrRemoved`, `FigureErc.AnInputsFormulasRunAboveTheReadersStack`, `MorphList.AMovedDialSendsItsValueAndWeight`, vitest `keepDials`, `changedSet` (renderer 3f143d2, 563f1c3) |
 | A dial's first drag no longer resends the dial list | From the dial-drag CPU check of 2026-11-03. A dial's first drag brings its correctives in as hidden lazy channels (10 → 113 on the harness's dressed figure), and each join or load moved `MorphSet::listVersion`, so `publishMorphs` sent the snapshot of all 3469 shown dials, ~52 ms of the application thread each (`itemsMoving` 19.6, the JSON 18, the snapshot's copies 14.6), three times over the drag's first frames; a load sent it about nine times. Now the host keeps the shown dials as last sent (`Loaded::listed`, `ListedDial`, the per-frame value patch included) and sends what changed in them as a merge patch, nothing when they are the same; the whole list goes only when dials come, go or change places. `MorphSet::itemsMoving` takes the whole list at once and asks each worn item about a morph once (vertical-inspection L39, L40 in part). Left: the load's snapshots when dials do arrive (six of 20–33 ms), the webview's parse of them (unmeasured), and the corrective loads' own work on the drag's first frame (36 ms) | Harness `--drags` (`output/baseline/20261103-132543-morph-list-diff` against `20261103-130144-cpu-drag-frames`): no publish frame over 20 ms at the drag's start; its first second's worst frame 38 ms (was 87) and host update 36 ms (was 79); frames publishing over 20 ms across the load and drags 6 for 142 ms (was 12 for 442). `MorphList.*`, `FigureMorphSet.ManyDialsAtOnceAreToldTheItemsEachMoves` (renderer e986bc0) |
 | The still's variant leaves DLSS motion out | From the pipeline review of 2026-11-03. The first hit's previous-frame position (`dlssPrevHitPos`: with DLSS enabled, the previous object-to-world matrix loaded and multiplied per sample), the path state's `firstHitPosPrev` carried through every trace and the sample's `hitPositionPrev` sat under `USE_GUIDE_SHADER`, which OptiX and OIDN compile too, though only DLSS's motion vectors read them; they are under `USE_DLSS_SHADER` now (renderer 1be8b54) | Headless `shader_ball`: the accumulated still, its OptiX denoise and an RR frame bit-identical. The frame time is *not measured*: the review put it near 1% of a still, which needs repeated harness runs to see |
 | No shadow ray for a light sample that gives nothing | From the pipeline review of 2026-11-03. The surface path traced a shadow ray whenever the light's and the BSDF's pdfs were non-zero, though the sample could carry no light: a black or see-through texel of an emissive texture, a sized spot's sample outside its cone, a light picked evenly among more than 64, a BSDF of value 0. It is traced only when the contribution isn't all zero now, as the shadow catcher's and the volume's light samples already did (renderer 15dbf32). The review's own examples, a spot's outside and a light past its range, were mostly already left out by the pick's estimate | Exact in expectation. `emitter_cutout.py` passes (masked against cut panel 0.9991 rayquery, 0.9988 raytracing); a headless RR frame of `shader_ball` is bit-identical. The gain is *not measured*: it shows only in scenes with such lights |

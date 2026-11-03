@@ -210,7 +210,7 @@
     // a shader goes on the surface last clicked in the viewport, as DAZ's goes on the selected surfaces
     if (isShaderItem(item))
       return async (rel) => {
-        const picked = native.topics.selection as SurfaceSelection | undefined
+        const picked = native.topics.get('selection') as SurfaceSelection | undefined
         if (picked?.prop === figure && picked.surface) return chooseShader(figure, [picked.surface], rel)
         app.notify('Click a surface in the viewport first: a shader goes on the surface picked.')
         return false

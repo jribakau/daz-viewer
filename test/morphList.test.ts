@@ -2,8 +2,9 @@
 // them, using real Genesis 9 values.
 
 import { describe, expect, it } from 'vitest'
-import { MORPH_TINY_CM, changed, changedShapeSliders, dialIsWeak, dialLabel, dialReason, dialStrength, listedInBrowse, morphRowKey, morphRows, morphTabs, placeOf, pushRecentMorphs, scrollShift, toggleFavorite, type MorphChannel, type MorphReach, type MorphRow } from '../src/lib/morphList'
+import { MORPH_TINY_CM, changed, changedSet, changedShapeSliders, dialIsWeak, dialLabel, dialReason, dialStrength, keepDials, listedInBrowse, morphRowKey, morphRows, morphTabs, placeOf, pushRecentMorphs, scrollShift, toggleFavorite, type MorphChannel, type MorphReach, type MorphRow, type TopicDial, type TopicDials } from '../src/lib/morphList'
 import { gridWindow } from '../src/components/virtualGrid'
+import { mergePatch } from '../src/lib/native/props'
 
 function dial(label: string, path: string, region = '', kind = 'Modifier/Shape', over: Partial<MorphChannel> = {}): MorphChannel {
   return { name: label.replace(/\s/g, '_'), label, group: 'Folder', value: 0, min: 0, max: 1, path, region, kind, ...over }
@@ -472,5 +473,51 @@ describe('when rows come or go under a list scrolled down', () => {
     }
     expect(rendered(after, top)).not.toContain(strong.name)
     expect(rendered(after, top + scrollShift(before, after, top, VIEW, ROW, strong.name))).toContain(strong.name)
+  })
+})
+
+describe('keepDials', () => {
+  const dial = (order: number, extra: Partial<TopicDial> = {}): TopicDial => ({ label: `D${order}`, group: 'G', value: 0, min: 0, max: 1, weight: 0, order, ...extra })
+  const topic: TopicDials = { B: dial(1), A: dial(0, { helper: true }), C: dial(2) }
+
+  it('lists the dials in the order the topic gives them', () => {
+    const d = keepDials(null, topic)
+    expect(d.channels.map((c) => c.name)).toEqual(['A', 'B', 'C'])
+    expect(d.channels[0].hidden).toBe(true)
+    expect(d.byName.get('C')).toBe(d.channels[2])
+  })
+
+  it("keeps the list through a drag's patches, its values brought up to them", () => {
+    const d = keepDials(null, topic)
+    const moved = mergePatch(topic as never, { B: { value: 0.4, weight: 0.4 } } as never) as unknown as TopicDials
+    const kept = keepDials(d, moved)
+    expect(kept).toBe(d)
+    expect(kept.byName.get('B')!.value).toBe(0.4)
+    expect(kept.live).toBe(moved)
+    // a weight alone moving (a driver's) keeps it too
+    expect(keepDials(kept, mergePatch(moved as never, { C: { weight: 0.2 } } as never) as unknown as TopicDials)).toBe(d)
+  })
+
+  it('lists the dials again when anything but values and weights changed, or dials came or went', () => {
+    const d = keepDials(null, topic)
+    for (const patch of [{ B: { label: 'Bee' } }, { B: { reach: { cm: 1, deg: 0, morphs: 1, bones: 0, scales: 0 } } }, { D: dial(3) }, { C: null }, { A: { order: 5 } }]) {
+      const next = keepDials(d, mergePatch(topic as never, patch as never) as unknown as TopicDials)
+      expect(next).not.toBe(d)
+    }
+    const relabelled = keepDials(d, mergePatch(topic as never, { B: { label: 'Bee' } } as never) as unknown as TopicDials)
+    expect(relabelled.byName.get('B')!.label).toBe('Bee')
+  })
+})
+
+describe('changedSet', () => {
+  const ch = (name: string, value: number, rest = 0): MorphChannel => ({ name, label: name, group: 'G', value, min: 0, max: 1, rest })
+  it('is the same set while the same dials are changed, whatever their values', () => {
+    const none = new Set<string>()
+    const a = changedSet(none, [ch('A', 0.2), ch('B', 0)], () => 0)
+    expect([...a]).toEqual(['A'])
+    expect(changedSet(a, [ch('A', 0.7), ch('B', 0)], () => 0)).toBe(a)
+    // B applied away from its rest through what drives it
+    expect([...changedSet(a, [ch('A', 0.7), ch('B', 0)], (n) => (n === 'B' ? 0.1 : 0))]).toEqual(['A', 'B'])
+    expect(changedSet(a, [ch('A', 0), ch('B', 0)], () => 0).size).toBe(0)
   })
 })

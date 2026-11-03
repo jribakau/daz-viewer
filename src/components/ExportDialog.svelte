@@ -51,7 +51,7 @@
   const CLIP_FPS = [12, 24, 30]
   // a turntable orbits the free view; a camera being looked through has its own place
   const lookingThrough = $derived(!!native.viewCamera)
-  const anim = $derived(native.topics.animation as ClipsTopic<{ name: string; duration: number }> | undefined)
+  const anim = $derived(native.topics.get('animation') as ClipsTopic<{ name: string; duration: number }> | undefined)
   const clip = $derived(currentClip(anim))
   const sequenceFrames = $derived(what === 'turntable' ? turnFrames : what === 'clip' ? clipTimes(clip?.duration ?? 0, clipFps).length : 1)
 

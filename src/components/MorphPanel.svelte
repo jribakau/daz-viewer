@@ -2,7 +2,7 @@
   import { tick as updated, untrack } from 'svelte'
   import { app } from '../lib/state/app.svelte'
   import { morphUi } from '../lib/state/morphUi.svelte'
-  import { MORPH_TABS, MORPH_TINY_CM, changed, changedShapeSliders, dialIsWeak, dialLabel, dialReason, morphRows, morphTabs, pushRecentMorphs, scrollShift, toggleFavorite, type MorphChannel, type MorphReach, type MorphRow, type MorphTab } from '../lib/morphList'
+  import { MORPH_TABS, MORPH_TINY_CM, changedSet, changedShapeSliders, dialIsWeak, dialLabel, dialReason, keepDials, morphRows, morphTabs, pushRecentMorphs, scrollShift, toggleFavorite, type Dials, type MorphChannel, type MorphRow, type MorphTab, type TopicDials } from '../lib/morphList'
   import { native } from '../lib/state/native.svelte'
   import { gridWindow } from './virtualGrid'
   import Slider from './Slider.svelte'
@@ -11,74 +11,36 @@
   import Icon from './ui/Icon.svelte'
   import Menu, { type MenuEntry } from './ui/Menu.svelte'
 
-  // What the list and the sliders talk to: the renderer's morphs topic.
-  interface MorphSource {
-    channels: readonly MorphChannel[]
-    weightOf(name: string): number
-    get(name: string): number
-    setMany(latest: Map<string, number>): Promise<unknown>
-    resetAll(): void
-  }
+  const topic = $derived(native.propTopic<{ figure?: string; channels?: TopicDials }>('morphs/'))
+  const figure = $derived(topic?.figure && topic.channels ? topic.figure : null)
+  // the topic's dials as they are now: every patch is a new object
+  const live = $derived(figure ? (topic?.channels ?? null) : null)
 
-  interface NativeChannel {
-    label: string
-    group: string
-    value: number
-    min: number
-    max: number
-    weight: number
-    order: number
-    path?: string
-    region?: string
-    kind?: string
-    helper?: boolean
-    rest?: number
-    reach?: MorphReach
-    inert?: boolean
-    items?: string[]
-  }
+  // What each dial is, built again only when a patch changes more than values and weights
+  // (keepDials): what is built from the list alone follows `dials` and `changedDials`, not every patch.
+  let kept: Dials | null = null
+  const dials = $derived(live ? (kept = keepDials(kept, live)) : (kept = null))
+  // A dial's weight and value now. The first reads the topic outright and is only for what
+  // `changedDials` already follows, so a drag's frames don't list the dials again.
+  const weightNow = (n: string) => kept?.live[n]?.weight ?? 0
+  const weightOf = (n: string) => live?.[n]?.weight ?? 0
+  const valueOf = (n: string) => live?.[n]?.value ?? 0
 
-  function nativeSource(): MorphSource | null {
-    const topic = native.propTopic<{ figure?: string; channels?: Record<string, NativeChannel> }>('morphs/')
-    if (!topic?.figure || !topic.channels) return null
-    const figure = topic.figure
-    const list = Object.entries(topic.channels)
-      .map(([name, c]) => ({ name, ...c }))
-      .sort((a, b) => a.order - b.order)
-    const weight = new Map(list.map((c) => [c.name, c.weight]))
-    const value = new Map(list.map((c) => [c.name, c.value]))
-    const channels: MorphChannel[] = list.map((c) => ({ name: c.name, label: c.label, group: c.group, value: c.value, min: c.min, max: c.max, path: c.path, region: c.region, kind: c.kind, hidden: c.helper, rest: c.rest, reach: c.reach, inert: c.inert, items: c.items }))
-    return {
-      channels,
-      weightOf: (n) => weight.get(n) ?? 0,
-      get: (n) => value.get(n) ?? 0,
-      setMany(latest) {
-        const values: Record<string, number> = {}
-        for (const [name, v] of latest) values[name] = v
-        return native.cmd('morph.set', { figure, values }).catch(() => {})
-      },
-      resetAll() {
-        native.cmd('morph.reset', { figure }).catch(() => {})
-      },
-    }
-  }
+  let lastChanged: ReadonlySet<string> = new Set()
+  const changedDials = $derived(dials && live ? (lastChanged = changedSet(lastChanged, dials.channels, weightOf)) : (lastChanged = new Set()))
 
   // The list renders only the rows in view (virtualGrid.ts, one column): a figure has thousands of
   // morphs. Every row is ROW px tall, a group's heading included, so the window is plain arithmetic.
   const ROW = 32
 
-  let tick = $state(0)
-
-  const source = $derived.by((): MorphSource | null => {
-    void tick
-    return nativeSource()
-  })
-
   // dials moved in this view stay listed, or one taken back to its default would vanish under the
   // pointer; they go when the view changes
   let held = $state<ReadonlySet<string>>(new Set())
 
-  const tabs = $derived(source ? morphTabs(source.channels, (n) => source.weightOf(n), { showAll: morphUi.showAll, held }) : [])
+  const tabs = $derived.by(() => {
+    void changedDials
+    return dials ? morphTabs(dials.channels, weightNow, { showAll: morphUi.showAll, held }) : []
+  })
   // the tab left open, or the first with dials when this figure has none in it
   const tab = $derived(tabs.find((t) => t.tab === morphUi.tab) ?? tabs[0])
   const section = $derived.by(() => {
@@ -88,9 +50,10 @@
   // a search, Changed, Favourites or Recent looks across every tab, so the tabs stand aside
   const acrossTabs = $derived(morphUi.show !== 'all' || morphUi.onlyActive || morphUi.filter.trim() !== '')
 
-  const rows = $derived(
-    source
-      ? morphRows(source.channels, (n) => source.weightOf(n), {
+  const rows = $derived.by(() => {
+    void changedDials
+    return dials
+      ? morphRows(dials.channels, weightNow, {
           filter: morphUi.filter,
           onlyActive: morphUi.onlyActive,
           show: morphUi.show,
@@ -102,8 +65,8 @@
           showAll: morphUi.showAll,
           held,
         })
-      : [],
-  )
+      : []
+  })
   const starred = $derived(new Set(app.settings.morphFavorites))
 
   function openTab(id: MorphTab) {
@@ -123,12 +86,8 @@
     morphUi.expanded = morphUi.expanded.includes(name) ? morphUi.expanded.filter((n) => n !== name) : [...morphUi.expanded, name]
   }
 
-  const total = $derived.by(() => {
-    if (!source) return { all: 0, active: 0 }
-    const visible = source.channels.filter((c) => !c.hidden)
-    const weightOf = (n: string) => source.weightOf(n)
-    return { all: visible.length, active: visible.filter((c) => changed(c, weightOf)).length }
-  })
+  const shown = $derived(dials ? dials.channels.filter((c) => !c.hidden) : [])
+  const total = $derived({ all: shown.length, active: shown.filter((c) => changedDials.has(c.name)).length })
 
   let host = $state<HTMLElement>()
   let list = $state<HTMLElement>()
@@ -204,8 +163,8 @@
    */
   function titleOf(ch: MorphChannel): string {
     const { name, label } = ch
-    const w = source?.weightOf(name) ?? 0
-    const dial = source?.get(name) ?? 0
+    const w = weightOf(name)
+    const dial = valueOf(name)
     const what = label && label !== name ? `${label} (${name})` : name
     const applied = Math.abs(w - dial) > 1e-4 ? `${what}: applied at ${w.toFixed(2)} with what drives it` : what
     const reason = dialReason(ch)
@@ -215,14 +174,19 @@
   // slider events arrive faster than frames: the newest value of each morph is applied once per
   // frame, and goes to the front of the recent dials (saved with the settings, which debounce)
   // (to the figure it was set on: another picked before the frame comes doesn't take it)
-  let waitingFor: { figure: string; source: MorphSource } | null = null
+  // (the renderer's patch brings the values back: nothing here lists the dials again)
+  function sendMany(to: string, latest: Map<string, number>) {
+    const values: Record<string, number> = {}
+    for (const [name, v] of latest) values[name] = v
+    return native.cmd('morph.set', { figure: to, values }).catch(() => {})
+  }
+  let waitingFor: string | null = null
   const pending = frameBatch<number>((latest) => {
-    const target = waitingFor?.source ?? source
+    const target = waitingFor ?? figure
     waitingFor = null
-    const answer = target?.setMany(latest)
+    const answer = target ? sendMany(target, latest) : undefined
     const recent = pushRecentMorphs(app.settings.morphRecent, latest.keys())
     if (recent.join('\n') !== app.settings.morphRecent.join('\n')) app.updateSettings({ morphRecent: recent })
-    tick++
     return answer
   })
 
@@ -233,28 +197,26 @@
   $effect(() => () => pending.flush())
 
   function set(name: string, v: number) {
-    const figure = native.propTopic<{ figure?: string }>('morphs/')?.figure ?? null
-    if (waitingFor && waitingFor.figure !== figure) pending.flush()
-    waitingFor = figure && source ? { figure, source } : null
+    if (waitingFor && waitingFor !== figure) pending.flush()
+    waitingFor = figure
     if (!held.has(name)) held = new Set(held).add(name)
     dragging = name
     pending.push(name, v)
   }
 
-  const movedSliders = $derived(source ? changedShapeSliders(source.channels) : [])
+  // read with the topic, as the kept dials' values are written in place
+  const movedSliders = $derived(dials && live ? changedShapeSliders(dials.channels) : [])
 
   // the sliders alone: unlike Reset all, this leaves the character's own dials
   function resetSliders() {
     pending.discard()
-    source?.setMany(new Map(movedSliders.map((name): [string, number] => [name, 0])))
-    tick++
+    if (figure) sendMany(figure, new Map(movedSliders.map((name): [string, number] => [name, 0])))
   }
 
   function resetAll() {
     pending.discard()
-    source?.resetAll()
+    if (figure) native.cmd('morph.reset', { figure }).catch(() => {})
     held = new Set()
-    tick++
   }
 
   const moreItems = $derived.by((): MenuEntry[] => {
@@ -267,7 +229,7 @@
 <svelte:window onpointerup={() => (dragging = undefined)} onpointercancel={() => (dragging = undefined)} />
 
 <div bind:this={host}>
-  {#if !source}
+  {#if !dials}
     <PanelTarget id={null} kinds={['figure']} />
     <div class="empty">No figure selected.<br /><span class="muted">Select a DAZ figure in the Scene tab or the viewport.</span></div>
   {:else if total.all === 0}
@@ -350,7 +312,7 @@
                 title={starred.has(row.ch.name) ? 'Remove from favourites' : 'Add to favourites'}
                 onclick={() => star(row.ch.name)}><Icon name="star" size={13} fill={starred.has(row.ch.name)} /></button
               >
-              <Slider label={dialLabel(row.ch)} title={titleOf(row.ch)} value={row.ch.value} min={row.ch.min} max={row.ch.max} reset={row.ch.rest ?? 0} oninput={(v) => set(row.ch.name, v)} />
+              <Slider label={dialLabel(row.ch)} title={titleOf(row.ch)} value={valueOf(row.ch.name)} min={row.ch.min} max={row.ch.max} reset={row.ch.rest ?? 0} oninput={(v) => set(row.ch.name, v)} />
             </div>
           {/if}
         </div>

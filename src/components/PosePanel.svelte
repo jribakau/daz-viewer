@@ -47,7 +47,7 @@
 
   const pose = $derived(native.propTopic<Pose>('pose/'))
 
-  const selectedBone = $derived((native.topics.selection as { bone?: string } | undefined)?.bone ?? null)
+  const selectedBone = $derived((native.topics.get('selection') as { bone?: string } | undefined)?.bone ?? null)
   let list = $state<HTMLElement | null>(null)
 
   // a bone picked in the viewport: open its group and bring it into view (once: not on every pose

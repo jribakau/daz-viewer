@@ -22,7 +22,7 @@
   const fov = $derived(fovForFocalLength(C.focalLength, native.size.width > 0 && native.size.height > 0 ? native.size.width / native.size.height : 16 / 9))
   // the orbit distance, from the camera topic, sets how far manual focus reaches
   const targetDistance = $derived.by(() => {
-    const cam = native.topics.camera as { position?: number[]; target?: number[] } | undefined
+    const cam = native.topics.get('camera') as { position?: number[]; target?: number[] } | undefined
     if (!cam?.position || !cam.target) return 3
     return Math.hypot(cam.position[0] - cam.target[0], cam.position[1] - cam.target[1], cam.position[2] - cam.target[2])
   })

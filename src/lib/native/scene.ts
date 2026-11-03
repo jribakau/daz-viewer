@@ -116,7 +116,7 @@ export async function nativeScene(): Promise<SceneFile | null> {
   if (!props.length) return null
   const out: SceneProp[] = []
   for (const p of props) out.push(await recordProp(p))
-  const cam = native.topics.camera as { position?: number[]; target?: number[]; up?: number[]; free?: { position?: number[]; target?: number[]; up?: number[] } } | undefined
+  const cam = native.topics.get('camera') as { position?: number[]; target?: number[]; up?: number[]; free?: { position?: number[]; target?: number[]; up?: number[] } } | undefined
   // looking through a camera, the free view is where it was left
   const free = cam?.free ?? cam
   return {

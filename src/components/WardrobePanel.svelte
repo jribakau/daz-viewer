@@ -56,7 +56,7 @@
   const dforce = $derived(native.propTopic<Dforce>('dforce/', figure))
   const shelves = $derived(wornShelves(worn))
   const groups = $derived(surfaceGroups(items, worn, prop?.name || 'Figure'))
-  const selection = $derived(native.topics.selection as SurfaceSelection | undefined)
+  const selection = $derived(native.topics.get('selection') as SurfaceSelection | undefined)
   const fail = (e: unknown) => app.notify(String((e as Error).message ?? e), 'error', 8000)
 
   /** The row picked (its first piece, "i:3") and its surface picked ("m:7"). */

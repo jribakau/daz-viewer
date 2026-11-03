@@ -9,6 +9,7 @@
 // Every request carries the session's token (?t=).
 
 import { invoke } from '@tauri-apps/api/core'
+import { SvelteMap } from 'svelte/reactivity'
 import { app } from './app.svelte'
 import { contentDirs } from '../actions'
 import { mountRoots } from '../ipc'
@@ -61,8 +62,12 @@ class NativeClient {
    * the time in milliseconds, at most one batch a frame, a new page starts above any earlier one's.
    */
   private inputSeq = Date.now()
-  /** Every topic's current state, by topic name ("scene", "pose/p:1", ...). */
-  topics = $state<Record<string, Json>>({})
+  /**
+   * Every topic's current state, by topic name ("scene", "pose/p:1", ...). Each topic is its own
+   * signal and its value is kept as it came, not made deeply reactive: an event replaces a topic
+   * whole, and the morph topic lists ~3500 dials that a proxy would track one field at a time.
+   */
+  readonly topics = new SvelteMap<string, Json>()
   /** RTX's view: moving, refining a still, done refining; null until the renderer draws. */
   rtxPhase = $state<RtxPhase | null>(null)
   /** A refining still's samples per pixel and its cap, for the viewport's badge; null until the renderer says. */
@@ -132,13 +137,13 @@ class NativeClient {
     progress: (done, max) => (this.rtxSamples = { done, max }),
     cooking: (left) => (this.rtxTextures = { left, total: Math.max(left, this.rtxTextures?.total ?? 0) }),
     rtx: () => this.drawing,
-    playing: () => !!(this.topics.animation as { playing?: boolean } | undefined)?.playing,
+    playing: () => !!(this.topics.get('animation') as { playing?: boolean } | undefined)?.playing,
     settings: () => app.settings,
   })
 
   /** The protocol the running renderer speaks (its `session` topic), or null until it has said. */
   get protocol(): number | null {
-    const s = this.topics.session as { protocol?: number } | undefined
+    const s = this.topics.get('session') as { protocol?: number } | undefined
     return typeof s?.protocol === 'number' ? s.protocol : null
   }
 
@@ -149,7 +154,7 @@ class NativeClient {
 
   /** What this renderer build can do beyond the protocol (its `session` topic): `dforceGpu`, the GPU cloth solver. */
   get features(): { dforceGpu?: boolean } {
-    const s = this.topics.session as { features?: { dforceGpu?: boolean } } | undefined
+    const s = this.topics.get('session') as { features?: { dforceGpu?: boolean } } | undefined
     return s?.features ?? {}
   }
 
@@ -185,7 +190,7 @@ class NativeClient {
   }
 
   /** The scene's props, in scene order: built once per change of the scene topic, not on every read. */
-  readonly props: PropInfo[] = $derived(propsOf(this.topics.scene))
+  readonly props: PropInfo[] = $derived(propsOf(this.topics.get('scene')))
   #byId = $derived(new Map(this.props.map((p) => [p.id, p])))
 
   prop(id: string | null | undefined): PropInfo | null {
@@ -194,14 +199,14 @@ class NativeClient {
 
   /** The label of a job the renderer is running (a load, a wear, a duplicate), or null. */
   get runningJob(): string | null {
-    const jobs = this.topics.jobs as Record<string, { label?: string; state?: string }> | undefined
+    const jobs = this.topics.get('jobs') as Record<string, { label?: string; state?: string }> | undefined
     for (const j of Object.values(jobs ?? {})) if (j?.state === 'running') return j.label ?? 'Working'
     return null
   }
 
   /** The prop the selection is in ("p:3"), or null. */
   get selectedProp(): string | null {
-    return (this.topics.selection as { prop?: string | null } | undefined)?.prop ?? null
+    return (this.topics.get('selection') as { prop?: string | null } | undefined)?.prop ?? null
   }
 
   /** What the per-prop panels (materials, nodes, export) show: the selected figure or model, else the only one there is. */
@@ -241,12 +246,12 @@ class NativeClient {
 
   /** A topic of a prop ("pose/p:3"): of `id`, or of the figure the panels are for. */
   propTopic<T>(prefix: 'pose/' | 'morphs/' | 'wardrobe/' | 'dforce/' | 'materials/' | 'nodes/', id: string | null = this.figure): T | null {
-    return id ? ((this.topics[prefix + id] as T | undefined) ?? null) : null
+    return id ? ((this.topics.get(prefix + id) as T | undefined) ?? null) : null
   }
 
   /** The camera prop the viewport looks through, or null for the free view. */
   get viewCamera(): string | null {
-    return (this.topics.scene as { view?: string | null } | undefined)?.view ?? null
+    return (this.topics.get('scene') as { view?: string | null } | undefined)?.view ?? null
   }
 
   /** The figure the panels are for can be posed: its pose topic lists bones. */
@@ -261,7 +266,7 @@ class NativeClient {
 
   /** An environment image is decoding in the renderer. */
   get envLoading(): boolean {
-    const l = this.topics.lighting as { env?: { loading?: boolean } } | undefined
+    const l = this.topics.get('lighting') as { env?: { loading?: boolean } } | undefined
     return !!l?.env?.loading
   }
 
@@ -342,7 +347,7 @@ class NativeClient {
     this.events?.close()
     this.events = null
     this.base = this.token = null
-    this.topics = {}
+    this.topics.clear()
     this.lastFigure = this.lastSurfaced = null
     this.checkJobs()
     this.lightingDirty = this.lightingSending = false
@@ -434,7 +439,7 @@ class NativeClient {
   /** The renderer's lighting into the panels: what presets, clamping and failed loads changed. */
   private syncLighting() {
     if (this.lightingSending) return
-    const values = fromTopic(this.topics.lighting, app)
+    const values = fromTopic(this.topics.get('lighting'), app)
     if (values) app.syncLighting(values)
   }
 
@@ -491,7 +496,7 @@ class NativeClient {
         finish()
       }
       const check = () => {
-        const job = (this.topics.jobs as Record<string, { state?: string; error?: string }> | undefined)?.[key]
+        const job = (this.topics.get('jobs') as Record<string, { state?: string; error?: string }> | undefined)?.[key]
         if (job?.state === 'done') settle(() => resolve({ ...(job as Record<string, Json>) }))
         else if (job?.state === 'failed') settle(() => reject(new Error(job.error ?? 'the job failed')))
         else if (!this.base) settle(() => reject(new Error('The renderer is not running')))

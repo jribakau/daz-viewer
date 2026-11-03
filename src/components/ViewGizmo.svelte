@@ -48,7 +48,7 @@
   }
 
   const ends = $derived.by(() => {
-    const cam = native.topics.camera as { position?: V3; target?: V3; up?: V3 } | undefined
+    const cam = native.topics.get('camera') as { position?: V3; target?: V3; up?: V3 } | undefined
     if (!cam?.position || !cam.target) return [] as End[]
     return endsFor(quatFromLookAt(cam.position, cam.target, cam.up ?? [0, 1, 0]))
   })

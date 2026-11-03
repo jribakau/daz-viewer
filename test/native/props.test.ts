@@ -49,45 +49,48 @@ describe('propRows', () => {
 
 describe('applyEvent', () => {
   it('snapshots, patches, drops and resets topics', () => {
-    const topics: Record<string, never> = {}
+    const topics = new Map<string, never>()
     applyEvent(topics, { topic: 'scene', kind: 'snapshot', data: { props: { 'p:1': { name: 'a' } } } })
+    const before = topics.get('scene')
     applyEvent(topics, { topic: 'scene', kind: 'patch', data: { props: { 'p:1': { visible: false } } } })
-    expect(topics.scene).toEqual({ props: { 'p:1': { name: 'a', visible: false } } })
+    expect(topics.get('scene')).toEqual({ props: { 'p:1': { name: 'a', visible: false } } })
+    // a patch makes a new topic and leaves the old one as it was: a reader tells change by identity
+    expect(before).toEqual({ props: { 'p:1': { name: 'a' } } })
     applyEvent(topics, { topic: 'morphs/p:1', kind: 'snapshot', data: { channels: {} } })
     applyEvent(topics, { topic: 'morphs/p:1', kind: 'drop', data: null })
-    expect('morphs/p:1' in topics).toBe(false)
+    expect(topics.has('morphs/p:1')).toBe(false)
     applyEvent(topics, { topic: '', kind: 'reset', data: null })
-    expect(Object.keys(topics)).toEqual([])
+    expect([...topics.keys()]).toEqual([])
   })
 })
 
 describe('topicStream', () => {
   it('keeps every topic through a stream starting over, dropping only those whose snapshot never came', () => {
-    const topics: Record<string, unknown> = { scene: { props: { 'p:1': {} } }, 'pose/p:1': { figure: 'p:1' }, 'pose/p:2': { figure: 'p:2' } }
-    const stream = topicStream(topics as never)
+    const topics = new Map<string, never>(Object.entries({ scene: { props: { 'p:1': {} } }, 'pose/p:1': { figure: 'p:1' }, 'pose/p:2': { figure: 'p:2' } }) as never)
+    const stream = topicStream(topics)
     stream.apply({ topic: '', kind: 'reset', data: null })
     // between the reset and the snapshots the panels still see the scene
-    expect(Object.keys(topics)).toHaveLength(3)
+    expect(topics.size).toBe(3)
     stream.apply({ topic: 'scene', kind: 'snapshot', data: { props: { 'p:1': {} } } })
     stream.apply({ topic: 'pose/p:1', kind: 'snapshot', data: { figure: 'p:1' } })
     // however long the snapshots take, nothing goes before the renderer says they are all there
-    expect(Object.keys(topics)).toHaveLength(3)
+    expect(topics.size).toBe(3)
     stream.apply({ topic: '', kind: 'synced', data: null })
-    expect(Object.keys(topics).sort()).toEqual(['pose/p:1', 'scene'])
+    expect([...topics.keys()].sort()).toEqual(['pose/p:1', 'scene'])
   })
 
   it('does the same for a reconnect, and leaves the topics alone when nothing started over', () => {
-    const topics: Record<string, unknown> = { scene: {}, 'pose/p:2': {} }
-    const stream = topicStream(topics as never)
+    const topics = new Map<string, never>(Object.entries({ scene: {}, 'pose/p:2': {} }) as never)
+    const stream = topicStream(topics)
     stream.apply({ topic: '', kind: 'synced', data: null })
-    expect(Object.keys(topics)).toHaveLength(2)
+    expect(topics.size).toBe(2)
     stream.open()
     stream.apply({ topic: 'scene', kind: 'snapshot', data: {} })
     stream.apply({ topic: '', kind: 'synced', data: null })
-    expect(Object.keys(topics)).toEqual(['scene'])
+    expect([...topics.keys()]).toEqual(['scene'])
     // a later patch is applied as ever, and the marker itself is no topic
     stream.apply({ topic: 'selection', kind: 'patch', data: { id: 'p:1' } })
-    expect(topics).toEqual({ scene: {}, selection: { id: 'p:1' } })
+    expect(Object.fromEntries(topics)).toEqual({ scene: {}, selection: { id: 'p:1' } })
   })
 })
 

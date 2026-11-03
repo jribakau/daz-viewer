@@ -158,12 +158,11 @@ export function mergePatch(target: Json, patch: Json): Json {
   return out
 }
 
-/** One event from the renderer's stream on the topics it keeps. */
-export function applyEvent(topics: Record<string, Json>, e: TopicEvent) {
-  if (e.kind === 'reset') {
-    for (const k of Object.keys(topics)) delete topics[k]
-  } else if (e.kind === 'drop') delete topics[e.topic]
-  else if (e.kind !== 'synced') topics[e.topic] = e.kind === 'snapshot' ? e.data : mergePatch(topics[e.topic] ?? null, e.data)
+/** One event from the renderer's stream on the topics it keeps. A topic is replaced, never changed in place. */
+export function applyEvent(topics: Map<string, Json>, e: TopicEvent) {
+  if (e.kind === 'reset') topics.clear()
+  else if (e.kind === 'drop') topics.delete(e.topic)
+  else if (e.kind !== 'synced') topics.set(e.topic, e.kind === 'snapshot' ? e.data : mergePatch(topics.get(e.topic) ?? null, e.data))
 }
 
 /**
@@ -173,18 +172,18 @@ export function applyEvent(topics: Record<string, Json>, e: TopicEvent) {
  * first, the panels would see an empty scene in between, and the sidebar leave a tab that has
  * nothing for a moment.
  */
-export function topicStream(topics: Record<string, Json>) {
+export function topicStream(topics: Map<string, Json>) {
   let stale: Set<string> | null = null
   return {
     /** The stream (re)connected: every live topic's snapshot comes again. */
     open() {
-      stale = new Set(Object.keys(topics))
+      stale = new Set(topics.keys())
     },
     /** One event on the topics. */
     apply(e: TopicEvent) {
       if (e.kind === 'reset') return this.open()
       if (e.kind === 'synced') {
-        for (const k of stale ?? []) delete topics[k]
+        for (const k of stale ?? []) topics.delete(k)
         stale = null
         return
       }

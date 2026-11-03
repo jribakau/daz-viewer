@@ -17,7 +17,7 @@
     speed?: number
     loop?: boolean
   }
-  const anim = $derived((native.topics.animation as Anim | undefined) ?? {})
+  const anim = $derived((native.topics.get('animation') as Anim | undefined) ?? {})
   const clips = $derived(
     Object.entries(anim.clips ?? {})
       .map(([id, c]) => ({ id: Number(id), ...c }))

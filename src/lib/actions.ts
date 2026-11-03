@@ -483,9 +483,9 @@ export async function exportSequence(
   const base = `${exportBaseName()}-${opts.kind}-${timestamp()}`
   const status = () => native.cmd<RtxStatus>('render.status')
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
-  const cam = native.topics.camera as { position?: V3; target?: V3; up?: V3 } | undefined
+  const cam = native.topics.get('camera') as { position?: V3; target?: V3; up?: V3 } | undefined
   const view: View = { position: cam?.position ?? [0, 1, 3], target: cam?.target ?? [0, 1, 0], up: cam?.up ?? [0, 1, 0] }
-  const anim = native.topics.animation as (ClipsTopic<{ duration: number }> & { time?: number; playing?: boolean }) | undefined
+  const anim = native.topics.get('animation') as (ClipsTopic<{ duration: number }> & { time?: number; playing?: boolean }) | undefined
   const clip = currentClip(anim)
   const views = opts.kind === 'turntable' ? turntableViews(view, opts.frames) : []
   const times = opts.kind === 'clip' ? clipTimes(clip?.duration ?? 0, opts.fps) : []
