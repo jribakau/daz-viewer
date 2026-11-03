@@ -191,7 +191,9 @@ async fn start_once(app: &AppHandle, native: &Native, width: u32, height: u32, f
     let shared = Arc::clone(&native.0);
     let waited = tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
         let agent = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(1)).build();
-        let deadline = Instant::now() + Duration::from_secs(120);
+        // A validated run (FV_VVL in the environment) instruments every shader: its pipelines take minutes
+        let validated = std::env::var_os("FV_VVL").is_some_and(|v| !v.is_empty() && v != "0");
+        let deadline = Instant::now() + Duration::from_secs(if validated { 900 } else { 120 });
         loop {
             if get(&agent, port, &token, "/stats").is_ok() {
                 return Ok(());

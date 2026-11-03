@@ -90,7 +90,12 @@ library on the development machine.
   pages the driver took back under that over-commitment. (4) The trail now journals images too
   (nvvk `imageHook`: an image's memory address read through a buffer bound over it; none for memory
   dedicated to the image), so the next fault says "in the image 'X' (..., in system memory), made in
-  frame F, there still" or "destroyed in frame M", which tells the two apart. *Next:* if live, keep
+  frame F, there still" or "destroyed in frame M", which tells the two apart. The validated run
+  first failed to start: under GPU-assisted validation each ray-tracing pipeline takes about two
+  minutes to build, the app gave the renderer up after two and ended it, and the log it had
+  buffered went with it; the app now waits fifteen minutes when `FV_VVL` is set and the renderer's
+  log is unbuffered. Plain validation (`FV_VVL=1`) found the HDR upload's staging block one row
+  short of the alias table (a 12 KB over-read, fixed). *Next:* if live, keep
   the process under the budget (count what is retiring and staged as used, throttle decodes); if
   destroyed, the reference refactor (slots, TLAS rows and draw rows hold counted references, destroy
   is the last release; one replace operation for lower, raise, move and bring back). Left: a
