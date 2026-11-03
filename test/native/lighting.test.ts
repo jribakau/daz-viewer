@@ -205,8 +205,8 @@ describe("the sun's size", () => {
   it('is the light seen 0.15° wide a unit, up to a 30° softbox', () => {
     expect(sunWidth(SOFTNESS_MAX)).toBeCloseTo(30, 9)
     expect(widthSoftness(sunWidth(7.3))).toBeCloseTo(7.3, 9)
-    // the default is the real sun, half a degree across
-    expect(sunWidth(defaultLighting.sunShadowSoftness)).toBeCloseTo(0.525, 9)
+    // the default is a studio key, a softbox 20° across
+    expect(sunWidth(defaultLighting.sunShadowSoftness)).toBeCloseTo(20, 9)
   })
 
   it('runs its slider on the square root, the real sun a seventh of the way along', () => {

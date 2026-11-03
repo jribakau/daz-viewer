@@ -101,9 +101,9 @@ describe('lighting presets', () => {
     expect(new Set(LIGHTING_PRESETS.map((p) => p.id)).size).toBe(LIGHTING_PRESETS.length)
   })
 
-  it('light a portrait with a key as wide as a softbox, the checks with a hard one', () => {
+  it('light the studio and a portrait with a key as wide as a softbox, the checks with a hard one', () => {
     const at = (id: string) => LIGHTING_PRESETS.find((p) => p.id === id)!.lighting
-    for (const id of ['rembrandt', 'loop', 'split', 'butterfly']) expect(sunWidth(at(id).sunShadowSoftness), id).toBeGreaterThanOrEqual(10)
+    for (const id of ['studio', 'rembrandt', 'loop', 'split', 'butterfly']) expect(sunWidth(at(id).sunShadowSoftness), id).toBeGreaterThanOrEqual(10)
     for (const id of ['key', 'rim']) expect(sunWidth(at(id).sunShadowSoftness), id).toBeLessThan(1)
   })
 

@@ -47,8 +47,9 @@ export const defaultLighting: LightingState = {
   sunAzimuth: 35,
   sunElevation: 50,
   sunColor: '#fff4e6',
-  // 0.525°, the real sun's width (lighting.ts sunWidth)
-  sunShadowSoftness: 3.5,
+  // 20°, a softbox at arm's length, as the portrait presets' key (lighting.ts sunWidth); the
+  // physical sky sets its own sun's size
+  sunShadowSoftness: 20 / 0.15,
   sunTime: null,
   sunSeason: 'summer',
   exposureFollowsSun: true,

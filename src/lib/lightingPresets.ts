@@ -135,7 +135,7 @@ export const LIGHTING_PRESETS: LightingPreset[] = [
     id: 'studio',
     label: 'Studio',
     group: 'Studio',
-    title: "The app's default: the built-in studio and a warm sun from the front right",
+    title: "The app's default: the built-in studio and a softbox key from the front right",
     lighting: { ...base },
   },
   {
