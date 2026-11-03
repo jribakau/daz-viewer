@@ -24,7 +24,7 @@ export const TABS: readonly TabDef[] = [
   { id: 'clothes', label: 'Wardrobe', icon: 'shirt', title: 'What the figure has on: hair, clothing and props, their colours, fit, surfaces and maps' },
   { id: 'morphs', label: 'Morphs', icon: 'sliders', title: "The figure's shape dials" },
   { id: 'pose', label: 'Pose', icon: 'pose', title: 'Bone by bone, and pose presets' },
-  { id: 'animation', label: 'Anim', icon: 'film', title: "The scene's animation clips" },
+  { id: 'animation', label: 'Anim', icon: 'film', title: "The scene's animation: a model's clips, or a DAZ animation played on a figure" },
   { id: 'lighting', label: 'Light', icon: 'sun', title: 'What lights the scene: presets, the environment, the sun, the background and ground', world: true },
   { id: 'view', label: 'Camera', icon: 'camera', title: 'The camera you look through: its lens, exposure and colour', world: true },
   { id: 'render', label: 'Render', icon: 'sparkles', title: 'RTX quality, detail, GPU memory', world: true },
@@ -32,7 +32,7 @@ export const TABS: readonly TabDef[] = [
 
 export const isTab = (id: unknown): id is Tab => TABS.some((t) => t.id === id)
 
-/** Clips in the scene (an imported glTF's). */
+/** Clips in the scene: an imported glTF's, and DAZ animations opened onto figures. */
 export function clipCount(): number {
   return Object.keys((native.topics.get('animation') as { clips?: object } | undefined)?.clips ?? {}).length
 }
@@ -48,10 +48,10 @@ export function morphCount(): number {
   return channels ? Object.values(channels).filter((c) => !c.helper).length : 0
 }
 
-/** Whether a tab is offered now: Pose for a posable figure, Anim with clips, the Wardrobe with a figure in the scene. */
+/** Whether a tab is offered now: Pose for a posable figure, Anim with clips or a figure to animate, the Wardrobe with a figure in the scene. */
 export function tabAvailable(id: Tab): boolean {
   if (id === 'pose') return native.anyPosable
-  if (id === 'animation') return clipCount() > 0
+  if (id === 'animation') return clipCount() > 0 || native.anyPosable
   if (id === 'clothes') return native.props.some((p) => p.kind === 'figure')
   return true
 }

@@ -1,8 +1,12 @@
 <script lang="ts">
-  // The clips of the glTF and GLB models in the scene (the "animation" topic), each with the prop it
-  // moves, and playback of them: one clip plays at a time.
+  // The clips in the scene (the "animation" topic), each with the prop it moves, and playback of them:
+  // one clip plays at a time. A glTF or GLB model brings its own; a DAZ animation (a pose file with keys
+  // over time) is opened onto a figure, from the Library or with Import, and can be removed again.
+  import { open } from '@tauri-apps/plugin-dialog'
   import { native } from '../lib/state/native.svelte'
   import { app } from '../lib/state/app.svelte'
+  import { inTauri } from '../lib/ipc'
+  import { loadPath } from '../lib/actions'
   import Slider from './Slider.svelte'
   import { frameBatch } from '../lib/frameBatch'
   import Section from './ui/Section.svelte'
@@ -10,7 +14,7 @@
   import Icon from './ui/Icon.svelte'
 
   interface Anim {
-    clips?: Record<string, { name: string; duration: number; order: number; prop?: string | null }>
+    clips?: Record<string, { name: string; duration: number; order: number; prop?: string | null; kind?: 'clip' | 'figure' }>
     current?: number | null
     playing?: boolean
     time?: number
@@ -33,20 +37,47 @@
     return Promise.all([...latest].map(([cmd, args]) => send(cmd, args)))
   })
   $effect(() => () => sliding.flush())
+
+  // a DAZ animation onto the figure the panels are for, playing once it's in
+  const canImport = $derived(inTauri && native.anyPosable)
+  async function importAnimation() {
+    const root = app.settings.dazLibraryRoot
+    const path = await open({
+      title: 'Import a DAZ animation',
+      defaultPath: root ? `${root}/People` : undefined,
+      filters: [{ name: 'DAZ pose file with keys', extensions: ['duf'] }],
+    })
+    if (typeof path === 'string') await loadPath(path, { asAnimation: true })
+  }
 </script>
 
+{#snippet importButton()}
+  {#if canImport}
+    <button class="ghost" onclick={importAnimation} title="Play a DAZ animation (a .duf pose file with keys over time) on the selected figure"><Icon name="folder" size={13} />Import…</button>
+  {/if}
+{/snippet}
+
 {#if !clips.length}
-  <div class="empty">Nothing in the scene has animations.</div>
+  <div class="empty">
+    Nothing in the scene has animations.
+    {#if canImport}
+      <br /><span class="muted">Import a DAZ animation onto the figure, or open one from the Library's Poses with the figure selected.</span>
+      <button class="primary import" onclick={importAnimation}><Icon name="folder" size={13} />Import animation…</button>
+    {/if}
+  </div>
 {:else}
-  <Section title="Clips" id="anim.clips" count={clips.length}>
+  <Section title="Clips" id="anim.clips" count={clips.length} actions={importButton}>
     <ul>
       {#each clips as c (c.id)}
         <li>
-          <button class:on={anim.current === c.id} aria-pressed={anim.current === c.id} onclick={() => send('select', { clip: c.id, play: true })}>
+          <button class="pick" class:on={anim.current === c.id} aria-pressed={anim.current === c.id} onclick={() => send('select', { clip: c.id, play: true })}>
             <Icon name={anim.current === c.id && anim.playing ? 'pause' : 'play'} size={12} />
             <span class="clip">{c.name}{#if owners && c.prop}<small class="muted"> · {native.prop(c.prop)?.name ?? ''}</small>{/if}</span>
             <span class="len muted">{c.duration.toFixed(2)} s</span>
           </button>
+          {#if c.kind === 'figure'}
+            <button class="ghost icon remove" onclick={() => send('remove', { clip: c.id })} title="Take this animation off the figure, back to the pose it had before" aria-label="Remove {c.name}"><Icon name="close" size={12} /></button>
+          {/if}
         </li>
       {/each}
     </ul>
@@ -56,14 +87,14 @@
       <button class="play" class:primary={!anim.playing} onclick={() => send(anim.playing ? 'pause' : 'play')} aria-label={anim.playing ? 'Pause' : 'Play'}>
         <Icon name={anim.playing ? 'pause' : 'play'} size={14} />{anim.playing ? 'Pause' : 'Play'}
       </button>
-      <button onclick={() => send('stop')} title="Stop, back to the rest pose"><Icon name="stop" size={13} />Rest pose</button>
+      <button onclick={() => send('stop')} title={clip?.kind === 'figure' ? 'Stop, back to the pose the figure had before the animation' : 'Stop, back to the rest pose'}><Icon name="stop" size={13} />Rest pose</button>
     </div>
     {#if clip}
       <Slider label="Time" value={anim.time ?? 0} max={clip.duration} step={0.001} unit=" s" reset={0} oninput={(v) => sliding.push('seek', { time: v })} />
     {/if}
     <Slider label="Speed" value={anim.speed ?? 1} min={0.1} max={2} step={0.05} unit="×" reset={1} oninput={(v) => sliding.push('speed', { speed: v })} />
     <Switch label="Loop" checked={anim.loop ?? true} onchange={(on) => send('loop', { loop: on })} />
-    <p class="hint">Pause on a frame, then switch to RTX to render that pose.</p>
+    <p class="hint">Pause on a frame and the view refines it to a still.</p>
   </Section>
 {/if}
 
@@ -76,8 +107,14 @@
     gap: 1px;
   }
 
-  li button {
-    width: 100%;
+  li {
+    display: flex;
+    align-items: center;
+  }
+
+  li button.pick {
+    flex: 1;
+    min-width: 0;
     display: flex;
     align-items: center;
     gap: 8px;
@@ -88,18 +125,18 @@
     color: var(--muted);
   }
 
-  li button:hover:not(:disabled) {
+  li button.pick:hover:not(:disabled) {
     background: var(--panel-2);
     border-color: transparent;
     color: var(--text);
   }
 
-  li button.on {
+  li button.pick.on {
     background: var(--accent-soft);
     color: var(--text);
   }
 
-  li button.on :global(.icon) {
+  li button.pick.on :global(.icon) {
     color: var(--accent);
   }
 
@@ -125,5 +162,9 @@
 
   .play {
     min-width: 92px;
+  }
+
+  .empty .import {
+    margin-top: 10px;
   }
 </style>

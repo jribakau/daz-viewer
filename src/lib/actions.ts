@@ -150,6 +150,8 @@ export interface OpenOptions {
   asProp?: boolean
   /** Material presets a 3Delight-era wearable may take as it goes on: the renderer picks the installed Iray one that keeps its look (irayCandidates). */
   iray?: string[]
+  /** Play a DAZ pose file's keys on the figure, as an animation, instead of applying its pose. */
+  asAnimation?: boolean
 }
 
 /** Whether the figure wears the item at `rel`: its worn item's id ("i:3"), or null. A second click on it takes it off, as in DAZ Studio. */
@@ -176,14 +178,15 @@ async function nativeLoad(args: { path: string } | { rel: string }, opts: OpenOp
     if (!native.base) throw new Error('The renderer is not running')
     const where = 'path' in args ? args.path : args.rel
     const figure = native.figure
-    if (/\.duf$/i.test(where) && !opts.asProp) {
+    if (/\.duf$/i.test(where) && !opts.asProp && !opts.asAnimation) {
       const worn = wornItemFor(figure, 'rel' in args ? args.rel : where)
       if (worn) {
         await native.cmd('wardrobe.remove', { prop: figure, item: worn })
         return
       }
     }
-    await native.cmd('load', { ...args, ...(figure ? { prop: figure } : {}), ...(opts.asProp ? { as: 'prop' } : {}), ...(opts.iray?.length && !opts.asProp ? { iray: opts.iray } : {}) })
+    const as = opts.asProp ? 'prop' : opts.asAnimation ? 'animation' : undefined
+    await native.cmd('load', { ...args, ...(figure ? { prop: figure } : {}), ...(as ? { as } : {}), ...(opts.iray?.length && !opts.asProp ? { iray: opts.iray } : {}) })
   } catch (e) {
     app.notify(String((e as Error).message ?? e), 'error')
   }
