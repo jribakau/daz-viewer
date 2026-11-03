@@ -37,13 +37,22 @@ Effort: **S** = hours, **M** = a day or two, **L** = multi-day.
 Left by the cutover and its 2026-10-24 review. None of the host code has run against a real DAZ
 library on the development machine.
 
-- **A lost device with GPU memory full** — 2026-11-03, in the app: about 4 s after textures were
-  lowered to fit, with frames of 2.6 and 4.3 s before it, the GPU stopped responding. Not yet
-  reproduced on the harness, cause unknown (paging under over-commit while old and new images are both
-  alive, an AS build or compaction under pressure, or a fault). The renderer now leaves a trail for it
-  in `native.log` (`[gpu]` lines, `src/gpu_crash_trail.cpp`): the queue's last NVIDIA checkpoints (each
-  profiler section's start and end), `VK_EXT_device_fault`'s report, the last 120 frames' memory and
-  syncs, and every frame over a second as it happens. The next one says where it was.
+- **A lost device with GPU memory full: a read of destroyed memory** — 2026-11-03, in the app, twice.
+  The renderer leaves a trail in `native.log` (`[gpu]` lines, `src/gpu_crash_trail.cpp`). The second
+  crash's: the path tracer (RTX) read an address with nothing there (`0x15aa355000`, three shader
+  instruction pointers), in frame 1404-1406. That was some 17 frames after an item settled and six
+  BLASes were compacted (frames 1380-1387; the remake memory went 246 → 28 MB), and the frames
+  between changed nothing; the last thing recorded was a "what first hits want back makes room"
+  lowering of 19 textures. With 530 MB of the scene in system memory and being brought back. So it
+  is a pointer to memory destroyed too soon, harmless while its VMA block stayed and a fault once it
+  went, not memory running out. Read and found sound: compaction (copy, swap, TLAS in the same sync),
+  `settle()` (the drawer's rows read its outputs, the motion rows rewritten next sync), the texture
+  copies, every `Residency::retire*`. Not reproduced on the harness: `memoryFillMB` makes the driver
+  page and `sceneBudgetMB` makes the scene give way before anything spills. The trail now names the
+  buffer a fault's address was in (a journal of every buffer by GPU address, the frames made and
+  destroyed) and each checkpoint's frame: the next crash says which. Also seen: `headlessRun` runs
+  `onUpdate` before the frame wait, so what an update hands `submitResourceFree` is freed once frame
+  i−N is done, though i−1 may still be running; nothing retired from an update near this crash.
 
 - **`FvMaterialsBake.ADragMakesTheFirstAndTheLastNotEveryStep` is flaky** — seen once, 2026-10-31,
   in a full run (2 cooks where it expects 3). It passed 8 of 8 alone and in the full rerun. The test
