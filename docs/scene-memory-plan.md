@@ -48,6 +48,13 @@ hair was 1424 MiB of them. The record's UVs and triangles copied the mesh's (181
 nothing once fed (290); both went (improvements.md, *A worn strand hair holds a third less system memory*), leaving 951 MiB: what the GPU makes it from
 and wakes it with (stencils 173, render triangles 109, normal tables 145, offsets 109, the drawn-to-refined map 36), its drawn triangles, polygons and
 UVs once (218), and its cage, skin, binding and the body's shapes projected onto it (about 140).
+2026-11-03, an address-space walk of the renderer (every region and resident page, by owner; once start-up has settled, as below):
+besides the scene, the upload staging ring held 512 MB and Slang's compiler 161 for nothing; both went (improvements.md, *The renderer's
+own system memory*), the ring now 128 MB at most at rest. The NVIDIA driver's own heap is about 300 MB. And for about 30 s after every
+start the driver recompiles the RTX path tracer on a thread of its own, one core busy, though our pipeline came from the cache in under
+20 ms; its compiler's arena swings up to 840 MB and keeps its last peak until a later compile. Not our pipeline cache, the driver's
+cache folder, the scene or a deferred operation; nothing of ours to change. A reading of the renderer's memory in that first half
+minute counts the arena: compare them 40 s or more after a start.
 
 **Building a mesh is cheap:** that hair's `mesh::build` takes 783 ms and widening it 131. Its streams are 1163 MB, a third of that with zlib at level 1
 (UVs, material ids and most indices next to nothing, positions and normals about 0.9). See "Not doing" on what that decided.
