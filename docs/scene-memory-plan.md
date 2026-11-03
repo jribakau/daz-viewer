@@ -55,6 +55,11 @@ start the driver recompiles the RTX path tracer on a thread of its own, one core
 20 ms; its compiler's arena swings up to 840 MB and keeps its last peak until a later compile. Not our pipeline cache, the driver's
 cache folder, the scene or a deferred operation; nothing of ours to change. A reading of the renderer's memory in that first half
 minute counts the arena: compare them 40 s or more after a start.
+2026-11-03, a scene restored at once (two dressed figures, a car, a casino strip; textures up to 8192) ran the 31.6 GB out: one sync
+decoded and staged every texture, 9.8 GB of staging beside the decoded texels, peak RSS 17.8 GB on the harness and 20 GB in the app,
+and the renderer exited when an append failed. A sync now takes 512 MB of textures (`ResidencyOptions::decodeBatchBytes`), and an
+append that fails leaves that texture on the default image: the same scene peaked at 7.4 GB with every texture in within 15 s
+(improvements.md, *Textures 512 MB a sync*).
 
 **Building a mesh is cheap:** that hair's `mesh::build` takes 783 ms and widening it 131. Its streams are 1163 MB, a third of that with zlib at level 1
 (UVs, material ids and most indices next to nothing, positions and normals about 0.9). See "Not doing" on what that decided.
