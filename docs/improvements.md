@@ -171,17 +171,33 @@ first trial after a long still 260 ms (see the entry below).
   BLAS after N refits (`blasRefitsBeforeRebuild`, renderer 8c528c3), off by default: a 45° bone
   drag measured nothing to win (retained-scene-plan.md, P7). Measure a pose far from the load pose
   before turning it on.
-- **A dial step's remaining cost is the body's deltas and the host's copies** — S–M. *Measured
-  2026-10-25* (phase 6, Mirel dressed, scene camera, a full-body dial at 60 Hz): `setMany` 11 ms a
-  step, of which the body mesh's deltas 8 ms (its targets are each under the 16384-vertex parallel
-  threshold, so they add serially) and its full weld 3 ms; the formula graph 1 ms; `applyMesh`
-  5–6 ms a frame, the copy of every changed mesh's positions and normals into the upload (13 meshes,
-  1.7 M vertices). Lower the deltas threshold or add several small targets' deltas side by side (they
-  may share vertices, so per-vertex ownership or a merge is needed), and hand `applyMesh` a span the
-  renderer copies on its own thread. *Measured before GPU figures:* since F5 (renderer 2fc1e31) a
-  refined mesh's dial adds only its cage's deltas and feeds the cage (`applyMesh` →
-  `syncCages`), with no drawn deltas and no weld; the deltas threshold and the weld matter only for
-  meshes the GPU doesn't refine. Measure again with `[fv-time] dial:` before acting.
+- **A dial step's remaining cost: the formula graph, the host's copies and the morph topic** — S–M.
+  *Measured 2026-11-03* (harness `--drags`, Mirel dressed, the dial `Amala_body_bs_body`, run
+  `output/baseline/20261103-130144-cpu-drag-frames`, the `[fv-time] drag frames:` line): a drag
+  frame's application-thread work is about 9 ms of its 19 ms loop. The host update is 7.2 ms:
+  `setMany` 4.0 (the formula graph's `driver.run` 3.8, of which applying the weights 1.6, the rig
+  0.9 and walking the graph's outputs 0.8), `applyMesh` 2.0 (13 meshes, 490k vertices, all whole),
+  the morph topic's patch 1.0 (`publishMorphs` walks every channel) and the pump 0.3. The renderer's
+  recording is 1.8 (its vertex sync 0.9). The GPU had not finished the frame before at any of about
+  430 submits, so on this view the CPU costs no frame rate. It would below a GPU frame of about
+  10 ms (a lighter figure, a smaller view), and under native presentation the CPU's 9 ms counts
+  toward fitting a refresh (`present_pacing.hpp`), so a lighter frame drops to the late wait sooner.
+  Fixes, largest first: an active set for the driver to walk instead of every channel
+  (vertical-inspection L40); `applyMesh` handing a span the renderer copies on its own thread; the
+  patch built from the channels whose weights changed. The 2026-10-25 figures (`setMany` 11 ms,
+  `applyMesh` 5–6 ms) were before refined meshes fed only their cages (renderer 2fc1e31).
+- **A dial's first drag resends the whole dial list three times** — S–M. *Measured 2026-11-03*
+  (same run, and `20261103-130541-cpu-drag-list` with timers inside the resend): the first drag of
+  that dial held the application thread about 190 ms over its first four frames. The formula
+  graph brought in its correctives as hidden lazy channels (10 → 113 hidden), each join or load moves
+  `MorphSet::listVersion`, and `publishMorphs` sent the `morphs/<figure>` snapshot of 3469 visible
+  dials three times, 44–57 ms each, around a 27 ms pump reading their 9 MB. One resend is ~52 ms:
+  `itemsMoving` 19.6 (`meshesOf` builds a `std::set` for each dial, worn item and driven morph), the
+  JSON 18, and the snapshot's send 14.6; the webview then parses it and rebuilds the panel
+  (unmeasured). The figure's load resends it about nine times, 21–38 ms each (~270 ms of the
+  application thread). Fixes (vertical-inspection L39, L40): move the published list only for
+  visible channels, with the items of the dials whose drives changed sent as a patch; work out the
+  items from a worn item → dials map made once per list; at most one resend while a drag lasts.
 - **Every texture staged at once on load** — M. `VulkanGpuBackend::createImages` stages every image
   of a sync into the frame's one command buffer; submit in batches of a few hundred MB. It matters
   most on a cold cache, where the fallbacks go in uncompressed until their cooks land. The decode itself has left the render
