@@ -37,7 +37,7 @@ Effort: **S** = hours, **M** = a day or two, **L** = multi-day.
 Left by the cutover and its 2026-10-24 review. None of the host code has run against a real DAZ
 library on the development machine.
 
-- **A lost device with GPU memory full: a read of destroyed memory** — 2026-11-03, in the app, three times.
+- **A lost device with GPU memory full: a read of destroyed memory** — 2026-11-03, in the app, four times.
   The renderer leaves a trail in `native.log` (`[gpu]` lines, `src/gpu_crash_trail.cpp`). The second
   crash's: the path tracer (RTX) read an address with nothing there (`0x15aa355000`, three shader
   instruction pointers), in frame 1404-1406. That was some 17 frames after an item settled and six
@@ -57,11 +57,20 @@ library on the development machine.
   compactions) left one. *Fixed by its lifetime* (renderer 571391f): a BLAS goes only once no frame
   can trace a TLAS that points at it, else it is held for a TLAS build and logged once ("[gpu] A BLAS
   ... let go of in frame N (why) is still in the TLAS ..."): that line names the site to fix.
-  Awaiting the user's run. Left: a build-scratch failure destroys a settled mesh's new BVH with the
-  old one already retired, so it draws nothing until built again (masked, no fault). Also seen:
-  `headlessRun` runs `onUpdate` before the frame wait, so what an update hands `submitResourceFree`
-  is freed once frame i−N is done, though i−1 may still be running; nothing retired from an update
-  near these crashes.
+  The fourth crash, with that fix in, was the other hazard noted beside it: frame 5007's path trace
+  read an address no buffer had held since a staging block in frame 4196, so an image, and the last
+  thing recorded was frame 5008's sync moving textures. The application's loop (`headlessRun` and
+  `run()` alike) runs `onUpdate` before its frame wait, and the wait is for the frame that last used
+  the ring slot, N back; a free handed `submitResourceFree` from the update went into that slot's
+  queue and ran in the same iteration, with frame i−1 still tracing the image it destroyed. Freed
+  memory stays readable until the driver takes the pages back, so a card with room never showed it.
+  *Fixed in the ring* (nvpro_core2 `nvapp/resource_free_ring.hpp`): a closure joins the queue of the
+  frame submitted last, or being recorded, and runs when the loop has waited for that frame, so
+  every frame that could read what it frees has completed. gtest `ResourceFreeRing.*` runs the loop
+  in that order. The HDR environment's upload also made and destroyed a 1 GiB staging block for
+  every load, 2K or not; it is the image's size now. Awaiting the user's run. Left: a build-scratch
+  failure destroys a settled mesh's new BVH with the old one already retired, so it draws nothing
+  until built again (masked, no fault).
 
 - **`FvMaterialsBake.ADragMakesTheFirstAndTheLastNotEveryStep` is flaky** — seen once, 2026-10-31,
   in a full run (2 cooks where it expects 3). It passed 8 of 8 alone and in the full rerun. The test
