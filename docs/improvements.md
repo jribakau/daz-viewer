@@ -82,11 +82,20 @@ library on the development machine.
   closure was queued in, not the previous one, since an update's copy is recorded into that frame
   and reads the image it replaces (`ResourceFreeRing::frameAdvanced`); (3) `FV_VVL=gpuav` in the
   app's environment runs the renderer under GPU-assisted validation, which reports a read through
-  a descriptor naming nothing, with binding and index, in `native.log` as it happens. *Next:* the
-  reference refactor (slots, TLAS rows and draw rows hold counted references, destroy is the last
-  release; one replace operation for lower, raise, move and bring back), and journaling images in
-  the trail. Left: a build-scratch failure destroys a settled mesh's new BVH with the old one already
-  retired, so it draws nothing until built again (masked, no fault).
+  a descriptor naming nothing, with binding and index, in `native.log` as it happens.
+  The sixth crash, with (1) and (2) in: during a load, frame 412's path trace read an image again,
+  no slot was found on a destroyed image, and the process stood 1.9 GB over the driver's budget
+  (GPU 16557 of 14676 MB, 780 MB of the scene in system memory, 1.6-2.6 GB retiring) with textures
+  moving every frame. So either a stale reference outside the texture array, or a live image whose
+  pages the driver took back under that over-commitment. (4) The trail now journals images too
+  (nvvk `imageHook`: an image's memory address read through a buffer bound over it; none for memory
+  dedicated to the image), so the next fault says "in the image 'X' (..., in system memory), made in
+  frame F, there still" or "destroyed in frame M", which tells the two apart. *Next:* if live, keep
+  the process under the budget (count what is retiring and staged as used, throttle decodes); if
+  destroyed, the reference refactor (slots, TLAS rows and draw rows hold counted references, destroy
+  is the last release; one replace operation for lower, raise, move and bring back). Left: a
+  build-scratch failure destroys a settled mesh's new BVH with the old one already retired, so it
+  draws nothing until built again (masked, no fault).
 
 - **`FvMaterialsBake.ADragMakesTheFirstAndTheLastNotEveryStep` is flaky** — seen once, 2026-10-31,
   in a full run (2 cooks where it expects 3). It passed 8 of 8 alone and in the full rerun. The test
