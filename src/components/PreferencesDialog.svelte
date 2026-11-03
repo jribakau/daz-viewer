@@ -143,7 +143,7 @@
         <Section title="Shader cache">
           <div
             class="cache"
-            title="Shaders compiled for your GPU and driver, kept so RTX starts without compiling them again. Clearing also empties the graphics driver's own shader cache, which stops keeping new shaders once full, and restarts the renderer, which rebuilds them; that takes a few seconds once."
+            title="Shaders compiled for your GPU and driver, the driver's own among them, kept so RTX starts without compiling them again. The renderer empties the driver's when it fills. Clearing restarts the renderer, which builds them again: about half a minute once."
           >
             <span>RTX shaders <b>{gb(shaderCache.bytes)}</b></span>
             {#if shaderCache.files}<button class="ghost" onclick={clearShaders} disabled={clearingShaders} title="Restarts the renderer">{clearingShaders ? 'Clearing…' : 'Clear'}</button>{/if}
