@@ -68,9 +68,25 @@ library on the development machine.
   frame submitted last, or being recorded, and runs when the loop has waited for that frame, so
   every frame that could read what it frees has completed. gtest `ResourceFreeRing.*` runs the loop
   in that order. The HDR environment's upload also made and destroyed a 1 GiB staging block for
-  every load, 2K or not; it is the image's size now. Awaiting the user's run. Left: a build-scratch
-  failure destroys a settled mesh's new BVH with the old one already retired, so it draws nothing
-  until built again (masked, no fault).
+  every load, 2K or not; it is the image's size now.
+  The fifth crash, with that in: frame 1049's path trace read an image again, 49 frames after the
+  last texture change and with no sync between, so a stale reference, not a free racing a frame.
+  Both the fourth and the fifth came seconds after a viewport resize (the DLSS-RR size line) with
+  memory full, and both fault addresses lay where host-memory staging blocks had been: the
+  allocations a resize makes under pressure are likely what takes the pages back, and what was read
+  may be an image spilled to system memory. The regroup, agreed with the user: enforce the invariant
+  rather than fix sites. *Done so far:* (1) the backend keeps what each texture slot shows and, at
+  `destroyImage`, logs any slot still on the image by texture name and points it at the missing
+  image (renderer e74a66c; the fake records it as an error and none of 1020 tests trips it, so the
+  path is one the fake doesn't reach); (2) the ring now waits for the frame of the iteration a
+  closure was queued in, not the previous one, since an update's copy is recorded into that frame
+  and reads the image it replaces (`ResourceFreeRing::frameAdvanced`); (3) `FV_VVL=gpuav` in the
+  app's environment runs the renderer under GPU-assisted validation, which reports a read through
+  a descriptor naming nothing, with binding and index, in `native.log` as it happens. *Next:* the
+  reference refactor (slots, TLAS rows and draw rows hold counted references, destroy is the last
+  release; one replace operation for lower, raise, move and bring back), and journaling images in
+  the trail. Left: a build-scratch failure destroys a settled mesh's new BVH with the old one already
+  retired, so it draws nothing until built again (masked, no fault).
 
 - **`FvMaterialsBake.ADragMakesTheFirstAndTheLastNotEveryStep` is flaky** — seen once, 2026-10-31,
   in a full run (2 cooks where it expects 3). It passed 8 of 8 alone and in the full rerun. The test
