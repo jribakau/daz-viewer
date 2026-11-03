@@ -37,7 +37,7 @@ Effort: **S** = hours, **M** = a day or two, **L** = multi-day.
 Left by the cutover and its 2026-10-24 review. None of the host code has run against a real DAZ
 library on the development machine.
 
-- **A lost device with GPU memory full: a read of destroyed memory** — 2026-11-03, in the app, twice.
+- **A lost device with GPU memory full: a read of destroyed memory** — 2026-11-03, in the app, three times.
   The renderer leaves a trail in `native.log` (`[gpu]` lines, `src/gpu_crash_trail.cpp`). The second
   crash's: the path tracer (RTX) read an address with nothing there (`0x15aa355000`, three shader
   instruction pointers), in frame 1404-1406. That was some 17 frames after an item settled and six
@@ -50,9 +50,18 @@ library on the development machine.
   copies, every `Residency::retire*`. Not reproduced on the harness: `memoryFillMB` makes the driver
   page and `sceneBudgetMB` makes the scene give way before anything spills. The trail now names the
   buffer a fault's address was in (a journal of every buffer by GPU address, the frames made and
-  destroyed) and each checkpoint's frame: the next crash says which. Also seen: `headlessRun` runs
-  `onUpdate` before the frame wait, so what an update hands `submitResourceFree` is freed once frame
-  i−N is done, though i−1 may still be running; nothing retired from an update near this crash.
+  destroyed) and each checkpoint's frame. The third crash named it: frame 989's path trace read inside
+  a 140 MB BLAS destroyed in frame 841, so the TLAS still pointed at it (its build is the only reader
+  of a BLAS's address). Which retire site missed its TLAS build is not known yet: none of 1073 tests,
+  a sweep of a settle and an arrival over memory limits in the fake, or two harness runs (30 and 46
+  compactions) left one. *Fixed by its lifetime* (renderer 571391f): a BLAS goes only once no frame
+  can trace a TLAS that points at it, else it is held for a TLAS build and logged once ("[gpu] A BLAS
+  ... let go of in frame N (why) is still in the TLAS ..."): that line names the site to fix.
+  Awaiting the user's run. Left: a build-scratch failure destroys a settled mesh's new BVH with the
+  old one already retired, so it draws nothing until built again (masked, no fault). Also seen:
+  `headlessRun` runs `onUpdate` before the frame wait, so what an update hands `submitResourceFree`
+  is freed once frame i−N is done, though i−1 may still be running; nothing retired from an update
+  near these crashes.
 
 - **`FvMaterialsBake.ADragMakesTheFirstAndTheLastNotEveryStep` is flaky** — seen once, 2026-10-31,
   in a full run (2 cooks where it expects 3). It passed 8 of 8 alone and in the full rerun. The test
