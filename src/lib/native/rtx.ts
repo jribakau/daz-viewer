@@ -68,6 +68,8 @@ function rendering(s: Settings): Record<string, unknown> {
     ptMaxSamples: s.rtxMaxFrames,
     dlssRrQuality: s.rtxDlssQuality,
     dlssPreset: s.rtxDlssPreset,
+    // the viewport on an HDR display (Preferences): an older renderer without it drops it (set)
+    presentHdr: s.hdrDisplay,
     dlssEnable: true,
     ptSamples: 1,
     scatterAsThin: 2,

@@ -1,7 +1,8 @@
 <script lang="ts">
   // Preferences: how the app works rather than how the scene looks. Where the DAZ content library is
-  // and how items from it are installed and worn, and the two caches the app keeps on disk: DAZ
-  // textures compressed for the GPU, and the shaders RTX compiled for this GPU and driver. Opened
+  // and how items from it are installed and worn, whether the viewport uses an HDR display's range, and
+  // the two caches the app keeps on disk: DAZ textures compressed for the GPU, and the shaders RTX
+  // compiled for this GPU and driver. Opened
   // from the toolbar's gear, the File menu or Ctrl+, (commands.svelte.ts).
   import { app } from '../lib/state/app.svelte'
   import { native } from '../lib/state/native.svelte'
@@ -120,6 +121,19 @@
           checked={S.compressInstalls}
           onchange={(on) => app.updateSettings({ compressInstalls: on })}
         />
+      </Section>
+
+      <Section title="Display">
+        <Switch
+          label="HDR viewport"
+          title="On a display Windows shows in HDR (Settings › Display › Use HDR), the viewport is shown in HDR: the look stays as it is, and highlights the tone mapping squeezed under white rise towards the display's peak. Its white is Windows' SDR content brightness, as the panels' is. Saved images and exports stay SDR"
+          checked={S.hdrDisplay}
+          onchange={(on) => {
+            app.updateSettings({ hdrDisplay: on })
+            native.cmd('params.set', { presentHdr: on }).catch((e) => console.warn('[hdr]', e))
+          }}
+        />
+        <p class="hint">Takes effect only while the display is in HDR mode.</p>
       </Section>
 
       {#if cacheInfo}

@@ -24,10 +24,11 @@
     { label: 'Story 9:16 1080 × 1920', w: 1080, h: 1920 },
     { label: 'Poster 2:3 3000 × 4500', w: 3000, h: 4500 },
   ]
-  // the renderer writes PNG and JPEG itself
+  // the renderer writes them itself; an EXR is the image before tone mapping, linear, for grading elsewhere
   const FORMATS = [
     { id: 'png', label: 'PNG (lossless)' },
     { id: 'jpeg', label: 'JPEG' },
+    { id: 'exr', label: 'EXR (HDR, linear)' },
   ] as const
   /** The largest side the renderer's frame takes. */
   const MAX_SIZE = 8192
@@ -39,7 +40,7 @@
   let width = $state(saved.width || viewportSize().w)
   let height = $state(saved.height || viewportSize().h)
   let useViewport = $state(saved.width === 0)
-  let format = $state<ExportImageSettings['format']>(saved.format === 'jpeg' ? 'jpeg' : 'png')
+  let format = $state<ExportImageSettings['format']>(saved.format === 'jpeg' || saved.format === 'exr' ? saved.format : 'png')
   let lockAspect = $state(true)
 
   // one image, or a sequence: the free view turning about its target, or the current clip's frames
@@ -128,7 +129,7 @@
     const signal = abort.signal
     const began = reduced?.text
     try {
-      const done = await exportSequence({ kind: what, frames: turnFrames, fps: clipFps, width: w, height: h, format: format === 'jpeg' ? 'jpeg' : 'png', signal }, (l) => (label = l))
+      const done = await exportSequence({ kind: what, frames: turnFrames, fps: clipFps, width: w, height: h, format, signal }, (l) => (label = l))
       if (done) {
         warnIfReducedSince(began)
         const r = done.result
@@ -157,7 +158,7 @@
     const signal = abort.signal
     const began = reduced?.text
     try {
-      const saved = await exportNativeImage({ width: w, height: h, format: format === 'jpeg' ? 'jpeg' : 'png', signal }, (l) => (label = l))
+      const saved = await exportNativeImage({ width: w, height: h, format, signal }, (l) => (label = l))
       if (signal.aborted) app.notify('Image export cancelled')
       if (saved) {
         warnIfReducedSince(began)
@@ -221,7 +222,10 @@
             </div>
             <label class="lock" title="Keep the aspect ratio when editing one side"><input type="checkbox" bind:checked={lockAspect} disabled={running} /> Lock</label>
           </div>
-          <label class="field">
+          <label
+            class="field"
+            title="EXR keeps the light itself: the denoised image with the exposure and white balance, linear half floats with nothing clipped, before the tone curve and the grading, for compositing or grading elsewhere"
+          >
             <span>Format</span>
             <select bind:value={format} disabled={running}>
               {#each FORMATS as f (f.id)}<option value={f.id}>{f.label}</option>{/each}

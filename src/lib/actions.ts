@@ -411,6 +411,10 @@ export function timestamp(): string {
   return new Date().toISOString().replace(/[:T]/g, '-').slice(0, 19)
 }
 
+/** A file extension for an export format: an EXR is the linear image before tone mapping. */
+export type ExportFormat = 'png' | 'jpeg' | 'exr'
+const extOfFormat = (format: ExportFormat) => (format === 'png' ? 'png' : format === 'exr' ? 'exr' : 'jpg')
+
 /** Saves the renderer's frame as it is, at the viewport's size (Ctrl+S). */
 export async function saveScreenshot() {
   const path = await save({ title: 'Save image', defaultPath: `${exportBaseName()}-${timestamp()}.png`, filters: [{ name: 'PNG image', extensions: ['png'] }] })
@@ -426,11 +430,11 @@ export async function saveScreenshot() {
 /**
  * An image from the renderer at any size: the frame is resized, the renderer asked until the frame
  * has that size and is done (an RTX still converged, or under DLSS its sample cap reached), saved by
- * the renderer as PNG or JPEG, and put back to the viewport's
+ * the renderer as PNG, JPEG or EXR, and put back to the viewport's
  * size. `converged` is false when the wait ran out and the image was saved as it was.
  */
-export async function exportNativeImage(opts: { width: number; height: number; format: 'png' | 'jpeg'; signal?: AbortSignal }, onProgress: (label: string) => void) {
-  const ext = opts.format === 'png' ? 'png' : 'jpg'
+export async function exportNativeImage(opts: { width: number; height: number; format: ExportFormat; signal?: AbortSignal }, onProgress: (label: string) => void) {
+  const ext = extOfFormat(opts.format)
   const path = await save({ title: 'Save image', defaultPath: `${exportBaseName()}-${opts.width}x${opts.height}-${timestamp()}.${ext}`, filters: [{ name: opts.format.toUpperCase(), extensions: [ext] }] })
   if (!path) return null
   native.sizeHeld = true
@@ -470,12 +474,12 @@ export type SequenceKind = 'turntable' | 'clip'
  * export is. The view, the clip's time and the frame size go back to what they were.
  */
 export async function exportSequence(
-  opts: { kind: SequenceKind; frames: number; fps: number; width: number; height: number; format: 'png' | 'jpeg'; signal?: AbortSignal },
+  opts: { kind: SequenceKind; frames: number; fps: number; width: number; height: number; format: ExportFormat; signal?: AbortSignal },
   onProgress: (label: string) => void,
 ): Promise<{ dir: string; result: SequenceResult } | null> {
   const dir = await open({ directory: true, title: 'Folder for the image sequence', defaultPath: app.settings.lastDir ?? undefined })
   if (typeof dir !== 'string') return null
-  const ext = opts.format === 'png' ? 'png' : 'jpg'
+  const ext = extOfFormat(opts.format)
   const base = `${exportBaseName()}-${opts.kind}-${timestamp()}`
   const status = () => native.cmd<RtxStatus>('render.status')
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))

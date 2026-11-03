@@ -191,7 +191,9 @@ pub async fn viewport_attach(app: AppHandle, native: State<'_, Native>) -> Resul
                 .map_err(|e| format!("DuplicateHandle: {e}"))
         })
         .ok_or("the renderer is not running")??;
-    let path = format!("/present/attach?surface={theirs:#x}");
+    // the window too: the renderer looks at the display it is on, for HDR (a window handle is the session's)
+    let window = app.get_webview_window("main").and_then(|w| w.hwnd().ok()).map_or(0, |h| h.0 as usize);
+    let path = format!("/present/attach?surface={theirs:#x}&window={window:#x}");
     let answer = tauri::async_runtime::spawn_blocking(move || post(port, &token, &path, Duration::from_secs(15)))
         .await
         .map_err(|e| e.to_string())?;

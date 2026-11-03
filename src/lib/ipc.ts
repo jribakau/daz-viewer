@@ -69,6 +69,8 @@ export interface Settings {
   morphFavorites: string[]
   /** Morph dials changed from the Morphs tab, newest first (RECENT_MORPHS, morphList.ts). */
   morphRecent: string[]
+  /** The viewport in HDR on a display Windows shows in HDR: highlights past SDR white (the renderer's presentHdr). */
+  hdrDisplay: boolean
   /** Gzip plain geometry and presets as packages are installed; DAZ Studio reads them either way. */
   compressInstalls: boolean
   /** A 3Delight-era item worn from the Library takes its installed Iray material preset, when one keeps its look. */
@@ -94,7 +96,8 @@ export interface ExportImageSettings {
   /** 0 × 0 = the viewport's size. */
   width: number
   height: number
-  format: 'png' | 'jpeg'
+  /** EXR: the linear image before tone mapping, half floats (the renderer's saveExr). */
+  format: 'png' | 'jpeg' | 'exr'
 }
 
 export const defaultSettings: Settings = {
@@ -130,6 +133,7 @@ export const defaultSettings: Settings = {
   recentColors: [],
   morphFavorites: [],
   morphRecent: [],
+  hdrDisplay: true,
   compressInstalls: true,
   autoIrayPresets: true,
   textureCacheGb: 20,
