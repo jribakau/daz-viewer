@@ -97,7 +97,14 @@ library on the development machine.
   log is unbuffered. Then the app's own watchdog ended it: a frame under validation takes tens of
   seconds, three missed status calls read as a hang; `/stats` now says `validated` and the watchdog
   waits. Plain validation (`FV_VVL=1`) found the HDR upload's staging block one row
-  short of the alias table (a 12 KB over-read, fixed). *Next:* if live, keep
+  short of the alias table (a 12 KB over-read, fixed). The seventh crash (no validation) read an
+  address the journal placed in nothing alive, only staging buffers gone a thousand frames before:
+  spilled images sit in memory type 0 (system memory, optimal images only), which no buffer may
+  bind to, so (4)'s alias buffer gave them no address, and every fault address since the fourth
+  lay in system memory's range. (5) The trail now takes addresses from the driver itself
+  (`VK_EXT_device_address_binding_report`, on the RTX 4080): every object in every memory type,
+  memory blocks and the driver's own included, named through the debug-name hook (renderer
+  9aececc). *Next:* if live, keep
   the process under the budget (count what is retiring and staged as used, throttle decodes); if
   destroyed, the reference refactor (slots, TLAS rows and draw rows hold counted references, destroy
   is the last release; one replace operation for lower, raise, move and bring back). Left: a
