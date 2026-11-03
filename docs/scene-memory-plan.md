@@ -43,6 +43,11 @@ the mesh 905 (positions 109, normals 109, UVs 73, indices 108, each triangle's p
 offsets 109), the record's UVs and indices 181, normal tables 144, strand votes 94, and about 200 of smaller things. By arithmetic, with 31.6 GB of RAM here and
 13.4 GB of room on the card, about seven such figures fill the RAM and about ten settled ones (1345 MB each) the card, so the two now run out at about the same
 scene. That counts the renderer's own share of the 1981 again for each; a second figure's RAM hasn't been measured.
+2026-11-03, with a heap trace of every live block of 64 KB and more by the function that made it (the recipe in the renderer's `docs/developer.md`): the
+hair was 1424 MiB of them. The record's UVs and triangles copied the mesh's (181) and its drawn positions, normals and UV seam chains were read by
+nothing once fed (290); both went (improvements.md, *A worn strand hair holds a third less system memory*), leaving 951 MiB: what the GPU makes it from
+and wakes it with (stencils 173, render triangles 109, normal tables 145, offsets 109, the drawn-to-refined map 36), its drawn triangles, polygons and
+UVs once (218), and its cage, skin, binding and the body's shapes projected onto it (about 140).
 
 **Building a mesh is cheap:** that hair's `mesh::build` takes 783 ms and widening it 131. Its streams are 1163 MB, a third of that with zlib at level 1
 (UVs, material ids and most indices next to nothing, positions and normals about 0.9). See "Not doing" on what that decided.
