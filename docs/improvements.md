@@ -37,11 +37,6 @@ Effort: **S** = hours, **M** = a day or two, **L** = multi-day.
 Left by the cutover and its 2026-10-24 review. None of the host code has run against a real DAZ
 library on the development machine.
 
-- **`volume_transmittance` render test fails** — found 2026-10-31. "Panel lit and seen through the
-  medium" reads 0.2274 against an expected 0.1409, on both integrators. Not caused by moving
-  `--scenefile` to the retained scene: the build before that gives the same number. When it started
-  is unknown, as the render tests aren't part of the normal run.
-
 - **`FvMaterialsBake.ADragMakesTheFirstAndTheLastNotEveryStep` is flaky** — seen once, 2026-10-31,
   in a full run (2 cooks where it expects 3). It passed 8 of 8 alone and in the full rerun. The test
   counts on the first bake's first texture having started, which is a race with its worker.
@@ -318,12 +313,6 @@ first trial after a long still 260 ms (see the entry below).
   0.22% bright against a BSDF-only reference (0.07% with the compensated one); not isolated. The
   compensated table already uses the cell's exact pdf (`EnvCompensatedCell`); the
   full one is left for the last vertex, volume scatter and the shadow catcher. Give it the same.
-- **`volume_transmittance.py` fails its lit panel** — S to find out. *Seen 2026-10-25*: "panel lit
-  and seen through the medium" gives a ratio of 0.2275 against the expected 0.1409 (±5%), with both
-  techniques, on the renderer before the walk-exit fix (the exe of 14:53) and after it, the same
-  numbers. Every other check of the script passes. Either the panel's light is attenuated too
-  little on one of its segments (camera, shadow) since one of the day's volume commits, or the
-  expectation predates one; bisect over the day's renderer commits.
 - **The volume walk and the thin preview look alike on Mirel** — S to find out. *Seen 2026-10-24*
   in the app: no visible difference between the volume skin and the surface skin on this figure,
   and the numbers agree (a still with the walk against one with the preview differs by 0.35/255
@@ -490,6 +479,7 @@ still in use are kept.
 
 | Item | What changed | Measured |
 |---|---|---|
+| Something inside an absorbing medium stays in it | A path inside a medium that met any front face took it for an opening a skin walk had escaped through (an eye socket, a mouth) and dropped the medium. Inside a glass or liquid that only absorbs, the surface met is something in the medium: its light sample's shadow ray then crossed the medium for free, and `volume_transmittance`'s lit panel, failing since 10-25, came out 61% bright (0.2274 against 0.1409, exactly exp(0.48 m)). The medium now ends at a front face only when it scatters (a walk) or the surface bounds a medium of its own (`frontFaceLeavesMedium`, `surfaceBoundsMedium`, which the camera-medium probe now shares). Skin, fog and every scattering medium are as before | `volume_transmittance.py`, all twelve checks on both techniques: the panel 0.1394 against 0.1409. The other media tests use scattering media only |
 | The renderer keeps the driver's shader cache of its own | NVIDIA's driver kept the renderer's pipeline binaries in its shared `%LOCALAPPDATA%\NVIDIA\GLCache`, which evicts nothing: once earlier builds had filled it, starts compiled the path tracer's two pipelines again (23.5 s before the first frame on 11-02's last start, about twenty such builds on record). The renderer now hands the driver a `driver` folder beside its pipeline cache with a 4 GiB cap (`__GL_SHADER_DISK_CACHE_PATH` and `_SIZE`, set before Vulkan starts; a path already in the environment is kept), and empties it at start when it is at 90% of that cap or the last run found a pipeline dropped (`PipelineBuildRecord` marks it; the keys are then forgotten, the compile times kept, as they are on the first start with the folder, whose keys were of the shared cache). Preferences' Clear no longer empties the shared folder, and the notice says the renderer empties it | The Windows driver honours both variables (a 4 MB cap kept 3.6 MB of 17), contrary to what was noted on 10-29. A cold build of today's shaders is 25.6 s (still) and 28.5 s (DLSS), the warm start after it 66 and 142 ms. gtest `DriverShaderCache.*` (5), `PipelineBuildRecord.*` (5) |
 | A frame longer than a refresh no longer halves the native view's rate | With frame latency 1 the swapchain's waitable opens only once the frame before is composed, at a refresh, and the loop waited for it before taking input: a 19 ms moving frame on a 60 Hz display started every 33 ms, 30 fps with the GPU idle a third of the time. A frame that costs more than 0.8 of a refresh (its CPU time from input to submit plus its GPU time, smoothed, against DWM's refresh period) now waits after its submit, before its present, so the GPU always has the next frame; below 0.6 it waits before the input again, the least latency (`present_pacing.hpp`). `GET /present` says which (`pacing`) | Not measured: the harness reads the stream, which this path doesn't use. gtest `PresentPacing.*` |
 | Real-time is gone: the renderer path traces only | The app's point is the path-traced view live, and DLSS Ray Reconstruction already gives it while the view moves, so the raster preview (its own look: shadow maps, hair coloured from the base map, no depth of field) went: the rasterizer and its shaders, the shadow map and its settings, the prefiltered environment cubes and BRDF/sheen LUTs only it read, fragment barycentrics and nested command buffers on the device, and `USE_SOFTWARE_VULKAN`. In the app the Real-time/RTX switch, its R key and commands, Light › Sun's Shadows, Real-time shadows and Contact hardening, and Base color on strand hair (the Tint colours it) went; RTX's settings start when the renderer's `render` topic comes, and the skin goes with them. Scene files keep only the skin (`mode` from older files is read past). Protocol 17: the lighting has no `sun.shadows` or `shadow` section, still taken from a kept scene; `render.status` has no `rtx`. 18: `render.mode` sets the skin only, refusing "raster", and the skin it has lowers nothing again (sent at every start and scene open). A host starts on the measured skin, not the raster one | gtest `FvHost.TheRendererPathTracesOnly`, `FvLighting.TheRasterShadowMapOfAnOlderSceneIsDropped`; vitest `lighting`, `rtx`, `surfaceValues`, `scene`. Not rendered or timed |
