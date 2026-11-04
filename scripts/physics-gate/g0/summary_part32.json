@@ -1,0 +1,412 @@
+{
+ "dforce_skirt_standing": {
+  "wall": 8.497111082077026,
+  "drapes": {
+   "stretch0/037-MDe-SHIRT_002": {
+    "stretchMax": 1.444679,
+    "stretchP99": 1.205713,
+    "stretchOver1.2": 121,
+    "insideBody": 2,
+    "hemDropCm": 0.0,
+    "box": {
+     "min": [
+      -48.632954,
+      99.500984,
+      -12.0266
+     ],
+     "max": [
+      48.57703,
+      149.875259,
+      15.870887
+     ]
+    },
+    "softSagCm": 1.499148
+   },
+   "stretch0/037-MDe-SKIRT_002": {
+    "stretchMax": 2.160011,
+    "stretchP99": 1.297019,
+    "stretchOver1.2": 157,
+    "insideBody": 0,
+    "hemDropCm": 4.726868,
+    "box": {
+     "min": [
+      -19.545923,
+      58.666039,
+      -14.701478
+     ],
+     "max": [
+      19.543217,
+      109.394257,
+      11.941999
+     ]
+    },
+    "softSagCm": 1.190703
+   },
+   "stretch0/ms": 894.1266,
+   "stretch2/037-MDe-SHIRT_002": {
+    "stretchMax": 1.169413,
+    "stretchP99": 1.084063,
+    "stretchOver1.2": 0,
+    "insideBody": 2,
+    "hemDropCm": 0.0,
+    "box": {
+     "min": [
+      -48.632954,
+      99.500984,
+      -12.0266
+     ],
+     "max": [
+      48.57703,
+      149.875259,
+      15.867675
+     ]
+    },
+    "softSagCm": 0.81195
+   },
+   "stretch2/037-MDe-SKIRT_002": {
+    "stretchMax": 1.618584,
+    "stretchP99": 1.111536,
+    "stretchOver1.2": 21,
+    "insideBody": 0,
+    "hemDropCm": 2.539875,
+    "box": {
+     "min": [
+      -19.54089,
+      60.853031,
+      -14.673844
+     ],
+     "max": [
+      19.544647,
+      109.394257,
+      12.100973
+     ]
+    },
+    "softSagCm": 0.744187
+   },
+   "stretch2/ms": 1046.817,
+   "stretch3/037-MDe-SHIRT_002": {
+    "stretchMax": 1.302741,
+    "stretchP99": 1.069056,
+    "stretchOver1.2": 2,
+    "insideBody": 2,
+    "hemDropCm": 0.0,
+    "box": {
+     "min": [
+      -48.632954,
+      99.500984,
+      -12.0266
+     ],
+     "max": [
+      48.57703,
+      149.875259,
+      15.867694
+     ]
+    },
+    "softSagCm": 0.673421
+   },
+   "stretch3/037-MDe-SKIRT_002": {
+    "stretchMax": 1.461927,
+    "stretchP99": 1.090756,
+    "stretchOver1.2": 13,
+    "insideBody": 0,
+    "hemDropCm": 2.145969,
+    "box": {
+     "min": [
+      -19.541821,
+      61.246937,
+      -14.678361
+     ],
+     "max": [
+      19.539124,
+      109.394257,
+      12.118177
+     ]
+    },
+    "softSagCm": 0.679172
+   },
+   "stretch3/ms": 1250.5374,
+   "stretch5/037-MDe-SHIRT_002": {
+    "stretchMax": 1.298138,
+    "stretchP99": 1.058865,
+    "stretchOver1.2": 7,
+    "insideBody": 2,
+    "hemDropCm": 0.0,
+    "box": {
+     "min": [
+      -48.632954,
+      99.500984,
+      -12.0266
+     ],
+     "max": [
+      48.57703,
+      149.875259,
+      15.867746
+     ]
+    },
+    "softSagCm": 0.606747
+   },
+   "stretch5/037-MDe-SKIRT_002": {
+    "stretchMax": 1.357601,
+    "stretchP99": 1.064965,
+    "stretchOver1.2": 9,
+    "insideBody": 0,
+    "hemDropCm": 1.813469,
+    "box": {
+     "min": [
+      -19.541046,
+      61.579437,
+      -14.682742
+     ],
+     "max": [
+      19.538992,
+      109.394257,
+      12.06864
+     ]
+    },
+    "softSagCm": 0.636017
+   },
+   "stretch5/ms": 1376.9211,
+   "stretch8/037-MDe-SHIRT_002": {
+    "stretchMax": 1.238839,
+    "stretchP99": 1.058834,
+    "stretchOver1.2": 2,
+    "insideBody": 2,
+    "hemDropCm": 0.0,
+    "box": {
+     "min": [
+      -48.632954,
+      99.500984,
+      -12.0266
+     ],
+     "max": [
+      48.57703,
+      149.875259,
+      15.867625
+     ]
+    },
+    "softSagCm": 0.528912
+   },
+   "stretch8/037-MDe-SKIRT_002": {
+    "stretchMax": 1.291716,
+    "stretchP99": 1.048265,
+    "stretchOver1.2": 5,
+    "insideBody": 0,
+    "hemDropCm": 1.653259,
+    "box": {
+     "min": [
+      -19.539713,
+      61.739647,
+      -14.686697
+     ],
+     "max": [
+      19.537743,
+      109.394257,
+      12.102249
+     ]
+    },
+    "softSagCm": 0.608916
+   },
+   "stretch8/ms": 1647.3207,
+   "iter4/037-MDe-SHIRT_002": {
+    "stretchMax": 1.210685,
+    "stretchP99": 1.068204,
+    "stretchOver1.2": 2,
+    "insideBody": 2,
+    "hemDropCm": 0.0,
+    "box": {
+     "min": [
+      -48.632954,
+      99.500984,
+      -12.0266
+     ],
+     "max": [
+      48.57703,
+      149.875259,
+      15.868062
+     ]
+    },
+    "softSagCm": 0.68442
+   },
+   "iter4/037-MDe-SKIRT_002": {
+    "stretchMax": 1.459749,
+    "stretchP99": 1.090249,
+    "stretchOver1.2": 14,
+    "insideBody": 0,
+    "hemDropCm": 2.213367,
+    "box": {
+     "min": [
+      -19.543335,
+      61.179539,
+      -14.677471
+     ],
+     "max": [
+      19.541512,
+      109.394257,
+      12.047736
+     ]
+    },
+    "softSagCm": 0.68862
+   },
+   "iter4/ms": 1403.1365
+  }
+ },
+ "dforce_skirt_striding": {
+  "wall": 3.577892541885376,
+  "drapes": {
+   "striding/037-MDe-SHIRT_002": {
+    "stretchMax": 2.629125,
+    "stretchP99": 1.174121,
+    "stretchOver1.2": 71,
+    "insideBody": 35,
+    "hemDropCm": 0.001923,
+    "box": {
+     "min": [
+      -15.248917,
+      79.304367,
+      -24.346619
+     ],
+     "max": [
+      17.801952,
+      139.900909,
+      35.119198
+     ]
+    },
+    "softSagCm": 0.725544
+   },
+   "striding/037-MDe-SKIRT_002": {
+    "stretchMax": 2.679481,
+    "stretchP99": 1.353523,
+    "stretchOver1.2": 257,
+    "insideBody": 0,
+    "hemDropCm": -2.635979,
+    "box": {
+     "min": [
+      -21.353897,
+      55.617401,
+      -17.858429
+     ],
+     "max": [
+      22.814014,
+      99.634644,
+      20.324203
+     ]
+    },
+    "softSagCm": 2.528165
+   },
+   "striding/ms": 2113.1314
+  }
+ },
+ "dforce_dress": {
+  "wall": 11.354834079742432,
+  "drapes": {
+   "standing/ZK Ago Dress": {
+    "stretchMax": 2.516669,
+    "stretchP99": 1.217622,
+    "stretchOver1.2": 1166,
+    "insideBody": 0,
+    "hemDropCm": 14.127781,
+    "box": {
+     "min": [
+      -20.821074,
+      53.233616,
+      -16.104172
+     ],
+     "max": [
+      20.841141,
+      143.598511,
+      15.384111
+     ]
+    },
+    "softSagCm": 9.895974
+   },
+   "standing/ms": 3554.7909,
+   "striding/ZK Ago Dress": {
+    "stretchMax": 2.286496,
+    "stretchP99": 1.179449,
+    "stretchOver1.2": 596,
+    "insideBody": 10,
+    "hemDropCm": 6.9631,
+    "box": {
+     "min": [
+      -23.021126,
+      44.327435,
+      -18.538614
+     ],
+     "max": [
+      28.120537,
+      132.401627,
+      21.108049
+     ]
+    },
+    "softSagCm": 14.234462
+   },
+   "striding/ms": 6257.3932
+  }
+ },
+ "dforce_cloth": {
+  "wall": 3.3484857082366943,
+  "drapes": {
+   "standing/037-MDe-BELT_002": {
+    "stretchMax": 6.911088,
+    "stretchP99": 2.401635,
+    "stretchOver1.2": 176,
+    "insideBody": 0,
+    "hemDropCm": 1.444771,
+    "box": {
+     "min": [
+      -13.948275,
+      101.369957,
+      -7.974996
+     ],
+     "max": [
+      13.705073,
+      108.108536,
+      12.349792
+     ]
+    },
+    "softSagCm": 1.285849
+   },
+   "standing/037-MDe-BRA_002": {
+    "stretchMax": 3.319977,
+    "stretchP99": 1.218488,
+    "stretchOver1.2": 59,
+    "insideBody": 132,
+    "hemDropCm": 4.602104,
+    "box": {
+     "min": [
+      -15.525578,
+      113.194824,
+      -10.300286
+     ],
+     "max": [
+      19.68762,
+      142.860809,
+      15.752297
+     ]
+    },
+    "softSagCm": 0.0
+   },
+   "standing/037-MDe-SKIRT_002": {
+    "stretchMax": 1.357465,
+    "stretchP99": 1.065233,
+    "stretchOver1.2": 9,
+    "insideBody": 0,
+    "hemDropCm": 1.817982,
+    "box": {
+     "min": [
+      -19.54114,
+      61.574924,
+      -14.682758
+     ],
+     "max": [
+      19.539,
+      109.394257,
+      12.064165
+     ]
+    },
+    "softSagCm": 0.63542
+   },
+   "standing/ms": 1272.5999
+  }
+ }
+}

@@ -1190,6 +1190,33 @@ below in these ways:*
   (penetration under the gap, the same result with the order swapped).
 
 ### 7. The fixed partition: gate G0. Moderate. Depends on 1.
+
+*Built 2026-11-04. Gate G0 passed, with a fixed count instead of one from the model. As built:*
+- *The noise floor, on `fv_parity`'s four dForce cases (SITB standing and striding, the Kai Dress, the cloth case), measured
+  with a temporary block-count override:*
+  - *Today's solver isn't repeatable: two runs of one build at the same partition differ by up to 57 vertices inside the body,
+    0.31 cm of hem and 0.64 cm of drape size (the bra and belt of the cloth case, the shirt, both strides). The skirt standing
+    is the same to the bit.*
+  - *The cause is upstream of the cloth: the posed body differs between runs by a rounding flip (at most 1e-5 cm, 9 of 25,182
+    vertices; the posed bra 1 vertex), which a chaotic drape grows to centimetres. Morph files load concurrently and are
+    applied as they land, so the order of a float sum likely changes. Not fixed here (see Open).*
+  - *The partition isn't noise but a convergence choice: the SITB skirt's hem goes 4.80 cm at 4 or 8 blocks, 4.75 at 16 and
+    32, 4.66 at 64, 4.63 at 41. That's today's "drapes change with the core count", about 2% of a hem.*
+- *The particle core moved into `figure/physics/particles/`: `projectDistance`, `projectAttach`, `integrate`, `partitionRows`
+  and `sweepBlocks`, with λ in double. dForce calls them. At today's block count the moved solver settles a test garment the
+  same to the bit (checked with a temporary dump test).*
+- *The block count is fixed at 32 (`kBlocks`) for every model and machine, not derived from the model as written below. 32 is
+  what this 16-core machine used, so its drapes stay as they were, and every other machine now drapes as it does. A count
+  from the vertex count (41 for SITB) shifted the skirt's hems by 2 standard deviations of the spread, all one way.*
+- *Gate G0 at 32 blocks, against eight runs of today's solver at 4 to 64 blocks: 142 of 152 numbers (hem, stretch p99, inside,
+  over-stretched) inside their range, about what a draw from the same spread does; mean shifts under half a standard deviation;
+  the skirt standing the same to the bit. Settle time x1.014 over all steps, x1.032 at worst (the gate allows 1.1).*
+- *`dforce-compare.py` wasn't run: the headless renderer settles on the GPU solver now, which the CPU partition doesn't touch.*
+- *`Physics.theStepDoesNotDependOnTheThreadCount`: the swinging-thigh skirt, a row tethered, settled on the pool and on one
+  thread (`jobs::Serial`, a new scope that runs `parallelFor` on the calling thread) the same to the bit. The 52 `Dforce.*` and
+  21 `DforceStrands.*` tests pass unchanged.*
+- *The baseline for G1 is the 32-block runs (`fixed32`, `fixed32b`), with the posing noise in it. They're kept with the noise
+  runs and the scripts that took and judged them in `scripts/physics-gate/` (`run.py`, `gate.py`, `shift.py`, `compare.py`).*
 - **Measure the noise floor first:** today's solver at pool size 1 against N, on the `fv_parity` dForce cases
   (`figure/tools/cases/dforce_*.json`) and the `dforce-compare.py` bars. This is what bit-level changes alone move a chaotic drape
   by.
