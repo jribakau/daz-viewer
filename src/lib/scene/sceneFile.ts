@@ -73,10 +73,11 @@ export interface SceneContact {
   reach: number
 }
 
-/** Physics mode: the figure is a ragdoll whose motors hold its pose with `strength` (0 limp, 1 rigid); `physical` is where its parts were, by channel ("lShldrBend/rotation/z"). */
+/** Physics mode: the figure is a ragdoll whose motors hold its pose with `strength` (0 limp, 1 rigid), or a body group's own (`parts`, protocol 23); `physical` is where its parts were, by channel ("lShldrBend/rotation/z"). */
 export interface ScenePhysics {
   on: boolean
   strength?: number
+  parts?: Record<string, number>
   gravity?: boolean
   letFall?: boolean
   physical?: Record<string, number>
@@ -187,6 +188,8 @@ export function parseScene(text: string): SceneFile {
         for (const key of ['gravity', 'letFall'] as const) if (typeof ph[key] !== 'boolean') delete ph[key]
         if (isObj(ph.physical)) ph.physical = Object.fromEntries(Object.entries(ph.physical).filter(([, v]) => typeof v === 'number' && Number.isFinite(v)))
         else delete ph.physical
+        if (isObj(ph.parts)) ph.parts = Object.fromEntries(Object.entries(ph.parts).filter(([, v]) => typeof v === 'number' && Number.isFinite(v)))
+        else delete ph.parts
       }
       if (typeof f.dforce !== 'boolean') delete f.dforce
       // real-time cloth is paused: a scene saved in it settles

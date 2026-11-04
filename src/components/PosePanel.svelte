@@ -146,6 +146,10 @@
     awake: boolean
     pulling: boolean
     strength: number
+    /** body groups with a Hold of their own (protocol 23) */
+    parts?: Record<string, number>
+    /** every body group the figure's parts are in */
+    groups?: string[]
     gravity: boolean
     letFall: boolean
   }
@@ -157,6 +161,14 @@
   // Hold's drag: the newest value, at most once a frame
   const holdBatch = frameBatch<number>((latest) => (pose ? native.cmd('physics.set', { prop: pose.figure, ...Object.fromEntries(latest) }).catch(physicsFail) : undefined))
   $effect(() => () => holdBatch.flush())
+  // a body group's own Hold: loose arms while a clip walks the rest
+  const partBatch = frameBatch<number>((latest) => (pose ? native.cmd('physics.set', { prop: pose.figure, parts: Object.fromEntries(latest) }).catch(physicsFail) : undefined))
+  $effect(() => () => partBatch.flush())
+  const bodyGroups = $derived([...(physics?.groups ?? [])].sort((a, b) => GROUP_ORDER.indexOf(a) - GROUP_ORDER.indexOf(b)))
+  function unhold(group: string) {
+    partBatch.flush()
+    physicsSet({ parts: { [group]: null } })
+  }
 
   function axisLabel(a: Axis): string {
     // a rotation is in degrees; the unit goes on the label, the number column has no room for it
@@ -210,6 +222,23 @@
       >
         <Switch label="Drag pulls" title="A drag on the body in the viewport pulls the part under the pointer, and it stays where you let go. Off, a click picks a bone for the rotate rings" checked={poseUi.pull} onchange={(on) => (poseUi.pull = on)} />
         <Slider label="Hold" title="How hard the muscles hold the pose: 0 is limp, and the body hangs from the hip; 1 is rigid. Above 0 the pose holds against gravity, and Hold sets how far a pull bends it" value={physics.strength} min={0} max={1} step={0.05} reset={0.8} oninput={(v) => holdBatch.push('strength', v)} />
+        {#if bodyGroups.length > 1}
+          <p class="muted small parts">Hold by part</p>
+          {#each bodyGroups as group (group)}
+            {@const own = physics.parts?.[group]}
+            <Slider
+              label={group}
+              title="The {group}'s own Hold, in place of the one above: loose arms swing while a clip moves the rest. Its mark gives it back the figure's Hold"
+              value={own ?? physics.strength}
+              min={0}
+              max={1}
+              step={0.05}
+              edited={own !== undefined}
+              onreset={() => unhold(group)}
+              oninput={(v) => partBatch.push(group, v)}
+            />
+          {/each}
+        {/if}
         <Switch label="Gravity" title="Gravity pulls the body down; the muscles still hold the pose" checked={physics.gravity} onchange={(gravity) => physicsSet({ gravity })} />
         <Switch label="Let it fall" title="Lets go of the hip, so the whole body falls to the ground and lies there" checked={physics.letFall} onchange={(letFall) => physicsSet({ letFall })} />
       </Section>
@@ -367,5 +396,9 @@
 
   .physics {
     border-bottom: 1px solid var(--line);
+  }
+
+  .parts {
+    margin: 8px 0 2px;
   }
 </style>

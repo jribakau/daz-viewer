@@ -21,7 +21,7 @@ describe('a figure’s Physics mode in a scene file', () => {
     JSON.stringify({ app: 'Figure Viewer', version: SCENE_VERSION, props: [{ id: 'p:1', kind: 'figure', source: { rel: 'People/A.duf' }, figure: { physics } }] })
   const read = (physics: unknown) => parseScene(file(physics)).props[0].figure?.physics
   it('is kept as saved', () => {
-    const saved = { on: true, strength: 0.6, gravity: true, letFall: false, physical: { 'lForearmBend/rotation/z': 12.5 } }
+    const saved = { on: true, strength: 0.6, parts: { 'Left arm': 0.1 }, gravity: true, letFall: false, physical: { 'lForearmBend/rotation/z': 12.5 } }
     expect(read(saved)).toEqual(saved)
   })
   it('without its switch is dropped, so the figure opens in Skeletal mode', () => {
@@ -34,6 +34,8 @@ describe('a figure’s Physics mode in a scene file', () => {
       physical: { 'head/rotation/x': 3 },
     })
     expect(read({ on: false, physical: [1, 2] })).toEqual({ on: false })
+    expect(read({ on: true, parts: { 'Left arm': 0.2, 'Right arm': 'loose' } })).toEqual({ on: true, parts: { 'Left arm': 0.2 } })
+    expect(read({ on: true, parts: 0.2 })).toEqual({ on: true })
   })
 })
 

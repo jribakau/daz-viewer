@@ -1099,6 +1099,29 @@ below in these ways:*
 - **Look at:** a hand on another figure's thigh gives a shallow dent and no gap.
 
 ### 4. Animation through physics: strength overall and per part. Easy. Protocol 22. Depends on 2.
+
+*Built 2026-11-04, awaiting the user's look. As built, it differs from the text below in these ways:*
+- *Protocol 23: 22 went to water on the ground, built the same day in another session. The later steps' numbers move up by one.*
+- *A Hold per body group: `PhysicsSettings::parts`, by `pose::groupOf`, with a group not listed following the figure's Hold. A
+  group at 0 gets no gravity feed-forward either. The physics topic lists the figure's own `groups` and the `parts` that have a
+  Hold of their own, and the Pose tab's Physics section has a slider per group, with a mark that gives a group back the
+  figure's Hold.*
+- *`groupOf` put Genesis 9's `l_shoulder` and `l_upperarm` under "Other", in the Pose tab too. They're the arm's now.*
+- *Full Hold needed no kinematic path: a hard drive solved exactly over the tree reaches its target within a frame's first
+  substep (`atFullStrengthAClipPlaysAsInSkeletal` passes with the sweep and without). The sweep (`RigidWorld::onSubstep`) is
+  for the motion within a frame. Without it, a 15 fps clip moved the body in a jump and then held it still, so at a frame's end
+  the hip didn't turn; with it, the hip turns at the clip's rate (`aClipMovesTheBodyThroughTheFrame`, within 25%, which fails
+  without the sweep).*
+- *It sweeps only while a clip plays (`setClip`). A pull's release and a slider still jump: sweeping from the old target would
+  tug a released arm back toward where it was.*
+- *While a clip plays, the ragdoll is woken every frame, so it stays awake through a held moment.*
+- *In Physics mode the clip advances by at most the ragdoll's longest frame (1/20 s), so a slow frame slows both. Otherwise the
+  sweep ran the body a third too fast at 15 fps.*
+- *Tests: `Ragdoll.atFullStrengthAClipPlaysAsInSkeletal` (60 and 15 fps, under 0.01 degrees),
+  `aClipMovesTheBodyThroughTheFrame`, `looseArmsSwingWhileTheTorsoFollows` (torso under 0.05 degrees off, a loose arm over 3),
+  `aClipKeepsItAwakeAndItSleepsOnceTheClipStops`, the groups in `aGenesisSkeletonGivesItsParts`;
+  `FvHost.aGroupsHoldIsAStepAndTheSceneFileKeepsIt`, `aClipPlaysThroughPhysicsMode`; vitest `sceneFile`.*
+- *Not tried: a DAZ walk on a Genesis 9. At full Hold the ground's contact may lift a foot the clip puts into the floor.*
 - **What exists:** `applyFigureAnimation` already writes `Axis::value`, which is now the target.
 - **This step adds:**
   - strength per part group (`groupOf`), as `physics.set {parts}`;
