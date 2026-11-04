@@ -1215,8 +1215,11 @@ below in these ways:*
 - *`Physics.theStepDoesNotDependOnTheThreadCount`: the swinging-thigh skirt, a row tethered, settled on the pool and on one
   thread (`jobs::Serial`, a new scope that runs `parallelFor` on the calling thread) the same to the bit. The 52 `Dforce.*` and
   21 `DforceStrands.*` tests pass unchanged.*
-- *The baseline for G1 is the 32-block runs (`fixed32`, `fixed32b`), with the posing noise in it. They're kept with the noise
-  runs and the scripts that took and judged them in `scripts/physics-gate/` (`run.py`, `gate.py`, `shift.py`, `compare.py`).*
+- *Then the posing was made repeatable (the same day, renderer commit below; see `docs/improvements.md`): every run of the four
+  cases is now the same to the bit. The baseline for G1 is those runs (`repeatable`, `repeatable_b`), not the 32-block ones
+  (`fixed32`, which still carry the posing noise). They're kept with the noise runs and the scripts that took and judged them in
+  `scripts/physics-gate/` (`run.py`, `gate.py`, `shift.py`, `compare.py`). With repeatable runs, G1 can compare drapes to the
+  bit where nothing should change, and against the partition's spread where something does.*
 - **Measure the noise floor first:** today's solver at pool size 1 against N, on the `fv_parity` dForce cases
   (`figure/tools/cases/dforce_*.json`) and the `dforce-compare.py` bars. This is what bit-level changes alone move a chaotic drape
   by.
