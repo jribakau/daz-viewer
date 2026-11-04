@@ -118,9 +118,13 @@ library on the development machine.
   sync's ordered upload, the old slot shows the old image until its retire; the fake records a slot
   in use written again outside a retire as an error (14 residency tests tripped it before). The
   environment's descriptor writes already wait for the device for the same reason. Also seen on the
-  harness: with original textures, raising textures back after a burst of lowering decodes eight
-  full JPEGs a sync on the render thread, 6-12 s a frame (not the slots: the run before the fix
-  plateaued instead of oscillating). Left: a build-scratch failure destroys a settled mesh's new
+  harness: with original textures, a sync decoded its batch (eight 4096 JPEGs) and waited for it,
+  half a second a frame for as long as textures drained or came back, 6-12 s in one run. *Fixed*
+  (renderer c3abb4f): decodes run on `ImageDecodePool`'s threads and a later sync makes them; the
+  drain's frames went from a median 371 ms (up to 3.3 s) to 119 ms (up to 241), and raises after a
+  restore showed no frame over 100 ms. Seen in the same runs, not decodes: the frames right after a
+  maximize take 1.5-2.5 s for a few seconds, with nothing decoding and no sync, before and after
+  the change. Left: a build-scratch failure destroys a settled mesh's new
   BVH with the old one already retired, so it draws nothing until built again (masked, no fault).
 
 - **`FvMaterialsBake.ADragMakesTheFirstAndTheLastNotEveryStep` is flaky** — seen once, 2026-10-31,
