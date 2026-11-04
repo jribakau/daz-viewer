@@ -150,6 +150,8 @@
     parts?: Record<string, number>
     /** every body group the figure's parts are in */
     groups?: string[]
+    /** the parts held where they are (protocol 26) */
+    pins?: { bone: string; label: string; turn: boolean }[]
     gravity: boolean
     letFall: boolean
   }
@@ -165,6 +167,14 @@
   const partBatch = frameBatch<number>((latest) => (pose ? native.cmd('physics.set', { prop: pose.figure, parts: Object.fromEntries(latest) }).catch(physicsFail) : undefined))
   $effect(() => () => partBatch.flush())
   const bodyGroups = $derived([...(physics?.groups ?? [])].sort((a, b) => GROUP_ORDER.indexOf(a) - GROUP_ORDER.indexOf(b)))
+  // a pin holds the selected bone's part (a finger: its hand) where it is now
+  const selectedLabel = $derived(selectedBone ? (pose?.bones[selectedBone]?.label ?? selectedBone) : null)
+  function pinSelected() {
+    if (pose && selectedBone) native.cmd('physics.pin', { prop: pose.figure, bone: selectedBone, on: true }).catch(physicsFail)
+  }
+  function unpin(bone: string) {
+    if (pose) native.cmd('physics.pin', { prop: pose.figure, bone, on: false }).catch(physicsFail)
+  }
   function unhold(group: string) {
     partBatch.flush()
     physicsSet({ parts: { [group]: null } })
@@ -241,6 +251,18 @@
         {/if}
         <Switch label="Gravity" title="Gravity pulls the body down; the muscles still hold the pose" checked={physics.gravity} onchange={(gravity) => physicsSet({ gravity })} />
         <Switch label="Let it fall" title="Lets go of the hip, so the whole body falls to the ground and lies there" checked={physics.letFall} onchange={(letFall) => physicsSet({ letFall })} />
+        <div class="row between pins">
+          <span class="muted small">Pins</span>
+          <button class="ghost" disabled={!selectedBone} onclick={pinSelected} title="Hold the selected bone's part where it is now, turn and all: a hand on a wall, the feet on the floor. Pick a bone in the list below">
+            {selectedLabel ? `Pin ${selectedLabel}` : 'Pin the selected part'}
+          </button>
+        </div>
+        {#each physics.pins ?? [] as pin (pin.bone)}
+          <div class="row between pin">
+            <span>{pin.label}</span>
+            <button class="ghost icon" onclick={() => unpin(pin.bone)} title="Let it go" aria-label="Unpin {pin.label}"><Icon name="close" size={12} /></button>
+          </div>
+        {/each}
       </Section>
     </div>
   {/if}
@@ -400,5 +422,18 @@
 
   .parts {
     margin: 8px 0 2px;
+  }
+
+  .pins {
+    margin-top: 8px;
+  }
+
+  .pin {
+    padding: 2px 0 2px 8px;
+  }
+
+  .pin .icon {
+    width: 22px;
+    min-height: 22px;
   }
 </style>

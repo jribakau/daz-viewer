@@ -1160,6 +1160,27 @@ below in these ways:*
 - **Tests:** `overshootsThenSettles`, `aStillFigureWritesNothing`.
 
 ### 6. Pins and two ragdolls. Moderate. Protocol 24. Depends on 2.
+
+*Built 2026-11-04, awaiting the user's look. As built, it differs from the text below in these ways:*
+- *Protocol 26: 25 went to a body of water, built the same day in another session.*
+- *A pin holds the part a bone is in (a finger pins its hand) where it is now, at its middle (a shin at the knee), and its turn
+  too unless asked not to. It's stiff: 0.1 mm under the figure's whole weight. Its force limit defaults to 10 times that weight,
+  past which it slips. Pins sit in the world between the hip's pin and the Pull's, so neither shifts the other's index. Leaving
+  Physics lets every pin go; undoing that holds them again. `physics.pin {prop, bone, on?, rotation?}`; the scene state's
+  `physics.pins` keeps where each is held. The Pose tab's Physics section pins the selected bone's part and lists the pins.
+  "Pin where it is" from the Pull tool isn't built.*
+- *Two ragdolls: no merged island. `stepTogether` snapshots every ragdoll's capsules at the frame's start, and each figure
+  meets the others' as fixed capsules for that frame (`RigidWorld::others`), each pushing itself all the way out. Which one
+  steps first then changes nothing, bit for bit. The cost is a frame's lag between them: each sees where the other was. A pair at
+  different scales doesn't meet.*
+- *Another figure's capsules have their own allowance (`othersAllowed`), granted when that figure is first met and only
+  shrinking. The fixed allowances are granted again at every target change, so with them two figures with clips would sink
+  into each other.*
+- *A ragdoll now also meets the people who aren't in Physics mode, by their posed bodies (the step-3 sets).*
+- *Tests: `Ragdoll.aPinnedHandHoldsAgainstGravity`, `aForceLimitLetsAPinSlip` (with unpinning and leaving),
+  `twoRagdollsDroppedOnEachOtherEndApartWhicheverIsFirst` (they meet, end under 1 cm into each other and asleep, and end the
+  same with either first); `FvHost.aPinIsAStepAndTheSceneFileKeepsIt`.*
+- *Not tried on real figures: two ragdolls in a hug, or with clips.*
 - **Pins:**
   - on the hip (pelvis), chest, head, hands, knees (a point on the shin at the knee) and feet; position and/or rotation;
   - α from a spring, β from a damper, |λ| ≤ F_max·h², with the units in the data model;

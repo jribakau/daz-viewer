@@ -80,6 +80,8 @@ export interface ScenePhysics {
   on: boolean
   strength?: number
   parts?: Record<string, number>
+  /** parts held where they are (protocol 26): the part's bone, and where its point and turn are held in the figure's root (cm) */
+  pins?: { bone: string; turn: boolean; at: [number, number, number]; rotation: [number, number, number, number]; maxForce?: number }[]
   gravity?: boolean
   letFall?: boolean
   physical?: Record<string, number>
@@ -199,6 +201,9 @@ export function parseScene(text: string): SceneFile {
         else delete ph.physical
         if (isObj(ph.parts)) ph.parts = Object.fromEntries(Object.entries(ph.parts).filter(([, v]) => typeof v === 'number' && Number.isFinite(v)))
         else delete ph.parts
+        const numbers = (v: unknown, n: number) => Array.isArray(v) && v.length === n && v.every((x) => typeof x === 'number' && Number.isFinite(x))
+        if (Array.isArray(ph.pins)) ph.pins = ph.pins.filter((p) => isObj(p) && typeof p.bone === 'string' && numbers(p.at, 3) && numbers(p.rotation, 4)).map((p) => ({ ...p, turn: p.turn === true }))
+        else delete ph.pins
       }
       // the soft bones: the same, numbers or nothing
       if (!isObj(f.secondary) || typeof f.secondary.on !== 'boolean') delete f.secondary

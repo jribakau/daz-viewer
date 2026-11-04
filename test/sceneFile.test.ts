@@ -36,6 +36,10 @@ describe('a figure’s Physics mode in a scene file', () => {
     expect(read({ on: false, physical: [1, 2] })).toEqual({ on: false })
     expect(read({ on: true, parts: { 'Left arm': 0.2, 'Right arm': 'loose' } })).toEqual({ on: true, parts: { 'Left arm': 0.2 } })
     expect(read({ on: true, parts: 0.2 })).toEqual({ on: true })
+    // a pin it can't place is left out
+    const pin = { bone: 'l_hand', turn: true, at: [1, 2, 3], rotation: [0, 0, 0, 1] }
+    expect(read({ on: true, pins: [pin, { bone: 'r_hand', at: [1, 2], rotation: [0, 0, 0, 1] }, { at: [1, 2, 3], rotation: [0, 0, 0, 1] }] })).toEqual({ on: true, pins: [pin] })
+    expect(read({ on: true, pins: 'all' })).toEqual({ on: true })
   })
 })
 
