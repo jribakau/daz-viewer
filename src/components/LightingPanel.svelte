@@ -102,6 +102,7 @@
   ] as const
   const GROUNDS: { id: RasterOptions['ground']; label: string; title: string }[] = [
     { id: 'floor', label: 'Floor', title: 'A grey floor (20%, as average ground) that fades out round the figures, and bounces light up' },
+    { id: 'water', label: 'Water', title: 'The floor under clear water, as deep as Depth, out to the horizon: the figures stand in it, and the waves move what is seen through it' },
     { id: 'catcher', label: 'Shadows only', title: 'Only the shadows on the background, as a photo composite has them' },
     { id: 'off', label: 'None', title: 'Nothing under the figures' },
   ]
@@ -313,8 +314,8 @@
   </div>
   {#if app.raster.ground === 'floor'}
     <Slider
-      label="Water"
-      title="Water on the floor: damp patches at first, all of it damp by the middle, puddles from a third of the way that join until the floor is under a sheet of water. Wet ground is darker and glossier; the puddles reflect"
+      label="Wet"
+      title="Water on the floor: damp patches at first, all of it damp by the middle, puddles from a third of the way that join until the floor is under a sheet of water. Wet ground is darker and glossier; the puddles reflect. For water the figures stand in, Ground's Water"
       value={app.raster.groundWater}
       reset={R.groundWater}
       oninput={(v) => app.setRaster({ groundWater: v })}
@@ -322,6 +323,21 @@
     {#if app.raster.groundWater > 0.3}
       <Slider label="Ripples" title="A breeze on the water: 0 is still, a mirror" value={app.raster.groundRipples} reset={R.groundRipples} oninput={(v) => app.setRaster({ groundRipples: v })} />
     {/if}
+  {:else if app.raster.ground === 'water'}
+    <Slider
+      label="Depth"
+      title="How deep the water stands over the floor. Clear water takes the red first: the deeper, the bluer the floor and what stands in it"
+      value={app.raster.groundDepth * 100}
+      min={5}
+      max={300}
+      step={1}
+      digits={0}
+      unit=" cm"
+      reset={R.groundDepth * 100}
+      oninput={(v) => app.setRaster({ groundDepth: v / 100 })}
+    />
+    <Slider label="Waves" title="A gentle swell, a few centimetres from trough to crest at most: 0 is still water" value={app.raster.groundWaves} reset={R.groundWaves} oninput={(v) => app.setRaster({ groundWaves: v })} />
+    <Slider label="Ripples" title="A breeze on the water: 0 is still, a mirror" value={app.raster.groundRipples} reset={R.groundRipples} oninput={(v) => app.setRaster({ groundRipples: v })} />
   {/if}
 </Section>
 

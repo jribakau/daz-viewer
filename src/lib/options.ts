@@ -89,12 +89,16 @@ export type ExposureMode = 'simple' | 'auto' | 'manual'
  * 2026-11-02 (its shadow map went with it): the settings file and scene files keep the `raster` key.
  */
 export interface RasterOptions {
-  /** Under the figures: a lit floor, a shadow catcher over the background, or none. */
-  ground: 'floor' | 'catcher' | 'off'
+  /** Under the figures: a lit floor, a body of water over it, a shadow catcher over the background, or none. */
+  ground: 'floor' | 'water' | 'catcher' | 'off'
   /** Water on the floor: 0 dry, damp all over by 0.5, puddles from 0.3, 1 a sheet of it. */
   groundWater: number
-  /** How rippled the water's surface is: 0 still, a mirror, to 1. */
+  /** How rippled the water's surface is, on the floor or in water: 0 still, a mirror, to 1. */
   groundRipples: number
+  /** How deep the water stands over the floor in water, metres. */
+  groundDepth: number
+  /** The water's waves: 0 still to 1 gentle. */
+  groundWaves: number
   toneMap: ToneMap
   /** A multiplier: the simple exposure, or the physical camera's compensation in auto. */
   exposure: number
@@ -117,6 +121,9 @@ export const defaultRaster: RasterOptions = {
   ground: 'floor',
   groundWater: 0,
   groundRipples: 0.25,
+  // knee-deep on a figure
+  groundDepth: 0.5,
+  groundWaves: 0.4,
   // hue-preserving: ACES's per-channel curve turns bright skin salmon as red clips first
   toneMap: 'neutral',
   exposure: 1,

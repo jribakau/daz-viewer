@@ -12,7 +12,7 @@ function topicAfter(patch: ReturnType<typeof lightingPatch>, extra: Partial<Ligh
   const base: LightingTopic = {
     env: { source: 'studio', path: '', intensity: 1, rotation: 0, background: 'blurred', blur: 0.35, color: '#2a2d33', plainColor: '#808080', skyPreset: 0 },
     sun: { enabled: true, intensity: 2.2, azimuth: 35, elevation: 50, color: '#fff4e6', softness: 3 },
-    ground: { mode: 'floor', height: 'auto', color: '#7c7c7c', roughness: 0.9, darkness: 0.6, fade: 3, water: 0, ripples: 0.25 },
+    ground: { mode: 'floor', height: 'auto', color: '#7c7c7c', roughness: 0.9, darkness: 0.6, fade: 3, water: 0, ripples: 0.25, depth: 0.5, waves: 0.4 },
     tonemap: { method: 'aces', exposure: 1, contrast: 1, saturation: 1, vignette: 0, temperature: 6500, tint: 0 },
   }
   return {
@@ -55,7 +55,7 @@ describe('native lighting mapping', () => {
     // the raster view's shadow map went with it (protocol 17)
     expect(p.sun).not.toHaveProperty('shadows')
     expect(p).not.toHaveProperty('shadow')
-    expect(p.ground).toEqual({ mode: 'catcher', water: 0, ripples: 0.25 })
+    expect(p.ground).toEqual({ mode: 'catcher', water: 0, ripples: 0.25, depth: 0.5, waves: 0.4 })
     expect(p.tonemap).toEqual({ method: 'agx', exposure: 1.3, temperature: 4200, tint: -0.012, contrast: 1.15, saturation: 0.8, vignette: 0.2 })
     // the panel's name for the image is the renderer's to report
     expect(p.env).not.toHaveProperty('name')
@@ -103,13 +103,19 @@ describe('native lighting mapping', () => {
 
   it('sends the water on the floor and reads it back', () => {
     const p = lightingPatch(defaultLighting, { ...defaultRaster, groundWater: 0.6, groundRipples: 0.1 }, null)
-    expect(p.ground).toEqual({ mode: 'floor', water: 0.6, ripples: 0.1 })
+    expect(p.ground).toEqual({ mode: 'floor', water: 0.6, ripples: 0.1, depth: 0.5, waves: 0.4 })
     expect(fromTopic(topicAfter(p))!.raster).toMatchObject({ groundWater: 0.6, groundRipples: 0.1 })
     // a renderer from before protocol 22 has none: the panel keeps its own
     const old = topicAfter(p) as { ground: Partial<LightingTopic['ground']> }
     delete old.ground.water
     delete old.ground.ripples
     expect(fromTopic(old)!.raster.groundWater).toBeUndefined()
+  })
+
+  it('sends a body of water and reads it back', () => {
+    const p = lightingPatch(defaultLighting, { ...defaultRaster, ground: 'water', groundDepth: 1.2, groundWaves: 0.8 }, null)
+    expect(p.ground).toMatchObject({ mode: 'water', depth: 1.2, waves: 0.8 })
+    expect(fromTopic(topicAfter(p))!.raster).toMatchObject({ ground: 'water', groundDepth: 1.2, groundWaves: 0.8 })
   })
 
   it('ignores what is not a lighting topic', () => {
@@ -125,6 +131,8 @@ describe('native lighting mapping', () => {
       ground: 'catcher',
       groundWater: 0,
       groundRipples: 0.25,
+      groundDepth: 0.5,
+      groundWaves: 0.4,
       toneMap: 'agx',
       exposure: 1.3,
       exposureMode: 'simple',

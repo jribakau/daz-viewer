@@ -13,6 +13,8 @@ const LIGHTING_RASTER: (keyof RasterOptions)[] = [
   'ground',
   'groundWater',
   'groundRipples',
+  'groundDepth',
+  'groundWaves',
   'toneMap',
   'exposure',
   'exposureMode',

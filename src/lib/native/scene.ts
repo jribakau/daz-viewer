@@ -243,11 +243,11 @@ async function openScene(scene: SceneFile, times?: OpenTimes): Promise<string[]>
     app.lightingPreset = null
   }
   if (scene.raster) {
-    const { ground, groundWater, groundRipples, toneMap, exposure, exposureMode, shutter, iso, whiteBalance, tint, contrast, saturation, vignette } = scene.raster
+    const { ground, groundWater, groundRipples, groundDepth, groundWaves, toneMap, exposure, exposureMode, shutter, iso, whiteBalance, tint, contrast, saturation, vignette } = scene.raster
     // a file from before the camera's settings looks as it did: simple exposure, neutral colour; and
     // one from before water on the ground, dry
-    const before = { exposureMode: 'simple' as const, whiteBalance: 6500, tint: 0, contrast: 1, saturation: 1, vignette: 0, groundWater: 0, groundRipples: defaultRaster.groundRipples }
-    const saved = { ground, groundWater, groundRipples, toneMap, exposure, exposureMode, shutter, iso, whiteBalance, tint, contrast, saturation, vignette }
+    const before = { exposureMode: 'simple' as const, whiteBalance: 6500, tint: 0, contrast: 1, saturation: 1, vignette: 0, groundWater: 0, groundRipples: defaultRaster.groundRipples, groundDepth: defaultRaster.groundDepth, groundWaves: defaultRaster.groundWaves }
+    const saved = { ground, groundWater, groundRipples, groundDepth, groundWaves, toneMap, exposure, exposureMode, shutter, iso, whiteBalance, tint, contrast, saturation, vignette }
     app.setRaster({ ...before, ...Object.fromEntries(Object.entries(saved).filter(([, v]) => v !== undefined)) })
   }
   if (scene.view) {

@@ -4,8 +4,9 @@ A desktop viewer for DAZ Studio figures and glTF models. A native Vulkan rendere
 path traces it with DLSS Ray Reconstruction: while you orbit or edit it rebuilds each frame from one
 sample per pixel; half a second after the view stops it accumulates samples under the OptiX denoiser
 into a converged image. It lights the figures with an HDRI or the physical sky and a sun with soft
-shadows, over a floor (dry, damp or with puddles) or a shadow catcher. DAZ skin is rendered as a
-volume under the surface with Iray's own scattering measurements.
+shadows, over a floor (dry, damp or with puddles), clear water with gentle waves that the figures
+stand in, or a shadow catcher. DAZ skin is rendered as a volume under the surface with Iray's own
+scattering measurements.
 
 The renderer is our fork of NVIDIA's [vk_gltf_renderer](https://github.com/nvpro-samples/vk_gltf_renderer)
 in `native/`, with the DAZ figure logic as a C++ library inside it (`figure/`). The UI is Tauri 2 and
