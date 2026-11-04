@@ -10,6 +10,8 @@ describe('slider gestures', () => {
     expect(withGesture('material.set', {}).gesture).toEqual(first)
     // the Pose tab's Hold
     expect(withGesture('physics.set', { strength: 0.5 }).gesture).toEqual(first)
+    // the Shape tab's Bounce
+    expect(withGesture('physics.secondary', { bounce: 0.5 }).gesture).toEqual(first)
     let frame: (() => void) | null = null
     released((run) => (frame = run))
     // the value batched for the next frame still goes with it

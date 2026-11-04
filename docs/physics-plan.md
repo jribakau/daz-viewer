@@ -1134,6 +1134,26 @@ below in these ways:*
 - **Look at:** a DAZ walk in Physics, with loose arms.
 
 ### 5. Secondary motion with bones (pectorals), in both modes. Easy. Protocol 23. Depends on 2.
+
+*Built 2026-11-04, awaiting the user's look. As built, it differs from the text below in these ways:*
+- *Protocol 24 (see step 4).*
+- *The library check: Genesis 9's `l_pectoral` and `r_pectoral` hang from `spine3`, not the chest bone `spine4`; Genesis 8's
+  `lPectoral` and `rPectoral` from `chest`. Both have rotation boxes of 10, 10 and 15 degrees (ZYX) and translations of 3 cm.
+  Only rotation is simulated; the translations keep their channels.*
+- *`physics::Secondary` (`figure/physics/rig/secondary.*`) is a small world of its own on the rigid core. Each soft bone is a
+  ball on its bone's middle, jointed to the bone it hangs from, which is the world here: the joint's anchor and frame follow that
+  bone, swept across the frame's substeps, so its motion reaches the ball as acceleration. The spring is set by frequency (Bounce:
+  8 Hz firm to 1.5 Hz loose) and damping ratio (Damping), so the ball's mass doesn't matter. Gravity is fed forward.*
+- *The rig's physical layer now takes the bones a writer owns (`setPhysical` and `foldPhysical`'s `owned`). Before, each write
+  replaced the whole layer, so the ragdoll and the chest would have wiped each other's bones, and leaving Physics would have
+  folded the bounce into the soft bones' channels.*
+- *A move of the bone they hang from past 30 cm or 45 degrees in one frame (a preset, an undo, a scene opening) is a jump: they go
+  with it at rest instead of being flung. Once still they show their channels exactly again.*
+- *Off by default, as jiggle will be. A figure without soft bones keeps the settings (the topic says `available: false`).*
+- *Tests: `Secondary.overshootsThenSettles`, `aStillFigureWritesNothing`, `theRagdollAndTheChestKeepTheirOwnBones`;
+  `FvHost.softBodySettingsAreAStepAndTheSceneFileKeepsThem`; vitest `sceneFile`, `scene`, `gesture`. On the test skeleton, given
+  Genesis 9-style pectorals.*
+- *Not tried on a real figure: how a walk's bounce looks at the default Bounce 0.5 (4.75 Hz) and Damping 0.3.*
 - **How:** two drive-sprung bodies on the chest, which react to the chest's acceleration through the physical layer.
 - **UI:** Shape tab, Soft body section (Bounce, Damping), through `physics.secondary`.
 - **Check first:** the pectoral bone names and channels in the user's library.

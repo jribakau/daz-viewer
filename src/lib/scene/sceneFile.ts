@@ -59,6 +59,8 @@ export interface SceneFigure {
   contact?: SceneContact
   /** Physics mode (renderer protocol 21); absent, as in a file from before it, opens in Skeletal mode. */
   physics?: ScenePhysics
+  /** The chest's soft bones (renderer protocol 24); absent, they're off. */
+  secondary?: SceneSecondary
   /** Whether dForce drapes the dynamic garments; absent leaves the renderer's default. */
   dforce?: boolean
   /** How: one settle once the pose stops changing, a step every frame, or that on the GPU; absent leaves the renderer's default. */
@@ -81,6 +83,13 @@ export interface ScenePhysics {
   gravity?: boolean
   letFall?: boolean
   physical?: Record<string, number>
+}
+
+/** The chest's soft bones answer its motion: `bounce` how loose (0 firm, 1 loose), `damping` how soon they settle. */
+export interface SceneSecondary {
+  on: boolean
+  bounce?: number
+  damping?: number
 }
 
 export interface SceneProp {
@@ -191,6 +200,9 @@ export function parseScene(text: string): SceneFile {
         if (isObj(ph.parts)) ph.parts = Object.fromEntries(Object.entries(ph.parts).filter(([, v]) => typeof v === 'number' && Number.isFinite(v)))
         else delete ph.parts
       }
+      // the soft bones: the same, numbers or nothing
+      if (!isObj(f.secondary) || typeof f.secondary.on !== 'boolean') delete f.secondary
+      else for (const key of ['bounce', 'damping'] as const) if (typeof f.secondary[key] !== 'number' || !Number.isFinite(f.secondary[key])) delete (f.secondary as Partial<SceneSecondary>)[key]
       if (typeof f.dforce !== 'boolean') delete f.dforce
       // real-time cloth is paused: a scene saved in it settles
       if (f.dforceMode !== 'settle') delete f.dforceMode

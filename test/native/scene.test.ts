@@ -154,13 +154,14 @@ describe('openScene', () => {
 
   it("restores a figure's Physics mode from the file, and records it from the renderer", async () => {
     const physics = { on: true, strength: 0.5, gravity: true, letFall: false, physical: { 'head/rotation/x': 4 } }
-    const ragdoll = { ...figure, figure: { ...figure.figure!, physics } } as SceneProp
+    const secondary = { on: true, bounce: 0.6, damping: 0.3 }
+    const ragdoll = { ...figure, figure: { ...figure.figure!, physics, secondary } } as SceneProp
     await applyNativeScene({ version: 2, props: [ragdoll] } as unknown as SceneFile)
-    expect(fake.sent.find((c) => c.name === 'scene.restore')!.args).toMatchObject({ physics })
+    expect(fake.sent.find((c) => c.name === 'scene.restore')!.args).toMatchObject({ physics, secondary })
 
-    fake.native.cmd.mockResolvedValueOnce({ source: { rel: 'a.duf' }, worn: [], morphs: {}, pose: [], materials: {}, physics })
+    fake.native.cmd.mockResolvedValueOnce({ source: { rel: 'a.duf' }, worn: [], morphs: {}, pose: [], materials: {}, physics, secondary })
     const recorded = await recordProp({ id: 'p:2', kind: 'figure', name: 'a', parent: null, visible: true, transform } as never)
-    expect(recorded.figure).toMatchObject({ physics })
+    expect(recorded.figure).toMatchObject({ physics, secondary })
   })
 
   it('sends no prefetch for a figure that wears nothing', async () => {
