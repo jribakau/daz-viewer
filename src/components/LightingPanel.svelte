@@ -8,7 +8,7 @@
   import SunDial from './SunDial.svelte'
   import { openHdriDialog, loadHdri, useBuiltinEnvironment } from '../lib/actions'
   import { native } from '../lib/state/native.svelte'
-  import { defaultLighting as D, type EnvSource, type RasterOptions, type Season } from '../lib/options'
+  import { defaultLighting as D, defaultRaster as R, type EnvSource, type RasterOptions, type Season } from '../lib/options'
   import { LIGHT_SWATCHES } from '../lib/color'
   import { hdrSunAngles, sizeTrack, sunWidth, trackSoftness, widthSoftness } from '../lib/native/lighting'
   import { LIGHTING_PRESETS, PRESET_GROUPS, activePreset, applyLightingPreset, deleteLightingPreset, presetName, saveLightingPreset } from '../lib/lightingPresets'
@@ -311,6 +311,18 @@
       {/each}
     </div>
   </div>
+  {#if app.raster.ground === 'floor'}
+    <Slider
+      label="Water"
+      title="Water on the floor: damp patches at first, all of it damp by the middle, puddles from a third of the way that join until the floor is under a sheet of water. Wet ground is darker and glossier; the puddles reflect"
+      value={app.raster.groundWater}
+      reset={R.groundWater}
+      oninput={(v) => app.setRaster({ groundWater: v })}
+    />
+    {#if app.raster.groundWater > 0.3}
+      <Slider label="Ripples" title="A breeze on the water: 0 is still, a mirror" value={app.raster.groundRipples} reset={R.groundRipples} oninput={(v) => app.setRaster({ groundRipples: v })} />
+    {/if}
+  {/if}
 </Section>
 
 <style>

@@ -11,6 +11,8 @@ import { followElevation } from '../sunPath'
 /** The ground and camera options the renderer takes, in `lighting.set`. */
 const LIGHTING_RASTER: (keyof RasterOptions)[] = [
   'ground',
+  'groundWater',
+  'groundRipples',
   'toneMap',
   'exposure',
   'exposureMode',

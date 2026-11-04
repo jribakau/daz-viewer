@@ -1,14 +1,11 @@
 # Figure Viewer
 
 A desktop viewer for DAZ Studio figures and glTF models. A native Vulkan renderer owns the scene and
-draws it two ways:
-
-- **Real-time**: the renderer's rasterizer, with physically based shading, HDRI or physical-sky
-  lighting, a sun with soft shadows, a floor or shadow catcher. For posing, dressing and editing.
-- **RTX**: the renderer's path tracer with DLSS Ray Reconstruction. While you orbit or edit it
-  rebuilds each frame from one sample per pixel; half a second after the view stops it accumulates
-  samples under the OptiX denoiser into a converged image. DAZ skin is rendered as a volume under
-  the surface with Iray's own scattering measurements.
+path traces it with DLSS Ray Reconstruction: while you orbit or edit it rebuilds each frame from one
+sample per pixel; half a second after the view stops it accumulates samples under the OptiX denoiser
+into a converged image. It lights the figures with an HDRI or the physical sky and a sun with soft
+shadows, over a floor (dry, damp or with puddles) or a shadow catcher. DAZ skin is rendered as a
+volume under the surface with Iray's own scattering measurements.
 
 The renderer is our fork of NVIDIA's [vk_gltf_renderer](https://github.com/nvpro-samples/vk_gltf_renderer)
 in `native/`, with the DAZ figure logic as a C++ library inside it (`figure/`). The UI is Tauri 2 and
@@ -90,7 +87,7 @@ Opening a figure or model adds it to the scene; nothing is replaced. **File › 
   move it, unless it is **Locked** (Camera tab). Each camera has its own lens and depth of field; the
   Camera tab's lens settings are those of the view in use.
 - **Lights**: point, spot and directional lights with a colour, a strength, a size that softens their
-  shadows, and a spot's cone. They light both renderers. The sun and the environment stay in the
+  shadows, and a spot's cone. The sun and the environment stay in the
   Light tab.
 
 **File › Save scene as…** writes a `.fvscene` file (JSON): every prop, where it stands and what it rides on. For

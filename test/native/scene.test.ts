@@ -219,9 +219,16 @@ describe('openScene', () => {
 
   it("opens a file from before the camera's settings simple and neutral, a newer one as it says", async () => {
     await applyNativeScene({ version: 2, props: [], raster: { toneMap: 'aces', exposure: 0.65 } } as unknown as SceneFile)
-    expect(fake.app.setRaster).toHaveBeenLastCalledWith({ exposureMode: 'simple', whiteBalance: 6500, tint: 0, contrast: 1, saturation: 1, vignette: 0, toneMap: 'aces', exposure: 0.65 })
+    expect(fake.app.setRaster).toHaveBeenLastCalledWith({ exposureMode: 'simple', whiteBalance: 6500, tint: 0, contrast: 1, saturation: 1, vignette: 0, groundWater: 0, groundRipples: 0.25, toneMap: 'aces', exposure: 0.65 })
     await applyNativeScene({ version: 2, props: [], raster: { whiteBalance: 4000, vignette: 0.2 } } as unknown as SceneFile)
-    expect(fake.app.setRaster).toHaveBeenLastCalledWith({ exposureMode: 'simple', whiteBalance: 4000, tint: 0, contrast: 1, saturation: 1, vignette: 0.2 })
+    expect(fake.app.setRaster).toHaveBeenLastCalledWith({ exposureMode: 'simple', whiteBalance: 4000, tint: 0, contrast: 1, saturation: 1, vignette: 0.2, groundWater: 0, groundRipples: 0.25 })
+  })
+
+  it('opens a file from before water on the ground dry, a newer one as wet as it was', async () => {
+    await applyNativeScene({ version: 2, props: [], raster: { ground: 'floor' } } as unknown as SceneFile)
+    expect(fake.app.setRaster).toHaveBeenLastCalledWith(expect.objectContaining({ ground: 'floor', groundWater: 0, groundRipples: 0.25 }))
+    await applyNativeScene({ version: 2, props: [], raster: { groundWater: 0.7, groundRipples: 0 } } as unknown as SceneFile)
+    expect(fake.app.setRaster).toHaveBeenLastCalledWith(expect.objectContaining({ groundWater: 0.7, groundRipples: 0 }))
   })
 
   it('leaves a file with no view to be framed', async () => {

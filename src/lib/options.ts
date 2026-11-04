@@ -91,6 +91,10 @@ export type ExposureMode = 'simple' | 'auto' | 'manual'
 export interface RasterOptions {
   /** Under the figures: a lit floor, a shadow catcher over the background, or none. */
   ground: 'floor' | 'catcher' | 'off'
+  /** Water on the floor: 0 dry, damp all over by 0.5, puddles from 0.3, 1 a sheet of it. */
+  groundWater: number
+  /** How rippled the water's surface is: 0 still, a mirror, to 1. */
+  groundRipples: number
   toneMap: ToneMap
   /** A multiplier: the simple exposure, or the physical camera's compensation in auto. */
   exposure: number
@@ -111,6 +115,8 @@ export interface RasterOptions {
 
 export const defaultRaster: RasterOptions = {
   ground: 'floor',
+  groundWater: 0,
+  groundRipples: 0.25,
   // hue-preserving: ACES's per-channel curve turns bright skin salmon as red clips first
   toneMap: 'neutral',
   exposure: 1,

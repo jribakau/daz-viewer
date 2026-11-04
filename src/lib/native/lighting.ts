@@ -25,7 +25,7 @@ export interface LightingTopic {
     sun?: { azimuth: number; elevation: number } | null
   }
   sun: { enabled: boolean; intensity: number; azimuth: number; elevation: number; color: string; softness: number }
-  ground: { mode: RasterOptions['ground']; height: 'auto' | number; color: string; roughness: number; darkness: number; fade: number }
+  ground: { mode: RasterOptions['ground']; height: 'auto' | number; color: string; roughness: number; darkness: number; fade: number; water: number; ripples: number }
   tonemap: { method: ToneMap; exposure: number; contrast: number; saturation: number; vignette: number; temperature: number; tint: number }
 }
 
@@ -92,7 +92,7 @@ export function lightingPatch(L: LightingState, R: RasterOptions, hdri: string |
       color: L.sunColor,
       softness: L.sunShadowSoftness,
     },
-    ground: { mode: R.ground },
+    ground: { mode: R.ground, water: R.groundWater, ripples: R.groundRipples },
     tonemap: {
       method: R.toneMap,
       exposure: sentExposure(L, R, aperture),
@@ -154,6 +154,9 @@ export function fromTopic(topic: unknown, now?: { lighting: LightingState; raste
     },
     raster: {
       ground: ground.mode,
+      // a renderer from before protocol 22 has no water: undefined leaves the panel's
+      groundWater: ground.water,
+      groundRipples: ground.ripples,
       toneMap: tonemap.method,
       exposure: held || manual ? now!.raster.exposure : tonemap.exposure / sunExposure(metering),
       ...(manual ? { shutter: (now!.raster.shutter * tonemap.exposure) / ours } : {}),
@@ -187,6 +190,8 @@ export function savedLighting(L: LightingState, R: RasterOptions): SavedLighting
     light,
     raster: {
       ground: R.ground,
+      groundWater: R.groundWater,
+      groundRipples: R.groundRipples,
       toneMap: R.toneMap,
       exposure: R.exposure,
       exposureMode: R.exposureMode,
