@@ -814,6 +814,10 @@ difficulty, by what can go wrong rather than by time:
   thousand dials isn't reachable.*
 - *Not measured: the collider's `prepare` and `apply` split. Contact's own app-thread steps log over 2 ms (`contact: prepare`,
   `contact: write`); the inverse skin runs on the pool.*
+- *DAZ props came forward from step 3 the same day: the user's first test scene sat a figure on a DAZ chair, which met nothing.
+  Any figure prop without dents of its own (not a person) gives its shown meshes' posed cages (`posedCages`), made again once
+  its own pose or shape changes (`Loaded::contactRev`) and indexed on the pool. Its cage, not its subdivided surface: a
+  low-polygon cushion's limit surface sits a little inside it. `FvHost.aDazPropDentsAsItIsPosed`.*
 
 
 **Measure first.** Time the collider's `prepare` and `apply` separately (`fv::timing::Accum`), to learn where its 18 ms goes
@@ -1022,11 +1026,8 @@ Everything else stands as the user decided it:
 - **Pokes:** each figure's edit changes poke the contact of figures whose grown bounds overlap it, after the per-figure loop. A
   contact write on A never pokes B, since drained writes never enter that list.
 - **Hidden while another moves:** B's channel is at weight 0 while any figure or animated prop overlapping B is driven.
-- **DAZ props:**
-  - unrigged ones (`eFigure` with no body) give their posed SceneGraph cages as triangle sets;
-  - rigged ones (a non-Genesis main figure: a posable chair) give their posed meshes.
-
-  The design left these out, but most DAZ furniture comes this way.
+- **DAZ props:** built with step 1 (see its notes): every figure prop that isn't a person, rigged or not, gives its posed cages.
+  What's left for them here is the hiding while one is driven, above.
 - **UI:** the Softness slider in the Contact section.
 - **Tests:**
   - `Contact.twoBodiesSplitTheOverlapBySoftness`
@@ -1034,8 +1035,7 @@ Everything else stands as the user decided it:
   - `.aWriteOnOneFigureDoesNotPokeTheOther`
   - `.aDentFromAnotherFiguresMovingHandIsHiddenWhileItMoves`
   - `FvHost.anotherFiguresPoseChangePokesContact`
-  - `FvHost.aRiggedChairIsAColliderAndGetsNoDent`
-- **Look at:** a hand on another figure's thigh gives a shallow dent and no gap; a figure on a rigged DAZ chair dents.
+- **Look at:** a hand on another figure's thigh gives a shallow dent and no gap.
 
 ### 4. Animation through physics: strength overall and per part. Easy. Protocol 22. Depends on 2.
 - **What exists:** `applyFigureAnimation` already writes `Axis::value`, which is now the target.
