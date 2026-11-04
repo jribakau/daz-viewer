@@ -929,7 +929,7 @@ Everything else stands as the user decided it:
 
 ### 2. Ragdoll: the Physics mode, the pull, rest. Hardest. Protocol 21. Depends on 1.
 
-*Built 2026-11-04, awaiting the user's look (renderer 51f2dad, 1f24594, 99f58de, d312d44). As built, it differs from the text
+*Built 2026-11-04 (renderer 51f2dad, 1f24594, 99f58de, d312d44); the user's first look the same day: "so good". As built, it differs from the text
 below in these ways:*
 - *One rigid world per figure (`figure/physics/rigid/world.*`), not islands: no merging, no kinematic timeline, and no per-kind
   predict. Islands come with two ragdolls (step 6).*
