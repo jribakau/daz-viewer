@@ -122,9 +122,12 @@ library on the development machine.
   half a second a frame for as long as textures drained or came back, 6-12 s in one run. *Fixed*
   (renderer c3abb4f): decodes run on `ImageDecodePool`'s threads and a later sync makes them; the
   drain's frames went from a median 371 ms (up to 3.3 s) to 119 ms (up to 241), and raises after a
-  restore showed no frame over 100 ms. Seen in the same runs, not decodes: the frames right after a
-  maximize take 1.5-2.5 s for a few seconds, with nothing decoding and no sync, before and after
-  the change. Left: a build-scratch failure destroys a settled mesh's new
+  restore showed no frame over 100 ms. The 1.5-3.7 s frames those runs also showed (nothing
+  decoding, no sync) were the harness's own path tracing: `fv.Session` sends the app's settings but
+  not `rtx.ts`'s RTX parameters, so the renderer ran its defaults (OIDN, Auto SPP). With the app's
+  parameters the same scene held still for 40 s, and maximized for 25 s, had no frame over 500 ms
+  (one sample a frame: the batch applies `ptSamples` after `ptAdaptiveSampling`, which turns Auto
+  SPP off). Left: a build-scratch failure destroys a settled mesh's new
   BVH with the old one already retired, so it draws nothing until built again (masked, no fault).
 
 - **`FvMaterialsBake.ADragMakesTheFirstAndTheLastNotEveryStep` is flaky** — seen once, 2026-10-31,
