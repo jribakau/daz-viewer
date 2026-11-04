@@ -1313,6 +1313,25 @@ below in these ways:*
 **Look at:** a walk on G9: the chest and glutes trail and settle, and the still refines.
 
 ### 9. Clothing follows the flesh. Moderate. Depends on 8.
+
+*Built 2026-11-04, awaiting the user's look. As built, it differs from the text below in these ways:*
+- *The gather is on the CPU, not a stencil pass: the body's offsets are the CPU's already, and an item's gather is 0.01-0.03 ms
+  (`physics::followFlesh`, `figure/physics/flesh/follow.hpp`). Each item mesh then gets its own displacement through
+  `RetainedScene::setMeshDisplacement`, as the body does. Its rigid groups move as one, as its morphs do.*
+- *`WornItem::follows`: each conforming mesh's binding and rigidity (not strand hair). Items bound nowhere near the lobes are
+  skipped (`physics::bindsTo`).*
+- *The second site is per drawn vertex, not through a drawn-to-cage index on the GPU: the host spreads a cage's offsets over its
+  drawn vertices (`physics::drawnOffsets`, `BuiltMesh::renderIndex`), and the residency adds them after the plain skin (skin into
+  the chain scratch, then the add row into the drawer's positions; the normals stay the skin's). The body takes the same site, so
+  the flesh shows at subdivision 0 too, and the `soft/` topic no longer has `subdivided`.*
+- *The spaces: on Mirel the She Is The Boss outfit's four meshes stand where the body does (their nodes' worlds equal), as Box
+  Shirt does; `showFlesh` turns the offsets by the linear part between the two worlds where they differ.*
+- *Measured (`fv_parity`, `flesh.json`'s dressed step, a 2 cm bob at 2 Hz): the bra and the shirt move 0.354 and 0.355 cm where the
+  body under them moves 0.355; the skirt 0.12, the belt 0.04.*
+- *dForce garments follow too (their binding is the same); the drape still simulates against the body without the flesh.*
+- *Tests: `Soft.aBoundTopMovesWithTheChest`, `Soft.anUnboundItemStays`, `RetainedDeform.AnUnrefinedGarmentTakesItsDisplacementAfterThePlainSkin`,
+  `Wardrobe.AConformingItemKeepsItsBindingForTheFlesh`, `FigureFeed.AMeshDrawnAsItIsHasADrawnVertexForEachOfItsBuilds`.*
+
 - **Expose the binding.** `WornItem` gets a handle on each conforming garment's `SurfaceBinding`, which the `Follower` closure
   already keeps alive (`figure_wardrobe.cpp:892-898`).
 - **Each frame:** the garment's displacement is the barycentric gather of the body's (3 columns of weights), as a stencil pass in

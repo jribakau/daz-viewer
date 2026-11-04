@@ -230,7 +230,7 @@
   $effect(() => () => softBatch.flush())
 
   // soft flesh (renderer protocol 27): the chest, glutes, belly and thighs trail the body's motion and
-  // settle back to the skin; it moves the body's cage, so it shows only on a subdivided body
+  // settle back to the skin, and what is worn over them moves with them
   const FLESH_PARTS = [
     { key: 'chest', label: 'Chest', reset: 0.7 },
     { key: 'glutes', label: 'Glutes', reset: 0.6 },
@@ -239,7 +239,6 @@
   ] as const
   interface FleshTopic {
     available: boolean
-    subdivided: boolean
     on: boolean
     awake: boolean
     softness: Record<(typeof FLESH_PARTS)[number]['key'], number>
@@ -378,10 +377,10 @@
     {#if flesh?.available}
       <div class="contact">
         <Section
-          title={flesh.on && !flesh.subdivided ? 'Soft flesh · needs subdivision' : 'Soft flesh'}
+          title="Soft flesh"
           id="shape.flesh"
           closed
-          tip="The flesh itself trails the body's motion and settles back: the chest, the glutes, the belly and the thighs. In either mode; still, the body is exactly its shape. Shows on a body subdivided once or more. Clothing doesn't follow it yet"
+          tip="The flesh itself trails the body's motion and settles back: the chest, the glutes, the belly and the thighs. In either mode; still, the body is exactly its shape. Clothing over it moves with it"
           toggle={{ checked: flesh.on, onchange: (on) => native.cmd('physics.soft', { prop: figure, on }).catch(fleshFail), title: 'Soft flesh' }}
         >
           {#each FLESH_PARTS as part (part.key)}
