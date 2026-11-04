@@ -63,6 +63,8 @@ export interface SceneFigure {
   secondary?: SceneSecondary
   /** Soft flesh (renderer protocol 27); absent, it's off. */
   soft?: SceneSoft
+  /** The DAZ animation opened onto it; absent, none. `pose` is the pose it shows, at `time`. */
+  animation?: SceneAnimation
   /** Whether dForce drapes the dynamic garments; absent leaves the renderer's default. */
   dforce?: boolean
   /** How: one settle once the pose stops changing, a step every frame, or that on the GPU; absent leaves the renderer's default. */
@@ -95,6 +97,19 @@ export interface SceneSoft {
   on: boolean
   softness?: Partial<Record<'chest' | 'glutes' | 'belly' | 'thighs', number>>
   damping?: number
+}
+
+/**
+ * A DAZ animation on a figure: its file (a library path, or a path on disk outside the content
+ * folders), where it was (s) and whether it played, and the pose it found where that isn't the one
+ * the figure shows (what Stop and Remove put back): bone channels by "bone/kind/axis", dials by name.
+ */
+export interface SceneAnimation {
+  rel?: string
+  path?: string
+  time?: number
+  playing?: boolean
+  before?: { bones?: Record<string, number>; dials?: Record<string, number> }
 }
 
 export interface SceneSecondary {
@@ -227,6 +242,21 @@ export function parseScene(text: string): SceneFile {
             Object.entries(soft.softness).filter(([k, v]) => ['chest', 'glutes', 'belly', 'thighs'].includes(k) && typeof v === 'number' && Number.isFinite(v)),
           )
         else delete soft.softness
+      }
+      // the animation: one that doesn't say which file it is is dropped; what it found keeps only numbers
+      if (!isObj(f.animation) || !(typeof f.animation.rel === 'string' || typeof f.animation.path === 'string')) delete f.animation
+      else {
+        const a = f.animation as SceneAnimation
+        if (typeof a.rel !== 'string') delete a.rel
+        if (typeof a.path !== 'string') delete a.path
+        if (typeof a.time !== 'number' || !Number.isFinite(a.time) || a.time < 0) delete a.time
+        if (typeof a.playing !== 'boolean') delete a.playing
+        const numbers = (v: unknown) =>
+          isObj(v) ? (Object.fromEntries(Object.entries(v).filter(([, n]) => typeof n === 'number' && Number.isFinite(n))) as Record<string, number>) : undefined
+        if (isObj(a.before)) {
+          const bones = numbers(a.before.bones), dials = numbers(a.before.dials)
+          a.before = { ...(bones ? { bones } : {}), ...(dials ? { dials } : {}) }
+        } else delete a.before
       }
       if (typeof f.dforce !== 'boolean') delete f.dforce
       // real-time cloth is paused: a scene saved in it settles

@@ -87,3 +87,24 @@ describe('a figure’s body contact in a scene file', () => {
     expect(read({ on: false, bulge: 'lots', reach: 4 })).toEqual({ on: false, reach: 4 })
   })
 })
+
+describe('a figure’s animation in a scene file', () => {
+  const file = (animation: unknown) =>
+    JSON.stringify({ app: 'Figure Viewer', version: SCENE_VERSION, props: [{ id: 'p:1', kind: 'figure', source: { rel: 'People/A.duf' }, figure: { animation } }] })
+  const read = (animation: unknown) => parseScene(file(animation)).props[0].figure?.animation
+  it('is kept as saved', () => {
+    const saved = { rel: 'People/Genesis 8 Female/Poses/Walk.duf', time: 1.25, playing: true, before: { bones: { 'head/rotation/y': 15 }, dials: { 'CTRL Nod': 0 } } }
+    expect(read(saved)).toEqual(saved)
+    expect(read({ path: 'D:/Animations/Walk.duf' })).toEqual({ path: 'D:/Animations/Walk.duf' })
+  })
+  it('that doesn’t say which file it is is dropped', () => {
+    for (const a of [undefined, null, 'Walk.duf', { time: 1 }, { rel: 3 }]) expect(read(a)).toBeUndefined()
+  })
+  it('loses what it can’t read, and keeps the rest', () => {
+    expect(read({ rel: 'Walk.duf', time: -1, playing: 'yes', before: { bones: { 'head/rotation/y': 'a lot', 'hip/rotation/x': 2 }, dials: 4 } })).toEqual({
+      rel: 'Walk.duf',
+      before: { bones: { 'hip/rotation/x': 2 } },
+    })
+    expect(read({ rel: 'Walk.duf', before: 'all' })).toEqual({ rel: 'Walk.duf' })
+  })
+})
