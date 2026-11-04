@@ -61,6 +61,8 @@ export interface SceneFigure {
   physics?: ScenePhysics
   /** The chest's soft bones (renderer protocol 24); absent, they're off. */
   secondary?: SceneSecondary
+  /** Soft flesh (renderer protocol 27); absent, it's off. */
+  soft?: SceneSoft
   /** Whether dForce drapes the dynamic garments; absent leaves the renderer's default. */
   dforce?: boolean
   /** How: one settle once the pose stops changing, a step every frame, or that on the GPU; absent leaves the renderer's default. */
@@ -88,6 +90,13 @@ export interface ScenePhysics {
 }
 
 /** The chest's soft bones answer its motion: `bounce` how loose (0 firm, 1 loose), `damping` how soon they settle. */
+/** Soft flesh: how soft each part is (0 held to the skin, 1 loosest) and how soon it settles. */
+export interface SceneSoft {
+  on: boolean
+  softness?: Partial<Record<'chest' | 'glutes' | 'belly' | 'thighs', number>>
+  damping?: number
+}
+
 export interface SceneSecondary {
   on: boolean
   bounce?: number
@@ -208,6 +217,17 @@ export function parseScene(text: string): SceneFile {
       // the soft bones: the same, numbers or nothing
       if (!isObj(f.secondary) || typeof f.secondary.on !== 'boolean') delete f.secondary
       else for (const key of ['bounce', 'damping'] as const) if (typeof f.secondary[key] !== 'number' || !Number.isFinite(f.secondary[key])) delete (f.secondary as Partial<SceneSecondary>)[key]
+      // the soft flesh: the same, and only the parts it has
+      if (!isObj(f.soft) || typeof f.soft.on !== 'boolean') delete f.soft
+      else {
+        const soft = f.soft as Partial<SceneSoft>
+        if (typeof soft.damping !== 'number' || !Number.isFinite(soft.damping)) delete soft.damping
+        if (isObj(soft.softness))
+          soft.softness = Object.fromEntries(
+            Object.entries(soft.softness).filter(([k, v]) => ['chest', 'glutes', 'belly', 'thighs'].includes(k) && typeof v === 'number' && Number.isFinite(v)),
+          )
+        else delete soft.softness
+      }
       if (typeof f.dforce !== 'boolean') delete f.dforce
       // real-time cloth is paused: a scene saved in it settles
       if (f.dforceMode !== 'settle') delete f.dforceMode

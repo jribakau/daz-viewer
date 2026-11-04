@@ -1231,6 +1231,38 @@ below in these ways:*
 
 ### 8. Jiggle: soft flesh on the CPU, and the GPU displacement stage. Hard. Protocol 25. Depends on 2 and 7.
 
+*Built 2026-11-04 (renderer e42b647), awaiting the user's look. As built, it differs from the text below in these ways:*
+- *Protocol 27 (25 and 26 went to the ground's water and to pins): `physics.soft {prop, on?, softness?: {chest, glutes, belly,
+  thighs}, damping?, gesture?}`, the `soft/<prop>` topic (with `subdivided`), the scene file's `soft`.*
+- *The displacement is the mesh record's (`MeshRecord::displacement`, `RetainedScene::setMeshDisplacement`; all zeros drops it),
+  with one buffer per mesh (`MeshGpu::Refine::displacement`), not per drawer: a figure's meshes aren't instanced. It is added
+  only on drawers that pose their cage. The stencil shader's new row form has neither row starts nor columns: base plus offset.
+  It wakes a settled mesh and runs its skin again; the ledger counts it as working memory. A prim's bounds stay its cage's (an
+  offset is at most 3 cm).*
+- *The breasts are the pectoral bones' own skin weights (Genesis 8 and 9 both have them), not a landmark patch. The glutes, the
+  belly and the thighs are patches around the hip joints and the belly's bone with a facing filter, split at the midline. On
+  Mirel (Genesis 9) that is 327 particles a breast, 113 a glute, 111 for the belly and 113 a thigh: 1,216 in all, against the
+  10-15k estimated. Genesis 8 Basic Female has 935 (`fv_parity`, `figure/tools/cases/flesh.json`).*
+- *The solve is in each particle's offset from its skinned target, not its position, so the rest state is exactly 0, a lobe
+  carried at a steady speed doesn't move, and a hitch is nothing at all. The skin's motion is felt as the change of its
+  velocity from one frame to the next, capped at 5 g, so a pose preset sways the flesh instead of kicking it.*
+- *An edge keeps its two ends' offsets together (a zero-length spring between the offsets) instead of a distance row with a rest
+  length from the skinned shape: it resists shear and bend as well as stretch, the same in any pose.*
+- *No screw re-skin past 10°: the targets are the frame's skin, and the skin's velocity over a frame is the chord's. Flesh at
+  8 Hz and under can't tell.*
+- *It runs on the app thread, not the pool's priority lane: a frame's solve is 0.23 ms on Mirel, and the lobes' skin with the
+  solve at rest 0.18 ms. A forced sleep snaps at the 3 s hold rather than fading over 0.25 s; by then the calming has it near 0.*
+- *Softness per part (chest, glutes, belly, thighs), from 8 Hz to 1.5 Hz as the chest's soft bones are, and one damping ratio.
+  Defaults 0.7, 0.6, 0.3 and 0.4, damping 0.3: a walk's bob (2 cm at 2 Hz) swings Mirel's breasts 0.7 cm and her glutes 0.3.*
+- *A dial that moves the lobes' cage (a breast's size) moves them with their skin and isn't felt, so a shape edit doesn't
+  wobble.*
+- *The lobes' skin is `dforce::skinLocal` over a list of vertices, held to `tests/common/skin_reference.hpp` within 0.02 mm
+  (doubles against the GPU's floats), not bit for bit: the displacement is a difference, so that is all that could show.*
+- *Tests: `RetainedDeform.ADisplacementAddsAfterTheCageSkin`, `AnUnchangedDisplacementRunsNoSkin`,
+  `AZeroDisplacementDropsTheStage`, `ADisplacementWakesASettledMesh`; `Soft.*` (12, with `aPartAtNoSoftnessHoldsToItsSkin`,
+  `aShapeDialMovesTheLobesWithoutAJiggle` and `eachBreastIsItsPectoralsWeights`; "pressing one breast" is `oneBreastMovingLeavesTheOtherStill`, since nothing presses
+  until step 11); `FvHost.softFleshSettingsAreAStepAndTheSceneFileKeepsThem`. No thread-count case: it runs on one thread.*
+
 **Renderer:**
 - `RetainedScene::setMeshDisplacement`, `SceneChanges::displacements`, and `empty()` updated (`scene_retained.cpp:62-66`).
 - A displacement buffer per drawer.

@@ -229,6 +229,38 @@
   const softBatch = frameBatch<number>((latest) => (figure ? native.cmd('physics.secondary', { prop: figure, ...Object.fromEntries(latest) }).catch(softFail) : undefined))
   $effect(() => () => softBatch.flush())
 
+  // soft flesh (renderer protocol 27): the chest, glutes, belly and thighs trail the body's motion and
+  // settle back to the skin; it moves the body's cage, so it shows only on a subdivided body
+  const FLESH_PARTS = [
+    { key: 'chest', label: 'Chest', reset: 0.7 },
+    { key: 'glutes', label: 'Glutes', reset: 0.6 },
+    { key: 'belly', label: 'Belly', reset: 0.3 },
+    { key: 'thighs', label: 'Thighs', reset: 0.4 },
+  ] as const
+  interface FleshTopic {
+    available: boolean
+    subdivided: boolean
+    on: boolean
+    awake: boolean
+    softness: Record<(typeof FLESH_PARTS)[number]['key'], number>
+    damping: number
+  }
+  const flesh = $derived(native.propTopic<FleshTopic>('soft/', figure))
+  const fleshFail = (e: unknown) => app.notify(`Could not change the soft flesh: ${(e as Error).message ?? e}`, 'error', 8000)
+  // a slider's drag: a part's softness goes in `softness`, the damping by itself
+  const fleshBatch = frameBatch<number>((latest) => {
+    if (!figure) return undefined
+    const softness: Record<string, number> = {}
+    const args: Record<string, unknown> = { prop: figure }
+    for (const [key, v] of latest) {
+      if (key === 'damping') args.damping = v
+      else softness[key] = v
+    }
+    if (Object.keys(softness).length) args.softness = softness
+    return native.cmd('physics.soft', args).catch(fleshFail)
+  })
+  $effect(() => () => fleshBatch.flush())
+
   function set(name: string, v: number) {
     if (waitingFor && waitingFor !== figure) pending.flush()
     waitingFor = figure
@@ -340,6 +372,22 @@
         >
           <Slider label="Bounce" title="How loose the chest is: 0 firm, 1 loose" value={soft.bounce} min={0} max={1} step={0.05} reset={0.5} oninput={(v) => softBatch.push('bounce', v)} />
           <Slider label="Damping" title="How soon it settles: 0 keeps swinging, 1 settles at once" value={soft.damping} min={0} max={1} step={0.05} reset={0.3} oninput={(v) => softBatch.push('damping', v)} />
+        </Section>
+      </div>
+    {/if}
+    {#if flesh?.available}
+      <div class="contact">
+        <Section
+          title={flesh.on && !flesh.subdivided ? 'Soft flesh · needs subdivision' : 'Soft flesh'}
+          id="shape.flesh"
+          closed
+          tip="The flesh itself trails the body's motion and settles back: the chest, the glutes, the belly and the thighs. In either mode; still, the body is exactly its shape. Shows on a body subdivided once or more. Clothing doesn't follow it yet"
+          toggle={{ checked: flesh.on, onchange: (on) => native.cmd('physics.soft', { prop: figure, on }).catch(fleshFail), title: 'Soft flesh' }}
+        >
+          {#each FLESH_PARTS as part (part.key)}
+            <Slider label={part.label} title="How soft the {part.label.toLowerCase()} is: 0 holds it to the body, 1 is loosest" value={flesh.softness[part.key]} min={0} max={1} step={0.05} reset={part.reset} oninput={(v) => fleshBatch.push(part.key, v)} />
+          {/each}
+          <Slider label="Damping" title="How soon it settles: 0 keeps swinging, 1 settles at once" value={flesh.damping} min={0} max={1} step={0.05} reset={0.3} oninput={(v) => fleshBatch.push('damping', v)} />
         </Section>
       </div>
     {/if}

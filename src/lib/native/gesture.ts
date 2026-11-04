@@ -1,11 +1,11 @@
 // A slider's drag, press to release, is one step of the renderer's history (protocol 11): the
-// morph.set, pose.set, material.set, wardrobe.tight, figure.contact, physics.set and physics.secondary sent meanwhile carry one gesture id. The release ends it
+// morph.set, pose.set, material.set, wardrobe.tight, figure.contact, physics.set, physics.secondary and physics.soft sent meanwhile carry one gesture id. The release ends it
 // once the value a slider still holds (frameBatch.ts) has gone, so that goes with it.
 // Without a press (arrow keys, a typed number) the renderer merges a slider's edits by time.
 
 import { afterBatches } from '../frameBatch'
 
-const CARRY = new Set(['morph.set', 'pose.set', 'material.set', 'wardrobe.tight', 'figure.contact', 'physics.set', 'physics.secondary'])
+const CARRY = new Set(['morph.set', 'pose.set', 'material.set', 'wardrobe.tight', 'figure.contact', 'physics.set', 'physics.secondary', 'physics.soft'])
 let count = 0
 let current: number | null = null
 

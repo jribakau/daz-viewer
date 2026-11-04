@@ -43,6 +43,21 @@ describe('a figure’s Physics mode in a scene file', () => {
   })
 })
 
+describe('a figure’s soft flesh in a scene file', () => {
+  const file = (soft: unknown) =>
+    JSON.stringify({ app: 'Figure Viewer', version: SCENE_VERSION, props: [{ id: 'p:1', kind: 'figure', source: { rel: 'People/A.duf' }, figure: { soft } }] })
+  const read = (soft: unknown) => parseScene(file(soft)).props[0].figure?.soft
+  it('is kept as saved', () => {
+    expect(read({ on: true, softness: { chest: 0.7, glutes: 0.2 }, damping: 0.5 })).toEqual({ on: true, softness: { chest: 0.7, glutes: 0.2 }, damping: 0.5 })
+  })
+  it('without its switch is dropped, so it opens off', () => {
+    for (const s of [undefined, null, 'on', { damping: 0.3 }, { on: 1 }]) expect(read(s)).toBeUndefined()
+  })
+  it('loses a part or a number it can’t read, and keeps the rest', () => {
+    expect(read({ on: true, softness: { chest: 'lots', nose: 1, belly: 0.4 }, damping: null })).toEqual({ on: true, softness: { belly: 0.4 } })
+  })
+})
+
 describe('a figure’s soft body in a scene file', () => {
   const file = (secondary: unknown) =>
     JSON.stringify({ app: 'Figure Viewer', version: SCENE_VERSION, props: [{ id: 'p:1', kind: 'figure', source: { rel: 'People/A.duf' }, figure: { secondary } }] })
