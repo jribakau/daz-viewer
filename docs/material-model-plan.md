@@ -320,7 +320,7 @@ inferred from the MDL.
   - PBRSkin's Bump Enable (the bump is baked regardless);
   - Diffuse Roughness, Oren-Nayar in Iray;
   - Makeup Roughness Mult;
-  - specular occlusion and metallic flakes;
+  - specular occlusion (metallic flakes are read since 2026-11-04: `FV_materials_flakes`, improvements.md);
   - Uber's Glossy Color (`specularColorFactor` is always white);
   - OmniHair's tip roughnesses.
 
@@ -426,8 +426,8 @@ commit with the surfaces to look at.
     values (the `url` the character-load path already resolves). Presets read
     `image_modification` scale and offset.
   - Keep the shader's identity on `Material` (`uber_iray`, `daz_brick` with its module) for M3.
-  - Left for M2's closure, which has the lobes: Diffuse Roughness (EON), specular occlusion,
-    metallic flakes.
+  - Left for M2's closure, which has the lobes: Diffuse Roughness (EON), specular occlusion.
+    Metallic flakes went in on their own on 2026-11-04 (`FV_materials_flakes`).
 - **Tests:** a fixture per rule in `test_materials.cpp`, written from the MDL formula.
   `MakeupMetallicityIsMetalOnlyWhereTheMakeupIs` is rewritten to DAZ's behaviour. The cooker's
   metal channel gets a `texcache.rs` test.
