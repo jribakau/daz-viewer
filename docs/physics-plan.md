@@ -1,171 +1,1483 @@
-# Physics for figures
+# Physics for figures: one solver of our own
 
-Asked for on 2026-11-03/04: a physics-based way to move figures, as Virt-A-Mate does, so that animations made that way can
-play here. Two modes to switch between, skeletal animation on top of the physics, and room later for soft bodies and
-deformation. This is the plan: what it stands on, the design and the steps. Nothing here is built yet; every cost is an estimate
-until a step measures it.
+Asked for on 2026-11-03 and 11-04. In the user's words: "let's make a coherent plan out of it. No dForce. One unified physics
+system of our own." The user chose:
+- our own XPBD solver, with no third-party engine (no Jolt, no PhysX);
+- it covers the ragdoll (rigid bodies with joints), soft flesh and jiggle, contact deformation, and cloth;
+- it runs on the CPU first, then the GPU;
+- today's dForce cloth moves onto it, and dForce is retired.
+
+This plan replaces the Jolt-based draft that was here (commit 97faec7). From that draft it keeps:
+- the two modes;
+- the batched write-back;
+- sleep as part of the first ragdoll step;
+- the reasoning that resting matters more than speed;
+- the VaM step.
+
+It also takes in the user's contact design, [*Body contact deformation: technical
+design*](https://claude.ai/artifact/EvRvJjZ67W4Lko15UgsqVX) (a Claude Doc, 2026-11-04). Step 1 builds it, with the changes it
+lists.
+
+Nothing here is built. Every number marked *est.* is an estimate until a step measures it. Paths are under
+`native/vk_gltf_renderer/` unless they start with `src/lib`, `src/components`, `docs/` or `scripts/`.
+
+## Context
+
+What was asked, in order:
+1. DAZ animations on a figure. Done 2026-11-03: `figure/pose/pose_clip.hpp`, `FvHost::Impl::applyFigureAnimation`
+   (`src/fv_host_scene.cpp:351`), the Anim tab.
+2. Physics posing the way Virt-A-Mate (VaM) does it, so VaM clips can play one day. VaM keys about 13 control points per character
+   (hip, pelvis, chest, head, hands, feet, knees, toes), and its ragdoll moves the rest.
+3. Two modes per figure: Skeletal (today) and Physics.
+4. Animation on top of the physics: a powered ragdoll. The animation sets the joint targets, with a strength from exact to loose,
+   overall and per body part.
+5. Same-frame latency: physics runs in the frame of the input, before the pose goes to the GPU.
+6. Later: soft bodies, deformation and jiggle.
+7. Contact dents, with the pushed-in volume returned as a bulge. This is the user's own design: a sibling of the wardrobe collider
+   that writes a hidden channel, still poses first.
+8. All of it on one physics system of our own.
+
+**Approach: ship value first, on one core from the first step.** The first two steps put new things on screen: dents against
+props, then physics posing with a pull. The core grows only when a consumer needs it, and no consumer carries solver code of its
+own:
+- **Step 1** lays down the collision world, particles, the contact and volume constraints, the shared projections, and the
+  still-pass lifecycle.
+- **Step 2** adds rigid bodies, joints, pins, islands, the clock and sleep.
+- **Step 7** takes the particle core out of dForce's solver and fixes its partition, as a step of its own.
+- **Step 12** moves cloth onto the core.
+- **Step 13** adds the GPU, in five parts.
 
 ## What is true today
 
-- **A figure is posed bone by bone.** `fv::pose::PoseRig` (`figure/pose/pose_rig.hpp`) holds Euler channels per bone in DAZ's
-  rotation order, clamped to the figure's limits. After every change, `afterPose` runs the formulas: JCM correctives, twist bones,
-  joint-centre offsets. Conforming clothing follows through followers. `setLocalTransform(bone, q, position)` is the way back from a
-  quaternion. It picks the nearer of the two Euler solutions and subtracts what formulas add, but it runs the formulas once per
-  call.
-- **Bones carry what a ragdoll needs** (`scene/graph.hpp` `JointData`):
-  - each bone's centre, end point, orientation and rotation order;
-  - real limits: almost every Genesis 8/9 channel is clamped to anatomical ranges (G8 `lShin` x -11..155, G9 `l_forearm` y -135..20,
-    `head` x -30..25). The hip is ±180 and the root unclamped.
-  - G8 has bend and twist bones in its chains. G9's twist bones are leaves that formulas drive.
-  - The only soft-tissue bones are the pectorals: no breast or glute bones.
-- **The posed body is available on the CPU.** `dforce::skinLocal` (`figure/dforce/skin.hpp`) skins the morphed cage
-  (`MorphSet::morphedCage`) with the cage skin. The collider and dForce both use it.
-- **dForce is an XPBD cloth solver** (`figure/dforce/solver.cpp`) on the CPU and the GPU (`src/fv_dforce_gpu.cpp`, `shaders/dforce_cloth.comp.slang`).
-  - It has stretch, shear, bend and reach constraints, and a tether to the skinned anchor for vertices with partial strength.
-  - It collides with the body's triangles in a 2 cm spatial hash (`TriGrid`).
-  - Its modes are Settle, Live and Live on the GPU, and it sleeps when at rest.
-  - Its result goes back through the CPU as a hidden morph channel, read back from the GPU first. That path uploads the whole cage
-    each time it changes.
-- **The GPU deforms in one order** (`src/scene_residency.cpp` `syncDeforms`): morph, then skin (for a subdivided figure, skin the
-  cage, then the stencil levels, normals and tangents), then refit the BLAS. A skin reruns only when the joint pose changes.
-- **Animation** is a glTF model's clip or a DAZ animation on a figure (`FvHost::Impl::applyFigureAnimation`), one at a time. It
-  goes through `PoseRig::setMany`, not the history.
-- **While anything moves** the view stays on DLSS and no still refines.
-- **No physics library** is anywhere in the tree.
+**Posing**
+- `PoseRig::setMany` clamps `Axis::value` alone (`figure/pose/pose_rig.cpp:224`), applies each bone it touches once, then runs
+  `afterPose` once (`:211-238`).
+- `setLocalTransform` turns a quaternion into channels (`:333-385`):
+  - it takes the Euler form nearest the current value + driven, which in Physics mode would be the target (`:342-367`);
+  - it subtracts what formulas add (`:376`, `:382`);
+  - it skips moves under 1e-3° or 1e-4 cm;
+  - it ends in a one-bone `setMany`, so the formulas run once per call.
+- A bone is posed as `orient · E(total, order) · orient⁻¹`, where total = value + driven (`total` `:499-508`, `apply` `:511-518`).
+  An axis the bone has no slot for still gets its driven value (`:501-506`; `pose_rig.hpp:57-59`).
+- Locked and empty channels get no slot (`pose_rig.cpp:94-107`). `JointChannel::clamped` defaults to false
+  (`figure/scene/graph.hpp:29-30`). The order's first axis is the twist axis (`graph.hpp:38`).
+- **The formulas have more than one way in.** `afterPose` calls `driver->update()` (`figure/figure.cpp:233-236`).
+  `MorphSet::setMany` and `runDriver` call it too (`figure/morph/morph_set.cpp:519-526, 620-623`), and so do pending dials
+  (`src/fv_host_live.cpp:253`) and a clip's dials (`src/fv_host_scene.cpp:396-399`). `FigureDriver::update` already defers a
+  nested call (`m_running`/`m_again`, `figure/pose/figure_driver.cpp:294-316`). The formulas' weights flush as they land
+  (`figure_driver.cpp:415-416`, `morph_set.cpp:874-883`).
+- Formulas read `PoseBone::posed()`, which is `Axis::value` (`pose_rig.hpp:68-72`; `figure_driver.cpp:223, 390`). The same
+  `posed()` feeds:
+  - the history (`src/fv_host_journal.cpp:352, 939, 994`);
+  - an animation's "before" (`src/fv_host_scene.cpp:297`);
+  - the wardrobe (`figure/figure_wardrobe.cpp:840-1052`).
+- **The rest-moved flag is consumed.** `takeRestMoved` exchanges it (`pose_rig.cpp:494-497`), and `Figure::drain` uses it to
+  rebind the skins (`figure.cpp:469-474`).
+- **A bone's segment** is private inside `nearestBone` (`pose_rig.cpp:393-458`). It keeps every child end plus an `endPoint −
+  center` tail and takes the nearest (`:430-450`), so a bone with several children has no single segment. `setCenterOffsets` moves
+  `center` (`:648`) but not `endPoint`.
+- **The bone gizmo** sends the drawn entity's new local rotation (`src/fv_host.cpp:515-522`), and `applyGizmoEdit` passes it to
+  `setLocalTransform` (`src/fv_host_looks.cpp:77`).
+- **The clip's clock** caps a frame at 0.25 s (`fv_host_scene.cpp:354`).
+- Part groups come from `groupOf` (`pose_rig.cpp:43-67`). Pectorals are the only soft-tissue bones (from `physics-plan.md`, not
+  yet checked on the user's library).
 
-**A Virt-A-Mate scene** (`ispinox.Bachelorette_1_Ext.2.var`, looked at 2026-11-04) is a zip archive.
-- **The animation** is in its scene JSON, as AcidBubbles Timeline clips: 21 per character, the main ones 120-125 s.
-- **What a clip keys:**
-  - about 13 control points per character (hip, pelvis, chest, head, hands, feet, knees, toes), positions and rotations;
-  - VaM's own dial names;
-  - plugin and material parameters.
-- **What the scene records** of each control point is only what differs from VaM's defaults: a hand's `holdPositionSpring` of 3000,
-  a knee's `jointDriveXTarget`, the hip's position and rotation off.
-- **VaM's physics** moves the rest of the body. In clip A most points have one key; the hands have 223 and 184.
+**Spaces**
+- Every pass runs in the figure root's space, in centimetres: `inverse(worlds[root]) * worlds[mesh]`
+  (`figure/wardrobe/collider.cpp:190-194`, `figure/dforce/dforce.cpp:345-349`).
+- The figure's root node carries the centimetre-to-metre scale (`src/fv_host_figure.cpp:194-195`). It is fed as an entity under
+  the prop's root entity (`src/fv_figure_feed.cpp:478, 513-515`). dForce's job space is `inverse(placed × rootWorld)`
+  (`dforce.cpp:504`). `boneOffset`'s `inverse(world(figure.root))` is in metres (`src/fv_host_props.cpp:286`).
+- Gravity is world down through the placement and the root (`dforce.cpp:498-508`), at 980 cm/s².
+
+**Still passes**
+- **`Collider`** (`figure/wardrobe/collider.hpp:47-107`):
+  - a 120 ms debounce (`collider.cpp:20`), a generation and a pool job;
+  - `owned` for meshes a simulation drapes (`collider.hpp:62`);
+  - on the app thread, `prepare` skins the body and each item and runs `meshLimbs` and `morphedCage` per item
+    (`collider.cpp:183-253`). `apply` runs `drapeDelta` (`:362-363`). The 18 ms pass (`docs/improvements.md:672`) was never split
+    between them.
+  - **It rewrites the channel whenever any vertex moves more than `kMinMove`, even when the result matches the last pass**
+    (`:365-383`). `replaceCpuTarget` always marks the mesh dirty and flushes (`morph_set.cpp:318-347`), and a refined mesh then
+    reports its whole cage (`:984-1009`).
+- **`Dforce`** (`figure/dforce/dforce.hpp:61-183`) has its own copy of that lifecycle: a 400 ms debounce (`dforce.cpp:17`),
+  generation, stale flag, pool job and GPU slices.
+- **A finished pass never pokes another.** `moved` is built from `pump()` before any drain (`src/fv_host.cpp:685-698`).
+  `dforce->changed` and `collider->changed` take only `moved` (`:712-713, 720-721`). So a dent written to the body today would not
+  re-run the collider or a settle.
+- **`morphedCage(mesh, except)`** sums the whole cage on the calling thread whenever there is an `except` or the mesh is dirty
+  (`morph_set.cpp:277-297`). `morphedCageView` hands back the kept cage (`:299-305`).
+- **Prop moves.** `movedProps` holds only gizmo moves and the view's camera (`fv_host.cpp:500`, `fv_host_props.cpp:611`). It is
+  the scene patch's list, cleared every frame (`fv_host.cpp:780-792`) and on a snapshot (`fv_host_props.cpp:547`). `propSet` (the
+  Transform panel, undo, redo) applies a transform without it (`:1072-1111`).
+- **`SurfaceIndex`** sits in an anonymous namespace (`figure/wardrobe/bind.cpp:13-310`). It holds non-owning spans and a filter
+  pointer (`:19-23`) and is rebuilt on every `bindToSurface` and `bindStrands` call (`:321`, `:352`). The bind cache's key hashes
+  `wardrobe/bind.cpp` alone (`figure/CMakeLists.txt:13-18`, `bind_cache.cpp:96`).
+- **`pushOut`** and **`smoothCorrection`** are in `figure/wardrobe/fit/collide.hpp:22, 43`. `smoothCorrection` is Laplacian steps
+  on the correction, and it doesn't keep volume.
+- **A conforming garment's `SurfaceBinding` is not dropped after wear.** The morph `Follower`'s projection closure keeps it alive
+  (`figure/figure_wardrobe.cpp:892-898`). `WornItem` (`figure/figure.hpp:93`) has no handle on it.
+
+**Which loads are figures**
+- `Dforce` and `Collider` are built for any load with main meshes (`src/fv_host_figure.cpp:360-415`).
+- A DAZ file with `bone` or `figure` nodes gets a rig (`figure/dson/rig.cpp:76-83`). The first such node that isn't a worn item
+  becomes the main figure (`figure/dson/figure_loader.cpp:1046-1050`), along with its meshes (`:1594-1600`). So a rigged chair
+  gets both today. Only unrigged DAZ props have no body.
+- `identifyGeneration` reads a Genesis generation from bone names (`figure/wardrobe/fit/generation.hpp:32-34`).
+
+**dForce**
+- **The solver.** XPBD cloth:
+  - `ClothModel` (`figure/dforce/solver.hpp:127`), built in `solver.cpp:593-894`;
+  - `solveEdges` `:1285`, `collide` `:1368-1570`, `frame` `:1572-1644`, `settle` `:1742`;
+  - the seam `ClothBackend` (`solver.hpp:214-254`);
+  - the tether law, compliance per unit of inverse mass, so the sag is the same whatever the mass (`solver.cpp:32-38, 805`).
+- **λ precision.** λ accumulates in double on the CPU (`solver.cpp:421, 1307-1311, 1353`) and in float on the GPU
+  (`shaders/dforce_cloth.comp.slang:149, 178`).
+- **Predict.** Damping and the 400 cm/s clamp act on absolute velocity (`solver.cpp:25, 1605-1615`).
+- **Kinematic targets** are spread over the frame's substeps from t0 to t1 (`:1598`).
+- **Reach links** run only in the stretch sweeps (`:1291`), five per substep (`SettleOptions::stretchSweeps`). They are up to
+  about 35 cm long (`:43-44`). Without them the Kai Dress slid 99 cm; with them its hem drops 15 cm instead of 20
+  (`improvements.md:654`).
+- **The kinematic body** skins four renormalised influences, linearly (`skin.hpp:41-52`, `solver.cpp:971`). The drawn skin uses
+  eight influences plus the dual-quaternion share.
+- **A settle** runs simulated 1/30 s frames. Its 24-48 substeps are picked once from the motion (`plan`, `solver.cpp:921-938`;
+  limits `:51`).
+- **Defect 1: stiffness depends on frame rate.** A live step is the elapsed time within [1/60, 1/20] s, "in the same substeps"
+  (`dforce.cpp:29, 747-749`; `improvements.md:655`), and `dt = seconds / n` (`solver.cpp:1574-1575`). So the substep length
+  follows the frame rate, and the hem depends on the substep length. At 12 substeps instead of 24-48 it lands 10 cm lower
+  (`improvements.md:651`).
+- **Defect 2: drapes depend on core count.** There are `2 * (pool().size() + 1)` blocks over vertex ranges, with crossing edges
+  run serially (`solver.cpp:562-567, 1335-1339`).
+- **Who includes `solver.hpp`:** `strands.hpp:20` (strands need `SettleMesh`: `strands.hpp:65`, `strands.cpp:118`),
+  `dforce.cpp:7`, `src/fv_dforce_gpu.hpp:55`, `tests/figure/test_dforce.cpp:14`, and `figure/tools/fv_parity.cpp:52`, which builds
+  `ClothSim` and reads `ClothModel` edges for its stretch numbers.
+- **Live modes.** Live and Live GPU are off the panel, and a scene saved in them settles. Their code and `dforce.mode` remain for
+  tests and the harness (`improvements.md:651`). Tests that set Live are at `test_dforce.cpp:1397, 1490, 1869`; tests that set
+  Live GPU through the fake backend at `:1841, 1910, 1947, 1979, 2016`. The slice test fakes `settleSome` (`:1632`). A scene
+  restore falls back to Live on the CPU when the GPU solver is missing (`src/fv_host_scene.cpp:1006-1015`).
+- **The GPU solver's dispatches.**
+  - Each substep records:
+    - an integrate;
+    - one full sweep and five stretch sweeps, each one dispatch per colour plus one for the tethers;
+    - then the hold and the velocities.
+  - Every dispatch is followed by a full compute barrier (`src/fv_dforce_gpu.cpp:590-602, 604-617, 637-666`). The dress has 34
+    colours (`improvements.md:654`), so that is about 100-150 dispatches a substep *est.*
+  - Measured: 16-25 ms of GPU per simulated frame (`:651, 653, 798`).
+  - **That this cost lies in dispatches and barriers rather than arithmetic is a hypothesis.** Nothing has timed it. The docs
+    record other costs too, such as a collision walk that grew with the cube of the move (`:798`).
+- **The GPU solver blocks the app thread.** It submits and waits there (`fv_dforce_gpu.cpp:581, 672`), in 50 ms slices
+  (`dforce.cpp:25`). It lacks the CPU's contact rules and self-collision (`improvements.md:543`).
+- **`Dforce::playing`** is the scene-wide `editAnimationControl().play` (`src/fv_host_figure.cpp:364`).
+
+**GPU deform** (`src/scene_residency.cpp`)
+- **Only refined meshes have a cage skin.** Refine tables exist only for meshes drawn from their cage
+  (`src/fv_figure_feed.cpp:801-809`, `figure/mesh/mesh_build.cpp:1498-1500`), and `setMeshCage` refuses other meshes
+  (`src/scene_retained.cpp:281`).
+- **The chain scratch.** `refineChains` (`:556`) gives every chain one shared scratch buffer, rewritten chain by chain with a
+  barrier between them (`:580-584`).
+  - The posed cage exists only there. It is skinned from the morphed cage with eight influences and dual quaternions (`:596-626`);
+    the barrier follows at `:627`.
+  - The levels read it from `:629`. Stencil offsets bind only on the last level (`:642`).
+- **One consequence.** A `drapeDelta` channel and a posed displacement of the same shape give the same posed cage, exactly at cage
+  vertices (`figure/dforce/skin.hpp:9-10`). From there both are refined alike.
+- **The stencil shader.** With no row starts it copies and adds no offset (`shaders/stencil.comp.slang:21-26`). Offsets turn by
+  `frameX`/`frameY` (`:35-51`).
+- **When things run:**
+  - a skin runs again only for a changed pose, base or morph (`:2742`);
+  - `syncDeforms` returns early when no morph or skin runs (`:2751-2752`);
+  - the sync returns early when nothing changed (`:3044`);
+  - a settled mesh is woken in `wakeWhatChanged` (`:1483-1508`);
+  - `syncVertices` then `syncDeforms` (`:3109-3112`).
+- **BVHs.** A far-moved BLAS is rebuilt only through `syncVertices`' `reshapedFar` (`:403, 3328`). While moving, BLASes are only
+  refit (`refitsBeforeRebuild` 0, `src/scene_residency.hpp:124-126`).
+- **`rs::GpuBackend`** (`src/scene_gpu_backend.hpp`):
+  - the only compute entry is `dispatchDeform` (`:378`);
+  - it has `retire` (`:279`), `createBuffer` (`:286`) and `upload(dst, offset, bytes)` (`:293`);
+  - no buffer usage is host-readable (`BufferUsageBits`, `:60`).
+- **`RetainedScene`:**
+  - `setMeshCage` compares and copies the whole cage (`src/scene_retained.cpp:277-292`). There is no sparse vertex upload.
+  - `SceneChanges` has no displacement set (`src/scene_retained.hpp:518-531`).
+  - `setLocal` marks a transform dirty even for an identical value (`scene_retained.cpp:463-472`).
+- **`setLiveMeshes`** covers only the selected figure and runs once a second (`src/fv_host_live.cpp:180-191`).
+
+**Frame and the still**
+- **Frame order** in `FvHost::onUpdate` (`src/fv_host.cpp:606-752`):
+  1. queued work (`:628-640`);
+  2. compose;
+  3. input and the gizmo (`:668`);
+  4. pending morphs (`:672`);
+  5. figure animation (`:674`);
+  6. the memory watch (`:675`);
+  7. per figure: pump (`:684`), dForce and the collider (`:699-732`), then the applies (`:733-752`).
+- **The renderer** records that frame afterwards, under a "Retained sync" GPU timer (`src/renderer_scene.cpp:571`).
+- **The app's still:**
+  - `playing()` reads only the animation topic (`src/lib/state/native.svelte.ts:140`);
+  - the refine waits while it is true (`src/lib/native/rtx.ts:379-380`);
+  - the still begins 400 ms after the last change (`rtx.ts:21`).
+
+**Files, wire, build**
+- **The scene file** has `SCENE_VERSION` 2 and no protocol number (`src/lib/scene/sceneFile.ts:19, 89-100, 117`). An absent field
+  leaves the renderer's default (`:56-57`). A saved `dforceMode` other than settle is dropped (`:159-160`).
+- **The journal.** The pose scope records `posed()` (`fv_host_journal.cpp:352`). `wardrobe.collision` records `{on}` (`:392-393`).
+- **`features.dforceGpu`.** It is documented on the session topic (`src/lib/native/props.ts:6`) and read by the app
+  (`native.svelte.ts:155-158`) and by `scripts/dforce-compare.py:156`, whose default modes are `live,gpu` (`:112`).
+- **The job pool** is one FIFO queue, and `parallelFor`'s caller takes chunks too (`figure/jobs/pool.hpp:47-62`).
+- **Build:**
+  - `fv_figure`'s include directories are PUBLIC (`figure/CMakeLists.txt:9`);
+  - the host test target lists `src/fv_host*.cpp` one by one (`tests/CMakeLists.txt:196-206`) and has no `NVSHADERS_DIR`;
+  - the shader-as-C++ tests are an executable of their own, because the BSDF header needs GLM's swizzles (`:331-337`);
+  - the build is MSVC (`CMakeLists.txt:243`), and nothing in the tree calls `_set_FMA3_enable`.
+
+**Measured**
+- G9 body cage: 25,182 vertices.
+- Collider pass: 18 ms on the app thread, not split into prepare and apply (`improvements.md:672`).
+- **Bone drag:**
+  - `driver.run` 0.18 ms, which was 0.95 before the index lookups (`improvements.md:581`). The 0.9 ms at `:900` is stale.
+  - the reconcile 0.50 ms of GPU time (`docs/pipeline-roadmap.md:251`);
+  - a GPU frame of 26.6 ms at 36 fps (`:52`).
+- **Dial frame on dressed Mirel** (`improvements.md:271-279`):
+  - host update 1.9 ms. Of that, "input and morphs" is 1.1, with `driver.run` 1.0, which includes the morph flush's 0.5.
+  - renderer vertex sync 0.8 ms, of which the body cage's upload is 0.7. A sparse upload is listed as left to do (`:279-280`).
+- **A DAZ clip's frame cost on a dressed figure was never measured** (`improvements.md:580`).
+- Turning a head with a heavy hair: about 9 ms of GPU posing, refining and refitting (`docs/scene-memory-plan.md:33`).
+- **dForce GPU settle:** 0.78 s of work, 0.60 s of it waiting, 1.24 s in all at the harness's 10 fps. A frame takes 21-25.6 ms,
+  and a jump frame about 530 ms (`improvements.md:651, 653`). The same settle on the CPU takes 11.5 s.
+- CPU live cloth: 33 ms a frame at 11k vertices, synthetic, on 4 cores (`:802`).
+- Frames are 18-35 ms and GPU-bound.
+
+**VaM** (`ispinox.Bachelorette_1_Ext.2.var`, inspected 2026-11-04)
+- **Clips.** AcidBubbles Timeline clips: 21 per character, the main ones 120-125 s long.
+- **What a controller carries:**
+  - `hold` and `link`: Position and Rotation Spring, Damper and MaxForce;
+  - `comply`: Spring, Damper, Threshold, Speed and JointDriveSpring, but no MaxForce;
+  - `jointDrive`: Spring, Damper, MaxForce, and X, Y and Z targets;
+  - a mass of its own: hand 1, thigh 2, chest 2, elbow 0.3, toe 0.1, hip 4.
+- **What the scene records.** It writes these settings on every controller, defaults included (`complyPositionSpring` on all
+  1,176). `jointDriveSpring` 0 with a non-zero damper appears 168 times.
 - **VaM's bodies are Genesis 2.**
 
 ## The design
 
-**Jolt Physics** (MIT, C++): rigid bodies, joint motors, and soft bodies tied to a skinned mesh, all in one engine.
-- **Ragdolls:** `Ragdoll::DriveToPoseUsingMotors` / `DriveToPoseUsingKinematics`.
-- **Skinned soft bodies:** `SoftBodySharedSettings::Skinned`, where each vertex may stray a set distance from its skinned place,
-  with a back stop that keeps it from sinking in.
-- **Where it goes:** fetched at configure time, as cpp-mcp is.
-- **Where it runs:** wrapped in a new `figure/physics/`, Vulkan-free like the rest of `fv_figure`, so it unit-tests without a GPU.
+### Seven rules
+1. **One library.**
+   - `figure/physics/` joins `fv_figure` through its glob (`figure/CMakeLists.txt:3`). It stays Vulkan-free and is tested with
+     gtest.
+   - Projections are written once, as shared `.h.slang` functions.
+   - `${NVSHADERS_DIR}` becomes a PUBLIC include of `fv_figure`.
+   - The GPU host side lives in `src/fv_physics_gpu.*` and `shaders/physics_step.comp.slang`.
+2. **One data model:** particles, rigid bodies, typed constraint tables and islands. A consumer is a builder plus a driver, and no
+   consumer owns solver code.
+   - Strand hair included: its follow-the-leader step is one of the core's constraint kinds (Decision 12).
+3. **One collision world:** shapes with a transform into the body's space, each queried in its own space.
+4. **One step a frame, in phases:**
+   - rigid islands, then skin targets, then particle islands;
+   - each island has a fixed substep length, with the remainder carried to the next frame;
+   - kinematic sources are sampled on the solver's own timeline;
+   - settles keep simulated 1/30 s frames.
+5. **Partitions are fixed when a model is built,** never from the thread count. The same binary gives bit-for-bit the same steps
+   at any thread count on one machine.
+   - Serial reductions run in a fixed block order.
+   - Equality across machines isn't promised. MSVC's CRT picks FMA3 paths for `exp`, `sin`, `cos` and `atan2` per CPU, so the last
+     bit can differ.
+6. **One sleep rule,** with constants per kind and velocity thresholds over simulated time. An asleep island writes nothing and
+   dispatches nothing.
+7. **One output path per kind of result:**
+   - the pose goes to the rig's physical layer;
+   - still results go to hidden morph channels, through `ChannelWriter`;
+   - per-frame mesh results go to a GPU displacement after the skin;
+   - live cloth bakes on sleep, and moving contact crossfades into the still pass. Flesh decays to the skinned shape and leaves
+     nothing to bake.
 
-**A ragdoll per figure** (`PhysicsRig`), built from the loaded figure:
-- **Bodies:** one per main bone, about 20: hip with pelvis, abdomen, chest, neck, head, collars, upper arms, forearms, hands,
-  thighs, shins and feet. A G8 bend and twist pair is one body.
-- **Shapes:** a capsule along the bone's segment, from its joint to its children and end point (the segment `PoseRig::nearestBone`
-  already works out, to be factored out). It is fitted to the cage vertices the bone weights most, on the morphed shape.
-- **Mass:** from each capsule's volume.
-- **Joints:** at DAZ's joint centres, with per-axis limits taken from the channels, in the bone's orientation frame. A six-degree
-  joint keeps a knee's one-way bend. Adjacent bodies don't collide with each other; the rest of the body does (a hand stops at the
-  thigh).
-- **What stays as it is:** fingers, toes, the face and twist bones keep their channels and formulas.
+### Module layout
+```
+figure/physics/
+  model.hpp            particles, bodies, constraint tables, islands, World
+  kernels/*.h.slang    records and projections, shared with the GPU
+  solver.*             step, schedules, clock, timeline, partitions, sleep
+  collide/             surface_index, tri_grid, shapes, rules, filters, cage_graph, sdf
+  pass.*  write.*      StillPass, ChannelWriter
+  rig/ contact/ flesh/ cloth/ hair/ vam/     builders and drivers only
+src/fv_host_physics.cpp      the host's phase, feed and commands
+src/fv_physics_gpu.*, shaders/physics_step.comp.slang   from step 13
+```
+- `skin.*` moves from `figure/dforce/` into `figure/physics/` at retirement, and `dforce/skin.hpp` forwards to it until then.
+- `collide/surface_index.{hpp,cpp}` join the bind cache's hash (step 1).
 
-**Two modes per figure**, Skeletal (today, the default) and Physics:
-- **Entering Physics** starts the ragdoll from the current pose, at rest, so nothing jumps.
-- **In Physics:**
-  - the Pose tab, presets and animations set what the joint motors aim for, the *target pose*;
-  - what shows is where physics got: each step's body transforms go back to bone rotations through a batched
-    `setLocalTransform` that runs the formulas once.
-- **Leaving Physics** keeps the pose physics reached, as ordinary channel values to edit bone by bone.
+### Space
+- **Each figure's islands solve in its root space,** in centimetres, as dForce, the collider and contact already do.
+- **Moving a figure's placement** moves its islands rigidly, at no cost.
+- **The frame's own acceleration** can enter as a pseudo-force (−a), so a figure carried by the gizmo jiggles. It is off at first,
+  for parity (Decision 7).
+- **Props and other figures** enter through `toBody = inverse(world(feed->entityOf(loaded.root))) × world(entity)`. That is
+  `inverse(placed × rootWorld) × world(entity)`, the space dForce uses (`dforce.cpp:504`), with the root's centimetre scale
+  included.
+  - `inverse(world(Prop::root))` alone would give metres and leave out the root node.
+  - A prop with non-uniform scale falls back to a transformed copy, as the contact design says.
+- **Two figures** meet through their relative similarity transform. A pair whose transform isn't a similarity doesn't interact,
+  and a notice says so.
 
-**Animation on top of the physics** (a powered ragdoll):
-- **The motors:** a playing clip sets the target pose each frame, and the motors drive the bodies towards it.
-- **Strength**, overall and per body part, goes from following exactly (driven as kinematics, as Skeletal plays it) to loose (only
-  gravity and contacts).
-- **VaM's control points** become springs that pull a body towards a keyed target, with VaM's hold spring and damper.
+### Data model (`figure/physics/model.hpp`, arrays laid out by field, POD)
+- **Particles:**
+  - x, previous x, v;
+  - inverse mass w (0 = kinematic);
+  - radius/offset, friction, damping rate, layer;
+  - flags (collides, self, damped relative to its target);
+  - owner (island, mesh, cage vertex).
 
-**Where it runs:**
-- **On the application thread, in `FvHost::onUpdate`**, after the panels' edits and the figure's animation and before the figure
-  pump, so input, physics and pose land in the same frame, with no frame of lag.
-- **Time:** fixed 60 Hz steps with collision substeps, from the real time since the last frame, clamped as dForce Live is.
-- **Rest:** a figure whose bodies have all gone to sleep (Jolt deactivates bodies that stay slow) stops writing its pose, so the
-  still refines. A figure in Physics that never rests would hold the view on DLSS for good, so sleeping is part of step 1.
+  These are dForce's per-vertex arrays (`ClothModel`).
+- **Rigid bodies:**
+  - p, q, their previous values, v, ω;
+  - inverse mass, and inverse inertia, diagonal in the body's principal frame;
+  - a capsule, or a two-capsule compound for a torso body, in that frame;
+  - the PoseRig bone, the part group, a filter mask, and joint frames stored relative to the principal frame.
+- **Constraint tables.** Each row has a compliance α and a λ. On the CPU, λ is a double.
 
-**Interface:**
-- **Protocol:** `physics.mode {prop, mode}`, `physics.set` (strength, gravity, pins), and a `physics/<prop>` topic (mode,
-  asleep, bodies).
-- **The app:** a Physics section in the Pose tab, posing's one home. A pull mode in the viewport: press on the body and drag; the
-  point follows on a spring.
+| Kind | What it holds | dForce today |
+|---|---|---|
+| Distance | a, b, rest, kind (stretch, shear, bend, reach, leader), pull-only, buckling; a leader row moves only b, the tip side (follow-the-leader) | `Edge` (`solver.hpp:111`); a strand's chain (`strands.hpp:4`) |
+| Attach | particle → a skinned target or a body point, max distance, back stop along the target normal | the tether, with no maximum (`solver.cpp:32-38`) |
+| DisplacementVolume | particles S, weights w̃ᵢ, reference Aᵢnᵢ and sᵢ, a target; C = Σ Aᵢnᵢ·(xᵢ − sᵢ) − target | none |
+| Contact (made each pass) | particle–triangle, particle–capsule, capsule–capsule, capsule–triangle, capsule–plane; gap, side, friction, rolling resistance, allowed overlap, cached feature | `collide`, `holdContacts` |
+| Joint | bodies a, b; anchor at `JointData.center`; frame `orient`; the bone's order; one inequality per boxed axis; a drive (target, α, damping, maxForce, gravity feed-forward) | none |
+| Pin | a body point (or particle) → target position and/or rotation; α, damping, maxForce | none |
+
+- **Islands:**
+  - The kinds: a figure's ragdoll, its secondary bodies, its soft lobes, a cloth job, and a still pass's short-lived world.
+  - Each holds:
+    - its space;
+    - its schedule;
+    - its substep length h;
+    - its partition;
+    - its sleep constants and state;
+    - its kinematic source: the last two frame poses with their times (skin matrices swept as screws by `sweepAt`,
+      `solver.hpp:169`, and skinned target positions).
+  - Islands that touch are merged for a frame (see Collision world).
+- **The schedule is data:** per substep, a list of (constraint group, sweeps).
+  - **Cloth's** is today's loop (`solver.cpp:1617-1632`):
+    - every group except the reach links × `iterations`;
+    - length-only × `stretchSweeps`;
+    - the hold with grip;
+    - on a collision substep: contacts, one full sweep, then the hold without grip.
+  - **A static schedule** has no integration and α = 0. It is plain PBD projection, and the still passes use it.
+  - **Strands'** keeps today's order in `strands.cpp`: the leader rows root to tip in one pass, then the colliders. Only the order
+    is the strands' own; the projection is `projectDistance` with the root side held.
+- **Damping and force limits** follow XPBD:
+  - damping γ = αβ/h (Macklin 2016);
+  - a force limit |λ| ≤ F_max·h² per substep;
+  - a damper with no spring (α = ∞) is a velocity-level damper in the velocity pass;
+  - units: 1 N/m = 10³ dyne/cm, 1 N = 10⁵ dyne, 1 N·m = 10⁷ dyne·cm, 1 kg = 10³ g.
+
+**One volume constraint for the bulge and for flesh.**
+- The constraint is C = Σ Aᵢnᵢ·(xᵢ − sᵢ) − target, with gradient Aᵢnᵢ.
+- One projection at α = 0 moves each particle by Δxᵢ = −w̃ᵢAᵢnᵢ·C / Σⱼ w̃ⱼAⱼ².
+- **The contact bulge:**
+  - weights w̃ᵢ = f(rᵢ)/Aᵢ, where f is the geodesic falloff;
+  - starting at C = −βV, this gives hᵢ = βV·f(rᵢ)/Σⱼ Aⱼf(rⱼ), so Σ Aᵢhᵢ = βV, the design's bulge exactly.
+  - The still pass projects it again after smoothing, because `smoothCorrection` doesn't keep volume.
+- **Flesh:**
+  - one constraint per lobe (each breast, each glute, the belly, each thigh), split at the midline, so pressing one breast doesn't
+    inflate the other;
+  - sᵢ is the skinned position, w̃ᵢ the particle's own inverse mass;
+  - the target is 0, or −(1 − β)·V_dent while moving contact presses the lobe, which is the still pass's equilibrium (step 11).
+- One function (`volumePartial`) and one test cover both.
+
+### Shared projections (`figure/physics/kernels/*.h.slang`)
+- **What they hold.** Plain records (scalar layout, 12-byte `float3`) and pure functions:
+  - `projectDistance`, `projectAttach`, `volumePartial`, `closestOnTriangle`, `integrate`, `jointAngular`, `eulerRateInverse`.
+- **λ's type** is a typedef, `PHYS_LAMBDA`: double in C++, float in Slang. The CPU keeps today's precision (`solver.cpp:421`), and
+  the GPU keeps its own (`dforce_cloth.comp.slang:149`).
+- **On the CPU.** The C++ includes them through `nvshaders/slang_types.h`, which pulls in only glm
+  (`native/nvpro_core2/nvshaders/slang_types.h:26-49`). `shaders/dforce_cloth_io.h.slang:28` relies on this today, and C++ already
+  includes nvshaders' Slang functions (`src/tinygltf_utils.cpp:40`, `src/hdr_output.cpp:28`).
+  - The kernels use no swizzles, since `fv_figure` doesn't define GLM's (the BSDF tests need a separate executable for exactly
+    that, `tests/CMakeLists.txt:331-337`).
+- **Build changes:**
+  - `fv_figure` gains `${NVSHADERS_DIR}` as a **PUBLIC** include. Public physics headers include the records, so the exe, the
+    tests and `fv_parity` all need it.
+  - The shader flags gain the renderer root (`CMakeLists.txt:479`).
+  - The glob takes only `.cpp` and `.hpp`, so nothing compiles the headers on their own.
+- **Who does what.** The CPU loops over the functions and is the reference. The GPU wraps them in entry points. So step 13's
+  kernels are unit-tested on the CPU.
+
+### Solver (`figure/physics/solver.*`)
+XPBD with small steps (Macklin 2016; Müller et al. 2020 for rigid bodies).
+
+**Each substep:**
+1. **Predict, per kind:**
+   - **cloth:** today's rule, kept for parity. Gravity, damping as exp(−rate·h) on the velocity, and a 400 cm/s clamp
+     (`solver.cpp:1605-1615`).
+   - **flesh and moving contact:** damping and the 400 cm/s clamp act on v − v_target, where v_target is the target's velocity at
+     that substep. A lobe moving with its skin is neither damped nor clamped.
+   - **rigid bodies:** no damping on absolute velocity. A safety cap of 3,000 cm/s and 50 rad/s *est.*, so a fall from standing
+     (head about 560 cm/s) and a fast kick keep real time. Damping acts on joint-relative angular velocity, in the velocity pass.
+2. Move kinematic particles and bodies to the substep's own time.
+3. **Run the schedule, in this order:**
+   1. drives and pins;
+   2. joint anchors and limits;
+   3. attachments, distance, volume;
+   4. contacts.
+
+   Limits and contacts are at α = 0 and come last, so they have the last word. The Pull's pin is compliant with a force limit, so
+   it can never undo a limit.
+4. Take velocities from positions, and ω from Δq.
+5. A velocity pass for friction, rolling resistance and joint damping.
+
+**Clock: a fixed h per island, with the remainder carried.**
+- A frame takes n = ⌊(elapsed + carry)/h⌋ whole substeps and carries the rest.
+- Elapsed time is clamped to 1/20 s (`dforce.cpp:29`). A clamped frame's extra motion is a re-placement, not speed: each particle
+  and body moves by its target's displacement over the unsimulated time, with its velocity untouched. A hitch slows the motion but
+  doesn't kick the flesh or the cloth.
+- **The values of h:**
+  - ragdoll 1/600 s *est.*;
+  - flesh 1/480 s *est.*;
+  - live cloth: its settle's own substep length (1/30 s divided by the 24-48 substeps its `plan` picked), fixed for the island's
+    life, so live and settled cloth have the same stiffness.
+- **Settles are unchanged:** simulated 1/30 s frames with substeps picked from the motion.
+- The clock is injectable, as `Dforce::clock` is today (`dforce.hpp:72`). Tests, export and VaM run on a fixed clock.
+
+**Kinematic sources on the solver's timeline.**
+- Each island keeps the last two frame poses with their times. A substep evaluates its target at its own absolute time, lagging by
+  at most one h. So the target velocity doesn't jump when n alternates between 10 and 11.
+- Bones are swept as screws (`sweepAt`).
+- Flesh targets are interpolated per vertex between the two skinned frames. Where a bone turned more than 10° in the frame *est.*,
+  its vertices are re-skinned at the substep times from screw-swept matrices instead, because a chord would shorten a turning
+  limb.
+
+**Partitions:**
+- **CPU.** The block count is fixed from the model: min(64, max(1, nv/256)) *est.*, over vertex ranges, replacing
+  `solver.cpp:564`. That gives 43 blocks on an 11k skirt.
+  - They run under `jobs::parallelFor`, where the calling thread takes chunks too (`figure/jobs/pool.hpp:56-62`). The result is
+    the same at any thread count.
+  - Crossing edges run after the blocks, serially.
+  - Frame physics submits its chunks at the front of the pool's queue (a priority lane), so a still pass's chunks don't hold it
+    up.
+- **GPU.** Clusters and colours are stored in the model at build.
+- **Bodies.** A figure's rigid bodies, about 20-26, run serially.
+
+**One-way coupling within a frame:** rigid bodies first, then skin targets from the new pose, then particles. Nothing made of
+particles pushes bones; cloth never did.
+
+**Joint limits: DAZ's Euler box, with true gradients.**
+1. Take R = orient⁻¹ · q_parent⁻¹ q_child · orient.
+2. Convert it to Euler in the bone's order, in the form continuous with the last physical value, not the target.
+3. Box each axis:
+   - a clamped axis: [min + driven, max + driven], where driven is what the formulas added at their last run (`PoseBone::driven`);
+   - a locked or absent axis: [driven, driven], since `total()` adds driven there (`pose_rig.cpp:501-506`);
+   - an axis that isn't clamped: a range from a small anatomical table, and the build reports which axes used it.
+4. Each violated bound is an XPBD inequality C_k = θ_k − bound, at α = 0. Its angular gradient is row k of the inverse Euler-rate
+   map (`eulerRateInverse`), not the Euler coordinate direction. So a load pressed into a limit doesn't slide along it.
+5. Within 5° *est.* of the gimbal (the middle axis at ±90°), that inverse is regularised (damped least squares), so corrections
+   stay bounded. Elsewhere the box is exact.
+
+`setMany` clamps `Axis::value` alone (`:224`), and the write-back subtracts driven (`:376`). So this box is what keeps the reached
+pose a value the channels can hold. A bare [min, max] box would let the clamp cut the reached pose wherever formulas add to a
+ragdoll bone, such as a G8 collar.
+
+**Drives:**
+- **The target** is `orient · E(value + driven, order) · orient⁻¹` (`pose_rig.cpp:511-518`).
+- **Strength means the same sag at every joint.** α_j(s) = α(s) / (m_j·g·ℓ_j):
+  - m_j is the mass the joint carries (its subtree), and ℓ_j the reach from the joint to that mass's centre in the target pose;
+  - α(s) = α₀((1 − s)/s)⁴, the tether law's shape, tuned by eye;
+  - dForce's tether is normalised by mass the same way (`solver.cpp:32-38, 805`). Without it, a shoulder carries about 100× a
+    wrist's load, and no α₀ makes Hold 0.8 still at one and loose at the other.
+- **Gravity compensation.**
+  - Each drive also carries the static torque that holds its subtree against gravity in the target pose, worked out once a frame.
+    It acts as a feed-forward inside the drive, clamped with it by maxForce. The hip pin carries the body's weight the same way.
+  - So the equilibrium is the target exactly, and Hold sets only how far a push (a pull, a contact, a clip's acceleration) moves a
+    part.
+  - At s = 0 there is no drive and no feed-forward: a limp ragdoll.
+- **s = 1** is a hard drive (α = 0). While nothing else acts on a part (no pull, pin or contact on its bodies), it is posed
+  kinematically instead, which gives the same result at no cost and sleeps at once. So the top of the slider doesn't jump.
+- The hip also has a positional drive.
+
+### Collision world (`figure/physics/collide/`)
+- **Shapes:**
+  - **`TriangleSet`, static (props):**
+    - triangles in model space, with a persistent `SurfaceIndex` that owns its arrays (shared pointers) and takes its filter per
+      query;
+    - built once per `tinygltf::Model` on the pool and shared by duplicates;
+    - closed-island flags and bounds.
+  - **`TriangleSet`, moving:** a posed cage, indexed per pass on the CPU, or by a 2 cm `TriGrid` for particles (`solver.cpp:112`).
+    On the GPU, a grid built each frame by counting sort.
+  - **`Capsule`** (or a compound) on a rigid body; **`Plane`** for the ground.
+  - **`Sdf`:** strand hair's `DistanceField` (`figure/dforce/strands.cpp:115`).
+- **Every shape carries** `toBody`, bounds, layer, offset, friction and softness. Queries run in the shape's own space, so a sofa
+  is indexed once.
+- **Rules:**
+  - Inside means: the closest point, plus `pushOut`'s rule that the point lies on the face and not past its edge. Closed islands
+    add ray parity, and there is a depth cap.
+  - Layers are dForce's: the body at `kBodyLayer` (`solver.hpp:88`). Cloth keeps dForce's contact rules as they are
+    (`solver.cpp:1368-1570`).
+  - On the GPU the winning contact is picked by (distance, triangle id), so the result doesn't depend on thread order.
+- **Body pairs:**
+  - Only parent and child never collide. Siblings do: both thighs, the collars, collar and neck.
+  - A pair that overlaps in the target pose, at entry or after a target change, keeps that overlap as an allowed penetration that
+    only shrinks as the pair separates. Entering Physics seated or in an A-pose then moves nothing, and a target inside another
+    capsule doesn't fight a contact.
+  - Capsule–plane and capsule–triangle contacts have rolling resistance, a torque limit proportional to the normal force *est.*,
+    so a slump comes to rest.
+- **Merged islands.**
+  - Islands whose grown bounds overlap at a frame's start (two ragdolls, mostly) are merged for that frame into one solve, in the
+    root space of the figure with the lower prop id.
+  - The other figure's state goes through the relative similarity: lengths ×s, masses ×s³, and the first figure's gravity for
+    both.
+  - Their constraints interleave in every substep, so the result doesn't depend on which figure is first.
+- **`CageGraph`:**
+  - edges from the cage's polygon loops (`figure/mesh/mesh_build.hpp:167-169`);
+  - vertex areas and normals;
+  - a bounded geodesic Dijkstra.
+
+  The bulge, flesh and cloth builds share it.
+- **The feed** is a host callback that returns `ColliderRef{set, toBody, softness, owner}`, called on the app thread, in the
+  `Collider::settings` pattern (`collider.hpp:57`).
+  - It keeps each prop's last world matrix, bounds and shown state, and diffs them every frame. That is what pokes, not
+    `movedProps`.
+- **Cloth's body.** Until step 13c, cloth collides with dForce's own kinematic body (four influences, linear), for parity. In 13c
+  it moves to the drawn skin plus the flesh displacement at the same substep.
+
+### Still passes: `StillPass` and `ChannelWriter` (`pass.*`, `write.*`)
+- **`StillPass`** is the lifecycle `Collider` and `Dforce` each wrote:
+  - changed / poke / pokeNow;
+  - a debounce: 120 ms for contact and the collider, 400 ms for cloth;
+  - a generation, a stale flag the job polls, the pool job;
+  - busy / version / cancel;
+  - `after(upstream)`: it doesn't start while an upstream pass is scheduled or busy.
+- **`ChannelWriter`:**
+  - `drapeDelta` (`skin.cpp:325`), then `mesh::target`, then `replaceCpuTarget`;
+  - weight 1; nothing under `kMinMove` 0.001 cm; weight 0 when off (`collider.cpp:350-406`);
+  - **new: it compares the new deltas with the channel's current target (`MorphSet::cpuTarget`) to within `kMinMove` per vertex,
+    and skips the write when they match.** Today's collider doesn't do this (`collider.cpp:373-383`), and every write flushes the
+    whole refined cage (`morph_set.cpp:318-347, 984-1009`).
+  - The inverse skin runs in the pool job, so only `replaceCpuTarget` stays on the app thread.
+- **Pokes between passes.** The host builds them, since nothing does today (`fv_host.cpp:685-721`):
+  - when contact writes, the host calls `collider->changed({body}, false)` and `dforce->changed({body}, false)`;
+  - the collider and `Dforce` wait while contact is scheduled or busy, through `waitWhile` callbacks in the `owned` pattern
+    (`collider.hpp:62`);
+  - a pass's own write never pokes itself, and the garment writes of the collider and dForce poke nothing, so nothing loops.
+- **Who uses them:**
+  - Contact uses both from step 1, so there is no third copy.
+  - The `Dforce` driver moves onto them in step 15, when it becomes `physics::Cloth`.
+  - `Collider` moves the next time it changes for its own reasons, under its 7 `Collider.*` tests. Step 1 adds only its
+    `waitWhile`.
+
+### Consumers
+
+| Consumer | Builder emits | Runs | Result goes to |
+|---|---|---|---|
+| Contact, still | body particles near colliders, Contacts, a DisplacementVolume per patch, a smoothing stage, the volume again; static schedule | `StillPass` on the pool | `contact:<body>` |
+| Ragdoll | bodies, capsules, Joints, Pins (hip, pull) | scene step, app thread | the PoseRig physical layer |
+| Powered ragdoll | Joint drives toward the target pose, α per part, gravity feed-forward | same | same |
+| Secondary bones (pectorals) | bodies on drives to the chest, in either mode | same | same |
+| Flesh, jiggle | lobe particles, Attach to the skin, Distance on `CageGraph` edges, DisplacementVolume per lobe | scene step, CPU, then GPU | displacement; 0 at rest |
+| Contact, self (still) | body particles, limb-filtered self Contacts meeting at the midpoint | the contact `StillPass` | `contact:<body>` |
+| Contact, moving | flesh particles' Contacts; the lobe volume at −(1 − β)·V_dent; the still pass's smoothing | scene step | displacement; crossfaded into the still pass at rest |
+| Cloth | `ClothModel::build` ported: particles, Distance ×4 kinds, Attach tethers, the body `TriangleSet` | Settle: `StillPass`; Live: scene step | Settle: `dforce:<mesh>`; Live: displacement, baked on sleep |
+| Strand hair | strand particles, leader Distance rows root to tip, the world's colliders and its `Sdf` | `StillPass` | as today |
+| VaM clips | Pins and drives keyed over time | scene step | the physical layer |
+
+**Contact and Physics are built only for Genesis figures** (`identifyGeneration` on the main rig's bones). A rigged DAZ prop keeps
+today's `Dforce` and `Collider`, gets no dent and no ragdoll, and is a collider from step 3.
+
+### The physical layer in PoseRig
+- **The data.** `PoseBone` gains absolute `physical[kind][axis]` values and a `physicalOn` flag. They are set by
+  `PoseRig::setPhysical(values)`:
+  - all or nothing, as `setDriven` is (`pose_rig.hpp:152`);
+  - only bones whose total changed are re-posed.
+- **`PoseBone::shown()`** is `physical` when `physicalOn` is set, and `value` otherwise.
+  - `total()` uses `shown()`, so `apply` poses the physical pose.
+  - `FigureDriver::base` and `run` read `shown()` (`figure_driver.cpp:223, 390`), so JCMs and twist bones follow physics.
+- **`posed()` stays `Axis::value`.** The history, an animation's "before" and the wardrobe keep reading the target. So the Pose
+  tab, presets, animation, history and the scene file become the motors' targets without change. The gizmo needs one change
+  (below).
+- **`FigureDriver::Hold`** is a scope over the formulas.
+  - While it is held, `update()` only marks itself pending, as its nested call does today (`figure_driver.cpp:294-316`), and the
+    closing scope runs it once. This catches every way in: `afterPose`, `MorphSet::setMany` and `runDriver`
+    (`morph_set.cpp:519-526, 620-623`).
+  - For a figure in Physics the host opens it before the queued work (`fv_host.cpp:628`) and closes it in `stepPhysics` after
+    `setPhysical`.
+  - A call that needs the results at once (`MorphSet::settled`, a wear, a restore) runs the pending update then and there, and the
+    hold stays open.
+- **`channelsFor(bone, q, position, near)`** is factored out of `setLocalTransform` (`:338-383`) as a pure function, with driven
+  subtracted. It takes the Euler branch nearest `near`: the last physical value for the write-back, the target for an edit.
+- **`PoseRig::restVersion()`** is a counter that `setCenterOffsets` bumps where it sets the rest-moved flag. Physics compares it
+  to rebuild capsules. `takeRestMoved` stays the skins' alone (`figure.cpp:472-473`).
+- **`foldPhysical`** copies `physical` into `value` for every bone and clears the flag.
+- **`segmentOf(bone)`** comes out of `nearestBone`:
+  - the end comes from the child joints;
+  - for a leaf, it is the end point moved by the bone's own centre offset (`endPoint − centerBase + center`), because
+    `setCenterOffsets` doesn't move `endPoint` (`:643-649`);
+  - a bone with several children (hip, chest) returns them all, for the torso fit.
+- **The gizmo in Physics mode.** `applyGizmoEdit` turns the edit into a delta against the bone's shown local rotation, the
+  physical pose the drag started from. It applies that delta to the target: target′ = Δ·target, then `channelsFor` with near =
+  target. So a drag on a sagging bone moves the target by the drag alone.
+- **Bend and twist bones.**
+  - A G8 bend-and-twist pair is **two bodies with a hinge** at the twist bone's centre, about its first axis. Each body maps to
+    its own bone's channels, so the round trip is exact.
+  - G9's twist bones stay with their formulas, and their vertices count toward the limb's capsule.
+- **History and restore.**
+  - `physics.restore {prop, mode, physical, asleep}` is a host-only op that the journal and `sceneRestore` both use.
+  - Leaving Physics is one journal entry. Its before-state holds the mode, the targets and `physical`, so undo shows the pose the
+    user saw.
+  - `sceneRestore` applies it after the pose and before contact and dForce, in the restore order (`fv_host_scene.cpp:654`).
+
+### Write-back paths
+1. **Pose.** One `setPhysical` per awake figure per frame.
+   - Changes under 1e-3° or 1e-4 cm are skipped.
+   - An asleep figure makes no call at all, since `setLocal` dirties even an identical value.
+2. **Stills.** Through `ChannelWriter`: `contact:<body>`, `dforce:<mesh>`, `collide:<mesh>`. A result that matches the channel
+   writes nothing.
+3. **Per frame.** A displacement per cage vertex, in posed mesh-local centimetres (simulated minus skinned).
+   - **On a refined mesh:** added out of place after the cage skin's barrier (`scene_residency.cpp:627`) and before the levels
+     (`:629`). It is a stencil pass with no row starts and no columns, computing out = base + offset per row: about three lines in
+     `stencil.comp.slang` and the fake backend.
+   - **On an unrefined mesh (from step 9):** added after the plain skin. It is a gather of the cage displacement through a
+     drawn-to-cage index, one row per drawn vertex.
+   - **From the CPU:**
+     - `RetainedScene::setMeshDisplacement(MeshId, span<const float>)` skips an identical span, as `setMeshCage` does;
+     - it records `SceneChanges::displacements`;
+     - the whole buffer goes up through `GpuBackend::upload`: 25,182 × 12 B = 302 KB for the body.
+   - **No readback and no morph flush.**
+4. **Live cloth bakes on sleep.**
+   - It reads its positions back once and writes `dforce:<mesh>` through `ChannelWriter`.
+   - On a refined mesh the channel gives the same posed cage as the displacement (see What is true today), so the swap shows
+     nothing. A test pins it.
+   - The channel and the zeroed displacement land in one sync, through `syncVertices`, so `reshapedFar` rebuilds a far-moved BLAS
+     before the still begins.
+5. **Moving contact crossfades.**
+   - At rest the still pass writes `contact:<body>`.
+   - The channel's weight goes 0 → 1 while the displacement goes 1 → 0, over 0.25 s *est.*
+   - Linear skinning makes that a linear blend of the two shapes. It costs one flush a frame for about 8 frames.
+6. **Flesh bakes nothing.**
+   - It simulates only how far it strays from the skinned pose, so it decays to 0.
+   - At sleep it is snapped to 0 under 0.01 cm. A forced sleep fades it over 0.25 s *est.*
+
+### Frame order (`src/fv_host.cpp`)
+1. **Before the queued work,** a `FigureDriver::Hold` opens for each figure in Physics. Queued `pose.set` and presets, the gizmo,
+   pending morphs and animation then write targets with the formulas held.
+2. **`FvHost::Impl::stepPhysics()`**, new, between `:674` and `:675`. It runs under `timePhase("frame: physics")` with a
+   `DialTiming` entry:
+   1. gather placements, gravity, prop worlds (diffed, as in Collision world), and the frame's time;
+   2. step rigid islands, merged where they touch;
+   3. `setPhysical`, then the holds close: the formulas run once, their weights flush (`morph_set.cpp:874-883`), and the nodes
+      move now;
+   4. CPU skin of the lobe vertices at the new pose, from `morphedCageView` (the kept cage, no sum), with 8 influences plus the
+      dual-quaternion share (`skin.hpp:41-52`);
+   5. step CPU particle islands on the priority lane, then `setMeshDisplacement`;
+   6. GPU islands, from step 13, record their inputs to the retained scene.
+3. **The per-figure loop** from `:676`. Pump and drain take the pose.
+   - The still passes run in this order: contact, dForce or cloth, the collider (`:699-732`).
+   - A contact write pokes this figure's collider and dForce, which wait for it.
+   - Each figure's edit changes (`moved` and the moved nodes, which never include a drained pass write) are kept. After the loop
+     they poke the contact of overlapping figures.
+   - Then the applies.
+4. **`Residency::sync`.** From step 13, GPU islands run inside `syncDeforms`:
+   - after the packs, morphs and plain skins, and before `refineChains` (`:2840`);
+   - both early returns (`:2751-2752` and `:3044`) also wait for awake GPU islands;
+   - a GPU timer section of their own, beside "Retained sync".
+
+Everything lands in this frame's command buffer, so there is no frame of lag.
+
+### Modes, "driven" and sleep
+- **Skeletal (the default)** is today's behaviour. Secondary bones, flesh and contact may run, following the skeleton.
+- **Physics:**
+  - the ragdoll owns the body bones, and every pose input sets targets;
+  - the viewport has a Pull tool;
+  - fingers, toes, the face, the eyes and formula-driven bones stay with their channels;
+  - **entering** starts the bodies at the current pose with no velocity, with `physical` = `value`. Gravity compensation and the
+    overlap allowances keep everything still.
+  - **leaving** folds the pose, as one history step that undo reverses to the reached pose;
+  - a clip advances by the simulated time, so below 20 fps targets and physics slow together (the clip's own cap is 0.25 s,
+    `fv_host_scene.cpp:354`).
+- **`driven(figure)`**: the figure's clip is playing, or its ragdoll moves faster than its rest speed.
+  - It replaces the scene-wide `play` for dForce Settle (`fv_host_figure.cpp:364`).
+  - **For contact,** figure B counts as driven when B is, or when any figure or animated prop overlapping B's grown bounds is.
+    Then a dent from another figure's moving hand hides while the hand moves.
+  - A ragdoll that is only calming doesn't count, so a gizmo drag in Physics doesn't hide the dent for seconds.
+  - Flesh doesn't count, since it decays to the skinned shape the still passes already read.
+  - The app's `playing()` also reads `physics/*.awake` (flesh included), so the refine waits.
+- **Live cloth** runs only in Physics mode, or on a clip when it's turned on (Decision 8). Settle behaves as today.
+- **Sleep, one rule.**
+  - **Awake while an input changed this frame:**
+    - a target, the kinematic pose, a pull or pin;
+    - gravity by more than 1 cm/s² (`dforce.cpp:31`);
+    - the placement;
+    - a collider in the island's grown bounds;
+    - a setting.
+  - **Awake while it is still moving:** its largest speed over the frame's simulated time is above the rest speed, 0.3 cm/s or
+    0.3°/s *est.* (0.01 cm or 0.01° per 1/30 s). It doesn't depend on fps.
+  - **Calming:** after `free` seconds without an input, damping ramps in over `calming` seconds. After `hold` seconds it sleeps
+    anyway.
+  - **The constants:**
+    - cloth and flesh: 1 / 1 / 3 s at 6/s (`dforce.cpp:22-23`);
+    - the ragdoll: 2 / 1 / 5 s, a guess. A ragdoll that comes to rest sleeps as soon as it is below the rest speed.
+  - An island that wakes, wakes the islands it touches.
+  - **On the GPU** the largest move arrives 2-3 frames late, through the readback ring. Waking is decided at once on the CPU, from
+    the inputs.
+  - **Settle done** = no island of the job is awake.
+  - **Awake meshes stay out of the memory settle.** A displacement change wakes a settled mesh through `wakeWhatChanged`, and
+    awake physics meshes join `setLiveMeshes`.
+
+### The GPU path (step 13)
+- **Generic compute.**
+  - `rs::GpuBackend` gains `createProgram(spirv)` and `dispatchCompute(program, entry, groups, push)`.
+  - It also gains a readback buffer usage with a mapped read.
+  - Buffers come from `createBuffer`, so the residency names and prices them.
+  - `FakeGpuBackend` (`tests/common/fake_gpu_backend.hpp`) records the dispatch order.
+- **The cluster solve,** replacing a port of `dforce_cloth.comp.slang` as it is:
+  - At build, each particle model is split deterministically into clusters of 256-1024 particles.
+  - One workgroup per cluster runs every colour and every sweep of a substep in shared memory, with group barriers. Position and
+    inverse mass take 16 B per particle, so 1024 particles use 16 KB.
+  - **Constraints that cross clusters** (most reach links among them) run in every stretch sweep, as today's length group does (5
+    a substep), plus the full sweep, in a few coloured global dispatches. Halos (overlapping clusters) are the fallback if
+    boundary edges still show.
+  - Islands of one kind share a dispatch per phase. Dependent kinds (body flesh and moving contact, then garment gathers, then
+    cloth) run in separate dispatches.
+  - The hypothesis is 15-25 dispatches a substep instead of 100-150 *est.* 13a measures barrier phases and occupancy, not only
+    dispatches: about 34 colours × 6 sweeps of group barriers run in about 11 workgroups on an 11k dress. Running bend edges as
+    Jacobi with averaging, to cut colours, is the first lever.
+  - Solves use no float atomics.
+- **A persistent posed cage per mesh a GPU island reads** (302 KB for the body). The chain scratch is shared and rewritten chain
+  by chain, and cloth needs the body's posed cage and its own at once.
+- **The order inside `syncDeforms`:**
+  1. the participants' cages are skinned into their persistent cages;
+  2. the deforming grids are built;
+  3. islands run in dependency order × substeps;
+  4. the displacement is written;
+  5. `refineChains` reads posed cage + displacement.
+- **The readback ring.** A small GPU-to-CPU ring per frame slot is read when the slot retires (`GpuBackend::retire`).
+  - Each frame it brings back each island's largest move, a not-a-number flag and an over-range flag. All three are reduced with
+    uint `atomicMax`, so the result doesn't depend on order.
+  - Positions come back once, at a settle's end or at a bake.
+  - A kernel writes 0 displacement for a position that is not a number, and clamps a displacement past its kind's limit (the
+    Attach maximum for flesh). A bad step, finite or not, can't show during those 2-3 frames.
+- **No `submitAndWait`.**
+- **A settle in the frame.**
+  - Simulated frames are recorded into the frame's command buffer within a per-frame GPU budget: 8 ms *est.* while the view or a
+    figure moves, up to 25 ms *est.* while all else is still (the usual case for a settle).
+  - The first frames are sized from a CPU cost model (substeps × dispatches × the per-dispatch time 13a measures). Timestamps, 2-3
+    frames late, only correct the later frames.
+  - So a jump, about 530 ms in one GPU frame today (`improvements.md:653`), spreads over frames, and the drape is still ready in
+    about 1.5 s.
+- **Asleep: 0 dispatches.**
+
+### Protocol and UI homes
+Each step that changes the wire bumps `kProtocolVersion` (`src/fv_protocol.cpp:49`) and `PROTOCOL` (`src/lib/native/props.ts:7`).
+The numbers below are planned in step order; a step that ships out of order takes the next free number.
+
+| Feature | Step, protocol | Command (through `edit`, journaled) | Topic | Scene file | UI |
+|---|---|---|---|---|---|
+| Contact | 1, 20 | `figure.contact {prop, on?, softness?, bulge?, reach?, gesture?}` | `contact/<prop>` {enabled, busy, patches, softness, bulge, reach} | `contact{on, softness, bulge, reach}` | Shape tab (`src/components/MorphPanel.svelte`), Contact section; Softness slider from step 3 |
+| Physics | 2, 21 | `physics.mode {prop, mode}`; `physics.set {prop, strength?, gravity?, hipHeld?, letFall?, gesture?}`; host-only `physics.restore` | `physics/<prop>` {mode, awake, strength, gravity} | `physics{mode, strength, gravity, physical}` | Pose tab (`src/components/PosePanel.svelte`), Physics section |
+| Pull | 2, 21 | `view.set {pick:"pull"}` (`src/fv_view.cpp:240`); `physics.pull` (one step at release) | in `physics/` | — | viewport tool |
+| Strength per part | 4, 22 | `physics.set {parts}` | `parts` | `physics.parts` | Pose tab |
+| Secondary bones | 5, 23 | `physics.secondary {prop, on?, bounce?, damping?, gesture?}` | `secondary` | `physics.secondary` | Shape tab, Soft body section |
+| Pins | 6, 24 | `physics.pin {prop, bone, on, position?, rotation?}` | `pins` | `physics.pins` | viewport tool, Pose tab |
+| Flesh | 8, 25 | `physics.soft {prop, on, lobes?, bounce?, damping?, gesture?}` | `soft` | `physics.soft` | Shape tab, Soft body section |
+| Self-contact | 10, 26 | `figure.contact {self?}` | `contact/` `self` | `contact.self` | Contact section |
+| Live cloth | 13c, 27 | `dforce.live {prop, onClip}` | `dforce/<prop>` `live` | `dforceLive`; `dforceMode` "live" kept again | Wardrobe tab |
+| VaM | 16, next free | `load {as: "vam"}` | `animation` | the clip's source | Anim tab |
+| Cloth | — | `dforce.*`, `wardrobe.cloth`, unchanged | `dforce/<prop>` | as today | Wardrobe tab |
+
+- **Every new command and topic follows `wardrobe.collision`:**
+  - the journal's four places (`src/fv_host_journal.cpp:232, 392-393, 492, 613`);
+  - the topic dropped when a prop goes (`src/fv_host_props.cpp:205`);
+  - the `propTopic` union (`native.svelte.ts:247`);
+  - `CARRY` for slider gestures (`src/lib/native/gesture.ts:8`);
+  - `src/lib/scene/sceneFile.ts` validation.
+- **A missing block reads as off.** The scene file has no protocol number (`sceneFile.ts:19, 89-100`), so "saved before protocol
+  20" can't be read from it.
+  - From protocol 20, the native writer always writes the `contact` block for a figure, recovery files included.
+  - A figure restored with no `contact` block has contact off, so old scenes open as saved. A figure added by `load` has it on.
+  - No `physics` block means Skeletal. No `soft` block means flesh off.
+- **`features.dforceGpu` keeps its name** on the session topic (`props.ts:6`), and `physicsGpu` is added beside it at retirement.
+  The app and `dforce-compare.py` keep reading the old name.
 
 ## Steps
 
-Each ships alone: a commit and renderer pin, unit tests, and what to look at. **S** = hours, **M** = a day or two, **L** =
-multi-day, **XL** = weeks.
+Each step ships alone, with a commit and renderer pin, unit tests, and something to look at. Each heading gives the step's
+difficulty, by what can go wrong rather than by time:
+- **Easy:** follows a pattern the code already has.
+- **Moderate:** new code with a clear shape.
+- **Hard:** new numerics, or it changes a path every frame or every pose goes through.
+- **Hardest:** GPU work inside the frame, or parity with drapes that are chaotic (a tiny change moves folds by centimetres).
 
-1. **Ragdoll, the two modes, rest.** L. Jolt in the build; `figure/physics/` (bodies, joints, limits, filters); the batched write-back;
-   the per-frame step and sleep; `physics.mode`; the Physics switch in the Pose tab; a floor at the ground's height; pulling a body
-   part with the mouse. *Look at:* switch a Genesis 8 or 9 figure to Physics. It should stand as posed (motors holding), and
-   following a pulled hand the arm and torso move within their limits. Let go: it comes to rest and the still refines.
-2. **Pins and props.** M.
-   - Hands, feet, hip and head can be pinned where they are, as VaM's control points: position and rotation, spring and damper.
-   - Model props become static colliders (convex parts of their meshes), so a figure can be settled onto a chair or a bed.
-3. **Animation through physics.** M. A figure's animation drives the motors. Strength overall and per body part; parts driven
-   exactly. *Look at:* a DAZ animation in Physics mode with loose arms.
-4. **VaM Timeline clips.** M-L.
-   - **Reading:** a `.var` reader and Timeline's clip format, which is open source: key encodings, curve types, segments and
-     layers.
-   - **Mapping:** control points onto Genesis 8/9 bodies; VaM's units and axes (Unity is left-handed, metres); VaM's dial names to
-     DAZ's where they match.
-   - **Two characters:** each placed relative to the other.
-   - **Left out:** triggers, sound and plugins.
-   - **Limits:** VaM's default springs aren't in the file and are tuned by eye. Genesis 2's proportions differ, so contact points
-     between characters will be off.
-5. **Secondary motion with bones.** S-M. The pectoral bones on springs, following the chest's acceleration. Cheap, and the only
-   soft-tissue bones Genesis has.
-6. **Soft-body flesh.** L-XL.
-   - **The proxy:** the figure's cage over soft regions, masked from body landmarks as the procedural layers' masks are: chest,
-     glutes, belly, thighs.
-   - **The simulation:** a soft body whose vertices are tied to their skinned place (a max distance and a back stop).
-   - **Its result:** an offset per cage vertex, added on the GPU right after the cage skin and before subdivision (a new
-     displacement stage in `refineChains`, with its own dirty flag). It is not a morph channel: that path costs a dial step on every
-     frame.
-   - **Clothing** that conforms gets the same offsets through the wardrobe's binding to the body surface, or the flesh moves under
-     it and pokes through.
-   - **The engine:** Jolt's soft bodies first, which collide with the ragdoll for free. If that costs too much on the CPU, dForce's
-     GPU kernels (tether, edges, collide) are the second way.
-7. **Contact deformation.** L.
-   - **Dents:** the soft proxy collides with hands, the other figure's bodies and props, and dents where pressed, within the back
-     stop, with a bulge around for volume.
-   - **To check:** Jolt's soft bodies collide with rigid bodies; whether two soft bodies collide with each other needs checking
-     before this step.
-8. **Cloth on the moving body.** M. dForce Live keeps stepping while physics moves the body (today it waits for a clip to stop),
-   against the body with its soft offsets.
+### 1. Body contact against props, still poses. Hard. Protocol 20.
 
-Steps 1-3 stand on their own as physics posing. Steps 4 and 5-8 are independent of each other.
+**Measure first.** Time the collider's `prepare` and `apply` separately (`fv::timing::Accum`), to learn where its 18 ms goes
+before choosing what moves to the pool.
+
+**Lays down the core's first pieces:**
+- **`collide/surface_index.*`:** `SurfaceIndex`, moved out of `bind.cpp`, made public, owning its arrays, with its filter per
+  query. `bindToSurface` and `bindStrands` call it unchanged.
+  - Its two files join `FV_BIND_SOURCE_SHA` and `CMAKE_CONFIGURE_DEPENDS` (`figure/CMakeLists.txt:13-18`), so a later change to it
+    is a new key.
+  - The move itself changes the key once, so each garment rebinds on its first wear after the update. The handover says so.
+- The `TriangleSet` build (closed islands, bounds, shared pointers), `ColliderRef`, `inside(set, pLocal, depthCap)`, and
+  `CageGraph`.
+- Particles, the Contact and DisplacementVolume tables, and the static schedule.
+- `kernels/project.h.slang` with `closestOnTriangle` and `volumePartial`, compiled as C++. `NVSHADERS_DIR` becomes PUBLIC on
+  `fv_figure`.
+- `StillPass` (with `after`) and `ChannelWriter` (with the no-op comparison).
+
+**Consumer:** `physics::Contact` (`figure/physics/contact/`).
+- **Lifecycle:** `StillPass`, plus `colliders` and `driven` callbacks and `patches()`.
+- **The pass, in the design's order, on the core's types:**
+  1. inside test;
+  2. contacts projected onto the collider (share 1 against a prop);
+  3. patches by edge connectivity;
+  4. a DisplacementVolume per patch: geodesic falloff to R = max(reach, 3·d_max), target βV;
+  5. `smoothCorrection` as a stage;
+  6. the volume projected once more, since smoothing doesn't keep it;
+  7. the contacts again; stages 5-7 run twice.
+- **Output:** `contact:<body>`, label "Contact", through `ChannelWriter`. A pass whose result matches the channel writes nothing.
+
+**Host** (new `src/fv_host_physics.cpp`, added to `tests/CMakeLists.txt:196-206`):
+- `Loaded::contact`, beside `dforce` and `collider` (`src/fv_host_impl.hpp:174-183`), built at `fv_host_figure.cpp:360-415` for a
+  Genesis figure only.
+- **The feed:**
+  - glTF props' triangles are read once per `Prop::model` and cached by model;
+  - `toBody` as in Space;
+  - hidden props (`shown`, `fv_host_props.cpp:106`), lights and cameras are skipped.
+- **The snapshot** copies pointers and matrices. The body's cage without its own channel is `morphedCageView(body)` minus the own
+  target (a sparse subtraction), not `morphedCage(body, own)`, which would sum the whole cage on the app thread
+  (`morph_set.cpp:277-297`). The inverse skin runs in the pool job.
+- **Pokes:**
+  - the feed's per-frame diff of prop worlds, bounds and shown state pokes each figure whose grown bounds overlap the prop's,
+    before or after. That covers the gizmo, the Transform panel's `prop.set` (`fv_host_props.cpp:1072-1111`), undo and redo,
+    reparenting, riding and animated props, and restores;
+  - a prop added or removed pokes too.
+- **Order:** the contact pump goes first in the block at `fv_host.cpp:699`. When it writes, the host pokes the figure's collider
+  and dForce, and both wait while contact is scheduled or busy. So the dress follows the dent one collider pass later, and a
+  settle doesn't start on the undented body.
+- **While a clip plays:** weight 0 (from step 2: while driven, as defined above).
+- **Plumbing:** protocol, journal, scene file (a missing block is off) and app, as in the table. The Softness field is on the
+  wire, and its slider ships in step 3, since a prop takes no share.
+
+**Tests**
+- `Contact.aBodyPressedOnABoxEndsOnItsSurface`
+- `.theBulgeHoldsThePushedInVolume` after the whole pass (within 5%), on a new welded sphere (`test_dforce`'s isn't welded)
+- `.noBulgeIsNoVolume`
+- `.aBulgeDoesNotCrossAGap`
+- `.anOpenPropCountsOnlyBehindItsFaces`
+- `.aThinClosedPropUsesParity`
+- `.turningItOffClearsTheChannel`
+- `.playbackHoldsTheChannelAtZero`
+- `.aPassThatChangesNothingWritesNothing` (no `MeshChange`)
+- `Physics.oneVolumeProjectionPutsBackBetaV` (Σ A h = βV within 1e-4)
+- `Physics.surfaceIndexMatchesBruteForce`
+- `Physics.aScaledPropsOwnSpaceQueryMatchesATransformedCopy`
+- `Physics.aStillPassDropsAStaleGeneration`
+- `Physics.aStillPassWaitsForItsUpstream`
+- `Physics.theChannelWriterSkipsAResultThatMatchesTheChannel` (a second identical write gives no `MeshChange`)
+- `Physics.toBodyOfAScaledPlacedFigureIsInItsCentimetres`
+- `FvHost.aPropMovedIntoAFigurePokesItsContact` (and one moved far away doesn't); the same through `prop.set` and through
+  `history.undo`
+- `FvHost.aContactWritePokesTheColliderAndDforceOnce` (and their writes poke nothing back)
+- `FvHost.aRiggedDazPropGetsNoContactPass`
+- `FvHost.contactSettingsSurviveTheSceneFileAndUndo`
+- `FvHost.anOldSceneOpensWithContactOff`
+- `FvHost.exportCarriesTheContactChannel`
+- vitest for the scene file's contact block, a missing one included
+- `test_wardrobe` (44 tests) and `BindCache.*` (6) stay green, as the `SurfaceIndex` regression
+
+**Look at:**
+- A figure seated on a box prop: the buttocks and thighs should flatten on the seat and spread at its edge.
+- Bulge 0 gives a dimple only.
+- Off looks as before.
+- A dress over it follows the dent one collider pass later.
+- A box moved from the Transform panel, then undone, dents and un-dents.
+
+**Changes from the contact design, each with its reason:**
+1. **Home.** The pass lives in `figure/physics/contact/`, not `figure/contact/`, and `SurfaceIndex` becomes public. The ragdoll,
+   flesh and cloth use them too.
+2. **Lifecycle and bulge.** The lifecycle is `StillPass`, not a third copy, and the bulge is the shared volume constraint. Its
+   result is the design's formula exactly, and it is projected again after smoothing.
+3. **Two figures move to step 3,** for a smaller first ship. Their design is unchanged.
+4. **"While a clip plays" becomes "while driven"** from step 2, since physics also moves the pose.
+5. **What leaves the app thread** is chosen after measuring `prepare` and `apply`. The snapshot is pointers and matrices, and the
+   inverse skin goes to the pool, against the design's 5 ms target.
+6. **Two of the design's interaction claims are built here, not inherited.** Today a finished pass doesn't poke the collider
+   (`fv_host.cpp:685-721`), and a pass whose correction is unchanged still writes (`collider.cpp:373-383`). The host pokes, and
+   `ChannelWriter` compares.
+7. **Old scenes:** "off for scenes saved before protocol 20" becomes "a missing block is off", since the scene file has no
+   protocol number.
+8. **Softness ships in step 3,** where it first does something.
+
+Everything else stands as the user decided it:
+- the still-pose slice;
+- the volume-keeping bulge, the geodesic reach and smoothing;
+- the softness shares;
+- the hidden channel;
+- protocol 20 and the Shape tab.
+
+### 2. Ragdoll: the Physics mode, the pull, rest. Hardest. Protocol 21. Depends on 1.
+
+**Measure first:** a DAZ clip on a dressed G9, reading `[fv-time]` for `pose.setMany`, `driver.run`, `morph.flush` and
+`applyMesh`.
+- This sets the Physics-mode write-back budget and fills the gap at `improvements.md:580`.
+- JCMs are summed into the cage on the CPU, and a refined mesh reports its whole cage, so a posed frame costs about the dial path,
+  not a bone drag's 0.18 ms.
+
+**Lays down the rest of the core:**
+- `physics::World`: rigid bodies, Joints (inequality limits with true gradients), Pins, Contacts with rolling resistance, islands
+  (merged when they touch), the fixed-h clock with carry, the kinematic timeline, per-kind predict, and sleep on velocity
+  thresholds.
+- `kernels/` gains `jointAngular`, `eulerRateInverse` and `integrate`.
+- `Capsule`, compound and `Plane` shapes; capsule–capsule, capsule–`TriangleSet` (segment to triangle, through the index) and
+  capsule–plane contacts with friction; the pair filter with overlap allowances.
+
+**PoseRig and the driver:** `segmentOf`, `channelsFor`, the physical layer, `restVersion`, `foldPhysical`, and
+`FigureDriver::Hold`.
+
+**`physics::Ragdoll`** (`figure/physics/rig/`):
+- **Bodies.** About 20 on G9 and 26 on G8, by `wardrobe::parseBone` slots (`figure/wardrobe/fit/bones.hpp:39`): hip with pelvis,
+  abdomen, chest, neck, head, collars, upper arms, forearms, hands, thighs, shins and feet. G8's bend and twist bones are two
+  bodies with a hinge.
+- **Shapes:**
+  - limbs: a capsule along `segmentOf`, with the median radius of the cage vertices whose strongest bone it is (as `meshLimbs`
+    works, `fit/regions.hpp:42`), G9's twist bones counted with their limb;
+  - torso bodies with several children (hip with pelvis, chest): a principal-axis capsule or a two-capsule compound fitted to
+    their vertices;
+  - all on the morphed shape, rebuilt when `restVersion` changes.
+- **Frames:** each body's frame is its principal frame, with joint frames stored relative to it.
+- **Mass:** 1 g/cm³.
+- **Joints:** the box rule above, with the anatomical fallback table for unclamped axes.
+- **Drives:** load-normalised compliance and gravity feed-forward.
+- **The hip** is a free body, held by a soft pin where it entered unless "Let it fall" is on. The figure root stays the placement.
+
+**`physics::FigurePhysics`:** `setMode`, `setStrength`, `setGravity`, `grab`, `drag`, `release`, `step` and `awake`.
+
+**Host:**
+- `Loaded::physics` for a Genesis figure, and `stepPhysics()` in the frame, with the holds opened before the queued work.
+- **Colliders:**
+  - the ground plane at the renderer's ground height (`src/fv_host_lighting.cpp:79`; auto ground `fv_host_props.cpp:886-888`);
+  - step 1's props.
+- **`driven()`** replaces the scene-wide `playing` for dForce, and contact gets its own rule (above).
+- **The gizmo in Physics** applies its delta to the target.
+- **Pull:**
+  - the press calls `pickAt`, whose hit comes 1-2 frames later (`src/renderer.hpp:697-715`); `grab` then takes the body nearest
+    the hit;
+  - a move drags a compliant pin, with a force limit, along the camera ray at the press depth;
+  - on release the targets take the reached pose, as one `physics.pull` history step. With gravity compensation it rests there.
+- **History:** `physics.restore`, and leaving as one entry.
+
+**App:**
+- A Physics section in the Pose tab: a mode switch, a Hold slider (strength), Gravity, Let it fall, and the Pull tool.
+- `playing()` includes `physics/*.awake`.
+
+**Tests** (an inline chain rig, as `tests/figure/test_pose_gizmo.cpp` builds one, shared in `tests/figure/physics_rigs.hpp`)
+- `Ragdoll.enteringPhysicsMovesNoBone`, in an A-pose and seated, over 3 s at the defaults (under 1e-3°)
+- `.anAPoseArmHoldsAtTheDefaultHoldUnderGravity` (Hold 0.8, 5 s, under 0.01°, then sleeps)
+- `.holdIsTheSameSagAtAShoulderAndAWrist` (a push gives the same angle within 10%)
+- `.fallsOntoTheGroundAtZero` (lowest point at the ground, within the gap)
+- `.aKneeNeverBendsPastItsLimit` under a hard pull (within 0.5°)
+- `.aLimbPressedIntoALimitSleeps` within its hold time
+- `.aShoulderSweptThroughNinetyGivesSteadyChannels` (monotonic, no JCM jump)
+- `.aFormulaDrivenChannelKeepsItsBox` (folding cuts nothing where driven ≠ 0)
+- `.aLockedAxisFollowsItsFormula` (box [driven, driven])
+- `.aPulledHandReachesItsTarget` (within 0.5 cm, the elbow within its limits)
+- `.aReleasedPullDoesNotDrift` (under 0.01° over 3 s)
+- `.aBendTwistPairRoundTripsItsChannels` (random in-box triples, within 1e-3°)
+- `.twoThighsPushedTogetherStopAtContact`
+- `.aCapsuleEndsAtItsChildJointUnderACentreOffset`
+- `.capsulesRebuildOnARestMoveAndTheSkinsStillRebind`
+- `.setPhysicalLeavesPosedAtTheTarget`
+- `.aFallKeepsRealTime` (a 1 m drop lands in 0.45 s within 2%)
+- `.itSleepsOnceStillAndThenWritesNothing`
+- `.aSlumpOnAPlaneSleepsBeforeTheForcedSleep`
+- `.aCapsuleRestsOnABoxProp`
+- `.leavingFoldsThePhysicalPose`
+- `Physics.aFrameTakesWholeSubstepsAndCarriesTheRest`
+- `Physics.sameInputsSameSteps` (bit for bit)
+- `FvHost.oneDriverRunPerFigurePerFrame` (a queued `pose.set`, a gizmo edit, a clip with dials, and physics in one frame; counts
+  `driver.run`)
+- `FvHost.aGizmoDragInPhysicsMovesTheTargetByTheDragOnly`
+- `FvHost.undoingLeavePhysicsShowsTheReachedPose` (within 1e-3°)
+- `FvHost.anAsleepFigureMakesNoSetManyNoSetLocalAndNoSceneChanges` (the sync returns early, `scene_residency.cpp:3044`)
+- `FvHost.physicsModeTopicSceneFileAndUndo` (`HostRig` over `FakeHostRenderer`, `tests/test_fv_host.cpp:58`)
+
+**Look at:**
+- Switch a G9 figure to Physics, in an A-pose and seated: nothing moves.
+- Pull a hand: the arm follows, then the torso, and the elbow never bends back.
+- Let go: it stays, and the still refines a second or two after it stops (5 s at most).
+- Hold 0 with Let it fall: it slumps onto the ground or a box prop at real speed, and comes to rest.
+- Back to Skeletal: the pose stays. Undo: Physics again, in the same pose.
+
+### 3. Contact between figures, and DAZ props as colliders. Moderate. Depends on 1. No wire change.
+- **Shares:** softness splits the overlap. Each pass reads the other body through `morphedCageView` minus that body's own
+  `contact:` target, and `skinLocal`.
+- **Pokes:** each figure's edit changes poke the contact of figures whose grown bounds overlap it, after the per-figure loop. A
+  contact write on A never pokes B, since drained writes never enter that list.
+- **Hidden while another moves:** B's channel is at weight 0 while any figure or animated prop overlapping B is driven.
+- **DAZ props:**
+  - unrigged ones (`eFigure` with no body) give their posed SceneGraph cages as triangle sets;
+  - rigged ones (a non-Genesis main figure: a posable chair) give their posed meshes.
+
+  The design left these out, but most DAZ furniture comes this way.
+- **UI:** the Softness slider in the Contact section.
+- **Tests:**
+  - `Contact.twoBodiesSplitTheOverlapBySoftness`
+  - `.aSecondPassWritesNothing`
+  - `.aWriteOnOneFigureDoesNotPokeTheOther`
+  - `.aDentFromAnotherFiguresMovingHandIsHiddenWhileItMoves`
+  - `FvHost.anotherFiguresPoseChangePokesContact`
+  - `FvHost.aRiggedChairIsAColliderAndGetsNoDent`
+- **Look at:** a hand on another figure's thigh gives a shallow dent and no gap; a figure on a rigged DAZ chair dents.
+
+### 4. Animation through physics: strength overall and per part. Easy. Protocol 22. Depends on 2.
+- **What exists:** `applyFigureAnimation` already writes `Axis::value`, which is now the target.
+- **This step adds:**
+  - strength per part group (`groupOf`), as `physics.set {parts}`;
+  - strength 1 as a hard drive, posed kinematically and swept within the frame while nothing else acts on it, so a stiff part has
+    no lag;
+  - a clip keeps the island awake;
+  - in Physics, the clip advances by the simulated time.
+- **Tests:** `atFullStrengthAClipPlaysAsInSkeletal` (within 0.01°, at 60 fps and at 15 fps), `looseArmsSwingWhileTheTorsoFollows`,
+  `sleepsAfterTheClipStops`.
+- **Look at:** a DAZ walk in Physics, with loose arms.
+
+### 5. Secondary motion with bones (pectorals), in both modes. Easy. Protocol 23. Depends on 2.
+- **How:** two drive-sprung bodies on the chest, which react to the chest's acceleration through the physical layer.
+- **UI:** Shape tab, Soft body section (Bounce, Damping), through `physics.secondary`.
+- **Check first:** the pectoral bone names and channels in the user's library.
+- **Tests:** `overshootsThenSettles`, `aStillFigureWritesNothing`.
+
+### 6. Pins and two ragdolls. Moderate. Protocol 24. Depends on 2.
+- **Pins:**
+  - on the hip (pelvis), chest, head, hands, knees (a point on the shin at the knee) and feet; position and/or rotation;
+  - α from a spring, β from a damper, |λ| ≤ F_max·h², with the units in the data model;
+  - "pin where it is" from the Pull tool or the Pose tab.
+- **Two ragdolls:** capsule contacts across two figures, in one merged island per frame, through the relative similarity.
+- **Tests:** `aPinnedHandHoldsAgainstGravity`, `aForceLimitLetsAPinSlip`, `twoRagdollsDroppedOnEachOtherEndApartWhicheverIsFirst`
+  (penetration under the gap, the same result with the order swapped).
+
+### 7. The fixed partition: gate G0. Moderate. Depends on 1.
+- **Measure the noise floor first:** today's solver at pool size 1 against N, on the `fv_parity` dForce cases
+  (`figure/tools/cases/dforce_*.json`) and the `dforce-compare.py` bars. This is what bit-level changes alone move a chaotic drape
+  by.
+- **The particle core comes out of `solver.cpp`:** the integrate, the block sweep and the tether become `physics/` code over
+  `projectDistance` and `projectAttach`, with λ in double on the CPU. dForce calls them from then on.
+- **The partition is fixed at build,** with the block count from the model, so drapes are the same on any core count.
+- **Gate G0.**
+- **Look at:** nothing should change.
+
+### 8. Jiggle: soft flesh on the CPU, and the GPU displacement stage. Hard. Protocol 25. Depends on 2 and 7.
+
+**Renderer:**
+- `RetainedScene::setMeshDisplacement`, `SceneChanges::displacements`, and `empty()` updated (`scene_retained.cpp:62-66`).
+- A displacement buffer per drawer.
+- The stencil add mode after the barrier at `scene_residency.cpp:627`.
+- Also touched:
+  - the skin condition gains a changed displacement (`:2742`);
+  - `chainBytes` (`:558-567`);
+  - `wakeWhatChanged`;
+  - motion rows;
+  - the ledger.
+- `FigureFeed::syncDisplacement`.
+
+**Flesh** (`figure/physics/flesh/`):
+- **Lobes:** each breast, each glute, the belly and each thigh, from `BodyLandmarks`/`FieldPatch`
+  (`figure/materials/procedural.hpp:40-62`), split at the midline. The weight sets the attachment's compliance.
+- **Constraints:**
+  - distance on `CageGraph` edges, with rest lengths taken from the skinned shape each frame;
+  - one DisplacementVolume per lobe against the skinned surface;
+  - an attachment with a 3 cm maximum and a 0.5 cm back stop.
+- **Motion:**
+  - no gravity: the motion comes from the skinned frame's acceleration, so the rest state is exactly the skinned shape;
+  - predict damps and clamps velocity relative to the target;
+  - targets are sampled on the solver's timeline, with the screw re-skin past 10° a frame.
+- **Targets:** a CPU skin of the lobe subset from `morphedCageView(body)` after the holds close, through 8 influences and the
+  dual-quaternion share, so the displacement shows no seam against the GPU skin.
+- **Frame physics** runs on the pool's priority lane.
+- **Default and UI:** off by default, with softness per lobe in the Shape tab. Until step 9, the section says conforming clothing
+  doesn't follow the flesh yet.
+
+**Tests**
+- `RetainedDeform.aDisplacementAddsAfterTheCageSkin`, `.anUnchangedOneRunsNoSkin`, `.aZeroDisplacementDropsTheStage`,
+  `.itWakesASettledMesh` (`FakeGpuBackend`, `tests/test_retained_deform.cpp`)
+- `Soft.aStillFigureDoesNotMove`
+- `.aStoppingChestOvershootsThenDecaysToTheSkinnedShape` (displacement 0 at sleep)
+- `.aLobeMovingWithItsSkinAt600CmPerSecondStaysOnIt` (under 0.01 cm)
+- `.aConstantVelocityTargetUnderJitteredFramesLeavesNoDisplacement` (16-35 ms frames, under 0.01 cm)
+- `.aHitchMovesTheLobeWithoutAKick`
+- `.volumeWithinFivePercent`
+- `.pressingOneBreastDoesNotInflateTheOther`
+- `.theBackStopKeepsSkinOutOfTheBody`
+- `.subsetSkinMatchesTheGpuSkinReference` (`tests/common/skin_reference.hpp`, 8 influences and dual quaternions, bit for bit with
+  the fake backend)
+- `Physics.theStepDoesNotDependOnTheThreadCount` (bit for bit, pool of 1 against N)
+- all `Dforce.*` stay green
+
+**Measure:** the frame cost of flesh with a CPU settle and a collider pass running on the pool.
+
+**Look at:** a walk on G9: the chest and glutes trail and settle, and the still refines.
+
+### 9. Clothing follows the flesh. Moderate. Depends on 8.
+- **Expose the binding.** `WornItem` gets a handle on each conforming garment's `SurfaceBinding`, which the `Follower` closure
+  already keeps alive (`figure_wardrobe.cpp:892-898`).
+- **Each frame:** the garment's displacement is the barycentric gather of the body's (3 columns of weights), as a stencil pass in
+  the same frame.
+- **Unrefined meshes:** the displacement's second site, after the plain skin, through a drawn-to-cage index. Live cloth on such
+  meshes in 13c uses it too.
+- **Check first:** that the body's and the garment's mesh-local spaces match. If they don't, the gather carries the 3×3 between
+  them.
+- **Flesh** may now be on under conforming clothing.
+- **Tests:** `aBoundTopMovesWithTheChest`, `anUnboundItemStays`,
+  `RetainedDeform.anUnrefinedGarmentTakesItsDisplacementAfterThePlainSkin`.
+
+### 10. Self-contact, still. Moderate. Protocol 26. Depends on 3.
+- **From the design's list,** its first later item: thigh on calf in a kneel, arm against the torso, breast on the arm.
+- **How:**
+  - a vertex collides only with limbs it can't reach along the surface (`meshLimbs`/`limbFilter`, `fit/regions.hpp:42-45`), from a
+    list of limb pairs that can touch;
+  - both sheets move half and meet at the midpoint;
+  - it runs in the contact still pass.
+- **Tests:** `Contact.aKneelingThighMeetsTheCalfAtTheMidpoint`, `.neighboursAtAJointDoNotCollide`.
+- **Look at:** a kneel and crossed arms.
+
+### 11. Contact in motion, on the CPU. Hard. Depends on 8 and 10.
+- **What collides:** lobe particles meet:
+  - props;
+  - other figures' capsules (kinematic capsules in Skeletal mode);
+  - their own limbs, through step 10's filter and pairs.
+- **One equilibrium with the still pass:** the lobe's volume target is −(1 − β)·V_dent, with the still pass's smoothing operator.
+- **Handover at rest:** the still pass writes `contact:<body>`, and the channel and displacement crossfade over 0.25 s.
+- **Tests:** `aHandOnAThighDentsWhilePlaying`, `theHandoverMovesNoVertexMoreThanHalfAMillimetreAFrame`.
+
+### 12. Cloth on the unified solver: Settle parity on the CPU. Hard. Depends on 7.
+- **What moves:** `ClothModel::build`, `TriGrid`, `collide`, `holdContacts`, `recoverLost`, `separateStart` and `sweepAt` move
+  into `physics/cloth/` as the cloth-island builder.
+- **`SettleMesh`** becomes `cloth::Surface`. `dforce/solver.hpp` forwards to the new headers, so `strands.hpp`, `test_dforce.cpp`
+  and `fv_dforce_gpu.hpp` build unchanged.
+- **`fv_parity` is ported first:**
+  - the stretch metric over Distance rows, and the drape report over `cloth::Surface`;
+  - the G0 baseline is recorded with the old tool, and the ported tool must reproduce it on the G0 build before it gates.
+- **The seam:** `ClothSim` becomes a `World` particle island behind `ClothBackend`, and the `Dforce` driver is untouched.
+  `ClothBackend::frame(seconds)` keeps today's meaning through this step.
+- **Cloth's body** keeps dForce's four-influence linear skin, for parity.
+- **Gate:** G1.
+- **Look at:** nothing should change. The Kai Dress on Mirel drapes as it did.
+
+### 13. Cloth on the GPU. Depends on 12.
+- **13a. Spike. Moderate, and the plan's turning point.**
+  - The cluster kernel on the SITB skirt and the Kai Dress settles.
+  - Timed against today's 16 ms frame (`improvements.md:798`), with barrier phases and occupancy measured.
+  - Parity measured: G2's subset (hem, stretch p99, inside count) on both, and the hem-by-strength table (`:652`), with crossing
+    constraints in every stretch sweep.
+  - **Go on** only if a simulated frame is under 8 ms and parity holds. The target is 2-4 ms *est.*
+  - **Otherwise** Decision 16 applies.
+- **13b. Settle on the GPU, in the frame. Hardest.**
+  - Generic compute, the readback ring, the persistent posed cage, the shared kernels, the model uploaded once, and kinematic skin
+    from the joint packs (`scene_residency.cpp:2766-2781`), all behind `ClothBackend`.
+  - The adaptive budget with its cost model, and both early returns gated.
+  - Gates G2 and G3, and G4's settle tests.
+  - **Look at:** a drape lands within about 1.5 s, and the app keeps drawing.
+- **13c. Live cloth with the figure. Hardest. Protocol 27.**
+  - Live writes the garment's displacement and bakes at sleep. It replaces Live GPU.
+  - Live on the CPU stays, on the CPU island, as the reference and the no-GPU fallback (`fv_host_scene.cpp:1006-1015`).
+  - `sceneFile.ts` keeps `dforceMode` "live" again (`:159-160`), and `dforce.live` sets Decision 8's clip rule.
+  - Cloth's body becomes the drawn skin (8 influences + dual quaternions) plus the flesh displacement at the same substep. That
+    changes parity, which is re-baselined against G2 here.
+  - `dforce-compare.py`'s modes are updated.
+  - G4's live-clock tests.
+  - **Look at:** a dress follows a clip, and the ragdoll.
+- **13d. The GPU solver's gaps. Hard.** `triNext`, clearance budgets and self-collision move into the kernels
+  (`improvements.md:543`).
+- **13e. Flesh and moving contact on the GPU. Moderate.** Only if steps 8 and 11 measured them over budget on the CPU.
+
+### 14. Strand hair onto the core. Moderate. Depends on 12.
+- **What moves:** strands become a particle island on the core.
+  - Their chain is leader Distance rows, solved root to tip with the root side held: today's follow-the-leader step as a
+    constraint kind.
+  - Their distance field becomes a world `Sdf` shape.
+  - What is strand-specific stays in `hair/` as its builder and driver: the simulated points every few centimetres, with the rest
+    following their span (`strands.hpp:10`), and the strand sleep counts.
+- **Colliders:** it collides with the drape, not with the conforming cloth.
+- **Tests:** the 21 `DforceStrands.*` stay unchanged, and are the gate. Toyen Long Hair's job stays within today's 0.55 s
+  (`improvements.md:616`), measured once.
+
+### 15. Retire dForce. Easy. Depends on 13b-13d and 14.
+- **Deleted:**
+  - `figure/dforce/solver.*` (the forward included), `src/fv_dforce_gpu.*` and `shaders/dforce_cloth*.slang`;
+  - `FV_DFORCE_GPU` (`CMakeLists.txt:66, 235-237, 347-348, 362-363`, `native/setup.ps1`), which becomes `FV_PHYSICS_GPU`.
+- **Ported:** `fv_parity.cpp` and `test_dforce.cpp` include the physics headers.
+- **Moved:** `skin.*` goes to `figure/physics/`. The `Dforce` driver becomes `physics::Cloth` on `StillPass`.
+- **Kept:**
+  - the Live CPU mode, on the unified CPU island;
+  - `figure/dson/dforce.*`, `clothSettings`, and every wire and scene name;
+  - `features.dforceGpu`, with `physicsGpu` added beside it.
+- **If 13a failed (Decision 16):** today's per-colour schedule runs on the shared kernels and the unified model in
+  `src/fv_physics_gpu.*`, so the same deletions hold.
+- **Docs:** `fv_host.hpp`'s dForce notes and `CLAUDE.md`'s dForce lines are updated.
+- **Gate:** G5.
+
+### 16. VaM Timeline clips. Moderate. Next free protocol. Any time after 4 and 6.
+- **Reading:** the `.var` reader and Timeline's keys.
+- **Mapping control points:**
+  - hip and pelvis onto the hip body;
+  - chest, head, hands, knees and feet onto pins, through `parseBone`;
+  - toes onto the toe channels, posed kinematically, since there are no toe bodies.
+- **Mapping settings:**
+  - `hold`/`link` Spring and Damper onto Pins, and `jointDrive` (X, Y and Z targets) onto the Joint drive;
+  - springs and dampers keep VaM's natural frequency and damping ratio on our masses: k_ours = k_vam·m_ours/m_vam, c_ours =
+    c_vam·m_ours/m_vam, from each controller's own mass;
+  - rotation values are torques, at 1 N·m = 10⁷ dyne·cm;
+  - a damper with no spring (`jointDriveSpring` 0) is a velocity-level joint damper;
+  - MaxForce onto the λ clamp; `comply` has none;
+  - Unity's left-handed metres converted;
+  - two characters placed relative to each other.
+- **Clock:** it runs on the fixed clock.
+- **Limits:** Genesis 2's proportions differ, so contact points between characters will be off. The inspected scene writes every
+  controller's settings, so nothing is tuned by eye unless another scene leaves them out.
+- **References:** Timeline's source is open. Its keys as read on 2026-11-04: a `D` key is time, value and curve, as little-endian
+  hex float32 plus a curve byte; an `A` key is a time alone; `B` and `C` weren't decoded.
+- **Tests:** `VaM.aTimelineClipDecodesItsKeys`, `.aUnityPoseConvertsToTheFiguresSpace`, `.aSpringKeepsItsFrequencyOnOurMasses`,
+  `.aDamperOnlyDriveDampsWithoutPulling`.
+- **Look at:** the inspected scene's first clip on two G9 figures.
+
+## dForce migration and retirement
+
+Cloth is moved, not rewritten:
+- the particle core comes out of `solver.cpp` in step 7, so step 12 points `ClothSim` at code that cloth already runs on;
+- the driver's tests use the `ClothBackend` fakes (`tests/figure/test_dforce.cpp:1587-1652`), so they hold by construction;
+- the solver tests and `fv_parity` are the real gate.
+
+**Mapping, one to one:**
+
+| dForce | Unified |
+|---|---|
+| `SettleMesh` (`solver.hpp:42`) | `cloth::Surface`, the same struct (step 12) |
+| `ClothModel::build` (`solver.cpp:593-894`) | `cloth::build` → Distance, Attach, TriangleSets |
+| `EdgeKind` stretch, shear, bend, reach | Distance kinds; reach is pull-only, in the length group |
+| buckling | `Distance.buckle` |
+| the tether (`solver.cpp:32-38`) | Attach with no maximum |
+| `kinematicVerts`, `sweepAt` (`solver.hpp:169`) | inverse mass 0 + the island's kinematic source |
+| `collide`, `holdContacts`, `separateStart`, `recoverLost` (`solver.cpp:1368, 1226, 1006, 1110`) | `collide/` rules and utilities |
+| `frame`, `settle` (`:1572, :1742`) | `physics::step`, `physics::settle` |
+| `partitionEdges` (`:562`) | blocks fixed at build (step 7) |
+| `Dforce` modes and scheduling | `physics::Cloth` on `StillPass` + the scene step; Live CPU kept |
+| GPU edge colouring (`fv_dforce_gpu.cpp:214`), kernels (`dforce_cloth.comp.slang`) | colours per cluster, `kernels/*.h.slang` + `physics_step.comp.slang` |
+| strands' follow-the-leader | leader Distance rows, built in `hair/` (step 14) |
+| `fv_parity`'s dForce step (`fv_parity.cpp:239-245, 629-630, 984`) | the same step over Distance rows and `cloth::Surface` (step 12) |
+
+**Gates:**
+- **G0 (step 7): the fixed partition.**
+  - The noise floor comes first: today's solver, pool of 1 against N.
+  - All 52 enabled `Dforce.*` and 21 `DforceStrands.*` tests pass with their bodies unchanged.
+  - `Physics.theStepDoesNotDependOnTheThreadCount` passes.
+  - On the `fv_parity` dForce cases, the hem, stretch p99 and inside count, and the `dforce-compare.py` bars, move by no more than
+    the noise floor. The causes are the partition alone, since λ stays double.
+  - CPU settle time is no more than 1.1× the pre-G0 build's, on the same machine.
+  - The result becomes the new baseline.
+- **G1 (step 12): CPU parity against the G0 baseline,** measured with the ported `fv_parity`, once it has reproduced the old
+  tool's numbers on the G0 build.
+  - The G0 tests, plus `FvHostWardrobe.HairLeftStandingOutFallsWhenItGoesOn…` (`tests/test_fv_host.cpp:905`) and the vitest
+    `sceneFile` and `wornSurfaces` tests.
+  - SITB skirt and Kai Dress: 0 inside the body, stretch p99 within 0.01, hem within 0.3 cm.
+  - CPU settle time no more than 1.1× the G0 build's, on the same machine.
+  - The `scripts/dforce-compare.py` bars (`:229-272`): the drape follows by at least 0.1 cm, its size stays within 0.8-1.25, and
+    turned over it rises at least 0.5 cm.
+- **G2 (step 13b): the GPU against the CPU reference.**
+  - SITB in the A-pose: 0.11 cm mean / 1.1 cm max or better (`improvements.md:798`).
+  - Kai Dress standing: hem 16 ± 1 cm, top y 139 ± 1, 0 inside; SITB skirt p99 1.07 or less, 0 inside (`:653`).
+  - The hem-by-strength table within 1 cm (`:652`).
+  - The `dforce-compare.py` bars.
+  - Re-baselined in 13c when cloth's body changes.
+- **G3 (steps 13b and 13c): cost.**
+  - A dress settle takes no more than 0.78 s of GPU work (`:651`).
+  - **Wall time:** the Kai Dress drape is ready within 1.5 s at 30 fps (1.24 s today, `:651`).
+  - No app-thread wait over 2 ms, and no `submitAndWait` in physics code.
+  - No GPU frame over the budget plus 5 ms, a jump frame included.
+  - Live cloth costs 3 ms of GPU or less per dressed figure per frame (a target).
+  - Asleep: 0 dispatches.
+- **G4 (steps 13b-15): the driver's behaviour against the new backend.**
+  - The 400 ms debounce and dropping a stale generation (`ACancelledSettleEndsWithinAFrame`).
+  - The clip hold and gravity (`aSlowTurnAddsUpAndATurnDuringAClipWaitsForItsEnd`).
+  - The CPU fallback (`aSettleTheGpuCouldNotFinishGoesToTheCpu`), and the restore's fallback to Live on the CPU.
+  - The not-a-number and over-range stop (new: `Physics.aBadStepStopsTheIslandAndShowsNothing`).
+  - **`Dforce.*` bodies that change, each with its step and reason:**
+    - `aSettleOnTheGpuGoesInSlicesAndAnEditDropsItAtOnce` (13b): `settleSome`'s 50 ms slices become the in-frame budget. Restated
+      as "a settle goes in budgeted frames and an edit drops it at once".
+    - `aFrameTakesTheTimeItIsGivenAndGravityCanTurn`, `aLiveStepKeepsTheClockAtAnyFrameRate`,
+      `aTurnOnAFrameTooShortToStepIsStillTaken` (13c): restated for whole substeps with carry, when live cloth goes onto the
+      island clock.
+  - **Unchanged:** the tests that set Live (`liveModeDrapesThenStepsOnlyWhileSomethingMoves`,
+    `aLiveBoneMoveKeepsTheFiguresCentimetres`, `aLiveSimulationAtRestFallsTheNewWayWhenTheFigureIsTurned`), because Live CPU
+    stays. Also the tests that set Live GPU through the fake backend, apart from the clock tests above.
+- **G5 (step 15): retirement.**
+  - An unchanged wire surface: `dforce.*`, `wardrobe.cloth`, `dforce/<prop>`, the scene's `dforce`, `dforceMode` and
+    `worn[].cloth`, the `dforce:<mesh>` channels, and `features.dforceGpu`.
+  - No include of `dforce/solver.hpp` or `fv_dforce_gpu.hpp` remains.
+  - `dforce-compare.py` runs its modes against the new build.
+- **Not gates:** DAZ Studio parity (never measured) and the open defects (`improvements.md:537-544`), which are carried over as
+  known.
+
+The gates are numbers the user can't check by eye, so their runs are allowed without asking (`CLAUDE.md:20-22`). A run of more
+than a few minutes is offered first (`:23-24`).
 
 ## Costs, estimated
 
-| | Where | Estimate per figure |
-|---|---|---|
-| Ragdoll step, ~20 bodies, 60 Hz, 4 substeps | CPU, application thread | under 0.5 ms, 1-3% of an 18-35 ms frame |
-| Write-back and formulas | CPU | as a DAZ animation playing: measured when step 1 is |
-| Skin, refine, BLAS refit while moving | GPU | as a playing animation or a bone drag (about 9 ms with a heavy hair, `scene-memory-plan.md`) |
-| Soft body on a 5-10k vertex proxy | CPU, Jolt's threads | perhaps 1-3 ms: measured before step 6 commits to the CPU |
-| Displacement upload | GPU | the proxy's offsets each frame, a few hundred KB |
+**At run time:**
 
-The frame is GPU-bound, so CPU work runs beside it and shows only if it outgrows the GPU's share. Nothing here adds a frame of
-input lag. What costs most is that a moving figure never refines a still, so resting matters more than speed.
+| | Where | Estimate |
+|---|---|---|
+| Contact pass | app thread / pool | snapshot under 2 ms (pointers, matrices, a sparse subtraction), pool under 40 ms (targets); once per stop; nothing written when the result matches. Measured in step 1 against the collider's prepare and apply |
+| A contact write's knock-on | app thread / pool | one collider pass (18 ms today) and, with dForce on, one settle, each only when the dent changed |
+| A DAZ clip's write-back on a dressed G9 | app thread | never measured; step 2 measures it first. Its parts: a bone drag's `driver.run` 0.18 ms (`improvements.md:581`); a dial frame's host update 1.9 ms (`driver.run` 1.0 with its 0.5 ms flush) and vertex sync 0.8 ms, the body's whole cage going up (`:271-276`). 1-3 ms *est.* |
+| Ragdoll step, 20-26 bodies, h 1/600 s | app thread | 0.2-0.5 ms *est.* at 30 fps |
+| Gravity feed-forward | app thread | one pass over the bodies a frame, under 0.05 ms *est.* |
+| GPU while moving (skin, refine, refit) | GPU | about 9 ms with a heavy hair, measured (`scene-memory-plan.md:33`); the largest cost whatever the solver |
+| Flesh on the CPU, 10-15k particles at 1/480 s | priority lane + app thread | 1-4 ms a frame *est.*, plus the timeline interpolation (under 1 ms) and the screw re-skin on a fast turn (up to several ms); step 8 measures it, with a settle running |
+| CPU skin of the lobes (8 influences + DQ) | pool | 0.5-1 ms *est.*, once a frame |
+| Displacement upload from the CPU | bus | 302 KB a frame per body |
+| Moving contact's crossfade | app thread | about a dial step (2.7 ms) a frame for 8 frames, once per stop |
+| Live cloth, cluster solve | GPU | 1.5-3 ms a frame per dressed figure, a target to test (15-25 dispatches against 100-150 a substep, at today's 16-25 ms); 13a measures time, barrier phases and parity before the rest is built |
+| Settle inside the frame | GPU | 0.78 s of work or less, in up to 25 ms a frame while all else is still; drape within 1.5 s |
+| Bake on sleep (live cloth) | app thread | about a dial step (1.9 ms + 0.8 ms sync), once |
+| GPU memory | GPU | posed cage 302 KB and displacement 302 KB per body; model and state 5-15 MB per dressed figure *est.* |
+| Asleep | — | 0: no step, no write, no dispatch |
+
+**Difficulty** (what makes each step hard is in its heading above):
+
+| Step | Difficulty | What makes it so |
+|---|---|---|
+| 1 | Hard | the first core pieces, and passes that now poke one another |
+| 2 | Hardest | joint limits near the gimbal, gravity compensation, a physical layer under every pose input |
+| 3 | Moderate | two bodies sharing an overlap |
+| 4 | Easy | the clip already writes the targets |
+| 5 | Easy | two drive-sprung bodies |
+| 6 | Moderate | two figures in one solve |
+| 7 | Moderate | measured against the noise floor |
+| 8 | Hard | a new renderer stage; the CPU skin must match the GPU's exactly |
+| 9 | Moderate | a gather through the existing binding |
+| 10 | Moderate | the limb filter decides what may touch |
+| 11 | Hard | the moving and the still model must agree, so nothing pops at rest |
+| 12 | Hard | parity with chaotic drapes |
+| 13a | Moderate | measuring; the plan's turning point |
+| 13b | Hardest | GPU work inside the frame, with a history of lost devices |
+| 13c | Hardest | live cloth on a moving body, parity re-baselined |
+| 13d | Hard | self-collision on the GPU |
+| 13e | Moderate | only if needed |
+| 14 | Moderate | follow-the-leader as a core constraint kind, under the same tests |
+| 15 | Easy | deletions behind gates already passed |
+| 16 | Moderate | decoding the format, converting units and axes |
+
+**Critical paths.** Work goes in sequence, one item at a time, so these are dependency chains, not parallel tracks:
+- **To the first look:** step 1.
+- **To physics posing:** 1 → 2.
+- **To dForce retired:** 1 → 2 → 7 → 12 → 13a → 13b → 13c → 13d → 14 → 15. Step 13a is the decision point.
+- **Nothing new to see:** the longest such stretch is steps 7 and 12 together.
+
+## Tests
+- **gtest in `fv_figure`, no GPU:** `Physics.*`, `Contact.*`, `Ragdoll.*`, `Soft.*`, `VaM.*`, and `Dforce.*` against the new
+  backend.
+  - New files are added to `tests/CMakeLists.txt:57-88`, and `src/fv_host_physics.cpp` to the host list at `:196-206`.
+  - `NVSHADERS_DIR` reaches them through `fv_figure`'s PUBLIC include.
+- **`tests/figure/physics_rigs.hpp`:** a welded sphere, a U-mesh, an inline chain rig and a G8-style bend-twist pair. These
+  helpers are file-local today.
+- **The shared kernels** are tested as C++, so each GPU projection has a CPU reference.
+- **The CPU lobe skin** is tested against `tests/common/skin_reference.hpp`, the GPU skin's float reference.
+- **Determinism:**
+  - bit-for-bit steps at any thread count, on one machine;
+  - whole substeps with carry;
+  - merged islands independent of figure order.
+- **`FakeGpuBackend`** (`tests/test_retained_deform.cpp`, `test_retained_residency.cpp`):
+  - the displacement stage's order: skin, then add, then levels, out of place; and after the plain skin on an unrefined mesh;
+  - with an awake GPU island and a still pose: neither early return (`scene_residency.cpp:2751`, `:3044`) is taken. Once asleep,
+    they are;
+  - the order of the physics dispatches.
+- **Host tests** over `HostRig`:
+  - one `driver.run` per figure per frame;
+  - an asleep figure makes no `setMany`, no `setLocal` and no `SceneChanges`;
+  - a contact write pokes the collider and dForce once, and nothing loops;
+  - prop moves through every path poke contact;
+  - topics, the scene file (missing blocks), undo of leaving Physics.
+- **vitest** for each scene-file block.
+- **The frame loop** (sleep reaching the still, the cost of the physics phase, GPU parity) needs one real GPU run per step, read
+  off `[fv-time]`. It is timing and numbers, so it is allowed without asking.
+
+## Risks
+- **Euler-box limits near the gimbal.** The regularised band bounds the corrections, but within it the fold's clamp can still cut
+  a little. `aShoulderSweptThroughNinetyGivesSteadyChannels` and `aFormulaDrivenChannelKeepsItsBox` pin it.
+- **A formula's driven value changes after the write-back,** so the box uses last frame's driven. A large formula step could still
+  let the fold clamp cut a little.
+- **Gravity compensation depends on the masses.** A capsule fit that is off shifts the feed-forward, and a held pose drifts by α_j
+  times the error. The A-pose test at Hold 0.8 catches it.
+- **A ragdoll doesn't balance.** Physics mode holds the hip by default, and the motors hold the pose.
+- **The write-back's JCM cage flush grows with the number of figures in Physics.** If step 2 measures over about 5 ms of CPU for a
+  clip on a dressed G9, the body cage's sparse upload (`improvements.md:279-280`) comes first.
+- **The CPU skin must match the GPU's,** or the displacement shows a seam. A test against the GPU reference pins it.
+- **The hold on the formulas.** A queued command that reads formula results before the hold closes reads stale ones. Those calls
+  run the pending update at once, and the `driver.run` count test watches the cost.
+- **The pool is shared.** Frame physics takes the front of the queue, but helpers already busy on a settle's chunks finish those
+  first. Step 8 measures it.
+- **Cluster-solve parity.** A different solve order changes the effective stiffness and shifts hems. Crossing constraints keep
+  today's sweep count, 13a measures parity before the bulk is built, and G2 catches the rest.
+- **In-frame GPU work risks a device reset.** The repo has a history of these (a 530 ms jump frame today). The cost model sizes
+  the first frames, timestamps correct the rest, and the step is validated under the crash trail.
+- **A jittering fold keeps an island awake** (`improvements.md:542`). The forced sleep after `hold` caps it.
+- **Props are messy** (open, doubled or inner faces). The design's fallbacks stand: parity only on closed islands, and an
+  ambiguous vertex is left alone.
+- **BVHs are only refit while moving,** which traces slower. The bake through `syncVertices` rebuilds a far-moved BLAS before the
+  still.
+- **Colliders a frame late:**
+  - riding props read entity worlds (`FvHost::Impl::boneOffset`, `fv_host_props.cpp:276-287`), so they trail physics-moved bones
+    by a frame;
+  - animated glTF props move after `onUpdate` (`src/renderer_scene.cpp:366-384`), so as colliders they are a frame late.
+- **Shared `.h.slang` restricts the CPU code** to a Slang-compatible subset with no swizzles. A projection that can't be written
+  that way keeps a C++ twin with a parity test.
+- **Drapes are chaotic.** Bit-level changes can move folds by centimetres with correct code. G0 is set against the measured noise
+  floor, not a guess.
+- **Unverified facts need the user's library:** the limit figures, which axes are clamped, pectorals as the only soft-tissue
+  bones, G8's locked bend twist, and G9's formula-driven twist leaves.
+- **The scope is large.** Every step stands alone, so the work can stop after any of them.
+
+## Decisions taken
+Taken on 2026-11-04 at the recommended option, apart from 12. Each can be revisited.
+1. **Order:** contact dents first, then the ragdoll.
+2. **The physical pose** lives in a physical layer in PoseRig, with `Axis::value` as the target. Not: channels written directly
+   with the target kept apart, which would reroute five host inputs.
+3. **Physics-mode defaults:** the hip held, Hold 0.8 and gravity on, with gravity compensation, so the pose holds exactly and Hold
+   sets only how far a push moves a part.
+4. **A released pull** stays where it is, as one history step.
+5. **Joint limits:** the exact DAZ Euler box with true gradients, regularised in a small band at the gimbal. Not: fitted cones,
+   which the fold's clamp can then cut.
+6. **Jiggle at rest** decays to DAZ's shape, with nothing baked.
+7. **The frame's acceleration in gravity** (a figure carried by the gizmo jiggles) is off at first, for parity.
+8. **Live cloth** runs in Physics mode, and on a clip only when turned on. Settle behaves as today.
+9. **Names on the wire stay:** `dforce.*`, `dforce:<mesh>`, the scene fields and `features.dforceGpu`. They name DAZ's content,
+   not our solver.
+10. **Parity target:** today's dForce numbers, not DAZ Studio's.
+11. **Self-collision:** the CPU's vertex-face rule at retirement, and edge-edge contacts after.
+12. **Strand hair is on the core:** its follow-the-leader step becomes leader Distance rows, with no solver of its own (step 14).
+    The planning run recommended keeping strands' own solver as an exception; one system was asked for, so it isn't.
+13. **Flesh** runs on a subdivided body only until step 9, then at any subdivision through the plain-skin site.
+14. **Over the GPU budget,** the drape is held, and substeps are never cut.
+15. **Contact defaults:** on for figures added from now on; a scene file with no contact block opens with it off; the Shape tab is
+    its home.
+16. **If spike 13a fails,** today's per-colour kernels are ported onto the shared kernels and the unified model. That keeps one
+    solver, with two GPU schedules and the 0.78 s settle. Not: retiring GPU cloth, which would leave a CPU settle of about 11.5 s
+    on the Kai Dress.
+17. **Rigged DAZ props** are colliders only, with no dent and no ragdoll.
 
 ## Not doing, and why
+- **Jolt, PhysX or any third-party engine:** the user's choice.
+- **dForce kept beside the new solver:** one system was asked for. It is retired after G0-G5.
+- **Cloth or flesh pushing bones,** or two-way coupling between kinds: one-way coupling keeps one step simple, and cloth never did
+  it.
+- **Physics on its own thread:** it would add a frame of lag.
+- **A ragdoll on the GPU:** its result has to land in PoseRig, so it would need a readback and a frame of lag.
+- **Per-frame mesh results through the morph set:** every frame would re-upload whole cages.
+- **Float atomics in the solves:** results would stop being deterministic.
+- **Bit-equal steps across machines:** it would need our own transcendental functions and `_set_FMA3_enable(0)`, and nothing needs
+  it yet.
+- **Moving `Collider` and `Dforce` onto `StillPass` as a step of their own:** it is a refactor with nothing to see. They move when
+  next touched.
+- **Finite-element tissue:** the bulge control stands in for tissue depth.
+- **Soft props:** a cushion that gives needs morph channels on prop meshes, which props don't have (the contact design).
+- **VaM's soft-body settings, plugins and hair physics:** none of them carry over to Genesis 8/9.
 
-- **Running physics on its own thread:** it would add a frame of lag, and the ragdoll is cheap enough not to need it.
-- **VaM's own soft-body settings, assets, plugins and hair physics:** none of them carry over to Genesis 8/9.
-- **Cloth pushing the body:** dForce collides one way, and stays that way.
-- **A second renderer path for physics previews:** the path tracer with DLSS draws it, as everything else.
-
-## Testing
-
-- **gtest on a test rig:** a short chain with weights, written inline as the pose clip tests are. The box figure has too few bones.
-  - it holds its pose under gravity with motors and falls without them;
-  - limits hold;
-  - a pinned or pulled point reaches its target;
-  - it sleeps within a set time;
-  - entering and leaving Physics moves no bone past a tolerance;
-  - the same inputs give the same steps.
-- **Host tests:** the mode switch and the topic.
-- **Frame-loop behaviour** (sleep reaching the still, the cost per frame) needs a real GPU run, so each step measures its own costs
-  once.
+**Later, from the contact design, not in these steps:**
+- clothing that presses the body (a tight waistband denting the flesh), which needs ordering against the clothing collider;
+- the hand pushed out of jeans between body and collider;
+- Softie's extras (Normal/Away, noise), only if the look asks.
