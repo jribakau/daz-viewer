@@ -6,6 +6,7 @@
   import { app } from '../lib/state/app.svelte'
   import { native } from '../lib/state/native.svelte'
   import { TABS, selectTab, tabAvailable, tabCount } from '../lib/state/tabs.svelte'
+  import { poseUi } from '../lib/state/poseUi.svelte'
   import Icon from './ui/Icon.svelte'
   import SceneTree from './SceneTree.svelte'
   import MaterialPanel from './MaterialPanel.svelte'
@@ -28,16 +29,18 @@
   })
 
   // What a click in the viewport picks: in the Pose tab the nearest bone of a figure, with the
-  // rotate gizmo on it; in the Material and Wardrobe tabs the surface hit; elsewhere the prop hit,
-  // with the move, rotate or scale gizmo on it. Sent only when that choice changes: a command wakes
-  // RTX out of a settled refine even when the picture is the same.
-  let pickSent: 'bone' | 'mesh' | 'object' | null = null
+  // rotate gizmo on it, or with the Pull tool on a figure in Physics mode the part under the pointer
+  // to drag; in the Material and Wardrobe tabs the surface hit; elsewhere the prop hit, with the
+  // move, rotate or scale gizmo on it. Sent only when that choice changes: a command wakes RTX out
+  // of a settled refine even when the picture is the same.
+  const pulling = $derived(poseUi.pull && !!native.propTopic<{ on?: boolean }>('physics/')?.on)
+  let pickSent: 'bone' | 'pull' | 'mesh' | 'object' | null = null
   let pickGen = 0
   // Bumped when a send fails, so the effect runs again. Capped so a renderer that keeps refusing
   // does not retry forever.
   let pickAttempt = $state(0)
   $effect(() => {
-    const pick = app.tab === 'pose' ? 'bone' : app.tab === 'material' || app.tab === 'clothes' ? 'mesh' : 'object'
+    const pick = app.tab === 'pose' ? (pulling ? 'pull' : 'bone') : app.tab === 'material' || app.tab === 'clothes' ? 'mesh' : 'object'
     const base = native.base
     const attempt = pickAttempt
     if (!base) {

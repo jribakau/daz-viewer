@@ -929,6 +929,46 @@ Everything else stands as the user decided it:
 
 ### 2. Ragdoll: the Physics mode, the pull, rest. Hardest. Protocol 21. Depends on 1.
 
+*Built 2026-11-04, awaiting the user's look (renderer 51f2dad, 1f24594, 99f58de, d312d44). As built, it differs from the text
+below in these ways:*
+- *One rigid world per figure (`figure/physics/rigid/world.*`), not islands: no merging, no kinematic timeline, and no per-kind
+  predict. Islands come with two ragdolls (step 6).*
+- *Bodies are capsules only, fitted by principal axes to the cage vertices whose strongest bone is in the part (2-98% of their
+  extent, median radius). A part with too few of them gets a capsule along its bone, or across its child joints (the hip).
+  Each body has a mass floor of 1.5% of the figure and an inertia floor of a solid ball 3 cm across. No compounds. Twist
+  bones are parts only where a part hangs below them (G8); on G9 they go with their limb.*
+- *The solve: the joint anchors, the drives and the hip's pin are solved exactly over the body's tree (Baraff 1996, a sparse
+  factorisation leaves first); loops, the pull's force-limited pin and the Euler limits are swept after. Gauss-Seidel alone left
+  0.077° of sag after 4 sweeps.*
+- *The limits are inequalities along the rows of the inverse Euler-rate map, damped near the gimbal. Each axis is recomputed after
+  the one before it moved, which a stale angle got wrong.*
+- *Gravity feed-forward goes through each drive's spring (and the hip's pin) as an offset of its rest, not as an external torque:
+  the torque's linearisation left 0.009°. The drives are damped in the solve (Macklin 2016's damped XPBD), critically for the
+  load they carry.*
+- *Hold 0 is limp: no drive and no feed-forward, so the figure hangs from the hip. Above 0 the pose holds exactly, and Hold only
+  sets how far a push bends it.*
+- *The hip is held hard, not by a soft pin: a soft hip let the whole body sway on it, and only the hip's own damping, a few
+  kilograms of the body's fifty, reached that sway. A pull bends the spine and the limbs instead. Let it fall frees it.*
+- *The Pull is a CPU ray against the capsules, not `pickAt`: there's no 1-2 frame wait, and clothing and hair don't get in its way. The pin's
+  force limit is 3 × the figure's weight. The release sets the bodies down at rest (at Hold 0.05 the swing carried on about 50°
+  otherwise), sets the channels to the pose reached, and records "Pull <figure>" (ops `pose.set` then `physics.restore`), not a
+  `physics.pull` command.*
+- *In the app, the Pull is a "Drag pulls" switch in the Physics section, on by default. In Physics mode a drag on the body pulls
+  it, and a drag off it orbits. Off, a click picks a bone for the rotate rings as before.*
+- *The gizmo has no path of its own in Physics mode: it sets the channels from the shown pose plus its drag, as in Skeletal mode.
+  At rest the shown pose is the target, so the two agree.*
+- *Not built: `FigureDriver::Hold`, `driven()` (dForce and contact see a moving ragdoll as they see a dragged slider, and run
+  once it sleeps), the gizmo's delta path, and the step's "measure first" (a clip's write-back on a dressed G9).*
+- *Tests: an inline skeleton named and shaped as Genesis 9 (`tests/figure/test_ragdoll.cpp`), not a real figure. Built:
+  `Ragdoll.aGenesisSkeletonGivesItsParts`, `enteringPhysicsMovesNoBone`, `aLowHoldStillHoldsThePoseAndZeroIsLimp`,
+  `aPulledHandReachesItsTargetAndTheElbowKeepsItsLimits`, `aReleasedPullDoesNotDrift`, `aKneeNeverBendsPastItsLimit`,
+  `letFallItLiesOnTheGroundAndSleeps`, `itSleepsOnceStillAndThenWritesNothing` (a target change rests in about 4 s),
+  `leavingKeepsThePoseInTheChannels`, `thePhysicalLayerRoundTrips`; `Physics.aFrameTakesWholeSubstepsAndCarriesTheRest`,
+  `sameInputsSameSteps`, `aFallKeepsRealTime`, `aDriveWithGravityFedForwardHoldsAnArmLevel`, `aLimitStopsAFallingArm`,
+  `aCapsuleRestsOnTheGroundAndSleeps`, `aCapsuleRestsOnABoxProp`, `capsulesPartAndAnOverlapTheyCameInWithIsKept`,
+  `eulerNearTakesTheBranchNearest`; `FvHost.physicsModeIsAStepAndTheSceneFileKeepsIt`, `aPullTurnsTheHeadAndIsOneStep`,
+  `leavingPhysicsKeepsTheReachedPose`. The rest of the list below is not written.*
+
 **Measure first:** a DAZ clip on a dressed G9, reading `[fv-time]` for `pose.setMany`, `driver.run`, `morph.flush` and
 `applyMesh`.
 - This sets the Physics-mode write-back budget and fills the gap at `improvements.md:580`.

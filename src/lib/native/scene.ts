@@ -5,7 +5,7 @@
 
 import { app } from '../state/app.svelte'
 import { native } from '../state/native.svelte'
-import { SCENE_VERSION, sceneSubdivision, type SceneContact, type SceneFigure, type SceneFile, type SceneMaterial, type SceneProp } from '../scene/sceneFile'
+import { SCENE_VERSION, sceneSubdivision, type SceneContact, type SceneFigure, type ScenePhysics, type SceneFile, type SceneMaterial, type SceneProp } from '../scene/sceneFile'
 import type { CameraLens, PropInfo, Vec3 } from './props'
 
 interface HostState {
@@ -27,6 +27,7 @@ interface HostState {
   shaders?: Record<string, { rel: string; options: string[] }>
   collision?: boolean
   contact?: SceneContact
+  physics?: ScenePhysics
   dforce?: boolean
   dforceMode?: 'settle' | 'live' | 'gpu'
 }
@@ -54,6 +55,7 @@ const restoreArgs = (id: string, f: SceneFigure) => ({
   materials: hostMaterials(f.materials),
   ...(f.collision !== undefined ? { collision: f.collision } : {}),
   ...(f.contact !== undefined ? { contact: f.contact } : {}),
+  ...(f.physics !== undefined ? { physics: f.physics } : {}),
   ...(f.dforce !== undefined ? { dforce: f.dforce } : {}),
   ...(f.dforceMode !== undefined ? { dforceMode: f.dforceMode } : {}),
 })
@@ -103,6 +105,7 @@ export async function recordProp(p: PropInfo): Promise<SceneProp> {
         ...(host.shaders !== undefined ? { shaders: host.shaders } : {}),
         ...(host.collision !== undefined ? { collision: host.collision } : {}),
         ...(host.contact !== undefined ? { contact: host.contact } : {}),
+        ...(host.physics !== undefined ? { physics: host.physics } : {}),
         ...(host.dforce !== undefined ? { dforce: host.dforce } : {}),
         ...(host.dforceMode !== undefined ? { dforceMode: host.dforceMode } : {}),
       }

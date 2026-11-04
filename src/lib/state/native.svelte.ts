@@ -137,7 +137,10 @@ class NativeClient {
     progress: (done, max) => (this.rtxSamples = { done, max }),
     cooking: (left) => (this.rtxTextures = { left, total: Math.max(left, this.rtxTextures?.total ?? 0) }),
     rtx: () => this.drawing,
-    playing: () => !!(this.topics.get('animation') as { playing?: boolean } | undefined)?.playing,
+    // a clip playing, or a ragdoll still moving (Physics mode, protocol 21)
+    playing: () =>
+      !!(this.topics.get('animation') as { playing?: boolean } | undefined)?.playing ||
+      this.props.some((p) => p.kind === 'figure' && !!(this.topics.get('physics/' + p.id) as { awake?: boolean } | undefined)?.awake),
     settings: () => app.settings,
   })
 
@@ -245,7 +248,7 @@ class NativeClient {
   }
 
   /** A topic of a prop ("pose/p:3"): of `id`, or of the figure the panels are for. */
-  propTopic<T>(prefix: 'pose/' | 'morphs/' | 'wardrobe/' | 'dforce/' | 'contact/' | 'materials/' | 'nodes/', id: string | null = this.figure): T | null {
+  propTopic<T>(prefix: 'pose/' | 'morphs/' | 'wardrobe/' | 'dforce/' | 'contact/' | 'physics/' | 'materials/' | 'nodes/', id: string | null = this.figure): T | null {
     return id ? ((this.topics.get(prefix + id) as T | undefined) ?? null) : null
   }
 

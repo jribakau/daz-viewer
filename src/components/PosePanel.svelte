@@ -15,6 +15,8 @@
   import { poseUi } from '../lib/state/poseUi.svelte'
   import { mirrorPose } from '../lib/poseMirror'
   import Icon from './ui/Icon.svelte'
+  import Section from './ui/Section.svelte'
+  import Switch from './ui/Switch.svelte'
 
   interface Axis {
     label: string
@@ -136,6 +138,26 @@
     if (pose) native.cmd('pose.eyes', { figure: pose.figure }).catch((e) => app.notify(String(e), 'error'))
   }
 
+  // Physics mode (renderer protocol 21): the figure is a ragdoll whose motors hold the pose these
+  // channels set, and a drag in the viewport pulls a part of it; leaving keeps the pose it reached
+  interface PhysicsTopic {
+    available: boolean
+    on: boolean
+    awake: boolean
+    pulling: boolean
+    strength: number
+    gravity: boolean
+    letFall: boolean
+  }
+  const physics = $derived(pose ? native.propTopic<PhysicsTopic>('physics/', pose.figure) : null)
+  const physicsFail = (e: unknown) => app.notify(`Could not change Physics mode: ${(e as Error).message ?? e}`, 'error', 8000)
+  function physicsSet(args: Record<string, unknown>) {
+    if (pose) native.cmd('physics.set', { prop: pose.figure, ...args }).catch(physicsFail)
+  }
+  // Hold's drag: the newest value, at most once a frame
+  const holdBatch = frameBatch<number>((latest) => (pose ? native.cmd('physics.set', { prop: pose.figure, ...Object.fromEntries(latest) }).catch(physicsFail) : undefined))
+  $effect(() => () => holdBatch.flush())
+
   function axisLabel(a: Axis): string {
     // a rotation is in degrees; the unit goes on the label, the number column has no room for it
     if (a.kind === 'rotation') return `${a.label} (°)`
@@ -176,8 +198,23 @@
       </div>
     </div>
     <button class="eyes" onclick={eyesOnCamera} disabled={!pose.eyes} title="Rotate the eyes so they look at the camera"><Icon name="eye" size={14} />Eyes on camera</button>
-    <p class="muted hint">Click the body to pick a bone, drag the rings to rotate</p>
+    <p class="muted hint">{physics?.on && poseUi.pull ? 'Drag the body to pull it; the sliders set the pose its muscles hold' : 'Click the body to pick a bone, drag the rings to rotate'}</p>
   </div>
+  {#if physics?.available}
+    <div class="physics">
+      <Section
+        title={physics.on && physics.pulling ? 'Physics · pulling' : 'Physics'}
+        id="pose.physics"
+        tip="Physics mode: the figure is a ragdoll. Its muscles hold the pose the sliders set, gravity pulls it, and it can't bend past its joint limits. Off, it keeps the pose it reached"
+        toggle={{ checked: physics.on, onchange: (on) => physicsSet({ on }), title: 'Physics mode' }}
+      >
+        <Switch label="Drag pulls" title="A drag on the body in the viewport pulls the part under the pointer, and it stays where you let go. Off, a click picks a bone for the rotate rings" checked={poseUi.pull} onchange={(on) => (poseUi.pull = on)} />
+        <Slider label="Hold" title="How hard the muscles hold the pose: 0 is limp, and the body hangs from the hip; 1 is rigid. Above 0 the pose holds against gravity, and Hold sets how far a pull bends it" value={physics.strength} min={0} max={1} step={0.05} reset={0.8} oninput={(v) => holdBatch.push('strength', v)} />
+        <Switch label="Gravity" title="Gravity pulls the body down; the muscles still hold the pose" checked={physics.gravity} onchange={(gravity) => physicsSet({ gravity })} />
+        <Switch label="Let it fall" title="Lets go of the hip, so the whole body falls to the ground and lies there" checked={physics.letFall} onchange={(letFall) => physicsSet({ letFall })} />
+      </Section>
+    </div>
+  {/if}
   <div bind:this={list}>
     {#each groups as [group, bones] (group)}
       <details class="section" open={isOpen(group)} ontoggle={(e) => {
@@ -326,5 +363,9 @@
   .eyes {
     width: 100%;
     margin-top: 6px;
+  }
+
+  .physics {
+    border-bottom: 1px solid var(--line);
   }
 </style>

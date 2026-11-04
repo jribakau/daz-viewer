@@ -16,6 +16,27 @@ describe('the Open step', () => {
   })
 })
 
+describe('a figure’s Physics mode in a scene file', () => {
+  const file = (physics: unknown) =>
+    JSON.stringify({ app: 'Figure Viewer', version: SCENE_VERSION, props: [{ id: 'p:1', kind: 'figure', source: { rel: 'People/A.duf' }, figure: { physics } }] })
+  const read = (physics: unknown) => parseScene(file(physics)).props[0].figure?.physics
+  it('is kept as saved', () => {
+    const saved = { on: true, strength: 0.6, gravity: true, letFall: false, physical: { 'lForearmBend/rotation/z': 12.5 } }
+    expect(read(saved)).toEqual(saved)
+  })
+  it('without its switch is dropped, so the figure opens in Skeletal mode', () => {
+    for (const p of [undefined, null, true, { strength: 0.5 }, { on: 1 }]) expect(read(p)).toBeUndefined()
+  })
+  it('loses what it can’t read, and keeps the rest', () => {
+    expect(read({ on: true, strength: 'firm', gravity: 'yes', letFall: true, physical: { 'head/rotation/x': 3, 'head/rotation/y': 'a lot', 'head/rotation/z': null } })).toEqual({
+      on: true,
+      letFall: true,
+      physical: { 'head/rotation/x': 3 },
+    })
+    expect(read({ on: false, physical: [1, 2] })).toEqual({ on: false })
+  })
+})
+
 describe('a figure’s body contact in a scene file', () => {
   const file = (contact: unknown) =>
     JSON.stringify({ app: 'Figure Viewer', version: SCENE_VERSION, props: [{ id: 'p:1', kind: 'figure', source: { rel: 'People/A.duf' }, figure: { contact } }] })

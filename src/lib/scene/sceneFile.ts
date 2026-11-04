@@ -57,6 +57,8 @@ export interface SceneFigure {
   collision?: boolean
   /** The body's contact dents (renderer protocol 20); absent, as in a file from before them, opens with them off. */
   contact?: SceneContact
+  /** Physics mode (renderer protocol 21); absent, as in a file from before it, opens in Skeletal mode. */
+  physics?: ScenePhysics
   /** Whether dForce drapes the dynamic garments; absent leaves the renderer's default. */
   dforce?: boolean
   /** How: one settle once the pose stops changing, a step every frame, or that on the GPU; absent leaves the renderer's default. */
@@ -69,6 +71,15 @@ export interface SceneContact {
   softness: number
   bulge: number
   reach: number
+}
+
+/** Physics mode: the figure is a ragdoll whose motors hold its pose with `strength` (0 limp, 1 rigid); `physical` is where its parts were, by channel ("lShldrBend/rotation/z"). */
+export interface ScenePhysics {
+  on: boolean
+  strength?: number
+  gravity?: boolean
+  letFall?: boolean
+  physical?: Record<string, number>
 }
 
 export interface SceneProp {
@@ -168,6 +179,15 @@ export function parseScene(text: string): SceneFile {
       // contact: a block without its switch is dropped (and opens off); a hand-edited number goes to the renderer's
       if (!isObj(f.contact) || typeof f.contact.on !== 'boolean') delete f.contact
       else for (const key of ['softness', 'bulge', 'reach'] as const) if (typeof f.contact[key] !== 'number' || !Number.isFinite(f.contact[key])) delete (f.contact as Partial<SceneContact>)[key]
+      // physics: the same; where the parts were keeps only numbers
+      if (!isObj(f.physics) || typeof f.physics.on !== 'boolean') delete f.physics
+      else {
+        const ph = f.physics as Partial<ScenePhysics>
+        if (typeof ph.strength !== 'number' || !Number.isFinite(ph.strength)) delete ph.strength
+        for (const key of ['gravity', 'letFall'] as const) if (typeof ph[key] !== 'boolean') delete ph[key]
+        if (isObj(ph.physical)) ph.physical = Object.fromEntries(Object.entries(ph.physical).filter(([, v]) => typeof v === 'number' && Number.isFinite(v)))
+        else delete ph.physical
+      }
       if (typeof f.dforce !== 'boolean') delete f.dforce
       // real-time cloth is paused: a scene saved in it settles
       if (f.dforceMode !== 'settle') delete f.dforceMode
