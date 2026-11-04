@@ -104,12 +104,24 @@ library on the development machine.
   lay in system memory's range. (5) The trail now takes addresses from the driver itself
   (`VK_EXT_device_address_binding_report`, on the RTX 4080): every object in every memory type,
   memory blocks and the driver's own included, named through the debug-name hook (renderer
-  9aececc). *Next:* if live, keep
-  the process under the budget (count what is retiring and staged as used, throttle decodes); if
-  destroyed, the reference refactor (slots, TLAS rows and draw rows hold counted references, destroy
-  is the last release; one replace operation for lower, raise, move and bring back). Left: a
-  build-scratch failure destroys a settled mesh's new BVH with the old one already retired, so it
-  draws nothing until built again (masked, no fault).
+  9aececc). The user then said the last crashes all came after maximizing the window. *Found* (11-04):
+  the harness reproduced it with the user's settings (original textures, `dlssRrQuality` 1, 8192,
+  Subdivision 2; start at 1200×856, maximize and restore every 15 s; scratchpad repro3.py): a lost
+  device after the fifth cycle, frame 2482's path trace reading inside the image a texture move had
+  made for frame 2483 ("made in frame 2483, there still"). A texture move rewrote its descriptor in
+  place, and a descriptor write is not ordered with the GPU's work: the frame still tracing sampled
+  the new image before the driver had mapped it for that frame (UPDATE_UNUSED_WHILE_PENDING allows
+  writing only what no pending frame uses). So the image was too new, not too old, which is why no
+  journal found it among the destroyed. A maximize sets it off because the frame grows past memory
+  and the residency layer moves dozens of textures at once. *Fixed* (renderer f8d28a9): a texture
+  whose image changes takes a fresh slot (`Residency::moveSlots`), its materials' rows follow in the
+  sync's ordered upload, the old slot shows the old image until its retire; the fake records a slot
+  in use written again outside a retire as an error (14 residency tests tripped it before). The
+  environment's descriptor writes already wait for the device for the same reason. Also seen on the
+  harness: with original textures, raising textures back after a burst of lowering decodes eight
+  full JPEGs a sync on the render thread, 6-12 s a frame (not the slots: the run before the fix
+  plateaued instead of oscillating). Left: a build-scratch failure destroys a settled mesh's new
+  BVH with the old one already retired, so it draws nothing until built again (masked, no fault).
 
 - **`FvMaterialsBake.ADragMakesTheFirstAndTheLastNotEveryStep` is flaky** — seen once, 2026-10-31,
   in a full run (2 cooks where it expects 3). It passed 8 of 8 alone and in the full rerun. The test
