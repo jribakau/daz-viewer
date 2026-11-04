@@ -245,7 +245,7 @@ class NativeClient {
   }
 
   /** A topic of a prop ("pose/p:3"): of `id`, or of the figure the panels are for. */
-  propTopic<T>(prefix: 'pose/' | 'morphs/' | 'wardrobe/' | 'dforce/' | 'materials/' | 'nodes/', id: string | null = this.figure): T | null {
+  propTopic<T>(prefix: 'pose/' | 'morphs/' | 'wardrobe/' | 'dforce/' | 'contact/' | 'materials/' | 'nodes/', id: string | null = this.figure): T | null {
     return id ? ((this.topics.get(prefix + id) as T | undefined) ?? null) : null
   }
 

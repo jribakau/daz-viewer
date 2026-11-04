@@ -5,7 +5,7 @@
 
 import { app } from '../state/app.svelte'
 import { native } from '../state/native.svelte'
-import { SCENE_VERSION, sceneSubdivision, type SceneFigure, type SceneFile, type SceneMaterial, type SceneProp } from '../scene/sceneFile'
+import { SCENE_VERSION, sceneSubdivision, type SceneContact, type SceneFigure, type SceneFile, type SceneMaterial, type SceneProp } from '../scene/sceneFile'
 import type { CameraLens, PropInfo, Vec3 } from './props'
 
 interface HostState {
@@ -26,6 +26,7 @@ interface HostState {
   /** The shader presets chosen for surfaces, by material name; absent when none are. */
   shaders?: Record<string, { rel: string; options: string[] }>
   collision?: boolean
+  contact?: SceneContact
   dforce?: boolean
   dforceMode?: 'settle' | 'live' | 'gpu'
 }
@@ -52,6 +53,7 @@ const restoreArgs = (id: string, f: SceneFigure) => ({
   ...(f.shaders !== undefined ? { shaders: f.shaders } : {}),
   materials: hostMaterials(f.materials),
   ...(f.collision !== undefined ? { collision: f.collision } : {}),
+  ...(f.contact !== undefined ? { contact: f.contact } : {}),
   ...(f.dforce !== undefined ? { dforce: f.dforce } : {}),
   ...(f.dforceMode !== undefined ? { dforceMode: f.dforceMode } : {}),
 })
@@ -100,6 +102,7 @@ export async function recordProp(p: PropInfo): Promise<SceneProp> {
         ...(host.tattoos !== undefined ? { tattoos: host.tattoos } : {}),
         ...(host.shaders !== undefined ? { shaders: host.shaders } : {}),
         ...(host.collision !== undefined ? { collision: host.collision } : {}),
+        ...(host.contact !== undefined ? { contact: host.contact } : {}),
         ...(host.dforce !== undefined ? { dforce: host.dforce } : {}),
         ...(host.dforceMode !== undefined ? { dforceMode: host.dforceMode } : {}),
       }

@@ -55,10 +55,20 @@ export interface SceneFigure {
   shaders?: Record<string, { rel: string; options: string[] }>
   /** Whether worn items are pushed out of the posed body; absent leaves the renderer's default (on). */
   collision?: boolean
+  /** The body's contact dents (renderer protocol 20); absent, as in a file from before them, opens with them off. */
+  contact?: SceneContact
   /** Whether dForce drapes the dynamic garments; absent leaves the renderer's default. */
   dforce?: boolean
   /** How: one settle once the pose stops changing, a step every frame, or that on the GPU; absent leaves the renderer's default. */
   dforceMode?: 'settle' | 'live' | 'gpu'
+}
+
+/** Body contact: the body dents where a prop presses into it, and bulges around the dent by `bulge` of the volume pushed in, at least `reach` cm along the skin. */
+export interface SceneContact {
+  on: boolean
+  softness: number
+  bulge: number
+  reach: number
 }
 
 export interface SceneProp {
@@ -155,6 +165,9 @@ export function parseScene(text: string): SceneFile {
       else delete f.tattoos
       if (!isObj(f.shaders)) delete f.shaders
       if (typeof f.collision !== 'boolean') delete f.collision
+      // contact: a block without its switch is dropped (and opens off); a hand-edited number goes to the renderer's
+      if (!isObj(f.contact) || typeof f.contact.on !== 'boolean') delete f.contact
+      else for (const key of ['softness', 'bulge', 'reach'] as const) if (typeof f.contact[key] !== 'number' || !Number.isFinite(f.contact[key])) delete (f.contact as Partial<SceneContact>)[key]
       if (typeof f.dforce !== 'boolean') delete f.dforce
       // real-time cloth is paused: a scene saved in it settles
       if (f.dforceMode !== 'settle') delete f.dforceMode

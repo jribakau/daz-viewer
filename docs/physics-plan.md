@@ -803,6 +803,19 @@ difficulty, by what can go wrong rather than by time:
 
 ### 1. Body contact against props, still poses. Hard. Protocol 20.
 
+*Built 2026-11-04, awaiting the user's look. As built, it differs from the text below in these ways:*
+- *The shared `.h.slang` projections and the PUBLIC `NVSHADERS_DIR` wait for step 8, the first GPU kernel. Moving the closest-point
+  search into float Slang now would change bindings and the bind cache for no GPU consumer yet.*
+- *Skin goes back into the body along its own normal (Softie's ray), the closest point only where that ray meets nothing within the
+  depth. Near a prop's edge the closest point is its side, which pushed skin out sideways instead of back.*
+- *Contact is built for a person: a figure from the library's `People/`, or one whose bones name a Genesis. The test figure has
+  no Genesis bones.*
+- *The Contact section sits at the top of the Shape tab, folded with its switch in the heading: the foot of a list of a few
+  thousand dials isn't reachable.*
+- *Not measured: the collider's `prepare` and `apply` split. Contact's own app-thread steps log over 2 ms (`contact: prepare`,
+  `contact: write`); the inverse skin runs on the pool.*
+
+
 **Measure first.** Time the collider's `prepare` and `apply` separately (`fv::timing::Accum`), to learn where its 18 ms goes
 before choosing what moves to the pool.
 
