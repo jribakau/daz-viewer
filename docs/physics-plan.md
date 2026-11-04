@@ -773,7 +773,7 @@ The numbers below are planned in step order; a step that ships out of order take
 | Secondary bones | 5, 23 | `physics.secondary {prop, on?, bounce?, damping?, gesture?}` | `secondary` | `physics.secondary` | Shape tab, Soft body section |
 | Pins | 6, 24 | `physics.pin {prop, bone, on, position?, rotation?}` | `pins` | `physics.pins` | viewport tool, Pose tab |
 | Flesh | 8, 25 | `physics.soft {prop, on, lobes?, bounce?, damping?, gesture?}` | `soft` | `physics.soft` | Shape tab, Soft body section |
-| Self-contact | 10, 26 | `figure.contact {self?}` | `contact/` `self` | `contact.self` | Contact section |
+| Self-contact | 10, 29 | `figure.contact {self?}` | `contact/` `self` | `contact.self` | Contact section |
 | Live cloth | 13c, 27 | `dforce.live {prop, onClip}` | `dforce/<prop>` `live` | `dforceLive`; `dforceMode` "live" kept again | Wardrobe tab |
 | VaM | 16, 28 | `load {as: "vam", path, person?, clip?, scene?}` | `animation` (the clip's `vam`) | not yet | Anim tab |
 | Cloth | — | `dforce.*`, `wardrobe.cloth`, unchanged | `dforce/<prop>` | as today | Wardrobe tab |
@@ -1344,7 +1344,32 @@ below in these ways:*
 - **Tests:** `aBoundTopMovesWithTheChest`, `anUnboundItemStays`,
   `RetainedDeform.anUnrefinedGarmentTakesItsDisplacementAfterThePlainSkin`.
 
-### 10. Self-contact, still. Moderate. Protocol 26. Depends on 3.
+### 10. Self-contact, still. Moderate. Protocol 29. Depends on 3.
+
+*Built 2026-11-04, awaiting the user's look. As built, it differs from the text below in these ways:*
+- *No list of limb pairs: any two parts may press on each other, and the distance along the skin decides. The parts are 14
+  (`physics::part`): the torso (with the collar, the pectorals and every bone of no limb), the head (with the neck and the face's
+  bones), and on each side the upper arm, forearm, hand, thigh, shin and foot. A vertex's part is its strongest bone's, and a
+  bone's its own or its nearest ancestor's (`physics::bodyParts`, `partOfBone`). `limbFilter` is not used: its arm is one limb
+  from collar to forearm.*
+- *The joint rule: each vertex has its distance along the unposed skin to the edge of its part, up to 5 cm (`kApart`). For two
+  vertices of different parts, the two distances add up to no more than the way between them along the skin. A vertex meets a
+  triangle only if every vertex of it is of another part and each one's distance added to its own reaches 5 cm. Measured on the
+  unposed body, since a bent joint squeezes or stretches its own skin.*
+- *Inside is behind the closest such face within 3 cm and within about 37° of its normal (the skin it may not meet leaves an edge
+  it would otherwise be drawn to sideways), against the body as the pass starts. Each part's triangles are indexed apart, so a
+  vertex searches only the parts whose bounds it is in.*
+- *The midpoint is the overlap share of step 3 at a half: each side keeps half its depth from the round it first went in.*
+- *It runs in the same still pass as props and people, and a body with nothing near it now runs that pass too.*
+- *Measured (`fv_parity`, `cases/contact.json`): at rest nothing presses on Mirel (Genesis 9, 25,182 cage vertices) or
+  Genesis 8 Basic Female (16,556). The knees folded 150° press 374 and 218 vertices, moving them up to 2.2 and 2.5 cm, the
+  thigh and calf meeting between. The arms lowered 35° press the upper arms on the chest, up to 0.19 and 1.65 cm. The pass takes
+  14-23 ms on the pool with nothing pressed, 19-31 ms with, once per pose stop; posing the cage for it, 2-4 ms on the
+  owning thread.*
+- *The switch is `figure.contact`'s `self`, on by default; a scene file's contact block without it opens with it off.*
+- *Tests: `Contact.aKneelingThighMeetsTheCalfAtTheMidpoint` (a tube folded back on itself, 1 cm into itself),
+  `Contact.neighboursAtAJointDoNotCollide` (a tube bent 60°: its inner skin folds into itself within 2 cm of the joint),
+  `Contact.aBonesPartIsItsLimbsOrItsAncestors` (Genesis 8's and 9's names), `FvHost.contactSettingsSurviveTheSceneFileAndUndo`.*
 - **From the design's list,** its first later item: thigh on calf in a kneel, arm against the torso, breast on the arm.
 - **How:**
   - a vertex collides only with limbs it can't reach along the surface (`meshLimbs`/`limbFilter`, `fit/regions.hpp:42-45`), from a

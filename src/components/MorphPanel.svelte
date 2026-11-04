@@ -6,6 +6,7 @@
   import { native } from '../lib/state/native.svelte'
   import { gridWindow } from './virtualGrid'
   import Slider from './Slider.svelte'
+  import Switch from './ui/Switch.svelte'
   import PanelTarget from './PanelTarget.svelte'
   import { frameBatch } from '../lib/frameBatch'
   import Icon from './ui/Icon.svelte'
@@ -199,9 +200,11 @@
 
   // body contact (renderer protocol 20): the body dents where a prop or another person presses into
   // it, and bulges around the dent by a share of the volume pushed in; two people split the overlap
-  // by their softness. Held at weight 0 while what it meets moves (another figure's ragdoll).
+  // by their softness. Held at weight 0 while what it meets moves (another figure's ragdoll). `self`
+  // (protocol 29): its own parts press on one another too, a kneel's calf on its thigh.
   interface ContactTopic {
     enabled: boolean
+    self?: boolean
     busy: boolean
     held?: boolean
     patches: number
@@ -351,9 +354,17 @@
           title={!contact.enabled ? 'Body contact' : contact.held ? 'Body contact · paused' : contact.busy ? 'Body contact · fitting…' : 'Body contact'}
           id="shape.contact"
           closed
-          tip="The body dents where a prop or another person presses into it, and the flesh around bulges by the volume pushed in. Once the pose stops; paused while an animation plays or another figure moves by physics"
+          tip="The body dents where a prop, another person or its own limbs press into it, and the flesh around bulges by the volume pushed in. Once the pose stops; paused while an animation plays or another figure moves by physics"
           toggle={{ checked: contact.enabled, onchange: (on) => native.cmd('figure.contact', { prop: figure, on }).catch(contactFail), title: 'Body contact' }}
         >
+          {#if contact.self !== undefined}
+            <Switch
+              label="Self-contact"
+              title="Its own parts press on one another as a prop does: a kneel's calf on its thigh, an arm on the chest. Each gives way by half. The skin either side of a bent joint is left to the joint"
+              checked={contact.self}
+              onchange={(self) => native.cmd('figure.contact', { prop: figure, self }).catch(contactFail)}
+            />
+          {/if}
           <Slider label="Bulge" title="How much of the volume a dent pushes in comes back around it: 0 is a dimple only, 1 keeps the body's volume" value={contact.bulge} min={0} max={1} step={0.05} reset={0.7} oninput={(v) => contactBatch.push('bulge', v)} />
           <Slider label="Softness" title="How much of an overlap with another person this body gives way: half each against someone as soft, all of it at 1 against 0. Against a prop it always gives way" value={contact.softness} min={0} max={1} step={0.05} reset={0.5} oninput={(v) => contactBatch.push('softness', v)} />
           <Slider label="Reach" title="How far along the skin the bulge spreads at least; a deep dent spreads three times its depth" value={contact.reach} min={1} max={10} step={0.5} unit=" cm" reset={3} oninput={(v) => contactBatch.push('reach', v)} />

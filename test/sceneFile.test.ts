@@ -86,6 +86,10 @@ describe('a figure’s body contact in a scene file', () => {
   it('loses a hand-edited number it can’t read, and keeps the rest', () => {
     expect(read({ on: false, bulge: 'lots', reach: 4 })).toEqual({ on: false, reach: 4 })
   })
+  it('keeps self-contact’s switch, and drops one it can’t read', () => {
+    expect(read({ on: true, self: false, bulge: 0.3 })).toEqual({ on: true, self: false, bulge: 0.3 })
+    expect(read({ on: true, self: 'yes' })).toEqual({ on: true })
+  })
 })
 
 describe('a figure’s animation in a scene file', () => {

@@ -71,9 +71,10 @@ export interface SceneFigure {
   dforceMode?: 'settle' | 'live' | 'gpu'
 }
 
-/** Body contact: the body dents where a prop presses into it, and bulges around the dent by `bulge` of the volume pushed in, at least `reach` cm along the skin. */
+/** Body contact: the body dents where a prop presses into it, and bulges around the dent by `bulge` of the volume pushed in, at least `reach` cm along the skin. `self` (protocol 29): its own parts press on one another too; absent, as in a file from before it, they don't. */
 export interface SceneContact {
   on: boolean
+  self?: boolean
   softness: number
   bulge: number
   reach: number
@@ -214,7 +215,10 @@ export function parseScene(text: string): SceneFile {
       if (typeof f.collision !== 'boolean') delete f.collision
       // contact: a block without its switch is dropped (and opens off); a hand-edited number goes to the renderer's
       if (!isObj(f.contact) || typeof f.contact.on !== 'boolean') delete f.contact
-      else for (const key of ['softness', 'bulge', 'reach'] as const) if (typeof f.contact[key] !== 'number' || !Number.isFinite(f.contact[key])) delete (f.contact as Partial<SceneContact>)[key]
+      else {
+        for (const key of ['softness', 'bulge', 'reach'] as const) if (typeof f.contact[key] !== 'number' || !Number.isFinite(f.contact[key])) delete (f.contact as Partial<SceneContact>)[key]
+        if (typeof f.contact.self !== 'boolean') delete f.contact.self
+      }
       // physics: the same; where the parts were keeps only numbers
       if (!isObj(f.physics) || typeof f.physics.on !== 'boolean') delete f.physics
       else {
