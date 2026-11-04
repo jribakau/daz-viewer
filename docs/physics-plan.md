@@ -1061,6 +1061,27 @@ below in these ways:*
 - Back to Skeletal: the pose stays. Undo: Physics again, in the same pose.
 
 ### 3. Contact between figures, and DAZ props as colliders. Moderate. Depends on 1. No wire change.
+
+*Built 2026-11-04, awaiting the user's look. As built, it differs from the text below in these ways:*
+- *Another person is met by their body mesh alone, posed without their own dent (`posedCages`'s `without`), and made again only
+  when their pose or shape changes. Their own dent changes nothing they are met by, so the two passes don't chase each other.*
+- *The share is `overlapShare`: this body's softness over the two, half each when both are 0, all of it when the other's
+  contact is off. The pass now holds a share through its rounds after smoothing (`keep`, how deep a vertex may stay, set where
+  it starts). Step 1's code took the share of what was left each round, so a body crept toward giving the whole overlap.*
+- *Pokes see a person by their bones grown by 25 cm (`boneBounds`), not their posed cage, so a drag doesn't pose a cage every
+  frame. A figure's own changes don't poke it through `pokeContacts`. Changing Softness or the switch pokes the people it touches,
+  whose share it changes.*
+- *"Driven" is another figure's awake ragdoll, besides a clip (scene-wide, as before). Another figure dragged by a slider or the
+  gizmo isn't: its dent waits for the pause, as a prop's does. The contact topic gains `held` (an added field, no protocol
+  change), and the Shape tab's section says "paused" while it's held.*
+- *The ragdoll doesn't meet other bodies yet (`contactColliders(f, false)`): that's step 6's two ragdolls.*
+- *Tests: `Contact.twoBodiesSplitTheOverlapBySoftness`; `FvHost.twoPeoplePressedTogetherDentEachOtherAndRest` (both dent, then
+  100 frames with neither busy, which covers `aSecondPassWritesNothing` and `aWriteOnOneFigureDoesNotPokeTheOther`; softness 1
+  against 0 leaves the firm one undented), `anotherFiguresPoseChangePokesContact`,
+  `aDentFromAnotherFiguresRagdollIsHeldWhileItMoves`. The host tests' bodies are two 12-vertex Box Figures turned 45 degrees, corner
+  into corner.*
+- *Not measured: a pass against another Genesis 9 body (their cage posed on the app thread as the pass starts, and indexed on the
+  pool once per pose of theirs).*
 - **Shares:** softness splits the overlap. Each pass reads the other body through `morphedCageView` minus that body's own
   `contact:` target, and `skinLocal`.
 - **Pokes:** each figure's edit changes poke the contact of figures whose grown bounds overlap it, after the per-figure loop. A
