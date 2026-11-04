@@ -775,7 +775,7 @@ The numbers below are planned in step order; a step that ships out of order take
 | Flesh | 8, 25 | `physics.soft {prop, on, lobes?, bounce?, damping?, gesture?}` | `soft` | `physics.soft` | Shape tab, Soft body section |
 | Self-contact | 10, 26 | `figure.contact {self?}` | `contact/` `self` | `contact.self` | Contact section |
 | Live cloth | 13c, 27 | `dforce.live {prop, onClip}` | `dforce/<prop>` `live` | `dforceLive`; `dforceMode` "live" kept again | Wardrobe tab |
-| VaM | 16, next free | `load {as: "vam"}` | `animation` | the clip's source | Anim tab |
+| VaM | 16, 28 | `load {as: "vam", path, person?, clip?, scene?}` | `animation` (the clip's `vam`) | not yet | Anim tab |
 | Cloth | — | `dforce.*`, `wardrobe.cloth`, unchanged | `dforce/<prop>` | as today | Wardrobe tab |
 
 - **Every new command and topic follows `wardrobe.collision`:**
@@ -1448,11 +1448,33 @@ below in these ways:*
 - **Clock:** it runs on the fixed clock.
 - **Limits:** Genesis 2's proportions differ, so contact points between characters will be off. The inspected scene writes every
   controller's settings, so nothing is tuned by eye unless another scene leaves them out.
-- **References:** Timeline's source is open. Its keys as read on 2026-11-04: a `D` key is time, value and curve, as little-endian
-  hex float32 plus a curve byte; an `A` key is a time alone; `B` and `C` weren't decoded.
+- **References:** Timeline's source is open (`AtomAnimationSerializer`, `BezierAnimationCurve`). A key's letter is `'A'` plus 1 when
+  a value follows and plus 2 when a curve type does: `A` a time alone, `B` time and value, `C` time and curve, `D` all three. What a
+  key leaves out is the previous key's.
 - **Tests:** `VaM.aTimelineClipDecodesItsKeys`, `.aUnityPoseConvertsToTheFiguresSpace`, `.aSpringKeepsItsFrequencyOnOurMasses`,
   `.aDamperOnlyDriveDampsWithoutPulling`.
 - **Look at:** the inspected scene's first clip on two G9 figures.
+- **First slice, built 2026-11-04 (protocol 28):** one Person's clip on the selected figure, `figure/physics/vam/` and
+  `src/fv_host_vam.cpp`. What the inspected scene showed:
+  - Timeline's positions are local to the Person's main `control`, which the clip's Pose places. A controller that is Off sits
+    exactly on its bone (0.00 cm, 0.00°), so a controller's rotation is its bone's world turn, and Genesis 2 rests in a T-pose along
+    the Person's axes. Ours rest in an A-pose, so each limb's target is taken from its bone pointing VaM's rest way.
+  - ANIMATION A opens with its root 44 cm under the floor (a kneel): the root's height is kept, the floor under it is our root.
+  - Jumped to at once, a kneeling clip folds a standing figure's leg the wrong way and keeps it: 44 cm and 154° off at the left
+    foot. A clip that begins blends in over 2 s from where the body is, as VaM starts from the Pose the clip opens on.
+  - VaM's joint drives on our masses fight the pins: per controller's mass, the hands end 21 cm off; on the whole body's, 9. VaM's
+    masses are its own (a 1 kg hand, a 0.6 kg upper arm). Off by default (`vam::Player::Options`); the clip holds the body at a
+    Hold of 0.3 of its own instead, which leaves the Pose tab's setting alone.
+  - Measured on Genesis 9 (`VaM.theInspectedClipOnGenesis9`, with `DAZ_LIBRARY` and `VAM_SCENE` set), ANIMATION A after the
+    blend: hands 1.6 cm and 4° from their targets, knees 0.9 and 1.5 cm, feet 2.0 and 9.7 cm, head 0.4 cm. VaM's own body is 1.4 to
+    3.7 cm from the same targets in the scene's Pose. About 1 ms of CPU a frame.
+  - Off where our ragdoll can't follow: INTRO crosses the left leg over the right (its foot 40 cm off), ANIMATION C bends the head
+    past the spine's limits (70° off).
+  - The solver's pin solve restarts λ each of its two iterations, so a soft pin swings at √2 its frequency (63.1 rad/s for 44.7):
+    the conversion keeps VaM's frequency, the solver doesn't yet. `VaM.aSpringKeepsItsFrequencyOnOurMasses` reports it as skipped.
+  - Left out: FloatParams, triggers and audio; other atoms; clip sequencing and transitions; the second character and placing two;
+    VaM's looks, plugins and dependencies; Comply, ParentLink and PhysicsLink states (Comply plays as On); the toes; VaM's joint-drive
+    targets; the clip in the scene file.
 
 ## dForce migration and retirement
 

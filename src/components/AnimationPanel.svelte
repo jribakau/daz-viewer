@@ -1,7 +1,8 @@
 <script lang="ts">
   // The clips in the scene (the "animation" topic), each with the prop it moves, and playback of them:
   // one clip plays at a time. A glTF or GLB model brings its own; a DAZ animation (a pose file with keys
-  // over time) is opened onto a figure, from the Library or with Import, and can be removed again.
+  // over time) is opened onto a figure, from the Library or with Import, and can be removed again; so
+  // is a VaM scene's Timeline clip, which plays through Physics mode, the scene's other clips a pick away.
   import { open } from '@tauri-apps/plugin-dialog'
   import { native } from '../lib/state/native.svelte'
   import { app } from '../lib/state/app.svelte'
@@ -12,9 +13,19 @@
   import Section from './ui/Section.svelte'
   import Switch from './ui/Switch.svelte'
   import Icon from './ui/Icon.svelte'
+  import SelectField from './ui/SelectField.svelte'
 
+  /** Where a VaM clip came from, and the other clips of its Person and the other People of its scene. */
+  interface Vam {
+    path: string
+    scene?: string
+    person: string
+    people?: string[]
+    clip: string
+    clips?: { name: string; duration: number }[]
+  }
   interface Anim {
-    clips?: Record<string, { name: string; duration: number; order: number; prop?: string | null; kind?: 'clip' | 'figure' }>
+    clips?: Record<string, { name: string; duration: number; order: number; prop?: string | null; kind?: 'clip' | 'figure'; vam?: Vam }>
     current?: number | null
     playing?: boolean
     time?: number
@@ -49,11 +60,33 @@
     })
     if (typeof path === 'string') await loadPath(path, { asAnimation: true })
   }
+
+  // a VaM scene (its .json, or a .var package) onto the figure: its first long clip plays, in Physics mode
+  const openVam = (args: Record<string, unknown>) =>
+    native.cmd('load', { ...args, ...(native.figure ? { prop: native.figure } : {}), as: 'vam' }).catch((e) => app.notify(String((e as Error).message ?? e), 'error'))
+  async function importVam() {
+    const path = await open({
+      title: "Play a VaM scene's clip",
+      defaultPath: app.settings.lastDir || undefined,
+      filters: [{ name: 'VaM scene or package', extensions: ['json', 'var'] }],
+    })
+    if (typeof path === 'string') await openVam({ path })
+  }
+  // another clip (or Person) of the scene the current VaM clip came from
+  const vam = $derived(clip?.vam ?? null)
+  const pickVam = (change: Partial<Vam>) => {
+    if (!vam || !clip) return
+    const next = { ...vam, ...change }
+    void native.cmd('load', { path: next.path, ...(next.scene ? { scene: next.scene } : {}), person: next.person, ...(change.person ? {} : { clip: next.clip }), prop: clip.prop, as: 'vam' }).catch((e) =>
+      app.notify(String((e as Error).message ?? e), 'error'),
+    )
+  }
 </script>
 
 {#snippet importButton()}
   {#if canImport}
     <button class="ghost" onclick={importAnimation} title="Play a DAZ animation (a .duf pose file with keys over time) on the selected figure"><Icon name="folder" size={13} />Import…</button>
+    <button class="ghost" onclick={importVam} title="Play a Virt-A-Mate scene's Timeline clip (its .json, or a .var package) on the selected figure, in Physics mode"><Icon name="folder" size={13} />VaM…</button>
   {/if}
 {/snippet}
 
@@ -63,6 +96,7 @@
     {#if canImport}
       <br /><span class="muted">Import a DAZ animation onto the figure, or open one from the Library's Poses with the figure selected.</span>
       <button class="primary import" onclick={importAnimation}><Icon name="folder" size={13} />Import animation…</button>
+      <button class="import" onclick={importVam} title="A Virt-A-Mate scene's Timeline clip (its .json, or a .var package), played in Physics mode"><Icon name="folder" size={13} />VaM scene…</button>
     {/if}
   </div>
 {:else}
@@ -82,6 +116,21 @@
       {/each}
     </ul>
   </Section>
+  {#if vam}
+    <Section title="VaM scene" id="anim.vam">
+      {#if (vam.people?.length ?? 0) > 1}
+        <SelectField label="Person" value={vam.person} options={(vam.people ?? []).map((p) => ({ value: p, label: p }))} onchange={(p) => pickVam({ person: p })} />
+      {/if}
+      <SelectField
+        label="Clip"
+        title="The scene's clips for this Person: another plays in this one's place"
+        value={vam.clip}
+        options={(vam.clips ?? []).map((c) => ({ value: c.name, label: `${c.name} · ${c.duration.toFixed(c.duration < 10 ? 1 : 0)} s` }))}
+        onchange={(name) => pickVam({ clip: name })}
+      />
+      <p class="hint">Its controllers hold the body in Physics mode. Rest pose lets it go.</p>
+    </Section>
+  {/if}
   <Section title="Playback" id="anim.playback">
     <div class="transport">
       <button class="play" class:primary={!anim.playing} onclick={() => send(anim.playing ? 'pause' : 'play')} aria-label={anim.playing ? 'Pause' : 'Play'}>
