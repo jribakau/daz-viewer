@@ -5,6 +5,8 @@ python -I run.py <label>   writes summary_<label>.json, and each case's full res
                            (default: g0/ beside this script, which keeps the G0 summaries; point it at a
                            scratch folder for new runs, then copy the summaries you keep)
 The G0 noise runs at 4 to 64 blocks (part*) were taken with a block-count override that is gone now.
+g1/ keeps step 12's: the solver before its move (pre12h) and after (g1), each drape with its bits, which a
+later run that should change nothing can compare against to the bit.
 """
 import json
 import os
