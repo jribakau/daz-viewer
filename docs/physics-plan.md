@@ -1693,6 +1693,32 @@ below in these ways:*
     same to the bit as before.*
   - *Runs on the user's PC: the broken versions held the GPU for seconds a frame and lagged the desktop; new kernels run first on
     the smallest job, with the long-frame line watched.*
+
+  *Collision copies built 2026-11-05.* The user's Charming Witch outfit (Pretty3D, on HID Kelly) cost five times the dress
+  alone in Live: its necklace, underwear and boots, Cloth off, were colliders of 306k triangles against the body's 33k, the
+  necklace's 150k in 262 links of 2.8 mm under the neckline, and a cloth vertex meets every face in the cells around it.
+  - *What's built: a collider much finer than the cloth (twice the faces its area needs at the cloth's mean edge) is met as a
+    coarse copy (`figure/physics/cloth/coarse.cpp`, meshoptimizer's simplifier, its error absolute, small pieces pruned). The copy
+    is measured, not taken on the simplifier's word (it said 1 mm where a sphere's copy sank 1.4): the farthest of the original's
+    colliding vertices from its faces, which goes on its collision offset, so the cloth keeps out of the original. One that lies
+    over twice the error asked (a quarter of the cloth's edge) is made again within half of it: pruning dropped the chain's links
+    whole. The body isn't copied. Copies are kept by the shape they were made from (`Dforce::m_coarse`), so a rebuild for the same
+    shapes doesn't pay the 188 ms again on the app thread, and live reshapes a copy in place through the vertices it kept
+    (`Job::slotKeep`). `Dforce::coarseColliders`, and `fv_parity`'s `"coarse": false`, for an A/B.*
+  - *Measured on the outfit, standing (`fv_parity`, HID Kelly; `fv_cloth_bench` on an idle RTX 4080, the dress's frames alone):*
+
+    | | the dress alone | the outfit as it is | the outfit, copies |
+    |---|---|---|---|
+    | colliders' faces | 32,736 | 338,600 | 59,505 |
+    | a GPU frame; a settle on the GPU | 6.9 ms; 0.44 s | 90.2 ms; 3.7 s | 11.4 ms; 0.62 s |
+    | CPU island: hem, stretch p99, inside the body | 5.02 cm, 1.290, 0 | 4.97, 1.289, 4 | 4.99, 1.291, 2 |
+    | the dress through the real underwear (wrong side), standing / walking | | 2 / 5 | 2 / 6 |
+
+    *Necklace 150,008 faces to 6,031 (0.54 mm off), underwear 105,440 to 13,404 (0.43 mm), boots 50,416 to 7,334 (0.86 mm). In
+    the app before: 115-215 ms a cloth frame beside the path tracer, 5-9 live steps a second.*
+  - *Tests: `ClothCoarse.*` (6: a sphere, a chain of links, cloth and coarse colliders left alone, only faces that collide, the
+    same copy posed anew), `Dforce.aWornItemMuchFinerThanTheClothIsMetAsACoarseCopyThatLiveReshapesInPlace`.*
+  - *Not done: a light copy of the cloth itself, its detail carried on it (asked about, the next step if wanted).*
 - **13e. Flesh and moving contact on the GPU. Moderate.** Only if steps 8 and 11 measured them over budget on the CPU.
 
 ### 14. Strand hair onto the core. Moderate. Depends on 12.
