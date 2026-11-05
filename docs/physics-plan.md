@@ -1669,6 +1669,30 @@ below in these ways:*
   - **Look at:** a dress follows a clip, and the ragdoll.
 - **13d. The GPU solver's gaps. Hard.** `triNext`, clearance budgets and self-collision move into the kernels
   (`improvements.md:543`).
+
+  *Cloth against cloth built 2026-11-05 and left off (renderer 7c550d2): unfinished.* The user's BBR Skirt (Meshitup, on HID
+  Kelly) is a plaid skirt over a lace petticoat on one collision layer; on the GPU, which met only the pose's faces, the petticoat
+  showed between the pleats in a walk.
+  - *What's built: a garment meets another garment's faces, as on the CPU island (the same side rules), their grid made each
+    frame from where the cloth was at its start and looked for between there and where the vertex is; a collision pass reads them
+    from a copy of the positions taken as it begins (`snapMain`), so a drape is the same to the bit run to run. A side is trusted
+    only where the vertex lay over or under the face at its last pass: without that the walk blew the skirt apart (GPU frames of
+    0.5-8 s). `Options::clothCollide` (off); `FV_DFORCE_GPU_DEBUG` bit 64 turns it on, 128 with a garment's own faces (Self Collide).*
+  - *Measured (`fv_cloth_bench`, `figure/tools/cases/cloth_jobs_bbr.json`; `wrongSide` counts a garment's vertices on the other
+    side of the other than as made):*
+
+    | | off (as before) | other garments' faces | and a garment's own |
+    |---|---|---|---|
+    | BBR standing: wrong side, plaid / petticoat | 703 / 888 | 21 / 12 | 21 / 11 |
+    | BBR walking: wrong side; stretch p99; inside the body | 805 / 991; 1.04; 0 | 671 / 667; 1.61; 26 | 103 / 106; 1.07; 0 |
+    | She Is The Boss, stride: the skirt's hem; inside | -5.8 cm; 0 | as off | -12.2; 45 |
+    | Kai Dress standing | as before, 4.6 ms a frame | as off (one garment) | torn apart, 887 ms a frame |
+
+    *The CPU island's BBR walk crosses 239 / 299. A frame on the GPU costs 2.5-3 ms more with it on (the BBR Skirt).*
+  - *Not known: why the walk stretches without a garment's own faces, and why those tear the Kai Dress. Off, every drape is the
+    same to the bit as before.*
+  - *Runs on the user's PC: the broken versions held the GPU for seconds a frame and lagged the desktop; new kernels run first on
+    the smallest job, with the long-frame line watched.*
 - **13e. Flesh and moving contact on the GPU. Moderate.** Only if steps 8 and 11 measured them over budget on the CPU.
 
 ### 14. Strand hair onto the core. Moderate. Depends on 12.
