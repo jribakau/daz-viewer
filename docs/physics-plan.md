@@ -1460,6 +1460,52 @@ below in these ways:*
 
 ### 13. Cloth on the GPU. Depends on 12.
 - **13a. Spike. Moderate, and the plan's turning point.**
+
+  *Done 2026-11-05: **go**. Every case under 8 ms a simulated frame, parity as today's GPU solver's with one cost (below). As
+  built:*
+  - *The harness: `fv_parity`'s dforce step writes what the solver is given as a job (`"job"`, `figure/physics/cloth/job.hpp`;
+    `cases/cloth_jobs.json` writes eight: the She Is The Boss outfit and the Kai Dress on Mirel standing and striding, and the
+    dress standing at strengths 1, 0.8, 0.6 and 0.5). `fv_cloth_bench` (`src/tools/fv_cloth_bench.cpp`, built with
+    `FV_DFORCE_GPU`, headless, nothing of the app) settles a job on the CPU island and the GPU solvers, with GPU timestamps for the
+    frame, the collision passes and the holds, and judges each drape by `cloth/report.hpp` (fv_parity's numbers) against the
+    CPU's. `scripts/physics-gate/gpu_spike.py` runs the jobs in rounds and keeps each time's best.*
+  - *The Kai Dress is 42,687 free vertices and 259,345 rows, not the 11k assumed above: 45 clusters of 1024.*
+  - *The cluster solve (`cloth::buildClusters`, `clusterMain` in `shaders/dforce_cloth.comp.slang`, `DforceGpu::Options`, off by
+    default, so the app's GPU path is unchanged):*
+    - *Clusters are patches grown breadth first over the stretch and shear rows, up to 2,048 vertices with their ghosts and
+      halo. Runs of the vertex order cut 23% of the dress's rows at 1024; grown patches 7%.*
+    - *The crossing rows as the text above has them, coloured global dispatches, need 29 colours (the reach links 13-14) and
+      made 122 dispatches a substep against today's 142: little gained. As one Jacobi pass a sweep (two dispatches), the dress
+      hung looser (hem +1.2 cm at 512, stretch p99 1.30), and it was dropped. Built instead: **halo rows**. Both clusters of a
+      crossing row hold it, each reading the other's end where it was at the sweep's start and moving its own by its share. A
+      sweep reads one position buffer and writes the other, so a run is the same to the bit every time (it wasn't, reading and
+      writing one). 9.7 dispatches a substep.*
+    - *1024 is the size: at 512 the dress's hem is 1.7 cm lower than the CPU's, at 256 5.7.*
+  - *Measured on an idle RTX 4080, best of three, every round the same to the bit (GPU ms a simulated frame, of which collision):*
+
+    | | today's GPU solver | cluster solve | wall time of the settle, cluster (today's, CPU) |
+    |---|---|---|---|
+    | outfit standing | 10.4 | 5.8 (2.8) | 0.35 s (0.60, 1.21) |
+    | outfit striding | 11.6 | 6.7 (3.7) | 1.26 s (1.94, 1.90) |
+    | dress standing | 10.6 | 4.3 (1.3) | 0.45 s (0.74, 3.38) |
+    | dress striding | 12.6 | 6.1 (3.1) | 1.46 s (2.21, 6.48) |
+
+  - *Parity against the CPU island (hem drop; today's GPU solver's in brackets):*
+    - *outfit standing: skirt +0.01 cm (-0.12), stretch p99 1.048 (1.048, CPU 1.065), 0 inside, the shirt as the CPU's;*
+    - *dress standing: +0.61 (-0.97), top 143.6 as the CPU's, 0 inside;*
+    - *the hem by strength at 1, 0.8, 0.6, 0.5: +0.61, -0.16, +0.03, 0.00 cm (today's -0.97, -0.71, -0.02, 0.00);*
+    - *striding: skirt -3.1 (-3.4), dress +2.8 (+2.0), inside as the CPU's. In a stride every GPU variant is about 3 cm off the
+      CPU, today's too: that is the GPU's collision code (no clearance budgets, no self-collision), not the clusters.*
+    - *The cost: the dress's stretch p99 is 1.30 at strength 1 against the CPU's 1.22 and today's 1.24 (1.23 at 0.8 against 1.18
+      and 1.19): the halo rows hold the clusters' seams a little looser. The skirt's is under G2's 1.07. G2's "hem 16 ± 1, top y
+      139 ± 1" for the dress are older than today's CPU drape (14.1, 143.6).*
+  - *Where the time goes now: the collision passes are half a cluster frame (1.3 ms standing, 3-3.7 striding, the same kernel
+    as today's), the next lever. A cluster sweep runs 35 colours, a group barrier each, in 12 workgroups on the outfit (of the
+    card's 76 SMs) and 45 on the dress. Each frame also costs the host about 7 ms (skinning the kinematic vertices, building the
+    grid, uploading), which 13b's persistent posed cage takes to the GPU.*
+  - *Run the bench only on an idle GPU: a game, or another session's renderer, made the same runs read 2-3 times slower.*
+  - *Tests: `ClothClusters.theCutSplitsTheFreeVerticesAndRunsEveryRowOnce`, `.withAHaloACrossingRowIsHeldByBothItsClusters`,
+    `.aClusterStopsBeforeItsGhostsTakeItPastTheMost`, `ClothJob.aJobReadsBackAsItWasWritten`.*
   - The cluster kernel on the SITB skirt and the Kai Dress settles.
   - Timed against today's 16 ms frame (`improvements.md:798`), with barrier phases and occupancy measured.
   - Parity measured: G2's subset (hem, stretch p99, inside count) on both, and the hem-by-strength table (`:652`), with crossing
