@@ -70,13 +70,9 @@ describe('stored settings', () => {
     expect(withDefaults({ settingsVersion: 8, rtxDlssQuality: 3 }).rtxDlssQuality).toBe(3)
   })
 
-  it('reads light reuse on the still too as reuse while moving, the one left', () => {
+  it("doesn't save the hidden light reuse choice", () => {
     type Old = Parameters<typeof withDefaults>[0] & { rtxLightReuse?: unknown }
-    expect(withDefaults({}).rtxLightReuse).toBe('off')
-    expect(withDefaults({ rtxLightReuse: 'always' } as Old).rtxLightReuse).toBe('moving')
-    expect(withDefaults({ rtxLightReuse: 'moving' }).rtxLightReuse).toBe('moving')
-    expect(withDefaults({ rtxLightReuse: 'off' }).rtxLightReuse).toBe('off')
-    expect(withDefaults({ rtxLightReuse: 3 } as Old).rtxLightReuse).toBe('off')
+    for (const v of ['always', 'moving', 'off']) expect('rtxLightReuse' in withDefaults({ rtxLightReuse: v } as Old)).toBe(false)
   })
 
   it("remembers the folder a garment's map was picked from, or none", () => {

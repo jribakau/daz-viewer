@@ -524,6 +524,12 @@ first trial after a long still 260 ms (see the entry below).
       is gone (a saved one reads as While moving), and the still keeps the embedded shader:
       `VariantKey::lightRis` follows the frame's own settings (`lightRisFor`), the DLSS variant's
       sibling too, so While moving builds one variant the first time, not two.
+  - *Hidden from the Render tab, 2026-11-05, at the user's look:* on Casino Strip at night no
+    difference to see, and the moving frame went from 30 to 40 ms. The setting is gone from the app
+    (a saved one is dropped) and the app sends `ptLightReuseDlss` and `ptLightReuse` off; the
+    renderer keeps the code compiled out, its parameters for experiments. What this slice lacks is
+    what makes RTXDI's version pay: many cheap candidates, a long history held in check by a boiling
+    filter, and neighbour (spatial) reuse. Bring it back with those, judged by eye on Casino Strip.
   - *Next:* what removes the speckle is a pixel taking what its neighbours found lit: spatial reuse,
     from the previous frame's records (no pass split) or after the primary hits (a pass split). With
     the shadows in the records it is biased, darker along shadow edges, unless each neighbour's sample

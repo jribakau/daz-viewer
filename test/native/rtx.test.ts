@@ -138,13 +138,10 @@ describe('RtxQuality parameters', () => {
     expect(exact.sets[0]).toMatchObject({ ptAdaptiveStop: false })
   })
 
-  it('sends the light reuse: off by default or for the moving view, never for the still', async () => {
-    const off = setup()
-    await off.q.start()
-    expect(off.sets[0]).toMatchObject({ ptLightReuseDlss: false, ptLightReuse: false })
-    const moving = setup({ settings: { rtxLightReuse: 'moving' } })
-    await moving.q.start()
-    expect(moving.sets[0]).toMatchObject({ ptLightReuseDlss: true, ptLightReuse: false })
+  it('sends the light reuse off, for the moving view and the still', async () => {
+    const { q, sets } = setup()
+    await q.start()
+    expect(sets[0]).toMatchObject({ ptLightReuseDlss: false, ptLightReuse: false })
   })
 
   it('sends nothing for the still when the renderer hands off', async () => {
