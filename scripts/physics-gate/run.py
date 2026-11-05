@@ -31,7 +31,7 @@ for case in cases:
     for step, body in d.get('dumps', {}).items():
         if isinstance(body, dict) and 'dforce' in body:
             for m in body['dforce']:
-                drapes[f"{step}/{m['mesh']}"] = {k: m.get(k) for k in ('stretchMax', 'stretchP99', 'stretchOver1.2', 'insideBody', 'hemDropCm', 'box', 'softSagCm')}
+                drapes[f"{step}/{m['mesh']}"] = {k: m.get(k) for k in ('stretchMax', 'stretchP99', 'stretchOver1.2', 'insideBody', 'hemDropCm', 'box', 'softSagCm', 'bits')}
             drapes[f'{step}/ms'] = body.get('ms')
     summary[case] = {'wall': wall, 'drapes': drapes}
     print(case, f'{wall:.1f} s', len(drapes), 'entries')

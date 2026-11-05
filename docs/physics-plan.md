@@ -1419,6 +1419,32 @@ below in these ways:*
 - **Tests:** `aHandOnAThighDentsWhilePlaying`, `theHandoverMovesNoVertexMoreThanHalfAMillimetreAFrame`.
 
 ### 12. Cloth on the unified solver: Settle parity on the CPU. Hard. Depends on 7.
+
+*Built 2026-11-05. Gate G1 passed: every drape the same to the bit. As built, it differs from the text below in these ways:*
+- *The CPU solver is `physics::cloth::Island` (`figure/physics/cloth/island.*`), built by `cloth::Model::build` from `cloth::Surface`s
+  (`model.*`, `surface.*`). The collision grid is `physics::TriGrid` (`collide/tri_grid.hpp`; its build takes any face with
+  corners, a mesh and a self flag), and the screw sweep is `physics::sweepAt` (`physics/sweep.*`). `Edge` is `cloth::Distance`,
+  `EdgeKind` `cloth::DistanceKind`, `Tri` `cloth::Face`, `SettleOptions` `cloth::Options`. The code moved line for line, with only
+  names changed, checked line by line against the old file.*
+- *`dforce/solver.hpp` keeps dForce's names as aliases, `ClothBackend`, and `ClothSim`, which is now the island behind the seam. Strands,
+  `fv_dforce_gpu`, the driver and `test_dforce.cpp` build unchanged; `dforce.hpp`'s forward declarations became aliases.*
+- *No shared `World` of islands and no schedule as data: the cloth island keeps its own step loop, on the particle core
+  (`physics/particles`) and the grid. A shared island type waits for a second particle island to share it with (strands, step 14)
+  or for the GPU kernels (step 13).*
+- *`fv_parity` reads `cloth::Model`'s distance rows and `cloth::Surface` for its stretch and drape reports. Each drape now carries
+  `bits`, a hash of its positions, and `scripts/physics-gate/compare.py` counts the drapes that are the same to the bit.*
+- *Gate G1, on the four `fv_parity` dForce cases:*
+  - *the old tool at the step 11 build reproduced the G0 baseline (`repeatable`) on every number, and the tool with `bits` did too;*
+  - *the moved solver gives all 19 drapes the same to the bit;*
+  - *settle time x0.995 over all steps and x1.022 at worst, the old and new builds run in turn three times (the gate allows 1.1);*
+  - *`dforce-compare.py` wasn't run: the headless renderer settles on the GPU solver, which builds from the same `Model::build` and
+    `separateStart`, now the same to the bit on the CPU.*
+- *Found, not fixed: the CPU island's search reach takes a vertex's own gap, not the model's largest (`Model::maxOffset`), which the
+  GPU solver's reach takes. A member of the old `ClothSim::Impl` hid the model's and was never set. It's kept for parity, since a
+  fix moves drapes and needs its own gate run.*
+- *Tests: `Cloth.aTargetMovesWhatThePoseHoldsAndOneItCantTakeIsRefused`, `Cloth.dforcesSimIsTheIslandBehindItsSeam`,
+  `TriGrid.aQueryReachesEveryFaceWhoseGrownBoxMeetsIt`. The 52 `Dforce.*`, 21 `DforceStrands.*` and
+  `Physics.theStepDoesNotDependOnTheThreadCount` pass unchanged.*
 - **What moves:** `ClothModel::build`, `TriGrid`, `collide`, `holdContacts`, `recoverLost`, `separateStart` and `sweepAt` move
   into `physics/cloth/` as the cloth-island builder.
 - **`SettleMesh`** becomes `cloth::Surface`. `dforce/solver.hpp` forwards to the new headers, so `strands.hpp`, `test_dforce.cpp`
