@@ -430,6 +430,34 @@ first trial after a long still 260 ms (see the entry below).
 
 ## Open: image quality
 
+- **Light samples reused across pixels and frames (ReSTIR)** — Hard. The environments are lit by
+  their own surfaces, not DAZ lights: Xivon's Blossom Street, Casino Strip and Luxury Archipelago
+  load with 21, 39 and 28 glowing materials over 69–91 instanced props (Casino Strip's at 88,000 and
+  8.8 million cd/m²), and 7TEST is Casino Strip at 20:11 with the sun below the horizon, 84% of its
+  light direct. At 32 samples its walls are bright speckle on black: most light samples land on a
+  lamp a building hides.
+  - *Light samples chosen among candidates, built 2026-11-05 (renderer, compiled out):* the
+    candidate stage alone (`light_ris.h.slang`, RIS without reuse; `ptLightCandidates`,
+    `ptLightCandidatesDlss`, `ptLightCandidatesDepth`, in a shader built with `USE_LIGHT_RIS 1`).
+    A surface vertex draws several samples the usual way, weighs each by its unshadowed estimate
+    (its BSDF included) and traces a shadow ray for the one kept, scaled by the mean weight over its
+    own; unbiased with point, area and environment samples mixed (gtest `LightRis`, 7). *Measured*
+    on 7TEST, 1080p, 2K textures, raw accumulation at 32 samples against 1024 (scratch `ris_ab.py`,
+    runs `output/ris/7TEST-*`): a frame of 4 samples 270 ms at 1 candidate, 580 at 4 (+115%), 795 at
+    8, 442 at 4 on the first hit only; the tone-mapped error 0.0208, 0.0194 (−7%), 0.0187 (−10%),
+    0.0202; the median pixel's error unchanged (0.114, 0.112), the gain all in the bright tail. Direct
+    light alone (1 bounce): −18% at 4, −34% at 8, for +145% and +240%. A loss: what the speckle lacks
+    is the shadows, which unshadowed weights cannot know, and where a lamp of millions of cd/m² is
+    hidden the kept dim one is scaled by it into a firefly. Means within 0.1–0.4% of one candidate's.
+    Compiled out because the loop, never run, still cost a still frame 0.8% (272.0 against 269.7 ms):
+    Slang keeps the dead second `sampleLights` (62,500 SPIR-V words); with the `#if` the shader is
+    the old one but for constants.
+  - *Next:* the reuse, which carries the shadows: a reservoir per pixel holding a sample that was
+    visible, passed to the next frame (reprojected under DLSS) and to neighbours, so a wall keeps the
+    lamps it found lit. Temporal first, at the first hit inside the path tracer; spatial needs the
+    pass split after the primary hits. The candidate stage above is its input. Each extra candidate
+    re-scores the whole pick (every punctual light and the cut's 64 nodes): share the pick set, walk
+    the cut once for stratified candidates, and weigh by a cheap BSDF before the reuse adds its own.
 - **The full environment table's pdf is the filtered alpha** — S. *Found 2026-10-26:* the full
   table's light sample divides by the pdf `env_write_pdf` writes into the image's alpha, read
   bilinearly, though the alias method samples each cell at its own constant pdf; near a cell whose
