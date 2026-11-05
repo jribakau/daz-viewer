@@ -140,7 +140,8 @@ fn source_param(roots: &Roots, value: Option<&str>) -> Result<Option<PathBuf>, H
     mounted_file(roots, value).map(Some)
 }
 
-/// `srgb=1`, `flip=1`, `ch=ng|bn|mr|mt|wa`, `nm=1` (a normal map, compressed at BC7's best preset),
+/// `srgb=1`, `flip=1`, `ch=ng|bn|mr|mt|wa`, `nm=1` (a normal map, cooked to BC5), `nl=1` (a normal
+/// map whose length the renderer reads, kept in BC7 at its best preset),
 /// and the compositing the RTX export asks for: `bump=<source>&bs=<strength>` (a bump map blended
 /// onto a normal map), `alpha=<source>` (cutout map; `aa=1`: its alpha channel, not its green),
 /// `metal=<source>` (a metal mask whose grey goes in `mr`'s blue),
@@ -212,6 +213,7 @@ fn cook_options(roots: &Roots, query: &str) -> Result<CookOptions, HttpError> {
         channels: Channels::parse(param("ch")),
         compose,
         normal: param("nm") == Some("1"),
+        normal_length: param("nl") == Some("1"),
         bump_height,
     })
 }
@@ -409,6 +411,16 @@ mod tests {
         for bad in ["0,0,0|1|eye|0.25,0.25,0.1", "0,0,0|1|both|0.25,0.25,0.1|-", "0,0,0|1|eye|0.25,0.25,0.6|-"] {
             assert_eq!(cook_options(&roots, &format!("ir={}", enc(bad))).unwrap_err().0, 400, "{bad}");
         }
+    }
+
+    /// `nl=1` marks a normal map whose length the renderer reads; `nm=1` alone doesn't.
+    #[test]
+    fn cook_options_reads_a_normal_length() {
+        let roots = Roots::default();
+        let length = cook_options(&roots, "ch=bn&nl=1").unwrap();
+        assert!(length.normal_length && !length.normal);
+        let normal = cook_options(&roots, "nm=1").unwrap();
+        assert!(normal.normal && !normal.normal_length);
     }
 
     /// `rc=` reaches the cook as a `Recolour`, percent-decoded; a malformed one is a 400.
