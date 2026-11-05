@@ -259,10 +259,35 @@ first trial after a long still 260 ms (see the entry below).
   a resize), and the stream would skip the copy while it stands still and sleep until a request. With
   native presentation and no stream client nothing is copied or encoded (`present_policy::copyOut`);
   without a local viewer, the stream-only fallback, it still copies at 10 fps for nobody.
-- **OptiX blocks four times per denoise** — M. `denoiseOneShot` waits on the queue, submits and waits
-  for the image-to-buffer copy, syncs the CUDA stream, and submits and waits for the copy back. Its
-  buffers are float4 (~530 MB of copies at 4K), and it logs a line every frame. `vk_cuda` already
-  has the semaphore helpers to make it asynchronous. Use half4 buffers, and drop the log line.
+- **OptiX blocks four times per denoise** — M, for about 1% of a still. `denoiseOneShot` waits on the
+  queue, submits and waits for the image-to-buffer copy, syncs the CUDA stream, and submits and waits
+  for the copy back; `vk_cuda` has the semaphore helpers to make it asynchronous. *Measured
+  2026-11-05* from the app's own `Auto-denoise triggered` lines (238 denoises in its native.log, a
+  2160×1395 view): a denoise is about 19 ms, of which OptiX's GPU work is 17, the copies in and out
+  0.7 and 1.4, and the queue drain 0.02 (the queue is already idle). An asynchronous denoise saves
+  the copies at most: the 17 ms runs on the GPU the path tracer keeps full, so it overlaps nothing
+  useful. That is about 20 ms of a 1.7 s still with 9 denoises, where the denoising itself is about
+  10%. The float4 buffers (~530 MB at 4K, this entry's earlier estimate) are those 2 ms. If a still's
+  denoising matters, the lever is how many run (18 → 10, see Done) or the denoiser's own cost. The log
+  line comes once a denoise, not every frame, and is the measurement: keep it.
+- **A variant the exe doesn't embed builds on the application thread** — M, not reached by the app
+  today. `prepareFrame` builds inline whenever the build isn't D15's (`buildsOffTheFrame`:
+  optimal-shader variants with a stand-in), because `isHeadless()` is true in every run. Inline means
+  the queue drained and the application thread held through the Slang compile (~2 s) and the
+  driver's pipeline (10–25 s cold): no frames, no host, every request waiting. It froze the app once
+  (OptiX off, 27.5 s; Done, *Turning the denoiser off doesn't freeze the renderer*), fixed then by no
+  longer asking for that variant. *Checked 2026-11-05:* nothing the app sends reaches it now. The
+  DLSS and still variants are embedded; debug views, wireframe, SER off and opacity micromaps are not
+  sent, and nothing bakes micromaps. The app's last log holds only the start-up builds (pipeline
+  cache hits, ~25 ms). Not `startAsyncCompile`, though, as upstream's switch would do: its worker runs
+  `ensureShadersAndPipelines` over the live `Resources`, the application thread's Slang compiler
+  included, while `FvHost::onUpdate` and `onUIRender` go on (only `GltfRenderer::onRender` checks the
+  BusyState). D15's snapshot job exists to avoid exactly that. The fix is D15's stand-in widened: a
+  variant that differs from the live one only in its look (visualization, wireframe, micromaps)
+  builds as a job while the live one draws, and the accumulation resets when it swaps in (a cached
+  swap resets nothing today). SER and technique changes, which leave pipelines stale or missing,
+  stay inline. `startAsyncCompile` is then dead code. Needs a GPU run: the unit tests don't reach the
+  frame loop.
 - **Deforming BLASes are rebuilt only when asked** — S. Built in the load pose and refit after; a
   pose far from it inflates the boxes and slows every later trace. The retained residency rebuilds a
   BLAS after N refits (`blasRefitsBeforeRebuild`, renderer 8c528c3), off by default: a 45° bone
@@ -909,6 +934,8 @@ still in use are kept.
 
 | Candidate | Why not |
 |---|---|
+| Auto SPP keeping its count across stills (code review of 2026-11-05) | Each still that DLSS hands off to a denoiser swaps the shader variant, which bumps `m_pipelineGeneration`, so `updateAdaptiveSampling` restarts the throughput search. That search is the app's target, because the renderer counts as headless. *Checked 2026-11-05* against the app's log: at about 16 ms a sample (2160×1395) the search measures 1 spp for ~250 ms and 4 spp for ~250 ms, then settles, adding samples all the while. The restart costs a few percent of throughput over half a second, about 10–20 ms a still (estimated, not measured). Keeping the count is the danger: `ThroughputSearch` settles once and never checks again, and a frame's samples run in one dispatch. A count found on a light view would then make a hair close-up's frame take seconds, past the 2 s GPU timeout. Frames up to 100 ms are the target's own ceiling, not the climb's. The comment at the restart now says so |
+| Five small items in `renderer_pathtracer.cpp` (code review of 2026-11-05) | All five read right in the code; none is worth a change. (1) The frame info is written whole, then its 8-byte jitter is patched on a DLSS frame behind a barrier: microseconds of GPU, and the jitter can't move ahead of the first write without moving the frame's DLSS decision, which `onRender` makes after `prepareFrame`. (2) `adaptive_relax::build` runs every frame, about two dozen tone-curve evaluations: a few µs of CPU. (3) `pushDescriptorSet`'s `WriteSetContainer` makes three small allocations a frame. (4) The host-read and compute barriers after the dispatch are merged by drivers, and the first comes only on adaptive-stop frames. (5) The camera-medium probe's one-thread dispatch on frame 0 runs only in a scene with a volume, and the app turns it off (`rtx.ts` `ptCameraMedium: false`: it starts paths inside the skin). The CPU items run on a thread beside a GPU-bound frame (recording is 1.6 ms of a 19 ms drag frame, *A dial step's remaining cost*), so they don't move it |
 | The path tracer's repeated work, done once (the pipeline review of 2026-11-03, item 10) | Four bit-identical shader changes, *measured 2026-11-03* with harness `--quick` on the dressed figure (`output/baseline/20261103-*-item10-*`): a hair hit's `hairOrders` and `hairScales` worked out once for its light and BSDF samples (three times each before), the dielectric lobes' albedos once per BSDF call (`BsdfAlbedos`; about 15 table fits a vertex before, 6 after), `sobolOwen4`'s loop unrolled, and the any-hit reading the material's fields through a pointer, not copying it. Every image stayed bit-identical (a hair, coat and glass scene on both techniques and RR, `shader_ball`), but all four together were slower: still frame trace 68.2 → 73.3 ms, the 128-sample still 6.78 → 7.08 s, moving trace 11.57 → 11.97 ms. The albedo and opacity changes alone, twice: still 6.78 and 6.81 s, moving 11.36 and 11.51 ms, no gain past the noise. The GPU compiler shares the repeated arithmetic of the inlined code already; holding a hair hit's 33 values through its light sample and four copies of the Sobol walk cost more than recomputing. Not tried: skipping the walk over every punctual light for sized ones at each bounce (one or two lights in the app's scenes, and its key light is sized), a TLAS update in place of the rebuild (30-50 instances for a figure, tens of microseconds), keeping drawers' previous positions past 120 idle frames (a memory trade for the scenes past memory); a gizmo release resetting a still one frame late was not found |
 | Sparse uploads and cached bounds for unrefined meshes in a drag (the pipeline review of 2026-11-03) | An edited mesh that isn't refined on the GPU sends its whole positions and normals and rescans its index lists for bounds (`syncVertices`, `fitBounds`). *Measured 2026-11-03* with the timing added for it (renderer 2ec0479, `vertex sync` lines), harness `--drags` on the dressed figure (`output/baseline/20261103-120346-item9-vertexsync`): a dial drag edits 13 meshes a frame, 11 refined, which send their cages (0.07 ms each, the body's 0.8), and 2 small unrefined ones at 0.04 ms each, so the fix could save 0.08 ms of CPU a frame; a bone drag edits no vertices (posing is skinned on the GPU). The whole sync is 0.9 ms, about 5% of the 18.7 ms GPU frame, but runs on the CPU beside it: the drag was GPU-bound (52.4 frames a second against 1000/18.7 = 53.5). Where a frame turns CPU-bound (a lighter scene, a smaller DLSS input) the body cage's 0.8 ms and the host's dial work (3.8 ms setting the morphs, 1.7 ms applying them) are what to look at, not this |
 | One pass for the light pick (the pipeline review of 2026-11-03) | Each light sample scores the punctual lights and the light tree's cut once to sum them (`lightPickSet`) and again while walking to the one picked, and a BSDF ray that hits an emitter or a sized light scores them a third time for its MIS weight. *Checked 2026-11-03* against what it could save: the app's sessions show 1-2 punctual lights and no emitters for a figure on its own, where it is a few light scores a vertex; the Night Club (`samples/1TEST.fvscene`, 65 emitters) has a cut of 32-64 nodes, and there a cut of 64 rather than 32, 80 more scores a vertex, cost 7.7 → 7.75 s (0.65%) at 1440p and 64 samples, so the 96 or so repeated ones are under 1% of a still. A single-pass (reservoir) pick would change how every light sample is drawn, and carrying the sum in the pick record adds two values to the state every ray carries, for less than that |
