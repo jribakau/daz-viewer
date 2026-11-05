@@ -5,7 +5,7 @@
 //   - state: GET /events, server-sent events of topic snapshots and JSON merge patches, kept here
 //     in `topics` for the panels to read
 //   - input: POST /input, the viewport's pointer and wheel events, sent once per animation frame
-//   - frames: GET /stream (MJPEG), shown in an <img> by NativeViewport.svelte
+//   - frames: presented by the renderer into the window, under the page (Viewport.svelte, presenter.ts)
 // Every request carries the session's token (?t=).
 
 import { invoke } from '@tauri-apps/api/core'

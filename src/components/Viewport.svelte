@@ -1,7 +1,6 @@
 <script lang="ts">
-  // The viewport: the renderer's frames, presented natively under the page or else as its frame
-  // stream, with the pointer and wheel forwarded to it (it owns the camera), and files dropped on
-  // the window opened. Positions are in device pixels, as it
+  // The viewport: the renderer's frames, presented natively under the page, with the pointer and
+  // wheel forwarded to it (it owns the camera), and files dropped on the window opened. Positions are in device pixels, as it
   // renders; the frame is the viewport's size in device pixels, capped at the Render tab's
   // Max resolution.
   import { onMount, untrack } from 'svelte'
@@ -20,11 +19,10 @@
   import { lookThrough, setTransformMode, type TransformMode } from '../lib/native/sceneActions'
   import { PROTOCOL } from '../lib/native/props'
   import { watchDisplayScale } from '../lib/displayScale'
-  import { StreamRetry } from '../lib/streamRetry'
   import { buttonChanges, heldButtons } from '../lib/viewportButtons'
   import { viewportMessage } from '../lib/viewportMessage'
   import { invoke } from '@tauri-apps/api/core'
-  import { attachFailure, layoutFor, presentFailure, type AttachAnswer, type Layout, type PresentStatus } from '../lib/native/presenter'
+  import { connect, layoutFor, presentFailure, type AttachAnswer, type Layout, type PresentStatus } from '../lib/native/presenter'
   import { defaultFrame, FRAME_ASPECTS, fitRect, frameLabel, guideRect, type Rect } from '../lib/frame'
 
   let el = $state<HTMLDivElement | null>(null)
@@ -65,26 +63,21 @@
     { id: 'rotate', label: 'Rotate', key: 'E' },
     { id: 'scale', label: 'Scale', key: 'S' },
   ]
-  // a hidden or minimized window drops the stream: with no client the renderer paces itself to 10 fps
-  // and encodes nothing, instead of refining and encoding at full speed for nobody
-  let pageVisible = $state(!document.hidden)
-  // a stream that drops while the renderer keeps its address is opened again (streamRetry.ts)
-  let streamAttempt = $state(0)
-  const retry = new StreamRetry((a) => (streamAttempt = a))
-  $effect(() => {
-    void native.base
-    retry.reset()
-  })
   // Native presentation (lib/native/presenter.ts, src-tauri/src/viewport.rs): the renderer presents
-  // into a layer under the page, which goes transparent over the viewport, and the stream's <img>
-  // goes. The stream stays the fallback: no layer (FIGURE_VIEWER_STREAM=1, not Windows), an attach
-  // the renderer refuses, or a renderer that stops presenting (a lost device).
-  let presentAvailable = $state(false)
+  // into a layer under the page, which goes transparent over the viewport. It is the only view: each
+  // renderer session is attached until it takes (`connect`). An attach the renderer's loop has no time
+  // for yet lands when it comes back (a start that builds the ray-tracing pipeline holds it a minute);
+  // one that fails, or a renderer that stops presenting by itself (a lost device), is tried again.
+  // A hidden or minimized window is not presented to: the renderer paces itself to 10 fps meanwhile.
+  let presentChecked = $state(false)
+  /** Why this window has no layer to present into (viewport_status), or null. */
+  let presentUnavailable = $state<string | null>(null)
   let presenting = $state(false)
-  let attachedFor: string | null = null
-  // a renderer that stopped presenting by itself (a lost device) gets one more surface before the stream
-  let retriedFor: string | null = null
-  const streamUrl = $derived(native.base && pageVisible && !presenting ? native.url(streamAttempt ? `/stream?r=${streamAttempt}` : '/stream') : null)
+  /** The failure an attach is being tried again after, or null. */
+  let presentTrouble = $state<string | null>(null)
+  let connectedFor: string | null = null
+  // a new attach loop ends the one before; so does the viewport going
+  let session = 0
 
   /** The stage in the window's client pixels: where the layer goes, and the swapchain's size. */
   function stageLayout(): Layout {
@@ -106,56 +99,62 @@
       if (document.hidden) invoke('viewport_visible', { visible: false }).catch(() => {})
     }
   }
-  function fallBack(why: string) {
-    console.warn('[viewport] native presentation:', why)
-    if (presenting) app.notify(`The viewport went back to the frame stream: ${why}`, 'warn')
-    setPresenting(false)
-    invoke('viewport_detach').catch(() => {})
+  const presentStatus = (): Promise<PresentStatus | null> =>
+    fetch(native.url('/present'))
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null)
+  /** Attaches the renderer at `base` until it presents (presenter.ts's connect). */
+  function startConnect(base: string) {
+    const mine = ++session
+    const alive = () => mine === session && native.base === base
+    void connect({
+      attach: () => invoke<AttachAnswer>('viewport_attach'),
+      status: presentStatus,
+      sleep: (ms) => new Promise((done) => setTimeout(done, ms)),
+      alive,
+      trouble: (why) => {
+        if (!alive()) return
+        presentTrouble = why
+        if (why) console.warn('[viewport] native presentation, trying again:', why)
+      },
+    }).then((ok) => {
+      if (ok && alive()) setPresenting(true)
+    })
   }
-  // each renderer session is attached once; none, or a stopped one, leaves the stream
+  // each renderer session is attached; a stopped one lets its surface go
   $effect(() => {
     const base = native.base
-    if (!presentAvailable) return
-    if (!base) {
-      if (attachedFor) {
-        attachedFor = null
-        setPresenting(false)
+    if (!presentChecked || presentUnavailable || base === connectedFor) return
+    connectedFor = base
+    untrack(() => {
+      presentTrouble = null
+      if (presenting) setPresenting(false)
+      if (base) startConnect(base)
+      else {
+        session++
         invoke('viewport_detach').catch(() => {})
       }
-      return
-    }
-    if (attachedFor === base) return
-    attachedFor = base
-    attach(base)
+    })
   })
-  function attach(base: string) {
-    invoke<AttachAnswer>('viewport_attach')
-      .then((answer) => {
-        if (native.base !== base) return
-        const why = attachFailure(answer)
-        if (why) fallBack(why)
-        else setPresenting(true)
-      })
-      .catch((e) => native.base === base && fallBack(attachFailure(null, e) ?? String(e)))
-  }
-  // a renderer that stopped presenting by itself (frame_present.cpp detaches on a failure) says why
+  // a renderer that stopped presenting by itself (frame_present.cpp detaches on a failure) says why,
+  // and is attached again
   $effect(() => {
-    if (!presenting || !native.base) return
+    const base = native.base
+    if (!presenting || !base) return
     const timer = setInterval(async () => {
-      const s: PresentStatus | null = await fetch(native.url('/present'))
-        .then((r) => (r.ok ? r.json() : null))
-        .catch(() => null)
-      const why = presentFailure(s)
-      if (!why || !presenting || !native.base) return
-      if (retriedFor === native.base) return fallBack(why)
+      const why = presentFailure(await presentStatus())
+      if (!why || !presenting || native.base !== base) return
+      setPresenting(false)
+      presentTrouble = why
       console.warn('[viewport] native presentation stopped, attaching again:', why)
-      retriedFor = native.base
-      attach(native.base)
+      startConnect(base)
     }, 2000)
     return () => clearInterval(timer)
   })
   const loading = $derived(native.runningJob)
-  const message = $derived(viewportMessage({ hung: native.hung, starting: native.starting, busy: !!(loading || app.busy), error: !!native.error }))
+  const message = $derived(
+    viewportMessage({ hung: native.hung, starting: native.starting, busy: !!(loading || app.busy), error: !!native.error, connecting: !!native.base && !presenting && presentChecked }),
+  )
 
   /** Device pixels per CSS pixel of the frame: the display's, or less where Max resolution caps the frame. */
   let scale = $state(window.devicePixelRatio || 1)
@@ -189,10 +188,11 @@
     let cancelled = false
     invoke<{ available: boolean; reason: string | null }>('viewport_status')
       .then((s) => {
-        presentAvailable = s.available
-        if (!s.available) console.info('[viewport] frame stream:', s.reason)
+        presentUnavailable = s.available ? null : (s.reason ?? 'no composition layer')
+        if (presentUnavailable) console.warn('[viewport] no native presentation:', presentUnavailable)
       })
-      .catch(() => {})
+      .catch((e) => (presentUnavailable = String(e)))
+      .finally(() => (presentChecked = true))
     measure = () => {
       if (!el) return
       stage = fitted ? fitRect(el.clientWidth, el.clientHeight, frame.aspect) : { x: 0, y: 0, w: el.clientWidth, h: el.clientHeight }
@@ -237,8 +237,7 @@
     window.addEventListener('keyup', flyKey, true)
     window.addEventListener('blur', flyStop)
     const onVisibility = () => {
-      pageVisible = !document.hidden
-      if (presenting) invoke('viewport_visible', { visible: pageVisible }).catch(() => {})
+      if (presenting) invoke('viewport_visible', { visible: !document.hidden }).catch(() => {})
     }
     document.addEventListener('visibilitychange', onVisibility)
     getCurrentWebview()
@@ -258,7 +257,7 @@
       unlisten?.()
       ro.disconnect()
       stopScale()
-      retry.reset()
+      session++
       clearTimeout(resizeTimer)
       el?.removeEventListener('wheel', wheel)
       window.removeEventListener('keydown', flyKey, true)
@@ -369,20 +368,6 @@
   oncontextmenu={(e) => e.preventDefault()}
   ondblclick={(e) => native.sendInput({ t: 'dblclick', ...at(e) })}
 >
-  {#if streamUrl}
-    <img
-      class="frame"
-      src={streamUrl}
-      alt=""
-      draggable="false"
-      style:left="{stage.x}px"
-      style:top="{stage.y}px"
-      style:width={fitted ? `${stage.w}px` : undefined}
-      style:height={fitted ? `${stage.h}px` : undefined}
-      onerror={() => native.base && retry.failed()}
-      onload={() => retry.reset()}
-    />
-  {/if}
   {#if native.base && gate}
     <div class="gate" class:fitted style:left="{gate.x}px" style:top="{gate.y}px" style:width="{gate.w}px" style:height="{gate.h}px">
       {#if guided}<span class="gate-label">{frameLabel(frame.aspect)}</span>{/if}
@@ -392,7 +377,7 @@
     <ViewGizmo />
   {/if}
   {#if native.base && app.settings.view.stats}
-    <StatsOverlay {presenting} />
+    <StatsOverlay />
   {/if}
   {#if native.base}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -510,6 +495,14 @@
       <span class="err-text">{native.error ?? 'The renderer stopped answering'}</span>
       {#if !native.base || native.hung}<button onpointerdown={(e) => e.stopPropagation()} onclick={() => native.restart()}>Restart the renderer</button>{/if}
     </div>
+  {:else if message === 'connecting'}
+    {#if presentUnavailable}
+      <div class="msg error"><Icon name="error" size={15} /><span class="err-text">This window can't show the view: {presentUnavailable}</span></div>
+    {:else}
+      <div class="msg" title={presentTrouble ? `Trying again: ${presentTrouble}` : 'Waiting for the renderer to present into the window'}>
+        <span class="spinner"></span>Connecting the view{#if presentTrouble}<span class="trouble">{presentTrouble}</span>{/if}
+      </div>
+    {/if}
   {/if}
 </div>
 
@@ -530,16 +523,6 @@
 
   .host:active {
     cursor: grabbing;
-  }
-
-  .frame {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    display: block;
-    pointer-events: none;
-    user-select: none;
   }
 
   /* ---- the bar over the image's top left */
@@ -824,6 +807,11 @@
 
   .err-text {
     white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .trouble {
+    color: var(--muted);
     overflow-wrap: anywhere;
   }
 

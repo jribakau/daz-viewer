@@ -7,8 +7,8 @@
 // cleans on its schedule, shown blended from DLSS's last image as the samples come in; it waits 0.4 s
 // of stillness first, as input arrives slower than frames render and a pause of one frame
 // is no still. The thin
-// preview goes with the DLSS frames (`scatterAsThin` 2), the stream's quality with the still (the
-// renderer's frame stream), so nothing here resets the accumulation once it runs. Anything that
+// preview goes with the DLSS frames (`scatterAsThin` 2), so nothing here resets the
+// accumulation once it runs. Anything that
 // changes the image starts it over in the renderer.
 //
 // Two of the Render tab's modes still need a hand 0.4 s after the view stops, since the
@@ -19,9 +19,6 @@ import type { Settings } from '../ipc'
 
 /** Stillness before the still begins: the renderer's hand-off waits this long, and so do the app's own modes. */
 const REFINE_DELAY_MS = 400
-
-/** The stream while the image moves: the default quality at 4:2:0 chroma, encoded for speed. The renderer raises both for a still. */
-const STREAM_MOVING = { streamQuality: 92, streamFullChroma: false }
 
 /** Samples per pixel over which the shown image blends from DLSS's to the denoised accumulation: 32, a second at the still's
  * 30 fps on a figure, where 64 kept DLSS's thin skin preview on screen for two. */
@@ -82,7 +79,6 @@ function rendering(s: Settings): Record<string, unknown> {
     ptAdaptiveSampling: true,
     dlssHandoffSpp: HANDOFF_SPP,
     dlssHandoffDelayMs: REFINE_DELAY_MS,
-    ...STREAM_MOVING,
   }
 }
 

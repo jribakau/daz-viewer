@@ -15,4 +15,11 @@ describe('the viewport message', () => {
     expect(viewportMessage({ ...base, error: true })).toBe('error')
     expect(viewportMessage(base)).toBeNull()
   })
+
+  it('says the view is connecting last, behind every other message', () => {
+    expect(viewportMessage({ ...base, connecting: true })).toBe('connecting')
+    expect(viewportMessage({ ...base, connecting: true, error: true })).toBe('error')
+    expect(viewportMessage({ ...base, connecting: true, busy: true })).toBe('busy')
+    expect(viewportMessage({ ...base, connecting: true, starting: true })).toBe('starting')
+  })
 })

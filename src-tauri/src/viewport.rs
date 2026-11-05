@@ -1,5 +1,6 @@
 //! Native presentation (docs/foundations-roadmap.md item 1): the renderer presents its frames
-//! straight into this window instead of streaming JPEGs to an `<img>`.
+//! straight into this window. It is the viewport's only view: the renderer's JPEG stream is for the
+//! headless tools.
 //!
 //! A DirectComposition target is made on the main window with topmost = false, so its visual draws
 //! below the WebView2's child windows, and the webview's background is transparent: the page shows
@@ -9,8 +10,8 @@
 //! (native/vk_gltf_renderer/src/frame_present.hpp, `POST /present/attach`). Rust never touches a frame.
 //!
 //! Each renderer session gets a surface of its own; a stopped or crashed one leaves the visual
-//! empty, and the webview shows the stream until the next attach. FIGURE_VIEWER_STREAM=1 keeps the
-//! stream (a CDP screenshot sees only the page, not the layer under it).
+//! empty until the next attach. A CDP screenshot sees only the page, not the layer under it: the
+//! renderer's `GET /frame` has the picture.
 
 use serde::Serialize;
 use std::cell::RefCell;
@@ -29,10 +30,6 @@ use crate::native::Native;
 
 /// COMPOSITIONOBJECT_READ | COMPOSITIONOBJECT_WRITE (dcomp.h), not in the windows crate.
 const COMPOSITIONOBJECT_ALL_ACCESS: u32 = 0x0003;
-
-fn wanted() -> bool {
-    !std::env::var("FIGURE_VIEWER_STREAM").is_ok_and(|v| v == "1")
-}
 
 /// The composition tree; COM objects of the main thread, so they live there.
 struct Comp {
@@ -65,7 +62,7 @@ pub fn setup(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         frame(&window);
     }
-    let reason = if wanted() { build(app).err() } else { Some("FIGURE_VIEWER_STREAM=1".into()) };
+    let reason = build(app).err();
     if let Some(r) = &reason {
         eprintln!("[viewport] native presentation unavailable: {r}");
     }
@@ -175,7 +172,8 @@ pub fn viewport_status(viewport: State<'_, Viewport>) -> ViewportStatus {
 }
 
 /// Hands the running renderer a new surface and asks it to present into it. Returns the
-/// renderer's answer (`{"ok":..,"status":..}`, frame_present.cpp).
+/// renderer's answer (`{"ok":..,"pending":..,"status":..}`, frame_present.cpp). A pending one keeps
+/// the surface: the renderer attaches to it when its loop comes back.
 #[tauri::command]
 pub async fn viewport_attach(app: AppHandle, native: State<'_, Native>) -> Result<serde_json::Value, String> {
     if let Some(reason) = app.state::<Viewport>().unavailable.lock().unwrap().clone() {
@@ -204,7 +202,8 @@ pub async fn viewport_attach(app: AppHandle, native: State<'_, Native>) -> Resul
             return Err(e);
         }
     };
-    if value.get("ok") != Some(&serde_json::Value::Bool(true)) {
+    let yes = |key: &str| value.get(key) == Some(&serde_json::Value::Bool(true));
+    if !yes("ok") && !yes("pending") {
         on_main(&app, clear_surface)?;
     }
     Ok(value)
@@ -236,7 +235,7 @@ pub async fn viewport_visible(native: State<'_, Native>, visible: bool) -> Resul
         .map(|_| ())
 }
 
-/// Back to the stream: the renderer stops presenting and the visual goes empty.
+/// The renderer stops presenting and the visual goes empty (its session ended).
 #[tauri::command]
 pub async fn viewport_detach(app: AppHandle, native: State<'_, Native>) -> Result<(), String> {
     if let Some((port, token)) = native.with_session(|port, token, _| (port, token.to_string())) {

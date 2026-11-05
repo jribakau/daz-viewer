@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { attachFailure, layoutFor, presentFailure, type PresentStatus } from '../../src/lib/native/presenter'
+import { attachOutcome, connect, layoutFor, pendingOutcome, PENDING_POLL_MS, presentFailure, RETRY_FIRST_MS, RETRY_MAX_MS, type AttachAnswer, type PresentStatus } from '../../src/lib/native/presenter'
 
 const status = (over: Partial<PresentStatus>): PresentStatus => ({ state: 'attached', width: 0, height: 0, presented: 0, dropped: 0, skipped: 0, inputMs: 0, inputMsLast: 0, inputSamples: 0, error: null, ...over })
 
@@ -38,14 +38,96 @@ describe('presentFailure', () => {
   })
 })
 
-describe('attachFailure', () => {
-  it('is null for an attach that took', () => {
-    expect(attachFailure({ ok: true, status: status({}) })).toBeNull()
+describe('attachOutcome', () => {
+  it('presents on an ok answer', () => {
+    expect(attachOutcome({ ok: true, status: status({}) })).toEqual({ kind: 'presenting' })
   })
 
-  it("names the renderer's or the call's reason", () => {
-    expect(attachFailure({ ok: false, status: status({ state: 'detached', error: 'no LUID' }) })).toBe('no LUID')
-    expect(attachFailure(null, 'the renderer is older than the app (no /present)')).toBe('the renderer is older than the app (no /present)')
-    expect(attachFailure(null)).toBe('no answer')
+  it('waits for one the renderer had no time for yet', () => {
+    expect(attachOutcome({ ok: false, pending: true, status: status({ state: 'attaching' }) })).toEqual({ kind: 'pending' })
+  })
+
+  it("says why one failed: the renderer's error, or the call's", () => {
+    expect(attachOutcome({ ok: false, status: status({ state: 'detached', error: 'no LUID' }) })).toEqual({ kind: 'failed', why: 'no LUID' })
+    expect(attachOutcome(null, 'the renderer is older than the app (no /present)')).toEqual({ kind: 'failed', why: 'the renderer is older than the app (no /present)' })
+    expect(attachOutcome(null)).toEqual({ kind: 'failed', why: 'no answer' })
+  })
+})
+
+describe('pendingOutcome', () => {
+  it('is still on its way while attaching, or with no answer', () => {
+    expect(pendingOutcome(status({ state: 'attaching' }))).toEqual({ kind: 'pending' })
+    expect(pendingOutcome(null)).toEqual({ kind: 'pending' })
+  })
+
+  it('presents once attached, shown or hidden, and says why when it failed', () => {
+    expect(pendingOutcome(status({}))).toEqual({ kind: 'presenting' })
+    expect(pendingOutcome(status({ state: 'hidden' }))).toEqual({ kind: 'presenting' })
+    expect(pendingOutcome(status({ state: 'detached', error: 'CreateSwapChainForCompositionSurfaceHandle failed' }))).toEqual({
+      kind: 'failed',
+      why: 'CreateSwapChainForCompositionSurfaceHandle failed',
+    })
+  })
+})
+
+describe('connect', () => {
+  /** A renderer whose attach answers come from `answers` in turn, and whose status from `statuses`. */
+  function fake(answers: (AttachAnswer | Error)[], statuses: (PresentStatus | null)[] = [], alive = () => true) {
+    const log = { attaches: 0, sleeps: [] as number[], troubles: [] as (string | null)[] }
+    const run = connect({
+      attach: async () => {
+        log.attaches++
+        const a = answers.shift()
+        if (!a) throw new Error('no more answers')
+        if (a instanceof Error) throw a.message
+        return a
+      },
+      status: async () => statuses.shift() ?? null,
+      sleep: async (ms) => void log.sleeps.push(ms),
+      alive,
+      trouble: (why) => void log.troubles.push(why),
+    })
+    return { run, log }
+  }
+
+  it('presents at once when the attach takes', async () => {
+    const { run, log } = fake([{ ok: true, status: status({}) }])
+    expect(await run).toBe(true)
+    expect(log).toEqual({ attaches: 1, sleeps: [], troubles: [null] })
+  })
+
+  it('waits for a pending attach to land rather than sending another (a start that builds its pipeline)', async () => {
+    const attaching = status({ state: 'attaching' })
+    const { run, log } = fake([{ ok: false, pending: true, status: attaching }], [attaching, null, attaching, status({})])
+    expect(await run).toBe(true)
+    expect(log.attaches).toBe(1)
+    expect(log.sleeps).toEqual([PENDING_POLL_MS, PENDING_POLL_MS, PENDING_POLL_MS, PENDING_POLL_MS])
+  })
+
+  it('tries a failed attach again, a little later each time, until it takes', async () => {
+    const failed = { ok: false, status: status({ state: 'detached', error: 'no LUID' }) }
+    const { run, log } = fake([failed, new Error('the renderer is not running'), failed, failed, failed, failed, { ok: true, status: status({}) }])
+    expect(await run).toBe(true)
+    expect(log.attaches).toBe(7)
+    expect(log.sleeps).toEqual([RETRY_FIRST_MS, 1000, 2000, 4000, RETRY_MAX_MS, RETRY_MAX_MS])
+    expect(log.troubles).toEqual(['no LUID', 'the renderer is not running', 'no LUID', 'no LUID', 'no LUID', 'no LUID', null])
+  })
+
+  it('tries again when a pending attach fails as it lands', async () => {
+    const { run, log } = fake(
+      [{ ok: false, pending: true, status: status({ state: 'attaching' }) }, { ok: true, status: status({}) }],
+      [status({ state: 'detached', error: 'device lost' })],
+    )
+    expect(await run).toBe(true)
+    expect(log.attaches).toBe(2)
+    expect(log.troubles).toEqual(['device lost', null])
+  })
+
+  it('stops when the renderer session ends, presenting or not', async () => {
+    let calls = 0
+    const { run, log } = fake([{ ok: false, pending: true, status: status({ state: 'attaching' }) }], [], () => calls++ < 3)
+    expect(await run).toBe(false)
+    expect(log.attaches).toBe(1)
+    expect(log.troubles).toEqual([])
   })
 })

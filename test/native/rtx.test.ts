@@ -121,7 +121,8 @@ describe('RtxQuality parameters', () => {
     const { q, sets } = setup()
     await q.start()
     expect(sets[0]).toMatchObject({ dlssEnable: true, optixEnable: true, optixAutoDenoiseSpp: 8, scatterAsThin: 2, ptMaxSamples: defaultSettings.rtxMaxFrames, ptAdaptiveSampling: true })
-    expect(sets[0]).toMatchObject({ streamQuality: 92, streamFullChroma: false })
+    // the app shows the frames the renderer presents into its window: the JPEG stream's settings are the headless tools'
+    expect(sets.some((s) => 'streamQuality' in s || 'streamFullChroma' in s)).toBe(false)
     expect(sets.some((s) => 'ptFireflyClamp' in s)).toBe(false)
   })
 

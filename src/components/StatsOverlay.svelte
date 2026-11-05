@@ -1,16 +1,13 @@
 <script lang="ts">
-  // The viewport's performance stats (the viewport bar's Display, Performance stats): the renderer's /stats, polled
-  // twice a second. Frames shown a second and frames dropped are counted here, from the stream's
-  // totals; the input latency runs from an /input request's arrival to the encode of the first frame
-  // drawn after it (the decode and display in this window add a few ms); CPU and GPU are the
-  // renderer's profiler sections, averaged over its recent frames. While the renderer presents
-  // natively (`presenting`) nothing is encoded: frames shown and dropped come from its /present.
+  // The viewport's performance stats (the viewport bar's Display, Performance stats): the renderer's /stats and
+  // /present, polled twice a second. Frames shown a second and frames dropped are counted here, from the frames
+  // it presented into the window; the input latency runs from an /input request's arrival to the Present() of
+  // the first frame drawn after it (the refresh and the compositor add to it); CPU and GPU are the renderer's
+  // profiler sections, averaged over its recent frames.
   import { app } from '../lib/state/app.svelte'
   import { native } from '../lib/state/native.svelte'
   import type { PresentStatus } from '../lib/native/presenter'
   import FrameTimeGraph from './FrameTimeGraph.svelte'
-
-  let { presenting = false }: { presenting?: boolean } = $props()
 
   interface Section {
     name: string
@@ -19,16 +16,9 @@
     gpu: number
   }
   interface Stats {
-    sent: number
-    replaced: number
-    skipped: number
     width: number
     height: number
-    encodeMs: number
     idle: boolean
-    inputMs: number
-    inputMsLast: number
-    inputSamples: number
     profile: { sections: Section[]; gpuMemoryMB?: number; gpuBudgetMB?: number } | null
   }
 
@@ -39,8 +29,6 @@
 
   $effect(() => {
     if (!native.base) return
-    // read here, so the poll starts again when presenting starts or stops
-    const local = presenting
     let prev: { at: number; sent: number; dropped: number } | null = null
     let stopped = false
     const json = <T,>(path: string): Promise<T | null> =>
@@ -48,12 +36,11 @@
         .then((r) => (r.ok ? r.json() : null))
         .catch(() => null)
     const poll = async () => {
-      const [s, p] = await Promise.all([json<Stats>('/stats'), local ? json<PresentStatus>('/present') : null])
+      const [s, p] = await Promise.all([json<Stats>('/stats'), json<PresentStatus>('/present')])
       if (stopped || !s) return
       const now = performance.now()
-      // frames shown: presented natively, or sent down the stream
-      const sent = p ? p.presented : s.sent
-      const dropped = p ? p.dropped : s.replaced + s.skipped
+      const sent = p?.presented ?? 0
+      const dropped = p?.dropped ?? 0
       if (prev && now > prev.at) {
         shownFps = ((sent - prev.sent) * 1000) / (now - prev.at)
         droppedFps = ((dropped - prev.dropped) * 1000) / (now - prev.at)
@@ -85,8 +72,7 @@
       · {present ? present.width : stats.width}×{present ? present.height : stats.height}{#if triangles} · {triangles.toLocaleString()} tris{/if}
     </div>
     <div>
-      {#if frame}GPU {ms(frame.gpu)} ms · CPU {ms(frame.cpu)} ms · {/if}{#if present}input → present {present.inputSamples ? `${present.inputMs.toFixed(0)} ms (last ${present.inputMsLast.toFixed(0)})` : '—'}{:else}encode {ms(stats.encodeMs)} ms
-      · input → frame {stats.inputSamples ? `${stats.inputMs.toFixed(0)} ms (last ${stats.inputMsLast.toFixed(0)})` : '—'}{/if}
+      {#if frame}GPU {ms(frame.gpu)} ms · CPU {ms(frame.cpu)} ms · {/if}input → present {present?.inputSamples ? `${present.inputMs.toFixed(0)} ms (last ${present.inputMsLast.toFixed(0)})` : '—'}
     </div>
     {#if stats.profile?.gpuBudgetMB}
       <div>GPU memory {gb(stats.profile.gpuMemoryMB ?? 0)} / {gb(stats.profile.gpuBudgetMB)} GB</div>
