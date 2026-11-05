@@ -1513,6 +1513,40 @@ below in these ways:*
   - **Go on** only if a simulated frame is under 8 ms and parity holds. The target is 2-4 ms *est.*
   - **Otherwise** Decision 16 applies.
 - **13b. Settle on the GPU, in the frame. Hardest.**
+
+  *First slice built 2026-11-05, awaiting the user's look: the drape no longer stops the app. Not in the frame yet, as the text
+  below has it; a second queue instead:*
+  - *The renderer asks the device for a compute queue beside its graphics one (`main.cpp`; a dedicated compute family on NVIDIA;
+    a device without one starts as before and the cloth shares the renderer's queue). The GPU cloth solver runs on it
+    (`DforceGpu::useQueue`), so any thread may drive it, and the driver settles it on the pool as it does the CPU's
+    (`Dforce::pump`, `onThePool`): the application thread never waits on the GPU's cloth. One that fails goes to the CPU in the
+    same job, an edit ends it within a frame, and its device memory is let go before its result is seen, so a figure removed or
+    the app closed mid-drape waits a frame for it at most.*
+  - *The cluster solve is on in the app (`DforceGpu::Options::clusterSize` 1024). Small pieces share a cluster now, so a cloth
+    hair's cards don't take a workgroup each.*
+  - *While a drape is on its way on the GPU, the still stops refining 8 frames after the last change (`setStillPaused`,
+    `GltfRenderer::updateFrameCounter`), so the cloth's queue has the GPU. A move of the view draws as ever, and the drape's landing
+    restarts the still as it always did. Without it the drape took 3.2 s beside a refining still, against 2.4 before.*
+  - *The body is skinned on the pool for the GPU solver (`cloth::skin`); it made no measurable difference.*
+  - *Measured with `scripts/physics-gate/drape_in_frame.py` (a headless renderer at 1280x720 with its stream read, Mirel in the
+    Kai Dress standing; from dForce turned on to the drape in place), on an idle RTX 4080, against `FV_DFORCE_GPU_DEBUG=12` (a
+    dispatch a colour on the renderer's thread, as before step 13) on the same build:*
+
+    | | drape | the settle | frames meanwhile: median, 99th centile, longest |
+    |---|---|---|---|
+    | camera still | 1.81 s (2.34 before) | 0.77 s (1.43) | 32, 38, 46 ms (59, 59, 82) |
+    | camera orbiting | 2.30 s (2.33) | 1.35 s (1.45) | 40, 52, 53 ms (50, 97, 415) |
+
+    *Of the 1.8 s, 0.4 is the debounce and about 0.5 building the model and the buffers on the pool. G3's 1.5 s isn't met. While
+    the view moves, the cloth shares the GPU with the path tracer: 19 ms of GPU a simulated frame against 4.3 alone.*
+  - *Drapes after the change (`gpu_spike.py`): the skirt standing -0.02 cm from the CPU's hem, the dress +0.34 (stretch p99 1.28),
+    striding as in 13a.*
+  - *Tests: `Dforce.aGpuSettleOnAQueueOfItsOwnRunsOnThePoolAndAnEditDropsIt`, `.aGpuSettleOnThePoolThatFailsGoesToTheCpuInTheSameJob`,
+    `ClothClusters.smallPiecesShareACluster`.*
+  - *Not done of 13b: generic compute in `rs::GpuBackend`, the readback ring, the persistent posed cage and the kinematic skin
+    from the joint packs, recording into the renderer's frame with a budget and its cost model, the device-loss guards' kinds, and
+    gates G2-G4 in full. A device with one queue keeps today's slices on the application thread. The model's build (0.22 s) and
+    the buffers (0.24 s) are still made per settle.*
   - Generic compute, the readback ring, the persistent posed cage, the shared kernels, the model uploaded once, and kinematic skin
     from the joint packs (`scene_residency.cpp:2766-2781`), all behind `ClothBackend`.
   - The adaptive budget with its cost model, and both early returns gated.
