@@ -452,10 +452,37 @@ first trial after a long still 260 ms (see the entry below).
     Compiled out because the loop, never run, still cost a still frame 0.8% (272.0 against 269.7 ms):
     Slang keeps the dead second `sampleLights` (62,500 SPIR-V words); with the `#if` the shader is
     the old one but for constants.
-  - *Next:* the reuse, which carries the shadows: a reservoir per pixel holding a sample that was
-    visible, passed to the next frame (reprojected under DLSS) and to neighbours, so a wall keeps the
-    lamps it found lit. Temporal first, at the first hit inside the path tracer; spatial needs the
-    pass split after the primary hits. The candidate stage above is its input. Each extra candidate
+  - *Reuse from frame to frame, built 2026-11-05 (renderer, compiled out like the above):* the
+    camera's first surface keeps the sample it shaded in a record per pixel (two uint4: the point,
+    its normal, the emissive triangle and barycentrics or the environment's direction, W and M;
+    `light_ris.h.slang`), and the next frame takes it in as one more candidate, re-weighed at its own
+    point (`evaluateReusedLight`: the emitter's point from today's geometry, its texel, and the pdf
+    today's pick would give it, for MIS). A shadowed sample is kept as W 0, so what a pixel carries
+    is what it found lit. DLSS frames find the record where the surface was on screen
+    (`firstHitPosPrev`, `prevMVP`); a record of another surface (5% of the camera distance, normal
+    0.9) is dropped. `ptLightReuse` (stills), `ptLightReuseDlss`, `ptLightReuseCap` (20); 64 bytes a
+    pixel while on, not yet in `refuseFrameSize`'s count. Unbiased on an unchanged pixel (gtest
+    `LightReuse.AChainOverFramesStaysUnbiased`: a point light no record holds, samples that weigh
+    nothing, a shadow, 12 frames).
+    *Found and fixed while measuring:* the first version wiped a pixel's history (M 0) when its sample
+    could not be stored (a punctual light) or weighed nothing, which zeroed records make common: the
+    M weights then let the fresh candidates count in full on top of what the history covered, and
+    7TEST came out 6% too bright at 32 samples, 9% at 1024, three times in its darkest blocks (the
+    debug modes pinned it on the zeroing: without it +0.7%, with the record ignored −0.25%). Now M
+    never depends on what was drawn, and a punctual light, which no record holds, is weighed by the
+    current candidates alone (`lightReuseCandidateShare`).
+    *Measured* (7TEST, as above): a frame of 4 samples 267 ms, with reuse 325 (+22%), with reuse and 4
+    candidates 627; the tone-mapped error at 32 samples 0.02076, 0.02058 (−1%), 0.01991 (−4%); the
+    mean of 1024 samples with reuse within 0.25% of the reference (one candidate: 0.12%), what is left
+    darker along edges the jitter crosses. So on a still it buys nothing: a pixel's own history holds
+    only its own past candidates, as many as the samples it averages anyway. It is for one sample a
+    frame, the moving view, where a frame's sample stands for twenty frames of candidates: not
+    measured yet (Ray Reconstruction's image, a moving camera).
+  - *Next:* what removes the speckle is a pixel taking what its neighbours found lit: spatial reuse,
+    from the previous frame's records (no pass split) or after the primary hits (a pass split). With
+    the shadows in the records it is biased, darker along shadow edges, unless each neighbour's sample
+    is traced from this pixel's point too (RTXDI's unbiased mode): for DLSS frames the biased one,
+    as RTXDI does under Ray Reconstruction; a still keeps unbiased sampling. Each extra candidate
     re-scores the whole pick (every punctual light and the cut's 64 nodes): share the pick set, walk
     the cut once for stratified candidates, and weigh by a cheap BSDF before the reuse adds its own.
 - **The full environment table's pdf is the filtered alpha** — S. *Found 2026-10-26:* the full
