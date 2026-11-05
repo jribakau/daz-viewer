@@ -4,6 +4,9 @@ First the orbit alone (or, with --still, the camera still while a still refines)
 frames meanwhile (the longest, the 99th centile, the median) against the orbit alone.
 FV_DFORCE_GPU_DEBUG=12 in the environment runs the solver as before step 13 (a dispatch a colour, on the
 renderer's thread), for an A/B on one build.
+With --again, once the drape lands a pose edit (the hip turned, --turn degrees) drapes it again: the solver
+kept from the first drape starts over on its model and buffers (physics-plan step 13b), so the second drape
+is timed from the edit as the first is from dForce turned on.
 
   python -I drape_in_frame.py [--label x] [--out dir] [--wear rel]
 
@@ -27,6 +30,10 @@ ap.add_argument("--out", default=str(REPO / "output" / "physics-gate" / "drape-i
 ap.add_argument("--figure", default="People/Genesis 9/Characters/Mirel.duf")
 ap.add_argument("--wear", default="People/Genesis 9/Clothing/ZKuro/ZK Kai Dress/ZK Kai Dress.duf")
 ap.add_argument("--still", action="store_true", help="the camera still: the drape beside a still that refines")
+ap.add_argument("--again", action="store_true", help="a pose edit after the drape, and its drape timed")
+ap.add_argument("--turn", type=float, default=10.0, help="--again's hip turn, degrees")
+ap.add_argument("--exe", help="another renderer build (a side copy, when the app holds the usual one)")
+ap.add_argument("--no-contact", action="store_true", help="body contact off: a pose edit then leaves the rest cages as they were")
 ap.add_argument("--pose", default="People/Genesis 9/Poses/3D Sugar/Lifestyle Walk/LW G9 Feminine 05 Standing.duf")
 args = ap.parse_args()
 out = Path(args.out) / args.label
@@ -66,8 +73,8 @@ class Orbit:
         self.r.input([{"t": "up", "b": 0, "x": self.x, "y": self.y}])
 
 
-result = {"label": args.label, "debug": os.environ.get("FV_DFORCE_GPU_DEBUG", ""), "still": args.still}
-with Session(size=size, stream=True, logs=out, settings={"maxTextureSize": 256}) as r:
+result = {"label": args.label, "debug": os.environ.get("FV_DFORCE_GPU_DEBUG", ""), "still": args.still, "contact": not args.no_contact}
+with Session(size=size, stream=True, logs=out, settings={"maxTextureSize": 256}, **({"exe": args.exe} if args.exe else {})) as r:
     t = time.perf_counter()
     prop = r.wait_job(r.cmd("load", {"rel": args.figure})["job"]).get("prop")
     r.wait_jobs()
@@ -75,6 +82,8 @@ with Session(size=size, stream=True, logs=out, settings={"maxTextureSize": 256})
     r.wait_jobs()
     r.wait_job(r.cmd("load", {"rel": args.pose, "prop": prop})["job"])
     r.wait_jobs()
+    if args.no_contact:
+        r.cmd("figure.contact", {"prop": prop, "on": False})
     r.cmd("dforce.enable", {"prop": prop, "on": False})
     result["setupS"] = round(time.perf_counter() - t, 1)
     # what the load left running in the background (textures landing, the wear's own settle) done first
@@ -103,6 +112,24 @@ with Session(size=size, stream=True, logs=out, settings={"maxTextureSize": 256})
     result["drapeS"] = round(landed - t_on, 2) if landed else None
     result["whileDraping"] = gaps([f for f in r.frames_since(t_on) if landed is None or f[0] <= landed])
     result["topic"] = r.topic(f"dforce/{prop}")
+
+    if args.again and landed:
+        time.sleep(1.5)
+        orbit = None if args.still else Orbit(r)
+        t_edit = time.perf_counter()
+        r.cmd("pose.set", {"prop": prop, "values": {"hip/rotation/y": args.turn}})
+        again, seen_busy = None, False
+        while time.perf_counter() < t_edit + 60:
+            d = r.topic(f"dforce/{prop}") or {}
+            seen_busy = seen_busy or bool(d.get("busy"))
+            if seen_busy and not d.get("busy"):
+                again = time.perf_counter()
+                break
+            time.sleep(0.01)
+        if orbit:
+            orbit.stop()
+        result["againS"] = round(again - t_edit, 2) if again else None
+        result["whileAgain"] = gaps([f for f in r.frames_since(t_edit) if again is None or f[0] <= again])
 
 log = (out / "native.log").read_text(encoding="utf-8", errors="replace").splitlines()
 result["log"] = [l for l in log if "dForce GPU" in l or "dforceGpuSettle" in l or "dforce:" in l.lower() and "fv-time" in l]

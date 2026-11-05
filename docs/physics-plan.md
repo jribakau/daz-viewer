@@ -1547,6 +1547,41 @@ below in these ways:*
     from the joint packs, recording into the renderer's frame with a budget and its cost model, the device-loss guards' kinds, and
     gates G2-G4 in full. A device with one queue keeps today's slices on the application thread. The model's build (0.22 s) and
     the buffers (0.24 s) are still made per settle.*
+  *Second slice built 2026-11-05: the solver kept between settles.*
+  - *The driver keeps a figure's GPU solver from one settle to the next (`Dforce::m_gpuSim`, `ClothBackend::restart`). For the
+    same garments, shapes and settings (`cloth::sameButPose`: only the target cage, the bones' matrices and gravity new) it keeps
+    its model, its buffers and its kernels and puts the state back to the start (`DforceGpu::Impl::resetState`), so a pose edit's
+    settle begins at once. A collider's rest cage counts as its pose too: a body's contact dents change it with every pose, and
+    the model holds nothing of it but its copy, so it goes in as it is and the start is separated from it again. Other shapes (a
+    dial turned) make the model again on the pool, with the kernels kept (`Kernels`: the layout, the nine pipelines, the
+    command pool). It goes when dForce is turned off or the mode changes; one that failed isn't kept. A model made again says
+    why in the log ("the model is made again: mesh 0's rest changed"). `FV_DFORCE_GPU_DEBUG` bit 16 makes a new one each
+    settle, as before.*
+  - *What the first drape's half second was: the model 0.18-0.24 s, its clusters, colours and start about 0.05, the buffers 2 ms,
+    and compiling the kernels 0.18-0.21 s.*
+  - *Exact: `fv_cloth_bench` settles each job on one simulation, then again through `restart`, then again with the body dented
+    (a seventh of its rest cage 2 mm in) against a new simulation of the dented job. On the dress standing and striding and the
+    SITB outfit, the restarted drape is the first's to the bit, and the dented one the new simulation's to the bit (and not the
+    undented drape). Setup and settle on an idle RTX 4080: the dress 488 ms new, 238 restarted; striding 1,389 and 1,139; SITB
+    369 and 289.*
+  - *In the app (`drape_in_frame.py --still --again`: Mirel in the Kai Dress, headless 1280x720, idle GPU; the second drape after
+    the hip turned 10 degrees, timed from the edit):*
+
+    | | from the settle's prepare to its first frame | drape lands |
+    |---|---|---|
+    | first drape | 438-462 ms | 1.62-1.64 s |
+    | the next, body contact on | 16 ms (228 with only the kernels kept, about 440 before) | 1.75 s |
+    | the next, body contact off | 2 ms | 1.58 s |
+
+    *The next drape's settle is longer than the first's (1.13 s against 0.72): the turn moves the body further, and its frames
+    go in pieces.*
+  - *Measured and not built: the kinematic skin on the GPU. The host skins in 0.8 ms a frame in the app (42 ms a settle; 0.2 in
+    the bench), so it would save little. The host's real share is the collision grid: about 5 ms a frame in the app, 248 ms of the
+    first settle's 717 and 411 of the next's 1,128 (0.9 ms a frame in the bench). That is the next thing to make cheaper.*
+  - *Tests: `ClothSurface.sameButPoseLooksPastThePoseAlone`, `Dforce.theGpuSolverIsKeptBetweenSettlesAndGoesWhenDforceIsTurnedOff`;
+    `Dforce.aSettleOnTheGpuGoesInSlicesAndAnEditDropsItAtOnce` restated (the solver is kept after a settle).*
+  - *The kept solver holds its buffers while dForce is on, tens of MB for a dress; turned off, they go. G3's 1.5 s isn't met by
+    the first drape (1.62 s: the 0.4 s debounce, the model's 0.2 and the grid's 0.25).*
   - Generic compute, the readback ring, the persistent posed cage, the shared kernels, the model uploaded once, and kinematic skin
     from the joint packs (`scene_residency.cpp:2766-2781`), all behind `ClothBackend`.
   - The adaptive budget with its cost model, and both early returns gated.
