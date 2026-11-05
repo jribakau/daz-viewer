@@ -1578,6 +1578,29 @@ below in these ways:*
   - *Measured and not built: the kinematic skin on the GPU. The host skins in 0.8 ms a frame in the app (42 ms a settle; 0.2 in
     the bench), so it would save little. The host's real share is the collision grid: about 5 ms a frame in the app, 248 ms of the
     first settle's 717 and 411 of the next's 1,128 (0.9 ms a frame in the bench). That is the next thing to make cheaper.*
+
+  *Third slice built 2026-11-05: the collision grid sized by its cells.*
+  - *The grid moved out of the solver into `figure/physics/collide/sweep_grid.{hpp,cpp}` (`buildSweepGrid`, and the
+    old build kept as `buildSweepGridReference`). Its table was sized from the entries (a face once per cell its sweep meets:
+    110,000-313,000 a frame) while 7,000-9,500 cells are met, so every frame cleared, filled and copied 8-32 MB. Now it is sized
+    by the cells met, at most an eighth full (2-4 MB), from the last frame's size, doubling when it fills, never past the old
+    size; each entry's slot is kept for the placing (one hash lookup an entry, not two), and the faces' boxes are made on the
+    pool. The cell hash gains MurmurHash3's finishing mix, host and kernel alike, so a fuller table's probes stay short (1.1
+    slots read to find a cell, 1.2 to miss one, by `fv_cloth_bench --grid`).*
+  - *Exact: each cell holds the reference's faces in the same ascending order (the kernels take the first of equally near faces,
+    so that order is part of the drape; where a cell lies in the table is not). `fv_cloth_bench --grid` checks every frame of
+    four jobs' transitions; the GPU drapes of three jobs keep their bits.*
+  - *Measured: the grid 2.2-3.3x cheaper on the host; the GPU's collision pass about 0.2-0.3 ms a frame dearer (the fuller
+    table). Settles on the kept solver (`fv_cloth_bench`): the dress 238 to 223 ms, SITB 289 to 280, the dress striding 1,139 to
+    869. In the app (`drape_in_frame.py --still --again`, as above):*
+
+    | | settle, of which the grid on the host | drape lands |
+    |---|---|---|
+    | first drape | 717 ms (248) to 538 (72) | 1.62 s to 1.55 |
+    | a pose edit's (the hip turned 10 degrees) | 1,128 ms (411) to 848 (103) | 1.75 s to 1.48 |
+
+  - *Tests: `SweepGrid.theGridHoldsTheReferencesCellsFrameAfterFrame`, `SweepGrid.everyFaceIsInEveryCellItsSweepMeetsInAscendingOrder`.*
+  - *G3's 1.5 s: the first drape is 0.05 s over it; of its 1.55, 0.4 is the debounce, 0.2 the model.*
   - *Tests: `ClothSurface.sameButPoseLooksPastThePoseAlone`, `Dforce.theGpuSolverIsKeptBetweenSettlesAndGoesWhenDforceIsTurnedOff`;
     `Dforce.aSettleOnTheGpuGoesInSlicesAndAnEditDropsItAtOnce` restated (the solver is kept after a settle).*
   - *The kept solver holds its buffers while dForce is on, tens of MB for a dress; turned off, they go. G3's 1.5 s isn't met by
