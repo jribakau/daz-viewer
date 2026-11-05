@@ -67,7 +67,6 @@
   const LIGHT_REUSE = [
     { value: 'off', label: 'Off' },
     { value: 'moving', label: 'While moving' },
-    { value: 'always', label: 'Always' },
   ]
   const STILL_QUALITY = [
     { value: 'balanced', label: 'Balanced' },
@@ -124,10 +123,10 @@
   />
   <SelectField
     label="Light reuse"
-    title="For scenes lit by many lamps (a street at night, a club): each pixel keeps the light it found lit and tries it again the next frame, instead of picking a lamp afresh, most of which a wall or a building hides. While moving, Ray Reconstruction then keeps more of the light where it is sparse (on Casino Strip at night the street went from 23% darker than the still to 10%), for about a third more path tracing a frame. On a still it costs a fifth more a frame for almost nothing. The first time it is switched on the renderer prepares it in the background, about a minute for each of its two versions, while the view draws as before; after that it switches at once. Off by default: it is being tried"
+    title="While the view moves, in scenes lit by many lamps (a street at night, a club): each pixel keeps the light it found lit and tries it again the next frame, instead of picking a lamp afresh, most of which a wall or a building hides. Ray Reconstruction then keeps more of the light where it is sparse (on Casino Strip at night a facade went from 22% darker than the still to 13%), for about a third more path tracing a frame (7 ms at 1280×720). The still never uses it. The first time it is switched on the renderer prepares it in the background, about a minute and a half, while the view draws as before; after that it switches at once. Off by default: it is being tried"
     value={S.rtxLightReuse}
     options={LIGHT_REUSE}
-    onchange={(v) => rtxSet({ rtxLightReuse: v as 'off' | 'moving' | 'always' })}
+    onchange={(v) => rtxSet({ rtxLightReuse: v as 'off' | 'moving' })}
   />
   <Switch
     label="Refine when still"

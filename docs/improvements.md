@@ -497,6 +497,33 @@ first trial after a long still 260 ms (see the entry below).
     the largest frame it ran at (48 MB at that input, 190 MB for a 2160×1395 still), not yet in
     `refuseFrameSize`'s count. *Look at:* Casino Strip at night, Light reuse While moving against Off:
     the street and the dark facades while orbiting, and the jump when the still takes over.
+  - *Shimmer on the club's leather, reported and fixed 2026-11-05:* with Always, the club's glossy
+    leather (a grain normal map, roughness 0.35) shimmered, and Off cleared it. Measured headless on
+    the club's tufted sofas (1TEST's figures stand by the armchairs; scratch `flicker.py`: the moving
+    view held still under DLSS, and the still's refinement, 3 s and 20 s of stream frames). Two
+    causes:
+    - *Constant M weights on a bumpy surface.* The jitter moves the bumped normal, so a record's sample
+      can shine many times brighter at the next point; with M over the sum of M it took its whole
+      history's weight there (12× the variance of no reuse in the gtest model of such a pixel), and the
+      cap on that (`lightReuseEffectiveM`) left the still 3.6% dark on the leather and the moving view
+      5%. Now the generalized balance heuristic (`lightReuseMis`): each side's M times its target here
+      and at the record's point, the second evaluated here with the record's shading normal and view
+      direction (`lightReuseMaterialThere`; the record's A holds depth, smooth normal, shading normal
+      and view, no target). Two BSDF evaluations more where a record exists. After: 0.9% and 0.6%
+      (gtest `LightReuse.AChainOverABumpyGlossyPixelStaysUnbiased`: unbiased, 2.1 against 2.26
+      without reuse and 9.7 with M weights alone).
+    - *A lucky sample lingers.* It stays with its pixel for about the history's length, and Ray
+      Reconstruction or OptiX at a few samples keeps it as detail: on the leather the held-still DLSS
+      view's frame-to-frame spread was +51% at history 4, +22% at 1; RTXDI's permutation sampling (a
+      2×2 swap of the record read) only +42%, so not kept. On 7TEST's palm bark history 4 sparkled
+      (it had since the first version: the walls were what I looked at), 2 less, 1 not at all; the
+      facade's and the whole frame's gain is the same at 1 (the facade 22% → 13% darker than the
+      still, the frame 15% → 13%), the palm's 34% → 23% instead of 15%, the rest of that sparkle.
+      `ptLightReuseCap` is now 1. And the still no longer reuses: there it bought 1% less noise and
+      made the refinement change more and settle later (11.1 s against 8.7). The Render tab's Always
+      is gone (a saved one reads as While moving), and the still keeps the embedded shader:
+      `VariantKey::lightRis` follows the frame's own settings (`lightRisFor`), the DLSS variant's
+      sibling too, so While moving builds one variant the first time, not two.
   - *Next:* what removes the speckle is a pixel taking what its neighbours found lit: spatial reuse,
     from the previous frame's records (no pass split) or after the primary hits (a pass split). With
     the shadows in the records it is biased, darker along shadow edges, unless each neighbour's sample

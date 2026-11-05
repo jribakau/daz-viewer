@@ -26,8 +26,8 @@ export interface Settings {
   rtxMovingHair: 'fast' | 'full'
   /** RTX renderer: surfaces of clear glass a path passes before they count as bounces, a pane two (ptGlassBounces); 0 = each is a bounce. */
   rtxGlassBounces: number
-  /** RTX renderer: the first hit's light sample reused from frame to frame (ptLightReuseDlss, ptLightReuse): never, while the view moves, or the still too. */
-  rtxLightReuse: 'off' | 'moving' | 'always'
+  /** RTX renderer: the first hit's light sample reused from frame to frame while the view moves (ptLightReuseDlss), or never. The still never reuses. */
+  rtxLightReuse: 'off' | 'moving'
   /** RTX renderer: when a still's pixels stop sampling: once converged, sooner (fast) or never early (exact). */
   rtxStillQuality: 'fast' | 'balanced' | 'exact'
   /** RTX renderer: leave DLSS for accumulation + OptiX once the view is still. */
@@ -179,6 +179,11 @@ export function withDefaults(stored: Partial<Settings>): Settings {
     ...kept
   } = stored as Partial<Settings> & { exposure?: unknown; rtxDlssInput?: unknown; figureGpuRefine?: unknown; figureDazSkinning?: unknown; figureDazOrder?: unknown }
   if (version < 8 && typeof rtxDlssInput === 'number') migrated.rtxDlssQuality = DLSS_INPUT_TO_QUALITY[rtxDlssInput] ?? d.rtxDlssQuality
+  // Light reuse on the still too ('always') is gone: it bought the still about 1% less noise and made it flicker as it
+  // refined. The moving view keeps it; anything else unreadable takes the default.
+  const reuse = (stored as { rtxLightReuse?: unknown }).rtxLightReuse
+  if (reuse === 'always') migrated.rtxLightReuse = 'moving'
+  else if (reuse !== undefined && reuse !== 'off' && reuse !== 'moving') migrated.rtxLightReuse = d.rtxLightReuse
   return {
     ...d,
     ...kept,

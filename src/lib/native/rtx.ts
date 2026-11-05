@@ -59,10 +59,11 @@ function rendering(s: Settings): Record<string, unknown> {
     ptMaxDepthDlss: s.rtxMovingBounces,
     ptHairCutDlss: MOVING_HAIR_CUT[s.rtxMovingHair],
     ptGlassBounces: s.rtxGlassBounces,
-    // the light sample kept from frame to frame (ReSTIR's temporal pass); on, the renderer builds the
-    // path tracer's variant with it the first time, drawing with the other meanwhile
-    ptLightReuseDlss: s.rtxLightReuse !== 'off',
-    ptLightReuse: s.rtxLightReuse === 'always',
+    // the light sample kept from frame to frame (ReSTIR's temporal pass) while the view moves; on, the
+    // renderer builds the DLSS frames' variant with it the first time, drawing with the other meanwhile.
+    // Never on the still: there it bought about 1% less noise and made the refinement flicker.
+    ptLightReuseDlss: s.rtxLightReuse === 'moving',
+    ptLightReuse: false,
     ptAdaptiveStop: s.rtxStillQuality !== 'exact',
     ptAdaptiveThreshold: STILL_THRESHOLD[s.rtxStillQuality],
     ptAdaptiveMin: STILL_MIN_SAMPLES[s.rtxStillQuality],
