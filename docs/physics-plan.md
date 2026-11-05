@@ -1611,6 +1611,54 @@ below in these ways:*
   - Gates G2 and G3, and G4's settle tests.
   - **Look at:** a drape lands within about 1.5 s, and the app keeps drawing.
 - **13c. Live cloth with the figure. Hardest. Protocol 27.**
+
+  *First slice built 2026-11-05, awaiting the user's look: live cloth follows a playing clip, on the GPU solver's own queue
+  beside the path tracer, read back to the host and written as the drape morph as before. Back in the Wardrobe tab as dForce's
+  Live switch (`dforce.mode` "gpu"); live on the CPU island stays off the panel.*
+  - *Live never began under a clip: the figure's pump reports, every frame and with the bones, the meshes the pose's
+    correctives move, and live mode built its simulation again for each changed mesh after a 0.4 s wait each change put off.
+    Now a mesh changed with the bones, or a collider's (a dent, a dial on the body), is a rest shape the next step skins from in
+    place (`ClothBackend::setRest`, the island's and the GPU solver's; a drape's rest is its morphed cage without its own drape);
+    only a cloth's own shape changed with nothing moving rebuilds.*
+  - *What that showed, a walk once live had settled (below): a step took 390 ms (up to 625) and the cloth moved 2.5 times a
+    second. The step that follows a slow one meets a pose that has gone further, so it went in pieces (11.8 of the 12 at most),
+    each a whole frame of 24 substeps.*
+    - *A live step on the GPU now takes substeps of the settle's length (frameDt / substeps, 1.39 ms), as many as the time it
+      is given takes, the remainder carried to the next: the cloth is as stiff at any frame rate (it was 24 substeps whatever
+      the step's length). Pieces shared those out (154 ms a step), then went: a step is one frame.*
+    - *One frame through all a late step's pose was worse (GPU frames of 159 ms, one of 1.15 s; the app at 39 fps): its grid
+      covers the whole sweep and its collision passes grow with the motion. So a step that comes later than a step may simulate
+      (now 1/30 s, was 1/20) carries the cloth with the pose through the rest, each vertex by its own blended skin at the two
+      poses, velocity kept (`ClothBackend::carry`, `step`'s `late`), and simulates the last 1/30 s. The CPU island can't carry
+      and slows as before.*
+    - *Why 1/30 s: a step's collision passes grow with its length and so does each one's grid. Past about 45 ms a step beside
+      the path tracer took longer than it simulated, so the next was longer still; at the 1/20 s cap the walk sat there with half
+      its steps late. Below it steps shorten, towards one or two frames.*
+    - *The drapes' deltas (the inverse skin, 3.7 ms) are made on the pool with the step; the app thread writes the morph alone
+      (2.0 ms a landed step, was 4.6). A drape's rest moved under a step in flight shifts that step's deltas by as much.*
+  - *Measured with `scripts/physics-gate/live_cloth.py` (Mirel in the Kai Dress walking in place: Mocap Online's Walk 01 Relaxed
+    Loop IP, retargeted to Genesis 9; headless 1280x720 with its stream read; idle RTX 4080; `FV_DFORCE_GPU_DEBUG=32` times the
+    solver's frames on the GPU), over 8 s, against the clip with dForce off:*
+
+    | | clip alone | live on the GPU |
+    |---|---|---|
+    | frames: fps, median, 99th centile | 57.0, 17.4 ms, 27.9 | 57.3, 15.6 ms, 34.5 |
+    | the renderer's GPU frame, mean | 9.4 ms | 10.4 ms |
+    | cloth steps | | 202 (25 a second), 175 of them carried (0.7 ms each) |
+    | a step's frame on the GPU | | 21.9 ms for 23.4 substeps; collisions 14.1 of it in 7.4 passes |
+    | on the pool a step | | the grid 3.0 ms, the skin 0.9, the deltas 3.7 |
+
+  - *The cloth's queue gets a quarter to a third of the GPU beside the path tracer, though the renderer leaves it idle half of
+    each frame: the same frame alone is about 8.5 ms by the bench. On the renderer's own queue (`FV_DFORCE_GPU_DEBUG` 8) the app
+    waited on every step (15 fps). Recording the step into the renderer's frame is what this points to.*
+  - *Tests: `Dforce.liveStartsUnderAPlayingClipAndTakesTheBodysCorrectivesInPlace` (fails without the change: "live never began
+    under the clip"), `Dforce.aLateLiveStepCarriesTheClothThroughWhatItCannotSimulate`; `Dforce.aLiveStepKeepsTheClockAtAnyFrameRate`
+    restated for 1/30 s; vitest `sceneFile.test.ts` (a scene keeps Live on the GPU; one saved live on the CPU settles).*
+  - *Not done of 13c: the step recorded into the renderer's frame with a budget; the body read from the renderer's skin (the
+    drawn skin, 8 influences and dual quaternions, and the flesh) and the drape written as the mesh's displacement on the GPU,
+    with no readback; collision passes where the cloth meets the body rather than by its fastest vertex; the island's fixed
+    substeps and carry; G2's re-baseline and G4's live-clock tests in full. A rebuild still settles first (1.5-2 s) while the
+    clip goes on.*
   - Live writes the garment's displacement and bakes at sleep. It replaces Live GPU.
   - Live on the CPU stays, on the CPU island, as the reference and the no-GPU fallback (`fv_host_scene.cpp:1006-1015`).
   - `sceneFile.ts` keeps `dforceMode` "live" again (`:159-160`), and `dforce.live` sets Decision 8's clip rule.

@@ -263,8 +263,8 @@ export function parseScene(text: string): SceneFile {
         } else delete a.before
       }
       if (typeof f.dforce !== 'boolean') delete f.dforce
-      // real-time cloth is paused: a scene saved in it settles
-      if (f.dforceMode !== 'settle') delete f.dforceMode
+      // Settle, or Live on the GPU solver; live on the CPU is too slow to offer, so a scene saved in it settles
+      if (f.dforceMode !== 'settle' && f.dforceMode !== 'gpu') delete f.dforceMode
     }
     if (p.model) p.model.materials = isObj(p.model.materials) ? p.model.materials : {}
     // materials are {surface: {values}}; anything else is left out

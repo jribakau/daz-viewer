@@ -38,7 +38,7 @@ describe('parseScene', () => {
     expect(s.props.map((p) => p.bone)).toEqual([undefined, 'head', undefined, undefined])
   })
 
-  it('settles a scene saved with real-time cloth, which is paused', () => {
+  it('keeps live cloth on the GPU and settles a scene saved with it on the CPU, which is not offered', () => {
     const s = parseScene(
       file([
         { id: 'p:1', kind: 'figure', name: 'A', source: { rel: 'a.duf', path: null, format: 'duf' }, figure: { dforce: true, dforceMode: 'live' } },
@@ -47,7 +47,7 @@ describe('parseScene', () => {
     )
     expect(s.props[0].figure).toMatchObject({ dforce: true })
     expect(s.props[0].figure).not.toHaveProperty('dforceMode')
-    expect(s.props[1].figure).not.toHaveProperty('dforceMode')
+    expect(s.props[1].figure).toMatchObject({ dforce: true, dforceMode: 'gpu' })
   })
 
   it("keeps a figure's collision and dForce switches and the dForce mode when they read, and drops them when they do not", () => {

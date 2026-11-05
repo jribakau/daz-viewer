@@ -41,6 +41,7 @@
     enabled: boolean
     active: boolean
     busy: boolean
+    mode?: 'settle' | 'live' | 'gpu'
   }
   interface Collision {
     enabled: boolean
@@ -222,6 +223,14 @@
           </button>
         {/if}
       </div>
+      {#if dforce.enabled && (native.features.dforceGpu || dforce.mode === 'gpu')}
+        <Switch
+          label="Live"
+          title="Simulate the cloth every frame on the GPU, so it follows a playing clip and a drag. Off: it settles once the pose stops"
+          checked={dforce.mode === 'gpu'}
+          onchange={(on) => native.cmd('dforce.mode', { prop: figure, mode: on ? 'gpu' : 'settle' }).catch(fail)}
+        />
+      {/if}
     {/if}
   </Section>
 
