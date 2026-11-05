@@ -64,6 +64,11 @@
     { value: 'fast', label: 'Fast' },
     { value: 'full', label: 'Full' },
   ]
+  const LIGHT_REUSE = [
+    { value: 'off', label: 'Off' },
+    { value: 'moving', label: 'While moving' },
+    { value: 'always', label: 'Always' },
+  ]
   const STILL_QUALITY = [
     { value: 'balanced', label: 'Balanced' },
     { value: 'fast', label: 'Fast' },
@@ -116,6 +121,13 @@
     value={S.rtxMovingHair}
     options={MOVING_HAIR}
     onchange={(v) => rtxSet({ rtxMovingHair: v as 'fast' | 'full' })}
+  />
+  <SelectField
+    label="Light reuse"
+    title="For scenes lit by many lamps (a street at night, a club): each pixel keeps the light it found lit and tries it again the next frame, instead of picking a lamp afresh, most of which a wall or a building hides. While moving, Ray Reconstruction then keeps more of the light where it is sparse (on Casino Strip at night the street went from 23% darker than the still to 10%), for about a third more path tracing a frame. On a still it costs a fifth more a frame for almost nothing. The first time it is switched on the renderer prepares it in the background, about a minute for each of its two versions, while the view draws as before; after that it switches at once. Off by default: it is being tried"
+    value={S.rtxLightReuse}
+    options={LIGHT_REUSE}
+    onchange={(v) => rtxSet({ rtxLightReuse: v as 'off' | 'moving' | 'always' })}
   />
   <Switch
     label="Refine when still"

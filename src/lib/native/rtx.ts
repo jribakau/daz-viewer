@@ -59,6 +59,10 @@ function rendering(s: Settings): Record<string, unknown> {
     ptMaxDepthDlss: s.rtxMovingBounces,
     ptHairCutDlss: MOVING_HAIR_CUT[s.rtxMovingHair],
     ptGlassBounces: s.rtxGlassBounces,
+    // the light sample kept from frame to frame (ReSTIR's temporal pass); on, the renderer builds the
+    // path tracer's variant with it the first time, drawing with the other meanwhile
+    ptLightReuseDlss: s.rtxLightReuse !== 'off',
+    ptLightReuse: s.rtxLightReuse === 'always',
     ptAdaptiveStop: s.rtxStillQuality !== 'exact',
     ptAdaptiveThreshold: STILL_THRESHOLD[s.rtxStillQuality],
     ptAdaptiveMin: STILL_MIN_SAMPLES[s.rtxStillQuality],

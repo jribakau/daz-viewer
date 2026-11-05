@@ -26,6 +26,8 @@ export interface Settings {
   rtxMovingHair: 'fast' | 'full'
   /** RTX renderer: surfaces of clear glass a path passes before they count as bounces, a pane two (ptGlassBounces); 0 = each is a bounce. */
   rtxGlassBounces: number
+  /** RTX renderer: the first hit's light sample reused from frame to frame (ptLightReuseDlss, ptLightReuse): never, while the view moves, or the still too. */
+  rtxLightReuse: 'off' | 'moving' | 'always'
   /** RTX renderer: when a still's pixels stop sampling: once converged, sooner (fast) or never early (exact). */
   rtxStillQuality: 'fast' | 'balanced' | 'exact'
   /** RTX renderer: leave DLSS for accumulation + OptiX once the view is still. */
@@ -111,6 +113,7 @@ export const defaultSettings: Settings = {
   rtxMovingBounces: 0,
   rtxMovingHair: 'fast',
   rtxGlassBounces: 8,
+  rtxLightReuse: 'off',
   rtxStillQuality: 'balanced',
   rtxRefine: true,
   rtxMaxFrames: 500,

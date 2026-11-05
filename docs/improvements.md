@@ -479,6 +479,24 @@ first trial after a long still 260 ms (see the entry below).
     only its own past candidates, as many as the samples it averages anyway. It is for one sample a
     frame, the moving view, where a frame's sample stands for twenty frames of candidates: not
     measured yet (Ray Reconstruction's image, a moving camera).
+  - *In the Render tab, 2026-11-05:* **Light reuse** (`rtxLightReuse`: Off, While moving, Always →
+    `ptLightReuseDlss`, `ptLightReuse`), off by default. The path tracer's variant with the code
+    compiled in (`VariantKey::lightRis`, `USE_LIGHT_RIS 1`) builds as a job the first time while the
+    variant without it draws (`buildsOffTheFrame`), about a minute cold for each of the two (DLSS's
+    and the still's, 65 and 50 s on the 4080), then 0.3 s from the caches; the embedded shaders are
+    unchanged. *Seen on the first try:* the moving view sparkled, short streaks along an orbit over
+    7TEST's walls: a bright record copied by the pixels that reproject to it, each with the whole
+    history's M. A history of 4 (`ptLightReuseCap`, was 20) leaves no sparkle; a record also weighs no
+    more than where it was found (`lightReuseEffectiveM`: biased, only where its sample looks brighter
+    here), and its surface is matched by depth within 2% (was 5% of the distance). *Measured* (an orbit's
+    last frame against the converged still there, linear means of the stream's sRGB): with reuse off
+    the moving view is 23% darker than the still on the street, 29% on a pillar, 14% overall (Ray
+    Reconstruction losing what is sparse); with it 10%, 21%, 11%, so the hand-off moves less. The DLSS
+    frame's trace 12.9 → 16.8 ms at 960×540 (three alternations, the variant waited for): the record's
+    pdf re-scores the whole pick, which the candidate's sampleLights already did. 64 bytes a pixel of
+    the largest frame it ran at (48 MB at that input, 190 MB for a 2160×1395 still), not yet in
+    `refuseFrameSize`'s count. *Look at:* Casino Strip at night, Light reuse While moving against Off:
+    the street and the dark facades while orbiting, and the jump when the still takes over.
   - *Next:* what removes the speckle is a pixel taking what its neighbours found lit: spatial reuse,
     from the previous frame's records (no pass split) or after the primary hits (a pass split). With
     the shadows in the records it is biased, darker along shadow edges, unless each neighbour's sample
