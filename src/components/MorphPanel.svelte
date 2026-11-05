@@ -354,7 +354,7 @@
           title={!contact.enabled ? 'Body contact' : contact.held ? 'Body contact · paused' : contact.busy ? 'Body contact · fitting…' : 'Body contact'}
           id="shape.contact"
           closed
-          tip="The body dents where a prop, another person or its own limbs press into it, and the flesh around bulges by the volume pushed in. Once the pose stops; paused while an animation plays or another figure moves by physics"
+          tip="The body dents where a prop, another person or its own limbs press into it, and the flesh around bulges by the volume pushed in. Once the pose stops; while an animation plays or another figure moves by physics, the dents fade out and Soft flesh, when on, dents as it moves"
           toggle={{ checked: contact.enabled, onchange: (on) => native.cmd('figure.contact', { prop: figure, on }).catch(contactFail), title: 'Body contact' }}
         >
           {#if contact.self !== undefined}
@@ -391,7 +391,7 @@
           title="Soft flesh"
           id="shape.flesh"
           closed
-          tip="The flesh itself trails the body's motion and settles back: the chest, the glutes, the belly and the thighs. In either mode; still, the body is exactly its shape. Clothing over it moves with it"
+          tip="The flesh itself trails the body's motion and settles back: the chest, the glutes, the belly and the thighs. In either mode; still, the body is exactly its shape. Clothing over it moves with it, and with Body contact on it dents as it moves where props, people or its own limbs press it"
           toggle={{ checked: flesh.on, onchange: (on) => native.cmd('physics.soft', { prop: figure, on }).catch(fleshFail), title: 'Soft flesh' }}
         >
           {#each FLESH_PARTS as part (part.key)}

@@ -1380,6 +1380,36 @@ below in these ways:*
 - **Look at:** a kneel and crossed arms.
 
 ### 11. Contact in motion, on the CPU. Hard. Depends on 8 and 10.
+
+*Built 2026-11-05, awaiting the user's look. As built, it differs from the text below in these ways:*
+- *What moves is only the soft flesh's particles, so it needs Soft flesh on (off by default) and dents only the lobes (breasts,
+  glutes, belly, thighs). Without it, the still pass's dent fades out while a clip plays and back in after, and nothing dents in
+  between.*
+- *Contacts are found once a frame (`FleshTouch::find`, `figure/physics/flesh/touch.hpp`) as a plane per particle near something,
+  from where its skin is and where it is; every substep holds it in front of them (`FleshSolver::setContacts`). A pressed particle
+  may go 3 cm into the body (the back stop is 0.5 cm otherwise), and its lobe's volume target is -(1 - beta) V of the volume its
+  presses pushed in.*
+- *Limbs, the figure's own and other people's, are the ragdoll's capsules where the bones are, in either mode
+  (`FigurePhysics::capsuleNow`, `restCapsule`). Of its own a particle meets another part's, and a joined part's only 5 cm or more
+  from its part's edge (step 10's distances, `physics::partEdges`). A capsule's depth in the flesh at rest is allowed it: what
+  its fit gets wrong. Another person's limb takes their softness share. Props are what the still pass meets; one whose triangles no pass has
+  read yet (added while a clip plays) is met once one has, since they are read on the pool and not mid-frame.*
+- *The handover: the still pass's channel fades out over 0.25 s when a clip starts or another figure moves near, and in over 0.25 s
+  once a pass lands after the stop (`ChannelWriter::weigh`; a pass not after a hold still writes at once). The flesh's skin sinks
+  into the dent as it fades in; a pressed particle keeps its place when its skin moves by a shape change, so the press passes to
+  the channel with no doubled dent. A second after the skin stops, whatever still presses lets go over 0.25 s, so a press the
+  still pass doesn't make (a capsule's) eases off rather than snapping at the 3 s sleep.*
+- *A still figure's flesh doesn't answer something moving into it: it wakes with its own skin, not another's. The still pass dents it
+  once that rests.*
+- *Measured (`fv_parity`, `cases/touch.json`, the hip bobbing 2 cm at 2 Hz): at rest nothing presses on Mirel (1,216 particles) or
+  Genesis 8 Basic Female (935), the arms at the sides included. Flexing the hips 110 degrees presses the belly (38 particles);
+  folding the knees 150 degrees the thighs and glutes (58). A frame of the flesh with its own limbs is 0.4-0.6 ms on the app
+  thread, against 0.23-0.4 without.*
+- *Tests: `Soft.aHandOnTheChestDentsItWhileItMoves`, `Soft.aLimbInTheFleshAtRestIsAllowedThatDeep`,
+  `Soft.aParticleMeetsNeitherItsOwnPartNorAJoinedOneByTheJoint`, `Soft.aPressBulgesItsLobeByTheContactsShare`,
+  `Soft.theHandoverMovesNoVertexMoreThanHalfAMillimetreAFrame`, `Soft.aStillPressLetsGoWithoutAJump`,
+  `Contact.playbackFadesTheChannelOutAndBackIn`. The plan's `aHandOnAThighDentsWhilePlaying` is the chest's: the test chest has
+  no thigh.*
 - **What collides:** lobe particles meet:
   - props;
   - other figures' capsules (kinematic capsules in Skeletal mode);
