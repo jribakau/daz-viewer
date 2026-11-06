@@ -1804,6 +1804,41 @@ below in these ways:*
   - *Runs on the user's PC: the broken versions held the GPU for seconds a frame and lagged the desktop; new kernels run first on
     the smallest job, with the long-frame line watched.*
 
+  *Cloth against cloth finished 2026-11-06 at the user's go (renderer 389d10e), on by default (`Options::clothCollide`; `FV_DFORCE_GPU_DEBUG` 64
+  leaves it out, 128 a garment's own faces), awaiting the user's look. Found with the bench's switches, one mechanism at a time:*
+  - *The walk's stretch (and the stride's skirt 6 cm lower with 45 vertices in the body) was over-correction: a cloth face
+    pushed a vertex up to the body's 2 cm cap, several faces in one pass, and both sides of a cloth-cloth contact each applied
+    the whole correction, so vertices were thrown through the body and the side rule then pushed them the wrong way from
+    there. With the push capped at 0.25 cm the stride draped as with cloth collision off; with each side taking half, so did
+    BBR's walk, at 72/87 vertices on the wrong side (every pass).*
+  - *The Kai Dress's tear was another thing. `fv_cloth_bench --trace` (the GPU settle a frame at a time, and after each the
+    cloth faces under the cloth's vertices, beyond the two rings a vertex never meets) showed the dress crumpling onto itself
+    from its sixth frame with cloth collision off: 5,000 of its 42,687 vertices within the 0.2 cm gap of an own face, 20-30
+    faces on one vertex. Met every pass, those crumples jammed: each push rewrites the vertex's velocity, 30 of them a pass
+    stopped the fabric where it was, the falling dress piled onto the clump (2,017 faces on one vertex by frame 10) and the
+    stretch rows tore. One push a pass against whichever face came first still jammed it (the direction changed each pass).
+    `--self` says the dress isn't folded onto itself as made (0 within the gap at the start).*
+  - *What's built is the CPU island's rule, in the wave kernel: every fourth collision pass looks around for cloth faces (the
+    cells from where the vertex was at the frame's start to where it is), and the face a vertex comes to rest on is kept and
+    met alone on the other passes (`clothContact`), which keeps two layers apart with a push the same way each time; each
+    side of a cloth-cloth contact takes half the correction, and a side is trusted only where the vertex lay over or under
+    the face at its last pass. The look-around alone, without the kept face, lost most of BBR's gain (504/567).*
+  - *Measured (`fv_cloth_bench`, idle RTX 4080; with cloth collision off every drape is the same to the bit as before):*
+
+    | | off: wrong side; a frame | on: wrong side; a frame | the CPU island |
+    |---|---|---|---|
+    | BBR Skirt standing, plaid / petticoat | 703 / 888; 3.08 ms | 216 / 225; 3.17 | |
+    | BBR Skirt walking | 805 / 991; 3.13 | 287 / 337; 3.20 | 239 / 299 |
+    | She Is The Boss striding: skirt's hem, inside the body | -5.8 cm, 0; 4.13 | -5.7, 4; 4.21 | -2.6, 0 |
+    | Kai Dress standing: hem, stretch p99 | 14.5 cm, 1.28; 4.55 | 14.5, 1.28; 5.47 | 14.1, 1.22 |
+    | the Witch dress standing; its light copy | 4.11; 3.28 | 4.27; 3.33 | |
+
+    *10TEST's walk (as above, 53 fps): a live step 22.3 to 26.8 ms on the whole dress (33 steps a second), 8.2 to 9.8 on the
+    light copy (50).*
+  - *Also: `FV_DFORCE_GPU_DEBUG` 512 stops a simulation after a frame over 250 ms, for trying a kernel that may run away.*
+  - *Not done: the cloth's grid is made on the host from where the cloth was at the frame's start, not on each look-around
+    pass as the CPU's is (a layer closing fast within a frame may be met a pass late); vertices keep no clearance budgets.*
+
   *Collision copies built 2026-11-05.* The user's Charming Witch outfit (Pretty3D, on HID Kelly) cost five times the dress
   alone in Live: its necklace, underwear and boots, Cloth off, were colliders of 306k triangles against the body's 33k, the
   necklace's 150k in 262 links of 2.8 mm under the neckline, and a cloth vertex meets every face in the cells around it.
