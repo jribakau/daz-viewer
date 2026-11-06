@@ -1695,6 +1695,53 @@ below in these ways:*
   - *Tests: `Physics.surfaceIndexNearADenseSurfaceMatchesBruteForce`, `ClothLight.keepingOutWithTheCopyLooksOnlyNearTheBodyAndMovesTheSame`.*
   - *Next, if wanted: the step at the front of the renderer's frame (below), where it has the whole GPU for its few
     milliseconds and lands every frame; or the light copy's step in fewer GPU milliseconds (its collision passes).*
+
+  *The collision passes a wave a vertex, built 2026-11-06 at the user's "continue" (renderer 9070649), awaiting the user's
+  look; the step in the frame measured first and not built.*
+  - *What the in-frame step rested on was wrong. In 10TEST's walk the renderer's own GPU frame is 4.4-4.8 ms of each 17.5,
+    and with its frame cut to 64x36 (2.8 ms) the cloth's step on the GPU barely moved: the whole dress 39.5 to 31.1 ms, the
+    light copy 16.7 to 14.7. The path tracer isn't what slows the cloth's queue; the cloth's own collision passes are (34.6
+    and 13.0 ms of those steps), and in the frame they would cost the frame as much. The earlier "a quarter of the GPU" set
+    the app's walk against a bench job of another kind.*
+  - *Why the passes cost that: a free vertex met a cell's faces one after another on a thread of its own, every face's six
+    corners read and two normals made before its box was tried, and the step's recovery (3 cm around every vertex resting on
+    nothing, up to 64 cells) cost four passes alone. A light copy has a few thousand vertices: most of the GPU stood idle while
+    each walked its hundreds of faces, so the Witch Dress's light copy (4,700 free vertices) cost as much as the dress (23,222).*
+  - *What's built, each part the same drape to the bit:*
+    - *before a pass and the recovery, each face's box where the pose has it then, a thousandth of a cm larger (and more far
+      out), with its offset and layer (`boxesMain`): a vertex leaves a face whose box misses before reading its corners,
+      and what passes is tried on the face's own box as before;*
+    - *a wave a vertex (`collideWaveMain`, `recoverWaveMain`, where the device's waves are 32 lanes): the lanes look at 32 of
+      the vertex's faces at once on those boxes, and meet the few that pass one after another in their order, every lane
+      alike; a push moves the vertex and the faces after it among the 32 are looked at again. The recovery's nearest face is
+      each 32's nearest, the first of equally near ones, as the thread's loop kept it. A garment meeting another's faces
+      (off) keeps the thread a vertex. `FV_DFORCE_GPU_DEBUG` 256 runs the old way, for an A/B.*
+  - *Exact: `fv_cloth_bench` on nine jobs (She Is The Boss standing and striding, the Kai Dress standing, striding and
+    walking and its light copy walking, the Witch outfit standing and its light copy, the BBR Skirt walking) against a bench
+    built from the commit before: every drape, its restart and its dented run the same to the bit.*
+  - *Measured on an idle RTX 4080 (`fv_cloth_bench`, a frame on the GPU; collision passes and recovery):*
+
+    | | before | after |
+    |---|---|---|
+    | She Is The Boss standing (9,488 free) | 6.74 ms; 3.64 | 3.52; 0.59 |
+    | She Is The Boss striding | 7.62; 4.61 | 4.09; 1.10 |
+    | the Witch outfit walking (23,222), its light copy (4,700) | 6.07; 3.29 / 5.97; 3.00 | 4.12; 1.29 / 3.57; 0.47 |
+    | the Kai Dress's light copy walking (2,942) | 5.84; 2.72 | 3.67; 0.57 |
+    | the Kai Dress standing (42,687: it filled the GPU already) | 4.62; 1.62 | 4.57; 1.59 |
+
+    *Settles on the kept solver: She Is The Boss standing 281 to 174 ms, striding 975 to 628, the Witch light copy 257 to 154.
+    In 10TEST's walk (the app headless at 1280x720, its stream read, 6 s, 55 fps throughout):*
+
+    | | a step on the GPU: in all, passes, recovery | a step | steps a second |
+    |---|---|---|---|
+    | the whole dress | 34.7 ms, 21.6, 8.4 to 18.5, 13.7, 0.7 | 40.9 to 24.7 ms | 27 to 34 |
+    | the light copy | 16.8 ms, 8.6, 4.4 to 7.3, 2.2, 0.3 | 30.5 to 21.6 ms | 28 to 35 |
+
+  - *What a light step is now: 7.3 ms on the GPU and 2.7 on the host before it, then 10.4 rebuilding the dress from the copy
+    on the pool, of which keeping it out of the body 9.0 (the body's faces filtered and indexed on one thread 2.4, the copy's
+    corners and the dress's vertices searched 6.6). The whole dress is the GPU's: 13.7 ms of passes for its 23,222 vertices.*
+  - *Next, if wanted: the light copy's next step on the GPU while the last is rebuilt (Hard: the live pump's job is shared
+    between them); the whole dress's passes fewer where the cloth meets nothing (not exact).*
   - *Not done of 13c: the step recorded into the renderer's frame with a budget; the body read from the renderer's skin (the
     drawn skin, 8 influences and dual quaternions, and the flesh) and the drape written as the mesh's displacement on the GPU,
     with no readback; collision passes where the cloth meets the body rather than by its fastest vertex; the island's fixed
