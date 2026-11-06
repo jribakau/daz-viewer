@@ -29,6 +29,7 @@
 
   // choices rather than sliders: a long linear slider is too easy to drop to its minimum
   const REFINE_FRAMES = [64, 128, 256, 500, 1000, 2000, 4000].map((n) => ({ value: n, label: String(n) }))
+  const DLSS_STILL_SAMPLES = [2, 4, 8, 16].map((n) => ({ value: n, label: String(n) }))
   // DLSS's modes, by the share of the view's width and height traced (Dlss::Quality)
   const DLSS_QUALITY = [
     { value: 1, label: 'DLAA (100%)' },
@@ -131,10 +132,16 @@
       options={REFINE_WITH}
       onchange={(v) => rtxSet({ rtxRefineMode: v as 'accumulate' | 'dlss' })}
     />
-    <!-- no samples-per-pixel control for the DLSS refine: the renderer traces one sample per pixel under
-         Ray Reconstruction whatever it is asked, so the setting did nothing (the loop is compiled out of
-         that shader variant); it comes back when the loop is a runtime branch -->
-    {#if S.rtxRefineMode !== 'dlss'}
+    {#if S.rtxRefineMode === 'dlss'}
+      <SelectField label="Refine samples" title="Samples per pixel the still takes in all, a few each frame (Samples a frame)" value={S.rtxMaxFrames} options={REFINE_FRAMES} onchange={(v) => rtxSet({ rtxMaxFrames: +v })} />
+      <SelectField
+        label="Samples a frame"
+        title="Samples per pixel each frame traces while the view is still, all through the pixel's point Ray Reconstruction is given: they take noise out of the light it is handed, so it smooths less away. The still takes Refine samples in all, in fewer frames; a moving frame traces one"
+        value={S.rtxDlssStillSamples}
+        options={DLSS_STILL_SAMPLES}
+        onchange={(v) => rtxSet({ rtxDlssStillSamples: +v })}
+      />
+    {:else}
       <SelectField label="Refine samples" title="Samples per pixel accumulated while refining, one a frame unless the adaptive sampler fits more into a frame" value={S.rtxMaxFrames} options={REFINE_FRAMES} onchange={(v) => rtxSet({ rtxMaxFrames: +v })} />
       <SelectField
         label="Still quality"

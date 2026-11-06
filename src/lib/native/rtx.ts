@@ -75,6 +75,8 @@ function rendering(s: Settings): Record<string, unknown> {
     presentHdr: s.hdrDisplay,
     dlssEnable: true,
     ptSamples: 1,
+    // a moving frame's one sample; the DLSS refine sends more while the view is still (refining)
+    ptSamplesDlss: 1,
     scatterAsThin: 2,
     optixEnable: handsOff(s),
     // the still's denoiser is OptiX's; the renderer turns OIDN on by default and keeps one of the two
@@ -91,15 +93,16 @@ function rendering(s: Settings): Record<string, unknown> {
 /** What the app's own modes send once the view has been still: null when the renderer's hand-off runs. */
 function refining(s: Settings): Record<string, unknown> | null {
   if (handsOff(s)) return null
-  // DLSS keeps its history while the view is still; the volume skin under it restarts the accumulation once
-  if (s.rtxRefineMode === 'dlss') return { scatterAsThin: 0 }
+  // DLSS keeps its history while the view is still, its frames trace more samples through their jitter,
+  // which take noise out of what it is given; the volume skin under it restarts the accumulation once
+  if (s.rtxRefineMode === 'dlss') return { scatterAsThin: 0, ptSamplesDlss: s.rtxDlssStillSamples }
   // no denoiser to hand off to: leave DLSS and accumulate the raw samples
   return { dlssEnable: false, scatterAsThin: 0 }
 }
 
 /** Back to the moving view after a still the app set up. */
 function moving(s: Settings): Record<string, unknown> {
-  return s.rtxRefineMode === 'dlss' ? { scatterAsThin: 2 } : { dlssEnable: true, scatterAsThin: 2 }
+  return s.rtxRefineMode === 'dlss' ? { scatterAsThin: 2, ptSamplesDlss: 1 } : { dlssEnable: true, scatterAsThin: 2 }
 }
 
 /** Parameters a renderer built before them may not know; `set` drops the one such a build refuses and sends the rest. */

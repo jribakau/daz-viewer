@@ -34,6 +34,8 @@ export interface Settings {
   rtxMaxFrames: number
   /** RTX renderer: how a still view converges, accumulation (+ OptiX) or DLSS with more samples per pixel. */
   rtxRefineMode: 'accumulate' | 'dlss'
+  /** RTX renderer, the DLSS refine: samples per pixel each frame traces while the view is still (ptSamplesDlss; a moving frame traces 1). */
+  rtxDlssStillSamples: number
   /** RTX renderer: OptiX-denoise the refined image. */
   rtxDenoise: boolean
   /** RTX renderer: share of the raw accumulation mixed back into the denoised image by the last refine frame (optixBlendMax). */
@@ -119,6 +121,7 @@ export const defaultSettings: Settings = {
   rtxRefine: true,
   rtxMaxFrames: 500,
   rtxRefineMode: 'accumulate',
+  rtxDlssStillSamples: 4,
   rtxDenoise: true,
   rtxDenoiseBlend: 0.4,
   rtxDlssQuality: 1,

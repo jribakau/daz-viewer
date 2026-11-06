@@ -163,14 +163,14 @@ describe('RtxQuality parameters', () => {
     expect(sets.length).toBe(before)
   })
 
-  it('the DLSS still is the volume skin under DLSS, and a touch the thin preview again', async () => {
-    const { q, sets } = setup({ settings: { rtxRefineMode: 'dlss' }, statuses: [{ refining: false }] })
+  it('the DLSS still is the volume skin under DLSS with more samples a frame, and a touch the moving view again', async () => {
+    const { q, sets } = setup({ settings: { rtxRefineMode: 'dlss', rtxDlssStillSamples: 8 }, statuses: [{ refining: false }] })
     await q.start()
-    expect(sets[0]).toMatchObject({ optixEnable: false })
+    expect(sets[0]).toMatchObject({ optixEnable: false, ptSamplesDlss: 1 })
     await vi.advanceTimersByTimeAsync(600)
-    expect(sets.at(-1)).toEqual({ scatterAsThin: 0 })
+    expect(sets.at(-1)).toEqual({ scatterAsThin: 0, ptSamplesDlss: 8 })
     q.touch()
-    expect(sets.at(-1)).toEqual({ scatterAsThin: 2 })
+    expect(sets.at(-1)).toEqual({ scatterAsThin: 2, ptSamplesDlss: 1 })
   })
 
   it('accumulating without the denoiser leaves DLSS for the still and comes back on a touch', async () => {
