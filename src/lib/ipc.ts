@@ -48,6 +48,8 @@ export interface Settings {
   rtxSkinMode: 'thin' | 'volume' | 'measured'
   /** RTX renderer: Iray Uber glass with Thin Walled off refracts as a closed solid, as Iray renders it; off, every glass is a thin film. */
   rtxSolidGlass: boolean
+  /** RTX renderer, Measured skin: lit from the front the skin comes back at its skin map (the walk's albedo fitted head-on); off, the map is its albedo averaged over directions, 6-15% darker face-on. */
+  rtxSkinFaceOn: boolean
   hdri: string | null
   /** The Light tab and the Render tab's shadow, ground, tone mapping and exposure choices; null until first changed. */
   lighting: SavedLighting | null
@@ -124,6 +126,7 @@ export const defaultSettings: Settings = {
   rtxMaxPixels: 8.3,
   rtxSkinMode: 'measured',
   rtxSolidGlass: false,
+  rtxSkinFaceOn: false,
   hdri: null,
   lighting: null,
   view: { ...defaultView },

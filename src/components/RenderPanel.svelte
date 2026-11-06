@@ -167,6 +167,14 @@
     options={SKIN}
     onchange={(v) => rtxSet({ rtxSkinMode: v as 'thin' | 'volume' | 'measured' })}
   />
+  {#if S.rtxSkinMode === 'measured'}
+    <Switch
+      label="Skin at its map"
+      title="Measured skin lit from the front comes back at its skin map's colour, as the moving view shows it. Off, the map is the skin's colour averaged over every direction light comes from, so face-on the still is 6-15% darker than the map, most in blue. On, seen at a slant it reads a few percent above the map instead"
+      checked={S.rtxSkinFaceOn}
+      onchange={(on) => rtxSet({ rtxSkinFaceOn: on })}
+    />
+  {/if}
   <Switch
     label="Solid glass"
     title="Glasses, bottles and liquids whose Iray material has Thin Walled off refract as closed solids, bending what is behind them, as Iray renders them. Off: all glass is a thin film that light passes straight through. Open or doubled meshes may look wrong as solids"

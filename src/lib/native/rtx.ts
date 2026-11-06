@@ -59,6 +59,8 @@ function rendering(s: Settings): Record<string, unknown> {
     ptMaxDepthDlss: s.rtxMovingBounces,
     ptHairCutDlss: MOVING_HAIR_CUT[s.rtxMovingHair],
     ptGlassBounces: s.rtxGlassBounces,
+    // Measured skin's map as the walk's albedo lit head-on (the Render tab's Skin at its map)
+    ptSkinFaceOn: s.rtxSkinFaceOn,
     // the light sample kept from frame to frame (ReSTIR's temporal pass) stays off: on Casino Strip at
     // night it showed no difference for a moving frame of 40 ms instead of 30 (docs/improvements.md)
     ptLightReuseDlss: false,

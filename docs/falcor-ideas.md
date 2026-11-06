@@ -57,8 +57,9 @@ Ordered by what they give for the work. All were read from code and checked in b
    (27 of 1811 and 374 MiB at the build).
    Offline estimate: about 170 MB of the club's prop geometry is repeated copies (103 of its 117 copies share at
    the build, 2.18M triangles).
-10. **Skin that comes back at its colour map, face-on** (Moderate). Front-lit skin is measured 6–15%
-    darker than its colour map; a fit against our own walk corrects it, behind a switch.
+10. **Skin that comes back at its colour map, face-on** (Moderate, *done 2026-11-06*, behind the Render tab's
+    Skin at its map). Front-lit skin is measured 6–15% darker than its colour map; a fit against our own
+    walk corrects it, behind a switch.
 11. **Three test tools** (Easy): a check of the C++ against the Slang struct layouts, a bit-exact
     gate for changes that must not move a pixel, and an error-against-reference script.
 12. **Haze in the air, lit by the scene's own lights** (Moderate). This is the most interesting new
@@ -378,7 +379,9 @@ A velvet or satin sheen adds its pale rim without greying the fabric under it, a
 - **Difficulty:** Easy — one baked table and two lines; Moderate together with the separate pick.
 - **Check:** a furnace floor test: white sheen over white returns 1 ± 0.01 at every NoV, and a sheen colour of 0.05 moves the base by under 5%. Look: Velvet on a dark garment, its rim softer and its colour kept toward the edges; a coloured fabric under a faint Clothes-tab sheen, no longer dimmed.
 
-### Skin that comes back at its colour map, face-on — Moderate
+### Skin that comes back at its colour map, face-on — Moderate — done 2026-11-06
+
+Done behind the Render tab's *Skin at its map* (renderer 67c4f45, off by default); see improvements.md's Done table. No renders were needed in the loop. With the diffuse exit, what the slab returns face-on is the escape probability of a walk entered head-on in an isotropic half-space: 1 − H(1)·√(1 − α), Chandrasekhar's H-function, which a Monte Carlo walk matches to 0.0002. The inversion is that, fitted in Chiang, Kutz and Burley's form (`shaders/skin_albedo.h.slang`). The H-function also confirmed the other fit targets the direction average: within 0.5% for a pale skin, 2.4% at a dark map. Rendered, the refraction entry now returns 0.990, 0.992, 0.984 of A (before 0.943, 0.879, 0.848). The cost is at a slant: at 60° a pale skin reads 3–8% above its map, and under one frontal light the exit Fresnel puts it 5% above in every channel.
 
 Front-lit skin would read as its colour map, as the shader intends, instead of 6–15% darker, most in blue.
 
