@@ -207,7 +207,7 @@ describe('openScene', () => {
   })
 
   // a file from before clouds opens under a clear sky
-  const clear = { cloudCoverage: 0, cloudThickness: 1.2, cloudSeed: 0 }
+  const clear = { cloudCoverage: 0, cloudThickness: 1.45, cloudSeed: 0 }
 
   it("opens a file from before the sky's clock with its exposure as saved, a newer one as it says", async () => {
     await applyNativeScene({ version: 2, props: [], lighting: { envSource: 'sky', sunElevation: 2 } } as unknown as SceneFile)

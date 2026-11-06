@@ -203,7 +203,7 @@
     {#if L.cloudCoverage > 0}
       <Slider
         label="Thickness"
-        title="How deep the clouds are, base to tops: a thin sheet lets the sun through as a glow, a deep cumulus is dark underneath"
+        title="How deep the cumulus are, base to tops: shallow ones stay white and let the sun through as a glow, deep ones tower and go dark underneath. A thin high layer stays as it is"
         value={L.cloudThickness}
         min={0.2}
         max={4}
