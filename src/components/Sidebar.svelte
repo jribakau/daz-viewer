@@ -1,8 +1,8 @@
 <script lang="ts">
   // The sidebar: the panel of the tab in use, and the rail of tabs at the window's edge (the prop's
   // tabs, then below a divider the world's). Pose is offered for a figure that can be posed, Anim
-  // for a scene with clips (an imported glTF's), the Wardrobe while the scene has a figure
-  // (tabs.svelte.ts).
+  // for a scene with clips (an imported glTF's), the Wardrobe and Physics while the scene has a
+  // figure (tabs.svelte.ts).
   import { app } from '../lib/state/app.svelte'
   import { native } from '../lib/state/native.svelte'
   import { TABS, selectTab, tabAvailable, tabCount } from '../lib/state/tabs.svelte'
@@ -13,6 +13,7 @@
   import WardrobePanel from './WardrobePanel.svelte'
   import MorphPanel from './MorphPanel.svelte'
   import PosePanel from './PosePanel.svelte'
+  import PhysicsPanel from './PhysicsPanel.svelte'
   import AnimationPanel from './AnimationPanel.svelte'
   import LightingPanel from './LightingPanel.svelte'
   import ViewPanel from './ViewPanel.svelte'
@@ -29,9 +30,9 @@
   })
 
   // What a click in the viewport picks: in the Pose tab the nearest bone of a figure, with the
-  // rotate gizmo on it, or with the Pull tool on a figure in Physics mode the part under the pointer
-  // to drag; in the Material and Wardrobe tabs the surface hit; elsewhere the prop hit, with the
-  // move, rotate or scale gizmo on it. Sent only when that choice changes: a command wakes RTX out
+  // rotate gizmo on it; in the Physics tab the same, or with Drag pulls on a figure in Physics mode
+  // the part under the pointer to drag; in the Material and Wardrobe tabs the surface hit; elsewhere
+  // the prop hit, with the move, rotate or scale gizmo on it. Sent only when that choice changes: a command wakes RTX out
   // of a settled refine even when the picture is the same.
   const pulling = $derived(poseUi.pull && !!native.propTopic<{ on?: boolean }>('physics/')?.on)
   let pickSent: 'bone' | 'pull' | 'mesh' | 'object' | null = null
@@ -40,7 +41,7 @@
   // does not retry forever.
   let pickAttempt = $state(0)
   $effect(() => {
-    const pick = app.tab === 'pose' ? (pulling ? 'pull' : 'bone') : app.tab === 'material' || app.tab === 'clothes' ? 'mesh' : 'object'
+    const pick = app.tab === 'physics' ? (pulling ? 'pull' : 'bone') : app.tab === 'pose' ? 'bone' : app.tab === 'material' || app.tab === 'clothes' ? 'mesh' : 'object'
     const base = native.base
     const attempt = pickAttempt
     if (!base) {
@@ -82,6 +83,8 @@
       <MorphPanel />
     {:else if app.tab === 'pose'}
       <PosePanel />
+    {:else if app.tab === 'physics'}
+      <PhysicsPanel />
     {:else if app.tab === 'animation'}
       <AnimationPanel />
     {:else if app.tab === 'lighting'}

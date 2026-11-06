@@ -12,12 +12,14 @@
     edited?: boolean
     /** Takes the change off: the mark's click. */
     onreset?: () => void
+    /** A word beside the label about the setting itself: "Experimental". */
+    tag?: string
   }
-  let { label, checked, onchange, title, disabled = false, edited = false, onreset }: Props = $props()
+  let { label, checked, onchange, title, disabled = false, edited = false, onreset, tag }: Props = $props()
 </script>
 
 <label class="switch-row" {title} class:disabled>
-  <span class="marked"><span class="text">{label}</span>{#if edited}<EditMark {onreset} />{/if}</span>
+  <span class="marked"><span class="text">{label}</span>{#if tag}<span class="tag">{tag}</span>{/if}{#if edited}<EditMark {onreset} />{/if}</span>
   <input type="checkbox" class="switch" {checked} {disabled} onchange={(e) => onchange(e.currentTarget.checked)} />
 </label>
 
@@ -41,6 +43,23 @@
 
   .switch-row:hover span {
     color: var(--text);
+  }
+
+  .tag {
+    margin-left: 6px;
+    padding: 1px 5px;
+    border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent);
+    border-radius: 3px;
+    color: var(--warn);
+    font-size: 9px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    vertical-align: 1px;
+  }
+
+  .switch-row:hover .tag {
+    color: var(--warn);
   }
 
   .disabled {

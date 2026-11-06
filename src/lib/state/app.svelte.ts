@@ -27,7 +27,7 @@ const LIGHTING_RASTER: (keyof RasterOptions)[] = [
   'vignette',
 ]
 
-export type Tab = 'scene' | 'material' | 'clothes' | 'morphs' | 'pose' | 'animation' | 'lighting' | 'view' | 'render'
+export type Tab = 'scene' | 'material' | 'clothes' | 'morphs' | 'pose' | 'physics' | 'animation' | 'lighting' | 'view' | 'render'
 
 export interface InstallState {
   running: boolean

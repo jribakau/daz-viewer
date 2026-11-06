@@ -15,8 +15,6 @@
   import { poseUi } from '../lib/state/poseUi.svelte'
   import { mirrorPose } from '../lib/poseMirror'
   import Icon from './ui/Icon.svelte'
-  import Section from './ui/Section.svelte'
-  import Switch from './ui/Switch.svelte'
 
   interface Axis {
     label: string
@@ -138,48 +136,6 @@
     if (pose) native.cmd('pose.eyes', { figure: pose.figure }).catch((e) => app.notify(String(e), 'error'))
   }
 
-  // Physics mode (renderer protocol 21): the figure is a ragdoll whose motors hold the pose these
-  // channels set, and a drag in the viewport pulls a part of it; leaving keeps the pose it reached
-  interface PhysicsTopic {
-    available: boolean
-    on: boolean
-    awake: boolean
-    pulling: boolean
-    strength: number
-    /** body groups with a Hold of their own (protocol 23) */
-    parts?: Record<string, number>
-    /** every body group the figure's parts are in */
-    groups?: string[]
-    /** the parts held where they are (protocol 26) */
-    pins?: { bone: string; label: string; turn: boolean }[]
-    gravity: boolean
-    letFall: boolean
-  }
-  const physics = $derived(pose ? native.propTopic<PhysicsTopic>('physics/', pose.figure) : null)
-  const physicsFail = (e: unknown) => app.notify(`Could not change Physics mode: ${(e as Error).message ?? e}`, 'error', 8000)
-  function physicsSet(args: Record<string, unknown>) {
-    if (pose) native.cmd('physics.set', { prop: pose.figure, ...args }).catch(physicsFail)
-  }
-  // Hold's drag: the newest value, at most once a frame
-  const holdBatch = frameBatch<number>((latest) => (pose ? native.cmd('physics.set', { prop: pose.figure, ...Object.fromEntries(latest) }).catch(physicsFail) : undefined))
-  $effect(() => () => holdBatch.flush())
-  // a body group's own Hold: loose arms while a clip walks the rest
-  const partBatch = frameBatch<number>((latest) => (pose ? native.cmd('physics.set', { prop: pose.figure, parts: Object.fromEntries(latest) }).catch(physicsFail) : undefined))
-  $effect(() => () => partBatch.flush())
-  const bodyGroups = $derived([...(physics?.groups ?? [])].sort((a, b) => GROUP_ORDER.indexOf(a) - GROUP_ORDER.indexOf(b)))
-  // a pin holds the selected bone's part (a finger: its hand) where it is now
-  const selectedLabel = $derived(selectedBone ? (pose?.bones[selectedBone]?.label ?? selectedBone) : null)
-  function pinSelected() {
-    if (pose && selectedBone) native.cmd('physics.pin', { prop: pose.figure, bone: selectedBone, on: true }).catch(physicsFail)
-  }
-  function unpin(bone: string) {
-    if (pose) native.cmd('physics.pin', { prop: pose.figure, bone, on: false }).catch(physicsFail)
-  }
-  function unhold(group: string) {
-    partBatch.flush()
-    physicsSet({ parts: { [group]: null } })
-  }
-
   function axisLabel(a: Axis): string {
     // a rotation is in degrees; the unit goes on the label, the number column has no room for it
     if (a.kind === 'rotation') return `${a.label} (°)`
@@ -220,52 +176,8 @@
       </div>
     </div>
     <button class="eyes" onclick={eyesOnCamera} disabled={!pose.eyes} title="Rotate the eyes so they look at the camera"><Icon name="eye" size={14} />Eyes on camera</button>
-    <p class="muted hint">{physics?.on && poseUi.pull ? 'Drag the body to pull it; the sliders set the pose its muscles hold' : 'Click the body to pick a bone, drag the rings to rotate'}</p>
+    <p class="muted hint">Click the body to pick a bone, drag the rings to rotate</p>
   </div>
-  {#if physics?.available}
-    <div class="physics">
-      <Section
-        title={physics.on && physics.pulling ? 'Physics · pulling' : 'Physics'}
-        id="pose.physics"
-        tip="Physics mode: the figure is a ragdoll. Its muscles hold the pose the sliders set, gravity pulls it, and it can't bend past its joint limits. Off, it keeps the pose it reached"
-        toggle={{ checked: physics.on, onchange: (on) => physicsSet({ on }), title: 'Physics mode' }}
-      >
-        <Switch label="Drag pulls" title="A drag on the body in the viewport pulls the part under the pointer, and it stays where you let go. Off, a click picks a bone for the rotate rings" checked={poseUi.pull} onchange={(on) => (poseUi.pull = on)} />
-        <Slider label="Hold" title="How hard the muscles hold the pose: 0 is limp, and the body hangs from the hip; 1 is rigid. Above 0 the pose holds against gravity, and Hold sets how far a pull bends it" value={physics.strength} min={0} max={1} step={0.05} reset={0.8} oninput={(v) => holdBatch.push('strength', v)} />
-        {#if bodyGroups.length > 1}
-          <p class="muted small parts">Hold by part</p>
-          {#each bodyGroups as group (group)}
-            {@const own = physics.parts?.[group]}
-            <Slider
-              label={group}
-              title="The {group}'s own Hold, in place of the one above: loose arms swing while a clip moves the rest. Its mark gives it back the figure's Hold"
-              value={own ?? physics.strength}
-              min={0}
-              max={1}
-              step={0.05}
-              edited={own !== undefined}
-              onreset={() => unhold(group)}
-              oninput={(v) => partBatch.push(group, v)}
-            />
-          {/each}
-        {/if}
-        <Switch label="Gravity" title="Gravity pulls the body down; the muscles still hold the pose" checked={physics.gravity} onchange={(gravity) => physicsSet({ gravity })} />
-        <Switch label="Let it fall" title="Lets go of the hip, so the whole body falls to the ground and lies there" checked={physics.letFall} onchange={(letFall) => physicsSet({ letFall })} />
-        <div class="row between pins">
-          <span class="muted small">Pins</span>
-          <button class="ghost" disabled={!selectedBone} onclick={pinSelected} title="Hold the selected bone's part where it is now, turn and all: a hand on a wall, the feet on the floor. Pick a bone in the list below">
-            {selectedLabel ? `Pin ${selectedLabel}` : 'Pin the selected part'}
-          </button>
-        </div>
-        {#each physics.pins ?? [] as pin (pin.bone)}
-          <div class="row between pin">
-            <span>{pin.label}</span>
-            <button class="ghost icon" onclick={() => unpin(pin.bone)} title="Let it go" aria-label="Unpin {pin.label}"><Icon name="close" size={12} /></button>
-          </div>
-        {/each}
-      </Section>
-    </div>
-  {/if}
   <div bind:this={list}>
     {#each groups as [group, bones] (group)}
       <details class="section" open={isOpen(group)} ontoggle={(e) => {
@@ -416,24 +328,4 @@
     margin-top: 6px;
   }
 
-  .physics {
-    border-bottom: 1px solid var(--line);
-  }
-
-  .parts {
-    margin: 8px 0 2px;
-  }
-
-  .pins {
-    margin-top: 8px;
-  }
-
-  .pin {
-    padding: 2px 0 2px 8px;
-  }
-
-  .pin .icon {
-    width: 22px;
-    min-height: 22px;
-  }
 </style>

@@ -6,8 +6,8 @@
 <script lang="ts">
   // The Wardrobe tab: what the figure in use has on, in one place. The list, under Hair, Clothing,
   // Props and Body (wornShelves): show or hide each row, take it off, and for the figure, collision
-  // and dForce. A row picked here, or clicked on the figure in the viewport, opens below: keep its
-  // textures full, reset it, its colour presets and tint (WornItemSection), how it fits (WornFit), a
+  // (the cloth's simulation is the Physics tab's). A row picked here, or clicked on the figure in the
+  // viewport, opens below: keep its textures full, reset it, its colour presets and tint (WornItemSection), how it fits (WornFit), a
   // set's parts, and its surfaces: a shader preset and values (SurfaceShader, SurfaceValues, as the
   // Material tab has them) or a garment's maps, tiling and fabric weave (GarmentMaps, GarmentTiling,
   // GarmentFabric). The body's rows (anatomy, brows, lashes) are listed to show, hide or take off;
@@ -37,14 +37,6 @@
   import Switch from './ui/Switch.svelte'
   import Icon from './ui/Icon.svelte'
 
-  interface Dforce {
-    enabled: boolean
-    active: boolean
-    busy: boolean
-    mode?: 'settle' | 'live' | 'gpu'
-    /** a coarse copy of each garment simulated, its detail riding on it (protocol 30) */
-    light?: boolean
-  }
   interface Collision {
     enabled: boolean
     busy: boolean
@@ -56,7 +48,6 @@
   const topic = $derived(native.propTopic<{ items?: Record<string, WornItemInfo>; collision?: Collision }>('wardrobe/', figure))
   const worn = $derived(topic?.items ?? {})
   const collision = $derived(topic?.collision)
-  const dforce = $derived(native.propTopic<Dforce>('dforce/', figure))
   const shelves = $derived(wornShelves(worn))
   const groups = $derived(surfaceGroups(items, worn, prop?.name || 'Figure'))
   const selection = $derived(native.topics.get('selection') as SurfaceSelection | undefined)
@@ -215,32 +206,6 @@
         checked={collision.enabled}
         onchange={(on) => native.cmd('wardrobe.collision', { prop: figure, on }).catch(fail)}
       />
-    {/if}
-    {#if dforce?.active}
-      <div class="dforce">
-        <Switch label="dForce" title="Drape the cloth over the posed body" checked={dforce.enabled} onchange={(on) => native.cmd('dforce.enable', { prop: figure, on }).catch(fail)} />
-        {#if dforce.enabled}
-          <button class="ghost icon" disabled={dforce.busy} onclick={() => native.cmd('dforce.resimulate', { prop: figure }).catch(fail)} title={dforce.busy ? 'Settling…' : 'Settle the cloth again'} aria-label="Resimulate">
-            {#if dforce.busy}<span class="spinner"></span>{:else}<Icon name="reset" size={14} />{/if}
-          </button>
-        {/if}
-      </div>
-      {#if dforce.enabled && (native.features.dforceGpu || dforce.mode === 'gpu')}
-        <Switch
-          label="Live"
-          title="Simulate the cloth every frame on the GPU, so it follows a playing clip and a drag. Off: it settles once the pose stops"
-          checked={dforce.mode === 'gpu'}
-          onchange={(on) => native.cmd('dforce.mode', { prop: figure, mode: on ? 'gpu' : 'settle' }).catch(fail)}
-        />
-      {/if}
-      {#if dforce.enabled}
-        <Switch
-          label="Light cloth"
-          title="Simulate a coarse copy of each garment, its own detail riding on it: it drapes in a fraction of the time and follows a clip faster, but hangs a little stiffer"
-          checked={dforce.light === true}
-          onchange={(on) => native.cmd('dforce.light', { prop: figure, on }).catch(fail)}
-        />
-      {/if}
     {/if}
   </Section>
 
@@ -473,16 +438,6 @@
     color: var(--muted);
     white-space: nowrap;
     cursor: pointer;
-  }
-
-  .dforce {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
-
-  .dforce > :global(.switch-row) {
-    flex: 1;
   }
 
   /* the row picked: its name, and what acts on all of it */

@@ -24,6 +24,7 @@ export const TABS: readonly TabDef[] = [
   { id: 'clothes', label: 'Wardrobe', icon: 'shirt', title: 'What the figure has on: hair, clothing and props, their colours, fit, surfaces and maps' },
   { id: 'morphs', label: 'Morphs', icon: 'sliders', title: "The figure's shape dials" },
   { id: 'pose', label: 'Pose', icon: 'pose', title: 'Bone by bone, and pose presets' },
+  { id: 'physics', label: 'Physics', icon: 'atom', title: 'What moves by itself: Physics mode, cloth, soft flesh and body contact' },
   { id: 'animation', label: 'Anim', icon: 'film', title: "The scene's animation: a model's clips, or a DAZ animation played on a figure" },
   { id: 'lighting', label: 'Light', icon: 'sun', title: 'What lights the scene: presets, the environment, the sun, the background and ground', world: true },
   { id: 'view', label: 'Camera', icon: 'camera', title: 'The camera you look through: its lens, exposure and colour', world: true },
@@ -48,11 +49,11 @@ export function morphCount(): number {
   return channels ? Object.values(channels).filter((c) => !c.helper).length : 0
 }
 
-/** Whether a tab is offered now: Pose for a posable figure, Anim with clips or a figure to animate, the Wardrobe with a figure in the scene. */
+/** Whether a tab is offered now: Pose for a posable figure, Anim with clips or a figure to animate, the Wardrobe and Physics with a figure in the scene. */
 export function tabAvailable(id: Tab): boolean {
   if (id === 'pose') return native.anyPosable
   if (id === 'animation') return clipCount() > 0 || native.anyPosable
-  if (id === 'clothes') return native.props.some((p) => p.kind === 'figure')
+  if (id === 'clothes' || id === 'physics') return native.props.some((p) => p.kind === 'figure')
   return true
 }
 

@@ -43,8 +43,8 @@ const hasScene = () => native.props.length > 0
 /** A load or a wear is running: clearing, saving or replacing the scene waits for it. */
 const working = () => !!app.busy || !!native.runningJob
 const selected = () => !!native.selectedProp
-/** The move, rotate and scale gizmo shows on a selected prop outside the Pose, Material and Wardrobe tabs. */
-export const gizmoActive = () => selected() && app.tab !== 'pose' && app.tab !== 'material' && app.tab !== 'clothes'
+/** The move, rotate and scale gizmo shows on a selected prop outside the Pose, Physics, Material and Wardrobe tabs. */
+export const gizmoActive = () => selected() && app.tab !== 'pose' && app.tab !== 'physics' && app.tab !== 'material' && app.tab !== 'clothes'
 
 const look = (name: ViewName) => () => native.cmd('camera.view', { name }).catch(() => {})
 const display = (mode: DisplayMode) => () => app.setView({ display: mode })

@@ -35,3 +35,19 @@ describe('the Anim tab', () => {
     expect(clipCount()).toBe(2)
   })
 })
+
+describe('the Physics tab', () => {
+  it('is offered while the scene has a figure, and not for models alone', () => {
+    fake.native.props = [{ id: 'p:1', kind: 'model' }]
+    expect(tabAvailable('physics')).toBe(false)
+    fake.native.props = [{ id: 'p:1', kind: 'model' }, { id: 'p:2', kind: 'figure' }]
+    expect(tabAvailable('physics')).toBe(true)
+  })
+
+  it('sits after Pose, before the world tabs', async () => {
+    const { TABS } = await import('../src/lib/state/tabs.svelte')
+    const ids = TABS.map((t) => t.id)
+    expect(ids.indexOf('physics')).toBe(ids.indexOf('pose') + 1)
+    expect(TABS.find((t) => t.id === 'physics')?.world).toBeFalsy()
+  })
+})

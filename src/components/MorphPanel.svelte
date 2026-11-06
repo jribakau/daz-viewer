@@ -6,12 +6,10 @@
   import { native } from '../lib/state/native.svelte'
   import { gridWindow } from './virtualGrid'
   import Slider from './Slider.svelte'
-  import Switch from './ui/Switch.svelte'
   import PanelTarget from './PanelTarget.svelte'
   import { frameBatch } from '../lib/frameBatch'
   import Icon from './ui/Icon.svelte'
   import Menu, { type MenuEntry } from './ui/Menu.svelte'
-  import Section from './ui/Section.svelte'
 
   const topic = $derived(native.propTopic<{ figure?: string; channels?: TopicDials }>('morphs/'))
   const figure = $derived(topic?.figure && topic.channels ? topic.figure : null)
@@ -198,71 +196,6 @@
   // a value still waiting when the panel closes (a tab change) is applied, not lost
   $effect(() => () => pending.flush())
 
-  // body contact (renderer protocol 20): the body dents where a prop or another person presses into
-  // it, and bulges around the dent by a share of the volume pushed in; two people split the overlap
-  // by their softness. Held at weight 0 while what it meets moves (another figure's ragdoll). `self`
-  // (protocol 29): its own parts press on one another too, a kneel's calf on its thigh.
-  interface ContactTopic {
-    enabled: boolean
-    self?: boolean
-    busy: boolean
-    held?: boolean
-    patches: number
-    softness: number
-    bulge: number
-    reach: number
-  }
-  const contact = $derived(native.propTopic<ContactTopic>('contact/', figure))
-  const contactFail = (e: unknown) => app.notify(`Could not change body contact: ${(e as Error).message ?? e}`, 'error', 8000)
-  // a slider's drag: the newest value of each setting, at most once a frame
-  const contactBatch = frameBatch<number>((latest) => (figure ? native.cmd('figure.contact', { prop: figure, ...Object.fromEntries(latest) }).catch(contactFail) : undefined))
-  $effect(() => () => contactBatch.flush())
-
-  // the chest's soft bones (renderer protocol 24): they answer the chest's motion, a step's bounce
-  // and a turn's sway, in either mode, and settle back on the pose
-  interface SecondaryTopic {
-    available: boolean
-    on: boolean
-    awake: boolean
-    bounce: number
-    damping: number
-  }
-  const soft = $derived(native.propTopic<SecondaryTopic>('secondary/', figure))
-  const softFail = (e: unknown) => app.notify(`Could not change the soft body: ${(e as Error).message ?? e}`, 'error', 8000)
-  const softBatch = frameBatch<number>((latest) => (figure ? native.cmd('physics.secondary', { prop: figure, ...Object.fromEntries(latest) }).catch(softFail) : undefined))
-  $effect(() => () => softBatch.flush())
-
-  // soft flesh (renderer protocol 27): the chest, glutes, belly and thighs trail the body's motion and
-  // settle back to the skin, and what is worn over them moves with them
-  const FLESH_PARTS = [
-    { key: 'chest', label: 'Chest', reset: 0.7 },
-    { key: 'glutes', label: 'Glutes', reset: 0.6 },
-    { key: 'belly', label: 'Belly', reset: 0.3 },
-    { key: 'thighs', label: 'Thighs', reset: 0.4 },
-  ] as const
-  interface FleshTopic {
-    available: boolean
-    on: boolean
-    awake: boolean
-    softness: Record<(typeof FLESH_PARTS)[number]['key'], number>
-    damping: number
-  }
-  const flesh = $derived(native.propTopic<FleshTopic>('soft/', figure))
-  const fleshFail = (e: unknown) => app.notify(`Could not change the soft flesh: ${(e as Error).message ?? e}`, 'error', 8000)
-  // a slider's drag: a part's softness goes in `softness`, the damping by itself
-  const fleshBatch = frameBatch<number>((latest) => {
-    if (!figure) return undefined
-    const softness: Record<string, number> = {}
-    const args: Record<string, unknown> = { prop: figure }
-    for (const [key, v] of latest) {
-      if (key === 'damping') args.damping = v
-      else softness[key] = v
-    }
-    if (Object.keys(softness).length) args.softness = softness
-    return native.cmd('physics.soft', args).catch(fleshFail)
-  })
-  $effect(() => () => fleshBatch.flush())
-
   function set(name: string, v: number) {
     if (waitingFor && waitingFor !== figure) pending.flush()
     waitingFor = figure
@@ -348,59 +281,6 @@
         </div>
       </div>
     </div>
-    {#if contact}
-      <div class="contact">
-        <Section
-          title={!contact.enabled ? 'Body contact' : contact.held ? 'Body contact · paused' : contact.busy ? 'Body contact · fitting…' : 'Body contact'}
-          id="shape.contact"
-          closed
-          tip="The body dents where a prop, another person or its own limbs press into it, and the flesh around bulges by the volume pushed in. Once the pose stops; while an animation plays or another figure moves by physics, the dents fade out and Soft flesh, when on, dents as it moves"
-          toggle={{ checked: contact.enabled, onchange: (on) => native.cmd('figure.contact', { prop: figure, on }).catch(contactFail), title: 'Body contact' }}
-        >
-          {#if contact.self !== undefined}
-            <Switch
-              label="Self-contact"
-              title="Its own parts press on one another as a prop does: a kneel's calf on its thigh, an arm on the chest. Each gives way by half. The skin either side of a bent joint is left to the joint"
-              checked={contact.self}
-              onchange={(self) => native.cmd('figure.contact', { prop: figure, self }).catch(contactFail)}
-            />
-          {/if}
-          <Slider label="Bulge" title="How much of the volume a dent pushes in comes back around it: 0 is a dimple only, 1 keeps the body's volume" value={contact.bulge} min={0} max={1} step={0.05} reset={0.7} oninput={(v) => contactBatch.push('bulge', v)} />
-          <Slider label="Softness" title="How much of an overlap with another person this body gives way: half each against someone as soft, all of it at 1 against 0. Against a prop it always gives way" value={contact.softness} min={0} max={1} step={0.05} reset={0.5} oninput={(v) => contactBatch.push('softness', v)} />
-          <Slider label="Reach" title="How far along the skin the bulge spreads at least; a deep dent spreads three times its depth" value={contact.reach} min={1} max={10} step={0.5} unit=" cm" reset={3} oninput={(v) => contactBatch.push('reach', v)} />
-        </Section>
-      </div>
-    {/if}
-    {#if soft?.available}
-      <div class="contact">
-        <Section
-          title="Soft body"
-          id="shape.soft"
-          closed
-          tip="The chest bounces and sways as the body moves, and settles back on the pose. In either mode; still, it shows the pose exactly"
-          toggle={{ checked: soft.on, onchange: (on) => native.cmd('physics.secondary', { prop: figure, on }).catch(softFail), title: 'Soft body' }}
-        >
-          <Slider label="Bounce" title="How loose the chest is: 0 firm, 1 loose" value={soft.bounce} min={0} max={1} step={0.05} reset={0.5} oninput={(v) => softBatch.push('bounce', v)} />
-          <Slider label="Damping" title="How soon it settles: 0 keeps swinging, 1 settles at once" value={soft.damping} min={0} max={1} step={0.05} reset={0.3} oninput={(v) => softBatch.push('damping', v)} />
-        </Section>
-      </div>
-    {/if}
-    {#if flesh?.available}
-      <div class="contact">
-        <Section
-          title="Soft flesh"
-          id="shape.flesh"
-          closed
-          tip="The flesh itself trails the body's motion and settles back: the chest, the glutes, the belly and the thighs. In either mode; still, the body is exactly its shape. Clothing over it moves with it, and with Body contact on it dents as it moves where props, people or its own limbs press it"
-          toggle={{ checked: flesh.on, onchange: (on) => native.cmd('physics.soft', { prop: figure, on }).catch(fleshFail), title: 'Soft flesh' }}
-        >
-          {#each FLESH_PARTS as part (part.key)}
-            <Slider label={part.label} title="How soft the {part.label.toLowerCase()} is: 0 holds it to the body, 1 is loosest" value={flesh.softness[part.key]} min={0} max={1} step={0.05} reset={part.reset} oninput={(v) => fleshBatch.push(part.key, v)} />
-          {/each}
-          <Slider label="Damping" title="How soon it settles: 0 keeps swinging, 1 settles at once" value={flesh.damping} min={0} max={1} step={0.05} reset={0.3} oninput={(v) => fleshBatch.push('damping', v)} />
-        </Section>
-      </div>
-    {/if}
     {#if rows.length === 0}
       <div class="empty">
         {#if morphUi.filter.trim()}No morph matches "{morphUi.filter.trim()}".
@@ -463,11 +343,6 @@
     display: flex;
     align-items: center;
     gap: 6px;
-  }
-
-  .contact {
-    padding: 0 14px;
-    border-bottom: 1px solid var(--line);
   }
 
   /* every row is ROW tall (set inline): the window is arithmetic. A slider's label never wraps (app.css). */
