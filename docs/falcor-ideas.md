@@ -53,9 +53,10 @@ Ordered by what they give for the work. All were read from code and checked in b
 8. **Light samples through frosted thin glass** (Easy, *done 2026-11-06*) and **Thin-walled glass reflects like a
    pane** (Moderate, *done 2026-11-06*): the club's frosted bulbs, lamp glass and candle flames.
 9. **Constant textures shrink to one block** (Easy, *done 2026-11-06*) and **Identical props share one mesh and BLAS**
-   (Moderate). Measured: 26 constant files in the user's texture cache, 424 MiB when resident
+   (Moderate, *done 2026-11-06*). Measured: 26 constant files in the user's texture cache, 424 MiB when resident
    (27 of 1811 and 374 MiB at the build).
-   Offline estimate: about 170 MB of the club's prop geometry is repeated copies.
+   Offline estimate: about 170 MB of the club's prop geometry is repeated copies (103 of its 117 copies share at
+   the build, 2.18M triangles).
 10. **Skin that comes back at its colour map, face-on** (Moderate). Front-lit skin is measured 6–15%
     darker than its colour map; a fit against our own walk corrects it, behind a switch.
 11. **Three test tools** (Easy): a check of the C++ against the Slang struct layouts, a bit-exact
@@ -1140,7 +1141,9 @@ The rebuild a big strand hair takes once it moves far from its built shape, abou
 - **Difficulty:** Easy — one build flag and a condition in `refit`.
 - **Check:** a timing, which the eye can't judge: one `reshapedFar` rebuild of the large hair, fast-build against fast-trace, and the trace ms of the frames after it, on an idle GPU.
 
-### Identical props share one mesh and BLAS — Moderate
+### Identical props share one mesh and BLAS — Moderate — done 2026-11-06
+
+Done (renderer dfe7037); see improvements.md's Done table. Checking the club found that the club is itself a figure, and most of its props hang from its walls, which are bones, so they load as items of it. The rule therefore takes plain items too (not a wear's, nothing to fit). On the club, 103 of the 117 extra copies now share: 2.18M of the 3.52M triangles drawn. The other 14 differ in the scene, for example eight artworks with eight pictures. Surface edits were never per copy: copies alike already shared their materials. The contact sets the physics reads met every copy where the first stood, and now take nodes.
 
 A "full scene" product of repeated lamps, sofas and candles would build, store and trace each prop once. On the night club that is two thirds of its prop geometry: about 170 MB of GPU memory, plus system RAM.
 
