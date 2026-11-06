@@ -1941,6 +1941,22 @@ below in these ways:*
     `figure_wardrobe.cpp`), which the host's `collidesWith` left out of the simulation, stockings and shoes with it. Worn
     props collide now (anatomy and hair still don't), as DAZ collides with every visible object; a prop much finer than the
     cloth is met as a coarse copy as before. The kind itself is still the item's, not each part's.*
+  - *The user's fifth look (a cuff through the hand, a sleeve over it, the thigh; with light cloth at 20% playback) and
+    their ask for a framework that works: Live's proxy of the body, as games meet it (`physics/cloth/proxy.hpp`), built
+    2026-11-06 and left off (`Cloth::liveProxy`, `FV_DFORCE_PROXY_LIVE=1` for an A/B by eye). The body is met as its
+    capsule floor alone, its faces out of the simulation and the drawn drape held out of them each frame (`leashAll`);
+    what lies within 1 cm of the skin at rest is held to its skin, freed over the next; stockings under the cloth join the
+    body as its offset. Measured on the walk (fv_parity's `"live": true`, the Witch Dress at Keep 0.767, 20 steps every
+    90 ms, drawn inside within 3 cm over the walk): the proxy 1,240, 1,203 as light cloth; the faces 369 and 426. Its
+    first build kept each vertex on the face it had between full binds, as the other Live jobs do, and with nothing
+    keeping the cloth near its faces drew 14,271; a proxy job binds afresh each step (1-3 ms). Of what is left, 842 is held
+    to the skin, carried into the body's creases (collars, under the bust, shoulders) by the garment's own skin; drawn
+    where the body's faces carry it, as many. Two more tries taken out for no gain: the hinted bind walking to the nearest
+    face (5,283), and a finer floor (flat limbs floored side by side, 92 capsules for 61: the faces' walk 369 to 389).
+    Kept for every Live job: the drawn hold pushes all the way out at once (it stopped at 2 cm). Neither path showed the
+    thighs or the cuffs the user sees: the walk is the CPU island, read only at its steps. The next look is the app's
+    own frames on the GPU (`scripts/record-scene.py`, whose replays now restore the scene's physics, contact and soft
+    flesh, `render-scene.py`'s `restore_args`), not this harness.*
   - *Not done of 13c: the step recorded into the renderer's frame with a budget; the flesh in the body cloth meets, and the
     drape written as the mesh's displacement on the GPU, with no readback; collision passes where the cloth meets the body
     rather than by its fastest vertex; the island's fixed substeps and carry; G2's re-baseline and G4's live-clock tests in

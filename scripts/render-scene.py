@@ -46,7 +46,9 @@ def restore_args(prop, f):
     # scene.ts restoreArgs
     args = {"prop": prop, "worn": f.get("worn", []), "morphs": f.get("morphs", {}), "pose": f.get("pose", []),
             "materialPresets": f.get("materialPresets", []), "materials": host_materials(f.get("materials"))}
-    for k in ("eyes", "skin", "makeup", "collision", "dforce", "dforceMode"):
+    # the clip is loaded by whoever plays it (record-scene.py), not here
+    for k in ("materialPresetsOver", "eyes", "skin", "makeup", "tattoos", "shaders", "collision", "contact", "physics", "secondary", "soft",
+              "dforce", "dforceMode", "dforceLight"):
         if k in f:
             args[k] = f[k]
     return args
