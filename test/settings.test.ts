@@ -8,6 +8,7 @@ import { RECENT_MORPHS } from '../src/lib/morphList'
 describe('stored settings', () => {
   it('renders skin measured, and moves a file still on the Iray volume to it once', () => {
     expect(withDefaults({}).rtxSkinMode).toBe('measured')
+    expect(withDefaults({}).rtxSolidGlass).toBe(false)
     expect(withDefaults({ settingsVersion: 5, rtxSkinMode: 'volume' }).rtxSkinMode).toBe('measured')
     expect(withDefaults({ settingsVersion: 3, rtxSkinMode: 'thin' }).rtxSkinMode).toBe('measured')
     expect(withDefaults({ settingsVersion: 5, rtxSkinMode: 'thin' }).rtxSkinMode).toBe('thin')

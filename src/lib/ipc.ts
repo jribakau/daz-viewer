@@ -46,6 +46,8 @@ export interface Settings {
   rtxMaxPixels: number
   /** RTX renderer: skin as thin-walled scattering at the surface, Iray's volume under it, or a volume of measured human skin. */
   rtxSkinMode: 'thin' | 'volume' | 'measured'
+  /** RTX renderer: Iray Uber glass with Thin Walled off refracts as a closed solid, as Iray renders it; off, every glass is a thin film. */
+  rtxSolidGlass: boolean
   hdri: string | null
   /** The Light tab and the Render tab's shadow, ground, tone mapping and exposure choices; null until first changed. */
   lighting: SavedLighting | null
@@ -121,6 +123,7 @@ export const defaultSettings: Settings = {
   rtxDlssPreset: 3,
   rtxMaxPixels: 8.3,
   rtxSkinMode: 'measured',
+  rtxSolidGlass: false,
   hdri: null,
   lighting: null,
   view: { ...defaultView },

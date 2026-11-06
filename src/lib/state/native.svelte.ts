@@ -450,9 +450,9 @@ class NativeClient {
     if (values) app.syncLighting(values)
   }
 
-  /** The Render tab's skin model. */
+  /** The Render tab's skin model, and whether Thin Walled off glass refracts as a solid. */
   async setSkin() {
-    await this.cmd('render.mode', { mode: 'rtx', skin: app.settings.rtxSkinMode })
+    await this.cmd('render.mode', { mode: 'rtx', skin: app.settings.rtxSkinMode, solidGlass: app.settings.rtxSolidGlass })
   }
 
   /**

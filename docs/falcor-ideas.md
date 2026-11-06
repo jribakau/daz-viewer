@@ -42,7 +42,7 @@ built.
    coat gets about 5% of the reflection samples. The sheen half closes the open bug M47. *Done 2026-11-06.*
 3. **A bounce leaves on the side its lobe says** (Easy, *done 2026-11-06*). Bounce light stops leaking through thin
    cloth and lash sheets, and into bodies, where a normal or detail map tilts the shading normal.
-4. **Solid bottles and glasses refract** (Moderate). In the club, 53 of 93 refractive materials have
+4. **Solid bottles and glasses refract** (Moderate, *done 2026-11-06*, behind the Render tab's Solid glass). In the club, 53 of 93 refractive materials have
    DAZ's Thin Walled off, and we render all of them as flat film.
 5. **False-colour exposure view** and **A wipe against a kept frame** (Easy). Two tools for the
    user's own eye: what clips and where a face sits in stops, and any change side by side.
@@ -460,7 +460,9 @@ Each material change gets a picture in seconds, a lobe's shape and a ball under 
 
 Eleven ideas from Falcor's path tracer and its glass code. All eleven survived the second reading, most with corrections. The cheapest are three fixes to which samples each bounce takes and how they are weighted: keep a bounce on its lobe's side of the face, skip the shadow ray at perfectly smooth glass, and sample lights through frosted thin glass. The biggest visible change is reading DAZ's Thin Walled, so solid bottles and glasses refract and thin panes reflect from both faces. Falcor's own glass BSDFs for those (DielectricPlateBSDF, BeerBTDF) are dead code in 9.0, so take their formulas, not their code.
 
-### Solid bottles and glasses refract: honour Iray Uber's Thin Walled — Moderate
+### Solid bottles and glasses refract: honour Iray Uber's Thin Walled — Moderate — done 2026-11-06
+
+Done (renderer 2908b35), behind the Render tab's Solid glass switch, off by default until compared: see improvements.md's Done table. Liquids touching their glass still share one inside flag.
 
 The club's bar bottles and glasses, and the apartment's wine glass and oil bottles, would bend what is behind them and show glass's bright rims. Today they read as flat cellophane, where Iray refracts them.
 

@@ -23,8 +23,8 @@
   function rtxSet(patch: Partial<Settings>) {
     app.updateSettings(patch)
     native.rtx.applySettings()
-    // the skin model changes materials: the renderer lowers them again
-    if (patch.rtxSkinMode !== undefined && native.base) native.setSkin().catch(() => {})
+    // the skin model and solid glass change materials: the renderer lowers them again
+    if ((patch.rtxSkinMode !== undefined || patch.rtxSolidGlass !== undefined) && native.base) native.setSkin().catch(() => {})
   }
 
   // choices rather than sliders: a long linear slider is too easy to drop to its minimum
@@ -166,6 +166,12 @@
     value={S.rtxSkinMode}
     options={SKIN}
     onchange={(v) => rtxSet({ rtxSkinMode: v as 'thin' | 'volume' | 'measured' })}
+  />
+  <Switch
+    label="Solid glass"
+    title="Glasses, bottles and liquids whose Iray material has Thin Walled off refract as closed solids, bending what is behind them, as Iray renders them. Off: all glass is a thin film that light passes straight through. Open or doubled meshes may look wrong as solids"
+    checked={S.rtxSolidGlass}
+    onchange={(on) => rtxSet({ rtxSolidGlass: on })}
   />
   <SelectField label="Max resolution" title="Largest frame the renderer streams; larger frames cost GPU time and frame rate" value={S.rtxMaxPixels} options={MAX_PIXELS} onchange={(v) => rtxSet({ rtxMaxPixels: +v })} />
 </Section>
