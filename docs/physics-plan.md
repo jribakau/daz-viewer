@@ -1833,6 +1833,53 @@ below in these ways:*
     without the change: the body came through the veil while the step was held, 1 cm by the fourth frame).*
   - *Left: the cloth's own motion still shows a step late (a fold, a swinging hem: only the body's motion is carried); a
     vertex newly within 8 cm rides from the next full bind; the flesh in the body cloth meets.*
+
+  *The cloth tied to the body, built 2026-11-06 after the user's second look (the knee, thigh front and cuffs still
+  clipped) and their ask for prior art, awaiting the user's look.*
+  - *Prior art: games keep simulated cloth out of the body with a backstop about a reference that moves with the body
+    (Unreal's Backstop beside its painted Max Distance, NvCloth's separation and motion constraints), solved every frame
+    for the frame's pose. There the reference is the garment's own skin. Tight clothing is often skinned with the body
+    under it masked, which the user ruled out.*
+  - *Measured first: the app's log at a 4K viewport had steps of 80 ms (70-74 of them waiting on the GPU beside the path
+    tracer), 11 a second, every one late: 63% of each step's motion carried by the dress's own skin, which took it into a
+    swinging thigh, and the sided collisions kept what started a step inside in. `fv_parity`'s new `walk` (a dforce step's
+    Live through a clip at a given cadence, on the CPU island, the late share carried as the GPU carries it; the CPU island
+    now has that carry) counts the dress's vertices inside the drawn body after each step: about 40 settled.*
+  - *What's built (`figure/physics/cloth/leash.*`, both solvers, the driver):*
+    - *After every step (and the settle that begins Live) each simulated vertex within 8 cm of the body is tied to the
+      body face it lies on (the ride's binding, found again on its face between full binds every eighth step).*
+    - *Every substep, last, a tied vertex within its reach of where it was tied (2 cm if it lay within 1 cm of the body,
+      4 cm more for each cm further) is held out of the face it is over, of its tie's and the two rings about it (as a
+      resting vertex's contact is followed), by its gap. The outside is the faces' winding, so a vertex under its face by
+      up to 3 cm (the pushOut rule the drapes are judged by) is pushed back out rather than kept in. The CPU island's
+      `holdTies`, the GPU's `tieMain` (the faces across each side uploaded once).*
+    - *A late step's carry takes a tied vertex with its face, as much as it rides (the ride's weight), the rest by its
+      own skin.*
+    - *What is drawn between steps is held the same way at the pose shown, after the ride.*
+  - *Tried and dropped:*
+    - *Ties bound once, to the settled drape: the skirt slides along a striding thigh, so most vertices were soon past
+      their reach (1,804 inside over 20 steps against 2,058 untied).*
+    - *A Max Distance from the tie: it held a veil on a figure turned over within 2.2 cm of the body
+      (`Dforce.aLiveSimulationAtRestFallsTheNewWayWhenTheFigureIsTurned` failed). The hold only pushes out.*
+    - *A backstop sphere under the face, as round as the body there: along a thigh it fell away from the faces beside;
+      of the held vertices left inside, 84% were inside a face within 3 cm of their own.*
+  - *Measured (10TEST's walk from 24.3 s, the Witch Dress, 8 cores), inside the body after each step:*
+
+    | steps | untied, mean (worst) | tied, mean (worst) |
+    |---|---|---|
+    | every 90 ms, 1/30 s simulated, 63% carried (the 4K app) | 103 (215) | 71 (165) |
+    | every 1/30 s, nothing carried | 61 (85) | 31 (57) |
+
+    *Tied, what is left: at 90 ms, 40% at the right shin, hem that hung further off than any tie when the step began,
+    which the leg swings into while the step is carried (none of it at 1/30 s); the rest in the creases under the bust
+    and at the armpits, as settled.*
+  - *Cost: the tie kernel 0.4 ms of a 6.5 ms GPU frame (the bench's new `--tie`, idle GPU, 20,669 ties, 5 live frames:
+    nothing failed, the drape's numbers as untied); a step's re-tie 1-3 ms on the pool before the next step may begin
+    (20 ms at a full search); the drawn hold up to 1.7 ms a frame on the app thread (the body skinned at the pose shown).*
+  - *Tests: `ClothLeash.aTiedVertexNearWhereItLayIsHeldOutOfTheBody`, `ClothLeash.aVertexSlidOntoTheNextFaceIsHeldOutOfThatOne`,
+    `ClothLeash.facesAcrossPairsTheFacesThatShareASide`, `ClothLeash.aLateStepCarriesTiedClothWithTheBodyNotThroughIt`
+    (its untied half ends under the body), `Dforce.whatIsDrawnIsHeldOutOfTheBodyWhereAStepLeftItInside`.*
+  - *Left: the steps at a 4K viewport. Only steps that keep up stop the shin; the light copy's steps do (52 a second).*
   - *Not done of 13c: the step recorded into the renderer's frame with a budget; the flesh in the body cloth meets, and the
     drape written as the mesh's displacement on the GPU, with no readback; collision passes where the cloth meets the body
     rather than by its fastest vertex; the island's fixed substeps and carry; G2's re-baseline and G4's live-clock tests in
