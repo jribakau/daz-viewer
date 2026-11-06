@@ -1654,6 +1654,24 @@ below in these ways:*
   - *Tests: `Dforce.liveStartsUnderAPlayingClipAndTakesTheBodysCorrectivesInPlace` (fails without the change: "live never began
     under the clip"), `Dforce.aLateLiveStepCarriesTheClothThroughWhatItCannotSimulate`; `Dforce.aLiveStepKeepsTheClockAtAnyFrameRate`
     restated for 1/30 s; vitest `sceneFile.test.ts` (a scene keeps Live on the GPU; one saved live on the CPU settles).*
+
+  *Eased steps built 2026-11-06, awaiting the user's look (renderer 5a5fdad).* The user found the outfit's walk in Live
+  "clunky". The Charming Witch outfit walking in 10TEST at 52 fps landed 15-20 steps a second (50 ms each), and each landed
+  step's drape was written at once, so the cloth jumped every two to four frames and rode the skin rigidly in between.
+  - *What's built: a landed step's drape is eased in from what is shown, a frame at a time, over as long as the step took (at
+    most 0.1 s), so the next lands as it is in; one that lands mid-way goes on from where the cloth is (`Dforce::easeLive`).
+    The settle that begins live is written at once. It costs 1.1 ms a frame on the app thread (the drape written), against
+    1.0 ms a landed step; the cloth shows about a step later than it was simulated.*
+  - *What a step costs, measured (`fv_cloth_bench` on an idle RTX 4080; the app's log while `scripts/record-scene.py`
+    recorded 10TEST): 233 dispatches for 24 substeps, 5.9 ms on the GPU for the light copy (3,041 vertices) against 6.9 for the
+    whole dress (24,330). The count of dependent dispatches, not the vertices, sets it, so the light copy didn't shorten Live's
+    steps: 38 ms beside the path tracer against 52.*
+  - *Tried and taken out: the cloth's queue at a higher global priority. NVIDIA offers a compute family only low and medium
+    (the default); the frames' queue at low instead moved a step from about 50 ms to 40, within the runs' spread.*
+  - *Tests: `Dforce.aLiveStepIsEasedInOverAsLongAsItTookNotAtOnce` (fails without the change: the drape jumps a whole step).*
+  - *Next, if wanted: a step in fewer dispatches. The light copy fits a workgroup or three, so a whole step (its substeps,
+    sweeps, holds and collision passes) could run in one dispatch on one SM each, short enough to land every frame beside the
+    path tracer.*
   - *Not done of 13c: the step recorded into the renderer's frame with a budget; the body read from the renderer's skin (the
     drawn skin, 8 influences and dual quaternions, and the flesh) and the drape written as the mesh's displacement on the GPU,
     with no readback; collision passes where the cloth meets the body rather than by its fastest vertex; the island's fixed
@@ -1718,6 +1736,11 @@ below in these ways:*
     the app before: 115-215 ms a cloth frame beside the path tracer, 5-9 live steps a second.*
   - *Tests: `ClothCoarse.*` (6: a sphere, a chain of links, cloth and coarse colliders left alone, only faces that collide, the
     same copy posed anew), `Dforce.aWornItemMuchFinerThanTheClothIsMetAsACoarseCopyThatLiveReshapesInPlace`.*
+  - *Fixed 2026-11-06 (renderer ec719c8): in the app's Live job (the walk's pose, its correctives and soft flesh) the
+    necklace's thin wire rings folded flat even within an eighth of the error, every copy lay too far off, and the necklace
+    went in whole: 204k collision faces, against 68k now. Copies are made down to 1/32 of the error, and one that comes out
+    empty is tried finer too. There it is 13,802 faces, 2.8 mm off (the cloth keeps that much further from it); at the light
+    copy's edge 5,180, 0.7 mm. Test: `ClothCoarse.aChainOfThinWireRingsIsCopiedWithEveryRing` (fails at 1/8).*
   - *Not done: a light copy of the cloth itself, its detail carried on it (asked about, the next step if wanted).*
 
   *Light cloth built 2026-11-06 and left off (renderer 70ebd30): a cloth simulates as a coarse copy of itself.*
