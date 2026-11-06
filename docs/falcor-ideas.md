@@ -52,8 +52,9 @@ Ordered by what they give for the work. All were read from code and checked in b
    lights near a surface's horizon.
 8. **Light samples through frosted thin glass** (Easy, *done 2026-11-06*) and **Thin-walled glass reflects like a
    pane** (Moderate, *done 2026-11-06*): the club's frosted bulbs, lamp glass and candle flames.
-9. **Constant textures shrink to one block** (Easy) and **Identical props share one mesh and BLAS**
-   (Moderate). Measured: 26 constant files in the user's texture cache, 424 MiB when resident.
+9. **Constant textures shrink to one block** (Easy, *done 2026-11-06*) and **Identical props share one mesh and BLAS**
+   (Moderate). Measured: 26 constant files in the user's texture cache, 424 MiB when resident
+   (27 of 1811 and 374 MiB at the build).
    Offline estimate: about 170 MB of the club's prop geometry is repeated copies.
 10. **Skin that comes back at its colour map, face-on** (Moderate). Front-lit skin is measured 6–15%
     darker than its colour map; a fit against our own walk corrects it, behind a switch.
@@ -1113,7 +1114,7 @@ A render test for state the renderer carries from one scene the user opens into 
 
 Falcor's scene builder does its work at load to make a scene smaller and quicker to trace: it drops textures that hold one value, shares meshes between copies, compacts every BVH it can and packs vertex data. Most of what we can take from it is memory and load time, which pays in the user's squeezed scenes and in "full scene" products. Little of it changes the look. Four texture-footprint ideas were dropped because every hit already reads mip 0.
 
-### Constant textures shrink to one block — Easy
+### Constant textures shrink to one block — Easy — done 2026-11-06
 
 A map that holds one value everywhere gives back its whole size with nothing visible lost: about 22 MB per 4K BC7 map, and that much less to upload at load.
 
