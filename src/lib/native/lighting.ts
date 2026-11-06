@@ -27,6 +27,8 @@ export interface LightingTopic {
   sun: { enabled: boolean; intensity: number; azimuth: number; elevation: number; color: string; softness: number }
   /** The physical sky's clouds (protocol 31; the low kind, 32; the mid and high tiers, 34): absent from an older renderer's topic. */
   clouds?: { coverage: number; thickness: number; seed: number; type?: CloudType; mid?: number; high?: number }
+  /** Haze in the air (protocol 36): absent from an older renderer's topic. */
+  haze?: { enabled: boolean; visibility: number; glow: number }
   ground: { mode: RasterOptions['ground']; height: 'auto' | number; color: string; roughness: number; darkness: number; fade: number; water: number; ripples: number; depth: number; waves: number }
   tonemap: {
     method: ToneMap
@@ -55,6 +57,12 @@ export type LightingPatch = DeepPartial<LightingTopic>
 // sunRadiusKm), up to 200, 30°. The panel's slider runs on its square root, so the real sun's half a
 // degree is not lost at the start of a track that reaches a softbox.
 export const SOFTNESS_MAX = 200
+/** The haze's visibility slider, in metres: a smoky room to a city's evening air. */
+export const HAZE_NEAREST = 5
+export const HAZE_FARTHEST = 2000
+/** A visibility as the slider shows and sets it, to two figures: 7.3, 45, 120, 1500. */
+export const visibilityText = (metres: number) => String(Number(metres.toPrecision(2)))
+
 /** The light's width in degrees, as the figure sees it, for a softness. */
 export const sunWidth = (softness: number) => 0.15 * softness
 export const widthSoftness = (degrees: number) => degrees / 0.15
@@ -131,6 +139,7 @@ export function lightingPatch(L: LightingState, R: RasterOptions, hdri: string |
       mid: L.cloudMidCoverage,
       high: L.cloudHighCoverage,
     },
+    haze: { enabled: L.hazeEnabled, visibility: L.hazeVisibility, glow: L.hazeGlow },
     ground: { mode: R.ground, water: R.groundWater, ripples: R.groundRipples, depth: R.groundDepth, waves: R.groundWaves },
     tonemap: {
       method: R.toneMap,
@@ -178,7 +187,7 @@ export interface TopicValues {
 export function fromTopic(topic: unknown, now?: { lighting: LightingState; raster: RasterOptions; lens?: { fStop: number } }): TopicValues | null {
   const t = topic as Partial<LightingTopic> | null
   if (!t || typeof t !== 'object' || !t.env || !t.sun || !t.ground || !t.tonemap) return null
-  const { env, sun, clouds, ground, tonemap } = t
+  const { env, sun, clouds, haze, ground, tonemap } = t
   const sky = {
     envSource: env.source,
     background: env.background,
@@ -217,6 +226,7 @@ export function fromTopic(topic: unknown, now?: { lighting: LightingState; raste
             cloudHighCoverage: clouds.high ?? 0,
           }
         : {}),
+      ...(haze ? { hazeEnabled: haze.enabled, hazeVisibility: haze.visibility, hazeGlow: haze.glow } : {}),
     },
     raster: {
       ground: ground.mode,

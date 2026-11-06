@@ -18,7 +18,7 @@
     type Season,
   } from '../lib/options'
   import { LIGHT_SWATCHES } from '../lib/color'
-  import { hdrSunAngles, sizeTrack, sunWidth, trackSoftness, widthSoftness } from '../lib/native/lighting'
+  import { HAZE_FARTHEST, HAZE_NEAREST, hdrSunAngles, sizeTrack, sunWidth, trackSoftness, visibilityText, widthSoftness } from '../lib/native/lighting'
   import { LIGHTING_PRESETS, PRESET_GROUPS, activePreset, applyLightingPreset, deleteLightingPreset, presetName, saveLightingPreset } from '../lib/lightingPresets'
   import { SEASONS, TIME_STOPS, clock, dayRange, parseClock, stopHour, sunPatch } from '../lib/sunPath'
   import { dayArc, dayStops, viewAzimuth } from '../lib/sunDial'
@@ -422,6 +422,39 @@
     />
     <Slider label="Waves" title="A gentle swell, a few centimetres from trough to crest at most: 0 is still water" value={app.raster.groundWaves} reset={R.groundWaves} oninput={(v) => app.setRaster({ groundWaves: v })} />
     <Slider label="Ripples" title="A breeze on the water: 0 is still, a mirror" value={app.raster.groundRipples} reset={R.groundRipples} oninput={(v) => app.setRaster({ groundRipples: v })} />
+  {/if}
+</Section>
+
+<Section title="Haze" id="light.haze">
+  <Switch
+    label="Haze in the air"
+    title="A thin haze lit by every light in the scene, whatever the environment: beams from spotlights, halos round lamps and signs, a far wall veiled. It is between the eye and what it sees: what a mirror or a window shows isn't hazed again, and light on its way to a surface isn't dimmed by it. A preset leaves it as it is"
+    checked={L.hazeEnabled}
+    onchange={(on) => app.setLighting({ hazeEnabled: on })}
+  />
+  {#if L.hazeEnabled}
+    <!-- on a logarithmic track: a smoky room's 10 m and a city's evening 1 km on one slider -->
+    <Slider
+      label="Visibility"
+      title="How far you see through it: at this distance a dark object keeps 2% of its contrast. Around 20 m is a smoky club, 100 m beams in a room with its far wall veiled, a few hundred metres a city's evening haze"
+      value={Math.log10(L.hazeVisibility)}
+      min={Math.log10(HAZE_NEAREST)}
+      max={Math.log10(HAZE_FARTHEST)}
+      step={0.005}
+      unit=" m"
+      format={(v) => visibilityText(10 ** v)}
+      parse={(t) => Math.log10(Number(t))}
+      reset={Math.log10(D.hazeVisibility)}
+      oninput={(v) => app.setLighting({ hazeVisibility: Number(visibilityText(10 ** v)) })}
+    />
+    <Slider
+      label="Glow"
+      title="How much the haze sends light on rather than aside: the halo round a light you look toward, and how faint a beam is seen from its side. 0 scatters every way alike"
+      value={L.hazeGlow}
+      max={0.9}
+      reset={D.hazeGlow}
+      oninput={(v) => app.setLighting({ hazeGlow: v })}
+    />
   {/if}
 </Section>
 

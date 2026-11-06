@@ -40,7 +40,7 @@ vi.mock('../src/lib/actions', () => ({
 }))
 
 import { LIGHTING_PRESETS, PRESET_GROUPS, activePreset, applyLightingPreset, deleteLightingPreset, lookMatches, presetName, saveLightingPreset } from '../src/lib/lightingPresets'
-import { defaultLighting, type LightingState, type SavedLightPreset } from '../src/lib/options'
+import { HAZE_KEYS, defaultLighting, type LightingState, type SavedLightPreset } from '../src/lib/options'
 import { followElevation } from '../src/lib/sunPath'
 import { sunWidth } from '../src/lib/native/lighting'
 
@@ -56,8 +56,16 @@ beforeEach(() => {
 
 describe('lighting presets', () => {
   it('set every panel value, so one never keeps a value from the last', () => {
-    const keys = Object.keys(defaultLighting).filter((k) => k !== 'envName' && k !== 'exposureFollowsSun').sort()
+    const keys = Object.keys(defaultLighting)
+      .filter((k) => k !== 'envName' && k !== 'exposureFollowsSun' && !(HAZE_KEYS as readonly string[]).includes(k))
+      .sort()
     for (const p of LIGHTING_PRESETS) expect(Object.keys(p.lighting).sort(), p.id).toEqual(keys)
+  })
+
+  it("leave the haze as it is: the scene's air, not the set-up's", () => {
+    Object.assign(state.lighting, { hazeEnabled: true, hazeVisibility: 25, hazeGlow: 0.4 })
+    applyLightingPreset('studio')
+    expect(state.lighting).toMatchObject({ envSource: 'studio', hazeEnabled: true, hazeVisibility: 25, hazeGlow: 0.4 })
   })
 
   // samples/ is the owner's own folder, not in the repo

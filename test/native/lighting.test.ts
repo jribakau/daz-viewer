@@ -2,8 +2,8 @@
 // the panel sends comes back as the same values, so a topic update leaves an unchanged panel alone.
 
 import { describe, expect, it } from 'vitest'
-import { SOFTNESS_MAX, cameraReading, cloudLightOf, followsClouds, fromTopic, hdrSunAngles, lightingPatch, savedLighting, sizeTrack, sunWidth, trackSoftness, widthSoftness, type LightingTopic } from '../../src/lib/native/lighting'
-import { defaultLighting, defaultRaster, type LightingState, type RasterOptions } from '../../src/lib/options'
+import { HAZE_FARTHEST, HAZE_NEAREST, SOFTNESS_MAX, cameraReading, cloudLightOf, followsClouds, fromTopic, hdrSunAngles, lightingPatch, savedLighting, sizeTrack, sunWidth, trackSoftness, visibilityText, widthSoftness, type LightingTopic } from '../../src/lib/native/lighting'
+import { defaultLighting, defaultRaster, lookOf, type LightingState, type RasterOptions } from '../../src/lib/options'
 import { skyShare, sunExposure } from '../../src/lib/sunPath'
 import { cameraExposure, shutterFor } from '../../src/lib/camera'
 
@@ -13,6 +13,7 @@ function topicAfter(patch: ReturnType<typeof lightingPatch>, extra: Partial<Ligh
     env: { source: 'studio', path: '', intensity: 1, rotation: 0, background: 'blurred', blur: 0.35, color: '#2a2d33', plainColor: '#808080', skyPreset: 0 },
     sun: { enabled: true, intensity: 2.2, azimuth: 35, elevation: 50, color: '#fff4e6', softness: 3 },
     clouds: { coverage: 0, thickness: 1.45, seed: 0, type: 'cumulus', mid: 0, high: 0 },
+    haze: { enabled: false, visibility: 100, glow: 0.7 },
     ground: { mode: 'floor', height: 'auto', color: '#7c7c7c', roughness: 0.9, darkness: 0.6, fade: 3, water: 0, ripples: 0.25, depth: 0.5, waves: 0.4 },
     tonemap: { method: 'aces', exposure: 1, contrast: 1, saturation: 1, vignette: 0, temperature: 6500, tint: 0 },
   }
@@ -20,6 +21,7 @@ function topicAfter(patch: ReturnType<typeof lightingPatch>, extra: Partial<Ligh
     env: { ...base.env, ...patch.env, ...extra } as LightingTopic['env'],
     sun: { ...base.sun, ...patch.sun } as LightingTopic['sun'],
     clouds: { ...base.clouds!, ...patch.clouds } as LightingTopic['clouds'],
+    haze: { ...base.haze!, ...patch.haze } as LightingTopic['haze'],
     ground: { ...base.ground, ...patch.ground } as LightingTopic['ground'],
     tonemap: { ...base.tonemap, ...patch.tonemap } as LightingTopic['tonemap'],
   }
@@ -152,6 +154,31 @@ describe('native lighting mapping', () => {
     const old = topicAfter(p) as Partial<LightingTopic>
     delete old.clouds
     expect(fromTopic(old)!.lighting.cloudCoverage).toBeUndefined()
+  })
+
+  it('sends the haze and reads it back, off until switched on', () => {
+    expect(lightingPatch(defaultLighting, defaultRaster, null).haze).toEqual({ enabled: false, visibility: 100, glow: 0.7 })
+    const p = lightingPatch({ ...defaultLighting, hazeEnabled: true, hazeVisibility: 25, hazeGlow: 0.5 }, defaultRaster, null)
+    expect(p.haze).toEqual({ enabled: true, visibility: 25, glow: 0.5 })
+    expect(fromTopic(topicAfter(p))!.lighting).toMatchObject({ hazeEnabled: true, hazeVisibility: 25, hazeGlow: 0.5 })
+    // a renderer from before protocol 36 has none: the panel keeps its own
+    const old = topicAfter(p) as Partial<LightingTopic>
+    delete old.haze
+    expect(fromTopic(old)!.lighting.hazeEnabled).toBeUndefined()
+  })
+
+  it("leaves the haze out of a preset's look: the scene's air stays when one is put on", () => {
+    const look = lookOf({ ...defaultLighting, hazeEnabled: true, hazeVisibility: 25 })
+    expect(look).not.toHaveProperty('hazeEnabled')
+    expect(look).not.toHaveProperty('hazeVisibility')
+    expect(look).not.toHaveProperty('hazeGlow')
+    expect(look.sunAzimuth).toBe(defaultLighting.sunAzimuth)
+  })
+
+  it('shows and sets the visibility to two figures, on a track from a smoky room to a city', () => {
+    expect([7.25, 45.4, 123, 1499].map(visibilityText)).toEqual(['7.3', '45', '120', '1500'])
+    expect(HAZE_NEAREST).toBeLessThan(defaultLighting.hazeVisibility)
+    expect(HAZE_FARTHEST).toBeGreaterThan(defaultLighting.hazeVisibility)
   })
 
   it('ignores what is not a lighting topic', () => {

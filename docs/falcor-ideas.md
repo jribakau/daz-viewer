@@ -62,8 +62,9 @@ Ordered by what they give for the work. All were read from code and checked in b
     walk corrects it, behind a switch.
 11. **Three test tools** (Easy, *all three done 2026-11-06*): a check of the C++ against the Slang struct layouts, a bit-exact
     gate for changes that must not move a pixel, and an error-against-reference script.
-12. **Haze in the air, lit by the scene's own lights** (Moderate). This is the most interesting new
-    look: beams and halos in the club and the casino. Off by default.
+12. **Haze in the air, lit by the scene's own lights** (Moderate, *done 2026-11-06*, the Light tab's
+    Haze). This is the most interesting new look: beams and halos in the club and the casino. Off by
+    default.
 
 Light reuse (ReSTIR) stays parked. Its section lists what Falcor has for each of the conditions set
 on 11-05 for bringing it back: spatial reuse with pairwise weights, a duplication map as the
@@ -1242,7 +1243,9 @@ Normal maps baked with MikkTSpace (Substance, xNormal) would decode in the basis
 
 Falcor 9.0 has volume, displacement and curve code that its own path tracer mostly doesn't use: no render pass scatters light in a scene volume, and the grid sampler's only caller is a debug view. What we can take is its numerics (tracking against a majorant, bricked grids, a displaced surface's normal) and one cheap idea: reading DAZ displacement maps as shading relief. The haze estimators are ours to write, and none of these has been seen running.
 
-### Haze in the air, lit by the scene's own lights — Moderate
+### Haze in the air, lit by the scene's own lights — Moderate — done 2026-11-06
+
+Done: `shaders/haze.h.slang`, `hazeCameraSegment` at the end of `pathTrace`, the Light tab's Haze (a switch, Visibility on a log track from 5 m to 2 km, Glow; protocol 36, saved with the scene, left alone by presets). Two changes to the plan below. The light the scatter point is lit by is drawn at that point, not at one point of the segment: a spot whose cone misses where the light was picked has no chance there, which would have lost the club's beams. The equiangular half aims at a guide instead, a light drawn from a point of the segment, and the mixture's density keeps it unbiased whichever light that is. And the haze fills a sphere round the scene, its lights and the eye, so a miss is hazed too: a beam in front of the night sky shows. Checked: `tests/test_haze.cpp` against the quadrature of a point light's single scattering (0.9 of the mean a sample at 5 cm from the light, 5.7 without the guide); rendered, a point light in 20 m visibility came within 0.1% of the integral from 1 to 26 degrees off it. Cost, haze on, a sample at 384x384: +0.05 ms on Mirel (+2.6%), +0.17 to +0.21 ms on the small glTF models (+30 to 40% of a cheap sample, mostly background). Off, against the call compiled out: within the noise (helmet +4%, Mirel −2%; the GPU was not idle, so not a clean number). Not yet seen in 1TEST or 7TEST.
 
 A thin haze lit by every light in the scene: beams from the club's fixtures, halos round the casino's signs. Today only the sun lights the air, and only under the physical sky.
 

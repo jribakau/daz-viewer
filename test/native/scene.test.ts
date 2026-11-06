@@ -207,8 +207,23 @@ describe('openScene', () => {
   })
 
   // a file from before clouds opens under a clear sky, one from before their kinds with cumulus, one
-  // from before the tiers with none over the low clouds
-  const clear = { cloudCoverage: 0, cloudThickness: 1.45, cloudSeed: 0, cloudType: 'cumulus', cloudMidCoverage: 0, cloudHighCoverage: 0 }
+  // from before the tiers with none over the low clouds, one from before haze in clear air
+  const clear = {
+    hazeEnabled: false,
+    hazeVisibility: 100,
+    hazeGlow: 0.7,
+    cloudCoverage: 0,
+    cloudThickness: 1.45,
+    cloudSeed: 0,
+    cloudType: 'cumulus',
+    cloudMidCoverage: 0,
+    cloudHighCoverage: 0,
+  }
+
+  it('opens a file with haze in its haze, and one from before it in clear air', async () => {
+    await applyNativeScene({ version: 2, props: [], lighting: { envSource: 'studio', hazeEnabled: true, hazeVisibility: 30 } } as unknown as SceneFile)
+    expect(fake.app.setLighting).toHaveBeenLastCalledWith({ ...clear, envSource: 'studio', hazeEnabled: true, hazeVisibility: 30, exposureFollowsSun: false })
+  })
 
   it("opens a file from before the sky's clock with its exposure as saved, a newer one as it says", async () => {
     await applyNativeScene({ version: 2, props: [], lighting: { envSource: 'sky', sunElevation: 2 } } as unknown as SceneFile)

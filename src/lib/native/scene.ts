@@ -247,8 +247,11 @@ async function openScene(scene: SceneFile, times?: OpenTimes): Promise<string[]>
     const { hdri, envName: _envName, ...rest } = scene.lighting
     app.updateSettings({ hdri: hdri ?? null })
     // a file from before the physical sky's clock had its exposure as it was saved; one from before
-    // clouds, a clear sky
+    // clouds, a clear sky; one from before haze, clear air
     const clear = {
+      hazeEnabled: false,
+      hazeVisibility: defaultLighting.hazeVisibility,
+      hazeGlow: defaultLighting.hazeGlow,
       cloudCoverage: 0,
       cloudThickness: defaultLighting.cloudThickness,
       cloudSeed: 0,
