@@ -12,7 +12,7 @@ function topicAfter(patch: ReturnType<typeof lightingPatch>, extra: Partial<Ligh
   const base: LightingTopic = {
     env: { source: 'studio', path: '', intensity: 1, rotation: 0, background: 'blurred', blur: 0.35, color: '#2a2d33', plainColor: '#808080', skyPreset: 0 },
     sun: { enabled: true, intensity: 2.2, azimuth: 35, elevation: 50, color: '#fff4e6', softness: 3 },
-    clouds: { coverage: 0, thickness: 1.45, seed: 0, type: 'cumulus' },
+    clouds: { coverage: 0, thickness: 1.45, seed: 0, type: 'cumulus', mid: 0, high: 0 },
     ground: { mode: 'floor', height: 'auto', color: '#7c7c7c', roughness: 0.9, darkness: 0.6, fade: 3, water: 0, ripples: 0.25, depth: 0.5, waves: 0.4 },
     tonemap: { method: 'aces', exposure: 1, contrast: 1, saturation: 1, vignette: 0, temperature: 6500, tint: 0 },
   }
@@ -122,14 +122,21 @@ describe('native lighting mapping', () => {
 
   it("sends the sky's clouds and reads them back", () => {
     const p = lightingPatch({ ...defaultLighting, envSource: 'sky', cloudCoverage: 0.4, cloudThickness: 2.5, cloudSeed: 3, cloudType: 'stratus' }, defaultRaster, null)
-    expect(p.clouds).toEqual({ coverage: 0.4, thickness: 2.5, seed: 3, type: 'stratus' })
+    expect(p.clouds).toEqual({ coverage: 0.4, thickness: 2.5, seed: 3, type: 'stratus', mid: 0, high: 0 })
     expect(fromTopic(topicAfter(p))!.lighting).toMatchObject({ cloudCoverage: 0.4, cloudThickness: 2.5, cloudSeed: 3, cloudType: 'stratus' })
     // a renderer of protocol 31 had clouds but no kinds of them: its clouds are cumulus
     const untyped = topicAfter(p)
     delete untyped.clouds!.type
     expect(fromTopic(untyped)!.lighting.cloudType).toBe('cumulus')
-    const alto = lightingPatch({ ...defaultLighting, envSource: 'sky', cloudCoverage: 0.5, cloudType: 'altocumulus' }, defaultRaster, null)
-    expect(alto.clouds!.type).toBe('altocumulus')
+    // the tiers over the low one: altocumulus and cirrus, each its own cover
+    const tiers = lightingPatch({ ...defaultLighting, envSource: 'sky', cloudMidCoverage: 0.3, cloudHighCoverage: 0.6 }, defaultRaster, null)
+    expect(tiers.clouds).toMatchObject({ coverage: 0, mid: 0.3, high: 0.6 })
+    expect(fromTopic(topicAfter(tiers))!.lighting).toMatchObject({ cloudCoverage: 0, cloudMidCoverage: 0.3, cloudHighCoverage: 0.6 })
+    // a renderer from before the tiers (protocol 33) has none over the low one
+    const lowOnly = topicAfter(p)
+    delete lowOnly.clouds!.mid
+    delete lowOnly.clouds!.high
+    expect(fromTopic(lowOnly)!.lighting).toMatchObject({ cloudMidCoverage: 0, cloudHighCoverage: 0 })
     // a renderer from before protocol 31 has none: the panel keeps its own
     const old = topicAfter(p) as Partial<LightingTopic>
     delete old.clouds

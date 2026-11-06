@@ -4,7 +4,7 @@
 // the app adds what it holds itself (lighting, Render tab options, the view, the skin model).
 
 import { app } from '../state/app.svelte'
-import { defaultLighting, defaultRaster } from '../options'
+import { cloudsFromBefore, defaultLighting, defaultRaster } from '../options'
 import { native } from '../state/native.svelte'
 import { SCENE_VERSION, sceneSubdivision, type SceneContact, type SceneFigure, type ScenePhysics, type SceneSecondary, type SceneSoft, type SceneAnimation, type SceneFile, type SceneMaterial, type SceneProp } from '../scene/sceneFile'
 import type { CameraLens, PropInfo, Vec3 } from './props'
@@ -248,8 +248,15 @@ async function openScene(scene: SceneFile, times?: OpenTimes): Promise<string[]>
     app.updateSettings({ hdri: hdri ?? null })
     // a file from before the physical sky's clock had its exposure as it was saved; one from before
     // clouds, a clear sky
-    const clear = { cloudCoverage: 0, cloudThickness: defaultLighting.cloudThickness, cloudSeed: 0, cloudType: defaultLighting.cloudType }
-    app.setLighting({ ...clear, ...rest, exposureFollowsSun: 'exposureFollowsSun' in rest && rest.exposureFollowsSun })
+    const clear = {
+      cloudCoverage: 0,
+      cloudThickness: defaultLighting.cloudThickness,
+      cloudSeed: 0,
+      cloudType: defaultLighting.cloudType,
+      cloudMidCoverage: 0,
+      cloudHighCoverage: 0,
+    }
+    app.setLighting(cloudsFromBefore({ ...clear, ...rest, exposureFollowsSun: 'exposureFollowsSun' in rest && rest.exposureFollowsSun }))
     // the file's lighting is its own, not a change from the preset put on before it
     app.lightingPreset = null
   }

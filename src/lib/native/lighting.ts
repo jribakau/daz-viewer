@@ -25,8 +25,8 @@ export interface LightingTopic {
     sun?: { azimuth: number; elevation: number } | null
   }
   sun: { enabled: boolean; intensity: number; azimuth: number; elevation: number; color: string; softness: number }
-  /** The physical sky's clouds (protocol 31; their type, 32; altocumulus, 33): absent from an older renderer's topic. */
-  clouds?: { coverage: number; thickness: number; seed: number; type?: CloudType }
+  /** The physical sky's clouds (protocol 31; the low kind, 32; the mid and high tiers, 34): absent from an older renderer's topic. */
+  clouds?: { coverage: number; thickness: number; seed: number; type?: CloudType; mid?: number; high?: number }
   ground: { mode: RasterOptions['ground']; height: 'auto' | number; color: string; roughness: number; darkness: number; fade: number; water: number; ripples: number; depth: number; waves: number }
   tonemap: { method: ToneMap; exposure: number; contrast: number; saturation: number; vignette: number; temperature: number; tint: number }
 }
@@ -94,7 +94,14 @@ export function lightingPatch(L: LightingState, R: RasterOptions, hdri: string |
       color: L.sunColor,
       softness: L.sunShadowSoftness,
     },
-    clouds: { coverage: L.cloudCoverage, thickness: L.cloudThickness, seed: L.cloudSeed, type: L.cloudType },
+    clouds: {
+      coverage: L.cloudCoverage,
+      thickness: L.cloudThickness,
+      seed: L.cloudSeed,
+      type: L.cloudType,
+      mid: L.cloudMidCoverage,
+      high: L.cloudHighCoverage,
+    },
     ground: { mode: R.ground, water: R.groundWater, ripples: R.groundRipples, depth: R.groundDepth, waves: R.groundWaves },
     tonemap: {
       method: R.toneMap,
@@ -155,7 +162,14 @@ export function fromTopic(topic: unknown, now?: { lighting: LightingState; raste
       sunColor: sun.color,
       sunShadowSoftness: sun.softness,
       ...(clouds
-        ? { cloudCoverage: clouds.coverage, cloudThickness: clouds.thickness, cloudSeed: clouds.seed, cloudType: clouds.type ?? 'cumulus' }
+        ? {
+            cloudCoverage: clouds.coverage,
+            cloudThickness: clouds.thickness,
+            cloudSeed: clouds.seed,
+            cloudType: clouds.type ?? 'cumulus',
+            cloudMidCoverage: clouds.mid ?? 0,
+            cloudHighCoverage: clouds.high ?? 0,
+          }
         : {}),
     },
     raster: {

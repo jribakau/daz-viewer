@@ -283,10 +283,12 @@ export function lookMatches(look: LightLook, want: string | null | undefined, L:
     if (Math.abs(wrapAzimuth(L.sunAzimuth - look.sunAzimuth)) > 0.05 || !near(L.sunElevation, look.sunElevation)) return false
   }
   if (sky && look.sunSeason !== L.sunSeason) return false
-  // the clouds are the sky's; their depth and arrangement only count where there are any
-  if (sky && !near(L.cloudCoverage, look.cloudCoverage)) return false
-  if (sky && look.cloudCoverage > 0 && (!near(L.cloudThickness, look.cloudThickness) || L.cloudSeed !== look.cloudSeed || L.cloudType !== look.cloudType))
+  // the clouds are the sky's; the low tier's kind and depth count where it has any, the arrangement
+  // where any tier has
+  if (sky && (!near(L.cloudCoverage, look.cloudCoverage) || !near(L.cloudMidCoverage, look.cloudMidCoverage) || !near(L.cloudHighCoverage, look.cloudHighCoverage)))
     return false
+  if (sky && look.cloudCoverage > 0 && (!near(L.cloudThickness, look.cloudThickness) || L.cloudType !== look.cloudType)) return false
+  if (sky && look.cloudCoverage + look.cloudMidCoverage + look.cloudHighCoverage > 0 && L.cloudSeed !== look.cloudSeed) return false
   if (look.sunEnabled) {
     if (!near(L.sunIntensity, look.sunIntensity)) return false
     if (!sky && (!sameColour(look.sunColor, L.sunColor) || !near(L.sunShadowSoftness, look.sunShadowSoftness))) return false

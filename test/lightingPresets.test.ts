@@ -137,6 +137,9 @@ describe('the preset the panel is at', () => {
     expect(activePreset(as('cloudy', { cloudSeed: 4 }), null, [])).toBeNull()
     expect(activePreset(as('cloudy', { cloudType: 'stratus' }), null, [])).toBeNull()
     expect(activePreset(as('noon', { cloudType: 'stratus' }), null, [])).toBe('noon')
+    // the tiers over the low clouds count too, and the arrangement wherever there are any
+    expect(activePreset(as('noon', { cloudHighCoverage: 0.3 }), null, [])).toBeNull()
+    expect(activePreset(as('cloudy', { cloudMidCoverage: 0.2 }), null, [])).toBeNull()
     expect(activePreset(as('noon', { cloudSeed: 4, cloudThickness: 3 }), null, [])).toBe('noon')
     expect(activePreset(as('rembrandt', { backgroundColor: '#ffffff' }), null, [])).toBeNull()
     // the sky ignores rotation and the sun's own colour; a sun that is off, its strength; an unused background colour

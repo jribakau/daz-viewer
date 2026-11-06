@@ -206,8 +206,9 @@ describe('openScene', () => {
     for (const first of ['render.mode', 'lighting', 'camera.goto']) expect(names.indexOf(first)).toBeLessThan(names.indexOf('prop.add'))
   })
 
-  // a file from before clouds opens under a clear sky, one from before their kinds with cumulus
-  const clear = { cloudCoverage: 0, cloudThickness: 1.45, cloudSeed: 0, cloudType: 'cumulus' }
+  // a file from before clouds opens under a clear sky, one from before their kinds with cumulus, one
+  // from before the tiers with none over the low clouds
+  const clear = { cloudCoverage: 0, cloudThickness: 1.45, cloudSeed: 0, cloudType: 'cumulus', cloudMidCoverage: 0, cloudHighCoverage: 0 }
 
   it("opens a file from before the sky's clock with its exposure as saved, a newer one as it says", async () => {
     await applyNativeScene({ version: 2, props: [], lighting: { envSource: 'sky', sunElevation: 2 } } as unknown as SceneFile)
@@ -219,6 +220,12 @@ describe('openScene', () => {
   it('opens a file with clouds under them, and one from before clouds clear', async () => {
     await applyNativeScene({ version: 2, props: [], lighting: { envSource: 'sky', cloudCoverage: 0.6, cloudSeed: 2 } } as unknown as SceneFile)
     expect(fake.app.setLighting).toHaveBeenLastCalledWith({ ...clear, envSource: 'sky', cloudCoverage: 0.6, cloudSeed: 2, exposureFollowsSun: false })
+  })
+
+  it('opens altocumulus saved as the one tier there was as the mid tier, at the cover it had', async () => {
+    const before = { envSource: 'sky', cloudCoverage: 0.6, cloudType: 'altocumulus', cloudThickness: 0.4 }
+    await applyNativeScene({ version: 2, props: [], lighting: before } as unknown as SceneFile)
+    expect(fake.app.setLighting).toHaveBeenLastCalledWith({ ...clear, envSource: 'sky', cloudMidCoverage: 0.6, exposureFollowsSun: false })
   })
 
   it("forgets the preset put on before: the file's lighting is not a change from it", async () => {

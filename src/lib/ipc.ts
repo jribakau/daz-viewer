@@ -2,7 +2,7 @@
 // the webview can fetch (thumbnails, scene files).
 
 import { Channel, invoke, isTauri } from '@tauri-apps/api/core'
-import { defaultView, defaultCamera, defaultLighting, lookOf, type ViewOptions, type CameraOptions, type SavedLightPreset } from './options'
+import { defaultView, defaultCamera, defaultLighting, lookOf, cloudsFromBefore, type ViewOptions, type CameraOptions, type SavedLightPreset } from './options'
 import type { SavedLighting } from './native/lighting'
 import { RECENT_MORPHS } from './morphList'
 
@@ -213,7 +213,7 @@ function storedPresets(stored: unknown): SavedLightPreset[] {
   if (!Array.isArray(stored)) return []
   return stored
     .filter((p) => p && typeof p.id === 'string' && typeof p.name === 'string' && p.name.trim() && p.lighting && typeof p.lighting === 'object')
-    .map((p) => ({ id: p.id, name: p.name, hdri: typeof p.hdri === 'string' ? p.hdri : null, lighting: lookOf({ ...defaultLighting, ...p.lighting }) }))
+    .map((p) => ({ id: p.id, name: p.name, hdri: typeof p.hdri === 'string' ? p.hdri : null, lighting: lookOf(cloudsFromBefore({ ...defaultLighting, ...p.lighting })) }))
 }
 
 /**
@@ -221,7 +221,7 @@ function storedPresets(stored: unknown): SavedLightPreset[] {
  * own (`exposure`, which the lighting's raster exposure has replaced): it moves in there.
  */
 function storedLighting(stored: Partial<Settings>): SavedLighting | null {
-  if (stored.lighting && typeof stored.lighting === 'object') return { light: { ...stored.lighting.light }, raster: { ...stored.lighting.raster } }
+  if (stored.lighting && typeof stored.lighting === 'object') return { light: cloudsFromBefore({ ...stored.lighting.light }), raster: { ...stored.lighting.raster } }
   const exposure = (stored as { exposure?: unknown }).exposure
   return typeof exposure === 'number' && Number.isFinite(exposure) && exposure !== 1 ? { light: {}, raster: { exposure } } : null
 }

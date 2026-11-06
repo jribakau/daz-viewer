@@ -31,18 +31,35 @@ export interface LightingState {
   sunSeason: Season
   /** Under the physical sky, exposure opens up as the light goes (the sun going down, or off), and the Exposure slider is set on top of that. */
   exposureFollowsSun: boolean
-  /** The physical sky's clouds: the share of the land they shade (0 clear, 1 overcast), their depth in km, which arrangement, and what kind. */
+  /**
+   * The physical sky's clouds, in three tiers over one another as cloud cover is reported: the low
+   * tier's share of the land it shades (0 clear, 1 overcast), its kind and depth in km; the mid
+   * tier's altocumulus and the high tier's cirrus, each its own cover (cirrus: the share of the sky
+   * it veils); and which arrangement of them all.
+   */
   cloudCoverage: number
   cloudThickness: number
   cloudSeed: number
   cloudType: CloudType
+  cloudMidCoverage: number
+  cloudHighCoverage: number
 }
 
-/** The kinds of cloud the physical sky has (the renderer's CLOUD_TYPE_*). */
-export type CloudType = 'cumulus' | 'stratocumulus' | 'stratus' | 'altocumulus'
+/** The low tier's kinds of cloud (the renderer's CLOUD_TYPE_* below CLOUD_LOW_TYPE_COUNT). */
+export type CloudType = 'cumulus' | 'stratocumulus' | 'stratus'
 
-/** Each kind's depth from base to tops, in km, as it is put on: the renderer's cloudDefaultThickness. */
-export const CLOUD_TYPE_THICKNESS: Record<CloudType, number> = { cumulus: 1.45, stratocumulus: 0.6, stratus: 0.4, altocumulus: 0.4 }
+/** Each low kind's depth from base to tops, in km, as it is put on: the renderer's cloudDefaultThickness. */
+export const CLOUD_TYPE_THICKNESS: Record<CloudType, number> = { cumulus: 1.45, stratocumulus: 0.6, stratus: 0.4 }
+
+/**
+ * Lighting kept from before the tiers: altocumulus was a kind of the one tier there was (protocol 33),
+ * and is the mid tier's now, at the cover it had.
+ */
+export function cloudsFromBefore<T extends Record<string, unknown>>(light: T): T {
+  if (light.cloudType !== 'altocumulus') return light
+  const cover = typeof light.cloudCoverage === 'number' ? light.cloudCoverage : 0
+  return { ...light, cloudType: 'cumulus', cloudThickness: CLOUD_TYPE_THICKNESS.cumulus, cloudCoverage: 0, cloudMidCoverage: cover }
+}
 
 export const defaultLighting: LightingState = {
   envSource: 'studio',
@@ -68,6 +85,8 @@ export const defaultLighting: LightingState = {
   cloudThickness: 1.45,
   cloudSeed: 0,
   cloudType: 'cumulus',
+  cloudMidCoverage: 0,
+  cloudHighCoverage: 0,
 }
 
 /**

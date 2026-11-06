@@ -109,10 +109,9 @@
     { id: 'color', label: 'Colour', title: 'One colour; the light still comes from the environment' },
   ] as const
   const CLOUD_TYPES: { id: CloudType; label: string; title: string }[] = [
-    { id: 'cumulus', label: 'Cumulus', title: 'Heaped clouds with flat bases and billowing tops, and a thin high layer above: fair weather' },
+    { id: 'cumulus', label: 'Cumulus', title: 'Heaped clouds with flat bases and billowing tops: fair weather' },
     { id: 'stratocumulus', label: 'Stratocumulus', title: 'A low deck of lumps and rolls, grey underneath, with blue between them where it breaks' },
     { id: 'stratus', label: 'Stratus', title: 'A low, flat, grey sheet with no shape to it: overcast at full cover, a breaking deck at less' },
-    { id: 'altocumulus', label: 'Altocumulus', title: 'A mid-level deck, 3 km up, of small rounded cloudlets with sky between: a mackerel sky' },
   ]
   const GROUNDS: { id: RasterOptions['ground']; label: string; title: string }[] = [
     { id: 'floor', label: 'Floor', title: 'A grey floor (20%, as average ground) that fades out round the figures, and bounces light up' },
@@ -202,9 +201,10 @@
     <ColorPicker label="Colour" value={L.plainColor} reset={D.plainColor} oninput={(c) => app.setLighting({ plainColor: c })} />
   {:else if sky}
     <p class="hint">The sky's light follows the sun: set the time of day, or drag the sun, under Sun.</p>
+    <!-- three tiers over one another, as cloud cover is reported: each its own cover -->
     <Slider
-      label="Clouds"
-      title="Clouds over the sky, from a clear sky to overcast: the share of the ground they shade. A cloud over the sun dims it and softens the shadows; the clouds take the sunset's colours"
+      label="Low clouds"
+      title="Clouds up to a kilometre or two, from a clear sky to overcast: the share of the ground they shade. A cloud over the sun dims it and softens the shadows; the clouds take the sunset's colours"
       value={L.cloudCoverage * 100}
       min={0}
       max={100}
@@ -231,7 +231,7 @@
       </label>
       <Slider
         label="Thickness"
-        title="How deep the clouds are, base to tops. Shallow cumulus stay white and let the sun through as a glow, deep ones tower and go dark underneath (the thin high layer over them stays as it is); a deck of stratus, stratocumulus or altocumulus goes greyer as it thickens"
+        title="How deep the low clouds are, base to tops. Shallow cumulus stay white and let the sun through as a glow, deep ones tower and go dark underneath; a deck of stratus or stratocumulus goes greyer as it thickens"
         value={L.cloudThickness}
         min={0.2}
         max={4}
@@ -241,6 +241,32 @@
         reset={CLOUD_TYPE_THICKNESS[L.cloudType]}
         oninput={(v) => app.setLighting({ cloudThickness: v })}
       />
+    {/if}
+    <Slider
+      label="Altocumulus"
+      title="Mid clouds, 3 km up: fields of small rounded cloudlets with sky between, a mackerel sky. The share of the ground they shade, over the low clouds and under the cirrus"
+      value={L.cloudMidCoverage * 100}
+      min={0}
+      max={100}
+      step={1}
+      digits={0}
+      unit="%"
+      reset={D.cloudMidCoverage * 100}
+      oninput={(v) => app.setLighting({ cloudMidCoverage: v / 100 })}
+    />
+    <Slider
+      label="Cirrus"
+      title="High clouds, 7.5 km up: white strands of ice. The share of the sky they veil; a veil the sun shines through, so they shade less of the ground than the clouds below"
+      value={L.cloudHighCoverage * 100}
+      min={0}
+      max={100}
+      step={1}
+      digits={0}
+      unit="%"
+      reset={D.cloudHighCoverage * 100}
+      oninput={(v) => app.setLighting({ cloudHighCoverage: v / 100 })}
+    />
+    {#if L.cloudCoverage + L.cloudMidCoverage + L.cloudHighCoverage > 0}
       <div class="field">
         <span>Arrangement</span>
         <button class="ghost shuffle" title="Other clouds over the same share of the sky" onclick={() => app.setLighting({ cloudSeed: L.cloudSeed + 1 })}>Shuffle</button>
