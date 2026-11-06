@@ -50,7 +50,7 @@ built.
    every figure's catchlight stays put while the view moves.
 7. **The receiver's cosine in the light tree's estimate** (Easy, *done 2026-11-06*). A few instructions a node, for
    lights near a surface's horizon.
-8. **Light samples through frosted thin glass** (Easy) and **Thin-walled glass reflects like a
+8. **Light samples through frosted thin glass** (Easy, *done 2026-11-06*) and **Thin-walled glass reflects like a
    pane** (Moderate): the club's frosted bulbs, lamp glass and candle flames.
 9. **Constant textures shrink to one block** (Easy) and **Identical props share one mesh and BLAS**
    (Moderate). Measured: 26 constant files in the user's texture cache, 424 MiB when resident.
@@ -507,7 +507,9 @@ Each perfectly smooth vertex saves a BSDF evaluation and a shadow ray whose MIS 
 - **Difficulty:** Easy — a flag through the hit-side weights; the lobes are known.
 - **Check:** a unit test like `LightPick.ASphereSampleAndItsBsdfHitsGiveItOnce` (`tests/test_light_pick.cpp`). Frame time on 1TEST's bar and a face close-up, idle GPU: timing, so no ask.
 
-### Light samples through frosted thin glass — Easy
+### Light samples through frosted thin glass — Easy — done 2026-11-06
+
+Done (renderer 7e8188d); see improvements.md's Done table. Checking the targets found them lowered at the 0.1 cap, which was meant to be a clear crossing but rounded to rough as GGX alpha. So the main change is the rule itself (perceptual, one reading of the roughness for shadow rays and the path); rough thin glass past the cap samples through as below.
 
 A bulb in a frosted envelope and a flame in candle wax get light samples, not only lucky bounces: less sparkle while moving, a faster still.
 
