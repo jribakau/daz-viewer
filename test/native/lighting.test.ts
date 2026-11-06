@@ -12,12 +12,14 @@ function topicAfter(patch: ReturnType<typeof lightingPatch>, extra: Partial<Ligh
   const base: LightingTopic = {
     env: { source: 'studio', path: '', intensity: 1, rotation: 0, background: 'blurred', blur: 0.35, color: '#2a2d33', plainColor: '#808080', skyPreset: 0 },
     sun: { enabled: true, intensity: 2.2, azimuth: 35, elevation: 50, color: '#fff4e6', softness: 3 },
+    clouds: { coverage: 0, thickness: 1.2, seed: 0 },
     ground: { mode: 'floor', height: 'auto', color: '#7c7c7c', roughness: 0.9, darkness: 0.6, fade: 3, water: 0, ripples: 0.25, depth: 0.5, waves: 0.4 },
     tonemap: { method: 'aces', exposure: 1, contrast: 1, saturation: 1, vignette: 0, temperature: 6500, tint: 0 },
   }
   return {
     env: { ...base.env, ...patch.env, ...extra } as LightingTopic['env'],
     sun: { ...base.sun, ...patch.sun } as LightingTopic['sun'],
+    clouds: { ...base.clouds!, ...patch.clouds } as LightingTopic['clouds'],
     ground: { ...base.ground, ...patch.ground } as LightingTopic['ground'],
     tonemap: { ...base.tonemap, ...patch.tonemap } as LightingTopic['tonemap'],
   }
@@ -116,6 +118,16 @@ describe('native lighting mapping', () => {
     const p = lightingPatch(defaultLighting, { ...defaultRaster, ground: 'water', groundDepth: 1.2, groundWaves: 0.8 }, null)
     expect(p.ground).toMatchObject({ mode: 'water', depth: 1.2, waves: 0.8 })
     expect(fromTopic(topicAfter(p))!.raster).toMatchObject({ ground: 'water', groundDepth: 1.2, groundWaves: 0.8 })
+  })
+
+  it("sends the sky's clouds and reads them back", () => {
+    const p = lightingPatch({ ...defaultLighting, envSource: 'sky', cloudCoverage: 0.4, cloudThickness: 2.5, cloudSeed: 3 }, defaultRaster, null)
+    expect(p.clouds).toEqual({ coverage: 0.4, thickness: 2.5, seed: 3 })
+    expect(fromTopic(topicAfter(p))!.lighting).toMatchObject({ cloudCoverage: 0.4, cloudThickness: 2.5, cloudSeed: 3 })
+    // a renderer from before protocol 31 has none: the panel keeps its own
+    const old = topicAfter(p) as Partial<LightingTopic>
+    delete old.clouds
+    expect(fromTopic(old)!.lighting.cloudCoverage).toBeUndefined()
   })
 
   it('ignores what is not a lighting topic', () => {

@@ -31,6 +31,10 @@ export interface LightingState {
   sunSeason: Season
   /** Under the physical sky, exposure opens up as the light goes (the sun going down, or off), and the Exposure slider is set on top of that. */
   exposureFollowsSun: boolean
+  /** The physical sky's clouds: the share of the land they shade (0 clear, 1 overcast), their depth in km, and which arrangement. */
+  cloudCoverage: number
+  cloudThickness: number
+  cloudSeed: number
 }
 
 export const defaultLighting: LightingState = {
@@ -53,6 +57,9 @@ export const defaultLighting: LightingState = {
   sunTime: null,
   sunSeason: 'summer',
   exposureFollowsSun: true,
+  cloudCoverage: 0,
+  cloudThickness: 1.2,
+  cloudSeed: 0,
 }
 
 /**

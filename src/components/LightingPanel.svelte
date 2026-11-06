@@ -188,6 +188,36 @@
     <ColorPicker label="Colour" value={L.plainColor} reset={D.plainColor} oninput={(c) => app.setLighting({ plainColor: c })} />
   {:else if sky}
     <p class="hint">The sky's light follows the sun: set the time of day, or drag the sun, under Sun.</p>
+    <Slider
+      label="Clouds"
+      title="Cumulus over the sky, from a clear sky to overcast: the share of the ground they shade. A cloud over the sun dims it and softens the shadows; the clouds take the sunset's colours"
+      value={L.cloudCoverage * 100}
+      min={0}
+      max={100}
+      step={1}
+      digits={0}
+      unit="%"
+      reset={D.cloudCoverage * 100}
+      oninput={(v) => app.setLighting({ cloudCoverage: v / 100 })}
+    />
+    {#if L.cloudCoverage > 0}
+      <Slider
+        label="Thickness"
+        title="How deep the clouds are, base to tops: a thin sheet lets the sun through as a glow, a deep cumulus is dark underneath"
+        value={L.cloudThickness}
+        min={0.2}
+        max={4}
+        step={0.1}
+        digits={1}
+        unit=" km"
+        reset={D.cloudThickness}
+        oninput={(v) => app.setLighting({ cloudThickness: v })}
+      />
+      <div class="field">
+        <span>Arrangement</span>
+        <button class="ghost shuffle" title="Other clouds over the same share of the sky" onclick={() => app.setLighting({ cloudSeed: L.cloudSeed + 1 })}>Shuffle</button>
+      </div>
+    {/if}
   {/if}
   {#if native.envLoading}<p class="hint row"><span class="spinner"></span>Loading the environment…</p>{/if}
   <Slider label="Intensity" value={L.envIntensity} max={4} reset={D.envIntensity} oninput={(v) => app.setLighting({ envIntensity: v })} />
@@ -415,5 +445,9 @@
 
   .stops {
     margin: 2px 0 6px;
+  }
+
+  .shuffle {
+    justify-self: start;
   }
 </style>

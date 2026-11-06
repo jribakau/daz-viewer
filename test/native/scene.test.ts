@@ -206,11 +206,19 @@ describe('openScene', () => {
     for (const first of ['render.mode', 'lighting', 'camera.goto']) expect(names.indexOf(first)).toBeLessThan(names.indexOf('prop.add'))
   })
 
+  // a file from before clouds opens under a clear sky
+  const clear = { cloudCoverage: 0, cloudThickness: 1.2, cloudSeed: 0 }
+
   it("opens a file from before the sky's clock with its exposure as saved, a newer one as it says", async () => {
     await applyNativeScene({ version: 2, props: [], lighting: { envSource: 'sky', sunElevation: 2 } } as unknown as SceneFile)
-    expect(fake.app.setLighting).toHaveBeenLastCalledWith({ envSource: 'sky', sunElevation: 2, exposureFollowsSun: false })
+    expect(fake.app.setLighting).toHaveBeenLastCalledWith({ ...clear, envSource: 'sky', sunElevation: 2, exposureFollowsSun: false })
     await applyNativeScene({ version: 2, props: [], lighting: { envSource: 'sky', exposureFollowsSun: true } } as unknown as SceneFile)
-    expect(fake.app.setLighting).toHaveBeenLastCalledWith({ envSource: 'sky', exposureFollowsSun: true })
+    expect(fake.app.setLighting).toHaveBeenLastCalledWith({ ...clear, envSource: 'sky', exposureFollowsSun: true })
+  })
+
+  it('opens a file with clouds under them, and one from before clouds clear', async () => {
+    await applyNativeScene({ version: 2, props: [], lighting: { envSource: 'sky', cloudCoverage: 0.6, cloudSeed: 2 } } as unknown as SceneFile)
+    expect(fake.app.setLighting).toHaveBeenLastCalledWith({ ...clear, envSource: 'sky', cloudCoverage: 0.6, cloudSeed: 2, exposureFollowsSun: false })
   })
 
   it("forgets the preset put on before: the file's lighting is not a change from it", async () => {

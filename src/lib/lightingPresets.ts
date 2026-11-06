@@ -98,6 +98,13 @@ export const LIGHTING_PRESETS: LightingPreset[] = [
     lighting: sky('blue', 160),
   },
   {
+    id: 'cloudy',
+    label: 'Broken cloud',
+    group: 'Outdoor',
+    title: 'The physical sky on a summer afternoon with cumulus over half of it: the light dims and softens as a cloud crosses the sun',
+    lighting: { ...sky('afternoon', 40), cloudCoverage: 0.5 },
+  },
+  {
     id: 'shade',
     label: 'Open shade',
     group: 'Outdoor',
@@ -276,6 +283,9 @@ export function lookMatches(look: LightLook, want: string | null | undefined, L:
     if (Math.abs(wrapAzimuth(L.sunAzimuth - look.sunAzimuth)) > 0.05 || !near(L.sunElevation, look.sunElevation)) return false
   }
   if (sky && look.sunSeason !== L.sunSeason) return false
+  // the clouds are the sky's; their depth and arrangement only count where there are any
+  if (sky && !near(L.cloudCoverage, look.cloudCoverage)) return false
+  if (sky && look.cloudCoverage > 0 && (!near(L.cloudThickness, look.cloudThickness) || L.cloudSeed !== look.cloudSeed)) return false
   if (look.sunEnabled) {
     if (!near(L.sunIntensity, look.sunIntensity)) return false
     if (!sky && (!sameColour(look.sunColor, L.sunColor) || !near(L.sunShadowSoftness, look.sunShadowSoftness))) return false

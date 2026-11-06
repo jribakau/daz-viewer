@@ -109,7 +109,7 @@ describe('lighting presets', () => {
 
   it("put the physical sky's sun on its clock, from dawn's side of noon to dusk's", () => {
     const skies = LIGHTING_PRESETS.filter((p) => p.lighting.envSource === 'sky')
-    expect(skies.map((p) => p.id)).toEqual(['noon', 'morning', 'golden', 'sunset', 'blue', 'shade'])
+    expect(skies.map((p) => p.id)).toEqual(['noon', 'morning', 'golden', 'sunset', 'blue', 'cloudy', 'shade'])
     for (const p of skies) expect(followElevation(p.lighting), p.id).toBe(p.lighting.sunTime)
     const at = (id: string) => LIGHTING_PRESETS.find((p) => p.id === id)!.lighting
     expect(at('blue').sunElevation).toBeCloseTo(-4, 9)
@@ -132,6 +132,10 @@ describe('the preset the panel is at', () => {
 
   it('goes once a value that shows moves, and not for one that does not', () => {
     expect(activePreset(as('golden', { sunAzimuth: 71 }), null, [])).toBeNull()
+    // the sky's clouds show; their depth and arrangement only where there are any
+    expect(activePreset(as('noon', { cloudCoverage: 0.2 }), null, [])).toBeNull()
+    expect(activePreset(as('cloudy', { cloudSeed: 4 }), null, [])).toBeNull()
+    expect(activePreset(as('noon', { cloudSeed: 4, cloudThickness: 3 }), null, [])).toBe('noon')
     expect(activePreset(as('rembrandt', { backgroundColor: '#ffffff' }), null, [])).toBeNull()
     // the sky ignores rotation and the sun's own colour; a sun that is off, its strength; an unused background colour
     expect(activePreset(as('golden', { envRotation: 90, sunColor: '#ff0000' }), null, [])).toBe('golden')

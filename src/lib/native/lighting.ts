@@ -25,6 +25,8 @@ export interface LightingTopic {
     sun?: { azimuth: number; elevation: number } | null
   }
   sun: { enabled: boolean; intensity: number; azimuth: number; elevation: number; color: string; softness: number }
+  /** The physical sky's clouds (protocol 31): absent from an older renderer's topic. */
+  clouds?: { coverage: number; thickness: number; seed: number }
   ground: { mode: RasterOptions['ground']; height: 'auto' | number; color: string; roughness: number; darkness: number; fade: number; water: number; ripples: number; depth: number; waves: number }
   tonemap: { method: ToneMap; exposure: number; contrast: number; saturation: number; vignette: number; temperature: number; tint: number }
 }
@@ -92,6 +94,7 @@ export function lightingPatch(L: LightingState, R: RasterOptions, hdri: string |
       color: L.sunColor,
       softness: L.sunShadowSoftness,
     },
+    clouds: { coverage: L.cloudCoverage, thickness: L.cloudThickness, seed: L.cloudSeed },
     ground: { mode: R.ground, water: R.groundWater, ripples: R.groundRipples, depth: R.groundDepth, waves: R.groundWaves },
     tonemap: {
       method: R.toneMap,
@@ -122,7 +125,7 @@ export interface TopicValues {
 export function fromTopic(topic: unknown, now?: { lighting: LightingState; raster: RasterOptions; lens?: { fStop: number } }): TopicValues | null {
   const t = topic as Partial<LightingTopic> | null
   if (!t || typeof t !== 'object' || !t.env || !t.sun || !t.ground || !t.tonemap) return null
-  const { env, sun, ground, tonemap } = t
+  const { env, sun, clouds, ground, tonemap } = t
   const sky = {
     envSource: env.source,
     background: env.background,
@@ -151,6 +154,7 @@ export function fromTopic(topic: unknown, now?: { lighting: LightingState; raste
       sunElevation: sun.elevation,
       sunColor: sun.color,
       sunShadowSoftness: sun.softness,
+      ...(clouds ? { cloudCoverage: clouds.coverage, cloudThickness: clouds.thickness, cloudSeed: clouds.seed } : {}),
     },
     raster: {
       ground: ground.mode,
