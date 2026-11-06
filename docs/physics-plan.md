@@ -1918,6 +1918,35 @@ below in these ways:*
 - **Tests:** the 21 `DforceStrands.*` stay unchanged, and are the gate. Toyen Long Hair's job stays within today's 0.55 s
   (`improvements.md:616`), measured once.
 
+*Built 2026-11-06 at the user's go (renderer 3bf55b2), the same drape to the bit; nothing to look at.*
+- *What moved, its arithmetic as it was:*
+  - *the hair island to `figure/physics/hair/strands.{hpp,cpp}` (`physics::hair::settle`, `StrandSet`, `StrandOptions`):
+    the simulated points every few centimetres, the step, the strand sleep counts and the span-follow at the end;*
+  - *each span's placement to the core's follow-the-leader row, `particles::projectLeader`, beside the distance and attach
+    rows (the span's leaning towards its authored bend stays the hair's: it is the row's direction);*
+  - *the distance field to `physics::DistanceField` (`physics/collide/distance_field.{hpp,cpp}`), a shape of the core built
+    from surfaces at their posed shape; its query stays inline in the header, so the hair's hot loop is as it was. There
+    is no shared World yet to hold it;*
+  - *the strand step's small vector type to `physics/p3.hpp`, shared with the field.*
+- *`figure/dforce/strands.hpp` keeps the old names as aliases (`dforce::settleStrands`, `StrandSet`, `StrandOptions`) for
+  the driver, `fv_parity` and the tests until step 15; `figure/dforce/strands.cpp` is gone.*
+- *Gate (`figure/tools/cases/hair.json`, new: Toyen's dForce Long Hair on Addy Florence, 7,763 strands, 811,860 points;
+  `fv_parity`'s hair report now carries the drape's `bits`), two runs each against a build from the commit before:*
+
+  | | before | after |
+  |---|---|---|
+  | the drape's bits | 6ee4d81ee0f63f69 | the same |
+  | the settle | 184, 183 ms | 191, 174 ms |
+  | the job as the app runs it; its longest call on the main thread | 610, 596 ms; 373, 366 | 630, 593 ms; 386, 373 |
+
+  *The job was already 0.6 s before the move, not the 0.55 the plan quotes: the plan's figure is from 10-31.*
+- *Not done: it still collides with the conforming cloth, not the drape. Meeting the drape means the hair waits for the
+  cloth's settle, so a figure with both would land its drape later by the hair's settle (about 0.2 s for Toyen, on top of
+  the cloth's); left for the user to choose.*
+- *Tests: the 21 `DforceStrands.*` unchanged, and `Physics.aDistanceFieldKeepsAPointItsGapOffASurface` (the field alone:
+  a point near a floor goes to its gap along the normal, one under it comes out from as deep as it reaches and no deeper,
+  one far off or past the box is left, and a floor with Collide off isn't there).*
+
 ### 15. Retire dForce. Easy. Depends on 13b-13d and 14.
 - **Deleted:**
   - `figure/dforce/solver.*` (the forward included), `src/fv_dforce_gpu.*` and `shaders/dforce_cloth*.slang`;
