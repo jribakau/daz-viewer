@@ -27,12 +27,12 @@ Difficulty: **Easy**, **Moderate**, **Hard** or **Hardest**, each with what make
 
 ## Ranked picks
 
-Ordered by what they give for the work. All are read from code and checked in both trees; none is
-built.
+Ordered by what they give for the work. All were read from code and checked in both trees; from
+2026-11-06 they are built in this order, each marked done where it is.
 
-1. **Casino Strip's emitters, three entries in this order.** First, *Rebuild the light table when an
-   emissive texture lands* (Easy). Then *Light weights for BC7-cooked emissive maps* (Easy). Then
-   *Light weights from each triangle's own texels* (Moderate).
+1. **Casino Strip's emitters, three entries in this order** (*all three done 2026-11-06*). First, *Rebuild
+   the light table when an emissive texture lands* (Easy). Then *Light weights for BC7-cooked emissive
+   maps* (Easy). Then *Light weights from each triangle's own texels* (Moderate).
    - Every cooked DAZ emission mask weighs as if it were white: `imageMeanLuminance` returns -1 for
      block formats, and `emissiveLightScale` then uses 1.
    - Inside an emitter, an offline estimate on 7TEST's own meshes and masks puts 76–99% of a
