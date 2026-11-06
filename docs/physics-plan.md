@@ -1669,9 +1669,32 @@ below in these ways:*
   - *Tried and taken out: the cloth's queue at a higher global priority. NVIDIA offers a compute family only low and medium
     (the default); the frames' queue at low instead moved a step from about 50 ms to 40, within the runs' spread.*
   - *Tests: `Dforce.aLiveStepIsEasedInOverAsLongAsItTookNotAtOnce` (fails without the change: the drape jumps a whole step).*
-  - *Next, if wanted: a step in fewer dispatches. The light copy fits a workgroup or three, so a whole step (its substeps,
-    sweeps, holds and collision passes) could run in one dispatch on one SM each, short enough to land every frame beside the
-    path tracer.*
+
+  *A step in one dispatch, tried 2026-11-06 at the user's go and taken out; the light drape's rebuild made faster (renderer
+  9c1e385), awaiting the user's look.*
+  - *Tried: a whole frame (every substep, sweep, hold, tether and collision pass) as one dispatch, a workgroup a cluster, where
+    no cluster shares a row with another (a light copy whole in one: the Charming Witch Dress's 3,041 vertices, positions alone
+    in the 48 KB of shared memory, rows carrying their ends' inverse masses), and a second to put the pose's vertices where the
+    frame ends. Against the dispatches a phase on the same cut, with the substeps' times passed from the host (the GPU's
+    division rounded otherwise, and a walk then draped otherwise), its drapes were the same to the bit on four jobs (Kai and
+    She Is The Boss light copies standing and walking, the Witch walking). But one SM runs the colours one after another:
+    9.7 ms a frame on an idle GPU at 1,024 threads (16.5 at 256) against 4.75 for 233 dispatches over three clusters, and
+    beside the path tracer 17.8 ms against 14.6 (the Kai light copy walking, `FV_DFORCE_GPU_DEBUG=32`); in 10TEST a step
+    took 56-60 ms against 38 and the app fell from 52 fps to 47. The patch is kept outside the repo.*
+  - *What that showed: beside the path tracer the GPU's time on the cloth is what counts, not how many SMs it holds (its queue
+    gets about a quarter of the time), and on the light copy the CPU took as long: of a 35 ms step, 14.7 waiting on the GPU
+    (the collision passes 10.6 of it, 1.9 alone) and 16.6 rebuilding the dress's 42,687 vertices from the copy.*
+  - *Built, each part exact: the inverse skin on the pool (6 ms to 0.6); the nearest-face search skips a cell further off
+    than the nearest face found so far (near a body's 33k faces in 3 cm cells it tried every face of the 27 cells about a
+    point); keepOut indexes only the body's faces within reach of the cloth's box (2.8 ms to 0.9) and, given the copy, skips
+    a vertex its face's corners already put further off than it reaches (42.7k searches to 25k). The rebuild: 16.6 ms to
+    9.5; the Kai light copy's step 35 ms to 29, in 10TEST's Witch light copy 38 to 32 (23 steps a second, 52 fps).*
+  - *Tried and taken out: the cloth on the frames' own queue (VK_KHR_internally_synchronized_queues), so its work runs
+    between frames at the GPU's whole speed: the full dress in 10TEST went from 15-16 steps a second to 19-20, but the app
+    from 52 fps to 47.6, and a step still waited 37 ms behind the frames in flight.*
+  - *Tests: `Physics.surfaceIndexNearADenseSurfaceMatchesBruteForce`, `ClothLight.keepingOutWithTheCopyLooksOnlyNearTheBodyAndMovesTheSame`.*
+  - *Next, if wanted: the step at the front of the renderer's frame (below), where it has the whole GPU for its few
+    milliseconds and lands every frame; or the light copy's step in fewer GPU milliseconds (its collision passes).*
   - *Not done of 13c: the step recorded into the renderer's frame with a budget; the body read from the renderer's skin (the
     drawn skin, 8 influences and dual quaternions, and the flesh) and the drape written as the mesh's displacement on the GPU,
     with no readback; collision passes where the cloth meets the body rather than by its fastest vertex; the island's fixed
