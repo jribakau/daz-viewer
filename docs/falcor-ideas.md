@@ -40,7 +40,7 @@ built.
 2. **Pick lobes by what they carry**, together with **Sheen that takes from the base only what it
    reflects**: Easy each, Moderate as a pair. On a dark garment the Latex, Glossy and Leather looks'
    coat gets about 5% of the reflection samples. The sheen half closes the open bug M47. *Done 2026-11-06.*
-3. **A bounce leaves on the side its lobe says** (Easy). Bounce light stops leaking through thin
+3. **A bounce leaves on the side its lobe says** (Easy, *done 2026-11-06*). Bounce light stops leaking through thin
    cloth and lash sheets, and into bodies, where a normal or detail map tilts the shading normal.
 4. **Solid bottles and glasses refract** (Moderate). In the club, 53 of 93 refractive materials have
    DAZ's Thin Walled off, and we render all of them as flat film.
@@ -85,7 +85,7 @@ Cheap, low risk, clear payoff. By theme, best first.
 
 **Path tracer core and glass**
 
-- **A bounce leaves on the side its lobe says** (Easy): Reject a bounce that leaves on the wrong side of the face, so bounce light stops leaking through thin cloth and lash sheets and into bodies (0.9% of diffuse samples at a 20° tilt, 9% at 45°).
+- **A bounce leaves on the side its lobe says** (Easy): Reject a bounce that leaves on the wrong side of the face, so bounce light stops leaking through thin cloth and lash sheets and into bodies (3% of diffuse samples at a 20° tilt, 15% at 45°; corrected 11-06). *Done 2026-11-06.*
 - **No shadow ray at clear glass, tear films and smooth metal** (Easy): Skip the near-zero-weight shadow ray at perfectly smooth glass, tear films and metal, with explicit bookkeeping for the weights at the next hit; unbiased, guessed at 1-3% of a club frame, more in eye close-ups.
 - **Light samples through frosted thin glass** (Easy): Let rough thin transmission sample lights on its far side, so 1TEST's frosted bulbs and candle flames come from light samples, not lucky bounces.
 - **Tell the driver there are no AABBs and no recursion** (Easy): Set SKIP_AABBS and a recursion depth of 1 on the RT pipelines: harmless to the picture, expected to be neutral on Ada, kept if a timing shows no loss.
@@ -472,13 +472,15 @@ The club's bar bottles and glasses, and the apartment's wine glass and oil bottl
 - **Difficulty:** Moderate — the lowering is one flag; closed meshes and liquids in glass are the work.
 - **Check:** unit tests in `tests/figure/test_materials.cpp` (Thin Walled off lowers to thickness > 0, on to 0, eye shells unchanged). The user compares 1TEST's bar and the apartment's wine glass with the option on and off.
 
-### A bounce leaves on the side its lobe says — Easy
+### A bounce leaves on the side its lobe says — Easy — done 2026-11-06
+
+Done (nvpro_core2 38355ef, renderer 4fb8ebc): see improvements.md's Done table. Built in the BSDF rather than after `bsdfSampleCore`, so the pdf both MIS sides read leaves the dropped directions out and the existing pdf tests check it. The leak figures below were wrong: a cosine lobe tilted by t leaks (1 - cos t) / 2, measured 9.0% at 35 degrees.
 
 Bounce light stops leaking through thin cloth and lash sheets, and into bodies, where a normal or detail map tilts the shading normal past the face.
 
 - **Falcor:** `Falcor/Scene/Material/ShadingUtils.slang` `isValidHemisphereReflection` and `isValidHemisphereTransmission`: a reflection must leave on the view's side of the face normal and a transmission on the far side, or eval, sample and pdf give 0. `RenderPasses/PathTracer/PathTracer.slang` `generateScatterRay` offsets the next ray by lobe type.
 - **Ours:** `nvshaders/bsdf_functions.h.slang` tests directions only against the shading normal (`bsdfSpecularFrame` guards mirror directions only). `pathTraceOneBounce` (`shaders/gltf_pathtrace.slang`) picks `offsetDir` from the direction's sign against `hit.geonrm`, so a reflection that dips below the face starts behind it.
-- **Where it pays:** skin's detail layer and micro-relief, lash sheets, caps, brows, cloth weave, environment normal maps, and skin-walk exits (a sample below the outer face re-enters the body). Offline estimate: the leaking share of diffuse samples is (θ − sinθcosθ)/π for a tilt θ, 0.9% at 20° and 9% at 45°; it shows at grazing views and silhouettes. Hair cards are fibres and gain nothing.
+- **Where it pays:** skin's detail layer and micro-relief, lash sheets, caps, brows, cloth weave, environment normal maps, and skin-walk exits (a sample below the outer face re-enters the body). The leaking share of diffuse samples is (1 − cos θ)/2 for a tilt θ, 3% at 20° and 15% at 45° (measured 9.0% at 35°; the first estimate, (θ − sinθcosθ)/π, was wrong); it shows at grazing views and silhouettes. Hair cards are fibres and gain nothing.
 - **Change:**
   - After `bsdfSampleCore`, except fibres, the ground plane and water: absorb when the side of `hit.geonrm` disagrees with the event, and pick `offsetDir` from the event.
   - Light samples below the face but above the shading normal get MIS weight 1: the BSDF can't reach them, and the terminator offset reaches them on purpose.
