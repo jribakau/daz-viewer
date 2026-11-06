@@ -212,7 +212,9 @@ Bigger or less certain, worth knowing. By theme, best first.
 
 Falcor weighs every emissive triangle by its own texels, builds its light tree over triangles, refits it when lights move, and draws resampling candidates from light tiles made each frame. Our biggest gap is Casino Strip at night. There, emission masks cover whole buildings, so most emissive light samples land on black texels. The first three entries close that gap, but they ship in a different order: the rebuild on texture arrival first, then the mean for cooked maps, then weights per triangle. The rest sharpen the light tree or get ready for light reuse coming back.
 
-### Light weights from each triangle's own texels — Moderate
+### Light weights from each triangle's own texels — Moderate — done 2026-11-06
+
+Done (renderer 471109c, the per-triangle record; 4baebc7, the GPU averaging pass): see improvements.md's Done table. The averages are made on the GPU and read back a few frames after load, so the table is built once more then.
 
 On Casino Strip at night most light samples aimed at a glowing facade hit black texels. Weighing each triangle by its own texels sends them to the lit signs.
 
