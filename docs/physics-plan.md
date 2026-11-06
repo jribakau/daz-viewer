@@ -1921,6 +1921,12 @@ below in these ways:*
   - *Left: the drawn hold between steps (`Cloth::holdLive`) holds to the faces alone, not the floor; what is deep and not
     in a capsule (the creases under the bust, between capsules at the groin and the armpits); the capsule axis as the
     tiebreaker that would let the faces' recovery trust more than 3 cm.*
+  - *The user's fourth look, with the stockings on: the stockings' weave through the dress wherever it hugs the leg, and the
+    trailing wedge shoe through the hem. Neither is the solver's: the Charming Witch outfit is one worn item of five parts,
+    and an item any part of which mounts on a bone (its hat, its necklace) is of kind Prop (`kindOf`,
+    `figure_wardrobe.cpp`), which the host's `collidesWith` left out of the simulation, stockings and shoes with it. Worn
+    props collide now (anatomy and hair still don't), as DAZ collides with every visible object; a prop much finer than the
+    cloth is met as a coarse copy as before. The kind itself is still the item's, not each part's.*
   - *Not done of 13c: the step recorded into the renderer's frame with a budget; the flesh in the body cloth meets, and the
     drape written as the mesh's displacement on the GPU, with no readback; collision passes where the cloth meets the body
     rather than by its fastest vertex; the island's fixed substeps and carry; G2's re-baseline and G4's live-clock tests in
