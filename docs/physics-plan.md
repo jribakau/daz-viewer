@@ -1764,11 +1764,42 @@ below in these ways:*
   - *Tests: `Dforce.aLiveStepBeginsWhileTheLastOnesDrapesAreMade` (the next step begins while the first's drapes are held,
     a third waits, and a corrective raising the veil's rest meanwhile leaves it where it was simulated, 2 cm up; 3
     without the shift). `Dforce::beforeLiveDrapes` holds a run's drapes, for the test.*
-  - *Not done of 13c: the step recorded into the renderer's frame with a budget; the body read from the renderer's skin (the
-    drawn skin, 8 influences and dual quaternions, and the flesh) and the drape written as the mesh's displacement on the GPU,
-    with no readback; collision passes where the cloth meets the body rather than by its fastest vertex; the island's fixed
-    substeps and carry; G2's re-baseline and G4's live-clock tests in full. A rebuild still settles first (1.5-2 s) while the
-    clip goes on.*
+  *The body cloth meets is the body drawn, built 2026-11-06 at the user's "try 1, I'll check how it looks", awaiting the
+  user's look.* The user asked whether collision in a clip could be more accurate without adding latency. The cloth's
+  kinematic sweep skinned every surface with dForce's four influences blended linearly, while the renderer draws the body
+  with eight and dual quaternions (DAZ's share per vertex): at a bent hip, knee or elbow linear blending loses volume, so the
+  drawn body stood up to 0.52 cm proud of the one the cloth was kept off (p99 0.25 cm in the long stride; 0 standing), against
+  a cloth offset of 0.2 cm.
+  - *What's built: `cloth::Surface` carries the drawn skin (`skinIndex8`, `skinWeight8`, `dualQuat`, `dualQuatShare`, from
+    the cage skin `Cloth::prepare` already had), and `cloth::SurfaceSkin` skins it as `physics::skinLocal` does, through
+    `physics::SkinBlend` (the blend `skinLocal` and `drapeDelta` used, made public). The CPU island's sweep, the GPU solver's
+    kinematic skin and its late-step carry, and the light copy's collider all take it. A surface without those fields (a
+    version 1 job, a test's) skins as before, to the bit. Job files are version 2; version 1 still reads.*
+  - *Measured (`fv_parity`, Mirel, the long stride; `insideDrawn` counts cloth vertices behind the drawn body's faces,
+    `"linearBody": true` runs the old body in the same build):*
+
+    | | the old body: inside the drawn body | the drawn body | standing, both |
+    |---|---|---|---|
+    | SITB skirt | 194 | 0 | 0 |
+    | SITB shirt | 63 | 41 | 2 |
+    | Kai Dress | 205 | 9 | 0 |
+
+    *Stretch p99 and hem within 0.02 and 0.35 cm of the old body's; the shirt's stretch max 1.95 to 2.84 on a few edges.*
+  - *Cost: the skin on the host went from 0.47 to 1.21 ms a simulated frame (`fv_cloth_bench`, the SITB stride, cluster
+    solver). Two exact savings took it to 0.75: a vertex all dual quaternion (a share of 1) sums only the linear blend's
+    bottom row, and the GPU solver keeps its last two skinned poses (a frame's start is the last frame's end; a live step's
+    move is measured from the poses it then simulates), so a pose is skinned once. Drapes to the bit with and without the
+    keep. +0.28 ms a simulated frame on the pool, about 3% of a light copy's live step. The CPU island (the no-GPU fallback
+    and fv_parity) settles 13-36% slower, its sweep skinning every substep.*
+  - *Tests: `ClothSurface.theBodyClothMeetsIsSkinnedAsDrawn`, `ClothSurface.aDualQuaternionBodyKeepsABentJointsVolume`
+    (a ring vertex half on each bone of a quarter-turned elbow keeps its 5 cm; linearly 3.54),
+    `ClothSurface.withoutTheDrawnSkinTheFourBlendLinearlyAsBefore`, `ClothJob.aJobReadsBackAsItWasWritten` (the new fields).*
+  - *Left: the flesh displacement (jiggle) in the body cloth meets; the lag behind the shown pose (option 2: solve toward the
+    pose of the frame a step will land in, during a clip).*
+  - *Not done of 13c: the step recorded into the renderer's frame with a budget; the flesh in the body cloth meets, and the
+    drape written as the mesh's displacement on the GPU, with no readback; collision passes where the cloth meets the body
+    rather than by its fastest vertex; the island's fixed substeps and carry; G2's re-baseline and G4's live-clock tests in
+    full. A rebuild still settles first (1.5-2 s) while the clip goes on.*
   - Live writes the garment's displacement and bakes at sleep. It replaces Live GPU.
   - Live on the CPU stays, on the CPU island, as the reference and the no-GPU fallback (`fv_host_scene.cpp:1006-1015`).
   - `sceneFile.ts` keeps `dforceMode` "live" again (`:159-160`), and `dforce.live` sets Decision 8's clip rule.
