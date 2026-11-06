@@ -17,7 +17,7 @@ Results go to the output folder: the GLBs, native.log and compare.json, and a su
                                       [--meshes SKIRT,SHIRT] [--out dir] [--size 640x360]
                                       [--move hip/rotation/x] [--moveBy 15] [--exe path]
 
-Needs the renderer built (pnpm renderer:build); "gpu" needs it built with FV_DFORCE_GPU=ON (the
+Needs the renderer built (pnpm renderer:build); "gpu" needs it built with FV_PHYSICS_GPU=ON (the
 session topic's features.dforceGpu says). Python 3.10, psutil; numpy for the comparison.
 """
 

@@ -2,7 +2,7 @@
 read so frames come at the app's own pace), Mirel in the Kai Dress standing, the camera orbiting all the while.
 First the orbit alone (or, with --still, the camera still while a still refines), then dForce turned on, until the drape lands: how long it took, and the gaps between
 frames meanwhile (the longest, the 99th centile, the median) against the orbit alone.
-FV_DFORCE_GPU_DEBUG=12 in the environment runs the solver as before step 13 (a dispatch a colour, on the
+FV_PHYSICS_GPU_DEBUG=12 in the environment runs the solver as before step 13 (a dispatch a colour, on the
 renderer's thread), for an A/B on one build.
 With --again, once the drape lands a pose edit (the hip turned, --turn degrees) drapes it again: the solver
 kept from the first drape starts over on its model and buffers (physics-plan step 13b), so the second drape
@@ -73,7 +73,7 @@ class Orbit:
         self.r.input([{"t": "up", "b": 0, "x": self.x, "y": self.y}])
 
 
-result = {"label": args.label, "debug": os.environ.get("FV_DFORCE_GPU_DEBUG", ""), "still": args.still, "contact": not args.no_contact}
+result = {"label": args.label, "debug": os.environ.get("FV_PHYSICS_GPU_DEBUG", ""), "still": args.still, "contact": not args.no_contact}
 with Session(size=size, stream=True, logs=out, settings={"maxTextureSize": 256}, **({"exe": args.exe} if args.exe else {})) as r:
     t = time.perf_counter()
     prop = r.wait_job(r.cmd("load", {"rel": args.figure})["job"]).get("prop")

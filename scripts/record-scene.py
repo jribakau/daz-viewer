@@ -45,7 +45,7 @@ if args.light:
     os.environ["FV_DFORCE_LIGHT"] = str(args.light)
 else:
     os.environ.pop("FV_DFORCE_LIGHT", None)
-os.environ.pop("FV_DFORCE_GPU_DEBUG", None)
+os.environ.pop("FV_PHYSICS_GPU_DEBUG", None)
 
 scene = json.loads(args.scene.read_text(encoding="utf-8"))
 settings = json.loads(pb.SETTINGS.read_text(encoding="utf-8")) if pb.SETTINGS.exists() else {}

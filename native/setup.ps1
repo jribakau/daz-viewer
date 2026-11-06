@@ -28,7 +28,7 @@ $renderer = Join-Path $here 'vk_gltf_renderer'
 $build = Join-Path $renderer 'build'
 if (-not (Test-Path (Join-Path $build 'CMakeCache.txt'))) {
   Write-Host 'Configuring (first run downloads Slang, DLSS SDK, OptiX headers)'
-  cmake -B $build -S $renderer -G 'Visual Studio 17 2022' -A x64 -DFV_DFORCE_GPU=ON
+  cmake -B $build -S $renderer -G 'Visual Studio 17 2022' -A x64 -DFV_PHYSICS_GPU=ON
   if ($LASTEXITCODE -ne 0) { throw 'CMake configure failed' }
 }
 if ($Test) {

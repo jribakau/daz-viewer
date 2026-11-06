@@ -1962,6 +1962,50 @@ below in these ways:*
 - **Docs:** `fv_host.hpp`'s dForce notes and `CLAUDE.md`'s dForce lines are updated.
 - **Gate:** G5.
 
+*Built 2026-11-06 at the user's go (renderer f6ce6cd), the same drapes to the bit, CPU and GPU; nothing to look at. `figure/dforce/` is gone.*
+- *Nothing was deleted outright: since 13a the GPU solver in `fv_dforce_gpu.*` and `dforce_cloth*.slang` was the physics
+  core's cloth on the GPU (clusters, waves, cloth meeting cloth), so it moved and was renamed instead. Where each piece went:*
+
+  | was | now |
+  |---|---|
+  | `figure/dforce/skin.*` (`dforce::drapeDelta`, `SkinPose`, ...) | `figure/physics/skin.*`, `physics::` |
+  | `figure/dforce/solver.*`: `ClothBackend`, `ClothSim` and the old names | `figure/physics/cloth/backend.*`: `cloth::Backend`, `cloth::CpuBackend`; the aliases (`SettleMesh`, `SettleOptions`, `ClothModel`, `Edge`, `Tri`, `skinMesh`, ...) gone, callers on `cloth::Surface`, `cloth::Options`, `cloth::Model`, ... |
+  | `figure/dforce/dforce.*`: `dforce::Dforce`, `Mode`, `channelOf` | `figure/physics/cloth/cloth.*`: `physics::Cloth`, `ClothMode`, `clothChannel` |
+  | `figure/dforce/strands.hpp` (aliases) | gone: `physics::hair::settle`, `hair::StrandSet` |
+  | `src/fv_dforce_gpu.*`: `DforceGpu` | `src/fv_physics_gpu.*`: `ClothGpu` |
+  | `shaders/dforce_cloth.comp.slang`, `dforce_cloth_io.h.slang`: `DforceModel`, `DforceEdge`, ... | `shaders/physics_cloth.comp.slang`, `physics_cloth_io.h.slang`: `ClothGpuModel`, `ClothGpuEdge`, ... |
+  | `FV_DFORCE_GPU` (CMake, `native/setup.ps1`), `FV_DFORCE_GPU_DEBUG` | `FV_PHYSICS_GPU`, `FV_PHYSICS_GPU_DEBUG` (the scripts that set it too) |
+
+- *Kept under "dforce", as naming DAZ's content rather than the solver: the wire (`dforce.*`, `wardrobe.cloth`, the
+  `dforce/<prop>` topic, `features.dforceGpu`), the scene file's `dforce`, `dforceMode`, `dforceLight` and `worn[].cloth`, the
+  `dforce:<mesh>` channels, `figure/dson/dforce.*`, `FV_DFORCE_LIGHT` (the `dforce.light` switch's width), the
+  `Dforce.*` and `DforceStrands.*` test suites, and the `dforce:` and `dforceGpu:` timer labels, which
+  `scripts/physics-gate/*.py` read.*
+- *Not done as written:*
+  - *The driver is not on `StillPass`. Its settle drops a stale job within a frame (`ACancelledSettleEndsWithinAFrame`),
+    runs the hair's settle beside the cloth's, takes the GPU solver a slice a frame on the owner's thread and falls back to
+    the CPU; `StillPass` lets a stale result land and runs again. Moving it would change that behaviour for no gain, so
+    the driver keeps its own schedule.*
+  - *`features.physicsGpu` isn't added: nothing would read it, and `dforceGpu` says the same.*
+  - *The shared `.h.slang` projections (rule 1) were never written: the GPU kernels are their own code, held to the CPU
+    island by the gates of 13a-13d, not by shared source.*
+- *Gate G5:*
+  - *No include of `dforce/solver.hpp` or `fv_dforce_gpu.hpp` remains, nor any `dforce::` name.*
+  - *The wire unchanged: the only string literals that changed are the two env var names and the "built without" error,
+    which the app doesn't read.*
+  - *The drapes, against tools built from the commit before:*
+
+    | | drapes | before | after |
+    |---|---|---|---|
+    | `fv_parity` on the CPU: `dforce_skirt` (SITB standing and striding), `dforce_dress` (Kai) | 8 | | the same bits |
+    | `fv_parity`: `hair` (Toyen Long Hair) | 1 | 6ee4d81ee0f63f69 | the same |
+    | `fv_cloth_bench`, GPU cluster solve: SITB standing, SITB walking light, BBR standing, Kai standing | 7 | 4.02, 3.87, 3.16, 5.46 ms a frame | the same bits; 4.02, 3.92, 3.22, 5.59 |
+
+  - *`dforce-compare.py` not run: about 13 minutes an outfit, and the paths it drives drape to the same bits above.
+    Offered to the user.*
+- *Tests: all unchanged in count and passing (`Dforce.*` 62, `Collider.*` 7, `RetainedFuzz` 1, the rest 1,195 and 4
+  skipped, bsdf 109).*
+
 ### 16. VaM Timeline clips. Moderate. Next free protocol. Any time after 4 and 6.
 - **Reading:** the `.var` reader and Timeline's keys.
 - **Mapping control points:**
