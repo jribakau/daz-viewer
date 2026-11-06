@@ -31,11 +31,18 @@ export interface LightingState {
   sunSeason: Season
   /** Under the physical sky, exposure opens up as the light goes (the sun going down, or off), and the Exposure slider is set on top of that. */
   exposureFollowsSun: boolean
-  /** The physical sky's clouds: the share of the land they shade (0 clear, 1 overcast), the cumulus layers' depth in km, and which arrangement. */
+  /** The physical sky's clouds: the share of the land they shade (0 clear, 1 overcast), their depth in km, which arrangement, and what kind. */
   cloudCoverage: number
   cloudThickness: number
   cloudSeed: number
+  cloudType: CloudType
 }
+
+/** The kinds of cloud the physical sky has (the renderer's CLOUD_TYPE_*). */
+export type CloudType = 'cumulus' | 'stratocumulus' | 'stratus'
+
+/** Each kind's depth from base to tops, in km, as it is put on: the renderer's cloudDefaultThickness. */
+export const CLOUD_TYPE_THICKNESS: Record<CloudType, number> = { cumulus: 1.45, stratocumulus: 0.6, stratus: 0.4 }
 
 export const defaultLighting: LightingState = {
   envSource: 'studio',
@@ -60,6 +67,7 @@ export const defaultLighting: LightingState = {
   cloudCoverage: 0,
   cloudThickness: 1.45,
   cloudSeed: 0,
+  cloudType: 'cumulus',
 }
 
 /**

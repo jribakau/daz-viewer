@@ -8,7 +8,15 @@
   import SunDial from './SunDial.svelte'
   import { openHdriDialog, loadHdri, useBuiltinEnvironment } from '../lib/actions'
   import { native } from '../lib/state/native.svelte'
-  import { defaultLighting as D, defaultRaster as R, type EnvSource, type RasterOptions, type Season } from '../lib/options'
+  import {
+    CLOUD_TYPE_THICKNESS,
+    defaultLighting as D,
+    defaultRaster as R,
+    type CloudType,
+    type EnvSource,
+    type RasterOptions,
+    type Season,
+  } from '../lib/options'
   import { LIGHT_SWATCHES } from '../lib/color'
   import { hdrSunAngles, sizeTrack, sunWidth, trackSoftness, widthSoftness } from '../lib/native/lighting'
   import { LIGHTING_PRESETS, PRESET_GROUPS, activePreset, applyLightingPreset, deleteLightingPreset, presetName, saveLightingPreset } from '../lib/lightingPresets'
@@ -100,6 +108,11 @@
     { id: 'blurred', label: 'Blurred', title: 'The environment out of focus, as behind a portrait' },
     { id: 'color', label: 'Colour', title: 'One colour; the light still comes from the environment' },
   ] as const
+  const CLOUD_TYPES: { id: CloudType; label: string; title: string }[] = [
+    { id: 'cumulus', label: 'Cumulus', title: 'Heaped clouds with flat bases and billowing tops, and a thin high layer above: fair weather' },
+    { id: 'stratocumulus', label: 'Stratocumulus', title: 'A low deck of lumps and rolls, grey underneath, with blue between them where it breaks' },
+    { id: 'stratus', label: 'Stratus', title: 'A low, flat, grey sheet with no shape to it: overcast at full cover, a breaking deck at less' },
+  ]
   const GROUNDS: { id: RasterOptions['ground']; label: string; title: string }[] = [
     { id: 'floor', label: 'Floor', title: 'A grey floor (20%, as average ground) that fades out round the figures, and bounces light up' },
     { id: 'water', label: 'Water', title: 'The floor under clear water, as deep as Depth, out to the horizon: the figures stand in it, and the waves move what is seen through it' },
@@ -190,7 +203,7 @@
     <p class="hint">The sky's light follows the sun: set the time of day, or drag the sun, under Sun.</p>
     <Slider
       label="Clouds"
-      title="Cumulus over the sky, from a clear sky to overcast: the share of the ground they shade. A cloud over the sun dims it and softens the shadows; the clouds take the sunset's colours"
+      title="Clouds over the sky, from a clear sky to overcast: the share of the ground they shade. A cloud over the sun dims it and softens the shadows; the clouds take the sunset's colours"
       value={L.cloudCoverage * 100}
       min={0}
       max={100}
@@ -201,16 +214,25 @@
       oninput={(v) => app.setLighting({ cloudCoverage: v / 100 })}
     />
     {#if L.cloudCoverage > 0}
+      <div class="field">
+        <span>Type</span>
+        <div class="seg wide" role="group" aria-label="Kind of cloud">
+          {#each CLOUD_TYPES as c (c.id)}
+            <!-- each kind comes at its own depth: a cumulus's 1.45 km would be a stratus ten times too deep -->
+            <button class:on={L.cloudType === c.id} aria-pressed={L.cloudType === c.id} title={c.title} onclick={() => app.setLighting({ cloudType: c.id, cloudThickness: CLOUD_TYPE_THICKNESS[c.id] })}>{c.label}</button>
+          {/each}
+        </div>
+      </div>
       <Slider
         label="Thickness"
-        title="How deep the cumulus are, base to tops: shallow ones stay white and let the sun through as a glow, deep ones tower and go dark underneath. A thin high layer stays as it is"
+        title="How deep the clouds are, base to tops. Shallow cumulus stay white and let the sun through as a glow, deep ones tower and go dark underneath (the thin high layer over them stays as it is); a deck of stratus or stratocumulus goes greyer as it thickens"
         value={L.cloudThickness}
         min={0.2}
         max={4}
         step={0.1}
         digits={1}
         unit=" km"
-        reset={D.cloudThickness}
+        reset={CLOUD_TYPE_THICKNESS[L.cloudType]}
         oninput={(v) => app.setLighting({ cloudThickness: v })}
       />
       <div class="field">

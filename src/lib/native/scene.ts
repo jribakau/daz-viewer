@@ -248,7 +248,7 @@ async function openScene(scene: SceneFile, times?: OpenTimes): Promise<string[]>
     app.updateSettings({ hdri: hdri ?? null })
     // a file from before the physical sky's clock had its exposure as it was saved; one from before
     // clouds, a clear sky
-    const clear = { cloudCoverage: 0, cloudThickness: defaultLighting.cloudThickness, cloudSeed: 0 }
+    const clear = { cloudCoverage: 0, cloudThickness: defaultLighting.cloudThickness, cloudSeed: 0, cloudType: defaultLighting.cloudType }
     app.setLighting({ ...clear, ...rest, exposureFollowsSun: 'exposureFollowsSun' in rest && rest.exposureFollowsSun })
     // the file's lighting is its own, not a change from the preset put on before it
     app.lightingPreset = null

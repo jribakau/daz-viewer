@@ -2,7 +2,7 @@
 // its `lighting` topic back into them (native/vk_gltf_renderer/src/fv_lighting.hpp). Units are the
 // panel's: the renderer converts.
 
-import { defaultCamera, type EnvSource, type LightingState, type BackgroundMode, type RasterOptions, type ToneMap } from '../options'
+import { defaultCamera, type CloudType, type EnvSource, type LightingState, type BackgroundMode, type RasterOptions, type ToneMap } from '../options'
 import { sunExposure } from '../sunPath'
 import { cameraExposure, shutterFor, shutterLimit } from '../camera'
 
@@ -25,8 +25,8 @@ export interface LightingTopic {
     sun?: { azimuth: number; elevation: number } | null
   }
   sun: { enabled: boolean; intensity: number; azimuth: number; elevation: number; color: string; softness: number }
-  /** The physical sky's clouds (protocol 31): absent from an older renderer's topic. */
-  clouds?: { coverage: number; thickness: number; seed: number }
+  /** The physical sky's clouds (protocol 31; their type, 32): absent from an older renderer's topic. */
+  clouds?: { coverage: number; thickness: number; seed: number; type?: CloudType }
   ground: { mode: RasterOptions['ground']; height: 'auto' | number; color: string; roughness: number; darkness: number; fade: number; water: number; ripples: number; depth: number; waves: number }
   tonemap: { method: ToneMap; exposure: number; contrast: number; saturation: number; vignette: number; temperature: number; tint: number }
 }
@@ -94,7 +94,7 @@ export function lightingPatch(L: LightingState, R: RasterOptions, hdri: string |
       color: L.sunColor,
       softness: L.sunShadowSoftness,
     },
-    clouds: { coverage: L.cloudCoverage, thickness: L.cloudThickness, seed: L.cloudSeed },
+    clouds: { coverage: L.cloudCoverage, thickness: L.cloudThickness, seed: L.cloudSeed, type: L.cloudType },
     ground: { mode: R.ground, water: R.groundWater, ripples: R.groundRipples, depth: R.groundDepth, waves: R.groundWaves },
     tonemap: {
       method: R.toneMap,
@@ -154,7 +154,9 @@ export function fromTopic(topic: unknown, now?: { lighting: LightingState; raste
       sunElevation: sun.elevation,
       sunColor: sun.color,
       sunShadowSoftness: sun.softness,
-      ...(clouds ? { cloudCoverage: clouds.coverage, cloudThickness: clouds.thickness, cloudSeed: clouds.seed } : {}),
+      ...(clouds
+        ? { cloudCoverage: clouds.coverage, cloudThickness: clouds.thickness, cloudSeed: clouds.seed, cloudType: clouds.type ?? 'cumulus' }
+        : {}),
     },
     raster: {
       ground: ground.mode,

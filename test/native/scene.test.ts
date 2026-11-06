@@ -206,8 +206,8 @@ describe('openScene', () => {
     for (const first of ['render.mode', 'lighting', 'camera.goto']) expect(names.indexOf(first)).toBeLessThan(names.indexOf('prop.add'))
   })
 
-  // a file from before clouds opens under a clear sky
-  const clear = { cloudCoverage: 0, cloudThickness: 1.45, cloudSeed: 0 }
+  // a file from before clouds opens under a clear sky, one from before their kinds with cumulus
+  const clear = { cloudCoverage: 0, cloudThickness: 1.45, cloudSeed: 0, cloudType: 'cumulus' }
 
   it("opens a file from before the sky's clock with its exposure as saved, a newer one as it says", async () => {
     await applyNativeScene({ version: 2, props: [], lighting: { envSource: 'sky', sunElevation: 2 } } as unknown as SceneFile)
