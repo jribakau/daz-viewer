@@ -112,6 +112,7 @@
     { id: 'cumulus', label: 'Cumulus', title: 'Heaped clouds with flat bases and billowing tops, and a thin high layer above: fair weather' },
     { id: 'stratocumulus', label: 'Stratocumulus', title: 'A low deck of lumps and rolls, grey underneath, with blue between them where it breaks' },
     { id: 'stratus', label: 'Stratus', title: 'A low, flat, grey sheet with no shape to it: overcast at full cover, a breaking deck at less' },
+    { id: 'altocumulus', label: 'Altocumulus', title: 'A mid-level deck, 3 km up, of small rounded cloudlets with sky between: a mackerel sky' },
   ]
   const GROUNDS: { id: RasterOptions['ground']; label: string; title: string }[] = [
     { id: 'floor', label: 'Floor', title: 'A grey floor (20%, as average ground) that fades out round the figures, and bounces light up' },
@@ -214,18 +215,23 @@
       oninput={(v) => app.setLighting({ cloudCoverage: v / 100 })}
     />
     {#if L.cloudCoverage > 0}
-      <div class="field">
+      <label class="field" title={CLOUD_TYPES.find((c) => c.id === L.cloudType)?.title}>
         <span>Type</span>
-        <div class="seg wide" role="group" aria-label="Kind of cloud">
-          {#each CLOUD_TYPES as c (c.id)}
-            <!-- each kind comes at its own depth: a cumulus's 1.45 km would be a stratus ten times too deep -->
-            <button class:on={L.cloudType === c.id} aria-pressed={L.cloudType === c.id} title={c.title} onclick={() => app.setLighting({ cloudType: c.id, cloudThickness: CLOUD_TYPE_THICKNESS[c.id] })}>{c.label}</button>
-          {/each}
-        </div>
-      </div>
+        <!-- each kind comes at its own depth: a cumulus's 1.45 km would be a stratus ten times too deep -->
+        <select
+          class="wide"
+          value={L.cloudType}
+          onchange={(e) => {
+            const t = e.currentTarget.value as CloudType
+            app.setLighting({ cloudType: t, cloudThickness: CLOUD_TYPE_THICKNESS[t] })
+          }}
+        >
+          {#each CLOUD_TYPES as c (c.id)}<option value={c.id} title={c.title}>{c.label}</option>{/each}
+        </select>
+      </label>
       <Slider
         label="Thickness"
-        title="How deep the clouds are, base to tops. Shallow cumulus stay white and let the sun through as a glow, deep ones tower and go dark underneath (the thin high layer over them stays as it is); a deck of stratus or stratocumulus goes greyer as it thickens"
+        title="How deep the clouds are, base to tops. Shallow cumulus stay white and let the sun through as a glow, deep ones tower and go dark underneath (the thin high layer over them stays as it is); a deck of stratus, stratocumulus or altocumulus goes greyer as it thickens"
         value={L.cloudThickness}
         min={0.2}
         max={4}

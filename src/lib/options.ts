@@ -39,10 +39,10 @@ export interface LightingState {
 }
 
 /** The kinds of cloud the physical sky has (the renderer's CLOUD_TYPE_*). */
-export type CloudType = 'cumulus' | 'stratocumulus' | 'stratus'
+export type CloudType = 'cumulus' | 'stratocumulus' | 'stratus' | 'altocumulus'
 
 /** Each kind's depth from base to tops, in km, as it is put on: the renderer's cloudDefaultThickness. */
-export const CLOUD_TYPE_THICKNESS: Record<CloudType, number> = { cumulus: 1.45, stratocumulus: 0.6, stratus: 0.4 }
+export const CLOUD_TYPE_THICKNESS: Record<CloudType, number> = { cumulus: 1.45, stratocumulus: 0.6, stratus: 0.4, altocumulus: 0.4 }
 
 export const defaultLighting: LightingState = {
   envSource: 'studio',

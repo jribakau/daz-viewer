@@ -25,7 +25,7 @@ export interface LightingTopic {
     sun?: { azimuth: number; elevation: number } | null
   }
   sun: { enabled: boolean; intensity: number; azimuth: number; elevation: number; color: string; softness: number }
-  /** The physical sky's clouds (protocol 31; their type, 32): absent from an older renderer's topic. */
+  /** The physical sky's clouds (protocol 31; their type, 32; altocumulus, 33): absent from an older renderer's topic. */
   clouds?: { coverage: number; thickness: number; seed: number; type?: CloudType }
   ground: { mode: RasterOptions['ground']; height: 'auto' | number; color: string; roughness: number; darkness: number; fade: number; water: number; ripples: number; depth: number; waves: number }
   tonemap: { method: ToneMap; exposure: number; contrast: number; saturation: number; vignette: number; temperature: number; tint: number }

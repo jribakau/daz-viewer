@@ -128,6 +128,8 @@ describe('native lighting mapping', () => {
     const untyped = topicAfter(p)
     delete untyped.clouds!.type
     expect(fromTopic(untyped)!.lighting.cloudType).toBe('cumulus')
+    const alto = lightingPatch({ ...defaultLighting, envSource: 'sky', cloudCoverage: 0.5, cloudType: 'altocumulus' }, defaultRaster, null)
+    expect(alto.clouds!.type).toBe('altocumulus')
     // a renderer from before protocol 31 has none: the panel keeps its own
     const old = topicAfter(p) as Partial<LightingTopic>
     delete old.clouds
