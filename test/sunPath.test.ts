@@ -12,6 +12,7 @@ import {
   parseClock,
   skyLight,
   skyMeter,
+  skyShare,
   stopHour,
   sunAt,
   sunExposure,
@@ -235,5 +236,23 @@ describe("the sky's exposure", () => {
   it('does not hold back with no sky to be seen, a solid backdrop', () => {
     const m = skyMeter({ ...sky(1, true, true, 180), background: 'color' })
     expect(m.k).toBe(m.figure)
+  })
+})
+
+describe("the sky's share of a clear day's light", () => {
+  const at = (sunElevation: number, sunEnabled = true, sunIntensity = 2.2) => ({ sunElevation, sunEnabled, sunIntensity })
+
+  it('is about a third with the sun high, more as it goes down, all of it once it is under or off', () => {
+    expect(skyShare(at(90))).toBeCloseTo(0.2171 / 0.6631, 6)
+    expect(skyShare(at(10))).toBeGreaterThan(skyShare(at(60)))
+    expect(skyShare(at(2))).toBeGreaterThan(skyShare(at(10)))
+    expect(skyShare(at(-2))).toBe(1)
+    expect(skyShare(at(45, false))).toBe(1)
+  })
+
+  it("weighs the sun's part by its strength", () => {
+    const d = skyShare(at(45))
+    expect(skyShare(at(45, true, 4.4))).toBeCloseTo(d / (d + 2 * (1 - d)), 9)
+    expect(skyShare(at(45, true, 0))).toBe(1)
   })
 })

@@ -210,3 +210,19 @@ export function skyMeter(L: Metered): { k: number; figure: number } {
 export function sunExposure(L: Metered): number {
   return skyMeter(L).k
 }
+
+/** The panel's sun strength the tables were measured at (the renderer's own sun, unscaled). */
+const TABLE_SUN = 2.2
+
+/**
+ * Of a clear sky's light on the figure, the share the sky gives rather than the sun, at the panel's sun
+ * (by the tables above: the shade's light against the sunlit's, the sun's part scaled by its strength).
+ * What a cloud over the sun leaves: the renderer measures how the clouds change each part and opens
+ * the exposure for what they take (fv_lighting.cpp cloudLight). 1 with the sun off, or under the horizon.
+ */
+export function skyShare(L: Pick<LightingState, 'sunElevation' | 'sunEnabled' | 'sunIntensity'>): number {
+  if (!L.sunEnabled || L.sunElevation <= 0) return 1
+  const sky = skyLight(L.sunElevation, false)
+  const sun = Math.max(0, skyLight(L.sunElevation) - sky) * (L.sunIntensity / TABLE_SUN)
+  return sky + sun > 0 ? Math.min(1, sky / (sky + sun)) : 1
+}

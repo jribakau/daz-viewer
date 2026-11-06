@@ -1,14 +1,16 @@
 <script lang="ts">
   // How the camera takes the light (Camera tab): its exposure, simple or a physical camera's (camera.ts),
   // with a meter as a camera's viewfinder has one, and the picture's colour and tone curve. Exposure
-  // follows the physical sky's light by the measured tables (sunPath.ts skyMeter).
+  // follows the physical sky's light by the measured tables (sunPath.ts skyMeter), and its clouds by
+  // what the renderer measures of them at each bake (lighting.ts followsClouds).
   import { app } from '../lib/state/app.svelte'
+  import { native } from '../lib/state/native.svelte'
   import Slider from './Slider.svelte'
   import Section from './ui/Section.svelte'
   import SelectField from './ui/SelectField.svelte'
   import Switch from './ui/Switch.svelte'
   import { defaultRaster as R, type ExposureMode } from '../lib/options'
-  import { cameraReading } from '../lib/native/lighting'
+  import { cameraReading, cloudLightOf, followsClouds } from '../lib/native/lighting'
   import { CD_PER_UNIT, ISOS, SHUTTERS, ev100, nearestStop, parseShutter, shutterFor, shutterLabel } from '../lib/camera'
   import { skyMeter } from '../lib/sunPath'
 
@@ -27,11 +29,25 @@
   const L = $derived(app.lighting)
   const mode = $derived(app.raster.exposureMode)
   const aperture = $derived(app.lens.fStop)
-  const reading = $derived(cameraReading(L, app.raster, aperture))
+  // what the clouds leave of the light, as the renderer's last bake of the sky measured them: in stops,
+  // what the exposure opens up for them where it follows them
+  const cloudLight = $derived(L.envSource === 'sky' ? cloudLightOf(native.topics.get('lighting')) : 1)
+  const cloudStops = $derived(-Math.log2(cloudLight))
+  const following = $derived(followsClouds(L, app.raster))
+  const reading = $derived(cameraReading(L, app.raster, aperture, cloudLight))
   // what the sky's exposure adds for the light, and whether it holds back for a bright sky behind
   const meter = $derived(skyMeter(mode === 'simple' ? L : { ...L, exposureFollowsSun: true }))
   const meterStops = $derived(Math.log2(meter.k))
   const held = $derived(meter.k < meter.figure * 0.97)
+  const signed = (v: number) => `${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(1)}`
+  // the simple camera's line under the switch: what it adds for the sun, and for the clouds
+  const skyHint = $derived.by(() => {
+    const parts: string[] = []
+    if (meterStops > 0.05)
+      parts.push(`${signed(meterStops)} stops for the ${L.sunEnabled ? "sun's height" : 'shade'}${held ? `, ${Math.log2(meter.figure / meter.k).toFixed(1)} held back for the bright sky behind` : ''}`)
+    if (following && Math.abs(cloudStops) >= 0.05) parts.push(`${signed(cloudStops)}${parts.length ? '' : ' stops'} for the clouds`)
+    return parts.length ? `${parts.join('; ')}.` : ''
+  })
   // the meter's own reading, before any compensation, and how far the exposure taken is from it, in
   // stops: in auto the compensation, and past the shutter's range what it can't make up
   const metered = $derived(reading.metered / app.raster.exposure)
@@ -93,12 +109,12 @@
     {#if L.envSource === 'sky'}
       <Switch
         label="Follow the sky's light"
-        title="Under the physical sky, exposure opens up as the light goes, as a camera's would: the sun going down, or off as in a shade. Dusk keeps a little of its dark, and with the sun behind the figure it holds back so the glow behind keeps its colour (a camera in front of the figure is taken)"
+        title="Under the physical sky, exposure opens up as the light goes, as a camera's would: the sun going down, off as in a shade, or behind clouds (measured as the sky settles). Dusk keeps a little of its dark, and with the sun behind the figure it holds back so the glow behind keeps its colour (a camera in front of the figure is taken)"
         checked={L.exposureFollowsSun}
         onchange={(on) => app.setLighting({ exposureFollowsSun: on })}
       />
-      {#if meterStops > 0.05}
-        <p class="hint">+{meterStops.toFixed(1)} stops for the {L.sunEnabled ? "sun's height" : 'shade'}{held ? `, ${Math.log2(meter.figure / meter.k).toFixed(1)} held back for the bright sky behind` : ''}.</p>
+      {#if skyHint}
+        <p class="hint">{skyHint}</p>
       {/if}
     {/if}
   {:else}
@@ -150,7 +166,9 @@
       <span class="needle" class:out={Math.abs(off) > SPAN} class:over={off > 0.17} class:under={off < -0.17} style:left={at(off)}></span>
     </div>
     <p class="hint">
-      The meter reads EV {lightEv.toFixed(1)}{held ? ', held back for the bright sky behind' : ''}.
+      The meter reads EV {lightEv.toFixed(1)}{held ? ', held back for the bright sky behind' : ''}{Math.abs(cloudStops) >= 0.05
+        ? `, the clouds ${cloudStops > 0 ? 'taking' : 'adding'} ${Math.abs(cloudStops).toFixed(1)} stops of light`
+        : ''}.
       {#if mode === 'manual'}
         {Math.abs(off) < 0.17 ? 'On its mark.' : `${off > 0 ? '+' : '−'}${Math.abs(off).toFixed(1)} stops ${off > 0 ? 'over' : 'under'} it.`}
       {:else if clipped > 0.1}

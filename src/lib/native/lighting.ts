@@ -3,7 +3,7 @@
 // panel's: the renderer converts.
 
 import { defaultCamera, type CloudType, type EnvSource, type LightingState, type BackgroundMode, type RasterOptions, type ToneMap } from '../options'
-import { sunExposure } from '../sunPath'
+import { skyShare, sunExposure } from '../sunPath'
 import { cameraExposure, shutterFor, shutterLimit } from '../camera'
 
 export interface LightingTopic {
@@ -28,7 +28,24 @@ export interface LightingTopic {
   /** The physical sky's clouds (protocol 31; the low kind, 32; the mid and high tiers, 34): absent from an older renderer's topic. */
   clouds?: { coverage: number; thickness: number; seed: number; type?: CloudType; mid?: number; high?: number }
   ground: { mode: RasterOptions['ground']; height: 'auto' | number; color: string; roughness: number; darkness: number; fade: number; water: number; ripples: number; depth: number; waves: number }
-  tonemap: { method: ToneMap; exposure: number; contrast: number; saturation: number; vignette: number; temperature: number; tint: number }
+  tonemap: {
+    method: ToneMap
+    exposure: number
+    contrast: number
+    saturation: number
+    vignette: number
+    temperature: number
+    tint: number
+    /**
+     * Protocol 35: whether the renderer opens the exposure for what the physical sky's clouds take from
+     * the light (as it measures them at each bake: the camera meters), and of a clear sky's light the
+     * share the sky gives rather than the sun (sunPath.ts skyShare). `exposure` stays the app's.
+     */
+    followClouds?: boolean
+    skyShare?: number
+    /** Read-only: the light the clouds leave the figure, against a clear sky's (1 clear). */
+    cloudLight?: number
+  }
 }
 
 type DeepPartial<T> = { [K in keyof T]?: T[K] extends object ? DeepPartial<T[K]> : T[K] }
@@ -56,9 +73,21 @@ type Exposing = Pick<RasterOptions, 'exposure' | 'exposureMode' | 'shutter' | 'i
  * exposure, times the physical sky's for the light there is; a physical camera always meters), and
  * `exposure`, what it takes: that in simple and auto, auto's shutter within its dial's range; the
  * shutter, ISO and aperture as they are in manual. `shutter`, the physical camera's.
+ *
+ * `cloudLight`, the light the renderer says the clouds leave (cloudLightOf), for what the panel
+ * shows: the meter reads it wherever it meters. What is sent leaves it at 1, since the renderer
+ * gives back what the clouds take itself, on the frame its bake measures them (followsClouds); auto's
+ * shutter as shown is then the one it takes, but where the dial runs out, which the renderer's part
+ * doesn't know.
  */
-export function cameraReading(L: Metered, R: Exposing, aperture: number = defaultCamera.fStop): { metered: number; exposure: number; shutter: number | null } {
-  const metered = R.exposure * sunExposure(R.exposureMode === 'simple' ? L : { ...L, exposureFollowsSun: true })
+export function cameraReading(
+  L: Metered,
+  R: Exposing,
+  aperture: number = defaultCamera.fStop,
+  cloudLight = 1,
+): { metered: number; exposure: number; shutter: number | null } {
+  const clouds = R.exposureMode === 'simple' && !L.exposureFollowsSun ? 1 : cloudLight
+  const metered = (R.exposure * sunExposure(R.exposureMode === 'simple' ? L : { ...L, exposureFollowsSun: true })) / clouds
   if (R.exposureMode === 'simple') return { metered, exposure: metered, shutter: null }
   const shutter = R.exposureMode === 'auto' ? shutterLimit(shutterFor(metered, aperture, R.iso)) : R.shutter
   return { metered, exposure: cameraExposure(aperture, shutter, R.iso), shutter }
@@ -111,8 +140,25 @@ export function lightingPatch(L: LightingState, R: RasterOptions, hdri: string |
       contrast: R.contrast,
       saturation: R.saturation,
       vignette: R.vignette,
+      followClouds: followsClouds(L, R),
+      skyShare: skyShare(L),
     },
   }
+}
+
+/**
+ * Whether the exposure follows the physical sky's clouds: where the camera meters the sky's light (a
+ * physical camera in auto, or the simple one following the sky), not a manual one, whose meter only
+ * reads them.
+ */
+export function followsClouds(L: Pick<LightingState, 'envSource' | 'exposureFollowsSun'>, R: Pick<RasterOptions, 'exposureMode'>): boolean {
+  return L.envSource === 'sky' && (R.exposureMode === 'auto' || (R.exposureMode === 'simple' && L.exposureFollowsSun))
+}
+
+/** The light the renderer says the clouds leave the figure, from its lighting topic (1 clear, or from a renderer before protocol 35). */
+export function cloudLightOf(topic: unknown): number {
+  const v = (topic as Partial<LightingTopic> | null)?.tonemap?.cloudLight
+  return typeof v === 'number' && v > 0 ? v : 1
 }
 
 export interface TopicValues {

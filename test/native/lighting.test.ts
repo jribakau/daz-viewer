@@ -2,9 +2,9 @@
 // the panel sends comes back as the same values, so a topic update leaves an unchanged panel alone.
 
 import { describe, expect, it } from 'vitest'
-import { SOFTNESS_MAX, cameraReading, fromTopic, hdrSunAngles, lightingPatch, savedLighting, sizeTrack, sunWidth, trackSoftness, widthSoftness, type LightingTopic } from '../../src/lib/native/lighting'
+import { SOFTNESS_MAX, cameraReading, cloudLightOf, followsClouds, fromTopic, hdrSunAngles, lightingPatch, savedLighting, sizeTrack, sunWidth, trackSoftness, widthSoftness, type LightingTopic } from '../../src/lib/native/lighting'
 import { defaultLighting, defaultRaster, type LightingState, type RasterOptions } from '../../src/lib/options'
-import { sunExposure } from '../../src/lib/sunPath'
+import { skyShare, sunExposure } from '../../src/lib/sunPath'
 import { cameraExposure, shutterFor } from '../../src/lib/camera'
 
 /** What the renderer publishes after applying `patch` to its defaults (fv_lighting.cpp's toJson). */
@@ -58,7 +58,18 @@ describe('native lighting mapping', () => {
     expect(p.sun).not.toHaveProperty('shadows')
     expect(p).not.toHaveProperty('shadow')
     expect(p.ground).toEqual({ mode: 'catcher', water: 0, ripples: 0.25, depth: 0.5, waves: 0.4 })
-    expect(p.tonemap).toEqual({ method: 'agx', exposure: 1.3, temperature: 4200, tint: -0.012, contrast: 1.15, saturation: 0.8, vignette: 0.2 })
+    expect(p.tonemap).toEqual({
+      method: 'agx',
+      exposure: 1.3,
+      temperature: 4200,
+      tint: -0.012,
+      contrast: 1.15,
+      saturation: 0.8,
+      vignette: 0.2,
+      // an HDR has no clouds to follow (protocol 35)
+      followClouds: false,
+      skyShare: skyShare(light),
+    })
     // the panel's name for the image is the renderer's to report
     expect(p.env).not.toHaveProperty('name')
   })
@@ -271,5 +282,49 @@ describe('hdrSunAngles', () => {
     expect(hdrSunAngles({ env: { sun: { azimuth: -30, elevation: -25 } } })).toEqual({ sunAzimuth: -30, sunElevation: -10 })
     expect(hdrSunAngles({ env: { sun: null } })).toBeNull()
     expect(hdrSunAngles(null)).toBeNull()
+  })
+})
+
+describe('the exposure under clouds', () => {
+  const noon: LightingState = { ...defaultLighting, envSource: 'sky', sunElevation: 60, cloudCoverage: 0.8 }
+  const simple: RasterOptions = { ...defaultRaster, exposure: 1.3 }
+
+  it('follows them where the camera meters the sky: simple following it, or auto; not manual', () => {
+    expect(followsClouds(noon, simple)).toBe(true)
+    expect(followsClouds({ ...noon, exposureFollowsSun: false }, simple)).toBe(false)
+    expect(followsClouds({ ...noon, exposureFollowsSun: false }, { ...simple, exposureMode: 'auto' })).toBe(true)
+    expect(followsClouds(noon, { ...simple, exposureMode: 'manual' })).toBe(false)
+    expect(followsClouds({ ...noon, envSource: 'hdr' }, simple)).toBe(false)
+  })
+
+  it("sends the share of the light the sky gives, and its own exposure: the renderer gives back what the clouds take", () => {
+    const p = lightingPatch(noon, simple, null)
+    expect(p.tonemap).toMatchObject({ followClouds: true, skyShare: skyShare(noon) })
+    expect(p.tonemap!.exposure).toBe(lightingPatch({ ...noon, cloudCoverage: 0 }, simple, null).tonemap!.exposure)
+  })
+
+  it("reads the renderer's measure of them, 1 from one before it", () => {
+    const t = topicAfter(lightingPatch(noon, simple, null))
+    expect(cloudLightOf(t)).toBe(1)
+    expect(cloudLightOf({ ...t, tonemap: { ...t.tonemap, cloudLight: 0.25 } })).toBe(0.25)
+    expect(cloudLightOf(null)).toBe(1)
+  })
+
+  it('leaves the panel as it is when a new bake measures them again', () => {
+    const t = topicAfter(lightingPatch(noon, simple, null))
+    const v = fromTopic({ ...t, tonemap: { ...t.tonemap, cloudLight: 0.25 } }, { lighting: noon, raster: simple })!
+    expect(v.raster.exposure).toBe(1.3)
+  })
+
+  it("shows the meter reading them: a manual camera's needle moves, auto's shutter opens", () => {
+    const manual: RasterOptions = { ...simple, exposure: 1, exposureMode: 'manual', shutter: 1 / 500, iso: 100 }
+    const clear = cameraReading(noon, manual, 4)
+    const under = cameraReading(noon, manual, 4, 0.25)
+    expect(under.metered).toBeCloseTo(clear.metered * 4, 9)
+    expect(under.exposure).toBe(clear.exposure)
+    const auto: RasterOptions = { ...manual, exposureMode: 'auto' }
+    expect(cameraReading(noon, auto, 4, 0.25).shutter! / cameraReading(noon, auto, 4).shutter!).toBeCloseTo(4, 9)
+    // the simple camera not following the sky reads nothing of them
+    expect(cameraReading({ ...noon, exposureFollowsSun: false }, simple, 4, 0.25).metered).toBe(1.3)
   })
 })
