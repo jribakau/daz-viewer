@@ -46,7 +46,7 @@ built.
    DAZ's Thin Walled off, and we render all of them as flat film.
 5. **False-colour exposure view** and **A wipe against a kept frame** (Easy, both *done 2026-11-06*). Two tools for the
    user's own eye: what clips and where a face sits in stops, and any change side by side.
-6. **Specular motion vectors, step 0** (Easy alone). A fixed cornea hit distance for DLSS-RR, so
+6. **Specular motion vectors, step 0** (Easy alone, *done 2026-11-06*). A fixed cornea hit distance for DLSS-RR, so
    every figure's catchlight stays put while the view moves.
 7. **The receiver's cosine in the light tree's estimate** (Easy). A few instructions a node, for
    lights near a surface's horizon.
@@ -619,7 +619,9 @@ Two pipeline settings Falcor makes and we don't. Neither touches the picture; ex
 
 Five ideas about what the denoisers are told, and one post effect. Four touch primary surface replacement: where a camera ray lands on clear glass, water or a cornea, `dlssTraceClearGlass` hands DLSS-RR the surface seen through it, and Falcor's NRD guide paths do the same job with more care. Nothing here is measured. Most of it is a few lines in the DLSS shader, which ships only with `pnpm renderer:build`.
 
-### Specular motion vectors, starting with the eyes' catchlights — Moderate
+### Specular motion vectors, starting with the eyes' catchlights — Moderate — step 0 done 2026-11-06
+
+Step 0 done (renderer c1268f0); see improvements.md's Done table. The radius is measured from the mesh's vertex normals rather than taken as 7.8 mm times a scale, and the distance is counted from the iris depth RR already has (R/2 less it), so the virtual point lands R/2 behind the film. Step 1 is not built.
 
 While the camera moves or a clip plays, DLSS-RR would move a reflection with what it reflects. The first step alone steadies the catchlight in every figure's eyes.
 
