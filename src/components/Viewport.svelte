@@ -24,6 +24,7 @@
   import { invoke } from '@tauri-apps/api/core'
   import { connect, layoutFor, presentFailure, type AttachAnswer, type Layout, type PresentStatus } from '../lib/native/presenter'
   import { defaultFrame, FRAME_ASPECTS, fitRect, frameLabel, guideRect, type Rect } from '../lib/frame'
+  import { wipe } from '../lib/native/wipe.svelte'
 
   let el = $state<HTMLDivElement | null>(null)
   let dragging = $state(false)
@@ -343,6 +344,24 @@
   function up(e: PointerEvent) {
     syncButtons(e)
   }
+  // The wipe's divider: dragged by its handle, never the camera
+  let wiping = false
+  function wipeDown(e: PointerEvent) {
+    e.stopPropagation()
+    if (e.button !== 0) return
+    wiping = true
+    ;(e.currentTarget as Element).setPointerCapture(e.pointerId)
+  }
+  function wipeMove(e: PointerEvent) {
+    e.stopPropagation()
+    if (!wiping || !el || stage.w <= 0) return
+    const r = el.getBoundingClientRect()
+    wipe.move((e.clientX - r.left - stage.x) / stage.w)
+  }
+  function wipeUp(e: PointerEvent) {
+    e.stopPropagation()
+    wiping = false
+  }
   function wheel(e: WheelEvent) {
     e.preventDefault()
     // lines and pages to pixels, as a mouse notch is about 100
@@ -371,6 +390,27 @@
   {#if native.base && gate}
     <div class="gate" class:fitted style:left="{gate.x}px" style:top="{gate.y}px" style:width="{gate.w}px" style:height="{gate.h}px">
       {#if guided}<span class="gate-label">{frameLabel(frame.aspect)}</span>{/if}
+    </div>
+  {/if}
+  {#if native.base && wipe.on && stage.w > 0}
+    <div class="wipe" style:left="{stage.x + wipe.at * stage.w}px" style:top="{stage.y}px" style:height="{stage.h}px">
+      <span class="wipe-label kept">Kept</span>
+      <span class="wipe-label live">Live</span>
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <div
+        class="wipe-handle"
+        title="Drag to compare the kept frame (left) with the live image (right)"
+        onpointerdown={wipeDown}
+        onpointermove={wipeMove}
+        onpointerup={wipeUp}
+        onpointercancel={wipeUp}
+        ondblclick={(e) => e.stopPropagation()}
+      >
+        <Icon name="chevron-left" size={12} stroke={2.4} /><Icon name="chevron-right" size={12} stroke={2.4} />
+      </div>
+      <button class="wipe-end" title="End the wipe" aria-label="End the wipe" onpointerdown={(e) => e.stopPropagation()} onclick={() => wipe.end()}>
+        <Icon name="close" size={12} stroke={2.4} />
+      </button>
     </div>
   {/if}
   {#if native.base && app.settings.view.gizmo}
@@ -578,6 +618,62 @@
   .gate.fitted {
     box-shadow: 0 0 0 100vmax #101010;
     outline: none;
+  }
+
+  .wipe {
+    position: absolute;
+    width: 0;
+    border-left: 1px solid rgb(255 255 255 / 0.85);
+    box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.6);
+    pointer-events: none;
+  }
+
+  .wipe-handle {
+    position: absolute;
+    top: 50%;
+    left: 0;
+    transform: translate(-50%, -50%);
+    display: flex;
+    align-items: center;
+    padding: 6px 2px;
+    border-radius: 12px;
+    background: rgb(20 20 20 / 0.8);
+    color: #fff;
+    cursor: ew-resize;
+    pointer-events: auto;
+    touch-action: none;
+  }
+
+  .wipe-end {
+    position: absolute;
+    top: 8px;
+    left: 0;
+    transform: translateX(-50%);
+    display: flex;
+    padding: 3px;
+    border: none;
+    border-radius: 50%;
+    background: rgb(20 20 20 / 0.8);
+    color: #fff;
+    cursor: pointer;
+    pointer-events: auto;
+  }
+
+  .wipe-label {
+    position: absolute;
+    bottom: 6px;
+    font-size: 11px;
+    color: rgb(255 255 255 / 0.75);
+    text-shadow: 0 0 3px rgb(0 0 0 / 0.8);
+    white-space: nowrap;
+  }
+
+  .wipe-label.kept {
+    right: 6px;
+  }
+
+  .wipe-label.live {
+    left: 6px;
   }
 
   .gate-label {

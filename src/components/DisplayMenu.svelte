@@ -8,6 +8,7 @@
   import Switch from './ui/Switch.svelte'
   import Icon from './ui/Icon.svelte'
   import { EXPOSURE_BANDS, EXPOSURE_CLIPPED, EXPOSURE_CRUSHED } from '../lib/native/exposureView'
+  import { wipe } from '../lib/native/wipe.svelte'
 
   const V = $derived(app.settings.view)
 
@@ -39,6 +40,12 @@
       {/each}
     </div>
   {/if}
+  <Switch
+    label="Wipe against a kept frame"
+    title="Keeps the image as it is now. Change something, then drag the divider across the viewport: the kept frame on its left, the live image on its right. Resizing the viewport drops the kept frame"
+    checked={wipe.on}
+    onchange={(on) => (on ? wipe.keep() : wipe.end())}
+  />
   <Switch label="Grid" title="Ground grid under the model (G)" checked={V.grid} onchange={(on) => app.setView({ grid: on })} />
   <Switch label="Camera and light markers" title="Cameras and lights have no mesh: they show as line markers you can click" checked={V.helpers} onchange={(on) => app.setView({ helpers: on })} />
   <Switch label="Axis gizmo" title="Axis gizmo in the corner; click an axis to look along it" checked={V.gizmo} onchange={(on) => app.setView({ gizmo: on })} />

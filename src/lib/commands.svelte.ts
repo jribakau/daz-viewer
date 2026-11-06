@@ -20,6 +20,7 @@ import { TABS, selectTab, tabAvailable } from './state/tabs.svelte'
 import type { DisplayMode, ViewName } from './options'
 import type { IconName } from './ui/icons'
 import { formatBinding, matches, parseBinding, type Binding } from './ui/keys'
+import { wipe } from './native/wipe.svelte'
 
 export interface Command {
   id: string
@@ -105,6 +106,7 @@ export const COMMANDS: readonly Command[] = [
 
   // ---- Display
   ...DISPLAYS.map(([mode, label]): Command => ({ id: `display.${mode}`, group: 'Display', label: `${label} display`, keywords: 'shading mode', run: display(mode) })),
+  { id: 'display.wipe', group: 'Display', label: 'Keep this frame and wipe against it, or end the wipe', keywords: 'compare split snapshot before after', enabled: hasRenderer, run: () => (wipe.on ? wipe.end() : wipe.keep()) },
   { id: 'display.grid', group: 'Display', label: 'Show or hide the grid', icon: 'grid', keys: ['G'], keywords: 'floor toggle', run: () => app.setView({ grid: !app.settings.view.grid }) },
   { id: 'display.helpers', group: 'Display', label: 'Show or hide camera and light markers', keywords: 'helpers toggle', run: () => app.setView({ helpers: !app.settings.view.helpers }) },
   { id: 'display.select', group: 'Display', label: 'Turn click to select on or off', keywords: 'pick selection viewport toggle', run: () => app.setView({ select: !app.settings.view.select }) },

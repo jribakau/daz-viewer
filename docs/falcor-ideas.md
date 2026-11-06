@@ -44,7 +44,7 @@ built.
    cloth and lash sheets, and into bodies, where a normal or detail map tilts the shading normal.
 4. **Solid bottles and glasses refract** (Moderate, *done 2026-11-06*, behind the Render tab's Solid glass). In the club, 53 of 93 refractive materials have
    DAZ's Thin Walled off, and we render all of them as flat film.
-5. **False-colour exposure view** (*done 2026-11-06*) and **A wipe against a kept frame** (Easy). Two tools for the
+5. **False-colour exposure view** and **A wipe against a kept frame** (Easy, both *done 2026-11-06*). Two tools for the
    user's own eye: what clips and where a face sits in stops, and any change side by side.
 6. **Specular motion vectors, step 0** (Easy alone). A fixed cornea hit distance for DLSS-RR, so
    every figure's catchlight stays put while the view moves.
@@ -716,7 +716,9 @@ A Display mode that paints the frame in bands of stops around middle grey, clipp
 - **Difficulty:** Easy — one branch in a post-process pass and a menu entry.
 - **Check:** unit test of the band function, compiled as C++ as `tests/test_hdr_output.cpp` does `hdr_output.h.slang`. A look for the user: on 7TEST, the signs in the clip colour should be the ones that look blown out; a grey card at the metered exposure lands in the middle band.
 
-### A wipe against a kept frame — Easy
+### A wipe against a kept frame — Easy — done 2026-11-06
+
+Done (renderer 0d70558): Display › Wipe against a kept frame; see improvements.md's Done table. Copies of the tone-mapped image rather than a branch in the tone mapper; raw against denoised is not built.
 
 Keep the converged still as a snapshot, change something, and drag a divider across the viewport: the snapshot on one side, the new image on the other. Looks are judged in place, not by flipping a setting and remembering.
 
