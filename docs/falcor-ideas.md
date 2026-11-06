@@ -60,7 +60,7 @@ Ordered by what they give for the work. All were read from code and checked in b
 10. **Skin that comes back at its colour map, face-on** (Moderate, *done 2026-11-06*, behind the Render tab's
     Skin at its map). Front-lit skin is measured 6–15% darker than its colour map; a fit against our own
     walk corrects it, behind a switch.
-11. **Three test tools** (Easy): a check of the C++ against the Slang struct layouts, a bit-exact
+11. **Three test tools** (Easy, *all three done 2026-11-06*): a check of the C++ against the Slang struct layouts, a bit-exact
     gate for changes that must not move a pixel, and an error-against-reference script.
 12. **Haze in the air, lit by the scene's own lights** (Moderate). This is the most interesting new
     look: beams and halos in the club and the casino. Off by default.
@@ -873,7 +873,9 @@ printf-style tracing of one pixel's path on the user's own scene and settings, a
 
 Falcor ships with a GPU unit-test harness, image tests held to near-zero tolerance, and passes that measure error and perceptual difference. We check most of the same things by hand, each time with a scratch script that isn't kept. These entries turn those checks into standing tools. None of them changes a pixel the user sees, and the ones that render run only when the user asks.
 
-### Check the C++ and Slang struct layouts against each other — Easy
+### Check the C++ and Slang struct layouts against each other — Easy — done 2026-11-06
+
+Done: `tests/test_struct_layout.cpp` (renderer d6058bc). It reads the compiled SPIR-V's `Offset` decorations instead of Slang's reflection, so what it checks is what the GPU reads. The planted change this entry proposed would not have failed: under the scalar layout both sides use, a float3 sits alike in C++ and Slang, and so does a pointer after a lone int (8-aligned in both, measured). A bool does not, and the test's probe shows that caught. The cloth structs keep their static_asserts; the physics work had them open.
 
 A unit test that fails, naming the field, when the host and the shaders disagree about where a field
 of a shared struct sits. Today a misplaced field surfaces later as a wrong look.
@@ -905,7 +907,9 @@ of a shared struct sits. Today a misplaced field surfaces later as a wrong look.
 - **Check:** the test itself. On a scratch branch, put a `float3` before `envSkyType`: the test names
   the field.
 
-### A bit-exact gate for changes that must not move a pixel — Easy
+### A bit-exact gate for changes that must not move a pixel — Easy — done 2026-11-06
+
+Done: `scripts/golden-gate.py` over `scripts/headless.py` (nvpro_core2 8dcc693, renderer cee1bec). Proving it deterministic found two things. First, the default physical sky differed from run to run in every pixel (about 0.6% rms), and its bake took a minute a run, so the views use a photographed dome. Second, a headless run of Mirel.glb closed before its last texture had decoded; a run now waits for the decode queue. Headless output now writes `.pfm`, because `.hdr` keeps 8 bits a channel: the one-ulp change this entry proposed (the dome's intensity 1 → 1.0000001) moved 138,408 of the helmet's 147,456 pixels, and the gate caught it. Four glTF views, about 20 s a run. The 10TEST and 1TEST crops are left out, since those scenes need the app's library and texture cooker.
 
 One command that says "identical: yes or no" after a refactor, with a map of where it differs,
 instead of an ad hoc headless A/B each time.
@@ -935,7 +939,9 @@ instead of an ad hoc headless A/B each time.
   Parity is a number the eye can't give, so CLAUDE.md allows it without asking; keep a run to a few
   minutes.
 
-### A standing error-against-reference script — Easy
+### A standing error-against-reference script — Easy — done 2026-11-06
+
+Done: `scripts/noise-vs-reference.py`. The reference is drawn with a seed of its own (`ptSeed=1`): drawn with the candidates' seed, it shared their first samples and flattered them by about 6% of the MSE at 256 samples. On the four views, Sobol against PCG gave RMSE 0.94–1.13× lower at 4 samples, 1.15–1.45× at 64 and 1.14–1.56× at 256, for 4–6% more time a sample. That is short of the scratch measurement quoted below (1.38× at 4, 1.96× at 64), which was taken on another view. The user's .fvscene scenes are not among its views yet.
 
 One command that gives every sampling change the same honest number: error against a converged
 reference at equal time, on the user's own scenes.
