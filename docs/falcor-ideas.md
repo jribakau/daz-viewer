@@ -48,7 +48,7 @@ built.
    user's own eye: what clips and where a face sits in stops, and any change side by side.
 6. **Specular motion vectors, step 0** (Easy alone, *done 2026-11-06*). A fixed cornea hit distance for DLSS-RR, so
    every figure's catchlight stays put while the view moves.
-7. **The receiver's cosine in the light tree's estimate** (Easy). A few instructions a node, for
+7. **The receiver's cosine in the light tree's estimate** (Easy, *done 2026-11-06*). A few instructions a node, for
    lights near a surface's horizon.
 8. **Light samples through frosted thin glass** (Easy) and **Thin-walled glass reflects like a
    pane** (Moderate): the club's frosted bulbs, lamp glass and candle flames.
@@ -261,7 +261,9 @@ Casino Strip's textured emitters are weighed as if their masks were white, so a 
 - **Difficulty:** Easy — host plumbing of one float; no shader change.
 - **Check:** gtest: a KTX2 with the key gives that `emissiveLightScale`; a cooked BC7 of a known image matches the RGBA8 path within 1%. Log the scales on 7TEST load. The user compares Casino Strip at night at equal samples.
 
-### The receiver's cosine in the light tree's estimate — Easy
+### The receiver's cosine in the light tree's estimate — Easy — done 2026-11-06
+
+Done (renderer bf01a62): `receiverBoundCosine` in `light_pick.h.slang`, used by both estimates where they cull; see improvements.md's Done table. The noise comparison is not run.
 
 Light samples lean toward the lamps a surface faces, away from those on its horizon: a modest noise cut on streets, walls and floors.
 
