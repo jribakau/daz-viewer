@@ -1741,8 +1741,14 @@ below in these ways:*
     thread, and a triangle of springs can't hold the weft stiff with the bias soft (the springs that hold the weft resist
     shear too). The rest is resolution: the full cloth stretches 22-29% at its 99th centile, the copy 5-9%. At 2 cm the
     copy's faces also cut into the body where it curves.*
-  - *Next if wanted: a copy of quads along the cloth's threads (collapsing the cloth's own rings of quads, so the solver and
-    the GPU kernels stay as they are), and the riding vertices kept out of the body.*
+  - *2026-11-06, after "continue with the cloth sim" (renderer 2e7bc35): a cloth mostly of quads is copied by collapsing rings
+    of its own quads (every other ring a pass, none beside one collapsed or that would fold a face, hems and held rows kept),
+    so the copy keeps soft shear diagonals; what rides on it is moved out of the body where its faces cross a curve
+    (`keepOut`). Kai Dress standing at 2 cm: hem 9.1 cm (triangles 2.3, as it is 14.1), inside the body 0 (was 1,274);
+    walking 8 (as it is 11). The Witch Dress still hangs 1.7 against 5.0: softening the copy's bending 64 times moved it
+    0.03 cm, so what's left is mostly the full cloth stretching. Still off: `FV_DFORCE_LIGHT=<cm>` turns it on in the host.
+    Recorded headless in 10TEST, walking: the light copy close to the cloth by eye, a little shorter, its bell sleeves
+    stiffer; 52 fps against 51, Live's first settle 1.6 s against 3.5.*
 - **13e. Flesh and moving contact on the GPU. Moderate.** Only if steps 8 and 11 measured them over budget on the CPU.
 
 ### 14. Strand hair onto the core. Moderate. Depends on 12.
