@@ -243,7 +243,9 @@ When an emissive texture lands after the light table is built, its emitter's lig
 - **Difficulty:** Easy — one record read on the emitter-hit path and one host flag.
 - **Check:** residency gtest, the test backend now giving images a mean: an emissive image lands after the first sync, and I6 holds. Shader-arithmetic gtest: hit pdf equals sampled pdf when row and table differ. The eye can't judge this; a headless check: ask first.
 
-### Light weights for BC7-cooked emissive maps — Easy
+### Light weights for BC7-cooked emissive maps — Easy — done 2026-11-06
+
+Done (renderer bcdb42e) without the KTX2 key: the mean is read from the cooked file's 1 × 1 level, so the existing cache works as it is. See improvements.md's Done table.
 
 Casino Strip's textured emitters are weighed as if their masks were white, so a nearly black wall draws as many light samples as a lit sign its size. The real mean fixes that.
 
