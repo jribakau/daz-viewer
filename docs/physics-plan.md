@@ -1719,6 +1719,30 @@ below in these ways:*
   - *Tests: `ClothCoarse.*` (6: a sphere, a chain of links, cloth and coarse colliders left alone, only faces that collide, the
     same copy posed anew), `Dforce.aWornItemMuchFinerThanTheClothIsMetAsACoarseCopyThatLiveReshapesInPlace`.*
   - *Not done: a light copy of the cloth itself, its detail carried on it (asked about, the next step if wanted).*
+
+  *Light cloth built 2026-11-06 and left off (renderer 70ebd30): a cloth simulates as a coarse copy of itself.*
+  The user asked for "a simplified virtual copy of each item" to run physics on.
+  - *What's built: the copy is made of the cloth's own vertices (meshoptimizer with even faces, the strength in its error),
+    so each keeps its settings and skin, its faces its polygons. Every vertex of the cloth rides on a face of it, found along
+    the cloth's own edges (a pleat rides on its own fold), at fixed weights and an offset in the copy's frame there: exact at
+    rest and under a rigid move. dForce simulates the copy in the cloth's place (`Dforce::lightCloth`, off), writes every
+    vertex's drape from it and keeps held vertices on their skin; live reshapes it in place; copies are cached by shape, and
+    the colliders are then copied as fine as the copy. `fv_parity`'s `"light"`.*
+  - *Measured (CPU island, standing):*
+
+    | | as it is | its quads as triangles | copy, faces 1 cm | copy, faces 2 cm |
+    |---|---|---|---|---|
+    | Kai Dress (Mirel): vertices simulated | 42,687 | 42,687 | 11,955 | 3,041 |
+    | its hem's drop; stretch p99; vertices inside the body | 14.1 cm; 1.22; 0 | 7.0; 1.19; 0 | 4.1; 1.13; 0 | 2.3; 1.09; 141 |
+    | Charming Witch Dress (HID Kelly): hem; stretch p99 | 5.0; 1.29 | 2.9; 1.18 | as it is (0.93 cm) | 2.1; 1.08 |
+    | settles: Kai Dress, Witch Dress | 3.5 s, 4.0 s | | | 0.84 s, 1.25 s |
+
+  - *Why it hangs stiffer: half is shear. The cloth's quads carry soft shear diagonals; a copy of triangles has every side a
+    thread, and a triangle of springs can't hold the weft stiff with the bias soft (the springs that hold the weft resist
+    shear too). The rest is resolution: the full cloth stretches 22-29% at its 99th centile, the copy 5-9%. At 2 cm the
+    copy's faces also cut into the body where it curves.*
+  - *Next if wanted: a copy of quads along the cloth's threads (collapsing the cloth's own rings of quads, so the solver and
+    the GPU kernels stay as they are), and the riding vertices kept out of the body.*
 - **13e. Flesh and moving contact on the GPU. Moderate.** Only if steps 8 and 11 measured them over budget on the CPU.
 
 ### 14. Strand hair onto the core. Moderate. Depends on 12.
