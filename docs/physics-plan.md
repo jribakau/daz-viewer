@@ -1794,8 +1794,45 @@ below in these ways:*
   - *Tests: `ClothSurface.theBodyClothMeetsIsSkinnedAsDrawn`, `ClothSurface.aDualQuaternionBodyKeepsABentJointsVolume`
     (a ring vertex half on each bone of a quarter-turned elbow keeps its 5 cm; linearly 3.54),
     `ClothSurface.withoutTheDrawnSkinTheFourBlendLinearlyAsBefore`, `ClothJob.aJobReadsBackAsItWasWritten` (the new fields).*
-  - *Left: the flesh displacement (jiggle) in the body cloth meets; the lag behind the shown pose (option 2: solve toward the
-    pose of the frame a step will land in, during a clip).*
+  - *Left: the flesh displacement (jiggle) in the body cloth meets. The lag behind the shown pose: below.*
+
+  *The drape rides the body between steps, built 2026-11-06 after the user's look at the drawn body ("not perfect": 10TEST's
+  walk, skin through the Witch Dress at the top of its slit and at a cuff), awaiting the user's look (renderer a059246).*
+  - *Measured first. Settled at 10TEST's pose the dress has 61 vertices inside the drawn body, none deeper than 0.25 cm: the
+    holes came from Live. A live step's drape is shown two to four frames after the pose it was simulated at, drawn by the
+    dress's own skin, and its weights (spread over both thighs and the hip) don't follow a thigh swinging forward.
+    `fv_parity`'s new `clip` step poses the figure at a clip's time, and a dforce step's `then` draws the settled drape at
+    later times by each vertex's own skin, as Live does. 50 ms on, 794 to 1,042 of its 24,330 vertices were inside the body
+    (518 to 722 deeper than 3 mm), at the swing leg's knee and thigh and the trailing calf; 100 ms on, 917 to 1,252.*
+  - *Tried first, offline: solving toward the pose 50 ms ahead, extrapolated from the frame before (the clip's channels
+    carried on linearly), went from 793 to 951, 808 to 62 and 1,042 to 658. The clip's frame-to-frame velocity is a poor
+    guide that far ahead.*
+  - *What's built (`figure/physics/cloth/ride.*`): what lies near the body rides it until the next step lands. Each step's
+    drape is bound to the body's nearest faces where both lay, on the pool beside its deltas. Each frame the body is skinned
+    at the pose shown, and a vertex within 3 cm of it is carried with its face, less from 3 to 8 cm, by its own skin alone
+    further off; a held vertex keeps its skin. Through the ease it sets out from where it was shown as the step landed. The
+    frame's positions go back through the dress's skin as its drape (`drapeDelta` for some vertices). With the body where
+    the step met it, and where it was as the step landed, nothing changes.*
+  - *Measured (`fv_parity`, the C++ ride against the dress's own skin; it gives the offline model's counts exactly):*
+
+    | moment of the walk | own skin, 50 / 100 ms on | riding, 50 / 100 ms on | settled |
+    |---|---|---|---|
+    | 24.30 s | 794 / 917 | 35 / 43 | 36 |
+    | 24.60 s | 809 / 1,019 | 109 / 122 | 63 |
+    | 24.90 s | 1,042 / 1,252 | 51 / 71 | 38 |
+
+    *The band: riding whole within 1 cm and gone by 3 left 139 to 331 vertices over 3 mm inside 100 ms on; 3 to 8 left 0 to
+    14; wider, a vertex between the legs rode the other leg.*
+  - *Cost (8 cores): a frame's ride 0.70 to 0.77 ms on the pool (20,700 riding vertices on 4,750 body corners); the morph is
+    written every frame the figure moves, as the ease already wrote it every frame it eased. A step's bind was 15 ms, 12 of
+    it the nearest-face search (a vertex 3 to 8 cm off tries every face that near), so between full binds, every eighth
+    step, each vertex is found again on the face it had: 0.57 ms (20,602 of the 20,694 found again 50 ms on), a step's bind
+    2.5 ms on average, beside its deltas on the pool.*
+  - *Tests: `ClothRide.aVertexNearTheBodyTurnsAndMovesWithItsFace`, `ClothRide.aHintFindsEachVertexAgainOnItsFaceAndLooksForNoOther`,
+    `ClothRide.itsCornersAreWhereTheBodysSkinHasThem`, `Dforce.aLiveDrapeNearTheBodyRidesItUntilTheNextStepLands` (fails
+    without the change: the body came through the veil while the step was held, 1 cm by the fourth frame).*
+  - *Left: the cloth's own motion still shows a step late (a fold, a swinging hem: only the body's motion is carried); a
+    vertex newly within 8 cm rides from the next full bind; the flesh in the body cloth meets.*
   - *Not done of 13c: the step recorded into the renderer's frame with a budget; the flesh in the body cloth meets, and the
     drape written as the mesh's displacement on the GPU, with no readback; collision passes where the cloth meets the body
     rather than by its fastest vertex; the island's fixed substeps and carry; G2's re-baseline and G4's live-clock tests in
