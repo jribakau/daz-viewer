@@ -51,7 +51,7 @@ built.
 7. **The receiver's cosine in the light tree's estimate** (Easy, *done 2026-11-06*). A few instructions a node, for
    lights near a surface's horizon.
 8. **Light samples through frosted thin glass** (Easy, *done 2026-11-06*) and **Thin-walled glass reflects like a
-   pane** (Moderate): the club's frosted bulbs, lamp glass and candle flames.
+   pane** (Moderate, *done 2026-11-06*): the club's frosted bulbs, lamp glass and candle flames.
 9. **Constant textures shrink to one block** (Easy) and **Identical props share one mesh and BLAS**
    (Moderate). Measured: 26 constant files in the user's texture cache, 424 MiB when resident.
    Offline estimate: about 170 MB of the club's prop geometry is repeated copies.
@@ -521,7 +521,9 @@ A bulb in a frosted envelope and a flame in candle wax get light samples, not on
 - **Difficulty:** Easy — one condition and one shared helper; the MIS rule already follows.
 - **Check:** a unit test that the helper and `getShadowTransmission` agree. A render test (a rough pane between a sphere light and the camera, equal means with the light sample on and off): ask first. The user looks at 1TEST's bulbs and candles while moving.
 
-### Thin-walled glass reflects like a pane: both faces count — Moderate
+### Thin-walled glass reflects like a pane: both faces count — Moderate — done 2026-11-06
+
+Done (nvpro_core2 8036373, renderer 58703f3): FV_materials_pane from the lowering, `GltfShadeMaterial::plate`, `PbrMaterial::plate`; see improvements.md's Done table. The four places agree through `bsdfDielectricFresnel` and `bsdfIsPlate`. Its tests found an upstream thin-walled transmission bug, fixed with it. The library count did not finish.
 
 A pane drawn as one polygon reflects what both its faces would, about 7.7% head-on instead of 4%. Lamp glass and car windows read as glass at night.
 
