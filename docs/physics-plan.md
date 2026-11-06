@@ -1921,6 +1921,20 @@ below in these ways:*
   - *Left: the drawn hold between steps (`Cloth::holdLive`) holds to the faces alone, not the floor; what is deep and not
     in a capsule (the creases under the bust, between capsules at the groin and the armpits); the capsule axis as the
     tiebreaker that would let the faces' recovery trust more than 3 cm.*
+  - *The user's fifth look, with the stockings off (a thigh-shaped patch of skin through the dress's front panel, the floor
+    on: its log said 59 capsules), reproduced headless (`scripts/record-scene.py` on 10TEST at 2160x1395 with the Underwear
+    and Boots hidden; with them on, nothing showed, their faces a second barrier at the leg). The harness said what the
+    patch is: at the late cadence 118 vertices a step lay in the body within 3 cm with the floor on (`insideDrawn`), 554 of
+    them tied and "near their face". The floor leaves a vertex under the skin within the faces' 3 cm, but nothing took it
+    the rest of the way that step: a tie holds only over its own face and the two rings about it, which a carried vertex
+    slides past; the passes keep the side a vertex was last found on; and the recovery ran only at a frame's start, after
+    which the carry took the vertex in again, so every step's drape, what is drawn, was the inside one. Built: the recovery
+    runs at the frame's end too, whatever face a vertex rests on (`recoverLost(true)`, the GPU's `recoverAny` push
+    constant), so a frame is read outside the body. The walk, inside within 3 cm, mean (worst): late untied 118 (381) to
+    26 (39), tied 76.5 (193) to 24.3 (47); every 1/30 s untied 97.5 to 25.1, tied 65.3 to 29.1; deep 7.0 to 1.1 and 3.1
+    to 0.6. The settled drapes keep their hem; the 1/30 s stretch p99 1.296 to 1.305. Cost: a second recovery pass a
+    frame, 0.34 ms on the GPU by the bench's earlier number. The jump test now expects the jumped frame itself to drape
+    outside the skin.*
   - *The user's fourth look, with the stockings on: the stockings' weave through the dress wherever it hugs the leg, and the
     trailing wedge shoe through the hem. Neither is the solver's: the Charming Witch outfit is one worn item of five parts,
     and an item any part of which mounts on a bone (its hat, its necklace) is of kind Prop (`kindOf`,
