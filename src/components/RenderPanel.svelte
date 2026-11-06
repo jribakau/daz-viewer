@@ -136,7 +136,7 @@
       <SelectField label="Refine samples" title="Samples per pixel the still takes in all, a few each frame (Samples a frame)" value={S.rtxMaxFrames} options={REFINE_FRAMES} onchange={(v) => rtxSet({ rtxMaxFrames: +v })} />
       <SelectField
         label="Samples a frame"
-        title="Samples per pixel each frame traces while the view is still, all through the pixel's point Ray Reconstruction is given: they take noise out of the light it is handed, so it smooths less away. The still takes Refine samples in all, in fewer frames; a moving frame traces one"
+        title="Samples per pixel each frame traces once the view has held still, up to as many as fit a short frame (so a drag never waits behind one), all through the pixel's point Ray Reconstruction is given: they take noise out of the light it is handed, so it smooths less away. The still takes Refine samples in all, in fewer frames; a moving frame traces one"
         value={S.rtxDlssStillSamples}
         options={DLSS_STILL_SAMPLES}
         onchange={(v) => rtxSet({ rtxDlssStillSamples: +v })}
