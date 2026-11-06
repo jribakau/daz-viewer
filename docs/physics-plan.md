@@ -1742,6 +1742,28 @@ below in these ways:*
     corners and the dress's vertices searched 6.6). The whole dress is the GPU's: 13.7 ms of passes for its 23,222 vertices.*
   - *Next, if wanted: the light copy's next step on the GPU while the last is rebuilt (Hard: the live pump's job is shared
     between them); the whole dress's passes fewer where the cloth meets nothing (not exact).*
+
+  *The next step begins while the last one's drapes are made, built 2026-11-06 at the user's go (renderer 35f89da), awaiting
+  the user's look.*
+  - *What's built: a live step on the pool says the simulation is free as soon as its positions are taken, and then makes
+    its drapes from them, so the next step begins meanwhile (`Dforce::LiveRun`, `launchLive`): at most two in flight, one
+    stepping and one making its drapes, landing in the order they began. What a run's drapes are taken against and read
+    back through, each drape's rest and pose, it copies as it begins: the job's change with the next step's. A rest the
+    pose's correctives move while a run is in flight shifts its drapes by as much when it lands, as the step in flight's
+    were shifted before. A landed run is eased in over the time since the last landed, or since it began if later (as
+    long as it took, when each waited for the last). A run of a simulation since made again lands and is dropped.*
+  - *Measured in 10TEST's walk (as above, 6 s, the app at 55 fps throughout):*
+
+    | | steps a second | the step on the pool (its drapes beside the next) | a step on the GPU |
+    |---|---|---|---|
+    | the light copy | 35 to 52 | 21.6 to 8.2 ms | 7.3 to 4.8 ms (shorter steps, 6.4 passes) |
+    | the whole dress | 34 to 37 | 24.7 to 22.3 ms | 18.5 to 17.4 ms |
+
+    *The light copy now steps nearly every frame, its drapes about two frames behind; the whole dress still steps about
+    every other, its GPU's.*
+  - *Tests: `Dforce.aLiveStepBeginsWhileTheLastOnesDrapesAreMade` (the next step begins while the first's drapes are held,
+    a third waits, and a corrective raising the veil's rest meanwhile leaves it where it was simulated, 2 cm up; 3
+    without the shift). `Dforce::beforeLiveDrapes` holds a run's drapes, for the test.*
   - *Not done of 13c: the step recorded into the renderer's frame with a budget; the body read from the renderer's skin (the
     drawn skin, 8 influences and dual quaternions, and the flesh) and the drape written as the mesh's displacement on the GPU,
     with no readback; collision passes where the cloth meets the body rather than by its fastest vertex; the island's fixed
