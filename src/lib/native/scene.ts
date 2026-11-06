@@ -34,6 +34,7 @@ interface HostState {
   animation?: SceneAnimation
   dforce?: boolean
   dforceMode?: 'settle' | 'live' | 'gpu'
+  dforceLight?: boolean
 }
 
 const round =(n: number, digits = 5) => +n.toFixed(digits)
@@ -65,6 +66,7 @@ const restoreArgs = (id: string, f: SceneFigure) => ({
   ...(f.animation !== undefined ? { animation: f.animation } : {}),
   ...(f.dforce !== undefined ? { dforce: f.dforce } : {}),
   ...(f.dforceMode !== undefined ? { dforceMode: f.dforceMode } : {}),
+  ...(f.dforceLight !== undefined ? { dforceLight: f.dforceLight } : {}),
 })
 
 /** The lens of the free view, as the app last set it. */
@@ -118,6 +120,7 @@ export async function recordProp(p: PropInfo): Promise<SceneProp> {
         ...(host.animation !== undefined ? { animation: host.animation } : {}),
         ...(host.dforce !== undefined ? { dforce: host.dforce } : {}),
         ...(host.dforceMode !== undefined ? { dforceMode: host.dforceMode } : {}),
+        ...(host.dforceLight !== undefined ? { dforceLight: host.dforceLight } : {}),
       }
     else prop.model = { materials: fileMaterials(host.materials) }
   }

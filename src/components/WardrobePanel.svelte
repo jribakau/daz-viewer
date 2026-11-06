@@ -42,6 +42,8 @@
     active: boolean
     busy: boolean
     mode?: 'settle' | 'live' | 'gpu'
+    /** a coarse copy of each garment simulated, its detail riding on it (protocol 30) */
+    light?: boolean
   }
   interface Collision {
     enabled: boolean
@@ -229,6 +231,14 @@
           title="Simulate the cloth every frame on the GPU, so it follows a playing clip and a drag. Off: it settles once the pose stops"
           checked={dforce.mode === 'gpu'}
           onchange={(on) => native.cmd('dforce.mode', { prop: figure, mode: on ? 'gpu' : 'settle' }).catch(fail)}
+        />
+      {/if}
+      {#if dforce.enabled}
+        <Switch
+          label="Light cloth"
+          title="Simulate a coarse copy of each garment, its own detail riding on it: it drapes in a fraction of the time and follows a clip faster, but hangs a little stiffer"
+          checked={dforce.light === true}
+          onchange={(on) => native.cmd('dforce.light', { prop: figure, on }).catch(fail)}
         />
       {/if}
     {/if}

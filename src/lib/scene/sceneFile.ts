@@ -69,6 +69,8 @@ export interface SceneFigure {
   dforce?: boolean
   /** How: one settle once the pose stops changing, a step every frame, or that on the GPU; absent leaves the renderer's default. */
   dforceMode?: 'settle' | 'live' | 'gpu'
+  /** Light cloth (renderer protocol 30): each garment simulates as a coarse copy of itself, its detail riding on it; absent, as in a file from before it, off. */
+  dforceLight?: boolean
 }
 
 /** Body contact: the body dents where a prop presses into it, and bulges around the dent by `bulge` of the volume pushed in, at least `reach` cm along the skin. `self` (protocol 29): its own parts press on one another too; absent, as in a file from before it, they don't. */
@@ -265,6 +267,7 @@ export function parseScene(text: string): SceneFile {
       if (typeof f.dforce !== 'boolean') delete f.dforce
       // Settle, or Live on the GPU solver; live on the CPU is too slow to offer, so a scene saved in it settles
       if (f.dforceMode !== 'settle' && f.dforceMode !== 'gpu') delete f.dforceMode
+      if (typeof f.dforceLight !== 'boolean') delete f.dforceLight
     }
     if (p.model) p.model.materials = isObj(p.model.materials) ? p.model.materials : {}
     // materials are {surface: {values}}; anything else is left out

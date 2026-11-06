@@ -1795,6 +1795,12 @@ below in these ways:*
     0.03 cm, so what's left is mostly the full cloth stretching. Still off: `FV_DFORCE_LIGHT=<cm>` turns it on in the host.
     Recorded headless in 10TEST, walking: the light copy close to the cloth by eye, a little shorter, its bell sleeves
     stiffer; 52 fps against 51, Live's first settle 1.6 s against 3.5.*
+  - *2026-11-06, the user's pick (protocol 30): a Light cloth switch in the Wardrobe tab, under dForce's Live, for a figure
+    whose dForce is on. `dforce.light {prop, on}` (`Dforce::setLight`: the drape made again that way, as a mode switch makes
+    it; live, the simulation), the `dforce/<prop>` topic's `light`, one step to undo and redo, and the scene state's and file's
+    `dforceLight` (absent, as in a file from before it: off). `FV_DFORCE_LIGHT=<cm>` still turns it on at another width.
+    Tests: `Dforce.theLightClothSwitchDrapesAgainTheOtherWayAndOnlyWhenItChanges`,
+    `FvHostWardrobe.LightClothIsPublishedUndoneAndSaved`, vitest `sceneFile.test.ts`. Built, awaiting the user's look.*
 - **13e. Flesh and moving contact on the GPU. Moderate.** Only if steps 8 and 11 measured them over budget on the CPU.
 
 ### 14. Strand hair onto the core. Moderate. Depends on 12.

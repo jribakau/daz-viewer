@@ -63,6 +63,21 @@ describe('parseScene', () => {
     expect(s.props[1].figure).not.toHaveProperty('dforceMode')
   })
 
+  it("keeps a figure's light cloth switch when it reads, and drops it when it does not or is absent (a file from before it)", () => {
+    const s = parseScene(
+      file([
+        { id: 'p:1', kind: 'figure', name: 'A', source: { rel: 'a.duf', path: null, format: 'duf' }, figure: { dforce: true, dforceLight: true } },
+        { id: 'p:2', kind: 'figure', name: 'B', source: { rel: 'b.duf', path: null, format: 'duf' }, figure: { dforce: true, dforceLight: false } },
+        { id: 'p:3', kind: 'figure', name: 'C', source: { rel: 'c.duf', path: null, format: 'duf' }, figure: { dforce: true, dforceLight: 'yes' } },
+        { id: 'p:4', kind: 'figure', name: 'D', source: { rel: 'd.duf', path: null, format: 'duf' }, figure: { dforce: true } },
+      ]),
+    )
+    expect(s.props[0].figure).toMatchObject({ dforceLight: true })
+    expect(s.props[1].figure).toMatchObject({ dforceLight: false })
+    expect(s.props[2].figure).not.toHaveProperty('dforceLight')
+    expect(s.props[3].figure).not.toHaveProperty('dforceLight')
+  })
+
   it("keeps a figure's chosen eyes, a preset or the character's own, and drops them when they do not read", () => {
     const fig = (id: string, eyes: unknown) => ({ id, kind: 'figure', name: id, source: { rel: `${id}.duf`, path: null, format: 'duf' }, figure: { eyes } })
     const s = parseScene(file([fig('p:1', 'People/Genesis 9/Eyes Blue.duf'), fig('p:2', null), fig('p:3', 4), fig('p:4', { rel: 'x.duf' }), { ...fig('p:5', 0), figure: {} }]))
