@@ -1880,6 +1880,47 @@ below in these ways:*
     `ClothLeash.facesAcrossPairsTheFacesThatShareASide`, `ClothLeash.aLateStepCarriesTiedClothWithTheBodyNotThroughIt`
     (its untied half ends under the body), `Dforce.whatIsDrawnIsHeldOutOfTheBodyWhereAStepLeftItInside`.*
   - *Left: the steps at a 4K viewport. Only steps that keep up stop the shin; the light copy's steps do (52 a second).*
+
+  *The body's capsule floor, built 2026-11-06 after the user's third look (the Witch Dress still inside the right thigh
+  and the cuffs inside the hands, with the stockings off), awaiting the user's look.*
+  - *Why: the faces' collisions are sided (a vertex goes back out the side it was last found on) and push back from 2 cm
+    at most, and the recovery and the ties trust 3 cm behind the nearest face, beyond which that face is as likely the far
+    side of the limb. So a vertex carried deep into a limb (a late step's own skin, a shin swinging into a hem) stays in
+    for good, centimetres deep: the patches in the user's pictures. Games keep cloth out of the body with capsules inside
+    it (Unity, PhysX and Unreal cloth): a capsule has one inside, so no side is read.*
+  - *What's built (`figure/physics/cloth/capsules.*`): a floor fitted to the body surface the cloth meets, per skin bone:
+    the cage vertices whose strongest influence the bone is, along their principal axis, in pieces about 8 cm long so a
+    tapering limb is followed; each piece's capsule as thick as every body vertex allows, 0.3 cm inside the skin, its ends
+    drawn in when that makes it thicker (a closed end binds a capsule that reaches it), its middle checked to lie in the
+    body. Fingers, eyes and the like give nothing. Kelly's body gives 61 capsules. The ragdoll's own capsules (median
+    radius, step 2) stick out of the thin half of a limb and weren't used. The floor is a collider surface of its own with
+    no faces (`Surface::capsules`, `Model::capsules`, job files version 3), its vertices the capsules' ends skinned to the
+    bone alone and posed through the body's slot mesh, so both solvers pose it with the body: every substep, after the
+    collisions and before the ties, each free vertex inside a capsule is pushed out to the radius, 2 cm at most a substep
+    (the island's `holdCapsules`, the GPU's `capsuleMain`); the faces' recovery then takes it the rest of the way, the floor
+    lying within their 3 cm. `Cloth::capsuleFloor` (FV_DFORCE_NO_FLOOR=1 in the app and fv_parity) turns it off for an A/B.*
+  - *Measured (fv_parity's walk, 10TEST's figure and dress on its Walk 01 clip from 24.3 s, the CPU island, 20 steps).
+    `insideDrawn` counts only vertices within 3 cm of their nearest face, so it is blind to this failure: the walk now
+    also counts `deep`, the drape's vertices inside a floor fitted to the body as posed, with or without one in the job.
+    Deep after each step, mean (worst):*
+
+    | steps | untied, without | untied, floor | tied, without | tied, floor |
+    |---|---|---|---|---|
+    | every 90 ms, 1/30 s simulated (the 4K app) | 30.9 (118) | 7.0 (17) | 11.8 (45) | 3.1 (16) |
+    | every 1/30 s | 14.2 (33) | 7.5 (15) | 12.2 (27) | 5.8 (13) |
+
+    *`insideDrawn` moves little (131.7 to 118.0 late untied, 80.2 to 76.5 tied): what was deep now lies in its band. The
+    settled drapes are the same to within a few vertices (hem 5.02 to 5.00 cm, stretch p99 1.290 to 1.291).*
+  - *Cost: the fit 45 ms a prepare on one thread, since put on the pool (each bone its own); the CPU island's step 4-9%
+    slower (61 capsules a vertex a substep); on the GPU (`fv_cloth_bench`, the dress on Kelly in the walk's pose, the
+    cluster solver, 24 substeps, beside the user's idle app) 4.64 to 5.11 ms a frame: 0.02 ms a substep. The settled drape
+    within 0.01 cm of hem and 0.005 of stretch p99 of the one without.*
+  - *Tests: `ClothCapsules.aFloorFittedToALimbLiesInsideItsSkinAndFollowsIt`, `.theFloorPosesWithItsBone`,
+    `.clothALimbJumpsThroughIsPushedOutByTheFloorWhereTheFacesWouldKeepItIn` (fails without the floor: the sided faces
+    keep all nine vertices a limb jumped through), `ClothJob.aJobReadsBackAsItWasWritten` (version 3).*
+  - *Left: the drawn hold between steps (`Cloth::holdLive`) holds to the faces alone, not the floor; what is deep and not
+    in a capsule (the creases under the bust, between capsules at the groin and the armpits); the capsule axis as the
+    tiebreaker that would let the faces' recovery trust more than 3 cm.*
   - *Not done of 13c: the step recorded into the renderer's frame with a budget; the flesh in the body cloth meets, and the
     drape written as the mesh's displacement on the GPU, with no readback; collision passes where the cloth meets the body
     rather than by its fastest vertex; the island's fixed substeps and carry; G2's re-baseline and G4's live-clock tests in
