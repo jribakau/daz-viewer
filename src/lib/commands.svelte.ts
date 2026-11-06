@@ -62,6 +62,7 @@ const DISPLAYS: [DisplayMode, string][] = [
   ['clay', 'Clay'],
   ['wireframe', 'Wireframe'],
   ['normals', 'Normals'],
+  ['exposure', 'False-colour exposure'],
 ]
 
 export const COMMANDS: readonly Command[] = [

@@ -144,12 +144,12 @@ export const defaultRaster: RasterOptions = {
   vignette: 0,
 }
 
-export type DisplayMode = 'shaded' | 'clay' | 'wireframe' | 'normals'
+export type DisplayMode = 'shaded' | 'clay' | 'wireframe' | 'normals' | 'exposure'
 
 export type ViewName = 'front' | 'back' | 'left' | 'right' | 'top' | 'bottom' | 'threeQuarter'
 
 export interface ViewOptions {
-  /** How the view draws surfaces: shaded, or as clay, wire or normals. */
+  /** How the view draws surfaces: shaded, or as clay, wire or normals, or the shaded image's exposure in false colour. */
   display: DisplayMode
   grid: boolean
   /** Axis gizmo in the viewport corner (UI only). */

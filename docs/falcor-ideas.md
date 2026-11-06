@@ -44,7 +44,7 @@ built.
    cloth and lash sheets, and into bodies, where a normal or detail map tilts the shading normal.
 4. **Solid bottles and glasses refract** (Moderate, *done 2026-11-06*, behind the Render tab's Solid glass). In the club, 53 of 93 refractive materials have
    DAZ's Thin Walled off, and we render all of them as flat film.
-5. **False-colour exposure view** and **A wipe against a kept frame** (Easy). Two tools for the
+5. **False-colour exposure view** (*done 2026-11-06*) and **A wipe against a kept frame** (Easy). Two tools for the
    user's own eye: what clips and where a face sits in stops, and any change side by side.
 6. **Specular motion vectors, step 0** (Easy alone). A fixed cornea hit distance for DLSS-RR, so
    every figure's catchlight stays put while the view moves.
@@ -702,7 +702,9 @@ An exported clip could be denoised with each frame carried over from the last, s
 
 Falcor comes with a set of debug views and counters: colour maps of any channel, a pixel inspector, per-pixel statistics, a shader clock, split-screen wipes, NaN maps and driver ray-tracing validation. We have few of them, and the Display menu offers only Clay and Normals beside the shaded view. The first five entries are views for the user's own eye. The rest are tools for agents' performance and crash work, and they should share one debug buffer, because the path tracer's push constant has one 8-byte slot left (248 of 256 bytes, counted in `shaders/shaderio.h`).
 
-### False-colour exposure view — Easy
+### False-colour exposure view — Easy — done 2026-11-06
+
+Done (nvpro_core2 3f8d1f7, renderer b717414): Display › Exposure, with a legend under the modes; see improvements.md's Done table. Bands from matplotlib's inferno (CC0) at nine steps, not Falcor's polynomial. Clip and crush are read from the shown image, so they follow the curve. The cd/m² legend is left for later.
 
 A Display mode that paints the frame in bands of stops around middle grey, clipped highlights and crushed shadows in colours of their own. It shows at a glance which lights blow out and where a face sits.
 

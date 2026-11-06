@@ -7,6 +7,7 @@
   import Dropdown from './ui/Dropdown.svelte'
   import Switch from './ui/Switch.svelte'
   import Icon from './ui/Icon.svelte'
+  import { EXPOSURE_BANDS, EXPOSURE_CLIPPED, EXPOSURE_CRUSHED } from '../lib/native/exposureView'
 
   const V = $derived(app.settings.view)
 
@@ -15,6 +16,11 @@
     { id: 'clay', label: 'Clay', title: 'One neutral material, to judge shape and pose' },
     { id: 'wireframe', label: 'Wire', title: 'Polygon edges' },
     { id: 'normals', label: 'Normals', title: 'Surface normals as colours' },
+    {
+      id: 'exposure',
+      label: 'Exposure',
+      title: 'The shaded image in false colour: a band for each stop of exposure around middle grey, and what the image clips or crushes in colours of their own, to read which lights blow out and where a face sits',
+    },
   ]
   const current = $derived(DISPLAY.find((d) => d.id === V.display) ?? DISPLAY[0])
 </script>
@@ -26,6 +32,13 @@
       <button class:on={V.display === d.id} aria-pressed={V.display === d.id} onclick={() => app.setView({ display: d.id })} title={d.title}>{d.label}</button>
     {/each}
   </div>
+  {#if V.display === 'exposure'}
+    <div class="legend" role="list" aria-label="Exposure bands, in stops from middle grey">
+      {#each [EXPOSURE_CRUSHED, ...EXPOSURE_BANDS, EXPOSURE_CLIPPED] as b (b.label)}
+        <span role="listitem" title={b.title}><i style:background={b.color}></i>{b.label}</span>
+      {/each}
+    </div>
+  {/if}
   <Switch label="Grid" title="Ground grid under the model (G)" checked={V.grid} onchange={(on) => app.setView({ grid: on })} />
   <Switch label="Camera and light markers" title="Cameras and lights have no mesh: they show as line markers you can click" checked={V.helpers} onchange={(on) => app.setView({ helpers: on })} />
   <Switch label="Axis gizmo" title="Axis gizmo in the corner; click an axis to look along it" checked={V.gizmo} onchange={(on) => app.setView({ gizmo: on })} />
@@ -45,6 +58,29 @@
 <style>
   .seg {
     margin-bottom: 6px;
+  }
+
+  .legend {
+    display: flex;
+    gap: 2px;
+    margin-bottom: 6px;
+    font-size: 10px;
+    color: var(--muted);
+  }
+
+  .legend span {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    flex: 1;
+    gap: 2px;
+  }
+
+  .legend i {
+    display: block;
+    width: 100%;
+    height: 10px;
+    border-radius: 2px;
   }
 
   hr {
