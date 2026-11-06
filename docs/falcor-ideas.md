@@ -227,7 +227,9 @@ On Casino Strip at night most light samples aimed at a glowing facade hit black 
 - **Difficulty:** Moderate — a texture-reading pass at build and a per-triangle lookup on the MIS path.
 - **Check:** gtests in `SceneGpuTables.*` and the shader arithmetic (weight 0 never drawn; hit pdf equals sampled pdf). The user looks at Casino Strip at night: facades and street should converge sooner and speckle less while moving. Noise at equal samples on 7TEST: offer.
 
-### Rebuild the light table when an emissive texture lands — Easy
+### Rebuild the light table when an emissive texture lands — Easy — done 2026-11-06
+
+Done (renderer f27bf88): see improvements.md's Done table.
 
 When an emissive texture lands after the light table is built, its emitter's light comes out too bright or too dark, and jumps at the next edit. This keeps both MIS sides on one weight.
 
