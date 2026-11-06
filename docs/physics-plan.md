@@ -2006,7 +2006,31 @@ below in these ways:*
 - *Tests: all unchanged in count and passing (`Dforce.*` 62, `Collider.*` 7, `RetainedFuzz` 1, the rest 1,195 and 4
   skipped, bsdf 109).*
 
-### 16. VaM Timeline clips. Moderate. Next free protocol. Any time after 4 and 6.
+*Several dressed figures, measured 2026-11-06 at the user's ask (`scripts/physics-gate/live_figures.py`; the fix renderer 0ec14f1).*
+- *Found first: two figures' cloth lost the device. Every simulation submits to the one compute queue from the pool thread
+  its frame runs on, with no lock, and Vulkan has a queue used by one thread at a time; one figure never overlaps itself,
+  so it never showed. The second figure's first settle beside the first's live steps: a GPU write to address 0, a 2.6 s
+  frame, the device lost. Settle mode was exposed too (two figures settling at once). Fixed: `submitAndWait` takes the
+  submit alone under a lock, not the wait, so a second figure's frame still queues behind the first's. Bench bits
+  unchanged.*
+- *10TEST's figure walking (the clip), copies of her in the same outfit beside her, either standing or swaying (a pose
+  over the protocol about 25 times a second: the app plays one clip at a time). Headless at 1280x720, its stream read, a
+  wide camera on all three, 6 s a window:*
+
+  | | the app | cloth steps a second, each moving figure | a step (its longest) | host update |
+  |---|---|---|---|---|
+  | 1 walking | 53.8 fps | 32 | 26 ms (49) | 4.8 ms |
+  | 1 walking, 1 standing | 53.9 | 32 | 26 (47) | 5.1 |
+  | 1 walking, 2 standing | 54.8 | 31 | 28 (54) | 5.0 |
+  | 1 walking, 1 swaying | 53.3 | 25 | 36 (134) | 7.4 |
+  | 1 walking, 2 swaying | 52.9 | 18 | 51 (147) | 8.2 |
+  | light cloth: 1 walking, 2 swaying | 50.6 | 35 | 19 (38) | 9.9 |
+  | cloth off: 1 walking, 2 swaying | 53.1 | | | 3.2 |
+
+  *A standing figure's cloth costs nothing once at rest. Moving ones share the compute queue, so each steps less often
+  (a step's GPU frame stays about 20 ms); the app's frame rate holds, since the steps are on the pool and the queue. Light
+  cloth keeps 35 steps a second on all three and costs the app thread about 2 ms a frame more (three drapes written). GPU
+  memory 2.8 to 4.2 GB, none spilled; the renderer's own GPU frame 4.5 to 7.2 ms, the same with cloth off: the scene.* Moderate. Next free protocol. Any time after 4 and 6.
 - **Reading:** the `.var` reader and Timeline's keys.
 - **Mapping control points:**
   - hip and pelvis onto the hip body;
