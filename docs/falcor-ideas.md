@@ -39,7 +39,7 @@ built.
      facade's light samples on black texels today, and 0–14% with per-triangle weights.
 2. **Pick lobes by what they carry**, together with **Sheen that takes from the base only what it
    reflects**: Easy each, Moderate as a pair. On a dark garment the Latex, Glossy and Leather looks'
-   coat gets about 5% of the reflection samples. The sheen half closes the open bug M47.
+   coat gets about 5% of the reflection samples. The sheen half closes the open bug M47. *Done 2026-11-06.*
 3. **A bounce leaves on the side its lobe says** (Easy). Bounce light stops leaking through thin
    cloth and lash sheets, and into bodies, where a normal or detail map tilts the shading normal.
 4. **Solid bottles and glasses refract** (Moderate). In the club, 53 of 93 refractive materials have
@@ -340,7 +340,9 @@ The "many cheap candidates" improvements.md asks for before light reuse returns.
 
 Falcor's material code is a standard BSDF plus some research pieces: lobe picks weighted by what each lobe returns, a fitted sheen albedo, the spherical-cap VNDF, a stochastic layered BSDF, and a viewer and an optimizer that work on BSDF slices. Two of the ideas fix things we already know are off: dark glossy surfaces waste their samples, and the sheen has an open bug, M47. The rest are references and tools that tell us whether our hand-set numbers are right. None of the gains here is measured in our renderer; the skin numbers come from the 11-02 energy audit.
 
-### Pick lobes by what they carry — Easy
+### Pick lobes by what they carry — Easy — done 2026-11-06
+
+Done (nvpro_core2 d5807ff, renderer 1f3bf05): see improvements.md's Done table. The floor is a tenth of the weight before renormalizing, so a black base is still picked about 9% as often as it weighs.
 
 Dark glossy surfaces stop wasting reflection samples on a near-black base: less boil while you move, a still that clears sooner, the same converged image.
 
@@ -355,7 +357,9 @@ Dark glossy surfaces stop wasting reflection samples on a near-black base: less 
 - **Difficulty:** Easy — a few lines in four functions; the tests catch a pdf mismatch.
 - **Check:** `BsdfLobes.SamplesFollowTheReportedPdf`, `TheMixtureSampleReportsTheEveryLobePdf` and `EveryLobeIsTheMeanOfOneRandomLobe` on a dark glossy fixture; a test that a 0.04 base picks its specular at least 40% of the time. The eye can't judge variance: offer RMSE at 4 and 16 samples on a black glossy plane under an HDR dome.
 
-### Sheen that takes from the base only what it reflects — Easy
+### Sheen that takes from the base only what it reflects — Easy — done 2026-11-06
+
+Done (nvpro_core2 d5807ff, renderer 1f3bf05), closing M47: see improvements.md's Done table. The table is 32 x 32 by square roots of roughness and N.V; a linear 16-row one was 0.03-0.15 off at low roughness.
 
 A velvet or satin sheen adds its pale rim without greying the fabric under it, and a faint sheen stops dimming the garment's colour. It closes the open bug M47.
 

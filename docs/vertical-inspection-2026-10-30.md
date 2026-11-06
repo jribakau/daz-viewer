@@ -820,14 +820,16 @@ The darkening formula counts transmission as light that leaves. Measured skin ha
 
 **Result:** Only clear transmission counts as leaving. Diffuse entry needed the factor too, since its lobe doesn't read the tint. Unit tests only; not looked at in the app.
 
-### M47. The sheen weight ignores sheen colour, so a dim sheen removes about half the base at ordinary views
+### M47. [Done] The sheen weight ignores sheen colour, so a dim sheen removes about half the base at ordinary views
 
-- Kind: bug. Status: confirmed. Effort: M. Ids: bsdf-and-hair-5
+- Kind: bug. Status: fixed 2026-11-06. Effort: M. Ids: bsdf-and-hair-5
 - Where: native/nvpro_core2/nvshaders/bsdf_functions.h.slang:494-498, :526-527 computeLobeWeights
 
 The base is reduced by a weight that depends on view and roughness only, with the colour term commented out. At NoV 0.7 and roughness 0.5 the share is 0.52 whatever the colour, while the lobe returns at most sheenColor of it. Trigger: glTF sheen assets, the Clothes tab's Sheen colour, or the Velvet look. A near-black sheen (picked by hand; the picker starts at white) leaves about 48% of the base, and at white or Velvet the cost is a too-strong rim rather than lost energy. Lower roughness takes more, the opposite of a real fuzz layer. The raster composites differently, so path tracer and raster disagree. The audit lists this as KHR-only, which the panel disproves.
 
 **Fix:** Charge the base by what the lobe returns: 1 - max(sheenColor) * E_sheen(NoV, roughness), from a small baked table, with pick probability a separate choice. Add a lower bound to the furnace test.
+
+**Result:** The base loses max(sheenColor) times the lobe's albedo, from a table baked from our own v-cavity lobe (`utils/sheen_albedo_table.py`), and the lobe is divided by it. Lobes are picked by the light they return (`bsdfLobePick`), apart from their weights. White sheen over white gives back 1 +- 0.01 at every view, and a 0.05 sheen moves the base under 5% (nvpro_core2 d5807ff, renderer 1f3bf05). Unit tests only; not looked at in the app.
 
 ### M48. [Done] Any archive with an installed package's GlobalID replaces that product, with no check that it is the same product
 
