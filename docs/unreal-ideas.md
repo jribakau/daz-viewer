@@ -371,7 +371,7 @@ sky): 0.4913 against 0.4912 before.
   sampling, gain less.
 - **Bounded VNDF sampling** (S): `MonteCarlo.ush` `ImportanceSampleVisibleGGX` / `VisibleGGXPDF` in
   place of `hvd_ggx_sample_vndf`, with the matching pdf in `brdf_ggx_smith_eval`. Variance only, mostly
-  rough metal.
+  rough metal. *Done 2026-11-07* from falcor-ideas.md (Eto and Tokuyoshi's bound on Dupuy and Benyoub's cap).
 - **Albedo-based lobe weights and Fresnel at VoH inside the GGX lobe** — done 2026-10-26 (nvshaders
   a626c02, renderer 706ceda): each microfacet is weighed by its own Fresnel (the exact dielectric's
   for the specular lobe and the clearcoat, Schlick's from the base colour for metals, which had

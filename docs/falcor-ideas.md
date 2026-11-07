@@ -84,7 +84,7 @@ Cheap, low risk, clear payoff. By theme, best first.
 
 - **Pick lobes by what they carry** (Easy): Pick a lobe by the light it returns, not by its layer weight, so dark glossy surfaces (latex, leather, polished dark floors) stop sending 95% of their reflection samples to a near-black base.
 - **Sheen that takes from the base only what it reflects** (Easy): Charge the base only what the sheen reflects, from a baked albedo table, which closes M47: the Velvet look and the Clothes tab's sheen add a rim instead of greying or dimming the fabric.
-- **Bounded VNDF sampling on the spherical-cap sampler** (Easy): Bounded VNDF built on Falcor's spherical-cap sampler: fewer rough-reflection samples lost below the horizon along silhouettes; variance only, and already on the Unreal list.
+- **Bounded VNDF sampling on the spherical-cap sampler** (Easy): Bounded VNDF built on Falcor's spherical-cap sampler: fewer rough-reflection samples lost below the horizon along silhouettes; variance only, and already on the Unreal list. *Done 2026-11-07.*
 - **A BSDF viewer on the CPU: lobe slices and a furnace ball** (Easy): An fv_parity step that draws lobe slices and furnace balls from the CPU closure, so every material change gets a before-and-after picture without a render.
 
 **Path tracer core and glass**
@@ -165,7 +165,7 @@ Bigger or less certain, worth knowing. By theme, best first.
 **Denoiser guides and post**
 
 - **Specular motion vectors, starting with the eyes' catchlights** (Moderate): Give DLSS-RR the motion of reflections: first a fixed cornea hit distance so every figure's catchlight stays put, then a specular motion target for windows and water.
-- **Guides that follow the layer that makes the colour** (Easy): Multiply the see-through guide albedo by the glass's tint and the water's absorption, then optionally keep the surface's own guides where its reflection dominates.
+- **Guides that follow the layer that makes the colour** (Easy): Multiply the see-through guide albedo by the glass's tint and the water's absorption, then optionally keep the surface's own guides where its reflection dominates. *Done 2026-11-07.*
 - **Bloom, with a star that follows the aperture blades** (Moderate, *done 2026-11-07*, View tab › Image › Bloom and Star): An energy-keeping bloom pyramid (already an open Unreal-review entry) plus a diffraction star matched to our aperture blades, off by default.
 - **OptiX's temporal denoiser across exported clips** (Hard): OptiX's temporal model across the frames of an exported clip; turntables fit badly, and the gain is unmeasured and likely small.
 
@@ -394,7 +394,9 @@ Front-lit skin would read as its colour map, as the shader intends, instead of 6
 - **Difficulty:** Moderate — a table built with renders in the loop, and a decision about the map.
 - **Check:** ask first (GPU minutes): the build, and `skin_furnace.py` asserting the refraction entry within 1–2% of A. Then a look on 10TEST and faceTest, switch on against off: does front-lit skin read as its map, or too pale?
 
-### Bounded VNDF sampling on the spherical-cap sampler — Easy
+### Bounded VNDF sampling on the spherical-cap sampler — Easy — done 2026-11-07
+
+Done as both steps at once (nvpro_core2 `hvd_ggx_sample_vndf_bounded`, `ggx_vndf_reflection_g1`), the anisotropic lobes included with the smaller alpha, which stays exact. Rougher lobes gain most and at every view, not only grazing ones: at alpha 1 none of the samples is lost where 9-41% were, the lobe's variance ×0.18-0.35; at alpha 0.3 ×0.53-0.65 (`utils/bounded_vndf.py`). Whole frames at 256 samples: the helmet -6%, the chair -8%, the others within the noise. The renderer's RENDERING_ARCHITECTURE.md, Reflection sampling.
 
 Fewer reflection samples lost below the surface at grazing views, which a figure has along every silhouette, so rough metal and leather are a little less noisy. Already on the Unreal list; Falcor adds the sampler the bound is written on.
 
@@ -663,7 +665,9 @@ With Ground = Water, DLSS-RR would move the floor and a figure's legs under the 
 - **Difficulty:** Easy — a few lines in two shader functions, no rays or buffers.
 - **Check:** gtest the helper compiled as C++, as `tests/test_thin_scatter.cpp` does: s/1.33 head-on, Falcor's matrix at 45°, thin glass unchanged. By eye: Ground = Water at 1 m, a figure in it, orbit under DLSS-RR; floor tiles and legs should hold.
 
-### Guides that follow the layer that makes the colour — Easy
+### Guides that follow the layer that makes the colour — Easy — done 2026-11-07
+
+Done, both steps (renderer `DlssGlassPsr::through`, `dlssReflectionShare`, `dlssSeeThroughAlbedo`). The surface behind clear glass comes as it comes through: each glass's base colour, a volume's and the water's absorption, and thin panes skipped inside the traversal by their base colour factor, counted only in front of the nearest hit (which also fixes the pane count's old over-count). Where the reflection's share passes 0.5 the guides keep the glass's or water's own normal, depth and motion; the roughness follows the share. Water switches at about 82 degrees from the vertical. The renderer's denoising.md, Clear glass. Not looked at under DLSS-RR.
 
 Through tinted glass, and across water or windows seen edge-on, DLSS-RR would be told what makes up the pixel: the tint, and the reflection where it outweighs what lies behind.
 
