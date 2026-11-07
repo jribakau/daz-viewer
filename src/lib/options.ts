@@ -318,6 +318,12 @@ export interface ViewOptions {
   statsFunctions: boolean
   /** The aspect ratio the view is composed for, and how the viewport shows it (lib/frame.ts). */
   frame: FrameOptions
+  /** The gizmo's handles along the world's axes, or the selected prop's own (the viewport bar's World and Local, X). */
+  space: 'world' | 'local'
+  /** The gizmo goes in whole steps of `snapSteps` from where a drag starts (Shift+X); the arrow keys nudge by its move step. */
+  snap: boolean
+  /** metres, degrees, and scale */
+  snapSteps: { move: number; rotate: number; scale: number }
 }
 
 export const defaultView: ViewOptions = {
@@ -329,7 +335,13 @@ export const defaultView: ViewOptions = {
   stats: false,
   statsFunctions: false,
   frame: { ...defaultFrame },
+  space: 'world',
+  snap: false,
+  snapSteps: { move: 0.1, rotate: 15, scale: 0.1 },
 }
+
+/** view.set's space and snap, as the view settings have them. */
+export const gizmoView = (v: ViewOptions) => ({ space: v.space, snap: v.snap ? v.snapSteps : null })
 
 export interface CameraOptions {
   /** Lens focal length in mm, with a 35 mm film gauge across the viewport's long edge. */

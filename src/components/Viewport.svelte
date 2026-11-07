@@ -12,6 +12,7 @@
   import { gizmoActive, menuItem } from '../lib/commands.svelte'
   import ViewGizmo from './ViewGizmo.svelte'
   import DisplayMenu from './DisplayMenu.svelte'
+  import GizmoOptions from './GizmoOptions.svelte'
   import Menu, { SEP, type MenuEntry } from './ui/Menu.svelte'
   import StatsOverlay from './StatsOverlay.svelte'
   import { shaderBadge } from '../lib/native/shaderWork'
@@ -499,6 +500,7 @@
               <Icon name={m.id} size={15} />
             </button>
           {/each}
+          <GizmoOptions />
         {/if}
       </div>
       {#if shaderNote}

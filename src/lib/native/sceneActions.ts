@@ -159,6 +159,28 @@ export async function toggleIsolate() {
   await native.cmd('view.set', { solo: ids }, { touch: false }).catch(fail)
 }
 
+/**
+ * The selection moved along an axis by the snap's move step (ten with Shift), as the arrow keys and
+ * Page Up and Down do: one step of the history. The axes are what each rides on's, the world's at the
+ * scene's root.
+ */
+export async function nudgeSelected(axis: 0 | 1 | 2, sign: 1 | -1, fast = false) {
+  const ids = native.selectedProps
+  if (!ids.length) return
+  const by = app.settings.view.snapSteps.move * (fast ? 10 : 1) * sign
+  const items = ids
+    .map((id) => native.prop(id))
+    .filter((p): p is PropInfo => !!p && !ids.some((other) => other !== p.id && ridesOn(native.props, p.id, other)))
+    .map((p) => {
+      // along the axis of what it rides on: the world's for anything at the scene's root
+      const t = [...p.transform.t] as [number, number, number]
+      t[axis] += by
+      return { prop: p.id, transform: { t } }
+    })
+  if (!items.length) return
+  await native.cmd('prop.setMany', { props: items, label: `Nudge ${names(ids)}` }).catch(fail)
+}
+
 /** Looks through a camera prop, or (null) goes back to the free view. */
 export async function lookThrough(camera: string | null) {
   await native.cmd('view.use', { camera }).catch(fail)

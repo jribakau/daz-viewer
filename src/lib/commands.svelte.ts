@@ -14,6 +14,7 @@ import {
   groupSelected,
   lookThrough,
   newScene,
+  nudgeSelected,
   nextCamera,
   removeSelected,
   selectAll,
@@ -65,6 +66,16 @@ const VIEWS: [ViewName, string, string][] = [
   ['bottom', 'Bottom view', 'Ctrl+7'],
 ]
 
+// the arrow keys move along X and Z, Page Up and Down along Y
+const NUDGES: [0 | 1 | 2, 1 | -1, string, string][] = [
+  [0, -1, 'ArrowLeft', 'left (−X)'],
+  [0, 1, 'ArrowRight', 'right (+X)'],
+  [2, -1, 'ArrowUp', 'back (−Z)'],
+  [2, 1, 'ArrowDown', 'forward (+Z)'],
+  [1, 1, 'PageUp', 'up (+Y)'],
+  [1, -1, 'PageDown', 'down (−Y)'],
+]
+
 const DISPLAYS: [DisplayMode, string][] = [
   ['shaded', 'Shaded'],
   ['clay', 'Clay'],
@@ -100,6 +111,12 @@ export const COMMANDS: readonly Command[] = [
   { id: 'edit.rotate', group: 'Edit', label: 'Rotate the selected prop', icon: 'rotate', keys: ['E'], keywords: 'gizmo turn', enabled: gizmoActive, run: () => setTransformMode('rotate') },
   { id: 'edit.scale', group: 'Edit', label: 'Scale the selected prop', icon: 'scale', keys: ['S'], keywords: 'gizmo size', enabled: gizmoActive, run: () => setTransformMode('scale') },
   { id: 'edit.drop', group: 'Edit', label: 'Drop the selected prop to the ground', icon: 'drop', keys: ['End'], keywords: 'floor rest place snap down land', enabled: selected, run: dropSelected },
+  { id: 'edit.space', group: 'Edit', label: "Gizmo along the world's axes or the prop's own", keys: ['X'], keywords: 'local world space axes orientation', run: () => app.setView({ space: app.settings.view.space === 'local' ? 'world' : 'local' }) },
+  { id: 'edit.snap', group: 'Edit', label: 'Snap the gizmo on or off', icon: 'magnet', keys: ['Shift+X'], keywords: 'grid steps increment', run: () => app.setView({ snap: !app.settings.view.snap }) },
+  ...NUDGES.flatMap(([axis, sign, key, label]): Command[] => [
+    { id: `edit.nudge.${key}`, group: 'Edit', label: `Nudge the selection ${label}`, keys: [key], keywords: 'move arrow step snap', enabled: gizmoActive, run: () => nudgeSelected(axis, sign) },
+    { id: `edit.nudge.${key}.far`, group: 'Edit', label: `Nudge the selection ${label}, ten steps`, keys: [`Shift+${key}`], keywords: 'move arrow step snap', enabled: gizmoActive, run: () => nudgeSelected(axis, sign, true) },
+  ]),
 
   // ---- Add
   { id: 'add.camera', group: 'Add', label: 'Camera from view', icon: 'camera', keywords: 'add shot', enabled: hasRenderer, run: addCamera },
@@ -205,8 +222,10 @@ export function handleKey(e: KeyboardEvent) {
   e.preventDefault()
   // a key held down runs its command once: R held would flip the renderer back and forth. Undo and
   // redo step on while held, as everywhere.
-  if (e.repeat && !REPEATS.has(hit.c.id)) return
+  if (e.repeat && !repeats(hit.c.id)) return
   runCommand(hit.c)
 }
 
 const REPEATS = new Set(['edit.undo', 'edit.redo'])
+// a nudge steps on while its key is held, as undo does
+const repeats = (id: string) => REPEATS.has(id) || id.startsWith('edit.nudge.')

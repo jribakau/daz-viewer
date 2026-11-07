@@ -54,6 +54,8 @@ export const ICONS = {
   vehicle: [{ d: 'M5 16.5H3v-3.3L5.2 9a1 1 0 0 1 .9-.5h8.6a1 1 0 0 1 .7.3l3.6 3.7 1.3.4a1 1 0 0 1 .7 1v2.6h-2M9 16.5h6M4.4 12.5H19' }, { c: [7, 16.5, 2] }, { c: [17, 16.5, 2] }],
   set: [{ d: 'M3 11 12 4l9 7' }, { d: 'M5 9.5V20h14V9.5' }, { d: 'M10 20v-5h4v5' }],
   prop: [{ d: 'M7 3v18M7 13h10v8' }],
+  // a horseshoe magnet: the gizmo snaps
+  magnet: [{ d: 'M6 4v8a6 6 0 0 0 12 0V4' }, { d: 'M6 4h4v8a2 2 0 0 0 4 0V4h4' }, { d: 'M6 8h4M14 8h4' }],
   // a target: only what is aimed at shows (Isolate); an arrow down onto a line (Drop to the ground)
   isolate: [{ c: [12, 12, 3] }, { d: 'M12 3v4M12 17v4M3 12h4M17 12h4' }],
   drop: [{ d: 'M12 3v11' }, { d: 'm7.5 9.5 4.5 4.5 4.5-4.5' }, { d: 'M4 20h16' }],

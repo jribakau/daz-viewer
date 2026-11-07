@@ -2,7 +2,7 @@
 // what the panels edit and show, and is the single place UI components read from and call into.
 
 import { defaultSettings, type Settings, type CompactSummary, type InstallSummary, setSettings } from '../ipc'
-import { defaultLighting, defaultRaster, type LightingState, type RasterOptions, type ViewOptions, type CameraOptions } from '../options'
+import { gizmoView, defaultLighting, defaultRaster, type LightingState, type RasterOptions, type ViewOptions, type CameraOptions } from '../options'
 import type { LibraryScope } from './library.svelte'
 import { native } from './native.svelte'
 import { savedLighting, type TopicValues } from '../native/lighting'
@@ -214,6 +214,8 @@ class AppState {
     // what a click does changes nothing on screen: it leaves a settled still refining; while the pixel
     // readout is on, a click reads out and selects nothing
     if (v.select !== was.select) void native.cmd('view.set', { select: v.select && !readout.on }, { touch: false }).catch((e) => console.warn('[view]', e))
+    // the gizmo's axes and snapping change nothing on screen
+    if (JSON.stringify(gizmoView(v)) !== JSON.stringify(gizmoView(was))) void native.cmd('view.set', gizmoView(v), { touch: false }).catch((e) => console.warn('[view]', e))
   }
 
   /** The lens of the view in use: the camera prop's the viewport looks through, else the free view's. */

@@ -21,7 +21,7 @@ import { RtxQuality, type RtxPhase } from '../native/rtx'
 import { watchShaderWork, type ShaderWork } from '../native/shaderWork'
 import { editsScene, eventEditsScene } from '../native/edits'
 import { withGesture } from '../native/gesture'
-import type { ImageLook } from '../options'
+import { gizmoView, type ImageLook } from '../options'
 
 /** The topics of what a body wears and what moves by itself: of the body the panels are for, not the figure. */
 const BODY_TOPICS: readonly string[] = ['wardrobe/', 'dforce/', 'contact/', 'physics/', 'secondary/', 'soft/']
@@ -437,7 +437,7 @@ class NativeClient {
     const c = app.settings.camera
     // a renderer just started reads no pixel: the readout's card waits for the next click
     readout.point = null
-    await this.cmd('view.set', { display: v.display, grid: v.grid, helpers: v.helpers, select: v.select && !readout.on, transform: app.transformMode })
+    await this.cmd('view.set', { display: v.display, grid: v.grid, helpers: v.helpers, select: v.select && !readout.on, transform: app.transformMode, ...gizmoView(v) })
     // the free view's lens: through a camera, camera.set would give it to the camera
     if (!this.viewCamera)
       await this.cmd('camera.set', { focalLength: c.focalLength, dof: c.dof, fStop: c.fStop, focusMode: c.focusMode, focusDistance: c.focusDistance, blades: c.blades, bladeRotation: c.bladeRotation })

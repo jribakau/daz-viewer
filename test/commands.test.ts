@@ -22,6 +22,7 @@ vi.mock('../src/lib/native/sceneActions', () => ({
   selectAll: mark('selectAll'),
   toggleHidden: mark('hide'),
   groupSelected: mark('group'),
+  nudgeSelected: (axis: number, sign: number, fast?: boolean) => void ran.push(`nudge ${axis} ${sign}${fast ? ' far' : ''}`),
   ungroupSelected: mark('ungroup'),
   duplicateSelected: mark('duplicate'),
   lookThrough: mark('lookThrough'),
@@ -86,6 +87,14 @@ describe('the command registry', () => {
     key('End')
     key('i')
     expect(ran).toEqual(['drop', 'isolate'])
+  })
+
+  it('nudges along X and Z with the arrows, Y with Page Up and Down, ten steps with Shift, and steps on while held', () => {
+    ran.length = 0
+    key('ArrowRight')
+    key('ArrowUp', { shift: true })
+    key('PageDown', { repeat: true })
+    expect(ran).toEqual(['nudge 0 1', 'nudge 2 -1 far', 'nudge 1 -1'])
   })
 
   it('selects all on Ctrl+A, hides on H and groups on Ctrl+G', () => {
