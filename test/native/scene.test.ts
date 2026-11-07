@@ -253,9 +253,18 @@ describe('openScene', () => {
 
   it("opens a file from before the camera's settings simple and neutral, a newer one as it says", async () => {
     await applyNativeScene({ version: 2, props: [], raster: { toneMap: 'aces', exposure: 0.65 } } as unknown as SceneFile)
-    expect(fake.app.setRaster).toHaveBeenLastCalledWith({ exposureMode: 'simple', whiteBalance: 6500, tint: 0, contrast: 1, saturation: 1, vignette: 0, groundWater: 0, groundRipples: 0.25, groundDepth: 0.5, groundWaves: 0.4, toneMap: 'aces', exposure: 0.65 })
+    expect(fake.app.setRaster).toHaveBeenLastCalledWith({ exposureMode: 'simple', whiteBalance: 6500, tint: 0, contrast: 1, saturation: 1, vignette: 0, groundWater: 0, groundRipples: 0.25, groundDepth: 0.5, groundWaves: 0.4, look: null, lookStrength: 1, toneMap: 'aces', exposure: 0.65 })
     await applyNativeScene({ version: 2, props: [], raster: { whiteBalance: 4000, vignette: 0.2 } } as unknown as SceneFile)
-    expect(fake.app.setRaster).toHaveBeenLastCalledWith({ exposureMode: 'simple', whiteBalance: 4000, tint: 0, contrast: 1, saturation: 1, vignette: 0.2, groundWater: 0, groundRipples: 0.25, groundDepth: 0.5, groundWaves: 0.4 })
+    expect(fake.app.setRaster).toHaveBeenLastCalledWith({ exposureMode: 'simple', whiteBalance: 4000, tint: 0, contrast: 1, saturation: 1, vignette: 0.2, groundWater: 0, groundRipples: 0.25, groundDepth: 0.5, groundWaves: 0.4, look: null, lookStrength: 1 })
+  })
+
+  it('opens a file from before looks with none, and a newer one with its look as the renderer takes it', async () => {
+    await applyNativeScene({ version: 2, props: [], raster: { look: { id: 'mine-1', name: 'Mine', contrast: 7, grain: 0.3 }, lookStrength: 0.4 } } as unknown as SceneFile)
+    const R = fake.app.setRaster.mock.lastCall![0]
+    expect(R.look).toMatchObject({ id: 'mine-1', name: 'Mine', contrast: 2, grain: 0.3, lift: [0, 0, 0] })
+    expect(R.lookStrength).toBe(0.4)
+    await applyNativeScene({ version: 2, props: [], raster: { look: 'noir' } } as unknown as SceneFile)
+    expect(fake.app.setRaster.mock.lastCall![0].look).toBeNull()
   })
 
   it('opens a file from before water on the ground dry, a newer one as wet as it was', async () => {

@@ -20,6 +20,7 @@ import { RtxQuality, type RtxPhase } from '../native/rtx'
 import { watchShaderWork, type ShaderWork } from '../native/shaderWork'
 import { editsScene, eventEditsScene } from '../native/edits'
 import { withGesture } from '../native/gesture'
+import type { ImageLook } from '../options'
 
 interface NativeStatus {
   exe: string | null
@@ -110,6 +111,8 @@ class NativeClient {
   private lightingDirty = false
   /** A `lighting.set` is queued or on its way; the topic isn't copied back meanwhile, so a slider doesn't jump back to a value it just left. */
   private lightingSending = false
+  /** Of the changes since the last `lighting.set`, one that changes the path trace: the set touches the RTX view (a grade alone leaves a still refining). */
+  private lightingTouches = false
   private flushing: Promise<void> | null = null
   /** A start in progress, which a second start or a stop waits for. */
   private startJob: Promise<void> | null = null
@@ -328,7 +331,7 @@ class NativeClient {
       app.notify(`Renderer: ${e}`, 'error')
       // running but not set up: the app's lighting still goes over the renderer's before any comes back
       if (this.base) {
-        this.lightingDirty = true
+        this.lightingDirty = this.lightingTouches = true
         void this.flushLighting()
       } else this.lightingSending = false
     } finally {
@@ -402,14 +405,18 @@ class NativeClient {
     // the free view's lens: through a camera, camera.set would give it to the camera
     if (!this.viewCamera)
       await this.cmd('camera.set', { focalLength: c.focalLength, dof: c.dof, fStop: c.fStop, focusMode: c.focusMode, focusDistance: c.focusDistance, blades: c.blades, bladeRotation: c.bladeRotation })
-    this.lightingDirty = true
+    this.lightingDirty = this.lightingTouches = true
     await this.flushLighting()
   }
 
-  /** Sends the Light tab's state (and the ground and tone options); changes within a frame go as one patch. */
-  sendLighting() {
+  /**
+   * Sends the Light tab's state (and the ground and tone options); changes within a frame go as one
+   * patch. `touch: false` for a change only the tone mapper takes (a grade), which leaves a still refining.
+   */
+  sendLighting(opts?: { touch?: boolean }) {
     if (!this.base) return
     this.lightingDirty = true
+    if (opts?.touch !== false) this.lightingTouches = true
     if (this.lightingSending) return
     this.lightingSending = true
     requestAnimationFrame(() => void this.flushLighting())
@@ -435,12 +442,24 @@ class NativeClient {
     this.lightingSending = true
     while (this.lightingDirty && this.base) {
       this.lightingDirty = false
+      const touch = this.lightingTouches
+      this.lightingTouches = false
       try {
-        await this.cmd('lighting.set', lightingPatch(app.lighting, app.raster, app.settings.hdri, app.lens.fStop) as Record<string, unknown>)
+        await this.cmd('lighting.set', lightingPatch(app.lighting, app.raster, app.settings.hdri, app.lens.fStop) as Record<string, unknown>, { touch })
       } catch (e) {
         app.notify(`Lighting: ${(e as Error).message ?? e}`, 'warn')
       }
     }
+  }
+
+  /**
+   * Shows a look in place of the one on, at `strength`, while the pointer is on its chip (`null`, none);
+   * no look ends it. Not a step of the history, and a still keeps refining under it. Any lighting change
+   * the panels send ends it too.
+   */
+  previewLook(look?: { look: ImageLook | null; strength: number }) {
+    if (!this.base) return
+    void this.cmd('lighting.preview', look ? { look: look.look, strength: look.strength } : {}, { touch: false }).catch((e) => console.warn('[look]', e))
   }
 
   /** The renderer's lighting into the panels: what presets, clamping and failed loads changed. */

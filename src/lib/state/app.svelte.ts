@@ -25,7 +25,16 @@ const LIGHTING_RASTER: (keyof RasterOptions)[] = [
   'contrast',
   'saturation',
   'vignette',
+  'look',
+  'lookStrength',
 ]
+
+/**
+ * Of those, the ones only the tone mapper takes, after the path trace: a change to them alone leaves a
+ * still refining (the renderer keeps it, fv_lighting.hpp stillFireflyClamp) and shows on it in a
+ * frame, so a look's chip can preview it as the pointer passes.
+ */
+const GRADE_RASTER = new Set<keyof RasterOptions>(['toneMap', 'whiteBalance', 'tint', 'contrast', 'saturation', 'vignette', 'look', 'lookStrength'])
 
 export type Tab = 'scene' | 'material' | 'clothes' | 'morphs' | 'pose' | 'physics' | 'animation' | 'lighting' | 'view' | 'render'
 
@@ -154,7 +163,8 @@ class AppState {
 
   setRaster(patch: Partial<RasterOptions>) {
     Object.assign(this.raster, patch)
-    if (LIGHTING_RASTER.some((k) => k in patch)) native.sendLighting()
+    const keys = Object.keys(patch) as (keyof RasterOptions)[]
+    if (keys.some((k) => LIGHTING_RASTER.includes(k))) native.sendLighting({ touch: !keys.every((k) => GRADE_RASTER.has(k)) })
     this.saveLighting()
   }
 

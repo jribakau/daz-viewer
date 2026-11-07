@@ -1,6 +1,7 @@
 // What the panels set and the settings file keeps: the Light tab, the ground and the camera's
 // exposure and tone, the viewport's display and the Camera tab's lens. The renderer takes them through `lighting.set`,
 // `view.set` and `camera.set` (native/lighting.ts, state/native.svelte.ts).
+import type { Rgb } from './color'
 import { defaultFrame, type FrameOptions } from './frame'
 
 
@@ -170,6 +171,80 @@ export interface RasterOptions {
   saturation: number
   /** How much the corners darken: 0 none, 0.5 to black. */
   vignette: number
+  /** A look over those sliders (View › Look); null none. Kept whole, so a scene keeps it without the settings' saved looks. */
+  look: ImageLook | null
+  /** How much of the look: 0 to 1. */
+  lookStrength: number
+}
+
+/**
+ * A look: a grade over the Image sliders, which it moves rather than replaces, at the raster's
+ * `lookStrength` of it. Every value is the identity at its default (identityLook); the renderer
+ * puts it together with the sliders (fv_lighting.cpp grade) and grades in that order after the
+ * tone curve: contrast, saturation, black and white, vibrance, shadows/midtones/highlights, lift,
+ * gamma and gain, split toning, posterising, vignette, grain. On sRGB values, as a colourist's tools.
+ */
+export interface ImageLook {
+  id: string
+  name: string
+  /** Mireds the white balance moves the picture warmer (below 0 cooler): 20 is a warm filter. */
+  warmth: number
+  /** Added to the tint: Δuv, ±0.03. */
+  tint: number
+  /** Multiplying the sliders'. */
+  contrast: number
+  saturation: number
+  /** Saturates what is muted more than what is already strong: -1 to 1. */
+  vibrance: number
+  /** Added to the slider's. */
+  vignette: number
+  /** Brighten (above 0) or darken the shadows, midtones and highlights: -1 to 1. */
+  shadows: number
+  midtones: number
+  highlights: number
+  /** A channel each: added to the shadows (fading out at white), -0.5 to 0.5. */
+  lift: Rgb
+  /** Above 1 lighter midtones: 0.2 to 5. */
+  gamma: Rgb
+  /** Scaling everything, white most: 0 to 2. */
+  gain: Rgb
+  /** Split toning: the shadows' and the highlights' multipliers, 0 to 2, and where they meet (-0.5 to 0.5). */
+  shadowTint: Rgb
+  highlightTint: Rgb
+  splitBalance: number
+  /** 0 colour to 1 black and white, through `monoMix`: the weights of linear R, G, B, a colour filter's. */
+  mono: number
+  monoMix: Rgb
+  /** Levels a channel (under 2 none), and how much of the posterised image. */
+  posterize: number
+  posterizeMix: number
+  /** Film grain: 0 none to 1 heavy. */
+  grain: number
+}
+
+export const identityLook: ImageLook = {
+  id: '',
+  name: '',
+  warmth: 0,
+  tint: 0,
+  contrast: 1,
+  saturation: 1,
+  vibrance: 0,
+  vignette: 0,
+  shadows: 0,
+  midtones: 0,
+  highlights: 0,
+  lift: [0, 0, 0],
+  gamma: [1, 1, 1],
+  gain: [1, 1, 1],
+  shadowTint: [1, 1, 1],
+  highlightTint: [1, 1, 1],
+  splitBalance: 0,
+  mono: 0,
+  monoMix: [0.2126, 0.7152, 0.0722],
+  posterize: 0,
+  posterizeMix: 1,
+  grain: 0,
 }
 
 export const defaultRaster: RasterOptions = {
@@ -190,6 +265,8 @@ export const defaultRaster: RasterOptions = {
   contrast: 1,
   saturation: 1,
   vignette: 0,
+  look: null,
+  lookStrength: 1,
 }
 
 export type DisplayMode = 'shaded' | 'clay' | 'wireframe' | 'normals' | 'exposure'

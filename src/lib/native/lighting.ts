@@ -2,7 +2,8 @@
 // its `lighting` topic back into them (native/vk_gltf_renderer/src/fv_lighting.hpp). Units are the
 // panel's: the renderer converts.
 
-import { defaultCamera, type CloudType, type EnvSource, type LightingState, type BackgroundMode, type RasterOptions, type ToneMap } from '../options'
+import { defaultCamera, type CloudType, type EnvSource, type ImageLook, type LightingState, type BackgroundMode, type RasterOptions, type ToneMap } from '../options'
+import { readLook, sameLook } from '../imageLooks'
 import { skyShare, sunExposure } from '../sunPath'
 import { cameraExposure, shutterFor, shutterLimit } from '../camera'
 
@@ -47,6 +48,12 @@ export interface LightingTopic {
     skyShare?: number
     /** Read-only: the light the clouds leave the figure, against a clear sky's (1 clear). */
     cloudLight?: number
+    /**
+     * Protocol 39: a look over the sliders above, and how much of it. A topic's merge patch drops
+     * the look when it goes to none: with `lookStrength` there, a look that isn't is none.
+     */
+    look?: ImageLook | null
+    lookStrength?: number
   }
 }
 
@@ -161,6 +168,8 @@ export function lightingPatch(L: LightingState, R: RasterOptions, hdri: string |
       vignette: R.vignette,
       followClouds: followsClouds(L, R),
       skyShare: skyShare(L),
+      look: R.look,
+      lookStrength: R.lookStrength,
     },
   }
 }
@@ -255,6 +264,11 @@ export function fromTopic(topic: unknown, now?: { lighting: LightingState; raste
       contrast: tonemap.contrast,
       saturation: tonemap.saturation,
       vignette: tonemap.vignette,
+      // a renderer from before protocol 39 has no looks: undefined leaves the panel's. The panel's own
+      // object while it grades alike, so a sync doesn't replace it
+      ...(tonemap.lookStrength !== undefined
+        ? { look: sameLook(now?.raster.look, tonemap.look) ? (now?.raster.look ?? null) : readLook(tonemap.look), lookStrength: tonemap.lookStrength }
+        : {}),
     },
     hdri: env.source === 'hdr' ? env.path : env.source === 'studio' ? null : undefined,
     loading: !!env.loading,
@@ -294,6 +308,8 @@ export function savedLighting(L: LightingState, R: RasterOptions): SavedLighting
       contrast: R.contrast,
       saturation: R.saturation,
       vignette: R.vignette,
+      look: R.look,
+      lookStrength: R.lookStrength,
     },
   }
 }

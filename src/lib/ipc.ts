@@ -2,7 +2,8 @@
 // the webview can fetch (thumbnails, scene files).
 
 import { Channel, invoke, isTauri } from '@tauri-apps/api/core'
-import { defaultView, defaultCamera, defaultLighting, lookOf, cloudsFromBefore, type ViewOptions, type CameraOptions, type SavedLightPreset } from './options'
+import { defaultView, defaultCamera, defaultLighting, lookOf, cloudsFromBefore, type ImageLook, type ViewOptions, type CameraOptions, type SavedLightPreset } from './options'
+import { readLook } from './imageLooks'
 import type { SavedLighting } from './native/lighting'
 import { RECENT_MORPHS } from './morphList'
 
@@ -91,6 +92,8 @@ export interface Settings {
   folded: string[]
   /** Lighting set-ups saved from the Light tab's presets, in the order saved. */
   lightPresets: SavedLightPreset[]
+  /** Looks saved from View › Look, in the order saved. */
+  looks: ImageLook[]
 }
 
 export const SETTINGS_VERSION = 8
@@ -150,6 +153,7 @@ export const defaultSettings: Settings = {
   sidebarTab: 'scene',
   folded: [],
   lightPresets: [],
+  looks: [],
 }
 
 /** The old DLSS input sizes (minimum, optimal, full) as the DLSS modes NGX sizes the same: Performance, Quality, DLAA. */
@@ -211,6 +215,7 @@ export function withDefaults(stored: Partial<Settings>): Settings {
     morphFavorites: Array.isArray(stored.morphFavorites) ? [...new Set(stored.morphFavorites.filter((n) => typeof n === 'string'))] : [],
     morphRecent: Array.isArray(stored.morphRecent) ? [...new Set(stored.morphRecent.filter((n) => typeof n === 'string'))].slice(0, RECENT_MORPHS) : [],
     lightPresets: storedPresets(stored.lightPresets),
+    looks: Array.isArray(stored.looks) ? stored.looks.map(readLook).filter((l): l is ImageLook => l !== null && !!l.name.trim()) : [],
   }
 }
 
@@ -227,7 +232,12 @@ function storedPresets(stored: unknown): SavedLightPreset[] {
  * own (`exposure`, which the lighting's raster exposure has replaced): it moves in there.
  */
 function storedLighting(stored: Partial<Settings>): SavedLighting | null {
-  if (stored.lighting && typeof stored.lighting === 'object') return { light: cloudsFromBefore({ ...stored.lighting.light }), raster: { ...stored.lighting.raster } }
+  if (stored.lighting && typeof stored.lighting === 'object') {
+    const raster = { ...stored.lighting.raster }
+    // a look as the renderer takes it, or none: a bad one would have it refuse the whole lighting
+    if ('look' in raster) raster.look = readLook(raster.look)
+    return { light: cloudsFromBefore({ ...stored.lighting.light }), raster }
+  }
   const exposure = (stored as { exposure?: unknown }).exposure
   return typeof exposure === 'number' && Number.isFinite(exposure) && exposure !== 1 ? { light: {}, raster: { exposure } } : null
 }

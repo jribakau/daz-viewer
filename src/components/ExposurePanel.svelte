@@ -9,6 +9,7 @@
   import Section from './ui/Section.svelte'
   import SelectField from './ui/SelectField.svelte'
   import Switch from './ui/Switch.svelte'
+  import LookSection from './LookSection.svelte'
   import { defaultRaster as R, type ExposureMode } from '../lib/options'
   import { cameraReading, cloudLightOf, followsClouds } from '../lib/native/lighting'
   import { CD_PER_UNIT, ISOS, SHUTTERS, ev100, nearestStop, parseShutter, shutterFor, shutterLabel } from '../lib/camera'
@@ -181,10 +182,12 @@
   {/if}
 </Section>
 
+<LookSection />
+
 <Section title="Image" id="view.image">
   {#snippet actions()}
     {#if !neutral}
-      <button class="ghost" onclick={() => app.setRaster({ whiteBalance: R.whiteBalance, tint: R.tint, contrast: R.contrast, saturation: R.saturation, vignette: R.vignette })} title="White balance, tint, contrast, saturation and vignette back to neutral; the tone curve stays">Neutral</button>
+      <button class="ghost" onclick={() => app.setRaster({ whiteBalance: R.whiteBalance, tint: R.tint, contrast: R.contrast, saturation: R.saturation, vignette: R.vignette })} title="White balance, tint, contrast, saturation and vignette back to neutral; the tone curve and the look stay">Neutral</button>
     {/if}
   {/snippet}
   <SelectField label="Tone curve" title="How the light's range is fitted to the screen's: ACES and AgX roll highlights off like film, Neutral keeps colours truest" value={app.raster.toneMap} options={TONE_MAPS} onchange={(v) => app.setRaster({ toneMap: v as typeof app.raster.toneMap })} />
