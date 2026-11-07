@@ -71,6 +71,20 @@ DAZ object is, kept in the scene file. Opening a figure or model adds it to the 
   a camera on the head for the figure's view. **Add** places a camera where the view is, a point, spot or directional
   light, or an empty group to drag props onto. **Duplicate** (Ctrl+D) and **Remove** (Delete) act on the
   selection; removing a DAZ object asks first, since undo loads it again.
+- **Several at once**: Ctrl+click (in the list or the viewport) adds a prop to the selection or takes it
+  out, Shift+click in the list takes the rows between, Ctrl+A takes all. The gizmo then moves them
+  together about their bottom middle, and Delete, H (hide), Drop and Isolate act on all of them, each as
+  one step of undo. A right-click on a row opens Frame, Isolate, Hide, Drop, Duplicate, Group, Ungroup,
+  Rename, Remove and Treat as. The chips above the list show one kind; the box finds props by name.
+- **Placing**: **Drop** (End) rests the selection on what is under it, or on the ground, up out of what it
+  is sunk in too: a chair on the floor, a figure on the chair. Shift+drag in the viewport slides it over
+  the scene, its bottom on whatever the pointer meets. The arrow keys nudge it along X and Z, Page Up and
+  Down along Y. Beside Move, Rotate and Scale, **World**/**Local** (X) turns the gizmo with the prop, and
+  the magnet (Shift+X) snaps a drag to whole steps from where it started. **Isolate** (I) shows only the
+  selection; **Aim at** turns a spot, a directional light or a camera to a prop; **Group** (Ctrl+G) puts
+  the selection on an empty carrier, **Ungroup** (Ctrl+Shift+G) lets it go.
+- **Inside a prop**: the **Nodes** list's eye hides a part of a set, a car or a model (a wall, a roof),
+  and the selected part has its own Position, Rotation and Scale and Put back. The scene file keeps them.
 - **The view**: drag to orbit the point of interest, middle-drag (or Ctrl+drag) to pan, the wheel to
   dolly toward it (Shift+wheel toward the pointer). Double-click a surface to turn the view to it, the
   point it then orbits; double-click empty space to frame the whole scene. Hold the right button to

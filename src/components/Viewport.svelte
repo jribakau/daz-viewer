@@ -13,6 +13,7 @@
   import ViewGizmo from './ViewGizmo.svelte'
   import DisplayMenu from './DisplayMenu.svelte'
   import GizmoOptions from './GizmoOptions.svelte'
+  import { frameBatch } from '../lib/frameBatch'
   import Menu, { SEP, type MenuEntry } from './ui/Menu.svelte'
   import StatsOverlay from './StatsOverlay.svelte'
   import { shaderBadge } from '../lib/native/shaderWork'
@@ -335,20 +336,47 @@
     sendFly()
   }
 
+  // Shift+drag with something selected places it where the pointer meets the scene (prop.place): its
+  // bottom middle on the surface under the pointer, else on the ground. The drag is the app's, not the
+  // renderer's camera, and one step of the history; a frame's moves go as one
+  let placing: { id: string } | null = null
+  const place = frameBatch<{ x: number; y: number; w: number; h: number; end: boolean }>((latest) => {
+    const p = latest.get('at')
+    if (!p || !placing) return
+    const id = placing.id
+    if (p.end) placing = null
+    return native.cmd('prop.place', { props: native.selectedProps, x: p.x, y: p.y, w: p.w, h: p.h, gesture: { id, end: p.end } }).catch((e) => app.notify(String((e as Error).message ?? e), 'error'))
+  })
+  const placeAt = (e: PointerEvent, end = false) => {
+    const a = at(e)
+    place.push('at', { x: a.x, y: a.y, w: a.w, h: a.h, end })
+  }
+
   // where the left button went down: released within a few pixels of it, a click, which the pixel
   // readout reads out (the renderer then selects nothing: view.set select)
   let pressedAt: { x: number; y: number } | null = null
   function down(e: PointerEvent) {
     el!.setPointerCapture(e.pointerId)
+    if (e.button === 0 && e.shiftKey && native.selectedProps.length && moving && !readout.on) {
+      placing = { id: `place:${Date.now()}` }
+      placeAt(e)
+      return
+    }
     pressedAt = e.button === 0 ? { x: e.clientX, y: e.clientY } : null
     syncButtons(e)
   }
   function move(e: PointerEvent) {
+    if (placing) return placeAt(e)
     const held = heldBy(e)
     if (held !== buttonsDown) syncButtons(e)
     if (held) native.sendInput({ t: 'move', ...at(e) })
   }
   function up(e: PointerEvent) {
+    if (placing) {
+      placeAt(e, true)
+      place.flush()
+      return
+    }
     syncButtons(e)
     const press = pressedAt
     pressedAt = null
