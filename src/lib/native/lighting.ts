@@ -27,8 +27,8 @@ export interface LightingTopic {
   sun: { enabled: boolean; intensity: number; azimuth: number; elevation: number; color: string; softness: number }
   /** The physical sky's clouds (protocol 31; the low kind, 32; the mid and high tiers, 34): absent from an older renderer's topic. */
   clouds?: { coverage: number; thickness: number; seed: number; type?: CloudType; mid?: number; high?: number }
-  /** Haze in the air (protocol 36): absent from an older renderer's topic. */
-  haze?: { enabled: boolean; visibility: number; glow: number }
+  /** Haze in the air (protocol 36; uneven, 38): absent from an older renderer's topic. */
+  haze?: { enabled: boolean; visibility: number; glow: number; height?: number; patches?: number }
   ground: { mode: RasterOptions['ground']; height: 'auto' | number; color: string; roughness: number; darkness: number; fade: number; water: number; ripples: number; depth: number; waves: number }
   tonemap: {
     method: ToneMap
@@ -62,6 +62,16 @@ export const HAZE_NEAREST = 5
 export const HAZE_FARTHEST = 2000
 /** A visibility as the slider shows and sets it, to two figures: 7.3, 45, 120, 1500. */
 export const visibilityText = (metres: number) => String(Number(metres.toPrecision(2)))
+/**
+ * The haze's height slider, on a log track: a stage's low fog to a valley's mist, and past its end
+ * even through the height (0). heightTrack maps a height to the track and trackHeight back.
+ */
+export const HAZE_LOWEST = 0.2
+export const HAZE_HIGHEST = 50
+export const HAZE_EVEN_TRACK = Math.log10(HAZE_HIGHEST) + 0.15
+export const heightTrack = (metres: number) => (metres > 0 ? Math.log10(Math.min(Math.max(metres, HAZE_LOWEST), HAZE_HIGHEST)) : HAZE_EVEN_TRACK)
+export const trackHeight = (v: number) => (v > Math.log10(HAZE_HIGHEST) + 0.075 ? 0 : Number(visibilityText(10 ** Math.min(v, Math.log10(HAZE_HIGHEST)))))
+export const heightText = (metres: number) => (metres > 0 ? `${visibilityText(metres)} m` : 'Even')
 
 /** The light's width in degrees, as the figure sees it, for a softness. */
 export const sunWidth = (softness: number) => 0.15 * softness
@@ -139,7 +149,7 @@ export function lightingPatch(L: LightingState, R: RasterOptions, hdri: string |
       mid: L.cloudMidCoverage,
       high: L.cloudHighCoverage,
     },
-    haze: { enabled: L.hazeEnabled, visibility: L.hazeVisibility, glow: L.hazeGlow },
+    haze: { enabled: L.hazeEnabled, visibility: L.hazeVisibility, glow: L.hazeGlow, height: L.hazeHeight, patches: L.hazePatches },
     ground: { mode: R.ground, water: R.groundWater, ripples: R.groundRipples, depth: R.groundDepth, waves: R.groundWaves },
     tonemap: {
       method: R.toneMap,
@@ -226,7 +236,9 @@ export function fromTopic(topic: unknown, now?: { lighting: LightingState; raste
             cloudHighCoverage: clouds.high ?? 0,
           }
         : {}),
-      ...(haze ? { hazeEnabled: haze.enabled, hazeVisibility: haze.visibility, hazeGlow: haze.glow } : {}),
+      ...(haze
+        ? { hazeEnabled: haze.enabled, hazeVisibility: haze.visibility, hazeGlow: haze.glow, hazeHeight: haze.height ?? 0, hazePatches: haze.patches ?? 0 }
+        : {}),
     },
     raster: {
       ground: ground.mode,

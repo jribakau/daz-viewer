@@ -194,7 +194,7 @@ Bigger or less certain, worth knowing. By theme, best first.
 **Haze, volumes, displacement and strands**
 
 - **Haze in the air, lit by the scene's own lights** (Moderate): A thin haze lit by every light in the scene, computed by one estimator at the end of each camera path: beams and halos in the club and casino scenes, off by default.
-- **Uneven haze: thicker near the floor, in drifting patches** (Moderate): A haze density that falls off with height and carries noise, traced by ratio tracking against one majorant, so beams read as volume rather than a grey veil.
+- **Uneven haze: thicker near the floor, in drifting patches** (Moderate, *done 2026-11-07*, the Light tab's Haze › Height and Patches): A haze density that falls off with height and carries noise, so beams read as volume rather than a grey veil.
 - **Hair memory rung: strand segments in one piece** (Moderate): A memory rung that draws strand segments in one piece instead of two: a quarter to a half of a hair's triangles back, every strand and its centre line kept, at a measured trace cost.
 - **The air as its own medium, so haze reaches every bounce** (Hard): A scene-wide air medium kept beside the walk's medium, so haze scatters on every bounce and shows in mirrors and through glass; build it only if the camera-segment haze leaves the still visibly lacking.
 - **Displacement as real geometry** (Hard): Displace refined vertices by the map at the item's subdivision, the way Iray does, and keep Falcor's shell tracer for detail finer than the mesh; near nothing in the test scenes.
@@ -1276,7 +1276,9 @@ DAZ products put fine relief in Displacement Strength, which we ignore. Baked in
 - **Difficulty:** Easy — a lowering rule and a second height in an existing bake; no shader.
 - **Check:** gtests in `tests/figure/test_materials_shaders.cpp` per rule; a `texcache.rs` test that the summed height tilts the normal the right way. A look: the bodysuit's seams in 1TEST, close up.
 
-### Uneven haze: thicker near the floor, in drifting patches — Moderate
+### Uneven haze: thicker near the floor, in drifting patches — Moderate — done 2026-11-07
+
+Done: the Light tab's Haze › Height (a log track, 0.2 to 50 m, its far end even) and Patches (protocol 38), `HazeShape` and `HazeColumn` in `shaders/haze.h.slang`. Changed from the plan below: no ratio tracking and no majorant. The height's part is exact in closed form, integrated along a ray and inverted to draw the scatter distance, so a fog layer at the floor seen from above draws its points inside it. The patches dim the camera's segment by four lookups stratified over its height-weighted depth (an unbiased optical depth, its exponential 0.005% high in the test), and the scatter point takes the density where it lands. Ratio tracking would have multiplied everything seen through the haze by its noise, which DLSS-RR would show while moving. The light's way to the point is dimmed by the height alone, and the patches don't drift: a still could not accumulate them. Checked: `tests/test_haze.cpp`, the height's integral and its inverse against quadrature over seven rays and three heights, the noise's range and smoothness, the drawn distances against their pdf, and a point light's single scattering through a 0.8 m layer with patches against a fine quadrature (within 0.13%). Rendered on the night street: finite, even haze as before to rounding; a still sample 4.59 → 4.94 ms with a height, 5.68 with patches too.
 
 Uniform haze reads as a grey veil; beams read as volume when the density varies. This makes the haze above thicker toward the floor and patchy, with exact transmittance.
 

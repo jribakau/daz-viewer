@@ -212,6 +212,8 @@ describe('openScene', () => {
     hazeEnabled: false,
     hazeVisibility: 100,
     hazeGlow: 0.7,
+    hazeHeight: 0,
+    hazePatches: 0,
     cloudCoverage: 0,
     cloudThickness: 1.45,
     cloudSeed: 0,

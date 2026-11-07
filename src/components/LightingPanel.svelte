@@ -18,7 +18,7 @@
     type Season,
   } from '../lib/options'
   import { LIGHT_SWATCHES } from '../lib/color'
-  import { HAZE_FARTHEST, HAZE_NEAREST, hdrSunAngles, sizeTrack, sunWidth, trackSoftness, visibilityText, widthSoftness } from '../lib/native/lighting'
+  import { HAZE_EVEN_TRACK, HAZE_FARTHEST, HAZE_LOWEST, HAZE_NEAREST, hdrSunAngles, heightText, heightTrack, sizeTrack, sunWidth, trackHeight, trackSoftness, visibilityText, widthSoftness } from '../lib/native/lighting'
   import { LIGHTING_PRESETS, PRESET_GROUPS, activePreset, applyLightingPreset, deleteLightingPreset, presetName, saveLightingPreset } from '../lib/lightingPresets'
   import { SEASONS, TIME_STOPS, clock, dayRange, parseClock, stopHour, sunPatch } from '../lib/sunPath'
   import { dayArc, dayStops, viewAzimuth } from '../lib/sunDial'
@@ -454,6 +454,26 @@
       max={0.9}
       reset={D.hazeGlow}
       oninput={(v) => app.setLighting({ hazeGlow: v })}
+    />
+    <!-- on a logarithmic track from a stage's low fog to a valley's mist; its far end is even -->
+    <Slider
+      label="Height"
+      title="How high it reaches: thickest at the floor, thinning to a third over this height above it, so beams and halos are strongest low down. Visibility is then the floor's. At the far end of the track the haze is even through the height"
+      value={heightTrack(L.hazeHeight)}
+      min={Math.log10(HAZE_LOWEST)}
+      max={HAZE_EVEN_TRACK}
+      step={0.005}
+      format={(v) => heightText(trackHeight(v))}
+      parse={(t) => (t.trim().toLowerCase().startsWith('even') ? HAZE_EVEN_TRACK : heightTrack(Number(t.replace(/m$/i, '').trim())))}
+      reset={heightTrack(D.hazeHeight)}
+      oninput={(v) => app.setLighting({ hazeHeight: trackHeight(v) })}
+    />
+    <Slider
+      label="Patches"
+      title="How uneven it is: soft clumps of thicker and thinner haze, from none to twice the density, so a beam shows the air it crosses. They stay where they are"
+      value={L.hazePatches}
+      reset={D.hazePatches}
+      oninput={(v) => app.setLighting({ hazePatches: v })}
     />
   {/if}
 </Section>

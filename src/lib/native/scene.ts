@@ -252,6 +252,8 @@ async function openScene(scene: SceneFile, times?: OpenTimes): Promise<string[]>
       hazeEnabled: false,
       hazeVisibility: defaultLighting.hazeVisibility,
       hazeGlow: defaultLighting.hazeGlow,
+      hazeHeight: 0,
+      hazePatches: 0,
       cloudCoverage: 0,
       cloudThickness: defaultLighting.cloudThickness,
       cloudSeed: 0,

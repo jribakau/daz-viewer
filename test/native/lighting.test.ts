@@ -2,7 +2,7 @@
 // the panel sends comes back as the same values, so a topic update leaves an unchanged panel alone.
 
 import { describe, expect, it } from 'vitest'
-import { HAZE_FARTHEST, HAZE_NEAREST, SOFTNESS_MAX, cameraReading, cloudLightOf, followsClouds, fromTopic, hdrSunAngles, lightingPatch, savedLighting, sizeTrack, sunWidth, trackSoftness, visibilityText, widthSoftness, type LightingTopic } from '../../src/lib/native/lighting'
+import { HAZE_EVEN_TRACK, HAZE_FARTHEST, HAZE_HIGHEST, HAZE_LOWEST, HAZE_NEAREST, SOFTNESS_MAX, heightText, heightTrack, trackHeight, cameraReading, cloudLightOf, followsClouds, fromTopic, hdrSunAngles, lightingPatch, savedLighting, sizeTrack, sunWidth, trackSoftness, visibilityText, widthSoftness, type LightingTopic } from '../../src/lib/native/lighting'
 import { defaultLighting, defaultRaster, lookOf, type LightingState, type RasterOptions } from '../../src/lib/options'
 import { skyShare, sunExposure } from '../../src/lib/sunPath'
 import { cameraExposure, shutterFor } from '../../src/lib/camera'
@@ -13,7 +13,7 @@ function topicAfter(patch: ReturnType<typeof lightingPatch>, extra: Partial<Ligh
     env: { source: 'studio', path: '', intensity: 1, rotation: 0, background: 'blurred', blur: 0.35, color: '#2a2d33', plainColor: '#808080', skyPreset: 0 },
     sun: { enabled: true, intensity: 2.2, azimuth: 35, elevation: 50, color: '#fff4e6', softness: 3 },
     clouds: { coverage: 0, thickness: 1.45, seed: 0, type: 'cumulus', mid: 0, high: 0 },
-    haze: { enabled: false, visibility: 100, glow: 0.7 },
+    haze: { enabled: false, visibility: 100, glow: 0.7, height: 0, patches: 0 },
     ground: { mode: 'floor', height: 'auto', color: '#7c7c7c', roughness: 0.9, darkness: 0.6, fade: 3, water: 0, ripples: 0.25, depth: 0.5, waves: 0.4 },
     tonemap: { method: 'aces', exposure: 1, contrast: 1, saturation: 1, vignette: 0, temperature: 6500, tint: 0 },
   }
@@ -157,10 +157,15 @@ describe('native lighting mapping', () => {
   })
 
   it('sends the haze and reads it back, off until switched on', () => {
-    expect(lightingPatch(defaultLighting, defaultRaster, null).haze).toEqual({ enabled: false, visibility: 100, glow: 0.7 })
-    const p = lightingPatch({ ...defaultLighting, hazeEnabled: true, hazeVisibility: 25, hazeGlow: 0.5 }, defaultRaster, null)
-    expect(p.haze).toEqual({ enabled: true, visibility: 25, glow: 0.5 })
-    expect(fromTopic(topicAfter(p))!.lighting).toMatchObject({ hazeEnabled: true, hazeVisibility: 25, hazeGlow: 0.5 })
+    expect(lightingPatch(defaultLighting, defaultRaster, null).haze).toEqual({ enabled: false, visibility: 100, glow: 0.7, height: 0, patches: 0 })
+    const p = lightingPatch({ ...defaultLighting, hazeEnabled: true, hazeVisibility: 25, hazeGlow: 0.5, hazeHeight: 1.5, hazePatches: 0.4 }, defaultRaster, null)
+    expect(p.haze).toEqual({ enabled: true, visibility: 25, glow: 0.5, height: 1.5, patches: 0.4 })
+    expect(fromTopic(topicAfter(p))!.lighting).toMatchObject({ hazeEnabled: true, hazeVisibility: 25, hazeGlow: 0.5, hazeHeight: 1.5, hazePatches: 0.4 })
+    // a renderer from before protocol 38 has no height or patches: even
+    const even = topicAfter(p)
+    delete even.haze!.height
+    delete even.haze!.patches
+    expect(fromTopic(even)!.lighting).toMatchObject({ hazeHeight: 0, hazePatches: 0 })
     // a renderer from before protocol 36 has none: the panel keeps its own
     const old = topicAfter(p) as Partial<LightingTopic>
     delete old.haze
@@ -172,6 +177,8 @@ describe('native lighting mapping', () => {
     expect(look).not.toHaveProperty('hazeEnabled')
     expect(look).not.toHaveProperty('hazeVisibility')
     expect(look).not.toHaveProperty('hazeGlow')
+    expect(look).not.toHaveProperty('hazeHeight')
+    expect(look).not.toHaveProperty('hazePatches')
     expect(look.sunAzimuth).toBe(defaultLighting.sunAzimuth)
   })
 
@@ -179,6 +186,15 @@ describe('native lighting mapping', () => {
     expect([7.25, 45.4, 123, 1499].map(visibilityText)).toEqual(['7.3', '45', '120', '1500'])
     expect(HAZE_NEAREST).toBeLessThan(defaultLighting.hazeVisibility)
     expect(HAZE_FARTHEST).toBeGreaterThan(defaultLighting.hazeVisibility)
+  })
+
+  it("sets the haze's height on a log track whose far end is even", () => {
+    expect(trackHeight(heightTrack(1.5))).toBe(1.5)
+    expect(trackHeight(heightTrack(HAZE_LOWEST))).toBe(HAZE_LOWEST)
+    expect(trackHeight(heightTrack(HAZE_HIGHEST))).toBe(HAZE_HIGHEST)
+    expect(heightTrack(0)).toBe(HAZE_EVEN_TRACK)
+    expect(trackHeight(HAZE_EVEN_TRACK)).toBe(0)
+    expect([heightText(0), heightText(0.73), heightText(12)]).toEqual(['Even', '0.73 m', '12 m'])
   })
 
   it('ignores what is not a lighting topic', () => {

@@ -46,11 +46,15 @@ export interface LightingState {
   /**
    * A thin haze in the air, lit by every light of the scene, under any environment: whether it is on,
    * its visibility in metres (where it leaves 2% of a dark object's contrast) and its glow, how much it
-   * scatters forward, the halo round a light seen through it (Henyey-Greenstein g, 0 to 0.9).
+   * scatters forward, the halo round a light seen through it (Henyey-Greenstein g, 0 to 0.9). Uneven
+   * (protocol 38): the height in metres it thins over above the floor (0: even through the height),
+   * the visibility then being the floor's, and how patchy it is, 0 to 1.
    */
   hazeEnabled: boolean
   hazeVisibility: number
   hazeGlow: number
+  hazeHeight: number
+  hazePatches: number
 }
 
 /** The low tier's kinds of cloud (the renderer's CLOUD_TYPE_* below CLOUD_LOW_TYPE_COUNT). */
@@ -98,10 +102,12 @@ export const defaultLighting: LightingState = {
   hazeEnabled: false,
   hazeVisibility: 100,
   hazeGlow: 0.7,
+  hazeHeight: 0,
+  hazePatches: 0,
 }
 
 /** The haze of a lighting state: the scene's air, which a set-up put on from the presets leaves as it is. */
-export const HAZE_KEYS = ['hazeEnabled', 'hazeVisibility', 'hazeGlow'] as const
+export const HAZE_KEYS = ['hazeEnabled', 'hazeVisibility', 'hazeGlow', 'hazeHeight', 'hazePatches'] as const
 
 /**
  * A lighting set-up as a preset keeps it: the Light tab's values, without the environment's name
@@ -112,7 +118,7 @@ export type LightLook = Omit<LightingState, 'envName' | 'exposureFollowsSun' | (
 
 /** The look of a lighting state. */
 export function lookOf(L: LightingState): LightLook {
-  const { envName: _name, exposureFollowsSun: _follows, hazeEnabled: _haze, hazeVisibility: _visibility, hazeGlow: _glow, ...look } = L
+  const { envName: _name, exposureFollowsSun: _follows, hazeEnabled: _haze, hazeVisibility: _visibility, hazeGlow: _glow, hazeHeight: _height, hazePatches: _patches, ...look } = L
   return look
 }
 
