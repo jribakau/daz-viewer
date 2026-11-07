@@ -41,10 +41,11 @@ export interface Settings {
   /** RTX renderer: denoise the refined image (with rtxDenoiser). */
   rtxDenoise: boolean
   /**
-   * RTX renderer: the refined image's denoiser. OIDN (Intel Open Image Denoise, on Vulkan in the frame) is the
-   * default since 2026-11-07: on a dim club lit by candles behind glass, 8-17% less noise than OptiX, and a
-   * denoise at 2160x1395 10.5 ms against OptiX's 64 with its copies through CUDA. Ray reconstruction (rr):
-   * DLSS-RR over the final image alone, the refine shown undenoised (rrStillEnable; 11-07: the skin and fine texture keep their detail where OIDN smooths them).
+   * RTX renderer: the refined image's denoiser. Ray reconstruction (rr) is the default since 2026-11-07 (settings
+   * version 9): DLSS-RR over the final image alone, the refine shown undenoised (rrStillEnable); on a dim club lit by
+   * candles the skin and fine texture keep their detail where OIDN smooths them. OIDN (Intel Open Image Denoise, on
+   * Vulkan in the frame) denoises as the still refines: on the same club 8-17% less noise than OptiX, and a denoise
+   * at 2160x1395 10.5 ms against OptiX's 64 with its copies through CUDA.
    */
   rtxDenoiser: 'oidn' | 'optix' | 'rr'
   /** RTX renderer: share of the raw accumulation mixed back into the denoised image by the last refine frame (optixBlendMax, oidnBlendMax). */
@@ -108,7 +109,7 @@ export interface Settings {
   harmonyScheme: HarmonyScheme
 }
 
-export const SETTINGS_VERSION = 8
+export const SETTINGS_VERSION = 9
 
 /** How many recent colours the pickers keep. */
 export const RECENT_COLORS = 12
@@ -138,7 +139,7 @@ export const defaultSettings: Settings = {
   rtxRefineMode: 'accumulate',
   rtxDlssStillSamples: 4,
   rtxDenoise: true,
-  rtxDenoiser: 'oidn',
+  rtxDenoiser: 'rr',
   rtxDenoiseBlend: 0.4,
   rtxDlssQuality: 1,
   rtxDlssPreset: 3,
@@ -184,7 +185,8 @@ const DLSS_INPUT_TO_QUALITY: Record<number, number> = { 0: 4, 1: 2, 2: 1 }
  * the RTX default: a file still on the Iray volume moves to it. Version 7 made figures on the GPU
  * the default, which is now the only path (docs/gpu-figures-plan.md F5). Version 8 names the DLSS
  * input by DLSS's modes (`rtxDlssQuality`): the old `rtxDlssInput` (0 minimum, 1 optimal, 2 full)
- * moves to the mode with the same size.
+ * moves to the mode with the same size. Version 9 makes ray reconstruction the still's denoiser: a file on OIDN,
+ * the default before, moves to it; one on OptiX was chosen and stays.
  */
 export function withDefaults(stored: Partial<Settings>): Settings {
   const d = defaultSettings
@@ -212,6 +214,7 @@ export function withDefaults(stored: Partial<Settings>): Settings {
     figureDazOrder?: unknown
     rtxLightReuse?: unknown
   }
+  if (version < 9 && stored.rtxDenoiser === 'oidn') migrated.rtxDenoiser = d.rtxDenoiser
   if (version < 8 && typeof rtxDlssInput === 'number') migrated.rtxDlssQuality = DLSS_INPUT_TO_QUALITY[rtxDlssInput] ?? d.rtxDlssQuality
   return {
     ...d,

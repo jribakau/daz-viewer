@@ -71,6 +71,13 @@ describe('stored settings', () => {
     expect(withDefaults({ settingsVersion: 8, rtxDlssQuality: 3 }).rtxDlssQuality).toBe(3)
   })
 
+  it('makes ray reconstruction the denoiser of a file on OIDN, the old default, and keeps OptiX', () => {
+    expect(defaultSettings.rtxDenoiser).toBe('rr')
+    expect(withDefaults({ settingsVersion: 8, rtxDenoiser: 'oidn' }).rtxDenoiser).toBe('rr')
+    expect(withDefaults({ settingsVersion: 8, rtxDenoiser: 'optix' }).rtxDenoiser).toBe('optix')
+    expect(withDefaults({ settingsVersion: 9, rtxDenoiser: 'oidn' }).rtxDenoiser).toBe('oidn')
+  })
+
   it("doesn't save the hidden light reuse choice", () => {
     type Old = Parameters<typeof withDefaults>[0] & { rtxLightReuse?: unknown }
     for (const v of ['always', 'moving', 'off']) expect('rtxLightReuse' in withDefaults({ rtxLightReuse: v } as Old)).toBe(false)

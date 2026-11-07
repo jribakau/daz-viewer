@@ -120,7 +120,7 @@ describe('RtxQuality parameters', () => {
   it('sets the renderer up for its own hand-off: DLSS moving, the denoiser for the still, the thin preview on DLSS frames', async () => {
     const { q, sets } = setup()
     await q.start()
-    expect(sets[0]).toMatchObject({ dlssEnable: true, oidnEnable: true, optixEnable: false, oidnAutoDenoiseSpp: 8, oidnQuality: 2, oidnGuides: 2, scatterAsThin: 2, ptMaxSamples: defaultSettings.rtxMaxFrames, ptAdaptiveSampling: true })
+    expect(sets[0]).toMatchObject({ dlssEnable: true, rrStillEnable: true, oidnEnable: false, optixEnable: false, oidnAutoDenoiseSpp: 8, oidnQuality: 2, oidnGuides: 2, scatterAsThin: 2, ptMaxSamples: defaultSettings.rtxMaxFrames, ptAdaptiveSampling: true })
     // the app shows the frames the renderer presents into its window: the JPEG stream's settings are the headless tools'
     expect(sets.some((s) => 'streamQuality' in s || 'streamFullChroma' in s)).toBe(false)
     expect(sets.some((s) => 'ptFireflyClamp' in s)).toBe(false)
@@ -164,9 +164,9 @@ describe('RtxQuality parameters', () => {
   })
 
   it("denoises the still with the Render tab's denoiser, Keep detail going to either", async () => {
-    const oidn = setup({ settings: { rtxDenoiseBlend: 0.25 } })
+    const oidn = setup({ settings: { rtxDenoiser: 'oidn', rtxDenoiseBlend: 0.25 } })
     await oidn.q.start()
-    expect(oidn.sets[0]).toMatchObject({ oidnEnable: true, optixEnable: false, oidnBlendMax: 0.25, optixBlendMax: 0.25 })
+    expect(oidn.sets[0]).toMatchObject({ oidnEnable: true, optixEnable: false, rrStillEnable: false, oidnBlendMax: 0.25, optixBlendMax: 0.25 })
     const optix = setup({ settings: { rtxDenoiser: 'optix' } })
     await optix.q.start()
     expect(optix.sets[0]).toMatchObject({ oidnEnable: false, optixEnable: true, optixAutoDenoiseSpp: 8, rrStillEnable: false })
