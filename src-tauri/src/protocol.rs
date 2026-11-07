@@ -17,7 +17,7 @@ use percent_encoding::percent_decode_str;
 use tauri::http::{header, Request, Response, StatusCode};
 use tauri::{Manager, Runtime, UriSchemeContext, UriSchemeResponder};
 
-use crate::texcache::{BumpLayer, Channels, Compose, CookOptions, IrisRecolour, Layer, Makeup, Recolour, TexCache};
+use crate::texcache::{BumpLayer, Channels, Compose, CookOptions, HeightLayer, IrisRecolour, Layer, Makeup, Recolour, TexCache};
 use crate::thumbs::Thumbs;
 
 #[derive(Default)]
@@ -185,6 +185,13 @@ fn cook_options(roots: &Roots, query: &str) -> Result<CookOptions, HttpError> {
     if let Some(bump) = source(param("bump"))? {
         let strength = param("bs").unwrap_or("1").parse::<f32>().map_err(|e| (400, format!("bs: {e}")))?;
         compose.bump = Some(BumpLayer { path: bump, strength });
+    }
+    // a height map under a bump: its source and its range in UV units (figure's TextureRequest::displaceRel)
+    if let Some(path) = source(param("disp"))? {
+        let height = param("dh").unwrap_or("0").parse::<f32>().map_err(|e| (400, format!("dh: {e}")))?;
+        if height > 0.0 {
+            compose.displacement = Some(HeightLayer { path, height });
+        }
     }
     if let Some(ly) = param("ly") {
         for layer in percent_decode_str(ly).decode_utf8_lossy().split(';') {

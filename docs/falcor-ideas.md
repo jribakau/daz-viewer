@@ -125,7 +125,7 @@ Cheap, low risk, clear payoff. By theme, best first.
 
 **Haze, volumes, displacement and strands**
 
-- **DAZ displacement maps as shading relief** (Easy): Bake DAZ's Displacement Strength maps into the normal map, the way a bump map already is: relief on 969 library surface instances at no frame cost, but only seam grooves in the test scenes.
+- **DAZ displacement maps as shading relief** (Easy): Bake DAZ's Displacement Strength maps into the normal map, the way a bump map already is: relief on 969 library surface instances at no frame cost, but only seam grooves in the test scenes. *Done 2026-11-07.*
 
 **Light and path reuse (ReSTIR)**
 
@@ -1288,7 +1288,9 @@ A thin haze lit by every light in the scene: beams from the club's fixtures, hal
 - **Difficulty:** Moderate — new work every frame, but one estimator at the path's end and one setting.
 - **Check:** a C++ unit test of the estimator (as `tests/test_hair_bsdf.cpp` does): a point light in unbounded haze against the closed-form single scatter. A look: 1TEST and 7TEST with haze on, orbiting first. The moving frame's cost: measure it without asking, on an idle GPU.
 
-### DAZ displacement maps as shading relief — Easy
+### DAZ displacement maps as shading relief — Easy — done 2026-11-07
+
+Done: see improvements.md's Done table. A rescan of the library (45,707 .duf files, 1,074 materials with a mapped displacement) found the Iray channels (Displacement Strength, 977; Minimum/Maximum Displacement unset on 972) and DSON's own `displacement` with `displacement_min`/`_max` (97). Built as planned except for one rule: a normal map turns it off whether or not a bump is there too, so 184 materials get it (61 with neither map, 123 under a bump of another image), 347 reuse the bump's image, and 543 with a normal map are left out. The bump's strength goes into the bake where both are summed, so the slot's scale stays 1.
 
 DAZ products put fine relief in Displacement Strength, which we ignore. Baked into the normal map like a bump, it shows in the shading at no frame cost; silhouettes stay flat.
 

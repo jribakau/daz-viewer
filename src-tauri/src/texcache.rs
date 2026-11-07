@@ -147,6 +147,9 @@ pub struct Compose {
     pub makeup: Option<Makeup>,
     /// A bump map blended onto a normal map by reoriented normal mapping.
     pub bump: Option<BumpLayer>,
+    /// A second height map under a `BumpNormal`'s source, summed with it before the slopes are taken:
+    /// DAZ's Displacement Strength map under a bump map.
+    pub displacement: Option<HeightLayer>,
     /// The iris recoloured (and on Genesis 9 the sclera tinted), before the makeup.
     pub iris: Option<IrisRecolour>,
     /// The whole image moved to another colour: a hair's after the makeup and the cutout, a skin
@@ -281,6 +284,14 @@ impl IrisRecolour {
 pub struct BumpLayer {
     pub path: PathBuf,
     pub strength: f32,
+}
+
+/// A height map summed into another (`Compose::displacement`): `height` is its full range in UV
+/// units, as `CookOptions::bump_height` is the source's. Part of the cook key.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HeightLayer {
+    pub path: PathBuf,
+    pub height: f32,
 }
 
 /// Makeup blended over the base colour in linear light: base x `factor` towards the makeup
@@ -667,6 +678,9 @@ fn entry_key(src: &Path, meta: &fs::Metadata, opts: &CookOptions) -> Result<Stri
     if let Some(height) = opts.bump_height {
         desc += &format!("|bh:{height:.6}");
     }
+    if let Some(d) = &opts.compose.displacement {
+        desc += &format!("|disp:{}:{:.6}", file_desc(&d.path)?, d.height);
+    }
     for layer in &opts.compose.layers {
         let file = layer.path.as_deref().map(file_desc).transpose()?.unwrap_or_default();
         desc += &format!("|ly:{file}");
@@ -844,7 +858,10 @@ pub fn cook(src: &Path, opts: &CookOptions) -> Result<Vec<u8>, String> {
     }
     // derived in file orientation: the slope signs assume rows run top-down
     if opts.channels == Channels::BumpNormal {
-        rgba = bump_to_normal(&rgba, opts.flip, opts.bump_height);
+        rgba = match (&opts.compose.displacement, opts.bump_height) {
+            (Some(d), Some(bh)) => summed_bump_to_normal(&rgba, bh, &decode_at(&d.path, w, h)?, d.height, opts.flip),
+            _ => bump_to_normal(&rgba, opts.flip, opts.bump_height),
+        };
     }
     if opts.flip {
         imageops::flip_vertical_in_place(&mut rgba);
@@ -1498,15 +1515,31 @@ const BUMP_NORMAL_SLOPE: f32 = 10.0;
 /// map's full range in UV units, so the slope along u is the step per texel times w (one texel is
 /// 1/w of u); `None`: `BUMP_NORMAL_SLOPE` per texel.
 fn bump_to_normal(src: &image::RgbaImage, flip: bool, height: Option<f32>) -> image::RgbaImage {
-    let sy = if flip { -1.0 } else { 1.0 };
     let (w, h) = src.dimensions();
     let (su, sv) = height.map_or((BUMP_NORMAL_SLOPE, BUMP_NORMAL_SLOPE), |bh| (bh * w as f32, bh * h as f32));
+    normals_from_heights(&luma_heights(src), w, h, flip, su, sv)
+}
+
+/// A bump map and a height map under it (`Compose::displacement`, decoded at the bump's size), each
+/// at its own full range in UV units, summed before the slopes are taken: DAZ's Displacement
+/// Strength map under its bump, one relief. As `bump_to_normal` otherwise.
+fn summed_bump_to_normal(bump: &image::RgbaImage, bump_height: f32, under: &image::RgbaImage, under_height: f32, flip: bool) -> image::RgbaImage {
+    let (w, h) = bump.dimensions();
+    let lower = luma_heights(under);
+    let height: Vec<f32> = luma_heights(bump).iter().zip(&lower).map(|(a, b)| a * bump_height + b * under_height).collect();
+    normals_from_heights(&height, w, h, flip, w as f32, h as f32)
+}
+
+/// A height map's heights: the pixel's luma, 0 to 1.
+fn luma_heights(src: &image::RgbaImage) -> Vec<f32> {
+    src.as_raw().par_chunks(4).map(|p| (p[0] as f32 * 0.299 + p[1] as f32 * 0.587 + p[2] as f32 * 0.114) / 255.0).collect()
+}
+
+/// A normal map from `w` x `h` heights, as `bump_to_normal` lays it out: `su`, `sv` are the slope a
+/// unit of height difference between neighbouring texels makes along x and y.
+fn normals_from_heights(height: &[f32], w: u32, h: u32, flip: bool, su: f32, sv: f32) -> image::RgbaImage {
+    let sy = if flip { -1.0 } else { 1.0 };
     let (wu, hu) = (w as usize, h as usize);
-    let px = src.as_raw();
-    let height: Vec<f32> = px
-        .par_chunks(4)
-        .map(|p| (p[0] as f32 * 0.299 + p[1] as f32 * 0.587 + p[2] as f32 * 0.114) / 255.0)
-        .collect();
     let mut out = vec![0u8; wu * hu * 4];
     out.par_chunks_mut(wu * 4).enumerate().for_each(|(y, row)| {
         let (y0, y1) = ((y + hu - 1) % hu, (y + 1) % hu);
@@ -2239,6 +2272,45 @@ mod tests {
         // the fixed slope per texel halves it at twice the texels
         let (c, d) = (bump_to_normal(&ramp(32), true, None).get_pixel(16, 1).0, bump_to_normal(&ramp(64), true, None).get_pixel(32, 1).0);
         assert!(d[0] > c[0] + 2, "{c:?} vs {d:?}");
+    }
+
+    #[test]
+    fn a_displacement_under_a_bump_adds_its_slope() {
+        // DAZ's Displacement Strength map under its bump (Compose::displacement): the heights add, each
+        // at its own range, so a flat bump leaves the displacement's own slope, two ramps the sum of theirs
+        let ramp = RgbaImage::from_fn(32, 4, |x, _| {
+            let v = (x as f32 / 32.0 * 128.0).round() as u8;
+            image::Rgba([v, v, v, 255])
+        });
+        let flat = RgbaImage::from_pixel(32, 4, image::Rgba([90, 90, 90, 255]));
+        let at = |img: &RgbaImage| img.get_pixel(16, 1).0;
+        assert_eq!(at(&summed_bump_to_normal(&flat, 0.01, &ramp, 0.02, true)), at(&bump_to_normal(&ramp, true, Some(0.02))));
+        assert_eq!(at(&summed_bump_to_normal(&ramp, 0.01, &flat, 0.02, true)), at(&bump_to_normal(&ramp, true, Some(0.01))));
+        let both = at(&summed_bump_to_normal(&ramp, 0.01, &ramp, 0.02, true));
+        assert!(both[0].abs_diff(at(&bump_to_normal(&ramp, true, Some(0.03)))[0]) <= 1, "{both:?}");
+        // the normal leans away from the rise (red under half), more than the bump's alone
+        assert!(both[0] < at(&bump_to_normal(&ramp, true, Some(0.01)))[0], "{both:?}");
+    }
+
+    #[test]
+    fn a_displacement_is_in_the_cook_key() {
+        let dir = std::env::temp_dir().join(format!("fv-texcache-disp-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (bump, under) = (dir.join("bump.png"), dir.join("disp.png"));
+        RgbaImage::from_pixel(8, 8, image::Rgba([90, 90, 90, 255])).save(&bump).unwrap();
+        RgbaImage::from_fn(8, 8, |x, _| image::Rgba([x as u8 * 30, x as u8 * 30, x as u8 * 30, 255])).save(&under).unwrap();
+        let meta = std::fs::metadata(&bump).unwrap();
+        let opts = |height: Option<f32>| CookOptions {
+            channels: Channels::BumpNormal,
+            bump_height: Some(0.01),
+            compose: Compose { displacement: height.map(|height| HeightLayer { path: under.clone(), height }), ..Default::default() },
+            ..Default::default()
+        };
+        let keys: Vec<_> = [None, Some(0.02), Some(0.03)].into_iter().map(|h| entry_key(&bump, &meta, &opts(h)).unwrap()).collect();
+        assert!(keys[0] != keys[1] && keys[1] != keys[2], "{keys:?}");
+        // and the cook takes it: the flat bump's normal is flat, with the ramp under it no longer
+        assert!(cook(&bump, &opts(None)).unwrap() != cook(&bump, &opts(Some(0.02))).unwrap());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

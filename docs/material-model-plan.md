@@ -201,6 +201,9 @@ and the investigation found that route closed:
 
   Without a map, these become factors instead.
 - Bump is baked into the normal map with a height constant (`kBumpHeight`, 0.25 mm, set by eye).
+- Displacement Strength's map is baked the same way, at its own range (Maximum less Minimum
+  Displacement times the strength, 2 mm by default), summed with the bump's height when the surface has
+  one; left out under a normal map, which most often carries the same relief.
 - Skin is a `SkinMode` lowering option (raster, thin, volume, measured). The app's default is
   measured, which ignores the file's medium and uses Jensen's skin distances.
 - Lowering takes facts about the geometry: emission strength (from the emitter's area), strand
@@ -486,7 +489,8 @@ A migration that changes looks on purpose needs numbers that say what changed an
     `dropped`. Those with the most maps, for M2's lobes: Iray's Top Coat Color (534 mapped), Top Coat
     Bump (367), Diffuse Overlay Weight (270), Metallic Flakes Weight (249), Metallic Flakes Color
     (187), Diffuse Roughness (145); PBRSkin's Ambient Occlusion Weight (243). Displacement Strength
-    (716 mapped) is outside this plan. A channel read only under a switch counts as dropped while the
+    (716 mapped) is outside this plan; since 2026-11-07 it is shaded as a height under the bump where
+    the surface has no normal map (falcor-ideas.md). A channel read only under a switch counts as dropped while the
     switch is off, so a count is an upper bound.
   - **A loader bug, fixed:** a file name outside the system's code page threw in the folder listing, so
     an item with such a morph would not load (MantaMade's M7UP Top, `Reina_Xiāo_Body_Morph.dsf`).
