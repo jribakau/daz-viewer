@@ -92,7 +92,7 @@ Cheap, low risk, clear payoff. By theme, best first.
 - **A bounce leaves on the side its lobe says** (Easy): Reject a bounce that leaves on the wrong side of the face, so bounce light stops leaking through thin cloth and lash sheets and into bodies (3% of diffuse samples at a 20° tilt, 15% at 45°; corrected 11-06). *Done 2026-11-06.*
 - **No shadow ray at clear glass, tear films and smooth metal** (Easy): Skip the near-zero-weight shadow ray at perfectly smooth glass, tear films and metal, with explicit bookkeeping for the weights at the next hit; unbiased, guessed at 1-3% of a club frame, more in eye close-ups. *Done 2026-11-07.*
 - **Light samples through frosted thin glass** (Easy): Let rough thin transmission sample lights on its far side, so 1TEST's frosted bulbs and candle flames come from light samples, not lucky bounces.
-- **Tell the driver there are no AABBs and no recursion** (Easy): Set SKIP_AABBS and a recursion depth of 1 on the RT pipelines: harmless to the picture, expected to be neutral on Ada, kept if a timing shows no loss.
+- **Tell the driver there are no AABBs and no recursion** (Easy): Set SKIP_AABBS and a recursion depth of 1 on the RT pipelines: harmless to the picture, expected to be neutral on Ada, kept if a timing shows no loss. *Measured and rejected 2026-11-07: no gain, the moving frame 0.6-0.7 ms slower in both rounds.*
 
 **Denoiser guides and post**
 
@@ -157,7 +157,7 @@ Bigger or less certain, worth knowing. By theme, best first.
 - **Thin-walled glass reflects like a pane: both faces count** (Moderate): Plate Fresnel for thin-walled panes: 7.7% reflection head-on instead of 4%, so the club's lamp glass and 7TEST's car windows read as glass.
 - **Shadow rays as inline ray queries inside the RT pipeline** (Easy): Run shadow rays as inline ray queries inside the RT pipeline: a one-switch timing A/B aimed at fibre shadow rays' measured 4.9 ms of an 18.6 ms moving trace, which may come out slower.
 - **Tinted thin glass deepens at a slant** (Easy): Raise thin glass's tint to the power 1/cos θ_t so tinted panes darken at a slant; only 7TEST's car is affected, about 5% darker at 60°. *Done 2026-11-07.*
-- **Judge a bounce's roughness by the lobe that took it** (Easy): Take a bounce's roughness from the lobe bsdfSampleCore actually chose, not the material's smoothest lobe, so the live tracer's indirect clamp and lobe mixture act on the paths they were meant for.
+- **Judge a bounce's roughness by the lobe that took it** (Easy): Take a bounce's roughness from the lobe bsdfSampleCore actually chose, not the material's smoothest lobe, so the live tracer's indirect clamp and lobe mixture act on the paths they were meant for. *Done 2026-11-07.*
 - **Filtered texture lookups at the camera hit on moving frames** (Moderate): Filter camera-hit texture lookups on DLSS frames if distant textures crawl; Falcor ships this off, so look for crawl first and try the existing isotropic footprint as a one-line A/B.
 - **Smooth reflections spend their own bounce budget** (Moderate): Count mirror-like reflections against their own budget so mirrors and chrome survive a lowered moving bounce cap; nothing to gain at the saved 10 bounces.
 - **Nested media as a short priority list** (Moderate): A two-slot medium list for liquid in glass, which also fixes the audit's re-entry bug; it does nothing in today's DAZ scenes until solid glass lands.
@@ -573,7 +573,9 @@ A tinted pane absorbs along a path that lengthens with angle, so the car's tinte
 - **Difficulty:** Easy — one factor, in three places that must agree.
 - **Check:** a gtest in `tests/test_bsdf_lobes.cpp`: the tint face-on, tint^(1/cos θ_t) at 60°, eval agreeing with the sample weight. The user looks at the car's side windows in 7TEST at a slant.
 
-### Judge a bounce's roughness by the lobe that took it — Easy
+### Judge a bounce's roughness by the lobe that took it — Easy — done 2026-11-07
+
+Done (nvpro_core2 `bsdfLobeRoughness`, renderer `eventRoughness`): see improvements.md's Done table. Sheen counts as rough (1), since its lobe is broad at any roughness.
 
 A bounce off a rough lobe counts as sharp whenever the material also has a sharp one, so the indirect firefly clamp, the lobe mixture and skin simplification can miss it. This is the live path tracer, not reuse.
 
@@ -623,7 +625,13 @@ Wine in a glass or a drink with ice would bend light by the right ratio where th
 - **Difficulty:** Moderate — path state and the medium rules on the every-frame path.
 - **Check:** unit tests of the list. Extending `tests/render/volume_transmittance.py` with liquid in glass against analytic transmittance: ask first.
 
-### Tell the driver there are no AABBs and no recursion — Easy
+### Tell the driver there are no AABBs and no recursion — Easy — measured and rejected 2026-11-07
+
+Built and timed, then taken out: see improvements.md's Checked and rejected table. 7TEST at 1920x1080 with the user's settings, two rounds alternating the exes:
+
+- the moving frame's path trace was 11.08 and 10.34 ms with both settings, 10.34 and 9.78 ms without;
+- the still's frame was 36.5-37.3 ms either way;
+- the driver's recompile after start (about 45 s of one core) came only on an exe's first start, when its pipeline was new. On warm starts the busiest thread used 0.8-1.1 s in 45 s, with or without the settings, so there was nothing for them to shorten.
 
 Two pipeline settings Falcor makes and we don't. Neither touches the picture; expect little or no speed, and keep them if a timing is neutral.
 
