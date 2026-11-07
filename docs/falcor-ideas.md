@@ -90,7 +90,7 @@ Cheap, low risk, clear payoff. By theme, best first.
 **Path tracer core and glass**
 
 - **A bounce leaves on the side its lobe says** (Easy): Reject a bounce that leaves on the wrong side of the face, so bounce light stops leaking through thin cloth and lash sheets and into bodies (3% of diffuse samples at a 20° tilt, 15% at 45°; corrected 11-06). *Done 2026-11-06.*
-- **No shadow ray at clear glass, tear films and smooth metal** (Easy): Skip the near-zero-weight shadow ray at perfectly smooth glass, tear films and metal, with explicit bookkeeping for the weights at the next hit; unbiased, guessed at 1-3% of a club frame, more in eye close-ups.
+- **No shadow ray at clear glass, tear films and smooth metal** (Easy): Skip the near-zero-weight shadow ray at perfectly smooth glass, tear films and metal, with explicit bookkeeping for the weights at the next hit; unbiased, guessed at 1-3% of a club frame, more in eye close-ups. *Done 2026-11-07.*
 - **Light samples through frosted thin glass** (Easy): Let rough thin transmission sample lights on its far side, so 1TEST's frosted bulbs and candle flames come from light samples, not lucky bounces.
 - **Tell the driver there are no AABBs and no recursion** (Easy): Set SKIP_AABBS and a recursion depth of 1 on the RT pipelines: harmless to the picture, expected to be neutral on Ada, kept if a timing shows no loss.
 
@@ -500,7 +500,9 @@ Bounce light stops leaking through thin cloth and lash sheets, and into bodies, 
 - **Difficulty:** Easy — a dot product, a side choice and one MIS weight.
 - **Check:** a unit test of the classification helper. The user looks at backlit thin cloth and 10TEST's jaw and cheek silhouettes for less glow-through. Counting the rejected share headless: ask first.
 
-### No shadow ray at clear glass, tear films and smooth metal — Easy
+### No shadow ray at clear glass, tear films and smooth metal — Easy — done 2026-11-07
+
+Done (renderer cde8397); see improvements.md's Done table. Measured: a still's sample 2.1% cheaper at 1TEST's bar, 0.6% in its saved view; the eye close-up's gain, guessed larger, is under the noise (the eyes are a few per cent of the frame). The gate is tighter than below: `CLEAR_CROSSING_ALPHA` became `CLEAR_CROSSING_ROUGHNESS` (alpha 0.01), and a lobe that wide still finds the sun or a bulb better through its light sample, so it is GGX alpha 5e-4 (`SMOOTH_VERTEX_ALPHA`), just above the tear film's cap. Its tests found that a lobe whose view is behind a bump reflects below its shading normal: the samples a smooth vertex keeps for where its BSDF ray cannot go are chosen by the face alone and weighed by the pdf evaluated there.
 
 Each perfectly smooth vertex saves a BSDF evaluation and a shadow ray whose MIS weight is about zero. The image is unchanged in expectation.
 
