@@ -97,7 +97,7 @@ Cheap, low risk, clear payoff. By theme, best first.
 **Denoiser guides and post**
 
 - **Under water, the guide point at the depth the eye sees** (Easy): Put the see-through guide point under Ground = Water at its apparent depth (s/1.33), so the floor and submerged legs hold under DLSS-RR instead of trailing.
-- **Behind glass, a surface keeps its metal and its gloss** (Easy): Describe a surface seen through glass by its diffuse and specular albedo, as when seen directly, so metal behind a window isn't demodulated as texture.
+- **Behind glass, a surface keeps its metal and its gloss** (Easy): Describe a surface seen through glass by its diffuse and specular albedo, as when seen directly, so metal behind a window isn't demodulated as texture. *Done 2026-11-07.*
 
 **Debug views and tools in the app**
 
@@ -677,7 +677,9 @@ Through tinted glass, and across water or windows seen edge-on, DLSS-RR would be
 - **Difficulty:** Easy — arithmetic in the existing chain; the DLSS shader relinks.
 - **Check:** gtest the helpers. By eye under DLSS-RR: orbit past the 1TEST bar's bottles, then Ground = Water at 2–3 m from a low camera.
 
-### Behind glass, a surface keeps its metal and its gloss — Easy
+### Behind glass, a surface keeps its metal and its gloss — Easy — done 2026-11-07
+
+Done as planned (renderer `dlssSpecularAlbedo`, `dlssTraceClearGlass`, `dlssTraceWater`; denoising.md, Clear glass), but for the specular guide: the surface's is added to the glass's own, less the glass's Fresnel share, not blended by it, which would leave a matte surface behind glass about F squared of specular albedo against the glass's reflection of F. With it, the named metals' edge tint in the same guide (`dlssEdgeTintShare`). The tint change ("Guides that follow the layer that makes the colour") is not in it. Unit-tested where it can be (the tint's share against the lobe); the guides themselves not looked at.
 
 A metal or glossy object seen through a window would give DLSS-RR the same description as when seen directly, so its reflections aren't smeared as texture.
 
