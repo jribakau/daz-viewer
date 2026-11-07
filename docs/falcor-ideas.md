@@ -164,7 +164,7 @@ Bigger or less certain, worth knowing. By theme, best first.
 
 **Denoiser guides and post**
 
-- **Specular motion vectors, starting with the eyes' catchlights** (Moderate): Give DLSS-RR the motion of reflections: first a fixed cornea hit distance so every figure's catchlight stays put, then a specular motion target for windows and water.
+- **Specular motion vectors, starting with the eyes' catchlights** (Moderate): Give DLSS-RR the motion of reflections: first a fixed cornea hit distance so every figure's catchlight stays put, then a specular motion target for windows and water. *Done 2026-11-07.*
 - **Guides that follow the layer that makes the colour** (Easy): Multiply the see-through guide albedo by the glass's tint and the water's absorption, then optionally keep the surface's own guides where its reflection dominates. *Done 2026-11-07.*
 - **Bloom, with a star that follows the aperture blades** (Moderate, *done 2026-11-07*, View tab › Image › Bloom and Star): An energy-keeping bloom pyramid (already an open Unreal-review entry) plus a diffraction star matched to our aperture blades, off by default.
 - **OptiX's temporal denoiser across exported clips** (Hard): OptiX's temporal model across the frames of an exported clip; turntables fit badly, and the gain is unmeasured and likely small.
@@ -647,9 +647,11 @@ Two pipeline settings Falcor makes and we don't. Neither touches the picture; ex
 
 Five ideas about what the denoisers are told, and one post effect. Four touch primary surface replacement: where a camera ray lands on clear glass, water or a cornea, `dlssTraceClearGlass` hands DLSS-RR the surface seen through it, and Falcor's NRD guide paths do the same job with more care. Nothing here is measured. Most of it is a few lines in the DLSS shader, which ships only with `pnpm renderer:build`.
 
-### Specular motion vectors, starting with the eyes' catchlights — Moderate — step 0 done 2026-11-06
+### Specular motion vectors, starting with the eyes' catchlights — Moderate — done 2026-11-07 (step 0 2026-11-06)
 
-Step 0 done (renderer c1268f0); see improvements.md's Done table. The radius is measured from the mesh's vertex normals rather than taken as 7.8 mm times a scale, and the distance is counted from the iris depth RR already has (R/2 less it), so the virtual point lands R/2 behind the film. Step 1 is not built.
+Step 0 done (renderer c1268f0); see improvements.md's Done table. The radius is measured from the mesh's vertex normals rather than taken as 7.8 mm times a scale, and the distance is counted from the iris depth RR already has (R/2 less it), so the virtual point lands R/2 behind the film.
+
+Step 1 done 2026-11-07: see improvements.md's Done table and the renderer's denoising.md (The motion of reflections). RR is given `pInMotionVectorsReflections` on every pixel: a reflection's mirror image (the hit distance beyond the first hit along the camera ray, where RR puts it too), moved by what it reflects and by the mirror (`mirrorImageDelta`); the surface's own motion where there is no reflection. Clear glass and water trace one mirror ray per DLSS frame (`dlssTraceMirror`), since the path reflects there on a few percent of its samples. The flat-mirror model is kept on curved paint, as RR's own guess is.
 
 While the camera moves or a clip plays, DLSS-RR would move a reflection with what it reflects. The first step alone steadies the catchlight in every figure's eyes.
 
