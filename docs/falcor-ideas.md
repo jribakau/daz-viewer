@@ -148,7 +148,7 @@ Bigger or less certain, worth knowing. By theme, best first.
 
 - **Skin that comes back at its colour map, face-on** (Moderate): Fit the skin's albedo inversion against our own walk, so front-lit skin comes back at its colour map instead of 6-15% darker; a look change on every figure, behind a switch.
 - **A ground truth for the coat's darkening** (Moderate): A test-only layered-BSDF walk as ground truth for the coat, to tell whether the darkening on 1,200 coated surfaces (about 25% on a mid colour) is physics, and to fit its K.
-- **Metals with an edge tint** (Moderate): An F82 edge tint, or a measured conductor Fresnel, behind named-metal presets: a hue shift at the rim of gold and copper, small by eye.
+- **Metals with an edge tint** (Moderate, *done 2026-11-07*, Material tab › Surface › Metal or Brushed, then a metal): An F82 edge tint, or a measured conductor Fresnel, behind named-metal presets: a hue shift at the rim of gold and copper, small by eye.
 - **Fit old-shader highlights instead of matching them by eye** (Moderate): Fit the glossiness mapping for about 2,140 3Delight-era surfaces offline, against a re-derived reference, instead of the curve matched by eye today.
 
 **Path tracer core and glass**
@@ -420,7 +420,9 @@ Tells whether a top coat darkens the colour under it by physics or by our heuris
 - **Difficulty:** Moderate — new numerics, in the tests only.
 - **Check:** the test is the check, its output the error table. If K moves, a look at the plan's coat items (Boho Shorts Outfit, Lingerie Robe Set, Throne Defender Armor): how dark each coated colour reads.
 
-### Metals with an edge tint — Moderate
+### Metals with an edge tint — Moderate — done 2026-11-07
+
+Done: Material tab › Surface (a prop's or a garment's) › Metal or Brushed, then one of eight named metals (gold, silver, copper, brass, aluminium, chrome, iron, titanium), protocol 42, `FV_materials_edge_tint` (the renderer's developer.md). The F82 tint rather than (n, k) through the exact conductor: it is OpenPBR's, the record `docs/material-model-plan.md` targets, it keeps a colour map as the metal's head-on colour where (n, k) would replace it, and white is Schlick's bit for bit. Each metal's tint is fitted to its measured (n, k) over the visible spectrum (the renderer's `utils/metal_edge_tints.py`): the F82 curve is within 0.03 of the measured metal at every angle. Measured, the gain is larger than guessed below for the dark metals and smaller for gold: Schlick's is up to 0.18-0.20 too bright toward grazing on chrome, iron and titanium and 0.11 on aluminium, but only 0.02-0.05 on gold, copper and brass, and gold's hue shift at the rim is about 0.01. The multiple scattering gives back by the tint's share of the Fresnel's average. A named metal also gives a surface its colour where the colour is neither edited nor a map's.
 
 Gold and copper get the slight colour shift and dip in reflectance toward their edges that real metals have. Small by eye except on large polished metal.
 

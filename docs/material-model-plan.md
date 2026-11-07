@@ -233,7 +233,8 @@ and the investigation found that route closed:
   transmission and diffuse, by the view direction alone.
 - Energy compensation: Turquin's applies to the metal only. The dielectric specular and the coat
   are albedo-scaled, and transmission keeps uncorrelated Smith.
-- The diffuse is Lambert, with no diffuse roughness. The metal is Schlick, with no edge tint.
+- The diffuse is Lambert, with no diffuse roughness. The metal is Schlick, with OpenPBR's F82 edge tint
+  where a surface names a metal (`FV_materials_edge_tint`, 2026-11-07); no file authors one.
 - Hair swaps in a Chiang fibre BSDF (`shaders/hair_bsdf.h.slang`).
 - Subsurface is a random walk inside a closed mesh. The diffuse exit, diffuse entry and thin
   preview are integrator flags.
@@ -359,7 +360,7 @@ The OpenPBR layer tree, with its albedo-scaling layering:
 
 The things it brings that we lack:
 - coat darkening and coat colour;
-- F82 edge tint on metals;
+- F82 edge tint on metals (there since 2026-11-07 as `Material::edgeTint`, from a named metal);
 - EON diffuse roughness;
 - explicit thin-walled;
 - subsurface as a radius and colour.

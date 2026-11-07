@@ -199,8 +199,8 @@ export function resetOf(key: ValueKey): Record<string, null> {
   return Object.fromEntries([key, ...(defOf(key).resetsAlso ?? [])].map((k) => [k, null]))
 }
 
-/** Every value of the table back to the surface's own; its maps, tint, tiling and fabric stay. */
-export const valuesReset = (): Record<string, null> => Object.fromEntries(SURFACE_VALUES.map((d) => [d.key, null]))
+/** Every value of the table back to the surface's own, and the named metal off; its maps, tint, tiling and fabric stay. */
+export const valuesReset = (): Record<string, null> => Object.fromEntries([...SURFACE_VALUES.map((d) => d.key as string), 'metal'].map((k) => [k, null]))
 
 /**
  * The surfaces an edit of `picked` can go to together: a garment's, whatever their kind, as the

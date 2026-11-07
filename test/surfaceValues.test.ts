@@ -153,7 +153,8 @@ describe('going back', () => {
   it("the section's reset takes the table's values and none of the rest", () => {
     const all = valuesReset()
     expect(Object.values(all).every((v) => v === null)).toBe(true)
-    expect(Object.keys(all).sort()).toEqual(SURFACE_VALUES.map((d) => d.key).sort())
+    // and the named metal, which the looks set under the Surface section
+    expect(Object.keys(all).sort()).toEqual([...SURFACE_VALUES.map((d) => d.key as string), 'metal'].sort())
     for (const stays of ['recolor', 'tone', 'baseMap', 'uvScaleU', 'fabric', 'makeupColor', 'scatterScale']) expect(all).not.toHaveProperty(stays)
   })
 

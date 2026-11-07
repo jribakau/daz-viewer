@@ -66,6 +66,8 @@ export interface MaterialValues {
   fabricScale?: number
   /** The weave's normal strength, 0..2 (1 unless edited). */
   fabricStrength?: number
+  /** A named metal (materialLooks.ts METALS, protocol 42): its measured edge, and its colour where the colour is neither edited nor a map's; null for none. */
+  metal?: string | null
 }
 
 /** A map a surface has, as the materials topic lists it. */
