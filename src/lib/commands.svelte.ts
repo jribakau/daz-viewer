@@ -11,12 +11,16 @@ import {
   addLight,
   dropSelected,
   duplicateSelected,
+  groupSelected,
   lookThrough,
   newScene,
   nextCamera,
   removeSelected,
+  selectAll,
   setTransformMode,
+  toggleHidden,
   toggleIsolate,
+  ungroupSelected,
 } from './native/sceneActions'
 import { redo, undo, undoHistory } from './undo/history.svelte'
 import { TABS, selectTab, tabAvailable } from './state/tabs.svelte'
@@ -88,6 +92,10 @@ export const COMMANDS: readonly Command[] = [
   { id: 'edit.duplicate', group: 'Edit', label: 'Duplicate the selected prop', icon: 'copy', keys: ['Ctrl+D'], enabled: () => selected() && !app.duplicating, run: duplicateSelected },
   { id: 'edit.remove', group: 'Edit', label: 'Remove the selected prop', icon: 'trash', keys: ['Delete'], keywords: 'delete', enabled: selected, run: removeSelected },
   { id: 'edit.deselect', group: 'Edit', label: 'Select nothing', keys: ['Escape'], keywords: 'deselect clear selection', run: () => native.cmd('select', { prop: null }, { touch: false }).catch(() => {}) },
+  { id: 'edit.selectAll', group: 'Edit', label: 'Select every prop', keys: ['Ctrl+A'], keywords: 'all selection', enabled: hasScene, run: selectAll },
+  { id: 'edit.hide', group: 'Edit', label: 'Hide or show the selection', icon: 'eye-off', keys: ['H'], keywords: 'visible visibility toggle', enabled: selected, run: () => toggleHidden() },
+  { id: 'edit.group', group: 'Edit', label: 'Group the selection', icon: 'group', keys: ['Ctrl+G'], keywords: 'group carrier parent together', enabled: selected, run: groupSelected },
+  { id: 'edit.ungroup', group: 'Edit', label: 'Ungroup', icon: 'group', keys: ['Ctrl+Shift+G'], keywords: 'ungroup break apart', enabled: () => native.prop(native.selectedProp)?.kind === 'group', run: ungroupSelected },
   { id: 'edit.move', group: 'Edit', label: 'Move the selected prop', icon: 'move', keys: ['W'], keywords: 'gizmo translate', enabled: gizmoActive, run: () => setTransformMode('move') },
   { id: 'edit.rotate', group: 'Edit', label: 'Rotate the selected prop', icon: 'rotate', keys: ['E'], keywords: 'gizmo turn', enabled: gizmoActive, run: () => setTransformMode('rotate') },
   { id: 'edit.scale', group: 'Edit', label: 'Scale the selected prop', icon: 'scale', keys: ['S'], keywords: 'gizmo size', enabled: gizmoActive, run: () => setTransformMode('scale') },

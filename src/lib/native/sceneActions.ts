@@ -5,7 +5,8 @@
 import { ask } from '@tauri-apps/plugin-dialog'
 import { app } from '../state/app.svelte'
 import { native } from '../state/native.svelte'
-import { isBody, isDaz, type LightType, type PropInfo } from './props'
+import { isBody, isDaz, ridesOn, type LightType, type PropInfo } from './props'
+import { oneStep, type Command } from './oneStep'
 
 export type TransformMode = 'move' | 'rotate' | 'scale'
 
@@ -52,14 +53,16 @@ export async function addGroup() {
   }
 }
 
-/** Duplicates the selected prop; a figure loads again, so a second press waits for the first (`app.duplicating`). */
+/** Duplicates what is selected; a figure loads again, so a second press waits for the first (`app.duplicating`). */
 export async function duplicateSelected() {
-  const id = native.selectedProp
-  if (!id || app.duplicating) return
+  const ids = native.selectedProps
+  if (!ids.length || app.duplicating) return
   app.duplicating = true
   try {
-    const answer = await native.cmd<{ job?: unknown }>('prop.duplicate', { prop: id })
-    if (answer?.job !== undefined) await native.waitJob(answer.job)
+    for (const id of ids) {
+      const answer = await native.cmd<{ job?: unknown }>('prop.duplicate', { prop: id })
+      if (answer?.job !== undefined) await native.waitJob(answer.job)
+    }
   } catch (e) {
     fail(e)
   } finally {
@@ -67,8 +70,49 @@ export async function duplicateSelected() {
   }
 }
 
+const send = (cmd: string, args: Record<string, unknown>) => native.cmd(cmd, args)
+const names = (ids: string[]) => (ids.length === 1 ? (native.prop(ids[0])?.name ?? 'the prop') : `${ids.length} props`)
+
+/** Selects every prop in the scene. */
+export async function selectAll() {
+  const ids = native.props.map((p) => p.id)
+  if (ids.length) await native.cmd('select', { props: ids }, { touch: false }).catch(fail)
+}
+
+/** Shows or hides what is selected: all shown, all hidden; mixed, all hidden. One step. */
+export async function toggleHidden(ids = native.selectedProps) {
+  const ps = ids.map((id) => native.prop(id)).filter((p): p is PropInfo => !!p)
+  if (!ps.length) return
+  const visible = !ps.every((p) => p.visible)
+  await oneStep(send, `${visible ? 'Show' : 'Hide'} ${names(ids)}`, ps.map((p): Command => ['prop.set', { prop: p.id, visible }]), fail)
+}
+
+/** What is selected rides on `parent` (null: on nothing), where it is in the world. One step. */
+export async function rideOn(parent: string | null, ids = native.selectedProps) {
+  const moving = ids.filter((id) => id !== parent)
+  await oneStep(send, `Change what ${names(moving)} rides on`, moving.map((id): Command => ['prop.set', { prop: id, parent }]), fail)
+}
+
+/** A group at what is selected, with it in it. */
+export async function groupSelected() {
+  const ids = native.selectedProps
+  if (!ids.length) return addGroup()
+  await native.cmd('prop.add', { kind: 'group', props: ids }).catch(fail)
+}
+
+/** The selected group's props on what carried it, and it gone. */
+export async function ungroupSelected() {
+  const id = native.selectedProp
+  if (!id || native.prop(id)?.kind !== 'group') return
+  await native.cmd('prop.ungroup', { prop: id }).catch(fail)
+}
+
 /** What Remove asks before a DAZ object goes, since Ctrl+Z loads it again; null for what comes back at once. */
-export function removeQuestion(p: Pick<PropInfo, 'name' | 'kind' | 'body'>): string | null {
+export function removeQuestion(ps: Pick<PropInfo, 'name' | 'kind' | 'body'>[]): string | null {
+  if (ps.length > 1)
+    return ps.some((p) => isDaz(p.kind)) ? `Remove ${ps.length} props from the scene? Ctrl+Z brings them back, loading the DAZ ones again.` : null
+  const p = ps[0]
+  if (!p) return null
   if (isBody(p)) return `Remove ${p.name} from the scene? Ctrl+Z brings it back, loading it again with its morphs, pose and clothing.`
   if (isDaz(p.kind)) return `Remove ${p.name} from the scene? Ctrl+Z brings it back by loading it again.`
   return null
@@ -80,20 +124,22 @@ export function removeQuestion(p: Pick<PropInfo, 'name' | 'kind' | 'body'>): str
  * where it is in the world.
  */
 export async function removeSelected() {
-  const id = native.selectedProp
-  const prop = native.prop(id)
-  if (!id || !prop) return
-  const question = removeQuestion(prop)
+  const ps = native.selectedProps.map((id) => native.prop(id)).filter((p): p is PropInfo => !!p)
+  if (!ps.length) return
+  const question = removeQuestion(ps)
   if (question && !(await ask(question, { title: 'Remove', kind: 'warning', okLabel: 'Remove' }))) return
-  await native.cmd('prop.remove', { prop: id }).catch(fail)
+  // what rides on another of them goes with it
+  const ids = ps.map((p) => p.id)
+  const roots = ps.filter((p) => !ids.some((other) => other !== p.id && ridesOn(native.props, p.id, other)))
+  await oneStep(send, `Remove ${names(ids)}`, roots.map((p): Command => ['prop.remove', { prop: p.id }]), fail)
 }
 
 /** Brings the selection down (or up out of what it is sunk in) to rest on what is under it, else on the ground. */
 export async function dropSelected() {
-  const id = native.selectedProp
-  if (!id) return
+  const ids = native.selectedProps
+  if (!ids.length) return
   try {
-    const answer = await native.cmd<{ job?: unknown }>('prop.drop', { prop: id })
+    const answer = await native.cmd<{ job?: unknown }>('prop.drop', { props: ids })
     if (answer?.job !== undefined) await native.waitJob(answer.job)
   } catch (e) {
     fail(e)
@@ -108,9 +154,9 @@ export async function aimAt(prop: string, at: string) {
 /** Isolate: shows only the selection (with what it carries); again, everything. */
 export async function toggleIsolate() {
   if (native.solo.length) return void native.cmd('view.set', { solo: null }, { touch: false }).catch(fail)
-  const id = native.selectedProp
-  if (!id) return app.notify('Select what to isolate first: Isolate shows only the selection.', 'info')
-  await native.cmd('view.set', { solo: [id] }, { touch: false }).catch(fail)
+  const ids = native.selectedProps
+  if (!ids.length) return app.notify('Select what to isolate first: Isolate shows only the selection.', 'info')
+  await native.cmd('view.set', { solo: ids }, { touch: false }).catch(fail)
 }
 
 /** Looks through a camera prop, or (null) goes back to the free view. */

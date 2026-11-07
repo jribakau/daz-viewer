@@ -19,6 +19,10 @@ vi.mock('../src/lib/native/sceneActions', () => ({
   addLight: mark('addLight'),
   dropSelected: mark('drop'),
   toggleIsolate: mark('isolate'),
+  selectAll: mark('selectAll'),
+  toggleHidden: mark('hide'),
+  groupSelected: mark('group'),
+  ungroupSelected: mark('ungroup'),
   duplicateSelected: mark('duplicate'),
   lookThrough: mark('lookThrough'),
   newScene: mark('new'),
@@ -82,6 +86,14 @@ describe('the command registry', () => {
     key('End')
     key('i')
     expect(ran).toEqual(['drop', 'isolate'])
+  })
+
+  it('selects all on Ctrl+A, hides on H and groups on Ctrl+G', () => {
+    ran.length = 0
+    key('a', { ctrl: true })
+    key('h')
+    key('g', { ctrl: true })
+    expect(ran).toEqual(['selectAll', 'hide', 'group'])
   })
 
   it('has unique ids', () => {

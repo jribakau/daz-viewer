@@ -14,7 +14,7 @@ import { app } from './app.svelte'
 import { contentDirs } from '../actions'
 import { mountRoots } from '../ipc'
 import { fromTopic, lightingPatch } from '../native/lighting'
-import { hasSurfaces, isBody, isDaz, propsOf, PROTOCOL, topicStream, type PropInfo, type TopicEvent } from '../native/props'
+import { hasSurfaces, isBody, isDaz, propsOf, PROTOCOL, selectionOf, topicStream, type PropInfo, type TopicEvent } from '../native/props'
 import { readout } from '../native/pixelReadout.svelte'
 import { disturbsOpen, structuralCommand } from '../sequence'
 import { RtxQuality, type RtxPhase } from '../native/rtx'
@@ -218,9 +218,14 @@ class NativeClient {
     return null
   }
 
-  /** The prop the selection is in ("p:3"), or null. */
+  /** The prop the selection is in ("p:3"), or null: of several selected, the primary (the gizmo's, the panels'). */
   get selectedProp(): string | null {
     return (this.topics.get('selection') as { prop?: string | null } | undefined)?.prop ?? null
+  }
+
+  /** Every prop selected, the primary first. */
+  get selectedProps(): string[] {
+    return selectionOf(this.topics.get('selection')).props.filter((id) => this.#byId.has(id))
   }
 
   /** What the per-prop panels (materials, nodes, export) show: the selected DAZ object or model, else the only one there is. */

@@ -7,6 +7,7 @@
   import { native } from '../lib/state/native.svelte'
   import PropList from './PropList.svelte'
   import PropInspector from './PropInspector.svelte'
+  import SelectionInspector from './SelectionInspector.svelte'
   import Section from './ui/Section.svelte'
   import Icon from './ui/Icon.svelte'
   import Vec3Input from './Vec3Input.svelte'
@@ -91,7 +92,9 @@
 
 <PropList />
 
-{#if prop}
+{#if native.selectedProps.length > 1}
+  <SelectionInspector />
+{:else if prop}
   {#key prop.id}
     <PropInspector {prop} />
   {/key}

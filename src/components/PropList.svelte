@@ -1,21 +1,46 @@
 <script lang="ts">
   // The scene's props as an outliner: each under the prop it rides on. A click selects one (as a
-  // click on it in the viewport does), a double click renames it, the eye shows or hides it, and a
-  // camera's button looks through it. Dragging a row onto another makes it ride on that one; onto
-  // the list's empty space, on nothing.
+  // click on it in the viewport does), Ctrl+click adds or takes one out, Shift+click the rows between;
+  // a double click renames it, the eye shows or hides it, a camera's button looks through it, and a
+  // right-click opens what can be done to the selection. Dragging a row onto another makes it ride on
+  // that one; onto the list's empty space, on nothing. The chips above show one kind, the search box
+  // props by name.
   import { native } from '../lib/state/native.svelte'
   import { app } from '../lib/state/app.svelte'
   import { openDialog } from '../lib/actions'
-  import { kindIcon, kindLabel, propRows, ridesOn, type LightType, type PropInfo } from '../lib/native/props'
+  import { menuItem } from '../lib/commands.svelte'
+  import { isDaz, KIND_LABEL, kindIcon, kindLabel, nextSelection, propRows, ridesOn, TREAT_AS, type LightType, type PropInfo, type PropKind } from '../lib/native/props'
   import { addCamera, addGroup, addLight, duplicateSelected, removeSelected } from '../lib/native/sceneActions'
   import Section from './ui/Section.svelte'
   import Icon from './ui/Icon.svelte'
   import Menu, { SEP, type MenuEntry } from './ui/Menu.svelte'
+  import ContextMenu, { type ContextEntry } from './ui/ContextMenu.svelte'
 
   const props = $derived(native.props)
-  const rows = $derived(propRows(props))
   const selected = $derived(native.selectedProp)
+  const chosen = $derived(new Set(native.selectedProps))
   const viewCamera = $derived(native.viewCamera)
+
+  // the chips: each kind in the scene and how many; one chosen shows that kind alone, and search by name
+  let only = $state<PropKind | null>(null)
+  let search = $state('')
+  const kinds = $derived.by(() => {
+    const count = new Map<PropKind, number>()
+    for (const p of props) count.set(p.kind, (count.get(p.kind) ?? 0) + 1)
+    return [...count].sort((a, b) => Object.keys(KIND_LABEL).indexOf(a[0]) - Object.keys(KIND_LABEL).indexOf(b[0]))
+  })
+  const filtering = $derived(!!only || !!search.trim())
+  // filtered, the rows that match, without their tree
+  const rows = $derived.by(() => {
+    const all = propRows(props)
+    if (!filtering) return all
+    const words = search.trim().toLowerCase()
+    return all.filter((r) => (!only || r.prop.kind === only) && (!words || r.prop.name.toLowerCase().includes(words))).map((r) => ({ ...r, depth: 0 }))
+  })
+  $effect(() => {
+    // a kind no longer in the scene: all again
+    if (only && !kinds.some(([k]) => k === only)) only = null
+  })
 
   const fail = (e: unknown) => app.notify(String((e as Error).message ?? e), 'error')
 
@@ -24,9 +49,45 @@
   let dragged = $state<string | null>(null)
   let over = $state<string | null>(null)
 
-  function select(id: string) {
-    native.cmd('select', { prop: selected === id ? null : id }, { touch: false }).catch(() => {})
+  function select(id: string, e?: MouseEvent) {
+    const ids = nextSelection(native.selectedProps, id, { ctrl: e?.ctrlKey || e?.metaKey, shift: e?.shiftKey }, rows.map((r) => r.prop.id))
+    native.cmd('select', ids.length ? { props: ids } : { prop: null }, { touch: false }).catch(() => {})
   }
+
+  // right-click: on a row not selected, it alone; then what can be done to what is selected
+  let menuAt = $state<{ x: number; y: number } | null>(null)
+  function openMenu(e: MouseEvent, p: PropInfo) {
+    e.preventDefault()
+    if (!chosen.has(p.id)) native.cmd('select', { props: [p.id] }, { touch: false }).catch(() => {})
+    menuAt = { x: e.clientX, y: e.clientY }
+  }
+  const menuEntries = $derived.by((): ContextEntry[] => {
+    const p = native.prop(selected)
+    if (!p) return []
+    const several = native.selectedProps.length > 1
+    const fromCommand = (id: string, label?: string): ContextEntry => {
+      const m = menuItem(id)
+      return { ...m, label: label ?? m.label }
+    }
+    const entries: ContextEntry[] = [
+      fromCommand('view.frameSelected', 'Frame'),
+      fromCommand('view.isolate', native.solo.length ? 'Show everything' : 'Isolate'),
+      fromCommand('edit.hide', native.selectedProps.every((id) => native.prop(id)?.visible) ? 'Hide' : 'Show'),
+      fromCommand('edit.drop', 'Drop to the ground'),
+      'sep',
+      fromCommand('edit.duplicate', 'Duplicate'),
+      fromCommand('edit.group', several ? 'Group' : 'Group it'),
+    ]
+    if (p.kind === 'group' && !several) entries.push(fromCommand('edit.ungroup'))
+    if (!several) entries.push({ label: 'Rename', icon: 'file', keys: 'F2', run: () => startRename(p) })
+    entries.push(fromCommand('edit.remove', 'Remove'))
+    if (isDaz(p.kind) && !several) {
+      entries.push({ heading: 'Treat as' })
+      for (const k of TREAT_AS)
+        entries.push({ label: KIND_LABEL[k], checked: p.kind === k, run: () => (p.kind === k ? undefined : native.cmd('prop.set', { prop: p.id, kind: k }).catch(fail)) })
+    }
+    return entries
+  })
 
   function startRename(p: PropInfo) {
     renaming = p.id
@@ -70,18 +131,30 @@
   }
 </script>
 
-<Section title="Scene" count={rows.length || undefined}>
+<Section title="Scene" count={props.length || undefined}>
   {#snippet actions()}
-    <button class="ghost icon" disabled={!selected || app.duplicating} onclick={duplicateSelected} title={app.duplicating ? 'Duplicating…' : 'Duplicate the selected prop (Ctrl+D)'} aria-label="Duplicate">
+    <button class="ghost icon" disabled={!selected || app.duplicating} onclick={duplicateSelected} title={app.duplicating ? 'Duplicating…' : 'Duplicate the selection (Ctrl+D)'} aria-label="Duplicate">
       {#if app.duplicating}<span class="spinner"></span>{:else}<Icon name="copy" size={14} />{/if}
     </button>
-    <button class="ghost icon" disabled={!selected} onclick={removeSelected} title="Remove the selected prop from the scene (Delete)" aria-label="Remove"><Icon name="trash" size={14} /></button>
+    <button class="ghost icon" disabled={!selected} onclick={removeSelected} title="Remove the selection from the scene (Delete)" aria-label="Remove"><Icon name="trash" size={14} /></button>
     <Menu items={addMenu} label="Add" variant="primary" align="right" disabled={!native.base}>
       {#snippet trigger()}<Icon name="plus" size={13} stroke={2.4} />Add{/snippet}
     </Menu>
   {/snippet}
 
-  {#if !rows.length}
+  {#if props.length > 1}
+    <div class="filter">
+      <div class="chips" role="group" aria-label="Show one kind">
+        {#each kinds as [kind, n] (kind)}
+          <button class="chip" class:on={only === kind} aria-pressed={only === kind} onclick={() => (only = only === kind ? null : kind)} title={only === kind ? 'Show every kind' : `Show only ${KIND_LABEL[kind].toLowerCase()}s`}
+            ><Icon name={kindIcon({ kind })} size={12} />{n}</button
+          >
+        {/each}
+      </div>
+      <input type="search" placeholder="Find a prop" bind:value={search} aria-label="Find a prop by name" />
+    </div>
+  {/if}
+  {#if !props.length}
     <div class="empty">
       The scene is empty.<br /><span class="small">Add characters, props and sets from the library or drop files on the viewport; add cameras, lights and groups with Add.</span>
     </div>
@@ -104,7 +177,9 @@
       {#each rows as r (r.prop.id)}
         {@const p = r.prop}
         <li
-          class:sel={selected === p.id}
+          class:sel={chosen.has(p.id)}
+          class:primary={selected === p.id}
+          oncontextmenu={(e) => openMenu(e, p)}
           class:hidden={!p.visible}
           class:target={over === p.id && canDrop(p.id)}
           style:padding-left="{r.depth * 16 + 4}px"
@@ -142,7 +217,7 @@
               }}
             />
           {:else}
-            <button class="name" onclick={(e) => e.detail < 2 && select(p.id)} ondblclick={() => startRename(p)} onkeydown={(e) => e.key === 'F2' && startRename(p)} title="{p.name} (double-click or F2 to rename)">{p.name}</button>
+            <button class="name" onclick={(e) => e.detail < 2 && select(p.id, e)} ondblclick={() => startRename(p)} onkeydown={(e) => e.key === 'F2' && startRename(p)} title="{p.name} (double-click or F2 to rename; Ctrl+click to add to the selection, Shift+click for the rows between)">{p.name}</button>
           {/if}
           {#if p.kind === 'camera'}
             <button class="tool" class:on={viewCamera === p.id} onclick={() => lookThrough(p.id)} title={viewCamera === p.id ? 'Back to the free view' : 'Look through this camera'} aria-label={viewCamera === p.id ? 'Back to the free view' : 'Look through'} aria-pressed={viewCamera === p.id}
@@ -154,11 +229,16 @@
           >
         </li>
       {/each}
+      {#if filtering && !rows.length}<li class="none muted small">Nothing here is called that.</li>{/if}
       <!-- a drop here (on the list, not on a row) is a drop on nothing -->
       <li class="dropzone" class:armed={canDrop(null)}>{canDrop(null) ? 'Drop here to ride on nothing' : 'Drag a prop onto another to make it ride on it'}</li>
     </ul>
   {/if}
 </Section>
+
+{#if menuAt && menuEntries.length}
+  <ContextMenu entries={menuEntries} at={menuAt} label="The selection" onclose={() => (menuAt = null)} />
+{/if}
 
 <style>
   .empty {
@@ -191,7 +271,44 @@
 
   li.sel {
     background: var(--accent-soft);
+  }
+
+  /* of several selected, the one the gizmo and the panels are on */
+  li.sel.primary {
     box-shadow: inset 0 0 0 1px var(--accent-line);
+  }
+
+  li.none {
+    padding: 6px 10px;
+  }
+
+  .filter {
+    display: grid;
+    gap: 6px;
+    margin-bottom: 6px;
+  }
+
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 22px;
+    padding: 1px 7px;
+    font-size: 11px;
+    border-radius: 999px;
+    color: var(--muted);
+  }
+
+  .chip.on {
+    background: var(--accent-soft);
+    border-color: var(--accent-line);
+    color: var(--text);
   }
 
   li.target {

@@ -3,7 +3,7 @@
 // and a quaternion shown as the degrees the renderer's gizmo uses.
 
 import { describe, expect, it } from 'vitest'
-import { applyEvent, eulerOf, hasSurfaces, isBody, isDaz, kindIcon, kindLabel, propRows, propsOf, ridesOn, topicStream, type PropInfo } from '../../src/lib/native/props'
+import { applyEvent, eulerOf, hasSurfaces, isBody, isDaz, kindIcon, kindLabel, nextSelection, propRows, propsOf, ridesOn, selectionOf, topicStream, type PropInfo } from '../../src/lib/native/props'
 
 const prop = (id: string, parent: string | null = null): PropInfo => ({
   id,
@@ -136,5 +136,24 @@ describe('kinds', () => {
     expect(isDaz('group')).toBe(false)
     expect(hasSurfaces('model')).toBe(true)
     expect(hasSurfaces('group')).toBe(false)
+  })
+})
+
+describe('the selection', () => {
+  it('reads the primary first, and one prop from a renderer before several', () => {
+    expect(selectionOf({ prop: 'p:2', props: ['p:2', 'p:5'], node: null })).toEqual({ primary: 'p:2', props: ['p:2', 'p:5'], node: null })
+    expect(selectionOf({ prop: 'p:2', node: 3 })).toEqual({ primary: 'p:2', props: ['p:2'], node: 3 })
+    expect(selectionOf({ prop: null })).toEqual({ primary: null, props: [], node: null })
+  })
+
+  it('takes a click alone, Ctrl in or out, Shift the rows between', () => {
+    const order = ['a', 'b', 'c', 'd']
+    expect(nextSelection(['a', 'c'], 'b', {}, order)).toEqual(['b'])
+    expect(nextSelection(['b'], 'b', {}, order)).toEqual([])
+    expect(nextSelection(['a'], 'c', { ctrl: true }, order)).toEqual(['c', 'a'])
+    expect(nextSelection(['c', 'a'], 'c', { ctrl: true }, order)).toEqual(['a'])
+    expect(nextSelection(['b'], 'd', { shift: true }, order)).toEqual(['b', 'c', 'd'])
+    expect(nextSelection(['c'], 'a', { shift: true }, order)).toEqual(['c', 'a', 'b'])
+    expect(nextSelection([], 'c', { shift: true }, order)).toEqual(['c'])
   })
 })
