@@ -60,6 +60,9 @@ export interface LightingTopic {
     /** Protocol 41: local exposure's lift of the shadows and hold of the highlights (absent from an older renderer's topic). */
     localShadows?: number
     localHighlights?: number
+    /** Protocol 43: the Shaped curve's handles (absent from an older renderer's topic). */
+    toe?: number
+    shoulder?: number
   }
 }
 
@@ -180,6 +183,8 @@ export function lightingPatch(L: LightingState, R: RasterOptions, hdri: string |
       star: R.star,
       localShadows: R.localShadows,
       localHighlights: R.localHighlights,
+      toe: R.toe,
+      shoulder: R.shoulder,
     },
   }
 }
@@ -283,6 +288,8 @@ export function fromTopic(topic: unknown, now?: { lighting: LightingState; raste
       ...(tonemap.bloom !== undefined ? { bloom: tonemap.bloom, star: tonemap.star ?? 0 } : {}),
       // nor, before 41, local exposure
       ...(tonemap.localShadows !== undefined ? { localShadows: tonemap.localShadows, localHighlights: tonemap.localHighlights ?? 0 } : {}),
+      // nor, before 43, the Shaped curve's handles
+      ...(tonemap.toe !== undefined ? { toe: tonemap.toe, shoulder: tonemap.shoulder ?? 0.5 } : {}),
     },
     hdri: env.source === 'hdr' ? env.path : env.source === 'studio' ? null : undefined,
     loading: !!env.loading,
@@ -328,6 +335,8 @@ export function savedLighting(L: LightingState, R: RasterOptions): SavedLighting
       star: R.star,
       localShadows: R.localShadows,
       localHighlights: R.localHighlights,
+      toe: R.toe,
+      shoulder: R.shoulder,
     },
   }
 }

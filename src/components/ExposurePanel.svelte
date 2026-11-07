@@ -25,6 +25,7 @@
     { value: 'agx', label: 'AgX' },
     { value: 'neutral', label: 'Khronos Neutral' },
     { value: 'filmic', label: 'Cineon' },
+    { value: 'shaped', label: 'Shaped' },
   ]
 
   const L = $derived(app.lighting)
@@ -190,7 +191,29 @@
       <button class="ghost" onclick={() => app.setRaster({ whiteBalance: R.whiteBalance, tint: R.tint, contrast: R.contrast, saturation: R.saturation, vignette: R.vignette })} title="White balance, tint, contrast, saturation and vignette back to neutral; the tone curve and the look stay">Neutral</button>
     {/if}
   {/snippet}
-  <SelectField label="Tone curve" title="How the light's range is fitted to the screen's: ACES and AgX roll highlights off like film, Neutral keeps colours truest" value={app.raster.toneMap} options={TONE_MAPS} onchange={(v) => app.setRaster({ toneMap: v as typeof app.raster.toneMap })} />
+  <SelectField label="Tone curve" title="How the light's range is fitted to the screen's: ACES and AgX roll highlights off like film, Neutral keeps colours truest, Shaped is a film curve whose toe and shoulder you set" value={app.raster.toneMap} options={TONE_MAPS} onchange={(v) => app.setRaster({ toneMap: v as typeof app.raster.toneMap })} />
+  {#if app.raster.toneMap === 'shaped'}
+    <Slider
+      label="Toe"
+      title="How deep the shadows go: 0 keeps them open, 1 crushes them toward black. Only what is under mid grey moves; mid grey stays where Neutral puts it"
+      value={app.raster.toe}
+      min={0}
+      max={1}
+      step={0.05}
+      reset={R.toe}
+      oninput={(v) => app.setRaster({ toe: v })}
+    />
+    <Slider
+      label="Shoulder"
+      title="How the highlights roll off into white: 0 keeps them bright and rolls off late, about as Neutral does; 1 starts early and goes gently, holding more of a bright sky or a lamp. Only what is over mid grey moves"
+      value={app.raster.shoulder}
+      min={0}
+      max={1}
+      step={0.05}
+      reset={R.shoulder}
+      oninput={(v) => app.setRaster({ shoulder: v })}
+    />
+  {/if}
   <Slider
     label="White balance"
     title="The colour of light the camera takes for white: below the light's own the picture goes cooler, above it warmer. 6500 K leaves it as it is; about 4000 K takes some of a sunset's orange out, as a camera's auto white balance would"

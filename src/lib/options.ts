@@ -131,7 +131,8 @@ export interface SavedLightPreset {
   hdri: string | null
 }
 
-export type ToneMap = 'aces' | 'agx' | 'neutral' | 'filmic'
+/** `shaped`: a filmic curve with a toe and a shoulder to set (RasterOptions toe, shoulder; protocol 43). */
+export type ToneMap = 'aces' | 'agx' | 'neutral' | 'filmic' | 'shaped'
 
 /**
  * How exposure is set: `simple`, the Exposure slider (times the physical sky's meter); a physical
@@ -190,6 +191,13 @@ export interface RasterOptions {
    */
   localShadows: number
   localHighlights: number
+  /**
+   * The Shaped tone curve's handles (protocol 43), 0 to 1 each, read only with `toneMap` 'shaped':
+   * how deep the shadows go (0 open, 1 crushed) and how early and gently the highlights roll off into
+   * white (0 late, about as Khronos Neutral's; 1 early and gently). Mid grey stays where Neutral puts it.
+   */
+  toe: number
+  shoulder: number
 }
 
 /**
@@ -286,6 +294,8 @@ export const defaultRaster: RasterOptions = {
   star: 0,
   localShadows: 0,
   localHighlights: 0,
+  toe: 0.5,
+  shoulder: 0.5,
 }
 
 export type DisplayMode = 'shaded' | 'clay' | 'wireframe' | 'normals' | 'exposure'

@@ -458,7 +458,10 @@ sky): 0.4913 against 0.4912 before.
   asked only to lift (renderer RENDERING_ARCHITECTURE.md, Local exposure).*
 - **Unreal's parametric filmic curve** (S): `TonemapCommon.ush` `FilmToneMap` with the gamut parts of
   `PostProcessCombineLUTs.usf`. Checked offline: 16 maps to 1.01, so the clamp's assumption holds. The
-  gain is toe and shoulder handles and the red roll-off.
+  gain is toe and shoulder handles and the red roll-off. *Done 2026-11-07 as a curve of our own (View
+  tab › Tone curve › Shaped, Toe and Shoulder, protocol 43), not Unreal's code: mid grey where Neutral
+  puts it, white at 16, the hue kept on the way to white (renderer RENDERING_ARCHITECTURE.md, The
+  Shaped tone curve).*
 - **Energy-conserving bloom for stills** (M): a mip chain with the (1−k)/k split of
   `BloomFinalizeApplyConstants.usf`, faded in with the hand-off. *Done 2026-11-07 for every frame,
   with a star from the aperture blades (falcor-ideas.md, Bloom): nothing to fade, the moving view
