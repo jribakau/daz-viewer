@@ -105,7 +105,7 @@ Cheap, low risk, clear payoff. By theme, best first.
 - **A wipe against a kept frame** (Easy): Snapshot a converged still and drag a divider between it and the live image, so the user judges any change side by side; raw against denoised can come later.
 - **Display views for material, instance, mesh density and back-facing normals** (Easy): Material, instance, mesh-density, back-facing-normal and shading-path views, added as cases in the existing visualize switch and reached from the Display menu.
 - **A map of where each pixel of a still stopped** (Easy): Keep each still pixel's sample count in the sign of the convergence image and show it as a map, so the adaptive stop's settings are set on evidence.
-- **Pixel readout: what is at this pixel, and how bright** (Moderate): A readout of a pixel's evaluated material and its radiance in cd/m²: first a texel readback beside the existing pick, then a one-thread flag mode next to the camera-medium probe.
+- **Pixel readout: what is at this pixel, and how bright** (Moderate): A readout of a pixel's evaluated material and its radiance in cd/m²: first a texel readback beside the existing pick, then a one-thread flag mode next to the camera-medium probe. *Done 2026-11-07.*
 - **Driver ray-tracing validation behind FV_RTV** (Easy): Turn on VK_NV_ray_tracing_validation under an FV_RTV switch, so misuse of acceleration structures is logged and kept in the crash trail before the device is lost.
 - **Count and locate the samples the NaN guard throws away** (Easy): Count and locate the non-finite samples the guard sets to zero, and check the DLSS guide writes that have no guard, through one shared debug buffer.
 - **Per-pixel GPU time from the shader clock** (Easy): A heat map of each pixel's thread time from VK_KHR_shader_clock, in its own debug variant, that shows in one run where a frame's cost lands.
@@ -780,7 +780,9 @@ A Display mode that colours each pixel of a Refined still by the samples it took
 - **Difficulty:** Easy — one write in an existing branch, and a post-stage view.
 - **Check:** unit test of the encode and decode beside `tests/test_adaptive_stop.cpp`. A look for the user: on a Refined still of a figure, a flat backdrop or sky reads `adaptiveMin`, hair and skin at or near the cap.
 
-### Pixel readout: what is at this pixel, and how bright — Moderate
+### Pixel readout: what is at this pixel, and how bright — Moderate — done 2026-11-07
+
+Done as step 2 alone, which covers step 1: the one-thread mode (`ePtInspectPixel`) reads the frame's image at the pixel too, so no texel copy was needed. Display › Pixel readout in the app: a click reads out instead of selecting, and a card beside the pixel shows the surface's name, its evaluated colour, roughness, metal and IOR and what else it has (transmission, emission in cd/m², coat, sheen, a scattering medium's albedo, opacity), and the brightness in cd/m² and in stops from middle grey at the exposure, at so many samples; it reads again every 250 ms while the still refines. It takes the push constant's last slot (`pixelInspect`, 256 bytes now); it shares the probe's branch rather than adding one. The renderer's RENDERING_ARCHITECTURE.md, The pixel readout. Not looked at in the app.
 
 Point at a pixel and read its evaluated material (base colour after textures, roughness, IOR, emission) and its linear radiance in cd/m². "Does it look too dark" becomes a number in the app.
 

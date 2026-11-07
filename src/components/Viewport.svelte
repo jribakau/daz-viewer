@@ -25,6 +25,8 @@
   import { connect, layoutFor, presentFailure, type AttachAnswer, type Layout, type PresentStatus } from '../lib/native/presenter'
   import { defaultFrame, FRAME_ASPECTS, fitRect, frameLabel, guideRect, type Rect } from '../lib/frame'
   import { wipe } from '../lib/native/wipe.svelte'
+  import { readout } from '../lib/native/pixelReadout.svelte'
+  import PixelReadoutCard from './PixelReadoutCard.svelte'
 
   let el = $state<HTMLDivElement | null>(null)
   let dragging = $state(false)
@@ -332,8 +334,12 @@
     sendFly()
   }
 
+  // where the left button went down: released within a few pixels of it, a click, which the pixel
+  // readout reads out (the renderer then selects nothing: view.set select)
+  let pressedAt: { x: number; y: number } | null = null
   function down(e: PointerEvent) {
     el!.setPointerCapture(e.pointerId)
+    pressedAt = e.button === 0 ? { x: e.clientX, y: e.clientY } : null
     syncButtons(e)
   }
   function move(e: PointerEvent) {
@@ -343,6 +349,13 @@
   }
   function up(e: PointerEvent) {
     syncButtons(e)
+    const press = pressedAt
+    pressedAt = null
+    if (!readout.on || !press || e.button !== 0 || Math.hypot(e.clientX - press.x, e.clientY - press.y) >= 4) return
+    const a = at(e)
+    if (a.x < 0 || a.y < 0 || a.x > a.w || a.y > a.h) return
+    const r = el!.getBoundingClientRect()
+    readout.read(a, { x: e.clientX - r.left, y: e.clientY - r.top })
   }
   // The wipe's divider: dragged by its handle, never the camera
   let wiping = false
@@ -418,6 +431,9 @@
   {/if}
   {#if native.base && app.settings.view.stats}
     <StatsOverlay />
+  {/if}
+  {#if native.base && readout.on}
+    <PixelReadoutCard width={stage.x + stage.w} height={stage.y + stage.h} />
   {/if}
   {#if native.base}
     <!-- svelte-ignore a11y_no_static_element_interactions -->

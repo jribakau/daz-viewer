@@ -1,7 +1,7 @@
 <script lang="ts">
   // The viewport bar's Display: how the viewport draws the scene (shaded, clay, wire, normals), what it
-  // draws over it (grid, markers, the axis gizmo, performance stats) and whether a click in it
-  // selects. Saved with the settings (app.setView); the Display commands are the keys (G, the grid).
+  // draws over it (grid, markers, the axis gizmo, performance stats) and what a click in it does:
+  // select, or read out the pixel (lib/native/pixelReadout). Saved with the settings (app.setView); the Display commands are the keys (G, the grid).
   import { app } from '../lib/state/app.svelte'
   import type { DisplayMode } from '../lib/options'
   import Dropdown from './ui/Dropdown.svelte'
@@ -9,6 +9,7 @@
   import Icon from './ui/Icon.svelte'
   import { EXPOSURE_BANDS, EXPOSURE_CLIPPED, EXPOSURE_CRUSHED } from '../lib/native/exposureView'
   import { wipe } from '../lib/native/wipe.svelte'
+  import { readout } from '../lib/native/pixelReadout.svelte'
 
   const V = $derived(app.settings.view)
 
@@ -58,7 +59,14 @@
     label="Click to select"
     title="A click in the viewport selects what it hits. Off, clicks leave the selection as it is (select in the Scene tab instead), and a double-click still centres the view"
     checked={V.select}
+    disabled={readout.on}
     onchange={(on) => app.setView({ select: on })}
+  />
+  <Switch
+    label="Pixel readout"
+    title="A click in the viewport reads that pixel instead of selecting: the surface there, its material as the renderer sees it with its textures (colour, roughness, metal, IOR, emission), and how bright the image is there, in cd/m² and in stops from middle grey. It reads again as the still refines, so the numbers settle with the image"
+    checked={readout.on}
+    onchange={(on) => (on ? readout.start() : readout.end())}
   />
 </Dropdown>
 

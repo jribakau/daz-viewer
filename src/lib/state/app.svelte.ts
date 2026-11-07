@@ -7,6 +7,7 @@ import type { LibraryScope } from './library.svelte'
 import { native } from './native.svelte'
 import { savedLighting, type TopicValues } from '../native/lighting'
 import { followElevation } from '../sunPath'
+import { readout } from '../native/pixelReadout.svelte'
 
 /** The ground and camera options the renderer takes, in `lighting.set`. */
 const LIGHTING_RASTER: (keyof RasterOptions)[] = [
@@ -210,8 +211,9 @@ class AppState {
     // only what the renderer draws: a command restarts an RTX still, and stats, the axis gizmo or the
     // frame are the app's own (the frame sends its own, Viewport)
     if (drawn(v) !== before) void native.cmd('view.set', { display: v.display, grid: v.grid, helpers: v.helpers }).catch((e) => console.warn('[view]', e))
-    // what a click does changes nothing on screen: it leaves a settled still refining
-    if (v.select !== was.select) void native.cmd('view.set', { select: v.select }, { touch: false }).catch((e) => console.warn('[view]', e))
+    // what a click does changes nothing on screen: it leaves a settled still refining; while the pixel
+    // readout is on, a click reads out and selects nothing
+    if (v.select !== was.select) void native.cmd('view.set', { select: v.select && !readout.on }, { touch: false }).catch((e) => console.warn('[view]', e))
   }
 
   /** The lens of the view in use: the camera prop's the viewport looks through, else the free view's. */
