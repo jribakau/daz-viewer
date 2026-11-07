@@ -3,7 +3,7 @@
   // a Slider's number is). The picker is a popover in the top layer, so the sidebar's scrolling
   // doesn't clip it: a saturation/brightness square, a hue strip, the colour it opened with (a click
   // goes back to it), the hex, an eyedropper for a colour off the render, then the swatches the
-  // caller offers and the colours used last.
+  // caller offers, the colours in harmony with one, and the colours used last.
   //
   // Like a Slider, a drag calls `oninput` once a frame and `onchange` on release; a discrete pick
   // calls both. Without `oninput` the picker only previews the colour until the release (the iris,
@@ -11,7 +11,7 @@
   import { tick, untrack } from 'svelte'
   import { app } from '../lib/state/app.svelte'
   import { frameBatch } from '../lib/frameBatch'
-  import { hexToHsv, hsvToHex, parseColor, pushRecentColor, type Hsv, type Swatch } from '../lib/color'
+  import { HARMONY_SCHEMES, HUELESS, RYB_WHEEL_CSS, harmonyRows, hexToHsv, hsvToHex, parseColor, pushRecentColor, rgbHueToRyb, rybHueToRgb, type Hsv, type Swatch } from '../lib/color'
   import { placePopover } from '../lib/popover'
   import { RECENT_COLORS } from '../lib/ipc'
   import EditMark from './ui/EditMark.svelte'
@@ -271,12 +271,13 @@
     open(o?: { signal?: AbortSignal }): Promise<{ sRGBHex: string }>
   }
   const Dropper = (globalThis as unknown as { EyeDropper?: new () => EyeDropperLike }).EyeDropper
-  async function dropper() {
+  /** A colour off the screen, into `use`: this picker's colour, or the harmony's pinned one. */
+  async function dropper(use: (hex: string) => void) {
     if (!Dropper) return
     picking = true
     try {
       const got = parseColor((await new Dropper().open()).sRGBHex)
-      if (got) set(got)
+      if (got) use(got)
     } catch (e) {
       if ((e as Error)?.name !== 'AbortError') console.warn('eyedropper', e)
     } finally {
@@ -284,6 +285,24 @@
       square?.focus({ preventScroll: true })
     }
   }
+
+  // ---- harmony: the colours that go with one, turned on the painter's wheel (color.ts harmonyRows).
+  // The one matched is pinned for every picker (the outfit, taken off the screen), else this picker's
+  // colour as it opened, so the swatches stay put while a pick of one changes the colour.
+  const pinned = $derived(app.settings.harmonyAnchor)
+  const anchor = $derived(pinned ?? opened ?? start)
+  const scheme = $derived(HARMONY_SCHEMES.find((x) => x.id === app.settings.harmonyScheme) ?? HARMONY_SCHEMES[0])
+  const rows = $derived(harmonyRows(anchor, scheme.id))
+  const anchorHsv = $derived(hexToHsv(anchor))
+  const anchorRyb = $derived(rgbHueToRyb(anchorHsv.h))
+  const hueless = $derived(anchorHsv.s < HUELESS)
+  const pin = (hex: string | null) => app.updateSettings({ harmonyAnchor: hex })
+  // a point of a scheme's little wheel, painter's degrees from the top, clockwise
+  const onWheel = (deg: number) => {
+    const a = (deg * Math.PI) / 180
+    return { left: `${50 + 31 * Math.sin(a)}%`, top: `${50 - 31 * Math.cos(a)}%` }
+  }
+  const wheelColor = (ryb: number) => hsvToHex({ h: rybHueToRgb(ryb), s: 0.85, v: 0.95 })
 
   const recent = $derived(app.settings.recentColors)
   const shown = $derived(value ?? '')
@@ -421,7 +440,7 @@
         onkeydown={hexKey}
       />
       {#if Dropper}
-        <button class="tool" onclick={dropper} title="Pick a colour from the screen, the render among it" aria-label="Pick a colour from the screen">
+        <button class="tool" onclick={() => dropper(set)} title="Pick a colour from the screen, the render among it" aria-label="Pick a colour from the screen">
           <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"
             ><path d="M10.6 1.9a1.9 1.9 0 0 1 2.7 0l.8.8a1.9 1.9 0 0 1 0 2.7l-1.6 1.6.6.6-1 1-.6-.6-5.4 5.4H3.4L2 14.8 1.2 14l1.4-1.4V9.9L8 4.5l-.6-.6 1-1 .6.6zM8.9 5.4 3.6 10.7v1.7h1.7l5.3-5.3z" fill="currentColor" /></svg
           >
@@ -440,6 +459,67 @@
         </div>
       </div>
     {/if}
+
+    <div class="group harmony">
+      <div class="harmony-head">
+        <span class="caption">Harmony</span>
+        <span class="anchor-tools">
+          <span
+            class="anchor"
+            class:pinned={!!pinned}
+            style:background-color={anchor}
+            title={pinned ? `Matching ${pinned}, pinned for every colour picker` : `Matching ${anchor}, the colour this picker opened with`}
+          ></span>
+          {#if pinned}
+            <button class="tool mini" onclick={() => pin(null)} title="Unpin {pinned}: each picker matches its own colour again" aria-label="Unpin the colour to match">
+              <svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /></svg>
+            </button>
+          {:else}
+            <button class="tool mini" onclick={() => pin(draft)} title="Pin {draft} as the colour to match, in every colour picker" aria-label="Pin this colour to match">
+              <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"
+                ><path d="M10.2 1.6l4.2 4.2-1.5.5-2.6 2.6.3 3.2-1.3 1.3-2.9-2.9-3.6 3.6-.9-.9 3.6-3.6-2.9-2.9 1.3-1.3 3.2.3 2.6-2.6z" fill="currentColor" /></svg
+              >
+            </button>
+          {/if}
+          {#if Dropper}
+            <button class="tool mini" onclick={() => dropper(pin)} title="Pin a colour from the screen to match, in every colour picker: the outfit, the hair" aria-label="Pin a colour from the screen to match">
+              <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"
+                ><path d="M10.6 1.9a1.9 1.9 0 0 1 2.7 0l.8.8a1.9 1.9 0 0 1 0 2.7l-1.6 1.6.6.6-1 1-.6-.6-5.4 5.4H3.4L2 14.8 1.2 14l1.4-1.4V9.9L8 4.5l-.6-.6 1-1 .6.6zM8.9 5.4 3.6 10.7v1.7h1.7l5.3-5.3z" fill="currentColor" /></svg
+              >
+            </button>
+          {/if}
+        </span>
+      </div>
+      <div class="schemes" role="group" aria-label="Harmony">
+        {#each HARMONY_SCHEMES as sc (sc.id)}
+          {@const own = hueless ? { left: '50%', top: '50%' } : onWheel(anchorRyb)}
+          <button class="scheme" class:on={scheme.id === sc.id} aria-pressed={scheme.id === sc.id} title="{sc.name}: {sc.title}" aria-label={sc.name} onclick={() => app.updateSettings({ harmonyScheme: sc.id })}>
+            <span class="wheel" style:background={RYB_WHEEL_CSS}></span>
+            {#if !hueless}
+              {#each sc.turns as t (t)}
+                {@const p = onWheel(anchorRyb + t)}
+                <i class="dot" style:left={p.left} style:top={p.top} style:background-color={wheelColor(anchorRyb + t)}></i>
+              {/each}
+            {/if}
+            <i class="dot own" style:left={own.left} style:top={own.top} style:background-color={anchor}></i>
+          </button>
+        {/each}
+      </div>
+      <span class="muted small">{scheme.name}{pinned ? ', with the pinned colour' : ''}</span>
+      {#if rows}
+        <div class="tones">
+          {#each rows as r (r.turn)}
+            <div class="tone-set" role="group" aria-label={r.tones[0].name.split(',')[0]}>
+              {#each r.tones as t (t.name)}
+                <button class="sw" class:on={t.color === draft} style:background-color={t.color} title="{t.name} ({t.color})" aria-label={t.name} aria-pressed={t.color === draft} onclick={() => set(t.color)}></button>
+              {/each}
+            </div>
+          {/each}
+        </div>
+      {:else}
+        <p class="muted small">A grey has no hue to turn on the wheel: pin a colour to match, or choose Monochrome.</p>
+      {/if}
+    </div>
 
     {#if recent.length}
       <div class="group">
@@ -740,6 +820,104 @@
   .sw:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 1px;
+  }
+
+  /* ---- harmony */
+  .harmony-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  .anchor-tools {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+  }
+
+  .anchor {
+    width: 18px;
+    height: 18px;
+    margin-right: 2px;
+    border: 1px solid rgb(0 0 0 / 0.35);
+    border-radius: 50%;
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.08);
+  }
+
+  .anchor.pinned {
+    box-shadow: 0 0 0 2px var(--panel-2), 0 0 0 3px var(--accent);
+  }
+
+  .tool.mini {
+    width: 20px;
+    height: 20px;
+  }
+
+  .schemes {
+    display: flex;
+    gap: 4px;
+  }
+
+  /* a scheme as a little painter's wheel, the colour and its partners as dots on it */
+  .scheme {
+    position: relative;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border-radius: 50%;
+  }
+
+  .scheme.on {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 1px var(--accent);
+  }
+
+  .wheel {
+    position: absolute;
+    inset: 3px;
+    border-radius: 50%;
+    opacity: 0.55;
+    mask: radial-gradient(circle, transparent 48%, #000 52%);
+  }
+
+  .scheme.on .wheel,
+  .scheme:hover .wheel {
+    opacity: 0.9;
+  }
+
+  .dot {
+    position: absolute;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    border: 1px solid rgb(0 0 0 / 0.6);
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+  }
+
+  .dot.own {
+    width: 8px;
+    height: 8px;
+    border: 1.5px solid #fff;
+    box-shadow: 0 0 0 1px rgb(0 0 0 / 0.55);
+  }
+
+  .tones {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 8px;
+  }
+
+  .tone-set {
+    display: flex;
+    gap: 3px;
+  }
+
+  .small {
+    margin: 0;
+    font-size: 11px;
+    line-height: 1.35;
   }
 
   .foot {

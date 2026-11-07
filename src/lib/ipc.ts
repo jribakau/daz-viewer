@@ -4,6 +4,7 @@
 import { Channel, invoke, isTauri } from '@tauri-apps/api/core'
 import { defaultView, defaultCamera, defaultLighting, lookOf, cloudsFromBefore, type ImageLook, type ViewOptions, type CameraOptions, type SavedLightPreset } from './options'
 import { readLook } from './imageLooks'
+import { isHarmonyScheme, parseColor, type HarmonyScheme } from './color'
 import type { SavedLighting } from './native/lighting'
 import { RECENT_MORPHS } from './morphList'
 
@@ -100,6 +101,10 @@ export interface Settings {
   lightPresets: SavedLightPreset[]
   /** Looks saved from View › Look, in the order saved. */
   looks: ImageLook[]
+  /** The colour every picker's Harmony matches, pinned there (the outfit, the hair); null: each picker's own colour. */
+  harmonyAnchor: string | null
+  /** The harmony the pickers show. */
+  harmonyScheme: HarmonyScheme
 }
 
 export const SETTINGS_VERSION = 8
@@ -161,6 +166,8 @@ export const defaultSettings: Settings = {
   folded: [],
   lightPresets: [],
   looks: [],
+  harmonyAnchor: null,
+  harmonyScheme: 'complementary',
 }
 
 /** The old DLSS input sizes (minimum, optimal, full) as the DLSS modes NGX sizes the same: Performance, Quality, DLAA. */
@@ -222,6 +229,8 @@ export function withDefaults(stored: Partial<Settings>): Settings {
     morphFavorites: Array.isArray(stored.morphFavorites) ? [...new Set(stored.morphFavorites.filter((n) => typeof n === 'string'))] : [],
     morphRecent: Array.isArray(stored.morphRecent) ? [...new Set(stored.morphRecent.filter((n) => typeof n === 'string'))].slice(0, RECENT_MORPHS) : [],
     lightPresets: storedPresets(stored.lightPresets),
+    harmonyAnchor: typeof stored.harmonyAnchor === 'string' ? parseColor(stored.harmonyAnchor) : null,
+    harmonyScheme: isHarmonyScheme(stored.harmonyScheme) ? stored.harmonyScheme : d.harmonyScheme,
     looks: Array.isArray(stored.looks) ? stored.looks.map(readLook).filter((l): l is ImageLook => l !== null && !!l.name.trim()) : [],
   }
 }

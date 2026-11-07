@@ -178,3 +178,113 @@ const LIGHTS: [number, string][] = [
 
 /** Colour temperatures for lights and glowing surfaces. */
 export const LIGHT_SWATCHES: Swatch[] = LIGHTS.map(([k, name]) => ({ color: kelvinToHex(k), name: `${name} ${k} K` }))
+
+// ---- harmony: colours that go together, turned on a painter's wheel
+
+/**
+ * The painter's wheel (red, yellow and blue primaries) against the screen's hue (HSV's, with red,
+ * green and blue): where red, orange, yellow, green, blue and violet sit on each, [painter's, screen's]
+ * degrees. Harmonies turn on the painter's wheel, so red's opposite is green, blue's orange and
+ * yellow's violet, as an artist's colour wheel has them; on the screen's wheel blue's would be yellow.
+ */
+const RYB_STOPS: [number, number][] = [
+  [0, 0],
+  [60, 30],
+  [120, 60],
+  [180, 120],
+  [240, 225],
+  [300, 280],
+  [360, 360],
+]
+
+function remap(h: number, from: 0 | 1): number {
+  const x = ((h % 360) + 360) % 360
+  const to = 1 - from
+  for (let i = 1; i < RYB_STOPS.length; i++) {
+    const a = RYB_STOPS[i - 1]
+    const b = RYB_STOPS[i]
+    if (x <= b[from]) return a[to] + ((x - a[from]) / (b[from] - a[from])) * (b[to] - a[to])
+  }
+  return x
+}
+
+/** A screen hue (HSV degrees) as the painter's wheel's. */
+export const rgbHueToRyb = (h: number) => remap(h, 1)
+/** A painter's wheel hue as the screen's (HSV degrees). */
+export const rybHueToRgb = (h: number) => remap(h, 0)
+
+/** The painter's wheel as a CSS conic gradient, red at the top and round clockwise. */
+export const RYB_WHEEL_CSS = `conic-gradient(${Array.from({ length: 13 }, (_, i) => `${hsvToHex({ h: rybHueToRgb(i * 30), s: 0.85, v: 0.95 })} ${i * 30}deg`).join(', ')})`
+
+export type HarmonyScheme = 'complementary' | 'split' | 'triadic' | 'analogous' | 'square' | 'mono'
+
+export interface HarmonySchemeInfo {
+  id: HarmonyScheme
+  name: string
+  title: string
+  /** Where the partners stand from the colour, painter's degrees. */
+  turns: number[]
+}
+
+export const HARMONY_SCHEMES: HarmonySchemeInfo[] = [
+  { id: 'complementary', name: 'Complementary', title: 'The colour opposite on the wheel: the strongest contrast, as teal against orange', turns: [180] },
+  { id: 'split', name: 'Split complementary', title: 'The two either side of the opposite: contrast, softer than the opposite itself', turns: [150, 210] },
+  { id: 'triadic', name: 'Triadic', title: 'Three evenly round the wheel: lively and balanced, best with one leading', turns: [120, 240] },
+  { id: 'analogous', name: 'Analogous', title: 'The neighbours on the wheel: calm, all of a piece', turns: [-30, 30] },
+  { id: 'square', name: 'Square', title: 'Four evenly round the wheel: rich, best with one leading and the others small', turns: [90, 180, 270] },
+  { id: 'mono', name: 'Monochrome', title: 'Lighter and darker of the one colour', turns: [] },
+]
+
+export const isHarmonyScheme = (v: unknown): v is HarmonyScheme => HARMONY_SCHEMES.some((s) => s.id === v)
+
+/** Below this saturation a colour has too little hue to turn: a grey's harmonies are only its own lighter and darker. */
+export const HUELESS = 0.06
+
+export interface HarmonyRow {
+  /** Painter's degrees from the colour (0 its own). */
+  turn: number
+  /** Painter's hue of the row, for the wheel. */
+  ryb: number
+  /** Light, as the colour is, dark; the monochrome row has five, lightest to darkest. */
+  tones: Swatch[]
+}
+
+const turnName = (turn: number) => (turn === 180 ? 'Opposite' : turn === 0 ? 'Its own' : `${turn > 0 ? '+' : '−'}${Math.abs(turn)}°`)
+
+/**
+ * The colours of `scheme` for `anchor`: a row per partner hue (the monochrome scheme's one row the
+ * anchor's own), each as a light tint for a light or a pale wall, the anchor's own saturation and
+ * brightness, and a dark shade for a backdrop. Null for a grey's partners: it has no hue to turn.
+ */
+export function harmonyRows(anchor: string, scheme: HarmonyScheme): HarmonyRow[] | null {
+  const { h, s, v } = rgbToHsv(hexToRgb(anchor))
+  const info = HARMONY_SCHEMES.find((x) => x.id === scheme) ?? HARMONY_SCHEMES[0]
+  const ryb = rgbHueToRyb(h)
+  const at = (turn: number, hsv: Hsv, label: string): Swatch => {
+    const color = hsvToHex(hsv)
+    return { color, name: `${turnName(turn)}, ${label}` }
+  }
+  // pale, with enough of the hue left to read; a grey stays grey
+  const tint = (hue: number) => ({ h: hue, s: s < HUELESS ? s : Math.max(0.06, s * 0.35), v: Math.min(1, 0.55 + v * 0.45) })
+  const shade = (hue: number) => ({ h: hue, s: Math.min(1, s * 1.05), v: v * 0.42 })
+  if (info.id === 'mono')
+    return [
+      {
+        turn: 0,
+        ryb,
+        tones: [
+          at(0, { h, s: s * 0.18, v: Math.min(1, 0.75 + v * 0.25) }, 'lightest'),
+          at(0, tint(h), 'light'),
+          at(0, { h, s, v }, 'as it is'),
+          at(0, shade(h), 'dark'),
+          at(0, { h, s: Math.min(1, s * 1.1), v: v * 0.2 }, 'darkest'),
+        ],
+      },
+    ]
+  if (s < HUELESS) return null
+  return info.turns.map((turn) => {
+    const r = (((ryb + turn) % 360) + 360) % 360
+    const hue = rybHueToRgb(r)
+    return { turn, ryb: r, tones: [at(turn, tint(hue), 'light'), at(turn, { h: hue, s, v }, 'as it is'), at(turn, shade(hue), 'dark')] }
+  })
+}

@@ -101,4 +101,23 @@ describe('stored settings', () => {
     expect(dusk.lighting).not.toHaveProperty('envName')
     expect(dusk.lighting).not.toHaveProperty('exposureFollowsSun')
   })
+
+  it('keeps the saved looks it can read, clamped, and a look on in the saved lighting', () => {
+    const stored = {
+      looks: [{ id: 'mine-1', name: 'Mine', contrast: 9 }, { id: 'mine-2', name: ' ' }, { name: 'No id' }, null],
+      lighting: { light: {}, raster: { look: { id: 'mine-1', name: 'Mine', grain: -1 }, lookStrength: 0.5 } },
+    } as unknown as Parameters<typeof withDefaults>[0]
+    const s = withDefaults(stored)
+    expect(s.looks).toHaveLength(1)
+    expect(s.looks[0]).toMatchObject({ id: 'mine-1', name: 'Mine', contrast: 2, gain: [1, 1, 1] })
+    expect(s.lighting!.raster.look).toMatchObject({ id: 'mine-1', grain: 0 })
+    expect(withDefaults({ lighting: { light: {}, raster: { look: 'noir' } } } as unknown as Parameters<typeof withDefaults>[0]).lighting!.raster.look).toBeNull()
+    expect(defaultSettings.looks).toEqual([])
+  })
+
+  it("reads the harmony's pinned colour and scheme, or none and complementary", () => {
+    expect(withDefaults({ harmonyAnchor: '#B0562B', harmonyScheme: 'triadic' } as unknown as Parameters<typeof withDefaults>[0])).toMatchObject({ harmonyAnchor: '#b0562b', harmonyScheme: 'triadic' })
+    expect(withDefaults({ harmonyAnchor: 'copper', harmonyScheme: 'rainbow' } as unknown as Parameters<typeof withDefaults>[0])).toMatchObject({ harmonyAnchor: null, harmonyScheme: 'complementary' })
+    expect(defaultSettings).toMatchObject({ harmonyAnchor: null, harmonyScheme: 'complementary' })
+  })
 })

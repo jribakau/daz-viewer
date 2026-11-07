@@ -1,8 +1,8 @@
 // The colour picker's arithmetic: text it reads, HSV both ways (keeping the hue through grey), the
-// colour temperatures of the light swatches, and the recent colours.
+// colour temperatures of the light swatches, the recent colours, and the harmonies on a painter's wheel.
 
 import { describe, expect, it } from 'vitest'
-import { EYE_SWATCHES, LIGHT_SWATCHES, SCLERA_SWATCHES, hexToHsv, hexToRgb, hsvToHex, kelvinToHex, parseColor, pushRecentColor, rgbToHex } from '../src/lib/color'
+import { EYE_SWATCHES, HARMONY_SCHEMES, LIGHT_SWATCHES, SCLERA_SWATCHES, harmonyRows, hexToHsv, hexToRgb, hsvToHex, kelvinToHex, parseColor, pushRecentColor, rgbHueToRyb, rgbToHex, rybHueToRgb } from '../src/lib/color'
 
 describe('parseColor', () => {
   it('reads short and long hex, with or without #, and rgb()', () => {
@@ -94,5 +94,63 @@ describe('swatches', () => {
     expect(LIGHT_SWATCHES[0].name).toBe('Candle 1900 K')
     expect(LIGHT_SWATCHES.at(-1)!.name).toMatch(/10000 K$/)
     expect(SCLERA_SWATCHES[0].color).toBe('#ffffff')
+  })
+})
+
+describe("harmony on the painter's wheel", () => {
+  const hueOf = (hex: string) => hexToHsv(hex).h
+  // how far two screen hues are apart, either way round
+  const apart = (a: number, b: number) => Math.min(Math.abs(a - b), 360 - Math.abs(a - b))
+
+  it("maps the screen hue to the painter's and back", () => {
+    for (let h = 0; h < 360; h += 7.5) expect(rybHueToRgb(rgbHueToRyb(h))).toBeCloseTo(h, 9)
+    expect(rgbHueToRyb(0)).toBe(0)
+    expect(rgbHueToRyb(60)).toBe(120) // yellow a third of the way round, a primary
+    expect(rgbHueToRyb(225)).toBe(240) // blue the third primary
+    expect(rgbHueToRyb(-30)).toBeCloseTo(rgbHueToRyb(330), 9)
+  })
+
+  it("pairs opposites as a painter's wheel does", () => {
+    const opposite = (hex: string) => hueOf(harmonyRows(hex, 'complementary')![0].tones[1].color)
+    expect(apart(opposite('#d02020'), 120)).toBeLessThan(4) // red, green
+    expect(apart(opposite('#2040d0'), 35)).toBeLessThan(6) // blue, orange
+    expect(apart(opposite('#d0d020'), 280)).toBeLessThan(4) // yellow, violet
+  })
+
+  it("makes red's triad the other two primaries", () => {
+    const [a, b] = harmonyRows('#d02020', 'triadic')!.map((r) => hueOf(r.tones[1].color))
+    expect(apart(a, 60)).toBeLessThan(4) // yellow
+    expect(apart(b, 225)).toBeLessThan(4) // blue
+  })
+
+  it('gives each partner a light, the colour as it is, and a dark', () => {
+    const anchor = '#b0562b' // copper
+    const { s, v } = hexToHsv(anchor)
+    for (const sc of HARMONY_SCHEMES.filter((x) => x.id !== 'mono')) {
+      const rows = harmonyRows(anchor, sc.id)!
+      expect(rows.map((r) => r.turn)).toEqual(sc.turns)
+      for (const r of rows) {
+        const [light, mid, dark] = r.tones.map((t) => hexToHsv(t.color))
+        expect(light.v).toBeGreaterThan(mid.v)
+        expect(light.s).toBeLessThan(mid.s)
+        expect(mid.s).toBeCloseTo(s, 1)
+        expect(mid.v).toBeCloseTo(v, 1)
+        expect(dark.v).toBeLessThan(mid.v * 0.5)
+        for (const t of r.tones) expect(parseColor(t.color)).toBe(t.color)
+      }
+    }
+    // the neighbours are near, either side
+    const [left, right] = harmonyRows(anchor, 'analogous')!.map((r) => hueOf(r.tones[1].color))
+    expect(apart(left, hueOf(anchor))).toBeLessThan(40)
+    expect(apart(right, hueOf(anchor))).toBeLessThan(40)
+  })
+
+  it("keeps a grey's harmonies to its own lighter and darker", () => {
+    expect(harmonyRows('#808080', 'complementary')).toBeNull()
+    const mono = harmonyRows('#808080', 'mono')!
+    expect(mono).toHaveLength(1)
+    const vs = mono[0].tones.map((t) => hexToHsv(t.color).v)
+    expect(vs).toEqual([...vs].sort((a, b) => b - a)) // lightest to darkest
+    for (const t of mono[0].tones) expect(hexToHsv(t.color).s).toBe(0)
   })
 })
