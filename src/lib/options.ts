@@ -182,6 +182,14 @@ export interface RasterOptions {
    */
   bloom: number
   star: number
+  /**
+   * Local exposure (protocol 41), 0 none to 1 each: how far dark regions of the frame are lifted and
+   * bright ones held back toward mid grey, region by region (a region ends where the light jumps), so
+   * a figure in a dark room and the lamp beside her both read. Mid-tones within a stop of mid grey
+   * stay; texture and detail inside a region keep their contrast.
+   */
+  localShadows: number
+  localHighlights: number
 }
 
 /**
@@ -276,6 +284,8 @@ export const defaultRaster: RasterOptions = {
   lookStrength: 1,
   bloom: 0,
   star: 0,
+  localShadows: 0,
+  localHighlights: 0,
 }
 
 export type DisplayMode = 'shaded' | 'clay' | 'wireframe' | 'normals' | 'exposure'

@@ -16,7 +16,7 @@ function topicAfter(patch: ReturnType<typeof lightingPatch>, extra: Partial<Ligh
     clouds: { coverage: 0, thickness: 1.45, seed: 0, type: 'cumulus', mid: 0, high: 0 },
     haze: { enabled: false, visibility: 100, glow: 0.7, height: 0, patches: 0 },
     ground: { mode: 'floor', height: 'auto', color: '#7c7c7c', roughness: 0.9, darkness: 0.6, fade: 3, water: 0, ripples: 0.25, depth: 0.5, waves: 0.4 },
-    tonemap: { method: 'aces', exposure: 1, contrast: 1, saturation: 1, vignette: 0, temperature: 6500, tint: 0, bloom: 0, star: 0 },
+    tonemap: { method: 'aces', exposure: 1, contrast: 1, saturation: 1, vignette: 0, temperature: 6500, tint: 0, bloom: 0, star: 0, localShadows: 0, localHighlights: 0 },
   }
   return {
     env: { ...base.env, ...patch.env, ...extra } as LightingTopic['env'],
@@ -78,6 +78,9 @@ describe('native lighting mapping', () => {
       // no bloom (protocol 40)
       bloom: 0,
       star: 0,
+      // no local exposure (protocol 41)
+      localShadows: 0,
+      localHighlights: 0,
     })
     // the panel's name for the image is the renderer's to report
     expect(p.env).not.toHaveProperty('name')
@@ -266,6 +269,8 @@ describe('native lighting mapping', () => {
       lookStrength: 1,
       bloom: 0,
       star: 0,
+      localShadows: 0,
+      localHighlights: 0,
     })
   })
 
@@ -277,6 +282,16 @@ describe('native lighting mapping', () => {
     delete older.tonemap.bloom
     delete older.tonemap.star
     expect(fromTopic(older)!.raster).not.toHaveProperty('bloom')
+  })
+
+  it('sends local exposure, and reads it back; an older renderer leaves the panel its own', () => {
+    const p = lightingPatch(defaultLighting, { ...defaultRaster, localShadows: 0.6, localHighlights: 0.4 }, null)
+    expect(p.tonemap).toMatchObject({ localShadows: 0.6, localHighlights: 0.4 })
+    expect(fromTopic(topicAfter(p))!.raster).toMatchObject({ localShadows: 0.6, localHighlights: 0.4 })
+    const older = topicAfter(p)
+    delete older.tonemap.localShadows
+    delete older.tonemap.localHighlights
+    expect(fromTopic(older)!.raster).not.toHaveProperty('localShadows')
   })
 })
 

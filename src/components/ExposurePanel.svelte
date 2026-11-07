@@ -216,6 +216,26 @@
     oninput={(v) => app.setRaster({ tint: v })}
   />
   <Slider label="Contrast" title="Around mid-grey, after the tone curve" value={app.raster.contrast} min={0.5} max={1.5} step={0.01} reset={R.contrast} oninput={(v) => app.setRaster({ contrast: v })} />
+  <Slider
+    label="Lift shadows"
+    title="Local exposure: dark regions of the frame brought up toward mid grey, each as a whole, as a photographer dodges a print, so a figure in a dark room reads without the lamp beside her blowing out. A region ends where the light jumps, so no halo forms round an edge; its texture keeps its contrast. Mid-tones stay. Lifted shadows show their noise more. 0 is off"
+    value={app.raster.localShadows}
+    min={0}
+    max={1}
+    step={0.05}
+    reset={R.localShadows}
+    oninput={(v) => app.setRaster({ localShadows: v })}
+  />
+  <Slider
+    label="Hold highlights"
+    title="Local exposure: bright regions of the frame brought down toward mid grey, each as a whole, as a photographer burns in a print: a lit wall, a window, a lamp's shade. Mid-tones stay. 0 is off"
+    value={app.raster.localHighlights}
+    min={0}
+    max={1}
+    step={0.05}
+    reset={R.localHighlights}
+    oninput={(v) => app.setRaster({ localHighlights: v })}
+  />
   <Slider label="Saturation" title="0 is black and white" value={app.raster.saturation} min={0} max={2} step={0.01} reset={R.saturation} oninput={(v) => app.setRaster({ saturation: v })} />
   <Slider label="Vignette" title="How much the corners darken, as an old lens's do" value={app.raster.vignette} min={0} max={0.5} step={0.01} reset={R.vignette} oninput={(v) => app.setRaster({ vignette: v })} />
   <Slider

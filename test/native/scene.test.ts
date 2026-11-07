@@ -253,9 +253,9 @@ describe('openScene', () => {
 
   it("opens a file from before the camera's settings simple and neutral, a newer one as it says", async () => {
     await applyNativeScene({ version: 2, props: [], raster: { toneMap: 'aces', exposure: 0.65 } } as unknown as SceneFile)
-    expect(fake.app.setRaster).toHaveBeenLastCalledWith({ exposureMode: 'simple', whiteBalance: 6500, tint: 0, contrast: 1, saturation: 1, vignette: 0, groundWater: 0, groundRipples: 0.25, groundDepth: 0.5, groundWaves: 0.4, look: null, lookStrength: 1, bloom: 0, star: 0, toneMap: 'aces', exposure: 0.65 })
+    expect(fake.app.setRaster).toHaveBeenLastCalledWith({ exposureMode: 'simple', whiteBalance: 6500, tint: 0, contrast: 1, saturation: 1, vignette: 0, groundWater: 0, groundRipples: 0.25, groundDepth: 0.5, groundWaves: 0.4, look: null, lookStrength: 1, bloom: 0, star: 0, localShadows: 0, localHighlights: 0, toneMap: 'aces', exposure: 0.65 })
     await applyNativeScene({ version: 2, props: [], raster: { whiteBalance: 4000, vignette: 0.2 } } as unknown as SceneFile)
-    expect(fake.app.setRaster).toHaveBeenLastCalledWith({ exposureMode: 'simple', whiteBalance: 4000, tint: 0, contrast: 1, saturation: 1, vignette: 0.2, groundWater: 0, groundRipples: 0.25, groundDepth: 0.5, groundWaves: 0.4, look: null, lookStrength: 1, bloom: 0, star: 0 })
+    expect(fake.app.setRaster).toHaveBeenLastCalledWith({ exposureMode: 'simple', whiteBalance: 4000, tint: 0, contrast: 1, saturation: 1, vignette: 0.2, groundWater: 0, groundRipples: 0.25, groundDepth: 0.5, groundWaves: 0.4, look: null, lookStrength: 1, bloom: 0, star: 0, localShadows: 0, localHighlights: 0 })
   })
 
   it('opens a file from before looks with none, and a newer one with its look as the renderer takes it', async () => {

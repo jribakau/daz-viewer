@@ -453,7 +453,9 @@ sky): 0.4913 against 0.4912 before.
 - **Local exposure** (M): exposure fusion (`PostProcessLocalExposure.usf` `FusionSetupCS` /
   `FusionBlendCS`) suits stills and avoids silhouette halos; the bilateral grid
   (`PostProcessHistogram.usf`) is the other option. Needs UI; check against the firefly clamp's
-  "white anyway" assumption.
+  "white anyway" assumption. *Done 2026-11-07 as the bilateral grid (View tab › Image › Lift shadows
+  and Hold highlights, protocol 41): fusion, prototyped first, darkened 4.6-7% of 1TEST's pixels when
+  asked only to lift (renderer RENDERING_ARCHITECTURE.md, Local exposure).*
 - **Unreal's parametric filmic curve** (S): `TonemapCommon.ush` `FilmToneMap` with the gamut parts of
   `PostProcessCombineLUTs.usf`. Checked offline: 16 maps to 1.01, so the clamp's assumption holds. The
   gain is toe and shoulder handles and the red roll-off.

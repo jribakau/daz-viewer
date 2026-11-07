@@ -57,6 +57,9 @@ export interface LightingTopic {
     /** Protocol 40: bloom's share of the light and its star's share of the glow (absent from an older renderer's topic). */
     bloom?: number
     star?: number
+    /** Protocol 41: local exposure's lift of the shadows and hold of the highlights (absent from an older renderer's topic). */
+    localShadows?: number
+    localHighlights?: number
   }
 }
 
@@ -175,6 +178,8 @@ export function lightingPatch(L: LightingState, R: RasterOptions, hdri: string |
       lookStrength: R.lookStrength,
       bloom: R.bloom,
       star: R.star,
+      localShadows: R.localShadows,
+      localHighlights: R.localHighlights,
     },
   }
 }
@@ -276,6 +281,8 @@ export function fromTopic(topic: unknown, now?: { lighting: LightingState; raste
         : {}),
       // a renderer from before protocol 40 has no bloom: undefined leaves the panel's
       ...(tonemap.bloom !== undefined ? { bloom: tonemap.bloom, star: tonemap.star ?? 0 } : {}),
+      // nor, before 41, local exposure
+      ...(tonemap.localShadows !== undefined ? { localShadows: tonemap.localShadows, localHighlights: tonemap.localHighlights ?? 0 } : {}),
     },
     hdri: env.source === 'hdr' ? env.path : env.source === 'studio' ? null : undefined,
     loading: !!env.loading,
@@ -319,6 +326,8 @@ export function savedLighting(L: LightingState, R: RasterOptions): SavedLighting
       lookStrength: R.lookStrength,
       bloom: R.bloom,
       star: R.star,
+      localShadows: R.localShadows,
+      localHighlights: R.localHighlights,
     },
   }
 }
