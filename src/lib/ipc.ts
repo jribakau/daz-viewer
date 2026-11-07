@@ -42,7 +42,7 @@ export interface Settings {
   rtxDenoise: boolean
   /**
    * RTX renderer: the refined image's denoiser. Ray reconstruction (rr) is the default since 2026-11-07 (settings
-   * version 9): DLSS-RR over the final image alone, the refine shown undenoised (rrStillEnable); on a dim club lit by
+   * version 9): DLSS-RR over the image every 8 samples as it refines and over the final one (rrStillEnable); on a dim club lit by
    * candles the skin and fine texture keep their detail where OIDN smooths them. OIDN (Intel Open Image Denoise, on
    * Vulkan in the frame) denoises as the still refines: on the same club 8-17% less noise than OptiX, and a denoise
    * at 2160x1395 10.5 ms against OptiX's 64 with its copies through CUDA.

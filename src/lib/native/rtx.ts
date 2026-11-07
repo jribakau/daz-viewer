@@ -84,9 +84,10 @@ function rendering(s: Settings): Record<string, unknown> {
     // (oidnBlendMax) is the renderer's since 11-07: an older build drops it, and the rest still goes
     optixEnable: handsOff(s) && s.rtxDenoiser === 'optix',
     oidnEnable: handsOff(s) && s.rtxDenoiser !== 'optix' && s.rtxDenoiser !== 'rr',
-    // DLSS-RR over the still's final image, the refine undenoised; an older renderer drops these (set)
+    // DLSS-RR over the still as it refines, on the others' schedule, and its final image; an older renderer drops these (set)
     rrStillEnable: handsOff(s) && s.rtxDenoiser === 'rr',
     rrStillBlendMax: s.rtxDenoiseBlend,
+    rrStillAutoDenoiseSpp: DENOISE_SPP,
     optixAutoDenoiseEnabled: true,
     optixAutoDenoiseSpp: DENOISE_SPP,
     optixBlendMax: s.rtxDenoiseBlend,

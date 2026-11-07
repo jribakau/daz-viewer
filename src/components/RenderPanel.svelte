@@ -160,7 +160,7 @@
       {#if S.rtxDenoise}
         <SelectField
           label="Denoiser"
-          title="Ray reconstruction: DLSS's, once, over the finished image; skin and fine texture keep their detail, and the refine shows the raw samples until then. OIDN: Intel's Open Image Denoise, run on the GPU as the still refines; on a dim room lit by candles behind glass a little less of the colourful noise than OptiX, and quicker. OptiX: NVIDIA's"
+          title="Ray reconstruction: DLSS's, over the image as it refines (every 8 samples at first) and over the finished one; skin and fine texture keep their detail. OIDN: Intel's Open Image Denoise, run on the GPU as the still refines; on a dim room lit by candles behind glass a little less of the colourful noise than OptiX, and quicker. OptiX: NVIDIA's"
           value={S.rtxDenoiser}
           options={DENOISER}
           onchange={(v) => rtxSet({ rtxDenoiser: v as 'oidn' | 'optix' | 'rr' })}
