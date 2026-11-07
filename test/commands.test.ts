@@ -7,7 +7,7 @@ const { ran, mark } = vi.hoisted(() => {
 })
 const state = vi.hoisted(() => ({
   app: { busy: null, tab: 'scene', exportOpen: false, prefsOpen: false, libraryOpen: false, paletteOpen: false, duplicating: false, settings: { view: { grid: true, helpers: true, gizmo: true, stats: false } }, setView: vi.fn(), openLibrary: vi.fn() },
-  native: { base: 'http://127.0.0.1:1', props: [{ id: 'p:1' }], selectedProp: 'p:1' as string | null, runningJob: null, viewCamera: null, cmd: vi.fn(async () => ({})) },
+  native: { base: 'http://127.0.0.1:1', props: [{ id: 'p:1' }], selectedProp: 'p:1' as string | null, solo: [] as string[], runningJob: null, viewCamera: null, cmd: vi.fn(async () => ({})) },
 }))
 
 vi.mock('../src/lib/state/app.svelte', () => ({ app: state.app }))
@@ -15,7 +15,10 @@ vi.mock('../src/lib/state/native.svelte', () => ({ native: state.native }))
 vi.mock('../src/lib/actions', () => ({ openDialog: mark('open'), openSceneDialog: mark('openScene'), pickToInstall: mark('install'), saveScene: mark('saveScene'), saveScreenshot: mark('saveImage') }))
 vi.mock('../src/lib/native/sceneActions', () => ({
   addCamera: mark('addCamera'),
+  addGroup: mark('addGroup'),
   addLight: mark('addLight'),
+  dropSelected: mark('drop'),
+  toggleIsolate: mark('isolate'),
   duplicateSelected: mark('duplicate'),
   lookThrough: mark('lookThrough'),
   newScene: mark('new'),
@@ -72,6 +75,13 @@ describe('the command registry', () => {
         expect(seen.get(id), `${k} is ${seen.get(id)}'s and ${c.id}'s`).toBeUndefined()
         seen.set(id, c.id)
       }
+  })
+
+  it('drops the selection on End and isolates it on I', () => {
+    ran.length = 0
+    key('End')
+    key('i')
+    expect(ran).toEqual(['drop', 'isolate'])
   })
 
   it('has unique ids', () => {

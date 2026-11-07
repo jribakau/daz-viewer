@@ -16,7 +16,7 @@
   import StatsOverlay from './StatsOverlay.svelte'
   import { shaderBadge } from '../lib/native/shaderWork'
   import { pastGpuMemory, reducedQuality } from '../lib/native/quality'
-  import { lookThrough, setTransformMode, type TransformMode } from '../lib/native/sceneActions'
+  import { lookThrough, setTransformMode, type TransformMode, toggleIsolate } from '../lib/native/sceneActions'
   import { PROTOCOL } from '../lib/native/props'
   import { watchDisplayScale } from '../lib/displayScale'
   import { buttonChanges, heldButtons } from '../lib/viewportButtons'
@@ -479,6 +479,18 @@
         <button class="icon" onclick={() => native.cmd('camera.frame', native.selectedProp ? { selected: true } : {}).catch(() => {})} title={native.selectedProp ? 'Frame the selection (Shift+F; F the whole scene)' : 'Frame the whole scene (F)'} aria-label="Frame">
           <Icon name="frame" size={15} />
         </button>
+        {#if native.selectedProp || native.solo.length}
+          <button
+            class="icon"
+            class:on={native.solo.length > 0}
+            aria-pressed={native.solo.length > 0}
+            onclick={toggleIsolate}
+            title={native.solo.length ? 'Show everything again (I)' : 'Isolate: show only the selection, with what rides on it (I)'}
+            aria-label="Isolate"
+          >
+            <Icon name="isolate" size={15} />
+          </button>
+        {/if}
         <DisplayMenu />
         {#if moving}
           <span class="div"></span>

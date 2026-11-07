@@ -7,13 +7,16 @@ import { native } from './state/native.svelte'
 import { openDialog, openSceneDialog, pickToInstall, saveScene, saveScreenshot } from './actions'
 import {
   addCamera,
+  addGroup,
   addLight,
+  dropSelected,
   duplicateSelected,
   lookThrough,
   newScene,
   nextCamera,
   removeSelected,
   setTransformMode,
+  toggleIsolate,
 } from './native/sceneActions'
 import { redo, undo, undoHistory } from './undo/history.svelte'
 import { TABS, selectTab, tabAvailable } from './state/tabs.svelte'
@@ -88,17 +91,20 @@ export const COMMANDS: readonly Command[] = [
   { id: 'edit.move', group: 'Edit', label: 'Move the selected prop', icon: 'move', keys: ['W'], keywords: 'gizmo translate', enabled: gizmoActive, run: () => setTransformMode('move') },
   { id: 'edit.rotate', group: 'Edit', label: 'Rotate the selected prop', icon: 'rotate', keys: ['E'], keywords: 'gizmo turn', enabled: gizmoActive, run: () => setTransformMode('rotate') },
   { id: 'edit.scale', group: 'Edit', label: 'Scale the selected prop', icon: 'scale', keys: ['S'], keywords: 'gizmo size', enabled: gizmoActive, run: () => setTransformMode('scale') },
+  { id: 'edit.drop', group: 'Edit', label: 'Drop the selected prop to the ground', icon: 'drop', keys: ['End'], keywords: 'floor rest place snap down land', enabled: selected, run: dropSelected },
 
   // ---- Add
   { id: 'add.camera', group: 'Add', label: 'Camera from view', icon: 'camera', keywords: 'add shot', enabled: hasRenderer, run: addCamera },
   { id: 'add.point', group: 'Add', label: 'Point light', icon: 'bulb', keywords: 'add lamp', enabled: hasRenderer, run: () => addLight('point') },
   { id: 'add.spot', group: 'Add', label: 'Spot light', icon: 'spot', keywords: 'add cone', enabled: hasRenderer, run: () => addLight('spot') },
   { id: 'add.directional', group: 'Add', label: 'Directional light', icon: 'sun', keywords: 'add sun parallel', enabled: hasRenderer, run: () => addLight('directional') },
+  { id: 'add.group', group: 'Add', label: 'Group', icon: 'group', keywords: 'add empty null folder carrier', enabled: hasRenderer, run: addGroup },
 
   // ---- View
   { id: 'view.restartRenderer', group: 'View', label: 'Restart the renderer', icon: 'reset', keywords: 'hung stuck frozen', run: () => void native.restart() },
   { id: 'view.frameAll', group: 'View', label: 'Frame all', icon: 'frame', keys: ['F'], keywords: 'fit zoom scene', enabled: hasRenderer, run: () => native.cmd('camera.frame').catch(() => {}) },
   { id: 'view.frameSelected', group: 'View', label: 'Frame selected', icon: 'frame', keys: ['Shift+F'], keywords: 'fit zoom selection', enabled: selected, run: () => native.cmd('camera.frame', { selected: true }).catch(() => {}) },
+  { id: 'view.isolate', group: 'View', label: 'Isolate the selection, or show everything again', icon: 'isolate', keys: ['I'], keywords: 'solo hide others alone focus', enabled: () => selected() || native.solo.length > 0, run: toggleIsolate },
   ...VIEWS.map(([name, label, key]): Command => ({ id: `view.${name}`, group: 'View', label, keys: [key], keywords: 'camera look', enabled: hasRenderer, run: look(name) })),
   { id: 'view.threeQuarter', group: 'View', label: 'Three-quarter view', keywords: 'camera look', enabled: hasRenderer, run: look('threeQuarter') },
   { id: 'view.nextCamera', group: 'View', label: 'Look through the next camera', icon: 'camera', keys: ['0'], keywords: 'cycle cameras', enabled: hasRenderer, run: nextCamera },

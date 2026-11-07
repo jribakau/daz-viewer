@@ -283,6 +283,11 @@ class NativeClient {
     return of ? ((this.topics.get(prefix + of) as T | undefined) ?? null) : null
   }
 
+  /** What Isolate shows (view.set's solo), empty when everything shows. */
+  get solo(): string[] {
+    return ((this.topics.get('scene') as { solo?: string[] } | undefined)?.solo ?? []).filter((id) => this.#byId.has(id))
+  }
+
   /** The camera prop the viewport looks through, or null for the free view. */
   get viewCamera(): string | null {
     return (this.topics.get('scene') as { view?: string | null } | undefined)?.view ?? null

@@ -88,6 +88,31 @@ export async function removeSelected() {
   await native.cmd('prop.remove', { prop: id }).catch(fail)
 }
 
+/** Brings the selection down (or up out of what it is sunk in) to rest on what is under it, else on the ground. */
+export async function dropSelected() {
+  const id = native.selectedProp
+  if (!id) return
+  try {
+    const answer = await native.cmd<{ job?: unknown }>('prop.drop', { prop: id })
+    if (answer?.job !== undefined) await native.waitJob(answer.job)
+  } catch (e) {
+    fail(e)
+  }
+}
+
+/** Turns a light, a camera or anything so it looks at a prop's middle. */
+export async function aimAt(prop: string, at: string) {
+  await native.cmd('prop.aim', { prop, at }).catch(fail)
+}
+
+/** Isolate: shows only the selection (with what it carries); again, everything. */
+export async function toggleIsolate() {
+  if (native.solo.length) return void native.cmd('view.set', { solo: null }, { touch: false }).catch(fail)
+  const id = native.selectedProp
+  if (!id) return app.notify('Select what to isolate first: Isolate shows only the selection.', 'info')
+  await native.cmd('view.set', { solo: [id] }, { touch: false }).catch(fail)
+}
+
 /** Looks through a camera prop, or (null) goes back to the free view. */
 export async function lookThrough(camera: string | null) {
   await native.cmd('view.use', { camera }).catch(fail)

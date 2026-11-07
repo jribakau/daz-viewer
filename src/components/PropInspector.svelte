@@ -6,7 +6,7 @@
   import { native } from '../lib/state/native.svelte'
   import { app } from '../lib/state/app.svelte'
   import { exportModel } from '../lib/actions'
-  import { lookThrough } from '../lib/native/sceneActions'
+  import { aimAt, dropSelected, lookThrough } from '../lib/native/sceneActions'
   import { hasSurfaces, isDaz, KIND_LABEL, kindIcon, kindLabel, ridesOn, TREAT_AS, type PropInfo, type PropLight, type Vec3 } from '../lib/native/props'
   import Slider from './Slider.svelte'
   import Vec3Input from './Vec3Input.svelte'
@@ -66,6 +66,8 @@
   const label = $derived(kindLabel(prop))
   // what a DAZ object is to the app: a character or a creature wears and drapes, the rest is placed
   const TREAT_OPTIONS = TREAT_AS.map((k) => ({ value: k, label: KIND_LABEL[k] }))
+  // what a light or a camera can be turned to look at: anything that takes up room
+  const aimOptions = $derived([{ value: '', label: 'Choose…' }, ...native.props.filter((p) => p.id !== prop.id && (hasSurfaces(p.kind) || p.kind === 'group')).map((p) => ({ value: p.id, label: p.name }))])
   // what it can ride on: anything but itself and what rides on it (that would be a loop)
   const carriers = $derived(native.props.filter((p) => p.id !== prop.id && !ridesOn(native.props, p.id, prop.id)))
   const carrierOptions = $derived([{ value: '', label: 'Nothing' }, ...carriers.map((c) => ({ value: c.id, label: c.name }))])
@@ -115,6 +117,9 @@
 
 <Section title="Transform" id="scene.transform">
   {#snippet actions()}
+    {#if hasSurfaces(prop.kind) || prop.kind === 'group'}
+      <button class="ghost" onclick={dropSelected} title="Rest it on what is under it, or on the ground: down, or up out of what it is sunk in (End)"><Icon name="drop" size={13} />Drop</button>
+    {/if}
     <button class="ghost" onclick={() => set({ transform: { t: [0, 0, 0], e: [0, 0, 0], s: [1, 1, 1] } })} title="Back to the origin, unturned, at its own size"><Icon name="reset" size={13} />Reset</button>
   {/snippet}
   {#if carriers.length}
@@ -151,6 +156,9 @@
       /> Uniform scale</label
     >
   {/if}
+  {#if prop.kind === 'camera' && aimOptions.length > 1}
+    <SelectField label="Aim at" title="Turn the camera to look at the middle of a prop, once: it doesn't follow when either moves" value="" options={aimOptions} onchange={(v) => v && aimAt(prop.id, v)} />
+  {/if}
 </Section>
 
 
@@ -176,6 +184,9 @@
     {#if light.type === 'spot'}
       <Slider label="Cone" unit="°" value={deg(light.outer)} min={1} max={89} step={1} digits={0} oninput={(v) => setLight({ outer: rad(v), ...(deg(light.inner) > v ? { inner: rad(v) } : {}) })} />
       <Slider label="Hard centre" unit="°" title="Inside this angle the spot is at full strength" value={deg(light.inner)} min={0} max={deg(light.outer)} step={1} digits={0} oninput={(v) => setLight({ inner: rad(v) })} />
+    {/if}
+    {#if light.type !== 'point' && aimOptions.length > 1}
+      <SelectField label="Aim at" title="Turn it to look at the middle of a prop, once: it doesn't follow when either moves" value="" options={aimOptions} onchange={(v) => v && aimAt(prop.id, v)} />
     {/if}
     <p class="hint">Move a light with the gizmo, like any prop.</p>
   </Section>
