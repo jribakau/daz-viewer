@@ -188,6 +188,18 @@ describe('openScene', () => {
     expect(parenting).toBeGreaterThan(fake.sent.indexOf(adds[0]))
   })
 
+  it('records the nodes the renderer says were hidden or moved, and sends them back with the restore', async () => {
+    const nodes = { '4': { visible: false } }
+    fake.native.cmd.mockResolvedValueOnce({ source: { rel: 'Environments/XI CAS.duf' }, worn: [], morphs: {}, pose: [], materials: {}, nodes })
+    const recorded = await recordProp({ id: 'p:4', kind: 'set', name: 'XI CAS', parent: null, visible: true, transform } as never)
+    expect(recorded.nodes).toEqual(nodes)
+
+    fake.sent.length = 0
+    const set = { ...figure, id: 'p:3', kind: 'set', name: 'XI CAS', nodes, source: { path: null, rel: 'Environments/XI CAS.duf', format: 'duf' } } as SceneProp
+    await applyNativeScene({ version: 3, props: [set] } as unknown as SceneFile)
+    expect(fake.sent.find((c) => c.name === 'scene.restore')!.args).toMatchObject({ nodes })
+  })
+
   it('records the kind a prop has, and its DAZ part for any DAZ kind', async () => {
     fake.native.cmd.mockResolvedValueOnce({ source: { rel: 'Vehicles/Car.duf' }, worn: [], morphs: {}, pose: [], materials: {} })
     const recorded = await recordProp({ id: 'p:4', kind: 'vehicle', name: 'Car', parent: null, visible: true, transform } as never)

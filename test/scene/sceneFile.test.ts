@@ -25,6 +25,26 @@ describe('the kinds of version 3', () => {
     expect(() => parseScene(file([{ id: 'p:1', kind: 'prop', name: 'Chair' }]))).toThrow(/Chair doesn't say which file/)
   })
 
+  it("keeps a prop's node edits that read, and leaves out the rest", () => {
+    const s = parseScene(
+      file([
+        {
+          id: 'p:1',
+          kind: 'set',
+          source: { rel: 'Environments/XI CAS.duf', path: null, format: 'duf' },
+          figure: {},
+          nodes: {
+            '4': { visible: false },
+            '7': { transform: { t: [0, 1, 0], r: [0, 0, 0, 1], s: [1, 1, 1] } },
+            '9': { transform: { t: [0, 1] } },
+            wall: { visible: false },
+          },
+        },
+      ]),
+    )
+    expect(s.props[0].nodes).toEqual({ '4': { visible: false }, '7': { transform: { t: [0, 1, 0], r: [0, 0, 0, 1], s: [1, 1, 1] } } })
+  })
+
   it('reads a version 2 file, whose DAZ objects say "figure"', () => {
     const s = parseScene(JSON.stringify({ version: 2, app: 'Figure Viewer', props: [{ id: 'p:1', kind: 'figure', source: { rel: 'Props/Chair.duf', path: null, format: 'duf' }, figure: {} }] }))
     expect(s.props[0].kind).toBe('figure')

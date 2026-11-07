@@ -145,6 +145,14 @@ export interface SceneProp {
   model?: { materials: Record<string, SceneMaterial> }
   camera?: PropCamera
   light?: PropLight
+  /** Nodes inside it the Scene tab hid or moved (version 3), by the node's number in its "nodes/<prop>" topic: as scene.state gives them. */
+  nodes?: Record<string, SceneNodeEdit>
+}
+
+export interface SceneNodeEdit {
+  visible?: boolean
+  /** in its parent's space: metres, a quaternion x y z w, scale */
+  transform?: { t: Vec3; r: [number, number, number, number]; s: Vec3 }
 }
 
 export interface SceneView {
@@ -283,6 +291,21 @@ export function parseScene(text: string): SceneFile {
     // materials are {surface: {values}}; anything else is left out
     for (const holder of [p.figure, p.model])
       if (holder) holder.materials = Object.fromEntries(Object.entries(holder.materials).filter(([, v]) => isObj(v)))
+    // node edits: a number's entry with a flag or a whole transform; anything else is left out
+    if (isObj(p.nodes)) {
+      const nodes: Record<string, SceneNodeEdit> = {}
+      for (const [id, n] of Object.entries(p.nodes)) {
+        if (!/^\d+$/.test(id) || !isObj(n)) continue
+        const t = isObj(n.transform) ? n.transform : null
+        const edit: SceneNodeEdit = {
+          ...(typeof n.visible === 'boolean' ? { visible: n.visible } : {}),
+          ...(t && isVec3(t.t) && isVec3(t.s) && Array.isArray(t.r) && t.r.length === 4 && t.r.every((x) => typeof x === 'number') ? { transform: { t: t.t, r: t.r as [number, number, number, number], s: t.s } } : {}),
+        }
+        if (Object.keys(edit).length) nodes[id] = edit
+      }
+      if (Object.keys(nodes).length) p.nodes = nodes
+      else delete p.nodes
+    } else delete p.nodes
     if (p.camera !== undefined && !isObj(p.camera)) delete p.camera
     if (p.light !== undefined && !(isObj(p.light) && (p.light.color === undefined || /^#[0-9a-f]{6}$/i.test(String(p.light.color))))) delete p.light
   }

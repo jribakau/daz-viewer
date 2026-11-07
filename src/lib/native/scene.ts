@@ -11,6 +11,7 @@ import { SCENE_VERSION, sceneSubdivision, type SceneContact, type SceneFigure, t
 import { isDaz, type CameraLens, type PropInfo, type Vec3 } from './props'
 
 interface HostState {
+  nodes?: SceneProp['nodes']
   source: { rel?: string; path?: string }
   worn: { rel: string; visible: boolean; label: string; cloth?: { on: boolean | null; strength: number }; color?: string | null; id?: number; key?: string; tight?: number }[]
   morphs: Record<string, number>
@@ -124,6 +125,7 @@ export async function recordProp(p: PropInfo): Promise<SceneProp> {
         ...(host.dforceLight !== undefined ? { dforceLight: host.dforceLight } : {}),
       }
     else prop.model = { materials: fileMaterials(host.materials) }
+    if (host.nodes && Object.keys(host.nodes).length) prop.nodes = host.nodes
   }
   if (p.camera) prop.camera = { ...p.camera }
   if (p.light) prop.light = { ...p.light }
@@ -297,14 +299,18 @@ async function openScene(scene: SceneFile, times?: OpenTimes): Promise<string[]>
     try {
       if (p.figure) {
         // the kind the user treated it as: one the library reads alone comes with the add
-        const answer = await native.cmd<{ job?: unknown }>('scene.restore', { ...restoreArgs(id, p.figure), ...(isDaz(p.kind) ? { kind: p.kind } : {}) }, OWN)
+        const answer = await native.cmd<{ job?: unknown }>(
+          'scene.restore',
+          { ...restoreArgs(id, p.figure), ...(isDaz(p.kind) ? { kind: p.kind } : {}), ...(p.nodes ? { nodes: p.nodes } : {}) },
+          OWN,
+        )
         if (answer?.job !== undefined) {
           const end = (await native.waitJob(answer.job)) as { problems?: string[] }
           restoreProblems.push(...(end.problems ?? []))
         }
         times?.mark(`restored ${p.name}`)
       } else if (p.model) {
-        const answer = await native.cmd<{ problems?: string[] } | null>('scene.restore', { prop: id, materials: hostMaterials(p.model.materials) }, OWN)
+        const answer = await native.cmd<{ problems?: string[] } | null>('scene.restore', { prop: id, materials: hostMaterials(p.model.materials), ...(p.nodes ? { nodes: p.nodes } : {}) }, OWN)
         restoreProblems.push(...(answer?.problems ?? []))
       }
     } catch (e) {
