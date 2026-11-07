@@ -458,7 +458,9 @@ sky): 0.4913 against 0.4912 before.
   `PostProcessCombineLUTs.usf`. Checked offline: 16 maps to 1.01, so the clamp's assumption holds. The
   gain is toe and shoulder handles and the red roll-off.
 - **Energy-conserving bloom for stills** (M): a mip chain with the (1−k)/k split of
-  `BloomFinalizeApplyConstants.usf`, faded in with the hand-off.
+  `BloomFinalizeApplyConstants.usf`, faded in with the hand-off. *Done 2026-11-07 for every frame,
+  with a star from the aperture blades (falcor-ideas.md, Bloom): nothing to fade, the moving view
+  and the still bloom alike.*
 - **Sharpening masked by HDR** (S): `PostProcessTonemap.usf` `USE_SHARPEN`, weighted by the hand-off.
 
 **Performance and infrastructure**

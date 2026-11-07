@@ -175,6 +175,13 @@ export interface RasterOptions {
   look: ImageLook | null
   /** How much of the look: 0 to 1. */
   lookStrength: number
+  /**
+   * Bloom (protocol 40): the share of the frame's light a lens's glow takes from each pixel and spreads
+   * round it, 0 none to 0.25, so a lamp seen head-on glows and the rest of the frame barely changes;
+   * and of that glow the share drawn as a star across the aperture's blades (none with a round one).
+   */
+  bloom: number
+  star: number
 }
 
 /**
@@ -267,6 +274,8 @@ export const defaultRaster: RasterOptions = {
   vignette: 0,
   look: null,
   lookStrength: 1,
+  bloom: 0,
+  star: 0,
 }
 
 export type DisplayMode = 'shaded' | 'clay' | 'wireframe' | 'normals' | 'exposure'

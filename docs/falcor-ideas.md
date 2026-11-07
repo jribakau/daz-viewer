@@ -166,7 +166,7 @@ Bigger or less certain, worth knowing. By theme, best first.
 
 - **Specular motion vectors, starting with the eyes' catchlights** (Moderate): Give DLSS-RR the motion of reflections: first a fixed cornea hit distance so every figure's catchlight stays put, then a specular motion target for windows and water.
 - **Guides that follow the layer that makes the colour** (Easy): Multiply the see-through guide albedo by the glass's tint and the water's absorption, then optionally keep the surface's own guides where its reflection dominates.
-- **Bloom, with a star that follows the aperture blades** (Moderate): An energy-keeping bloom pyramid (already an open Unreal-review entry) plus a diffraction star matched to our aperture blades, off by default.
+- **Bloom, with a star that follows the aperture blades** (Moderate, *done 2026-11-07*, View tab › Image › Bloom and Star): An energy-keeping bloom pyramid (already an open Unreal-review entry) plus a diffraction star matched to our aperture blades, off by default.
 - **OptiX's temporal denoiser across exported clips** (Hard): OptiX's temporal model across the frames of an exported clip; turntables fit badly, and the gain is unmeasured and likely small.
 
 **Debug views and tools in the app**
@@ -688,7 +688,9 @@ A metal or glossy object seen through a window would give DLSS-RR the same descr
 - **Difficulty:** Easy — the primary hit's formulas reused, no rays or buffers.
 - **Check:** the Developer Guide Buffers thumbnails (Albedo, Specular albedo): metal behind a window should read as it does seen directly. Then, under DLSS-RR, orbit looking into the 7TEST car's cabin.
 
-### Bloom, with a star that follows the aperture blades — Moderate
+### Bloom, with a star that follows the aperture blades — Moderate — done 2026-11-07
+
+Done: View tab › Image › Bloom (0 to 0.25, the share of the light the glow takes) and Star (shown once Bloom is on), protocol 40, `src/bloom.hpp` (see the renderer's RENDERING_ARCHITECTURE.md, *Bloom*). As planned, but for the amount's meaning: a share of the light (Falcor's lerp weights put most of it at the first level), the levels summed with geometric weights (0.65) for a long tail. The star's spikes cross the blades' edges, half the blades when even and as many when odd; its length is fixed (8% of the height), not the f-number's. EXR without it. Measured at 4K moving on 1TEST: 0.70 ms, 0.92 with a star.
 
 Small bright lights would get a soft, long-tailed glow, and a star when the lens has blades.
 

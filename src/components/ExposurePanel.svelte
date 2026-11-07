@@ -218,6 +218,29 @@
   <Slider label="Contrast" title="Around mid-grey, after the tone curve" value={app.raster.contrast} min={0.5} max={1.5} step={0.01} reset={R.contrast} oninput={(v) => app.setRaster({ contrast: v })} />
   <Slider label="Saturation" title="0 is black and white" value={app.raster.saturation} min={0} max={2} step={0.01} reset={R.saturation} oninput={(v) => app.setRaster({ saturation: v })} />
   <Slider label="Vignette" title="How much the corners darken, as an old lens's do" value={app.raster.vignette} min={0} max={0.5} step={0.01} reset={R.vignette} oninput={(v) => app.setRaster({ vignette: v })} />
+  <Slider
+    label="Bloom"
+    title="A glow round bright light, as a lens's glass scatters it: the share of the frame's light it moves into the glow, so a lamp seen head-on glows strongly and the rest of the frame barely changes. 0 is off; an .exr export is saved without it"
+    value={app.raster.bloom}
+    min={0}
+    max={0.25}
+    step={0.005}
+    digits={3}
+    reset={R.bloom}
+    oninput={(v) => app.setRaster({ bloom: v })}
+  />
+  {#if app.raster.bloom > 0}
+    <Slider
+      label="Star"
+      title="Of the glow, the share drawn as spikes across the aperture's blades (Camera › Aperture blades): as many spikes as blades when even, twice as many when odd. None with a round aperture"
+      value={app.raster.star}
+      min={0}
+      max={1}
+      step={0.05}
+      reset={R.star}
+      oninput={(v) => app.setRaster({ star: v })}
+    />
+  {/if}
 </Section>
 
 <style>

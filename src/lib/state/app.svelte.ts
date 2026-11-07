@@ -27,6 +27,8 @@ const LIGHTING_RASTER: (keyof RasterOptions)[] = [
   'vignette',
   'look',
   'lookStrength',
+  'bloom',
+  'star',
 ]
 
 /**
@@ -34,7 +36,7 @@ const LIGHTING_RASTER: (keyof RasterOptions)[] = [
  * still refining (the renderer keeps it, fv_lighting.hpp stillFireflyClamp) and shows on it in a
  * frame, so a look's chip can preview it as the pointer passes.
  */
-const GRADE_RASTER = new Set<keyof RasterOptions>(['toneMap', 'whiteBalance', 'tint', 'contrast', 'saturation', 'vignette', 'look', 'lookStrength'])
+const GRADE_RASTER = new Set<keyof RasterOptions>(['toneMap', 'whiteBalance', 'tint', 'contrast', 'saturation', 'vignette', 'look', 'lookStrength', 'bloom', 'star'])
 
 export type Tab = 'scene' | 'material' | 'clothes' | 'morphs' | 'pose' | 'physics' | 'animation' | 'lighting' | 'view' | 'render'
 
