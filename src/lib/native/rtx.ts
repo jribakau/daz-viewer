@@ -3,8 +3,8 @@
 //
 // The renderer switches between its two RTX views itself. DLSS Ray Reconstruction rebuilds each
 // frame from one sample per pixel while the camera or the scene changes (fast, but soft), skin as
-// the thin preview; the frame after the view stops begins an accumulation that the OptiX denoiser
-// cleans on its schedule, shown blended from DLSS's last image as the samples come in; it waits 0.4 s
+// the thin preview; the frame after the view stops begins an accumulation that the still's denoiser
+// (OIDN or OptiX, the Render tab's) cleans on its schedule, shown blended from DLSS's last image as the samples come in; it waits 0.4 s
 // of stillness first, as input arrives slower than frames render and a pause of one frame
 // is no still. The thin
 // preview goes with the DLSS frames (`scatterAsThin` 2), so nothing here resets the
@@ -78,12 +78,20 @@ function rendering(s: Settings): Record<string, unknown> {
     // a moving frame's one sample; the DLSS refine sends more while the view is still (refining)
     ptSamplesDlss: 1,
     scatterAsThin: 2,
-    optixEnable: handsOff(s),
-    // the still's denoiser is OptiX's; the renderer turns OIDN on by default and keeps one of the two
-    oidnEnable: false,
+    // the still's denoiser, one of the two (the renderer keeps one when both are on). OIDN at High, both guides:
+    // on 1TEST at 2160x1395 a denoise 10.5 ms of GPU in the frame against OptiX's 64 with its copies through
+    // CUDA, a 128-sample still 13.6 s against 15.4, the noise 8% lower (17% at 1280x827). Keep detail
+    // (oidnBlendMax) is the renderer's since 11-07: an older build drops it, and the rest still goes
+    optixEnable: handsOff(s) && s.rtxDenoiser === 'optix',
+    oidnEnable: handsOff(s) && s.rtxDenoiser !== 'optix',
     optixAutoDenoiseEnabled: true,
     optixAutoDenoiseSpp: DENOISE_SPP,
     optixBlendMax: s.rtxDenoiseBlend,
+    oidnAutoDenoiseEnabled: true,
+    oidnAutoDenoiseSpp: DENOISE_SPP,
+    oidnQuality: 2,
+    oidnGuides: 2,
+    oidnBlendMax: s.rtxDenoiseBlend,
     ptAdaptiveSampling: true,
     dlssHandoffSpp: HANDOFF_SPP,
     dlssHandoffDelayMs: REFINE_DELAY_MS,

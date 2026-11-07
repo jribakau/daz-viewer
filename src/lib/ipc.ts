@@ -29,17 +29,23 @@ export interface Settings {
   rtxGlassBounces: number
   /** RTX renderer: when a still's pixels stop sampling: once converged, sooner (fast) or never early (exact). */
   rtxStillQuality: 'fast' | 'balanced' | 'exact'
-  /** RTX renderer: leave DLSS for accumulation + OptiX once the view is still. */
+  /** RTX renderer: leave DLSS for accumulation + the denoiser once the view is still. */
   rtxRefine: boolean
   /** RTX renderer: samples per pixel accumulated while refining (ptMaxSamples; one a frame at 1 spp). */
   rtxMaxFrames: number
-  /** RTX renderer: how a still view converges, accumulation (+ OptiX) or DLSS with more samples per pixel. */
+  /** RTX renderer: how a still view converges, accumulation (+ the denoiser) or DLSS with more samples per pixel. */
   rtxRefineMode: 'accumulate' | 'dlss'
   /** RTX renderer, the DLSS refine: samples per pixel each frame traces while the view is still (ptSamplesDlss; a moving frame traces 1). */
   rtxDlssStillSamples: number
-  /** RTX renderer: OptiX-denoise the refined image. */
+  /** RTX renderer: denoise the refined image (with rtxDenoiser). */
   rtxDenoise: boolean
-  /** RTX renderer: share of the raw accumulation mixed back into the denoised image by the last refine frame (optixBlendMax). */
+  /**
+   * RTX renderer: the refined image's denoiser. OIDN (Intel Open Image Denoise, on Vulkan in the frame) is the
+   * default since 2026-11-07: on a dim club lit by candles behind glass, 8-17% less noise than OptiX, and a
+   * denoise at 2160x1395 10.5 ms against OptiX's 64 with its copies through CUDA.
+   */
+  rtxDenoiser: 'oidn' | 'optix'
+  /** RTX renderer: share of the raw accumulation mixed back into the denoised image by the last refine frame (optixBlendMax, oidnBlendMax). */
   rtxDenoiseBlend: number
   /** RTX renderer: DLSS Ray Reconstruction mode, which sets its input resolution: 1 = DLAA (full), 2 = Quality, 3 = Balanced, 4 = Performance, 5 = Ultra Performance. */
   rtxDlssQuality: number
@@ -126,6 +132,7 @@ export const defaultSettings: Settings = {
   rtxRefineMode: 'accumulate',
   rtxDlssStillSamples: 4,
   rtxDenoise: true,
+  rtxDenoiser: 'oidn',
   rtxDenoiseBlend: 0.4,
   rtxDlssQuality: 1,
   rtxDlssPreset: 3,

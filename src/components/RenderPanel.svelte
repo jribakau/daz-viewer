@@ -65,6 +65,10 @@
     { value: 'fast', label: 'Fast' },
     { value: 'full', label: 'Full' },
   ]
+  const DENOISER = [
+    { value: 'oidn', label: 'OIDN' },
+    { value: 'optix', label: 'OptiX' },
+  ]
   const STILL_QUALITY = [
     { value: 'balanced', label: 'Balanced' },
     { value: 'fast', label: 'Fast' },
@@ -150,8 +154,15 @@
         options={STILL_QUALITY}
         onchange={(v) => rtxSet({ rtxStillQuality: v as 'fast' | 'balanced' | 'exact' })}
       />
-      <Switch label="Denoise (OptiX)" title="NVIDIA OptiX denoiser on the refined image, every other sample per pixel and at the end, taking over from DLSS the frame after the view stops" checked={S.rtxDenoise} onchange={(on) => rtxSet({ rtxDenoise: on })} />
+      <Switch label="Denoise" title="Denoises the refined image every 8 samples per pixel and at the end, taking over from DLSS the frame after the view stops" checked={S.rtxDenoise} onchange={(on) => rtxSet({ rtxDenoise: on })} />
       {#if S.rtxDenoise}
+        <SelectField
+          label="Denoiser"
+          title="OIDN: Intel's Open Image Denoise, run on the GPU inside the frame; on a dim room lit by candles behind glass a little less of the colourful noise than OptiX, and quicker. OptiX: NVIDIA's"
+          value={S.rtxDenoiser}
+          options={DENOISER}
+          onchange={(v) => rtxSet({ rtxDenoiser: v as 'oidn' | 'optix' })}
+        />
         <Slider
           label="Keep detail"
           title="Share of the raw accumulation mixed back into the denoised image, rising to this by the last refine frame. 0 is fully denoised, which smooths skin pores and hair"
