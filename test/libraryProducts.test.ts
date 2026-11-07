@@ -39,6 +39,26 @@ describe('products', () => {
     expect(pickFile(piece.files, { gen: 'g9' })?.file).toContain('Genesis 9')
   })
 
+  it("lists a car's script material presets (.dsa) as its colours, named without the extension", () => {
+    const pack = pkg('amg', 'Mercedes-Benz AMG GT Coupe 2026')
+    const dir = 'Props/SamGrey/Mercedes-Benz AMG GT Coupe 2026'
+    const dsa = (rel: string, surfaces: string[]): LibraryFile => ({ ...file(rel, undefined, undefined, pack), name: rel.split('/').pop()!.slice(0, -4), duf: { ty: 'preset_material', surfaces } })
+    const files = [
+      file(`${dir}/Mercedes-Benz AMG GT Coupe 2026.duf`, undefined, 'prop', pack),
+      dsa(`${dir}/Lights/Mercedes-Benz AMG GT Coupe 2026_LIGHTS GAUGES ON.dsa`, ['gauges']),
+      dsa(`${dir}/Lights/Neon Lights/Mercedes-Benz AMG GT Coupe 2026_NEON LIGHT BLUE.dsa`, ['neon']),
+      dsa(`${dir}/Materials/Mercedes-Benz AMG GT Coupe 2026_Red.dsa`, ['paint']),
+    ]
+    const [product] = buildLibrary(files).products
+    // the car's own: its one piece's variants
+    expect(product.items.map((i) => i.name)).toEqual(['Mercedes-Benz AMG GT Coupe 2026'])
+    expect(product.items[0].variants.map((v) => v.name).sort()).toEqual([
+      'Mercedes-Benz AMG GT Coupe 2026_LIGHTS GAUGES ON',
+      'Mercedes-Benz AMG GT Coupe 2026_NEON LIGHT BLUE',
+      'Mercedes-Benz AMG GT Coupe 2026_Red',
+    ])
+  })
+
   it('puts a bikini set color on the product, not on either piece', () => {
     const pack = pkg('bikini', 'Pornstar Bikini Set')
     const files = [

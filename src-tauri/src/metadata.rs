@@ -331,7 +331,11 @@ fn read_files(file: &mut CacheFile, asked: &[(&str, &Path)], full: bool) -> bool
             }
             let entry = if full {
                 // a file too big to read whole still says what it is
-                let facts = read_body(p).map(|t| duf_facts(&t)).unwrap_or_else(|| DufFacts { ty: read_duf_type(p), ..Default::default() });
+                let facts = if is_dsa(p) {
+                    read_body(p).map(|t| dsa_facts(&t)).unwrap_or_default()
+                } else {
+                    read_body(p).map(|t| duf_facts(&t)).unwrap_or_else(|| DufFacts { ty: read_duf_type(p), ..Default::default() })
+                };
                 DufEntry { stamp: s, full: true, facts }
             } else {
                 DufEntry { stamp: s, full: false, facts: DufFacts { ty: read_duf_type(p), ..Default::default() } }
@@ -446,8 +450,12 @@ const HEAD: u64 = 16 * 1024;
 /// The most of a file read whole, inflated. The largest .duf in a big library is under 50 MB.
 const BODY: u64 = 64 * 1024 * 1024;
 
-/// `asset_info.type` of a .duf, gzipped or not; `None` when it can't be read or doesn't say.
+/// `asset_info.type` of a .duf, gzipped or not; `None` when it can't be read or doesn't say. A
+/// script material preset (.dsa) is a `preset_material`.
 fn read_duf_type(path: &Path) -> Option<String> {
+    if is_dsa(path) {
+        return is_script_material_preset(path).then(|| PRESET_MATERIAL.to_string());
+    }
     let mut r = BufReader::new(fs::File::open(path).ok()?);
     let gz = r.fill_buf().ok()?.starts_with(&[0x1f, 0x8b]);
     let mut head = Vec::new();
@@ -471,6 +479,59 @@ fn read_body(path: &Path) -> Option<String> {
         r.take(BODY + 1).read_to_end(&mut out).ok()?;
     }
     (out.len() as u64 <= BODY).then(|| String::from_utf8_lossy(&out).into_owned())
+}
+
+/// The type a script material preset is listed as: the .duf type it is read as (the renderer's
+/// figure/dson/script_preset.hpp).
+const PRESET_MATERIAL: &str = "preset_material";
+
+fn is_dsa(path: &Path) -> bool {
+    path.extension().is_some_and(|x| x.eq_ignore_ascii_case("dsa"))
+}
+
+/// Whether `text` starts as DAZ Studio's preset saver starts a script material preset:
+/// "// DAZ Studio version 4.x filetype Materials Preset".
+fn script_material_preset_head(text: &str) -> bool {
+    let first = text.lines().next().unwrap_or("");
+    first.contains("DAZ Studio") && first.contains("filetype Materials Preset")
+}
+
+/// Whether the .dsa at `path` is a script material preset, from its first line. Other scripts are
+/// not listed: nothing of a script is run, and only these are read, as data.
+pub fn is_script_material_preset(path: &Path) -> bool {
+    let Ok(f) = fs::File::open(path) else { return false };
+    let mut head = Vec::new();
+    if f.take(512).read_to_end(&mut head).is_err() {
+        return false;
+    }
+    script_material_preset_head(&String::from_utf8_lossy(&head))
+}
+
+/// What a script material preset says: its type, and the surfaces its cases name (lowercase, in
+/// first-seen order), the cases of the switch in its `setMaterialProperties`. Nothing for another
+/// script.
+fn dsa_facts(text: &str) -> DufFacts {
+    if !script_material_preset_head(text) {
+        return DufFacts::default();
+    }
+    let mut surfaces: Vec<String> = Vec::new();
+    if let Some(at) = text.find("prototype.setMaterialProperties") {
+        let body = &text[at..];
+        for (i, _) in body.match_indices("case") {
+            // a whole word: not the end of "showcase"
+            if i > 0 && body.as_bytes()[i - 1].is_ascii_alphanumeric() {
+                continue;
+            }
+            let rest = body[i + 4..].trim_start();
+            let Some(q) = rest.chars().next().filter(|c| *c == '"' || *c == '\'') else { continue };
+            let Some(end) = rest[1..].find(q) else { continue };
+            let s = rest[1..1 + end].trim().to_lowercase();
+            if !s.is_empty() && !surfaces.contains(&s) {
+                surfaces.push(s);
+            }
+        }
+    }
+    DufFacts { ty: Some(PRESET_MATERIAL.to_string()), surfaces, ..Default::default() }
 }
 
 /// What a .duf's body says (see `DufFacts`).
@@ -904,5 +965,44 @@ mod tests {
         assert_eq!(facts[0].as_ref(), Some(boot));
         assert_eq!(facts[1], None);
         let _ = fs::remove_dir_all(&root);
+    }
+
+    /// A script material preset is a `preset_material` setting the surfaces its cases name; any
+    /// other script is nothing
+    #[test]
+    fn script_material_presets_say_their_surfaces() {
+        let preset = "// DAZ Studio version 4.12.0.86 filetype Materials Preset
+            DsActions.prototype.begin = function(){ switch( x ){ case \"not a surface\": break; } }
+            DsActions.prototype.setMaterialProperties = function( oMaterial, oShape ){
+            	switch( sID ){
+		case \"Gauges\":
+			break;
+		case 'lamp left':
+		case \"lamp right\":
+			break;
+            		case \"Gauges\":
+		default:
+			break;
+	}
+}
+";
+        let f = dsa_facts(preset);
+        assert_eq!(f.ty.as_deref(), Some("preset_material"));
+        assert_eq!(f.surfaces, vec!["gauges", "lamp left", "lamp right"]);
+        assert_eq!(dsa_facts("// DAZ Studio version 4.12 filetype DAZ Script
+switch(a){ case \"x\": }"), DufFacts::default());
+
+        let dir = std::env::temp_dir().join("fv metadata dsa test");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("On.dsa"), preset).unwrap();
+        fs::write(dir.join("Tool.dsa"), "// DAZ Studio version 4.12 filetype DAZ Script
+").unwrap();
+        assert_eq!(read_duf_type(&dir.join("On.dsa")).as_deref(), Some("preset_material"));
+        assert_eq!(read_duf_type(&dir.join("Tool.dsa")), None);
+        let d = describe(&dir, &["On.dsa".to_string(), "Tool.dsa".to_string()], None, Depth::Body);
+        assert_eq!(d[0].duf.as_ref().map(|f| f.surfaces.clone()), Some(vec!["gauges".to_string(), "lamp left".to_string(), "lamp right".to_string()]));
+        assert_eq!(d[1].duf.as_ref().and_then(|f| f.ty.clone()), None);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

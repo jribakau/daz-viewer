@@ -114,7 +114,7 @@ export function eyeTargets(items: Record<string, MaterialItem>): EyeTargets {
 export const relKey = (rel: string) => rel.replace(/\\/g, '/').toLowerCase()
 
 /** "Addy Florence Eyes Blue" from its library path. */
-export const fileTitle = (rel: string) => rel.replace(/\\/g, '/').split('/').pop()!.replace(/\.duf$/i, '')
+export const fileTitle = (rel: string) => rel.replace(/\\/g, '/').split('/').pop()!.replace(/\.(duf|dsa)$/i, '')
 
 export interface CurrentEyes {
   /** The character's own (eyes, skin, makeup): no preset chosen since it loaded. */

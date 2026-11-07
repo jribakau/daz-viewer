@@ -3,6 +3,7 @@
 
 use crate::installer;
 use crate::metadata::{self, AssetMeta, Depth, DsfFacts, DufFacts};
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -91,6 +92,7 @@ pub fn scan_library(root: &Path, cache: Option<&Path>, exclude: Option<&Path>) -
         });
     });
     let mut dufs: Vec<PathBuf> = Vec::new();
+    let mut dsas: Vec<PathBuf> = Vec::new();
     let mut pngs: HashMap<String, PathBuf> = HashMap::new();
     for e in walker.into_iter().filter_map(Result::ok) {
         if !e.file_type().is_file() {
@@ -99,17 +101,21 @@ pub fn scan_library(root: &Path, cache: Option<&Path>, exclude: Option<&Path>) -
         let p = e.path();
         match p.extension().and_then(|x| x.to_str()) {
             Some(x) if x.eq_ignore_ascii_case("duf") => dufs.push(p),
+            Some(x) if x.eq_ignore_ascii_case("dsa") => dsas.push(p),
             Some(x) if x.eq_ignore_ascii_case("png") => {
                 pngs.insert(p.to_string_lossy().to_lowercase(), p);
             }
             _ => {}
         }
     }
+    // of the scripts, DAZ's script material presets, which the renderer reads as data
+    dufs.extend(dsas.into_par_iter().filter(|p| metadata::is_script_material_preset(p)).collect::<Vec<_>>());
     let mut out = Vec::new();
     for p in dufs {
         let Some(rel) = rel_string(root, &p) else { continue };
         let name = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        let thumb = [p.with_extension("duf.png"), p.with_extension("png"), p.with_extension("tip.png")]
+        let ext = p.extension().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default();
+        let thumb = [p.with_extension(format!("{ext}.png")), p.with_extension("png"), p.with_extension("tip.png")]
             .iter()
             .find_map(|t| pngs.get(&t.to_string_lossy().to_lowercase()))
             .and_then(|t| rel_string(root, t));
@@ -178,11 +184,16 @@ impl PackageView {
     }
 }
 
-/// A user-facing .duf of a package: not under `data/` or `Runtime/` (same as `scan_library`).
+/// A user-facing .duf of a package: not under `data/` or `Runtime/` (same as `scan_library`). A
+/// .dsa may be one, a script material preset: what its first line says decides (`installed_views`).
 fn loadable(rel: &str) -> bool {
     let l = rel.to_lowercase();
     // (a Mac's `._x.duf` beside each preset, installed before the installer left them out, is not one)
-    l.ends_with(".duf") && !l.starts_with("data/") && !l.starts_with("runtime/") && !l.split('/').any(installer::mac_junk)
+    (l.ends_with(".duf") || l.ends_with(".dsa")) && !l.starts_with("data/") && !l.starts_with("runtime/") && !l.split('/').any(installer::mac_junk)
+}
+
+fn is_dsa(rel: &str) -> bool {
+    rel.to_lowercase().ends_with(".dsa")
 }
 
 /// `all` is every installed file by lowercase path, for a thumbnail another package installed
@@ -204,7 +215,8 @@ fn package_view(p: installer::Package, all: &HashMap<String, String>) -> Package
             AssetItem { rel: rel.clone(), name, thumb, meta: None, duf_type: None, duf: None, dsf: None }
         })
         .collect();
-    let image = product_image(&p.files, items.iter().map(|i| i.rel.as_str()), &find);
+    // (scripts aside: a package's tools sit elsewhere than its presets)
+    let image = product_image(&p.files, items.iter().filter(|i| !is_dsa(&i.rel)).map(|i| i.rel.as_str()), &find);
     PackageView {
         image,
         items,
@@ -286,6 +298,10 @@ pub fn installed_views(store: &installer::Store, cache: &Path) -> Vec<PackageVie
         item.duf = d.duf.map(slim);
         item.dsf = d.dsf;
     }
+    // of the scripts, only the material presets, which the renderer reads as data
+    for v in views.iter_mut() {
+        v.items.retain(|i| !is_dsa(&i.rel) || i.duf.as_ref().and_then(|d| d.ty.as_deref()) == Some("preset_material"));
+    }
     views
 }
 
@@ -340,6 +356,21 @@ mod tests {
                 ("Props/Box/Lid.duf", Some("Props/Box/Lid.tip.png")),
             ]
         );
+
+        // of the scripts, only DAZ's script material presets, with their .dsa.png thumbnails
+        std::fs::create_dir_all(root.join("Props/Car/Lights")).unwrap();
+        let preset = "// DAZ Studio version 4.12.0.86 filetype Materials Preset
+DsActions.prototype.setMaterialProperties = function(){ switch( sID ){ case \"gauges\": break; } }
+";
+        std::fs::write(root.join("Props/Car/Lights/Gauges On.dsa"), preset).unwrap();
+        std::fs::write(root.join("Props/Car/Lights/Gauges On.dsa.png"), b"").unwrap();
+        std::fs::write(root.join("Props/Car/Lights/Tool.dsa"), "// DAZ Studio version 4.12 filetype DAZ Script
+print(1);
+").unwrap();
+        let items = scan_library(&root, None, None);
+        let car: Vec<(&str, &str, Option<&str>, Option<&str>)> =
+            items.iter().filter(|i| i.rel.starts_with("Props/Car/")).map(|i| (i.rel.as_str(), i.name.as_str(), i.thumb.as_deref(), i.duf_type.as_deref())).collect();
+        assert_eq!(car, vec![("Props/Car/Lights/Gauges On.dsa", "Gauges On", Some("Props/Car/Lights/Gauges On.dsa.png"), Some("preset_material"))]);
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -386,5 +417,40 @@ mod tests {
         assert_eq!(items.iter().map(|i| i.rel.as_str()).collect::<Vec<_>>(), vec!["People/Kept.duf"]);
         assert!(scan_library(&root.join("assets"), None, Some(&root.join("assets"))).is_empty());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// An installed product lists its script material presets beside its .duf files, with the
+    /// surfaces they set, and none of its other scripts
+    #[test]
+    fn installed_packages_list_their_script_material_presets() {
+        let dir = std::env::temp_dir().join("fv installed dsa test");
+        let _ = std::fs::remove_dir_all(&dir);
+        let src = dir.join("Car");
+        std::fs::create_dir_all(src.join("Props/Car/Lights")).unwrap();
+        // (a content folder: one that holds Runtime/)
+        std::fs::create_dir_all(src.join("Runtime/Textures/Car")).unwrap();
+        std::fs::write(src.join("Runtime/Textures/Car/Car_2.png"), b"").unwrap();
+        std::fs::write(src.join("Props/Car/Car.duf"), br#"{"asset_info":{"type":"prop"}}"#).unwrap();
+        let preset = "// DAZ Studio version 4.12.0.86 filetype Materials Preset\nDsActions.prototype.setMaterialProperties = function(){ switch( sID ){ case \"gauges\": break; } }\n";
+        std::fs::write(src.join("Props/Car/Lights/Gauges On.dsa"), preset).unwrap();
+        std::fs::write(src.join("Props/Car/Lights/Gauges On.dsa.png"), b"").unwrap();
+        std::fs::write(src.join("Props/Car/Lights/Tool.dsa"), "// DAZ Studio version 4.12 filetype DAZ Script\nprint(1);\n").unwrap();
+        let store = installer::Store::new(dir.join("assets"));
+        let s = store.install(std::slice::from_ref(&src), installer::Options::default(), &mut |_| {});
+        assert_eq!(s.installed.len(), 1, "{s:?}");
+        let views = installed_views(&store, &dir.join("cache.json"));
+        let items: Vec<(&str, Option<&str>, Option<&str>, Vec<String>)> = views[0]
+            .items
+            .iter()
+            .map(|i| (i.rel.as_str(), i.thumb.as_deref(), i.duf.as_ref().and_then(|d| d.ty.as_deref()), i.duf.as_ref().map(|d| d.surfaces.clone()).unwrap_or_default()))
+            .collect();
+        assert_eq!(
+            items,
+            vec![
+                ("Props/Car/Car.duf", None, Some("prop"), vec![]),
+                ("Props/Car/Lights/Gauges On.dsa", Some("Props/Car/Lights/Gauges On.dsa.png"), Some("preset_material"), vec!["gauges".to_string()]),
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

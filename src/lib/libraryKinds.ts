@@ -229,7 +229,7 @@ function addWords(tokens: Set<string>, part: string) {
 
 function scopeOf(rel: string, name: string): Scope {
   const raw = rel.split('/').filter(Boolean)
-  if (raw.length) raw[raw.length - 1] = raw[raw.length - 1].replace(/\.duf$/i, '')
+  if (raw.length) raw[raw.length - 1] = raw[raw.length - 1].replace(/\.(duf|dsa)$/i, '')
   const parts = raw.map(lower)
   const people = parts[0] === 'people' && parts.length >= 3
   const category = people ? parts[2] : (parts[0] ?? '')
