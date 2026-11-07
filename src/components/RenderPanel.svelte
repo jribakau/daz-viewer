@@ -28,7 +28,8 @@
   }
 
   // choices rather than sliders: a long linear slider is too easy to drop to its minimum
-  const REFINE_FRAMES = [64, 128, 256, 500, 1000, 2000, 4000].map((n) => ({ value: n, label: String(n) }))
+  // 32: Ray reconstruction over the final image may need fewer than OIDN (the user judging it, 11-07)
+  const REFINE_FRAMES = [32, 64, 128, 256, 500, 1000, 2000, 4000].map((n) => ({ value: n, label: String(n) }))
   const DLSS_STILL_SAMPLES = [2, 4, 8, 16].map((n) => ({ value: n, label: String(n) }))
   // DLSS's modes, by the share of the view's width and height traced (Dlss::Quality)
   const DLSS_QUALITY = [
