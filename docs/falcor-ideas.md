@@ -96,7 +96,7 @@ Cheap, low risk, clear payoff. By theme, best first.
 
 **Denoiser guides and post**
 
-- **Under water, the guide point at the depth the eye sees** (Easy): Put the see-through guide point under Ground = Water at its apparent depth (s/1.33), so the floor and submerged legs hold under DLSS-RR instead of trailing.
+- **Under water, the guide point at the depth the eye sees** (Easy): Put the see-through guide point under Ground = Water at its apparent depth (s/1.33), so the floor and submerged legs hold under DLSS-RR instead of trailing. *Done 2026-11-07.*
 - **Behind glass, a surface keeps its metal and its gloss** (Easy): Describe a surface seen through glass by its diffuse and specular albedo, as when seen directly, so metal behind a window isn't demodulated as texture. *Done 2026-11-07.*
 
 **Debug views and tools in the app**
@@ -156,7 +156,7 @@ Bigger or less certain, worth knowing. By theme, best first.
 - **Solid bottles and glasses refract: honour Iray Uber's Thin Walled** (Moderate): Read Iray Uber's Thin Walled, so the club's 53 and the apartment's 5 solid glass materials refract as closed solids instead of reading as flat cellophane.
 - **Thin-walled glass reflects like a pane: both faces count** (Moderate): Plate Fresnel for thin-walled panes: 7.7% reflection head-on instead of 4%, so the club's lamp glass and 7TEST's car windows read as glass.
 - **Shadow rays as inline ray queries inside the RT pipeline** (Easy): Run shadow rays as inline ray queries inside the RT pipeline: a one-switch timing A/B aimed at fibre shadow rays' measured 4.9 ms of an 18.6 ms moving trace, which may come out slower.
-- **Tinted thin glass deepens at a slant** (Easy): Raise thin glass's tint to the power 1/cos θ_t so tinted panes darken at a slant; only 7TEST's car is affected, about 5% darker at 60°.
+- **Tinted thin glass deepens at a slant** (Easy): Raise thin glass's tint to the power 1/cos θ_t so tinted panes darken at a slant; only 7TEST's car is affected, about 5% darker at 60°. *Done 2026-11-07.*
 - **Judge a bounce's roughness by the lobe that took it** (Easy): Take a bounce's roughness from the lobe bsdfSampleCore actually chose, not the material's smoothest lobe, so the live tracer's indirect clamp and lobe mixture act on the paths they were meant for.
 - **Filtered texture lookups at the camera hit on moving frames** (Moderate): Filter camera-hit texture lookups on DLSS frames if distant textures crawl; Falcor ships this off, so look for crawl first and try the existing isotropic footprint as a one-line A/B.
 - **Smooth reflections spend their own bounce budget** (Moderate): Count mirror-like reflections against their own budget so mirrors and chrome survive a lowered moving bounce cap; nothing to gain at the saved 10 bounces.
@@ -559,7 +559,9 @@ Shadow rays through hair, lashes and cutouts might get cheaper with the alpha te
 - **Difficulty:** Easy — the code exists: one switch, then a timed A/B.
 - **Check:** timing on an idle GPU, the narrowest form: the `--quick` harness's moving trace and still frame for each variant. Timing, so no ask.
 
-### Tinted thin glass deepens at a slant — Easy
+### Tinted thin glass deepens at a slant — Easy — done 2026-11-07
+
+Done as planned (nvpro_core2 `bsdfThinTintAtSlant`, `bsdfThinPaneTint`; the renderer's `getShadowTransmission`, `dlssPaneTint`, `dlssCrossingTint`): one rule in the transmission lobe's tint, so eval and sample agree, in the shadow rays through panes (by the triangle's face) and in DLSS's see-through tint. Thin scatter surfaces are left out: their transmission colour stands for a medium. Measured on the lobe: the car glass's 0.77 reads 0.726 at 60 degrees and 0.704 toward grazing. Two DAZ legacy glasses in the closure probe moved with it (DAZ Default glass's transmission -1 to -3%, an UberSurface lens -0.5%), the baseline rewritten. The renderer's RENDERING_ARCHITECTURE.md, Shadow rays. Not looked at in 7TEST.
 
 A tinted pane absorbs along a path that lengthens with angle, so the car's tinted windows get a little darker seen obliquely, as real glass does. Face-on nothing changes.
 
@@ -653,7 +655,9 @@ While the camera moves or a clip plays, DLSS-RR would move a reflection with wha
 - **Difficulty:** Moderate — a new target and binding, a bounce-1 capture and an extra ray, all on the moving frame.
 - **Check:** step 0: orbit close to a G9 face under DLSS-RR; the catchlight should stay on the cornea. Step 1: orbit the 7TEST car with a clip playing, timing the moving frame.
 
-### Under water, the guide point at the depth the eye sees — Easy
+### Under water, the guide point at the depth the eye sees — Easy — done 2026-11-07
+
+Done (renderer `dlssSeenScale`, `dlssSeenDepthRatio`, `DlssGlassPsr::seenLength`): the point is the image that holds as the eye moves across, which through flat surfaces lies on the normal through the point behind and is s n0 / n along the camera ray, per segment; Falcor's ratio, and exact head-on. Tested against Snell's law alone, down to a glass block on the floor of the water and up out of it, where what is above is seen farther. Something moving in the water is seen moving along the vertical by the squeeze at the view (cos i / (eta cos t)). Thin glass and the eye's cornea are as they were. The renderer's denoising.md, Clear glass. Not looked at under DLSS-RR.
 
 With Ground = Water, DLSS-RR would move the floor and a figure's legs under the water with the parallax the eye sees, so they hold instead of trailing.
 
