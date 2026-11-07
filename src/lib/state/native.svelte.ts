@@ -14,7 +14,7 @@ import { app } from './app.svelte'
 import { contentDirs } from '../actions'
 import { mountRoots } from '../ipc'
 import { fromTopic, lightingPatch } from '../native/lighting'
-import { propsOf, PROTOCOL, topicStream, type PropInfo, type TopicEvent } from '../native/props'
+import { hasSurfaces, isBody, isDaz, propsOf, PROTOCOL, topicStream, type PropInfo, type TopicEvent } from '../native/props'
 import { readout } from '../native/pixelReadout.svelte'
 import { disturbsOpen, structuralCommand } from '../sequence'
 import { RtxQuality, type RtxPhase } from '../native/rtx'
@@ -22,6 +22,9 @@ import { watchShaderWork, type ShaderWork } from '../native/shaderWork'
 import { editsScene, eventEditsScene } from '../native/edits'
 import { withGesture } from '../native/gesture'
 import type { ImageLook } from '../options'
+
+/** The topics of what a body wears and what moves by itself: of the body the panels are for, not the figure. */
+const BODY_TOPICS: readonly string[] = ['wardrobe/', 'dforce/', 'contact/', 'physics/', 'secondary/', 'soft/']
 
 interface NativeStatus {
   exe: string | null
@@ -146,7 +149,7 @@ class NativeClient {
       !!(this.topics.get('animation') as { playing?: boolean } | undefined)?.playing ||
       this.props.some(
         (p) =>
-          p.kind === 'figure' &&
+          isBody(p) &&
           ['physics/', 'secondary/', 'soft/'].some((t) => !!(this.topics.get(t + p.id) as { awake?: boolean } | undefined)?.awake),
       ),
     settings: () => app.settings,
@@ -220,44 +223,64 @@ class NativeClient {
     return (this.topics.get('selection') as { prop?: string | null } | undefined)?.prop ?? null
   }
 
-  /** What the per-prop panels (materials, nodes, export) show: the selected figure or model, else the only one there is. */
+  /** What the per-prop panels (materials, nodes, export) show: the selected DAZ object or model, else the only one there is. */
   get activeProp(): PropInfo | null {
     const selected = this.prop(this.selectedProp)
-    if (selected?.kind === 'figure' || selected?.kind === 'model') return selected
-    // a camera or a light selected, or nothing: the panels stay on the figure or model they were on
+    if (hasSurfaces(selected?.kind)) return selected
+    // a camera or a light selected, or nothing: the panels stay on what they were on
     const last = this.prop(this.lastSurfaced)
-    if (last?.kind === 'figure' || last?.kind === 'model') return last
-    const withSurfaces = this.props.filter((p) => p.kind === 'figure' || p.kind === 'model')
+    if (hasSurfaces(last?.kind)) return last
+    const withSurfaces = this.props.filter((p) => hasSurfaces(p.kind))
     return withSurfaces.length === 1 ? withSurfaces[0] : null
   }
 
   /**
-   * The figure the figure panels (morphs, pose, wardrobe) are for: the selected prop when it is one,
-   * else the figure last selected (so selecting a light keeps the Pose tab), else the only figure.
+   * The DAZ object the figure panels (morphs, pose, animation) are for: the selected prop when it is
+   * one (a rigged chair poses too), else the one last selected (so selecting a light keeps the Pose
+   * tab), else the only body, else the only DAZ object.
    */
   get figure(): string | null {
     const selected = this.prop(this.selectedProp)
-    if (selected?.kind === 'figure') return selected.id
+    if (isDaz(selected?.kind)) return selected!.id
     const last = this.prop(this.lastFigure)
-    if (last?.kind === 'figure') return last.id
-    const figures = this.props.filter((p) => p.kind === 'figure')
-    return figures.length === 1 ? figures[0].id : null
+    if (isDaz(last?.kind)) return last!.id
+    const bodies = this.props.filter((p) => isBody(p))
+    if (bodies.length === 1) return bodies[0].id
+    const daz = this.props.filter((p) => isDaz(p.kind))
+    return daz.length === 1 ? daz[0].id : null
   }
 
-  /** The figure, and the figure or model, last selected: what the panels go on editing. */
+  /**
+   * The body (a character or a creature) what is worn and what moves by itself are for (the Wardrobe
+   * and Physics tabs, clothing from the library): the selected prop when it is one, else the one last
+   * selected, else the only one.
+   */
+  get body(): string | null {
+    const selected = this.prop(this.selectedProp)
+    if (isBody(selected)) return selected!.id
+    const last = this.prop(this.lastBody)
+    if (isBody(last)) return last!.id
+    const bodies = this.props.filter((p) => isBody(p))
+    return bodies.length === 1 ? bodies[0].id : null
+  }
+
+  /** The DAZ object, the body, and the DAZ object or model last selected: what the panels go on editing. */
   private lastFigure = $state<string | null>(null)
+  private lastBody = $state<string | null>(null)
   private lastSurfaced = $state<string | null>(null)
 
-  /** A new selection: a figure or a model becomes what the panels edit until another is selected. */
+  /** A new selection: a DAZ object, a body or a model becomes what its panels edit until another is selected. */
   private selectionChanged() {
     const p = this.prop(this.selectedProp)
-    if (p?.kind === 'figure') this.lastFigure = p.id
-    if (p?.kind === 'figure' || p?.kind === 'model') this.lastSurfaced = p.id
+    if (isDaz(p?.kind)) this.lastFigure = p!.id
+    if (isBody(p)) this.lastBody = p!.id
+    if (hasSurfaces(p?.kind)) this.lastSurfaced = p!.id
   }
 
-  /** A topic of a prop ("pose/p:3"): of `id`, or of the figure the panels are for. */
-  propTopic<T>(prefix: 'pose/' | 'morphs/' | 'wardrobe/' | 'dforce/' | 'contact/' | 'physics/' | 'secondary/' | 'soft/' | 'materials/' | 'nodes/', id: string | null = this.figure): T | null {
-    return id ? ((this.topics.get(prefix + id) as T | undefined) ?? null) : null
+  /** A topic of a prop ("pose/p:3"): of `id`, else of the body (what it wears and what moves by itself) or the figure the panels are for. */
+  propTopic<T>(prefix: 'pose/' | 'morphs/' | 'wardrobe/' | 'dforce/' | 'contact/' | 'physics/' | 'secondary/' | 'soft/' | 'materials/' | 'nodes/', id?: string | null): T | null {
+    const of = id === undefined ? (BODY_TOPICS.includes(prefix) ? this.body : this.figure) : id
+    return of ? ((this.topics.get(prefix + of) as T | undefined) ?? null) : null
   }
 
   /** The camera prop the viewport looks through, or null for the free view. */
@@ -270,9 +293,9 @@ class NativeClient {
     return Object.keys(this.propTopic<{ bones?: object }>('pose/')?.bones ?? {}).length > 0
   }
 
-  /** Some figure in the scene can be posed: the Pose tab is there, and picks which one when none is selected. */
+  /** Some DAZ object in the scene can be posed: the Pose tab is there, and picks which one when none is selected. */
   get anyPosable(): boolean {
-    return this.props.some((p) => p.kind === 'figure' && Object.keys(this.propTopic<{ bones?: object }>('pose/', p.id)?.bones ?? {}).length > 0)
+    return this.props.some((p) => isDaz(p.kind) && Object.keys(this.propTopic<{ bones?: object }>('pose/', p.id)?.bones ?? {}).length > 0)
   }
 
   /** An environment image is decoding in the renderer. */

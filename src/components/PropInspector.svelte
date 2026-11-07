@@ -7,7 +7,7 @@
   import { app } from '../lib/state/app.svelte'
   import { exportModel } from '../lib/actions'
   import { lookThrough } from '../lib/native/sceneActions'
-  import { ridesOn, type PropInfo, type PropLight, type Vec3 } from '../lib/native/props'
+  import { hasSurfaces, isDaz, KIND_LABEL, kindIcon, kindLabel, ridesOn, TREAT_AS, type PropInfo, type PropLight, type Vec3 } from '../lib/native/props'
   import Slider from './Slider.svelte'
   import Vec3Input from './Vec3Input.svelte'
   import ColorPicker from './ColorPicker.svelte'
@@ -63,21 +63,15 @@
   const deg = (r: number) => (r * 180) / Math.PI
   const rad = (d: number) => (d * Math.PI) / 180
 
-  const kindLabel = $derived(
-    prop.kind === 'figure'
-      ? (prop.generation || (prop.posable ? 'DAZ figure' : 'DAZ prop'))
-      : prop.kind === 'model'
-        ? `${prop.format ?? 'glTF'} model`
-        : prop.kind === 'camera'
-          ? 'Camera'
-          : `${light?.type ?? ''} light`.replace(/^./, (c) => c.toUpperCase()),
-  )
+  const label = $derived(kindLabel(prop))
+  // what a DAZ object is to the app: a character or a creature wears and drapes, the rest is placed
+  const TREAT_OPTIONS = TREAT_AS.map((k) => ({ value: k, label: KIND_LABEL[k] }))
   // what it can ride on: anything but itself and what rides on it (that would be a loop)
   const carriers = $derived(native.props.filter((p) => p.id !== prop.id && !ridesOn(native.props, p.id, prop.id)))
   const carrierOptions = $derived([{ value: '', label: 'Nothing' }, ...carriers.map((c) => ({ value: c.id, label: c.name }))])
   // on a figure, a bone of it, so the pose carries the prop (a hat on the head), in the Pose tab's order
   const carrierPose = $derived(
-    prop.parent && native.prop(prop.parent)?.kind === 'figure'
+    prop.parent && native.prop(prop.parent)?.posable
       ? native.propTopic<{ bones?: Record<string, { label?: string; name?: string; order?: number }> }>('pose/', prop.parent)
       : undefined,
   )
@@ -87,16 +81,15 @@
       .sort(([, a], [, b]) => (a.order ?? 0) - (b.order ?? 0))
       .map(([id, b]) => ({ value: id, label: b.label || b.name || id })),
   ])
-  const kindIcon = $derived(prop.kind === 'figure' ? 'figure' : prop.kind === 'model' ? 'cube' : prop.kind === 'camera' ? 'camera' : light?.type === 'spot' ? 'spot' : light?.type === 'directional' ? 'sun' : 'bulb')
 </script>
 
 <div class="section head">
-  <span class="kind {prop.kind}"><Icon name={kindIcon} size={16} /></span>
+  <span class="kind {prop.kind}"><Icon name={kindIcon(prop)} size={16} /></span>
   <div class="title">
     <b title={prop.source ?? prop.name}>{prop.name}</b>
-    <span class="muted small">{kindLabel}</span>
+    <span class="muted small">{label}</span>
   </div>
-  {#if prop.kind === 'figure' || prop.kind === 'model'}
+  {#if hasSurfaces(prop.kind)}
     <button class="ghost icon" onclick={() => native.cmd('camera.frame', { prop: prop.id }).catch(() => {})} title="Frame this prop in the view" aria-label="Frame"><Icon name="frame" size={15} /></button>
     <button class="ghost icon" onclick={() => exportModel({ prop: prop.id })} title="Save this prop as GLB, as it is now" aria-label="Export GLB"><Icon name="export" size={15} /></button>
   {/if}
@@ -107,6 +100,18 @@
     >
   {/if}
 </div>
+
+{#if isDaz(prop.kind)}
+  <div class="section treat">
+    <SelectField
+      label="Treat as"
+      title="What this is to the app. A character or a creature wears clothing, which collides with it and drapes (the Wardrobe and Physics tabs); a set, a vehicle or a prop is placed and posed, with nothing worn. The scene file keeps it"
+      value={prop.kind}
+      options={TREAT_OPTIONS}
+      onchange={(v) => native.cmd('prop.set', { prop: prop.id, kind: v }).catch(fail)}
+    />
+  </div>
+{/if}
 
 <Section title="Transform" id="scene.transform">
   {#snippet actions()}
@@ -132,7 +137,7 @@
   {/if}
   <Vec3Input label="Position" title="Metres from the origin, or from the prop it rides on" value={t.t} step={0.01} digits={3} unit="m" onchange={(v) => set({ transform: { t: v } })} />
   <Vec3Input label="Rotation" value={t.e} step={1} digits={1} unit="°" onchange={(v) => set({ transform: { e: v } })} />
-  {#if prop.kind === 'figure' || prop.kind === 'model'}
+  {#if hasSurfaces(prop.kind) || prop.kind === 'group'}
     <Vec3Input label="Scale" value={t.s} step={0.01} digits={3} min={0.001} linked={uniform && evenScale} onchange={(v: Vec3) => set({ transform: { s: v } })} />
     <!-- ticked only while it is so: ticking it on an uneven scale gives all three axes X's scale -->
     <label class="row muted small uniform" title="One scale for all three axes; ticking it gives all three the X scale"
@@ -176,18 +181,16 @@
   </Section>
 {/if}
 
-{#if prop.stats && (prop.kind === 'figure' || prop.kind === 'model')}
+{#if prop.stats && hasSurfaces(prop.kind)}
   {@const s = prop.stats}
   <Section title="Model" id="scene.model">
     <div class="info">
-      <span>Format</span><b>{prop.kind === 'figure' ? 'DUF · DAZ figure' : prop.format}</b>
+      <span>Format</span><b>{isDaz(prop.kind) ? `DUF · ${KIND_LABEL[prop.kind]}` : prop.format}</b>
       <span>Meshes</span><b>{s.meshes}</b>
       <span>Triangles</span><b>{s.triangles.toLocaleString()}</b>
       <span>Materials</span><b>{s.materials}</b>
-      {#if prop.kind === 'figure'}
-        <span>Bones</span><b>{s.bones}</b>
-        <span>Morphs</span><b>{s.morphs}</b>
-      {/if}
+      {#if prop.posable}<span>Bones</span><b>{s.bones}</b>{/if}
+      {#if prop.morphs}<span>Morphs</span><b>{s.morphs}</b>{/if}
     </div>
   </Section>
 {/if}
@@ -211,8 +214,33 @@
     flex: none;
   }
 
-  .kind.figure {
+  .kind.character {
     color: var(--kind-figure);
+  }
+
+  .kind.creature {
+    color: var(--kind-creature);
+  }
+
+  .kind.vehicle {
+    color: var(--kind-vehicle);
+  }
+
+  .kind.set {
+    color: var(--kind-set);
+  }
+
+  .kind.prop {
+    color: var(--kind-prop);
+  }
+
+  .kind.group {
+    color: var(--kind-group);
+  }
+
+  .treat {
+    padding-top: 2px;
+    padding-bottom: 6px;
   }
 
   .kind.model {

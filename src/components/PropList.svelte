@@ -6,20 +6,17 @@
   import { native } from '../lib/state/native.svelte'
   import { app } from '../lib/state/app.svelte'
   import { openDialog } from '../lib/actions'
-  import { propRows, ridesOn, type LightType, type PropInfo } from '../lib/native/props'
-  import { addCamera, addLight, duplicateSelected, removeSelected } from '../lib/native/sceneActions'
+  import { kindIcon, kindLabel, propRows, ridesOn, type LightType, type PropInfo } from '../lib/native/props'
+  import { addCamera, addGroup, addLight, duplicateSelected, removeSelected } from '../lib/native/sceneActions'
   import Section from './ui/Section.svelte'
   import Icon from './ui/Icon.svelte'
   import Menu, { SEP, type MenuEntry } from './ui/Menu.svelte'
-  import type { IconName } from '../lib/ui/icons'
 
   const props = $derived(native.props)
   const rows = $derived(propRows(props))
   const selected = $derived(native.selectedProp)
   const viewCamera = $derived(native.viewCamera)
 
-  const iconOf = (p: PropInfo): IconName =>
-    p.kind === 'figure' ? 'figure' : p.kind === 'model' ? 'cube' : p.kind === 'camera' ? 'camera' : p.light?.type === 'spot' ? 'spot' : p.light?.type === 'directional' ? 'sun' : 'bulb'
   const fail = (e: unknown) => app.notify(String((e as Error).message ?? e), 'error')
 
   let renaming = $state<string | null>(null)
@@ -51,6 +48,7 @@
     { label: 'Model or figure file…', icon: 'folder', keys: 'Ctrl+O', run: openDialog },
     { label: 'From the library…', icon: 'library', run: () => app.openLibrary() },
     SEP,
+    { label: 'Group', icon: 'group', title: 'An empty group where the view looks: drag props onto it to carry them together', run: addGroup },
     { label: 'Camera from view', icon: 'camera', title: 'A camera where the view is now', run: addCamera },
     SEP,
     { label: 'Point light', icon: 'bulb', run: () => addLight('point' satisfies LightType) },
@@ -85,7 +83,7 @@
 
   {#if !rows.length}
     <div class="empty">
-      The scene is empty.<br /><span class="small">Add figures and models from the library or drop files on the viewport; add cameras and lights with Add.</span>
+      The scene is empty.<br /><span class="small">Add characters, props and sets from the library or drop files on the viewport; add cameras, lights and groups with Add.</span>
     </div>
   {:else}
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
@@ -129,7 +127,7 @@
             drop(p.id)
           }}
         >
-          <span class="kind {p.kind}" title={p.kind === 'light' ? `${p.light?.type ?? ''} light` : p.kind}><Icon name={iconOf(p)} size={14} /></span>
+          <span class="kind {p.kind}" title={kindLabel(p)}><Icon name={kindIcon(p)} size={14} /></span>
           {#if renaming === p.id}
             <!-- svelte-ignore a11y_autofocus -->
             <input
@@ -232,8 +230,28 @@
     color: var(--muted);
   }
 
-  .kind.figure {
+  .kind.character {
     color: var(--kind-figure);
+  }
+
+  .kind.creature {
+    color: var(--kind-creature);
+  }
+
+  .kind.vehicle {
+    color: var(--kind-vehicle);
+  }
+
+  .kind.set {
+    color: var(--kind-set);
+  }
+
+  .kind.prop {
+    color: var(--kind-prop);
+  }
+
+  .kind.group {
+    color: var(--kind-group);
   }
 
   .kind.model {

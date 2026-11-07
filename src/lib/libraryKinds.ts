@@ -49,7 +49,8 @@ export const SUBS: Partial<Record<AssetKind, string[]>> = {
 }
 
 /** A wearable, hair, prop or outfit: something a color preset can belong to. Characters are not. */
-const PIECE: ReadonlySet<AssetKind> = new Set(['outfits', 'tops', 'bottoms', 'fullbody', 'shoes', 'headwear', 'accessories', 'hair', 'body', 'props'])
+/** The tabs of things a figure wears or holds, and props, as opposed to presets laid over them. */
+export const PIECE: ReadonlySet<AssetKind> = new Set(['outfits', 'tops', 'bottoms', 'fullbody', 'shoes', 'headwear', 'accessories', 'hair', 'body', 'props'])
 
 export interface FileInfo {
   rel: string

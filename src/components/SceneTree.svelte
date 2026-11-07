@@ -56,7 +56,7 @@
     <Section title="Nodes" id="scene.nodes" closed count={Object.keys(nodes).length}>
       <div class="row filter">
         <input type="search" placeholder="Filter nodes" bind:value={filter} />
-        {#if prop.kind === 'figure'}
+        {#if prop.posable}
           <label class="row muted small"><input type="checkbox" class="switch" bind:checked={showBones} /> Bones</label>
         {/if}
       </div>

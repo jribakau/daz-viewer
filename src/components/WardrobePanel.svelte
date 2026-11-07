@@ -25,6 +25,7 @@
   import { clothSwitch, isHair, surfaceGroups, wornEntryState, wornShelves, type WornEntry, type WornPiece, type WornShelf } from '../lib/wornSurfaces'
   import type { MaterialsTopic, SurfaceSelection, WornItemInfo } from '../lib/native/materials'
   import PanelTarget from './PanelTarget.svelte'
+  import { isBody } from '../lib/native/props'
   import WornItemSection from './WornItemSection.svelte'
   import WornFit from './WornFit.svelte'
   import SurfaceValues from './SurfaceValues.svelte'
@@ -42,7 +43,7 @@
     busy: boolean
   }
 
-  const figure = $derived(native.figure)
+  const figure = $derived(native.body)
   const prop = $derived(native.prop(figure))
   const items = $derived(native.propTopic<MaterialsTopic>('materials/', figure)?.items ?? {})
   const topic = $derived(native.propTopic<{ items?: Record<string, WornItemInfo>; collision?: Collision }>('wardrobe/', figure))
@@ -147,10 +148,10 @@
 </script>
 
 {#if !figure || !prop}
-  <PanelTarget id={null} kinds={['figure']} />
+  <PanelTarget id={null} fits={isBody} />
   <div class="empty">No figure selected.<br /><span class="muted">Select one in the Scene tab, or click it in the viewport.</span></div>
 {:else}
-  <PanelTarget id={figure} kinds={['figure']} />
+  <PanelTarget id={figure} fits={isBody} />
   {@const dressed = wardrobeCount(shelves) > 0}
   <Section title="Worn" count={dressed ? wardrobeCount(shelves) : undefined}>
     {#snippet actions()}

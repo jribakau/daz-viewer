@@ -2,6 +2,7 @@
 // install products, save and load scenes, export. The renderer process owns the scene
 // (state/native.svelte.ts): opening a file asks it to load, and it reports progress as jobs.
 
+import { hasSurfaces, type DazKind } from './native/props'
 import { ask, open, save } from '@tauri-apps/plugin-dialog'
 import { downloadDir } from '@tauri-apps/api/path'
 import { invoke } from '@tauri-apps/api/core'
@@ -152,6 +153,8 @@ export interface OpenOptions {
   iray?: string[]
   /** Play a DAZ pose file's keys on the figure, as an animation, instead of applying its pose. */
   asAnimation?: boolean
+  /** What the Library reads a DAZ object as (libraryWire.ts): the renderer takes it over a plain prop. */
+  kind?: DazKind
 }
 
 /** Whether the figure wears the item at `rel`: its worn item's id ("i:3"), or null. A second click on it takes it off, as in DAZ Studio. */
@@ -177,16 +180,25 @@ async function nativeLoad(args: { path: string } | { rel: string }, opts: OpenOp
   try {
     if (!native.base) throw new Error('The renderer is not running')
     const where = 'path' in args ? args.path : args.rel
+    // a preset or a pose goes on the figure the panels are for (a rigged chair poses too); clothing
+    // goes on a body, which the renderer finds when that figure is none
     const figure = native.figure
-    if (/\.duf$/i.test(where) && !opts.asProp && !opts.asAnimation) {
-      const worn = wornItemFor(figure, 'rel' in args ? args.rel : where)
+    const body = native.body
+    if (/\.duf$/i.test(where) && !opts.asProp && !opts.asAnimation && body) {
+      const worn = wornItemFor(body, 'rel' in args ? args.rel : where)
       if (worn) {
-        await native.cmd('wardrobe.remove', { prop: figure, item: worn })
+        await native.cmd('wardrobe.remove', { prop: body, item: worn })
         return
       }
     }
     const as = opts.asProp ? 'prop' : opts.asAnimation ? 'animation' : undefined
-    await native.cmd('load', { ...args, ...(figure ? { prop: figure } : {}), ...(as ? { as } : {}), ...(opts.iray?.length && !opts.asProp ? { iray: opts.iray } : {}) })
+    await native.cmd('load', {
+      ...args,
+      ...(figure ? { prop: figure } : {}),
+      ...(as ? { as } : {}),
+      ...(opts.kind && !opts.asAnimation ? { kind: opts.kind } : {}),
+      ...(opts.iray?.length && !opts.asProp ? { iray: opts.iray } : {}),
+    })
   } catch (e) {
     app.notify(String((e as Error).message ?? e), 'error')
   }
@@ -214,9 +226,9 @@ export async function loadLibraryItem(rel: string, opts: OpenOptions = {}) {
   await nativeLoad({ rel }, opts)
 }
 
-/** Takes the item at `rel` off the figure the panels are for; nothing happens when it isn't worn. */
+/** Takes the item at `rel` off the body the panels are for; nothing happens when it isn't worn. */
 export async function takeOffLibraryItem(rel: string) {
-  const figure = native.figure
+  const figure = native.body
   const worn = wornItemFor(figure, rel)
   if (!worn) return
   try {
@@ -406,7 +418,7 @@ export async function discoverSamples() {
 
 /** File name stem for exports: the selected prop's name, else the first figure's or model's, else `fallback`. */
 export function exportBaseName(fallback = 'render'): string {
-  const name = native.activeProp?.name ?? native.props.find((p) => p.kind === 'figure' || p.kind === 'model')?.name
+  const name = native.activeProp?.name ?? native.props.find((p) => hasSurfaces(p.kind))?.name
   return (name || fallback).replace(/\.[^.]+$/, '').replace(/[\\/:*?"<>|]+/g, '_')
 }
 

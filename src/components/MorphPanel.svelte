@@ -230,12 +230,12 @@
 
 <div bind:this={host}>
   {#if !dials}
-    <PanelTarget id={null} kinds={['figure']} />
+    <PanelTarget id={null} fits={(p) => !!p.morphs} />
     <div class="empty">No figure selected.<br /><span class="muted">Select a DAZ figure in the Scene tab or the viewport.</span></div>
   {:else if total.all === 0}
     <div class="empty">This model has no morph dials.</div>
   {:else}
-    <PanelTarget id={native.figure} kinds={['figure']} />
+    <PanelTarget id={native.figure} fits={(p) => !!p.morphs} />
     <div class="section sticky">
       <div class="line">
         <input type="search" placeholder="Search {total.all} morphs" bind:value={morphUi.filter} />

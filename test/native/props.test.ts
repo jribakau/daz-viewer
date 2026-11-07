@@ -3,7 +3,7 @@
 // and a quaternion shown as the degrees the renderer's gizmo uses.
 
 import { describe, expect, it } from 'vitest'
-import { applyEvent, eulerOf, propRows, propsOf, ridesOn, topicStream, type PropInfo } from '../../src/lib/native/props'
+import { applyEvent, eulerOf, hasSurfaces, isBody, isDaz, kindIcon, kindLabel, propRows, propsOf, ridesOn, topicStream, type PropInfo } from '../../src/lib/native/props'
 
 const prop = (id: string, parent: string | null = null): PropInfo => ({
   id,
@@ -109,5 +109,32 @@ describe('eulerOf', () => {
     expect(e[0]).toBeCloseTo(30, 4)
     expect(e[1]).toBeCloseTo(20, 4)
     expect(e[2]).toBeCloseTo(10, 4)
+  })
+})
+
+describe('kinds', () => {
+  it('names a DAZ object by its generation, else its kind', () => {
+    expect(kindLabel({ kind: 'character', generation: 'Genesis 9 Female' })).toBe('Genesis 9 Female')
+    expect(kindLabel({ kind: 'set' })).toBe('Set')
+    expect(kindLabel({ kind: 'vehicle' })).toBe('Vehicle')
+    expect(kindLabel({ kind: 'model', format: 'OBJ' })).toBe('OBJ model')
+    expect(kindLabel({ kind: 'light', light: { type: 'spot' } as PropInfo['light'] })).toBe('Spot light')
+  })
+
+  it('draws each kind its own icon, a light by its type', () => {
+    expect(kindIcon({ kind: 'character' })).toBe('figure')
+    expect(kindIcon({ kind: 'set' })).toBe('set')
+    expect(kindIcon({ kind: 'model' })).toBe('cube')
+    expect(kindIcon({ kind: 'light', light: { type: 'directional' } as PropInfo['light'] })).toBe('sun')
+  })
+
+  it('tells a body, a DAZ object and what has surfaces apart', () => {
+    expect(isBody({ kind: 'creature' })).toBe(true)
+    expect(isBody({ kind: 'vehicle', body: false })).toBe(false)
+    expect(isBody({ kind: 'prop', body: true })).toBe(true)
+    expect(isDaz('set')).toBe(true)
+    expect(isDaz('group')).toBe(false)
+    expect(hasSurfaces('model')).toBe(true)
+    expect(hasSurfaces('group')).toBe(false)
   })
 })

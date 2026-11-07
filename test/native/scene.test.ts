@@ -148,7 +148,7 @@ describe('openScene', () => {
     expect(fake.sent.find((c) => c.name === 'scene.restore')!.args).toMatchObject({ tattoos, shaders })
 
     fake.native.cmd.mockResolvedValueOnce({ source: { rel: 'a.duf' }, worn: [], morphs: {}, pose: [], materials: {}, tattoos, shaders })
-    const recorded = await recordProp({ id: 'p:2', kind: 'figure', name: 'a', parent: null, visible: true, transform } as never)
+    const recorded = await recordProp({ id: 'p:2', kind: 'character', name: 'a', parent: null, visible: true, transform } as never)
     expect(recorded.figure).toMatchObject({ tattoos, shaders })
   })
 
@@ -161,8 +161,39 @@ describe('openScene', () => {
     expect(fake.sent.find((c) => c.name === 'scene.restore')!.args).toMatchObject({ physics, secondary, soft })
 
     fake.native.cmd.mockResolvedValueOnce({ source: { rel: 'a.duf' }, worn: [], morphs: {}, pose: [], materials: {}, physics, secondary, soft })
-    const recorded = await recordProp({ id: 'p:2', kind: 'figure', name: 'a', parent: null, visible: true, transform } as never)
+    const recorded = await recordProp({ id: 'p:2', kind: 'character', name: 'a', parent: null, visible: true, transform } as never)
     expect(recorded.figure).toMatchObject({ physics, secondary, soft })
+  })
+
+  it("sends a DAZ object's kind with its add and its restore; a version 2 'figure' leaves it to the renderer", async () => {
+    const set = { ...figure, id: 'p:3', kind: 'set', name: 'XI CAS', source: { path: null, rel: 'Environments/XI CAS.duf', format: 'duf' } } as SceneProp
+    await applyNativeScene({ version: 3, props: [set] } as unknown as SceneFile)
+    expect(fake.sent.find((c) => c.name === 'prop.add')!.args).toMatchObject({ rel: 'Environments/XI CAS.duf', kind: 'set' })
+    expect(fake.sent.find((c) => c.name === 'scene.restore')!.args).toMatchObject({ kind: 'set' })
+
+    fake.sent.length = 0
+    nextJob = 0
+    await applyNativeScene({ version: 2, props: [figure] } as unknown as SceneFile)
+    expect(fake.sent.find((c) => c.name === 'prop.add')!.args).not.toHaveProperty('kind')
+    expect(fake.sent.find((c) => c.name === 'scene.restore')!.args).not.toHaveProperty('kind')
+  })
+
+  it('makes a group at once, as it does a camera, before what rides on it is placed', async () => {
+    const group = { id: 'p:5', kind: 'group', name: 'Lights', parent: null, visible: true, transform } as unknown as SceneProp
+    const lamp = { ...camera('p:6'), parent: 'p:5' } as SceneProp
+    await applyNativeScene({ version: 3, props: [group, lamp] } as unknown as SceneFile)
+    const adds = fake.sent.filter((c) => c.name === 'prop.add')
+    expect(adds[0].args).toMatchObject({ kind: 'group', name: 'Lights' })
+    const parenting = fake.sent.findIndex((c) => c.name === 'prop.set' && 'parent' in c.args)
+    expect(parenting).toBeGreaterThan(fake.sent.indexOf(adds[0]))
+  })
+
+  it('records the kind a prop has, and its DAZ part for any DAZ kind', async () => {
+    fake.native.cmd.mockResolvedValueOnce({ source: { rel: 'Vehicles/Car.duf' }, worn: [], morphs: {}, pose: [], materials: {} })
+    const recorded = await recordProp({ id: 'p:4', kind: 'vehicle', name: 'Car', parent: null, visible: true, transform } as never)
+    expect(recorded.kind).toBe('vehicle')
+    expect(recorded.source).toMatchObject({ rel: 'Vehicles/Car.duf', format: 'duf' })
+    expect(recorded.figure).toBeDefined()
   })
 
   it('sends no prefetch for a figure that wears nothing', async () => {

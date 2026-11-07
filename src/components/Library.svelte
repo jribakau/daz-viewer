@@ -13,6 +13,7 @@
   import { hiddenFiles, productOverride } from '../lib/libraryOverrides'
   import { matchesTerms, searchTerms } from '../lib/libraryText'
   import { TABS, type AssetKind } from '../lib/libraryKinds'
+  import { wireKind } from '../lib/libraryWire'
   import { figureFit, fitLabel, generationLabel } from '../lib/libraryFigures'
   import { pickFile, variantFile, type Item, type Product, type Variant } from '../lib/libraryProducts'
   import { pushRecent, resolveRecent } from '../lib/libraryRecent'
@@ -78,9 +79,9 @@
     if (!L.showUtilities && L.kind === 'utilities') L.kind = ''
   })
 
-  // the figure clothing goes on: the selected one, or the only one in the scene
-  const scene = $derived(native.prop(native.figure))
-  const wardrobe = $derived(scene && native.posable ? { id: scene.id, name: scene.name || 'the figure' } : null)
+  // the body clothing goes on: the selected character or creature, or the only one in the scene
+  const scene = $derived(native.prop(native.body))
+  const wardrobe = $derived(scene?.posable ? { id: scene.id, name: scene.name || 'the figure' } : null)
   $effect(() => {
     const id = wardrobe?.id
     const generation = scene?.generation
@@ -165,7 +166,7 @@
       } else {
         // a 3Delight-era piece takes its installed Iray material, when one keeps its look
         const iray = app.settings.autoIrayPresets && !ev?.shiftKey ? irayCandidates(item, productOf ?? undefined) : []
-        await loadLibraryItem(choice.file, { asProp: !!ev?.shiftKey, iray })
+        await loadLibraryItem(choice.file, { asProp: !!ev?.shiftKey, iray, kind: wireKind(item.kind, item.sub, choice.file) })
       }
     } finally {
       L.busy.delete(item.key)
@@ -201,7 +202,7 @@
 
   /** How a library item goes on the figure when it is a part of it chosen cleanly (eyes, skin, makeup); null otherwise. */
   function swapOf(item: Item | undefined): ((rel: string) => Promise<boolean>) | null {
-    const figure = native.figure
+    const figure = native.body
     if (!figure) return null
     if (isEyesItem(item)) return (rel) => chooseEyes(figure, rel)
     if (isSkinItem(item)) return (rel) => chooseSkin(figure, rel)
@@ -239,16 +240,17 @@
     // a colour for a piece the figure wears swaps cleanly, as the Material tab's hair colours do,
     // on every piece that file put on (a hair's cap, base and curls)
     const wornFile = item?.files.find((f) => worn.has(f.file.toLowerCase()))?.file
-    const wornIds = wornFile && native.figure ? wornItemsFor(native.figure, wornFile) : []
-    if (wornIds.length && native.figure) {
-      if (await chooseItemColor(native.figure, wornIds.length === 1 ? wornIds[0] : wornIds, choice.file)) recent(wornFile!, choice.file)
+    const body = native.body
+    const wornIds = wornFile && body ? wornItemsFor(body, wornFile) : []
+    if (wornIds.length && body) {
+      if (await chooseItemColor(body, wornIds.length === 1 ? wornIds[0] : wornIds, choice.file)) recent(wornFile!, choice.file)
       return
     }
     try {
       if (item && !wornFits.length) {
         const file = pickFile(item.files, L.figureFit)
         if (file) {
-          const answer = await native.cmd<{ job?: number }>('load', { rel: file.file, ...(native.figure ? { prop: native.figure } : {}) })
+          const answer = await native.cmd<{ job?: number }>('load', { rel: file.file, ...(body ? { prop: body } : {}) })
           if (answer?.job !== undefined) await native.waitJob(answer.job)
         }
       }

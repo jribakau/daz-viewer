@@ -7,6 +7,31 @@ import { parseScene, SCENE_VERSION } from '../../src/lib/scene/sceneFile'
 
 const file = (props: unknown[], extra: Record<string, unknown> = {}) => JSON.stringify({ version: SCENE_VERSION, app: 'Figure Viewer', props, ...extra })
 
+describe('the kinds of version 3', () => {
+  it('reads each kind, a group without a file, and drops one it does not know', () => {
+    const s = parseScene(
+      file([
+        { id: 'p:1', kind: 'character', source: { rel: 'People/A.duf', path: null, format: 'duf' }, figure: {} },
+        { id: 'p:2', kind: 'set', source: { rel: 'Environments/XI CAS.duf', path: null, format: 'duf' }, figure: {} },
+        { id: 'p:3', kind: 'vehicle', source: { rel: 'Vehicles/Car.duf', path: null, format: 'duf' }, figure: {} },
+        { id: 'p:4', kind: 'group', name: 'Lights' },
+        { id: 'p:5', kind: 'spaceship', source: { rel: 'x.duf', path: null, format: 'duf' } },
+      ]),
+    )
+    expect(s.props.map((p) => p.kind)).toEqual(['character', 'set', 'vehicle', 'group'])
+  })
+
+  it('refuses a DAZ kind that does not say which file it is', () => {
+    expect(() => parseScene(file([{ id: 'p:1', kind: 'prop', name: 'Chair' }]))).toThrow(/Chair doesn't say which file/)
+  })
+
+  it('reads a version 2 file, whose DAZ objects say "figure"', () => {
+    const s = parseScene(JSON.stringify({ version: 2, app: 'Figure Viewer', props: [{ id: 'p:1', kind: 'figure', source: { rel: 'Props/Chair.duf', path: null, format: 'duf' }, figure: {} }] }))
+    expect(s.props[0].kind).toBe('figure')
+    expect(s.props[0].figure?.worn).toEqual([])
+  })
+})
+
 describe('parseScene', () => {
   it('reads a current file and fills what a prop leaves out', () => {
     const s = parseScene(

@@ -11,11 +11,12 @@
   import { frameBatch } from '../lib/frameBatch'
   import Slider from './Slider.svelte'
   import PanelTarget from './PanelTarget.svelte'
+  import { isBody } from '../lib/native/props'
   import Icon from './ui/Icon.svelte'
   import Section from './ui/Section.svelte'
   import Switch from './ui/Switch.svelte'
 
-  const figure = $derived(native.figure)
+  const figure = $derived(native.body)
   const prop = $derived(native.prop(figure))
   const fail = (what: string) => (e: unknown) => app.notify(`Could not change ${what}: ${(e as Error).message ?? e}`, 'error', 8000)
 
@@ -137,10 +138,10 @@
 </script>
 
 {#if !figure}
-  <PanelTarget id={null} kinds={['figure']} />
+  <PanelTarget id={null} fits={isBody} />
   <div class="empty">No figure selected.<br /><span class="muted">Select a DAZ figure in the Scene tab or the viewport.</span></div>
 {:else}
-  <PanelTarget id={figure} kinds={['figure']} />
+  <PanelTarget id={figure} fits={isBody} />
   {#if physics?.available}
     <Section
       title={physics.on && physics.pulling ? 'Physics mode · pulling' : 'Physics mode'}

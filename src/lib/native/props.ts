@@ -3,10 +3,42 @@
 // where it stands; each figure or model also has topics of its own ("nodes/<prop>",
 // "materials/<prop>", "pose/<prop>", ...), dropped when it leaves the scene.
 
-/** The renderer protocol this app speaks (kProtocolVersion in fv_protocol.cpp): 2 is the scene of props, 3 the accumulation counted in samples (ptMaxSamples, optixAutoDenoiseSpp), 4 the renderer's own switch between its views, 5 dForce's live mode (dforce.mode), 6 the wardrobe's collision, 7 the frame's size in the RTX status, 8 the Clothes tab: map, UV, fabric and sheen values, texture slots, 9 clip numbers that stay a clip's while its prop is in the scene (`current` null without clips), 10 the renderer's edit history (history.undo/redo, the `history` topic), 11 `gesture` on a slider's morph.set, pose.set and material.set, 12 history.begin/end (a scene file opening as one step) and history.clear, 13 the scene kept for a crash (recovery.file, recovery.peek, scene.recover), 14 a prop riding on a figure's bone (prop.set's and the scene topic's `bone`). The `session` topic also carries `features` ({dforceGpu}), what the build has beyond the protocol. 15 prop.add's place and scene.clear's keepView, so a scene opens in its own view and places. 16 view.set's frameAspect, render.save (an image answered once it is on disk), and the stream's `synced` after the snapshots it starts or starts over with. 17 the path tracer only: no `rtx` in render.status, no sun.shadows or shadow section in the lighting. 18 render.mode refuses "raster". 19 a DAZ animation played on a figure: load's `as: 'animation'`, the animation topic's clips with a `kind` ('clip' or 'figure'), and anim.remove. 20 body contact: figure.contact, the `contact/<prop>` topic and the figure's `contact` in scene.state. 21 Physics mode: physics.set, the `physics/<prop>` topic, the figure's `physics` in scene.state, and view.set's pick 'pull'. 22 water on the ground: the lighting's ground.water and ground.ripples. 23 a Hold per body group: physics.set's, the physics topic's and the figure's scene.state `parts`. 24 the chest's soft bones: physics.secondary, the `secondary/<prop>` topic and the figure's `secondary` in scene.state. 25 a body of water over the ground: the lighting's ground.mode 'water', ground.depth and ground.waves. 26 pins and two ragdolls: physics.pin, the physics topic's and the figure's scene.state `pins`. 27 soft flesh: physics.soft, the `soft/<prop>` topic and the figure's `soft` in scene.state. 28 VaM Timeline clips: load's `as: 'vam'`, and the animation topic's clip `vam`. 29 self-contact: figure.contact's, the `contact/<prop>` topic's and the figure's scene.state `contact.self`. 30 light cloth: dforce.light, the `dforce/<prop>` topic's `light` and the figure's scene.state `dforceLight`. 31 clouds over the physical sky: the lighting's `clouds` section (coverage, thickness, seed). 36 haze in the air: the lighting's `haze` section (enabled, visibility, glow). 37 ptSamplesDlss, the samples a DLSS frame traces (an older renderer refuses the whole batch of render parameters for it). 38 uneven haze: the lighting's haze.height and haze.patches. 39 looks: the lighting's tonemap.look and tonemap.lookStrength, and lighting.preview. 40 bloom: the lighting's tonemap.bloom and tonemap.star. 41 local exposure: the lighting's tonemap.localShadows and tonemap.localHighlights. 42 a named metal: material.set's `metal` and the materials topic's values.metal (an older renderer refuses the whole material.set, as every look sends it). 43 the Shaped tone curve: the lighting's tonemap.method 'shaped', tonemap.toe and tonemap.shoulder. 44 the pixel readout: view.inspect and the `inspect` topic. */
-export const PROTOCOL = 44
+/** The renderer protocol this app speaks (kProtocolVersion in fv_protocol.cpp): 2 is the scene of props, 3 the accumulation counted in samples (ptMaxSamples, optixAutoDenoiseSpp), 4 the renderer's own switch between its views, 5 dForce's live mode (dforce.mode), 6 the wardrobe's collision, 7 the frame's size in the RTX status, 8 the Clothes tab: map, UV, fabric and sheen values, texture slots, 9 clip numbers that stay a clip's while its prop is in the scene (`current` null without clips), 10 the renderer's edit history (history.undo/redo, the `history` topic), 11 `gesture` on a slider's morph.set, pose.set and material.set, 12 history.begin/end (a scene file opening as one step) and history.clear, 13 the scene kept for a crash (recovery.file, recovery.peek, scene.recover), 14 a prop riding on a figure's bone (prop.set's and the scene topic's `bone`). The `session` topic also carries `features` ({dforceGpu}), what the build has beyond the protocol. 15 prop.add's place and scene.clear's keepView, so a scene opens in its own view and places. 16 view.set's frameAspect, render.save (an image answered once it is on disk), and the stream's `synced` after the snapshots it starts or starts over with. 17 the path tracer only: no `rtx` in render.status, no sun.shadows or shadow section in the lighting. 18 render.mode refuses "raster". 19 a DAZ animation played on a figure: load's `as: 'animation'`, the animation topic's clips with a `kind` ('clip' or 'figure'), and anim.remove. 20 body contact: figure.contact, the `contact/<prop>` topic and the figure's `contact` in scene.state. 21 Physics mode: physics.set, the `physics/<prop>` topic, the figure's `physics` in scene.state, and view.set's pick 'pull'. 22 water on the ground: the lighting's ground.water and ground.ripples. 23 a Hold per body group: physics.set's, the physics topic's and the figure's scene.state `parts`. 24 the chest's soft bones: physics.secondary, the `secondary/<prop>` topic and the figure's `secondary` in scene.state. 25 a body of water over the ground: the lighting's ground.mode 'water', ground.depth and ground.waves. 26 pins and two ragdolls: physics.pin, the physics topic's and the figure's scene.state `pins`. 27 soft flesh: physics.soft, the `soft/<prop>` topic and the figure's `soft` in scene.state. 28 VaM Timeline clips: load's `as: 'vam'`, and the animation topic's clip `vam`. 29 self-contact: figure.contact's, the `contact/<prop>` topic's and the figure's scene.state `contact.self`. 30 light cloth: dforce.light, the `dforce/<prop>` topic's `light` and the figure's scene.state `dforceLight`. 31 clouds over the physical sky: the lighting's `clouds` section (coverage, thickness, seed). 36 haze in the air: the lighting's `haze` section (enabled, visibility, glow). 37 ptSamplesDlss, the samples a DLSS frame traces (an older renderer refuses the whole batch of render parameters for it). 38 uneven haze: the lighting's haze.height and haze.patches. 39 looks: the lighting's tonemap.look and tonemap.lookStrength, and lighting.preview. 40 bloom: the lighting's tonemap.bloom and tonemap.star. 41 local exposure: the lighting's tonemap.localShadows and tonemap.localHighlights. 42 a named metal: material.set's `metal` and the materials topic's values.metal (an older renderer refuses the whole material.set, as every look sends it). 43 the Shaped tone curve: the lighting's tonemap.method 'shaped', tonemap.toe and tonemap.shoulder. 44 the pixel readout: view.inspect and the `inspect` topic. 45 props by kind: character, creature, vehicle, set, prop or group beside model, camera and light (a DAZ file is never "figure"), the `morphs` and `body` flags, load's and prop.add's `kind` (the library's reading), prop.set's `kind` (Treat as), scene.state's `kind`, prop.add's kind 'group'. */
+export const PROTOCOL = 45
 
-export type PropKind = 'figure' | 'model' | 'camera' | 'light'
+import type { IconName } from '../ui/icons'
+
+/**
+ * What a prop is. The DAZ kinds (character to prop) hold a DAZ file's figure: its dials, rig and
+ * surfaces. Character and creature are bodies: they wear, and their clothes collide and drape; only a
+ * character has contact and Physics mode. A group is an empty carrier to put props under.
+ */
+export type PropKind = 'character' | 'creature' | 'vehicle' | 'set' | 'prop' | 'group' | 'model' | 'camera' | 'light'
+export type DazKind = 'character' | 'creature' | 'vehicle' | 'set' | 'prop'
+export const DAZ_KINDS: readonly DazKind[] = ['character', 'creature', 'vehicle', 'set', 'prop']
+export const BODY_KINDS: readonly PropKind[] = ['character', 'creature']
+/** What has surfaces the Material tab edits: a DAZ object or a model. */
+export const SURFACE_KINDS: readonly PropKind[] = [...DAZ_KINDS, 'model']
+/** What a DAZ object can be treated as (prop.set's kind), in the order the menus offer. */
+export const TREAT_AS: readonly DazKind[] = DAZ_KINDS
+
+export const isDaz = (kind: string | undefined): kind is DazKind => DAZ_KINDS.includes(kind as DazKind)
+export const hasSurfaces = (kind: string | undefined) => SURFACE_KINDS.includes(kind as PropKind)
+/** A character or a creature: it wears, and its clothes collide and drape. */
+export const isBody = (p: { kind: string; body?: boolean } | null | undefined) => !!p && (p.body ?? BODY_KINDS.includes(p.kind as PropKind))
+
+export const KIND_LABEL: Record<PropKind, string> = {
+  character: 'Character',
+  creature: 'Creature',
+  vehicle: 'Vehicle',
+  set: 'Set',
+  prop: 'Prop',
+  group: 'Group',
+  model: 'Model',
+  camera: 'Camera',
+  light: 'Light',
+}
+
 export type Vec3 = [number, number, number]
 
 export interface PropTransform {
@@ -75,10 +107,36 @@ export interface PropInfo {
   format?: string
   /** a DAZ figure's generation, "Genesis 9 Female" */
   generation?: string
-  /** a DAZ figure with a skeleton */
+  /** a DAZ object with a rig: it poses (a character, a rigged chair) */
   posable?: boolean
+  /** a DAZ object with dials (the Morphs tab) */
+  morphs?: boolean
+  /** a character or a creature (the Wardrobe and Physics tabs) */
+  body?: boolean
   camera?: PropCamera
   light?: PropLight
+}
+
+/** What the outliner and the inspector call a prop: a figure's generation ("Genesis 9 Female"), else its kind. */
+export function kindLabel(p: Pick<PropInfo, 'kind' | 'generation' | 'format' | 'light'>): string {
+  if (isDaz(p.kind)) return p.generation || KIND_LABEL[p.kind]
+  if (p.kind === 'model') return `${p.format ?? 'glTF'} model`
+  if (p.kind === 'light') return `${p.light?.type ?? ''} light`.trim().replace(/^./, (c) => c.toUpperCase())
+  return KIND_LABEL[p.kind] ?? p.kind
+}
+
+/** A prop's icon: its kind's, a light's by its type. */
+export function kindIcon(p: Pick<PropInfo, 'kind' | 'light'>): IconName {
+  switch (p.kind) {
+    case 'character':
+      return 'figure'
+    case 'model':
+      return 'cube'
+    case 'light':
+      return p.light?.type === 'spot' ? 'spot' : p.light?.type === 'directional' ? 'sun' : 'bulb'
+    default:
+      return p.kind
+  }
 }
 
 export interface SceneTopic {

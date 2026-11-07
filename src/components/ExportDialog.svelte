@@ -1,5 +1,6 @@
 <script lang="ts">
   // Export: an image at any resolution from the renderer, in the mode it is in, or the model as GLB.
+  import { hasSurfaces } from '../lib/native/props'
   import { app } from '../lib/state/app.svelte'
   import { native } from '../lib/state/native.svelte'
   import type { ExportImageSettings } from '../lib/ipc'
@@ -277,7 +278,7 @@
       </div>
     {:else}
       <div class="body">
-        {#if scene && (scene.kind === 'figure' || scene.kind === 'model')}
+        {#if scene && hasSurfaces(scene.kind)}
           <p>Saves <b>{scene.name}</b> as a binary glTF (.glb) as it looks now: current pose, morphs and material settings, with its skeleton and skin weights, so it can be posed further in Blender or another tool.</p>
           {#if scene.stats}
             {@const s = scene.stats}

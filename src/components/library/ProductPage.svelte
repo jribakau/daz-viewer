@@ -1,5 +1,6 @@
 <script lang="ts">
   import Icon from '../ui/Icon.svelte'
+  import { addVerb } from '../../lib/libraryWire'
   import type { AssetKind } from '../../lib/libraryKinds'
   import { TABS } from '../../lib/libraryKinds'
   import { generationLabel, suits, type Fit } from '../../lib/libraryFigures'
@@ -121,7 +122,7 @@
       <div class="item" class:worn={wearing} class:open={item.key === openKey} style={style}>
         <ItemMenu {item} {onmove} {onhide} />
         {#if wearing}<button class="badge" onclick={() => ontakeoff(item)} title="Take {item.name} off">Wearing ✕</button>{/if}
-        <button class="main" onclick={(ev) => onpick(item, ev)} title={wearing ? `Colors of ${item.name}` : item.role === 'piece' ? `Wear ${item.name}` : `Apply ${item.name}`}>
+        <button class="main" onclick={(ev) => onpick(item, ev)} title={wearing ? `Colors of ${item.name}` : `${addVerb(item)} ${item.name}`}>
           {#if item.thumb}<img src={item.thumb} alt="" loading="lazy" decoding="async" />{:else}<div class="noimg">{item.name.slice(0, 2)}</div>{/if}
           <span class="name">{item.name}</span>
           <span class="cat muted">{item.sub || label(item.kind)}</span>

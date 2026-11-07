@@ -8,7 +8,7 @@ import { cloudsFromBefore, defaultLighting, defaultRaster } from '../options'
 import { readLook } from '../imageLooks'
 import { native } from '../state/native.svelte'
 import { SCENE_VERSION, sceneSubdivision, type SceneContact, type SceneFigure, type ScenePhysics, type SceneSecondary, type SceneSoft, type SceneAnimation, type SceneFile, type SceneMaterial, type SceneProp } from '../scene/sceneFile'
-import type { CameraLens, PropInfo, Vec3 } from './props'
+import { isDaz, type CameraLens, type PropInfo, type Vec3 } from './props'
 
 interface HostState {
   source: { rel?: string; path?: string }
@@ -76,7 +76,7 @@ function freeLens(): CameraLens {
   return { focalLength: c.focalLength, dof: c.dof, fStop: c.fStop, focusMode: c.focusMode, focusDistance: c.focusDistance, blades: c.blades, bladeRotation: c.bladeRotation }
 }
 
-/** One prop as a scene file records it: where it stands, and for a figure or model what the renderer knows of it. */
+/** One prop as a scene file records it: where it stands, and for a DAZ object or a model what the renderer knows of it. */
 export async function recordProp(p: PropInfo): Promise<SceneProp> {
   const prop: SceneProp = {
     id: p.id,
@@ -92,14 +92,14 @@ export async function recordProp(p: PropInfo): Promise<SceneProp> {
       s: round3(p.transform.s, [1, 1, 1]),
     },
   }
-  if (p.kind === 'figure' || p.kind === 'model') {
+  if (isDaz(p.kind) || p.kind === 'model') {
     const host = await native.cmd<HostState>('scene.state', { prop: p.id })
     prop.source = {
       path: host.source.path ?? null,
       rel: host.source.rel ?? null,
       format: p.kind === 'model' ? (host.source.path?.split('.').pop()?.toLowerCase() ?? 'gltf') : 'duf',
     }
-    if (p.kind === 'figure')
+    if (isDaz(p.kind))
       prop.figure = {
         worn: host.worn,
         morphs: host.morphs,
@@ -296,7 +296,8 @@ async function openScene(scene: SceneFile, times?: OpenTimes): Promise<string[]>
   const restore = async (p: SceneProp, id: string) => {
     try {
       if (p.figure) {
-        const answer = await native.cmd<{ job?: unknown }>('scene.restore', restoreArgs(id, p.figure), OWN)
+        // the kind the user treated it as: one the library reads alone comes with the add
+        const answer = await native.cmd<{ job?: unknown }>('scene.restore', { ...restoreArgs(id, p.figure), ...(isDaz(p.kind) ? { kind: p.kind } : {}) }, OWN)
         if (answer?.job !== undefined) {
           const end = (await native.waitJob(answer.job)) as { problems?: string[] }
           restoreProblems.push(...(end.problems ?? []))
@@ -315,27 +316,30 @@ async function openScene(scene: SceneFile, times?: OpenTimes): Promise<string[]>
     // the rotation itself; the degrees only say how the panel showed it
     return { transform: { t: t.t, r: t.r, ...(t.e ? { e: t.e } : {}), s: t.s } }
   }
+  // a DAZ object or a model loads from its file; a camera, a light or a group is made at once
+  const loads = (p: SceneProp) => isDaz(p.kind) || p.kind === 'figure' || p.kind === 'model'
   // each prop is made as the file has it. Where one that rides on another stands is relative to that
   // one, which may not be here yet: it comes with its parent, below
   const add = async (p: SceneProp) => {
     try {
       const place = { name: p.name, visible: p.visible, ...(p.camera ? { camera: p.camera } : {}), ...(p.light ? { light: p.light } : {}), ...(p.parent ? {} : standing(p)) }
       let answer: { job?: unknown; prop?: string }
-      if (p.kind === 'figure' || p.kind === 'model') {
+      if (loads(p)) {
         const s = p.source!
         // a figure's worn files are read from the start of its load
         const prefetch = [...new Set(p.figure?.worn.map((w) => w.rel) ?? [])]
-        answer = await native.cmd('prop.add', s.rel && p.kind === 'figure' ? { rel: s.rel, place, ...(prefetch.length ? { prefetch } : {}) } : { path: s.path ?? s.rel, place }, OWN)
+        // a DAZ object says what it is (a file from before the kinds says "figure": the renderer reads it)
+        const kind = isDaz(p.kind) ? { kind: p.kind } : {}
+        answer = await native.cmd('prop.add', s.rel && p.kind !== 'model' ? { rel: s.rel, place, ...kind, ...(prefetch.length ? { prefetch } : {}) } : { path: s.path ?? s.rel, place, ...kind }, OWN)
       } else answer = await native.cmd('prop.add', { kind: p.kind, name: p.name, place, ...(p.light ? { type: p.light.type } : {}) }, OWN)
       const id = await loadedProp(answer)
-      if (p.kind === 'figure' || p.kind === 'model') times?.mark(`added ${p.name}`)
+      if (loads(p)) times?.mark(`added ${p.name}`)
       ids.set(p.id, id)
       restores.push(restore(p, id))
     } catch (e) {
       problems.push(`${p.name}: ${(e as Error).message ?? e}`)
     }
   }
-  const loads = (p: SceneProp) => p.kind === 'figure' || p.kind === 'model'
   const made = Promise.all(scene.props.filter((p) => !loads(p)).map(add))
   const loaded = Promise.all(scene.props.filter(loads).map(add))
   // a camera is there at once: looking through it needn't wait for the figures

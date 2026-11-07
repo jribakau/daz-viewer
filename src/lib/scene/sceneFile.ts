@@ -10,13 +10,18 @@
 // the figure looks like. Pose channels are stored where they differ from what loaded.
 //
 // Version 2 is the scene of props. Files from before it (one figure, version 1) are not read.
+// Version 3 names each prop's kind: a character, a creature, a vehicle, a set, a prop or a group beside
+// models, cameras and lights. A version 2 file reads as it is: its DAZ objects say "figure", and the
+// renderer reads what each is from its file.
 
 import type { LightingState, RasterOptions } from '../options'
 import type { Settings } from '../ipc'
-import type { CameraLens, PropCamera, PropKind, PropLight, Vec3 } from '../native/props'
+import { DAZ_KINDS, type CameraLens, type PropCamera, type PropKind, type PropLight, type Vec3 } from '../native/props'
 
 export const SCENE_EXTENSION = 'fvscene'
-export const SCENE_VERSION = 2
+export const SCENE_VERSION = 3
+/** The versions this build reads. */
+const READS = [2, 3]
 
 /** A scene file's Subdivision, if it is one the Render tab offers (0 to 2); else null, the setting's. */
 export const sceneSubdivision = (value: unknown): number | null => (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 2 ? value : null)
@@ -31,6 +36,7 @@ export interface SceneMaterial {
   edits?: Record<string, unknown>
 }
 
+/** A DAZ object's part of the file: what it wears, its dials, pose and surfaces (named `figure` since version 2; any DAZ kind has one). */
 export interface SceneFigure {
   /** Items put on from the content library (items in the figure's own file come with it). `cloth` is dForce on the item as the user set it: on (null leaves it to the file), the dynamics strength and, for strand hair, its volume (0 to 1; absent is the default). `id` is the item's number ("i:N"), which it goes back on under (renderer protocol 11 and on), and `key` the name its fit dials carry in `morphs` ("Loosen Neck@w3"), which it goes back on under too. `tight` is how skin tight it was made, 0 to 1; absent is as it was made. */
   worn: { rel: string; visible: boolean; label: string; cloth?: { on: boolean | null; strength: number; volume?: number }; color?: string | null; id?: number; key?: string; tight?: number }[]
@@ -124,7 +130,8 @@ export interface SceneSecondary {
 export interface SceneProp {
   /** The prop's id when it was saved: what `parent` and `view.active` refer to. */
   id: string
-  kind: PropKind
+  /** "figure" in a version 2 file: a DAZ object whose kind the renderer reads from its file */
+  kind: PropKind | 'figure'
   name: string
   parent: string | null
   /** The posable bone of the parent figure it rides on (renderer protocol 14), its transform relative to the bone; absent for the figure itself. */
@@ -147,7 +154,7 @@ export interface SceneView {
 }
 
 export interface SceneFile {
-  version: typeof SCENE_VERSION
+  version: 2 | typeof SCENE_VERSION
   /** Name of the app that wrote it, for a reader that finds the file by chance. */
   app: 'Figure Viewer'
   subdivision: number
@@ -161,7 +168,9 @@ export interface SceneFile {
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 const isVec3 = (v: unknown): v is Vec3 => Array.isArray(v) && v.length === 3 && v.every((n) => typeof n === 'number' && Number.isFinite(n))
-const KINDS: PropKind[] = ['figure', 'model', 'camera', 'light']
+const KINDS: (PropKind | 'figure')[] = [...DAZ_KINDS, 'group', 'model', 'camera', 'light', 'figure']
+/** What loads from a file: a DAZ object (a version 2 file's "figure") or a model. */
+const LOADS: (PropKind | 'figure')[] = [...DAZ_KINDS, 'model', 'figure']
 
 /** Parses a scene file's text; throws with a readable message when it isn't one this version reads. */
 export function parseScene(text: string): SceneFile {
@@ -174,7 +183,8 @@ export function parseScene(text: string): SceneFile {
   if (!isObj(doc) || (doc.app !== 'Figure Viewer' && !isObj(doc.model))) throw new Error('not a Figure Viewer scene file')
   if (doc.version === 1 || (doc.version === undefined && isObj(doc.model)))
     throw new Error('it was saved by an older Figure Viewer, with one figure in it, and is no longer supported')
-  if (doc.version !== SCENE_VERSION) throw new Error(`scene file version ${String(doc.version)} is not supported (this build reads version ${SCENE_VERSION})`)
+  if (!READS.includes(doc.version as number))
+    throw new Error(`scene file version ${String(doc.version)} is not supported (this build reads versions ${READS.join(' and ')})`)
   if (!Array.isArray(doc.props)) throw new Error('not a Figure Viewer scene file: it lists no props')
   const s = doc as unknown as SceneFile
   // hand-edited files: a prop that can't be read is left out; absent sections apply nothing
@@ -190,7 +200,7 @@ export function parseScene(text: string): SceneFile {
       ...(isVec3(t.e) ? { e: t.e } : {}),
       s: isVec3(t.s) ? t.s : [1, 1, 1],
     }
-    if ((p.kind === 'figure' || p.kind === 'model') && !(isObj(p.source) && (typeof p.source.rel === 'string' || typeof p.source.path === 'string')))
+    if (LOADS.includes(p.kind) && !(isObj(p.source) && (typeof p.source.rel === 'string' || typeof p.source.path === 'string')))
       throw new Error(`${p.name} doesn't say which file it is`)
     if (p.figure) {
       const f = p.figure

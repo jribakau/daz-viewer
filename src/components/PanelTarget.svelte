@@ -2,23 +2,24 @@
   // Which prop a panel edits, once the scene has more than one it could be: the panels follow the
   // selection (the Scene tab, a click in the viewport).
   import { native } from '../lib/state/native.svelte'
+  import { kindIcon, type PropInfo } from '../lib/native/props'
   import Icon from './ui/Icon.svelte'
 
   interface Props {
     /** the prop the panel edits */
     id: string | null
-    /** the kinds it could be: only figures for Morphs and Pose */
-    kinds: string[]
+    /** what it could be: a body for the Wardrobe, a DAZ object with dials for Morphs */
+    fits: (p: PropInfo) => boolean
   }
-  let { id, kinds }: Props = $props()
+  let { id, fits }: Props = $props()
 
-  const candidates = $derived(native.props.filter((p) => kinds.includes(p.kind)))
+  const candidates = $derived(native.props.filter(fits))
   const target = $derived(native.prop(id))
 </script>
 
 {#if candidates.length > 1}
   <div class="target">
-    <span class="ic" class:figure={target?.kind === 'figure'}><Icon name={target?.kind === 'model' ? 'cube' : 'figure'} size={14} /></span>
+    <span class="ic" class:figure={target?.kind === 'character'}><Icon name={target ? kindIcon(target) : 'figure'} size={14} /></span>
     <span class="muted">Editing</span>
     <select
       value={target ? id : ''}

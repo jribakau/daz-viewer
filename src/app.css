@@ -34,6 +34,11 @@
   --ok: #57c27a;
   /* the kinds of prop, wherever they are marked: the icon tells them apart, so they share one grey */
   --kind-figure: var(--muted);
+  --kind-creature: var(--muted);
+  --kind-vehicle: var(--muted);
+  --kind-set: var(--muted);
+  --kind-prop: var(--muted);
+  --kind-group: var(--muted);
   --kind-model: var(--muted);
   --kind-camera: var(--muted);
   --kind-light: var(--muted);

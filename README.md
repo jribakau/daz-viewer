@@ -55,17 +55,22 @@ Add files to the scene with **Open**, by dragging them onto the window, or by pi
 
 ## Scenes
 
-A scene holds any number of **props**: DAZ figures, glTF, GLB and OBJ models, cameras and lights.
-Opening a figure or model adds it to the scene; nothing is replaced. **File › New scene** (Ctrl+N) empties the scene.
+A scene holds any number of **props**: DAZ characters, creatures, vehicles, sets and props, glTF, GLB
+and OBJ models, cameras, lights and groups. What a DAZ file is comes from the file and its library
+folder (a Genesis rig or People is a character, Animals a creature, Vehicles a vehicle, Environments,
+Scenes or a scene subset a set, anything else a prop), sharpened by the Library's own reading of the
+product. Only a character or a creature gets the Wardrobe and Physics tabs: a set, a car or a chair is
+placed and posed, with nothing worn and nothing draped. The inspector's **Treat as** changes what a
+DAZ object is, kept in the scene file. Opening a figure or model adds it to the scene; nothing is replaced. **File › New scene** (Ctrl+N) empties the scene.
 
 - **Scene tab**: the props as an outliner. Click one to select it, double-click to rename it, use the
   eye to hide it. Drag a prop onto another to make it ride on it (a figure carrying a prop, a camera
   following a car), or pick what it rides on in its **Rides on** menu; drop it on the row under the
   list to detach it. Its place in the world stays put either way. On a figure, its **On bone** menu
   puts it on one of the figure's bones, so posing carries it: a hat on the head, a sword in the hand,
-  a camera on the head for the figure's view. **Add** places a camera where the view is, or a point, spot or directional
-  light. **Duplicate** (Ctrl+D) and **Remove** (Delete) act on the selection; removing a figure asks
-  first.
+  a camera on the head for the figure's view. **Add** places a camera where the view is, a point, spot or directional
+  light, or an empty group to drag props onto. **Duplicate** (Ctrl+D) and **Remove** (Delete) act on the
+  selection; removing a DAZ object asks first, since undo loads it again.
 - **The view**: drag to orbit the point of interest, middle-drag (or Ctrl+drag) to pan, the wheel to
   dolly toward it (Shift+wheel toward the pointer). Double-click a surface to turn the view to it, the
   point it then orbits; double-click empty space to frame the whole scene. Hold the right button to
@@ -101,7 +106,8 @@ when the scene has something in it. Files are referred to by path (a DAZ figure 
 library-relative path), so a scene opens on another machine only when its content sits in the same
 places. **Save scene** (Ctrl+Shift+S) saves again into the scene's own file (the one it was opened from or last
 saved to); the toolbar shows that file and a dot while there are changes it doesn't have. Scene
-files from before the scene of props (one figure, version 1) are no longer read.
+files from before the scene of props (one figure, version 1) are no longer read. Version 3 (2026-11-07) names
+each prop's kind; a version 2 file opens with each DAZ object's kind read from its file.
 
 **Undo** (Ctrl+Z, or the arrows in the toolbar) and **Redo** (Ctrl+Shift+Z or Ctrl+Y) cover the
 scene's edits: a prop's place (the gizmo too), name, visibility and what it rides on, a camera's

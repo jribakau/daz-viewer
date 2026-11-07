@@ -5,7 +5,7 @@
 import { ask } from '@tauri-apps/plugin-dialog'
 import { app } from '../state/app.svelte'
 import { native } from '../state/native.svelte'
-import type { LightType } from './props'
+import { isBody, isDaz, type LightType, type PropInfo } from './props'
 
 export type TransformMode = 'move' | 'rotate' | 'scale'
 
@@ -43,6 +43,15 @@ export async function addLight(type: LightType) {
   }
 }
 
+/** An empty group where the view looks, to put props under. */
+export async function addGroup() {
+  try {
+    await native.cmd('prop.add', { kind: 'group' })
+  } catch (e) {
+    fail(e)
+  }
+}
+
 /** Duplicates the selected prop; a figure loads again, so a second press waits for the first (`app.duplicating`). */
 export async function duplicateSelected() {
   const id = native.selectedProp
@@ -58,17 +67,24 @@ export async function duplicateSelected() {
   }
 }
 
+/** What Remove asks before a DAZ object goes, since Ctrl+Z loads it again; null for what comes back at once. */
+export function removeQuestion(p: Pick<PropInfo, 'name' | 'kind' | 'body'>): string | null {
+  if (isBody(p)) return `Remove ${p.name} from the scene? Ctrl+Z brings it back, loading it again with its morphs, pose and clothing.`
+  if (isDaz(p.kind)) return `Remove ${p.name} from the scene? Ctrl+Z brings it back by loading it again.`
+  return null
+}
+
 /**
- * Removes the selected prop. A figure is asked about first: Ctrl+Z brings it back, but by loading it
- * again with its dials, pose and wardrobe, which takes a while. What rides on it stays where it is in
- * the world.
+ * Removes the selected prop. A DAZ object is asked about first: Ctrl+Z brings it back, but by loading
+ * it again (a character with its dials, pose and wardrobe), which takes a while. What rides on it stays
+ * where it is in the world.
  */
 export async function removeSelected() {
   const id = native.selectedProp
   const prop = native.prop(id)
   if (!id || !prop) return
-  if (prop.kind === 'figure' && !(await ask(`Remove ${prop.name} from the scene? Ctrl+Z brings it back, loading it again with its morphs, pose and clothing.`, { title: 'Remove', kind: 'warning', okLabel: 'Remove' })))
-    return
+  const question = removeQuestion(prop)
+  if (question && !(await ask(question, { title: 'Remove', kind: 'warning', okLabel: 'Remove' }))) return
   await native.cmd('prop.remove', { prop: id }).catch(fail)
 }
 

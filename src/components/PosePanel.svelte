@@ -161,10 +161,10 @@
 </script>
 
 {#if !pose}
-  <PanelTarget id={null} kinds={['figure']} />
+  <PanelTarget id={null} fits={(p) => !!p.posable} />
   <div class="empty">No posable figure selected.<br /><span class="muted">Select a DAZ figure in the Scene tab or the viewport.</span></div>
 {:else}
-  <PanelTarget id={pose.figure} kinds={['figure']} />
+  <PanelTarget id={pose.figure} fits={(p) => !!p.posable} />
   <div class="section sticky">
     <input type="search" placeholder="Search bones" bind:value={poseUi.filter} />
     <div class="row between">

@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { AssetKind } from '../../lib/libraryKinds'
   import { fitLabel } from '../../lib/libraryFigures'
+  import { addVerb } from '../../lib/libraryWire'
   import type { Item, Product } from '../../lib/libraryProducts'
 
   let {
@@ -43,7 +44,7 @@
 <div class="item" class:worn={wearing} class:open style={style}>
   <!-- the picture wears a single piece or opens a set; the name always opens the product's page -->
   <div class="main">
-    <button class="pic" onclick={(ev) => (one ? onpick(one, ev) : onopen(product))} title={one ? `${wearing ? 'Colors of' : 'Wear'} ${one.name}\n${product.name}` : `Open ${product.name}`}>
+    <button class="pic" onclick={(ev) => (one ? onpick(one, ev) : onopen(product))} title={one ? `${wearing ? 'Colors of' : addVerb(one)} ${one.name}\n${product.name}` : `Open ${product.name}`}>
       {#if image}
         <img src={image} alt="" loading="lazy" decoding="async" />
       {:else}

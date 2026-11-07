@@ -1,7 +1,7 @@
 # The renderer
 
-Figure Viewer's scene lives in a native Vulkan renderer: a scene of props (DAZ figures, glTF and OBJ
-models, cameras and lights) that it loads, places, poses, morphs and dresses, draws it with its path tracer and
+Figure Viewer's scene lives in a native Vulkan renderer: a scene of props (DAZ characters, creatures, vehicles, sets and props, glTF and OBJ
+models, cameras, lights and groups) that it loads, places, poses, morphs and dresses, draws it with its path tracer and
 **DLSS Ray Reconstruction** (a real-time raster view went on 2026-11-02), and streams the frames into the app. It's NVIDIA's open-source [vk_gltf_renderer](https://github.com/nvpro-samples/vk_gltf_renderer) (Apache 2.0) with our changes, built here. We keep those changes in forks, [jribakau/vk_gltf_renderer](https://github.com/jribakau/vk_gltf_renderer) and [jribakau/nvpro_core2](https://github.com/jribakau/nvpro_core2), on the renderer's `fv-native` branch and nvpro_core2's `figure-viewer`. Both are git submodules of this repo, under `native/`.
 
 ## Build

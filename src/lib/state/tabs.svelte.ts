@@ -6,6 +6,7 @@ import { native } from './native.svelte'
 import { wardrobeCount } from '../wardrobe'
 import { wornShelves } from '../wornSurfaces'
 import type { WardrobeTopic } from '../native/materials'
+import { isBody } from '../native/props'
 import type { IconName } from '../ui/icons'
 
 export interface TabDef {
@@ -38,7 +39,7 @@ export function clipCount(): number {
   return Object.keys((native.topics.get('animation') as { clips?: object } | undefined)?.clips ?? {}).length
 }
 
-/** What the figure the panels are for has on: hair, clothing and props, as the Wardrobe's rows. */
+/** What the body the panels are for has on: hair, clothing and props, as the Wardrobe's rows. */
 export function wardrobeRows(): number {
   return wardrobeCount(wornShelves(native.propTopic<WardrobeTopic>('wardrobe/')?.items))
 }
@@ -49,11 +50,16 @@ export function morphCount(): number {
   return channels ? Object.values(channels).filter((c) => !c.helper).length : 0
 }
 
-/** Whether a tab is offered now: Pose for a posable figure, Anim with clips or a figure to animate, the Wardrobe and Physics with a figure in the scene. */
+/**
+ * Whether a tab is offered now: Pose for something posable, Anim with clips or something to animate,
+ * Morphs for something with dials, the Wardrobe and Physics for a body (a character or a creature):
+ * a set, a car or a chair brings neither.
+ */
 export function tabAvailable(id: Tab): boolean {
   if (id === 'pose') return native.anyPosable
   if (id === 'animation') return clipCount() > 0 || native.anyPosable
-  if (id === 'clothes' || id === 'physics') return native.props.some((p) => p.kind === 'figure')
+  if (id === 'morphs') return native.props.some((p) => p.morphs)
+  if (id === 'clothes' || id === 'physics') return native.props.some(isBody)
   return true
 }
 

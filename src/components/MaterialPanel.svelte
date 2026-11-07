@@ -12,6 +12,7 @@
   import { app } from '../lib/state/app.svelte'
   import { native } from '../lib/state/native.svelte'
   import PanelTarget from './PanelTarget.svelte'
+  import { hasSurfaces, isDaz } from '../lib/native/props'
   import SurfaceValues from './SurfaceValues.svelte'
   import SurfaceShader from './SurfaceShader.svelte'
   import SurfaceScope from './SurfaceScope.svelte'
@@ -33,15 +34,15 @@
   const topic = $derived(native.propTopic<MaterialsTopic>('materials/', prop?.id ?? null))
   const items = $derived((topic?.items ?? {}) as Record<string, MaterialItem>)
   // a figure's eyes: while its add-ons go on (Genesis 9's eyes are one), and then if it has any
-  const eyes = $derived(prop?.kind === 'figure' && topic?.eyes && (!topic.eyes.ready || topic.eyes.surfaces?.length) ? topic.eyes : null)
-  const skin = $derived(prop?.kind === 'figure' && topic?.skin && (!topic.skin.ready || topic.skin.surfaces?.length) ? topic.skin : null)
+  const eyes = $derived(isDaz(prop?.kind) && topic?.eyes && (!topic.eyes.ready || topic.eyes.surfaces?.length) ? topic.eyes : null)
+  const skin = $derived(isDaz(prop?.kind) && topic?.skin && (!topic.skin.ready || topic.skin.surfaces?.length) ? topic.skin : null)
   const list = $derived(
     Object.entries(items)
       .map(([id, m]) => ({ id, m }))
       .sort((a, b) => a.m.name.localeCompare(b.m.name)),
   )
   const selection = $derived(native.topics.get('selection') as SurfaceSelection | undefined)
-  const worn = $derived(prop?.kind === 'figure' ? (native.propTopic<WardrobeTopic>('wardrobe/', prop.id)?.items ?? {}) : {})
+  const worn = $derived(isDaz(prop?.kind) ? (native.propTopic<WardrobeTopic>('wardrobe/', prop.id)?.items ?? {}) : {})
   const groups = $derived(surfaceGroups(items, worn, prop?.name || 'Figure'))
   // the body's: a model's are all of its own
   const body = $derived(bodyGroups(groups, worn))
@@ -114,12 +115,12 @@
 </script>
 
 {#if !prop}
-  <PanelTarget id={null} kinds={['figure', 'model']} />
+  <PanelTarget id={null} fits={(p) => hasSurfaces(p.kind)} />
   <div class="empty">No figure or model selected.<br /><span class="muted">Select one in the Scene tab, or click it in the viewport.</span></div>
 {:else if !list.length}
   <div class="empty">{prop.name} has no surfaces to edit.</div>
 {:else}
-  <PanelTarget id={prop.id} kinds={['figure', 'model']} />
+  <PanelTarget id={prop.id} fits={(p) => hasSurfaces(p.kind)} />
   {#if eyes}
     {#key prop.id}<EyesSection {prop} {items} {eyes} />{/key}
   {/if}
@@ -167,7 +168,7 @@
   {#if current}
     {#key picked}
       <!-- DAZ's shaders are for what is made of stuff, as the looks are; a model has no DAZ surface for them to replace -->
-      {#if prop.kind === 'figure' && current.kind === 'other' && !current.fibre}<SurfaceShader prop={prop.id} item={current} {targets} />{/if}
+      {#if isDaz(prop.kind) && current.kind === 'other' && !current.fibre}<SurfaceShader prop={prop.id} item={current} {targets} />{/if}
       <SurfaceValues item={current} items={targetItems} {edit} />
 
       {#if current.textures.length}

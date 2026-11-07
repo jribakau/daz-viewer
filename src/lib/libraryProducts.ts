@@ -3,7 +3,7 @@
 // product when it recolors the whole set. Returns new objects and never mutates its input.
 
 import type { AssetPackage } from './ipc'
-import { classify, displayName, isMaterialFolder, TABS, type AssetKind, type FileInfo, type Source } from './libraryKinds'
+import { classify, displayName, isMaterialFolder, PIECE, TABS, type AssetKind, type FileInfo, type Source } from './libraryKinds'
 import { fileFits, stripFigureTokens, suits, type Fit } from './libraryFigures'
 import { fileOverride, type LibraryOverrides } from './libraryOverrides'
 
@@ -99,7 +99,6 @@ export interface Found {
   thumb: string | null
 }
 
-const PIECE: ReadonlySet<AssetKind> = new Set(['outfits', 'tops', 'bottoms', 'fullbody', 'shoes', 'headwear', 'accessories', 'hair', 'body', 'props'])
 const RANK: Record<Renderer, number> = { iray: 0, filament: 1, '3delight': 2, '': 3 }
 const NOISE = new Set(['mat', 'mats', 'iray', 'mdl', '3delight', 'filament', 'material', 'materials', 'color', 'colors', 'colour', 'colours', 'dforce', 'for', 'and', 'the', 'a', 'an', 'of', 'with', 'set', 'preset', 'base', 'default', 'new', 'all', 'to'])
 const RENDERER_FOLDER = new Set(['iray', '3delight', 'filament', 'mdl', 'nvidia iray', 'pbr', 'octane'])
