@@ -68,6 +68,7 @@
   const DENOISER = [
     { value: 'oidn', label: 'OIDN' },
     { value: 'optix', label: 'OptiX' },
+    { value: 'rr', label: 'Ray reconstruction' },
   ]
   const STILL_QUALITY = [
     { value: 'balanced', label: 'Balanced' },
@@ -158,10 +159,10 @@
       {#if S.rtxDenoise}
         <SelectField
           label="Denoiser"
-          title="OIDN: Intel's Open Image Denoise, run on the GPU inside the frame; on a dim room lit by candles behind glass a little less of the colourful noise than OptiX, and quicker. OptiX: NVIDIA's"
+          title="OIDN: Intel's Open Image Denoise, run on the GPU inside the frame; on a dim room lit by candles behind glass a little less of the colourful noise than OptiX, and quicker. OptiX: NVIDIA's. Ray reconstruction: DLSS's, once, over the finished image; the refine shows the raw samples until then"
           value={S.rtxDenoiser}
           options={DENOISER}
-          onchange={(v) => rtxSet({ rtxDenoiser: v as 'oidn' | 'optix' })}
+          onchange={(v) => rtxSet({ rtxDenoiser: v as 'oidn' | 'optix' | 'rr' })}
         />
         <Slider
           label="Keep detail"

@@ -43,9 +43,10 @@ export interface Settings {
   /**
    * RTX renderer: the refined image's denoiser. OIDN (Intel Open Image Denoise, on Vulkan in the frame) is the
    * default since 2026-11-07: on a dim club lit by candles behind glass, 8-17% less noise than OptiX, and a
-   * denoise at 2160x1395 10.5 ms against OptiX's 64 with its copies through CUDA.
+   * denoise at 2160x1395 10.5 ms against OptiX's 64 with its copies through CUDA. Ray reconstruction (rr):
+   * DLSS-RR over the final image alone, the refine shown undenoised (rrStillEnable; 11-07: the skin and fine texture keep their detail where OIDN smooths them).
    */
-  rtxDenoiser: 'oidn' | 'optix'
+  rtxDenoiser: 'oidn' | 'optix' | 'rr'
   /** RTX renderer: share of the raw accumulation mixed back into the denoised image by the last refine frame (optixBlendMax, oidnBlendMax). */
   rtxDenoiseBlend: number
   /** RTX renderer: DLSS Ray Reconstruction mode, which sets its input resolution: 1 = DLAA (full), 2 = Quality, 3 = Balanced, 4 = Performance, 5 = Ultra Performance. */

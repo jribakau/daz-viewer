@@ -83,7 +83,10 @@ function rendering(s: Settings): Record<string, unknown> {
     // CUDA, a 128-sample still 13.6 s against 15.4, the noise 8% lower (17% at 1280x827). Keep detail
     // (oidnBlendMax) is the renderer's since 11-07: an older build drops it, and the rest still goes
     optixEnable: handsOff(s) && s.rtxDenoiser === 'optix',
-    oidnEnable: handsOff(s) && s.rtxDenoiser !== 'optix',
+    oidnEnable: handsOff(s) && s.rtxDenoiser !== 'optix' && s.rtxDenoiser !== 'rr',
+    // DLSS-RR over the still's final image, the refine undenoised; an older renderer drops these (set)
+    rrStillEnable: handsOff(s) && s.rtxDenoiser === 'rr',
+    rrStillBlendMax: s.rtxDenoiseBlend,
     optixAutoDenoiseEnabled: true,
     optixAutoDenoiseSpp: DENOISE_SPP,
     optixBlendMax: s.rtxDenoiseBlend,

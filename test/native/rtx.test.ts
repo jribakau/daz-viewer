@@ -169,7 +169,11 @@ describe('RtxQuality parameters', () => {
     expect(oidn.sets[0]).toMatchObject({ oidnEnable: true, optixEnable: false, oidnBlendMax: 0.25, optixBlendMax: 0.25 })
     const optix = setup({ settings: { rtxDenoiser: 'optix' } })
     await optix.q.start()
-    expect(optix.sets[0]).toMatchObject({ oidnEnable: false, optixEnable: true, optixAutoDenoiseSpp: 8 })
+    expect(optix.sets[0]).toMatchObject({ oidnEnable: false, optixEnable: true, optixAutoDenoiseSpp: 8, rrStillEnable: false })
+    // ray reconstruction over the final image: neither of the others, Keep detail its too
+    const rr = setup({ settings: { rtxDenoiser: 'rr', rtxDenoiseBlend: 0.3 } })
+    await rr.q.start()
+    expect(rr.sets[0]).toMatchObject({ oidnEnable: false, optixEnable: false, rrStillEnable: true, rrStillBlendMax: 0.3, dlssEnable: true })
   })
 
   it('the DLSS still is the volume skin under DLSS with more samples a frame, and a touch the moving view again', async () => {
