@@ -123,6 +123,16 @@ pub fn mod_name(label: &str) -> String {
     nexus_stem(stem).to_string()
 }
 
+/// What the mod came in, to tell two of one name apart: the innermost archive's name with Nexus's
+/// numbers taken off, else the folder it was installed from.
+pub fn origin_name(label: &str) -> String {
+    let parts: Vec<&str> = label.split('/').filter(|p| !p.is_empty()).collect();
+    match parts.iter().rev().find(|p| crate::installer::is_archive(p)) {
+        Some(a) => nexus_stem(a.rsplit_once('.').map_or(a, |(s, _)| s)).to_string(),
+        None => parts.first().map_or(label, |p| p).trim().to_string(),
+    }
+}
+
 /// A Nexus download's name without its mod id, version and upload time:
 /// "Outfit SE-180825-1-2-1779643359" is "Outfit SE". A name without the upload time is left alone.
 fn nexus_stem(stem: &str) -> &str {
@@ -160,18 +170,22 @@ pub fn wearables(files: &[String]) -> Vec<(String, String)> {
     files
         .iter()
         .filter_map(|f| {
+            // cut from `f` itself: lowercasing changes some characters' lengths ('İ'), so offsets in a
+            // lowercase copy don't fall on `f`'s characters
             let l = f.to_lowercase();
             let inner = l.strip_prefix(&format!("{}/", ROOT.to_lowercase()))?.split_once('/')?.1;
-            if !l.ends_with(".nif") || !inner.starts_with("meshes/") || inner.starts_with("meshes/actors/") {
+            let nif = f.len() > 4 && f.is_char_boundary(f.len() - 4) && f[f.len() - 4..].eq_ignore_ascii_case(".nif");
+            if !nif || !inner.starts_with("meshes/") || inner.starts_with("meshes/actors/") {
                 return None;
             }
-            let slash = l.rfind('/')? + 1;
-            let stem_l = &l[slash..l.len() - 4];
+            let slash = f.rfind('/')? + 1;
+            let stem_l = f[slash..f.len() - 4].to_lowercase();
+            let dir_l = f[..slash].to_lowercase();
             let other_view = stem_l.starts_with("1stperson") || stem_l.split(['_', ' ', '-']).any(|t| matches!(t, "fp" | "1st" | "1stperson" | "go" | "gnd" | "ground"));
             if other_view {
                 return None;
             }
-            if stem_l.strip_suffix("_0").is_some_and(|base| lower.contains(&format!("{}{base}_1.nif", &l[..slash]))) {
+            if stem_l.strip_suffix("_0").is_some_and(|base| lower.contains(&format!("{dir_l}{base}_1.nif"))) {
                 return None;
             }
             let stem = &f[slash..f.len() - 4];
@@ -463,8 +477,17 @@ fn fomod(config: &Path, root: &Path) -> Result<Plan, String> {
         if op.el.name == "folder" {
             let dest = destination.unwrap_or_else(|| source.clone());
             let mut any = false;
+            // what follows the source's folders, counted in folders: a lowercase copy's byte offsets
+            // don't fall on the path's own characters
+            let depth = source.split('/').count();
             for (i, (l, rel, _)) in present.iter().enumerate() {
-                let rest = if source_l.is_empty() { Some(rel.as_str()) } else { l.strip_prefix(&format!("{source_l}/")).map(|_| &rel[source_l.len() + 1..]) };
+                let rest = if source_l.is_empty() {
+                    Some(rel.as_str())
+                } else if l.starts_with(&format!("{source_l}/")) {
+                    rel.splitn(depth + 1, '/').nth(depth)
+                } else {
+                    None
+                };
                 if let Some(rest) = rest {
                     let d = join(&dest, rest);
                     placed.insert(d.to_lowercase(), (i, d));
@@ -557,6 +580,8 @@ mod tests {
         assert_eq!(mod_name("Outfit SE-180825-1-2-1779643359.7z/Data"), "Outfit SE");
         assert_eq!(mod_name("Bundle.zip/Outfit-3.7z"), "Outfit-3");
         assert_eq!(mod_name("My Mods/Helga"), "Helga");
+        assert_eq!(origin_name("Helga UNP-180826-1-1779643449.7z/Helga"), "Helga UNP");
+        assert_eq!(origin_name("My Mods/Helga"), "My Mods");
         assert_eq!(folder_name("A: B? <C>. "), "A_ B_ _C_");
         assert_eq!(folder_name("con"), "Mod con");
     }
@@ -663,6 +688,23 @@ mod tests {
         let got: Vec<(String, String)> = wearables(&files).into_iter().map(|(r, n)| (r[r.rfind('/').unwrap() + 1..].to_string(), n)).collect();
         let want: Vec<(String, String)> = [("Helga_boots_1.nif", "Helga boots"), ("Ring_0.nif", "Ring"), ("Belt.nif", "Belt")].map(|(r, n)| (r.to_string(), n.to_string())).to_vec();
         assert_eq!(got, want);
+    }
+
+    /// Lowercasing 'İ' makes it longer and the Kelvin sign shorter: names and paths are cut from the
+    /// original, never at a lowercase copy's offsets
+    #[test]
+    fn names_with_letters_that_change_length_when_lowercased() {
+        let files: Vec<String> = ["Skyrim/İstanbul/meshes/Dress_1.nif", "Skyrim/\u{212A}elvin/meshes/Boots_1.nif"].map(String::from).to_vec();
+        let names: Vec<String> = wearables(&files).into_iter().map(|(_, n)| n).collect();
+        assert_eq!(names, vec!["Dress".to_string(), "Boots".to_string()]);
+
+        let root = std::env::temp_dir().join(format!("fv skyrim fomod letters {}", std::process::id()));
+        tree(&root, &["İ Core/meshes/x/dress_1.nif"]);
+        fs::create_dir_all(root.join("fomod")).unwrap();
+        fs::write(root.join("fomod/ModuleConfig.xml"), r#"<config><requiredInstallFiles><folder source="İ Core" destination=""/></requiredInstallFiles></config>"#).unwrap();
+        let plan = plan(&detect(&root).unwrap()).unwrap();
+        assert_eq!(rels(&plan), vec!["meshes/x/dress_1.nif"]);
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

@@ -542,7 +542,25 @@ impl Run<'_> {
     /// installed, and another version of it (in the same folder, so the same name) replaces it.
     fn install_skyrim(&mut self, layout: &skyrim::Layout, label: &str, staged: bool) -> Result<(), String> {
         let plan = skyrim::plan(layout)?;
-        let name = plan.name.clone().unwrap_or_else(|| skyrim::mod_name(label));
+        let mut name = plan.name.clone().unwrap_or_else(|| skyrim::mod_name(label));
+        // a folder another product already holds (a FOMOD's CBBE and UNP builds share their name, and
+        // often their wrapper folder): this one takes what it came in instead, numbered if need be. The
+        // same product again (a reinstall, another version) keeps its folder
+        let origin = skyrim::origin_name(label);
+        let held_by_another = |folder: &str, records: &[Package]| {
+            let prefix = format!("{}/{}/", skyrim::ROOT, folder).to_lowercase();
+            records
+                .iter()
+                .any(|r| r.kind == "skyrim" && r.files.iter().any(|f| f.to_lowercase().starts_with(&prefix)) && !same_product_name(&skyrim::origin_name(&r.source), &origin))
+        };
+        if held_by_another(&skyrim::folder_name(&name), &self.records) {
+            name = origin.clone();
+            let mut n = 2;
+            while held_by_another(&skyrim::folder_name(&name), &self.records) {
+                name = format!("{origin} ({n})");
+                n += 1;
+            }
+        }
         let folder = skyrim::folder_name(&name);
         for s in &plan.skipped {
             self.summary.skipped.push(format!("{label}/{s}"));
@@ -1942,6 +1960,12 @@ mod tests {
         // the same archive again is the package installed
         let again = store.install(std::slice::from_ref(&cbbe), Options::default(), &mut |_| {});
         assert_eq!(again.already_installed, vec!["Helga CBBE".to_string()], "{again:?}");
+        // a second archive whose mod has the same name sits beside the first, under its own archive's name
+        let other = zip_with(&dir, "Helga 3BA-180827-1-1779643500", &[("Helga CBBE/meshes/Fuse00/Helga/Helga_dress_1.nif", "g")]);
+        let s = store.install(std::slice::from_ref(&other), Options::default(), &mut |_| {});
+        assert_eq!(s.installed.iter().map(|i| i.name.as_str()).collect::<Vec<_>>(), vec!["Helga 3BA"], "{s:?}");
+        assert_eq!(fs::read_to_string(lib.join("Skyrim/Helga 3BA/meshes/Fuse00/Helga/Helga_dress_1.nif")).unwrap(), "g");
+        assert_eq!(fs::read_to_string(lib.join("Skyrim/Helga CBBE/meshes/Fuse00/Helga/Helga_dress_1.nif")).unwrap(), "b");
         // one version goes, the other stays
         let id = store.list().into_iter().find(|p| p.name == "Helga CBBE").unwrap().id;
         store.uninstall(&id).unwrap();

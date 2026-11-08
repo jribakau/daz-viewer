@@ -1,0 +1,765 @@
+# Clothing and skeletons: one common layer
+
+Asked for on 2026-11-08. In the user's words: "maybe we should create our bespoke clothing and skeleton system. Right it would
+pretty much just be genesis but with time we could improve it how we see fit while making it ever more compatible with more
+formats and props", and then "yeah, sounds great. Flag any obvious improvements or bugs you encounter along the way with our
+current system". The user chose, from the proposal in that conversation:
+- a common layer that every clothing and skeleton format converts into, with one fitter that puts it on any figure;
+- it starts out much like Genesis and is ours to change from there;
+- DAZ figures keep loading as they do today: the layer sits between formats and does not replace Genesis;
+- nothing derived from Genesis meshes or weights ships with the app. Maps and converted garments are computed at runtime from what
+  the user has installed, and are kept only in the user's cache;
+- a body of our own (from MakeHuman's CC0 base mesh, say) is a separate, optional and much later step. This plan doesn't need one.
+
+Nothing here is built except 0j. The fixes in step 0 come from a read of the current code (2026-11-08):
+- seven readers, one per part of the system;
+- a skeptic for every flagged item, trying to refute it: 46 of the 47 flags held up;
+- a review of this plan through four lenses (accuracy, sequencing, design, completeness), whose corrections are folded in.
+
+Every number marked *est.* is an estimate until a step measures it. Paths are under `native/vk_gltf_renderer/` unless they start
+with `src/lib`, `src/components`, `src-tauri`, `docs/` or `scripts/`.
+
+## Context
+
+What was asked, in order:
+1. **Skyrim SE outfits on Genesis figures.** Done 2026-11-08, both awaiting the user's look:
+   - `figure/nif/`, worn through the cross-generation fitter (renderer f2adbe1, app 9b5ced7);
+   - Skyrim mod archives installed into the Library (`src-tauri/src/skyrim.rs`, app 811764f, renderer e605158).
+2. **"How can we improve the figure matching with clothes?"** The answer was that the outfit should be translated into something
+   the body understands: every garment point gets an address on the body, its weights come from the body, and it follows the
+   body's morphs.
+3. **This plan:** a common layer for that translation, so each format needs one converter in and one fitter takes anything onto
+   any figure.
+
+**Approach.**
+- **Step 0** fixes what is wrong today, in the code that stays as the fallback. None of it waits for the layer.
+- **Step 1** makes worn items from another generation follow every joint of the figure. This is the biggest visible bug, and it
+  needs no spec.
+- **Step 2** writes down the skeleton every rig maps into.
+- **Step 3** maps each body type onto one reference body. For Genesis types that is nearly free, because Genesis 9 ships clone
+  morphs of every older Genesis.
+- **Steps 4 to 6** store garments as addresses on that body, give them the target's weights, and make the layer the default.
+- **Step 7** brings other formats in; **step 8** grows the skeleton.
+
+The old fitter stays as the fallback until the layer covers every case it handles.
+
+## What is true today
+
+**One vocabulary, many copies.** `wardrobe::parseBone` reduces Genesis 2/3/8/9 and Skyrim names to anatomical slots, mostly in
+G9's words, each with a side and a twist flag (`figure/wardrobe/fit/bones.cpp:13-61`, `:76-133`). The exceptions:
+- `collar` for G9's shoulder;
+- `indexmc`… for the metacarpals;
+- `metatarsal`.
+
+`matchBone` maps a name onto a figure's bones through it, with a fallback chain (`:34-44`, `:135`). It is the de facto joint
+vocabulary. Its users:
+- retargeting (`figure/pose/retarget.cpp:91`);
+- the ragdoll parts (`figure/physics/rig/figure_physics.cpp:20-29`);
+- VaM (`figure/physics/vam/player.cpp:160`);
+- the nif loader (`figure/nif/nif_wear.cpp:716`);
+- the rigid transfer (`figure/wardrobe/fit/transfer.cpp:59-163`);
+- the limb regions (`figure/wardrobe/fit/regions.cpp:11-34`);
+- the item joint centres (`fitCenters`, `figure/dson/figure_loader.cpp:337-362`);
+- the follower plan (`planLeaders`, `bones.cpp:170`, read by `PoseRig::addFollowers` at `figure/pose/pose_rig.cpp:145-152`);
+- fv_parity (`figure/tools/fv_parity.cpp:941-1068`);
+- contact, flesh, the procedural layers (`figure/materials/procedural.cpp:78-101`), shape sliders and heels.
+
+It knows names only: no hierarchy, no joint meaning, no rest frame. Twist is a regex. Other tables repeat parts of it and disagree:
+- `nextSlots` (`transfer.cpp:23-31`): each joint's aim joint;
+- `partSlots`/`mergedSlots` (`figure_physics.cpp:20-29`);
+- `limbOfBone` (`regions.cpp:11-34`);
+- the Pose tab's `groupOf` regexes (`pose_rig.cpp:43-74`);
+- two generation detectors (`generationFromBones`, `figure/wardrobe/fit/generation.cpp:69-102`; `sourceFigureFile`,
+  `retarget.cpp:258-285`);
+- heel's `footish` (`figure/wardrobe/fit/heel.cpp:19`);
+- VaM's Genesis 2 controller table (`player.cpp:19-30`);
+- the app's mirror table (`src/lib/poseMirror.ts`) and its folder readers of generation (`src/lib/libraryTargets.ts:21`,
+  `src-tauri/src/metadata.rs:375`).
+
+**The rest convention.**
+- **DAZ** (`figure/dson/rig.cpp:140-151`) and **Skyrim** (`nif_wear.cpp:694-807`) bind with each joint at identity world
+  rotation, joint axes kept as `orient`, centimetres, Y up. Retargeting's world-delta copy works only under it
+  (`retarget.cpp:491`).
+- **VaM** clips are converted into it at read: mirrored, metres to centimetres, turns re-based from G2's T-pose
+  (`figure/physics/vam/player.hpp:17-23`). That is the pattern for baking other rigs' bind rotations.
+- **Rotation order:** channels apply the DAZ order string reversed (`figure/math/xform.hpp:352-359`, `pose_rig.cpp:115`), while
+  `orientation` uses it unreversed (`pose_rig.cpp:113-114`).
+  - The comments contradict each other (`xform.hpp:352` against `figure/scene/graph.hpp:38`).
+  - The tests only round-trip against themselves (`tests/figure/test_retarget.cpp:46`).
+
+**How a garment from another generation is fitted today** (`figure/wardrobe/fit/fit.cpp:102-233`), before it is bound:
+1. **Bone transfer.** Each item bone is moved rigidly onto the matching figure joint. It is turned toward the next joint and
+   stretched by the length ratio, clamped to 0.8-1.25 (`rigidPlan`, `transfer.cpp:75-162`). Vertices blend those moves by weight
+   (`rigidPositions`, `:165`).
+2. **The base body** goes through the same transfer (`fit.cpp:132-150`). It is a fixed file per generation
+   (`figure/wardrobe/fit/bases.cpp:12-25`), or, for Skyrim, the body the .nif carries (`LoadResult::sourceBase`).
+3. **Base onto target.** That base is bound to the target body by nearest point (`fit.cpp:155-159`). Between G3 and G8/8.1 the
+   search is skipped instead and the change is taken vertex for vertex (`transfer.cpp:285-289`). The files disagree with that
+   (finding 8).
+4. **Shape correction.** Each garment vertex is bound to the moved base by nearest point and takes the base point's change:
+   - at full weight within 1.5 cm, falling to nothing beyond 5 cm;
+   - smoothed by 8 passes and capped at 6 cm (`shapeCorrection`, `transfer.cpp:278-347`).
+5. **Footwear** skips the shape correction and gets a box fit of the foot (`fit.cpp:161-206`, `transfer.cpp:361-416`).
+6. **Push-out.** What ends up under the skin is pushed out by up to 2 cm (`fit.cpp:67-71`,
+   `figure/wardrobe/fit/collide.cpp:24-58`).
+
+Nearest points are not one-to-one in the armpits, crotch, gluteal fold and under the bust. The torso binds to any limb: an
+unlimbed item vertex gets mask 0 (`regions.cpp:122`), and `SurfaceIndex::triOk` accepts any triangle for it
+(`figure/physics/collide/surface_index.cpp:87-98`). A big CBBE bust onto Genesis 9 exceeds the 6 cm cap. None of the fit's
+searches are cached (`fit.cpp:69`, `:158`; `transfer.cpp:312`). `shapeCorrection`, `limbBox`, `regionOf`, `loadBaseCage` and
+`fitItem` as a whole have no tests.
+
+**Genesis 9 ships clone morphs of every older Genesis.** `data/DAZ 3D/Genesis 9/Base/Morphs/Daz 3D/Clones/` holds:
+- CloneGenesis, CloneGenesis2Female/Male, CloneGenesis3Female/Male, CloneGenesis8Female/Male;
+- each covers all 25,182 of G9's vertices, with deltas of up to 12.2 cm (CloneGenesis8Female, checked 2026-11-08);
+- Genesis 8 Female has a CloneGenesis9.
+
+With a clone at 1, G9's mesh takes the older body's shape. Nothing in `figure/` reads them.
+
+**How a worn item poses.** Each item bone follows one figure bone and copies its *local* turn (`PoseRig::addFollowers`,
+`pose_rig.cpp:130-167`; `apply`, `:611-665`). That reproduces the body only when the item's chain mirrors the figure's, and every
+figure joint along it has a follower. The rigs differ in where they keep twist:
+- G3, G8 and G8.1 put it in the chain (bend → twist → next limb);
+- G9 and Skyrim hang twist helpers at the side;
+- G2 has none.
+
+Skyrim has three spine bones to Genesis' four. **So worn items from another generation lose turns today** (findings 9, 18 and
+22, step 1).
+
+**How a worn item follows shape.** Every conforming part is bound to the body's unmorphed cage: three body vertices and barycentric
+weights per item vertex (`SurfaceBinding`, `figure/wardrobe/bind.hpp:13-21`). The binding is cached by content
+(`figure/wardrobe/bind_cache.cpp:85-228`).
+- Every body target, dials and joint correctives alike, is projected through it as a translation (`projectTarget`,
+  `figure/wardrobe/follow.cpp:72-170`).
+- An item that ships its own copy of a morph uses the copy.
+- Morph following is linear in weight (`figure/morph/morph_set.cpp:1205-1277`).
+- Fit and bind both use the unmorphed body, so a character's shape is never applied twice (`fit.cpp:124`,
+  `figure/figure_wardrobe.cpp:503-507`).
+
+**`SurfaceBinding` is already an address on a body,** and so is the cloth's `Ride`: a face, barycentric weights and an offset in the
+face's frame (`figure/physics/cloth/ride.cpp:12`, `:91`, `:241-259`; 20k vertices in 0.57 ms). Everything downstream of the bind
+consumes `SurfaceBinding`, and needs no change if the layer produces one:
+- morph followers;
+- soft flesh (`WornItem::follows`, `src/fv_host_physics.cpp:717-741`);
+- grafts and rigidity groups.
+
+`Ride`'s frame is flat per face (the first side, `ride.cpp:12-30`), so an offset of a few cm decoded through it jumps from face to
+face.
+
+**Cloth takes any source.** `cloth::Surface` (`figure/physics/cloth/surface.hpp:18-90`) is a skinned cage plus per-vertex settings,
+with nothing Genesis-specific in it. `dson::DforceData` (`figure/dson/dforce.hpp:34-76`) is in effect the cloth section of a
+garment format. Items with no settings get DAZ's defaults (`defaultDforce`, `figure/dson/dforce.cpp:599-633`).
+- Shear rows come only from quads (`figure/physics/cloth/model.cpp:299-305`); bend rows come from any shared edge (`:309-326`). So
+  all-triangle sources hang stiff (finding 32).
+- The cloth's rest is the fitted cage with every dial and corrective in it (`cloth.cpp:414-419`).
+- Weights must stay invertible: the drape, collider and contact inverse skins give up on a near-singular blend (`drapeDelta`,
+  `figure/physics/skin.cpp:14-21`, `:376-437`).
+
+**Docs.** No plan covered the fitter, the bone table or retargeting. What is known sits in `docs/improvements.md` rows (`:775`
+retargeting, `:778` follow flesh, `:891` busts), in header comments and in the physics plan's consumers.
+`docs/importer-plan.md` (not started) plans `fv_import` as a separate process for model files, and keeps VRM's humanoid bone map
+for later (`:140-144`). It doesn't know about .nif yet (finding 46).
+
+## The design
+
+### Rules
+
+1. **One joint table.** Every rig maps into it, and nothing else names joints. The tables listed above become attributes of its
+   joints, or alias tables into it.
+2. **The rest convention is DAZ's,** already shared: identity world rotation at rest, axes in `orient`, cm, Y up. A rig with bind
+   rotations (glTF, VRM, Mixamo) has them baked into `orient` at import, as VaM's are re-based at read. The rotation-order formula
+   is written as a formula and checked against a DAZ export before the table is frozen.
+3. **A map is topological.**
+   - It takes a vertex index to an address on the reference, one per topology.
+   - A Genesis type's map comes from its clone morph. A Skyrim type's comes from a fit.
+   - A garment's offsets are measured against the body it was authored over: the carried body at its BodySlide preset for Skyrim,
+     the G8.1 base for G8.1 items.
+   - Another body of a mapped topology (another preset) is a per-vertex residual from the mapped one.
+   - A carried body that is a cut subset of a full body is matched to it by position. One that matches nothing falls back to the
+     old fitter.
+   - A reference region a type lacks (the head, and the hands and feet of a CBBE body without their nifs) is marked unmapped, and
+     nothing addresses there.
+4. **The reference body is Genesis 9's base,** read from the user's library. If it isn't installed, the layer is off and the old
+   fitter runs. Another reference later means remaking the cached maps and garments; their keys make that automatic.
+5. **The fit is non-linear; following stays linear.** Addresses and offsets are decoded onto the target once, at wear. Morph
+   following stays a translation through a `SurfaceBinding`, so `MorphSet`'s incremental sums keep working.
+6. **Weights are conditioned, not smoothed.**
+   - Inside the clearance band (*est.* 3 cm), a vertex takes the target body's weights and dual-quaternion share at its decoded
+     address, so it skins as the skin under it does.
+   - Authored weights are kept for loose parts and the item's own bones (skirt, cape, hair, hung as children of spec joints),
+     chain by chain. Where a target joint along a chain has no source counterpart (Skyrim's spine4 and neck2, G9's side twists
+     from a G8 chain), that chain's weights are transferred.
+   - A loose vertex takes one side's limb plus their common parent, never both legs: averaged thigh transforms in a stride go
+     near-singular, and the inverse skins drop the vertex (`skin.cpp:14-21`).
+7. **Nothing derived ships, and nothing derived is committed.** Maps, bindings and converted garments go only under the user's
+   cache (`setBindCacheDir`). Unit tests use synthetic bodies. Checks against the library print numbers and save nothing.
+8. **The old fitter stays** as the fallback, and as the A/B for the user's eye, until the layer covers footwear, strand hair,
+   rigid props and grafts.
+9. **Converters record facts, not guesses:**
+   - source rig and body type;
+   - the wardrobe kind and the fit kind;
+   - dForce or not;
+   - biped slots.
+
+   They are written at conversion, not re-derived from paths at every wear (findings 1, 4, 24, 40).
+
+### Module layout
+
+```
+figure/rig/spec.hpp, spec.cpp         the joint table: ids, sides, parents, aims, regions, parts, twist placement, landmark flags
+figure/rig/aliases/*.cpp              one alias table per rig family (Genesis 2/3/8/9, Skyrim, VaM; later Mixamo, VRM)
+figure/rig/identify.cpp               which rig family a skeleton is (replaces both generation detectors)
+figure/bodymap/clone.*                Genesis types: G9's base with the type's clone morph, projected
+figure/bodymap/fit.*                  types without a clone (CBBE, 3BA, UNP): an embedded-deformation fit
+figure/bodymap/regions.*              region labels from each body's own skin weights; non-skin surfaces left out
+figure/bodymap/cache.*                maps on disk, on bind_cache's infrastructure with their own folder and budget
+figure/garment/format.hpp             the converted garment (below)
+figure/garment/convert.*              any wearable LoadResult -> garment, against its body's map
+figure/garment/decode.*               garment + target body -> fitted cage, SurfaceBinding, weights
+```
+
+`figure/wardrobe/fit/` keeps the old fitter. Its bone table becomes a thin layer over `figure/rig/` in step 2.
+
+### The map (`figure/bodymap/`)
+
+**Genesis types** (G1, G2F/M, G3F/M, G8F/M; G8.1 through G8's topology):
+- The reference is G9's base with the type's clone morph at 1. It lies within millimetres of the source body's surface.
+- Each source vertex's map is its nearest point on it, filtered by region and by normal agreement (*est.* within 60°), and
+  likewise the reverse. No solve.
+
+**Skyrim types** (CBBE, 3BA, UNP/BHUNP), which have no clone:
+- an embedded-deformation fit of the reference, shaped by CloneGenesis8Female, onto the source, then the same projection;
+- *est.* 300-600 graph nodes, Gauss-Newton with a dense or banded normal system, since the renderer has no sparse solver (or
+  header-only Eigen if that is too slow);
+- correspondences filtered by region and normal, stiffness lowered over the iterations.
+
+**For every type:**
+- **Rest pose.** The reference, with its correctives as the app poses it, is posed into the source type's rest. The source is never
+  posed into the reference's: its linear skin with no correctives collapses the shoulder. Garments are converted in their own
+  rest pose and never reposed.
+- **Landmarks.** Only spec joints marked as shared landmarks: limb joints along their chains, the feet along their length only. Not
+  the pectorals, whose joints sit about 8 cm apart between G8 and G9 (`transfer.cpp:123-127`, `docs/improvements.md:891`).
+  Surface landmarks (nipples, navel, crotch, armpit apex, gluteal fold) are vertex indices per known topology in a small table.
+  That is numbers, not geometry, but whether it may ship is the user's call under rule 7. For clone maps the landmarks are a check
+  only.
+- **Regions** come from each body's own skin weights: strongest bone to spec region, one region per finger and toe, left and right
+  breast and glute, with a border band allowed to match either neighbour. Surfaces that aren't outer skin are left out by surface
+  group: eyes, lashes, mouth, teeth, tongue, and the genital and graft areas.
+- **Frames.** Each map records, per vertex, the rotation from its body's smooth vertex frame to the unmorphed G9 base's.
+- **Cache key:** the type's base cage, the reference's content, the clone file's content, and the SHA of `figure/bodymap/*` (its
+  own CMake entry list, as `figure/CMakeLists.txt:14-26` does for the bind cache).
+
+### The garment format (`figure/garment/format.hpp`)
+
+**Per item:**
+- the source rig family and body type;
+- the wardrobe kind (clothing, hair, prop, anatomy) and the fit kind (conforming, footwear, rigid attachment, strand), recorded by
+  the converter (rule 9);
+- the file's own cloth settings, kept apart from the user's overrides of them (`ClothState::native`,
+  `figure_wardrobe.cpp:1375-1376`; overrides in `clothSettings`, `:1157-1206`);
+- the simulation kind (dynamic, addon, static collider, none), freeze, visible and collides in simulation, and whether the settings
+  were authored or defaulted;
+- the conforming collider's smoothing (smoothing and collision iterations, tight);
+- the rest clearance or layer, which also replaces the collider's per-pass recompute (finding 13);
+- the foot pose for heels, as a rotation in the spec joint's rest frame, applied through the target's `orient` (not copied axis by
+  axis: G8F's and G9's feet differ by about 8° about z);
+- the biped slots a Skyrim file names.
+
+**Per cage vertex,** in the item's own vertex order (its morphs, dials and dForce maps index it, `figure_wardrobe.cpp:102-105`,
+`:1157-1206`):
+- **Inside the clearance band:** an address found by projection along the source body's interpolated normals, searched only in the
+  region of the vertex's strongest authored bone, as `BindFilter` limits leggings today (`bind.hpp:24-31`). Its offset is in a
+  smooth frame: the interpolated normal, with a tangent from the region's spec limb axis.
+- **Beyond the band** (a hem between the legs, a cape, coat tails): no surface address. The vertex is carried by the map's space
+  deformation, the clone's displacement field or the fit's graph. That is sampled with geodesic weights limited to its region and
+  its parent region, so a hem between the thighs takes thigh and pelvis, never the other thigh alone. The two blend across the
+  band's last centimetre.
+- **Weights** on spec joints, up to 8 influences, plus the dual-quaternion share (one value or a per-vertex map, from
+  `skin_settings`), or a mark that they are to be transferred. TriAx sources are reduced as `rig.cpp:202-223` does.
+- **The cloth arrays,** one full-length array per setting (`cloth::Surface`).
+
+**Topology:**
+- polygons with quads kept (shear rows come only from quads);
+- strand lines (start and vertex lists) with the per-strand cloth settings (`dforce.hpp:57-68`);
+- rigidity groups by cage vertex;
+- for Skyrim, the drawn-vertex→cage map with its UV seam overrides and normal groups;
+- the authored rest cage, kept for re-conversion and the cache key only. The cloth's rest lengths come from the decoded cage, as
+  they come from the fitted cage today (decision 6).
+
+The drawn mesh, materials and textures are not stored: decode takes them from the source load at each wear.
+
+**Attachments:**
+- A rigid prop hung from a joint keeps its joint (by spec id) and its local transform (finding 5).
+- A graft across topologies hides the target polygons whose centres fall inside its hidden region (through the maps), grown by one
+  ring. Its seam is bound to the target surface by `SurfaceBinding`, not welded; exact seam welding stays within one topology.
+- Strands: roots are addressed, and each strand rides its root.
+
+**Cache key:** the source file's content, the source type's map key, and the SHA of `figure/garment/*`.
+
+### Decode (`figure/garment/decode.*`)
+
+1. Blend the three reference corners' images on the target.
+2. Project the result onto the target within the address's region, by a local search from the nearest image. The triangle and
+   barycentrics it lands on are the `SurfaceBinding` handed on; `bindToSurface` does not run on a decoded item.
+3. Rotate the offset out of the G9 frame through the target map's per-vertex rotation.
+
+Morph following then runs on that binding, as it does today.
+
+### Consumers
+
+| Consumer | Today | With the layer |
+|---|---|---|
+| Wear (`Figure::prepareWear`) | `fitItem`, then `bindToSurface` | `decode`, which hands its own `SurfaceBinding` on |
+| Pose follow (`PoseRig::addFollowers`) | one leader, local turn | through the figure's chain (step 1); layer garments skin to figure bones (step 5) |
+| Morph follow (`morph::Follower`) | projection through the binding | unchanged; own copies only within the generation (0r) |
+| Soft flesh (`WornItem::follows`) | the binding | unchanged |
+| Cloth (`Cloth::prepare`) | `DforceData`, cage skin | the format's cloth section, quads kept |
+| Collider and Tight hiding | per-pass `restClearance` | the format's clearance or layer |
+| Heel pose (`commitWear`) | axis names through `matchBone` | spec rest frames |
+| Retarget (`pose/retarget.cpp`) | `Limbs` from `parseBone` | the spec's chains and rest directions |
+| Generation readers | path regexes (`classifyDaz`, `src/fv_host_figure.cpp:626`, `:682`; props topic, `src/fv_host_props.cpp:392`; app folder readers) | `identify.cpp`'s rule |
+| Fit warning | matched/total bones, skipped for `ownRig` (`figure_wardrobe.cpp:825`) | the converter's recorded rig |
+| glTF export | the item's own skin, four influences | the figure-bone skin from step 5, four influences |
+| Scene file (`src/lib/scene/sceneFile.ts:42`) | worn `rel` | `rel` plus the Fit choice |
+| Ragdoll, VaM, contact, flesh, procedural layers, shape sliders | `parseBone` slots | spec ids |
+| Pose tab groups, mirror | regexes | spec regions and sides |
+
+### Protocol and UI homes
+
+The layer is mostly invisible: an item fits better. Three things show:
+- **The fit note** in the Wardrobe tab says which path fitted the item: "fitted through the common layer", or "fitted the old way:
+  <why>". Today's note is at `fit.cpp:226-233`.
+- **A per-item Fit chooser, Common or Old,** in the worn item's section (`src/components/WornFit.svelte`), saved in the scene file.
+  - It is there for the user to compare by eye while the layer is new.
+  - A missing value reads as Old until step 6 flips the default.
+  - Next free protocol, plumbed as `wardrobe.tight` is: `{prop, item, ...}`, journaled, saved with the item.
+- **Progress.** A Skyrim map being made (*est.* seconds, once per body type) shows as a job ("Mapping CBBE onto Genesis 9"), like a
+  texture cook. A clone map is quick enough to need none (*est.*).
+
+## Steps
+
+Each step ships alone, with a commit and renderer pin, unit tests, and something to look at. Each heading gives the step's
+difficulty, by what can go wrong rather than by time:
+- **Easy:** follows a pattern the code already has.
+- **Moderate:** new code with a clear shape.
+- **Hard:** new numerics, or it changes a path every pose or every wear goes through.
+- **Hardest:** parity with something chaotic, or a change that every format and figure depends on at once.
+
+### 0. Fixes found while mapping. Easy to Hard. No wire change.
+
+Each fix is its own commit. Numbers are the findings' numbers from the 2026-11-08 read. Every one was confirmed by a second reader,
+except 33, which was refuted and isn't listed. Severity is the skeptic's.
+
+**Order:** 0a, 0b, 0c (finding 8), 0d, 0e, 0g1, then 0f-0s by severity; 0h after 0c, 0i after 0a.
+
+**0a. Identification. Easy.** Findings 4, 24, 40 and 43 (one cause, found four times), and inspection M36's second trigger
+(`docs/vertical-inspection-2026-10-30.md:706-713`). Mark M36 done when 0a and 0h are both in.
+- *The bug:* `identifyGeneration` trusts the path before the conform target and the bones (`generation.cpp:104-111`).
+  - G8 pieces inside a G9 product folder are read as G9. Six of the user's items are: Queen's outfit for GF9's Hoodie, Skirt and
+    Skirt open GF8, under both `/Genesis 8/` and `/Base/`.
+  - A bare `8_1` anywhere in a path makes a .nif "Genesis 8.1" (`generation.cpp:51`).
+  - A Skyrim piece skinned only to hands, head or neck isn't recognised as Skyrim at all. The regex needs pelvis, thigh, calf,
+    `Spine ` with a space, upper arm or clavicle (`generation.cpp:75`). Such a piece isn't fitted and doesn't follow the pose.
+- *The fix:* decide in this order:
+  1. the item's conform target, and the figure file its nodes reference;
+  2. conclusive bones: `l_` for G9, any `NPC ` bone for Skyrim, `lHeel` for G3, plain `lThigh`/`lShldr` for G2. Bend/Twist means
+     G3 or G8 and is not conclusive alone;
+  3. the path, last.
+
+  Also:
+  - anchor `8_1` to a folder or name boundary, as the app does (`(^|/)(female |male )?8_1(/|$)` or `genesis ?8_1`), so "Genesis
+    8/Female 8_1" stays G8.1 and "Skirt08_1.nif" doesn't;
+  - the nif loader states Skyrim outright;
+  - `classifyDaz` and the props topic use the same rule.
+- *Gate:* run the identifier over the whole installed library before and after, and list every item whose answer changes. Each
+  change must be one of these findings.
+- *Tests:* a pruned G3 top (Bend/Twist, no feet) under a Genesis 3 path stays G3; both `8_1` paths above.
+- *Severity:* high for 40; medium for 4 and 24; low for 43.
+
+**0b. Base bodies. Easy.** Findings 2, 3 and 16.
+- *The bugs:*
+  - The male hint's regex `male(?!.*female)` matches inside `Genesis8Female.dsf`, so male items are measured against the female
+    base (`bases.cpp:33`). This hits all four generations.
+  - Genesis 2's base reads no skin, because its 80 joints carry only TriAx `local_weights` (`bases.cpp:121`). So its shape
+    correction compares a moved garment with an unmoved body.
+  - A missing base is cached until restart (`bases.cpp:174`).
+- *The fix:*
+  - per file, "male" and not "female";
+  - move rig.cpp's TriAx fallback (`figure/dson/rig.cpp:202-223`) into a shared helper that bases.cpp calls;
+  - clear the base cache beside `Store::clearShared()` when content changes (`src/fv_host.cpp:64-68`).
+- *Severity:* medium, medium, low.
+
+**0c. `sameTopology` is true only for G8 with G8.1. Easy.** Finding 8.
+- *The bug:* G3 and G8 have different vertex counts (17,418 against 16,556 for the females) and no polygon in the same order, yet
+  `sameTopology` treats them as one (`generation.cpp:22-26`). Output is right today only because a size guard catches it. It
+  skips the shared base-to-target search, and 0h would build on the wrong claim.
+- *The fix:* require the same family and equal vertex counts; update `tests/figure/test_wardrobe.cpp:1219`.
+- *Severity:* low.
+
+**0d. Pruned skeletons aim like full ones. Easy.** Finding 0.
+- *The bug:* `rigidPlan` looks for each bone's aim joint only in the item's own skeleton (`transfer.cpp:132-152`).
+  - 30% of 378 sampled G8F items lack one somewhere (dresses without a shin, pants without a foot). Their limbs keep the parent's
+    turn and stretch, while the base is planned from the full skeleton.
+  - A G8F dress on G9 lands its thigh panels about 5 cm off at the knee; pants hem about 4 cm high (reader's figures).
+- *The fix:* take aim joints from the base skeleton when the item lacks them.
+- *Severity:* high.
+
+**0e. Still poses retarget. Easy.** Finding 19.
+- *The bug:* only animated pose presets go through the retarget (`src/fv_host_looks.cpp:176-203`). A G8 still pose on Genesis 9
+  moves only hip, pelvis and head.
+- *The fix:*
+  - retarget whenever the file doesn't name the rig's bones (`namesRigBones`);
+  - keep `applyPosePreset` when it does: it also handles geograft visibility;
+  - hold a clip only when the file is animated;
+  - report skipped controls from `clip.skipped`.
+
+  The first retarget per generation reads the base .dsf on the app thread (`figure/figure.cpp:655`). Time it, and move the read to
+  the loader worker if it takes more than a frame.
+- *Severity:* high.
+
+**0f. Pose tab groups. Easy.** Findings 21 and 41.
+- *The bug:* G9's toes are listed under the arms, and its pectorals, eyes and ears under Other (`pose_rig.cpp:43-74`).
+- *The fix:* group from `parseBone`. Step 2 keeps the test as a regression test.
+- *Severity:* low.
+
+**0g1. The Skyrim skeleton is the whole tree. Moderate.** Finding 23.
+- *The bug:* the item skeleton is only the skinned bones and their ancestors (`nif_wear.cpp:96-156`).
+  - On Helga's dress the right thigh is aimed and stretched onto the figure while the left is only moved, about 4 cm apart at the
+    knee.
+  - The base gets its own, fuller skeleton, so it moves differently from the dress.
+  - `standingHeight` needs the head and both feet, which no Helga piece has. So the height scale stays 1, and a piece with no body
+    stays about 6% oversize on G8F.
+- *The fix:*
+  - keep every node of the file's tree that maps to a joint;
+  - use one skeleton for the garment and its base;
+  - take the standing height from it. When the file has neither head nor feet, use the installed body mod's skeleton
+    (`meshes/actors/character/character assets/skeleton*.nif`), else say so in the note.
+- *Severity:* high.
+
+**0g2. Skyrim skin space and weights. Hard, or folded into step 7's Skyrim converter.** Finding 28, and the skin-space caveat.
+- Keep per-shape binds rather than the first shape's.
+- Bring skin space to one space with NiSkinData's overall transform.
+- When NiSkinData has no weights, take the vertex buffer's own weights rather than the partitions', which count a shared vertex
+  twice.
+- *Severity:* low.
+
+**0h. Grafts across topologies. Easy.** Finding 42, and inspection M36's first trigger.
+- *The bug:* a graft worn on another topology still hides body polygons and welds its seam by its own figure's numbering
+  (`figure_wardrobe.cpp:532-533`, `:965-970`).
+- *The fix:* drop both with a notice unless the graft's figure and the wearer share a topology (0c's rule). Gate the pairs where
+  prepareWear's bind job runs, and the hidden polygons at commit.
+- *Tests:* a G3 graft on G8 hides no polygons by number.
+- *Severity:* medium.
+
+**0i. Smart props across generations. Moderate.** Finding 5. After 0a.
+- *The bug:* a prop hung from a bone isn't aliased (`figure_wardrobe.cpp:749`).
+  - G8 glasses on `head` sit about 9 cm high on G9.
+  - A prop on `lHand` finds no hand and doesn't follow; the notice wrongly says the figure has no lHand.
+- *The fix:*
+  - alias the bone with `matchBone`;
+  - carry the mount from the source base skeleton's joint centre to the target's. A prop has no rig of its own, so the centre comes
+    from the source base;
+  - a prop with no conclusive bone takes its generation from 0a's conform target or path;
+  - when nothing moved, the note says so.
+- *Severity:* medium.
+
+**0j. The Skyrim installer. Easy.** Findings 25 and 29 (code from 2026-11-08).
+
+*Built 2026-11-08, awaiting the user's look:*
+- *A Skyrim archive whose mod name resolves to a folder another product holds takes the name of what it came in: the archive's
+  name with Nexus's numbers off, numbered if that clashes too. The same product again (a reinstall, another version) keeps its
+  folder.*
+- *Names and FOMOD paths are cut from the original string, never at a lowercase copy's offsets.*
+- *Tests: `installs_a_skyrim_mod_in_a_folder_of_its_own` (a third archive of the same inner name),
+  `names_with_letters_that_change_length_when_lowercased`.*
+
+**0k. Worn-item upkeep. Easy.** Findings 11, 17 and 38.
+- **Tight hiding.** Skin hidden under a Tight garment is never re-checked after a dial changes what it covers, which leaves holes
+  (`figure_wardrobe.cpp:1321`).
+  - *Fix:* reset `tightChecked` and the item's `#tight` key when the item's own collision mesh changes by a morph, or a body shape
+    dial changes.
+  - Not on every body change: poses drive correctives, and coverage would re-run after every settled pose.
+- **Rootless parts.** A part with no definition file lists `<drive>:\Morphs` as its own morphs (`figure_wardrobe.cpp:250`).
+  - *Fix:* skip own morphs when `defFile` is empty, and make `listFiles` refuse a rooted path, as `Library::find` does
+    (`figure/dson/store.cpp:305-308`).
+- **Adjustment dials.** The filter turns hidden helpers (`FID_Genesis9`, in 83 items) and G3/G8 copies into dials
+  (`figure_wardrobe.cpp:109-114`).
+  - *Fix:* read `MorphInfo.helper` (`figure/dson/morphs.cpp:159-160`, `:180-181`) and the G3/G8 prefixes.
+- *Severity:* medium, low, medium.
+
+**0l. Cloth upkeep. Easy to Moderate.** Findings 30, 31 and 34.
+- **Rebuilds.** Live rebuilds and re-settles when a mesh outside the simulation changes, such as a hair or lash dial that moves no
+  bones (`cloth.cpp:267`). *Easy.*
+  - *Fix:* ignore changes to meshes outside the job's slots and its `job->hairs` strands. Simulated strand hair still re-settles.
+- **Caches.** The collider and light-copy caches miss at every new pose, so simplification re-runs on the app thread, about 0.2 s a
+  settle (`cloth.cpp:664`). The cache holds only the last job's keys. *Moderate.*
+  - *Fix:* key by topology, flags and the dial generation, not the pose's correctives. A new pose then reuses the copy, and a dial
+    makes a fresh one.
+- **One queue.** On a GPU with one queue, Live skips the out-of-body hold for a proxy job (`cloth.cpp:1133`). *Easy.*
+  - *Fix:* refuse the proxy there.
+
+**0m. Fit and collider costs. Easy.** Findings 13, 14, 15 and 44.
+- None of `fitItem`'s searches use the bind cache (`fit.cpp:69`, `:158`; `transfer.cpp:312`). The base-onto-target search is the
+  same for every item of a generation on a figure: use `cachedBindToSurface`.
+- The collider rebinds each item's rest clearance every pass (`figure/wardrobe/collider.cpp:298`). It also rebuilds the body-rest
+  index once per item, and the "under" index on every push pass. Let `bindToSurface` take a prebuilt `SurfaceIndex`.
+- The collider skins the body and every garment on the render thread at each pass start (`collider.cpp:242`). Parallelise
+  `skinLocal` first; time `prepare()` before the rest.
+- *Severity:* low each. They pay on every scene open and after every pose edit.
+
+**0n. Retarget leftovers. Moderate.** Finding 20.
+- *The bug:* where `fitAxes` runs on a top bone missing a bend axis (G8's ForearmBend), the remainder dropped on the twist-only
+  bone isn't made up below. Target limits aren't respected while solving (`retarget.cpp:497`).
+- *The fix:* rebuild each bone's local from the channels it will actually get before solving its children.
+- *Severity:* low.
+
+**0o. Joint centres during a wear. Moderate.** Finding 10.
+- *The bug:* a dial that moves joint centres while a slow wear prepares leaves the item's joints at the old centres for good
+  (`pose_rig.cpp:161`).
+- *The fix:* record the snapshot's centres in `PreparedWear` and reconcile them at commit.
+- *Severity:* medium.
+
+**0p1. Skyrim biped slots. Easy.** Finding 26.
+- *The bug:* BSDismemberSkinInstance's partitions aren't read (`figure/nif/nif_file.cpp:373`). Bone counting can never class
+  Skyrim footwear (foot 4 against other 4), so `HelgaBoots_1.nif` or `feet_1.nif` would be bent as body.
+- *The fix:* slot 37 without 32 is footwear, read ahead of the name rules.
+- *Severity:* medium.
+
+**0p2. Skyrim hard edges. Hard.** Finding 27.
+- *The bug:* welding by exact position drops the file's hard edges, so gems and plate edges come out as blobs. It also cancels the
+  normals of back-to-back faces.
+- *The fix:* a normal-group layer in the mesh build, kept through every recompute after skinning, morphs and drapes.
+  `NormalWelder` welds across UV splits by design (`figure/mesh/normals.hpp:3-5`), so the UV-seam pattern doesn't carry over.
+- *Gate:* the normal recompute's time on 1TEST unchanged within noise.
+- *Severity:* medium.
+
+**0q. Docs. Easy.** Findings 45 and 46.
+- **`docs/improvements.md`:** add a row for the .nif wear and the mod installer, with what was left out (LE, weight blending, SMP,
+  .bsa, plugins).
+- **`docs/importer-plan.md`:**
+  - `:49` lists the model extensions without .nif;
+  - `:40` should say .nif goes to `wear()` and is parsed in-process.
+- **`docs/physics-plan.md`:**
+  - `:21` still says nothing is built;
+  - `:126` cites `generation.hpp:32-34` and says bones decide; now `:33-36`, path first;
+  - step 16's heading ("### 16. VaM Timeline clips. Moderate. Next free protocol. Any time after 4 and 6.") was merged into
+    step 15's text by commit 40aa511.
+
+**0r. Morph following upkeep. Moderate.** Findings 35, 37 and 39, and the same-generation rule.
+- **Bone-driven correctives.** A vendor corrective whose name the figure lacks is dropped, with its bone-driven formula
+  (`figure_wardrobe.cpp:977`). MUO Sweater on Genesis 9 loses 41 of its 88, mostly twists (`body_cbs_forearm_x80p_r` is the
+  forearm twisted +80°). Its elbow bend, which shares a figure name, already works.
+  - *Fix:* add each such file's formulas to `driver->graph` and register its target as a hidden channel bound to the item mesh.
+- **Scene-file items.** Items a DAZ scene file brings get no binding or follower. They skin with the bones, but no JCM, unset dial
+  or soft flesh reaches them (`figure_wardrobe.cpp:191-196`).
+  - *Fix:* factor the bind and follower block out of `commitWear` (`:912-971`) and call it from `Figure::load`.
+- **Own copies.** Own copies of a morph are used across generations: a G3 item's copies are used on G8, though authored on G3's
+  T-pose (`figure_wardrobe.cpp:936-958`).
+  - *Fix:* use them only within the item's generation (0a's rule).
+- **Projection cost.** Add a reverse index from body vertex to bound item vertices, so a projection costs the target's support,
+  not the item's size (`follow.cpp:108`).
+- *Tests:* MUO Sweater's `body_cbs_forearm_x80p_r` fires on G9 at +80° twist; a scene-file dress follows Body Heavy.
+- *Severity:* medium, medium, medium, low.
+
+**0s. Old-fitter shafts and strands. Easy.** Findings 6 and 7. The old fitter stays for users without the G9 base, and as the A/B,
+so it should be right.
+- **Boot shafts.** Run `shapeCorrection` for eBoot and eBootThigh, blended by (1 − foot weight). The foot weight is already
+  computed at `fit.cpp:194-200`; eShoe stays as it is.
+- **Strand hair.** Give each strand its root's correction through `bindStrands`, in `shapeCorrection` and `collide`. Their
+  Laplacian is a no-op on strands (`transfer.cpp:253`), and their searches are unbounded.
+- *Severity:* medium each.
+
+**Waiting on the user's call:**
+- **Contact dents and clothing (finding 36).** A dent written after an item is worn never reaches it, and one written before stays
+  frozen. Should dents move clothing (re-follow in `replaceCpuTarget`), or should clothes leave it to the collider?
+- **Clip playback (finding 12).** Today, by design (`docs/improvements.md:798`), no collision pass runs while a clip plays, and the
+  paused pose's correction rides along. Three choices:
+  - keep that;
+  - zero the correction while playing, so intersections show;
+  - run passes back to back (a full layered pass a frame, unmeasured).
+
+### 1. Worn items follow every joint of the figure. Hard. No wire change. Depends on 0g1.
+
+Fixes findings 9, 18 and 22, the worst of the read:
+- **Lost twist.** Skyrim, G2 and G9 items on G8/G3 drop the forearm, shoulder and thigh twist. The reader puts it at about 12 cm at
+  the ankle for 20° of thigh twist with the knee at 60°. The item's own twist helpers go to the bend bones and never turn.
+- **Lost spine and neck.** Every Skyrim item drops chestUpper/spine4 and neck2, about 2-3 cm at the shoulders for a 10° bend.
+
+**World-delta following.** A follower's local transform becomes the product of the figure's local transforms, from just below the
+joint its item parent follows down to its own leader: rotation, translation about each pivot, and scale as `apply()` handles it.
+It is recomputed when any bone in that chain changes.
+- No item nodes are added. Proxy joints were weighed and are more invasive: about 17 files read a rig's bones, and
+  `removeFollowers` drops only the rig's own nodes (`pose_rig.cpp:168-184`).
+- Copying a world turn alone isn't enough: a skipped joint that bends moves the next pivot (spine4 moves neck2's).
+
+This fixes the Old path. After step 5, layer garments skin to figure bones and don't use it.
+
+**Tests:**
+- a G9 sleeve on G8 under 45° shoulder twist ends within 1 mm of the body's forearm;
+- a Skyrim bodice under a 10° spine4 bend keeps its neck opening within 1 mm of the body's neck2 pivot;
+- an item joint under a scaled figure joint keeps the figure's scale;
+- G8 items on G9 (correct today) are unchanged.
+
+**Look at:** Helga on Genesis 9 under a walk, the shoulders and sleeves; a G9 or Skyrim glove on Genesis 8 with the forearm
+twisted.
+
+### 2. The skeleton spec. Hard. No wire change. Depends on 0a.
+
+Hard because every pose and wear reads it: one wrong alias silently changes a pose or a fit. So it lands in two parts.
+
+**2a. The table, behind shims.** Lays down `figure/rig/spec.*`, `aliases/*` and `identify.cpp`. Each joint records:
+- **Identity:** an id (today's `parseBone` slot names; ids are keyed, names are aliases, as DSON skins bind by id at
+  `rig.cpp:182`), side and parent.
+- **Aim:** the aim joint (from `nextSlots`) and the fallback joint (from `matchBone`'s chain). Also the rest direction per rig
+  family, and whether the joint may be held as a landmark (step 3).
+- **Region:** the limb region (from `limbOfBone`), split into left and right breast and glute, one per finger and toe; the physics
+  part (from `partSlots`); the Pose-tab group.
+- **Twist placement** per rig family: in the chain for G3/G8/G8.1, side helpers for G9 and Skyrim, none for G2 and VaM.
+
+`parseBone`, `matchBone`, `limbOfBone`, `planLeaders`, `fitCenters` and `groupOf` become thin shims over it.
+
+*Gate:* a golden test runs every installed rig's every bone through the old and new answers and finds them byte-identical.
+
+**Pin the conventions:**
+- **Rotation order:** write the formula, and check one bone with a multi-axis orientation against a DAZ export.
+- **Scale:** along rest-aligned axes (`pose_rig.cpp:619-646`).
+- **Translation:** in the parent frame, not turned by `orient` (`:636`).
+- **Shape formulas:** only `center_point` changes rig geometry, and `end_point` stays at base. The spec mustn't lean on end points.
+
+**2b. Consumers moved one per commit. Easy each.** These move: retarget, ragdoll, VaM, contact, flesh, procedural layers, shape
+sliders, heels, the generation readers (both detectors, `classifyDaz`, the props topic) and the app's mirror and folder readers.
+The heel's foot pose moves to rest frames (test: a G8F heel's foot pose on G9 gives the same world foot pitch within 1°).
+
+**Look at:** nothing should change.
+
+### 3. The body map. Moderate for Genesis types, Hard for Skyrim types. Next free protocol (the job only). Depends on 2a, 0b, 0g1.
+
+**Measure first.** A script that reports, per region, a garment's clearance on the target minus its clearance on its own source
+body. Run it for today's fitter on:
+- the 13 G8/G3 garments of `docs/improvements.md:891`, on Polina 9;
+- Helga on Genesis 9;
+- a G8F dress on Genesis 9.
+
+It prints numbers and saves nothing (rule 7).
+
+**Lays down** `figure/bodymap/` as "The map" above, in two parts:
+- **3a. Clone maps** (Genesis types). *Moderate.*
+- **3b. Fitted maps** (CBBE, 3BA, UNP). *Hard.*
+  - The source body is an installed body mod's `femalebody_1.nif`, with its hands and feet nifs assembled, or the body an outfit
+    carries.
+  - Preset residuals and cut subsets are handled by rule 3.
+
+Maps are cached under their key, with their own folder and budget; `bind_cache.cpp:39` and `:201` share 1 GiB today.
+
+**Tests:**
+- a body mapped onto itself is the identity;
+- two boxes of different proportions map corner to corner;
+- a TriAx-skinned and a pruned-skeleton body still map;
+- a map read back from the cache is the one made;
+- a G8F bust mapped onto G9 stays within the 2.4 cm of `docs/improvements.md:891`.
+
+**Gate**, on G8F→G9 (clone) and CBBE→G9 (fit), with the numbers written into this step:
+- round-trip error source → reference → source at every vertex that isn't a landmark, as median and p95, separately for armpit,
+  crotch, gluteal fold, under-bust, fingers and the rest;
+- the share of the reference's mapped regions the inverse covers;
+- stretch p95 (the larger singular value of each triangle's map);
+- the fold-free share: no inverted triangles.
+
+*Est.* targets: under 5 mm p95 on clone maps, fully fold-free.
+
+**Look at:** nothing yet; step 4 uses it.
+
+### 4. Garments as addresses. Hard. Next free protocol (the Fit chooser). Depends on 3.
+
+**4a. Conforming garments, and the Fit chooser.** *Hard.* Lays down `figure/garment/` as above:
+- `convert`, the format, `decode`, the cache;
+- the fit note and the per-item chooser, default Old;
+- conversion at first wear (decision 4).
+
+*Tests:*
+- a garment converted and decoded onto its own body is unchanged;
+- a sleeve converted on G8F and decoded on G9 keeps its offset from the arm within 1 mm;
+- a bust beyond 6 cm (CBBE onto G9) follows fully;
+- a long skirt decoded onto G9 keeps every hem edge within 1.2× its source length;
+- the `SurfaceBinding` decode hands on puts every crease vertex (armpit, crotch, gluteal fold, under-bust) on the side its
+  address names.
+
+*Gate:* the measuring script with decode: no region worse than Old, and armpit, bust, crotch and knee better.
+
+**4b. Footwear shafts. Moderate.** The foot keeps the rigid box (a heel's rest is posed); the shaft is decoded, blended by foot
+weight.
+
+**4c. Strand roots. Moderate.** Roots decoded, each strand carried with its root.
+
+**4d. Grafts across topologies. Moderate.** As in "Attachments" above. This replaces 0h's notice.
+- *Test:* a G8 graft on G9 hides the polygons under it, not by number.
+
+**4e. Rigid props by spec joint. Moderate.** This replaces 0i's base-skeleton carry.
+
+**Look at:** Helga and a G8F dress on Genesis 9, Common against Old: shoulders, armpits, bust and the knee. This is where the old
+path goes wrong.
+
+### 5. Weights on our skeleton. Hard. No wire change. Depends on 2a and 4a.
+
+Lays down rule 6. Layer garments skin straight to the figure's bones, with the target's dual-quaternion share inside the band.
+They no longer use followers: `rebind()` already covers centre moves (`pose_rig.cpp:786-793`). Step 1's world-delta following
+stays for the Old path and same-generation items.
+
+**Tests:**
+- a sleeve with transferred weights bends with the forearm within 1 mm at the cuff;
+- at a ±60° stride, a split and a deep kneel, every hem vertex's blended 3×3 has a determinant of at least 0.25, and no vertex
+  carries weight on both thighs;
+- a Skyrim bodice's chain transfer leaves spine4 and neck2 weighted.
+
+*Gate:* on the 13 garments plus Helga under the walk clip, the largest vertex gap from step 1's path is within *est.* 3 mm, except
+where the old path was wrong.
+
+**Look at:** a G2 or Skyrim outfit under a deep kneel and arms overhead.
+
+### 6. The layer by default. Easy. No wire change. Depends on 4a-4e and 5.
+
+A missing Fit value now reads as Common where the layer can fit the item. Its own commit, gated on the measuring script: no region
+worse than Old on the 13 garments plus Helga. Rule 8's fallback stays for items the layer can't convert, and for users without the
+G9 base.
+
+**Look at:** saved scenes with cross-generation items, opened before and after.
+
+### 7. Converters. Moderate each. Depends on 6.
+
+- **Skyrim:**
+  - 0g2's skin space and weights, if not done in 0;
+  - the body type detected (CBBE, 3BA's `L Breast01-03`, UNP/BHUNP);
+  - triangles paired back into quads at conversion, so cloth gets its shear (finding 32; the light copy's quad rings need them
+    too);
+  - pin maps from distance to the skin at rest (`figure/physics/cloth/proxy.cpp:62-79` has the rule), since Skyrim ships none;
+  - a shape that can't be read, or isn't drawn (BSDynamicTriShape, effect shaders), skipped with a notice rather than failing the
+    file (`nif_file.cpp:712-725`).
+- **G2's TriAx items, and same-generation items,** through the layer: G8.1 items on G8 at their own base shape.
+- **VaM, then glTF/VRM:** alias tables, with bind rotations baked into `orient` (rule 2). glTF/VRM depend on
+  `docs/importer-plan.md` I0/I1, and VRM's humanoid map is I3.
+
+### 8. Growing the skeleton. One step each, Moderate to Hard.
+
+- **Breast and glute joints.** They replace the physics plan's step 8 (breasts from the pectorals' weights, glutes as landmark
+  patches). They either drive step 5's pectoral soft bones or are driven by them: the user's call (decision 8). Step 2's region
+  split needs no joints.
+- Then better shoulders and twists, and smoother joint bending.
+
+Each is a spec change plus what reads it, measured against the figures it changes. Each bumps the spec's version, which the map and
+garment keys carry.
+
+## Decisions
+
+1. The layer sits between formats; DAZ loading is unchanged (the user, 2026-11-08).
+2. Nothing derived from Genesis or mod bodies ships or is committed; maps and garments live in the user's cache (the user,
+   2026-11-08; "committed" added by the review).
+3. The reference body is Genesis 9's base. *Proposed; the user's call.*
+4. Garments convert at first wear and are cached; converting at install is a later warm-up. *Proposed.*
+5. The old fitter stays until the layer covers footwear, strands, rigid props and grafts (rule 8).
+6. Cloth rest lengths come from the decoded cage, as they come from the fitted cage today. The alternative carries the authored edge
+   lengths onto the decoded cage: slack on a smaller body, tension on a bigger one. *Proposed; the user's call.*
+7. Without Genesis 9's base the layer is off and the old fitter runs. *Proposed; the user's call.*
+8. Breast and glute joints relate to the physics plan's pectoral soft bones (driving or driven). *The user's call, at step 8.*
+9. Converters run in-process, and .nif stays there; `fv_import`, when built, hands its output to the same `convert`.
+   *Proposed; the user's call.*
+10. Surface landmarks per topology (vertex indices only) may ship with the app. *The user's call under rule 7.*
