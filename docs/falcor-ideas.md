@@ -565,7 +565,19 @@ A pane drawn as one polygon reflects what both its faces would, about 7.7% head-
 - **Difficulty:** Moderate — a new lowering bit, and one Fresnel in four places that must agree.
 - **Check:** unit tests: F_plate(1.5, head-on) = 0.0769, R + T = 1 for a clear plate in the furnace. The user looks at 7TEST's car windows and the club's lamp glass at night.
 
-### Shadow rays as inline ray queries inside the RT pipeline — Easy
+### Shadow rays as inline ray queries inside the RT pipeline — Easy — done 2026-11-08
+
+Done; see improvements.md's Done table. Both techniques now trace shadow rays inline (`traceShadowInline`, `shaders/raytracer_interface.h.slang`); `--ptInlineShadow 0` brings back the any-hit path for an A/B. Timed at 1920x1080 with the user's settings, one exe, sessions alternating:
+
+| Scene | Moving frame's path trace | Still frame at 4 samples, Auto SPP off (saved camera; after an orbit) |
+|---|---|---|
+| 1TEST | 2.53 → 2.08 ms (−18%) | 37.6 → 31.8 ms (−16%) |
+| 7TEST | 10.05 → 8.53 ms (−15%) | 184.7 → 161.5 ms; 169.1 → 147.3 ms (−13%) |
+| 10TEST | 3.26 → 2.75 ms (−16%) | 66.7 → 57.5 ms; 62.3 → 54.6 ms (−12 to −14%) |
+
+The still's mean brightness matched to five digits each time. Two traps for the next timing:
+- A still's frame under Auto SPP isn't a fixed amount of work: a first pass read 1TEST's still frame as 22% slower inline. Fix the samples a frame.
+- Now and then a session ran 7-8× slower on everything, at full clock, with either variant. Drop such a session and run it again.
 
 Shadow rays through hair, lashes and cutouts might get cheaper with the alpha test run in raygen instead of in any-hit shaders. They might also get slower; only a timing says.
 
