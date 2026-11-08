@@ -470,6 +470,9 @@ except 33, which was refuted and isn't listed. Severity is the skeptic's.
 - *Severity:* low.
 
 **0h. Grafts across topologies. Easy.** Finding 42, and inspection M36's first trigger.
+
+*Built 2026-11-08 (renderer 3a90940), awaiting a look: by the graft's own `vertex_count` and `poly_count` against the body's, which also tells a female mesh from a male one; a file without them is taken at its word. M36 is marked done. Test `Wardrobe.AGraftForAnotherMeshHidesNothingByNumber`.*
+
 - *The bug:* a graft worn on another topology still hides body polygons and welds its seam by its own figure's numbering
   (`figure_wardrobe.cpp:532-533`, `:965-970`).
 - *The fix:* drop both with a notice unless the graft's figure and the wearer share a topology (0c's rule). Gate the pairs where
@@ -500,6 +503,9 @@ except 33, which was refuted and isn't listed. Severity is the skeptic's.
   `names_with_letters_that_change_length_when_lowercased`.*
 
 **0k. Worn-item upkeep. Easy.** Findings 11, 17 and 38.
+
+*Built 2026-11-08 (renderer 8e98ba0), awaiting a look. Tight hiding re-runs when `MorphSet::dialVersion` moves (dials someone sets, not the driver's correctives or hidden channels) once `MorphSet::landing` is false, rather than on mesh changes. The dial filter is by name (`dson::adjustmentMorph`: FBM/PBM/FHM/PHM copies and FID_ helpers), not `MorphInfo.helper`, which would read every own morph file at a wear. Tests `Listing.ARootedOrClimbingFolderListsNothing`, `MorphNames.AnItemsAdjustmentsAreDialsAndCopiesAreNot`.*
+
 - **Tight hiding.** Skin hidden under a Tight garment is never re-checked after a dial changes what it covers, which leaves holes
   (`figure_wardrobe.cpp:1321`).
   - *Fix:* reset `tightChecked` and the item's `#tight` key when the item's own collision mesh changes by a morph, or a body shape
@@ -546,6 +552,9 @@ except 33, which was refuted and isn't listed. Severity is the skeptic's.
 - *Severity:* medium.
 
 **0p1. Skyrim biped slots. Easy.** Finding 26.
+
+*Built 2026-11-08 (renderer 56ebbdd), awaiting a look: `Shape::bodyParts` from BSDismemberSkinInstance; slot 37 without 32 makes the item footwear (`dson::Item::region`), a boot when it has slot 38 or a calf bone. The name rules also read an underscore as a space, so "Helga_boots_1" is a boot by name too. Test `Nif.APieceOnTheFeetsSlotIsFootwear`.*
+
 - *The bug:* BSDismemberSkinInstance's partitions aren't read (`figure/nif/nif_file.cpp:373`). Bone counting can never class
   Skyrim footwear (foot 4 against other 4), so `HelgaBoots_1.nif` or `feet_1.nif` would be bent as body.
 - *The fix:* slot 37 without 32 is footwear, read ahead of the name rules.
@@ -593,6 +602,9 @@ except 33, which was refuted and isn't listed. Severity is the skeptic's.
 
 **0s. Old-fitter shafts and strands. Easy.** Findings 6 and 7. The old fitter stays for users without the G9 base, and as the A/B,
 so it should be right.
+
+*Boot shafts built 2026-11-08 (renderer 6cea832), awaiting a look: `fadeByFoot` (test `Fit.ABootsShaftTakesTheCorrectionItsFootDoesnt`); no test fits a whole boot yet. Strand hair not built: Moderate rather than Easy, since `shapeCorrection` and `collide` both need a per-strand path.*
+
 - **Boot shafts.** Run `shapeCorrection` for eBoot and eBootThigh, blended by (1 − foot weight). The foot weight is already
   computed at `fit.cpp:194-200`; eShoe stays as it is.
 - **Strand hair.** Give each strand its root's correction through `bindStrands`, in `shapeCorrection` and `collide`. Their

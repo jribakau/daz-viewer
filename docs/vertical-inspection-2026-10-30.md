@@ -703,7 +703,7 @@ Store::clearShared has no caller at all and clearListings is called only from a 
 
 **Result:** An install, an uninstall or a new library root now sends contentChanged, which clears the parsed-file and listing caches; other settings changes don't. The size and mtime check on a shared hit isn't added, so a file changed by hand outside the app still shows its old content.
 
-### M36. Generation logic is loose: a cross-generation geograft punches wrong holes, and a bare '8_1' in a path means Genesis 8.1
+### M36. [Done] Generation logic is loose: a cross-generation geograft punches wrong holes, and a bare '8_1' in a path means Genesis 8.1
 
 - Kind: bug. Status: confirmed. Effort: M. Ids: figure-13
 - Where: native/vk_gltf_renderer/figure/figure_wardrobe.cpp:289-290, :601-606; figure/wardrobe/fit/generation.cpp:50, :99-106
@@ -711,6 +711,8 @@ Store::clearShared has no caller at all and clearListings is called only from a 
 commitWear adds a graft's hidden polygons without checking whether the item was refitted, and those numbers belong to the graft's own base. Trigger one: a Genesis 8 geograft worn on Genesis 9, which hides unrelated body polygons, shown with a note saying the item was 'refitted'; the seam goes wrong as body morphs move vertices. Trigger two: a G9 item named like 'Foo Top 08_1.duf', because the path is trusted before bones and the bare 8_1 matches first, so the garment is bent toward a G8 shape with the note 'Genesis 8.1 outfit on Genesis 9'. Both are visibly wrong with a message that reads as success, on unusual content.
 
 **Fix:** When an item is fitted, drop the graft's hidden polygons and seam pairs and add a note, or refuse the graft. Anchor the bare form to the folder ('female 8_1', 'male 8_1') and let unambiguous bone names decide when path and bones disagree.
+
+*Done 2026-11-08 by [wardrobe-plan.md](wardrobe-plan.md)'s fixes 0a (renderer 4cdcf70: bones only one generation has decide, then the item's preferred base, then the path; '8_1' anchored) and 0h (renderer 3a90940: a graft whose vertex and polygon counts aren't the body's hides nothing and joins no seam, with a note).*
 
 ### M37. [Done] Narrow path conversions fail every figure load or wear when a folder name is outside the system code page
 
