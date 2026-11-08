@@ -17,6 +17,8 @@ saved settings: subdivision 2. RKS Dejla 9 wearing FE Elegant Wave.
 | Genesis 9 body, 805K triangles, step 1 | 37 | 63 | 90 | 20 | 67 | 276 | 212 |
 | Now, at rest | 37 | 63 | 90 | 0 | 0 | 190 | 145 |
 
+Normals and tangents are 4 bytes each since 2026-11-08 (falcor-ideas.md), after this table: 1TEST's geometry 3,648 → 3,328 MB.
+
 **The whole scene** was 3471 MB at step 1: drawn 437, BVH 636, remake 670, working 358, unread 795, images 536, tables 39. It is
 2280 MB at rest now: the same drawn, BVH, remake and images, nothing else. While a pose moves it is 2716 MB: 277 of one chain's
 scratch and ribbon axes, 116 of last frame's positions, 43 of BLAS scratch. Those go after 600, 120 and 600 idle frames.

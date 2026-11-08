@@ -155,7 +155,7 @@ Bigger or less certain, worth knowing. By theme, best first.
 
 - **Solid bottles and glasses refract: honour Iray Uber's Thin Walled** (Moderate): Read Iray Uber's Thin Walled, so the club's 53 and the apartment's 5 solid glass materials refract as closed solids instead of reading as flat cellophane.
 - **Thin-walled glass reflects like a pane: both faces count** (Moderate): Plate Fresnel for thin-walled panes: 7.7% reflection head-on instead of 4%, so the club's lamp glass and 7TEST's car windows read as glass.
-- **Shadow rays as inline ray queries inside the RT pipeline** (Easy): Run shadow rays as inline ray queries inside the RT pipeline: a one-switch timing A/B aimed at fibre shadow rays' measured 4.9 ms of an 18.6 ms moving trace, which may come out slower.
+- **Shadow rays as inline ray queries inside the RT pipeline** (Easy, *done 2026-11-08*, the default): Run shadow rays as inline ray queries inside the RT pipeline: a one-switch timing A/B aimed at fibre shadow rays' measured 4.9 ms of an 18.6 ms moving trace, which may come out slower.
 - **Tinted thin glass deepens at a slant** (Easy): Raise thin glass's tint to the power 1/cos θ_t so tinted panes darken at a slant; only 7TEST's car is affected, about 5% darker at 60°. *Done 2026-11-07.*
 - **Judge a bounce's roughness by the lobe that took it** (Easy): Take a bounce's roughness from the lobe bsdfSampleCore actually chose, not the material's smoothest lobe, so the live tracer's indirect clamp and lobe mixture act on the paths they were meant for. *Done 2026-11-07.*
 - **Filtered texture lookups at the camera hit on moving frames** (Moderate): Filter camera-hit texture lookups on DLSS frames if distant textures crawl; Falcor ships this off, so look for crawl first and try the existing isotropic footprint as a one-line A/B.
@@ -188,14 +188,14 @@ Bigger or less certain, worth knowing. By theme, best first.
 - **The hit signal measures a slanted surface by its narrow side** (Easy): Count first hits by the ray footprint's minor axis (capped 16:1) so slanted floors and tables stop being the first textures lowered in near-budget scenes.
 - **NO_DUPLICATE_ANY_HIT only where any-hit needs it** (Easy): A timing A/B of dropping the no-duplicate-any-hit flag we set on every geometry, then keeping it only on prims whose instances run any-hit, if the static props trace faster.
 - **Compact the BLASes that are refitted too** (Moderate): Measure how far an updatable BVH compacts; if it pays, posed figures and hair hold compacted, refittable BVHs at rest, and a settled mesh wakes by refit, not a 0.45 s build.
-- **Octahedral normals and tangents in the vertex streams** (Moderate): Pack vertex normals and tangents octahedrally (28 to 8 B a vertex) with the existing compressUnitVec: about 84 MB, roughly 4%, off the heaviest measured scene.
+- **Octahedral normals and tangents in the vertex streams** (Moderate, *done 2026-11-08*, 1TEST 320 MB back at no trace cost): Pack vertex normals and tangents octahedrally (28 to 8 B a vertex) with the existing compressUnitVec: about 84 MB, roughly 4%, off the heaviest measured scene.
 - **Tangents in the basis normal maps are baked in** (Hard): Generate tangents with MikkTSpace-style weighting so baked normal maps decode in their own basis; first measure the angle gap on G9's face, since the size on DAZ content is unknown.
 
 **Haze, volumes, displacement and strands**
 
 - **Haze in the air, lit by the scene's own lights** (Moderate): A thin haze lit by every light in the scene, computed by one estimator at the end of each camera path: beams and halos in the club and casino scenes, off by default.
 - **Uneven haze: thicker near the floor, in drifting patches** (Moderate, *done 2026-11-07*, the Light tab's Haze › Height and Patches): A haze density that falls off with height and carries noise, so beams read as volume rather than a grey veil.
-- **Hair memory rung: strand segments in one piece** (Moderate): A memory rung that draws strand segments in one piece instead of two: a quarter to a half of a hair's triangles back, every strand and its centre line kept, at a measured trace cost.
+- **Hair memory rung: strand segments in one piece** (Moderate, *done 2026-11-08*, the first rung): A memory rung that draws strand segments in one piece instead of two: a quarter to a half of a hair's triangles back, every strand and its centre line kept, at a measured trace cost.
 - **The air as its own medium, so haze reaches every bounce** (Hard): A scene-wide air medium kept beside the walk's medium, so haze scatters on every bounce and shows in mirrors and through glass; build it only if the camera-segment haze leaves the still visibly lacking.
 - **Displacement as real geometry** (Hard): Displace refined vertices by the map at the item's subdivision, the way Iray does, and keep Falcor's shell tracer for detail finer than the mesh; near nothing in the test scenes.
 - **VDB smoke and fog volumes** (Hard): Falcor's bricked NanoVDB grids with local majorants, for authored smoke and fog; pays only with VDB assets, and none are in the library or the scenes.
@@ -1273,7 +1273,16 @@ Posed figures and hair at rest could hold a compacted BVH without waiting for me
 - **Difficulty:** Moderate — easy to measure; shipping changes the refit and settle paths.
 - **Check:** the ratio for a live hair and a G9 body in native.log, a number the eye can't see. Validation clean through a refit of the compacted copy. A `tests/test_retained_residency.cpp` case for refit after compaction.
 
-### Octahedral normals and tangents in the vertex streams — Moderate
+### Octahedral normals and tangents in the vertex streams — Moderate — done 2026-11-08
+
+Done; see improvements.md's Done table. The packing is our own header, `shaders/unit_vector_pack.h.slang`, not `compressUnitVec`, which has no room for a tangent's handedness. A normal is octahedral at 16 bits a side, and a tangent at 16 and 15 with its handedness in the top bit. A reserved code stands for no direction. Every stream that holds them is packed: the meshes' own, the drawers' outputs, the morph's intermediates, a refined mesh's drawn normals (packed as they are gathered) and its tangents, and a ribbon's frames. Positions, morph deltas and a refine's working normals stay in floats. Both changes went in at once, not tangents first. The bit-exact references held: the oracle packs each value at the pass that packs it, so it compares like with like.
+
+Measured 2026-11-08 on 1TEST at 1920x1080 with the user's settings, against the float streams' sessions of the same morning and script:
+- Geometry: 3,648 → 3,328 MB (−320 MB, −9%), mostly the three hairs' normals.
+- Moving trace: 2.15 ms, against 2.17.
+- A still's frame at a fixed 4 samples: 32.4 and 32.0 ms, against 31.9-32.6 and 31.6-32.1.
+
+The first session after the shader change read 7-11% slower, as the driver was still building the new pipeline. Time a shader change on a second, warm session.
 
 About 84 MB less on the heaviest measured scene, roughly 4% of it at rest, and fewer bytes read per hit.
 
