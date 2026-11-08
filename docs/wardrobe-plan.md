@@ -569,12 +569,12 @@ so it should be right.
   Laplacian is a no-op on strands (`transfer.cpp:253`), and their searches are unbounded.
 - *Severity:* medium each.
 
-**Waiting on the user's call:**
+**Future improvements, not in this plan (the user, 2026-11-08: flag them and skip them for now):**
 - **Contact dents and clothing (finding 36).** A dent written after an item is worn never reaches it, and one written before stays
-  frozen. Should dents move clothing (re-follow in `replaceCpuTarget`), or should clothes leave it to the collider?
+  frozen. The choice when it is taken up: dents move clothing (re-follow in `replaceCpuTarget`), or clothes leave it to the
+  collider. Until then nothing changes.
 - **Clip playback (finding 12).** Today, by design (`docs/improvements.md:798`), no collision pass runs while a clip plays, and the
-  paused pose's correction rides along. Three choices:
-  - keep that;
+  paused pose's correction rides along. That stays: the pass stays off during playback. The choices when it is taken up:
   - zero the correction while playing, so intersections show;
   - run passes back to back (a full layered pass a frame, unmeasured).
 
@@ -753,12 +753,12 @@ garment keys carry.
 1. The layer sits between formats; DAZ loading is unchanged (the user, 2026-11-08).
 2. Nothing derived from Genesis or mod bodies ships or is committed; maps and garments live in the user's cache (the user,
    2026-11-08; "committed" added by the review).
-3. The reference body is Genesis 9's base. *Proposed; the user's call.*
+3. The reference body is Genesis 9's base (the user, 2026-11-08).
 4. Garments convert at first wear and are cached; converting at install is a later warm-up. *Proposed.*
 5. The old fitter stays until the layer covers footwear, strands, rigid props and grafts (rule 8).
 6. Cloth rest lengths come from the decoded cage, as they come from the fitted cage today. The alternative carries the authored edge
-   lengths onto the decoded cage: slack on a smaller body, tension on a bigger one. *Proposed; the user's call.*
-7. Without Genesis 9's base the layer is off and the old fitter runs. *Proposed; the user's call.*
+   lengths onto the decoded cage: slack on a smaller body, tension on a bigger one (not taken). The user, 2026-11-08.
+7. Without Genesis 9's base the layer is off and the old fitter runs (the user, 2026-11-08).
 8. Breast and glute joints relate to the physics plan's pectoral soft bones (driving or driven). *The user's call, at step 8.*
 9. Converters run in-process, and .nif stays there; `fv_import`, when built, hands its output to the same `convert`.
    *Proposed; the user's call.*
