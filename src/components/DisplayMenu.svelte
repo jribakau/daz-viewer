@@ -10,6 +10,7 @@
   import { EXPOSURE_BANDS, EXPOSURE_CLIPPED, EXPOSURE_CRUSHED } from '../lib/native/exposureView'
   import { wipe } from '../lib/native/wipe.svelte'
   import { readout } from '../lib/native/pixelReadout.svelte'
+  import { native } from '../lib/state/native.svelte'
 
   const V = $derived(app.settings.view)
 
@@ -38,10 +39,27 @@
       label: 'Facing',
       title: 'In magenta, where a surface\'s shading normal (with its normal and detail maps) turns away from you though the surface faces you: dark specks and odd highlights come from there',
     },
+    {
+      id: 'time',
+      label: 'Time',
+      title: 'How long each pixel took the GPU against the frame\'s average, from an eighth (violet) to eight times (yellow), and below, what took most of the frame: where to look first when a scene is slow. Each pixel is timed by the clock, so a cheap one that ran beside dear ones reads dearer, in blocks',
+    },
   ]
   const current = $derived([...DISPLAY, ...CHECKS].find((d) => d.id === V.display) ?? DISPLAY[0])
   // The Density view's scale, as the renderer's (debug_colors.h.slang): viridis over 0.5 mm to 50 cm, log
   const DENSITY_STOPS = ['½ mm', '5 mm', '5 cm', '50 cm']
+  // The Time view's scale, as the renderer's (pixel_time.h.slang): viridis over an eighth to eight times
+  // the frame's average pixel, log; and its `time` topic, what took the frame's time, the dearest first
+  const TIME_STOPS = ['⅛×', '½×', '2×', '8×']
+  type TimePart = { what: 'sky' | 'ground' | 'water' | 'mesh' | 'rest'; prop?: string; node?: number; name?: string; share: number; cost: number }
+  const timeParts = $derived((native.topics.get('time') as { parts?: TimePart[] } | null | undefined)?.parts ?? [])
+  function timeLabel(p: TimePart): string {
+    if (p.what === 'sky') return 'Background'
+    if (p.what === 'ground') return 'Ground'
+    if (p.what === 'water') return 'Water'
+    if (p.what === 'rest') return 'Everything else'
+    return p.name || native.prop(p.prop)?.name || 'A mesh'
+  }
 </script>
 
 <Dropdown label="Display" variant="ghost" title="How the viewport draws the scene, and what it shows over it">
@@ -63,6 +81,22 @@
     </div>
   {:else if V.display === 'facing'}
     <div class="note"><i></i>the shading normal turns away from you</div>
+  {:else if V.display === 'time'}
+    <div class="ramp" aria-label="GPU time a pixel, against the frame's average: violet less, yellow more">
+      <i></i>
+      <div>{#each TIME_STOPS as s (s)}<span>{s}</span>{/each}</div>
+    </div>
+    {#if timeParts.length}
+      <div class="times" role="list" aria-label="What took the frame's time">
+        {#each timeParts as p, i (i)}
+          <div role="listitem" title={p.prop ? (native.prop(p.prop)?.name ?? '') : ''}>
+            <span class="what">{timeLabel(p)}</span>
+            <span>{Math.round(p.share * 100)}%</span>
+            <span class="cost" title="Its pixels' time against the frame's average pixel">{p.cost.toFixed(1)}×</span>
+          </div>
+        {/each}
+      </div>
+    {/if}
   {/if}
   {#if V.display === 'exposure'}
     <div class="legend" role="list" aria-label="Exposure bands, in stops from middle grey">
@@ -145,6 +179,29 @@
     display: flex;
     justify-content: space-between;
     margin-top: 2px;
+  }
+
+  .times {
+    margin-bottom: 6px;
+    font-size: 11px;
+  }
+
+  .times div {
+    display: flex;
+    gap: 8px;
+  }
+
+  .times .what {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .times .cost {
+    width: 3.5em;
+    text-align: right;
+    color: var(--muted);
   }
 
   .note {

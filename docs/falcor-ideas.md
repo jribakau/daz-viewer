@@ -108,7 +108,7 @@ Cheap, low risk, clear payoff. By theme, best first.
 - **Pixel readout: what is at this pixel, and how bright** (Moderate): A readout of a pixel's evaluated material and its radiance in cd/m²: first a texel readback beside the existing pick, then a one-thread flag mode next to the camera-medium probe. *Done 2026-11-07.*
 - **Driver ray-tracing validation behind FV_RTV** (Easy): Turn on VK_NV_ray_tracing_validation under an FV_RTV switch, so misuse of acceleration structures is logged and kept in the crash trail before the device is lost.
 - **Count and locate the samples the NaN guard throws away** (Easy): Count and locate the non-finite samples the guard sets to zero, and check the DLSS guide writes that have no guard, through one shared debug buffer.
-- **Per-pixel GPU time from the shader clock** (Easy): A heat map of each pixel's thread time from VK_KHR_shader_clock, in its own debug variant, that shows in one run where a frame's cost lands.
+- **Per-pixel GPU time from the shader clock** (Easy, *done 2026-11-08*, Display › Time): A heat map of each pixel's thread time from VK_KHR_shader_clock, in its own debug variant, that shows in one run where a frame's cost lands.
 - **Per-pixel path statistics: where a frame's rays and steps go** (Easy): Counts of rays by kind, path vertices, fibre events and walk steps, per pixel and per frame, in a debug variant, so one counted frame replaces a run per toggle.
 
 **Testing and measurement**
@@ -880,7 +880,13 @@ A NaN or infinite sample is set to black today without a trace, and its pixel da
 - **Difficulty:** Easy — a few lines on a branch that exists, and a readback the renderer already does.
 - **Check:** unit test of the readback and decode. Offer a render test that forces a NaN (say a zero-length vertex normal, which `shaders/skinning.comp.slang` guards for skinned meshes, if the loader lets it through): above 0 at the right pixel, 0 on normal scenes.
 
-### Per-pixel GPU time from the shader clock — Easy
+### Per-pixel GPU time from the shader clock — Easy — done 2026-11-08
+
+Done (renderer f3306e0, protocol 53); see improvements.md's Done table. Display › Time paints each pixel's GPU time against the frame's average, and lists what took the frame's time.
+- **As planned:** the optional extension, the device clock read at the top of `processPixel` and before the result, viridis on a log scale, a `VariantKey` bit of its own (`USE_PIXEL_TIME`).
+- **Beyond the plan:** the sum per first hit is by instance, not material, so the host names it by prop and node (the `time` topic). An accumulation keeps the mean of its frames' times in the convergence image, with the adaptive stop off.
+- **Seen on the first run** (Mirel.glb, headless, 512²): the sky took 34-39% of the frame at 0.4-0.45 times the average pixel; the hair cost 7.5-9.8 times it, the body 3.8-4.6. The sky shows blocks: wall time counts the SM's other warps too.
+- **Left out:** the Check below (10TEST with the hair hidden) is not run yet.
 
 A debug build that records how long each pixel's thread ran and shows it as a heat map. One frame says which surfaces cost most, where today that takes a run per feature switched off.
 

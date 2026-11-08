@@ -298,13 +298,14 @@ export const defaultRaster: RasterOptions = {
   shoulder: 0.5,
 }
 
-export type DisplayMode = 'shaded' | 'clay' | 'wireframe' | 'normals' | 'exposure' | 'material' | 'object' | 'density' | 'facing'
+export type DisplayMode = 'shaded' | 'clay' | 'wireframe' | 'normals' | 'exposure' | 'material' | 'object' | 'density' | 'facing' | 'time'
 
 export type ViewName = 'front' | 'back' | 'left' | 'right' | 'top' | 'bottom' | 'threeQuarter'
 
 export interface ViewOptions {
   /** How the view draws surfaces: shaded, or as clay, wire or normals, or the shaded image's exposure in false colour;
-   * or a check: a colour for each material or each part of a prop, the mesh's triangle size, or where a bump turns away. */
+   * or a check: a colour for each material or each part of a prop, the mesh's triangle size, where a bump turns away,
+   * or how long each pixel took the GPU. */
   display: DisplayMode
   grid: boolean
   /** Axis gizmo in the viewport corner (UI only). */
