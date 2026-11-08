@@ -187,7 +187,7 @@ Bigger or less certain, worth knowing. By theme, best first.
 - **Identical props share one mesh and BLAS** (Moderate): Props repeated across a scene file build and trace once: the night club's 117 extra copies are two thirds of its prop geometry, about 170 MB of GPU memory.
 - **The hit signal measures a slanted surface by its narrow side** (Easy): Count first hits by the ray footprint's minor axis (capped 16:1) so slanted floors and tables stop being the first textures lowered in near-budget scenes.
 - **NO_DUPLICATE_ANY_HIT only where any-hit needs it** (Easy): A timing A/B of dropping the no-duplicate-any-hit flag we set on every geometry, then keeping it only on prims whose instances run any-hit, if the static props trace faster. *Measured and rejected 2026-11-08: dropped everywhere, 7TEST and heavyScene traced no faster, the moving view 1-2% slower.*
-- **Compact the BLASes that are refitted too** (Moderate): Measure how far an updatable BVH compacts; if it pays, posed figures and hair hold compacted, refittable BVHs at rest, and a settled mesh wakes by refit, not a 0.45 s build.
+- **Compact the BLASes that are refitted too** (Moderate, *measured 2026-11-08*: an updatable BLAS compacts to 85-89%, 150 MB on 1TEST; not built): Measure how far an updatable BVH compacts; if it pays, posed figures and hair hold compacted, refittable BVHs at rest, and a settled mesh wakes by refit, not a 0.45 s build.
 - **Octahedral normals and tangents in the vertex streams** (Moderate, *done 2026-11-08*, 1TEST 320 MB back at no trace cost): Pack vertex normals and tangents octahedrally (28 to 8 B a vertex) with the existing compressUnitVec: about 84 MB, roughly 4%, off the heaviest measured scene.
 - **Tangents in the basis normal maps are baked in** (Hard): Generate tangents with MikkTSpace-style weighting so baked normal maps decode in their own basis; first measure the angle gap on G9's face, since the size on DAZ content is unknown.
 
@@ -1309,7 +1309,18 @@ Rays through static environment props might get faster if the BVH builder is fre
 - **Difficulty:** Easy — a switch to measure; shipping the per-prim rule is a small Moderate.
 - **Check:** path-trace GPU time on 7TEST and heavyScene, flag on and off, best of rounds on an idle GPU. The eye can't judge a timing. Ask first if it needs the harness.
 
-### Compact the BLASes that are refitted too — Moderate
+### Compact the BLASes that are refitted too — Moderate — measured 2026-11-08, not built
+
+Measured with a temporary switch, since taken out: every updatable build (posed figures, hair) also asked for its compacted size, and none was compacted. Asking for compaction doesn't enlarge the build. At 1920x1080:
+
+| Scene | Updatable BLASes | Built | Compacted |
+|---|---|---|---|
+| nativeTest | 24 | 133 MB | 116 MB (87%), 17 MB back |
+| 1TEST | 80 | 1,083 MB | 933 MB (86%), 150 MB back |
+
+The hairs compact least: 1TEST's 5.1M-triangle hair went from 307 to 260 MB (85%). Bodies and garments come to 88-89%. That is about 60 B a triangle down to 54. 1TEST came in at its hair's one-piece step, as the app was running beside it, so at full detail its saving would be nearer 200 MB.
+
+So it is a seventh, not the quarter the plan guessed, always on, for a compaction copy after every rebuild and refits of compacted copies. Settling, under pressure, already halves a quiet mesh's BVH. Not built, pending the user's call.
 
 Posed figures and hair at rest could hold a compacted BVH without waiting for memory pressure, and a settled mesh could wake by a refit instead of a build.
 
