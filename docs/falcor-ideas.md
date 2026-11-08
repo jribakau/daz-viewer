@@ -183,7 +183,7 @@ Bigger or less certain, worth knowing. By theme, best first.
 
 **Scene, memory and load**
 
-- **Fast-build rebuilds while a mesh is reshaped** (Easy): Build outgrown BLASes of meshes being reshaped for build speed, to shorten the 0.45 s rebuild a big strand hair takes mid-drape.
+- **Fast-build rebuilds while a mesh is reshaped** (Easy): Build outgrown BLASes of meshes being reshaped for build speed, to shorten the 0.45 s rebuild a big strand hair takes mid-drape. *Measured and rejected 2026-11-08: the rebuild is 16 ms, not 0.45 s, and a fast build saves 0.5-0.9 ms of it.*
 - **Identical props share one mesh and BLAS** (Moderate): Props repeated across a scene file build and trace once: the night club's 117 extra copies are two thirds of its prop geometry, about 170 MB of GPU memory.
 - **The hit signal measures a slanted surface by its narrow side** (Easy): Count first hits by the ray footprint's minor axis (capped 16:1) so slanted floors and tables stop being the first textures lowered in near-budget scenes.
 - **NO_DUPLICATE_ANY_HIT only where any-hit needs it** (Easy): A timing A/B of dropping the no-duplicate-any-hit flag we set on every geometry, then keeping it only on prims whose instances run any-hit, if the static props trace faster.
@@ -1197,7 +1197,21 @@ A map that holds one value everywhere gives back its whole size with nothing vis
 - **Difficulty:** Easy — a byte compare at load, no shader change.
 - **Check:** unit tests: a constant KTX shrinks, a 4-texel checker stays whole. The `[memory]` line's images MB on a scene that uses one. By eye: no change.
 
-### Fast-build rebuilds while a mesh is reshaped — Easy
+### Fast-build rebuilds while a mesh is reshaped — Easy — measured and rejected 2026-11-08
+
+Built and measured, then taken out at the result: see improvements.md's Checked and rejected table. The build was as planned, plus a rest step:
+- `eAccelPreferFastBuild` for a rebuild in `refit` while a mesh moves (`blasFastRebuild`);
+- once nothing had moved the prim for `settleQuietFrames`, one more build for tracing, kept from restarting a still.
+
+Measured on 7TEST at 1920x1080 with the user's settings: the head of the figure wearing FE Elegant Wave (25 M drawn vertices) turned, the moving view, with every refit made a rebuild (`blasRefitsBeforeRebuild 1`). One session, two probes:
+
+| | Retained sync (GPU) | Path trace |
+|---|---|---|
+| Refits only | 7.9 ms | 9.24 ms |
+| Rebuilds for tracing | 24.2 and 24.8 ms | 9.28 and 9.26 ms |
+| Rebuilds for speed | 23.6 and 23.9 ms | 9.19 and 9.99 ms |
+
+So the figure's whole rebuild is about 16 ms of GPU time, not the 0.45 s the plan read from a comment (now corrected). A fast build saves 0.5-0.9 ms of it, on a frame that comes only when the hair has moved far from its built shape. Its trace cost didn't show clearly either way.
 
 The rebuild a big strand hair takes once it moves far from its built shape, about 0.45 s, could get shorter, so a drape or a falling hair hitches less.
 
