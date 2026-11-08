@@ -151,19 +151,27 @@ direction table read at run time (renderer 844ebc2). With both fixed a still fra
 - **Where a frame goes by what it shows** (*measured 2026-11-08* with Display › Time, 1TEST at
   1920×1080, the user's render settings; the still at a fixed 4 samples a frame, no Auto SPP or
   adaptive stop). Shares of the frame's GPU time by what each pixel's camera ray met, and the cost of
-  those pixels against the frame's average sample:
+  those pixels against the frame's average sample, each mesh its own line (by prop and node):
 
   | View | Frame | Largest shares |
   |---|---|---|
-  | Camera 3's pose, still | 286 ms (72 a sample) | the room 32% (0.8×), the face figure's skin 31% (2.8×), its hair 13% (1.07×), the curtains 6% |
-  | Camera 3's pose, orbiting | 14.1 ms trace | the hair 23% (0.97×), the room 22%, the face figure's other item 17% (1.67×), its skin 15% (0.79×, the thin preview), a bodysuit 5% |
-  | Saved view, still | 269 ms | the room 23%, a tufted sofa 20% (2.7×), curtains 9%, the figure 5%; 40% in smaller lines |
-  | Saved view, orbiting | 4.3 ms trace | the room 59%, the sofa 9% (1.5×) |
+  | Camera 3's pose, still | 286 ms (72 a sample) | the room 31% (0.78×), the face figure's skin 26% (1.51×), its hair 13% (1.05×), the other figure's skin 8% (1.43×), the curtains 6% (0.95×) |
+  | Camera 3's pose, orbiting | 14.1 ms trace | the hair 22% (0.99×), the room 22% (0.89×), a figure's skin 9% (0.24×, the thin preview), another hair 7% (0.65×), another skin 6% (0.41×), a bodysuit 5% (0.81×) |
+  | Saved view, still | 269 ms | the room 23% (0.87×), curtains 9% (1.13×), three tufted sofas 7%, 6% and 6% (0.95×, 0.83×, 0.88×); 40% in smaller lines (1.04×) |
+  | Saved view, orbiting | 4.3 ms trace | the room 58% (0.96×), curtains 6% (0.14×), the sofas 2-3% each (0.2-0.45×) |
 
-  So the still's hot spot is the skin's walk, not the hair; the moving frame's hair is about a
-  quarter of it at average cost. The time is wall time charged to the first hit, so shadow rays
-  through hair onto skin count as skin. The item named "geometry" then is named by its owner since
-  (renderer a1bb87b).
+  No hot spot: nothing on either view costs more than about 1.5 times the average sample. The still's
+  skin is the dearest, because it traces more rays, not dearer ones. By the Time view's counts
+  (`--pixelTimeCount`, renderer b4de82b), a skin sample traces 13.7 rays against the frame's 8.8:
+  7.5 walk steps, 2.7 shadow rays, and the rest bounces. Walk guiding off added 4.6 steps and 11% of
+  the skin's time, so a step costs about a third of an average ray. The walks are then about 8% of
+  the still, in line with "measured skin against thin: about 10%" above. Skipping the reorder on walk
+  steps is the one ray type the table above didn't try, but every other skip lost there. The time is
+  wall time charged to the first hit, so shadow rays through hair onto skin count as skin.
+
+  The first reading of this table (11-08) had the skin at 2.8× and a sofa at 2.7×. Those were the
+  script's numbers, not the renderer's: it keyed lines by name, and two figures' bodies (then both
+  "Genesis9") and three sofas share a name, so it added their costs.
 - **Aerial perspective sun shadow ray.** *Done* (renderer 858e991). It was one `TraceShadow` per
   camera path whenever the sun's share was nonzero; now it is a roulette on what the ray can add
   (`contributionTraceChance`). The ray is traced always once the air's sun term is
