@@ -12,8 +12,9 @@ describe('slider gestures', () => {
     expect(withGesture('physics.set', { strength: 0.5 }).gesture).toEqual(first)
     // the Shape tab's Bounce
     expect(withGesture('physics.secondary', { bounce: 0.5 }).gesture).toEqual(first)
-    // and its soft flesh's
+    // and its soft flesh's, and the rain's
     expect(withGesture('physics.soft', { softness: { chest: 0.5 } }).gesture).toEqual(first)
+    expect(withGesture('figure.rain', { amount: 0.8 }).gesture).toEqual(first)
     let frame: (() => void) | null = null
     released((run) => (frame = run))
     // the value batched for the next frame still goes with it

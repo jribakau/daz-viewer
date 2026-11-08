@@ -24,7 +24,7 @@ import { withGesture } from '../native/gesture'
 import { gizmoView, type ImageLook } from '../options'
 
 /** The topics of what a body wears and what moves by itself: of the body the panels are for, not the figure. */
-const BODY_TOPICS: readonly string[] = ['wardrobe/', 'dforce/', 'contact/', 'physics/', 'secondary/', 'soft/']
+const BODY_TOPICS: readonly string[] = ['wardrobe/', 'dforce/', 'contact/', 'rain/', 'physics/', 'secondary/', 'soft/']
 
 interface NativeStatus {
   exe: string | null
@@ -283,7 +283,7 @@ class NativeClient {
   }
 
   /** A topic of a prop ("pose/p:3"): of `id`, else of the body (what it wears and what moves by itself) or the figure the panels are for. */
-  propTopic<T>(prefix: 'pose/' | 'morphs/' | 'wardrobe/' | 'dforce/' | 'contact/' | 'physics/' | 'secondary/' | 'soft/' | 'materials/' | 'nodes/', id?: string | null): T | null {
+  propTopic<T>(prefix: 'pose/' | 'morphs/' | 'wardrobe/' | 'dforce/' | 'contact/' | 'rain/' | 'physics/' | 'secondary/' | 'soft/' | 'materials/' | 'nodes/', id?: string | null): T | null {
     const of = id === undefined ? (BODY_TOPICS.includes(prefix) ? this.body : this.figure) : id
     return of ? ((this.topics.get(prefix + of) as T | undefined) ?? null) : null
   }

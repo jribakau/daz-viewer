@@ -63,6 +63,8 @@ export interface SceneFigure {
   collision?: boolean
   /** The body's contact dents (renderer protocol 20); absent, as in a file from before them, opens with them off. */
   contact?: SceneContact
+  /** Rain on the skin (renderer protocol 51); absent, as in a file from before it, the skin is dry. */
+  rain?: SceneRain
   /** Physics mode (renderer protocol 21); absent, as in a file from before it, opens in Skeletal mode. */
   physics?: ScenePhysics
   /** The chest's soft bones (renderer protocol 24); absent, they're off. */
@@ -86,6 +88,15 @@ export interface SceneContact {
   softness: number
   bulge: number
   reach: number
+}
+
+/** Rain on the skin: how hard (`amount`, 0.05 to 1), how long it rained (`time`, s), how long since it stopped (`dried`, s), and the `seed` its drops land by; the same give the same drops. */
+export interface SceneRain {
+  on: boolean
+  amount?: number
+  time?: number
+  dried?: number
+  seed?: number
 }
 
 /** Physics mode: the figure is a ragdoll whose motors hold its pose with `strength` (0 limp, 1 rigid), or a body group's own (`parts`, protocol 23); `physical` is where its parts were, by channel ("lShldrBend/rotation/z"). */
@@ -238,6 +249,12 @@ export function parseScene(text: string): SceneFile {
       else {
         for (const key of ['softness', 'bulge', 'reach'] as const) if (typeof f.contact[key] !== 'number' || !Number.isFinite(f.contact[key])) delete (f.contact as Partial<SceneContact>)[key]
         if (typeof f.contact.self !== 'boolean') delete f.contact.self
+      }
+      // rain: the same; a seed is a whole number
+      if (!isObj(f.rain) || typeof f.rain.on !== 'boolean') delete f.rain
+      else {
+        for (const key of ['amount', 'time', 'dried'] as const) if (typeof f.rain[key] !== 'number' || !Number.isFinite(f.rain[key])) delete (f.rain as Partial<SceneRain>)[key]
+        if (!Number.isInteger(f.rain.seed) || (f.rain.seed as number) < 0) delete f.rain.seed
       }
       // physics: the same; where the parts were keeps only numbers
       if (!isObj(f.physics) || typeof f.physics.on !== 'boolean') delete f.physics

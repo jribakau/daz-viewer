@@ -574,6 +574,7 @@ ragdoll bone, such as a G8 collar.
 | Cloth | `ClothModel::build` ported: particles, Distance ×4 kinds, Attach tethers, the body `TriangleSet` | Settle: `StillPass`; Live: scene step | Settle: `dforce:<mesh>`; Live: displacement, baked on sleep |
 | Strand hair | strand particles, leader Distance rows root to tip, the world's colliders and its `Sdf` | `StillPass` | as today |
 | VaM clips | Pins and drives keyed over time | scene step | the physical layer |
+| Rain (step 17) | none of the core's: drops on the posed cage, walked across its edges | `StillPass` on the pool | the skin's materials' water, not the mesh |
 
 **Contact and Physics are built only for Genesis figures** (`identifyGeneration` on the main rig's bones). A rigged DAZ prop keeps
 today's `Dforce` and `Collider`, gets no dent and no ragdoll, and is a collider from step 3.
@@ -2267,6 +2268,28 @@ below in these ways:*
   - Left out: FloatParams, triggers and audio; other atoms; clip sequencing and transitions; the second character and placing two;
     VaM's looks, plugins and dependencies; Comply, ParentLink and PhysicsLink states (Comply plays as On); the toes; VaM's joint-drive
     targets; the clip in the scene file.
+
+### 17. Rain on the skin. Moderate. Protocol 51. Built 2026-11-08, awaiting a look.
+
+Asked for after DripSim, a Skyrim mod: rain lands on the skin, the drops merge into beads, the heavy ones run down the way gravity
+pulls in the pose, and the skin dries once it stops. Physics tab › Rain (Amount, Rained for, Dried for, New drops).
+
+- **What runs:** `figure/physics/rain/rain_sim.*`, a pure function of the posed cage, which way is down, the settings and a seed.
+  Drops land by rays from a disc across the rain around the body, tilted by gusts up to 35°, so the front and back get some;
+  a bead is a cap at 70° whose volume gives its size; it runs once its contact radius² times the slope's sine passes (1.6 mm)² (a
+  wet track pins at 0.6 of that, so later runs follow earlier ones); a run follows the smooth normals' slope, wanders by a noise,
+  goes along a crease where both sides fall to it, leaves a film, a small bead every 4-12 mm of dry skin, and swallows what it
+  meets; what hangs face down falls off once heavy; after the rain, beads dry by 0.022 mm of radius a second, tracks in 25 s.
+  Every number is set by eye.
+- **When:** `Rain` (`rain.*`) replays it from a dry skin on the pool once the pose, shape, placement or settings stop for
+  250 ms, so a still converges and a scene file opens with the same drops. While a clip plays no pass runs: the drops ride the
+  skin (they lie in its UVs) and run again for the pose it stops at.
+- **Drawn as:** FV water (the renderer's `docs/developer.md`): per material, domes in UV and a damp, a clear coat over the skin.
+- **Measured** on Genesis 9 at rest, amount 0.6 for 30 s: 1,599 drops landed, 2,467 beads and 2,791 stretches of track from 77
+  runs; the pass about 32 ms on the pool; the table 5,258 domes, 1.1 MB, at most 12 in a cell, packed in 0.9 ms.
+- **Left out:** runs during a clip (a step per frame instead of the replay); clothes, hair and a roof keeping rain off the skin
+  (only the body shields itself); water on clothes and hair, and drops from hair onto the skin; a dome bending what is under it
+  (it only reflects); wind from one side.
 
 ## dForce migration and retirement
 

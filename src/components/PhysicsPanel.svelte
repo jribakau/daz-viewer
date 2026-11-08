@@ -2,9 +2,9 @@
   // The Physics tab: what moves by itself on the figure in use, in one place. Physics mode (a
   // ragdoll whose muscles hold the pose the Pose tab sets; a drag pulls a part, a pin holds one),
   // its cloth (dForce: drapes settled over the pose, with Live and Light cloth marked experimental),
-  // and its own body (soft flesh, the chest's bounce, contact). Each section is the renderer's topic
-  // for the figure with its switch on the heading; everything goes as commands, so undo and scene
-  // files follow.
+  // its own body (soft flesh, the chest's bounce, contact), and rain on its skin. Each section is the
+  // renderer's topic for the figure with its switch on the heading; everything goes as commands, so undo
+  // and scene files follow.
   import { native } from '../lib/state/native.svelte'
   import { app } from '../lib/state/app.svelte'
   import { poseUi } from '../lib/state/poseUi.svelte'
@@ -134,7 +134,27 @@
   const contactBatch = frameBatch<number>((latest) => (figure ? native.cmd('figure.contact', { prop: figure, ...Object.fromEntries(latest) }).catch(contactFail) : undefined))
   $effect(() => () => contactBatch.flush())
 
-  const anything = $derived(!!physics?.available || !!dforce?.active || !!flesh?.available || !!bounce?.available || !!contact)
+  // ---- rain (renderer protocol 51): drops land on the skin, merge into beads, and the heavy ones run
+  // down the way gravity pulls in this pose
+  interface RainTopic {
+    enabled: boolean
+    busy: boolean
+    amount: number
+    time: number
+    dried: number
+    seed: number
+    beads: number
+    tracks: number
+    landed: number
+    runs: number
+    dripped: number
+  }
+  const rain = $derived(native.propTopic<RainTopic>('rain/', figure))
+  const rainFail = fail('the rain')
+  const rainBatch = frameBatch<number>((latest) => (figure ? native.cmd('figure.rain', { prop: figure, ...Object.fromEntries(latest) }).catch(rainFail) : undefined))
+  $effect(() => () => rainBatch.flush())
+
+  const anything = $derived(!!physics?.available || !!dforce?.active || !!flesh?.available || !!bounce?.available || !!contact || !!rain)
 </script>
 
 {#if !figure}
@@ -269,6 +289,29 @@
       <Slider label="Bulge" title="How much of the volume a dent pushes in comes back around it: 0 is a dimple only, 1 keeps the body's volume" value={contact.bulge} min={0} max={1} step={0.05} reset={0.7} oninput={(v) => contactBatch.push('bulge', v)} />
       <Slider label="Softness" title="How much of an overlap with another person this body gives way: half each against someone as soft, all of it at 1 against 0. Against a prop it always gives way" value={contact.softness} min={0} max={1} step={0.05} reset={0.5} oninput={(v) => contactBatch.push('softness', v)} />
       <Slider label="Reach" title="How far along the skin the bulge spreads at least; a deep dent spreads three times its depth" value={contact.reach} min={1} max={10} step={0.5} unit=" cm" reset={3} oninput={(v) => contactBatch.push('reach', v)} />
+    </Section>
+  {/if}
+
+  {#if rain}
+    <Section
+      title={rain.enabled && rain.busy ? 'Rain · falling…' : 'Rain'}
+      id="physics.rain"
+      tip="Rain on the skin: the drops merge into beads, and the ones too heavy for their slope run down the way gravity pulls in this pose, leaving a wet track; what hangs under a chin or a fingertip drips off. It rains again on each pose once the pose stops; while a clip plays, the drops ride the skin"
+      toggle={{ checked: rain.enabled, onchange: (on) => native.cmd('figure.rain', { prop: figure, on }).catch(rainFail), title: 'Rain' }}
+    >
+      {#snippet actions()}
+        {#if rain.enabled}
+          <button class="ghost icon" disabled={rain.busy} onclick={() => native.cmd('figure.rain', { prop: figure, seed: rain.seed + 1 }).catch(rainFail)} title={rain.busy ? 'Falling…' : 'New drops: the same rain, landing elsewhere'} aria-label="New drops">
+            {#if rain.busy}<span class="spinner"></span>{:else}<Icon name="reset" size={14} />{/if}
+          </button>
+        {/if}
+      {/snippet}
+      <Slider label="Amount" title="How hard it rains: a drizzle leaves small beads, a downpour big ones that merge and run" value={rain.amount} min={0.05} max={1} step={0.05} reset={0.6} oninput={(v) => rainBatch.push('amount', v)} />
+      <Slider label="Rained for" title="How long it rained: the longer, the more beads merge and run" value={rain.time} min={1} max={120} step={1} unit=" s" reset={30} oninput={(v) => rainBatch.push('time', v)} />
+      <Slider label="Dried for" title="How long since it stopped: the tracks go first, then the small beads, then the damp" value={rain.dried} min={0} max={300} step={5} unit=" s" reset={0} oninput={(v) => rainBatch.push('dried', v)} />
+      {#if rain.enabled && !rain.busy && rain.landed > 0}
+        <div class="muted small">{rain.beads} beads, {rain.runs} runs{rain.dripped ? `, ${rain.dripped} dripped off` : ''}</div>
+      {/if}
     </Section>
   {/if}
 

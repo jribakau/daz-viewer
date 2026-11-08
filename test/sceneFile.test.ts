@@ -92,6 +92,22 @@ describe('a figure’s body contact in a scene file', () => {
   })
 })
 
+describe('a figure’s rain in a scene file', () => {
+  const file = (rain: unknown) =>
+    JSON.stringify({ app: 'Figure Viewer', version: SCENE_VERSION, props: [{ id: 'p:1', kind: 'figure', source: { rel: 'People/A.duf' }, figure: { rain } }] })
+  const read = (rain: unknown) => parseScene(file(rain)).props[0].figure?.rain
+  it('is kept as saved', () => {
+    expect(read({ on: true, amount: 0.8, time: 45, dried: 10, seed: 3 })).toEqual({ on: true, amount: 0.8, time: 45, dried: 10, seed: 3 })
+  })
+  it('without its switch is dropped, so the skin opens dry', () => {
+    for (const r of [undefined, null, 'on', { amount: 0.8 }, { on: 1 }]) expect(read(r)).toBeUndefined()
+  })
+  it('loses what it can’t read, and keeps the rest', () => {
+    expect(read({ on: true, amount: 'lots', time: 20, seed: 1.5 })).toEqual({ on: true, time: 20 })
+    expect(read({ on: false, dried: -Infinity, seed: -2 })).toEqual({ on: false })
+  })
+})
+
 describe('a figure’s animation in a scene file', () => {
   const file = (animation: unknown) =>
     JSON.stringify({ app: 'Figure Viewer', version: SCENE_VERSION, props: [{ id: 'p:1', kind: 'figure', source: { rel: 'People/A.duf' }, figure: { animation } }] })
