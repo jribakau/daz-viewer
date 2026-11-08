@@ -72,6 +72,10 @@ pub fn info(roots: &Roots, root_id: &str, rels: &[String]) -> Vec<Option<ImageIn
 
 fn info_of(path: &Path) -> Option<ImageInfo> {
     let bytes = fs::metadata(path).ok().filter(|m| m.is_file())?.len();
+    if crate::dds::is_dds(path) {
+        let (width, height) = crate::dds::dimensions(path)?;
+        return Some(ImageInfo { width, height, bytes, format: "dds".into() });
+    }
     let reader = ImageReader::open(path).ok()?.with_guessed_format().ok()?;
     let format = reader.format().map(format_name)?;
     let (width, height) = reader.into_dimensions().ok()?;

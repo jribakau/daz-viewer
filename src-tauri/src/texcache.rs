@@ -607,7 +607,8 @@ impl Drop for SlotGuard<'_> {
 
 /// Cook slots a source takes: its pixels in 4K textures, from the file's header (1 when unknown).
 fn cook_weight(src: &Path) -> usize {
-    image::image_dimensions(src).map_or(1, |(w, h)| ((w as u64 * h as u64).div_ceil(4096 * 4096) as usize).clamp(1, MAX_COOKS))
+    let size = if crate::dds::is_dds(src) { crate::dds::dimensions(src).ok_or(()) } else { image::image_dimensions(src).map_err(|_| ()) };
+    size.map_or(1, |(w, h)| ((w as u64 * h as u64).div_ceil(4096 * 4096) as usize).clamp(1, MAX_COOKS))
 }
 
 /// Marks an entry as used (eviction goes by access time). False if it doesn't exist. The
@@ -715,6 +716,10 @@ fn entry_key(src: &Path, meta: &fs::Metadata, opts: &CookOptions) -> Result<Stri
 const MAX_DECODE_BYTES: u64 = 3 << 30;
 
 fn decode(path: &Path) -> Result<image::RgbaImage, String> {
+    // a game texture (a Skyrim outfit's), which `image` doesn't read
+    if crate::dds::is_dds(path) {
+        return crate::dds::decode_file(path);
+    }
     let mut reader = ImageReader::open(path).map_err(|e| format!("{}: {e}", path.display()))?.with_guessed_format().map_err(|e| e.to_string())?;
     let mut limits = image::Limits::default();
     limits.max_alloc = Some(MAX_DECODE_BYTES);

@@ -1,4 +1,5 @@
 mod compress;
+mod dds;
 pub mod fabrics;
 mod images;
 pub mod installer;

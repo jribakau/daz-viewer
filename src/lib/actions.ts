@@ -14,8 +14,8 @@ import { nativeScene, applyNativeScene, adoptOpenedScene, OpenTimes } from './na
 import { stillDone, waitForStill, type RtxStatus } from './native/rtx'
 import { clipTimes, currentClip, frameFile, runSequence, sequencePlayback, turntableViews, type ClipsTopic, type SequenceResult, type V3, type View } from './sequence'
 
-/** What the renderer opens: DAZ files, glTF and OBJ models. */
-export const MODEL_EXTENSIONS = ['duf', 'dsf', 'gltf', 'glb', 'obj']
+/** What the renderer opens: DAZ files, glTF and OBJ models, and a Skyrim outfit's .nif (worn by the selected figure). */
+export const MODEL_EXTENSIONS = ['duf', 'dsf', 'gltf', 'glb', 'obj', 'nif']
 const HDRI_EXTENSIONS = ['hdr', 'exr']
 /** What the installer extracts (installer.rs ARCHIVE_EXT). */
 export const ARCHIVE_EXTENSIONS = ['zip', 'rar', '7z', 'tar', 'tgz', 'gz', 'bz2', 'xz']
@@ -279,7 +279,7 @@ export async function loadDroppedPaths(paths: string[]) {
   for (const model of models) await loadPath(model)
   if (hdri) await loadHdri(hdri)
   if (archives.length) return installArchives(archives)
-  if (!scene && !models.length && !hdri) app.notify('Drop a .duf, .glb, .gltf, .obj, .hdr, .exr or .fvscene file, or a product archive or folder to install', 'warn')
+  if (!scene && !models.length && !hdri) app.notify('Drop a .duf, .glb, .gltf, .obj, .nif, .hdr, .exr or .fvscene file, or a product archive or folder to install', 'warn')
 }
 
 // ------------------------------------------------------------ environment
