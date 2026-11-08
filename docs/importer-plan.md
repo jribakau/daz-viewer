@@ -37,7 +37,8 @@ FBX comes first through ufbx, then VRM. USD and Alembic are later items with the
 - **Where.** `FvHost::Impl::importModel` (fv_host_scene.cpp) runs `readModelFile` on a `loaders`
   worker inside the renderer process, then on the app thread adds a model prop holding the
   `tinygltf::Model` (`Prop::model`, shared by duplicates) with `path` and `format` ("glTF" or "OBJ").
-  `fv_host_figure.cpp` routes `.gltf`, `.glb` and `.obj` there; anything else is a DAZ file.
+  `fv_host_figure.cpp` routes `.gltf`, `.glb` and `.obj` there. A `.nif` (a Skyrim SE outfit) goes to
+  `wear()` and is parsed in-process (`figure/nif/`); anything else is a DAZ file.
 - **Into the scene.** `rs::importGltf` (scene_import_gltf.cpp) feeds the model into the retained
   scene at each composition: entities per node, meshes with morph targets (`targets`, `weights`),
   skins (`JOINTS_0`/`WEIGHTS_0`), materials over one texture table, lights, cameras, node-channel
@@ -46,7 +47,7 @@ FBX comes first through ufbx, then VRM. USD and Alembic are later items with the
   panel's edits of a model (`fv::model::editedMaterial`, edits keyed by material name), the scene
   file's model part and a duplicate all use it. No `ImportPackage` was built; `importGltf` reads
   the model directly.
-- **The app.** `MODEL_EXTENSIONS` (src/lib/actions.ts) lists duf, dsf, gltf, glb and obj; Open,
+- **The app.** `MODEL_EXTENSIONS` (src/lib/actions.ts) lists duf, dsf, gltf, glb, obj and nif; Open,
   drop and the samples list (`samples/`) filter on it. The renderer starts no processes; the app
   starts the renderer (src-tauri/src/native.rs) and the texture server.
 - **Samples.** `samples/fbx/Samba Dancing.fbx` (3.6 MB, a Mixamo character with a dance) is on

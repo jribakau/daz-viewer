@@ -542,6 +542,10 @@ except 33, which was refuted and isn't listed. Severity is the skeptic's.
 - *Severity:* medium.
 
 **0q. Docs. Easy.** Findings 45 and 46.
+
+*Done 2026-11-08: the row in `docs/improvements.md`, the importer plan's two lines, the physics plan's opening line, its
+`identifyGeneration` line and step 16's heading.*
+
 - **`docs/improvements.md`:** add a row for the .nif wear and the mod installer, with what was left out (LE, weight blending, SMP,
   .bsa, plugins).
 - **`docs/importer-plan.md`:**

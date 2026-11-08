@@ -18,7 +18,7 @@ It also takes in the user's contact design, [*Body contact deformation: technica
 design*](https://claude.ai/artifact/EvRvJjZ67W4Lko15UgsqVX) (a Claude Doc, 2026-11-04). Step 1 builds it, with the changes it
 lists.
 
-Nothing here is built. Every number marked *est.* is an estimate until a step measures it. Paths are under
+Steps 1-17 are built (each says when, and what is awaiting a look). Every number marked *est.* is an estimate until a step measures it. Paths are under
 `native/vk_gltf_renderer/` unless they start with `src/lib`, `src/components`, `docs/` or `scripts/`.
 
 ## Context
@@ -123,7 +123,9 @@ own:
 - A DAZ file with `bone` or `figure` nodes gets a rig (`figure/dson/rig.cpp:76-83`). The first such node that isn't a worn item
   becomes the main figure (`figure/dson/figure_loader.cpp:1046-1050`), along with its meshes (`:1594-1600`). So a rigged chair
   gets both today. Only unrigged DAZ props have no body.
-- `identifyGeneration` reads a Genesis generation from bone names (`figure/wardrobe/fit/generation.hpp:32-34`).
+- `identifyGeneration` reads a figure's generation (`figure/wardrobe/fit/generation.hpp`): bones only one generation has, then
+  what the item says it was made for (its preferred base), then a conform target and the path (since 2026-11-08, wardrobe plan
+  fix 0a).
 
 **dForce**
 - **The solver.** XPBD cloth:
@@ -2223,7 +2225,9 @@ below in these ways:*
   *A standing figure's cloth costs nothing once at rest. Moving ones share the compute queue, so each steps less often
   (a step's GPU frame stays about 20 ms); the app's frame rate holds, since the steps are on the pool and the queue. Light
   cloth keeps 35 steps a second on all three and costs the app thread about 2 ms a frame more (three drapes written). GPU
-  memory 2.8 to 4.2 GB, none spilled; the renderer's own GPU frame 4.5 to 7.2 ms, the same with cloth off: the scene.* Moderate. Next free protocol. Any time after 4 and 6.
+  memory 2.8 to 4.2 GB, none spilled; the renderer's own GPU frame 4.5 to 7.2 ms, the same with cloth off: the scene.*
+
+### 16. VaM Timeline clips. Moderate. Next free protocol. Any time after 4 and 6.
 - **Reading:** the `.var` reader and Timeline's keys.
 - **Mapping control points:**
   - hip and pelvis onto the hip body;
