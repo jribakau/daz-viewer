@@ -60,6 +60,45 @@ pub struct LibraryItem {
     /// What its vendor says the asset it loads is, for loadables no product describes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     dsf: Option<DsfFacts>,
+    /// When the file came to this disk, in milliseconds since 1970 (`added_times`), for the Library's
+    /// newest-first order. None for a scan saved before it was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    added: Option<u64>,
+}
+
+/// When each file came to this disk: its creation time (an install's or a copy's moment, where
+/// the archive's own date is its last change), else its last change, in milliseconds since 1970.
+/// Read from the folders' listings, which on Windows carry the times: a folder read rather than a
+/// stat per file, which costs more than the walk there.
+fn added_times(paths: &[PathBuf]) -> Vec<Option<u64>> {
+    let mut dirs: HashMap<&Path, Vec<usize>> = HashMap::new();
+    for (i, p) in paths.iter().enumerate() {
+        if let Some(d) = p.parent() {
+            dirs.entry(d).or_default().push(i);
+        }
+    }
+    let found: Vec<(usize, u64)> = dirs
+        .par_iter()
+        .flat_map_iter(|(dir, idx)| {
+            let wanted: HashMap<std::ffi::OsString, usize> = idx.iter().filter_map(|&i| Some((paths[i].file_name()?.to_owned(), i))).collect();
+            std::fs::read_dir(dir)
+                .into_iter()
+                .flatten()
+                .filter_map(Result::ok)
+                .filter_map(|e| {
+                    let i = *wanted.get(&e.file_name())?;
+                    let m = e.metadata().ok()?;
+                    let t = m.created().or_else(|_| m.modified()).ok()?;
+                    Some((i, t.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as u64))
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let mut out = vec![None; paths.len()];
+    for (i, t) in found {
+        out[i] = Some(t);
+    }
+    out
 }
 
 /// Lists user-facing `.duf` files. `data/` holds `.dsf` assets and is skipped, as are
@@ -110,8 +149,9 @@ pub fn scan_library(root: &Path, cache: Option<&Path>, exclude: Option<&Path>) -
     }
     // of the scripts, DAZ's script material presets, which the renderer reads as data
     dufs.extend(dsas.into_par_iter().filter(|p| metadata::is_script_material_preset(p)).collect::<Vec<_>>());
+    let added = added_times(&dufs);
     let mut out = Vec::new();
-    for p in dufs {
+    for (p, added) in dufs.into_iter().zip(added) {
         let Some(rel) = rel_string(root, &p) else { continue };
         let name = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let ext = p.extension().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default();
@@ -121,7 +161,7 @@ pub fn scan_library(root: &Path, cache: Option<&Path>, exclude: Option<&Path>) -
             .and_then(|t| rel_string(root, t));
         let parts: Vec<&str> = rel.split('/').collect();
         let category = if parts.len() > 2 { parts[..2].join("/") } else if parts.len() == 2 { parts[0].to_string() } else { String::new() };
-        out.push(LibraryItem { rel, name, thumb, category, meta: None, duf_type: None, duf: None, dsf: None });
+        out.push(LibraryItem { rel, name, thumb, category, meta: None, duf_type: None, duf: None, dsf: None, added });
     }
     let rels: Vec<String> = out.iter().map(|i| i.rel.clone()).collect();
     // a head read: an outside DAZ library can hold tens of gigabytes of .duf files
@@ -196,6 +236,10 @@ fn is_dsa(rel: &str) -> bool {
     rel.to_lowercase().ends_with(".dsa")
 }
 
+fn is_nif(rel: &str) -> bool {
+    rel.to_lowercase().ends_with(".nif")
+}
+
 /// `all` is every installed file by lowercase path, for a thumbnail another package installed
 /// (DAZ's Starter Essentials share theirs).
 fn package_view(p: installer::Package, all: &HashMap<String, String>) -> PackageView {
@@ -214,6 +258,8 @@ fn package_view(p: installer::Package, all: &HashMap<String, String>) -> Package
             let name = stem.rsplit('/').next().unwrap_or(stem).to_string();
             AssetItem { rel: rel.clone(), name, thumb, meta: None, duf_type: None, duf: None, dsf: None }
         })
+        // an installed Skyrim mod's meshes a figure wears (skyrim.rs), which have no thumbnails
+        .chain(crate::skyrim::wearables(&p.files).into_iter().map(|(rel, name)| AssetItem { rel, name, thumb: None, meta: None, duf_type: None, duf: None, dsf: None }))
         .collect();
     // (scripts aside: a package's tools sit elsewhere than its presets)
     let image = product_image(&p.files, items.iter().filter(|i| !is_dsa(&i.rel)).map(|i| i.rel.as_str()), &find);
@@ -286,12 +332,14 @@ pub fn installed_views(store: &installer::Store, cache: &Path) -> Vec<PackageVie
     let support: Vec<String> = packages.iter().flat_map(|p| p.files.iter().filter(|f| !loadable(f) && f.to_lowercase().ends_with(".duf")).cloned()).collect();
     let all: HashMap<String, String> = packages.iter().flat_map(|p| p.files.iter()).filter(|f| f.to_lowercase().ends_with(".png")).map(|f| (f.to_lowercase(), f.clone())).collect();
     let mut views: Vec<PackageView> = packages.into_iter().map(|p| package_view(p, &all)).collect();
-    // every package installs into the one library, whose Runtime/Support holds all their metadata
-    let mut rels: Vec<String> = views.iter().flat_map(|v| v.items.iter().map(|i| i.rel.clone())).collect();
+    // every package installs into the one library, whose Runtime/Support holds all their metadata;
+    // a Skyrim mesh isn't a DAZ file to describe
+    let described_item = |i: &AssetItem| !is_nif(&i.rel);
+    let mut rels: Vec<String> = views.iter().flat_map(|v| v.items.iter().filter(|i| described_item(i)).map(|i| i.rel.clone())).collect();
     let items = rels.len();
     rels.extend(support);
     let mut described = metadata::describe(&store.library(), &rels, Some(cache), Depth::Body).into_iter().take(items);
-    for item in views.iter_mut().flat_map(|v| v.items.iter_mut()) {
+    for item in views.iter_mut().flat_map(|v| v.items.iter_mut()).filter(|i| described_item(i)) {
         let d = described.next().unwrap_or_default();
         item.meta = d.meta;
         item.duf_type = d.duf_type;
@@ -417,6 +465,34 @@ print(1);
         assert_eq!(items.iter().map(|i| i.rel.as_str()).collect::<Vec<_>>(), vec!["People/Kept.duf"]);
         assert!(scan_library(&root.join("assets"), None, Some(&root.join("assets"))).is_empty());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// An installed Skyrim mod lists the meshes a figure wears, one of each weight pair, and the
+    /// DAZ library's scan says when each file came to the disk
+    #[test]
+    fn an_installed_skyrim_mod_lists_its_pieces_and_a_scan_its_dates() {
+        let dir = std::env::temp_dir().join(format!("fv installed skyrim test {}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let src = dir.join("Helga");
+        for f in ["Meshes/Armor/Helga_dress_0.nif", "Meshes/Armor/Helga_dress_1.nif", "Meshes/Armor/Helga_go_dress.nif", "Textures/Armor/Helga_d.dds"] {
+            std::fs::create_dir_all(src.join(f).parent().unwrap()).unwrap();
+            std::fs::write(src.join(f), b"x").unwrap();
+        }
+        let store = installer::Store::new(dir.join("assets"));
+        let s = store.install(std::slice::from_ref(&src), installer::Options::default(), &mut |_| {});
+        assert_eq!(s.installed.len(), 1, "{s:?}");
+        let views = installed_views(&store, &dir.join("cache.json"));
+        let items: Vec<(&str, &str)> = views[0].items.iter().map(|i| (i.rel.as_str(), i.name.as_str())).collect();
+        assert_eq!(items, vec![("Skyrim/Helga/meshes/Armor/Helga_dress_1.nif", "Helga dress")]);
+
+        let root = dir.join("daz");
+        std::fs::create_dir_all(root.join("People/G9")).unwrap();
+        std::fs::write(root.join("People/G9/A.duf"), b"{}").unwrap();
+        let before = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+        let items = scan_library(&root, None, None);
+        let added = items[0].added.expect("a date");
+        assert!(added + 60_000 > before && added <= before + 60_000, "{added} vs {before}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// An installed product lists its script material presets beside its .duf files, with the

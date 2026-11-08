@@ -11,6 +11,7 @@
 use crate::compress::{self, Compacted};
 use crate::placement::{prune_empty, Placement};
 use crate::refcache::RefCache;
+use crate::skyrim;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -347,6 +348,10 @@ impl Run<'_> {
         if let Some(m) = entries.iter().find(|e| is_file(e) && e.file_name().to_string_lossy().eq_ignore_ascii_case("manifest.dsx")) {
             return self.install_dim(dir, &m.path(), label, staged);
         }
+        // before a DAZ library's folders: a Skyrim mod's Data/ is one of their names (skyrim.rs)
+        if let Some(layout) = skyrim::detect(dir) {
+            return self.install_skyrim(&layout, label, staged);
+        }
         if entries.iter().any(|e| is_dir(e) && LIBRARY_MARKERS.contains(&e.file_name().to_string_lossy().to_lowercase().as_str())) {
             return self.install_loose(dir, label, staged);
         }
@@ -530,6 +535,40 @@ impl Run<'_> {
         self.promo = outer;
         let pkg = Package { id, name, sku: None, source: label.to_string(), kind: "loose".into(), installed_at: String::new(), files: Vec::new(), bytes: 0 };
         self.commit(pkg, files, staged)
+    }
+
+    /// A Skyrim mod (skyrim.rs): its meshes and textures in a folder of its own under `Skyrim/`, named
+    /// after the mod. Its id is its files, as a plain archive's is, so the same mod again is the one
+    /// installed, and another version of it (in the same folder, so the same name) replaces it.
+    fn install_skyrim(&mut self, layout: &skyrim::Layout, label: &str, staged: bool) -> Result<(), String> {
+        let plan = skyrim::plan(layout)?;
+        let name = plan.name.clone().unwrap_or_else(|| skyrim::mod_name(label));
+        let folder = skyrim::folder_name(&name);
+        for s in &plan.skipped {
+            self.summary.skipped.push(format!("{label}/{s}"));
+        }
+        for n in &plan.notes {
+            self.summary.warnings.push(format!("{name}: {n}"));
+        }
+        if plan.files.is_empty() {
+            return Err("a Skyrim mod with no meshes or textures to install".into());
+        }
+        if !plan.files.iter().any(|(_, rel)| rel.to_lowercase().ends_with(".nif")) {
+            self.summary.warnings.push(format!("{name}: no meshes, only textures: the outfits installed beside it use them where theirs are missing"));
+        }
+        let mut files: Vec<(PathBuf, String)> = plan.files.into_iter().map(|(src, rel)| (src, format!("{}/{folder}/{rel}", skyrim::ROOT))).collect();
+        let mut all: Vec<String> = files.iter().map(|(_, rel)| rel.to_lowercase()).collect();
+        all.sort();
+        let exact = format!("skyrim-{}", hash(&all.join("\n")));
+        let similar = same_kind(&self.records, &content_set(files.iter().map(|(_, rel)| rel.as_str()), ""), "skyrim");
+        let id = if self.records.iter().any(|r| r.id == exact) {
+            exact
+        } else {
+            similar.filter(|r| same_product_name(&r.name, &name)).map_or(exact, |r| r.id.clone())
+        };
+        self.attach_promo(&mut files, &id);
+        let pkg = Package { id, name, sku: None, source: label.to_string(), kind: "skyrim".into(), installed_at: String::new(), files: Vec::new(), bytes: 0 };
+        self.commit(pkg, files, staged && !plan.shared_sources)
     }
 
     /// Copies or moves `files` (source, library-relative path) into the library and records the package.
@@ -990,9 +1029,14 @@ fn is_another_version(old: &Package, new: &Package) -> bool {
 /// and a version adds, drops or renames some files but keeps most; two products rarely share
 /// half their files, and an add-on that ships a few of its base product's falls short.
 fn same_loose<'r>(records: &'r [Package], files: &BTreeSet<String>) -> Option<&'r Package> {
+    same_kind(records, files, "loose")
+}
+
+/// `same_loose` among the packages of `kind`.
+fn same_kind<'r>(records: &'r [Package], files: &BTreeSet<String>, kind: &str) -> Option<&'r Package> {
     records
         .iter()
-        .filter(|r| r.kind == "loose")
+        .filter(|r| r.kind == kind)
         .filter_map(|r| {
             let theirs = content_set(r.files.iter().map(String::as_str), &r.id);
             let shared = theirs.intersection(files).count();
@@ -1267,7 +1311,7 @@ fn hash(s: &str) -> String {
     format!("{h:016x}")
 }
 
-fn decode_text(bytes: &[u8]) -> String {
+pub(crate) fn decode_text(bytes: &[u8]) -> String {
     if let Some(rest) = bytes.strip_prefix(&[0xff, 0xfe]) {
         let units: Vec<u16> = rest.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
         return String::from_utf16_lossy(&units);
@@ -1859,6 +1903,70 @@ mod tests {
         assert!(!same_product_name("X Dress G8F", "X Dress G9") && !same_product_name("X Dress G8", "X Dress G9"));
         // a bare number is the name's: a generation, a sequel
         assert!(!same_product_name("X Dress for Genesis 8", "X Dress for Genesis 9") && !same_product_name("Nice Hair 2", "Nice Hair 3"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A Skyrim mod's meshes and textures go in a folder of their own, named after the mod, so the
+    /// CBBE and UNP versions of an outfit, which name their files alike, sit side by side
+    #[test]
+    fn installs_a_skyrim_mod_in_a_folder_of_its_own() {
+        let dir = std::env::temp_dir().join(format!("fv installer skyrim {}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let cbbe = zip_with(
+            &dir,
+            "Helga CBBE-180825-1-1779643359",
+            &[
+                ("Helga CBBE/Meshes/Fuse00/Helga/Helga_dress_0.nif", "a"),
+                ("Helga CBBE/Meshes/Fuse00/Helga/Helga_dress_1.nif", "b"),
+                ("Helga CBBE/Textures/Fuse00/Helga/Helga_d.dds", "c"),
+                ("Helga CBBE/Helga.esp", "d"),
+            ],
+        );
+        // under a Data folder, which is a DAZ library's folder name too
+        let unp = zip_with(&dir, "Helga UNP-180826-1-1779643449", &[("Data/meshes/Fuse00/Helga/Helga_dress_1.nif", "e"), ("Data/textures/Fuse00/Helga/Helga_d.dds", "f")]);
+        let store = Store::new(dir.join("assets"));
+        let s = store.install(&[cbbe.clone(), unp], Options::default(), &mut |_| {});
+        assert_eq!(s.installed.len(), 2, "{s:?}");
+        assert!(s.failed.is_empty(), "{s:?}");
+        let mut packages: Vec<(String, String)> = store.list().into_iter().map(|p| (p.name, p.kind)).collect();
+        packages.sort();
+        assert_eq!(packages, vec![("Helga CBBE".to_string(), "skyrim".to_string()), ("Helga UNP".to_string(), "skyrim".to_string())]);
+        let lib = store.library();
+        assert_eq!(fs::read_to_string(lib.join("Skyrim/Helga CBBE/meshes/Fuse00/Helga/Helga_dress_1.nif")).unwrap(), "b");
+        assert_eq!(fs::read_to_string(lib.join("Skyrim/Helga UNP/meshes/Fuse00/Helga/Helga_dress_1.nif")).unwrap(), "e");
+        assert!(lib.join("Skyrim/Helga CBBE/textures/Fuse00/Helga/Helga_d.dds").is_file());
+        // the plugin isn't content here
+        assert!(!lib.join("Skyrim/Helga CBBE/Helga.esp").exists());
+        assert!(s.skipped.iter().any(|f| f.ends_with("Helga.esp")), "{:?}", s.skipped);
+        // the same archive again is the package installed
+        let again = store.install(std::slice::from_ref(&cbbe), Options::default(), &mut |_| {});
+        assert_eq!(again.already_installed, vec!["Helga CBBE".to_string()], "{again:?}");
+        // one version goes, the other stays
+        let id = store.list().into_iter().find(|p| p.name == "Helga CBBE").unwrap().id;
+        store.uninstall(&id).unwrap();
+        assert!(!lib.join("Skyrim/Helga CBBE").exists());
+        assert!(lib.join("Skyrim/Helga UNP/meshes/Fuse00/Helga/Helga_dress_1.nif").is_file());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A real mod archive, installed into a throwaway library:
+    /// `FV_SKYRIM_ARCHIVE=<file> cargo test --lib installs_a_real_skyrim_archive -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn installs_a_real_skyrim_archive() {
+        let Some(archive) = std::env::var_os("FV_SKYRIM_ARCHIVE").map(PathBuf::from) else { return };
+        let dir = std::env::temp_dir().join(format!("fv installer real skyrim {}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let store = Store::new(dir.join("assets"));
+        let s = store.install(&[archive], Options::default(), &mut |line| println!("{line}"));
+        println!("{s:#?}");
+        for p in store.list() {
+            println!("{} ({}): {} files", p.name, p.kind, p.files.len());
+            for (rel, name) in skyrim::wearables(&p.files) {
+                println!("  wear {name}: {rel}");
+            }
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 

@@ -10,6 +10,9 @@ import { RECENT_MORPHS } from './morphList'
 
 export const inTauri = isTauri()
 
+export const LIBRARY_SORTS = ['name', 'newest', 'oldest'] as const
+export type LibrarySort = (typeof LIBRARY_SORTS)[number]
+
 export interface Settings {
   dazLibraryRoot: string | null
   maxTextureSize: number
@@ -79,6 +82,8 @@ export interface Settings {
   settingsVersion: number
   /** Pieces and colors worn from the Library, newest first. */
   libraryRecent: { rel: string; color?: string; at: number }[]
+  /** The Library's product order: by name, or by when the product came to the library. */
+  librarySort: LibrarySort
   /** Colours picked last in any colour picker, '#rrggbb', newest first. */
   recentColors: string[]
   /** Morph dials starred in the Morphs tab, by channel name, across figures. */
@@ -156,6 +161,7 @@ export const defaultSettings: Settings = {
   sidebarWidth: 400,
   settingsVersion: SETTINGS_VERSION,
   libraryRecent: [],
+  librarySort: 'name',
   recentColors: [],
   morphFavorites: [],
   morphRecent: [],
@@ -226,6 +232,7 @@ export function withDefaults(stored: Partial<Settings>): Settings {
     exportImage: { ...d.exportImage, ...stored.exportImage },
     settingsVersion: SETTINGS_VERSION,
     libraryRecent: Array.isArray(stored.libraryRecent) ? stored.libraryRecent.filter((e) => e && typeof e.rel === 'string') : [],
+    librarySort: LIBRARY_SORTS.includes(stored.librarySort as LibrarySort) ? (stored.librarySort as LibrarySort) : d.librarySort,
     recentColors: Array.isArray(stored.recentColors) ? stored.recentColors.filter((c) => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c)).slice(0, RECENT_COLORS) : [],
     textureCacheGb: typeof stored.textureCacheGb === 'number' && Number.isFinite(stored.textureCacheGb) && stored.textureCacheGb > 0 ? stored.textureCacheGb : d.textureCacheGb,
     textureCacheDir: typeof stored.textureCacheDir === 'string' && stored.textureCacheDir.trim() ? stored.textureCacheDir : null,
@@ -322,6 +329,8 @@ export interface LibraryItem extends Described {
   name: string
   thumb: string | null
   category: string
+  /** When the file came to the disk, ms since 1970; absent in a scan saved before it was kept. */
+  added?: number
 }
 
 export interface AssetItem extends Described {

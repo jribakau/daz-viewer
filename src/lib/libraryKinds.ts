@@ -454,6 +454,14 @@ export function classify(file: FileInfo): Classified {
     return { ...blank, kind: 'utilities', sub: lower(contentType).includes('shader') ? 'Shaders' : '', isUtility: true, foldable: false, source: 'utility' }
   }
 
+  // an installed Skyrim mod's mesh (skyrim.rs) is clothing: its tab from its name, else its folders
+  if (/\.nif$/i.test(file.rel)) {
+    const named = new Set<string>()
+    addWords(named, file.name)
+    const slot = clothingFromTokens(named)
+    return { ...blank, ...(slot.kind === 'outfits' ? clothingFromTokens(scopeOf(file.rel, file.name).tokens) : slot), isUtility: false, foldable: false, source: 'path' }
+  }
+
   const typed = kindFromType(contentType, categories, file.rel, file.name)
   if (typed) return { ...blank, ...typed, isUtility: typed.kind === 'utilities', foldable: false, source: 'dsx' }
 

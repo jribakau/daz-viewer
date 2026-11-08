@@ -10,6 +10,7 @@ mod metadata;
 mod native;
 mod placement;
 pub mod protocol;
+mod skyrim;
 mod refcache;
 mod renderer;
 mod settings_file;

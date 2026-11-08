@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AssetPackage } from '../src/lib/ipc'
-import { buildLibrary, pickFile, type LibraryFile } from '../src/lib/libraryProducts'
+import { buildLibrary, pickFile, sortProducts, type LibraryFile } from '../src/lib/libraryProducts'
 
 const pkg = (id: string, name: string): AssetPackage => ({ id, name, sku: null, source: '', installedAt: '', fileCount: 1, image: null, bytes: 0, items: [] })
 
@@ -140,5 +140,38 @@ describe('products', () => {
       file('People/Genesis 8 Female/Clothing/Vendor/Thigh High Ballet Boots/Boots.duf', undefined, 'wearable', pack),
     ]).products
     expect(product.name).toBe('Thigh High Ballet Boots')
+  })
+})
+
+describe('Skyrim mods and the order', () => {
+  it("puts an installed Skyrim mod's meshes on the clothing tabs by their names", () => {
+    const pack = pkg('skyrim-1', 'LDD - Gothic Helga Retexture CBBE 4K')
+    const nif = (rel: string, name: string): LibraryFile => ({ rel: `Skyrim/LDD - Gothic Helga Retexture CBBE 4K/meshes/Fuse00/Armor/${rel}`, name, source: 'installed', thumb: null, pkg: pack })
+    const [product] = buildLibrary([nif('Helga/Helga_dress_1.nif', 'Helga dress'), nif('Helga/Helga_boots_1.nif', 'Helga boots'), nif('Helga/Helga_choker_1.nif', 'Helga choker'), nif('Jackets/Helga_cape_1.nif', 'Helga cape')]).products
+    const tabs = Object.fromEntries(product.items.map((i) => [i.name, [i.kind, i.role]]))
+    expect(tabs).toEqual({
+      'Helga dress': ['fullbody', 'piece'],
+      'Helga boots': ['shoes', 'piece'],
+      'Helga choker': ['accessories', 'piece'],
+      // nothing in its name says, so its folder does
+      'Helga cape': ['tops', 'piece'],
+    })
+    expect(product.name).toBe('LDD - Gothic Helga Retexture CBBE 4K')
+    expect(product.vendor).toBe('Skyrim')
+  })
+
+  it('orders products by when they came to the library, the undated last', () => {
+    const at = (id: string, installedAt: string) => ({ ...pkg(id, id), installedAt })
+    const daz = (rel: string, added?: number): LibraryFile => ({ rel, name: rel.split('/').pop()!.replace(/\.duf$/, ''), source: 'daz', thumb: null, pkg: null, dufType: 'wearable', added })
+    const products = buildLibrary([
+      file('People/Genesis 9/Clothing/A/Alpha.duf', undefined, 'wearable', at('alpha', '2026-11-01T10:00:00Z')),
+      file('People/Genesis 9/Clothing/B/Beta.duf', undefined, 'wearable', at('beta', '2026-11-08T10:00:00Z')),
+      daz('People/Genesis 9/Clothing/C/Gamma/Gamma.duf', Date.parse('2026-11-05T10:00:00Z')),
+      daz('People/Genesis 9/Clothing/D/Delta/Delta.duf'),
+    ]).products
+    const names = (sort: 'name' | 'newest' | 'oldest') => sortProducts(products, sort).map((p) => p.name)
+    expect(names('name')).toEqual(['alpha', 'beta', 'Delta', 'Gamma'])
+    expect(names('newest')).toEqual(['beta', 'Gamma', 'alpha', 'Delta'])
+    expect(names('oldest')).toEqual(['alpha', 'Gamma', 'beta', 'Delta'])
   })
 })

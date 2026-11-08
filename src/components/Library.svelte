@@ -4,7 +4,7 @@
   import { app } from '../lib/state/app.svelte'
   import { native } from '../lib/state/native.svelte'
   import { library as L, groupedTabs, type LibraryScope } from '../lib/state/library.svelte'
-  import { uninstallAsset, cancelInstall, THUMB_SIZE, type AssetPackage } from '../lib/ipc'
+  import { uninstallAsset, cancelInstall, THUMB_SIZE, type AssetPackage, type LibrarySort } from '../lib/ipc'
   import { loadLibraryItem, loadPath, chooseLibraryRoot, pickToInstall, assetsChanged, compactLibrary, takeOffLibraryItem, installArchives, wornItemsFor } from '../lib/actions'
   import { chooseItemColor } from '../lib/native/colors'
   import { irayCandidates } from '../lib/wornSurfaces'
@@ -305,7 +305,7 @@
 <svelte:window onkeydowncapture={onEscape} />
 
 {#snippet installButton()}
-  <button class="primary" onclick={pickToInstall} disabled={install?.running} title="Product archives, a folder of them, or a folder laid out like a DAZ library"><Icon name="download" size={14} />Install…</button>
+  <button class="primary" onclick={pickToInstall} disabled={install?.running} title="Product archives, a folder of them, or a folder laid out like a DAZ library; Skyrim SE outfit mods too"><Icon name="download" size={14} />Install…</button>
 {/snippet}
 
 <div class="backdrop" role="presentation" onclick={(e) => e.target === e.currentTarget && close()}>
@@ -464,6 +464,11 @@
                 {/each}
               </select>
             {/if}
+            <select aria-label="Order" value={app.settings.librarySort} onchange={(e) => app.updateSettings({ librarySort: e.currentTarget.value as LibrarySort })} title="Installed packages by when they were installed, a DAZ library's products by when their files came to the disk">
+              <option value="name">By name</option>
+              <option value="newest">Newest first</option>
+              <option value="oldest">Oldest first</option>
+            </select>
             {#if loading}<span class="spinner" title="Still loading"></span>{:else}<button class="ghost" onclick={() => L.rescan()} title="Read the library folders again, for files added outside the app">Rescan</button>{/if}
           </div>
         {/if}

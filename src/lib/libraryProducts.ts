@@ -11,6 +11,8 @@ export interface LibraryFile extends FileInfo {
   source: 'installed' | 'daz' | 'sample'
   thumb: string | null
   pkg: AssetPackage | null
+  /** When the file came to the disk (a DAZ library's), ms since 1970. */
+  added?: number
   /** Set for a sample, which has no .duf to classify. */
   sampleKind?: AssetKind
   sampleSub?: string
@@ -75,6 +77,8 @@ export interface Product {
   fits: Fit[]
   /** A texture pack whose colors belong to another product. Hidden from the category grids. */
   addOnOf?: string
+  /** When it came to the library, ms since 1970: an installed package's install, else its newest file's; 0 unknown. */
+  added: number
   haystack: string
 }
 
@@ -363,7 +367,8 @@ export function buildLibrary(files: LibraryFile[], overrides?: LibraryOverrides 
     const addOnOf = textureOnly && !colorsForSet.length && moved.length ? mode(moved) : undefined
     const image = items.find((i) => i.role === 'piece' && i.thumb)?.thumb ?? items.find((i) => i.thumb)?.thumb ?? null
     const hay = [name, vendor, pkg?.name, ...items.map((i) => i.name), ...colorsForSet.map((c) => c.name)].join('\n').toLowerCase()
-    const product: Product = { key, name, vendor, image, pkg, items, colors: colorsForSet, kinds, subs, fits, addOnOf, haystack: hay }
+    const added = (pkg && Date.parse(pkg.installedAt)) || own.reduce((t, d) => Math.max(t, d.file.added ?? 0), 0)
+    const product: Product = { key, name, vendor, image, pkg, items, colors: colorsForSet, kinds, subs, fits, addOnOf, added, haystack: hay }
     for (const item of items) item.haystack = `${item.name}\n${name}\n${item.kind}`.toLowerCase()
     products.push(product)
     for (const item of items) {
@@ -375,6 +380,16 @@ export function buildLibrary(files: LibraryFile[], overrides?: LibraryOverrides 
 
   products.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true }) || a.key.localeCompare(b.key))
   return { products, byRel }
+}
+
+/**
+ * `products` (in name order, as `buildLibrary` gives them) in the order chosen: newest or oldest
+ * first by when each came to the library, name order among equals, and the ones of no known date last.
+ */
+export function sortProducts(products: Product[], sort: 'name' | 'newest' | 'oldest'): Product[] {
+  if (sort === 'name') return products
+  const sign = sort === 'newest' ? -1 : 1
+  return [...products].sort((a, b) => (a.added ? 0 : 1) - (b.added ? 0 : 1) || sign * (a.added - b.added))
 }
 
 export function productsIn(products: Product[], kind: AssetKind | '', sub: string): Product[] {
@@ -434,6 +449,8 @@ function pathProduct(rel: string): string {
 }
 
 function vendorOf(rel: string): string {
+  // an installed Skyrim mod's folder is the mod, not its author
+  if (/^skyrim\//i.test(rel)) return 'Skyrim'
   const parts = pathProduct(rel).split('/').filter(Boolean)
   return parts[0] ?? ''
 }

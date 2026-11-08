@@ -17,6 +17,7 @@ import {
   categoryCounts as countCategories,
   productsIn,
   searchLibrary,
+  sortProducts,
   type Found,
   type Item,
   type LibraryFile,
@@ -44,8 +45,8 @@ const message = (e: unknown) => (e as Error)?.message ?? String(e)
 /** How long the index's inputs have to stay still before it is built ahead of an open. */
 const INDEX_SETTLE_MS = 1000
 
-function contentFile(source: EntrySource, item: Described & { rel: string; name: string }, thumb: string | null, pkg: AssetPackage | null): LibraryFile {
-  return { source, rel: item.rel, name: item.name, thumb, pkg, meta: item.meta, dufType: item.dufType, duf: item.duf, dsf: item.dsf }
+function contentFile(source: EntrySource, item: Described & { rel: string; name: string; added?: number }, thumb: string | null, pkg: AssetPackage | null): LibraryFile {
+  return { source, rel: item.rel, name: item.name, thumb, pkg, meta: item.meta, dufType: item.dufType, duf: item.duf, dsf: item.dsf, added: item.added }
 }
 
 function sampleFile(name: string, path: string, kind: AssetKind, sub: string): LibraryFile {
@@ -190,7 +191,7 @@ class LibraryStore {
   categoryCounts = $derived(countCategories(this.listed))
 
   /** The products kept as favourites, in this source, whatever figure they fit. */
-  favorites = $derived(this.scoped.filter((p) => productOverride(this.overrides, p.key)?.favorite))
+  favorites = $derived(sortProducts(this.scoped.filter((p) => productOverride(this.overrides, p.key)?.favorite), app.settings.librarySort))
 
   /** Vendors in this source with their product counts, most products first. */
   vendors = $derived.by(() => {
@@ -202,8 +203,8 @@ class LibraryStore {
   /** Products hidden in this source. */
   hiddenCount = $derived(this.scoped.filter((p) => productOverride(this.overrides, p.key)?.hidden).length)
 
-  /** Products in the open category. */
-  grid = $derived(productsIn(this.listed, (this.kind || '') as AssetKind | '', this.sub))
+  /** Products in the open category, in the order chosen. */
+  grid = $derived(sortProducts(productsIn(this.listed, (this.kind || '') as AssetKind | '', this.sub), app.settings.librarySort))
 
   searchResults = $derived(searchLibrary(this.listed, searchTerms(this.filter)))
 
