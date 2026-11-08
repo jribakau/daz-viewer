@@ -1355,7 +1355,7 @@ Uniform haze reads as a grey veil; beams read as volume when the density varies.
 
 ### Hair memory rung: strand segments in one piece — Moderate — done 2026-11-08
 
-Done; see improvements.md's Done table. Every segment goes to one piece at once (`Lines::pieces`, `WearQuality::strandPieces`), not a share and not by straightness. Our second piece's point lies on the chord, so a curved run gains from it as much as a straight one, and one piece draws the same shape. The trace cost is the one measured when two pieces came in, and only a scene past memory pays it. Not timed again.
+Done; see improvements.md's Done table. Every segment goes to one piece at once (`Lines::pieces`, `WearQuality::strandPieces`), not a share and not by straightness. Our second piece's point lies on the chord, so a curved run gains from it as much as a straight one, and one piece draws the same shape. Timed 2026-11-08 at 1080p, forced one piece against two: a hair framed close (nativeTest) traced 22% slower moving and 7-27% slower in a still, for half its geometry (384 → 192 MB). The wider views of 1TEST and 10TEST were 0-4% slower, for 1.2 GB and 192 MB back. Only a scene past memory pays it, and the fit lowers first what rays reach least.
 
 When a scene doesn't fit the card's memory, strand hair today loses strands. Drawing its segments in one piece instead of two gives triangles back first, keeping every strand, at some cost in trace time.
 
