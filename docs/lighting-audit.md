@@ -36,7 +36,10 @@ and ask for one look.
   shader's `hairColorToAbsorption` use Chiang's unscaled inverse: the same X gives 4.9× the σ when
   recoloured. Pick one, through one helper used by all four; keep any display mapping at the UI.
   Recolouring hair to its own swatch must stay the identity.
-- **The strand direction flips with the side a ray hits** — S.
+- **The strand direction flips with the side a ray hits** — S. *Done 2026-11-08* (renderer ca6cdfa):
+  the strand is the mesh's own bitangent on both faces (`HitState::frameSign`), root to tip by
+  `hairRootV` for strand hair; a card's root is still unknown, so its tilt may run the wrong way,
+  but the same way on both faces.
   - **Now:** `getHitState` negates the bitangent on back faces, and `makeHairHit` uses it as the
     strand.
   - **What you see:** the cuticle tilt is mirrored per side, which smears the highlight by about
