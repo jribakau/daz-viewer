@@ -360,20 +360,28 @@ except 33, which was refuted and isn't listed. Severity is the skeptic's.
   - A bare `8_1` anywhere in a path makes a .nif "Genesis 8.1" (`generation.cpp:51`).
   - A Skyrim piece skinned only to hands, head or neck isn't recognised as Skyrim at all. The regex needs pelvis, thigh, calf,
     `Spine ` with a space, upper arm or clavicle (`generation.cpp:75`). Such a piece isn't fitted and doesn't follow the pose.
-- *The fix:* decide in this order:
-  1. the item's conform target, and the figure file its nodes reference;
-  2. conclusive bones: `l_` for G9, any `NPC ` bone for Skyrim, `lHeel` for G3, plain `lThigh`/`lShldr` for G2. Bend/Twist means
-     G3 or G8 and is not conclusive alone;
-  3. the path, last.
+- *The fix, as built (2026-11-08):*
+  1. bones only one generation has decide: any `NPC ` bone for Skyrim, `l_thigh`-style limbs for G9, `lHeel` for G3, plain
+     `lThigh` for G2. Bend/Twist limbs and a lower/upper chest, abdomen or neck mean G3 or G8 and only narrow it;
+  2. then what the item says it was made for: its figure node's `presentation.preferred_base` ("/Genesis 8/Female", on about 88%
+     of the library's figure nodes), or Skyrim for a .nif (`dson::Item::madeFor`);
+  3. then the conform target, then the path: the first of 2-3 that the bones allow, else G8 for G3/G8 bones.
 
-  Also:
-  - anchor `8_1` to a folder or name boundary, as the app does (`(^|/)(female |male )?8_1(/|$)` or `genesis ?8_1`), so "Genesis
-    8/Female 8_1" stays G8.1 and "Skirt08_1.nif" doesn't;
-  - the nif loader states Skyrim outright;
-  - `classifyDaz` and the props topic use the same rule.
-- *Gate:* run the identifier over the whole installed library before and after, and list every item whose answer changes. Each
-  change must be one of these findings.
-- *Tests:* a pruned G3 top (Bend/Twist, no feet) under a Genesis 3 path stays G3; both `8_1` paths above.
+  The plan had the statement before the bones; built, bones that only one generation has win, since they are what the item is
+  rigged to. Also:
+  - `8_1` is anchored: `genesis\s*8\s*[._]\s*1` or a `(fe)male 8_1` / `8_1` folder, so "Genesis 8/Female 8_1" stays G8.1 and
+    "Skirt08_1.nif" doesn't;
+  - `classifyDaz` and the props topic (`figureGeneration`) call the same `identifyGeneration`.
+- *Gate, run:* a one-off Python port of the old and new rules, not kept, over every wearable .duf in the library (2,115 items)
+  changes 20:
+  - the six Queen's outfit pieces, G9 → G8;
+  - TFD Bunny's G9 hair, G8.1 → G9 (a bare `8_1` in its files);
+  - items taking their `preferred_base`: Conrad's and MGAB Hope's G8.1 brows and beards (G8 → G8.1); TFD Bunny's lashes and
+    Xivon's choker and eye mask (none → G9); five Scene Builder G2 outfits (none → G2).
+
+  A plain `lShldr` for G2 was tried and dropped: it made four Genesis 1 items (Santa Baby) G2, which no finding asked for.
+- *Tests:* `Fit.BonesAndWhatAnItemSaysComeBeforeItsFolder`, `Fit.AnItemSaysWhatItWasMadeFor` (the Box Shirt fixture's
+  `preferred_base`), and the .nif's `madeFor` in `Nif.WornAsOneItemOnItsBodyWithItsTexturesInTheLibrary`.
 - *Severity:* high for 40; medium for 4 and 24; low for 43.
 
 **0b. Base bodies. Easy.** Findings 2, 3 and 16.
