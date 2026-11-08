@@ -164,9 +164,15 @@ direction table read at run time (renderer 844ebc2). With both fixed a still fra
   quarter of it at average cost. The time is wall time charged to the first hit, so shadow rays
   through hair onto skin count as skin. The item named "geometry" then is named by its owner since
   (renderer a1bb87b).
-- **Aerial perspective sun shadow ray.** *Open.* Still one `TraceShadow` per camera path whenever
-  the sun's share is nonzero (`gltf_pathtrace.slang` ~1197). Russian roulette on it is unbiased.
-  Only the physical sky uses it.
+- **Aerial perspective sun shadow ray.** *Done* (renderer 858e991). It was one `TraceShadow` per
+  camera path whenever the sun's share was nonzero; now it is a roulette on what the ray can add
+  (`contributionTraceChance`). The ray is traced always once the air's sun term is
+  `ptAerialSunShare` (0.05) of the sample's light, otherwise with the chance term / (share × rest)
+  and weighed by one over it. That is unbiased, and the added noise stays under 5% of the pixel.
+  Only the physical sky uses it. On 10TEST at 1920×1080 (ABBA × 3) the still's 4-sample frame went
+  188.6 → 185.3 ms (−1.8%). The moving frame (about 1.5 ms of trace) moved by less than its
+  noise, and the image mean was the same. A small win, as expected: the ray is one of many on the
+  still and the moving frame has little air to cross.
 - **Rebuild refit BLASes and the TLAS once the pose settles.** *Open.* The TLAS is rebuilt each
   sync; the BLAS half is `blasRefitsBeforeRebuild`, off by default (improvements.md, *Deforming
   BLASes are rebuilt only when asked*). A refit-vs-rebuild BLAS measured the same on the still
