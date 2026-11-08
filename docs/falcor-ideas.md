@@ -186,7 +186,7 @@ Bigger or less certain, worth knowing. By theme, best first.
 - **Fast-build rebuilds while a mesh is reshaped** (Easy): Build outgrown BLASes of meshes being reshaped for build speed, to shorten the 0.45 s rebuild a big strand hair takes mid-drape. *Measured and rejected 2026-11-08: the rebuild is 16 ms, not 0.45 s, and a fast build saves 0.5-0.9 ms of it.*
 - **Identical props share one mesh and BLAS** (Moderate): Props repeated across a scene file build and trace once: the night club's 117 extra copies are two thirds of its prop geometry, about 170 MB of GPU memory.
 - **The hit signal measures a slanted surface by its narrow side** (Easy): Count first hits by the ray footprint's minor axis (capped 16:1) so slanted floors and tables stop being the first textures lowered in near-budget scenes.
-- **NO_DUPLICATE_ANY_HIT only where any-hit needs it** (Easy): A timing A/B of dropping the no-duplicate-any-hit flag we set on every geometry, then keeping it only on prims whose instances run any-hit, if the static props trace faster.
+- **NO_DUPLICATE_ANY_HIT only where any-hit needs it** (Easy): A timing A/B of dropping the no-duplicate-any-hit flag we set on every geometry, then keeping it only on prims whose instances run any-hit, if the static props trace faster. *Measured and rejected 2026-11-08: dropped everywhere, 7TEST and heavyScene traced no faster, the moving view 1-2% slower.*
 - **Compact the BLASes that are refitted too** (Moderate): Measure how far an updatable BVH compacts; if it pays, posed figures and hair hold compacted, refittable BVHs at rest, and a settled mesh wakes by refit, not a 0.45 s build.
 - **Octahedral normals and tangents in the vertex streams** (Moderate, *done 2026-11-08*, 1TEST 320 MB back at no trace cost): Pack vertex normals and tangents octahedrally (28 to 8 B a vertex) with the existing compressUnitVec: about 84 MB, roughly 4%, off the heaviest measured scene.
 - **Tangents in the basis normal maps are baked in** (Hard): Generate tangents with MikkTSpace-style weighting so baked normal maps decode in their own basis; first measure the angle gap on G9's face, since the size on DAZ content is unknown.
@@ -1261,7 +1261,20 @@ Near the memory budget, floors, carpets and tabletops seen at a slant would stop
 - **Difficulty:** Easy — one expression, on a path that counts one pixel in sixteen, and only near full memory.
 - **Check:** unit test in `tests/test_hit_signal.cpp`: a plane at N·V = 0.1 bins like a head-on plane at the same cone width, and past 16:1 the cap holds. A near-budget run of `scripts/memory-limit-check.py` only if asked.
 
-### NO_DUPLICATE_ANY_HIT only where any-hit needs it — Easy
+### NO_DUPLICATE_ANY_HIT only where any-hit needs it — Easy — measured and rejected 2026-11-08
+
+Measured with the switch the plan asks for (`--blasNoDuplicateAnyHit 0`, the flag off on every geometry), then taken out: see improvements.md's Checked and rejected table. That is the most the per-prim rule could gain. At 1920x1080 with the user's settings, sessions alternating ABBA, a still's frame at a fixed 4 samples:
+
+| | Flag on | Flag off |
+|---|---|---|
+| 7TEST still at its camera | 170.2, 170.4 ms | 174.7, 169.3 ms |
+| 7TEST moving trace | 8.71, 8.69 ms | 9.41, 8.71 ms |
+| 7TEST still after an orbit | 160.2, 153.2 ms | 155.9, 153.0 ms |
+| heavyScene still at its camera | 47.81, 47.80 ms | 47.86, 47.82 ms |
+| heavyScene moving trace | 3.47, 3.47 ms | 3.54, 3.52 ms |
+| heavyScene still after an orbit | 62.82, 62.49 ms | 62.87, 62.83 ms |
+
+The still's mean was the same to two decimals each time. One heavyScene session came up almost black and three times slower, and was run again. A comment at `geometryOf` keeps the result.
 
 Rays through static environment props might get faster if the BVH builder is free to optimise. It may also measure nothing, so it starts as a timing check.
 
