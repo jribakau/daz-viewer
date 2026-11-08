@@ -1043,7 +1043,7 @@ The modes agree, so no light pdf is wrong in this scene:
 
 That is within 0.01%, every pair under 0.4 standard errors, quadrants included. The test resolves about 0.4% between light alone and BSDF alone, and about 0.06% for MIS.
 
-Its first run failed, and showed what it can find. BSDF alone came out 2-17% dark: 17% on the sun, 11% on the point light, 6% on the panel, less on large lights. Light alone came out 0-2% dark. The cause was the firefly clamp, cutting each technique's rare bright samples. `--ptFireflyClamp 0` hadn't turned it off: the renderer sets it again from the dome once the dome loads (`calibrateFireflyClamp`). The test now turns it off through `ptFireflyClampStill`. The same clamp, calibrated from that dome, cut MIS's image by 1.2%. That is the indirect clamp working as designed, not a pdf error.
+Its first run failed, and showed what it can find. BSDF alone came out 2-17% dark: 17% on the sun, 11% on the point light, 6% on the panel, less on large lights. Light alone came out 0-2% dark. The cause was the firefly clamp, cutting each technique's rare bright samples. `--ptFireflyClamp 0` hadn't turned it off: the renderer set it again from the dome once the dome loaded (`calibrateFireflyClamp`). That is fixed (renderer 3ff26d9): a command line's clamp now holds, and the test asks for 0. The same clamp, calibrated from that dome, cut MIS's image by 1.2%. That is the indirect clamp working as designed, not a pdf error.
 
 The planted 2% error the check asks for is in the unit test, on the shader's own weights compiled as C++: `LightPick.LightSamplesAloneBsdfRaysAloneAndBothGiveOneIrradiance`, light alone 1/1.02 and BSDF alone 1.
 
