@@ -385,6 +385,9 @@ except 33, which was refuted and isn't listed. Severity is the skeptic's.
 - *Severity:* high for 40; medium for 4 and 24; low for 43.
 
 **0b. Base bodies. Easy.** Findings 2, 3 and 16.
+
+*Built 2026-11-08 (renderer de3a2ff), awaiting a look: as described. `dson::jointWeights` is the shared TriAx reader; ShapeOptions' `near`/`far` became `inner`/`outer` (windows.h defines them away). Test `Fit.BaseBodiesByGenderSkinnedAndInstalledLater`.*
+
 - *The bugs:*
   - The male hint's regex `male(?!.*female)` matches inside `Genesis8Female.dsf`, so male items are measured against the female
     base (`bases.cpp:33`). This hits all four generations.
@@ -398,6 +401,9 @@ except 33, which was refuted and isn't listed. Severity is the skeptic's.
 - *Severity:* medium, medium, low.
 
 **0c. `sameTopology` is true only for G8 with G8.1. Easy.** Finding 8.
+
+*Built 2026-11-08 (renderer 94d19e7): one generation, or G8 with G8.1; callers still check vertex counts (a female and a male mesh differ).*
+
 - *The bug:* G3 and G8 have different vertex counts (17,418 against 16,556 for the females) and no polygon in the same order, yet
   `sameTopology` treats them as one (`generation.cpp:22-26`). Output is right today only because a size guard catches it. It
   skips the shared base-to-target search, and 0h would build on the wrong claim.
@@ -405,6 +411,9 @@ except 33, which was refuted and isn't listed. Severity is the skeptic's.
 - *Severity:* low.
 
 **0d. Pruned skeletons aim like full ones. Easy.** Finding 0.
+
+*Built 2026-11-08 (renderer ffb6e48), awaiting a look: `rigidPlan`'s `whole` is the base cage's skeleton, a Skyrim outfit's body included. Test `Fit.APrunedItemsLimbTurnsByItsBasesJoint`.*
+
 - *The bug:* `rigidPlan` looks for each bone's aim joint only in the item's own skeleton (`transfer.cpp:132-152`).
   - 30% of 378 sampled G8F items lack one somewhere (dresses without a shin, pants without a foot). Their limbs keep the parent's
     turn and stretch, while the base is planned from the full skeleton.
@@ -413,6 +422,9 @@ except 33, which was refuted and isn't listed. Severity is the skeptic's.
 - *Severity:* high.
 
 **0e. Still poses retarget. Easy.** Finding 19.
+
+*Built 2026-11-08 (renderer 70dd166), awaiting a look. Skipped controls are the file's that neither the figure nor the source skeleton has. The base .dsf read on the app thread was not timed; it is the same read an animated file already made. Test `Retarget.aStillPoseForAnotherGenesisIsRetargetedToo`.*
+
 - *The bug:* only animated pose presets go through the retarget (`src/fv_host_looks.cpp:176-203`). A G8 still pose on Genesis 9
   moves only hip, pelvis and head.
 - *The fix:*
@@ -426,11 +438,17 @@ except 33, which was refuted and isn't listed. Severity is the skeptic's.
 - *Severity:* high.
 
 **0f. Pose tab groups. Easy.** Findings 21 and 41.
+
+*Built 2026-11-08 (renderer abf81a4): `parseBone`'s token and side, the leg tried before the arm. Test `PoseRig.BonesAreGroupedByWhatTheyAre`.*
+
 - *The bug:* G9's toes are listed under the arms, and its pectorals, eyes and ears under Other (`pose_rig.cpp:43-74`).
 - *The fix:* group from `parseBone`. Step 2 keeps the test as a regression test.
 - *Severity:* low.
 
 **0g1. The Skyrim skeleton is the whole tree. Moderate.** Finding 23.
+
+*Built 2026-11-08 (renderer 5850655), awaiting a look, narrower than planned. 0d already gives the fit the body's skeleton for the joints a garment lacks, which was the thigh symptom. What was built: every node named as a Skyrim bone is kept, skinned or not; the height scale measures from the head, else the neck, else the chest, to the feet, on the outfit or its body and the figure alike, with a note when nothing can be measured. Not built: merging a sibling file's body skeleton into the garment's, and reading an installed skeleton mod. Test `Nif.ItStandsAsTallAsTheFigureByTheHighestJointBothHave`.*
+
 - *The bug:* the item skeleton is only the skinned bones and their ancestors (`nif_wear.cpp:96-156`).
   - On Helga's dress the right thigh is aimed and stretched onto the figure while the left is only moved, about 4 cm apart at the
     knee.
