@@ -148,6 +148,22 @@ direction table read at run time (renderer 844ebc2). With both fixed a still fra
 
     Only 2 bounces gains (109 → 75), and the Render tab doesn't offer it. Even the last vertex's reorder,
     with almost no work after it, pays for itself. Don't try to save reorders by ray type again.
+- **Where a frame goes by what it shows** (*measured 2026-11-08* with Display › Time, 1TEST at
+  1920×1080, the user's render settings; the still at a fixed 4 samples a frame, no Auto SPP or
+  adaptive stop). Shares of the frame's GPU time by what each pixel's camera ray met, and the cost of
+  those pixels against the frame's average sample:
+
+  | View | Frame | Largest shares |
+  |---|---|---|
+  | Camera 3's pose, still | 286 ms (72 a sample) | the room 32% (0.8×), the face figure's skin 31% (2.8×), its hair 13% (1.07×), the curtains 6% |
+  | Camera 3's pose, orbiting | 14.1 ms trace | the hair 23% (0.97×), the room 22%, the face figure's other item 17% (1.67×), its skin 15% (0.79×, the thin preview), a bodysuit 5% |
+  | Saved view, still | 269 ms | the room 23%, a tufted sofa 20% (2.7×), curtains 9%, the figure 5%; 40% in smaller lines |
+  | Saved view, orbiting | 4.3 ms trace | the room 59%, the sofa 9% (1.5×) |
+
+  So the still's hot spot is the skin's walk, not the hair; the moving frame's hair is about a
+  quarter of it at average cost. The time is wall time charged to the first hit, so shadow rays
+  through hair onto skin count as skin. The item named "geometry" then is named by its owner since
+  (renderer a1bb87b).
 - **Aerial perspective sun shadow ray.** *Open.* Still one `TraceShadow` per camera path whenever
   the sun's share is nonzero (`gltf_pathtrace.slang` ~1197). Russian roulette on it is unbiased.
   Only the physical sky uses it.

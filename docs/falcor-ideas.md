@@ -886,7 +886,7 @@ Done (renderer f3306e0, protocol 53); see improvements.md's Done table. Display 
 - **As planned:** the optional extension, the device clock read at the top of `processPixel` and before the result, viridis on a log scale, a `VariantKey` bit of its own (`USE_PIXEL_TIME`).
 - **Beyond the plan:** the sum per first hit is by instance, not material, so the host names it by prop and node (the `time` topic). An accumulation keeps the mean of its frames' times in the convergence image, with the adaptive stop off.
 - **Seen on the first run** (Mirel.glb, headless, 512²): the sky took 34-39% of the frame at 0.4-0.45 times the average pixel; the hair cost 7.5-9.8 times it, the body 3.8-4.6. The sky shows blocks: wall time counts the SM's other warps too.
-- **Left out:** the Check below (10TEST with the hair hidden) is not run yet.
+- **Measured on 1TEST** (2026-11-08, 1920×1080, the user's render settings, the still at a fixed 4 samples a frame; see pathtracer-perf-audit.md's Tier 2): at Camera 3's pose the still is the skin's (31% of the frame from about 11% of the pixels, 2.8 times the average sample), the hair about average (13%, 1.07 times); the moving frame is a quarter hair at average cost. The Check ran as hiding the club's main mesh (no hair line was named "hair"): the still fell 25% for a 32% share, 21% for 23% in the saved view, so the shares are a fair guide to where time goes but not what a removal saves, as what lies behind is traced instead.
 
 A debug build that records how long each pixel's thread ran and shows it as a heat map. One frame says which surfaces cost most, where today that takes a run per feature switched off.
 
