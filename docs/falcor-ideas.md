@@ -1353,7 +1353,9 @@ Uniform haze reads as a grey veil; beams read as volume when the density varies.
 - **Difficulty:** Moderate — new numerics on the every-frame path, but on two segments only.
 - **Check:** unit tests: ratio tracking of a constant density against exp(−σd) and of the height profile against its closed form; a histogram of delta-tracked distances against the pdf. A look in 1TEST, beside uniform haze.
 
-### Hair memory rung: strand segments in one piece — Moderate
+### Hair memory rung: strand segments in one piece — Moderate — done 2026-11-08
+
+Done; see improvements.md's Done table. Every segment goes to one piece at once (`Lines::pieces`, `WearQuality::strandPieces`), not a share and not by straightness. Our second piece's point lies on the chord, so a curved run gains from it as much as a straight one, and one piece draws the same shape. The trace cost is the one measured when two pieces came in, and only a scene past memory pays it. Not timed again.
 
 When a scene doesn't fit the card's memory, strand hair today loses strands. Drawing its segments in one piece instead of two gives triangles back first, keeping every strand, at some cost in trace time.
 

@@ -181,11 +181,12 @@ Each ships alone: a commit and renderer pin, unit tests, and what to look at.
    least one, waiting in `Residency::arriving()`), so several hairs no longer build their BVHs in one submission. The 16M wasn't measured against the driver's
    timeout, which nothing here reached, and a single BVH can't be split, so one very large hair still builds in one submission.
 9. **Reduced detail for what is in the scene.** Done 2026-11-01. A worn item is built again a step down over the cage it has (`mesh::remade` from `BuiltMesh::source`; `Figure::remakeInputs`,
-   `buildRemade`, `commitRemade`), on a worker, and goes in through the feed's ordinary swap, so dials, the pose, a drape and bindings stay: half then a quarter of a hair's strands, a subdivision level less
+   `buildRemade`, `commitRemade`), on a worker, and goes in through the feed's ordinary swap, so dials, the pose, a drape and bindings stay: a hair's segments in one piece (`Lines::pieces`, added
+   2026-11-08: the same shape in half the triangles, every strand kept, traced slower), then half and a quarter of its strands; a subdivision level less
    for what is subdivided. It goes after settling and after textures reach 2K (`kDetailAfterExtent`), before they go lower: the largest first, the selected figure's last, what is Keep full after every
    texture, and nothing under 32 MB. What shows waits, for as long as settling takes, for what is about to settle. Room back: textures to 2K, then items a step at a time, then the other textures. No tier files:
    `Lines::keep` draws nested shares already, and a build takes under a second. `MeshRef` no longer holds a mesh, which would have kept every old one. Left as they are: a body stays full, not being a worn item;
-   no piece-per-strand rung; a swap restarts a still and DLSS's history, with no motion carried across; an export moves no detail while it runs, and says what it began with.
+   a swap restarts a still and DLSS's history, with no motion carried across; an export moves no detail while it runs, and says what it began with.
 10. **Hit signal.** Done 2026-11-01, without Cold: see "Not doing". Near full (under a quarter of the budget free, or anything given up already), eight frames of each rest count one pixel in sixteen, per material and by how large a long edge each first hit
     could show (`shaders/hit_signal.h.slang`, `PathTracer::countHits`). A level then weighs its bytes over the hits that would miss it (`ImageFit::weight`), items likewise (`detailSteps`), and an item no ray reaches goes before any texture. A new count is followed through a step
     at each reading of the memory (`Residency::followHits`): with room what hits miss comes back at once, and only that; without, what they want at least twice less makes the room (`lowerForExchange`). Items come back most reached first, those none reach after the textures. Left as they are:
