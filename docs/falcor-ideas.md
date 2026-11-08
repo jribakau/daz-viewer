@@ -103,7 +103,7 @@ Cheap, low risk, clear payoff. By theme, best first.
 
 - **False-colour exposure view** (Easy): A Display mode that paints exposure stops in false colour, so the user reads clipped lights and a face's exposure off the frame; it is one post-process branch and changes nothing in the trace.
 - **A wipe against a kept frame** (Easy): Snapshot a converged still and drag a divider between it and the live image, so the user judges any change side by side; raw against denoised can come later.
-- **Display views for material, instance, mesh density and back-facing normals** (Easy): Material, instance, mesh-density, back-facing-normal and shading-path views, added as cases in the existing visualize switch and reached from the Display menu.
+- **Display views for material, instance, mesh density and back-facing normals** (Easy, *done 2026-11-08*, Display's second row): Material, instance, mesh-density, back-facing-normal and shading-path views, added as cases in the existing visualize switch and reached from the Display menu.
 - **A map of where each pixel of a still stopped** (Easy): Keep each still pixel's sample count in the sign of the convergence image and show it as a map, so the adaptive stop's settings are set on evidence.
 - **Pixel readout: what is at this pixel, and how bright** (Moderate): A readout of a pixel's evaluated material and its radiance in cd/m²: first a texel readback beside the existing pick, then a one-thread flag mode next to the camera-medium probe. *Done 2026-11-07.*
 - **Driver ray-tracing validation behind FV_RTV** (Easy): Turn on VK_NV_ray_tracing_validation under an FV_RTV switch, so misuse of acceleration structures is logged and kept in the crash trail before the device is lost.
@@ -804,7 +804,13 @@ Keep the converged still as a snapshot, change something, and drag a divider acr
 - **Difficulty:** Easy — one comparison in an existing full-screen pass; the app's handle is most of it.
 - **Check:** a vitest of the control's state. A look for the user: on a converged still, snapshot, change the exposure, drag the divider; the left side stays the old frame.
 
-### Display views for material, instance, mesh density and back-facing normals — Easy
+### Display views for material, instance, mesh density and back-facing normals — Easy — done 2026-11-08
+
+Done (renderer 8874512, protocol 52); see improvements.md's Done table. Display has a second row of views: Material, Object, Density and Facing.
+- **Object** colours each part of a prop: a figure's body, each garment, the hair. That is the mesh's owner (`GltfRenderNode::ownerID`), not the render node: a figure's surfaces are render nodes of their own, so a node's colour would only repeat Material.
+- **Density** is the triangle's size (the side of the square of twice its area), viridis over 0.5 mm to 50 cm, a tenth of the ramp for each subdivision level. That is world size, not screen size, so it holds still as the camera moves.
+- **Colours:** ids by `idColor` (`shaders/debug_colors.h.slang`), not `hashToColor`. Its hue steps by the golden ratio, so neighbouring indices are always far apart, which a hash can't promise.
+- **Left out:** the shading-path view (MaterialType).
 
 More Display modes, each a full-frame colour map: which surface this pixel is, how finely the mesh is cut here, where a bump tilts away from the eye, and which shading path a first hit takes.
 

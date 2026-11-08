@@ -82,6 +82,10 @@ const DISPLAYS: [DisplayMode, string][] = [
   ['wireframe', 'Wireframe'],
   ['normals', 'Normals'],
   ['exposure', 'False-colour exposure'],
+  ['material', 'Material colours'],
+  ['object', 'Object colours'],
+  ['density', 'Triangle density'],
+  ['facing', 'Back-facing normals'],
 ]
 
 export const COMMANDS: readonly Command[] = [

@@ -24,7 +24,24 @@
       title: 'The shaded image in false colour: a band for each stop of exposure around middle grey, and what the image clips or crushes in colours of their own, to read which lights blow out and where a face sits',
     },
   ]
-  const current = $derived(DISPLAY.find((d) => d.id === V.display) ?? DISPLAY[0])
+  // Views that check the scene rather than draw it, a row of their own (the renderer's debug views)
+  const CHECKS: { id: DisplayMode; label: string; title: string }[] = [
+    { id: 'material', label: 'Material', title: 'A colour for each material: which surface each pixel is, an eye\'s moisture from its cornea, one garment layer from the next' },
+    { id: 'object', label: 'Object', title: 'A colour for each part of each prop: a figure\'s body, each garment, the hair' },
+    {
+      id: 'density',
+      label: 'Density',
+      title: 'How large the mesh\'s triangles are, from half a millimetre (violet) to half a metre (yellow): where an item came in with less detail, or a mesh is cut finer than it shows',
+    },
+    {
+      id: 'facing',
+      label: 'Facing',
+      title: 'In magenta, where a surface\'s shading normal (with its normal and detail maps) turns away from you though the surface faces you: dark specks and odd highlights come from there',
+    },
+  ]
+  const current = $derived([...DISPLAY, ...CHECKS].find((d) => d.id === V.display) ?? DISPLAY[0])
+  // The Density view's scale, as the renderer's (debug_colors.h.slang): viridis over 0.5 mm to 50 cm, log
+  const DENSITY_STOPS = ['½ mm', '5 mm', '5 cm', '50 cm']
 </script>
 
 <Dropdown label="Display" variant="ghost" title="How the viewport draws the scene, and what it shows over it">
@@ -34,6 +51,19 @@
       <button class:on={V.display === d.id} aria-pressed={V.display === d.id} onclick={() => app.setView({ display: d.id })} title={d.title}>{d.label}</button>
     {/each}
   </div>
+  <div class="seg" role="group" aria-label="Check views">
+    {#each CHECKS as d (d.id)}
+      <button class:on={V.display === d.id} aria-pressed={V.display === d.id} onclick={() => app.setView({ display: d.id })} title={d.title}>{d.label}</button>
+    {/each}
+  </div>
+  {#if V.display === 'density'}
+    <div class="ramp" aria-label="Triangle size, violet small to yellow large">
+      <i></i>
+      <div>{#each DENSITY_STOPS as s (s)}<span>{s}</span>{/each}</div>
+    </div>
+  {:else if V.display === 'facing'}
+    <div class="note"><i></i>the shading normal turns away from you</div>
+  {/if}
   {#if V.display === 'exposure'}
     <div class="legend" role="list" aria-label="Exposure bands, in stops from middle grey">
       {#each [EXPOSURE_CRUSHED, ...EXPOSURE_BANDS, EXPOSURE_CLIPPED] as b (b.label)}
@@ -96,6 +126,41 @@
     width: 100%;
     height: 10px;
     border-radius: 2px;
+  }
+
+  .ramp {
+    margin-bottom: 6px;
+    font-size: 10px;
+    color: var(--muted);
+  }
+
+  .ramp i {
+    display: block;
+    height: 10px;
+    border-radius: 2px;
+    background: linear-gradient(to right, #440154, #3b528b, #21918c, #5ec962, #fde725);
+  }
+
+  .ramp div {
+    display: flex;
+    justify-content: space-between;
+    margin-top: 2px;
+  }
+
+  .note {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 6px;
+    font-size: 10px;
+    color: var(--muted);
+  }
+
+  .note i {
+    width: 10px;
+    height: 10px;
+    border-radius: 2px;
+    background: rgb(242 51 191);
   }
 
   hr {
