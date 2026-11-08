@@ -176,7 +176,7 @@ Bigger or less certain, worth knowing. By theme, best first.
 
 **Testing and measurement**
 
-- **NEE-only and BSDF-only switches, and a test that they agree with MIS** (Moderate): A debug estimator switch (MIS, NEE only, BSDF only) and a render test that the three agree, the only check that can catch a light pdf wrong the same way in every mode.
+- **NEE-only and BSDF-only switches, and a test that they agree with MIS** (Moderate, *done 2026-11-08*, they agree within 0.01%): A debug estimator switch (MIS, NEE only, BSDF only) and a render test that the three agree, the only check that can catch a light pdf wrong the same way in every mode.
 - **Mitsuba 3 twins of a few test scenes** (Moderate): Emit three render-test scenes as Mitsuba 3 dicts too, for ground truth outside our code: first to settle the skin walk's 0.5-1.5% residual, then rough glass, conductors and the HDR dome.
 - **A GPU test fixture in the gtest suite** (Moderate): A gtest fixture that compiles the production Slang headers and runs them on the GPU against their C++ twins, starting from the cloth bench's device setup; later the real texture backend under the residency oracle.
 - **Scene B after scene A renders as B alone** (Easy): A render test that opens scene A, then B, and checks B matches B opened fresh within noise, insurance for path tracer state carried between scenes (no such leak is recorded yet).
@@ -1030,7 +1030,22 @@ reference at equal time, on the user's own scenes.
 - **Check:** ask first (minutes a run). `ptSampler` 0 against 1 at a known view should give back the
   documented 1.4–2× within noise.
 
-### NEE-only and BSDF-only switches, and a test that they agree with MIS — Moderate
+### NEE-only and BSDF-only switches, and a test that they agree with MIS — Moderate — done 2026-11-08
+
+Done; see improvements.md's Done table. `ptEstimator` (0 MIS, 1 light samples alone, 2 BSDF rays alone) changes the weights at every MIS site through two functions in `shaders/light_pick.h.slang`. A direction only one technique reaches stays that technique's in every mode, which is Falcor's rule. At 0 the image is bit-identical to before (the golden gate's four views). `tests/render/estimator_agreement.py` renders a dome with a bright window (the compensated table), an emissive panel, 40 small emitters, a sized point light and a sun-sized directional light, with the light tree and with the table by power, 8 seeds of 1,024 samples per mode, at 192x192.
+
+The modes agree, so no light pdf is wrong in this scene:
+
+| | MIS | Light alone | BSDF alone |
+|---|---|---|---|
+| Light tree | 1.05670 | 1.05672 | 1.05665 |
+| Table by power | 1.05672 | 1.05676 | 1.05664 |
+
+That is within 0.01%, every pair under 0.4 standard errors, quadrants included. The test resolves about 0.4% between light alone and BSDF alone, and about 0.06% for MIS.
+
+Its first run failed, and showed what it can find. BSDF alone came out 2-17% dark: 17% on the sun, 11% on the point light, 6% on the panel, less on large lights. Light alone came out 0-2% dark. The cause was the firefly clamp, cutting each technique's rare bright samples. `--ptFireflyClamp 0` hadn't turned it off: the renderer sets it again from the dome once the dome loads (`calibrateFireflyClamp`). The test now turns it off through `ptFireflyClampStill`. The same clamp, calibrated from that dome, cut MIS's image by 1.2%. That is the indirect clamp working as designed, not a pdf error.
+
+The planted 2% error the check asks for is in the unit test, on the shader's own weights compiled as C++: `LightPick.LightSamplesAloneBsdfRaysAloneAndBothGiveOneIrradiance`, light alone 1/1.02 and BSDF alone 1.
 
 The one check that finds a light pdf wrong the same way in every mode, an error that biases every
 image unseen.
