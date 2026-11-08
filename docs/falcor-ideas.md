@@ -138,7 +138,7 @@ Bigger or less certain, worth knowing. By theme, best first.
 **Light sampling and emitters**
 
 - **Light weights from each triangle's own texels** (Moderate): Weigh each emissive triangle by its own texels so Casino Strip's light samples stop landing on the black parts of its facade masks (offline: 76-99% of samples on black today, 0-14% after).
-- **Split big emitters into light-tree leaves of their own** (Moderate): Split building-sized emitters into SAOH sub-leaves with their own bounds and cones, so a point on the street samples the signs near it; pays only after per-triangle weights.
+- **Split big emitters into light-tree leaves of their own** (Moderate): Split building-sized emitters into SAOH sub-leaves with their own bounds and cones, so a point on the street samples the signs near it; pays only after per-triangle weights. *Measured and rejected 2026-11-08: 7TEST's noise rose 43-57% with the split.*
 - **Refit the light tree when an emitter moves** (Moderate): On a rigid emitter move, refit the moved leaf and its ancestors and upload only the group table, instead of rebuilding every emissive triangle each frame of a drag.
 - **Self-contained emissive triangle records** (Moderate): Bake world-space vertices and UVs into emissive records so a light sample is one load, not a chain; its share of the frame is unknown and likely small, so measure first.
 - **A cheap RIS target, the full material only for the kept sample** (Moderate): Weigh RIS candidates with a Lambert + GGX stand-in and run the full layered material only on the kept one; it matters only if light reuse returns.
@@ -279,7 +279,25 @@ Light samples lean toward the lamps a surface faces, away from those on its hori
 - **Difficulty:** Easy — a local change to two shared Slang/C++ functions with gtests.
 - **Check:** gtests `LightTree.*` and `LightPick.*`. Noise at equal samples on 1TEST Camera 3 and 7TEST, means within 0.5%: the number decides, not the eye; ask first.
 
-### Split big emitters into light-tree leaves of their own — Moderate
+### Split big emitters into light-tree leaves of their own — Moderate — measured and rejected 2026-11-08
+
+Built and measured, then taken out at the result: see improvements.md's Checked and rejected table. The build was as planned:
+- binned SAOH over each emitter wider than 2 m (12 bins, PBRT-v4's cost), run per emitter in parallel;
+- a per-triangle slot table (render node and triangleID to table place and leaf) for the BSDF hit's climb;
+- unit tests for the split, the slots and walk/climb agreement over a split facade.
+
+7TEST is far bigger than read from code: 117 emitters, 3.36 million emissive triangles. Results from its saved free view (inside the Mercedes, facing the mall's shop fronts and two figures), 1280x827, the user's Render tab, raw 64-sample stills at two seeds:
+
+| Leaf size | Tree nodes | Two-seed noise | Luminance | Table rebuild |
+|---|---|---|---|---|
+| one leaf per emitter (as is) | about 200 | 0.344 | 0.206 | 276-398 ms |
+| 512 triangles | 7,344 | 0.493 | 0.279 | 452-483 ms |
+| 2,048 | about 2,000 | 0.539 | 0.297 | 404-440 ms |
+| 4,096 | about 1,000 | 0.492 | 0.274 | 298-305 ms |
+| 16,384 | 304 | 0.330 | 0.193 | 265-285 ms |
+
+The time a still took and the mean brightness were the same in every run (within 0.03%), so the split was unbiased and cost nothing per sample. The noise rose most on the shop fronts and the pavement at their base, the very points it was meant for. The likely cause is the node estimate (weight over distance squared, with the cone and the bounds' angle): a tight leaf just above or beside a point rates high, though its signs face out and the point sees them edge-on. Whole-emitter leaves, picked inside by power, don't make that mistake. A better per-leaf estimate (the emitter's own cosine at the point, or visibility) is the variant that could change this. The code survives only as a patch in that session's scratchpad (light_tree_split.patch).
+
 
 A figure at a Casino Strip shop front would draw light from the signs beside it, not from those 40 m up the building.
 
