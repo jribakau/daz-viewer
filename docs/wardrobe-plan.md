@@ -611,6 +611,8 @@ except 33, which was refuted and isn't listed. Severity is the skeptic's.
 
 *Bone-driven correctives and own copies built 2026-11-09 (renderer 07d6d94), awaiting a look. An item's own corrective files (`dson::hiddenMorph` names) join the joint-corrective load after the figure's own, only for names the figure has neither a channel nor a Morphs file for (DAZ's `-0x...` tag taken off), with their formulas added once a name; a refitted item uses neither its correctives nor its own copies. Test `Wardrobe.AnItemsOwnCorrectiveFiresOnTheFiguresBone`. Not built: scene-file items, the projection index.*
 
+*Scene-file items built 2026-11-09 (renderer 33709c0), awaiting a look: `Figure::load` calls `followSceneItems`, which binds every conforming part a scene file brings (`bindParts`, `projectParts`, the wear's own steps factored out) and gives each a follower through `followBody` and `addAdjustments`, as `commitWear` now does too. A channel the scene set the item's own copy in stays the item's; an item of another generation (`generationsOf` on its source file) keeps neither its copies nor its correctives; a scene's geograft now hides the skin under it. On DAZ's Tutorials Sample Scene 02 the step costs 86 ms on the first open and 47 on the next, of a 0.6-1.0 s `Figure::load`. Test `Wardrobe.AnItemTheSceneFileBringsFollowsTheBodyAsAWornOneDoes` on a new Box Figure Dressed fixture. Still not built: the projection index.*
+
 - **Bone-driven correctives.** A vendor corrective whose name the figure lacks is dropped, with its bone-driven formula
   (`figure_wardrobe.cpp:977`). MUO Sweater on Genesis 9 loses 41 of its 88, mostly twists (`body_cbs_forearm_x80p_r` is the
   forearm twisted +80°). Its elbow bend, which shares a figure name, already works.
