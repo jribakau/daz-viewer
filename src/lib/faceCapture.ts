@@ -3,8 +3,10 @@
 // head's rotation; this turns them into the figure's own face dials and head and neck bones. Pure: the
 // tracker is faceTracker.ts, the panel FaceCapture.svelte.
 //
-// Genesis 9 and 8.1 faces are rigged with the same units as ARKit, so most values go one to one onto
-// a dial named alike (file stems, as the morphs topic lists them). Genesis 3 and 8 have expression
+// The values come two ways (fuse): MediaPipe's own network, and a fit of the figure's units to the
+// face's points (faceFit.ts), which reads the brows, mouth and jaw far better; the eyes stay the
+// network's. Genesis 9 and 8.1 faces are rigged with the same units as ARKit, so most values go one
+// to one onto a dial named alike (file stems, as the morphs topic lists them). Genesis 3 and 8 have expression
 // dials instead (eCTRL*), a rough match: some ARKit values have none, some share one. DAZ's two-way
 // dials are positive for their first word ("Up-Down": up), and their "Side-Side" for the figure's right.
 
@@ -50,9 +52,12 @@ const facsGaze: FaceDial[] = [
 const GENESIS9: FaceDial[] = [
   ...both((side) => [
     one(`facs_bs_BrowDown${side}`, `browDown${side}`),
-    one(`facs_bs_BrowInnerUp${side}`, 'browInnerUp'),
+    one(`facs_bs_BrowInnerUp${side}`, `browInnerUp${side}`),
     one(`facs_bs_BrowOuterUp${side}`, `browOuterUp${side}`),
-    one(`facs_bs_CheekPuff${side}`, 'cheekPuff'),
+    // the brows drawn together, and the nose's bridge wrinkled pulling their inner ends down (anger)
+    one(`facs_bs_BrowSqueeze${side}`, `browSqueeze${side}`),
+    one(`facs_bs_NoseSneerUpper${side}`, `noseSneerUpper${side}`),
+    one(`facs_bs_CheekPuff${side}`, `cheekPuff${side}`),
     one(`facs_bs_CheekSquint${side}`, `cheekSquint${side}`),
     one(`facs_bs_EyeBlink${side}`, `eyeBlink${side}`),
     one(`facs_bs_EyeSquint${side}`, `eyeSquint${side}`),
@@ -86,10 +91,19 @@ const GENESIS9: FaceDial[] = [
 // the eyelids and jaw move by joints (facs_jnt_), the rest are shapes (_div2)
 const GENESIS8_1: FaceDial[] = [
   ...both((side) => [
-    one(`facs_bs_BrowDown${side}_div2`, `browDown${side}`),
-    one(`facs_bs_BrowInnerUp${side}_div2`, 'browInnerUp'),
+    // no unit of its own for the nose bridge's wrinkle: half to the brow, half to the nose
+    {
+      dial: `facs_bs_BrowDown${side}_div2`,
+      terms: [
+        [`browDown${side}`, 1],
+        [`noseSneerUpper${side}`, 0.5],
+      ],
+      min: 0,
+      max: 1,
+    },
+    one(`facs_bs_BrowInnerUp${side}_div2`, `browInnerUp${side}`),
     one(`facs_bs_BrowOuterUp${side}_div2`, `browOuterUp${side}`),
-    one(`facs_bs_CheekPuff${side}_div2`, 'cheekPuff'),
+    one(`facs_bs_CheekPuff${side}_div2`, `cheekPuff${side}`),
     one(`facs_bs_CheekSquint${side}_div2`, `cheekSquint${side}`),
     one(`facs_jnt_EyeBlink${side}`, `eyeBlink${side}`),
     one(`facs_bs_EyeSquint${side}_div2`, `eyeSquint${side}`),
@@ -101,7 +115,15 @@ const GENESIS8_1: FaceDial[] = [
     one(`facs_bs_MouthSmile${side}_div2`, `mouthSmile${side}`),
     one(`facs_bs_MouthStretch${side}_div2`, `mouthStretch${side}`),
     one(`facs_bs_MouthUpperUp${side}_div2`, `mouthUpperUp${side}`),
-    one(`facs_bs_NoseSneer${side}_div2`, `noseSneer${side}`),
+    {
+      dial: `facs_bs_NoseSneer${side}_div2`,
+      terms: [
+        [`noseSneer${side}`, 1],
+        [`noseSneerUpper${side}`, 0.5],
+      ],
+      min: 0,
+      max: 1,
+    },
   ]),
   one('facs_jnt_JawForward', 'jawForward'),
   one('facs_jnt_JawLeft', 'jawLeft'),
@@ -126,9 +148,19 @@ const GENESIS8: FaceDial[] = [
     one(`eCTRLEyesClosed${s}`, `eyeBlink${side}`),
     one(`eCTRLEyesSquint${s}`, `eyeSquint${side}`),
     one(`eCTRLEyesWiden${s}`, `eyeWide${side}`),
-    one(`eCTRLBrowUp-Down${s}`, `browDown${side}`, -1, -1, 1),
+    {
+      dial: `eCTRLBrowUp-Down${s}`,
+      terms: [
+        [`browDown${side}`, -1],
+        [`noseSneerUpper${side}`, -0.5],
+      ],
+      min: -1,
+      max: 1,
+    },
+    one(`eCTRLBrowInnerUp-Down${s}`, `browInnerUp${side}`, 1, -1, 1),
+    one(`eCTRLBrowSqueeze${s}`, `browSqueeze${side}`),
     one(`eCTRLBrowOuterUp-Down${s}`, `browOuterUp${side}`, 1, -1, 1),
-    one(`eCTRLCheeksBalloon${s}`, 'cheekPuff'),
+    one(`eCTRLCheeksBalloon${s}`, `cheekPuff${side}`),
     one(`eCTRLCheekEyeFlex${s}`, `cheekSquint${side}`, 1, -1, 1),
     one(`eCTRLMouthSmileSimple${s}`, `mouthSmile${side}`, 1, -1, 1),
     one(`eCTRLMouthCornerUp-Down${s}`, `mouthFrown${side}`, -1, -1, 1),
@@ -136,7 +168,6 @@ const GENESIS8: FaceDial[] = [
     one(`eCTRLLipTopUp-Down${s}`, `mouthUpperUp${side}`, 1, -1, 1),
     one(`eCTRLLipBottomUp-Down${s}`, `mouthLowerDown${side}`, -1, -1, 1),
   ]),
-  one('eCTRLBrowInnerUp-Down', 'browInnerUp', 1, -1, 1),
   one('eCTRLMouthOpen', 'jawOpen'),
   one('eCTRLJawOut-In', 'jawForward', 1, -0.5, 1),
   { dial: 'eCTRLJawSide-Side', terms: [['jawRight', 1], ['jawLeft', -1]], min: -1, max: 1 },
@@ -144,7 +175,17 @@ const GENESIS8: FaceDial[] = [
   one('eCTRLLipsPucker', 'mouthPucker'),
   one('eCTRLLipsPuckerWide', 'mouthFunnel'),
   { dial: 'eCTRLLipsPressed', terms: [['mouthPressLeft', 0.5], ['mouthPressRight', 0.5]], min: 0, max: 1 },
-  { dial: 'eCTRLNoseWrinkle', terms: [['noseSneerLeft', 0.5], ['noseSneerRight', 0.5]], min: 0, max: 1 },
+  {
+    dial: 'eCTRLNoseWrinkle',
+    terms: [
+      ['noseSneerLeft', 0.5],
+      ['noseSneerRight', 0.5],
+      ['noseSneerUpperLeft', 0.25],
+      ['noseSneerUpperRight', 0.25],
+    ],
+    min: 0,
+    max: 1,
+  },
   one('eCTRLLipBottomOut-In', 'mouthRollLower', -1, -1, 1),
   one('eCTRLLipTopOut-In', 'mouthRollUpper', -1, -1, 1),
   one('eCTRLTongueIn-Out', 'tongueOut', -1, -1, 1),
@@ -201,9 +242,37 @@ export function lipOverSmile(shapes: Shapes): Shapes {
   return out
 }
 
-/** Every dial of the rig and its value for `shapes`: all of them each time, so a face that relaxes goes back to 0. */
+/**
+ * The values to put on the figure: the fit's (faceFit.ts, the points read with the figure's own
+ * units) where it has them, the tracker's network's for the eyes, the nose's sneer, the jaw's push
+ * forward and the tongue, which the points barely show. A cheek's squint is the more of the two.
+ * Without a fit (no points), the network's alone, its broad smile's lip lowered (lipOverSmile).
+ * Either way each brow's inner raise and each cheek's puff come per side, as the figures have them.
+ */
+export function fuse(tracked: Shapes, fitted: Shapes | null): Shapes {
+  if (!fitted) {
+    const out = lipOverSmile(tracked)
+    for (const side of ['Left', 'Right']) {
+      out[`browInnerUp${side}`] ??= tracked.browInnerUp ?? 0
+      out[`cheekPuff${side}`] ??= tracked.cheekPuff ?? 0
+    }
+    return out
+  }
+  const out: Shapes = { ...tracked }
+  for (const [name, v] of Object.entries(fitted)) {
+    if (name.startsWith('eye')) continue
+    out[name] = name.startsWith('cheekSquint') ? Math.max(v, tracked[name] ?? 0) : v
+  }
+  // ARKit's one-sided values, for whatever reads them
+  out.browInnerUp = ((out.browInnerUpLeft ?? 0) + (out.browInnerUpRight ?? 0)) / 2
+  out.cheekPuff = ((out.cheekPuffLeft ?? 0) + (out.cheekPuffRight ?? 0)) / 2
+  // the lips held shut over an open jaw: no more than the jaw the fit found
+  if (out.mouthClose !== undefined) out.mouthClose = Math.min(out.mouthClose, out.jawOpen ?? 0)
+  return out
+}
+
+/** Every dial of the rig and its value for `shapes` (fuse's): all of them each time, so a face that relaxes goes back to 0. */
 export function faceValues(rig: FaceRig, shapes: Shapes, o: FaceOptions): Record<string, number> {
-  shapes = lipOverSmile(shapes)
   const out: Record<string, number> = {}
   for (const d of FACE_DIALS[rig]) {
     if (d.gaze && !o.gaze) continue
@@ -443,13 +512,19 @@ export interface FaceSettings {
   head: boolean
   gaze: boolean
   mirror: boolean
-  /** The person's relaxed face from the camera: its values and head turn. */
-  neutral: { shapes: Shapes; head: HeadAngles | null } | null
-  /** The most each value reached when the person made their biggest faces (Calibrate range). */
-  reach: Shapes | null
+  /**
+   * The person's relaxed face from the camera: the tracker's values, the head's turn, and the face's
+   * points aligned (faceFit's alignedPoints), which the fit reads the person's own face against.
+   */
+  neutral: { shapes: Shapes; head: HeadAngles | null; points: number[] | null } | null
+  /**
+   * The most each value (fuse's) reached when the person made their biggest faces (Calibrate range).
+   * `reach`, the tracker's raw values before the fit (2026-11-09), is no longer read.
+   */
+  range: Shapes | null
 }
 
-export const defaultFaceSettings: FaceSettings = { strength: 1, smoothing: 0.3, head: true, gaze: true, mirror: false, neutral: null, reach: null }
+export const defaultFaceSettings: FaceSettings = { strength: 1, smoothing: 0.3, head: true, gaze: true, mirror: false, neutral: null, range: null }
 
 const num = (v: unknown, lo: number, hi: number, d: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d)
 
@@ -458,19 +533,21 @@ export function readFaceSettings(stored: unknown): FaceSettings {
   const s = (stored && typeof stored === 'object' ? stored : {}) as Partial<Record<keyof FaceSettings, unknown>>
   const d = defaultFaceSettings
   const bool = (v: unknown, def: boolean) => (typeof v === 'boolean' ? v : def)
-  const values = (v: unknown): Shapes | null => {
+  const values = (v: unknown, hi = 1): Shapes | null => {
     if (!v || typeof v !== 'object') return null
     const out: Shapes = {}
-    for (const [k, x] of Object.entries(v)) if (typeof x === 'number' && Number.isFinite(x)) out[k] = Math.min(1, Math.max(0, x))
+    for (const [k, x] of Object.entries(v)) if (typeof x === 'number' && Number.isFinite(x)) out[k] = Math.min(hi, Math.max(0, x))
     return out
   }
   let neutral: FaceSettings['neutral'] = null
-  const n = s.neutral as { shapes?: unknown; head?: unknown } | null | undefined
+  const n = s.neutral as { shapes?: unknown; head?: unknown; points?: unknown } | null | undefined
   const shapes = n && typeof n === 'object' ? values(n.shapes) : null
   if (n && shapes) {
     const h = n.head as Partial<HeadAngles> | null | undefined
     const head = h && typeof h === 'object' ? { pitch: num(h.pitch, -90, 90, 0), yaw: num(h.yaw, -90, 90, 0), roll: num(h.roll, -90, 90, 0) } : null
-    neutral = { shapes, head }
+    const p = n.points
+    const points = Array.isArray(p) && p.length > 0 && p.every((x) => typeof x === 'number' && Number.isFinite(x)) ? (p as number[]) : null
+    neutral = { shapes, head, points }
   }
   return {
     strength: num(s.strength, 0, 2, d.strength),
@@ -479,6 +556,7 @@ export function readFaceSettings(stored: unknown): FaceSettings {
     gaze: bool(s.gaze, d.gaze),
     mirror: bool(s.mirror, d.mirror),
     neutral,
-    reach: values(s.reach),
+    // the fit reads past 1 (faceFit's unitLimit)
+    range: values(s.range, 2),
   }
 }

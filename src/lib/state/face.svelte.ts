@@ -1,6 +1,7 @@
 // Face capture: a photo's face or the camera's, put on a figure's face dials and head (Pose › Face
-// capture, docs/face-capture.md). The mapping is faceCapture.ts, the tracker faceTracker.ts. It lives
-// here, not in the panel, so a camera keeps driving the face while another tab is open.
+// capture, docs/face-capture.md). The mapping is faceCapture.ts, the fit of the face's points
+// faceFit.ts, the tracker faceTracker.ts. It lives here, not in the panel, so a camera keeps driving
+// the face while another tab is open.
 //
 // What it sends goes as the sliders' edits do (morph.set, pose.set, once a frame, each after the last
 // one's answer), under one gesture: a photo, or a camera from start to stop, is one step of the history.
@@ -12,6 +13,7 @@ import {
   angleOver,
   faceRigOf,
   faceValues,
+  fuse,
   headBones,
   headPose,
   mirrorAngles,
@@ -25,9 +27,11 @@ import {
   type FaceSettings,
   type HeadAngles,
   type PoseBone,
+  type Shapes,
 } from '../faceCapture'
+import { alignedPoints, FaceFitter, jawGapOf, jawLimit, lipGap, type FaceUnits } from '../faceFit'
 // small: MediaPipe itself loads the first time a face is read
-import { readFrame, readImage, startVideo, type FaceReading } from '../faceTracker'
+import { faceUnits, readFrame, readImage, startVideo, type FaceReading } from '../faceTracker'
 
 /** The renderer protocol that keeps a gesture of dials and a head turn one step (fv_journal.cpp). */
 const GESTURE_PROTOCOL = 54
@@ -83,6 +87,10 @@ class FaceCapture {
   #countdown: ReturnType<typeof setInterval> | undefined
   #shapes = new Smoother(0.5, 3)
   #head = new Smoother(0.5, 0.05)
+  // the fit of the face's points, once its units are loaded (null: the network's values alone)
+  #fit: { units: FaceUnits; fitter: FaceFitter; jawGap: number | null } | null = null
+  // the stored resting face's points, as the fit reads them
+  #ownRest: { from: number[]; points: Float64Array } | null = null
 
   #morphs = frameBatch<number>((latest) => {
     const t = this.#target
@@ -125,15 +133,51 @@ class FaceCapture {
     this.#gesture = { id: `face-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, label }
   }
 
-  /** The face values for a reading, sent: smoothed and over the neutral face while the camera runs. */
-  #apply(r: FaceReading, live: boolean, t: number) {
+  async #loadFit() {
+    if (this.#fit) return
+    const units = await faceUnits()
+    if (units && !this.#fit) this.#fit = { units, fitter: new FaceFitter(units), jawGap: jawGapOf(units) }
+  }
+
+  /** The person's own resting face's points, when the stored one fits these units. */
+  #restPoints(): Float64Array | null {
+    const from = this.settings.neutral?.points
+    if (!from || !this.#fit || from.length !== this.#fit.units.ids.length * 3) return null
+    if (this.#ownRest?.from !== from) this.#ownRest = { from, points: Float64Array.from(from) }
+    return this.#ownRest.points
+  }
+
+  /**
+   * The reading's values: the fit of its points beside the network's (fuse). The camera reads the
+   * person's own face, against their resting one when it is set; a photo is someone else's, read
+   * against an average face.
+   */
+  #read(r: FaceReading, live: boolean): Shapes {
+    const tracked = live ? overNeutral(r.shapes, this.settings.neutral?.shapes ?? null) : r.shapes
+    const fit = this.#fit
+    const points = fit ? alignedPoints(fit.units, r.points, r.width, r.height) : null
+    if (!fit || !points) return fuse(tracked, null)
+    // teeth together, or lips shut, hold the jaw: a long chin isn't an open jaw
+    const limits: Record<string, number> = {}
+    const gap = lipGap(fit.units, points)
+    if (r.darkShare !== null && gap !== null && fit.jawGap) limits.jawOpen = jawLimit(r.darkShare, gap, fit.jawGap)
+    if (!live) fit.fitter.reset()
+    return fuse(tracked, fit.fitter.fit(points, live ? this.#restPoints() : null, limits))
+  }
+
+  /** The face values for a reading, sent: smoothed and over the neutral face while the camera runs. Returns the values read. */
+  #apply(r: FaceReading, live: boolean, t: number): Shapes | null {
     const target = this.#target
-    if (!target) return
+    if (!target) return null
     const s = this.settings
-    let shapes = r.shapes
+    let shapes = this.#read(r, live)
+    const read = shapes
     let head: HeadAngles | null = r.head
-    // the person's own face: their resting one and their reach (a photo is someone else's)
-    if (live) shapes = overNeutral(shapes, s.neutral?.shapes ?? null, s.reach)
+    // the person's own face: their range, and their head held straight (a photo is someone else's)
+    if (live) {
+      this.#reach?.add(shapes)
+      shapes = overNeutral(shapes, null, s.range)
+    }
     if (live && head && s.neutral) head = angleOver(head, s.neutral.head)
     if (s.mirror) {
       shapes = mirrorShapes(shapes)
@@ -146,6 +190,7 @@ class FaceCapture {
     }
     for (const [dial, v] of Object.entries(faceValues(target.rig, shapes, { strength: s.strength, gaze: s.gaze }))) this.#morphs.push(dial, v)
     if (s.head && head) for (const [key, v] of Object.entries(headPose(head, target.bones))) this.#pose.push(key, v)
+    return read
   }
 
   /** A photo's face onto the figure, as one step of the history. */
@@ -156,6 +201,7 @@ class FaceCapture {
     this.busy = true
     this.status = 'Reading the face…'
     try {
+      await this.#loadFit()
       const bitmap = await createImageBitmap(file)
       let r: FaceReading | null
       try {
@@ -169,10 +215,10 @@ class FaceCapture {
       }
       this.#target = target
       this.#newGesture('Face from a photo')
-      this.#apply(r, false, 0)
+      const values = this.#apply(r, false, 0)
       this.#morphs.flush()
       this.#pose.flush()
-      const read = strongest(r.shapes)
+      const read = values ? strongest(values) : ''
       this.status = read ? `Read ${read}.` : 'Read a resting face.'
     } catch (e) {
       this.status = `The image could not be read: ${message(e)}`
@@ -205,7 +251,8 @@ class FaceCapture {
       await video.play()
       this.status = 'Loading the face tracker…'
       camera = false
-      await startVideo()
+      await Promise.all([startVideo(), this.#loadFit()])
+      this.#fit?.fitter.reset()
       this.#video = video
       this.#target = target
       this.figure = target.figure
@@ -235,7 +282,6 @@ class FaceCapture {
         if (this.seen !== !!r) this.seen = !!r
         if (r) {
           this.#lastRaw = r
-          this.#reach?.add(r.shapes)
           this.#apply(r, true, performance.now() / 1000)
         }
       } catch (e) {
@@ -278,7 +324,11 @@ class FaceCapture {
   setNeutral() {
     const r = this.#lastRaw
     if (!r) return
-    this.set({ neutral: { shapes: { ...r.shapes }, head: r.head ? { ...r.head } : null } })
+    const points = this.#fit ? alignedPoints(this.#fit.units, r.points, r.width, r.height) : null
+    // kept to a thousandth of the reference face's centimetres: the settings file stays small
+    const kept = points ? Array.from(points, (v) => Math.round(v * 1e3) / 1e3) : null
+    this.set({ neutral: { shapes: { ...r.shapes }, head: r.head ? { ...r.head } : null, points: kept } })
+    this.#fit?.fitter.reset()
     this.#shapes.reset()
     this.#head.reset()
   }
@@ -298,7 +348,7 @@ class FaceCapture {
       this.#endCalibration()
       // a camera that lost the face most of the time measured too little to keep
       if (reach && reach.frames >= 30) {
-        this.set({ reach: reach.result() })
+        this.set({ range: reach.result() })
         this.#shapes.reset()
         this.status = ''
       } else this.status = 'The range was not kept: the camera saw too little of the face.'

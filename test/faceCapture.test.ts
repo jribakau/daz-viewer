@@ -8,6 +8,7 @@ import {
   angleOver,
   faceRigOf,
   faceValues,
+  fuse,
   headAngles,
   headPose,
   mirrorAngles,
@@ -34,13 +35,30 @@ describe('faceRigOf', () => {
 })
 
 describe('faceValues', () => {
-  it("puts each side on the figure's own side, and a one-sided value on both", () => {
-    const v = faceValues('genesis9', { eyeBlinkLeft: 0.9, browInnerUp: 0.4, jawOpen: 0.5 }, full)
+  it("puts each side on the figure's own side, and the network's one-sided value on both", () => {
+    const v = faceValues('genesis9', fuse({ eyeBlinkLeft: 0.9, browInnerUp: 0.4, jawOpen: 0.5 }, null), full)
     expect(v.facs_bs_EyeBlinkLeft).toBe(0.9)
     expect(v.facs_bs_EyeBlinkRight).toBe(0)
     expect(v.facs_bs_BrowInnerUpLeft).toBe(0.4)
     expect(v.facs_bs_BrowInnerUpRight).toBe(0.4)
     expect(v.facs_bs_JawOpen).toBe(0.5)
+  })
+
+  it("puts the fit's units ARKit lacks on Genesis 9's own, and shares them out on the others", () => {
+    const shapes = { browSqueezeLeft: 0.6, noseSneerUpperRight: 0.8, browDownRight: 0.2, browInnerUpLeft: 0.5 }
+    const g9 = faceValues('genesis9', shapes, full)
+    expect(g9.facs_bs_BrowSqueezeLeft).toBe(0.6)
+    expect(g9.facs_bs_NoseSneerUpperRight).toBe(0.8)
+    expect(g9.facs_bs_BrowInnerUpLeft).toBe(0.5)
+    expect(g9.facs_bs_BrowInnerUpRight).toBe(0)
+    const g81 = faceValues('genesis8.1', shapes, full)
+    expect(g81.facs_bs_BrowDownRight_div2).toBeCloseTo(0.6)
+    expect(g81.facs_bs_NoseSneerRight_div2).toBeCloseTo(0.4)
+    const g8 = faceValues('genesis8', shapes, full)
+    expect(g8.eCTRLBrowSqueezeL).toBe(0.6)
+    expect(g8['eCTRLBrowUp-DownR']).toBeCloseTo(-0.6)
+    expect(g8['eCTRLBrowInnerUp-DownL']).toBe(0.5)
+    expect(g8.eCTRLNoseWrinkle).toBeCloseTo(0.2)
   })
 
   it('sends every dial each time, so a face that relaxes goes back to rest', () => {
@@ -51,15 +69,15 @@ describe('faceValues', () => {
     }
   })
 
-  it("takes the smile's share off the upper lip's raise, so a broad smile doesn't bare the gums", () => {
+  it("without a fit, takes the smile's share off the network's upper lip, so a broad smile doesn't bare the gums", () => {
     // the laughing photo's reading (2026-11-09)
-    const v = faceValues('genesis9', { mouthSmileLeft: 0.949, mouthSmileRight: 0.951, mouthUpperUpLeft: 0.904, mouthUpperUpRight: 0.917 }, full)
+    const v = faceValues('genesis9', fuse({ mouthSmileLeft: 0.949, mouthSmileRight: 0.951, mouthUpperUpLeft: 0.904, mouthUpperUpRight: 0.917 }, null), full)
     expect(v.facs_bs_MouthSmileLeft).toBe(0.949)
     expect(v.facs_bs_MouthUpperUpLeft).toBeCloseTo(0.145, 3)
     expect(v.facs_bs_MouthUpperUpRight).toBeCloseTo(0.156, 3)
     // a sneer's raise, with no smile, keeps it all; a raise less than the smile's share goes to 0
-    expect(faceValues('genesis9', { mouthUpperUpLeft: 0.7 }, full).facs_bs_MouthUpperUpLeft).toBe(0.7)
-    expect(faceValues('genesis9', { mouthUpperUpRight: 0.3, mouthSmileRight: 0.6 }, full).facs_bs_MouthUpperUpRight).toBe(0)
+    expect(fuse({ mouthUpperUpLeft: 0.7 }, null).mouthUpperUpLeft).toBe(0.7)
+    expect(fuse({ mouthUpperUpRight: 0.3, mouthSmileRight: 0.6 }, null).mouthUpperUpRight).toBe(0)
   })
 
   it('moves Genesis 8.1 eyelids and jaw by their joint units', () => {
@@ -93,6 +111,28 @@ describe('faceValues', () => {
     expect(v['eCTRLTongueIn-Out']).toBe(-0.7)
     expect(v['eCTRLLipBottomOut-In']).toBe(-0.3)
     expect(v['eCTRLMouthCornerUp-DownR']).toBe(-0.6)
+  })
+})
+
+describe('fuse', () => {
+  // the angry photo (2026-11-09): the network read an open jaw and a smile, the fit bared teeth
+  const tracked = { jawOpen: 0.4, mouthSmileLeft: 0.25, mouthUpperUpLeft: 0.25, eyeSquintLeft: 0.79, cheekSquintLeft: 0.3, noseSneerLeft: 0.1, mouthClose: 0.2, browInnerUp: 0.1 }
+  const fitted = { jawOpen: 0.1, mouthSmileLeft: 0, mouthUpperUpLeft: 0.44, mouthLowerDownLeft: 1.29, eyeSquintLeft: 0.05, cheekSquintLeft: 0.1, browInnerUpLeft: 0.2, browInnerUpRight: 0 }
+  const v = fuse(tracked, fitted)
+  it("takes the fit's brows, mouth and jaw over the network's", () => {
+    expect(v.jawOpen).toBe(0.1)
+    expect(v.mouthSmileLeft).toBe(0)
+    expect(v.mouthUpperUpLeft).toBe(0.44)
+    expect(v.mouthLowerDownLeft).toBe(1.29)
+  })
+  it("keeps the network's eyes and sneer, the cheek's squint the more of the two, and lips shut no more than the jaw", () => {
+    expect(v.eyeSquintLeft).toBe(0.79)
+    expect(v.noseSneerLeft).toBe(0.1)
+    expect(v.cheekSquintLeft).toBe(0.3)
+    expect(v.mouthClose).toBe(0.1)
+  })
+  it("gives ARKit's one-sided values from the sides", () => {
+    expect(v.browInnerUp).toBeCloseTo(0.1)
   })
 })
 
@@ -220,12 +260,18 @@ describe('reading the tracker', () => {
 describe('readFaceSettings', () => {
   it('keeps what reads and defaults the rest', () => {
     expect(readFaceSettings(undefined).strength).toBe(1)
-    const s = readFaceSettings({ strength: 9, smoothing: 'x', head: false, neutral: { shapes: { jawOpen: 0.2, bad: 'x' }, head: { pitch: 4 } }, reach: { jawOpen: 1.4 } })
+    const s = readFaceSettings({ strength: 9, smoothing: 'x', head: false, neutral: { shapes: { jawOpen: 0.2, bad: 'x' }, head: { pitch: 4 }, points: [1, 'x'] }, range: { jawOpen: 2.4, mouthSmileLeft: 1.3 } })
     expect(s.strength).toBe(2)
     expect(s.smoothing).toBe(0.3)
-    expect(s.reach).toEqual({ jawOpen: 1 })
+    // the fit's values go past 1
+    expect(s.range).toEqual({ jawOpen: 2, mouthSmileLeft: 1.3 })
     expect(s.head).toBe(false)
-    expect(s.neutral).toEqual({ shapes: { jawOpen: 0.2 }, head: { pitch: 4, yaw: 0, roll: 0 } })
+    expect(s.neutral).toEqual({ shapes: { jawOpen: 0.2 }, head: { pitch: 4, yaw: 0, roll: 0 }, points: null })
+    expect(readFaceSettings({ neutral: { shapes: {}, head: null, points: [0.5, -1.25] } }).neutral?.points).toEqual([0.5, -1.25])
+  })
+
+  it('forgets a range calibrated before the fit: it measured the network alone', () => {
+    expect(readFaceSettings({ reach: { jawOpen: 0.8 } }).range).toBeNull()
   })
 })
 

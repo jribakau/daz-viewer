@@ -74,8 +74,8 @@
       <button class="ghost" onclick={() => fc.calibrateRange()} disabled={!fc.seen || fc.calibrating > 0} title="For 10 seconds, make your biggest faces: each value is then read over your own range, so small movements show on the figure">
         <Icon name="sliders" size={13} />Calibrate range
       </button>
-      {#if s.reach && !fc.calibrating}
-        <button class="ghost" onclick={() => fc.set({ reach: null })} title="Read each value as the tracker gives it again">Forget it</button>
+      {#if s.range && !fc.calibrating}
+        <button class="ghost" onclick={() => fc.set({ range: null })} title="Read each value as the face gives it again">Forget it</button>
       {/if}
     </div>
     {#if fc.calibrating}
