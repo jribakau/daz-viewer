@@ -40,6 +40,12 @@ expressions only, never a person's facial identity.
     dials, so they now show in the Morphs tab too.
   - Genesis 3 and 8: `eCTRL` dials, signed by DAZ's convention (the first word of "Up-Down" is
     positive; "Side-Side" is positive toward the figure's right). No dimples, shrugs or mouth close.
+  - The upper lip and the smile (`lipOverSmile`): the tracker reads a broad smile's upper lip as
+    raised on its own too. A laughing photo read mouthUpperUp 0.90-0.92 beside smiles of 0.95, its lip
+    no higher than the smile takes it. Genesis 9's smile lifts the upper lip 2.5 mm at 0.95, and its
+    upper-lip unit lifts it 5.9 mm at 1, so both lifted it 7.9 mm and bared the gums. 0.8 of the smile
+    on the same side now comes off the upper lip's value (3.4 mm on that photo); a raise with no smile
+    keeps all of it. The 0.8 is judged from that one photo.
   - The eyes: each eye's Up-Down and Side-Side controller (both eyes as one on Genesis 3 and 8).
   - The head: Euler angles from the tracker's face matrix. The camera's axes are the subject's own
     (x to their left, y up, z forward), as a DAZ figure's are, so the angles carry over as they are.

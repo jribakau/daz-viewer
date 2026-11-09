@@ -182,8 +182,28 @@ export interface FaceOptions {
   gaze: boolean
 }
 
+// Of the upper lip's raise, the share that goes with a smile (lipOverSmile)
+const LIP_WITH_SMILE = 0.8
+
+/**
+ * The tracker reads a broad smile's upper lip as raised on its own as well: a laughing photo read
+ * mouthUpperUp 0.90-0.92 beside smiles of 0.95, its lip no higher than the smile takes it (2026-11-09).
+ * A figure's smile lifts the lip itself (Genesis 9's 2.5 mm at 0.95), and its upper-lip unit at 0.91
+ * adds 5.3 mm more, which bares the gums. So the share of the upper-lip value that goes with the smile
+ * on its side is taken off; a lip raised with no smile (a sneer) keeps all of it.
+ */
+export function lipOverSmile(shapes: Shapes): Shapes {
+  const out = { ...shapes }
+  for (const side of ['Left', 'Right']) {
+    const up = shapes[`mouthUpperUp${side}`]
+    if (up !== undefined) out[`mouthUpperUp${side}`] = Math.max(0, up - LIP_WITH_SMILE * (shapes[`mouthSmile${side}`] ?? 0))
+  }
+  return out
+}
+
 /** Every dial of the rig and its value for `shapes`: all of them each time, so a face that relaxes goes back to 0. */
 export function faceValues(rig: FaceRig, shapes: Shapes, o: FaceOptions): Record<string, number> {
+  shapes = lipOverSmile(shapes)
   const out: Record<string, number> = {}
   for (const d of FACE_DIALS[rig]) {
     if (d.gaze && !o.gaze) continue

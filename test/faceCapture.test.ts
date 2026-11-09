@@ -51,6 +51,17 @@ describe('faceValues', () => {
     }
   })
 
+  it("takes the smile's share off the upper lip's raise, so a broad smile doesn't bare the gums", () => {
+    // the laughing photo's reading (2026-11-09)
+    const v = faceValues('genesis9', { mouthSmileLeft: 0.949, mouthSmileRight: 0.951, mouthUpperUpLeft: 0.904, mouthUpperUpRight: 0.917 }, full)
+    expect(v.facs_bs_MouthSmileLeft).toBe(0.949)
+    expect(v.facs_bs_MouthUpperUpLeft).toBeCloseTo(0.145, 3)
+    expect(v.facs_bs_MouthUpperUpRight).toBeCloseTo(0.156, 3)
+    // a sneer's raise, with no smile, keeps it all; a raise less than the smile's share goes to 0
+    expect(faceValues('genesis9', { mouthUpperUpLeft: 0.7 }, full).facs_bs_MouthUpperUpLeft).toBe(0.7)
+    expect(faceValues('genesis9', { mouthUpperUpRight: 0.3, mouthSmileRight: 0.6 }, full).facs_bs_MouthUpperUpRight).toBe(0)
+  })
+
   it('moves Genesis 8.1 eyelids and jaw by their joint units', () => {
     const v = faceValues('genesis8.1', { eyeBlinkRight: 1, jawOpen: 0.3, mouthSmileLeft: 0.6 }, full)
     expect(v.facs_jnt_EyeBlinkRight).toBe(1)
