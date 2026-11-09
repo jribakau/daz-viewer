@@ -35,6 +35,8 @@
     order: number
     /** its scene node, to select it */
     node: number
+    /** its counterpart on the other side, by id (protocol 55) */
+    mirror?: string
     axes: Record<string, Axis>
   }
   interface Pose {
@@ -117,8 +119,12 @@
     pending.flush()
     if (!pose) return
     const values: Record<string, number> = {}
-    for (const [id, b] of Object.entries(pose.bones)) for (const [key, a] of Object.entries(b.axes)) values[`${id}/${key}`] = a.value
-    const mirrored = mirrorPose(values)
+    const sides: Record<string, string> = {}
+    for (const [id, b] of Object.entries(pose.bones)) {
+      for (const [key, a] of Object.entries(b.axes)) values[`${id}/${key}`] = a.value
+      if (b.mirror) sides[id] = b.mirror
+    }
+    const mirrored = mirrorPose(values, sides)
     const changed = Object.fromEntries(Object.entries(mirrored).filter(([k, v]) => values[k] !== v))
     if (!Object.keys(changed).length) return
     native.cmd('pose.set', { figure: pose.figure, values: changed, label: 'Mirror pose' }).catch((e) => app.notify(`Mirror pose: ${(e as Error).message ?? e}`, 'error'))

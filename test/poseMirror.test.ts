@@ -1,17 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { counterpart, mirrorPose, mirroredValue } from '../src/lib/poseMirror'
-
-describe('counterpart', () => {
-  it('pairs the sides by Genesis 9 and Genesis 8 names, and leaves centre bones alone', () => {
-    expect(counterpart('l_thigh')).toBe('r_thigh')
-    expect(counterpart('r_forearm')).toBe('l_forearm')
-    expect(counterpart('lShldrBend')).toBe('rShldrBend')
-    expect(counterpart('rEye')).toBe('lEye')
-    expect(counterpart('hip')).toBeNull()
-    expect(counterpart('lowerJaw')).toBeNull()
-    expect(counterpart('lr')).toBeNull()
-  })
-})
+import { mirrorPose, mirroredValue } from '../src/lib/poseMirror'
 
 describe('mirroredValue', () => {
   it('flips rotations about Y and Z and a move along X', () => {
@@ -35,7 +23,7 @@ describe('mirrorPose', () => {
       'hip/rotation/y': 15,
       'hip/translation/x': 3,
       'head/rotation/x': 8,
-    })
+    }, { l_upperarm: 'r_upperarm', r_upperarm: 'l_upperarm' })
     expect(out).toEqual({
       'r_upperarm/rotation/z': -40,
       'l_upperarm/rotation/z': 10,
@@ -48,11 +36,12 @@ describe('mirrorPose', () => {
   })
 
   it('keeps a side bone in place when the figure has no counterpart channel', () => {
-    expect(mirrorPose({ 'lPectoral/rotation/y': 6 })).toEqual({ 'lPectoral/rotation/y': -6 })
+    expect(mirrorPose({ 'lPectoral/rotation/y': 6 }, { lPectoral: 'rPectoral' })).toEqual({ 'lPectoral/rotation/y': -6 })
   })
 
   it('mirrored twice is the pose again', () => {
     const pose = { 'lThighBend/rotation/x': -30, 'rThighBend/rotation/x': 10, 'lThighBend/rotation/z': 7, 'rThighBend/rotation/z': 0, 'chestUpper/rotation/y': 9 }
-    expect(mirrorPose(mirrorPose(pose))).toEqual(pose)
+    const sides = { lThighBend: 'rThighBend', rThighBend: 'lThighBend' }
+    expect(mirrorPose(mirrorPose(pose, sides), sides)).toEqual(pose)
   })
 })

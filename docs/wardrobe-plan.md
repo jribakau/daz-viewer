@@ -717,6 +717,31 @@ The heel's foot pose moves to rest frames (test: a G8F heel's foot pose on G9 gi
 
 **Look at:** nothing should change.
 
+*Built 2026-11-09 (renderer db0ac9c, 9794cfc, 657d9af, a62a0aa; protocol 55), awaiting a look. Three of the moves change what
+the user sees, so "nothing should change" no longer holds for them:*
+- *Readers moved byte for byte (db0ac9c; the library gate still finds 0 of 13014 leader plans differ): retarget's slots, the
+  ragdoll's parts (`ragdollPart` from the part column, replacing `partSlots`/`mergedSlots`), VaM's parts, contact's body parts,
+  flesh's breast check (the joint's region), the procedural layers' landmarks, the shape sliders' slots, the Skyrim fitter's
+  calves check, fv_parity. `classifyDaz` and the props topic's generation already went through `identifyGeneration`, on the spec
+  since 2a.*
+- *The heel (9794cfc): the angles go over as the same turn at rest, from the item's own skeleton's frame to the figure's, held
+  first to the made-on bone's limits. Measured on the library's 109 G8/G3 wearables that pose `lFoot`, worn on G9 (real G8F
+  and G9 frames, numbers only): copied, 6.2° median and 9.0° most off the made-on turn, toe pitch up to 4.2° off; now 99 are
+  within 1°, the other 10 held back by G9's own foot limits (4.2° at most). The test checks the whole turn within 1°, since in
+  the fixture the pitch alone moved only 0.3° while the toe yawed 4°.*
+- *The source figure of a pose file (657d9af) is read by `rig::identify`; Genesis 3's heel decides only when nothing else names
+  a family (zeroing poses name every generation's bones). Of the library's 14963 pose files, none changes figure, 958 that found
+  none now find theirs and so retarget onto another generation (893 G9 hand and foot presets, 40 G3 foot poses, 19 G8.1
+  expressions, 6 G8 arm poses), and 2 Genesis 1 hair poses lose theirs. Gate `RigSpec.EveryInstalledPoseFinds…`
+  (`FV_POSE_BONES`).*
+- *The Pose tab's mirror (a62a0aa) swaps by the pose topic's `mirror`, `rig::counterparts`: as before on G9 and G8 names, and
+  Skyrim's and left/right prefixes too.*
+- *Not moved: the app's folder readers (`libraryTargets.ts` `figurePart`, `metadata.rs` `figure_folder`). They read the base
+  figure's library folders, not bones, and TypeScript and Rust can't call the spec; it would take a generated table for two
+  short patterns.*
+- *Look at: a G8F heel on a G9 figure (the foot no longer yawed), Pose › Mirror on a G9 and a G8 figure, a G9 hand pose on a G8
+  figure (now retargeted rather than skipped).*
+
 ### 3. The body map. Moderate for Genesis types, Hard for Skyrim types. Next free protocol (the job only). Depends on 2a, 0b, 0g1.
 
 **Measure first.** A script that reports, per region, a garment's clearance on the target minus its clearance on its own source

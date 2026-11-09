@@ -3,17 +3,8 @@
 // rotation about X and flips one about Y or Z, and flips a move along X. A bone with no
 // counterpart (hip, spine, head) keeps its place and takes the same flips. Channels are named as
 // pose.set names them: "bone/kind/axis" (kind rotation, translation or scale; axis x, y, z or
-// general).
-
-/** The bone on the other side, by DAZ's names: "l_thigh" <-> "r_thigh" (Genesis 9), "lThighBend"
- * <-> "rThighBend" (Genesis 8 and older); null for a centre bone. */
-export function counterpart(bone: string): string | null {
-  const g9 = /^([lr])_(.+)$/.exec(bone)
-  if (g9) return `${g9[1] === 'l' ? 'r' : 'l'}_${g9[2]}`
-  const g8 = /^([lr])([A-Z].*)$/.exec(bone)
-  if (g8) return `${g8[1] === 'l' ? 'r' : 'l'}${g8[2]}`
-  return null
-}
+// general). Which bone is whose counterpart the renderer says (the pose topic's `mirror`, read by
+// its skeleton spec: "l_thigh" and "r_thigh", "lShldrBend" and "rShldrBend").
 
 /** A channel's value seen in the mirror. */
 export function mirroredValue(kind: string, axis: string, value: number): number {
@@ -22,9 +13,9 @@ export function mirroredValue(kind: string, axis: string, value: number): number
   return value
 }
 
-/** The mirrored pose: every channel's new value, keyed as the input. A side bone whose counterpart
- * the figure lacks keeps its own channels, flipped. */
-export function mirrorPose(values: Record<string, number>): Record<string, number> {
+/** The mirrored pose: every channel's new value, keyed as the input. `mirror` names each side bone's
+ * counterpart; a side bone whose counterpart the figure lacks keeps its own channels, flipped. */
+export function mirrorPose(values: Record<string, number>, mirror: Record<string, string>): Record<string, number> {
   const out: Record<string, number> = {}
   for (const [key, value] of Object.entries(values)) {
     const a = key.lastIndexOf('/')
@@ -33,8 +24,8 @@ export function mirrorPose(values: Record<string, number>): Record<string, numbe
     const bone = key.slice(0, k)
     const kind = key.slice(k + 1, a)
     const axis = key.slice(a + 1)
-    const other = counterpart(bone)
-    const target = other !== null && `${other}/${kind}/${axis}` in values ? `${other}/${kind}/${axis}` : key
+    const other = mirror[bone]
+    const target = other !== undefined && `${other}/${kind}/${axis}` in values ? `${other}/${kind}/${axis}` : key
     out[target] = mirroredValue(kind, axis, value)
   }
   return out
