@@ -2827,6 +2827,38 @@ mod tests {
         assert!((base - 1.0).abs() < 0.01, "the base's normals are {base:.3} long");
         let averaged = mean_length(1);
         assert!((averaged - (a as f64).cos()).abs() < 0.01, "level 1's mean normals are {averaged:.3} long, not cos a = {:.3}", (a as f64).cos());
+        // BC7's own error shortens a texel nothing averaged, which the shader reads as relief. On pores a
+        // few texels across it is a sliver of the map's own variance (its last level's): HID Kelly's
+        // pore map gave 0.0026 at the base and 0.004-0.006 over the truth to level 4, of 0.041; the
+        // micro-relief's 0.0009 of 0.008. Texels unrelated to their neighbours would give most of it.
+        let pores = dir.join("pores.png");
+        let height = |x: f32, y: f32| (x * 0.9).sin() * (y * 0.7).cos() + (x * 0.31 + y * 0.53).sin() * 0.5;
+        RgbaImage::from_fn(n, n, |x, y| {
+            let (x, y) = (x as f32, y as f32);
+            let (sx, sy) = ((height(x + 0.5, y) - height(x - 0.5, y)) * 0.25, (height(x, y + 0.5) - height(x, y - 0.5)) * 0.25);
+            let l = (sx * sx + sy * sy + 1.0).sqrt();
+            let c = |v: f32| ((v * 0.5 + 0.5) * 255.0).round() as u8;
+            image::Rgba([c(-sx / l), c(-sy / l), c(1.0 / l), 255])
+        })
+        .save(&pores)
+        .unwrap();
+        let ktx = cook(&pores, &CookOptions { channels: Channels::FlipGreen, normal_length: true, ..Default::default() }).unwrap();
+        let toksvig = |level: usize| {
+            let side = (n >> level) as usize;
+            let mut px = vec![0u32; side * side];
+            decode_cooked(&ktx, level, side, side, &mut px);
+            px.iter()
+                .map(|p| {
+                    let v = [(p >> 16) & 255, (p >> 8) & 255, p & 255].map(|c| c as f64 / 127.5 - 1.0);
+                    let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().min(1.0);
+                    (1.0 - len) / len
+                })
+                .sum::<f64>()
+                / px.len() as f64
+        };
+        let (base, whole) = (toksvig(0), toksvig(6));
+        assert!(whole > 0.005, "the map's own variance {whole:.4}");
+        assert!(base < 0.15 * whole, "the base level reads as relief of variance {base:.4}, of the map's {whole:.4}");
         let _ = fs::remove_dir_all(&dir);
     }
 
