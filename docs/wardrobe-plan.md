@@ -966,6 +966,15 @@ derived from them is kept (rule 7).*
   through the body it carries where that covers, and falls back to today's direct fit elsewhere, including an outfit
   that carries none. The body-mod path stays for whoever has one. Step 4 measures how much of the outfits' cloth lies
   over carried skin (Helga's covers about 17% of G9).*
+- *Measured (fv_parity `clearance`, which now reports it): carried skin lies under 9% of Helga's dress (collar 98%, chest
+  23%, belly, forearms and hips none), 41% of her boots, 49% of her choker. So the user chose to fix the direct fit
+  first (renderer a672b7f, c3dffe0). Cloth over skin the outfit doesn't carry gets no shape correction, and where Genesis
+  9 is fuller (waist, pelvis) the dress sank 3-7 cm into the body, past the push-out's 3 cm reach. For cloth, not
+  footwear, the push now runs up to 12 rounds and reaches 10 cm. A vertex skipped because its nearest skin lies off to
+  one side, that rays agree is inside, leaves by that nearest skin (the crotch strip inside the pelvis). Over Helga's
+  four pieces, cloth over 2 cm inside went from about 680 vertices to none over 3 cm (2 over 1 cm), and the hips'
+  median from -5.2 to +0.05 cm. Genesis 8 garments on Genesis 9 are unchanged. The dress's fit takes 0.27 s, against
+  0.23. Left: the dress sits about 3 mm tighter on Genesis 9 than on its own body (median, against the cage).*
 - *fv_parity's `bodymap` step:*
   - *a body mod's nif on disk (`femalebody*`);*
   - *`"whole"`, an outfit's carried body matched to its body mod;*
