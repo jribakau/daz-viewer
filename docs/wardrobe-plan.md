@@ -517,10 +517,11 @@ It gets its own plan if the user asks for it.
 11. No body mod (the user, 2026-11-09). Nothing may need a Skyrim body mod installed. A Skyrim outfit maps through the body it
     carries where a whole body of that type is at hand, and takes the direct fit elsewhere.
 12. glTF, VRM, FBX and Mixamo rigs are out of this plan for now (the user, 2026-11-09).
-13. **Open: may our body, shaped onto CBBE, UNP or the vanilla body, ship?** Under rule 7 it may not: the shape is derived from
-    the mod's or the game's mesh. It is the one thing that would take Skyrim outfits off the direct fit with no body installed,
-    since an outfit's cut body could then be matched to a whole body we carry. Reading the vanilla body from the user's own game
-    (step 7) gets there for vanilla outfits without shipping anything. *The user's call.*
+13. **Our body shaped onto CBBE, UNP or the vanilla body does not ship** (the user, 2026-11-09). "The app that I'll ship, I
+    don't want it to have any licensed assets besides our stuff maybe." The app ships only what is ours: the reference body and
+    what describes it. The use it has to serve with nothing else shipped: install Genesis 9, download a Skyrim outfit, wear it
+    on Genesis 9. That is the direct fit today (rule 8). A map for a Skyrim type is made only on the user's machine, from a
+    whole body found there (a body mod, or the game's own archives, step 7), and kept in their cache.
 
 ## The record
 
