@@ -962,6 +962,10 @@ derived from them is kept (rule 7).*
   - *the along-limb slide on the legs, where rigs place the knee and hip differently;*
   - *the ankle as an along-the-length landmark;*
   - *body mods installed through the app's Skyrim install, not unpacked by hand.*
+- *Decided by the user 2026-11-09: no body mod. The user won't install a CBBE body. A Skyrim outfit therefore maps
+  through the body it carries where that covers, and falls back to today's direct fit elsewhere, including an outfit
+  that carries none. The body-mod path stays for whoever has one. Step 4 measures how much of the outfits' cloth lies
+  over carried skin (Helga's covers about 17% of G9).*
 - *fv_parity's `bodymap` step:*
   - *a body mod's nif on disk (`femalebody*`);*
   - *`"whole"`, an outfit's carried body matched to its body mod;*
