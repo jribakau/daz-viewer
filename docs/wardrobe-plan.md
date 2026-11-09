@@ -170,6 +170,10 @@ figure/garment/decode.*               garment + target body -> fitted cage, Surf
 
 ### The reference body (`figure/reference/`)
 
+**It is never drawn.** It is a measuring mesh: bodies are fitted to it and garments are addressed on it, in memory. It has no
+skin material, no face to look at and no place in the scene, so how it looks doesn't matter; its topology, joints and licence
+do. What the user sees is their own figure (Genesis 9) in its own skin.
+
 **What it is.** One body, read as a `wardrobe::BaseCage` like any other, so the fit and the projection take it as they take
 Genesis 9 today:
 - a closed outer skin with fingers and toes, in quads;
@@ -493,6 +497,11 @@ figure would let the app show a person with nothing from DAZ installed, wearing 
 - correctives at the joints, so shoulders, elbows and knees bend as well as Genesis';
 - shape dials (its own targets cover gender, weight, muscle and proportions);
 - the app's figure loading, which reads DSON today, taught a second kind of figure.
+
+**Not with MakeHuman's look** (the user, 2026-11-09: "makehuman looks really shitty. The app aims for photorealism"). Its mesh
+serves as the measuring body, and its skins, face and eyes are far from what the app draws. A figure of ours worth drawing
+needs skin, face and eye assets of scan quality that we own, which is an art job more than a code one. Until there are
+such assets this step is not taken, and the app draws only figures the user has installed.
 
 It gets its own plan if the user asks for it.
 
