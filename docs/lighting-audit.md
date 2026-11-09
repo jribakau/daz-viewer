@@ -77,7 +77,10 @@ and ask for one look.
       10 Le.
     - Hair has its own budget since the fibre change (`ptHairBounces`, `ptHairBouncesDlss`).
     - The clear-glass PSR's `glassCount >= maxDepth` already reads the frame's own limit.
-  - Still cost rises in bright interiors. It hasn't been measured.
+  - **Measured:** no cost and almost no light. Inside Executive Office and Conference's conference
+    room (studio light, the Sun low through the windows), a 4-sample still frame took 243-245 ms at
+    every limit from 8 to 64. At 8 the room kept all but 0.23% of its light. Real rooms are much
+    darker than albedo 0.9 on average, so the gain is for white boxes.
 - **Multiple scattering in the dielectric lobes** — S, low. Only the metal lobe gets Turquin's
   compensation (improvements.md); a dielectric's F0 of 0.04 would gain at most 3% of its 4%, and
   its layering would have to take it from the base. The transmission lobe keeps the uncorrelated
