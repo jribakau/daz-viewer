@@ -30,12 +30,14 @@ and ask for one look.
 
 ### Hair
 
-- **One colour convention for the fibre's absorption** — S, contested. The Lambert lobe and its
-  0.45 albedo are gone (improvements.md), but the swatch read-back (`dson/materials.cpp`) and
-  `recolorFibre` still turn a colour X into σ by `exp(-0.45 √σ fit)`, while `dyeHair` and the card
-  shader's `hairColorToAbsorption` use Chiang's unscaled inverse: the same X gives 4.9× the σ when
-  recoloured. Pick one, through one helper used by all four; keep any display mapping at the UI.
-  Recolouring hair to its own swatch must stay the identity.
+- **One colour convention for the fibre's absorption** — S. *Done 2026-11-09, the user's choice:* a
+  hair colour is the colour a dense lock shows, Chiang's fit unscaled, through one helper
+  (`figure/materials/hair_color.hpp`: `hairColorFit`, `hairLockColor`, `hairAbsorption`) for the
+  DSON dyes and swatches and `recolorFibre`; the shader's own (`hairColorToAbsorption`,
+  `hairLockColor`) is held to it by `HairBsdf.TheLibrarysHairColourIsTheShaders`. The 0.45 scale
+  is gone: a swatch is darker (melanin 0.5: 0.26, 0.16, 0.06 → 0.050, 0.017, 0.002 linear), and a
+  tint gives the absorption a DAZ dye of that colour does, 4.9× less than before. Recolouring a
+  single-colour hair to its own swatch stays the identity.
 - **The strand direction flips with the side a ray hits** — S. *Done 2026-11-08* (renderer ca6cdfa):
   the strand is the mesh's own bitangent on both faces (`HitState::frameSign`), root to tip by
   `hairRootV` for strand hair; a card's root is still unknown, so its tilt may run the wrong way,
