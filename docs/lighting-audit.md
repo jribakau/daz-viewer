@@ -53,14 +53,17 @@ and ask for one look.
     partner enters the walk.
   - **Change:** `bothSides = (dt > 0 && !entersWalk) || hairOn`.
   - Fix this before re-testing diffuse entry: this glow may have coloured the A/B that rejected it.
-- **The thin preview has no translucency** — M. Tracked in improvements.md ("walk and thin preview
-  look alike").
+- **The thin preview has no translucency** — M. *Done 2026-11-09* (the renderer's developer.md,
+  *the thin preview's slab*; improvements.md's Done row).
   - **What you see:** back-lit ears and fingers look dull while moving and bloom red at the
     hand-off.
-  - **Step 0:** confirm the still's walk glows on a back-lit ear. Ask first: it takes a few minutes.
-  - **Then:** measure the thickness with a probe along −Ng (`INSTANCE_MASK_WALK`). The
-    continuation's hit distance is cosine-distributed, so it is not the thickness. Apply a
-    Kubelka-Munk slab R(t/d), T(t/d), and let T exit as a Lambert at the far hit.
+  - **Step 0:** the still's walk does glow on a back-lit ear (faceTest, hair off, the Sun low
+    behind it): deep orange through the rim, the scapha and the concha.
+  - **Done as planned, but one change:** the probe goes in within 45° of the smooth normal and its
+    hit's depth along that normal is the thickness. Straight along −Ng, the glow was faceted,
+    hard-edged and missed the concha. The probe finds the same material's far side; Kubelka-Munk
+    gives R(t/d) and T(t/d); T exits as a Lambert at the far hit. The glow's red went from 0.51 of
+    the walk's to 0.79.
 
 ## Correctness, narrower
 
