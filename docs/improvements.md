@@ -231,7 +231,7 @@ first trial after a long still 260 ms (see the entry below).
   idle loop and phase 4's hand-off each added to it, so two suspects: the GPU clocking down while
   the loop idles at 10 fps (the first frame then runs at a low clock), and one-off work on the first
   DLSS frame after an accumulation (the DLSS history reset after missed frames, the hand-off's
-  cancel, OptiX's guides restarting). Trace one with `LatencyTrace` and the GPU timers of that frame;
+  cancel; OptiX, a third suspect then, was removed 2026-11-09). Trace one with `LatencyTrace` and the GPU timers of that frame;
   if it is the clock, a frame or two of warm-up on the wake, or a higher idle rate, is the price.
 - **JPEG encoding costs about a frame at 4K** — S to M. `encodeLoop` is one thread running
   `tj3Compress8` from RGBX. Moving frames already go at quality 92, 4:2:0
@@ -257,17 +257,6 @@ first trial after a long still 260 ms (see the entry below).
   a resize), and the stream would skip the copy while it stands still and sleep until a request. With
   native presentation and no stream client nothing is copied or encoded (`present_policy::copyOut`);
   without a local viewer, the stream-only fallback, it still copies at 10 fps for nobody.
-- **OptiX blocks four times per denoise** — M, for about 1% of a still. `denoiseOneShot` waits on the
-  queue, submits and waits for the image-to-buffer copy, syncs the CUDA stream, and submits and waits
-  for the copy back; `vk_cuda` has the semaphore helpers to make it asynchronous. *Measured
-  2026-11-05* from the app's own `Auto-denoise triggered` lines (238 denoises in its native.log, a
-  2160×1395 view): a denoise is about 19 ms, of which OptiX's GPU work is 17, the copies in and out
-  0.7 and 1.4, and the queue drain 0.02 (the queue is already idle). An asynchronous denoise saves
-  the copies at most: the 17 ms runs on the GPU the path tracer keeps full, so it overlaps nothing
-  useful. That is about 20 ms of a 1.7 s still with 9 denoises, where the denoising itself is about
-  10%. The float4 buffers (~530 MB at 4K, this entry's earlier estimate) are those 2 ms. If a still's
-  denoising matters, the lever is how many run (18 → 10, see Done) or the denoiser's own cost. The log
-  line comes once a denoise, not every frame, and is the measurement: keep it.
 - **A variant the exe doesn't embed builds on the application thread** — M, not reached by the app
   today. `prepareFrame` builds inline whenever the build isn't D15's (`buildsOffTheFrame`:
   optimal-shader variants with a stand-in), because `isHeadless()` is true in every run. Inline means
