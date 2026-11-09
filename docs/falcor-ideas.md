@@ -147,7 +147,7 @@ Bigger or less certain, worth knowing. By theme, best first.
 **Materials and BSDFs**
 
 - **Skin that comes back at its colour map, face-on** (Moderate): Fit the skin's albedo inversion against our own walk, so front-lit skin comes back at its colour map instead of 6-15% darker; a look change on every figure, behind a switch.
-- **A ground truth for the coat's darkening** (Moderate): A test-only layered-BSDF walk as ground truth for the coat, to tell whether the darkening on 1,200 coated surfaces (about 25% on a mid colour) is physics, and to fit its K.
+- **A ground truth for the coat's darkening** (Moderate, *done 2026-11-09*, tests only): A test-only layered-BSDF walk as ground truth for the coat, to tell whether the darkening on 1,200 coated surfaces (about 25% on a mid colour) is physics, and to fit its K. *It is physics, and K stays; the gap is elsewhere: a base with its own reflection, seen unbent under the coat.*
 - **Metals with an edge tint** (Moderate, *done 2026-11-07*, Material tab › Surface › Metal or Brushed, then a metal): An F82 edge tint, or a measured conductor Fresnel, behind named-metal presets: a hue shift at the rim of gold and copper, small by eye.
 - **Fit old-shader highlights instead of matching them by eye** (Moderate): Fit the glossiness mapping for about 2,140 3Delight-era surfaces offline, against a re-derived reference, instead of the curve matched by eye today.
 
@@ -428,7 +428,19 @@ Fewer reflection samples lost below the surface at grazing views, which a figure
 - **Difficulty:** Easy — a sampler and its pdf, with chi-square and pdf tests in place.
 - **Check:** `BsdfLobes.SamplesFollowTheReportedPdf` and the chi-square tests at alpha 0.1–1 and NoV 0.05–1; a test that the bound loses fewer samples below the horizon than the unbounded sampler. Offer RMSE at equal samples on a rough metal sphere under an HDR dome.
 
-### A ground truth for the coat's darkening — Moderate
+### A ground truth for the coat's darkening — Moderate — done 2026-11-09
+
+Done as three tests, which print the table when they run: `BsdfLobes.TheCoatReferenceKeepsEnergyAndIsTheSmoothCoatsClosedForm`, `ACoatDarkensADiffuseBaseAsTheLayersStackedExactly` and `ACoatOverASpecularBaseAgainstTheExactStack` (the renderer's `tests/test_bsdf_lobes.cpp`, `coatedReference`). The walk is our own, written from the paper, not Falcor's code. It is an exact rough dielectric of index 1.5 (visible-normal sampling, exact Fresnel, Smith masking) over the uncoated material, with nothing between.
+
+- **Checks on the walk:** under a smooth coat it keeps all of white's light. It matches the smooth coat's closed form, F + T·E(1 − K)/(1 − E·K) with K = 1 − (1 − F_avg)/n² = 0.596, within 0.003.
+- **Limit:** a rough coat loses light to the walk's single scattering (0.82-0.86 of white at roughness 0.4), so the tables stop at 0.2. DAZ's Top Coat Roughness defaults to 0.1.
+- **The darkening is physics.** A smooth coat over a diffuse base gives back 0.49 of a 0.3 base (the hand check below said 0.47); ours gives 0.53. Over the grid ours is 0-7.5% brighter than the exact stack, most head-on. K already is the diffuse 0.596. The gap is E, which counts a 9% base specular that a Lambert base doesn't have. K stays.
+- **The larger gap is a base with its own reflection** (a plastic's specular, a metal). The coat bends the light in, so the base sees the view within 42° of its normal: its Fresnel never rises toward grazing, and what it sends past 42° stays inside by total internal reflection. Ours keeps the base's own rise under the coat's.
+  - From a view cosine of 0.4 to grazing, a coated dark plastic is up to 37% too bright and a smooth metal 33%; on a light metal at grazing that is +0.17 of albedo.
+  - A rough metal is up to 22% too bright at every view.
+  - Head-on, a smooth metal comes out up to 11% too dark. A plastic's own specular isn't darkened at all, so it is 8-15% too bright.
+  - The fix is open in [improvements.md](improvements.md) ("A coat over a base with its own reflection").
+- No image changed. The tests' bounds hold today's gaps, so closing a gap tightens them.
 
 Tells whether a top coat darkens the colour under it by physics or by our heuristic, and lets the one number behind it be fitted. It changes no image by itself.
 

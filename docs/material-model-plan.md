@@ -106,7 +106,10 @@ glTF file ---> mat::fromGltf() ----^                   \-> mat::toGltf() -> a fi
   full coat keeps about 0.53 of its colour, and dark colours deepen. White and clear glass don't change, nor does
   DAZ's second specular lobe, which shares the coat's slot (`fvDualLobe`), so skin doesn't. **This is what shows:**
   surfaces with a real top coat get darker, about 25% on a mid colour at DAZ's common weight of 0.5, which Iray doesn't do. If
-  it reads as wrong by eye, the strength is one number.
+  it reads as wrong by eye, the strength is one number. Checked on 2026-11-09 against the coat and the base
+  stacked exactly ([falcor-ideas.md](falcor-ideas.md)): over a diffuse base it is physics, a little short of it
+  (0.53 of a 0.3 base against 0.49). The open gap is a base with its own reflection, which under a coat sees the
+  bent view ([improvements.md](improvements.md)).
 - **Emission** under a coat loses what the coat reflects and gives back to the base, in the BSDF hit and the light
   sample alike. The light sample reads the row's factors, not the base's textures.
 
