@@ -122,11 +122,15 @@ and ask for one look.
   scatter and the shadow catcher sample the full table (alias method) and divide by the bilinear
   alpha, not the cell's pdf. The compensated table, which every other vertex uses, is exact and
   stratified on Sobol frames (improvements.md).
-- **One light sample at the first vertex** — M.
+- **One light sample at the first vertex** — M. *Measured and rejected 2026-11-09*
+  (improvements.md's "Checked and rejected").
   - **Now:** an occluded key starves the fill lights and the map's bright regions.
-  - **Try first:** a larger defensive share at depth 0.
+  - **Try first:** a larger defensive share at depth 0. *Built and taken out:* on 10TEST (Sun and
+    physical sky) the noise rose at 0.3 and 0.5, the darkest half by 2% and 5%; the office was
+    unchanged. A still's pick is already stratified over the pixel's samples by its Sobol number.
   - **Then:** split one punctual and one environment sample at depth 0 when two classes each hold
-    ≥ 5%.
+    ≥ 5%. *Not built:* it acts on the first vertex's direct light alone, by a rough estimate a fifth
+    of 10TEST's noise, for a second shadow ray (an estimated 6-8% of a still's frame).
 - **Emissive triangles: one global table, area sampling** — M. Low until emissive softboxes are a
   workflow.
 
