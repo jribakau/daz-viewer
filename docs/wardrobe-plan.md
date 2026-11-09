@@ -212,6 +212,7 @@ figure/rig/identify.cpp               which rig family a skeleton is (replaces b
 figure/bodymap/clone.*                Genesis types: G9's base with the type's clone morph, projected
 figure/bodymap/fit.*                  types without a clone (CBBE, 3BA, UNP): an embedded-deformation fit
 figure/bodymap/regions.*              region labels from each body's own skin weights; non-skin surfaces left out
+figure/bodymap/frames.*               each vertex's smooth frame, and a map's turns from the source's frames to G9's
 figure/bodymap/cache.*                maps on disk, on bind_cache's infrastructure with their own folder and budget
 figure/garment/format.hpp             the converted garment (below)
 figure/garment/convert.*              any wearable LoadResult -> garment, against its body's map
@@ -775,7 +776,7 @@ clearance on the source body, at rest, for skinned cage vertices (a button hung 
     carries.
   - Preset residuals and cut subsets are handled by rule 3.
 
-Maps are cached under their key, with their own folder and budget; `bind_cache.cpp:39` and `:201` share 1 GiB today.
+Maps are cached under their key, with their own folder and budget (the bind cache keeps its own 1 GiB).
 
 **Tests:**
 - a body mapped onto itself is the identity;
@@ -795,9 +796,8 @@ Maps are cached under their key, with their own folder and budget; `bind_cache.c
 
 **Look at:** nothing yet; step 4 uses it.
 
-*3a built 2026-11-09 (renderer 666224f), first part: `figure/bodymap/` (regions, clone) and fv_parity's `bodymap`
-gate step. Not yet: the per-vertex frames and the cache (a map takes 0.4-0.5 s with its loads), which step 4's first use decides
-how to keep.*
+*3a built 2026-11-09: renderer 666224f, `figure/bodymap/` (regions, clone) and fv_parity's `bodymap` gate step; then
+c9f495b, the per-vertex frames and the cache.*
 - *Regions come from each body's own skin, by the spec, with a 25% border band. A face bone takes its parent's region. Outer
   skin is by surface: not eyes, lashes, mouth, teeth, tongue, tear duct or eye reflection. The base cage now records each
   triangle's surface.*
@@ -826,9 +826,30 @@ how to keep.*
 - *Against the targets: under 5 mm p95 everywhere on G8F and G8M; G3F's armpit is 1.0 cm and G2F's 5.3 mm, where linear skin
   bends a 45-50° shoulder turn without correctives (the plan's "as the app poses it" would use the figure's JCMs). Not fully
   fold-free, as above. The 2.4 cm bust check: G8F's breast lands 0.6 mm p95, 1.1 mm at most.*
+- *Frames (`figure/bodymap/frames.*`). A vertex's frame is its outer skin's normal and a tangent along its region's axis: the
+  axis's part across the normal, so it fades at a limb's end and where the pelvis's axis (up) meets the thigh's (down). The
+  axis runs joint to joint, from the middle of the region's band with the region above to that of its band with the region
+  below (by the spec's aims, else the regions hanging from it), weighted by area; at a limb's end, to its own skin's middle.
+  Each map records, per source vertex, the turn from its frame to the unmorphed G9 base's where it lands: the normal's bend,
+  then the twist that brings the tangents together, scaled down where either tangent is weak.*
+- *The first axes, from each region's own middle by vertex count, twisted the collar 41-102°, and the head and abdomen 13-15°: a
+  finer face pulls the middle forward, and G2's upper arm, nearly all border band, fell back to the chest's axis. Joint to
+  joint by area, the twist is 1-5° median over the torso and limbs on G8F and G8M (abdomen 3.0°, upper arm 2.8°, thigh 3.7°,
+  hand 3.5°); the bend 4-9°, where the bodies' shapes differ (G8F's breast 15.5°). G3F's T-posed upper arm, forearm and hand
+  turn 43-47°, about their turns into the rest (41-50°).*
+- *Left: the collar twists about 21° median, as the rigs' collar weights differ (G8's reach up the trapezius, G9's out over the
+  shoulder, so the bands themselves lie 10° apart); and the nails, over 100° at p95, where the folds are. The twist matters only
+  for an offset with a part along the skin, which a projection along the normal (step 4) doesn't have.*
+- *Cache (`figure/bodymap/cache.*`). `cloneMap` reads through it. The key: the type's base cage, G9's, the clone-shaped
+  reference, and the SHA of `figure/bodymap/*`, the skeleton spec and the closest-point search. It has its own folder (the
+  renderer's cache folder's `bodymap/`) and 256 MB budget. A map is 3.5-4.0 MB. Made in 0.42-0.53 s; a new process reads it
+  back in 58-120 ms, all but 3-4 ms of it loading the bases the key hashes. The bind cache's key and whole-file write moved to
+  `figure/io/cache_folder` for both (its keys are unchanged), and the parsed-file cache writes through it too.*
 - *Tests `BodyMap.*`: regions from a skin (border, parent fallback, sides), outer skin by surface, a body onto itself is the
   identity, a sphere onto a 3% larger one of another tessellation, region, facing, outer skin and reach filters, the clone
-  files, a bent leg turned into its rest, a tube leg fitted with nothing to aim at.*
+  files, a bent leg turned into its rest, a tube leg fitted with nothing to aim at, a region's neighbours by the spec, a
+  frame's tangent along a capped tube, a frame turn under a known swing; `BodyMapCache.*`: a map read back is the one made, a
+  changed input is another map, a file cut short is made again, no folder writes nothing.*
 
 ### 4. Garments as addresses. Hard. Next free protocol (the Fit chooser). Depends on 3.
 
