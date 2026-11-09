@@ -631,6 +631,8 @@ so it should be right.
 
 *Boot shafts built 2026-11-08 (renderer 6cea832), awaiting a look: `fadeByFoot` (test `Fit.ABootsShaftTakesTheCorrectionItsFootDoesnt`); no test fits a whole boot yet. Strand hair not built: Moderate rather than Easy, since `shapeCorrection` and `collide` both need a per-strand path.*
 
+*Strand hair built 2026-11-09 (renderer 71e9730), awaiting a look: `shapeCorrection` (given `ShapeInputs::lineStart`/`lineVerts`) and `pushOutOfBody` (the fitter's collide, now public) bind strand hair with `bindStrands` at `kStrandReach` (3 cm, moved to bind.hpp); a point within reach takes all of the correction at its bound point, and one further out takes what the point its strand last touched the body at takes (`strandLeaders`), so a strand moves whole and its searches stop at the reach. Tests `Fit.AStrandTakesTheCorrectionOfWhereItTouchesTheBody`, `Fit.AStrandsRootPushedOutOfTheBodyTakesTheStrandWithIt`. Not done: a smoothing along each strand (none was needed in the tests), and no real hair was timed.*
+
 - **Boot shafts.** Run `shapeCorrection` for eBoot and eBootThigh, blended by (1 − foot weight). The foot weight is already
   computed at `fit.cpp:194-200`; eShoe stays as it is.
 - **Strand hair.** Give each strand its root's correction through `bindStrands`, in `shapeCorrection` and `collide`. Their
