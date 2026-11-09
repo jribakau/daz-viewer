@@ -14,6 +14,7 @@
   import PanelTarget from './PanelTarget.svelte'
   import { poseUi } from '../lib/state/poseUi.svelte'
   import { mirrorPose } from '../lib/poseMirror'
+  import { defaultPose } from '../lib/poseDefault'
   import Icon from './ui/Icon.svelte'
   import FaceCapture from './FaceCapture.svelte'
 
@@ -123,6 +124,15 @@
     native.cmd('pose.set', { figure: pose.figure, values: changed, label: 'Mirror pose' }).catch((e) => app.notify(`Mirror pose: ${(e as Error).message ?? e}`, 'error'))
   }
 
+  // every bone straight, as DAZ's Zero Figure Pose, in one pose.set (one undo step); the figure
+  // stays where it stands
+  const toDefault = $derived(pose ? defaultPose(pose.bones) : {})
+  function standDefault() {
+    pending.flush()
+    if (!pose || !Object.keys(toDefault).length) return
+    native.cmd('pose.set', { figure: pose.figure, values: toDefault, label: 'Default pose' }).catch((e) => app.notify(`Default pose: ${(e as Error).message ?? e}`, 'error'))
+  }
+
   async function loadPose() {
     const root = app.settings.dazLibraryRoot
     const path = await open({
@@ -173,10 +183,13 @@
       <div class="row tools">
         {#if inTauri}<button class="ghost" onclick={loadPose} title="Apply a DAZ pose preset (.duf) to this figure"><Icon name="folder" size={13} />Load…</button>{/if}
         <button class="ghost icon" disabled={pose.changed === 0} onclick={mirror} title="Swap the left and right sides of the pose" aria-label="Mirror"><Icon name="mirror" size={14} /></button>
-        <button class="ghost icon" disabled={pose.changed === 0} onclick={reset} title="Reset the pose (Ctrl+Z brings it back)" aria-label="Reset pose"><Icon name="reset" size={14} /></button>
+        <button class="ghost icon" disabled={pose.changed === 0} onclick={reset} title="Back to the pose the figure loaded with (Ctrl+Z brings this one back)" aria-label="Reset pose"><Icon name="reset" size={14} /></button>
       </div>
     </div>
-    <button class="eyes" onclick={eyesOnCamera} disabled={!pose.eyes} title="Rotate the eyes so they look at the camera"><Icon name="eye" size={14} />Eyes on camera</button>
+    <div class="row pair">
+      <button onclick={standDefault} disabled={!Object.keys(toDefault).length} title="Every bone straight, as DAZ's Zero Figure Pose: the figure's default pose, where it stands (Ctrl+Z brings the pose back). Reset goes back to the pose it loaded with instead."><Icon name="figure" size={14} />Default pose</button>
+      <button onclick={eyesOnCamera} disabled={!pose.eyes} title="Rotate the eyes so they look at the camera"><Icon name="eye" size={14} />Eyes on camera</button>
+    </div>
     <p class="muted hint">Click the body to pick a bone, drag the rings to rotate</p>
   </div>
   <FaceCapture figure={pose.figure} />
@@ -325,9 +338,13 @@
     margin: 6px 0 0;
   }
 
-  .eyes {
-    width: 100%;
+  .pair {
+    gap: 6px;
     margin-top: 6px;
+  }
+
+  .pair button {
+    flex: 1;
   }
 
 </style>
