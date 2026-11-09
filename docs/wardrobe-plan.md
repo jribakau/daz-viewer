@@ -481,6 +481,9 @@ except 33, which was refuted and isn't listed. Severity is the skeptic's.
 - *Severity:* medium.
 
 **0i. Smart props across generations. Moderate.** Finding 5. After 0a.
+
+*Built 2026-11-09 (renderer 98f758f), awaiting a look: `FitDetail::mountFrom` holds each object's joint centre on the source base; the commit mounts the prop there under the bone `matchBone` names (also when the item's generation is unknown). An item with no skinned mesh now skips the refit and the base-to-figure search, with a note saying it was carried or, its base missing, not. Test `Fit.APropHungFromABoneKeepsItsPlaceOnTheJoint`.*
+
 - *The bug:* a prop hung from a bone isn't aliased (`figure_wardrobe.cpp:749`).
   - G8 glasses on `head` sit about 9 cm high on G9.
   - A prop on `lHand` finds no hand and doesn't follow; the notice wrongly says the figure has no lHand.
@@ -585,6 +588,9 @@ except 33, which was refuted and isn't listed. Severity is the skeptic's.
     step 15's text by commit 40aa511.
 
 **0r. Morph following upkeep. Moderate.** Findings 35, 37 and 39, and the same-generation rule.
+
+*Bone-driven correctives and own copies built 2026-11-09 (renderer 07d6d94), awaiting a look. An item's own corrective files (`dson::hiddenMorph` names) join the joint-corrective load after the figure's own, only for names the figure has neither a channel nor a Morphs file for (DAZ's `-0x...` tag taken off), with their formulas added once a name; a refitted item uses neither its correctives nor its own copies. Test `Wardrobe.AnItemsOwnCorrectiveFiresOnTheFiguresBone`. Not built: scene-file items, the projection index.*
+
 - **Bone-driven correctives.** A vendor corrective whose name the figure lacks is dropped, with its bone-driven formula
   (`figure_wardrobe.cpp:977`). MUO Sweater on Genesis 9 loses 41 of its 88, mostly twists (`body_cbs_forearm_x80p_r` is the
   forearm twisted +80°). Its elbow bend, which shares a figure name, already works.
