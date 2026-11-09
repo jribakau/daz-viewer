@@ -67,14 +67,17 @@ and ask for one look.
 
 ## Correctness, narrower
 
-- **Bounce limit shared by glass, hair and diffuse bounces** — S.
+- **Bounce limit shared by glass, hair and diffuse bounces** — S. *Done 2026-11-09* (renderer
+  1cf73d4; improvements.md's Done row).
   - **Problem:** 8 surface events end an eye after about 8 interfaces. A closed room of albedo 0.9
     keeps 6.1 of 10 Le.
-  - **Change:**
-    - `ptMaxDepthStill` (24–32) with the range raised to 64; DLSS frames keep 8.
+  - **Done:**
+    - `ptMaxDepth` was already the still's own, and `ptMaxDepthDlss` caps DLSS frames. Both now
+      take up to 64. The app's defaults are 32 and 8, so a closed room of albedo 0.9 keeps 9.7 of
+      10 Le.
     - Hair has its own budget since the fibre change (`ptHairBounces`, `ptHairBouncesDlss`).
-    - The clear-glass PSR's `glassCount >= maxDepth` must use the frame's own depth.
-  - Still cost rises in bright interiors; measuring needs the harness.
+    - The clear-glass PSR's `glassCount >= maxDepth` already reads the frame's own limit.
+  - Still cost rises in bright interiors. It hasn't been measured.
 - **Multiple scattering in the dielectric lobes** — S, low. Only the metal lobe gets Turquin's
   compensation (improvements.md); a dielectric's F0 of 0.04 would gain at most 3% of its 4%, and
   its layering would have to take it from the base. The transmission lobe keeps the uncorrelated

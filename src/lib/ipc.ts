@@ -24,7 +24,7 @@ export interface Settings {
   lastInstallDir: string | null
   /** Where a garment's map was last picked from (the Wardrobe tab). */
   lastTextureDir: string | null
-  /** RTX renderer: bounce limit (ptMaxDepth). */
+  /** RTX renderer: the still's bounce limit, and the moving view's when rtxMovingBounces is 0 (ptMaxDepth, up to 64). */
   rtxMaxBounces: number
   /** RTX renderer: bounce limit while the view moves, when below rtxMaxBounces; 0 = the same (ptMaxDepthDlss). */
   rtxMovingBounces: number
@@ -117,7 +117,7 @@ export interface Settings {
   face: FaceSettings
 }
 
-export const SETTINGS_VERSION = 9
+export const SETTINGS_VERSION = 10
 
 /** How many recent colours the pickers keep. */
 export const RECENT_COLORS = 12
@@ -137,8 +137,8 @@ export const defaultSettings: Settings = {
   lastDir: null,
   lastInstallDir: null,
   lastTextureDir: null,
-  rtxMaxBounces: 8,
-  rtxMovingBounces: 0,
+  rtxMaxBounces: 32,
+  rtxMovingBounces: 8,
   rtxMovingHair: 'fast',
   rtxGlassBounces: 8,
   rtxStillQuality: 'balanced',
@@ -196,7 +196,9 @@ const DLSS_INPUT_TO_QUALITY: Record<number, number> = { 0: 4, 1: 2, 2: 1 }
  * the default, which is now the only path (docs/gpu-figures-plan.md F5). Version 8 names the DLSS
  * input by DLSS's modes (`rtxDlssQuality`): the old `rtxDlssInput` (0 minimum, 1 optimal, 2 full)
  * moves to the mode with the same size. Version 9 makes ray reconstruction the still's denoiser: a file on OIDN,
- * the default before, moves to it; one on OptiX was chosen and stays.
+ * the default before, moves to it; one on OptiX was chosen and stays. Version 10 gives the still 32 bounces and
+ * the moving view 8: a file on the old 8 moves to 32, and if its moving view took the same, it keeps its 8; any
+ * other bounce limit was chosen and stays.
  */
 export function withDefaults(stored: Partial<Settings>): Settings {
   const d = defaultSettings
@@ -225,6 +227,10 @@ export function withDefaults(stored: Partial<Settings>): Settings {
     rtxLightReuse?: unknown
   }
   if (version < 9 && stored.rtxDenoiser === 'oidn') migrated.rtxDenoiser = d.rtxDenoiser
+  if (version < 10 && stored.rtxMaxBounces === 8) {
+    migrated.rtxMaxBounces = d.rtxMaxBounces
+    if (!stored.rtxMovingBounces) migrated.rtxMovingBounces = 8
+  }
   if (version < 8 && typeof rtxDlssInput === 'number') migrated.rtxDlssQuality = DLSS_INPUT_TO_QUALITY[rtxDlssInput] ?? d.rtxDlssQuality
   return {
     ...d,

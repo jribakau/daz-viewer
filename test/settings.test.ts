@@ -78,6 +78,19 @@ describe('stored settings', () => {
     expect(withDefaults({ settingsVersion: 9, rtxDenoiser: 'oidn' }).rtxDenoiser).toBe('oidn')
   })
 
+  it('gives the still 32 bounces and the moving view 8, moving a file on the old 8 and keeping a chosen limit', () => {
+    expect(defaultSettings).toMatchObject({ rtxMaxBounces: 32, rtxMovingBounces: 8 })
+    const from = (rtxMaxBounces: number, rtxMovingBounces: number, settingsVersion = 9) => {
+      const s = withDefaults({ settingsVersion, rtxMaxBounces, rtxMovingBounces })
+      return [s.rtxMaxBounces, s.rtxMovingBounces]
+    }
+    expect(from(8, 0)).toEqual([32, 8]) // the old default: the moving view keeps its 8
+    expect(from(8, 4)).toEqual([32, 4])
+    expect(from(20, 0)).toEqual([20, 0]) // chosen: stays, the moving view with it
+    expect(from(12, 6)).toEqual([12, 6])
+    expect(from(8, 0, 10)).toEqual([8, 0]) // chosen after the change
+  })
+
   it("doesn't save the hidden light reuse choice", () => {
     type Old = Parameters<typeof withDefaults>[0] & { rtxLightReuse?: unknown }
     for (const v of ['always', 'moving', 'off']) expect('rtxLightReuse' in withDefaults({ rtxLightReuse: v } as Old)).toBe(false)

@@ -51,6 +51,7 @@
   ]
   const MOVING_BOUNCES = [
     { value: 0, label: 'Same as Max bounces' },
+    { value: 8, label: '8' },
     { value: 6, label: '6' },
     { value: 4, label: '4' },
     { value: 3, label: '3 (fastest)' },
@@ -102,7 +103,16 @@
 </script>
 
 <Section title="RTX" id="render.rtx" tip="Applies live. While you orbit or edit, DLSS builds each frame from one sample per pixel; once the view is still, refining converges it.">
-  <Slider label="Max bounces" value={S.rtxMaxBounces} min={1} max={20} step={1} digits={0} oninput={(v) => rtxSet({ rtxMaxBounces: v })} />
+  <Slider
+    label="Max bounces"
+    title="Bounces the still takes, and the moving view when Moving bounces is Same. A white room keeps about 6 tenths of its light at 8 bounces and almost all at 32. Most paths end long before the limit, so more bounces cost time only where light keeps bouncing, as in a bright room. Hair and clear glass have their own"
+    value={S.rtxMaxBounces}
+    min={1}
+    max={64}
+    step={1}
+    digits={0}
+    oninput={(v) => rtxSet({ rtxMaxBounces: v })}
+  />
   <SelectField
     label="Moving bounces"
     title="Bounces while the view moves. Fewer is faster and loses a little of the light that bounces around a room or under the hair; the still always takes Max bounces. Clear glass has its own allowance (Clear glass), so a wall of panes stays see-through"
