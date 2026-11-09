@@ -17,6 +17,7 @@ import {
   mirrorAngles,
   mirrorShapes,
   overNeutral,
+  ReachRecorder,
   restingFace,
   Smoother,
   strongest,
@@ -30,6 +31,8 @@ import { readFrame, readImage, startVideo, type FaceReading } from '../faceTrack
 
 /** The renderer protocol that keeps a gesture of dials and a head turn one step (fv_journal.cpp). */
 const GESTURE_PROTOCOL = 54
+/** How long Calibrate range watches the person's biggest faces. */
+const CALIBRATION_SECONDS = 10
 
 interface Target {
   figure: string
@@ -67,6 +70,8 @@ class FaceCapture {
   stream = $state.raw<MediaStream | null>(null)
   /** The figure the camera drives. */
   figure = $state<string | null>(null)
+  /** Seconds left of Calibrate range, 0 when not calibrating. */
+  calibrating = $state(0)
 
   #target: Target | null = null
   #gesture: { id: string; label: string } | null = null
@@ -74,6 +79,8 @@ class FaceCapture {
   #frame = 0
   #lastTime = -1
   #lastRaw: FaceReading | null = null
+  #reach: ReachRecorder | null = null
+  #countdown: ReturnType<typeof setInterval> | undefined
   #shapes = new Smoother(0.5, 3)
   #head = new Smoother(0.5, 0.05)
 
@@ -125,10 +132,9 @@ class FaceCapture {
     const s = this.settings
     let shapes = r.shapes
     let head: HeadAngles | null = r.head
-    if (live && s.neutral) {
-      shapes = overNeutral(shapes, s.neutral.shapes)
-      if (head) head = angleOver(head, s.neutral.head)
-    }
+    // the person's own face: their resting one and their reach (a photo is someone else's)
+    if (live) shapes = overNeutral(shapes, s.neutral?.shapes ?? null, s.reach)
+    if (live && head && s.neutral) head = angleOver(head, s.neutral.head)
     if (s.mirror) {
       shapes = mirrorShapes(shapes)
       if (head) head = mirrorAngles(head)
@@ -185,7 +191,12 @@ class FaceCapture {
     this.status = 'Starting the camera…'
     let camera = true
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' }, audio: false })
+      // the tracker reads the face as a 256-pixel square: a face that fills more of a sharper frame reads
+      // finer, and more frames a second catch a brief expression (what the camera can give)
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 }, facingMode: 'user' },
+        audio: false,
+      })
       this.stream = stream
       const video = document.createElement('video')
       video.muted = true
@@ -224,6 +235,7 @@ class FaceCapture {
         if (this.seen !== !!r) this.seen = !!r
         if (r) {
           this.#lastRaw = r
+          this.#reach?.add(r.shapes)
           this.#apply(r, true, performance.now() / 1000)
         }
       } catch (e) {
@@ -245,6 +257,7 @@ class FaceCapture {
 
   #release() {
     cancelAnimationFrame(this.#frame)
+    this.#endCalibration()
     this.live = false
     this.seen = false
     this.stream?.getTracks().forEach((t) => t.stop())
@@ -268,6 +281,34 @@ class FaceCapture {
     this.set({ neutral: { shapes: { ...r.shapes }, head: r.head ? { ...r.head } : null } })
     this.#shapes.reset()
     this.#head.reset()
+  }
+
+  /**
+   * For CALIBRATION_SECONDS the person makes their biggest faces; the most each value reaches is kept
+   * (`reach`) and each value is stretched over it from then on. The face keeps driving the figure meanwhile.
+   */
+  calibrateRange() {
+    if (!this.live || this.#reach) return
+    this.#reach = new ReachRecorder()
+    this.calibrating = CALIBRATION_SECONDS
+    this.#countdown = setInterval(() => {
+      this.calibrating--
+      if (this.calibrating > 0) return
+      const reach = this.#reach
+      this.#endCalibration()
+      // a camera that lost the face most of the time measured too little to keep
+      if (reach && reach.frames >= 30) {
+        this.set({ reach: reach.result() })
+        this.#shapes.reset()
+        this.status = ''
+      } else this.status = 'The range was not kept: the camera saw too little of the face.'
+    }, 1000)
+  }
+
+  #endCalibration() {
+    clearInterval(this.#countdown)
+    this.#reach = null
+    this.calibrating = 0
   }
 
   /** The figure's face dials at rest and its head and neck straight, as one step. */

@@ -14,6 +14,7 @@ import {
   mirrorShapes,
   overNeutral,
   readFaceSettings,
+  ReachRecorder,
   restingFace,
   shapesOf,
   strongest,
@@ -91,6 +92,28 @@ describe('neutral and mirror', () => {
     expect(v.jawOpen).toBeCloseTo(0.5)
     expect(v.eyeSquintLeft).toBe(0)
     expect(angleOver({ pitch: 12, yaw: -3, roll: 1 }, { pitch: 10, yaw: -5, roll: 1 })).toEqual({ pitch: 2, yaw: 2, roll: 0 })
+  })
+
+  it("stretches each value over the person's own reach, but not one barely tried, nor the gaze", () => {
+    const neutral = { browOuterUpLeft: 0.05, mouthPressLeft: 0.1, jawOpen: 0 }
+    const reach = { browOuterUpLeft: 0.35, mouthPressLeft: 0.15, jawOpen: 0.9, eyeLookUpLeft: 0.3 }
+    const v = overNeutral({ browOuterUpLeft: 0.2, mouthPressLeft: 0.15, jawOpen: 0.45, eyeLookUpLeft: 0.3 }, neutral, reach)
+    // a small brow raise (0.15 of a reach of 0.3) is half way
+    expect(v.browOuterUpLeft).toBeCloseTo(0.5)
+    // a press that moved 0.05 in calibration isn't trusted: stretched to 1 alone
+    expect(v.mouthPressLeft).toBeCloseTo(0.05 / 0.9)
+    expect(v.jawOpen).toBeCloseTo(0.5)
+    expect(v.eyeLookUpLeft).toBeCloseTo(0.3)
+    // past the reach stays at 1; a reach alone works without a neutral face
+    expect(overNeutral({ browOuterUpLeft: 0.6 }, null, reach).browOuterUpLeft).toBe(1)
+  })
+
+  it('takes the third highest of each value as its reach, past a frame or two misread', () => {
+    const r = new ReachRecorder()
+    for (const v of [0.1, 0.3, 0.32, 0.31, 0.9, 0.95, 0.2]) r.add({ cheekSquintLeft: v, jawOpen: v / 2 })
+    expect(r.frames).toBe(7)
+    expect(r.result().cheekSquintLeft).toBe(0.32)
+    expect(r.result().jawOpen).toBe(0.16)
   })
 
   it('swaps the sides and the turn for a mirror', () => {
@@ -186,9 +209,10 @@ describe('reading the tracker', () => {
 describe('readFaceSettings', () => {
   it('keeps what reads and defaults the rest', () => {
     expect(readFaceSettings(undefined).strength).toBe(1)
-    const s = readFaceSettings({ strength: 9, smoothing: 'x', head: false, neutral: { shapes: { jawOpen: 0.2, bad: 'x' }, head: { pitch: 4 } } })
+    const s = readFaceSettings({ strength: 9, smoothing: 'x', head: false, neutral: { shapes: { jawOpen: 0.2, bad: 'x' }, head: { pitch: 4 } }, reach: { jawOpen: 1.4 } })
     expect(s.strength).toBe(2)
-    expect(s.smoothing).toBe(0.5)
+    expect(s.smoothing).toBe(0.3)
+    expect(s.reach).toEqual({ jawOpen: 1 })
     expect(s.head).toBe(false)
     expect(s.neutral).toEqual({ shapes: { jawOpen: 0.2 }, head: { pitch: 4, yaw: 0, roll: 0 } })
   })

@@ -22,7 +22,12 @@ expressions only, never a person's facial identity.
   straight. Strength (the expression's size, 0 to 2), Smoothing (the camera's 1€ filter), Head turn,
   Eyes follow, Mirror (swap left and right: a selfie saved mirrored). *Set neutral face* while the
   camera runs reads the person's relaxed face as the figure's resting one; it is kept in the settings
-  (`face.neutral`) and applies to the camera only. The camera keeps going on other tabs.
+  (`face.neutral`) and applies to the camera only. *Calibrate range* (2026-11-09) watches the person's
+  biggest faces for 10 s and keeps the most each value reached (the third highest frame,
+  `face.reach`): from then on each value runs from the resting face to that, so a value the tracker
+  reads small still moves its dial all the way. A value moved less than 0.12 while calibrating, and
+  where the eyes look, are not stretched. The camera keeps going on other tabs; it asks for 1280×720
+  at up to 60 frames a second.
 - **The mapping** (`src/lib/faceCapture.ts`, pure, `test/faceCapture.test.ts`): a figure's face is
   told by its dials (the morphs topic's names: `facs_bs_JawOpen` Genesis 9, `facs_bs_*_div2`
   Genesis 8.1, `eCTRL*` Genesis 3 and 8). Each rig's table lists every dial it sets and the values
@@ -46,6 +51,31 @@ expressions only, never a person's facial identity.
 - **The history** (renderer, protocol 54): one gesture id's steps merge whatever command each is,
   under the gesture's `label` (docs/command-journal-plan.md, C2).
 
+## What limits small expressions
+
+Measured from the model files (2026-11-09): the landmark model reads the face as a 256×256 crop and
+finds 478 points in 3D, but the blendshape model reads 146 of them in 2D to make its 52 values. The
+rest of the points and their depth never reach the expression, and some values rarely come near 1.
+The 1€ smoothing keeps 74-83% of a 0.05 twitch lasting 100-150 ms at Smoothing 0.5 and 85-92% at
+0.3 (a simulation, 30 frames a second), so it costs a little; a calibrated range makes the same
+twitch larger before it is smoothed. On the figure, Genesis 9's expression wrinkles (FACS Details:
+brow furrows, crow's feet, nose wrinkles) are HD morphs (`.dhdm`), which the renderer doesn't read,
+and their base-resolution part is hidden with them (`_HD2`): a captured face shows no creases.
+
+What would raise it, cheapest first:
+
+- **Hand-made landmark measures** (moderate): from the 478 points, the Genesis 9 units ARKit has no
+  value for (brow squeeze, nostril flare, lip compress and roll by the lips' thickness, mouth corner
+  tightness), each over the person's resting face and reach.
+- **A phone's depth camera** (moderate): Live Link Face on an iPhone with Face ID sends ARKit's own
+  values, from a depth camera, at 60 frames a second; a network receiver in the app would feed the
+  same mapping.
+- **Expression wrinkles** (hard): reading `.dhdm` and applying it on the subdivided figure (the
+  renderer already subdivides and refines sparse deltas). It shows on dialled faces too.
+- **A solver over all 478 points** (hard): fit every Genesis 9 unit to the points' movement through
+  a landmark-to-vertex match per generation and the units' deltas there, a regularised least squares
+  each frame. Most room, most risk: sub-pixel jitter and weak depth.
+
 ## Left out
 
 - **A phone as the camera.** The tracker runs on the PC; a phone sending ARKit values over the
@@ -53,6 +83,5 @@ expressions only, never a person's facial identity.
   ARKit's names, `tongueOut` included, which MediaPipe doesn't give.
 - **Recording a capture as a clip.** Captures aren't saved as pose clips for playback; the face
   stays as it was last.
-- **Per-value calibration.** Neutral is one relaxed face; there is no per-value gain or range.
 - **Genesis 1 and 2**, and figures with no face dials face capture knows: the panel says so.
 - **Teeth and tongue, cheek hollows, nostril flare**: Genesis 9 has units ARKit doesn't measure.

@@ -207,18 +207,59 @@ export function mirrorShapes(shapes: Shapes): Shapes {
   return out
 }
 
+// below this much movement past the resting face, a calibrated reach is taken as a value not tried
+const MIN_REACH = 0.12
+
 /**
- * Values over a resting face: what the person's relaxed face reads goes to 0, and the rest is stretched
- * back to reach 1. A value the resting face already has nearly at 1 is left at 0.
+ * Values over the person's own face: what their relaxed face reads goes to 0, and the most they
+ * reached when calibrating (`reach`) to 1, so a value the tracker reads small for everyone (it reads
+ * expressions from 146 points of the face's outline in 2D) still moves its dial all the way. A value
+ * with no reach, or one barely tried, stretches to 1 alone. Where the eyes look is not stretched:
+ * those are angles. A value the resting face already has nearly at 1 is left at 0.
  */
-export function overNeutral(shapes: Shapes, neutral: Shapes | null): Shapes {
-  if (!neutral) return shapes
+export function overNeutral(shapes: Shapes, neutral: Shapes | null, reach: Shapes | null = null): Shapes {
+  if (!neutral && !reach) return shapes
   const out: Shapes = {}
   for (const [name, v] of Object.entries(shapes)) {
-    const n = neutral[name] ?? 0
-    out[name] = n >= 0.95 ? 0 : Math.max(0, (v - n) / (1 - n))
+    const n = neutral?.[name] ?? 0
+    const top = name.startsWith('eyeLook') ? undefined : reach?.[name]
+    const span = top !== undefined && top - n >= MIN_REACH ? top - n : 1 - n
+    out[name] = span <= 0.05 ? 0 : Math.min(1, Math.max(0, (v - n) / span))
   }
   return out
+}
+
+/**
+ * The most each value reached over a calibration's frames: the third highest, so a frame or two the
+ * tracker misreads don't set it.
+ */
+export class ReachRecorder {
+  #top = new Map<string, number[]>()
+  #frames = 0
+
+  add(shapes: Shapes) {
+    this.#frames++
+    for (const [name, v] of Object.entries(shapes)) {
+      const top = this.#top.get(name) ?? []
+      if (top.length < 3 || v > top[2]) {
+        top.push(v)
+        top.sort((a, b) => b - a)
+        if (top.length > 3) top.length = 3
+        this.#top.set(name, top)
+      }
+    }
+  }
+
+  /** The frames it has read. */
+  get frames(): number {
+    return this.#frames
+  }
+
+  result(): Shapes {
+    const out: Shapes = {}
+    for (const [name, top] of this.#top) out[name] = top[Math.min(2, top.length - 1)]
+    return out
+  }
 }
 
 /** The head's turn in degrees, the figure's own way round: pitch + bends it forward, yaw + turns it to its left, roll + tips it to its right. */
@@ -384,9 +425,11 @@ export interface FaceSettings {
   mirror: boolean
   /** The person's relaxed face from the camera: its values and head turn. */
   neutral: { shapes: Shapes; head: HeadAngles | null } | null
+  /** The most each value reached when the person made their biggest faces (Calibrate range). */
+  reach: Shapes | null
 }
 
-export const defaultFaceSettings: FaceSettings = { strength: 1, smoothing: 0.5, head: true, gaze: true, mirror: false, neutral: null }
+export const defaultFaceSettings: FaceSettings = { strength: 1, smoothing: 0.3, head: true, gaze: true, mirror: false, neutral: null, reach: null }
 
 const num = (v: unknown, lo: number, hi: number, d: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d)
 
@@ -395,11 +438,16 @@ export function readFaceSettings(stored: unknown): FaceSettings {
   const s = (stored && typeof stored === 'object' ? stored : {}) as Partial<Record<keyof FaceSettings, unknown>>
   const d = defaultFaceSettings
   const bool = (v: unknown, def: boolean) => (typeof v === 'boolean' ? v : def)
+  const values = (v: unknown): Shapes | null => {
+    if (!v || typeof v !== 'object') return null
+    const out: Shapes = {}
+    for (const [k, x] of Object.entries(v)) if (typeof x === 'number' && Number.isFinite(x)) out[k] = Math.min(1, Math.max(0, x))
+    return out
+  }
   let neutral: FaceSettings['neutral'] = null
   const n = s.neutral as { shapes?: unknown; head?: unknown } | null | undefined
-  if (n && typeof n === 'object' && n.shapes && typeof n.shapes === 'object') {
-    const shapes: Shapes = {}
-    for (const [k, v] of Object.entries(n.shapes as object)) if (typeof v === 'number' && Number.isFinite(v)) shapes[k] = Math.min(1, Math.max(0, v))
+  const shapes = n && typeof n === 'object' ? values(n.shapes) : null
+  if (n && shapes) {
     const h = n.head as Partial<HeadAngles> | null | undefined
     const head = h && typeof h === 'object' ? { pitch: num(h.pitch, -90, 90, 0), yaw: num(h.yaw, -90, 90, 0), roll: num(h.roll, -90, 90, 0) } : null
     neutral = { shapes, head }
@@ -411,5 +459,6 @@ export function readFaceSettings(stored: unknown): FaceSettings {
     gaze: bool(s.gaze, d.gaze),
     mirror: bool(s.mirror, d.mirror),
     neutral,
+    reach: values(s.reach),
   }
 }
