@@ -71,7 +71,7 @@ export const SURFACE_VALUES: ValueDef[] = [
     label: 'Micro detail',
     max: 2,
     shows: (i) => present(i.values.microDetail),
-    title: () => "Fine creases and pores that break up the skin's highlights. A still shows them, not the moving view, and Keep detail above 0 lets them past the denoiser",
+    title: () => "Fine creases and pores that break up the skin's highlights. A still shows them; the moving view spreads its highlights as they would, without the pores themselves. Keep detail above 0 lets them past the denoiser",
   },
   {
     key: 'sweat',

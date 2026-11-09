@@ -658,7 +658,8 @@ fn entry_key(src: &Path, meta: &fs::Metadata, opts: &CookOptions) -> Result<Stri
         desc += "|normal";
     }
     if opts.normal_length {
-        desc += "|length";
+        // "unit": cooked from unit texels (unit_normal), unlike the entries made before
+        desc += "|length unit";
     }
     if let Some(alpha) = &opts.compose.alpha {
         desc += &format!("|alpha:{}", file_desc(alpha)?);
@@ -884,6 +885,12 @@ pub fn cook(src: &Path, opts: &CookOptions) -> Result<Vec<u8>, String> {
             let m = grey(p.0);
             p.0 = [m, m, m, m];
         }),
+    }
+    // A map whose length the renderer reads (Toksvig: a mip's mean normal is as short as the normals
+    // under it vary) starts from unit texels, or the length an authored map lacks reads as relief
+    // that isn't there: HID Kelly's pore map averages 0.90 long.
+    if opts.normal_length {
+        rgba.pixels_mut().for_each(|p| p.0 = unit_normal(p.0));
     }
     let alpha = rgba.pixels().any(|p| p.0[3] != 255);
 
@@ -1533,6 +1540,18 @@ fn summed_bump_to_normal(bump: &image::RgbaImage, bump_height: f32, under: &imag
     let lower = luma_heights(under);
     let height: Vec<f32> = luma_heights(bump).iter().zip(&lower).map(|(a, b)| a * bump_height + b * under_height).collect();
     normals_from_heights(&height, w, h, flip, w as f32, h as f32)
+}
+
+/// A normal map's texel made unit length, its alpha kept; one pointing nowhere turns flat.
+fn unit_normal(p: [u8; 4]) -> [u8; 4] {
+    let v = |c: u8| c as f32 / 127.5 - 1.0;
+    let (x, y, z) = (v(p[0]), v(p[1]), v(p[2]));
+    let len = (x * x + y * y + z * z).sqrt();
+    if len < 1e-3 {
+        return [128, 128, 255, p[3]];
+    }
+    let enc = |c: f32| ((c / len * 0.5 + 0.5) * 255.0).round().clamp(0.0, 255.0) as u8;
+    [enc(x), enc(y), enc(z), p[3]]
 }
 
 /// A height map's heights: the pixel's luma, 0 to 1.
@@ -2774,6 +2793,40 @@ mod tests {
         let angle = |a: &[f64; 3], b: &[f64; 3]| (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]).clamp(-1.0, 1.0).acos().to_degrees();
         let mean = bc5.iter().zip(&bc7).map(|(a, b)| angle(a, b)).sum::<f64>() / bc5.len() as f64;
         assert!(mean < 1.5, "BC5's level 1 is {mean:.2}° from BC7's");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A map whose length the renderer reads starts from unit texels, as the shader takes the ones it
+    /// bends by: an authored map's short ones (a JPEG's blue drifts) would read as relief. Its mips are
+    /// then as short as the normals under them vary: ridges leaning either way by a average to cos a.
+    #[test]
+    fn length_maps_start_unit_and_shorten_where_they_vary() {
+        let dir = std::env::temp_dir().join("fv texcache unit normals");
+        fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("short ridges.png");
+        let (n, a) = (64u32, 0.4f32);
+        let img = RgbaImage::from_fn(n, n, |x, _| {
+            let lean = if x % 2 == 0 { a } else { -a };
+            let c = |v: f32| ((v * 0.5 + 0.5) * 255.0).round() as u8;
+            image::Rgba([c(0.9 * lean.sin()), 128, c(0.9 * lean.cos()), 255])
+        });
+        img.save(&src).unwrap();
+        // the renderer's detail map on skin: "ng" and nl=1
+        let ktx = cook(&src, &CookOptions { channels: Channels::FlipGreen, normal_length: true, ..Default::default() }).unwrap();
+        let mean_length = |level: usize| {
+            let side = (n >> level) as usize;
+            let mut px = vec![0u32; side * side];
+            decode_cooked(&ktx, level, side, side, &mut px);
+            let length = |p: &u32| {
+                let v = [(p >> 16) & 255, (p >> 8) & 255, p & 255].map(|c| c as f64 / 127.5 - 1.0);
+                (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
+            };
+            px.iter().map(length).sum::<f64>() / px.len() as f64
+        };
+        let base = mean_length(0);
+        assert!((base - 1.0).abs() < 0.01, "the base's normals are {base:.3} long");
+        let averaged = mean_length(1);
+        assert!((averaged - (a as f64).cos()).abs() < 0.01, "level 1's mean normals are {averaged:.3} long, not cos a = {:.3}", (a as f64).cos());
         let _ = fs::remove_dir_all(&dir);
     }
 
