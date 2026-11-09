@@ -795,6 +795,41 @@ Maps are cached under their key, with their own folder and budget; `bind_cache.c
 
 **Look at:** nothing yet; step 4 uses it.
 
+*3a built 2026-11-09 (renderer 666224f), first part: `figure/bodymap/` (regions, clone) and fv_parity's `bodymap`
+gate step. Not yet: the per-vertex frames and the cache (a map takes 0.4-0.5 s with its loads), which step 4's first use decides
+how to keep.*
+- *Regions come from each body's own skin, by the spec, with a 25% border band. A face bone takes its parent's region. Outer
+  skin is by surface: not eyes, lashes, mouth, teeth, tongue, tear duct or eye reflection. The base cage now records each
+  triangle's surface.*
+- *Rest pose. The first run without it showed what the plan said it would: the clone reshapes G9 but keeps its stance. G8F
+  mapped only 82%: shins, feet and toes found nothing within 5 cm and the thighs landed over 1 cm off; G3's T-posed arms and
+  fingers found nothing at all. The reference is now turned into the type's rest part by part (upper arm, forearm, hand, each
+  finger, thigh, shin, foot, each toe, by linear skin). A part turns about its joint, found on both bodies alike as the middle
+  of the band where its region meets the one above; this matters because G9's file joint centres, moved with the clone's shape,
+  turned G8F's forearm a false 20°. Each part is first pointed at the next band as the source's is, then fitted onto the
+  source's skin in its region (Horn's turn about the joint, up to 12 rounds), parents first. The turns: G8F thigh 7.5°, shin
+  6.2°, foot 4.2°, arms and fingers 0.2-1.7°; G3F upper arm 50.5°, forearm 41.1°, hand 48.3°, legs 0-2.2°.*
+- *Gate, round trip source → reference → source in cm (median, p95), every outer vertex (no landmarks are excluded, as the
+  table has none yet):*
+
+  | | all | armpit | crotch | gluteal fold | under-bust | fingers | breast |
+  |---|---|---|---|---|---|---|---|
+  | G8F | 0.030, 0.119 | 0.106, 0.239 | 0.064, 0.136 | 0.086, 0.161 | 0.053, 0.097 | 0.026, 0.071 | 0.049, 0.083 |
+  | G8M | 0.032, 0.123 | 0.085, 0.167 | 0.068, 0.126 | 0.080, 0.133 | 0.030, 0.064 | 0.029, 0.087 | 0.035, 0.076 |
+  | G3F | 0.035, 0.189 | 0.363, 1.018 | 0.048, 0.162 | 0.074, 0.134 | 0.054, 0.098 | 0.032, 0.553 | 0.047, 0.083 |
+  | G2F | 0.030, 0.144 | 0.094, 0.526 | 0.046, 0.102 | 0.048, 0.150 | 0.041, 0.072 | 0.037, 0.152 | 0.042, 0.066 |
+
+  *How far a source vertex lies from where it lands: median 0.3-0.4 mm, p95 2.0-5.2 mm. Mapped 100% each way for all four. Stretch
+  p95 1.06-1.16. Fold-free 97.9-99.4%: 98.7-99.8% outside the nails, 77-92% on them. The folds left are the nail plates and the
+  finger and toe skin round them, where triangles of a millimetre or two meet a projection that misses by a few tenths. An
+  untangling pass (neighbours' middle, projected again) was tried and taken out: 97.5 to 97.9% for a worse stretch.*
+- *Against the targets: under 5 mm p95 everywhere on G8F and G8M; G3F's armpit is 1.0 cm and G2F's 5.3 mm, where linear skin
+  bends a 45-50° shoulder turn without correctives (the plan's "as the app poses it" would use the figure's JCMs). Not fully
+  fold-free, as above. The 2.4 cm bust check: G8F's breast lands 0.6 mm p95, 1.1 mm at most.*
+- *Tests `BodyMap.*`: regions from a skin (border, parent fallback, sides), outer skin by surface, a body onto itself is the
+  identity, a sphere onto a 3% larger one of another tessellation, region, facing, outer skin and reach filters, the clone
+  files, a bent leg turned into its rest, a tube leg fitted with nothing to aim at.*
+
 ### 4. Garments as addresses. Hard. Next free protocol (the Fit chooser). Depends on 3.
 
 **4a. Conforming garments, and the Fit chooser.** *Hard.* Lays down `figure/garment/` as above:
