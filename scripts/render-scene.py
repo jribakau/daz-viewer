@@ -42,6 +42,10 @@ def host_materials(materials):
     return {k: v["edits"] for k, v in (materials or {}).items() if isinstance(v, dict) and v.get("edits")}
 
 
+# props.ts DAZ_KINDS: what a DAZ object can be (scene files from before the kinds say "figure")
+DAZ_KINDS = ("character", "creature", "vehicle", "set", "prop")
+
+
 def restore_args(prop, f):
     # scene.ts restoreArgs
     args = {"prop": prop, "worn": f.get("worn", []), "morphs": f.get("morphs", {}), "pose": f.get("pose", []),
@@ -66,21 +70,27 @@ def open_scene(r, scene):
 
     def restore(p, fv_id):
         if p.get("figure"):
-            restores.append(r.cmd("scene.restore", restore_args(fv_id, p["figure"])))
+            restores.append(r.cmd("scene.restore", {**restore_args(fv_id, p["figure"]), **({"kind": p["kind"]} if p["kind"] in DAZ_KINDS else {})}))
         elif p.get("model"):
             r.cmd("scene.restore", {"prop": fv_id, "materials": host_materials(p["model"].get("materials"))})
         print(f"added {p['name']} as {fv_id}", flush=True)
 
-    for p in sorted(scene["props"], key=lambda q: q["kind"] in ("figure", "model")):
+    # scene.ts: a DAZ object (a file from before the kinds says "figure") or a model loads from its file
+    # and says what it is; a camera, a light or a group is made at once
+    def loads(p):
+        return p["kind"] in DAZ_KINDS or p["kind"] in ("figure", "model")
+
+    for p in sorted(scene["props"], key=loads):
         place = {"name": p["name"], "visible": p.get("visible", True), **({"camera": p["camera"]} if p.get("camera") else {}),
                  **({"light": p["light"]} if p.get("light") else {}), **({} if p.get("parent") else standing(p))}
-        if p["kind"] in ("figure", "model"):
+        if loads(p):
             s = p["source"]
-            if s.get("rel") and p["kind"] == "figure":
+            kind = {"kind": p["kind"]} if p["kind"] in DAZ_KINDS else {}
+            if s.get("rel") and p["kind"] != "model":
                 prefetch = sorted({w["rel"] for w in (p.get("figure") or {}).get("worn", [])})
-                answer = r.cmd("prop.add", {"rel": s["rel"], "place": place, **({"prefetch": prefetch} if prefetch else {})})
+                answer = r.cmd("prop.add", {"rel": s["rel"], "place": place, **kind, **({"prefetch": prefetch} if prefetch else {})})
             else:
-                answer = r.cmd("prop.add", {"path": s.get("path") or s.get("rel"), "place": place})
+                answer = r.cmd("prop.add", {"path": s.get("path") or s.get("rel"), "place": place, **kind})
         else:
             answer = r.cmd("prop.add", {"kind": p["kind"], "name": p["name"], "place": place, **({"type": p["light"]["type"]} if p.get("light") else {})})
         if isinstance(answer, dict) and answer.get("prop"):
