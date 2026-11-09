@@ -628,6 +628,8 @@ so it should be right.
 
 ### 1. Worn items follow every joint of the figure. Hard. No wire change. Depends on 0g1.
 
+*Built 2026-11-09 (renderer 68c3cf8), awaiting a look. `PoseRig` keeps a chain for each follower whose item parent follows a figure bone above its leader's parent, and writes it from the chain's local transforms (turn, the pivots they move, per-axis scale; shear isn't carried), again whenever a bone on it moves. In the pose plan a twist bone follows a posable twist bone (G3/G8's, not G9's numbered helpers), so the item's twist helpers turn. Tests `FollowChain.*` (G9 sleeve on G8 within 1e-6 at the hand under shoulder twist, forearm bend and twist; a Skyrim neck past chestUpper; a scaled skipped joint) and `Fit.ATwistBoneFollowsATwistBoneToPose`. No test checks a whole worn G8 item on G9 is unchanged; a chain of one bone is posed as before, which covers it.*
+
 Fixes findings 9, 18 and 22, the worst of the read:
 - **Lost twist.** Skyrim, G2 and G9 items on G8/G3 drop the forearm, shoulder and thigh twist. The reader puts it at about 12 cm at
   the ankle for 20° of thigh twist with the knee at 60°. The item's own twist helpers go to the bend bones and never turn.
