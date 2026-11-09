@@ -681,6 +681,15 @@ twisted.
 
 ### 2. The skeleton spec. Hard. No wire change. Depends on 0a.
 
+*2a built 2026-11-09 (renderer 7265341, 20b7766), nothing to look at by design:*
+- *What's there:* `figure/rig/spec.*` is the joint table: id, parent, side, fallback, aims, limb, a finer region (per finger, toe and breast), Pose-tab group, ragdoll part and landmark kind. `aliases/genesis.cpp` and `aliases/skyrim.cpp` are the name tables. `identify.cpp` holds the family rule and each family's twist placement.
+- *Shims:* `parseBone`, `matchBone`, `limbOfBone`, `groupOf`, the fitter's `nextSlots`, the ragdoll's part slots and `generationFromBones` now read the table. `planLeaders` and `fitCenters` reach it through `matchBone`.
+- *Gate, met:* `RigSpec.EveryInstalledRigsBonesAnswerAsBefore`, with `FV_RIG_NAMES` naming a corpus collected into the scratchpad (never committed). It covers 1446 installed rigs: 43830 bones, 470 of them Skyrim's from 8 nifs, 9 base figures and 13014 leader plans. None differ, and every spelling of every alias agrees too.
+- *Conventions:* written in `spec.hpp` and pinned for all six rotation orders.
+- *Open:* the check of one bone with a multi-axis orientation against a DAZ Studio export, which needs DAZ Studio.
+- *Kept as before:* a name the table doesn't know still answers by its words, so Skyrim's Calf still groups under Other.
+- *Not recorded yet:* rest directions per family (step 3 measures them) and glute regions (no joint has them).
+
 Hard because every pose and wear reads it: one wrong alias silently changes a pose or a fit. So it lands in two parts.
 
 **2a. The table, behind shims.** Lays down `figure/rig/spec.*`, `aliases/*` and `identify.cpp`. Each joint records:
