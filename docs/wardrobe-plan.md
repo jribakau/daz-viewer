@@ -523,6 +523,9 @@ except 33, which was refuted and isn't listed. Severity is the skeptic's.
 - *Severity:* medium, low, medium.
 
 **0l. Cloth upkeep. Easy to Moderate.** Findings 30, 31 and 34.
+
+*Built 2026-11-09 (renderer ba91ddd), awaiting a look. Rebuilds: a Live job keeps every mesh it was made from (`Job::from`, strand hairs too) and a change to any other is ignored. Caches: the copies are keyed by mesh, vertex count, faces and flags and `MorphSet::dialVersion()`, not the rest shape; a collider's copy remembers the cloth edge it was made for and serves one within 5%; nothing is kept while `landing()`. One queue: a GPU solver that says `ownerThreadOnly` sets `m_gpuOnThisThread`, the Live job is made again without the proxy, and later Live-GPU jobs refuse it from the start. Tests `Dforce.aCollidersCopyIsMadeOnceForEveryPoseAndAgainForADial`, `Dforce.liveOnAGpuWithOneQueueMeetsTheBodyAsItself`, lashes in `liveStartsUnderAPlayingClip…`. Not measured: the settle time it saves in the app.*
+
 - **Rebuilds.** Live rebuilds and re-settles when a mesh outside the simulation changes, such as a hair or lash dial that moves no
   bones (`cloth.cpp:267`). *Easy.*
   - *Fix:* ignore changes to meshes outside the job's slots and its `job->hairs` strands. Simulated strand hair still re-settles.
@@ -534,6 +537,9 @@ except 33, which was refuted and isn't listed. Severity is the skeptic's.
   - *Fix:* refuse the proxy there.
 
 **0m. Fit and collider costs. Easy.** Findings 13, 14, 15 and 44.
+
+*Built 2026-11-09 (renderer be6da72), awaiting a look. The fitter's four searches (`fit.cpp` collide and the base-onto-target pair, `transfer.cpp`'s two) go through `cachedBindToSurface`; `bindToSurface` has an overload taking a prebuilt `SurfaceIndex`, which the collider uses for the body's rest (once a pass) and for what lies under each item (once for its passes); `skinLocal` runs on the pool, bit for bit the serial result; `Collider::prepare` is timed (`collider: prepare`). bind.cpp changed, so every cached binding is searched once more. Tests `BindCache.AShapeCorrectionReadsItsSearchesBack`, `Wardrobe.ABodyIndexedOnceBindsAsItsArraysDo`, `Dforce.aCageSkinnedOnThePoolIsTheOneThreadsBitForBit`. Not done: moving the rest of `prepare()` off the owning thread, which waits for its timing.*
+
 - None of `fitItem`'s searches use the bind cache (`fit.cpp:69`, `:158`; `transfer.cpp:312`). The base-onto-target search is the
   same for every item of a generation on a figure: use `cachedBindToSurface`.
 - The collider rebinds each item's rest clearance every pass (`figure/wardrobe/collider.cpp:298`). It also rebuilds the body-rest
@@ -543,12 +549,18 @@ except 33, which was refuted and isn't listed. Severity is the skeptic's.
 - *Severity:* low each. They pay on every scene open and after every pose edit.
 
 **0n. Retarget leftovers. Moderate.** Finding 20.
+
+*Built 2026-11-09 (renderer e55d136), awaiting a look: `retargetClip`'s `shown()` rebuilds each matched bone's local from the channels it will get (its own axes, clamped as setMany clamps) before the bones below are solved, so the hand makes up a held elbow or what a twist bone couldn't take. Test `Retarget.whatABoneCantTakeTheBonesBelowMakeUp` (23° and 4° off before).*
+
 - *The bug:* where `fitAxes` runs on a top bone missing a bend axis (G8's ForearmBend), the remainder dropped on the twist-only
   bone isn't made up below. Target limits aren't respected while solving (`retarget.cpp:497`).
 - *The fix:* rebuild each bone's local from the channels it will actually get before solving its children.
 - *Severity:* low.
 
 **0o. Joint centres during a wear. Moderate.** Finding 10.
+
+*Built 2026-11-09 (renderer 5e5cd31), awaiting a look: `PreparedWear::centres` records the figure's joint centres the wear was prepared against; `FollowPlan::builtAt` takes away the offset the item was built at, and a difference moves the follower's rest and re-binds the skins. Test `Wardrobe.ADialTurnedWhileAWearPreparesMovesItsJointsToo` on a new Box Hood fixture.*
+
 - *The bug:* a dial that moves joint centres while a slow wear prepares leaves the item's joints at the old centres for good
   (`pose_rig.cpp:161`).
 - *The fix:* record the snapshot's centres in `PreparedWear` and reconcile them at commit.
