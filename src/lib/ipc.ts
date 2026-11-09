@@ -7,6 +7,7 @@ import { readLook } from './imageLooks'
 import { isHarmonyScheme, parseColor, type HarmonyScheme } from './color'
 import type { SavedLighting } from './native/lighting'
 import { RECENT_MORPHS } from './morphList'
+import { defaultFaceSettings, readFaceSettings, type FaceSettings } from './faceCapture'
 
 export const inTauri = isTauri()
 
@@ -112,6 +113,8 @@ export interface Settings {
   harmonyAnchor: string | null
   /** The harmony the pickers show. */
   harmonyScheme: HarmonyScheme
+  /** Pose › Face capture: its strength, smoothing and switches, and the person's relaxed face. */
+  face: FaceSettings
 }
 
 export const SETTINGS_VERSION = 9
@@ -176,6 +179,7 @@ export const defaultSettings: Settings = {
   looks: [],
   harmonyAnchor: null,
   harmonyScheme: 'complementary',
+  face: defaultFaceSettings,
 }
 
 /** The old DLSS input sizes (minimum, optimal, full) as the DLSS modes NGX sizes the same: Performance, Quality, DLAA. */
@@ -243,6 +247,7 @@ export function withDefaults(stored: Partial<Settings>): Settings {
     harmonyAnchor: typeof stored.harmonyAnchor === 'string' ? parseColor(stored.harmonyAnchor) : null,
     harmonyScheme: isHarmonyScheme(stored.harmonyScheme) ? stored.harmonyScheme : d.harmonyScheme,
     looks: Array.isArray(stored.looks) ? stored.looks.map(readLook).filter((l): l is ImageLook => l !== null && !!l.name.trim()) : [],
+    face: readFaceSettings(stored.face),
   }
 }
 

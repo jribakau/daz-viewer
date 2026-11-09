@@ -15,6 +15,7 @@
   import { poseUi } from '../lib/state/poseUi.svelte'
   import { mirrorPose } from '../lib/poseMirror'
   import Icon from './ui/Icon.svelte'
+  import FaceCapture from './FaceCapture.svelte'
 
   interface Axis {
     label: string
@@ -178,6 +179,7 @@
     <button class="eyes" onclick={eyesOnCamera} disabled={!pose.eyes} title="Rotate the eyes so they look at the camera"><Icon name="eye" size={14} />Eyes on camera</button>
     <p class="muted hint">Click the body to pick a bone, drag the rings to rotate</p>
   </div>
+  <FaceCapture figure={pose.figure} />
   <div bind:this={list}>
     {#each groups as [group, bones] (group)}
       <details class="section" open={isOpen(group)} ontoggle={(e) => {

@@ -265,6 +265,13 @@ a render mode's material lowering computes from the state above: replaying the o
     drag, a bone drag, a drag of the view through a camera, and a slider gesture of 50 messages.
     Each pauses longer than the merge window mid-gesture and stays one step. The view's drag goes
     through `/input` (`FvProtocol::input`); the gizmo's through its hook, as the renderer calls it.
+  - *2026-11-09, protocol 54:* a gesture is one step whatever commands it sends. A face capture
+    (docs/face-capture.md) sends `morph.set` and `pose.set` every frame under one id; before, each
+    command broke the other's merge and a capture filled the history. A step of the same id merges
+    into the gesture's: a redo op replaces the one before it on the same things (the same command,
+    the same names in its args), an undo op is kept only for what the gesture hadn't touched, so the
+    step stays one op per thing. `gesture.label` names the step. Tests:
+    `FvJournal.AGestureAcrossCommandsIsOneStepOfItsNewestOps`, `AGesturesIdKeepsItsStepsApartFromAnothers`.
 
 ### C3: structural ops (L *est.*)
 

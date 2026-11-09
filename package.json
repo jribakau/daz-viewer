@@ -20,6 +20,7 @@
     "renderer:test": "powershell -NoProfile -ExecutionPolicy Bypass -File native/setup.ps1 -Test"
   },
   "dependencies": {
+    "@mediapipe/tasks-vision": "1.1.1",
     "@tauri-apps/api": "^2",
     "@tauri-apps/plugin-dialog": "^2"
   },
