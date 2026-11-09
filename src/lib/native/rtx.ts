@@ -4,7 +4,7 @@
 // The renderer switches between its two RTX views itself. DLSS Ray Reconstruction rebuilds each
 // frame from one sample per pixel while the camera or the scene changes (fast, but soft), skin as
 // the thin preview; the frame after the view stops begins an accumulation that the still's denoiser
-// (OIDN or OptiX, the Render tab's) cleans on its schedule, shown blended from DLSS's last image as the samples come in; it waits 0.4 s
+// (ray reconstruction over the accumulation) cleans on its schedule, shown blended from DLSS's last image as the samples come in; it waits 0.4 s
 // of stillness first, as input arrives slower than frames render and a pause of one frame
 // is no still. The thin
 // preview goes with the DLSS frames (`scatterAsThin` 2), so nothing here resets the
@@ -25,12 +25,12 @@ const REFINE_DELAY_MS = 400
 const HANDOFF_SPP = 32
 
 /** Samples per pixel between the still's denoises once the hand-off has ended (it denoises at each doubling until then).
- * 8, not 2: past 32 samples a step of 2 is not visible, and each denoise drains the queue and costs OptiX about 30 ms
- * of GPU, so a 128-sample still ran about 47 of them. */
+ * 8, not 2: past 32 samples a step of 2 is not visible, and each denoise costs GPU time (OptiX, the denoiser it was set
+ * for, took about 30 ms and drained the queue: a 128-sample still ran about 47 of them). */
 const DENOISE_SPP = 8
 
 /** The still's adaptive stop (ptAdaptiveThreshold) by the Render tab's still quality: the renderer's 0.09, and 0.13
- * (test4: still 9.0 → 6.5 s, where OptiX smooths the skin's pores away). Exact turns the stop off. */
+ * (test4: still 9.0 → 6.5 s, where the denoiser of the time, OptiX, smoothed the skin's pores away). Exact turns the stop off. */
 const STILL_THRESHOLD = { fast: 0.13, balanced: 0.09, exact: 0.09 } as const
 
 /** The samples a pixel of the still takes before it may stop (ptAdaptiveMin). A dark pixel lit by small lamps that its
@@ -80,24 +80,10 @@ function rendering(s: Settings): Record<string, unknown> {
     // a moving frame's one sample; the DLSS refine sends more while the view is still (refining)
     ptSamplesDlss: 1,
     scatterAsThin: 2,
-    // the still's denoiser, one of the two (the renderer keeps one when both are on). OIDN at High, both guides:
-    // on 1TEST at 2160x1395 a denoise 10.5 ms of GPU in the frame against OptiX's 64 with its copies through
-    // CUDA, a 128-sample still 13.6 s against 15.4, the noise 8% lower (17% at 1280x827). Keep detail
-    // (oidnBlendMax) is the renderer's since 11-07: an older build drops it, and the rest still goes
-    optixEnable: handsOff(s) && s.rtxDenoiser === 'optix',
-    oidnEnable: handsOff(s) && s.rtxDenoiser !== 'optix' && s.rtxDenoiser !== 'rr',
-    // DLSS-RR over the still as it refines, on the others' schedule, and its final image; an older renderer drops these (set)
-    rrStillEnable: handsOff(s) && s.rtxDenoiser === 'rr',
+    // the still's denoiser: DLSS-RR over the still as it refines, every DENOISE_SPP samples, and over its final image
+    rrStillEnable: handsOff(s),
     rrStillBlendMax: s.rtxDenoiseBlend,
     rrStillAutoDenoiseSpp: DENOISE_SPP,
-    optixAutoDenoiseEnabled: true,
-    optixAutoDenoiseSpp: DENOISE_SPP,
-    optixBlendMax: s.rtxDenoiseBlend,
-    oidnAutoDenoiseEnabled: true,
-    oidnAutoDenoiseSpp: DENOISE_SPP,
-    oidnQuality: 2,
-    oidnGuides: 2,
-    oidnBlendMax: s.rtxDenoiseBlend,
     ptAdaptiveSampling: true,
     dlssHandoffSpp: HANDOFF_SPP,
     dlssHandoffDelayMs: REFINE_DELAY_MS,

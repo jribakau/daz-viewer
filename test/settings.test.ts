@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('@tauri-apps/api/core', () => ({ Channel: class {}, invoke: vi.fn(), isTauri: () => false }))
 
-import { withDefaults, defaultSettings } from '../src/lib/ipc'
+import { withDefaults, defaultSettings, type Settings } from '../src/lib/ipc'
 import { RECENT_MORPHS } from '../src/lib/morphList'
 
 describe('stored settings', () => {
@@ -71,11 +71,12 @@ describe('stored settings', () => {
     expect(withDefaults({ settingsVersion: 8, rtxDlssQuality: 3 }).rtxDlssQuality).toBe(3)
   })
 
-  it('makes ray reconstruction the denoiser of a file on OIDN, the old default, and keeps OptiX', () => {
-    expect(defaultSettings.rtxDenoiser).toBe('rr')
-    expect(withDefaults({ settingsVersion: 8, rtxDenoiser: 'oidn' }).rtxDenoiser).toBe('rr')
-    expect(withDefaults({ settingsVersion: 8, rtxDenoiser: 'optix' }).rtxDenoiser).toBe('optix')
-    expect(withDefaults({ settingsVersion: 9, rtxDenoiser: 'oidn' }).rtxDenoiser).toBe('oidn')
+  it('drops the old choice of denoiser: ray reconstruction is the only one', () => {
+    for (const rtxDenoiser of ['oidn', 'optix', 'rr']) {
+      const s = withDefaults({ settingsVersion: 9, rtxDenoiser, rtxDenoise: true } as Partial<Settings>)
+      expect('rtxDenoiser' in s).toBe(false)
+      expect(s.rtxDenoise).toBe(true)
+    }
   })
 
   it('gives the still 32 bounces and the moving view 8, moving a file on the old 8 and keeping a chosen limit', () => {

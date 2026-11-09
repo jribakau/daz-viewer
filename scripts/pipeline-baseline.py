@@ -40,8 +40,8 @@ SCENE = REPO / "samples" / "nativeTest.fvscene"
 # rtx.ts: the constants and the parameter sets the app sends
 REFINE_DELAY_S = 0.4
 OPTIONAL = {"ptVolumeDiffuseExit": True, "ptCameraMedium": False}  # rtx.ts OPTIONAL
-# the moving view's timers: the OptiX denoiser is listed once enabled but runs only in a still. Each
-# list is read on the same frames (measure_all); one that does not run in them costs nothing
+# the moving view's timers. Each list is read on the same frames (measure_all); one that does not run in
+# them costs nothing
 PT_TIMERS = ["Frame", "GltfRenderer::onRender", "Path Trace (RTX)", "Path Trace (RQ)", "DLSS", "GltfRenderer::tonemap",
              "Update animation", "SyncTopLevelAS", "Snapshot prev positions", "GltfRenderer::updateSceneChanges"]
 # --drags: the timers of a deforming frame (renderer.cpp's frame sections); the previous-position
@@ -58,8 +58,8 @@ def log(*a):
     print(time.strftime("%H:%M:%S"), *a, flush=True)
 
 
-# rtx.ts (2026-10-24): the renderer hands off from DLSS to OptiX itself (DenoiserHandoff). DLSS renders frame 0
-# (every frame while the camera moves), the accumulation takes over from frame 1 with OptiX on its schedule, and
+# rtx.ts: the renderer hands off from DLSS to its still's denoiser itself (DenoiserHandoff). DLSS renders frame 0
+# (every frame while the camera moves), the accumulation takes over from frame 1 with DLSS-RR's still on its schedule, and
 # the shown image blends from DLSS's over dlssHandoffSpp samples. The still starts the frame after the camera
 # stops; the thin skin preview goes with the DLSS frames (scatterAsThin 2) and the stream's quality with the
 # still, in the renderer. The app sends everything once; its own modes (refine with DLSS, accumulate without the
@@ -75,8 +75,8 @@ def hands_off(s):
 
 def interactive(raster):  # rtx.ts rendering() less quality(); the raster argument is kept for the call sites
     s = SETTINGS_LOADED
-    return {"dlssEnable": True, "ptSamples": 1, "scatterAsThin": 2, "optixEnable": hands_off(s), "oidnEnable": False,
-            "optixAutoDenoiseEnabled": True, "optixAutoDenoiseSpp": 8, "optixBlendMax": s.get("rtxDenoiseBlend", 0.2),
+    return {"dlssEnable": True, "ptSamples": 1, "scatterAsThin": 2, "rrStillEnable": hands_off(s),
+            "rrStillAutoDenoiseSpp": 8, "rrStillBlendMax": s.get("rtxDenoiseBlend", 0.4),
             "ptAdaptiveSampling": True, "dlssHandoffSpp": HANDOFF_SPP, "dlssHandoffDelayMs": int(REFINE_DELAY_S * 1000),
             "streamQuality": 92, "streamFullChroma": False, **EXTRA_PARAMS}
 
@@ -569,8 +569,8 @@ def main():
             log("rtx moving", json.dumps(res["orbitMoving"]["stats"]))
 
             # the still: the app's 500 ms timer, then refining(); GPU timers while it accumulates
-            # OptiX runs outside the frame's command buffer (its own submits), so it has no GPU timer:
-            # its share is the still's frame time less the path trace
+            # the still's denoiser (DLSS-RR) has no timer of its own: its share is the still's frame time
+            # less the path trace
             res["still"] = still_cycle(r, settings, raster, timers=["Frame", "Path Trace (RTX)", "Path Trace (RQ)"])
             save_frame(r, out / "rtx-still.jpg")
             log("rtx still", json.dumps({k: v for k, v in res["still"].items() if k != "timers"}))

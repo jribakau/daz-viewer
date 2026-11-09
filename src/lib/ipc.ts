@@ -42,17 +42,13 @@ export interface Settings {
   rtxRefineMode: 'accumulate' | 'dlss'
   /** RTX renderer, the DLSS refine: samples per pixel each frame traces while the view is still (ptSamplesDlss; a moving frame traces 1). */
   rtxDlssStillSamples: number
-  /** RTX renderer: denoise the refined image (with rtxDenoiser). */
-  rtxDenoise: boolean
   /**
-   * RTX renderer: the refined image's denoiser. Ray reconstruction (rr) is the default since 2026-11-07 (settings
-   * version 9): DLSS-RR over the image every 8 samples as it refines and over the final one (rrStillEnable); on a dim club lit by
-   * candles the skin and fine texture keep their detail where OIDN smooths them. OIDN (Intel Open Image Denoise, on
-   * Vulkan in the frame) denoises as the still refines: on the same club 8-17% less noise than OptiX, and a denoise
-   * at 2160x1395 10.5 ms against OptiX's 64 with its copies through CUDA.
+   * RTX renderer: denoise the refined image with ray reconstruction, DLSS-RR over the image every 8 samples as it refines
+   * and over the final one (rrStillEnable). On a dim club lit by candles the skin and fine texture kept their detail where
+   * OIDN smoothed them (2026-11-07); OIDN and OptiX were taken out on 2026-11-09.
    */
-  rtxDenoiser: 'oidn' | 'optix' | 'rr'
-  /** RTX renderer: share of the raw accumulation mixed back into the denoised image by the last refine frame (optixBlendMax, oidnBlendMax). */
+  rtxDenoise: boolean
+  /** RTX renderer: share of the raw accumulation mixed back into the denoised image by the last refine frame (rrStillBlendMax). */
   rtxDenoiseBlend: number
   /** RTX renderer: DLSS Ray Reconstruction mode, which sets its input resolution: 1 = DLAA (full), 2 = Quality, 3 = Balanced, 4 = Performance, 5 = Ultra Performance. */
   rtxDlssQuality: number
@@ -147,7 +143,6 @@ export const defaultSettings: Settings = {
   rtxRefineMode: 'accumulate',
   rtxDlssStillSamples: 4,
   rtxDenoise: true,
-  rtxDenoiser: 'rr',
   rtxDenoiseBlend: 0.4,
   rtxDlssQuality: 1,
   rtxDlssPreset: 3,
@@ -195,8 +190,8 @@ const DLSS_INPUT_TO_QUALITY: Record<number, number> = { 0: 4, 1: 2, 2: 1 }
  * the RTX default: a file still on the Iray volume moves to it. Version 7 made figures on the GPU
  * the default, which is now the only path (docs/gpu-figures-plan.md F5). Version 8 names the DLSS
  * input by DLSS's modes (`rtxDlssQuality`): the old `rtxDlssInput` (0 minimum, 1 optimal, 2 full)
- * moves to the mode with the same size. Version 9 makes ray reconstruction the still's denoiser: a file on OIDN,
- * the default before, moves to it; one on OptiX was chosen and stays. Version 10 gives the still 32 bounces and
+ * moves to the mode with the same size. Version 9 made ray reconstruction the still's denoiser; since OIDN and OptiX
+ * were taken out (2026-11-09) it is the only one, and the stored `rtxDenoiser` is dropped. Version 10 gives the still 32 bounces and
  * the moving view 8: a file on the old 8 moves to 32, and if its moving view took the same, it keeps its 8; any
  * other bounce limit was chosen and stays.
  */
@@ -208,8 +203,8 @@ export function withDefaults(stored: Partial<Settings>): Settings {
   if (version === 3 && stored.rtxSkinMode === 'thin') migrated.rtxSkinMode = d.rtxSkinMode
   if (version < 6 && (stored.rtxSkinMode === 'volume' || migrated.rtxSkinMode === 'volume')) migrated.rtxSkinMode = d.rtxSkinMode
   // the old fields are not saved again: exposure moved into the lighting (storedLighting), the DLSS input into its mode,
-  // figures on the GPU, DAZ's skinning and DAZ's order are no longer switches, and light reuse is hidden (2026-11-05: no
-  // difference to see on Casino Strip at night, its moving frame 30 to 40 ms)
+  // figures on the GPU, DAZ's skinning and DAZ's order are no longer switches, light reuse is hidden (2026-11-05: no
+  // difference to see on Casino Strip at night, its moving frame 30 to 40 ms), and ray reconstruction is the one denoiser
   const {
     exposure: _exposure,
     rtxDlssInput,
@@ -217,6 +212,7 @@ export function withDefaults(stored: Partial<Settings>): Settings {
     figureDazSkinning: _figureDazSkinning,
     figureDazOrder: _figureDazOrder,
     rtxLightReuse: _rtxLightReuse,
+    rtxDenoiser: _rtxDenoiser,
     ...kept
   } = stored as Partial<Settings> & {
     exposure?: unknown
@@ -225,8 +221,8 @@ export function withDefaults(stored: Partial<Settings>): Settings {
     figureDazSkinning?: unknown
     figureDazOrder?: unknown
     rtxLightReuse?: unknown
+    rtxDenoiser?: unknown
   }
-  if (version < 9 && stored.rtxDenoiser === 'oidn') migrated.rtxDenoiser = d.rtxDenoiser
   if (version < 10 && stored.rtxMaxBounces === 8) {
     migrated.rtxMaxBounces = d.rtxMaxBounces
     if (!stored.rtxMovingBounces) migrated.rtxMovingBounces = 8

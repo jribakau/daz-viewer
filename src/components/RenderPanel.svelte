@@ -28,7 +28,7 @@
   }
 
   // choices rather than sliders: a long linear slider is too easy to drop to its minimum
-  // 32: Ray reconstruction over the final image may need fewer than OIDN (the user judging it, 11-07)
+  // 32: Ray reconstruction over the final image may need fewer samples than the denoisers before it (the user judging it, 11-07)
   const REFINE_FRAMES = [32, 64, 128, 256, 500, 1000, 2000, 4000].map((n) => ({ value: n, label: String(n) }))
   const DLSS_STILL_SAMPLES = [2, 4, 8, 16].map((n) => ({ value: n, label: String(n) }))
   // DLSS's modes, by the share of the view's width and height traced (Dlss::Quality)
@@ -66,11 +66,6 @@
   const MOVING_HAIR = [
     { value: 'fast', label: 'Fast' },
     { value: 'full', label: 'Full' },
-  ]
-  const DENOISER = [
-    { value: 'rr', label: 'Ray reconstruction' },
-    { value: 'oidn', label: 'OIDN' },
-    { value: 'optix', label: 'OptiX' },
   ]
   const STILL_QUALITY = [
     { value: 'balanced', label: 'Balanced' },
@@ -166,15 +161,13 @@
         options={STILL_QUALITY}
         onchange={(v) => rtxSet({ rtxStillQuality: v as 'fast' | 'balanced' | 'exact' })}
       />
-      <Switch label="Denoise" title="Denoises the refined image every 8 samples per pixel and at the end, taking over from DLSS the frame after the view stops" checked={S.rtxDenoise} onchange={(on) => rtxSet({ rtxDenoise: on })} />
+      <Switch
+        label="Denoise"
+        title="DLSS Ray Reconstruction over the refined image, every 8 samples per pixel and at the end, taking over from DLSS the frame after the view stops; skin and fine texture keep their detail"
+        checked={S.rtxDenoise}
+        onchange={(on) => rtxSet({ rtxDenoise: on })}
+      />
       {#if S.rtxDenoise}
-        <SelectField
-          label="Denoiser"
-          title="Ray reconstruction: DLSS's, over the image as it refines (every 8 samples at first) and over the finished one; skin and fine texture keep their detail. OIDN: Intel's Open Image Denoise, run on the GPU as the still refines; on a dim room lit by candles behind glass a little less of the colourful noise than OptiX, and quicker. OptiX: NVIDIA's"
-          value={S.rtxDenoiser}
-          options={DENOISER}
-          onchange={(v) => rtxSet({ rtxDenoiser: v as 'oidn' | 'optix' | 'rr' })}
-        />
         <Slider
           label="Keep detail"
           title="Share of the raw accumulation mixed back into the denoised image, rising to this by the last refine frame. 0 is fully denoised, which smooths skin pores and hair"

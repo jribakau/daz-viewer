@@ -120,7 +120,9 @@ describe('RtxQuality parameters', () => {
   it('sets the renderer up for its own hand-off: DLSS moving, the denoiser for the still, the thin preview on DLSS frames', async () => {
     const { q, sets } = setup()
     await q.start()
-    expect(sets[0]).toMatchObject({ dlssEnable: true, rrStillEnable: true, oidnEnable: false, optixEnable: false, oidnAutoDenoiseSpp: 8, oidnQuality: 2, oidnGuides: 2, scatterAsThin: 2, ptMaxSamples: defaultSettings.rtxMaxFrames, ptAdaptiveSampling: true })
+    expect(sets[0]).toMatchObject({ dlssEnable: true, rrStillEnable: true, rrStillAutoDenoiseSpp: 8, scatterAsThin: 2, ptMaxSamples: defaultSettings.rtxMaxFrames, ptAdaptiveSampling: true })
+    // OIDN and OptiX are gone from the renderer, which would refuse their parameters
+    expect(sets.some((s) => Object.keys(s).some((k) => /^(oidn|optix)/.test(k)))).toBe(false)
     // the app shows the frames the renderer presents into its window: the JPEG stream's settings are the headless tools'
     expect(sets.some((s) => 'streamQuality' in s || 'streamFullChroma' in s)).toBe(false)
     expect(sets.some((s) => 'ptFireflyClamp' in s)).toBe(false)
@@ -163,23 +165,19 @@ describe('RtxQuality parameters', () => {
     expect(sets.length).toBe(before)
   })
 
-  it("denoises the still with the Render tab's denoiser, Keep detail going to either", async () => {
-    const oidn = setup({ settings: { rtxDenoiser: 'oidn', rtxDenoiseBlend: 0.25 } })
-    await oidn.q.start()
-    expect(oidn.sets[0]).toMatchObject({ oidnEnable: true, optixEnable: false, rrStillEnable: false, oidnBlendMax: 0.25, optixBlendMax: 0.25 })
-    const optix = setup({ settings: { rtxDenoiser: 'optix' } })
-    await optix.q.start()
-    expect(optix.sets[0]).toMatchObject({ oidnEnable: false, optixEnable: true, optixAutoDenoiseSpp: 8, rrStillEnable: false })
-    // ray reconstruction as the still refines, every 8 samples as the others, and its final image: Keep detail its too
-    const rr = setup({ settings: { rtxDenoiser: 'rr', rtxDenoiseBlend: 0.3 } })
+  it('denoises the still with ray reconstruction as it refines and its final image, Keep detail going to it', async () => {
+    const rr = setup({ settings: { rtxDenoiseBlend: 0.3 } })
     await rr.q.start()
-    expect(rr.sets[0]).toMatchObject({ oidnEnable: false, optixEnable: false, rrStillEnable: true, rrStillBlendMax: 0.3, rrStillAutoDenoiseSpp: 8, dlssEnable: true })
+    expect(rr.sets[0]).toMatchObject({ rrStillEnable: true, rrStillBlendMax: 0.3, rrStillAutoDenoiseSpp: 8, dlssEnable: true })
+    const off = setup({ settings: { rtxDenoise: false } })
+    await off.q.start()
+    expect(off.sets[0]).toMatchObject({ rrStillEnable: false })
   })
 
   it('the DLSS still is the volume skin under DLSS with more samples a frame, and a touch the moving view again', async () => {
     const { q, sets } = setup({ settings: { rtxRefineMode: 'dlss', rtxDlssStillSamples: 8 }, statuses: [{ refining: false }] })
     await q.start()
-    expect(sets[0]).toMatchObject({ optixEnable: false, oidnEnable: false, ptSamplesDlss: 1 })
+    expect(sets[0]).toMatchObject({ rrStillEnable: false, ptSamplesDlss: 1 })
     await vi.advanceTimersByTimeAsync(600)
     expect(sets.at(-1)).toEqual({ scatterAsThin: 0, ptSamplesDlss: 8 })
     q.touch()
@@ -189,7 +187,7 @@ describe('RtxQuality parameters', () => {
   it('accumulating without the denoiser leaves DLSS for the still and comes back on a touch', async () => {
     const { q, sets } = setup({ settings: { rtxDenoise: false }, statuses: [{ refining: true }] })
     await q.start()
-    expect(sets[0]).toMatchObject({ optixEnable: false, oidnEnable: false })
+    expect(sets[0]).toMatchObject({ rrStillEnable: false })
     await vi.advanceTimersByTimeAsync(600)
     expect(sets.at(-1)).toEqual({ dlssEnable: false, scatterAsThin: 0 })
     q.touch()
@@ -199,7 +197,7 @@ describe('RtxQuality parameters', () => {
   it('with Refine when still off, the still never comes', async () => {
     const { q, sets, polls } = setup({ settings: { rtxRefine: false } })
     await q.start()
-    expect(sets[0]).toMatchObject({ optixEnable: false })
+    expect(sets[0]).toMatchObject({ rrStillEnable: false })
     const before = sets.length
     await vi.advanceTimersByTimeAsync(3000)
     expect(sets.length).toBe(before)

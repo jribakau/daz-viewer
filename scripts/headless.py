@@ -21,7 +21,7 @@ EXE = ROOT / "native" / "vk_gltf_renderer" / "_bin" / "Release" / "vk_gltf_rende
 # not the default physical sky: two runs of one build under the sky differed in every pixel (by about
 # 0.6% rms, where the sky lights the edges most), and its bake took a minute of each run.
 DOME = ROOT / "samples" / "hdri" / "brown_photostudio_02_2k.hdr"
-COMMON = ["--ptTechnique", "1", "--dlssEnable", "0", "--optixEnable", "0", "--oidnEnable", "0", "--ptAdaptiveStop", "0",
+COMMON = ["--ptTechnique", "1", "--dlssEnable", "0", "--rrStillEnable", "0", "--ptAdaptiveStop", "0",
           "--ptVolumeDiffuseExit", "1", "--ptCameraMedium", "0", "--envSystem", "1", "--hdrfile", str(DOME)]
 
 # name, scene (from the repository), what it is there for
