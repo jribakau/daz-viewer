@@ -899,6 +899,79 @@ c9f495b, the per-vertex frames and the cache.*
   the scale and shift found from the bands, a leg laid onto a thicker one with a calf, a cut leg's missing shin left
   unmapped, a fitted map read back from the cache.*
 
+*3b second part, 2026-11-09 (renderer 53b8a29): the CBBE gate. The bodies are the user's downloads
+(CBBE 2.0.3 and 3BA 2.48, `femalebody_1` with hands and feet); only their meshes were unpacked, to measure, and nothing
+derived from them is kept (rule 7).*
+- *The source is `nif::modBody`: the body nif and its hands and feet beside it, welded within 0.01 mm, skeletons merged by
+  name, surfaces Body, Hands and Feet, with UVs.*
+- *What it took, each change found by measuring:*
+  - *Neighbours. `withNeighbours` took only the region a joint aims at (the chest's neck, the hand's middle finger) and,
+    for an unsided region, the left side of a sided neighbour. CBBE weights its bust to the chest, with no breast bones,
+    so its bust couldn't land on G9's breasts. 935 chest vertices landed over 1 cm off and 2,022 body triangles folded,
+    though the fitted G9 lay within 3 mm. Now a region's neighbours are every region hanging from it, on both sides
+    for an unsided one: no chest vertex far, 20 triangles folded.*
+  - *3BA's bust bones are "L Breast01" to "03", with no "NPC " and no alias, so its bust had no region at all (2,183 of
+    its 2,388 round trips over 3 mm). A name "L ..." or "R ..." is now read as Skyrim's, and Breast01-03 are the pectoral.
+    The outfit fitter reads names the same way, so a 3BA outfit's bust now follows the pectoral.*
+  - *Hands. A Skyrim hand's knuckles lie about 2.5 cm further from the wrist than G9's. Its fingers are longer (the
+    thumb 10.1 cm to 8.9) and curled about 30° more at the knuckles. Turned about G9's own knuckles, a finger couldn't
+    follow: tips 3 cm apart, fingers landing 1.25 cm median off, 2,700 hand triangles folded. For a fit `intoRest`
+    now reshapes. The upper arm, forearm and hand take the source's length from band to band, and each finger from
+    its knuckles' band to its tip. The hand, fingers, foot and toes are moved onto the source's (Horn's fit about the
+    points' middle), and the hand and fingers are pulled by the source's closest points too.*
+  - *Feet. Skyrim's foot is one region, so where the source has no toes, G9's toes are fitted with its foot.*
+  - *Both ways. Each source vertex also pulls the reference's closest skin, in the deformation and in the last pass (a
+    bigger bust's underside).*
+  - *Tried and set aside:*
+    - *more rounds of the turn alone: the fingers turned further, the tips came no closer;*
+    - *sizing from closest points: a finger's thickness counted as its length, so G8F's fingers came out 14% short
+      and CBBE's pinned to the 1.25 limit;*
+    - *moving the hand without sizing the arm: G8F's forearm slid 1.1 cm against its clone map;*
+    - *sizing the legs by their bands: the knee's 1.3 cm rig gap took G8F's shin from 0.76 to 1.10 cm;*
+    - *sizing a foot onto Skyrim's spread toes: 143 to 308 triangles folded;*
+    - *at least four graph nodes per region: no gain once the fingers fit.*
+  - *A clone map isn't reshaped. Its reference is already the type's shape, and sizing by G2F's wrist band took its
+    forearm and hand to the limits. The clone maps are unchanged.*
+- *Gate, round trip source → reference → source in cm (median, p95). CBBE's bust is its chest (no breast bones), so it
+  has no breast or under-bust class; it is in "rest":*
+
+  | | all | armpit | crotch | gluteal fold | fingers | breast | under-bust | rest |
+  |---|---|---|---|---|---|---|---|---|
+  | CBBE | 0.023, 0.087 | 0.030, 0.083 | 0.032, 0.081 | 0.045, 0.103 | 0.024, 0.083 | | | 0.023, 0.088 |
+  | 3BA | 0.026, 0.132 | 0.026, 0.064 | 0.030, 0.078 | 0.051, 0.119 | 0.024, 0.086 | 0.044, 0.334 | 0.039, 0.081 | 0.022, 0.086 |
+
+  *Every vertex is mapped. G9's skin is covered back 79%, the rest being its head, which a body mod lacks. Stretch p95
+  is 1.03. Fold-free is 99.68% on CBBE and 99.64% on 3BA. What folds is mostly the toes between Skyrim's clefts: 146
+  of 16,288 foot triangles on CBBE, 82 body triangles on 3BA. 4.0 and 4.8 s each with the loads. Against the targets:
+  under 5 mm p95 everywhere, 3BA's bust the worst at 3.3 mm (the right breast worse than the left); not fully
+  fold-free.*
+- *Truth, plain G9 fitted onto a Genesis base against its clone map (cm: median, p95, within 1 cm): G8F 0.36, 1.18, 92%
+  (forearm 0.28, hand 0.30, fingers 0.35-0.48); G8M 0.32, 1.42, 90%; G3F 0.46, 1.28, 89%. That is the first part's or
+  better.*
+- *Cut bodies (rule 3).*
+  - *`matchCut` matches an outfit's carried body to the whole body mod it was cut from by UV. Among UV twins it takes
+    the nearest by position; a seam vertex takes the nearest whole vertex next to its neighbours' matches.*
+  - *`cutMap` maps the cut body through the whole body's map. A matched vertex takes its match's address and frame
+    turn. A reference vertex keeps its place where its triangle's corners are all in the cut.*
+  - *Helga's 5,187 vertices all match CBBE's `femalebody_1`, in 23 ms; round trip median 0.4 mm, p95 1.0 mm. Her outfit's
+    preset lies 4.9 mm median from `femalebody_1`: under 7 mm round the armpits, up to 4.6 cm on the bust. That is
+    the preset residual step 4 carries (rule 3).*
+- *Left:*
+  - *UNP, as no UNP body is installed;*
+  - *Skyrim's toes, whose clefts fold 0.9% of the feet;*
+  - *the along-limb slide on the legs, where rigs place the knee and hip differently;*
+  - *the ankle as an along-the-length landmark;*
+  - *body mods installed through the app's Skyrim install, not unpacked by hand.*
+- *fv_parity's `bodymap` step:*
+  - *a body mod's nif on disk (`femalebody*`);*
+  - *`"whole"`, an outfit's carried body matched to its body mod;*
+  - *why a vertex lands far (the reference doesn't reach, or nearer skin was refused);*
+  - *where round trips end over 3 mm, by region and height;*
+  - *`"points"`, a part's points from both bodies, to look at.*
+- *Tests: a region's neighbours (the chest's breasts and collars, the hand's fingers, the pelvis's thighs); a hand turned by
+  its thumb; a hand and finger moved and sized onto a longer one, and not when the reference is a clone's; a cut body
+  matched by UV and mapped through its whole body; `RigSpec`'s 3BA breast names.*
+
 ### 4. Garments as addresses. Hard. Next free protocol (the Fit chooser). Depends on 3.
 
 **4a. Conforming garments, and the Fit chooser.** *Hard.* Lays down `figure/garment/` as above:
