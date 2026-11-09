@@ -129,7 +129,7 @@ describe('RtxQuality parameters', () => {
   it("sends the moving view's bounces and hair, the glass allowance and the still's quality", async () => {
     const { q, sets } = setup()
     await q.start()
-    expect(sets[0]).toMatchObject({ ptMaxDepth: 32, ptMaxDepthDlss: 8, ptHairCutDlss: 3, ptGlassBounces: 8, ptAdaptiveStop: true, ptAdaptiveThreshold: 0.09, ptAdaptiveMin: 128 })
+    expect(sets[0]).toMatchObject({ ptMaxDepth: 32, ptMaxDepthDlss: 8, ptHairCutDlss: 4, ptGlassBounces: 8, ptAdaptiveStop: true, ptAdaptiveThreshold: 0.09, ptAdaptiveMin: 128 })
     const fast = setup({ settings: { rtxMovingBounces: 4, rtxMovingHair: 'full', rtxGlassBounces: 0, rtxStillQuality: 'fast' } })
     await fast.q.start()
     expect(fast.sets[0]).toMatchObject({ ptMaxDepthDlss: 4, ptHairCutDlss: 0, ptGlassBounces: 0, ptAdaptiveStop: true, ptAdaptiveThreshold: 0.13, ptAdaptiveMin: 64 })

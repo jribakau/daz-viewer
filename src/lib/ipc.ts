@@ -28,7 +28,7 @@ export interface Settings {
   rtxMaxBounces: number
   /** RTX renderer: bounce limit while the view moves, when below rtxMaxBounces; 0 = the same (ptMaxDepthDlss). */
   rtxMovingBounces: number
-  /** RTX renderer: hair while the view moves: paths end at their third fibre (fast) or go on through the lock (full). */
+  /** RTX renderer: hair while the view moves: paths end at their fourth fibre (fast) or go on through the lock (full). */
   rtxMovingHair: 'fast' | 'full'
   /** RTX renderer: surfaces of clear glass a path passes before they count as bounces, a pane two (ptGlassBounces); 0 = each is a bounce. */
   rtxGlassBounces: number

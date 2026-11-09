@@ -129,7 +129,7 @@
   />
   <SelectField
     label="Moving hair"
-    title="Hair while the view moves. Fast ends each path at its third hair fibre and stands in for the rest of the lock's light: about 5 ms a frame faster on a full head of hair, a little flatter. Full traces on through the lock. The still always traces the full hair"
+    title="Hair while the view moves. Fast ends each path at its fourth hair fibre and stands in for the rest of the lock's light: about 1 ms a frame faster where long hair fills the view, its shadowed lengths a little darker. Full traces on through the lock. The still always traces the full hair"
     value={S.rtxMovingHair}
     options={MOVING_HAIR}
     onchange={(v) => rtxSet({ rtxMovingHair: v as 'fast' | 'full' })}

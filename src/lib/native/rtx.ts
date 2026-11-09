@@ -38,8 +38,10 @@ const STILL_THRESHOLD = { fast: 0.13, balanced: 0.09, exact: 0.09 } as const
  * spots came out 2.5% dark in its shadows, in patches. 64: within 1.5%; 128: within 1%. */
 const STILL_MIN_SAMPLES = { fast: 64, balanced: 128, exact: 128 } as const
 
-/** The fibre event a moving view's path through hair ends at (ptHairCutDlss): the renderer's 3, or 0, never. */
-const MOVING_HAIR_CUT = { fast: 3, full: 0 } as const
+/** The fibre event a moving view's path through hair ends at (ptHairCutDlss): the renderer's 4, or 0, never. At the
+ * third, a sunlit figure's shadowed hair came out 12% darker than the still (20% in red); at the fourth 6%, uncut 3%,
+ * for no time measured (2026-11-09). */
+const MOVING_HAIR_CUT = { fast: 4, full: 0 } as const
 
 /** Whether the renderer runs the still on its own: an accumulation the denoiser takes over from DLSS. */
 function handsOff(s: Settings): boolean {
