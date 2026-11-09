@@ -752,6 +752,22 @@ body. Run it for today's fitter on:
 
 It prints numbers and saves nothing (rule 7).
 
+*Measured 2026-11-09 with fv_parity's `clearance` step (renderer b8f2817), the change being clearance on the target minus
+clearance on the source body, at rest, for skinned cage vertices (a button hung from a node is placed, not fitted, and left out):*
+- *14 G8F and G3F garments on Polina 9 (M7UP Top, DG Top, Commando Tactical Vest, Basic Wear Tank Top, Street Girl Top, GG Top,
+  Creekside Shirt, SU Sports Top, Kya Top; G3's Basic Wear Top, School Girl Shirt, Summer Star Top, Dark Storm Corset and Pants).
+  In the 3 cm band every one comes out a little tighter: median change −0.00 to −0.16 cm. The 5th percentile is −0.1 to
+  −1.1 cm, worst at the chest and collar (Creekside chest −1.13, School Girl chest −1.01, Commando collar −0.88). The 95th is up
+  to +0.76 (G3 Basic Wear Top's breast). Outside the band, −1.7 to +1.5 cm.*
+- *Two G8F dresses on the G9 base (Kaylee Dress, Ruched Occasion Dress II): median −0.06 and −0.04; tails −1.0 and +0.4 (Kaylee's
+  chest).*
+- *Helga's dress (Skyrim) on G9: the CBBE body it carries is cut to what shows (38 cm wide, 15 to 147 cm high: no arms, head or
+  feet), so its sleeves and hanging panels have nothing under them to measure against. Where something is: chest −0.07
+  [−1.46, +0.47], upper arm −0.67, and the pelvis −6.48 [−9.8, −1.4], 48 vertices ending 5.2 cm inside G9's body.*
+- *What it says. For Genesis types today's fitter already holds the band to about 1 cm; a clone map's gain there is the chest
+  and collar tails, and above all the address format step 4 needs. The Skyrim types are where the fitter is off by
+  centimetres. A cut carried body (rule 3) is the usual case, not the exception, so 3b has to match it by position first.*
+
 **Lays down** `figure/bodymap/` as "The map" above, in two parts:
 - **3a. Clone maps** (Genesis types). *Moderate.*
 - **3b. Fitted maps** (CBBE, 3BA, UNP). *Hard.*
