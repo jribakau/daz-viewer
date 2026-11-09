@@ -851,6 +851,54 @@ c9f495b, the per-vertex frames and the cache.*
   frame's tangent along a capped tube, a frame turn under a known swing; `BodyMapCache.*`: a map read back is the one made, a
   changed input is another map, a file cut short is made again, no folder writes nothing.*
 
+*3b built 2026-11-09, first part (renderer 69808f8): `figure/bodymap/fit.*`, measured where a truth exists.*
+- *What is installed decides the first part. The only Skyrim mod is Helga's outfit. Its carried CBBE body is two patches: the
+  upper chest and shoulders above the neckline, and the legs from mid-shin up. It has no belly, hips, bust, arms, head or
+  feet, and its torso is weighted to Spine2 alone. No body mod (`femalebody_1.nif` with hands and feet) is installed. So the
+  main case waits for one: a full type mapped once, and outfits' cut bodies matched to it by position.*
+- *The fit, in four moves:*
+  - *one scale and shift, from the joint bands a pose moves little: torso, neck, head, the limbs' roots, knees and ankles;*
+  - *the limbs into the rest (`intoRest`), which now skips a part the source has under half the skin of (Helga's shoulder
+    sliver had turned the arms 82°);*
+  - *an embedded deformation of about 500 nodes. Each round solves the nodes' moves in one dense Cholesky the graph's size,
+    then fits their turns to their neighbours (Horn). Stiffness falls from 1 to 0.01 over 30 rounds. A node's skin and
+    links stay within its regions and those next to them. The limb joints' bands are held softly as landmarks (0.005 of
+    the pull);*
+  - *each vertex moved along the source's normal onto its skin, the moves spread over the mesh (5 passes).*
+- *A cut source ends at its open edges. A pull landing there counts only within 1 cm along the skin. The map back refuses
+  it, so what the source lacks stays unmapped.*
+- *Truth test: plain G9 fitted onto a Genesis base, its addresses against the clone map's (fv_parity's `bodymap` with
+  `"fit"`; cm on the clone's reference):*
+
+  | | median | p95 | within 1 cm | worst region (median) |
+  |---|---|---|---|---|
+  | G8F | 0.37 | 1.16 | 92% | pelvis 0.87 |
+  | G8M | 0.31 | 1.41 | 90% | thigh 0.97 |
+  | G3F (T-posed) | 0.44 | 1.33 | 87% | forearm 0.91 |
+
+  *The gate on those fits is near the clone maps': round trip 1.4-1.8 mm p95, stretch p95 1.08-1.10, fold-free 98.5-99.4%
+  outside the nails. 1.3-1.6 s each with the loads.*
+- *What sets the error is where each rig puts its joint bands. On the clone, G8F's and G9's lie 1.3 cm apart at the knee,
+  1.5 at the hip, 1.4 at the shoulder and 1.6-1.8 at the waist and ribs. The elbow is 0.2 and the wrist 0.3. A fit placing
+  one onto the other slides the limb by that.*
+- *Tried and set aside: landmarks at 0.02 (better arms, worse pelvis); every band in the scale (G3F's T-posed elbows pulled
+  the body 16 cm out of line); no knees in it (shins slid 2.7 cm); a softer last stiffness (worse). The last vertex pass
+  took the round trip p95 from 2.0 to 1.4 mm and stretch p95 from 1.73 to 1.10.*
+- *Helga's carried body:*
+  - *99.6% of its vertices mapped; round trip median 0.4 mm, p95 6.7 mm; fold-free 94.8%; 0.54 s.*
+  - *What's left is the strip along the neckline's cut, where the reference lies about 1 cm in front (the body is likely
+    drawn in under the neckline).*
+  - *17% of G9's skin has a place on it; the rest has nothing under it.*
+- *Cache: fitted maps under the source cage, G9's, the reference and the fit's options.*
+- *Left:*
+  - *a body mod installed, then the CBBE→G9 gate proper, cut bodies matched to its map by position, and preset residuals;*
+  - *3BA and UNP;*
+  - *the along-limb slide where rigs disagree (a girth profile would place knee and hip by shape);*
+  - *the ankle as an along-the-length landmark.*
+- *Tests `BodyMapFit.*`: a region's neighbours and landmark flags, a cut body's open edges and a projection refusing them,
+  the scale and shift found from the bands, a leg laid onto a thicker one with a calf, a cut leg's missing shin left
+  unmapped, a fitted map read back from the cache.*
+
 ### 4. Garments as addresses. Hard. Next free protocol (the Fit chooser). Depends on 3.
 
 **4a. Conforming garments, and the Fit chooser.** *Hard.* Lays down `figure/garment/` as above:
