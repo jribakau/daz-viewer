@@ -30,7 +30,7 @@ const LIBRARY_MARKERS: &[&str] = &["data", "runtime", "people"];
 /// beside what they unpack, two to three times a bundle.
 const STAGING_FACTOR: u64 = 3;
 /// What a cancelled extraction or install fails with.
-const CANCELLED: &str = "cancelled";
+pub(crate) const CANCELLED: &str = "cancelled";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -541,7 +541,21 @@ impl Run<'_> {
     /// after the mod. Its id is its files, as a plain archive's is, so the same mod again is the one
     /// installed, and another version of it (in the same folder, so the same name) replaces it.
     fn install_skyrim(&mut self, layout: &skyrim::Layout, label: &str, staged: bool) -> Result<(), String> {
-        let plan = skyrim::plan(layout)?;
+        let mut plan = skyrim::plan(layout)?;
+        if plan.archives.is_empty() {
+            return self.install_skyrim_plan(plan, label, staged);
+        }
+        // its packed archives' meshes and textures, unpacked into a staging folder of their own
+        self.staging_count += 1;
+        let dir = self.store.staging_dir().join(self.staging_count.to_string());
+        (self.report)(&format!("{}Unpacking {}", self.prefix, plan.archives.iter().map(|p| file_name(p)).collect::<Vec<_>>().join(", ")));
+        let cancel = self.cancel;
+        let result = skyrim::unpack(&mut plan, &dir, self.opts.dry_run, &|| cancel.load(Ordering::Relaxed)).and_then(|_| self.install_skyrim_plan(plan, label, staged));
+        let _ = fs::remove_dir_all(&dir);
+        result
+    }
+
+    fn install_skyrim_plan(&mut self, plan: skyrim::Plan, label: &str, staged: bool) -> Result<(), String> {
         let mut name = plan.name.clone().unwrap_or_else(|| skyrim::mod_name(label));
         // a folder another product already holds (a FOMOD's CBBE and UNP builds share their name, and
         // often their wrapper folder): this one takes what it came in instead, numbered if need be. The
@@ -1926,6 +1940,38 @@ mod tests {
 
     /// A Skyrim mod's meshes and textures go in a folder of their own, named after the mod, so the
     /// CBBE and UNP versions of an outfit, which name their files alike, sit side by side
+    #[test]
+    fn installs_what_a_skyrim_mod_keeps_packed() {
+        use crate::bsa::tests::{archive, stored_frame, Packed};
+        let dir = std::env::temp_dir().join(format!("fv installer packed {}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let source = dir.join("Packed Outfit");
+        fs::create_dir_all(&source).unwrap();
+        fs::write(source.join("Packed.esp"), "p").unwrap();
+        let packed = archive(
+            105,
+            false,
+            &[
+                Packed { folder: r"meshes\armor\packed", name: "robe_1.nif", data: b"robe", stored: Some(stored_frame(b"robe")) },
+                Packed { folder: r"textures\armor\packed", name: "robe_d.dds", data: b"dds", stored: None },
+            ],
+        );
+        fs::write(source.join("Packed.bsa"), packed).unwrap();
+        let store = Store::new(dir.join("assets"));
+        let s = store.install(std::slice::from_ref(&source), Options::default(), &mut |_| {});
+        assert_eq!(s.installed.len(), 1, "{s:?}");
+        assert!(s.failed.is_empty(), "{s:?}");
+        let name = store.list().remove(0).name;
+        let home = store.library().join("Skyrim").join(&name);
+        assert_eq!(fs::read(home.join("meshes/armor/packed/robe_1.nif")).unwrap(), b"robe");
+        assert_eq!(fs::read(home.join("textures/armor/packed/robe_d.dds")).unwrap(), b"dds");
+        assert!(s.warnings.iter().any(|w| w.contains("2 of its files came packed in Packed.bsa")), "{:?}", s.warnings);
+        // the mod's own folder is as it was, and nothing unpacked is left behind
+        assert!(source.join("Packed.bsa").is_file());
+        assert_eq!(fs::read_dir(store.staging_dir()).map_or(0, |d| d.count()), 0);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn installs_a_skyrim_mod_in_a_folder_of_its_own() {
         let dir = std::env::temp_dir().join(format!("fv installer skyrim {}", std::process::id()));

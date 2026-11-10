@@ -2,8 +2,9 @@
 //! game's Data folder (`meshes/`, `textures/`, perhaps under a `Data/` of their own), or one with a
 //! FOMOD installer (`fomod/ModuleConfig.xml`). A FOMOD's choices are made here without asking: what
 //! it requires or recommends, else the first option of a group that must have one, and the summary
-//! says which. Only what the viewer reads is installed, the meshes (.nif) and the textures; plugins,
-//! scripts, BodySlide projects and packed `.bsa` archives are left out. Each mod gets a folder of its
+//! says which. Only what the viewer reads is installed, the meshes (.nif) and the textures, those
+//! packed in the mod's `.bsa` archives too (bsa.rs); plugins, scripts and BodySlide projects are left
+//! out. Each mod gets a folder of its
 //! own under the library's `Skyrim/`, so two versions of one outfit (CBBE and UNP) sit side by side
 //! and uninstall alone; the renderer looks for a texture in the mesh's own mod first, then in the
 //! others installed there (figure/nif/nif_wear.cpp), as the game's one Data folder would have it.
@@ -31,8 +32,10 @@ pub struct Plan {
     pub files: Vec<(PathBuf, String)>,
     /// The mod's other files, Data-relative (plugins, scripts, BodySlide projects).
     pub skipped: Vec<String>,
-    /// Lines for the summary: the installer's choices, packed archives left unread.
+    /// Lines for the summary: the installer's choices, what was unpacked.
     pub notes: Vec<String>,
+    /// The mod's packed archives (.bsa in its Data folder), which `unpack` reads.
+    pub archives: Vec<PathBuf>,
     /// The name its FOMOD gives it.
     pub name: Option<String>,
     /// One source is placed at two paths, so it is copied rather than moved.
@@ -91,23 +94,86 @@ pub fn plan(layout: &Layout) -> Result<Plan, String> {
     }
 }
 
-/// Keeps a file at `rel` (Data-relative) when the viewer reads it: a mesh's .nif, a texture.
-fn keep(plan: &mut Plan, src: PathBuf, rel: &str) {
-    let (top, rest) = rel.split_once('/').unwrap_or(("", rel));
+/// Where a file at `rel` (Data-relative) installs, when the viewer reads it: a mesh's .nif, a texture.
+fn wanted(rel: &str) -> Option<String> {
+    let (top, rest) = rel.split_once('/')?;
     let top = top.to_lowercase();
     let wanted = match top.as_str() {
         "meshes" => rest.to_lowercase().ends_with(".nif"),
         "textures" => true,
         _ => false,
     };
-    if wanted {
-        plan.files.push((src, format!("{top}/{rest}")));
-    } else {
-        if top.is_empty() && rest.to_lowercase().ends_with(".bsa") {
-            plan.notes.push(format!("{rest} holds packed files, which aren't read yet: what is in it isn't installed"));
-        }
-        plan.skipped.push(rel.to_string());
+    wanted.then(|| format!("{top}/{rest}"))
+}
+
+/// Keeps a file at `rel` (Data-relative) when the viewer reads it; a packed archive in the Data folder
+/// itself is kept for `unpack`.
+fn keep(plan: &mut Plan, src: PathBuf, rel: &str) {
+    if let Some(to) = wanted(rel) {
+        plan.files.push((src, to));
+        return;
     }
+    if !rel.contains('/') && rel.to_lowercase().ends_with(".bsa") {
+        plan.archives.push(src);
+    }
+    plan.skipped.push(rel.to_string());
+}
+
+/// Adds what the viewer reads of the plan's packed archives: each such file unpacked under `into`
+/// (a folder of ours, made here) and planned as a loose one. A loose file wins over a packed one, as
+/// in the game, and of two archives the first by name. `dry` lists them without unpacking. An archive
+/// that can't be read, or a file in one, is a line in the notes and not an error. `cancelled` is asked
+/// between files; Err(`crate::installer::CANCELLED`) when it says yes.
+pub fn unpack(plan: &mut Plan, into: &Path, dry: bool, cancelled: &dyn Fn() -> bool) -> Result<(), String> {
+    let mut archives = std::mem::take(&mut plan.archives);
+    archives.sort_by_key(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()));
+    let mut have: std::collections::HashSet<String> = plan.files.iter().map(|(_, rel)| rel.to_lowercase()).collect();
+    for (i, path) in archives.iter().enumerate() {
+        let name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let archive = match crate::bsa::open(path) {
+            Ok(a) => a,
+            Err(e) => {
+                plan.notes.push(format!("{name} couldn't be unpacked ({e}): what is in it isn't installed"));
+                continue;
+            }
+        };
+        let (mut placed, mut failed, mut first) = (0usize, 0usize, String::new());
+        for entry in &archive.entries {
+            // a name can't lead out of the folder it is written under
+            let Some(to) = clean_rel(&entry.rel).and_then(|rel| wanted(&rel)) else { continue };
+            if !have.insert(to.to_lowercase()) {
+                continue;
+            }
+            if cancelled() {
+                return Err(crate::installer::CANCELLED.to_string());
+            }
+            let dest = into.join(i.to_string()).join(&to);
+            if !dry {
+                let written = archive
+                    .read(entry)
+                    .and_then(|bytes| fs::create_dir_all(dest.parent().unwrap_or(into)).and_then(|_| fs::write(&dest, bytes)).map_err(|e| e.to_string()));
+                if let Err(e) = written {
+                    have.remove(&to.to_lowercase());
+                    failed += 1;
+                    if first.is_empty() {
+                        first = format!("{to}: {e}");
+                    }
+                    continue;
+                }
+            }
+            plan.files.push((dest, to));
+            placed += 1;
+        }
+        if failed > 0 {
+            plan.notes.push(format!("{failed} of the files packed in {name} couldn't be unpacked ({first})"));
+        }
+        if placed > 0 {
+            plan.notes.push(format!("{placed} of its files came packed in {name}"));
+        } else if failed == 0 {
+            plan.notes.push(format!("{name} holds no meshes or textures the mod doesn't have loose"));
+        }
+    }
+    Ok(())
 }
 
 /// The mod's name from where it was found: the innermost folder that isn't its Data folder, else
@@ -565,11 +631,63 @@ mod tests {
         assert_eq!(detect(&root.join("Mod")), Some(Layout::Data(root.join("Mod/Data"))));
         assert_eq!(detect(&root.join("Daz")), None);
 
-        // packed, with nothing loose: told, not installed
+        // packed, with nothing loose: its archive is the plan's to unpack; one that isn't an archive is told
         tree(&root, &["Mod/Mod.esp", "Mod/Mod.bsa"]);
-        let plan = super::plan(&detect(&root.join("Mod")).unwrap()).unwrap();
+        let mut plan = super::plan(&detect(&root.join("Mod")).unwrap()).unwrap();
         assert!(plan.files.is_empty());
-        assert!(plan.notes[0].contains("Mod.bsa"), "{:?}", plan.notes);
+        assert_eq!(plan.archives, vec![root.join("Mod").join("Mod.bsa")]);
+        unpack(&mut plan, &root.join("unpacked"), false, &|| false).unwrap();
+        assert!(plan.files.is_empty());
+        assert!(plan.notes[0].contains("Mod.bsa") && plan.notes[0].contains("couldn't be unpacked"), "{:?}", plan.notes);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_mods_packed_archives_are_unpacked_beside_its_loose_files() {
+        use crate::bsa::tests::{archive, stored_frame, Packed};
+        let root = std::env::temp_dir().join(format!("fv skyrim packed {}", std::process::id()));
+        tree(&root, &["Mod/Mod.esp", "Mod/meshes/armor/test/dress_1.nif"]);
+        let meshes = archive(
+            105,
+            false,
+            &[
+                Packed { folder: "meshes\\armor\\test", name: "dress_1.nif", data: b"packed", stored: None },
+                Packed { folder: "meshes\\armor\\test", name: "boots_1.nif", data: b"boots", stored: Some(stored_frame(b"boots")) },
+                Packed { folder: "meshes\\armor\\test", name: "boots.tri", data: b"tri", stored: None },
+                Packed { folder: "scripts", name: "quest.pex", data: b"pex", stored: None },
+                Packed { folder: "..\\..\\textures", name: "out.dds", data: b"out", stored: None },
+            ],
+        );
+        let textures = archive(105, true, &[Packed { folder: "textures\\armor\\test", name: "dress_d.dds", data: b"dds", stored: Some(stored_frame(b"dds")) }]);
+        fs::write(root.join("Mod/Mod.bsa"), meshes).unwrap();
+        fs::write(root.join("Mod/Mod - Textures.bsa"), textures).unwrap();
+
+        let layout = detect(&root.join("Mod")).unwrap();
+        let mut dry = plan(&layout).unwrap();
+        assert_eq!(dry.archives.len(), 2);
+        unpack(&mut dry, &root.join("unpacked"), true, &|| false).unwrap();
+        assert_eq!(rels(&dry), vec!["meshes/armor/test/boots_1.nif", "meshes/armor/test/dress_1.nif", "textures/armor/test/dress_d.dds"]);
+        assert!(!root.join("unpacked").exists(), "a dry run unpacks nothing");
+
+        let mut plan = plan(&layout).unwrap();
+        unpack(&mut plan, &root.join("unpacked"), false, &|| false).unwrap();
+        assert_eq!(rels(&plan), vec!["meshes/armor/test/boots_1.nif", "meshes/armor/test/dress_1.nif", "textures/armor/test/dress_d.dds"]);
+        let read = |rel: &str| fs::read(&plan.files.iter().find(|(_, r)| r == rel).unwrap().0).unwrap();
+        // the loose dress, not the packed one; the packed boots and texture as they unpack
+        assert_eq!(read("meshes/armor/test/dress_1.nif"), b"Mod/meshes/armor/test/dress_1.nif");
+        assert_eq!(read("meshes/armor/test/boots_1.nif"), b"boots");
+        assert_eq!(read("textures/armor/test/dress_d.dds"), b"dds");
+        // every unpacked file is under the folder given, whatever the archive names it
+        for (src, rel) in &plan.files {
+            assert!(src.starts_with(root.join("unpacked")) || src.starts_with(root.join("Mod")), "{rel} at {src:?}");
+        }
+        assert!(!root.join("textures").exists());
+        assert!(plan.notes.iter().any(|n| n.contains("1 of its files came packed in Mod.bsa")), "{:?}", plan.notes);
+        assert!(plan.notes.iter().any(|n| n.contains("1 of its files came packed in Mod - Textures.bsa")), "{:?}", plan.notes);
+
+        // stopped: an error the installer knows as Cancel
+        let mut stopped = super::plan(&layout).unwrap();
+        assert_eq!(unpack(&mut stopped, &root.join("unpacked 2"), false, &|| true), Err(crate::installer::CANCELLED.to_string()));
         let _ = fs::remove_dir_all(&root);
     }
 
