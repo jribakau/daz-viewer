@@ -18,7 +18,7 @@
   import StatsOverlay from './StatsOverlay.svelte'
   import { shaderBadge } from '../lib/native/shaderWork'
   import { pastGpuMemory, reducedQuality } from '../lib/native/quality'
-  import { lookThrough, setTransformMode, type TransformMode, toggleIsolate } from '../lib/native/sceneActions'
+  import { lookThrough, selectedPart, setTransformMode, type TransformMode, toggleIsolate } from '../lib/native/sceneActions'
   import { PROTOCOL } from '../lib/native/props'
   import { watchDisplayScale } from '../lib/displayScale'
   import { buttonChanges, heldButtons } from '../lib/viewportButtons'
@@ -364,7 +364,7 @@
       shift: mods.shift,
       clickSelects: app.settings.view.select,
       readout: readout.on,
-      canPlace: native.selectedProps.length > 0 && moving,
+      canPlace: native.selectedProps.length > 0 && moving && !selectedPart(),
       placing: !!placing,
     }),
   )
@@ -387,8 +387,9 @@
     el!.setPointerCapture(e.pointerId)
     syncMods(e)
     dragged = false
-    // not with Ctrl: a Ctrl+Shift+click puts a prop in the selection or takes it out
-    if (e.button === 0 && e.shiftKey && !e.ctrlKey && native.selectedProps.length && moving && !readout.on) {
+    // not with Ctrl: a Ctrl+Shift+click puts a prop in the selection or takes it out. Nor with a part
+    // of a set selected, which the slide would carry the whole set for
+    if (e.button === 0 && e.shiftKey && !e.ctrlKey && native.selectedProps.length && moving && !readout.on && !selectedPart()) {
       placing = { id: `place:${Date.now()}` }
       placeAt(e)
       return

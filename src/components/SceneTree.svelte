@@ -1,7 +1,8 @@
 <script lang="ts">
   // The Scene tab: the scene's props (PropList), the selected one's place and settings
   // (PropInspector), and the nodes inside it as the renderer published them ("nodes/<prop>"). A
-  // click on a node selects it; a click in the viewport comes back on the "selection" topic. A node's
+  // click on a node selects it; a click in the viewport comes back on the "selection" topic, and on a
+  // set it selects the node hit (a lamp, a road), which the gizmo then moves. A node's
   // eye hides it (a set's wall, a car's roof), and the selected node can be moved or put back
   // (node.set), kept in the scene file.
   import { native } from '../lib/state/native.svelte'
@@ -126,6 +127,12 @@
     {#key selected}
       <Section title={nodeName} id="scene.node">
         {#snippet actions()}
+          <button
+            class="ghost"
+            onclick={() => setHidden(selected!, picked.visible)}
+            title={picked.visible ? 'Hide this part (H, or Delete)' : 'Show this part again (H)'}
+            ><Icon name={picked.visible ? 'eye-off' : 'eye'} size={13} />{picked.visible ? 'Hide' : 'Show'}</button
+          >
           <button
             class="ghost"
             disabled={!picked.edited}

@@ -7,6 +7,7 @@ import { app } from '../state/app.svelte'
 import { native } from '../state/native.svelte'
 import { isBody, isDaz, ridesOn, type LightType, type PropInfo } from './props'
 import { oneStep, type Command } from './oneStep'
+import { nudgedPart, partOf, type Part } from './part'
 
 export type TransformMode = 'move' | 'rotate' | 'scale'
 
@@ -77,6 +78,28 @@ const names = (ids: string[]) => (ids.length === 1 ? (native.prop(ids[0])?.name 
 export async function selectAll() {
   const ids = native.props.map((p) => p.id)
   if (ids.length) await native.cmd('select', { props: ids }, { touch: false }).catch(fail)
+}
+
+/** The part of a set that is selected by itself (a lamp clicked in the viewport), or null (part.ts). */
+export const selectedPart = (): Part | null => partOf(native.topics.get('selection'), native.selectedProps.length)
+
+/** Hides a part of a prop, or shows it again as its file has it; `say` tells how to get it back. One step. */
+export async function setPartHidden(part: Part, hidden: boolean, say = false) {
+  await native.cmd('node.set', { prop: part.prop, node: part.node, visible: hidden ? false : null }).then(() => {
+    if (say && hidden) app.notify(`${part.name} is hidden. H, Ctrl+Z or its eye in the Nodes list shows it again.`, 'info')
+  }, fail)
+}
+
+/** Delete on the selection: a part of a set is hidden (the set stays), anything else is removed. */
+export async function removeSelection() {
+  const part = selectedPart()
+  await (part ? setPartHidden(part, true, true) : removeSelected())
+}
+
+/** H on the selection: a part of a set, or the props selected. */
+export async function toggleSelectionHidden() {
+  const part = selectedPart()
+  await (part ? setPartHidden(part, part.visible) : toggleHidden())
 }
 
 /** Shows or hides what is selected: all shown, all hidden; mixed, all hidden. One step. */
@@ -168,6 +191,13 @@ export async function nudgeSelected(axis: 0 | 1 | 2, sign: 1 | -1, fast = false)
   const ids = native.selectedProps
   if (!ids.length) return
   const by = app.settings.view.snapSteps.move * (fast ? 10 : 1) * sign
+  // a part of a set selected by itself moves, not the set
+  const part = selectedPart()
+  if (part) {
+    const t = nudgedPart(part, axis, by)
+    if (t) await native.cmd('node.set', { prop: part.prop, node: part.node, transform: { t } }).catch(fail)
+    return
+  }
   const items = ids
     .map((id) => native.prop(id))
     .filter((p): p is PropInfo => !!p && !ids.some((other) => other !== p.id && ridesOn(native.props, p.id, other)))

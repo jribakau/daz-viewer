@@ -336,8 +336,9 @@ export interface ViewOptions {
   /** A click in the viewport selects what it hits; off, it leaves the selection as it is and a Ctrl+click selects. */
   select: boolean
   /**
-   * What is under the resting pointer is outlined: a character or a creature whole, with its hair
-   * and what it wears; a set or any other prop by the part under the pointer (a road, a lamp).
+   * What is under the resting pointer is outlined, which is what a click there selects: a prop
+   * whole (a character with its hair and what it wears, a chair, a car), a set by the part under the
+   * pointer (a road, a lamp).
    */
   hover: boolean
   /** Frame rate, CPU and GPU time, input latency and GPU memory over the viewport (UI only). */

@@ -115,7 +115,7 @@
   <Switch label="Camera and light markers" title="Cameras and lights have no mesh: they show as line markers you can click" checked={V.helpers} onchange={(on) => app.setView({ helpers: on })} />
   <Switch
     label="Highlight on hover"
-    title="Outlines what is under the pointer when it rests: a character whole, with its hair and clothes; a set by its parts (a road, a lamp, a building). Not drawn through a Footage look's bent lens"
+    title="Outlines what is under the pointer when it rests, which is what a click there selects: a character whole, with its hair and clothes, and a chair or a car whole; a set by its parts (a road, a lamp, a building). Treat as, in the Scene list's right-click menu, says which a prop is. Not drawn through a Footage look's bent lens"
     checked={V.hover}
     onchange={(on) => app.setView({ hover: on })}
   />
