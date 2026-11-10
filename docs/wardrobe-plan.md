@@ -38,19 +38,19 @@ built (the code as it was read on 2026-11-08, then steps 0 to 3 with their numbe
 | 1 | Worn items follow every joint of the figure | Built, awaiting a look |
 | 2 | The skeleton spec (`figure/rig/`) | Built: 2a behind shims, 2b readers moved. Awaiting a look |
 | 3a | Maps between Genesis types, through Genesis 9's clone morphs | Built |
-| 3b | Fitted maps, for bodies with no clone morph | Built. Gate met on CBBE and 3BA |
+| 3b | Fitted maps, for bodies with no clone morph | Built. Gate met on CBBE, 3BA and the game's own bodies |
 | | Skyrim's direct fit: cloth sunk into the body | Built (renderer a672b7f, c3dffe0) |
 | **4** | **Garments as addresses** | **4a and 4b built 2026-11-10** (clothes and boot shafts between any two mapped Genesis types, behind the Fit switch), awaiting a look. Left: 4c to 4e, and what 4a's notes list |
 | **5** | **Weights on our skeleton** | **Built 2026-11-10** (cloth on the skin takes the body's weights, Skyrim outfits and boot shafts too; the bones' tears mended), awaiting a look. Left: chain transfers for cloth off the skin |
 | 6 | The layer by default | After 4 and 5 |
-| 7 | Converters: Skyrim's other bodies, hard pieces, TriAx, VaM | **Hard pieces, and a Skyrim outfit as cloth (quads, pin map), built 2026-11-10**, awaiting a look. The rest after 6 |
+| 7 | Converters: Skyrim's other bodies, hard pieces, TriAx, VaM | **Hard pieces, a Skyrim outfit as cloth (quads, pin map), and a Skyrim outfit through its whole body's map, built 2026-11-10**, awaiting a look. The rest after 6 |
 | 8 | Growing the skeleton | One step each |
 
 The renderer exe was relinked on 2026-11-09 at 21:54 by another session's build, after c3dffe0: steps 0 to 3b and the
 direct-fit fix are in the app (the fix shows on Helga's dress on Genesis 9, at the waist, hips and crotch). Another session's
 build on 2026-11-10 at 08:04 took in step 4's work (renderer 7639073 to 395477f; protocol 56). Step 5 and the hard pieces
-(renderer b067d10 to a03cb95), 0g2 and the Skyrim items (517aaff, 1a6ea24, 5f801a2, 56ec95d; 5b9927b after them is a test and the parity tool only) are not in the app until the next
-`pnpm renderer:build`.
+(renderer b067d10 to a03cb95), 0g2 and the Skyrim items (517aaff, 1a6ea24, 5f801a2, 56ec95d, 99ffcdc) are in the exe another
+session built on 2026-11-10 at 10:39 (it holds 99ffcdc's text; nothing of them has been looked at in the app).
 
 ## Context
 
@@ -625,11 +625,60 @@ a file with no simulation settings; nothing changes for an item left conforming.
     - *Three on Genesis 9* (fv_parity, old fit to common, vertices over 3 mm under the skin in a long stride): iron
       cuirass 114 to 20, farm clothes 26 to 3, elven cuirass (no skin carried) 185 to 22. The cuirass's carried skin is
       671 vertices of arms and legs, so its clearance to the figure changes by -0.66 cm [-2.03, +0.97].*
-    - *Left of this item:* the game's whole body as the base for a piece that carries part of one or none, which needs
-      telling a woman's piece from a man's (a folder `f` or `m`, or a letter after the name), and a map for the vanilla
-      body.*
+  - **a Skyrim outfit through its whole body's map.** *Built 2026-11-10 (renderer 99ffcdc). Where the body a piece was made
+    on is on the machine, the common fit maps the piece through that body's fitted map (3b), as it does a Genesis outfit
+    through its clone map; before, a Skyrim outfit had no map and took the direct fit with the body's weights.*
+    - *Which body* (`nif::wholeBody`): `femalebody` or `malebody` with its hands and feet, of the piece's own weight, under
+      `meshes\actors\character\character assets` in the piece's own Data folder, then in the mods installed beside it.
+      A piece that carries a body takes the one its own is cut from, and that is checked: nine in ten of its vertices
+      matched by UV, and those a median within 1.2 cm of their matches. Measured against the game's `femalebody_1`: a
+      vanilla piece lies on it exactly (0.00), the other weight's 0.79 cm off, a man's piece 2.07, Helga's UNP dress 1.87,
+      and her CBBE dress matches only 66%. So a mod's outfit takes the game's body only when it was cut from it, and a
+      CBBE or UNP outfit still needs its own body mod (decision 11: it then keeps the direct fit).*
+    - *A piece that carries none* takes its own Data folder's body of its gender, where its place or name says which
+      (`nif::genderOf`: a folder `f`, `m`, `female` or `male`; the name; a twin beside it, `torsof` and `torsom`; the
+      man's being the one the game leaves unmarked, `goldamuletf` and `goldamulet`). A folder says for 630 of the game's
+      1,971 pieces and the rest go by name; those that say nothing (rings, circlets, helmets both wear; not counted) and
+      carry no body keep the direct fit. Another mod's body is never taken for a piece that carries none: nothing says
+      it was made on it.*
+    - *At its preset* (`bodymap::atPreset`): where the carried body lies off the file's, the whole body is read there, a
+      matched vertex where the piece has it and the rest moved as those round them are. The map is by vertex, so it is
+      the file's map read at that shape.*
+    - *The map* (`garment::bodyMap`) is made once per body, 0.8 to 1.0 s for the game's (2,140 and 2,114 vertices), then
+      held and cached on disk; a wear after that fits in 25 to 60 ms. No job is shown for it: a body mod's 20,000 vertices
+      took 4 to 5 s in 3b, and would want one.*
+    - *The gate on the game's bodies* (fv_parity `bodymap`; a man's body is fitted from the reference shaped by its clone
+      of Genesis 8 Male): every vertex mapped and fold-free on all three; round trip median and p95 0.74 and 2.6 mm on
+      `femalebody_1`, 0.67 and 2.4 on `femalebody_0`, 0.83 and 3.2 on `malebody_1`. That is three times CBBE's 0.23 mm
+      median, on a body of a tenth the vertices, and under the 5 mm target.*
+    - *On Genesis 9* (fv_parity `clearance`, the common fit before this to the common fit now; a piece's clearance from
+      the skin against its clearance from its own body, cm, median [5%, 95%], then its edges stretched past 1.5 and
+      shrunk under 0.5):*
+
+      | Piece | Before | Now |
+      |---|---|---|
+      | Iron cuirass, f | -0.66 [-2.03, 0.97] on the 703 vertices near its carried skin; 310, 150 | -0.01 [-0.70, 0.73] on 1,739; 157, 29 |
+      | Farm clothes, f | -0.16 [-1.98, 1.45] on 145; 63, 67 | 0.00 [-0.72, 0.65] on 605; 18, 1 |
+      | Elven cuirass, f (carries no body) | no body to measure by | 0.00 [-0.46, 0.49] on 1,763; 110, 16 |
+      | Iron gauntlets, f (against the old fit) | 0.03 [-1.18, 0.95] on 246; 328, 220 | 0.06 [-0.19, 0.51] on 1,506; 20, 108 |
+      | Iron cuirass, m (against the old fit) | 0.13 [-1.75, 1.77] on 679; 223, 211 | 0.00 [-0.55, 0.78] on 2,029; 114, 45 |
+      | Farm clothes, m (against the old fit) | -0.04 [-1.51, 1.93] on 102; 58, 60 | 0.01 [-0.22, 1.14] on 917; 35, 20 |
+
+      *Vertices over 3 mm under the skin in a long stride stay where the body's weights put them: iron cuirass 20 to 23,
+      farm clothes 3 to 5, elven cuirass 22 to 13; against the old fit, gauntlets 53 to 20, the man's cuirass 65 to 21 and
+      his farm clothes 80 to 7. Iron boots are a draw (0 to 1): a boot keeps its foot's fit, and now has the game's foot
+      to box it by where it had a sibling's arms.*
+    - *Tests:* `Nif.APiecesGenderIsReadFromItsFolderAndItsName`, `Nif.APieceIsMatchedToTheWholeBodyItWasCutFrom` (as it
+      is, at a preset, and not another body), `Nif.APieceThatCarriesNoBodyTakesItsOwnFoldersBodyOfItsGender`,
+      `BodyMapFit.AWholeBodyIsReadAtItsCutBodysPreset`.*
+    - *Not checked:* anything in the app; a body mod with its own outfits through this path (none is installed: 3b's
+      CBBE and 3BA maps were of bodies unpacked by hand); how a preset far from the file's reads between the carried
+      patches.*
+    - *Look at:* with the game installed through the app, an "iron f cuirass" or "farmclothes01 torsof" on Genesis 9
+      with Common fit on: its note reads "fitted through the common layer by the map of the female body it was made
+      on", and it should sit as far off the skin as it does in the game, the waist and hips most changed.*
   - **the game's own bodies and outfits,** read from its archives (.bsa). A vanilla outfit's whole body is then at hand with no
-    mod installed, so vanilla outfits go through a map. *Moderate:* the archive format is documented, and nothing in it is run;
+    mod installed, so vanilla outfits go through a map: *built, the three items above;*
   - **UNP's gate,** when a UNP body is at hand (none was for 3b);
   - **hard pieces.** Skyrim files carry no rigidity groups, so plates, buckles and pauldrons bend with the fit today. A
     connected piece that is stiff by its weights (one bone, or the same weights throughout) moves as one, by its own best rigid
