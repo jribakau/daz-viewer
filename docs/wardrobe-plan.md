@@ -41,15 +41,15 @@ built (the code as it was read on 2026-11-08, then steps 0 to 3 with their numbe
 | 3b | Fitted maps, for bodies with no clone morph | Built. Gate met on CBBE and 3BA |
 | | Skyrim's direct fit: cloth sunk into the body | Built (renderer a672b7f, c3dffe0) |
 | **4** | **Garments as addresses** | **4a and 4b built 2026-11-10** (clothes and boot shafts between any two mapped Genesis types, behind the Fit switch), awaiting a look. Left: 4c to 4e, and what 4a's notes list |
-| **5** | **Weights on our skeleton** | **First part built 2026-11-10** (cloth on the skin takes the body's weights, Skyrim outfits too), awaiting a look. Left: chain transfers, loose cloth kept to one leg, footwear |
+| **5** | **Weights on our skeleton** | **Built 2026-11-10** (cloth on the skin takes the body's weights, Skyrim outfits and boot shafts too; the bones' tears mended), awaiting a look. Left: chain transfers for cloth off the skin |
 | 6 | The layer by default | After 4 and 5 |
-| 7 | Converters: Skyrim's other bodies, hard pieces, TriAx, VaM | After 6 |
+| 7 | Converters: Skyrim's other bodies, hard pieces, TriAx, VaM | **Hard pieces built 2026-11-10**, awaiting a look. The rest after 6 |
 | 8 | Growing the skeleton | One step each |
 
 The renderer exe was relinked on 2026-11-09 at 21:54 by another session's build, after c3dffe0: steps 0 to 3b and the
 direct-fit fix are in the app (the fix shows on Helga's dress on Genesis 9, at the waist, hips and crotch). Another session's
-build on 2026-11-10 at 08:04 took in step 4's work (renderer 7639073 to 395477f; protocol 56). Step 5's first part
-(renderer b067d10) is not in the app until the next `pnpm renderer:build`.
+build on 2026-11-10 at 08:04 took in step 4's work (renderer 7639073 to 395477f; protocol 56). Step 5 and the hard pieces
+(renderer b067d10 to a03cb95) are not in the app until the next `pnpm renderer:build`.
 
 ## Context
 
@@ -509,6 +509,21 @@ path goes wrong.
   stride and arms overhead: the cloth at the shoulders, elbows, hips and knees should bend with the skin under it, and
   skin shouldn't break through where the old path let it.*
 
+*Second part built 2026-11-10 (renderer 7119941, ba5338d), awaiting a look with the first.*
+- *The bones' tears mended (7119941, `garment::mend`).* Kaylee Dress's cloth between the legs was the case: its centre
+  seam has each side wholly on its own thigh (0.98 of its weight), so where the figure stands narrower the bone transfer
+  carries the two sides across each other, and where it stands wider, apart. Before the addresses are settled, the
+  vertices round an edge the transfer left over twice its made length (or under half) take the middle of how far their
+  neighbours moved, and those that leaves torn after them. Kaylee Dress's worst edge: 8.6 times its length to 2.2 on
+  Genesis 9, and 11.5 to 2.6 on Genesis 8. The other garments measured are as they were or a little better. An edge
+  turned round by less than that isn't found: the test is by length, which a limb's turn between rest poses doesn't
+  change.*
+- *A boot's shaft takes the body's weights (ba5338d),* its foot keeps its own, by each vertex's share on the foot's bones;
+  a Skyrim boot too. Under the stride and the run: Thigh High Ballet Boots' band from [-0.14, +0.35] cm to [-0.03, +0.01],
+  Helga's boots from [-0.17, +0.08] to [-0.04, +0.02]. A shoe is left alone.*
+- *Still not built of rule 6:* a chain's weights transferred for cloth off the skin where the figure has a joint the
+  garment's rig doesn't (step 1's followers pose it), and the followers taken away.*
+
 Lays down rule 6. Layer garments skin straight to the figure's bones, with the target's dual-quaternion share inside the band.
 They no longer use followers: `rebind()` already covers centre moves (`pose_rig.cpp:786-793`). Step 1's world-delta following
 stays for the Old path and same-generation items.
@@ -533,6 +548,30 @@ Genesis 9's base.
 **Look at:** saved scenes with cross-generation items, opened before and after.
 
 ### 7. Converters. Moderate each. Depends on 6.
+
+*Hard pieces built 2026-11-10 (renderer a03cb95), awaiting a look. With the common fit only, so the old fit stays the
+old fit to compare against.*
+- *Found by what they are (`garment::hardPieces`), in any garment, DAZ's or Skyrim's: a part of the cage joined to
+  nothing else that is no longer than 8 cm corner to corner (and isn't the garment's own body), or up to 45 cm with every
+  vertex on the same weights (a plate on one bone; a skirt hung all on the hip is longer).*
+- *Through the fit (`keepPieces`): each is put back in the shape it was made in, turned and moved as a whole to where the
+  fit and the push left it, and sized as a whole by what the fit sized it, within 0.8 to 1.25.*
+- *In a pose (`rigidSkin`): those no longer than 4 cm, and those on one set of weights, share one set of weights, so a
+  pose carries them whole. A part of 4 to 8 cm keeps its own weights: it may as well be a strip of lace. Making all of
+  them rigid put Helga's dress further under the posed skin (70, 425, 73 vertices to 103, 499, 129): it has 117 such
+  parts, 46% of its vertices.*
+- *Measured, how far the fit bent the pieces' vertices from their made shape, old fit to common: Helga's dress 1.42 cm at
+  most (0.42 p95) to none; her choker's 7 pieces 0.14 to none; Commando Tactical Vest's 76 pieces 0.43 to none; TSO
+  Bullet Vest's 23 pieces 0.59 to none; Dark Storm Corset's 86 pieces 0.14 to none. The clearance and the posed numbers
+  are unchanged.*
+- *Not found this way: a plate joined to the cloth under it, or weighted across two bones. Not kept whole: a shoe's parts
+  (it is fitted whole already), cloth dForce drapes, and a piece under a body dial, which still moves it vertex by vertex
+  (DAZ's rigidity groups cover that for its own garments).*
+- *Tests `GarmentPieces.*`: a small part joined to nothing is a piece, a small garment's only part isn't; a part on one
+  set of weights is, up to a plate's length; a piece keeps its shape where the fit put it; a hard piece's vertices share
+  one set of weights.*
+- *Look at: Helga's dress and a tactical vest on Genesis 9, Common fit on: buckles, studs and pouches keep their shape,
+  and in a pose the small ones don't bend.*
 
 - **Skyrim:**
   - 0g2's skin space and weights, if not done in 0;
