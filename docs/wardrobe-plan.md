@@ -49,7 +49,7 @@ built (the code as it was read on 2026-11-08, then steps 0 to 3 with their numbe
 The renderer exe was relinked on 2026-11-09 at 21:54 by another session's build, after c3dffe0: steps 0 to 3b and the
 direct-fit fix are in the app (the fix shows on Helga's dress on Genesis 9, at the waist, hips and crotch). Another session's
 build on 2026-11-10 at 08:04 took in step 4's work (renderer 7639073 to 395477f; protocol 56). Step 5 and the hard pieces
-(renderer b067d10 to a03cb95), 0g2 and the Skyrim items (517aaff, 1a6ea24, 5f801a2, 56ec95d) are not in the app until the next
+(renderer b067d10 to a03cb95), 0g2 and the Skyrim items (517aaff, 1a6ea24, 5f801a2, 56ec95d; 5b9927b after them is a test and the parity tool only) are not in the app until the next
 `pnpm renderer:build`.
 
 ## Context
@@ -612,6 +612,22 @@ a file with no simulation settings; nothing changes for an item left conforming.
     the file and caps a file's size; a name can't lead out of the mod's folder. Checked on the installed game's own
     archives: of every tenth file, 1,884 meshes of `Skyrim - Meshes0.bsa` unpack as NIF files and 590 textures of
     `Skyrim - Textures0.bsa` as DDS. Version 104 stands on a made-up archive alone. No mod that ships one was installed.*
+  - **the game's own outfits installed.** *Built 2026-11-10 (app; renderer 5b9927b for the survey). The game's folder, or its
+    Data folder, installs as a mod named "Skyrim Special Edition" with only what a figure can wear and what that needs:
+    meshes and textures under a folder named armor or clothes (the add-ons' too), the characters' bodies and skeletons, the
+    characters' textures; not the first-person and ground copies, nor the faces baked per character. A dry run on the
+    installed game: 7,974 files from 46 of its 93 archives. Pieces named alike are listed by their set ("iron f cuirass").
+    Not installed here: that is the user's to do (2 to 3 GB).*
+    - *The reader on those files* (`Nif.ARealFolderReads`, opt-in): all 3,497 armour, clothes and character meshes read;
+      480 shapes are left out as BSDynamicTriShape (hair, beards, heads); of 1,118 pieces to wear 1,114 load (three are
+      effect meshes, one is all skin). 682 carry skin to fit against; 432 (amulets, helmets, gloves, boots) carry none and
+      are fitted by their bones alone.*
+    - *Three on Genesis 9* (fv_parity, old fit to common, vertices over 3 mm under the skin in a long stride): iron
+      cuirass 114 to 20, farm clothes 26 to 3, elven cuirass (no skin carried) 185 to 22. The cuirass's carried skin is
+      671 vertices of arms and legs, so its clearance to the figure changes by -0.66 cm [-2.03, +0.97].*
+    - *Left of this item:* the game's whole body as the base for a piece that carries part of one or none, which needs
+      telling a woman's piece from a man's (a folder `f` or `m`, or a letter after the name), and a map for the vanilla
+      body.*
   - **the game's own bodies and outfits,** read from its archives (.bsa). A vanilla outfit's whole body is then at hand with no
     mod installed, so vanilla outfits go through a map. *Moderate:* the archive format is documented, and nothing in it is run;
   - **UNP's gate,** when a UNP body is at hand (none was for 3b);
@@ -925,7 +941,10 @@ except 33, which was refuted and isn't listed. Severity is the skeptic's.
   else the partitions', where a vertex two partitions share takes the first's.
 - *On the installed outfit* (Helga, 11 files, 12 shapes): every skin space is the file's own and no shape is bound elsewhere,
   so nothing moved but the weights' source: clearances changed by 0.03 cm at most. The cases this is for are files not built
-  in Outfit Studio; none is installed, so it stands on the tests alone.
+  in Outfit Studio; none is installed, so it stood on the tests alone until the game's own meshes were read (step 7, "the
+  game's own outfits installed"): 2,621 of their 3,684 skinned shapes are in a skin space of their own, and with that
+  undone their binds sit on the file's node tree in all but 70 of 3,497 files, which is what says the transform is read the
+  right way round. 16 files have shapes bound apart, by 0.55 units (0.8 cm) at most.
 - *Not done:* a body found in a sibling file keeps that file's bind, not the garment file's.
 - *Tests:* `Nif.WeightsComeFromTheVertexDataWhenTheSkinDataKeepsNone`, `Nif.AVertexTwoPartitionsShareIsWeightedOnce`,
   `Nif.AShapeInItsOwnSkinSpaceStandsWithTheOthers`, `Nif.AShapeBoundInAnotherPoseIsCarriedToTheFilesBind`.
