@@ -48,6 +48,17 @@
     options={F_STOPS}
     onchange={(v) => set({ fStop: +v })}
   />
+  <Slider
+    label="Flash"
+    title="A flash on the camera: a hard white light from just above the lens, which goes where the camera goes. 0 is off; 20 lights a figure 2.5 m away about as the studio does. For a night shot, lower the exposure until the background sits where you want it"
+    value={lens.flash ?? 0}
+    min={0}
+    max={200}
+    step={1}
+    digits={0}
+    reset={0}
+    oninput={(v) => set({ flash: v })}
+  />
 </Section>
 
 <Section title="Depth of field" id="{id}.dof" tip="Out of focus in front of and behind the focus distance, as the lens's aperture has it" toggle={{ checked: lens.dof, onchange: (on) => set({ dof: on }) }}>

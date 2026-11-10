@@ -27,9 +27,9 @@ export async function newScene() {
 
 /** A camera where the view is now, with the lens of the view in use: a camera's looked through, else the free view's. */
 export async function addCamera() {
-  const { focalLength, dof, fStop, focusMode, focusDistance, blades, bladeRotation } = app.lens
+  const { focalLength, dof, fStop, focusMode, focusDistance, blades, bladeRotation, flash } = app.lens
   try {
-    await native.cmd('prop.add', { kind: 'camera', camera: { focalLength, dof, fStop, focusMode, focusDistance, blades, bladeRotation } })
+    await native.cmd('prop.add', { kind: 'camera', camera: { focalLength, dof, fStop, focusMode, focusDistance, blades, bladeRotation, flash } })
   } catch (e) {
     fail(e)
   }

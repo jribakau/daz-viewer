@@ -380,6 +380,11 @@ export interface CameraOptions {
   blades: number
   /** Degrees, the first blade's corner from the camera's right toward its up. */
   bladeRotation: number
+  /**
+   * A flash on the camera: 0 none, else its strength in a spot light's units (20 lights a figure
+   * 2.5 m away about as the built-in studio does). A hard white light from just above the lens.
+   */
+  flash: number
 }
 
 export const defaultCamera: CameraOptions = {
@@ -390,6 +395,7 @@ export const defaultCamera: CameraOptions = {
   focusDistance: 3,
   blades: 0,
   bladeRotation: 0,
+  flash: 0,
 }
 
 type Vec3 = readonly [number, number, number]

@@ -76,7 +76,7 @@ const restoreArgs = (id: string, f: SceneFigure) => ({
 /** The lens of the free view, as the app last set it. */
 function freeLens(): CameraLens {
   const c = app.settings.camera
-  return { focalLength: c.focalLength, dof: c.dof, fStop: c.fStop, focusMode: c.focusMode, focusDistance: c.focusDistance, blades: c.blades, bladeRotation: c.bladeRotation }
+  return { focalLength: c.focalLength, dof: c.dof, fStop: c.fStop, focusMode: c.focusMode, focusDistance: c.focusDistance, blades: c.blades, bladeRotation: c.bladeRotation, flash: c.flash }
 }
 
 /** One prop as a scene file records it: where it stands, and for a DAZ object or a model what the renderer knows of it. */
@@ -283,8 +283,8 @@ async function openScene(scene: SceneFile, times?: OpenTimes): Promise<string[]>
     const free = scene.view.free
     try {
       await native.cmd('view.use', { camera: null })
-      // a file from before aperture blades: a round aperture, not the one the app has now
-      app.setCamera({ ...free.lens, blades: free.lens.blades ?? 0, bladeRotation: free.lens.bladeRotation ?? 0 }, { free: true })
+      // a file from before aperture blades or the flash: a round aperture and no flash, not the ones the app has now
+      app.setCamera({ ...free.lens, blades: free.lens.blades ?? 0, bladeRotation: free.lens.bladeRotation ?? 0, flash: free.lens.flash ?? 0 }, { free: true })
       await native.cmd('camera.goto', { position: free.position, target: free.target, up: free.up ?? [0, 1, 0], focalLength: free.lens.focalLength })
     } catch (e) {
       problems.push(`The view: ${(e as Error).message ?? e}`)
