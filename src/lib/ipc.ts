@@ -40,10 +40,6 @@ export interface Settings {
   rtxRefine: boolean
   /** RTX renderer: samples per pixel accumulated while refining (ptMaxSamples; one a frame at 1 spp). */
   rtxMaxFrames: number
-  /** RTX renderer: how a still view converges, accumulation (+ the denoiser) or DLSS with more samples per pixel. */
-  rtxRefineMode: 'accumulate' | 'dlss'
-  /** RTX renderer, the DLSS refine: samples per pixel each frame traces while the view is still (ptSamplesDlss; a moving frame traces 1). */
-  rtxDlssStillSamples: number
   /**
    * RTX renderer: denoise the refined image with ray reconstruction, DLSS-RR over the image every 8 samples as it refines
    * and over the final one (rrStillEnable). On a dim club lit by candles the skin and fine texture kept their detail where
@@ -143,8 +139,6 @@ export const defaultSettings: Settings = {
   rtxStillQuality: 'balanced',
   rtxRefine: true,
   rtxMaxFrames: 500,
-  rtxRefineMode: 'accumulate',
-  rtxDlssStillSamples: 4,
   rtxDenoise: true,
   rtxDenoiseBlend: 0.4,
   rtxDlssQuality: 1,
@@ -216,7 +210,9 @@ export function withDefaults(stored: Partial<Settings>): Settings {
   if (version < 6 && (stored.rtxSkinMode === 'volume' || migrated.rtxSkinMode === 'volume')) migrated.rtxSkinMode = d.rtxSkinMode
   // the old fields are not saved again: exposure moved into the lighting (storedLighting), the DLSS input into its mode,
   // figures on the GPU, DAZ's skinning and DAZ's order are no longer switches, light reuse is hidden (2026-11-05: no
-  // difference to see on Casino Strip at night, its moving frame 30 to 40 ms), and ray reconstruction is the one denoiser
+  // difference to see on Casino Strip at night, its moving frame 30 to 40 ms), ray reconstruction is the one denoiser,
+  // and a still refines by accumulation alone (2026-11-10: the DLSS refine, with its samples a frame, improved nothing
+  // to see; a file on it refines by accumulation)
   const {
     exposure: _exposure,
     rtxDlssInput,
@@ -225,6 +221,8 @@ export function withDefaults(stored: Partial<Settings>): Settings {
     figureDazOrder: _figureDazOrder,
     rtxLightReuse: _rtxLightReuse,
     rtxDenoiser: _rtxDenoiser,
+    rtxRefineMode: _rtxRefineMode,
+    rtxDlssStillSamples: _rtxDlssStillSamples,
     ...kept
   } = stored as Partial<Settings> & {
     exposure?: unknown
@@ -234,6 +232,8 @@ export function withDefaults(stored: Partial<Settings>): Settings {
     figureDazOrder?: unknown
     rtxLightReuse?: unknown
     rtxDenoiser?: unknown
+    rtxRefineMode?: unknown
+    rtxDlssStillSamples?: unknown
   }
   if (version < 10 && stored.rtxMaxBounces === 8) {
     migrated.rtxMaxBounces = d.rtxMaxBounces

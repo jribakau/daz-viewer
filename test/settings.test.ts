@@ -79,6 +79,13 @@ describe('stored settings', () => {
     }
   })
 
+  it('drops the DLSS refine: a file on it refines by accumulation', () => {
+    const s = withDefaults({ settingsVersion: 10, rtxRefine: true, rtxRefineMode: 'dlss', rtxDlssStillSamples: 8 } as Partial<Settings>)
+    expect('rtxRefineMode' in s).toBe(false)
+    expect('rtxDlssStillSamples' in s).toBe(false)
+    expect(s.rtxRefine).toBe(true)
+  })
+
   it('gives the still 32 bounces and the moving view 8, moving a file on the old 8 and keeping a chosen limit', () => {
     expect(defaultSettings).toMatchObject({ rtxMaxBounces: 32, rtxMovingBounces: 8 })
     const from = (rtxMaxBounces: number, rtxMovingBounces: number, settingsVersion = 9) => {

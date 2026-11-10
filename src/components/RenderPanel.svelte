@@ -30,7 +30,6 @@
   // choices rather than sliders: a long linear slider is too easy to drop to its minimum
   // 32: Ray reconstruction over the final image may need fewer samples than the denoisers before it (the user judging it, 11-07)
   const REFINE_FRAMES = [32, 64, 128, 256, 500, 1000, 2000, 4000].map((n) => ({ value: n, label: String(n) }))
-  const DLSS_STILL_SAMPLES = [2, 4, 8, 16].map((n) => ({ value: n, label: String(n) }))
   // DLSS's modes, by the share of the view's width and height traced (Dlss::Quality)
   const DLSS_QUALITY = [
     { value: 1, label: 'DLAA (100%)' },
@@ -44,10 +43,6 @@
     { value: 2, label: 'E (transformer)' },
     { value: 1, label: 'D (transformer)' },
     { value: 0, label: 'Default' },
-  ]
-  const REFINE_WITH = [
-    { value: 'accumulate', label: 'Accumulation' },
-    { value: 'dlss', label: 'DLSS, more samples' },
   ]
   const MOVING_BOUNCES = [
     { value: 0, label: 'Same as Max bounces' },
@@ -142,49 +137,31 @@
     onchange={(on) => rtxSet({ rtxRefine: on })}
   />
   {#if S.rtxRefine}
+    <SelectField label="Refine samples" title="Samples per pixel accumulated while refining, one a frame" value={S.rtxMaxFrames} options={REFINE_FRAMES} onchange={(v) => rtxSet({ rtxMaxFrames: +v })} />
     <SelectField
-      label="Refine with"
-      title="Accumulate: add up samples into a converged image. DLSS: stay on Ray Reconstruction, which keeps its history while the view is still, with more samples per pixel"
-      value={S.rtxRefineMode}
-      options={REFINE_WITH}
-      onchange={(v) => rtxSet({ rtxRefineMode: v as 'accumulate' | 'dlss' })}
+      label="Still quality"
+      title="When a pixel of the still stops sampling. Balanced: after at least 128 samples, once its noise is small for its brightness; at 256 refine samples about 40% sooner than Exact on a lit portrait and 15% in a dim room lit by small lamps, with the skin's pores kept. Fast: after at least 64, sooner again (about 60% and 25%), but the denoiser then smooths away fine detail such as pores, and a dim room's shadows can come out a little patchy. Exact: every pixel takes every sample"
+      value={S.rtxStillQuality}
+      options={STILL_QUALITY}
+      onchange={(v) => rtxSet({ rtxStillQuality: v as 'fast' | 'balanced' | 'exact' })}
     />
-    {#if S.rtxRefineMode === 'dlss'}
-      <SelectField label="Refine samples" title="Samples per pixel the still takes in all, a few each frame (Samples a frame)" value={S.rtxMaxFrames} options={REFINE_FRAMES} onchange={(v) => rtxSet({ rtxMaxFrames: +v })} />
-      <SelectField
-        label="Samples a frame"
-        title="Samples per pixel each frame traces once the view has held still, up to as many as fit a short frame (so a drag never waits behind one), all through the pixel's point Ray Reconstruction is given: they take noise out of the light it is handed, so it smooths less away. The still takes Refine samples in all, in fewer frames; a moving frame traces one"
-        value={S.rtxDlssStillSamples}
-        options={DLSS_STILL_SAMPLES}
-        onchange={(v) => rtxSet({ rtxDlssStillSamples: +v })}
+    <Switch
+      label="Denoise"
+      title="DLSS Ray Reconstruction over the refined image, every 8 samples per pixel and at the end, taking over from DLSS the frame after the view stops; skin and fine texture keep their detail"
+      checked={S.rtxDenoise}
+      onchange={(on) => rtxSet({ rtxDenoise: on })}
+    />
+    {#if S.rtxDenoise}
+      <Slider
+        label="Keep detail"
+        title="Share of the raw accumulation mixed back into the denoised image, rising to this by the last refine frame. 0 is fully denoised, which smooths skin pores and hair"
+        value={S.rtxDenoiseBlend}
+        min={0}
+        max={1}
+        step={0.05}
+        digits={2}
+        oninput={(v) => rtxSet({ rtxDenoiseBlend: v })}
       />
-    {:else}
-      <SelectField label="Refine samples" title="Samples per pixel accumulated while refining, one a frame" value={S.rtxMaxFrames} options={REFINE_FRAMES} onchange={(v) => rtxSet({ rtxMaxFrames: +v })} />
-      <SelectField
-        label="Still quality"
-        title="When a pixel of the still stops sampling. Balanced: after at least 128 samples, once its noise is small for its brightness; at 256 refine samples about 40% sooner than Exact on a lit portrait and 15% in a dim room lit by small lamps, with the skin's pores kept. Fast: after at least 64, sooner again (about 60% and 25%), but the denoiser then smooths away fine detail such as pores, and a dim room's shadows can come out a little patchy. Exact: every pixel takes every sample"
-        value={S.rtxStillQuality}
-        options={STILL_QUALITY}
-        onchange={(v) => rtxSet({ rtxStillQuality: v as 'fast' | 'balanced' | 'exact' })}
-      />
-      <Switch
-        label="Denoise"
-        title="DLSS Ray Reconstruction over the refined image, every 8 samples per pixel and at the end, taking over from DLSS the frame after the view stops; skin and fine texture keep their detail"
-        checked={S.rtxDenoise}
-        onchange={(on) => rtxSet({ rtxDenoise: on })}
-      />
-      {#if S.rtxDenoise}
-        <Slider
-          label="Keep detail"
-          title="Share of the raw accumulation mixed back into the denoised image, rising to this by the last refine frame. 0 is fully denoised, which smooths skin pores and hair"
-          value={S.rtxDenoiseBlend}
-          min={0}
-          max={1}
-          step={0.05}
-          digits={2}
-          oninput={(v) => rtxSet({ rtxDenoiseBlend: v })}
-        />
-      {/if}
     {/if}
   {/if}
   <SelectField label="DLSS mode" title="DLSS Ray Reconstruction's mode while the view moves: the share of the view's resolution it traces before upscaling" value={S.rtxDlssQuality} options={DLSS_QUALITY} onchange={(v) => rtxSet({ rtxDlssQuality: +v })} />

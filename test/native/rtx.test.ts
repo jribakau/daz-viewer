@@ -102,15 +102,6 @@ describe('RtxQuality phases', () => {
     q.stop()
     expect(phases.at(-1)).toBeNull()
   })
-
-  it('the DLSS still is done when the sample cap is reached', async () => {
-    const { q, phases } = setup({ settings: { rtxRefineMode: 'dlss' }, statuses: [{ refining: false }, { refining: false, complete: true }] })
-    await q.start()
-    await vi.advanceTimersByTimeAsync(600)
-    expect(phases.at(-1)).toBe('refining')
-    await vi.advanceTimersByTimeAsync(1100)
-    expect(phases.at(-1)).toBe('done')
-  })
 })
 
 describe('RtxQuality parameters', () => {
@@ -174,27 +165,21 @@ describe('RtxQuality parameters', () => {
     expect(off.sets[0]).toMatchObject({ rrStillEnable: false })
   })
 
-  it('the DLSS still is the volume skin under DLSS with more samples a frame, and a touch the moving view again', async () => {
-    const { q, sets } = setup({ settings: { rtxRefineMode: 'dlss', rtxDlssStillSamples: 8 }, statuses: [{ refining: false }] })
-    await q.start()
-    expect(sets[0]).toMatchObject({ rrStillEnable: false, ptSamplesDlss: 1 })
-    await vi.advanceTimersByTimeAsync(600)
-    expect(sets.at(-1)).toEqual({ scatterAsThin: 0, ptSamplesDlss: 8, ptRadianceCache: false })
-    q.touch()
-    expect(sets.at(-1)).toEqual({ scatterAsThin: 2, ptSamplesDlss: 1, ptRadianceCache: false })
-  })
-
-  it("sends the moving view's bounce cache as the Render tab has it, and never for a still DLSS draws", async () => {
+  it("sends the moving view's bounce cache as the Render tab has it", async () => {
     const { q, sets } = setup()
     await q.start()
     expect(sets[0]).toMatchObject({ ptRadianceCache: false })
-    const on = setup({ settings: { rtxBounceCache: true, rtxRefineMode: 'dlss' }, statuses: [{ refining: false }] })
+    const on = setup({ settings: { rtxBounceCache: true } })
     await on.q.start()
     expect(on.sets[0]).toMatchObject({ ptRadianceCache: true })
-    await vi.advanceTimersByTimeAsync(600)
-    expect(on.sets.at(-1)).toMatchObject({ ptRadianceCache: false })
-    on.q.touch()
-    expect(on.sets.at(-1)).toMatchObject({ ptRadianceCache: true })
+  })
+
+  it('never asks a DLSS frame for more than its one sample: the DLSS refine is gone', async () => {
+    const { q, sets } = setup({ statuses: [{ refining: false }] })
+    await q.start()
+    await vi.advanceTimersByTimeAsync(2000)
+    q.touch()
+    expect(sets.some((s) => 'ptSamplesDlss' in s)).toBe(false)
   })
 
   it('accumulating without the denoiser leaves DLSS for the still and comes back on a touch', async () => {

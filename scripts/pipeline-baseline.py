@@ -62,15 +62,15 @@ def log(*a):
 # (every frame while the camera moves), the accumulation takes over from frame 1 with DLSS-RR's still on its schedule, and
 # the shown image blends from DLSS's over dlssHandoffSpp samples. The still starts the frame after the camera
 # stops; the thin skin preview goes with the DLSS frames (scatterAsThin 2) and the stream's quality with the
-# still, in the renderer. The app sends everything once; its own modes (refine with DLSS, accumulate without the
-# denoiser) send a still 0.4 s after the view stops.
+# still, in the renderer. The app sends everything once; its own mode (accumulate without the denoiser) sends a
+# still 0.4 s after the view stops.
 HANDOFF_SPP = 32
 # --param: renderer parameters for an experiment, sent with every interactive() so a re-send cannot undo them
 EXTRA_PARAMS = {}
 
 
 def hands_off(s):
-    return s.get("rtxRefine", True) and s.get("rtxRefineMode", "accumulate") != "dlss" and s.get("rtxDenoise", True)
+    return s.get("rtxRefine", True) and s.get("rtxDenoise", True)
 
 
 def interactive(raster):  # rtx.ts rendering() less quality(); the raster argument is kept for the call sites
@@ -84,8 +84,6 @@ def interactive(raster):  # rtx.ts rendering() less quality(); the raster argume
 def refining(s, raster):  # rtx.ts refining(): empty when the renderer hands off
     if hands_off(s):
         return {}
-    if s.get("rtxRefineMode") == "dlss":
-        return {"scatterAsThin": 0}
     return {"dlssEnable": False, "scatterAsThin": 0}
 
 
@@ -389,7 +387,7 @@ def main():
     scene = json.loads(SCENE.read_text(encoding="utf-8"))
     raster = scene["raster"]
     results = {"when": stamp, "size": size, "exe": {"path": str(EXE), "mtime": time.ctime(EXE.stat().st_mtime)},
-               "renderSettings": {k: settings.get(k) for k in ("rtxMaxBounces", "rtxMaxFrames", "rtxDlssQuality", "rtxDlssPreset", "rtxRefine", "rtxRefineMode",
+               "renderSettings": {k: settings.get(k) for k in ("rtxMaxBounces", "rtxMaxFrames", "rtxDlssQuality", "rtxDlssPreset", "rtxRefine",
                                                                 "rtxDenoise", "rtxDenoiseBlend", "rtxStillSamples", "rtxSkinMode", "maxTextureSize", "subdivision")}}
     results["rendererCommit"] = subprocess.run(["git", "-C", str(REPO / "native" / "vk_gltf_renderer"), "log", "-1", "--format=%h %ci %s"], capture_output=True, text=True).stdout.strip()
     results["gpuBefore"] = gpu_memory_mb()

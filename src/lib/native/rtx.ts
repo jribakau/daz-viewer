@@ -45,7 +45,7 @@ const MOVING_HAIR_CUT = { fast: 4, full: 0 } as const
 
 /** Whether the renderer runs the still on its own: an accumulation the denoiser takes over from DLSS. */
 function handsOff(s: Settings): boolean {
-  return s.rtxRefine && s.rtxRefineMode !== 'dlss' && s.rtxDenoise
+  return s.rtxRefine && s.rtxDenoise
 }
 
 /**
@@ -83,8 +83,6 @@ function rendering(s: Settings): Record<string, unknown> {
     // Auto SPP's search settled on one anyway and its trial frames made a 64-sample still 7-18% longer
     // (docs/improvements.md, Done, 2026-11-10)
     ptSamples: 1,
-    // a moving frame's one sample; the DLSS refine sends more while the view is still (refining)
-    ptSamplesDlss: 1,
     scatterAsThin: 2,
     // the still's denoiser: DLSS-RR over the still as it refines, every DENOISE_SPP samples, and over its final image
     rrStillEnable: handsOff(s),
@@ -96,20 +94,16 @@ function rendering(s: Settings): Record<string, unknown> {
   }
 }
 
-/** What the app's own modes send once the view has been still: null when the renderer's hand-off runs. */
+/** What the app's own mode sends once the view has been still: null when the renderer's hand-off runs. */
 function refining(s: Settings): Record<string, unknown> | null {
   if (handsOff(s)) return null
-  // DLSS keeps its history while the view is still, its frames trace more samples through their jitter,
-  // which take noise out of what it is given; the volume skin under it restarts the accumulation once
-  // (its frames are DLSS's, which read the bounce cache: off for the still, which traces its paths whole)
-  if (s.rtxRefineMode === 'dlss') return { scatterAsThin: 0, ptSamplesDlss: s.rtxDlssStillSamples, ptRadianceCache: false }
   // no denoiser to hand off to: leave DLSS and accumulate the raw samples
   return { dlssEnable: false, scatterAsThin: 0 }
 }
 
 /** Back to the moving view after a still the app set up. */
-function moving(s: Settings): Record<string, unknown> {
-  return s.rtxRefineMode === 'dlss' ? { scatterAsThin: 2, ptSamplesDlss: 1, ptRadianceCache: s.rtxBounceCache } : { dlssEnable: true, scatterAsThin: 2 }
+function moving(): Record<string, unknown> {
+  return { dlssEnable: true, scatterAsThin: 2 }
 }
 
 /** Parameters a renderer built before them may not know; `set` drops the one such a build refuses and sends the rest. */
@@ -153,7 +147,7 @@ export interface RtxStatus {
 
 /**
  * Whether the image the renderer shows is the one to keep: the accumulation converged, or under
- * DLSS (the DLSS refine mode, or refining off) the sample cap reached. The hand-off's first frames are DLSS's with the count held, so neither bound fires
+ * DLSS (refining off) the sample cap reached. The hand-off's first frames are DLSS's with the count held, so neither bound fires
  * before the accumulation begins. Textures still cooking would land in it after.
  */
 export function stillDone(s: RtxStatus): boolean {
@@ -299,7 +293,7 @@ export class RtxQuality {
     this.moving()
     if (this.sent) {
       this.sent = false
-      void this.set(moving(this.host.settings())).catch((e) => console.warn('[rtx]', e))
+      void this.set(moving()).catch((e) => console.warn('[rtx]', e))
     }
   }
 
@@ -347,9 +341,7 @@ export class RtxQuality {
       if (!(await this.sendStill()) || !this.refining) return
       this.show('refining')
       if (typeof s?.samples === 'number' && typeof s.maxSamples === 'number') this.host.progress?.(s.samples, s.maxSamples)
-      // the DLSS still has no accumulation to converge: done when the sample cap is reached
-      const done = s ? s.converged || (this.host.settings().rtxRefineMode === 'dlss' && s.complete) : false
-      if (done) this.show('done')
+      if (s?.converged) this.show('done')
       else this.watch()
     }, delayMs)
   }
