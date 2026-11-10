@@ -40,7 +40,7 @@ built (the code as it was read on 2026-11-08, then steps 0 to 3 with their numbe
 | 3a | Maps between Genesis types, through Genesis 9's clone morphs | Built |
 | 3b | Fitted maps, for bodies with no clone morph | Built. Gate met on CBBE, 3BA and the game's own bodies |
 | | Skyrim's direct fit: cloth sunk into the body | Built (renderer a672b7f, c3dffe0) |
-| **4** | **Garments as addresses** | **4a and 4b built 2026-11-10** (clothes and boot shafts between any two mapped Genesis types, behind the Fit switch), **4d (grafts across topologies) and 4e (rigid parts move with what they sit on)**, awaiting a look. Left: 4c, and what 4a's notes list |
+| **4** | **Garments as addresses** | **4a and 4b built 2026-11-10** (clothes and boot shafts between any two mapped Genesis types, behind the Fit switch), **4c (strand roots), 4d (grafts across topologies) and 4e (rigid parts move with what they sit on)**, awaiting a look. Left: what 4a's notes list |
 | **5** | **Weights on our skeleton** | **Built 2026-11-10** (cloth on the skin takes the body's weights, Skyrim outfits and boot shafts too; the bones' tears mended), awaiting a look. Left: chain transfers for cloth off the skin |
 | 6 | The layer by default | After 4 and 5 |
 | 7 | Converters: Skyrim's other bodies, hard pieces, TriAx, VaM | **Hard pieces, a Skyrim outfit as cloth (quads, pin map), and a Skyrim outfit through its whole body's map, built 2026-11-10**, awaiting a look. The rest after 6 |
@@ -50,8 +50,8 @@ The renderer exe was relinked on 2026-11-09 at 21:54 by another session's build,
 direct-fit fix are in the app (the fix shows on Helga's dress on Genesis 9, at the waist, hips and crotch). Another session's
 build on 2026-11-10 at 08:04 took in step 4's work (renderer 7639073 to 395477f; protocol 56). Step 5 and the hard pieces
 (renderer b067d10 to a03cb95), 0g2 and the Skyrim items (517aaff, 1a6ea24, 5f801a2, 56ec95d, 99ffcdc) are in the exe another
-session built on 2026-11-10 at 10:39 (it holds 99ffcdc's text; nothing of them has been looked at in the app). 4d and
-4e are not in the app until the next `pnpm renderer:build`.
+session built on 2026-11-10 at 10:39 (it holds 99ffcdc's text; nothing of them has been looked at in the app). 4c, 4d
+and 4e are not in the app until the next `pnpm renderer:build`.
 
 ## Context
 
@@ -452,6 +452,30 @@ Steps 0 to 3b are built. What they built, measured and left out is in the record
 weight.
 
 **4c. Strand roots. Moderate.** Roots decoded, each strand carried with its root.
+
+*Built 2026-11-10, awaiting a look; with Common fit on. Not in the app until `pnpm renderer:build`.*
+- *What was off, measured first* (fv_parity's `clearance` step now prints a strand hair's roots: their clearance from the
+  skin as made and the change worn): three Genesis 8 strand hairs (outoftouch's Curly Mid Part, Side Swept Glam and Soft
+  Curl Casual Long) on the plain Genesis 9. The old fit keeps the strands themselves well (the head's change 0.02 to
+  0.04 cm median), but their roots, on Genesis 8's scalp as made (0.00 [-0.05, 0.05]), stood 0.15 cm [0.10, 0.20] off
+  Genesis 9's: the shape correction leaves them under the scalp and the push puts them out at its 1.5 mm.*
+- *What it does* (`garment::carryRoots`, after the push in `fitItem`): each root's address on the reference (convert) is
+  decoded onto the figure, and the root put there at the height it had over its own body (bound to the source base); its
+  strand follows, all of the move at the root and none 2 cm along it, so the rest keeps the fit it had.*
+- *Measured* (roots: change, cm, median [5%, 95%]; and those over 2 mm off):
+
+  | Hair | Old fit | Common fit |
+  |---|---|---|
+  | Curly Mid Part Style Hair G8 | 0.15 [0.10, 0.20]; 758 of 15,223 | -0.00 [-0.08, 0.09]; 9 |
+  | Side Swept Glam Style Hair G8 | 0.15 [0.11, 0.19]; 159 of 13,358 | -0.00 [-0.07, 0.06]; 0 |
+  | Soft Curl Casual Long Hair G8 | 0.14 [0.10, 0.19]; 312 of 14,512 | -0.00 [-0.08, 0.06]; 2 |
+
+  *The strands' change on the head is as before ([-0.21, 0.38] at most). It costs 13 to 43 ms a wear.*
+- *Not done:* the root's turn (a strand keeps the direction the fit gave it, which on the head is the old fit's);
+  strand hair from Genesis 3, and men's.*
+- *Test:* `GarmentStrands.ARootGoesOntoTheSkinAtItsHeightAndItsStrandFollows`.*
+- *Look at:* one of the three on Genesis 9, Common fit on and off, close on the parting and the hairline: the roots on
+  the scalp, not a thin gap under them.*
 
 **4d. Grafts across topologies. Moderate.** As in "Attachments" above. This replaces 0h's notice.
 - *Test:* a G8 graft on G9 hides the polygons under it, not by number.
