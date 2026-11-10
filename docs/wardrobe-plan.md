@@ -40,7 +40,7 @@ built (the code as it was read on 2026-11-08, then steps 0 to 3 with their numbe
 | 3a | Maps between Genesis types, through Genesis 9's clone morphs | Built |
 | 3b | Fitted maps, for bodies with no clone morph | Built. Gate met on CBBE, 3BA and the game's own bodies |
 | | Skyrim's direct fit: cloth sunk into the body | Built (renderer a672b7f, c3dffe0) |
-| **4** | **Garments as addresses** | **4a and 4b built 2026-11-10** (clothes and boot shafts between any two mapped Genesis types, behind the Fit switch), awaiting a look. Left: 4c to 4e, and what 4a's notes list |
+| **4** | **Garments as addresses** | **4a and 4b built 2026-11-10** (clothes and boot shafts between any two mapped Genesis types, behind the Fit switch), **and 4d (grafts across topologies)**, awaiting a look. Left: 4c, 4e, and what 4a's notes list |
 | **5** | **Weights on our skeleton** | **Built 2026-11-10** (cloth on the skin takes the body's weights, Skyrim outfits and boot shafts too; the bones' tears mended), awaiting a look. Left: chain transfers for cloth off the skin |
 | 6 | The layer by default | After 4 and 5 |
 | 7 | Converters: Skyrim's other bodies, hard pieces, TriAx, VaM | **Hard pieces, a Skyrim outfit as cloth (quads, pin map), and a Skyrim outfit through its whole body's map, built 2026-11-10**, awaiting a look. The rest after 6 |
@@ -50,7 +50,8 @@ The renderer exe was relinked on 2026-11-09 at 21:54 by another session's build,
 direct-fit fix are in the app (the fix shows on Helga's dress on Genesis 9, at the waist, hips and crotch). Another session's
 build on 2026-11-10 at 08:04 took in step 4's work (renderer 7639073 to 395477f; protocol 56). Step 5 and the hard pieces
 (renderer b067d10 to a03cb95), 0g2 and the Skyrim items (517aaff, 1a6ea24, 5f801a2, 56ec95d, 99ffcdc) are in the exe another
-session built on 2026-11-10 at 10:39 (it holds 99ffcdc's text; nothing of them has been looked at in the app).
+session built on 2026-11-10 at 10:39 (it holds 99ffcdc's text; nothing of them has been looked at in the app). 4d is
+not in the app until the next `pnpm renderer:build`.
 
 ## Context
 
@@ -454,6 +455,38 @@ weight.
 
 **4d. Grafts across topologies. Moderate.** As in "Attachments" above. This replaces 0h's notice.
 - *Test:* a G8 graft on G9 hides the polygons under it, not by number.
+
+*Built 2026-11-10, awaiting a look; with Common fit on. Not in the app until `pnpm renderer:build`.*
+- *What it does* (`garment::hiddenThrough`, called from `fitItem`; `FitDetail::hides`): a graft fitted by the layer onto
+  another mesh hides the figure's polygons under its hidden region, carried through the two bodies' maps. Each source
+  vertex takes its signed distance from the region's edge (the base cage now keeps each triangle's polygon); the
+  reference takes that where it lands on the source, the figure where it lands on the reference; a polygon is hidden when
+  its corners' mean is inside. A first try by the share of a vertex's polygons hidden missed the region's corners (the
+  test caught it): a share doesn't blend as a distance does.*
+- *Not grown by a ring,* as "Attachments" said: the seam lies on the region's edge, so a ring more would open a hole
+  beside it. Measured, the seam's nearest skin is on the edge for 29 of its 34 vertices, drawn skin for 4, hidden for 1.*
+- *The seam on the skin:* a graft's seam is welded to its own figure's skin, so it is put on the figure's skin at its
+  decoded place, not at the height its address carries (the reference laid on Genesis 8 lies 1.6 mm off it there); and a
+  graft the layer fitted isn't pushed out of the body, which lifted the seam 1.5 mm and its inside out of the body.*
+- *Its own figure's mesh by its counts* (`graftGender`): a graft names the vertex count of the mesh it was made for, so
+  the base whose count it is chosen over the path's gender ("Genesis 8 Male Genitalia For G8F" is the woman's).*
+- *Measured* (fv_parity's new `graft` step; Genesis 8 Female Genitalia on the plain Genesis 9):
+
+  | | Old fit | Common fit | On Genesis 8 Female |
+  |---|---|---|---|
+  | Skin hidden | none, with a notice | 190 polygons, 97 cm² | 82 polygons, 116 cm² |
+  | Seam from the hidden edge, cm (median, p95) | | 0.20, 0.91 | 0, 0 |
+  | Seam off the skin, cm (median [5%, 95%]) | 0.22 [0.14, 0.40] | 0.00 [-0.20, 0.01] | 0 |
+  | Clearance change against its own body, cm | | 0.00 [-0.07, 0.02] (0.37 [0.04, 0.88] with the push) | |
+
+  *The area is a sixth less: Genesis 9 is smaller there, or the edge falls inside; the seam's sides above say it's
+  not a ring of either. The first wear is about 0.45 s slower (the maps read), later ones 46 ms.*
+- *Not done:* the seam's subdivision (graft and skin are refined apart, unwelded, as before on another mesh); a graft's
+  own morphs and correctives (it takes the body's projected, as any refitted item); Genesis 3 grafts and male figures
+  not measured.*
+- *Tests:* `Garment.AGraftOnAnotherTopologyHidesThePolygonsUnderItNotByNumber`, `Garment.AGraftWithNothingToReadHidesNothing`.*
+- *Look at:* Genesis 8 Female Genitalia on Genesis 9 with Common fit on: no skin through it, no hole round it, the seam
+  flush with the skin; with Common fit off, the old notice.*
 
 **4e. Rigid props by spec joint. Moderate.** This replaces 0i's base-skeleton carry.
 
