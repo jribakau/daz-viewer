@@ -370,6 +370,8 @@
     const held = heldBy(e)
     if (held !== buttonsDown) syncButtons(e)
     if (held) native.sendInput({ t: 'move', ...at(e) })
+    // where the pointer rests, for the renderer to outline what is under it (Display › Highlight on hover)
+    else if (app.settings.view.hover) native.sendInput({ t: 'hover', ...at(e) })
   }
   function up(e: PointerEvent) {
     if (placing) {
@@ -425,6 +427,10 @@
     buttonsDown = 0
     flyStop()
     native.sendInput({ t: 'leave' })
+  }}
+  onpointerleave={() => {
+    // nothing is under a pointer that left
+    if (app.settings.view.hover) native.sendInput({ t: 'hover' })
   }}
   oncontextmenu={(e) => e.preventDefault()}
   ondblclick={(e) => native.sendInput({ t: 'dblclick', ...at(e) })}

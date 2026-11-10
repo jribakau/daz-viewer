@@ -437,7 +437,7 @@ class NativeClient {
     const c = app.settings.camera
     // a renderer just started reads no pixel: the readout's card waits for the next click
     readout.point = null
-    await this.cmd('view.set', { display: v.display, grid: v.grid, helpers: v.helpers, select: v.select && !readout.on, transform: app.transformMode, ...gizmoView(v) })
+    await this.cmd('view.set', { display: v.display, grid: v.grid, helpers: v.helpers, hover: v.hover, select: v.select && !readout.on, transform: app.transformMode, ...gizmoView(v) })
     // the free view's lens: through a camera, camera.set would give it to the camera
     if (!this.viewCamera)
       await this.cmd('camera.set', { focalLength: c.focalLength, dof: c.dof, fStop: c.fStop, focusMode: c.focusMode, focusDistance: c.focusDistance, blades: c.blades, bladeRotation: c.bladeRotation, flash: c.flash })
@@ -572,9 +572,9 @@ class NativeClient {
   /** Queues a viewport input event; the queue goes out once per animation frame. */
   sendInput(event: Record<string, unknown>) {
     if (!this.base) return
-    // only a drag (a move with a button down; the viewport sends no others), the wheel, flying or a
-    // double-click (it turns the view) changes the image; a click selects, which must not throw a
-    // converged still away
+    // only a drag (a move with a button down; a resting pointer's place goes as `hover`), the wheel,
+    // flying or a double-click (it turns the view) changes the image; a click selects, which must not
+    // throw a converged still away, and neither must a hover
     if (event.t === 'move' || event.t === 'wheel' || event.t === 'fly' || event.t === 'dblclick') this.rtx.touch()
     this.input.push(event)
     if (this.inputScheduled) return

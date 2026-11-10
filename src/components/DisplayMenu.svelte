@@ -113,6 +113,12 @@
   />
   <Switch label="Grid" title="Ground grid under the model (G)" checked={V.grid} onchange={(on) => app.setView({ grid: on })} />
   <Switch label="Camera and light markers" title="Cameras and lights have no mesh: they show as line markers you can click" checked={V.helpers} onchange={(on) => app.setView({ helpers: on })} />
+  <Switch
+    label="Highlight on hover"
+    title="Outlines what is under the pointer when it rests: a character whole, with its hair and clothes; a set by its parts (a road, a lamp, a building). Not drawn through a Footage look's bent lens"
+    checked={V.hover}
+    onchange={(on) => app.setView({ hover: on })}
+  />
   <Switch label="Axis gizmo" title="Axis gizmo in the corner; click an axis to look along it" checked={V.gizmo} onchange={(on) => app.setView({ gizmo: on })} />
   <Switch label="Performance stats" title="Frame rate, total CPU and GPU time, input latency and GPU memory, in the viewport's corner" checked={V.stats} onchange={(on) => app.setView({ stats: on })} />
   {#if V.stats}

@@ -214,6 +214,8 @@ class AppState {
     // what a click does changes nothing on screen: it leaves a settled still refining; while the pixel
     // readout is on, a click reads out and selects nothing
     if (v.select !== was.select) void native.cmd('view.set', { select: v.select && !readout.on }, { touch: false }).catch((e) => console.warn('[view]', e))
+    // nor does the hover, until the pointer is over something
+    if (v.hover !== was.hover) void native.cmd('view.set', { hover: v.hover }, { touch: false }).catch((e) => console.warn('[view]', e))
     // the gizmo's axes and snapping change nothing on screen
     if (JSON.stringify(gizmoView(v)) !== JSON.stringify(gizmoView(was))) void native.cmd('view.set', gizmoView(v), { touch: false }).catch((e) => console.warn('[view]', e))
   }
