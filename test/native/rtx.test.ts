@@ -120,7 +120,7 @@ describe('RtxQuality parameters', () => {
   it('sets the renderer up for its own hand-off: DLSS moving, the denoiser for the still, the thin preview on DLSS frames', async () => {
     const { q, sets } = setup()
     await q.start()
-    expect(sets[0]).toMatchObject({ dlssEnable: true, rrStillEnable: true, rrStillAutoDenoiseSpp: 8, scatterAsThin: 2, ptMaxSamples: defaultSettings.rtxMaxFrames, ptAdaptiveSampling: true })
+    expect(sets[0]).toMatchObject({ dlssEnable: true, rrStillEnable: true, rrStillAutoDenoiseSpp: 8, scatterAsThin: 2, ptMaxSamples: defaultSettings.rtxMaxFrames, ptSamples: 1, ptAdaptiveSampling: false })
     // OIDN and OptiX are gone from the renderer, which would refuse their parameters
     expect(sets.some((s) => Object.keys(s).some((k) => /^(oidn|optix)/.test(k)))).toBe(false)
     // the app shows the frames the renderer presents into its window: the JPEG stream's settings are the headless tools'

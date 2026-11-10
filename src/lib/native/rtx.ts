@@ -76,6 +76,10 @@ function rendering(s: Settings): Record<string, unknown> {
     // the viewport on an HDR display (Preferences): an older renderer without it drops it (set)
     presentHdr: s.hdrDisplay,
     dlssEnable: true,
+    // A still traces one sample a frame, with Auto SPP off (ptAdaptiveSampling, below). On an RTX 4080 at
+    // 2160x1395 a sample costs more the more a frame traces (11.6 ms at one a frame, 14.7 at four), so
+    // Auto SPP's search settled on one anyway and its trial frames made a 64-sample still 7-18% longer
+    // (docs/improvements.md, Done, 2026-11-10)
     ptSamples: 1,
     // a moving frame's one sample; the DLSS refine sends more while the view is still (refining)
     ptSamplesDlss: 1,
@@ -84,7 +88,7 @@ function rendering(s: Settings): Record<string, unknown> {
     rrStillEnable: handsOff(s),
     rrStillBlendMax: s.rtxDenoiseBlend,
     rrStillAutoDenoiseSpp: DENOISE_SPP,
-    ptAdaptiveSampling: true,
+    ptAdaptiveSampling: false,
     dlssHandoffSpp: HANDOFF_SPP,
     dlssHandoffDelayMs: REFINE_DELAY_MS,
   }

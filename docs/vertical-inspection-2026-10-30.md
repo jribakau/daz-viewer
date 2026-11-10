@@ -1094,7 +1094,7 @@ Polling stops for good at done, and render.status answers from the old complete 
 
 ### L8. The app's ptAdaptiveSampling: true is undone by ptSamples in the same batch, so Auto SPP is off in every session
 
-- Kind: bug. Status: confirmed. Effort: S. Ids: rtx-5
+- Kind: bug. Status: fixed 2026-11-10 (renderer 3a7eb2e, 277b879; the app asks for one sample a frame: with Auto SPP on, a 64-sample still measured 7-18% longer). Effort: S. Ids: rtx-5
 - Where: native/vk_gltf_renderer/src/renderer_pathtracer.cpp:366-368; native/nvpro_core2/nvmcp/parameter_tools.cpp:436-446; src/lib/native/rtx.ts:71-72, :79-80
 
 setParameters applies all values and then fires all callbacks, and ptSamples' callback turns adaptive sampling off, whatever the key order. Every rendering() batch does this, so a still always traces one sample per frame. The image is correct. The possible still-time gain from several samples per frame on light scenes is unmeasured, and the harness sends the same pair, so no measurement shows the difference. The tooltip, README and pipeline-roadmap describe behaviour that doesn't happen.
