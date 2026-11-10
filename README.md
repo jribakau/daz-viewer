@@ -71,8 +71,8 @@ DAZ object is, kept in the scene file. Opening a figure or model adds it to the 
   a camera on the head for the figure's view. **Add** places a camera where the view is, a point, spot or directional
   light, or an empty group to drag props onto. **Duplicate** (Ctrl+D) and **Remove** (Delete) act on the
   selection; removing a DAZ object asks first, since undo loads it again.
-- **Several at once**: Ctrl+click (in the list or the viewport) adds a prop to the selection or takes it
-  out, Shift+click in the list takes the rows between, Ctrl+A takes all. The gizmo then moves them
+- **Several at once**: Ctrl+click in the list, or Ctrl+Shift+click in the viewport, adds a prop to the
+  selection or takes it out, Shift+click in the list takes the rows between, Ctrl+A takes all. The gizmo then moves them
   together about their bottom middle, and Delete, H (hide), Drop and Isolate act on all of them, each as
   one step of undo. A right-click on a row opens Frame, Isolate, Hide, Drop, Duplicate, Group, Ungroup,
   Rename, Remove and Treat as. The chips above the list show one kind; the box finds props by name.
@@ -91,7 +91,8 @@ DAZ object is, kept in the scene file. Opening a figure or model adds it to the 
   look around, and with it W A S D to fly, E and Q to rise and sink, Shift to go faster and the wheel
   to set the speed.
 - **Moving props**: a click in the viewport selects the prop under the pointer and puts the gizmo on
-  it. W, E and S switch it between move, rotate and scale, as the buttons over the viewport do. The
+  it; with **Click to select** off (Display), a click only moves the view and Ctrl+click selects. The
+  cursor says which: an arrow where a click selects, a hand where it moves the view. W, E and S switch it between move, rotate and scale, as the buttons over the viewport do. The
   Scene tab has the same values as numbers: position in metres, rotation in degrees about X, Y and Z,
   and scale. Cameras and lights have no mesh, so they show as line markers (a frustum, a star, a
   cone, an arrow) that can be clicked; **View › Helpers** hides the markers.

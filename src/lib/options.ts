@@ -333,7 +333,7 @@ export interface ViewOptions {
   gizmo: boolean
   /** Line markers for the props without a mesh: camera frustums, lights. */
   helpers: boolean
-  /** A click in the viewport selects what it hits; off, it leaves the selection as it is. */
+  /** A click in the viewport selects what it hits; off, it leaves the selection as it is and a Ctrl+click selects. */
   select: boolean
   /**
    * What is under the resting pointer is outlined: a character or a creature whole, with its hair

@@ -22,6 +22,7 @@
   import { PROTOCOL } from '../lib/native/props'
   import { watchDisplayScale } from '../lib/displayScale'
   import { buttonChanges, heldButtons } from '../lib/viewportButtons'
+  import { viewportCursor } from '../lib/viewportCursor'
   import { viewportMessage } from '../lib/viewportMessage'
   import { invoke } from '@tauri-apps/api/core'
   import { connect, layoutFor, presentFailure, type AttachAnswer, type Layout, type PresentStatus } from '../lib/native/presenter'
@@ -241,6 +242,10 @@
     window.addEventListener('keydown', flyKey, true)
     window.addEventListener('keyup', flyKey, true)
     window.addEventListener('blur', flyStop)
+    // Ctrl and Shift change what a click does, and so the cursor, with the pointer at rest too
+    window.addEventListener('keydown', syncMods, true)
+    window.addEventListener('keyup', syncMods, true)
+    window.addEventListener('blur', dropMods)
     const onVisibility = () => {
       if (presenting) invoke('viewport_visible', { visible: !document.hidden }).catch(() => {})
     }
@@ -268,6 +273,9 @@
       window.removeEventListener('keydown', flyKey, true)
       window.removeEventListener('keyup', flyKey, true)
       window.removeEventListener('blur', flyStop)
+      window.removeEventListener('keydown', syncMods, true)
+      window.removeEventListener('keyup', syncMods, true)
+      window.removeEventListener('blur', dropMods)
       flyStop()
       document.removeEventListener('visibilitychange', onVisibility)
     }
@@ -281,7 +289,15 @@
 
   // The buttons held, as the renderer was told. A second button pressed while one is held fires no
   // pointerdown (nor pointerup when released before it): the change shows in `buttons` on a move
-  let buttonsDown = 0
+  let buttonsDown = $state(0)
+  // The cursor (lib/viewportCursor.ts): an arrow where a click selects, a hand where it moves the
+  // view, the drag's own once the pointer has moved from the press
+  let mods = $state({ ctrl: false, shift: false })
+  let dragged = $state(false)
+  function syncMods(e: KeyboardEvent | MouseEvent) {
+    if (mods.ctrl !== e.ctrlKey || mods.shift !== e.shiftKey) mods = { ctrl: e.ctrlKey, shift: e.shiftKey }
+  }
+  const dropMods = () => (mods = { ctrl: false, shift: false })
   const heldBy = (e: PointerEvent) => heldButtons(e.buttons, el!.hasPointerCapture(e.pointerId))
   function syncButtons(e: PointerEvent) {
     const now = heldBy(e)
@@ -339,7 +355,19 @@
   // Shift+drag with something selected places it where the pointer meets the scene (prop.place): its
   // bottom middle on the surface under the pointer, else on the ground. The drag is the app's, not the
   // renderer's camera, and one step of the history; a frame's moves go as one
-  let placing: { id: string } | null = null
+  let placing = $state<{ id: string } | null>(null)
+  const cursor = $derived(
+    viewportCursor({
+      buttons: buttonsDown,
+      dragged,
+      ctrl: mods.ctrl,
+      shift: mods.shift,
+      clickSelects: app.settings.view.select,
+      readout: readout.on,
+      canPlace: native.selectedProps.length > 0 && moving,
+      placing: !!placing,
+    }),
+  )
   const place = frameBatch<{ x: number; y: number; w: number; h: number; end: boolean }>((latest) => {
     const p = latest.get('at')
     if (!p || !placing) return
@@ -357,7 +385,10 @@
   let pressedAt: { x: number; y: number } | null = null
   function down(e: PointerEvent) {
     el!.setPointerCapture(e.pointerId)
-    if (e.button === 0 && e.shiftKey && native.selectedProps.length && moving && !readout.on) {
+    syncMods(e)
+    dragged = false
+    // not with Ctrl: a Ctrl+Shift+click puts a prop in the selection or takes it out
+    if (e.button === 0 && e.shiftKey && !e.ctrlKey && native.selectedProps.length && moving && !readout.on) {
       placing = { id: `place:${Date.now()}` }
       placeAt(e)
       return
@@ -366,9 +397,11 @@
     syncButtons(e)
   }
   function move(e: PointerEvent) {
+    syncMods(e)
     if (placing) return placeAt(e)
     const held = heldBy(e)
     if (held !== buttonsDown) syncButtons(e)
+    if (held && !dragged && (!pressedAt || Math.hypot(e.clientX - pressedAt.x, e.clientY - pressedAt.y) >= 4)) dragged = true
     if (held) native.sendInput({ t: 'move', ...at(e) })
     // where the pointer rests, for the renderer to outline what is under it (Display › Highlight on hover)
     else if (app.settings.view.hover) native.sendInput({ t: 'hover', ...at(e) })
@@ -416,6 +449,7 @@
 
 <div
   class="host"
+  style:cursor={cursor}
   bind:this={el}
   role="application"
   aria-label="3D viewport"
@@ -618,15 +652,10 @@
     overflow: hidden;
     background: radial-gradient(ellipse at 50% 40%, #1e1e1e, #101010 75%);
     touch-action: none;
-    cursor: grab;
   }
 
   :global(html.native-present) .host {
     background: transparent;
-  }
-
-  .host:active {
-    cursor: grabbing;
   }
 
   /* ---- the bar over the image's top left */

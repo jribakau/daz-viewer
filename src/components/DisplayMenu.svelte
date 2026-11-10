@@ -127,7 +127,7 @@
   <hr />
   <Switch
     label="Click to select"
-    title="A click in the viewport selects what it hits. Off, clicks leave the selection as it is (select in the Scene tab instead), and a double-click still centres the view"
+    title="A click in the viewport selects what it hits. Off, a click only moves the view and Ctrl+click selects (it does either way); a double-click still centres the view"
     checked={V.select}
     disabled={readout.on}
     onchange={(on) => app.setView({ select: on })}
