@@ -49,7 +49,7 @@ built (the code as it was read on 2026-11-08, then steps 0 to 3 with their numbe
 The renderer exe was relinked on 2026-11-09 at 21:54 by another session's build, after c3dffe0: steps 0 to 3b and the
 direct-fit fix are in the app (the fix shows on Helga's dress on Genesis 9, at the waist, hips and crotch). Another session's
 build on 2026-11-10 at 08:04 took in step 4's work (renderer 7639073 to 395477f; protocol 56). Step 5 and the hard pieces
-(renderer b067d10 to a03cb95), 0g2 and the Skyrim cloth items (517aaff, 1a6ea24) are not in the app until the next
+(renderer b067d10 to a03cb95), 0g2 and the Skyrim items (517aaff, 1a6ea24, 5f801a2) are not in the app until the next
 `pnpm renderer:build`.
 
 ## Context
@@ -609,7 +609,8 @@ a file with no simulation settings; nothing changes for an item left conforming.
   - pin maps from distance to the skin at rest (`figure/physics/cloth/proxy.cpp:62-79` has the rule), since Skyrim ships none:
     *built, above;*
   - a shape that can't be read, or isn't drawn (BSDynamicTriShape, effect shaders), skipped with a notice rather than failing the
-    file (`nif_file.cpp:712-725`).
+    file. *Built 2026-11-10 (renderer 5f801a2): `File::skipped` names each with why, the wear's notices say which parts were
+    left out and which an effect shader draws. Test `Nif.AShapeThatCantBeReadIsLeftOutNotTheFile`.*
 - **G2's TriAx items, and same-generation items,** through the layer: G8.1 items on G8 at their own base shape.
 - **VaM:** its alias table, with bind rotations baked into `orient` (rule 2).
 
