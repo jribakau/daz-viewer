@@ -26,6 +26,13 @@ pub struct Entry {
     compressed: bool,
 }
 
+impl Entry {
+    /// The bytes it takes in the archive, packed.
+    pub fn stored(&self) -> u64 {
+        self.size as u64
+    }
+}
+
 #[derive(Debug)]
 pub struct Archive {
     path: PathBuf,

@@ -548,9 +548,10 @@ impl Run<'_> {
         // its packed archives' meshes and textures, unpacked into a staging folder of their own
         self.staging_count += 1;
         let dir = self.store.staging_dir().join(self.staging_count.to_string());
-        (self.report)(&format!("{}Unpacking {}", self.prefix, plan.archives.iter().map(|p| file_name(p)).collect::<Vec<_>>().join(", ")));
         let cancel = self.cancel;
-        let result = skyrim::unpack(&mut plan, &dir, self.opts.dry_run, &|| cancel.load(Ordering::Relaxed)).and_then(|_| self.install_skyrim_plan(plan, label, staged));
+        let (report, prefix) = (&mut *self.report, &self.prefix);
+        let unpacked = skyrim::unpack(&mut plan, &dir, self.opts.dry_run, &|| cancel.load(Ordering::Relaxed), &mut |name| report(&format!("{prefix}Unpacking {name}")));
+        let result = unpacked.and_then(|_| self.install_skyrim_plan(plan, label, staged));
         let _ = fs::remove_dir_all(&dir);
         result
     }

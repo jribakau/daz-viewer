@@ -1,4 +1,4 @@
-mod bsa;
+pub mod bsa;
 mod compress;
 mod dds;
 pub mod fabrics;

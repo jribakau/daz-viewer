@@ -8,6 +8,10 @@
 //! own under the library's `Skyrim/`, so two versions of one outfit (CBBE and UNP) sit side by side
 //! and uninstall alone; the renderer looks for a texture in the mesh's own mod first, then in the
 //! others installed there (figure/nif/nif_wear.cpp), as the game's one Data folder would have it.
+//!
+//! The game's own Data folder installs the same way, as a mod named after the game, with only what a
+//! figure can wear and what that needs: its armour and clothes, the characters' bodies and skeletons,
+//! and their textures. Everything else in it (the world, creatures, sounds) is passed over unlisted.
 
 use quick_xml::events::Event;
 use std::collections::{BTreeMap, HashMap};
@@ -16,6 +20,9 @@ use std::path::{Component, Path, PathBuf};
 
 /// The library folder Skyrim mods install into, each in a folder of its own.
 pub const ROOT: &str = "Skyrim";
+
+/// What the game's own Data folder installs as.
+pub const GAME: &str = "Skyrim Special Edition";
 
 /// How a folder holds a Skyrim mod.
 #[derive(Debug, PartialEq)]
@@ -36,6 +43,8 @@ pub struct Plan {
     pub notes: Vec<String>,
     /// The mod's packed archives (.bsa in its Data folder), which `unpack` reads.
     pub archives: Vec<PathBuf>,
+    /// The game's own Data folder: only what `game_wanted` names is installed.
+    pub game: bool,
     /// The name its FOMOD gives it.
     pub name: Option<String>,
     /// One source is placed at two paths, so it is copied rather than moved.
@@ -83,10 +92,19 @@ pub fn detect(dir: &Path) -> Option<Layout> {
 pub fn plan(layout: &Layout) -> Result<Plan, String> {
     match layout {
         Layout::Data(data) => {
-            let mut plan = Plan::default();
+            // the game's own: its master file is there
+            let game = child(data, "Skyrim.esm").is_some_and(|p| p.is_file());
+            let mut plan = Plan { game, name: game.then(|| GAME.to_string()), ..Plan::default() };
             for e in files_under(data) {
                 let Some(rel) = e.path().strip_prefix(data).ok().map(|r| r.to_string_lossy().replace('\\', "/")) else { continue };
+                if game && rel.contains('/') && !game_wanted(&rel) {
+                    continue;
+                }
                 keep(&mut plan, e.path().to_path_buf(), &rel);
+            }
+            if game {
+                // the rest of a game isn't a list anyone reads
+                plan.skipped.clear();
             }
             Ok(plan)
         }
@@ -106,6 +124,23 @@ fn wanted(rel: &str) -> Option<String> {
     wanted.then(|| format!("{top}/{rest}"))
 }
 
+/// Of the game's own files (Data-relative), what a figure can wear and what that needs: meshes and
+/// textures under a folder named armor or clothes (the add-ons keep theirs under folders of their own
+/// first), the characters' bodies, heads and skeletons, and the characters' textures. Not the copy of a
+/// piece for the first person's view or the one lying on the ground, nor the faces baked for each of the
+/// game's people.
+fn game_wanted(rel: &str) -> bool {
+    let l = rel.to_lowercase();
+    let (dirs, file) = l.rsplit_once('/').unwrap_or(("", &l));
+    let worn = dirs.split('/').any(|s| s == "armor" || s == "clothes");
+    if l.starts_with("meshes/") {
+        let stem = file.strip_suffix(".nif").unwrap_or(file);
+        let other_view = stem.starts_with("1stperson") || stem.ends_with("gnd") || stem.ends_with("go");
+        return (worn && !other_view) || l.starts_with("meshes/actors/character/character assets/");
+    }
+    l.starts_with("textures/") && (worn || (l.starts_with("textures/actors/character/") && !dirs.split('/').any(|s| s == "facegendata")))
+}
+
 /// Keeps a file at `rel` (Data-relative) when the viewer reads it; a packed archive in the Data folder
 /// itself is kept for `unpack`.
 fn keep(plan: &mut Plan, src: PathBuf, rel: &str) {
@@ -123,11 +158,13 @@ fn keep(plan: &mut Plan, src: PathBuf, rel: &str) {
 /// (a folder of ours, made here) and planned as a loose one. A loose file wins over a packed one, as
 /// in the game, and of two archives the first by name. `dry` lists them without unpacking. An archive
 /// that can't be read, or a file in one, is a line in the notes and not an error. `cancelled` is asked
-/// between files; Err(`crate::installer::CANCELLED`) when it says yes.
-pub fn unpack(plan: &mut Plan, into: &Path, dry: bool, cancelled: &dyn Fn() -> bool) -> Result<(), String> {
+/// between files; Err(`crate::installer::CANCELLED`) when it says yes. `report` is told each archive
+/// as its files start to unpack.
+pub fn unpack(plan: &mut Plan, into: &Path, dry: bool, cancelled: &dyn Fn() -> bool, report: &mut dyn FnMut(&str)) -> Result<(), String> {
     let mut archives = std::mem::take(&mut plan.archives);
     archives.sort_by_key(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()));
     let mut have: std::collections::HashSet<String> = plan.files.iter().map(|(_, rel)| rel.to_lowercase()).collect();
+    let (mut all_placed, mut from) = (0usize, 0usize);
     for (i, path) in archives.iter().enumerate() {
         let name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
         let archive = match crate::bsa::open(path) {
@@ -141,8 +178,14 @@ pub fn unpack(plan: &mut Plan, into: &Path, dry: bool, cancelled: &dyn Fn() -> b
         for entry in &archive.entries {
             // a name can't lead out of the folder it is written under
             let Some(to) = clean_rel(&entry.rel).and_then(|rel| wanted(&rel)) else { continue };
+            if plan.game && !game_wanted(&to) {
+                continue;
+            }
             if !have.insert(to.to_lowercase()) {
                 continue;
+            }
+            if placed + failed == 0 {
+                report(&name);
             }
             if cancelled() {
                 return Err(crate::installer::CANCELLED.to_string());
@@ -167,11 +210,23 @@ pub fn unpack(plan: &mut Plan, into: &Path, dry: bool, cancelled: &dyn Fn() -> b
         if failed > 0 {
             plan.notes.push(format!("{failed} of the files packed in {name} couldn't be unpacked ({first})"));
         }
+        all_placed += placed;
+        from += usize::from(placed > 0);
+        // the game has a hundred archives and more: one line for them all, below
+        if plan.game {
+            continue;
+        }
         if placed > 0 {
             plan.notes.push(format!("{placed} of its files came packed in {name}"));
         } else if failed == 0 {
             plan.notes.push(format!("{name} holds no meshes or textures the mod doesn't have loose"));
         }
+    }
+    if plan.game {
+        plan.notes.push(format!(
+            "what a figure can wear of the game's own: {all_placed} files from {from} of its {} archives (armour, clothes, the characters' bodies and their textures)",
+            archives.len()
+        ));
     }
     Ok(())
 }
@@ -233,7 +288,7 @@ pub fn folder_name(name: &str) -> String {
 /// `_gnd`), and nothing of the actors' own (`meshes/actors/`: bodies, skeletons, creatures).
 pub fn wearables(files: &[String]) -> Vec<(String, String)> {
     let lower: std::collections::HashSet<String> = files.iter().map(|f| f.to_lowercase()).collect();
-    files
+    let out = files
         .iter()
         .filter_map(|f| {
             // cut from `f` itself: lowercasing changes some characters' lengths ('İ'), so offsets in a
@@ -258,7 +313,26 @@ pub fn wearables(files: &[String]) -> Vec<(String, String)> {
             let name = stem.strip_suffix("_1").or_else(|| stem.strip_suffix("_0")).unwrap_or(stem).replace('_', " ");
             Some((f.clone(), name.split_whitespace().collect::<Vec<_>>().join(" ")))
         })
-        .collect()
+        .collect::<Vec<_>>();
+    // names alike within one mod (the game's own "cuirass" in every set's folder) are told apart by the
+    // folders they are in: "iron f cuirass"
+    let key = |rel: &str, name: &str| (rel.split('/').nth(1).unwrap_or("").to_lowercase(), name.to_lowercase());
+    let mut count: HashMap<(String, String), usize> = HashMap::new();
+    for (rel, name) in &out {
+        *count.entry(key(rel, name)).or_default() += 1;
+    }
+    let mut out = out;
+    for (rel, name) in out.iter_mut() {
+        if count[&key(rel, name)] < 2 {
+            continue;
+        }
+        let parts: Vec<&str> = rel.split('/').collect();
+        let set: Vec<&str> = parts[3.min(parts.len())..parts.len() - 1].iter().copied().filter(|s| !s.eq_ignore_ascii_case("armor") && !s.eq_ignore_ascii_case("clothes")).collect();
+        if !set.is_empty() {
+            *name = format!("{} {name}", set.join(" "));
+        }
+    }
+    out
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -636,7 +710,7 @@ mod tests {
         let mut plan = super::plan(&detect(&root.join("Mod")).unwrap()).unwrap();
         assert!(plan.files.is_empty());
         assert_eq!(plan.archives, vec![root.join("Mod").join("Mod.bsa")]);
-        unpack(&mut plan, &root.join("unpacked"), false, &|| false).unwrap();
+        unpack(&mut plan, &root.join("unpacked"), false, &|| false, &mut |_| {}).unwrap();
         assert!(plan.files.is_empty());
         assert!(plan.notes[0].contains("Mod.bsa") && plan.notes[0].contains("couldn't be unpacked"), "{:?}", plan.notes);
         let _ = fs::remove_dir_all(&root);
@@ -665,12 +739,14 @@ mod tests {
         let layout = detect(&root.join("Mod")).unwrap();
         let mut dry = plan(&layout).unwrap();
         assert_eq!(dry.archives.len(), 2);
-        unpack(&mut dry, &root.join("unpacked"), true, &|| false).unwrap();
+        unpack(&mut dry, &root.join("unpacked"), true, &|| false, &mut |_| {}).unwrap();
         assert_eq!(rels(&dry), vec!["meshes/armor/test/boots_1.nif", "meshes/armor/test/dress_1.nif", "textures/armor/test/dress_d.dds"]);
         assert!(!root.join("unpacked").exists(), "a dry run unpacks nothing");
 
         let mut plan = plan(&layout).unwrap();
-        unpack(&mut plan, &root.join("unpacked"), false, &|| false).unwrap();
+        let mut told = Vec::new();
+        unpack(&mut plan, &root.join("unpacked"), false, &|| false, &mut |name| told.push(name.to_string())).unwrap();
+        assert_eq!(told, vec!["Mod - Textures.bsa", "Mod.bsa"]);
         assert_eq!(rels(&plan), vec!["meshes/armor/test/boots_1.nif", "meshes/armor/test/dress_1.nif", "textures/armor/test/dress_d.dds"]);
         let read = |rel: &str| fs::read(&plan.files.iter().find(|(_, r)| r == rel).unwrap().0).unwrap();
         // the loose dress, not the packed one; the packed boots and texture as they unpack
@@ -687,7 +763,83 @@ mod tests {
 
         // stopped: an error the installer knows as Cancel
         let mut stopped = super::plan(&layout).unwrap();
-        assert_eq!(unpack(&mut stopped, &root.join("unpacked 2"), false, &|| true), Err(crate::installer::CANCELLED.to_string()));
+        assert_eq!(unpack(&mut stopped, &root.join("unpacked 2"), false, &|| true, &mut |_| {}), Err(crate::installer::CANCELLED.to_string()));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_games_own_data_installs_what_a_figure_can_wear() {
+        use crate::bsa::tests::{archive, Packed};
+        let root = std::env::temp_dir().join(format!("fv skyrim game {}", std::process::id()));
+        tree(
+            &root,
+            &[
+                "Game/Data/Skyrim.esm",
+                "Game/Data/meshes/armor/iron/f/cuirass_1.nif",
+                "Game/Data/meshes/architecture/whiterun/wall.nif",
+                "Game/Data/textures/armor/iron/cuirass.dds",
+                "Game/Data/textures/landscape/dirt.dds",
+                "Game/Data/video/intro.bik",
+            ],
+        );
+        let file = |folder: &'static str, name: &'static str| Packed { folder, name, data: b"x", stored: None };
+        let packed = archive(
+            105,
+            false,
+            &[
+                file(r"meshes\armor\steel\f", "cuirass_1.nif"),
+                file(r"meshes\armor\steel\f", "cuirass_0.nif"),
+                file(r"meshes\armor\steel\f", "cuirassgnd.nif"),
+                file(r"meshes\armor\steel\f", "1stpersoncuirass_1.nif"),
+                file(r"meshes\clothes\farmclothes01", "bootsgo.nif"),
+                file(r"meshes\clothes\farmclothes01", "torsof_1.nif"),
+                file(r"meshes\dlc01\armor\dawnguard\f", "cuirass_1.nif"),
+                file(r"meshes\actors\character\character assets", "femalebody_1.nif"),
+                file(r"meshes\actors\character\facegendata\facegeom\skyrim.esm", "00013bb0.nif"),
+                file(r"meshes\actors\draugr\character assets", "draugr.nif"),
+                file(r"meshes\clutter\common", "bucket.nif"),
+                file(r"textures\actors\character\female", "femalebody_1.dds"),
+                file(r"textures\actors\character\facegendata\facetint\skyrim.esm", "00013bb0.dds"),
+                file(r"textures\clothes\farmclothes01", "farmclothes.dds"),
+                file(r"textures\dlc01\armor\dawnguard", "dawnguard.dds"),
+                file(r"textures\sky", "clouds.dds"),
+                file(r"sound\fx", "wind.wav"),
+            ],
+        );
+        fs::write(root.join("Game/Data/Skyrim - Meshes0.bsa"), packed).unwrap();
+        fs::write(root.join("Game/Data/Skyrim - Sounds.bsa"), archive(105, false, &[file(r"sound\voice", "hello.fuz")])).unwrap();
+
+        // the game's folder, or its Data folder
+        let layout = detect(&root.join("Game")).unwrap();
+        assert_eq!(layout, Layout::Data(root.join("Game/Data")));
+        let mut plan = plan(&layout).unwrap();
+        assert_eq!(plan.name.as_deref(), Some(GAME));
+        assert!(plan.skipped.is_empty(), "{:?}", plan.skipped);
+        assert_eq!(rels(&plan), vec!["meshes/armor/iron/f/cuirass_1.nif", "textures/armor/iron/cuirass.dds"]);
+        unpack(&mut plan, &root.join("unpacked"), false, &|| false, &mut |_| {}).unwrap();
+        assert_eq!(
+            rels(&plan),
+            vec![
+                "meshes/actors/character/character assets/femalebody_1.nif",
+                "meshes/armor/iron/f/cuirass_1.nif",
+                "meshes/armor/steel/f/cuirass_0.nif",
+                "meshes/armor/steel/f/cuirass_1.nif",
+                "meshes/clothes/farmclothes01/torsof_1.nif",
+                "meshes/dlc01/armor/dawnguard/f/cuirass_1.nif",
+                "textures/actors/character/female/femalebody_1.dds",
+                "textures/armor/iron/cuirass.dds",
+                "textures/clothes/farmclothes01/farmclothes.dds",
+                "textures/dlc01/armor/dawnguard/dawnguard.dds",
+            ]
+        );
+        assert_eq!(plan.notes.len(), 1, "{:?}", plan.notes);
+        assert!(plan.notes[0].contains("8 files from 1 of its 2 archives"), "{:?}", plan.notes);
+
+        // listed, each "cuirass" is told apart by its set
+        let installed: Vec<String> = plan.files.iter().map(|(_, rel)| format!("Skyrim/{GAME}/{rel}")).collect();
+        let mut names: Vec<String> = wearables(&installed).into_iter().map(|(_, n)| n).collect();
+        names.sort();
+        assert_eq!(names, vec!["dlc01 dawnguard f cuirass", "iron f cuirass", "steel f cuirass", "torsof"]);
         let _ = fs::remove_dir_all(&root);
     }
 
