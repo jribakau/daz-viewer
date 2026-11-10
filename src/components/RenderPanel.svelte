@@ -130,6 +130,12 @@
     onchange={(v) => rtxSet({ rtxMovingHair: v as 'fast' | 'full' })}
   />
   <Switch
+    label="Bounce cache"
+    title="While the view moves, a path stops at the first surface it reaches after a rough bounce and takes that surface's light from a cache kept in the scene: a quarter to a third off a moving frame inside a room (an apartment close-up 19 to 14.5 ms, a night club 23 to 16), nothing under an open sky. What you see directly, in mirrors and through glass is still traced, and the still never uses it. An approximation: bounced light is a few centimetres coarse and follows a changed light over some frames. The first time it is switched on the renderer builds its shader for about a minute, drawing without it meanwhile"
+    checked={S.rtxBounceCache}
+    onchange={(on) => rtxSet({ rtxBounceCache: on })}
+  />
+  <Switch
     label="Refine when still"
     title="Once the view stops, accumulate samples into a converged image: with the denoiser the renderer takes over from DLSS the next frame and blends the denoised image in as the samples come; otherwise it leaves DLSS half a second later"
     checked={S.rtxRefine}

@@ -60,6 +60,8 @@ function rendering(s: Settings): Record<string, unknown> {
     ptMaxDepth: s.rtxMaxBounces,
     ptMaxDepthDlss: s.rtxMovingBounces,
     ptHairCutDlss: MOVING_HAIR_CUT[s.rtxMovingHair],
+    // the moving view's bounce cache: the frames DLSS draws read it, the accumulated still never does
+    ptRadianceCache: s.rtxBounceCache,
     ptGlassBounces: s.rtxGlassBounces,
     // Measured skin's map as the walk's albedo lit head-on (the Render tab's Skin at its map)
     ptSkinFaceOn: s.rtxSkinFaceOn,
@@ -99,14 +101,15 @@ function refining(s: Settings): Record<string, unknown> | null {
   if (handsOff(s)) return null
   // DLSS keeps its history while the view is still, its frames trace more samples through their jitter,
   // which take noise out of what it is given; the volume skin under it restarts the accumulation once
-  if (s.rtxRefineMode === 'dlss') return { scatterAsThin: 0, ptSamplesDlss: s.rtxDlssStillSamples }
+  // (its frames are DLSS's, which read the bounce cache: off for the still, which traces its paths whole)
+  if (s.rtxRefineMode === 'dlss') return { scatterAsThin: 0, ptSamplesDlss: s.rtxDlssStillSamples, ptRadianceCache: false }
   // no denoiser to hand off to: leave DLSS and accumulate the raw samples
   return { dlssEnable: false, scatterAsThin: 0 }
 }
 
 /** Back to the moving view after a still the app set up. */
 function moving(s: Settings): Record<string, unknown> {
-  return s.rtxRefineMode === 'dlss' ? { scatterAsThin: 2, ptSamplesDlss: 1 } : { dlssEnable: true, scatterAsThin: 2 }
+  return s.rtxRefineMode === 'dlss' ? { scatterAsThin: 2, ptSamplesDlss: 1, ptRadianceCache: s.rtxBounceCache } : { dlssEnable: true, scatterAsThin: 2 }
 }
 
 /** Parameters a renderer built before them may not know; `set` drops the one such a build refuses and sends the rest. */

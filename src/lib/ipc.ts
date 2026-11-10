@@ -30,6 +30,8 @@ export interface Settings {
   rtxMovingBounces: number
   /** RTX renderer: hair while the view moves: paths end at their fourth fibre (fast) or go on through the lock (full). */
   rtxMovingHair: 'fast' | 'full'
+  /** RTX renderer: while the view moves, a path ends at the first surface after a rough bounce and takes that surface's light from a cache kept in the scene (ptRadianceCache). */
+  rtxBounceCache: boolean
   /** RTX renderer: surfaces of clear glass a path passes before they count as bounces, a pane two (ptGlassBounces); 0 = each is a bounce. */
   rtxGlassBounces: number
   /** RTX renderer: when a still's pixels stop sampling: once converged, sooner (fast) or never early (exact). */
@@ -136,6 +138,7 @@ export const defaultSettings: Settings = {
   rtxMaxBounces: 32,
   rtxMovingBounces: 8,
   rtxMovingHair: 'fast',
+  rtxBounceCache: false,
   rtxGlassBounces: 8,
   rtxStillQuality: 'balanced',
   rtxRefine: true,
