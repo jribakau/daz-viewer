@@ -34,7 +34,7 @@ built (the code as it was read on 2026-11-08, then steps 0 to 3 with their numbe
 
 | Step | What | State |
 |---|---|---|
-| 0 | Fixes found while mapping | Built, awaiting a look. Left: 0g2 and 0p2, both Hard |
+| 0 | Fixes found while mapping | Built, awaiting a look (0g2 on 2026-11-10). Left: 0p2, Hard |
 | 1 | Worn items follow every joint of the figure | Built, awaiting a look |
 | 2 | The skeleton spec (`figure/rig/`) | Built: 2a behind shims, 2b readers moved. Awaiting a look |
 | 3a | Maps between Genesis types, through Genesis 9's clone morphs | Built |
@@ -43,13 +43,14 @@ built (the code as it was read on 2026-11-08, then steps 0 to 3 with their numbe
 | **4** | **Garments as addresses** | **4a and 4b built 2026-11-10** (clothes and boot shafts between any two mapped Genesis types, behind the Fit switch), awaiting a look. Left: 4c to 4e, and what 4a's notes list |
 | **5** | **Weights on our skeleton** | **Built 2026-11-10** (cloth on the skin takes the body's weights, Skyrim outfits and boot shafts too; the bones' tears mended), awaiting a look. Left: chain transfers for cloth off the skin |
 | 6 | The layer by default | After 4 and 5 |
-| 7 | Converters: Skyrim's other bodies, hard pieces, TriAx, VaM | **Hard pieces built 2026-11-10**, awaiting a look. The rest after 6 |
+| 7 | Converters: Skyrim's other bodies, hard pieces, TriAx, VaM | **Hard pieces, and a Skyrim outfit as cloth (quads, pin map), built 2026-11-10**, awaiting a look. The rest after 6 |
 | 8 | Growing the skeleton | One step each |
 
 The renderer exe was relinked on 2026-11-09 at 21:54 by another session's build, after c3dffe0: steps 0 to 3b and the
 direct-fit fix are in the app (the fix shows on Helga's dress on Genesis 9, at the waist, hips and crotch). Another session's
 build on 2026-11-10 at 08:04 took in step 4's work (renderer 7639073 to 395477f; protocol 56). Step 5 and the hard pieces
-(renderer b067d10 to a03cb95) are not in the app until the next `pnpm renderer:build`.
+(renderer b067d10 to a03cb95), 0g2 and the Skyrim cloth items (517aaff, 1a6ea24) are not in the app until the next
+`pnpm renderer:build`.
 
 ## Context
 
@@ -573,8 +574,29 @@ old fit to compare against.*
 - *Look at: Helga's dress and a tactical vest on Genesis 9, Common fit on: buckles, studs and pouches keep their shape,
   and in a pose the small ones don't bend.*
 
+*A Skyrim outfit as cloth built 2026-11-10 (renderer 1a6ea24), awaiting a look. It is what the item's Cloth switch makes of
+a file with no simulation settings; nothing changes for an item left conforming.*
+- *Quads (`garment::pairQuads`, `figure/garment/quads.*`):* two triangles are a quad again when they share an edge, their
+  normals are within 30 degrees and every corner of the quad is within 25 degrees of a right angle; the best pairs first.
+  For the cloth's polygons only: what is drawn keeps its triangles. It runs for any mesh whose file has no settings, a
+  triangulated DAZ item too. On Helga's fitted meshes: 78% of the dress's 34,840 triangles pair, 84% of the choker's, 78%
+  of the boots'. Even triangles (a corner 30 degrees off) don't pair, by the threshold.
+- *Pin map (`clothPins`, for `WornItem::pinBySkin`, a Skyrim outfit):* a vertex within 1 cm of the skin where it is bound
+  is held, free from 2 cm (the live view's rule, `physics/cloth/proxy.hpp`), worked out when the switch goes on. The
+  item's strength slider loosens what is eased, not what is held.
+- *Hard pieces are held* (`garment::hardPieces`): a buckle or a strip of trim is joined to nothing, so as cloth it would
+  fall from the cloth it sits on. Helga's dress: 13,791 of 18,886 vertices held, 1,239 eased, 3,856 cloth (without the
+  pieces held, 10,992 would be cloth, most of them trim).
+- *The flaw this leaves:* trim on cloth that drapes stays where the outfit's bones carry it, so it parts from the cloth by
+  however far the drape moved. Riding the cloth under it (as a dForce add-on rides its surface) is the fix, not built.
+- *Not measured:* the drape itself. No simulation was run; the numbers above are the settings' own.
+- *Tests `GarmentQuads.*`:* a sheet cut both ways pairs back into its cells, wound as it was; even triangles, a fold and a
+  quad stay as they are; a pin map by distance, a button held over free cloth, and settings that carry both.
+- *Look at:* Helga's dress on Genesis 9 with Cloth on (Physics tab): the bodice stays on, the skirt falls and shears
+  like cloth, and the trim on the skirt is where to look for the flaw above.
+
 - **Skyrim:**
-  - 0g2's skin space and weights, if not done in 0;
+  - 0g2's skin space and weights: done in 0 (renderer 517aaff);
   - the body type detected (CBBE, 3BA's `L Breast01-03`, UNP/BHUNP, vanilla);
   - **the game's own bodies and outfits,** read from its archives (.bsa). A vanilla outfit's whole body is then at hand with no
     mod installed, so vanilla outfits go through a map. *Moderate:* the archive format is documented, and nothing in it is run;
@@ -582,9 +604,10 @@ old fit to compare against.*
   - **hard pieces.** Skyrim files carry no rigidity groups, so plates, buckles and pauldrons bend with the fit today. A
     connected piece that is stiff by its weights (one bone, or the same weights throughout) moves as one, by its own best rigid
     fit, in the layer and in the direct fit alike. *Moderate;* the rule is measured on the installed armours first;
-  - triangles paired back into quads at conversion, so cloth gets its shear (finding 32; the light copy's quad rings need them
-    too);
-  - pin maps from distance to the skin at rest (`figure/physics/cloth/proxy.cpp:62-79` has the rule), since Skyrim ships none;
+  - triangles paired back into quads, so cloth gets its shear (finding 32; the light copy's quad rings need them too): *built,
+    above, where the cloth's settings are made rather than at conversion;*
+  - pin maps from distance to the skin at rest (`figure/physics/cloth/proxy.cpp:62-79` has the rule), since Skyrim ships none:
+    *built, above;*
   - a shape that can't be read, or isn't drawn (BSDynamicTriShape, effect shaders), skipped with a notice rather than failing the
     file (`nif_file.cpp:712-725`).
 - **G2's TriAx items, and same-generation items,** through the layer: G8.1 items on G8 at their own base shape.
@@ -874,6 +897,23 @@ except 33, which was refuted and isn't listed. Severity is the skeptic's.
 - When NiSkinData has no weights, take the vertex buffer's own weights rather than the partitions', which count a shared vertex
   twice.
 - *Severity:* low.
+
+*Built 2026-11-10 (renderer 517aaff), awaiting a look.*
+- *Skin space:* a shape's vertices and binds are brought out of the skin's own space by the inverse of NiSkinData's overall
+  transform, which NifSkope and Outfit Studio read as leading from the file's space into the skin's.
+- *Binds:* one bind for the file, per bone (`bindOf`). The game poses every shape by one skeleton, so a shape bound with a bone
+  somewhere else doesn't show as its vertices lie: its vertices are carried from its own bind to the file's by their weights
+  (`placed`). Where shapes differ on a bone, the bind that agrees with the file's node tree is the file's, else the first
+  shape's. Two binds are one within 0.05 units (0.7 mm), a tenth of a degree and a thousandth in size. The garment and the body
+  in its file share the bind, so the fit measures them in one pose.
+- *Weights:* NiSkinData's lists where it keeps them, else the vertex data's own (four a vertex, indices into the skin's bones),
+  else the partitions', where a vertex two partitions share takes the first's.
+- *On the installed outfit* (Helga, 11 files, 12 shapes): every skin space is the file's own and no shape is bound elsewhere,
+  so nothing moved but the weights' source: clearances changed by 0.03 cm at most. The cases this is for are files not built
+  in Outfit Studio; none is installed, so it stands on the tests alone.
+- *Not done:* a body found in a sibling file keeps that file's bind, not the garment file's.
+- *Tests:* `Nif.WeightsComeFromTheVertexDataWhenTheSkinDataKeepsNone`, `Nif.AVertexTwoPartitionsShareIsWeightedOnce`,
+  `Nif.AShapeInItsOwnSkinSpaceStandsWithTheOthers`, `Nif.AShapeBoundInAnotherPoseIsCarriedToTheFilesBind`.
 
 **0h. Grafts across topologies. Easy.** Finding 42, and inspection M36's first trigger.
 
