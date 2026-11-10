@@ -1879,7 +1879,8 @@ Each reader's list of what it read and judged not to fit, condensed.
   our physical camera is exposure only.
 - **`SimplePostFX`** (vignette, chromatic aberration, barrel distortion, saturation curve, ASC-CDL):
   unreal-ideas already dropped grading and vignette, which no UI sends; aberration and distortion
-  are lens defects the physical-accuracy target doesn't ask for.
+  are lens defects the physical-accuracy target doesn't ask for. *Asked for on 2026-11-10 and built as
+  part of the Footage looks (improvements.md, Done), off unless a look turns them on.*
 - **`GaussianBlur` and `Composite`**: building blocks; the bloom idea covers the one blur we'd want.
 
 ### Haze, volumes, displacement and strands

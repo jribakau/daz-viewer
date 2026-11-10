@@ -206,6 +206,9 @@ export interface RasterOptions {
  * puts it together with the sliders (fv_lighting.cpp grade) and grades in that order after the
  * tone curve: contrast, saturation, black and white, vibrance, shadows/midtones/highlights, lift,
  * gamma and gain, split toning, posterising, vignette, grain. On sRGB values, as a colourist's tools.
+ * A look can also be a cheap camera's picture (the Footage looks): its lens bends the image and
+ * fringes its colours before the tone curve, its sensor clips the highlights in the curve's place,
+ * and its noise comes last.
  */
 export interface ImageLook {
   id: string
@@ -243,6 +246,20 @@ export interface ImageLook {
   posterizeMix: number
   /** Film grain: 0 none to 1 heavy. */
   grain: number
+  /**
+   * A cheap wide lens, 0 to 1 each: `bend`, barrel distortion (the middle larger, straight lines
+   * bowed; 1 a fisheye action camera's), and `fringe`, colours split toward the corners. The bend
+   * is not drawn while something is drawn over the picture (the selection's outline, the grid, the
+   * gizmo), which would sit beside what it marks.
+   */
+  bend: number
+  fringe: number
+  /**
+   * A small sensor, 0 to 1 each: `clip`, how much of the tone curve's highlights give way to ones
+   * that clip a channel at a time, and `noise`, noise that is strongest in the shadows and coloured.
+   */
+  clip: number
+  noise: number
 }
 
 export const identityLook: ImageLook = {
@@ -268,6 +285,10 @@ export const identityLook: ImageLook = {
   posterize: 0,
   posterizeMix: 1,
   grain: 0,
+  bend: 0,
+  fringe: 0,
+  clip: 0,
+  noise: 0,
 }
 
 export const defaultRaster: RasterOptions = {

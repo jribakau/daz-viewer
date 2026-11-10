@@ -28,6 +28,10 @@ function grade(R: Grading) {
     // what posterising takes: nothing without its steps
     posterizeMix: k.posterize >= 2 ? a * k.posterizeMix : 0,
     grain: a * k.grain,
+    bend: a * k.bend,
+    fringe: a * k.fringe,
+    clip: a * k.clip,
+    noise: a * k.noise,
   }
 }
 

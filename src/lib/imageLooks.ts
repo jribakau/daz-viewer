@@ -7,8 +7,8 @@
 import { identityLook, type ImageLook, type RasterOptions } from './options'
 import type { Rgb } from './color'
 
-export type LookGroup = 'Film' | 'Mood' | 'Stylised' | 'Mono'
-export const LOOK_GROUPS: LookGroup[] = ['Film', 'Mood', 'Stylised', 'Mono']
+export type LookGroup = 'Film' | 'Footage' | 'Mood' | 'Stylised' | 'Mono'
+export const LOOK_GROUPS: LookGroup[] = ['Film', 'Footage', 'Mood', 'Stylised', 'Mono']
 
 export interface LookPreset {
   look: ImageLook
@@ -48,6 +48,27 @@ export const IMAGE_LOOKS: LookPreset[] = [
     group: 'Film',
     title: 'Slide film in negative chemistry: yellow-green highlights, blue shadows, loud colour',
     look: look('cross', 'Cross-processed', { contrast: 1.2, saturation: 1.2, lift: [0, 0.02, 0.07], gamma: [1, 1.08, 0.92], gain: [1.03, 1.04, 0.88], shadowTint: [0.9, 1, 1.12], grain: 0.15 }),
+  },
+  // ---- footage: a cheap camera's picture, its lens and its sensor with the grade
+  {
+    group: 'Footage',
+    title: 'A chest camera: a fisheye that bows every line, blown lights, noisy shadows, flat greenish colour',
+    look: look('bodycam', 'Bodycam', { bend: 0.55, fringe: 0.5, clip: 0.85, noise: 0.35, contrast: 1.1, saturation: 0.82, gain: [0.98, 1.02, 0.96], lift: [0.012, 0.018, 0.012], vignette: 0.3 }),
+  },
+  {
+    group: 'Footage',
+    title: "A phone's snapshot: a wide lens, punchy colour, highlights that clip, noise where it is dark",
+    look: look('phone', 'Phone snapshot', { bend: 0.12, fringe: 0.15, clip: 0.6, noise: 0.25, contrast: 1.08, saturation: 1.08, vibrance: 0.15, vignette: 0.08 }),
+  },
+  {
+    group: 'Footage',
+    title: 'A home video camera: hot whites, soft warm colour, coloured edges, milky blacks',
+    look: look('camcorder', 'Camcorder', { bend: 0.08, fringe: 0.45, clip: 0.9, noise: 0.3, warmth: 8, contrast: 0.95, saturation: 1.12, lift: [0.03, 0.03, 0.04], vignette: 0.12 }),
+  },
+  {
+    group: 'Footage',
+    title: 'A security camera: a wide bent view, heavy noise, washed-out colour, whites burned flat',
+    look: look('cctv', 'CCTV', { bend: 0.35, fringe: 0.35, clip: 1, noise: 0.6, warmth: -10, contrast: 1.2, saturation: 0.45, lift: [0.03, 0.04, 0.03], vignette: 0.2 }),
   },
   // ---- mood
   {
@@ -133,6 +154,10 @@ const RANGES: Record<Exclude<keyof ImageLook, 'id' | 'name'>, [number, number]> 
   posterize: [0, 64],
   posterizeMix: [0, 1],
   grain: [0, 1],
+  bend: [0, 1],
+  fringe: [0, 1],
+  clip: [0, 1],
+  noise: [0, 1],
 }
 
 const clamp = (v: number, [lo, hi]: [number, number]) => Math.min(hi, Math.max(lo, v))
@@ -209,6 +234,10 @@ export function flattenLook(R: Grading, id: string, name: string): ImageLook {
     // with no steps to take, the identity's
     posterizeMix: k.posterize >= 2 ? a * k.posterizeMix : identityLook.posterizeMix,
     grain: a * k.grain,
+    bend: a * k.bend,
+    fringe: a * k.fringe,
+    clip: a * k.clip,
+    noise: a * k.noise,
   })!
 }
 
