@@ -22,7 +22,7 @@
   import { PROTOCOL } from '../lib/native/props'
   import { watchDisplayScale } from '../lib/displayScale'
   import { buttonChanges, heldButtons } from '../lib/viewportButtons'
-  import { viewportCursor } from '../lib/viewportCursor'
+  import { hoverShown, viewportCursor } from '../lib/viewportCursor'
   import { viewportMessage } from '../lib/viewportMessage'
   import { invoke } from '@tauri-apps/api/core'
   import { connect, layoutFor, presentFailure, type AttachAnswer, type Layout, type PresentStatus } from '../lib/native/presenter'
@@ -283,8 +283,11 @@
 
   /** The pointer in the pixels of the frame the app asked for last, tagged with that frame's size (the renderer scales to the frame it draws). */
   function at(e: MouseEvent) {
+    return { ...atPoint(e.clientX, e.clientY), shift: e.shiftKey, ctrl: e.ctrlKey, alt: e.altKey }
+  }
+  function atPoint(clientX: number, clientY: number) {
     const r = el!.getBoundingClientRect()
-    return { x: (e.clientX - r.left - stage.x) * scale, y: (e.clientY - r.top - stage.y) * scale, w: native.size.width, h: native.size.height, shift: e.shiftKey, ctrl: e.ctrlKey, alt: e.altKey }
+    return { x: (clientX - r.left - stage.x) * scale, y: (clientY - r.top - stage.y) * scale, w: native.size.width, h: native.size.height }
   }
 
   // The buttons held, as the renderer was told. A second button pressed while one is held fires no
@@ -295,9 +298,26 @@
   let mods = $state({ ctrl: false, shift: false })
   let dragged = $state(false)
   function syncMods(e: KeyboardEvent | MouseEvent) {
-    if (mods.ctrl !== e.ctrlKey || mods.shift !== e.shiftKey) mods = { ctrl: e.ctrlKey, shift: e.shiftKey }
+    if (mods.ctrl === e.ctrlKey && mods.shift === e.shiftKey) return
+    mods = { ctrl: e.ctrlKey, shift: e.shiftKey }
+    syncHover()
   }
-  const dropMods = () => (mods = { ctrl: false, shift: false })
+  function dropMods() {
+    mods = { ctrl: false, shift: false }
+    syncHover()
+  }
+
+  // Holding Ctrl outlines what is under the pointer, what a Ctrl+click there selects (the renderer's
+  // hover, held on): the pointer's place goes to it while Ctrl is held, and its leaving when Ctrl is
+  // let go, the pointer leaves or a button goes down (the renderer drops the outline on a press too)
+  let pointer: { x: number; y: number } | null = null
+  let hovering = false
+  function syncHover() {
+    const shown = hoverShown({ ctrl: mods.ctrl, inside: !!pointer, buttons: buttonsDown, readout: readout.on, placing: !!placing })
+    if (shown && pointer) native.sendInput({ t: 'hover', ...atPoint(pointer.x, pointer.y) })
+    else if (hovering) native.sendInput({ t: 'hover' })
+    hovering = shown
+  }
   const heldBy = (e: PointerEvent) => heldButtons(e.buttons, el!.hasPointerCapture(e.pointerId))
   function syncButtons(e: PointerEvent) {
     const now = heldBy(e)
@@ -396,6 +416,8 @@
     }
     pressedAt = e.button === 0 ? { x: e.clientX, y: e.clientY } : null
     syncButtons(e)
+    // the renderer let the outline go with the press
+    hovering = false
   }
   function move(e: PointerEvent) {
     syncMods(e)
@@ -403,9 +425,11 @@
     const held = heldBy(e)
     if (held !== buttonsDown) syncButtons(e)
     if (held && !dragged && (!pressedAt || Math.hypot(e.clientX - pressedAt.x, e.clientY - pressedAt.y) >= 4)) dragged = true
-    if (held) native.sendInput({ t: 'move', ...at(e) })
-    // where the pointer rests, for the renderer to outline what is under it (Display › Highlight on hover)
-    else if (app.settings.view.hover) native.sendInput({ t: 'hover', ...at(e) })
+    pointer = { x: e.clientX, y: e.clientY }
+    if (held) {
+      hovering = false
+      native.sendInput({ t: 'move', ...at(e) })
+    } else syncHover()
   }
   function up(e: PointerEvent) {
     if (placing) {
@@ -414,6 +438,8 @@
       return
     }
     syncButtons(e)
+    // Ctrl still held after the click: what is under the pointer is outlined again
+    syncHover()
     const press = pressedAt
     pressedAt = null
     if (!readout.on || !press || e.button !== 0 || Math.hypot(e.clientX - press.x, e.clientY - press.y) >= 4) return
@@ -465,7 +491,8 @@
   }}
   onpointerleave={() => {
     // nothing is under a pointer that left
-    if (app.settings.view.hover) native.sendInput({ t: 'hover' })
+    pointer = null
+    syncHover()
   }}
   oncontextmenu={(e) => e.preventDefault()}
   ondblclick={(e) => native.sendInput({ t: 'dblclick', ...at(e) })}

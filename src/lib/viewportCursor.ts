@@ -18,6 +18,15 @@ export interface CursorInput {
   placing: boolean
 }
 
+/**
+ * Whether what is under the pointer is outlined (the renderer's hover): while Ctrl is held over the
+ * viewport with no button down, where a Ctrl+click would select it. Not while a click reads a pixel,
+ * nor during a Shift+drag's slide.
+ */
+export function hoverShown(s: { ctrl: boolean; inside: boolean; buttons: number; readout: boolean; placing: boolean }): boolean {
+  return s.ctrl && s.inside && !s.buttons && !s.readout && !s.placing
+}
+
 /** The CSS cursor over the viewport. */
 export function viewportCursor(s: CursorInput): string {
   if (s.placing) return 'move'

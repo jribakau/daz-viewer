@@ -335,12 +335,6 @@ export interface ViewOptions {
   helpers: boolean
   /** A click in the viewport selects what it hits; off, it leaves the selection as it is and a Ctrl+click selects. */
   select: boolean
-  /**
-   * What is under the resting pointer is outlined, which is what a click there selects: a prop
-   * whole (a character with its hair and what it wears, a chair, a car), a set by the part under the
-   * pointer (a road, a lamp).
-   */
-  hover: boolean
   /** Frame rate, CPU and GPU time, input latency and GPU memory over the viewport (UI only). */
   stats: boolean
   /** Those stats' table of CPU and GPU time per renderer function (UI only). */
@@ -361,7 +355,6 @@ export const defaultView: ViewOptions = {
   gizmo: true,
   helpers: true,
   select: true,
-  hover: false,
   stats: false,
   statsFunctions: false,
   frame: { ...defaultFrame },

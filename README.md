@@ -87,8 +87,8 @@ DAZ object is, kept in the scene file. Opening a figure or model adds it to the 
   and the selected part has its own Position, Rotation and Scale and Put back. The scene file keeps them.
   A click in the viewport on a **set** selects the part it hits (a lamp, a road, a sign) instead of the
   whole set: the gizmo and the arrow keys then move that part, and H or Delete hide it. Anything else is
-  selected whole; **Treat as** in a row's right-click menu says whether a prop is a set. **Highlight on
-  hover** (Display) outlines what a click would select.
+  selected whole; **Treat as** in a row's right-click menu says whether a prop is a set. Holding **Ctrl**
+  over the viewport outlines what a click would select.
 - **The view**: drag to orbit the point of interest, middle-drag (or Ctrl+drag) to pan, the wheel to
   dolly toward it (Shift+wheel toward the pointer). Double-click a surface to turn the view to it, the
   point it then orbits; double-click empty space to frame the whole scene. Hold the right button to

@@ -198,6 +198,12 @@ const DLSS_INPUT_TO_QUALITY: Record<number, number> = { 0: 4, 1: 2, 2: 1 }
  * the moving view 8: a file on the old 8 moves to 32, and if its moving view took the same, it keeps its 8; any
  * other bounce limit was chosen and stays.
  */
+/** The stored view over the defaults, without what is no longer a setting: `hover` (2026-11-10: holding Ctrl outlines instead). */
+function storedView(stored: Partial<ViewOptions> | undefined): ViewOptions {
+  const { hover: _hover, ...kept } = (stored ?? {}) as Partial<ViewOptions> & { hover?: unknown }
+  return { ...defaultView, ...kept }
+}
+
 export function withDefaults(stored: Partial<Settings>): Settings {
   const d = defaultSettings
   const version = stored.settingsVersion ?? 1
@@ -235,7 +241,7 @@ export function withDefaults(stored: Partial<Settings>): Settings {
     ...d,
     ...kept,
     ...migrated,
-    view: { ...d.view, ...stored.view },
+    view: storedView(stored.view),
     camera: { ...d.camera, ...stored.camera },
     lighting: storedLighting(stored),
     exportImage: { ...d.exportImage, ...stored.exportImage },
