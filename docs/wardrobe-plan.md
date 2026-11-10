@@ -40,7 +40,7 @@ built (the code as it was read on 2026-11-08, then steps 0 to 3 with their numbe
 | 3a | Maps between Genesis types, through Genesis 9's clone morphs | Built |
 | 3b | Fitted maps, for bodies with no clone morph | Built. Gate met on CBBE, 3BA and the game's own bodies |
 | | Skyrim's direct fit: cloth sunk into the body | Built (renderer a672b7f, c3dffe0) |
-| **4** | **Garments as addresses** | **4a and 4b built 2026-11-10** (clothes and boot shafts between any two mapped Genesis types, behind the Fit switch), **and 4d (grafts across topologies)**, awaiting a look. Left: 4c, 4e, and what 4a's notes list |
+| **4** | **Garments as addresses** | **4a and 4b built 2026-11-10** (clothes and boot shafts between any two mapped Genesis types, behind the Fit switch), **4d (grafts across topologies) and 4e (rigid parts move with what they sit on)**, awaiting a look. Left: 4c, and what 4a's notes list |
 | **5** | **Weights on our skeleton** | **Built 2026-11-10** (cloth on the skin takes the body's weights, Skyrim outfits and boot shafts too; the bones' tears mended), awaiting a look. Left: chain transfers for cloth off the skin |
 | 6 | The layer by default | After 4 and 5 |
 | 7 | Converters: Skyrim's other bodies, hard pieces, TriAx, VaM | **Hard pieces, a Skyrim outfit as cloth (quads, pin map), and a Skyrim outfit through its whole body's map, built 2026-11-10**, awaiting a look. The rest after 6 |
@@ -50,8 +50,8 @@ The renderer exe was relinked on 2026-11-09 at 21:54 by another session's build,
 direct-fit fix are in the app (the fix shows on Helga's dress on Genesis 9, at the waist, hips and crotch). Another session's
 build on 2026-11-10 at 08:04 took in step 4's work (renderer 7639073 to 395477f; protocol 56). Step 5 and the hard pieces
 (renderer b067d10 to a03cb95), 0g2 and the Skyrim items (517aaff, 1a6ea24, 5f801a2, 56ec95d, 99ffcdc) are in the exe another
-session built on 2026-11-10 at 10:39 (it holds 99ffcdc's text; nothing of them has been looked at in the app). 4d is
-not in the app until the next `pnpm renderer:build`.
+session built on 2026-11-10 at 10:39 (it holds 99ffcdc's text; nothing of them has been looked at in the app). 4d and
+4e are not in the app until the next `pnpm renderer:build`.
 
 ## Context
 
@@ -489,6 +489,38 @@ weight.
   flush with the skin; with Common fit off, the old notice.*
 
 **4e. Rigid props by spec joint. Moderate.** This replaces 0i's base-skeleton carry.
+
+*Built 2026-11-10 as "a rigid part moves with what it sits on", awaiting a look. Not in the app until `pnpm renderer:build`.*
+- *What was wrong, measured first* (fv_parity's new `prop` step: a part's clearance from the skin, vertex by vertex, on
+  its own base as made and on the figure worn): 0i moves a prop by its joint, so LadyJewel's tiara came onto Genesis 9
+  9.24 cm lower with the head joint but sat 1.20 cm [1.11, 1.39] further off the head than on Genesis 8. Worse, a part
+  with no skin inside a fitted item didn't move at all: Smaroula Beret's treble-clef pin hangs from the beret's own head
+  bone, which stays where it was made at rest, so it stood where Genesis 8's head was, 2.2 cm off its beret and 6.7 cm
+  further off the skin, while the beret was fitted down onto Genesis 9.*
+- *What it does* (`figure/garment/rigid.*`, `placeRigidParts` in `fitItem`): each part with no skin is moved by the best
+  turn and shift (Horn's; a shift alone under four points or past 20°) of the surface it sits on, first that applies:
+  its item's own mesh where it lies within 1 cm of it, as made to as fitted (both fits: the pin was a bug either way);
+  with the Common fit, the source body's skin within 5 cm, to where the maps put it on the figure; else the item bone
+  it hangs from, by the bone transfer. The move goes into the part's mesh, against what the commit does at rest (a
+  figure bone's prop moves by its joint; a part under an item bone stays). A prop now offers the Fit switch where the
+  maps are installed. Not by spec joint, as the plan had it: the joint was what put the tiara off.*
+- *Measured on the plain Genesis 9 (clearance change against its own base, cm, median [5%, 95%]):*
+
+  | Part | Before | Old fit now | Common fit |
+  |---|---|---|---|
+  | LadyJewel tiara | 1.20 [1.11, 1.39] | as before | 0.22 [0.18, 0.29] |
+  | Smaroula Beret's pin (from its beret: 0.02 as made) | 6.67 [5.79, 7.56], 2.22 off the beret | 0.75 [0.29, 1.21], 0.04 off | 0.07 [-0.01, 0.11], 0.11 off |
+  | QoS butt plug (inside the body) | 0.25 [-0.14, 1.27] | as before | -0.34 [-0.68, -0.21] |
+
+  *The plug is a draw: a narrower spread, a few millimetres deeper. A part inside the body has only the skin round its
+  base to go by.*
+- *Not done:* a prop held in the hand (none of Genesis 8's in the library: the grip would want the hand's patch, which
+  bends); a part on another rigid part (a gem on the tiara moves with the tiara only if both are one mesh); Genesis 3
+  and men's props not measured.*
+- *Tests:* `GarmentRigid.TheBestMoveIsTheTurnAndShiftThatMadeIt`, `GarmentRigid.FewPointsOrATurnTooFarMoveByTheShiftAlone`,
+  `GarmentRigid.ThePartsSurfaceIsWhatLiesWithinReach`.*
+- *Look at:* LadyJewel's tiara on Genesis 9, Common fit on and off (sitting on the hair as on Genesis 8, not lifted);
+  Smaroula Beret on Genesis 9 either way: the treble clef on the beret, not floating above it.*
 
 **Look at:** a G8F dress and Helga on Genesis 9, Common against Old: shoulders, armpits, bust and the knee. This is where the old
 path goes wrong.
