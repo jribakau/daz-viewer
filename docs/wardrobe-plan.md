@@ -40,15 +40,15 @@ built (the code as it was read on 2026-11-08, then steps 0 to 3 with their numbe
 | 3a | Maps between Genesis types, through Genesis 9's clone morphs | Built |
 | 3b | Fitted maps, for bodies with no clone morph | Built. Gate met on CBBE and 3BA |
 | | Skyrim's direct fit: cloth sunk into the body | Built (renderer a672b7f, c3dffe0) |
-| **4** | **Garments as addresses** | **Next: 4a** |
+| **4** | **Garments as addresses** | **4a's first part built 2026-11-10** (Genesis clothes on Genesis 9, behind the Fit switch), awaiting a look. Next: the rest of 4a |
 | 5 | Weights on our skeleton | After 4a |
 | 6 | The layer by default | After 4 and 5 |
 | 7 | Converters: Skyrim's other bodies, hard pieces, TriAx, VaM | After 6 |
 | 8 | Growing the skeleton | One step each |
 
-The renderer exe was relinked on 2026-11-09 at 21:54 by another session's build, after c3dffe0, so everything in the table is
-in the app. Of 3b's second part and the direct-fit fix, only the fix shows: Helga's dress on Genesis 9, at the waist, hips and
-crotch.
+The renderer exe was relinked on 2026-11-09 at 21:54 by another session's build, after c3dffe0: steps 0 to 3b and the
+direct-fit fix are in the app (the fix shows on Helga's dress on Genesis 9, at the waist, hips and crotch). 4a's first part
+(renderer 7639073, 603d71f; protocol 56) is not, until `pnpm renderer:build`: the app and the exe must change together.
 
 ## Context
 
@@ -298,6 +298,83 @@ difficulty, by what can go wrong rather than by time:
 Steps 0 to 3b are built. What they built, measured and left out is in the record at the end of this file.
 
 ### 4. Garments as addresses. Hard. Next free protocol (the Fit chooser). Depends on 3.
+
+*4a, first part, built 2026-11-10 (renderer 7639073, 603d71f; protocol 56), awaiting a look. Not in the app until
+`pnpm renderer:build`.*
+- *What's there* (`figure/garment/`):
+  - *`convert`: each cage vertex is bound to the closest outer skin of the body the garment was made on, within its limb. Its
+    height off that skin is taken along the skin's smooth normal, and the rest of its offset goes over by the map's frame
+    turn. The place is carried through the type's clone map onto the reference. An address holds its vertex fully within
+    2 cm of the skin, fading to nothing at 5 cm.*
+  - *`decode`: on Genesis 9 (the figure's base cage), the address's place and the same height along the smooth normal there.*
+  - *`settle`: the cage starts as the bone transfer leaves it. A held vertex goes to its decoded place. Cloth nothing holds
+    takes the change of the held cloth nearest it along the mesh, evened over 24 rounds, so a skirt moves with its waist.
+    Held cloth that bridges a crease (each side told to follow its own skin) is let go: from an edge pulled to 1.3 times
+    its length, wholly at 2.*
+  - *`maps`: a type's map kept in memory, made again when the library's bases are read again.*
+  - *The push out of the body runs after, as before.*
+- *Where it applies:* clothing, not footwear or strand hair, from Genesis 8, 8.1, 3 or 2, on a Genesis 9 figure whose library
+  has the clone morph. Anything else takes the old fit, and the item's note says why.*
+- *The chooser:* Wardrobe, the worn item's Fit section, a "Common fit" switch marked Experimental, off by default. It shows
+  for items the layer can fit. `wardrobe.fit` puts the item on again under its id with its settings, dials, colour and edits;
+  it is a step of the history, and the scene file keeps it (`fit: "common"`).*
+- *Measured with fv_parity's `clearance` step (`"fit": "common"`), which now reports the fit's stretch along the cloth too.
+  Change in clearance inside the band is the median with its 5th and 95th percentiles, in cm. "Pulled" counts cage edges
+  over 3 mm fitted to more than 1.5 times their length, and to under half:*
+
+  | Garment (on Polina 9) | Old: change | Old: pulled | Common: change | Common: pulled |
+  |---|---|---|---|---|
+  | M7UP Top (G8) | -0.05 [-0.23, 0.07] | 466 / 124 | -0.00 [-0.01, 0.00] | 2 / 0 |
+  | DG Top (G8) | -0.07 [-0.34, 0.22] | 0 / 24 | -0.00 [-0.01, 0.00] | 0 / 0 |
+  | Commando Tactical Vest (G8) | -0.10 [-0.56, 0.15] | 285 / 8 | -0.00 [-0.02, 0.00] | 40 / 2 |
+  | Basic Wear Tank Top (G8) | -0.04 [-0.16, 0.05] | 508 / 18 | -0.00 [-0.01, 0.02] | 6 / 0 |
+  | Street Girl Top (G8) | -0.05 [-0.36, 0.08] | 147 / 33 | -0.00 [-0.02, 0.00] | 24 / 1 |
+  | GG Top (G8) | -0.07 [-0.23, 0.16] | 0 / 0 | -0.00 [-0.01, 0.00] | 0 / 0 |
+  | Creekside Shirt (G8) | -0.10 [-0.70, 0.09] | 76 / 43 | -0.00 [-0.04, 0.00] | 13 / 16 |
+  | SU Sports Top (G8) | -0.05 [-0.21, 0.08] | 23 / 0 | -0.00 [-0.01, 0.00] | 0 / 0 |
+  | Kya Top (G8) | -0.13 [-0.53, 0.05] | 370 / 78 | -0.00 [-0.04, 0.00] | 0 / 0 |
+  | Basic Wear Top (G3) | -0.02 [-0.22, 0.26] | 61 / 2 | -0.00 [-0.01, 0.11] | 0 / 0 |
+  | School Girl Shirt (G3) | -0.11 [-0.89, 0.07] | 440 / 201 | -0.00 [-0.03, 0.01] | 753 / 115 |
+  | Summer Star Top (G3) | -0.04 [-0.33, 0.16] | 182 / 0 | -0.00 [-0.01, 0.02] | 0 / 0 |
+  | Dark Storm Corset (G3) | -0.03 [-0.13, 0.03] | 0 / 9 | -0.00 [-0.01, 0.00] | 0 / 0 |
+  | Dark Storm Pants (G3) | -0.03 [-0.13, 0.06] | 255 / 266 | -0.00 [-0.01, 0.02] | 7 / 41 |
+
+  *On the plain Genesis 9: Kaylee Dress -0.06 [-0.55, 0.28] and 1221 / 161 to -0.00 [-0.03, 0.00] and 193 / 31; Ruched
+  Occasion Dress II -0.04 [-0.31, 0.16] and 50 / 24 to -0.00 [-0.01, 0.00] and 0 / 72; Creekside as on Polina.*
+- *Against the gate: no region's clearance is worse than Old on any of the 17, and the chest and collar tails (up to 1.1 cm
+  tighter) are gone. A fit costs 1 to 25 ms more an item (33 to 41 ms a top, 124 to 149 the largest); a type's map costs
+  0.4 to 0.5 s the first time it is used in a session.*
+- *Found:*
+  - *School Girl Shirt is pulled more than by the old fit, over the top of the shoulder. Genesis 3 rests in a T-pose, and the
+    reference is turned into it by linear skin with no correctives (3a: armpit 1.0 cm p95), which bunches its skin there;
+    cloth addressed on bunched skin is stretched when it is decoded on Genesis 9's. The fix is in the map: the reference
+    posed with its correctives.*
+  - *Kaylee Dress's cloth between the legs is pulled 6 to 8 times its length by both fits. The bone transfer blends the left
+    and right thigh's moves at the middle. Rule 6's one side's limb plus the common parent (step 5) is the fix.*
+  - *Ruched Occasion Dress II has more edges under half their length (72 against 24), between the thighs, which lie closer
+    together on Genesis 9.*
+- *Differs from the design above:*
+  - *the offset is from the closest point, not a projection along the normals. It is exact on the garment's own body, and
+    what lies across the skin goes over by the frame turn;*
+  - *cloth beyond the band is carried by the cloth round it over the bone transfer, not by the map's space deformation;*
+  - *the band is 2 to 5 cm, as the old shape correction's 1.5 to 5, not 3;*
+  - *`bindToSurface` still runs on the fitted cage: decode's own binding isn't handed on yet;*
+  - *a converted garment isn't kept on disk: it is converted at each wear;*
+  - *a file's items are fitted one way when a scene opens: the common layer's when any of them was saved so.*
+- *Left in 4a:*
+  - *a target other than Genesis 9 (a Genesis 9 dress on Genesis 8), through the target's map;*
+  - *decode's binding handed on, with the crease test;*
+  - *the garment on disk, with the item's facts;*
+  - *Skyrim outfits addressed where the direct fit lands them;*
+  - *of the tests listed below: the sleeve's offset (the gate measures it on real garments instead), the bust beyond 6 cm,
+    the long skirt's hem, and the crease side.*
+- *Tests `Garment.*`: converted and decoded onto its own body unchanged; a shell keeps its height on a thicker body; an
+  offset turns with the body's frame; an address holds less with distance, and holds under the skin; cloth nothing holds
+  moves with the cloth that is, and cloth joined to nothing held stays; a vertex held in part goes part of the way; cloth
+  bridging a crease shares the pull; an address moves a vertex no further than the cap.*
+- *Look at, after `pnpm renderer:build` (app closed): a Genesis 9 figure in a Genesis 8 top or dress. Wardrobe, select the
+  item, Fit, Common fit on and off: the chest, collar and under the arms should sit as the garment was made, where the old
+  fit pulls it up to a centimetre tighter. Then undo, and a scene saved with it on, opened again.*
 
 **4a. Conforming garments, and the Fit chooser.** *Hard.* Lays down `figure/garment/` as above:
 - `convert`, the format, `decode`, the cache;

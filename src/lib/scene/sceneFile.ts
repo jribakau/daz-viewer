@@ -38,8 +38,8 @@ export interface SceneMaterial {
 
 /** A DAZ object's part of the file: what it wears, its dials, pose and surfaces (named `figure` since version 2; any DAZ kind has one). */
 export interface SceneFigure {
-  /** Items put on from the content library (items in the figure's own file come with it). `cloth` is dForce on the item as the user set it: on (null leaves it to the file), the dynamics strength and, for strand hair, its volume (0 to 1; absent is the default). `id` is the item's number ("i:N"), which it goes back on under (renderer protocol 11 and on), and `key` the name its fit dials carry in `morphs` ("Loosen Neck@w3"), which it goes back on under too. `tight` is how skin tight it was made, 0 to 1; absent is as it was made. */
-  worn: { rel: string; visible: boolean; label: string; cloth?: { on: boolean | null; strength: number; volume?: number }; color?: string | null; id?: number; key?: string; tight?: number }[]
+  /** Items put on from the content library (items in the figure's own file come with it). `cloth` is dForce on the item as the user set it: on (null leaves it to the file), the dynamics strength and, for strand hair, its volume (0 to 1; absent is the default). `id` is the item's number ("i:N"), which it goes back on under (renderer protocol 11 and on), and `key` the name its fit dials carry in `morphs` ("Loosen Neck@w3"), which it goes back on under too. `tight` is how skin tight it was made, 0 to 1; absent is as it was made. `fit` is 'common' for an item of another generation fitted through the common layer; absent is the old fit. */
+  worn: { rel: string; visible: boolean; label: string; cloth?: { on: boolean | null; strength: number; volume?: number }; color?: string | null; id?: number; key?: string; tight?: number; fit?: 'common' }[]
   morphs: Record<string, number>
   pose: { bone: string; kind: PoseChannelKind; axis: string; value: number }[]
   materials: Record<string, SceneMaterial>
@@ -233,6 +233,7 @@ export function parseScene(text: string): SceneFile {
       for (const w of f.worn) if (isObj(w) && w.color !== undefined && w.color !== null && typeof w.color !== 'string') delete w.color
       for (const w of f.worn) if (isObj(w) && w.key !== undefined && typeof w.key !== 'string') delete w.key
       for (const w of f.worn) if (isObj(w) && w.tight !== undefined && typeof w.tight !== 'number') delete w.tight
+      for (const w of f.worn) if (isObj(w) && w.fit !== undefined && w.fit !== 'common') delete w.fit
       f.morphs = isObj(f.morphs) ? f.morphs : {}
       f.pose = Array.isArray(f.pose) ? f.pose : []
       f.materials = isObj(f.materials) ? f.materials : {}

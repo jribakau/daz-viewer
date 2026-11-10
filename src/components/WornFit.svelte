@@ -1,9 +1,10 @@
 <script lang="ts">
   // How a row of the Wardrobe sits on the figure: whether it simulates (Cloth, or Gravity on hair:
   // every part of a set that can, as one step of the history), how much shape draped cloth keeps, how
-  // much body falling hair keeps (Volume), and how skin tight the collider pulls a garment
+  // much body falling hair keeps (Volume), how skin tight the collider pulls a garment
   // (figure/wardrobe/collider.hpp: in as far as this says, again as the pose changes, over whatever
-  // is worn under it).
+  // is worn under it), and, for a garment made for another generation, which way it took the figure's
+  // shape (docs/wardrobe-plan.md step 4a: the common layer, or the old fit).
   import { app } from '../lib/state/app.svelte'
   import { native } from '../lib/state/native.svelte'
   import { frameBatch } from '../lib/frameBatch'
@@ -28,6 +29,8 @@
   // a piece draped as cloth keeps a shape; strands have Volume instead
   const shaped = $derived(now.draped.filter((p) => !p.item.cloth?.strands))
   const tight = $derived(entry.pieces.filter((p) => p.item.collision))
+  // made for another generation, where the common layer can fit it: there is a choice of fit
+  const fits = $derived(entry.pieces.filter((p) => p.item.fit?.able))
   const many = $derived(entry.pieces.length > 1)
   const named = (label: string, p: WornPiece) => (many ? `${label} · ${p.item.label ?? p.id}` : label)
 
@@ -40,7 +43,7 @@
   $effect(() => () => batch.flush())
 </script>
 
-{#if sw || tight.length}
+{#if sw || tight.length || fits.length}
   <Section title="Fit" id="wardrobe.fit">
     {#if sw}
       <Switch
@@ -86,6 +89,18 @@
         oninput={(x) => batch.push(p.id, x)}
       />
     {/each}
+    {#each fits as p (p.id)}
+      <Switch
+        label={named('Common fit', p)}
+        tag="Experimental"
+        title="How a garment made for another Genesis takes this figure's shape. On: cloth near the skin keeps the height it had over the body it was made on. Off: the old fit. The item is put on again, which takes a moment."
+        checked={!!p.item.fit?.common}
+        onchange={(on) => native.cmd('wardrobe.fit', { prop: figure, item: p.id, fit: on ? 'common' : 'old' }).catch(fail)}
+      />
+    {/each}
+    {#if fits.some((p) => p.item.fit?.common && p.item.fit.by === 'old')}
+      <p class="hint">The common fit couldn't fit it, so it has the old fit: the note it went on with says why.</p>
+    {/if}
     {#if tight.length && !collision}
       <p class="hint">Skin tight needs Collide with body, which is off for this figure.</p>
     {:else if tight.some((p) => p.item.cloth?.on)}

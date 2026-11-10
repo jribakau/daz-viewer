@@ -13,7 +13,7 @@ import { isDaz, type CameraLens, type PropInfo, type Vec3 } from './props'
 interface HostState {
   nodes?: SceneProp['nodes']
   source: { rel?: string; path?: string }
-  worn: { rel: string; visible: boolean; label: string; cloth?: { on: boolean | null; strength: number }; color?: string | null; id?: number; key?: string; tight?: number }[]
+  worn: { rel: string; visible: boolean; label: string; cloth?: { on: boolean | null; strength: number }; color?: string | null; id?: number; key?: string; tight?: number; fit?: 'common' }[]
   morphs: Record<string, number>
   pose: { bone: string; kind: string; axis: string; value: number }[]
   materials: Record<string, Record<string, unknown>>

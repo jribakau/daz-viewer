@@ -190,6 +190,8 @@ export interface WornItemInfo {
   collision?: boolean
   /** How skin tight it is, 0 as it was made to 1 on the skin. */
   tight?: number
+  /** Made for another generation and refitted: `by` which path ('' for an item made for this figure), whether the common layer can fit it (`able`: there is a choice), and whether it was asked to (`common`). */
+  fit?: { by: '' | 'old' | 'common'; able: boolean; common: boolean }
   /** What it came in without to fit GPU memory ("half its strands"); empty: all of it. */
   reduced?: string
   /** Short of GPU memory, its textures come down only when nothing else can. */
