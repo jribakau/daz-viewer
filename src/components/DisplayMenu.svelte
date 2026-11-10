@@ -120,13 +120,6 @@
   {/if}
   <hr />
   <Switch
-    label="Click to select"
-    title="A click in the viewport selects what it hits. Off, a click only moves the view and Ctrl+click selects (it does either way); a double-click still centres the view. Holding Ctrl outlines what a click would select"
-    checked={V.select}
-    disabled={readout.on}
-    onchange={(on) => app.setView({ select: on })}
-  />
-  <Switch
     label="Pixel readout"
     title="A click in the viewport reads that pixel instead of selecting: the surface there, its material as the renderer sees it with its textures (colour, roughness, metal, IOR, emission), and how bright the image is there, in cd/m² and in stops from middle grey. It reads again as the still refines, so the numbers settle with the image"
     checked={readout.on}

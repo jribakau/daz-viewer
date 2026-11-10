@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { hoverShown, viewportCursor, type CursorInput } from '../src/lib/viewportCursor'
 
-const rest: CursorInput = { buttons: 0, dragged: false, ctrl: false, shift: false, clickSelects: false, readout: false, canPlace: false, placing: false }
+const rest: CursorInput = { buttons: 0, ctrl: false, shift: false, alt: false, readout: false, canPlace: false, placing: false }
 const cursor = (s: Partial<CursorInput>) => viewportCursor({ ...rest, ...s })
 
 describe('the hover outline', () => {
@@ -20,40 +20,36 @@ describe('the hover outline', () => {
 })
 
 describe('viewport cursor', () => {
-  it('is a hand where a click only moves the view, an arrow where it selects', () => {
-    expect(cursor({})).toBe('grab')
+  it('is an arrow at rest, where a click selects, and a hand with Alt, where a drag moves the camera', () => {
+    expect(cursor({})).toBe('default')
     expect(cursor({ ctrl: true })).toBe('default')
-    expect(cursor({ clickSelects: true })).toBe('default')
+    expect(cursor({ alt: true })).toBe('grab')
   })
 
-  it('keeps the arrow through a press that may be a click, and shows the drag once it moves', () => {
-    expect(cursor({ buttons: 1, ctrl: true })).toBe('default')
-    expect(cursor({ buttons: 1, ctrl: true, dragged: true })).toBe('all-scroll')
-    expect(cursor({ buttons: 1, clickSelects: true })).toBe('default')
-    expect(cursor({ buttons: 1, clickSelects: true, dragged: true })).toBe('grabbing')
-  })
-
-  it('closes the hand at once where the press can only be a drag', () => {
-    expect(cursor({ buttons: 1 })).toBe('grabbing')
+  it('shows what the drag does: orbit, pan, dolly, look around', () => {
+    expect(cursor({ buttons: 1, alt: true })).toBe('grabbing')
+    expect(cursor({ buttons: 1 })).toBe('default')
     expect(cursor({ buttons: 4 })).toBe('all-scroll')
-    expect(cursor({ buttons: 2, clickSelects: true })).toBe('zoom-in')
+    expect(cursor({ buttons: 4, alt: true })).toBe('all-scroll')
+    expect(cursor({ buttons: 2, alt: true })).toBe('zoom-in')
+    expect(cursor({ buttons: 2 })).toBe('none')
   })
 
   it('follows the left button when a second one is held with it', () => {
-    expect(cursor({ buttons: 3, dragged: true })).toBe('grabbing')
-    expect(cursor({ buttons: 5, ctrl: true, dragged: true })).toBe('all-scroll')
+    expect(cursor({ buttons: 3, alt: true })).toBe('grabbing')
+    expect(cursor({ buttons: 5, alt: true })).toBe('grabbing')
   })
 
-  it('is a crosshair while a click reads a pixel, whatever is held', () => {
+  it('is a crosshair while a click reads a pixel, but for a camera drag', () => {
     expect(cursor({ readout: true })).toBe('crosshair')
-    expect(cursor({ readout: true, ctrl: true })).toBe('crosshair')
+    expect(cursor({ readout: true, buttons: 1 })).toBe('crosshair')
     expect(cursor({ readout: true, shift: true, canPlace: true })).toBe('crosshair')
-    expect(cursor({ readout: true, buttons: 1, dragged: true })).toBe('grabbing')
+    expect(cursor({ readout: true, buttons: 1, alt: true })).toBe('grabbing')
   })
 
   it('shows the move arrows where Shift would slide the selection, and while it does', () => {
     expect(cursor({ shift: true, canPlace: true })).toBe('move')
-    expect(cursor({ shift: true })).toBe('grab')
+    expect(cursor({ shift: true })).toBe('default')
     expect(cursor({ shift: true, ctrl: true, canPlace: true })).toBe('default')
     expect(cursor({ placing: true, buttons: 1 })).toBe('move')
   })

@@ -51,7 +51,7 @@
       onchange={(v) => v !== '-' && rideOn(v || null)}
     />
   {/if}
-  <p class="hint">Ctrl+click in the list, or Ctrl+Shift+click in the viewport, adds or takes out one; the gizmo moves them all.</p>
+  <p class="hint">Ctrl+click in the list or the viewport adds or takes out one; the gizmo moves them all.</p>
   <ul class="members">
     {#each selected as p (p.id)}
       <li>

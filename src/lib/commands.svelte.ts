@@ -114,7 +114,7 @@ export const COMMANDS: readonly Command[] = [
   { id: 'edit.ungroup', group: 'Edit', label: 'Ungroup', icon: 'group', keys: ['Ctrl+Shift+G'], keywords: 'ungroup break apart', enabled: () => native.prop(native.selectedProp)?.kind === 'group', run: ungroupSelected },
   { id: 'edit.move', group: 'Edit', label: 'Move the selected prop', icon: 'move', keys: ['W'], keywords: 'gizmo translate', enabled: gizmoActive, run: () => setTransformMode('move') },
   { id: 'edit.rotate', group: 'Edit', label: 'Rotate the selected prop', icon: 'rotate', keys: ['E'], keywords: 'gizmo turn', enabled: gizmoActive, run: () => setTransformMode('rotate') },
-  { id: 'edit.scale', group: 'Edit', label: 'Scale the selected prop', icon: 'scale', keys: ['S'], keywords: 'gizmo size', enabled: gizmoActive, run: () => setTransformMode('scale') },
+  { id: 'edit.scale', group: 'Edit', label: 'Scale the selected prop', icon: 'scale', keys: ['R'], keywords: 'gizmo size', enabled: gizmoActive, run: () => setTransformMode('scale') },
   { id: 'edit.drop', group: 'Edit', label: 'Drop the selected prop to the ground', icon: 'drop', keys: ['End'], keywords: 'floor rest place snap down land', enabled: selected, run: dropSelected },
   { id: 'edit.space', group: 'Edit', label: "Gizmo along the world's axes or the prop's own", keys: ['X'], keywords: 'local world space axes orientation', run: () => app.setView({ space: app.settings.view.space === 'local' ? 'world' : 'local' }) },
   { id: 'edit.snap', group: 'Edit', label: 'Snap the gizmo on or off', icon: 'magnet', keys: ['Shift+X'], keywords: 'grid steps increment', run: () => app.setView({ snap: !app.settings.view.snap }) },
@@ -132,8 +132,9 @@ export const COMMANDS: readonly Command[] = [
 
   // ---- View
   { id: 'view.restartRenderer', group: 'View', label: 'Restart the renderer', icon: 'reset', keywords: 'hung stuck frozen', run: () => void native.restart() },
-  { id: 'view.frameAll', group: 'View', label: 'Frame all', icon: 'frame', keys: ['F'], keywords: 'fit zoom scene', enabled: hasRenderer, run: () => native.cmd('camera.frame').catch(() => {}) },
-  { id: 'view.frameSelected', group: 'View', label: 'Frame selected', icon: 'frame', keys: ['Shift+F'], keywords: 'fit zoom selection', enabled: selected, run: () => native.cmd('camera.frame', { selected: true }).catch(() => {}) },
+  { id: 'view.frame', group: 'View', label: 'Frame the selection, or everything', icon: 'frame', keys: ['F'], keywords: 'fit zoom focus selection scene', enabled: hasRenderer, run: () => native.cmd('camera.frame', selected() ? { selected: true } : {}).catch(() => {}) },
+  { id: 'view.frameAll', group: 'View', label: 'Frame all', icon: 'frame', keys: ['Shift+F'], keywords: 'fit zoom scene', enabled: hasRenderer, run: () => native.cmd('camera.frame').catch(() => {}) },
+  { id: 'view.frameSelected', group: 'View', label: 'Frame selected', icon: 'frame', keywords: 'fit zoom selection', enabled: selected, run: () => native.cmd('camera.frame', { selected: true }).catch(() => {}) },
   { id: 'view.isolate', group: 'View', label: 'Isolate the selection, or show everything again', icon: 'isolate', keys: ['I'], keywords: 'solo hide others alone focus', enabled: () => selected() || native.solo.length > 0, run: toggleIsolate },
   ...VIEWS.map(([name, label, key]): Command => ({ id: `view.${name}`, group: 'View', label, keys: [key], keywords: 'camera look', enabled: hasRenderer, run: look(name) })),
   { id: 'view.threeQuarter', group: 'View', label: 'Three-quarter view', keywords: 'camera look', enabled: hasRenderer, run: look('threeQuarter') },
@@ -145,7 +146,6 @@ export const COMMANDS: readonly Command[] = [
   { id: 'display.wipe', group: 'Display', label: 'Keep this frame and wipe against it, or end the wipe', keywords: 'compare split snapshot before after', enabled: hasRenderer, run: () => (wipe.on ? wipe.end() : wipe.keep()) },
   { id: 'display.grid', group: 'Display', label: 'Show or hide the grid', icon: 'grid', keys: ['G'], keywords: 'floor toggle', run: () => app.setView({ grid: !app.settings.view.grid }) },
   { id: 'display.helpers', group: 'Display', label: 'Show or hide camera and light markers', keywords: 'helpers toggle', run: () => app.setView({ helpers: !app.settings.view.helpers }) },
-  { id: 'display.select', group: 'Display', label: 'Turn click to select on or off', keywords: 'pick selection viewport toggle', run: () => app.setView({ select: !app.settings.view.select }) },
   { id: 'display.gizmo', group: 'Display', label: 'Show or hide the axis gizmo', keywords: 'toggle orientation', run: () => app.setView({ gizmo: !app.settings.view.gizmo }) },
   { id: 'display.stats', group: 'Display', label: 'Show or hide performance stats', keywords: 'fps gpu toggle', run: () => app.setView({ stats: !app.settings.view.stats }) },
 

@@ -186,10 +186,8 @@ export const readout = new PixelReadout(
   },
   (select) => {
     void import('../state/native.svelte').then(({ native }) =>
-      import('../state/app.svelte').then(({ app }) =>
-        // off: what the setting says, and a Ctrl+click whatever it says; on: no click selects
-        native.cmd('view.set', { select: select && app.settings.view.select, selectCtrl: select }, { touch: false }).catch(() => {}),
-      ),
+      // on, no click selects
+      native.cmd('view.set', { select, selectCtrl: select }, { touch: false }).catch(() => {}),
     )
   },
 )

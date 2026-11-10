@@ -211,9 +211,6 @@ class AppState {
     // only what the renderer draws: a command restarts an RTX still, and stats, the axis gizmo or the
     // frame are the app's own (the frame sends its own, Viewport)
     if (drawn(v) !== before) void native.cmd('view.set', { display: v.display, grid: v.grid, helpers: v.helpers }).catch((e) => console.warn('[view]', e))
-    // what a click does changes nothing on screen: it leaves a settled still refining; while the pixel
-    // readout is on, a click reads out and selects nothing
-    if (v.select !== was.select) void native.cmd('view.set', { select: v.select && !readout.on }, { touch: false }).catch((e) => console.warn('[view]', e))
     // the gizmo's axes and snapping change nothing on screen
     if (JSON.stringify(gizmoView(v)) !== JSON.stringify(gizmoView(was))) void native.cmd('view.set', gizmoView(v), { touch: false }).catch((e) => console.warn('[view]', e))
   }

@@ -106,7 +106,7 @@
     </div>
     <div class="foot muted">
       <span><kbd>↑</kbd><kbd>↓</kbd> move · <kbd>Enter</kbd> run</span>
-      <span>In the view: drag to orbit, middle-drag to pan, wheel to dolly (Shift: toward the pointer), right-drag to look around and with W A S D Q E to fly (Shift faster, wheel sets the speed), double-click a surface to orbit it</span>
+      <span>In the view: click to select (Ctrl+click adds or takes out, Ctrl held outlines), Alt+drag to orbit the selection or what is under the pointer, middle-drag to pan, Alt+right-drag or the wheel to dolly (Shift+wheel: toward the pointer), right-drag to look around and with W A S D Q E to fly (Shift faster, wheel sets the speed), double-click a surface to orbit it, F to frame</span>
     </div>
   </div>
 </div>

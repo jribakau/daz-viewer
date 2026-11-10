@@ -71,8 +71,8 @@ DAZ object is, kept in the scene file. Opening a figure or model adds it to the 
   a camera on the head for the figure's view. **Add** places a camera where the view is, a point, spot or directional
   light, or an empty group to drag props onto. **Duplicate** (Ctrl+D) and **Remove** (Delete) act on the
   selection; removing a DAZ object asks first, since undo loads it again.
-- **Several at once**: Ctrl+click in the list, or Ctrl+Shift+click in the viewport, adds a prop to the
-  selection or takes it out, Shift+click in the list takes the rows between, Ctrl+A takes all. The gizmo then moves them
+- **Several at once**: Ctrl+click, in the list or the viewport, adds a prop to the selection or takes it
+  out, Shift+click in the list takes the rows between, Ctrl+A takes all. The gizmo then moves them
   together about their bottom middle, and Delete, H (hide), Drop and Isolate act on all of them, each as
   one step of undo. A right-click on a row opens Frame, Isolate, Hide, Drop, Duplicate, Group, Ungroup,
   Rename, Remove and Treat as. The chips above the list show one kind; the box finds props by name.
@@ -88,15 +88,17 @@ DAZ object is, kept in the scene file. Opening a figure or model adds it to the 
   A click in the viewport on a **set** selects the part it hits (a lamp, a road, a sign) instead of the
   whole set: the gizmo and the arrow keys then move that part, and H or Delete hide it. Anything else is
   selected whole; **Treat as** in a row's right-click menu says whether a prop is a set. Holding **Ctrl**
-  over the viewport outlines what a click would select.
-- **The view**: drag to orbit the point of interest, middle-drag (or Ctrl+drag) to pan, the wheel to
-  dolly toward it (Shift+wheel toward the pointer). Double-click a surface to turn the view to it, the
-  point it then orbits; double-click empty space to frame the whole scene. Hold the right button to
-  look around, and with it W A S D to fly, E and Q to rise and sink, Shift to go faster and the wheel
-  to set the speed.
+  over the viewport outlines what a click would add or take out.
+- **The view**, as a game engine's editor has it (Unity, Unreal): **Alt+drag** orbits, middle-drag
+  pans, **Alt+right-drag** or the wheel dollies (Shift+wheel toward the pointer). The orbit turns about
+  the selection's middle; with nothing selected, about what is under the pointer when the drag starts.
+  Double-click a surface to turn the view to it, the point it then orbits until something else is
+  selected; double-click empty space to frame the whole scene. **F** frames the selection (the whole
+  scene with nothing selected, Shift+F the whole scene always). Hold the right button to look around,
+  and with it W A S D to fly, E and Q to rise and sink, Shift to go faster and the wheel to set the
+  speed. The cursor is a hand with Alt held, where a drag moves the camera.
 - **Moving props**: a click in the viewport selects the prop under the pointer and puts the gizmo on
-  it; with **Click to select** off (Display), a click only moves the view and Ctrl+click selects. The
-  cursor says which: an arrow where a click selects, a hand where it moves the view. W, E and S switch it between move, rotate and scale, as the buttons over the viewport do. The
+  it (a left drag alone doesn't move the camera). W, E and R switch it between move, rotate and scale, as the buttons over the viewport do. The
   Scene tab has the same values as numbers: position in metres, rotation in degrees about X, Y and Z,
   and scale. Cameras and lights have no mesh, so they show as line markers (a frustum, a star, a
   cone, an arrow) that can be clicked; **View › Helpers** hides the markers.

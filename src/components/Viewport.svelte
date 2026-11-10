@@ -67,7 +67,7 @@
   const MODES: { id: TransformMode; label: string; key: string }[] = [
     { id: 'move', label: 'Move', key: 'W' },
     { id: 'rotate', label: 'Rotate', key: 'E' },
-    { id: 'scale', label: 'Scale', key: 'S' },
+    { id: 'scale', label: 'Scale', key: 'R' },
   ]
   // Native presentation (lib/native/presenter.ts, src-tauri/src/viewport.rs): the renderer presents
   // into a layer under the page, which goes transparent over the viewport. It is the only view: each
@@ -293,17 +293,18 @@
   // The buttons held, as the renderer was told. A second button pressed while one is held fires no
   // pointerdown (nor pointerup when released before it): the change shows in `buttons` on a move
   let buttonsDown = $state(0)
-  // The cursor (lib/viewportCursor.ts): an arrow where a click selects, a hand where it moves the
-  // view, the drag's own once the pointer has moved from the press
-  let mods = $state({ ctrl: false, shift: false })
-  let dragged = $state(false)
+  // The cursor (lib/viewportCursor.ts): an arrow where a click selects, a hand with Alt, where a drag
+  // moves the camera (an editor's scheme: the renderer's camera_controls), the drag's own once it is on
+  let mods = $state({ ctrl: false, shift: false, alt: false })
   function syncMods(e: KeyboardEvent | MouseEvent) {
-    if (mods.ctrl === e.ctrlKey && mods.shift === e.shiftKey) return
-    mods = { ctrl: e.ctrlKey, shift: e.shiftKey }
+    // Alt over the view is the camera's, not the window's menu key
+    if (e.type === 'keydown' && (e as KeyboardEvent).key === 'Alt' && pointer) e.preventDefault()
+    if (mods.ctrl === e.ctrlKey && mods.shift === e.shiftKey && mods.alt === e.altKey) return
+    mods = { ctrl: e.ctrlKey, shift: e.shiftKey, alt: e.altKey }
     syncHover()
   }
   function dropMods() {
-    mods = { ctrl: false, shift: false }
+    mods = { ctrl: false, shift: false, alt: false }
     syncHover()
   }
 
@@ -328,7 +329,7 @@
 
   // Flying (applyFly in the renderer's fv_host_live.cpp): with the right button held, W A S D move
   // the view, E and Q raise and lower it, and Shift speeds it up, as in a game engine's editor. The
-  // keys are the viewport's while the button is held, so W, E and S don't also switch the gizmo. The
+  // keys are the viewport's while the button is held, so W and E don't also switch the gizmo. The
   // held keys go to the renderer each frame, and it stops on its own when they stop coming.
   const FLY_KEYS: Record<string, [number, number, number]> = {
     KeyD: [1, 0, 0],
@@ -379,10 +380,9 @@
   const cursor = $derived(
     viewportCursor({
       buttons: buttonsDown,
-      dragged,
       ctrl: mods.ctrl,
       shift: mods.shift,
-      clickSelects: app.settings.view.select,
+      alt: mods.alt,
       readout: readout.on,
       canPlace: native.selectedProps.length > 0 && moving && !selectedPart(),
       placing: !!placing,
@@ -406,10 +406,9 @@
   function down(e: PointerEvent) {
     el!.setPointerCapture(e.pointerId)
     syncMods(e)
-    dragged = false
-    // not with Ctrl: a Ctrl+Shift+click puts a prop in the selection or takes it out. Nor with a part
-    // of a set selected, which the slide would carry the whole set for
-    if (e.button === 0 && e.shiftKey && !e.ctrlKey && native.selectedProps.length && moving && !readout.on && !selectedPart()) {
+    // not with Ctrl (a Ctrl+click) or Alt (an orbit), nor with a part of a set selected, which the
+    // slide would carry the whole set for
+    if (e.button === 0 && e.shiftKey && !e.ctrlKey && !e.altKey && native.selectedProps.length && moving && !readout.on && !selectedPart()) {
       placing = { id: `place:${Date.now()}` }
       placeAt(e)
       return
@@ -424,7 +423,6 @@
     if (placing) return placeAt(e)
     const held = heldBy(e)
     if (held !== buttonsDown) syncButtons(e)
-    if (held && !dragged && (!pressedAt || Math.hypot(e.clientX - pressedAt.x, e.clientY - pressedAt.y) >= 4)) dragged = true
     pointer = { x: e.clientX, y: e.clientY }
     if (held) {
       hovering = false
@@ -573,7 +571,7 @@
           </button>
         {/if}
         <span class="div"></span>
-        <button class="icon" onclick={() => native.cmd('camera.frame', native.selectedProp ? { selected: true } : {}).catch(() => {})} title={native.selectedProp ? 'Frame the selection (Shift+F; F the whole scene)' : 'Frame the whole scene (F)'} aria-label="Frame">
+        <button class="icon" onclick={() => native.cmd('camera.frame', native.selectedProp ? { selected: true } : {}).catch(() => {})} title={native.selectedProp ? 'Frame the selection (F; Shift+F the whole scene)' : 'Frame the whole scene (F)'} aria-label="Frame">
           <Icon name="frame" size={15} />
         </button>
         {#if native.selectedProp || native.solo.length}

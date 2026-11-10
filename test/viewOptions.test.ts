@@ -30,15 +30,6 @@ describe('setView', () => {
     expect(fake.native.cmd).toHaveBeenCalledTimes(1)
   })
 
-  it('sends click to select on its own, leaving a settled still refining', () => {
-    app.setView({ select: false })
-    expect(fake.native.cmd).toHaveBeenCalledTimes(1)
-    expect(fake.native.cmd).toHaveBeenCalledWith('view.set', { select: false }, { touch: false })
-    app.setView({ select: false })
-    expect(fake.native.cmd).toHaveBeenCalledTimes(1)
-    app.setView({ select: true })
-    expect(fake.native.cmd).toHaveBeenLastCalledWith('view.set', { select: true }, { touch: false })
-  })
 })
 
 describe('subdivision', () => {
