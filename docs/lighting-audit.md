@@ -99,7 +99,9 @@ and ask for one look.
   - **Now:** below-horizon, pdf-0 and black samples count as visible, with no cosine weight.
   - **Change:** leave them out of the numerator and the denominator. Later, accumulate Σ(V·c) and
     Σc.
-- **One `isInside` flag** — L. Low impact.
+- **One `isInside` flag** — L. Low impact. *Done 2026-11-10* (renderer 07f100a; improvements.md's Done row
+  "A medium inside another meets that medium, not air"): the back of an absorbing solid met from outside is
+  its way out.
   - **Now:** an absorbing box re-enters "inside" at its back face. Start with: an absorbing back
     face met while outside applies no extinction.
 

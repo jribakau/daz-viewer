@@ -160,7 +160,7 @@ Bigger or less certain, worth knowing. By theme, best first.
 - **Judge a bounce's roughness by the lobe that took it** (Easy): Take a bounce's roughness from the lobe bsdfSampleCore actually chose, not the material's smoothest lobe, so the live tracer's indirect clamp and lobe mixture act on the paths they were meant for. *Done 2026-11-07.*
 - **Filtered texture lookups at the camera hit on moving frames** (Moderate): Filter camera-hit texture lookups on DLSS frames if distant textures crawl; Falcor ships this off, so look for crawl first and try the existing isotropic footprint as a one-line A/B.
 - **Smooth reflections spend their own bounce budget** (Moderate): Count mirror-like reflections against their own budget so mirrors and chrome survive a lowered moving bounce cap; nothing to gain at the saved 10 bounces.
-- **Nested media as a short priority list** (Moderate): A two-slot medium list for liquid in glass, which also fixes the audit's re-entry bug; it does nothing in today's DAZ scenes until solid glass lands.
+- **Nested media as a short priority list** (Moderate, *done 2026-11-10* without priorities; the apartment's wine needs its air gap closed first): A two-slot medium list for liquid in glass, which also fixes the audit's re-entry bug; it does nothing in today's DAZ scenes until solid glass lands.
 
 **Denoiser guides and post**
 
@@ -189,7 +189,7 @@ Bigger or less certain, worth knowing. By theme, best first.
 - **NO_DUPLICATE_ANY_HIT only where any-hit needs it** (Easy): A timing A/B of dropping the no-duplicate-any-hit flag we set on every geometry, then keeping it only on prims whose instances run any-hit, if the static props trace faster. *Measured and rejected 2026-11-08: dropped everywhere, 7TEST and heavyScene traced no faster, the moving view 1-2% slower.*
 - **Compact the BLASes that are refitted too** (Moderate, *measured 2026-11-08*: an updatable BLAS compacts to 85-89%, 150 MB on 1TEST; *built 2026-11-09*, `blasCompactDeforming`): Measure how far an updatable BVH compacts; if it pays, posed figures and hair hold compacted, refittable BVHs at rest, and a settled mesh wakes by refit, not a 0.45 s build.
 - **Octahedral normals and tangents in the vertex streams** (Moderate, *done 2026-11-08*, 1TEST 320 MB back at no trace cost): Pack vertex normals and tangents octahedrally (28 to 8 B a vertex) with the existing compressUnitVec: about 84 MB, roughly 4%, off the heaviest measured scene.
-- **Tangents in the basis normal maps are baked in** (Hard): Generate tangents with MikkTSpace-style weighting so baked normal maps decode in their own basis; first measure the angle gap on G9's face, since the size on DAZ content is unknown.
+- **Tangents in the basis normal maps are baked in** (Hard, *measured 2026-11-10 and rejected*: ours are within 0.04 degrees of MikkTSpace's on Genesis 9, under 1 degree over 99% of it): Generate tangents with MikkTSpace-style weighting so baked normal maps decode in their own basis; first measure the angle gap on G9's face, since the size on DAZ content is unknown.
 
 **Haze, volumes, displacement and strands**
 
@@ -504,7 +504,7 @@ Eleven ideas from Falcor's path tracer and its glass code. All eleven survived t
 
 ### Solid bottles and glasses refract: honour Iray Uber's Thin Walled — Moderate — done 2026-11-06
 
-Done (renderer 2908b35), behind the Render tab's Solid glass switch, off by default until compared: see improvements.md's Done table. Liquids touching their glass still share one inside flag.
+Done (renderer 2908b35), behind the Render tab's Solid glass switch, off by default until compared: see improvements.md's Done table. Liquids in their glass: nested media, done 2026-11-10 (below).
 
 The club's bar bottles and glasses, and the apartment's wine glass and oil bottles, would bend what is behind them and show glass's bright rims. Today they read as flat cellophane, where Iray refracts them.
 
@@ -655,7 +655,9 @@ If the moving view's bounces are ever cut for speed, mirrors, chrome and polishe
 - **Difficulty:** Moderate — every-frame path state and the last-vertex rule.
 - **Check:** a gtest on the budget and schedule. The user sets moving bounces to 3 and looks at a mirror or chrome in view, against today's 3.
 
-### Nested media as a short priority list — Moderate
+### Nested media as a short priority list — Moderate — done 2026-11-10
+
+Done (renderer 07f100a): two media deep, the path in the one it entered last, no priorities (DAZ has no channel for one, and "last entered" gives the same boundary where two solids overlap). See improvements.md's Done table, and its open item "A drink a hair short of its glass": the apartment's wine stops 10 to 40 micrometres short of its glass, which nesting cannot close.
 
 Wine in a glass or a drink with ice would bend light by the right ratio where the two touch, instead of as if each met air. Today's DAZ scenes don't need it; solid glass would.
 
@@ -1375,7 +1377,9 @@ About 84 MB less on the heaviest measured scene, roughly 4% of it at rest, and f
 - **Difficulty:** Moderate — an every-frame layout with many readers.
 - **Check:** unit tests: the round trip's largest angle error, and the skin reference within a tolerance. `render.ledger`'s drawn bytes. A look: normal-mapped skin highlights on a face close-up should not change.
 
-### Tangents in the basis normal maps are baked in — Hard
+### Tangents in the basis normal maps are baked in — Hard — measured 2026-11-10, rejected
+
+Measured as planned (improvements.md, Checked and rejected): on Genesis 9 the angle between our tangents and MikkTSpace's is 0.04 degrees on average by area and 0.56 at the 99th percentile at subdivision 1. Nothing to gain.
 
 Normal maps baked with MikkTSpace (Substance, xNormal) would decode in the basis they were made in. How much that changes on DAZ assets isn't known.
 
