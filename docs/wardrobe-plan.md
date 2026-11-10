@@ -41,7 +41,7 @@ built (the code as it was read on 2026-11-08, then steps 0 to 3 with their numbe
 | 3b | Fitted maps, for bodies with no clone morph | Built. Gate met on CBBE, 3BA and the game's own bodies |
 | | Skyrim's direct fit: cloth sunk into the body | Built (renderer a672b7f, c3dffe0) |
 | **4** | **Garments as addresses** | **4a and 4b built 2026-11-10** (clothes and boot shafts between any two mapped Genesis types, behind the Fit switch), **4c (strand roots), 4d (grafts across topologies) and 4e (rigid parts move with what they sit on)**, awaiting a look. Left: what 4a's notes list |
-| **5** | **Weights on our skeleton** | **Built 2026-11-10** (cloth on the skin takes the body's weights, Skyrim outfits and boot shafts too; the bones' tears mended), awaiting a look. Left: chain transfers for cloth off the skin |
+| **5** | **Weights on our skeleton** | **Built 2026-11-10** (cloth on the skin takes the body's weights, Skyrim outfits and boot shafts too; the bones' tears mended; the chain transfer), awaiting a look |
 | 6 | The layer by default | After 4 and 5 |
 | 7 | Converters: Skyrim's other bodies, hard pieces, TriAx, VaM | **Hard pieces, a Skyrim outfit as cloth (quads, pin map), and a Skyrim outfit through its whole body's map, built 2026-11-10**, awaiting a look. The rest after 6 |
 | 8 | Growing the skeleton | One step each |
@@ -50,8 +50,8 @@ The renderer exe was relinked on 2026-11-09 at 21:54 by another session's build,
 direct-fit fix are in the app (the fix shows on Helga's dress on Genesis 9, at the waist, hips and crotch). Another session's
 build on 2026-11-10 at 08:04 took in step 4's work (renderer 7639073 to 395477f; protocol 56). Step 5 and the hard pieces
 (renderer b067d10 to a03cb95), 0g2 and the Skyrim items (517aaff, 1a6ea24, 5f801a2, 56ec95d, 99ffcdc) are in the exe another
-session built on 2026-11-10 at 10:39 (it holds 99ffcdc's text; nothing of them has been looked at in the app). 4c, 4d
-and 4e are not in the app until the next `pnpm renderer:build`.
+session built on 2026-11-10 at 10:39 (it holds 99ffcdc's text; nothing of them has been looked at in the app). 4c, 4d,
+4e and step 5's chain transfer are not in the app until the next `pnpm renderer:build`.
 
 ## Context
 
@@ -613,6 +613,21 @@ path goes wrong.
   Helga's boots from [-0.17, +0.08] to [-0.04, +0.02]. A shoe is left alone.*
 - *Still not built of rule 6:* a chain's weights transferred for cloth off the skin where the figure has a joint the
   garment's rig doesn't (step 1's followers pose it), and the followers taken away.*
+
+*Third part, the chain transfer, built 2026-11-10, awaiting a look with the rest. Not in the app until `pnpm renderer:build`.*
+- *What it does* (`garment::transferChains`, before the body's weights in `prepareWear`, with the Common fit): step 1's
+  following moves each of a garment's bones as its leader moves, so nothing is lost, but cloth on the bone below a joint
+  no garment bone follows didn't bend there. A Skyrim outfit's Spine2 follows Genesis 9's spine3 and its Neck neck1, so
+  spine4 and neck2 have none. That bone's cloth past the joint's centre, along the chain from its leader to its
+  child's, is now weighted to the joint, over 1.5 cm either side.*
+- *Measured* (fv_parity's `clearance` step prints the cloth over 5 cm off the skin weighted to the figure's spine and neck
+  joints, which the body's weights never reach): the game's arch-mage robe, farmer's robe and wedding dress on Genesis 9
+  take 429 of 1,900, 114 of 630 and 338 of 1,330 vertices over; nearly all lie on the skin, where the body's weights
+  take over anyway. Off the skin it is the arch-mage robe's 9 and the wedding dress's 18 (on spine4), none with the old
+  fit. A cape or a hood would have more; none is at hand.*
+- *Not built:* the followers taken away (they still carry the loose cloth on the garment's own bones); a loose vertex
+  kept to one side's limb (the tears are mended, 7119941).*
+- *Test:* `GarmentWeights.ClothPastAJointNoItemBoneFollowsTakesThatJoint`.*
 
 Lays down rule 6. Layer garments skin straight to the figure's bones, with the target's dual-quaternion share inside the band.
 They no longer use followers: `rebind()` already covers centre moves (`pose_rig.cpp:786-793`). Step 1's world-delta following
