@@ -362,6 +362,12 @@ first trial after a long still 260 ms (see the entry below).
   layout, material ID in the upper 7 bits and the last vertex in bit 0, interleaved with the base on
   two exes: still 61.7/62.0 against 62.1/62.8, moving 27.6/27.9 against 27.2/27.5, nothing. No reorder
   on a scattering walk's steps: the still 63.7 → 86.7 ms, so the reorder pays at every walk step.
+  *Measured a third time 2026-11-10* (my own proposal, made without reading this entry; 1TEST's wide view at
+  2160×1395, trace GPU time, one session each, base 20.47 ms moving and 81.09 a still's sample): one bit
+  for a walk's step, known before the trace, 20.63 and 81.35; the material class of the hit in 2 bits
+  (fibre, scattering, transmissive, other), 20.29 and 81.29. Nothing again. NVIDIA's whitepaper gives
+  the key's order: the hit object's shader, then the hint, then where the hit is; with one hit group the
+  position already groups by material, and hint bits take resolution from it.
 - *Tried 2026-10-29, not kept:* the DLSS guides written to their images at the first hit instead of
   carried through every trace (about 11 dwords: specular albedo, NR mask, the clear-glass position,
   the previous position for motion). Moving trace 27.2/27.4 ms against 27.2/27.5, the still the
