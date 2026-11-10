@@ -29,7 +29,7 @@
   // a piece draped as cloth keeps a shape; strands have Volume instead
   const shaped = $derived(now.draped.filter((p) => !p.item.cloth?.strands))
   const tight = $derived(entry.pieces.filter((p) => p.item.collision))
-  // made for another generation, where the common layer can fit it: there is a choice of fit
+  // made for another generation, where the common fit does something for it: there is a choice of fit
   const fits = $derived(entry.pieces.filter((p) => p.item.fit?.able))
   const many = $derived(entry.pieces.length > 1)
   const named = (label: string, p: WornPiece) => (many ? `${label} · ${p.item.label ?? p.id}` : label)
@@ -93,7 +93,7 @@
       <Switch
         label={named('Common fit', p)}
         tag="Experimental"
-        title="How a garment made for another Genesis takes this figure's shape. On: cloth near the skin keeps the height it had over the body it was made on. Off: the old fit. The item is put on again, which takes a moment."
+        title="How a garment made for another figure takes this one's shape and bends with it. On: cloth near the skin keeps the height it had over the body it was made on, and bends as the skin under it does. A Skyrim outfit keeps its fit and takes the bending. Off: the old fit. The item is put on again, which takes a moment."
         checked={!!p.item.fit?.common}
         onchange={(on) => native.cmd('wardrobe.fit', { prop: figure, item: p.id, fit: on ? 'common' : 'old' }).catch(fail)}
       />

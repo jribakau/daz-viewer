@@ -41,14 +41,15 @@ built (the code as it was read on 2026-11-08, then steps 0 to 3 with their numbe
 | 3b | Fitted maps, for bodies with no clone morph | Built. Gate met on CBBE and 3BA |
 | | Skyrim's direct fit: cloth sunk into the body | Built (renderer a672b7f, c3dffe0) |
 | **4** | **Garments as addresses** | **4a and 4b built 2026-11-10** (clothes and boot shafts between any two mapped Genesis types, behind the Fit switch), awaiting a look. Left: 4c to 4e, and what 4a's notes list |
-| 5 | Weights on our skeleton | After 4a |
+| **5** | **Weights on our skeleton** | **First part built 2026-11-10** (cloth on the skin takes the body's weights, Skyrim outfits too), awaiting a look. Left: chain transfers, loose cloth kept to one leg, footwear |
 | 6 | The layer by default | After 4 and 5 |
 | 7 | Converters: Skyrim's other bodies, hard pieces, TriAx, VaM | After 6 |
 | 8 | Growing the skeleton | One step each |
 
 The renderer exe was relinked on 2026-11-09 at 21:54 by another session's build, after c3dffe0: steps 0 to 3b and the
-direct-fit fix are in the app (the fix shows on Helga's dress on Genesis 9, at the waist, hips and crotch). Step 4's work
-(renderer 7639073 to 395477f; protocol 56) is not, until `pnpm renderer:build`: the app and the exe must change together.
+direct-fit fix are in the app (the fix shows on Helga's dress on Genesis 9, at the waist, hips and crotch). Another session's
+build on 2026-11-10 at 08:04 took in step 4's work (renderer 7639073 to 395477f; protocol 56). Step 5's first part
+(renderer b067d10) is not in the app until the next `pnpm renderer:build`.
 
 ## Context
 
@@ -459,6 +460,54 @@ weight.
 path goes wrong.
 
 ### 5. Weights on our skeleton. Hard. No wire change. Depends on 2a and 4a.
+
+*First part built 2026-11-10 (renderer b067d10), awaiting a look. Not in the app until `pnpm renderer:build`.*
+- *What's there* (`figure/garment/weights.*`): a mesh the common fit covers is skinned to the figure's bones as well as its
+  own. Each cage vertex takes the body's influences, and its dual quaternion share, at the place its binding names (4a's
+  handed-on place where there is one, the closest point elsewhere), by how near the skin it lies: all of them within 2 cm,
+  none beyond 5. For the rest it keeps the weights it was made with, on its own bones, which still follow the figure's
+  (step 1). The new skin is made at the end of `prepareWear`; the commit appends the body's bones, as they are bound
+  then, to the mesh.*
+- *Skyrim outfits take it too,* where the direct fit lands them, so the Fit switch is offered for them: on, the fit is the
+  same and the cloth on the skin bends as the skin does. Their own rig has three spine joints to Genesis 9's four, and no
+  counterpart for its neck and twist joints.*
+- *Not footwear (a foot's rigid sole would bend with the toes), nor strand hair.*
+- *Measured with fv_parity's `clearance` step, which now takes `"poses"`: under each pose, the cages as they are drawn
+  (morphs and skin, no collision pass), the change in clearance from the rest pose for the vertices within 3 cm of the
+  skin there (median with 5th and 95th percentiles, cm), and how many lie over 3 mm under the skin. On the plain Genesis
+  9, under 3D Sugar's Long Strides, Running and Hand On The Head:*
+
+  | Garment | Old: change, worst pose | Old: under the skin | Common: change, worst pose | Common: under the skin |
+  |---|---|---|---|---|
+  | Kya Top (G8) | -0.01 [-0.56, 0.30] | 284, 298, 234 | -0.01 [-0.08, 0.01] | 0, 0, 0 |
+  | Ruched Occasion Dress II (G8) | 0.00 [-0.42, 0.31] | 122, 86, 172 | -0.00 [-0.03, 0.01] | 44, 43, 85 |
+  | Dark Storm Pants (G3) | 0.00 [-0.19, 0.21] | 27, 155, 67 | -0.00 [-0.03, 0.00] | 17, 92, 26 |
+  | Basic Wear Tank Top (G8) | 0.01 [-0.15, 0.10] | 0, 78, 1 | -0.00 [-0.02, 0.01] | 2, 85, 0 |
+  | Creekside Shirt (G8) | -0.00 [-0.73, 0.16] | 164, 116, 105 | -0.00 [-0.59, 0.00] | 127, 95, 70 |
+  | Helga's dress (Skyrim) | -0.05 [-2.61, 0.52] | 434, 956, 933 | -0.00 [-1.89, 0.01] | 70, 425, 73 |
+  | Helga's choker (Skyrim) | 0.14 [-1.85, 0.78] | 79, 156, 138 | -0.00 [-0.02, 0.00] | 0, 0, 0 |
+
+  *The old path's counts include what it left under the skin at rest (Kya Top 213, Creekside 33, Ruched 35); the common
+  fit leaves none.*
+- *What is left under the skin is where the body folds on itself: the hip crease in a run (the tank top's hem, the pants,
+  Helga's dress), the armpit. Cloth there follows its own skin exactly, and the skin on the other side of the fold passes
+  through it; with no collision pass in the measure, that counts as under. The app's collider meets it. The loose
+  Creekside Shirt gains least: most of its cloth hangs off the body and keeps its own weights.*
+- *Costs 2 to 4 ms a wear.*
+- *Not built of rule 6:*
+  - *a chain's weights transferred where the figure has a joint the garment's rig doesn't. Cloth off the skin still poses
+    by its own bones through step 1's followers;*
+  - *a loose vertex kept to one side's limb and the common parent (Kaylee Dress's cloth between the legs);*
+  - *the followers themselves stay: a garment's own bones carry its loose cloth;*
+  - *footwear, and a boot's shaft by the foot's weight.*
+- *The plan's gate (the largest gap from step 1's path within 3 mm, except where the old path was wrong) is not what was
+  measured: the old path is wrong in most of the band, so the measure is against the posed skin instead.*
+- *Tests `GarmentWeights.*`: cloth on the skin takes the skin's weights there, the body's bones after the garment's own;
+  cloth held in part takes a share of each; a corner with no weights is left out; the dual quaternion share goes over;
+  hold falls with the distance off the body.*
+- *Look at: a Genesis 9 figure in a Genesis 8 top, and in Helga's dress, Common fit on and off, under a deep kneel, a
+  stride and arms overhead: the cloth at the shoulders, elbows, hips and knees should bend with the skin under it, and
+  skin shouldn't break through where the old path let it.*
 
 Lays down rule 6. Layer garments skin straight to the figure's bones, with the target's dual-quaternion share inside the band.
 They no longer use followers: `rebind()` already covers centre moves (`pose_rig.cpp:786-793`). Step 1's world-delta following
