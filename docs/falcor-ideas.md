@@ -106,7 +106,7 @@ Cheap, low risk, clear payoff. By theme, best first.
 - **Display views for material, instance, mesh density and back-facing normals** (Easy, *done 2026-11-08*, Display's second row): Material, instance, mesh-density, back-facing-normal and shading-path views, added as cases in the existing visualize switch and reached from the Display menu.
 - **A map of where each pixel of a still stopped** (Easy): Keep each still pixel's sample count in the sign of the convergence image and show it as a map, so the adaptive stop's settings are set on evidence.
 - **Pixel readout: what is at this pixel, and how bright** (Moderate): A readout of a pixel's evaluated material and its radiance in cd/m²: first a texel readback beside the existing pick, then a one-thread flag mode next to the camera-medium probe. *Done 2026-11-07.*
-- **Driver ray-tracing validation behind FV_RTV** (Easy): Turn on VK_NV_ray_tracing_validation under an FV_RTV switch, so misuse of acceleration structures is logged and kept in the crash trail before the device is lost.
+- **Driver ray-tracing validation behind FV_RTV** (Easy, *done 2026-11-10*): Turn on VK_NV_ray_tracing_validation under an FV_RTV switch, so misuse of acceleration structures is logged and kept in the crash trail before the device is lost.
 - **Count and locate the samples the NaN guard throws away** (Easy): Count and locate the non-finite samples the guard sets to zero, and check the DLSS guide writes that have no guard, through one shared debug buffer.
 - **Per-pixel GPU time from the shader clock** (Easy, *done 2026-11-08*, Display › Time): A heat map of each pixel's thread time from VK_KHR_shader_clock, in its own debug variant, that shows in one run where a frame's cost lands.
 - **Per-pixel path statistics: where a frame's rays and steps go** (Easy): Counts of rays by kind, path vertices, fibre events and walk steps, per pixel and per frame, in a debug variant, so one counted frame replaces a run per toggle.
@@ -862,7 +862,9 @@ Point at a pixel and read its evaluated material (base colour after textures, ro
 - **Difficulty:** Moderate — step 1 is Easy; step 2 adds a flag mode and a result struct the layout test then guards.
 - **Check:** unit test of the command's JSON on `FakeHostRenderer`. A look for the user: inspect a surface in `materialTest.fvscene` against its values in the Surface panel.
 
-### Driver ray-tracing validation behind FV_RTV — Easy
+### Driver ray-tracing validation behind FV_RTV — Easy — done 2026-11-10
+
+*Done 2026-11-10* (renderer 29f5a55). `FV_RTV=1` turns it on; messages go to the log and the crash trail. A clean figure with hair, posed, gives none; a bone scaled to 1e38 gives `INVALID_VERTEX_COORDINATE` and `EXCESSIVE_DEGENERATE_PRIMITIVES`. The driver's messages name no object of ours, only a primitive count. Not yet run on the user's scenes. Details in improvements.md, Done.
 
 A diagnostic switch that has NVIDIA's driver check acceleration-structure builds, refits and traces, and log bad use before the device is lost.
 
