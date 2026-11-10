@@ -49,7 +49,7 @@ built (the code as it was read on 2026-11-08, then steps 0 to 3 with their numbe
 The renderer exe was relinked on 2026-11-09 at 21:54 by another session's build, after c3dffe0: steps 0 to 3b and the
 direct-fit fix are in the app (the fix shows on Helga's dress on Genesis 9, at the waist, hips and crotch). Another session's
 build on 2026-11-10 at 08:04 took in step 4's work (renderer 7639073 to 395477f; protocol 56). Step 5 and the hard pieces
-(renderer b067d10 to a03cb95), 0g2 and the Skyrim items (517aaff, 1a6ea24, 5f801a2) are not in the app until the next
+(renderer b067d10 to a03cb95), 0g2 and the Skyrim items (517aaff, 1a6ea24, 5f801a2, 56ec95d) are not in the app until the next
 `pnpm renderer:build`.
 
 ## Context
@@ -584,6 +584,14 @@ a file with no simulation settings; nothing changes for an item left conforming.
 - *Pin map (`clothPins`, for `WornItem::pinBySkin`, a Skyrim outfit):* a vertex within 1 cm of the skin where it is bound
   is held, free from 2 cm (the live view's rule, `physics/cloth/proxy.hpp`), worked out when the switch goes on. The
   item's strength slider loosens what is eased, not what is held.
+- *Trim is sewn on (renderer 56ec95d, `garment::stitchPieces`; it replaces the two points after this one, kept for the
+  record).* A piece up to 8 cm within 3 cm of its mesh's own cloth is tied, each vertex, to the three corners of the
+  nearest face of that cloth: a polygon of two in the cloth's settings, which the solver's model makes one stretch row
+  (`ClothModel.aPolygonOfTwoIsAStitch`), and whose ends count as neighbours, so the trim doesn't collide with the cloth
+  it lies on. It is as free as the cloth it is sewn to; over held cloth it is held, unsewn. A plate, and a piece with no
+  cloth of its own mesh in reach, stays held to the bones. Helga's dress: 101 of 117 pieces sewn by 24,948 stitches, 16
+  held; 5,475 vertices held, 2,733 eased, 10,678 cloth. *Not checked:* a light copy of the cloth (the copy is made of
+  faces only, so stitches don't reach it), and the drape itself.
 - *Hard pieces are held* (`garment::hardPieces`): a buckle or a strip of trim is joined to nothing, so as cloth it would
   fall from the cloth it sits on. Helga's dress: 13,791 of 18,886 vertices held, 1,239 eased, 3,856 cloth (without the
   pieces held, 10,992 would be cloth, most of them trim).
@@ -598,6 +606,12 @@ a file with no simulation settings; nothing changes for an item left conforming.
 - **Skyrim:**
   - 0g2's skin space and weights: done in 0 (renderer 517aaff);
   - the body type detected (CBBE, 3BA's `L Breast01-03`, UNP/BHUNP, vanilla);
+  - **a mod's packed archives.** *Built 2026-11-10 (app, `src-tauri/src/bsa.rs`): the installer unpacks the meshes and
+    textures of the `.bsa` files in a mod's Data folder beside its loose files, which win, as in the game. The reader takes
+    version 105 (LZ4 frames, unpacked by its own bounds-checked code) and 104 (zlib), checks every count and offset against
+    the file and caps a file's size; a name can't lead out of the mod's folder. Checked on the installed game's own
+    archives: of every tenth file, 1,884 meshes of `Skyrim - Meshes0.bsa` unpack as NIF files and 590 textures of
+    `Skyrim - Textures0.bsa` as DDS. Version 104 stands on a made-up archive alone. No mod that ships one was installed.*
   - **the game's own bodies and outfits,** read from its archives (.bsa). A vanilla outfit's whole body is then at hand with no
     mod installed, so vanilla outfits go through a map. *Moderate:* the archive format is documented, and nothing in it is run;
   - **UNP's gate,** when a UNP body is at hand (none was for 3b);
