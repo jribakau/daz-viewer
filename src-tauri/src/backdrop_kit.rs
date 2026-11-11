@@ -9,6 +9,9 @@
 //!   as a file of its own and is merged into the base colour, and the material made alpha-tested.
 //! - A tree's file holds every variant, the heaviest of millions of triangles. Only the variants
 //!   light enough for a backdrop are kept, and only their bytes of the buffer are fetched.
+//! - The leaves are matte cards that pass no light on, and the grass's map is olive. A real leaf
+//!   passes on about as much as it reflects, which is half of why a meadow is as bright as it is:
+//!   the leaf materials get that, and a colour (`Leaf`).
 //!
 //! `kit.json` is written last, so a folder with one is whole.
 
@@ -24,7 +27,7 @@ use std::time::{Duration, Instant};
 
 /// What the kit holds: raised when the lists below change, so an older kit is downloaded again
 /// (what it already has is kept: only the files that are new are fetched).
-const RECIPE: u64 = 2;
+const RECIPE: u64 = 3;
 /// The renderer's kit.json version.
 const VERSION: u64 = 1;
 
@@ -40,30 +43,52 @@ struct Plant {
     asset: &'static str,
     /// Triangles: a variant of the file with more is left out (0: all are kept).
     heaviest: u64,
+    /// What its leaves (its alpha-tested materials) are made, when anything.
+    leaf: Option<Leaf>,
 }
+
+/// A plant's leaves: what they reflect, as a multiple of their colour map (linear), and whether
+/// they pass as much on to the far side.
+///
+/// Measured against an 18% grey ball in the same sun (linear stills, 2026-11-11): the meadow's
+/// grass as Poly Haven has it reflected 3.4%, 2.4 stops under the ball, with as much red as green,
+/// where a real meadow is about a stop under. Its map is a real leaf's brightness (9%), so the
+/// colour alone could not make that up without blades lighter than any leaf: 2.8 times it gave
+/// 6.3%. With these it is 7.4% seen steeply and 8.6% along the ground, at the same cost a frame.
+/// The firs were where real conifers are (under 5%) and only lose some red.
+#[derive(Clone, Copy)]
+struct Leaf {
+    colour: [f64; 3],
+    through: bool,
+}
+
+const GRASS: Option<Leaf> = Some(Leaf { colour: [1.35, 2.0, 2.1], through: true });
+const FERN: Option<Leaf> = Some(Leaf { colour: [1.2, 1.5, 1.7], through: true });
+const BUSH: Option<Leaf> = Some(Leaf { colour: [0.8, 1.3, 1.0], through: true });
+const NEEDLES: Option<Leaf> = Some(Leaf { colour: [0.8, 1.12, 1.0], through: false });
 
 /// 1K maps: a model's textures are held uncompressed, and a backdrop is seen from metres away.
 const PLANT_MAPS: &str = "1k";
 const PLANTS: &[Plant] = &[
-    Plant { role: "grass", asset: "grass_medium_01", heaviest: 0 },
-    Plant { role: "flower", asset: "dandelion_01", heaviest: 0 },
-    Plant { role: "flower", asset: "celandine_01", heaviest: 0 },
-    Plant { role: "sapling", asset: "fir_sapling", heaviest: 0 },
+    Plant { role: "grass", asset: "grass_medium_01", heaviest: 0, leaf: GRASS },
+    Plant { role: "flower", asset: "dandelion_01", heaviest: 0, leaf: None },
+    Plant { role: "flower", asset: "celandine_01", heaviest: 0, leaf: None },
+    Plant { role: "sapling", asset: "fir_sapling", heaviest: 0, leaf: NEEDLES },
     // three young firs of 6 to 9 m with their foliage to the ground, 0.4 to 0.7M triangles each: what
     // a meadow's edge is made of. The grown firs (fir_tree_01) are 2.3M and 4.2M, and the one light
     // variant of that file is a bare pole, so they wait for a setting that says the memory is there.
-    Plant { role: "tree", asset: "fir_sapling_medium", heaviest: 1_000_000 },
+    Plant { role: "tree", asset: "fir_sapling_medium", heaviest: 1_000_000, leaf: NEEDLES },
     // a forest's floor, and a meadow's bushes and rocks: light models all, some thousands of
     // triangles a variant
-    Plant { role: "fern", asset: "fern_02", heaviest: 0 },
-    Plant { role: "shrub", asset: "shrub_02", heaviest: 0 },
-    Plant { role: "rock", asset: "rock_moss_set_01", heaviest: 0 },
-    Plant { role: "rock", asset: "rock_moss_set_02", heaviest: 0 },
-    Plant { role: "stump", asset: "tree_stump_01", heaviest: 0 },
-    Plant { role: "stump", asset: "tree_stump_02", heaviest: 0 },
+    Plant { role: "fern", asset: "fern_02", heaviest: 0, leaf: FERN },
+    Plant { role: "shrub", asset: "shrub_02", heaviest: 0, leaf: BUSH },
+    Plant { role: "rock", asset: "rock_moss_set_01", heaviest: 0, leaf: None },
+    Plant { role: "rock", asset: "rock_moss_set_02", heaviest: 0, leaf: None },
+    Plant { role: "stump", asset: "tree_stump_01", heaviest: 0, leaf: None },
+    Plant { role: "stump", asset: "tree_stump_02", heaviest: 0, leaf: None },
     // a fallen trunk, and dry branches: three of those to the one trunk
-    Plant { role: "log", asset: "dead_tree_trunk", heaviest: 0 },
-    Plant { role: "log", asset: "dry_branches_medium_01", heaviest: 0 },
+    Plant { role: "log", asset: "dead_tree_trunk", heaviest: 0, leaf: None },
+    Plant { role: "log", asset: "dry_branches_medium_01", heaviest: 0, leaf: None },
 ];
 
 struct Ground {
@@ -74,14 +99,14 @@ struct Ground {
     /// What the texture's colour is multiplied by (linear), and that in the ground's drier drifts.
     /// Poly Haven's grass grounds are soil with some grass on it, brown from afar; these bring the
     /// ground beyond the planted grass to that grass's own colour as it renders (blades shade one
-    /// another, so standing grass is about half as bright as a flat ground of its colour).
+    /// another, so standing grass is darker than a flat ground of its colour), and follow `GRASS`.
     tint: [f64; 3],
     tint_dry: [f64; 3],
 }
 
 const GROUND_MAPS: &str = "2k";
 const GROUNDS: &[Ground] = &[
-    Ground { kind: "meadow", asset: "grass_ground", tile: 2.5, tint: [0.33, 0.55, 0.25], tint_dry: [0.46, 0.52, 0.27] },
+    Ground { kind: "meadow", asset: "grass_ground", tile: 2.5, tint: [0.45, 0.94, 0.4], tint_dry: [0.62, 0.88, 0.43] },
     // fallen needles, much darker and less orange than photographed in the open sun (as rendered
     // there they read as sand, then as red earth); the second tint is moss, in drifts
     Ground { kind: "forest", asset: "forrest_ground_03", tile: 2.0, tint: [0.34, 0.37, 0.4], tint_dry: [0.24, 0.4, 0.22] },
@@ -327,6 +352,39 @@ fn mask(gltf: &mut Value, image: usize, uri: &str) {
     }
 }
 
+/// Makes the alpha-tested materials leaves: their colour multiplied, and with `through` as much
+/// light passed on as reflected (KHR_materials_diffuse_transmission at a half, both halves twice
+/// the colour, the passed light the colour map's too).
+fn leaves(gltf: &mut Value, leaf: Leaf) {
+    let gain = if leaf.through { 2.0 } else { 1.0 };
+    let mut any = false;
+    for material in list_mut(gltf, "materials") {
+        if material["alphaMode"] != "MASK" {
+            continue;
+        }
+        let was: Vec<f64> = material["pbrMetallicRoughness"]["baseColorFactor"].as_array().map(|f| f.iter().filter_map(Value::as_f64).collect()).unwrap_or_default();
+        let at = |i: usize| was.get(i).copied().unwrap_or(1.0);
+        let colour: Vec<f64> = (0..3).map(|i| at(i) * leaf.colour[i] * gain).collect();
+        material["pbrMetallicRoughness"]["baseColorFactor"] = json!([colour[0], colour[1], colour[2], at(3)]);
+        if leaf.through {
+            let mut passed = json!({ "diffuseTransmissionFactor": 0.5, "diffuseTransmissionColorFactor": colour });
+            if let Some(map) = material["pbrMetallicRoughness"].get("baseColorTexture").cloned() {
+                passed["diffuseTransmissionColorTexture"] = map;
+            }
+            material["extensions"]["KHR_materials_diffuse_transmission"] = passed;
+            any = true;
+        }
+    }
+    if any {
+        let name = json!("KHR_materials_diffuse_transmission");
+        match gltf.get_mut("extensionsUsed").and_then(Value::as_array_mut) {
+            Some(used) if !used.contains(&name) => used.push(name),
+            Some(_) => {}
+            None => gltf["extensionsUsed"] = json!([name]),
+        }
+    }
+}
+
 /// A path out of Poly Haven's file list, as one under the kit: no way up or out of it.
 fn safe_rel(rel: &str) -> Option<PathBuf> {
     let mut path = PathBuf::new();
@@ -444,6 +502,9 @@ fn plan_plant(agent: &ureq::Agent, dir: &Path, plant: &Plant, fetches: &mut Vec<
         let merged = rel.with_extension("rgba.png");
         mask(&mut gltf, image, &merged.to_string_lossy().replace('\\', "/"));
         masks.push((folder.join(&rel), alpha, folder.join(merged)));
+    }
+    if let Some(leaf) = plant.leaf {
+        leaves(&mut gltf, leaf);
     }
     Ok(Model { file: folder.join(name_of(&url)?), gltf, masks })
 }
@@ -676,6 +737,32 @@ mod tests {
         assert_eq!(gltf["materials"][0]["alphaMode"], "MASK");
         assert_eq!(gltf["materials"][0]["alphaCutoff"], 0.5);
         assert!(gltf["materials"][1].get("alphaMode").is_none());
+    }
+
+    #[test]
+    fn leaves_pass_light_on_and_take_their_colour() {
+        let mut gltf = three();
+        mask(&mut gltf, 0, "textures/plant_leaf_diff_1k.rgba.png");
+        let bark = gltf["materials"][1].clone();
+        leaves(&mut gltf, Leaf { colour: [1.5, 2.0, 0.5], through: true });
+        let leaf = &gltf["materials"][0];
+        // reflected and passed on alike: a half each of twice the colour
+        assert_eq!(leaf["pbrMetallicRoughness"]["baseColorFactor"], json!([3.0, 4.0, 1.0, 1.0]));
+        let passed = &leaf["extensions"]["KHR_materials_diffuse_transmission"];
+        assert_eq!(passed["diffuseTransmissionFactor"], 0.5);
+        assert_eq!(passed["diffuseTransmissionColorFactor"], json!([3.0, 4.0, 1.0]));
+        assert_eq!(passed["diffuseTransmissionColorTexture"], json!({ "index": 0 }));
+        assert_eq!(gltf["extensionsUsed"], json!(["KHR_materials_diffuse_transmission"]));
+        assert_eq!(gltf["materials"][1], bark, "what is not alpha-tested is no leaf");
+
+        // a colour alone: over the factor the file has, and no extension
+        let mut gltf = three();
+        gltf["materials"][0]["alphaMode"] = json!("MASK");
+        gltf["materials"][0]["pbrMetallicRoughness"]["baseColorFactor"] = json!([0.5, 0.5, 0.5, 0.8]);
+        leaves(&mut gltf, Leaf { colour: [0.8, 1.2, 1.0], through: false });
+        assert_eq!(gltf["materials"][0]["pbrMetallicRoughness"]["baseColorFactor"], json!([0.4, 0.6, 0.5, 0.8]));
+        assert!(gltf["materials"][0].get("extensions").is_none());
+        assert!(gltf.get("extensionsUsed").is_none());
     }
 
     #[test]

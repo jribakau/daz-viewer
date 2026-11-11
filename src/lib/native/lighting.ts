@@ -32,11 +32,11 @@ export interface LightingTopic {
   haze?: { enabled: boolean; visibility: number; glow: number; height?: number; patches?: number }
   ground: { mode: RasterOptions['ground']; height: 'auto' | number; color: string; roughness: number; darkness: number; fade: number; water: number; ripples: number; depth: number; waves: number }
   /**
-   * The backdrop (protocol 64; absent from an older renderer's topic). Read-only: `state`, whether it
+   * The backdrop (protocol 64; its `air`, 65; absent from an older renderer's topic). Read-only: `state`, whether it
    * stands (`missing`: the kit folder has no plants; `loading`: they are being read) and `plants`,
    * how many it placed.
    */
-  backdrop?: { kind: Backdrop; seed: number; size: number; density: number; relief: number; state?: BackdropState; plants?: number }
+  backdrop?: { kind: Backdrop; seed: number; size: number; density: number; relief: number; air?: number; state?: BackdropState; plants?: number }
   tonemap: {
     method: ToneMap
     exposure: number
@@ -177,7 +177,7 @@ export function lightingPatch(L: LightingState, R: RasterOptions, hdri: string |
     },
     haze: { enabled: L.hazeEnabled, visibility: L.hazeVisibility, glow: L.hazeGlow, height: L.hazeHeight, patches: L.hazePatches },
     ground: { mode: R.ground, water: R.groundWater, ripples: R.groundRipples, depth: R.groundDepth, waves: R.groundWaves },
-    backdrop: { kind: R.backdrop, seed: R.backdropSeed, size: R.backdropSize, density: R.backdropDensity, relief: R.backdropRelief },
+    backdrop: { kind: R.backdrop, seed: R.backdropSeed, size: R.backdropSize, density: R.backdropDensity, relief: R.backdropRelief, air: R.backdropAir },
     tonemap: {
       method: R.toneMap,
       exposure: sentExposure(L, R, aperture),
@@ -310,7 +310,7 @@ export function fromTopic(topic: unknown, now?: { lighting: LightingState; raste
       groundWaves: ground.waves,
       // a renderer from before protocol 64 has no backdrop: undefined leaves the panel's
       ...(backdrop
-        ? { backdrop: backdrop.kind, backdropSeed: backdrop.seed, backdropSize: backdrop.size, backdropDensity: backdrop.density, backdropRelief: backdrop.relief }
+        ? { backdrop: backdrop.kind, backdropSeed: backdrop.seed, backdropSize: backdrop.size, backdropDensity: backdrop.density, backdropRelief: backdrop.relief, ...(backdrop.air !== undefined ? { backdropAir: backdrop.air } : {}) }
         : {}),
       toneMap: tonemap.method,
       exposure: held || manual ? now!.raster.exposure : tonemap.exposure / sunExposure(metering),
@@ -367,6 +367,7 @@ export function savedLighting(L: LightingState, R: RasterOptions): SavedLighting
       backdropSize: R.backdropSize,
       backdropDensity: R.backdropDensity,
       backdropRelief: R.backdropRelief,
+      backdropAir: R.backdropAir,
       toneMap: R.toneMap,
       exposure: R.exposure,
       exposureMode: R.exposureMode,

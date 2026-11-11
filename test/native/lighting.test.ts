@@ -150,13 +150,13 @@ describe('native lighting mapping', () => {
   })
 
   it('sends a backdrop and reads it back', () => {
-    const p = lightingPatch(defaultLighting, { ...defaultRaster, backdrop: 'meadow', backdropSeed: 5, backdropSize: 80, backdropDensity: 1.5, backdropRelief: 0.5 }, null)
-    expect(p.backdrop).toEqual({ kind: 'meadow', seed: 5, size: 80, density: 1.5, relief: 0.5 })
+    const p = lightingPatch(defaultLighting, { ...defaultRaster, backdrop: 'meadow', backdropSeed: 5, backdropSize: 80, backdropDensity: 1.5, backdropRelief: 0.5, backdropAir: 9 }, null)
+    expect(p.backdrop).toEqual({ kind: 'meadow', seed: 5, size: 80, density: 1.5, relief: 0.5, air: 9 })
     // the renderer's own words about it, state and plants, are not the panel's to keep
     const topic = topicAfter(p)
     topic.backdrop = { ...topic.backdrop!, state: 'ready', plants: 86000 }
     const back = fromTopic(topic)!.raster
-    expect(back).toMatchObject({ backdrop: 'meadow', backdropSeed: 5, backdropSize: 80, backdropDensity: 1.5, backdropRelief: 0.5 })
+    expect(back).toMatchObject({ backdrop: 'meadow', backdropSeed: 5, backdropSize: 80, backdropDensity: 1.5, backdropRelief: 0.5, backdropAir: 9 })
     expect(back).not.toHaveProperty('state')
     // a renderer from before protocol 64 has none in its topic: the panel's stays
     const old = topicAfter(p)
@@ -283,6 +283,7 @@ describe('native lighting mapping', () => {
       backdropSize: 60,
       backdropDensity: 1,
       backdropRelief: 1,
+      backdropAir: 6,
       toneMap: 'agx',
       exposure: 1.3,
       exposureMode: 'simple',

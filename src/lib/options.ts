@@ -164,13 +164,16 @@ export interface RasterOptions {
    * firs round it, or a glade in a fir forest, planted by the renderer from the plants the app
    * downloads (native/backdrop.svelte.ts). Its own ground takes the floor's place. `backdropSeed`: which one, its hills and where each
    * plant stands; `backdropSize`: metres across the grass is planted; `backdropDensity`: how thickly,
-   * 1 as designed; `backdropRelief`: how much the ground rolls and rises to the horizon, 0 flat.
+   * 1 as designed; `backdropRelief`: how much the ground rolls and rises to the horizon, 0 flat;
+   * `backdropAir` (protocol 65): how many metres of air each metre of its land counts for under the
+   * sky, which is the haze of its distance, 1 none but the air's own.
    */
   backdrop: Backdrop
   backdropSeed: number
   backdropSize: number
   backdropDensity: number
   backdropRelief: number
+  backdropAir: number
   toneMap: ToneMap
   /** A multiplier: the simple exposure, or the physical camera's compensation in auto. */
   exposure: number
@@ -324,6 +327,7 @@ export const defaultRaster: RasterOptions = {
   backdropSize: 60,
   backdropDensity: 1,
   backdropRelief: 1,
+  backdropAir: 6,
   // hue-preserving: ACES's per-channel curve turns bright skin salmon as red clips first
   toneMap: 'neutral',
   exposure: 1,

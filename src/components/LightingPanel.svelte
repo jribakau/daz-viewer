@@ -468,6 +468,18 @@
       />
       <Slider label="Density" title="How thickly it is planted: 1 as designed" value={app.raster.backdropDensity} min={0.25} max={2} step={0.05} unit="×" reset={R.backdropDensity} onchange={(v) => app.setRaster({ backdropDensity: v })} />
       <Slider label="Hills" title="How much the ground rolls, and how high it rises toward the horizon: 0 is flat. Where the figures stand it is always level" value={app.raster.backdropRelief} min={0} max={2} step={0.05} reset={R.backdropRelief} onchange={(v) => app.setRaster({ backdropRelief: v })} />
+      <Slider
+        label="Distance haze"
+        title="How much the air veils the land with distance, under the sky: the far woods and hills go pale and blue, and the clouds' shadows show in the air. Each metre of the land counts as this many metres of air; 1 is the air as it is, through which a wood a few hundred metres off is as sharp and dark as a near one"
+        value={app.raster.backdropAir}
+        min={1}
+        max={20}
+        step={0.5}
+        digits={1}
+        unit="×"
+        reset={R.backdropAir}
+        oninput={(v) => app.setRaster({ backdropAir: v })}
+      />
       <div class="field">
         <span>Arrangement</span>
         <button class="ghost shuffle" title="Other hills, and other places for every plant" onclick={() => app.setRaster({ backdropSeed: app.raster.backdropSeed + 1 })}>Shuffle</button>
