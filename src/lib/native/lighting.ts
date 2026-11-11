@@ -63,6 +63,8 @@ export interface LightingTopic {
     /** Protocol 43: the Shaped curve's handles (absent from an older renderer's topic). */
     toe?: number
     shoulder?: number
+    /** Protocol 63: how fast Neutral's and Shaped's compressed colours go white (absent from an older renderer's topic). */
+    highlightsToWhite?: number
   }
 }
 
@@ -185,6 +187,7 @@ export function lightingPatch(L: LightingState, R: RasterOptions, hdri: string |
       localHighlights: R.localHighlights,
       toe: R.toe,
       shoulder: R.shoulder,
+      highlightsToWhite: R.highlightsToWhite,
     },
   }
 }
@@ -196,6 +199,31 @@ export function lightingPatch(L: LightingState, R: RasterOptions, hdri: string |
  */
 export function followsClouds(L: Pick<LightingState, 'envSource' | 'exposureFollowsSun'>, R: Pick<RasterOptions, 'exposureMode'>): boolean {
   return L.envSource === 'sky' && (R.exposureMode === 'auto' || (R.exposureMode === 'simple' && L.exposureFollowsSun))
+}
+
+/** The White balance slider's range, kelvin: a candle's or a sodium lamp's light to a blue sky's shade. */
+export const WHITE_BALANCE_MIN = 2000
+export const WHITE_BALANCE_MAX = 10000
+export const TINT_MAX = 0.03
+
+/** The renderer's `render.whiteBalance` (protocol 63): the white balance that makes the frame's light grey. */
+export interface WhiteBalanceReading {
+  found: boolean
+  temperature?: number
+  tint?: number
+  /** The light was past the renderer's range: the nearest edge. */
+  clamped?: boolean
+}
+
+/**
+ * White balance › Auto: the panel's white balance and tint for the renderer's reading, within the
+ * sliders' ranges, and whether that range cut it short; null when the frame had nothing to read.
+ */
+export function autoWhiteBalance(r: WhiteBalanceReading): { patch: Pick<RasterOptions, 'whiteBalance' | 'tint'>; clamped: boolean } | null {
+  if (!r.found || typeof r.temperature !== 'number' || typeof r.tint !== 'number' || !Number.isFinite(r.temperature) || !Number.isFinite(r.tint)) return null
+  const whiteBalance = Math.min(WHITE_BALANCE_MAX, Math.max(WHITE_BALANCE_MIN, r.temperature))
+  const tint = Math.min(TINT_MAX, Math.max(-TINT_MAX, r.tint))
+  return { patch: { whiteBalance, tint }, clamped: !!r.clamped || whiteBalance !== r.temperature || tint !== r.tint }
 }
 
 /** The light the renderer says the clouds leave the figure, from its lighting topic (1 clear, or from a renderer before protocol 35). */
@@ -290,6 +318,8 @@ export function fromTopic(topic: unknown, now?: { lighting: LightingState; raste
       ...(tonemap.localShadows !== undefined ? { localShadows: tonemap.localShadows, localHighlights: tonemap.localHighlights ?? 0 } : {}),
       // nor, before 43, the Shaped curve's handles
       ...(tonemap.toe !== undefined ? { toe: tonemap.toe, shoulder: tonemap.shoulder ?? 0.5 } : {}),
+      // nor, before 63, highlights to white
+      ...(tonemap.highlightsToWhite !== undefined ? { highlightsToWhite: tonemap.highlightsToWhite } : {}),
     },
     hdri: env.source === 'hdr' ? env.path : env.source === 'studio' ? null : undefined,
     loading: !!env.loading,
@@ -337,6 +367,7 @@ export function savedLighting(L: LightingState, R: RasterOptions): SavedLighting
       localHighlights: R.localHighlights,
       toe: R.toe,
       shoulder: R.shoulder,
+      highlightsToWhite: R.highlightsToWhite,
     },
   }
 }

@@ -2,7 +2,7 @@
 // the panel sends comes back as the same values, so a topic update leaves an unchanged panel alone.
 
 import { describe, expect, it } from 'vitest'
-import { HAZE_EVEN_TRACK, HAZE_FARTHEST, HAZE_HIGHEST, HAZE_LOWEST, HAZE_NEAREST, SOFTNESS_MAX, heightText, heightTrack, trackHeight, cameraReading, cloudLightOf, followsClouds, fromTopic, hdrSunAngles, lightingPatch, savedLighting, sizeTrack, sunWidth, trackSoftness, visibilityText, widthSoftness, type LightingTopic } from '../../src/lib/native/lighting'
+import { TINT_MAX, WHITE_BALANCE_MAX, WHITE_BALANCE_MIN, autoWhiteBalance, HAZE_EVEN_TRACK, HAZE_FARTHEST, HAZE_HIGHEST, HAZE_LOWEST, HAZE_NEAREST, SOFTNESS_MAX, heightText, heightTrack, trackHeight, cameraReading, cloudLightOf, followsClouds, fromTopic, hdrSunAngles, lightingPatch, savedLighting, sizeTrack, sunWidth, trackSoftness, visibilityText, widthSoftness, type LightingTopic } from '../../src/lib/native/lighting'
 import { defaultLighting, defaultRaster, lookOf, type LightingState, type RasterOptions } from '../../src/lib/options'
 import { skyShare, sunExposure } from '../../src/lib/sunPath'
 import { cameraExposure, shutterFor } from '../../src/lib/camera'
@@ -16,7 +16,7 @@ function topicAfter(patch: ReturnType<typeof lightingPatch>, extra: Partial<Ligh
     clouds: { coverage: 0, thickness: 1.45, seed: 0, type: 'cumulus', mid: 0, high: 0 },
     haze: { enabled: false, visibility: 100, glow: 0.7, height: 0, patches: 0 },
     ground: { mode: 'floor', height: 'auto', color: '#7c7c7c', roughness: 0.9, darkness: 0.6, fade: 3, water: 0, ripples: 0.25, depth: 0.5, waves: 0.4 },
-    tonemap: { method: 'aces', exposure: 1, contrast: 1, saturation: 1, vignette: 0, temperature: 6500, tint: 0, bloom: 0, star: 0, localShadows: 0, localHighlights: 0, toe: 0.5, shoulder: 0.5 },
+    tonemap: { method: 'aces', exposure: 1, contrast: 1, saturation: 1, vignette: 0, temperature: 6500, tint: 0, bloom: 0, star: 0, localShadows: 0, localHighlights: 0, toe: 0.5, shoulder: 0.5, highlightsToWhite: 0.5 },
   }
   return {
     env: { ...base.env, ...patch.env, ...extra } as LightingTopic['env'],
@@ -84,6 +84,8 @@ describe('native lighting mapping', () => {
       // the Shaped curve's handles at their middles (protocol 43)
       toe: 0.5,
       shoulder: 0.5,
+      // Khronos's own rate to white (protocol 63)
+      highlightsToWhite: 0.5,
     })
     // the panel's name for the image is the renderer's to report
     expect(p.env).not.toHaveProperty('name')
@@ -276,6 +278,7 @@ describe('native lighting mapping', () => {
       localHighlights: 0,
       toe: 0.5,
       shoulder: 0.5,
+      highlightsToWhite: 0.5,
     })
   })
 
@@ -307,6 +310,30 @@ describe('native lighting mapping', () => {
     delete older.tonemap.toe
     delete older.tonemap.shoulder
     expect(fromTopic(older)!.raster).not.toHaveProperty('toe')
+  })
+
+  it('sends highlights to white, and reads it back; an older renderer leaves the panel its own', () => {
+    const p = lightingPatch(defaultLighting, { ...defaultRaster, highlightsToWhite: 0.85 }, null)
+    expect(p.tonemap).toMatchObject({ highlightsToWhite: 0.85 })
+    expect(fromTopic(topicAfter(p))!.raster).toMatchObject({ highlightsToWhite: 0.85 })
+    const older = topicAfter(p)
+    delete older.tonemap.highlightsToWhite
+    expect(fromTopic(older)!.raster).not.toHaveProperty('highlightsToWhite')
+  })
+})
+
+describe("White balance › Auto", () => {
+  it("takes the renderer's reading within the sliders' ranges", () => {
+    expect(autoWhiteBalance({ found: true, temperature: 3100, tint: -0.004, clamped: false })).toEqual({ patch: { whiteBalance: 3100, tint: -0.004 }, clamped: false })
+    // past the slider's top, though in the renderer's range: its edge, and said so
+    expect(autoWhiteBalance({ found: true, temperature: 14000, tint: 0.035 })).toEqual({ patch: { whiteBalance: WHITE_BALANCE_MAX, tint: TINT_MAX }, clamped: true })
+    // the renderer's own edge
+    expect(autoWhiteBalance({ found: true, temperature: WHITE_BALANCE_MIN, tint: 0, clamped: true })?.clamped).toBe(true)
+  })
+
+  it('has nothing to set for a frame with no light to read', () => {
+    expect(autoWhiteBalance({ found: false })).toBeNull()
+    expect(autoWhiteBalance({ found: true, temperature: NaN, tint: 0 })).toBeNull()
   })
 })
 

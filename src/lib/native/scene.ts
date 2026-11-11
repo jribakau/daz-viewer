@@ -272,11 +272,11 @@ async function openScene(scene: SceneFile, times?: OpenTimes): Promise<string[]>
     app.lightingPreset = null
   }
   if (scene.raster) {
-    const { ground, groundWater, groundRipples, groundDepth, groundWaves, toneMap, exposure, exposureMode, shutter, iso, whiteBalance, tint, contrast, saturation, vignette, look, lookStrength, bloom, star, localShadows, localHighlights, toe, shoulder } = scene.raster
+    const { ground, groundWater, groundRipples, groundDepth, groundWaves, toneMap, exposure, exposureMode, shutter, iso, whiteBalance, tint, contrast, saturation, vignette, look, lookStrength, bloom, star, localShadows, localHighlights, toe, shoulder, highlightsToWhite } = scene.raster
     // a file from before the camera's settings looks as it did: simple exposure, neutral colour; one
     // from before water on the ground, dry; and one from before looks, none
-    const before = { exposureMode: 'simple' as const, whiteBalance: 6500, tint: 0, contrast: 1, saturation: 1, vignette: 0, groundWater: 0, groundRipples: defaultRaster.groundRipples, groundDepth: defaultRaster.groundDepth, groundWaves: defaultRaster.groundWaves, look: null, lookStrength: 1, bloom: 0, star: 0, localShadows: 0, localHighlights: 0, toe: 0.5, shoulder: 0.5 }
-    const saved = { ground, groundWater, groundRipples, groundDepth, groundWaves, toneMap, exposure, exposureMode, shutter, iso, whiteBalance, tint, contrast, saturation, vignette, look: look === undefined ? undefined : readLook(look), lookStrength, bloom, star, localShadows, localHighlights, toe, shoulder }
+    const before = { exposureMode: 'simple' as const, whiteBalance: 6500, tint: 0, contrast: 1, saturation: 1, vignette: 0, groundWater: 0, groundRipples: defaultRaster.groundRipples, groundDepth: defaultRaster.groundDepth, groundWaves: defaultRaster.groundWaves, look: null, lookStrength: 1, bloom: 0, star: 0, localShadows: 0, localHighlights: 0, toe: 0.5, shoulder: 0.5, highlightsToWhite: 0.5 }
+    const saved = { ground, groundWater, groundRipples, groundDepth, groundWaves, toneMap, exposure, exposureMode, shutter, iso, whiteBalance, tint, contrast, saturation, vignette, look: look === undefined ? undefined : readLook(look), lookStrength, bloom, star, localShadows, localHighlights, toe, shoulder, highlightsToWhite }
     app.setRaster({ ...before, ...Object.fromEntries(Object.entries(saved).filter(([, v]) => v !== undefined)) })
   }
   if (scene.view) {

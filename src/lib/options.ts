@@ -198,6 +198,12 @@ export interface RasterOptions {
    */
   toe: number
   shoulder: number
+  /**
+   * How fast a bright colour goes white as Khronos Neutral or Shaped compresses it (protocol 63), 0 to
+   * 1: 0 keeps a lamp's or a neon tube's colour to the top, 0.5 Khronos's own rate, 1 burns it out
+   * white as a sensor does. The other curves have their own.
+   */
+  highlightsToWhite: number
 }
 
 /**
@@ -317,6 +323,7 @@ export const defaultRaster: RasterOptions = {
   localHighlights: 0,
   toe: 0.5,
   shoulder: 0.5,
+  highlightsToWhite: 0.5,
 }
 
 export type DisplayMode = 'shaded' | 'clay' | 'wireframe' | 'normals' | 'exposure' | 'material' | 'object' | 'density' | 'facing' | 'time'

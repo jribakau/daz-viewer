@@ -11,7 +11,7 @@
   import Switch from './ui/Switch.svelte'
   import LookSection from './LookSection.svelte'
   import { defaultRaster as R, type ExposureMode } from '../lib/options'
-  import { cameraReading, cloudLightOf, followsClouds } from '../lib/native/lighting'
+  import { TINT_MAX, WHITE_BALANCE_MAX, WHITE_BALANCE_MIN, autoWhiteBalance, cameraReading, cloudLightOf, followsClouds, type WhiteBalanceReading } from '../lib/native/lighting'
   import { CD_PER_UNIT, ISOS, SHUTTERS, ev100, nearestStop, parseShutter, shutterFor, shutterLabel } from '../lib/camera'
   import { skyMeter } from '../lib/sunPath'
 
@@ -77,6 +77,25 @@
   const SPAN = 3
   const TICKS = Array.from({ length: SPAN * 6 + 1 }, (_, i) => i / 3 - SPAN)
   const at = (v: number) => `${((Math.max(-SPAN, Math.min(SPAN, v)) + SPAN) / (2 * SPAN)) * 100}%`
+
+  // White balance › Auto: the renderer reads the light off the next frame, and the sliders take what makes it grey
+  let readingLight = $state(false)
+  async function autoWhite() {
+    if (readingLight) return
+    readingLight = true
+    try {
+      const found = autoWhiteBalance(await native.cmd<WhiteBalanceReading>('render.whiteBalance'))
+      if (!found) app.notify('No light to read in this frame: nothing in it is lit.', 'warn', 6000)
+      else {
+        app.setRaster(found.patch)
+        if (found.clamped) app.notify(`The light is past the white balance's range; set to its nearest edge (${Math.round(found.patch.whiteBalance)} K).`, 'warn', 6000)
+      }
+    } catch (e) {
+      app.notify(`Could not read the frame's light: ${(e as Error).message ?? e}`, 'error', 8000)
+    } finally {
+      readingLight = false
+    }
+  }
 
   const neutral = $derived(
     app.raster.whiteBalance === R.whiteBalance && app.raster.tint === R.tint && app.raster.contrast === R.contrast && app.raster.saturation === R.saturation && app.raster.vignette === R.vignette,
@@ -187,6 +206,13 @@
 
 <Section title="Image" id="view.image">
   {#snippet actions()}
+    <button
+      class="ghost"
+      disabled={readingLight}
+      onclick={autoWhite}
+      title="Auto white balance: sets White balance and Tint so the light this frame is lit by comes out white, as a camera's auto white balance does. Grey-looking surfaces count; lamps, neon and strongly coloured surfaces barely do. A look's warmth stays on top"
+      >{readingLight ? 'Reading…' : 'Auto white'}</button
+    >
     {#if !neutral}
       <button class="ghost" onclick={() => app.setRaster({ whiteBalance: R.whiteBalance, tint: R.tint, contrast: R.contrast, saturation: R.saturation, vignette: R.vignette })} title="White balance, tint, contrast, saturation and vignette back to neutral; the tone curve and the look stay">Neutral</button>
     {/if}
@@ -214,12 +240,24 @@
       oninput={(v) => app.setRaster({ shoulder: v })}
     />
   {/if}
+  {#if app.raster.toneMap === 'neutral' || app.raster.toneMap === 'shaped'}
+    <Slider
+      label="Highlights to white"
+      title="How fast a bright colour goes white as the curve compresses it: 0 keeps a lamp's, a neon tube's or a lit red curtain's colour right to the top; 0.5 is Khronos Neutral's own; 1 burns bright lights out white with a coloured edge, as a camera's sensor does. Only what the curve compresses moves"
+      value={app.raster.highlightsToWhite}
+      min={0}
+      max={1}
+      step={0.05}
+      reset={R.highlightsToWhite}
+      oninput={(v) => app.setRaster({ highlightsToWhite: v })}
+    />
+  {/if}
   <Slider
     label="White balance"
-    title="The colour of light the camera takes for white: below the light's own the picture goes cooler, above it warmer. 6500 K leaves it as it is; about 4000 K takes some of a sunset's orange out, as a camera's auto white balance would"
+    title="The colour of light the camera takes for white: below the light's own the picture goes cooler, above it warmer. 6500 K leaves it as it is; about 4000 K takes some of a sunset's orange out, and about 2000 K a sodium street lamp's. Auto white (above) picks it, with the tint, from the frame"
     value={app.raster.whiteBalance}
-    min={2500}
-    max={10000}
+    min={WHITE_BALANCE_MIN}
+    max={WHITE_BALANCE_MAX}
     step={50}
     digits={0}
     unit=" K"
@@ -230,11 +268,11 @@
     label="Tint"
     title="Green (−) to magenta (+), across the white balance"
     value={app.raster.tint}
-    min={-0.03}
-    max={0.03}
+    min={-TINT_MAX}
+    max={TINT_MAX}
     step={0.0006}
-    format={(v) => `${v > 0 ? '+' : ''}${Math.round((v / 0.03) * 100)}`}
-    parse={(text) => (Number(text) / 100) * 0.03}
+    format={(v) => `${v > 0 ? '+' : ''}${Math.round((v / TINT_MAX) * 100)}`}
+    parse={(text) => (Number(text) / 100) * TINT_MAX}
     reset={R.tint}
     oninput={(v) => app.setRaster({ tint: v })}
   />
