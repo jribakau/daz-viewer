@@ -141,6 +141,9 @@ export type ToneMap = 'aces' | 'agx' | 'neutral' | 'filmic' | 'shaped'
  */
 export type ExposureMode = 'simple' | 'auto' | 'manual'
 
+/** The kinds of backdrop the renderer plants (fv_backdrop.hpp). */
+export type Backdrop = 'none' | 'meadow'
+
 /**
  * The ground, and how the camera takes the light. Named for the Real-time view it also set until
  * 2026-11-02 (its shadow map went with it): the settings file and scene files keep the `raster` key.
@@ -156,6 +159,18 @@ export interface RasterOptions {
   groundDepth: number
   /** The water's waves: 0 still to 1 gentle. */
   groundWaves: number
+  /**
+   * What stands around the scene out to the horizon (protocol 64): nothing, or a meadow with a line
+   * of firs, planted by the renderer from the plants the app downloads (native/backdrop.svelte.ts).
+   * Its own ground takes the floor's place. `backdropSeed`: which meadow, its hills and where each
+   * plant stands; `backdropSize`: metres across the grass is planted; `backdropDensity`: how thickly,
+   * 1 as designed; `backdropRelief`: how much the ground rolls and rises to the horizon, 0 flat.
+   */
+  backdrop: Backdrop
+  backdropSeed: number
+  backdropSize: number
+  backdropDensity: number
+  backdropRelief: number
   toneMap: ToneMap
   /** A multiplier: the simple exposure, or the physical camera's compensation in auto. */
   exposure: number
@@ -304,6 +319,11 @@ export const defaultRaster: RasterOptions = {
   // knee-deep on a figure
   groundDepth: 0.5,
   groundWaves: 0.4,
+  backdrop: 'none',
+  backdropSeed: 1,
+  backdropSize: 60,
+  backdropDensity: 1,
+  backdropRelief: 1,
   // hue-preserving: ACES's per-channel curve turns bright skin salmon as red clips first
   toneMap: 'neutral',
   exposure: 1,

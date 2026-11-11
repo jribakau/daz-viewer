@@ -24,7 +24,9 @@ walkdir = "2"
 jwalk = "0.9"
 flate2 = "1"
 # the renderer's loopback HTTP (src/native.rs): its readiness check and shutdown
-ureq = { version = "2.12", default-features = false }
+# and, over the system's TLS, the backdrop's plants from Poly Haven (src/backdrop_kit.rs)
+ureq = { version = "2.12", default-features = false, features = ["native-tls"] }
+native-tls = "0.2"
 intel_tex_2 = "0.5"
 zstd = "0.13"
 rayon = "1"

@@ -8,10 +8,12 @@
   import SunDial from './SunDial.svelte'
   import { openHdriDialog, loadHdri, useBuiltinEnvironment } from '../lib/actions'
   import { native } from '../lib/state/native.svelte'
+  import { cancelKit, checkKit, downloadKit, kit, progressText } from '../lib/native/backdrop.svelte'
   import {
     CLOUD_TYPE_THICKNESS,
     defaultLighting as D,
     defaultRaster as R,
+    type Backdrop,
     type CloudType,
     type EnvSource,
     type RasterOptions,
@@ -119,6 +121,17 @@
     { id: 'catcher', label: 'Shadows only', title: 'Only the shadows on the background, as a photo composite has them' },
     { id: 'off', label: 'None', title: 'Nothing under the figures' },
   ]
+  const BACKDROPS: { id: Backdrop; label: string; title: string }[] = [
+    { id: 'none', label: 'None', title: 'Nothing beyond the scene but the environment' },
+    { id: 'meadow', label: 'Meadow', title: "Grass and flowers round the scene, young firs beyond, and rolling ground out to hills at the horizon. Its own ground takes the floor's place" },
+  ]
+  // whether the plants are there is the app's to know: asked when a backdrop is first wanted
+  $effect(() => {
+    if (app.raster.backdrop !== 'none') void checkKit()
+  })
+  const planted = $derived(native.backdrop)
+  // the renderer found no plants in the folder though the app has them listed: they are fetched again
+  const needsKit = $derived(kit.checked && (!kit.ready || planted.state === 'missing'))
 </script>
 
 <Section title="Presets" id="light.presets">
@@ -422,6 +435,44 @@
     />
     <Slider label="Waves" title="A gentle swell, a few centimetres from trough to crest at most: 0 is still water" value={app.raster.groundWaves} reset={R.groundWaves} oninput={(v) => app.setRaster({ groundWaves: v })} />
     <Slider label="Ripples" title="A breeze on the water: 0 is still, a mirror" value={app.raster.groundRipples} reset={R.groundRipples} oninput={(v) => app.setRaster({ groundRipples: v })} />
+  {/if}
+  <div class="field">
+    <span>Backdrop</span>
+    <div class="seg wide" role="group" aria-label="Backdrop">
+      {#each BACKDROPS as b (b.id)}
+        <button class:on={app.raster.backdrop === b.id} aria-pressed={app.raster.backdrop === b.id} title={b.title} onclick={() => app.setRaster({ backdrop: b.id })}>{b.label}</button>
+      {/each}
+    </div>
+  </div>
+  {#if app.raster.backdrop !== 'none'}
+    {#if kit.downloading}
+      <p class="hint row"><span class="spinner"></span>Downloading the plants: {progressText(kit.done, kit.total, kit.step)} <button class="link" onclick={cancelKit}>Cancel</button></p>
+    {:else if needsKit}
+      <p class="hint">The plants are not part of the app: they are Poly Haven's (free, CC0), about 120 MB to download once.</p>
+      {#if kit.error}<p class="hint">The download stopped: {kit.error}. What it fetched is kept.</p>{/if}
+      <button class="ghost" onclick={downloadKit} title="Fetch the grass, flowers, firs and ground from polyhaven.com into the app's assets folder">Download the plants</button>
+    {:else}
+      {#if planted.state === 'loading'}<p class="hint row"><span class="spinner"></span>Planting…</p>{/if}
+      <Slider
+        label="Size"
+        title="How far across the grass is planted. The firs and the hills beyond stay where they are. Every metre costs its plants: memory, and a little of each frame"
+        value={app.raster.backdropSize}
+        min={20}
+        max={200}
+        step={5}
+        digits={0}
+        unit=" m"
+        reset={R.backdropSize}
+        onchange={(v) => app.setRaster({ backdropSize: v })}
+      />
+      <Slider label="Density" title="How thickly it is planted: 1 as designed" value={app.raster.backdropDensity} min={0.25} max={2} step={0.05} unit="×" reset={R.backdropDensity} onchange={(v) => app.setRaster({ backdropDensity: v })} />
+      <Slider label="Hills" title="How much the ground rolls, and how high it rises toward the horizon: 0 is flat. Where the figures stand it is always level" value={app.raster.backdropRelief} min={0} max={2} step={0.05} reset={R.backdropRelief} onchange={(v) => app.setRaster({ backdropRelief: v })} />
+      <div class="field">
+        <span>Arrangement</span>
+        <button class="ghost shuffle" title="Other hills, and other places for every plant" onclick={() => app.setRaster({ backdropSeed: app.raster.backdropSeed + 1 })}>Shuffle</button>
+      </div>
+      {#if planted.state === 'ready'}<p class="hint">{planted.plants.toLocaleString('en-US')} plants. The floor gives way to the meadow's own ground.</p>{/if}
+    {/if}
   {/if}
 </Section>
 

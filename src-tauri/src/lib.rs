@@ -1,3 +1,4 @@
+mod backdrop_kit;
 pub mod bsa;
 mod compress;
 mod dds;
@@ -405,6 +406,53 @@ async fn ensure_fabrics(app: AppHandle) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || fabrics::ensure(&asset_store(&app).library()).map(|_| ())).await.map_err(|e| e.to_string())?
 }
 
+// ------------------------------------------------------------ the backdrop's plants
+
+/// Where the backdrop's plants are kept (backdrop_kit.rs): beside the library, since they are a
+/// download and not derived from it.
+fn backdrop_kit_dir(app: &AppHandle) -> PathBuf {
+    assets_root(app).join("backdrop")
+}
+
+/// Held while the kit downloads, and how a download is stopped.
+#[derive(Default)]
+struct BackdropKitJob {
+    running: Mutex<()>,
+    cancel: std::sync::atomic::AtomicBool,
+}
+
+#[tauri::command]
+async fn backdrop_kit_status(app: AppHandle) -> backdrop_kit::Status {
+    backdrop_kit::status(&backdrop_kit_dir(&app))
+}
+
+/// Downloads the plants, saying how far it is to `on_progress`.
+#[tauri::command]
+async fn backdrop_kit_download(app: AppHandle, on_progress: Channel<backdrop_kit::Progress>) -> Result<backdrop_kit::Status, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let job = app.state::<BackdropKitJob>();
+        // a poisoned lock is a download that panicked: the next one may run
+        let _running = match job.running.try_lock() {
+            Ok(guard) => guard,
+            Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return Err("The plants are already downloading".to_string()),
+        };
+        job.cancel.store(false, std::sync::atomic::Ordering::Relaxed);
+        let dir = backdrop_kit_dir(&app);
+        backdrop_kit::download(&dir, &job.cancel, &mut |p| {
+            let _ = on_progress.send(p);
+        })?;
+        Ok(backdrop_kit::status(&dir))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn backdrop_kit_cancel(app: AppHandle) {
+    app.state::<BackdropKitJob>().cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
 #[derive(Serialize)]
 struct TextureCacheInfo {
     files: usize,
@@ -488,6 +536,7 @@ pub fn run() {
         .manage(Roots::default())
         .manage(InstallLock::default())
         .manage(InstallCancel::default())
+        .manage(BackdropKitJob::default())
         .manage(native::Native::default())
         .setup(|app| {
             // the cache lives with the library it's cooked from, so it grows on that drive, unless
@@ -558,6 +607,9 @@ pub fn run() {
             import_texture,
             images_info,
             ensure_fabrics,
+            backdrop_kit_status,
+            backdrop_kit_download,
+            backdrop_kit_cancel,
             renderer::shader_cache_info,
             renderer::shader_cache_clear,
             install_picker::pick_install_paths,

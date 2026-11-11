@@ -24,6 +24,7 @@ function topicAfter(patch: ReturnType<typeof lightingPatch>, extra: Partial<Ligh
     clouds: { ...base.clouds!, ...patch.clouds } as LightingTopic['clouds'],
     haze: { ...base.haze!, ...patch.haze } as LightingTopic['haze'],
     ground: { ...base.ground, ...patch.ground } as LightingTopic['ground'],
+    backdrop: { kind: 'none', seed: 1, size: 60, density: 1, relief: 1, ...patch.backdrop } as LightingTopic['backdrop'],
     tonemap: { ...base.tonemap, ...patch.tonemap } as LightingTopic['tonemap'],
   }
 }
@@ -148,6 +149,23 @@ describe('native lighting mapping', () => {
     expect(fromTopic(topicAfter(p))!.raster).toMatchObject({ ground: 'water', groundDepth: 1.2, groundWaves: 0.8 })
   })
 
+  it('sends a backdrop and reads it back', () => {
+    const p = lightingPatch(defaultLighting, { ...defaultRaster, backdrop: 'meadow', backdropSeed: 5, backdropSize: 80, backdropDensity: 1.5, backdropRelief: 0.5 }, null)
+    expect(p.backdrop).toEqual({ kind: 'meadow', seed: 5, size: 80, density: 1.5, relief: 0.5 })
+    // the renderer's own words about it, state and plants, are not the panel's to keep
+    const topic = topicAfter(p)
+    topic.backdrop = { ...topic.backdrop!, state: 'ready', plants: 86000 }
+    const back = fromTopic(topic)!.raster
+    expect(back).toMatchObject({ backdrop: 'meadow', backdropSeed: 5, backdropSize: 80, backdropDensity: 1.5, backdropRelief: 0.5 })
+    expect(back).not.toHaveProperty('state')
+    // a renderer from before protocol 64 has none in its topic: the panel's stays
+    const old = topicAfter(p)
+    delete old.backdrop
+    expect(fromTopic(old)!.raster.backdrop).toBeUndefined()
+    // none is sent as none, so a renderer that has one takes it down
+    expect(lightingPatch(defaultLighting, defaultRaster, null).backdrop).toMatchObject({ kind: 'none' })
+  })
+
   it("sends the sky's clouds and reads them back", () => {
     const p = lightingPatch({ ...defaultLighting, envSource: 'sky', cloudCoverage: 0.4, cloudThickness: 2.5, cloudSeed: 3, cloudType: 'stratus' }, defaultRaster, null)
     expect(p.clouds).toEqual({ coverage: 0.4, thickness: 2.5, seed: 3, type: 'stratus', mid: 0, high: 0 })
@@ -260,6 +278,11 @@ describe('native lighting mapping', () => {
       groundRipples: 0.25,
       groundDepth: 0.5,
       groundWaves: 0.4,
+      backdrop: 'none',
+      backdropSeed: 1,
+      backdropSize: 60,
+      backdropDensity: 1,
+      backdropRelief: 1,
       toneMap: 'agx',
       exposure: 1.3,
       exposureMode: 'simple',

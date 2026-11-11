@@ -12,8 +12,8 @@ import { invoke } from '@tauri-apps/api/core'
 import { SvelteMap } from 'svelte/reactivity'
 import { app } from './app.svelte'
 import { contentDirs } from '../actions'
-import { mountRoots } from '../ipc'
-import { fromTopic, lightingPatch } from '../native/lighting'
+import { backdropKitStatus, mountRoots } from '../ipc'
+import { fromTopic, lightingPatch, type BackdropState, type LightingTopic } from '../native/lighting'
 import { hasSurfaces, isBody, isDaz, propsOf, PROTOCOL, selectionOf, topicStream, type PropInfo, type TopicEvent } from '../native/props'
 import { readout } from '../native/pixelReadout.svelte'
 import { disturbsOpen, structuralCommand } from '../sequence'
@@ -308,6 +308,12 @@ class NativeClient {
     return this.props.some((p) => isDaz(p.kind) && Object.keys(this.propTopic<{ bones?: object }>('pose/', p.id)?.bones ?? {}).length > 0)
   }
 
+  /** The backdrop as the renderer has it: whether it stands, and how many plants it placed. */
+  get backdrop(): { state: BackdropState; plants: number } {
+    const b = (this.topics.get('lighting') as Partial<LightingTopic> | undefined)?.backdrop
+    return { state: b?.state ?? 'off', plants: b?.plants ?? 0 }
+  }
+
   /** An environment image is decoding in the renderer. */
   get envLoading(): boolean {
     const l = this.topics.get('lighting') as { env?: { loading?: boolean } } | undefined
@@ -403,13 +409,16 @@ class NativeClient {
    * what it has read of them is out of date (an install), which leaves the picture as it is, so an RTX
    * still keeps refining.
    */
-  async applySettings(changes: { contentChanged?: boolean } = {}) {
+  async applySettings(changes: { contentChanged?: boolean; backdropKitChanged?: boolean } = {}) {
     const dirs = await contentDirs()
     const rootId = dirs.length ? await mountRoots(dirs) : ''
+    // where the backdrop's plants are, or will be once they are downloaded (native/backdrop.svelte.ts)
+    const kit = (await backdropKitStatus().catch(() => null))?.dir
     await this.cmd(
       'settings.apply',
       {
         ...changes,
+        ...(kit ? { backdropKit: kit } : {}),
         libraryRoots: dirs,
         rootId,
         texServer: this.texServer ?? '',

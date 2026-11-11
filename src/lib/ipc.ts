@@ -481,6 +481,31 @@ export function installAssets(paths: string[], force: boolean, onLine: (line: st
 /** Stops the install that is running (its extraction is killed); it answers with what it got done. */
 export const cancelInstall = () => invoke<void>('assets_install_cancel')
 
+/** The backdrop's plants (backdrop_kit.rs): whether the kit folder holds them, and where it is. */
+export interface BackdropKitStatus {
+  ready: boolean
+  dir: string
+}
+
+/** A download's progress: bytes of the total (0 before it is known), and the file or step it is at. */
+export interface BackdropKitProgress {
+  done: number
+  total: number
+  step: string
+}
+
+export const backdropKitStatus = () => (inTauri ? invoke<BackdropKitStatus>('backdrop_kit_status') : Promise.resolve<BackdropKitStatus>({ ready: false, dir: '' }))
+
+/** Downloads the backdrop's plants from Poly Haven into the kit folder; answers its status when all are there. */
+export function downloadBackdropKit(onProgress: (p: BackdropKitProgress) => void) {
+  const channel = new Channel<BackdropKitProgress>()
+  channel.onmessage = onProgress
+  return invoke<BackdropKitStatus>('backdrop_kit_download', { onProgress: channel })
+}
+
+/** Stops that download: it fails with "Cancelled", and what it fetched stays for the next. */
+export const cancelBackdropKit = () => invoke<void>('backdrop_kit_cancel')
+
 /** Gzips the installed packages' plain geometry in place and, with `link`, makes duplicate files one. */
 export function compactAssets(link: boolean, onLine: (line: string) => void) {
   const onProgress = new Channel<string>()
