@@ -85,7 +85,7 @@ Cheap, low risk, clear payoff. By theme, best first.
 - **Pick lobes by what they carry** (Easy): Pick a lobe by the light it returns, not by its layer weight, so dark glossy surfaces (latex, leather, polished dark floors) stop sending 95% of their reflection samples to a near-black base.
 - **Sheen that takes from the base only what it reflects** (Easy): Charge the base only what the sheen reflects, from a baked albedo table, which closes M47: the Velvet look and the Clothes tab's sheen add a rim instead of greying or dimming the fabric.
 - **Bounded VNDF sampling on the spherical-cap sampler** (Easy): Bounded VNDF built on Falcor's spherical-cap sampler: fewer rough-reflection samples lost below the horizon along silhouettes; variance only, and already on the Unreal list. *Done 2026-11-07.*
-- **A BSDF viewer on the CPU: lobe slices and a furnace ball** (Easy): An fv_parity step that draws lobe slices and furnace balls from the CPU closure, so every material change gets a before-and-after picture without a render.
+- **A BSDF viewer on the CPU: lobe slices and a furnace ball** (Easy, done 2026-11-11): An fv_parity step that draws lobe slices and furnace balls from the CPU closure, so every material change gets a before-and-after picture without a render.
 
 **Path tracer core and glass**
 
@@ -483,7 +483,13 @@ Older 3Delight-era props and environments would shine as their authors set them,
 - **Difficulty:** Moderate — an offline optimizer and a reference to source; no shader change.
 - **Check:** the residual per entry, and a unit test pinning the table. Look: an UberSurface prop before and after, its highlight's size and strength.
 
-### A BSDF viewer on the CPU: lobe slices and a furnace ball — Easy
+### A BSDF viewer on the CPU: lobe slices and a furnace ball — Easy — done 2026-11-11
+
+Built as fv_parity's `slice` step and `pnpm library:slice` (`figure/tools/material_views`,
+`probeViews` in closure_probe): a lit ball, a furnace ball, the summed slice and a slice per lobe,
+each lobe through `bsdfEvaluateSumWeighted` with the others' weights 0 so they add to the sum. A
+glTF material draws in ~0.3 s, a library file's surfaces after its load. Measured skin draws as its
+interface only (the walk's medium isn't a lobe). Hair fibres aren't drawn.
 
 Each material change gets a picture in seconds, a lobe's shape and a ball under white light, with no app and no render: before-and-after PNGs for the user, and something an agent can look at too.
 

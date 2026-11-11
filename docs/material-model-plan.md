@@ -477,6 +477,11 @@ A migration that changes looks on purpose needs numbers that say what changed an
     hand-written files and one real `.hdr`.
   - `BsdfLobes.SamplesFollowTheReportedPdf`, `.ALayerOverAWhiteBaseAddsNoEnergy`,
     `.ALoneLobeIsReciprocal`.
+  - Added 2026-11-11: `pnpm library:slice -- <library file> [--surfaces A,B]` (or `--gltf <json>`)
+    draws each surface from the same probe in a second or two, no render: `sheet.png` in
+    `assets/.cache/slices/` with a ball under one light, a ball under a white furnace and the BRDF
+    slice (theta_h across, theta_d down, a fixed log scale), and below, each lobe's slice; `.pfm`
+    files beside them hold the values (`figure/tools/material_views`, fv_parity's `slice` step).
 - **What the oracles found, for M2 to read:**
   - **A bug, fixed:** sheen's V-cavity flip reused the `xi.z` that had just chosen the lobe, so at some
     views it always flipped (nvpro_core2 94c7566).
