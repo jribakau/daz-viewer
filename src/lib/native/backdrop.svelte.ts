@@ -11,6 +11,9 @@ export const kit = $state({
   checked: false,
   /** The folder holds an older build's plants: they only need bringing up to date. */
   stale: false,
+  /** It holds Mature woods' grown firs; `downloadingMature`, a download is fetching them. */
+  mature: false,
+  downloadingMature: false,
   downloading: false,
   /** Bytes of the download's total, 0 before Poly Haven has said what there is. */
   done: 0,
@@ -33,23 +36,29 @@ export async function checkKit() {
   const status = await backdropKitStatus().catch(() => null)
   kit.ready = status?.ready ?? false
   kit.stale = status?.stale ?? false
+  kit.mature = status?.mature ?? false
   kit.checked = true
 }
 
-/** Downloads the plants, then has the renderer read the folder again. */
-export async function downloadKit() {
-  if (kit.downloading) return
-  Object.assign(kit, { downloading: true, done: 0, total: 0, step: '', error: '' })
+/** Downloads the plants (with `mature`, Mature woods' grown firs too), then has the renderer read the
+ * folder again. Answers whether they are all there. */
+export async function downloadKit(mature = false): Promise<boolean> {
+  if (kit.downloading) return false
+  Object.assign(kit, { downloading: true, downloadingMature: mature, done: 0, total: 0, step: '', error: '' })
   try {
-    const status = await downloadBackdropKit((p) => Object.assign(kit, p))
+    const status = await downloadBackdropKit((p) => Object.assign(kit, p), mature)
     kit.ready = status.ready
     kit.stale = status.stale ?? false
+    kit.mature = status.mature ?? false
     await native.applySettings({ backdropKitChanged: true })
+    return kit.ready
   } catch (e) {
     const said = String((e as Error)?.message ?? e)
     if (said !== 'Cancelled') kit.error = said
+    return false
   } finally {
     kit.downloading = false
+    kit.downloadingMature = false
   }
 }
 

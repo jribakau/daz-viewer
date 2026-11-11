@@ -486,6 +486,8 @@ export interface BackdropKitStatus {
   ready: boolean
   /** The folder holds an older build's kit: a download brings it up to date, fetching only what it lacks. */
   stale?: boolean
+  /** It holds Mature woods' grown firs too. */
+  mature?: boolean
   dir: string
 }
 
@@ -498,11 +500,12 @@ export interface BackdropKitProgress {
 
 export const backdropKitStatus = () => (inTauri ? invoke<BackdropKitStatus>('backdrop_kit_status') : Promise.resolve<BackdropKitStatus>({ ready: false, dir: '' }))
 
-/** Downloads the backdrop's plants from Poly Haven into the kit folder; answers its status when all are there. */
-export function downloadBackdropKit(onProgress: (p: BackdropKitProgress) => void) {
+/** Downloads the backdrop's plants from Poly Haven into the kit folder, Mature woods' too with `mature`
+ * (or when the folder held them); answers its status when all are there. */
+export function downloadBackdropKit(onProgress: (p: BackdropKitProgress) => void, mature = false) {
   const channel = new Channel<BackdropKitProgress>()
   channel.onmessage = onProgress
-  return invoke<BackdropKitStatus>('backdrop_kit_download', { onProgress: channel })
+  return invoke<BackdropKitStatus>('backdrop_kit_download', { mature, onProgress: channel })
 }
 
 /** Stops that download: it fails with "Cancelled", and what it fetched stays for the next. */

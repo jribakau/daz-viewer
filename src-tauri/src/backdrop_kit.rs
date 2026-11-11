@@ -43,8 +43,12 @@ struct Plant {
     asset: &'static str,
     /// Triangles: a variant of the file with more is left out (0: all are kept).
     heaviest: u64,
+    /// And one with fewer (0: none is).
+    lightest: u64,
     /// What its leaves (its alpha-tested materials) are made, when anything.
     leaf: Option<Leaf>,
+    /// Fetched only for Mature woods (`download`'s `mature`): heavy, and of no use without it.
+    mature: bool,
 }
 
 /// A plant's leaves: what they reflect, as a multiple of their colour map (linear), and whether
@@ -70,25 +74,27 @@ const NEEDLES: Option<Leaf> = Some(Leaf { colour: [0.8, 1.12, 1.0], through: fal
 /// 1K maps: a model's textures are held uncompressed, and a backdrop is seen from metres away.
 const PLANT_MAPS: &str = "1k";
 const PLANTS: &[Plant] = &[
-    Plant { role: "grass", asset: "grass_medium_01", heaviest: 0, leaf: GRASS },
-    Plant { role: "flower", asset: "dandelion_01", heaviest: 0, leaf: None },
-    Plant { role: "flower", asset: "celandine_01", heaviest: 0, leaf: None },
-    Plant { role: "sapling", asset: "fir_sapling", heaviest: 0, leaf: NEEDLES },
+    Plant { role: "grass", asset: "grass_medium_01", heaviest: 0, lightest: 0, leaf: GRASS, mature: false },
+    Plant { role: "flower", asset: "dandelion_01", heaviest: 0, lightest: 0, leaf: None, mature: false },
+    Plant { role: "flower", asset: "celandine_01", heaviest: 0, lightest: 0, leaf: None, mature: false },
+    Plant { role: "sapling", asset: "fir_sapling", heaviest: 0, lightest: 0, leaf: NEEDLES, mature: false },
     // three young firs of 6 to 9 m with their foliage to the ground, 0.4 to 0.7M triangles each: what
-    // a meadow's edge is made of. The grown firs (fir_tree_01) are 2.3M and 4.2M, and the one light
-    // variant of that file is a bare pole, so they wait for a setting that says the memory is there.
-    Plant { role: "tree", asset: "fir_sapling_medium", heaviest: 1_000_000, leaf: NEEDLES },
+    // a meadow's edge is made of
+    Plant { role: "tree", asset: "fir_sapling_medium", heaviest: 1_000_000, lightest: 0, leaf: NEEDLES, mature: false },
+    // Mature woods' grown fir: fir_tree_01's 14 m tree of 2.3M triangles. Its 4.2M variant would
+    // double the memory for one more shape, and its light one is a bare pole.
+    Plant { role: "grown", asset: "fir_tree_01", heaviest: 3_000_000, lightest: 1_000_000, leaf: NEEDLES, mature: true },
     // a forest's floor, and a meadow's bushes and rocks: light models all, some thousands of
     // triangles a variant
-    Plant { role: "fern", asset: "fern_02", heaviest: 0, leaf: FERN },
-    Plant { role: "shrub", asset: "shrub_02", heaviest: 0, leaf: BUSH },
-    Plant { role: "rock", asset: "rock_moss_set_01", heaviest: 0, leaf: None },
-    Plant { role: "rock", asset: "rock_moss_set_02", heaviest: 0, leaf: None },
-    Plant { role: "stump", asset: "tree_stump_01", heaviest: 0, leaf: None },
-    Plant { role: "stump", asset: "tree_stump_02", heaviest: 0, leaf: None },
+    Plant { role: "fern", asset: "fern_02", heaviest: 0, lightest: 0, leaf: FERN, mature: false },
+    Plant { role: "shrub", asset: "shrub_02", heaviest: 0, lightest: 0, leaf: BUSH, mature: false },
+    Plant { role: "rock", asset: "rock_moss_set_01", heaviest: 0, lightest: 0, leaf: None, mature: false },
+    Plant { role: "rock", asset: "rock_moss_set_02", heaviest: 0, lightest: 0, leaf: None, mature: false },
+    Plant { role: "stump", asset: "tree_stump_01", heaviest: 0, lightest: 0, leaf: None, mature: false },
+    Plant { role: "stump", asset: "tree_stump_02", heaviest: 0, lightest: 0, leaf: None, mature: false },
     // a fallen trunk, and dry branches: three of those to the one trunk
-    Plant { role: "log", asset: "dead_tree_trunk", heaviest: 0, leaf: None },
-    Plant { role: "log", asset: "dry_branches_medium_01", heaviest: 0, leaf: None },
+    Plant { role: "log", asset: "dead_tree_trunk", heaviest: 0, lightest: 0, leaf: None, mature: false },
+    Plant { role: "log", asset: "dry_branches_medium_01", heaviest: 0, lightest: 0, leaf: None, mature: false },
 ];
 
 struct Ground {
@@ -128,6 +134,8 @@ pub struct Status {
     /// The folder holds a kit, of another recipe than this build's: a download brings it up to
     /// date, fetching only what it lacks.
     pub stale: bool,
+    /// It holds Mature woods' grown firs too.
+    pub mature: bool,
     pub dir: String,
 }
 
@@ -138,10 +146,19 @@ pub struct Progress {
     pub step: String,
 }
 
+fn read_kit(dir: &Path) -> Option<Value> {
+    serde_json::from_slice(&fs::read(dir.join("kit.json")).ok()?).ok()
+}
+
 /// The recipe of the kit in `dir`, when it holds one.
 fn recipe(dir: &Path) -> Option<u64> {
-    let kit: Value = serde_json::from_slice(&fs::read(dir.join("kit.json")).ok()?).ok()?;
-    kit["recipe"].as_u64()
+    read_kit(dir)?["recipe"].as_u64()
+}
+
+/// Whether the kit in `dir` lists Mature woods' plants.
+fn has_mature(dir: &Path) -> bool {
+    let mature: BTreeSet<&str> = PLANTS.iter().filter(|p| p.mature).map(|p| p.role).collect();
+    read_kit(dir).is_some_and(|kit| list(&kit, "plants").iter().any(|p| p["role"].as_str().is_some_and(|r| mature.contains(r))))
 }
 
 /// Whether `dir` holds the kit this build asks for.
@@ -151,7 +168,7 @@ pub fn ready(dir: &Path) -> bool {
 
 pub fn status(dir: &Path) -> Status {
     let has = recipe(dir);
-    Status { ready: has == Some(RECIPE), stale: has.is_some_and(|r| r != RECIPE), dir: dir.to_string_lossy().into_owned() }
+    Status { ready: has == Some(RECIPE), stale: has.is_some_and(|r| r != RECIPE), mature: has_mature(dir), dir: dir.to_string_lossy().into_owned() }
 }
 
 // ------------------------------------------------------------ glTF
@@ -220,14 +237,15 @@ fn remap(v: &mut Value, map: &[Option<usize>]) {
     }
 }
 
-/// Leaves out the meshes of more than `heaviest` triangles (never all of them: the lightest stays)
-/// with the nodes, accessors, views, materials, textures and images only they use, and answers the
-/// bytes of the file's one buffer that are still read, the views moved to start at them.
+/// Leaves out the meshes of more than `heaviest` triangles (0: no limit) or fewer than `lightest`
+/// (never all of them: with none between, the lightest stays) with the nodes, accessors, views,
+/// materials, textures and images only they use, and answers the bytes of the file's one buffer
+/// that are still read, the views moved to start at them.
 ///
 /// None when nothing is left out, or when the file is laid out in a way this doesn't follow (skins,
 /// sparse or compressed accessors, several buffers): the whole of it is fetched then.
-fn trim(gltf: &mut Value, heaviest: u64) -> Option<(u64, u64)> {
-    if heaviest == 0 || list(gltf, "buffers").len() != 1 || !list(gltf, "skins").is_empty() || !list(gltf, "animations").is_empty() {
+fn trim(gltf: &mut Value, heaviest: u64, lightest: u64) -> Option<(u64, u64)> {
+    if (heaviest == 0 && lightest == 0) || list(gltf, "buffers").len() != 1 || !list(gltf, "skins").is_empty() || !list(gltf, "animations").is_empty() {
         return None;
     }
     let compressed = list(gltf, "extensionsUsed").iter().any(|e| e.as_str().is_some_and(|e| e.contains("draco") || e.contains("meshopt")));
@@ -235,8 +253,12 @@ fn trim(gltf: &mut Value, heaviest: u64) -> Option<(u64, u64)> {
         return None;
     }
     let weights: Vec<u64> = list(gltf, "meshes").iter().map(|m| triangles(gltf, m)).collect();
-    let lightest = weights.iter().enumerate().min_by_key(|(_, w)| **w)?.0;
-    let meshes: BTreeSet<usize> = weights.iter().enumerate().filter(|(i, w)| **w <= heaviest || *i == lightest).map(|(i, _)| i).collect();
+    let least = weights.iter().enumerate().min_by_key(|(_, w)| **w)?.0;
+    let cap = if heaviest == 0 { u64::MAX } else { heaviest };
+    let mut meshes: BTreeSet<usize> = weights.iter().enumerate().filter(|(_, w)| **w <= cap && **w >= lightest).map(|(i, _)| i).collect();
+    if meshes.is_empty() {
+        meshes.insert(least);
+    }
     if meshes.len() == weights.len() {
         return None;
     }
@@ -491,7 +513,7 @@ fn plan_plant(agent: &ureq::Agent, dir: &Path, plant: &Plant, fetches: &mut Vec<
     let (url, _) = entry(listed, &format!("glTF of {}", plant.asset))?;
     let folder = dir.join(plant.asset);
     let mut gltf = read_json(agent, &url)?;
-    let range = trim(&mut gltf, plant.heaviest);
+    let range = trim(&mut gltf, plant.heaviest, plant.lightest);
 
     let buffers: BTreeSet<String> = list(&gltf, "buffers").iter().filter_map(|b| b["uri"].as_str().map(str::to_string)).collect();
     let images: Vec<Option<String>> = list(&gltf, "images").iter().map(|i| i["uri"].as_str().map(str::to_string)).collect();
@@ -575,8 +597,10 @@ fn rel_of(dir: &Path, path: &Path) -> String {
     path.strip_prefix(dir).unwrap_or(path).to_string_lossy().replace('\\', "/")
 }
 
-/// Fills `dir` with the kit. What a stopped download left is kept and not fetched again.
-pub fn download(dir: &Path, cancel: &AtomicBool, progress: &mut dyn FnMut(Progress)) -> Result<(), String> {
+/// Fills `dir` with the kit, Mature woods' plants too with `mature` or when it held them already.
+/// What a stopped download left is kept and not fetched again.
+pub fn download(dir: &Path, mature: bool, cancel: &AtomicBool, progress: &mut dyn FnMut(Progress)) -> Result<(), String> {
+    let mature = mature || has_mature(dir);
     let agent = agent()?;
     fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     // a kit of another recipe is not whole until this one is written; it stays listed as it was
@@ -585,7 +609,7 @@ pub fn download(dir: &Path, cancel: &AtomicBool, progress: &mut dyn FnMut(Progre
     progress(Progress { done: 0, total: 0, step: "Asking Poly Haven".into() });
     let mut fetches = Vec::new();
     let mut models = Vec::new();
-    for plant in PLANTS {
+    for plant in PLANTS.iter().filter(|p| mature || !p.mature) {
         if cancel.load(Ordering::Relaxed) {
             return Err("Cancelled".into());
         }
@@ -684,7 +708,7 @@ mod tests {
     fn a_heavy_variant_is_left_out_with_all_only_it_uses() {
         let mut gltf = three();
         // the second mesh (4 triangles) goes, with its material, two textures and two images
-        let span = trim(&mut gltf, 2).expect("something is left out");
+        let span = trim(&mut gltf, 2, 0).expect("something is left out");
         assert_eq!(gltf["meshes"].as_array().unwrap().len(), 2);
         assert_eq!(gltf["scenes"][0]["nodes"], json!([0, 1]));
         assert_eq!(gltf["nodes"][1]["name"], "c");
@@ -705,10 +729,46 @@ mod tests {
         let mut gltf = three();
         // 100, 4 and 2 triangles under a limit of 1: a file is never left with nothing
         gltf["accessors"][1]["count"] = json!(300);
-        let span = trim(&mut gltf, 1).expect("something is left out");
+        let span = trim(&mut gltf, 1, 0).expect("something is left out");
         assert_eq!(gltf["meshes"].as_array().unwrap().len(), 1);
         assert_eq!(gltf["nodes"], json!([{ "mesh": 0, "name": "c" }]));
         assert_eq!(span, (42 + 168, 42 + 168 + 84));
+    }
+
+    #[test]
+    fn a_variant_too_light_is_left_out_too() {
+        // 1, 4 and 2 triangles: between 2 and 4 the last two stay (a grown fir without its bare pole)
+        let mut gltf = three();
+        trim(&mut gltf, 4, 2).expect("something is left out");
+        assert_eq!(gltf["meshes"].as_array().unwrap().len(), 2);
+        assert_eq!(gltf["scenes"][0]["nodes"], json!([0, 1]));
+        assert_eq!(gltf["nodes"][0]["name"], "b");
+        // no limit above: only the floor
+        let mut gltf = three();
+        trim(&mut gltf, 0, 3).expect("something is left out");
+        assert_eq!(gltf["meshes"].as_array().unwrap().len(), 1);
+        // none between: the lightest stays, as under a limit above alone
+        let mut gltf = three();
+        trim(&mut gltf, 0, 50).expect("something is left out");
+        assert_eq!(gltf["nodes"], json!([{ "mesh": 0, "name": "a" }]));
+    }
+
+    #[test]
+    fn mature_woods_plants_are_fetched_only_for_them() {
+        let mature: Vec<&Plant> = PLANTS.iter().filter(|p| p.mature).collect();
+        assert_eq!(mature.len(), 1);
+        assert_eq!(mature[0].role, "grown");
+        assert!(mature[0].lightest > 0, "fir_tree_01's light variant is a bare pole");
+        assert!(PLANTS.iter().filter(|p| !p.mature).all(|p| p.role != "grown"));
+        // a kit that holds them says so, and keeps them when brought up to date
+        let dir = std::env::temp_dir().join(format!("fv-backdrop-kit-mature-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("kit.json"), json!({ "recipe": RECIPE, "plants": [{ "role": "tree", "file": "a" }] }).to_string()).unwrap();
+        assert!(!status(&dir).mature);
+        fs::write(dir.join("kit.json"), json!({ "recipe": RECIPE, "plants": [{ "role": "grown", "file": "b" }] }).to_string()).unwrap();
+        assert!(status(&dir).mature);
+        assert!(has_mature(&dir));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -717,7 +777,7 @@ mod tests {
         // the first two meshes are heavy now: only the last, at the buffer's end, stays
         gltf["accessors"][0]["count"] = json!(300);
         gltf["accessors"][1]["count"] = json!(300);
-        let span = trim(&mut gltf, 2).unwrap();
+        let span = trim(&mut gltf, 2, 0).unwrap();
         assert_eq!(span, (42 + 168, 42 + 168 + 84));
         assert_eq!(gltf["bufferViews"][0]["byteOffset"], 0);
         assert_eq!(gltf["bufferViews"][1]["byteOffset"], 72);
@@ -729,11 +789,11 @@ mod tests {
     fn a_file_with_nothing_too_heavy_is_fetched_whole() {
         let mut gltf = three();
         let before = gltf.clone();
-        assert_eq!(trim(&mut gltf, 0), None);
-        assert_eq!(trim(&mut gltf, 100), None);
+        assert_eq!(trim(&mut gltf, 0, 0), None);
+        assert_eq!(trim(&mut gltf, 100, 0), None);
         assert_eq!(gltf, before);
         gltf["skins"] = json!([{}]);
-        assert_eq!(trim(&mut gltf, 2), None, "a layout this doesn't follow is left alone");
+        assert_eq!(trim(&mut gltf, 2, 0), None, "a layout this doesn't follow is left alone");
     }
 
     #[test]
@@ -809,13 +869,15 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// The real download, into FV_BACKDROP_KIT_DIR: `cargo test backdrop_kit -- --ignored`.
+    /// The real download, into FV_BACKDROP_KIT_DIR (with FV_BACKDROP_MATURE set, Mature woods' too):
+    /// `cargo test backdrop_kit -- --ignored`.
     #[test]
     #[ignore]
     fn the_kit_downloads() {
         let dir = PathBuf::from(std::env::var("FV_BACKDROP_KIT_DIR").expect("FV_BACKDROP_KIT_DIR"));
+        let mature = std::env::var("FV_BACKDROP_MATURE").is_ok();
         let mut last = 0;
-        download(&dir, &AtomicBool::new(false), &mut |p| {
+        download(&dir, mature, &AtomicBool::new(false), &mut |p| {
             if p.total > 0 && p.done * 10 / p.total != last {
                 last = p.done * 10 / p.total;
                 println!("{} of {} MB ({})", p.done >> 20, p.total >> 20, p.step);

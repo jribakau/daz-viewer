@@ -133,6 +133,13 @@
   const planted = $derived(native.backdrop)
   // the renderer found no plants in the folder though the app has them listed: they are fetched again
   const needsKit = $derived(kit.checked && (!kit.ready || planted.state === 'missing'))
+  // Mature woods' grown firs: fir_tree_01's 14 m variant and its maps (backdrop_kit.rs), fetched the
+  // first time they are asked for; the setting changes once they are there
+  const MATURE_MB = 160
+  async function setMature(on: boolean) {
+    if (on && !kit.mature && !(await downloadKit(true))) return
+    app.setRaster({ backdropMature: on })
+  }
 </script>
 
 <Section title="Presets" id="light.presets">
@@ -447,7 +454,10 @@
   </div>
   {#if app.raster.backdrop !== 'none'}
     {#if kit.downloading}
-      <p class="hint row"><span class="spinner"></span>Downloading the plants: {progressText(kit.done, kit.total, kit.step)} <button class="link" onclick={cancelKit}>Cancel</button></p>
+      <p class="hint row">
+        <span class="spinner"></span>Downloading {kit.downloadingMature ? 'the grown firs' : 'the plants'}: {progressText(kit.done, kit.total, kit.step)}
+        <button class="link" onclick={cancelKit}>Cancel</button>
+      </p>
     {:else if needsKit}
       {#if kit.stale}
         <p class="hint">The plants need bringing up to date for this version of the app. What is already downloaded is kept, so it is mostly a matter of seconds.</p>
@@ -455,7 +465,7 @@
         <p class="hint">The plants are not part of the app: they are Poly Haven's (free, CC0), about 160 MB to download once.</p>
       {/if}
       {#if kit.error}<p class="hint">The download stopped: {kit.error}. What it fetched is kept.</p>{/if}
-      <button class="ghost" onclick={downloadKit} title="Fetch the grass, flowers, ferns, bushes, firs, rocks and ground from polyhaven.com into the app's assets folder">{kit.stale ? 'Update the plants' : 'Download the plants'}</button>
+      <button class="ghost" onclick={() => downloadKit()} title="Fetch the grass, flowers, ferns, bushes, firs, rocks and ground from polyhaven.com into the app's assets folder">{kit.stale ? 'Update the plants' : 'Download the plants'}</button>
     {:else}
       {#if planted.state === 'loading'}<p class="hint row"><span class="spinner"></span>Planting…</p>{/if}
       <Slider
@@ -484,6 +494,13 @@
         reset={R.backdropAir}
         oninput={(v) => app.setRaster({ backdropAir: v })}
       />
+      <Switch
+        label="Mature woods"
+        title={`Old firs of 14 to 21 m among the young ones of the near woods. Each is millions of triangles: frames in the woods take longer, and the first time they are downloaded from Poly Haven (${MATURE_MB} MB)`}
+        checked={app.raster.backdropMature}
+        onchange={setMature}
+      />
+      {#if kit.error && !kit.mature && app.raster.backdropMature}<p class="hint">The grown firs' download stopped: {kit.error}. What it fetched is kept.</p>{/if}
       <div class="field">
         <span>Arrangement</span>
         <button class="ghost shuffle" title="Other hills, and other places for every plant" onclick={() => app.setRaster({ backdropSeed: app.raster.backdropSeed + 1 })}>Shuffle</button>

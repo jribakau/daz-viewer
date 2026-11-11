@@ -426,9 +426,9 @@ async fn backdrop_kit_status(app: AppHandle) -> backdrop_kit::Status {
     backdrop_kit::status(&backdrop_kit_dir(&app))
 }
 
-/// Downloads the plants, saying how far it is to `on_progress`.
+/// Downloads the plants, Mature woods' too with `mature`, saying how far it is to `on_progress`.
 #[tauri::command]
-async fn backdrop_kit_download(app: AppHandle, on_progress: Channel<backdrop_kit::Progress>) -> Result<backdrop_kit::Status, String> {
+async fn backdrop_kit_download(app: AppHandle, mature: bool, on_progress: Channel<backdrop_kit::Progress>) -> Result<backdrop_kit::Status, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let job = app.state::<BackdropKitJob>();
         // a poisoned lock is a download that panicked: the next one may run
@@ -439,7 +439,7 @@ async fn backdrop_kit_download(app: AppHandle, on_progress: Channel<backdrop_kit
         };
         job.cancel.store(false, std::sync::atomic::Ordering::Relaxed);
         let dir = backdrop_kit_dir(&app);
-        backdrop_kit::download(&dir, &job.cancel, &mut |p| {
+        backdrop_kit::download(&dir, mature, &job.cancel, &mut |p| {
             let _ = on_progress.send(p);
         })?;
         Ok(backdrop_kit::status(&dir))
