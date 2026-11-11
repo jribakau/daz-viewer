@@ -123,7 +123,8 @@
   ]
   const BACKDROPS: { id: Backdrop; label: string; title: string }[] = [
     { id: 'none', label: 'None', title: 'Nothing beyond the scene but the environment' },
-    { id: 'meadow', label: 'Meadow', title: "Grass and flowers round the scene, young firs beyond, and rolling ground out to hills at the horizon. Its own ground takes the floor's place" },
+    { id: 'meadow', label: 'Meadow', title: "Grass and flowers round the scene, bushes and firs beyond, and rolling ground out to wooded hills at the horizon. Its own ground takes the floor's place" },
+    { id: 'forest', label: 'Forest', title: "A glade in a fir wood that runs to the horizon: ferns, bushes, mossy rocks, stumps and dead wood on a floor of needles. Its own ground takes the floor's place" },
   ]
   // whether the plants are there is the app's to know: asked when a backdrop is first wanted
   $effect(() => {
@@ -448,14 +449,14 @@
     {#if kit.downloading}
       <p class="hint row"><span class="spinner"></span>Downloading the plants: {progressText(kit.done, kit.total, kit.step)} <button class="link" onclick={cancelKit}>Cancel</button></p>
     {:else if needsKit}
-      <p class="hint">The plants are not part of the app: they are Poly Haven's (free, CC0), about 120 MB to download once.</p>
+      <p class="hint">The plants are not part of the app: they are Poly Haven's (free, CC0), about 160 MB to download once.</p>
       {#if kit.error}<p class="hint">The download stopped: {kit.error}. What it fetched is kept.</p>{/if}
-      <button class="ghost" onclick={downloadKit} title="Fetch the grass, flowers, firs and ground from polyhaven.com into the app's assets folder">Download the plants</button>
+      <button class="ghost" onclick={downloadKit} title="Fetch the grass, flowers, ferns, bushes, firs, rocks and ground from polyhaven.com into the app's assets folder">Download the plants</button>
     {:else}
       {#if planted.state === 'loading'}<p class="hint row"><span class="spinner"></span>Planting…</p>{/if}
       <Slider
         label="Size"
-        title="How far across the thick grass is, round the scene and round wherever the camera stands; beyond it, thinner grass carries on to the trees. The firs and the hills stay where they are. Thick grass further out costs a little of each frame"
+        title="How far across the thick grass and the flowers or ferns are, round the scene and round wherever the camera stands; beyond it, thinner grass carries on. The trees, the rocks and the hills stay where they are. Thick grass further out costs a little of each frame"
         value={app.raster.backdropSize}
         min={20}
         max={200}
@@ -471,7 +472,7 @@
         <span>Arrangement</span>
         <button class="ghost shuffle" title="Other hills, and other places for every plant" onclick={() => app.setRaster({ backdropSeed: app.raster.backdropSeed + 1 })}>Shuffle</button>
       </div>
-      {#if planted.state === 'ready'}<p class="hint">{planted.plants.toLocaleString('en-US')} plants. The floor gives way to the meadow's own ground.</p>{/if}
+      {#if planted.state === 'ready'}<p class="hint">{planted.plants.toLocaleString('en-US')} plants. The floor gives way to the {app.raster.backdrop}'s own ground.</p>{/if}
     {/if}
   {/if}
 </Section>

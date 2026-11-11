@@ -142,7 +142,7 @@ export type ToneMap = 'aces' | 'agx' | 'neutral' | 'filmic' | 'shaped'
 export type ExposureMode = 'simple' | 'auto' | 'manual'
 
 /** The kinds of backdrop the renderer plants (fv_backdrop.hpp). */
-export type Backdrop = 'none' | 'meadow'
+export type Backdrop = 'none' | 'meadow' | 'forest'
 
 /**
  * The ground, and how the camera takes the light. Named for the Real-time view it also set until
@@ -160,9 +160,9 @@ export interface RasterOptions {
   /** The water's waves: 0 still to 1 gentle. */
   groundWaves: number
   /**
-   * What stands around the scene out to the horizon (protocol 64): nothing, or a meadow with a line
-   * of firs, planted by the renderer from the plants the app downloads (native/backdrop.svelte.ts).
-   * Its own ground takes the floor's place. `backdropSeed`: which meadow, its hills and where each
+   * What stands around the scene out to the horizon (protocol 64): nothing, a meadow with
+   * firs round it, or a glade in a fir forest, planted by the renderer from the plants the app
+   * downloads (native/backdrop.svelte.ts). Its own ground takes the floor's place. `backdropSeed`: which one, its hills and where each
    * plant stands; `backdropSize`: metres across the grass is planted; `backdropDensity`: how thickly,
    * 1 as designed; `backdropRelief`: how much the ground rolls and rises to the horizon, 0 flat.
    */

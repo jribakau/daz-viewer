@@ -1,6 +1,7 @@
-//! The backdrop's plants: the kit folder the renderer plants a meadow from (its fv_host_backdrop.cpp).
+//! The backdrop's plants: the kit folder the renderer plants a meadow or a forest from (its
+//! fv_host_backdrop.cpp).
 //!
-//! The plants and the ground texture are Poly Haven's (polyhaven.com, CC0), downloaded once when the
+//! The plants, the rocks and the ground textures are Poly Haven's (polyhaven.com, CC0), downloaded once when the
 //! user asks, since nothing of them ships with the app. What a file needs before the renderer can
 //! take it is done here:
 //!
@@ -21,8 +22,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// What the kit holds: raised when the lists below change, so an older kit is downloaded again.
-const RECIPE: u64 = 1;
+/// What the kit holds: raised when the lists below change, so an older kit is downloaded again
+/// (what it already has is kept: only the files that are new are fetched).
+const RECIPE: u64 = 2;
 /// The renderer's kit.json version.
 const VERSION: u64 = 1;
 
@@ -51,6 +53,17 @@ const PLANTS: &[Plant] = &[
     // a meadow's edge is made of. The grown firs (fir_tree_01) are 2.3M and 4.2M, and the one light
     // variant of that file is a bare pole, so they wait for a setting that says the memory is there.
     Plant { role: "tree", asset: "fir_sapling_medium", heaviest: 1_000_000 },
+    // a forest's floor, and a meadow's bushes and rocks: light models all, some thousands of
+    // triangles a variant
+    Plant { role: "fern", asset: "fern_02", heaviest: 0 },
+    Plant { role: "shrub", asset: "shrub_02", heaviest: 0 },
+    Plant { role: "rock", asset: "rock_moss_set_01", heaviest: 0 },
+    Plant { role: "rock", asset: "rock_moss_set_02", heaviest: 0 },
+    Plant { role: "stump", asset: "tree_stump_01", heaviest: 0 },
+    Plant { role: "stump", asset: "tree_stump_02", heaviest: 0 },
+    // a fallen trunk, and dry branches: three of those to the one trunk
+    Plant { role: "log", asset: "dead_tree_trunk", heaviest: 0 },
+    Plant { role: "log", asset: "dry_branches_medium_01", heaviest: 0 },
 ];
 
 struct Ground {
@@ -67,7 +80,12 @@ struct Ground {
 }
 
 const GROUND_MAPS: &str = "2k";
-const GROUNDS: &[Ground] = &[Ground { kind: "meadow", asset: "grass_ground", tile: 2.5, tint: [0.33, 0.55, 0.25], tint_dry: [0.46, 0.52, 0.27] }];
+const GROUNDS: &[Ground] = &[
+    Ground { kind: "meadow", asset: "grass_ground", tile: 2.5, tint: [0.33, 0.55, 0.25], tint_dry: [0.46, 0.52, 0.27] },
+    // fallen needles, much darker and less orange than photographed in the open sun (as rendered
+    // there they read as sand, then as red earth); the second tint is moss, in drifts
+    Ground { kind: "forest", asset: "forrest_ground_03", tile: 2.0, tint: [0.34, 0.37, 0.4], tint_dry: [0.24, 0.4, 0.22] },
+];
 
 #[derive(Clone, Serialize)]
 pub struct Status {
