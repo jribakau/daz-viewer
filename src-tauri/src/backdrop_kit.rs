@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 
 /// What the kit holds: raised when the lists below change, so an older kit is downloaded again
 /// (what it already has is kept: only the files that are new are fetched).
-const RECIPE: u64 = 4;
+const RECIPE: u64 = 5;
 /// The renderer's kit.json version.
 const VERSION: u64 = 1;
 
@@ -100,6 +100,9 @@ struct Ground {
     /// Poly Haven's grass grounds are soil with some grass on it, brown from afar; these bring the
     /// ground beyond the planted grass to that grass's own colour as it renders (blades shade one
     /// another, so standing grass is darker than a flat ground of its colour), and follow `GRASS`.
+    /// Matched as seen from above, where the ground shows between the blades: where the grass
+    /// thins, from tile to tile and level to level, it must not turn paler (recipe 5: the meadow's
+    /// ground was twice as red as its grass, and the grass's levels showed as rings and squares).
     tint: [f64; 3],
     tint_dry: [f64; 3],
     /// And where the far ground is a wood no tree stands for (the renderer's fv::backdrop::woods):
@@ -112,10 +115,11 @@ struct Ground {
 
 const GROUND_MAPS: &str = "2k";
 const GROUNDS: &[Ground] = &[
-    Ground { kind: "meadow", asset: "grass_ground", tile: 2.5, tint: [0.45, 0.94, 0.4], tint_dry: [0.62, 0.88, 0.43], tint_woods: [0.16, 0.36, 0.17], albedo: [0.06, 0.085, 0.025] },
+    Ground { kind: "meadow", asset: "grass_ground", tile: 2.5, tint: [0.22, 0.65, 0.21], tint_dry: [0.3, 0.6, 0.22], tint_woods: [0.16, 0.36, 0.17], albedo: [0.03, 0.058, 0.013] },
     // fallen needles, much darker and less orange than photographed in the open sun (as rendered
-    // there they read as sand, then as red earth); the second tint is moss, in drifts
-    Ground { kind: "forest", asset: "forrest_ground_03", tile: 2.0, tint: [0.34, 0.37, 0.4], tint_dry: [0.24, 0.4, 0.22], tint_woods: [0.1, 0.23, 0.17], albedo: [0.04, 0.052, 0.022] },
+    // there they read as sand, then as red earth, then from the air as pink: an albedo of about
+    // 0.06, olive-brown); the second tint is moss, in drifts
+    Ground { kind: "forest", asset: "forrest_ground_03", tile: 2.0, tint: [0.16, 0.22, 0.235], tint_dry: [0.13, 0.27, 0.17], tint_woods: [0.1, 0.23, 0.17], albedo: [0.04, 0.052, 0.022] },
 ];
 
 #[derive(Clone, Serialize)]
