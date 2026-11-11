@@ -449,9 +449,13 @@
     {#if kit.downloading}
       <p class="hint row"><span class="spinner"></span>Downloading the plants: {progressText(kit.done, kit.total, kit.step)} <button class="link" onclick={cancelKit}>Cancel</button></p>
     {:else if needsKit}
-      <p class="hint">The plants are not part of the app: they are Poly Haven's (free, CC0), about 160 MB to download once.</p>
+      {#if kit.stale}
+        <p class="hint">The plants need bringing up to date for this version of the app. What is already downloaded is kept, so it is mostly a matter of seconds.</p>
+      {:else}
+        <p class="hint">The plants are not part of the app: they are Poly Haven's (free, CC0), about 160 MB to download once.</p>
+      {/if}
       {#if kit.error}<p class="hint">The download stopped: {kit.error}. What it fetched is kept.</p>{/if}
-      <button class="ghost" onclick={downloadKit} title="Fetch the grass, flowers, ferns, bushes, firs, rocks and ground from polyhaven.com into the app's assets folder">Download the plants</button>
+      <button class="ghost" onclick={downloadKit} title="Fetch the grass, flowers, ferns, bushes, firs, rocks and ground from polyhaven.com into the app's assets folder">{kit.stale ? 'Update the plants' : 'Download the plants'}</button>
     {:else}
       {#if planted.state === 'loading'}<p class="hint row"><span class="spinner"></span>Planting…</p>{/if}
       <Slider

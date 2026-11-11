@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 
 /// What the kit holds: raised when the lists below change, so an older kit is downloaded again
 /// (what it already has is kept: only the files that are new are fetched).
-const RECIPE: u64 = 3;
+const RECIPE: u64 = 4;
 /// The renderer's kit.json version.
 const VERSION: u64 = 1;
 
@@ -102,19 +102,28 @@ struct Ground {
     /// another, so standing grass is darker than a flat ground of its colour), and follow `GRASS`.
     tint: [f64; 3],
     tint_dry: [f64; 3],
+    /// And where the far ground is a wood no tree stands for (the renderer's fv::backdrop::woods):
+    /// a fir wood from afar, darker than its crowns by the shade between them.
+    tint_woods: [f64; 3],
+    /// What the land reflects seen from afar (linear, as measured against a grey ball): the colour
+    /// of the planet past the land's end under the physical sky.
+    albedo: [f64; 3],
 }
 
 const GROUND_MAPS: &str = "2k";
 const GROUNDS: &[Ground] = &[
-    Ground { kind: "meadow", asset: "grass_ground", tile: 2.5, tint: [0.45, 0.94, 0.4], tint_dry: [0.62, 0.88, 0.43] },
+    Ground { kind: "meadow", asset: "grass_ground", tile: 2.5, tint: [0.45, 0.94, 0.4], tint_dry: [0.62, 0.88, 0.43], tint_woods: [0.16, 0.36, 0.17], albedo: [0.06, 0.085, 0.025] },
     // fallen needles, much darker and less orange than photographed in the open sun (as rendered
     // there they read as sand, then as red earth); the second tint is moss, in drifts
-    Ground { kind: "forest", asset: "forrest_ground_03", tile: 2.0, tint: [0.34, 0.37, 0.4], tint_dry: [0.24, 0.4, 0.22] },
+    Ground { kind: "forest", asset: "forrest_ground_03", tile: 2.0, tint: [0.34, 0.37, 0.4], tint_dry: [0.24, 0.4, 0.22], tint_woods: [0.1, 0.23, 0.17], albedo: [0.04, 0.052, 0.022] },
 ];
 
 #[derive(Clone, Serialize)]
 pub struct Status {
     pub ready: bool,
+    /// The folder holds a kit, of another recipe than this build's: a download brings it up to
+    /// date, fetching only what it lacks.
+    pub stale: bool,
     pub dir: String,
 }
 
@@ -125,16 +134,20 @@ pub struct Progress {
     pub step: String,
 }
 
+/// The recipe of the kit in `dir`, when it holds one.
+fn recipe(dir: &Path) -> Option<u64> {
+    let kit: Value = serde_json::from_slice(&fs::read(dir.join("kit.json")).ok()?).ok()?;
+    kit["recipe"].as_u64()
+}
+
 /// Whether `dir` holds the kit this build asks for.
 pub fn ready(dir: &Path) -> bool {
-    fs::read(dir.join("kit.json"))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-        .is_some_and(|kit| kit["recipe"].as_u64() == Some(RECIPE))
+    recipe(dir) == Some(RECIPE)
 }
 
 pub fn status(dir: &Path) -> Status {
-    Status { ready: ready(dir), dir: dir.to_string_lossy().into_owned() }
+    let has = recipe(dir);
+    Status { ready: has == Some(RECIPE), stale: has.is_some_and(|r| r != RECIPE), dir: dir.to_string_lossy().into_owned() }
 }
 
 // ------------------------------------------------------------ glTF
@@ -562,8 +575,8 @@ fn rel_of(dir: &Path, path: &Path) -> String {
 pub fn download(dir: &Path, cancel: &AtomicBool, progress: &mut dyn FnMut(Progress)) -> Result<(), String> {
     let agent = agent()?;
     fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    // a kit of another recipe is not whole until this one is written
-    let _ = fs::remove_file(dir.join("kit.json"));
+    // a kit of another recipe is not whole until this one is written; it stays listed as it was
+    // meanwhile, so a download that stops leaves a kit that still plants and still says it is stale
 
     progress(Progress { done: 0, total: 0, step: "Asking Poly Haven".into() });
     let mut fetches = Vec::new();
@@ -588,6 +601,8 @@ pub fn download(dir: &Path, cancel: &AtomicBool, progress: &mut dyn FnMut(Progre
         maps.insert("tile".into(), json!(ground.tile));
         maps.insert("tint".into(), json!(ground.tint));
         maps.insert("tintDry".into(), json!(ground.tint_dry));
+        maps.insert("tintWoods".into(), json!(ground.tint_woods));
+        maps.insert("albedo".into(), json!(ground.albedo));
         grounds.insert(ground.kind.into(), Value::Object(maps));
     }
 
@@ -780,10 +795,13 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("fv-backdrop-kit-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         assert!(!ready(&dir));
+        assert!(!status(&dir).stale, "an empty folder has nothing to bring up to date");
         fs::write(dir.join("kit.json"), json!({ "version": VERSION, "recipe": RECIPE + 1, "plants": [] }).to_string()).unwrap();
         assert!(!ready(&dir), "another recipe's kit is downloaded again");
+        assert!(status(&dir).stale, "and says it only needs bringing up to date");
         fs::write(dir.join("kit.json"), json!({ "version": VERSION, "recipe": RECIPE, "plants": [] }).to_string()).unwrap();
         assert!(ready(&dir));
+        assert!(!status(&dir).stale);
         let _ = fs::remove_dir_all(&dir);
     }
 

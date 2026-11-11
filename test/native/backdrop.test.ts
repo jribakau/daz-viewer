@@ -32,6 +32,14 @@ describe("the backdrop's plants", () => {
     expect(native.applySettings).toHaveBeenCalledWith({ backdropKitChanged: true })
   })
 
+  it("knows an older build's plants from none", async () => {
+    ipc.backdropKitStatus.mockResolvedValueOnce({ ready: false, stale: true, dir: 'kit' } as never)
+    await checkKit()
+    expect(kit).toMatchObject({ ready: false, stale: true, checked: true })
+    await checkKit()
+    expect(kit.stale).toBe(false)
+  })
+
   it('says why a download stopped, and nothing of one that was cancelled', async () => {
     kit.ready = false
     ipc.downloadBackdropKit.mockRejectedValueOnce('No connection to Poly Haven (timed out)')

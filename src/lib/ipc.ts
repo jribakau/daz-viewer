@@ -484,6 +484,8 @@ export const cancelInstall = () => invoke<void>('assets_install_cancel')
 /** The backdrop's plants (backdrop_kit.rs): whether the kit folder holds them, and where it is. */
 export interface BackdropKitStatus {
   ready: boolean
+  /** The folder holds an older build's kit: a download brings it up to date, fetching only what it lacks. */
+  stale?: boolean
   dir: string
 }
 

@@ -9,6 +9,8 @@ export const kit = $state({
   /** The folder holds this build's plants; `checked`, once that has been asked. */
   ready: false,
   checked: false,
+  /** The folder holds an older build's plants: they only need bringing up to date. */
+  stale: false,
   downloading: false,
   /** Bytes of the download's total, 0 before Poly Haven has said what there is. */
   done: 0,
@@ -28,7 +30,9 @@ export function progressText(done: number, total: number, step: string): string 
 /** Reads whether the plants are there. */
 export async function checkKit() {
   if (kit.downloading) return
-  kit.ready = (await backdropKitStatus().catch(() => null))?.ready ?? false
+  const status = await backdropKitStatus().catch(() => null)
+  kit.ready = status?.ready ?? false
+  kit.stale = status?.stale ?? false
   kit.checked = true
 }
 
@@ -39,6 +43,7 @@ export async function downloadKit() {
   try {
     const status = await downloadBackdropKit((p) => Object.assign(kit, p))
     kit.ready = status.ready
+    kit.stale = status.stale ?? false
     await native.applySettings({ backdropKitChanged: true })
   } catch (e) {
     const said = String((e as Error)?.message ?? e)
