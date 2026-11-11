@@ -87,6 +87,7 @@ const DISPLAYS: [DisplayMode, string][] = [
   ['density', 'Triangle density'],
   ['facing', 'Back-facing normals'],
   ['time', 'Frame time map'],
+  ['samples', 'Still samples map'],
 ]
 
 export const COMMANDS: readonly Command[] = [

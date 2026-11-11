@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DRIVER_CACHE_FULL, RtxQuality, stillDone, waitForStill, type RtxPhase, type RtxStatus } from '../../src/lib/native/rtx'
+import { DRIVER_CACHE_FULL, RtxQuality, stillDone, stillSampleRange, waitForStill, type RtxPhase, type RtxStatus } from '../../src/lib/native/rtx'
 import { defaultSettings, type Settings } from '../../src/lib/ipc'
 
 function setup(opts: { statuses?: RtxStatus[]; settings?: Partial<Settings> } = {}) {
@@ -350,5 +350,18 @@ describe('waitForStill', () => {
     abort.abort()
     await vi.advanceTimersByTimeAsync(1000)
     await expect(p).resolves.toBe('cancelled')
+  })
+})
+
+describe('stillSampleRange', () => {
+  it('maps from the still quality minimum to the cap when the stop can end a pixel early', () => {
+    expect(stillSampleRange({ rtxStillQuality: 'fast', rtxMaxFrames: 512 })).toEqual({ min: 64, cap: 512, stops: true })
+    expect(stillSampleRange({ rtxStillQuality: 'balanced', rtxMaxFrames: 1024 })).toEqual({ min: 128, cap: 1024, stops: true })
+  })
+
+  it('has nothing to map at Exact, or with the minimum at or past the cap', () => {
+    expect(stillSampleRange({ rtxStillQuality: 'exact', rtxMaxFrames: 512 }).stops).toBe(false)
+    expect(stillSampleRange({ rtxStillQuality: 'fast', rtxMaxFrames: 64 }).stops).toBe(false)
+    expect(stillSampleRange({ rtxStillQuality: 'balanced', rtxMaxFrames: 64 }).stops).toBe(false)
   })
 })

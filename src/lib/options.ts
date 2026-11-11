@@ -350,7 +350,7 @@ export const defaultRaster: RasterOptions = {
   highlightsToWhite: 0.5,
 }
 
-export type DisplayMode = 'shaded' | 'clay' | 'wireframe' | 'normals' | 'exposure' | 'material' | 'object' | 'density' | 'facing' | 'time'
+export type DisplayMode = 'shaded' | 'clay' | 'wireframe' | 'normals' | 'exposure' | 'material' | 'object' | 'density' | 'facing' | 'time' | 'samples'
 
 export type ViewName = 'front' | 'back' | 'left' | 'right' | 'top' | 'bottom' | 'threeQuarter'
 

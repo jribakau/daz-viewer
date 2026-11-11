@@ -104,10 +104,10 @@ Cheap, low risk, clear payoff. By theme, best first.
 - **False-colour exposure view** (Easy): A Display mode that paints exposure stops in false colour, so the user reads clipped lights and a face's exposure off the frame; it is one post-process branch and changes nothing in the trace.
 - **A wipe against a kept frame** (Easy): Snapshot a converged still and drag a divider between it and the live image, so the user judges any change side by side; raw against denoised can come later.
 - **Display views for material, instance, mesh density and back-facing normals** (Easy, *done 2026-11-08*, Display's second row): Material, instance, mesh-density, back-facing-normal and shading-path views, added as cases in the existing visualize switch and reached from the Display menu.
-- **A map of where each pixel of a still stopped** (Easy): Keep each still pixel's sample count in the sign of the convergence image and show it as a map, so the adaptive stop's settings are set on evidence.
+- **A map of where each pixel of a still stopped** (Easy, done 2026-11-11): Keep each still pixel's sample count in the sign of the convergence image and show it as a map, so the adaptive stop's settings are set on evidence.
 - **Pixel readout: what is at this pixel, and how bright** (Moderate): A readout of a pixel's evaluated material and its radiance in cd/m²: first a texel readback beside the existing pick, then a one-thread flag mode next to the camera-medium probe. *Done 2026-11-07.*
 - **Driver ray-tracing validation behind FV_RTV** (Easy, *done 2026-11-10*): Turn on VK_NV_ray_tracing_validation under an FV_RTV switch, so misuse of acceleration structures is logged and kept in the crash trail before the device is lost.
-- **Count and locate the samples the NaN guard throws away** (Easy): Count and locate the non-finite samples the guard sets to zero, and check the DLSS guide writes that have no guard, through one shared debug buffer.
+- **Count and locate the samples the NaN guard throws away** (Easy, done 2026-11-11): Count and locate the non-finite samples the guard sets to zero, and check the DLSS guide writes that have no guard, through one shared debug buffer.
 - **Per-pixel GPU time from the shader clock** (Easy, *done 2026-11-08*, Display › Time): A heat map of each pixel's thread time from VK_KHR_shader_clock, in its own debug variant, that shows in one run where a frame's cost lands.
 - **Per-pixel path statistics: where a frame's rays and steps go** (Easy): Counts of rays by kind, path vertices, fibre events and walk steps, per pixel and per frame, in a debug variant, so one counted frame replaces a run per toggle.
 
@@ -121,7 +121,7 @@ Cheap, low risk, clear payoff. By theme, best first.
 **Scene, memory and load**
 
 - **Constant textures shrink to one block** (Easy): Cooked maps that hold one value everywhere load as a single 4x4 block: 26 such files in the user's cache, 424 MiB when resident, with nothing visible lost.
-- **EXR domes with NaN, Inf or negative texels** (Easy): Clean non-finite and negative texels in the environment's existing load loop, so one bad texel in an EXR dome can't stop the dome lighting anything.
+- **EXR domes with NaN, Inf or negative texels** (Easy, done 2026-11-11): Clean non-finite and negative texels in the environment's existing load loop, so one bad texel in an EXR dome can't stop the dome lighting anything.
 
 **Haze, volumes, displacement and strands**
 
@@ -836,7 +836,12 @@ More Display modes, each a full-frame colour map: which surface this pixel is, h
 - **Difficulty:** Easy — cases in an existing switch, in an existing variant.
 - **Check:** unit test that `hashToColor` separates neighbouring material indices. A look for the user: on 10TEST, Display → Material, the eye's parts in different colours.
 
-### A map of where each pixel of a still stopped — Easy
+### A map of where each pixel of a still stopped — Easy — done 2026-11-11
+
+Built as Display › Samples (protocol 66): the convergence image's second channel is the pixel's samples,
+negative until it converged (`adaptiveStateValue`), drawn by `SampleMap` in place of the tone mapper.
+Found first: at the saved settings (cap 64, Exact) the stop is off, and Fast's minimum of 64 and
+Balanced's 128 are at or past that cap, so no pixel can stop early at any quality; the menu says so.
 
 A Display mode that colours each pixel of a Refined still by the samples it took before the adaptive stop let it go. It shows where a final still's leftover noise is accepted.
 
@@ -881,7 +886,11 @@ A diagnostic switch that has NVIDIA's driver check acceleration-structure builds
 - **Difficulty:** Easy — start-up wiring only; nothing in the frame changes.
 - **Check:** unit test in `tests/test_gpu_crash_trail.cpp`: a message handed to the callback lands in the trail and the device-lost dump. Then one `FV_RTV=1` run on a two-figure cloth scene and 7TEST, reading `native.log`: offer it, or run it at the next device loss.
 
-### Count and locate the samples the NaN guard throws away — Easy
+### Count and locate the samples the NaN guard throws away — Easy — done 2026-11-11
+
+Built: `SceneFrameInfo::invalidSamples` (not the push constant), counted only inside the branches bad
+values take; DLSS and still guides that aren't finite are now 0 and counted too; an `[invalid]` line in
+native.log per accumulation that had any (`src/invalid_samples.hpp`). Not in `/stats`; no path depth.
 
 A NaN or infinite sample is set to black today without a trace, and its pixel darkens. A counter says how many and where: 0 on the test scenes is an answer, more points at a pixel.
 
@@ -1280,7 +1289,11 @@ A "full scene" product of repeated lamps, sofas and candles would build, store a
 - **Difficulty:** Moderate — the load path, the feed's per-mesh tables, and edits that split a shared mesh.
 - **Check:** unit test: two nodes on one geometry give one mesh record and two TLAS rows, and an edit to one changes only it. Then the `[memory]` line and open-to-"Loaded" on 1TEST.
 
-### EXR domes with NaN, Inf or negative texels — Easy
+### EXR domes with NaN, Inf or negative texels — Easy — done 2026-11-11
+
+Built in `loadEnvImage`'s EXR branch (`src/env_texels.hpp`), not `createEnvironmentAccel`: the sun
+finder reads the pixels before HdrIbl does, and one NaN stops it finding the sun too. +Inf becomes
+65504 (half float's largest) rather than the largest float, which shading would overflow.
 
 Insurance: one bad texel in an EXR dome would stop the dome lighting the scene. A guard at load keeps the dome working and logs what it replaced.
 

@@ -38,6 +38,14 @@ const STILL_THRESHOLD = { fast: 0.13, balanced: 0.09, exact: 0.09 } as const
  * spots came out 2.5% dark in its shadows, in patches. 64: within 1.5%; 128: within 1%. */
 const STILL_MIN_SAMPLES = { fast: 64, balanced: 128, exact: 128 } as const
 
+/** What the Display menu's Samples view can show at these settings: the still's minimum and cap, and whether the
+ * adaptive stop can end a pixel before the cap at all (it is off at Exact, and a minimum at or past the cap leaves
+ * every pixel at the cap). */
+export function stillSampleRange(s: Pick<Settings, 'rtxStillQuality' | 'rtxMaxFrames'>): { min: number; cap: number; stops: boolean } {
+  const min = STILL_MIN_SAMPLES[s.rtxStillQuality]
+  return { min, cap: s.rtxMaxFrames, stops: s.rtxStillQuality !== 'exact' && s.rtxMaxFrames > min }
+}
+
 /** The fibre event a moving view's path through hair ends at (ptHairCutDlss): the renderer's 4, or 0, never. At the
  * third, a sunlit figure's shadowed hair came out 12% darker than the still (20% in red); at the fourth 6%, uncut 3%,
  * for no time measured (2026-11-09). */

@@ -11,6 +11,7 @@
   import { wipe } from '../lib/native/wipe.svelte'
   import { readout } from '../lib/native/pixelReadout.svelte'
   import { native } from '../lib/state/native.svelte'
+  import { stillSampleRange } from '../lib/native/rtx'
 
   const V = $derived(app.settings.view)
 
@@ -44,6 +45,11 @@
       label: 'Time',
       title: 'How long each pixel took the GPU against the frame\'s average, from an eighth (violet) to eight times (yellow), and below, what took most of the frame: where to look first when a scene is slow. Each pixel is timed by the clock, so a cheap one that ran beside dear ones reads dearer, in blocks',
     },
+    {
+      id: 'samples',
+      label: 'Samples',
+      title: 'On a refining still, how many samples each pixel took before it was judged smooth enough, from the minimum (violet) to the cap (yellow): where a finished still\'s leftover noise was accepted, and what ran to the cap. The moving view shows the picture',
+    },
   ]
   const current = $derived([...DISPLAY, ...CHECKS].find((d) => d.id === V.display) ?? DISPLAY[0])
   // The Density view's scale, as the renderer's (debug_colors.h.slang): viridis over 0.5 mm to 50 cm, log
@@ -51,6 +57,9 @@
   // The Time view's scale, as the renderer's (pixel_time.h.slang): viridis over an eighth to eight times
   // the frame's average pixel, log; and its `time` topic, what took the frame's time, the dearest first
   const TIME_STOPS = ['⅛×', '½×', '2×', '8×']
+  // The Samples view's scale, as the renderer's (adaptiveSamplesRamp in adaptive_stop.h.slang): viridis
+  // from the still's minimum to its cap, log
+  const samples = $derived(stillSampleRange(app.settings))
   type TimePart = { what: 'sky' | 'ground' | 'water' | 'mesh' | 'rest'; prop?: string; node?: number; name?: string; share: number; cost: number }
   const timeParts = $derived((native.topics.get('time') as { parts?: TimePart[] } | null | undefined)?.parts ?? [])
   function timeLabel(p: TimePart): string {
@@ -95,6 +104,19 @@
             <span class="cost" title="Its pixels' time against the frame's average pixel">{p.cost.toFixed(1)}×</span>
           </div>
         {/each}
+      </div>
+    {/if}
+  {:else if V.display === 'samples'}
+    {#if samples.stops}
+      <div class="ramp" aria-label="Samples a pixel of the still took: violet the minimum, yellow the cap">
+        <i></i>
+        <div><span>{samples.min}</span><span>{samples.cap} (cap)</span></div>
+      </div>
+    {:else}
+      <div class="hint">
+        {app.settings.rtxStillQuality === 'exact'
+          ? 'Still quality is Exact: every pixel takes the cap, so there is nothing to map.'
+          : `The minimum (${samples.min}) is not below the cap (${samples.cap}): every pixel takes the cap. Raise the cap in the Render tab to see a map.`}
       </div>
     {/if}
   {/if}
@@ -211,6 +233,12 @@
     height: 10px;
     border-radius: 2px;
     background: rgb(242 51 191);
+  }
+
+  .hint {
+    margin-bottom: 6px;
+    font-size: 10px;
+    color: var(--muted);
   }
 
   hr {
