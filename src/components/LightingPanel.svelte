@@ -455,7 +455,7 @@
       {#if planted.state === 'loading'}<p class="hint row"><span class="spinner"></span>Planting…</p>{/if}
       <Slider
         label="Size"
-        title="How far across the grass is planted. The firs and the hills beyond stay where they are. Every metre costs its plants: memory, and a little of each frame"
+        title="How far across the thick grass is, round the scene and round wherever the camera stands; beyond it, tufts carry on to the trees. The firs and the hills stay where they are. Every metre costs its plants: memory, and a little of each frame"
         value={app.raster.backdropSize}
         min={20}
         max={200}
