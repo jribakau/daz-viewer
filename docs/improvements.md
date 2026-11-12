@@ -651,6 +651,20 @@ first trial after a long still 260 ms (see the entry below).
     light: the next split is the face without its normal and detail maps. The weight is applied once
     on every path (light sample, kept candidate, continuation; the spread and the slab use the light
     sample's).
+    Split 2026-11-12 (scratch `moveflat.py`: `material.set` `normalMap` "", `bumpMap` "", `microDetail`
+    0 on every surface; this figure's head has no detail layer of its own; a repeated still matched to
+    1.000). Without the relief the preview is 0.998 of the still on the cheek (was 0.965), and the exit
+    Fresnel no longer moves it, so the cheek's whole gap was the relief. It is the still's: the relief
+    leaves the preview where it was (0.999) and brightens the still by 2.7%, all of it in a band where
+    the sun grazes the skin (the jaw's edge, the cheek beside the nose's shadow), up to 8-14% there; the
+    normal map is most of it, the micro-relief some (+1.7% and +0.4% of the cheek alone). That is
+    Lambert's cosine at a bumped shading normal: its mean over the bumps is not the flat surface's,
+    while a real rough surface takes in exactly its projected area's light. With the shadow-terminator
+    term (`shadowTerminatorTerm`), slopes of 0.2 lose 4% head-on and 5% at 70°, gain 4% at 80° and 37%
+    at 85° (a Monte Carlo of the term). The preview's softened diffuse is nearer the right mean here.
+    A fix belongs in the still's bumped diffuse, every material's and not only skin's: microfacet-based
+    normal mapping (Schüssler et al. 2017), which keeps the mean. Hard. Left: the forehead stays 2.8%
+    under without the relief, and DLSS-RR's 1.5-3% below the preview's own still.
 - **DAZ inputs M0 reads but does not use yet** — M. Found implementing M0 of
   [material-model-plan.md](material-model-plan.md) (2026-10-29), from the files under People/Genesis 9:
   - *A partial preset of another shader is laid over, not swapped.* A CJ makeup or lip option on
