@@ -164,8 +164,9 @@ fn has_mature(dir: &Path) -> bool {
     read_kit(dir).is_some_and(|kit| list(&kit, "plants").iter().any(|p| p["role"].as_str().is_some_and(|r| mature.contains(r))))
 }
 
-/// Whether `dir` holds the kit this build asks for.
-pub fn ready(dir: &Path) -> bool {
+/// Whether `dir` holds the kit this build asks for (the app asks `status`).
+#[cfg(test)]
+fn ready(dir: &Path) -> bool {
     recipe(dir) == Some(RECIPE)
 }
 
