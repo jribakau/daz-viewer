@@ -622,6 +622,16 @@ first trial after a long still 260 ms (see the entry below).
     Fresnel takes 6% here (1.02 without it) while on 10TEST's sunlit neck the preview is 1.01-1.03
     with it, so it is not simply too dark; and DLSS-RR settling 1.5-3% below the preview's own still.
     The bounce limit is not in it (8 or 64 the same).
+    Split further 2026-11-12 (1024-sample stills, `movestill.py` variants `truth1024`, `truthNoExit`):
+    the exit's Fresnel costs the still 3.4% on the cheek and 4.8% on the forehead and the preview 5.6%
+    and 6.4%, so it takes about 2 points more in the preview; with it off in both the preview is still
+    1.5-2.5% under (cheek 0.996/0.981/0.982, forehead 0.972/0.973/0.979 by channel). Neither is the
+    term itself: on a flat slab (`skin_angles.py`, skin's specular, roughness 0.5) the preview is within
+    1-2% of the walk with the light at 0, 60, 75 and 85 degrees, seen head-on and at 45. What the face
+    has and the slab hasn't is the detail map's relief, the face's curves and the sky's spread of
+    light: the next split is the face without its normal and detail maps. The weight is applied once
+    on every path (light sample, kept candidate, continuation; the spread and the slab use the light
+    sample's).
 - **DAZ inputs M0 reads but does not use yet** — M. Found implementing M0 of
   [material-model-plan.md](material-model-plan.md) (2026-10-29), from the files under People/Genesis 9:
   - *A partial preset of another shader is laid over, not swapped.* A CJ makeup or lip option on
