@@ -59,6 +59,7 @@
       Object.assign(app.lighting, saved.light, { envName: app.lighting.envName })
       Object.assign(app.raster, saved.raster)
     }
+    Object.assign(app.backdrop, app.settings.backdrop)
     ready = true
     guardScene()
   })

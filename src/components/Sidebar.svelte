@@ -16,6 +16,7 @@
   import PhysicsPanel from './PhysicsPanel.svelte'
   import AnimationPanel from './AnimationPanel.svelte'
   import LightingPanel from './LightingPanel.svelte'
+  import WorldPanel from './WorldPanel.svelte'
   import ViewPanel from './ViewPanel.svelte'
   import RenderPanel from './RenderPanel.svelte'
 
@@ -89,6 +90,8 @@
       <AnimationPanel />
     {:else if app.tab === 'lighting'}
       <LightingPanel />
+    {:else if app.tab === 'world'}
+      <WorldPanel />
     {:else if app.tab === 'view'}
       <ViewPanel />
     {:else}

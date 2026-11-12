@@ -8,6 +8,7 @@ const fake = vi.hoisted(() => ({
     applySettings: vi.fn(async () => {}),
     setSkin: vi.fn(async () => {}),
     lightingSent: vi.fn(async () => {}),
+    backdropSent: vi.fn(async () => {}),
     cmd: vi.fn(),
     waitJob: vi.fn(),
     markSaved: vi.fn(),
@@ -20,6 +21,7 @@ const fake = vi.hoisted(() => ({
     updateSettings: vi.fn(),
     setLighting: vi.fn(),
     setRaster: vi.fn(),
+    setBackdrop: vi.fn(),
     setCamera: vi.fn(),
     notify: vi.fn(),
     lightingPreset: null as string | null,
@@ -214,18 +216,15 @@ describe('openScene', () => {
     expect(fake.sent.find((c) => c.name === 'prop.add')!.args).not.toHaveProperty('prefetch')
   })
 
-  it("is one step of the renderer's history, the lighting set in it included", async () => {
-    let lightingSent = false
-    fake.native.lightingSent.mockImplementationOnce(async () => {
-      lightingSent = true
-      fake.sent.push({ name: 'lighting sent', args: {} })
-    })
+  it("is one step of the renderer's history, the lighting and the backdrop set in it included", async () => {
+    fake.native.lightingSent.mockImplementationOnce(async () => void fake.sent.push({ name: 'lighting sent', args: {} }))
+    fake.native.backdropSent.mockImplementationOnce(async () => void fake.sent.push({ name: 'backdrop sent', args: {} }))
     await applyNativeScene({ version: 2, props: [figure] } as unknown as SceneFile, { label: 'Open Beach' })
     const names = fake.sent.map((c) => c.name)
     expect(fake.sent[0]).toEqual({ name: 'history.begin', args: { label: 'Open Beach', open: true } })
     expect(names.at(-1)).toBe('history.end')
-    expect(names.at(-2)).toBe('lighting sent')
-    expect(lightingSent).toBe(true)
+    expect(names.at(-2)).toBe('backdrop sent')
+    expect(names.at(-3)).toBe('lighting sent')
     expect(names).not.toContain('history.clear')
   })
 
@@ -299,9 +298,9 @@ describe('openScene', () => {
 
   it("opens a file from before the camera's settings simple and neutral, a newer one as it says", async () => {
     await applyNativeScene({ version: 2, props: [], raster: { toneMap: 'aces', exposure: 0.65 } } as unknown as SceneFile)
-    expect(fake.app.setRaster).toHaveBeenLastCalledWith({ exposureMode: 'simple', whiteBalance: 6500, tint: 0, contrast: 1, saturation: 1, vignette: 0, groundWater: 0, groundRipples: 0.25, groundDepth: 0.5, groundWaves: 0.4, backdrop: 'none', backdropSeed: 1, backdropSize: 60, backdropDensity: 1, backdropRelief: 1, backdropAir: 6, backdropMature: false, backdropWind: 0, backdropWindFrom: 90, look: null, lookStrength: 1, bloom: 0, star: 0, localShadows: 0, localHighlights: 0, toe: 0.5, shoulder: 0.5, highlightsToWhite: 0.5, toneMap: 'aces', exposure: 0.65 })
+    expect(fake.app.setRaster).toHaveBeenLastCalledWith({ exposureMode: 'simple', whiteBalance: 6500, tint: 0, contrast: 1, saturation: 1, vignette: 0, groundWater: 0, groundRipples: 0.25, groundDepth: 0.5, groundWaves: 0.4, look: null, lookStrength: 1, bloom: 0, star: 0, localShadows: 0, localHighlights: 0, toe: 0.5, shoulder: 0.5, highlightsToWhite: 0.5, toneMap: 'aces', exposure: 0.65 })
     await applyNativeScene({ version: 2, props: [], raster: { whiteBalance: 4000, vignette: 0.2 } } as unknown as SceneFile)
-    expect(fake.app.setRaster).toHaveBeenLastCalledWith({ exposureMode: 'simple', whiteBalance: 4000, tint: 0, contrast: 1, saturation: 1, vignette: 0.2, groundWater: 0, groundRipples: 0.25, groundDepth: 0.5, groundWaves: 0.4, backdrop: 'none', backdropSeed: 1, backdropSize: 60, backdropDensity: 1, backdropRelief: 1, backdropAir: 6, backdropMature: false, backdropWind: 0, backdropWindFrom: 90, look: null, lookStrength: 1, bloom: 0, star: 0, localShadows: 0, localHighlights: 0, toe: 0.5, shoulder: 0.5, highlightsToWhite: 0.5 })
+    expect(fake.app.setRaster).toHaveBeenLastCalledWith({ exposureMode: 'simple', whiteBalance: 4000, tint: 0, contrast: 1, saturation: 1, vignette: 0.2, groundWater: 0, groundRipples: 0.25, groundDepth: 0.5, groundWaves: 0.4, look: null, lookStrength: 1, bloom: 0, star: 0, localShadows: 0, localHighlights: 0, toe: 0.5, shoulder: 0.5, highlightsToWhite: 0.5 })
   })
 
   it('opens a file from before looks with none, and a newer one with its look as the renderer takes it', async () => {
@@ -322,11 +321,21 @@ describe('openScene', () => {
     expect(fake.app.setRaster).toHaveBeenLastCalledWith(expect.objectContaining({ ground: 'water', groundDepth: 1.5, groundWaves: 0.1 }))
   })
 
-  it('opens a file from before backdrops with none, a newer one with its meadow', async () => {
+  it('opens a file from before backdrops with none, and one with a backdrop with it, wherever the file has it', async () => {
+    const none = { kind: 'none', seed: 1, size: 60, density: 1, relief: 1, air: 6, mature: false, wind: 0, windFrom: 90 }
     await applyNativeScene({ version: 2, props: [], raster: { ground: 'floor' } } as unknown as SceneFile)
-    expect(fake.app.setRaster).toHaveBeenLastCalledWith(expect.objectContaining({ backdrop: 'none', backdropSize: 60 }))
+    expect(fake.app.setBackdrop).toHaveBeenLastCalledWith(none)
+    // not even raster options: the scene on screen before it may have had one, which goes
+    await applyNativeScene({ version: 2, props: [] } as unknown as SceneFile)
+    expect(fake.app.setBackdrop).toHaveBeenLastCalledWith(none)
+    // a file from before the World tab has it among its raster options, which no longer take it
     await applyNativeScene({ version: 2, props: [], raster: { backdrop: 'meadow', backdropSeed: 7, backdropSize: 90 } } as unknown as SceneFile)
-    expect(fake.app.setRaster).toHaveBeenLastCalledWith(expect.objectContaining({ backdrop: 'meadow', backdropSeed: 7, backdropSize: 90, backdropDensity: 1, backdropRelief: 1, backdropAir: 6 }))
+    expect(fake.app.setBackdrop).toHaveBeenLastCalledWith({ ...none, kind: 'meadow', seed: 7, size: 90 })
+    expect(fake.app.setRaster.mock.lastCall![0]).not.toHaveProperty('backdrop')
+    expect(fake.app.setRaster.mock.lastCall![0]).not.toHaveProperty('backdropSeed')
+    // a newer one as its own section, which wins over anything left among the raster options
+    await applyNativeScene({ version: 3, props: [], raster: { backdrop: 'meadow' }, backdrop: { kind: 'forest', seed: 4, wind: 30 } } as unknown as SceneFile)
+    expect(fake.app.setBackdrop).toHaveBeenLastCalledWith({ ...none, kind: 'forest', seed: 4, wind: 30 })
   })
 
   it('leaves a file with no view to be framed', async () => {

@@ -1,52 +1,81 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
+import { backdropFromRaster, backdropFromTopic, backdropPatch, backdropStanding, nextSeed, readBackdrop, withoutBackdrop, BACKDROP_SEEDS } from '../../src/lib/native/backdrop'
+import { defaultBackdrop, defaultRaster } from '../../src/lib/options'
 
-vi.mock('../../src/lib/state/native.svelte', () => ({ native: { applySettings: vi.fn(async () => {}) } }))
-const ipc = vi.hoisted(() => ({
-  backdropKitStatus: vi.fn(async () => ({ ready: false, dir: 'kit' })),
-  downloadBackdropKit: vi.fn(),
-  cancelBackdropKit: vi.fn(async () => {}),
-}))
-vi.mock('../../src/lib/ipc', () => ipc)
+const meadow = { kind: 'meadow', seed: 5, size: 80, density: 1.5, relief: 0.5, air: 9, mature: true, wind: 40, windFrom: -30 } as const
 
-import { checkKit, downloadKit, kit, progressText } from '../../src/lib/native/backdrop.svelte'
-import { native } from '../../src/lib/state/native.svelte'
-
-describe("the backdrop's plants", () => {
-  it('says how far the download is', () => {
-    expect(progressText(0, 0, '')).toBe('Starting')
-    expect(progressText(0, 0, 'Asking Poly Haven')).toBe('Asking Poly Haven')
-    expect(progressText(34 << 20, 127 << 20, 'fir.bin')).toBe('34 of 127 MB')
-    expect(progressText(127 << 20, 127 << 20, 'Preparing the plants')).toBe('Preparing the plants')
+describe('the backdrop, a state of its own', () => {
+  it('sends everything the panel sets, and reads it back from the topic', () => {
+    expect(backdropPatch(meadow)).toEqual(meadow)
+    // none is sent as none, so a renderer that has one takes it down
+    expect(backdropPatch(defaultBackdrop)).toMatchObject({ kind: 'none' })
+    // the renderer's own words about it, state and plants, are not the panel's to keep
+    const back = backdropFromTopic({ ...meadow, state: 'ready', plants: 86000 })
+    expect(back).toEqual(meadow)
+    expect(back).not.toHaveProperty('state')
+    expect(back).not.toHaveProperty('plants')
   })
 
-  it('has the renderer read the folder again once they are there', async () => {
-    await checkKit()
-    expect(kit.ready).toBe(false)
-    ipc.downloadBackdropKit.mockImplementation(async (onProgress: (p: { done: number; total: number; step: string }) => void) => {
-      onProgress({ done: 5, total: 10, step: 'grass.bin' })
-      expect(kit).toMatchObject({ downloading: true, done: 5, total: 10, step: 'grass.bin' })
-      return { ready: true, dir: 'kit' }
+  it('reads nothing from what is no backdrop topic', () => {
+    // a renderer from before protocol 70 has no such topic: the panel's stays
+    expect(backdropFromTopic(undefined)).toBeNull()
+    expect(backdropFromTopic(null)).toBeNull()
+    expect(backdropFromTopic({ state: 'off' })).toBeNull()
+    expect(backdropFromTopic([])).toBeNull()
+  })
+
+  it('says whether it stands and how many plants, off with no topic', () => {
+    expect(backdropStanding(undefined)).toEqual({ state: 'off', plants: 0 })
+    expect(backdropStanding({ ...meadow, state: 'loading' })).toEqual({ state: 'loading', plants: 0 })
+    expect(backdropStanding({ ...meadow, state: 'ready', plants: 86000 })).toEqual({ state: 'ready', plants: 86000 })
+  })
+
+  it('reads a saved one over the defaults, within the ranges the renderer takes', () => {
+    expect(readBackdrop(undefined)).toEqual(defaultBackdrop)
+    expect(readBackdrop('meadow')).toEqual(defaultBackdrop)
+    // one saved before a value was added takes that value's default
+    expect(readBackdrop({ kind: 'forest', seed: 3 })).toEqual({ ...defaultBackdrop, kind: 'forest', seed: 3 })
+    expect(readBackdrop(meadow)).toEqual(meadow)
+    // what makes no sense is left at its default, and a number is held to its range
+    expect(readBackdrop({ kind: 'jungle', size: 5000, density: 0, relief: 'steep', air: 99, mature: 1, wind: -5, seed: 2.6 })).toEqual({
+      ...defaultBackdrop,
+      size: 200,
+      density: 0.25,
+      air: 20,
+      wind: 0,
+      seed: 3,
     })
-    await downloadKit()
-    expect(kit).toMatchObject({ ready: true, downloading: false, error: '' })
-    expect(native.applySettings).toHaveBeenCalledWith({ backdropKitChanged: true })
+    // where the wind blows from wraps round, as the renderer wraps it
+    expect(readBackdrop({ windFrom: 270 }).windFrom).toBe(-90)
+    expect(readBackdrop({ windFrom: -450 }).windFrom).toBe(-90)
+    // read whole, so nothing of the one before it is left: a file with none takes one down
+    expect(readBackdrop({}).kind).toBe('none')
   })
 
-  it("knows an older build's plants from none", async () => {
-    ipc.backdropKitStatus.mockResolvedValueOnce({ ready: false, stale: true, dir: 'kit' } as never)
-    await checkKit()
-    expect(kit).toMatchObject({ ready: false, stale: true, checked: true })
-    await checkKit()
-    expect(kit.stale).toBe(false)
+  it('shuffles to the next arrangement, round again at the last the renderer takes', () => {
+    expect(nextSeed(1)).toBe(2)
+    expect(nextSeed(BACKDROP_SEEDS)).toBe(0)
+  })
+})
+
+describe('a backdrop saved among the raster options, before it was its own', () => {
+  const old = { ...defaultRaster, backdrop: 'meadow', backdropSeed: 7, backdropSize: 90, backdropWind: 25 }
+
+  it('is found there and read under its own names', () => {
+    expect(backdropFromRaster(old)).toEqual({ kind: 'meadow', seed: 7, size: 90, wind: 25 })
+    expect(readBackdrop(backdropFromRaster(old))).toEqual({ ...defaultBackdrop, kind: 'meadow', seed: 7, size: 90, wind: 25 })
   })
 
-  it('says why a download stopped, and nothing of one that was cancelled', async () => {
-    kit.ready = false
-    ipc.downloadBackdropKit.mockRejectedValueOnce('No connection to Poly Haven (timed out)')
-    await downloadKit()
-    expect(kit).toMatchObject({ ready: false, downloading: false, error: 'No connection to Poly Haven (timed out)' })
-    ipc.downloadBackdropKit.mockRejectedValueOnce('Cancelled')
-    await downloadKit()
-    expect(kit.error).toBe('')
+  it('is none when the options hold none', () => {
+    expect(backdropFromRaster(defaultRaster)).toBeNull()
+    expect(backdropFromRaster(undefined)).toBeNull()
+    // sliders without a kind are no backdrop
+    expect(backdropFromRaster({ backdropSize: 90 })).toBeNull()
+    expect(readBackdrop(backdropFromRaster({ ground: 'floor' }))).toEqual(defaultBackdrop)
+  })
+
+  it('leaves the raster options without it', () => {
+    expect(withoutBackdrop(old)).toEqual(defaultRaster)
+    expect(withoutBackdrop(defaultRaster)).toEqual(defaultRaster)
   })
 })

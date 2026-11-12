@@ -1,19 +1,18 @@
 <script lang="ts">
   // The Light tab: what lights the scene. Presets (the built-in set-ups and the person's own), the
   // environment, the sun and its shadows, and what is seen behind and under the figures. How the
-  // camera takes the light (exposure, white balance, the tone curve) is the Camera tab's.
+  // camera takes the light (exposure, white balance, the tone curve) is the Camera tab's, and the
+  // land round the scene the World tab's.
   import { app } from '../lib/state/app.svelte'
   import Slider from './Slider.svelte'
   import ColorPicker from './ColorPicker.svelte'
   import SunDial from './SunDial.svelte'
   import { openHdriDialog, loadHdri, useBuiltinEnvironment } from '../lib/actions'
   import { native } from '../lib/state/native.svelte'
-  import { cancelKit, checkKit, downloadKit, kit, progressText } from '../lib/native/backdrop.svelte'
   import {
     CLOUD_TYPE_THICKNESS,
     defaultLighting as D,
     defaultRaster as R,
-    type Backdrop,
     type CloudType,
     type EnvSource,
     type RasterOptions,
@@ -121,25 +120,8 @@
     { id: 'catcher', label: 'Shadows only', title: 'Only the shadows on the background, as a photo composite has them' },
     { id: 'off', label: 'None', title: 'Nothing under the figures' },
   ]
-  const BACKDROPS: { id: Backdrop; label: string; title: string }[] = [
-    { id: 'none', label: 'None', title: 'Nothing beyond the scene but the environment' },
-    { id: 'meadow', label: 'Meadow', title: "Grass and flowers round the scene, bushes and firs beyond, and rolling ground out to wooded hills at the horizon. Its own ground takes the floor's place" },
-    { id: 'forest', label: 'Forest', title: "A glade in a fir wood that runs to the horizon: ferns, bushes, mossy rocks, stumps and dead wood on a floor of needles. Its own ground takes the floor's place" },
-  ]
-  // whether the plants are there is the app's to know: asked when a backdrop is first wanted
-  $effect(() => {
-    if (app.raster.backdrop !== 'none') void checkKit()
-  })
-  const planted = $derived(native.backdrop)
-  // the renderer found no plants in the folder though the app has them listed: they are fetched again
-  const needsKit = $derived(kit.checked && (!kit.ready || planted.state === 'missing'))
-  // Mature woods' grown firs: fir_tree_01's 14 m variant and its maps (backdrop_kit.rs), fetched the
-  // first time they are asked for; the setting changes once they are there
-  const MATURE_MB = 160
-  async function setMature(on: boolean) {
-    if (on && !kit.mature && !(await downloadKit(true))) return
-    app.setRaster({ backdropMature: on })
-  }
+  // a backdrop that stands (the World tab) has its own ground, and this one isn't drawn under it
+  const land = $derived(native.backdrop.state === 'ready' ? app.backdrop.kind : null)
 </script>
 
 <Section title="Presets" id="light.presets">
@@ -458,11 +440,19 @@
     <span>Ground</span>
     <div class="seg wide" role="group" aria-label="Ground">
       {#each GROUNDS as g (g.id)}
-        <button class:on={app.raster.ground === g.id} aria-pressed={app.raster.ground === g.id} title={g.title} onclick={() => app.setRaster({ ground: g.id })}>{g.label}</button>
+        <button
+          class:on={app.raster.ground === g.id}
+          aria-pressed={app.raster.ground === g.id}
+          disabled={!!land}
+          title={land ? `The ${land}'s own ground stands in its place` : g.title}
+          onclick={() => app.setRaster({ ground: g.id })}>{g.label}</button
+        >
       {/each}
     </div>
   </div>
-  {#if app.raster.ground === 'floor'}
+  {#if land}
+    <!-- nothing of the ground's plane shows: its own settings wait for it to come back -->
+  {:else if app.raster.ground === 'floor'}
     <Slider
       label="Wet"
       title="Water on the floor: damp patches at first, all of it damp by the middle, puddles from a third of the way that join until the floor is under a sheet of water. Wet ground is darker and glossier; the puddles reflect. For water the figures stand in, Ground's Water"
@@ -488,97 +478,6 @@
     />
     <Slider label="Waves" title="A gentle swell, a few centimetres from trough to crest at most: 0 is still water" value={app.raster.groundWaves} reset={R.groundWaves} oninput={(v) => app.setRaster({ groundWaves: v })} />
     <Slider label="Ripples" title="A breeze on the water: 0 is still, a mirror" value={app.raster.groundRipples} reset={R.groundRipples} oninput={(v) => app.setRaster({ groundRipples: v })} />
-  {/if}
-  <div class="field">
-    <span>Backdrop</span>
-    <div class="seg wide" role="group" aria-label="Backdrop">
-      {#each BACKDROPS as b (b.id)}
-        <button class:on={app.raster.backdrop === b.id} aria-pressed={app.raster.backdrop === b.id} title={b.title} onclick={() => app.setRaster({ backdrop: b.id })}>{b.label}</button>
-      {/each}
-    </div>
-  </div>
-  {#if app.raster.backdrop !== 'none'}
-    {#if kit.downloading}
-      <p class="hint row">
-        <span class="spinner"></span>Downloading {kit.downloadingMature ? 'the grown firs' : 'the plants'}: {progressText(kit.done, kit.total, kit.step)}
-        <button class="link" onclick={cancelKit}>Cancel</button>
-      </p>
-    {:else if needsKit}
-      {#if kit.stale}
-        <p class="hint">The plants need bringing up to date for this version of the app. What is already downloaded is kept, so it is mostly a matter of seconds.</p>
-      {:else}
-        <p class="hint">The plants are not part of the app: they are Poly Haven's (free, CC0), about 160 MB to download once.</p>
-      {/if}
-      {#if kit.error}<p class="hint">The download stopped: {kit.error}. What it fetched is kept.</p>{/if}
-      <button class="ghost" onclick={() => downloadKit()} title="Fetch the grass, flowers, ferns, bushes, firs, rocks and ground from polyhaven.com into the app's assets folder">{kit.stale ? 'Update the plants' : 'Download the plants'}</button>
-    {:else}
-      {#if planted.state === 'loading'}<p class="hint row"><span class="spinner"></span>Planting…</p>{/if}
-      <Slider
-        label="Size"
-        title="How far across the thick grass and the flowers or ferns are, round the scene and round wherever the camera stands; beyond it, thinner grass carries on. The trees, the rocks and the hills stay where they are. Thick grass further out costs a little of each frame"
-        value={app.raster.backdropSize}
-        min={20}
-        max={200}
-        step={5}
-        digits={0}
-        unit=" m"
-        reset={R.backdropSize}
-        onchange={(v) => app.setRaster({ backdropSize: v })}
-      />
-      <Slider label="Density" title="How thickly it is planted: 1 as designed" value={app.raster.backdropDensity} min={0.25} max={2} step={0.05} unit="×" reset={R.backdropDensity} onchange={(v) => app.setRaster({ backdropDensity: v })} />
-      <Slider label="Hills" title="How much the ground rolls, and how high it rises toward the horizon: 0 is flat. Where the figures stand it is always level" value={app.raster.backdropRelief} min={0} max={2} step={0.05} reset={R.backdropRelief} onchange={(v) => app.setRaster({ backdropRelief: v })} />
-      <Slider
-        label="Distance haze"
-        title="How much the air veils the land with distance, under the sky: the far woods and hills go pale and blue, and the clouds' shadows show in the air. Each metre of the land counts as this many metres of air; 1 is the air as it is, through which a wood a few hundred metres off is as sharp and dark as a near one"
-        value={app.raster.backdropAir}
-        min={1}
-        max={20}
-        step={0.5}
-        digits={1}
-        unit="×"
-        reset={R.backdropAir}
-        oninput={(v) => app.setRaster({ backdropAir: v })}
-      />
-      <Switch
-        label="Mature woods"
-        title={`Old firs of 14 to 21 m among the young ones of the near woods. Each is millions of triangles: frames in the woods take longer, and the first time they are downloaded from Poly Haven (${MATURE_MB} MB)`}
-        checked={app.raster.backdropMature}
-        onchange={setMature}
-      />
-      {#if kit.error && !kit.mature && app.raster.backdropMature}<p class="hint">The grown firs' download stopped: {kit.error}. What it fetched is kept.</p>{/if}
-      <Slider
-        label="Wind"
-        title="The trees, saplings and bushes sway in it, gusts rolling across the woods. 20-30 km/h is a breeze in the treetops, 60 a strong wind. The grass stays still"
-        value={app.raster.backdropWind}
-        min={0}
-        max={100}
-        step={1}
-        digits={0}
-        unit=" km/h"
-        reset={R.backdropWind}
-        oninput={(v) => app.setRaster({ backdropWind: v })}
-      />
-      {#if app.raster.backdropWind > 0}
-        <Slider
-          label="Wind from"
-          title="Where the wind blows from, as the sun's azimuth: the trees lean away from it"
-          value={app.raster.backdropWindFrom}
-          min={-180}
-          max={180}
-          step={1}
-          digits={0}
-          unit="°"
-          reset={R.backdropWindFrom}
-          oninput={(v) => app.setRaster({ backdropWindFrom: v })}
-        />
-        <p class="hint">While the trees sway the view stays live and the still doesn't refine. Set Wind to 0 for a refined still.</p>
-      {/if}
-      <div class="field">
-        <span>Arrangement</span>
-        <button class="ghost shuffle" title="Other hills, and other places for every plant" onclick={() => app.setRaster({ backdropSeed: app.raster.backdropSeed + 1 })}>Shuffle</button>
-      </div>
-      {#if planted.state === 'ready'}<p class="hint">{planted.plants.toLocaleString('en-US')} plants. The floor gives way to the {app.raster.backdrop}'s own ground.</p>{/if}
-    {/if}
   {/if}
 </Section>
 
@@ -714,4 +613,5 @@
   .shuffle {
     justify-self: start;
   }
+
 </style>

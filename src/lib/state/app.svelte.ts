@@ -2,7 +2,7 @@
 // what the panels edit and show, and is the single place UI components read from and call into.
 
 import { defaultSettings, type Settings, type CompactSummary, type InstallSummary, setSettings } from '../ipc'
-import { gizmoView, defaultLighting, defaultRaster, type LightingState, type RasterOptions, type ViewOptions, type CameraOptions } from '../options'
+import { gizmoView, defaultBackdrop, defaultLighting, defaultRaster, type BackdropOptions, type LightingState, type RasterOptions, type ViewOptions, type CameraOptions } from '../options'
 import type { LibraryScope } from './library.svelte'
 import { native } from './native.svelte'
 import { savedLighting, type TopicValues } from '../native/lighting'
@@ -16,15 +16,6 @@ const LIGHTING_RASTER: (keyof RasterOptions)[] = [
   'groundRipples',
   'groundDepth',
   'groundWaves',
-  'backdrop',
-  'backdropSeed',
-  'backdropSize',
-  'backdropDensity',
-  'backdropRelief',
-  'backdropAir',
-  'backdropMature',
-  'backdropWind',
-  'backdropWindFrom',
   'toneMap',
   'exposure',
   'exposureMode',
@@ -53,7 +44,7 @@ const LIGHTING_RASTER: (keyof RasterOptions)[] = [
  */
 const GRADE_RASTER = new Set<keyof RasterOptions>(['toneMap', 'whiteBalance', 'tint', 'contrast', 'saturation', 'vignette', 'look', 'lookStrength', 'bloom', 'star', 'localShadows', 'localHighlights', 'toe', 'shoulder', 'highlightsToWhite'])
 
-export type Tab = 'scene' | 'material' | 'clothes' | 'morphs' | 'pose' | 'physics' | 'animation' | 'lighting' | 'view' | 'render'
+export type Tab = 'scene' | 'material' | 'clothes' | 'morphs' | 'pose' | 'physics' | 'animation' | 'lighting' | 'world' | 'view' | 'render'
 
 export interface InstallState {
   running: boolean
@@ -82,6 +73,8 @@ class AppState {
   /** The lighting preset put on last (lightingPresets.ts), which the Light tab offers to go back to once changed; null for none. */
   lightingPreset = $state<string | null>(null)
   raster = $state<RasterOptions>({ ...defaultRaster })
+  /** The land round the scene (the World tab): the renderer's backdrop, a state of its own beside the lighting. */
+  backdrop = $state<BackdropOptions>({ ...defaultBackdrop })
   libraryOpen = $state(false)
   exportOpen = $state(false)
   /** The Preferences dialog: the content library, the texture and shader caches. */
@@ -204,6 +197,27 @@ class AppState {
 
   saveLighting() {
     this.updateSettings({ lighting: savedLighting(this.lighting, this.raster) })
+  }
+
+  setBackdrop(patch: Partial<BackdropOptions>) {
+    Object.assign(this.backdrop, patch)
+    native.sendBackdrop()
+    this.saveBackdrop()
+  }
+
+  /** The renderer's backdrop topic (an undo, a value it clamped): only what differs. */
+  syncBackdrop(values: Partial<BackdropOptions>) {
+    let changed = false
+    for (const [k, v] of Object.entries(values) as [keyof BackdropOptions, never][]) {
+      if (v === undefined || this.backdrop[k] === v) continue
+      this.backdrop[k] = v
+      changed = true
+    }
+    if (changed) this.saveBackdrop()
+  }
+
+  saveBackdrop() {
+    this.updateSettings({ backdrop: { ...this.backdrop } })
   }
 
   /** The Subdivision the renderer loads with: the open scene's, else the setting's. */

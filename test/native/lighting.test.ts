@@ -24,7 +24,6 @@ function topicAfter(patch: ReturnType<typeof lightingPatch>, extra: Partial<Ligh
     clouds: { ...base.clouds!, ...patch.clouds } as LightingTopic['clouds'],
     haze: { ...base.haze!, ...patch.haze } as LightingTopic['haze'],
     ground: { ...base.ground, ...patch.ground } as LightingTopic['ground'],
-    backdrop: { kind: 'none', seed: 1, size: 60, density: 1, relief: 1, ...patch.backdrop } as LightingTopic['backdrop'],
     tonemap: { ...base.tonemap, ...patch.tonemap } as LightingTopic['tonemap'],
   }
 }
@@ -149,29 +148,12 @@ describe('native lighting mapping', () => {
     expect(fromTopic(topicAfter(p))!.raster).toMatchObject({ ground: 'water', groundDepth: 1.2, groundWaves: 0.8 })
   })
 
-  it('sends a backdrop and reads it back', () => {
-    const p = lightingPatch(
-      defaultLighting,
-      { ...defaultRaster, backdrop: 'meadow', backdropSeed: 5, backdropSize: 80, backdropDensity: 1.5, backdropRelief: 0.5, backdropAir: 9, backdropMature: true, backdropWind: 40, backdropWindFrom: -30 },
-      null,
-    )
-    expect(p.backdrop).toEqual({ kind: 'meadow', seed: 5, size: 80, density: 1.5, relief: 0.5, air: 9, mature: true, wind: 40, windFrom: -30 })
-    // the renderer's own words about it, state and plants, are not the panel's to keep
-    const topic = topicAfter(p)
-    topic.backdrop = { ...topic.backdrop!, state: 'ready', plants: 86000 }
-    const back = fromTopic(topic)!.raster
-    expect(back).toMatchObject({ backdrop: 'meadow', backdropSeed: 5, backdropSize: 80, backdropDensity: 1.5, backdropRelief: 0.5, backdropAir: 9, backdropMature: true, backdropWind: 40, backdropWindFrom: -30 })
-    // a renderer from before protocol 67 says nothing of mature woods: the panel's stays
-    const before67 = topicAfter(p)
-    delete before67.backdrop!.mature
-    expect(fromTopic(before67)!.raster).not.toHaveProperty('backdropMature')
-    expect(back).not.toHaveProperty('state')
-    // a renderer from before protocol 64 has none in its topic: the panel's stays
-    const old = topicAfter(p)
-    delete old.backdrop
-    expect(fromTopic(old)!.raster.backdrop).toBeUndefined()
-    // none is sent as none, so a renderer that has one takes it down
-    expect(lightingPatch(defaultLighting, defaultRaster, null).backdrop).toMatchObject({ kind: 'none' })
+  it('has nothing of the backdrop, which is a state of its own', () => {
+    expect(lightingPatch(defaultLighting, defaultRaster, null)).not.toHaveProperty('backdrop')
+    expect(savedLighting(defaultLighting, defaultRaster).raster).not.toHaveProperty('backdrop')
+    // nor does a topic that still has one (a renderer from before protocol 70) put it among the raster options
+    const old = { ...topicAfter({}), backdrop: { kind: 'meadow', seed: 5 } }
+    expect(fromTopic(old)!.raster).not.toHaveProperty('backdrop')
   })
 
   it("sends the sky's clouds and reads them back", () => {
@@ -305,15 +287,6 @@ describe('native lighting mapping', () => {
       groundRipples: 0.25,
       groundDepth: 0.5,
       groundWaves: 0.4,
-      backdrop: 'none',
-      backdropSeed: 1,
-      backdropSize: 60,
-      backdropDensity: 1,
-      backdropRelief: 1,
-      backdropAir: 6,
-      backdropMature: false,
-      backdropWind: 0,
-      backdropWindFrom: 90,
       toneMap: 'agx',
       exposure: 1.3,
       exposureMode: 'simple',

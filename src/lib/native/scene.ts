@@ -5,6 +5,7 @@
 
 import { app } from '../state/app.svelte'
 import { cloudsFromBefore, defaultLighting, defaultRaster } from '../options'
+import { backdropFromRaster, readBackdrop } from './backdrop'
 import { readLook } from '../imageLooks'
 import { native } from '../state/native.svelte'
 import { SCENE_VERSION, sceneSubdivision, type SceneContact, type SceneRain, type SceneFigure, type ScenePhysics, type SceneSecondary, type SceneSoft, type SceneAnimation, type SceneFile, type SceneMaterial, type SceneProp } from '../scene/sceneFile'
@@ -155,6 +156,7 @@ export async function nativeScene(): Promise<SceneFile | null> {
     },
     lighting: { ...app.lighting, hdri: app.settings.hdri },
     raster: { ...app.raster },
+    backdrop: { ...app.backdrop },
     render: { rtxSkinMode: app.settings.rtxSkinMode },
   }
 }
@@ -196,8 +198,9 @@ export async function applyNativeScene(scene: SceneFile, opts: { times?: OpenTim
   try {
     await history('history.begin', { label: opts.label ?? 'Open scene', open: true })
     const problems = await openScene(scene, opts.times)
-    // the file's lighting goes out a frame after it is set: in the step too
+    // the file's lighting and backdrop go out a frame after they are set: in the step too
     await native.lightingSent()
+    await native.backdropSent()
     return problems
   } finally {
     native.openingScene = false
@@ -275,14 +278,16 @@ async function openScene(scene: SceneFile, times?: OpenTimes): Promise<string[]>
     app.lightingPreset = null
   }
   if (scene.raster) {
-    const { ground, groundWater, groundRipples, groundDepth, groundWaves, backdrop, backdropSeed, backdropSize, backdropDensity, backdropRelief, backdropAir, backdropMature, backdropWind, backdropWindFrom, toneMap, exposure, exposureMode, shutter, iso, whiteBalance, tint, contrast, saturation, vignette, look, lookStrength, bloom, star, localShadows, localHighlights, toe, shoulder, highlightsToWhite } = scene.raster
+    const { ground, groundWater, groundRipples, groundDepth, groundWaves, toneMap, exposure, exposureMode, shutter, iso, whiteBalance, tint, contrast, saturation, vignette, look, lookStrength, bloom, star, localShadows, localHighlights, toe, shoulder, highlightsToWhite } = scene.raster
     // a file from before the camera's settings looks as it did: simple exposure, neutral colour; one
-    // from before water on the ground, dry; one from before looks, none; and one from before
-    // backdrops stands on the floor alone
-    const before = { backdrop: 'none' as const, backdropSeed: defaultRaster.backdropSeed, backdropSize: defaultRaster.backdropSize, backdropDensity: defaultRaster.backdropDensity, backdropRelief: defaultRaster.backdropRelief, backdropAir: defaultRaster.backdropAir, backdropMature: false, backdropWind: 0, backdropWindFrom: defaultRaster.backdropWindFrom, exposureMode: 'simple' as const, whiteBalance: 6500, tint: 0, contrast: 1, saturation: 1, vignette: 0, groundWater: 0, groundRipples: defaultRaster.groundRipples, groundDepth: defaultRaster.groundDepth, groundWaves: defaultRaster.groundWaves, look: null, lookStrength: 1, bloom: 0, star: 0, localShadows: 0, localHighlights: 0, toe: 0.5, shoulder: 0.5, highlightsToWhite: 0.5 }
-    const saved = { ground, groundWater, groundRipples, groundDepth, groundWaves, backdrop, backdropSeed, backdropSize, backdropDensity, backdropRelief, backdropAir, backdropMature, backdropWind, backdropWindFrom, toneMap, exposure, exposureMode, shutter, iso, whiteBalance, tint, contrast, saturation, vignette, look: look === undefined ? undefined : readLook(look), lookStrength, bloom, star, localShadows, localHighlights, toe, shoulder, highlightsToWhite }
+    // from before water on the ground, dry; one from before looks, none
+    const before = { exposureMode: 'simple' as const, whiteBalance: 6500, tint: 0, contrast: 1, saturation: 1, vignette: 0, groundWater: 0, groundRipples: defaultRaster.groundRipples, groundDepth: defaultRaster.groundDepth, groundWaves: defaultRaster.groundWaves, look: null, lookStrength: 1, bloom: 0, star: 0, localShadows: 0, localHighlights: 0, toe: 0.5, shoulder: 0.5, highlightsToWhite: 0.5 }
+    const saved = { ground, groundWater, groundRipples, groundDepth, groundWaves, toneMap, exposure, exposureMode, shutter, iso, whiteBalance, tint, contrast, saturation, vignette, look: look === undefined ? undefined : readLook(look), lookStrength, bloom, star, localShadows, localHighlights, toe, shoulder, highlightsToWhite }
     app.setRaster({ ...before, ...Object.fromEntries(Object.entries(saved).filter(([, v]) => v !== undefined)) })
   }
+  // the land round the scene, whole: a file from before the World tab has it among its raster options,
+  // and one from before backdrops stands on the floor alone
+  app.setBackdrop(readBackdrop(scene.backdrop ?? backdropFromRaster(scene.raster)))
   if (scene.view) {
     const free = scene.view.free
     try {

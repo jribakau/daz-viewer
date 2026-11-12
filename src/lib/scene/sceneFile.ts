@@ -2,8 +2,8 @@
 // back by itself. Every prop of the scene (a DAZ figure, a model, a camera, a light) is stored with
 // where it stands and what it rides on; figures and models as where they came from, not as
 // geometry, with the state the panels edit: what a figure wears, dial values, pose channels,
-// material edits. Then lighting, the view, render options and the skin model. native/scene.ts
-// writes and applies it.
+// material edits. Then lighting, the backdrop, the view, render options and the skin model.
+// native/scene.ts writes and applies it.
 //
 // Morph dials are stored whole (every non-zero dial), not as a diff: a character preset sets
 // hundreds of dials at load, and whether the user moved one later makes no difference to what
@@ -14,7 +14,7 @@
 // models, cameras and lights. A version 2 file reads as it is: its DAZ objects say "figure", and the
 // renderer reads what each is from its file.
 
-import type { LightingState, RasterOptions } from '../options'
+import type { BackdropOptions, LightingState, RasterOptions } from '../options'
 import type { Settings } from '../ipc'
 import { DAZ_KINDS, type CameraLens, type PropCamera, type PropKind, type PropLight, type Vec3 } from '../native/props'
 
@@ -181,6 +181,11 @@ export interface SceneFile {
   view: SceneView
   lighting: LightingState & { hdri: string | null }
   raster: RasterOptions
+  /**
+   * The land round the scene (the World tab). Absent from a file before 2026-11-12, which has it among
+   * `raster` (`backdrop`, `backdropSeed` and so on) or, older still, has none.
+   */
+  backdrop?: BackdropOptions
   /** A file before 2026-11-02 also has the view it was saved in, `mode` "raster" or "rtx": the renderer path traces only now. */
   render: { rtxSkinMode: Settings['rtxSkinMode'] }
 }

@@ -1,6 +1,6 @@
 // The backdrop's plants: whether the kit folder holds them, and their download
 // (src-tauri/src/backdrop_kit.rs). The renderer plants a backdrop from that folder
-// (fv_host_backdrop.cpp); with none there its topic says `missing` and the Light tab offers this.
+// (fv_host_backdrop.cpp); with none there its topic says `missing` and the World tab offers this.
 
 import { backdropKitStatus, cancelBackdropKit, downloadBackdropKit } from '../ipc'
 import { native } from '../state/native.svelte'

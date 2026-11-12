@@ -6,7 +6,7 @@ sample per pixel; half a second after the view stops it accumulates samples unde
 into a converged image. It lights the figures with an HDRI or the physical sky and a sun with soft
 shadows, over a floor (dry, damp or with puddles), clear water with gentle waves that the figures
 stand in, or a shadow catcher; or in a meadow that reaches the horizon, grass and flowers underfoot
-and firs beyond (Light › Background and ground › Backdrop; its plants are downloaded on first use). DAZ skin is rendered as a volume under the surface with Iray's own
+and firs beyond (the World tab's Backdrop; its plants are downloaded on first use). DAZ skin is rendered as a volume under the surface with Iray's own
 scattering measurements.
 
 The renderer is our fork of NVIDIA's [vk_gltf_renderer](https://github.com/nvpro-samples/vk_gltf_renderer)
@@ -284,7 +284,7 @@ src/lib/commands.svelte.ts  every command with its label and shortcut: the File 
                      the palette read it
 src/lib/ui/          the icon set, key bindings, command search and section folds (pure, unit-tested)
 src/lib/state/       app state, the renderer client (native.svelte.ts: commands, topics, input), the library index
-src/lib/native/      lighting, RTX quality and scene files as the renderer takes them
+src/lib/native/      lighting, the backdrop, RTX quality and scene files as the renderer takes them
 src/lib/actions.ts   open, drop, install, save and load scenes, export
 src-tauri/src/       starts the renderer (native.rs, renderer.rs), model:// file protocol, settings,
                      library scan, the product installer, the texture cooker and its loopback server,

@@ -35,7 +35,7 @@ const API: &str = "https://api.polyhaven.com/files/";
 /// Where Poly Haven's files are: a link to anywhere else in its file list is refused.
 const FILES: &str = "https://dl.polyhaven.org/";
 /// Poly Haven's API terms ask for a user agent that names the app, and a credit where its content is
-/// offered (the Light tab's line about the plants).
+/// offered (the World tab's line about the plants).
 const AGENT: &str = concat!("FigureViewer/", env!("CARGO_PKG_VERSION"));
 
 struct Plant {

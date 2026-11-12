@@ -2,10 +2,11 @@
 // the webview can fetch (thumbnails, scene files).
 
 import { Channel, invoke, isTauri } from '@tauri-apps/api/core'
-import { defaultView, defaultCamera, defaultLighting, lookOf, cloudsFromBefore, type ImageLook, type ViewOptions, type CameraOptions, type SavedLightPreset } from './options'
+import { defaultView, defaultCamera, defaultLighting, defaultBackdrop, lookOf, cloudsFromBefore, type BackdropOptions, type ImageLook, type ViewOptions, type CameraOptions, type SavedLightPreset } from './options'
 import { readLook } from './imageLooks'
 import { isHarmonyScheme, parseColor, type HarmonyScheme } from './color'
 import type { SavedLighting } from './native/lighting'
+import { backdropFromRaster, readBackdrop, withoutBackdrop } from './native/backdrop'
 import { RECENT_MORPHS } from './morphList'
 import { defaultFaceSettings, readFaceSettings, type FaceSettings } from './faceCapture'
 
@@ -69,6 +70,8 @@ export interface Settings {
   hdri: string | null
   /** The Light tab and the Render tab's shadow, ground, tone mapping and exposure choices; null until first changed. */
   lighting: SavedLighting | null
+  /** The World tab: the land round the scene (native/backdrop.ts). A file from before it was its own has it in `lighting.raster`. */
+  backdrop: BackdropOptions
   /** Viewport display (the viewport bar's Display). Stored by the Rust side as an opaque extra field. */
   view: ViewOptions
   /** The free view's lens and depth of field (Camera tab); camera props have their own. */
@@ -155,6 +158,7 @@ export const defaultSettings: Settings = {
   rtxSkinFaceOn: false,
   hdri: null,
   lighting: null,
+  backdrop: defaultBackdrop,
   view: { ...defaultView },
   camera: { ...defaultCamera },
   exportImage: { width: 1920, height: 1080, format: 'png' },
@@ -254,6 +258,8 @@ export function withDefaults(stored: Partial<Settings>): Settings {
     view: storedView(stored.view),
     camera: { ...d.camera, ...stored.camera },
     lighting: storedLighting(stored),
+    // its own, else as a file from before the World tab has it, among the lighting's raster options
+    backdrop: readBackdrop(stored.backdrop ?? backdropFromRaster(stored.lighting?.raster)),
     exportImage: { ...d.exportImage, ...stored.exportImage },
     settingsVersion: SETTINGS_VERSION,
     libraryRecent: Array.isArray(stored.libraryRecent) ? stored.libraryRecent.filter((e) => e && typeof e.rel === 'string') : [],
@@ -286,7 +292,8 @@ function storedPresets(stored: unknown): SavedLightPreset[] {
  */
 function storedLighting(stored: Partial<Settings>): SavedLighting | null {
   if (stored.lighting && typeof stored.lighting === 'object') {
-    const raster = { ...stored.lighting.raster }
+    // (the backdrop was once saved among them: it is the settings' own now)
+    const raster = withoutBackdrop({ ...stored.lighting.raster })
     // a look as the renderer takes it, or none: a bad one would have it refuse the whole lighting
     if ('look' in raster) raster.look = readLook(raster.look)
     return { light: cloudsFromBefore({ ...stored.lighting.light }), raster }
@@ -488,7 +495,7 @@ export function installAssets(paths: string[], force: boolean, onLine: (line: st
 /** Stops the install that is running (its extraction is killed); it answers with what it got done. */
 export const cancelInstall = () => invoke<void>('assets_install_cancel')
 
-/** The backdrop's plants (backdrop_kit.rs): whether the kit folder holds them, and where it is. */
+/** The backdrop's plants (backdrop_kit.rs; native/backdropKit.svelte.ts): whether the kit folder holds them, and where it is. */
 export interface BackdropKitStatus {
   ready: boolean
   /** The folder holds an older build's kit: a download brings it up to date, fetching only what it lacks. */

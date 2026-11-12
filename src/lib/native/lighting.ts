@@ -1,8 +1,8 @@
 // The Light tab and the ground and tone options as the native renderer's `lighting.set` patch, and
 // its `lighting` topic back into them (native/vk_gltf_renderer/src/fv_lighting.hpp). Units are the
-// panel's: the renderer converts.
+// panel's: the renderer converts. The land round the scene is its own (backdrop.ts).
 
-import { defaultCamera, defaultLighting, type Backdrop, type CloudType, type EnvSource, type ImageLook, type LightingState, type BackgroundMode, type RasterOptions, type ToneMap } from '../options'
+import { defaultCamera, defaultLighting, type CloudType, type EnvSource, type ImageLook, type LightingState, type BackgroundMode, type RasterOptions, type ToneMap } from '../options'
 import { readLook, sameLook } from '../imageLooks'
 import { skyShare, sunExposure } from '../sunPath'
 import { cameraExposure, shutterFor, shutterLimit } from '../camera'
@@ -33,26 +33,6 @@ export interface LightingTopic {
   /** Haze in the air (protocol 36; uneven, 38): absent from an older renderer's topic. */
   haze?: { enabled: boolean; visibility: number; glow: number; height?: number; patches?: number }
   ground: { mode: RasterOptions['ground']; height: 'auto' | number; color: string; roughness: number; darkness: number; fade: number; water: number; ripples: number; depth: number; waves: number }
-  /**
-   * The backdrop (protocol 64; its `air`, 65; absent from an older renderer's topic). Read-only: `state`, whether it
-   * stands (`missing`: the kit folder has no plants; `loading`: they are being read) and `plants`,
-   * how many it placed.
-   */
-  backdrop?: {
-    kind: Backdrop
-    seed: number
-    size: number
-    density: number
-    relief: number
-    air?: number
-    /** Protocol 67: grown firs in the near woods. */
-    mature?: boolean
-    /** Protocol 69: km/h the trees sway in, and where it blows from (degrees, as the sun's azimuth). */
-    wind?: number
-    windFrom?: number
-    state?: BackdropState
-    plants?: number
-  }
   tonemap: {
     method: ToneMap
     exposure: number
@@ -89,8 +69,6 @@ export interface LightingTopic {
     highlightsToWhite?: number
   }
 }
-
-export type BackdropState = 'off' | 'missing' | 'loading' | 'ready'
 
 type DeepPartial<T> = { [K in keyof T]?: T[K] extends object ? DeepPartial<T[K]> : T[K] }
 export type LightingPatch = DeepPartial<LightingTopic>
@@ -206,17 +184,6 @@ export function lightingPatch(L: LightingState, R: RasterOptions, hdri: string |
     },
     haze: { enabled: L.hazeEnabled, visibility: L.hazeVisibility, glow: L.hazeGlow, height: L.hazeHeight, patches: L.hazePatches },
     ground: { mode: R.ground, water: R.groundWater, ripples: R.groundRipples, depth: R.groundDepth, waves: R.groundWaves },
-    backdrop: {
-      kind: R.backdrop,
-      seed: R.backdropSeed,
-      size: R.backdropSize,
-      density: R.backdropDensity,
-      relief: R.backdropRelief,
-      air: R.backdropAir,
-      mature: R.backdropMature,
-      wind: R.backdropWind,
-      windFrom: R.backdropWindFrom,
-    },
     tonemap: {
       method: R.toneMap,
       exposure: sentExposure(L, R, aperture),
@@ -297,7 +264,7 @@ export interface TopicValues {
 export function fromTopic(topic: unknown, now?: { lighting: LightingState; raster: RasterOptions; lens?: { fStop: number } }): TopicValues | null {
   const t = topic as Partial<LightingTopic> | null
   if (!t || typeof t !== 'object' || !t.env || !t.sun || !t.ground || !t.tonemap) return null
-  const { env, sun, clouds, haze, ground, backdrop, tonemap } = t
+  const { env, sun, clouds, haze, ground, tonemap } = t
   const sky = {
     envSource: env.source,
     background: env.background,
@@ -350,20 +317,6 @@ export function fromTopic(topic: unknown, now?: { lighting: LightingState; raste
       groundRipples: ground.ripples,
       groundDepth: ground.depth,
       groundWaves: ground.waves,
-      // a renderer from before protocol 64 has no backdrop: undefined leaves the panel's
-      ...(backdrop
-        ? {
-            backdrop: backdrop.kind,
-            backdropSeed: backdrop.seed,
-            backdropSize: backdrop.size,
-            backdropDensity: backdrop.density,
-            backdropRelief: backdrop.relief,
-            ...(backdrop.air !== undefined ? { backdropAir: backdrop.air } : {}),
-            ...(backdrop.mature !== undefined ? { backdropMature: backdrop.mature } : {}),
-            ...(backdrop.wind !== undefined ? { backdropWind: backdrop.wind } : {}),
-            ...(backdrop.windFrom !== undefined ? { backdropWindFrom: backdrop.windFrom } : {}),
-          }
-        : {}),
       toneMap: tonemap.method,
       exposure: held || manual ? now!.raster.exposure : tonemap.exposure / sunExposure(metering),
       ...(manual ? { shutter: (now!.raster.shutter * tonemap.exposure) / ours } : {}),
@@ -414,15 +367,6 @@ export function savedLighting(L: LightingState, R: RasterOptions): SavedLighting
       groundRipples: R.groundRipples,
       groundDepth: R.groundDepth,
       groundWaves: R.groundWaves,
-      backdrop: R.backdrop,
-      backdropSeed: R.backdropSeed,
-      backdropSize: R.backdropSize,
-      backdropDensity: R.backdropDensity,
-      backdropRelief: R.backdropRelief,
-      backdropAir: R.backdropAir,
-      backdropMature: R.backdropMature,
-      backdropWind: R.backdropWind,
-      backdropWindFrom: R.backdropWindFrom,
       toneMap: R.toneMap,
       exposure: R.exposure,
       exposureMode: R.exposureMode,

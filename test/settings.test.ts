@@ -34,6 +34,19 @@ describe('stored settings', () => {
     expect(withDefaults({ morphFavorites: 'x' } as unknown as Parameters<typeof withDefaults>[0]).morphFavorites).toEqual([])
   })
 
+  it('has the backdrop as its own, moved out of the saved lighting of a file from before the World tab', () => {
+    const none = { kind: 'none', seed: 1, size: 60, density: 1, relief: 1, air: 6, mature: false, wind: 0, windFrom: 90 }
+    expect(withDefaults({}).backdrop).toEqual(none)
+    const old = { lighting: { light: {}, raster: { ground: 'floor', backdrop: 'forest', backdropSeed: 9, backdropMature: true, backdropWind: 20 } } } as unknown as Parameters<typeof withDefaults>[0]
+    const moved = withDefaults(old)
+    expect(moved.backdrop).toEqual({ ...none, kind: 'forest', seed: 9, mature: true, wind: 20 })
+    expect(moved.lighting!.raster).toEqual({ ground: 'floor' })
+    // its own wins, and is read within the renderer's ranges
+    const both = { backdrop: { kind: 'meadow', size: 900 }, lighting: { light: {}, raster: { backdrop: 'forest' } } } as unknown as Parameters<typeof withDefaults>[0]
+    expect(withDefaults(both).backdrop).toEqual({ ...none, kind: 'meadow', size: 200 })
+    expect(withDefaults({ backdrop: 'meadow' } as unknown as Parameters<typeof withDefaults>[0]).backdrop).toEqual(none)
+  })
+
   it("moves a file's old exposure field into the saved lighting, which replaced it", () => {
     const old = { exposure: 1.6 } as unknown as Parameters<typeof withDefaults>[0]
     expect(withDefaults(old).lighting).toEqual({ light: {}, raster: { exposure: 1.6 } })

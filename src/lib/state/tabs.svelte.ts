@@ -28,6 +28,7 @@ export const TABS: readonly TabDef[] = [
   { id: 'physics', label: 'Physics', icon: 'atom', title: 'What moves by itself: Physics mode, cloth, soft flesh and body contact' },
   { id: 'animation', label: 'Anim', icon: 'film', title: "The scene's animation: a model's clips, or a DAZ animation played on a figure" },
   { id: 'lighting', label: 'Light', icon: 'sun', title: 'What lights the scene: presets, the environment, the sun, the background and ground', world: true },
+  { id: 'world', label: 'World', icon: 'hills', title: 'The land round the scene: a meadow or a forest out to the horizon, its plants, air and wind', world: true },
   { id: 'view', label: 'Camera', icon: 'camera', title: 'The camera you look through: its lens, exposure and colour', world: true },
   { id: 'render', label: 'Render', icon: 'sparkles', title: 'RTX quality, detail, GPU memory', world: true },
 ]

@@ -13,7 +13,9 @@ import { SvelteMap } from 'svelte/reactivity'
 import { app } from './app.svelte'
 import { contentDirs } from '../actions'
 import { backdropKitStatus, mountRoots } from '../ipc'
-import { fromTopic, lightingPatch, type BackdropState, type LightingTopic } from '../native/lighting'
+import { fromTopic, lightingPatch } from '../native/lighting'
+import { backdropFromTopic, backdropPatch, backdropStanding, type BackdropState } from '../native/backdrop'
+import { Coalesced } from '../native/coalesce'
 import { hasSurfaces, isBody, isDaz, propsOf, PROTOCOL, selectionOf, topicStream, type PropInfo, type TopicEvent } from '../native/props'
 import { readout } from '../native/pixelReadout.svelte'
 import { disturbsOpen, structuralCommand } from '../sequence'
@@ -111,13 +113,37 @@ class NativeClient {
   private nextId = 1
   private input: unknown[] = []
   private inputScheduled = false
-  /** The Light tab changed since the last `lighting.set`. */
-  private lightingDirty = false
-  /** A `lighting.set` is queued or on its way; the topic isn't copied back meanwhile, so a slider doesn't jump back to a value it just left. */
-  private lightingSending = false
   /** Of the changes since the last `lighting.set`, one that changes the path trace: the set touches the RTX view (a grade alone leaves a still refining). */
   private lightingTouches = false
-  private flushing: Promise<void> | null = null
+  /**
+   * The Light tab's changes on their way as `lighting.set`, and the World tab's as `backdrop.set`. While
+   * one is queued or on its way its topic isn't copied back, so a slider doesn't jump back to a value
+   * it just left.
+   */
+  private lightingOut = new Coalesced(
+    async () => {
+      const touch = this.lightingTouches
+      this.lightingTouches = false
+      try {
+        await this.cmd('lighting.set', lightingPatch(app.lighting, app.raster, app.settings.hdri, app.lens.fStop) as Record<string, unknown>, { touch })
+      } catch (e) {
+        app.notify(`Lighting: ${(e as Error).message ?? e}`, 'warn')
+      }
+    },
+    () => !!this.base,
+    () => this.syncLighting(),
+  )
+  private backdropOut = new Coalesced(
+    async () => {
+      try {
+        await this.cmd('backdrop.set', { ...backdropPatch(app.backdrop) })
+      } catch (e) {
+        app.notify(`Backdrop: ${(e as Error).message ?? e}`, 'warn')
+      }
+    },
+    () => !!this.base,
+    () => this.syncBackdrop(),
+  )
   /** A start in progress, which a second start or a stop waits for. */
   private startJob: Promise<void> | null = null
   private fileBeforeStop: string | null = null
@@ -310,8 +336,7 @@ class NativeClient {
 
   /** The backdrop as the renderer has it: whether it stands, and how many plants it placed. */
   get backdrop(): { state: BackdropState; plants: number } {
-    const b = (this.topics.get('lighting') as Partial<LightingTopic> | undefined)?.backdrop
-    return { state: b?.state ?? 'off', plants: b?.plants ?? 0 }
+    return backdropStanding(this.topics.get('backdrop'))
   }
 
   /** An environment image is decoding in the renderer. */
@@ -348,8 +373,9 @@ class NativeClient {
       this.base = s.base
       this.token = s.token
       this.texServer = s.texServer
-      // the app's lighting goes over the renderer's, not the other way round
-      this.lightingDirty = this.lightingSending = true
+      // the app's lighting and backdrop go over the renderer's, not the other way round
+      this.lightingOut.hold()
+      this.backdropOut.hold()
       this.follow()
       this.startWatchdog()
       // resized while it started
@@ -369,11 +395,17 @@ class NativeClient {
       if (session !== this.session) return
       this.error = String(e)
       app.notify(`Renderer: ${e}`, 'error')
-      // running but not set up: the app's lighting still goes over the renderer's before any comes back
+      // running but not set up: the app's lighting and backdrop still go over the renderer's before any comes back
       if (this.base) {
-        this.lightingDirty = this.lightingTouches = true
-        void this.flushLighting()
-      } else this.lightingSending = false
+        this.lightingTouches = true
+        for (const out of [this.lightingOut, this.backdropOut]) {
+          out.hold()
+          void out.flush()
+        }
+      } else {
+        this.lightingOut.drop()
+        this.backdropOut.drop()
+      }
     } finally {
       this.starting = false
     }
@@ -400,7 +432,8 @@ class NativeClient {
     this.topics.clear()
     this.lastFigure = this.lastSurfaced = null
     this.checkJobs()
-    this.lightingDirty = this.lightingSending = false
+    this.lightingOut.drop()
+    this.backdropOut.drop()
     await invoke('native_stop').catch(() => {})
   }
 
@@ -412,7 +445,7 @@ class NativeClient {
   async applySettings(changes: { contentChanged?: boolean; backdropKitChanged?: boolean } = {}) {
     const dirs = await contentDirs()
     const rootId = dirs.length ? await mountRoots(dirs) : ''
-    // where the backdrop's plants are, or will be once they are downloaded (native/backdrop.svelte.ts)
+    // where the backdrop's plants are, or will be once they are downloaded (native/backdropKit.svelte.ts)
     const kit = (await backdropKitStatus().catch(() => null))?.dir
     await this.cmd(
       'settings.apply',
@@ -440,7 +473,7 @@ class NativeClient {
     await this.applySettings().catch((e) => app.notify(`Render settings: ${(e as Error).message ?? e}`, 'error'))
   }
 
-  /** The app's view, the free view's lens and its lighting, to a renderer just started. */
+  /** The app's view, the free view's lens, its lighting and its backdrop, to a renderer just started. */
   private async restoreView() {
     const v = app.settings.view
     const c = app.settings.camera
@@ -450,8 +483,11 @@ class NativeClient {
     // the free view's lens: through a camera, camera.set would give it to the camera
     if (!this.viewCamera)
       await this.cmd('camera.set', { focalLength: c.focalLength, dof: c.dof, fStop: c.fStop, focusMode: c.focusMode, focusDistance: c.focusDistance, blades: c.blades, bladeRotation: c.bladeRotation, flash: c.flash })
-    this.lightingDirty = this.lightingTouches = true
-    await this.flushLighting()
+    this.lightingTouches = true
+    this.lightingOut.hold()
+    await this.lightingOut.flush()
+    this.backdropOut.hold()
+    await this.backdropOut.flush()
   }
 
   /**
@@ -460,41 +496,23 @@ class NativeClient {
    */
   sendLighting(opts?: { touch?: boolean }) {
     if (!this.base) return
-    this.lightingDirty = true
     if (opts?.touch !== false) this.lightingTouches = true
-    if (this.lightingSending) return
-    this.lightingSending = true
-    requestAnimationFrame(() => void this.flushLighting())
+    this.lightingOut.request()
   }
 
   /** Resolves once the Light tab's changes so far have gone to the renderer. */
-  async lightingSent() {
-    while (this.lightingSending && this.base) await (this.flushing ?? new Promise((r) => requestAnimationFrame(() => r(undefined))))
+  lightingSent() {
+    return this.lightingOut.sent()
   }
 
-  // one patch at a time, so the renderer applies them in order
-  private flushLighting(): Promise<void> {
-    this.flushing ??= this.sendPendingLighting().finally(() => {
-      this.flushing = null
-      if (this.lightingDirty && this.base) return void this.flushLighting()
-      this.lightingSending = false
-      this.syncLighting()
-    })
-    return this.flushing
+  /** Sends the World tab's state, the backdrop; changes within a frame go as one patch. */
+  sendBackdrop() {
+    this.backdropOut.request()
   }
 
-  private async sendPendingLighting() {
-    this.lightingSending = true
-    while (this.lightingDirty && this.base) {
-      this.lightingDirty = false
-      const touch = this.lightingTouches
-      this.lightingTouches = false
-      try {
-        await this.cmd('lighting.set', lightingPatch(app.lighting, app.raster, app.settings.hdri, app.lens.fStop) as Record<string, unknown>, { touch })
-      } catch (e) {
-        app.notify(`Lighting: ${(e as Error).message ?? e}`, 'warn')
-      }
-    }
+  /** Resolves once the World tab's changes so far have gone to the renderer. */
+  backdropSent() {
+    return this.backdropOut.sent()
   }
 
   /**
@@ -509,9 +527,16 @@ class NativeClient {
 
   /** The renderer's lighting into the panels: what presets, clamping and failed loads changed. */
   private syncLighting() {
-    if (this.lightingSending) return
+    if (this.lightingOut.sending) return
     const values = fromTopic(this.topics.get('lighting'), app)
     if (values) app.syncLighting(values)
+  }
+
+  /** The renderer's backdrop into the World tab: what an undo and clamping changed. */
+  private syncBackdrop() {
+    if (this.backdropOut.sending) return
+    const values = backdropFromTopic(this.topics.get('backdrop'))
+    if (values) app.syncBackdrop(values)
   }
 
   /** The Render tab's skin model, and whether Thin Walled off glass refracts as a solid. */
@@ -690,6 +715,7 @@ class NativeClient {
       if (eventEditsScene(e) && Date.now() > this.quietUntil) this.noteEdit()
       if (e.topic === 'notices' && e.kind === 'patch') this.announce(e.data)
       else if (e.topic === 'lighting') this.syncLighting()
+      else if (e.topic === 'backdrop') this.syncBackdrop()
       else if (e.topic === 'render') this.startDrawing()
       else if (e.topic === 'jobs') this.checkJobs()
       else if (e.topic === 'selection') this.selectionChanged()

@@ -159,10 +159,52 @@ export type ToneMap = 'aces' | 'agx' | 'neutral' | 'filmic' | 'shaped'
 export type ExposureMode = 'simple' | 'auto' | 'manual'
 
 /** The kinds of backdrop the renderer plants (fv_backdrop.hpp). */
-export type Backdrop = 'none' | 'meadow' | 'forest'
+export type BackdropKind = 'none' | 'meadow' | 'forest'
 
 /**
- * The ground, and how the camera takes the light. Named for the Real-time view it also set until
+ * The backdrop: what stands around the scene out to the horizon (the World tab), planted by the
+ * renderer from the plants the app downloads (native/backdropKit.svelte.ts). A state of its own, the
+ * renderer's `backdrop.set` (protocol 70; native/backdrop.ts); until then it was among the raster
+ * options, as `backdrop`, `backdropSeed` and so on, which saved settings and scene files are still
+ * read from.
+ */
+export interface BackdropOptions {
+  /** Nothing, a meadow with firs round it, or a glade in a fir forest. Its own ground takes the floor's place. */
+  kind: BackdropKind
+  /** Which one: its hills, and where each plant stands. */
+  seed: number
+  /** Metres across the thick grass, round the scene and round wherever the camera stands. */
+  size: number
+  /** How thickly it is planted: 1 as designed. */
+  density: number
+  /** How much the ground rolls and rises to the horizon: 0 flat. */
+  relief: number
+  /** How many metres of air each metre of its land counts for under the sky, the haze of its distance: 1 none but the air's own. */
+  air: number
+  /** Grown firs among the near woods' young ones, from plants downloaded only for it. */
+  mature: boolean
+  /**
+   * The wind at the treetops, km/h, 0 still, in which its trees, saplings and bushes sway (the view
+   * stays a moving one while they do), and where it blows from: degrees, an azimuth as the sun's.
+   */
+  wind: number
+  windFrom: number
+}
+
+export const defaultBackdrop: BackdropOptions = {
+  kind: 'none',
+  seed: 1,
+  size: 60,
+  density: 1,
+  relief: 1,
+  air: 6,
+  mature: false,
+  wind: 0,
+  windFrom: 90,
+}
+
+/**
+ * The ground's plane, and how the camera takes the light. Named for the Real-time view it also set until
  * 2026-11-02 (its shadow map went with it): the settings file and scene files keep the `raster` key.
  */
 export interface RasterOptions {
@@ -176,28 +218,6 @@ export interface RasterOptions {
   groundDepth: number
   /** The water's waves: 0 still to 1 gentle. */
   groundWaves: number
-  /**
-   * What stands around the scene out to the horizon (protocol 64): nothing, a meadow with
-   * firs round it, or a glade in a fir forest, planted by the renderer from the plants the app
-   * downloads (native/backdrop.svelte.ts). Its own ground takes the floor's place. `backdropSeed`: which one, its hills and where each
-   * plant stands; `backdropSize`: metres across the grass is planted; `backdropDensity`: how thickly,
-   * 1 as designed; `backdropRelief`: how much the ground rolls and rises to the horizon, 0 flat;
-   * `backdropAir` (protocol 65): how many metres of air each metre of its land counts for under the
-   * sky, which is the haze of its distance, 1 none but the air's own; `backdropMature` (protocol 67):
-   * grown firs among the near woods' young ones, from plants downloaded only for it;
-   * `backdropWind` (protocol 69): km/h at the treetops, 0 still, in which its trees, saplings and
-   * bushes sway (the view stays a moving one while they do), from `backdropWindFrom`, degrees, an
-   * azimuth as the sun's.
-   */
-  backdrop: Backdrop
-  backdropSeed: number
-  backdropSize: number
-  backdropDensity: number
-  backdropRelief: number
-  backdropAir: number
-  backdropMature: boolean
-  backdropWind: number
-  backdropWindFrom: number
   toneMap: ToneMap
   /** A multiplier: the simple exposure, or the physical camera's compensation in auto. */
   exposure: number
@@ -346,15 +366,6 @@ export const defaultRaster: RasterOptions = {
   // knee-deep on a figure
   groundDepth: 0.5,
   groundWaves: 0.4,
-  backdrop: 'none',
-  backdropSeed: 1,
-  backdropSize: 60,
-  backdropDensity: 1,
-  backdropRelief: 1,
-  backdropAir: 6,
-  backdropMature: false,
-  backdropWind: 0,
-  backdropWindFrom: 90,
   // hue-preserving: ACES's per-channel curve turns bright skin salmon as red clips first
   toneMap: 'neutral',
   exposure: 1,
