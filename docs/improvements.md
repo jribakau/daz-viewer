@@ -602,18 +602,20 @@ first trial after a long still 260 ms (see the entry below).
   the same size and a fraction of the cook time. BC5 stores two channels; both renderers already rebuild z
   for a two-channel map (`decodeTangentSpaceNormal`). Left: the cooker (`encode_bc7` for `nm=1` in
   `texcache.rs`, a `COOKER_VERSION` bump) and the GLB export's composition.
-- **A coat over a base with its own reflection** — Easy and Hard parts. *Found 2026-11-09* by the coat's
+- **A coat over a base with its own reflection** — Easy part done 2026-11-12, Hard part open. *Found 2026-11-09* by the coat's
   ground truth (the renderer's `BsdfLobes.ACoatOverASpecularBaseAgainstTheExactStack`, which prints the
   table; [falcor-ideas.md](falcor-ideas.md)).
   - **The physics:** a coat bends the light in, so the base under it sees the view within 42° of its
     normal. Its Fresnel never rises toward grazing, and what it sends past 42° stays inside by total
     internal reflection.
   - **Now:** the closure gives the base the unbent view.
-  - *Easy:* the darkening's E reads the base's own specular instead of a constant 9%, and the factor
-    darkens the base's own specular too.
-    - A Lambert base comes out 0-7.5% too bright today.
-    - A plastic head-on comes out 8-15% too bright; this should shrink, to be checked against the table.
-  - *Hard:* the base's lobes under a coat take the bent directions (Weidlich and Wilkie 2007's layering)
+  - *Easy, done 2026-11-12 (nvpro_core2 8e3760c, renderer 4583d6e):* the darkening's E reads the base's
+    own specular (its weight times its Fresnel's mean) instead of a constant 9%, and the factor darkens
+    the base's own specular too, as it did a metal's.
+    - A Lambert base: within 1.5% of the exact stack (was 0 to +7.5%).
+    - A dark plastic: -10 to +12% (was +10 to +37%); a light one +1 to +7% (was +2 to +14%).
+    - Iray skin's coated specular 0.91 -> 0.83 of its albedo, its total about 1% down (closure baseline).
+  - *Hard, open:* the base's lobes under a coat take the bent directions (Weidlich and Wilkie 2007's layering)
     in evaluation, sampling and the pdf alike. That means the transmittance in and out, and the light past
     the critical angle held in and handed to K.
     - Today, from a view cosine of 0.4 to grazing, a coated dark plastic is up to 37% too bright and a
