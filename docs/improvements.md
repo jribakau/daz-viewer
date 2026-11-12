@@ -594,6 +594,15 @@ first trial after a long still 260 ms (see the entry below).
   rough boundary also spreads the entry toward grazing directions, which return more light. A fix: take
   the boundary's roughness into the preview's entry cosine, fitted on the slab by roughness and view.
   Shows as skin seen edge-on brightening a little as the still lands.
+  - *A face close up, 2026-11-12* (faceTest's cheek and forehead under the sky's sun at 40°, the app's
+    parameters, against a 2048-sample still with DLSS off; scratch `movestill.py`, `skinratio.py`):
+    the moving view settled was 0.92-0.94 of the still with a crunchier relief. The relief, and 1% of
+    the brightness, was the preview's view and exit terms taken at the map's normal while its diffuse
+    is softened toward the smooth one: fixed (renderer, `softenedExitFresnelWeight`,
+    `softenedSkinViewAlbedo`). What is left: the preview at 0.96 of the still, of which the exit's
+    Fresnel takes 6% here (1.02 without it) while on 10TEST's sunlit neck the preview is 1.01-1.03
+    with it, so it is not simply too dark; and DLSS-RR settling 1.5-3% below the preview's own still.
+    The bounce limit is not in it (8 or 64 the same).
 - **DAZ inputs M0 reads but does not use yet** — M. Found implementing M0 of
   [material-model-plan.md](material-model-plan.md) (2026-10-29), from the files under People/Genesis 9:
   - *A partial preset of another shader is laid over, not swapped.* A CJ makeup or lip option on
