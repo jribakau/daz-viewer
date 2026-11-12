@@ -61,6 +61,30 @@ function cameraError(e: unknown): string {
   return `The camera did not start: ${message(e)}`
 }
 
+/** Errors no second try changes: the camera refused, or none there. */
+const FINAL_CAMERA_ERRORS = new Set(['NotAllowedError', 'NotFoundError', 'SecurityError'])
+
+/**
+ * The camera, as sharp and fast as it gives. The tracker reads the face as a 256-pixel square: a face
+ * that fills more of a sharper frame reads finer, and more frames a second catch a brief expression.
+ * A phone through Windows' connected camera (Phone Link) can miss the webview's wait for its first
+ * frame ("Timeout starting video source") while it wakes and starts streaming, or balk at 60 fps; a
+ * second try with the camera's own format then finds it streaming.
+ */
+export async function openCamera(
+  media: Pick<MediaDevices, 'getUserMedia'> = navigator.mediaDevices,
+): Promise<MediaStream> {
+  try {
+    return await media.getUserMedia({
+      video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 }, facingMode: 'user' },
+      audio: false,
+    })
+  } catch (e) {
+    if (FINAL_CAMERA_ERRORS.has((e as { name?: string })?.name ?? '')) throw e
+    return await media.getUserMedia({ video: true, audio: false })
+  }
+}
+
 class FaceCapture {
   /** The camera drives the face. */
   live = $state(false)
@@ -237,12 +261,7 @@ class FaceCapture {
     this.status = 'Starting the camera…'
     let camera = true
     try {
-      // the tracker reads the face as a 256-pixel square: a face that fills more of a sharper frame reads
-      // finer, and more frames a second catch a brief expression (what the camera can give)
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 }, facingMode: 'user' },
-        audio: false,
-      })
+      const stream = await openCamera()
       this.stream = stream
       const video = document.createElement('video')
       video.muted = true
