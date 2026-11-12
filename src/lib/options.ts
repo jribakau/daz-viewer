@@ -52,6 +52,13 @@ export interface LightingState {
   cloudDrift: number
   cloudDriftFrom: number
   /**
+   * How far one sees through the physical sky's air, km (protocol 65, the renderer's
+   * sky_visibility.hpp): a dark object that far keeps 2% of its contrast. 0 is the atmosphere as it
+   * is, about 49 km, a clear day; a summer haze is 10 to 20, under 5 a mist. Hazier air whitens the
+   * horizon, widens the glow round the sun, dims it and veils the far land, all as one.
+   */
+  skyVisibility: number
+  /**
    * A thin haze in the air, lit by every light of the scene, under any environment: whether it is on,
    * its visibility in metres (where it leaves 2% of a dark object's contrast) and its glow, how much it
    * scatters forward, the halo round a light seen through it (Henyey-Greenstein g, 0 to 0.9). Uneven
@@ -109,6 +116,7 @@ export const defaultLighting: LightingState = {
   cloudHighCoverage: 0,
   cloudDrift: 0,
   cloudDriftFrom: 90,
+  skyVisibility: 0,
   hazeEnabled: false,
   hazeVisibility: 100,
   hazeGlow: 0.7,

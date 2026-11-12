@@ -20,7 +20,7 @@
     type Season,
   } from '../lib/options'
   import { LIGHT_SWATCHES } from '../lib/color'
-  import { HAZE_EVEN_TRACK, HAZE_FARTHEST, HAZE_LOWEST, HAZE_NEAREST, hdrSunAngles, heightText, heightTrack, sizeTrack, sunWidth, trackHeight, trackSoftness, visibilityText, widthSoftness } from '../lib/native/lighting'
+  import { HAZE_EVEN_TRACK, HAZE_FARTHEST, HAZE_LOWEST, HAZE_NEAREST, SKY_CLEAREST, SKY_HAZIEST, SKY_OWN_VISIBILITY, skyVisibilityShown, hdrSunAngles, heightText, heightTrack, sizeTrack, sunWidth, trackHeight, trackSoftness, visibilityText, widthSoftness } from '../lib/native/lighting'
   import { LIGHTING_PRESETS, PRESET_GROUPS, activePreset, applyLightingPreset, deleteLightingPreset, presetName, saveLightingPreset } from '../lib/lightingPresets'
   import { SEASONS, TIME_STOPS, clock, dayRange, parseClock, stopHour, sunPatch } from '../lib/sunPath'
   import { dayArc, dayStops, viewAzimuth } from '../lib/sunDial'
@@ -222,6 +222,24 @@
     <ColorPicker label="Colour" value={L.plainColor} reset={D.plainColor} oninput={(c) => app.setLighting({ plainColor: c })} />
   {:else if sky}
     <p class="hint">The sky's light follows the sun: set the time of day, or drag the sun, under Sun.</p>
+    <!-- on a logarithmic track: a heavy haze's 8 km and a mountain day's 150 on one slider -->
+    <Slider
+      label="Air"
+      title="How far you see through the sky's air: about 50 km on a clear day, 10 to 20 in a summer haze. Hazier air turns the sky milky and the horizon white, spreads the glow round the sun and dims it, and veils the far land and clouds, all together. Unlike the Haze section, it is the sky's own air, kilometres of it"
+      value={Math.log10(skyVisibilityShown(L.skyVisibility))}
+      min={Math.log10(SKY_HAZIEST)}
+      max={Math.log10(SKY_CLEAREST)}
+      step={0.005}
+      unit=" km"
+      format={(v) => visibilityText(10 ** v)}
+      parse={(t) => Math.log10(Number(t))}
+      reset={Math.log10(skyVisibilityShown(D.skyVisibility))}
+      oninput={(v) => {
+        const km = Number(visibilityText(10 ** v))
+        // back at the atmosphere's own: its own air, not a number near it
+        app.setLighting({ skyVisibility: km === SKY_OWN_VISIBILITY ? 0 : km })
+      }}
+    />
     <!-- three tiers over one another, as cloud cover is reported: each its own cover -->
     <Slider
       label="Low clouds"

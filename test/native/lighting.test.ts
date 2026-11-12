@@ -205,6 +205,17 @@ describe('native lighting mapping', () => {
     expect(fromTopic(old)!.lighting.cloudCoverage).toBeUndefined()
   })
 
+  it("sends how far one sees through the sky's air and reads it back; the atmosphere's own until set", () => {
+    expect(lightingPatch({ ...defaultLighting, envSource: 'sky' }, defaultRaster, null).env!.skyVisibility).toBe(0)
+    const hazy = lightingPatch({ ...defaultLighting, envSource: 'sky', skyVisibility: 12 }, defaultRaster, null)
+    expect(hazy.env!.skyVisibility).toBe(12)
+    expect(fromTopic(topicAfter(hazy, { skyVisibility: 12 }))!.lighting.skyVisibility).toBe(12)
+    // a renderer that says nothing of it leaves the panel's
+    const older = topicAfter(hazy)
+    delete older.env.skyVisibility
+    expect(fromTopic(older)!.lighting.skyVisibility).toBeUndefined()
+  })
+
   it('sends the haze and reads it back, off until switched on', () => {
     expect(lightingPatch(defaultLighting, defaultRaster, null).haze).toEqual({ enabled: false, visibility: 100, glow: 0.7, height: 0, patches: 0 })
     const p = lightingPatch({ ...defaultLighting, hazeEnabled: true, hazeVisibility: 25, hazeGlow: 0.5, hazeHeight: 1.5, hazePatches: 0.4 }, defaultRaster, null)

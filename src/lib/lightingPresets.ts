@@ -283,6 +283,8 @@ export function lookMatches(look: LightLook, want: string | null | undefined, L:
     if (Math.abs(wrapAzimuth(L.sunAzimuth - look.sunAzimuth)) > 0.05 || !near(L.sunElevation, look.sunElevation)) return false
   }
   if (sky && look.sunSeason !== L.sunSeason) return false
+  // how milky the sky's air is (a set-up from before it has the atmosphere's own)
+  if (sky && !near(L.skyVisibility, look.skyVisibility ?? 0)) return false
   // the clouds are the sky's; the low tier's kind and depth count where it has any, the arrangement
   // where any tier has
   if (sky && (!near(L.cloudCoverage, look.cloudCoverage) || !near(L.cloudMidCoverage, look.cloudMidCoverage) || !near(L.cloudHighCoverage, look.cloudHighCoverage)))

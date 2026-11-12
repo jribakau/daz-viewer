@@ -149,6 +149,8 @@ describe('the preset the panel is at', () => {
     expect(activePreset(as('noon', { cloudHighCoverage: 0.3 }), null, [])).toBeNull()
     expect(activePreset(as('cloudy', { cloudMidCoverage: 0.2 }), null, [])).toBeNull()
     expect(activePreset(as('noon', { cloudSeed: 4, cloudThickness: 3 }), null, [])).toBe('noon')
+    // the sky's air shows; an HDR has none
+    expect(activePreset(as('noon', { skyVisibility: 12 }), null, [])).toBeNull()
     expect(activePreset(as('rembrandt', { backgroundColor: '#ffffff' }), null, [])).toBeNull()
     // the sky ignores rotation and the sun's own colour; a sun that is off, its strength; an unused background colour
     expect(activePreset(as('golden', { envRotation: 90, sunColor: '#ff0000' }), null, [])).toBe('golden')

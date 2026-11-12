@@ -268,6 +268,7 @@ async function openScene(scene: SceneFile, times?: OpenTimes): Promise<string[]>
       cloudHighCoverage: 0,
       cloudDrift: 0,
       cloudDriftFrom: defaultLighting.cloudDriftFrom,
+      skyVisibility: 0,
     }
     app.setLighting(cloudsFromBefore({ ...clear, ...rest, exposureFollowsSun: 'exposureFollowsSun' in rest && rest.exposureFollowsSun }))
     // the file's lighting is its own, not a change from the preset put on before it

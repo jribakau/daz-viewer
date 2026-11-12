@@ -18,6 +18,8 @@ export interface LightingTopic {
     color: string
     plainColor: string
     skyPreset: number
+    /** Protocol 65: km one sees through the physical sky's air, 0 the atmosphere's own. */
+    skyVisibility?: number
     // read-only: the image in the renderer, its size, and whether one is loading
     name?: string
     size?: [number, number]
@@ -98,6 +100,17 @@ export type LightingPatch = DeepPartial<LightingTopic>
 // degree is not lost at the start of a track that reaches a softbox.
 export const SOFTNESS_MAX = 200
 /** The haze's visibility slider, in metres: a smoky room to a city's evening air. */
+/**
+ * The sky's visibility slider, on a log track (km): a heavy summer haze to air clearer than a clear
+ * day. Its reset is the atmosphere's own (skyVisibility 0), which is about SKY_OWN_VISIBILITY. It
+ * stops short of a mist: under some 8 km the land's air (the renderer's aerial_perspective.h.slang)
+ * goes dark where it should go white, its light from the sky taken as a small term (docs/improvements.md).
+ */
+export const SKY_HAZIEST = 8
+export const SKY_CLEAREST = 200
+export const SKY_OWN_VISIBILITY = 49
+/** The visibility the slider shows for a skyVisibility, 0 the atmosphere's own. */
+export const skyVisibilityShown = (km: number) => (km > 0 ? km : SKY_OWN_VISIBILITY)
 export const HAZE_NEAREST = 5
 export const HAZE_FARTHEST = 2000
 /** A visibility as the slider shows and sets it, to two figures: 7.3, 45, 120, 1500. */
@@ -172,6 +185,7 @@ export function lightingPatch(L: LightingState, R: RasterOptions, hdri: string |
       blur: L.backgroundBlur,
       color: L.backgroundColor,
       plainColor: L.plainColor,
+      skyVisibility: L.skyVisibility,
     },
     sun: {
       enabled: L.sunEnabled,
@@ -307,6 +321,7 @@ export function fromTopic(topic: unknown, now?: { lighting: LightingState; raste
       backgroundBlur: env.blur,
       backgroundColor: env.color,
       plainColor: env.plainColor,
+      ...(env.skyVisibility !== undefined ? { skyVisibility: env.skyVisibility } : {}),
       sunEnabled: sun.enabled,
       sunIntensity: sun.intensity,
       sunAzimuth: sun.azimuth,
