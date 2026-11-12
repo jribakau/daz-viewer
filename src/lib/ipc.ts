@@ -46,8 +46,14 @@ export interface Settings {
    * OIDN smoothed them (2026-11-07); OIDN and OptiX were taken out on 2026-11-09.
    */
   rtxDenoise: boolean
-  /** RTX renderer: share of the raw accumulation mixed back into the denoised image by the last refine frame (rrStillBlendMax). */
-  rtxDenoiseBlend: number
+  /**
+   * RTX renderer: Keep detail, 0 to 1. Pixels of the refined image whose samples have converged are shown as they are,
+   * over the denoised image, and this says how converged (rrStillKeepNoise, KEEP_DETAIL_NOISE at 1): 0 is fully
+   * denoised; 0.4, the default, kept the most true detail on every view measured (2026-11-11) and never made one worse;
+   * toward 1 grain comes back where the samples are still noisy. It took the place of a share of the whole raw image
+   * mixed back in (rrStillBlendMax, `rtxDenoiseBlend`, 2026-11-12), which brought the grain back everywhere with it.
+   */
+  rtxKeepDetail: number
   /** RTX renderer: DLSS Ray Reconstruction mode, which sets its input resolution: 1 = DLAA (full), 2 = Quality, 3 = Balanced, 4 = Performance, 5 = Ultra Performance. */
   rtxDlssQuality: number
   /** RTX renderer: DLSS Ray Reconstruction network, 0 = NGX default, 1 = preset D (transformer), 2 = preset E (latest transformer). */
@@ -140,7 +146,7 @@ export const defaultSettings: Settings = {
   rtxRefine: true,
   rtxMaxFrames: 500,
   rtxDenoise: true,
-  rtxDenoiseBlend: 0.4,
+  rtxKeepDetail: 0.4,
   rtxDlssQuality: 1,
   rtxDlssPreset: 3,
   rtxMaxPixels: 8.3,
@@ -180,7 +186,7 @@ const DLSS_INPUT_TO_QUALITY: Record<number, number> = { 0: 4, 1: 2, 2: 1 }
 /**
  * Stored settings over the defaults; nested groups merge field by field, so new fields get
  * defaults. A stored file saves every field, so a default that changes for everyone reaches
- * existing files through `settingsVersion`: below 2, "Keep detail" was 0 (fully denoised);
+ * existing files through `settingsVersion`: below 2, "Keep detail" (then a share of the raw image, `rtxDenoiseBlend`, dropped since) was 0 (fully denoised);
  * version 3 (one day, 2026-10-21) moved the RTX skin default to the surface model while the
  * volume walk was broken; version 4 moves it back now that the walk is fixed. Version 5 adds
  * `compressInstalls`, which a missing field already defaults to. Version 6 makes measured skin
@@ -205,7 +211,6 @@ export function withDefaults(stored: Partial<Settings>): Settings {
   const d = defaultSettings
   const version = stored.settingsVersion ?? 1
   const migrated: Partial<Settings> = {}
-  if (version < 2 && stored.rtxDenoiseBlend === 0) migrated.rtxDenoiseBlend = d.rtxDenoiseBlend
   if (version === 3 && stored.rtxSkinMode === 'thin') migrated.rtxSkinMode = d.rtxSkinMode
   if (version < 6 && (stored.rtxSkinMode === 'volume' || migrated.rtxSkinMode === 'volume')) migrated.rtxSkinMode = d.rtxSkinMode
   // the old fields are not saved again: exposure moved into the lighting (storedLighting), the DLSS input into its mode,
@@ -223,6 +228,7 @@ export function withDefaults(stored: Partial<Settings>): Settings {
     rtxDenoiser: _rtxDenoiser,
     rtxRefineMode: _rtxRefineMode,
     rtxDlssStillSamples: _rtxDlssStillSamples,
+    rtxDenoiseBlend: _rtxDenoiseBlend,
     ...kept
   } = stored as Partial<Settings> & {
     exposure?: unknown
@@ -234,6 +240,7 @@ export function withDefaults(stored: Partial<Settings>): Settings {
     rtxDenoiser?: unknown
     rtxRefineMode?: unknown
     rtxDlssStillSamples?: unknown
+    rtxDenoiseBlend?: unknown
   }
   if (version < 10 && stored.rtxMaxBounces === 8) {
     migrated.rtxMaxBounces = d.rtxMaxBounces

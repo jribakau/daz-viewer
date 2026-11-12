@@ -5,7 +5,7 @@
   import { app } from '../lib/state/app.svelte'
   import { native } from '../lib/state/native.svelte'
   import Slider from './Slider.svelte'
-  import type { Settings } from '../lib/ipc'
+  import { defaultSettings, type Settings } from '../lib/ipc'
   import Section from './ui/Section.svelte'
   import SelectField from './ui/SelectField.svelte'
   import Switch from './ui/Switch.svelte'
@@ -154,13 +154,14 @@
     {#if S.rtxDenoise}
       <Slider
         label="Keep detail"
-        title="Share of the raw accumulation mixed back into the denoised image, rising to this by the last refine frame. 0 is fully denoised, which smooths skin pores and hair"
-        value={S.rtxDenoiseBlend}
+        title="Where the samples have settled, the still shows them as they are instead of the denoiser's image: pores, hair and grass stay crisp, and noisy areas stay smooth. Higher keeps more pixels as sampled, crisper but grainier in shadows and on fine texture still settling; 0 is fully denoised. The default kept the most true detail in our tests"
+        value={S.rtxKeepDetail}
         min={0}
         max={1}
         step={0.05}
         digits={2}
-        oninput={(v) => rtxSet({ rtxDenoiseBlend: v })}
+        reset={defaultSettings.rtxKeepDetail}
+        oninput={(v) => rtxSet({ rtxKeepDetail: v })}
       />
     {/if}
   {/if}

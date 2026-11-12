@@ -156,10 +156,14 @@ describe('RtxQuality parameters', () => {
     expect(sets.length).toBe(before)
   })
 
-  it('denoises the still with ray reconstruction as it refines and its final image, Keep detail going to it', async () => {
-    const rr = setup({ settings: { rtxDenoiseBlend: 0.3 } })
+  it('denoises the still with ray reconstruction as it refines and its final image, Keep detail pixel by pixel', async () => {
+    const rr = setup({ settings: { rtxKeepDetail: 0.4 } })
     await rr.q.start()
-    expect(rr.sets[0]).toMatchObject({ rrStillEnable: true, rrStillBlendMax: 0.3, rrStillAutoDenoiseSpp: 8, dlssEnable: true })
+    expect(rr.sets[0]).toMatchObject({ rrStillEnable: true, rrStillBlendMax: 0, rrStillAutoDenoiseSpp: 8, dlssEnable: true })
+    expect(rr.sets[0].rrStillKeepNoise).toBeCloseTo(0.02, 6) // the default: what measured best
+    const none = setup({ settings: { rtxKeepDetail: 0 } })
+    await none.q.start()
+    expect(none.sets[0]).toMatchObject({ rrStillKeepNoise: 0 })
     const off = setup({ settings: { rtxDenoise: false } })
     await off.q.start()
     expect(off.sets[0]).toMatchObject({ rrStillEnable: false })

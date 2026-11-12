@@ -28,6 +28,12 @@ const HANDOFF_SPP = 32
  * 8, not 2: past 32 samples a step of 2 is not visible, and each denoise costs GPU time (OptiX, the denoiser it was set
  * for, took about 30 ms and drained the queue: a 128-sample still ran about 47 of them). */
 const DENOISE_SPP = 8
+/**
+ * The still's Keep detail at 1, as the renderer's noise threshold (rrStillKeepNoise: the adaptive stop's measure, in
+ * displayed brightness). Measured 2026-11-11 against 2048-sample stills: 0.01 to 0.02 kept the most true detail on
+ * all four views and made none worse; from 0.04 the meadow's grain came back. The slider's 0.4 is 0.02.
+ */
+export const KEEP_DETAIL_NOISE = 0.05
 
 /** The still's adaptive stop (ptAdaptiveThreshold) by the Render tab's still quality: the renderer's 0.09, and 0.13
  * (test4: still 9.0 → 6.5 s, where the denoiser of the time, OptiX, smoothed the skin's pores away). Exact turns the stop off. */
@@ -94,7 +100,9 @@ function rendering(s: Settings): Record<string, unknown> {
     scatterAsThin: 2,
     // the still's denoiser: DLSS-RR over the still as it refines, every DENOISE_SPP samples, and over its final image
     rrStillEnable: handsOff(s),
-    rrStillBlendMax: s.rtxDenoiseBlend,
+    // Keep detail, pixel by pixel; nothing of the raw image mixed in over the rest
+    rrStillKeepNoise: KEEP_DETAIL_NOISE * s.rtxKeepDetail,
+    rrStillBlendMax: 0,
     rrStillAutoDenoiseSpp: DENOISE_SPP,
     ptAdaptiveSampling: false,
     dlssHandoffSpp: HANDOFF_SPP,

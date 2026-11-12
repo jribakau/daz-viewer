@@ -99,6 +99,14 @@ describe('stored settings', () => {
     expect(from(8, 0, 10)).toEqual([8, 0]) // chosen after the change
   })
 
+  it('keeps detail pixel by pixel: the old share of the raw image is dropped and the default taken', () => {
+    type Old = Parameters<typeof withDefaults>[0] & { rtxDenoiseBlend?: unknown }
+    const s = withDefaults({ settingsVersion: 10, rtxDenoiseBlend: 0 } as Old)
+    expect('rtxDenoiseBlend' in s).toBe(false)
+    expect(s.rtxKeepDetail).toBe(0.4)
+    expect(withDefaults({ rtxKeepDetail: 0.7 }).rtxKeepDetail).toBe(0.7)
+  })
+
   it("doesn't save the hidden light reuse choice", () => {
     type Old = Parameters<typeof withDefaults>[0] & { rtxLightReuse?: unknown }
     for (const v of ['always', 'moving', 'off']) expect('rtxLightReuse' in withDefaults({ rtxLightReuse: v } as Old)).toBe(false)
