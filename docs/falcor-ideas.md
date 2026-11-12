@@ -1693,7 +1693,7 @@ Each reader's list of what it read and judged not to fit, condensed.
   `triangleOffsetDistance`), and Hanika's terminator offset.
 - **Shading-normal fixes** (`adjustShadingNormal`, `flipShadingNormal`, the `isValidHemisphere*`
   checks, `FALCOR_BACKFACE_BLACK`): we do more; `bsdfSpecularFrame` clips the specular normal to the
-  view, `shadowTerminatorTerm` softens bumped diffuse, and `getHitState` flips normals to the ray's
+  view, `bumpShadowing` shades bumped diffuse with the relief's own shadow, and `getHitState` flips normals to the ray's
   side.
 - **`ShadingFrame::orthonormalizeSafe`**: `getHitState` has the zero- and parallel-tangent
   fallbacks.
