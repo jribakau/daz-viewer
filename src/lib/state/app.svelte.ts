@@ -23,6 +23,8 @@ const LIGHTING_RASTER: (keyof RasterOptions)[] = [
   'backdropRelief',
   'backdropAir',
   'backdropMature',
+  'backdropWind',
+  'backdropWindFrom',
   'toneMap',
   'exposure',
   'exposureMode',

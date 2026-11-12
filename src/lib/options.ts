@@ -176,7 +176,10 @@ export interface RasterOptions {
    * 1 as designed; `backdropRelief`: how much the ground rolls and rises to the horizon, 0 flat;
    * `backdropAir` (protocol 65): how many metres of air each metre of its land counts for under the
    * sky, which is the haze of its distance, 1 none but the air's own; `backdropMature` (protocol 67):
-   * grown firs among the near woods' young ones, from plants downloaded only for it.
+   * grown firs among the near woods' young ones, from plants downloaded only for it;
+   * `backdropWind` (protocol 69): km/h at the treetops, 0 still, in which its trees, saplings and
+   * bushes sway (the view stays a moving one while they do), from `backdropWindFrom`, degrees, an
+   * azimuth as the sun's.
    */
   backdrop: Backdrop
   backdropSeed: number
@@ -185,6 +188,8 @@ export interface RasterOptions {
   backdropRelief: number
   backdropAir: number
   backdropMature: boolean
+  backdropWind: number
+  backdropWindFrom: number
   toneMap: ToneMap
   /** A multiplier: the simple exposure, or the physical camera's compensation in auto. */
   exposure: number
@@ -340,6 +345,8 @@ export const defaultRaster: RasterOptions = {
   backdropRelief: 1,
   backdropAir: 6,
   backdropMature: false,
+  backdropWind: 0,
+  backdropWindFrom: 90,
   // hue-preserving: ACES's per-channel curve turns bright skin salmon as red clips first
   toneMap: 'neutral',
   exposure: 1,

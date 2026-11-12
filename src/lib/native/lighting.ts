@@ -45,6 +45,9 @@ export interface LightingTopic {
     air?: number
     /** Protocol 67: grown firs in the near woods. */
     mature?: boolean
+    /** Protocol 69: km/h the trees sway in, and where it blows from (degrees, as the sun's azimuth). */
+    wind?: number
+    windFrom?: number
     state?: BackdropState
     plants?: number
   }
@@ -198,6 +201,8 @@ export function lightingPatch(L: LightingState, R: RasterOptions, hdri: string |
       relief: R.backdropRelief,
       air: R.backdropAir,
       mature: R.backdropMature,
+      wind: R.backdropWind,
+      windFrom: R.backdropWindFrom,
     },
     tonemap: {
       method: R.toneMap,
@@ -341,6 +346,8 @@ export function fromTopic(topic: unknown, now?: { lighting: LightingState; raste
             backdropRelief: backdrop.relief,
             ...(backdrop.air !== undefined ? { backdropAir: backdrop.air } : {}),
             ...(backdrop.mature !== undefined ? { backdropMature: backdrop.mature } : {}),
+            ...(backdrop.wind !== undefined ? { backdropWind: backdrop.wind } : {}),
+            ...(backdrop.windFrom !== undefined ? { backdropWindFrom: backdrop.windFrom } : {}),
           }
         : {}),
       toneMap: tonemap.method,
@@ -400,6 +407,8 @@ export function savedLighting(L: LightingState, R: RasterOptions): SavedLighting
       backdropRelief: R.backdropRelief,
       backdropAir: R.backdropAir,
       backdropMature: R.backdropMature,
+      backdropWind: R.backdropWind,
+      backdropWindFrom: R.backdropWindFrom,
       toneMap: R.toneMap,
       exposure: R.exposure,
       exposureMode: R.exposureMode,

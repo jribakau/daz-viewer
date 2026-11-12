@@ -528,6 +528,33 @@
         onchange={setMature}
       />
       {#if kit.error && !kit.mature && app.raster.backdropMature}<p class="hint">The grown firs' download stopped: {kit.error}. What it fetched is kept.</p>{/if}
+      <Slider
+        label="Wind"
+        title="The trees, saplings and bushes sway in it, gusts rolling across the woods. 20-30 km/h is a breeze in the treetops, 60 a strong wind. The grass stays still"
+        value={app.raster.backdropWind}
+        min={0}
+        max={100}
+        step={1}
+        digits={0}
+        unit=" km/h"
+        reset={R.backdropWind}
+        oninput={(v) => app.setRaster({ backdropWind: v })}
+      />
+      {#if app.raster.backdropWind > 0}
+        <Slider
+          label="Wind from"
+          title="Where the wind blows from, as the sun's azimuth: the trees lean away from it"
+          value={app.raster.backdropWindFrom}
+          min={-180}
+          max={180}
+          step={1}
+          digits={0}
+          unit="°"
+          reset={R.backdropWindFrom}
+          oninput={(v) => app.setRaster({ backdropWindFrom: v })}
+        />
+        <p class="hint">While the trees sway the view stays live and the still doesn't refine. Set Wind to 0 for a refined still.</p>
+      {/if}
       <div class="field">
         <span>Arrangement</span>
         <button class="ghost shuffle" title="Other hills, and other places for every plant" onclick={() => app.setRaster({ backdropSeed: app.raster.backdropSeed + 1 })}>Shuffle</button>
