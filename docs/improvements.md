@@ -457,12 +457,23 @@ first trial after a long still 260 ms (see the entry below).
     half the sky above and none of the ground's light below. Now (E + albedo (E + E_sun)) / 2 pi: a
     clear day's look is unchanged (within 0.001 of 255 on the tree line), a mist's land 1.5 to 2
     times brighter (the numbers above are after it; before, 5 km 0.050, 2 km 0.026).
-  - *Open:* the setting scales Earth's own aerosol, dust that absorbs a tenth of what it scatters
-    (`atmoMieAlbedo`). Through kilometres of it the light goes brown. A mist is water, which
-    absorbs next to nothing: the haze added past the atmosphere's own wants an albedo near 1.
-  - *Open:* the land's air takes the sky's light evenly, so it has none of the glow a hazy sky has
-    toward the sun (Mie's forward peak, which the sky's tables keep); toward the sun the land stays
-    dark against the sky. A source scaled to the sky's own radiance along the ray would carry it.
+  - *Fixed 2026-11-12 (renderer 46996fb, `applyAerosolScale`):* the haze added past the atmosphere's
+    own is water, albedo 0.99, not more of Earth's dust (0.9). A clear day unchanged; at 5 km the sky
+    and land 10-25% lighter on screen. It does not make a mist by itself: the 2 km frames stay
+    brown with black clouds, because of the next item.
+  - *Tried and dropped:* more bounces in the sky's tables (a sunlit mist is light scattered many
+    times, and they stop at four). Their build grows with each bounce in thick air: at 2 km and ten
+    bounces the sky came out 20,000 times a clear day's and the grass by the camera 1,700 times, with
+    dust or water alike; at four the mist's sky is about 12 times a clear horizon toward the sun, the
+    grass about as lit as on a clear day (linear captures, scratch `tools/mistcap.py`).
+  - *Open, the main one:* the air in front of the land and of the clouds (`marchAerialPerspective`,
+    which the cloud bake uses too) takes the sky's light evenly, so it has none of the glow a hazy
+    sky has toward the sun (the tables' forward-peaked multiple scattering); in a mist the land and
+    the clouds stay dark against a sky ten times as bright. A source scaled to the sky's own radiance
+    along the ray would carry it (in a uniform layer, the in-scatter to distance d is the sky's
+    radiance times (1 - T(d)) / (1 - T of the whole ray)), but it reads the tables' two halves near
+    the horizon, where upstream's GetSkyRadianceToPoint drew a hard line across distant land and was
+    removed.
   - And the exposure follows a clear sky's tables: a mist that takes the sun's light leaves the
     scene darker than a camera would.
 
