@@ -2,8 +2,8 @@
 // the webview can fetch (thumbnails, scene files).
 
 import { Channel, invoke, isTauri } from '@tauri-apps/api/core'
-import { defaultView, defaultCamera, defaultLighting, defaultBackdrop, lookOf, cloudsFromBefore, type BackdropOptions, type ImageLook, type ViewOptions, type CameraOptions, type SavedLightPreset } from './options'
-import { readLook } from './imageLooks'
+import { defaultView, defaultCamera, defaultLighting, defaultBackdrop, defaultRaster, lookOf, cloudsFromBefore, type BackdropOptions, type ImageLook, type RasterOptions, type ViewOptions, type CameraOptions, type SavedLightPreset } from './options'
+import { foldLook, readGrade, readLook } from './imageLooks'
 import { isHarmonyScheme, parseColor, type HarmonyScheme } from './color'
 import type { SavedLighting } from './native/lighting'
 import { backdropFromRaster, readBackdrop, withoutBackdrop } from './native/backdrop'
@@ -290,12 +290,28 @@ function storedPresets(stored: unknown): SavedLightPreset[] {
  * The saved lighting. A file from before it was saved kept only the exposure, as a field of its
  * own (`exposure`, which the lighting's raster exposure has replaced): it moves in there.
  */
+/** The sliders a look folds into, those of them a stored raster has. */
+function pick(R: Partial<RasterOptions>) {
+  const out: Partial<Pick<RasterOptions, 'tint' | 'contrast' | 'saturation' | 'vignette'>> = {}
+  for (const k of ['tint', 'contrast', 'saturation', 'vignette'] as const) if (typeof R[k] === 'number' && Number.isFinite(R[k])) out[k] = R[k]
+  return out as Pick<RasterOptions, 'tint' | 'contrast' | 'saturation' | 'vignette'>
+}
+
 function storedLighting(stored: Partial<Settings>): SavedLighting | null {
   if (stored.lighting && typeof stored.lighting === 'object') {
     // (the backdrop was once saved among them: it is the settings' own now)
     const raster = withoutBackdrop({ ...stored.lighting.raster })
-    // a look as the renderer takes it, or none: a bad one would have it refuse the whole lighting
-    if ('look' in raster) raster.look = readLook(raster.look)
+    // the grade as the renderer takes it: a bad one would have it refuse the whole lighting. One saved
+    // before looks were the sliders' has a look over them at a strength: it folds into them
+    if ('grade' in raster) raster.grade = readGrade(raster.grade)
+    const old = raster as Partial<RasterOptions> & { look?: unknown; lookStrength?: unknown }
+    if ('look' in old || 'lookStrength' in old) {
+      const look = readLook(old.look)
+      const strength = typeof old.lookStrength === 'number' && Number.isFinite(old.lookStrength) ? Math.min(1, Math.max(0, old.lookStrength)) : 1
+      delete old.look
+      delete old.lookStrength
+      if (look) Object.assign(raster, foldLook({ ...pick(defaultRaster), ...pick(raster) }, look, strength))
+    }
     return { light: cloudsFromBefore({ ...stored.lighting.light }), raster }
   }
   const exposure = (stored as { exposure?: unknown }).exposure

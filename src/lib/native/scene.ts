@@ -4,9 +4,9 @@
 // the app adds what it holds itself (lighting, Render tab options, the view, the skin model).
 
 import { app } from '../state/app.svelte'
-import { cloudsFromBefore, defaultLighting, defaultRaster } from '../options'
+import { cloudsFromBefore, defaultLighting, defaultRaster, identityGrade } from '../options'
 import { backdropFromRaster, readBackdrop } from './backdrop'
-import { readLook } from '../imageLooks'
+import { foldLook, readGrade, readLook } from '../imageLooks'
 import { native } from '../state/native.svelte'
 import { SCENE_VERSION, sceneSubdivision, type SceneContact, type SceneRain, type SceneFigure, type ScenePhysics, type SceneSecondary, type SceneSoft, type SceneAnimation, type SceneFile, type SceneMaterial, type SceneProp } from '../scene/sceneFile'
 import { isDaz, type CameraLens, type PropInfo, type Vec3 } from './props'
@@ -278,12 +278,18 @@ async function openScene(scene: SceneFile, times?: OpenTimes): Promise<string[]>
     app.lightingPreset = null
   }
   if (scene.raster) {
-    const { ground, groundWater, groundRipples, groundDepth, groundWaves, toneMap, exposure, exposureMode, shutter, iso, whiteBalance, tint, contrast, saturation, vignette, look, lookStrength, bloom, star, localShadows, localHighlights, toe, shoulder, highlightsToWhite } = scene.raster
+    const { ground, groundWater, groundRipples, groundDepth, groundWaves, toneMap, exposure, exposureMode, shutter, iso, whiteBalance, tint, contrast, saturation, vignette, grade, bloom, star, localShadows, localHighlights, toe, shoulder, highlightsToWhite } = scene.raster
+    const { look, lookStrength } = scene.raster as { look?: unknown; lookStrength?: unknown }
     // a file from before the camera's settings looks as it did: simple exposure, neutral colour; one
     // from before water on the ground, dry; one from before looks, none
-    const before = { exposureMode: 'simple' as const, whiteBalance: 6500, tint: 0, contrast: 1, saturation: 1, vignette: 0, groundWater: 0, groundRipples: defaultRaster.groundRipples, groundDepth: defaultRaster.groundDepth, groundWaves: defaultRaster.groundWaves, look: null, lookStrength: 1, bloom: 0, star: 0, localShadows: 0, localHighlights: 0, toe: 0.5, shoulder: 0.5, highlightsToWhite: 0.5 }
-    const saved = { ground, groundWater, groundRipples, groundDepth, groundWaves, toneMap, exposure, exposureMode, shutter, iso, whiteBalance, tint, contrast, saturation, vignette, look: look === undefined ? undefined : readLook(look), lookStrength, bloom, star, localShadows, localHighlights, toe, shoulder, highlightsToWhite }
-    app.setRaster({ ...before, ...Object.fromEntries(Object.entries(saved).filter(([, v]) => v !== undefined)) })
+    const before = { exposureMode: 'simple' as const, whiteBalance: 6500, tint: 0, contrast: 1, saturation: 1, vignette: 0, groundWater: 0, groundRipples: defaultRaster.groundRipples, groundDepth: defaultRaster.groundDepth, groundWaves: defaultRaster.groundWaves, grade: identityGrade, bloom: 0, star: 0, localShadows: 0, localHighlights: 0, toe: 0.5, shoulder: 0.5, highlightsToWhite: 0.5 }
+    const saved = { ground, groundWater, groundRipples, groundDepth, groundWaves, toneMap, exposure, exposureMode, shutter, iso, whiteBalance, tint, contrast, saturation, vignette, grade: grade === undefined ? undefined : readGrade(grade), bloom, star, localShadows, localHighlights, toe, shoulder, highlightsToWhite }
+    const raster = { ...before, ...Object.fromEntries(Object.entries(saved).filter(([, v]) => v !== undefined)) }
+    // one from before looks were the sliders' has a look over them at a strength: it folds into them,
+    // the picture as it was
+    const old = look === undefined ? null : readLook(look)
+    if (old) Object.assign(raster, foldLook(raster, old, typeof lookStrength === 'number' && Number.isFinite(lookStrength) ? Math.min(1, Math.max(0, lookStrength)) : 1))
+    app.setRaster(raster)
   }
   // the land round the scene, whole: a file from before the World tab has it among its raster options,
   // and one from before backdrops stands on the floor alone

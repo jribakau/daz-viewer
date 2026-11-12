@@ -1,10 +1,10 @@
-// Looks (View › Look): creative grades over the Image sliders, chosen by eye rather than measured.
-// The built-in ones in four groups, the person's own kept in the settings (looks). A look moves the
-// sliders' grade rather than replacing it, at a strength; the renderer puts the two together
-// (fv_lighting.cpp grade), and `flattenLook` here is the same sum, for saving the picture's grade as
-// a look of its own.
+// Looks (View › Look): presets of the Image sliders, creative grades chosen by eye rather than
+// measured. The built-in ones in groups, the person's own kept in the settings (looks). A look puts
+// its values on the sliders (lookValues), contrast, saturation, vignette and the grade past them,
+// and leaves the white balance and tint, the camera's; Save keeps the sliders as a look. The app
+// sends the grade as the renderer's look over the sliders (gradeLook), at full strength.
 
-import { identityLook, type ImageLook, type RasterOptions } from './options'
+import { identityGrade, identityLook, type Grade, type ImageLook, type RasterOptions } from './options'
 import type { Rgb } from './color'
 
 export type LookGroup = 'Film' | 'Footage' | 'Mood' | 'Stylised' | 'Mono'
@@ -192,57 +192,122 @@ export function sameLook(a: ImageLook | null | undefined, b: ImageLook | null | 
   })
 }
 
-// ---- the picture's grade as one look
+// ---- a look as the Image sliders' values
 
-/** The white balance the sliders are neutral at, kelvin (defaultRaster's). */
-const NEUTRAL_WB = 6500
+/** The raster values a look sets: the basic sliders it has and the rest of the grade. */
+export type LookValues = Pick<RasterOptions, 'contrast' | 'saturation' | 'vignette' | 'grade'>
 
-type Grading = Pick<RasterOptions, 'whiteBalance' | 'tint' | 'contrast' | 'saturation' | 'vignette' | 'look' | 'lookStrength'>
+/** No look: the sliders a look sets, as they are with none. White balance and tint aren't a look's. */
+export const NO_LOOK: LookValues = { contrast: 1, saturation: 1, vignette: 0, grade: identityGrade }
+
+/** A look's grade past the basic sliders. */
+export function gradeOf(l: ImageLook): Grade {
+  const { id: _id, name: _name, tint: _tint, contrast: _contrast, saturation: _saturation, vignette: _vignette, ...grade } = l
+  return grade
+}
+
+/** A stored grade (a settings or scene file's): as readLook reads a look, the identity for what it lacks. */
+export function readGrade(v: unknown): Grade {
+  const o = v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {}
+  return gradeOf(readLook({ ...o, id: '', name: '' })!)
+}
+
+/** The Image sliders a look puts on. */
+export function lookValues(l: ImageLook): LookValues {
+  return { contrast: l.contrast, saturation: l.saturation, vignette: l.vignette, grade: gradeOf(l) }
+}
+
+/** The picture's look as a preset of its own: the sliders a look sets, as they are now. */
+export function lookOfPicture(R: LookValues, id: string, name: string): ImageLook {
+  return readLook({ ...identityLook, ...R.grade, contrast: R.contrast, saturation: R.saturation, vignette: R.vignette, id, name })!
+}
+
+const near = (a: number, b: number) => Math.abs(a - b) <= 1e-4 * Math.max(1, Math.abs(a), Math.abs(b))
+
+/** Whether the sliders are at a look's values, give or take what a trip through the renderer rounds. */
+export function isLookOn(R: LookValues, l: ImageLook): boolean {
+  if (!near(R.contrast, l.contrast) || !near(R.saturation, l.saturation) || !near(R.vignette, l.vignette)) return false
+  return (Object.keys(identityGrade) as (keyof Grade)[]).every((k) => {
+    const x = R.grade[k]
+    const y = l[k]
+    return Array.isArray(x) && Array.isArray(y) ? x.every((v, i) => near(v, y[i])) : near(x as number, y as number)
+  })
+}
+
+/** Whether two grades are alike, exactly: a sync from the renderer keeps the panel's own while they are. */
+export function sameGrade(a: Grade, b: Grade): boolean {
+  return sameLook({ ...identityLook, ...a }, { ...identityLook, ...b })
+}
+
+/** Whether a grade does nothing. */
+export const isIdentityGrade = (g: Grade) => sameGrade(g, identityGrade)
 
 /**
- * The sliders and the look over them as one look, at full strength over neutral sliders: the sum the
- * renderer makes of them (fv_lighting.cpp grade), so that look on neutral sliders grades the
- * picture as it is now (within the renderer's ranges).
+ * The grade the renderer takes as its look over the sliders (protocol 39), at full strength: null with
+ * none, so a picture with no grade sends what it sent before looks.
  */
-export function flattenLook(R: Grading, id: string, name: string): ImageLook {
-  const k = R.look ?? identityLook
-  const a = R.look ? R.lookStrength : 0
+export function gradeLook(grade: Grade): ImageLook | null {
+  return isIdentityGrade(grade) ? null : { ...identityLook, ...grade, id: 'grade', name: 'Grade' }
+}
+
+/**
+ * A look's chip under the pointer: the renderer shows a look in place of the grade on, over the
+ * sliders as they are, so it gets the look's sliders against those (within its ranges).
+ */
+export function previewLook(l: ImageLook, R: LookValues): ImageLook {
+  return readLook({
+    ...l,
+    tint: 0,
+    contrast: R.contrast > 0 ? l.contrast / R.contrast : l.contrast,
+    saturation: R.saturation > 0 ? l.saturation / R.saturation : l.saturation,
+    vignette: l.vignette - R.vignette,
+  })!
+}
+
+type Sliders = Pick<RasterOptions, 'tint' | 'contrast' | 'saturation' | 'vignette'>
+
+/**
+ * A look over the sliders at a strength (a file or a renderer from before looks were the sliders')
+ * as the sliders and the grade alone: the sum the renderer makes of them (fv_lighting.cpp grade), so
+ * the picture stays. Its warmth stays the grade's, on top of the white balance.
+ */
+export function foldLook(R: Sliders, look: ImageLook | null, strength: number): Sliders & { grade: Grade } {
+  if (!look) return { tint: R.tint, contrast: R.contrast, saturation: R.saturation, vignette: R.vignette, grade: identityGrade }
+  const k = look
+  const a = strength
   const by = (identity: number, v: number) => identity + (v - identity) * a
   const by3 = (identity: Rgb, v: Rgb): Rgb => [by(identity[0], v[0]), by(identity[1], v[1]), by(identity[2], v[2])]
-  return readLook({
-    id,
-    name,
-    // the white balance in mireds: neutral sliders' plus this is the sliders' with the look's
-    warmth: 1e6 / NEUTRAL_WB - (1e6 / R.whiteBalance - a * k.warmth),
+  const id = identityLook
+  return {
     tint: R.tint + a * k.tint,
     contrast: R.contrast * by(1, k.contrast),
     saturation: R.saturation * by(1, k.saturation),
     vignette: R.vignette + a * k.vignette,
-    vibrance: a * k.vibrance,
-    shadows: a * k.shadows,
-    midtones: a * k.midtones,
-    highlights: a * k.highlights,
-    lift: by3(identityLook.lift, k.lift),
-    gamma: by3(identityLook.gamma, k.gamma),
-    gain: by3(identityLook.gain, k.gain),
-    shadowTint: by3(identityLook.shadowTint, k.shadowTint),
-    highlightTint: by3(identityLook.highlightTint, k.highlightTint),
-    splitBalance: k.splitBalance,
-    mono: a * k.mono,
-    monoMix: k.monoMix,
-    posterize: k.posterize,
-    // with no steps to take, the identity's
-    posterizeMix: k.posterize >= 2 ? a * k.posterizeMix : identityLook.posterizeMix,
-    grain: a * k.grain,
-    bend: a * k.bend,
-    fringe: a * k.fringe,
-    clip: a * k.clip,
-    noise: a * k.noise,
-  })!
+    grade: readGrade({
+      warmth: a * k.warmth,
+      vibrance: a * k.vibrance,
+      shadows: a * k.shadows,
+      midtones: a * k.midtones,
+      highlights: a * k.highlights,
+      lift: by3(id.lift, k.lift),
+      gamma: by3(id.gamma, k.gamma),
+      gain: by3(id.gain, k.gain),
+      shadowTint: by3(id.shadowTint, k.shadowTint),
+      highlightTint: by3(id.highlightTint, k.highlightTint),
+      splitBalance: k.splitBalance,
+      mono: a * k.mono,
+      monoMix: k.monoMix,
+      posterize: k.posterize,
+      // with no steps to take, the identity's
+      posterizeMix: k.posterize >= 2 ? a * k.posterizeMix : id.posterizeMix,
+      grain: a * k.grain,
+      bend: a * k.bend,
+      fringe: a * k.fringe,
+      clip: a * k.clip,
+      noise: a * k.noise,
+    }),
+  }
 }
-
-/** The sliders a look of the picture's whole grade goes over: neutral. */
-export const NEUTRAL_SLIDERS = { whiteBalance: NEUTRAL_WB, tint: 0, contrast: 1, saturation: 1, vignette: 0 } as const
 
 /** A built-in look by id, or one of the person's from `saved`. */
 export function findLook(id: string, saved: ImageLook[]): ImageLook | null {

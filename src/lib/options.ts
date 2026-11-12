@@ -234,10 +234,12 @@ export interface RasterOptions {
   saturation: number
   /** How much the corners darken: 0 none, 0.5 to black. */
   vignette: number
-  /** A look over those sliders (View › Look); null none. Kept whole, so a scene keeps it without the settings' saved looks. */
-  look: ImageLook | null
-  /** How much of the look: 0 to 1. */
-  lookStrength: number
+  /**
+   * The rest of the grade, the Image section's grouped sliders past these (warmth, vibrance, tone,
+   * colour balance, split toning, black and white, texture, the cheap camera): the identity at
+   * identityGrade. A look (View › Look) is a preset of these and of contrast, saturation and vignette.
+   */
+  grade: Grade
   /**
    * Bloom (protocol 40): the share of the frame's light a lens's glow takes from each pixel and spreads
    * round it, 0 none to 0.25, so a lamp seen head-on glows and the rest of the frame barely changes;
@@ -269,8 +271,11 @@ export interface RasterOptions {
 }
 
 /**
- * A look: a grade over the Image sliders, which it moves rather than replaces, at the raster's
- * `lookStrength` of it. Every value is the identity at its default (identityLook); the renderer
+ * A look: the renderer's grade over the Image sliders (protocol 39), and the form a look preset
+ * (View › Look, built-in or saved) is kept in: as a preset, its contrast, saturation and vignette are
+ * the sliders' values and the rest the raster's `grade` (imageLooks.ts lookValues); its tint is
+ * not a preset's. The app sends the raster's grade as the renderer's look, at full strength
+ * (imageLooks.ts gradeLook). Every value is the identity at its default (identityLook); the renderer
  * puts it together with the sliders (fv_lighting.cpp grade) and grades in that order after the
  * tone curve: contrast, saturation, black and white, vibrance, shadows/midtones/highlights, lift,
  * gamma and gain, split toning, posterising, vignette, grain. On sRGB values, as a colourist's tools.
@@ -359,6 +364,12 @@ export const identityLook: ImageLook = {
   noise: 0,
 }
 
+/** The raster's grade past the basic sliders: a look's values but its name and the sliders' own. */
+export type Grade = Omit<ImageLook, 'id' | 'name' | 'tint' | 'contrast' | 'saturation' | 'vignette'>
+
+const { id: _id, name: _name, tint: _tint, contrast: _contrast, saturation: _saturation, vignette: _vignette, ...gradeIdentity } = identityLook
+export const identityGrade: Grade = gradeIdentity
+
 export const defaultRaster: RasterOptions = {
   ground: 'floor',
   groundWater: 0,
@@ -377,8 +388,7 @@ export const defaultRaster: RasterOptions = {
   contrast: 1,
   saturation: 1,
   vignette: 0,
-  look: null,
-  lookStrength: 1,
+  grade: identityGrade,
   bloom: 0,
   star: 0,
   localShadows: 0,

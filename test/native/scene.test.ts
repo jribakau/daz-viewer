@@ -32,6 +32,7 @@ vi.mock('../../src/lib/state/app.svelte', () => ({ app: fake.app }))
 
 import { adoptOpenedScene, applyNativeScene, recordProp } from '../../src/lib/native/scene'
 import type { SceneFile, SceneProp } from '../../src/lib/scene/sceneFile'
+import { identityGrade } from '../../src/lib/options'
 
 const transform = { t: [0, 0, 0], r: [0, 0, 0, 1], e: [0, 0, 0], s: [1, 1, 1] }
 const camera = (id: string): SceneProp => ({ id, kind: 'camera', name: id, parent: null, visible: true, transform }) as unknown as SceneProp
@@ -298,18 +299,23 @@ describe('openScene', () => {
 
   it("opens a file from before the camera's settings simple and neutral, a newer one as it says", async () => {
     await applyNativeScene({ version: 2, props: [], raster: { toneMap: 'aces', exposure: 0.65 } } as unknown as SceneFile)
-    expect(fake.app.setRaster).toHaveBeenLastCalledWith({ exposureMode: 'simple', whiteBalance: 6500, tint: 0, contrast: 1, saturation: 1, vignette: 0, groundWater: 0, groundRipples: 0.25, groundDepth: 0.5, groundWaves: 0.4, look: null, lookStrength: 1, bloom: 0, star: 0, localShadows: 0, localHighlights: 0, toe: 0.5, shoulder: 0.5, highlightsToWhite: 0.5, toneMap: 'aces', exposure: 0.65 })
+    expect(fake.app.setRaster).toHaveBeenLastCalledWith({ exposureMode: 'simple', whiteBalance: 6500, tint: 0, contrast: 1, saturation: 1, vignette: 0, groundWater: 0, groundRipples: 0.25, groundDepth: 0.5, groundWaves: 0.4, grade: identityGrade, bloom: 0, star: 0, localShadows: 0, localHighlights: 0, toe: 0.5, shoulder: 0.5, highlightsToWhite: 0.5, toneMap: 'aces', exposure: 0.65 })
     await applyNativeScene({ version: 2, props: [], raster: { whiteBalance: 4000, vignette: 0.2 } } as unknown as SceneFile)
-    expect(fake.app.setRaster).toHaveBeenLastCalledWith({ exposureMode: 'simple', whiteBalance: 4000, tint: 0, contrast: 1, saturation: 1, vignette: 0.2, groundWater: 0, groundRipples: 0.25, groundDepth: 0.5, groundWaves: 0.4, look: null, lookStrength: 1, bloom: 0, star: 0, localShadows: 0, localHighlights: 0, toe: 0.5, shoulder: 0.5, highlightsToWhite: 0.5 })
+    expect(fake.app.setRaster).toHaveBeenLastCalledWith({ exposureMode: 'simple', whiteBalance: 4000, tint: 0, contrast: 1, saturation: 1, vignette: 0.2, groundWater: 0, groundRipples: 0.25, groundDepth: 0.5, groundWaves: 0.4, grade: identityGrade, bloom: 0, star: 0, localShadows: 0, localHighlights: 0, toe: 0.5, shoulder: 0.5, highlightsToWhite: 0.5 })
   })
 
-  it('opens a file from before looks with none, and a newer one with its look as the renderer takes it', async () => {
-    await applyNativeScene({ version: 2, props: [], raster: { look: { id: 'mine-1', name: 'Mine', contrast: 7, grain: 0.3 }, lookStrength: 0.4 } } as unknown as SceneFile)
+  it('opens a file with its grade as the renderer takes it, and folds a look over the sliders from before into them', async () => {
+    await applyNativeScene({ version: 2, props: [], raster: { grade: { grain: 3, mono: 0.5 } } } as unknown as SceneFile)
+    expect(fake.app.setRaster.mock.lastCall![0].grade).toMatchObject({ grain: 1, mono: 0.5, lift: [0, 0, 0] })
+    // a look at 40% over a contrast of 1.2: the picture kept
+    await applyNativeScene({ version: 2, props: [], raster: { contrast: 1.2, look: { id: 'mine-1', name: 'Mine', contrast: 7, grain: 0.3 }, lookStrength: 0.4 } } as unknown as SceneFile)
     const R = fake.app.setRaster.mock.lastCall![0]
-    expect(R.look).toMatchObject({ id: 'mine-1', name: 'Mine', contrast: 2, grain: 0.3, lift: [0, 0, 0] })
-    expect(R.lookStrength).toBe(0.4)
+    expect(R.contrast).toBeCloseTo(1.2 * (1 + (2 - 1) * 0.4), 12)
+    expect(R.grade).toMatchObject({ grain: 0.3 * 0.4, lift: [0, 0, 0] })
+    expect(R).not.toHaveProperty('look')
+    expect(R).not.toHaveProperty('lookStrength')
     await applyNativeScene({ version: 2, props: [], raster: { look: 'noir' } } as unknown as SceneFile)
-    expect(fake.app.setRaster.mock.lastCall![0].look).toBeNull()
+    expect(fake.app.setRaster.mock.lastCall![0].grade).toEqual(identityGrade)
   })
 
   it('opens a file from before water on the ground dry, a newer one as wet as it was', async () => {

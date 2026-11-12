@@ -1,12 +1,32 @@
 // Looks (src/lib/imageLooks.ts): the built-in ones are valid for the renderer, a stored one is read
-// safely, and saving the picture's grade as a look keeps the picture: the look over neutral sliders
-// grades as the sliders with the look over them did.
+// safely, a look is the Image sliders' values (put on, saved and recognised), and a look over the
+// sliders at a strength (a file from before) folds into them with the picture kept.
 
 import { describe, expect, it } from 'vitest'
-import { IMAGE_LOOKS, LOOK_GROUPS, NEUTRAL_SLIDERS, findLook, flattenLook, readLook, sameLook } from '../src/lib/imageLooks'
-import { defaultRaster, identityLook, type ImageLook, type RasterOptions } from '../src/lib/options'
+import { IMAGE_LOOKS, LOOK_GROUPS, NO_LOOK, findLook, foldLook, gradeLook, isLookOn, lookOfPicture, lookValues, previewLook, readGrade, readLook, sameLook } from '../src/lib/imageLooks'
+import { defaultRaster, identityGrade, identityLook, type ImageLook } from '../src/lib/options'
 
-type Grading = Pick<RasterOptions, 'whiteBalance' | 'tint' | 'contrast' | 'saturation' | 'vignette' | 'look' | 'lookStrength'>
+/** What the renderer grades by: its sliders and a look over them at a strength. */
+interface Grading {
+  whiteBalance: number
+  tint: number
+  contrast: number
+  saturation: number
+  vignette: number
+  look: ImageLook | null
+  lookStrength: number
+}
+
+/** The raster's sliders as the app sends them: its grade as the look, at 1. */
+const sent = (R: Pick<Grading, 'whiteBalance' | 'tint' | 'contrast' | 'saturation' | 'vignette'> & { grade: typeof identityGrade }): Grading => ({
+  whiteBalance: R.whiteBalance,
+  tint: R.tint,
+  contrast: R.contrast,
+  saturation: R.saturation,
+  vignette: R.vignette,
+  look: gradeLook(R.grade),
+  lookStrength: 1,
+})
 
 /** The renderer's sum of the sliders and the look (fv_lighting.cpp grade), before its clamps. */
 function grade(R: Grading) {
@@ -90,35 +110,68 @@ describe('a stored look', () => {
   })
 })
 
-describe("saving the picture's grade", () => {
-  const sliders: Grading = { whiteBalance: 4800, tint: 0.006, contrast: 1.1, saturation: 0.9, vignette: 0.05, look: null, lookStrength: 1 }
+describe('a look as the sliders', () => {
+  const camera = { whiteBalance: 4800, tint: 0.006 }
 
-  it('over neutral sliders and no look is the identity', () => {
-    const l = flattenLook(defaultRaster, 'a', 'A')
-    expect(sameLook(l, { ...identityLook, id: 'a', name: 'A' })).toBe(true)
+  it('grades as it did over neutral sliders when put on them, white balance and tint kept', () => {
+    for (const p of IMAGE_LOOKS) {
+      const R = { ...camera, ...lookValues(p.look) }
+      expectSameGrade(grade(sent(R)), grade({ ...camera, contrast: 1, saturation: 1, vignette: 0, look: p.look, lookStrength: 1 }))
+    }
   })
 
-  it('folds the sliders and the look at its strength into one look that grades the same', () => {
+  it('is recognised on the sliders, and only its own', () => {
+    for (const p of IMAGE_LOOKS) {
+      const R = lookValues(p.look)
+      expect(isLookOn(R, p.look), p.look.id).toBe(true)
+      expect(IMAGE_LOOKS.filter((q) => isLookOn(R, q.look)).map((q) => q.look.id)).toEqual([p.look.id])
+    }
+    // after a trip through the renderer's floats
+    const noir = IMAGE_LOOKS.find((p) => p.look.id === 'noir')!.look
+    expect(isLookOn({ ...lookValues(noir), contrast: Math.fround(noir.contrast) }, noir)).toBe(true)
+    expect(isLookOn({ ...lookValues(noir), contrast: noir.contrast + 0.01 }, noir)).toBe(false)
+  })
+
+  it('is saved as the sliders are, and puts them back', () => {
+    for (const p of IMAGE_LOOKS) {
+      const saved = lookOfPicture(lookValues(p.look), 'mine', 'Mine')
+      expect(sameLook(readLook(saved), saved)).toBe(true)
+      expect(lookValues(saved)).toEqual(lookValues(p.look))
+    }
+  })
+
+  it('none is neutral sliders and nothing sent', () => {
+    expect(NO_LOOK).toEqual({ contrast: defaultRaster.contrast, saturation: defaultRaster.saturation, vignette: defaultRaster.vignette, grade: defaultRaster.grade })
+    expect(gradeLook(identityGrade)).toBeNull()
+    expect(gradeLook({ ...identityGrade, grain: 0.1 })).toMatchObject({ grain: 0.1, contrast: 1, saturation: 1, vignette: 0, tint: 0 })
+  })
+
+  it('previews over the sliders as it would grade put on them', () => {
+    const R = { ...camera, contrast: 1.2, saturation: 0.8, vignette: 0.1, grade: { ...identityGrade, grain: 0.5, warmth: 30 } }
+    for (const p of IMAGE_LOOKS) {
+      const shown = grade({ ...camera, contrast: R.contrast, saturation: R.saturation, vignette: R.vignette, look: previewLook(p.look, R), lookStrength: 1 })
+      expectSameGrade(shown, grade(sent({ ...R, ...lookValues(p.look) })))
+    }
+  })
+})
+
+describe('a look over the sliders from before', () => {
+  const sliders = { whiteBalance: 4800, tint: 0.006, contrast: 1.1, saturation: 0.9, vignette: 0.05 }
+
+  it('folds into the sliders and the grade, the picture kept, at any strength', () => {
     for (const p of IMAGE_LOOKS)
       for (const strength of [1, 0.5, 0.2]) {
-        const R: Grading = { ...sliders, look: p.look, lookStrength: strength }
-        const saved = flattenLook(R, 'mine', 'Mine')
-        expectSameGrade(grade({ ...NEUTRAL_SLIDERS, look: saved, lookStrength: 1 }), grade(R))
+        const folded = foldLook(sliders, p.look, strength)
+        expectSameGrade(grade(sent({ ...sliders, ...folded })), grade({ ...sliders, look: p.look, lookStrength: strength }))
       }
   })
 
-  it('keeps the sliders alone as a look', () => {
-    const saved = flattenLook(sliders, 'mine', 'Mine')
-    // 4800 K: the camera takes warmer light for white, so the picture is cooler than at 6500
-    expect(saved.warmth).toBeCloseTo(1e6 / 6500 - 1e6 / 4800, 9)
-    expect(saved.warmth).toBeLessThan(0)
-    expect(saved.contrast).toBeCloseTo(1.1, 12)
-    expectSameGrade(grade({ ...NEUTRAL_SLIDERS, look: saved, lookStrength: 1 }), grade(sliders))
+  it('with none is the sliders as they are', () => {
+    expect(foldLook(sliders, null, 1)).toEqual({ tint: 0.006, contrast: 1.1, saturation: 0.9, vignette: 0.05, grade: identityGrade })
   })
 
-  it('is a look the renderer takes as it is', () => {
-    const R: Grading = { ...sliders, look: IMAGE_LOOKS[0].look, lookStrength: 0.7 }
-    const saved: ImageLook = flattenLook(R, 'mine', 'Mine')
-    expect(sameLook(readLook(saved), saved)).toBe(true)
+  it('reads a stored grade as a look is read', () => {
+    expect(readGrade({ grain: 3, lift: [0.1, 0.1] })).toMatchObject({ grain: 1, lift: [0, 0, 0] })
+    expect(readGrade('noir')).toEqual(identityGrade)
   })
 })

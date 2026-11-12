@@ -10,10 +10,12 @@
   import SelectField from './ui/SelectField.svelte'
   import Switch from './ui/Switch.svelte'
   import LookSection from './LookSection.svelte'
+  import GradeGroups from './GradeGroups.svelte'
   import { defaultRaster as R, type ExposureMode } from '../lib/options'
   import { TINT_MAX, WHITE_BALANCE_MAX, WHITE_BALANCE_MIN, autoWhiteBalance, cameraReading, cloudLightOf, followsClouds, type WhiteBalanceReading } from '../lib/native/lighting'
   import { CD_PER_UNIT, ISOS, SHUTTERS, ev100, nearestStop, parseShutter, shutterFor, shutterLabel } from '../lib/camera'
   import { skyMeter } from '../lib/sunPath'
+  import { isIdentityGrade } from '../lib/imageLooks'
 
   const MODES: { id: ExposureMode; label: string; title: string }[] = [
     { id: 'simple', label: 'Simple', title: 'One exposure slider, in stops' },
@@ -98,7 +100,7 @@
   }
 
   const neutral = $derived(
-    app.raster.whiteBalance === R.whiteBalance && app.raster.tint === R.tint && app.raster.contrast === R.contrast && app.raster.saturation === R.saturation && app.raster.vignette === R.vignette,
+    app.raster.whiteBalance === R.whiteBalance && app.raster.tint === R.tint && app.raster.contrast === R.contrast && app.raster.saturation === R.saturation && app.raster.vignette === R.vignette && isIdentityGrade(app.raster.grade),
   )
 </script>
 
@@ -214,7 +216,7 @@
       >{readingLight ? 'Reading…' : 'Auto white'}</button
     >
     {#if !neutral}
-      <button class="ghost" onclick={() => app.setRaster({ whiteBalance: R.whiteBalance, tint: R.tint, contrast: R.contrast, saturation: R.saturation, vignette: R.vignette })} title="White balance, tint, contrast, saturation and vignette back to neutral; the tone curve and the look stay">Neutral</button>
+      <button class="ghost" onclick={() => app.setRaster({ whiteBalance: R.whiteBalance, tint: R.tint, contrast: R.contrast, saturation: R.saturation, vignette: R.vignette, grade: R.grade })} title="White balance, tint, contrast, saturation, vignette, warmth, vibrance and the groups below back to neutral; the tone curve, local exposure and bloom stay">Neutral</button>
     {/if}
   {/snippet}
   <SelectField label="Tone curve" title="How the light's range is fitted to the screen's: ACES and AgX roll highlights off like film, Neutral keeps colours truest, Shaped is a film curve whose toe and shoulder you set" value={app.raster.toneMap} options={TONE_MAPS} onchange={(v) => app.setRaster({ toneMap: v as typeof app.raster.toneMap })} />
@@ -276,6 +278,17 @@
     reset={R.tint}
     oninput={(v) => app.setRaster({ tint: v })}
   />
+  <Slider
+    label="Warmth"
+    title="A creative warm (+) or cool (−) shift of the whole picture, on top of the white balance: a look's, which Auto white leaves as it is. In mireds, as a photographer's colour filter: +20 a light warming filter, +50 a strong one"
+    value={app.raster.grade.warmth}
+    min={-100}
+    max={100}
+    step={1}
+    digits={0}
+    reset={0}
+    oninput={(v) => app.setRaster({ grade: { ...app.raster.grade, warmth: v } })}
+  />
   <Slider label="Contrast" title="Around mid-grey, after the tone curve" value={app.raster.contrast} min={0.5} max={1.5} step={0.01} reset={R.contrast} oninput={(v) => app.setRaster({ contrast: v })} />
   <Slider
     label="Lift shadows"
@@ -298,6 +311,7 @@
     oninput={(v) => app.setRaster({ localHighlights: v })}
   />
   <Slider label="Saturation" title="0 is black and white" value={app.raster.saturation} min={0} max={2} step={0.01} reset={R.saturation} oninput={(v) => app.setRaster({ saturation: v })} />
+  <Slider label="Vibrance" title="Saturates muted colours more than ones already strong, so skin doesn't go orange: + more colour, − less" value={app.raster.grade.vibrance} min={-1} max={1} step={0.01} reset={0} oninput={(v) => app.setRaster({ grade: { ...app.raster.grade, vibrance: v } })} />
   <Slider label="Vignette" title="How much the corners darken, as an old lens's do" value={app.raster.vignette} min={0} max={0.5} step={0.01} reset={R.vignette} oninput={(v) => app.setRaster({ vignette: v })} />
   <Slider
     label="Bloom"
@@ -322,6 +336,7 @@
       oninput={(v) => app.setRaster({ star: v })}
     />
   {/if}
+  <GradeGroups />
 </Section>
 
 <style>

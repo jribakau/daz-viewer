@@ -3,10 +3,10 @@
 
 import { describe, expect, it } from 'vitest'
 import { TINT_MAX, WHITE_BALANCE_MAX, WHITE_BALANCE_MIN, autoWhiteBalance, HAZE_EVEN_TRACK, HAZE_FARTHEST, HAZE_HIGHEST, HAZE_LOWEST, HAZE_NEAREST, SOFTNESS_MAX, heightText, heightTrack, trackHeight, cameraReading, cloudLightOf, followsClouds, fromTopic, hdrSunAngles, lightingPatch, savedLighting, sizeTrack, sunWidth, trackSoftness, visibilityText, widthSoftness, type LightingTopic } from '../../src/lib/native/lighting'
-import { defaultLighting, defaultRaster, lookOf, type LightingState, type RasterOptions } from '../../src/lib/options'
+import { defaultLighting, defaultRaster, identityGrade, lookOf, type LightingState, type RasterOptions } from '../../src/lib/options'
 import { skyShare, sunExposure } from '../../src/lib/sunPath'
 import { cameraExposure, shutterFor } from '../../src/lib/camera'
-import { IMAGE_LOOKS } from '../../src/lib/imageLooks'
+import { IMAGE_LOOKS, lookValues } from '../../src/lib/imageLooks'
 
 /** What the renderer publishes after applying `patch` to its defaults (fv_lighting.cpp's toJson). */
 function topicAfter(patch: ReturnType<typeof lightingPatch>, extra: Partial<LightingTopic['env']> = {}): LightingTopic {
@@ -72,7 +72,7 @@ describe('native lighting mapping', () => {
       // an HDR has no clouds to follow (protocol 35)
       followClouds: false,
       skyShare: skyShare(light),
-      // no look (protocol 39)
+      // no grade, so no look (protocol 39)
       look: null,
       lookStrength: 1,
       // no bloom (protocol 40)
@@ -239,37 +239,47 @@ describe('native lighting mapping', () => {
     expect([heightText(0), heightText(0.73), heightText(12)]).toEqual(['Even', '0.73 m', '12 m'])
   })
 
-  it("sends a look and reads it back, keeping the panel's own while it grades alike", () => {
+  it("sends the grade as the renderer's look at full strength, and reads it back, keeping the panel's own while it grades alike", () => {
     const noir = IMAGE_LOOKS.find((p) => p.look.id === 'noir')!.look
-    const R = { ...raster, look: noir, lookStrength: 0.6 }
+    const R = { ...raster, ...lookValues(noir) }
     const p = lightingPatch(light, R, 'C:/hdri/studio_small.hdr')
-    expect(p.tonemap?.look).toBe(noir)
-    expect(p.tonemap?.lookStrength).toBe(0.6)
+    expect(p.tonemap?.look).toMatchObject({ ...R.grade, contrast: 1, saturation: 1, vignette: 0, tint: 0 })
+    expect(p.tonemap?.lookStrength).toBe(1)
+    expect(p.tonemap?.contrast).toBe(noir.contrast)
     // the renderer's copy, a new object grading alike: the panel's stays
     const topic = topicAfter(p)
-    topic.tonemap.look = structuredClone(noir)
+    topic.tonemap.look = structuredClone(p.tonemap!.look!)
     const same = fromTopic(topic, { lighting: light, raster: R })!
-    expect(same.raster.look).toBe(noir)
-    expect(same.raster.lookStrength).toBe(0.6)
+    expect(same.raster.grade).toBe(R.grade)
+    expect(same.raster.contrast).toBe(noir.contrast)
     // one the renderer changed (clamped, or an undo's) comes in
-    topic.tonemap.look = { ...structuredClone(noir), grain: 0.9 }
-    expect(fromTopic(topic, { lighting: light, raster: R })!.raster.look?.grain).toBe(0.9)
+    topic.tonemap.look = { ...structuredClone(p.tonemap!.look!), grain: 0.9 }
+    expect(fromTopic(topic, { lighting: light, raster: R })!.raster.grade?.grain).toBe(0.9)
   })
 
-  it("reads a look's absence as none, and an older renderer's as the panel's", () => {
+  it('sends no look for no grade, and reads none as none', () => {
+    const p = lightingPatch(light, raster, null)
+    expect(p.tonemap?.look).toBeNull()
     const noir = IMAGE_LOOKS.find((p) => p.look.id === 'noir')!.look
-    const R = { ...raster, look: noir }
     // the merge patch that took it off dropped the key; the strength stays
-    const off = topicAfter(lightingPatch(light, { ...raster, look: null }, null))
+    const off = topicAfter(p)
     delete off.tonemap.look
-    expect(fromTopic(off, { lighting: light, raster: R })!.raster.look).toBeNull()
-    // before protocol 39 there are no looks at all: the panel's is left as it is
+    expect(fromTopic(off, { lighting: light, raster: { ...raster, ...lookValues(noir) } })!.raster.grade).toEqual(identityGrade)
+  })
+
+  it("folds a look at a strength (an undo past this change) into the sliders, and leaves an older renderer's grade the panel's", () => {
+    const noir = IMAGE_LOOKS.find((p) => p.look.id === 'noir')!.look
+    const topic = topicAfter(lightingPatch(light, raster, null))
+    topic.tonemap.look = structuredClone(noir)
+    topic.tonemap.lookStrength = 0.5
+    const v = fromTopic(topic, { lighting: light, raster })!
+    expect(v.raster.contrast).toBeCloseTo(raster.contrast * (1 + (noir.contrast - 1) * 0.5), 12)
+    expect(v.raster.grade?.mono).toBe(0.5)
+    // before protocol 39 there are no looks at all: the panel's grade is left as it is
     const older = topicAfter(lightingPatch(light, raster, null))
     delete older.tonemap.look
     delete older.tonemap.lookStrength
-    const v = fromTopic(older, { lighting: light, raster: R })!
-    expect(v.raster).not.toHaveProperty('look')
-    expect(v.raster).not.toHaveProperty('lookStrength')
+    expect(fromTopic(older, { lighting: light, raster })!.raster).not.toHaveProperty('grade')
   })
 
   it('ignores what is not a lighting topic', () => {
@@ -297,8 +307,7 @@ describe('native lighting mapping', () => {
       contrast: 1.15,
       saturation: 0.8,
       vignette: 0.2,
-      look: null,
-      lookStrength: 1,
+      grade: identityGrade,
       bloom: 0,
       star: 0,
       localShadows: 0,

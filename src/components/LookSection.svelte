@@ -1,30 +1,32 @@
 <script lang="ts">
-  // View › Look: creative grades over the Image sliders (imageLooks.ts), chosen by eye. A chip shows
-  // its look on the picture while the pointer is on it (the renderer's lighting.preview: no step of
-  // the history, and a still keeps refining under it), puts it on with a click, and takes it off with
-  // a second. Strength is how much of it. Save keeps the picture's whole grade, the sliders folded
-  // in, as a look of the person's own; the sliders go back to neutral and the picture stays.
+  // View › Look: presets of the Image sliders (imageLooks.ts), creative grades chosen by eye. A chip
+  // shows its look on the picture while the pointer is on it (the renderer's lighting.preview: no step
+  // of the history, and a still keeps refining under it) and puts its values on the sliders with a
+  // click: contrast, saturation, vignette and the grade's groups, not the white balance or tint. A
+  // chip is lit while the sliders are at its values; a click on it then takes the look off. Save keeps
+  // the sliders as a look of the person's own.
   import { onDestroy } from 'svelte'
   import { app } from '../lib/state/app.svelte'
   import { native } from '../lib/state/native.svelte'
-  import { IMAGE_LOOKS, LOOK_GROUPS, NEUTRAL_SLIDERS, flattenLook } from '../lib/imageLooks'
+  import { IMAGE_LOOKS, LOOK_GROUPS, NO_LOOK, isLookOn, lookOfPicture, lookValues, previewLook } from '../lib/imageLooks'
   import type { ImageLook } from '../lib/options'
   import Section from './ui/Section.svelte'
-  import Slider from './Slider.svelte'
   import Icon from './ui/Icon.svelte'
 
   const R = $derived(app.raster)
-  const active = $derived(R.look?.id ?? null)
   const mine = $derived(app.settings.looks)
+  // the look the sliders are at: a built-in one, else one of the person's
+  const activeLook = $derived(IMAGE_LOOKS.map((p) => p.look).find((l) => isLookOn(R, l)) ?? mine.find((l) => isLookOn(R, l)) ?? null)
+  const active = $derived(activeLook?.id ?? null)
+  const plain = $derived(isLookOn(R, lookOfPicture(NO_LOOK, '', '')))
 
-  // ---- the look the pointer is on, shown in place of the one on
+  // ---- the look the pointer is on, shown in place of the grade on
   let previewing = $state<string | null>(null)
 
   function preview(l: ImageLook) {
     if (previewing === l.id) return
     previewing = l.id
-    // as a click would put it on: all of it, or the one on at its strength
-    native.previewLook({ look: l, strength: l.id === active ? R.lookStrength : 1 })
+    native.previewLook({ look: previewLook(l, R), strength: 1 })
   }
 
   function endPreview() {
@@ -39,11 +41,11 @@
   // the renderer ends the preview with the set
   function choose(l: ImageLook) {
     previewing = null
-    app.setRaster(l.id === active ? { look: null } : { look: l, lookStrength: 1 })
+    app.setRaster(l.id === active ? NO_LOOK : lookValues(l))
   }
 
   // ---- the person's own
-  // a name being typed for the picture's grade; null while not saving
+  // a name being typed for the sliders' look; null while not saving
   let naming = $state<string | null>(null)
   const sameName = (name: string) => mine.find((l) => l.name.trim().toLowerCase() === name.trim().toLowerCase())
   const replaces = $derived(naming !== null && !!sameName(naming))
@@ -53,7 +55,7 @@
   // the name offered: a saved look's own, to save over it; after a built-in, the person's version of it
   function startSave() {
     const own = mine.find((l) => l.id === active)
-    const name = R.look?.name
+    const name = activeLook?.name
     naming = own ? own.name : name ? `My ${name.charAt(0).toLowerCase()}${name.slice(1)}` : `Look ${mine.length + 1}`
   }
 
@@ -62,10 +64,8 @@
     naming = null
     if (!name) return
     const same = sameName(name)
-    const look = flattenLook(R, same?.id ?? `mine-${Date.now().toString(36)}`, name)
+    const look = lookOfPicture(R, same?.id ?? `mine-${Date.now().toString(36)}`, name)
     app.updateSettings({ looks: same ? mine.map((l) => (l === same ? look : l)) : [...mine, look] })
-    // the picture as it is: that look over neutral sliders
-    app.setRaster({ ...NEUTRAL_SLIDERS, look, lookStrength: 1 })
   }
 
   function remove(id: string) {
@@ -81,10 +81,10 @@
 
 <Section title="Look" id="view.look">
   {#snippet actions()}
-    {#if R.look}
-      <button class="ghost" onclick={() => app.setRaster({ look: null })} title="Take {R.look.name} off: the Image sliders alone">Off</button>
+    {#if !plain}
+      <button class="ghost" onclick={() => app.setRaster(NO_LOOK)} title="Take the look off: contrast, saturation, vignette and the grade's groups (Image, below) back to none. White balance, tint, the tone curve and bloom stay">Off</button>
     {/if}
-    <button class="ghost" onclick={startSave} title="Keep the picture's grade, the look and the Image sliders, as a look of your own. The sliders go back to neutral; the picture stays">
+    <button class="ghost" onclick={startSave} title="Keep the look on the Image sliders (contrast, saturation, vignette and the grade's groups) as a look of your own. White balance and tint aren't part of it">
       <Icon name="plus" size={13} stroke={2.2} />Save
     </button>
   {/snippet}
@@ -140,22 +140,7 @@
       </div>
     </div>
   {/if}
-  {#if R.look}
-    <Slider
-      label="Strength"
-      title="How much of {R.look.name}, over the Image sliders: 0 none, 100 all of it"
-      value={R.lookStrength * 100}
-      min={0}
-      max={100}
-      step={1}
-      digits={0}
-      unit="%"
-      reset={100}
-      oninput={(v) => app.setRaster({ lookStrength: v / 100 })}
-    />
-  {:else}
-    <p class="hint">Point at a look to see it on the picture; click to put it on.</p>
-  {/if}
+  <p class="hint">Point at a look to see it on the picture; a click puts its values on the Image sliders below{activeLook ? `, where ${activeLook.name}'s can be changed` : ''}.</p>
 </Section>
 
 <style>

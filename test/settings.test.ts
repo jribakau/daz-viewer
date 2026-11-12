@@ -4,6 +4,7 @@ vi.mock('@tauri-apps/api/core', () => ({ Channel: class {}, invoke: vi.fn(), isT
 
 import { withDefaults, defaultSettings, type Settings } from '../src/lib/ipc'
 import { RECENT_MORPHS } from '../src/lib/morphList'
+import { identityGrade } from '../src/lib/options'
 
 describe('stored settings', () => {
   it('renders skin measured, and moves a file still on the Iray volume to it once', () => {
@@ -159,8 +160,18 @@ describe('stored settings', () => {
     const s = withDefaults(stored)
     expect(s.looks).toHaveLength(1)
     expect(s.looks[0]).toMatchObject({ id: 'mine-1', name: 'Mine', contrast: 2, gain: [1, 1, 1] })
-    expect(s.lighting!.raster.look).toMatchObject({ id: 'mine-1', grain: 0 })
-    expect(withDefaults({ lighting: { light: {}, raster: { look: 'noir' } } } as unknown as Parameters<typeof withDefaults>[0]).lighting!.raster.look).toBeNull()
+    // a look on from before looks were the sliders': folded into them
+    expect(s.lighting!.raster).not.toHaveProperty('look')
+    expect(s.lighting!.raster).not.toHaveProperty('lookStrength')
+    expect(s.lighting!.raster.grade).toEqual(identityGrade)
+    const warm = withDefaults({ lighting: { light: {}, raster: { saturation: 0.8, look: { id: 'w', name: 'W', saturation: 1.5, warmth: 20 }, lookStrength: 0.5 } } } as unknown as Parameters<typeof withDefaults>[0]).lighting!.raster
+    expect(warm.saturation).toBeCloseTo(0.8 * 1.25, 12)
+    expect(warm.grade?.warmth).toBe(10)
+    expect(warm.contrast).toBe(1)
+    const bad = withDefaults({ lighting: { light: {}, raster: { look: 'noir' } } } as unknown as Parameters<typeof withDefaults>[0]).lighting!.raster
+    expect(bad).not.toHaveProperty('look')
+    expect(bad).not.toHaveProperty('grade')
+    expect(withDefaults({ lighting: { light: {}, raster: { grade: { grain: 5 } } } } as unknown as Parameters<typeof withDefaults>[0]).lighting!.raster.grade?.grain).toBe(1)
     expect(defaultSettings.looks).toEqual([])
   })
 

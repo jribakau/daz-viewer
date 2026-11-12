@@ -2,8 +2,8 @@
 // its `lighting` topic back into them (native/vk_gltf_renderer/src/fv_lighting.hpp). Units are the
 // panel's: the renderer converts. The land round the scene is its own (backdrop.ts).
 
-import { defaultCamera, defaultLighting, type CloudType, type EnvSource, type ImageLook, type LightingState, type BackgroundMode, type RasterOptions, type ToneMap } from '../options'
-import { readLook, sameLook } from '../imageLooks'
+import { defaultCamera, defaultLighting, type CloudType, type EnvSource, type Grade, type ImageLook, type LightingState, type BackgroundMode, type RasterOptions, type ToneMap } from '../options'
+import { foldLook, gradeLook, readLook, sameGrade } from '../imageLooks'
 import { skyShare, sunExposure } from '../sunPath'
 import { cameraExposure, shutterFor, shutterLimit } from '../camera'
 
@@ -51,8 +51,9 @@ export interface LightingTopic {
     /** Read-only: the light the clouds leave the figure, against a clear sky's (1 clear). */
     cloudLight?: number
     /**
-     * Protocol 39: a look over the sliders above, and how much of it. A topic's merge patch drops
-     * the look when it goes to none: with `lookStrength` there, a look that isn't is none.
+     * Protocol 39: a look over the sliders above, and how much of it: the app sends the raster's
+     * grade as it, at 1 (imageLooks.ts gradeLook). A topic's merge patch drops the look when it goes
+     * to none: with `lookStrength` there, a look that isn't is none.
      */
     look?: ImageLook | null
     lookStrength?: number
@@ -194,8 +195,8 @@ export function lightingPatch(L: LightingState, R: RasterOptions, hdri: string |
       vignette: R.vignette,
       followClouds: followsClouds(L, R),
       skyShare: skyShare(L),
-      look: R.look,
-      lookStrength: R.lookStrength,
+      look: gradeLook(R.grade),
+      lookStrength: 1,
       bloom: R.bloom,
       star: R.star,
       localShadows: R.localShadows,
@@ -220,6 +221,19 @@ export function followsClouds(L: Pick<LightingState, 'envSource' | 'exposureFoll
 export const WHITE_BALANCE_MIN = 2000
 export const WHITE_BALANCE_MAX = 10000
 export const TINT_MAX = 0.03
+
+/**
+ * The sliders and the grade from the topic's tonemap: its look, at its strength, folded into them (one
+ * the app sent is the grade at 1, and comes back as it went). A renderer from before protocol 39 has
+ * no looks: the grade is left the panel's. The panel's own grade object while it grades alike, so a
+ * sync doesn't replace it.
+ */
+function gradeFromTopic(tonemap: LightingTopic['tonemap'], now: Grade | undefined): Pick<RasterOptions, 'tint' | 'contrast' | 'saturation' | 'vignette'> & { grade?: Grade } {
+  const sliders = { tint: tonemap.tint, contrast: tonemap.contrast, saturation: tonemap.saturation, vignette: tonemap.vignette }
+  if (tonemap.lookStrength === undefined) return sliders
+  const folded = foldLook(sliders, tonemap.look ? readLook(tonemap.look) : null, tonemap.lookStrength)
+  return { ...folded, grade: now && sameGrade(now, folded.grade) ? now : folded.grade }
+}
 
 /** The renderer's `render.whiteBalance` (protocol 63): the white balance that makes the frame's light grey. */
 export interface WhiteBalanceReading {
@@ -321,15 +335,7 @@ export function fromTopic(topic: unknown, now?: { lighting: LightingState; raste
       exposure: held || manual ? now!.raster.exposure : tonemap.exposure / sunExposure(metering),
       ...(manual ? { shutter: (now!.raster.shutter * tonemap.exposure) / ours } : {}),
       whiteBalance: tonemap.temperature,
-      tint: tonemap.tint,
-      contrast: tonemap.contrast,
-      saturation: tonemap.saturation,
-      vignette: tonemap.vignette,
-      // a renderer from before protocol 39 has no looks: undefined leaves the panel's. The panel's own
-      // object while it grades alike, so a sync doesn't replace it
-      ...(tonemap.lookStrength !== undefined
-        ? { look: sameLook(now?.raster.look, tonemap.look) ? (now?.raster.look ?? null) : readLook(tonemap.look), lookStrength: tonemap.lookStrength }
-        : {}),
+      ...gradeFromTopic(tonemap, now?.raster.grade),
       // a renderer from before protocol 40 has no bloom: undefined leaves the panel's
       ...(tonemap.bloom !== undefined ? { bloom: tonemap.bloom, star: tonemap.star ?? 0 } : {}),
       // nor, before 41, local exposure
@@ -377,8 +383,7 @@ export function savedLighting(L: LightingState, R: RasterOptions): SavedLighting
       contrast: R.contrast,
       saturation: R.saturation,
       vignette: R.vignette,
-      look: R.look,
-      lookStrength: R.lookStrength,
+      grade: R.grade,
       bloom: R.bloom,
       star: R.star,
       localShadows: R.localShadows,
