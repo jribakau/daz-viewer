@@ -292,6 +292,33 @@
         <span>Arrangement</span>
         <button class="ghost shuffle" title="Other clouds over the same share of the sky" onclick={() => app.setLighting({ cloudSeed: L.cloudSeed + 1 })}>Shuffle</button>
       </div>
+      <Slider
+        label="Drift"
+        title="The wind at the clouds' height carries them over the land, and their shadows sweep across it. 20-40 km/h is a breezy day; faster reads as a time-lapse"
+        value={L.cloudDrift}
+        min={0}
+        max={200}
+        step={1}
+        digits={0}
+        unit=" km/h"
+        reset={D.cloudDrift}
+        oninput={(v) => app.setLighting({ cloudDrift: v })}
+      />
+      {#if L.cloudDrift > 0}
+        <Slider
+          label="Wind from"
+          title="Where the wind blows the clouds from, as the sun's azimuth: at the sun's azimuth they come from behind the sun"
+          value={L.cloudDriftFrom}
+          min={-180}
+          max={180}
+          step={1}
+          digits={0}
+          unit="°"
+          reset={D.cloudDriftFrom}
+          oninput={(v) => app.setLighting({ cloudDriftFrom: v })}
+        />
+        <p class="hint">While the clouds drift the view stays live and the still doesn't refine. Set Drift to 0 for a refined still: they stop where they are.</p>
+      {/if}
     {/if}
   {/if}
   {#if native.envLoading}<p class="hint row"><span class="spinner"></span>Loading the environment…</p>{/if}

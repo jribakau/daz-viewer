@@ -45,6 +45,13 @@ export interface LightingState {
   cloudMidCoverage: number
   cloudHighCoverage: number
   /**
+   * The wind the clouds drift on, all tiers alike (protocol 68): km/h over the land, 0 they hold
+   * still, and where it blows from, degrees, an azimuth as the sun's. While they drift the view stays
+   * a moving one and no refined still is made.
+   */
+  cloudDrift: number
+  cloudDriftFrom: number
+  /**
    * A thin haze in the air, lit by every light of the scene, under any environment: whether it is on,
    * its visibility in metres (where it leaves 2% of a dark object's contrast) and its glow, how much it
    * scatters forward, the halo round a light seen through it (Henyey-Greenstein g, 0 to 0.9). Uneven
@@ -100,6 +107,8 @@ export const defaultLighting: LightingState = {
   cloudType: 'cumulus',
   cloudMidCoverage: 0,
   cloudHighCoverage: 0,
+  cloudDrift: 0,
+  cloudDriftFrom: 90,
   hazeEnabled: false,
   hazeVisibility: 100,
   hazeGlow: 0.7,

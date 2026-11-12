@@ -263,6 +263,8 @@ describe('openScene', () => {
     cloudType: 'cumulus',
     cloudMidCoverage: 0,
     cloudHighCoverage: 0,
+    cloudDrift: 0,
+    cloudDriftFrom: 90,
   }
 
   it('opens a file with haze in its haze, and one from before it in clear air', async () => {

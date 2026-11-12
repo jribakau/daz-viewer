@@ -2,7 +2,7 @@
 // its `lighting` topic back into them (native/vk_gltf_renderer/src/fv_lighting.hpp). Units are the
 // panel's: the renderer converts.
 
-import { defaultCamera, type Backdrop, type CloudType, type EnvSource, type ImageLook, type LightingState, type BackgroundMode, type RasterOptions, type ToneMap } from '../options'
+import { defaultCamera, defaultLighting, type Backdrop, type CloudType, type EnvSource, type ImageLook, type LightingState, type BackgroundMode, type RasterOptions, type ToneMap } from '../options'
 import { readLook, sameLook } from '../imageLooks'
 import { skyShare, sunExposure } from '../sunPath'
 import { cameraExposure, shutterFor, shutterLimit } from '../camera'
@@ -26,8 +26,8 @@ export interface LightingTopic {
     sun?: { azimuth: number; elevation: number } | null
   }
   sun: { enabled: boolean; intensity: number; azimuth: number; elevation: number; color: string; softness: number }
-  /** The physical sky's clouds (protocol 31; the low kind, 32; the mid and high tiers, 34): absent from an older renderer's topic. */
-  clouds?: { coverage: number; thickness: number; seed: number; type?: CloudType; mid?: number; high?: number }
+  /** The physical sky's clouds (protocol 31; the low kind, 32; the mid and high tiers, 34; the wind, 68): absent from an older renderer's topic. */
+  clouds?: { coverage: number; thickness: number; seed: number; type?: CloudType; mid?: number; high?: number; drift?: number; driftFrom?: number }
   /** Haze in the air (protocol 36; uneven, 38): absent from an older renderer's topic. */
   haze?: { enabled: boolean; visibility: number; glow: number; height?: number; patches?: number }
   ground: { mode: RasterOptions['ground']; height: 'auto' | number; color: string; roughness: number; darkness: number; fade: number; water: number; ripples: number; depth: number; waves: number }
@@ -185,6 +185,8 @@ export function lightingPatch(L: LightingState, R: RasterOptions, hdri: string |
       type: L.cloudType,
       mid: L.cloudMidCoverage,
       high: L.cloudHighCoverage,
+      drift: L.cloudDrift,
+      driftFrom: L.cloudDriftFrom,
     },
     haze: { enabled: L.hazeEnabled, visibility: L.hazeVisibility, glow: L.hazeGlow, height: L.hazeHeight, patches: L.hazePatches },
     ground: { mode: R.ground, water: R.groundWater, ripples: R.groundRipples, depth: R.groundDepth, waves: R.groundWaves },
@@ -314,6 +316,8 @@ export function fromTopic(topic: unknown, now?: { lighting: LightingState; raste
             cloudType: clouds.type ?? 'cumulus',
             cloudMidCoverage: clouds.mid ?? 0,
             cloudHighCoverage: clouds.high ?? 0,
+            cloudDrift: clouds.drift ?? 0,
+            cloudDriftFrom: clouds.driftFrom ?? defaultLighting.cloudDriftFrom,
           }
         : {}),
       ...(haze
