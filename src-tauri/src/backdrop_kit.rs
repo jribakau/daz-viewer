@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 
 /// What the kit holds: raised when the lists below change, so an older kit is downloaded again
 /// (what it already has is kept: only the files that are new are fetched).
-const RECIPE: u64 = 6;
+const RECIPE: u64 = 7;
 /// The renderer's kit.json version.
 const VERSION: u64 = 1;
 
@@ -596,6 +596,74 @@ fn fetch(agent: &ureq::Agent, f: &Fetch, cancel: &AtomicBool, on_bytes: &mut dyn
     fs::rename(&part, &f.to).map_err(|e| format!("{}: {e}", f.to.display()))
 }
 
+/// How a kit image is sampled, from the material slots that name it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Sampled {
+    /// Colour (a base colour, the light a leaf passes on): sRGB.
+    Colour,
+    /// A tangent-space normal map: BC5, its blue rebuilt where it is sampled.
+    Normal,
+    /// Numbers (occlusion, roughness, metalness, how much passes): linear.
+    Data,
+}
+
+/// Each image's use, by the material slots that name it through a texture (`*Texture`, at any
+/// depth, extensions too): a normal map only when that is all it is, colour over data.
+fn image_uses(gltf: &Value) -> Vec<Option<Sampled>> {
+    let mut uses = vec![None; list(gltf, "images").len()];
+    fn walk(v: &Value, gltf: &Value, uses: &mut Vec<Option<Sampled>>) {
+        let Some(map) = v.as_object() else { return };
+        for (key, slot) in map {
+            if key.ends_with("Texture") {
+                let image = index(&slot["index"]).and_then(|t| list(gltf, "textures").get(t)).and_then(|t| index(&t["source"]));
+                if let Some(use_) = image.and_then(|i| uses.get_mut(i)) {
+                    let this = if key == "normalTexture" {
+                        Sampled::Normal
+                    } else if key.contains("Color") || key.starts_with("emissive") {
+                        Sampled::Colour
+                    } else {
+                        Sampled::Data
+                    };
+                    *use_ = Some(match (*use_, this) {
+                        (None, t) => t,
+                        (Some(a), b) if a == b => a,
+                        (Some(Sampled::Colour), _) | (_, Sampled::Colour) => Sampled::Colour,
+                        _ => Sampled::Data,
+                    });
+                }
+            }
+            walk(slot, gltf, uses);
+        }
+    }
+    for material in list(gltf, "materials") {
+        walk(material, gltf, &mut uses);
+    }
+    uses
+}
+
+/// `src` compressed for the GPU beside it, `<src>.ktx2` (the texture cache's cook: BC7, a normal map
+/// BC5, with its mips): JPEG and PNG load as 4 bytes a texel, this as 1. Kept while newer than its
+/// source, so an update cooks only what changed.
+fn compress(src: &Path, use_: Sampled) -> Result<PathBuf, String> {
+    let mut out = src.as_os_str().to_owned();
+    out.push(".ktx2");
+    let out = PathBuf::from(out);
+    let modified = |p: &Path| fs::metadata(p).and_then(|m| m.modified()).ok();
+    if let (Some(cooked), Some(source)) = (modified(&out), modified(src)) {
+        if cooked >= source {
+            return Ok(out);
+        }
+    }
+    let opts = crate::texcache::CookOptions { srgb: use_ == Sampled::Colour, normal: use_ == Sampled::Normal, ..Default::default() };
+    let bytes = crate::texcache::cook(src, &opts).map_err(|e| format!("{}: {e}", src.display()))?;
+    let mut part = out.as_os_str().to_owned();
+    part.push(".part");
+    let part = PathBuf::from(part);
+    fs::write(&part, bytes).map_err(|e| format!("{}: {e}", part.display()))?;
+    fs::rename(&part, &out).map_err(|e| format!("{}: {e}", out.display()))?;
+    Ok(out)
+}
+
 fn rel_of(dir: &Path, path: &Path) -> String {
     path.strip_prefix(dir).unwrap_or(path).to_string_lossy().replace('\\', "/")
 }
@@ -652,11 +720,54 @@ pub fn download(dir: &Path, mature: bool, cancel: &AtomicBool, progress: &mut dy
     }
 
     progress(Progress { done: total, total, step: "Preparing the plants".into() });
-    let mut plants = Vec::new();
-    for (plant, model) in &models {
+    for (_, model) in &models {
         for (diffuse, alpha, merged) in &model.masks {
             merge_alpha(diffuse, alpha, merged)?;
         }
+    }
+    // every image compressed, and named by the compressed file: the plants' by their glTFs, the
+    // grounds' by the kit
+    let mut cooks: Vec<(PathBuf, Sampled)> = Vec::new();
+    for (_, model) in &models {
+        let folder = model.file.parent().unwrap_or(dir);
+        for (image, use_) in list(&model.gltf, "images").iter().zip(image_uses(&model.gltf)) {
+            if let (Some(uri), Some(use_)) = (image["uri"].as_str(), use_) {
+                cooks.push((folder.join(safe_rel(uri).ok_or_else(|| format!("an image named {uri}"))?), use_));
+            }
+        }
+    }
+    for maps in grounds.values() {
+        for (key, use_) in [("diffuse", Sampled::Colour), ("normal", Sampled::Normal), ("arm", Sampled::Data)] {
+            if let Some(rel) = maps[key].as_str() {
+                cooks.push((dir.join(rel), use_));
+            }
+        }
+    }
+    for (n, (src, use_)) in cooks.iter().enumerate() {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("Cancelled".into());
+        }
+        progress(Progress { done: 0, total: 0, step: format!("Compressing the textures ({} of {})", n + 1, cooks.len()) });
+        compress(src, *use_)?;
+    }
+    for (_, model) in models.iter_mut() {
+        let uses = image_uses(&model.gltf);
+        for (image, use_) in list_mut(&mut model.gltf, "images").zip(uses) {
+            if let (Some(uri), Some(_)) = (image["uri"].as_str().map(str::to_string), use_) {
+                image["uri"] = json!(format!("{uri}.ktx2"));
+                image["mimeType"] = json!("image/ktx2");
+            }
+        }
+    }
+    for maps in grounds.values_mut() {
+        for key in ["diffuse", "normal", "arm"] {
+            if let Some(rel) = maps[key].as_str().map(str::to_string) {
+                maps[key] = json!(format!("{rel}.ktx2"));
+            }
+        }
+    }
+    let mut plants = Vec::new();
+    for (plant, model) in &models {
         let text = serde_json::to_vec(&model.gltf).map_err(|e| e.to_string())?;
         fs::write(&model.file, text).map_err(|e| format!("{}: {e}", model.file.display()))?;
         plants.push(json!({ "role": plant.role, "file": rel_of(dir, &model.file) }));
@@ -888,5 +999,45 @@ mod tests {
         })
         .unwrap();
         assert!(ready(&dir));
+    }
+
+    #[test]
+    fn images_are_compressed_by_what_their_materials_sample() {
+        let mut gltf = three();
+        mask(&mut gltf, 0, "textures/plant_leaf_diff_1k.rgba.png");
+        // the bark's roughness map, and an image both a normal map and data elsewhere
+        gltf["images"].as_array_mut().unwrap().extend([json!({ "uri": "rough.jpg" }), json!({ "uri": "both.jpg" })]);
+        gltf["textures"].as_array_mut().unwrap().extend([json!({ "source": 3 }), json!({ "source": 4 })]);
+        gltf["materials"][1]["pbrMetallicRoughness"]["metallicRoughnessTexture"] = json!({ "index": 3 });
+        gltf["materials"][1]["occlusionTexture"] = json!({ "index": 4 });
+        gltf["materials"][0]["normalTexture"] = json!({ "index": 4 });
+        leaves(&mut gltf, Leaf { colour: [1.0, 1.0, 1.0], through: true });
+        assert_eq!(
+            image_uses(&gltf),
+            vec![Some(Sampled::Colour), Some(Sampled::Colour), Some(Sampled::Normal), Some(Sampled::Data), Some(Sampled::Data)]
+        );
+        // an image no material names is not cooked
+        gltf["images"].as_array_mut().unwrap().push(json!({ "uri": "loose.jpg" }));
+        assert_eq!(image_uses(&gltf)[5], None);
+    }
+
+    #[test]
+    fn a_compressed_image_is_kept_while_newer_than_its_source() {
+        let dir = std::env::temp_dir().join(format!("fv-backdrop-kit-cook-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("leaf.png");
+        image::RgbaImage::from_fn(64, 64, |x, y| image::Rgba([x as u8 * 4, y as u8 * 4, 90, if x < 32 { 255 } else { 0 }])).save(&src).unwrap();
+        let out = compress(&src, Sampled::Colour).unwrap();
+        assert_eq!(out, dir.join("leaf.png.ktx2"));
+        let bytes = fs::read(&out).unwrap();
+        assert_eq!(&bytes[..5], &[0xAB, 0x4B, 0x54, 0x58, 0x20], "a KTX file");
+        let cooked = fs::metadata(&out).unwrap().modified().unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        compress(&src, Sampled::Colour).unwrap();
+        assert_eq!(fs::metadata(&out).unwrap().modified().unwrap(), cooked, "not cooked again");
+        let normal = dir.join("nor.png");
+        image::RgbaImage::from_pixel(64, 64, image::Rgba([128, 128, 255, 255])).save(&normal).unwrap();
+        assert!(compress(&normal, Sampled::Normal).is_ok());
+        fs::remove_dir_all(&dir).unwrap();
     }
 }
