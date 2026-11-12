@@ -669,6 +669,18 @@ first trial after a long still 260 ms (see the entry below).
     relief leaves the still 1.1% under the flat face, as the facets' tilt should, and no band); the
     preview's softened exit evens that out. Left: the forehead's 2.8% under without the relief, and
     DLSS-RR's 1.5-3% below the preview's own still.
+    *DLSS-RR's share, split 2026-11-12* (scratch `rrsplit.py`, `exrratio.py`: linear EXRs, the image
+    the tone mapper takes; the tone-mapped PNGs had read it larger). The moving view settled over the
+    preview's still: cheek 0.990, forehead 0.973, frame 0.986, the same on a repeat. Not the firefly
+    clamp, the 8 bounces, hair's or cut-outs' DLSS shortcuts. More samples a frame (`ptSamplesDlss`,
+    which the app no longer sends) take it lower, cheek 0.981 at 4 and 16, so it is no noise RR
+    misreads. At 16 samples, input nearly clean, the networks still part: F (the app's) 0.981 / 0.972
+    / 0.975, E 1.017 / 0.995 / 1.008, D 1.002 / 0.996 / 1.003. D gives back what it is fed within
+    0.4%, so the moving frames trace the still's light; preset F darkens it by about 2% on its own, most
+    in the dark (0.960 under a still's 0.1, 1.000 over 0.8), around lashes, brows and hair. At one
+    sample D is 1.011 / 1.003 / 1.018 and E 1.027 / 0.994 / 1.018, so neither is level there either.
+    Native input (DLAA) takes F's cheek to 0.992, at four times the trace. Nothing on our side to
+    fix; the preset is the user's choice (Render › DLSS preset).
 - **DAZ inputs M0 reads but does not use yet** — M. Found implementing M0 of
   [material-model-plan.md](material-model-plan.md) (2026-10-29), from the files under People/Genesis 9:
   - *A partial preset of another shader is laid over, not swapped.* A CJ makeup or lip option on
