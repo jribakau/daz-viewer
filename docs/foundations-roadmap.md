@@ -99,7 +99,7 @@ modules, so generated shaders don't mean compiling from source at run time.
    2026-10-28* through F5: the path is the default (raster dial drag about 41 → 57 frames/s, a
    figure load 569 → 431 ms); DAZ's skinning and its order (pose the cage, then subdivide) are the
    only path since 2026-11-01 ([scene-memory-plan.md](scene-memory-plan.md) step 3). Left for when
-   asked or measured (F6): a live subdivision level, resident morph deltas, HD morphs, TriAx.
+   asked or measured (F6): a live subdivision level, resident morph deltas, HD morphs (built 2026-11-12), TriAx.
 5. **Older content.** *Done 2026-10-27:* DAZ's Default shader, UberSurface and Age of Armour's
    Subsurface shader are translated parameter by parameter (`figure/dson/legacy_materials`), and a
    3Delight item worn from the Library takes its installed Iray preset when one keeps its look

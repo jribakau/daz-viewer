@@ -22,7 +22,7 @@ about 40 MB for the dressed figure) and the GPU makes the rest in about a millis
 | **F3** | DAZ's skinning: up to eight influences, dual quaternion blended with linear by the file's map | M |
 | **F4** | DAZ's order: skin the cage, then subdivide the posed cage (E1) | M |
 | **F5** | Default on; the CPU drawn-mesh path leaves the live loop; morph targets kept as cage deltas only | M |
-| **F6** | Later, each only if measured: GPU-resident cage deltas, live subdivision level, HD morphs, Genesis 2 TriAx | — |
+| **F6** | Later, each only if measured: GPU-resident cage deltas, live subdivision level, HD morphs (built 2026-11-12: edits per stencil level, renderer docs/developer.md), Genesis 2 TriAx | — |
 
 **What the user sees.** Dial drags as smooth as bone drags (raster about 57 fps instead of about
 41); no shading catch-up after a dial is let go; pose drags with correctives stop re-uploading the

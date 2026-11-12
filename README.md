@@ -177,7 +177,7 @@ pnpm assets uninstall 43673                                      # id, product n
 
 It unpacks nested archives, installs Install Manager packages (`Manifest.dsx` + `Content/`) and loose library folders, and skips promo images and UV templates. From source, content goes to `assets/daz/` (gitignored); a packaged build uses `%LOCALAPPDATA%\io.github.jribakau.figureviewer\assets`. DAZ files resolve against the installed assets first and then the **DAZ library** folder, so content in either can depend on the other. Extraction uses Windows' built-in `tar.exe` (bsdtar) or 7-Zip. Progress shows each archive's size and how far through the inputs the install is; **Cancel** stops it after the step running now (what is installed stays). An archive needs about three times its size free to unpack, and is refused with a message when the drive lacks it. A plain library archive is known by the files it holds, so the same product under another name is already installed; an Install Manager package with other files than the one installed is another version and replaces it. The installer is `src-tauri/src/installer.rs`.
 
-**Not supported yet**: HD morphs, the mesh smoothing of DAZ's smoothing modifier (its collision is applied, see Dressing), dForce strand hair as round strands (it is drawn as flat ribbons), and DAZ Studio instances (node instances and scattered instance groups aren't drawn; the load warns).
+**Not supported yet**: the mesh smoothing of DAZ's smoothing modifier (its collision is applied, see Dressing), dForce strand hair as round strands (it is drawn as flat ribbons), and DAZ Studio instances (node instances and scattered instance groups aren't drawn; the load warns).
 
 ### Dressing a figure
 
@@ -235,7 +235,7 @@ The **Morphs** tab lists every dial a figure has, searchable. A dial's star keep
 
 ### Subdivision
 
-**Render › Detail › Subdivision** smooths DAZ figures and clothing as DAZ Studio does: Catmull-Clark subdivision with OpenSubdiv's rules, at level 1 or 2 (DAZ Studio renders figures at level 2). It applies to the next figure you load. Only meshes DSON marks as SubD are subdivided.
+**Render › Detail › Subdivision** smooths DAZ figures and clothing as DAZ Studio does: Catmull-Clark subdivision with OpenSubdiv's rules, at level 1 or 2 (DAZ Studio renders figures at level 2). It applies to the next figure you load. Only meshes DSON marks as SubD are subdivided. HD morphs (a morph's `.dhdm` detail, such as Genesis 9's FACS Details expression wrinkles) are added as the figure is subdivided, up to the level set here: at 0 a figure shows none of that detail.
 
 Figures are made and posed as DAZ Studio does, on the GPU:
 

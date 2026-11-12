@@ -100,8 +100,8 @@ rest of the points and their depth never reach the expression, and some values r
 The 1€ smoothing keeps 74-83% of a 0.05 twitch lasting 100-150 ms at Smoothing 0.5 and 85-92% at
 0.3 (a simulation, 30 frames a second), so it costs a little; a calibrated range makes the same
 twitch larger before it is smoothed. On the figure, Genesis 9's expression wrinkles (FACS Details:
-brow furrows, crow's feet, nose wrinkles) are HD morphs (`.dhdm`), which the renderer doesn't read,
-and their base-resolution part is hidden with them (`_HD2`): a captured face shows no creases.
+brow furrows, crow's feet, nose wrinkles) are HD morphs (`.dhdm`), read since 2026-11-12 and added as
+the GPU subdivides the figure (Render › Subdivision 1 or 2; the files have two levels).
 
 What would raise it, cheapest first:
 
@@ -110,8 +110,8 @@ What would raise it, cheapest first:
 - **A phone's depth camera** (moderate): Live Link Face on an iPhone with Face ID sends ARKit's own
   values, from a depth camera, at 60 frames a second; a network receiver in the app would feed the
   same mapping.
-- **Expression wrinkles** (hard): reading `.dhdm` and applying it on the subdivided figure (the
-  renderer already subdivides and refines sparse deltas). It shows on dialled faces too.
+- **Expression wrinkles** (built 2026-11-12): `.dhdm` read and added level by level as the GPU
+  subdivides the posed cage (renderer docs/developer.md). It shows on dialled faces too.
 - **More of the face to the fit** (moderate): the eyes (the network's squint reads a G9 render's
   rest as 0.2-0.3), the cheeks' squint, a prior from how the library's expression presets combine units.
 
