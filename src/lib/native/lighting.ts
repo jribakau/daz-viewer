@@ -101,12 +101,11 @@ export type LightingPatch = DeepPartial<LightingTopic>
 export const SOFTNESS_MAX = 200
 /** The haze's visibility slider, in metres: a smoky room to a city's evening air. */
 /**
- * The sky's visibility slider, on a log track (km): a mist to air clearer than a clear day. Its
- * reset is the atmosphere's own (skyVisibility 0), which is about SKY_OWN_VISIBILITY. It stops at a
- * mist of 2 km: under that the renderer's sky goes dark, its tables' light cut at four bounces
- * (the renderer's docs/sky.md, How much air).
+ * The sky's visibility slider, on a log track (km): a fog to air clearer than a clear day. Its reset
+ * is the atmosphere's own (skyVisibility 0), which is about SKY_OWN_VISIBILITY. It stops at a 1 km
+ * fog, the least the renderer's lighting takes (the renderer's docs/sky.md, How much air).
  */
-export const SKY_HAZIEST = 2
+export const SKY_HAZIEST = 1
 export const SKY_CLEAREST = 200
 export const SKY_OWN_VISIBILITY = 49
 /** The visibility the slider shows for a skyVisibility, 0 the atmosphere's own. */
