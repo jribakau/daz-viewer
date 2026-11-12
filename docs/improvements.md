@@ -447,21 +447,24 @@ first trial after a long still 260 ms (see the entry below).
 
 ## Open: image quality
 
-- **The land's air goes dark in a mist instead of white** — Moderate. Light › Environment › Air
-  (the sky's visibility) stops at 8 km for it. The air between the camera and the land
-  (`marchAerialPerspective`, renderer `shaders/aerial_perspective.h.slang`) takes its light from the
-  sky as `scattering · E / 4π`, E the sky's irradiance on a level surface: for an even sky that
-  counts half the hemisphere above and none of the ground's light below, some 2 to 3 times too
-  little. In clear air the sun's single scattering is most of it and this goes unseen; in a mist
-  the sun is used up and this term is all there is. Measured 2026-11-12 on the meadow (sun 25° up,
-  looking toward it, the land's air ×6), screen values of the tree line 260 m off against the sky
-  just above it: own air 0.009 / 0.25, 15 km 0.026 / 0.37, 5 km 0.047 / 0.54, 2 km 0.026 / 0.54:
-  in a 2 km mist it darkens again, where 1.5 km of that air should leave it nearly the horizon's
-  brightness. Fix: the source `scattering · (E + albedo (E + E_sun)) / 2π` (the sky above and the
-  ground's light below, each half the sphere), then the slider down to 2 km. It brightens a clear
-  day's distance haze too, a little, so the meadow and forest want a look after it; and the land's
-  end, faded into the sky's own ground because the two didn't meet (`kLandFadeFrom`), may meet
-  better.
+- **A mist under the physical sky** — Hard. Light › Environment › Air (the sky's visibility) stops
+  at 8 km: below it the sky goes brown and dark, the clouds black against it, the land dark toward
+  the sun, where a mist is white. Measured 2026-11-12 on the meadow (sun 25° up, the land's air ×6),
+  screen values of the tree line 260 m off / the sky just above it, looking toward the sun: own air
+  0.009 / 0.26, 15 km 0.038 / 0.37, 5 km 0.083 / 0.52, 2 km 0.052 / 0.48; looking away 2 km
+  0.040 / 0.046. Three causes, one fixed:
+  - *Fixed (renderer, `aerialSkyLight`):* the land's air took its light from the sky as E / 4 pi,
+    half the sky above and none of the ground's light below. Now (E + albedo (E + E_sun)) / 2 pi: a
+    clear day's look is unchanged (within 0.001 of 255 on the tree line), a mist's land 1.5 to 2
+    times brighter (the numbers above are after it; before, 5 km 0.050, 2 km 0.026).
+  - *Open:* the setting scales Earth's own aerosol, dust that absorbs a tenth of what it scatters
+    (`atmoMieAlbedo`). Through kilometres of it the light goes brown. A mist is water, which
+    absorbs next to nothing: the haze added past the atmosphere's own wants an albedo near 1.
+  - *Open:* the land's air takes the sky's light evenly, so it has none of the glow a hazy sky has
+    toward the sun (Mie's forward peak, which the sky's tables keep); toward the sun the land stays
+    dark against the sky. A source scaled to the sky's own radiance along the ray would carry it.
+  - And the exposure follows a clear sky's tables: a mist that takes the sun's light leaves the
+    scene darker than a camera would.
 
 - **Light samples reused across pixels and frames (ReSTIR)** — Hard. The environments are lit by
   their own surfaces, not DAZ lights: Xivon's Blossom Street, Casino Strip and Luxury Archipelago
@@ -798,7 +801,7 @@ still in use are kept.
 
 | Item | What changed | Measured |
 |---|---|---|
-| The sky's air on a slider | Light › Environment › Air (the physical sky): how far one sees through its air, 8 to 200 km on a log track, reset to the atmosphere's own (about 49 km). The renderer has had it since protocol 65 (`env.skyVisibility`, `sky_visibility.hpp`), and the app never sent it: a hazy evening came only from a preset's clouds. Saved with the scene and in saved set-ups; a built-in set-up puts the air back to its own, and one is no longer current once the air moves. Stops at 8 km: see *The land's air goes dark in a mist* above | vitest (sent and read back, an older renderer's topic, a scene from before it, a set-up no longer current); headless meadow at own, 150, 15, 5 and 2 km: nothing black, the sky deep blue at 150 and milky at 15. Not looked at in the app |
+| The sky's air on a slider | Light › Environment › Air (the physical sky): how far one sees through its air, 8 to 200 km on a log track, reset to the atmosphere's own (about 49 km). The renderer has had it since protocol 65 (`env.skyVisibility`, `sky_visibility.hpp`), and the app never sent it: a hazy evening came only from a preset's clouds. Saved with the scene and in saved set-ups; a built-in set-up puts the air back to its own, and one is no longer current once the air moves. Stops at 8 km: see *A mist under the physical sky* above | vitest (sent and read back, an older renderer's topic, a scene from before it, a set-up no longer current); headless meadow at own, 150, 15, 5 and 2 km: nothing black, the sky deep blue at 150 and milky at 15. Not looked at in the app |
 | Wind in the backdrop's trees | Light › Backdrop › Wind (km/h, 0 still) and Wind from, protocol 69. Trees, saplings and bushes sway whole about their base, leaning downwind and swinging each at its own rate, harder where a gust rolls over the land (`fv::backdrop::swayedPlace`); a fir under a degree at 30 km/h, a bush a few. The host turns the copies near the camera each frame and sets them through `RetainedScene::setCopies` (same count = a transform change: rows and DLSS motion, no BLAS work). Trees sway out to 300 m, bushes and saplings to 100. While it blows the view stays live (no refined still). Left out: the grass (tiles share one mesh; bending it is the Hard option), branches that flutter on their own, a trunk that bends rather than tilts | gtest `BackdropWind.PlantsSwayAboutTheirBaseDownwind`, `RetainedResidency.CopiesMovedAsManyAsBeforeMoveTheirRowsOnly`, `FvLighting.ABackdropIsPartOfTheLighting`; vitest. Timed (RTX 4080, 1080p, moving view at rest, 40 km/h): meadow 17.5 ms between frames as calm; forest 21.5 against 17.5 (was 33 before a reach per role and the residency's kept item slots), path tracing unchanged. Headless forest shots: trees stand on their bases, settle back after. Not looked at in the app |
 | Drifting clouds | Light › Environment › Clouds has Drift (km/h, 0 still) and Wind from (an azimuth as the sun's), protocol 68. The wind carries the whole field, every tier alike, over the land by each frame's length; a cloud that drifts is a camera flying the other way under it, so every cloud image is baked from a place under the clouds as they have drifted (`cloudEyeOf`'s drift) and the existing follow carries them past a camera at rest. Their shadows sweep the land: the shadow image is read shifted by how far they have gone since its bake (exact under a fixed sun) and re-baked every 0.5 km (`SkyClouds::recordShadow`, ~1 ms). While they drift every frame is a moving one (no refined still), the screen-resolution view image is not baked (the sky image's sharpness instead), and the scene's light keeps the last bake's clouds; when Drift goes back to 0 they stay where they are and the environment is baked again there. Left out: clouds that build and dissolve as they go, tiers at different speeds, a still made while they drift | gtest `SkyClouds.DriftingCloudsPassOverACameraAtRest` (velocity from the azimuth, a stalled frame moves them no more than 0.1 s, a camera at rest under a 36 km/h wind gets its first follow bake after 1 s), the shadow's shift in `AShadowIsReadWhereTheSunsRayComesUpFromTheGround`, `FvLighting.CloudsAreClearUntilSetAndReachTheRenderer`, `StructLayout.SceneFrameInfo`; vitest (sent, read back, a renderer from before it still). Not rendered or timed: the follow under a wind costs what a flight at the same speed does (1.2 ms a frame at 15 m/s, measured 11-11). Not looked at in the app |
 | A material drawn on the CPU in a second (`pnpm library:slice`) | From [falcor-ideas.md](falcor-ideas.md), asked 11-11. `pnpm library:slice -- <library file> [--surfaces A,B] [--skin thin]`, or `--gltf <material json>`, draws each surface from the path tracer's own material code compiled as C++, neutral textures, no render: `assets/.cache/slices/<file>/<surface>/sheet.png` with a ball under one light, a ball under a white furnace (the albedo by view angle: a material that keeps its energy vanishes, one that loses it shows a rim) and the BRDF slice (theta_h across, theta_d down, viridis on a fixed log scale from 1e-3 to 1e2), and below, each lobe's slice; `.pfm` beside them with the values. A glTF material takes ~0.3 s; a library file adds its load (Genesis 9: 0.8 s). Measured skin draws as its interface only (it keeps all its energy; the colour is the walk's), hair fibres not at all. For the fitted legacy highlights next. Renderer `a2ec674`. | gtests `MaterialViews.*` (5: a Lambert slice flat at albedo/pi, a GGX lobe peaking at theta_h 0 and narrower when smoother, the lobes adding up to the sum, a white Lambert vanishing in the furnace and reading 1 facing the light, the slice's fixed scale); `MaterialClosure.TheBaselineHolds` unmoved by the shared sampling loop. Run on a clear-coated glTF plastic, Genesis 9's Body and Genesis 2's Torso, Lips and Fingernails |
