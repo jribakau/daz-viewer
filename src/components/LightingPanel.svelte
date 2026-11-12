@@ -222,10 +222,10 @@
     <ColorPicker label="Colour" value={L.plainColor} reset={D.plainColor} oninput={(c) => app.setLighting({ plainColor: c })} />
   {:else if sky}
     <p class="hint">The sky's light follows the sun: set the time of day, or drag the sun, under Sun.</p>
-    <!-- on a logarithmic track: a heavy haze's 8 km and a mountain day's 150 on one slider -->
+    <!-- on a logarithmic track: a mist's 2 km and a mountain day's 150 on one slider -->
     <Slider
       label="Air"
-      title="How far you see through the sky's air: about 50 km on a clear day, 10 to 20 in a summer haze. Hazier air turns the sky milky and the horizon white, spreads the glow round the sun and dims it, and veils the far land and clouds, all together. Unlike the Haze section, it is the sky's own air, kilometres of it"
+      title="How far you see through the sky's air: about 50 km on a clear day, 10 to 20 in a summer haze, under 5 a mist. Hazier air turns the sky milky and the horizon white, spreads the glow round the sun and dims it, and fades the far land and clouds into the sky, all together. Unlike the Haze section, it is the sky's own air, kilometres of it"
       value={Math.log10(skyVisibilityShown(L.skyVisibility))}
       min={Math.log10(SKY_HAZIEST)}
       max={Math.log10(SKY_CLEAREST)}
