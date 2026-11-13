@@ -79,6 +79,16 @@ export interface LightingState {
   hazeGlow: number
   hazeHeight: number
   hazePatches: number
+  /**
+   * Rain falling in the air (protocol 73): on or not, how hard (mm/h: 1 a drizzle, 2.5 light, 7.5
+   * heavy, 50 a downpour), the wind at the ground that slants it (m/s; from where the clouds' wind
+   * blows from), and whether the drops fall in the view or hold still. Each drop a streak its fall
+   * makes over the camera's shutter. Like the haze, the scene's weather: a preset leaves it.
+   */
+  rainEnabled: boolean
+  rainRate: number
+  rainWind: number
+  rainFalling: boolean
 }
 
 /** The low tier's kinds of cloud (the renderer's CLOUD_TYPE_* below CLOUD_LOW_TYPE_COUNT). */
@@ -134,21 +144,40 @@ export const defaultLighting: LightingState = {
   hazeGlow: 0.7,
   hazeHeight: 0,
   hazePatches: 0,
+  rainEnabled: false,
+  rainRate: 5,
+  rainWind: 2,
+  rainFalling: true,
 }
 
 /** The haze of a lighting state: the scene's air, which a set-up put on from the presets leaves as it is. */
 export const HAZE_KEYS = ['hazeEnabled', 'hazeVisibility', 'hazeGlow', 'hazeHeight', 'hazePatches'] as const
+/** The rain's, the scene's weather as the haze is: a preset leaves them. */
+export const RAIN_KEYS = ['rainEnabled', 'rainRate', 'rainWind', 'rainFalling'] as const
 
 /**
  * A lighting set-up as a preset keeps it: the Light tab's values, without the environment's name
  * (the renderer reports it), whether exposure follows the sky (the camera's, Camera › Exposure) or
- * the haze (the scene's air, HAZE_KEYS).
+ * the haze (the scene's air, HAZE_KEYS) or the rain (RAIN_KEYS).
  */
-export type LightLook = Omit<LightingState, 'envName' | 'exposureFollowsSun' | (typeof HAZE_KEYS)[number]>
+export type LightLook = Omit<LightingState, 'envName' | 'exposureFollowsSun' | (typeof HAZE_KEYS)[number] | (typeof RAIN_KEYS)[number]>
 
 /** The look of a lighting state. */
 export function lookOf(L: LightingState): LightLook {
-  const { envName: _name, exposureFollowsSun: _follows, hazeEnabled: _haze, hazeVisibility: _visibility, hazeGlow: _glow, hazeHeight: _height, hazePatches: _patches, ...look } = L
+  const {
+    envName: _name,
+    exposureFollowsSun: _follows,
+    hazeEnabled: _haze,
+    hazeVisibility: _visibility,
+    hazeGlow: _glow,
+    hazeHeight: _height,
+    hazePatches: _patches,
+    rainEnabled: _rain,
+    rainRate: _rate,
+    rainWind: _wind,
+    rainFalling: _falling,
+    ...look
+  } = L
   return look
 }
 

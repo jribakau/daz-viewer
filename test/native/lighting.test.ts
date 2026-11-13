@@ -2,7 +2,7 @@
 // the panel sends comes back as the same values, so a topic update leaves an unchanged panel alone.
 
 import { describe, expect, it } from 'vitest'
-import { TINT_MAX, WHITE_BALANCE_MAX, WHITE_BALANCE_MIN, autoWhiteBalance, HAZE_EVEN_TRACK, HAZE_FARTHEST, HAZE_HIGHEST, HAZE_LOWEST, HAZE_NEAREST, SOFTNESS_MAX, heightText, heightTrack, trackHeight, cameraReading, cloudLightOf, followsClouds, fromTopic, hdrSunAngles, lightingPatch, savedLighting, sizeTrack, sunWidth, trackSoftness, visibilityText, widthSoftness, type LightingTopic } from '../../src/lib/native/lighting'
+import { RAIN_SHUTTER, TINT_MAX, WHITE_BALANCE_MAX, WHITE_BALANCE_MIN, autoWhiteBalance, HAZE_EVEN_TRACK, HAZE_FARTHEST, HAZE_HIGHEST, HAZE_LOWEST, HAZE_NEAREST, SOFTNESS_MAX, heightText, heightTrack, trackHeight, cameraReading, cloudLightOf, followsClouds, fromTopic, hdrSunAngles, lightingPatch, savedLighting, sizeTrack, sunWidth, trackSoftness, visibilityText, widthSoftness, type LightingTopic } from '../../src/lib/native/lighting'
 import { defaultLighting, defaultRaster, identityGrade, lookOf, type LightingState, type RasterOptions } from '../../src/lib/options'
 import { skyShare, sunExposure } from '../../src/lib/sunPath'
 import { cameraExposure, shutterFor } from '../../src/lib/camera'
@@ -25,6 +25,7 @@ function topicAfter(patch: ReturnType<typeof lightingPatch>, extra: Partial<Ligh
     night: { enabled: false, siderealTime: 0, latitude: 45, turn: 0, ...patch.night } as LightingTopic['night'],
     clouds: { ...base.clouds!, ...patch.clouds } as LightingTopic['clouds'],
     haze: { ...base.haze!, ...patch.haze } as LightingTopic['haze'],
+    rain: { rate: 0, wind: 0, windFrom: 90, shutter: 1 / 60, falling: true, ...patch.rain } as LightingTopic['rain'],
     ground: { ...base.ground, ...patch.ground } as LightingTopic['ground'],
     tonemap: { ...base.tonemap, ...patch.tonemap } as LightingTopic['tonemap'],
   }
@@ -107,6 +108,21 @@ describe('native lighting mapping', () => {
     for (const [k, value] of Object.entries(v.raster)) expect(raster[k as keyof RasterOptions], k).toEqual(value)
     expect(v.hdri).toBe('C:/hdri/studio_small.hdr')
     expect(v.loading).toBe(false)
+  })
+
+  it('sends the rain only while it rains, with the wind the clouds blow from and the camera shutter', () => {
+    const off = lightingPatch({ ...defaultLighting, rainRate: 10 }, defaultRaster, null)
+    expect(off.rain?.rate).toBe(0)
+    const wet: LightingState = { ...defaultLighting, rainEnabled: true, rainRate: 10, rainWind: 4, cloudDriftFrom: 200 }
+    const simple = lightingPatch(wet, { ...defaultRaster, exposureMode: 'simple' }, null)
+    expect(simple.rain).toEqual({ rate: 10, wind: 4, windFrom: 200, shutter: RAIN_SHUTTER, falling: true })
+    const manual = lightingPatch(wet, { ...defaultRaster, exposureMode: 'manual', shutter: 1 / 500 }, null)
+    expect(manual.rain?.shutter).toBe(1 / 500)
+    // back from the topic: on with its rate; off keeps the app's rate
+    const back = fromTopic(topicAfter(simple))!
+    expect(back.lighting.rainEnabled).toBe(true)
+    expect(back.lighting.rainRate).toBe(10)
+    expect(fromTopic(topicAfter(off))!.lighting).not.toHaveProperty('rainRate')
   })
 
   it('reads presets and failed loads back', () => {

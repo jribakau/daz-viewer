@@ -36,6 +36,8 @@ export interface LightingTopic {
   clouds?: { coverage: number; thickness: number; seed: number; type?: CloudType; mid?: number; high?: number; drift?: number; driftFrom?: number }
   /** Haze in the air (protocol 36; uneven, 38): absent from an older renderer's topic. */
   haze?: { enabled: boolean; visibility: number; glow: number; height?: number; patches?: number }
+  /** Rain falling in the air (protocol 73): absent from an older renderer's topic. */
+  rain?: { rate: number; wind: number; windFrom: number; shutter: number; falling: boolean }
   ground: { mode: RasterOptions['ground']; height: 'auto' | number; color: string; roughness: number; darkness: number; fade: number; water: number; ripples: number; depth: number; waves: number }
   tonemap: {
     method: ToneMap
@@ -151,6 +153,23 @@ export function sentExposure(L: Metered, R: Exposing, aperture?: number): number
   return Math.min(EXPOSURE_MAX, Math.max(0.01, cameraReading(L, R, aperture).exposure))
 }
 
+/** A shutter for the rain's streaks when the camera has none of its own (simple exposure): video's. */
+export const RAIN_SHUTTER = 1 / 60
+
+/**
+ * The rain as the renderer takes it (protocol 73): none while off; the wind from where the clouds'
+ * blows from; the drops' streaks over the camera's shutter (a physical camera's, as it meters).
+ */
+export function rainPatch(L: LightingState, R: RasterOptions, aperture?: number): { rate: number; wind: number; windFrom: number; shutter: number; falling: boolean } {
+  return {
+    rate: L.rainEnabled ? L.rainRate : 0,
+    wind: L.rainWind,
+    windFrom: L.cloudDriftFrom,
+    shutter: cameraReading(L, R, aperture).shutter ?? RAIN_SHUTTER,
+    falling: L.rainFalling,
+  }
+}
+
 /** The physical sky's night as the renderer takes it (protocol 72): its stars, Milky Way and glow, turned by the clock. */
 export function nightPatch(L: LightingState): { enabled: boolean; siderealTime: number; latitude: number; turn: number } {
   return { enabled: L.envSource === 'sky' && L.nightSky, ...skyTurn(L), latitude: LATITUDE }
@@ -203,6 +222,7 @@ export function lightingPatch(L: LightingState, R: RasterOptions, hdri: string |
       driftFrom: L.cloudDriftFrom,
     },
     haze: { enabled: L.hazeEnabled, visibility: L.hazeVisibility, glow: L.hazeGlow, height: L.hazeHeight, patches: L.hazePatches },
+    rain: rainPatch(L, R, aperture),
     ground: { mode: R.ground, water: R.groundWater, ripples: R.groundRipples, depth: R.groundDepth, waves: R.groundWaves },
     tonemap: {
       method: R.toneMap,
@@ -297,7 +317,7 @@ export interface TopicValues {
 export function fromTopic(topic: unknown, now?: { lighting: LightingState; raster: RasterOptions; lens?: { fStop: number } }): TopicValues | null {
   const t = topic as Partial<LightingTopic> | null
   if (!t || typeof t !== 'object' || !t.env || !t.sun || !t.ground || !t.tonemap) return null
-  const { env, sun, moon, night, clouds, haze, ground, tonemap } = t
+  const { env, sun, moon, night, clouds, haze, rain, ground, tonemap } = t
   const sky = {
     envSource: env.source,
     background: env.background,
@@ -351,6 +371,15 @@ export function fromTopic(topic: unknown, now?: { lighting: LightingState; raste
         : {}),
       ...(haze
         ? { hazeEnabled: haze.enabled, hazeVisibility: haze.visibility, hazeGlow: haze.glow, hazeHeight: haze.height ?? 0, hazePatches: haze.patches ?? 0 }
+        : {}),
+      // the rain's rate while off is the app's: the renderer has none
+      ...(rain
+        ? {
+            rainEnabled: rain.rate > 0,
+            ...(rain.rate > 0 ? { rainRate: rain.rate } : {}),
+            rainWind: rain.wind,
+            rainFalling: rain.falling,
+          }
         : {}),
     },
     raster: {

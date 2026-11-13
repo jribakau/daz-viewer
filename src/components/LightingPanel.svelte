@@ -19,6 +19,7 @@
     type Season,
   } from '../lib/options'
   import { LIGHT_SWATCHES } from '../lib/color'
+  import { RAIN_HARDEST, RAIN_LIGHTEST, RAIN_STOPS, rainText } from '../lib/rain'
   import { HAZE_EVEN_TRACK, HAZE_FARTHEST, HAZE_LOWEST, HAZE_NEAREST, SKY_CLEAREST, SKY_HAZIEST, SKY_OWN_VISIBILITY, skyVisibilityShown, hdrSunAngles, heightText, heightTrack, sizeTrack, sunWidth, trackHeight, trackSoftness, visibilityText, widthSoftness } from '../lib/native/lighting'
   import { LIGHTING_PRESETS, PRESET_GROUPS, activePreset, applyLightingPreset, deleteLightingPreset, presetName, saveLightingPreset } from '../lib/lightingPresets'
   import { CLOCK_RANGE, MOON_PHASES, SEASONS, TIME_STOPS, clock, moonPhaseName, moonPlace, parseClock, stopHour, sunPatch } from '../lib/sunPath'
@@ -569,6 +570,52 @@
       value={L.hazePatches}
       reset={D.hazePatches}
       oninput={(v) => app.setLighting({ hazePatches: v })}
+    />
+  {/if}
+</Section>
+
+<Section title="Rain" id="light.rain">
+  <Switch
+    label="Rain in the air"
+    title="Drops falling round the camera, as many and as big as the rate gives and as fast as their size, each drawn as the streak its fall makes while the shutter is open (Camera › Exposure: a fast shutter freezes them into beads, a slow one draws long streaks). They show the world round them and glow with the sun behind them, and none falls under a roof or a tree. A preset leaves it as it is"
+    checked={L.rainEnabled}
+    onchange={(on) => app.setLighting({ rainEnabled: on })}
+  />
+  {#if L.rainEnabled}
+    <!-- on a logarithmic track: a drizzle's millimetre and a downpour's fifty on one slider -->
+    <Slider
+      label="Rate"
+      title="How hard it rains, millimetres an hour: about 1 a drizzle, 2.5 light rain, 7.5 heavy, 50 a downpour. Harder rain has more drops and bigger ones"
+      value={Math.log10(L.rainRate)}
+      min={Math.log10(RAIN_LIGHTEST)}
+      max={Math.log10(RAIN_HARDEST)}
+      step={0.005}
+      unit=" mm/h"
+      format={(v) => rainText(10 ** v)}
+      parse={(t) => Math.log10(Number(t))}
+      reset={Math.log10(D.rainRate)}
+      oninput={(v) => app.setLighting({ rainRate: Number(rainText(10 ** v)) })}
+    />
+    <div class="chips stops">
+      {#each RAIN_STOPS as s (s.rate)}
+        <button class:on={Math.abs(L.rainRate - s.rate) < 1e-6} aria-pressed={Math.abs(L.rainRate - s.rate) < 1e-6} onclick={() => app.setLighting({ rainRate: s.rate })}>{s.label}</button>
+      {/each}
+    </div>
+    <Slider
+      label="Wind"
+      title="The wind at the ground, metres a second, which slants the drops: it blows from where the clouds' wind does (Clouds › Wind from)"
+      value={L.rainWind}
+      max={20}
+      step={0.5}
+      unit=" m/s"
+      reset={D.rainWind}
+      oninput={(v) => app.setLighting({ rainWind: v })}
+    />
+    <Switch
+      label="Falling"
+      title="The drops fall in the view; off, they hold where they are, as in a photograph"
+      checked={L.rainFalling}
+      onchange={(on) => app.setLighting({ rainFalling: on })}
     />
   {/if}
 </Section>
