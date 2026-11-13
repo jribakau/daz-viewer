@@ -57,7 +57,7 @@ export function dayArc(L: SunClock, steps = 48): { azimuth: number; elevation: n
   })
 }
 
-/** The time stops on that path, where the dial marks them. */
+/** The time stops on that path, where the dial marks them: those of the night are off it. */
 export function dayStops(L: SunClock) {
   if (L.sunTime === null) return []
   const from = sunAt(L.sunTime, L.sunSeason).swing
@@ -65,7 +65,7 @@ export function dayStops(L: SunClock) {
     const hour = stopHour(stop, L.sunSeason)
     const s = sunAt(hour, L.sunSeason)
     return { stop, hour, azimuth: wrapAzimuth(L.sunAzimuth + s.swing - from), elevation: s.elevation }
-  })
+  }).filter((s) => s.elevation >= DIAL_MIN_ELEVATION)
 }
 
 /**

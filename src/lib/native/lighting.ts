@@ -4,7 +4,7 @@
 
 import { defaultCamera, defaultLighting, type CloudType, type EnvSource, type Grade, type ImageLook, type LightingState, type BackgroundMode, type RasterOptions, type ToneMap } from '../options'
 import { foldLook, gradeLook, readLook, sameGrade } from '../imageLooks'
-import { skyShare, sunExposure } from '../sunPath'
+import { moonPlace, skyShare, sunExposure } from '../sunPath'
 import { cameraExposure, shutterFor, shutterLimit } from '../camera'
 
 export interface LightingTopic {
@@ -28,6 +28,8 @@ export interface LightingTopic {
     sun?: { azimuth: number; elevation: number } | null
   }
   sun: { enabled: boolean; intensity: number; azimuth: number; elevation: number; color: string; softness: number }
+  /** The physical sky's moon (protocol 71): absent from an older renderer's topic. */
+  moon?: { enabled: boolean; azimuth: number; elevation: number; phase: number; light: boolean }
   /** The physical sky's clouds (protocol 31; the low kind, 32; the mid and high tiers, 34; the wind, 68): absent from an older renderer's topic. */
   clouds?: { coverage: number; thickness: number; seed: number; type?: CloudType; mid?: number; high?: number; drift?: number; driftFrom?: number }
   /** Haze in the air (protocol 36; uneven, 38): absent from an older renderer's topic. */
@@ -111,8 +113,8 @@ export const widthSoftness = (degrees: number) => degrees / 0.15
 export const sizeTrack = (softness: number) => Math.sqrt(Math.min(SOFTNESS_MAX, Math.max(0, softness)) / SOFTNESS_MAX)
 export const trackSoftness = (t: number) => SOFTNESS_MAX * t * t
 
-/** The highest exposure the renderer takes (fv_lighting.cpp). */
-const EXPOSURE_MAX = 1e5
+/** The highest exposure the renderer takes (fv_lighting.cpp): a moonlit night is some 400,000 times darker than the day. */
+const EXPOSURE_MAX = 1e8
 
 type Metered = Parameters<typeof sunExposure>[0]
 type Exposing = Pick<RasterOptions, 'exposure' | 'exposureMode' | 'shutter' | 'iso'>
@@ -147,6 +149,14 @@ export function sentExposure(L: Metered, R: Exposing, aperture?: number): number
   return Math.min(EXPOSURE_MAX, Math.max(0.01, cameraReading(L, R, aperture).exposure))
 }
 
+/** The physical sky's moon as the renderer takes it (protocol 71): where the clock puts it, and whether it is the sky's light. */
+export function moonPatch(L: LightingState): { enabled: boolean; azimuth: number; elevation: number; phase: number; light: boolean } {
+  const m = moonPlace(L)
+  return m
+    ? { enabled: true, azimuth: m.azimuth, elevation: m.elevation, phase: L.moonPhase, light: m.light }
+    : { enabled: false, azimuth: 0, elevation: -90, phase: L.moonPhase, light: false }
+}
+
 /**
  * Everything the panels set, as one patch. `hdri` is the HDRI's path; with none, an HDR source falls
  * back to the studio. `aperture`, the view's lens's f-stop, for a physical camera's exposure.
@@ -173,6 +183,7 @@ export function lightingPatch(L: LightingState, R: RasterOptions, hdri: string |
       color: L.sunColor,
       softness: L.sunShadowSoftness,
     },
+    moon: moonPatch(L),
     clouds: {
       coverage: L.cloudCoverage,
       thickness: L.cloudThickness,
@@ -278,7 +289,7 @@ export interface TopicValues {
 export function fromTopic(topic: unknown, now?: { lighting: LightingState; raster: RasterOptions; lens?: { fStop: number } }): TopicValues | null {
   const t = topic as Partial<LightingTopic> | null
   if (!t || typeof t !== 'object' || !t.env || !t.sun || !t.ground || !t.tonemap) return null
-  const { env, sun, clouds, haze, ground, tonemap } = t
+  const { env, sun, moon, clouds, haze, ground, tonemap } = t
   const sky = {
     envSource: env.source,
     background: env.background,
@@ -286,6 +297,11 @@ export function fromTopic(topic: unknown, now?: { lighting: LightingState; raste
     sunAzimuth: sun.azimuth,
     sunEnabled: sun.enabled,
     exposureFollowsSun: now?.lighting.exposureFollowsSun ?? true,
+    // the moon as it was sent: its place is the clock's, which only the app keeps
+    sunTime: now?.lighting.sunTime ?? null,
+    sunSeason: now?.lighting.sunSeason ?? defaultLighting.sunSeason,
+    moonEnabled: moon?.enabled ?? false,
+    moonPhase: moon?.phase ?? now?.lighting.moonPhase ?? defaultLighting.moonPhase,
   }
   const ours = now ? sentExposure(sky, now.raster, now.lens?.fStop) : NaN
   const held = Math.abs(tonemap.exposure - ours) <= 1e-9 * ours
@@ -308,6 +324,8 @@ export function fromTopic(topic: unknown, now?: { lighting: LightingState; raste
       sunElevation: sun.elevation,
       sunColor: sun.color,
       sunShadowSoftness: sun.softness,
+      // the moon's switch is the app's: the renderer has it off when it is no physical sky
+      ...(moon ? { moonPhase: moon.phase, ...(env.source === 'sky' ? { moonEnabled: moon.enabled } : {}) } : {}),
       ...(clouds
         ? {
             cloudCoverage: clouds.coverage,

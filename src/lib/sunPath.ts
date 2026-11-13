@@ -19,8 +19,11 @@ export const SEASONS: { value: Season; label: string }[] = [
 export const LATITUDE = 45
 const DECLINATION: Record<Season, number> = { summer: 23.44, equinox: 0, winter: -23.44 }
 
-/** The lowest the clock takes the sun: civil twilight's end, past which the sky is all but dark. */
+/** Civil twilight's end, past which the sky is all but dark: where the dial's day arc and the day's stops end. */
 export const TWILIGHT = -6
+
+/** The clock's range: the whole day, its night too, when the moon may be the sky's light. */
+export const CLOCK_RANGE: [number, number] = [0, 24]
 
 const rad = (d: number) => (d * Math.PI) / 180
 const deg = (r: number) => (r * 180) / Math.PI
@@ -69,6 +72,7 @@ export const TIME_STOPS: TimeStop[] = [
   { id: 'golden', label: 'Golden hour', title: 'The sun 6° up in the evening: warm, low and long-shadowed', at: { elevation: 6, side: 'afternoon' } },
   { id: 'sunset', label: 'Sunset', title: 'The sun 1° up, about to go: red, raking light', at: { elevation: 1, side: 'afternoon' } },
   { id: 'blue', label: 'Blue hour', title: 'The sun 4° under the horizon: a cool, even sky light and no shadows', at: { elevation: -4, side: 'afternoon' } },
+  { id: 'night', label: 'Night', title: "Midnight: the moon lights the scene when it is up (its phase under Moon)", at: 24 },
 ]
 
 /** A stop's hour in a season. */
@@ -77,9 +81,9 @@ export function stopHour(stop: TimeStop, season: Season): number {
   return hourAt(stop.at.elevation, season, stop.at.side)!
 }
 
-/** Sun time as a clock reads it: 17:05. */
+/** Sun time as a clock reads it: 17:05, midnight 0:00. */
 export function clock(hour: number): string {
-  const minutes = Math.round(hour * 60)
+  const minutes = Math.round(hour * 60) % (24 * 60)
   return `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}`
 }
 
@@ -100,8 +104,7 @@ type SunState = Pick<LightingState, 'sunAzimuth' | 'sunElevation' | 'sunTime' | 
  * sun placed by hand (no time) the azimuth stays and the sun only rises or sinks to the time's height.
  */
 export function sunPatch(L: SunState, hour: number, season: Season = L.sunSeason): Pick<LightingState, 'sunAzimuth' | 'sunElevation' | 'sunTime' | 'sunSeason'> {
-  const [first, last] = dayRange(season)
-  const time = Math.min(last, Math.max(first, hour))
+  const time = Math.min(CLOCK_RANGE[1], Math.max(CLOCK_RANGE[0], hour))
   const to = sunAt(time, season)
   const from = L.sunTime === null ? to.swing : sunAt(L.sunTime, L.sunSeason).swing
   return { sunTime: time, sunSeason: season, sunElevation: to.elevation, sunAzimuth: wrap(L.sunAzimuth + to.swing - from) }
@@ -110,12 +113,11 @@ export function sunPatch(L: SunState, hour: number, season: Season = L.sunSeason
 /**
  * The time to keep once the elevation may have moved (a drag of Elevation, an undo, a scene file):
  * the same while it matches, else the hour that height comes at on the same side of noon (the
- * afternoon for a sun that had no time), else none: the sun is higher than it gets in that season,
- * or under the twilight.
+ * afternoon for a sun that had no time), else none: the sun is higher, or lower, than it gets in
+ * that season.
  */
 export function followElevation(L: SunState): number | null {
   if (L.sunTime !== null && Math.abs(sunAt(L.sunTime, L.sunSeason).elevation - L.sunElevation) < 1e-3) return L.sunTime
-  if (L.sunElevation < TWILIGHT) return null
   return hourAt(L.sunElevation, L.sunSeason, L.sunTime !== null && L.sunTime < 12 ? 'morning' : 'afternoon')
 }
 
@@ -127,7 +129,10 @@ export function followElevation(L: SunState): number | null {
 // (On a flat card facing up, the same sky's daylight falls with the sun's height as published
 // clear-sky daylight does: within 8% down to 6°, the sky's share of it a little under, most so at
 // a low sun.)
+// Past -8 the measured slope (a decade every two degrees) is carried on to astronomical night, where
+// it stops: the night without a moon is the moon's to light.
 const SKY_LIGHT: [number, number][] = [
+  [-18, 1.2e-10], [-15, 4e-9], [-12, 1.3e-7], [-10, 1.4e-6],
   [-8, 1.404e-5], [-6, 1.486e-4], [-4, 9.98e-4], [-2, 5.145e-3], [-1, 1.007e-2], [0, 1.866e-2], [1, 3.891e-2], [2, 8.04e-2],
   [4, 0.2001], [6, 0.3242], [10, 0.5197], [15, 0.6642], [20, 0.7406], [30, 0.7963], [45, 0.7814], [60, 0.7331], [75, 0.6836], [90, 0.6631],
 ]
@@ -144,9 +149,9 @@ const logs = (table: [number, number][]) => table.map(([e, v]): [number, number]
 const SKY_LOG = logs(SKY_LIGHT)
 const SHADE_LOG = logs(SHADE_LIGHT)
 
-// How much darker than the studio the picture is let to get, in stops: two at the end of twilight,
-// half a stop at sunset, none by day, so dusk still reads as dusk.
-const DIMMING: [number, number][] = [[-6, 2], [0, 0.5], [10, 0]]
+// How much darker than the studio the picture is let to get, in stops: three at night, two at the end
+// of twilight, half a stop at sunset, none by day, so dusk and night still read as they are.
+const DIMMING: [number, number][] = [[-18, 3], [-6, 2], [0, 0.5], [10, 0]]
 
 /** A table's value at x, its points in rising x: straight between them, its ends beyond them. */
 function along(table: [number, number][], x: number): number {
@@ -186,7 +191,105 @@ const BACKLIT_LOG = logs(BACKLIT_SKY)
  */
 const SKY_CEILING = 0.5
 
-type Metered = Pick<LightingState, 'envSource' | 'sunElevation' | 'sunAzimuth' | 'sunEnabled' | 'exposureFollowsSun' | 'background'>
+// ---- the moon ---------------------------------------------------------------------------------------
+//
+// Where it stands follows from the sun's clock: it travels the sun's path through the year (the
+// ecliptic, its own 5° tilt to it left out), as far east of the sun as its phase says, 0 new to 0.5
+// full and back. Its light against the sun's falls with the phase as measured (src/moon.hpp).
+
+const OBLIQUITY = 23.44
+/** The sun's place on its yearly path in a season, degrees: the summer solstice, the spring equinox, the winter solstice. */
+const SUN_LONGITUDE: Record<Season, number> = { summer: 90, equinox: 0, winter: 270 }
+
+/** A place on the sun's yearly path, degrees along it, as right ascension and declination, degrees. */
+function equatorial(longitude: number): { ra: number; dec: number } {
+  const l = rad(longitude)
+  const e = rad(OBLIQUITY)
+  return { ra: deg(Math.atan2(Math.sin(l) * Math.cos(e), Math.cos(l))), dec: deg(Math.asin(Math.sin(e) * Math.sin(l))) }
+}
+
+/**
+ * The moon at a sun-time hour, in a season, at a phase: its elevation, and its `swing` as the sun's
+ * (sunAt). A full moon rises at sunset and stands highest at midnight; a first quarter is highest at
+ * sunset; a new moon goes with the sun.
+ */
+export function moonAt(hour: number, season: Season, phase: number): { elevation: number; swing: number } {
+  const sun = equatorial(SUN_LONGITUDE[season])
+  const moon = equatorial(SUN_LONGITUDE[season] + 360 * phase)
+  // the moon's hour angle: the sun's, less how far east of the sun it stands
+  const h = rad(15 * (hour - 12) - (moon.ra - sun.ra))
+  const phi = rad(LATITUDE)
+  const delta = rad(moon.dec)
+  const elevation = deg(Math.asin(Math.sin(phi) * Math.sin(delta) + Math.cos(phi) * Math.cos(delta) * Math.cos(h)))
+  const swing = deg(Math.atan2(Math.sin(h), Math.cos(h) * Math.sin(phi) - Math.tan(delta) * Math.cos(phi)))
+  return { elevation, swing }
+}
+
+/** The full moon's light against the sun's, above the air (src/moon.hpp kFullShare). */
+const MOON_FULL_SHARE = 2.5e-6
+
+/** The moon's light against the sun's at a phase angle, degrees, 0 full to 180 new (src/moon.hpp lightShare). */
+export function moonLightShare(phaseAngle: number): number {
+  const a = Math.min(180, Math.abs(phaseAngle))
+  return a >= 179 ? 0 : MOON_FULL_SHARE * 10 ** (-0.4 * (0.026 * a + 4e-9 * a ** 4))
+}
+
+/** The phases the panel names, by the share of the cycle. */
+export const MOON_PHASES: { value: number; label: string }[] = [
+  { value: 0, label: 'New' },
+  { value: 0.25, label: 'First quarter' },
+  { value: 0.5, label: 'Full' },
+  { value: 0.75, label: 'Last quarter' },
+]
+
+/** A phase's name: new, waxing crescent, first quarter, waxing gibbous, full and so on round. */
+export function moonPhaseName(phase: number): string {
+  const names = ['New', 'Waxing crescent', 'First quarter', 'Waxing gibbous', 'Full', 'Waning gibbous', 'Last quarter', 'Waning crescent']
+  return names[Math.round((((phase % 1) + 1) % 1) * 8) % 8]
+}
+
+type MoonState = Pick<LightingState, 'envSource' | 'sunAzimuth' | 'sunElevation' | 'sunSeason'> &
+  Partial<Pick<LightingState, 'sunTime' | 'moonEnabled' | 'moonPhase'>>
+
+export interface MoonPlace {
+  azimuth: number
+  elevation: number
+  /** The angle at the moon between the sun and the Earth, degrees: 0 full, 180 new. */
+  phaseAngle: number
+  /** Its light against the sun's. */
+  share: number
+  /** Whether it is the sky's light: up, and its light beats what is left of the twilight. */
+  light: boolean
+}
+
+const unit = (azimuth: number, elevation: number) => {
+  const a = rad(azimuth)
+  const e = rad(elevation)
+  return [Math.cos(e) * Math.sin(a), Math.sin(e), Math.cos(e) * Math.cos(a)]
+}
+
+/**
+ * The physical sky's moon as the clock places it, turned with the sun's arc (sunPatch), or null: not
+ * the physical sky, or the moon off. A sun placed by hand gives the clock the hour its height comes
+ * at in the afternoon, or midnight under the horizon past where the season takes it.
+ */
+export function moonPlace(L: MoonState): MoonPlace | null {
+  if (L.envSource !== 'sky' || !L.moonEnabled) return null
+  const hour = L.sunTime ?? hourAt(L.sunElevation, L.sunSeason, 'afternoon') ?? (L.sunElevation < 0 ? 24 : 12)
+  const m = moonAt(hour, L.sunSeason, L.moonPhase ?? 0.5)
+  const azimuth = wrap(L.sunAzimuth + m.swing - sunAt(hour, L.sunSeason).swing)
+  // the phase angle from where the two stand, as the renderer works it out
+  const s = unit(L.sunAzimuth, L.sunElevation)
+  const v = unit(azimuth, m.elevation)
+  const cos = Math.max(-1, Math.min(1, s[0] * v[0] + s[1] * v[1] + s[2] * v[2]))
+  const phaseAngle = 180 - deg(Math.acos(cos))
+  const share = moonLightShare(phaseAngle)
+  const light = m.elevation > 0 && share * skyLight(m.elevation) > skyLight(L.sunElevation)
+  return { azimuth, elevation: m.elevation, phaseAngle, share, light }
+}
+
+type Metered = Pick<LightingState, 'envSource' | 'sunElevation' | 'sunAzimuth' | 'sunEnabled' | 'exposureFollowsSun' | 'background'> &
+  Partial<Pick<LightingState, 'sunSeason' | 'sunTime' | 'moonEnabled' | 'moonPhase'>>
 
 /**
  * The physical sky's meter: `figure`, what the exposure is multiplied by for the light reaching the
@@ -198,7 +301,13 @@ type Metered = Pick<LightingState, 'envSource' | 'sunElevation' | 'sunAzimuth' |
  */
 export function skyMeter(L: Metered): { k: number; figure: number } {
   if (L.envSource !== 'sky' || !L.exposureFollowsSun) return { k: 1, figure: 1 }
-  const figure = Math.max(1, 2 ** -along(DIMMING, L.sunElevation) / skyLight(L.sunElevation, L.sunEnabled))
+  // the moon's light beside the twilight's: all of it once it is the sky's light, its sky's alone before
+  const moon = L.sunSeason ? moonPlace({ ...L, sunSeason: L.sunSeason }) : null
+  const moonLight = moon && moon.elevation > -2 ? moon.share * skyLight(moon.elevation, moon.light) : 0
+  const light = skyLight(L.sunElevation, L.sunEnabled) + moonLight
+  const figure = Math.max(1, 2 ** -along(DIMMING, L.sunElevation) / light)
+  // by moonlight the figure is metered as it is: a moon's glow round it is no sunset to keep
+  if (moon?.light) return { k: figure, figure }
   // 0 with the sun beside the figure or in front of it, 1 straight behind
   const behind = L.background === 'color' ? 0 : Math.max(0, -Math.cos((L.sunAzimuth * Math.PI) / 180)) ** 2
   const ceiling = SKY_CEILING / Math.exp(along(BACKLIT_LOG, L.sunElevation))
@@ -220,7 +329,16 @@ const TABLE_SUN = 2.2
  * What a cloud over the sun leaves: the renderer measures how the clouds change each part and opens
  * the exposure for what they take (fv_lighting.cpp cloudLight). 1 with the sun off, or under the horizon.
  */
-export function skyShare(L: Pick<LightingState, 'sunElevation' | 'sunEnabled' | 'sunIntensity'>): number {
+export function skyShare(
+  L: Pick<LightingState, 'sunElevation' | 'sunEnabled' | 'sunIntensity'> &
+    Partial<Pick<LightingState, 'envSource' | 'sunAzimuth' | 'sunSeason' | 'sunTime' | 'moonEnabled' | 'moonPhase'>>,
+): number {
+  // by moonlight, the moon's direct light against its sky's, as a sun's at its height would be
+  const moon = L.envSource && L.sunSeason && L.sunAzimuth !== undefined ? moonPlace({ ...L, envSource: L.envSource, sunSeason: L.sunSeason, sunAzimuth: L.sunAzimuth }) : null
+  if (moon?.light) {
+    const sky = skyLight(moon.elevation, false)
+    return Math.min(1, sky / Math.max(sky, skyLight(moon.elevation)))
+  }
   if (!L.sunEnabled || L.sunElevation <= 0) return 1
   const sky = skyLight(L.sunElevation, false)
   const sun = Math.max(0, skyLight(L.sunElevation) - sky) * (L.sunIntensity / TABLE_SUN)

@@ -9,6 +9,10 @@ import {
   dayRange,
   followElevation,
   hourAt,
+  moonAt,
+  moonLightShare,
+  moonPhaseName,
+  moonPlace,
   parseClock,
   skyLight,
   skyMeter,
@@ -62,7 +66,7 @@ describe('the sun by the clock', () => {
       const [first, last] = dayRange(s)
       expect(sunAt(first, s).elevation).toBeCloseTo(TWILIGHT, 6)
       expect(first + last).toBeCloseTo(24, 6)
-      for (const stop of TIME_STOPS) {
+      for (const stop of TIME_STOPS.filter((t) => t.id !== 'night')) {
         expect(stopHour(stop, s)).toBeGreaterThanOrEqual(first)
         expect(stopHour(stop, s)).toBeLessThanOrEqual(last)
       }
@@ -82,6 +86,7 @@ describe('the sun by the clock', () => {
 
   it('reads and writes a clock', () => {
     expect(clock(17.5)).toBe('17:30')
+    expect(clock(24)).toBe('0:00')
     expect(clock(6.9999)).toBe('7:00')
     expect(clock(9 + 5 / 60)).toBe('9:05')
     expect(parseClock('17:30')).toBe(17.5)
@@ -117,13 +122,17 @@ describe('moving the clock', () => {
     expect(p.sunElevation).toBeCloseTo(sunAt(18, 'summer').elevation, 9)
   })
 
-  it('keeps the time through a change of season, within the shorter day', () => {
+  it('keeps the time through a change of season, into the night', () => {
     const winter = sunPatch(at(15, 0), 15, 'winter')
     expect(winter).toMatchObject({ sunTime: 15, sunSeason: 'winter' })
     expect(winter.sunElevation).toBeCloseTo(sunAt(15, 'winter').elevation, 9)
     expect(winter.sunAzimuth).toBeCloseTo(sunAt(15, 'winter').swing - sunAt(15, 'summer').swing, 9)
-    // 20:30 is past the winter's twilight
-    expect(sunPatch(at(20.5, 0), 20.5, 'winter').sunTime).toBeCloseTo(dayRange('winter')[1], 9)
+    // 20:30 is past the winter's twilight: night, the sun far under
+    const night = sunPatch(at(20.5, 0), 20.5, 'winter')
+    expect(night.sunTime).toBe(20.5)
+    expect(night.sunElevation).toBeLessThan(-20)
+    // the clock runs midnight to midnight
+    expect(sunPatch(at(12, 0), 30).sunTime).toBe(24)
   })
 
   it('wraps the azimuth into the slider', () => {
@@ -143,9 +152,11 @@ describe('the time read off the elevation', () => {
     expect(followElevation({ sunAzimuth: 0, sunElevation: 20, sunTime: 8, sunSeason: 'equinox' })).toBeCloseTo(hourAt(20, 'equinox', 'morning')!, 9)
   })
 
-  it('has none for a sun higher than the season takes it, or under the twilight', () => {
+  it('has none for a sun higher or lower than the season takes it', () => {
     expect(followElevation({ sunAzimuth: 0, sunElevation: 50, sunTime: 14, sunSeason: 'winter' })).toBeNull()
-    expect(followElevation({ sunAzimuth: 0, sunElevation: -9, sunTime: 19, sunSeason: 'summer' })).toBeNull()
+    // a summer night at 45 degrees north goes no deeper than 21.6
+    expect(followElevation({ sunAzimuth: 0, sunElevation: -30, sunTime: 23, sunSeason: 'summer' })).toBeNull()
+    expect(followElevation({ sunAzimuth: 0, sunElevation: -9, sunTime: 19, sunSeason: 'summer' })).toBeCloseTo(hourAt(-9, 'summer', 'afternoon')!, 9)
   })
 
   it('finds one for a sun that had none, in the afternoon', () => {
@@ -200,7 +211,7 @@ describe("the sky's exposure", () => {
     expect(sunExposure(sky(-6)) * skyLight(-6)).toBeCloseTo(2 ** -2, 6)
     // the blue hour takes hundreds: within the renderer's range, at any Exposure the slider gives
     expect(sunExposure(sky(-4))).toBeGreaterThan(100)
-    expect(4 * sunExposure(sky(-10))).toBeLessThan(1e5)
+    expect(4 * sunExposure(sky(-10))).toBeLessThan(1e8)
   })
 
   it('holds back for the glow behind a backlit figure, so the sky behind keeps its colour', () => {
@@ -254,5 +265,77 @@ describe("the sky's share of a clear day's light", () => {
     const d = skyShare(at(45))
     expect(skyShare(at(45, true, 4.4))).toBeCloseTo(d / (d + 2 * (1 - d)), 9)
     expect(skyShare(at(45, true, 0))).toBe(1)
+  })
+})
+
+describe('the moon', () => {
+  it('goes with the sun when new, and stands opposite it when full', () => {
+    for (const s of SEASONS)
+      for (const h of [8, 12, 17]) {
+        expect(moonAt(h, s, 0).elevation, `${s} ${h}`).toBeCloseTo(sunAt(h, s).elevation, 6)
+        expect(moonAt(h, s, 0).swing, `${s} ${h}`).toBeCloseTo(sunAt(h, s).swing, 6)
+      }
+    // a full moon at the equinox: highest at midnight, as high as the noon sun, where it stood
+    expect(moonAt(24, 'equinox', 0.5).elevation).toBeCloseTo(90 - LATITUDE, 6)
+    expect(moonAt(24, 'equinox', 0.5).swing).toBeCloseTo(0, 6)
+    // it rises at sunset, so it is down at noon
+    expect(moonAt(12, 'equinox', 0.5).elevation).toBeLessThan(-40)
+  })
+
+  it('is highest at sunset at its first quarter, at dawn at its last', () => {
+    expect(moonAt(18, 'equinox', 0.25).swing).toBeCloseTo(0, 6)
+    expect(moonAt(6, 'equinox', 0.75).swing).toBeCloseTo(0, 6)
+    // a summer's full moon rides low, a winter's high: opposite the sun's season
+    expect(moonAt(24, 'summer', 0.5).elevation).toBeLessThan(moonAt(24, 'winter', 0.5).elevation - 40)
+  })
+
+  it('gives a tenth of its full light at a quarter, none at new', () => {
+    expect(moonLightShare(0)).toBeCloseTo(2.5e-6, 12)
+    const q = moonLightShare(90) / moonLightShare(0)
+    expect(q).toBeGreaterThan(0.07)
+    expect(q).toBeLessThan(0.12)
+    expect(moonLightShare(180)).toBe(0)
+    expect(moonPhaseName(0)).toBe('New')
+    expect(moonPhaseName(0.5)).toBe('Full')
+    expect(moonPhaseName(0.3)).toBe('First quarter')
+    expect(moonPhaseName(0.99)).toBe('New')
+  })
+
+  const night = (hour: number, phase: number, season: Season = 'equinox') => ({
+    ...defaultLighting,
+    envSource: 'sky' as const,
+    sunAzimuth: 20,
+    sunElevation: sunAt(hour, season).elevation,
+    sunTime: hour,
+    sunSeason: season,
+    moonEnabled: true,
+    moonPhase: phase,
+  })
+
+  it('is placed by the clock, turned with the sun, and lights the night', () => {
+    const m = moonPlace(night(24, 0.5))!
+    expect(m.elevation).toBeCloseTo(45, 6)
+    expect(m.phaseAngle).toBeCloseTo(0, 3)
+    expect(m.light).toBe(true)
+    // the arc turns with the sun's azimuth: a full moon at midnight stands opposite the sun, which is
+    // under the north then, where the noon sun stood
+    expect(m.azimuth).toBeCloseTo(20 - 180, 6)
+    // by day it is below the horizon, and the sun is the light
+    expect(moonPlace(night(12, 0.5))!.light).toBe(false)
+    // at dusk the twilight outshines it, a little later it takes over
+    expect(moonPlace(night(18.2, 0.5))!.light).toBe(false)
+    expect(moonPlace(night(20, 0.5))!.light).toBe(true)
+    // off, or no physical sky: none
+    expect(moonPlace({ ...night(24, 0.5), moonEnabled: false })).toBeNull()
+    expect(moonPlace({ ...night(24, 0.5), envSource: 'studio' })).toBeNull()
+  })
+
+  it('is metered by its light at night, keeping three stops of the dark', () => {
+    const full = night(24, 0.5)
+    const k = sunExposure(full)
+    // what the figure gets under it, opened up to the studio less three stops
+    expect(k * moonLightShare(0) * skyLight(45)).toBeCloseTo(2 ** -3, 2)
+    // a moonless night opens it up as far as it goes: there is nothing else to see by yet
+    expect(sunExposure({ ...full, moonEnabled: false })).toBeGreaterThan(100 * k)
   })
 })

@@ -21,6 +21,7 @@ function topicAfter(patch: ReturnType<typeof lightingPatch>, extra: Partial<Ligh
   return {
     env: { ...base.env, ...patch.env, ...extra } as LightingTopic['env'],
     sun: { ...base.sun, ...patch.sun } as LightingTopic['sun'],
+    moon: { enabled: false, azimuth: 0, elevation: -90, phase: 0.5, light: false, ...patch.moon } as LightingTopic['moon'],
     clouds: { ...base.clouds!, ...patch.clouds } as LightingTopic['clouds'],
     haze: { ...base.haze!, ...patch.haze } as LightingTopic['haze'],
     ground: { ...base.ground, ...patch.ground } as LightingTopic['ground'],
@@ -384,7 +385,7 @@ describe("the physical sky's exposure", () => {
     expect(lightingPatch({ ...dusk, exposureFollowsSun: false }, raster, null).tonemap?.exposure).toBe(0.65)
     expect(lightingPatch({ ...dusk, envSource: 'studio' }, raster, null).tonemap?.exposure).toBe(0.65)
     // within the renderer's range
-    expect(lightingPatch({ ...dusk, sunElevation: -10 }, { ...raster, exposure: 1e4 }, null).tonemap?.exposure).toBe(1e5)
+    expect(lightingPatch({ ...dusk, sunElevation: -10 }, { ...raster, exposure: 1e4 }, null).tonemap?.exposure).toBe(1e8)
   })
 
   it('reads it back as the panel had it', () => {

@@ -29,7 +29,8 @@
   // where a drag with Shift held keeps the sun's height
   let height = 0
 
-  const sun = $derived(dialPoint(azimuth, elevation))
+  // a sun down in the night stays on the dial's twilight band, where it went down
+  const sun = $derived(dialPoint(azimuth, Math.max(elevation, DIAL_MIN_ELEVATION)))
   const said = $derived(lightFromView(azimuth, elevation, view))
   const path = $derived(arc ? arc.map((p, i) => `${i ? 'L' : 'M'}${dialPoint(p.azimuth, p.elevation).x.toFixed(4)},${dialPoint(p.azimuth, p.elevation).y.toFixed(4)}`).join('') : '')
   const camera = $derived(view === null ? null : dialPoint(view, -20))

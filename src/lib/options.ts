@@ -30,6 +30,13 @@ export interface LightingState {
   /** The physical sky's clock: the sun-time hour the sun's elevation comes at, null when it never does in the season (sunPath.ts). */
   sunTime: number | null
   sunSeason: Season
+  /**
+   * The physical sky's moon (protocol 71): shown, and its phase, 0 new, 0.25 first quarter, 0.5 full,
+   * 0.75 last quarter. Where it stands follows from the clock (sunPath.ts moonAt); at night, when its
+   * light beats the twilight's, it is the sky's light.
+   */
+  moonEnabled: boolean
+  moonPhase: number
   /** Under the physical sky, exposure opens up as the light goes (the sun going down, or off), and the Exposure slider is set on top of that. */
   exposureFollowsSun: boolean
   /**
@@ -107,6 +114,8 @@ export const defaultLighting: LightingState = {
   sunShadowSoftness: 20 / 0.15,
   sunTime: null,
   sunSeason: 'summer',
+  moonEnabled: true,
+  moonPhase: 0.5,
   exposureFollowsSun: true,
   cloudCoverage: 0,
   cloudThickness: 1.45,

@@ -21,7 +21,7 @@
   import { LIGHT_SWATCHES } from '../lib/color'
   import { HAZE_EVEN_TRACK, HAZE_FARTHEST, HAZE_LOWEST, HAZE_NEAREST, SKY_CLEAREST, SKY_HAZIEST, SKY_OWN_VISIBILITY, skyVisibilityShown, hdrSunAngles, heightText, heightTrack, sizeTrack, sunWidth, trackHeight, trackSoftness, visibilityText, widthSoftness } from '../lib/native/lighting'
   import { LIGHTING_PRESETS, PRESET_GROUPS, activePreset, applyLightingPreset, deleteLightingPreset, presetName, saveLightingPreset } from '../lib/lightingPresets'
-  import { SEASONS, TIME_STOPS, clock, dayRange, parseClock, stopHour, sunPatch } from '../lib/sunPath'
+  import { CLOCK_RANGE, MOON_PHASES, SEASONS, TIME_STOPS, clock, moonPhaseName, moonPlace, parseClock, stopHour, sunPatch } from '../lib/sunPath'
   import { dayArc, dayStops, viewAzimuth } from '../lib/sunDial'
   import Section from './ui/Section.svelte'
   import SelectField from './ui/SelectField.svelte'
@@ -90,8 +90,17 @@
     const cam = native.topics.get('camera') as { position?: number[]; target?: number[] } | undefined
     return viewAzimuth(cam?.position, cam?.target)
   })
-  // the physical sky's clock: the season's day, twilight to twilight
-  const day = $derived(dayRange(L.sunSeason))
+  // the physical sky's clock: the whole day, its night too
+  const day = CLOCK_RANGE
+  // the moon where the clock puts it, and what the panel says of it
+  const moon = $derived(moonPlace(L))
+  const moonText = $derived.by(() => {
+    if (!moon) return ''
+    if (moon.elevation <= 0) return `Under the horizon, ${Math.round(-moon.elevation)}° down`
+    const up = `${Math.round(moon.elevation)}° up`
+    return moon.light ? `${up}, lighting the scene` : `${up}; the ${L.sunElevation > 0 ? 'sun' : "twilight"} outshines it`
+  })
+  const atPhase = (v: number) => Math.abs(L.moonPhase - v) < 0.005
   const atStop = (s: (typeof TIME_STOPS)[number]) => L.sunTime !== null && Math.abs(stopHour(s, L.sunSeason) - L.sunTime) < 1 / 60
   // the sun's width, as the size slider says it
   const width = (t: number) => {
@@ -376,10 +385,34 @@
         options={SEASONS}
         onchange={(v) => app.setLighting(L.sunTime === null ? { sunSeason: v as Season } : sunPatch(L, L.sunTime, v as Season))}
       />
-      {#if L.sunTime === null}<p class="hint">The sun is {L.sunElevation < 0 ? 'under the twilight' : 'higher than it gets in this season'}: pick a time to put it on its arc.</p>{/if}
+      {#if L.sunTime === null}<p class="hint">The sun is {L.sunElevation < 0 ? 'lower' : 'higher'} than it gets in this season: pick a time to put it on its arc.</p>{/if}
+      <Switch
+        label="Moon"
+        title="The moon, where the clock and its phase put it: drawn with its phase, and at night, once its light beats the twilight's, the light of the scene"
+        checked={L.moonEnabled}
+        onchange={(on) => app.setLighting({ moonEnabled: on })}
+      />
+      {#if L.moonEnabled}
+        <Slider
+          label="Phase"
+          title="How far round from the sun the moon stands: new beside it, full opposite it (rising at sunset), quarters in between. A full moon gives about ten times a quarter's light"
+          value={L.moonPhase}
+          min={0}
+          max={1}
+          step={0.01}
+          format={(v) => moonPhaseName(v)}
+          oninput={(v) => app.setLighting({ moonPhase: v })}
+        />
+        <div class="chips stops">
+          {#each MOON_PHASES as p (p.value)}
+            <button class:on={atPhase(p.value)} aria-pressed={atPhase(p.value)} onclick={() => app.setLighting({ moonPhase: p.value })}>{p.label}</button>
+          {/each}
+        </div>
+        {#if moonText}<p class="hint">Moon: {moonText}</p>{/if}
+      {/if}
     {/if}
     <Slider label="Azimuth" unit="°" title="Round the figure: 0 in front of it, 90 on its left (the picture's right from the front)" value={L.sunAzimuth} min={-180} max={180} step={1} digits={0} reset={D.sunAzimuth} oninput={(v) => app.setLighting({ sunAzimuth: v })} />
-    <Slider label="Elevation" unit="°" title="Above the horizon; below it, only the sky's twilight is left" value={L.sunElevation} min={-10} max={90} step={1} digits={0} reset={D.sunElevation} oninput={(v) => app.setLighting({ sunElevation: v })} />
+    <Slider label="Elevation" unit="°" title="Above the horizon; below it, only the sky's twilight is left, then the night" value={L.sunElevation} min={sky ? -70 : -10} max={90} step={1} digits={0} reset={D.sunElevation} oninput={(v) => app.setLighting({ sunElevation: v })} />
   {/if}
   {#if L.sunEnabled}
     <Slider
