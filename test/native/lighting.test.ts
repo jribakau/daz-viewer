@@ -22,6 +22,7 @@ function topicAfter(patch: ReturnType<typeof lightingPatch>, extra: Partial<Ligh
     env: { ...base.env, ...patch.env, ...extra } as LightingTopic['env'],
     sun: { ...base.sun, ...patch.sun } as LightingTopic['sun'],
     moon: { enabled: false, azimuth: 0, elevation: -90, phase: 0.5, light: false, ...patch.moon } as LightingTopic['moon'],
+    night: { enabled: false, siderealTime: 0, latitude: 45, turn: 0, ...patch.night } as LightingTopic['night'],
     clouds: { ...base.clouds!, ...patch.clouds } as LightingTopic['clouds'],
     haze: { ...base.haze!, ...patch.haze } as LightingTopic['haze'],
     ground: { ...base.ground, ...patch.ground } as LightingTopic['ground'],

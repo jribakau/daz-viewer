@@ -269,13 +269,35 @@ const unit = (azimuth: number, elevation: number) => {
 }
 
 /**
+ * The clock's hour for a lighting: its time, or for a sun placed by hand the hour its height comes at
+ * in the afternoon, or midnight under the horizon past where the season takes it.
+ */
+export function clockHour(L: Pick<LightingState, 'sunElevation' | 'sunSeason'> & Partial<Pick<LightingState, 'sunTime'>>): number {
+  return L.sunTime ?? hourAt(L.sunElevation, L.sunSeason, 'afternoon') ?? (L.sunElevation < 0 ? 24 : 12)
+}
+
+/**
+ * The sky's turn by the clock, as the renderer's night takes it (protocol 72): the sidereal time, the
+ * right ascension on the meridian, degrees (the sun's own, plus its hour angle); and the azimuth the
+ * meridian's south lies at in the scene, the sun's arc's turn (sunPatch).
+ */
+export function skyTurn(L: Pick<LightingState, 'sunAzimuth' | 'sunElevation' | 'sunSeason'> & Partial<Pick<LightingState, 'sunTime'>>): {
+  siderealTime: number
+  turn: number
+} {
+  const hour = clockHour(L)
+  const siderealTime = equatorial(SUN_LONGITUDE[L.sunSeason]).ra + 15 * (hour - 12)
+  return { siderealTime: wrap(siderealTime), turn: wrap(L.sunAzimuth - sunAt(hour, L.sunSeason).swing) }
+}
+
+/**
  * The physical sky's moon as the clock places it, turned with the sun's arc (sunPatch), or null: not
  * the physical sky, or the moon off. A sun placed by hand gives the clock the hour its height comes
  * at in the afternoon, or midnight under the horizon past where the season takes it.
  */
 export function moonPlace(L: MoonState): MoonPlace | null {
   if (L.envSource !== 'sky' || !L.moonEnabled) return null
-  const hour = L.sunTime ?? hourAt(L.sunElevation, L.sunSeason, 'afternoon') ?? (L.sunElevation < 0 ? 24 : 12)
+  const hour = clockHour(L)
   const m = moonAt(hour, L.sunSeason, L.moonPhase ?? 0.5)
   const azimuth = wrap(L.sunAzimuth + m.swing - sunAt(hour, L.sunSeason).swing)
   // the phase angle from where the two stand, as the renderer works it out
@@ -289,7 +311,13 @@ export function moonPlace(L: MoonState): MoonPlace | null {
 }
 
 type Metered = Pick<LightingState, 'envSource' | 'sunElevation' | 'sunAzimuth' | 'sunEnabled' | 'exposureFollowsSun' | 'background'> &
-  Partial<Pick<LightingState, 'sunSeason' | 'sunTime' | 'moonEnabled' | 'moonPhase'>>
+  Partial<Pick<LightingState, 'sunSeason' | 'sunTime' | 'moonEnabled' | 'moonPhase' | 'nightSky'>>
+
+/**
+ * A moonless night's light on the figure, as skyLight has it: its sky's glow, 2e-4 cd/m^2 at the zenith
+ * and thicker toward the horizon (night_sky.h.slang), some 6e-4 lux, against the sun's above the air.
+ */
+export const NIGHT_GLOW_LIGHT = 7.5e-9
 
 /**
  * The physical sky's meter: `figure`, what the exposure is multiplied by for the light reaching the
@@ -304,8 +332,12 @@ export function skyMeter(L: Metered): { k: number; figure: number } {
   // the moon's light beside the twilight's: all of it once it is the sky's light, its sky's alone before
   const moon = L.sunSeason ? moonPlace({ ...L, sunSeason: L.sunSeason }) : null
   const moonLight = moon && moon.elevation > -2 ? moon.share * skyLight(moon.elevation, moon.light) : 0
-  const light = skyLight(L.sunElevation, L.sunEnabled) + moonLight
-  const figure = Math.max(1, 2 ** -along(DIMMING, L.sunElevation) / light)
+  const glow = L.envSource === 'sky' && L.nightSky && L.sunElevation < 0 ? NIGHT_GLOW_LIGHT : 0
+  const light = skyLight(L.sunElevation, L.sunEnabled) + moonLight + glow
+  // a night without the moon's light is lit by its sky alone, as bright as the figure it lights: two
+  // stops more of the dark keep it a night's sky, stars on it
+  const moonless = glow > 0 && !moon?.light ? 2 * Math.min(1, Math.max(0, (-L.sunElevation - 12) / 6)) : 0
+  const figure = Math.max(1, 2 ** -(along(DIMMING, L.sunElevation) + moonless) / light)
   // by moonlight the figure is metered as it is: a moon's glow round it is no sunset to keep
   if (moon?.light) return { k: figure, figure }
   // 0 with the sun beside the figure or in front of it, 1 straight behind

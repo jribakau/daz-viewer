@@ -410,6 +410,12 @@
         </div>
         {#if moonText}<p class="hint">Moon: {moonText}</p>{/if}
       {/if}
+      <Switch
+        label="Night sky"
+        title="The stars where they stand at this hour (the Yale Bright Star Catalogue, to what the eye sees on a dark night), the Milky Way, and the air's own faint glow, which lights a night without a moon"
+        checked={L.nightSky}
+        onchange={(on) => app.setLighting({ nightSky: on })}
+      />
     {/if}
     <Slider label="Azimuth" unit="°" title="Round the figure: 0 in front of it, 90 on its left (the picture's right from the front)" value={L.sunAzimuth} min={-180} max={180} step={1} digits={0} reset={D.sunAzimuth} oninput={(v) => app.setLighting({ sunAzimuth: v })} />
     <Slider label="Elevation" unit="°" title="Above the horizon; below it, only the sky's twilight is left, then the night" value={L.sunElevation} min={sky ? -70 : -10} max={90} step={1} digits={0} reset={D.sunElevation} oninput={(v) => app.setLighting({ sunElevation: v })} />

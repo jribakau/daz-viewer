@@ -4,7 +4,7 @@
 
 import { defaultCamera, defaultLighting, type CloudType, type EnvSource, type Grade, type ImageLook, type LightingState, type BackgroundMode, type RasterOptions, type ToneMap } from '../options'
 import { foldLook, gradeLook, readLook, sameGrade } from '../imageLooks'
-import { moonPlace, skyShare, sunExposure } from '../sunPath'
+import { LATITUDE, moonPlace, skyShare, skyTurn, sunExposure } from '../sunPath'
 import { cameraExposure, shutterFor, shutterLimit } from '../camera'
 
 export interface LightingTopic {
@@ -30,6 +30,8 @@ export interface LightingTopic {
   sun: { enabled: boolean; intensity: number; azimuth: number; elevation: number; color: string; softness: number }
   /** The physical sky's moon (protocol 71): absent from an older renderer's topic. */
   moon?: { enabled: boolean; azimuth: number; elevation: number; phase: number; light: boolean }
+  /** The physical sky's night (protocol 72): absent from an older renderer's topic. */
+  night?: { enabled: boolean; siderealTime: number; latitude: number; turn: number }
   /** The physical sky's clouds (protocol 31; the low kind, 32; the mid and high tiers, 34; the wind, 68): absent from an older renderer's topic. */
   clouds?: { coverage: number; thickness: number; seed: number; type?: CloudType; mid?: number; high?: number; drift?: number; driftFrom?: number }
   /** Haze in the air (protocol 36; uneven, 38): absent from an older renderer's topic. */
@@ -149,6 +151,11 @@ export function sentExposure(L: Metered, R: Exposing, aperture?: number): number
   return Math.min(EXPOSURE_MAX, Math.max(0.01, cameraReading(L, R, aperture).exposure))
 }
 
+/** The physical sky's night as the renderer takes it (protocol 72): its stars, Milky Way and glow, turned by the clock. */
+export function nightPatch(L: LightingState): { enabled: boolean; siderealTime: number; latitude: number; turn: number } {
+  return { enabled: L.envSource === 'sky' && L.nightSky, ...skyTurn(L), latitude: LATITUDE }
+}
+
 /** The physical sky's moon as the renderer takes it (protocol 71): where the clock puts it, and whether it is the sky's light. */
 export function moonPatch(L: LightingState): { enabled: boolean; azimuth: number; elevation: number; phase: number; light: boolean } {
   const m = moonPlace(L)
@@ -184,6 +191,7 @@ export function lightingPatch(L: LightingState, R: RasterOptions, hdri: string |
       softness: L.sunShadowSoftness,
     },
     moon: moonPatch(L),
+    night: nightPatch(L),
     clouds: {
       coverage: L.cloudCoverage,
       thickness: L.cloudThickness,
@@ -289,7 +297,7 @@ export interface TopicValues {
 export function fromTopic(topic: unknown, now?: { lighting: LightingState; raster: RasterOptions; lens?: { fStop: number } }): TopicValues | null {
   const t = topic as Partial<LightingTopic> | null
   if (!t || typeof t !== 'object' || !t.env || !t.sun || !t.ground || !t.tonemap) return null
-  const { env, sun, moon, clouds, haze, ground, tonemap } = t
+  const { env, sun, moon, night, clouds, haze, ground, tonemap } = t
   const sky = {
     envSource: env.source,
     background: env.background,
@@ -302,6 +310,7 @@ export function fromTopic(topic: unknown, now?: { lighting: LightingState; raste
     sunSeason: now?.lighting.sunSeason ?? defaultLighting.sunSeason,
     moonEnabled: moon?.enabled ?? false,
     moonPhase: moon?.phase ?? now?.lighting.moonPhase ?? defaultLighting.moonPhase,
+    nightSky: night?.enabled ?? false,
   }
   const ours = now ? sentExposure(sky, now.raster, now.lens?.fStop) : NaN
   const held = Math.abs(tonemap.exposure - ours) <= 1e-9 * ours
@@ -326,6 +335,8 @@ export function fromTopic(topic: unknown, now?: { lighting: LightingState; raste
       sunShadowSoftness: sun.softness,
       // the moon's switch is the app's: the renderer has it off when it is no physical sky
       ...(moon ? { moonPhase: moon.phase, ...(env.source === 'sky' ? { moonEnabled: moon.enabled } : {}) } : {}),
+      // the night's switch is the app's too: off from the renderer when it is no physical sky
+      ...(night && env.source === 'sky' ? { nightSky: night.enabled } : {}),
       ...(clouds
         ? {
             cloudCoverage: clouds.coverage,

@@ -37,6 +37,8 @@ export interface LightingState {
    */
   moonEnabled: boolean
   moonPhase: number
+  /** The physical sky's stars, the Milky Way and the air's own glow (protocol 72), turned by the clock: what a night without a moon is lit by. */
+  nightSky: boolean
   /** Under the physical sky, exposure opens up as the light goes (the sun going down, or off), and the Exposure slider is set on top of that. */
   exposureFollowsSun: boolean
   /**
@@ -116,6 +118,7 @@ export const defaultLighting: LightingState = {
   sunSeason: 'summer',
   moonEnabled: true,
   moonPhase: 0.5,
+  nightSky: true,
   exposureFollowsSun: true,
   cloudCoverage: 0,
   cloudThickness: 1.45,

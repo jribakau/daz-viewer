@@ -13,7 +13,9 @@ import {
   moonLightShare,
   moonPhaseName,
   moonPlace,
+  NIGHT_GLOW_LIGHT,
   parseClock,
+  skyTurn,
   skyLight,
   skyMeter,
   skyShare,
@@ -337,5 +339,36 @@ describe('the moon', () => {
     expect(k * moonLightShare(0) * skyLight(45)).toBeCloseTo(2 ** -3, 2)
     // a moonless night opens it up as far as it goes: there is nothing else to see by yet
     expect(sunExposure({ ...full, moonEnabled: false })).toBeGreaterThan(100 * k)
+  })
+})
+
+describe('the night sky', () => {
+  it("turns with the clock: the sidereal time is the sun's right ascension plus its hour angle", () => {
+    // at the spring equinox the sun is at right ascension 0: noon puts 0 on the meridian, midnight 180
+    const at = (hour: number, season: Season = 'equinox') => skyTurn({ sunAzimuth: 0, sunElevation: sunAt(hour, season).elevation, sunTime: hour, sunSeason: season })
+    expect(at(12).siderealTime).toBeCloseTo(0, 6)
+    expect(Math.abs(at(24).siderealTime)).toBeCloseTo(180, 6)
+    expect(at(18).siderealTime).toBeCloseTo(90, 6)
+    // in summer the sun stands at 6h: the summer's midnight sky is the winter's evening one turned on
+    expect(at(24, 'summer').siderealTime).toBeCloseTo(-90, 6)
+    // an hour turns it fifteen degrees
+    expect(at(21).siderealTime - at(20).siderealTime).toBeCloseTo(15, 6)
+  })
+
+  it("turns with the sun's arc round the figure", () => {
+    const L = { sunElevation: sunAt(15, 'summer').elevation, sunTime: 15, sunSeason: 'summer' as const }
+    expect(skyTurn({ ...L, sunAzimuth: 40 }).turn - skyTurn({ ...L, sunAzimuth: 10 }).turn).toBeCloseTo(30, 6)
+    // the meridian's south is where the noon sun stands
+    expect(skyTurn({ ...L, sunAzimuth: sunAt(15, 'summer').swing + 25 }).turn).toBeCloseTo(25, 6)
+  })
+
+  it('lights a moonless night, so its meter has something to read', () => {
+    const night = { ...defaultLighting, envSource: 'sky' as const, sunElevation: -40, sunTime: 24, sunSeason: 'winter' as const, moonEnabled: false }
+    const k = sunExposure(night)
+    // three stops of the night's dark and two more for a sky that lights the figure as brightly as it shows
+    expect(k * NIGHT_GLOW_LIGHT).toBeCloseTo(2 ** -5, 2)
+    expect(k).toBeLessThan(1e8)
+    // without the night sky there is nothing: the meter opens as far as it goes
+    expect(sunExposure({ ...night, nightSky: false })).toBeGreaterThan(10 * k)
   })
 })
