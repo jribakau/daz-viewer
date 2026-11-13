@@ -577,7 +577,7 @@
 <Section title="Rain" id="light.rain">
   <Switch
     label="Rain in the air"
-    title="Drops falling round the camera, as many and as big as the rate gives and as fast as their size, each drawn as the streak its fall makes while the shutter is open (Camera › Exposure: a fast shutter freezes them into beads, a slow one draws long streaks). They show the world round them and glow with the sun behind them, and none falls under a roof or a tree. A preset leaves it as it is"
+    title="Drops falling round the camera, as many and as big as the rate gives and as fast as their size, each drawn as the streak its fall makes while the shutter is open (Camera › Exposure: a fast shutter freezes them into beads, a slow one draws long streaks). They show the world round them and glow with the sun behind them, and none falls under a roof or a tree. What they reach gets wet: darker and glossier, flat ground and roofs puddled, the harder it rains; under a roof stays dry. A preset leaves it as it is"
     checked={L.rainEnabled}
     onchange={(on) => app.setLighting({ rainEnabled: on })}
   />
@@ -585,7 +585,7 @@
     <!-- on a logarithmic track: a drizzle's millimetre and a downpour's fifty on one slider -->
     <Slider
       label="Rate"
-      title="How hard it rains, millimetres an hour: about 1 a drizzle, 2.5 light rain, 7.5 heavy, 50 a downpour. Harder rain has more drops and bigger ones"
+      title="How hard it rains, millimetres an hour: about 1 a drizzle, 2.5 light rain, 7.5 heavy, 50 a downpour. Harder rain has more drops and bigger ones, and leaves more puddles: none in a drizzle, all the flat ground can hold from 10"
       value={Math.log10(L.rainRate)}
       min={Math.log10(RAIN_LIGHTEST)}
       max={Math.log10(RAIN_HARDEST)}
