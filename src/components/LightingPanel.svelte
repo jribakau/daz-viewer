@@ -474,6 +474,7 @@
   </div>
   {#if L.background === 'blurred'}
     <Slider label="Blur" value={L.backgroundBlur} max={1} reset={D.backgroundBlur} oninput={(v) => app.setLighting({ backgroundBlur: v })} />
+    {#if land === 'planet' && L.envSource === 'sky'}<p class="hint">A planet's sky is drawn as it is from where the camera stands, not blurred.</p>{/if}
   {:else if L.background === 'color'}
     <ColorPicker label="Colour" value={L.backgroundColor} reset={D.backgroundColor} oninput={(c) => app.setLighting({ backgroundColor: c })} />
   {/if}

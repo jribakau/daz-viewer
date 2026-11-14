@@ -86,7 +86,7 @@
       <span>Arrangement</span>
       <button class="ghost shuffle" title="Another planet: other continents, and another place to stand" onclick={() => app.setBackdrop({ seed: nextSeed(B.seed) })}>Shuffle</button>
     </div>
-    {#if planted.state === 'ready'}<p class="hint">The floor gives way to the planet's own ground. It has no clouds, rain or mist yet, and from high up its sky is not yet right.</p>{/if}
+    {#if planted.state === 'ready'}<p class="hint">The floor gives way to the planet's own ground. Fly with the right button held and W, A, S, D, E, Q: the higher, the faster, up to orbit and round to the night side. It has no clouds, rain or mist yet.</p>{/if}
   {:else if kit.downloading}
     <p class="hint row">
       <span class="spinner"></span>Downloading {kit.downloadingMature ? 'the grown firs' : 'the plants'}: {progressText(kit.done, kit.total, kit.step)}
