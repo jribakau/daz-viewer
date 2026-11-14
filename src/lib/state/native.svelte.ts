@@ -14,7 +14,8 @@ import { app } from './app.svelte'
 import { contentDirs } from '../actions'
 import { backdropKitStatus, mountRoots } from '../ipc'
 import { fromTopic, lightingPatch } from '../native/lighting'
-import { backdropFromTopic, backdropPatch, backdropStanding, type BackdropState } from '../native/backdrop'
+import { backdropFromTopic, backdropLatitude, backdropPatch, backdropStanding, type BackdropState } from '../native/backdrop'
+import { latitudeNow, setLatitude } from '../sunPath'
 import { Coalesced } from '../native/coalesce'
 import { hasSurfaces, isBody, isDaz, propsOf, PROTOCOL, selectionOf, topicStream, type PropInfo, type TopicEvent } from '../native/props'
 import { readout } from '../native/pixelReadout.svelte'
@@ -534,6 +535,10 @@ class NativeClient {
 
   /** The renderer's backdrop into the World tab: what an undo and clamping changed. */
   private syncBackdrop() {
+    // the clock's place is a planet's while one stands: the night sky turns by it, so the lighting goes again
+    const was = latitudeNow()
+    setLatitude(backdropLatitude(this.topics.get('backdrop')))
+    if (latitudeNow() !== was) this.sendLighting({ touch: false })
     if (this.backdropOut.sending) return
     const values = backdropFromTopic(this.topics.get('backdrop'))
     if (values) app.syncBackdrop(values)

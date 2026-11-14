@@ -3,6 +3,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   LATITUDE,
+  latitudeNow,
+  setLatitude,
   TIME_STOPS,
   TWILIGHT,
   clock,
@@ -98,6 +100,30 @@ describe('the sun by the clock', () => {
     expect(parseClock('17:75')).toBeNaN()
     expect(parseClock('dusk')).toBeNaN()
     expect(parseClock('')).toBeNaN()
+  })
+})
+
+describe("the clock on a planet, at the latitude its figures stand at", () => {
+  it('puts the sun where that place has it, south of the equator too, and goes back with no planet', () => {
+    setLatitude(-30)
+    try {
+      expect(latitudeNow()).toBe(-30)
+      expect(sunAt(12, 'equinox').elevation).toBeCloseTo(60, 6)
+      // the midday sun stands the other way there: half a turn from where it does in the north
+      expect(Math.abs(sunAt(12, 'equinox').swing)).toBeCloseTo(180, 6)
+      // the clock's summer is the north's: the south's sun is lower then
+      expect(sunAt(12, 'summer').elevation).toBeCloseTo(36.56, 2)
+      expect(sunAt(12, 'winter').elevation).toBeCloseTo(83.44, 2)
+      // the day still has its two twilights
+      const [from, to] = dayRange('equinox')
+      expect(from).toBeLessThan(12)
+      expect(to).toBeGreaterThan(12)
+      expect(from + to).toBeCloseTo(24, 6)
+    } finally {
+      setLatitude(null)
+    }
+    expect(latitudeNow()).toBe(LATITUDE)
+    expect(sunAt(12, 'equinox').elevation).toBeCloseTo(90 - LATITUDE, 6)
   })
 })
 

@@ -6,8 +6,9 @@
   import { app } from '../lib/state/app.svelte'
   import { native } from '../lib/state/native.svelte'
   import { cancelKit, checkKit, downloadKit, kit, progressText } from '../lib/native/backdropKit.svelte'
-  import { BACKDROP_RANGES as RANGE, needsPlants, nextSeed } from '../lib/native/backdrop'
-  import { defaultBackdrop as D, type BackdropKind } from '../lib/options'
+  import { BACKDROP_RANGES as RANGE, MAX_BODIES, needsPlants, nextSeed } from '../lib/native/backdrop'
+  import { defaultBackdrop as D, defaultBody, type BackdropBody, type BackdropKind, type BodyKind } from '../lib/options'
+  import ColorPicker from './ColorPicker.svelte'
   import Slider from './Slider.svelte'
   import Section from './ui/Section.svelte'
   import Switch from './ui/Switch.svelte'
@@ -27,6 +28,21 @@
     if (land) void checkKit()
   })
   const planted = $derived(native.backdrop)
+
+  // The bodies in a planet's sky: the list goes to the renderer whole. A radius and a distance run
+  // over decades (a rock to a giant, next door to far off), so their sliders are over the exponent.
+  const BODY_KINDS: { id: BodyKind; label: string; title: string }[] = [
+    { id: 'rock', label: 'Rock', title: 'A moon or a rocky planet: dark plains among bright highlands' },
+    { id: 'gas', label: 'Gas', title: 'A gas giant: bands round it' },
+  ]
+  const setBody = (i: number, patch: Partial<BackdropBody>) => app.setBackdrop({ bodies: B.bodies.map((b, j) => (j === i ? { ...b, ...patch } : b)) })
+  const removeBody = (i: number) => app.setBackdrop({ bodies: B.bodies.filter((_, j) => j !== i) })
+  // a new one stands a little round from the last, so it isn't hidden behind it
+  const addBody = () => app.setBackdrop({ bodies: [...B.bodies, { ...defaultBody, azimuth: ((defaultBody.azimuth + 180 + 50 * B.bodies.length) % 360) - 180 }] })
+  const km = (v: number) => (v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v.toFixed(2))
+  const fromKm = (text: string) => Math.log10(parseFloat(text))
+  /** How wide it stands in the figures' sky, degrees. */
+  const across = (b: BackdropBody) => (2 * Math.asin(Math.min(1, b.radius / b.distance)) * 180) / Math.PI
   // the renderer found no plants in the folder though the app has them listed: they are fetched again
   const needsKit = $derived(land && kit.checked && (!kit.ready || planted.state === 'missing'))
   // the plants are there to plant with: the rest of the tab is about them
@@ -119,6 +135,82 @@
     {#if planted.state === 'ready'}<p class="hint">{planted.plants.toLocaleString('en-US')} plants. The floor gives way to the {B.kind}'s own ground.</p>{/if}
   {/if}
 </Section>
+
+{#if B.kind === 'planet'}
+  <Section title="Bodies" id="world.bodies">
+    <p class="hint">
+      Moons and planets in its sky: spheres where they are, lit by the sun. Each has its phase from where the sun stands, goes dark in the planet's shadow, and darkens the
+      ground when it passes before the sun. You can fly to one.
+    </p>
+    {#each B.bodies as body, i (i)}
+      <div class="field">
+        <span>{body.kind === 'gas' ? 'Giant' : 'Moon'} {i + 1}, {across(body).toFixed(1)}° across</span>
+        <button class="link" title="Take it out of the sky" onclick={() => removeBody(i)}>Remove</button>
+      </div>
+      <div class="seg" role="group" aria-label="Made of">
+        {#each BODY_KINDS as k (k.id)}
+          <button class:on={body.kind === k.id} aria-pressed={body.kind === k.id} title={k.title} onclick={() => setBody(i, { kind: k.id })}>{k.label}</button>
+        {/each}
+      </div>
+      <Slider
+        label="Radius"
+        title="From its centre to its surface"
+        value={Math.log10(body.radius)}
+        min={-1}
+        max={3.3}
+        step={0.01}
+        unit=" km"
+        format={(v) => km(10 ** v)}
+        parse={fromKm}
+        reset={Math.log10(defaultBody.radius)}
+        oninput={(v) => setBody(i, { radius: 10 ** v })}
+      />
+      <Slider
+        label="Distance"
+        title="From the figures to its centre. Never nearer than twice its radius"
+        value={Math.log10(body.distance)}
+        min={1}
+        max={6}
+        step={0.01}
+        unit=" km"
+        format={(v) => km(10 ** v)}
+        parse={fromKm}
+        reset={Math.log10(defaultBody.distance)}
+        oninput={(v) => setBody(i, { distance: 10 ** v })}
+      />
+      <Slider
+        label="Azimuth"
+        unit="°"
+        title="Where the figures see it, round them: 0 in front, 90 on their left, as the sun's"
+        value={body.azimuth}
+        min={-180}
+        max={180}
+        step={1}
+        digits={0}
+        reset={defaultBody.azimuth}
+        oninput={(v) => setBody(i, { azimuth: v })}
+      />
+      <Slider
+        label="Elevation"
+        unit="°"
+        title="How high the figures see it above the horizon; below it, it is on the planet's other side"
+        value={body.elevation}
+        min={-90}
+        max={90}
+        step={1}
+        digits={0}
+        reset={defaultBody.elevation}
+        oninput={(v) => setBody(i, { elevation: v })}
+      />
+      <ColorPicker label="Colour" value={body.color} reset={defaultBody.color} oninput={(c) => setBody(i, { color: c })} />
+    {/each}
+    {#if B.bodies.length < MAX_BODIES}
+      <button class="ghost" title="Another moon, to make your own" onclick={addBody}>Add a body</button>
+    {:else}
+      <p class="hint">A sky holds {MAX_BODIES} bodies.</p>
+    {/if}
+  </Section>
+{/if}
 
 {#if plantable}
   <Section title="Plants" id="world.plants">

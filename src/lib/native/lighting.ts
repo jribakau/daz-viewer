@@ -4,7 +4,7 @@
 
 import { defaultCamera, defaultLighting, type CloudType, type EnvSource, type Grade, type ImageLook, type LightingState, type BackgroundMode, type RasterOptions, type ToneMap } from '../options'
 import { foldLook, gradeLook, readLook, sameGrade } from '../imageLooks'
-import { LATITUDE, moonPlace, skyShare, skyTurn, sunExposure } from '../sunPath'
+import { latitudeNow, moonPlace, skyShare, skyTurn, sunExposure } from '../sunPath'
 import { cameraExposure, shutterFor, shutterLimit } from '../camera'
 
 export interface LightingTopic {
@@ -172,7 +172,7 @@ export function rainPatch(L: LightingState, R: RasterOptions, aperture?: number)
 
 /** The physical sky's night as the renderer takes it (protocol 72): its stars, Milky Way and glow, turned by the clock. */
 export function nightPatch(L: LightingState): { enabled: boolean; siderealTime: number; latitude: number; turn: number } {
-  return { enabled: L.envSource === 'sky' && L.nightSky, ...skyTurn(L), latitude: LATITUDE }
+  return { enabled: L.envSource === 'sky' && L.nightSky, ...skyTurn(L), latitude: latitudeNow() }
 }
 
 /** The physical sky's moon as the renderer takes it (protocol 71): where the clock puts it, and whether it is the sky's light. */

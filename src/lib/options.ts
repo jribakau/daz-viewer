@@ -235,7 +235,29 @@ export interface BackdropOptions {
   radius: number
   /** The share of a planet's surface under the sea, 0 none. */
   sea: number
+  /** The other bodies in a planet's sky, at most four (protocol 78). */
+  bodies: BackdropBody[]
 }
+
+/** What a body in a planet's sky is made of: rock with plains and highlands, or banded gas. */
+export type BodyKind = 'rock' | 'gas'
+
+/**
+ * A moon or a planet in a planet's sky: a sphere where it is, lit by the sun. Its radius and its
+ * distance from the figures, km; where the figures see it, degrees as the sun's angles; what it
+ * reflects, "#rrggbb".
+ */
+export interface BackdropBody {
+  radius: number
+  distance: number
+  azimuth: number
+  elevation: number
+  color: string
+  kind: BodyKind
+}
+
+/** A new body: a moon 150 km off, five times the size of ours in the sky. */
+export const defaultBody: BackdropBody = { radius: 3.5, distance: 150, azimuth: -60, elevation: 30, color: '#9a958e', kind: 'rock' }
 
 export const defaultBackdrop: BackdropOptions = {
   kind: 'none',
@@ -249,6 +271,7 @@ export const defaultBackdrop: BackdropOptions = {
   windFrom: 90,
   radius: 20,
   sea: 0.55,
+  bodies: [{ ...defaultBody }],
 }
 
 /**

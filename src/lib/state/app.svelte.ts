@@ -208,7 +208,8 @@ class AppState {
   syncBackdrop(values: Partial<BackdropOptions>) {
     let changed = false
     for (const [k, v] of Object.entries(values) as [keyof BackdropOptions, never][]) {
-      if (v === undefined || this.backdrop[k] === v) continue
+      // (the bodies are a list: the same values in another array are no change)
+      if (v === undefined || this.backdrop[k] === v || JSON.stringify(this.backdrop[k]) === JSON.stringify(v)) continue
       this.backdrop[k] = v
       changed = true
     }

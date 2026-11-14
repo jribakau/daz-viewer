@@ -1,8 +1,32 @@
 import { describe, expect, it } from 'vitest'
-import { backdropFromRaster, backdropFromTopic, backdropPatch, backdropStanding, needsPlants, nextSeed, readBackdrop, withoutBackdrop, BACKDROP_SEEDS } from '../../src/lib/native/backdrop'
-import { defaultBackdrop, defaultRaster } from '../../src/lib/options'
+import {
+  backdropFromRaster,
+  backdropFromTopic,
+  backdropLatitude,
+  backdropPatch,
+  backdropStanding,
+  needsPlants,
+  nextSeed,
+  readBackdrop,
+  withoutBackdrop,
+  BACKDROP_SEEDS,
+} from '../../src/lib/native/backdrop'
+import { defaultBackdrop, defaultBody, defaultRaster, type BackdropOptions } from '../../src/lib/options'
 
-const meadow = { kind: 'meadow', seed: 5, size: 80, density: 1.5, relief: 0.5, air: 9, mature: true, wind: 40, windFrom: -30, radius: 35, sea: 0.3 } as const
+const meadow: BackdropOptions = {
+  kind: 'meadow',
+  seed: 5,
+  size: 80,
+  density: 1.5,
+  relief: 0.5,
+  air: 9,
+  mature: true,
+  wind: 40,
+  windFrom: -30,
+  radius: 35,
+  sea: 0.3,
+  bodies: [{ radius: 6, distance: 300, azimuth: 35, elevation: 22, color: '#b8b2a8', kind: 'rock' }],
+}
 
 describe('the backdrop, a state of its own', () => {
   it('sends everything the panel sets, and reads it back from the topic', () => {
@@ -64,6 +88,29 @@ describe('the backdrop, a state of its own', () => {
     expect(needsPlants('none')).toBe(false)
     expect(needsPlants('meadow')).toBe(true)
     expect(needsPlants('forest')).toBe(true)
+  })
+
+  it("takes a planet's bodies: at most four, each held to its ranges, what is missing the default's", () => {
+    const read = readBackdrop({ kind: 'planet', bodies: [{ radius: 9000, distance: 3, azimuth: 450, elevation: 120, color: 'orange', kind: 'gas' }, {}, 7, {}, {}] })
+    expect(read.bodies).toHaveLength(4)
+    // no nearer than twice its radius, as the renderer keeps it
+    expect(read.bodies[0]).toEqual({ radius: 5000, distance: 10000, azimuth: 90, elevation: 90, color: defaultBody.color, kind: 'gas' })
+    expect(read.bodies[1]).toEqual(defaultBody)
+    expect(read.bodies[2]).toEqual(defaultBody)
+    // none saved is the default's one moon; an empty list is an empty sky
+    expect(readBackdrop({ kind: 'planet' }).bodies).toEqual([defaultBody])
+    expect(readBackdrop({ kind: 'planet', bodies: [] }).bodies).toEqual([])
+    // the patch carries copies, not the panel's own objects
+    const patch = backdropPatch(read)
+    expect(patch.bodies).toEqual(read.bodies)
+    expect(patch.bodies[0]).not.toBe(read.bodies[0])
+  })
+
+  it("reads where on a planet the figures stand, which is the topic's to say", () => {
+    expect(backdropLatitude({ kind: 'planet', state: 'ready', latitude: -28.5 })).toBe(-28.5)
+    expect(backdropLatitude({ kind: 'meadow', state: 'ready', latitude: null })).toBeNull()
+    expect(backdropLatitude(undefined)).toBeNull()
+    expect(backdropFromTopic({ ...meadow, latitude: 12 })).not.toHaveProperty('latitude')
   })
 })
 

@@ -3,7 +3,7 @@
 // its own since protocol 70: before, it was a section of the lighting and its values sat among the
 // raster options, where settings and scene files saved until then still have them (backdropFromRaster).
 
-import { defaultBackdrop, type BackdropKind, type BackdropOptions } from '../options'
+import { defaultBackdrop, defaultBody, type BackdropBody, type BackdropKind, type BackdropOptions } from '../options'
 
 /** Whether it stands: `missing`, the kit folder has no plants; `loading`, they are being read. */
 export type BackdropState = 'off' | 'missing' | 'loading' | 'ready'
@@ -12,6 +12,8 @@ export type BackdropState = 'off' | 'missing' | 'loading' | 'ready'
 export interface BackdropTopic extends BackdropOptions {
   state?: BackdropState
   plants?: number
+  /** Degrees north, where the figures stand on a planet that stands; null otherwise. */
+  latitude?: number | null
 }
 
 export const BACKDROP_KINDS: readonly BackdropKind[] = ['none', 'meadow', 'forest', 'planet']
@@ -30,6 +32,10 @@ export const BACKDROP_RANGES = {
   sea: [0, 0.9],
 } as const satisfies Partial<Record<keyof BackdropOptions, readonly [number, number]>>
 
+/** A body's ranges, which are the renderer's too, and how many a planet's sky holds. */
+export const BODY_RANGES = { radius: [0.05, 5000], distance: [1, 1e7], elevation: [-90, 90] } as const
+export const MAX_BODIES = 4
+
 /** The seeds the renderer takes: Shuffle wraps round at the end. */
 export const BACKDROP_SEEDS = 1 << 20
 
@@ -38,13 +44,41 @@ export const nextSeed = (seed: number) => (seed + 1) % (BACKDROP_SEEDS + 1)
 
 /** Everything the panel sets, as one patch. */
 export function backdropPatch(B: BackdropOptions): BackdropOptions {
-  return { kind: B.kind, seed: B.seed, size: B.size, density: B.density, relief: B.relief, air: B.air, mature: B.mature, wind: B.wind, windFrom: B.windFrom, radius: B.radius, sea: B.sea }
+  return {
+    kind: B.kind,
+    seed: B.seed,
+    size: B.size,
+    density: B.density,
+    relief: B.relief,
+    air: B.air,
+    mature: B.mature,
+    wind: B.wind,
+    windFrom: B.windFrom,
+    radius: B.radius,
+    sea: B.sea,
+    bodies: B.bodies.map((b) => ({ ...b })),
+  }
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 const num = (v: unknown, lo: number, hi: number): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : undefined)
 /** Degrees wrapped to [-180, 180), as the renderer wraps them. */
 const wrapped = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? ((((v + 180) % 360) + 360) % 360) - 180 : undefined)
+
+/** A body from what was saved or sent: each value within its range, what is missing the default's. */
+function readBody(v: unknown): BackdropBody {
+  const o = isObj(v) ? v : {}
+  const radius = num(o.radius, ...BODY_RANGES.radius) ?? defaultBody.radius
+  return {
+    radius,
+    // no nearer than twice its radius, as the renderer keeps it
+    distance: Math.max(num(o.distance, ...BODY_RANGES.distance) ?? defaultBody.distance, 2 * radius),
+    azimuth: wrapped(o.azimuth) ?? defaultBody.azimuth,
+    elevation: num(o.elevation, ...BODY_RANGES.elevation) ?? defaultBody.elevation,
+    color: typeof o.color === 'string' && /^#[0-9a-f]{6}$/i.test(o.color) ? o.color : defaultBody.color,
+    kind: o.kind === 'gas' ? 'gas' : 'rock',
+  }
+}
 
 /** What of `v` is a backdrop's values, each within its range; what isn't one is left out. */
 function read(v: Record<string, unknown>): Partial<BackdropOptions> {
@@ -62,6 +96,7 @@ function read(v: Record<string, unknown>): Partial<BackdropOptions> {
     windFrom: wrapped(v.windFrom),
     radius: num(v.radius, ...R.radius),
     sea: num(v.sea, ...R.sea),
+    bodies: Array.isArray(v.bodies) ? v.bodies.slice(0, MAX_BODIES).map(readBody) : undefined,
   }
   return Object.fromEntries(Object.entries(out).filter(([, x]) => x !== undefined))
 }
@@ -75,6 +110,12 @@ export function backdropFromTopic(topic: unknown): Partial<BackdropOptions> | nu
 export function backdropStanding(topic: unknown): { state: BackdropState; plants: number } {
   const t = isObj(topic) ? (topic as Partial<BackdropTopic>) : {}
   return { state: t.state ?? 'off', plants: typeof t.plants === 'number' ? t.plants : 0 }
+}
+
+/** Where on a planet the figures stand, degrees north, from the topic; null with no planet standing. */
+export function backdropLatitude(topic: unknown): number | null {
+  const t = isObj(topic) ? (topic as Partial<BackdropTopic>) : {}
+  return typeof t.latitude === 'number' && Number.isFinite(t.latitude) ? t.latitude : null
 }
 
 /**
@@ -99,6 +140,7 @@ const RASTER_KEYS: Record<keyof BackdropOptions, string> = {
   // (a planet came after the backdrop was its own: these were never saved there)
   radius: 'backdropRadius',
   sea: 'backdropSea',
+  bodies: 'backdropBodies',
 }
 
 /**

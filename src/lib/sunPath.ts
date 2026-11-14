@@ -17,6 +17,16 @@ export const SEASONS: { value: Season; label: string }[] = [
 
 /** Degrees north: a mid latitude, where noon stands at 68° in summer and 22° in winter. */
 export const LATITUDE = 45
+/**
+ * Where the clock's place is, degrees north: LATITUDE, or while a planet stands the place on it where
+ * the figures do (the backdrop topic's `latitude`), which may be south of its equator. The sun's and
+ * the moon's arcs and the night sky's turn are for that place.
+ */
+let latitude = LATITUDE
+export function setLatitude(degrees: number | null) {
+  latitude = degrees ?? LATITUDE
+}
+export const latitudeNow = () => latitude
 const DECLINATION: Record<Season, number> = { summer: 23.44, equinox: 0, winter: -23.44 }
 
 /** Civil twilight's end, past which the sky is all but dark: where the dial's day arc and the day's stops end. */
@@ -34,7 +44,7 @@ const deg = (r: number) => (r * 180) / Math.PI
  */
 export function sunAt(hour: number, season: Season): { elevation: number; swing: number } {
   const h = rad(15 * (hour - 12))
-  const phi = rad(LATITUDE)
+  const phi = rad(latitude)
   const delta = rad(DECLINATION[season])
   const elevation = deg(Math.asin(Math.sin(phi) * Math.sin(delta) + Math.cos(phi) * Math.cos(delta) * Math.cos(h)))
   const swing = deg(Math.atan2(Math.sin(h), Math.cos(h) * Math.sin(phi) - Math.tan(delta) * Math.cos(phi)))
@@ -43,7 +53,7 @@ export function sunAt(hour: number, season: Season): { elevation: number; swing:
 
 /** The hour the sun stands at an elevation, before noon or after; null when it never does in that season. */
 export function hourAt(elevation: number, season: Season, side: DaySide): number | null {
-  const phi = rad(LATITUDE)
+  const phi = rad(latitude)
   const delta = rad(DECLINATION[season])
   const cosH = (Math.sin(rad(elevation)) - Math.sin(phi) * Math.sin(delta)) / (Math.cos(phi) * Math.cos(delta))
   if (cosH > 1 || cosH < -1) return null
@@ -218,7 +228,7 @@ export function moonAt(hour: number, season: Season, phase: number): { elevation
   const moon = equatorial(SUN_LONGITUDE[season] + 360 * phase)
   // the moon's hour angle: the sun's, less how far east of the sun it stands
   const h = rad(15 * (hour - 12) - (moon.ra - sun.ra))
-  const phi = rad(LATITUDE)
+  const phi = rad(latitude)
   const delta = rad(moon.dec)
   const elevation = deg(Math.asin(Math.sin(phi) * Math.sin(delta) + Math.cos(phi) * Math.cos(delta) * Math.cos(h)))
   const swing = deg(Math.atan2(Math.sin(h), Math.cos(h) * Math.sin(phi) - Math.tan(delta) * Math.cos(phi)))
