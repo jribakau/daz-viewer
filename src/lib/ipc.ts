@@ -67,6 +67,8 @@ export interface Settings {
   rtxSolidGlass: boolean
   /** RTX renderer, Measured skin: lit from the front the skin comes back at its skin map (the walk's albedo fitted head-on); off, the map is its albedo averaged over directions, 6-15% darker face-on. */
   rtxSkinFaceOn: boolean
+  /** RTX renderer: a lamp's or the sun's light on an iris is bent through the eye's tear film, which focuses it on the far side (the cornea's caustic); off, it goes straight. */
+  rtxEyeCaustic: boolean
   hdri: string | null
   /** The Light tab and the Render tab's shadow, ground, tone mapping and exposure choices; null until first changed. */
   lighting: SavedLighting | null
@@ -156,6 +158,7 @@ export const defaultSettings: Settings = {
   rtxSkinMode: 'measured',
   rtxSolidGlass: false,
   rtxSkinFaceOn: false,
+  rtxEyeCaustic: true,
   hdri: null,
   lighting: null,
   backdrop: defaultBackdrop,

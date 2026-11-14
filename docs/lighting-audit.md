@@ -20,7 +20,8 @@ and ask for one look.
 
 ### Eyes
 
-- **The cornea's caustic crescent** — L. The refraction itself is done (improvements.md): a ray
+- **The cornea's caustic crescent** — L. *Done 2026-11-14 for lamps and the sun* (improvements.md's
+  Done row *The cornea's caustic*; the environment's light still goes straight). The refraction itself is done (improvements.md): a ray
   entering the tear film bends into the chamber, and the mesh was measured for it (G9's shell has
   an 8.3 mm radius, its apex 2.6 mm off a near-flat iris of 6.2 mm radius; the rim stays put within
   0.04 mm and the pupil's edge magnifies 1.09×, so no doubled magnification).

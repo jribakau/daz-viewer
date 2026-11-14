@@ -131,6 +131,15 @@ describe('RtxQuality parameters', () => {
     expect(exact.sets[0]).toMatchObject({ ptAdaptiveStop: false })
   })
 
+  it("sends the eye's caustic, on unless the Render tab says otherwise", async () => {
+    const { q, sets } = setup()
+    await q.start()
+    expect(sets[0]).toMatchObject({ ptEyeCaustic: true })
+    const off = setup({ settings: { rtxEyeCaustic: false } })
+    await off.q.start()
+    expect(off.sets[0]).toMatchObject({ ptEyeCaustic: false })
+  })
+
   it("sends whether measured skin comes back at its map face-on, off unless the Render tab says so", async () => {
     const { q, sets } = setup()
     await q.start()

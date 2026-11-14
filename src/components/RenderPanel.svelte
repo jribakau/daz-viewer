@@ -183,6 +183,12 @@
     />
   {/if}
   <Switch
+    label="Eye caustic"
+    title="A lamp's or the sun's light on an iris is bent through the eye's tear film, as the cornea does: it gathers on the far side of the iris from a light at the side, the bright crescent of a real eye, and the rim nearest the light falls in shadow. Off: the light goes straight through, as before. The environment's own light is not bent yet."
+    checked={S.rtxEyeCaustic}
+    onchange={(on) => rtxSet({ rtxEyeCaustic: on })}
+  />
+  <Switch
     label="Solid glass"
     title="Glasses, bottles and liquids whose Iray material has Thin Walled off refract as closed solids, bending what is behind them, as Iray renders them. Off: all glass is a thin film that light passes straight through. Open or doubled meshes may look wrong as solids"
     checked={S.rtxSolidGlass}
