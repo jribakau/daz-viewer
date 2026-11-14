@@ -200,17 +200,18 @@ export type ToneMap = 'aces' | 'agx' | 'neutral' | 'filmic' | 'shaped'
 export type ExposureMode = 'simple' | 'auto' | 'manual'
 
 /** The kinds of backdrop the renderer plants (fv_backdrop.hpp). */
-export type BackdropKind = 'none' | 'meadow' | 'forest'
+export type BackdropKind = 'none' | 'meadow' | 'forest' | 'planet'
 
 /**
  * The backdrop: what stands around the scene out to the horizon (the World tab), planted by the
  * renderer from the plants the app downloads (native/backdropKit.svelte.ts). A state of its own, the
  * renderer's `backdrop.set` (protocol 70; native/backdrop.ts); until then it was among the raster
  * options, as `backdrop`, `backdropSeed` and so on, which saved settings and scene files are still
- * read from.
+ * read from. A `planet` (protocol 75) is not land round the scene but a small world under it, bare
+ * for now, which needs no plants.
  */
 export interface BackdropOptions {
-  /** Nothing, a meadow with firs round it, or a glade in a fir forest. Its own ground takes the floor's place. */
+  /** Nothing, a meadow with firs round it, a glade in a fir forest, or a small planet. Its own ground takes the floor's place. */
   kind: BackdropKind
   /** Which one: its hills, and where each plant stands. */
   seed: number
@@ -230,6 +231,10 @@ export interface BackdropOptions {
    */
   wind: number
   windFrom: number
+  /** A planet's radius, km: its horizon is nearer the smaller it is. */
+  radius: number
+  /** The share of a planet's surface under the sea, 0 none. */
+  sea: number
 }
 
 export const defaultBackdrop: BackdropOptions = {
@@ -242,6 +247,8 @@ export const defaultBackdrop: BackdropOptions = {
   mature: false,
   wind: 0,
   windFrom: 90,
+  radius: 20,
+  sea: 0.55,
 }
 
 /**

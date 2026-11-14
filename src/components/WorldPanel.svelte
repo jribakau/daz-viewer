@@ -1,11 +1,12 @@
 <script lang="ts">
-  // The World tab: the land round the scene, out to the horizon (the renderer's backdrop). What it
-  // is and how its ground lies, what is planted on it, and the air and the wind over it. The floor
-  // under the figures, which the land's own ground takes the place of, is the Light tab's.
+  // The World tab: the land round the scene, out to the horizon, or a small planet under it (the
+  // renderer's backdrop). What it is and how its ground lies, what is planted on it, and the air and
+  // the wind over it. The floor under the figures, which its own ground takes the place of, is the
+  // Light tab's. A planet is bare, so it needs none of the plants and has none of their settings.
   import { app } from '../lib/state/app.svelte'
   import { native } from '../lib/state/native.svelte'
   import { cancelKit, checkKit, downloadKit, kit, progressText } from '../lib/native/backdropKit.svelte'
-  import { BACKDROP_RANGES as RANGE, nextSeed } from '../lib/native/backdrop'
+  import { BACKDROP_RANGES as RANGE, needsPlants, nextSeed } from '../lib/native/backdrop'
   import { defaultBackdrop as D, type BackdropKind } from '../lib/options'
   import Slider from './Slider.svelte'
   import Section from './ui/Section.svelte'
@@ -17,16 +18,19 @@
     { id: 'none', label: 'None', title: 'Nothing beyond the scene but the environment' },
     { id: 'meadow', label: 'Meadow', title: "Grass and flowers round the scene, bushes and firs beyond, and rolling ground out to wooded hills at the horizon. Its own ground takes the floor's place" },
     { id: 'forest', label: 'Forest', title: "A glade in a fir wood that runs to the horizon: ferns, bushes, mossy rocks, stumps and dead wood on a floor of needles. Its own ground takes the floor's place" },
+    { id: 'planet', label: 'Planet', title: "A small world under the scene, with land, sea and climate, bare for now: stand on it, or fly up until it is seen whole. Its own ground takes the floor's place" },
   ]
-  // whether the plants are there is the app's to know: asked when a backdrop is first wanted
+  // land is planted with the downloaded plants; a planet is bare
+  const land = $derived(needsPlants(B.kind))
+  // whether the plants are there is the app's to know: asked when a backdrop of them is first wanted
   $effect(() => {
-    if (B.kind !== 'none') void checkKit()
+    if (land) void checkKit()
   })
   const planted = $derived(native.backdrop)
   // the renderer found no plants in the folder though the app has them listed: they are fetched again
-  const needsKit = $derived(kit.checked && (!kit.ready || planted.state === 'missing'))
+  const needsKit = $derived(land && kit.checked && (!kit.ready || planted.state === 'missing'))
   // the plants are there to plant with: the rest of the tab is about them
-  const plantable = $derived(B.kind !== 'none' && !kit.downloading && !needsKit)
+  const plantable = $derived(land && !kit.downloading && !needsKit)
   // Mature woods' grown firs: fir_tree_01's 14 m variant and its maps (backdrop_kit.rs), fetched the
   // first time they are asked for; the setting changes once they are there
   const MATURE_MB = 160
@@ -43,7 +47,46 @@
     {/each}
   </div>
   {#if B.kind === 'none'}
-    <p class="hint">Land round the scene, out to the horizon: a meadow among wooded hills, or a glade in a fir forest.</p>
+    <p class="hint">Land round the scene, out to the horizon: a meadow among wooded hills, or a glade in a fir forest. Or a small planet to stand on and fly round.</p>
+  {:else if B.kind === 'planet'}
+    {#if planted.state === 'loading'}<p class="hint row"><span class="spinner"></span>Making the planet…</p>{/if}
+    <Slider
+      label="Radius"
+      title="From the planet's centre to its sea. The smaller it is, the nearer the horizon and the more it curves away underfoot: a few hundred metres off at 20 km, half a kilometre at 100. Its air is a quarter as deep as its radius"
+      value={B.radius}
+      min={RANGE.radius[0]}
+      max={RANGE.radius[1]}
+      step={1}
+      digits={0}
+      unit=" km"
+      reset={D.radius}
+      onchange={(v) => app.setBackdrop({ radius: v })}
+    />
+    <Slider
+      label="Sea"
+      title="The share of the planet under water: 0 is dry land all over. Wherever the sea reaches, the figures stand on land"
+      value={B.sea}
+      min={RANGE.sea[0]}
+      max={RANGE.sea[1]}
+      step={0.05}
+      reset={D.sea}
+      onchange={(v) => app.setBackdrop({ sea: v })}
+    />
+    <Slider
+      label="Hills"
+      title="How high the land stands: hills, and mountains in ranges inland. 0 is flat. Where the figures stand it is always level"
+      value={B.relief}
+      min={RANGE.relief[0]}
+      max={RANGE.relief[1]}
+      step={0.05}
+      reset={D.relief}
+      onchange={(v) => app.setBackdrop({ relief: v })}
+    />
+    <div class="field">
+      <span>Arrangement</span>
+      <button class="ghost shuffle" title="Another planet: other continents, and another place to stand" onclick={() => app.setBackdrop({ seed: nextSeed(B.seed) })}>Shuffle</button>
+    </div>
+    {#if planted.state === 'ready'}<p class="hint">The floor gives way to the planet's own ground. It has no clouds, rain or mist yet, and from high up its sky is not yet right.</p>{/if}
   {:else if kit.downloading}
     <p class="hint row">
       <span class="spinner"></span>Downloading {kit.downloadingMature ? 'the grown firs' : 'the plants'}: {progressText(kit.done, kit.total, kit.step)}

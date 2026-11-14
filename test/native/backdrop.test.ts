@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { backdropFromRaster, backdropFromTopic, backdropPatch, backdropStanding, nextSeed, readBackdrop, withoutBackdrop, BACKDROP_SEEDS } from '../../src/lib/native/backdrop'
+import { backdropFromRaster, backdropFromTopic, backdropPatch, backdropStanding, needsPlants, nextSeed, readBackdrop, withoutBackdrop, BACKDROP_SEEDS } from '../../src/lib/native/backdrop'
 import { defaultBackdrop, defaultRaster } from '../../src/lib/options'
 
-const meadow = { kind: 'meadow', seed: 5, size: 80, density: 1.5, relief: 0.5, air: 9, mature: true, wind: 40, windFrom: -30 } as const
+const meadow = { kind: 'meadow', seed: 5, size: 80, density: 1.5, relief: 0.5, air: 9, mature: true, wind: 40, windFrom: -30, radius: 35, sea: 0.3 } as const
 
 describe('the backdrop, a state of its own', () => {
   it('sends everything the panel sets, and reads it back from the topic', () => {
@@ -55,6 +55,15 @@ describe('the backdrop, a state of its own', () => {
   it('shuffles to the next arrangement, round again at the last the renderer takes', () => {
     expect(nextSeed(1)).toBe(2)
     expect(nextSeed(BACKDROP_SEEDS)).toBe(0)
+  })
+
+  it('takes a planet, which needs no plants, its radius and sea held to their ranges', () => {
+    expect(readBackdrop({ kind: 'planet', radius: 500, sea: 2 })).toEqual({ ...defaultBackdrop, kind: 'planet', radius: 100, sea: 0.9 })
+    expect(readBackdrop({ kind: 'planet', radius: 0 }).radius).toBe(2)
+    expect(needsPlants('planet')).toBe(false)
+    expect(needsPlants('none')).toBe(false)
+    expect(needsPlants('meadow')).toBe(true)
+    expect(needsPlants('forest')).toBe(true)
   })
 })
 

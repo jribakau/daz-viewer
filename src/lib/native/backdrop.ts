@@ -14,7 +14,10 @@ export interface BackdropTopic extends BackdropOptions {
   plants?: number
 }
 
-export const BACKDROP_KINDS: readonly BackdropKind[] = ['none', 'meadow', 'forest']
+export const BACKDROP_KINDS: readonly BackdropKind[] = ['none', 'meadow', 'forest', 'planet']
+
+/** Whether a kind is planted from the downloaded plants: a planet is bare, and stands without them. */
+export const needsPlants = (kind: BackdropKind) => kind === 'meadow' || kind === 'forest'
 
 /** The sliders' ranges, which are the renderer's (fv_backdrop_state.cpp applyPatch). */
 export const BACKDROP_RANGES = {
@@ -23,6 +26,8 @@ export const BACKDROP_RANGES = {
   relief: [0, 2],
   air: [1, 20],
   wind: [0, 100],
+  radius: [2, 100],
+  sea: [0, 0.9],
 } as const satisfies Partial<Record<keyof BackdropOptions, readonly [number, number]>>
 
 /** The seeds the renderer takes: Shuffle wraps round at the end. */
@@ -33,7 +38,7 @@ export const nextSeed = (seed: number) => (seed + 1) % (BACKDROP_SEEDS + 1)
 
 /** Everything the panel sets, as one patch. */
 export function backdropPatch(B: BackdropOptions): BackdropOptions {
-  return { kind: B.kind, seed: B.seed, size: B.size, density: B.density, relief: B.relief, air: B.air, mature: B.mature, wind: B.wind, windFrom: B.windFrom }
+  return { kind: B.kind, seed: B.seed, size: B.size, density: B.density, relief: B.relief, air: B.air, mature: B.mature, wind: B.wind, windFrom: B.windFrom, radius: B.radius, sea: B.sea }
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
@@ -55,6 +60,8 @@ function read(v: Record<string, unknown>): Partial<BackdropOptions> {
     mature: typeof v.mature === 'boolean' ? v.mature : undefined,
     wind: num(v.wind, ...R.wind),
     windFrom: wrapped(v.windFrom),
+    radius: num(v.radius, ...R.radius),
+    sea: num(v.sea, ...R.sea),
   }
   return Object.fromEntries(Object.entries(out).filter(([, x]) => x !== undefined))
 }
@@ -89,6 +96,9 @@ const RASTER_KEYS: Record<keyof BackdropOptions, string> = {
   mature: 'backdropMature',
   wind: 'backdropWind',
   windFrom: 'backdropWindFrom',
+  // (a planet came after the backdrop was its own: these were never saved there)
+  radius: 'backdropRadius',
+  sea: 'backdropSea',
 }
 
 /**

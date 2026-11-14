@@ -232,6 +232,7 @@
         app.setLighting({ skyVisibility: km === SKY_OWN_VISIBILITY ? 0 : km })
       }}
     />
+    {#if land === 'planet'}<p class="hint">A planet has no clouds yet: these show again over land, or with no backdrop.</p>{/if}
     <!-- three tiers over one another, as cloud cover is reported: each its own cover -->
     <Slider
       label="Low clouds"
@@ -522,6 +523,7 @@
 </Section>
 
 <Section title="Haze" id="light.haze">
+  {#if land === 'planet'}<p class="hint">A planet has no haze of this kind yet: it shows again over land, or with no backdrop.</p>{/if}
   <Switch
     label="Haze in the air"
     title="A thin haze lit by every light in the scene, whatever the environment: beams from spotlights, halos round lamps and signs, a far wall veiled. It is between the eye and what it sees: what a mirror or a window shows isn't hazed again, and light on its way to a surface isn't dimmed by it. A preset leaves it as it is"
@@ -575,6 +577,7 @@
 </Section>
 
 <Section title="Rain" id="light.rain">
+  {#if land === 'planet'}<p class="hint">It doesn't rain on a planet yet: it does again over land, or with no backdrop.</p>{/if}
   <Switch
     label="Rain in the air"
     title="Drops falling round the camera, as many and as big as the rate gives and as fast as their size, each drawn as the streak its fall makes while the shutter is open (Camera › Exposure: a fast shutter freezes them into beads, a slow one draws long streaks). They show the world round them and glow with the sun behind them, and none falls under a roof or a tree. What they reach gets wet: darker and glossier, flat ground and roofs puddled, the harder it rains; under a roof stays dry. A preset leaves it as it is"
