@@ -16,6 +16,7 @@
   import SelectField from './ui/SelectField.svelte'
   import Icon from './ui/Icon.svelte'
   import { frameBatch } from '../lib/frameBatch'
+  import { LINK_MODES, linkable, toggled, type LinkMode } from '../lib/native/lightLink'
 
   interface Props {
     prop: PropInfo
@@ -60,6 +61,8 @@
     { value: 'spot', label: 'Spot' },
     { value: 'directional', label: 'Directional' },
   ]
+  // what it lights and what casts its shadows: everything, or the props ticked (light and shadow linking)
+  const linkProps = $derived(linkable(native.props, prop.id))
   const deg = (r: number) => (r * 180) / Math.PI
   const rad = (d: number) => (d * Math.PI) / 180
 
@@ -190,6 +193,40 @@
     {/if}
     <p class="hint">Move a light with the gizmo, like any prop.</p>
   </Section>
+  <Section title="Lights and shadows" id="scene.lightLink">
+    <SelectField
+      label="Lights"
+      title="What this light falls on: everything, only what you tick, or all but what you tick. A rim light for one figure alone. The floor and the backdrop take it unless it is Only"
+      value={light.litMode ?? 'all'}
+      options={LINK_MODES}
+      onchange={(v) => setLight({ litMode: v as LinkMode })}
+    />
+    {#if (light.litMode ?? 'all') !== 'all'}
+      <div class="links" role="group" aria-label="What this light falls on">
+        {#each linkProps as p (p.id)}
+          <label class="link"><input type="checkbox" checked={light.litProps?.includes(p.id) ?? false} onchange={() => setLight({ litProps: toggled(light.litProps, p.id) })} /><Icon name={kindIcon(p)} size={13} /><span>{p.name}</span></label>
+        {:else}
+          <p class="hint">Nothing in the scene to list yet.</p>
+        {/each}
+      </div>
+    {/if}
+    <SelectField
+      label="Shadows from"
+      title="What casts this light's shadows: everything, only what you tick, or all but what you tick. A fill light that a prop in its way does not block. Three lights at once can have shadows of their own"
+      value={light.shadowMode ?? 'all'}
+      options={LINK_MODES}
+      onchange={(v) => setLight({ shadowMode: v as LinkMode })}
+    />
+    {#if (light.shadowMode ?? 'all') !== 'all'}
+      <div class="links" role="group" aria-label="What casts this light's shadows">
+        {#each linkProps as p (p.id)}
+          <label class="link"><input type="checkbox" checked={light.shadowProps?.includes(p.id) ?? false} onchange={() => setLight({ shadowProps: toggled(light.shadowProps, p.id) })} /><Icon name={kindIcon(p)} size={13} /><span>{p.name}</span></label>
+        {:else}
+          <p class="hint">Nothing in the scene to list yet.</p>
+        {/each}
+      </div>
+    {/if}
+  </Section>
 {/if}
 
 {#if prop.stats && hasSurfaces(prop.kind)}
@@ -275,6 +312,34 @@
   .title b {
     font-weight: 600;
     font-size: 13.5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .links {
+    display: grid;
+    gap: 2px;
+    margin: 2px 0 8px;
+    max-height: 168px;
+    overflow-y: auto;
+  }
+
+  .link {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 4px;
+    border-radius: 4px;
+    cursor: pointer;
+    min-width: 0;
+  }
+
+  .link:hover {
+    background: var(--panel-2);
+  }
+
+  .link span {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

@@ -191,6 +191,27 @@ describe('openScene', () => {
     expect(parenting).toBeGreaterThan(fake.sent.indexOf(adds[0]))
   })
 
+  it("gives a lamp its link lists in the scene's ids, once every prop is in", async () => {
+    const chair = { id: 'p:3', kind: 'group', name: 'Chair', parent: null, visible: true, transform } as unknown as SceneProp
+    const light = { type: 'point', color: '#ffffff', intensity: 20, radius: 0.05, inner: 0, outer: 0.78, litMode: 'only', litProps: ['p:3', 'p:9'], shadowMode: 'except', shadowProps: ['p:3'] }
+    const lamp = { id: 'p:7', kind: 'light', name: 'Rim', parent: null, visible: true, transform, light } as unknown as SceneProp
+    await applyNativeScene({ version: 3, props: [lamp, chair] } as unknown as SceneFile)
+    // made with its modes and without the file's ids, which are no prop's here yet
+    const made = fake.sent.find((c) => c.name === 'prop.add' && c.args.kind === 'light')!
+    const placed = (made.args.place as { light: Record<string, unknown> }).light
+    expect(placed).toMatchObject({ litMode: 'only', shadowMode: 'except' })
+    expect(placed).not.toHaveProperty('litProps')
+    expect(placed).not.toHaveProperty('shadowProps')
+    // then the lists, a prop that is not in the file left out
+    const linked = fake.sent.find((c) => c.name === 'prop.set' && 'light' in c.args)!
+    expect(linked.args).toEqual({ prop: 'n:Rim', light: { litProps: ['n:Chair'], shadowProps: ['n:Chair'] } })
+    expect(fake.sent.indexOf(linked)).toBeGreaterThan(fake.sent.findLastIndex((c) => c.name === 'prop.add'))
+    // a lamp that lists nothing is sent nothing more
+    fake.sent.length = 0
+    await applyNativeScene({ version: 3, props: [{ ...lamp, light: { ...light, litMode: 'all', litProps: [], shadowProps: [] } }] } as unknown as SceneFile)
+    expect(fake.sent.some((c) => c.name === 'prop.set' && 'light' in c.args)).toBe(false)
+  })
+
   it('records a prop hidden from the camera alone, and places it so again', async () => {
     fake.native.cmd.mockResolvedValueOnce({ source: { rel: 'Props/Softbox.duf' }, worn: [], morphs: {}, pose: [], materials: {} })
     const recorded = await recordProp({ id: 'p:4', kind: 'prop', name: 'Softbox', parent: null, visible: true, offCamera: true, transform } as never)

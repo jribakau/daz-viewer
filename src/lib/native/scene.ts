@@ -10,6 +10,7 @@ import { foldLook, readGrade, readLook } from '../imageLooks'
 import { native } from '../state/native.svelte'
 import { SCENE_VERSION, sceneSubdivision, type SceneContact, type SceneRain, type SceneFigure, type ScenePhysics, type SceneSecondary, type SceneSoft, type SceneAnimation, type SceneFile, type SceneMaterial, type SceneProp } from '../scene/sceneFile'
 import { isDaz, type CameraLens, type PropInfo, type Vec3 } from './props'
+import { remappedLinkLists, withoutLinkLists } from './lightLink'
 
 interface HostState {
   nodes?: SceneProp['nodes']
@@ -347,7 +348,7 @@ async function openScene(scene: SceneFile, times?: OpenTimes): Promise<string[]>
   // one, which may not be here yet: it comes with its parent, below
   const add = async (p: SceneProp) => {
     try {
-      const place = { name: p.name, visible: p.visible, ...(p.offCamera ? { offCamera: true } : {}), ...(p.camera ? { camera: p.camera } : {}), ...(p.light ? { light: p.light } : {}), ...(p.parent ? {} : standing(p)) }
+      const place = { name: p.name, visible: p.visible, ...(p.offCamera ? { offCamera: true } : {}), ...(p.camera ? { camera: p.camera } : {}), ...(p.light ? { light: withoutLinkLists(p.light) } : {}), ...(p.parent ? {} : standing(p)) }
       let answer: { job?: unknown; prop?: string }
       if (loads(p)) {
         const s = p.source!
@@ -390,6 +391,12 @@ async function openScene(scene: SceneFile, times?: OpenTimes): Promise<string[]>
     } catch (e) {
       problems.push(`${p.name}: ${(e as Error).message ?? e}`)
     }
+  }
+  // what a lamp lights and what shadows it: the file lists its own ids, the scene's once all are in
+  for (const p of scene.props) {
+    const id = ids.get(p.id)
+    const lists = id && p.light ? remappedLinkLists(p.light, ids) : null
+    if (lists) await native.cmd('prop.set', { prop: id, light: lists }, OWN).catch((e) => problems.push(`${p.name}: ${(e as Error).message ?? e}`))
   }
   // the loads arrive in any order: the file's order goes in one command, one composition. A renderer
   // from before scene.order takes each prop's place in turn.
