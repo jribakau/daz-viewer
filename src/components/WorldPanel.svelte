@@ -19,7 +19,7 @@
     { id: 'none', label: 'None', title: 'Nothing beyond the scene but the environment' },
     { id: 'meadow', label: 'Meadow', title: "Grass and flowers round the scene, bushes and firs beyond, and rolling ground out to wooded hills at the horizon. Its own ground takes the floor's place" },
     { id: 'forest', label: 'Forest', title: "A glade in a fir wood that runs to the horizon: ferns, bushes, mossy rocks, stumps and dead wood on a floor of needles. Its own ground takes the floor's place" },
-    { id: 'planet', label: 'Planet', title: "A small world under the scene, with land, sea and climate, bare for now: stand on it, or fly up until it is seen whole. Its own ground takes the floor's place" },
+    { id: 'planet', label: 'Planet', title: "A small world under the scene, with land, sea, rivers, lakes and climate, bare of plants for now: stand on it, or fly up until it is seen whole. Its own ground takes the floor's place" },
   ]
   // land is planted with the downloaded plants; a planet is bare
   const land = $derived(needsPlants(B.kind))
@@ -90,7 +90,7 @@
     />
     <Slider
       label="Hills"
-      title="How high the land stands: hills, and mountains in ranges inland. 0 is flat. Where the figures stand it is always level"
+      title="How high the land stands: hills, and mountains in ranges inland. 0 is flat, with no rivers or lakes. Where the figures stand it is always level"
       value={B.relief}
       min={RANGE.relief[0]}
       max={RANGE.relief[1]}
