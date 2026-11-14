@@ -20,6 +20,8 @@ export const BACKDROP_KINDS: readonly BackdropKind[] = ['none', 'meadow', 'fores
 
 /** Whether a kind is planted from the downloaded plants: a planet is bare, and stands without them. */
 export const needsPlants = (kind: BackdropKind) => kind === 'meadow' || kind === 'forest'
+/** Whether a kind is planted with the downloaded plants when they are there: the land, which needs them, and a planet, which stands bare without. */
+export const usesPlants = (kind: BackdropKind) => needsPlants(kind) || kind === 'planet'
 
 /** The sliders' ranges, which are the renderer's (fv_backdrop_state.cpp applyPatch). */
 export const BACKDROP_RANGES = {

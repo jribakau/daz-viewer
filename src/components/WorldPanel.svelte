@@ -2,11 +2,11 @@
   // The World tab: the land round the scene, out to the horizon, or a small planet under it (the
   // renderer's backdrop). What it is and how its ground lies, what is planted on it, and the air and
   // the wind over it. The floor under the figures, which its own ground takes the place of, is the
-  // Light tab's. A planet is bare, so it needs none of the plants and has none of their settings.
+  // Light tab's. A planet stands without the plants, bare, and is planted by its climate with them.
   import { app } from '../lib/state/app.svelte'
   import { native } from '../lib/state/native.svelte'
   import { cancelKit, checkKit, downloadKit, kit, progressText } from '../lib/native/backdropKit.svelte'
-  import { BACKDROP_RANGES as RANGE, MAX_BODIES, needsPlants, nextSeed } from '../lib/native/backdrop'
+  import { BACKDROP_RANGES as RANGE, MAX_BODIES, needsPlants, nextSeed, usesPlants } from '../lib/native/backdrop'
   import { defaultBackdrop as D, defaultBody, type BackdropBody, type BackdropKind, type BodyKind } from '../lib/options'
   import ColorPicker from './ColorPicker.svelte'
   import Slider from './Slider.svelte'
@@ -19,13 +19,14 @@
     { id: 'none', label: 'None', title: 'Nothing beyond the scene but the environment' },
     { id: 'meadow', label: 'Meadow', title: "Grass and flowers round the scene, bushes and firs beyond, and rolling ground out to wooded hills at the horizon. Its own ground takes the floor's place" },
     { id: 'forest', label: 'Forest', title: "A glade in a fir wood that runs to the horizon: ferns, bushes, mossy rocks, stumps and dead wood on a floor of needles. Its own ground takes the floor's place" },
-    { id: 'planet', label: 'Planet', title: "A small world under the scene, with land, sea, rivers, lakes and climate, bare of plants for now: stand on it, or fly up until it is seen whole. Its own ground takes the floor's place" },
+    { id: 'planet', label: 'Planet', title: "A small world under the scene, with land, sea, rivers, lakes and climate, planted by that climate once the plants are downloaded: stand on it, or fly up until it is seen whole. Its own ground takes the floor's place" },
   ]
-  // land is planted with the downloaded plants; a planet is bare
+  // land is planted with the downloaded plants, and needs them; a planet stands without, bare
   const land = $derived(needsPlants(B.kind))
+  const planet = $derived(B.kind === 'planet')
   // whether the plants are there is the app's to know: asked when a backdrop of them is first wanted
   $effect(() => {
-    if (land) void checkKit()
+    if (usesPlants(B.kind)) void checkKit()
   })
   const planted = $derived(native.backdrop)
 
@@ -47,6 +48,9 @@
   const needsKit = $derived(land && kit.checked && (!kit.ready || planted.state === 'missing'))
   // the plants are there to plant with: the rest of the tab is about them
   const plantable = $derived(land && !kit.downloading && !needsKit)
+  // a planet's: offered, since it stands without them
+  const planetNeedsKit = $derived(planet && kit.checked && !kit.ready)
+  const planetPlanted = $derived(planet && kit.ready && !kit.downloading)
   // Mature woods' grown firs: fir_tree_01's 14 m variant and its maps (backdrop_kit.rs), fetched the
   // first time they are asked for; the setting changes once they are there
   const MATURE_MB = 160
@@ -208,6 +212,40 @@
       <button class="ghost" title="Another moon, to make your own" onclick={addBody}>Add a body</button>
     {:else}
       <p class="hint">A sky holds {MAX_BODIES} bodies.</p>
+    {/if}
+  </Section>
+{/if}
+
+{#if planet}
+  <Section title="Plants" id="world.plants">
+    {#if kit.downloading}
+      <p class="hint row">
+        <span class="spinner"></span>Downloading the plants: {progressText(kit.done, kit.total, kit.step)}
+        <button class="link" onclick={cancelKit}>Cancel</button>
+      </p>
+    {:else if planetNeedsKit}
+      {#if kit.stale}
+        <p class="hint">The planet is bare: the plants need bringing up to date for this version of the app. What is already downloaded is kept, so it is mostly a matter of seconds.</p>
+      {:else}
+        <p class="hint">The planet is bare. Its plants are not part of the app: they are Poly Haven's (free, CC0), about 160 MB to download once. With them its climate plants it: fir woods where it is wet, grass and groves, dry steppe, rocks in the cold and the desert.</p>
+      {/if}
+      {#if kit.error}<p class="hint">The download stopped: {kit.error}. What it fetched is kept.</p>{/if}
+      <button class="ghost" onclick={() => downloadKit()} title="Fetch the grass, flowers, ferns, bushes, firs, rocks and ground from polyhaven.com into the app's assets folder">{kit.stale ? 'Update the plants' : 'Download the plants'}</button>
+    {:else if planetPlanted}
+      <Slider
+        label="Size"
+        title="How far across the thick grass and the flowers or ferns are, round the figures and round wherever the camera stands; beyond it, thinner grass carries on for a hundred metres or so. Trees, bushes and rocks stand wherever the camera goes"
+        value={B.size}
+        min={RANGE.size[0]}
+        max={RANGE.size[1]}
+        step={5}
+        digits={0}
+        unit=" m"
+        reset={D.size}
+        onchange={(v) => app.setBackdrop({ size: v })}
+      />
+      <Slider label="Density" title="How thickly it is planted: 1 as designed" value={B.density} min={RANGE.density[0]} max={RANGE.density[1]} step={0.05} unit="×" reset={D.density} onchange={(v) => app.setBackdrop({ density: v })} />
+      {#if planted.state === 'ready' && planted.plants > 0}<p class="hint">{planted.plants.toLocaleString('en-US')} plants round the camera, by the climate there. From far off a wood is the colour of its ground. Nothing sways in the wind yet.</p>{/if}
     {/if}
   </Section>
 {/if}

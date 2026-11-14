@@ -6,6 +6,7 @@ import {
   backdropPatch,
   backdropStanding,
   needsPlants,
+  usesPlants,
   nextSeed,
   readBackdrop,
   withoutBackdrop,
@@ -88,6 +89,10 @@ describe('the backdrop, a state of its own', () => {
     expect(needsPlants('none')).toBe(false)
     expect(needsPlants('meadow')).toBe(true)
     expect(needsPlants('forest')).toBe(true)
+    // a planet stands without the plants, and is planted with them when they are there
+    expect(usesPlants('planet')).toBe(true)
+    expect(usesPlants('meadow')).toBe(true)
+    expect(usesPlants('none')).toBe(false)
   })
 
   it("takes a planet's bodies: at most four, each held to its ranges, what is missing the default's", () => {
