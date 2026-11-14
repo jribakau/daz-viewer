@@ -7,6 +7,7 @@ import { app } from '../state/app.svelte'
 import { cloudsFromBefore, defaultLighting, defaultRaster, identityGrade } from '../options'
 import { backdropFromRaster, readBackdrop } from './backdrop'
 import { foldLook, readGrade, readLook } from '../imageLooks'
+import { neutralMix } from '../lightMix'
 import { native } from '../state/native.svelte'
 import { SCENE_VERSION, sceneSubdivision, type SceneContact, type SceneRain, type SceneFigure, type ScenePhysics, type SceneSecondary, type SceneSoft, type SceneAnimation, type SceneFile, type SceneMaterial, type SceneProp } from '../scene/sceneFile'
 import { isDaz, type CameraLens, type PropInfo, type Vec3 } from './props'
@@ -274,6 +275,9 @@ async function openScene(scene: SceneFile, times?: OpenTimes): Promise<string[]>
       cloudDrift: 0,
       cloudDriftFrom: defaultLighting.cloudDriftFrom,
       skyVisibility: 0,
+      // one from before the light mix, every group as it is lit
+      mix: neutralMix(),
+      mixKeep: false,
     }
     app.setLighting(cloudsFromBefore({ ...clear, ...rest, exposureFollowsSun: 'exposureFollowsSun' in rest && rest.exposureFollowsSun }))
     // the file's lighting is its own, not a change from the preset put on before it

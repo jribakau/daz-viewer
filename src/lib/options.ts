@@ -3,6 +3,7 @@
 // `view.set` and `camera.set` (native/lighting.ts, state/native.svelte.ts).
 import type { Rgb } from './color'
 import { defaultFrame, type FrameOptions } from './frame'
+import { neutralMix, type LightMix } from './lightMix'
 
 
 export type BackgroundMode = 'environment' | 'blurred' | 'color'
@@ -89,6 +90,14 @@ export interface LightingState {
   rainRate: number
   rainWind: number
   rainFalling: boolean
+  /**
+   * The light mix (protocol 79, lightMix.ts): each group of lights switched, made brighter or dimmer by
+   * stops and tinted as a whole. `mixKeep`: a still keeps each group's light apart, so a change shows on
+   * a finished still at once with nothing rendered again; off, it starts the still again. Like the haze,
+   * the scene's: a preset leaves it.
+   */
+  mix: LightMix
+  mixKeep: boolean
 }
 
 /** The low tier's kinds of cloud (the renderer's CLOUD_TYPE_* below CLOUD_LOW_TYPE_COUNT). */
@@ -148,19 +157,23 @@ export const defaultLighting: LightingState = {
   rainRate: 5,
   rainWind: 2,
   rainFalling: true,
+  mix: neutralMix(),
+  mixKeep: false,
 }
 
 /** The haze of a lighting state: the scene's air, which a set-up put on from the presets leaves as it is. */
 export const HAZE_KEYS = ['hazeEnabled', 'hazeVisibility', 'hazeGlow', 'hazeHeight', 'hazePatches'] as const
 /** The rain's, the scene's weather as the haze is: a preset leaves them. */
 export const RAIN_KEYS = ['rainEnabled', 'rainRate', 'rainWind', 'rainFalling'] as const
+/** The light mix's, the scene's as they are: a preset leaves them. */
+export const MIX_KEYS = ['mix', 'mixKeep'] as const
 
 /**
  * A lighting set-up as a preset keeps it: the Light tab's values, without the environment's name
  * (the renderer reports it), whether exposure follows the sky (the camera's, Camera › Exposure) or
- * the haze (the scene's air, HAZE_KEYS) or the rain (RAIN_KEYS).
+ * the haze (the scene's air, HAZE_KEYS), the rain (RAIN_KEYS) or the light mix (MIX_KEYS).
  */
-export type LightLook = Omit<LightingState, 'envName' | 'exposureFollowsSun' | (typeof HAZE_KEYS)[number] | (typeof RAIN_KEYS)[number]>
+export type LightLook = Omit<LightingState, 'envName' | 'exposureFollowsSun' | (typeof HAZE_KEYS)[number] | (typeof RAIN_KEYS)[number] | (typeof MIX_KEYS)[number]>
 
 /** The look of a lighting state. */
 export function lookOf(L: LightingState): LightLook {
@@ -176,6 +189,8 @@ export function lookOf(L: LightingState): LightLook {
     rainRate: _rate,
     rainWind: _wind,
     rainFalling: _falling,
+    mix: _mix,
+    mixKeep: _mixKeep,
     ...look
   } = L
   return look

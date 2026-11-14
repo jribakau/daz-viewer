@@ -4,6 +4,7 @@
 
 import { defaultCamera, defaultLighting, type CloudType, type EnvSource, type Grade, type ImageLook, type LightingState, type BackgroundMode, type RasterOptions, type ToneMap } from '../options'
 import { foldLook, gradeLook, readLook, sameGrade } from '../imageLooks'
+import { completeMix, type MixGroup, type MixLevel } from '../lightMix'
 import { latitudeNow, moonPlace, skyShare, skyTurn, sunExposure } from '../sunPath'
 import { cameraExposure, shutterFor, shutterLimit } from '../camera'
 
@@ -36,6 +37,8 @@ export interface LightingTopic {
   clouds?: { coverage: number; thickness: number; seed: number; type?: CloudType; mid?: number; high?: number; drift?: number; driftFrom?: number }
   /** Haze in the air (protocol 36; uneven, 38): absent from an older renderer's topic. */
   haze?: { enabled: boolean; visibility: number; glow: number; height?: number; patches?: number }
+  /** The light mix (protocol 79, lightMix.ts): absent from an older renderer's topic. */
+  mix?: { keep: boolean } & Partial<Record<MixGroup, MixLevel>>
   /** Rain falling in the air (protocol 73): absent from an older renderer's topic. */
   rain?: { rate: number; wind: number; windFrom: number; shutter: number; falling: boolean }
   ground: { mode: RasterOptions['ground']; height: 'auto' | number; color: string; roughness: number; darkness: number; fade: number; water: number; ripples: number; depth: number; waves: number }
@@ -222,6 +225,7 @@ export function lightingPatch(L: LightingState, R: RasterOptions, hdri: string |
       driftFrom: L.cloudDriftFrom,
     },
     haze: { enabled: L.hazeEnabled, visibility: L.hazeVisibility, glow: L.hazeGlow, height: L.hazeHeight, patches: L.hazePatches },
+    mix: { keep: L.mixKeep, ...completeMix(L.mix) },
     rain: rainPatch(L, R, aperture),
     ground: { mode: R.ground, water: R.groundWater, ripples: R.groundRipples, depth: R.groundDepth, waves: R.groundWaves },
     tonemap: {
@@ -317,7 +321,7 @@ export interface TopicValues {
 export function fromTopic(topic: unknown, now?: { lighting: LightingState; raster: RasterOptions; lens?: { fStop: number } }): TopicValues | null {
   const t = topic as Partial<LightingTopic> | null
   if (!t || typeof t !== 'object' || !t.env || !t.sun || !t.ground || !t.tonemap) return null
-  const { env, sun, moon, night, clouds, haze, rain, ground, tonemap } = t
+  const { env, sun, moon, night, clouds, haze, mix, rain, ground, tonemap } = t
   const sky = {
     envSource: env.source,
     background: env.background,
@@ -372,6 +376,7 @@ export function fromTopic(topic: unknown, now?: { lighting: LightingState; raste
       ...(haze
         ? { hazeEnabled: haze.enabled, hazeVisibility: haze.visibility, hazeGlow: haze.glow, hazeHeight: haze.height ?? 0, hazePatches: haze.patches ?? 0 }
         : {}),
+      ...(mix ? { mixKeep: mix.keep, mix: completeMix(mix) } : {}),
       // the rain's rate while off is the app's: the renderer has none
       ...(rain
         ? {

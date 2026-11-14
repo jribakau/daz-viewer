@@ -40,7 +40,7 @@ vi.mock('../src/lib/actions', () => ({
 }))
 
 import { LIGHTING_PRESETS, PRESET_GROUPS, activePreset, applyLightingPreset, deleteLightingPreset, lookMatches, presetName, saveLightingPreset } from '../src/lib/lightingPresets'
-import { HAZE_KEYS, RAIN_KEYS, defaultLighting, type LightingState, type SavedLightPreset } from '../src/lib/options'
+import { HAZE_KEYS, MIX_KEYS, RAIN_KEYS, defaultLighting, type LightingState, type SavedLightPreset } from '../src/lib/options'
 import { followElevation } from '../src/lib/sunPath'
 import { sunWidth } from '../src/lib/native/lighting'
 
@@ -57,7 +57,7 @@ beforeEach(() => {
 describe('lighting presets', () => {
   it('set every panel value, so one never keeps a value from the last', () => {
     const keys = Object.keys(defaultLighting)
-      .filter((k) => k !== 'envName' && k !== 'exposureFollowsSun' && !(HAZE_KEYS as readonly string[]).includes(k) && !(RAIN_KEYS as readonly string[]).includes(k))
+      .filter((k) => k !== 'envName' && k !== 'exposureFollowsSun' && !(HAZE_KEYS as readonly string[]).includes(k) && !(RAIN_KEYS as readonly string[]).includes(k) && !(MIX_KEYS as readonly string[]).includes(k))
       .sort()
     for (const p of LIGHTING_PRESETS) expect(Object.keys(p.lighting).sort(), p.id).toEqual(keys)
   })

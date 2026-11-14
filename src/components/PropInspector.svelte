@@ -17,6 +17,7 @@
   import Icon from './ui/Icon.svelte'
   import { frameBatch } from '../lib/frameBatch'
   import { LINK_MODES, linkable, toggled, type LinkMode } from '../lib/native/lightLink'
+  import { lampGroupOptions } from '../lib/lightMix'
 
   interface Props {
     prop: PropInfo
@@ -191,6 +192,13 @@
     {#if light.type !== 'point' && aimOptions.length > 1}
       <SelectField label="Aim at" title="Turn it to look at the middle of a prop, once: it doesn't follow when either moves" value="" options={aimOptions} onchange={(v) => v && aimAt(prop.id, v)} />
     {/if}
+    <SelectField
+      label="Mix group"
+      title="Its group in the light mix (Light tab › Light mix), which makes each group brighter or dimmer as a whole: put the key, the fill and the rim in groups of their own to balance them on a finished still"
+      value={String(light.group ?? 0)}
+      options={lampGroupOptions}
+      onchange={(v) => setLight({ group: Number(v) })}
+    />
     <p class="hint">Move a light with the gizmo, like any prop.</p>
   </Section>
   <Section title="Lights and shadows" id="scene.lightLink">

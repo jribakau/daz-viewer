@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { neutralMix } from '../../src/lib/lightMix'
 
 // The renderer client and the app as openScene sees them: every command is recorded in order, and a
 // load answers with a job that ends with the new prop's id.
@@ -287,6 +288,8 @@ describe('openScene', () => {
   // a file from before clouds opens under a clear sky, one from before their kinds with cumulus, one
   // from before the tiers with none over the low clouds, one from before haze in clear air
   const clear = {
+    mix: neutralMix(),
+    mixKeep: false,
     hazeEnabled: false,
     hazeVisibility: 100,
     hazeGlow: 0.7,

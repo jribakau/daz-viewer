@@ -24,12 +24,17 @@
   import { LIGHTING_PRESETS, PRESET_GROUPS, activePreset, applyLightingPreset, deleteLightingPreset, presetName, saveLightingPreset } from '../lib/lightingPresets'
   import { CLOCK_RANGE, MOON_PHASES, SEASONS, TIME_STOPS, clock, moonPhaseName, moonPlace, parseClock, stopHour, sunPatch } from '../lib/sunPath'
   import { dayArc, dayStops, viewAzimuth } from '../lib/sunDial'
+  import { MIX_HINTS, MIX_LABELS, MIX_STOPS, NEUTRAL_LEVEL, mixNeutral, neutralMix, shownGroups, stopsText, withLevel, type MixGroup, type MixLevel } from '../lib/lightMix'
   import Section from './ui/Section.svelte'
   import SelectField from './ui/SelectField.svelte'
   import Switch from './ui/Switch.svelte'
   import Icon from './ui/Icon.svelte'
 
   const L = $derived(app.lighting)
+
+  // ---- the light mix: the fixed groups, and a lamp group once a light is in it
+  const mixGroups = $derived(shownGroups(L.mix, native.props.filter((p) => p.light).map((p) => p.light!.group ?? 0)))
+  const setLevel = (group: MixGroup, patch: Partial<MixLevel>) => app.setLighting({ mix: withLevel(L.mix, group, patch) })
 
   // ---- presets
   const active = $derived(activePreset(L, app.settings.hdri, app.settings.lightPresets))
@@ -520,6 +525,38 @@
     />
     <Slider label="Waves" title="A gentle swell, a few centimetres from trough to crest at most: 0 is still water" value={app.raster.groundWaves} reset={R.groundWaves} oninput={(v) => app.setRaster({ groundWaves: v })} />
     <Slider label="Ripples" title="A breeze on the water: 0 is still, a mirror" value={app.raster.groundRipples} reset={R.groundRipples} oninput={(v) => app.setRaster({ groundRipples: v })} />
+  {/if}
+</Section>
+
+<Section title="Light mix" id="light.mix">
+  <p class="hint">Each group of lights as a whole: off, brighter or dimmer by stops, or tinted. One stop doubles the light.</p>
+  {#each mixGroups as g (g)}
+    {@const level = L.mix[g]}
+    <Switch label={MIX_LABELS[g]} title={MIX_HINTS[g]} checked={level.on} onchange={(on) => setLevel(g, { on })} />
+    {#if level.on}
+      <Slider
+        label="Strength"
+        title="How many stops brighter or dimmer this group's light is than as it was lit: +1 is twice, -1 half"
+        value={level.stops}
+        min={-MIX_STOPS}
+        max={MIX_STOPS}
+        step={0.1}
+        unit=" stops"
+        format={stopsText}
+        reset={NEUTRAL_LEVEL.stops}
+        oninput={(v) => setLevel(g, { stops: v })}
+      />
+      <ColorPicker label="Tint" value={level.tint} reset={NEUTRAL_LEVEL.tint} swatches={LIGHT_SWATCHES} swatchesLabel="Colour temperature" oninput={(c) => setLevel(g, { tint: c })} />
+    {/if}
+  {/each}
+  <Switch
+    label="Re-mix finished stills"
+    title="A still keeps each group's light apart, so a change here shows on a finished still at once, with nothing rendered again. A still takes about a twentieth longer and more memory on the graphics card (64 bytes a pixel: about 530 MB at 4K), and what a change alters is noisier than a fresh render until the still has many samples. Off, a change starts the still again."
+    checked={L.mixKeep}
+    onchange={(on) => app.setLighting({ mixKeep: on })}
+  />
+  {#if !mixNeutral(L.mix)}
+    <button class="link" onclick={() => app.setLighting({ mix: neutralMix() })}>Reset the mix</button>
   {/if}
 </Section>
 
