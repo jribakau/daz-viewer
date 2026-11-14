@@ -227,6 +227,32 @@ async fn samples_dir() -> Option<String> {
     .flatten()
 }
 
+/// Absolute path of a vehicle the app ships (`resources/vehicles/<name>`: play mode's ship), from the
+/// bundled app's resources, else from the repo when running from it.
+#[tauri::command]
+async fn vehicle_path(app: AppHandle, name: String) -> Option<String> {
+    if name.is_empty() || name.contains(['/', '\\']) || name.contains("..") {
+        return None;
+    }
+    let bundled = app.path().resource_dir().ok();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut places: Vec<PathBuf> = bundled.into_iter().map(|d| d.join("resources")).collect();
+        if let Ok(cwd) = std::env::current_dir() {
+            places.push(cwd.join("resources"));
+            places.push(cwd.join("../resources"));
+        }
+        places
+            .into_iter()
+            .map(|d| d.join("vehicles").join(&name))
+            .find(|p| p.is_file())
+            .and_then(|p| dunce::canonicalize(p).ok())
+            .map(|p| p.to_string_lossy().into_owned())
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
 #[tauri::command]
 async fn mount_roots(app: AppHandle, paths: Vec<String>) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || app.state::<Roots>().mount_all(&paths.iter().map(PathBuf::from).collect::<Vec<_>>()))
@@ -593,6 +619,7 @@ pub fn run() {
             library_overrides,
             set_library_overrides,
             samples_dir,
+            vehicle_path,
             write_file,
             assets_dir,
             assets_packages,

@@ -612,9 +612,9 @@ class NativeClient {
   sendInput(event: Record<string, unknown>) {
     if (!this.base) return
     // only a drag (a move with a button down; a resting pointer's place goes as `hover`), the wheel,
-    // flying or a double-click (it turns the view) changes the image; a click selects, which must not
+    // flying, play mode or a double-click (it turns the view) changes the image; a click selects, which must not
     // throw a converged still away, and neither must a hover
-    if (event.t === 'move' || event.t === 'wheel' || event.t === 'fly' || event.t === 'dblclick') this.rtx.touch()
+    if (event.t === 'move' || event.t === 'wheel' || event.t === 'fly' || event.t === 'play' || event.t === 'dblclick') this.rtx.touch()
     this.input.push(event)
     if (this.inputScheduled) return
     this.inputScheduled = true

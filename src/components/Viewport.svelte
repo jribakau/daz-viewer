@@ -30,6 +30,8 @@
   import { wipe } from '../lib/native/wipe.svelte'
   import { readout } from '../lib/native/pixelReadout.svelte'
   import PixelReadoutCard from './PixelReadoutCard.svelte'
+  import PlayHud from './PlayHud.svelte'
+  import { play } from '../lib/play.svelte'
 
   let el = $state<HTMLDivElement | null>(null)
   let dragging = $state(false)
@@ -238,6 +240,8 @@
     discoverSamples().catch(() => {})
     // not passive: the wheel zooms the view, not the page
     el!.addEventListener('wheel', wheel, { passive: false })
+    // play mode locks the pointer to the view (lib/play.svelte.ts)
+    play.attach(el!)
     // ahead of the shortcuts (App.svelte's window keydown), which the fly keys would otherwise run
     window.addEventListener('keydown', flyKey, true)
     window.addEventListener('keyup', flyKey, true)
@@ -270,6 +274,8 @@
       session++
       clearTimeout(resizeTimer)
       el?.removeEventListener('wheel', wheel)
+      void play.stop()
+      play.attach(null)
       window.removeEventListener('keydown', flyKey, true)
       window.removeEventListener('keyup', flyKey, true)
       window.removeEventListener('blur', flyStop)
@@ -404,6 +410,11 @@
   // readout reads out (the renderer then selects nothing: view.set select)
   let pressedAt: { x: number; y: number } | null = null
   function down(e: PointerEvent) {
+    // play mode's: a click takes the pointer back when the lock was refused or lost
+    if (play.on) {
+      if (!play.locked) play.lock()
+      return
+    }
     el!.setPointerCapture(e.pointerId)
     syncMods(e)
     // not with Ctrl (a Ctrl+click) or Alt (an orbit), nor with a part of a set selected, which the
@@ -419,6 +430,7 @@
     hovering = false
   }
   function move(e: PointerEvent) {
+    if (play.on) return
     syncMods(e)
     if (placing) return placeAt(e)
     const held = heldBy(e)
@@ -430,6 +442,7 @@
     } else syncHover()
   }
   function up(e: PointerEvent) {
+    if (play.on) return
     if (placing) {
       placeAt(e, true)
       place.flush()
@@ -466,6 +479,7 @@
   }
   function wheel(e: WheelEvent) {
     e.preventDefault()
+    if (play.on) return play.wheel(e)
     // lines and pages to pixels, as a mouse notch is about 100
     const scale = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 600 : 1
     native.sendInput({ t: 'wheel', dy: e.deltaY * scale, ...at(e) })
@@ -474,7 +488,7 @@
 
 <div
   class="host"
-  style:cursor={cursor}
+  style:cursor={play.on ? 'none' : cursor}
   bind:this={el}
   role="application"
   aria-label="3D viewport"
@@ -493,7 +507,7 @@
     syncHover()
   }}
   oncontextmenu={(e) => e.preventDefault()}
-  ondblclick={(e) => native.sendInput({ t: 'dblclick', ...at(e) })}
+  ondblclick={(e) => !play.on && native.sendInput({ t: 'dblclick', ...at(e) })}
 >
   {#if native.base && gate}
     <div class="gate" class:fitted style:left="{gate.x}px" style:top="{gate.y}px" style:width="{gate.w}px" style:height="{gate.h}px">
@@ -530,7 +544,10 @@
   {#if native.base && readout.on}
     <PixelReadoutCard width={stage.x + stage.w} height={stage.y + stage.h} />
   {/if}
-  {#if native.base}
+  {#if native.base && play.on}
+    <PlayHud />
+  {/if}
+  {#if native.base && !play.on}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="overlay" onpointerdown={(e) => e.stopPropagation()} ondblclick={(e) => e.stopPropagation()}>
       <div class="bar">
@@ -596,6 +613,15 @@
           {/each}
           <GizmoOptions />
         {/if}
+        <span class="div"></span>
+        <button
+          class="icon"
+          onclick={() => void play.start()}
+          title="Play: walk about the scene in first person, get into the ship and fly it (P). Escape stops"
+          aria-label="Play"
+        >
+          <Icon name="gamepad" size={15} />
+        </button>
       </div>
       {#if shaderNote}
         <span class="phase shaders" class:blocking={shaderNote.blocking} role="status" title={shaderNote.title}>

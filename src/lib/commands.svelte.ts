@@ -32,6 +32,7 @@ import type { DisplayMode, ViewName } from './options'
 import type { IconName } from './ui/icons'
 import { formatBinding, matches, parseBinding, type Binding } from './ui/keys'
 import { wipe } from './native/wipe.svelte'
+import { play } from './play.svelte'
 
 export interface Command {
   id: string
@@ -157,6 +158,16 @@ export const COMMANDS: readonly Command[] = [
   { id: 'add.group', group: 'Add', label: 'Group', icon: 'group', keywords: 'add empty null folder carrier', enabled: hasRenderer, run: addGroup },
 
   // ---- View
+  {
+    id: 'view.play',
+    group: 'View',
+    label: 'Play: walk about in first person and fly the ship',
+    icon: 'gamepad',
+    keys: ['P'],
+    keywords: 'game first person walk fly ship spaceship pilot fps controller',
+    enabled: hasRenderer,
+    run: () => play.toggle(),
+  },
   { id: 'view.restartRenderer', group: 'View', label: 'Restart the renderer', icon: 'reset', keywords: 'hung stuck frozen', run: () => void native.restart() },
   { id: 'view.frame', group: 'View', label: 'Frame the selection, or everything', icon: 'frame', keys: ['F'], keywords: 'fit zoom focus selection scene', enabled: hasRenderer, run: () => native.cmd('camera.frame', selected() ? { selected: true } : {}).catch(() => {}) },
   { id: 'view.frameAll', group: 'View', label: 'Frame all', icon: 'frame', keys: ['Shift+F'], keywords: 'fit zoom scene', enabled: hasRenderer, run: () => native.cmd('camera.frame').catch(() => {}) },

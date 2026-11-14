@@ -1,0 +1,38 @@
+import { describe, expect, it } from 'vitest'
+import { PLAY_KEY, PLAY_KEYS, heightText, playHints, playKeys, speedText } from '../src/lib/playKeys'
+
+describe('play keys', () => {
+  it('sends the keys held as the renderer reads them (fv::play::Key)', () => {
+    expect(playKeys([])).toBe(0)
+    expect(playKeys(['KeyW'])).toBe(1)
+    expect(playKeys(['KeyW', 'ShiftLeft', 'KeyD'])).toBe(PLAY_KEY.forward | PLAY_KEY.fast | PLAY_KEY.right)
+    expect(PLAY_KEY.view).toBe(1 << 10)
+  })
+
+  it('reads either Ctrl or C as down, and the arrows as WASD', () => {
+    expect(playKeys(['ControlRight'])).toBe(PLAY_KEY.down)
+    expect(playKeys(['KeyC'])).toBe(PLAY_KEY.down)
+    expect(playKeys(['ArrowUp', 'ArrowLeft'])).toBe(PLAY_KEY.forward | PLAY_KEY.left)
+  })
+
+  it('leaves out keys play does not read', () => {
+    expect(playKeys(['KeyZ', 'Digit1', 'Tab'])).toBe(0)
+    expect(Object.values(PLAY_KEYS).every((bit) => bit > 0 && (bit & (bit - 1)) === 0)).toBe(true)
+  })
+
+  it('tells what to press for what one is doing', () => {
+    expect(playHints({ active: true, mode: 'walk', ships: 1 })).toContain('F get in, near a ship')
+    expect(playHints({ active: true, mode: 'walk', ships: 0 }).some((h) => h.startsWith('F '))).toBe(false)
+    expect(playHints({ active: true, mode: 'fly', view: 'chase' })).toContain('V cockpit')
+    expect(playHints({ active: true, mode: 'fly', view: 'cockpit' })).toContain('V chase camera')
+    expect(playHints({ active: true, mode: 'enter' })).toEqual([])
+  })
+
+  it('shows speed and height in the units that read', () => {
+    expect(speedText(42.4)).toBe('42 m/s')
+    expect(speedText(-12)).toBe('12 m/s')
+    expect(speedText(15300)).toBe('15.3 km/s')
+    expect(heightText(950)).toBe('950 m')
+    expect(heightText(42000)).toBe('42.0 km')
+  })
+})

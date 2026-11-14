@@ -815,6 +815,13 @@ first trial after a long still 260 ms (see the entry below).
     whole-set colors (most of the 613 left: Formal Wardrobe, Sunshade Bikini); a piece's outfit
     preset with more than `ITEM_REFS` (12) references loses the folders past it, so a few whole-set
     colors (Creekside) could sit on it.
+- **Play mode** (built 2026-11-15, awaiting a look: the viewport's gamepad button or P; renderer
+  `fv_play.*`, `fv_host_play.cpp`; the ship is `resources/vehicles/scrappy_fighter.glb`, made by
+  `scripts/blender/scrappy_ship.py`). Left: a ship that moves pays the residency's whole sync every
+  frame, as any moved prop does (the incremental sync under *Open: frame time*), which a planted
+  planet feels; the ship meets props through one ray along its flight (a wingtip can clip a wall) and
+  the walker through rays (a thin part can slip between them); on a planet the walker stands on the
+  sea; the engines' glow is on or off, not by the throttle; no sound, no gamepad.
 - **Bounded protocol reads for HDDs** — untested. `protocol::handle` runs on tokio's blocking pool
   (512 threads); fewer parallel reads would need a limit of our own.
 - **Verbatim paths sent to the frontend** — edge case. `dunce` keeps the `\\?\` prefix where
