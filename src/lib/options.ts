@@ -250,6 +250,8 @@ export interface BackdropOptions {
   radius: number
   /** The share of a planet's surface under the sea, 0 none. */
   sea: number
+  /** How a planet's sea runs, 0 still to 1: its swell and the ripples on it (protocol 80). */
+  waves: number
   /** The other bodies in a planet's sky, at most four (protocol 78). */
   bodies: BackdropBody[]
 }
@@ -286,6 +288,7 @@ export const defaultBackdrop: BackdropOptions = {
   windFrom: 90,
   radius: 20,
   sea: 0.55,
+  waves: 0.5,
   bodies: [{ ...defaultBody }],
 }
 

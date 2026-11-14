@@ -26,6 +26,7 @@ const meadow: BackdropOptions = {
   windFrom: -30,
   radius: 35,
   sea: 0.3,
+  waves: 0.8,
   bodies: [{ radius: 6, distance: 300, azimuth: 35, elevation: 22, color: '#b8b2a8', kind: 'rock' }],
 }
 
@@ -85,6 +86,10 @@ describe('the backdrop, a state of its own', () => {
   it('takes a planet, which needs no plants, its radius and sea held to their ranges', () => {
     expect(readBackdrop({ kind: 'planet', radius: 500, sea: 2 })).toEqual({ ...defaultBackdrop, kind: 'planet', radius: 100, sea: 0.9 })
     expect(readBackdrop({ kind: 'planet', radius: 0 }).radius).toBe(2)
+    // its sea's waves too, 0 a still sea
+    expect(readBackdrop({ kind: 'planet', waves: 3 }).waves).toBe(1)
+    expect(readBackdrop({ kind: 'planet', waves: 0 }).waves).toBe(0)
+    expect(readBackdrop({ kind: 'planet' }).waves).toBe(defaultBackdrop.waves)
     expect(needsPlants('planet')).toBe(false)
     expect(needsPlants('none')).toBe(false)
     expect(needsPlants('meadow')).toBe(true)

@@ -32,6 +32,7 @@ export const BACKDROP_RANGES = {
   wind: [0, 100],
   radius: [2, 100],
   sea: [0, 0.9],
+  waves: [0, 1],
 } as const satisfies Partial<Record<keyof BackdropOptions, readonly [number, number]>>
 
 /** A body's ranges, which are the renderer's too, and how many a planet's sky holds. */
@@ -58,6 +59,7 @@ export function backdropPatch(B: BackdropOptions): BackdropOptions {
     windFrom: B.windFrom,
     radius: B.radius,
     sea: B.sea,
+    waves: B.waves,
     bodies: B.bodies.map((b) => ({ ...b })),
   }
 }
@@ -98,6 +100,7 @@ function read(v: Record<string, unknown>): Partial<BackdropOptions> {
     windFrom: wrapped(v.windFrom),
     radius: num(v.radius, ...R.radius),
     sea: num(v.sea, ...R.sea),
+    waves: num(v.waves, ...R.waves),
     bodies: Array.isArray(v.bodies) ? v.bodies.slice(0, MAX_BODIES).map(readBody) : undefined,
   }
   return Object.fromEntries(Object.entries(out).filter(([, x]) => x !== undefined))
@@ -142,6 +145,7 @@ const RASTER_KEYS: Record<keyof BackdropOptions, string> = {
   // (a planet came after the backdrop was its own: these were never saved there)
   radius: 'backdropRadius',
   sea: 'backdropSea',
+  waves: 'backdropWaves',
   bodies: 'backdropBodies',
 }
 

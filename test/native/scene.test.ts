@@ -366,7 +366,7 @@ describe('openScene', () => {
   })
 
   it('opens a file from before backdrops with none, and one with a backdrop with it, wherever the file has it', async () => {
-    const none = { kind: 'none', seed: 1, size: 60, density: 1, relief: 1, air: 6, mature: false, wind: 0, windFrom: 90, radius: 20, sea: 0.55, bodies: [{ radius: 3.5, distance: 150, azimuth: -60, elevation: 30, color: '#9a958e', kind: 'rock' }] }
+    const none = { kind: 'none', seed: 1, size: 60, density: 1, relief: 1, air: 6, mature: false, wind: 0, windFrom: 90, radius: 20, sea: 0.55, waves: 0.5, bodies: [{ radius: 3.5, distance: 150, azimuth: -60, elevation: 30, color: '#9a958e', kind: 'rock' }] }
     await applyNativeScene({ version: 2, props: [], raster: { ground: 'floor' } } as unknown as SceneFile)
     expect(fake.app.setBackdrop).toHaveBeenLastCalledWith(none)
     // not even raster options: the scene on screen before it may have had one, which goes

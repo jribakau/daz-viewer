@@ -93,6 +93,16 @@
       onchange={(v) => app.setBackdrop({ sea: v })}
     />
     <Slider
+      label="Waves"
+      title="How the sea runs: its swell and the ripples on it, 0 a still sea. They shape the sun's glitter on it from above, and under it the bands of light on the sea floor and the shafts in the water"
+      value={B.waves}
+      min={RANGE.waves[0]}
+      max={RANGE.waves[1]}
+      step={0.05}
+      reset={D.waves}
+      onchange={(v) => app.setBackdrop({ waves: v })}
+    />
+    <Slider
       label="Hills"
       title="How high the land stands: hills, and mountains in ranges inland. 0 is flat, with no rivers or lakes. Where the figures stand it is always level"
       value={B.relief}
