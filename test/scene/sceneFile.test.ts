@@ -37,12 +37,28 @@ describe('the kinds of version 3', () => {
             '4': { visible: false },
             '7': { transform: { t: [0, 1, 0], r: [0, 0, 0, 1], s: [1, 1, 1] } },
             '9': { transform: { t: [0, 1] } },
+            '11': { offCamera: true },
+            '12': { offCamera: false },
+            '13': { offCamera: 'yes' },
             wall: { visible: false },
           },
         },
       ]),
     )
-    expect(s.props[0].nodes).toEqual({ '4': { visible: false }, '7': { transform: { t: [0, 1, 0], r: [0, 0, 0, 1], s: [1, 1, 1] } } })
+    expect(s.props[0].nodes).toEqual({ '4': { visible: false }, '7': { transform: { t: [0, 1, 0], r: [0, 0, 0, 1], s: [1, 1, 1] } }, '11': { offCamera: true } })
+  })
+
+  it('keeps a prop hidden from the camera alone, and says nothing of one the camera sees', () => {
+    const source = { rel: 'Props/Softbox.duf', path: null, format: 'duf' }
+    const s = parseScene(
+      file([
+        { id: 'p:1', kind: 'prop', name: 'Softbox', source, figure: {}, offCamera: true },
+        { id: 'p:2', kind: 'prop', name: 'Chair', source, figure: {}, offCamera: false },
+        { id: 'p:3', kind: 'prop', name: 'Table', source, figure: {}, offCamera: 1 },
+      ]),
+    )
+    expect(s.props.map((p) => p.offCamera)).toEqual([true, undefined, undefined])
+    expect(s.props.every((p) => p.visible)).toBe(true)
   })
 
   it('reads a version 2 file, whose DAZ objects say "figure"', () => {

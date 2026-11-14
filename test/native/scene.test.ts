@@ -191,6 +191,20 @@ describe('openScene', () => {
     expect(parenting).toBeGreaterThan(fake.sent.indexOf(adds[0]))
   })
 
+  it('records a prop hidden from the camera alone, and places it so again', async () => {
+    fake.native.cmd.mockResolvedValueOnce({ source: { rel: 'Props/Softbox.duf' }, worn: [], morphs: {}, pose: [], materials: {} })
+    const recorded = await recordProp({ id: 'p:4', kind: 'prop', name: 'Softbox', parent: null, visible: true, offCamera: true, transform } as never)
+    expect(recorded.offCamera).toBe(true)
+    fake.native.cmd.mockResolvedValueOnce({ source: { rel: 'Props/Chair.duf' }, worn: [], morphs: {}, pose: [], materials: {} })
+    const seen = await recordProp({ id: 'p:5', kind: 'prop', name: 'Chair', parent: null, visible: true, transform } as never)
+    expect('offCamera' in seen).toBe(false)
+
+    fake.sent.length = 0
+    const softbox = { ...figure, id: 'p:3', kind: 'prop', name: 'Softbox', offCamera: true, source: { path: null, rel: 'Props/Softbox.duf', format: 'duf' } } as SceneProp
+    await applyNativeScene({ version: 3, props: [softbox] } as unknown as SceneFile)
+    expect(fake.sent.find((c) => c.name === 'prop.add')!.args).toMatchObject({ place: { offCamera: true, visible: true } })
+  })
+
   it('records the nodes the renderer says were hidden or moved, and sends them back with the restore', async () => {
     const nodes = { '4': { visible: false } }
     fake.native.cmd.mockResolvedValueOnce({ source: { rel: 'Environments/XI CAS.duf' }, worn: [], morphs: {}, pose: [], materials: {}, nodes })

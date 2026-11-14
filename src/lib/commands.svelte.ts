@@ -19,7 +19,10 @@ import {
   removeSelection,
   selectAll,
   setTransformMode,
+  hiddenFromCamera,
+  showAllToCamera,
   toggleSelectionHidden,
+  toggleSelectionOffCamera,
   toggleIsolate,
   ungroupSelected,
 } from './native/sceneActions'
@@ -111,6 +114,28 @@ export const COMMANDS: readonly Command[] = [
   { id: 'edit.deselect', group: 'Edit', label: 'Select nothing', keys: ['Escape'], keywords: 'deselect clear selection', run: () => native.cmd('select', { prop: null }, { touch: false }).catch(() => {}) },
   { id: 'edit.selectAll', group: 'Edit', label: 'Select every prop', keys: ['Ctrl+A'], keywords: 'all selection', enabled: hasScene, run: selectAll },
   { id: 'edit.hide', group: 'Edit', label: 'Hide or show the selection', icon: 'eye-off', keys: ['H'], keywords: 'visible visibility toggle', enabled: selected, run: () => toggleSelectionHidden() },
+  {
+    id: 'edit.hideFromCamera',
+    group: 'Edit',
+    label: 'Hide the selection from the camera only, or show it to it again',
+    icon: 'camera-off',
+    keys: ['Shift+H'],
+    keywords: 'cutaway wall see through look through invisible off camera light shadow softbox',
+    enabled: selected,
+    run: () => toggleSelectionOffCamera(),
+  },
+  {
+    id: 'edit.showAllToCamera',
+    group: 'Edit',
+    label: 'Show everything hidden from the camera',
+    icon: 'camera',
+    keywords: 'cutaway wall off camera restore all',
+    enabled: () => {
+      const hidden = hiddenFromCamera()
+      return hidden.props.length + hidden.nodes.length > 0
+    },
+    run: () => showAllToCamera(),
+  },
   { id: 'edit.group', group: 'Edit', label: 'Group the selection', icon: 'group', keys: ['Ctrl+G'], keywords: 'group carrier parent together', enabled: selected, run: groupSelected },
   { id: 'edit.ungroup', group: 'Edit', label: 'Ungroup', icon: 'group', keys: ['Ctrl+Shift+G'], keywords: 'ungroup break apart', enabled: () => native.prop(native.selectedProp)?.kind === 'group', run: ungroupSelected },
   { id: 'edit.move', group: 'Edit', label: 'Move the selected prop', icon: 'move', keys: ['W'], keywords: 'gizmo translate', enabled: gizmoActive, run: () => setTransformMode('move') },

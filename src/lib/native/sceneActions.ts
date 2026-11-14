@@ -7,7 +7,7 @@ import { app } from '../state/app.svelte'
 import { native } from '../state/native.svelte'
 import { isBody, isDaz, ridesOn, type LightType, type PropInfo } from './props'
 import { oneStep, type Command } from './oneStep'
-import { nudgedPart, partOf, type Part } from './part'
+import { nudgedPart, offCameraNodes, partOf, type Part } from './part'
 
 export type TransformMode = 'move' | 'rotate' | 'scale'
 
@@ -108,6 +108,44 @@ export async function toggleHidden(ids = native.selectedProps) {
   if (!ps.length) return
   const visible = !ps.every((p) => p.visible)
   await oneStep(send, `${visible ? 'Show' : 'Hide'} ${names(ids)}`, ps.map((p): Command => ['prop.set', { prop: p.id, visible }]), fail)
+}
+
+/**
+ * Shift+H on the selection: hidden from the camera alone, or shown to it again. The camera and a click
+ * look through it, while it still shades, bounces light and shows in mirrors: a wall between the camera
+ * and a room. A part of a set, or the props selected (all on camera: all off; mixed: all off). One step.
+ */
+export async function toggleSelectionOffCamera() {
+  const part = selectedPart()
+  if (part) {
+    await native.cmd('node.set', { prop: part.prop, node: part.node, offCamera: !part.offCamera }).then(() => {
+      if (!part.offCamera) app.notify(`${part.name} is hidden from the camera and still lights the scene. Shift+H, Ctrl+Z or its camera in the Nodes list shows it again.`, 'info')
+    }, fail)
+    return
+  }
+  const ps = native.selectedProps.map((id) => native.prop(id)).filter((p): p is PropInfo => !!p)
+  if (!ps.length) return
+  const offCamera = !ps.every((p) => p.offCamera)
+  const what = names(ps.map((p) => p.id))
+  await oneStep(send, offCamera ? `Hide ${what} from the camera` : `Show ${what} to the camera`, ps.map((p): Command => ['prop.set', { prop: p.id, offCamera }]), fail)
+}
+
+/** What the camera looks through: the props, and the nodes inside props, hidden from it alone. */
+export function hiddenFromCamera() {
+  const props = native.props.filter((p) => p.offCamera)
+  return { props, nodes: offCameraNodes(native.topics, new Set(native.props.map((p) => p.id))) }
+}
+
+/** Everything hidden from the camera alone is shown to it again: what can no longer be clicked. One step. */
+export async function showAllToCamera() {
+  const { props, nodes } = hiddenFromCamera()
+  if (!props.length && !nodes.length) return
+  await oneStep(
+    send,
+    'Show everything to the camera',
+    [...props.map((p): Command => ['prop.set', { prop: p.id, offCamera: false }]), ...nodes.map((n): Command => ['node.set', { prop: n.prop, node: n.node, offCamera: false }])],
+    fail,
+  )
 }
 
 /** What is selected rides on `parent` (null: on nothing), where it is in the world. One step. */

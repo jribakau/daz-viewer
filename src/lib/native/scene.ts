@@ -89,6 +89,7 @@ export async function recordProp(p: PropInfo): Promise<SceneProp> {
     parent: p.parent,
     ...(p.parent && p.bone ? { bone: p.bone } : {}),
     visible: p.visible,
+    ...(p.offCamera ? { offCamera: true } : {}),
     transform: {
       t: round3(p.transform.t, [0, 0, 0]),
       r: p.transform.r.map((n) => round(n, 7)) as [number, number, number, number],
@@ -346,7 +347,7 @@ async function openScene(scene: SceneFile, times?: OpenTimes): Promise<string[]>
   // one, which may not be here yet: it comes with its parent, below
   const add = async (p: SceneProp) => {
     try {
-      const place = { name: p.name, visible: p.visible, ...(p.camera ? { camera: p.camera } : {}), ...(p.light ? { light: p.light } : {}), ...(p.parent ? {} : standing(p)) }
+      const place = { name: p.name, visible: p.visible, ...(p.offCamera ? { offCamera: true } : {}), ...(p.camera ? { camera: p.camera } : {}), ...(p.light ? { light: p.light } : {}), ...(p.parent ? {} : standing(p)) }
       let answer: { job?: unknown; prop?: string }
       if (loads(p)) {
         const s = p.source!

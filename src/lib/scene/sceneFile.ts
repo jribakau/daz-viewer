@@ -148,6 +148,8 @@ export interface SceneProp {
   /** The posable bone of the parent figure it rides on (renderer protocol 14), its transform relative to the bone; absent for the figure itself. */
   bone?: string
   visible: boolean
+  /** Hidden from the camera alone (renderer protocol 74): it still shades, bounces light and shows in mirrors. Absent when the camera sees it. */
+  offCamera?: boolean
   /** translation (metres), rotation as a quaternion x y z w and as the panel's degrees, scale */
   transform: { t: Vec3; r: [number, number, number, number]; e?: Vec3; s: Vec3 }
   /** a figure's or model's file: a DAZ library path, or a path on disk */
@@ -162,6 +164,8 @@ export interface SceneProp {
 
 export interface SceneNodeEdit {
   visible?: boolean
+  /** hidden from the camera alone; absent when the camera sees it */
+  offCamera?: boolean
   /** in its parent's space: metres, a quaternion x y z w, scale */
   transform?: { t: Vec3; r: [number, number, number, number]; s: Vec3 }
 }
@@ -217,6 +221,7 @@ export function parseScene(text: string): SceneFile {
     p.name = typeof p.name === 'string' ? p.name : p.kind
     p.parent = typeof p.parent === 'string' ? p.parent : null
     p.visible = p.visible !== false
+    if (p.offCamera !== true) delete p.offCamera
     const t = isObj(p.transform) ? p.transform : ({} as Partial<SceneProp['transform']>)
     p.transform = {
       t: isVec3(t.t) ? t.t : [0, 0, 0],
@@ -322,6 +327,7 @@ export function parseScene(text: string): SceneFile {
         const t = isObj(n.transform) ? n.transform : null
         const edit: SceneNodeEdit = {
           ...(typeof n.visible === 'boolean' ? { visible: n.visible } : {}),
+          ...(n.offCamera === true ? { offCamera: true } : {}),
           ...(t && isVec3(t.t) && isVec3(t.s) && Array.isArray(t.r) && t.r.length === 4 && t.r.every((x) => typeof x === 'number') ? { transform: { t: t.t, r: t.r as [number, number, number, number], s: t.s } } : {}),
         }
         if (Object.keys(edit).length) nodes[id] = edit

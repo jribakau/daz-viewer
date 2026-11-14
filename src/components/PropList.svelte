@@ -73,6 +73,7 @@
       fromCommand('view.frameSelected', 'Frame'),
       fromCommand('view.isolate', native.solo.length ? 'Show everything' : 'Isolate'),
       fromCommand('edit.hide', native.selectedProps.every((id) => native.prop(id)?.visible) ? 'Hide' : 'Show'),
+      fromCommand('edit.hideFromCamera', native.selectedProps.every((id) => native.prop(id)?.offCamera) ? 'Show to the camera' : 'Hide from the camera only'),
       fromCommand('edit.drop', 'Drop to the ground'),
       'sep',
       fromCommand('edit.duplicate', 'Duplicate'),
@@ -222,6 +223,15 @@
           {#if p.kind === 'camera'}
             <button class="tool" class:on={viewCamera === p.id} onclick={() => lookThrough(p.id)} title={viewCamera === p.id ? 'Back to the free view' : 'Look through this camera'} aria-label={viewCamera === p.id ? 'Back to the free view' : 'Look through'} aria-pressed={viewCamera === p.id}
               ><Icon name="viewfinder" size={14} /></button
+            >
+          {/if}
+          {#if p.offCamera}
+            <button
+              class="tool"
+              class:off={true}
+              onclick={() => native.cmd('prop.set', { prop: p.id, offCamera: false }).catch(fail)}
+              title="Hidden from the camera only: it still lights and shades the scene. Click to show it to the camera again"
+              aria-label={`Show ${p.name} to the camera`}><Icon name="camera-off" size={14} /></button
             >
           {/if}
           <button class="tool" class:off={!p.visible} onclick={() => native.cmd('prop.set', { prop: p.id, visible: !p.visible }).catch(fail)} title={p.visible ? 'Hide' : 'Show'} aria-label={p.visible ? `Hide ${p.name}` : `Show ${p.name}`}

@@ -25,10 +25,13 @@
     depth: number
     /** hidden by node.set */
     hidden?: boolean
+    /** hidden from the camera alone by node.set: it still lights and shades the scene */
+    offCamera?: boolean
   }
   /** A selected node the Scene tab may change: where it is in its parent (metres, degrees), and whether it shows */
   interface NodeState {
     visible: boolean
+    offCamera?: boolean
     t: Vec3
     e: Vec3
     s: Vec3
@@ -73,6 +76,11 @@
     if (!prop) return
     native.cmd('node.set', { prop: prop.id, node: id, visible: hidden ? false : null }).catch(fail)
   }
+  // hidden from the camera alone: looked through, and still there for the light
+  function setOffCamera(id: number, offCamera: boolean) {
+    if (!prop) return
+    native.cmd('node.set', { prop: prop.id, node: id, offCamera }).catch(fail)
+  }
   // the selected node's fields send at most once a frame, as the prop's Transform does
   const picked = $derived(selected !== null ? selection?.state : undefined)
   const nodeName = $derived(selected !== null ? nodes?.[String(selected)]?.name : undefined)
@@ -114,6 +122,14 @@
               <span class="icon {r.node.kind}"><Icon name={icons[r.node.kind] ?? 'layers'} size={12} /></span><span class="label">{r.node.name}</span>
             </button>
             {#if canHide(r.id, r.node)}
+              <button
+                class="tool"
+                class:off={r.node.offCamera}
+                onclick={() => setOffCamera(r.id, !r.node.offCamera)}
+                title={r.node.offCamera ? 'Hidden from the camera only: it still lights and shades the scene. Click to show it to the camera again' : 'Hide from the camera only: it still lights and shades the scene'}
+                aria-label={r.node.offCamera ? `Show ${r.node.name} to the camera` : `Hide ${r.node.name} from the camera`}
+                ><Icon name={r.node.offCamera ? 'camera-off' : 'camera'} size={13} /></button
+              >
               <button class="tool" class:off={r.node.hidden} onclick={() => setHidden(r.id, !r.node.hidden)} title={r.node.hidden ? 'Show' : 'Hide'} aria-label={r.node.hidden ? `Show ${r.node.name}` : `Hide ${r.node.name}`}
                 ><Icon name={r.node.hidden ? 'eye-off' : 'eye'} size={13} /></button
               >
@@ -135,9 +151,15 @@
           >
           <button
             class="ghost"
+            onclick={() => setOffCamera(selected!, !picked.offCamera)}
+            title={picked.offCamera ? 'Show this part to the camera again (Shift+H)' : 'Hide this part from the camera only: it still lights and shades the scene (Shift+H)'}
+            ><Icon name={picked.offCamera ? 'camera' : 'camera-off'} size={13} />{picked.offCamera ? 'On camera' : 'Off camera'}</button
+          >
+          <button
+            class="ghost"
             disabled={!picked.edited}
-            onclick={() => native.cmd('node.set', { prop: prop.id, node: selected, transform: null, visible: null }).catch(fail)}
-            title="Back where its file has it, shown"><Icon name="reset" size={13} />Put back</button
+            onclick={() => native.cmd('node.set', { prop: prop.id, node: selected, transform: null, visible: null, offCamera: null }).catch(fail)}
+            title="Back where its file has it, shown, and to the camera too"><Icon name="reset" size={13} />Put back</button
           >
         {/snippet}
         <Vec3Input label="Position" title="Metres from what it hangs from in the prop" value={picked.t} step={0.01} digits={3} unit="m" onchange={(v) => move('t', v)} />
