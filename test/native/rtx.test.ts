@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DRIVER_CACHE_FULL, RtxQuality, stillDone, stillSampleRange, waitForStill, type RtxPhase, type RtxStatus } from '../../src/lib/native/rtx'
+import { advancedChanged, advancedDefaults, DRIVER_CACHE_FULL, RtxQuality, stillDone, stillSampleRange, waitForStill, type RtxPhase, type RtxStatus } from '../../src/lib/native/rtx'
 import { defaultSettings, type Settings } from '../../src/lib/ipc'
 
 function setup(opts: { statuses?: RtxStatus[]; settings?: Partial<Settings> } = {}) {
@@ -129,6 +129,55 @@ describe('RtxQuality parameters', () => {
     const exact = setup({ settings: { rtxStillQuality: 'exact' } })
     await exact.q.start()
     expect(exact.sets[0]).toMatchObject({ ptAdaptiveStop: false })
+  })
+
+  it("Still quality Custom sends its own noise threshold and minimum samples, kept within what the renderer takes", async () => {
+    const custom = setup({ settings: { rtxStillQuality: 'custom', rtxNoiseThreshold: 0.05, rtxMinSamples: 256 } })
+    await custom.q.start()
+    expect(custom.sets[0]).toMatchObject({ ptAdaptiveStop: true, ptAdaptiveThreshold: 0.05, ptAdaptiveMin: 256 })
+    // the two numbers are Custom's alone: a named quality keeps its own
+    const balanced = setup({ settings: { rtxStillQuality: 'balanced', rtxNoiseThreshold: 0.05, rtxMinSamples: 256 } })
+    await balanced.q.start()
+    expect(balanced.sets[0]).toMatchObject({ ptAdaptiveThreshold: 0.09, ptAdaptiveMin: 128 })
+    // a file edited by hand: the renderer refuses a batch with a value out of its range
+    const wild = setup({ settings: { rtxStillQuality: 'custom', rtxNoiseThreshold: 0, rtxMinSamples: Number.NaN } })
+    await wild.q.start()
+    expect(wild.sets[0]).toMatchObject({ ptAdaptiveThreshold: 0.01, ptAdaptiveMin: 128 })
+  })
+
+  it('sends no time limit and the Advanced settings as the renderer starts with them', async () => {
+    const { q, sets } = setup()
+    await q.start()
+    expect(sets[0]).toMatchObject({ ptTimeLimit: 0, ptClampStillScale: 1, ptRegularize: 1, ptLightTree: true, ptLightCandidates: 1, ptSampler: 1, ptSeed: 0 })
+    expect(advancedChanged(defaultSettings, defaultSettings)).toBe(false)
+  })
+
+  it('sends the time limit and the Advanced settings as set', async () => {
+    const settings: Partial<Settings> = { rtxTimeLimit: 30, rtxStillClamp: 0, rtxGlossyFilter: 'always', rtxLightTree: false, rtxLightCandidates: 4, rtxPattern: 'random', rtxSeed: 7 }
+    const { q, sets } = setup({ settings })
+    await q.start()
+    expect(sets[0]).toMatchObject({ ptTimeLimit: 30, ptClampStillScale: 0, ptRegularize: 2, ptLightTree: false, ptLightCandidates: 4, ptSampler: 0, ptSeed: 7 })
+    const never = setup({ settings: { rtxGlossyFilter: 'never' } })
+    await never.q.start()
+    expect(never.sets[0]).toMatchObject({ ptRegularize: 0 })
+    // the limit is a still's: with Refine when still off the view is DLSS's frames, which it must not stop
+    const moving = setup({ settings: { rtxTimeLimit: 30, rtxRefine: false } })
+    await moving.q.start()
+    expect(moving.sets[0]).toMatchObject({ ptTimeLimit: 0 })
+    // Reset puts the Advanced settings back and leaves the time limit, which is not one of them
+    const all = { ...defaultSettings, ...settings }
+    expect(advancedChanged(all, defaultSettings)).toBe(true)
+    const back = { ...all, ...advancedDefaults(defaultSettings) }
+    expect(advancedChanged(back, defaultSettings)).toBe(false)
+    expect(back.rtxTimeLimit).toBe(30)
+  })
+
+  it('a stored Advanced value the tab does not offer goes as the default', async () => {
+    const { q, sets } = setup({
+      settings: { rtxTimeLimit: -5, rtxStillClamp: Number.NaN, rtxGlossyFilter: 'sometimes' as never, rtxLightCandidates: 99, rtxPattern: 'halton' as never, rtxSeed: -3 },
+    })
+    await q.start()
+    expect(sets[0]).toMatchObject({ ptTimeLimit: 0, ptClampStillScale: 1, ptRegularize: 1, ptLightCandidates: 16, ptSampler: 1, ptSeed: 0 })
   })
 
   it("sends the eye's caustic, on unless the Render tab says otherwise", async () => {
@@ -376,5 +425,10 @@ describe('stillSampleRange', () => {
     expect(stillSampleRange({ rtxStillQuality: 'exact', rtxMaxFrames: 512 }).stops).toBe(false)
     expect(stillSampleRange({ rtxStillQuality: 'fast', rtxMaxFrames: 64 }).stops).toBe(false)
     expect(stillSampleRange({ rtxStillQuality: 'balanced', rtxMaxFrames: 64 }).stops).toBe(false)
+  })
+
+  it("maps from Custom's own minimum", () => {
+    expect(stillSampleRange({ rtxStillQuality: 'custom', rtxMinSamples: 32, rtxMaxFrames: 512 })).toEqual({ min: 32, cap: 512, stops: true })
+    expect(stillSampleRange({ rtxStillQuality: 'custom', rtxMinSamples: 512, rtxMaxFrames: 512 }).stops).toBe(false)
   })
 })

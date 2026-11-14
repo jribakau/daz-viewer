@@ -44,12 +44,70 @@ const STILL_THRESHOLD = { fast: 0.13, balanced: 0.09, exact: 0.09 } as const
  * spots came out 2.5% dark in its shadows, in patches. 64: within 1.5%; 128: within 1%. */
 const STILL_MIN_SAMPLES = { fast: 64, balanced: 128, exact: 128 } as const
 
+/** What Still quality Custom may be set to: the noise threshold's and the minimum samples' ranges. */
+export const NOISE_THRESHOLD_RANGE = { min: 0.01, max: 0.3 } as const
+export const MIN_SAMPLES_RANGE = { min: 8, max: 4096 } as const
+
+type StillStop = Pick<Settings, 'rtxStillQuality'> & Partial<Pick<Settings, 'rtxNoiseThreshold' | 'rtxMinSamples'>>
+
+const within = (v: unknown, range: { min: number; max: number }, otherwise: number) =>
+  typeof v === 'number' && Number.isFinite(v) ? Math.min(Math.max(v, range.min), range.max) : otherwise
+
+/** The noise a pixel of the still stops at (ptAdaptiveThreshold): the quality's, or Custom's own number. */
+export function stillThreshold(s: StillStop): number {
+  return s.rtxStillQuality === 'custom' ? within(s.rtxNoiseThreshold, NOISE_THRESHOLD_RANGE, STILL_THRESHOLD.balanced) : STILL_THRESHOLD[s.rtxStillQuality]
+}
+
+/** The samples a pixel of the still takes before it may stop (ptAdaptiveMin): the quality's, or Custom's own number. */
+export function stillMinSamples(s: StillStop): number {
+  return s.rtxStillQuality === 'custom' ? Math.round(within(s.rtxMinSamples, MIN_SAMPLES_RANGE, STILL_MIN_SAMPLES.balanced)) : STILL_MIN_SAMPLES[s.rtxStillQuality]
+}
+
 /** What the Display menu's Samples view can show at these settings: the still's minimum and cap, and whether the
  * adaptive stop can end a pixel before the cap at all (it is off at Exact, and a minimum at or past the cap leaves
  * every pixel at the cap). */
-export function stillSampleRange(s: Pick<Settings, 'rtxStillQuality' | 'rtxMaxFrames'>): { min: number; cap: number; stops: boolean } {
-  const min = STILL_MIN_SAMPLES[s.rtxStillQuality]
+export function stillSampleRange(s: StillStop & Pick<Settings, 'rtxMaxFrames'>): { min: number; cap: number; stops: boolean } {
+  const min = stillMinSamples(s)
   return { min, cap: s.rtxMaxFrames, stops: s.rtxStillQuality !== 'exact' && s.rtxMaxFrames > min }
+}
+
+/** The Render tab's Advanced settings: what its Reset puts back. */
+export const ADVANCED_KEYS = ['rtxStillClamp', 'rtxGlossyFilter', 'rtxLightTree', 'rtxLightCandidates', 'rtxPattern', 'rtxSeed'] as const satisfies readonly (keyof Settings)[]
+
+/** The Advanced settings of `defaults`, to set them back with. */
+export function advancedDefaults(defaults: Settings): Partial<Settings> {
+  return Object.fromEntries(ADVANCED_KEYS.map((k) => [k, defaults[k]]))
+}
+
+/** Whether any Advanced setting is not as it starts. */
+export function advancedChanged(s: Settings, defaults: Settings): boolean {
+  return ADVANCED_KEYS.some((k) => s[k] !== defaults[k])
+}
+
+/** The Render tab's Glossy filter as the renderer's ptRegularize. */
+const GLOSSY_FILTER = { never: 0, moving: 1, always: 2 } as const
+
+/** The Render tab's Pattern as the renderer's ptSampler. */
+const PATTERN = { random: 0, sobol: 1 } as const
+
+/**
+ * The Render tab's Advanced settings as renderer parameters: what the renderer does by itself when
+ * they are as they start. A stored value that is not one the tab offers goes as the default, so a
+ * hand-edited file cannot send the renderer something it refuses (it refuses the whole batch).
+ */
+function advanced(s: Settings): Record<string, unknown> {
+  return {
+    // a still ends after this many seconds of tracing (0: at its samples). Only a still: with Refine when still off
+    // the view is DLSS's frames, which the renderer would stop drawing at the limit as it does at the sample cap
+    ptTimeLimit: s.rtxRefine ? within(s.rtxTimeLimit, { min: 0, max: 86400 }, 0) : 0,
+    // the still's clamp on bounced light, times the level the host sets from the exposure (0: none)
+    ptClampStillScale: within(s.rtxStillClamp, { min: 0, max: 1024 }, 1),
+    ptRegularize: GLOSSY_FILTER[s.rtxGlossyFilter] ?? GLOSSY_FILTER.moving,
+    ptLightTree: s.rtxLightTree !== false,
+    ptLightCandidates: Math.round(within(s.rtxLightCandidates, { min: 1, max: 16 }, 1)),
+    ptSampler: PATTERN[s.rtxPattern] ?? PATTERN.sobol,
+    ptSeed: Math.round(within(s.rtxSeed, { min: 0, max: 1_000_000 }, 0)),
+  }
 }
 
 /** The fibre event a moving view's path through hair ends at (ptHairCutDlss): the renderer's 4, or 0, never. At the
@@ -86,9 +144,10 @@ function rendering(s: Settings): Record<string, unknown> {
     ptLightReuseDlss: false,
     ptLightReuse: false,
     ptAdaptiveStop: s.rtxStillQuality !== 'exact',
-    ptAdaptiveThreshold: STILL_THRESHOLD[s.rtxStillQuality],
-    ptAdaptiveMin: STILL_MIN_SAMPLES[s.rtxStillQuality],
+    ptAdaptiveThreshold: stillThreshold(s),
+    ptAdaptiveMin: stillMinSamples(s),
     ptMaxSamples: s.rtxMaxFrames,
+    ...advanced(s),
     dlssRrQuality: s.rtxDlssQuality,
     dlssPreset: s.rtxDlssPreset,
     // the viewport on an HDR display (Preferences): an older renderer without it drops it (set)

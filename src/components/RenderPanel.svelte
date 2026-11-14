@@ -10,6 +10,8 @@
   import SelectField from './ui/SelectField.svelte'
   import Switch from './ui/Switch.svelte'
   import { gpuMemoryBar } from '../lib/native/quality'
+  import { advancedChanged, advancedDefaults, NOISE_THRESHOLD_RANGE } from '../lib/native/rtx'
+  import Icon from './ui/Icon.svelte'
 
   const S = $derived(app.settings)
   const memory = $derived(gpuMemoryBar(native.topics))
@@ -66,7 +68,43 @@
     { value: 'balanced', label: 'Balanced' },
     { value: 'fast', label: 'Fast' },
     { value: 'exact', label: 'Exact' },
+    { value: 'custom', label: 'Custom' },
   ]
+  const TIME_LIMIT = [
+    { value: 0, label: 'None' },
+    { value: 10, label: '10 s' },
+    { value: 30, label: '30 s' },
+    { value: 60, label: '1 min' },
+    { value: 120, label: '2 min' },
+    { value: 300, label: '5 min' },
+    { value: 600, label: '10 min' },
+    { value: 1800, label: '30 min' },
+  ]
+  const MIN_SAMPLES = [16, 32, 64, 128, 256, 512, 1024].map((n) => ({ value: n, label: String(n) }))
+  // the still's clamp on bounced light, as a multiple of the level the exposure sets
+  const STILL_CLAMP = [
+    { value: 0.25, label: 'Tight (a quarter)' },
+    { value: 1, label: 'Normal' },
+    { value: 4, label: 'Loose (4 times)' },
+    { value: 16, label: 'Looser (16 times)' },
+    { value: 0, label: 'Off' },
+  ]
+  const GLOSSY_FILTER = [
+    { value: 'moving', label: 'Moving view' },
+    { value: 'always', label: 'Always' },
+    { value: 'never', label: 'Never' },
+  ]
+  const LIGHT_CANDIDATES = [
+    { value: 1, label: '1 (off)' },
+    { value: 2, label: '2' },
+    { value: 4, label: '4' },
+    { value: 8, label: '8' },
+  ]
+  const PATTERN = [
+    { value: 'sobol', label: 'Sobol' },
+    { value: 'random', label: 'Random' },
+  ]
+  const advancedEdited = $derived(advancedChanged(S, defaultSettings))
   const SKIN = [
     { value: 'measured', label: 'Measured' },
     { value: 'volume', label: 'Volume (Iray)' },
@@ -140,10 +178,37 @@
     <SelectField label="Refine samples" title="Samples per pixel accumulated while refining, one a frame" value={S.rtxMaxFrames} options={REFINE_FRAMES} onchange={(v) => rtxSet({ rtxMaxFrames: +v })} />
     <SelectField
       label="Still quality"
-      title="When a pixel of the still stops sampling. Balanced: after at least 128 samples, once its noise is small for its brightness; at 256 refine samples about 40% sooner than Exact on a lit portrait and 15% in a dim room lit by small lamps, with the skin's pores kept. Fast: after at least 64, sooner again (about 60% and 25%), but the denoiser then smooths away fine detail such as pores, and a dim room's shadows can come out a little patchy. Exact: every pixel takes every sample"
+      title="When a pixel of the still stops sampling. Balanced: after at least 128 samples, once its noise is small for its brightness; at 256 refine samples about 40% sooner than Exact on a lit portrait and 15% in a dim room lit by small lamps, with the skin's pores kept. Fast: after at least 64, sooner again (about 60% and 25%), but the denoiser then smooths away fine detail such as pores, and a dim room's shadows can come out a little patchy. Exact: every pixel takes every sample. Custom: by the noise threshold and the minimum samples you set below"
       value={S.rtxStillQuality}
       options={STILL_QUALITY}
-      onchange={(v) => rtxSet({ rtxStillQuality: v as 'fast' | 'balanced' | 'exact' })}
+      onchange={(v) => rtxSet({ rtxStillQuality: v as 'fast' | 'balanced' | 'exact' | 'custom' })}
+    />
+    {#if S.rtxStillQuality === 'custom'}
+      <Slider
+        label="Noise threshold"
+        title="The noise a pixel of the still may be left with: it stops sampling once its noise, for its brightness as displayed, is under this. Lower is cleaner and takes longer; Balanced is 0.09 and Fast 0.13. The denoiser smooths away what is left, and above about 0.1 fine detail such as pores can go with it"
+        value={S.rtxNoiseThreshold}
+        min={NOISE_THRESHOLD_RANGE.min}
+        max={NOISE_THRESHOLD_RANGE.max}
+        step={0.01}
+        digits={2}
+        reset={defaultSettings.rtxNoiseThreshold}
+        oninput={(v) => rtxSet({ rtxNoiseThreshold: v })}
+      />
+      <SelectField
+        label="Min samples"
+        title="Samples every pixel of the still takes before it may stop. A dark pixel lit by small lamps that its first samples miss looks finished and stops too dark, in patches: a bar lit by candles came out 2.5% dark in its shadows at 32, within 1.5% at 64 and within 1% at 128 (Balanced's). At or above Refine samples no pixel stops early"
+        value={S.rtxMinSamples}
+        options={MIN_SAMPLES}
+        onchange={(v) => rtxSet({ rtxMinSamples: +v })}
+      />
+    {/if}
+    <SelectField
+      label="Time limit"
+      title="The still ends after this long, with whatever samples it has by then, and is denoised as it is: a still that takes the same time on any scene, at whatever quality that buys. Refine samples and Still quality end it sooner when they are reached first. The time counted is the time spent tracing"
+      value={S.rtxTimeLimit}
+      options={TIME_LIMIT}
+      onchange={(v) => rtxSet({ rtxTimeLimit: +v })}
     />
     <Switch
       label="Denoise"
@@ -195,6 +260,63 @@
     onchange={(on) => rtxSet({ rtxSolidGlass: on })}
   />
   <SelectField label="Max resolution" title="Largest frame the renderer streams; larger frames cost GPU time and frame rate" value={S.rtxMaxPixels} options={MAX_PIXELS} onchange={(v) => rtxSet({ rtxMaxPixels: +v })} />
+</Section>
+
+<Section
+  title="Advanced"
+  id="render.advanced"
+  closed
+  tip="How the path tracer samples a still. Each starts where our measurements put it; they are here to try, and Reset puts them back. A change starts the still again."
+>
+  {#snippet actions()}
+    {#if advancedEdited}<button class="ghost" onclick={() => rtxSet(advancedDefaults(defaultSettings))} title="The Advanced settings as they start"><Icon name="reset" size={13} />Reset</button>{/if}
+  {/snippet}
+  {#if !S.rtxRefine}<p class="hint">Refine when still is off, so there is no still: only Glossy filter and Light tree show, in the moving view. The rest act on a still.</p>{/if}
+  <SelectField
+    label="Bounce clamp"
+    title="The still cuts any one bounce's light that is far brighter than white on screen, so a rare very bright path does not leave a speck (a firefly) that the samples take long to average away. The cut loses a little real light where such paths carry it: a caustic, the sun in a rough reflection. Looser keeps more of that light and more specks; Off keeps all of it. Tight is the moving view's level. Light that arrives directly, catchlights included, is never cut"
+    value={S.rtxStillClamp}
+    options={STILL_CLAMP}
+    onchange={(v) => rtxSet({ rtxStillClamp: +v })}
+  />
+  <SelectField
+    label="Glossy filter"
+    title="After a rough bounce, the surfaces a path meets next are drawn at least as rough as that bounce: fewer fireflies from sharp reflections of bright things seen by way of a matt surface, for a little blur in them. Moving view: only while the view moves, where each frame has one sample. Always: the still too, which blurred smooth objects reflected in glossy floors and the light through the eyes' corneas when we tried it. Never: not while the view moves either, for true reflections and more sparkle in motion"
+    value={S.rtxGlossyFilter}
+    options={GLOSSY_FILTER}
+    onchange={(v) => rtxSet({ rtxGlossyFilter: v as 'moving' | 'always' | 'never' })}
+  />
+  <Switch
+    label="Light tree"
+    title="Glowing surfaces are picked for a point's light by how near and how bright they are to it, so a room of many lamps and screens is lit mostly by the ones that reach each spot. Off: by brightness alone, wherever they are, which is noisier with many of them. No difference with one or two"
+    checked={S.rtxLightTree}
+    onchange={(on) => rtxSet({ rtxLightTree: on })}
+  />
+  <SelectField
+    label="Light candidates"
+    title="Light samples each point of the still draws, to trace the one it would gain most from. More can lower the noise where many lights compete, at more time a sample; on a street of neon at night we measured no gain. The first time it is above 1 the renderer builds a shader for about a minute, drawing as before meanwhile"
+    value={S.rtxLightCandidates}
+    options={LIGHT_CANDIDATES}
+    onchange={(v) => rtxSet({ rtxLightCandidates: +v })}
+  />
+  <SelectField
+    label="Pattern"
+    title="The still's sample points. Sobol spreads each pixel's samples evenly, so the still settles sooner; Random draws them independently, the plain noise to compare against. The moving view is always Random"
+    value={S.rtxPattern}
+    options={PATTERN}
+    onchange={(v) => rtxSet({ rtxPattern: v as 'sobol' | 'random' })}
+  />
+  <Slider
+    label="Seed"
+    title="Which noise the still has. Another number gives another pattern of the same quality: to see whether a speck is noise or the scene, or for two stills to average"
+    value={S.rtxSeed}
+    min={0}
+    max={100}
+    step={1}
+    digits={0}
+    reset={defaultSettings.rtxSeed}
+    oninput={(v) => rtxSet({ rtxSeed: v })}
+  />
 </Section>
 
 <Section title="Detail" id="render.detail">

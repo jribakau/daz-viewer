@@ -35,8 +35,26 @@ export interface Settings {
   rtxBounceCache: boolean
   /** RTX renderer: surfaces of clear glass a path passes before they count as bounces, a pane two (ptGlassBounces); 0 = each is a bounce. */
   rtxGlassBounces: number
-  /** RTX renderer: when a still's pixels stop sampling: once converged, sooner (fast) or never early (exact). */
-  rtxStillQuality: 'fast' | 'balanced' | 'exact'
+  /** RTX renderer: when a still's pixels stop sampling: once converged, sooner (fast), never early (exact), or by rtxNoiseThreshold and rtxMinSamples (custom). */
+  rtxStillQuality: 'fast' | 'balanced' | 'exact' | 'custom'
+  /** RTX renderer, Still quality Custom: the noise a pixel stops at, in displayed brightness (ptAdaptiveThreshold; Balanced is 0.09, Fast 0.13). */
+  rtxNoiseThreshold: number
+  /** RTX renderer, Still quality Custom: the samples a pixel takes before it may stop (ptAdaptiveMin). */
+  rtxMinSamples: number
+  /** RTX renderer: seconds of tracing a still ends after, whatever its samples (ptTimeLimit); 0 = no limit. */
+  rtxTimeLimit: number
+  /** RTX renderer, Advanced: the still's clamp on bounced light, as a multiple of the usual level (ptClampStillScale); 0 = no clamp. */
+  rtxStillClamp: number
+  /** RTX renderer, Advanced: surfaces after a rough bounce drawn at least as rough as it, against fireflies (ptRegularize): the moving view alone, the still too, or never. */
+  rtxGlossyFilter: 'moving' | 'always' | 'never'
+  /** RTX renderer, Advanced: glowing surfaces picked by how near and bright they are (ptLightTree); off, by power alone. */
+  rtxLightTree: boolean
+  /** RTX renderer, Advanced: light samples a point of the still draws to keep the best of (ptLightCandidates); 1 = one, as traced. */
+  rtxLightCandidates: number
+  /** RTX renderer, Advanced: the still's sampling pattern (ptSampler): Sobol points, or plain random numbers. */
+  rtxPattern: 'sobol' | 'random'
+  /** RTX renderer, Advanced: which noise the still has (ptSeed); another number is another, equally good, pattern. */
+  rtxSeed: number
   /** RTX renderer: leave DLSS for accumulation + the denoiser once the view is still. */
   rtxRefine: boolean
   /** RTX renderer: samples per pixel accumulated while refining (ptMaxSamples; one a frame at 1 spp). */
@@ -148,6 +166,15 @@ export const defaultSettings: Settings = {
   rtxBounceCache: false,
   rtxGlassBounces: 8,
   rtxStillQuality: 'balanced',
+  rtxNoiseThreshold: 0.09,
+  rtxMinSamples: 128,
+  rtxTimeLimit: 0,
+  rtxStillClamp: 1,
+  rtxGlossyFilter: 'moving',
+  rtxLightTree: true,
+  rtxLightCandidates: 1,
+  rtxPattern: 'sobol',
+  rtxSeed: 0,
   rtxRefine: true,
   rtxMaxFrames: 500,
   rtxDenoise: true,
