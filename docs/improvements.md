@@ -842,6 +842,15 @@ first trial after a long still 260 ms (see the entry below).
   it runs in Python, so the app cannot make one while it runs (a port of the builder to the
   renderer would); nothing lays out a place (blocks, yards, fences, roads); no furniture, no
   stair rails, no doors inside; a fallen end is whole storeys of whole bays.
+  **Places laid out from them** (same day): `scripts/blender/derelict_place.py --place
+  estate:seed=3,blocks=3,decay=0.5` (or `farm`, `depot`, `--all`) writes a scene file into
+  `samples/places/<name>/`: each structure a prop where it stands, in one group, with the blocks of
+  flats made for that place alone and one model of its fence and wall runs. Checked by
+  `scripts/blender/test_derelict_place.py` and by one headless open of an estate (12 props in 0.7 s,
+  no notices: the kit's glTFs, vertex colours and glass load as meant). Left: the scene names its
+  files by full paths; it keeps the lighting and the ground the app has (no backdrop: its plants
+  would stand inside the buildings); yards are empty; the three kinds are fixed plans with their
+  numbers shaken, not grown from rules.
 - **Bounded protocol reads for HDDs** — untested. `protocol::handle` runs on tokio's blocking pool
   (512 threads); fewer parallel reads would need a limit of our own.
 - **Verbatim paths sent to the frontend** — edge case. `dunce` keeps the `\\?\` prefix where

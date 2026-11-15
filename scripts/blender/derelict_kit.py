@@ -1841,8 +1841,10 @@ KIT = [
 
 
 # ------------------------------------------------------------------ writing
-def write_gltf(b, index):
-    """Writes OUT/<name>.gltf + .bin, Y up, and returns its entry for the manifest."""
+def write_gltf(b, index, out=None, tex="textures/"):
+    """Writes <out>/<name>.gltf + .bin (OUT unless told), Y up, and returns its entry for the manifest.
+    `tex` is the way from that folder to the textures, as the file names its images."""
+    out = out or OUT
     blob = bytearray()
     views, accs, images, textures, materials, prims = [], [], [], [], [], []
 
@@ -1857,8 +1859,8 @@ def write_gltf(b, index):
         accs.append(a)
         return len(accs) - 1
 
-    def tex(fname):
-        images.append({"uri": "textures/" + fname})
+    def image(fname):
+        images.append({"uri": tex + fname})
         textures.append({"sampler": 0, "source": len(images) - 1})
         return len(textures) - 1
 
@@ -1876,12 +1878,12 @@ def write_gltf(b, index):
         m = MATS[mat]
         if "tex" in m:
             e = index[m["tex"]]
-            arm = tex(e["arm"])
+            arm = image(e["arm"])
             mj = {"name": mat, "doubleSided": True,
-                  "pbrMetallicRoughness": {"baseColorTexture": {"index": tex(e["color"])},
+                  "pbrMetallicRoughness": {"baseColorTexture": {"index": image(e["color"])},
                                            "metallicRoughnessTexture": {"index": arm},
                                            "metallicFactor": 1.0 if e["metal"] else 0.0, "roughnessFactor": 1.0},
-                  "normalTexture": {"index": tex(e["normal"])}, "occlusionTexture": {"index": arm}}
+                  "normalTexture": {"index": image(e["normal"])}, "occlusionTexture": {"index": arm}}
         else:
             mj = {"name": mat, "doubleSided": True,
                   "pbrMetallicRoughness": {"baseColorFactor": list(m["color"]) + [1.0], "metallicFactor": 0.0, "roughnessFactor": m["rough"]},
@@ -1908,9 +1910,9 @@ def write_gltf(b, index):
         doc["textures"], doc["images"] = textures, images
     if any("extensions" in m for m in materials):
         doc["extensionsUsed"] = ["KHR_materials_transmission"]
-    with open(os.path.join(OUT, b.name + ".bin"), "wb") as f:
+    with open(os.path.join(out, b.name + ".bin"), "wb") as f:
         f.write(blob)
-    with open(os.path.join(OUT, b.name + ".gltf"), "w") as f:
+    with open(os.path.join(out, b.name + ".gltf"), "w") as f:
         json.dump(doc, f, separators=(",", ":"))
     return entry
 

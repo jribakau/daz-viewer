@@ -1,0 +1,100 @@
+"""Checks of derelict_place.py: python -I scripts/blender/test_derelict_place.py (from the repo's root;
+it needs resources/structures as derelict_kit.py leaves it)."""
+import atexit
+import json
+import math
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+# (on the kit's drive: what a place makes names the kit's textures by the way to them)
+OUT = tempfile.mkdtemp(prefix=".fv-places-", dir=os.path.join(HERE, "..", ".."))
+atexit.register(shutil.rmtree, OUT, True)
+sys.argv = [sys.argv[0], "--kit", os.path.join(HERE, "..", "..", "resources", "structures"), "--out", OUT]
+sys.path.insert(0, HERE)
+import derelict_place as dp  # noqa: E402
+from derelict_place import kit  # noqa: E402
+
+
+class Outlines(unittest.TestCase):
+    def test_boxes_apart_and_across(self):
+        a = dp.corners((-1, -1, 1, 1), 0, 0, 0)
+        self.assertTrue(dp.overlap(a, dp.corners((-1, -1, 1, 1), 1.5, 0, 0)))
+        self.assertFalse(dp.overlap(a, dp.corners((-1, -1, 1, 1), 2.5, 0, 0)))
+
+    def test_a_turned_box_reaches_further(self):
+        a = dp.corners((-1, -1, 1, 1), 0, 0, 0)
+        self.assertFalse(dp.overlap(a, dp.corners((-1, -1, 1, 1), 2.2, 0, 0)))
+        self.assertTrue(dp.overlap(a, dp.corners((-1, -1, 1, 1), 2.2, 0, math.pi / 4)), "its corner is 1.41 from its middle")
+
+    def test_a_margin_grows_it(self):
+        a = dp.corners((-1, -1, 1, 1), 0, 0, 0)
+        self.assertTrue(dp.overlap(a, dp.corners((-1, -1, 1, 1), 2.5, 0, 0, margin=0.6)))
+
+
+class Placing(unittest.TestCase):
+    def test_nothing_stands_on_another(self):
+        p = dp.Place("t_put", 1)
+        self.assertTrue(p.put("garage", 0, 0))
+        self.assertFalse(p.put("tin_shed", 2, 0), "inside the garage")
+        self.assertTrue(p.put("tin_shed", 2, 0, force=True))
+        self.assertTrue(p.put("tin_shed", 30, 0))
+
+    def test_kept_ground_stays_clear(self):
+        p = dp.Place("t_keep", 1)
+        p.keep(-10, -10, 10, 10)
+        self.assertFalse(p.put("tin_shed", 0, 0))
+        self.assertEqual(p.near(["tin_shed"], 0, 0, 0, 5, n=2), 0)
+        self.assertEqual(p.near(["tin_shed"], 0, 0, 20, 30, n=2), 2)
+
+    def test_a_run_is_pieces_of_three_metres_and_goes_round_buildings(self):
+        p = dp.Place("t_run", 1)
+        p.run([(0, 0), (30, 0)], [kit.fence_planks], gap=0.0)
+        self.assertEqual(p.pieces, 10)
+        q = dp.Place("t_run2", 1)
+        q.put("garage", 15, 0)   # 7.6 m wide across the line
+        q.run([(0, 0), (30, 0)], [kit.fence_planks], gap=0.0)
+        self.assertLess(q.pieces, 10)
+        self.assertGreaterEqual(q.pieces, 6)
+
+
+class Places(unittest.TestCase):
+    def test_each_kind_lays_out_and_writes_a_scene_the_app_reads(self):
+        for kind in dp.PLACES:
+            for seed in (1, 2, 3):
+                p = dp.Place("t_%s_%d" % (kind, seed), seed)
+                dp.PLACES[kind](p)
+                on_ground = [i for i in p.items if i["z"] == 0.0 and p.kit[i["name"]].get("kind") != "apartments"]
+                for n, a in enumerate(on_ground):
+                    for b in on_ground[n + 1:]:
+                        self.assertFalse(dp.overlap(a["outline"], b["outline"]), "%s %d: %s on %s" % (kind, seed, a["name"], b["name"]))
+                with open(p.write()) as f:
+                    scene = json.load(f)
+                self.assertEqual(scene["version"], 3)
+                self.assertEqual(scene["app"], "Figure Viewer")
+                models = [q for q in scene["props"] if q["kind"] == "model"]
+                self.assertEqual(len(models), len(p.items) + (1 if p.pieces else 0))
+                for q in models:
+                    self.assertTrue(os.path.exists(q["source"]["path"]), q["source"]["path"])
+                    self.assertTrue(os.path.exists(q["source"]["path"][:-5] + ".bin"))
+                    self.assertAlmostEqual(sum(v * v for v in q["transform"]["r"]), 1.0, places=4)
+                    self.assertEqual(q["parent"], "g:0")
+                with open(models[-1]["source"]["path"]) as f:
+                    doc = json.load(f)
+                for image in doc.get("images", []):
+                    self.assertTrue(os.path.exists(os.path.join(p.dir, image["uri"])), image["uri"])
+
+    def test_an_estate_has_the_blocks_asked_for_made_for_it(self):
+        p = dp.Place("t_estate_blocks", 4)
+        dp.estate(p, blocks=4, decay=0.8)
+        flats = [i for i in p.items if p.kit[i["name"]].get("kind") == "apartments"]
+        self.assertEqual(len(flats), 4)
+        self.assertEqual(len({i["name"] for i in flats}), 4, "each its own")
+        self.assertTrue(all(os.path.dirname(p.kit[i["name"]]["path"]) == p.dir for i in flats))
+
+
+if __name__ == "__main__":
+    unittest.main(argv=[sys.argv[0]])
