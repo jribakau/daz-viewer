@@ -30,7 +30,7 @@ use std::time::{Duration, Instant};
 
 /// What the kit holds: raised when the lists below change, so an older kit is downloaded again
 /// (what it already has is kept: only the files that are new are fetched).
-const RECIPE: u64 = 8;
+const RECIPE: u64 = 9;
 /// The renderer's kit.json version.
 const VERSION: u64 = 1;
 
@@ -73,6 +73,11 @@ const GRASS: Option<Leaf> = Some(Leaf { colour: [1.35, 2.0, 2.1], through: true 
 const FERN: Option<Leaf> = Some(Leaf { colour: [1.2, 1.5, 1.7], through: true });
 const BUSH: Option<Leaf> = Some(Leaf { colour: [0.8, 1.3, 1.0], through: true });
 const NEEDLES: Option<Leaf> = Some(Leaf { colour: [0.8, 1.12, 1.0], through: false });
+/// A leafy tree's leaves: their map is already what the bushes' come to (a linear luminance of 0.12
+/// under the leaves' mask, measured 2026-11-15, against the bush's 0.11 times `BUSH`), and only the
+/// light they pass on is added. The dry land's plants are left as Poly Haven has them: thick, waxy
+/// leaves that pass little on, their maps already as pale as such leaves are (0.07 to 0.26).
+const LEAVES: Option<Leaf> = Some(Leaf { colour: [1.0, 1.0, 1.0], through: true });
 
 /// 1K maps: a model's textures are held uncompressed, and a backdrop is seen from metres away.
 const PLANT_MAPS: &str = "1k";
@@ -98,6 +103,33 @@ const PLANTS: &[Plant] = &[
     // a fallen trunk, and dry branches: three of those to the one trunk
     Plant { role: "log", asset: "dead_tree_trunk", heaviest: 0, lightest: 0, leaf: None, mature: false },
     Plant { role: "log", asset: "dry_branches_medium_01", heaviest: 0, lightest: 0, leaf: None, mature: false },
+    // A planet's own (the renderer's fv_world.cpp biomes), each where its climate is.
+    // A grassland's leafy trees, and a few in a wood: coastal trees of 5 and 3.4 m (1.6M and 1.1M
+    // triangles), grown to 4 to 12 m.
+    Plant { role: "broadleaf", asset: "island_tree_01", heaviest: 0, lightest: 0, leaf: LEAVES, mature: false },
+    Plant { role: "broadleaf", asset: "island_tree_02", heaviest: 0, lightest: 0, leaf: LEAVES, mature: false },
+    // Pines in the woods, alone on the steppe, stunted at the tundra's edge: the 7 m one of three
+    // (1.5M triangles; the 9 and 11.5 m ones are 1.9M and 2.7M).
+    Plant { role: "pine", asset: "pine_sapling_medium", heaviest: 1_600_000, lightest: 0, leaf: NEEDLES, mature: false },
+    // The dry land's trees: two quiver trees, a dead one standing, and the two lighter of a thorn
+    // tree's three shapes (2 to 2.6 m).
+    Plant { role: "drytree", asset: "quiver_tree_01", heaviest: 0, lightest: 0, leaf: None, mature: false },
+    Plant { role: "drytree", asset: "quiver_tree_02", heaviest: 0, lightest: 0, leaf: None, mature: false },
+    Plant { role: "drytree", asset: "dead_quiver_trunk", heaviest: 0, lightest: 0, leaf: None, mature: false },
+    Plant { role: "drytree", asset: "searsia_burchellii", heaviest: 250_000, lightest: 0, leaf: None, mature: false },
+    // Its bushes and succulents, 0.2 to 2.3 m: a few hundred thousand triangles between them.
+    Plant { role: "drybush", asset: "searsia_lucida", heaviest: 0, lightest: 0, leaf: None, mature: false },
+    Plant { role: "drybush", asset: "othonna_cerarioides", heaviest: 0, lightest: 0, leaf: None, mature: false },
+    Plant { role: "drybush", asset: "wild_rooibos_bush", heaviest: 0, lightest: 0, leaf: None, mature: false },
+    Plant { role: "drybush", asset: "cheiridopsis_succulent", heaviest: 0, lightest: 0, leaf: None, mature: false },
+    // Bare boulders, 1 to 3 m, of the desert, the steppe and the tundra (the mossy rocks are a wet
+    // land's).
+    Plant { role: "boulder", asset: "namaqualand_boulder_02", heaviest: 0, lightest: 0, leaf: None, mature: false },
+    Plant { role: "boulder", asset: "namaqualand_boulder_03", heaviest: 0, lightest: 0, leaf: None, mature: false },
+    Plant { role: "boulder", asset: "namaqualand_boulder_04", heaviest: 0, lightest: 0, leaf: None, mature: false },
+    Plant { role: "boulder", asset: "namaqualand_boulder_05", heaviest: 0, lightest: 0, leaf: None, mature: false },
+    Plant { role: "boulder", asset: "namaqualand_boulder_06", heaviest: 0, lightest: 0, leaf: None, mature: false },
+    Plant { role: "boulder", asset: "boulder_01", heaviest: 0, lightest: 0, leaf: None, mature: false },
 ];
 
 struct Ground {
@@ -410,6 +442,19 @@ fn mask(gltf: &mut Value, image: usize, uri: &str) {
     }
 }
 
+/// Makes a blended material with nothing to blend solid: Poly Haven marks some leaves BLEND whose
+/// base colour is a JPEG with no alpha map to go with it (a quiver tree's), and the renderer traces a
+/// blended surface as one light may pass, at a cost on every ray that meets it. One whose alpha map
+/// was found is alpha-tested by then (`mask`), and one whose colour's alpha says so is left.
+fn solid(gltf: &mut Value) {
+    for material in list_mut(gltf, "materials") {
+        let alpha = material["pbrMetallicRoughness"]["baseColorFactor"].get(3).and_then(Value::as_f64).unwrap_or(1.0);
+        if material["alphaMode"] == "BLEND" && alpha >= 1.0 {
+            material["alphaMode"] = json!("OPAQUE");
+        }
+    }
+}
+
 /// Makes the alpha-tested materials leaves: their colour multiplied, and with `through` as much
 /// light passed on as reflected (KHR_materials_diffuse_transmission at a half, both halves twice
 /// the colour, the passed light the colour map's too).
@@ -579,6 +624,7 @@ fn plan_plant(agent: &ureq::Agent, dir: &Path, plant: &Plant, fetches: &mut Vec<
         mask(&mut gltf, image, &merged.to_string_lossy().replace('\\', "/"));
         masks.push((folder.join(&rel), alpha, folder.join(merged)));
     }
+    solid(&mut gltf);
     if let Some(leaf) = plant.leaf {
         leaves(&mut gltf, leaf);
     }
@@ -978,6 +1024,23 @@ mod tests {
         assert_eq!(gltf["materials"][0]["alphaMode"], "MASK");
         assert_eq!(gltf["materials"][0]["alphaCutoff"], 0.5);
         assert!(gltf["materials"][1].get("alphaMode").is_none());
+    }
+
+    #[test]
+    fn a_blend_with_nothing_to_blend_is_made_solid() {
+        let mut gltf = json!({
+            "materials": [
+                { "alphaMode": "BLEND" },
+                { "alphaMode": "BLEND", "pbrMetallicRoughness": { "baseColorFactor": [1.0, 1.0, 1.0, 0.4] } },
+                { "alphaMode": "MASK", "alphaCutoff": 0.5 },
+                {}
+            ]
+        });
+        solid(&mut gltf);
+        assert_eq!(gltf["materials"][0]["alphaMode"], "OPAQUE");
+        assert_eq!(gltf["materials"][1]["alphaMode"], "BLEND", "its colour says it is see-through");
+        assert_eq!(gltf["materials"][2]["alphaMode"], "MASK");
+        assert!(gltf["materials"][3].get("alphaMode").is_none());
     }
 
     #[test]
