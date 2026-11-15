@@ -164,7 +164,7 @@
     {#if kit.stale}
       <p class="hint">The plants need bringing up to date for this version of the app. What is already downloaded is kept: only what is new is fetched.</p>
     {:else}
-      <p class="hint">The plants are not part of the app: they are Poly Haven's (free, CC0), about 500 MB to download once.</p>
+      <p class="hint">The plants are not part of the app: they are Poly Haven's (free, CC0), about 540 MB to download once.</p>
     {/if}
     {#if kit.error}<p class="hint">The download stopped: {kit.error}. What it fetched is kept.</p>{/if}
     <button class="ghost" onclick={() => downloadKit()} title="Fetch the grass, flowers, ferns, bushes, trees, rocks and ground from polyhaven.com into the app's assets folder">{kit.stale ? 'Update the plants' : 'Download the plants'}</button>
@@ -283,7 +283,7 @@
       {#if kit.stale}
         <p class="hint">The planet is bare: the plants need bringing up to date for this version of the app. What is already downloaded is kept: only what is new is fetched.</p>
       {:else}
-        <p class="hint">The planet is bare. Its plants are not part of the app: they are Poly Haven's (free, CC0), about 500 MB to download once. With them its climate plants it: fir and pine woods where it is wet, grass and leafy trees, a dry steppe of bushes, lone pines and thorn trees, quiver trees, succulents and boulders in the desert, stones and low bushes in the cold. Its ground takes its grain from them too: soil, needles, rock and sand.</p>
+        <p class="hint">The planet is bare. Its plants are not part of the app: they are Poly Haven's (free, CC0), about 540 MB to download once. With them its climate plants it: fir and pine woods where it is wet, grass and leafy trees, a dry steppe of bushes, lone pines and thorn trees, quiver trees, succulents and boulders in the desert, stones and low bushes in the cold. Its ground takes its grain from them too: soil, needles, rock, sand, snow, dry earth, stones and pebbles.</p>
       {/if}
       {#if kit.error}<p class="hint">The download stopped: {kit.error}. What it fetched is kept.</p>{/if}
       <button class="ghost" onclick={() => downloadKit()} title="Fetch the grass, flowers, ferns, bushes, trees, rocks and ground from polyhaven.com into the app's assets folder">{kit.stale ? 'Update the plants' : 'Download the plants'}</button>

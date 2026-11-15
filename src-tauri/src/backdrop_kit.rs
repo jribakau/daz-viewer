@@ -30,7 +30,7 @@ use std::time::{Duration, Instant};
 
 /// What the kit holds: raised when the lists below change, so an older kit is downloaded again
 /// (what it already has is kept: only the files that are new are fetched).
-const RECIPE: u64 = 9;
+const RECIPE: u64 = 10;
 /// The renderer's kit.json version.
 const VERSION: u64 = 1;
 
@@ -166,8 +166,17 @@ struct Layer {
 }
 
 /// A cliff's face and a mountain's bare heights (a rock face 2.7 m across, laid half as large again:
-/// a cliff is seen from further off than a wall), and a beach, a desert and the sea's floor.
-const LAYERS: &[Layer] = &[Layer { kind: "rock", asset: "rock_face_03", tile: 4.0 }, Layer { kind: "sand", asset: "sand_03", tile: 2.0 }];
+/// a cliff is seen from further off than a wall), a beach and the sea's floor; and (recipe 10) snow,
+/// the dry lands' stony earth and a track's, the tundra's soil and stones, and a river's pebbles,
+/// each laid at its own size.
+const LAYERS: &[Layer] = &[
+    Layer { kind: "rock", asset: "rock_face_03", tile: 4.0 },
+    Layer { kind: "sand", asset: "sand_03", tile: 2.0 },
+    Layer { kind: "snow", asset: "snow_02", tile: 2.0 },
+    Layer { kind: "dry", asset: "dry_ground_rocks", tile: 4.0 },
+    Layer { kind: "stony", asset: "rocks_ground_02", tile: 2.0 },
+    Layer { kind: "pebbles", asset: "ganges_river_pebbles", tile: 2.2 },
+];
 
 const GROUND_MAPS: &str = "2k";
 const GROUNDS: &[Ground] = &[
