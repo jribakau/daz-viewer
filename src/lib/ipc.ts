@@ -561,6 +561,10 @@ export interface BackdropKitProgress {
 /** The folder of the catalogue a planet settles itself from (places.json and its models), when there is one. */
 export const placesDir = () => (inTauri ? invoke<string | null>('places_dir') : Promise.resolve<string | null>(null))
 
+/** The planets an author made (resources/planets: <id>.json each, with the name each gives itself), and the folder they are in. */
+export type PlanetFiles = { dir: string; planets: { id: string; name: string }[] }
+export const planetFiles = () => (inTauri ? invoke<PlanetFiles | null>('planet_files') : Promise.resolve<PlanetFiles | null>(null))
+
 export const backdropKitStatus = () => (inTauri ? invoke<BackdropKitStatus>('backdrop_kit_status') : Promise.resolve<BackdropKitStatus>({ ready: false, dir: '' }))
 
 /** Downloads the backdrop's plants from Poly Haven into the kit folder, Mature woods' too with `mature`

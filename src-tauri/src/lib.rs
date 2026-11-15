@@ -277,6 +277,61 @@ async fn places_dir(app: AppHandle) -> Option<String> {
     .flatten()
 }
 
+#[derive(Serialize)]
+struct PlanetName {
+    id: String,
+    name: String,
+}
+
+#[derive(Serialize)]
+struct PlanetFiles {
+    dir: String,
+    planets: Vec<PlanetName>,
+}
+
+/// The planets an author made (`resources/planets`: a planet file each, `<id>.json`, the renderer's
+/// `fv_world_features.hpp` says what is in one), with the name each gives itself: from the bundled
+/// app's resources, else from the repo when running from it. None when there is no such folder.
+#[tauri::command]
+async fn planet_files(app: AppHandle) -> Option<PlanetFiles> {
+    let bundled = app.path().resource_dir().ok();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut roots: Vec<PathBuf> = bundled.into_iter().map(|d| d.join("resources")).collect();
+        if let Ok(cwd) = std::env::current_dir() {
+            roots.push(cwd.join("resources"));
+            roots.push(cwd.join("../resources"));
+        }
+        let dir = roots.into_iter().map(|d| d.join("planets")).find(|p| p.is_dir()).and_then(|p| dunce::canonicalize(p).ok())?;
+        let mut planets: Vec<PlanetName> = fs::read_dir(&dir)
+            .ok()?
+            .flatten()
+            .filter_map(|entry| {
+                let path = entry.path();
+                if path.extension().and_then(|e| e.to_str()) != Some("json") {
+                    return None;
+                }
+                let id = path.file_stem()?.to_str()?.to_string();
+                // (the renderer takes an id of letters, digits, - and _ only)
+                if id.is_empty() || id.len() > 64 || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+                    return None;
+                }
+                let name = fs::read_to_string(&path)
+                    .ok()
+                    .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+                    .and_then(|v| v.get("name").and_then(|n| n.as_str()).map(str::to_string))
+                    .filter(|n| !n.is_empty())
+                    .unwrap_or_else(|| id.clone());
+                Some(PlanetName { id, name })
+            })
+            .collect();
+        planets.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        Some(PlanetFiles { dir: dir.to_string_lossy().into_owned(), planets })
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
 #[tauri::command]
 async fn mount_roots(app: AppHandle, paths: Vec<String>) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || app.state::<Roots>().mount_all(&paths.iter().map(PathBuf::from).collect::<Vec<_>>()))
@@ -645,6 +700,7 @@ pub fn run() {
             samples_dir,
             vehicle_path,
             places_dir,
+            planet_files,
             write_file,
             assets_dir,
             assets_packages,

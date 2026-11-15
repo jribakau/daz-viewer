@@ -36,7 +36,7 @@ describe('stored settings', () => {
   })
 
   it('has the backdrop as its own, moved out of the saved lighting of a file from before the World tab', () => {
-    const none = { kind: 'none', seed: 1, size: 60, density: 1, relief: 1, air: 6, mature: false, wind: 0, windFrom: 90, radius: 20, sea: 0.55, waves: 0.5, bodies: [{ radius: 3.5, distance: 150, azimuth: -60, elevation: 30, color: '#9a958e', kind: 'rock' }] }
+    const none = { kind: 'none', seed: 1, size: 60, density: 1, relief: 1, air: 6, mature: false, wind: 0, windFrom: 90, radius: 20, sea: 0.55, waves: 0.5, places: 1, planet: '', bodies: [{ radius: 3.5, distance: 150, azimuth: -60, elevation: 30, color: '#9a958e', kind: 'rock' }] }
     expect(withDefaults({}).backdrop).toEqual(none)
     const old = { lighting: { light: {}, raster: { ground: 'floor', backdrop: 'forest', backdropSeed: 9, backdropMature: true, backdropWind: 20 } } } as unknown as Parameters<typeof withDefaults>[0]
     const moved = withDefaults(old)

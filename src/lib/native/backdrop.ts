@@ -65,9 +65,13 @@ export function backdropPatch(B: BackdropOptions): BackdropOptions {
     sea: B.sea,
     waves: B.waves,
     places: B.places,
+    planet: B.planet,
     bodies: B.bodies.map((b) => ({ ...b })),
   }
 }
+
+/** A planet file's id: its name without the .json, nothing of a path in it (the renderer refuses any other). */
+const PLANET_ID = /^[A-Za-z0-9_-]{0,64}$/
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 const num = (v: unknown, lo: number, hi: number): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : undefined)
@@ -107,6 +111,7 @@ function read(v: Record<string, unknown>): Partial<BackdropOptions> {
     sea: num(v.sea, ...R.sea),
     waves: num(v.waves, ...R.waves),
     places: num(v.places, ...R.places),
+    planet: typeof v.planet === 'string' && PLANET_ID.test(v.planet) ? v.planet : undefined,
     bodies: Array.isArray(v.bodies) ? v.bodies.slice(0, MAX_BODIES).map(readBody) : undefined,
   }
   return Object.fromEntries(Object.entries(out).filter(([, x]) => x !== undefined))
@@ -175,6 +180,7 @@ const RASTER_KEYS: Record<keyof BackdropOptions, string> = {
   sea: 'backdropSea',
   waves: 'backdropWaves',
   places: 'backdropPlaces',
+  planet: 'backdropPlanet',
   bodies: 'backdropBodies',
 }
 

@@ -70,6 +70,16 @@
     <p class="hint">Land round the scene, out to the horizon: a meadow among wooded hills, or a glade in a fir forest. Or a small planet to stand on and fly round.</p>
   {:else if B.kind === 'planet'}
     {#if planted.state === 'loading'}<p class="hint row"><span class="spinner"></span>Making the planet…</p>{/if}
+    {#if native.planets.length}
+      <label class="field" title="A planet grown from a seed, or one that was made by hand: its continents, mountain ranges, lakes and plains put where its author wanted them, with the rain, the rivers and everything that grows worked out over that as on any other">
+        <span>Planet</span>
+        <select class="wide" value={B.planet} onchange={(e) => app.setBackdrop({ planet: e.currentTarget.value })}>
+          <option value="">From a seed</option>
+          {#each native.planets as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
+        </select>
+      </label>
+    {/if}
+    {#if !B.planet}
     <Slider
       label="Radius"
       title="From the planet's centre to its sea. The smaller it is, the nearer the horizon and the more it curves away underfoot: a few hundred metres off at 20 km, half a kilometre at 100. Its air is a quarter as deep as its radius"
@@ -92,6 +102,7 @@
       reset={D.sea}
       onchange={(v) => app.setBackdrop({ sea: v })}
     />
+    {/if}
     <Slider
       label="Waves"
       title="How the sea runs: its swell and the ripples on it, 0 a still sea. They shape the sun's glitter on it from above, and under it the bands of light on the sea floor and the shafts in the water"
@@ -102,6 +113,7 @@
       reset={D.waves}
       onchange={(v) => app.setBackdrop({ waves: v })}
     />
+    {#if !B.planet}
     <Slider
       label="Hills"
       title="How high the land stands: hills, and mountains in ranges inland. 0 is flat, with no rivers or lakes. Where the figures stand it is always level"
@@ -112,6 +124,7 @@
       reset={D.relief}
       onchange={(v) => app.setBackdrop({ relief: v })}
     />
+    {/if}
     <Slider
       label="Places"
       title="What people left on it: estates, farms, depots and outposts on level ground, the roads and tracks between them, lamp posts and wrecks along those, ruins and huts alone in the land. 0 is a planet nobody lived on. One place is always a walk from where the figures stand; a place shows from a few kilometres off"
@@ -133,10 +146,14 @@
         >
       </div>
     {/if}
-    <div class="field">
-      <span>Arrangement</span>
-      <button class="ghost shuffle" title="Another planet: other continents, and another place to stand" onclick={() => app.setBackdrop({ seed: nextSeed(B.seed) })}>Shuffle</button>
-    </div>
+    {#if !B.planet}
+      <div class="field">
+        <span>Arrangement</span>
+        <button class="ghost shuffle" title="Another planet: other continents, and another place to stand" onclick={() => app.setBackdrop({ seed: nextSeed(B.seed) })}>Shuffle</button>
+      </div>
+    {:else}
+      <p class="hint">Its size, its sea and its land are the planet's own: {B.radius} km in radius.</p>
+    {/if}
     {#if planted.state === 'ready'}<p class="hint">The floor gives way to the planet's own ground. Fly with the right button held and W, A, S, D, E, Q: the higher, the faster, up to orbit and round to the night side. It has no rain or mist yet.</p>{/if}
   {:else if kit.downloading}
     <p class="hint row">

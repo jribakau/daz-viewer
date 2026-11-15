@@ -30,6 +30,7 @@ const meadow: BackdropOptions = {
   sea: 0.3,
   waves: 0.8,
   places: 1.5,
+  planet: 'home',
   bodies: [{ radius: 6, distance: 300, azimuth: 35, elevation: 22, color: '#b8b2a8', kind: 'rock' }],
 }
 
@@ -107,6 +108,11 @@ describe('the backdrop, a state of its own', () => {
     expect(readBackdrop({ kind: 'planet', places: 5 }).places).toBe(2)
     expect(readBackdrop({ kind: 'planet', places: 0 }).places).toBe(0)
     expect(readBackdrop({ kind: 'planet' }).places).toBe(1)
+    // and which planet, when it is one an author made: a file's id, never a path
+    expect(readBackdrop({ kind: 'planet', planet: 'old-world_2' }).planet).toBe('old-world_2')
+    expect(readBackdrop({ kind: 'planet', planet: '../home' }).planet).toBe('')
+    expect(readBackdrop({ kind: 'planet', planet: 7 }).planet).toBe('')
+    expect(readBackdrop({ kind: 'planet' }).planet).toBe('')
     expect(needsPlants('planet')).toBe(false)
     expect(needsPlants('none')).toBe(false)
     expect(needsPlants('meadow')).toBe(true)

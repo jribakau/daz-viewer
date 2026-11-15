@@ -1,0 +1,22 @@
+{
+  "name": "Home",
+  "seed": 11,
+  "radius": 100,
+  "sea": 0.65,
+  "relief": 1.0,
+  "wild": 0.3,
+  "site": [30, 28],
+  "features": [
+    { "kind": "land", "name": "the mainland", "at": [12, 0], "width": 95, "amount": 2.2 },
+    { "kind": "land", "name": "the southern land", "at": [-28, 140], "width": 60, "amount": 2.0 },
+    { "kind": "land", "name": "the north isle", "at": [55, -110], "width": 35, "amount": 1.8 },
+    { "kind": "sea", "name": "the middle ocean", "at": [-5, 70], "width": 60, "amount": 2.0 },
+    { "kind": "sea", "name": "the gulf", "at": [-2, -22], "width": 22, "amount": 2.5 },
+    { "kind": "range", "name": "the spine", "from": [38, -12], "to": [-8, 18], "width": 16, "amount": 1.0 },
+    { "kind": "range", "name": "the coast range", "from": [20, 32], "to": [2, 38], "width": 9, "amount": 0.6 },
+    { "kind": "range", "name": "the island arc", "from": [-10, -70], "to": [25, -95], "width": 10, "amount": 0.8 },
+    { "kind": "peak", "name": "the volcano", "at": [4, -8], "width": 9, "height": 2800, "crater": 0.16 },
+    { "kind": "basin", "name": "the lake's hollow", "at": [22, 14], "width": 12, "depth": 300 },
+    { "kind": "plain", "name": "the home plain", "at": [30, 28], "width": 16, "amount": 0.9 }
+  ]
+}

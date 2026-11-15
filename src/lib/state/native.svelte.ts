@@ -12,7 +12,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { SvelteMap } from 'svelte/reactivity'
 import { app } from './app.svelte'
 import { contentDirs } from '../actions'
-import { backdropKitStatus, mountRoots, placesDir } from '../ipc'
+import { backdropKitStatus, mountRoots, placesDir, planetFiles } from '../ipc'
 import { fromTopic, lightingPatch } from '../native/lighting'
 import { backdropFromTopic, backdropLatitude, backdropPatch, backdropPlaces, backdropStanding, type BackdropState } from '../native/backdrop'
 import { latitudeNow, setLatitude } from '../sunPath'
@@ -57,6 +57,8 @@ class NativeClient {
   token = $state<string | null>(null)
   starting = $state(false)
   error = $state<string | null>(null)
+  /** The planets an author made, which the World tab offers beside a seed's own (ipc's planetFiles; none: nothing to offer). */
+  planets = $state<{ id: string; name: string }[]>([])
   /** The renderer runs but has not answered a command for half a minute: the viewport offers Restart. */
   hung = $state(false)
   /** What the renderer is building, from `/stats` (shaderWork.ts). */
@@ -455,12 +457,16 @@ class NativeClient {
     const kit = (await backdropKitStatus().catch(() => null))?.dir
     // and the catalogue a planet settles itself from, where there is one
     const places = await placesDir().catch(() => null)
+    // and the planets an author made
+    const planets = await planetFiles().catch(() => null)
+    this.planets = planets?.planets ?? []
     await this.cmd(
       'settings.apply',
       {
         ...changes,
         ...(kit ? { backdropKit: kit } : {}),
         ...(places ? { placesDir: places } : {}),
+        ...(planets ? { planetsDir: planets.dir } : {}),
         libraryRoots: dirs,
         rootId,
         texServer: this.texServer ?? '',

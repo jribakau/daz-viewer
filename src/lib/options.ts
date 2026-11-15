@@ -258,6 +258,11 @@ export interface BackdropOptions {
    * and alone in the land. 1 as their catalogue has it, more or fewer by it, 0 none.
    */
   places: number
+  /**
+   * Which planet it is, when it is one an author made (protocol 83): the id of a planet file, '' a
+   * seed's own. Its radius, sea, hills and arrangement are then the file's.
+   */
+  planet: string
   /** The other bodies in a planet's sky, at most four (protocol 78). */
   bodies: BackdropBody[]
 }
@@ -296,6 +301,7 @@ export const defaultBackdrop: BackdropOptions = {
   sea: 0.55,
   waves: 0.5,
   places: 1,
+  planet: '',
   bodies: [{ ...defaultBody }],
 }
 
