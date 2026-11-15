@@ -13,6 +13,9 @@
 //!   passes on about as much as it reflects, which is half of why a meadow is as bright as it is:
 //!   the leaf materials get that, and a colour (`Leaf`).
 //!
+//! - A planet (the renderer's fv_world.hpp) colours its own ground and takes only the grain of a
+//!   ground map: each map's mean colour is worked out and listed, for the renderer to divide by.
+//!
 //! `kit.json` is written last, so a folder with one is whole.
 
 use serde::Serialize;
@@ -27,7 +30,7 @@ use std::time::{Duration, Instant};
 
 /// What the kit holds: raised when the lists below change, so an older kit is downloaded again
 /// (what it already has is kept: only the files that are new are fetched).
-const RECIPE: u64 = 7;
+const RECIPE: u64 = 8;
 /// The renderer's kit.json version.
 const VERSION: u64 = 1;
 
@@ -121,6 +124,18 @@ struct Ground {
     /// of the planet past the land's end under the physical sky.
     albedo: [f64; 3],
 }
+
+/// A ground only a planet has (the renderer's fv_world.hpp): its maps and how far a repeat reaches.
+/// Its colour is the planet's own: the renderer divides the map by its mean (`mean_colour`).
+struct Layer {
+    kind: &'static str,
+    asset: &'static str,
+    tile: f64,
+}
+
+/// A cliff's face and a mountain's bare heights (a rock face 2.7 m across, laid half as large again:
+/// a cliff is seen from further off than a wall), and a beach, a desert and the sea's floor.
+const LAYERS: &[Layer] = &[Layer { kind: "rock", asset: "rock_face_03", tile: 4.0 }, Layer { kind: "sand", asset: "sand_03", tile: 2.0 }];
 
 const GROUND_MAPS: &str = "2k";
 const GROUNDS: &[Ground] = &[
@@ -455,6 +470,24 @@ fn merge_alpha(diffuse: &Path, alpha: &Path, out: &Path) -> Result<(), String> {
     merged.save(out).map_err(|e| format!("{}: {e}", out.display()))
 }
 
+/// What a colour map reflects on average, linear: a planet's ground is its own colour times the map
+/// over this, so the map gives the ground its grain and not its colour.
+fn mean_colour(path: &Path) -> Result<[f64; 3], String> {
+    let image = image::open(path).map_err(|e| format!("{}: {e}", path.display()))?.to_rgb8();
+    let linear: Vec<f64> = (0..256).map(|v| {
+        let c = v as f64 / 255.0;
+        if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    }).collect();
+    let mut sum = [0.0f64; 3];
+    for pixel in image.pixels() {
+        for (s, c) in sum.iter_mut().zip(pixel.0) {
+            *s += linear[c as usize];
+        }
+    }
+    let count = (image.width() as f64 * image.height() as f64).max(1.0);
+    Ok(sum.map(|s| s / count))
+}
+
 // ------------------------------------------------------------ the download
 
 struct Fetch {
@@ -688,17 +721,28 @@ pub fn download(dir: &Path, mature: bool, cancel: &AtomicBool, progress: &mut dy
         models.push((plant, plan_plant(&agent, dir, plant, &mut fetches)?));
     }
     let mut grounds = Map::new();
-    for ground in GROUNDS {
-        let files = read_json(&agent, &format!("{API}{}", ground.asset))?;
+    let ground_maps = |asset: &str, tile: f64, fetches: &mut Vec<Fetch>| -> Result<Map<String, Value>, String> {
+        let files = read_json(&agent, &format!("{API}{asset}"))?;
         let mut maps = Map::new();
         for (key, name) in [("Diffuse", "diffuse"), ("nor_gl", "normal"), ("arm", "arm")] {
-            let listed = map_entry(&files, key, GROUND_MAPS, "jpg").ok_or_else(|| format!("{}: no {name} map", ground.asset))?;
+            let listed = map_entry(&files, key, GROUND_MAPS, "jpg").ok_or_else(|| format!("{asset}: no {name} map"))?;
             let (url, bytes) = entry(listed, name)?;
-            let to = dir.join(ground.asset).join(name_of(&url)?);
+            let to = dir.join(asset).join(name_of(&url)?);
             maps.insert(name.into(), json!(rel_of(dir, &to)));
             fetches.push(Fetch { url, to, range: None, bytes });
         }
-        maps.insert("tile".into(), json!(ground.tile));
+        maps.insert("tile".into(), json!(tile));
+        Ok(maps)
+    };
+    for layer in LAYERS {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("Cancelled".into());
+        }
+        let maps = ground_maps(layer.asset, layer.tile, &mut fetches)?;
+        grounds.insert(layer.kind.into(), Value::Object(maps));
+    }
+    for ground in GROUNDS {
+        let mut maps = ground_maps(ground.asset, ground.tile, &mut fetches)?;
         maps.insert("tint".into(), json!(ground.tint));
         maps.insert("tintDry".into(), json!(ground.tint_dry));
         maps.insert("tintWoods".into(), json!(ground.tint_woods));
@@ -737,11 +781,14 @@ pub fn download(dir: &Path, mature: bool, cancel: &AtomicBool, progress: &mut dy
             }
         }
     }
-    for maps in grounds.values() {
+    for maps in grounds.values_mut() {
         for (key, use_) in [("diffuse", Sampled::Colour), ("normal", Sampled::Normal), ("arm", Sampled::Data)] {
             if let Some(rel) = maps[key].as_str() {
                 cooks.push((dir.join(rel), use_));
             }
+        }
+        if let Some(rel) = maps["diffuse"].as_str().map(str::to_string) {
+            maps["mean"] = json!(mean_colour(&dir.join(rel))?);
         }
     }
     for (n, (src, use_)) in cooks.iter().enumerate() {
@@ -982,6 +1029,22 @@ mod tests {
         assert!(ready(&dir));
         assert!(!status(&dir).stale);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_ground_maps_mean_is_linear() {
+        let dir = std::env::temp_dir().join(format!("fv-backdrop-kit-mean-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("ground.png");
+        // half black, half sRGB 188 (a linear 0.5) in red; green all sRGB 255; blue none
+        image::RgbImage::from_fn(8, 8, |x, _| image::Rgb([if x < 4 { 0 } else { 188 }, 255, 0])).save(&src).unwrap();
+        let mean = mean_colour(&src).unwrap();
+        assert!((mean[0] - 0.25).abs() < 0.005, "{mean:?}");
+        assert!((mean[1] - 1.0).abs() < 1e-9 && mean[2] == 0.0, "{mean:?}");
+        assert!(mean_colour(&dir.join("none.png")).is_err());
+        fs::remove_dir_all(&dir).unwrap();
+        // a planet's own grounds are no backdrop's kind
+        assert!(LAYERS.iter().all(|l| GROUNDS.iter().all(|g| g.kind != l.kind)));
     }
 
     /// The real download, into FV_BACKDROP_KIT_DIR (with FV_BACKDROP_MATURE set, Mature woods' too):

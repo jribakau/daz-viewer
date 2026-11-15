@@ -126,7 +126,7 @@
     {#if kit.stale}
       <p class="hint">The plants need bringing up to date for this version of the app. What is already downloaded is kept, so it is mostly a matter of seconds.</p>
     {:else}
-      <p class="hint">The plants are not part of the app: they are Poly Haven's (free, CC0), about 160 MB to download once.</p>
+      <p class="hint">The plants are not part of the app: they are Poly Haven's (free, CC0), about 180 MB to download once.</p>
     {/if}
     {#if kit.error}<p class="hint">The download stopped: {kit.error}. What it fetched is kept.</p>{/if}
     <button class="ghost" onclick={() => downloadKit()} title="Fetch the grass, flowers, ferns, bushes, firs, rocks and ground from polyhaven.com into the app's assets folder">{kit.stale ? 'Update the plants' : 'Download the plants'}</button>
@@ -237,7 +237,7 @@
       {#if kit.stale}
         <p class="hint">The planet is bare: the plants need bringing up to date for this version of the app. What is already downloaded is kept, so it is mostly a matter of seconds.</p>
       {:else}
-        <p class="hint">The planet is bare. Its plants are not part of the app: they are Poly Haven's (free, CC0), about 160 MB to download once. With them its climate plants it: fir woods where it is wet, grass and groves, dry steppe, rocks in the cold and the desert.</p>
+        <p class="hint">The planet is bare. Its plants are not part of the app: they are Poly Haven's (free, CC0), about 180 MB to download once. With them its climate plants it: fir woods where it is wet, grass and groves, dry steppe, rocks in the cold and the desert. Its ground takes its grain from them too: soil, needles, rock and sand.</p>
       {/if}
       {#if kit.error}<p class="hint">The download stopped: {kit.error}. What it fetched is kept.</p>{/if}
       <button class="ghost" onclick={() => downloadKit()} title="Fetch the grass, flowers, ferns, bushes, firs, rocks and ground from polyhaven.com into the app's assets folder">{kit.stale ? 'Update the plants' : 'Download the plants'}</button>
