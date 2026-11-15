@@ -34,8 +34,12 @@ What a .blend needs before the renderer can take it, done in Blender (this file,
   found by what they are called, through whatever nodes the author used (a node group, colour
   corrections, mixed shaders): BlenderKit's own glTF of a tree loses the opacity map. A colour
   correction or a tint by instance is lost with them.
+- Its bark, all but the leaves, made coarser (Blender's Decimate, collapsing edges) where it is more
+  than `BARK_SHARE` of `Tree.most`: a silver fir's is 1.5 million triangles, a birch's 1.4, and
+  they keep their shape at a fifth of that. The leaves are left as they are.
 - No vertex colours (one author's are wind weights, which a glTF reader multiplies the colour by),
-  one UV map, images at most 2048 pixels and as WebP.
+  one UV map (or a corner attribute an author's nodes made them in), images at most 2048 pixels and
+  as WebP.
 
 Then the glTF's materials as the kit's are (src-tauri/src/backdrop_kit.rs): those with an alpha map
 alpha-tested at a half and two-sided, their colour as `Leaf`'s; a leafy tree's leaves pass on as much
@@ -56,22 +60,37 @@ from collections import namedtuple
 AGENT = "FigureViewer-asset-tool/0.1"
 API = "https://www.blenderkit.com/api/v1/"
 
-# role: of the kit's (fv_world_plants.hpp kStandingRoles); height: metres the model is scaled to;
+# role: of the kit's (fv_world_plants.hpp kStandingRoles), or several with a space between, the one
+# model listed for each; height: metres the model is scaled to;
 # leaf: "leaves" or "needles"; most: triangles at the most, the copies an author scattered thinned to
-# that (`convert`)
-Tree = namedtuple("Tree", "slug base role height leaf most", defaults=(1_000_000,))
+# that and the bark (all but the leaves) made coarser to a third of it (`convert`); bark: where a
+# material mixes several colour maps, a part of the name of the one to take (else the largest)
+Tree = namedtuple("Tree", "slug base role height leaf most bark", defaults=(1_000_000, ""))
 TREES = [
     Tree("southern_magnolia_a", "9bb2381c-ee77-4801-952c-a2decacfb6fb", "broadleaf", 5.0, "leaves"),
     Tree("southern_magnolia_b", "5cd40b80-c03d-4832-90e1-32dd7e783873", "broadleaf", 5.0, "leaves"),
-    Tree("black_alder", "7f3605e0-5e27-4e36-a6cb-4d2fa094f37d", "broadleaf", 5.5, "leaves"),
+    Tree("black_alder", "7f3605e0-5e27-4e36-a6cb-4d2fa094f37d", "broadleaf riverside", 5.5, "leaves"),
     Tree("peach", "62335341-334c-46ea-8de2-a54db3d7bd96", "broadleaf", 4.0, "leaves"),
     Tree("scots_pine", "440f7605-084d-4788-b3ea-08f0d808f121", "pine", 8.0, "needles", 1_700_000),
     Tree("stone_pine", "f72a7889-2966-4ad1-8a27-2f63d8afdf66", "pine", 7.0, "needles"),
+    # silver firs for a wood, in three sizes: the small one among its saplings, the others its firs
+    Tree("silver_fir_small", "8ae8231c-345d-4536-8d8c-3ba482c255a9", "sapling", 2.6, "needles"),
+    Tree("silver_fir_medium", "ee21c41e-b1c8-4954-9bf3-ad0d5ee91f35", "tree", 8.0, "needles"),
+    Tree("silver_fir_large", "e663c144-1999-4eed-a4fa-2187fa59ecb7", "tree", 10.0, "needles"),
+    # by rivers and lakes (with the alder)
+    Tree("small_willow", "1ca9ae0a-8e90-4975-aa65-c056092a8f8f", "riverside", 6.5, "leaves"),
+    Tree("small_willow_b", "11f557c8-d1e5-453f-8154-943c0ea0bdf6", "riverside", 6.5, "leaves"),
+    # more leafy trees
+    Tree("beech", "caa82c72-91c1-402b-a23f-653a31fb8a60", "broadleaf", 6.0, "leaves"),
+    Tree("silver_birch", "7dbc5c1a-23a3-45f0-b25c-f2c692431e7e", "broadleaf", 6.5, "leaves", bark="Material-400"),
+    Tree("field_maple", "4c89fc98-7e5a-4362-9523-dadf6717a9bd", "broadleaf", 5.5, "leaves"),
 ]
 
 # As the kit's (backdrop_kit.rs LEAVES, NEEDLES)
 LEAF = {"leaves": {"colour": [1.0, 1.0, 1.0], "through": True}, "needles": {"colour": [0.8, 1.12, 1.0], "through": False}}
 LARGEST = 2048
+BARK_SHARE = 0.3
+KIT = [""]  # the kit folder, once main has it
 ROUGH_LEAF, ROUGH_BARK = 0.6, 0.85
 
 
@@ -176,16 +195,28 @@ def write_local(kit, made):
     old = {}
     if os.path.exists(path):
         try:
-            old = {p["file"]: p for p in json.load(open(path, encoding="utf8")).get("plants", [])}
+            old = {(p["role"], p["file"]): p for p in json.load(open(path, encoding="utf8")).get("plants", [])}
         except (ValueError, KeyError):
             old = {}
+    # (a tree made again, or listed again, is listed for its roles as they are now)
+    remade = {p["file"] for p in made}
+    old = {k: p for k, p in old.items() if p["file"] not in remade}
     for p in made:
-        old[p["file"]] = p
+        old[(p["role"], p["file"])] = p
     listed = [p for p in old.values() if os.path.exists(os.path.join(kit, p["file"]))]
     body = {"version": 1, "source": "BlenderKit, made on this machine by scripts/blender/blenderkit_trees.py: not to be passed on",
-            "plants": sorted(listed, key=lambda p: p["file"])}
+            "plants": sorted(listed, key=lambda p: (p["file"], p["role"]))}
     json.dump(body, open(path + ".part", "w", encoding="utf8"), indent=1)
     os.replace(path + ".part", path)
+
+
+def listed_before():
+    """What kit.local.json lists now, by file."""
+    path = os.path.join(KIT[0], "kit.local.json")
+    try:
+        return {p["file"]: p for p in json.load(open(path, encoding="utf8")).get("plants", [])}
+    except (OSError, ValueError, KeyError):
+        return {}
 
 
 def list_free():
@@ -210,6 +241,7 @@ def main():
     if a.list:
         return list_free()
     kit = os.path.abspath(a.kit)
+    KIT[0] = kit
     if not os.path.exists(os.path.join(kit, "kit.json")):
         sys.exit("no kit at " + kit + ": download the plants in the app first (World tab)")
     only = {s for s in a.only.split(",") if s}
@@ -223,6 +255,9 @@ def main():
         rel = "blenderkit/" + t.slug + "/" + t.slug + ".gltf"
         if os.path.exists(out) and not a.again:
             print(t.slug + ": made already")
+            was = listed_before().get(rel)
+            if was:
+                made += [dict(was, role=role) for role in t.role.split()]
             continue
         row = asset(t.base)
         author = (row.get("author") or {}).get("fullName", "")
@@ -233,7 +268,7 @@ def main():
                 p = os.path.join(folder, old)
                 shutil.rmtree(p) if os.path.isdir(p) else os.remove(p)
         run = subprocess.run([blender(), "-b", "--factory-startup", "--disable-autoexec", "--python-exit-code", "1", blend, "--python", os.path.abspath(__file__), "--",
-                              "--convert", out, str(t.height), str(t.most)], capture_output=True, text=True, encoding="utf8", errors="replace")
+                              "--convert", out, str(t.height), str(t.most), t.bark or "-"], capture_output=True, text=True, encoding="utf8", errors="replace")
         said = [l for l in run.stdout.splitlines() if l.startswith("fv:")]
         for l in said:
             print("   ", l[3:].strip())
@@ -242,7 +277,8 @@ def main():
             sys.exit(t.slug + ": Blender could not make it")
         tris = finish(out, t.leaf)
         print("    %d triangles" % tris)
-        made.append({"role": t.role, "file": rel, "name": row["name"], "author": author, "license": row["license"], "asset": t.base})
+        for role in t.role.split():
+            made.append({"role": role, "file": rel, "name": row["name"], "author": author, "license": row["license"], "asset": t.base})
     if made:
         write_local(kit, made)
         print("kit.local.json lists them")
@@ -251,7 +287,7 @@ def main():
 # ---- Blender's side ----------------------------------------------------------------------------------------
 
 
-def convert(out, height, most):
+def convert(out, height, most, bark=""):
     import bmesh
     import bpy
     import numpy as np
@@ -363,6 +399,15 @@ def convert(out, height, most):
             continue
         for uv in [l for l in me.uv_layers if not l.active_render]:
             me.uv_layers.remove(uv)
+        if not len(me.uv_layers):
+            # (or a corner attribute the author made the UVs in, three numbers a corner: not a UV map)
+            stored = next((x for x in me.attributes if x.domain == "CORNER" and x.data_type in ("FLOAT_VECTOR", "FLOAT2") and "uv" in x.name.lower()), None)
+            if stored is not None:
+                width = 3 if stored.data_type == "FLOAT_VECTOR" else 2
+                vals = np.empty(len(me.loops) * width, dtype=np.float32)
+                stored.data.foreach_get("vector", vals)
+                me.attributes.remove(stored)
+                me.uv_layers.new(name="UVMap").data.foreach_set("uv", vals.reshape(-1, width)[:, :2].reshape(-1))
         if len(me.uv_layers):
             me.uv_layers[0].name = "UVMap"
         for a in list(me.color_attributes):
@@ -416,12 +461,12 @@ def convert(out, height, most):
     # the materials made again from their images
     def kind_of(image):
         n = image.name.lower() + " " + os.path.basename(image.filepath).lower()
-        if any(k in n for k in ("opac", "alpha", "mask", "_opc", "transpar")):
+        if any(k in n for k in ("opac", "alpha", "mask", "_opc", "transpar", "_op.", "_op_", "_op ")):
             return "alpha"
         if any(k in n for k in ("disp", "height", "_ao", "ambientocc", "occlusion", "transl", "spec", "_sra", "rough", "gloss", "metal", "bump",
                                 "_nrs", "cavity", "nor_dx")):
             return None
-        if any(k in n for k in ("normal", "_nrm", "nor_gl", "_nor", "_nrml")):
+        if any(k in n for k in ("normal", "_nrm", "nor_gl", "_nor", "_nrml", "_nm.", "_nm_")):
             return "normal"
         return "colour"
 
@@ -484,6 +529,10 @@ def convert(out, height, most):
             l.from_node.type == "TEX_IMAGE" and l.from_node.image == colour and l.from_socket.name == "Alpha" for l in tree.links)
         normal = pick(list(upstream(principled.inputs["Normal"])), "normal") if principled else None
         normal = normal or pick(everything, "normal")
+        # (the tree's own choice of bark, wherever in the material it is: a mix of two shaders)
+        hinted = [i for i in everything if bark and bark in i.name]
+        colour = pick(hinted, "colour") or colour
+        normal = pick(hinted, "normal") or normal
         new = bpy.data.materials.new(old.name + "_fv")
         new.use_nodes = True
         nodes, links = new.node_tree.nodes, new.node_tree.links
@@ -526,6 +575,10 @@ def convert(out, height, most):
         bm.to_mesh(mesh)
         bm.free()
 
+    # the bark made coarser, where it is a large share of the tree
+    leafy = {i for i, m in enumerate(mesh.materials) if m.get("fv_leaf")}
+    mesh = coarser_bark(scene, mesh, leafy, int(BARK_SHARE * most))
+
     ob = bpy.data.objects.new("tree", mesh)
     for o in list(scene.objects):
         o.hide_set(True)
@@ -543,9 +596,55 @@ def convert(out, height, most):
     print("fv: written", out)
 
 
+def coarser_bark(scene, mesh, leafy, budget):
+    """`mesh` with what is not of a `leafy` material collapsed to `budget` triangles, if it is more."""
+    import bmesh
+    import bpy
+    import numpy as np
+
+    n = len(mesh.polygons)
+    material = np.empty(n, dtype=np.int64)
+    mesh.polygons.foreach_get("material_index", material)
+    corners = np.empty(n, dtype=np.int64)
+    mesh.polygons.foreach_get("loop_total", corners)
+    solid = ~np.isin(material, list(leafy))
+    bark = int((corners - 2)[solid].sum())
+    if bark <= budget:
+        return mesh
+
+    def part(of_bark):
+        bm = bmesh.new()
+        bm.from_mesh(mesh)
+        bmesh.ops.delete(bm, geom=[f for f in bm.faces if (f.material_index not in leafy) != of_bark], context="FACES")
+        m = bpy.data.meshes.new("bark" if of_bark else "leaves")
+        bm.to_mesh(m)
+        bm.free()
+        return m
+
+    whole, leaves = part(True), part(False)
+    ob = bpy.data.objects.new("bark", whole)
+    scene.collection.objects.link(ob)
+    d = ob.modifiers.new("coarser", "DECIMATE")
+    d.decimate_type = "COLLAPSE"
+    d.ratio = budget / bark
+    coarse = bpy.data.meshes.new_from_object(ob.evaluated_get(bpy.context.evaluated_depsgraph_get()))
+    bpy.data.objects.remove(ob)
+    bm = bmesh.new()
+    bm.from_mesh(coarse)
+    bm.from_mesh(leaves)
+    out = bpy.data.meshes.new("tree")
+    bm.to_mesh(out)
+    bm.free()
+    for m in mesh.materials:
+        out.materials.append(m)
+    made = sum(len(f.vertices) - 2 for f in coarse.polygons)
+    print("fv: the bark of %d triangles made %d" % (bark, made))
+    return out
+
+
 if __name__ == "__main__":
     if "--convert" in sys.argv:
         rest = sys.argv[sys.argv.index("--convert") + 1:]
-        convert(rest[0], float(rest[1]), int(rest[2]))
+        convert(rest[0], float(rest[1]), int(rest[2]), rest[3] if len(rest) > 3 and rest[3] != "-" else "")
     else:
         main()
