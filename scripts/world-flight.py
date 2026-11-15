@@ -38,7 +38,7 @@ import fv  # noqa: E402
 OUT = fv.REPO / "output" / "world-flight"
 KIT = fv.ASSETS / "backdrop"
 SECTIONS = ("Retained sync", "Path Trace (RTX)", "DLSS")
-TLAS_LINE = re.compile(r"TLAS ([0-9.]+) ms over (\d+) rows")
+TLAS_LINE = re.compile(r"TLAS ([0-9.]+) ms over (\d+) rows(?:; sync of (\d+) entities, (\d+) instances, (\d+) rows)?")
 
 # name: (metres a second along, metres over the ground, seconds); the descent's height is where it ends
 LEGS = {"hover": (0.0, 1.7, 8.0), "low": (19.0, 8.0, 20.0), "fast": (100.0, 60.0, 20.0), "descent": (100.0, 40.0, 24.0)}
@@ -80,7 +80,7 @@ def find_wood(s, reach=3000.0, step=150.0):
 
     n = int(reach / step)
     places = sorted(((i, k) for i in range(-n, n + 1) for k in range(-n, n + 1)), key=lambda p: p[0] * p[0] + p[1] * p[1])
-    ahead = int(1000.0 / step)
+    ahead = max(1, int(1000.0 / step))
     for i, k in places:
         if not cell(i, k):
             continue
@@ -165,7 +165,10 @@ def fly(s, name, start, heading):
         host = {"ms": round((follow_to["ms"] - follow_from["ms"]) / (follow_to["frames"] - follow_from["frames"]), 3), "slow": follow_to["slow"] - follow_from["slow"]}
     with open(log, "r", encoding="utf-8", errors="replace") as f:
         f.seek(log_from)
-        tlas = [(float(m.group(1)), int(m.group(2))) for m in TLAS_LINE.finditer(f.read())]
+        found = list(TLAS_LINE.finditer(f.read()))
+        tlas = [(float(m.group(1)), int(m.group(2))) for m in found]
+        # what a sync looked at, in frames sampled as the builds are: entities, instances, TLAS rows
+        work = [tuple(int(m.group(g)) for g in (3, 4, 5)) for m in found if m.group(3)]
     middle = lambda values: round(statistics.median(values), 3) if values else None  # noqa: E731
     return {
         "frames": len(intervals),
@@ -180,6 +183,8 @@ def fly(s, name, start, heading):
         # what following the camera costs the host a frame (the cut, quads landing, plants shown by
         # their distance, grass tiles), and its frames of over 4 ms
         "host": host,
+        "syncWork": {"entities": middle([w[0] for w in work]), "instances": middle([w[1] for w in work]), "rows": middle([w[2] for w in work]),
+                     "instancesMost": max((w[1] for w in work), default=None)},
         "quads": shown,
         "gpuMB": gpu_memory(),
     }
@@ -206,6 +211,8 @@ def main():
     ap.add_argument("--density", type=float, default=1.0)
     ap.add_argument("--against", help="an earlier run's .json, printed above this one")
     ap.add_argument("--exe", default=str(fv.EXE))
+    ap.add_argument("--params", default="{}", help="renderer parameters over the session's, as JSON (the app's own: src/lib/native/rtx.ts)")
+    ap.add_argument("--settle", type=float, default=0.0, help="seconds in the wood before the first leg (a shader variant building)")
     args = ap.parse_args()
     if not (KIT / "kit.json").exists():
         sys.exit(f"no kit at {KIT}: download the plants in the app (World > Plants)")
@@ -214,7 +221,7 @@ def main():
     result = {"label": args.label, "size": list(size), "radius": args.radius, "density": args.density, "legs": {}}
     with fv.Session(size=size, exe=args.exe, logs=OUT / f"{args.label}-logs", stream=True, settings={"backdropKit": str(KIT)}) as s:
         # the app's own: a bare session starts every camera path "in water" on a planet
-        s.params({"ptVolumeDiffuseExit": True, "ptCameraMedium": False, "blasTimeBuilds": True})
+        s.params({"ptVolumeDiffuseExit": True, "ptCameraMedium": False, "blasTimeBuilds": True} | json.loads(args.params))
         s.cmd("backdrop.set", {"kind": "planet", "radius": args.radius, "density": args.density})
         end = time.time() + 300
         while time.time() < end:
@@ -224,9 +231,14 @@ def main():
             time.sleep(0.25)
         else:
             sys.exit("the planet did not stand planted in 300 s")
-        start, heading = find_wood(s)
+        # (a large planet's woods may be far from where the figures stand)
+        reach = max(3000.0, 300.0 * args.radius)
+        start, heading = find_wood(s, reach, max(150.0, reach / 60.0))
         result["start"], result["heading"] = start, heading
         print(f"wood at {start}, heading {heading}", flush=True)
+        if args.settle > 0.0:
+            goto(s, [start[0], 30.0, start[1]], heading)
+            time.sleep(args.settle)
         for name in args.legs.split(","):
             result["legs"][name] = fly(s, name, start, heading)
             print(f"{name}: {json.dumps(result['legs'][name])}", flush=True)
