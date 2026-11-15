@@ -76,13 +76,14 @@ class Places(unittest.TestCase):
                 self.assertEqual(scene["version"], 3)
                 self.assertEqual(scene["app"], "Figure Viewer")
                 models = [q for q in scene["props"] if q["kind"] == "model"]
-                self.assertEqual(len(models), len(p.items) + (1 if p.pieces else 0))
+                self.assertEqual(len(models), len(p.items) + (1 if p.pieces else 0) + (1 if p.planted else 0))
                 for q in models:
                     self.assertTrue(os.path.exists(q["source"]["path"]), q["source"]["path"])
                     self.assertTrue(os.path.exists(q["source"]["path"][:-5] + ".bin"))
                     self.assertAlmostEqual(sum(v * v for v in q["transform"]["r"]), 1.0, places=4)
                     self.assertEqual(q["parent"], "g:0")
-                with open(models[-1]["source"]["path"]) as f:
+                fences = next(q for q in models if q["name"] == "Fences")
+                with open(fences["source"]["path"]) as f:
                     doc = json.load(f)
                 for image in doc.get("images", []):
                     self.assertTrue(os.path.exists(os.path.join(p.dir, image["uri"])), image["uri"])
@@ -94,6 +95,69 @@ class Places(unittest.TestCase):
         self.assertEqual(len(flats), 4)
         self.assertEqual(len({i["name"] for i in flats}), 4, "each its own")
         self.assertTrue(all(os.path.dirname(p.kit[i["name"]]["path"]) == p.dir for i in flats))
+
+
+class Structures(unittest.TestCase):
+    def test_every_building_says_where_plants_take_hold(self):
+        p = dp.Place("t_spots", 1)
+        for name, e in p.kit.items():
+            if name.endswith("_post"):
+                continue
+            self.assertTrue(e["grow"].get("foot"), name)
+            lo, hi = e["min"], e["max"]
+            for x, y, z in e["grow"]["foot"]:
+                self.assertTrue(lo[0] - 1 <= x <= hi[0] + 1 and lo[2] - 1 <= z <= hi[2] + 1 and abs(y) < 0.01, "%s: %s" % (name, (x, y, z)))
+
+
+@unittest.skipUnless(os.path.isdir(dp.PLANTS), "the plant kit is not installed (assets/backdrop)")
+class Growth(unittest.TestCase):
+    def place(self, name, decay):
+        p = dp.Place(name, 2)
+        dp.farm(p, decay=decay)
+        return p, p.grow(decay)
+
+    def test_more_decay_more_growth(self):
+        (_, few), (_, many) = self.place("t_grow_a", 0.1), self.place("t_grow_b", 0.9)
+        self.assertGreater(few, 0)
+        self.assertGreater(many, 2 * few)
+
+    def test_one_model_of_copies_naming_the_kit_textures(self):
+        p, n = self.place("t_grow_c", 0.6)
+        with open(p.write()) as f:
+            scene = json.load(f)
+        growth = next(q for q in scene["props"] if q["name"] == "Growth")
+        with open(growth["source"]["path"]) as f:
+            doc = json.load(f)
+        self.assertIn("EXT_mesh_gpu_instancing", doc["extensionsUsed"])
+        copies = 0
+        for node in doc["nodes"]:
+            att = node["extensions"]["EXT_mesh_gpu_instancing"]["attributes"]
+            counts = {doc["accessors"][att[k]]["count"] for k in ("TRANSLATION", "ROTATION", "SCALE")}
+            self.assertEqual(len(counts), 1)
+            copies += counts.pop()
+        self.assertEqual(copies, n)
+        self.assertLess(len(doc["nodes"]), 40, "a node a shape, not a node a plant")
+        for image in doc["images"]:
+            self.assertTrue(os.path.exists(os.path.join(p.dir, image["uri"])), image["uri"])
+        for m in doc["materials"]:
+            for t in (m.get("normalTexture"), m["pbrMetallicRoughness"].get("baseColorTexture")):
+                if t:
+                    self.assertLess(t["index"], len(doc["textures"]))
+
+    def test_no_drift_of_grass_starts_under_a_building(self):
+        p = dp.Place("t_grow_d", 3)
+        dp.depot(p, decay=0.8)
+        p.grow(0.8)
+        hangar = next(i for i in p.items if i["name"] == "hangar")
+        lo, hi = hangar["outline"].min(0) + 3, hangar["outline"].max(0) - 3
+        deep = [q for q in p.planted if q[0] == "flower" and lo[0] < q[1] < hi[0] and lo[1] < q[2] < hi[1]]
+        self.assertEqual(deep, [], "flowers come only with the drifts over open ground")
+
+    def test_a_turn_then_a_turn(self):
+        half = (0.0, 2 ** -0.5, 0.0, 2 ** -0.5)   # a quarter turn about y
+        q = dp.quat_mul(half, half)
+        self.assertAlmostEqual(q[1], 1.0)
+        self.assertAlmostEqual(q[3], 0.0)
 
 
 if __name__ == "__main__":

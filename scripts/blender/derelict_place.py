@@ -10,6 +10,9 @@ and one model of all its fence and wall runs.
 
     --kit resources/structures     where the kit is (structures.json, textures/)
     --out samples/places           where places go, each in a folder of its name
+    --plants assets/backdrop       the plants the app downloaded for its backdrops; a place is overgrown
+                                   with them by its decay (grass and shrubs at the feet of walls, on
+                                   rubble, on roofs, in drifts over its ground), unless --bare
 
 Laid out as the kit is modelled: x to the right, y away (a building's front at -y before it is
 turned), metres; written as the scene file has it, Y up. The scene names its files by their full
@@ -26,8 +29,10 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import derelict_kit as kit  # noqa: E402
 
-KITDIR = os.path.abspath(kit.opt("--kit", "resources/structures"))
-OUTROOT = os.path.abspath(kit.opt("--out", "samples/places"))
+REPO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
+KITDIR = os.path.abspath(kit.opt("--kit", os.path.join(REPO, "resources", "structures")))
+OUTROOT = os.path.abspath(kit.opt("--out", os.path.join(REPO, "samples", "places")))
+PLANTS = os.path.abspath(kit.opt("--plants", os.path.join(REPO, "assets", "backdrop")))
 MODULE = 3.0  # a fence piece's length
 
 
@@ -71,6 +76,7 @@ class Place:
         self.pieces = 0
         self.made = 0
         self.note = ""
+        self.planted = []   # what grows: plant, x, y, z, turn, size
 
     def rect(self, name):
         lo, hi = self.kit[name]["min"], self.kit[name]["max"]
@@ -143,6 +149,55 @@ class Place:
                 with self.runs.at(last[0], last[1], 0.0, rz=ang):
                     post(self.runs)
 
+    def inside(self, x, y, skip=None):
+        """Whether a point of the ground is under a structure (but for the one numbered `skip`)."""
+        q = np.array((x, y))
+        for n, i in enumerate(self.items):
+            if n == skip or i["z"] > 0:
+                continue
+            o = i["outline"]
+            e, d = np.roll(o, -1, 0) - o, q - o
+            if np.all(e[:, 0] * d[:, 1] - e[:, 1] * d[:, 0] >= 0):
+                return True
+        return False
+
+    def grow(self, decay=0.5):
+        """Overgrows the place: the spots each structure marks (sprout, in derelict_kit) are taken the
+        more the more it has decayed, and grass comes up in drifts over the open ground. How many plants."""
+        if not os.path.isdir(PLANTS):
+            kit.log("no plants at %s (the app downloads them with a backdrop): %s stays bare" % (PLANTS, self.name))
+            return 0
+        r = random.Random(self.seed * 31 + 7)
+        spots = []
+        for n, i in enumerate(self.items):
+            e = self.kit[i["name"]]
+            d = e.get("decay", decay)
+            c, s = math.cos(i["rot"]), math.sin(i["rot"])
+            for kind, pts in e.get("grow", {}).items():
+                for gx, gy, gz in pts:
+                    x, y = i["x"] + gx * c + gz * s, i["y"] + gx * s - gz * c
+                    if kind != "foot" or not self.inside(x, y, n):
+                        spots.append((kind, x, y, i["z"] + gy, d))
+        for kind, pts in self.runs.grow.items():
+            spots += [(kind, x, y, z, decay) for x, y, z in pts if not self.inside(x, y)]
+        lo, hi = self.bounds()
+        lo, hi = lo - 12, hi + 12
+        for _ in range(int((hi[0] - lo[0]) * (hi[1] - lo[1]) * (0.008 + 0.05 * decay))):
+            x, y = r.uniform(lo[0], hi[0]), r.uniform(lo[1], hi[1])
+            if kit.fbm(x * 0.05, y * 0.05, self.seed) > 0.42 + 0.2 * (1 - decay) and not self.inside(x, y):
+                spots.append(("wild", x, y, 0.0, decay))
+        for kind, x, y, z, d in spots:
+            (c0, c1), mix = MIX[kind]
+            if r.random() > c0 + (c1 - c0) * d:
+                continue
+            what = r.choices(list(mix), list(mix.values()))[0]
+            f = FLORA[what]
+            small = 0.55 if kind == "roof" and what in ("shrub", "sapling") else 1.0
+            spread = f["spread"] * (0.5 if kind in ("roof", "rubble") else 1.0)
+            for _ in range(r.randint(*f["bunch"])):
+                self.planted.append((what, x + r.gauss(0, spread), y + r.gauss(0, spread), z - 0.02, r.uniform(0, 2 * math.pi), small * r.uniform(*f["scale"])))
+        return len(self.planted)
+
     def bounds(self):
         pts = np.concatenate([i["outline"] for i in self.items])
         return pts.min(0), pts.max(0)
@@ -168,6 +223,11 @@ class Place:
             self.runs.meta = dict(kind="fence", note="the fence and wall runs of %s" % self.name)
             e = kit.write_gltf(self.runs, self.sets, out=self.dir, tex=self.tex)
             prop(os.path.join(self.dir, e["file"]), "Fences")
+        grown = ""
+        if self.planted:
+            path, n, tris = write_growth(self.dir, self.name + "_growth", self.planted)
+            prop(path, "Growth")
+            grown = ", %d plants (%.1f M triangles drawn)" % (n, tris / 1e6)
         lo, hi = self.bounds()
         cx, cy = 0.5 * (lo + hi)
         r = 0.5 * float(np.linalg.norm(hi - lo))
@@ -179,8 +239,167 @@ class Place:
         path = os.path.join(self.dir, self.name + ".fvscene")
         with open(path, "w") as f:
             json.dump(scene, f, indent=1)
-        kit.log("%s: %d structures, %d fence pieces, %.0f x %.0f m -> %s" % (self.name, len(self.items), self.pieces, hi[0] - lo[0], hi[1] - lo[1], path))
+        kit.log("%s: %d structures, %d fence pieces%s, %.0f x %.0f m -> %s" % (self.name, len(self.items), self.pieces, grown, hi[0] - lo[0], hi[1] - lo[1], path))
         return path
+
+
+# ------------------------------------------------------------------ what grows over a place
+# The plants are the backdrop's own (the kit the app downloads into assets/backdrop, Poly Haven, CC0):
+# a place copies the shapes it uses into one model of its own, every plant a copy of one of them
+# (EXT_mesh_gpu_instancing), and names their textures where they are.
+FLORA = {
+    # the kit's folder, which of its shapes (by their triangles), how large, and how many stand together how far apart
+    "grass": dict(file="grass_medium_01", tris=(250, 1600), scale=(1.4, 2.8), bunch=(5, 11), spread=0.32),
+    "fern": dict(file="fern_02", tris=(0, 1e9), scale=(0.8, 1.5), bunch=(1, 3), spread=0.4),
+    "shrub": dict(file="shrub_02", tris=(0, 1e9), scale=(0.5, 1.1), bunch=(1, 1), spread=0.0),
+    "sapling": dict(file="fir_sapling", tris=(0, 152000), scale=(1.0, 2.6), bunch=(1, 1), spread=0.0),
+    "flower": dict(file="dandelion_01", tris=(0, 4000), scale=(1.0, 1.6), bunch=(2, 6), spread=0.3),
+    "twigs": dict(file="dry_branches_medium_01", tris=(0, 1e9), scale=(0.8, 1.4), bunch=(1, 2), spread=0.5),
+}
+# by the kind of spot: the chance one is taken where nothing has decayed and where everything has, and what takes it
+MIX = {
+    "foot": ((0.15, 0.95), dict(grass=60, fern=12, shrub=20, sapling=8)),
+    "floor": ((0.0, 0.7), dict(grass=70, fern=25, twigs=5)),
+    "roof": ((0.0, 0.6), dict(grass=85, shrub=10, sapling=5)),
+    "rubble": ((0.4, 1.0), dict(grass=55, fern=15, shrub=20, sapling=10)),
+    "wild": ((1.0, 1.0), dict(grass=78, flower=8, shrub=7, sapling=4, twigs=3)),
+}
+COMPONENT = {5120: np.int8, 5121: np.uint8, 5122: np.int16, 5123: np.uint16, 5125: np.uint32, 5126: np.float32}
+WIDTH = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}
+
+
+def quat_mul(a, b):
+    """The turn b, then the turn a (x, y, z, w)."""
+    ax, ay, az, aw = a
+    bx, by, bz, bw = b
+    return (aw * bx + ax * bw + ay * bz - az * by, aw * by - ax * bz + ay * bw + az * bx,
+            aw * bz + ax * by - ay * bx + az * bw, aw * bw - ax * bx - ay * by - az * bz)
+
+
+class Plant:
+    """One glTF of the plant kit: its shapes (a node each), read as they are needed."""
+
+    def __init__(self, folder):
+        self.dir = os.path.join(PLANTS, folder)
+        with open(os.path.join(self.dir, folder + "_1k.gltf"), encoding="utf8") as f:
+            self.doc = json.load(f)
+        with open(os.path.join(self.dir, self.doc["buffers"][0]["uri"]), "rb") as f:
+            self.blob = f.read()
+
+    def triangles(self, node):
+        mesh = self.doc["meshes"][self.doc["nodes"][node]["mesh"]]
+        return sum(self.doc["accessors"][p["indices"]]["count"] // 3 for p in mesh["primitives"])
+
+    def shapes(self, lo, hi):
+        return [i for i, n in enumerate(self.doc["nodes"]) if "mesh" in n and lo <= self.triangles(i) <= hi]
+
+    def read(self, accessor):
+        a = self.doc["accessors"][accessor]
+        v = self.doc["bufferViews"][a["bufferView"]]
+        dt, w = np.dtype(COMPONENT[a["componentType"]]), WIDTH[a["type"]]
+        stride = v.get("byteStride") or dt.itemsize * w
+        arr = np.ndarray((a["count"], w), dt, self.blob, v.get("byteOffset", 0) + a.get("byteOffset", 0), (stride, dt.itemsize))
+        return arr / np.iinfo(dt).max if a.get("normalized") else arr
+
+
+class Model:
+    """A glTF written piece by piece."""
+
+    def __init__(self):
+        self.blob = bytearray()
+        self.doc = dict(asset=dict(version="2.0", generator="derelict_place.py", copyright="plants: Poly Haven, CC0"), scene=0, scenes=[dict(nodes=[])],
+                        nodes=[], meshes=[], materials=[], textures=[], images=[], samplers=[], bufferViews=[], accessors=[], extensionsUsed=["EXT_mesh_gpu_instancing"])
+
+    def accessor(self, arr, kind, comp, target=None, bounds=False):
+        arr = np.ascontiguousarray(arr)
+        while len(self.blob) % 4:
+            self.blob.append(0)
+        view = dict(buffer=0, byteOffset=len(self.blob), byteLength=arr.nbytes)
+        if target:
+            view["target"] = target
+        self.doc["bufferViews"].append(view)
+        self.blob.extend(arr.tobytes())
+        a = dict(bufferView=len(self.doc["bufferViews"]) - 1, componentType=comp, count=len(arr), type=kind)
+        if bounds:
+            a["min"], a["max"] = arr.min(0).tolist(), arr.max(0).tolist()
+        self.doc["accessors"].append(a)
+        return len(self.doc["accessors"]) - 1
+
+    def write(self, folder, name):
+        self.doc["buffers"] = [dict(uri=name + ".bin", byteLength=len(self.blob))]
+        with open(os.path.join(folder, name + ".bin"), "wb") as f:
+            f.write(self.blob)
+        path = os.path.join(folder, name + ".gltf")
+        with open(path, "w") as f:
+            json.dump(self.doc, f, separators=(",", ":"))
+        return path
+
+
+def write_growth(folder, name, planted):
+    """One model of every plant of a place: `planted` lists (plant, x, y, z, turn, size) as the place is
+    laid out. Each shape of the kit that is used comes over once, with its material; every plant is a
+    copy of one. Returns the file and how many plants and triangles it draws."""
+    r = random.Random(len(planted))
+    out = Model()
+    kinds = {}
+    for what, x, y, z, turn, size in planted:
+        kinds.setdefault(what, []).append((x, y, z, turn, size))
+    drawn = 0
+    for what, spots in kinds.items():
+        f = FLORA[what]
+        plant = Plant(f["file"])
+        doc = plant.doc
+        shapes = plant.shapes(*f["tris"])
+        used = sorted(set(doc.get("extensionsUsed", [])) | set(out.doc["extensionsUsed"]))
+        out.doc["extensionsUsed"] = used
+        # its materials, and the textures they name, where the kit keeps them
+        tex0, img0, smp0, mat0 = len(out.doc["textures"]), len(out.doc["images"]), len(out.doc["samplers"]), len(out.doc["materials"])
+        out.doc["samplers"] += doc.get("samplers", [])
+        for image in doc.get("images", []):
+            uri = os.path.relpath(os.path.join(plant.dir, image["uri"]), folder).replace("\\", "/")
+            out.doc["images"].append(dict(image, uri=uri))
+        for t in doc.get("textures", []):
+            t = json.loads(json.dumps(t))
+            if "source" in t:
+                t["source"] += img0
+            if "sampler" in t:
+                t["sampler"] += smp0
+            for ext in t.get("extensions", {}).values():
+                if isinstance(ext, dict) and "source" in ext:
+                    ext["source"] += img0
+            out.doc["textures"].append(t)
+
+        def retex(o):
+            if isinstance(o, dict):
+                return {k: (v + tex0 if k == "index" and isinstance(v, int) else retex(v)) for k, v in o.items()}
+            return [retex(v) for v in o] if isinstance(o, list) else o
+
+        out.doc["materials"] += [retex(m) for m in doc["materials"]]
+        share = [[] for _ in shapes]
+        for s in spots:
+            share[r.randrange(len(shapes))].append(s)
+        for ni, mine in zip(shapes, share):
+            if not mine:
+                continue
+            node = doc["nodes"][ni]
+            prims = []
+            for p in doc["meshes"][node["mesh"]]["primitives"]:
+                att = dict(POSITION=out.accessor(plant.read(p["attributes"]["POSITION"]).astype(np.float32), "VEC3", 5126, 34962, True))
+                for key, kind in (("NORMAL", "VEC3"), ("TEXCOORD_0", "VEC2"), ("TANGENT", "VEC4")):
+                    if key in p["attributes"]:
+                        att[key] = out.accessor(plant.read(p["attributes"][key]).astype(np.float32), kind, 5126, 34962)
+                idx = plant.read(p["indices"]).astype(np.uint32).ravel()
+                prims.append(dict(attributes=att, indices=out.accessor(idx, "SCALAR", 5125, 34963), material=p.get("material", 0) + mat0))
+                drawn += len(idx) // 3 * len(mine)
+            out.doc["meshes"].append(dict(name=node.get("name", what), primitives=prims))
+            own, grown = node.get("rotation", [0, 0, 0, 1]), node.get("scale", [1, 1, 1])
+            T = np.array([(x, z, -y) for x, y, z, _, _ in mine], np.float32)
+            Rq = np.array([quat_mul((0.0, math.sin(t / 2), 0.0, math.cos(t / 2)), own) for _, _, _, t, _ in mine], np.float32)
+            S = np.array([[s * grown[0], s * grown[1], s * grown[2]] for _, _, _, _, s in mine], np.float32)
+            out.doc["nodes"].append(dict(name=node.get("name", what), mesh=len(out.doc["meshes"]) - 1, extensions=dict(EXT_mesh_gpu_instancing=dict(
+                attributes=dict(TRANSLATION=out.accessor(T, "VEC3", 5126), ROTATION=out.accessor(Rq, "VEC4", 5126), SCALE=out.accessor(S, "VEC3", 5126))))))
+            out.doc["scenes"][0]["nodes"].append(len(out.doc["nodes"]) - 1)
+    return out.write(folder, name), len(planted), drawn
 
 
 # ------------------------------------------------------------------ the fences a place runs
@@ -297,6 +516,8 @@ def lay(spec, name=None):
     seed = int(params.pop("seed", 1))
     p = Place(name or "%s_%d" % (kind, seed), seed)
     PLACES[kind](p, **params)
+    if not kit.opt("--bare"):
+        p.grow(float(params.get("decay", 0.5)))
     return p.write()
 
 

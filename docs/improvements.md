@@ -851,6 +851,15 @@ first trial after a long still 260 ms (see the entry below).
   files by full paths; it keeps the lighting and the ground the app has (no backdrop: its plants
   would stand inside the buildings); yards are empty; the three kinds are fixed plans with their
   numbers shaken, not grown from rules.
+  **Overgrown by its decay** (same day): every structure marks where plants take hold (`grow` in
+  `structures.json`: the foot of its walls, its rubble, flat roofs, floors open to the weather), and
+  a place takes those spots the more the more it has decayed, with drifts over its open ground. The
+  plants are the backdrop's own (`assets/backdrop`), copied into one model a place
+  (`<name>_growth.gltf`, a node a shape, every plant a copy by EXT_mesh_gpu_instancing: 2,000 to
+  6,000 plants). One headless open of an overgrown farm: 0.6 s, no notices. Left: the plants stand
+  still in wind; a shrub at a wall's foot reaches through the wall; firs only (the kit has no
+  broadleaf); with a meadow or forest backdrop its own plants still stand inside the buildings (the
+  planter needs to keep clear of props: a renderer change).
 - **Bounded protocol reads for HDDs** — untested. `protocol::handle` runs on tokio's blocking pool
   (512 threads); fewer parallel reads would need a limit of our own.
 - **Verbatim paths sent to the frontend** — edge case. `dunce` keeps the `\\?\` prefix where

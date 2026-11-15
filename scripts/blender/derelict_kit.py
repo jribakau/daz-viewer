@@ -225,6 +225,8 @@ class Builder:
         self.M = np.eye(4)
         self.parts = {}
         self.meta = {}
+        self.grow = {}                              # where plants take hold, by kind (sprout)
+        self.grng = random.Random(seed * 7919 + 1)  # its own dice, so marking them moves no geometry
 
     @contextmanager
     def at(self, x=0.0, y=0.0, z=0.0, rz=0.0, ry=0.0, rx=0.0, M=None):
@@ -246,6 +248,33 @@ class Builder:
 
     def world(self, p):
         return np.asarray(p, float) @ self.M[:3, :3].T + self.M[:3, 3]
+
+    # ---- where plants take hold: "foot" (the ground by a wall), "floor" (a floor or slab open to
+    # the weather), "roof" (a flat roof or deck), "rubble" (a heap). The manifest lists them (`grow`).
+    def sprout(self, kind, pts):
+        self.grow.setdefault(kind, []).extend(self.world(np.asarray(pts, float).reshape(-1, 3)).tolist())
+
+    def sprout_line(self, kind, p0, p1, every=1.0, z=0.0):
+        p0, p1 = np.asarray(p0, float), np.asarray(p1, float)
+        n = max(1, int(float(np.linalg.norm(p1 - p0)) / every))
+        for i in range(n):
+            q = p0 + (p1 - p0) * (i + self.grng.random()) / n
+            self.sprout(kind, [(q[0], q[1], z)])
+
+    def sprout_round(self, x0, y0, x1, y1, off=0.3, every=1.0, kind="foot"):
+        """Along the outside of a rectangle, `off` from it."""
+        c = [(x0 - off, y0 - off), (x1 + off, y0 - off), (x1 + off, y1 + off), (x0 - off, y1 + off)]
+        for a, e in zip(c, c[1:] + c[:1]):
+            self.sprout_line(kind, a, e, every)
+
+    def sprout_area(self, kind, x0, y0, x1, y1, z=0.0, per=0.2):
+        """`per` to the square metre over a rectangle at height z."""
+        for _ in range(int((x1 - x0) * (y1 - y0) * per + 0.5)):
+            self.sprout(kind, [(self.grng.uniform(x0, x1), self.grng.uniform(y0, y1), z)])
+
+    def sprout_about(self, x, y, r=0.7, n=3, kind="foot"):
+        for _ in range(n):
+            self.sprout(kind, [(x + self.grng.uniform(-r, r), y + self.grng.uniform(-r, r), 0.0)])
 
     def emit(self, mat, P, N, UV, I, tint=None):
         P = np.asarray(P, float).reshape(-1, 3)
@@ -436,6 +465,8 @@ class Builder:
                 z = h * (1 - q * q) ** 1.3 * (0.35 + 1.3 * fbm(x * 1.1 + 3, y * 1.1 + 3, seed)) - 0.08 * q ** 4
                 P[j, i] = (x, y, z)
         self.grid(mat, P, P[..., :2] / SCALE[mat] + self.uvo(), tint, flip=True)
+        for _ in range(max(2, int(rx * ry * 1.2))):
+            self.sprout("rubble", [P[self.grng.randrange(1, rings - 1), self.grng.randrange(segs)]])
 
     # ---- sheet metal
     def sheet(self, mat, w, l0, l1=None, pitch=0.076, depth=0.018, per=5, rows=1, cuts=(), bend=0.0,
@@ -783,6 +814,8 @@ def tin_shed(b):
         b.plank_door(DW - 0.02, DH - 0.06)
     with b.at(x1 + 1.3, 0.3, 0.03, rz=0.5, rx=-math.radians(87)):
         b.sheet("tin", 0.83, 2.1, bend=0.05, rows=4)
+    b.sprout_round(x0, y0, x1, y1)
+    b.sprout_area("floor", x0 + 0.3, y0 + 0.3, x1 - 0.3, y1 - 0.3, 0.0, 0.25)
     b.meta = dict(kind="shed", enterable=True, doors=[door(DX + DW / 2, y0, DW, DH, 0, -1)],
                   note="lean-to of corrugated sheet on a timber frame, earth floor")
 
@@ -868,6 +901,8 @@ def plank_barn(b):
         if sg == -1:
             pts, uv = pts[::-1], uv[::-1]
         b.quad("tin", pts, uv, t)
+    b.sprout_round(x0, y0, x1, y1)
+    b.sprout_area("floor", x0 + 0.4, y0 + 0.4, x1 - 0.4, y1 - 0.4, 0.0, 0.12)
     b.meta = dict(kind="barn", enterable=True, doors=[door(0, y0, DW, DH, 0, -1)],
                   note="timber barn, boards missing, tin roof with holes, earth floor")
 
@@ -907,6 +942,8 @@ def garage(b):
     for px in (bx0 + 0.04, bx1 - 0.04):
         for py in (by1 - 2.56, by1 - 1.3, by1 - 0.04):
             b.box("rust", (px - 0.025, py - 0.025, 0.06), (px + 0.025, py + 0.025, 0.86))
+    b.sprout_round(x0, y0, x1, y1)
+    b.sprout_area("roof", x0, y0, x1, y1, H + 0.22, 0.06)
     b.meta = dict(kind="garage", enterable=True,
                   doors=[door(x0 + 2.3, y0, 3.2, 1.25, 0, -1), door(x0 + 5.675, y0, 0.95, 2.05, 0, -1)],
                   note="plastered brick workshop, flat concrete roof, roller door jammed half open")
@@ -966,6 +1003,8 @@ def brick_ruin(b):
     with b.at(-2.3, 0.3, 0):
         b.mound("rubble", 1.3, 1.0, 0.35)
         scatter_bricks(b, 30, 1.3, 1.0, 0.35)
+    b.sprout_round(x0, y0, x1, y1, every=0.8)
+    b.sprout_area("floor", x0 + 0.5, y0 + 0.5, x1 - 0.5, y1 - 0.5, 0.06, 0.2)
     b.meta = dict(kind="ruin", enterable=True, doors=[door(x0 + 4.5, y0, 1.0, 2.1, 0, -1)],
                   note="burnt-out brick house: no roof, broken walls, a chimney left standing")
 
@@ -991,6 +1030,9 @@ def pillbox(b):
             b.lathe("rust", [(0.16, 0.0), (0.02, 0.11)], 10)
     with b.at(M=frame((0.9, 1.15, 0), (-1, 0, 0), UP)):
         b.wall(1.8, H, 0.3, "stained", "stained", "stained")
+    for i in range(18):
+        b.sprout("foot", [(3.45 * math.cos(i * 0.349), 3.45 * math.sin(i * 0.349), 0.0)])
+    b.sprout_area("roof", -2.2, -2.2, 2.2, 2.2, H + 0.45, 0.08)
     b.meta = dict(kind="bunker", enterable=True, doors=[door(0, yd, 0.9, 1.85, 0, 1)],
                   note="six-sided concrete pillbox, a firing slit in five walls, the door in the sixth (the back)")
 
@@ -1040,6 +1082,8 @@ def water_tower(b):
     b.tube("rust", (0, 0, zt + 0.9), (0, 0, zt + 1.4), 0.03, 6)
     b.tube("rust", (0, 0, -0.5), (0, 0, zb - 0.4), 0.16, 12)
     b.ladder((0, -3.06, 0.0), (0, -3.04, zd + 1.05))
+    for sx, sy in CORNERS:
+        b.sprout_about(sx * B0, sy * B0)
     b.meta = dict(kind="tower", enterable=False, note="steel water tower, a landmark; its ladder is not climbed")
 
 
@@ -1088,6 +1132,8 @@ def watch_tower(b):
     with b.at(M=frame((1.9, 1.9, roofz(1.9) + 0.1), (-1, 0, 0), (0, -1, dz))):
         b.clad(TIN, 0, 3.8, 3.8 * math.hypot(1.0, dz), z0=0.0, missing=0.1)
     b.ladder((1.05, -2.75, 0.0), (1.05, -1.5, HP + 0.9), width=0.5, mat="planks", timber=True, spacing=0.33)
+    for sx, sy in CORNERS:
+        b.sprout_about(sx * B0, sy * B0)
     b.meta = dict(kind="tower", enterable=False, note="timber guard tower with a boarded lookout under a tin roof")
 
 
@@ -1142,6 +1188,7 @@ def container(b, paint="redtin", opened=True):
         leaf(1)
     with b.at(x1 - 0.14, y0 + 0.035, 0.17, rz=math.pi + math.radians(7 if opened else 0)):
         leaf(-1)
+    b.sprout_round(x0, y0, x1, y1, 0.2, 1.2)
     b.meta = dict(kind="container", enterable=opened, stacks=True,
                   doors=[door(0, y0, W - 0.3, lh, 0, -1)] if opened else [],
                   note="20 ft shipping container" + (", one door swung open" if opened else ", shut"))
@@ -1186,6 +1233,8 @@ def fuel_tank(b):
     b.box("floor", (-4.6, -2.6, -1.0), (4.6, 2.6, 0.04))
     with b.at(1.55, -2.95, 0):
         b.mound("rubble", 0.9, 0.55, 0.22)
+    b.sprout_round(-4.7, -2.7, 4.7, 2.7)
+    b.sprout_area("floor", -4.4, -2.4, 4.4, 2.4, 0.04, 0.1)
     b.meta = dict(kind="tank", enterable=False, note="fuel tank on concrete saddles inside a low spill wall, breached at the front")
 
 
@@ -1268,6 +1317,11 @@ def hangar(b):
                 b.box("rust", (0.08, -0.04, z), (lw - 0.08, 0.04, z + 0.08))
             with b.at(0, -0.045, 0):
                 b.clad("redtin", 0, lw, lh, z0=0.05, missing=0.12, loose=0.12)
+    for sx in (-1, 1):
+        b.sprout_line("foot", (sx * (Rr + 0.35), y0), (sx * (Rr + 0.35), y1))
+    b.sprout_line("foot", (-Rr, y1 + 0.35), (Rr, y1 + 0.35))
+    b.sprout_area("floor", -Rr, y0 - 6.0, Rr, y0 - 0.5, 0.06, 0.03)
+    b.sprout_area("floor", -Rr + 1, y0 + 1, Rr - 1, y1 - 1, 0.06, 0.01)
     b.meta = dict(kind="hangar", enterable=True, doors=[door(1.3, y0, OW - 2.6, OH, 0, -1), door(0, y1, 1.0, 2.1, 0, 1)],
                   note="arched hangar of corrugated sheet on steel ribs, sheets gone near the crown, one sliding door left")
 
@@ -1279,6 +1333,8 @@ def fence_tin(b, gap=False):
     with b.at(-1.5, 0, 0):
         b.clad(TIN, 0, 3.0, 1.95, z0=0.04, cover=0.75, lap=0.05, jit=0.14,
                missing=0.3 if gap else 0.0, loose=0.3 if gap else 0.08)
+    b.sprout_line("foot", (-1.5, -0.25), (1.5, -0.25), 0.7)
+    b.sprout_line("foot", (-1.5, 0.3), (1.5, 0.3), 0.7)
     b.meta = dict(kind="fence", module=3.0, post="left", note="3 m of sheet fence along x, its post at the left end")
 
 
@@ -1288,6 +1344,8 @@ def fence_planks(b):
         b.beam("planks", (-1.45, 0.045, z), (1.5, 0.045, z), 0.045, 0.09)
     with b.at(-1.5, 0, 0):
         b.boards(WOOD, 0.0, 3.0, 1.5, z0=0.06, bw=0.11, gap=(0.025, 0.05), missing=0.12, broken=0.12, loose=0.1, jit=0.05)
+    b.sprout_line("foot", (-1.5, -0.25), (1.5, -0.25), 0.7)
+    b.sprout_line("foot", (-1.5, 0.3), (1.5, 0.3), 0.7)
     b.meta = dict(kind="fence", module=3.0, post="left", note="3 m of picket fence along x, its post at the left end")
 
 
@@ -1319,6 +1377,8 @@ def wall_panel(b, broken=False):
             b.box("concrete", (0, -0.03, 0), (1.3, 0.03, 0.59))
         with b.at(0.9, -0.5, 0):
             b.mound("rubble", 0.7, 0.45, 0.16)
+    b.sprout_line("foot", (-1.5, -0.25), (1.5, -0.25), 0.7)
+    b.sprout_line("foot", (-1.5, 0.3), (1.5, 0.3), 0.7)
     b.meta = dict(kind="fence", module=3.0, post="left", note="3 m of precast concrete wall along x, its post at the left end")
 
 
@@ -1363,6 +1423,8 @@ def radio_mast(b):
     b.ladder((0, -hw(0.3) - 0.03, 0.3), (0, -hw(zp) - 0.03, zp), width=0.4, spacing=0.35)
     b.box("stained", (0.3, 0.2, -1.0), (1.4, 1.1, 0.12))
     b.box("green", (0.4, 0.3, 0.12), (1.3, 1.0, 1.7))
+    for sx, sy in CORNERS:
+        b.sprout_about(sx * B0, sy * B0)
     b.meta = dict(kind="tower", enterable=False, note="30 m lattice mast in faded red and bare bands, dishes and a platform near the top")
 
 
@@ -1449,6 +1511,11 @@ def concrete_shell(b):
     with b.at(3.6, -3.2, 0.06):
         b.mound("rubble", 1.3, 1.0, 0.4)
         scatter_bricks(b, 25, 1.3, 1.0, 0.4)
+    b.sprout_round(-6.3, -4.8, 6.3, 4.8)
+    b.sprout_area("floor", -6.0, -4.5, 6.0, 4.5, 0.06, 0.03)
+    for k in (1, 2):
+        b.sprout_area("roof", -6.0, -4.5, 2.2, 4.5, k * SH, 0.03)
+    b.sprout_area("roof", -6.1, -4.6, 2.3, 4.6, 3 * SH, 0.05)
     b.meta = dict(kind="building", enterable=True, floors=3,
                   doors=[door(-4.0, -4.5, 3.6, 2.7, 0, -1), door(0.0, -4.5, 3.6, 2.7, 0, -1)],
                   note="unfinished three-storey concrete frame: open floors, half-built brick infill, stairs up to the roof slab, no railings")
@@ -1524,6 +1591,7 @@ def cabin(b):
     b.box("brick", (x0 - 0.55, -0.45, -1.0), (x0, 0.45, 3.0))
     b.box("brick", (x0 - 0.42, -0.3, 3.0), (x0 - 0.02, 0.3, HR + 0.9))
     b.box("stained", (x0 - 0.48, -0.36, HR + 0.9), (x0 + 0.04, 0.36, HR + 0.97))
+    b.sprout_round(x0, y0 - 1.7, x1, y1)
     b.meta = dict(kind="house", enterable=True, floor=FZ, doors=[door(0.0, y0, 0.9, 2.0, 0, -1)],
                   note="one-room timber cabin on piers, a porch at the front, windows boarded or broken, a brick chimney; its floor stands 0.36 m up")
 
@@ -1798,6 +1866,10 @@ def panel_block(b, floors=5, sections=3, decay=0.5, style="panel"):
                     b.wall(Dp - GAP, top, TW, skin, "grey", "stained" if not brick else skin, base=-0.1, ends=(False, False),
                            tints=(face(), room(0 if end == 0 else nb - 1, k)),
                            uvo=((m * Dp) / ssc, -F(k) / ssc) if brick else None)
+    b.sprout_round(x0, y0, x1, y1, 0.35, 0.9)
+    for j in range(nb):
+        if hb[j] == floors:
+            b.sprout_area("roof", xs[j], y0 + 0.3, xs[j + 1], y1 - 0.3, F(floors) + 0.09, 0.04)
     doors = [door(xs[j] + 1.96, y0, 1.0, 2.0, 0, -1) for j in range(nb) if info[j][1] == 2 and hb[j] > 0]
     state = "lived in, shabby" if d < 0.3 else "abandoned" if d < 0.7 else "an end fallen in"
     b.meta = dict(kind="apartments", enterable=True, generator="panel_block", floors=floors, sections=sections, decay=d, style=style,
@@ -1900,7 +1972,8 @@ def write_gltf(b, index, out=None, tex="textures/"):
     entry = {"name": b.name, "file": b.name + ".gltf", **meta,
              "size": [round(float(v), 2) for v in (hi[0] - lo[0], max(hi[1], 0.0), hi[2] - lo[2])],
              "min": [round(float(v), 2) for v in lo], "max": [round(float(v), 2) for v in hi],
-             "triangles": int(tris), "materials": list(b.parts.keys())}
+             "triangles": int(tris), "materials": list(b.parts.keys()),
+             "grow": {k: [[round(x, 2), round(z, 2), round(-y, 2)] for x, y, z in v] for k, v in b.grow.items()}}
     doc = {"asset": {"version": "2.0", "generator": "derelict_kit.py", "copyright": "shapes: this project; textures: Poly Haven, CC0"},
            "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"name": b.name, "mesh": 0, "extras": meta}],
            "meshes": [{"name": b.name, "primitives": prims}], "materials": materials,
