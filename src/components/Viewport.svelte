@@ -39,8 +39,9 @@
   // frame's shape in the viewport, with bars around it; as a guide the stage is the whole viewport and
   // the renderer widens its view to hold the frame, drawn over it.
   const frame = $derived(app.settings.view.frame ?? defaultFrame)
-  const fitted = $derived(frame.aspect > 0 && frame.mode === 'fit')
-  const guided = $derived(frame.aspect > 0 && frame.mode === 'guide')
+  // play mode fills the screen: no frame then
+  const fitted = $derived(!play.on && frame.aspect > 0 && frame.mode === 'fit')
+  const guided = $derived(!play.on && frame.aspect > 0 && frame.mode === 'guide')
   /** Where the renderer's picture is in the viewport, in CSS pixels. */
   let stage = $state<Rect>({ x: 0, y: 0, w: 0, h: 0 })
   const gate = $derived.by<Rect | null>(() => {
@@ -617,7 +618,7 @@
         <button
           class="icon"
           onclick={() => void play.start()}
-          title="Play: walk about the scene in first person, get into the ship and fly it (P). Escape stops"
+          title="Play, full screen: walk about the scene in first person, put the ship down ahead (B) and fly it (P). Escape stops"
           aria-label="Play"
         >
           <Icon name="gamepad" size={15} />

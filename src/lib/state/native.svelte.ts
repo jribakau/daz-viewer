@@ -119,6 +119,11 @@ class NativeClient {
   /** Of the changes since the last `lighting.set`, one that changes the path trace: the set touches the RTX view (a grade alone leaves a still refining). */
   private lightingTouches = false
   /**
+   * The gesture the Light tab's sets are a part of, one step of the renderer's history however long it
+   * runs (protocol 86): play mode's clock moving the sky. None otherwise.
+   */
+  lightingGesture: { id: string; label: string } | null = null
+  /**
    * The Light tab's changes on their way as `lighting.set`, and the World tab's as `backdrop.set`. While
    * one is queued or on its way its topic isn't copied back, so a slider doesn't jump back to a value
    * it just left.
@@ -128,7 +133,8 @@ class NativeClient {
       const touch = this.lightingTouches
       this.lightingTouches = false
       try {
-        await this.cmd('lighting.set', lightingPatch(app.lighting, app.raster, app.settings.hdri, app.lens.fStop) as Record<string, unknown>, { touch })
+        const patch = lightingPatch(app.lighting, app.raster, app.settings.hdri, app.lens.fStop) as Record<string, unknown>
+        await this.cmd('lighting.set', this.lightingGesture ? { ...patch, gesture: this.lightingGesture } : patch, { touch })
       } catch (e) {
         app.notify(`Lighting: ${(e as Error).message ?? e}`, 'warn')
       }

@@ -1,10 +1,14 @@
 <script lang="ts">
   // Play mode's heads-up display over the view: a dot to aim with on foot, what F does here, the
-  // ship's speed, height and throttle in flight, and the keys.
+  // ship's speed, height and throttle in flight, the game's clock and how fast it runs, and the keys.
   import { play } from '../lib/play.svelte'
   import { heightText, playHints, speedText } from '../lib/playKeys'
+  import { scaleText } from '../lib/playClock'
+  import { clock, clockHour } from '../lib/sunPath'
+  import { app } from '../lib/state/app.svelte'
 
   const t = $derived(play.topic)
+  const time = $derived(clock(clockHour(app.lighting)))
   const hints = $derived(playHints(t))
   const throttle = $derived(Math.max(-1, Math.min(1, t.throttle ?? 0)))
 </script>
@@ -35,6 +39,10 @@
       {#if t.boost}<div class="boost">Boost</div>{/if}
     </div>
   {/if}
+  <div class="clock" title="The game's time: [ slower, ] faster">
+    <span class="value">{time}</span>
+    <span class="label" class:running={play.timeScale > 0}>{scaleText(play.timeScale)}</span>
+  </div>
   {#if hints.length}
     <div class="keys">
       {#each hints as h (h)}<span>{h}</span>{/each}
@@ -136,6 +144,24 @@
     color: #ffb347;
     letter-spacing: 0.08em;
     text-transform: uppercase;
+  }
+  .clock {
+    position: absolute;
+    right: 16px;
+    top: 14px;
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    padding: 6px 10px;
+    border-radius: 6px;
+    background: rgb(0 0 0 / 40%);
+  }
+  .clock .value {
+    font-size: 14px;
+  }
+  .clock .running {
+    opacity: 1;
+    color: #ffb347;
   }
   .keys {
     position: absolute;

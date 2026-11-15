@@ -7,6 +7,8 @@ describe('play keys', () => {
     expect(playKeys(['KeyW'])).toBe(1)
     expect(playKeys(['KeyW', 'ShiftLeft', 'KeyD'])).toBe(PLAY_KEY.forward | PLAY_KEY.fast | PLAY_KEY.right)
     expect(PLAY_KEY.view).toBe(1 << 10)
+    expect(playKeys(['KeyL'])).toBe(1 << 11)
+    expect(playKeys(['KeyB'])).toBe(1 << 12)
   })
 
   it('reads either Ctrl or C as down, and the arrows as WASD', () => {
@@ -26,6 +28,10 @@ describe('play keys', () => {
     expect(playHints({ active: true, mode: 'fly', view: 'chase' })).toContain('V cockpit')
     expect(playHints({ active: true, mode: 'fly', view: 'cockpit' })).toContain('V chase camera')
     expect(playHints({ active: true, mode: 'enter' })).toEqual([])
+    expect(playHints({ active: true, mode: 'walk', torch: false })).toContain('L torch on')
+    expect(playHints({ active: true, mode: 'walk', torch: true })).toContain('L torch off')
+    expect(playHints({ active: true, mode: 'walk' })).toContain('B ship here')
+    expect(playHints({ active: true, mode: 'fly' })).toContain('[ ] time')
   })
 
   it('shows speed and height in the units that read', () => {

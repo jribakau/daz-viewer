@@ -817,9 +817,16 @@ first trial after a long still 260 ms (see the entry below).
     colors (Creekside) could sit on it.
 - **Play mode** (built 2026-11-15, awaiting a look: the viewport's gamepad button or P; renderer
   `fv_play.*`, `fv_host_play.cpp`; the ship is `resources/vehicles/scrappy_fighter.glb`, made by
-  `scripts/blender/scrappy_ship.py`). Left: the ship meets props through one ray along its flight (a wingtip can clip a wall) and
-  the walker through rays (a thin part can slip between them); on a planet the walker stands on the
-  sea; the engines' glow is on or off, not by the throttle; no sound, no gamepad.
+  `scripts/blender/scrappy_ship.py`). Since 11-15 it is full screen (the window and the view; the
+  panels make way), B puts a ship down ahead (none at the start), L is a torch in hand, and [ ] run
+  the game's clock (`src/lib/playClock.ts`), which moves the sky, one step of the history (protocol
+  86). The walker and the ship meet props, the planet's places, and the backdrop's trees (a trunk
+  found from each tree's mesh, `fv::play::trunkOf`) and stones (their own triangles). Left: the ship
+  meets things through rays from its centre and its far points (a wing's edge between them can
+  clip a corner, and a turn isn't swept); people are walked through; on a planet the walker stands
+  on the sea; the clock moves the sun, moon and stars but not a planet's other bodies; with clouds
+  each step of a slow clock pays a full sky bake (50-150 ms); the engines' glow is on or off, not
+  by the throttle; no sound, no gamepad.
 - **Derelict structures for the worlds** (made 2026-11-15, not yet planted by anything: 21 glTFs in
   `resources/structures`, listed in `structures.json` with each one's size, doors and kind; made by
   `scripts/blender/derelict_kit.py`, which needs only numpy, and Blender for `--preview`). A tin

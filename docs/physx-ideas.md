@@ -54,10 +54,12 @@ pile up, structures that break, water that pours.
   (`physx/source/physxcharacterkinematic/src`: `CctCharacterController.cpp`, `CctSweptCapsule.cpp`,
   `CctSweptVolume.cpp`). The same sweep serves a flying body.
 - **Where it pays:** Play mode's listed limits (improvements.md, *Open: library, installer,
-  features*): "the ship meets props through one ray along its flight (a wingtip can clip a wall) and
-  the walker through rays (a thin part can slip between them)". Stairs in the derelict structures
-  want the step height.
-- **What we have:** `src/fv_play.*` (the controllers, pure and unit tested), rays against props; the
+  features*): "the ship meets things through rays from its centre and its far points (a wing's edge
+  between them can clip a corner, and a turn isn't swept)", and the walker's rays (a thin part can
+  slip between them). Stairs in the derelict structures want the step height.
+- **What we have:** `src/fv_play.*` (the controllers, pure and unit tested), rays against props,
+  places and the backdrop's trees (their trunks as columns) and stones, at three heights round the
+  walker and from the ship's centre, nose, tail and wingtips (11-15); the
   core's `TriangleSet` with its `SurfaceIndex` per prop (`figure/physics/collide/`), which already
   answers closest-point queries in the prop's own space.
 - **How:** port the sweep-and-slide loop onto our own triangle sets: a capsule against triangles

@@ -13,6 +13,8 @@ export const PLAY_KEY = {
   rollRight: 1 << 8,
   use: 1 << 9,
   view: 1 << 10,
+  torch: 1 << 11,
+  shipHere: 1 << 12,
 } as const
 
 /** KeyboardEvent.code to its bit: WASD or the arrows move, Space and Ctrl (or C) rise and sink, Shift runs and boosts */
@@ -35,6 +37,8 @@ export const PLAY_KEYS: Readonly<Record<string, number>> = {
   KeyE: PLAY_KEY.rollRight,
   KeyF: PLAY_KEY.use,
   KeyV: PLAY_KEY.view,
+  KeyL: PLAY_KEY.torch,
+  KeyB: PLAY_KEY.shipHere,
 }
 
 /** The bits of the keys held */
@@ -59,13 +63,16 @@ export interface PlayTopic {
   /** what full throttle is where the ship is, m/s: it follows the room it has, up to the world's cap */
   range?: number
   boost?: boolean
+  /** the torch is on (it shines while on foot) */
+  torch?: boolean
 }
 
 /** The keys to press, for what one is doing */
 export function playHints(t: PlayTopic): string[] {
   if (t.mode === 'fly')
-    return ['Mouse steer', 'W S throttle', 'A D slide', 'Space Ctrl up, down', 'Q E roll', 'Shift boost', `V ${t.view === 'cockpit' ? 'chase camera' : 'cockpit'}`, 'Esc stop']
-  if (t.mode === 'walk') return ['WASD walk', 'Shift run', 'Space jump', ...(t.ships ? ['F get in, near a ship'] : []), 'Esc stop']
+    return ['Mouse steer', 'W S throttle', 'A D slide', 'Space Ctrl up, down', 'Q E roll', 'Shift boost', `V ${t.view === 'cockpit' ? 'chase camera' : 'cockpit'}`, '[ ] time', 'Esc stop']
+  if (t.mode === 'walk')
+    return ['WASD walk', 'Shift run', 'Space jump', `L torch ${t.torch ? 'off' : 'on'}`, 'B ship here', ...(t.ships ? ['F get in, near a ship'] : []), '[ ] time', 'Esc stop']
   return []
 }
 

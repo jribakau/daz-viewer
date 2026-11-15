@@ -17,6 +17,7 @@
   import { pressed, released } from './lib/native/gesture'
   import { handleContextMenu, handleKey } from './lib/commands.svelte'
   import { isTab } from './lib/state/tabs.svelte'
+  import { play } from './lib/play.svelte'
 
   let ready = $state(false)
 
@@ -68,16 +69,19 @@
 
 <svelte:window onkeydown={handleKey} oncontextmenu={handleContextMenu} onpointerdowncapture={() => pressed()} onpointerupcapture={() => released()} onpointercancelcapture={() => released()} />
 
-<div class="shell" style:--sidebar="{sidebarWidth + RAIL}px" style:--rail="{RAIL}px">
-  <Toolbar />
-  <main style:grid-template-columns="1fr {sidebarWidth + RAIL}px">
+<!-- play mode takes the whole window (lib/play.svelte.ts): the panels make way, kept as they were -->
+<div class="shell" class:playing={play.on} style:--sidebar="{sidebarWidth + RAIL}px" style:--rail="{RAIL}px">
+  <div class="chrome" class:away={play.on}><Toolbar /></div>
+  <main style:grid-template-columns={play.on ? '1fr' : `1fr ${sidebarWidth + RAIL}px`}>
     {#if ready}
       <Viewport />
     {:else}
       <div></div>
     {/if}
-    <div class="resize" role="separator" aria-orientation="vertical" aria-label="Resize sidebar" onpointerdown={startResize} ondblclick={() => app.updateSettings({ sidebarWidth: 400 })}></div>
-    <Sidebar />
+    <div class="chrome" class:away={play.on}>
+      <div class="resize" role="separator" aria-orientation="vertical" aria-label="Resize sidebar" onpointerdown={startResize} ondblclick={() => app.updateSettings({ sidebarWidth: 400 })}></div>
+      <Sidebar />
+    </div>
   </main>
   {#if app.libraryOpen}
     <Library />
@@ -109,6 +113,19 @@
   .shell :global(input),
   .shell :global(textarea) {
     user-select: text;
+  }
+
+  .shell.playing {
+    grid-template-rows: 1fr;
+  }
+
+  /* a panel's place in the layout is its own child's (display: contents), or none while play runs */
+  .chrome {
+    display: contents;
+  }
+
+  .chrome.away {
+    display: none;
   }
 
   main {
