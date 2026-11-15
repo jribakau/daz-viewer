@@ -29,6 +29,9 @@
         <span class="label">Throttle</span>
         <span class="bar" class:reverse={throttle < 0}><span class="fill" style:width="{Math.abs(throttle) * 100}%"></span></span>
       </div>
+      <div class="gauge" title="What full throttle is here: more with more room under and ahead of the ship">
+        <span class="label">Full</span><span class="value">{speedText(t.range ?? 0)}</span>
+      </div>
       {#if t.boost}<div class="boost">Boost</div>{/if}
     </div>
   {/if}

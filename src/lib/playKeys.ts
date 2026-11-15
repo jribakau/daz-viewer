@@ -54,7 +54,10 @@ export interface PlayTopic {
   view?: 'chase' | 'cockpit'
   speed?: number
   height?: number
+  /** the share of `range` asked: -0.25 (backing) to 1 */
   throttle?: number
+  /** what full throttle is where the ship is, m/s: it follows the room it has, up to the world's cap */
+  range?: number
   boost?: boolean
 }
 
