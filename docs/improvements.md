@@ -874,6 +874,23 @@ first trial after a long still 260 ms (see the entry below).
   from the street). `write_gltf` now cuts every piece at the line (`above`; `--below 1` keeps the
   metre for ground that slopes), and a place's plants are cut where they stand, a bush's twigs
   having drooped 0.3 m under its root.
+  **Places stand in a landscape** (same day; renderer 13e39a9): the backdrop's land keeps clear of
+  what stands in a scene, any scene's props and not only a place's. The props' triangles are laid
+  on the plan of the ground as a grid (`fv::backdrop::Standing`, read by `readStanding`): the ground
+  is level as far as they reach (it rolled from 5 m out before, so a house 40 m out stood in a
+  hillside), no tree, bush or rock stands where something is over it within its own width, and a
+  tile of grass is left out where a floor covers most of it. A grid and not the props' boxes: a
+  fence round a yard is one mesh whose box is the whole yard. It is read again once a prop has
+  moved and then stood still (0.4 to 0.8 s after), 30 ms for an estate, 350 ms to plant again. A
+  place's scene file now asks for a meadow (`--land meadow|forest|none`), its own drifts of grass
+  left to the land's, and a depot's apron is paved (slabs are what keep the land off it). No
+  protocol change: the level reach is the host's, in no patch, topic or file. Checked in the
+  renderer headless: estate_1 from the air and from its yard. Left: a planet does not keep clear
+  (its plants are `fv_world_plants`), which is where places on a world would go next; grass ends at
+  tiles' edges, so up to a tile's width of it (2 m near the camera) reaches in under a floor's edge
+  or is missing outside it; only what is drawn clears, so a fir can stand in front of a door; a
+  figure is not counted (grass stays under feet, but one walked far out is not levelled for); a
+  ship in flight keeps its take-off spot clear until it rests.
 - **Bounded protocol reads for HDDs** — untested. `protocol::handle` runs on tokio's blocking pool
   (512 threads); fewer parallel reads would need a limit of our own.
 - **Verbatim paths sent to the frontend** — edge case. `dunce` keeps the `\\?\` prefix where

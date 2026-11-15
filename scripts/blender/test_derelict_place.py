@@ -156,11 +156,41 @@ class Growth(unittest.TestCase):
     def test_no_drift_of_grass_starts_under_a_building(self):
         p = dp.Place("t_grow_d", 3)
         dp.depot(p, decay=0.8)
-        p.grow(0.8)
+        p.grow(0.8, drifts=True)
         hangar = next(i for i in p.items if i["name"] == "hangar")
         lo, hi = hangar["outline"].min(0) + 3, hangar["outline"].max(0) - 3
         deep = [q for q in p.planted if q[0] == "flower" and lo[0] < q[1] < hi[0] and lo[1] < q[2] < hi[1]]
         self.assertEqual(deep, [], "flowers come only with the drifts over open ground")
+
+    def test_drifts_are_the_lands_when_the_place_has_land(self):
+        counts = {}
+        for drifts in (False, True):
+            p = dp.Place("t_grow_f", 4)
+            dp.farm(p, decay=0.7)
+            p.grow(0.7, drifts=drifts)
+            counts[drifts] = len(p.planted)
+            self.assertEqual(any(q[0] == "flower" for q in p.planted), drifts)
+        self.assertGreater(counts[True], counts[False])
+        p = dp.Place("t_grow_g", 4)
+        dp.farm(p, decay=0.7)
+        with open(p.write()) as f:
+            scene = json.load(f)
+        if dp.LAND == "none":
+            self.assertNotIn("backdrop", scene)
+        else:
+            self.assertEqual(scene["backdrop"], dict(kind=dp.LAND, seed=4))
+
+    def test_a_depots_apron_is_paved(self):
+        p = dp.Place("t_apron", 2)
+        dp.depot(p, decay=0.6)
+        self.assertIn("floor", p.runs.parts)
+        P = np.concatenate(p.runs.parts["floor"]["P"])
+        # slabs over the apron kept clear for a ship, a hand high
+        self.assertGreater(P[:, 0].max() - P[:, 0].min(), 35)
+        self.assertGreater(P[:, 1].max() - P[:, 1].min(), 40)
+        self.assertLess(P[:, 2].max(), 0.1)
+        self.assertEqual(P[:, 2].min(), 0.0)
+        self.assertTrue(p.runs.grow.get("floor"))
 
     def test_no_plant_reaches_under_where_it_stands(self):
         # the app lays its floor at the lowest thing drawn

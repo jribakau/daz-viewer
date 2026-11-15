@@ -13,6 +13,12 @@ and one model of all its fence and wall runs.
     --plants assets/backdrop       the plants the app downloaded for its backdrops; a place is overgrown
                                    with them by its decay (grass and shrubs at the feet of walls, on
                                    rubble, on roofs, in drifts over its ground), unless --bare
+    --land meadow                  the land the place stands in: meadow, forest or none. The scene file
+                                   asks the app for that backdrop, which keeps clear of what stands in
+                                   a scene: level ground as far as the place reaches, no tree in a
+                                   house, no grass through a floor. Its own grass then covers the open
+                                   ground, and the place adds none in drifts. With none it stands on
+                                   the bare floor, grown over in drifts as well.
 
 Laid out as the kit is modelled: x to the right, y away (a building's front at -y before it is
 turned), metres; written as the scene file has it, Y up. The scene names its files by their full
@@ -33,6 +39,9 @@ REPO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 KITDIR = os.path.abspath(kit.opt("--kit", os.path.join(REPO, "resources", "structures")))
 OUTROOT = os.path.abspath(kit.opt("--out", os.path.join(REPO, "samples", "places")))
 PLANTS = os.path.abspath(kit.opt("--plants", os.path.join(REPO, "assets", "backdrop")))
+LAND = kit.opt("--land", "meadow")
+if LAND not in ("meadow", "forest", "none"):
+    raise SystemExit("--land is meadow, forest or none")
 MODULE = 3.0  # a fence piece's length
 
 
@@ -111,6 +120,27 @@ class Place:
         """Keeps a rectangle of ground clear of whatever is put after."""
         self.clear.append(corners((x0, y0, x1, y1), 0, 0, 0))
 
+    def pave(self, x0, y0, x1, y1, decay=0.5, slab=5.0):
+        """Hard standing over a rectangle of ground: concrete slabs, a few gone where it has decayed,
+        grass in their beds and along some joints. Part of the model of the runs. (And what keeps the
+        land off it: the backdrop plants nothing on a slab.)"""
+        b, r = self.runs, random.Random(self.seed * 77 + 5)
+        nx, ny = max(1, round((x1 - x0) / slab)), max(1, round((y1 - y0) / slab))
+        sx, sy = (x1 - x0) / nx, (y1 - y0) / ny
+        for j in range(ny):
+            for i in range(nx):
+                ax, ay = x0 + i * sx, y0 + j * sy
+                if r.random() < 0.12 * decay:
+                    b.sprout_area("floor", ax, ay, ax + sx, ay + sy, per=0.15)
+                    continue
+                b.box("floor", (ax + 0.02, ay + 0.02, 0.0), (ax + sx - 0.02, ay + sy - 0.02, 0.05 + 0.03 * r.random()),
+                      tint=np.full(3, 1.0 - 0.14 * r.random()))
+                if r.random() < 0.5 * decay:
+                    b.sprout_line("floor", (ax, ay), (ax + sx, ay), every=0.8)
+                if r.random() < 0.5 * decay:
+                    b.sprout_line("floor", (ax, ay), (ax, ay + sy), every=0.8)
+        self.pieces += 1
+
     def make(self, generator, seed, **params):
         """One of the kit's generators made for this place alone; its name, to put."""
         self.made += 1
@@ -162,9 +192,11 @@ class Place:
                 return True
         return False
 
-    def grow(self, decay=0.5):
+    def grow(self, decay=0.5, drifts=None):
         """Overgrows the place: the spots each structure marks (sprout, in derelict_kit) are taken the
-        more the more it has decayed, and grass comes up in drifts over the open ground. How many plants."""
+        more the more it has decayed, and grass comes up in drifts over the open ground (`drifts`:
+        when the place has no land round it, whose own grass that is). How many plants."""
+        drifts = LAND == "none" if drifts is None else drifts
         if not os.path.isdir(PLANTS):
             kit.log("no plants at %s (the app downloads them with a backdrop): %s stays bare" % (PLANTS, self.name))
             return 0
@@ -183,7 +215,7 @@ class Place:
             spots += [(kind, x, y, z, decay) for x, y, z in pts if not self.inside(x, y)]
         lo, hi = self.bounds()
         lo, hi = lo - 12, hi + 12
-        for _ in range(int((hi[0] - lo[0]) * (hi[1] - lo[1]) * (0.008 + 0.05 * decay))):
+        for _ in range(int((hi[0] - lo[0]) * (hi[1] - lo[1]) * (0.008 + 0.05 * decay)) if drifts else 0):
             x, y = r.uniform(lo[0], hi[0]), r.uniform(lo[1], hi[1])
             if kit.fbm(x * 0.05, y * 0.05, self.seed) > 0.42 + 0.2 * (1 - decay) and not self.inside(x, y):
                 spots.append(("wild", x, y, 0.0, decay))
@@ -243,6 +275,9 @@ class Place:
                      view=dict(active=None, free=dict(position=eye, target=[round(cx, 2), 4.0, round(-cy, 2)], up=[0, 1, 0],
                                                       lens=dict(focalLength=28, dof=False, fStop=8, focusMode="manual", focusDistance=round(r, 1),
                                                                 blades=0, bladeRotation=0, flash=0))))
+        if LAND != "none":
+            # the land round it: the app's backdrop of that kind (what a scene leaves out is its default)
+            scene["backdrop"] = dict(kind=LAND, seed=self.seed)
         path = os.path.join(self.dir, self.name + ".fvscene")
         with open(path, "w") as f:
             json.dump(scene, f, indent=1)
@@ -517,6 +552,7 @@ def depot(p, decay=0.5):
     side = r.choice((-1, 1))
     p.put("hangar", 0, 20, 0.0, force=True)
     p.keep(-20, -44, 20, 4)                                    # the apron
+    p.pave(-20, -44, 20, 4, decay)
     p.put("fuel_tank", side * 36, r.uniform(14, 24), math.pi / 2, margin=2)
     p.put("garage", -side * 34, r.uniform(26, 34), side * math.pi / 2, margin=2)
     x = -side * 31
