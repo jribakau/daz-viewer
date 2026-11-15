@@ -117,6 +117,27 @@
     "color": "concrete_debris_diff_2k.jpg",
     "normal": "concrete_debris_nor_gl_2k.jpg",
     "arm": "concrete_debris_arm_2k.jpg"
+   },
+   "gravel_concrete_02": {
+    "metres": 2.1,
+    "metal": false,
+    "color": "gravel_concrete_02_diff_2k.jpg",
+    "normal": "gravel_concrete_02_nor_gl_2k.jpg",
+    "arm": "gravel_concrete_02_arm_2k.jpg"
+   },
+   "yellow_brick": {
+    "metres": 2.0,
+    "metal": false,
+    "color": "yellow_brick_diff_2k.jpg",
+    "normal": "yellow_brick_nor_gl_2k.jpg",
+    "arm": "yellow_brick_arm_2k.jpg"
+   },
+   "asphalt_02": {
+    "metres": 3.0,
+    "metal": false,
+    "color": "asphalt_02_diff_2k.jpg",
+    "normal": "asphalt_02_nor_gl_2k.jpg",
+    "arm": "asphalt_02_arm_2k.jpg"
    }
   }
  },
@@ -505,6 +526,590 @@
     "stained",
     "floor",
     "rust"
+   ]
+  },
+  {
+   "name": "flats_5x4_worn",
+   "file": "flats_5x4_worn.gltf",
+   "kind": "apartments",
+   "enterable": true,
+   "generator": "panel_block",
+   "floors": 5,
+   "sections": 4,
+   "decay": 0.15,
+   "style": "panel",
+   "doors": [
+    {
+     "at": [
+      -22.44,
+      0.0,
+      5.8
+     ],
+     "width": 1.0,
+     "height": 2.0,
+     "facing": [
+      0,
+      0,
+      1
+     ]
+    },
+    {
+     "at": [
+      -7.04,
+      0.0,
+      5.8
+     ],
+     "width": 1.0,
+     "height": 2.0,
+     "facing": [
+      0,
+      0,
+      1
+     ]
+    },
+    {
+     "at": [
+      8.36,
+      0.0,
+      5.8
+     ],
+     "width": 1.0,
+     "height": 2.0,
+     "facing": [
+      0,
+      0,
+      1
+     ]
+    },
+    {
+     "at": [
+      23.76,
+      0.0,
+      5.8
+     ],
+     "width": 1.0,
+     "height": 2.0,
+     "facing": [
+      0,
+      0,
+      1
+     ]
+    }
+   ],
+   "note": "5-storey block of flats, 4 stairwells, precast panels (lived in, shabby); stairs and flats can be walked, the ground floor stands 0.9 m up",
+   "size": [
+    62.3,
+    18.1,
+    13.85
+   ],
+   "min": [
+    -31.15,
+    -1.0,
+    -6.75
+   ],
+   "max": [
+    31.15,
+    18.1,
+    7.1
+   ],
+   "triangles": 63290,
+   "materials": [
+    "concrete",
+    "stained",
+    "tar",
+    "panel",
+    "grey",
+    "tin",
+    "timber",
+    "glass",
+    "rust",
+    "green",
+    "floor",
+    "redtin"
+   ]
+  },
+  {
+   "name": "flats_5x3_abandoned",
+   "file": "flats_5x3_abandoned.gltf",
+   "kind": "apartments",
+   "enterable": true,
+   "generator": "panel_block",
+   "floors": 5,
+   "sections": 3,
+   "decay": 0.55,
+   "style": "panel",
+   "doors": [
+    {
+     "at": [
+      -14.74,
+      0.0,
+      5.8
+     ],
+     "width": 1.0,
+     "height": 2.0,
+     "facing": [
+      0,
+      0,
+      1
+     ]
+    },
+    {
+     "at": [
+      0.66,
+      0.0,
+      5.8
+     ],
+     "width": 1.0,
+     "height": 2.0,
+     "facing": [
+      0,
+      0,
+      1
+     ]
+    },
+    {
+     "at": [
+      16.06,
+      0.0,
+      5.8
+     ],
+     "width": 1.0,
+     "height": 2.0,
+     "facing": [
+      0,
+      0,
+      1
+     ]
+    }
+   ],
+   "note": "5-storey block of flats, 3 stairwells, precast panels (abandoned); stairs and flats can be walked, the ground floor stands 0.9 m up",
+   "size": [
+    46.9,
+    15.92,
+    13.85
+   ],
+   "min": [
+    -23.45,
+    -1.0,
+    -6.75
+   ],
+   "max": [
+    23.45,
+    15.92,
+    7.1
+   ],
+   "triangles": 44588,
+   "materials": [
+    "concrete",
+    "stained",
+    "tar",
+    "panel",
+    "grey",
+    "tin",
+    "brick",
+    "timber",
+    "glass",
+    "rust",
+    "redtin",
+    "floor",
+    "planks",
+    "green"
+   ]
+  },
+  {
+   "name": "flats_5x4_ruin",
+   "file": "flats_5x4_ruin.gltf",
+   "kind": "apartments",
+   "enterable": true,
+   "generator": "panel_block",
+   "floors": 5,
+   "sections": 4,
+   "decay": 0.9,
+   "style": "panel",
+   "doors": [
+    {
+     "at": [
+      -22.44,
+      0.0,
+      5.8
+     ],
+     "width": 1.0,
+     "height": 2.0,
+     "facing": [
+      0,
+      0,
+      1
+     ]
+    },
+    {
+     "at": [
+      -7.04,
+      0.0,
+      5.8
+     ],
+     "width": 1.0,
+     "height": 2.0,
+     "facing": [
+      0,
+      0,
+      1
+     ]
+    },
+    {
+     "at": [
+      8.36,
+      0.0,
+      5.8
+     ],
+     "width": 1.0,
+     "height": 2.0,
+     "facing": [
+      0,
+      0,
+      1
+     ]
+    },
+    {
+     "at": [
+      23.76,
+      0.0,
+      5.8
+     ],
+     "width": 1.0,
+     "height": 2.0,
+     "facing": [
+      0,
+      0,
+      1
+     ]
+    }
+   ],
+   "note": "5-storey block of flats, 4 stairwells, precast panels (an end fallen in); stairs and flats can be walked, the ground floor stands 0.9 m up",
+   "size": [
+    62.84,
+    15.92,
+    20.02
+   ],
+   "min": [
+    -31.15,
+    -1.0,
+    -10.13
+   ],
+   "max": [
+    31.69,
+    15.92,
+    9.89
+   ],
+   "triangles": 42006,
+   "materials": [
+    "concrete",
+    "stained",
+    "tar",
+    "panel",
+    "grey",
+    "tin",
+    "timber",
+    "glass",
+    "rust",
+    "redtin",
+    "green",
+    "floor",
+    "rubble"
+   ]
+  },
+  {
+   "name": "flats_5x2_gutted",
+   "file": "flats_5x2_gutted.gltf",
+   "kind": "apartments",
+   "enterable": true,
+   "generator": "panel_block",
+   "floors": 5,
+   "sections": 2,
+   "decay": 0.72,
+   "style": "panel",
+   "doors": [
+    {
+     "at": [
+      -7.04,
+      0.0,
+      5.8
+     ],
+     "width": 1.0,
+     "height": 2.0,
+     "facing": [
+      0,
+      0,
+      1
+     ]
+    },
+    {
+     "at": [
+      8.36,
+      0.0,
+      5.8
+     ],
+     "width": 1.0,
+     "height": 2.0,
+     "facing": [
+      0,
+      0,
+      1
+     ]
+    }
+   ],
+   "note": "5-storey block of flats, 2 stairwells, precast panels (an end fallen in); stairs and flats can be walked, the ground floor stands 0.9 m up",
+   "size": [
+    32.14,
+    15.92,
+    19.56
+   ],
+   "min": [
+    -16.39,
+    -1.0,
+    -9.64
+   ],
+   "max": [
+    15.75,
+    15.92,
+    9.91
+   ],
+   "triangles": 24346,
+   "materials": [
+    "concrete",
+    "stained",
+    "rubble",
+    "panel",
+    "grey",
+    "tin",
+    "timber",
+    "glass",
+    "planks",
+    "rust",
+    "brick",
+    "tar",
+    "green",
+    "floor"
+   ]
+  },
+  {
+   "name": "flats_4x2_brick_abandoned",
+   "file": "flats_4x2_brick_abandoned.gltf",
+   "kind": "apartments",
+   "enterable": true,
+   "generator": "panel_block",
+   "floors": 4,
+   "sections": 2,
+   "decay": 0.5,
+   "style": "brick",
+   "doors": [
+    {
+     "at": [
+      -7.04,
+      0.0,
+      5.8
+     ],
+     "width": 1.0,
+     "height": 2.0,
+     "facing": [
+      0,
+      0,
+      1
+     ]
+    },
+    {
+     "at": [
+      8.36,
+      0.0,
+      5.8
+     ],
+     "width": 1.0,
+     "height": 2.0,
+     "facing": [
+      0,
+      0,
+      1
+     ]
+    }
+   ],
+   "note": "4-storey block of flats, 2 stairwells, brick (abandoned); stairs and flats can be walked, the ground floor stands 0.9 m up",
+   "size": [
+    31.5,
+    13.12,
+    13.85
+   ],
+   "min": [
+    -15.75,
+    -1.0,
+    -6.75
+   ],
+   "max": [
+    15.75,
+    13.12,
+    7.1
+   ],
+   "triangles": 23926,
+   "materials": [
+    "concrete",
+    "stained",
+    "tar",
+    "yellowbrick",
+    "grey",
+    "tin",
+    "brick",
+    "timber",
+    "glass",
+    "rust",
+    "green",
+    "floor",
+    "redtin",
+    "planks"
+   ]
+  },
+  {
+   "name": "flats_3x2_brick_ruin",
+   "file": "flats_3x2_brick_ruin.gltf",
+   "kind": "apartments",
+   "enterable": true,
+   "generator": "panel_block",
+   "floors": 3,
+   "sections": 2,
+   "decay": 0.85,
+   "style": "brick",
+   "doors": [
+    {
+     "at": [
+      -7.04,
+      0.0,
+      5.8
+     ],
+     "width": 1.0,
+     "height": 2.0,
+     "facing": [
+      0,
+      0,
+      1
+     ]
+    },
+    {
+     "at": [
+      8.36,
+      0.0,
+      5.8
+     ],
+     "width": 1.0,
+     "height": 2.0,
+     "facing": [
+      0,
+      0,
+      1
+     ]
+    }
+   ],
+   "note": "3-storey block of flats, 2 stairwells, brick (an end fallen in); stairs and flats can be walked, the ground floor stands 0.9 m up",
+   "size": [
+    31.78,
+    10.32,
+    18.55
+   ],
+   "min": [
+    -16.03,
+    -1.0,
+    -8.8
+   ],
+   "max": [
+    15.75,
+    10.32,
+    9.75
+   ],
+   "triangles": 12722,
+   "materials": [
+    "concrete",
+    "stained",
+    "rubble",
+    "yellowbrick",
+    "grey",
+    "tin",
+    "timber",
+    "tar",
+    "rust",
+    "floor",
+    "glass",
+    "redtin",
+    "green"
+   ]
+  },
+  {
+   "name": "flats_9x2_abandoned",
+   "file": "flats_9x2_abandoned.gltf",
+   "kind": "apartments",
+   "enterable": true,
+   "generator": "panel_block",
+   "floors": 9,
+   "sections": 2,
+   "decay": 0.45,
+   "style": "panel",
+   "doors": [
+    {
+     "at": [
+      -7.04,
+      0.0,
+      5.8
+     ],
+     "width": 1.0,
+     "height": 2.0,
+     "facing": [
+      0,
+      0,
+      1
+     ]
+    },
+    {
+     "at": [
+      8.36,
+      0.0,
+      5.8
+     ],
+     "width": 1.0,
+     "height": 2.0,
+     "facing": [
+      0,
+      0,
+      1
+     ]
+    }
+   ],
+   "note": "9-storey block of flats, 2 stairwells, precast panels (abandoned); stairs and flats can be walked, the ground floor stands 0.9 m up",
+   "size": [
+    31.5,
+    29.3,
+    13.85
+   ],
+   "min": [
+    -15.75,
+    -1.0,
+    -6.75
+   ],
+   "max": [
+    15.75,
+    29.3,
+    7.1
+   ],
+   "triangles": 59508,
+   "materials": [
+    "concrete",
+    "stained",
+    "tar",
+    "panel",
+    "grey",
+    "tin",
+    "brick",
+    "timber",
+    "glass",
+    "planks",
+    "rust",
+    "green",
+    "redtin",
+    "floor"
    ]
   },
   {

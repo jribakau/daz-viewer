@@ -8,6 +8,8 @@ and the difference between one sheet or board and the next are vertex colours.
 
     python derelict_kit.py --out resources/structures --fetch          the textures (2K, ~127 MB)
     python derelict_kit.py --out resources/structures [--only a,b]     the glTFs and structures.json
+    python derelict_kit.py --out resources/structures --make panel_block:floors=4,sections=2,decay=0.8,style=brick,seed=7 [--name n]
+                                                                       one more from a generator (GENERATORS), by its numbers
     blender --background --factory-startup --python derelict_kit.py -- --out resources/structures --preview [--only a,b]
 
 Modelled Z up, x to the right, the front at -y, the ground at z = 0 and the origin at the middle of
@@ -68,6 +70,9 @@ MATS = {
     "grey": dict(tex="plaster_grey_04", size=1.5),             # bare grey plaster, indoors
     "shutter": dict(tex="rusted_shutter", size=1.8),           # roller door slats
     "rubble": dict(tex="concrete_debris", size=2.0),
+    "panel": dict(tex="gravel_concrete_02", size=2.1),         # precast panel, pebble-dashed
+    "yellowbrick": dict(tex="yellow_brick", size=2.0),         # sand-lime brick
+    "tar": dict(tex="asphalt_02", size=3.0),                   # a flat roof
     "glass": dict(color=(0.62, 0.68, 0.66), rough=0.2, transmission=0.9),
 }
 SCALE = {k: v.get("size", 1.0) for k, v in MATS.items()}
@@ -428,7 +433,7 @@ class Builder:
                 c, s = math.cos(th[i]), math.sin(th[i])
                 rad = q * (0.8 + 0.4 * vnoise(c * 1.5 + 7, s * 1.5 + 7, seed))
                 x, y = rx * rad * c, ry * rad * s
-                z = h * (1 - q * q) ** 1.3 * (0.7 + 0.6 * fbm(x * 1.6 + 3, y * 1.6 + 3, seed)) - 0.08 * q ** 4
+                z = h * (1 - q * q) ** 1.3 * (0.35 + 1.3 * fbm(x * 1.1 + 3, y * 1.1 + 3, seed)) - 0.08 * q ** 4
                 P[j, i] = (x, y, z)
         self.grid(mat, P, P[..., :2] / SCALE[mat] + self.uvo(), tint, flip=True)
 
@@ -554,7 +559,7 @@ class Builder:
 
     # ---- masonry
     def wall(self, L, top, t, out, inn=None, cut=None, openings=(), base=-1.0, step=None, ends=(True, True),
-             breaks=()):
+             breaks=(), tints=None, uvo=None):
         """A solid wall along x, its outer face at y = 0 and its thickness inwards, with openings
         (x0, x1, z0, z1) cut through it. `top` is a height or a function of x; with `step` the top
         is cut in columns that wide, each level, as a broken wall is."""
@@ -607,6 +612,11 @@ class Builder:
         so, si, sc = SCALE[out], SCALE[inn], SCALE[cut]
         uo, ui, uc = self.uvo(), self.uvo(), self.uvo()
         to, ti, tc = self.tint(0.1, 0.03), self.tint(0.1, 0.03, 0.92), self.tint(0.1, 0.03, 0.9)
+        if tints is not None:
+            to = to if tints[0] is None else np.asarray(tints[0], float)
+            ti = ti if tints[1] is None else np.asarray(tints[1], float)
+        if uvo is not None:
+            uo = np.asarray(uvo, float)
         for i, (x0, x1, ivs) in enumerate(cols):
             for za, zb0, zb1 in ivs:
                 spans = [(za, 0.5, 0.5), (0.5, zb0, zb1)] if za < 0.2 and min(zb0, zb1) > 0.9 else [(za, zb0, zb1)]
@@ -1518,6 +1528,286 @@ def cabin(b):
                   note="one-room timber cabin on piers, a porch at the front, windows boarded or broken, a brick chimney; its floor stands 0.36 m up")
 
 
+PASTEL = ((1.0, 0.95, 0.8), (0.8, 0.95, 0.84), (0.8, 0.9, 1.0), (1.0, 0.86, 0.82), (0.95, 0.95, 0.92), (0.92, 0.85, 0.68))
+
+
+def panel_block(b, floors=5, sections=3, decay=0.5, style="panel"):
+    """A walk-up block of flats of the 1960s (a khrushchyovka), made from its numbers: `floors`
+    storeys, `sections` stairwells of four flats a floor, and `decay` from 0 (lived in, shabby)
+    through 0.5 (abandoned: glass broken, frames gone, a fire or two) to 1 (an end fallen in, the
+    rooms open to the air). `style` is "panel" (precast panels, their joints open) or "brick".
+    Every flat can be walked: the stairs climb, doors lead off the landings, rooms join."""
+    r, d = b.rng, float(decay)
+    BW, SW, SH, D, PL, TW, TC = 3.2, 2.6, 2.8, 11.6, 0.9, 0.3, 0.16
+    brick = style == "brick"
+    GAP = 0.0 if brick else 0.02
+    skin = "yellowbrick" if brick else "panel"
+    ssc = SCALE[skin]
+    whole = b.tint(0.12, 0.04)
+
+    def face():
+        return whole if brick else b.tint(0.22, 0.05)
+
+    info = [(s_, q) for s_ in range(sections) for q in range(5)]   # each bay: its section, its place in it (2 = the stair)
+    nb = len(info)
+    xs = [0.0]
+    for s_, q in info:
+        xs.append(xs[-1] + (SW if q == 2 else BW))
+    xs = [x - xs[-1] / 2 for x in xs]
+    x0, x1, y0, y1 = xs[0], xs[-1], -D / 2, D / 2
+    yf = y0 + TW                      # the inside of the front wall
+    yr, ye = yf + 3.09, yf + 4.29     # where the flights end and the landing at each floor begins, and its far side
+
+    def F(k):
+        return PL + k * SH
+
+    # how many storeys of each bay still stand, and where fires have been
+    hb = [floors] * nb
+    if d >= 0.7:
+        nc = min(nb - 2, max(2, int(round((d - 0.6) * 16))))
+        h = max(0, min(floors - 1, int(round(floors * (1 - (d - 0.6) * 2.6)))))
+        order = list(range(nc)) if r.random() < 0.5 else list(range(nb - 1, nb - 1 - nc, -1))
+        for j in order:
+            hb[j] = min(floors, h)
+            h += r.choice((0, 0, 1, 1, 1))
+    bites = []
+    if d > 0.35:
+        for _ in range(int(d * 3.2 + 0.5) * max(1, sections // 2)):
+            bites.append((r.randrange(2), r.randrange(nb), r.randrange(floors), 0.5 + 1.3 * d * r.random()))
+
+    def bitten(side, j, k):
+        return any(sd == side and math.hypot(j - cj, (k - ck) * 1.2) < rad for sd, cj, ck, rad in bites)
+
+    def soot(side, j, k):
+        return any(sd == side and abs(j - cj) <= rad and 0 <= k - ck <= 2 for sd, cj, ck, rad in bites)
+
+    def room(j, k):
+        if not 0 <= j < nb:
+            return np.ones(3)
+        s_, q = info[j]
+        if q == 2:
+            return np.array((0.82, 0.9, 0.8))
+        return np.array(PASTEL[int(_hash(s_ * 2 + (q > 2), k, b.seed) * 5.999)])
+
+    def glazing(a, e, za, zb, k):
+        u = r.random()
+        b.box("tin", (a - 0.04, -0.06, za - 0.03), (e + 0.04, 0.03, za), tint=b.tint(0.2))
+        if k == 0 and 0.3 < d < 0.85 and u < 0.3:
+            with b.at(a, 0.06, za):
+                b.wall(e - a, zb - za, 0.18, "brick", base=0.0, ends=(False, False))
+            return
+        if u < d * 0.8 - 0.15:
+            return
+        with b.at(a, 0.12, za):
+            b.window(e - a, zb - za, nx=2 if e - a < 1.3 else 3, nz=2, mat="timber", bar=0.05,
+                     broken=min(0.95, max(0.0, d * 1.6 - 0.2)), gone=min(0.9, max(0.0, d * 1.1 - 0.15)))
+        if 0.25 < d < 0.8 and k < 2 and r.random() < 0.18:
+            for q in range(3):
+                zq = za + 0.2 + q * (zb - za - 0.4) / 2
+                b.beam("planks", (a - 0.12, -0.012, zq + r.uniform(-0.1, 0.1)), (e + 0.12, -0.012, zq + r.uniform(-0.1, 0.1)), 0.022, 0.14)
+
+    def balcony(L):
+        u = r.random()
+        if u < d * 0.5 - 0.12:
+            return
+        b.box("stained", (0.1, -0.95, -0.14), (L - 0.1, 0.0, -0.02))
+        if u < d * 0.95 - 0.2:
+            return
+        t = b.tint(0.2)
+        pts = [(0.13, -0.02), (0.13, -0.92), (L / 2, -0.92), (L - 0.13, -0.92), (L - 0.13, -0.02)]
+        for px, py in pts:
+            b.tube("rust", (px, py, -0.02), (px, py, 1.0), 0.014, 6, tint=t)
+        for (ax, ay), (ex, ey) in zip(pts[:-1], pts[1:]):
+            b.tube("rust", (ax, ay, 1.0), (ex, ey, 1.0), 0.016, 6, tint=t)
+            b.tube("rust", (ax, ay, 0.1), (ex, ey, 0.1), 0.012, 6, False, tint=t)
+        if r.random() > d * 0.85:
+            m = r.choice(("tin", "tin", "redtin", "green"))
+            tt = b.tint(0.25)
+            b.box(m, (0.14, -0.935, 0.12), (L - 0.14, -0.925, 0.92), tint=tt)
+            b.box(m, (0.125, -0.92, 0.12), (0.135, -0.03, 0.92), tint=tt)
+            b.box(m, (L - 0.135, -0.92, 0.12), (L - 0.125, -0.03, 0.92), tint=tt)
+
+    def cell(side, j, k):
+        """One storey of one bay of the front (side 0) or the back: its panel, windows, balcony."""
+        xa, xb = xs[j], xs[j + 1]
+        q = info[j][1]
+        L = xb - xa - GAP
+        if side == 0:
+            M, u0 = frame((xa + GAP / 2, y0, F(k)), (1, 0, 0), UP), xa - x0
+        else:
+            M, u0 = frame((xb - GAP / 2, y1, F(k)), (-1, 0, 0), UP), x1 - xb
+        top = SH - (0.05 if k == floors - 1 else 0.1 + GAP)
+        tint = face() * (0.4 if soot(side, j, k) else 1.0)
+        kw = dict(base=-0.1, tints=(tint, room(j, k)), uvo=(u0 / ssc, -F(k) / ssc) if brick else None)
+        with b.at(M=M):
+            if bitten(side, j, k):
+                if r.random() < 0.65:
+                    b.wall(L, ragged(r.randrange(999), 1.3, -0.1, 0.9), TW, skin, "grey", "stained", step=0.32, **kw)
+                return
+            hung = k >= 1 and ((side == 0 and q in (0, 4)) or (side == 1 and q in (1, 3)))
+            if hung:
+                ops = [(0.55, 1.3, 0.02, 2.2), (1.3, 2.5, 0.85, 2.2)]
+            else:
+                ops = [(0.7, 1.9, 0.85, 2.3)] if q == 2 else [(0.85, 2.35, 0.85, 2.3)]
+            b.wall(L, top, TW, skin, "grey", "stained" if not brick else skin, ops, **kw)
+            for a, e, za, zb in ops:
+                if za > 0.5:
+                    glazing(a, e, za, zb, k)
+                elif r.random() > d:
+                    with b.at(a + 0.02, 0.14, za, rz=r.uniform(0.0, 1.2) if r.random() < 0.4 else 0.0):
+                        b.box("timber", (0, -0.02, 0), (e - a - 0.04, 0.02, zb - za - 0.02), grain=2)
+            if hung:
+                balcony(L)
+
+    for j in range(nb):
+        xa, xb = xs[j], xs[j + 1]
+        s_, q = info[j]
+        n = hb[j]
+        stair = q == 2
+        xc = 0.5 * (xa + xb)
+        # the plinth, the floors, the roof
+        if not stair:
+            b.box("concrete", (xa, y0 - 0.04, -1.0), (xb, y0 + TW, PL - 0.1))
+        b.box("concrete", (xa, y1 - TW, -1.0), (xb, y1 + 0.04, PL - 0.1))
+        for k in range(min(n + 1, floors)):
+            if k == n and n == 0:
+                break
+            b.box("stained", (xa, yr if stair else y0 + 0.05, F(k) - 0.2), (xb, y1 - 0.05, F(k)), tint=b.tint(0.1))
+        if n == floors:
+            b.box("stained", (xa, y0 + 0.05, F(n) - 0.2), (xb, y1 - 0.05, F(n) - 0.05))
+            b.box("tar", (xa - (0.35 if j == 0 else 0), y0 - 0.35, F(n) - 0.05), (xb + (0.35 if j == nb - 1 else 0), y1 + 0.35, F(n) + 0.09), tint=b.tint(0.1))
+        else:
+            with b.at(xc, r.uniform(-0.8, 0.8), F(n) if n else 0.0):
+                hm = 0.35 + 0.22 * (floors - n)
+                b.mound("rubble", (xb - xa) * 0.62, D * 0.3, hm, rings=9, segs=24)
+                for _ in range(7):
+                    with b.at(r.uniform(-1.2, 1.2), r.uniform(-3.4, 3.4), hm * r.uniform(0.3, 0.8), rz=r.uniform(0, 3.1), rx=r.uniform(-0.7, 0.7), ry=r.uniform(-0.5, 0.5)):
+                        b.box(r.choice(("stained", skin)), (-r.uniform(0.4, 1.4), -r.uniform(0.3, 0.9), -0.1), (r.uniform(0.4, 1.4), r.uniform(0.3, 0.9), 0.1), tint=b.tint(0.25))
+            for yy, sg in ((y0 - 1.8, -1), (y1 + 1.8, 1)):
+                with b.at(xc + r.uniform(-0.6, 0.6), yy + r.uniform(-0.8, 0.8), 0):
+                    b.mound("rubble", 1.9, 1.5, 0.4 + 0.22 * (floors - n))
+                with b.at(xc + r.uniform(-1.2, 0.2), yy + sg * r.uniform(0.2, 1.6), 0.15, rz=r.uniform(-0.5, 0.5), rx=sg * math.radians(r.uniform(58, 84))):
+                    b.box(skin, (0, 0, 0), (3.0, 0.26, 2.5), tint=b.tint(0.2))
+        # the two faces
+        for k in range(n):
+            cell(1, j, k)
+            if not stair:
+                cell(0, j, k)
+        if n < floors and n > 0:
+            for side in (0, 1):
+                if stair and side == 0:
+                    continue
+                if r.random() < 0.6:
+                    M = frame((xa, y0, F(n)), (1, 0, 0), UP) if side == 0 else frame((xb, y1, F(n)), (-1, 0, 0), UP)
+                    with b.at(M=M):
+                        b.wall(xb - xa - GAP, ragged(r.randrange(999), 1.5, -0.1, 0.8), TW, skin, "grey", "stained", step=0.32,
+                               base=-0.1, tints=(face(), room(j, n)))
+        # rooms: the wall down the middle of a flat, the wall behind a landing
+        for k in range(n):
+            top = SH - 0.2
+            if stair:
+                with b.at(M=frame((xa + TC / 2, ye, F(k)), (1, 0, 0), UP)):
+                    b.wall(xb - xa - TC, top, TC, "grey", "grey", "stained", [(0.75, 1.65, 0.0, 2.05)], base=0.0, tints=(room(j, k), room(j - 1, k)))
+            else:
+                with b.at(M=frame((xa + TC / 2, 0.3, F(k)), (1, 0, 0), UP)):
+                    b.wall(xb - xa - TC, top, TC, "grey", "grey", "stained", [(0.5, 1.4, 0.0, 2.05)], base=0.0, tints=(room(j, k), room(j, k)))
+        if not stair or n == 0:
+            continue
+        # the stair bay: its front, the way in, the flights
+        xi = xa + TC / 2
+        la, lb = (xi, xi + 1.12), (xi + 1.32, xi + 2.44)
+        dx = lb[0] - xa + 0.06
+        with b.at(M=frame((xa + GAP / 2, y0, 0.0), (1, 0, 0), UP)):
+            L = xb - xa - GAP
+            tint = face()
+            uv = lambda z: ((xa - x0) / ssc, -z / ssc) if brick else None
+            b.wall(L, F(0) + 1.2 - GAP, TW, skin, "grey", "stained" if not brick else skin, [(dx, dx + 1.0, 0.06, 2.1)],
+                   tints=(tint, room(j, 0)), uvo=uv(0.0))
+            if r.random() > d * 0.8:
+                with b.at(dx + 0.02, 0.1, 0.07, rz=r.uniform(0.2, 1.3)):
+                    b.box("green", (0, -0.02, 0), (0.96, 0.02, 2.0))
+            b.box("stained", (dx - 0.6, -1.3, 2.3), (dx + 1.6, 0.0, 2.42))
+            for px in (dx - 0.5, dx + 1.5):
+                b.tube("rust", (px, -1.2, -0.3), (px, -1.2, 2.3), 0.03, 8)
+            for k in range(n):
+                last = k == n - 1
+                with b.at(0, 0, F(k) + 1.2):
+                    tint = face() * (0.4 if soot(0, j, k) else 1.0)
+                    hgt = (SH - 1.2 - (0.05 if n == floors else 0.0)) if last else SH - GAP
+                    ops = [] if last else [(0.7, 1.9, 1.0, 2.1)]
+                    b.wall(L, hgt, TW, skin, "grey", "stained" if not brick else skin, ops, base=0.0,
+                           tints=(tint, room(j, k)), uvo=uv(F(k) + 1.2))
+                    for a, e, za, zb in ops:
+                        glazing(a, e, za, zb, 9)
+        b.box("floor", (xi, yf, -1.0), (xb - TC / 2, yr, 0.06))
+        rs = (PL - 0.06) / 5
+        t = b.tint(0.1)
+        for i in range(4):
+            b.box("concrete", (lb[0], yr - 0.27 * (4 - i), -0.2), (lb[1], yr - 0.27 * (3 - i), 0.06 + (i + 1) * rs), tint=t)
+        rr = SH / 16
+        for k in range(n - 1):
+            z = F(k)
+            for i in range(7):
+                b.box("concrete", (la[0], yr - 0.27 * (i + 1), z + (i - 1) * rr), (la[1], yr - 0.27 * i, z + (i + 1) * rr), tint=t)
+                b.box("concrete", (lb[0], yf + 1.2 + 0.27 * i, z + 8 * rr + (i - 1) * rr), (lb[1], yf + 1.2 + 0.27 * (i + 1), z + 8 * rr + (i + 1) * rr), tint=t)
+            b.box("concrete", (xi, yf, z + 8 * rr - 0.16), (xb - TC / 2, yf + 1.2, z + 8 * rr), tint=t)
+        if n == floors:
+            b.box("concrete", (xa + 0.5, 0.8, F(n) + 0.09), (xa + 1.5, 1.5, F(n) + 0.95), tint=b.tint(0.2))
+            b.box("stained", (xa + 0.42, 0.72, F(n) + 0.95), (xa + 1.58, 1.58, F(n) + 1.02))
+            if d < 0.5:
+                b.tube("rust", (xa + 2.0, -1.0, F(n) + 0.09), (xa + 2.0, -1.0, F(n) + 3.2), 0.014, 5)
+                for zz in (2.6, 2.9, 3.15):
+                    b.tube("rust", (xa + 1.5, -1.0, F(n) + zz), (xa + 2.5, -1.0, F(n) + zz), 0.008, 4)
+
+    # the walls across: between bays, and the two ends
+    Lc = D - 2 * TW
+    for i in range(1, nb):
+        na, ne = hb[i - 1], hb[i]
+        tk = max(na, ne)
+        (sa, qa), (se, qe) = info[i - 1], info[i]
+        by_stair = qa == 2 or qe == 2
+        for k in range(tk + (1 if 0 < tk < floors else 0)):
+            stub = k == tk
+            if by_stair:
+                ops = [(yr + 0.15 - yf, yr + 1.05 - yf, 0.0, 2.05)]
+            elif sa == se:
+                ops = [(6.1, 7.0, 0.0, 2.05)]
+            else:
+                ops = []
+            base = -(PL + 1.0) if k == 0 and by_stair else 0.0
+            top = ragged(r.randrange(999), 1.8, 0.0, 0.5) if stub else SH - (0.2 if k == floors - 1 else 0.0)
+            with b.at(M=frame((xs[i] + TC / 2, yf, F(k)), (0, 1, 0), UP)):
+                b.wall(Lc, top, TC, "grey", "grey", "stained", [] if stub else ops, base=base, step=0.3 if stub else None,
+                       tints=(room(i, k), room(i - 1, k)))
+    Dp = Lc / 3
+    for end, n in ((0, hb[0]), (1, hb[-1])):
+        if n == 0:
+            continue
+        if end == 0:
+            b.box("concrete", (x0 - 0.04, y0 + TW, -1.0), (x0 + TW, y1 - TW, PL - 0.1))
+        else:
+            b.box("concrete", (x1 - TW, y0 + TW, -1.0), (x1 + 0.04, y1 - TW, PL - 0.1))
+        for k in range(n):
+            top = SH - (0.05 if k == floors - 1 else 0.1 + GAP)
+            for m in range(3):
+                if end == 0:
+                    M = frame((x0, y1 - TW - m * Dp - GAP / 2, F(k)), (0, -1, 0), UP)
+                else:
+                    M = frame((x1, y0 + TW + m * Dp + GAP / 2, F(k)), (0, 1, 0), UP)
+                with b.at(M=M):
+                    b.wall(Dp - GAP, top, TW, skin, "grey", "stained" if not brick else skin, base=-0.1, ends=(False, False),
+                           tints=(face(), room(0 if end == 0 else nb - 1, k)),
+                           uvo=((m * Dp) / ssc, -F(k) / ssc) if brick else None)
+    doors = [door(xs[j] + 1.96, y0, 1.0, 2.0, 0, -1) for j in range(nb) if info[j][1] == 2 and hb[j] > 0]
+    state = "lived in, shabby" if d < 0.3 else "abandoned" if d < 0.7 else "an end fallen in"
+    b.meta = dict(kind="apartments", enterable=True, generator="panel_block", floors=floors, sections=sections, decay=d, style=style,
+                  doors=doors, note="%d-storey block of flats, %d stairwells, %s (%s); stairs and flats can be walked, the ground floor stands 0.9 m up"
+                  % (floors, sections, "brick" if brick else "precast panels", state))
+
+
+GENERATORS = {"panel_block": panel_block}
+
+
 KIT = [
     ("tin_shed", tin_shed, 3),
     ("plank_barn", plank_barn, 5),
@@ -1526,6 +1816,13 @@ KIT = [
     ("cabin", cabin, 73),
     ("concrete_shell", concrete_shell, 79),
     ("pillbox", pillbox, 13),
+    ("flats_5x4_worn", lambda b: panel_block(b, 5, 4, 0.15), 101),
+    ("flats_5x3_abandoned", lambda b: panel_block(b, 5, 3, 0.55), 103),
+    ("flats_5x4_ruin", lambda b: panel_block(b, 5, 4, 0.9), 107),
+    ("flats_5x2_gutted", lambda b: panel_block(b, 5, 2, 0.72), 127),
+    ("flats_4x2_brick_abandoned", lambda b: panel_block(b, 4, 2, 0.5, "brick"), 109),
+    ("flats_3x2_brick_ruin", lambda b: panel_block(b, 3, 2, 0.85, "brick"), 113),
+    ("flats_9x2_abandoned", lambda b: panel_block(b, 9, 2, 0.45), 131),
     ("hangar", hangar, 37),
     ("container_open", lambda b: container(b, "redtin", True), 23),
     ("container_closed", lambda b: container(b, "green", False), 29),
@@ -1618,18 +1915,41 @@ def write_gltf(b, index):
     return entry
 
 
+def made():
+    """The one structure `--make generator:key=value,...` asks for, as a row of the kit."""
+    spec = opt("--make")
+    if not spec:
+        return None
+    g, _, rest = spec.partition(":")
+    params = {}
+    for kv in filter(None, rest.split(",")):
+        k, v = kv.split("=")
+        for cast in (int, float, str):
+            try:
+                params[k] = cast(v)
+                break
+            except ValueError:
+                continue
+    seed = int(params.pop("seed", 1))
+    name = opt("--name") or "_".join([g] + ["%s%s" % (k[0], str(v).replace(".", "")) for k, v in params.items()] + ["n%d" % seed])
+    return (name, lambda b: GENERATORS[g](b, **params), seed)
+
+
 def build():
     os.makedirs(OUT, exist_ok=True)
     with open(os.path.join(TEXDIR, "index.json")) as f:
         tex = json.load(f)
     path = os.path.join(OUT, "structures.json")
     old = {}
-    if ONLY and os.path.exists(path):
+    one = made()
+    if (ONLY or one) and os.path.exists(path):
         with open(path) as f:
             old = {s["name"]: s for s in json.load(f)["structures"]}
-    want = set(ONLY.split(",")) if ONLY else None
+    want = {one[0]} if one else set(ONLY.split(",")) if ONLY else None
+    kit = KIT + ([one] if one and one[0] not in [k[0] for k in KIT] else [])
+    kit += [(n, None, 0) for n in old if n not in [k[0] for k in kit]]
     entries = []
-    for name, fn, seed in KIT:
+    for name, fn, seed in kit:
         if want and name not in want:
             if name in old:
                 entries.append(old[name])

@@ -97,6 +97,24 @@
    "color": "concrete_debris_diff_2k.jpg",
    "normal": "concrete_debris_nor_gl_2k.jpg",
    "arm": "concrete_debris_arm_2k.jpg"
+  },
+  "gravel_concrete_02": {
+   "metal": false,
+   "color": "gravel_concrete_02_diff_2k.jpg",
+   "normal": "gravel_concrete_02_nor_gl_2k.jpg",
+   "arm": "gravel_concrete_02_arm_2k.jpg"
+  },
+  "yellow_brick": {
+   "metal": false,
+   "color": "yellow_brick_diff_2k.jpg",
+   "normal": "yellow_brick_nor_gl_2k.jpg",
+   "arm": "yellow_brick_arm_2k.jpg"
+  },
+  "asphalt_02": {
+   "metal": false,
+   "color": "asphalt_02_diff_2k.jpg",
+   "normal": "asphalt_02_nor_gl_2k.jpg",
+   "arm": "asphalt_02_arm_2k.jpg"
   }
  }
 }
