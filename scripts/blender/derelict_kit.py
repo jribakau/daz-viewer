@@ -6,7 +6,17 @@ The shapes are made here (numpy only); the materials are CC0 texture sets from P
 name into `textures/` and named by the glTFs, never copied into them. The dirt at the foot of a wall
 and the difference between one sheet or board and the next are vertex colours.
 
-    python derelict_kit.py --out resources/structures --fetch          the textures (2K, ~127 MB)
+Poly Haven's colour maps are photographs evened out, not measurements, and some are far darker than
+what they show: its weathered planks reflect 6% of the light, real ones 15 to 25%, and a barn of them
+is black inside. Where MATS gives a material an `albedo`, the glTFs name a copy of its map scaled in
+linear light to reflect that much on average (colour_map, made by --fetch and on first use; it needs
+Pillow), each pixel's colour and the map's grain kept.
+
+    python derelict_kit.py --out resources/structures --fetch          the textures (2K, ~127 MB) and their calibrated copies
+    python derelict_kit.py --out resources/structures --recolour [folder]
+                                                                       glTFs written before a material's albedo was set or
+                                                                       changed (the kit's own, or those under a folder):
+                                                                       their colour maps named as it now is
     python derelict_kit.py --out resources/structures [--only a,b]     the glTFs and structures.json
     python derelict_kit.py --out resources/structures --make panel_block:floors=4,sections=2,decay=0.8,style=brick,seed=7 [--name n]
                                                                        one more from a generator (GENERATORS), by its numbers
@@ -56,28 +66,33 @@ def log(*a):
 
 
 # ------------------------------------------------------------------ materials
-# name: the Poly Haven texture set and the metres one tile covers (its `dimensions`)
+# name: the Poly Haven texture set and the metres one tile covers (its `dimensions`); `albedo`, where
+# its map is darker than what it shows, the share of the light it is made to reflect on average
+# (luminance, linear; colour_map). Each is from what such surfaces measure: weathered wood 0.15-0.25,
+# concrete 0.2-0.35, rusted steel about 0.1, dark soil 0.08-0.13, a red brick's luminance 0.12-0.18.
+# The maps as fetched, for comparison: planks 0.06, boards 0.13, timber 0.15, floor 0.06, shutter
+# 0.03, rust 0.08, redtin and green 0.07, brick 0.10, plaster 0.24, tin 0.16, dirt 0.04.
 MATS = {
-    "tin": dict(tex="rusty_metal_sheet", size=2.0),            # galvanised sheet, rust blooming
-    "rust": dict(tex="rusty_metal_04", size=2.0),              # steel gone to rust
-    "redtin": dict(tex="rusty_painted_metal", size=2.2),       # red oxide paint, streaked
-    "green": dict(tex="green_metal_rust", size=1.0),           # green paint, scratched
-    "planks": dict(tex="weathered_planks", size=2.0),          # dark weathered wood, grain up the image
-    "boards": dict(tex="worn_planks", size=1.4),               # paler boards, paint left on some
-    "timber": dict(tex="weathered_peeling_timber", size=1.1),  # peeling painted wood
-    "concrete": dict(tex="concrete_wall_008", size=2.71),      # cast concrete, form lines
-    "stained": dict(tex="dirty_concrete", size=3.0),           # concrete, weather stained
-    "floor": dict(tex="concrete_floor_damaged_01", size=5.0),  # floor slab, patched and stained
-    "brick": dict(tex="broken_brick_wall", size=1.8),
-    "plaster": dict(tex="damaged_plaster", size=1.85),         # plaster fallen off brick
-    "render": dict(tex="painted_worn_brick", size=1.8),        # brick under old yellow paint
-    "grey": dict(tex="plaster_grey_04", size=1.5),             # bare grey plaster, indoors
-    "shutter": dict(tex="rusted_shutter", size=1.8),           # roller door slats
+    "tin": dict(tex="rusty_metal_sheet", size=2.0, albedo=0.22),             # galvanised sheet, rust blooming
+    "rust": dict(tex="rusty_metal_04", size=2.0, albedo=0.12),               # steel gone to rust
+    "redtin": dict(tex="rusty_painted_metal", size=2.2, albedo=0.10),        # red oxide paint, streaked
+    "green": dict(tex="green_metal_rust", size=1.0, albedo=0.10),            # green paint, scratched
+    "planks": dict(tex="weathered_planks", size=2.0, albedo=0.18),           # weathered wood, grain up the image
+    "boards": dict(tex="worn_planks", size=1.4, albedo=0.22),                # paler boards, paint left on some
+    "timber": dict(tex="weathered_peeling_timber", size=1.1, albedo=0.24),   # peeling painted wood
+    "concrete": dict(tex="concrete_wall_008", size=2.71),                    # cast concrete, form lines
+    "stained": dict(tex="dirty_concrete", size=3.0),                         # concrete, weather stained
+    "floor": dict(tex="concrete_floor_damaged_01", size=5.0, albedo=0.20),   # floor slab, patched and stained
+    "brick": dict(tex="broken_brick_wall", size=1.8, albedo=0.14),
+    "plaster": dict(tex="damaged_plaster", size=1.85, albedo=0.30),          # plaster fallen off brick
+    "render": dict(tex="painted_worn_brick", size=1.8),                      # brick under old yellow paint
+    "grey": dict(tex="plaster_grey_04", size=1.5),                           # bare grey plaster, indoors
+    "shutter": dict(tex="rusted_shutter", size=1.8, albedo=0.10),            # roller door slats
     "rubble": dict(tex="concrete_debris", size=2.0),
     "panel": dict(tex="gravel_concrete_02", size=2.1),         # precast panel, pebble-dashed
     "yellowbrick": dict(tex="yellow_brick", size=2.0),         # sand-lime brick
     "tar": dict(tex="asphalt_02", size=3.0),                   # a flat roof, a road
-    "dirt": dict(tex="muddy_tracks", size=2.25),               # a track's earth, rutted
+    "dirt": dict(tex="muddy_tracks", size=2.25, albedo=0.12),  # a track's earth, rutted
     "glass": dict(color=(0.62, 0.68, 0.66), rough=0.2, transmission=0.9),
 }
 SCALE = {k: v.get("size", 1.0) for k, v in MATS.items()}
@@ -207,6 +222,96 @@ def fetch_found(get):
     log("found: %d models, %d things, %.0f MB" % (len(FOUND), len(pieces), size / 1e6))
 
 
+# A calibrated map's light rolls off toward white past this (linear), so a bright fleck scaled up does
+# not clip
+SHOULDER = 0.8
+LUMA = np.array([0.2126, 0.7152, 0.0722])
+
+
+def to_linear(srgb):
+    return np.where(srgb <= 0.04045, srgb / 12.92, ((srgb + 0.055) / 1.055) ** 2.4)
+
+
+def to_srgb(linear):
+    return np.where(linear <= 0.0031308, linear * 12.92, 1.055 * np.power(np.maximum(linear, 0.0), 1.0 / 2.4) - 0.055)
+
+
+def rolled(x):
+    """Light past SHOULDER brought toward white, never to it: the same below it."""
+    return np.where(x <= SHOULDER, x, SHOULDER + (1.0 - SHOULDER) * (1.0 - np.exp(-(x - SHOULDER) / (1.0 - SHOULDER))))
+
+
+def calibrated(srgb, albedo):
+    """An sRGB image (floats, 0 to 1) scaled in linear light so that its mean luminance is `albedo`:
+    every channel of every pixel by one factor (the roll-off past SHOULDER aside), so its colours,
+    its grain and the order of its tones are kept."""
+    lin = to_linear(np.asarray(srgb, np.float32))
+    k = albedo / max(float((lin @ LUMA).mean()), 1e-6)
+    for _ in range(8):  # (the roll-off takes a little back)
+        k *= albedo / max(float((rolled(lin * k) @ LUMA).mean()), 1e-6)
+    return np.clip(to_srgb(rolled(lin * k)), 0.0, 1.0)
+
+
+def colour_map(m, e, texdir):
+    """The file in `texdir` a material of MATS (`m`, its set's entry `e`) is drawn with: its set's colour
+    map, or where it has an `albedo` a calibrated copy of it beside it, made the first time it is asked
+    for (the name says the albedo, so a new one is a new file). Without Pillow, the map as it is."""
+    if "albedo" not in m:
+        return e["color"]
+    stem = os.path.splitext(e["color"])[0]
+    name = "%s_a%03d.jpg" % (stem, round(m["albedo"] * 1000))
+    path = os.path.join(texdir, name)
+    if not os.path.exists(path):
+        try:
+            from PIL import Image
+        except ImportError:
+            log("no Pillow: %s is drawn as it was fetched, darker than it should be" % e["color"])
+            return e["color"]
+        img = np.asarray(Image.open(os.path.join(texdir, e["color"])).convert("RGB"), np.float32) / 255.0
+        out = Image.fromarray(np.round(calibrated(img, m["albedo"]) * 255.0).astype(np.uint8))
+        out.save(path + ".part", format="JPEG", quality=95, subsampling=0)
+        os.replace(path + ".part", path)
+        log("calibrated", name)
+    return name
+
+
+def recolour(folder):
+    """Every glTF under `folder` whose materials are MATS' and name a colour map as fetched, or as an
+    earlier albedo had it, names the one its material is drawn with now (colour_map). Nothing else
+    in the file moves."""
+    with open(os.path.join(TEXDIR, "index.json")) as f:
+        sets = json.load(f)["sets"]
+    changed = 0
+    for top, _, files in os.walk(folder):
+        for fname in files:
+            if not fname.endswith(".gltf"):
+                continue
+            path = os.path.join(top, fname)
+            with open(path) as f:
+                doc = json.load(f)
+            touched = False
+            for mat in doc.get("materials", []):
+                m = MATS.get(mat.get("name"))
+                ref = mat.get("pbrMetallicRoughness", {}).get("baseColorTexture")
+                if not m or "tex" not in m or ref is None:
+                    continue
+                e = sets[m["tex"]]
+                image = doc["images"][doc["textures"][ref["index"]]["source"]]
+                where, have = os.path.split(image["uri"])
+                stem = os.path.splitext(e["color"])[0]
+                if have != e["color"] and not have.startswith(stem + "_a"):
+                    continue  # (a map of its own)
+                want = colour_map(m, e, os.path.normpath(os.path.join(top, where)))
+                if want != have:
+                    image["uri"] = (where + "/" if where else "") + want
+                    touched = True
+            if touched:
+                with open(path, "w") as f:
+                    json.dump(doc, f, separators=(",", ":"))
+                changed += 1
+    log("recoloured", changed, "glTFs under", folder)
+
+
 def fetch():
     """Downloads the colour, normal (GL) and AO/roughness/metal maps of each material and lists them."""
     os.makedirs(TEXDIR, exist_ok=True)
@@ -235,6 +340,7 @@ def fetch():
                 log("fetched", fname, "%.1f MB" % (os.path.getsize(path) / 1e6))
             entry[slot] = fname
         index[m["tex"]] = entry
+        colour_map(m, entry, TEXDIR)  # (and the copy its glTFs name, where it has one)
     with open(os.path.join(TEXDIR, "index.json"), "w") as f:
         json.dump({"source": "https://polyhaven.com (CC0)", "resolution": RES, "sets": index}, f, indent=1)
     log("textures", len(index), "sets")
@@ -2703,6 +2809,7 @@ def write_gltf(b, index, out=None, tex="textures/"):
     """Writes <out>/<name>.gltf + .bin (OUT unless told), Y up, and returns its entry for the manifest.
     `tex` is the way from that folder to the textures, as the file names its images."""
     out = out or OUT
+    texdir = os.path.normpath(os.path.join(out, tex))
     blob = bytearray()
     views, accs, images, textures, materials, prims = [], [], [], [], [], []
 
@@ -2741,7 +2848,7 @@ def write_gltf(b, index, out=None, tex="textures/"):
             e = index[m["tex"]]
             arm = image(e["arm"])
             mj = {"name": mat, "doubleSided": True,
-                  "pbrMetallicRoughness": {"baseColorTexture": {"index": image(e["color"])},
+                  "pbrMetallicRoughness": {"baseColorTexture": {"index": image(colour_map(m, e, texdir))},
                                            "metallicRoughnessTexture": {"index": arm},
                                            "metallicFactor": 1.0 if e["metal"] else 0.0, "roughnessFactor": 1.0},
                   "normalTexture": {"index": image(e["normal"])}, "occlusionTexture": {"index": arm}}
@@ -2977,6 +3084,9 @@ def preview():
 
 
 if __name__ == "__main__":
+    if opt("--recolour"):
+        recolour(OUT if opt("--recolour") is True else os.path.abspath(opt("--recolour")))
+        sys.exit(0)
     if opt("--fetch"):
         fetch()
     if opt("--preview"):

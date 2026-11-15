@@ -1195,12 +1195,14 @@ RULES = dict(
 
 def road_colour(material):
     """What a kit material's colour map reflects on average, linear, as a place's road of it is
-    tinted (its patches are a little darker than the map); None when the map is not there."""
+    tinted (its patches are a little darker than the map); None when the map is not there. The map
+    its glTFs name: calibrated where the material has an albedo (kit.colour_map)."""
     try:
         from PIL import Image
-        with open(os.path.join(KITDIR, "textures", "index.json")) as f:
-            name = json.load(f)["sets"][kit.MATS[material]["tex"]]["color"]
-        px = np.asarray(Image.open(os.path.join(KITDIR, "textures", name)).convert("RGB").resize((64, 64)), float) / 255.0
+        texdir = os.path.join(KITDIR, "textures")
+        with open(os.path.join(texdir, "index.json")) as f:
+            name = kit.colour_map(kit.MATS[material], json.load(f)["sets"][kit.MATS[material]["tex"]], texdir)
+        px = np.asarray(Image.open(os.path.join(texdir, name)).convert("RGB").resize((64, 64)), float) / 255.0
     except (ImportError, OSError, KeyError):
         return None
     linear = np.where(px <= 0.04045, px / 12.92, ((px + 0.055) / 1.055) ** 2.4)

@@ -487,5 +487,75 @@ class Cut(unittest.TestCase):
             self.assertEqual(abs(e["min"][1]), 0.0, name)
 
 
+class Calibration(unittest.TestCase):
+    """A kit material's colour map scaled to what such a surface reflects (derelict_kit colour_map)."""
+
+    TEX = os.path.join(dp.KITDIR, "textures")
+
+    def test_a_map_is_scaled_to_its_albedo_and_keeps_its_colours_and_grain(self):
+        img = (np.random.default_rng(3).random((64, 64, 3)) * 0.35).astype(np.float32)
+        img[0, 0] = (0.95, 0.85, 0.75)   # a bright fleck, past the shoulder once scaled
+        out = kit.calibrated(img, 0.2)
+        lin_in, lin_out = kit.to_linear(img), kit.to_linear(out)
+        self.assertAlmostEqual(float((lin_out @ kit.LUMA).mean()), 0.2, places=3)
+        self.assertLessEqual(float(out.max()), 1.0)
+        # under the shoulder every channel of every pixel by one factor: its colours and grain as they were
+        under = (lin_out < kit.SHOULDER * 0.98).all(axis=2) & (lin_in > 1e-3).all(axis=2)
+        ratio = lin_out[under] / lin_in[under]
+        self.assertLess(float(ratio.max() / ratio.min()), 1.001)
+        self.assertGreater(float(ratio.mean()), 1.5, "brighter")
+        # and in each channel no tone overtakes another, the fleck rolled off toward white
+        for c in range(3):
+            order = np.argsort(lin_in[..., c].ravel(), kind="stable")
+            self.assertTrue((np.diff(lin_out[..., c].ravel()[order]) >= -1e-6).all())
+        self.assertLessEqual(float(lin_out[0, 0].max()), 1.0)
+
+    def test_the_copy_is_made_once_beside_the_map_and_named_by_its_albedo(self):
+        from PIL import Image
+        d = tempfile.mkdtemp(dir=OUT)
+        Image.fromarray((np.full((32, 32, 3), (60, 45, 35))).astype(np.uint8)).save(os.path.join(d, "boards_diff_2k.jpg"))
+        e = {"color": "boards_diff_2k.jpg"}
+        self.assertEqual(kit.colour_map(dict(tex="boards", size=1.0), e, d), "boards_diff_2k.jpg", "no albedo: the map as it is")
+        name = kit.colour_map(dict(tex="boards", size=1.0, albedo=0.15), e, d)
+        self.assertEqual(name, "boards_diff_2k_a150.jpg")
+        px = np.asarray(Image.open(os.path.join(d, name)).convert("RGB"), float) / 255.0
+        self.assertAlmostEqual(float((kit.to_linear(px) @ kit.LUMA).mean()), 0.15, delta=0.005)
+        made = os.path.getmtime(os.path.join(d, name))
+        self.assertEqual(kit.colour_map(dict(tex="boards", size=1.0, albedo=0.15), e, d), name)
+        self.assertEqual(os.path.getmtime(os.path.join(d, name)), made, "not made again")
+        self.assertFalse([f for f in os.listdir(d) if f.endswith(".part")])
+
+    @unittest.skipUnless(os.path.exists(os.path.join(dp.KITDIR, "textures", "index.json")), "the kit's textures are not fetched (derelict_kit.py --fetch)")
+    def test_no_material_of_the_kit_is_darker_than_what_it_shows_and_its_glTFs_say_so(self):
+        from PIL import Image
+        with open(os.path.join(self.TEX, "index.json")) as f:
+            sets = json.load(f)["sets"]
+        drawn = {}
+        for mat, m in kit.MATS.items():
+            if "tex" not in m:
+                continue
+            drawn[mat] = kit.colour_map(m, sets[m["tex"]], self.TEX)
+            # (whole: a smaller copy averages in sRGB and reads a map of strong contrast darker)
+            px = np.asarray(Image.open(os.path.join(self.TEX, drawn[mat])).convert("RGB"), np.float32) / 255.0
+            mean = float((kit.to_linear(px) @ kit.LUMA).mean())
+            self.assertGreater(mean, 0.09, mat)
+            if "albedo" in m:
+                self.assertAlmostEqual(mean, m["albedo"], delta=0.01, msg=mat)
+        self.assertGreaterEqual(kit.MATS["planks"]["albedo"], 0.15, "weathered wood reflects 15-25%")
+        # every glTF of the kit names the map its material is drawn with now (derelict_kit.py --recolour)
+        names = {n for n in drawn.values()}
+        for fname in os.listdir(dp.KITDIR):
+            if not fname.endswith(".gltf"):
+                continue
+            with open(os.path.join(dp.KITDIR, fname)) as f:
+                doc = json.load(f)
+            for mat in doc.get("materials", []):
+                ref = mat.get("pbrMetallicRoughness", {}).get("baseColorTexture")
+                if mat.get("name") in drawn and ref is not None:
+                    uri = doc["images"][doc["textures"][ref["index"]]["source"]]["uri"]
+                    self.assertEqual(os.path.basename(uri), drawn[mat["name"]], fname + " " + mat["name"])
+                    self.assertIn(os.path.basename(uri), names)
+
+
 if __name__ == "__main__":
     unittest.main(argv=[sys.argv[0]])
