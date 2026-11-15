@@ -9,6 +9,7 @@
   import { BACKDROP_RANGES as RANGE, MAX_BODIES, needsPlants, nextSeed, usesPlants, viewOfPlace } from '../lib/native/backdrop'
   import { defaultBackdrop as D, defaultBody, type BackdropBody, type BackdropKind, type BodyKind } from '../lib/options'
   import ColorPicker from './ColorPicker.svelte'
+  import Icon from './ui/Icon.svelte'
   import Slider from './Slider.svelte'
   import Section from './ui/Section.svelte'
   import Switch from './ui/Switch.svelte'
@@ -153,6 +154,13 @@
       </div>
     {:else}
       <p class="hint">Its size, its sea and its land are the planet's own: {B.radius} km in radius.</p>
+    {/if}
+    {#if planted.state === 'ready'}
+      <button
+        class="wide"
+        title="The planet from above, north up: its land, seas, rivers, roads and places, and what its planet file puts on it. A click there copies a latitude and longitude, as a planet file writes them"
+        onclick={() => (app.mapOpen = true)}><Icon name="map" size={14} />Map</button
+      >
     {/if}
     {#if planted.state === 'ready'}<p class="hint">The floor gives way to the planet's own ground. Fly with the right button held and W, A, S, D, E, Q: the higher, the faster, up to orbit and round to the night side. It has no rain or mist yet.</p>{/if}
   {:else if kit.downloading}

@@ -79,6 +79,8 @@ class AppState {
   exportOpen = $state(false)
   /** The Preferences dialog: the content library, the texture and shader caches. */
   prefsOpen = $state(false)
+  /** The planet's map (World › Planet › Map, PlanetMap.svelte). */
+  mapOpen = $state(false)
   /** The command palette (Ctrl+K), which also lists the keyboard shortcuts. */
   paletteOpen = $state(false)
   /** The scene file the scene was opened from or last saved to; Save scene writes there again. */
