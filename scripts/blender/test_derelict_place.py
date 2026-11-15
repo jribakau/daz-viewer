@@ -69,7 +69,8 @@ class Places(unittest.TestCase):
             for seed in (1, 2, 3):
                 p = dp.Place("t_%s_%d" % (kind, seed), seed)
                 dp.PLACES[kind](p)
-                on_ground = [i for i in p.items if i["z"] == 0.0 and p.kit[i["name"]].get("kind") != "apartments"]
+                # (but what was put where it is on purpose: a car before a garage door, a bench by a wall)
+                on_ground = [i for i in p.items if i["z"] == 0.0 and not i["forced"] and p.kit[i["name"]].get("kind") != "apartments"]
                 for n, a in enumerate(on_ground):
                     for b in on_ground[n + 1:]:
                         self.assertFalse(dp.overlap(a["outline"], b["outline"]), "%s %d: %s on %s" % (kind, seed, a["name"], b["name"]))
@@ -81,7 +82,9 @@ class Places(unittest.TestCase):
                 self.assertEqual(len(models), len(p.items) + (1 if p.pieces else 0) + (1 if p.planted else 0))
                 for q in models:
                     self.assertTrue(os.path.exists(q["source"]["path"]), q["source"]["path"])
-                    self.assertTrue(os.path.exists(q["source"]["path"][:-5] + ".bin"))
+                    with open(q["source"]["path"]) as f:
+                        for part in json.load(f)["buffers"]:
+                            self.assertTrue(os.path.exists(os.path.join(os.path.dirname(q["source"]["path"]), part["uri"])), part["uri"])
                     self.assertAlmostEqual(sum(v * v for v in q["transform"]["r"]), 1.0, places=4)
                     self.assertEqual(q["parent"], "g:0")
                 fences = next(q for q in models if q["name"].startswith("Fences"))
@@ -106,11 +109,86 @@ class Places(unittest.TestCase):
         self.assertTrue(all(os.path.dirname(p.kit[i["name"]]["path"]) == p.dir for i in flats))
 
 
+class Roads(unittest.TestCase):
+    def test_a_way_is_rounded_at_its_corners_and_stepped(self):
+        p = dp.Place("t_way", 1)
+        line, runs, along, coarse = p.way([(0, 0), (20, 0), (20, 20)], 2.4)
+        steps = [float(np.linalg.norm(b - a)) for a, b in zip(line, line[1:])]
+        self.assertLessEqual(max(steps), 2.4 + 1e-9)
+        self.assertAlmostEqual(float(along[-1]), sum(steps))
+        self.assertLess(along[-1], 39.5, "the corner is cut")
+        self.assertGreater(along[-1], 36.0)
+        self.assertGreater(min(float(np.linalg.norm(q - np.array((20.0, 0.0)))) for q in line), 1.0)
+        np.testing.assert_allclose(line[0], (0, 0))
+        np.testing.assert_allclose(line[-1], (20, 20))
+        for t in runs:
+            self.assertAlmostEqual(float(np.linalg.norm(t)), 1.0)
+        np.testing.assert_allclose(runs[0], (1, 0), atol=1e-9)
+        np.testing.assert_allclose(runs[-1], (0, 1), atol=1e-9)
+
+    def test_a_door_is_where_the_building_stands(self):
+        p = dp.Place("t_door", 1)
+        p.put("cabin", 10, 20, math.pi / 2, force=True)
+        # the cabin's door is 2.1 m before its middle; turned a quarter, its front is toward +x
+        at, facing = p.door(p.items[0], 0, 1.0)
+        np.testing.assert_allclose(facing, (1, 0), atol=1e-9)
+        np.testing.assert_allclose(at, (13.1, 20), atol=1e-6)
+
+    def test_every_place_has_its_road_and_nothing_stands_on_it(self):
+        for kind in dp.PLACES:
+            for seed in (1, 2, 3):
+                p = dp.Place("t_road_%s_%d" % (kind, seed), seed)
+                dp.PLACES[kind](p)
+                self.assertTrue(p.ways, kind)
+                for i in p.items:
+                    # (what was put there on purpose: a barrier across a road, a lamp whose arm is over it;
+                    # and a block's outline is its rubble's too)
+                    if i["forced"] or p.kit[i["name"]].get("kind") == "apartments":
+                        continue
+                    for w in p.ways:
+                        self.assertFalse(dp.overlap(i["outline"], w), "%s %d: %s on a road" % (kind, seed, i["name"]))
+                # a road lies on the ground, a hand high; a farm's is a track of earth
+                mat = "dirt" if kind == "farm" else "tar"
+                P = np.concatenate(p.runs.parts[mat]["P"])
+                self.assertLessEqual(P[:, 2].max(), 0.05 + 1e-9)
+                self.assertEqual(P[:, 2].min(), 0.0)
+                self.assertGreater(P[:, :2].max(0).max() - P[:, :2].min(0).min(), 30.0)
+                self.assertTrue(p.runs.grow.get("floor"), "grass in its holes")
+                # its colour is not darkened as a wall's foot is: what lies on the ground is lit as it is
+                self.assertGreater(float(np.concatenate(p.runs.parts[mat]["C"]).max()), 0.9)
+
+    def test_a_fence_leaves_a_gate_where_a_road_crosses(self):
+        p = dp.Place("t_gate", 1)
+        p.road([(0, -20), (0, 20)], 4.5, 0.0)
+        before = p.pieces
+        p.run([(-15, 0), (15, 0)], dp.PICKETS, gap=0.0)
+        self.assertEqual(p.pieces - before, 8, "ten pieces along 30 m but the two on the road")
+
+    @unittest.skipUnless(os.path.exists(os.path.join(dp.KITDIR, "found", "index.json")), "Poly Haven's models are not fetched (derelict_kit.py --fetch)")
+    def test_found_models_stand_about_a_place(self):
+        p = dp.Place("t_found", 2)
+        dp.estate(p, blocks=3, decay=0.5)
+        names = [i["name"] for i in p.items]
+        self.assertGreaterEqual(names.count("painted_wooden_bench"), 2, "a bench by a door")
+        for n in ("swing", "slide", "sandbox", "bus_shelter", "transformer_hut"):
+            self.assertIn(n, names)
+        self.assertTrue(any(n.startswith("lamp_post") for n in names))
+        for i in p.items:
+            e = p.kit[i["name"]]
+            if e.get("kind") == "found":
+                self.assertEqual(e["min"][1], 0.0)
+                with open(e["path"]) as f:
+                    doc = json.load(f)
+                # the thing alone, moved to stand at the origin: one root, which only moves it
+                (root,) = doc["scenes"][0]["nodes"]
+                self.assertEqual(set(doc["nodes"][root]) - {"name"}, {"children", "translation"})
+
+
 class Structures(unittest.TestCase):
     def test_every_building_says_where_plants_take_hold(self):
         p = dp.Place("t_spots", 1)
         for name, e in p.kit.items():
-            if name.endswith("_post"):
+            if name.endswith("_post") or e.get("kind") == "found":
                 continue
             self.assertTrue(e["grow"].get("foot"), name)
             lo, hi = e["min"], e["max"]

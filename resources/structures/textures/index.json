@@ -115,6 +115,12 @@
    "color": "asphalt_02_diff_2k.jpg",
    "normal": "asphalt_02_nor_gl_2k.jpg",
    "arm": "asphalt_02_arm_2k.jpg"
+  },
+  "muddy_tracks": {
+   "metal": false,
+   "color": "muddy_tracks_diff_2k.jpg",
+   "normal": "muddy_tracks_nor_gl_2k.jpg",
+   "arm": "muddy_tracks_arm_2k.jpg"
   }
  }
 }

@@ -138,32 +138,45 @@
     "color": "asphalt_02_diff_2k.jpg",
     "normal": "asphalt_02_nor_gl_2k.jpg",
     "arm": "asphalt_02_arm_2k.jpg"
+   },
+   "muddy_tracks": {
+    "metres": 2.25,
+    "metal": false,
+    "color": "muddy_tracks_diff_2k.jpg",
+    "normal": "muddy_tracks_nor_gl_2k.jpg",
+    "arm": "muddy_tracks_arm_2k.jpg"
    }
   }
  },
  "found": {
   "source": "https://polyhaven.com (CC0) models",
   "models": {
-   "modular_chainlink_fence": "chain-link fence pieces",
-   "modular_electricity_poles": "power poles, transformers and lines",
-   "concrete_road_barrier": "jersey barrier",
-   "concrete_road_barrier_02": "jersey barrier, chipped",
-   "covered_car": "a car under a tarpaulin",
+   "Barrel_01": "oil drum",
+   "Barrel_02": "oil drum",
+   "barrel_03": "oil drum",
+   "barrel_stove": "drum made into a stove",
    "old_tyre": "tyre",
    "rusted_wheel_rim_01": "wheel rim",
    "rusted_wheel_rim_02": "wheel rim",
-   "Barrel_01": "oil drum",
-   "barrel_03": "oil drum",
-   "barrel_stove": "drum made into a stove",
    "metal_trash_can": "dustbin",
+   "trashbag": "rubbish bag",
+   "concrete_road_barrier": "road barrier",
+   "concrete_road_barrier_02": "road barrier, chipped",
+   "covered_car": "a car under a tarpaulin",
+   "painted_wooden_bench": "bench",
+   "wooden_picnic_table": "table with benches",
+   "wooden_crate_01": "crate",
+   "wooden_crate_02": "crate",
+   "old_military_crate": "ammunition crate",
+   "wooden_military_crate": "ammunition crate",
    "propane_tank": "gas bottle",
-   "street_lamp_01": "street lamp",
-   "street_lamp_02": "street lamp",
+   "metal_jerrycan": "jerrycan",
+   "wooden_bucket_01": "bucket",
+   "wooden_barrels_01": "wooden barrels",
+   "wooden_ladder": "ladder",
+   "hand_truck": "sack truck",
    "utility_box_01": "junction box",
-   "utility_box_02": "junction box",
-   "modular_industrial_pipes_01": "pipe runs",
-   "modular_factory_facade": "factory front in pieces (large)",
-   "modular_wooden_pier": "wooden pier in pieces"
+   "street_lamp_01": "street lamp"
   }
  },
  "structures": [
@@ -10389,7 +10402,7 @@
     4.81,
     0.87
    ],
-   "triangles": 2776,
+   "triangles": 2852,
    "materials": [
     "tin",
     "rust",
@@ -10408,24 +10421,34 @@
       0.16
      ],
      [
-      -0.62,
+      -3.17,
       0.0,
       -0.01
      ],
      [
-      0.3,
+      -2.25,
       0.0,
       0.34
      ],
      [
-      4.3,
+      1.85,
       0.0,
       0.8
      ],
      [
-      4.36,
+      1.91,
       0.0,
       0.45
+     ],
+     [
+      5.38,
+      0.0,
+      0.68
+     ],
+     [
+      5.43,
+      0.0,
+      -0.3
      ]
     ]
    }
@@ -10487,6 +10510,1423 @@
       2.08,
       0.0,
       -0.44
+     ]
+    ]
+   }
+  },
+  {
+   "name": "swing",
+   "file": "swing.gltf",
+   "kind": "yard",
+   "note": "a swing frame for two",
+   "size": [
+    3.26,
+    2.28,
+    1.28
+   ],
+   "min": [
+    -1.63,
+    -0.0,
+    -0.64
+   ],
+   "max": [
+    1.63,
+    2.28,
+    0.64
+   ],
+   "triangles": 244,
+   "materials": [
+    "tin",
+    "rust",
+    "boards"
+   ],
+   "grow": {
+    "foot": [
+     [
+      -1.55,
+      0.0,
+      -0.45
+     ],
+     [
+      -1.05,
+      0.0,
+      0.25
+     ],
+     [
+      1.81,
+      0.0,
+      -0.4
+     ],
+     [
+      1.52,
+      0.0,
+      0.09
+     ]
+    ]
+   }
+  },
+  {
+   "name": "slide",
+   "file": "slide.gltf",
+   "kind": "yard",
+   "note": "a slide",
+   "size": [
+    4.57,
+    2.32,
+    0.64
+   ],
+   "min": [
+    -0.92,
+    -0.0,
+    -0.32
+   ],
+   "max": [
+    3.65,
+    2.32,
+    0.32
+   ],
+   "triangles": 1024,
+   "materials": [
+    "rust",
+    "tin"
+   ],
+   "grow": {
+    "foot": [
+     [
+      0.24,
+      0.0,
+      0.5
+     ],
+     [
+      1.01,
+      0.0,
+      0.5
+     ],
+     [
+      2.58,
+      0.0,
+      0.5
+     ],
+     [
+      3.4,
+      0.0,
+      -0.43
+     ],
+     [
+      2.39,
+      0.0,
+      -0.5
+     ],
+     [
+      1.61,
+      0.0,
+      -0.5
+     ],
+     [
+      -0.81,
+      0.0,
+      -0.5
+     ],
+     [
+      -1.1,
+      0.0,
+      -0.48
+     ]
+    ]
+   }
+  },
+  {
+   "name": "climbing_arch",
+   "file": "climbing_arch.gltf",
+   "kind": "yard",
+   "note": "an arch of ladder to climb over",
+   "size": [
+    3.09,
+    1.32,
+    0.65
+   ],
+   "min": [
+    -1.54,
+    -0.0,
+    -0.32
+   ],
+   "max": [
+    1.54,
+    1.32,
+    0.32
+   ],
+   "triangles": 912,
+   "materials": [
+    "tin",
+    "rust"
+   ],
+   "grow": {
+    "foot": [
+     [
+      -1.76,
+      0.0,
+      -0.33
+     ],
+     [
+      -1.13,
+      0.0,
+      -0.16
+     ],
+     [
+      1.61,
+      0.0,
+      -0.14
+     ],
+     [
+      1.47,
+      0.0,
+      0.19
+     ]
+    ]
+   }
+  },
+  {
+   "name": "merry_go_round",
+   "file": "merry_go_round.gltf",
+   "kind": "yard",
+   "note": "a merry-go-round",
+   "size": [
+    2.38,
+    1.14,
+    2.33
+   ],
+   "min": [
+    -1.19,
+    -0.0,
+    -1.17
+   ],
+   "max": [
+    1.19,
+    1.14,
+    1.16
+   ],
+   "triangles": 652,
+   "materials": [
+    "rust",
+    "boards",
+    "tin"
+   ],
+   "grow": {
+    "foot": [
+     [
+      0.25,
+      0.0,
+      0.77
+     ],
+     [
+      -0.91,
+      0.0,
+      -0.57
+     ],
+     [
+      0.23,
+      0.0,
+      -1.17
+     ],
+     [
+      -0.92,
+      0.0,
+      0.67
+     ]
+    ]
+   }
+  },
+  {
+   "name": "sandbox",
+   "file": "sandbox.gltf",
+   "kind": "yard",
+   "note": "a sandpit and its toadstool shade",
+   "size": [
+    3.55,
+    2.41,
+    3.55
+   ],
+   "min": [
+    -1.5,
+    -0.0,
+    -2.05
+   ],
+   "max": [
+    2.05,
+    2.41,
+    1.5
+   ],
+   "triangles": 264,
+   "materials": [
+    "boards",
+    "rust",
+    "redtin"
+   ],
+   "grow": {
+    "floor": [
+     [
+      1.16,
+      0.0,
+      -0.4
+     ],
+     [
+      0.57,
+      0.0,
+      -0.28
+     ],
+     [
+      -0.57,
+      0.0,
+      0.5
+     ],
+     [
+      0.95,
+      0.0,
+      0.7
+     ],
+     [
+      1.04,
+      0.0,
+      -0.9
+     ],
+     [
+      1.08,
+      0.0,
+      0.57
+     ]
+    ],
+    "foot": [
+     [
+      -1.45,
+      0.0,
+      1.75
+     ],
+     [
+      -0.3,
+      0.0,
+      1.75
+     ],
+     [
+      0.5,
+      0.0,
+      1.75
+     ],
+     [
+      1.12,
+      0.0,
+      1.75
+     ],
+     [
+      1.75,
+      0.0,
+      1.51
+     ],
+     [
+      1.75,
+      0.0,
+      0.43
+     ],
+     [
+      1.75,
+      0.0,
+      -0.8
+     ],
+     [
+      1.75,
+      0.0,
+      -1.74
+     ],
+     [
+      1.08,
+      0.0,
+      -1.75
+     ],
+     [
+      0.25,
+      0.0,
+      -1.75
+     ],
+     [
+      -0.67,
+      0.0,
+      -1.75
+     ],
+     [
+      -1.61,
+      0.0,
+      -1.75
+     ],
+     [
+      -1.75,
+      0.0,
+      -1.57
+     ],
+     [
+      -1.75,
+      0.0,
+      -0.56
+     ],
+     [
+      -1.75,
+      0.0,
+      0.35
+     ],
+     [
+      -1.75,
+      0.0,
+      1.29
+     ]
+    ]
+   }
+  },
+  {
+   "name": "carpet_rack",
+   "file": "carpet_rack.gltf",
+   "kind": "yard",
+   "note": "a rack for beating carpets",
+   "size": [
+    2.66,
+    2.2,
+    0.06
+   ],
+   "min": [
+    -1.33,
+    -0.0,
+    -0.03
+   ],
+   "max": [
+    1.33,
+    2.2,
+    0.03
+   ],
+   "triangles": 96,
+   "materials": [
+    "tin",
+    "rust"
+   ],
+   "grow": {
+    "foot": [
+     [
+      -1.16,
+      0.0,
+      0.1
+     ],
+     [
+      -1.04,
+      0.0,
+      0.37
+     ],
+     [
+      1.25,
+      0.0,
+      0.15
+     ],
+     [
+      1.64,
+      0.0,
+      0.26
+     ]
+    ]
+   }
+  },
+  {
+   "name": "clothes_posts",
+   "file": "clothes_posts.gltf",
+   "kind": "yard",
+   "note": "washing lines on two posts",
+   "size": [
+    6.46,
+    2.01,
+    1.43
+   ],
+   "min": [
+    -3.23,
+    -0.0,
+    -0.66
+   ],
+   "max": [
+    3.23,
+    2.01,
+    0.76
+   ],
+   "triangles": 336,
+   "materials": [
+    "rust",
+    "tin"
+   ],
+   "grow": {
+    "foot": [
+     [
+      -3.37,
+      0.0,
+      0.08
+     ],
+     [
+      -2.9,
+      0.0,
+      -0.11
+     ],
+     [
+      3.13,
+      0.0,
+      -0.22
+     ],
+     [
+      2.87,
+      0.0,
+      0.19
+     ]
+    ]
+   }
+  },
+  {
+   "name": "lamp_post",
+   "file": "lamp_post.gltf",
+   "kind": "yard",
+   "note": "a concrete lamp post",
+   "lamp": [
+    1.95,
+    0.0,
+    8.45
+   ],
+   "size": [
+    2.31,
+    8.74,
+    0.34
+   ],
+   "min": [
+    -0.41,
+    -0.0,
+    -0.21
+   ],
+   "max": [
+    1.9,
+    8.74,
+    0.12
+   ],
+   "triangles": 314,
+   "materials": [
+    "concrete",
+    "tin",
+    "rust"
+   ],
+   "grow": {
+    "foot": [
+     [
+      0.44,
+      0.0,
+      0.21
+     ],
+     [
+      -0.46,
+      0.0,
+      -0.01
+     ],
+     [
+      0.13,
+      0.0,
+      0.14
+     ]
+    ]
+   }
+  },
+  {
+   "name": "lamp_post_leaning",
+   "file": "lamp_post_leaning.gltf",
+   "kind": "yard",
+   "note": "a concrete lamp post",
+   "lamp": [
+    1.95,
+    0.0,
+    8.45
+   ],
+   "size": [
+    3.13,
+    8.42,
+    0.28
+   ],
+   "min": [
+    -0.12,
+    -0.0,
+    -0.16
+   ],
+   "max": [
+    3.01,
+    8.42,
+    0.12
+   ],
+   "triangles": 314,
+   "materials": [
+    "concrete",
+    "tin",
+    "rust"
+   ],
+   "grow": {
+    "foot": [
+     [
+      0.16,
+      0.0,
+      -0.02
+     ],
+     [
+      -0.47,
+      0.0,
+      0.11
+     ],
+     [
+      0.13,
+      0.0,
+      0.1
+     ]
+    ]
+   }
+  },
+  {
+   "name": "bus_shelter",
+   "file": "bus_shelter.gltf",
+   "kind": "yard",
+   "note": "a bus shelter",
+   "doors": [
+    {
+     "at": [
+      0.0,
+      0.0,
+      1.5
+     ],
+     "facing": [
+      0,
+      0,
+      1
+     ],
+     "width": 4.4,
+     "height": 2.35
+    }
+   ],
+   "size": [
+    5.1,
+    2.51,
+    2.25
+   ],
+   "min": [
+    -2.55,
+    -0.0,
+    -0.3
+   ],
+   "max": [
+    2.55,
+    2.51,
+    1.95
+   ],
+   "triangles": 130,
+   "materials": [
+    "panel",
+    "concrete",
+    "tar",
+    "boards"
+   ],
+   "grow": {
+    "foot": [
+     [
+      -1.93,
+      0.0,
+      1.8
+     ],
+     [
+      -1.43,
+      0.0,
+      1.8
+     ],
+     [
+      -0.29,
+      0.0,
+      1.8
+     ],
+     [
+      0.87,
+      0.0,
+      1.8
+     ],
+     [
+      2.44,
+      0.0,
+      1.8
+     ],
+     [
+      2.5,
+      0.0,
+      1.6
+     ],
+     [
+      2.5,
+      0.0,
+      0.39
+     ],
+     [
+      2.08,
+      0.0,
+      -0.44
+     ],
+     [
+      0.51,
+      0.0,
+      -0.44
+     ],
+     [
+      0.05,
+      0.0,
+      -0.44
+     ],
+     [
+      -1.47,
+      0.0,
+      -0.44
+     ],
+     [
+      -2.48,
+      0.0,
+      -0.44
+     ],
+     [
+      -2.5,
+      0.0,
+      0.23
+     ],
+     [
+      -2.5,
+      0.0,
+      0.82
+     ]
+    ],
+    "roof": [
+     [
+      1.54,
+      2.51,
+      0.24
+     ],
+     [
+      1.81,
+      2.51,
+      0.91
+     ]
+    ]
+   }
+  },
+  {
+   "name": "transformer_hut",
+   "file": "transformer_hut.gltf",
+   "kind": "yard",
+   "note": "a transformer hut",
+   "doors": [
+    {
+     "at": [
+      0.0,
+      0.0,
+      1.5
+     ],
+     "facing": [
+      0,
+      0,
+      1
+     ],
+     "width": 3.4,
+     "height": 2.05
+    }
+   ],
+   "size": [
+    4.3,
+    3.18,
+    3.67
+   ],
+   "min": [
+    -2.15,
+    -0.0,
+    -1.91
+   ],
+   "max": [
+    2.15,
+    3.18,
+    1.76
+   ],
+   "triangles": 592,
+   "materials": [
+    "yellowbrick",
+    "concrete",
+    "tar",
+    "green",
+    "rust",
+    "grey"
+   ],
+   "grow": {
+    "foot": [
+     [
+      -2.07,
+      0.0,
+      1.8
+     ],
+     [
+      -0.9,
+      0.0,
+      1.8
+     ],
+     [
+      -0.0,
+      0.0,
+      1.8
+     ],
+     [
+      0.13,
+      0.0,
+      1.8
+     ],
+     [
+      1.42,
+      0.0,
+      1.8
+     ],
+     [
+      1.54,
+      0.0,
+      1.8
+     ],
+     [
+      2.2,
+      0.0,
+      1.17
+     ],
+     [
+      2.2,
+      0.0,
+      0.73
+     ],
+     [
+      2.2,
+      0.0,
+      0.2
+     ],
+     [
+      2.2,
+      0.0,
+      -0.72
+     ],
+     [
+      2.2,
+      0.0,
+      -1.19
+     ],
+     [
+      1.83,
+      0.0,
+      -1.8
+     ],
+     [
+      0.99,
+      0.0,
+      -1.8
+     ],
+     [
+      0.11,
+      0.0,
+      -1.8
+     ],
+     [
+      -0.01,
+      0.0,
+      -1.8
+     ],
+     [
+      -1.11,
+      0.0,
+      -1.8
+     ],
+     [
+      -2.1,
+      0.0,
+      -1.8
+     ],
+     [
+      -2.2,
+      0.0,
+      -1.41
+     ],
+     [
+      -2.2,
+      0.0,
+      -0.87
+     ],
+     [
+      -2.2,
+      0.0,
+      -0.18
+     ],
+     [
+      -2.2,
+      0.0,
+      1.0
+     ],
+     [
+      -2.2,
+      0.0,
+      1.69
+     ]
+    ],
+    "roof": [
+     [
+      -1.23,
+      3.18,
+      -1.49
+     ],
+     [
+      -0.86,
+      3.18,
+      -0.2
+     ],
+     [
+      -1.05,
+      3.18,
+      0.72
+     ]
+    ]
+   }
+  },
+  {
+   "name": "well",
+   "file": "well.gltf",
+   "kind": "yard",
+   "note": "a well under a board roof",
+   "size": [
+    1.97,
+    2.07,
+    1.66
+   ],
+   "min": [
+    -0.9,
+    -0.0,
+    -0.83
+   ],
+   "max": [
+    1.07,
+    2.07,
+    0.83
+   ],
+   "triangles": 592,
+   "materials": [
+    "planks",
+    "boards",
+    "stained",
+    "rust"
+   ],
+   "grow": {
+    "foot": [
+     [
+      -0.38,
+      0.0,
+      0.95
+     ],
+     [
+      -0.15,
+      0.0,
+      0.95
+     ],
+     [
+      0.49,
+      0.0,
+      0.95
+     ],
+     [
+      0.95,
+      0.0,
+      0.58
+     ],
+     [
+      0.95,
+      0.0,
+      0.1
+     ],
+     [
+      0.95,
+      0.0,
+      -0.55
+     ],
+     [
+      0.67,
+      0.0,
+      -0.95
+     ],
+     [
+      -0.01,
+      0.0,
+      -0.95
+     ],
+     [
+      -0.51,
+      0.0,
+      -0.95
+     ],
+     [
+      -0.95,
+      0.0,
+      -0.36
+     ],
+     [
+      -0.95,
+      0.0,
+      -0.11
+     ],
+     [
+      -0.95,
+      0.0,
+      0.37
+     ]
+    ]
+   }
+  },
+  {
+   "name": "woodpile",
+   "file": "woodpile.gltf",
+   "kind": "yard",
+   "note": "a stack of firewood",
+   "size": [
+    3.64,
+    1.26,
+    1.03
+   ],
+   "min": [
+    -1.39,
+    -0.0,
+    -0.52
+   ],
+   "max": [
+    2.25,
+    1.26,
+    0.51
+   ],
+   "triangles": 3080,
+   "materials": [
+    "planks"
+   ],
+   "grow": {
+    "foot": [
+     [
+      -1.44,
+      0.0,
+      0.5
+     ],
+     [
+      -0.72,
+      0.0,
+      0.5
+     ],
+     [
+      0.25,
+      0.0,
+      0.5
+     ],
+     [
+      1.07,
+      0.0,
+      0.5
+     ],
+     [
+      1.58,
+      0.0,
+      0.5
+     ],
+     [
+      2.2,
+      0.0,
+      0.5
+     ],
+     [
+      2.45,
+      0.0,
+      -0.27
+     ],
+     [
+      2.22,
+      0.0,
+      -0.5
+     ],
+     [
+      1.39,
+      0.0,
+      -0.5
+     ],
+     [
+      0.48,
+      0.0,
+      -0.5
+     ],
+     [
+      -0.09,
+      0.0,
+      -0.5
+     ],
+     [
+      -0.73,
+      0.0,
+      -0.5
+     ],
+     [
+      -1.1,
+      0.0,
+      -0.5
+     ],
+     [
+      -1.55,
+      0.0,
+      -0.07
+     ]
+    ]
+   }
+  },
+  {
+   "name": "cart",
+   "file": "cart.gltf",
+   "kind": "yard",
+   "note": "a farm cart on its shafts",
+   "size": [
+    3.48,
+    1.15,
+    1.62
+   ],
+   "min": [
+    -1.18,
+    -0.0,
+    -0.81
+   ],
+   "max": [
+    2.3,
+    1.15,
+    0.81
+   ],
+   "triangles": 1276,
+   "materials": [
+    "rust",
+    "planks",
+    "boards"
+   ],
+   "grow": {
+    "foot": [
+     [
+      -1.13,
+      0.0,
+      0.95
+     ],
+     [
+      -0.53,
+      0.0,
+      0.95
+     ],
+     [
+      0.63,
+      0.0,
+      0.95
+     ],
+     [
+      1.18,
+      0.0,
+      0.95
+     ],
+     [
+      2.33,
+      0.0,
+      0.95
+     ],
+     [
+      2.5,
+      0.0,
+      0.58
+     ],
+     [
+      2.5,
+      0.0,
+      -0.03
+     ],
+     [
+      1.82,
+      0.0,
+      -0.95
+     ],
+     [
+      1.54,
+      0.0,
+      -0.95
+     ],
+     [
+      0.35,
+      0.0,
+      -0.95
+     ],
+     [
+      -0.5,
+      0.0,
+      -0.95
+     ],
+     [
+      -0.99,
+      0.0,
+      -0.95
+     ],
+     [
+      -1.4,
+      0.0,
+      -0.17
+     ],
+     [
+      -1.4,
+      0.0,
+      0.85
+     ]
+    ]
+   }
+  },
+  {
+   "name": "cable_drum",
+   "file": "cable_drum.gltf",
+   "kind": "yard",
+   "note": "a cable drum",
+   "size": [
+    1.9,
+    1.85,
+    0.86
+   ],
+   "min": [
+    -0.95,
+    -0.0,
+    -0.43
+   ],
+   "max": [
+    0.95,
+    1.85,
+    0.43
+   ],
+   "triangles": 544,
+   "materials": [
+    "planks",
+    "boards",
+    "rust"
+   ],
+   "grow": {
+    "foot": [
+     [
+      -1.11,
+      0.0,
+      0.58
+     ],
+     [
+      0.12,
+      0.0,
+      0.58
+     ],
+     [
+      1.13,
+      0.0,
+      0.58
+     ],
+     [
+      1.15,
+      0.0,
+      0.18
+     ],
+     [
+      0.69,
+      0.0,
+      -0.58
+     ],
+     [
+      0.12,
+      0.0,
+      -0.58
+     ],
+     [
+      -0.55,
+      0.0,
+      -0.58
+     ],
+     [
+      -1.15,
+      0.0,
+      0.42
+     ]
+    ]
+   }
+  },
+  {
+   "name": "concrete_blocks",
+   "file": "concrete_blocks.gltf",
+   "kind": "yard",
+   "note": "foundation blocks in a stack",
+   "size": [
+    4.04,
+    1.87,
+    2.14
+   ],
+   "min": [
+    -1.25,
+    -0.0,
+    -0.67
+   ],
+   "max": [
+    2.79,
+    1.87,
+    1.47
+   ],
+   "triangles": 794,
+   "materials": [
+    "concrete",
+    "rust"
+   ],
+   "grow": {
+    "foot": [
+     [
+      -0.88,
+      0.0,
+      0.9
+     ],
+     [
+      -0.66,
+      0.0,
+      0.9
+     ],
+     [
+      0.41,
+      0.0,
+      0.9
+     ],
+     [
+      1.07,
+      0.0,
+      0.9
+     ],
+     [
+      1.45,
+      0.0,
+      0.45
+     ],
+     [
+      1.45,
+      0.0,
+      0.03
+     ],
+     [
+      1.45,
+      0.0,
+      -0.45
+     ],
+     [
+      0.84,
+      0.0,
+      -0.9
+     ],
+     [
+      0.67,
+      0.0,
+      -0.9
+     ],
+     [
+      -0.04,
+      0.0,
+      -0.9
+     ],
+     [
+      -0.99,
+      0.0,
+      -0.9
+     ],
+     [
+      -1.45,
+      0.0,
+      -0.73
+     ],
+     [
+      -1.45,
+      0.0,
+      -0.02
+     ],
+     [
+      -1.45,
+      0.0,
+      0.88
+     ]
+    ]
+   }
+  },
+  {
+   "name": "pallets",
+   "file": "pallets.gltf",
+   "kind": "yard",
+   "note": "a stack of pallets",
+   "size": [
+    1.61,
+    1.03,
+    1.21
+   ],
+   "min": [
+    -0.73,
+    -0.0,
+    -0.58
+   ],
+   "max": [
+    0.88,
+    1.03,
+    0.63
+   ],
+   "triangles": 738,
+   "materials": [
+    "planks",
+    "boards"
+   ],
+   "grow": {
+    "foot": [
+     [
+      -0.73,
+      0.0,
+      0.6
+     ],
+     [
+      0.28,
+      0.0,
+      0.6
+     ],
+     [
+      1.07,
+      0.0,
+      0.6
+     ],
+     [
+      1.1,
+      0.0,
+      0.4
+     ],
+     [
+      1.1,
+      0.0,
+      -0.53
+     ],
+     [
+      1.01,
+      0.0,
+      -0.6
+     ],
+     [
+      0.39,
+      0.0,
+      -0.6
+     ],
+     [
+      -0.43,
+      0.0,
+      -0.6
+     ],
+     [
+      -0.8,
+      0.0,
+      -0.14
+     ],
+     [
+      -0.8,
+      0.0,
+      0.24
      ]
     ]
    }

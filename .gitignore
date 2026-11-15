@@ -34,3 +34,4 @@ __pycache__/
 # the structures kit: Poly Haven textures (derelict_kit.py --fetch) and its preview renders
 /resources/structures/textures/*.jpg
 /resources/structures/preview/
+/resources/structures/found/

@@ -907,6 +907,40 @@ first trial after a long still 260 ms (see the entry below).
   generated world of places still needs (a place found by the planet, and the builder run by the
   renderer); the first open of a planet with a fresh shader cache stalls a minute twice, the
   driver's pipeline build the planet has always had.
+  **Yards and roads** (same day, asked: "yard props and roads together"; renderer in the commit
+  after cc9369b): what stands about a place, and the ways through it.
+  - *Found, not made*: Poly Haven has CC0 models for most of a yard's clutter, so `--fetch` now
+    brings 26 of them in beside the textures (`resources/structures/found/`, 68 MB at 1k, not in
+    the repository): oil drums, tyres and rims, bins and rubbish bags, road barriers, a car under a
+    sheet, a bench, a picnic table, crates, jerrycans, a gas bottle, a bucket, barrels, a ladder, a
+    sack truck. A file's parts that touch are one thing (a car and its wheels, a bin under its lid),
+    what stands apart another, each written as a glTF of its own that stands on the ground at its
+    middle (`found_pieces`, 46 things; `found/index.json`). A place without them is laid out without.
+  - *Made* (17 kit pieces, 53 in all): a swing, a slide, a climbing arch, a merry-go-round, a
+    sandpit under a toadstool shade, a carpet rack, washing lines, a concrete lamp post (and one
+    leaning), a bus shelter, a transformer hut, a well, a woodpile, a cart, a cable drum, foundation
+    blocks, pallets.
+  - *Roads* (`Place.road`, `path`, `way`): asphalt in patches along a line of points with rounded
+    corners, its edges broken away and holes in it by decay, grass in the holes and cracks,
+    kerbstones; a farm's track of earth; footpaths of slabs. Nothing is put on one afterwards and a
+    fence run leaves a gate where one crosses. An estate has a lane past its garages (under the
+    pipes' arch, whose mid-span trestle stood in it: a raised span now has a frame at each end), a
+    drive along the first block's doors, slabs to every door, a bench and a bin by each, a
+    playground in the yard, lamp posts, a bus shelter, a substation, a car left by the kerb. A farm
+    has a track to its gate, a well, firewood, a cart by the barn. A depot has a road in through its
+    gate with blocks across it, drums by the tank, crates and pallets by the hangar.
+  - *What the looks found*: a road as dark as mud (everything near the ground was darkened as a
+    wall's foot is: what lies on the ground no longer is, `Builder.grime`; and the texture was
+    `road_damaged`, now the roofs' grey `asphalt_02`); grass grown over the roads from 20 m off (a
+    road is narrower than a coarse grass tile, so none was left out: the renderer now lays thick
+    tiles wherever something covers a part of the ground, at any distance); the harness's
+    `open_scene` waiting ten minutes on jobs already gone from the topic (it keeps 32; my viewer adds
+    props one at a time; the app waits on each as it answers and is not affected).
+  - Left: a lamp post lights nothing yet; the lock-ups, the shelter and the hut are shells; a bench
+    is put by a door without looking at what else is there (a porch post, rubble); the playground's
+    pieces do not move; a track's earth is mostly under the meadow's grass (a tile of grass is left
+    out only where most of it is covered, and a track is 2.8 m wide); kerbs do not turn the corner
+    at a junction; 40 to 50 props a place is a slower open than 14 (3.7 s against 0.8 s here).
 - **Bounded protocol reads for HDDs** — untested. `protocol::handle` runs on tokio's blocking pool
   (512 threads); fewer parallel reads would need a limit of our own.
 - **Verbatim paths sent to the frontend** — edge case. `dunce` keeps the `\\?\` prefix where

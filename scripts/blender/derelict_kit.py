@@ -76,34 +76,135 @@ MATS = {
     "rubble": dict(tex="concrete_debris", size=2.0),
     "panel": dict(tex="gravel_concrete_02", size=2.1),         # precast panel, pebble-dashed
     "yellowbrick": dict(tex="yellow_brick", size=2.0),         # sand-lime brick
-    "tar": dict(tex="asphalt_02", size=3.0),                   # a flat roof
+    "tar": dict(tex="asphalt_02", size=3.0),                   # a flat roof, a road
+    "dirt": dict(tex="muddy_tracks", size=2.25),               # a track's earth, rutted
     "glass": dict(color=(0.62, 0.68, 0.66), rough=0.2, transmission=0.9),
 }
 SCALE = {k: v.get("size", 1.0) for k, v in MATS.items()}
 
-# Poly Haven models that suit the same places, for the kit to fetch as it does the plants
+# Poly Haven models (CC0) for what stands about a place: `--fetch` brings them in beside the textures
+# (found/<id>/, not in the repository), and makes of each thing in a file a model of its own that
+# stands on the ground at its middle (found/index.json lists them as the manifest lists the kit).
 FOUND = {
-    "modular_chainlink_fence": "chain-link fence pieces",
-    "modular_electricity_poles": "power poles, transformers and lines",
-    "concrete_road_barrier": "jersey barrier",
-    "concrete_road_barrier_02": "jersey barrier, chipped",
-    "covered_car": "a car under a tarpaulin",
+    "Barrel_01": "oil drum",
+    "Barrel_02": "oil drum",
+    "barrel_03": "oil drum",
+    "barrel_stove": "drum made into a stove",
     "old_tyre": "tyre",
     "rusted_wheel_rim_01": "wheel rim",
     "rusted_wheel_rim_02": "wheel rim",
-    "Barrel_01": "oil drum",
-    "barrel_03": "oil drum",
-    "barrel_stove": "drum made into a stove",
     "metal_trash_can": "dustbin",
+    "trashbag": "rubbish bag",
+    "concrete_road_barrier": "road barrier",
+    "concrete_road_barrier_02": "road barrier, chipped",
+    "covered_car": "a car under a tarpaulin",
+    "painted_wooden_bench": "bench",
+    "wooden_picnic_table": "table with benches",
+    "wooden_crate_01": "crate",
+    "wooden_crate_02": "crate",
+    "old_military_crate": "ammunition crate",
+    "wooden_military_crate": "ammunition crate",
     "propane_tank": "gas bottle",
-    "street_lamp_01": "street lamp",
-    "street_lamp_02": "street lamp",
+    "metal_jerrycan": "jerrycan",
+    "wooden_bucket_01": "bucket",
+    "wooden_barrels_01": "wooden barrels",
+    "wooden_ladder": "ladder",
+    "hand_truck": "sack truck",
     "utility_box_01": "junction box",
-    "utility_box_02": "junction box",
-    "modular_industrial_pipes_01": "pipe runs",
-    "modular_factory_facade": "factory front in pieces (large)",
-    "modular_wooden_pier": "wooden pier in pieces",
+    "street_lamp_01": "street lamp",
 }
+FOUNDRES = "1k"
+
+
+def node_matrix(n):
+    if "matrix" in n:
+        return np.array(n["matrix"], float).reshape(4, 4).T
+    m = np.eye(4)
+    x, y, z, w = n.get("rotation", (0, 0, 0, 1))
+    m[:3, :3] = np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+                          [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+                          [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]]) * np.array(n.get("scale", (1, 1, 1)), float)[None, :]
+    m[:3, 3] = n.get("translation", (0, 0, 0))
+    return m
+
+
+def found_pieces(folder, ident, what):
+    """Of a fetched model's glTF, a glTF for each thing in it (a root node of its scene): that thing
+    alone, its middle over the origin and its lowest point on the ground. Their manifest entries."""
+    with open(os.path.join(folder, "%s_%s.gltf" % (ident, FOUNDRES)), encoding="utf8") as f:
+        doc = json.load(f)
+    nodes = doc["nodes"]
+
+    def box(i, M, lo, hi, tris):
+        n = nodes[i]
+        M = M @ node_matrix(n)
+        if "mesh" in n:
+            for prim in doc["meshes"][n["mesh"]]["primitives"]:
+                a = doc["accessors"][prim["attributes"]["POSITION"]]
+                c = np.array([(x, y, z, 1.0) for x in (a["min"][0], a["max"][0]) for y in (a["min"][1], a["max"][1]) for z in (a["min"][2], a["max"][2])]) @ M.T
+                lo, hi = np.minimum(lo, c[:, :3].min(0)), np.maximum(hi, c[:, :3].max(0))
+                tris += doc["accessors"][prim["indices"]]["count"] // 3 if "indices" in prim else a["count"] // 3
+        for k in n.get("children", []):
+            lo, hi, tris = box(k, M, lo, hi, tris)
+        return lo, hi, tris
+
+    # what touches is one thing (a car and its wheels, a bin under its lid); what stands apart is another
+    roots = doc["scenes"][doc.get("scene", 0)]["nodes"]
+    boxes = [box(i, np.eye(4), np.full(3, 1e9), np.full(3, -1e9), 0) for i in roots]
+    group = list(range(len(roots)))
+    for a in range(len(roots)):
+        for b in range(a):
+            if boxes[a][2] and boxes[b][2] and np.all(boxes[a][0] - 0.03 <= boxes[b][1]) and np.all(boxes[b][0] - 0.03 <= boxes[a][1]):
+                ga, gb = group[a], group[b]
+                group = [gb if g == ga else g for g in group]
+    things = [[k for k in range(len(roots)) if group[k] == g and boxes[k][2]] for g in sorted(set(group))]
+    things = [t for t in things if t]
+    out = []
+    for n, t in enumerate(things):
+        lo, hi = np.min([boxes[k][0] for k in t], 0), np.max([boxes[k][1] for k in t], 0)
+        tris = sum(boxes[k][2] for k in t)
+        if max(hi - lo) < 0.25:
+            continue  # a bolt, a cap
+        # the same file with these roots alone, under a node that moves them to the origin
+        one = json.loads(json.dumps(doc))
+        shift = [float(-(lo[0] + hi[0]) / 2), float(-lo[1]), float(-(lo[2] + hi[2]) / 2)]
+        one["nodes"].append({"name": ident, "children": [roots[k] for k in t], "translation": shift})
+        one["scenes"] = [{"nodes": [len(one["nodes"]) - 1]}]
+        one["scene"] = 0
+        name = ident.lower() if len(things) == 1 else "%s_%d" % (ident.lower(), n + 1)
+        with open(os.path.join(folder, name + ".gltf"), "w") as f:
+            json.dump(one, f, separators=(",", ":"))
+        half = (hi - lo) / 2
+        out.append({"name": name, "file": "found/%s/%s.gltf" % (ident, name), "kind": "found", "note": what, "source": "https://polyhaven.com/a/" + ident,
+                    "size": [round(float(v), 2) for v in (hi - lo)], "min": [round(float(-half[0]), 2), 0.0, round(float(-half[2]), 2)],
+                    "max": [round(float(half[0]), 2), round(float(hi[1] - lo[1]), 2), round(float(half[2]), 2)], "triangles": int(tris)})
+    return out
+
+
+def fetch_found(get):
+    """Downloads the models of FOUND (glTF, its buffer and its maps), and lists what is in them."""
+    root = os.path.join(OUT, "found")
+    pieces, size = [], 0
+    for ident, what in FOUND.items():
+        folder = os.path.join(root, ident)
+        try:
+            files = json.loads(get("https://api.polyhaven.com/files/" + ident))
+            entry = files["gltf"][FOUNDRES]["gltf"]
+            for rel, part in [("%s_%s.gltf" % (ident, FOUNDRES), entry)] + list(entry.get("include", {}).items()):
+                path = os.path.join(folder, rel.replace("/", os.sep))
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                if not os.path.exists(path) or os.path.getsize(path) != part["size"]:
+                    get(part["url"], path)
+                size += os.path.getsize(path)
+            mine = found_pieces(folder, ident, what)
+        except Exception as e:  # one model gone from the site is no reason to have none
+            log("found: %s could not be had: %s" % (ident, e))
+            continue
+        pieces += mine
+        log("found %-26s %s" % (ident, ", ".join("%s %.1f x %.1f x %.1f m" % (q["name"], q["size"][0], q["size"][1], q["size"][2]) for q in mine)))
+    with open(os.path.join(root, "index.json"), "w") as f:
+        json.dump({"source": "https://polyhaven.com (CC0)", "resolution": FOUNDRES, "structures": pieces}, f, indent=1)
+    log("found: %d models, %d things, %.0f MB" % (len(FOUND), len(pieces), size / 1e6))
 
 
 def fetch():
@@ -137,6 +238,7 @@ def fetch():
     with open(os.path.join(TEXDIR, "index.json"), "w") as f:
         json.dump({"source": "https://polyhaven.com (CC0)", "resolution": RES, "sets": index}, f, indent=1)
     log("textures", len(index), "sets")
+    fetch_found(get)
 
 
 # ------------------------------------------------------------------ maths
@@ -262,6 +364,7 @@ class Builder:
         self.parts = {}
         self.meta = {}
         self.grow = {}                              # where plants take hold, by kind (sprout)
+        self.grime = True                           # what is near the ground is darker; not what lies on it (a road)
         self.grng = random.Random(seed * 7919 + 1)  # its own dice, so marking them moves no geometry
 
     @contextmanager
@@ -323,7 +426,7 @@ class Builder:
         if mat == "glass":
             C = np.ones((len(P), 3))
         else:
-            g = 0.68 + 0.32 * smooth(Pw[:, 2] / 0.5)
+            g = 0.68 + 0.32 * smooth(Pw[:, 2] / 0.5) if self.grime else np.ones(len(Pw))
             C = g[:, None] * np.asarray(tint, float)[None, :]
         part = self.parts.setdefault(mat, {"P": [], "N": [], "UV": [], "C": [], "I": [], "n": 0})
         part["I"].append(np.asarray(I, np.uint32).reshape(-1, 3) + part["n"])
@@ -2100,9 +2203,21 @@ def pipes(b, pts, r=0.2, gap=0.56, decay=0.5, every=5.0):
             continue
         u = (e - a) / plan
         cross = np.array((-u[1], u[0], 0.0))
+        half = gap / 2 + r + 0.12
+        if a[2] >= 1.7 and e[2] >= 1.7:
+            # a span raised over a road: a steel frame at each end of it, and none in the road (every
+            # six metres along a longer one)
+            k = max(1, int(math.ceil((plan - 0.9) / 6.0)))
+            for j in range(k + 1):
+                c = a + u * (0.45 + (plan - 0.9) * j / k)
+                for q in (-1, 1):
+                    b.tube("rust", c + q * cross * (half + 0.25) + (0, 0, -c[2] - 0.5), c + q * cross * half + (0, 0, -r - 0.1), 0.05, 8)
+                b.beam("rust", c - cross * (half + 0.1) + (0, 0, -r - 0.07), c + cross * (half + 0.1) + (0, 0, -r - 0.07), 0.1, 0.12, grain=False)
+                b.sprout_about(c[0], c[1], 0.8, 2)
+            run = every / 2
+            continue
         while run < plan:
             c = a + u * run
-            half = gap / 2 + r + 0.12
             if c[2] < 1.7:
                 b.beam("stained", c - cross * half + (0, 0, -c[2] - 0.8), c - cross * half + (0, 0, -r - 0.02), 0.22, 0.22, grain=False)
                 b.beam("stained", c + cross * half + (0, 0, -c[2] - 0.8), c + cross * half + (0, 0, -r - 0.02), 0.22, 0.22, grain=False)
@@ -2115,6 +2230,412 @@ def pipes(b, pts, r=0.2, gap=0.56, decay=0.5, every=5.0):
             run += every
         run -= plan
     b.meta = dict(kind="pipes", note="two lagged heating pipes on trestles")
+
+
+# ------------------------------------------------------------------ what stands about a yard
+# The small things of a place: a playground's frames, a rack to beat carpets on, washing lines, a lamp
+# post, a bus shelter, a transformer hut; a farm's well, woodpile and cart; a depot's cable drum,
+# foundation blocks and pallets. (Drums, tyres, bins, benches, crates and a car are Poly Haven's: FOUND.)
+PAINT = {"blue": (0.36, 0.52, 0.8), "yellow": (0.95, 0.78, 0.25), "green": (0.45, 0.72, 0.42), "red": (0.9, 0.32, 0.26), "white": (0.93, 0.93, 0.9)}
+
+
+def painted(b, colour, flaked=0.3):
+    """The material and tint of painted steel: its colour over sheet, or rust where the paint has gone."""
+    if b.rng.random() < flaked:
+        return "rust", b.tint(0.2)
+    return "tin", np.array(PAINT[colour]) * (1.0 - 0.15 * b.rng.random())
+
+
+def rail(b, pts, r, colour=None, mat="rust", flaked=0.3, segs=6):
+    """Tube through a run of points, each length painted or rusted of its own."""
+    for p0, p1 in zip(pts, pts[1:]):
+        m, t = painted(b, colour, flaked) if colour else (mat, b.tint(0.2))
+        b.tube(m, p0, p1, r, segs, True, tint=t)
+
+
+def arc(cx, cz, r, a0, a1, n, y=0.0):
+    """Points of an arc in x-z about (cx, cz), from a0 to a1 (0 along +x, anticlockwise seen from -y)."""
+    return [(cx + r * math.cos(a0 + (a1 - a0) * i / n), y, cz + r * math.sin(a0 + (a1 - a0) * i / n)) for i in range(n + 1)]
+
+
+def swing(b):
+    """A swing frame for two: an A at each end under a bar, a seat on its chains, the other hanging by one."""
+    r = b.rng
+    W, H, S = 1.6, 2.25, 0.75
+    for sx in (-W, W):
+        for sy in (-S, S):
+            rail(b, [(sx, sy, -0.5), (sx, 0, H)], 0.03, "blue")
+        rail(b, [(sx, -S * 0.45, H * 0.55), (sx, S * 0.45, H * 0.55)], 0.02, "blue")
+        b.sprout_about(sx, 0, 0.6, 2)
+    rail(b, [(-W, 0, H), (0, 0, H), (W, 0, H)], 0.035, "blue")
+    whole = r.choice((0, 1))
+    for k, x in enumerate((-0.7, 0.7)):
+        if k == whole:
+            swing_a = r.uniform(-0.12, 0.12)
+            z = H - 1.75 * math.cos(swing_a)
+            y = 1.75 * math.sin(swing_a)
+            for dx in (-0.22, 0.22):
+                b.tube("rust", (x + dx, 0, H), (x + dx, y, z), 0.008, 5)
+            b.box("boards", (x - 0.26, y - 0.09, z - 0.025), (x + 0.26, y + 0.09, z))
+        elif r.random() < 0.7:
+            # one chain gone: the seat hangs on end from the other
+            b.tube("rust", (x - 0.22, 0, H), (x - 0.22, 0, H - 1.45), 0.008, 5)
+            b.box("boards", (x - 0.31, -0.09, H - 1.95), (x - 0.285, 0.09, H - 1.43))
+            b.tube("rust", (x + 0.22, 0, H), (x + 0.22, 0, H - 0.3), 0.008, 5)
+    b.meta = dict(kind="yard", note="a swing frame for two")
+
+
+def slide(b):
+    """A steel slide: a ladder up to a railed step, a chute down from it."""
+    H, L = 1.7, 3.0
+    # the ladder, leaning, and the step at its head
+    b.ladder((-0.9, 0, 0.0), (-0.3, 0, H), width=0.5, mat="rust", side=(0, 1, 0), spacing=0.28)
+    m, t = painted(b, "red")
+    b.box(m, (-0.3, -0.3, H - 0.03), (0.2, 0.3, H), tint=t)
+    for sy in (-0.3, 0.3):
+        rail(b, [(-0.75, sy, 0.45), (-0.3, sy, H + 0.6), (0.2, sy, H + 0.6), (0.2, sy, H)], 0.018, "red")
+        rail(b, [(0.2, sy, -0.5), (0.2, sy, H)], 0.025, "red")
+    # the chute: a trough of sheet between two rails, a bend at its foot
+    n = 10
+    path = [(0.2 + L * i / n, H * (1 - i / n) ** 1.35 + 0.32 * (i / n)) for i in range(n + 1)] + [(0.2 + L + 0.45, 0.32)]
+    mc, tc = painted(b, "white", 0.55)
+    for (xa, za), (xb, zb) in zip(path, path[1:]):
+        b.quad(mc, [(xa, -0.24, za), (xb, -0.24, zb), (xb, 0.24, zb), (xa, 0.24, za)], [(xa / 2, 0), (xb / 2, 0), (xb / 2, 0.25), (xa / 2, 0.25)], tint=tc)
+        for sy in (-0.24, 0.24):
+            b.quad(mc, [(xa, sy, za), (xb, sy, zb), (xb, sy, zb + 0.13), (xa, sy, za + 0.13)], [(xa / 2, 0), (xb / 2, 0), (xb / 2, 0.07), (xa / 2, 0.07)], tint=tc)
+            rail(b, [(xa, sy, za + 0.13), (xb, sy, zb + 0.13)], 0.014, "red")
+    for x in (0.2 + L * 0.45, 0.2 + L):
+        i = min(range(len(path)), key=lambda k: abs(path[k][0] - x))
+        for sy in (-0.24, 0.24):
+            rail(b, [(path[i][0], sy, -0.5), (path[i][0], sy, path[i][1])], 0.02, "red")
+    b.sprout_round(-0.9, -0.3, 0.2 + L, 0.3, 0.2, 1.2)
+    b.meta = dict(kind="yard", note="a slide")
+
+
+def climbing_arch(b):
+    """A ladder bent into an arch, to climb over."""
+    R, w = 1.55, 0.3
+    for sy in (-w, w):
+        rail(b, [(x, sy, z) for x, _, z in arc(0, -0.25, R, 0.0, math.pi, 14)], 0.024, "yellow")
+    for x, _, z in arc(0, -0.25, R, 0.0, math.pi, 14)[1:-1]:
+        if z > 0.15 and b.rng.random() > 0.08:
+            rail(b, [(x, -w, z), (x, w, z)], 0.015, "green")
+    b.sprout_about(-R, 0, 0.5, 2)
+    b.sprout_about(R, 0, 0.5, 2)
+    b.meta = dict(kind="yard", note="an arch of ladder to climb over")
+
+
+def merry_go_round(b):
+    """A turning platform on a post, six-sided, with a hoop of rail to hold; it sits askew."""
+    r = b.rng
+    b.tube("rust", (0, 0, -0.5), (0, 0, 0.5), 0.07, 10)
+    with b.at(0, 0, 0.36, rz=r.uniform(0, 1.0), rx=r.uniform(-0.05, 0.05), ry=r.uniform(-0.05, 0.05)):
+        ring = [(1.2 * math.cos(math.pi / 3 * i), 1.2 * math.sin(math.pi / 3 * i)) for i in range(6)]
+        for i in range(6):
+            a, e = ring[i], ring[(i + 1) % 6]
+            if r.random() < 0.15:
+                continue  # a board gone
+            b.prism("boards", [(0, 0), a, e], 0.0, 0.035, tint=b.tint(0.25) * np.array(PAINT[r.choice(("red", "yellow", "blue", "white"))]))
+            rail(b, [(a[0], a[1], -0.04), (e[0], e[1], -0.04)], 0.02, mat="rust")
+        for i in range(0, 6, 2):
+            a = ring[i]
+            rail(b, [(0.12 * a[0], 0.12 * a[1], 0.03), (0.12 * a[0], 0.12 * a[1], 0.75), (0.55 * a[0], 0.55 * a[1], 0.75), (0.55 * a[0], 0.55 * a[1], 0.03)], 0.016, "green")
+        b.ring("rust", 0.66, 0.75, 0.014, 18)
+    b.sprout_about(0, 0, 1.3, 4)
+    b.meta = dict(kind="yard", note="a merry-go-round")
+
+
+def sandbox(b):
+    """A sandpit's frame of boards with a seat at each corner, and a toadstool of a shade over it."""
+    r = b.rng
+    S = 1.5
+    for i, rz in enumerate((0, math.pi / 2, math.pi, -math.pi / 2)):
+        with b.at(rz=rz):
+            if r.random() > 0.12:
+                b.box("boards", (-S, -S, -0.3), (S, -S + 0.04, 0.24 if r.random() > 0.2 else 0.12), grain=0)
+            b.prism("boards", [(S - 0.5, -S), (S, -S), (S, -S + 0.5)], 0.24, 0.27)
+    # the shade: a post and a cone of sheet, red with what spots are left
+    b.tube("rust", (0.9, 0.9, -0.5), (0.9, 0.9, 2.1), 0.035, 8)
+    with b.at(0.9, 0.9, 1.95, rx=r.uniform(-0.06, 0.06), ry=r.uniform(-0.06, 0.06)):
+        b.lathe("redtin", [(1.15, 0.0), (0.6, 0.28), (0.04, 0.46)], 16)
+        b.lathe("rust", [(0.04, 0.44), (0.6, 0.26), (1.15, -0.02)], 16)
+    b.sprout_area("floor", -S + 0.2, -S + 0.2, S - 0.2, S - 0.2, per=0.9)
+    b.sprout_round(-S, -S, S, S, 0.25, 0.8)
+    b.meta = dict(kind="yard", note="a sandpit and its toadstool shade")
+
+
+def carpet_rack(b):
+    """Two posts and two bars: where carpets are hung and beaten."""
+    W = 1.3
+    for sx in (-W, W):
+        rail(b, [(sx, 0, -0.6), (sx, 0, 2.2)], 0.032, "green", flaked=0.5)
+        b.sprout_about(sx, 0, 0.4, 2)
+    rail(b, [(-W, 0, 2.17), (W, 0, 2.17)], 0.028, "green", flaked=0.5)
+    rail(b, [(-W, 0, 1.6), (W, 0, 1.6)], 0.022, "green", flaked=0.5)
+    b.meta = dict(kind="yard", note="a rack for beating carpets")
+
+
+def clothes_posts(b):
+    """Two T posts and the washing lines between them, one or two broken and hanging."""
+    r = b.rng
+    L = 3.2
+    for sx in (-L, L):
+        with b.at(sx, 0, 0, ry=r.uniform(-0.05, 0.05), rx=r.uniform(-0.04, 0.04)):
+            b.tube("rust", (0, 0, -0.6), (0, 0, 2.0), 0.03, 8)
+            b.tube("rust", (0, -0.7, 1.97), (0, 0.7, 1.97), 0.022, 6)
+        b.sprout_about(sx, 0, 0.4, 2)
+    for y in (-0.6, -0.2, 0.2, 0.6):
+        if r.random() < 0.3:
+            # broken: an end hangs from each post
+            for sx in (-L, L):
+                end = r.uniform(0.5, 1.4)
+                b.tube("tin", (sx, y, 1.97), (sx - math.copysign(0.15, sx), y, 1.97 - end), 0.004, 4)
+            continue
+        sag, n = r.uniform(0.08, 0.2), 8
+        pts = [(-L + 2 * L * i / n, y, 1.97 - sag * 4 * (i / n) * (1 - i / n)) for i in range(n + 1)]
+        for p0, p1 in zip(pts, pts[1:]):
+            b.tube("tin", p0, p1, 0.004, 4, False)
+    b.meta = dict(kind="yard", note="washing lines on two posts")
+
+
+def lamp_post(b, lean=None):
+    """A precast concrete lamp post, its steel arm and a lamp's hood at the end of it; some lean."""
+    r = b.rng
+    lean = r.choice((0.0, 0.0, 0.02, 0.05, -0.04)) if lean is None else lean
+    with b.at(ry=lean, rx=r.uniform(-0.01, 0.01)):
+        b.hexa("concrete", [(-0.13, -0.13, -1.0), (0.13, -0.13, -1.0), (0.13, 0.13, -1.0), (-0.13, 0.13, -1.0),
+                            (-0.075, -0.075, 7.6), (0.075, -0.075, 7.6), (0.075, 0.075, 7.6), (-0.075, 0.075, 7.6)])
+        pts = [(0, 0, 7.3), (0, 0, 7.9)] + arc(0.5, 7.9, 0.5, math.pi, math.pi / 2 - 0.25, 6)[1:] + [(1.75, 0, 8.52)]
+        rail(b, pts, 0.03, mat="tin", segs=8)
+        b.tube("rust", (0, 0, 7.25), (0, 0, 7.45), 0.11, 8)
+        # the hood, a shell over where the lamp was
+        with b.at(1.95, 0, 8.5, ry=-0.15):
+            b.box("tin", (-0.3, -0.13, 0.0), (0.3, 0.13, 0.11), top=(0.07, 0.11))
+            if r.random() < 0.5:
+                b.box("glass", (-0.24, -0.1, -0.035), (0.26, 0.1, 0.0))
+    b.sprout_about(0, 0, 0.5, 3)
+    b.meta = dict(kind="yard", note="a concrete lamp post", lamp=[round(1.95, 2), 0.0, 8.45])
+
+
+def bus_shelter(b):
+    """A bus shelter of precast slabs: a back, two ends, a roof that oversails, a bench along the back."""
+    r = b.rng
+    W, D, H = 2.2, 1.5, 2.35
+    b.box("panel", (-W, 0.0, -0.6), (W, 0.14, H))
+    for sx in (-1, 1):
+        if r.random() > 0.15:
+            b.box("panel", (sx * W - 0.07, -D, -0.6), (sx * W + 0.07, 0.0, H), tint=b.tint(0.2))
+        else:
+            # an end slab down: it lies where it fell
+            with b.at(sx * (W + 1.3), -D / 2, 0.08, rz=r.uniform(-0.3, 0.3)):
+                b.box("panel", (-1.2, -0.75, 0.0), (1.2, 0.75, 0.14), tint=b.tint(0.2))
+            b.sprout_about(sx * (W + 1.3), -D / 2, 1.3, 4)
+    b.box("concrete", (-W - 0.35, -D - 0.45, H), (W + 0.35, 0.3, H + 0.14), top=(H + 0.14, H + 0.14))
+    b.box("tar", (-W - 0.33, -D - 0.43, H + 0.14), (W + 0.33, 0.28, H + 0.16))
+    # the bench: two concrete feet, what boards are left
+    for x in (-1.3, 1.3):
+        b.box("concrete", (x - 0.06, -0.5, -0.3), (x + 0.06, -0.08, 0.42))
+    for k in range(4):
+        if r.random() > 0.3:
+            b.box("boards", (-1.6, -0.5 + 0.105 * k, 0.42), (1.6, -0.5 + 0.105 * k + 0.09, 0.46), grain=0)
+    b.sprout_round(-W, -D, W, 0.14, 0.3, 0.9)
+    b.sprout_area("roof", -W, -D, W, 0.0, z=H + 0.16, per=0.25)
+    b.meta = dict(kind="yard", note="a bus shelter", doors=[dict(at=[0.0, -D, 0.0], facing=[0, -1, 0], width=2 * W, height=H)])
+
+
+def transformer_hut(b):
+    """A substation: a brick box under a concrete lid, steel doors on its front, louvres in its ends."""
+    r = b.rng
+    W, D, H = 1.9, 1.5, 3.0
+    b.box("yellowbrick", (-W, -D, -1.0), (W, D, H))
+    b.box("concrete", (-W - 0.25, -D - 0.25, H), (W + 0.25, D + 0.25, H + 0.16))
+    b.box("tar", (-W - 0.23, -D - 0.23, H + 0.16), (W + 0.23, D + 0.23, H + 0.18))
+    b.box("concrete", (-W - 0.05, -D - 0.05, -1.0), (W + 0.05, D + 0.05, 0.25))
+    for k, x in enumerate((-1.25, -0.05, 1.15)):
+        if k == 2 and r.random() < 0.5:
+            continue
+        m, t = ("green", b.tint(0.2)) if r.random() > 0.35 else ("rust", b.tint(0.2))
+        ajar = r.uniform(0.1, 0.5) if (k == 1 and r.random() < 0.3) else 0.0
+        with b.at(x - 0.5, -D - 0.005, 0.25, rz=-ajar):
+            b.box(m, (0.0, -0.03, 0.0), (1.0, 0.0, 2.05), tint=t)
+            b.box("rust", (0.04, -0.045, 0.9), (0.96, -0.03, 0.96))
+            b.box("rust", (0.82, -0.06, 1.0), (0.9, -0.03, 1.12))
+    for sx in (-1, 1):
+        for k in range(7):
+            b.box("rust", (sx * W - 0.02, -0.5, 2.0 + 0.09 * k), (sx * W + 0.02, 0.5, 2.05 + 0.09 * k))
+    # the lines came in to a bracket on its back
+    for x in (-0.6, 0.0, 0.6):
+        b.tube("rust", (x, D, H - 0.4), (x, D + 0.35, H - 0.4), 0.015, 6)
+        with b.at(x, D + 0.35, H - 0.4):
+            b.lathe("grey", [(0.05, 0.0), (0.035, 0.05), (0.06, 0.07), (0.03, 0.12), (0.001, 0.13)], 8)
+    b.sprout_round(-W, -D, W, D, 0.3, 0.7)
+    b.sprout_area("roof", -W, -D, W, D, z=H + 0.18, per=0.3)
+    b.meta = dict(kind="yard", note="a transformer hut", doors=[dict(at=[0.0, -D, 0.25], facing=[0, -1, 0], width=3.4, height=2.05)])
+
+
+def well(b):
+    """A well: a crib of squared logs, two posts with a windlass between them, a little roof of boards."""
+    r = b.rng
+    S = 0.65
+    for k in range(6):
+        z, o = 0.13 * k - 0.2, 0.08 if k % 2 else 0.0
+        for rz in (0, math.pi / 2, math.pi, -math.pi / 2):
+            with b.at(rz=rz):
+                b.box("planks", (-S - 0.1 - o, -S - 0.07, z), (S + 0.1 + o, -S + 0.07, z + 0.13), grain=0, tint=b.tint(0.25))
+    b.box("boards", (-S - 0.14, -S - 0.14, 0.58), (S + 0.14, -S + 0.12, 0.62), grain=0)
+    b.box("stained", (-S + 0.06, -S + 0.06, 0.0), (S - 0.06, S - 0.06, 0.03), tint=np.full(3, 0.12))  # the dark down it
+    for sx in (-1, 1):
+        b.beam("planks", (sx * (S + 0.02), 0, 0.2), (sx * (S + 0.02), 0, 2.0), 0.12, 0.12)
+        for sy in (-1, 1):
+            b.beam("boards", (sx * (S + 0.02), 0, 2.0), (sx * (S + 0.02), sy * 0.75, 1.62), 0.1, 0.03)
+    b.tube("planks", (-S, 0, 1.25), (S, 0, 1.25), 0.085, 10)
+    rail(b, [(S, 0, 1.25), (S + 0.2, 0, 1.25), (S + 0.2, 0, 1.0), (S + 0.42, 0, 1.0)], 0.014, mat="rust")
+    b.tube("rust", (0.1, 0, 1.2), (0.1, 0.02, 0.75), 0.006, 4)
+    for sy in (-1, 1):
+        for k in range(6):
+            if r.random() < 0.12:
+                continue
+            ya, yb = sy * 0.02 + sy * 0.135 * k, sy * 0.02 + sy * 0.135 * (k + 1)
+            za, zb = 2.06 - 0.51 * abs(ya), 2.06 - 0.51 * abs(yb)
+            b.hexa("boards", [(-S - 0.25, min(ya, yb), (za if ya < yb else zb) - 0.0), (S + 0.25, min(ya, yb), (za if ya < yb else zb)),
+                              (S + 0.25, max(ya, yb), (zb if ya < yb else za)), (-S - 0.25, max(ya, yb), (zb if ya < yb else za)),
+                              (-S - 0.25, min(ya, yb), (za if ya < yb else zb) + 0.02), (S + 0.25, min(ya, yb), (za if ya < yb else zb) + 0.02),
+                              (S + 0.25, max(ya, yb), (zb if ya < yb else za) + 0.02), (-S - 0.25, max(ya, yb), (zb if ya < yb else za) + 0.02)], tint=b.tint(0.3))
+    b.sprout_round(-S, -S, S, S, 0.3, 0.5)
+    b.meta = dict(kind="yard", note="a well under a board roof")
+
+
+def woodpile(b):
+    """Split logs stacked between stakes, the top rows slid off one end."""
+    r = b.rng
+    L, rows = 2.6, 7
+    for sx in (-L / 2 - 0.06, L / 2 + 0.06):
+        for sy in (-0.12, 0.12):
+            b.beam("planks", (sx, sy, -0.4), (sx, sy, 1.25), 0.06, 0.06)
+    z = 0.0
+    for row in range(rows):
+        x, top = -L / 2, 0.0
+        short = L if row < rows - 2 else L * r.uniform(0.45, 0.8)
+        while x < -L / 2 + short - 0.1:
+            q = r.uniform(0.055, 0.1)
+            if x + 2 * q > -L / 2 + short:
+                break
+            y0 = r.uniform(-0.04, 0.04)
+            b.tube("planks", (x + q, y0 - 0.2, z + q), (x + q, y0 + 0.2, z + q), q, 7, True, tint=b.tint(0.35))
+            x += 2 * q - 0.008
+            top = max(top, 2 * q)
+        z += top * 0.9
+    # what slid off
+    for _ in range(r.randint(3, 7)):
+        q = r.uniform(0.06, 0.1)
+        x, y, a = L / 2 + r.uniform(0.2, 0.9), r.uniform(-0.5, 0.5), r.uniform(0, math.pi)
+        b.tube("planks", (x - 0.2 * math.cos(a), y - 0.2 * math.sin(a), q), (x + 0.2 * math.cos(a), y + 0.2 * math.sin(a), q), q, 7, True, tint=b.tint(0.35))
+    b.sprout_round(-L / 2, -0.25, L / 2 + 0.9, 0.25, 0.25, 0.6)
+    b.meta = dict(kind="yard", note="a stack of firewood")
+
+
+def wheel(b, r=0.55, spokes=10):
+    """A cart's wheel standing in x-z about the origin, its axle along y."""
+    with b.at(rx=math.pi / 2):
+        b.ring("planks", r, 0.0, 0.045, 20, 6)
+        b.ring("rust", r + 0.04, 0.0, 0.012, 20, 4)
+        b.tube("planks", (0, 0, -0.09), (0, 0, 0.09), 0.09, 10)
+        for i in range(spokes):
+            a = 2 * math.pi * i / spokes
+            b.tube("planks", (0.07 * math.cos(a), 0.07 * math.sin(a), 0), ((r - 0.03) * math.cos(a), (r - 0.03) * math.sin(a), 0), 0.02, 5, False)
+
+
+def cart(b):
+    """A farm cart: a bed of boards between two wheels, low sides, its shafts down on the ground."""
+    r = b.rng
+    tip = 0.13
+    with b.at(0, 0, 0.55, ry=tip):
+        b.tube("rust", (0, -0.78, 0), (0, 0.78, 0), 0.025, 6)
+        for sy in (-0.72, 0.72):
+            if sy > 0 and r.random() < 0.3:
+                continue  # a wheel gone
+            with b.at(0, sy, 0, rx=r.uniform(-0.05, 0.05)):
+                wheel(b)
+        for y in (-0.45, 0.45):
+            b.beam("planks", (-1.2, y, 0.08), (2.3, y, 0.08), 0.07, 0.09, up=(0, 1, 0))
+        k = 0
+        y = -0.55
+        while y < 0.55 - 0.01:
+            if r.random() > 0.12:
+                b.box("boards", (-1.2, y, 0.125), (1.0, y + 0.14, 0.15), grain=0, tint=b.tint(0.3))
+            y += 0.147
+            k += 1
+        for sy in (-0.57, 0.55):
+            if r.random() > 0.2:
+                b.box("boards", (-1.2, sy, 0.15), (1.0, sy + 0.02, 0.42), grain=0)
+        b.box("boards", (-1.2, -0.57, 0.15), (-1.18, 0.57, 0.42), grain=1)
+    b.sprout_round(-1.2, -0.75, 2.3, 0.75, 0.2, 0.7)
+    b.meta = dict(kind="yard", note="a farm cart on its shafts")
+
+
+def cable_drum(b):
+    """A wooden cable drum on its rims, a few boards gone from a cheek."""
+    r = b.rng
+    R, w = 0.95, 0.38
+    with b.at(0, 0, R * math.cos(math.pi / 14), rx=math.pi / 2, rz=0.0):   # (on a flat of its fourteen)
+        b.lathe("planks", [(0.42, -w), (0.42, w)], 14)
+        for sz in (-1, 1):
+            n = 14
+            for i in range(n):
+                if r.random() < 0.1:
+                    continue
+                a, e = 2 * math.pi * i / n, 2 * math.pi * (i + 1) / n
+                with b.at(0, 0, sz * w):
+                    b.prism("boards", [(0, 0), (R * math.cos(a), R * math.sin(a)), (R * math.cos(e), R * math.sin(e))], -0.02 if sz < 0 else 0.0, 0.0 if sz < 0 else 0.02,
+                            tint=b.tint(0.3))
+            b.ring("rust", 0.2, sz * (w + 0.021), 0.02, 10, 4)
+        b.tube("rust", (0, 0, -w - 0.05), (0, 0, w + 0.05), 0.045, 8)
+    b.sprout_round(-R, -w, R, w, 0.2, 0.7)
+    b.meta = dict(kind="yard", note="a cable drum")
+
+
+def concrete_blocks(b):
+    """Foundation blocks left in a stack, lifting loops in their tops; one off to the side."""
+    r = b.rng
+
+    def block():
+        b.box("concrete", (-1.19, -0.3, 0.0), (1.19, 0.3, 0.58), tint=b.tint(0.2))
+        for x in (-0.75, 0.75):
+            rail(b, [(x - 0.07, 0, 0.56), (x - 0.07, 0, 0.66), (x + 0.07, 0, 0.66), (x + 0.07, 0, 0.56)], 0.01, mat="rust", segs=5)
+
+    n = r.choice((3, 4, 5))
+    for k in range(n):
+        row, col = k // 2, k % 2
+        with b.at(r.uniform(-0.06, 0.06), (col - 0.5) * 0.66 if (k // 2) * 2 + 1 < n or col == 0 else 0.0, row * 0.6, rz=r.uniform(-0.04, 0.04)):
+            block()
+    with b.at(r.uniform(1.6, 2.2), r.uniform(-1.4, 1.4), -0.06, rz=r.uniform(0.6, 2.2), rx=r.uniform(-0.1, 0.1)):
+        block()
+    b.sprout_round(-1.2, -0.65, 1.2, 0.65, 0.25, 0.6)
+    b.meta = dict(kind="yard", note="foundation blocks in a stack")
+
+
+def pallets(b):
+    """Pallets in a stack, the top one askew, one stood against it."""
+    r = b.rng
+
+    def pallet():
+        for y in (-0.36, 0.0, 0.36):
+            b.box("planks", (-0.6, y - 0.045, 0.02), (0.6, y + 0.045, 0.12), grain=0)
+        for k in range(5):
+            if r.random() > 0.1:
+                x = -0.6 + 0.275 * k
+                b.box("boards", (x, -0.4, 0.12), (x + 0.1, 0.4, 0.142), grain=1, tint=b.tint(0.3))
+        for x in (-0.6, -0.05, 0.5):
+            b.box("boards", (x, -0.4, 0.0), (x + 0.1, 0.4, 0.02), grain=1)
+
+    n = r.randint(2, 6)
+    for k in range(n):
+        with b.at(r.uniform(-0.03, 0.03), r.uniform(-0.03, 0.03), 0.145 * k, rz=r.uniform(-0.05, 0.05) + (r.uniform(0.2, 0.5) if k == n - 1 else 0)):
+            pallet()
+    with b.at(0.75, 0, 0.42, ry=-math.pi / 2 + 0.22):
+        pallet()
+    b.sprout_round(-0.6, -0.4, 0.9, 0.4, 0.2, 0.6)
+    b.meta = dict(kind="yard", note="a stack of pallets")
 
 
 GENERATORS = {"panel_block": panel_block, "garage_row": garage_row}
@@ -2157,6 +2678,23 @@ KIT = [
     ("pipes_straight", lambda b: pipes(b, [(-6, 0, 0.9), (6, 0, 0.9)]), 149),
     ("pipes_arch", lambda b: pipes(b, [(-7.5, 0, 0.9), (-3, 0, 0.9), (-3, 0, 4.6), (3, 0, 4.6), (3, 0, 0.9), (7.5, 0, 0.9)]), 151),
     ("pipes_loop", lambda b: pipes(b, [(-6, 0, 0.9), (-1.5, 0, 0.9), (-1.5, 2.6, 0.9), (1.5, 2.6, 0.9), (1.5, 0, 0.9), (6, 0, 0.9)]), 157),
+    ("swing", swing, 163),
+    ("slide", slide, 167),
+    ("climbing_arch", climbing_arch, 173),
+    ("merry_go_round", merry_go_round, 179),
+    ("sandbox", sandbox, 181),
+    ("carpet_rack", carpet_rack, 191),
+    ("clothes_posts", clothes_posts, 193),
+    ("lamp_post", lamp_post, 197),
+    ("lamp_post_leaning", lambda b: lamp_post(b, 0.09), 199),
+    ("bus_shelter", bus_shelter, 211),
+    ("transformer_hut", transformer_hut, 223),
+    ("well", well, 227),
+    ("woodpile", woodpile, 229),
+    ("cart", cart, 233),
+    ("cable_drum", cable_drum, 239),
+    ("concrete_blocks", concrete_blocks, 241),
+    ("pallets", pallets, 251),
 ]
 
 
