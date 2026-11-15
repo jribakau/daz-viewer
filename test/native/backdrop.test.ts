@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  backdropBodies,
   backdropFromRaster,
   backdropFromTopic,
   backdropLatitude,
@@ -147,6 +148,16 @@ describe('the backdrop, a state of its own', () => {
     expect(backdropLatitude({ kind: 'meadow', state: 'ready', latitude: null })).toBeNull()
     expect(backdropLatitude(undefined)).toBeNull()
     expect(backdropFromTopic({ ...meadow, latitude: 12 })).not.toHaveProperty('latitude')
+  })
+
+  it("reads the bodies in a planet's sky from the topic while one stands, each within its range", () => {
+    const body = { radius: 1995, distance: 3991, azimuth: -63, elevation: 30, color: '#c7ab88', kind: 'gas' }
+    expect(backdropBodies({ kind: 'planet', state: 'ready', latitude: 10, bodies: [body, { ...body, elevation: 200 }] })).toEqual([
+      body,
+      { ...body, elevation: 90 },
+    ])
+    expect(backdropBodies({ kind: 'planet', state: 'making', latitude: null, bodies: [body] })).toBeNull()
+    expect(backdropBodies(undefined)).toBeNull()
   })
 })
 

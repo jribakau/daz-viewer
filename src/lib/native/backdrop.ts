@@ -153,6 +153,13 @@ export function viewOfPlace(place: { at: [number, number, number]; radius: numbe
   return { position: [x - (x / away) * off, y + 0.12 * place.radius + 4, z - (z / away) * off], target: [x, y + 4, z] }
 }
 
+/** The other bodies in a planet's sky from the topic, while a planet stands (its `latitude` says so); null otherwise. */
+export function backdropBodies(topic: unknown): BackdropBody[] | null {
+  const t = isObj(topic) ? (topic as Partial<BackdropTopic>) : {}
+  if (backdropLatitude(topic) === null || !Array.isArray(t.bodies)) return null
+  return t.bodies.slice(0, MAX_BODIES).map(readBody)
+}
+
 /** Where on a planet the figures stand, degrees north, from the topic; null with no planet standing. */
 export function backdropLatitude(topic: unknown): number | null {
   const t = isObj(topic) ? (topic as Partial<BackdropTopic>) : {}

@@ -16,6 +16,10 @@ import {
   moonPhaseName,
   moonPlace,
   NIGHT_GLOW_LIGHT,
+  bodiesLight,
+  bodyLight,
+  setSkyBodies,
+  skyBodiesNow,
   parseClock,
   skyTurn,
   skyLight,
@@ -26,7 +30,7 @@ import {
   sunExposure,
   sunPatch,
 } from '../src/lib/sunPath'
-import { defaultLighting, type Season } from '../src/lib/options'
+import { defaultLighting, type BackdropBody, type Season } from '../src/lib/options'
 
 const SEASONS: Season[] = ['summer', 'equinox', 'winter']
 
@@ -396,5 +400,58 @@ describe('the night sky', () => {
     expect(k).toBeLessThan(1e8)
     // without the night sky there is nothing: the meter opens as far as it goes
     expect(sunExposure({ ...night, nightSky: false })).toBeGreaterThan(10 * k)
+  })
+})
+
+describe("a planet's other bodies", () => {
+  // the giant of the user's sky: 1995 km across the half, 3991 km off, 30 degrees up, tan gas
+  const giant: BackdropBody = { radius: 1995, distance: 3991, azimuth: 0, elevation: 30, color: '#c7ab88', kind: 'gas' }
+  const albedo = (c: number) => ((c / 255 + 0.055) / 1.055) ** 2.4
+
+  it("gives a far sphere's light: its disk times its face's mean, full with the sun behind the figures", () => {
+    const far: BackdropBody = { ...giant, radius: 1, distance: 1000, color: '#808080' }
+    const want = albedo(128) * 1e-6 * (0.6 + (0.4 * 2) / 3)
+    expect(bodyLight(far, 180, -30, 48) / want).toBeCloseTo(1, 2)
+    // a quarter, the sun beside it: less, and a crescent, the sun nearly behind it, far less
+    const quarter = bodyLight(far, 90, 0, 48)
+    const crescent = bodyLight(far, 0, 60, 48)
+    expect(quarter).toBeLessThan(0.5 * want)
+    expect(crescent).toBeLessThan(0.1 * quarter)
+  })
+
+  it("lights a giant's night as an overcast day, some ten thousand full moons", () => {
+    const full = bodyLight(giant, 180, -30)
+    // some 9-12% of the sun on a surface facing it (fv_world_light.cpp, test_fv_world_light.cpp)
+    expect(full).toBeGreaterThan(0.06)
+    expect(full).toBeLessThan(0.15)
+    expect(full / 2.5e-6).toBeGreaterThan(1e4)
+    // a moon-sized body far off gives a moon's light
+    const moon: BackdropBody = { radius: 1737, distance: 384400, azimuth: 0, elevation: 30, color: '#616161', kind: 'rock' }
+    expect(Math.log10(bodyLight(moon, 180, -30))).toBeCloseTo(Math.log10(2.5e-6), 0)
+    // under the horizon, nothing
+    expect(bodiesLight({ sunAzimuth: 180, sunElevation: -30 }, [{ ...giant, elevation: -10 }])).toBe(0)
+  })
+
+  it('meters a night under the giant for its light, not for the dark', () => {
+    const night = { ...defaultLighting, envSource: 'sky' as const, sunElevation: -40, sunAzimuth: 180, sunTime: 24, sunSeason: 'winter' as const, moonEnabled: false }
+    const dark = skyMeter(night, [])
+    const lit = skyMeter(night, [giant])
+    // the giant's light is the figure's: a hundred thousand times less exposure than the night's glow
+    // asks for, about a day's (the night's three stops of dimming take its sixth of the studio's)
+    expect(dark.figure / lit.figure).toBeGreaterThan(1e5)
+    expect(lit.k).toBe(lit.figure)
+    expect(lit.k).toBeLessThan(2)
+    // by day it adds next to nothing
+    const day = { ...night, sunElevation: 45, sunTime: 12 }
+    expect(skyMeter(day, [giant]).k).toBe(skyMeter(day, []).k)
+  })
+
+  it("takes the bodies a standing planet's topic gives, none otherwise", () => {
+    setSkyBodies([giant])
+    expect(skyBodiesNow()).toEqual([giant])
+    const night = { ...defaultLighting, envSource: 'sky' as const, sunElevation: -40, sunAzimuth: 180, sunTime: 24, sunSeason: 'winter' as const, moonEnabled: false }
+    expect(sunExposure(night)).toBe(skyMeter(night, [giant]).k)
+    setSkyBodies(null)
+    expect(skyBodiesNow()).toEqual([])
   })
 })

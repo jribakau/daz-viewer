@@ -5,7 +5,8 @@
 // The arc turns with the Azimuth slider: the time says how high the sun is and how far along its
 // arc, the azimuth where around the figure that puts it. Sun time: noon is when it is highest.
 
-import type { LightingState, Season } from './options'
+import type { BackdropBody, LightingState, Season } from './options'
+import { hexToRgb } from './color'
 
 export type DaySide = 'morning' | 'afternoon'
 
@@ -27,6 +28,16 @@ export function setLatitude(degrees: number | null) {
   latitude = degrees ?? LATITUDE
 }
 export const latitudeNow = () => latitude
+
+/**
+ * The other bodies in a planet's sky while one stands (the backdrop topic's `bodies`), whose light the
+ * meter counts (bodiesLight); none otherwise. Set from the topic, as the latitude is.
+ */
+let skyBodies: readonly BackdropBody[] = []
+export function setSkyBodies(bodies: readonly BackdropBody[] | null) {
+  skyBodies = bodies ?? []
+}
+export const skyBodiesNow = () => skyBodies
 const DECLINATION: Record<Season, number> = { summer: 23.44, equinox: 0, winter: -23.44 }
 
 /** Civil twilight's end, past which the sky is all but dark: where the dial's day arc and the day's stops end. */
@@ -323,6 +334,73 @@ export function moonPlace(L: MoonState): MoonPlace | null {
 type Metered = Pick<LightingState, 'envSource' | 'sunElevation' | 'sunAzimuth' | 'sunEnabled' | 'exposureFollowsSun' | 'background'> &
   Partial<Pick<LightingState, 'sunSeason' | 'sunTime' | 'moonEnabled' | 'moonPhase' | 'nightSky'>>
 
+/** A body's albedo: the luminance of its colour, linear. */
+function bodyAlbedo(hex: string): number {
+  const [r, g, b] = hexToRgb(hex).map((c) => {
+    const v = c / 255
+    return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4
+  })
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+/**
+ * A body's light on a surface facing it, against the sun's above the air: its face lit as the renderer
+ * draws it (world_bodies.h.slang worldBodyShade: Lommel-Seeliger with a Lambert share), summed over
+ * the sphere as the figures see it, as fv_world_light.cpp sums it, without its markings (about 1 on
+ * average), eclipses or the light the others give its dark side. The sun toward `sunAzimuth`,
+ * `sunElevation`, degrees as a body's own. `steps` a side of the sum's grid.
+ */
+export function bodyLight(b: BackdropBody, sunAzimuth: number, sunElevation: number, steps = 24): number {
+  const d = b.distance
+  const r = Math.min(b.radius, 0.999 * d)
+  const w = unit(b.azimuth, b.elevation)
+  const centre = w.map((x) => x * d)
+  const sun = unit(sunAzimuth, sunElevation)
+  const sin2 = (r * r) / (d * d)
+  const omc = sin2 / (1 + Math.sqrt(1 - sin2))
+  const cross = (a: number[], c: number[]) => [a[1] * c[2] - a[2] * c[1], a[2] * c[0] - a[0] * c[2], a[0] * c[1] - a[1] * c[0]]
+  const dot = (a: number[], c: number[]) => a[0] * c[0] + a[1] * c[1] + a[2] * c[2]
+  const norm = (a: number[]) => {
+    const l = Math.hypot(a[0], a[1], a[2])
+    return a.map((x) => x / l)
+  }
+  const u = norm(Math.abs(w[0]) < 0.9 ? cross(w, [1, 0, 0]) : cross(w, [0, 0, 1]))
+  const v = cross(w, u)
+  let sum = 0
+  for (let a = 0; a < steps; a++) {
+    const down = (omc * (a + 0.5)) / steps
+    const sinT = Math.sqrt(Math.max(down * (2 - down), 0))
+    for (let c = 0; c < steps; c++) {
+      const phi = (2 * Math.PI * (c + 0.5)) / steps
+      const dir = [0, 1, 2].map((k) => u[k] * sinT * Math.cos(phi) + v[k] * sinT * Math.sin(phi) + w[k] * (1 - down))
+      // where it enters the sphere, by the centre's distance from the ray (no squares of its distance)
+      const along = dot(dir, centre)
+      const off = centre.map((x, k) => x - dir[k] * along)
+      const disc = r * r - dot(off, off)
+      if (disc < 0) continue
+      const t = along - Math.sqrt(disc)
+      const n = dir.map((x, k) => (x * t - centre[k]) / r)
+      const cosSun = dot(n, sun)
+      if (cosSun <= 0) continue
+      const cosEye = Math.max(-dot(n, dir), 0)
+      const seeliger = cosSun / Math.max(cosSun + cosEye, 1e-4)
+      sum += (0.6 * 2 * seeliger + 0.4 * cosSun) / Math.PI
+    }
+  }
+  return bodyAlbedo(b.color) * sum * ((2 * Math.PI * omc) / (steps * steps))
+}
+
+/**
+ * The bodies' light on the figure, against the studio's, as skyLight has the sun's: each one's share
+ * of the sun as a sun where it stands, its sky with it (the renderer lights the air by it too). None
+ * under the horizon.
+ */
+export function bodiesLight(L: Pick<LightingState, 'sunAzimuth' | 'sunElevation'>, bodies: readonly BackdropBody[]): number {
+  let light = 0
+  for (const b of bodies) if (b.elevation > -2) light += bodyLight(b, L.sunAzimuth, L.sunElevation) * skyLight(b.elevation)
+  return light
+}
+
 /**
  * A moonless night's light on the figure, as skyLight has it: its sky's glow, 2e-4 cd/m^2 at the zenith
  * and thicker toward the horizon (night_sky.h.slang), some 6e-4 lux, against the sun's above the air.
@@ -337,19 +415,22 @@ export const NIGHT_GLOW_LIGHT = 7.5e-9
  * so full daylight is as it is; 1 for every other environment. A camera in front of the figure
  * (azimuth 0) is taken; a solid background shows no sky to hold back for.
  */
-export function skyMeter(L: Metered): { k: number; figure: number } {
+export function skyMeter(L: Metered, bodies: readonly BackdropBody[] = skyBodies): { k: number; figure: number } {
   if (L.envSource !== 'sky' || !L.exposureFollowsSun) return { k: 1, figure: 1 }
   // the moon's light beside the twilight's: all of it once it is the sky's light, its sky's alone before
   const moon = L.sunSeason ? moonPlace({ ...L, sunSeason: L.sunSeason }) : null
   const moonLight = moon && moon.elevation > -2 ? moon.share * skyLight(moon.elevation, moon.light) : 0
   const glow = L.envSource === 'sky' && L.nightSky && L.sunElevation < 0 ? NIGHT_GLOW_LIGHT : 0
-  const light = skyLight(L.sunElevation, L.sunEnabled) + moonLight + glow
+  // a planet's other bodies, which light it as the moon does, a giant's as an overcast day
+  const bodyLight = bodiesLight(L, bodies)
+  const bodyLit = bodyLight > skyLight(L.sunElevation, L.sunEnabled)
+  const light = skyLight(L.sunElevation, L.sunEnabled) + moonLight + glow + bodyLight
   // a night without the moon's light is lit by its sky alone, as bright as the figure it lights: two
   // stops more of the dark keep it a night's sky, stars on it
-  const moonless = glow > 0 && !moon?.light ? 2 * Math.min(1, Math.max(0, (-L.sunElevation - 12) / 6)) : 0
+  const moonless = glow > 0 && !moon?.light && !bodyLit ? 2 * Math.min(1, Math.max(0, (-L.sunElevation - 12) / 6)) : 0
   const figure = Math.max(1, 2 ** -(along(DIMMING, L.sunElevation) + moonless) / light)
-  // by moonlight the figure is metered as it is: a moon's glow round it is no sunset to keep
-  if (moon?.light) return { k: figure, figure }
+  // by moonlight (or a body's) the figure is metered as it is: a moon's glow round it is no sunset to keep
+  if (moon?.light || bodyLit) return { k: figure, figure }
   // 0 with the sun beside the figure or in front of it, 1 straight behind
   const behind = L.background === 'color' ? 0 : Math.max(0, -Math.cos((L.sunAzimuth * Math.PI) / 180)) ** 2
   const ceiling = SKY_CEILING / Math.exp(along(BACKLIT_LOG, L.sunElevation))
