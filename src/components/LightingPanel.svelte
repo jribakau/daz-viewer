@@ -237,7 +237,6 @@
         app.setLighting({ skyVisibility: km === SKY_OWN_VISIBILITY ? 0 : km })
       }}
     />
-    {#if land === 'planet'}<p class="hint">A planet has no clouds yet: these show again over land, or with no backdrop.</p>{/if}
     <!-- three tiers over one another, as cloud cover is reported: each its own cover -->
     <Slider
       label="Low clouds"
