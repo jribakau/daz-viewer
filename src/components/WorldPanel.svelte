@@ -138,7 +138,7 @@
     {#if planted.state === 'ready' && native.places.nearest}
       {@const near = native.places.nearest}
       <div class="field">
-        <span>{native.places.settled} places, the nearest {Math.round(Math.hypot(near.at[0], near.at[2]))} m off</span>
+        <span>{native.places.settled} places, the nearest{near.name ? `, ${near.name},` : ''} {Math.round(Math.hypot(near.at[0], near.at[2]))} m off</span>
         <button
           class="ghost shuffle"
           title="Moves the view to stand before the place nearest the figures. The roads from it lead to the others"

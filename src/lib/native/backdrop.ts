@@ -14,9 +14,9 @@ export interface BackdropTopic extends BackdropOptions {
   plants?: number
   /** Degrees north, where the figures stand on a planet that stands; null otherwise. */
   latitude?: number | null
-  /** How many places a planet has (protocol 82), and the one nearest the figures: its middle in the scene, and how far it reaches, metres. */
+  /** How many places a planet has (protocol 82), and the one nearest the figures: its middle in the scene, how far it reaches, metres, and its name when the planet file gives it one. */
   settled?: number
-  nearest?: { at: number[]; radius: number } | null
+  nearest?: { at: number[]; radius: number; name?: string } | null
 }
 
 export const BACKDROP_KINDS: readonly BackdropKind[] = ['none', 'meadow', 'forest', 'planet']
@@ -128,14 +128,17 @@ export function backdropStanding(topic: unknown): { state: BackdropState; plants
   return { state: t.state ?? 'off', plants: typeof t.plants === 'number' ? t.plants : 0 }
 }
 
-/** What people left on a planet, from the topic: how many places, and where the nearest stands (null with none). */
-export function backdropPlaces(topic: unknown): { settled: number; nearest: { at: [number, number, number]; radius: number } | null } {
+/** What people left on a planet, from the topic: how many places, and where the nearest stands and its name if it has one (null with none). */
+export function backdropPlaces(topic: unknown): { settled: number; nearest: { at: [number, number, number]; radius: number; name?: string } | null } {
   const t = isObj(topic) ? (topic as Partial<BackdropTopic>) : {}
   const n = t.nearest
   const at = n && Array.isArray(n.at) && n.at.length === 3 && n.at.every((x) => typeof x === 'number' && Number.isFinite(x)) ? (n.at as [number, number, number]) : null
   return {
     settled: typeof t.settled === 'number' ? t.settled : 0,
-    nearest: at && n && typeof n.radius === 'number' && Number.isFinite(n.radius) ? { at, radius: n.radius } : null,
+    nearest:
+      at && n && typeof n.radius === 'number' && Number.isFinite(n.radius)
+        ? { at, radius: n.radius, ...(typeof n.name === 'string' && n.name ? { name: n.name } : {}) }
+        : null,
   }
 }
 

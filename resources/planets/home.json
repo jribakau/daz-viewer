@@ -5,7 +5,7 @@
   "sea": 0.65,
   "relief": 1.0,
   "wild": 0.3,
-  "site": [30, 28],
+  "site": [30, 14],
   "features": [
     { "kind": "land", "name": "the mainland", "at": [12, 0], "width": 95, "amount": 2.2 },
     { "kind": "land", "name": "the southern land", "at": [-28, 140], "width": 60, "amount": 2.0 },
@@ -17,6 +17,21 @@
     { "kind": "range", "name": "the island arc", "from": [-10, -70], "to": [25, -95], "width": 10, "amount": 0.8 },
     { "kind": "peak", "name": "the volcano", "at": [4, -8], "width": 9, "height": 2800, "crater": 0.16 },
     { "kind": "basin", "name": "the lake's hollow", "at": [22, 14], "width": 12, "depth": 300 },
-    { "kind": "plain", "name": "the home plain", "at": [30, 28], "width": 16, "amount": 0.9 }
+    { "kind": "plain", "name": "the home plain", "at": [30, 14], "width": 16, "amount": 0.9 }
+  ],
+  "places": [
+    { "kind": "region", "name": "the home farmland", "at": [30, 14], "width": 14, "amount": 2.5, "kinds": { "farm": 3, "hamlet": 2, "estate": 1, "yard": 1, "ruin": 1, "hut": 1, "mast": 0.5 } },
+    { "kind": "region", "name": "the lakeside", "at": [22, 14], "width": 16, "amount": 1.8, "kinds": { "hamlet": 3, "farm": 1, "estate": 1, "camp": 1, "hut": 1, "ruin": 1 } },
+    { "kind": "region", "name": "the gulf coast", "at": [-2, -22], "width": 30, "amount": 2, "kinds": { "depot": 3, "yard": 3, "estate": 2, "hamlet": 2, "farm": 1, "works": 1, "airstrip": 1, "bunker": 1, "ruin": 1, "mast": 1 } },
+    { "kind": "region", "name": "the high spine", "from": [38, -12], "to": [-8, 18], "width": 12, "amount": 0.15, "kinds": { "outpost": 2, "camp": 2, "mast": 2, "hut": 1, "bunker": 1, "ruin": 0.5 } },
+    { "kind": "region", "name": "the volcano", "at": [4, -8], "width": 10, "amount": 0 },
+    { "kind": "region", "name": "the north isle", "at": [55, -110], "width": 30, "amount": 0.4, "kinds": { "camp": 2, "outpost": 2, "ruin": 2, "hut": 1, "bunker": 1 } },
+    { "kind": "place", "name": "Hollin", "at": [31, 15.5], "place": "hamlet" },
+    { "kind": "place", "name": "Wrenfield", "at": [28.8, 12.6], "place": "farm" },
+    { "kind": "place", "name": "Tarnmouth", "at": [25.5, 14], "place": "hamlet" },
+    { "kind": "place", "name": "Highwatch", "at": [20, 0], "place": "outpost" },
+    { "kind": "place", "name": "Saltreach", "at": [10, -22], "place": "depot" },
+    { "kind": "place", "name": "Kestrel Field", "at": [6, -30], "place": "airstrip" },
+    { "kind": "place", "name": "Skerry Camp", "at": [55, -110], "place": "camp" }
   ]
 }

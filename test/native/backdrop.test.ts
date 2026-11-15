@@ -63,6 +63,9 @@ describe('the backdrop, a state of its own', () => {
     expect(backdropPlaces({ settled: 12, nearest: null })).toEqual({ settled: 12, nearest: null })
     expect(backdropPlaces({ settled: 12, nearest: { at: [300, 2, 400], radius: 60 } })).toEqual({ settled: 12, nearest: { at: [300, 2, 400], radius: 60 } })
     expect(backdropPlaces({ settled: 12, nearest: { at: [300, 'x', 400], radius: 60 } }).nearest).toBeNull()
+    // a place the planet file names comes with its name; anything else for one is none
+    expect(backdropPlaces({ settled: 12, nearest: { at: [300, 2, 400], radius: 60, name: 'Hollin' } }).nearest?.name).toBe('Hollin')
+    expect(backdropPlaces({ settled: 12, nearest: { at: [300, 2, 400], radius: 60, name: 4 } }).nearest).toEqual({ at: [300, 2, 400], radius: 60 })
     const view = viewOfPlace({ at: [300, 2, 400], radius: 60 })
     expect(view.target).toEqual([300, 6, 400])
     expect(Math.hypot(view.position[0] - 300, view.position[2] - 400)).toBeCloseTo(56)
