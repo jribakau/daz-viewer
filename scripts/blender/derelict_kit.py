@@ -1,0 +1,1801 @@
+"""Derelict structures for the procedural worlds: sheds, a barn, a garage, a ruin, a pillbox, towers,
+containers, a tank, a hangar, a cabin, a concrete frame and fence pieces, each a glTF over one shared
+folder of textures.
+
+The shapes are made here (numpy only); the materials are CC0 texture sets from Poly Haven, fetched by
+name into `textures/` and named by the glTFs, never copied into them. The dirt at the foot of a wall
+and the difference between one sheet or board and the next are vertex colours.
+
+    python derelict_kit.py --out resources/structures --fetch          the textures (2K, ~127 MB)
+    python derelict_kit.py --out resources/structures [--only a,b]     the glTFs and structures.json
+    blender --background --factory-startup --python derelict_kit.py -- --out resources/structures --preview [--only a,b]
+
+Modelled Z up, x to the right, the front at -y, the ground at z = 0 and the origin at the middle of
+the footprint; written Y up (x, z, -y). Everything that meets the ground goes on under it, so a
+slope shows no gap.
+"""
+import json
+import math
+import os
+import random
+import sys
+import time
+import urllib.request
+from contextlib import contextmanager
+
+import numpy as np
+
+ARGS = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else sys.argv[1:]
+
+
+def opt(name, default=None):
+    if name not in ARGS:
+        return default
+    i = ARGS.index(name)
+    if i + 1 < len(ARGS) and not ARGS[i + 1].startswith("--"):
+        return ARGS[i + 1]
+    return True
+
+
+OUT = os.path.abspath(opt("--out", "structures_out"))
+TEXDIR = os.path.join(OUT, "textures")
+RES = opt("--tex", "2k")
+ONLY = opt("--only", None)
+T0 = time.time()
+AGENT = "structures-kit/1.0"
+
+
+def log(*a):
+    print("[kit %6.1fs]" % (time.time() - T0), *a, flush=True)
+
+
+# ------------------------------------------------------------------ materials
+# name: the Poly Haven texture set and the metres one tile covers (its `dimensions`)
+MATS = {
+    "tin": dict(tex="rusty_metal_sheet", size=2.0),            # galvanised sheet, rust blooming
+    "rust": dict(tex="rusty_metal_04", size=2.0),              # steel gone to rust
+    "redtin": dict(tex="rusty_painted_metal", size=2.2),       # red oxide paint, streaked
+    "green": dict(tex="green_metal_rust", size=1.0),           # green paint, scratched
+    "planks": dict(tex="weathered_planks", size=2.0),          # dark weathered wood, grain up the image
+    "boards": dict(tex="worn_planks", size=1.4),               # paler boards, paint left on some
+    "timber": dict(tex="weathered_peeling_timber", size=1.1),  # peeling painted wood
+    "concrete": dict(tex="concrete_wall_008", size=2.71),      # cast concrete, form lines
+    "stained": dict(tex="dirty_concrete", size=3.0),           # concrete, weather stained
+    "floor": dict(tex="concrete_floor_damaged_01", size=5.0),  # floor slab, patched and stained
+    "brick": dict(tex="broken_brick_wall", size=1.8),
+    "plaster": dict(tex="damaged_plaster", size=1.85),         # plaster fallen off brick
+    "render": dict(tex="painted_worn_brick", size=1.8),        # brick under old yellow paint
+    "grey": dict(tex="plaster_grey_04", size=1.5),             # bare grey plaster, indoors
+    "shutter": dict(tex="rusted_shutter", size=1.8),           # roller door slats
+    "rubble": dict(tex="concrete_debris", size=2.0),
+    "glass": dict(color=(0.62, 0.68, 0.66), rough=0.2, transmission=0.9),
+}
+SCALE = {k: v.get("size", 1.0) for k, v in MATS.items()}
+
+# Poly Haven models that suit the same places, for the kit to fetch as it does the plants
+FOUND = {
+    "modular_chainlink_fence": "chain-link fence pieces",
+    "modular_electricity_poles": "power poles, transformers and lines",
+    "concrete_road_barrier": "jersey barrier",
+    "concrete_road_barrier_02": "jersey barrier, chipped",
+    "covered_car": "a car under a tarpaulin",
+    "old_tyre": "tyre",
+    "rusted_wheel_rim_01": "wheel rim",
+    "rusted_wheel_rim_02": "wheel rim",
+    "Barrel_01": "oil drum",
+    "barrel_03": "oil drum",
+    "barrel_stove": "drum made into a stove",
+    "metal_trash_can": "dustbin",
+    "propane_tank": "gas bottle",
+    "street_lamp_01": "street lamp",
+    "street_lamp_02": "street lamp",
+    "utility_box_01": "junction box",
+    "utility_box_02": "junction box",
+    "modular_industrial_pipes_01": "pipe runs",
+    "modular_factory_facade": "factory front in pieces (large)",
+    "modular_wooden_pier": "wooden pier in pieces",
+}
+
+
+def fetch():
+    """Downloads the colour, normal (GL) and AO/roughness/metal maps of each material and lists them."""
+    os.makedirs(TEXDIR, exist_ok=True)
+    index = {}
+
+    def get(url, path=None):
+        req = urllib.request.Request(url, headers={"User-Agent": AGENT})
+        with urllib.request.urlopen(req, timeout=120) as r:
+            data = r.read()
+        if path:
+            with open(path, "wb") as f:
+                f.write(data)
+        return data
+
+    for name, m in MATS.items():
+        if "tex" not in m:
+            continue
+        files = json.loads(get("https://api.polyhaven.com/files/" + m["tex"]))
+        entry = {"metal": "Metal" in files}
+        for key, slot in (("Diffuse", "color"), ("nor_gl", "normal"), ("arm", "arm")):
+            url = files[key][RES]["jpg"]["url"]
+            fname = url.rsplit("/", 1)[1]
+            path = os.path.join(TEXDIR, fname)
+            if not os.path.exists(path) or os.path.getsize(path) != files[key][RES]["jpg"]["size"]:
+                get(url, path)
+                log("fetched", fname, "%.1f MB" % (os.path.getsize(path) / 1e6))
+            entry[slot] = fname
+        index[m["tex"]] = entry
+    with open(os.path.join(TEXDIR, "index.json"), "w") as f:
+        json.dump({"source": "https://polyhaven.com (CC0)", "resolution": RES, "sets": index}, f, indent=1)
+    log("textures", len(index), "sets")
+
+
+# ------------------------------------------------------------------ maths
+def T(x=0.0, y=0.0, z=0.0):
+    m = np.eye(4)
+    m[:3, 3] = (x, y, z)
+    return m
+
+
+def R(axis, a):
+    c, s = math.cos(a), math.sin(a)
+    m = np.eye(4)
+    if axis == "x":
+        m[1, 1], m[1, 2], m[2, 1], m[2, 2] = c, -s, s, c
+    elif axis == "y":
+        m[0, 0], m[0, 2], m[2, 0], m[2, 2] = c, s, -s, c
+    else:
+        m[0, 0], m[0, 1], m[1, 0], m[1, 1] = c, -s, s, c
+    return m
+
+
+def unit(v):
+    v = np.asarray(v, float)
+    n = np.linalg.norm(v)
+    return v / n if n > 1e-12 else v
+
+
+def frame(o, X, Z):
+    """A frame at `o` with local x along X and local z along Z; local -y (X cross Z) is its outside."""
+    Z = unit(Z)
+    X = np.asarray(X, float)
+    X = unit(X - Z * float(np.dot(X, Z)))
+    m = np.eye(4)
+    m[:3, 0], m[:3, 1], m[:3, 2], m[:3, 3] = X, np.cross(Z, X), Z, o
+    return m
+
+
+def faces(x0, y0, x1, y1, z=0.0, t=0.0):
+    """Frames of the four walls of a box, x running anticlockwise seen from above and y inwards, with
+    the length of each. With a thickness the side walls stand between the front and the back ones."""
+    up = (0, 0, 1)
+    return {
+        "front": (frame((x0, y0, z), (1, 0, 0), up), x1 - x0),
+        "right": (frame((x1, y0 + t, z), (0, 1, 0), up), y1 - y0 - 2 * t),
+        "back": (frame((x1, y1, z), (-1, 0, 0), up), x1 - x0),
+        "left": (frame((x0, y1 - t, z), (0, -1, 0), up), y1 - y0 - 2 * t),
+    }
+
+
+def smooth(x):
+    x = np.clip(x, 0.0, 1.0)
+    return x * x * (3.0 - 2.0 * x)
+
+
+def _hash(i, j, seed):
+    n = (i * 374761393 + j * 668265263 + seed * 2246822519) & 0xffffffff
+    n = ((n ^ (n >> 13)) * 1274126177) & 0xffffffff
+    return ((n ^ (n >> 16)) & 0xffff) / 65535.0
+
+
+def vnoise(x, y=0.0, seed=0):
+    xi, yi = math.floor(x), math.floor(y)
+    fx, fy = x - xi, y - yi
+    fx, fy = fx * fx * (3 - 2 * fx), fy * fy * (3 - 2 * fy)
+    a, b = _hash(xi, yi, seed), _hash(xi + 1, yi, seed)
+    c, d = _hash(xi, yi + 1, seed), _hash(xi + 1, yi + 1, seed)
+    return (a + (b - a) * fx) * (1 - fy) + (c + (d - c) * fx) * fy
+
+
+def fbm(x, y=0.0, seed=0):
+    return 0.55 * vnoise(x, y, seed) + 0.3 * vnoise(2.1 * x, 2.1 * y, seed + 1) + 0.15 * vnoise(4.3 * x, 4.3 * y, seed + 2)
+
+
+def const(v):
+    return lambda x: v
+
+
+# ------------------------------------------------------------------ the mesh builder
+HEXA_FACES = ((0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7))
+
+
+class Builder:
+    """Collects triangles by material: positions, normals, texture coordinates in metres over the
+    tile of the material, and a colour that tints one part against the next and darkens the foot."""
+
+    def __init__(self, name, seed=1):
+        self.name = name
+        self.rng = random.Random(seed)
+        self.seed = seed
+        self.M = np.eye(4)
+        self.parts = {}
+        self.meta = {}
+
+    @contextmanager
+    def at(self, x=0.0, y=0.0, z=0.0, rz=0.0, ry=0.0, rx=0.0, M=None):
+        old = self.M
+        m = M if M is not None else T(x, y, z) @ R("z", rz) @ R("y", ry) @ R("x", rx)
+        self.M = old @ m
+        try:
+            yield
+        finally:
+            self.M = old
+
+    def tint(self, spread=0.16, hue=0.05, base=1.0):
+        r = self.rng
+        v = base * (1.0 - spread * r.random())
+        return np.array([v * (1 + hue * (r.random() - 0.5)), v, v * (1 + hue * (r.random() - 0.5))])
+
+    def uvo(self):
+        return np.array([self.rng.random(), self.rng.random()])
+
+    def world(self, p):
+        return np.asarray(p, float) @ self.M[:3, :3].T + self.M[:3, 3]
+
+    def emit(self, mat, P, N, UV, I, tint=None):
+        P = np.asarray(P, float).reshape(-1, 3)
+        N = np.asarray(N, float).reshape(-1, 3)
+        UV = np.asarray(UV, float).reshape(-1, 2)
+        Pw = P @ self.M[:3, :3].T + self.M[:3, 3]
+        Nw = N @ self.M[:3, :3].T
+        if tint is None:
+            tint = self.tint()
+        if mat == "glass":
+            C = np.ones((len(P), 3))
+        else:
+            g = 0.68 + 0.32 * smooth(Pw[:, 2] / 0.5)
+            C = g[:, None] * np.asarray(tint, float)[None, :]
+        part = self.parts.setdefault(mat, {"P": [], "N": [], "UV": [], "C": [], "I": [], "n": 0})
+        part["I"].append(np.asarray(I, np.uint32).reshape(-1, 3) + part["n"])
+        part["P"].append(Pw)
+        part["N"].append(Nw)
+        part["UV"].append(UV)
+        part["C"].append(C)
+        part["n"] += len(P)
+
+    # ---- flat pieces
+    def quad(self, mat, pts, uvs, tint=None):
+        P = np.asarray(pts, float)
+        n = np.cross(P[1] - P[0], P[3] - P[0])
+        if np.linalg.norm(n) < 1e-10:
+            n = np.cross(P[2] - P[1], P[0] - P[1])
+        if np.linalg.norm(n) < 1e-10:
+            return
+        self.emit(mat, P, np.tile(unit(n), (4, 1)), uvs, [(0, 1, 2), (0, 2, 3)], tint)
+
+    def hexa(self, mat, P8, grain=None, tint=None, skip=()):
+        """A six-sided solid from its eight corners (the lower four anticlockwise, then the upper),
+        mapped by box projection in its own frame; `grain` is the axis the wood runs along."""
+        P8 = np.asarray(P8, float)
+        sc = SCALE[mat]
+        uo = self.uvo()
+        if tint is None:
+            tint = self.tint()
+        for k, f in enumerate(HEXA_FACES):
+            if k in skip:
+                continue
+            p = P8[list(f)]
+            n = np.cross(p[1] - p[0], p[3] - p[0])
+            if np.linalg.norm(n) < 1e-10:
+                continue
+            ax = int(np.argmax(np.abs(n)))
+            if grain is not None and grain != ax:
+                other = 3 - ax - grain
+                uv = np.stack([p[:, other], -p[:, grain]], 1)
+            elif ax == 2:
+                uv = np.stack([p[:, 0], p[:, 1]], 1)
+            else:
+                uv = np.stack([p[:, 1 - ax], -p[:, 2]], 1)
+            self.quad(mat, p, uv / sc + uo, tint)
+
+    def box(self, mat, lo, hi, top=None, bottom=None, **kw):
+        """An axis-aligned box; `top` = (z at x0, z at x1) slopes its top, `bottom` its underside."""
+        (x0, y0, z0), (x1, y1, z1) = lo, hi
+        zl, zr = top if top is not None else (z1, z1)
+        bl, br = bottom if bottom is not None else (z0, z0)
+        self.hexa(mat, [(x0, y0, bl), (x1, y0, br), (x1, y1, br), (x0, y1, bl),
+                        (x0, y0, zl), (x1, y0, zr), (x1, y1, zr), (x0, y1, zl)], **kw)
+
+    def beam(self, mat, p0, p1, wx, wy, up=(0, 0, 1), grain=True, **kw):
+        """A bar from p0 to p1: wx wide across (level, for a level or sloping bar), wy deep."""
+        p0, p1 = np.asarray(p0, float), np.asarray(p1, float)
+        d = p1 - p0
+        L = float(np.linalg.norm(d))
+        if L < 1e-6:
+            return
+        Z = d / L
+        X = np.cross(up, Z)
+        if np.linalg.norm(X) < 1e-6:
+            X = np.array([1.0, 0.0, 0.0])
+        with self.at(M=frame(p0, X, Z)):
+            self.box(mat, (-wx / 2, -wy / 2, 0.0), (wx / 2, wy / 2, L), grain=2 if grain else None, **kw)
+
+    def prism(self, mat, poly, z0, z1, top=None, bottom=None, tint=None):
+        """An upright prism over a convex outline given anticlockwise."""
+        poly = [np.asarray(p, float) for p in poly]
+        n = len(poly)
+        if tint is None:
+            tint = self.tint()
+        sc = SCALE[mat]
+        run = 0.0
+        for i in range(n):
+            a, b = poly[i], poly[(i + 1) % n]
+            ln = float(np.linalg.norm(b - a))
+            self.quad(mat, [(a[0], a[1], z0), (b[0], b[1], z0), (b[0], b[1], z1), (a[0], a[1], z1)],
+                      np.array([(run, -z0), (run + ln, -z0), (run + ln, -z1), (run, -z1)]) / sc, tint)
+            run += ln
+        c = sum(poly) / n
+        for m_, z, flip in ((top or mat, z1, False), (bottom or mat, z0, True)):
+            P = np.array([(c[0], c[1], z)] + [(p[0], p[1], z) for p in poly])
+            I = [(0, i + 1, (i + 1) % n + 1) for i in range(n)]
+            if flip:
+                I = [(a, c_, b) for a, b, c_ in I]
+            N = np.tile((0.0, 0.0, -1.0 if flip else 1.0), (n + 1, 1))
+            self.emit(m_, P, N, P[:, :2] / SCALE[m_], I, tint)
+
+    # ---- curved pieces
+    def grid(self, mat, P, UV, tint=None, flip=False, wrap=False):
+        """A sheet of points P[row][column], smooth shaded; its front is column cross row."""
+        P = np.asarray(P, float)
+        h, w = P.shape[:2]
+        du = P[:, 1:] - P[:, :-1]
+        dv = P[1:, :] - P[:-1, :]
+        fn = np.cross(du[:-1], dv[:, :-1]) + np.cross(du[1:], dv[:, 1:])
+        N = np.zeros_like(P)
+        N[:-1, :-1] += fn
+        N[1:, :-1] += fn
+        N[:-1, 1:] += fn
+        N[1:, 1:] += fn
+        if wrap:
+            s = N[:, 0] + N[:, -1]
+            N[:, 0] = s
+            N[:, -1] = s
+        ln = np.linalg.norm(N, axis=-1, keepdims=True)
+        N = np.where(ln > 1e-12, N / np.maximum(ln, 1e-12), np.array([0.0, 0.0, 1.0]))
+        j, i = np.meshgrid(np.arange(h - 1), np.arange(w - 1), indexing="ij")
+        a = (j * w + i).ravel()
+        I = np.concatenate([np.stack([a, a + 1, a + w + 1], 1), np.stack([a, a + w + 1, a + w], 1)])
+        if flip:
+            I = I[:, ::-1]
+            N = -N
+        self.emit(mat, P.reshape(-1, 3), N.reshape(-1, 3), np.asarray(UV, float).reshape(-1, 2), I, tint)
+
+    def lathe(self, mat, prof, segs=16, tint=None, a0=0.0, a1=2 * math.pi, flip=False):
+        """Turns a profile of (radius, z) about z; outside faces out for a profile given upwards."""
+        prof = np.asarray(prof, float)
+        th = np.linspace(a0, a1, segs + 1)
+        r, z = prof[:, 0][:, None], prof[:, 1][:, None]
+        P = np.stack([r * np.cos(th), r * np.sin(th), z + 0 * th], -1)
+        s = np.concatenate([[0.0], np.cumsum(np.hypot(np.diff(prof[:, 0]), np.diff(prof[:, 1])))])[:, None]
+        sc = SCALE[mat]
+        uo = self.uvo()
+        UV = np.stack([th * float(prof[:, 0].max()) / sc + uo[0] + 0 * s, -s / sc + uo[1] + 0 * th], -1)
+        self.grid(mat, P, UV, tint, flip=flip, wrap=abs(a1 - a0 - 2 * math.pi) < 1e-6)
+
+    def disc(self, mat, r, z, up=True, segs=16, tint=None):
+        th = np.linspace(0, 2 * math.pi, segs + 1)[:-1]
+        P = np.concatenate([[(0.0, 0.0, z)], np.stack([r * np.cos(th), r * np.sin(th), z + 0 * th], 1)])
+        I = [(0, i + 1, (i + 1) % segs + 1) for i in range(segs)]
+        if not up:
+            I = [(a, c, b) for a, b, c in I]
+        self.emit(mat, P, np.tile((0.0, 0.0, 1.0 if up else -1.0), (segs + 1, 1)), P[:, :2] / SCALE[mat] + self.uvo(), I, tint)
+
+    def tube(self, mat, p0, p1, r, segs=8, caps=True, r1=None, tint=None):
+        p0, p1 = np.asarray(p0, float), np.asarray(p1, float)
+        d = p1 - p0
+        L = float(np.linalg.norm(d))
+        if L < 1e-6:
+            return
+        Z = d / L
+        X = np.cross((0, 0, 1), Z)
+        if np.linalg.norm(X) < 1e-6:
+            X = np.array([1.0, 0.0, 0.0])
+        r1 = r if r1 is None else r1
+        if tint is None:
+            tint = self.tint()
+        with self.at(M=frame(p0, X, Z)):
+            self.lathe(mat, [(r, 0.0), (r1, L)], segs, tint)
+            if caps:
+                self.disc(mat, r, 0.0, False, segs, tint)
+                self.disc(mat, r1, L, True, segs, tint)
+
+    def ring(self, mat, r, z, rt, n=24, segs=6, tint=None):
+        """A hoop of radius r at height z, of straight lengths of tube."""
+        if tint is None:
+            tint = self.tint()
+        for i in range(n):
+            a, b = 2 * math.pi * i / n, 2 * math.pi * (i + 1) / n
+            self.tube(mat, (r * math.cos(a), r * math.sin(a), z), (r * math.cos(b), r * math.sin(b), z), rt, segs, False, tint=tint)
+
+    def mound(self, mat, rx, ry, h, rings=7, segs=18, tint=None):
+        """A heap: a lumpy dome whose rim goes under the ground."""
+        seed = self.rng.randrange(1 << 20)
+        th = np.linspace(0, 2 * math.pi, segs + 1)
+        P = np.zeros((rings + 1, segs + 1, 3))
+        for j in range(rings + 1):
+            q = j / rings
+            for i in range(segs + 1):
+                c, s = math.cos(th[i]), math.sin(th[i])
+                rad = q * (0.8 + 0.4 * vnoise(c * 1.5 + 7, s * 1.5 + 7, seed))
+                x, y = rx * rad * c, ry * rad * s
+                z = h * (1 - q * q) ** 1.3 * (0.7 + 0.6 * fbm(x * 1.6 + 3, y * 1.6 + 3, seed)) - 0.08 * q ** 4
+                P[j, i] = (x, y, z)
+        self.grid(mat, P, P[..., :2] / SCALE[mat] + self.uvo(), tint, flip=True)
+
+    # ---- sheet metal
+    def sheet(self, mat, w, l0, l1=None, pitch=0.076, depth=0.018, per=5, rows=1, cuts=(), bend=0.0,
+              shape=None, tint=None):
+        """A corrugated sheet standing in x-z, its outside to -y: w across, l0 long at x = 0 and l1
+        at x = w. `shape` moves its points (an arch); `bend` bows its top outwards."""
+        l1 = l0 if l1 is None else l1
+        n = max(2, int(math.ceil(w / pitch * per)))
+        x = np.linspace(0.0, w, n + 1)
+        off = 0.5 * depth * np.sin(2 * math.pi * x / pitch)
+        arc = np.concatenate([[0.0], np.cumsum(np.hypot(np.diff(x), np.diff(off)))])
+        lx = l0 + (l1 - l0) * x / w
+        zr = [np.zeros(n + 1)]
+        for c in sorted(cuts):
+            if 0.05 < c < min(l0, l1) - 0.05:
+                zr.append(np.full(n + 1, float(c)))
+        for j in range(1, rows):
+            zr.append(lx * j / rows)
+        zr.append(lx)
+        Z = np.stack(zr)
+        P = np.stack([np.broadcast_to(x, Z.shape), np.broadcast_to(off, Z.shape), Z], -1).copy()
+        if bend:
+            P[..., 1] -= bend * (Z / max(l0, l1)) ** 2
+        if shape is not None:
+            P = shape(P)
+        sc = SCALE[mat]
+        uo = self.uvo()
+        UV = np.stack([np.broadcast_to(arc, Z.shape) / sc + uo[0], -Z / sc + uo[1]], -1)
+        self.grid(mat, P, UV, tint)
+
+    def ribbed(self, mat, w, l, prof, period, tint=None):
+        """A pressed sheet (a container side) standing in x-z: `prof` is (x, depth inwards) over one
+        period, flat faces between its points."""
+        pts = []
+        x = 0.0
+        while x < w - 1e-6:
+            for dx, d in prof:
+                if x + dx < w - 1e-6:
+                    pts.append((x + dx, d))
+            x += period
+        pts.append((w, 0.0))
+        sc = SCALE[mat]
+        uo = self.uvo()
+        if tint is None:
+            tint = self.tint()
+        run = 0.0
+        zs = [0.0, 0.5, l] if l > 0.9 and abs(self.M[2, 2]) > 0.9 else [0.0, l]
+        for (xa, da), (xb, db) in zip(pts[:-1], pts[1:]):
+            ln = math.hypot(xb - xa, db - da)
+            for za, zb in zip(zs[:-1], zs[1:]):
+                self.quad(mat, [(xa, da, za), (xb, db, za), (xb, db, zb), (xa, da, zb)],
+                          np.array([(run, -za), (run + ln, -za), (run + ln, -zb), (run, -zb)]) / sc + uo, tint)
+            run += ln
+
+    def clad(self, mat, xa, xb, top, z0=0.03, cover=0.76, lap=0.07, missing=0.0, loose=0.0, pitch=0.076,
+             depth=0.018, per=5, minlen=0.15, rows=1, shape=None, bend=0.0, jit=0.0):
+        """Corrugated sheets side by side along x from xa to xb, from z0 up to top(x); returns the
+        places left bare (x, width, length)."""
+        topf = top if callable(top) else const(top)
+        upright = abs(self.M[2, 2]) > 0.9
+        gone = []
+        x, k = xa, 0
+        while x < xb - 0.03:
+            w = min(cover, xb - x)
+            ws = min(w + lap, xb - x)
+            j = self.rng.uniform(-jit, 0.0)
+            h0, h1 = topf(x) - z0 + j, topf(x + ws) - z0 + j
+            k += 1
+            if max(h0, h1) < minlen:
+                x += w
+                continue
+            h0, h1 = max(h0, 0.02), max(h1, 0.02)
+            if self.rng.random() < missing:
+                gone.append((x, ws, max(h0, h1)))
+                x += w
+                continue
+            yo = -0.012 - 0.004 * (k % 2)
+            cuts = [0.5 - z0] if upright and z0 < 0.2 and min(h0, h1) > 0.9 else []
+            kw = dict(pitch=pitch, depth=depth, per=per, cuts=cuts, rows=rows, shape=shape, tint=self.tint(0.2, 0.06))
+            m = self.rng.choice(mat) if isinstance(mat, (list, tuple)) else mat
+            if self.rng.random() < loose:
+                hm = max(h0, h1)
+                with self.at(x, yo, z0 + hm, rx=-math.radians(self.rng.uniform(2, 7))):
+                    with self.at(0, 0, -hm):
+                        self.sheet(m, ws, h0, h1, bend=0.06, **dict(kw, rows=max(rows, 4), cuts=[]))
+            else:
+                with self.at(x, yo, z0 + self.rng.uniform(-0.015, 0.015)):
+                    self.sheet(m, ws, h0, h1, bend=bend, **kw)
+            x += w
+        return gone
+
+    def boards(self, mat, xa, xb, top, z0=0.03, bw=0.15, th=0.022, gap=(0.004, 0.02), missing=0.05,
+               broken=0.06, loose=0.04, jit=0.0):
+        """Upright boards along x from xa to xb, from z0 to top(x), their outside at -y."""
+        topf = top if callable(top) else const(top)
+        r = self.rng
+        x = xa
+        while x < xb - 0.03:
+            w = min(bw * r.uniform(0.85, 1.15), xb - x)
+            j = r.uniform(-jit, jit)
+            h0, h1 = topf(x) + j, topf(x + w) + j
+            za = z0 + r.uniform(-0.015, 0.03)
+            q = r.random()
+            if min(h0, h1) - za > 0.08 and q >= missing:
+                if q < missing + broken:
+                    f = r.uniform(0.3, 0.75)
+                    if r.random() < 0.5:
+                        h0 = za + f * (min(h0, h1) - za)
+                        h1 = h0 + r.uniform(-0.1, 0.1)
+                    else:
+                        za = za + f * (min(h0, h1) - za)
+                tint = self.tint(0.25, 0.07)
+                m = r.choice(mat) if isinstance(mat, (list, tuple)) else mat
+                if r.random() < loose:
+                    pz = max(h0, h1) - 0.06
+                    with self.at(x + w / 2, 0, pz, ry=r.uniform(-0.22, 0.22)):
+                        self.box(m, (-w / 2, -th, za - pz), (w / 2, 0.0, 0.0), top=(h0 - pz, h1 - pz), grain=2, tint=tint)
+                else:
+                    self.box(m, (x, -th, za), (x + w, 0.0, 0.0), top=(h0, h1), grain=2, tint=tint)
+            x += w + r.uniform(*gap)
+
+    # ---- masonry
+    def wall(self, L, top, t, out, inn=None, cut=None, openings=(), base=-1.0, step=None, ends=(True, True),
+             breaks=()):
+        """A solid wall along x, its outer face at y = 0 and its thickness inwards, with openings
+        (x0, x1, z0, z1) cut through it. `top` is a height or a function of x; with `step` the top
+        is cut in columns that wide, each level, as a broken wall is."""
+        inn = inn or out
+        cut = cut or out
+        topf = top if callable(top) else const(top)
+        ops = [(max(0.0, a), min(L, b), c, d) for a, b, c, d in openings]
+        xs = {0.0, float(L)}
+        for a, b, c, d in ops:
+            xs.update((a, b))
+        xs.update(breaks)
+        if step:
+            n = max(1, int(round(L / step)))
+            xs.update(L * i / n for i in range(1, n))
+        xs = sorted(xs)
+        xs = [x for i, x in enumerate(xs) if i == 0 or x - xs[i - 1] > 1e-5]
+        cols = []
+        for x0, x1 in zip(xs[:-1], xs[1:]):
+            if step:
+                h0 = h1 = topf(0.5 * (x0 + x1))
+            else:
+                h0, h1 = topf(x0), topf(x1)
+            ivs, cur = [], base
+            for a, b, c, d in sorted(ops, key=lambda o: o[2]):
+                if a <= x0 + 1e-6 and b >= x1 - 1e-6:
+                    if c >= min(h0, h1):
+                        continue
+                    if c > cur:
+                        ivs.append((cur, c, c))
+                    cur = max(cur, d)
+            if cur < min(h0, h1) - 1e-6:
+                ivs.append((cur, h0, h1))
+            cols.append((x0, x1, ivs))
+
+        def bare(a, b, others):
+            segs = [(a, b)]
+            for lo, hi in others:
+                nxt = []
+                for s0, s1 in segs:
+                    if hi <= s0 or lo >= s1:
+                        nxt.append((s0, s1))
+                    else:
+                        if lo > s0:
+                            nxt.append((s0, lo))
+                        if hi < s1:
+                            nxt.append((hi, s1))
+                segs = nxt
+            return [(p, q) for p, q in segs if q - p > 1e-4]
+
+        so, si, sc = SCALE[out], SCALE[inn], SCALE[cut]
+        uo, ui, uc = self.uvo(), self.uvo(), self.uvo()
+        to, ti, tc = self.tint(0.1, 0.03), self.tint(0.1, 0.03, 0.92), self.tint(0.1, 0.03, 0.9)
+        for i, (x0, x1, ivs) in enumerate(cols):
+            for za, zb0, zb1 in ivs:
+                spans = [(za, 0.5, 0.5), (0.5, zb0, zb1)] if za < 0.2 and min(zb0, zb1) > 0.9 else [(za, zb0, zb1)]
+                for a, b0, b1 in spans:
+                    self.quad(out, [(x0, 0, a), (x1, 0, a), (x1, 0, b1), (x0, 0, b0)],
+                              np.array([(x0, -a), (x1, -a), (x1, -b1), (x0, -b0)]) / so + uo, to)
+                    self.quad(inn, [(x1, t, a), (x0, t, a), (x0, t, b0), (x1, t, b1)],
+                              np.array([(L - x1, -a), (L - x0, -a), (L - x0, -b0), (L - x1, -b1)]) / si + ui, ti)
+                self.quad(cut, [(x0, 0, zb0), (x1, 0, zb1), (x1, t, zb1), (x0, t, zb0)],
+                          np.array([(x0, 0), (x1, 0), (x1, t), (x0, t)]) / sc + uc, tc)
+                if za > base + 1e-6:
+                    self.quad(cut, [(x0, t, za), (x1, t, za), (x1, 0, za), (x0, 0, za)],
+                              np.array([(x0, t), (x1, t), (x1, 0), (x0, 0)]) / sc + uc, tc)
+                for side in (0, 1):
+                    j = i - 1 if side == 0 else i + 1
+                    if 0 <= j < len(cols):
+                        others = [(a_, b0_ if side == 1 else b1_) for a_, b0_, b1_ in cols[j][2]]
+                        fm, fs, fu, ft = cut, sc, uc, tc
+                    elif ends[side]:
+                        others = []
+                        fm, fs, fu, ft = out, so, uo, to
+                    else:
+                        continue
+                    x = x0 if side == 0 else x1
+                    for a, b in bare(za, zb0 if side == 0 else zb1, others):
+                        ys = (t, 0.0) if side == 0 else (0.0, t)
+                        self.quad(fm, [(x, ys[0], a), (x, ys[1], a), (x, ys[1], b), (x, ys[0], b)],
+                                  np.array([(ys[0], -a), (ys[1], -a), (ys[1], -b), (ys[0], -b)]) / fs + fu, ft)
+
+    # ---- fittings
+    def pane(self, w, h, hole=False):
+        """Glass in x-z: whole, or broken round a hole with shards left at the frame."""
+        r = self.rng
+        if not hole:
+            self.quad("glass", [(0, 0, 0), (w, 0, 0), (w, 0, h), (0, 0, h)], np.zeros((4, 2)))
+            return
+        cx, cz = w * r.uniform(0.3, 0.7), h * r.uniform(0.3, 0.7)
+        angs = [2 * math.pi * (i + r.uniform(-0.3, 0.3)) / 11 for i in range(11)]
+        angs += [math.atan2(z - cz, x - cx) % (2 * math.pi) for x in (0, w) for z in (0, h)]
+        ring = []
+        for a in sorted(a % (2 * math.pi) for a in angs):
+            dx, dz = math.cos(a), math.sin(a)
+            tx = ((w - cx) / dx if dx > 0 else -cx / dx) if abs(dx) > 1e-9 else 1e9
+            tz = ((h - cz) / dz if dz > 0 else -cz / dz) if abs(dz) > 1e-9 else 1e9
+            tt = min(tx, tz)
+            keep = r.uniform(0.12, 0.7)
+            ring.append(((cx + dx * tt, cz + dz * tt), (cx + dx * tt * (1 - keep), cz + dz * tt * (1 - keep))))
+        for (o0, i0), (o1, i1) in zip(ring, ring[1:] + ring[:1]):
+            self.quad("glass", [(o0[0], 0, o0[1]), (o1[0], 0, o1[1]), (i1[0], 0, i1[1]), (i0[0], 0, i0[1])], np.zeros((4, 2)))
+
+    def window(self, w, h, nx=2, nz=3, mat="rust", bar=0.035, broken=0.6, gone=0.25, d=0.025):
+        """A glazed frame filling x 0..w, z 0..h about y = 0, its panes whole, broken or gone."""
+        g = 2 if mat in ("planks", "boards", "timber") else None
+        t = self.tint(0.15)
+        self.box(mat, (0, -d, 0), (bar, d, h), grain=g, tint=t)
+        self.box(mat, (w - bar, -d, 0), (w, d, h), grain=g, tint=t)
+        self.box(mat, (bar, -d, 0), (w - bar, d, bar), grain=0 if g else None, tint=t)
+        self.box(mat, (bar, -d, h - bar), (w - bar, d, h), grain=0 if g else None, tint=t)
+        m = bar * 0.6
+        cw, ch = (w - 2 * bar) / nx, (h - 2 * bar) / nz
+        for i in range(1, nx):
+            self.box(mat, (bar + i * cw - m / 2, -d * 0.7, bar), (bar + i * cw + m / 2, d * 0.7, h - bar), grain=g, tint=t)
+        for j in range(1, nz):
+            self.box(mat, (bar, -d * 0.7, bar + j * ch - m / 2), (w - bar, d * 0.7, bar + j * ch + m / 2), grain=0 if g else None, tint=t)
+        for i in range(nx):
+            for j in range(nz):
+                q = self.rng.random()
+                if q < gone:
+                    continue
+                with self.at(bar + i * cw + m / 2, 0, bar + j * ch + m / 2):
+                    self.pane(cw - m, ch - m, q < gone + broken)
+
+    def ladder(self, p0, p1, width=0.42, mat="rust", side=(1, 0, 0), spacing=0.3, timber=False):
+        p0, p1 = np.asarray(p0, float), np.asarray(p1, float)
+        d = p1 - p0
+        L = float(np.linalg.norm(d))
+        sd = np.asarray(side, float)
+        sd = unit(sd - d * float(np.dot(sd, d)) / (L * L)) * width / 2
+        t = self.tint(0.15)
+        for sg in (-1, 1):
+            if timber:
+                self.beam(mat, p0 + sg * sd, p1 + sg * sd, 0.09, 0.045, up=sd, tint=t)
+            else:
+                self.tube(mat, p0 + sg * sd, p1 + sg * sd, 0.02, 6, tint=t)
+        n = int(L / spacing)
+        for i in range(1, n + 1):
+            c = p0 + d * (i / (n + 1))
+            if timber:
+                self.beam(mat, c - sd, c + sd, 0.06, 0.03, up=d, tint=self.tint(0.2))
+            else:
+                self.tube(mat, c - sd, c + sd, 0.012, 6, False, tint=t)
+
+    def plank_door(self, w, h, mat="timber", th=0.022):
+        """A ledged and braced door from its hinge edge (x = 0) to x = w, its face at -y."""
+        n = max(3, int(round(w / 0.16)))
+        for i in range(n):
+            self.box(mat, (i * w / n + 0.002, -th, 0.0), ((i + 1) * w / n - 0.002, 0.0, h + self.rng.uniform(-0.01, 0.01)),
+                     grain=2, tint=self.tint(0.25, 0.07))
+        t = self.tint(0.2, 0.05, 0.85)
+        for z in (0.18 * h / 2, h / 2, h - 0.18 * h / 2):
+            self.box(mat, (0.03, 0.0, z - 0.06), (w - 0.03, th, z + 0.06), grain=0, tint=t)
+        for za, zb in ((0.09 * h + 0.06, h / 2 - 0.06), (h / 2 + 0.06, h - 0.09 * h - 0.06)):
+            self.beam(mat, (0.06, th / 2, za), (w - 0.06, th / 2, zb), 0.1, th, up=(0, 1, 0), tint=t)
+
+
+# ------------------------------------------------------------------ the structures
+UP = (0, 0, 1)
+TIN = ["tin"] * 7 + ["rust"]
+WOOD = ["boards"] * 5 + ["planks"]
+
+
+def door(x, y, width, height, fx, fy):
+    """A way in for the manifest: the middle of its threshold, its size, and the way out of it."""
+    return {"at": [x, y, 0.0], "width": width, "height": height, "facing": [fx, fy]}
+
+
+def tin_shed(b):
+    W, D, HF, HB = 3.2, 4.4, 2.55, 2.15
+    x0, x1, y0, y1 = -W / 2, W / 2, -D / 2, D / 2
+    P = 0.09
+
+    def roofz(y):
+        return HF + (HB - HF) * (y - y0) / D
+
+    DX, DW, DH = -0.35, 0.9, 2.0
+    posts = [(px, py) for px in (x0 + P / 2, x1 - P / 2) for py in (y0 + P / 2, 0.0, y1 - P / 2)]
+    posts += [(DX - P / 2, y0 + P / 2), (DX + DW + P / 2, y0 + P / 2)]
+    for px, py in posts:
+        b.beam("planks", (px, py, -0.8), (px, py, roofz(py) - 0.03), P, P)
+    b.beam("planks", (x0, y0 + P / 2, HF - P / 2 - 0.03), (x1, y0 + P / 2, HF - P / 2 - 0.03), P, P)
+    b.beam("planks", (x0, y1 - P / 2, HB - P / 2 - 0.03), (x1, y1 - P / 2, HB - P / 2 - 0.03), P, P)
+    for px in (x0 + P / 2, x1 - P / 2):
+        b.beam("planks", (px, y0, roofz(y0) - P / 2 - 0.03), (px, y1, roofz(y1) - P / 2 - 0.03), P, P)
+        b.beam("planks", (px, y0 + P, 1.15), (px, y1 - P, 1.15), 0.05, 0.09)
+    b.beam("planks", (x0 + P, y1 - P / 2, 1.15), (x1 - P, y1 - P / 2, 1.15), 0.05, 0.09)
+    b.beam("planks", (x0 + P, y0 + P / 2, 1.15), (DX - P, y0 + P / 2, 1.15), 0.05, 0.09)
+    b.beam("planks", (DX + DW + P, y0 + P / 2, 1.15), (x1 - P, y0 + P / 2, 1.15), 0.05, 0.09)
+    b.beam("planks", (DX - P, y0 + P / 2, DH + 0.05), (DX + DW + P, y0 + P / 2, DH + 0.05), P, 0.07)
+    for px in np.linspace(x0 + 0.04, x1 - 0.04, 5):
+        b.beam("planks", (px, y0 - 0.25, roofz(y0 - 0.25) + 0.035), (px, y1 + 0.2, roofz(y1 + 0.2) + 0.035), 0.045, 0.07)
+    for py in (y0 - 0.18, y0 + D * 0.33, y0 + D * 0.67, y1 + 0.14):
+        b.beam("planks", (x0 - 0.2, py, roofz(py) + 0.095), (x1 + 0.2, py, roofz(py) + 0.095), 0.045, 0.05)
+
+    F = faces(x0, y0, x1, y1)
+    M, L = F["front"]
+    with b.at(M=M):
+        b.clad(TIN, 0, DX - x0, HF - 0.02, loose=0.1)
+        b.clad(TIN, DX - x0 + DW, L, HF - 0.02)
+        b.clad(TIN, DX - x0, DX - x0 + DW, HF - 0.02, z0=DH + 0.1)
+    M, L = F["right"]
+    with b.at(M=M):
+        b.clad(TIN, 0, L, lambda x: roofz(y0 + x) - 0.02, missing=0.25, loose=0.1)
+    M, L = F["back"]
+    with b.at(M=M):
+        b.clad(TIN, 0, L, HB - 0.02, loose=0.1)
+    M, L = F["left"]
+    with b.at(M=M):
+        b.clad(TIN, 0, L, lambda x: roofz(y1 - x) - 0.02, missing=0.08)
+    dz = (HF - HB) / D
+    sl = (D + 0.55) * math.hypot(1.0, dz)
+    with b.at(M=frame((x1 + 0.28, y1 + 0.27, roofz(y1 + 0.27) + 0.13), (-1, 0, 0), (0, -1, dz))):
+        b.clad(TIN, 0, W + 0.56, sl, z0=0.0, missing=0.12)
+    with b.at(DX, y0 - 0.03, 0.06, rz=-math.radians(70)):
+        b.plank_door(DW - 0.02, DH - 0.06)
+    with b.at(x1 + 1.3, 0.3, 0.03, rz=0.5, rx=-math.radians(87)):
+        b.sheet("tin", 0.83, 2.1, bend=0.05, rows=4)
+    b.meta = dict(kind="shed", enterable=True, doors=[door(DX + DW / 2, y0, DW, DH, 0, -1)],
+                  note="lean-to of corrugated sheet on a timber frame, earth floor")
+
+
+def plank_barn(b):
+    W, D, HE, HR = 7.2, 10.0, 3.3, 5.7
+    x0, x1, y0, y1 = -W / 2, W / 2, -D / 2, D / 2
+    P = 0.16
+    th = math.atan2(HR - HE, W / 2)
+    c, s = math.cos(th), math.sin(th)
+    S = (W / 2) / c
+
+    def gable(x):
+        return HE + (HR - HE) * (1 - abs(x) / (W / 2))
+
+    for y in np.linspace(y0 + P / 2, y1 - P / 2, 5):
+        for px in (x0 + P / 2, x1 - P / 2):
+            b.beam("planks", (px, y, -0.9), (px, y, HE), P, P)
+        b.beam("planks", (x0, y, HE - 0.09), (x1, y, HE - 0.09), 0.12, 0.18)
+        b.beam("planks", (0, y, HE), (0, y, HR - 0.12), 0.1, 0.1)
+    for y in np.linspace(y0 + 0.05, y1 - 0.05, 9):
+        for sg in (-1, 1):
+            b.beam("planks", (sg * (W / 2 + 0.3), y, HE - 0.3 * s / c), (0, y, HR), 0.07, 0.16)
+    for sg in (-1, 1):
+        b.beam("planks", (sg * (W / 2 - P / 2), y0, HE + 0.02), (sg * (W / 2 - P / 2), y1, HE + 0.02), 0.14, 0.12)
+        for dd in (0.25, S * 0.36, S * 0.68, S - 0.2):
+            px, pz = sg * (W / 2 - dd * c) + sg * s * 0.11, HE + dd * s + c * 0.11
+            b.beam("planks", (px, y0 - 0.3, pz), (px, y1 + 0.3, pz), 0.05, 0.06)
+        for z in (0.4, 1.5, 2.6):
+            b.beam("planks", (sg * (W / 2 - 0.03), y0 + P, z), (sg * (W / 2 - 0.03), y1 - P, z), 0.05, 0.1)
+    b.beam("planks", (0, y0 - 0.3, HR - 0.02), (0, y1 + 0.3, HR - 0.02), 0.06, 0.16)
+
+    DW, DH = 3.2, 3.1
+    xg = (W / 2) * (1 - 1.1 / (HR - HE))
+    for sg in (-1, 1):
+        b.beam("planks", (sg * (DW / 2 + 0.07), y0 + 0.08, -0.9), (sg * (DW / 2 + 0.07), y0 + 0.08, gable(DW / 2 + 0.07) - 0.12), 0.14, 0.14)
+        for z in (0.4, 1.5, 2.6):
+            b.beam("planks", (sg * (W / 2 - P), y0 + 0.03, z), (sg * (DW / 2 + 0.14), y0 + 0.03, z), 0.05, 0.1)
+    b.beam("planks", (-DW / 2 - 0.14, y0 + 0.08, DH + 0.07), (DW / 2 + 0.14, y0 + 0.08, DH + 0.07), 0.14, 0.14)
+    b.beam("planks", (0, y1 - 0.08, -0.9), (0, y1 - 0.08, HR - 0.2), 0.14, 0.14)
+    for z in (0.4, 1.5, 2.6):
+        b.beam("planks", (x0 + P, y1 - 0.03, z), (x1 - P, y1 - 0.03, z), 0.05, 0.1)
+    for y in (y0 + 0.03, y1 - 0.03):
+        b.beam("planks", (-xg, y, HE + 1.1), (xg, y, HE + 1.1), 0.05, 0.1)
+
+    F = faces(x0, y0, x1, y1)
+    for side in ("right", "left"):
+        M, L = F[side]
+        with b.at(M=M):
+            b.boards(WOOD, 0, L, HE + 0.02, missing=0.05, broken=0.05, loose=0.05)
+    M, L = F["front"]
+    a, e = W / 2 - DW / 2, W / 2 + DW / 2
+    with b.at(M=M):
+        g = lambda x: gable(x0 + x) - 0.03
+        b.boards(WOOD, 0, a, g)
+        b.boards(WOOD, e, L, g)
+        b.boards(WOOD, a, e, g, z0=DH + 0.15, missing=0.1)
+    M, L = F["back"]
+    with b.at(M=M):
+        b.boards(WOOD, 0, L, lambda x: gable(x1 - x) - 0.03, missing=0.09, broken=0.08)
+    with b.at(-DW / 2, y0 - 0.04, 0.05, rz=-math.radians(112)):
+        b.plank_door(DW / 2 - 0.02, DH - 0.05, "boards", 0.025)
+    with b.at(DW / 2, y0 - 0.04, -0.02, rz=math.pi + math.radians(24), ry=0.045):
+        b.plank_door(DW / 2 - 0.02, DH - 0.05, "boards", 0.025)
+
+    SL = S + 0.37
+    lift = 0.175
+    for sg in (1, -1):
+        ex, ez = sg * (W / 2 + 0.35 * c) + sg * s * lift, HE - 0.35 * s + c * lift
+        if sg == 1:
+            fr = frame((ex, y0 - 0.32, ez), (0, 1, 0), (-c, 0, s))
+        else:
+            fr = frame((ex, y1 + 0.32, ez), (0, -1, 0), (c, 0, s))
+        with b.at(M=fr):
+            b.clad(TIN, 0, D + 0.64, SL * 0.54, z0=0.0, missing=0.07)
+            with b.at(0, -0.02, 0):
+                b.clad(TIN, 0.3, D + 0.64, SL, z0=SL * 0.5, missing=0.1)
+    zr = HR + lift / c + 0.03
+    t = b.tint(0.1)
+    for sg in (1, -1):
+        pts = [(0, y0 - 0.3, zr), (sg * 0.3 * c, y0 - 0.3, zr - 0.3 * s), (sg * 0.3 * c, y1 + 0.3, zr - 0.3 * s), (0, y1 + 0.3, zr)]
+        uv = np.array([(0, 0), (0.3, 0), (0.3, D + 0.6), (0, D + 0.6)]) / SCALE["tin"]
+        if sg == -1:
+            pts, uv = pts[::-1], uv[::-1]
+        b.quad("tin", pts, uv, t)
+    b.meta = dict(kind="barn", enterable=True, doors=[door(0, y0, DW, DH, 0, -1)],
+                  note="timber barn, boards missing, tin roof with holes, earth floor")
+
+
+def garage(b):
+    W, D, H, t = 7.0, 9.0, 3.2, 0.25
+    x0, x1, y0, y1 = -W / 2, W / 2, -D / 2, D / 2
+    F = faces(x0, y0, x1, y1, t=t)
+    ops = {
+        "front": [(0.7, 3.9, 0.05, 2.75), (5.2, 6.15, 0.05, 2.1)],
+        "right": [(1.4, 2.8, 1.15, 2.3), (5.3, 6.7, 1.15, 2.3)],
+        "back": [(2.8, 4.2, 2.0, 2.6)],
+        "left": [(3.4, 4.8, 1.15, 2.3)],
+    }
+    for side, (M, L) in F.items():
+        with b.at(M=M):
+            b.wall(L, H, t, "render", "grey", "brick", ops[side])
+            for a, e, za, zb in ops[side]:
+                if za > 0.5:
+                    with b.at(a, t * 0.45, za):
+                        b.window(e - a, zb - za, nx=3, nz=2 if zb - za > 0.8 else 1)
+    b.box("stained", (x0 - 0.3, y0 - 0.3, H), (x1 + 0.3, y1 + 0.3, H + 0.22))
+    b.box("floor", (x0 + 0.01, y0 - 2.2, -1.0), (x1 - 0.01, y1 - 0.01, 0.06))
+    sx0, sx1, ys = x0 + 0.72, x0 + 3.88, y0 + t * 0.5
+    b.hexa("shutter", [(sx0, ys - 0.012, 1.25), (sx1, ys - 0.012, 1.6), (sx1, ys + 0.012, 1.6), (sx0, ys + 0.012, 1.25),
+                       (sx0, ys - 0.012, 2.75), (sx1, ys - 0.012, 2.75), (sx1, ys + 0.012, 2.75), (sx0, ys + 0.012, 2.75)])
+    b.beam("rust", (sx0, ys, 1.22), (sx1, ys, 1.57), 0.035, 0.07, grain=False)
+    for x in (sx0 + 0.01, sx1 - 0.01):
+        b.box("rust", (x - 0.035, ys - 0.035, 0.06), (x + 0.035, ys + 0.035, 2.75))
+    b.box("rust", (sx0 - 0.05, y0 + t, 2.5), (sx1 + 0.05, y0 + t + 0.32, 2.86))
+    with b.at(x0 + 5.22, y0 + t * 0.5, 0.07, rz=math.radians(38)):
+        b.box("green", (0, -0.02, 0), (0.9, 0.02, 2.0))
+        b.box("rust", (0.76, -0.06, 0.98), (0.86, 0.06, 1.02))
+    bx0, bx1, by1 = x1 - t - 0.75, x1 - t - 0.03, y1 - t - 0.05
+    b.box("planks", (bx0, by1 - 2.6, 0.86), (bx1, by1, 0.91), grain=1)
+    b.box("planks", (bx0 + 0.05, by1 - 2.55, 0.25), (bx1 - 0.05, by1 - 0.05, 0.28), grain=1)
+    for px in (bx0 + 0.04, bx1 - 0.04):
+        for py in (by1 - 2.56, by1 - 1.3, by1 - 0.04):
+            b.box("rust", (px - 0.025, py - 0.025, 0.06), (px + 0.025, py + 0.025, 0.86))
+    b.meta = dict(kind="garage", enterable=True,
+                  doors=[door(x0 + 2.3, y0, 3.2, 1.25, 0, -1), door(x0 + 5.675, y0, 0.95, 2.05, 0, -1)],
+                  note="plastered brick workshop, flat concrete roof, roller door jammed half open")
+
+
+def scatter_bricks(b, n, rx, ry, h, mat="brick"):
+    r = b.rng
+    for _ in range(n):
+        a, q = r.uniform(0, 2 * math.pi), r.random() ** 0.6
+        with b.at(rx * 1.25 * q * math.cos(a), ry * 1.25 * q * math.sin(a), 0.03 + 0.8 * h * (1 - q * q) ** 1.3,
+                  rz=r.uniform(0, math.pi), rx=r.uniform(-0.5, 0.5), ry=r.uniform(-0.4, 0.4)):
+            b.box(mat, (-0.105, -0.05, -0.032), (0.105, 0.05, 0.032), tint=b.tint(0.3, 0.1))
+
+
+def brick_ruin(b):
+    W, D, t, HI = 9.0, 6.6, 0.32, 3.0
+    x0, x1, y0, y1 = -W / 2, W / 2, -D / 2, D / 2
+    F = faces(x0, y0, x1, y1, t=t)
+
+    ops = {
+        "front": [(4.0, 5.0, 0.05, 2.15), (1.2, 2.3, 0.9, 2.2), (6.6, 7.7, 0.9, 2.2)],
+        "right": [(2.4, 3.5, 0.9, 2.2)],
+        "back": [(1.5, 2.6, 0.9, 2.2), (6.2, 7.3, 0.9, 2.2)],
+        "left": [(2.4, 3.5, 0.9, 2.2)],
+    }
+    tops = {}
+    for k, (side, (M, L)) in enumerate(F.items()):
+        hi = (lambda x, L=L: HI + 1.9 * (1 - abs(x - L / 2) / (L / 2))) if side == "left" else HI
+        top = tops[side] = ragged(11 + k * 7, hi)
+        with b.at(M=M):
+            b.wall(L, top, t, "brick", "plaster", "brick", ops[side], step=0.24)
+            for n_, (a, e, za, zb) in enumerate(ops[side]):
+                if za > 0.5 and min(top(a + 0.1), top(e - 0.1)) >= zb and (k + n_) % 2 == 0:
+                    with b.at(a, t * 0.5, za):
+                        b.window(e - a, zb - za, nx=2, nz=2, mat="timber", bar=0.05, broken=0.5, gone=0.45)
+            xs = np.linspace(0.8, L - 0.8, 24)
+            lx = float(min(xs, key=top))
+            if top(lx) < 1.7:
+                with b.at(lx, t / 2, 0):
+                    b.mound("rubble", 1.6, 1.15, 0.55)
+                    scatter_bricks(b, 45, 1.6, 1.15, 0.55)
+    with b.at(M=frame((0.9, y0 + t, 0), (0, 1, 0), UP)):
+        b.wall(D - 2 * t, ragged(43, 2.8, 0.3), 0.2, "plaster", "plaster", "brick", [(2.2, 3.15, 0.05, 2.1)], step=0.24)
+    b.box("brick", (0.4, y1 - t - 0.75, -1.0), (1.6, y1 - t, 4.4))
+    b.box("brick", (0.65, y1 - t - 0.62, 4.4), (1.35, y1 - t - 0.1, 5.9))
+    b.box("stained", (0.58, y1 - t - 0.69, 5.9), (1.42, y1 - t - 0.03, 5.98))
+    b.box("floor", (x0 + t * 0.5, y0 + t * 0.5, -1.0), (x1 - t * 0.5, y1 - t * 0.5, 0.06))
+    char = lambda: b.tint(0.1, 0.02, 0.38)
+    zf = min(tops["front"](1.3 - 0.0), 2.6)
+    if zf > 0.9:
+        b.beam("planks", (-3.2, y0 + t * 0.5, zf + 0.05), (-1.5, 1.5, 0.15), 0.12, 0.18, tint=char())
+    zk = min(tops["back"](x1 - 3.4), 2.6)
+    if zk > 0.9:
+        b.beam("planks", (3.4, y1 - t * 0.5, zk + 0.05), (2.3, 0.2, 0.15), 0.12, 0.18, tint=char())
+    b.beam("planks", (2.2, -2.1, 0.13), (4.0, 1.3, 0.13), 0.18, 0.12, tint=char())
+    b.beam("planks", (-3.9, 1.9, 0.13), (-1.1, 2.4, 0.2), 0.16, 0.12, tint=char())
+    with b.at(-2.3, 0.3, 0):
+        b.mound("rubble", 1.3, 1.0, 0.35)
+        scatter_bricks(b, 30, 1.3, 1.0, 0.35)
+    b.meta = dict(kind="ruin", enterable=True, doors=[door(x0 + 4.5, y0, 1.0, 2.1, 0, -1)],
+                  note="burnt-out brick house: no roof, broken walls, a chimney left standing")
+
+
+def pillbox(b):
+    Rv, H, t = 3.3, 2.35, 0.55
+    V = [np.array((Rv * math.cos(math.radians(60 * k)), Rv * math.sin(math.radians(60 * k)))) for k in range(6)]
+    for k in range(6):
+        A, B = V[k], V[(k + 1) % 6]
+        L = float(np.linalg.norm(B - A))
+        ops = [(L / 2 - 0.45, L / 2 + 0.45, 0.05, 1.9)] if k == 1 else [(L / 2 - 0.5, L / 2 + 0.5, 1.3, 1.6)]
+        with b.at(M=frame((A[0], A[1], 0), (B[0] - A[0], B[1] - A[1], 0), UP)):
+            b.wall(L, H, t, "concrete", "stained", "concrete", ops, ends=(False, False))
+    b.prism("concrete", [1.045 * v for v in V], H, H + 0.45, top="stained")
+    b.prism("floor", [0.97 * v for v in V], -1.0, 0.06)
+    yd = Rv * math.sin(math.radians(60))
+    with b.at(0.45, yd + 0.03, 0.07, rz=math.pi - math.radians(55)):
+        b.box("rust", (0, -0.02, 0), (0.88, 0.02, 1.8))
+        b.box("rust", (0.7, -0.07, 0.9), (0.8, 0.07, 0.94))
+    for x, y in ((1.0, 0.6), (-1.2, -0.5)):
+        b.tube("rust", (x, y, H + 0.4), (x, y, H + 1.0), 0.07, 10)
+        with b.at(x, y, H + 1.0):
+            b.lathe("rust", [(0.16, 0.0), (0.02, 0.11)], 10)
+    with b.at(M=frame((0.9, 1.15, 0), (-1, 0, 0), UP)):
+        b.wall(1.8, H, 0.3, "stained", "stained", "stained")
+    b.meta = dict(kind="bunker", enterable=True, doors=[door(0, yd, 0.9, 1.85, 0, 1)],
+                  note="six-sided concrete pillbox, a firing slit in five walls, the door in the sixth (the back)")
+
+
+CORNERS = ((1, 1), (-1, 1), (-1, -1), (1, -1))
+
+
+def water_tower(b):
+    HT, B0, B1 = 11.0, 2.3, 1.5
+
+    def hw(z):
+        return B0 + (B1 - B0) * z / HT
+
+    for sx, sy in CORNERS:
+        b.tube("rust", (sx * B0, sy * B0, 0.0), (sx * B1, sy * B1, HT), 0.085, 10)
+        b.box("stained", (sx * B0 - 0.38, sy * B0 - 0.38, -1.0), (sx * B0 + 0.38, sy * B0 + 0.38, 0.22))
+    levels = [0.45, 3.9, 7.4, HT - 0.05]
+    for z in levels:
+        for i in range(4):
+            a, e = CORNERS[i], CORNERS[(i + 1) % 4]
+            b.tube("rust", (a[0] * hw(z), a[1] * hw(z), z), (e[0] * hw(z), e[1] * hw(z), z), 0.045, 8)
+    for za, zb in zip(levels[:-1], levels[1:]):
+        for i in range(4):
+            a, e = CORNERS[i], CORNERS[(i + 1) % 4]
+            b.tube("rust", (a[0] * hw(za), a[1] * hw(za), za), (e[0] * hw(zb), e[1] * hw(zb), zb), 0.022, 6)
+            b.tube("rust", (e[0] * hw(za), e[1] * hw(za), za), (a[0] * hw(zb), a[1] * hw(zb), zb), 0.022, 6)
+    zd = HT + 0.12
+    for q in (-1.3, 1.3):
+        b.beam("rust", (-3.0, q, HT), (3.0, q, HT), 0.12, 0.22, grain=False)
+        b.beam("rust", (q, -3.0, HT), (q, 3.0, HT), 0.12, 0.22, grain=False)
+    with b.at(0, 0, zd):
+        b.lathe("rust", [(3.0, 0.0), (1.2, 0.0)], 28)
+        b.lathe("rust", [(3.0, -0.08), (3.0, 0.0)], 28)
+    for i in range(14):
+        a = 2 * math.pi * (i + 0.5) / 14
+        b.tube("rust", (2.95 * math.cos(a), 2.95 * math.sin(a), zd), (2.95 * math.cos(a), 2.95 * math.sin(a), zd + 1.0), 0.018, 6)
+    b.ring("rust", 2.95, zd + 1.0, 0.02, 28)
+    b.ring("rust", 2.95, zd + 0.5, 0.014, 28)
+    Rt, zb, zt = 2.1, zd + 0.02, zd + 3.3
+    h = (zt - zb) / 3
+    for i in range(3):
+        b.lathe("redtin", [(Rt, zb + i * h), (Rt, zb + (i + 1) * h)], 32, tint=b.tint(0.12))
+    for i in range(4):
+        b.lathe("rust", [(Rt + 0.025, zb + i * h - 0.04), (Rt + 0.025, zb + i * h + 0.04)], 32)
+    b.lathe("redtin", [(0.25, zb - 0.45), (Rt, zb)], 32)
+    b.lathe("tin", [(Rt + 0.12, zt - 0.03), (0.05, zt + 0.95)], 32)
+    b.tube("rust", (0, 0, zt + 0.9), (0, 0, zt + 1.4), 0.03, 6)
+    b.tube("rust", (0, 0, -0.5), (0, 0, zb - 0.4), 0.16, 12)
+    b.ladder((0, -3.06, 0.0), (0, -3.04, zd + 1.05))
+    b.meta = dict(kind="tower", enterable=False, note="steel water tower, a landmark; its ladder is not climbed")
+
+
+def watch_tower(b):
+    B0, B1, HP, HR = 1.7, 1.35, 5.2, 7.3
+
+    def hw(z):
+        return B0 + (B1 - B0) * z / HP
+
+    for sx, sy in CORNERS:
+        b.beam("planks", (sx * hw(-0.9), sy * hw(-0.9), -0.9), (sx * B1, sy * B1, HP), 0.17, 0.17)
+        b.beam("planks", (sx * B1, sy * B1, HP), (sx * B1, sy * B1, HR - (0.0 if sy < 0 else 0.4)), 0.11, 0.11)
+    tiers = [0.35, 2.75, 5.05]
+    for z in tiers:
+        for i in range(4):
+            a, e = CORNERS[i], CORNERS[(i + 1) % 4]
+            b.beam("planks", (a[0] * hw(z), a[1] * hw(z), z), (e[0] * hw(z), e[1] * hw(z), z), 0.05, 0.14)
+    for za, zb in zip(tiers[:-1], tiers[1:]):
+        for i in range(4):
+            a, e = CORNERS[i], CORNERS[(i + 1) % 4]
+            o = 0.07 * np.array([a[0] + e[0], a[1] + e[1], 0.0])
+            b.beam("boards", np.array((a[0] * hw(za), a[1] * hw(za), za + 0.1)) + o, np.array((e[0] * hw(zb), e[1] * hw(zb), zb - 0.1)) + o, 0.04, 0.13)
+            b.beam("boards", np.array((e[0] * hw(za), e[1] * hw(za), za + 0.1)) + 1.6 * o, np.array((a[0] * hw(zb), a[1] * hw(zb), zb - 0.1)) + 1.6 * o, 0.04, 0.13)
+    for y in np.linspace(-1.5, 1.5, 5):
+        b.beam("planks", (-1.6, y, HP + 0.06), (1.6, y, HP + 0.06), 0.06, 0.12)
+    y = -1.62
+    while y < 1.6:
+        w = 0.14 * b.rng.uniform(0.9, 1.1)
+        if b.rng.random() > 0.06:
+            b.box("boards", (-1.62, y, HP + 0.12), (0.55 if y < -0.85 else 1.62, y + w, HP + 0.15), grain=0, tint=b.tint(0.25, 0.07))
+        y += w + 0.012
+    F = faces(-1.42, -1.42, 1.42, 1.42, z=HP + 0.15)
+    for side, (M, L) in F.items():
+        with b.at(M=M):
+            b.boards("boards", 0, 1.9 if side == "front" else L, 1.05, z0=0.0, bw=0.14, missing=0.14, broken=0.1)
+            b.beam("planks", (0, 0.03, 1.0), (1.9 if side == "front" else L, 0.03, 1.0), 0.05, 0.09)
+    dz = 0.4 / (2 * B1)
+
+    def roofz(y):
+        return HR - dz * (y + B1)
+
+    for x in np.linspace(-1.5, 1.5, 4):
+        b.beam("planks", (x, -1.85, roofz(-1.85) + 0.04), (x, 1.85, roofz(1.85) + 0.04), 0.05, 0.08)
+    for y in (-B1, B1):
+        b.beam("planks", (-1.6, y, roofz(y) - 0.05), (1.6, y, roofz(y) - 0.05), 0.09, 0.09)
+    with b.at(M=frame((1.9, 1.9, roofz(1.9) + 0.1), (-1, 0, 0), (0, -1, dz))):
+        b.clad(TIN, 0, 3.8, 3.8 * math.hypot(1.0, dz), z0=0.0, missing=0.1)
+    b.ladder((1.05, -2.75, 0.0), (1.05, -1.5, HP + 0.9), width=0.5, mat="planks", timber=True, spacing=0.33)
+    b.meta = dict(kind="tower", enterable=False, note="timber guard tower with a boarded lookout under a tin roof")
+
+
+def container(b, paint="redtin", opened=True):
+    W, L, H = 2.438, 6.058, 2.591
+    x0, x1, y0, y1 = -W / 2, W / 2, -L / 2, L / 2
+    t = b.tint(0.08)
+    for px in (x0, x1 - 0.14):
+        for py in (y0, y1 - 0.14):
+            b.box(paint, (px, py, 0.0), (px + 0.14, py + 0.14, H), tint=t)
+        b.box(paint, (px, y0 + 0.14, 0.0), (px + 0.14, y1 - 0.14, 0.16), tint=t)
+        b.box(paint, (px + 0.02, y0 + 0.14, H - 0.1), (px + 0.12, y1 - 0.14, H), tint=t)
+    for py, hh in ((y0, 0.12), (y1 - 0.14, 0.1)):
+        b.box(paint, (x0 + 0.14, py, 0.0), (x1 - 0.14, py + 0.14, 0.16), tint=t)
+        b.box(paint, (x0 + 0.14, py + 0.02, H - hh), (x1 - 0.14, py + 0.12, H), tint=t)
+    prof = [(0.0, 0.0), (0.07, 0.0), (0.104, 0.036), (0.176, 0.036), (0.21, 0.0)]
+    F = faces(x0, y0, x1, y1)
+    for side in ("right", "back", "left"):
+        M, Ls = F[side]
+        with b.at(M=M @ T(0.14, 0.03, 0.16)):
+            b.ribbed(paint, Ls - 0.28, H - 0.26, prof, 0.278, tint=b.tint(0.1))
+    with b.at(M=frame((x1 - 0.05, y0 + 0.08, H - 0.012), (0, 1, 0), (-1, 0, 0))):
+        b.ribbed(paint, L - 0.16, W - 0.1, [(0.0, 0.0), (0.09, 0.0), (0.11, 0.018), (0.19, 0.018), (0.21, 0.0)], 0.21, tint=b.tint(0.1, 0.03, 0.9))
+    b.box("planks", (x0 + 0.1, y0 + 0.05, 0.13), (x1 - 0.1, y1 - 0.1, 0.17), grain=1)
+    for y in np.linspace(y0 + 0.4, y1 - 0.4, 8):
+        b.box(paint, (x0 + 0.1, y - 0.03, 0.02), (x1 - 0.1, y + 0.03, 0.13), tint=t)
+    for px in (x0 - 0.004, x1 - 0.158):
+        for py in (y0 - 0.004, y1 - 0.174):
+            for pz in (-0.002, H - 0.116):
+                b.box("rust", (px, py, pz), (px + 0.162, py + 0.178, pz + 0.118))
+    lw, lh = (W - 0.28) / 2 - 0.008, H - 0.16 - 0.12 - 0.02
+
+    def leaf(sg):
+        tt = b.tint(0.1)
+
+        def yb(a, e):
+            return (min(sg * a, sg * e), max(sg * a, sg * e))
+
+        ya, ye = yb(-0.035, 0.0)
+        b.box(paint, (0, ya, 0), (lw, ye, lh), tint=tt)
+        ya, ye = yb(-0.05, -0.035)
+        for z in (lh * 0.2, lh * 0.5, lh * 0.8):
+            b.box(paint, (0.06, ya, z - 0.05), (lw - 0.06, ye, z + 0.05), tint=tt)
+        for xb in (lw * 0.3, lw * 0.72):
+            b.tube("rust", (xb, sg * -0.07, 0.02), (xb, sg * -0.07, lh - 0.02), 0.017, 8)
+            ya, ye = yb(-0.085, -0.05)
+            for z in (0.25, lh / 2 + 0.3, lh - 0.25):
+                b.box("rust", (xb - 0.04, ya, z - 0.03), (xb + 0.04, ye, z + 0.03))
+            b.beam("rust", (xb, sg * -0.09, lh * 0.45), (xb + 0.28, sg * -0.09, lh * 0.45), 0.02, 0.03, grain=False)
+
+    with b.at(x0 + 0.14, y0 + 0.035, 0.17, rz=-math.radians(104 if opened else 0)):
+        leaf(1)
+    with b.at(x1 - 0.14, y0 + 0.035, 0.17, rz=math.pi + math.radians(7 if opened else 0)):
+        leaf(-1)
+    b.meta = dict(kind="container", enterable=opened, stacks=True,
+                  doors=[door(0, y0, W - 0.3, lh, 0, -1)] if opened else [],
+                  note="20 ft shipping container" + (", one door swung open" if opened else ", shut"))
+
+
+def fuel_tank(b):
+    Rt, L, zc = 1.25, 6.4, 1.95
+    with b.at(0, 0, zc, ry=math.pi / 2):
+        A = np.linspace(0, math.pi / 2, 7)
+        b.lathe("tin", [(Rt * math.sin(a), -L / 2 - 0.42 * Rt * math.cos(a)) for a in A], 28)
+        for i in range(4):
+            b.lathe("tin", [(Rt, -L / 2 + i * L / 4), (Rt, -L / 2 + (i + 1) * L / 4)], 28, tint=b.tint(0.14))
+        for i in range(5):
+            z = -L / 2 + i * L / 4
+            b.lathe("rust", [(Rt + 0.015, z - 0.03), (Rt + 0.015, z + 0.03)], 28)
+        b.lathe("tin", [(Rt * math.cos(a), L / 2 + 0.42 * Rt * math.sin(a)) for a in A], 28)
+    for sx in (-2.0, 2.0):
+        b.box("stained", (sx - 0.28, -1.1, -1.0), (sx + 0.28, 1.1, zc - 0.62))
+    with b.at(0.8, 0, zc + Rt - 0.06):
+        b.lathe("rust", [(0.36, 0.0), (0.36, 0.26)], 16)
+        b.lathe("rust", [(0.41, 0.24), (0.41, 0.28)], 16)
+        b.disc("rust", 0.41, 0.28, True, 16)
+    b.tube("rust", (-1.6, 0, zc + Rt - 0.03), (-1.6, 0, zc + Rt + 0.7), 0.04, 8)
+    b.tube("rust", (-1.6, 0, zc + Rt + 0.7), (-1.6, 0.26, zc + Rt + 0.62), 0.04, 8)
+    xo = L / 2 - 0.5
+    b.tube("rust", (xo, 0, zc - Rt + 0.05), (xo, 0, 0.35), 0.06, 10)
+    b.tube("rust", (xo, 0, 0.35), (xo + 2.1, 0, 0.35), 0.06, 10)
+    b.box("rust", (xo + 1.0, -0.1, 0.25), (xo + 1.22, 0.1, 0.45))
+    b.tube("rust", (xo + 1.11, 0, 0.45), (xo + 1.11, 0, 0.7), 0.015, 6)
+    with b.at(xo + 1.11, 0, 0.7):
+        b.lathe("redtin", [(0.13, 0.0), (0.13, 0.025)], 14)
+        b.disc("redtin", 0.13, 0.025, True, 14)
+    b.ladder((-0.6, -1.42, 0.0), (-0.6, -1.42, zc + 0.15))
+    b.ladder((-0.6, -1.42, zc + 0.15), (-0.6, -0.72, zc + 1.22))
+    F = faces(-4.7, -2.7, 4.7, 2.7, t=0.2)
+    for side, (M, Ls) in F.items():
+        with b.at(M=M):
+            if side == "front":
+                b.wall(Ls, lambda x: 0.15 if 5.6 < x < 6.9 else 0.55, 0.2, "stained", step=0.3133)
+            else:
+                b.wall(Ls, 0.55, 0.2, "stained")
+    b.box("floor", (-4.6, -2.6, -1.0), (4.6, 2.6, 0.04))
+    with b.at(1.55, -2.95, 0):
+        b.mound("rubble", 0.9, 0.55, 0.22)
+    b.meta = dict(kind="tank", enterable=False, note="fuel tank on concrete saddles inside a low spill wall, breached at the front")
+
+
+def hangar(b):
+    Rr, L = 7.6, 21.0
+    y0, y1 = -L / 2, L / 2
+    b.box("floor", (-Rr - 0.5, y0 - 6.0, -1.0), (Rr + 0.5, y1 + 0.5, 0.06))
+    nseg = 16
+    for y in np.linspace(y0 + 0.12, y1 - 0.12, 9):
+        t = b.tint(0.12)
+        r = Rr - 0.16
+        for i in range(nseg):
+            a, e = math.pi * i / nseg, math.pi * (i + 1) / nseg
+            b.beam("rust", (r * math.cos(a), y, r * math.sin(a)), (r * math.cos(e), y, r * math.sin(e)), 0.2, 0.1, up=(0, 1, 0), grain=False, tint=t)
+    for ang in (14, 38, 64, 90, 116, 142, 166):
+        r = Rr - 0.04
+        px, pz = r * math.cos(math.radians(ang)), r * math.sin(math.radians(ang))
+        b.beam("rust", (px, y0, pz), (px, y1, pz), 0.06, 0.06, grain=False)
+    ncourse = 10
+    cl = math.pi * Rr / ncourse
+    y, k = y0 - 0.05, 0
+    while y < y1 - 0.05:
+        for cidx in range(ncourse):
+            mid = (cidx + 0.5) / ncourse * math.pi
+            if b.rng.random() < 0.02 + 0.09 * math.sin(mid) ** 3:
+                continue
+            s0 = max(cidx * cl - 0.06, 0.0)
+            ln = min(cl + 0.12, math.pi * Rr - s0)
+            lift = 0.022 + 0.008 * ((k + cidx) % 2)
+
+            def shape(P, s0=s0, y=y, lift=lift):
+                r = Rr + lift - P[..., 1]
+                th = (s0 + P[..., 2]) / Rr
+                return np.stack([r * np.cos(th), y + P[..., 0], r * np.sin(th)], -1)
+
+            b.sheet("rust" if b.rng.random() < 0.05 else "tin", min(0.9, y1 + 0.05 - y), ln, pitch=0.15, depth=0.035, per=4, rows=5, shape=shape, tint=b.tint(0.22, 0.06))
+        y += 0.82
+        k += 1
+    Ra = Rr - 0.02
+
+    def arch(x):
+        return math.sqrt(max(Ra * Ra - (Ra - x) ** 2, 0.0))
+
+    def low(x):
+        return min(arch(x), 3.9)
+
+    with b.at(M=frame((Ra, y1, 0), (-1, 0, 0), UP)):
+        cx = Ra
+        b.clad(TIN, 0.05, cx - 0.5, low, missing=0.04, loose=0.05)
+        b.clad(TIN, cx + 0.5, 2 * Ra - 0.05, low, missing=0.04, loose=0.05)
+        b.clad(TIN, cx - 0.5, cx + 0.5, low, z0=2.1)
+        with b.at(0, -0.02, 0):
+            b.clad(TIN, 0.05, 2 * Ra - 0.05, arch, z0=3.8, missing=0.07)
+        for x in (2.5, 5.0, cx - 0.56, cx + 0.56, 2 * Ra - 5.0, 2 * Ra - 2.5):
+            b.box("rust", (x - 0.04, 0.01, 0.0), (x + 0.04, 0.09, arch(x) - 0.05))
+        for z in (2.15, 3.85, 6.2):
+            half = math.sqrt(Ra * Ra - z * z) - 0.1
+            b.box("rust", (Ra - half, 0.01, z - 0.04), (Ra + half, 0.09, z + 0.04))
+    OW, OH = 10.4, 5.6
+    a, e = Ra - OW / 2, Ra + OW / 2
+    with b.at(M=frame((-Ra, y0, 0), (1, 0, 0), UP)):
+        for xa, xb in ((0.05, a), (e, 2 * Ra - 0.05)):
+            b.clad(TIN, xa, xb, low, missing=0.05, loose=0.08)
+            with b.at(0, -0.02, 0):
+                b.clad(TIN, xa, xb, arch, z0=3.8, missing=0.08)
+        b.clad(TIN, a, e, arch, z0=OH + 0.12, missing=0.1)
+        for x in (a, e):
+            b.box("rust", (x - 0.08, 0.0, 0.0), (x + 0.08, 0.16, arch(x) - 0.05))
+        for x in (a / 2, e + a / 2):
+            b.box("rust", (x - 0.04, 0.01, 0.0), (x + 0.04, 0.09, arch(x) - 0.05))
+        b.box("rust", (a, 0.0, OH), (e, 0.16, OH + 0.2))
+        b.box("rust", (0.3, -0.34, OH + 0.04), (2 * Ra - 0.3, -0.26, OH + 0.18))
+        for x in np.linspace(0.6, 2 * Ra - 0.6, 7):
+            b.box("rust", (x - 0.03, -0.26, OH + 0.06), (x + 0.03, 0.0, OH + 0.12))
+        lw, lh = 5.0, OH - 0.1
+        with b.at(0.4, -0.3, 0.08, rx=math.radians(-1.5)):
+            for x in (0.0, lw / 2 - 0.04, lw - 0.08):
+                b.box("rust", (x, -0.04, 0.0), (x + 0.08, 0.04, lh))
+            for z in (0.0, lh / 2 - 0.04, lh - 0.08):
+                b.box("rust", (0.08, -0.04, z), (lw - 0.08, 0.04, z + 0.08))
+            with b.at(0, -0.045, 0):
+                b.clad("redtin", 0, lw, lh, z0=0.05, missing=0.12, loose=0.12)
+    b.meta = dict(kind="hangar", enterable=True, doors=[door(1.3, y0, OW - 2.6, OH, 0, -1), door(0, y1, 1.0, 2.1, 0, 1)],
+                  note="arched hangar of corrugated sheet on steel ribs, sheets gone near the crown, one sliding door left")
+
+
+def fence_tin(b, gap=False):
+    b.beam("planks", (-1.5, 0.05, -0.7), (-1.5, 0.05, 2.0), 0.1, 0.1)
+    for z in (0.5, 1.6):
+        b.beam("planks", (-1.45, 0.045, z), (1.5, 0.045, z), 0.045, 0.09)
+    with b.at(-1.5, 0, 0):
+        b.clad(TIN, 0, 3.0, 1.95, z0=0.04, cover=0.75, lap=0.05, jit=0.14,
+               missing=0.3 if gap else 0.0, loose=0.3 if gap else 0.08)
+    b.meta = dict(kind="fence", module=3.0, post="left", note="3 m of sheet fence along x, its post at the left end")
+
+
+def fence_planks(b):
+    b.beam("planks", (-1.5, 0.05, -0.7), (-1.5, 0.05, 1.55), 0.1, 0.1)
+    for z in (0.4, 1.2):
+        b.beam("planks", (-1.45, 0.045, z), (1.5, 0.045, z), 0.045, 0.09)
+    with b.at(-1.5, 0, 0):
+        b.boards(WOOD, 0.0, 3.0, 1.5, z0=0.06, bw=0.11, gap=(0.025, 0.05), missing=0.12, broken=0.12, loose=0.1, jit=0.05)
+    b.meta = dict(kind="fence", module=3.0, post="left", note="3 m of picket fence along x, its post at the left end")
+
+
+def fence_post(b):
+    b.beam("planks", (0, 0.05, -0.7), (0, 0.05, 2.0), 0.1, 0.1)
+    b.meta = dict(kind="fence", note="the post that ends a run of fence_tin or fence_planks")
+
+
+def wall_post(b):
+    b.box("concrete", (-0.09, -0.09, -0.8), (0.09, 0.09, 2.45))
+    b.box("concrete", (-0.11, -0.11, 2.45), (0.11, 0.11, 2.5))
+    b.meta = dict(kind="fence", note="the post that ends a run of wall_panel")
+
+
+def wall_panel(b, broken=False):
+    with b.at(-1.5, 0, 0):
+        wall_post(b)
+    for i in range(4):
+        z0 = 0.02 + i * 0.6
+        if broken and i == 3:
+            continue
+        if broken and i == 2:
+            b.hexa("concrete", [(-1.41, -0.03, z0), (0.25, -0.03, z0), (0.25, 0.03, z0), (-1.41, 0.03, z0),
+                                (-1.41, -0.03, z0 + 0.59), (-0.2, -0.03, z0 + 0.59), (-0.2, 0.03, z0 + 0.59), (-1.41, 0.03, z0 + 0.59)])
+            continue
+        b.box("concrete", (-1.41, -0.03, z0), (1.41, 0.03, z0 + 0.59), tint=b.tint(0.15, 0.04))
+    if broken:
+        with b.at(0.1, -0.33, 0.0, rx=-0.42):
+            b.box("concrete", (0, -0.03, 0), (1.3, 0.03, 0.59))
+        with b.at(0.9, -0.5, 0):
+            b.mound("rubble", 0.7, 0.45, 0.16)
+    b.meta = dict(kind="fence", module=3.0, post="left", note="3 m of precast concrete wall along x, its post at the left end")
+
+
+def radio_mast(b):
+    H, B0, B1, n = 30.0, 1.7, 0.32, 12
+    zs = [H * (1 - (1 - i / n) ** 1.3) for i in range(n + 1)]
+
+    def hw(z):
+        return B0 + (B1 - B0) * z / H
+
+    for i in range(n):
+        za, zb = zs[i], zs[i + 1]
+        mat = "redtin" if i % 2 == 0 else "tin"
+        t = b.tint(0.1)
+        for j in range(4):
+            a, e = CORNERS[j], CORNERS[(j + 1) % 4]
+            b.tube(mat, (a[0] * hw(za), a[1] * hw(za), za), (a[0] * hw(zb), a[1] * hw(zb), zb), 0.05 if i < 6 else 0.035, 8, False, tint=t)
+            b.tube(mat, (a[0] * hw(zb), a[1] * hw(zb), zb), (e[0] * hw(zb), e[1] * hw(zb), zb), 0.022, 6, False, tint=t)
+            b.tube(mat, (a[0] * hw(za), a[1] * hw(za), za), (e[0] * hw(zb), e[1] * hw(zb), zb), 0.016, 5, False, tint=t)
+            b.tube(mat, (e[0] * hw(za), e[1] * hw(za), za), (a[0] * hw(zb), a[1] * hw(zb), zb), 0.016, 5, False, tint=t)
+    for sx, sy in CORNERS:
+        b.box("stained", (sx * B0 - 0.45, sy * B0 - 0.45, -1.0), (sx * B0 + 0.45, sy * B0 + 0.45, 0.3))
+    zp = zs[10]
+    w = hw(zp) + 0.45
+    b.box("rust", (-w, -w, zp), (w, w, zp + 0.04))
+    for sx, sy in CORNERS:
+        b.tube("rust", (sx * w, sy * w, zp), (sx * w, sy * w, zp + 1.0), 0.018, 6)
+    for i in range(4):
+        a, e = CORNERS[i], CORNERS[(i + 1) % 4]
+        for dz in (0.5, 1.0):
+            b.tube("rust", (a[0] * w, a[1] * w, zp + dz), (e[0] * w, e[1] * w, zp + dz), 0.015, 6)
+    for z, ang in ((zs[9] + 0.6, 0.6), (zs[8] + 0.4, 3.9), (zs[10] + 1.6, 2.2)):
+        q = hw(z) + 0.25
+        with b.at(q * math.cos(ang), q * math.sin(ang), z, rz=ang, ry=math.pi / 2):
+            b.lathe("tin", [(0.55, 0.0), (0.55, 0.3)], 20)
+            b.disc("tin", 0.55, 0.3, True, 20)
+            b.disc("rust", 0.55, 0.0, False, 20)
+        b.tube("rust", (0, 0, z), (q * math.cos(ang), q * math.sin(ang), z), 0.03, 6)
+    for sx, sy in CORNERS[:3]:
+        b.tube("rust", (sx * B1, sy * B1, H), (sx * B1 * 1.25, sy * B1 * 1.25, H + 3.0), 0.012, 5)
+    b.box("redtin", (-0.1, -0.1, H), (0.1, 0.1, H + 0.25))
+    b.ladder((0, -hw(0.3) - 0.03, 0.3), (0, -hw(zp) - 0.03, zp), width=0.4, spacing=0.35)
+    b.box("stained", (0.3, 0.2, -1.0), (1.4, 1.1, 0.12))
+    b.box("green", (0.4, 0.3, 0.12), (1.3, 1.0, 1.7))
+    b.meta = dict(kind="tower", enterable=False, note="30 m lattice mast in faded red and bare bands, dishes and a platform near the top")
+
+
+def ragged(seed, hi, lo=0.45, f=0.38):
+    """The top of a broken or half-built wall: full height in places, down to `lo` in others, in
+    steps of two courses."""
+    hif = hi if callable(hi) else const(hi)
+
+    def top(x):
+        n = fbm(x * f + seed * 3.1, seed * 1.7, seed)
+        h = lo + (hif(x) - lo) * float(smooth((n - 0.28) / 0.34))
+        return round(h / 0.15) * 0.15
+    return top
+
+
+def slab(b, mat, x0, y0, x1, y1, z0, z1, hole=None):
+    """A floor slab, with a rectangular hole (x0, y0, x1, y1) for a stair."""
+    if hole is None:
+        b.box(mat, (x0, y0, z0), (x1, y1, z1))
+        return
+    hx0, hy0, hx1, hy1 = hole
+    for lo, hi in (((x0, y0), (hx0, y1)), ((hx1, y0), (x1, y1)), ((hx0, y0), (hx1, hy0)), ((hx0, hy1), (hx1, y1))):
+        if hi[0] - lo[0] > 1e-6 and hi[1] - lo[1] > 1e-6:
+            b.box(mat, (lo[0], lo[1], z0), (hi[0], hi[1], z1))
+
+
+def concrete_shell(b):
+    XS, YS = (-6.0, -2.0, 2.0, 6.0), (-4.5, 0.0, 4.5)
+    SH, ST, C = 3.0, 0.22, 0.35
+    hole = (2.36, 1.0, 5.8, 3.5)
+    slab(b, "floor", -6.3, -4.8, 6.3, 4.8, -1.0, 0.06)
+    for k in (1, 2):
+        slab(b, "stained", -6.2, -4.7, 6.2, 4.7, k * SH - ST, k * SH, hole)
+    slab(b, "stained", -6.2, -4.7, 2.36, 4.7, 3 * SH - ST, 3 * SH)
+    for x in XS:
+        for y in YS:
+            top = 3 * SH - ST if x < 2.3 else 2 * SH + b.rng.uniform(2.2, 2.7)
+            b.box("concrete", (x - C / 2, y - C / 2, -1.0), (x + C / 2, y + C / 2, top), tint=b.tint(0.12))
+            if x > 2.3:
+                for sx, sy in CORNERS:
+                    b.tube("rust", (x + sx * 0.11, y + sy * 0.11, top - 0.05),
+                           (x + sx * 0.11 + b.rng.uniform(-0.08, 0.08), y + sy * 0.11 + b.rng.uniform(-0.08, 0.08), top + b.rng.uniform(0.35, 0.7)), 0.008, 5)
+    r = SH / 18
+    for k in range(3):
+        z = k * SH
+        t = b.tint(0.1)
+        for i in range(8):
+            b.box("concrete", (2.36 + 0.28 * i, 1.0, z + max(i - 1, 0) * r), (2.36 + 0.28 * (i + 1), 2.2, z + (i + 1) * r), tint=t)
+            xh = 4.6 - 0.28 * i
+            b.box("concrete", (xh - 0.28, 2.3, z + (8 + i) * r), (xh, 3.5, z + (10 + i) * r), tint=t)
+        b.box("concrete", (4.6, 1.0, z + 9 * r - 0.18), (5.8, 3.5, z + 9 * r), tint=t)
+        b.box("concrete", (5.6, 1.0, z), (5.8, 3.5, z + 9 * r - 0.18), tint=t)
+
+    def infill(side, bay, k, top=None, ops=(), step=None):
+        z = k * SH + (0.06 if k == 0 else 0.0)
+        h = SH - ST - (0.06 if k == 0 else 0.0)
+        if side in ("back", "front"):
+            xa, xb = XS[bay], XS[bay + 1]
+            L = xb - xa - C
+            M = frame((xb - C / 2, 4.625, z), (-1, 0, 0), UP) if side == "back" else frame((xa + C / 2, -4.625, z), (1, 0, 0), UP)
+        else:
+            ya, yb = YS[bay], YS[bay + 1]
+            L = yb - ya - C
+            M = frame((-6.125, yb - C / 2, z), (0, -1, 0), UP) if side == "left" else frame((6.125, ya + C / 2, z), (0, 1, 0), UP)
+        with b.at(M=M):
+            b.wall(L, top(h) if top else h, 0.25, "brick", "brick", "brick", ops, base=0.0, step=step, ends=(False, False))
+
+    win = [(1.0, 2.5, 0.9, 2.1)]
+    rag = lambda seed, lo=0.3, cap=9.0: (lambda h: ragged(seed, min(h, cap), lo))
+    infill("back", 0, 0, ops=win)
+    infill("back", 1, 0, ops=win)
+    infill("back", 2, 0, rag(5), step=0.24)
+    infill("left", 0, 0, rag(9), step=0.24)
+    infill("left", 1, 0, ops=[(1.2, 2.8, 0.9, 2.1)])
+    infill("front", 2, 0, rag(13, 0.3, 1.5), step=0.24)
+    infill("right", 0, 0, ops=[(1.4, 2.4, 0.0, 2.1)])
+    infill("back", 0, 1, rag(17), step=0.24)
+    infill("back", 1, 1, ops=win)
+    infill("left", 1, 1, rag(23), step=0.24)
+    infill("right", 1, 1)
+    infill("back", 0, 2, rag(29, 0.3, 1.2), step=0.24)
+    for (x, y, z) in ((-4.2, -1.2, 0.06), (-3.0, -1.4, 0.06), (-0.8, 2.6, SH)):
+        b.box("brick", (x, y, z), (x + 1.0, y + 0.8, z + b.rng.uniform(0.35, 0.7)), tint=b.tint(0.2, 0.06))
+    with b.at(3.6, -3.2, 0.06):
+        b.mound("rubble", 1.3, 1.0, 0.4)
+        scatter_bricks(b, 25, 1.3, 1.0, 0.4)
+    b.meta = dict(kind="building", enterable=True, floors=3,
+                  doors=[door(-4.0, -4.5, 3.6, 2.7, 0, -1), door(0.0, -4.5, 3.6, 2.7, 0, -1)],
+                  note="unfinished three-storey concrete frame: open floors, half-built brick infill, stairs up to the roof slab, no railings")
+
+
+def cabin(b):
+    W, D, t, FZ, HW, sl = 5.4, 4.2, 0.12, 0.36, 2.4, 0.62
+    x0, x1, y0, y1 = -W / 2, W / 2, -D / 2, D / 2
+    th = math.atan(sl)
+    c, s = math.cos(th), math.sin(th)
+    HR = FZ + HW + sl * D / 2
+    for px in (x0 + 0.2, 0.0, x1 - 0.2):
+        for py in (y0 - 1.5, y0 + 0.2, 0.0, y1 - 0.2):
+            b.box("stained", (px - 0.18, py - 0.18, -1.0), (px + 0.18, py + 0.18, 0.2))
+    b.box("planks", (x0, y0, 0.2), (x1, y1, FZ), grain=0)
+    b.box("planks", (x0, y0 - 1.7, 0.2), (x1, y0, FZ - 0.02), grain=0)
+    b.box("planks", (-0.7, y0 - 2.0, -0.2), (0.7, y0 - 1.7, 0.17), grain=0)
+    F = faces(x0, y0, x1, y1, z=FZ, t=t)
+    ops = {"front": [(2.25, 3.15, 0.0, 2.0), (0.6, 1.5, 0.9, 1.9), (3.9, 4.8, 0.9, 1.9)],
+           "right": [(1.5, 2.4, 0.9, 1.9)], "back": [(2.2, 3.2, 0.9, 1.9)], "left": []}
+    n_ = 0
+    for side, (M, L) in F.items():
+        gable = side in ("left", "right")
+        with b.at(M=M):
+            top = (lambda x, L=L: HW + sl * (t + L / 2 - abs(x - L / 2))) if gable else HW
+            b.wall(L, top, t, "boards", "planks", "planks", ops[side], base=-0.16, breaks=(L / 2,) if gable else ())
+            for a, e, za, zb in ops[side]:
+                if za < 0.5:
+                    continue
+                n_ += 1
+                with b.at(a, t * 0.5, za):
+                    b.window(e - a, zb - za, nx=2, nz=2, mat="timber", bar=0.05, broken=0.6, gone=0.3)
+                if n_ % 2 == 1:
+                    for q in range(3):
+                        zq = za + 0.16 + q * 0.34
+                        b.beam("planks", (a - 0.13, -0.012, zq + b.rng.uniform(-0.09, 0.09)), (e + 0.13, -0.012, zq + b.rng.uniform(-0.09, 0.09)), 0.022, 0.13)
+    with b.at(x0 + 2.27, y0 + t * 0.6, FZ + 0.01, rz=math.radians(62)):
+        b.plank_door(0.86, 1.97)
+    for x in np.linspace(x0 + 0.05, x1 - 0.05, 7):
+        for sg in (-1, 1):
+            b.beam("planks", (x, sg * (D / 2 + 0.3), FZ + HW - 0.3 * sl + 0.07), (x, 0, HR + 0.07), 0.05, 0.12)
+    S = (D / 2) / c
+    for sg in (-1, 1):
+        for dd in (0.12, S * 0.36, S * 0.68, S - 0.12):
+            py, pz = sg * (D / 2 - dd * c) + sg * s * 0.085, FZ + HW + dd * s + 0.07 + c * 0.085
+            b.beam("planks", (x0 - 0.3, py, pz), (x1 + 0.3, py, pz), 0.05, 0.05)
+    SL = S + 0.38
+    lift = 0.125
+    ez = FZ + HW - 0.35 * s + 0.07 + c * lift
+    with b.at(M=frame((x0 - 0.3, y0 - 0.35 * c - s * lift, ez), (1, 0, 0), (0, c, s))):
+        b.clad(TIN, 0, W + 0.6, SL, z0=0.0, missing=0.06)
+    with b.at(M=frame((x1 + 0.3, y1 + 0.35 * c + s * lift, ez), (-1, 0, 0), (0, -c, s))):
+        b.clad(TIN, 0, W + 0.6, SL, z0=0.0, missing=0.08)
+    zr = HR + 0.07 + lift / c + 0.03
+    tt = b.tint(0.1)
+    for sg in (-1, 1):
+        pts = [(x0 - 0.3, 0, zr), (x0 - 0.3, sg * 0.3 * c, zr - 0.3 * s), (x1 + 0.3, sg * 0.3 * c, zr - 0.3 * s), (x1 + 0.3, 0, zr)]
+        uv = np.array([(0, 0), (0.3, 0), (0.3, W + 0.6), (0, W + 0.6)]) / SCALE["tin"]
+        if sg == 1:
+            pts, uv = pts[::-1], uv[::-1]
+        b.quad("tin", pts, uv, tt)
+
+    def zp(y):
+        return 2.47 + 0.17 * (y - (y0 - 1.6))
+
+    for px in (x0 + 0.1, 0.9, x1 - 0.1):
+        b.beam("planks", (px, y0 - 1.6, FZ - 0.02), (px, y0 - 1.6, zp(y0 - 1.6) - 0.1), 0.1, 0.1)
+    b.beam("planks", (x0, y0 - 1.6, zp(y0 - 1.6) - 0.05), (x1, y0 - 1.6, zp(y0 - 1.6) - 0.05), 0.1, 0.1)
+    for x in np.linspace(x0 + 0.1, x1 - 0.1, 5):
+        b.beam("planks", (x, y0 - 1.85, zp(y0 - 1.85) + 0.035), (x, y0 + 0.02, zp(y0 + 0.02) + 0.035), 0.045, 0.07)
+    with b.at(M=frame((x0 - 0.2, y0 - 1.95, zp(y0 - 1.95) + 0.09), (1, 0, 0), (0, 1, 0.17))):
+        b.clad(TIN, 0, W + 0.4, 1.93 * math.hypot(1, 0.17), z0=0.0, missing=0.14)
+    b.box("brick", (x0 - 0.55, -0.45, -1.0), (x0, 0.45, 3.0))
+    b.box("brick", (x0 - 0.42, -0.3, 3.0), (x0 - 0.02, 0.3, HR + 0.9))
+    b.box("stained", (x0 - 0.48, -0.36, HR + 0.9), (x0 + 0.04, 0.36, HR + 0.97))
+    b.meta = dict(kind="house", enterable=True, floor=FZ, doors=[door(0.0, y0, 0.9, 2.0, 0, -1)],
+                  note="one-room timber cabin on piers, a porch at the front, windows boarded or broken, a brick chimney; its floor stands 0.36 m up")
+
+
+KIT = [
+    ("tin_shed", tin_shed, 3),
+    ("plank_barn", plank_barn, 5),
+    ("garage", garage, 7),
+    ("brick_ruin", brick_ruin, 11),
+    ("cabin", cabin, 73),
+    ("concrete_shell", concrete_shell, 79),
+    ("pillbox", pillbox, 13),
+    ("hangar", hangar, 37),
+    ("container_open", lambda b: container(b, "redtin", True), 23),
+    ("container_closed", lambda b: container(b, "green", False), 29),
+    ("fuel_tank", fuel_tank, 31),
+    ("water_tower", water_tower, 17),
+    ("watch_tower", watch_tower, 19),
+    ("radio_mast", radio_mast, 41),
+    ("fence_tin", fence_tin, 43),
+    ("fence_tin_gap", lambda b: fence_tin(b, True), 47),
+    ("fence_planks", fence_planks, 53),
+    ("fence_post", fence_post, 59),
+    ("wall_panel", wall_panel, 61),
+    ("wall_panel_broken", lambda b: wall_panel(b, True), 67),
+    ("wall_post", wall_post, 71),
+]
+
+
+# ------------------------------------------------------------------ writing
+def write_gltf(b, index):
+    """Writes OUT/<name>.gltf + .bin, Y up, and returns its entry for the manifest."""
+    blob = bytearray()
+    views, accs, images, textures, materials, prims = [], [], [], [], [], []
+
+    def acc(arr, kind, comp, target, minmax=False):
+        while len(blob) % 4:
+            blob.append(0)
+        views.append({"buffer": 0, "byteOffset": len(blob), "byteLength": arr.nbytes, "target": target})
+        blob.extend(arr.tobytes())
+        a = {"bufferView": len(views) - 1, "componentType": comp, "count": len(arr), "type": kind}
+        if minmax:
+            a["min"], a["max"] = arr.min(0).tolist(), arr.max(0).tolist()
+        accs.append(a)
+        return len(accs) - 1
+
+    def tex(fname):
+        images.append({"uri": "textures/" + fname})
+        textures.append({"sampler": 0, "source": len(images) - 1})
+        return len(textures) - 1
+
+    lo, hi, tris = np.full(3, 1e9), np.full(3, -1e9), 0
+    for mat, part in b.parts.items():
+        P = np.concatenate(part["P"])
+        N = np.concatenate(part["N"])
+        P = np.stack([P[:, 0], P[:, 2], -P[:, 1]], 1).astype(np.float32)
+        N = np.stack([N[:, 0], N[:, 2], -N[:, 1]], 1)
+        N = (N / np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-12)).astype(np.float32)
+        UV = np.concatenate(part["UV"]).astype(np.float32)
+        C = np.concatenate([np.clip(np.concatenate(part["C"]), 0, 1), np.ones((len(P), 1))], 1).astype(np.float32)
+        I = np.concatenate(part["I"]).astype(np.uint32).ravel()
+        lo, hi, tris = np.minimum(lo, P.min(0)), np.maximum(hi, P.max(0)), tris + len(I) // 3
+        m = MATS[mat]
+        if "tex" in m:
+            e = index[m["tex"]]
+            arm = tex(e["arm"])
+            mj = {"name": mat, "doubleSided": True,
+                  "pbrMetallicRoughness": {"baseColorTexture": {"index": tex(e["color"])},
+                                           "metallicRoughnessTexture": {"index": arm},
+                                           "metallicFactor": 1.0 if e["metal"] else 0.0, "roughnessFactor": 1.0},
+                  "normalTexture": {"index": tex(e["normal"])}, "occlusionTexture": {"index": arm}}
+        else:
+            mj = {"name": mat, "doubleSided": True,
+                  "pbrMetallicRoughness": {"baseColorFactor": list(m["color"]) + [1.0], "metallicFactor": 0.0, "roughnessFactor": m["rough"]},
+                  "extensions": {"KHR_materials_transmission": {"transmissionFactor": m["transmission"]}}}
+        materials.append(mj)
+        prims.append({"attributes": {"POSITION": acc(P, "VEC3", 5126, 34962, True), "NORMAL": acc(N, "VEC3", 5126, 34962),
+                                     "TEXCOORD_0": acc(UV, "VEC2", 5126, 34962), "COLOR_0": acc(C, "VEC4", 5126, 34962)},
+                      "indices": acc(I, "SCALAR", 5125, 34963), "material": len(materials) - 1})
+    meta = dict(b.meta)
+    for d in meta.get("doors", []):
+        x, y, _ = d["at"]
+        d["at"] = [round(x, 3), 0.0, round(-y, 3)]
+        d["facing"] = [d["facing"][0], 0, -d["facing"][1]]
+    entry = {"name": b.name, "file": b.name + ".gltf", **meta,
+             "size": [round(float(v), 2) for v in (hi[0] - lo[0], max(hi[1], 0.0), hi[2] - lo[2])],
+             "min": [round(float(v), 2) for v in lo], "max": [round(float(v), 2) for v in hi],
+             "triangles": int(tris), "materials": list(b.parts.keys())}
+    doc = {"asset": {"version": "2.0", "generator": "derelict_kit.py", "copyright": "shapes: this project; textures: Poly Haven, CC0"},
+           "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"name": b.name, "mesh": 0, "extras": meta}],
+           "meshes": [{"name": b.name, "primitives": prims}], "materials": materials,
+           "samplers": [{"magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497}],
+           "buffers": [{"uri": b.name + ".bin", "byteLength": len(blob)}], "bufferViews": views, "accessors": accs}
+    if textures:
+        doc["textures"], doc["images"] = textures, images
+    if any("extensions" in m for m in materials):
+        doc["extensionsUsed"] = ["KHR_materials_transmission"]
+    with open(os.path.join(OUT, b.name + ".bin"), "wb") as f:
+        f.write(blob)
+    with open(os.path.join(OUT, b.name + ".gltf"), "w") as f:
+        json.dump(doc, f, separators=(",", ":"))
+    return entry
+
+
+def build():
+    os.makedirs(OUT, exist_ok=True)
+    with open(os.path.join(TEXDIR, "index.json")) as f:
+        tex = json.load(f)
+    path = os.path.join(OUT, "structures.json")
+    old = {}
+    if ONLY and os.path.exists(path):
+        with open(path) as f:
+            old = {s["name"]: s for s in json.load(f)["structures"]}
+    want = set(ONLY.split(",")) if ONLY else None
+    entries = []
+    for name, fn, seed in KIT:
+        if want and name not in want:
+            if name in old:
+                entries.append(old[name])
+            continue
+        b = Builder(name, seed)
+        fn(b)
+        e = write_gltf(b, tex["sets"])
+        entries.append(e)
+        log("%-18s %7d triangles  %5.1f x %4.1f x %5.1f m  %s" % (name, e["triangles"], e["size"][0], e["size"][1], e["size"][2], ",".join(e["materials"])))
+    with open(path, "w") as f:
+        json.dump({"version": 1,
+                   "about": "metres, Y up, the front of each at +Z, the ground at y = 0 and the origin at the middle of the footprint; "
+                            "each goes on to 0.7-1 m under the ground so a slope shows no gap",
+                   "textures": {"source": tex["source"], "resolution": tex["resolution"], "folder": "textures",
+                                "sets": {m["tex"]: {"metres": m["size"], **tex["sets"][m["tex"]]} for m in MATS.values() if "tex" in m}},
+                   "found": {"source": "https://polyhaven.com (CC0) models", "models": FOUND},
+                   "structures": entries}, f, indent=1)
+    log("wrote", len(entries), "structures to", OUT)
+
+
+# ------------------------------------------------------------------ a look at them (Blender)
+def preview():
+    import bpy
+    from mathutils import Vector
+
+    with open(os.path.join(OUT, "structures.json")) as f:
+        man = json.load(f)
+    pdir = os.path.join(OUT, "preview")
+    os.makedirs(pdir, exist_ok=True)
+    scene = bpy.context.scene
+    for ob in list(bpy.data.objects):
+        bpy.data.objects.remove(ob, do_unlink=True)
+    scene.render.engine = "CYCLES"
+    prefs = bpy.context.preferences.addons["cycles"].preferences
+    prefs.compute_device_type = "OPTIX"
+    prefs.get_devices()
+    for d in prefs.devices:
+        d.use = d.type == "OPTIX"
+    scene.cycles.device = "GPU"
+    scene.cycles.samples = int(opt("--samples", 48))
+    scene.cycles.use_denoising = True
+    try:
+        scene.cycles.denoiser = "OPTIX"
+    except TypeError:
+        pass
+    res = int(opt("--res", 800))
+    scene.render.resolution_x, scene.render.resolution_y = res, res * 9 // 16
+    scene.render.image_settings.file_format = "PNG"
+    scene.view_settings.exposure = float(opt("--exposure", -1.4))
+    w = bpy.data.worlds.new("sky")
+    scene.world = w
+    w.use_nodes = True
+    bg = w.node_tree.nodes.get("Background")
+    sky = w.node_tree.nodes.new("ShaderNodeTexSky")
+    for t in ("NISHITA", "MULTIPLE_SCATTERING", "SINGLE_SCATTERING", "HOSEK_WILKIE"):
+        try:
+            sky.sky_type = t
+            break
+        except TypeError:
+            continue
+    for k, v in (("sun_elevation", math.radians(34)), ("sun_rotation", math.radians(215))):
+        try:
+            setattr(sky, k, v)
+        except AttributeError:
+            pass
+    w.node_tree.links.new(sky.outputs["Color"], bg.inputs["Color"])
+    bg.inputs["Strength"].default_value = 0.25
+
+    def plain(name, rgb, rough):
+        m = bpy.data.materials.new(name)
+        m.use_nodes = True
+        p = m.node_tree.nodes.get("Principled BSDF")
+        p.inputs["Base Color"].default_value = (*rgb, 1.0)
+        p.inputs["Roughness"].default_value = rough
+        return m
+
+    def mesh_object(name, verts, fcs, mat):
+        me = bpy.data.meshes.new(name)
+        me.from_pydata(verts, [], fcs)
+        me.materials.append(mat)
+        ob = bpy.data.objects.new(name, me)
+        scene.collection.objects.link(ob)
+        return ob
+
+    mesh_object("ground", [(-300, -300, 0), (300, -300, 0), (300, 300, 0), (-300, 300, 0)], [(0, 1, 2, 3)], plain("ground", (0.21, 0.19, 0.13), 0.9))
+    q = 0.22
+    man_ob = mesh_object("man", [(-q, -q * 0.6, 0), (q, -q * 0.6, 0), (q, q * 0.6, 0), (-q, q * 0.6, 0),
+                                 (-q, -q * 0.6, 1.75), (q, -q * 0.6, 1.75), (q, q * 0.6, 1.75), (-q, q * 0.6, 1.75)],
+                         [(0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)], plain("man", (0.8, 0.35, 0.1), 0.6))
+    cd = bpy.data.cameras.new("cam")
+    cd.clip_start = 0.05
+    cd.clip_end = 2000
+    cam = bpy.data.objects.new("cam", cd)
+    scene.collection.objects.link(cam)
+    scene.camera = cam
+    want = set(ONLY.split(",")) if ONLY else None
+    rows = []
+    for s in man["structures"]:
+        if want and s["name"] not in want:
+            continue
+        before = set(bpy.data.objects)
+        bpy.ops.import_scene.gltf(filepath=os.path.join(OUT, s["file"]))
+        new = [o for o in bpy.data.objects if o not in before]
+        lo, hi = s["min"], s["max"]
+        cx, cy = 0.5 * (lo[0] + hi[0]), -0.5 * (lo[2] + hi[2])
+        wx, wy, h = hi[0] - lo[0], hi[2] - lo[2], hi[1]
+        r = 0.5 * math.sqrt(wx * wx + wy * wy + h * h)
+        man_ob.location = (cx + wx / 2 + 0.7, cy - wy / 2 - 0.7, 0)
+        views = [("a", (0.8, -1.0, 0.32), 38, None), ("b", (-0.9, 0.75, 0.55), 38, None)]
+        if opt("--cam"):
+            q = [float(v) for v in opt("--cam").split(",")]
+            views = [("x", None, q[6], (q[0:3], q[3:6]))]
+        elif s.get("enterable"):
+            views.append(("c", None, 78, ((cx - 0.22 * wx, cy - 0.3 * wy, 1.6), (cx + 0.3 * wx, cy + 0.45 * wy, 1.7))))
+        files = []
+        for tag, d, fov, inside in views:
+            cd.lens_unit = "FOV"
+            cd.angle = math.radians(fov)
+            if inside:
+                loc, tgt = Vector(inside[0]), Vector(inside[1])
+            else:
+                tgt = Vector((cx, cy, h * 0.45))
+                loc = tgt + Vector(d).normalized() * (r / math.tan(math.atan(math.tan(math.radians(fov) / 2) * 9 / 16)) * 0.7)
+                loc.z = max(loc.z, 1.2)
+            cam.location = loc
+            cam.rotation_euler = (tgt - loc).to_track_quat("-Z", "Y").to_euler()
+            fpath = os.path.join(pdir, "%s_%s.png" % (s["name"], tag))
+            scene.render.filepath = fpath
+            bpy.ops.render.render(write_still=True)
+            files.append(fpath)
+        rows.append(files)
+        log("rendered", s["name"])
+        for o in new:
+            me = o.data
+            bpy.data.objects.remove(o, do_unlink=True)
+            if me is not None and me.users == 0:
+                bpy.data.meshes.remove(me)
+    per = 4
+    for n in range(0, len(rows), per):
+        chunk = rows[n:n + per]
+        ims = []
+        for files in chunk:
+            row = []
+            for fpath in files:
+                im = bpy.data.images.load(fpath)
+                row.append(np.array(im.pixels[:], dtype=np.float32).reshape(im.size[1], im.size[0], 4))
+                bpy.data.images.remove(im)
+            ims.append(row)
+        hh, ww = ims[0][0].shape[:2]
+        out = np.ones((len(ims) * hh, 3 * ww, 4), dtype=np.float32)
+        for ri, row in enumerate(ims):
+            for ci, a in enumerate(row):
+                out[(len(ims) - 1 - ri) * hh:(len(ims) - ri) * hh, ci * ww:(ci + 1) * ww] = a
+        img = bpy.data.images.new("sheet", 3 * ww, len(ims) * hh, alpha=True)
+        img.pixels.foreach_set(out.ravel())
+        img.filepath_raw = os.path.join(pdir, "sheet_%d.png" % (n // per + 1))
+        img.file_format = "PNG"
+        img.save()
+        bpy.data.images.remove(img)
+        log("sheet", n // per + 1)
+
+
+if __name__ == "__main__":
+    if opt("--fetch"):
+        fetch()
+    if opt("--preview"):
+        preview()
+    elif not opt("--fetch") or opt("--build"):
+        build()

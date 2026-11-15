@@ -1,0 +1,954 @@
+{
+ "version": 1,
+ "about": "metres, Y up, the front of each at +Z, the ground at y = 0 and the origin at the middle of the footprint; each goes on to 0.7-1 m under the ground so a slope shows no gap",
+ "textures": {
+  "source": "https://polyhaven.com (CC0)",
+  "resolution": "2k",
+  "folder": "textures",
+  "sets": {
+   "rusty_metal_sheet": {
+    "metres": 2.0,
+    "metal": false,
+    "color": "rusty_metal_sheet_diff_2k.jpg",
+    "normal": "rusty_metal_sheet_nor_gl_2k.jpg",
+    "arm": "rusty_metal_sheet_arm_2k.jpg"
+   },
+   "rusty_metal_04": {
+    "metres": 2.0,
+    "metal": true,
+    "color": "rusty_metal_04_diff_2k.jpg",
+    "normal": "rusty_metal_04_nor_gl_2k.jpg",
+    "arm": "rusty_metal_04_arm_2k.jpg"
+   },
+   "rusty_painted_metal": {
+    "metres": 2.2,
+    "metal": false,
+    "color": "rusty_painted_metal_diff_2k.jpg",
+    "normal": "rusty_painted_metal_nor_gl_2k.jpg",
+    "arm": "rusty_painted_metal_arm_2k.jpg"
+   },
+   "green_metal_rust": {
+    "metres": 1.0,
+    "metal": false,
+    "color": "green_metal_rust_diff_2k.jpg",
+    "normal": "green_metal_rust_nor_gl_2k.jpg",
+    "arm": "green_metal_rust_arm_2k.jpg"
+   },
+   "weathered_planks": {
+    "metres": 2.0,
+    "metal": false,
+    "color": "weathered_planks_diff_2k.jpg",
+    "normal": "weathered_planks_nor_gl_2k.jpg",
+    "arm": "weathered_planks_arm_2k.jpg"
+   },
+   "worn_planks": {
+    "metres": 1.4,
+    "metal": false,
+    "color": "worn_planks_diff_2k.jpg",
+    "normal": "worn_planks_nor_gl_2k.jpg",
+    "arm": "worn_planks_arm_2k.jpg"
+   },
+   "weathered_peeling_timber": {
+    "metres": 1.1,
+    "metal": false,
+    "color": "weathered_peeling_timber_diff_2k.jpg",
+    "normal": "weathered_peeling_timber_nor_gl_2k.jpg",
+    "arm": "weathered_peeling_timber_arm_2k.jpg"
+   },
+   "concrete_wall_008": {
+    "metres": 2.71,
+    "metal": false,
+    "color": "concrete_wall_008_diff_2k.jpg",
+    "normal": "concrete_wall_008_nor_gl_2k.jpg",
+    "arm": "concrete_wall_008_arm_2k.jpg"
+   },
+   "dirty_concrete": {
+    "metres": 3.0,
+    "metal": false,
+    "color": "dirty_concrete_diff_2k.jpg",
+    "normal": "dirty_concrete_nor_gl_2k.jpg",
+    "arm": "dirty_concrete_arm_2k.jpg"
+   },
+   "concrete_floor_damaged_01": {
+    "metres": 5.0,
+    "metal": false,
+    "color": "concrete_floor_damaged_01_diff_2k.jpg",
+    "normal": "concrete_floor_damaged_01_nor_gl_2k.jpg",
+    "arm": "concrete_floor_damaged_01_arm_2k.jpg"
+   },
+   "broken_brick_wall": {
+    "metres": 1.8,
+    "metal": false,
+    "color": "broken_brick_wall_diff_2k.jpg",
+    "normal": "broken_brick_wall_nor_gl_2k.jpg",
+    "arm": "broken_brick_wall_arm_2k.jpg"
+   },
+   "damaged_plaster": {
+    "metres": 1.85,
+    "metal": false,
+    "color": "damaged_plaster_diff_2k.jpg",
+    "normal": "damaged_plaster_nor_gl_2k.jpg",
+    "arm": "damaged_plaster_arm_2k.jpg"
+   },
+   "painted_worn_brick": {
+    "metres": 1.8,
+    "metal": false,
+    "color": "painted_worn_brick_diff_2k.jpg",
+    "normal": "painted_worn_brick_nor_gl_2k.jpg",
+    "arm": "painted_worn_brick_arm_2k.jpg"
+   },
+   "plaster_grey_04": {
+    "metres": 1.5,
+    "metal": false,
+    "color": "plaster_grey_04_diff_2k.jpg",
+    "normal": "plaster_grey_04_nor_gl_2k.jpg",
+    "arm": "plaster_grey_04_arm_2k.jpg"
+   },
+   "rusted_shutter": {
+    "metres": 1.8,
+    "metal": false,
+    "color": "rusted_shutter_diff_2k.jpg",
+    "normal": "rusted_shutter_nor_gl_2k.jpg",
+    "arm": "rusted_shutter_arm_2k.jpg"
+   },
+   "concrete_debris": {
+    "metres": 2.0,
+    "metal": false,
+    "color": "concrete_debris_diff_2k.jpg",
+    "normal": "concrete_debris_nor_gl_2k.jpg",
+    "arm": "concrete_debris_arm_2k.jpg"
+   }
+  }
+ },
+ "found": {
+  "source": "https://polyhaven.com (CC0) models",
+  "models": {
+   "modular_chainlink_fence": "chain-link fence pieces",
+   "modular_electricity_poles": "power poles, transformers and lines",
+   "concrete_road_barrier": "jersey barrier",
+   "concrete_road_barrier_02": "jersey barrier, chipped",
+   "covered_car": "a car under a tarpaulin",
+   "old_tyre": "tyre",
+   "rusted_wheel_rim_01": "wheel rim",
+   "rusted_wheel_rim_02": "wheel rim",
+   "Barrel_01": "oil drum",
+   "barrel_03": "oil drum",
+   "barrel_stove": "drum made into a stove",
+   "metal_trash_can": "dustbin",
+   "propane_tank": "gas bottle",
+   "street_lamp_01": "street lamp",
+   "street_lamp_02": "street lamp",
+   "utility_box_01": "junction box",
+   "utility_box_02": "junction box",
+   "modular_industrial_pipes_01": "pipe runs",
+   "modular_factory_facade": "factory front in pieces (large)",
+   "modular_wooden_pier": "wooden pier in pieces"
+  }
+ },
+ "structures": [
+  {
+   "name": "tin_shed",
+   "file": "tin_shed.gltf",
+   "kind": "shed",
+   "enterable": true,
+   "doors": [
+    {
+     "at": [
+      0.1,
+      0.0,
+      2.2
+     ],
+     "width": 0.9,
+     "height": 2.0,
+     "facing": [
+      0,
+      0,
+      1
+     ]
+    }
+   ],
+   "note": "lean-to of corrugated sheet on a timber frame, earth floor",
+   "size": [
+    5.51,
+    2.73,
+    5.6
+   ],
+   "min": [
+    -1.88,
+    -0.8,
+    -2.54
+   ],
+   "max": [
+    3.63,
+    2.73,
+    3.06
+   ],
+   "triangles": 5378,
+   "materials": [
+    "planks",
+    "tin",
+    "rust",
+    "timber"
+   ]
+  },
+  {
+   "name": "plank_barn",
+   "file": "plank_barn.gltf",
+   "kind": "barn",
+   "enterable": true,
+   "doors": [
+    {
+     "at": [
+      0,
+      0.0,
+      5.0
+     ],
+     "width": 3.2,
+     "height": 3.1,
+     "facing": [
+      0,
+      0,
+      1
+     ]
+    }
+   ],
+   "note": "timber barn, boards missing, tin roof with holes, earth floor",
+   "size": [
+    8.02,
+    5.94,
+    11.82
+   ],
+   "min": [
+    -4.01,
+    -0.9,
+    -5.32
+   ],
+   "max": [
+    4.01,
+    5.94,
+    6.5
+   ],
+   "triangles": 9468,
+   "materials": [
+    "planks",
+    "boards",
+    "tin",
+    "rust"
+   ]
+  },
+  {
+   "name": "garage",
+   "file": "garage.gltf",
+   "kind": "garage",
+   "enterable": true,
+   "doors": [
+    {
+     "at": [
+      -1.2,
+      0.0,
+      4.5
+     ],
+     "width": 3.2,
+     "height": 1.25,
+     "facing": [
+      0,
+      0,
+      1
+     ]
+    },
+    {
+     "at": [
+      2.175,
+      0.0,
+      4.5
+     ],
+     "width": 0.95,
+     "height": 2.05,
+     "facing": [
+      0,
+      0,
+      1
+     ]
+    }
+   ],
+   "note": "plastered brick workshop, flat concrete roof, roller door jammed half open",
+   "size": [
+    7.6,
+    3.42,
+    11.5
+   ],
+   "min": [
+    -3.8,
+    -1.0,
+    -4.8
+   ],
+   "max": [
+    3.8,
+    3.42,
+    6.7
+   ],
+   "triangles": 1134,
+   "materials": [
+    "render",
+    "grey",
+    "brick",
+    "rust",
+    "glass",
+    "stained",
+    "floor",
+    "shutter",
+    "green",
+    "planks"
+   ]
+  },
+  {
+   "name": "brick_ruin",
+   "file": "brick_ruin.gltf",
+   "kind": "ruin",
+   "enterable": true,
+   "doors": [
+    {
+     "at": [
+      0.0,
+      0.0,
+      3.3
+     ],
+     "width": 1.0,
+     "height": 2.1,
+     "facing": [
+      0,
+      0,
+      1
+     ]
+    }
+   ],
+   "note": "burnt-out brick house: no roof, broken walls, a chimney left standing",
+   "size": [
+    11.38,
+    5.98,
+    7.93
+   ],
+   "min": [
+    -5.82,
+    -1.0,
+    -4.44
+   ],
+   "max": [
+    5.56,
+    5.98,
+    3.48
+   ],
+   "triangles": 5302,
+   "materials": [
+    "brick",
+    "plaster",
+    "timber",
+    "glass",
+    "rubble",
+    "stained",
+    "floor",
+    "planks"
+   ]
+  },
+  {
+   "name": "cabin",
+   "file": "cabin.gltf",
+   "kind": "house",
+   "enterable": true,
+   "floor": 0.36,
+   "doors": [
+    {
+     "at": [
+      0.0,
+      0.0,
+      2.1
+     ],
+     "width": 0.9,
+     "height": 2.0,
+     "facing": [
+      0,
+      0,
+      1
+     ]
+    }
+   ],
+   "note": "one-room timber cabin on piers, a porch at the front, windows boarded or broken, a brick chimney; its floor stands 0.36 m up",
+   "size": [
+    6.25,
+    5.03,
+    6.59
+   ],
+   "min": [
+    -3.25,
+    -1.0,
+    -2.49
+   ],
+   "max": [
+    3.0,
+    5.03,
+    4.1
+   ],
+   "triangles": 3850,
+   "materials": [
+    "stained",
+    "planks",
+    "boards",
+    "timber",
+    "glass",
+    "tin",
+    "rust",
+    "brick"
+   ]
+  },
+  {
+   "name": "concrete_shell",
+   "file": "concrete_shell.gltf",
+   "kind": "building",
+   "enterable": true,
+   "floors": 3,
+   "doors": [
+    {
+     "at": [
+      -4.0,
+      0.0,
+      4.5
+     ],
+     "width": 3.6,
+     "height": 2.7,
+     "facing": [
+      0,
+      0,
+      1
+     ]
+    },
+    {
+     "at": [
+      0.0,
+      0.0,
+      4.5
+     ],
+     "width": 3.6,
+     "height": 2.7,
+     "facing": [
+      0,
+      0,
+      1
+     ]
+    }
+   ],
+   "note": "unfinished three-storey concrete frame: open floors, half-built brick infill, stairs up to the roof slab, no railings",
+   "size": [
+    12.6,
+    9.1,
+    9.6
+   ],
+   "min": [
+    -6.3,
+    -1.0,
+    -4.8
+   ],
+   "max": [
+    6.3,
+    9.1,
+    4.8
+   ],
+   "triangles": 2826,
+   "materials": [
+    "floor",
+    "stained",
+    "concrete",
+    "rust",
+    "brick",
+    "rubble"
+   ]
+  },
+  {
+   "name": "pillbox",
+   "file": "pillbox.gltf",
+   "kind": "bunker",
+   "enterable": true,
+   "doors": [
+    {
+     "at": [
+      0,
+      0.0,
+      -2.858
+     ],
+     "width": 0.9,
+     "height": 1.85,
+     "facing": [
+      0,
+      0,
+      -1
+     ]
+    }
+   ],
+   "note": "six-sided concrete pillbox, a firing slit in five walls, the door in the sixth (the back)",
+   "size": [
+    6.9,
+    3.46,
+    6.61
+   ],
+   "min": [
+    -3.45,
+    -1.0,
+    -3.62
+   ],
+   "max": [
+    3.45,
+    3.46,
+    2.99
+   ],
+   "triangles": 454,
+   "materials": [
+    "concrete",
+    "stained",
+    "floor",
+    "rust"
+   ]
+  },
+  {
+   "name": "hangar",
+   "file": "hangar.gltf",
+   "kind": "hangar",
+   "enterable": true,
+   "doors": [
+    {
+     "at": [
+      1.3,
+      0.0,
+      10.5
+     ],
+     "width": 7.800000000000001,
+     "height": 5.6,
+     "facing": [
+      0,
+      0,
+      1
+     ]
+    },
+    {
+     "at": [
+      0,
+      0.0,
+      -10.5
+     ],
+     "width": 1.0,
+     "height": 2.1,
+     "facing": [
+      0,
+      0,
+      -1
+     ]
+    }
+   ],
+   "note": "arched hangar of corrugated sheet on steel ribs, sheets gone near the crown, one sliding door left",
+   "size": [
+    16.2,
+    7.65,
+    27.5
+   ],
+   "min": [
+    -8.1,
+    -1.0,
+    -11.0
+   ],
+   "max": [
+    8.1,
+    7.65,
+    16.5
+   ],
+   "triangles": 71162,
+   "materials": [
+    "floor",
+    "rust",
+    "tin",
+    "redtin"
+   ]
+  },
+  {
+   "name": "container_open",
+   "file": "container_open.gltf",
+   "kind": "container",
+   "enterable": true,
+   "stacks": true,
+   "doors": [
+    {
+     "at": [
+      0,
+      0.0,
+      3.029
+     ],
+     "width": 2.1380000000000003,
+     "height": 2.291,
+     "facing": [
+      0,
+      0,
+      1
+     ]
+    }
+   ],
+   "note": "20 ft shipping container, one door swung open",
+   "size": [
+    2.65,
+    2.59,
+    7.07
+   ],
+   "min": [
+    -1.43,
+    -0.0,
+    -3.03
+   ],
+   "max": [
+    1.22,
+    2.59,
+    4.03
+   ],
+   "triangles": 1990,
+   "materials": [
+    "redtin",
+    "planks",
+    "rust"
+   ]
+  },
+  {
+   "name": "container_closed",
+   "file": "container_closed.gltf",
+   "kind": "container",
+   "enterable": false,
+   "stacks": true,
+   "doors": [],
+   "note": "20 ft shipping container, shut",
+   "size": [
+    2.45,
+    2.59,
+    6.13
+   ],
+   "min": [
+    -1.22,
+    -0.0,
+    -3.03
+   ],
+   "max": [
+    1.22,
+    2.59,
+    3.09
+   ],
+   "triangles": 1990,
+   "materials": [
+    "green",
+    "planks",
+    "rust"
+   ]
+  },
+  {
+   "name": "fuel_tank",
+   "file": "fuel_tank.gltf",
+   "kind": "tank",
+   "enterable": false,
+   "note": "fuel tank on concrete saddles inside a low spill wall, breached at the front",
+   "size": [
+    9.5,
+    3.94,
+    6.16
+   ],
+   "min": [
+    -4.7,
+    -1.0,
+    -2.7
+   ],
+   "max": [
+    4.8,
+    3.94,
+    3.46
+   ],
+   "triangles": 2212,
+   "materials": [
+    "tin",
+    "rust",
+    "stained",
+    "redtin",
+    "floor",
+    "rubble"
+   ]
+  },
+  {
+   "name": "water_tower",
+   "file": "water_tower.gltf",
+   "kind": "tower",
+   "enterable": false,
+   "note": "steel water tower, a landmark; its ladder is not climbed",
+   "size": [
+    6.0,
+    15.82,
+    6.08
+   ],
+   "min": [
+    -3.0,
+    -1.0,
+    -3.0
+   ],
+   "max": [
+    3.0,
+    15.82,
+    3.08
+   ],
+   "triangles": 3640,
+   "materials": [
+    "rust",
+    "stained",
+    "redtin",
+    "tin"
+   ]
+  },
+  {
+   "name": "watch_tower",
+   "file": "watch_tower.gltf",
+   "kind": "tower",
+   "enterable": false,
+   "note": "timber guard tower with a boarded lookout under a tin roof",
+   "size": [
+    3.84,
+    7.51,
+    4.72
+   ],
+   "min": [
+    -1.92,
+    -0.91,
+    -1.92
+   ],
+   "max": [
+    1.92,
+    7.51,
+    2.79
+   ],
+   "triangles": 2412,
+   "materials": [
+    "planks",
+    "boards",
+    "tin",
+    "rust"
+   ]
+  },
+  {
+   "name": "radio_mast",
+   "file": "radio_mast.gltf",
+   "kind": "tower",
+   "enterable": false,
+   "note": "30 m lattice mast in faded red and bare bands, dishes and a platform near the top",
+   "size": [
+    4.3,
+    33.0,
+    4.3
+   ],
+   "min": [
+    -2.15,
+    -1.0,
+    -2.15
+   ],
+   "max": [
+    2.15,
+    33.0,
+    2.15
+   ],
+   "triangles": 4020,
+   "materials": [
+    "redtin",
+    "tin",
+    "stained",
+    "rust",
+    "green"
+   ]
+  },
+  {
+   "name": "fence_tin",
+   "file": "fence_tin.gltf",
+   "kind": "fence",
+   "module": 3.0,
+   "post": "left",
+   "note": "3 m of sheet fence along x, its post at the left end",
+   "size": [
+    3.05,
+    2.0,
+    0.12
+   ],
+   "min": [
+    -1.55,
+    -0.7,
+    -0.1
+   ],
+   "max": [
+    1.5,
+    2.0,
+    0.02
+   ],
+   "triangles": 872,
+   "materials": [
+    "planks",
+    "rust",
+    "tin"
+   ]
+  },
+  {
+   "name": "fence_tin_gap",
+   "file": "fence_tin_gap.gltf",
+   "kind": "fence",
+   "module": 3.0,
+   "post": "left",
+   "note": "3 m of sheet fence along x, its post at the left end",
+   "size": [
+    3.05,
+    2.0,
+    0.25
+   ],
+   "min": [
+    -1.55,
+    -0.7,
+    -0.1
+   ],
+   "max": [
+    1.5,
+    2.0,
+    0.15
+   ],
+   "triangles": 884,
+   "materials": [
+    "planks",
+    "tin"
+   ]
+  },
+  {
+   "name": "fence_planks",
+   "file": "fence_planks.gltf",
+   "kind": "fence",
+   "module": 3.0,
+   "post": "left",
+   "note": "3 m of picket fence along x, its post at the left end",
+   "size": [
+    3.05,
+    1.55,
+    0.12
+   ],
+   "min": [
+    -1.55,
+    -0.7,
+    -0.1
+   ],
+   "max": [
+    1.5,
+    1.55,
+    0.02
+   ],
+   "triangles": 264,
+   "materials": [
+    "planks",
+    "boards"
+   ]
+  },
+  {
+   "name": "fence_post",
+   "file": "fence_post.gltf",
+   "kind": "fence",
+   "note": "the post that ends a run of fence_tin or fence_planks",
+   "size": [
+    0.1,
+    2.0,
+    0.1
+   ],
+   "min": [
+    -0.05,
+    -0.7,
+    -0.1
+   ],
+   "max": [
+    0.05,
+    2.0,
+    -0.0
+   ],
+   "triangles": 12,
+   "materials": [
+    "planks"
+   ]
+  },
+  {
+   "name": "wall_panel",
+   "file": "wall_panel.gltf",
+   "kind": "fence",
+   "module": 3.0,
+   "post": "left",
+   "note": "3 m of precast concrete wall along x, its post at the left end",
+   "size": [
+    3.02,
+    2.5,
+    0.22
+   ],
+   "min": [
+    -1.61,
+    -0.8,
+    -0.11
+   ],
+   "max": [
+    1.41,
+    2.5,
+    0.11
+   ],
+   "triangles": 72,
+   "materials": [
+    "concrete"
+   ]
+  },
+  {
+   "name": "wall_panel_broken",
+   "file": "wall_panel_broken.gltf",
+   "kind": "fence",
+   "module": 3.0,
+   "post": "left",
+   "note": "3 m of precast concrete wall along x, its post at the left end",
+   "size": [
+    3.3,
+    2.5,
+    1.04
+   ],
+   "min": [
+    -1.61,
+    -0.8,
+    -0.11
+   ],
+   "max": [
+    1.69,
+    2.5,
+    0.93
+   ],
+   "triangles": 324,
+   "materials": [
+    "concrete",
+    "rubble"
+   ]
+  },
+  {
+   "name": "wall_post",
+   "file": "wall_post.gltf",
+   "kind": "fence",
+   "note": "the post that ends a run of wall_panel",
+   "size": [
+    0.22,
+    2.5,
+    0.22
+   ],
+   "min": [
+    -0.11,
+    -0.8,
+    -0.11
+   ],
+   "max": [
+    0.11,
+    2.5,
+    0.11
+   ],
+   "triangles": 24,
+   "materials": [
+    "concrete"
+   ]
+  }
+ ]
+}

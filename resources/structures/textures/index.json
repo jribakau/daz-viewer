@@ -1,0 +1,102 @@
+{
+ "source": "https://polyhaven.com (CC0)",
+ "resolution": "2k",
+ "sets": {
+  "rusty_metal_sheet": {
+   "metal": false,
+   "color": "rusty_metal_sheet_diff_2k.jpg",
+   "normal": "rusty_metal_sheet_nor_gl_2k.jpg",
+   "arm": "rusty_metal_sheet_arm_2k.jpg"
+  },
+  "rusty_metal_04": {
+   "metal": true,
+   "color": "rusty_metal_04_diff_2k.jpg",
+   "normal": "rusty_metal_04_nor_gl_2k.jpg",
+   "arm": "rusty_metal_04_arm_2k.jpg"
+  },
+  "rusty_painted_metal": {
+   "metal": false,
+   "color": "rusty_painted_metal_diff_2k.jpg",
+   "normal": "rusty_painted_metal_nor_gl_2k.jpg",
+   "arm": "rusty_painted_metal_arm_2k.jpg"
+  },
+  "green_metal_rust": {
+   "metal": false,
+   "color": "green_metal_rust_diff_2k.jpg",
+   "normal": "green_metal_rust_nor_gl_2k.jpg",
+   "arm": "green_metal_rust_arm_2k.jpg"
+  },
+  "weathered_planks": {
+   "metal": false,
+   "color": "weathered_planks_diff_2k.jpg",
+   "normal": "weathered_planks_nor_gl_2k.jpg",
+   "arm": "weathered_planks_arm_2k.jpg"
+  },
+  "worn_planks": {
+   "metal": false,
+   "color": "worn_planks_diff_2k.jpg",
+   "normal": "worn_planks_nor_gl_2k.jpg",
+   "arm": "worn_planks_arm_2k.jpg"
+  },
+  "weathered_peeling_timber": {
+   "metal": false,
+   "color": "weathered_peeling_timber_diff_2k.jpg",
+   "normal": "weathered_peeling_timber_nor_gl_2k.jpg",
+   "arm": "weathered_peeling_timber_arm_2k.jpg"
+  },
+  "concrete_wall_008": {
+   "metal": false,
+   "color": "concrete_wall_008_diff_2k.jpg",
+   "normal": "concrete_wall_008_nor_gl_2k.jpg",
+   "arm": "concrete_wall_008_arm_2k.jpg"
+  },
+  "dirty_concrete": {
+   "metal": false,
+   "color": "dirty_concrete_diff_2k.jpg",
+   "normal": "dirty_concrete_nor_gl_2k.jpg",
+   "arm": "dirty_concrete_arm_2k.jpg"
+  },
+  "concrete_floor_damaged_01": {
+   "metal": false,
+   "color": "concrete_floor_damaged_01_diff_2k.jpg",
+   "normal": "concrete_floor_damaged_01_nor_gl_2k.jpg",
+   "arm": "concrete_floor_damaged_01_arm_2k.jpg"
+  },
+  "broken_brick_wall": {
+   "metal": false,
+   "color": "broken_brick_wall_diff_2k.jpg",
+   "normal": "broken_brick_wall_nor_gl_2k.jpg",
+   "arm": "broken_brick_wall_arm_2k.jpg"
+  },
+  "damaged_plaster": {
+   "metal": false,
+   "color": "damaged_plaster_diff_2k.jpg",
+   "normal": "damaged_plaster_nor_gl_2k.jpg",
+   "arm": "damaged_plaster_arm_2k.jpg"
+  },
+  "painted_worn_brick": {
+   "metal": false,
+   "color": "painted_worn_brick_diff_2k.jpg",
+   "normal": "painted_worn_brick_nor_gl_2k.jpg",
+   "arm": "painted_worn_brick_arm_2k.jpg"
+  },
+  "plaster_grey_04": {
+   "metal": false,
+   "color": "plaster_grey_04_diff_2k.jpg",
+   "normal": "plaster_grey_04_nor_gl_2k.jpg",
+   "arm": "plaster_grey_04_arm_2k.jpg"
+  },
+  "rusted_shutter": {
+   "metal": false,
+   "color": "rusted_shutter_diff_2k.jpg",
+   "normal": "rusted_shutter_nor_gl_2k.jpg",
+   "arm": "rusted_shutter_arm_2k.jpg"
+  },
+  "concrete_debris": {
+   "metal": false,
+   "color": "concrete_debris_diff_2k.jpg",
+   "normal": "concrete_debris_nor_gl_2k.jpg",
+   "arm": "concrete_debris_arm_2k.jpg"
+  }
+ }
+}

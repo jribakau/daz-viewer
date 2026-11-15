@@ -822,6 +822,18 @@ first trial after a long still 260 ms (see the entry below).
   planet feels; the ship meets props through one ray along its flight (a wingtip can clip a wall) and
   the walker through rays (a thin part can slip between them); on a planet the walker stands on the
   sea; the engines' glow is on or off, not by the throttle; no sound, no gamepad.
+- **Derelict structures for the worlds** (made 2026-11-15, not yet planted by anything: 21 glTFs in
+  `resources/structures`, listed in `structures.json` with each one's size, doors and kind; made by
+  `scripts/blender/derelict_kit.py`, which needs only numpy, and Blender for `--preview`). A tin
+  shed, a barn, a cabin, a garage, a burnt-out brick house, an unfinished three-storey concrete
+  frame with stairs, a pillbox, an arched hangar, two containers, a fuel tank, a water tower, a
+  guard tower, a radio mast, and fence and wall pieces of 3 m. Their materials are 16 Poly Haven
+  texture sets (CC0, 2K, 127 MB) in `resources/structures/textures`, which git ignores:
+  `--fetch` downloads them. Left: the backdrop and the planet plant none of them yet (the kit
+  would fetch the textures as it does the plants, and cook them); `structures.json` also lists 20
+  Poly Haven models that suit the same places (fences, power poles, barriers, drums, tyres, a
+  covered car), none fetched; Poly Haven has no whole building; nothing has been loaded in the
+  renderer, only in Blender; no far versions; the ladders are not climbed.
 - **Bounded protocol reads for HDDs** — untested. `protocol::handle` runs on tokio's blocking pool
   (512 threads); fewer parallel reads would need a limit of our own.
 - **Verbatim paths sent to the frontend** — edge case. `dunce` keeps the `\\?\` prefix where
