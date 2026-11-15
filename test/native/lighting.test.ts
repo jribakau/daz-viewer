@@ -89,6 +89,8 @@ describe('native lighting mapping', () => {
       shoulder: 0.5,
       // Khronos's own rate to white (protocol 63)
       highlightsToWhite: 0.5,
+      // the exposure not adapting to the view (protocol 84)
+      adapt: false,
     })
     // the panel's name for the image is the renderer's to report
     expect(p.env).not.toHaveProperty('name')
@@ -330,6 +332,7 @@ describe('native lighting mapping', () => {
       star: 0,
       localShadows: 0,
       localHighlights: 0,
+      adaptExposure: false,
       toe: 0.5,
       shoulder: 0.5,
       highlightsToWhite: 0.5,
@@ -364,6 +367,25 @@ describe('native lighting mapping', () => {
     delete older.tonemap.toe
     delete older.tonemap.shoulder
     expect(fromTopic(older)!.raster).not.toHaveProperty('toe')
+  })
+
+  it('sends the exposure adapting to the view, and reads it back; not for a manual camera, nor from an older renderer', () => {
+    const on = { ...defaultRaster, adaptExposure: true }
+    const p = lightingPatch(defaultLighting, on, null)
+    expect(p.tonemap).toMatchObject({ adapt: true })
+    expect(lightingPatch(defaultLighting, defaultRaster, null).tonemap).toMatchObject({ adapt: false })
+    expect(fromTopic(topicAfter(p))!.raster).toMatchObject({ adaptExposure: true })
+    // in auto it adapts too; a manual camera is as it is set, and keeps the switch for when it is not
+    expect(lightingPatch(defaultLighting, { ...on, exposureMode: 'auto' }, null).tonemap).toMatchObject({ adapt: true })
+    const manual = { ...on, exposureMode: 'manual' as const }
+    const sent = lightingPatch(defaultLighting, manual, null)
+    expect(sent.tonemap).toMatchObject({ adapt: false })
+    expect(fromTopic(topicAfter(sent), { lighting: defaultLighting, raster: manual })!.raster).not.toHaveProperty('adaptExposure')
+    // saved with the rest
+    expect(savedLighting(defaultLighting, on).raster).toMatchObject({ adaptExposure: true })
+    const older = topicAfter(p)
+    delete older.tonemap.adapt
+    expect(fromTopic(older)!.raster).not.toHaveProperty('adaptExposure')
   })
 
   it('sends highlights to white, and reads it back; an older renderer leaves the panel its own', () => {

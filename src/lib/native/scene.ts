@@ -284,12 +284,12 @@ async function openScene(scene: SceneFile, times?: OpenTimes): Promise<string[]>
     app.lightingPreset = null
   }
   if (scene.raster) {
-    const { ground, groundWater, groundRipples, groundDepth, groundWaves, toneMap, exposure, exposureMode, shutter, iso, whiteBalance, tint, contrast, saturation, vignette, grade, bloom, star, localShadows, localHighlights, toe, shoulder, highlightsToWhite } = scene.raster
+    const { ground, groundWater, groundRipples, groundDepth, groundWaves, toneMap, exposure, exposureMode, shutter, iso, whiteBalance, tint, contrast, saturation, vignette, grade, bloom, star, localShadows, localHighlights, adaptExposure, toe, shoulder, highlightsToWhite } = scene.raster
     const { look, lookStrength } = scene.raster as { look?: unknown; lookStrength?: unknown }
     // a file from before the camera's settings looks as it did: simple exposure, neutral colour; one
     // from before water on the ground, dry; one from before looks, none
-    const before = { exposureMode: 'simple' as const, whiteBalance: 6500, tint: 0, contrast: 1, saturation: 1, vignette: 0, groundWater: 0, groundRipples: defaultRaster.groundRipples, groundDepth: defaultRaster.groundDepth, groundWaves: defaultRaster.groundWaves, grade: identityGrade, bloom: 0, star: 0, localShadows: 0, localHighlights: 0, toe: 0.5, shoulder: 0.5, highlightsToWhite: 0.5 }
-    const saved = { ground, groundWater, groundRipples, groundDepth, groundWaves, toneMap, exposure, exposureMode, shutter, iso, whiteBalance, tint, contrast, saturation, vignette, grade: grade === undefined ? undefined : readGrade(grade), bloom, star, localShadows, localHighlights, toe, shoulder, highlightsToWhite }
+    const before = { exposureMode: 'simple' as const, whiteBalance: 6500, tint: 0, contrast: 1, saturation: 1, vignette: 0, groundWater: 0, groundRipples: defaultRaster.groundRipples, groundDepth: defaultRaster.groundDepth, groundWaves: defaultRaster.groundWaves, grade: identityGrade, bloom: 0, star: 0, localShadows: 0, localHighlights: 0, adaptExposure: false, toe: 0.5, shoulder: 0.5, highlightsToWhite: 0.5 }
+    const saved = { ground, groundWater, groundRipples, groundDepth, groundWaves, toneMap, exposure, exposureMode, shutter, iso, whiteBalance, tint, contrast, saturation, vignette, grade: grade === undefined ? undefined : readGrade(grade), bloom, star, localShadows, localHighlights, adaptExposure: typeof adaptExposure === 'boolean' ? adaptExposure : undefined, toe, shoulder, highlightsToWhite }
     const raster = { ...before, ...Object.fromEntries(Object.entries(saved).filter(([, v]) => v !== undefined)) }
     // one from before looks were the sliders' has a look over them at a strength: it folds into them,
     // the picture as it was

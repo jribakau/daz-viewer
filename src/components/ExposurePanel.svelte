@@ -115,6 +115,14 @@
       <button class:on={mode === m.id} aria-pressed={mode === m.id} title={m.title} onclick={() => setMode(m.id)}>{m.label}</button>
     {/each}
   </div>
+  {#if mode !== 'manual'}
+    <Switch
+      label="Adapt to the view"
+      title="The exposure opens up when you look into the dark and closes down when you look into the light, over a second or so, as your eyes do stepping into a barn on a sunny day. A dark room still reads dark: it makes up most of the difference, not all. Metered from the middle of the frame"
+      checked={app.raster.adaptExposure}
+      onchange={(on) => app.setRaster({ adaptExposure: on })}
+    />
+  {/if}
   {#if mode === 'simple'}
     <!-- in stops, as a camera's: the multiplier the settings keep is 2 to the power of it -->
     <Slider

@@ -358,6 +358,12 @@ export interface RasterOptions {
   localShadows: number
   localHighlights: number
   /**
+   * The exposure adapts to the view (protocol 84): metered from the frame, it opens up for a dark view
+   * and closes down for a bright one, eased over a second or so as an eye takes to a dark room, on top
+   * of the exposure set here. Simple and Auto only: Manual is the camera as you set it.
+   */
+  adaptExposure: boolean
+  /**
    * The Shaped tone curve's handles (protocol 43), 0 to 1 each, read only with `toneMap` 'shaped':
    * how deep the shadows go (0 open, 1 crushed) and how early and gently the highlights roll off into
    * white (0 late, about as Khronos Neutral's; 1 early and gently). Mid grey stays where Neutral puts it.
@@ -495,6 +501,7 @@ export const defaultRaster: RasterOptions = {
   star: 0,
   localShadows: 0,
   localHighlights: 0,
+  adaptExposure: false,
   toe: 0.5,
   shoulder: 0.5,
   highlightsToWhite: 0.5,

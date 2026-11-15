@@ -77,6 +77,8 @@ export interface LightingTopic {
     shoulder?: number
     /** Protocol 63: how fast Neutral's and Shaped's compressed colours go white (absent from an older renderer's topic). */
     highlightsToWhite?: number
+    /** Protocol 84: whether the exposure adapts to the view (absent from an older renderer's topic). */
+    adapt?: boolean
   }
 }
 
@@ -247,6 +249,8 @@ export function lightingPatch(L: LightingState, R: RasterOptions, hdri: string |
       toe: R.toe,
       shoulder: R.shoulder,
       highlightsToWhite: R.highlightsToWhite,
+      // the exposure adapting to the view, on top of the one above: not a manual camera's
+      adapt: R.adaptExposure && R.exposureMode !== 'manual',
     },
   }
 }
@@ -407,6 +411,9 @@ export function fromTopic(topic: unknown, now?: { lighting: LightingState; raste
       ...(tonemap.toe !== undefined ? { toe: tonemap.toe, shoulder: tonemap.shoulder ?? 0.5 } : {}),
       // nor, before 63, highlights to white
       ...(tonemap.highlightsToWhite !== undefined ? { highlightsToWhite: tonemap.highlightsToWhite } : {}),
+      // nor, before 84, the exposure adapting to the view; and a manual camera keeps the panel's choice,
+      // which it does not send
+      ...(tonemap.adapt !== undefined && now?.raster.exposureMode !== 'manual' ? { adaptExposure: tonemap.adapt } : {}),
     },
     hdri: env.source === 'hdr' ? env.path : env.source === 'studio' ? null : undefined,
     loading: !!env.loading,
@@ -451,6 +458,7 @@ export function savedLighting(L: LightingState, R: RasterOptions): SavedLighting
       star: R.star,
       localShadows: R.localShadows,
       localHighlights: R.localHighlights,
+      adaptExposure: R.adaptExposure,
       toe: R.toe,
       shoulder: R.shoulder,
       highlightsToWhite: R.highlightsToWhite,
