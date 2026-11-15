@@ -294,6 +294,13 @@ class Packs(unittest.TestCase):
         for a in rules["along"]:
             self.assertIn(a["kind"], kinds)
             self.assertIn(a["road"], [q["name"] for q in rules["roads"]])
+        # a road's colour is its map's where the map is fetched: dark, a track's browner than asphalt
+        road, track = (next(q for q in rules["roads"] if q["name"] == n) for n in ("road", "track"))
+        for q in (road, track):
+            self.assertEqual(len(q["colour"]), 3)
+            self.assertTrue(all(0.01 < v < 0.5 for v in q["colour"]), q)
+            self.assertNotIn("like", q)
+        self.assertGreater(track["colour"][0] / track["colour"][2], road["colour"][0] / road["colour"][2])
         self.assertFalse(os.path.exists(os.path.join(self.root, "_single")))
 
 

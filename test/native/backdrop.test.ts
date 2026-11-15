@@ -4,7 +4,9 @@ import {
   backdropFromTopic,
   backdropLatitude,
   backdropPatch,
+  backdropPlaces,
   backdropStanding,
+  viewOfPlace,
   needsPlants,
   usesPlants,
   nextSeed,
@@ -27,6 +29,7 @@ const meadow: BackdropOptions = {
   radius: 35,
   sea: 0.3,
   waves: 0.8,
+  places: 1.5,
   bodies: [{ radius: 6, distance: 300, azimuth: 35, elevation: 22, color: '#b8b2a8', kind: 'rock' }],
 }
 
@@ -54,6 +57,16 @@ describe('the backdrop, a state of its own', () => {
     expect(backdropStanding(undefined)).toEqual({ state: 'off', plants: 0 })
     expect(backdropStanding({ ...meadow, state: 'loading' })).toEqual({ state: 'loading', plants: 0 })
     expect(backdropStanding({ ...meadow, state: 'ready', plants: 86000 })).toEqual({ state: 'ready', plants: 86000 })
+    // a planet's places, and a view of the nearest from the figures' side of it
+    expect(backdropPlaces(undefined)).toEqual({ settled: 0, nearest: null })
+    expect(backdropPlaces({ settled: 12, nearest: null })).toEqual({ settled: 12, nearest: null })
+    expect(backdropPlaces({ settled: 12, nearest: { at: [300, 2, 400], radius: 60 } })).toEqual({ settled: 12, nearest: { at: [300, 2, 400], radius: 60 } })
+    expect(backdropPlaces({ settled: 12, nearest: { at: [300, 'x', 400], radius: 60 } }).nearest).toBeNull()
+    const view = viewOfPlace({ at: [300, 2, 400], radius: 60 })
+    expect(view.target).toEqual([300, 6, 400])
+    expect(Math.hypot(view.position[0] - 300, view.position[2] - 400)).toBeCloseTo(56)
+    expect(Math.hypot(view.position[0], view.position[2])).toBeCloseTo(500 - 56)
+    expect(view.position[1]).toBeCloseTo(13.2)
   })
 
   it('reads a saved one over the defaults, within the ranges the renderer takes', () => {
@@ -90,6 +103,10 @@ describe('the backdrop, a state of its own', () => {
     expect(readBackdrop({ kind: 'planet', waves: 3 }).waves).toBe(1)
     expect(readBackdrop({ kind: 'planet', waves: 0 }).waves).toBe(0)
     expect(readBackdrop({ kind: 'planet' }).waves).toBe(defaultBackdrop.waves)
+    // and what people left on it: none at 0, as its catalogue has it when nothing is saved
+    expect(readBackdrop({ kind: 'planet', places: 5 }).places).toBe(2)
+    expect(readBackdrop({ kind: 'planet', places: 0 }).places).toBe(0)
+    expect(readBackdrop({ kind: 'planet' }).places).toBe(1)
     expect(needsPlants('planet')).toBe(false)
     expect(needsPlants('none')).toBe(false)
     expect(needsPlants('meadow')).toBe(true)

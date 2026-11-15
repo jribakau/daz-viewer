@@ -253,6 +253,11 @@ export interface BackdropOptions {
   sea: number
   /** How a planet's sea runs, 0 still to 1: its swell and the ripples on it (protocol 80). */
   waves: number
+  /**
+   * What people left on a planet (protocol 82): places, the roads between them, things by the roads
+   * and alone in the land. 1 as their catalogue has it, more or fewer by it, 0 none.
+   */
+  places: number
   /** The other bodies in a planet's sky, at most four (protocol 78). */
   bodies: BackdropBody[]
 }
@@ -290,6 +295,7 @@ export const defaultBackdrop: BackdropOptions = {
   radius: 20,
   sea: 0.55,
   waves: 0.5,
+  places: 1,
   bodies: [{ ...defaultBody }],
 }
 

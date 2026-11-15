@@ -12,9 +12,9 @@ import { invoke } from '@tauri-apps/api/core'
 import { SvelteMap } from 'svelte/reactivity'
 import { app } from './app.svelte'
 import { contentDirs } from '../actions'
-import { backdropKitStatus, mountRoots } from '../ipc'
+import { backdropKitStatus, mountRoots, placesDir } from '../ipc'
 import { fromTopic, lightingPatch } from '../native/lighting'
-import { backdropFromTopic, backdropLatitude, backdropPatch, backdropStanding, type BackdropState } from '../native/backdrop'
+import { backdropFromTopic, backdropLatitude, backdropPatch, backdropPlaces, backdropStanding, type BackdropState } from '../native/backdrop'
 import { latitudeNow, setLatitude } from '../sunPath'
 import { Coalesced } from '../native/coalesce'
 import { hasSurfaces, isBody, isDaz, propsOf, PROTOCOL, selectionOf, topicStream, type PropInfo, type TopicEvent } from '../native/props'
@@ -340,6 +340,11 @@ class NativeClient {
     return backdropStanding(this.topics.get('backdrop'))
   }
 
+  /** What people left on the planet that stands: how many places, and where the nearest is. */
+  get places(): ReturnType<typeof backdropPlaces> {
+    return backdropPlaces(this.topics.get('backdrop'))
+  }
+
   /** An environment image is decoding in the renderer. */
   get envLoading(): boolean {
     const l = this.topics.get('lighting') as { env?: { loading?: boolean } } | undefined
@@ -448,11 +453,14 @@ class NativeClient {
     const rootId = dirs.length ? await mountRoots(dirs) : ''
     // where the backdrop's plants are, or will be once they are downloaded (native/backdropKit.svelte.ts)
     const kit = (await backdropKitStatus().catch(() => null))?.dir
+    // and the catalogue a planet settles itself from, where there is one
+    const places = await placesDir().catch(() => null)
     await this.cmd(
       'settings.apply',
       {
         ...changes,
         ...(kit ? { backdropKit: kit } : {}),
+        ...(places ? { placesDir: places } : {}),
         libraryRoots: dirs,
         rootId,
         texServer: this.texServer ?? '',

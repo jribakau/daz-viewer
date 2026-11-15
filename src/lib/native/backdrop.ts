@@ -14,6 +14,9 @@ export interface BackdropTopic extends BackdropOptions {
   plants?: number
   /** Degrees north, where the figures stand on a planet that stands; null otherwise. */
   latitude?: number | null
+  /** How many places a planet has (protocol 82), and the one nearest the figures: its middle in the scene, and how far it reaches, metres. */
+  settled?: number
+  nearest?: { at: number[]; radius: number } | null
 }
 
 export const BACKDROP_KINDS: readonly BackdropKind[] = ['none', 'meadow', 'forest', 'planet']
@@ -33,6 +36,7 @@ export const BACKDROP_RANGES = {
   radius: [2, 100],
   sea: [0, 0.9],
   waves: [0, 1],
+  places: [0, 2],
 } as const satisfies Partial<Record<keyof BackdropOptions, readonly [number, number]>>
 
 /** A body's ranges, which are the renderer's too, and how many a planet's sky holds. */
@@ -60,6 +64,7 @@ export function backdropPatch(B: BackdropOptions): BackdropOptions {
     radius: B.radius,
     sea: B.sea,
     waves: B.waves,
+    places: B.places,
     bodies: B.bodies.map((b) => ({ ...b })),
   }
 }
@@ -101,6 +106,7 @@ function read(v: Record<string, unknown>): Partial<BackdropOptions> {
     radius: num(v.radius, ...R.radius),
     sea: num(v.sea, ...R.sea),
     waves: num(v.waves, ...R.waves),
+    places: num(v.places, ...R.places),
     bodies: Array.isArray(v.bodies) ? v.bodies.slice(0, MAX_BODIES).map(readBody) : undefined,
   }
   return Object.fromEntries(Object.entries(out).filter(([, x]) => x !== undefined))
@@ -115,6 +121,28 @@ export function backdropFromTopic(topic: unknown): Partial<BackdropOptions> | nu
 export function backdropStanding(topic: unknown): { state: BackdropState; plants: number } {
   const t = isObj(topic) ? (topic as Partial<BackdropTopic>) : {}
   return { state: t.state ?? 'off', plants: typeof t.plants === 'number' ? t.plants : 0 }
+}
+
+/** What people left on a planet, from the topic: how many places, and where the nearest stands (null with none). */
+export function backdropPlaces(topic: unknown): { settled: number; nearest: { at: [number, number, number]; radius: number } | null } {
+  const t = isObj(topic) ? (topic as Partial<BackdropTopic>) : {}
+  const n = t.nearest
+  const at = n && Array.isArray(n.at) && n.at.length === 3 && n.at.every((x) => typeof x === 'number' && Number.isFinite(x)) ? (n.at as [number, number, number]) : null
+  return {
+    settled: typeof t.settled === 'number' ? t.settled : 0,
+    nearest: at && n && typeof n.radius === 'number' && Number.isFinite(n.radius) ? { at, radius: n.radius } : null,
+  }
+}
+
+/**
+ * A view of a place from its edge: the camera at the rim of its clearing, on the side the figures
+ * are on, raised a little to see over what stands in it.
+ */
+export function viewOfPlace(place: { at: [number, number, number]; radius: number }): { position: [number, number, number]; target: [number, number, number] } {
+  const [x, y, z] = place.at
+  const away = Math.hypot(x, z) || 1
+  const off = Math.max(place.radius - 4, 0)
+  return { position: [x - (x / away) * off, y + 0.12 * place.radius + 4, z - (z / away) * off], target: [x, y + 4, z] }
 }
 
 /** Where on a planet the figures stand, degrees north, from the topic; null with no planet standing. */
@@ -146,6 +174,7 @@ const RASTER_KEYS: Record<keyof BackdropOptions, string> = {
   radius: 'backdropRadius',
   sea: 'backdropSea',
   waves: 'backdropWaves',
+  places: 'backdropPlaces',
   bodies: 'backdropBodies',
 }
 

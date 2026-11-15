@@ -6,7 +6,7 @@
   import { app } from '../lib/state/app.svelte'
   import { native } from '../lib/state/native.svelte'
   import { cancelKit, checkKit, downloadKit, kit, progressText } from '../lib/native/backdropKit.svelte'
-  import { BACKDROP_RANGES as RANGE, MAX_BODIES, needsPlants, nextSeed, usesPlants } from '../lib/native/backdrop'
+  import { BACKDROP_RANGES as RANGE, MAX_BODIES, needsPlants, nextSeed, usesPlants, viewOfPlace } from '../lib/native/backdrop'
   import { defaultBackdrop as D, defaultBody, type BackdropBody, type BackdropKind, type BodyKind } from '../lib/options'
   import ColorPicker from './ColorPicker.svelte'
   import Slider from './Slider.svelte'
@@ -112,6 +112,27 @@
       reset={D.relief}
       onchange={(v) => app.setBackdrop({ relief: v })}
     />
+    <Slider
+      label="Places"
+      title="What people left on it: estates, farms, depots and outposts on level ground, the roads and tracks between them, lamp posts and wrecks along those, ruins and huts alone in the land. 0 is a planet nobody lived on. One place is always a walk from where the figures stand; a place shows from a few kilometres off"
+      value={B.places}
+      min={RANGE.places[0]}
+      max={RANGE.places[1]}
+      step={0.1}
+      reset={D.places}
+      onchange={(v) => app.setBackdrop({ places: v })}
+    />
+    {#if planted.state === 'ready' && native.places.nearest}
+      {@const near = native.places.nearest}
+      <div class="field">
+        <span>{native.places.settled} places, the nearest {Math.round(Math.hypot(near.at[0], near.at[2]))} m off</span>
+        <button
+          class="ghost shuffle"
+          title="Moves the view to stand before the place nearest the figures. The roads from it lead to the others"
+          onclick={() => native.cmd('camera.goto', { ...viewOfPlace(near), up: [0, 1, 0] }, { touch: false }).catch(() => {})}>Go there</button
+        >
+      </div>
+    {/if}
     <div class="field">
       <span>Arrangement</span>
       <button class="ghost shuffle" title="Another planet: other continents, and another place to stand" onclick={() => app.setBackdrop({ seed: nextSeed(B.seed) })}>Shuffle</button>

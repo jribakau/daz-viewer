@@ -253,6 +253,30 @@ async fn vehicle_path(app: AppHandle, name: String) -> Option<String> {
     .flatten()
 }
 
+/// Where the catalogue a planet settles itself from is (`resources/structures/places`, written by
+/// `scripts/blender/derelict_place.py --packs`: its places.json, and the models it names from there),
+/// when it is there: from the bundled app's resources, else from the repo when running from it.
+#[tauri::command]
+async fn places_dir(app: AppHandle) -> Option<String> {
+    let bundled = app.path().resource_dir().ok();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut places: Vec<PathBuf> = bundled.into_iter().map(|d| d.join("resources")).collect();
+        if let Ok(cwd) = std::env::current_dir() {
+            places.push(cwd.join("resources"));
+            places.push(cwd.join("../resources"));
+        }
+        places
+            .into_iter()
+            .map(|d| d.join("structures").join("places"))
+            .find(|p| p.join("places.json").is_file())
+            .and_then(|p| dunce::canonicalize(p).ok())
+            .map(|p| p.to_string_lossy().into_owned())
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
 #[tauri::command]
 async fn mount_roots(app: AppHandle, paths: Vec<String>) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || app.state::<Roots>().mount_all(&paths.iter().map(PathBuf::from).collect::<Vec<_>>()))
@@ -620,6 +644,7 @@ pub fn run() {
             set_library_overrides,
             samples_dir,
             vehicle_path,
+            places_dir,
             write_file,
             assets_dir,
             assets_packages,

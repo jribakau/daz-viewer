@@ -939,6 +939,30 @@ first trial after a long still 260 ms (see the entry below).
     pieces do not move; a track's earth is mostly under the meadow's grass (a tile of grass is left
     out only where most of it is covered, and a track is 2.8 m wide); kerbs do not turn the corner
     at a junction; 40 to 50 props a place is a slower open than 14 (3.7 s against 0.8 s here).
+  **A planet settles itself** (same day, asked: "work this all into our world gen, a core flexible
+  framework"; renderer 9866f5a, protocol 82): the split is that the engine
+  decides where, shapes the ground and streams, and data decides what.
+  - *Data*: `derelict_place.py --packs` writes `resources/structures/places/places.json` (not in the
+    repository, 236 MB with its models): a pack a place (ten laid: estates, farms, depots,
+    outposts) or a single thing of the kit, and the rules (which kinds stand in which land, on what
+    slope, how far apart, by what road; what stands along a road; road widths and colours, taken
+    from the maps the places' own roads use). A new kind of place is a function there and a rule.
+  - *Engine* (`fv_world_places`, `fv_host_world_places.cpp`): sites, roads routed over the base
+    map, a stage that levels floors and cuts roads, plants and grass kept off, sites near the eye
+    stood as copies of models held once a pack. World tab: Places (0 to 2) and Go there.
+  - *Measured*: settling a 20 km planet 0.8 s beside the 1.0 s of its making (5.6 s before the
+    routes' search was bounded and the cells' middles kept); the stage costs a quad of ground
+    under 5%; 500 places (the cap), 1,500 single things, 29,000 pieces of road.
+  - *What the tests and the looks found*: a road levelled between points 120 m apart cut through
+    hills with banks like cliffs (now a point every 32 m, grade and cutting bounded, banks 1 in
+    2); a road clipped at a map cell's corner was missing for a stretch (the lookup now lists every
+    cell reached into); the map's low land by a shore is sea on the ground (asked of the ground);
+    a place was lost among firs (its floor is a clearing).
+  - Left: no bridges (fords); a place far off is paint on the ground, no far models; a junction on a
+    bluff is warped by up to a few metres; a post by a road stands a little off the ground where
+    far quads draw the road coarsely; the catalogue is found from the source tree only (no
+    packaged build); a place's own road and the land's meet in colour, not in grain; roads are not
+    lit, bridged or signed; nothing of it on a meadow or a forest (a scene file places a place there).
 - **Bounded protocol reads for HDDs** — untested. `protocol::handle` runs on tokio's blocking pool
   (512 threads); fewer parallel reads would need a limit of our own.
 - **Verbatim paths sent to the frontend** — edge case. `dunce` keeps the `\\?\` prefix where

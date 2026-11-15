@@ -931,10 +931,13 @@ RULES = dict(
         dict(kind="hut", alone=0.5, slope=0.12, biomes=dict(grassland=1.0, forest=0.8, steppe=0.8, desert=0.4, tundra=0.4)),
     ],
     # width of the carriageway and of the verge either side that eases into the land, metres; its
-    # colour (linear), and whether the ground under it is bare of its layers (asphalt) or earth
+    # colour (linear), and whether the ground under it is bare of its layers (asphalt) or earth.
+    # `like`: the kit's material a place's own road of the kind is made of, whose map's mean colour
+    # the catalogue is written with where the map is there (road_colour), so the land's road and the
+    # place's meet in one colour; `colour` stands in for a map not fetched.
     roads=[
-        dict(name="road", width=6.0, verge=3.0, colour=[0.165, 0.165, 0.17], surface="asphalt"),
-        dict(name="track", width=3.0, verge=1.5, colour=[0.24, 0.185, 0.125], surface="earth"),
+        dict(name="road", width=6.0, verge=3.0, colour=[0.165, 0.165, 0.17], surface="asphalt", like="tar"),
+        dict(name="track", width=3.0, verge=1.5, colour=[0.115, 0.07, 0.048], surface="earth", like="dirt"),
     ],
     # along a road of a kind: a place every so many metres along it has the thing by this chance,
     # `side` metres from its middle (either side), turned to face it and `turn` further, and up to
@@ -948,6 +951,20 @@ RULES = dict(
         dict(kind="block", road="road", every=770.0, chance=0.35, side=1.6, turn=0.0, spin=0.6),
     ],
 )
+
+
+def road_colour(material):
+    """What a kit material's colour map reflects on average, linear, as a place's road of it is
+    tinted (its patches are a little darker than the map); None when the map is not there."""
+    try:
+        from PIL import Image
+        with open(os.path.join(KITDIR, "textures", "index.json")) as f:
+            name = json.load(f)["sets"][kit.MATS[material]["tex"]]["color"]
+        px = np.asarray(Image.open(os.path.join(KITDIR, "textures", name)).convert("RGB").resize((64, 64)), float) / 255.0
+    except (ImportError, OSError, KeyError):
+        return None
+    linear = np.where(px <= 0.04045, px / 12.92, ((px + 0.055) / 1.055) ** 2.4)
+    return [round(float(v), 4) for v in linear.reshape(-1, 3).mean(0) * 0.9]
 
 
 def lay_pack(kind, root, name=None, **params):
@@ -990,7 +1007,8 @@ def packs(root=None, which=PACKS):
                 entries.append(e)
     shutil.rmtree(os.path.join(root, "_single"), True)
     have = {e["kind"] for e in entries}
-    rules = dict(RULES, kinds=[k for k in RULES["kinds"] if k["kind"] in have], along=[a for a in RULES["along"] if a["kind"] in have])
+    rules = dict(RULES, kinds=[k for k in RULES["kinds"] if k["kind"] in have], along=[a for a in RULES["along"] if a["kind"] in have],
+                 roads=[dict({k: v for k, v in r.items() if k != "like"}, colour=road_colour(r["like"]) or r["colour"]) for r in RULES["roads"]])
     path = os.path.join(root, "places.json")
     with open(path, "w") as f:
         json.dump(dict(version=1, about="What a planet of the app settles itself with: scripts/blender/derelict_place.py --packs", packs=entries, rules=rules), f, separators=(",", ":"))
