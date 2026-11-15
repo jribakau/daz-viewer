@@ -42,6 +42,10 @@ def opt(name, default=None):
 OUT = os.path.abspath(opt("--out", "structures_out"))
 TEXDIR = os.path.join(OUT, "textures")
 RES = opt("--tex", "2k")
+# How far under its ground line a piece is kept, metres. Pieces are modelled a metre into the ground,
+# for ground that slopes; the app lays its floor at the lowest thing drawn in a scene, so a piece that
+# reached under its ground line would lower the floor by as much. As written they end at the line.
+BELOW = float(opt("--below", 0.0))
 ONLY = opt("--only", None)
 T0 = time.time()
 AGENT = "structures-kit/1.0"
@@ -180,6 +184,38 @@ def faces(x0, y0, x1, y1, z=0.0, t=0.0):
         "back": (frame((x1, y1, z), (-1, 0, 0), up), x1 - x0),
         "left": (frame((x0, y1 - t, z), (0, -1, 0), up), y1 - y0 - 2 * t),
     }
+
+
+def above(V, I, h):
+    """What of a mesh is over a cut: `V` its vertex arrays (a row a vertex each), `I` its triangles,
+    `h` each vertex height over the cut. Triangles across the cut are cut along it, their new vertices
+    between the old by every array. Returns the arrays and the triangles, no vertex left unused."""
+    I = np.asarray(I).reshape(-1, 3)
+    h = np.asarray(h, float)
+    up = h[I] >= 0
+    n = up.sum(1)
+    tris, more, count = [I[n == 3]], [[] for _ in V], len(h)
+    for k in (1, 2):
+        T, u = I[n == k], up[n == k]
+        if not len(T):
+            continue
+        # the one vertex on its side of the cut first, the others in the order they were
+        lone = np.argmax(u if k == 1 else ~u, axis=1)
+        a, b, c = np.take_along_axis(T, (lone[:, None] + np.arange(3)) % 3, 1).T
+        tb, tc = h[a] / (h[a] - h[b]), h[a] / (h[a] - h[c])
+        ab = count + np.arange(len(T))
+        ac = ab + len(T)
+        count += 2 * len(T)
+        for arr, new in zip(V, more):
+            new.append(arr[a] + (arr[b] - arr[a]) * tb[:, None])
+            new.append(arr[a] + (arr[c] - arr[a]) * tc[:, None])
+        tris += [np.stack([a, ab, ac], 1)] if k == 1 else [np.stack([ab, b, c], 1), np.stack([ab, c, ac], 1)]
+    I = np.concatenate(tris)
+    V = [np.concatenate([arr] + new) for arr, new in zip(V, more)]
+    used = np.unique(I)
+    to = np.zeros(count, np.int64)
+    to[used] = np.arange(len(used))
+    return [arr[used] for arr in V], to[I]
 
 
 def smooth(x):
@@ -2150,14 +2186,17 @@ def write_gltf(b, index, out=None, tex="textures/"):
 
     lo, hi, tris = np.full(3, 1e9), np.full(3, -1e9), 0
     for mat, part in b.parts.items():
-        P = np.concatenate(part["P"])
-        N = np.concatenate(part["N"])
+        # what is over the ground line (BELOW), cut along it
+        (P, N, UV0, C0), I0 = above([np.concatenate(part[k]) for k in ("P", "N", "UV", "C")], np.concatenate(part["I"]), np.concatenate(part["P"])[:, 2] + BELOW)
+        if not len(I0):
+            continue
+        P[:, 2] = np.maximum(P[:, 2], -BELOW)
         P = np.stack([P[:, 0], P[:, 2], -P[:, 1]], 1).astype(np.float32)
         N = np.stack([N[:, 0], N[:, 2], -N[:, 1]], 1)
         N = (N / np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-12)).astype(np.float32)
-        UV = np.concatenate(part["UV"]).astype(np.float32)
-        C = np.concatenate([np.clip(np.concatenate(part["C"]), 0, 1), np.ones((len(P), 1))], 1).astype(np.float32)
-        I = np.concatenate(part["I"]).astype(np.uint32).ravel()
+        UV = UV0.astype(np.float32)
+        C = np.concatenate([np.clip(C0, 0, 1), np.ones((len(P), 1))], 1).astype(np.float32)
+        I = I0.astype(np.uint32).ravel()
         lo, hi, tris = np.minimum(lo, P.min(0)), np.maximum(hi, P.max(0)), tris + len(I) // 3
         m = MATS[mat]
         if "tex" in m:
@@ -2184,7 +2223,7 @@ def write_gltf(b, index, out=None, tex="textures/"):
     entry = {"name": b.name, "file": b.name + ".gltf", **meta,
              "size": [round(float(v), 2) for v in (hi[0] - lo[0], max(hi[1], 0.0), hi[2] - lo[2])],
              "min": [round(float(v), 2) for v in lo], "max": [round(float(v), 2) for v in hi],
-             "triangles": int(tris), "materials": list(b.parts.keys()),
+             "triangles": int(tris), "materials": [m["name"] for m in materials],
              "grow": {k: [[round(x, 2), round(z, 2), round(-y, 2)] for x, y, z in v] for k, v in b.grow.items()}}
     doc = {"asset": {"version": "2.0", "generator": "derelict_kit.py", "copyright": "shapes: this project; textures: Poly Haven, CC0"},
            "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"name": b.name, "mesh": 0, "extras": meta}],

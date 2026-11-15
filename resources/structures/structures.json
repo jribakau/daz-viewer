@@ -196,7 +196,7 @@
    ],
    "min": [
     -1.88,
-    -0.8,
+    -0.0,
     -2.54
    ],
    "max": [
@@ -204,7 +204,7 @@
     2.73,
     3.06
    ],
-   "triangles": 5378,
+   "triangles": 5394,
    "materials": [
     "planks",
     "tin",
@@ -337,7 +337,7 @@
    ],
    "min": [
     -4.01,
-    -0.9,
+    -0.0,
     -5.32
    ],
    "max": [
@@ -345,7 +345,7 @@
     5.94,
     6.5
    ],
-   "triangles": 9468,
+   "triangles": 9514,
    "materials": [
     "planks",
     "boards",
@@ -607,7 +607,7 @@
    ],
    "min": [
     -3.8,
-    -1.0,
+    -0.0,
     -4.8
    ],
    "max": [
@@ -615,7 +615,7 @@
     3.42,
     6.7
    ],
-   "triangles": 1134,
+   "triangles": 1176,
    "materials": [
     "render",
     "grey",
@@ -838,21 +838,21 @@
    ],
    "note": "burnt-out brick house: no roof, broken walls, a chimney left standing",
    "size": [
-    11.38,
+    11.28,
     5.98,
     7.93
    ],
    "min": [
     -5.82,
-    -1.0,
+    -0.0,
     -4.44
    ],
    "max": [
-    5.56,
+    5.46,
     5.98,
     3.48
    ],
-   "triangles": 5302,
+   "triangles": 5798,
    "materials": [
     "brick",
     "plaster",
@@ -1177,7 +1177,7 @@
    ],
    "min": [
     -3.25,
-    -1.0,
+    -0.0,
     -2.49
    ],
    "max": [
@@ -1185,7 +1185,7 @@
     5.03,
     4.1
    ],
-   "triangles": 3850,
+   "triangles": 3878,
    "materials": [
     "stained",
     "planks",
@@ -1365,7 +1365,7 @@
    ],
    "min": [
     -6.3,
-    -1.0,
+    -0.0,
     -4.8
    ],
    "max": [
@@ -1373,7 +1373,7 @@
     9.1,
     4.8
    ],
-   "triangles": 2826,
+   "triangles": 2870,
    "materials": [
     "floor",
     "stained",
@@ -1717,7 +1717,7 @@
    ],
    "min": [
     -3.45,
-    -1.0,
+    -0.0,
     -3.62
    ],
    "max": [
@@ -1725,7 +1725,7 @@
     3.46,
     2.99
    ],
-   "triangles": 454,
+   "triangles": 494,
    "materials": [
     "concrete",
     "stained",
@@ -1915,7 +1915,7 @@
    ],
    "min": [
     -31.15,
-    -1.0,
+    -0.0,
     -6.75
    ],
    "max": [
@@ -1923,7 +1923,7 @@
     18.1,
     7.1
    ],
-   "triangles": 63290,
+   "triangles": 63502,
    "materials": [
     "concrete",
     "stained",
@@ -2927,7 +2927,7 @@
    ],
    "min": [
     -23.45,
-    -1.0,
+    -0.0,
     -6.75
    ],
    "max": [
@@ -2935,7 +2935,7 @@
     15.92,
     7.1
    ],
-   "triangles": 44588,
+   "triangles": 44748,
    "materials": [
     "concrete",
     "stained",
@@ -3756,19 +3756,19 @@
    "size": [
     62.84,
     15.92,
-    20.02
+    19.94
    ],
    "min": [
     -31.15,
-    -1.0,
+    -0.0,
     -10.13
    ],
    "max": [
     31.69,
     15.92,
-    9.89
+    9.81
    ],
-   "triangles": 42006,
+   "triangles": 42423,
    "materials": [
     "concrete",
     "stained",
@@ -5070,13 +5070,13 @@
    ],
    "note": "5-storey block of flats, 2 stairwells, precast panels (an end fallen in); stairs and flats can be walked, the ground floor stands 0.9 m up",
    "size": [
-    32.14,
+    32.04,
     15.92,
     19.56
    ],
    "min": [
-    -16.39,
-    -1.0,
+    -16.29,
+    -0.0,
     -9.64
    ],
    "max": [
@@ -5084,7 +5084,7 @@
     15.92,
     9.91
    ],
-   "triangles": 24346,
+   "triangles": 24536,
    "materials": [
     "concrete",
     "stained",
@@ -5808,7 +5808,7 @@
    ],
    "min": [
     -15.75,
-    -1.0,
+    -0.0,
     -6.75
    ],
    "max": [
@@ -5816,7 +5816,7 @@
     13.12,
     7.1
    ],
-   "triangles": 23926,
+   "triangles": 24034,
    "materials": [
     "concrete",
     "stained",
@@ -6402,21 +6402,21 @@
    ],
    "note": "3-storey block of flats, 2 stairwells, brick (an end fallen in); stairs and flats can be walked, the ground floor stands 0.9 m up",
    "size": [
-    31.78,
+    31.68,
     10.32,
-    18.55
+    18.47
    ],
    "min": [
-    -16.03,
-    -1.0,
+    -15.93,
+    -0.0,
     -8.8
    ],
    "max": [
     15.75,
     10.32,
-    9.75
+    9.67
    ],
-   "triangles": 12722,
+   "triangles": 12912,
    "materials": [
     "concrete",
     "stained",
@@ -7139,7 +7139,7 @@
    ],
    "min": [
     -15.75,
-    -1.0,
+    -0.0,
     -6.75
    ],
    "max": [
@@ -7147,7 +7147,7 @@
     29.3,
     7.1
    ],
-   "triangles": 59508,
+   "triangles": 59616,
    "materials": [
     "concrete",
     "stained",
@@ -7734,7 +7734,7 @@
    ],
    "min": [
     -8.1,
-    -1.0,
+    -0.0,
     -11.0
    ],
    "max": [
@@ -7742,7 +7742,7 @@
     7.65,
     16.5
    ],
-   "triangles": 71162,
+   "triangles": 71254,
    "materials": [
     "floor",
     "rust",
@@ -8109,7 +8109,7 @@
     2.59,
     4.03
    ],
-   "triangles": 1990,
+   "triangles": 1998,
    "materials": [
     "redtin",
     "planks",
@@ -8213,7 +8213,7 @@
     2.59,
     3.09
    ],
-   "triangles": 1990,
+   "triangles": 1998,
    "materials": [
     "green",
     "planks",
@@ -8303,19 +8303,19 @@
    "size": [
     9.5,
     3.94,
-    6.16
+    6.08
    ],
    "min": [
     -4.7,
-    -1.0,
+    -0.0,
     -2.7
    ],
    "max": [
     4.8,
     3.94,
-    3.46
+    3.38
    ],
-   "triangles": 2212,
+   "triangles": 2282,
    "materials": [
     "tin",
     "rust",
@@ -8536,7 +8536,7 @@
    ],
    "min": [
     -3.0,
-    -1.0,
+    -0.0,
     -3.0
    ],
    "max": [
@@ -8544,7 +8544,7 @@
     15.82,
     3.08
    ],
-   "triangles": 3640,
+   "triangles": 3690,
    "materials": [
     "rust",
     "stained",
@@ -8629,7 +8629,7 @@
    ],
    "min": [
     -1.92,
-    -0.91,
+    -0.0,
     -1.92
    ],
    "max": [
@@ -8637,7 +8637,7 @@
     7.51,
     2.79
    ],
-   "triangles": 2412,
+   "triangles": 2430,
    "materials": [
     "planks",
     "boards",
@@ -8722,7 +8722,7 @@
    ],
    "min": [
     -2.15,
-    -1.0,
+    -0.0,
     -2.15
    ],
    "max": [
@@ -8730,7 +8730,7 @@
     33.0,
     2.15
    ],
-   "triangles": 4020,
+   "triangles": 4082,
    "materials": [
     "redtin",
     "tin",
@@ -8817,7 +8817,7 @@
    ],
    "min": [
     -1.55,
-    -0.7,
+    -0.0,
     -0.1
    ],
    "max": [
@@ -8825,7 +8825,7 @@
     2.0,
     0.02
    ],
-   "triangles": 872,
+   "triangles": 874,
    "materials": [
     "planks",
     "rust",
@@ -8890,7 +8890,7 @@
    ],
    "min": [
     -1.55,
-    -0.7,
+    -0.0,
     -0.1
    ],
    "max": [
@@ -8898,7 +8898,7 @@
     2.0,
     0.15
    ],
-   "triangles": 884,
+   "triangles": 886,
    "materials": [
     "planks",
     "tin"
@@ -8962,7 +8962,7 @@
    ],
    "min": [
     -1.55,
-    -0.7,
+    -0.0,
     -0.1
    ],
    "max": [
@@ -8970,7 +8970,7 @@
     1.55,
     0.02
    ],
-   "triangles": 264,
+   "triangles": 266,
    "materials": [
     "planks",
     "boards"
@@ -9032,7 +9032,7 @@
    ],
    "min": [
     -0.05,
-    -0.7,
+    -0.0,
     -0.1
    ],
    "max": [
@@ -9040,7 +9040,7 @@
     2.0,
     -0.0
    ],
-   "triangles": 12,
+   "triangles": 14,
    "materials": [
     "planks"
    ],
@@ -9060,7 +9060,7 @@
    ],
    "min": [
     -1.61,
-    -0.8,
+    -0.0,
     -0.11
    ],
    "max": [
@@ -9068,7 +9068,7 @@
     2.5,
     0.11
    ],
-   "triangles": 72,
+   "triangles": 74,
    "materials": [
     "concrete"
    ],
@@ -9125,21 +9125,21 @@
    "post": "left",
    "note": "3 m of precast concrete wall along x, its post at the left end",
    "size": [
-    3.3,
+    3.14,
     2.5,
-    1.04
+    0.95
    ],
    "min": [
     -1.61,
-    -0.8,
+    -0.0,
     -0.11
    ],
    "max": [
-    1.69,
+    1.53,
     2.5,
-    0.93
+    0.84
    ],
-   "triangles": 324,
+   "triangles": 313,
    "materials": [
     "concrete",
     "rubble"
@@ -9213,7 +9213,7 @@
    ],
    "min": [
     -0.11,
-    -0.8,
+    -0.0,
     -0.11
    ],
    "max": [
@@ -9221,7 +9221,7 @@
     2.5,
     0.11
    ],
-   "triangles": 24,
+   "triangles": 26,
    "materials": [
     "concrete"
    ],
@@ -9240,7 +9240,7 @@
    ],
    "min": [
     -1.47,
-    -0.5,
+    -0.0,
     -0.32
    ],
    "max": [
@@ -9248,7 +9248,7 @@
     2.24,
     0.32
    ],
-   "triangles": 840,
+   "triangles": 844,
    "materials": [
     "stained",
     "concrete"
@@ -9311,7 +9311,7 @@
    ],
    "min": [
     -1.47,
-    -0.5,
+    -0.0,
     -0.48
    ],
    "max": [
@@ -9319,7 +9319,7 @@
     2.21,
     0.32
    ],
-   "triangles": 840,
+   "triangles": 844,
    "materials": [
     "stained",
     "concrete"
@@ -9382,7 +9382,7 @@
    ],
    "min": [
     -1.67,
-    -0.5,
+    -0.0,
     -0.46
    ],
    "max": [
@@ -9390,7 +9390,7 @@
     0.3,
     1.56
    ],
-   "triangles": 840,
+   "triangles": 844,
    "materials": [
     "stained",
     "concrete"
@@ -9473,7 +9473,7 @@
    ],
    "min": [
     -10.7,
-    -1.0,
+    -0.0,
     -3.3
    ],
    "max": [
@@ -9481,7 +9481,7 @@
     2.91,
     5.6
    ],
-   "triangles": 1004,
+   "triangles": 1076,
    "materials": [
     "floor",
     "yellowbrick",
@@ -9900,7 +9900,7 @@
    ],
    "min": [
     -14.2,
-    -1.0,
+    -0.0,
     -3.3
    ],
    "max": [
@@ -9908,7 +9908,7 @@
     2.91,
     5.6
    ],
-   "triangles": 2782,
+   "triangles": 3148,
    "materials": [
     "floor",
     "yellowbrick",
@@ -10330,7 +10330,7 @@
    ],
    "min": [
     -6.21,
-    -0.8,
+    -0.0,
     -0.75
    ],
    "max": [
@@ -10338,7 +10338,7 @@
     1.11,
     0.75
    ],
-   "triangles": 1072,
+   "triangles": 1080,
    "materials": [
     "rust",
     "tin",
@@ -10377,19 +10377,19 @@
    "size": [
     15.41,
     4.81,
-    1.8
+    1.75
    ],
    "min": [
     -7.71,
-    -0.8,
-    -0.9
+    -0.0,
+    -0.87
    ],
    "max": [
     7.71,
     4.81,
-    0.9
+    0.87
    ],
-   "triangles": 2768,
+   "triangles": 2776,
    "materials": [
     "tin",
     "rust",
@@ -10442,7 +10442,7 @@
    ],
    "min": [
     -6.21,
-    -0.8,
+    -0.0,
     -3.35
    ],
    "max": [
@@ -10450,7 +10450,7 @@
     1.11,
     0.75
    ],
-   "triangles": 2468,
+   "triangles": 2480,
    "materials": [
     "tin",
     "rust",

@@ -868,6 +868,12 @@ first trial after a long still 260 ms (see the entry below).
   fence. The kit is 36 structures. Left: a place's first open cooks its textures (a minute in a
   fresh cache, under a second after); pipes pass through whatever stands on their line; lock-ups
   are empty inside.
+  **Pieces end at their ground line** (same day): the app lays its floor at the lowest thing drawn,
+  and every piece reached a metre under its ground line (for slopes), so a place stood on a floor a
+  metre down: doors in the air over a wall of foundation (missed at the first look, seen in a still
+  from the street). `write_gltf` now cuts every piece at the line (`above`; `--below 1` keeps the
+  metre for ground that slopes), and a place's plants are cut where they stand, a bush's twigs
+  having drooped 0.3 m under its root.
 - **Bounded protocol reads for HDDs** — untested. `protocol::handle` runs on tokio's blocking pool
   (512 threads); fewer parallel reads would need a limit of our own.
 - **Verbatim paths sent to the frontend** — edge case. `dunce` keeps the `\\?\` prefix where

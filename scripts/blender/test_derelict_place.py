@@ -9,6 +9,8 @@ import sys
 import tempfile
 import unittest
 
+import numpy as np
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 # (on the kit's drive: what a place makes names the kit's textures by the way to them)
 OUT = tempfile.mkdtemp(prefix=".fv-places-", dir=os.path.join(HERE, "..", ".."))
@@ -160,11 +162,41 @@ class Growth(unittest.TestCase):
         deep = [q for q in p.planted if q[0] == "flower" and lo[0] < q[1] < hi[0] and lo[1] < q[2] < hi[1]]
         self.assertEqual(deep, [], "flowers come only with the drifts over open ground")
 
-    def test_a_turn_then_a_turn(self):
-        half = (0.0, 2 ** -0.5, 0.0, 2 ** -0.5)   # a quarter turn about y
-        q = dp.quat_mul(half, half)
-        self.assertAlmostEqual(q[1], 1.0)
-        self.assertAlmostEqual(q[3], 0.0)
+    def test_no_plant_reaches_under_where_it_stands(self):
+        # the app lays its floor at the lowest thing drawn
+        p, _ = self.place("t_grow_e", 0.9)
+        with open(p.write()) as f:
+            scene = json.load(f)
+        growth = next(q for q in scene["props"] if q["name"] == "Growth")
+        with open(growth["source"]["path"]) as f:
+            doc = json.load(f)
+        for node in doc["nodes"]:
+            for prim in doc["meshes"][node["mesh"]]["primitives"]:
+                self.assertGreaterEqual(doc["accessors"][prim["attributes"]["POSITION"]]["min"][1], 0.0, node["name"])
+            self.assertNotIn("rotation", node)
+            self.assertNotIn("scale", node)
+        self.assertGreaterEqual(min(q[3] for q in p.planted), 0.0)
+
+
+class Cut(unittest.TestCase):
+    def test_a_triangle_across_the_line_is_cut_along_it(self):
+        P = np.array([(0, 0, -1.0), (2, 0, 1.0), (0, 2, 1.0), (5, 5, -2.0), (6, 5, -1.0), (5, 6, -3.0)])
+        UV = P[:, :2] * 0.5
+        (Q, uv), I = dp.kit.above([P, UV], [0, 1, 2, 3, 4, 5], P[:, 2])
+        self.assertEqual(len(I), 2, "the corner under the line gone, a quad left; the triangle under it gone whole")
+        self.assertAlmostEqual(float(Q[:, 2].min()), 0.0)
+        np.testing.assert_allclose(uv, Q[:, :2] * 0.5, atol=1e-12)
+        # the same way round as it was: its normal up
+        for a, b, c in I:
+            self.assertGreater(np.cross(Q[b] - Q[a], Q[c] - Q[a])[2], 0)
+        area = sum(0.5 * np.linalg.norm(np.cross(Q[b] - Q[a], Q[c] - Q[a])) for a, b, c in I)
+        whole = 0.5 * np.linalg.norm(np.cross(P[1] - P[0], P[2] - P[0]))
+        self.assertAlmostEqual(area, 0.75 * whole)
+
+    def test_every_structure_ends_at_its_ground_line(self):
+        p = dp.Place("t_line", 1)
+        for name, e in p.kit.items():
+            self.assertEqual(abs(e["min"][1]), 0.0, name)
 
 
 if __name__ == "__main__":

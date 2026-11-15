@@ -196,7 +196,7 @@ class Place:
             small = 0.55 if kind == "roof" and what in ("shrub", "sapling") else 1.0
             spread = f["spread"] * (0.5 if kind in ("roof", "rubble") else 1.0)
             for _ in range(r.randint(*f["bunch"])):
-                self.planted.append((what, x + r.gauss(0, spread), y + r.gauss(0, spread), z - 0.02, r.uniform(0, 2 * math.pi), small * r.uniform(*f["scale"])))
+                self.planted.append((what, x + r.gauss(0, spread), y + r.gauss(0, spread), z, r.uniform(0, 2 * math.pi), small * r.uniform(*f["scale"])))
         return len(self.planted)
 
     def pipes(self, pts, decay=0.5):
@@ -275,14 +275,6 @@ COMPONENT = {5120: np.int8, 5121: np.uint8, 5122: np.int16, 5123: np.uint16, 512
 WIDTH = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}
 
 
-def quat_mul(a, b):
-    """The turn b, then the turn a (x, y, z, w)."""
-    ax, ay, az, aw = a
-    bx, by, bz, bw = b
-    return (aw * bx + ax * bw + ay * bz - az * by, aw * by - ax * bz + ay * bw + az * bx,
-            aw * bz + ax * by - ay * bx + az * bw, aw * bw - ax * bx - ay * by - az * bz)
-
-
 class Plant:
     """One glTF of the plant kit: its shapes (a node each), read as they are needed."""
 
@@ -342,6 +334,14 @@ class Model:
         return path
 
 
+def turned(q):
+    """A turn (x, y, z, w) as a matrix."""
+    x, y, z, w = q
+    return np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+                     [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+                     [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
+
+
 def write_growth(folder, name, planted):
     """One model of every plant of a place: `planted` lists (plant, x, y, z, turn, size) as the place is
     laid out. Each shape of the kit that is used comes over once, with its material; every plant is a
@@ -389,20 +389,37 @@ def write_growth(folder, name, planted):
             if not mine:
                 continue
             node = doc["nodes"][ni]
+            # the shape as its node turns and sizes it, and no lower than where it stands: the app
+            # lays its floor at the lowest thing drawn, and a bush whose twigs droop a foot under its
+            # root would take the floor down with them
+            own = turned(node.get("rotation", [0, 0, 0, 1])) * np.array(node.get("scale", [1, 1, 1]), float)[None, :]
             prims = []
             for p in doc["meshes"][node["mesh"]]["primitives"]:
-                att = dict(POSITION=out.accessor(plant.read(p["attributes"]["POSITION"]).astype(np.float32), "VEC3", 5126, 34962, True))
-                for key, kind in (("NORMAL", "VEC3"), ("TEXCOORD_0", "VEC2"), ("TANGENT", "VEC4")):
-                    if key in p["attributes"]:
-                        att[key] = out.accessor(plant.read(p["attributes"][key]).astype(np.float32), kind, 5126, 34962)
-                idx = plant.read(p["indices"]).astype(np.uint32).ravel()
+                keys = [k for k in ("POSITION", "NORMAL", "TEXCOORD_0", "TANGENT") if k in p["attributes"]]
+                V = [plant.read(p["attributes"][k]).astype(float) for k in keys]
+                V[0] = V[0] @ own.T
+                for i, k in enumerate(keys):
+                    if k == "NORMAL":
+                        V[i] = V[i] @ np.linalg.inv(own)
+                    elif k == "TANGENT":
+                        V[i] = np.concatenate([V[i][:, :3] @ own.T, V[i][:, 3:]], 1)
+                V, idx = kit.above(V, plant.read(p["indices"]).astype(np.int64).ravel(), V[0][:, 1])
+                if not len(idx):
+                    continue
+                V[0][:, 1] = np.maximum(V[0][:, 1], 0.0)
+                for i, k in enumerate(keys):
+                    if k in ("NORMAL", "TANGENT"):
+                        V[i][:, :3] /= np.maximum(np.linalg.norm(V[i][:, :3], axis=1, keepdims=True), 1e-12)
+                att = dict(POSITION=out.accessor(V[0].astype(np.float32), "VEC3", 5126, 34962, True))
+                for i, k in enumerate(keys[1:], 1):
+                    att[k] = out.accessor(V[i].astype(np.float32), {"NORMAL": "VEC3", "TEXCOORD_0": "VEC2", "TANGENT": "VEC4"}[k], 5126, 34962)
+                idx = idx.astype(np.uint32).ravel()
                 prims.append(dict(attributes=att, indices=out.accessor(idx, "SCALAR", 5125, 34963), material=p.get("material", 0) + mat0))
                 drawn += len(idx) // 3 * len(mine)
             out.doc["meshes"].append(dict(name=node.get("name", what), primitives=prims))
-            own, grown = node.get("rotation", [0, 0, 0, 1]), node.get("scale", [1, 1, 1])
             T = np.array([(x, z, -y) for x, y, z, _, _ in mine], np.float32)
-            Rq = np.array([quat_mul((0.0, math.sin(t / 2), 0.0, math.cos(t / 2)), own) for _, _, _, t, _ in mine], np.float32)
-            S = np.array([[s * grown[0], s * grown[1], s * grown[2]] for _, _, _, _, s in mine], np.float32)
+            Rq = np.array([(0.0, math.sin(t / 2), 0.0, math.cos(t / 2)) for _, _, _, t, _ in mine], np.float32)
+            S = np.array([[s, s, s] for _, _, _, _, s in mine], np.float32)
             out.doc["nodes"].append(dict(name=node.get("name", what), mesh=len(out.doc["meshes"]) - 1, extensions=dict(EXT_mesh_gpu_instancing=dict(
                 attributes=dict(TRANSLATION=out.accessor(T, "VEC3", 5126), ROTATION=out.accessor(Rq, "VEC4", 5126), SCALE=out.accessor(S, "VEC3", 5126))))))
             out.doc["scenes"][0]["nodes"].append(len(out.doc["nodes"]) - 1)
