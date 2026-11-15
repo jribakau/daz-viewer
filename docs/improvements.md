@@ -891,6 +891,22 @@ first trial after a long still 260 ms (see the entry below).
   or is missing outside it; only what is drawn clears, so a fir can stand in front of a door; a
   figure is not counted (grass stays under feet, but one walked far out is not levelled for); a
   ship in flight keeps its take-off spot clear until it rests.
+  **Places stand on a planet** (same day; renderer cc9369b): a planet keeps clear the same way. Its
+  ground is level as far as the props reach, up to 180 m from the site (7% of the radius on a small
+  planet: `fv::world::mostLevel`; the site was already found level and dry over 250 m), and level as
+  the floor is, on its plane: the sphere has fallen 0.3 m under that plane 110 m out at 20 km, and a
+  wall that stands on the floor would have stood that far over the ground. A quad's trees and bushes
+  are left out under a prop as it arrives, a tile of grass where a floor lies. The planet is not
+  baked again for it (`withClearing`), its quads are asked for again, and what drew stays until the
+  new first cut is whole, so the land never goes (the unit test holds the state at `ready`
+  throughout). `--land planet` writes a place for one; checked headless: depot_planet from the air
+  and from its fence, the apron clear in a fir wood. Left: past 180 m a prop stands in the land as
+  it rolls; every prop edit asks the planet's whole first cut again (a few hundred milliseconds on
+  the pool, unseen but for the plants' change); the site's biome is the seed's, so a place may
+  stand in steppe or wood as it falls; the world places nothing itself yet, which is what a
+  generated world of places still needs (a place found by the planet, and the builder run by the
+  renderer); the first open of a planet with a fresh shader cache stalls a minute twice, the
+  driver's pipeline build the planet has always had.
 - **Bounded protocol reads for HDDs** — untested. `protocol::handle` runs on tokio's blocking pool
   (512 threads); fewer parallel reads would need a limit of our own.
 - **Verbatim paths sent to the frontend** — edge case. `dunce` keeps the `\\?\` prefix where

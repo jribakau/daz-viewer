@@ -183,8 +183,8 @@ class Growth(unittest.TestCase):
     def test_a_depots_apron_is_paved(self):
         p = dp.Place("t_apron", 2)
         dp.depot(p, decay=0.6)
-        self.assertIn("floor", p.runs.parts)
-        P = np.concatenate(p.runs.parts["floor"]["P"])
+        self.assertIn("panel", p.runs.parts)
+        P = np.concatenate(p.runs.parts["panel"]["P"])
         # slabs over the apron kept clear for a ship, a hand high
         self.assertGreater(P[:, 0].max() - P[:, 0].min(), 35)
         self.assertGreater(P[:, 1].max() - P[:, 1].min(), 40)

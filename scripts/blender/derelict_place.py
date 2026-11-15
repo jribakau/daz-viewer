@@ -13,12 +13,14 @@ and one model of all its fence and wall runs.
     --plants assets/backdrop       the plants the app downloaded for its backdrops; a place is overgrown
                                    with them by its decay (grass and shrubs at the feet of walls, on
                                    rubble, on roofs, in drifts over its ground), unless --bare
-    --land meadow                  the land the place stands in: meadow, forest or none. The scene file
+    --land meadow                  the land the place stands in: meadow, forest, planet or none. The scene file
                                    asks the app for that backdrop, which keeps clear of what stands in
                                    a scene: level ground as far as the place reaches, no tree in a
                                    house, no grass through a floor. Its own grass then covers the open
-                                   ground, and the place adds none in drifts. With none it stands on
-                                   the bare floor, grown over in drifts as well.
+                                   ground, and the place adds none in drifts. A planet is a small world
+                                   under the place, level as far as the place reaches (up to 180 m from
+                                   its middle, less on a planet under 2.6 km in radius). With none it
+                                   stands on the bare floor, grown over in drifts as well.
 
 Laid out as the kit is modelled: x to the right, y away (a building's front at -y before it is
 turned), metres; written as the scene file has it, Y up. The scene names its files by their full
@@ -40,8 +42,8 @@ KITDIR = os.path.abspath(kit.opt("--kit", os.path.join(REPO, "resources", "struc
 OUTROOT = os.path.abspath(kit.opt("--out", os.path.join(REPO, "samples", "places")))
 PLANTS = os.path.abspath(kit.opt("--plants", os.path.join(REPO, "assets", "backdrop")))
 LAND = kit.opt("--land", "meadow")
-if LAND not in ("meadow", "forest", "none"):
-    raise SystemExit("--land is meadow, forest or none")
+if LAND not in ("meadow", "forest", "planet", "none"):
+    raise SystemExit("--land is meadow, forest, planet or none")
 MODULE = 3.0  # a fence piece's length
 
 
@@ -133,7 +135,7 @@ class Place:
                 if r.random() < 0.12 * decay:
                     b.sprout_area("floor", ax, ay, ax + sx, ay + sy, per=0.15)
                     continue
-                b.box("floor", (ax + 0.02, ay + 0.02, 0.0), (ax + sx - 0.02, ay + sy - 0.02, 0.05 + 0.03 * r.random()),
+                b.box("panel", (ax + 0.02, ay + 0.02, 0.0), (ax + sx - 0.02, ay + sy - 0.02, 0.05 + 0.03 * r.random()),
                       tint=np.full(3, 1.0 - 0.14 * r.random()))
                 if r.random() < 0.5 * decay:
                     b.sprout_line("floor", (ax, ay), (ax + sx, ay), every=0.8)
