@@ -307,6 +307,12 @@ class Builder:
             return
         self.emit(mat, P, np.tile(unit(n), (4, 1)), uvs, [(0, 1, 2), (0, 2, 3)], tint)
 
+    def tri(self, mat, pts, uvs, tint=None):
+        P = np.asarray(pts, float)
+        n = np.cross(P[1] - P[0], P[2] - P[0])
+        if np.linalg.norm(n) > 1e-10:
+            self.emit(mat, P, np.tile(unit(n), (3, 1)), uvs, [(0, 1, 2)], tint)
+
     def hexa(self, mat, P8, grain=None, tint=None, skip=()):
         """A six-sided solid from its eight corners (the lower four anticlockwise, then the upper),
         mapped by box projection in its own frame; `grain` is the axis the wood runs along."""
@@ -1877,7 +1883,205 @@ def panel_block(b, floors=5, sections=3, decay=0.5, style="panel"):
                   % (floors, sections, "brick" if brick else "precast panels", state))
 
 
-GENERATORS = {"panel_block": panel_block}
+def fence_diamond(b, state="whole"):
+    """3 m of the precast concrete fence with a field of raised diamonds, standing in two concrete
+    feet: whole, leaning, or fallen on its face (its feet left standing)."""
+    r = b.rng
+    W, H = 2.94, 2.0
+    for fx in (-1.15, 1.15):
+        b.box("stained", (fx - 0.22, -0.32, -0.5), (fx + 0.22, 0.32, 0.3), tint=b.tint(0.15))
+    sg = r.choice((-1, 1))
+    if state == "fallen":
+        frame_ = dict(x=r.uniform(-0.2, 0.2), y=sg * 0.45, z=0.09, rx=sg * (math.pi / 2 - r.uniform(0.0, 0.06)), rz=r.uniform(-0.12, 0.12))
+    else:
+        frame_ = dict(z=0.24, rx=sg * r.uniform(0.1, 0.3) if state == "leaning" else r.uniform(-0.02, 0.02))
+    with b.at(**frame_):
+        t = b.tint(0.16, 0.04)
+        sc = SCALE["concrete"]
+        uo = b.uvo()
+        b.box("concrete", (-W / 2, -0.06, 0.0), (W / 2, 0.06, 0.1), tint=t)
+        b.box("concrete", (-W / 2, -0.06, H - 0.1), (W / 2, 0.06, H), tint=t)
+        b.box("concrete", (-W / 2, -0.06, 0.1), (-W / 2 + 0.1, 0.06, H - 0.1), tint=t)
+        b.box("concrete", (W / 2 - 0.1, -0.06, 0.1), (W / 2, 0.06, H - 0.1), tint=t)
+        xa, za = -W / 2 + 0.1, 0.1
+        rows, cols = 6, 8
+        a, c = (W - 0.2) / cols / 2, (H - 0.2) / rows / 2
+        for side in (-1, 1):
+            yb, yt = side * 0.02, side * 0.058
+
+            def tri(p0, p1, p2):
+                pts = [p0, p1, p2] if side == -1 else [p0, p2, p1]
+                b.tri("concrete", pts, np.array([(q[0], -q[2]) for q in pts]) / sc + uo, t)
+
+            for j in range(rows):
+                for i in range(cols):
+                    cx, cz = xa + a * (2 * i + 1), za + c * (2 * j + 1)
+                    rim = [(cx - a, yb, cz), (cx, yb, cz - c), (cx + a, yb, cz), (cx, yb, cz + c)]
+                    corner = [(cx - a, yb, cz - c), (cx + a, yb, cz - c), (cx + a, yb, cz + c), (cx - a, yb, cz + c)]
+                    for k in range(4):
+                        tri((cx, yt, cz), rim[k], rim[(k + 1) % 4])
+                        tri(corner[k], rim[(k + 1) % 4], rim[k])
+    b.sprout_line("foot", (-1.5, -0.3), (1.5, -0.3), 0.7)
+    b.sprout_line("foot", (-1.5, 0.3), (1.5, 0.3), 0.7)
+    b.meta = dict(kind="fence", module=3.0, note="3 m of precast concrete fence with raised diamonds, in its two feet (%s)" % state)
+
+
+def garage_row(b, units=6, decay=0.5, style="brick"):
+    """A row of lock-up garages under one roof falling to the back, each with its steel doors:
+    `units` of them, `decay` from 0 (doors shut, paint faded) to 1 (doors hanging or gone, roofs
+    fallen in, rubble inside)."""
+    r, d = b.rng, float(decay)
+    UW, UD, HF, HB, T = 3.5, 6.2, 2.75, 2.4, 0.25
+    skin = "yellowbrick" if style == "brick" else "render"
+    ssc = SCALE[skin]
+    L = units * UW
+    x0, y0, y1 = -L / 2, -UD / 2, UD / 2
+    whole = b.tint(0.12, 0.04)
+    gone = [r.random() < max(0.0, d - 0.45) * 0.9 for _ in range(units)]
+    if d >= 0.7 and not any(gone):
+        gone[r.randrange(units)] = True
+
+    def roofz(y):
+        return HF + (HB - HF) * (y - y0) / UD
+
+    b.box("floor", (x0, y0 - 2.5, -1.0), (x0 + L, y1, 0.05))
+
+    def back_top(x):
+        i = min(units - 1, int((L - x) / UW))
+        return ragged(b.seed + i, HB, 0.75, 0.6)(x) if gone[i] else HB
+
+    with b.at(M=frame((x0 + L, y1, 0), (-1, 0, 0), UP)):
+        b.wall(L, back_top, T, skin, "grey", skin, step=0.3 if any(gone) else None, tints=(whole, None), uvo=(0.0, 0.0))
+    for i in range(units + 1):
+        open_ = (i > 0 and gone[i - 1]) or (i < units and gone[i])
+        Lw = UD - 2 * T
+
+        def top(x, i=i):
+            h = roofz(y0 + T + x)
+            return min(h, ragged(b.seed + 40 + i, HF, 1.2, 0.5)(x)) if open_ else h
+
+        if i == 0:
+            M = frame((x0, y1 - T, 0), (0, -1, 0), UP)
+            with b.at(M=M):
+                b.wall(Lw, (lambda x: top(Lw - x)), T, skin, "grey", skin, step=0.3 if open_ else None, tints=(whole, None), uvo=(0.3, 0.0))
+        elif i == units:
+            with b.at(M=frame((x0 + L, y0 + T, 0), (0, 1, 0), UP)):
+                b.wall(Lw, top, T, skin, "grey", skin, step=0.3 if open_ else None, tints=(whole, None), uvo=(0.6, 0.0))
+        else:
+            with b.at(M=frame((x0 + i * UW + 0.07, y0 + T, 0), (0, 1, 0), UP)):
+                b.wall(Lw, top, 0.14, "grey", "grey", skin, step=0.3 if open_ else None)
+    opened = []
+    for i in range(units):
+        xa, xb = x0 + i * UW, x0 + (i + 1) * UW
+        with b.at(M=frame((xa, y0, 0), (1, 0, 0), UP)):
+            b.wall(UW, HF, T, skin, "grey", skin, [(0.35, UW - 0.35, 0.05, 2.25)], ends=(i == 0, i == units - 1),
+                   tints=(whole, None), uvo=((xa - x0) / ssc, 0.0))
+        if gone[i]:
+            with b.at(0.5 * (xa + xb) + r.uniform(-0.3, 0.3), r.uniform(-0.8, 0.8), 0.05):
+                b.mound("rubble", 1.25, 2.3, r.uniform(0.35, 0.6))
+                for _ in range(3):
+                    with b.at(r.uniform(-0.7, 0.7), r.uniform(-1.8, 1.8), r.uniform(0.15, 0.4), rz=r.uniform(0, 3.1), rx=r.uniform(-0.6, 0.6), ry=r.uniform(-0.4, 0.4)):
+                        b.box("tar", (-r.uniform(0.4, 1.0), -r.uniform(0.3, 0.7), -0.07), (r.uniform(0.4, 1.0), r.uniform(0.3, 0.7), 0.07), tint=b.tint(0.2))
+        else:
+            ya, yb = y0 - 0.35, y1 + 0.2
+            xl, xr = xa - (0.2 if i == 0 else 0.0), xb + (0.2 if i == units - 1 else 0.0)
+            b.hexa("tar", [(xl, ya, roofz(ya)), (xr, ya, roofz(ya)), (xr, yb, roofz(yb)), (xl, yb, roofz(yb)),
+                           (xl, ya, roofz(ya) + 0.14), (xr, ya, roofz(ya) + 0.14), (xr, yb, roofz(yb) + 0.14), (xl, yb, roofz(yb) + 0.14)], tint=b.tint(0.12))
+            b.sprout_area("roof", xa, y0, xb, y1, HB + 0.3, 0.05)
+        paint = r.choice(("green", "rust", "redtin", "green", "rust"))
+        tt = b.tint(0.25, 0.06)
+        u = r.random()
+        if u < d * 0.45:
+            angles = [None, None] if r.random() < 0.5 else [None, r.uniform(1.2, 2.0)]
+        elif u < d * 0.45 + 0.2 + 0.35 * d:
+            angles = [r.choice((0.0, r.uniform(0.1, 0.5), r.uniform(1.2, 2.0))), r.uniform(0.15, 1.9)]
+        else:
+            angles = [0.0, 0.0]
+        r.shuffle(angles)
+        if any(a is None or a > 0.6 for a in angles):
+            opened.append(door(0.5 * (xa + xb), y0, 2.8, 2.2, 0, -1))
+        for leaf, ang in enumerate(angles):
+            if ang is None:
+                continue
+            hx, rz = (xa + 0.36, -ang) if leaf == 0 else (xb - 0.36, math.pi + ang)
+            sgn = 1 if leaf == 0 else -1
+            with b.at(hx, y0 + 0.1, 0.07, rz=rz):
+                b.box(paint, (0, -0.02, 0), (1.39, 0.02, 2.16), tint=tt)
+                for z in (0.25, 1.08, 1.9):
+                    b.box(paint, (0.03, sgn * 0.02 if sgn > 0 else -0.045, z - 0.03), (1.36, 0.045 if sgn > 0 else -0.02, z + 0.03), tint=tt)
+    b.sprout_round(x0, y0, x0 + L, y1)
+    b.meta = dict(kind="garage", enterable=bool(opened), generator="garage_row", units=units, decay=d, style=style, doors=opened,
+                  note="a row of %d lock-up garages, %s" % (units, "doors shut" if d < 0.3 else "some open, some gone" if d < 0.7 else "roofs fallen in"))
+
+
+def pipes(b, pts, r=0.2, gap=0.56, decay=0.5, every=5.0):
+    """Two lagged heating pipes side by side along a line of points (the pipes' middle: x, y and
+    their height), on trestles: low concrete ones, steel frames where the line climbs to cross a
+    road. Where the lagging has gone the bare pipe shows, thinner and rusted."""
+    rng, d = b.rng, float(decay)
+    pts = [np.array(p, float) for p in pts]
+    n = len(pts)
+    # the level direction at each point (a riser takes its neighbours')
+    dirs, last = [], np.array((1.0, 0.0))
+    for i in range(n):
+        v = (pts[min(i + 1, n - 1)] - pts[max(i - 1, 0)])[:2]
+        if np.linalg.norm(v) > 1e-6:
+            last = v / np.linalg.norm(v)
+        dirs.append(last)
+    for i in range(n):
+        if np.linalg.norm((pts[min(i + 1, n - 1)] - pts[max(i - 1, 0)])[:2]) <= 1e-6:
+            dirs[i] = dirs[i - 1] if i else dirs[i]
+    side = [np.array((-v[1], v[0], 0.0)) for v in dirs]
+    for sg in (-1, 1):
+        line = [p + sg * gap / 2 * s for p, s in zip(pts, side)]
+        for a, e in zip(line[:-1], line[1:]):
+            L = float(np.linalg.norm(e - a))
+            k = max(1, int(round(L / 3.0)))
+            for j in range(k):
+                p0, p1 = a + (e - a) * j / k, a + (e - a) * (j + 1) / k
+                if rng.random() < 0.08 + 0.45 * d:
+                    u = (p1 - p0) / np.linalg.norm(p1 - p0)
+                    b.tube("rust", p0, p1, r * 0.6, 10, False)
+                    b.tube("tin", p0, p0 + u * 0.05, r, 10, True)
+                    b.tube("tin", p1 - u * 0.05, p1, r, 10, True)
+                else:
+                    t = b.tint(0.25, 0.06)
+                    b.tube("tin", p0, p1, r, 10, False, tint=t)
+                    u = (p1 - p0) / np.linalg.norm(p1 - p0)
+                    m = max(1, int(np.linalg.norm(p1 - p0) / 1.1))
+                    for h in range(m):
+                        c = p0 + (p1 - p0) * (h + 0.5) / m
+                        b.tube("rust", c - u * 0.02, c + u * 0.02, r + 0.008, 10, False)
+        for q in line:
+            with b.at(q[0], q[1], q[2]):
+                prof = [(r * 1.03 * math.sin(a), -r * 1.03 * math.cos(a)) for a in np.linspace(0, math.pi, 7)]
+                b.lathe("tin", prof, 10)
+    # the trestles
+    run = every / 2
+    for a, e in zip(pts[:-1], pts[1:]):
+        plan = float(np.linalg.norm((e - a)[:2]))
+        if plan < 1e-6:
+            continue
+        u = (e - a) / plan
+        cross = np.array((-u[1], u[0], 0.0))
+        while run < plan:
+            c = a + u * run
+            half = gap / 2 + r + 0.12
+            if c[2] < 1.7:
+                b.beam("stained", c - cross * half + (0, 0, -c[2] - 0.8), c - cross * half + (0, 0, -r - 0.02), 0.22, 0.22, grain=False)
+                b.beam("stained", c + cross * half + (0, 0, -c[2] - 0.8), c + cross * half + (0, 0, -r - 0.02), 0.22, 0.22, grain=False)
+                b.beam("stained", c - cross * (half + 0.15) + (0, 0, -r - 0.1), c + cross * (half + 0.15) + (0, 0, -r - 0.1), 0.24, 0.16, grain=False)
+            else:
+                for q in (-1, 1):
+                    b.tube("rust", c + q * cross * (half + 0.25) + (0, 0, -c[2] - 0.5), c + q * cross * half + (0, 0, -r - 0.1), 0.05, 8)
+                b.beam("rust", c - cross * (half + 0.1) + (0, 0, -r - 0.07), c + cross * (half + 0.1) + (0, 0, -r - 0.07), 0.1, 0.12, grain=False)
+            b.sprout_about(c[0], c[1], 0.8, 2)
+            run += every
+        run -= plan
+    b.meta = dict(kind="pipes", note="two lagged heating pipes on trestles")
+
+
+GENERATORS = {"panel_block": panel_block, "garage_row": garage_row}
 
 
 KIT = [
@@ -1909,6 +2113,14 @@ KIT = [
     ("wall_panel", wall_panel, 61),
     ("wall_panel_broken", lambda b: wall_panel(b, True), 67),
     ("wall_post", wall_post, 71),
+    ("fence_diamond", fence_diamond, 83),
+    ("fence_diamond_leaning", lambda b: fence_diamond(b, "leaning"), 89),
+    ("fence_diamond_fallen", lambda b: fence_diamond(b, "fallen"), 97),
+    ("garage_row_6_shut", lambda b: garage_row(b, 6, 0.15), 137),
+    ("garage_row_8_derelict", lambda b: garage_row(b, 8, 0.85), 139),
+    ("pipes_straight", lambda b: pipes(b, [(-6, 0, 0.9), (6, 0, 0.9)]), 149),
+    ("pipes_arch", lambda b: pipes(b, [(-7.5, 0, 0.9), (-3, 0, 0.9), (-3, 0, 4.6), (3, 0, 4.6), (3, 0, 0.9), (7.5, 0, 0.9)]), 151),
+    ("pipes_loop", lambda b: pipes(b, [(-6, 0, 0.9), (-1.5, 0, 0.9), (-1.5, 2.6, 0.9), (1.5, 2.6, 0.9), (1.5, 0, 0.9), (6, 0, 0.9)]), 157),
 ]
 
 

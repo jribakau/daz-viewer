@@ -860,6 +860,14 @@ first trial after a long still 260 ms (see the entry below).
   still in wind; a shrub at a wall's foot reaches through the wall; firs only (the kit has no
   broadleaf); with a meadow or forest backdrop its own plants still stand inside the buildings (the
   planter needs to keep clear of props: a renderer change).
+  **A yard's own pieces** (same day): `fence_diamond` (the precast fence with raised diamonds: whole,
+  leaning, fallen), `garage_row` (lock-ups under one roof from `units` and `decay`, a generator like
+  the flats) and `pipes` (two lagged heating pipes along any line of points, on trestles, with an
+  arch over a lane and an expansion loop as kit pieces). An estate now has a garage row made for it
+  and pipes from its tank yard to the back of its first block; a depot stands inside the diamond
+  fence. The kit is 36 structures. Left: a place's first open cooks its textures (a minute in a
+  fresh cache, under a second after); pipes pass through whatever stands on their line; lock-ups
+  are empty inside.
 - **Bounded protocol reads for HDDs** — untested. `protocol::handle` runs on tokio's blocking pool
   (512 threads); fewer parallel reads would need a limit of our own.
 - **Verbatim paths sent to the frontend** — edge case. `dunce` keeps the `\\?\` prefix where

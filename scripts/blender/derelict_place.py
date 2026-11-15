@@ -74,6 +74,7 @@ class Place:
         self.clear = []     # outlines nothing is put on
         self.runs = kit.Builder(name + "_runs", seed)
         self.pieces = 0
+        self.piped = 0.0    # metres of heating pipe
         self.made = 0
         self.note = ""
         self.planted = []   # what grows: plant, x, y, z, turn, size
@@ -198,6 +199,12 @@ class Place:
                 self.planted.append((what, x + r.gauss(0, spread), y + r.gauss(0, spread), z - 0.02, r.uniform(0, 2 * math.pi), small * r.uniform(*f["scale"])))
         return len(self.planted)
 
+    def pipes(self, pts, decay=0.5):
+        """Heating pipes along a line of points (x, y and the height of their middle), in the model of the runs."""
+        kit.pipes(self.runs, pts, decay=decay)
+        self.pieces += 1
+        self.piped += sum(float(np.linalg.norm(np.subtract(e, a))) for a, e in zip(pts[:-1], pts[1:]))
+
     def bounds(self):
         pts = np.concatenate([i["outline"] for i in self.items])
         return pts.min(0), pts.max(0)
@@ -222,7 +229,7 @@ class Place:
         if self.pieces:
             self.runs.meta = dict(kind="fence", note="the fence and wall runs of %s" % self.name)
             e = kit.write_gltf(self.runs, self.sets, out=self.dir, tex=self.tex)
-            prop(os.path.join(self.dir, e["file"]), "Fences")
+            prop(os.path.join(self.dir, e["file"]), "Fences and pipes" if self.piped else "Fences")
         grown = ""
         if self.planted:
             path, n, tris = write_growth(self.dir, self.name + "_growth", self.planted)
@@ -411,14 +418,20 @@ def concrete_wall(decay):
     return [kit.wall_panel] * 4 + [lambda b: kit.wall_panel(b, True)] * (1 + int(decay * 4))
 
 
+def diamond_fence(decay):
+    return ([kit.fence_diamond] * 5 + [lambda b: kit.fence_diamond(b, "leaning")] * (1 + int(decay * 3))
+            + [lambda b: kit.fence_diamond(b, "fallen")] * (1 + int(decay * 2)))
+
+
 PICKETS = [kit.fence_planks]
 
 
 # ------------------------------------------------------------------ the places
 def estate(p, blocks=3, decay=0.5):
     """Blocks of flats of one series round a yard: two face each other across it, a third closes an
-    end, a fourth stands behind. At the open end garages and sheds, beyond them a fuel tank inside a
-    wall and a water tower; past the closed end a block that was never finished."""
+    end, a fourth stands behind. At the open end a row of garages and sheds, beyond them a fuel tank
+    inside a wall and a water tower, and from there the heating pipes run on trestles to the back of
+    the first block, over the lane by an arch; past the closed end a block that was never finished."""
     r = p.rng
     D, yard = 11.6, r.uniform(26, 34)
     side = r.choice((-1, 1))                                  # which end the third block closes
@@ -439,7 +452,9 @@ def estate(p, blocks=3, decay=0.5):
         p.put(names[3], r.uniform(-4, 4), yard / 2 + D + 24 + D / 2, 0.0, force=True)
     p.keep(-half, -yard / 2 + 3, half, yard / 2 - 3)          # the yard stays a yard
     gx = -side * (half + 16)                                   # the open end: garages, sheds, a container or two
-    p.put("garage", gx, r.uniform(-4, 4), side * math.pi / 2, margin=2)
+    row = p.make("garage_row", r.randrange(1 << 16), units=r.choice((4, 5, 6, 8)), decay=round(min(1.0, max(0.05, decay + r.uniform(-0.2, 0.3))), 2),
+                 style=r.choice(("brick", "render")))
+    p.put(row, gx, r.uniform(-4, 4), side * math.pi / 2, margin=2)
     p.near(["tin_shed", "tin_shed", "container_closed", "container_open"], gx, 0, 9, 22, n=3, margin=1.5,
            rots=(0, math.pi / 2, math.pi, -math.pi / 2))
     tx, ty = -side * (half + 46), r.uniform(4, 14)             # the boiler yard: a tank inside a wall, a tower
@@ -450,6 +465,10 @@ def estate(p, blocks=3, decay=0.5):
     p.run([(tx - 12, ty - 10), (tx + 12, ty - 10), (tx + 12, ty + 10), (tx - 12, ty + 10)], w, gap=0.1 + 0.3 * decay, post=kit.wall_post, closed=True)
     north = yard / 2 + D + (24 + D if blocks > 3 else 0) + 7
     p.run([(half + 8, north), (-half - 8, north)], sheet_fence(decay), gap=0.08 + 0.3 * decay, post=kit.fence_post)
+    ya = yard / 2 + D + 4                                      # the pipes: 4 m behind the first block
+    xe = side * half * r.uniform(0.1, 0.5)
+    p.pipes([(tx, ty + 11.5, 0.05), (tx, ty + 11.5, 0.9), (tx, ya, 0.9), (-side * (half + 11), ya, 0.9), (-side * (half + 11), ya, 4.6),
+             (-side * (half + 5), ya, 4.6), (-side * (half + 5), ya, 0.9), (xe, ya, 0.9), (xe, ya - 4.25, 0.9)], decay)
     p.note = "estate of %d %s blocks, %d floors" % (blocks, style, floors)
 
 
@@ -475,8 +494,8 @@ def farm(p, decay=0.5):
 
 def depot(p, decay=0.5):
     """A hangar on an apron kept clear (room to land), a tank, a workshop, containers in a row, one
-    stacked, a mast in a corner and a guard tower by the gate, inside a concrete wall; pillboxes
-    beyond its corners."""
+    stacked, a mast in a corner and a guard tower by the gate, inside a fence of concrete panels;
+    pillboxes beyond its corners."""
     r = p.rng
     side = r.choice((-1, 1))
     p.put("hangar", 0, 20, 0.0, force=True)
@@ -494,7 +513,7 @@ def depot(p, decay=0.5):
     p.near(["tin_shed"], -side * 38, 4, 0, 8, n=1, margin=1.5)
     p.put("pillbox", -side * r.uniform(60, 66), -r.uniform(56, 62), r.uniform(0, 1.0), margin=2)
     p.put("pillbox", side * r.uniform(60, 66), r.uniform(58, 64), math.pi + r.uniform(0, 1.0), margin=2)
-    p.run([(8, -52), (48, -52), (48, 52), (-48, 52), (-48, -52), (-8, -52)], concrete_wall(decay), gap=0.04 + 0.25 * decay, post=kit.wall_post)
+    p.run([(8, -52), (48, -52), (48, 52), (-48, 52), (-48, -52), (-8, -52)], diamond_fence(decay), gap=0.03 + 0.2 * decay)
     p.run([(-side * 20, 6), (-side * 20, 34)], sheet_fence(decay), gap=0.1 + 0.3 * decay, post=kit.fence_post)
     p.note = "depot"
 

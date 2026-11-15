@@ -82,11 +82,18 @@ class Places(unittest.TestCase):
                     self.assertTrue(os.path.exists(q["source"]["path"][:-5] + ".bin"))
                     self.assertAlmostEqual(sum(v * v for v in q["transform"]["r"]), 1.0, places=4)
                     self.assertEqual(q["parent"], "g:0")
-                fences = next(q for q in models if q["name"] == "Fences")
+                fences = next(q for q in models if q["name"].startswith("Fences"))
                 with open(fences["source"]["path"]) as f:
                     doc = json.load(f)
                 for image in doc.get("images", []):
                     self.assertTrue(os.path.exists(os.path.join(p.dir, image["uri"])), image["uri"])
+
+    def test_an_estate_has_its_garages_and_its_heating_pipes(self):
+        p = dp.Place("t_estate_pipes", 5)
+        dp.estate(p)
+        self.assertTrue(any("garage_row" in i["name"] for i in p.items))
+        self.assertGreater(p.piped, 60)
+        self.assertIn("tin", p.runs.parts)
 
     def test_an_estate_has_the_blocks_asked_for_made_for_it(self):
         p = dp.Place("t_estate_blocks", 4)
