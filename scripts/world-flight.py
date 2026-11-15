@@ -15,7 +15,8 @@ A leg's numbers: the gaps between rendered frames (/frametimes), the profiler's 
 (the scene's sync: its CPU time is what a change costs) and `Path Trace (RTX)` sections, the TLAS
 build's GPU time (the `blasTimeBuilds` line in native.log), and the planet's stream
 (backdrop.status): quads wanted and not yet drawn, how late the latest is (0: just asked for,
-toward 1: the camera is at it), plants standing.
+toward 1: the camera is at it), plants standing, and what following the camera costs the host a
+frame.
 
 Needs what scripts/fv.py needs, the kit downloaded (World > Plants in the app), and a GPU nobody
 else is timing on. A few minutes.
@@ -26,6 +27,7 @@ import json
 import math
 import re
 import statistics
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -48,6 +50,14 @@ def percentile(values, share):
         return 0.0
     ordered = sorted(values)
     return ordered[min(len(ordered) - 1, int(share * len(ordered)))]
+
+
+def gpu_memory():
+    """The card's memory in use, MiB (everything on it: read against another run's, not alone)."""
+    try:
+        return int(subprocess.run(["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=10).stdout.split()[0])
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def status(s, at=None):
@@ -117,6 +127,7 @@ def fly(s, name, start, heading):
     log_from = log.stat().st_size
     times_from = json.loads(s.get("/frametimes"))["next"]
     intervals, sections, waiting, late, standing, heights = [], {n: {"cpu": [], "gpu": []} for n in SECTIONS}, [], [], [], []
+    follow_from = status(s).get("follow")  # (a renderer before it counted them has none)
     t0 = time.perf_counter()
     last_poll = last_stats = 0.0
     over = wanted
@@ -148,6 +159,10 @@ def fly(s, name, start, heading):
             times_from = got["next"]
         goto(s, [start[0] + heading[0] * along, y, start[1] + heading[1] * along], heading, down=0.5 if descent else 0.12)
     intervals += json.loads(s.get(f"/frametimes?since={times_from}"))["interval"]
+    ended = status(s)
+    follow_to, host, shown = ended.get("follow"), {"ms": None, "slow": None}, ended["shown"]
+    if follow_from and follow_to and follow_to["frames"] > follow_from["frames"]:
+        host = {"ms": round((follow_to["ms"] - follow_from["ms"]) / (follow_to["frames"] - follow_from["frames"]), 3), "slow": follow_to["slow"] - follow_from["slow"]}
     with open(log, "r", encoding="utf-8", errors="replace") as f:
         f.seek(log_from)
         tlas = [(float(m.group(1)), int(m.group(2))) for m in TLAS_LINE.finditer(f.read())]
@@ -162,16 +177,22 @@ def fly(s, name, start, heading):
         "stream": {"waiting": middle(waiting), "waitingWorst": max(waiting, default=0), "late": middle(late), "lateWorst": round(max(late, default=0.0), 3),
                    "plants": int(statistics.median(standing)) if standing else 0, "plantsMost": max(standing, default=0)},
         "height": {"least": round(min(heights, default=0.0), 1), "most": round(max(heights, default=0.0), 1)},
+        # what following the camera costs the host a frame (the cut, quads landing, plants shown by
+        # their distance, grass tiles), and its frames of over 4 ms
+        "host": host,
+        "quads": shown,
+        "gpuMB": gpu_memory(),
     }
 
 
 def table(result, against=None):
-    rows = [("", "frames", "gap med", "p95", "worst", ">33", ">50", "sync cpu", "worst", "trace gpu", "tlas gpu", "rows", "late", "worst", "waiting", "plants")]
+    rows = [("", "frames", "gap med", "p95", "worst", ">33", ">50", "sync cpu", "worst", "host cpu", ">4", "trace gpu", "tlas gpu", "rows", "late", "worst", "waiting", "plants", "quads", "gpu MB")]
     for runs in ([result] if not against else [against, result]):
         for name, leg in runs["legs"].items():
             g, sec, st = leg["gapMs"], leg["sections"], leg["stream"]
+            host = leg.get("host") or {"ms": None, "slow": None}
             rows.append((f"{runs['label']} {name}", leg["frames"], g["median"], g["p95"], g["worst"], g["over33"], g["over50"], sec["Retained sync"]["cpu"], sec["Retained sync"]["cpuWorst"],
-                         sec["Path Trace (RTX)"]["gpu"], leg["tlas"]["ms"], leg["tlas"]["rows"], st["late"], st["lateWorst"], st["waitingWorst"], st["plants"]))
+                         host["ms"], host["slow"], sec["Path Trace (RTX)"]["gpu"], leg["tlas"]["ms"], leg["tlas"]["rows"], st["late"], st["lateWorst"], st["waitingWorst"], st["plants"], leg.get("quads"), leg.get("gpuMB")))
     widths = [max(len(str(r[c])) for r in rows) for c in range(len(rows[0]))]
     return "\n".join("  ".join(str(v).rjust(w) if c else str(v).ljust(w) for c, (v, w) in enumerate(zip(r, widths))) for r in rows)
 
