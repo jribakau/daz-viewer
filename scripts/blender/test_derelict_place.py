@@ -87,6 +87,8 @@ class Places(unittest.TestCase):
                             self.assertTrue(os.path.exists(os.path.join(os.path.dirname(q["source"]["path"]), part["uri"])), part["uri"])
                     self.assertAlmostEqual(sum(v * v for v in q["transform"]["r"]), 1.0, places=4)
                     self.assertEqual(q["parent"], "g:0")
+                if p.roadside:
+                    continue   # (a thing by a road of the land: no fence or road of its own)
                 fences = next(q for q in models if q["name"].startswith("Fences"))
                 with open(fences["source"]["path"]) as f:
                     doc = json.load(f)
@@ -139,6 +141,9 @@ class Roads(unittest.TestCase):
             for seed in (1, 2, 3):
                 p = dp.Place("t_road_%s_%d" % (kind, seed), seed)
                 dp.PLACES[kind](p)
+                if p.roadside:
+                    self.assertFalse(p.ways, kind + " stands on a road of the land and has none")
+                    continue
                 self.assertTrue(p.ways, kind)
                 for i in p.items:
                     # (what was put there on purpose: a barrier across a road, a lamp whose arm is over it;
@@ -148,7 +153,7 @@ class Roads(unittest.TestCase):
                     for w in p.ways:
                         self.assertFalse(dp.overlap(i["outline"], w), "%s %d: %s on a road" % (kind, seed, i["name"]))
                 # a road lies on the ground, a hand high; a farm's is a track of earth
-                mat = "dirt" if kind in ("farm", "outpost") else "tar"
+                mat = "dirt" if kind in ("farm", "outpost", "hamlet", "camp") else "tar"
                 P = np.concatenate(p.runs.parts[mat]["P"])
                 self.assertLessEqual(P[:, 2].max(), 0.05 + 1e-9)
                 self.assertEqual(P[:, 2].min(), 0.0)
@@ -190,7 +195,7 @@ class Packs(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.root = os.path.join(OUT, "packs")
-        cls.path = dp.packs(cls.root, [("farm", dict(seed=2, decay=0.6)), ("depot", dict(seed=1)), ("outpost", dict(seed=3))])
+        cls.path = dp.packs(cls.root, [("farm", dict(seed=2, decay=0.6)), ("depot", dict(seed=1)), ("outpost", dict(seed=3)), ("checkpoint", dict(seed=1))])
         with open(cls.path) as f:
             cls.doc = json.load(f)
         cls.by = {e["name"]: e for e in cls.doc["packs"]}
@@ -207,7 +212,7 @@ class Packs(unittest.TestCase):
                 self.assertTrue(os.path.exists(os.path.join(self.root, q["file"])), q["file"])
                 self.assertTrue(q["copies"])
                 for c in q["copies"]:
-                    self.assertEqual(len(c), 4)
+                    self.assertIn(len(c), (4, 5), "x, y, z and a turn; and its chance, where it is not at every site")
         # what is made for a place is in its folder, what is the kit's is named once for every pack
         farm = self.by["farm_2"]
         files = [q["file"] for q in farm["pieces"]]
@@ -274,8 +279,63 @@ class Packs(unittest.TestCase):
         for i in p.items:
             if i["z"] == 0:
                 c, size = i["outline"].mean(0), np.ptp(i["outline"], 0).min()
-                # (a drum is smaller than a cell: nothing is planted by it, grass may grow to it)
-                self.assertIn(cell(c[0], c[1]), "3" if size > 2.5 else "23", i["name"])
+                # (a drum is smaller than a cell: nothing is planted by it, grass may grow to it; so
+                # it may where something stands that is not at every site)
+                self.assertIn(cell(c[0], c[1]), "3" if size > 2.5 and i["chance"] >= 1 else "23", i["name"])
+
+    def test_what_was_left_about_has_a_chance_and_covers_no_ground(self):
+        p = dp.Place("t_left", 2, self.root)
+        dp.farm(p, decay=0.6)
+        e = p.pack("farm", self.root)
+        copies = {q["file"]: q["copies"] for q in e["pieces"]}
+        self.assertEqual([len(c) for c in copies[self.kit("cabin.gltf")]], [4], "what the place is stands at every site")
+        self.assertEqual([len(c) for c in copies[self.kit("plank_barn.gltf")]], [4])
+        cart = copies[self.kit("cart.gltf")][0]
+        self.assertEqual(len(cart), 5)
+        self.assertEqual(cart[4], 0.6)
+        left = [c for cs in copies.values() for c in cs if len(c) == 5]
+        self.assertGreater(len(left), 5)
+        self.assertTrue(all(0.0 < c[4] < 1.0 for c in left))
+        # the cart is big enough to cover its ground, and does not: grass grows where it is not
+        rows, r = e["clear"]["rows"], e["radius"]
+        self.assertEqual(rows[int(math.floor(cart[2] + r))][int(math.floor(cart[0] + r))], "2")
+        # and a scene file has everything
+        self.assertEqual(sum(i["chance"] < 1 for i in p.items), len(left))
+
+    def test_a_thing_by_a_road_is_laid_about_the_roads_middle(self):
+        e = self.by["checkpoint_1"]
+        self.assertEqual(e["gates"], [], "no road is led to it: it stands on one")
+        self.assertFalse(any(q.get("growth") for q in e["pieces"]), "nothing grows over it: it is not on a floor")
+        blocks = [c for q in e["pieces"] if "road_barrier" in q["file"] for c in q["copies"]]
+        self.assertGreaterEqual(len(blocks), 2)
+        self.assertTrue(all(abs(c[0]) < 2.5 for c in blocks), "the blocks are on the carriageway, either side of its middle")
+        self.assertTrue(any(c[0] < 0 for c in blocks) and any(c[0] > 0 for c in blocks))
+        (pillbox,) = next(q for q in e["pieces"] if q["file"] == self.kit("pillbox.gltf"))["copies"]
+        self.assertGreater(abs(pillbox[0]), 6.0, "and the pillbox is off it")
+        self.assertLess(e["radius"], 25)
+        (rule,) = [a for a in self.doc["rules"]["along"] if a["kind"] == "checkpoint"]
+        self.assertLess(abs(rule["side"]), 0.1)
+        self.assertGreater(rule["slope"], 0.0, "a group: only on ground near enough level")
+        self.assertEqual(self.doc["rules"]["along"][0]["kind"], "checkpoint", "stood first, so a lamp keeps clear of it")
+        self.assertNotIn("checkpoint", [k["kind"] for k in self.doc["rules"]["kinds"]])
+
+    def test_every_kind_lays_out_with_nothing_it_is_made_of_in_anything_else(self):
+        for kind, params in dp.PACKS:
+            params = dict(params)
+            p = dp.Place("t_every", int(params.pop("seed", 1)), self.root)
+            dp.PLACES[kind](p, **params)
+            e = p.pack(kind, self.root)
+            self.assertEqual(len(e["gates"]), 0 if p.roadside else 1, kind)
+            self.assertLess(e["radius"], 115, kind)
+            self.assertTrue(any(len(c) == 5 for q in e["pieces"] for c in q["copies"]), kind + ": something of it may or may not be there")
+            # (what the place is made of; a car left before a garage door is in the garage's outline)
+            stood = [i for i in p.items if i["z"] == 0 and i["chance"] >= 1 and np.ptp(i["outline"], 0).max() > 2.5]
+            for a in range(len(stood)):
+                for b in range(a + 1, len(stood)):
+                    self.assertFalse(dp.overlap(stood[a]["outline"], stood[b]["outline"]), "%s: %s in %s" % (p.name, stood[a]["name"], stood[b]["name"]))
+        rules = {k["kind"]: k for k in dp.RULES["kinds"]}
+        self.assertEqual(rules["works"]["most"], 1, "there is one on a planet")
+        self.assertEqual({k for k, _ in dp.PACKS} - set(rules), {"checkpoint"}, "every kind laid has its rule, but what stands along a road")
 
     def test_single_things_are_packs_and_the_rules_name_only_kinds_there_are(self):
         self.assertEqual(self.by["lamp_post"]["kind"], "lamp")

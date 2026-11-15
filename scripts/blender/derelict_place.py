@@ -1,4 +1,5 @@
-"""Little places laid out from the structures kit: a housing estate, a farm, a depot. Each is written
+"""Little places laid out from the structures kit: a housing estate, a farm, a depot, an outpost, a
+hamlet, a camp, a service yard, an airstrip, the works, a checkpoint on a road. Each is written
 as a scene file (.fvscene) the app opens, its buildings props of their own, with what is made for
 that place alone beside it: its blocks of flats (derelict_kit's panel_block, new ones every time)
 and one model of all its fence and wall runs.
@@ -17,6 +18,10 @@ no grass grows through, and where nothing of the planet's is planted). Single th
 (a lamp post, a ruin), and the catalogue's rules say which kinds stand where: in which land, on what
 slope, how far apart, by what road, or along one. Nothing of it is the engine's: a new kind of place
 is a function here and a rule.
+
+What was left lying about a place (a drum, a bench, a car under a sheet) is put with a `chance`: the
+share of the sites of the pack it is at. A planet gives each site its own share of those, so no two
+sites of a pack are alike; a scene file has all of them.
 
     --kit resources/structures     where the kit is (structures.json, textures/)
     --out samples/places           where places go, each in a folder of its name
@@ -126,6 +131,7 @@ class Place:
         self.made = 0
         self.note = ""
         self.planted = []   # what grows: plant, x, y, z, turn, size
+        self.roadside = False   # a thing by a road of the land, laid about the road's middle: its pack is about the layout's origin, and nothing grows over it
 
     def rect(self, name):
         lo, hi = self.kit[name]["min"], self.kit[name]["max"]
@@ -135,19 +141,21 @@ class Place:
         mine = corners(rect, x, y, rot, margin)
         return not any(overlap(mine, o) for o in [i["outline"] for i in self.items] + self.clear)
 
-    def put(self, name, x, y, rot=0.0, z=0.0, margin=1.0, force=False):
+    def put(self, name, x, y, rot=0.0, z=0.0, margin=1.0, force=False, chance=1.0):
         """Stands a structure of the kit at x, y, turned `rot` anticlockwise; False where it would
-        stand on another (unless forced)."""
+        stand on another (unless forced). `chance`: of the sites a planet stands the place at, the
+        share this is at (what was left lying about; what the place is has 1)."""
         if name not in self.kit:
             return False   # (one of Poly Haven's, not fetched)
         rect = self.rect(name)
         if not force and not self.free(rect, x, y, rot, margin):
             return False
-        self.items.append(dict(name=name, x=x, y=y, z=z, rot=rot, outline=corners(rect, x, y, rot), forced=force))
+        self.items.append(dict(name=name, x=x, y=y, z=z, rot=rot, outline=corners(rect, x, y, rot), forced=force, chance=chance))
         return True
 
-    def near(self, names, x, y, r0, r1, n=1, margin=1.5, rots=None, tries=80):
-        """Stands n of `names` between r0 and r1 from a point, wherever there is room; how many it stood."""
+    def near(self, names, x, y, r0, r1, n=1, margin=1.5, rots=None, tries=80, chance=0.6):
+        """Stands n of `names` between r0 and r1 from a point, wherever there is room; how many it
+        stood. What is strewn like this was left there: a site has it by `chance` (see put)."""
         done = 0
         names = [q for q in names if q in self.kit]
         for _ in range(tries if names else 0):
@@ -155,7 +163,7 @@ class Place:
                 break
             a, q = self.rng.uniform(0, 2 * math.pi), self.rng.uniform(r0, r1)
             rot = self.rng.choice(rots) if rots else self.rng.uniform(0, 2 * math.pi)
-            done += self.put(self.rng.choice(names), x + q * math.cos(a), y + q * math.sin(a), rot, margin=margin)
+            done += self.put(self.rng.choice(names), x + q * math.cos(a), y + q * math.sin(a), rot, margin=margin, chance=chance)
         return done
 
     def keep(self, x0, y0, x1, y1):
@@ -421,26 +429,28 @@ class Place:
         own, grown = self.own()
         outlines = [i["outline"] for i in self.items] + self.ways + self.paved + self.fenced
         pts = np.concatenate(outlines + [g[0][None, :] for g in self.gates])
-        mid = 0.5 * (pts.min(0) + pts.max(0))
+        mid = np.zeros(2) if self.roadside else 0.5 * (pts.min(0) + pts.max(0))
         radius = math.ceil(float(np.linalg.norm(pts - mid, axis=1).max()) + 3.0)
         pieces = {}
 
-        def copy(path, x=None, y=None, z=0.0, rot=0.0, growth=False):
+        def copy(path, x=None, y=None, z=0.0, rot=0.0, growth=False, chance=1.0):
             rel = os.path.relpath(path, root).replace("\\", "/")
             e = pieces.setdefault(rel, dict(file=rel, copies=[]))
             if growth:
                 e["growth"] = True
             x, y = (mid[0], mid[1]) if x is None else (x, y)
-            e["copies"].append([round(x - mid[0], 3), round(z, 3), round(-(y - mid[1]), 3), round(rot, 5)])
+            # (x, y, z and its turn; and its chance, where it is not at every site)
+            e["copies"].append([round(x - mid[0], 3), round(z, 3), round(-(y - mid[1]), 3), round(rot, 5)] + ([round(chance, 3)] if chance < 1.0 else []))
 
         for i in self.items:
-            copy(self.kit[i["name"]]["path"], i["x"], i["y"], i["z"], i["rot"])
+            copy(self.kit[i["name"]]["path"], i["x"], i["y"], i["z"], i["rot"], chance=i["chance"])
         for path, label in own:
             # (they are modelled about the layout's origin, not the place's middle)
             copy(path, 0.0, 0.0, growth=label == "Growth")
         # the ground it covers, a cell a metre: 1 where something lies on it (no grass through a floor
         # or a road), 2 where nothing of the land's is to stand (no tree in a yard, through a fence,
-        # against a wall)
+        # against a wall). What may not be there covers nothing: grass grows where it is not, and
+        # round its foot where it is.
         n = 2 * radius
         q = -radius + 0.5 + np.arange(n)
         X, Z = np.meshgrid(q, q)             # a row is one z, as the app has it
@@ -448,7 +458,8 @@ class Place:
         covered, kept = np.zeros((n, n), bool), np.zeros((n, n), bool)
         for i in self.items:
             if i["z"] == 0:
-                covered |= within(grown_by(i["outline"], 0.2), LX, LY)
+                if i["chance"] >= 1.0:
+                    covered |= within(grown_by(i["outline"], 0.2), LX, LY)
                 kept |= within(grown_by(i["outline"], 2.5), LX, LY)
         for o in self.ways + self.paved:
             covered |= within(o, LX, LY)
@@ -742,9 +753,9 @@ def estate(p, blocks=3, decay=0.5):
                 p.path([at, (at[0], to)], 1.2, decay)
             # a bench by the door, its back to the wall, and a bin across the path from it
             back = at - f * 0.2
-            p.put("painted_wooden_bench", back[0] + 1.9, back[1], item["rot"] + r.uniform(-0.15, 0.15), force=True)
+            p.put("painted_wooden_bench", back[0] + 1.9, back[1], item["rot"] + r.uniform(-0.15, 0.15), force=True, chance=0.7)
             if r.random() < 0.6:
-                p.put(r.choice(("metal_trash_can_1", "metal_trash_can_2")), back[0] - 1.5, back[1] + f[1] * 0.1, r.uniform(0, 6.3), force=True)
+                p.put(r.choice(("metal_trash_can_1", "metal_trash_can_2")), back[0] - 1.5, back[1] + f[1] * 0.1, r.uniform(0, 6.3), force=True, chance=0.7)
                 if r.random() < 0.5:
                     p.near(["trashbag"], back[0] - 1.9, back[1], 0.5, 1.2, n=r.randint(1, 3), margin=0.05)
     if blocks > 2:
@@ -757,26 +768,27 @@ def estate(p, blocks=3, decay=0.5):
     spots = [-11.0, -5.5, 0.0, 5.5, 11.0]
     r.shuffle(spots)
     for name, dx in zip(("sandbox", "swing", "slide", "climbing_arch", "merry_go_round"), spots):
-        p.put(name, x0 + dx + r.uniform(-0.6, 0.6), yc + r.uniform(-0.25, 0.25) * (y1 - y0), r.choice((0.0, math.pi / 2, math.pi, -math.pi / 2)) + r.uniform(-0.2, 0.2), margin=0.6)
-    p.put("clothes_posts", -side * half * 0.45, yc + r.uniform(-2, 2), r.uniform(-0.2, 0.2), margin=0.5)
-    p.put("carpet_rack", -side * half * 0.45 - side * 6, yc + r.uniform(-3, 3), math.pi / 2 + r.uniform(-0.3, 0.3), margin=0.5)
+        p.put(name, x0 + dx + r.uniform(-0.6, 0.6), yc + r.uniform(-0.25, 0.25) * (y1 - y0), r.choice((0.0, math.pi / 2, math.pi, -math.pi / 2)) + r.uniform(-0.2, 0.2), margin=0.6,
+              chance=0.85)
+    p.put("clothes_posts", -side * half * 0.45, yc + r.uniform(-2, 2), r.uniform(-0.2, 0.2), margin=0.5, chance=0.8)
+    p.put("carpet_rack", -side * half * 0.45 - side * 6, yc + r.uniform(-3, 3), math.pi / 2 + r.uniform(-0.3, 0.3), margin=0.5, chance=0.7)
     x = lane + side * 16
     while abs(x) < half - 4:
-        p.put(r.choice(("lamp_post", "lamp_post", "lamp_post_leaning")), x, yd - 2.5, math.pi / 2, force=True)   # (its arm over the drive)
+        p.put(r.choice(("lamp_post", "lamp_post", "lamp_post_leaning")), x, yd - 2.5, math.pi / 2, force=True, chance=0.85)   # (its arm over the drive)
         x += side * r.uniform(24, 30)
     p.keep(-half, -yard / 2 + 3, half, yard / 2 - 3)          # the rest of the yard stays a yard
     # along the lane: lamp posts, a shelter where the bus stopped, a substation, a car left under a sheet
     y = south + 10
     while y < yard / 2 + D + 8:
-        p.put(r.choice(("lamp_post", "lamp_post_leaning")), lane + side * 3.1, y, math.pi if side > 0 else 0.0, force=True)
+        p.put(r.choice(("lamp_post", "lamp_post_leaning")), lane + side * 3.1, y, math.pi if side > 0 else 0.0, force=True, chance=0.85)
         y += r.uniform(26, 34)
-    p.put("bus_shelter", lane - side * 5.9, south + 7, side * math.pi / 2, margin=0.5)
+    p.put("bus_shelter", lane - side * 5.9, south + 7, side * math.pi / 2, margin=0.5, chance=0.8)
     p.put("transformer_hut", lane - side * 7.5, yard / 2 + D + 10, side * math.pi / 2, margin=1)
-    p.put("covered_car", lane - side * 3.5, gy + r.uniform(-8, 8), r.choice((0.0, math.pi)) + r.uniform(-0.06, 0.06), force=True)   # (by the kerb, before a garage door)
+    p.put("covered_car", lane - side * 3.5, gy + r.uniform(-8, 8), r.choice((0.0, math.pi)) + r.uniform(-0.06, 0.06), force=True, chance=0.5)   # (by the kerb, before a garage door)
     p.near(["old_tyre", "barrel_01", "barrel_03", "rusted_wheel_rim_01", "wooden_crate_02", "metal_jerrycan"], gx, gy, 3, 11, n=r.randint(4, 7), margin=0.15)
     p.near(["tin_shed", "tin_shed", "container_closed", "container_open"], gx, 0, 9, 22, n=3, margin=1.5,
-           rots=(0, math.pi / 2, math.pi, -math.pi / 2))
-    p.near(["concrete_blocks", "pallets", "cable_drum"], gx - side * 8, gy, 6, 20, n=r.randint(1, 3), margin=1.0)
+           rots=(0, math.pi / 2, math.pi, -math.pi / 2), chance=0.75)
+    p.near(["concrete_blocks", "pallets", "cable_drum"], gx - side * 8, gy, 6, 20, n=r.randint(1, 3), margin=1.0, chance=0.7)
     tx, ty = -side * (half + 46), r.uniform(4, 14)             # the boiler yard: a tank inside a wall, a tower
     p.put("fuel_tank", tx, ty, r.choice((0, math.pi / 2)), margin=2)
     p.put("water_tower", tx + r.uniform(-6, 6), ty - 24, 0.0, margin=2)
@@ -805,19 +817,19 @@ def farm(p, decay=0.5):
     # in the yard: a well, firewood along the cabin's wall, a table, a bench by the porch
     p.put("well", -side * r.uniform(5.2, 6.5), r.uniform(-7.5, -4.5), r.uniform(0, 1.5), margin=0.3)
     p.near(["wooden_bucket_01"], -side * 5.8, -6, 1.2, 2.0, n=1, margin=0.05)
-    p.put("woodpile", side * 4.3, r.uniform(-1, 1), math.pi / 2, margin=0.2)
-    p.put("wooden_picnic_table", side * r.uniform(5, 6.5), r.uniform(-8.5, -6), r.uniform(0, 3.1), margin=0.3)
-    p.put("painted_wooden_bench", -2.2, -4.6, r.uniform(-0.1, 0.1), margin=0.1)
+    p.put("woodpile", side * 4.3, r.uniform(-1, 1), math.pi / 2, margin=0.2, chance=0.8)
+    p.put("wooden_picnic_table", side * r.uniform(5, 6.5), r.uniform(-8.5, -6), r.uniform(0, 3.1), margin=0.3, chance=0.7)
+    p.put("painted_wooden_bench", -2.2, -4.6, r.uniform(-0.1, 0.1), margin=0.1, chance=0.7)
     p.near(["wooden_barrels_01_1", "wooden_barrels_01_2", "barrel_stove"], 0, 4.5, 0, 3.5, n=r.randint(1, 2), margin=0.15)
     bx, by = side * r.uniform(22, 27), r.uniform(4, 12)
     p.put("plank_barn", bx, by, -side * math.pi / 2 + r.uniform(-0.15, 0.15), margin=2)
-    p.put("cart", bx - side * r.uniform(8, 10), by + r.uniform(-4, 4), r.uniform(0, 6.3), margin=0.4)
+    p.put("cart", bx - side * r.uniform(8, 10), by + r.uniform(-4, 4), r.uniform(0, 6.3), margin=0.4, chance=0.6)
     p.near(["wooden_ladder", "wooden_barrels_01_1", "wooden_crate_02", "old_tyre", "pallets"], bx, by, 5.5, 9, n=r.randint(2, 4), margin=0.2)
-    p.near(["tin_shed"], side * 12, -16, 0, 6, n=1, margin=1.5)
+    p.near(["tin_shed"], side * 12, -16, 0, 6, n=1, margin=1.5, chance=1.0)
     a = r.uniform(0, 2 * math.pi)
     p.put("brick_ruin", -side * 34 + 6 * math.cos(a), 26 + 6 * math.sin(a), r.uniform(0, math.pi), margin=2)
     if r.random() < 0.6:
-        p.near(["container_closed", "fuel_tank"], bx, by, 14, 24, n=1, margin=2)
+        p.near(["container_closed", "fuel_tank"], bx, by, 14, 24, n=1, margin=2, chance=1.0)
     g = 0.08 + 0.35 * decay
     p.run([(2.5, -11), (9, -11), (9, 9), (-9, 9), (-9, -11), (-2.5, -11)], PICKETS, gap=g, post=kit.fence_post)   # a gate before the porch
     p.run([(bx - side * 7, by + 9), (bx - side * 7, by + 30), (bx + side * 14, by + 30), (bx + side * 14, by + 9)], PICKETS, gap=g, post=kit.fence_post)
@@ -837,11 +849,11 @@ def depot(p, decay=0.5):
     # the road in through the gate, blocks across it; lamp posts at the apron's corners
     p.road([(0, -78), (0, -44.4)], 6.0, decay, kerb=False)
     p.gate((0, -78), (0, -1))
-    p.put("concrete_road_barrier", -1.7, -56.5, r.uniform(-0.3, 0.3), force=True)
-    p.put("concrete_road_barrier_02", 1.6, -61, r.uniform(-0.3, 0.3), force=True)
-    p.put("concrete_road_barrier", r.uniform(-4.5, -3.5), -59, r.uniform(1.0, 2.0), force=True)
+    p.put("concrete_road_barrier", -1.7, -56.5, r.uniform(-0.3, 0.3), force=True, chance=0.8)
+    p.put("concrete_road_barrier_02", 1.6, -61, r.uniform(-0.3, 0.3), force=True, chance=0.8)
+    p.put("concrete_road_barrier", r.uniform(-4.5, -3.5), -59, r.uniform(1.0, 2.0), force=True, chance=0.8)
     for sx, y in ((-1, -44), (1, -44), (-1, 4), (1, 4)):
-        p.put(r.choice(("lamp_post", "lamp_post", "lamp_post_leaning")), sx * 21.2, y + (1.5 if y < 0 else -1.5), 0.0 if sx < 0 else math.pi, force=True)
+        p.put(r.choice(("lamp_post", "lamp_post", "lamp_post_leaning")), sx * 21.2, y + (1.5 if y < 0 else -1.5), 0.0 if sx < 0 else math.pi, force=True, chance=0.85)
     ty, wy = r.uniform(14, 24), r.uniform(26, 34)
     p.put("fuel_tank", side * 36, ty, math.pi / 2, margin=2)
     p.put("garage", -side * 34, wy, side * math.pi / 2, margin=2)
@@ -858,7 +870,7 @@ def depot(p, decay=0.5):
             p.put("container_closed", x + r.uniform(-0.3, 0.3), y, rot + r.uniform(-0.1, 0.1), z=2.591, force=True)
     p.put("radio_mast", side * 40, 44, 0.0, margin=1)
     p.put("watch_tower", side * 13, -48, 0.0 if side > 0 else math.pi, margin=0.5)
-    p.near(["tin_shed"], -side * 38, 4, 0, 8, n=1, margin=1.5)
+    p.near(["tin_shed"], -side * 38, 4, 0, 8, n=1, margin=1.5, chance=1.0)
     p.put("pillbox", -side * r.uniform(60, 66), -r.uniform(56, 62), r.uniform(0, 1.0), margin=2)
     p.put("pillbox", side * r.uniform(60, 66), r.uniform(58, 64), math.pi + r.uniform(0, 1.0), margin=2)
     p.run([(8, -52), (48, -52), (48, 52), (-48, 52), (-48, -52), (-8, -52)], diamond_fence(decay), gap=0.03 + 0.2 * decay)
@@ -876,7 +888,7 @@ def outpost(p, decay=0.5):
     p.gate((0, -42), (-side * 2, -15))
     p.put("pillbox", -side * r.uniform(11, 14), -r.uniform(7, 11), r.uniform(0, 1.0), margin=1)
     p.put("tin_shed", side * r.uniform(12, 14.5), r.uniform(4, 9), r.choice((0, math.pi / 2, math.pi)), margin=1)
-    p.put(r.choice(("container_closed", "container_open")), -side * r.uniform(8, 11), r.uniform(9, 13), r.uniform(-0.2, 0.2), margin=0.5)
+    p.put(r.choice(("container_closed", "container_open")), -side * r.uniform(8, 11), r.uniform(9, 13), r.uniform(-0.2, 0.2), margin=0.5, chance=0.8)
     p.put("radio_mast", side * r.uniform(2, 6), r.uniform(13, 16), 0.0, margin=1)
     p.near(["barrel_01", "barrel_02", "barrel_03", "wooden_military_crate", "old_military_crate_1", "metal_jerrycan", "old_tyre", "pallets"],
            0, 0, 4, 10, n=r.randint(3, 6), margin=0.15)
@@ -884,7 +896,215 @@ def outpost(p, decay=0.5):
     p.note = "outpost"
 
 
-PLACES = {"estate": estate, "farm": farm, "depot": depot, "outpost": outpost}
+def hamlet(p, cabins=4, decay=0.5):
+    """Cabins either side of a lane of earth, each in its own fenced yard with its woodpile and its
+    bench, one of them burnt out; a well where the lane comes in, a barn and a paddock at its end."""
+    r = p.rng
+    step, rows = 24.0, (cabins + 1) // 2
+    north = rows * step
+    p.road([(0, -30), (0, north + 6)], 3.0, decay, mat="dirt", kerb=False, h=0.03)
+    p.gate((0, -30), (0, -1))
+    burnt, g = r.randrange(cabins), 0.08 + 0.35 * decay
+    for k in range(cabins):
+        side = 1 if k % 2 == 0 else -1
+        x, y = side * r.uniform(13, 16), (k // 2) * step + r.uniform(-3, 3) + (0 if side > 0 else 9)   # (not door to door across the lane)
+        rot = -side * math.pi / 2 + r.uniform(-0.12, 0.12)      # its front to the lane
+        c, s = math.cos(rot), math.sin(rot)
+
+        def at(lx, ly):
+            return x + lx * c - ly * s, y + lx * s + ly * c
+
+        if k == burnt:
+            p.put("brick_ruin", *at(0, 3), rot, force=True)
+            p.near(["woodpile", "wooden_barrels_01_1", "old_tyre", "wooden_crate_02"], x, y, 6, 10, n=r.randint(1, 2), margin=0.3)
+            continue
+        p.put("cabin", x, y, rot, force=True)
+        # the trodden way from the lane to its porch, firewood along a wall, a bench by the door
+        p.road([(side * 1.5, y), (x - side * 4.7, y)], 1.2, decay * 0.5, mat="dirt", kerb=False, h=0.03)
+        p.put("woodpile", *at(r.choice((-1, 1)) * 4.3, r.uniform(-1, 1)), rot + math.pi / 2, margin=0.2, chance=0.8)
+        p.put("painted_wooden_bench", *at(-2.2, -4.6), rot + r.uniform(-0.1, 0.1), margin=0.1, chance=0.7)
+        p.near(["wooden_barrels_01_1", "wooden_barrels_01_2", "barrel_stove", "wooden_bucket_01", "wooden_crate_02", "wooden_ladder"], *at(0, 4.6), 0, 3.5,
+               n=r.randint(1, 3), margin=0.15)
+        p.run([at(2.0, -8.5), at(7.5, -8.5), at(7.5, 8), at(-7.5, 8), at(-7.5, -8.5), at(-2.0, -8.5)], PICKETS, gap=g, post=kit.fence_post)
+    # where the lane comes in: the well, a table by it
+    well = r.choice((-1, 1))
+    p.put("well", well * r.uniform(4.5, 6), -r.uniform(15, 19), r.uniform(0, 1.5), margin=0.3)
+    p.near(["wooden_bucket_01"], well * 5, -17, 1.2, 2.2, n=1, margin=0.05)
+    p.put("wooden_picnic_table", -well * r.uniform(5, 7), -r.uniform(14, 20), r.uniform(0, 3.1), margin=0.3, chance=0.7)
+    # at its end: the barn, its door to the lane, a cart, a shed, a paddock beside it
+    by = north + 16
+    p.put("plank_barn", r.uniform(-2, 2), by, r.uniform(-0.1, 0.1), margin=2)
+    p.put("cart", r.choice((-1, 1)) * r.uniform(7, 9), by - r.uniform(6, 9), r.uniform(0, 6.3), margin=0.4, chance=0.6)
+    p.near(["wooden_ladder", "wooden_barrels_01_1", "wooden_crate_02", "old_tyre", "pallets"], 0, by, 6, 10, n=r.randint(2, 4), margin=0.2)
+    p.near(["tin_shed"], -well * 14, by - 4, 0, 5, n=1, margin=1.5, chance=1.0)
+    p.run([(well * 6, by - 5), (well * 26, by - 5), (well * 26, by + 12), (well * 6, by + 12)], PICKETS, gap=g, post=kit.fence_post)
+    p.note = "hamlet of %d cabins" % cabins
+
+
+def camp(p, decay=0.5):
+    """Where a track ends: containers drawn up round a fire, a shed, a table and benches, drums,
+    crates and cans; a sheet fence against the wind behind them, a car left under a sheet."""
+    r = p.rng
+    side = r.choice((-1, 1))
+    p.road([(0, -40), (side * 3, -26), (side * 3, -10)], 2.8, decay, mat="dirt", kerb=False, h=0.03)
+    p.gate((0, -40), (-side * 3, -14))
+    p.put("barrel_stove", 0, 0, r.uniform(0, 6.3), force=True)                                       # the fire
+    p.put("wooden_picnic_table", -side * r.uniform(3.2, 4.2), r.uniform(-2.5, -1), r.uniform(0, 3.1), margin=0.2, chance=0.8)
+    for a in (r.uniform(0.3, 0.9), r.uniform(2.2, 2.9)):
+        p.put("painted_wooden_bench", 2.4 * math.cos(a), 2.4 * math.sin(a), a + math.pi / 2, margin=0.1, chance=0.75)
+    # three sides of a square, open to the track
+    box = ("container_closed", "container_closed", "container_open")
+    p.put(r.choice(box), r.uniform(-2, 2), r.uniform(11, 13), math.pi / 2 + r.uniform(-0.1, 0.1), margin=0.5)
+    p.put(r.choice(box), -r.uniform(10, 12), r.uniform(1, 5), r.uniform(-0.2, 0.2), margin=0.5)
+    p.put(r.choice(box), r.uniform(10, 12), r.uniform(0, 4), r.uniform(-0.2, 0.2), margin=0.5, chance=0.8)
+    p.put("tin_shed", -side * r.uniform(13, 15), -r.uniform(9, 12), side * math.pi / 2, margin=1)
+    p.put("covered_car", side * r.uniform(7.5, 9), -r.uniform(13, 17), r.uniform(-0.3, 0.3), margin=0.4, chance=0.6)
+    p.near(["barrel_01", "barrel_02", "barrel_03", "metal_jerrycan", "propane_tank", "wooden_crate_01", "wooden_crate_02", "old_military_crate_1", "old_tyre", "pallets",
+            "trashbag", "hand_truck"], 0, 2, 3.5, 10, n=r.randint(6, 10), margin=0.15)
+    p.near(["cable_drum", "concrete_blocks", "pallets"], side * 14, 8, 0, 5, n=r.randint(1, 2), margin=0.6)
+    p.run([(15, 17), (-15, 17), (-17, 6)], sheet_fence(decay), gap=0.1 + 0.3 * decay, post=kit.fence_post)
+    p.note = "camp"
+
+
+def yard(p, decay=0.5):
+    """A service yard by a road: a workshop at the head of a forecourt of slabs, a row of lock-ups
+    down one side, two fuel tanks inside a wall on the other, a shelter where the bus stopped;
+    cars left under sheets, tyres and drums by the workshop's doors."""
+    r = p.rng
+    side = r.choice((-1, 1))
+    p.pave(-16, -14, 16, 12, decay)
+    p.road([(0, -52), (0, -14.4)], 6.0, decay, kerb=False)
+    p.gate((0, -52), (0, -1))
+    p.put("garage", 0, 19, 0.0, force=True)
+    row = p.make("garage_row", r.randrange(1 << 16), units=r.choice((4, 5, 6)), decay=round(min(1.0, max(0.05, decay + r.uniform(-0.2, 0.3))), 2),
+                 style=r.choice(("brick", "render")))
+    p.put(row, side * 21.6, -1, -side * math.pi / 2, margin=0.2)                                     # (its doors to the forecourt)
+    for y in (-7.0, 5.5):
+        p.put("fuel_tank", -side * 24, y, math.pi / 2, margin=0.3)
+    x0, x1 = sorted((-side * 18.2, -side * 30.0))
+    p.run([(x0, -14), (x1, -14), (x1, 12.5), (x0, 12.5)], concrete_wall(decay), gap=0.1 + 0.3 * decay, post=kit.wall_post, closed=True)
+    # on the forecourt: what was never fetched, and what the work left
+    p.put("covered_car", -side * r.uniform(6, 10), r.uniform(-8, 2), r.uniform(0, 6.3), force=True, chance=0.6)
+    p.put("covered_car", side * r.uniform(4, 8), r.uniform(-10, -4), r.choice((0.0, math.pi)) + r.uniform(-0.2, 0.2), force=True, chance=0.5)
+    p.near(["old_tyre", "old_tyre", "rusted_wheel_rim_01", "rusted_wheel_rim_02", "hand_truck", "metal_jerrycan", "barrel_01", "barrel_03", "propane_tank"], 0, 11.5, 1.5, 6.5,
+           n=r.randint(5, 8), margin=0.1)
+    for sx in (-1, 1):
+        p.put(r.choice(("lamp_post", "lamp_post", "lamp_post_leaning")), sx * 17.2, -15.5, 0.0 if sx < 0 else math.pi, force=True, chance=0.85)
+    p.put("bus_shelter", -side * 5.9, -r.uniform(36, 44), side * math.pi / 2, margin=0.5, chance=0.8)
+    p.put("concrete_road_barrier", side * r.uniform(1.6, 2.2), -r.uniform(26, 32), r.uniform(-0.4, 0.4), force=True, chance=0.7)
+    # behind the workshop: a substation, a container, what was stacked there
+    p.put("transformer_hut", -side * r.uniform(9, 11), r.uniform(21, 24), 0.0, margin=1)
+    p.near(["container_closed", "container_open"], side * 12, 24, 0, 5, n=1, margin=1.0, rots=(0, math.pi / 2), chance=0.8)
+    p.near(["concrete_blocks", "pallets", "cable_drum", "pallets"], 0, 30, 0, 7, n=r.randint(1, 3), margin=0.6)
+    p.run([(20, 34), (-20, 34)], sheet_fence(decay), gap=0.1 + 0.3 * decay, post=kit.fence_post)
+    p.note = "service yard"
+
+
+def airstrip(p, decay=0.5):
+    """A strip of slabs to land on, tyres laid along its edges; beside its end an apron with a
+    hangar and a workshop, a tower to watch the strip from, a tank, a mast, and the road in."""
+    r = p.rng
+    side = r.choice((-1, 1))
+    half = 85.0
+    p.pave(-7, -half, 7, half, decay, slab=7.0)
+    y = -half + r.uniform(4, 10)
+    while y < half:                                            # its edges marked with what there was
+        for sx in (-1, 1):
+            p.put("old_tyre", sx * 8.1, y + r.uniform(-1, 1), r.uniform(0, 6.3), force=True, chance=0.6)
+        y += r.uniform(20, 26)
+    p.keep(-9, -half - 4, 9, half + 4)
+    x0, x1 = sorted((side * 7.0, side * 47.0))
+    p.pave(x0, -82, x1, -46, decay)
+    p.road([(side * 27, -118), (side * 27, -82.4)], 6.0, decay, kerb=False)
+    p.gate((side * 27, -118), (0, -1))
+    p.put("hangar", side * 30, -31.5, 0.0, force=True)                                               # (its doors to the apron)
+    p.put("watch_tower", side * 12, -40, 0.0 if side > 0 else math.pi, margin=0.5)
+    p.put("garage", side * 54, -62, -side * math.pi / 2, margin=1)
+    p.put("fuel_tank", side * 53, -77, math.pi / 2, margin=1)
+    p.put("radio_mast", side * 52, -22, 0.0, margin=1)
+    for i in range(r.choice((1, 2, 3))):
+        p.put(r.choice(("container_closed", "container_closed", "container_open")), side * 43.5, -36 + i * 7.6, r.uniform(-0.06, 0.06), margin=0.2, chance=0.8)
+    for y in (-80.5, -64, -47.5):
+        p.put(r.choice(("lamp_post", "lamp_post", "lamp_post_leaning")), side * 9.4, y, math.pi if side > 0 else 0.0, force=True, chance=0.85)
+    p.near(["barrel_01", "barrel_02", "barrel_03", "barrel_01", "metal_jerrycan"], side * 53, -77, 4.5, 8, n=r.randint(3, 6), margin=0.1)
+    p.near(["pallets", "cable_drum", "wooden_military_crate", "old_military_crate_1", "old_military_crate_2", "hand_truck", "old_tyre"], side * 30, -50, 2, 9,
+           n=r.randint(3, 6), margin=0.3)
+    p.put("covered_car", side * r.uniform(14, 20), -r.uniform(70, 78), r.uniform(0, 6.3), margin=0.4, chance=0.5)
+    p.run([(side * 9, -85), (side * 62, -85), (side * 62, -12)], diamond_fence(decay), gap=0.05 + 0.25 * decay)
+    p.note = "airstrip"
+
+
+def works(p, decay=0.5):
+    """The works: two hangars across a yard of slabs, the office at its head never finished, a tank
+    farm inside its own wall with the water tower over it, heating pipes on trestles from the tanks
+    round to a hangar, lock-ups by the gate, a mast; all of it inside a wall of concrete panels with
+    a tower at two corners, the road in through the gate past the blocks."""
+    r = p.rng
+    side = r.choice((-1, 1))
+    p.pave(-30, -30, 30, 20, decay)
+    p.road([(0, -96), (0, -30.4)], 6.0, decay, kerb=False)
+    p.gate((0, -96), (0, -1))
+    p.put("hangar", -45, -4 if side > 0 else r.uniform(-8, 0), math.pi / 2, force=True)              # (their doors to the yard)
+    p.put("hangar", 45, -4 if side < 0 else r.uniform(-8, 0), -math.pi / 2, force=True)
+    p.put("concrete_shell", side * 12, 30, 0.0, margin=2)
+    p.put("transformer_hut", -side * 14, 26, 0.0, margin=1)
+    tx, ty = -side * 22, 58
+    for k in (-1, 0, 1):
+        p.put("fuel_tank", tx + k * 13, ty, 0.0, margin=1)
+    p.run([(tx - 21, ty - 9), (tx + 21, ty - 9), (tx + 21, ty + 9), (tx - 21, ty + 9)], concrete_wall(decay), gap=0.1 + 0.3 * decay, post=kit.wall_post, closed=True)
+    p.put("water_tower", side * 24, 60, 0.0, margin=2)
+    p.put("radio_mast", side * 44, 62, 0.0, margin=1)
+    for sx in (-1, 1):
+        row = p.make("garage_row", r.randrange(1 << 16), units=6, decay=round(min(1.0, max(0.05, decay + r.uniform(-0.2, 0.3))), 2), style=r.choice(("brick", "render")))
+        p.put(row, sx * 22, -42, math.pi, margin=0.5)
+    # the pipes: from the tanks' wall, behind a hangar and in at its back
+    b = -side * 62
+    p.pipes([(tx, ty - 10.5, 0.05), (tx, ty - 10.5, 0.9), (tx, 40, 0.9), (b, 40, 0.9), (b, -4, 0.9), (b + side * 3.2, -4, 0.9)], decay)
+    # in the yard: containers in a row, one stacked; lamp posts at its corners; cars under sheets
+    for i in range(4):
+        y, rot = 14 - i * 3.3, math.pi / 2 + r.uniform(-0.06, 0.06)
+        if p.put("container_closed" if i != 2 else "container_open", side * 25, y, rot, force=True) and i == 1:
+            p.put("container_closed", side * 25 + r.uniform(-0.3, 0.3), y, rot + r.uniform(-0.1, 0.1), z=2.591, force=True)
+    for sx in (-1, 1):
+        for y in (-28.5, 18.5):
+            p.put(r.choice(("lamp_post", "lamp_post", "lamp_post_leaning")), sx * 29, y, 0.0 if sx < 0 else math.pi, force=True, chance=0.85)
+    p.put("covered_car", -side * r.uniform(6, 16), r.uniform(-22, -12), r.uniform(0, 6.3), force=True, chance=0.5)
+    p.put("covered_car", side * r.uniform(2, 10), r.uniform(-8, 6), r.uniform(0, 6.3), force=True, chance=0.5)
+    p.near(["cable_drum", "pallets", "concrete_blocks", "wooden_military_crate", "old_military_crate_2", "hand_truck"], -27, -4, 0, 7, n=r.randint(3, 5), margin=0.3)
+    p.near(["cable_drum", "pallets", "barrel_02", "wooden_crate_02", "old_tyre", "rusted_wheel_rim_01"], 27, -4, 0, 7, n=r.randint(3, 5), margin=0.3)
+    p.near(["barrel_01", "barrel_02", "barrel_03", "barrel_01", "metal_jerrycan"], tx, ty - 13, 0, 6, n=r.randint(4, 8), margin=0.1)
+    p.near(["old_tyre", "old_tyre", "rusted_wheel_rim_02", "propane_tank", "trashbag", "wooden_crate_01"], 0, -37, 2, 9, n=r.randint(4, 7), margin=0.1)
+    # the gate: blocks across the road, a tower over it and one at the far corner
+    p.put("concrete_road_barrier", -1.7, -58, r.uniform(-0.3, 0.3), force=True, chance=0.8)
+    p.put("concrete_road_barrier_02", 1.6, -63, r.uniform(-0.3, 0.3), force=True, chance=0.8)
+    p.put("watch_tower", -side * 12, -46.5, 0.0 if side < 0 else math.pi, margin=0.5)
+    p.put("watch_tower", side * 61, 69, 0.0, margin=0.5)
+    p.run([(8, -50), (66, -50), (66, 74), (-66, 74), (-66, -50), (-8, -50)], concrete_wall(decay), gap=0.05 + 0.25 * decay, post=kit.wall_post)
+    p.note = "works"
+
+
+def checkpoint(p, decay=0.5):
+    """Where a road was watched, laid about the road's middle (the road runs along y; it is the
+    land's, none is made here): blocks set across it to slow what came, a pillbox to one side with
+    its door away, a tower and a hut to the other, a lamp over it; drums and crates left."""
+    r = p.rng
+    side = r.choice((-1, 1))
+    p.roadside = True
+    p.put("concrete_road_barrier", -1.5, -5.5, r.uniform(-0.25, 0.25), force=True)
+    p.put("concrete_road_barrier_02", 1.5, 1.0, r.uniform(-0.25, 0.25), force=True)
+    p.put("concrete_road_barrier", -1.4, 7.0, r.uniform(-0.25, 0.25), force=True, chance=0.7)
+    p.put("concrete_blocks", side * r.uniform(5.6, 6.2), -r.uniform(8, 10), r.uniform(0, 3.1), margin=0.3, chance=0.7)
+    p.put("pillbox", -side * r.uniform(9.5, 10.5), r.uniform(-2, 2), -side * math.pi / 2 + r.uniform(-0.3, 0.3), margin=1)
+    p.put("watch_tower", side * r.uniform(7.2, 8), -r.uniform(2, 4), -side * math.pi / 2, margin=0.5)
+    p.put("tin_shed", side * r.uniform(10.5, 11.5), r.uniform(5.5, 7.5), -side * math.pi / 2, margin=0.5, chance=0.8)
+    p.put(r.choice(("lamp_post", "lamp_post_leaning")), side * 4.1, r.uniform(10, 12), math.pi if side > 0 else 0.0, force=True, chance=0.85)
+    p.near(["barrel_01", "barrel_02", "wooden_military_crate", "old_military_crate_1", "metal_jerrycan", "old_tyre", "trashbag"], side * 8.5, 1.5, 1.0, 4.5,
+           n=r.randint(3, 6), margin=0.15)
+    p.note = "checkpoint"
+
+
+PLACES = {"estate": estate, "farm": farm, "depot": depot, "outpost": outpost, "hamlet": hamlet, "camp": camp, "yard": yard, "airstrip": airstrip, "works": works,
+          "checkpoint": checkpoint}
 
 # ------------------------------------------------------------------ the catalogue a planet settles itself from
 # The places laid for it (kind, what it is laid with), the single things that are packs of their own
@@ -901,6 +1121,16 @@ PACKS = [
     ("depot", dict(seed=5, decay=0.7)),
     ("outpost", dict(seed=1, decay=0.5)),
     ("outpost", dict(seed=2, decay=0.8)),
+    ("hamlet", dict(seed=1, cabins=4, decay=0.5)),
+    ("hamlet", dict(seed=2, cabins=6, decay=0.7)),
+    ("camp", dict(seed=1, decay=0.5)),
+    ("camp", dict(seed=2, decay=0.8)),
+    ("yard", dict(seed=1, decay=0.5)),
+    ("yard", dict(seed=3, decay=0.75)),
+    ("airstrip", dict(seed=1, decay=0.5)),
+    ("works", dict(seed=1, decay=0.6)),
+    ("checkpoint", dict(seed=1)),
+    ("checkpoint", dict(seed=2)),
 ]
 SINGLES = {
     # alone in the land
@@ -918,12 +1148,19 @@ SINGLES = {
 RULES = dict(
     # weight: its share of the places that get a road; biomes: how well it likes a land (none: never);
     # slope: the steepest ground it is put on; spacing: metres to the next of any kind with a road;
-    # road: the kind of road that is led to its gate
+    # road: the kind of road that is led to its gate; most: no more of the kind than this on a planet.
+    # (A small place finds ground that will have it far more often than a large one, so the large
+    # are weighted up: measured on a planet 20 km and one 100 km in radius, see the ledger.)
     kinds=[
-        dict(kind="estate", weight=2.0, road="road", slope=0.07, spacing=1500, biomes=dict(grassland=1.0, forest=0.8, steppe=0.6, tundra=0.25)),
+        dict(kind="estate", weight=3.0, road="road", slope=0.07, spacing=1500, biomes=dict(grassland=1.0, forest=0.8, steppe=0.6, tundra=0.25)),
         dict(kind="farm", weight=4.0, road="track", slope=0.12, spacing=600, biomes=dict(grassland=1.0, forest=0.6, steppe=0.7)),
-        dict(kind="depot", weight=1.5, road="road", slope=0.06, spacing=2200, biomes=dict(grassland=0.7, forest=0.5, steppe=1.0, desert=0.8, tundra=0.7)),
-        dict(kind="outpost", weight=2.5, road="track", slope=0.15, spacing=900, biomes=dict(grassland=0.5, forest=0.7, steppe=0.8, desert=1.0, tundra=1.0, snow=0.3)),
+        dict(kind="depot", weight=2.5, road="road", slope=0.07, spacing=2200, biomes=dict(grassland=0.7, forest=0.5, steppe=1.0, desert=0.8, tundra=0.7)),
+        dict(kind="outpost", weight=1.5, road="track", slope=0.15, spacing=900, biomes=dict(grassland=0.5, forest=0.7, steppe=0.8, desert=1.0, tundra=1.0, snow=0.3)),
+        dict(kind="hamlet", weight=3.0, road="track", slope=0.1, spacing=800, biomes=dict(grassland=1.0, forest=0.8, steppe=0.5, tundra=0.2)),
+        dict(kind="camp", weight=1.2, road="track", slope=0.12, spacing=700, biomes=dict(grassland=0.3, forest=0.5, steppe=0.9, desert=1.0, tundra=0.9, snow=0.3)),
+        dict(kind="yard", weight=2.5, road="road", slope=0.08, spacing=1400, biomes=dict(grassland=0.9, forest=0.6, steppe=1.0, desert=0.7, tundra=0.5)),
+        dict(kind="airstrip", weight=1.5, most=3, road="road", slope=0.06, spacing=3000, biomes=dict(grassland=0.8, steppe=1.0, desert=0.8, tundra=0.6)),
+        dict(kind="works", weight=1.5, most=1, road="road", slope=0.06, spacing=2500, biomes=dict(grassland=1.0, forest=0.6, steppe=1.0, desert=0.6, tundra=0.7)),
         # alone: so many a square kilometre of land that suits them
         dict(kind="ruin", alone=0.5, slope=0.12, biomes=dict(grassland=1.0, forest=1.0, steppe=0.6, tundra=0.3)),
         dict(kind="bunker", alone=0.4, slope=0.2, biomes=dict(grassland=0.6, forest=0.8, steppe=1.0, desert=1.0, tundra=1.0, snow=0.5)),
@@ -941,8 +1178,11 @@ RULES = dict(
     ],
     # along a road of a kind: a place every so many metres along it has the thing by this chance,
     # `side` metres from its middle (either side), turned to face it and `turn` further, and up to
-    # `spin` either way; `within`: only so near a place that has a road
+    # `spin` either way; `within`: only so near a place that has a road; `slope`: only where the
+    # ground it reaches is no steeper (a group of things: each stands on the ground under it, upright).
+    # In their order: what is stood first keeps the later clear of it.
     along=[
+        dict(kind="checkpoint", road="road", every=1800.0, chance=0.5, side=0.01, turn=0.0, spin=0.0, slope=0.04),
         dict(kind="lamp", road="road", every=38.0, chance=0.6, side=3.9, turn=0.0, spin=0.05, within=420.0),
         dict(kind="shelter", road="road", every=640.0, chance=0.55, side=7.2, turn=round(math.pi / 2, 5), spin=0.05),
         dict(kind="substation", road="road", every=900.0, chance=0.4, side=9.5, turn=round(math.pi / 2, 5), spin=0.1, within=600.0),
@@ -971,7 +1211,7 @@ def lay_pack(kind, root, name=None, **params):
     seed = int(params.pop("seed", 1))
     p = Place(name or "%s_%d" % (kind, seed), seed, root)
     PLACES[kind](p, **params)
-    if not kit.opt("--bare"):
+    if not kit.opt("--bare") and not p.roadside:
         p.grow(float(params.get("decay", 0.5)), drifts=False)   # (the open ground's grass is the planet's)
     return p.pack(kind, root)
 

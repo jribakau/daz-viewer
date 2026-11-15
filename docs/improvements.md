@@ -964,6 +964,19 @@ first trial after a long still 260 ms (see the entry below).
     price, as a ramp. A place no route reached is led to the nearest road (93 to 98% have one). Two
     planets in five had the place by the figures alone on an island, so a road now comes from that
     place to where the figures stand and ends there.
+  - *Varied sites and more kinds* (renderer 505b7a0): what was left lying about a place (a drum, a
+    bench, a car under a sheet) is put with a `chance`, and each site of a pack has its own share of
+    those, so ten sites of one pack are not ten copies. New kinds, each a function and a rule:
+    hamlet, camp, service yard, airstrip (at most three a planet), the works (one), and a
+    checkpoint on a road, which is a group of things stood along a road, each on the ground under
+    it. Measured with this catalogue (39 packs of 19 kinds, 368 MB): on Home (100 km) 500 places,
+    484 with a road, 7,800 single things, settled in 3.4 s (4.0 before); on a seed's own 20 km
+    planet 369 places (500 before: fewer and larger), 337 with a road, settled in 1.4 s (0.75
+    before). The rest of that time is routes that fail: a pair is tried within 160 cells of the map
+    and given up after 25,000 cells; a budget by how far apart they are saved under a quarter of it
+    and lost roads, so it was not built. A small place finds ground that will have it far more
+    often than a large one (one works, one to three airstrips: each needs one terrace 150 m
+    across), so the large kinds are weighted up in the rules.
   - Left: no bridges (fords); a place far off is paint on the ground, no far models; a junction on a
     bluff is warped by up to a few metres; a post by a road stands a little off the ground where
     far quads draw the road coarsely; the catalogue is found from the source tree only (no
