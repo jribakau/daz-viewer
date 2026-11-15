@@ -958,6 +958,12 @@ first trial after a long still 260 ms (see the entry below).
     2); a road clipped at a map cell's corner was missing for a stretch (the lookup now lists every
     cell reached into); the map's low land by a shore is sea on the ground (asked of the ground);
     a place was lost among firs (its floor is a clearing).
+  - *After the first looks* (renderer, the commit after): the land stands in terraces whose edges
+    were steeper than a route was allowed on the planet's own 61 m map, so it fell into tens of
+    thousands of patches no road left (the tests' coarser map hid it); routes now cross one at a
+    price, as a ramp. A place no route reached is led to the nearest road (93 to 98% have one). Two
+    planets in five had the place by the figures alone on an island, so a road now comes from that
+    place to where the figures stand and ends there.
   - Left: no bridges (fords); a place far off is paint on the ground, no far models; a junction on a
     bluff is warped by up to a few metres; a post by a road stands a little off the ground where
     far quads draw the road coarsely; the catalogue is found from the source tree only (no
