@@ -241,8 +241,9 @@ export interface BackdropOptions {
   /** Grown firs among the near woods' young ones, from plants downloaded only for it. */
   mature: boolean
   /**
-   * The wind at the treetops, km/h, 0 still, in which its trees, saplings and bushes sway (the view
-   * stays a moving one while they do), and where it blows from: degrees, an azimuth as the sun's.
+   * The wind at the treetops, km/h, 0 still, in which its trees, saplings and bushes sway and its
+   * water's waves travel, a planet's sea and lakes too (the view stays a moving one while they do),
+   * and where it blows from: degrees, an azimuth as the sun's.
    */
   wind: number
   windFrom: number

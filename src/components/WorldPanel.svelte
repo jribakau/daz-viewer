@@ -226,6 +226,14 @@
   </Section>
 {/if}
 
+{#snippet wind(title: string, fromTitle: string, live: string)}
+  <Slider label="Wind" {title} value={B.wind} min={RANGE.wind[0]} max={RANGE.wind[1]} step={1} digits={0} unit=" km/h" reset={D.wind} oninput={(v) => app.setBackdrop({ wind: v })} />
+  {#if B.wind > 0}
+    <Slider label="Wind from" title={fromTitle} value={B.windFrom} min={-180} max={180} step={1} digits={0} unit="°" reset={D.windFrom} oninput={(v) => app.setBackdrop({ windFrom: v })} />
+    <p class="hint">{live}</p>
+  {/if}
+{/snippet}
+
 {#if planet}
   <Section title="Plants" id="world.plants">
     {#if kit.downloading}
@@ -297,33 +305,21 @@
       reset={D.air}
       oninput={(v) => app.setBackdrop({ air: v })}
     />
-    <Slider
-      label="Wind"
-      title="The trees, saplings and bushes sway in it, gusts rolling across the woods. 20-30 km/h is a breeze in the treetops, 60 a strong wind. The grass stays still"
-      value={B.wind}
-      min={RANGE.wind[0]}
-      max={RANGE.wind[1]}
-      step={1}
-      digits={0}
-      unit=" km/h"
-      reset={D.wind}
-      oninput={(v) => app.setBackdrop({ wind: v })}
-    />
-    {#if B.wind > 0}
-      <Slider
-        label="Wind from"
-        title="Where the wind blows from, as the sun's azimuth: the trees lean away from it"
-        value={B.windFrom}
-        min={-180}
-        max={180}
-        step={1}
-        digits={0}
-        unit="°"
-        reset={D.windFrom}
-        oninput={(v) => app.setBackdrop({ windFrom: v })}
-      />
-      <p class="hint">While the trees sway the view stays live and the still doesn't refine. Set Wind to 0 for a refined still.</p>
-    {/if}
+    {@render wind(
+      "The trees, saplings and bushes sway in it, gusts rolling across the woods, and the waves of water on the ground travel downwind. 20-30 km/h is a breeze in the treetops, 60 a strong wind. The grass stays still",
+      "Where the wind blows from, as the sun's azimuth: the trees lean away from it",
+      "While the trees sway the view stays live and the still doesn't refine. Set Wind to 0 for a refined still.",
+    )}
+  </Section>
+{/if}
+
+{#if planet}
+  <Section title="Wind" id="world.wind">
+    {@render wind(
+      "The sea's waves and the lakes' travel in it, each at the speed its length gives it: on or off, the wind's strength doesn't change them (Waves does). Nothing on the land sways yet",
+      "Where the wind blows from where the figures stand, as the sun's azimuth: the waves there go the other way",
+      "While the water moves the view stays live and the still doesn't refine. Set Wind to 0 for a refined still.",
+    )}
   </Section>
 {/if}
 
