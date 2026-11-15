@@ -148,7 +148,7 @@ class Roads(unittest.TestCase):
                     for w in p.ways:
                         self.assertFalse(dp.overlap(i["outline"], w), "%s %d: %s on a road" % (kind, seed, i["name"]))
                 # a road lies on the ground, a hand high; a farm's is a track of earth
-                mat = "dirt" if kind == "farm" else "tar"
+                mat = "dirt" if kind in ("farm", "outpost") else "tar"
                 P = np.concatenate(p.runs.parts[mat]["P"])
                 self.assertLessEqual(P[:, 2].max(), 0.05 + 1e-9)
                 self.assertEqual(P[:, 2].min(), 0.0)
@@ -182,6 +182,119 @@ class Roads(unittest.TestCase):
                 # the thing alone, moved to stand at the origin: one root, which only moves it
                 (root,) = doc["scenes"][0]["nodes"]
                 self.assertEqual(set(doc["nodes"][root]) - {"name"}, {"children", "translation"})
+
+
+class Packs(unittest.TestCase):
+    """A place as a planet stands it: an entry of the catalogue."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.root = os.path.join(OUT, "packs")
+        cls.path = dp.packs(cls.root, [("farm", dict(seed=2, decay=0.6)), ("depot", dict(seed=1)), ("outpost", dict(seed=3))])
+        with open(cls.path) as f:
+            cls.doc = json.load(f)
+        cls.by = {e["name"]: e for e in cls.doc["packs"]}
+
+    def kit(self, file):
+        return os.path.relpath(os.path.join(dp.KITDIR, file), self.root).replace(os.sep, "/")
+
+    def test_every_model_is_there_and_named_from_the_catalogue(self):
+        for e in self.doc["packs"]:
+            self.assertTrue(e["pieces"], e["name"])
+            for q in e["pieces"]:
+                self.assertFalse(os.path.isabs(q["file"]), q["file"])
+                self.assertNotIn("\\", q["file"])
+                self.assertTrue(os.path.exists(os.path.join(self.root, q["file"])), q["file"])
+                self.assertTrue(q["copies"])
+                for c in q["copies"]:
+                    self.assertEqual(len(c), 4)
+        # what is made for a place is in its folder, what is the kit's is named once for every pack
+        farm = self.by["farm_2"]
+        files = [q["file"] for q in farm["pieces"]]
+        self.assertIn("farm_2/farm_2_runs.gltf", files)
+        self.assertIn(self.kit("cabin.gltf"), files)
+        self.assertEqual([q.get("growth", False) for q in farm["pieces"]].count(True), 1)
+        self.assertTrue(next(q for q in farm["pieces"] if q.get("growth"))["file"].endswith("_growth.gltf"))
+
+    def test_its_copies_are_the_places_things_about_its_middle(self):
+        p = dp.Place("t_pack", 7, self.root)
+        dp.depot(p, decay=0.4)
+        e = p.pack("depot", self.root)
+        self.assertEqual(sum(len(q["copies"]) for q in e["pieces"]), len(p.items) + 1, "each thing, and the model of its runs")
+        pts = np.concatenate([i["outline"] for i in p.items] + p.ways + p.fenced + p.paved)
+        mid = 0.5 * (pts.min(0) + pts.max(0))
+        hangar = next(q for q in e["pieces"] if q["file"] == self.kit("hangar.gltf"))["copies"][0]
+        # (the hangar stands at 0, 20 of the layout; y away is -z)
+        np.testing.assert_allclose(hangar, [-mid[0], 0.0, -(20 - mid[1]), 0.0], atol=2e-3)
+        # the runs are modelled about the layout's origin
+        runs = next(q for q in e["pieces"] if q["file"].endswith("_runs.gltf"))["copies"][0]
+        np.testing.assert_allclose(runs, [-mid[0], 0.0, mid[1], 0.0], atol=2e-3)
+        # and nothing of it is further from the middle than it says
+        self.assertLessEqual(float(np.linalg.norm(pts - mid, axis=1).max()), e["radius"] - 3 + 1e-6)
+        self.assertLess(e["radius"], 110)
+
+    def test_a_gate_is_at_the_end_of_its_road_and_leads_away(self):
+        for name in ("farm_2", "depot_1", "outpost_3"):
+            e = self.by[name]
+            (g,) = e["gates"]
+            at, h = np.array(g["at"]), np.array(g["heading"])
+            self.assertAlmostEqual(float(np.linalg.norm(h)), 1.0, places=3)
+            self.assertLess(float(np.linalg.norm(at)), e["radius"])
+            self.assertGreater(float(np.linalg.norm(at)), 0.3 * e["radius"], "at its edge, not in its yard")
+            self.assertGreater(float(at @ h), 0.0, "the way out is away from its middle")
+            # the ground just inside the gate is road, just outside it is the land's
+            rows, n, r = e["clear"]["rows"], e["clear"]["n"], e["radius"]
+
+            def cell(q):
+                return rows[int(math.floor(q[1] + r))][int(math.floor(q[0] + r))]
+
+            self.assertEqual(cell(at - h * 1.5), "3", name)
+            self.assertEqual(len(rows), n)
+            self.assertEqual({len(row) for row in rows}, {n})
+            self.assertEqual(n, 2 * r)
+
+    def test_the_ground_it_covers_is_marked(self):
+        p = dp.Place("t_clear", 3, self.root)
+        dp.depot(p, decay=0.4)
+        e = p.pack("depot", self.root)
+        rows, r = e["clear"]["rows"], e["radius"]
+        pts = np.concatenate([i["outline"] for i in p.items] + p.ways + p.fenced + p.paved)
+        mid = 0.5 * (pts.min(0) + pts.max(0))
+
+        def cell(x, y):
+            return rows[int(math.floor(-(y - mid[1]) + r))][int(math.floor(x - mid[0] + r))]
+
+        self.assertEqual(cell(0, 20), "3", "under the hangar")
+        self.assertEqual(cell(0, -20), "3", "the apron")
+        self.assertEqual(cell(0, -60), "3", "the road in")
+        self.assertEqual(cell(30, -51.6), "2", "along the fence nothing is planted, but grass grows")
+        inside = [cell(x, y) for x in range(-46, 47, 4) for y in range(-50, 51, 4)]
+        self.assertGreater(inside.count("0"), 0.3 * len(inside), "open ground inside the fence is the land's")
+        self.assertEqual(cell(mid[0] + r - 2, mid[1]), "0")
+        for i in p.items:
+            if i["z"] == 0:
+                c, size = i["outline"].mean(0), np.ptp(i["outline"], 0).min()
+                # (a drum is smaller than a cell: nothing is planted by it, grass may grow to it)
+                self.assertIn(cell(c[0], c[1]), "3" if size > 2.5 else "23", i["name"])
+
+    def test_single_things_are_packs_and_the_rules_name_only_kinds_there_are(self):
+        self.assertEqual(self.by["lamp_post"]["kind"], "lamp")
+        self.assertEqual(self.by["lamp_post"]["weight"], 2)
+        self.assertEqual(self.by["pillbox"]["pieces"], [dict(file=self.kit("pillbox.gltf"), copies=[[0.0, 0.0, 0.0, 0.0]])])
+        self.assertEqual(self.by["pillbox"]["gates"], [])
+        kinds = {e["kind"] for e in self.doc["packs"]}
+        rules = self.doc["rules"]
+        self.assertNotIn("estate", [k["kind"] for k in rules["kinds"]], "none was laid")
+        for k in rules["kinds"]:
+            self.assertIn(k["kind"], kinds)
+            self.assertTrue(("road" in k) != ("alone" in k), "by a road or alone")
+            if "road" in k:
+                self.assertIn(k["road"], [q["name"] for q in rules["roads"]])
+                self.assertTrue(all(e["gates"] for e in self.doc["packs"] if e["kind"] == k["kind"]), "what a road is led to has a gate")
+        for a in rules["along"]:
+            self.assertIn(a["kind"], kinds)
+            self.assertIn(a["road"], [q["name"] for q in rules["roads"]])
+        self.assertFalse(os.path.exists(os.path.join(self.root, "_single")))
 
 
 class Structures(unittest.TestCase):

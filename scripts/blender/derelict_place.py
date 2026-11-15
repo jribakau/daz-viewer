@@ -7,6 +7,16 @@ and one model of all its fence and wall runs.
     python scripts/blender/derelict_place.py --place farm:seed=2
     python scripts/blender/derelict_place.py --place depot:seed=5,decay=0.7
     python scripts/blender/derelict_place.py --all                     one of each
+    python scripts/blender/derelict_place.py --packs                   the catalogue a planet settles itself from
+
+A pack is a place as the app's world generator stands it on a planet: not a scene file but an entry
+of a catalogue (resources/structures/places/places.json), which says what it is made of (each model
+once, and where its copies stand, about the place's middle), how far it reaches (the ground the
+planet levels for it), where a road joins it (its gates), and which ground it covers (a grid: where
+no grass grows through, and where nothing of the planet's is planted). Single things are packs too
+(a lamp post, a ruin), and the catalogue's rules say which kinds stand where: in which land, on what
+slope, how far apart, by what road, or along one. Nothing of it is the engine's: a new kind of place
+is a function here and a rule.
 
     --kit resources/structures     where the kit is (structures.json, textures/)
     --out samples/places           where places go, each in a folder of its name
@@ -30,6 +40,7 @@ import json
 import math
 import os
 import random
+import shutil
 import sys
 
 import numpy as np
@@ -67,11 +78,25 @@ def overlap(a, b):
     return True
 
 
+def grown_by(outline, by):
+    """An outline (a rectangle's corners), each side moved out by `by`."""
+    mid = outline.mean(0)
+    d = outline - mid
+    return outline + d / np.maximum(np.linalg.norm(d, axis=1, keepdims=True), 1e-9) * by * math.sqrt(2.0)
+
+
+def within(outline, X, Y):
+    """Which of the points (X, Y) are in a convex outline, whichever way round it is given."""
+    e = np.roll(outline, -1, 0) - outline
+    side = [e[k, 0] * (Y - outline[k, 1]) - e[k, 1] * (X - outline[k, 0]) for k in range(len(outline))]
+    return np.all([q >= 0 for q in side], 0) | np.all([q <= 0 for q in side], 0)
+
+
 class Place:
-    def __init__(self, name, seed=1):
+    def __init__(self, name, seed=1, root=None):
         self.name, self.seed = name, seed
         self.rng = random.Random(seed)
-        self.dir = os.path.join(OUTROOT, name)
+        self.dir = os.path.join(root or OUTROOT, name)
         os.makedirs(self.dir, exist_ok=True)
         with open(os.path.join(KITDIR, "structures.json")) as f:
             man = json.load(f)
@@ -85,6 +110,9 @@ class Place:
                         self.kit[q["name"]] = dict(q, path=os.path.join(KITDIR, q["file"]))
         self.roads = 0      # how many roads, tracks and paths it has
         self.ways = []      # their outlines, a stretch each
+        self.gates = []     # where a road of the land joins it: the place, and the way out
+        self.paved = []     # outlines of hard standing
+        self.fenced = []    # outlines of its fence pieces
         self.sets = man["textures"]["sets"]
         try:
             self.tex = os.path.relpath(os.path.join(KITDIR, "textures"), self.dir).replace("\\", "/") + "/"
@@ -133,6 +161,11 @@ class Place:
     def keep(self, x0, y0, x1, y1):
         """Keeps a rectangle of ground clear of whatever is put after."""
         self.clear.append(corners((x0, y0, x1, y1), 0, 0, 0))
+
+    def gate(self, at, heading):
+        """Where a road of the land round the place joins it, and the way it leaves."""
+        h = np.array(heading, float)
+        self.gates.append((np.array(at, float), h / np.linalg.norm(h)))
 
     def door(self, item, k=0, out=0.0):
         """Where a door of something that stands is, `out` metres before it, and the way it faces."""
@@ -263,6 +296,7 @@ class Place:
                 if r.random() < 0.5 * decay:
                     b.sprout_line("floor", (ax, ay), (ax, ay + sy), every=0.8)
         self.pieces += 1
+        self.paved.append(corners((x0, y0, x1, y1), 0, 0, 0))
 
     def make(self, generator, seed, **params):
         """One of the kit's generators made for this place alone; its name, to put."""
@@ -298,6 +332,7 @@ class Place:
                 with self.runs.at(c[0], c[1], 0.0, rz=ang):
                     self.rng.choice(pieces)(self.runs)
                 self.pieces += 1
+                self.fenced.append(corners((-MODULE / 2, -0.15, MODULE / 2, 0.15), c[0], c[1], ang))
                 last = c + u * MODULE / 2
             if last is not None and post:
                 with self.runs.at(last[0], last[1], 0.0, rz=ang):
@@ -364,6 +399,72 @@ class Place:
         pts = np.concatenate([i["outline"] for i in self.items])
         return pts.min(0), pts.max(0)
 
+    def own(self):
+        """Writes what is made for the place alone and stands at its origin: the model of its runs
+        (fences, roads, pipes) and the model of what grows over it. Their files, each with what it
+        is called, and a word on the growth."""
+        made, grown = [], ""
+        if self.pieces or self.roads:
+            self.runs.meta = dict(kind="fence", note="the fence and wall runs of %s" % self.name)
+            e = kit.write_gltf(self.runs, self.sets, out=self.dir, tex=self.tex)
+            made.append((os.path.join(self.dir, e["file"]), "Fences, roads and pipes" if self.piped and self.roads else "Fences and pipes" if self.piped else
+                         "Fences and roads" if self.roads else "Fences"))
+        if self.planted:
+            path, n, tris = write_growth(self.dir, self.name + "_growth", self.planted)
+            made.append((path, "Growth"))
+            grown = ", %d plants (%.1f M triangles drawn)" % (n, tris / 1e6)
+        return made, grown
+
+    def pack(self, kind, root):
+        """The place as a planet stands it (see the head of the file): an entry of the catalogue in
+        `root`, about the place's middle, as the app has it (Y up: x, up, -y)."""
+        own, grown = self.own()
+        outlines = [i["outline"] for i in self.items] + self.ways + self.paved + self.fenced
+        pts = np.concatenate(outlines + [g[0][None, :] for g in self.gates])
+        mid = 0.5 * (pts.min(0) + pts.max(0))
+        radius = math.ceil(float(np.linalg.norm(pts - mid, axis=1).max()) + 3.0)
+        pieces = {}
+
+        def copy(path, x=None, y=None, z=0.0, rot=0.0, growth=False):
+            rel = os.path.relpath(path, root).replace("\\", "/")
+            e = pieces.setdefault(rel, dict(file=rel, copies=[]))
+            if growth:
+                e["growth"] = True
+            x, y = (mid[0], mid[1]) if x is None else (x, y)
+            e["copies"].append([round(x - mid[0], 3), round(z, 3), round(-(y - mid[1]), 3), round(rot, 5)])
+
+        for i in self.items:
+            copy(self.kit[i["name"]]["path"], i["x"], i["y"], i["z"], i["rot"])
+        for path, label in own:
+            # (they are modelled about the layout's origin, not the place's middle)
+            copy(path, 0.0, 0.0, growth=label == "Growth")
+        # the ground it covers, a cell a metre: 1 where something lies on it (no grass through a floor
+        # or a road), 2 where nothing of the land's is to stand (no tree in a yard, through a fence,
+        # against a wall)
+        n = 2 * radius
+        q = -radius + 0.5 + np.arange(n)
+        X, Z = np.meshgrid(q, q)             # a row is one z, as the app has it
+        LX, LY = X + mid[0], -Z + mid[1]
+        covered, kept = np.zeros((n, n), bool), np.zeros((n, n), bool)
+        for i in self.items:
+            if i["z"] == 0:
+                covered |= within(grown_by(i["outline"], 0.2), LX, LY)
+                kept |= within(grown_by(i["outline"], 2.5), LX, LY)
+        for o in self.ways + self.paved:
+            covered |= within(o, LX, LY)
+        for o in self.clear:
+            kept |= within(o, LX, LY)
+        for o in self.fenced:
+            kept |= within(grown_by(o, 1.0), LX, LY)
+        kept |= covered
+        rows = ["".join("3" if c else "2" if k else "0" for c, k in zip(cr, kr)) for cr, kr in zip(covered, kept)]
+        entry = dict(name=self.name, kind=kind, note=self.note, radius=radius,
+                     gates=[dict(at=[round(float(a[0] - mid[0]), 3), round(float(-(a[1] - mid[1])), 3)], heading=[round(float(h[0]), 5), round(float(-h[1]), 5)])
+                            for a, h in self.gates],
+                     pieces=list(pieces.values()), clear=dict(cell=1.0, n=n, rows=rows))
+        kit.log("%s: a pack of %d models in %d copies%s, %d m about its middle" % (self.name, len(pieces), sum(len(e["copies"]) for e in pieces.values()), grown, radius))
+        return entry
+
     def write(self):
         """The scene file: a group of the place's name, and in it each structure where it stands."""
         props = [dict(id="g:0", kind="group", name=self.name.replace("_", " ").capitalize(), parent=None, visible=True,
@@ -381,16 +482,9 @@ class Place:
             base = "Flats" if e.get("kind") == "apartments" else i["name"].replace("_", " ").capitalize()
             count[base] = count.get(base, 0) + 1
             prop(e["path"], base if count[base] == 1 else "%s %d" % (base, count[base]), i["x"], i["y"], i["z"], i["rot"])
-        if self.pieces or self.roads:
-            self.runs.meta = dict(kind="fence", note="the fence and wall runs of %s" % self.name)
-            e = kit.write_gltf(self.runs, self.sets, out=self.dir, tex=self.tex)
-            prop(os.path.join(self.dir, e["file"]), "Fences, roads and pipes" if self.piped and self.roads else "Fences and pipes" if self.piped else
-                 "Fences and roads" if self.roads else "Fences")
-        grown = ""
-        if self.planted:
-            path, n, tris = write_growth(self.dir, self.name + "_growth", self.planted)
-            prop(path, "Growth")
-            grown = ", %d plants (%.1f M triangles drawn)" % (n, tris / 1e6)
+        own, grown = self.own()
+        for path, label in own:
+            prop(path, label)
         lo, hi = self.bounds()
         cx, cy = 0.5 * (lo + hi)
         r = 0.5 * float(np.linalg.norm(hi - lo))
@@ -637,6 +731,7 @@ def estate(p, blocks=3, decay=0.5):
     lane, yd = -side * (half + 8), yard / 2 - 4.6
     south = -(yard / 2 + D + 26)
     p.road([(lane, south), (lane, yard / 2 + D + 12)], 4.5, decay, gaps=[(lane + side * 2.25, yd, 3.2)])
+    p.gate((lane, south), (0, -1))
     p.road([(lane + side * 2.25, yd), (side * (half - 3), yd)], 3.6, decay)
     walk = -yard / 2 + 2.6
     p.path([(lane + side * 2.25, walk), (side * (half - 2), walk)], 1.2, decay)
@@ -705,6 +800,7 @@ def farm(p, decay=0.5):
     p.put("cabin", 0, 0, r.uniform(-0.2, 0.2), force=True)
     # the track in to the gate, and the trodden way from the gate to the porch
     p.road([(0, -11.6), (0, -21), (-side * 10, -31), (-side * 34, -38), (-side * 62, -40)], 2.8, decay, mat="dirt", kerb=False, h=0.03)
+    p.gate((-side * 62, -40), (-side * 28, -2))
     p.road([(0, -10.9), (0, -4.7)], 1.3, decay * 0.5, mat="dirt", kerb=False, h=0.03)
     # in the yard: a well, firewood along the cabin's wall, a table, a bench by the porch
     p.put("well", -side * r.uniform(5.2, 6.5), r.uniform(-7.5, -4.5), r.uniform(0, 1.5), margin=0.3)
@@ -740,6 +836,7 @@ def depot(p, decay=0.5):
     p.pave(-20, -44, 20, 4, decay)
     # the road in through the gate, blocks across it; lamp posts at the apron's corners
     p.road([(0, -78), (0, -44.4)], 6.0, decay, kerb=False)
+    p.gate((0, -78), (0, -1))
     p.put("concrete_road_barrier", -1.7, -56.5, r.uniform(-0.3, 0.3), force=True)
     p.put("concrete_road_barrier_02", 1.6, -61, r.uniform(-0.3, 0.3), force=True)
     p.put("concrete_road_barrier", r.uniform(-4.5, -3.5), -59, r.uniform(1.0, 2.0), force=True)
@@ -769,7 +866,136 @@ def depot(p, decay=0.5):
     p.note = "depot"
 
 
-PLACES = {"estate": estate, "farm": farm, "depot": depot}
+def outpost(p, decay=0.5):
+    """A watch tower where a track ends, a pillbox, a hut, a container and a mast inside a wire
+    fence, drums and crates left about."""
+    r = p.rng
+    side = r.choice((-1, 1))
+    p.put("watch_tower", 0, 0, r.uniform(-0.2, 0.2), force=True)
+    p.road([(side * 6, -3), (side * 6, -14), (side * 2, -27), (0, -42)], 2.8, decay, mat="dirt", kerb=False, h=0.03)
+    p.gate((0, -42), (-side * 2, -15))
+    p.put("pillbox", -side * r.uniform(11, 14), -r.uniform(7, 11), r.uniform(0, 1.0), margin=1)
+    p.put("tin_shed", side * r.uniform(12, 14.5), r.uniform(4, 9), r.choice((0, math.pi / 2, math.pi)), margin=1)
+    p.put(r.choice(("container_closed", "container_open")), -side * r.uniform(8, 11), r.uniform(9, 13), r.uniform(-0.2, 0.2), margin=0.5)
+    p.put("radio_mast", side * r.uniform(2, 6), r.uniform(13, 16), 0.0, margin=1)
+    p.near(["barrel_01", "barrel_02", "barrel_03", "wooden_military_crate", "old_military_crate_1", "metal_jerrycan", "old_tyre", "pallets"],
+           0, 0, 4, 10, n=r.randint(3, 6), margin=0.15)
+    p.run([(-21, -21), (21, -21), (21, 21), (-21, 21)], diamond_fence(decay), gap=0.05 + 0.25 * decay, closed=True)
+    p.note = "outpost"
+
+
+PLACES = {"estate": estate, "farm": farm, "depot": depot, "outpost": outpost}
+
+# ------------------------------------------------------------------ the catalogue a planet settles itself from
+# The places laid for it (kind, what it is laid with), the single things that are packs of their own
+# (kind: the kit's names), and the rules: for each kind the land it stands in and how. All of it
+# is read by the app's world generator (fv_world_places in the renderer), none of it is in there.
+PACKS = [
+    ("estate", dict(seed=1, blocks=3, decay=0.5)),
+    ("estate", dict(seed=2, blocks=2, decay=0.75)),
+    ("estate", dict(seed=4, blocks=4, decay=0.35)),
+    ("farm", dict(seed=1, decay=0.5)),
+    ("farm", dict(seed=2, decay=0.8)),
+    ("farm", dict(seed=3, decay=0.3)),
+    ("depot", dict(seed=1, decay=0.5)),
+    ("depot", dict(seed=5, decay=0.7)),
+    ("outpost", dict(seed=1, decay=0.5)),
+    ("outpost", dict(seed=2, decay=0.8)),
+]
+SINGLES = {
+    # alone in the land
+    "ruin": ["brick_ruin", "concrete_shell"],
+    "bunker": ["pillbox"],
+    "mast": ["radio_mast", "water_tower"],
+    "hut": ["tin_shed", "container_closed", "well"],
+    # along a road
+    "lamp": ["lamp_post", "lamp_post", "lamp_post_leaning"],
+    "shelter": ["bus_shelter"],
+    "substation": ["transformer_hut"],
+    "wreck": ["covered_car", "old_tyre", "rusted_wheel_rim_01"],
+    "block": ["concrete_road_barrier", "concrete_road_barrier_02", "concrete_blocks", "cable_drum"],
+}
+RULES = dict(
+    # weight: its share of the places that get a road; biomes: how well it likes a land (none: never);
+    # slope: the steepest ground it is put on; spacing: metres to the next of any kind with a road;
+    # road: the kind of road that is led to its gate
+    kinds=[
+        dict(kind="estate", weight=2.0, road="road", slope=0.07, spacing=1500, biomes=dict(grassland=1.0, forest=0.8, steppe=0.6, tundra=0.25)),
+        dict(kind="farm", weight=4.0, road="track", slope=0.12, spacing=600, biomes=dict(grassland=1.0, forest=0.6, steppe=0.7)),
+        dict(kind="depot", weight=1.5, road="road", slope=0.06, spacing=2200, biomes=dict(grassland=0.7, forest=0.5, steppe=1.0, desert=0.8, tundra=0.7)),
+        dict(kind="outpost", weight=2.5, road="track", slope=0.15, spacing=900, biomes=dict(grassland=0.5, forest=0.7, steppe=0.8, desert=1.0, tundra=1.0, snow=0.3)),
+        # alone: so many a square kilometre of land that suits them
+        dict(kind="ruin", alone=0.5, slope=0.12, biomes=dict(grassland=1.0, forest=1.0, steppe=0.6, tundra=0.3)),
+        dict(kind="bunker", alone=0.4, slope=0.2, biomes=dict(grassland=0.6, forest=0.8, steppe=1.0, desert=1.0, tundra=1.0, snow=0.5)),
+        dict(kind="mast", alone=0.12, slope=0.1, biomes=dict(grassland=1.0, forest=0.6, steppe=1.0, desert=0.6, tundra=0.8)),
+        dict(kind="hut", alone=0.5, slope=0.12, biomes=dict(grassland=1.0, forest=0.8, steppe=0.8, desert=0.4, tundra=0.4)),
+    ],
+    # width of the carriageway and of the verge either side that eases into the land, metres; its
+    # colour (linear), and whether the ground under it is bare of its layers (asphalt) or earth
+    roads=[
+        dict(name="road", width=6.0, verge=3.0, colour=[0.165, 0.165, 0.17], surface="asphalt"),
+        dict(name="track", width=3.0, verge=1.5, colour=[0.24, 0.185, 0.125], surface="earth"),
+    ],
+    # along a road of a kind: a place every so many metres along it has the thing by this chance,
+    # `side` metres from its middle (either side), turned to face it and `turn` further, and up to
+    # `spin` either way; `within`: only so near a place that has a road
+    along=[
+        dict(kind="lamp", road="road", every=38.0, chance=0.6, side=3.9, turn=0.0, spin=0.05, within=420.0),
+        dict(kind="shelter", road="road", every=640.0, chance=0.55, side=7.2, turn=round(math.pi / 2, 5), spin=0.05),
+        dict(kind="substation", road="road", every=900.0, chance=0.4, side=9.5, turn=round(math.pi / 2, 5), spin=0.1, within=600.0),
+        dict(kind="wreck", road="road", every=310.0, chance=0.4, side=4.4, turn=round(math.pi / 2, 5), spin=0.5),
+        dict(kind="wreck", road="track", every=520.0, chance=0.3, side=2.9, turn=round(math.pi / 2, 5), spin=0.5),
+        dict(kind="block", road="road", every=770.0, chance=0.35, side=1.6, turn=0.0, spin=0.6),
+    ],
+)
+
+
+def lay_pack(kind, root, name=None, **params):
+    seed = int(params.pop("seed", 1))
+    p = Place(name or "%s_%d" % (kind, seed), seed, root)
+    PLACES[kind](p, **params)
+    if not kit.opt("--bare"):
+        p.grow(float(params.get("decay", 0.5)), drifts=False)   # (the open ground's grass is the planet's)
+    return p.pack(kind, root)
+
+
+def single(kind, name, root):
+    """A thing of the kit as a pack of its own: where it stands, the ground it covers."""
+    p = Place("_single", 1, root)
+    if not p.put(name, 0, 0, 0.0, force=True):
+        return None
+    lo, hi = p.items[0]["outline"].min(0), p.items[0]["outline"].max(0)
+    radius = math.ceil(float(np.linalg.norm(np.maximum(np.abs(lo), np.abs(hi)))) + 1.5)
+    n = 2 * radius
+    q = -radius + 0.5 + np.arange(n)
+    X, Z = np.meshgrid(q, q)
+    covered = within(grown_by(p.items[0]["outline"], 0.2), X, -Z)
+    kept = within(grown_by(p.items[0]["outline"], 1.5), X, -Z)
+    rows = ["".join("3" if c else "2" if k else "0" for c, k in zip(cr, kr)) for cr, kr in zip(covered, kept)]
+    return dict(name=name, kind=kind, note=p.kit[name].get("note", ""), radius=radius, gates=[],
+                pieces=[dict(file=os.path.relpath(p.kit[name]["path"], root).replace("\\", "/"), copies=[[0.0, 0.0, 0.0, 0.0]])],
+                clear=dict(cell=1.0, n=n, rows=rows))
+
+
+def packs(root=None, which=PACKS):
+    """Lays the catalogue's places and writes it; its file."""
+    root = os.path.abspath(root or os.path.join(KITDIR, "places"))
+    os.makedirs(root, exist_ok=True)
+    entries = [lay_pack(kind, root, **dict(params)) for kind, params in which]
+    for kind, names in SINGLES.items():
+        for name in dict.fromkeys(names):
+            e = single(kind, name, root)
+            if e:
+                e["weight"] = names.count(name)
+                entries.append(e)
+    shutil.rmtree(os.path.join(root, "_single"), True)
+    have = {e["kind"] for e in entries}
+    rules = dict(RULES, kinds=[k for k in RULES["kinds"] if k["kind"] in have], along=[a for a in RULES["along"] if a["kind"] in have])
+    path = os.path.join(root, "places.json")
+    with open(path, "w") as f:
+        json.dump(dict(version=1, about="What a planet of the app settles itself with: scripts/blender/derelict_place.py --packs", packs=entries, rules=rules), f, separators=(",", ":"))
+    kit.log("%d packs of %d kinds -> %s" % (len(entries), len(have), path))
+    return path
 
 
 def lay(spec, name=None):
@@ -792,7 +1018,9 @@ def lay(spec, name=None):
 
 
 if __name__ == "__main__":
-    if kit.opt("--all"):
+    if kit.opt("--packs"):
+        packs()
+    elif kit.opt("--all"):
         for k in PLACES:
             lay(k + ":seed=1")
     elif kit.opt("--place"):
