@@ -153,6 +153,42 @@ export function viewOfPlace(place: { at: [number, number, number]; radius: numbe
   return { position: [x - (x / away) * off, y + 0.12 * place.radius + 4, z - (z / away) * off], target: [x, y + 4, z] }
 }
 
+/** A place the World tab's Go to goes to on a planet (`planet.places`, protocol 88): where the figures stand (kind `home`),
+ * what its file names (`place`, `region`, a feature's kind), or the nearest ground of a biome (`ground`). `site` is a named
+ * place's, which planet.goto stands before; `distance` metres from the figures round the planet. */
+export interface PlanetSpot {
+  name: string
+  kind: string
+  at: [number, number]
+  distance: number
+  site?: number
+}
+
+/** The places of a `planet.places` reply: those whole enough to go to, in its order. */
+export function readPlanetSpots(reply: unknown): PlanetSpot[] {
+  const list = isObj(reply) && Array.isArray(reply.places) ? reply.places : []
+  const finite = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x)
+  return list.flatMap((p: unknown): PlanetSpot[] => {
+    if (!isObj(p) || typeof p.name !== 'string' || !p.name || typeof p.kind !== 'string') return []
+    const at = p.at
+    if (!Array.isArray(at) || at.length !== 2 || !at.every(finite)) return []
+    return [{ name: p.name, kind: p.kind, at: [at[0], at[1]], distance: finite(p.distance) ? p.distance : 0, ...(Number.isInteger(p.site) && (p.site as number) >= 0 ? { site: p.site as number } : {}) }]
+  })
+}
+
+/** A Go to entry as the list shows it: its name with a capital, and how far it is unless it is where the figures stand. */
+export function planetSpotLabel(p: PlanetSpot): string {
+  const name = p.name.charAt(0).toUpperCase() + p.name.slice(1)
+  if (p.kind === 'home') return name
+  const far = p.distance >= 10_000 ? `${Math.round(p.distance / 1000)} km` : p.distance >= 1000 ? `${(p.distance / 1000).toFixed(1)} km` : `${Math.round(p.distance)} m`
+  return `${name} · ${far}`
+}
+
+/** What planet.goto is sent to go to a place of the list. */
+export function planetGotoArgs(p: PlanetSpot): Record<string, unknown> {
+  return { at: p.at, kind: p.kind, ...(p.site !== undefined ? { site: p.site } : {}) }
+}
+
 /** The other bodies in a planet's sky from the topic, while a planet stands (its `latitude` says so); null otherwise. */
 export function backdropBodies(topic: unknown): BackdropBody[] | null {
   const t = isObj(topic) ? (topic as Partial<BackdropTopic>) : {}

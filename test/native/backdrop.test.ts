@@ -8,6 +8,9 @@ import {
   backdropPlaces,
   backdropStanding,
   viewOfPlace,
+  readPlanetSpots,
+  planetSpotLabel,
+  planetGotoArgs,
   needsPlants,
   usesPlants,
   nextSeed,
@@ -180,5 +183,43 @@ describe('a backdrop saved among the raster options, before it was its own', () 
   it('leaves the raster options without it', () => {
     expect(withoutBackdrop(old)).toEqual(defaultRaster)
     expect(withoutBackdrop(defaultRaster)).toEqual(defaultRaster)
+  })
+})
+
+describe("a planet's Go to", () => {
+  const reply = {
+    places: [
+      { name: 'where the figures stand', kind: 'home', at: [30, 14], distance: 0 },
+      { name: 'Hollin', kind: 'place', at: [31, 15.5], distance: 2620.4, site: 3 },
+      { name: 'the nearest wood', kind: 'ground', at: [29.2, 13], distance: 21_400 },
+      { name: '', kind: 'region', at: [1, 2], distance: 5 },
+      { name: 'broken', kind: 'region', at: [1], distance: 5 },
+      { name: 'not a number', kind: 'peak', at: [1, Number.NaN], distance: 5 },
+      { name: 'a bad site', kind: 'place', at: [1, 2], distance: 700, site: -1 },
+    ],
+  }
+
+  it('reads the places whole enough to go to, in order', () => {
+    const spots = readPlanetSpots(reply)
+    expect(spots.map((p) => p.name)).toEqual(['where the figures stand', 'Hollin', 'the nearest wood', 'a bad site'])
+    expect(spots[1]).toEqual({ name: 'Hollin', kind: 'place', at: [31, 15.5], distance: 2620.4, site: 3 })
+    expect(spots[3].site).toBeUndefined()
+    expect(readPlanetSpots(null)).toEqual([])
+    expect(readPlanetSpots({ places: 'no' })).toEqual([])
+  })
+
+  it('labels them with a capital and how far, but home', () => {
+    const [home, hollin, wood, near] = readPlanetSpots(reply)
+    expect(planetSpotLabel(home)).toBe('Where the figures stand')
+    expect(planetSpotLabel(hollin)).toBe('Hollin · 2.6 km')
+    expect(planetSpotLabel(wood)).toBe('The nearest wood · 21 km')
+    expect(planetSpotLabel(near)).toBe('A bad site · 700 m')
+  })
+
+  it('sends a named place by its site, and anything else by where it is', () => {
+    const [home, hollin, wood] = readPlanetSpots(reply)
+    expect(planetGotoArgs(hollin)).toEqual({ at: [31, 15.5], kind: 'place', site: 3 })
+    expect(planetGotoArgs(wood)).toEqual({ at: [29.2, 13], kind: 'ground' })
+    expect(planetGotoArgs(home)).toEqual({ at: [30, 14], kind: 'home' })
   })
 })

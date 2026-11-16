@@ -138,6 +138,8 @@ function rendering(s: Settings): Record<string, unknown> {
     ptMaxDepthDlss: s.rtxMovingBounces,
     ptHairCutDlss: MOVING_HAIR_CUT[s.rtxMovingHair],
     ptCutoutRouletteFromDlss: MOVING_FOLIAGE[s.rtxMovingFoliage] ?? MOVING_FOLIAGE.fast,
+    // the Render tab's Keep drawing: every frame as a moving one, so the view never idles and its rate can be read standing
+    liveWhenStill: s.rtxLiveWhenStill === true,
     // the moving view's bounce cache: the frames DLSS draws read it, the accumulated still never does
     ptRadianceCache: s.rtxBounceCache,
     // the path tracer compiled with only the material features the scene uses: a planet's wood 12.5 -> 8.2 ms a
@@ -469,7 +471,8 @@ export class RtxQuality {
 
   private async refine() {
     const s = this.host.settings()
-    if (this.refining || !this.host.rtx() || !s.rtxRefine) return
+    // (kept drawing: the renderer draws moving frames on, and there is no still to refine)
+    if (this.refining || !this.host.rtx() || !s.rtxRefine || s.rtxLiveWhenStill) return
     // a playing clip changes every frame; look again later
     if (this.host.playing()) return this.schedule(1000)
     this.refining = true

@@ -176,6 +176,12 @@
     onchange={(on) => rtxSet({ rtxBounceCache: on })}
   />
   <Switch
+    label="Keep drawing"
+    title="While the view stands, the renderer goes on drawing moving frames as if it moved, instead of refining a still and then idling: the frame rate (the stats overlay's fps) stays readable standing, to compare settings by their speed. No still while it is on, and the GPU stays busy"
+    checked={S.rtxLiveWhenStill}
+    onchange={(on) => rtxSet({ rtxLiveWhenStill: on })}
+  />
+  <Switch
     label="Refine when still"
     title="Once the view stops, accumulate samples into a converged image: with the denoiser the renderer takes over from DLSS the next frame and blends the denoised image in as the samples come; otherwise it leaves DLSS half a second later"
     checked={S.rtxRefine}

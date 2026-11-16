@@ -6,7 +6,7 @@
   import { app } from '../lib/state/app.svelte'
   import { native } from '../lib/state/native.svelte'
   import { cancelKit, checkKit, downloadKit, kit, progressText } from '../lib/native/backdropKit.svelte'
-  import { BACKDROP_RANGES as RANGE, MAX_BODIES, needsPlants, nextSeed, usesPlants, viewOfPlace } from '../lib/native/backdrop'
+  import { BACKDROP_RANGES as RANGE, MAX_BODIES, needsPlants, nextSeed, planetGotoArgs, planetSpotLabel, readPlanetSpots, usesPlants, viewOfPlace, type PlanetSpot } from '../lib/native/backdrop'
   import { defaultBackdrop as D, defaultBody, type BackdropBody, type BackdropKind, type BodyKind } from '../lib/options'
   import ColorPicker from './ColorPicker.svelte'
   import Icon from './ui/Icon.svelte'
@@ -58,6 +58,29 @@
   async function setMature(on: boolean) {
     if (on && !kit.mature && !(await downloadKit(true))) return
     app.setBackdrop({ mature: on })
+  }
+  // Go to: the planet's places, asked once it stands and again when it is another planet (a sweep of it
+  // for its biomes, under a second); the one picked is kept while the list is the same
+  let spots = $state<PlanetSpot[]>([])
+  let spotPicked = $state(0)
+  let spotsFor = ''
+  $effect(() => {
+    const key = planet && planted.state === 'ready' ? JSON.stringify([B.planet, B.seed, B.radius, B.sea, B.relief, B.places]) : ''
+    if (key === spotsFor) return
+    spotsFor = key
+    spots = []
+    spotPicked = 0
+    if (!key) return
+    native
+      .cmd('planet.places')
+      .then((reply) => {
+        if (spotsFor === key) spots = readPlanetSpots(reply)
+      })
+      .catch(() => {})
+  })
+  function goTo() {
+    const p = spots[spotPicked]
+    if (p) native.cmd('planet.goto', planetGotoArgs(p), { touch: false }).catch((e) => app.notify(`Go to: ${(e as Error).message ?? e}`, 'warn'))
   }
   // a renderer setting, as the Render tab's are: kept with the app's settings, not the backdrop's
   function setGrassShadows(on: boolean) {
@@ -150,6 +173,20 @@
           title="Moves the view to stand before the place nearest the figures. The roads from it lead to the others"
           onclick={() => native.cmd('camera.goto', { ...viewOfPlace(near), up: [0, 1, 0] }, { touch: false }).catch(() => {})}>Go there</button
         >
+      </div>
+    {/if}
+    {#if spots.length}
+      <div class="field">
+        <span>Go to</span>
+        <select
+          class="wide"
+          title="Places on the planet: where the figures stand, what its file names (towns, regions, peaks, seas), and the nearest wood, grassland, steppe, desert, tundra, snowfield and beach that it has, with how far each is from the figures"
+          value={spotPicked}
+          onchange={(e) => (spotPicked = +e.currentTarget.value)}
+        >
+          {#each spots as p, i (i)}<option value={i}>{planetSpotLabel(p)}</option>{/each}
+        </select>
+        <button class="ghost shuffle" title="Moves the view there: over it a little and looking north, before a town as Go there stands, or to the figures. While walking in play, the one walking goes" onclick={goTo}>Go</button>
       </div>
     {/if}
     {#if !B.planet}

@@ -59,6 +59,8 @@ export interface Settings {
   rtxSeed: number
   /** RTX renderer: leave DLSS for accumulation + the denoiser once the view is still. */
   rtxRefine: boolean
+  /** RTX renderer: while the view stands, it keeps drawing moving frames as if it moved, never a still and never idle (liveWhenStill): the frame rate stays readable. */
+  rtxLiveWhenStill: boolean
   /** RTX renderer: samples per pixel accumulated while refining (ptMaxSamples; one a frame at 1 spp). */
   rtxMaxFrames: number
   /**
@@ -183,6 +185,7 @@ export const defaultSettings: Settings = {
   rtxPattern: 'sobol',
   rtxSeed: 0,
   rtxRefine: true,
+  rtxLiveWhenStill: false,
   rtxMaxFrames: 500,
   rtxDenoise: true,
   rtxKeepDetail: 0.4,
