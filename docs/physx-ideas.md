@@ -209,7 +209,7 @@ Each was looked at; the reason is so it isn't proposed again.
   and the user liked it.
 - **Finite-element flesh.** The plan rules it out; ours costs 0.23 ms a frame.
 - **Hair.** No hair system was found in the current source or changelog.
-- **Vehicles.** The ship has no wheels.
+- **Vehicles.** The ship has no wheels. The car play mode drives since 2026-11-16 is our own raycast vehicle (`fv_play_car.cpp`), a small integrator like the ship's: PhysX's vehicle SDK would have meant its rigid bodies and scene for one body on four rays.
 
 **Not checked:** whether PhysX's GPU runs repeat bit for bit (ours do, and the gates depend on
 it); and, with the deformable-surface page down on the day, that its cloth is isotropic triangles
