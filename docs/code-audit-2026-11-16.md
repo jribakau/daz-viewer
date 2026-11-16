@@ -221,6 +221,35 @@ The entries left above, worked through (renderer fc84ab6). Unit tests pass (1733
 
 ## Renderer: path tracer host and pipelines
 
+### Status (2026-11-16)
+
+Each entry was read against the code first (renderer 953585e). Unit tests pass (1754 + 343; the one failure is play mode's new car test, another session's work in progress); the golden gate is identical in all four views. Not looked at in the app.
+
+- **Fixed:**
+  - **Display views, Light mix's re-mix and a first clear solid no longer hold the application thread** through a compile. The live variant stands in for them while a job builds the wanted one (`buildsOffTheFrame`), and the accumulation starts again when it swaps in (`swapVariant`, `takeAccumulationRestart`). Not while the full build stands in for an optimal variant that failed: nothing would build it.
+  - **Pipeline cache:** logs through `utf8FromPath`, and `exists` takes an error code, so a path outside the ANSI code page can't terminate the renderer.
+  - **The off-frame twin is the other view's variant** from that view's settings, and none when both views draw the same variant (DLSS-RR's still with the defaults).
+  - **First-hit counts** are dropped on a new scene.
+  - **The technique** follows whether DLSS draws the frame, so `ptTechnique` holds under DLSS-RR's still.
+  - **Unlit materials** put the Glow group in `lightGroupsUsed`.
+  - **The pixel readout** reads the shown image under light groups (`pushDescriptorSet`'s `shownResult`).
+  - **A paused still's idle frames** stop its clock (`stopStillClock`).
+- **Cheaper:**
+  - **SPIR-V disk cache:** its key drops the exe's size and time (`kSpirvCacheVersion` 5), so a relink keeps every cached variant.
+  - **Start-up warm-up:** a creation joins only the warm-up of its own pipeline (`joinPipelineWarm(code, rayQuery)`), so the first frame no longer waits on the still build.
+  - **Variant jobs** for an embedded build take the embedded SPIR-V.
+- **Removed or merged:**
+  - one create info for both pipeline creators, the warm-up and the jobs (`createPathTracePipeline`'s `pNext`);
+  - the deferred RTX compile and `usage_PipelineCacheManager`;
+  - one lambda for the five deform pipelines;
+  - the AMD depth staging copy and ray-query vendor check;
+  - `startAsyncCompile`, its thread and `BusyState` (with the renderer's and MCP's checks);
+  - the throughput rolling average;
+  - `samplesPerFrame()` and `isDlssEveryFrame()`.
+- **Left, and why:**
+  - **The four readback rings:** working, each with its own timing rules; a shared helper is a refactor with no defect behind it.
+  - **`isHeadlessMode()` and `isAutomatedRun()`:** still in their callers; folding them in is a wider change than the dead branch it would remove.
+
 ### Checked
 
 - **Display-menu views, Light mix re-mix and clear-solid scenes compile inline on the application thread** - [renderer_pathtracer.cpp:660](../native/vk_gltf_renderer/src/renderer_pathtracer.cpp#L660) · high · Moderate · confirmed
