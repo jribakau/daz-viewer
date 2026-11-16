@@ -168,8 +168,9 @@ struct Layer {
 /// A cliff's face and a mountain's bare heights (a rock face 2.7 m across, laid half as large again:
 /// a cliff is seen from further off than a wall), a beach and the sea's floor; and (recipe 10) snow,
 /// the dry lands' stony earth and a track's, the tundra's soil and stones, and a river's pebbles,
-/// each laid at its own size; and (recipe 11) a road's old asphalt and a bridge's weathered concrete,
-/// which the renderer draws with their maps' own colours (its fv_world_roads.hpp).
+/// each laid at its own size; and (recipe 11) a bridge's weathered concrete, which the renderer draws
+/// with its maps' own colours (its fv_world_roads.hpp). A road's asphalt is the renderer's own, made
+/// from a seed (its fv_world_asphalt.hpp).
 const LAYERS: &[Layer] = &[
     Layer { kind: "rock", asset: "rock_face_03", tile: 4.0 },
     Layer { kind: "sand", asset: "sand_03", tile: 2.0 },
@@ -177,7 +178,6 @@ const LAYERS: &[Layer] = &[
     Layer { kind: "dry", asset: "dry_ground_rocks", tile: 4.0 },
     Layer { kind: "stony", asset: "rocks_ground_02", tile: 2.0 },
     Layer { kind: "pebbles", asset: "ganges_river_pebbles", tile: 2.2 },
-    Layer { kind: "asphalt", asset: "asphalt_02", tile: 3.0 },
     Layer { kind: "concrete", asset: "concrete_wall_006", tile: 3.0 },
 ];
 
