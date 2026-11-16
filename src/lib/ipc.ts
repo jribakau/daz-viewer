@@ -87,6 +87,8 @@ export interface Settings {
   rtxSkinFaceOn: boolean
   /** RTX renderer: a lamp's or the sun's light on an iris is bent through the eye's tear film, which focuses it on the far side (the cornea's caustic); off, it goes straight. */
   rtxEyeCaustic: boolean
+  /** A planet's grass casts shadows, its blades shading each other in the sun; off, the trees' shadows still fall on it and a meadow draws faster. */
+  planetGrassShadows: boolean
   hdri: string | null
   /** The Light tab and the Render tab's shadow, ground, tone mapping and exposure choices; null until first changed. */
   lighting: SavedLighting | null
@@ -188,6 +190,7 @@ export const defaultSettings: Settings = {
   rtxSolidGlass: false,
   rtxSkinFaceOn: false,
   rtxEyeCaustic: true,
+  planetGrassShadows: false,
   hdri: null,
   lighting: null,
   backdrop: defaultBackdrop,

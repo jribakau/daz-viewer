@@ -143,6 +143,9 @@ function rendering(s: Settings): Record<string, unknown> {
     ptSkinFaceOn: s.rtxSkinFaceOn,
     // a lamp's light on the iris bent through the tear film (the Render tab's Eye caustic)
     ptEyeCaustic: s.rtxEyeCaustic,
+    // a planet's grass shading itself (the World tab's Grass shadows): off, no shadow ray meets a blade, which was much
+    // of a meadow's frame (2026-11-16)
+    worldGrassShadows: s.planetGrassShadows === true,
     // the light sample kept from frame to frame (ReSTIR's temporal pass) stays off: on Casino Strip at
     // night it showed no difference for a moving frame of 40 ms instead of 30 (docs/improvements.md)
     ptLightReuseDlss: false,

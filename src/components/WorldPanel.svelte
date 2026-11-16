@@ -59,6 +59,11 @@
     if (on && !kit.mature && !(await downloadKit(true))) return
     app.setBackdrop({ mature: on })
   }
+  // a renderer setting, as the Render tab's are: kept with the app's settings, not the backdrop's
+  function setGrassShadows(on: boolean) {
+    app.updateSettings({ planetGrassShadows: on })
+    native.rtx.applySettings()
+  }
 </script>
 
 <Section title="Backdrop" id="world.backdrop">
@@ -309,6 +314,12 @@
         onchange={(v) => app.setBackdrop({ size: v })}
       />
       <Slider label="Density" title="How thickly it is planted: 1 as designed" value={B.density} min={RANGE.density[0]} max={RANGE.density[1]} step={0.05} unit="×" reset={D.density} onchange={(v) => app.setBackdrop({ density: v })} />
+      <Switch
+        label="Grass shadows"
+        title="The grass's blades shade each other in the sun, darker low in a meadow. Off: they cast no shadows, and a meadow draws faster; the trees' shadows still fall on the grass, and light bouncing between the blades still shades it some"
+        checked={app.settings.planetGrassShadows}
+        onchange={setGrassShadows}
+      />
       {#if planted.state === 'ready' && planted.plants > 0}<p class="hint">{planted.plants.toLocaleString('en-US')} plants round the camera, by the climate there. From far off a wood is the colour of its ground. Nothing sways in the wind yet.</p>{/if}
     {/if}
   </Section>

@@ -463,6 +463,8 @@ first trial after a long still 260 ms (see the entry below).
   them, so what goes is the blades' sun shade on each other. *Look at:* the meadow at Home in sun,
   flying low: grass not flat or washed out, the trees' shadows on it as before, the frame faster. If
   it looks flat, the next step is the blade-height term; the trees' stand-ins come after.
+  *A switch since 2026-11-16* (World › Planet › Plants › Grass shadows, the renderer's
+  `worldGrassShadows`, off by default): on, the blades shade each other again, for the comparison.
 - **Too much state is live across `TraceRay`** — M. *2026-10-29:* the DLSS guide half measured at
   nothing (see *Tried, not kept* above). `PathTracerState` carries the DLSS guide scratch
   through every bounce, though all but `specularHitDist` is final at the first hit; `ePtScatterAsThin`
