@@ -134,6 +134,10 @@ function rendering(s: Settings): Record<string, unknown> {
     ptHairCutDlss: MOVING_HAIR_CUT[s.rtxMovingHair],
     // the moving view's bounce cache: the frames DLSS draws read it, the accumulated still never does
     ptRadianceCache: s.rtxBounceCache,
+    // the path tracer compiled with only the material features the scene uses: a planet's wood 12.5 -> 8.2 ms a
+    // frame, its site 17.7 -> 12.1 (2026-11-16; a figure keeps hair and scatter, so gains less). The renderer
+    // draws with every feature while a scene's variant builds, so nothing waits on it
+    ptOptimalShader: true,
     ptGlassBounces: s.rtxGlassBounces,
     // Measured skin's map as the walk's albedo lit head-on (the Render tab's Skin at its map)
     ptSkinFaceOn: s.rtxSkinFaceOn,

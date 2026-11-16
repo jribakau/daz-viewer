@@ -436,7 +436,11 @@ first trial after a long still 260 ms (see the entry below).
   Graphics) of the wood with it off read why: the raygen's warps wait on instruction fetch for 56%
   of their samples, the kernel being 283k instructions; the SM at 6% of its throughput, the RT
   cores at 15%. A figure keeps hair and scatter compiled in, hence the small gain above. Its cold
-  build took 46 s.
+  build took 46 s. *Turned on 2026-11-16* (renderer 80e7a40, `rtx.ts`), awaiting a look: the app
+  sends it, and the full build draws while a scene's variant builds
+  (`PathTracer::chooseOptimalStandIn`), so nothing waits on that compile. *Look at:* a planet's wood
+  and its Home a third faster a few seconds after it shows, and no freeze on a scene load, Refine or
+  the denoiser toggled, or a figure dropped on the planet.
 - **Too much state is live across `TraceRay`** — M. *2026-10-29:* the DLSS guide half measured at
   nothing (see *Tried, not kept* above). `PathTracerState` carries the DLSS guide scratch
   through every bounce, though all but `specularHitDist` is final at the first hit; `ePtScatterAsThin`

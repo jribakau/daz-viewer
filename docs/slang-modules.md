@@ -75,9 +75,12 @@ tree (`getShaderDirs`: `<exe>/vk_gltf_renderer_files/shaders` and the exe's fold
 `cmake --install` puts them) or through the relative path back to the source tree; a plain copy of
 `_bin/Release` has neither.
 
-**The optimized shader is always off in the app.** `optimalShader = false` (`src/resources.hpp`),
-the headless run never loads saved settings (`main.cpp`, `persistSettings = !automatedRun`; nvapp
-forces it too), and the app never sends `ptOptimalShader`.
+**The optimized shader is on in the app since 2026-11-16.** The renderer's default stays off
+(`optimalShader = false`, `src/resources.hpp`; the headless run never loads saved settings), and the
+app sends `ptOptimalShader` with the Render tab's settings (`src/lib/native/rtx.ts`). It took a
+planet's near view a third faster (improvements.md, *`ptOptimalShader` is off by default*). While a
+scene's variant builds, the full build draws (`PathTracer::chooseOptimalStandIn`), so no frame waits
+on its compile: that is the renderer's form of upstream's `m_optimalFallback` below.
 
 **Specialization constants already in use:** `[[vk::constant_id(0)]] USE_SER` and
 `[[vk::constant_id(1)]] USE_DLSS_TRANSP` (`shaders/gltf_pathtrace.slang`). Changing one rebuilds
