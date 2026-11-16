@@ -75,7 +75,7 @@ def hands_off(s):
 
 def interactive(raster):  # rtx.ts rendering() less quality(); the raster argument is kept for the call sites
     s = SETTINGS_LOADED
-    return {"dlssEnable": True, "ptSamples": 1, "scatterAsThin": 2, "rrStillEnable": hands_off(s),
+    return {"dlssEnable": True, "ptSamples": 1, "scatterAsThin": 2, "rrStillEnable": hands_off(s), "ptOptimalShader": True,
             "rrStillAutoDenoiseSpp": 8, "rrStillBlendMax": s.get("rtxDenoiseBlend", 0.4),
             "ptAdaptiveSampling": False, "dlssHandoffSpp": HANDOFF_SPP, "dlssHandoffDelayMs": int(REFINE_DELAY_S * 1000),
             "streamQuality": 92, "streamFullChroma": False, **EXTRA_PARAMS}
