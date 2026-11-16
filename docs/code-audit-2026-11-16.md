@@ -309,6 +309,42 @@ Each entry was read against the code first (renderer 953585e). Unit tests pass (
 
 ## Renderer: scene store and residency
 
+### Status (2026-11-16)
+
+Each entry was read against the code first. Unit tests pass; the golden gate is identical. Not looked at in the app.
+
+- **Fixed:**
+  - **Flake colour maps** are decoded as sRGB (`srgbTextures` takes `flakes->colorMap`).
+  - **A scene replaced retires every buffer of its meshes**, the displacement included: one list of a mesh's buffers (`meshBuffers`, `forEachRefineBuffer`) for `clear()`, `retireMesh` and `liveBuffers`.
+  - **`clear()` forgets what was parked, failed, arriving or noticed**, and the memory notices, so a new scene (whose mesh ids are the old one's again) starts with nothing parked.
+  - **A woken subdivided mesh makes its base from its cage** (`ensureBase` queues the refine for every caller).
+  - **A BLAS build dropped for want of scratch gives back its compaction query**, so `compactBlas` no longer says "in flight" for ever.
+  - **No exit on a failed staging or allocation for TLAS rows or a micromap:** the TLAS is built empty for that frame and every row written the next time; a micromap is none and its prim draws without it.
+  - **A released prim slot leaves the settle and compaction sets.**
+  - **A refined mesh's bounds are its cage's**, widened by its offsets and HD reach, so grounding and framing follow a shape dial.
+  - Found on the way: the residency's feature check left out a material's water, which the store counts, so a water edit could be drawn by a variant without water (`syncMaterials`, `convertMaterial`).
+- **Cheaper:**
+  - **Parked, arriving or brought-back meshes** restructure only the entities that draw them, and an entity whose runs come out as they were isn't placed again (`Residency::sync`, `syncStructure`).
+  - **The emissive table** is built again only when an emitting instance comes, goes or is shown or hidden (`m_emittersChanged`); its per-sync walk is skipped when nothing moved or was written.
+  - **Texture statistics** (mean luminance, slope variance) are worked out on the decode threads.
+  - **World matrices** are worked out for dirty subtrees only (`updateWorld`, an explicit stack), and marking a subtree dirty stops at one marked already this change window.
+  - **Scene bounds** walk the asked subtree with each mesh's box taken once (`RetainedScene::shownBounds`); the three copies in fv_host_place.cpp use it.
+  - **Memory fit:** one ledger and one favoured and pinned set a call; settleable meshes index their drawers once; `bringBack` finds spilled meshes in one pass.
+  - **Texture bookkeeping:** a texture's two colour spaces hash its bytes once; a landed decode finds the images sharing its key through an index made once; `trimGrace` sorts once; `destroyImage` scans the slots only when one still shows the image.
+  - **Small:** a material converted once unless its span moves; no `Prim` or `Instance` copied per motion row or render node; a static mesh's previous positions let go of once quiet, as a drawer's; `lastJoints` moved, not copied; two- and four-channel pixels copied whole.
+  - **The TLAS** takes build scratch only: it is only ever rebuilt (`TlasMode` and its update removed).
+- **Removed:**
+  - occlusion and thickness maps are no longer made resident (nothing samples them; the eOcclusion debug view shows the strength alone);
+  - the raster draw lists, `DrawRecord`, `drawRecord`, `worldCentre`, `transformsRevision`, `hasTransmission` and `MaterialBits`' raster fields.
+- **Already done before this pass:** a run's copies share their prim, drawer and material users and retire their slots together (`syncStructure`); `holdBackArrivals` skips an entity whose meshes are all resident or parked.
+- **Left, and why:**
+  - **The pose gather in `syncDeforms`:** a sync runs only when something changed, and on a planet the structure changes every frame, so a gate would rarely skip; it must know every input of a pose, and a miss shows as a stale skin.
+  - **`syncRows`' scan for prims to build:** a few microseconds a sync; a list kept beside it must be pushed wherever a BLAS goes, and a miss leaves a mesh undrawn.
+  - **A material edit's texture re-acquire and its features detected by both the store and the residency:** microseconds an edit; the two now agree on water.
+  - **Test-only paths** (`createImage`/`createImages`, `setCopies`, `setParked`): test scaffolding with nothing wrong behind it.
+  - **The TLAS keeps ALLOW_UPDATE:** built without it, every transformed instance's hits moved by a rounding (the driver keeps the transforms otherwise), and the golden gate's helmet, chair and figure changed all over. Whether it traces faster without is unmeasured.
+  - **A box carried by its eight corners** (`growByBox`, now one helper for the residency and the store): its centre and extents is fewer products but rounds otherwise, and the scene's bounds place a camera fit and the ground plane.
+
 ### Checked
 
 - **A mesh woken in a sync can be settled again before syncDeforms, which then skins from freed inputs** - [scene_residency.cpp:2170](../native/vk_gltf_renderer/src/scene_residency.cpp#L2170) · critical · Easy · confirmed · **fixed 2026-11-16** (renderer dfe236c)
