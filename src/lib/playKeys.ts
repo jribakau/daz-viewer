@@ -16,6 +16,7 @@ export const PLAY_KEY = {
   torch: 1 << 11,
   shipHere: 1 << 12,
   eye: 1 << 13,
+  carHere: 1 << 14,
 } as const
 
 /** KeyboardEvent.code to its bit: WASD or the arrows move, Space and Ctrl (or C) rise and sink, Shift runs and boosts */
@@ -41,6 +42,7 @@ export const PLAY_KEYS: Readonly<Record<string, number>> = {
   KeyL: PLAY_KEY.torch,
   KeyB: PLAY_KEY.shipHere,
   KeyX: PLAY_KEY.eye,
+  KeyN: PLAY_KEY.carHere,
 }
 
 /** The bits of the keys held */
@@ -53,12 +55,19 @@ export function playKeys(held: Iterable<string>): number {
 /** What the renderer says of play mode: its `play` topic (fv_host_play.cpp) */
 export interface PlayTopic {
   active: boolean
-  mode?: 'walk' | 'enter' | 'fly' | 'exit'
+  mode?: 'walk' | 'enter' | 'fly' | 'drive' | 'exit'
   prompt?: string
+  /** the ship's or the car's prop, while in it or getting in or out */
   ship?: string | null
+  vehicle?: 'ship' | 'car' | null
   ships?: number
+  cars?: number
   view?: 'chase' | 'cockpit'
+  /** m/s */
   speed?: number
+  /** a car's: drive or reverse */
+  gear?: 'D' | 'R' | null
+  handbrake?: boolean
   height?: number
   /** the share of `range` asked: -0.25 (backing) to 1 */
   throttle?: number
@@ -76,9 +85,18 @@ export function playHints(t: PlayTopic): string[] {
   const eye = `X eye adapt ${t.eye === false ? 'on' : 'off'}`
   if (t.mode === 'fly')
     return ['Mouse steer', 'W S throttle', 'A D slide', 'Space Ctrl up, down', 'Q E roll', 'Shift boost', `V ${t.view === 'cockpit' ? 'chase camera' : 'cockpit'}`, eye, '[ ] time', 'Esc stop']
-  if (t.mode === 'walk')
-    return ['WASD walk', 'Shift run', 'Space jump', `L torch ${t.torch ? 'off' : 'on'}`, eye, 'B ship here', ...(t.ships ? ['F get in, near a ship'] : []), '[ ] time', 'Esc stop']
+  if (t.mode === 'drive')
+    return ['W drive', 'S brake, reverse', 'A D steer', 'Space handbrake', 'Shift power', 'Mouse look', `V ${t.view === 'cockpit' ? 'chase camera' : 'driver’s seat'}`, eye, '[ ] time', 'Esc stop']
+  if (t.mode === 'walk') {
+    const near = t.ships && t.cars ? 'a ship or car' : t.cars ? 'a car' : 'a ship'
+    return ['WASD walk', 'Shift run', 'Space jump', `L torch ${t.torch ? 'off' : 'on'}`, eye, 'B ship here', 'N car here', ...(t.ships || t.cars ? [`F get in, near ${near}`] : []), '[ ] time', 'Esc stop']
+  }
   return []
+}
+
+/** A car's speed for the HUD: kilometres an hour */
+export function carSpeedText(metresPerSecond: number): string {
+  return `${Math.round(Math.abs(metresPerSecond) * 3.6)} km/h`
 }
 
 /** Speed for the HUD: metres a second, kilometres a second once it is that fast */

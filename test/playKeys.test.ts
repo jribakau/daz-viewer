@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { PLAY_KEY, PLAY_KEYS, heightText, playHints, playKeys, speedText } from '../src/lib/playKeys'
+import { PLAY_KEY, PLAY_KEYS, carSpeedText, heightText, playHints, playKeys, speedText } from '../src/lib/playKeys'
 
 describe('play keys', () => {
   it('sends the keys held as the renderer reads them (fv::play::Key)', () => {
@@ -10,6 +10,7 @@ describe('play keys', () => {
     expect(playKeys(['KeyL'])).toBe(1 << 11)
     expect(playKeys(['KeyB'])).toBe(1 << 12)
     expect(playKeys(['KeyX'])).toBe(1 << 13)
+    expect(playKeys(['KeyN'])).toBe(1 << 14)
   })
 
   it('reads either Ctrl or C as down, and the arrows as WASD', () => {
@@ -40,7 +41,21 @@ describe('play keys', () => {
     expect(playHints({ active: true, mode: 'walk' })).toContain('X eye adapt off')
   })
 
+  it('tells what to press at the wheel, and where a car is to get into', () => {
+    const drive = playHints({ active: true, mode: 'drive', view: 'chase' })
+    expect(drive).toContain('W drive')
+    expect(drive).toContain('S brake, reverse')
+    expect(drive).toContain('Space handbrake')
+    expect(drive).toContain('V driver’s seat')
+    expect(playHints({ active: true, mode: 'drive', view: 'cockpit' })).toContain('V chase camera')
+    expect(playHints({ active: true, mode: 'walk' })).toContain('N car here')
+    expect(playHints({ active: true, mode: 'walk', cars: 1 })).toContain('F get in, near a car')
+    expect(playHints({ active: true, mode: 'walk', ships: 1, cars: 2 })).toContain('F get in, near a ship or car')
+  })
+
   it('shows speed and height in the units that read', () => {
+    expect(carSpeedText(27.78)).toBe('100 km/h')
+    expect(carSpeedText(-3)).toBe('11 km/h')
     expect(speedText(42.4)).toBe('42 m/s')
     expect(speedText(-12)).toBe('12 m/s')
     expect(speedText(15300)).toBe('15.3 km/s')

@@ -253,6 +253,36 @@ async fn vehicle_path(app: AppHandle, name: String) -> Option<String> {
     .flatten()
 }
 
+/// The cars play mode's N puts down when the scene has none: those `scripts/blender/blenderkit_cars.py`
+/// converted on this machine, listed in `<assets>/vehicles/vehicles.local.json` (`{"cars": [{"file"}]}`,
+/// files relative to it). Local only: BlenderKit's royalty-free models may not be passed on unpacked.
+#[tauri::command]
+async fn car_paths(app: AppHandle) -> Vec<String> {
+    let dir = assets_root(&app).join("vehicles");
+    tauri::async_runtime::spawn_blocking(move || car_paths_in(&dir)).await.unwrap_or_default()
+}
+
+/// The cars a vehicles folder's list names that are there, as absolute paths
+fn car_paths_in(dir: &Path) -> Vec<String> {
+    let Ok(text) = fs::read_to_string(dir.join("vehicles.local.json")) else {
+        return Vec::new();
+    };
+    let Ok(list) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return Vec::new();
+    };
+    list["cars"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|car| car["file"].as_str())
+        .filter(|file| !file.is_empty() && !Path::new(file).is_absolute() && !file.split(['/', '\\']).any(|part| part == ".."))
+        .map(|file| dir.join(file))
+        .filter(|path| path.is_file())
+        .filter_map(|path| dunce::canonicalize(path).ok())
+        .map(|path| path.to_string_lossy().into_owned())
+        .collect()
+}
+
 /// Where the catalogue a planet settles itself from is (`resources/structures/places`, written by
 /// `scripts/blender/derelict_place.py --packs`: its places.json, and the models it names from there),
 /// when it is there: from the bundled app's resources, else from the repo when running from it.
@@ -699,6 +729,7 @@ pub fn run() {
             set_library_overrides,
             samples_dir,
             vehicle_path,
+            car_paths,
             places_dir,
             planet_files,
             write_file,
@@ -770,5 +801,24 @@ mod tests {
         assert!(guard.is_some());
         // and one that runs still keeps the next out
         assert!(lock.try_hold().is_none());
+    }
+
+    /// The cars the local list names that are there; none outside the folder, none without a list.
+    #[test]
+    fn car_paths_are_the_listed_cars_that_are_there() {
+        let dir = std::env::temp_dir().join(format!("fv-cars-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("m1009")).unwrap();
+        assert!(super::car_paths_in(&dir).is_empty());
+        std::fs::write(dir.join("m1009").join("m1009.glb"), b"glTF").unwrap();
+        std::fs::write(
+            dir.join("vehicles.local.json"),
+            r#"{"cars": [{"file": "m1009/m1009.glb"}, {"file": "gone.glb"}, {"file": "../outside.glb"}, {"name": "no file"}]}"#,
+        )
+        .unwrap();
+        let found = super::car_paths_in(&dir);
+        assert_eq!(found.len(), 1);
+        assert!(found[0].replace('\\', "/").ends_with("m1009/m1009.glb"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

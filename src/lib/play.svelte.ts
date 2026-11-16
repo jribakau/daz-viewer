@@ -84,9 +84,16 @@ class Play {
     } catch {
       ship = null
     }
+    // the cars N puts down when the scene has none: those converted on this machine (local only)
+    let cars: string[] = []
+    try {
+      cars = await invoke<string[]>('car_paths')
+    } catch {
+      cars = []
+    }
     try {
       await native.cmd('select', { prop: null }, { touch: false }).catch(() => {})
-      await native.cmd('play.start', { ...(ship ? { ship } : {}), eye: app.settings.playEye })
+      await native.cmd('play.start', { ...(ship ? { ship } : {}), cars, eye: app.settings.playEye })
     } catch (e) {
       app.notify(`Play: ${(e as Error).message ?? e}`, 'error')
       await this.stop(false)
