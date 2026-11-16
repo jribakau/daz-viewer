@@ -81,6 +81,24 @@ Each entry was read against the code before it was changed. Unit tests pass (173
 - **Removed or merged:** doDebug; getPunctualLight's body branch and worldBodyAsLight's `at`; one rrGuideAlbedo for the first hit and both glass/water guides.
 - **Left, and why:** the clearcoat's default normal (DAZ's lowering sets no coat normal map, so every DAZ coat over a normal map would change: a look call); the bounce cache's float atomics (off by default, a compile risk for little); uniform pick past 64 lights; the Moderate perf entries (the per-frame sky irradiance, the film crossing before evaluateMaterial, candidate rescoring, the planet's double sky light, the terminator offset, the cut's linear scan, the polar star row); the Moderate redundancy (detail relief and its BC7 cooks, the any-hit shadow stages, the light-RIS macro split, the Visualization enum, unused shaderio fields) and the small duplicates (lowbias32, sun radiance, guide sums, hair dye absorption, Fresnel copies).
 
+### Status, second pass (2026-11-16)
+
+The entries left above, worked through (renderer fc84ab6). Unit tests pass (1733 + 343, one new); the golden gate is identical in all four views (it draws stills without DLSS, so the film crossing and the light candidates, both DLSS or Advanced only, are not in it). Not looked at in the app.
+
+- **Fixed:** the even pick past 64 lights (a directional light culled at the pick's normal gets no NEE pdf on the BSDF's side, `directionalLightCulled`, pick.sun too); the light candidates' dropped eye-chamber flag.
+- **Cheaper:** a film past the camera's first hit is crossed before evaluateMaterial (`filmPassed`; the specular-hit capture kept ahead of it); light candidates after the first draw from the first one's scoring, stratified over one walk, as the haze's do (`sampleLightsScored`); on a planet, the environment's draw and the sun's reuse the scoring's sky scale and sun colour (`LightPickSet::skyScale`, `sunColor`, `punctualLightOfPick`); the far-side terminator offset is worked out only at a walk's exit (`shadowPosOtherSide`), not at every hit; stars search only the cells within reach (`nightStarRowsWithin`, `nightStarColumnsWithin`; the old ±1 columns also missed stars near the poles), and none under a full cover; with inline shadows the RTX pipeline leaves `rahitShadow` out (`RtxStages`).
+- **Removed or merged:** one `lowbias32` (hash.h.slang); one `dielectricFresnelOutside` (fresnel.h.slang) for the skin's exit, the hair fibre and the ground's water; one sun-above-air radiance and one `nightSkyLight`; the guide sums (`denoiserGuideAlbedo`, `rrStillGuideDepth`); the dye's absorption through `hairColorToAbsorption` (its own clamp range kept); one `clampToFirefly` for addRadiance and the haze; one `pathCandidateKept` for the ray query and rahitMain; `SceneFrameInfo::viewMatrix`; `getVertexColor`.
+- **Still left, and why:**
+  - **The clearcoat's default normal:** a look call for DAZ coats, above.
+  - **The origin's sky irradiance once a frame:** no CPU copy of the irradiance table, and the bake works in the environment's frame, so moving it there changes values, not just speed. What is left per call is the scoring's few uniform-address reads; the draw's second evaluation is gone.
+  - **The bounce cache's float atomics:** they need `VK_EXT_shader_atomic_float`, which the device isn't created with; the cache is off by default.
+  - **The cut's linear scan:** only past 64 punctual lights with the tree on, and it needs a host table.
+  - **The light-RIS macro split, and evaluateReusedLight's copy:** about 20 sites for the temporal-reuse variant, which the app never builds (Light candidates is 1 by default).
+  - **The Visualization enum:** the command line's `--dbgVisualization` checks still use these views, saved by number, and they cost only in the debug variant.
+  - **Detail relief and its BC7 cooks:** the host's slope variance and the last mip's Toksvig disagree, so switching changes the moving skin and re-cooks every detail map; a look call.
+  - **`emissiveMeanLum`, `emissiveLightScale`:** read on the host (change detection, the table's weights).
+  - **The flake cell split:** the weight test is in; splitting the noise is not.
+
 ### Checked
 
 - **Shadow-ray roulette compares an unscaled light term with the pre-exposed pixel mean** - [gltf_pathtrace.slang:3447](../native/vk_gltf_renderer/shaders/gltf_pathtrace.slang#L3447) · high · Easy · confirmed
