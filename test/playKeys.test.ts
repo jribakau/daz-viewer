@@ -9,6 +9,7 @@ describe('play keys', () => {
     expect(PLAY_KEY.view).toBe(1 << 10)
     expect(playKeys(['KeyL'])).toBe(1 << 11)
     expect(playKeys(['KeyB'])).toBe(1 << 12)
+    expect(playKeys(['KeyX'])).toBe(1 << 13)
   })
 
   it('reads either Ctrl or C as down, and the arrows as WASD', () => {
@@ -32,6 +33,11 @@ describe('play keys', () => {
     expect(playHints({ active: true, mode: 'walk', torch: true })).toContain('L torch off')
     expect(playHints({ active: true, mode: 'walk' })).toContain('B ship here')
     expect(playHints({ active: true, mode: 'fly' })).toContain('[ ] time')
+    // the eye, on foot and in the ship: on unless the renderer says it is off
+    expect(playHints({ active: true, mode: 'walk', eye: true })).toContain('X eye adapt off')
+    expect(playHints({ active: true, mode: 'walk', eye: false })).toContain('X eye adapt on')
+    expect(playHints({ active: true, mode: 'fly', eye: false })).toContain('X eye adapt on')
+    expect(playHints({ active: true, mode: 'walk' })).toContain('X eye adapt off')
   })
 
   it('shows speed and height in the units that read', () => {

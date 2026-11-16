@@ -126,6 +126,13 @@ describe('stored settings', () => {
     for (const v of ['always', 'moving', 'off']) expect('rtxLightReuse' in withDefaults({ rtxLightReuse: v } as Old)).toBe(false)
   })
 
+  it("keeps play mode's eye on, or off once put off", () => {
+    expect(defaultSettings.playEye).toBe(true)
+    expect(withDefaults({}).playEye).toBe(true)
+    expect(withDefaults({ playEye: false }).playEye).toBe(false)
+    expect(withDefaults({ playEye: 'no' } as unknown as Parameters<typeof withDefaults>[0]).playEye).toBe(true)
+  })
+
   it("remembers the folder a garment's map was picked from, or none", () => {
     expect(defaultSettings.lastTextureDir).toBeNull()
     expect(withDefaults({}).lastTextureDir).toBeNull()

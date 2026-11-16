@@ -3,8 +3,9 @@
 // the view (App.svelte), until it stops. The viewport's pointer is locked while it runs (Escape gives it
 // back and stops); the keys held and the mouse's moves go to the renderer as `play` input events, and
 // its `play` topic says what the HUD shows. B puts a ship down ahead (the app's own when the scene has
-// none). The game's clock (playClock.ts) runs here: [ and ] step its scale, and the sky moves by it,
-// one step of the history however long it runs.
+// none). X puts the eye off or on (the view's exposure adapting as the walker's eye does), which the
+// settings keep for the next play. The game's clock (playClock.ts) runs here: [ and ] step its scale,
+// and the sky moves by it, one step of the history however long it runs.
 
 import { invoke } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
@@ -85,7 +86,7 @@ class Play {
     }
     try {
       await native.cmd('select', { prop: null }, { touch: false }).catch(() => {})
-      await native.cmd('play.start', ship ? { ship } : {})
+      await native.cmd('play.start', { ...(ship ? { ship } : {}), eye: app.settings.playEye })
     } catch (e) {
       app.notify(`Play: ${(e as Error).message ?? e}`, 'error')
       await this.stop(false)
@@ -183,7 +184,14 @@ class Play {
     if (!this.on) return
     this.send()
     this.runClock(now)
+    this.keepEye()
     this.frame = requestAnimationFrame(this.tick)
+  }
+
+  /** The eye as X left it, for the next play */
+  private keepEye() {
+    const t = this.topic
+    if (t.active && typeof t.eye === 'boolean' && t.eye !== app.settings.playEye) app.updateSettings({ playEye: t.eye })
   }
 
   private onMouse = (e: MouseEvent) => {

@@ -138,6 +138,8 @@ export interface Settings {
   harmonyScheme: HarmonyScheme
   /** Pose › Face capture: its strength, smoothing and switches, and the person's relaxed face. */
   face: FaceSettings
+  /** Play mode's eye: the view's exposure adapts to what the walker looks at, as an eye does (X while playing). */
+  playEye: boolean
 }
 
 export const SETTINGS_VERSION = 10
@@ -212,6 +214,7 @@ export const defaultSettings: Settings = {
   harmonyAnchor: null,
   harmonyScheme: 'complementary',
   face: defaultFaceSettings,
+  playEye: true,
 }
 
 /** The old DLSS input sizes (minimum, optimal, full) as the DLSS modes NGX sizes the same: Performance, Quality, DLAA. */
@@ -294,6 +297,7 @@ export function withDefaults(stored: Partial<Settings>): Settings {
     settingsVersion: SETTINGS_VERSION,
     libraryRecent: Array.isArray(stored.libraryRecent) ? stored.libraryRecent.filter((e) => e && typeof e.rel === 'string') : [],
     librarySort: LIBRARY_SORTS.includes(stored.librarySort as LibrarySort) ? (stored.librarySort as LibrarySort) : d.librarySort,
+    playEye: typeof stored.playEye === 'boolean' ? stored.playEye : d.playEye,
     recentColors: Array.isArray(stored.recentColors) ? stored.recentColors.filter((c) => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c)).slice(0, RECENT_COLORS) : [],
     textureCacheGb: typeof stored.textureCacheGb === 'number' && Number.isFinite(stored.textureCacheGb) && stored.textureCacheGb > 0 ? stored.textureCacheGb : d.textureCacheGb,
     textureCacheDir: typeof stored.textureCacheDir === 'string' && stored.textureCacheDir.trim() ? stored.textureCacheDir : null,
