@@ -409,7 +409,10 @@ first trial after a long still 260 ms (see the entry below).
   by 0.1 rad × roughness and textures read at its footprint). 1TEST Camera 3, 2560×1440, 64
   samples: 7.6 → 7.4 s, the same noise, the image 0.5% brighter (the bounce sees mip averages of
   maps whose products are not linear). Not a texture-bound frame; worth again only on a scene that
-  is, with the brightness shift checked first.
+  is, with the brightness shift checked first. *Measured 2026-11-16 on the planet* (as
+  *`ptOptimalShader` is off by default* below): `ptTexGradScale` 1 left the wood at 12.45 against
+  12.47 ms and the site at 17.75 against 17.69, with the optimal shader on as well within 5%: the
+  planted planet isn't texture-bound either (its leaves' alpha tests read mip 0 regardless).
 - **Opacity micromaps for hair and lashes** — M as a bake in the figure feed filling
   `rs::Submesh::micromap` (the residency already links micromaps), L as a GPU baker. The renderer
   reads `EXT_mesh_opacity_micromap` but nothing bakes one, so hair pays the full any-hit
@@ -419,12 +422,21 @@ first trial after a long still 260 ms (see the entry below).
   micromaps, and hardware support.
 - **`ptOptimalShader` is off by default** — S. Iridescence, dispersion, retroreflection, spec-gloss
   and unlit stay compiled in. Turn it on and compare register counts and occupancy. With it on, the
-  scene's feature set is in the variant key, so a material edit that removes a feature recompiles
-  the path tracer before the frame (one that adds a feature builds off the frame since renderer
-  805af88). *Measured 2026-10-24* (`--quick --param
+  scene's feature set is in the variant key. Within a session that set only grows
+  (`GltfRenderer::updateRetainedFeatures`): a removal never recompiles, and an addition builds off
+  the frame while the live variant draws, the new content held until it is built (renderer 805af88).
+  A scene replaced starts the set again. *Measured 2026-10-24* (`--quick --param
   ptOptimalShader=true`, before the volume-walk change): the moving trace 9.2 → 9.3 ms, the still's
   19.9 → 18.0 ms a frame, 2.10 → 2.05 s: within the noise, and the recompile on a material edit
-  is a real cost in the app. Left off.
+  is a real cost in the app (then; see above). Left off. *Measured 2026-11-16 on the planet* (20 km, the kit planted,
+  head height, the app's moving-view settings at 2160×1395, DLSS Performance; one session, three
+  rounds, best of each): the wood 12.47 → 8.16 ms (−35%), the site 17.69 → 12.06 ms (−32%). The
+  planet uses `[transmission, volume, diffuseTransmission, specular, ior, textureTransform,
+  dlssGuide, nestedMedia]`, so 14 gates go off, hair and scatter among them. A GPU Trace (Nsight
+  Graphics) of the wood with it off read why: the raygen's warps wait on instruction fetch for 56%
+  of their samples, the kernel being 283k instructions; the SM at 6% of its throughput, the RT
+  cores at 15%. A figure keeps hair and scatter compiled in, hence the small gain above. Its cold
+  build took 46 s.
 - **Too much state is live across `TraceRay`** — M. *2026-10-29:* the DLSS guide half measured at
   nothing (see *Tried, not kept* above). `PathTracerState` carries the DLSS guide scratch
   through every bounce, though all but `specularHitDist` is final at the first hit; `ePtScatterAsThin`
