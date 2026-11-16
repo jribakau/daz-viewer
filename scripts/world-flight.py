@@ -10,13 +10,17 @@ figures' site, and flies four legs from it:
     low      19 m/s at 8 m over the ground
     fast     100 m/s at 60 m
     descent  from 3 km up down to 40 m, 100 m/s along and 150 m/s down
+    boost    210 m/s at 40 m: the ship boosted near the ground (`--legs` to ask for it)
+    jet      600 m/s at 300 m: the ship boosted a few hundred metres up (`--legs` to ask for it)
 
 A leg's numbers: the gaps between rendered frames (/frametimes), the profiler's `Retained sync`
 (the scene's sync: its CPU time is what a change costs) and `Path Trace (RTX)` sections, the TLAS
 build's GPU time (the `blasTimeBuilds` line in native.log), and the planet's stream
 (backdrop.status): quads wanted and not yet drawn, how late the latest is (0: just asked for,
 toward 1: the camera is at it), plants standing, and what following the camera costs the host a
-frame.
+frame. `plantWork` is what the plants gave the sync a second (copies re-held, moved a step, shown or
+hidden, and shown with their quad), and `log` the leg's bytes of the session's native.log, for lines
+read after it (a build's own `fv::timing::Accum` summaries).
 
 Needs what scripts/fv.py needs, the kit downloaded (World > Plants in the app), and a GPU nobody
 else is timing on. A few minutes.
@@ -41,7 +45,9 @@ SECTIONS = ("Retained sync", "Path Trace (RTX)", "DLSS")
 TLAS_LINE = re.compile(r"TLAS ([0-9.]+) ms over (\d+) rows(?:; sync of (\d+) entities, (\d+) instances, (\d+) rows)?")
 
 # name: (metres a second along, metres over the ground, seconds); the descent's height is where it ends
-LEGS = {"hover": (0.0, 1.7, 8.0), "low": (19.0, 8.0, 20.0), "fast": (100.0, 60.0, 20.0), "descent": (100.0, 40.0, 24.0)}
+LEGS = {"hover": (0.0, 1.7, 8.0), "low": (19.0, 8.0, 20.0), "fast": (100.0, 60.0, 20.0), "descent": (100.0, 40.0, 24.0),
+        "boost": (210.0, 40.0, 20.0), "jet": (600.0, 300.0, 20.0)}
+FOUR = "hover,low,fast,descent"  # (the legs flown when none are asked: those every earlier run has)
 DESCENT_FROM, DESCENT_RATE = 3000.0, 150.0
 
 
@@ -127,7 +133,9 @@ def fly(s, name, start, heading):
     log_from = log.stat().st_size
     times_from = json.loads(s.get("/frametimes"))["next"]
     intervals, sections, waiting, late, standing, heights = [], {n: {"cpu": [], "gpu": []} for n in SECTIONS}, [], [], [], []
-    follow_from = status(s).get("follow")  # (a renderer before it counted them has none)
+    began = status(s)
+    follow_from = began.get("follow")  # (a renderer before it counted them has none)
+    work_from = began.get("plantWork")
     t0 = time.perf_counter()
     last_poll = last_stats = 0.0
     over = wanted
@@ -163,6 +171,11 @@ def fly(s, name, start, heading):
     follow_to, host, shown = ended.get("follow"), {"ms": None, "slow": None}, ended["shown"]
     if follow_from and follow_to and follow_to["frames"] > follow_from["frames"]:
         host = {"ms": round((follow_to["ms"] - follow_from["ms"]) / (follow_to["frames"] - follow_from["frames"]), 3), "slow": follow_to["slow"] - follow_from["slow"]}
+    # what the plants gave the scene's sync, copies of mesh parts a second (a second, not a frame: a
+    # slower frame takes in more of the flight)
+    work_to = ended.get("plantWork")
+    plant_work = {k: round((work_to[k] - work_from[k]) / seconds) for k in work_to} if work_from and work_to else None
+    log_to = log.stat().st_size
     with open(log, "r", encoding="utf-8", errors="replace") as f:
         f.seek(log_from)
         found = list(TLAS_LINE.finditer(f.read()))
@@ -183,21 +196,27 @@ def fly(s, name, start, heading):
         # what following the camera costs the host a frame (the cut, quads landing, plants shown by
         # their distance, grass tiles), and its frames of over 4 ms
         "host": host,
+        "plantWork": plant_work,
         "syncWork": {"entities": middle([w[0] for w in work]), "instances": middle([w[1] for w in work]), "rows": middle([w[2] for w in work]),
                      "instancesMost": max((w[1] for w in work), default=None)},
         "quads": shown,
         "gpuMB": gpu_memory(),
+        # the leg's bytes of native.log, for lines read after (fv::timing summaries)
+        "log": [log_from, log_to],
     }
 
 
 def table(result, against=None):
-    rows = [("", "frames", "gap med", "p95", "worst", ">33", ">50", "sync cpu", "worst", "host cpu", ">4", "trace gpu", "tlas gpu", "rows", "late", "worst", "waiting", "plants", "quads", "gpu MB")]
+    rows = [("", "frames", "gap med", "p95", "worst", ">33", ">50", "sync cpu", "worst", "host cpu", ">4", "trace gpu", "tlas gpu", "rows", "late", "worst", "waiting", "plants", "quads", "gpu MB",
+             "held/s", "stepped/s", "flipped/s", "revealed/s")]
     for runs in ([result] if not against else [against, result]):
         for name, leg in runs["legs"].items():
             g, sec, st = leg["gapMs"], leg["sections"], leg["stream"]
             host = leg.get("host") or {"ms": None, "slow": None}
+            work = leg.get("plantWork") or {}
             rows.append((f"{runs['label']} {name}", leg["frames"], g["median"], g["p95"], g["worst"], g["over33"], g["over50"], sec["Retained sync"]["cpu"], sec["Retained sync"]["cpuWorst"],
-                         host["ms"], host["slow"], sec["Path Trace (RTX)"]["gpu"], leg["tlas"]["ms"], leg["tlas"]["rows"], st["late"], st["lateWorst"], st["waitingWorst"], st["plants"], leg.get("quads"), leg.get("gpuMB")))
+                         host["ms"], host["slow"], sec["Path Trace (RTX)"]["gpu"], leg["tlas"]["ms"], leg["tlas"]["rows"], st["late"], st["lateWorst"], st["waitingWorst"], st["plants"], leg.get("quads"), leg.get("gpuMB"),
+                         work.get("held"), work.get("stepped"), work.get("flipped"), work.get("revealed")))
     widths = [max(len(str(r[c])) for r in rows) for c in range(len(rows[0]))]
     return "\n".join("  ".join(str(v).rjust(w) if c else str(v).ljust(w) for c, (v, w) in enumerate(zip(r, widths))) for r in rows)
 
@@ -205,7 +224,7 @@ def table(result, against=None):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--label", default="run")
-    ap.add_argument("--legs", default=",".join(LEGS))
+    ap.add_argument("--legs", default=FOUR, help=f"of {', '.join(LEGS)}")
     ap.add_argument("--size", default="1280x720")
     ap.add_argument("--radius", type=float, default=20.0, help="the planet's, km")
     ap.add_argument("--density", type=float, default=1.0)
