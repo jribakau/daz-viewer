@@ -72,6 +72,15 @@ Checked in the code, ordered by harm and then by how cheap the fix is.
 
 ## Renderer: path tracing shaders
 
+### Status (2026-11-16, renderer bb27bab)
+
+Each entry was read against the code before it was changed. Unit tests pass (1732 + 343, three new). The golden gate moved in all four views by noise only (relMSE 2e-7 to 5e-5, scattered dots on the objects): the shadow roulette's scale changes sampling decisions, and the frame fix changes normal-mapped shading. Not looked at in the app.
+
+- **Fixed:** all four checked entries; the bitangent on mirroring instances; spec-gloss at glossiness 1; the anisotropy rotation (the lowering's file-only negation is now for both); the bounce cache's claim; the aerial perspective's sentinel; mirrored one-sided emitters (both samplers and the tree's cones); the emitter-hit MIS's light-linking mask (pass-throughs put `g_unlitLamps` back, no new carried state); the orthographic origin; the stale shading frame; the flags past a clear pane; the shadow catcher's nullDistance and its shadow ray's medium; the texture signal; the light groups' wrap; sphereLightSampleDistance's cancellation; the exit Fresnel at index 1.
+- **Cheaper:** the cloud share inside the disk test (escape and the blurred backplate); sizedLightHits' sphere test first; flake noise skipped where the weight map is black (the cell split is not done); the crossing-roughness guard; the adaptive stop's read-back.
+- **Removed or merged:** doDebug; getPunctualLight's body branch and worldBodyAsLight's `at`; one rrGuideAlbedo for the first hit and both glass/water guides.
+- **Left, and why:** the clearcoat's default normal (DAZ's lowering sets no coat normal map, so every DAZ coat over a normal map would change: a look call); the bounce cache's float atomics (off by default, a compile risk for little); uniform pick past 64 lights; the Moderate perf entries (the per-frame sky irradiance, the film crossing before evaluateMaterial, candidate rescoring, the planet's double sky light, the terminator offset, the cut's linear scan, the polar star row); the Moderate redundancy (detail relief and its BC7 cooks, the any-hit shadow stages, the light-RIS macro split, the Visualization enum, unused shaderio fields) and the small duplicates (lowbias32, sun radiance, guide sums, hair dye absorption, Fresnel copies).
+
 ### Checked
 
 - **Shadow-ray roulette compares an unscaled light term with the pre-exposed pixel mean** - [gltf_pathtrace.slang:3447](../native/vk_gltf_renderer/shaders/gltf_pathtrace.slang#L3447) · high · Easy · confirmed
