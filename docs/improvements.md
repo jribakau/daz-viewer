@@ -465,6 +465,14 @@ first trial after a long still 260 ms (see the entry below).
   it looks flat, the next step is the blade-height term; the trees' stand-ins come after.
   *A switch since 2026-11-16* (World › Planet › Plants › Grass shadows, the renderer's
   `worldGrassShadows`, off by default): on, the blades shade each other again, for the comparison.
+  *Flown 2026-11-16:* "it barely does anything". So the blades' shadow rays were not the cost; their
+  bounces are the likelier one (a closest hit through dense cut-outs), as in the 11-11 forest.
+  *Second step 2026-11-16, unmeasured on the planet, awaiting a fly* (app only): the Render tab's
+  Moving foliage, Fast by default, sends `ptCutoutRouletteFromDlss` 0, the roulette from the camera's
+  own hit on a cut-out. On the 11-11 glade that was 8.8 → 5.7 ms with its shade 6-7% darker while
+  moving, and was left out then for the darkening; Full is the renderer's 1, as before. It reaches
+  every cut-out, a figure's lace and hair cards too. If it is too dark, the next step is grass met
+  by camera rays alone, with a blade-height term for the shade the bounces gave.
 - **Too much state is live across `TraceRay`** — M. *2026-10-29:* the DLSS guide half measured at
   nothing (see *Tried, not kept* above). `PathTracerState` carries the DLSS guide scratch
   through every bounce, though all but `specularHitDist` is final at the first hit; `ePtScatterAsThin`

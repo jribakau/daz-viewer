@@ -78,6 +78,7 @@ def interactive(raster):  # rtx.ts rendering() less quality(); the raster argume
     return {"dlssEnable": True, "ptSamples": 1, "scatterAsThin": 2, "rrStillEnable": hands_off(s), "ptOptimalShader": True,
             "rrStillAutoDenoiseSpp": 8, "rrStillBlendMax": s.get("rtxDenoiseBlend", 0.4),
             "ptAdaptiveSampling": False, "dlssHandoffSpp": HANDOFF_SPP, "dlssHandoffDelayMs": int(REFINE_DELAY_S * 1000),
+            "ptCutoutRouletteFromDlss": 1 if s.get("rtxMovingFoliage") == "full" else 0,  # the Render tab's Moving foliage
             "streamQuality": 92, "streamFullChroma": False, **EXTRA_PARAMS}
 
 

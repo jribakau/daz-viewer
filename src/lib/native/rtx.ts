@@ -115,6 +115,11 @@ function advanced(s: Settings): Record<string, unknown> {
  * for no time measured (2026-11-09). */
 const MOVING_HAIR_CUT = { fast: 4, full: 0 } as const
 
+/** The surface event a moving view's path starts its roulette at on a cut-out, a leaf or a blade (ptCutoutRouletteFromDlss): the
+ * camera's own hit, or the bounce after, the renderer's 1. From the hit, the 11-11 forest glade took 5.7 ms a frame against 8.8,
+ * its shade 6-7% darker; the still is never cut so */
+const MOVING_FOLIAGE = { fast: 0, full: 1 } as const
+
 /** Whether the renderer runs the still on its own: an accumulation the denoiser takes over from DLSS. */
 function handsOff(s: Settings): boolean {
   return s.rtxRefine && s.rtxDenoise
@@ -132,6 +137,7 @@ function rendering(s: Settings): Record<string, unknown> {
     ptMaxDepth: s.rtxMaxBounces,
     ptMaxDepthDlss: s.rtxMovingBounces,
     ptHairCutDlss: MOVING_HAIR_CUT[s.rtxMovingHair],
+    ptCutoutRouletteFromDlss: MOVING_FOLIAGE[s.rtxMovingFoliage] ?? MOVING_FOLIAGE.fast,
     // the moving view's bounce cache: the frames DLSS draws read it, the accumulated still never does
     ptRadianceCache: s.rtxBounceCache,
     // the path tracer compiled with only the material features the scene uses: a planet's wood 12.5 -> 8.2 ms a

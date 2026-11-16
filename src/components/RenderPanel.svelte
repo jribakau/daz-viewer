@@ -60,7 +60,7 @@
     { value: 2, label: '1 pane' },
     { value: 0, label: 'None (fastest)' },
   ]
-  const MOVING_HAIR = [
+  const FAST_OR_FULL = [
     { value: 'fast', label: 'Fast' },
     { value: 'full', label: 'Full' },
   ]
@@ -159,8 +159,15 @@
     label="Moving hair"
     title="Hair while the view moves. Fast ends each path at its fourth hair fibre and stands in for the rest of the lock's light: about 1 ms a frame faster where long hair fills the view, its shadowed lengths a little darker. Full traces on through the lock. The still always traces the full hair"
     value={S.rtxMovingHair}
-    options={MOVING_HAIR}
+    options={FAST_OR_FULL}
     onchange={(v) => rtxSet({ rtxMovingHair: v as 'fast' | 'full' })}
+  />
+  <SelectField
+    label="Moving foliage"
+    title="Leaves, grass and other cut-out surfaces (lace, hair cards) while the view moves. Fast lets a path off one end at the leaf the camera sees, the paths that go on carrying the light of those that stopped: a wood or a meadow draws about a third faster, the shade under and among the plants a little darker while moving. Full goes one bounce further before any path may end. The still always traces in full"
+    value={S.rtxMovingFoliage}
+    options={FAST_OR_FULL}
+    onchange={(v) => rtxSet({ rtxMovingFoliage: v as 'fast' | 'full' })}
   />
   <Switch
     label="Bounce cache"
