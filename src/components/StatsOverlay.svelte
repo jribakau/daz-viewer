@@ -3,7 +3,8 @@
   // /present, polled twice a second. Frames shown a second and frames dropped are counted here, from the frames
   // it presented into the window; the input latency runs from an /input request's arrival to the Present() of
   // the first frame drawn after it (the refresh and the compositor add to it); CPU and GPU are the renderer's
-  // profiler sections, averaged over its recent frames.
+  // profiler sections, averaged over its recent frames. Triangles are what the frame traces: everything shown (the
+  // backdrop's ground, plants and places as well as the props), a copy's each time, and the meshes' each once.
   import { app } from '../lib/state/app.svelte'
   import { native } from '../lib/state/native.svelte'
   import type { PresentStatus } from '../lib/native/presenter'
@@ -19,7 +20,12 @@
     width: number
     height: number
     idle: boolean
-    profile: { sections: Section[]; gpuMemoryMB?: number; gpuBudgetMB?: number } | null
+    profile: {
+      sections: Section[]
+      gpuMemoryMB?: number
+      gpuBudgetMB?: number
+      traced?: { instances: number; triangles: number; unique: number }
+    } | null
   }
 
   let stats = $state<Stats | null>(null)
@@ -59,7 +65,7 @@
 
   const sections = $derived((stats?.profile?.sections ?? []).filter((s) => s.level <= 3))
   const frame = $derived(sections.find((s) => s.level === 0))
-  const triangles = $derived(native.props.reduce((n, p) => n + (p.stats?.triangles ?? 0), 0))
+  const traced = $derived(stats?.profile?.traced)
   const ms = (v: number) => (v >= 10 ? v.toFixed(1) : v.toFixed(2))
   const gb = (mb: number) => (mb / 1024).toFixed(1)
 </script>
@@ -69,13 +75,19 @@
     <div>
       RTX{#if native.rtxPhase === 'preparing'} · preparing textures{:else if native.rtxPhase === 'refining'} · refining{:else if native.rtxPhase === 'done'} · refined{/if}
       · {stats.idle ? 'idle' : `${shownFps.toFixed(0)} fps`}{#if droppedFps >= 0.5} ({droppedFps.toFixed(0)} dropped/s){/if}
-      · {present ? present.width : stats.width}×{present ? present.height : stats.height}{#if triangles} · {triangles.toLocaleString()} tris{/if}
+      · {present ? present.width : stats.width}×{present ? present.height : stats.height}
     </div>
     <div>
       {#if frame}GPU {ms(frame.gpu)} ms · CPU {ms(frame.cpu)} ms · {/if}input → present {present?.inputSamples ? `${present.inputMs.toFixed(0)} ms (last ${present.inputMsLast.toFixed(0)})` : '—'}
     </div>
     {#if stats.profile?.gpuBudgetMB}
       <div>GPU memory {gb(stats.profile.gpuMemoryMB ?? 0)} / {gb(stats.profile.gpuBudgetMB)} GB</div>
+    {/if}
+    {#if traced}
+      <div>
+        {traced.triangles.toLocaleString()} tris{#if traced.unique !== traced.triangles} ({traced.unique.toLocaleString()} unique){/if}
+        · {traced.instances.toLocaleString()} instances
+      </div>
     {/if}
     <FrameTimeGraph />
     {#if app.settings.view.statsFunctions && sections.length > 1}
