@@ -457,8 +457,12 @@ first trial after a long still 260 ms (see the entry below).
   all their shadows and the light between them: hidden, the meadow loses the trees' shadows and the
   grass its own shading, and a fir is lit through. A stand-in keeps them more cheaply, so it gets a
   part of this: an opaque or coarser version of each kit model for secondary rays, full detail near
-  the camera; for grass, its self-shadowing as a term of the blade's height instead of rays. Split
-  the ceiling (grass against trees, shadow against bounce rays) before choosing.
+  the camera; for grass, its self-shadowing as a term of the blade's height instead of rays.
+  *First step 2026-11-16, unmeasured, awaiting a look* (renderer 273551b): the grass tiles shadow no
+  light (`rs::Entity::shadowless`); the trees' shadows still fall on them and bounces still meet
+  them, so what goes is the blades' sun shade on each other. *Look at:* the meadow at Home in sun,
+  flying low: grass not flat or washed out, the trees' shadows on it as before, the frame faster. If
+  it looks flat, the next step is the blade-height term; the trees' stand-ins come after.
 - **Too much state is live across `TraceRay`** — M. *2026-10-29:* the DLSS guide half measured at
   nothing (see *Tried, not kept* above). `PathTracerState` carries the DLSS guide scratch
   through every bounce, though all but `specularHitDist` is final at the first hit; `ePtScatterAsThin`
