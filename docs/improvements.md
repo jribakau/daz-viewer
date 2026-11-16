@@ -450,6 +450,15 @@ first trial after a long still 260 ms (see the entry below).
   samples): main rays' traversal 26% of the wood's, 32% of the site's, 22% of the figure's; shadow
   rays waiting in their ray-query loop 8%, 11%, 14%; the main rays' alpha tests 8%, 7%, 2%;
   instruction fetch 28%, 11%, 23%.
+- **A planet's plants cost their bounce and shadow rays a third of the frame or more** — M to L.
+  *Ceiling measured 2026-11-16* (a scratch switch: the kit's trees, shrubs, rocks and grass seen by
+  camera rays alone; the optimal shader on, the near view's moving settings, sessions alternated,
+  best of two): the wood 8.09 → 5.29 ms (−35%), the site 12.06 → 6.86 (−43%). That is the price of
+  all their shadows and the light between them: hidden, the meadow loses the trees' shadows and the
+  grass its own shading, and a fir is lit through. A stand-in keeps them more cheaply, so it gets a
+  part of this: an opaque or coarser version of each kit model for secondary rays, full detail near
+  the camera; for grass, its self-shadowing as a term of the blade's height instead of rays. Split
+  the ceiling (grass against trees, shadow against bounce rays) before choosing.
 - **Too much state is live across `TraceRay`** — M. *2026-10-29:* the DLSS guide half measured at
   nothing (see *Tried, not kept* above). `PathTracerState` carries the DLSS guide scratch
   through every bounce, though all but `specularHitDist` is final at the first hit; `ePtScatterAsThin`
