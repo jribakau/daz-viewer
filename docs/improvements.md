@@ -440,7 +440,16 @@ first trial after a long still 260 ms (see the entry below).
   sends it, and the full build draws while a scene's variant builds
   (`PathTracer::chooseOptimalStandIn`), so nothing waits on that compile. *Look at:* a planet's wood
   and its Home a third faster a few seconds after it shows, and no freeze on a scene load, Refine or
-  the denoiser toggled, or a figure dropped on the planet.
+  the denoiser toggled, or a figure dropped on the planet. *Measured on a figure 2026-11-16* (1TEST
+  Camera 3, the same moving settings, one session, three rounds): 20.69 → 18.86 ms (−8.8%). The
+  optimal variant is not a smaller kernel: 384k instructions on the planet and 530k on 1TEST against
+  the full build's 283k (GPU Trace), so the driver presumably inlines it where it calls in the full
+  build; not confirmed. Fixed the same day (renderer c980399): a job starts once the variant wanted
+  has held 2 s, a stale build gets no DLSS twin, and the full build without nested media stands in,
+  so a planet's load no longer holds the frame 72-90 s. *Where the time goes now* (GPU Trace, warp
+  samples): main rays' traversal 26% of the wood's, 32% of the site's, 22% of the figure's; shadow
+  rays waiting in their ray-query loop 8%, 11%, 14%; the main rays' alpha tests 8%, 7%, 2%;
+  instruction fetch 28%, 11%, 23%.
 - **Too much state is live across `TraceRay`** — M. *2026-10-29:* the DLSS guide half measured at
   nothing (see *Tried, not kept* above). `PathTracerState` carries the DLSS guide scratch
   through every bounce, though all but `specularHitDist` is final at the first hit; `ePtScatterAsThin`
