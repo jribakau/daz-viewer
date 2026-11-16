@@ -33,6 +33,8 @@ export interface Settings {
   rtxMovingHair: 'fast' | 'full'
   /** RTX renderer: leaves, grass and other cut-outs while the view moves: a path off one may end at the camera's own hit (fast) or only from the bounce after (full) (ptCutoutRouletteFromDlss). */
   rtxMovingFoliage: 'fast' | 'full'
+  /** RTX renderer: on DLSS's frames a far cut-out (a leaf, a blade of grass) is tested a cell of its map's texels about a pixel wide at a time, so it doesn't shimmer (ptCutoutCell 1; off: 0, each ray's own texel). */
+  rtxSteadyLeaves: boolean
   /** RTX renderer: while the view moves, a path ends at the first surface after a rough bounce and takes that surface's light from a cache kept in the scene (ptRadianceCache). */
   rtxBounceCache: boolean
   /** RTX renderer: surfaces of clear glass a path passes before they count as bounces, a pane two (ptGlassBounces); 0 = each is a bounce. */
@@ -172,6 +174,7 @@ export const defaultSettings: Settings = {
   rtxMovingBounces: 8,
   rtxMovingHair: 'fast',
   rtxMovingFoliage: 'fast',
+  rtxSteadyLeaves: true,
   rtxBounceCache: false,
   rtxGlassBounces: 8,
   rtxStillQuality: 'balanced',

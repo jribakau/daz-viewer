@@ -138,6 +138,8 @@ function rendering(s: Settings): Record<string, unknown> {
     ptMaxDepthDlss: s.rtxMovingBounces,
     ptHairCutDlss: MOVING_HAIR_CUT[s.rtxMovingHair],
     ptCutoutRouletteFromDlss: MOVING_FOLIAGE[s.rtxMovingFoliage] ?? MOVING_FOLIAGE.fast,
+    // far leaves and grass tested a pixel-wide cell of their map at a time on DLSS's frames, so the jitter doesn't flicker them
+    ptCutoutCell: s.rtxSteadyLeaves === false ? 0 : 1,
     // the Render tab's Keep drawing: every frame as a moving one, so the view never idles and its rate can be read standing
     liveWhenStill: s.rtxLiveWhenStill === true,
     // the moving view's bounce cache: the frames DLSS draws read it, the accumulated still never does

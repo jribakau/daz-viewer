@@ -170,6 +170,12 @@
     onchange={(v) => rtxSet({ rtxMovingFoliage: v as 'fast' | 'full' })}
   />
   <Switch
+    label="Steady far leaves"
+    title="Leaves and grass smaller than a pixel, in DLSS's frames: each ray reads the leaf's cut-out a cell of its texels about a pixel wide at a time, so the frame-to-frame jitter doesn't flick them in and out (the shimmer of far foliage). As much of each plant stays solid, its finest detail at a distance coarser. Off, each ray reads the texel it lands on. The still is untouched"
+    checked={S.rtxSteadyLeaves !== false}
+    onchange={(on) => rtxSet({ rtxSteadyLeaves: on })}
+  />
+  <Switch
     label="Bounce cache"
     title="While the view moves, a path stops at the first surface it reaches after a rough bounce and takes that surface's light from a cache kept in the scene: a quarter to a third off a moving frame inside a room (an apartment close-up 19 to 14.5 ms, a night club 23 to 16), nothing under an open sky. What you see directly, in mirrors and through glass is still traced, and the still never uses it. An approximation: bounced light is a few centimetres coarse and follows a changed light over some frames. The first time it is switched on the renderer builds its shader for about a minute, drawing without it meanwhile"
     checked={S.rtxBounceCache}
