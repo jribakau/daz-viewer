@@ -14,7 +14,9 @@
 #include <volk.h>
 #include <vulkan/vk_enum_string_helper.h>
 
+#include <algorithm>
 #include <format>
+#include <mutex>
 
 namespace fv::render {
 
@@ -43,14 +45,6 @@ std::string Renderer::init(Device& device)
   };
   if(const VkResult r = m_alloc.init(vmaInfo); r != VK_SUCCESS)
     return std::format("The GPU memory allocator could not be set up ({}).", string_VkResult(r));
-  m_uploader.init(&m_alloc);
-
-  const VkCommandPoolCreateInfo poolInfo{
-      .sType            = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
-      .flags            = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT,
-      .queueFamilyIndex = device.queue().familyIndex,
-  };
-  NVVK_CHECK(vkCreateCommandPool(dev, &poolInfo, nullptr, &m_pool));
 
   // The first-hit pass: the TLAS and the output image, pushed each frame
   const VkDescriptorSetLayoutBinding bindings[] = {
@@ -99,33 +93,39 @@ void Renderer::deinit()
   if(!m_device)
     return;
   const VkDevice dev = m_device->context().getDevice();
-  vkDeviceWaitIdle(dev);
-  m_scene.destroy();
+  {
+    std::lock_guard lock(m_device->queueLock());
+    vkDeviceWaitIdle(dev);
+  }
+  m_scene.reset();
+  m_retired.clear();
+  m_sceneWait.reset();
   m_alloc.destroyImage(m_output);
   m_outputExtent = {};
   vkDestroyPipeline(dev, m_pipeline, nullptr);
   vkDestroyPipelineLayout(dev, m_pipelineLayout, nullptr);
   vkDestroyDescriptorSetLayout(dev, m_setLayout, nullptr);
-  vkDestroyCommandPool(dev, m_pool, nullptr);
   m_pipeline       = VK_NULL_HANDLE;
   m_pipelineLayout = VK_NULL_HANDLE;
   m_setLayout      = VK_NULL_HANDLE;
-  m_pool           = VK_NULL_HANDLE;
-  m_uploader.deinit();
   m_alloc.deinit();
   m_device = nullptr;
   m_ready  = false;
 }
 
-std::string Renderer::setScene(const scene::Scene& scene)
+void Renderer::setScene(std::shared_ptr<GpuScene> scene, const scene::Bounds& bounds, const VkSemaphoreSubmitInfo& ready, uint64_t lastFrame)
 {
-  // frames in flight may still trace the last scene
-  vkDeviceWaitIdle(m_device->context().getDevice());
-  if(std::string error = m_scene.create(*m_device, m_alloc, m_uploader, m_pool, scene); !error.empty())
-    return error;
-  m_sceneBounds = scene.bounds();
+  if(m_scene)
+    m_retired.push_back({.scene = std::move(m_scene), .lastFrame = lastFrame});
+  m_scene       = std::move(scene);
+  m_sceneWait   = ready;
+  m_sceneBounds = bounds;
   frameScene();
-  return {};
+}
+
+void Renderer::releaseRetired(uint64_t completedFrame)
+{
+  std::erase_if(m_retired, [&](const Retired& retired) { return retired.lastFrame <= completedFrame; });
 }
 
 void Renderer::frameScene()
@@ -145,7 +145,7 @@ bool Renderer::ensureOutput(VkExtent2D extent)
 {
   if(m_output.image && m_outputExtent.width == extent.width && m_outputExtent.height == extent.height)
     return true;
-  vkDeviceWaitIdle(m_device->context().getDevice());  // earlier frames may still read the old one
+  vkQueueWaitIdle(m_device->queue().queue);  // earlier frames may still read the old one
   m_alloc.destroyImage(m_output);
   m_outputExtent = {};
 
@@ -187,7 +187,7 @@ void Renderer::recordFirstHit(VkCommandBuffer cmd, nvvk::Swapchain& swapchain, V
                                     .dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT});
 
   vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, m_pipeline);
-  const VkAccelerationStructureKHR tlas = m_scene.tlas();
+  const VkAccelerationStructureKHR tlas = m_scene->tlas();
   const VkWriteDescriptorSetAccelerationStructureKHR tlasWrite{
       .sType                      = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR,
       .accelerationStructureCount = 1,
@@ -215,8 +215,8 @@ void Renderer::recordFirstHit(VkCommandBuffer cmd, nvvk::Swapchain& swapchain, V
       .right     = glm::vec4(frame.right, 0.0f),
       .up        = glm::vec4(frame.up, 0.0f),
       .toLight   = glm::vec4(kToLight, 0.0f),
-      .parts     = m_scene.partTable(),
-      .materials = m_scene.materials(),
+      .parts     = m_scene->partTable(),
+      .materials = m_scene->materials(),
       .size      = glm::uvec2(extent.width, extent.height),
       .pad       = glm::uvec2(0),
   };

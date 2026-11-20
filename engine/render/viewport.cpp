@@ -23,6 +23,9 @@ constexpr auto     kIdleWait       = std::chrono::milliseconds(50);
 constexpr uint64_t kAcquireTimeout = 100'000'000;  // 100 ms, in nanoseconds
 // The share of a new frame time in the smoothed one the stats report.
 constexpr double kFrameTimeSmoothing = 0.1;
+// Frames left out of the longest frame logged at the end: the first ones wait on the swapchain's
+// first images and the driver's first use of the pipeline, and would hide a hitch later on.
+constexpr uint64_t kWarmUpFrames = 10;
 }  // namespace
 
 std::string Viewport::start(Device& device, void* hwnd)
@@ -60,11 +63,16 @@ std::string Viewport::start(Device& device, void* hwnd)
     stop();
     return "The GPU's queue cannot present to the viewport's window.";
   }
-  if(std::string error = m_renderer.init(device); !error.empty())
+  std::string error = m_renderer.init(device);
+  if(error.empty())
+    error = m_builder.init(device, m_renderer.allocator());
+  if(!error.empty())
   {
     stop();
     return error;
   }
+  LOGI("Viewport: scenes are built %s\n", m_builder.besideFrames() ? "on a queue of their own, beside the frames"
+                                                                     : "on the render thread (the GPU has a single graphics queue)");
 
   m_thread = std::jthread([this](std::stop_token stop) { run(stop); });
   return {};
@@ -81,8 +89,15 @@ void Viewport::stop()
   }
   if(!m_device)
     return;
+  // what the loader posted after the render thread's last look, a built scene among it, goes while
+  // the allocator it was made with is still there
+  {
+    std::vector<std::function<void()>> dropped;
+    m_commands.drain(dropped);
+  }
   const VkDevice dev = m_device->context().getDevice();
-  vkDeviceWaitIdle(dev);
+  waitForDevice();
+  m_builder.deinit();
   m_renderer.deinit();
   destroyFrames();
   m_swapchain.deinit();
@@ -159,19 +174,29 @@ void Viewport::load(const std::filesystem::path& path)
     }
     // std::function copies what it holds: the scene goes along shared, not copied
     auto scene = std::make_shared<scene::Scene>(std::move(imported.scene));
-    post([this, scene, finish, importMs] {
-      if(std::string error = m_renderer.setScene(*scene); !error.empty())
+    auto build = [this, scene, finish, importMs] {
+      auto gpu = std::make_shared<GpuScene>();
+      if(std::string error = m_builder.build(*scene, *gpu); !error.empty())
       {
         LOGW("Viewport: %s: %s\n", scene->name.c_str(), error.c_str());
         finish(scene->name + ": " + error, nullptr, importMs);
         return;
       }
-      const GpuScene::Stats& stats = m_renderer.sceneStats();
-      LOGI("Viewport: %s: %llu triangles in %u parts, %u BLASes, %u instances; imported in %.0f ms, built in %.0f ms\n",
-           scene->name.c_str(), static_cast<unsigned long long>(stats.triangles), stats.parts, stats.blases,
-           stats.instances, importMs, stats.buildMs);
-      finish({}, &stats, importMs);
-    });
+      // read here, on the thread that built: the next build moves it on
+      const VkSemaphoreSubmitInfo ready = m_builder.ready();
+      post([this, gpu, ready, bounds = scene->bounds(), name = scene->name, finish, importMs] {
+        m_renderer.setScene(gpu, bounds, ready, lastSubmittedFrame());
+        const GpuScene::Stats& stats = gpu->stats();
+        LOGI("Viewport: %s: %llu triangles in %u parts, %u BLASes, %u instances; imported in %.0f ms, built in %.0f ms\n",
+             name.c_str(), static_cast<unsigned long long>(stats.triangles), stats.parts, stats.blases,
+             stats.instances, importMs, stats.buildMs);
+        finish({}, &stats, importMs);
+      });
+    };
+    if(m_builder.besideFrames())
+      build();  // here, on the loader
+    else
+      post(build);
   });
 }
 
@@ -226,6 +251,7 @@ void Viewport::run(std::stop_token stop)
   m_stop                 = stop;
   const auto started     = std::chrono::steady_clock::now();
   auto       lastPresent = started;
+  double     longestMs   = 0;  // between two presents, after the warm-up: a hitch shows here
   std::vector<std::function<void()>> commands;
 
   while(!stop.stop_requested())
@@ -265,13 +291,20 @@ void Viewport::run(std::stop_token stop)
     }
     else if(m_swapchain.needRebuilding() || extent.width != m_extent.width || extent.height != m_extent.height)
     {
-      // reinitResources waits for the device to go idle, so every frame of the ring is done
-      if(const VkResult r = m_swapchain.reinitResources(m_extent, m_vsync); r != VK_SUCCESS)
+      // reinitResources waits for the device to go idle, so every frame of the ring is done, and so
+      // is every scene a frame replaced. vkDeviceWaitIdle needs every queue: the loader's builds wait.
+      VkResult r = VK_SUCCESS;
+      {
+        std::lock_guard lock(m_device->queueLock());
+        r = m_swapchain.reinitResources(m_extent, m_vsync);
+      }
+      if(r != VK_SUCCESS)
       {
         LOGE("Viewport: the swapchain could not be made again (%s)\n", string_VkResult(r));
         m_commands.waitFor(kIdleWait);
         continue;
       }
+      m_renderer.releaseRetired(std::numeric_limits<uint64_t>::max());
       if(m_swapchain.getFramesInFlight() != m_frames.size())
       {
         destroyFrames();
@@ -294,13 +327,27 @@ void Viewport::run(std::stop_token stop)
     lastPresent            = presented;
     const double smoothed  = m_statFrameMs.load(std::memory_order_relaxed);
     m_statFrameMs.store(smoothed == 0 ? ms : smoothed + kFrameTimeSmoothing * (ms - smoothed), std::memory_order_relaxed);
-    m_statFrames.fetch_add(1, std::memory_order_relaxed);
+    if(m_statFrames.fetch_add(1, std::memory_order_relaxed) >= kWarmUpFrames)
+      longestMs = std::max(longestMs, ms);
     m_statPresentedNs.store(std::chrono::duration_cast<std::chrono::nanoseconds>(presented.time_since_epoch()).count(),
                             std::memory_order_relaxed);
   }
 
+  waitForDevice();
+  LOGI("Viewport: stopped after %llu frames, the longest %.1f ms\n", static_cast<unsigned long long>(m_statFrames.load()), longestMs);
+}
+
+void Viewport::waitForDevice()
+{
+  std::lock_guard lock(m_device->queueLock());
   vkDeviceWaitIdle(m_device->context().getDevice());
-  LOGI("Viewport: stopped after %llu frames\n", static_cast<unsigned long long>(m_statFrames.load()));
+}
+
+uint64_t Viewport::lastSubmittedFrame() const
+{
+  if(m_frames.empty())
+    return 0;
+  return m_frames[(m_ring + m_frames.size() - 1) % m_frames.size()].signal;
 }
 
 // The frame ring, as nvapp's: one command pool and buffer a frame in flight, and one timeline
@@ -371,6 +418,9 @@ bool Viewport::drawFrame(double timeSeconds)
       .pValues        = &frame.signal,
   };
   NVVK_CHECK(vkWaitSemaphores(dev, &waitInfo, std::numeric_limits<uint64_t>::max()));
+  uint64_t completed = 0;
+  NVVK_CHECK(vkGetSemaphoreCounterValue(dev, m_timeline, &completed));
+  m_renderer.releaseRetired(completed);
 
   const VkResult acquired = m_swapchain.acquireNextImage(dev, kAcquireTimeout);
   if(acquired == VK_ERROR_OUT_OF_DATE_KHR || acquired == VK_TIMEOUT || acquired == VK_NOT_READY)
@@ -393,11 +443,15 @@ bool Viewport::drawFrame(double timeSeconds)
   NVVK_CHECK(vkEndCommandBuffer(frame.cmd));
 
   frame.signal += m_frames.size();
-  const VkSemaphoreSubmitInfo waits[] = {{
+  // the swapchain image, and the first time a scene is drawn, its build on the loader's queue
+  VkSemaphoreSubmitInfo waits[2] = {{
       .sType     = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
       .semaphore = m_swapchain.getAcquireSemaphore(),
       .stageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
   }};
+  uint32_t waitCount = 1;
+  if(const auto sceneWait = m_renderer.takeSceneWait())
+    waits[waitCount++] = *sceneWait;
   const VkSemaphoreSubmitInfo signals[] = {
       {
           .sType     = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
@@ -414,7 +468,7 @@ bool Viewport::drawFrame(double timeSeconds)
   const VkCommandBufferSubmitInfo cmdInfo{.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO, .commandBuffer = frame.cmd};
   const VkSubmitInfo2             submit{
                   .sType                    = VK_STRUCTURE_TYPE_SUBMIT_INFO_2,
-                  .waitSemaphoreInfoCount   = uint32_t(std::size(waits)),
+                  .waitSemaphoreInfoCount   = waitCount,
                   .pWaitSemaphoreInfos      = waits,
                   .commandBufferInfoCount   = 1,
                   .pCommandBufferInfos      = &cmdInfo,

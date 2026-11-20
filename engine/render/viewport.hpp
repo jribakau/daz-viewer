@@ -3,6 +3,7 @@
 #include "engine/core/command_queue.hpp"
 #include "engine/core/worker.hpp"
 #include "engine/render/renderer.hpp"
+#include "engine/render/scene_builder.hpp"
 
 #include <nvvk/swapchain.hpp>
 
@@ -20,8 +21,10 @@ namespace fv::render {
 class Device;
 
 /// Draws into one native window on a render thread of its own, so the UI thread never waits on the
-/// GPU or the engine: a shader build, a scene's upload or a long frame stalls this thread, not the
-/// window. A file's import runs on a worker of its own, so it stalls neither.
+/// GPU or the engine: a shader build or a long frame stalls this thread, not the window. Loading a
+/// file stalls neither: the import and the scene's GPU build run on a loader thread of their own,
+/// the build on a queue of its own beside the frames, and the render thread only swaps the finished
+/// scene in.
 ///
 /// The UI talks to it only through the calls below, each of which posts a command the render thread
 /// runs before its next frame, and reads back stats() and sceneInfo(). The render thread owns the
@@ -72,7 +75,8 @@ public:
   /// Blocks the render thread for `duration`, as a long shader build would; the window must stay live.
   void stall(std::chrono::milliseconds duration);
 
-  /// Imports a .gltf or .glb on the loader, then puts it on the GPU in place of the scene drawn.
+  /// Imports a .gltf or .glb and builds it on the GPU, on the loader, then draws it in place of the
+  /// scene drawn.
   void load(const std::filesystem::path& path);
   /// Camera moves, in the view's pixels (see scene::OrbitCamera)
   void orbit(float dx, float dy);
@@ -95,6 +99,10 @@ private:
   void        run(std::stop_token stop);
   VkExtent2D  surfaceExtent() const;
   bool        drawFrame(double timeSeconds);
+  /// The frame timeline's value the last frame submitted signals
+  uint64_t    lastSubmittedFrame() const;
+  /// vkDeviceWaitIdle, holding the queue lock the loader's builds submit under
+  void        waitForDevice();
   std::string createFrames();
   void        destroyFrames();
 
@@ -103,6 +111,7 @@ private:
   VkCommandPool                             m_transientPool = VK_NULL_HANDLE;  // the swapchain's layout changes
   nvvk::Swapchain                           m_swapchain;
   Renderer                                  m_renderer;
+  SceneBuilder                              m_builder;  // the loader's, or the render thread's without an upload queue
   VkExtent2D                                m_extent{};
   std::vector<Frame>                        m_frames;
   VkSemaphore                               m_timeline = VK_NULL_HANDLE;  // a frame's GPU work done

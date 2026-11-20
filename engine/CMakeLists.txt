@@ -39,6 +39,7 @@ add_library(fv_render STATIC
   render/device.cpp render/device.hpp
   render/gpu_scene.cpp render/gpu_scene.hpp
   render/renderer.cpp render/renderer.hpp
+  render/scene_builder.cpp render/scene_builder.hpp
   render/test_pattern.cpp render/test_pattern.hpp
   render/viewport.cpp render/viewport.hpp
   render/vma.cpp

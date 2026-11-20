@@ -5,14 +5,12 @@
 #include "engine/render/shaders/first_hit_io.h"
 
 #include <nvvk/acceleration_structures.hpp>
-#include <nvvk/commands.hpp>
 
 #include <volk.h>
 #include <vulkan/vk_enum_string_helper.h>
 
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <cstring>
 #include <execution>
 #include <format>
@@ -67,7 +65,7 @@ void GpuScene::destroy()
     m_alloc->destroyAcceleration(blas);
   m_blases.clear();
   m_alloc->destroyAcceleration(m_tlas);
-  for(nvvk::Buffer* buffer : {&m_positions, &m_normals, &m_indices, &m_parts, &m_materials, &m_instances})
+  for(nvvk::Buffer* buffer : {&m_positions, &m_normals, &m_indices, &m_parts, &m_materials, &m_instances, &m_scratch})
     m_alloc->destroyBuffer(*buffer);
   m_tlas  = {};
   m_stats = {};
@@ -75,12 +73,11 @@ void GpuScene::destroy()
 }
 
 std::string GpuScene::create(const Device& device, nvvk::ResourceAllocator& alloc, nvvk::StagingUploader& uploader,
-                             VkCommandPool pool, const scene::Scene& scene)
+                             VkCommandBuffer cmd, const scene::Scene& scene)
 {
   destroy();
   if(std::string problem = scene.firstProblem(); !problem.empty())
     return problem;
-  const auto started = std::chrono::steady_clock::now();
   m_alloc            = &alloc;
   const VkDevice dev = device.context().getDevice();
 
@@ -189,8 +186,7 @@ std::string GpuScene::create(const Device& device, nvvk::ResourceAllocator& allo
   VkPhysicalDeviceAccelerationStructurePropertiesKHR asProperties{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR};
   VkPhysicalDeviceProperties2 properties{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &asProperties};
   vkGetPhysicalDeviceProperties2(device.context().getPhysicalDevice(), &properties);
-  nvvk::Buffer scratch;
-  if(r = alloc.createBuffer(scratch, scratchSize, VK_BUFFER_USAGE_2_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_2_SHADER_DEVICE_ADDRESS_BIT,
+  if(r = alloc.createBuffer(m_scratch, scratchSize, VK_BUFFER_USAGE_2_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_2_SHADER_DEVICE_ADDRESS_BIT,
                             VMA_MEMORY_USAGE_AUTO, {}, asProperties.minAccelerationStructureScratchOffsetAlignment);
      r != VK_SUCCESS)
     return fail("the build's scratch memory doesn't fit in GPU memory", r);
@@ -217,31 +213,30 @@ std::string GpuScene::create(const Device& device, nvvk::ResourceAllocator& allo
   uploader.appendBuffer(m_parts, 0, std::span(parts));
   uploader.appendBuffer(m_materials, 0, std::span(materials));
 
-  VkCommandBuffer cmd = nvvk::createSingleTimeCommands(dev, pool);
   uploader.cmdUploadAppended(cmd);
   memoryBarrier(cmd, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
                 VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                 VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_2_SHADER_READ_BIT);
   for(size_t b = 0; b < blasBuilds.size(); ++b)
   {
-    blasBuilds[b].cmdBuildAccelerationStructure(cmd, m_blases[b].accel, scratch.address);
+    blasBuilds[b].cmdBuildAccelerationStructure(cmd, m_blases[b].accel, m_scratch.address);
     buildToBuildBarrier(cmd);
   }
-  tlasBuild.cmdBuildAccelerationStructure(cmd, m_tlas.accel, scratch.address);
+  tlasBuild.cmdBuildAccelerationStructure(cmd, m_tlas.accel, m_scratch.address);
   memoryBarrier(cmd, VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR,
                 VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR);
-  r = nvvk::endSingleTimeCommands(cmd, dev, pool, device.queue().queue);  // waits
-  uploader.releaseStaging(true);
-  alloc.destroyBuffer(scratch);
-  if(r != VK_SUCCESS)
-    return fail("the scene's build failed on the GPU", r);
 
   m_stats.triangles = scene.placedTriangleCount();
   m_stats.parts     = uint32_t(scene.parts.size());
   m_stats.blases    = uint32_t(m_blases.size());
   m_stats.instances = uint32_t(instances.size());
-  m_stats.buildMs   = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
   return {};
+}
+
+void GpuScene::built(double buildMs)
+{
+  m_alloc->destroyBuffer(m_scratch);
+  m_stats.buildMs = buildMs;
 }
 
 }  // namespace fv::render

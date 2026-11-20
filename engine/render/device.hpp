@@ -2,6 +2,7 @@
 
 #include <nvvk/context.hpp>
 
+#include <mutex>
 #include <string>
 
 namespace fv::render {
@@ -27,14 +28,24 @@ public:
   void        deinit();
 
   const nvvk::Context&   context() const { return m_context; }
+  /// The render thread's queue: frames and presents
   const nvvk::QueueInfo& queue() const { return m_context.getQueueInfo(0); }
+  /// The queue scenes are built on from the loader thread, so a build runs beside the frames: a second
+  /// queue of queue()'s family, so what it builds needs no ownership transfer. Null when the GPU has
+  /// no second queue there; builds then go to queue(), on the render thread.
+  const nvvk::QueueInfo* uploadQueue() const { return m_uploadQueue; }
+  /// Held while submitting to uploadQueue(), and around anything that needs every queue to itself:
+  /// vkDeviceWaitIdle, which a swapchain rebuild calls too
+  std::mutex& queueLock() const { return m_queueLock; }
   /// The GPU's name, as the driver gives it
   const std::string& gpuName() const { return m_gpuName; }
 
 private:
-  nvvk::Context m_context;
-  std::string   m_gpuName;
-  bool          m_ready = false;
+  nvvk::Context          m_context;
+  const nvvk::QueueInfo* m_uploadQueue = nullptr;
+  mutable std::mutex     m_queueLock;
+  std::string            m_gpuName;
+  bool                   m_ready = false;
 };
 
 }  // namespace fv::render

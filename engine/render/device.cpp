@@ -8,7 +8,8 @@ namespace fv::render {
 std::string Device::init(const Options& options)
 {
   nvvk::ContextInitInfo info{
-      .queues                 = {VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT},
+      // the render thread's, and one for building scenes beside it (see uploadQueue)
+      .queues                 = {VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT, VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT},
       .applicationName        = "Figure Viewer",
       .apiVersion             = VK_API_VERSION_1_4,
       .enableValidationLayers = options.validation,
@@ -33,6 +34,10 @@ std::string Device::init(const Options& options)
            + "). Figure Viewer needs an NVIDIA RTX GPU with a current driver.";
   }
 
+  // nvvk takes the second queue from another family when the first has no more; not ours to use
+  const nvvk::QueueInfo& upload = m_context.getQueueInfo(1);
+  m_uploadQueue = upload.familyIndex == queue().familyIndex ? &upload : nullptr;
+
   VkPhysicalDeviceProperties properties{};
   vkGetPhysicalDeviceProperties(m_context.getPhysicalDevice(), &properties);
   m_gpuName = properties.deviceName;
@@ -45,7 +50,8 @@ void Device::deinit()
   if(!m_ready)
     return;
   m_context.deinit();
-  m_ready = false;
+  m_uploadQueue = nullptr;
+  m_ready       = false;
 }
 
 }  // namespace fv::render
