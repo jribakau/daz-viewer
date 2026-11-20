@@ -2,7 +2,7 @@
 
 #include "engine/render/blas_layout.hpp"
 #include "engine/render/device.hpp"
-#include "engine/render/shaders/first_hit_io.h"
+#include "engine/render/shaders/shader_io.h"
 
 #include <nvvk/acceleration_structures.hpp>
 

@@ -27,11 +27,18 @@ struct Environment {
   Background background      = Background::Blurred;
   float      blur            = kDefaultBlur;                             ///< Background::Blurred's blurriness, 0 to 1
   glm::vec3  backgroundColor = linearFromSrgb(kDefaultBackgroundColor);  ///< Background::Color's colour
+
+  bool operator==(const Environment&) const = default;
 };
 
-/// The sun, a directional light (the app's Sun, which lights every environment, the studio too).
+/// The sun, a directional light (the app's Sun, which lights every environment, the studio too): a
+/// disk of light whose irradiance, facing it, is its intensity times its colour (the old renderer's
+/// KHR_lights_punctual directional light, its size the disk's).
 struct Sun {
   static constexpr float kDiskDegreesPerSoftness = 0.15f;  ///< the disk's diameter for each unit of softness
+  /// The softest sun: a 30 degree disk, a softbox at arm's length (the old renderer's limit; a scene
+  /// file's softer sun isn't read)
+  static constexpr float kMaxSoftness = 200.0f;
   // the app's defaults (options.ts, defaultLighting): a warm key from the front right, high
   static constexpr float    kDefaultIntensity    = 2.2f;
   static constexpr float    kDefaultAzimuthDeg   = 35.0f;
@@ -45,10 +52,15 @@ struct Sun {
   float     azimuthDeg   = kDefaultAzimuthDeg;    ///< from +Z toward +X
   float     elevationDeg = kDefaultElevationDeg;  ///< above the horizon
   glm::vec3 color        = linearFromSrgb(kDefaultColor);
-  float     softness     = kDefaultSoftness;  ///< the disk is kDiskDegreesPerSoftness of a degree across a unit
+  float softness = kDefaultSoftness;  ///< the disk is kDiskDegreesPerSoftness of a degree across a unit, 0 to kMaxSoftness
 
   /// Toward the sun, unit length (the app's sunDirection)
   glm::vec3 direction() const;
+  /// The disk's half angle, radians: 0 for a point (no softness), the softness taken within 0 to
+  /// kMaxSoftness
+  float halfAngle() const;
+
+  bool operator==(const Sun&) const = default;
 };
 
 /// The ground under the scene (the app's Ground): an endless plane at the scene's lowest point,
@@ -65,6 +77,8 @@ struct Ground {
   glm::vec3 color     = linearFromSrgb(kDefaultColor);
   float     roughness = kDefaultRoughness;
   float     fade      = kDefaultFade;  ///< the disk's radius in scene radii (half the bounds' diagonal); 0: no fade
+
+  bool operator==(const Ground&) const = default;
 };
 
 /// What a scene stands in: the environment round it, the sun, and the ground under it. A scene
@@ -73,6 +87,8 @@ struct Surroundings {
   Environment environment;
   Sun         sun;
   Ground      ground;
+
+  bool operator==(const Surroundings&) const = default;
 };
 
 }  // namespace fv::scene

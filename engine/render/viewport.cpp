@@ -81,10 +81,7 @@ std::string Viewport::start(Device& device, void* hwnd) {
     stop();
     return "The GPU's queue cannot present to the viewport's window.";
   }
-  std::string error = m_renderer.init(device);
-  if(error.empty())
-    error = m_builder.init(device);
-  if(!error.empty()) {
+  if(std::string error = m_builder.init(device); !error.empty()) {
     stop();
     return error;
   }
@@ -214,7 +211,13 @@ VkExtent2D Viewport::surfaceExtent() const {
 }
 
 void Viewport::run(std::stop_token stop) {
-  m_stop                                         = stop;
+  m_stop = stop;
+  // the renderer is made here, not on the UI thread: a driver compiling the path tracer for the first
+  // time (after a shader or a driver changed) takes a second or more. What is posted meanwhile waits.
+  if(std::string error = m_renderer.init(*m_device); !error.empty()) {
+    fail(std::format("{} The viewport can't draw: restart Figure Viewer to try again.", error));
+    return;
+  }
   const auto                         started     = std::chrono::steady_clock::now();
   auto                               lastPresent = started;
   double                             longestMs   = 0;  // between two presents, after the warm-up: a hitch shows here
@@ -252,7 +255,7 @@ void Viewport::run(std::stop_token stop) {
       const VkFormat format = m_swapchain.getImageFormat();
       LOGI("Viewport: drawing at %u x %u, %u swapchain images of %s, %zu frames in flight\n", m_extent.width,
            m_extent.height, m_swapchain.getImageCount(), string_VkFormat(format), m_frames.size());
-      // the renderer encodes its picture as sRGB itself (Renderer, first_hit.slang): an sRGB swapchain
+      // the renderer encodes its picture as sRGB itself (Renderer, develop.slang): an sRGB swapchain
       // would encode it again
       if(std::ranges::contains(kSrgbFormats, format))
         LOGW("Viewport: the swapchain's format is sRGB: the picture is encoded twice and looks washed out\n");

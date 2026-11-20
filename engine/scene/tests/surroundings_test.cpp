@@ -30,3 +30,11 @@ TEST(Surroundings, TheSunPointsByItsAzimuthFromZTowardXAndItsElevation) {
   EXPECT_NEAR(glm::length(d), 1.0f, 1e-6f);
   EXPECT_NEAR(d.y, std::sin(50.0f * kDegree), 1e-6f);
 }
+
+TEST(Surroundings, TheSunsSoftnessIsTheSizeOfItsDisk) {
+  EXPECT_NEAR(Sun{}.halfAngle(), 10.0f * kDegree, 1e-6f);  // the app's default: a 20 degree disk
+  EXPECT_NEAR(Sun{.softness = 1.0f}.halfAngle(), 0.075f * kDegree, 1e-9f);
+  EXPECT_EQ(Sun{.softness = 0.0f}.halfAngle(), 0.0f);  // a point
+  EXPECT_EQ(Sun{.softness = -1.0f}.halfAngle(), 0.0f);
+  EXPECT_NEAR(Sun{.softness = 4800.0f}.halfAngle(), 15.0f * kDegree, 1e-6f);  // the softest: a 30 degree disk
+}

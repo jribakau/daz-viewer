@@ -56,8 +56,9 @@ public:
   ~Viewport() { stop(); }
 
   /// Starts drawing into `hwnd`, a native window the caller keeps alive until stop() returns. Once:
-  /// a viewport that has been stopped can't be started again.
-  /// @return what went wrong, for the user; empty on success
+  /// a viewport that has been stopped can't be started again. The renderer is made on the render
+  /// thread, which failure() reports a failure of.
+  /// @return what went wrong before the render thread started, for the user; empty on success
   [[nodiscard]] std::string start(Device& device, void* hwnd);
   /// Waits for an import under way and for the render thread's frame, then frees what they drew with.
   void stop();

@@ -192,7 +192,7 @@ void readSun(const Json& lighting, SceneFile& out) {
   readNumber(out.surroundings, lighting, "sunAzimuth", &Surroundings::sun, &Sun::azimuthDeg, -kAnyNumber, kAnyNumber);
   readNumber(out.surroundings, lighting, "sunElevation", &Surroundings::sun, &Sun::elevationDeg, -kRightAngle, kRightAngle);
   readColor(out.surroundings, lighting, "sunColor", &Surroundings::sun, &Sun::color);
-  readNumber(out.surroundings, lighting, "sunShadowSoftness", &Surroundings::sun, &Sun::softness, 0.0f, kAnyNumber);
+  readNumber(out.surroundings, lighting, "sunShadowSoftness", &Surroundings::sun, &Sun::softness, 0.0f, Sun::kMaxSoftness);
 }
 
 // The light mix scales the sky, the sun, the glow and the lamps by stops and tints: it does nothing
@@ -216,9 +216,8 @@ bool mixDoesNothing(const Json& lighting) {
   return true;
 }
 
-// What the first-hit pass doesn't draw of what the file lights the scene with
+// What the renderer doesn't draw yet of what the file lights the scene with
 void noteLightNotDrawn(const Json& lighting, const Json* raster, SceneFile& out) {
-  out.notes.push_back("the figure is shaded plainly for now: the environment's light on it, and the sun's strength, colour and shadow, aren't drawn yet");
   if(!mixDoesNothing(lighting))
     out.notes.push_back("the light mix (stops and tints by group) isn't applied yet");
   if(isTrue(member(lighting, "hazeEnabled")))

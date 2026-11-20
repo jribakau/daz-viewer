@@ -28,6 +28,8 @@ struct Lens {
   /// The tangents of half the horizontal and vertical fields of a picture of `aspect` (width over
   /// height)
   glm::vec2 tanHalf(float aspect) const;
+
+  bool operator==(const Lens&) const = default;
 };
 
 /// The frame a view is composed for, drawn as a guide over it (the app's src/lib/frame.ts): a setting
@@ -48,6 +50,8 @@ struct Framing {
   /// Where the frame lies in a view of `viewAspect`: x, y, width and height as fractions of the view's
   /// (y down), the same through any lens. The whole view without a frame.
   glm::vec4 rect(float viewAspect) const;
+
+  bool operator==(const Framing&) const = default;
 };
 
 /// Where a saved view stands: the eye, the point it looks at, and its lens.
@@ -55,6 +59,8 @@ struct CameraView {
   glm::vec3 eye{0.0f, 0.0f, 5.0f};
   glm::vec3 target{0.0f};
   Lens      lens;
+
+  bool operator==(const CameraView&) const = default;
 };
 
 /// The frame a renderer traces through for `view`, composed for `framing`, in an image `width` x

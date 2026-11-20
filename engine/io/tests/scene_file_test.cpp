@@ -84,10 +84,9 @@ TEST(SceneFile, ReadsTheFreeViewTheLookAndTheLightingAndNotesWhatIsntDrawnYet) {
   EXPECT_NEAR(light.sun.softness, 133.333333f, 1e-4f);
   EXPECT_EQ(light.ground.mode, Ground::Mode::Floor);
 
-  // what isn't drawn: the figure itself, and the light on it; a white tint in capitals is still white
+  // what isn't drawn: the figure itself; a white tint in capitals is still white
   EXPECT_TRUE(hasNote(file, "prop"));
-  EXPECT_TRUE(hasNote(file, "shaded plainly"));
-  EXPECT_EQ(file.notes.size(), 2u) << notesOf(file);
+  EXPECT_EQ(file.notes.size(), 1u) << notesOf(file);
 }
 
 TEST(SceneFile, LightingTheFileDoesntGiveStaysAsItWas) {

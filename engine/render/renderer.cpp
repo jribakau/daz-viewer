@@ -3,9 +3,7 @@
 #include "engine/render/device.hpp"
 #include "engine/render/studio.hpp"
 #include "engine/scene/surroundings.hpp"
-#include "engine/render/shaders/first_hit_io.h"
-
-#include "first_hit.slang.h"  // the pass's SPIR-V, compiled from Slang at build time
+#include "engine/render/shaders/shader_io.h"
 
 #include <glm/gtc/quaternion.hpp>
 #include <nvvk/barriers.hpp>
@@ -23,12 +21,21 @@
 namespace fv::render {
 
 namespace {
-// The pass's picture, sRGB-encoded by the shader: the swapchain nvvk picks is UNORM, so its blit copies
-// what it is given
+// The frame's picture, sRGB-encoded by the develop pass: the swapchain nvvk picks is UNORM, so its blit
+// copies what it is given
 constexpr VkFormat kOutputFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
-constexpr uint32_t kGroupSize    = 16;  // first_hit.slang's numthreads
-// The flat shading's light while the sun is off
-const glm::vec3 kToLight = glm::normalize(glm::vec3(0.4f, 0.8f, 0.45f));
+// The frame's light: linear and unbounded, at full float precision, as samples are added to its mean
+constexpr VkFormat kLightFormat = VK_FORMAT_R32G32B32A32_SFLOAT;
+// The samples of a pixel's light after which a still view stops tracing: the old app's still (its
+// sample cap, ipc.ts), which a picture without a denoiser still shows a little noise at
+constexpr uint32_t kMaxSamples = 500;
+// The surface hits a path may have, the camera's the first: what the old app asked of its renderer
+// (rtxMaxBounces), deep enough that a path almost always ends by escaping or by Russian roulette
+constexpr uint32_t kMaxBounces = 32;
+// The brightest channel indirect light may add to a sample, in scene light before the exposure: the
+// old renderer's still clamp at exposure 1 (fv_lighting.cpp, kFireflyClampStill), which it kept for
+// any exposure within a factor of 4. Fixed here, so the exposure only develops the light.
+constexpr float kFireflyClamp = 64.0f;
 
 // A scene smaller than this (in scene units) has its ground's fade disk made for this size
 constexpr float kMinSceneRadius = 1e-3f;
@@ -81,22 +88,27 @@ std::string buildEmptyTlas(Device& device, nvvk::ResourceAllocator& alloc, nvvk:
                                   std::format("The empty scene's TLAS could not be built ({}).", string_VkResult(r)));
 }
 
-// A look's tone map as the first-hit pass reads it (FirstHitFrame::toneMap)
-uint32_t toneMapOf(scene::Look::ToneMap toneMap) {
-  switch(toneMap) {
-    case scene::Look::ToneMap::Aces:
-      return shaderio::kToneMapAces;
-    case scene::Look::ToneMap::Neutral:
-      break;
-  }
-  return shaderio::kToneMapNeutral;
+// An image for a pass to write, `extent`'s size, its one view the whole image
+VkResult makeImage(nvvk::ResourceAllocator& alloc, nvvk::Image& image, VkFormat format, VkImageUsageFlags usage, VkExtent2D extent) {
+  const VkImageCreateInfo imageInfo{
+      .sType       = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+      .imageType   = VK_IMAGE_TYPE_2D,
+      .format      = format,
+      .extent      = {extent.width, extent.height, 1},
+      .mipLevels   = 1,
+      .arrayLayers = 1,
+      .samples     = VK_SAMPLE_COUNT_1_BIT,
+      .tiling      = VK_IMAGE_TILING_OPTIMAL,
+      .usage       = usage,
+  };
+  const VkImageViewCreateInfo viewInfo{
+      .sType            = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+      .viewType         = VK_IMAGE_VIEW_TYPE_2D,
+      .format           = format,
+      .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
+  };
+  return alloc.createImage(image, imageInfo, viewInfo);
 }
-
-static_assert(sizeof(shaderio::GpuPart) == 32);
-static_assert(sizeof(shaderio::GpuMaterial) == 32);
-static_assert(offsetof(shaderio::FirstHitFrame, parts) == 176);
-static_assert(sizeof(shaderio::FirstHitFrame) == 224);
-static_assert(sizeof(shaderio::FirstHitPush) == 8);
 }  // namespace
 
 std::string Renderer::init(Device& device) {
@@ -104,59 +116,25 @@ std::string Renderer::init(Device& device) {
   m_alloc            = &device.allocator();
   const VkDevice dev = device.context().getDevice();
 
-  // The environment's image, and the buffer each frame's FirstHitFrame is written into
+  // The environment's image, and the buffer each frame's PathFrame is written into
   const std::vector<glm::vec4> studio = studioImage();
   if(std::string error = m_environment.create(device, *m_alloc, studio, kStudioWidth, kStudioHeight); !error.empty())
     return "The studio environment could not be made: " + error + ".";
-  if(const VkResult r = m_alloc->createBuffer(m_frameData, sizeof(shaderio::FirstHitFrame),
+  if(const VkResult r = m_alloc->createBuffer(m_frameData, sizeof(shaderio::PathFrame),
                                               VK_BUFFER_USAGE_2_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_2_SHADER_DEVICE_ADDRESS_BIT
                                                   | VK_BUFFER_USAGE_2_TRANSFER_DST_BIT);
      r != VK_SUCCESS)
-    return std::format("The first-hit pass's frame buffer could not be made ({}).", string_VkResult(r));
+    return std::format("The path tracer's frame buffer could not be made ({}).", string_VkResult(r));
 
   if(std::string error = buildEmptyTlas(device, *m_alloc, m_emptyTlas); !error.empty())
     return error;
-
-  // The first-hit pass: the TLAS, the output image and the environment, pushed each frame
-  const VkDescriptorSetLayoutBinding bindings[] = {
-      {.binding = 0, .descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT},
-      {.binding = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT},
-      {.binding = 2, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT},
-  };
-  const VkDescriptorSetLayoutCreateInfo setInfo{
-      .sType        = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-      .flags        = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT,
-      .bindingCount = uint32_t(std::size(bindings)),
-      .pBindings    = bindings,
-  };
-  if(const VkResult r = vkCreateDescriptorSetLayout(dev, &setInfo, nullptr, &m_setLayout); r != VK_SUCCESS)
-    return std::format("The first-hit pass's descriptor layout could not be made ({}).", string_VkResult(r));
-  const VkPushConstantRange pushRange{.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT, .offset = 0, .size = sizeof(shaderio::FirstHitPush)};
-  const VkPipelineLayoutCreateInfo layoutInfo{
-      .sType                  = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
-      .setLayoutCount         = 1,
-      .pSetLayouts            = &m_setLayout,
-      .pushConstantRangeCount = 1,
-      .pPushConstantRanges    = &pushRange,
-  };
-  if(const VkResult r = vkCreatePipelineLayout(dev, &layoutInfo, nullptr, &m_pipelineLayout); r != VK_SUCCESS)
-    return std::format("The first-hit pass's pipeline layout could not be made ({}).", string_VkResult(r));
-
-  const VkShaderModuleCreateInfo moduleInfo{
-      .sType    = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-      .codeSize = sizeof(first_hit_slang),
-      .pCode    = reinterpret_cast<const uint32_t*>(first_hit_slang),
-  };
-  const VkComputePipelineCreateInfo pipelineInfo{
-      .sType  = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
-      .stage  = {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-                 .pNext = &moduleInfo,
-                 .stage = VK_SHADER_STAGE_COMPUTE_BIT,
-                 .pName = "main"},
-      .layout = m_pipelineLayout,
-  };
-  if(const VkResult r = vkCreateComputePipelines(dev, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &m_pipeline); r != VK_SUCCESS)
-    return std::format("The first-hit pass's pipeline could not be made ({}).", string_VkResult(r));
+  const auto pipelineStarted = std::chrono::steady_clock::now();
+  if(std::string error = m_pathTrace.init(dev); !error.empty())
+    return error;
+  LOGI("Renderer: the path tracer's pipeline made in %.0f ms\n",
+       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - pipelineStarted).count());
+  if(std::string error = m_develop.init(dev); !error.empty())
+    return error;
 
   m_ready = true;
   return {};
@@ -165,25 +143,21 @@ std::string Renderer::init(Device& device) {
 void Renderer::deinit() {
   if(!m_device)
     return;
-  const VkDevice dev = m_device->context().getDevice();
   m_device->waitIdle();
   m_scene.reset();
   m_retired.clear();
   m_sceneWait.reset();
+  m_alloc->destroyImage(m_light);
   m_alloc->destroyImage(m_output);
-  m_outputExtent = {};
+  m_imageExtent = {};
   m_environment.destroy();
   m_alloc->destroyBuffer(m_frameData);
   m_alloc->destroyAcceleration(m_emptyTlas);
-  vkDestroyPipeline(dev, m_pipeline, nullptr);
-  vkDestroyPipelineLayout(dev, m_pipelineLayout, nullptr);
-  vkDestroyDescriptorSetLayout(dev, m_setLayout, nullptr);
-  m_pipeline       = VK_NULL_HANDLE;
-  m_pipelineLayout = VK_NULL_HANDLE;
-  m_setLayout      = VK_NULL_HANDLE;
-  m_alloc          = nullptr;
-  m_device         = nullptr;
-  m_ready          = false;
+  m_pathTrace.deinit();
+  m_develop.deinit();
+  m_alloc  = nullptr;
+  m_device = nullptr;
+  m_ready  = false;
 }
 
 void Renderer::setScene(std::shared_ptr<GpuScene> scene, const scene::Bounds& bounds, const VkSemaphoreSubmitInfo& ready, uint64_t lastFrame) {
@@ -192,6 +166,19 @@ void Renderer::setScene(std::shared_ptr<GpuScene> scene, const scene::Bounds& bo
   m_scene       = std::move(scene);
   m_sceneWait   = ready;
   m_sceneBounds = bounds;
+  m_samples     = 0;
+}
+
+void Renderer::setStage(const scene::Stage& stage) {
+  if(stage.view != m_stage.view || stage.surroundings != m_stage.surroundings)
+    m_samples = 0;  // the look only develops the light
+  m_stage = stage;
+}
+
+void Renderer::setFraming(const scene::Framing& framing) {
+  if(framing != m_framing)
+    m_samples = 0;  // the view's field follows the frame
+  m_framing = framing;
 }
 
 void Renderer::releaseRetired(uint64_t completedFrame) {
@@ -201,48 +188,99 @@ void Renderer::releaseRetired(uint64_t completedFrame) {
 VkImage Renderer::record(VkCommandBuffer cmd, VkExtent2D extent) {
   if(extent.width > 0 && extent.height > 0)
     m_viewAspect = float(extent.width) / float(extent.height);
-  if(!m_ready || !ensureOutput(extent))
+  if(!m_ready || !ensureImages(extent))
     return VK_NULL_HANDLE;
-  recordFirstHit(cmd, extent);
+
+  // the light is kept from frame to frame: the last frame's path tracer and develop must be done with
+  // it (a new one has nothing to keep); the picture isn't: its last copy out must be done with it
+  if(std::exchange(m_lightFresh, false))
+    nvvk::cmdImageMemoryBarrier(cmd, {.image         = m_light.image,
+                                      .oldLayout     = VK_IMAGE_LAYOUT_UNDEFINED,
+                                      .newLayout     = VK_IMAGE_LAYOUT_GENERAL,
+                                      .srcStageMask  = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                      .dstStageMask  = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                      .srcAccessMask = VK_ACCESS_2_NONE,
+                                      .dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT});
+  else
+    nvvk::cmdMemoryBarrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                           VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                           VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+  nvvk::cmdImageMemoryBarrier(cmd, {.image         = m_output.image,
+                                    .oldLayout     = VK_IMAGE_LAYOUT_UNDEFINED,
+                                    .newLayout     = VK_IMAGE_LAYOUT_GENERAL,
+                                    .srcStageMask  = VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                                    .dstStageMask  = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                    .srcAccessMask = VK_ACCESS_2_NONE,
+                                    .dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT});
+  if(m_samples < kMaxSamples) {
+    if(m_samples == 0)
+      m_lightStarted = std::chrono::steady_clock::now();
+    writeFrameData(cmd, extent);
+    m_pathTrace.record(cmd, {.tlas             = hasScene() ? m_scene->tlas() : m_emptyTlas.accel,
+                             .light            = m_light.descriptor.imageView,
+                             .environment      = m_environment.descriptor(),
+                             .environmentTable = m_environment.tableDescriptor(),
+                             .frame            = m_frameData.address,
+                             .sample           = m_samples,
+                             .extent           = extent});
+    if(++m_samples == kMaxSamples)
+      LOGI("Renderer: %u samples of each of %u x %u pixels in %.2f s\n", kMaxSamples, extent.width, extent.height,
+           std::chrono::duration<double>(std::chrono::steady_clock::now() - m_lightStarted).count());
+    nvvk::cmdMemoryBarrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                           VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+  }
+  m_develop.record(cmd, {.light     = m_light.descriptor.imageView,
+                         .picture   = m_output.descriptor.imageView,
+                         .extent    = extent,
+                         .look      = m_stage.look,
+                         .frameRect = m_framing.rect(m_viewAspect)});
+  nvvk::cmdImageMemoryBarrier(cmd, {.image         = m_output.image,
+                                    .oldLayout     = VK_IMAGE_LAYOUT_GENERAL,
+                                    .newLayout     = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                                    .srcStageMask  = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                    .dstStageMask  = VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                                    .srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                                    .dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT});
   return m_output.image;
 }
 
-bool Renderer::ensureOutput(VkExtent2D extent) {
-  if(m_output.image && m_outputExtent.width == extent.width && m_outputExtent.height == extent.height)
-    return true;
-  vkQueueWaitIdle(m_device->queue().queue);  // earlier frames may still read the old one
-  m_alloc->destroyImage(m_output);
-  m_outputExtent = {};
+void Renderer::writeFrameData(VkCommandBuffer cmd, VkExtent2D extent) {
+  const shaderio::PathFrame frameData = pathFrame(extent);
+  nvvk::cmdMemoryBarrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                         VK_ACCESS_2_SHADER_STORAGE_READ_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+  vkCmdUpdateBuffer(cmd, m_frameData.buffer, 0, sizeof(frameData), &frameData);
+  nvvk::cmdMemoryBarrier(cmd, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                         VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+}
 
-  const VkImageCreateInfo imageInfo{
-      .sType       = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
-      .imageType   = VK_IMAGE_TYPE_2D,
-      .format      = kOutputFormat,
-      .extent      = {extent.width, extent.height, 1},
-      .mipLevels   = 1,
-      .arrayLayers = 1,
-      .samples     = VK_SAMPLE_COUNT_1_BIT,
-      .tiling      = VK_IMAGE_TILING_OPTIMAL,
-      .usage       = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
-  };
-  const VkImageViewCreateInfo viewInfo{
-      .sType            = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
-      .viewType         = VK_IMAGE_VIEW_TYPE_2D,
-      .format           = kOutputFormat,
-      .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
-  };
-  if(const VkResult r = m_alloc->createImage(m_output, imageInfo, viewInfo); r != VK_SUCCESS) {
-    LOGE("Renderer: the %u x %u output image could not be made (%s)\n", extent.width, extent.height, string_VkResult(r));
+bool Renderer::ensureImages(VkExtent2D extent) {
+  if(m_output.image && m_imageExtent.width == extent.width && m_imageExtent.height == extent.height)
+    return true;
+  vkQueueWaitIdle(m_device->queue().queue);  // earlier frames may still read the old ones
+  m_alloc->destroyImage(m_light);
+  m_alloc->destroyImage(m_output);
+  m_imageExtent = {};
+
+  VkResult r = makeImage(*m_alloc, m_light, kLightFormat, VK_IMAGE_USAGE_STORAGE_BIT, extent);
+  if(r == VK_SUCCESS)
+    r = makeImage(*m_alloc, m_output, kOutputFormat, VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, extent);
+  if(r != VK_SUCCESS) {
+    LOGE("Renderer: the %u x %u light and picture could not be made (%s)\n", extent.width, extent.height, string_VkResult(r));
+    m_alloc->destroyImage(m_light);
+    m_alloc->destroyImage(m_output);
     return false;
   }
-  m_outputExtent = extent;
+  m_imageExtent = extent;
+  m_lightFresh  = true;
+  m_samples     = 0;
   return true;
 }
 
-shaderio::FirstHitFrame Renderer::firstHitFrame(VkExtent2D extent) const {
+shaderio::PathFrame Renderer::pathFrame(VkExtent2D extent) const {
   const scene::RayFrame     ray    = scene::rayFrame(m_stage.view, m_framing, extent.width, extent.height);
   const scene::Environment& env    = m_stage.surroundings.environment;
   const scene::Ground&      ground = m_stage.surroundings.ground;
+  const scene::Sun&         sun    = m_stage.surroundings.sun;
   using Background                 = scene::Environment::Background;
 
   const glm::quat turn     = glm::angleAxis(env.rotationDeg * scene::kDegree, glm::vec3(0.0f, 1.0f, 0.0f));
@@ -258,82 +296,31 @@ shaderio::FirstHitFrame Renderer::firstHitFrame(VkExtent2D extent) const {
   const glm::vec3 centre    = hasScene ? m_sceneBounds.center() : glm::vec3(0.0f);
   const float     height    = hasScene ? m_sceneBounds.min.y : 0.0f;
   const float fadeRadius = hasScene && ground.fade > 0.0f ? std::max(m_sceneBounds.radius(), kMinSceneRadius) * ground.fade : 0.0f;
+  // the sun's disk as 1 - cos of its half angle, as 2 sin^2 of half that, which keeps a small disk's
+  const float halfSin     = std::sin(0.5f * sun.halfAngle());
+  const float oneMinusCos = 2.0f * halfSin * halfSin;
   return {
       .eye             = glm::vec4(ray.eye, 1.0f),
       .forward         = glm::vec4(ray.forward, 0.0f),
       .right           = glm::vec4(ray.right, 0.0f),
       .up              = glm::vec4(ray.up, 0.0f),
-      .frameRect       = m_framing.rect(m_viewAspect),
-      .toSun           = glm::vec4(m_stage.surroundings.sun.on ? m_stage.surroundings.sun.direction() : kToLight, 0.0f),
       .envRotation     = glm::vec4(turn.x, turn.y, turn.z, turn.w),
       .envColor        = glm::vec4(plain, hasImage ? 1.0f : 0.0f),
       .backgroundColor = glm::vec4(env.backgroundColor, env.background == Background::Color ? 1.0f : 0.0f),
       .ground          = glm::vec4(height, centre.x, centre.z, fadeRadius),
       .groundColor     = glm::vec4(ground.color, hasGround ? 1.0f : 0.0f),
+      .toSun           = glm::vec4(sun.direction(), oneMinusCos),
+      .sunIrradiance   = glm::vec4(sun.intensity * sun.color, sun.on ? 1.0f : 0.0f),
       .parts           = hasScene ? m_scene->partTable() : 0,  // nothing is hit without one
       .materials       = hasScene ? m_scene->materials() : 0,
       .size            = glm::uvec2(extent.width, extent.height),
-      .exposure        = m_stage.look.toneMapExposure(),
       .envIntensity    = env.intensity,
       .envBlur         = blur,
-      .toneMap         = toneMapOf(m_stage.look.toneMap),
-      .pad0            = 0.0f,
-      .pad1            = 0.0f,
+      .groundRoughness = ground.roughness,
+      .maxBounces      = kMaxBounces,
+      .fireflyClamp    = kFireflyClamp,
+      .pad             = 0,
   };
-}
-
-void Renderer::recordFirstHit(VkCommandBuffer cmd, VkExtent2D extent) {
-  // the last frame's copy out may still read the image: wait for it, and drop its contents
-  nvvk::cmdImageMemoryBarrier(cmd, {.image         = m_output.image,
-                                    .oldLayout     = VK_IMAGE_LAYOUT_UNDEFINED,
-                                    .newLayout     = VK_IMAGE_LAYOUT_GENERAL,
-                                    .srcStageMask  = VK_PIPELINE_STAGE_2_TRANSFER_BIT,
-                                    .dstStageMask  = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                                    .srcAccessMask = VK_ACCESS_2_NONE,
-                                    .dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT});
-
-  vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, m_pipeline);
-  const VkAccelerationStructureKHR                   tlas = hasScene() ? m_scene->tlas() : m_emptyTlas.accel;
-  const VkWriteDescriptorSetAccelerationStructureKHR tlasWrite{
-      .sType                      = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR,
-      .accelerationStructureCount = 1,
-      .pAccelerationStructures    = &tlas,
-  };
-  const VkDescriptorImageInfo outputInfo{.imageView = m_output.descriptor.imageView, .imageLayout = VK_IMAGE_LAYOUT_GENERAL};
-  const VkDescriptorImageInfo environmentInfo = m_environment.descriptor();
-  const VkWriteDescriptorSet  writes[]        = {
-      {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .pNext = &tlasWrite, .dstBinding = 0, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR},
-      {.sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-       .dstBinding      = 1,
-       .descriptorCount = 1,
-       .descriptorType  = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
-       .pImageInfo      = &outputInfo},
-      {.sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-       .dstBinding      = 2,
-       .descriptorCount = 1,
-       .descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-       .pImageInfo      = &environmentInfo},
-  };
-  vkCmdPushDescriptorSet(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, m_pipelineLayout, 0, uint32_t(std::size(writes)), writes);
-
-  // this frame's data: the last frame's dispatch must be done reading it, and this one waits for it
-  const shaderio::FirstHitFrame frameData = firstHitFrame(extent);
-  nvvk::cmdMemoryBarrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_2_TRANSFER_BIT,
-                         VK_ACCESS_2_SHADER_STORAGE_READ_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
-  vkCmdUpdateBuffer(cmd, m_frameData.buffer, 0, sizeof(frameData), &frameData);
-  nvvk::cmdMemoryBarrier(cmd, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                         VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
-  const shaderio::FirstHitPush push{.frame = m_frameData.address};
-  vkCmdPushConstants(cmd, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
-  vkCmdDispatch(cmd, (extent.width + kGroupSize - 1) / kGroupSize, (extent.height + kGroupSize - 1) / kGroupSize, 1);
-
-  nvvk::cmdImageMemoryBarrier(cmd, {.image         = m_output.image,
-                                    .oldLayout     = VK_IMAGE_LAYOUT_GENERAL,
-                                    .newLayout     = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                                    .srcStageMask  = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                                    .dstStageMask  = VK_PIPELINE_STAGE_2_TRANSFER_BIT,
-                                    .srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
-                                    .dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT});
 }
 
 }  // namespace fv::render
