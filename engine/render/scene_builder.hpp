@@ -3,8 +3,10 @@
 #include "engine/render/gpu_scene.hpp"
 
 #include <nvvk/resource_allocator.hpp>
-#include <nvvk/staging.hpp>
+#include <nvvk/resources.hpp>
 
+#include <array>
+#include <span>
 #include <string>
 
 namespace nvvk {
@@ -15,10 +17,10 @@ namespace fv::render {
 
 class Device;
 
-/// Puts scenes on the GPU without stopping the frames: the upload and the BLAS builds go to the
-/// device's upload queue, with a command pool and staging of their own, from the thread that calls
-/// build() (the viewport's loader). On a GPU without an upload queue they go to the main queue, and
-/// build() must then be called on the render thread. One thread at a time calls build().
+/// Puts scenes on the GPU without stopping the frames: the geometry goes up through a staging ring of
+/// its own and the BLAS builds run on the device's upload queue, from the thread that calls build()
+/// (the viewport's loader). On a GPU without an upload queue they go to the main queue, and build()
+/// must then be called on the render thread. One thread at a time calls build().
 class SceneBuilder {
 public:
   SceneBuilder()                               = default;
@@ -26,7 +28,8 @@ public:
   SceneBuilder& operator=(const SceneBuilder&) = delete;
   ~SceneBuilder() { deinit(); }
 
-  /// `alloc` is shared with the render thread (VMA is thread-safe) and must outlive this builder.
+  /// Makes the staging ring and the commands. `alloc` is shared with the render thread (VMA is
+  /// thread-safe) and must outlive this builder.
   /// @return what went wrong, for the user; empty on success
   std::string init(Device& device, nvvk::ResourceAllocator& alloc);
   void        deinit();
@@ -43,14 +46,32 @@ public:
   VkSemaphoreSubmitInfo ready() const;
 
 private:
-  Device*                  m_device = nullptr;
-  const nvvk::QueueInfo*   m_queue  = nullptr;
-  nvvk::ResourceAllocator* m_alloc  = nullptr;
-  nvvk::StagingUploader    m_staging;
-  VkCommandPool            m_pool     = VK_NULL_HANDLE;
-  VkCommandBuffer          m_cmd      = VK_NULL_HANDLE;
-  VkSemaphore              m_timeline = VK_NULL_HANDLE;  // counts the builds finished
-  uint64_t                 m_built    = 0;
+  static constexpr size_t kStagingSlots = 2;  // one fills while the other's copy runs
+
+  /// A slot of the staging ring: host memory the CPU fills and a copy reads, reused once that copy
+  /// has run
+  struct Slot {
+    nvvk::Buffer    staging;
+    VkCommandBuffer cmd  = VK_NULL_HANDLE;
+    uint64_t        done = 0;  ///< the timeline's value its last copy signals
+  };
+
+  /// Copies `uploads` into their buffers through the staging ring, a submission a slot
+  VkResult upload(std::span<const GpuScene::Upload> uploads);
+  /// Submits `cmd` signalling the timeline's next value, and returns that value (0 on a failure)
+  uint64_t submit(VkCommandBuffer cmd);
+  VkResult waitFor(uint64_t value) const;
+
+  Device*                         m_device = nullptr;
+  const nvvk::QueueInfo*          m_queue  = nullptr;
+  nvvk::ResourceAllocator*        m_alloc  = nullptr;
+  std::array<Slot, kStagingSlots> m_slots;
+  size_t                          m_nextSlot  = 0;
+  VkCommandPool                   m_pool      = VK_NULL_HANDLE;
+  VkCommandBuffer                 m_buildCmd  = VK_NULL_HANDLE;
+  VkSemaphore                     m_timeline  = VK_NULL_HANDLE;  // counts this builder's submissions done
+  uint64_t                        m_submitted = 0;
+  uint64_t                        m_built     = 0;  // the value the last finished build signalled
 };
 
 }  // namespace fv::render

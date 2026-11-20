@@ -1,6 +1,7 @@
 #include "engine/io/gltf_import.hpp"
 
 #include "engine/core/mapped_file.hpp"
+#include "engine/core/parallel.hpp"
 
 #include <fastgltf/core.hpp>
 #include <fastgltf/glm_element_traits.hpp>
@@ -12,7 +13,6 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
-#include <execution>
 #include <format>
 #include <map>
 #include <numeric>
@@ -246,9 +246,7 @@ public:
     prefetchGeometry();
     m_scene.parts.resize(m_sources.size());
     std::vector<std::string> errors(m_sources.size());
-    std::vector<size_t>      parts(m_sources.size());
-    std::iota(parts.begin(), parts.end(), size_t(0));
-    std::for_each(std::execution::par, parts.begin(), parts.end(), [&](size_t part) { errors[part] = readPart(part); });
+    core::parallelFor(m_sources.size(), core::backgroundThreads(), [&](size_t part) { errors[part] = readPart(part); });
     for(std::string& error : errors)
       if(!error.empty())
         return std::move(error);

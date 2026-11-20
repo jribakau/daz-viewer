@@ -7,9 +7,10 @@ fv_module(core
   SOURCES
     core/command_queue.hpp
     core/mapped_file.cpp core/mapped_file.hpp
+    core/parallel.cpp core/parallel.hpp
     core/worker.hpp)
 fv_test(core
-  SOURCES core/tests/command_queue_test.cpp core/tests/mapped_file_test.cpp core/tests/worker_test.cpp
+  SOURCES core/tests/command_queue_test.cpp core/tests/mapped_file_test.cpp core/tests/parallel_test.cpp core/tests/worker_test.cpp
   DEPS fv_core)
 
 # The scene, Vulkan-free and knowing no file format: parts, materials, placements, the camera

@@ -10,12 +10,7 @@
 #include <vulkan/vk_enum_string_helper.h>
 
 #include <algorithm>
-#include <array>
-#include <cstring>
-#include <execution>
 #include <format>
-#include <numeric>
-#include <span>
 
 namespace fv::render {
 
@@ -48,7 +43,23 @@ void buildToBuildBarrier(VkCommandBuffer cmd) {
                 VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR | VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR);
 }
 
+template <typename T>
+std::span<const std::byte> bytesOf(const std::vector<T>& values) {
+  return std::as_bytes(std::span(values));
+}
+
 }  // namespace
+
+struct GpuScene::Pending {
+  std::vector<nvvk::AccelerationStructureBuildData> blasBuilds;
+  nvvk::AccelerationStructureBuildData              tlasBuild{.asType = VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR};
+  // the tables, kept until they are copied in
+  std::vector<VkAccelerationStructureInstanceKHR> instances;
+  std::vector<shaderio::GpuPart>                  parts;
+  std::vector<shaderio::GpuMaterial>              materials;
+};
+
+GpuScene::GpuScene() = default;
 
 GpuScene::~GpuScene() {
   destroy();
@@ -63,21 +74,20 @@ void GpuScene::destroy() {
   m_alloc->destroyAcceleration(m_tlas);
   for(nvvk::Buffer* buffer : {&m_positions, &m_normals, &m_indices, &m_parts, &m_materials, &m_instances, &m_scratch})
     m_alloc->destroyBuffer(*buffer);
+  m_pending.reset();
   m_tlas  = {};
   m_stats = {};
   m_alloc = nullptr;
 }
 
-std::string GpuScene::create(const Device&            device,
-                             nvvk::ResourceAllocator& alloc,
-                             nvvk::StagingUploader&   uploader,
-                             VkCommandBuffer          cmd,
-                             const scene::Scene&      scene) {
+std::string GpuScene::create(const Device& device, nvvk::ResourceAllocator& alloc, const scene::Scene& scene, std::vector<Upload>& uploads) {
   destroy();
   if(std::string problem = scene.firstProblem(); !problem.empty())
     return problem;
-  m_alloc            = &alloc;
-  const VkDevice dev = device.context().getDevice();
+  m_alloc                = &alloc;
+  m_pending              = std::make_unique<Pending>();
+  Pending&       pending = *m_pending;
+  const VkDevice dev     = device.context().getDevice();
 
   // Where every part's vertices and triangles go, packed one after the other
   std::vector<uint32_t> vertexOffset(scene.parts.size()), indexOffset(scene.parts.size());
@@ -101,12 +111,12 @@ std::string GpuScene::create(const Device&            device,
     return fail("the scene's geometry doesn't fit in GPU memory", r);
 
   // One BLAS a layout entry, each part one of its geometries
-  const BlasLayout                                  layout = layOutBlases(scene);
-  std::vector<nvvk::AccelerationStructureBuildData> blasBuilds(layout.blases.size());
-  VkDeviceSize                                      scratchSize = 0;
+  const BlasLayout layout = layOutBlases(scene);
+  pending.blasBuilds.resize(layout.blases.size());
+  VkDeviceSize scratchSize = 0;
   m_blases.resize(layout.blases.size());
   for(size_t b = 0; b < layout.blases.size(); ++b) {
-    nvvk::AccelerationStructureBuildData& build = blasBuilds[b];
+    nvvk::AccelerationStructureBuildData& build = pending.blasBuilds[b];
     build.asType                                = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
     for(const uint32_t p : layout.blases[b].parts) {
       const scene::Part&                 part = scene.parts[p];
@@ -134,7 +144,7 @@ std::string GpuScene::create(const Device&            device,
   }
 
   // The TLAS's instances; a part's table entry is its instance's custom index plus its geometry index
-  std::vector<VkAccelerationStructureInstanceKHR> instances;
+  std::vector<VkAccelerationStructureInstanceKHR>& instances = pending.instances;
   instances.reserve(layout.instances.size());
   for(const BlasLayout::Instance& placed : layout.instances) {
     VkAccelerationStructureInstanceKHR instance{};
@@ -151,7 +161,7 @@ std::string GpuScene::create(const Device&            device,
                              | VK_BUFFER_USAGE_2_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR);
   if(r != VK_SUCCESS)
     return fail("the TLAS's instances don't fit in GPU memory", r);
-  nvvk::AccelerationStructureBuildData tlasBuild{.asType = VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR};
+  nvvk::AccelerationStructureBuildData& tlasBuild = pending.tlasBuild;
   tlasBuild.addGeometry(tlasBuild.makeInstanceGeometry(instances.size(), m_instances.address));
   const VkAccelerationStructureBuildSizesInfoKHR tlasSizes = tlasBuild.finalizeGeometry(dev, kBuildFlags);
   scratchSize                                              = std::max(scratchSize, tlasSizes.buildScratchSize);
@@ -160,7 +170,7 @@ std::string GpuScene::create(const Device&            device,
   m_stats.accelerationBytes += tlasSizes.accelerationStructureSize;
 
   // The part table, in the layout's entry order, and the materials
-  std::vector<shaderio::GpuPart> parts;
+  std::vector<shaderio::GpuPart>& parts = pending.parts;
   parts.reserve(layout.entries.size());
   for(const uint32_t p : layout.entries)
     parts.push_back({.positions = m_positions.address + VkDeviceAddress(vertexOffset[p]) * sizeof(glm::vec3),
@@ -168,7 +178,7 @@ std::string GpuScene::create(const Device&            device,
                      .indices   = m_indices.address + VkDeviceAddress(indexOffset[p]) * sizeof(uint32_t),
                      .material  = scene.parts[p].material,
                      .pad       = 0});
-  std::vector<shaderio::GpuMaterial> materials;
+  std::vector<shaderio::GpuMaterial>& materials = pending.materials;
   for(const scene::Material& m : scene.materials)
     materials.push_back({.baseColor = m.baseColor, .metallic = m.metallic, .roughness = m.roughness, .pad0 = 0, .pad1 = 0});
   r = alloc.createBuffer(m_parts, parts.size() * sizeof(shaderio::GpuPart), kTableUsage);
@@ -186,39 +196,18 @@ std::string GpuScene::create(const Device&            device,
      r != VK_SUCCESS)
     return fail("the build's scratch memory doesn't fit in GPU memory", r);
 
-  // Every part's geometry copied into its place in staging memory, all parts at once (not packed into
-  // one array first), then the tables; then every BLAS and the TLAS built, in one submission. Writing
-  // geometry straight into VRAM the CPU can see (resizable BAR) instead halved the copy but made the
-  // BLAS build twice as slow on an RTX 4080.
-  const std::array<nvvk::Buffer*, 3> geometry = {&m_positions, &m_normals, &m_indices};
-  std::array<void*, 3>               to{};
-  for(size_t i = 0; i < geometry.size() && r == VK_SUCCESS; ++i)
-    r = uploader.appendBufferMapping(*geometry[i], 0, VK_WHOLE_SIZE, to[i]);
-  if(r != VK_SUCCESS)
-    return fail("the scene's geometry doesn't fit in staging memory", r);
-  std::vector<size_t> partOrder(scene.parts.size());
-  std::iota(partOrder.begin(), partOrder.end(), size_t(0));
-  std::for_each(std::execution::par, partOrder.begin(), partOrder.end(), [&](size_t p) {
+  // What the caller copies in: each part's geometry where it was placed above, then the tables
+  uploads.clear();
+  uploads.reserve(scene.parts.size() * 3 + 3);
+  for(size_t p = 0; p < scene.parts.size(); ++p) {
     const scene::Part& part = scene.parts[p];
-    std::memcpy(static_cast<glm::vec3*>(to[0]) + vertexOffset[p], part.positions.data(), part.positions.size() * sizeof(glm::vec3));
-    std::memcpy(static_cast<glm::vec3*>(to[1]) + vertexOffset[p], part.normals.data(), part.normals.size() * sizeof(glm::vec3));
-    std::memcpy(static_cast<uint32_t*>(to[2]) + indexOffset[p], part.indices.data(), part.indices.size() * sizeof(uint32_t));
-  });
-  uploader.appendBuffer(m_instances, 0, std::span(instances));
-  uploader.appendBuffer(m_parts, 0, std::span(parts));
-  uploader.appendBuffer(m_materials, 0, std::span(materials));
-
-  uploader.cmdUploadAppended(cmd);
-  memoryBarrier(cmd, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_2_SHADER_READ_BIT);
-  for(size_t b = 0; b < blasBuilds.size(); ++b) {
-    blasBuilds[b].cmdBuildAccelerationStructure(cmd, m_blases[b].accel, m_scratch.address);
-    buildToBuildBarrier(cmd);
+    uploads.push_back({m_positions.buffer, VkDeviceSize(vertexOffset[p]) * sizeof(glm::vec3), bytesOf(part.positions)});
+    uploads.push_back({m_normals.buffer, VkDeviceSize(vertexOffset[p]) * sizeof(glm::vec3), bytesOf(part.normals)});
+    uploads.push_back({m_indices.buffer, VkDeviceSize(indexOffset[p]) * sizeof(uint32_t), bytesOf(part.indices)});
   }
-  tlasBuild.cmdBuildAccelerationStructure(cmd, m_tlas.accel, m_scratch.address);
-  memoryBarrier(cmd, VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR,
-                VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR);
+  uploads.push_back({m_instances.buffer, 0, bytesOf(instances)});
+  uploads.push_back({m_parts.buffer, 0, bytesOf(parts)});
+  uploads.push_back({m_materials.buffer, 0, bytesOf(materials)});
 
   m_stats.triangles = scene.placedTriangleCount();
   m_stats.parts     = uint32_t(scene.parts.size());
@@ -227,8 +216,23 @@ std::string GpuScene::create(const Device&            device,
   return {};
 }
 
+void GpuScene::recordBuilds(VkCommandBuffer cmd) {
+  // the copies ran in earlier submissions on this queue: the barrier's first scope reaches them
+  memoryBarrier(cmd, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_2_SHADER_READ_BIT);
+  for(size_t b = 0; b < m_pending->blasBuilds.size(); ++b) {
+    m_pending->blasBuilds[b].cmdBuildAccelerationStructure(cmd, m_blases[b].accel, m_scratch.address);
+    buildToBuildBarrier(cmd);
+  }
+  m_pending->tlasBuild.cmdBuildAccelerationStructure(cmd, m_tlas.accel, m_scratch.address);
+  memoryBarrier(cmd, VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR,
+                VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR);
+}
+
 void GpuScene::built(double buildMs) {
   m_alloc->destroyBuffer(m_scratch);
+  m_pending.reset();
   m_stats.buildMs = buildMs;
 }
 

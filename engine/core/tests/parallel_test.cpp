@@ -1,0 +1,53 @@
+#include "engine/core/parallel.hpp"
+
+#include <gtest/gtest.h>
+
+#include <atomic>
+#include <chrono>
+#include <mutex>
+#include <set>
+#include <thread>
+#include <vector>
+
+using fv::core::parallelFor;
+
+TEST(ParallelFor, RunsEveryIndexOnce) {
+  for(const size_t threads : {size_t(1), size_t(4), size_t(64)}) {
+    std::vector<std::atomic<int>> runs(1000);
+    parallelFor(runs.size(), threads, [&](size_t i) { runs[i].fetch_add(1); });
+    for(size_t i = 0; i < runs.size(); ++i)
+      ASSERT_EQ(runs[i].load(), 1) << "index " << i << " with " << threads << " threads";
+  }
+}
+
+TEST(ParallelFor, NothingToDoReturnsAtOnce) {
+  int calls = 0;
+  parallelFor(0, 8, [&](size_t) { ++calls; });
+  EXPECT_EQ(calls, 0);
+}
+
+TEST(ParallelFor, OneThreadIsTheCallersInOrder) {
+  std::vector<size_t>   order;
+  const std::thread::id caller = std::this_thread::get_id();
+  parallelFor(5, 1, [&](size_t i) {
+    EXPECT_EQ(std::this_thread::get_id(), caller);
+    order.push_back(i);
+  });
+  EXPECT_EQ(order, (std::vector<size_t>{0, 1, 2, 3, 4}));
+}
+
+TEST(ParallelFor, UsesNoMoreThreadsThanAsked) {
+  std::mutex            mutex;
+  std::set<std::thread::id> seen;
+  parallelFor(200, 3, [&](size_t) {
+    std::this_thread::sleep_for(std::chrono::microseconds(200));
+    std::lock_guard lock(mutex);
+    seen.insert(std::this_thread::get_id());
+  });
+  EXPECT_LE(seen.size(), 3u);
+}
+
+TEST(BackgroundThreads, LeavesCoresFreeButAlwaysAtLeastOne) {
+  EXPECT_GE(fv::core::backgroundThreads(), 1u);
+  EXPECT_LE(fv::core::backgroundThreads(), std::max(std::thread::hardware_concurrency(), 1u));
+}
