@@ -5,6 +5,7 @@
 
 #include <mutex>
 #include <string>
+#include <vector>
 
 namespace fv::render {
 
@@ -47,12 +48,14 @@ public:
   const std::string& gpuName() const { return m_gpuName; }
 
 private:
-  nvvk::Context           m_context;
-  nvvk::ResourceAllocator m_alloc;
-  const nvvk::QueueInfo*  m_uploadQueue = nullptr;
-  mutable std::mutex      m_queueLock;
-  std::string             m_gpuName;
-  bool                    m_ready = false;
+  // the instance extensions NGX asked for, which the context points into while it lives
+  std::vector<std::string> m_rrInstanceExtensions;
+  nvvk::Context            m_context;
+  nvvk::ResourceAllocator  m_alloc;
+  const nvvk::QueueInfo*   m_uploadQueue = nullptr;
+  mutable std::mutex       m_queueLock;
+  std::string              m_gpuName;
+  bool                     m_ready = false;
 };
 
 }  // namespace fv::render

@@ -144,6 +144,10 @@ void Viewport::setShadowRoulette(bool on) {
   post([this, on] { m_renderer.setShadowRoulette(on); });
 }
 
+void Viewport::setRayReconstruction(bool on) {
+  post([this, on] { m_renderer.setRayReconstruction(on); });
+}
+
 void Viewport::stall(std::chrono::milliseconds duration) {
   post([this, duration] {
     const auto until = std::chrono::steady_clock::now() + duration;
@@ -200,13 +204,15 @@ Viewport::Stats Viewport::stats() const {
   const int64_t presented = m_statPresentedNs.load(std::memory_order_relaxed);
   const int64_t now =
       std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
-  return {.frames       = m_statFrames.load(std::memory_order_relaxed),
-          .frameMs      = m_statFrameMs.load(std::memory_order_relaxed),
-          .width        = m_statWidth.load(std::memory_order_relaxed),
-          .height       = m_statHeight.load(std::memory_order_relaxed),
-          .sinceFrameMs = presented == 0 ? 0.0 : double(now - presented) * 1e-6,
-          .samples      = m_statSamples.load(std::memory_order_relaxed),
-          .traceMs      = m_statTraceMs.load(std::memory_order_relaxed)};
+  return {.frames             = m_statFrames.load(std::memory_order_relaxed),
+          .frameMs            = m_statFrameMs.load(std::memory_order_relaxed),
+          .width              = m_statWidth.load(std::memory_order_relaxed),
+          .height             = m_statHeight.load(std::memory_order_relaxed),
+          .sinceFrameMs       = presented == 0 ? 0.0 : double(now - presented) * 1e-6,
+          .samples            = m_statSamples.load(std::memory_order_relaxed),
+          .traceMs            = m_statTraceMs.load(std::memory_order_relaxed),
+          .denoisedFromWidth  = m_statDenoisedFromWidth.load(std::memory_order_relaxed),
+          .denoisedFromHeight = m_statDenoisedFromHeight.load(std::memory_order_relaxed)};
 }
 
 VkExtent2D Viewport::surfaceExtent() const {
@@ -310,6 +316,9 @@ void Viewport::run(std::stop_token stop) {
                             std::memory_order_relaxed);
     m_statSamples.store(m_renderer.samples(), std::memory_order_relaxed);
     m_statTraceMs.store(m_renderer.traceMs(), std::memory_order_relaxed);
+    const VkExtent2D denoisedFrom = m_renderer.denoisedFrom();
+    m_statDenoisedFromWidth.store(denoisedFrom.width, std::memory_order_relaxed);
+    m_statDenoisedFromHeight.store(denoisedFrom.height, std::memory_order_relaxed);
   }
 
   m_device->waitIdle();

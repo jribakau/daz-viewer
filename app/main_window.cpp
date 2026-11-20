@@ -118,6 +118,15 @@ void MainWindow::buildMenus() {
   vsync->setCheckable(true);
   vsync->setChecked(true);
   connect(vsync, &QAction::toggled, this, [this](bool on) { m_viewport->viewport().setVsync(on); });
+  QAction* rayReconstruction = view->addAction(tr("DLSS &Ray Reconstruction"));
+  rayReconstruction->setCheckable(true);
+  rayReconstruction->setChecked(true);
+  rayReconstruction->setToolTip(
+      tr("While the view moves, draw it with NVIDIA's denoiser from one sample a pixel at two thirds of the size. "
+         "Off, the path tracer draws it too: grainy until it stops."));
+  connect(rayReconstruction, &QAction::toggled, this,
+          [this](bool on) { m_viewport->viewport().setRayReconstruction(on); });
+  view->setToolTipsVisible(true);
 
   QMenu*   debug    = menuBar()->addMenu(tr("&Debug"));
   QAction* roulette = debug->addAction(tr("Shadow-ray &roulette"));
@@ -224,7 +233,12 @@ void MainWindow::updateStatus() {
                     .arg(stats.frameMs, 0, 'f', 2);
   // how far the light has come, and what a sample costs the GPU while it is still tracing
   if(m_viewport->viewport().running() && stats.width > 0) {
-    if(stats.samples < render::Renderer::kMaxSamples)
+    if(stats.denoisedFromWidth > 0)
+      frameText += tr(" · DLSS-RR from %1 × %2, traced in %3 ms")
+                       .arg(stats.denoisedFromWidth)
+                       .arg(stats.denoisedFromHeight)
+                       .arg(stats.traceMs, 0, 'f', 1);
+    else if(stats.samples < render::Renderer::kMaxSamples)
       frameText +=
           tr(" · sample %1 of %2, %3 ms each").arg(stats.samples).arg(render::Renderer::kMaxSamples).arg(stats.traceMs, 0, 'f', 1);
     else

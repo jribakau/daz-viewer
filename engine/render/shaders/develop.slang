@@ -1,13 +1,15 @@
 // Develops the frame's light into its picture, as the old renderer's output pass does for the tone
 // maps drawn so far: the exposure, the look's tone map (display.h.slang), sRGB's encoding, and the
-// frame guide over it. The picture holds the encoded colour, which the blit copies to the (UNORM)
-// swapchain.
+// frame guide over it. The light is the accumulation's, Ray Reconstruction's, or a blend of the two
+// while the one hands over to the other. The picture holds the encoded colour, which the blit copies
+// to the (UNORM) swapchain.
 
 #include "display.h.slang"
 #include "shader_io.h"
 
 [[vk::binding(0, 0)]] [format("rgba32f")] RWTexture2D<float4> g_light;  // scene light, linear
 [[vk::binding(1, 0)]] RWTexture2D<float4>                     g_picture;
+[[vk::binding(2, 0)]] RWTexture2D<float4>                     g_denoised;  // Ray Reconstruction's light
 [[vk::push_constant]] ConstantBuffer<DevelopPush>             g_push;
 
 // The frame guide, as the app draws it over the view (Viewport.svelte's .gate): the view outside the
@@ -39,7 +41,10 @@ void main(uint3 id: SV_DispatchThreadID)
   if(id.x >= develop.size.x || id.y >= develop.size.y)
     return;
 
-  float3 color = g_light[id.xy].rgb * develop.exposure;
+  float3 light = develop.lightShare >= 1.0 ? g_light[id.xy].rgb :
+                 develop.lightShare <= 0.0 ? g_denoised[id.xy].rgb :
+                                             lerp(g_denoised[id.xy].rgb, g_light[id.xy].rgb, develop.lightShare);
+  float3 color = light * develop.exposure;
   if(develop.toneMap == kToneMapAces)
     color = tonemapAces(color);
   else

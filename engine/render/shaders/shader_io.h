@@ -9,6 +9,7 @@
 
 #include <cstdint>
 namespace fv::render::shaderio {
+using float2 = glm::vec2;
 using float4 = glm::vec4;
 using uint2  = glm::uvec2;
 #define FV_ADDRESS(T) uint64_t
@@ -50,6 +51,10 @@ struct PathFrame {
   float4 groundColor;  ///< rgb: its base colour; w: 1 when there is a ground
   float4 toSun;  ///< xyz: unit, toward the sun's centre; w: 1 - the cosine of its disk's half angle, 0 for a point
   float4 sunIrradiance;  ///< rgb: what it gives a surface facing it; w: 1 when the sun is on
+  float4 prevEye;        ///< the camera of the last DLSS frame, unjittered, as eye to up: what motion is from
+  float4 prevForward;
+  float4 prevRight;
+  float4 prevUp;
   FV_ADDRESS(GpuPart) parts;
   FV_ADDRESS(GpuMaterial) materials;
   uint2    size;          ///< the light image's
@@ -59,10 +64,13 @@ struct PathFrame {
   uint32_t maxBounces;       ///< the surface hits a path may have, the camera's the first
   float    fireflyClamp;     ///< the brightest channel indirect light may add to a sample, in scene light
   float shadowShare;  ///< a light sample adding less than this share of the pixel's light is rouletted (contribution_roulette.h); 0: never
+  float2 jitter;     ///< a DLSS frame's ray's place in its pixel, from its centre
+  float  depthNear;  ///< the depth guide's planes, in scene units along forward
+  float  depthFar;
 };
 
 /// The path tracer's push constants: where this frame's PathFrame is, and which sample of the
-/// pixel this is (0 starts the light over)
+/// pixel this is (0 starts the light over; in a DLSS frame, which frame, for its random numbers)
 struct PathTracePush {
   FV_ADDRESS(PathFrame) frame;
   uint32_t sample;
@@ -75,10 +83,14 @@ static const uint32_t kToneMapAces    = 1;
 
 /// The develop pass's push constants (develop.slang): how the light becomes the picture
 struct DevelopPush {
-  float4   frameRect;  ///< the frame guide's x, y, width, height as fractions of the image; (0, 0, 1, 1) for none
-  uint2    size;       ///< the picture's
-  float    exposure;   ///< the light's multiplier before the tone map
-  uint32_t toneMap;    ///< the curve after the exposure: kToneMapNeutral or kToneMapAces
+  float4   frameRect;   ///< the frame guide's x, y, width, height as fractions of the image; (0, 0, 1, 1) for none
+  uint2    size;        ///< the picture's
+  float    exposure;    ///< the light's multiplier before the tone map
+  uint32_t toneMap;     ///< the curve after the exposure: kToneMapNeutral or kToneMapAces
+  float    lightShare;  ///< how much of the light is the accumulation's, the rest Ray Reconstruction's
+  float    pad0;
+  float    pad1;
+  float    pad2;
 };
 
 #ifdef __cplusplus

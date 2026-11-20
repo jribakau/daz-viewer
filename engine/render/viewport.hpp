@@ -44,6 +44,8 @@ public:
     double   sinceFrameMs = 0;  ///< how long ago the last frame was presented: grows while the render thread is busy
     uint32_t samples      = 0;  ///< of each pixel's light so far, up to Renderer::kMaxSamples
     double   traceMs      = 0;  ///< the GPU's time over the path tracer's last sample
+    uint32_t denoisedFromWidth = 0;  ///< the size DLSS Ray Reconstruction denoised the last frame from; 0 when it didn't
+    uint32_t denoisedFromHeight = 0;
   };
 
   /// What came of putting a scene on the GPU (setScene)
@@ -73,6 +75,8 @@ public:
   void setVsync(bool on);
   /// The path tracer's shadow-ray roulette on (the default) or off (Renderer::setShadowRoulette)
   void setShadowRoulette(bool on);
+  /// DLSS Ray Reconstruction on (the default) or off (Renderer::setRayReconstruction)
+  void setRayReconstruction(bool on);
   /// Blocks the render thread for `duration`, as a long shader build would; the window must stay live.
   void stall(std::chrono::milliseconds duration);
 
@@ -146,6 +150,8 @@ private:
   std::atomic<int64_t>  m_statPresentedNs{0};  // steady clock, when the last frame was presented
   std::atomic<uint32_t> m_statSamples{0};
   std::atomic<double>   m_statTraceMs{0};
+  std::atomic<uint32_t> m_statDenoisedFromWidth{0};
+  std::atomic<uint32_t> m_statDenoisedFromHeight{0};
 };
 
 }  // namespace fv::render

@@ -17,7 +17,10 @@ opens files on a loader thread of its own; the viewport only draws what it is se
 stage, a scene to build) and is never read back. A scene's GPU build runs on the viewport's build
 thread, on a second queue (`SceneBuilder`), so anything that waits for the whole device
 (`Device::waitIdle`, a swapchain rebuild) must hold `Device::queueLock()`; the render thread waits on
-its own queue otherwise.
+its own queue otherwise. The renderer path traces a still into an accumulation; while the view
+changes, DLSS Ray Reconstruction draws it instead (`render/ray_reconstruction.*`, the shader's
+`path_trace_dlss.slang` variant). Its SDK is the old renderer's build's copy when that exists,
+otherwise nvpro_core2's FindNGX downloads it (1.4 GB unpacked).
 
 ## Conventions for `engine/` and `app/`
 

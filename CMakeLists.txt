@@ -37,6 +37,20 @@ set(NVPRO_CORE2_DOWNLOAD_DIR "${CMAKE_BINARY_DIR}/_downloads")
 find_package(Slang REQUIRED)
 include(CompilerSlangShader)
 
+# DLSS Ray Reconstruction (NVIDIA's NGX): the moving view's denoiser and upscaler. nvpro_core2's
+# FindNGX downloads the SDK (1.4 GB unpacked), unless the old renderer's build already holds this
+# version, which is then used in place. Only Ray Reconstruction's DLL goes beside the exe. The device
+# extensions this version asks for are named in engine/render/ray_reconstruction.cpp
+# (kDeviceExtensions): check them when it changes.
+set(DLSS_VERSION "310.9.16" CACHE STRING "DLSS SDK version (the old renderer's)")
+set(_fv_dlss_from_old_renderer "${CMAKE_CURRENT_LIST_DIR}/native/vk_gltf_renderer/build/_deps/DLSSRR-${DLSS_VERSION}/DLSS-${DLSS_VERSION}")
+if(NOT DLSS_ROOT_OVERRIDE AND EXISTS "${_fv_dlss_from_old_renderer}/include/nvsdk_ngx.h")
+  set(DLSS_ROOT_OVERRIDE "${_fv_dlss_from_old_renderer}")
+endif()
+find_package(NGX REQUIRED)
+set(FV_DLSS_RR_DLLS ${DLSS_DLLS})
+list(FILTER FV_DLSS_RR_DLLS INCLUDE REGEX "nvngx_dlssd\\.dll$")
+
 include(FetchContent)
 # fastgltf: glTF import (engine/scene/gltf_import.cpp). It downloads simdjson and simdutf itself, at
 # versions its own CMake fixes, so the commit pins them too.

@@ -7,6 +7,12 @@ qt_add_executable(figure_viewer WIN32
 fv_target_defaults(figure_viewer)
 target_link_libraries(figure_viewer PRIVATE Qt6::Widgets fv_render fv_session)
 
+# DLSS Ray Reconstruction's DLL beside the exe, where NGX looks for it
+add_custom_command(TARGET figure_viewer POST_BUILD
+  COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${FV_DLSS_RR_DLLS} "$<TARGET_FILE_DIR:figure_viewer>"
+  COMMENT "Putting DLSS Ray Reconstruction beside figure_viewer"
+  VERBATIM)
+
 # Qt's DLLs and its Windows platform plugin beside the exe, so it starts from the build folder
 find_program(FV_WINDEPLOYQT windeployqt HINTS "${FV_QT_DIR}/bin" NO_DEFAULT_PATH REQUIRED)
 add_custom_command(TARGET figure_viewer POST_BUILD

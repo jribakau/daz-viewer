@@ -5,6 +5,7 @@
 #include "engine/render/gpu_scene.hpp"
 #include "engine/render/gpu_timer.hpp"
 #include "engine/render/path_trace_pass.hpp"
+#include "engine/render/ray_reconstruction.hpp"
 #include "engine/scene/camera.hpp"
 #include "engine/scene/math.hpp"
 #include "engine/scene/stage.hpp"
@@ -14,6 +15,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <future>
 #include <memory>
 #include <optional>
 #include <string>
@@ -32,19 +34,26 @@ struct PathFrame;  // shaders/shader_io.h, kept out of here with its macros
 /// while there is no scene, as the stage it is given says (the view, the look, the light), developed
 /// into the picture (DevelopPass). Each frame adds a sample to the light while the view, the
 /// surroundings, the framing, the scene and the size stay as they were, up to kMaxSamples; any change
-/// to them starts it over, and the look only develops it again. Owns the scene drawn, the light and
-/// the picture, the environment's image and what each frame's passes read; its GPU memory comes from
-/// the device's allocator, which the SceneBuilder makes the scenes it is given with.
+/// to them starts it over, and the look only develops it again.
+///
+/// While the view changes, and for a moment after, DLSS Ray Reconstruction draws it instead: a sample
+/// a frame at a smaller size, denoised and upscaled by the network from its history. The still's
+/// accumulation then takes over, the picture blending from the network's last frame into it as its
+/// samples come in.
+///
+/// Owns the scene drawn, the light and the picture, the environment's image and what each frame's
+/// passes read; its GPU memory comes from the device's allocator, which the SceneBuilder makes the
+/// scenes it is given with.
 class Renderer {
 public:
   /// The samples of a pixel's light after which a still view stops tracing: the old app's still (its
   /// sample cap, ipc.ts), which a picture without a denoiser still shows a little noise at
   static constexpr uint32_t kMaxSamples = 500;
 
-  Renderer()                           = default;
+  Renderer();
   Renderer(const Renderer&)            = delete;
   Renderer& operator=(const Renderer&) = delete;
-  ~Renderer() { deinit(); }
+  ~Renderer();
 
   /// @return what went wrong, for the user; empty on success
   [[nodiscard]] std::string init(Device& device);
@@ -68,10 +77,16 @@ public:
   /// Traces a light sample's shadow ray only as often as it can matter (on, the default), or every one:
   /// the same picture, at another cost and grain
   void setShadowRoulette(bool on);
+  /// Draws the view with DLSS Ray Reconstruction while it changes (on, the default, where the GPU has
+  /// it), or path traces it then too
+  void setRayReconstruction(bool on);
   /// The samples of each pixel's light so far
   uint32_t samples() const { return m_samples; }
-  /// How long the GPU took over the path tracer's last sample read back, ms; 0 before one
-  double traceMs() const { return m_timer.lastMs(); }
+  /// How long the GPU took over the path tracer's last sample read back (its last DLSS frame, when
+  /// the frame was one), ms; 0 before one
+  double traceMs() const { return m_lastFrameDlss ? m_dlssTimer.lastMs() : m_timer.lastMs(); }
+  /// The size Ray Reconstruction denoised the last frame from; zero when the frame wasn't its
+  VkExtent2D denoisedFrom() const { return m_lastFrameDlss ? m_rr.createdInput() : VkExtent2D{}; }
 
   /// Records the frame, `extent`'s size, into the renderer's picture.
   /// @return the picture, in VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL with its writes visible to
@@ -82,10 +97,24 @@ public:
 private:
   /// Makes the light and the picture `extent`'s size, when they aren't
   bool ensureImages(VkExtent2D extent);
+  /// The light no longer holds: the still starts over, and Ray Reconstruction draws the view for a while.
+  /// A change of `appearance` (what a surface shows where it stands) drops the network's history too.
+  void lightChanged(bool appearance);
+  /// Adds a sample to the still's light, up to kMaxSamples
+  void recordSample(VkCommandBuffer cmd, VkExtent2D extent);
+  /// Whether NGX has started (on its thread, since init): said in the log the frame it's known
+  bool startedRayReconstruction();
+  /// Makes Ray Reconstruction's network and images for `extent`, when they aren't; false when it can't
+  bool ensureRayReconstruction(VkCommandBuffer cmd, VkExtent2D extent);
+  /// Frees the network's images; the caller makes sure no frame in flight reads them
+  void destroyRayReconstructionImages();
+  /// Traces a frame for Ray Reconstruction and has the network denoise it into its output.
+  /// @return false when the network failed: the frame is the path tracer's to draw
+  bool recordDlssFrame(VkCommandBuffer cmd);
   /// Writes what this frame's path tracer reads into m_frameData, after the last frame's has read it
-  void writeFrameData(VkCommandBuffer cmd, VkExtent2D extent);
-  /// What the path tracer reads this frame
-  shaderio::PathFrame pathFrame(VkExtent2D extent) const;
+  void writeFrameData(VkCommandBuffer cmd, const shaderio::PathFrame& frame);
+  /// What the path tracer reads this frame, at `extent`, its rays `jitter`ed in a DLSS frame
+  shaderio::PathFrame pathFrame(VkExtent2D extent, glm::vec2 jitter) const;
 
   // A scene replaced while frames up to `lastFrame` may still read it
   struct Retired {
@@ -115,8 +144,30 @@ private:
   uint32_t                              m_samples        = 0;  ///< in m_light, since it last started over
   bool                                  m_shadowRoulette = true;
   std::chrono::steady_clock::time_point m_lightStarted;        ///< when the first of them was recorded
+  std::chrono::steady_clock::time_point m_lastChange;          ///< when the light last stopped holding (lightChanged)
   bool                                  m_lightFresh = false;  ///< m_light was just made: nothing in it is kept
   bool                                  m_ready      = false;
+
+  // DLSS Ray Reconstruction: the view while it changes
+  struct RayReconstructionImages {
+    nvvk::Image color, diffuseAlbedo, specularAlbedo, normalRoughness, motion, depth;  ///< at the network's input size
+    nvvk::Image output;  ///< the denoised light, the picture's size
+  };
+  RayReconstruction m_rr;
+  PathTracePass     m_pathTraceDlss;
+  GpuTimer          m_dlssTimer;  ///< its traces, apart from the still's samples
+  /// NGX's start and the DLSS frame's pipeline, on a thread of their own while the first frames are
+  /// path traced: why Ray Reconstruction isn't available, empty when it is
+  std::future<std::string> m_rrStarting;
+  bool                     m_rrOn      = true;   ///< setRayReconstruction's
+  bool                     m_rrStarted = false;  ///< m_rrStarting came back empty: the render thread may use m_rr
+  RayReconstructionImages  m_rrImages;
+  scene::RayFrame          m_lastDlssRay;     ///< the last DLSS frame's camera, unjittered: what motion is from
+  uint32_t                 m_dlssFrames = 0;  ///< traced, for the jitter and the random numbers
+  VkExtent2D m_rrFailedAt{};           ///< the size it last failed at: not tried there again until it's turned on anew
+  bool       m_rrReset       = true;   ///< the next DLSS frame drops the network's history
+  bool       m_lastFrameDlss = false;  ///< the last frame was the network's
+  bool       m_handoff       = false;  ///< the picture still blends from the network's last frame
 };
 
 }  // namespace fv::render

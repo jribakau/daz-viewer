@@ -7,6 +7,14 @@
 // the old renderer's (metal-roughness, its diffuse, dielectric and metal lobes). The ground is a
 // surface too, met with the probability its fade leaves. The camera sees the background where nothing
 // is hit (the environment blurred, or a colour); every other ray sees the environment's sharp image.
+//
+// Compiled a second time as a frame for DLSS Ray Reconstruction (path_trace_dlss.slang): one sample
+// at the network's input size through the frame's jitter, written as it is, with the guides the
+// network denoises it by, found where the camera's ray met the scene (the old renderer's).
+
+#ifndef FV_DLSS_FRAME
+#define FV_DLSS_FRAME 0
+#endif
 
 #include "contribution_roulette.h"
 #include "shader_io.h"
@@ -18,11 +26,20 @@
 #include "nvshaders/random.h.slang"             // xxhash32, rand
 #include "nvshaders/sample_blur.h.slang"        // smoothHDRBlur
 
-[[vk::binding(0, 0)]] RaytracingAccelerationStructure         g_tlas;
+[[vk::binding(0, 0)]] RaytracingAccelerationStructure g_tlas;
+[[vk::binding(2, 0)]] Sampler2D                       g_environment;  // alpha: a light sample's pdf
+[[vk::binding(3, 0)]] StructuredBuffer<EnvAccel>      g_envTable;
+[[vk::push_constant]] ConstantBuffer<PathTracePush>   g_push;
+#if FV_DLSS_FRAME
+[[vk::binding(1, 0)]] [format("rgba16f")] RWTexture2D<float4> g_color;  // the frame's sample
+[[vk::binding(4, 0)]] [format("rgba8")] RWTexture2D<float4>   g_diffuseAlbedo;
+[[vk::binding(5, 0)]] [format("rgba16f")] RWTexture2D<float4> g_specularAlbedo;
+[[vk::binding(6, 0)]] [format("rgba16f")] RWTexture2D<float4> g_normalRoughness;
+[[vk::binding(7, 0)]] [format("rg16f")] RWTexture2D<float2>   g_motion;
+[[vk::binding(8, 0)]] [format("r32f")] RWTexture2D<float>     g_depth;
+#else
 [[vk::binding(1, 0)]] [format("rgba32f")] RWTexture2D<float4> g_light;  // scene light, the samples' mean
-[[vk::binding(2, 0)]] Sampler2D                               g_environment;  // alpha: a light sample's pdf
-[[vk::binding(3, 0)]] StructuredBuffer<EnvAccel>              g_envTable;
-[[vk::push_constant]] ConstantBuffer<PathTracePush>           g_push;
+#endif
 
 // The camera's jitter: a Gaussian about the pixel's centre, a pixel wide at half its height
 // (the old renderer's ANTIALIASING_STANDARD_DEVIATION), every sample weighed the same
@@ -59,8 +76,30 @@ static const float kGroundMargin = 1e-4;
 static const float kRayFar = 1e30;
 // Every instance's mask bit: the rays here see the whole scene
 static const uint kAllInstances = 0xFF;
+// The least depth in front of a camera a point is projected from, in scene units: a point on the
+// camera's plane would divide by zero
+static const float kMinViewDepth = 1e-30;
 // The pdf a light sample of the environment has toward any direction when it has no image
 static const float kUniformSpherePdf = 1.0 / (4.0 * M_PI);
+// Ray Reconstruction's guides (the old renderer's, after NVIDIA's RR guide): the sky's diffuse albedo
+// (0 makes it boil at a silhouette); a dielectric's reflectance facing it (glTF's index of 1.5); and
+// a surface whose albedos add up to less than this all but black, which the network is then given at
+// least this grey for (dlssEnforceMinAlbedo)
+static const float kSkyGuideAlbedo   = 0.5;
+static const float kDielectricF0     = 0.04;
+static const float kDarkGuideAlbedos = 0.05;
+static const float kDarkGuideFloor   = 0.2;
+
+// What the camera's ray met first, as Ray Reconstruction's guides describe it
+struct Guide
+{
+  float3 diffuseAlbedo;
+  float3 specularAlbedo;
+  float3 normal;     // world space, facing the eye
+  float  roughness;  // perceptual
+  float3 point;      // where it was met; or the ray's direction, where nothing was
+  bool   hit;
+};
 
 // What a ray hit: where, the surface's normals facing the ray, and its material
 struct Hit
@@ -359,15 +398,66 @@ float3 lightThrough(PathFrame frame, Hit hit, PbrMaterial mat, float3 toEye, flo
   return through > 0.0 ? light * through : float3(0.0);
 }
 
-// One sample of the light reaching the eye through the pixel at `pixel`, jittered by `seed`; `rest` is
-// the light the pixel holds, which the shadow rays' roulette goes by (0: none)
-float3 tracePath(PathFrame frame, uint2 pixel, float rest, inout uint seed)
+// What a surface reflects seen along a view at `NoV` to its normal, as Ray Reconstruction's specular
+// albedo takes it: Ray Tracing Gems' fit of the split sum (chapter 32; the old renderer's
+// EnvBRDFApprox2), for a reflectance facing it of `f0` and a GGX `alpha`
+float3 specularAlbedoOf(float3 f0, float alpha, float NoV)
 {
+  NoV                = abs(NoV);
+  const float4   X   = float4(1.0, NoV, NoV * NoV, NoV * NoV * NoV);
+  const float4   Y   = float4(1.0, alpha, alpha * alpha, alpha * alpha * alpha);
+  const float2x2 M1  = float2x2(0.99044, -1.28514, 1.29678, -0.755907);
+  const float3x3 M2  = float3x3(1.0, 2.92338, 59.4188, 20.3225, -27.0302, 222.592, 121.563, 626.13, 316.627);
+  const float2x2 M3  = float2x2(0.0365463, 3.32707, 9.0632, -9.04756);
+  const float3x3 M4  = float3x3(1.0, 3.59685, -1.36772, 9.04401, -16.3174, 9.22949, 5.56589, 19.7886, -20.2123);
+  float bias         = dot(mul(M1, X.xy), Y.xy) * rcp(dot(mul(M2, X.xyw), Y.xyw));
+  const float scale  = dot(mul(M3, X.xy), Y.xy) * rcp(dot(mul(M4, X.xzw), Y.xyw));
+  bias *= saturate(f0.g * 50.0);  // the fit's own: a reflectance of 0 reflects nothing
+  return f0 * max(0.0, scale) + max(0.0, bias);
+}
+
+// The guides of a surface the camera's ray met, seen along `toEye`
+Guide guideOf(Hit hit, PbrMaterial mat, float3 toEye)
+{
+  Guide guide          = {};
+  guide.hit            = true;
+  guide.point          = hit.pos;
+  guide.normal         = hit.N;
+  guide.roughness      = max(hit.roughness, kMinRoughness);
+  guide.diffuseAlbedo  = hit.baseColor * (1.0 - hit.metallic);  // the specular share goes to its own guide
+  const float3 f0      = lerp(float3(kDielectricF0), hit.baseColor, hit.metallic);
+  guide.specularAlbedo = specularAlbedoOf(f0, mat.roughness.x, dot(hit.N, toEye));
+  const float3 both    = guide.diffuseAlbedo + guide.specularAlbedo;
+  if(both.r + both.g + both.b < kDarkGuideAlbedos)
+    guide.diffuseAlbedo = max(guide.diffuseAlbedo, float3(kDarkGuideFloor));
+  return guide;
+}
+
+// The guides where the camera's ray met nothing, along `direction`
+Guide skyGuide(float3 direction)
+{
+  Guide guide         = {};
+  guide.point         = direction;
+  guide.normal        = -direction;
+  guide.roughness     = 1.0;
+  guide.diffuseAlbedo = float3(kSkyGuideAlbedo);
+  return guide;
+}
+
+// One sample of the light reaching the eye through the pixel at `pixel`, jittered by `seed` (in a DLSS
+// frame, by the frame's jitter); `rest` is the light the pixel holds, which the shadow rays' roulette
+// goes by (0: none). `guide` says what the camera's ray met.
+float3 tracePath(PathFrame frame, uint2 pixel, float rest, inout uint seed, out Guide guide)
+{
+#if FV_DLSS_FRAME
+  const float2 offset = 0.5 + frame.jitter;  // which Ray Reconstruction takes back out
+#else
   // a Gaussian jitter about the pixel's centre (Box-Muller)
   const float2 u      = float2(rand(seed), rand(seed));
   const float  r      = sqrt(-2.0 * log(max(u.x, kMinGaussianUniform)));
   const float2 offset = 0.5 + kPixelSigma * r * float2(cos(M_TWO_PI * u.y), sin(M_TWO_PI * u.y));
-  const float2 ndc    = (float2(pixel) + offset) / float2(frame.size) * 2.0 - 1.0;
+#endif
+  const float2 ndc = (float2(pixel) + offset) / float2(frame.size) * 2.0 - 1.0;
 
   RayDesc ray   = {};
   ray.Origin    = frame.eye.xyz;
@@ -375,6 +465,7 @@ float3 tracePath(PathFrame frame, uint2 pixel, float rest, inout uint seed)
   ray.TMin      = 0.0;
   ray.TMax      = kRayFar;
 
+  guide                = {};
   float3 sample        = float3(0.0);
   float3 throughput    = float3(1.0);
   float  pathRoughness = 0.0;    // the roughest bounce so far (DIRECT_PATH_ROUGHNESS)
@@ -386,7 +477,10 @@ float3 tracePath(PathFrame frame, uint2 pixel, float rest, inout uint seed)
     if(!traceNearest(frame, ray, seed, hit))
     {
       if(depth == 0)
+      {
+        guide = skyGuide(ray.Direction);
         return background(frame, ray.Direction);  // the camera's backplate
+      }
       // what the BSDF's sample saw, weighed against the light samples that could have found it
       float3 light = environmentLight(frame, ray.Direction);
       if(lastPdf != DIRAC && environmentLights(frame))
@@ -404,6 +498,8 @@ float3 tracePath(PathFrame frame, uint2 pixel, float rest, inout uint seed)
     const float3      toEye = -ray.Direction;
     const bool        last  = depth + 1 == frame.maxBounces;
     indirect                = pathRoughness > kDirectPathRoughness;
+    if(depth == 0)
+      guide = guideOf(hit, mat, toEye);
 
     // light samples: the environment's and the sun's
     if(environmentLights(frame))
@@ -454,6 +550,46 @@ float3 tracePath(PathFrame frame, uint2 pixel, float rest, inout uint seed)
   return sample;
 }
 
+// A sample as it is kept: what isn't a number dropped (it still counts, as the old renderer counts
+// it), its brightest channel brought under the cap
+float3 keptSample(float3 sample)
+{
+  if(any(isnan(sample)) || any(isinf(sample)))
+    return float3(0.0);
+  const float brightest = maxChannel(sample);
+  return brightest > kMaxSampleLight ? sample * (kMaxSampleLight / brightest) : sample;
+}
+
+// Where a point (w 1), or what lies at infinity along a direction (w 0), is seen in pixels of an image
+// `size` through a camera; `seen` false when it is behind it
+float2 pixelOf(float3 eye, float3 forward, float3 right, float3 up, float4 p, float2 size, out bool seen)
+{
+  const float3 d = p.w != 0.0 ? p.xyz - eye : p.xyz;
+  const float  z = dot(d, forward);
+  seen           = z > 0.0;
+  const float2 ndc = float2(dot(d, right) / dot(right, right), -dot(d, up) / dot(up, up)) / max(z, kMinViewDepth);
+  return (ndc * 0.5 + 0.5) * size;
+}
+
+// How far what the camera's ray met has moved on screen since the last frame, in pixels, toward where
+// it was then (Ray Reconstruction's motion vectors): the sky only by the camera's turning
+float2 motionOf(PathFrame frame, Guide guide)
+{
+  const float4 p = float4(guide.point, guide.hit ? 1.0 : 0.0);
+  const float2 size = float2(frame.size);
+  bool         seenNow, seenThen;
+  const float2 now  = pixelOf(frame.eye.xyz, frame.forward.xyz, frame.right.xyz, frame.up.xyz, p, size, seenNow);
+  const float2 then = pixelOf(frame.prevEye.xyz, frame.prevForward.xyz, frame.prevRight.xyz, frame.prevUp.xyz, p, size, seenThen);
+  return seenNow && seenThen ? then - now : float2(0.0);
+}
+
+// A point's depth as the renderer's viewToClip puts it (z / w, 0 at the near plane, 1 at the far)
+float depthOf(PathFrame frame, float3 p)
+{
+  const float t = dot(p - frame.eye.xyz, frame.forward.xyz), near = frame.depthNear, far = frame.depthFar;
+  return saturate(far / (far - near) * (1.0 - near / max(t, near)));
+}
+
 [shader("compute")]
 [numthreads(16, 16, 1)]
 void main(uint3 id: SV_DispatchThreadID)
@@ -462,19 +598,28 @@ void main(uint3 id: SV_DispatchThreadID)
   if(id.x >= frame.size.x || id.y >= frame.size.y)
     return;
 
+#if FV_DLSS_FRAME
+  // the frame's one sample, and what the network denoises it by; no shadow-ray roulette, as there is
+  // no mean to go by
+  uint         seed   = xxhash32(uint3(id.xy, g_push.sample));
+  Guide        guide  = {};
+  const float3 sample = keptSample(tracePath(frame, id.xy, 0.0, seed, guide));
+  g_color[id.xy]           = float4(sample, 1.0);
+  g_diffuseAlbedo[id.xy]   = float4(guide.diffuseAlbedo, 1.0);
+  g_specularAlbedo[id.xy]  = float4(guide.specularAlbedo, 1.0);
+  g_normalRoughness[id.xy] = float4(guide.normal, guide.roughness);
+  g_motion[id.xy]          = motionOf(frame, guide);
+  g_depth[id.xy]           = guide.hit ? depthOf(frame, guide.point) : 1.0;
+#else
   // the pixel's mean so far: what this sample adds to, and what its shadow rays' roulette goes by once
   // there are a few samples in it (the earlier samples', which this one has no part in: unbiased)
   const uint   n    = g_push.sample;
   const float3 mean = n == 0 ? float3(0.0) : g_light[id.xy].rgb;
   const float  rest = n >= kShadowRouletteFrom && frame.shadowShare > 0.0 ? luminance(mean) : 0.0;
 
-  uint   seed   = xxhash32(uint3(id.xy, n));
-  float3 sample = tracePath(frame, id.xy, rest, seed);
-  if(any(isnan(sample)) || any(isinf(sample)))
-    sample = float3(0.0);  // it still counts in the mean, as the old renderer counts it
-  const float brightest = maxChannel(sample);
-  if(brightest > kMaxSampleLight)
-    sample *= kMaxSampleLight / brightest;
-
-  g_light[id.xy]     = float4((mean * float(n) + sample) / float(n + 1), 1.0);
+  uint         seed   = xxhash32(uint3(id.xy, n));
+  Guide        guide  = {};
+  const float3 sample = keptSample(tracePath(frame, id.xy, rest, seed, guide));
+  g_light[id.xy]      = float4((mean * float(n) + sample) / float(n + 1), 1.0);
+#endif
 }
