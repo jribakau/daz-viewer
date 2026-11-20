@@ -393,6 +393,50 @@ TEST(GltfImport, ATextureWhoseKtx2CantBeReadFallsBackToItsPngAndBadCoordinatesAr
   EXPECT_TRUE(noted("TEXCOORD_0")) << testing::PrintToString(result.notes);
 }
 
+TEST(GltfImport, ANormalMapsVerticesGetTangentsUnlessTheFileGivesThem) {
+  const auto        folder = testFolder("tangents");
+  std::vector<char> bin;
+  append<float>(bin, {0, 0, 0, 1, 0, 0, 0, 1, 0});           // a triangle in the xy-plane
+  append<float>(bin, {0, 0, 1, 0, 0, 1, 0, 0, 1});           // facing +z
+  append<float>(bin, {0, 0, -1, 0, 0, 1});                   // u along -x, v along y: a mirrored map
+  append<float>(bin, {0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1});  // the file's own tangents, along y
+  std::ofstream(folder / "tri.bin", std::ios::binary).write(bin.data(), std::streamsize(bin.size()));
+  const std::array<uint8_t, 4> flat = {128, 128, 255, 255};
+  ASSERT_NE(stbi_write_png((folder / "flat.png").string().c_str(), 1, 1, 4, flat.data(), 4), 0);
+  write(folder / "tri.gltf", R"({
+  "asset": {"version": "2.0"},
+  "buffers": [{"uri": "tri.bin", "byteLength": 144}],
+  "bufferViews": [{"buffer": 0, "byteLength": 36}, {"buffer": 0, "byteOffset": 36, "byteLength": 36},
+                  {"buffer": 0, "byteOffset": 72, "byteLength": 24}, {"buffer": 0, "byteOffset": 96, "byteLength": 48}],
+  "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0, 0, 0], "max": [1, 1, 0]},
+                {"bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC3"},
+                {"bufferView": 2, "componentType": 5126, "count": 3, "type": "VEC2"},
+                {"bufferView": 3, "componentType": 5126, "count": 3, "type": "VEC4"}],
+  "images": [{"uri": "flat.png"}],
+  "textures": [{"source": 0}],
+  "materials": [{"normalTexture": {"index": 0, "scale": 0.5}}, {}],
+  "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2}, "material": 0},
+                             {"attributes": {"POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2, "TANGENT": 3}, "material": 0},
+                             {"attributes": {"POSITION": 0, "TEXCOORD_0": 2}, "material": 1}]}],
+  "nodes": [{"mesh": 0}],
+  "scenes": [{"nodes": [0]}]
+})");
+  const auto result = importGltf(folder / "tri.gltf");
+  ASSERT_TRUE(result.ok()) << result.error;
+  const auto& material = result.model.materials[0];
+  EXPECT_EQ(material.normalTexture.image, 0u);
+  EXPECT_FLOAT_EQ(material.normalScale, 0.5f);
+  ASSERT_EQ(result.model.vertices.size(), 3u);
+  const auto& made  = result.model.vertices[0].vertices.tangents;
+  const auto& given = result.model.vertices[1].vertices.tangents;
+  ASSERT_EQ(made.size(), 3u);
+  EXPECT_NEAR(made[0].x, -1.0f, 1e-5f);  // along u, which runs along -x
+  EXPECT_EQ(made[0].w, 1.0f);            // mirrored: v falls along -y, where cross(+z, -x) points
+  ASSERT_EQ(given.size(), 3u);
+  EXPECT_EQ(given[0], glm::vec4(0, 1, 0, 1));                       // the file's, as it has them
+  EXPECT_TRUE(result.model.vertices[2].vertices.tangents.empty());  // no normal map reads it
+}
+
 TEST(GltfImport, PrimitivesThatReadTheSameVerticesShareThemAndASkinMakesItsOwn) {
   // one mesh of three primitives over four vertices: two read POSITION and NORMAL, as a glTF
   // exporter writes a mesh of several materials; the third reads POSITION alone. A skinned node and a

@@ -19,12 +19,14 @@ using uint2  = glm::uvec2;
 
 /// One entry of the part table: where a part's vertices and triangles are, and its material.
 /// Positions and normals are packed xyz floats (12 bytes a vertex), texture coordinates xy floats,
-/// indices 32-bit. Parts that share a vertex set point at the same vertices. No normals (0): its faces
-/// are shaded flat; no texture coordinates (0): its textures are read at their corner.
+/// tangents xyzw floats (scene::Vertices::tangents), indices 32-bit. Parts that share a vertex set
+/// point at the same vertices. No normals (0): its faces are shaded flat; no texture coordinates (0):
+/// its textures are read at their corner; no tangents (0): a normal map bends about a tangent of its own.
 struct GpuPart {
   FV_ADDRESS(float) positions;
   FV_ADDRESS(float) normals;
   FV_ADDRESS(float) texCoords;
+  FV_ADDRESS(float4) tangents;
   FV_ADDRESS(uint32_t) indices;
   uint32_t material;
   uint32_t pad;
@@ -41,7 +43,7 @@ struct GpuTexture {
   float    rotation;  ///< radians, counter-clockwise
   int32_t  image;
   uint32_t decodeSrgb;  ///< 1: its colour is sRGB-encoded in a format that doesn't decode it (scene::Image::decodeSrgb)
-  float    pad;
+  uint32_t twoChannels;  ///< 1: its image has two channels (BC5, R8G8): a normal map's z is made from x and y
 };
 
 /// A material (scene::Material): its factors, each times its texture where it has one
@@ -49,10 +51,11 @@ struct GpuMaterial {
   float4     baseColor;
   float      metallic;
   float      roughness;
-  float      pad0;
-  float      pad1;
+  float      normalScale;  ///< the normal map's x and y's
+  float      pad;
   GpuTexture baseColorTexture;
   GpuTexture metallicRoughnessTexture;  ///< roughness in green, metallic in blue
+  GpuTexture normalTexture;             ///< tangent space (GpuPart::tangents)
 };
 
 /// What the path tracer (path_trace.slang) reads each frame, from a buffer the renderer updates

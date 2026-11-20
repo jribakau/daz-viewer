@@ -68,6 +68,25 @@ TEST(Model, APoseMovesWhatItsJointsHoldAndAVertexWithoutWeightStays) {
   expectNear(scene.vertices[1].positions[1], {1, 0, 0});  // the rigid set as the file has it: its placement puts it
 }
 
+TEST(Model, APoseTurnsTheNormalsAndTangentsItsJointsHold) {
+  Model model                         = skinnedAndRigid();
+  model.vertices[0].vertices.normals  = {{0, 0, 1}, {0, 0, 1}, {0, 0, 1}};
+  model.vertices[0].vertices.tangents = {{1, 0, 0, -1}, {1, 0, 0, -1}, {1, 0, 0, -1}};
+  ASSERT_TRUE(model.firstProblem().empty()) << model.firstProblem();
+  // the joint a quarter turn about +Y, where it stands: +Z turns to +X, and +X to -Z
+  fv::scene::NodePose pose = {model.nodes[0].local, glm::rotate(glm::mat4(1.0f), glm::radians(90.0f), glm::vec3(0, 1, 0))};
+  RenderScene scene;
+  flatten(model, pose, glm::mat4(1.0f), scene);
+  const fv::scene::Vertices& posed = scene.vertices[0];
+  expectNear(posed.normals[0], {1, 0, 0});
+  expectNear(glm::vec3(posed.tangents[0]), {0, 0, -1});
+  EXPECT_EQ(posed.tangents[0].w, -1.0f);                // its handedness kept
+  expectNear(glm::vec3(posed.tangents[2]), {1, 0, 0});  // no weight: as the file has it
+
+  model.vertices[0].vertices.tangents.pop_back();  // not one a position
+  EXPECT_NE(model.firstProblem().find("tangents"), std::string::npos) << model.firstProblem();
+}
+
 TEST(Model, ItIsPlacedInTheWorldAndAppendedAfterWhatIsThere) {
   const Model model = skinnedAndRigid();
   RenderScene scene;
@@ -110,6 +129,7 @@ TEST(Model, ItsImagesAreSharedOnceAndItsMaterialsReadThemWhereTheyLand) {
       fv::scene::Image{.format = 37, .width = 1, .height = 1, .levels = {std::vector<std::byte>(4)}});  // a VkFormat's number
   model.images                              = {image};
   model.materials[1].baseColorTexture.image = 0u;
+  model.materials[0].normalTexture.image    = 0u;
   model.vertices[1].vertices.texCoords      = {{0, 0}, {1, 0}, {0, 1}};
   ASSERT_TRUE(model.firstProblem().empty()) << model.firstProblem();
   RenderScene scene;
@@ -119,6 +139,7 @@ TEST(Model, ItsImagesAreSharedOnceAndItsMaterialsReadThemWhereTheyLand) {
   EXPECT_EQ(scene.images[0], image);   // shared, not copied
   EXPECT_EQ(scene.materials[1].baseColorTexture.image, 0u);
   EXPECT_EQ(scene.materials[3].baseColorTexture.image, 0u);
+  EXPECT_EQ(scene.materials[2].normalTexture.image, 0u);
   EXPECT_FALSE(scene.materials[2].baseColorTexture.image.has_value());
   EXPECT_EQ(scene.vertices[3].texCoords.size(), 3u);
   Model other  = model;
@@ -126,6 +147,7 @@ TEST(Model, ItsImagesAreSharedOnceAndItsMaterialsReadThemWhereTheyLand) {
   flatten(other, {}, glm::mat4(1.0f), scene);
   ASSERT_EQ(scene.images.size(), 2u);
   EXPECT_EQ(scene.materials[5].baseColorTexture.image, 1u);  // numbered on from the first's
+  EXPECT_EQ(scene.materials[4].normalTexture.image, 1u);
   EXPECT_TRUE(scene.firstProblem().empty()) << scene.firstProblem();
 
   model.materials[0].metallicRoughnessTexture.image = 5u;  // an image it hasn't

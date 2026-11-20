@@ -49,6 +49,16 @@ struct Material {
   float       roughness = 1.0f;
   TextureRef  baseColorTexture;
   TextureRef  metallicRoughnessTexture;  ///< roughness in green, metallic in blue
+  /// Its normals in its vertices' tangent space (Vertices::tangents): x in red, y in green, z in
+  /// blue, or made from x and y where the image has two channels
+  TextureRef normalTexture;
+  float      normalScale = 1.0f;  ///< what the map's x and y are scaled by (glTF's normalTexture.scale)
+
+  /// Every texture it reads, for a pass over them all
+  std::array<TextureRef*, 3>       textures() { return {&baseColorTexture, &metallicRoughnessTexture, &normalTexture}; }
+  std::array<const TextureRef*, 3> textures() const {
+    return {&baseColorTexture, &metallicRoughnessTexture, &normalTexture};
+  }
 };
 
 /// Vertices in their own space that parts index: a glTF mesh's vertex arrays, which its primitives
@@ -57,6 +67,10 @@ struct Vertices {
   std::vector<glm::vec3> positions;
   std::vector<glm::vec3> normals;    ///< one a position, or none: then each face is shaded flat (glTF's rule)
   std::vector<glm::vec2> texCoords;  ///< TEXCOORD_0, one a position, or none: then textures read their corner
+  /// glTF's TANGENT, one a position, or none (a normal map then bends the normal about a direction of
+  /// its own): xyz the way texture u grows, perpendicular to the normal; w the bitangent's sign, its
+  /// direction w * cross(normal, tangent)
+  std::vector<glm::vec4> tangents;
 };
 
 /// Triangles of one material: one glTF primitive. Its indices are into a vertex set other parts may

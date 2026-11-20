@@ -35,9 +35,9 @@ static_assert(kMotionBinding == kMomentsBinding);
 constexpr uint32_t kGuideBindings[] = {kDiffuseAlbedoBinding, kSpecularAlbedoBinding, kNormalRoughnessBinding,
                                        kMotionBinding, kDepthBinding};
 
-static_assert(sizeof(shaderio::GpuPart) == 40);
+static_assert(sizeof(shaderio::GpuPart) == 48);
 static_assert(sizeof(shaderio::GpuTexture) == 32);
-static_assert(sizeof(shaderio::GpuMaterial) == 96);
+static_assert(sizeof(shaderio::GpuMaterial) == 128);
 static_assert(offsetof(shaderio::GpuMaterial, baseColorTexture) == 32);
 static_assert(offsetof(shaderio::PathFrame, parts) == 240);
 static_assert(offsetof(shaderio::PathFrame, jitter) == 288);

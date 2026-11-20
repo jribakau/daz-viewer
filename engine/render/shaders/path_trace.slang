@@ -95,6 +95,10 @@ static const uint kAllInstances = 0xFF;
 // The least a ray's slant to a surface counts for in its cone's footprint there (|cos| of its angle to
 // the normal): a grazing ray's footprint would be endless, and its texture blurred to one texel
 static const float kMinFootprintCos = 1e-3;
+// The least share of a tangent's squared length that must stand across the normal for it to be one
+// (the old renderer's): a tangent along the normal, as exporters write for a triangle of one texel,
+// leaves nothing to normalize, and the normal map bends about a tangent of the shader's own instead
+static const float kMinTangentAcross = 1e-6;
 // The least area a triangle's corners span, in world and in texture space: a degenerate triangle
 // would divide by zero
 static const float kMinTriangleArea = 1e-20;
@@ -251,12 +255,40 @@ bool traceNearest(PathFrame frame, RayDesc ray, float coneWidth, inout uint seed
     const float3x3 inverseLinear = float3x3(toObject[0].xyz, toObject[1].xyz, toObject[2].xyz);
     hit.N                        = normalize(mul(normal, inverseLinear));
   }
+  // the frame a normal map bends the normal in, as the old renderer's getHitState makes it: the
+  // vertices' tangent turned as the surface is and made perpendicular to the normal, the bitangent
+  // the cross product on its handedness's side (a mirroring placement turns that product over, which
+  // its determinant's sign undoes); a tangent of its own where there is none
+  const GpuMaterial material = frame.materials[part.material];
+  const bool        mapped   = material.normalTexture.image != kNoTexture;
+  float3            T = float3(0.0), B = float3(0.0);
+  if(mapped)
+  {
+    float3 tangent = makeFastTangent(hit.N).xyz;
+    float  hand    = 1.0;
+    if(part.tangents != nullptr)
+    {
+      const float3x3 linear = float3x3(toWorld[0].xyz, toWorld[1].xyz, toWorld[2].xyz);
+      const float4   t0     = part.tangents[triangle.x];
+      tangent = mul(linear, (t0 * bary.x + part.tangents[triangle.y] * bary.y + part.tangents[triangle.z] * bary.z).xyz);
+      hand    = (t0.w < 0.0 ? -1.0 : 1.0) * (determinant(linear) < 0.0 ? -1.0 : 1.0);
+    }
+    const float3 across  = tangent - hit.N * dot(hit.N, tangent);
+    const float  across2 = dot(across, across);
+    T = across2 > kMinTangentAcross * dot(tangent, tangent) ? across * rsqrt(across2) : makeFastTangent(hit.N).xyz;
+    B = cross(hit.N, T) * hand;
+  }
   // the side facing the ray is the one lit: the face's normal turned toward it, and the shading normal
-  // to the face's side (each by its own facing: a mirrored part's winding disagrees with its normals)
+  // to the face's side (each by its own facing: a mirrored part's winding disagrees with its normals),
+  // its frame with it
   if(dot(hit.Ng, ray.Direction) > 0.0)
     hit.Ng = -hit.Ng;
   if(dot(hit.N, hit.Ng) < 0.0)
+  {
     hit.N = -hit.N;
+    T     = -T;
+    B     = -B;
+  }
 
   // the cone's footprint here: its width, stretched along the surface by the ray's slant, in scene
   // units; and in texture units by the triangle's texture area over its world area. Only the width
@@ -279,12 +311,20 @@ bool traceNearest(PathFrame frame, RayDesc ray, float coneWidth, inout uint seed
   }
   const float width = footprint * texelsPerUnit;
 
-  const GpuMaterial material = frame.materials[part.material];
-  const float4      base     = readTexture(material.baseColorTexture, uv, width);
-  const float4      mr       = readTexture(material.metallicRoughnessTexture, uv, width);
-  hit.baseColor              = material.baseColor.rgb * base.rgb;
-  hit.metallic               = material.metallic * mr.b;
-  hit.roughness              = material.roughness * mr.g;
+  const float4 base = readTexture(material.baseColorTexture, uv, width);
+  const float4 mr   = readTexture(material.metallicRoughnessTexture, uv, width);
+  hit.baseColor     = material.baseColor.rgb * base.rgb;
+  hit.metallic      = material.metallic * mr.b;
+  hit.roughness     = material.roughness * mr.g;
+  if(mapped)
+  {
+    // x and y from -1 to 1, z made from them where the image has none; x and y scaled after
+    float3 bend = readTexture(material.normalTexture, uv, width).xyz * 2.0 - 1.0;
+    if(material.normalTexture.twoChannels != 0)
+      bend.z = sqrt(saturate(1.0 - bend.x * bend.x - bend.y * bend.y));
+    bend.xy *= material.normalScale;
+    hit.N = normalize(T * bend.x + B * bend.y + hit.N * bend.z);
+  }
   return true;
 }
 

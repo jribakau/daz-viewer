@@ -41,12 +41,14 @@ std::string RenderScene::firstProblem() const {
     if(!set.texCoords.empty() && set.texCoords.size() != set.positions.size())
       return std::format("vertex set {} has {} texture coordinates for {} positions", i, set.texCoords.size(),
                          set.positions.size());
+    if(!set.tangents.empty() && set.tangents.size() != set.positions.size())
+      return std::format("vertex set {} has {} tangents for {} positions", i, set.tangents.size(), set.positions.size());
   }
   for(size_t i = 0; i < images.size(); ++i)
     if(!images[i] || images[i]->levels.empty() || images[i]->width == 0 || images[i]->height == 0)
       return std::format("image {} is empty", i);
   for(size_t i = 0; i < materials.size(); ++i)
-    for(const TextureRef* texture : {&materials[i].baseColorTexture, &materials[i].metallicRoughnessTexture})
+    for(const TextureRef* texture : materials[i].textures())
       if(texture->image && *texture->image >= images.size())
         return std::format("material {} reads image {}, of {}", i, *texture->image, images.size());
   for(size_t i = 0; i < parts.size(); ++i) {

@@ -3,6 +3,7 @@
 #include "engine/core/mapped_file.hpp"
 #include "engine/core/parallel.hpp"
 #include "engine/io/image_decode.hpp"
+#include "engine/scene/tangents.hpp"
 
 #include <fastgltf/core.hpp>
 #include <fastgltf/glm_element_traits.hpp>
@@ -14,6 +15,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <format>
@@ -244,7 +246,9 @@ public:
                                    .metallic         = pbr.metallicFactor,
                                    .roughness        = pbr.roughnessFactor,
                                    .baseColorTexture = textureOf(pbr.baseColorTexture, true, name),
-                                   .metallicRoughnessTexture = textureOf(pbr.metallicRoughnessTexture, false, name)});
+                                   .metallicRoughnessTexture = textureOf(pbr.metallicRoughnessTexture, false, name),
+                                   .normalTexture            = textureOf(material.normalTexture, false, name),
+                                   .normalScale = material.normalTexture ? material.normalTexture->scale : 1.0f});
     }
     if(std::string error = readNodes(); !error.empty())
       return error;
@@ -259,12 +263,20 @@ public:
     m_model.images.resize(m_imageSources.size());
     // every vertex set, every part's triangles and every image: none of them touches another's. An
     // image that can't be decoded is a note, not an error; each job may leave a note of its own too.
+    // A set a normal map reads gets its tangents from whichever of its reads ends last, while the
+    // images decode on.
     const size_t             geometry = m_vertexSets.size() + m_sources.size();
     std::vector<std::string> errors(geometry + m_imageSources.size()), notes(errors.size());
+    TangentWaits             waits = tangentWaits();
     core::parallelFor(errors.size(), core::backgroundThreads(), [&](size_t job) {
       errors[job] = job < m_vertexSets.size() ? readVertices(job, notes[job]) :
                     job < geometry            ? readPart(job - m_vertexSets.size()) :
                                                 readImage(job - geometry, notes[job]);
+      if(job < geometry) {
+        const size_t set = job < m_vertexSets.size() ? job : m_sources[job - m_vertexSets.size()].vertices;
+        if(!waits.mappedParts[set].empty() && waits.reads[set].fetch_sub(1) == 1)
+          makeTangents(set, waits.mappedParts[set]);
+      }
     });
     for(size_t job = 0; job < geometry; ++job)
       if(!errors[job].empty())
@@ -283,7 +295,8 @@ private:
     std::optional<size_t>                  skin;  // the asset's
     std::optional<size_t>                  positions;
     std::optional<size_t>                  normals;
-    std::optional<size_t>                  texCoords;   // TEXCOORD_0
+    std::optional<size_t>                  texCoords;  // TEXCOORD_0
+    std::optional<size_t>                  tangents;
     std::vector<std::pair<size_t, size_t>> influences;  // each JOINTS_n and WEIGHTS_n, skinned only
 
     auto operator<=>(const Attributes&) const = default;
@@ -414,6 +427,7 @@ private:
                           .positions  = accessorOf("POSITION"),
                           .normals    = accessorOf("NORMAL"),
                           .texCoords  = accessorOf("TEXCOORD_0"),
+                          .tangents   = accessorOf("TANGENT"),
                           .influences = {}};
     for(size_t n = 0; skin; ++n) {
       const auto joints  = accessorOf(attributeOfSet("JOINTS", n));
@@ -468,6 +482,7 @@ private:
       add(set.attributes.positions);
       add(set.attributes.normals);
       add(set.attributes.texCoords);
+      add(set.attributes.tangents);
       for(const auto& [joints, weights] : set.attributes.influences) {
         add(joints);
         add(weights);
@@ -529,6 +544,14 @@ private:
         vertices.texCoords = std::move(*texCoords);
       else
         note = fail("its TEXCOORD_0 accessor isn't VEC2 for every vertex, so it's left out: its textures read at one point");
+    }
+    if(set.attributes.tangents) {
+      // without them, made as if the file had none (makeTangents)
+      auto tangents = read<glm::vec4>(*set.attributes.tangents, fastgltf::AccessorType::Vec4);
+      if(tangents && tangents->size() == vertices.positions.size())
+        vertices.tangents = std::move(*tangents);
+      else
+        note = fail("its TANGENT accessor isn't VEC4 for every vertex, so its tangents are made instead");
     }
     if(!set.attributes.skin)
       return {};
@@ -667,6 +690,36 @@ private:
     return std::format("image {} (\"{}\")", image, std::string_view(m_asset.images[image].name));
   }
 
+  // Each vertex set's parts a normal map is on, and the reads its tangents wait for: its own and
+  // theirs (none for a set no map reads)
+  struct TangentWaits {
+    std::vector<std::vector<uint32_t>> mappedParts;
+    std::vector<std::atomic<size_t>>   reads;
+  };
+  TangentWaits tangentWaits() const {
+    TangentWaits waits{.mappedParts = std::vector<std::vector<uint32_t>>(m_vertexSets.size()),
+                       .reads       = std::vector<std::atomic<size_t>>(m_vertexSets.size())};
+    for(size_t p = 0; p < m_sources.size(); ++p)
+      if(m_model.materials[m_sources[p].material].normalTexture.image)
+        waits.mappedParts[m_sources[p].vertices].push_back(uint32_t(p));
+    for(size_t set = 0; set < m_vertexSets.size(); ++set)
+      waits.reads[set] = waits.mappedParts[set].size() + 1;
+    return waits;
+  }
+
+  // Tangents for vertex set `set`, which the file gave none, over the triangles of `mappedParts`
+  // (scene::tangentsOf). Called once its vertices and those parts are read, so it touches nothing
+  // the other jobs do; after a failed read it makes whatever the reads left, which the import drops.
+  void makeTangents(size_t set, std::span<const uint32_t> mappedParts) {
+    Vertices& vertices = m_model.vertices[set].vertices;
+    if(!vertices.tangents.empty())
+      return;
+    std::vector<std::span<const uint32_t>> lists;
+    for(const uint32_t p : mappedParts)
+      lists.push_back(m_model.parts[p].indices);
+    vertices.tangents = scene::tangentsOf(vertices, lists);
+  }
+
   // Takes the images that couldn't be decoded (`errors` says why, one an image) out of the model, and
   // the textures that read them out of its materials, noting each
   void dropUndecodedImages(std::span<std::string> errors) {
@@ -682,7 +735,7 @@ private:
     }
     m_model.images = std::move(images);
     for(Material& material : m_model.materials)
-      for(scene::TextureRef* texture : {&material.baseColorTexture, &material.metallicRoughnessTexture})
+      for(scene::TextureRef* texture : material.textures())
         if(texture->image)
           texture->image = kept[*texture->image];
   }

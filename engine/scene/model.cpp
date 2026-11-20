@@ -60,6 +60,14 @@ void poseVertices(const ModelVertices& set, const JointMatrices& joints, Vertice
       if(length > 0.0f)
         out.normals[v] = turned / length;
     }
+    // a tangent runs along the surface: it turns as the positions do (the shader makes it
+    // perpendicular to the normal again)
+    if(!out.tangents.empty()) {
+      const glm::vec3 turned = glm::mat3(position) * glm::vec3(out.tangents[v]);
+      const float     length = glm::length(turned);
+      if(length > 0.0f)
+        out.tangents[v] = glm::vec4(turned / length, out.tangents[v].w);
+    }
   }
 }
 
@@ -84,6 +92,8 @@ std::string Model::firstProblem() const {
       return std::format("vertex set {} has {} normals for {} positions", i, set.vertices.normals.size(), count);
     if(!set.vertices.texCoords.empty() && set.vertices.texCoords.size() != count)
       return std::format("vertex set {} has {} texture coordinates for {} positions", i, set.vertices.texCoords.size(), count);
+    if(!set.vertices.tangents.empty() && set.vertices.tangents.size() != count)
+      return std::format("vertex set {} has {} tangents for {} positions", i, set.vertices.tangents.size(), count);
     if(set.skin && *set.skin >= skins.size())
       return std::format("vertex set {} is posed by skin {}, which doesn't exist", i, *set.skin);
     for(const Influences& influences : set.influences) {
@@ -98,7 +108,7 @@ std::string Model::firstProblem() const {
     }
   }
   for(size_t m = 0; m < materials.size(); ++m)
-    for(const TextureRef* texture : {&materials[m].baseColorTexture, &materials[m].metallicRoughnessTexture})
+    for(const TextureRef* texture : materials[m].textures())
       if(texture->image && *texture->image >= images.size())
         return std::format("material {} reads image {}, which doesn't exist", m, *texture->image);
   for(size_t p = 0; p < parts.size(); ++p) {
@@ -153,7 +163,7 @@ void flatten(const Model& model, const NodePose& pose, const glm::mat4& toWorld,
       into.images.push_back(model.images[i]);
   }
   for(Material material : model.materials) {
-    for(TextureRef* texture : {&material.baseColorTexture, &material.metallicRoughnessTexture})
+    for(TextureRef* texture : material.textures())
       if(texture->image)
         texture->image = imageAt[*texture->image];
     into.materials.push_back(std::move(material));

@@ -85,12 +85,12 @@ private:
 
   nvvk::ResourceAllocator* m_alloc  = nullptr;
   VkDevice                 m_device = VK_NULL_HANDLE;
-  nvvk::Buffer             m_positions, m_normals, m_texCoords, m_indices, m_parts, m_materials, m_instances;
-  std::vector<nvvk::Image> m_images;
-  VkSampler                m_sampler       = VK_NULL_HANDLE;
-  VkDescriptorSetLayout    m_textureLayout = VK_NULL_HANDLE;
-  VkDescriptorPool         m_texturePool   = VK_NULL_HANDLE;
-  VkDescriptorSet          m_textureSet    = VK_NULL_HANDLE;
+  nvvk::Buffer m_positions, m_normals, m_texCoords, m_tangents, m_indices, m_parts, m_materials, m_instances;
+  std::vector<nvvk::Image>                 m_images;
+  VkSampler                                m_sampler       = VK_NULL_HANDLE;
+  VkDescriptorSetLayout                    m_textureLayout = VK_NULL_HANDLE;
+  VkDescriptorPool                         m_texturePool   = VK_NULL_HANDLE;
+  VkDescriptorSet                          m_textureSet    = VK_NULL_HANDLE;
   std::vector<nvvk::AccelerationStructure> m_blases;
   nvvk::AccelerationStructure              m_tlas;
   nvvk::Buffer                             m_scratch;  // the builds', until built()

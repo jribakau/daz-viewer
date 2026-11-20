@@ -51,13 +51,14 @@ VkComponentSwizzle swizzleOf(uint8_t channel) {
 // A material's texture as the shader reads it; `slots` says where each of the scene's images is in
 // the set, kNoTexture for one left out
 shaderio::GpuTexture gpuTexture(const scene::TextureRef& texture, const scene::RenderScene& scene, std::span<const int32_t> slots) {
-  const int32_t slot = texture.image ? slots[*texture.image] : shaderio::kNoTexture;
-  return {.offset     = texture.offset,
-          .scale      = texture.scale,
-          .rotation   = texture.rotation,
-          .image      = slot,
-          .decodeSrgb = slot != shaderio::kNoTexture && scene.images[*texture.image]->decodeSrgb ? 1u : 0u,
-          .pad        = 0.0f};
+  const int32_t       slot  = texture.image ? slots[*texture.image] : shaderio::kNoTexture;
+  const scene::Image* image = slot != shaderio::kNoTexture ? scene.images[*texture.image].get() : nullptr;
+  return {.offset      = texture.offset,
+          .scale       = texture.scale,
+          .rotation    = texture.rotation,
+          .image       = slot,
+          .decodeSrgb  = image && image->decodeSrgb ? 1u : 0u,
+          .twoChannels = image && vkuFormatComponentCount(VkFormat(image->format)) == 2 ? 1u : 0u};
 }
 
 void memoryBarrier(VkCommandBuffer cmd, VkPipelineStageFlags2 srcStage, VkAccessFlags2 srcAccess, VkPipelineStageFlags2 dstStage, VkAccessFlags2 dstAccess) {
@@ -109,7 +110,8 @@ void GpuScene::destroy() {
     m_alloc->destroyAcceleration(blas);
   m_blases.clear();
   m_alloc->destroyAcceleration(m_tlas);
-  for(nvvk::Buffer* buffer : {&m_positions, &m_normals, &m_texCoords, &m_indices, &m_parts, &m_materials, &m_instances, &m_scratch})
+  for(nvvk::Buffer* buffer :
+      {&m_positions, &m_normals, &m_texCoords, &m_tangents, &m_indices, &m_parts, &m_materials, &m_instances, &m_scratch})
     m_alloc->destroyBuffer(*buffer);
   for(nvvk::Image& image : m_images)
     m_alloc->destroyImage(image);
@@ -160,17 +162,19 @@ std::string GpuScene::create(const Device& device, nvvk::ResourceAllocator& allo
   }
 
   // Where every vertex set and every part's triangles go, packed one after the other. A set without
-  // normals or texture coordinates takes no room among them.
+  // normals, texture coordinates or tangents takes no room among them.
   std::vector<size_t> vertexOffset(scene.vertices.size()), normalOffset(scene.vertices.size()),
-      texCoordOffset(scene.vertices.size()), indexOffset(scene.parts.size());
-  size_t vertices = 0, normals = 0, texCoords = 0, indices = 0;
+      texCoordOffset(scene.vertices.size()), tangentOffset(scene.vertices.size()), indexOffset(scene.parts.size());
+  size_t vertices = 0, normals = 0, texCoords = 0, tangents = 0, indices = 0;
   for(size_t v = 0; v < scene.vertices.size(); ++v) {
     vertexOffset[v]   = vertices;
     normalOffset[v]   = normals;
     texCoordOffset[v] = texCoords;
+    tangentOffset[v]  = tangents;
     vertices += scene.vertices[v].positions.size();
     normals += scene.vertices[v].normals.size();
     texCoords += scene.vertices[v].texCoords.size();
+    tangents += scene.vertices[v].tangents.size();
   }
   for(size_t p = 0; p < scene.parts.size(); ++p) {
     indexOffset[p] = indices;
@@ -185,6 +189,8 @@ std::string GpuScene::create(const Device& device, nvvk::ResourceAllocator& allo
     r = alloc.createBuffer(m_normals, normals * sizeof(glm::vec3), kTableUsage);
   if(r == VK_SUCCESS && texCoords > 0)
     r = alloc.createBuffer(m_texCoords, texCoords * sizeof(glm::vec2), kTableUsage);
+  if(r == VK_SUCCESS && tangents > 0)
+    r = alloc.createBuffer(m_tangents, tangents * sizeof(glm::vec4), kTableUsage);
   if(r == VK_SUCCESS)
     r = alloc.createBuffer(m_indices, indices * sizeof(uint32_t), kGeometryUsage);
   if(r != VK_SUCCESS)
@@ -200,6 +206,10 @@ std::string GpuScene::create(const Device& device, nvvk::ResourceAllocator& allo
     return scene.vertices[set].texCoords.empty() ?
                VkDeviceAddress(0) :
                m_texCoords.address + VkDeviceAddress(texCoordOffset[set] * sizeof(glm::vec2));
+  };
+  auto tangentsOf = [&](uint32_t set) {  // 0 for a set without
+    return scene.vertices[set].tangents.empty() ? VkDeviceAddress(0) :
+                                                  m_tangents.address + VkDeviceAddress(tangentOffset[set] * sizeof(glm::vec4));
   };
   auto indicesOf = [&](size_t part) { return m_indices.address + VkDeviceAddress(indexOffset[part] * sizeof(uint32_t)); };
 
@@ -269,6 +279,7 @@ std::string GpuScene::create(const Device& device, nvvk::ResourceAllocator& allo
     parts.push_back({.positions = positionsOf(scene.parts[p].vertices),
                      .normals   = normalsOf(scene.parts[p].vertices),
                      .texCoords = texCoordsOf(scene.parts[p].vertices),
+                     .tangents  = tangentsOf(scene.parts[p].vertices),
                      .indices   = indicesOf(p),
                      .material  = scene.parts[p].material,
                      .pad       = 0});
@@ -277,10 +288,11 @@ std::string GpuScene::create(const Device& device, nvvk::ResourceAllocator& allo
     materials.push_back({.baseColor                = m.baseColor,
                          .metallic                 = m.metallic,
                          .roughness                = m.roughness,
-                         .pad0                     = 0,
-                         .pad1                     = 0,
+                         .normalScale              = m.normalScale,
+                         .pad                      = 0,
                          .baseColorTexture         = gpuTexture(m.baseColorTexture, scene, slots),
-                         .metallicRoughnessTexture = gpuTexture(m.metallicRoughnessTexture, scene, slots)});
+                         .metallicRoughnessTexture = gpuTexture(m.metallicRoughnessTexture, scene, slots),
+                         .normalTexture            = gpuTexture(m.normalTexture, scene, slots)});
   r = alloc.createBuffer(m_parts, parts.size() * sizeof(shaderio::GpuPart), kTableUsage);
   if(r == VK_SUCCESS)
     r = alloc.createBuffer(m_materials, materials.size() * sizeof(shaderio::GpuMaterial), kTableUsage);
@@ -369,7 +381,7 @@ std::string GpuScene::create(const Device& device, nvvk::ResourceAllocator& allo
   // What the caller copies in: each vertex set and part's triangles where they were placed above, the
   // tables, and each image's levels
   uploads.clear();
-  uploads.reserve(scene.vertices.size() * 3 + scene.parts.size() + 3);
+  uploads.reserve(scene.vertices.size() * 4 + scene.parts.size() + 3);
   for(size_t v = 0; v < scene.vertices.size(); ++v) {
     const scene::Vertices& set = scene.vertices[v];
     uploads.push_back({m_positions.buffer, VkDeviceSize(vertexOffset[v] * sizeof(glm::vec3)), bytesOf(set.positions)});
@@ -377,6 +389,8 @@ std::string GpuScene::create(const Device& device, nvvk::ResourceAllocator& allo
       uploads.push_back({m_normals.buffer, VkDeviceSize(normalOffset[v] * sizeof(glm::vec3)), bytesOf(set.normals)});
     if(!set.texCoords.empty())
       uploads.push_back({m_texCoords.buffer, VkDeviceSize(texCoordOffset[v] * sizeof(glm::vec2)), bytesOf(set.texCoords)});
+    if(!set.tangents.empty())
+      uploads.push_back({m_tangents.buffer, VkDeviceSize(tangentOffset[v] * sizeof(glm::vec4)), bytesOf(set.tangents)});
   }
   for(size_t p = 0; p < scene.parts.size(); ++p)
     uploads.push_back({m_indices.buffer, VkDeviceSize(indexOffset[p] * sizeof(uint32_t)), bytesOf(scene.parts[p].indices)});
