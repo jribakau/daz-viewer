@@ -1,6 +1,6 @@
 // What the first-hit pass (first_hit.slang) and the C++ that feeds it share: one definition, read by
 // both, so their layouts can't drift. Every field is 4 or 8 bytes wide or a float4, laid out so the
-// C++ and the shader's buffer layouts agree; first_hit.cpp checks the C++ sizes.
+// C++ and the shader's buffer layouts agree; renderer.cpp checks the C++ sizes.
 #ifndef FV_FIRST_HIT_IO_H
 #define FV_FIRST_HIT_IO_H
 
@@ -35,20 +35,35 @@ struct GpuMaterial {
   float  pad1;
 };
 
-/// The pass's push constants. The ray of the pixel at x, y (-1 to 1, y down the image) leaves `eye`
-/// along forward + x * right + y * up (scene::RayFrame).
-struct FirstHitPush {
+/// What the pass reads each frame, from a buffer the renderer updates before it (FirstHitPush::frame).
+/// The ray of the pixel at x, y (-1 to 1, y down the image) leaves `eye` along forward + x * right +
+/// y * up (scene::RayFrame).
+struct FirstHitFrame {
   float4 eye;
   float4 forward;
   float4 right;
   float4 up;
-  float4 toLight;    ///< unit vector toward the fixed light
-  float4 frameRect;  ///< the frame guide's x, y, width, height as fractions of the image; (0, 0, 1, 1) for none
+  float4 frameRect;        ///< the frame guide's x, y, width, height as fractions of the image; (0, 0, 1, 1) for none
+  float4 toSun;            ///< xyz: unit, toward the sun (the fixed test light while the sun is off)
+  float4 envRotation;      ///< the quaternion (x, y, z, w) the environment is turned by about +Y
+  float4 envColor;         ///< rgb: the environment's colour all round when it has no image; w: 1 when it has
+  float4 backgroundColor;  ///< rgb: what is seen where nothing is hit, when that is a colour; w: 1 then
+  float4 ground;       ///< x: the plane's height; y, z: its fade disk's centre (x, z); w: the disk's radius, 0: no fade
+  float4 groundColor;  ///< rgb: its base colour; w: 1 when there is a ground
   FV_ADDRESS(GpuPart) parts;
   FV_ADDRESS(GpuMaterial) materials;
-  uint2 size;      ///< the output image's
-  float exposure;  ///< the light's multiplier before the tone map
-  float pad;
+  uint2 size;          ///< the output image's
+  float exposure;      ///< the light's multiplier before the tone map
+  float envIntensity;  ///< the environment's light's multiplier
+  float envBlur;       ///< the background's blur, 0 to 1 of the image's mip levels (scene::environmentBlur); 0 sharp
+  float pad0;
+  float pad1;
+  float pad2;
+};
+
+/// The pass's push constants: where this frame's FirstHitFrame is
+struct FirstHitPush {
+  FV_ADDRESS(FirstHitFrame) frame;
 };
 
 #ifdef __cplusplus

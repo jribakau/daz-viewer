@@ -17,10 +17,11 @@ fv_test(core
 fv_module(scene
   SOURCES
     scene/camera.cpp scene/camera.hpp
+    scene/lighting.cpp scene/lighting.hpp
     scene/look.hpp
     scene/scene.cpp scene/scene.hpp
   DEPS glm)
-fv_test(scene SOURCES scene/tests/camera_test.cpp DEPS fv_scene)
+fv_test(scene SOURCES scene/tests/camera_test.cpp scene/tests/lighting_test.cpp DEPS fv_scene)
 
 # File formats in and out of the scene, each format's library private to it (fastgltf for glTF,
 # nvpro_core2's nlohmann_json for scene files)
@@ -39,7 +40,7 @@ list(TRANSFORM FV_SHADERS PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/" OUTPUT_VARIABLE
 compile_slang("${_shader_paths}" "${CMAKE_CURRENT_BINARY_DIR}/shaders"
   HEADERS_VAR FV_SPIRV_HEADERS
   CAPABILITIES spvRayQueryKHR  # rays traced from compute
-  EXTRA_FLAGS "-I${CMAKE_CURRENT_SOURCE_DIR}/render/shaders")
+  EXTRA_FLAGS "-I${CMAKE_CURRENT_SOURCE_DIR}/render/shaders" "-I${nvpro_core2_SOURCE_DIR}")  # nvpro's nvshaders/
 source_group("Shaders" FILES ${FV_SHADERS} ${FV_SHADER_HEADERS_IN})
 source_group("Shaders/SPIR-V" FILES ${FV_SPIRV_HEADERS})
 
@@ -48,6 +49,7 @@ fv_module(render
   SOURCES
     render/blas_layout.cpp render/blas_layout.hpp
     render/device.cpp render/device.hpp
+    render/environment.cpp render/environment.hpp
     render/gpu_scene.cpp render/gpu_scene.hpp
     render/renderer.cpp render/renderer.hpp
     render/scene_builder.cpp render/scene_builder.hpp

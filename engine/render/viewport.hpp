@@ -73,8 +73,9 @@ public:
   /// Imports a .gltf or .glb and builds it on the GPU, on the loader, then draws it in place of the
   /// scene drawn.
   void load(const std::filesystem::path& path);
-  /// Reads a .fvscene on the loader and takes its view and look (io::readSceneFile); a scene loaded
-  /// after it keeps the view. What it asks for that isn't drawn yet goes to the log.
+  /// Reads a .fvscene on the loader and takes its view, and what it gives of the look and the
+  /// lighting (io::readSceneFile): the rest stays as it was. A scene loaded after it keeps the view.
+  /// What it asks for that isn't drawn yet goes to the log.
   void openSceneFile(const std::filesystem::path& path);
   /// Camera moves, in the view's pixels (see scene::OrbitCamera)
   void orbit(float dx, float dy);

@@ -14,8 +14,8 @@ namespace fv::app {
 
 class ViewportWidget;
 
-/// Figure Viewer's window: the viewport in the middle, the panels docked around it, the menus, and a
-/// status bar with what the viewport is drawing.
+/// Figure Viewer's window: the viewport, the menus, and a status bar with what the viewport is
+/// drawing.
 class MainWindow final : public QMainWindow {
   Q_OBJECT
 
@@ -27,7 +27,7 @@ public:
   /// @return what went wrong, for the user; empty on success
   QString startViewport();
   /// Opens a .gltf or .glb (imported on the viewport's loader, then drawn in place of the scene), or
-  /// takes a .fvscene's view and look (Viewport::openSceneFile).
+  /// takes a .fvscene's view, look and lighting (Viewport::openSceneFile).
   void open(const QString& path);
   /// Shows the window for an unattended run (--smoke): behind the other windows, never taking the
   /// focus. From then on nothing waits on a dialog: a failed open is logged as an error instead.
@@ -37,7 +37,6 @@ protected:
   void closeEvent(QCloseEvent* event) override;
 
 private:
-  void buildDocks();
   void buildMenus();
   void buildFrameMenu(QMenu* menu);
   void openDialog();

@@ -8,7 +8,6 @@
 #include <QActionGroup>
 #include <QApplication>
 #include <QCloseEvent>
-#include <QDockWidget>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QMessageBox>
@@ -55,13 +54,6 @@ float savedFrameAspect() {
   return QSettings().value(kFrameAspectKey, kNoFrame).toFloat();
 }
 
-QLabel* placeholder(const QString& text) {
-  auto* label = new QLabel(text);
-  label->setAlignment(Qt::AlignCenter);
-  label->setEnabled(false);
-  label->setMinimumWidth(220);
-  return label;
-}
 }  // namespace
 
 MainWindow::MainWindow(render::Device& device)
@@ -69,7 +61,6 @@ MainWindow::MainWindow(render::Device& device)
   setWindowTitle(QApplication::applicationName());
   m_viewport = new ViewportWidget(device, this);
   setCentralWidget(m_viewport);
-  buildDocks();
   buildMenus();
 
   m_status = new QLabel(this);
@@ -80,7 +71,6 @@ MainWindow::MainWindow(render::Device& device)
   QSettings settings;
   if(!restoreGeometry(settings.value("window/geometry").toByteArray()))
     resize(kDefaultSize);
-  restoreState(settings.value("window/state").toByteArray());
 }
 
 MainWindow::~MainWindow() {
@@ -97,22 +87,9 @@ QString MainWindow::startViewport() {
 void MainWindow::closeEvent(QCloseEvent* event) {
   QSettings settings;
   settings.setValue("window/geometry", saveGeometry());
-  settings.setValue("window/state", saveState());
   m_statusTimer.stop();
   m_viewport->stop();  // before the native window goes
   event->accept();
-}
-
-void MainWindow::buildDocks() {
-  auto* outliner = new QDockWidget(tr("Outliner"), this);
-  outliner->setObjectName("outliner");
-  outliner->setWidget(placeholder(tr("No scene")));
-  addDockWidget(Qt::LeftDockWidgetArea, outliner);
-
-  auto* properties = new QDockWidget(tr("Properties"), this);
-  properties->setObjectName("properties");
-  properties->setWidget(placeholder(tr("Nothing selected")));
-  addDockWidget(Qt::RightDockWidgetArea, properties);
 }
 
 void MainWindow::buildMenus() {
@@ -122,9 +99,6 @@ void MainWindow::buildMenus() {
   file->addAction(tr("&Quit"), QKeySequence::Quit, this, &QWidget::close);
 
   QMenu* view = menuBar()->addMenu(tr("&View"));
-  for(QDockWidget* dock : findChildren<QDockWidget*>())
-    view->addAction(dock->toggleViewAction());
-  view->addSeparator();
   view->addAction(tr("&Frame the scene"), QKeySequence(Qt::Key_F), this, [this] { m_viewport->viewport().frameScene(); });
   buildFrameMenu(view->addMenu(tr("F&rame guide")));
   view->addSeparator();

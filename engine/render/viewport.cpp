@@ -204,10 +204,16 @@ void Viewport::openSceneFile(const std::filesystem::path& path) {
     const std::string name = path.filename().string();
     for(const std::string& note : file.notes)
       LOGI("Viewport: %s: %s\n", name.c_str(), note.c_str());
-    post([this, view = file.view, look = file.look] {
+    // what it doesn't give of the look and the lighting stays as it was
+    post([this, view = file.view, look = std::move(file.look), lighting = std::move(file.lighting)] {
       if(view)
         m_renderer.setView(*view);
-      m_renderer.setLook(look);
+      scene::Look newLook = m_renderer.look();
+      look.applyTo(newLook);
+      m_renderer.setLook(newLook);
+      scene::Lighting newLighting = m_renderer.lighting();
+      lighting.applyTo(newLighting);
+      m_renderer.setLighting(newLighting);
     });
   });
 }

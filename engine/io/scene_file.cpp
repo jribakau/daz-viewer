@@ -4,6 +4,7 @@
 
 #include <json.hpp>  // nlohmann's, from nvpro_core2's third_party
 
+#include <charconv>
 #include <cmath>
 #include <format>
 #include <limits>
@@ -13,6 +14,10 @@ namespace fv::io {
 namespace {
 
 using Json = nlohmann::json;
+using scene::Environment;
+using scene::Ground;
+using scene::Lighting;
+using scene::Sun;
 
 // The newest scene file version this reader knows (sceneFile.ts's SCENE_VERSION); a newer one is
 // read as far as it goes, with a note
@@ -20,6 +25,16 @@ constexpr int kSceneVersion = 3;
 // A free view's up this close to +Y (the distance between unit vectors) is upright: a saved float's
 // noise isn't a lean, and a lean this small wouldn't show
 constexpr float kUprightTolerance = 1e-4f;
+// "#rrggbb": the hash, then two hex digits a channel
+constexpr size_t kHexColorLength = 7;
+constexpr int    kHexBase        = 16;
+// No bound on a number, and an elevation's bound in degrees
+constexpr float kAnyNumber  = std::numeric_limits<float>::max();
+constexpr float kRightAngle = 90.0f;
+// The light mix's groups (lightMix.ts's MIX_GROUPS): the app reads no others, and a tint of white
+// leaves a group's colour as it is
+constexpr std::string_view kMixGroups[] = {"sky", "sun", "glow", "lamps", "lamps2", "lamps3"};
+constexpr uint32_t         kWhite       = 0xffffff;
 
 const Json* member(const Json& object, std::string_view key) {
   if(!object.is_object())
@@ -59,12 +74,44 @@ bool isTrue(const Json* value) {
   return value && value->is_boolean() && value->get<bool>();
 }
 
+// "#rrggbb" in either case, as 0xrrggbb; none for anything else (lightMix.ts's completeMix)
+std::optional<uint32_t> hexColorOf(const Json* value) {
+  const std::string hex = stringOf(value);
+  if(hex.size() != kHexColorLength || hex[0] != '#')
+    return std::nullopt;
+  uint32_t rgb            = 0;
+  const auto [end, error] = std::from_chars(hex.data() + 1, hex.data() + hex.size(), rgb, kHexBase);
+  if(error != std::errc() || end != hex.data() + hex.size())
+    return std::nullopt;
+  return rgb;
+}
+
+// Changes the `part` of the lighting's `field` to `value`
+template <class Part, class T>
+void change(Changes<Lighting>& changes, Part Lighting::* part, T Part::* field, T value) {
+  changes.add([part, field, value](Lighting& lighting) { (lighting.*part).*field = value; });
+}
+
+// A number the file gives in [min, max] changes the field; anything else leaves it
+template <class Part>
+void readNumber(Changes<Lighting>& changes, const Json& object, std::string_view key, Part Lighting::* part, float Part::* field, float min, float max) {
+  if(const auto number = numberOf(member(object, key)); number && *number >= min && *number <= max)
+    change(changes, part, field, *number);
+}
+
+template <class Part>
+void readColor(Changes<Lighting>& changes, const Json& object, std::string_view key, Part Lighting::* part, glm::vec3 Part::* field) {
+  if(const auto rgb = hexColorOf(member(object, key)))
+    change(changes, part, field, scene::linearFromSrgb(*rgb));
+}
+
 void readView(const Json& file, SceneFile& out) {
   const Json* view = member(file, "view");
   if(!view)
     return;
   if(const Json* active = member(*view, "active"); active && !active->is_null())
-    out.notes.push_back(std::format("the view looks through camera {}, which isn't read yet: the free view stands in", active->dump()));
+    out.notes.push_back(
+        std::format("the view looks through camera {}, which isn't read yet: the free view stands in", active->dump()));
   const Json* free = member(*view, "free");
   if(!free)
     return;
@@ -96,18 +143,106 @@ void readLook(const Json& file, SceneFile& out) {
   if(stringOf(member(*raster, "exposureMode")) == "physical")
     out.notes.push_back("physical exposure (shutter, ISO) isn't read yet: the simple exposure stands in");
   if(const auto exposure = numberOf(member(*raster, "exposure")); exposure && *exposure > 0.0f)
-    out.look.exposure = *exposure;
-  if(const std::string ground = stringOf(member(*raster, "ground")); !ground.empty() && ground != "none")
-    out.notes.push_back(std::format("the ground ({}) isn't drawn yet", ground));
+    out.look.add([exposure = *exposure](scene::Look& look) { look.exposure = exposure; });
+}
+
+void readEnvironment(const Json& lighting, SceneFile& out) {
+  using Source = Environment::Source;
+  if(const std::string from = stringOf(member(lighting, "envSource")); !from.empty()) {
+    const Source source = from == "plain" ? Source::Plain : from == "none" ? Source::None : Source::Studio;
+    if(source == Source::Studio && from != "studio")
+      out.notes.push_back(std::format("the {} environment isn't drawn yet: the studio stands in", from));
+    change(out.lighting, &Lighting::environment, &Environment::source, source);
+  }
+  readNumber(out.lighting, lighting, "envIntensity", &Lighting::environment, &Environment::intensity, 0.0f, kAnyNumber);
+  readNumber(out.lighting, lighting, "envRotation", &Lighting::environment, &Environment::rotationDeg, -kAnyNumber, kAnyNumber);
+  readColor(out.lighting, lighting, "plainColor", &Lighting::environment, &Environment::plainColor);
+
+  using Background = Environment::Background;
+  if(const std::string background = stringOf(member(lighting, "background")); !background.empty()) {
+    if(background == "environment")
+      change(out.lighting, &Lighting::environment, &Environment::background, Background::Environment);
+    else if(background == "blurred")
+      change(out.lighting, &Lighting::environment, &Environment::background, Background::Blurred);
+    else if(background == "color")
+      change(out.lighting, &Lighting::environment, &Environment::background, Background::Color);
+    else
+      out.notes.push_back(std::format("its background \"{}\" isn't one this app knows: the background is left as it was", background));
+  }
+  readNumber(out.lighting, lighting, "backgroundBlur", &Lighting::environment, &Environment::blur, 0.0f, 1.0f);
+  readColor(out.lighting, lighting, "backgroundColor", &Lighting::environment, &Environment::backgroundColor);
+}
+
+void readSun(const Json& lighting, SceneFile& out) {
+  if(const Json* on = member(lighting, "sunEnabled"); on && on->is_boolean())
+    change(out.lighting, &Lighting::sun, &Sun::on, on->get<bool>());
+  readNumber(out.lighting, lighting, "sunIntensity", &Lighting::sun, &Sun::intensity, 0.0f, kAnyNumber);
+  readNumber(out.lighting, lighting, "sunAzimuth", &Lighting::sun, &Sun::azimuthDeg, -kAnyNumber, kAnyNumber);
+  readNumber(out.lighting, lighting, "sunElevation", &Lighting::sun, &Sun::elevationDeg, -kRightAngle, kRightAngle);
+  readColor(out.lighting, lighting, "sunColor", &Lighting::sun, &Sun::color);
+  readNumber(out.lighting, lighting, "sunShadowSoftness", &Lighting::sun, &Sun::softness, 0.0f, kAnyNumber);
+}
+
+// The light mix scales the sky, the sun, the glow and the lamps by stops and tints: it does nothing
+// with every group on, at 0 stops, white. What the app wouldn't take (another group, a tint that
+// isn't "#rrggbb") it leaves as nothing too.
+bool mixDoesNothing(const Json& lighting) {
+  const Json* mix = member(lighting, "mix");
+  if(!mix)
+    return true;
+  for(const std::string_view group : kMixGroups) {
+    const Json* level = member(*mix, group);
+    if(!level)
+      continue;
+    if(const Json* on = member(*level, "on"); on && on->is_boolean() && !on->get<bool>())
+      return false;
+    if(numberOf(member(*level, "stops")).value_or(0.0f) != 0.0f)
+      return false;
+    if(hexColorOf(member(*level, "tint")).value_or(kWhite) != kWhite)
+      return false;
+  }
+  return true;
+}
+
+// What the first-hit pass doesn't draw of what the file lights the scene with
+void noteLightNotDrawn(const Json& lighting, const Json* raster, SceneFile& out) {
+  out.notes.push_back("the figure is shaded plainly for now: the environment's light on it, and the sun's strength, colour and shadow, aren't drawn yet");
+  if(!mixDoesNothing(lighting))
+    out.notes.push_back("the light mix (stops and tints by group) isn't applied yet");
+  if(isTrue(member(lighting, "hazeEnabled")))
+    out.notes.push_back("its haze isn't drawn yet");
+  if(isTrue(member(lighting, "rainEnabled")))
+    out.notes.push_back("its rain isn't drawn yet");
+  if(raster && numberOf(member(*raster, "groundWater")).value_or(0.0f) > 0.0f)
+    out.notes.push_back("the water on its ground isn't drawn yet");
+}
+
+void readLighting(const Json& file, SceneFile& out) {
+  const Json* raster = member(file, "raster");
+  if(const Json* lighting = member(file, "lighting"); lighting && lighting->is_object()) {
+    readEnvironment(*lighting, out);
+    readSun(*lighting, out);
+    noteLightNotDrawn(*lighting, raster, out);
+  }
+
+  using Mode             = Ground::Mode;
+  const std::string mode = raster ? stringOf(member(*raster, "ground")) : std::string();
+  if(mode.empty())
+    return;
+  if(mode == "floor")
+    change(out.lighting, &Lighting::ground, &Ground::mode, Mode::Floor);
+  else if(mode == "off")
+    change(out.lighting, &Lighting::ground, &Ground::mode, Mode::Off);
+  else if(mode == "water" || mode == "catcher") {
+    change(out.lighting, &Lighting::ground, &Ground::mode, mode == "water" ? Mode::Water : Mode::Catcher);
+    out.notes.push_back(std::format("the ground's {} isn't drawn yet: a floor stands in", mode));
+  } else
+    out.notes.push_back(std::format("its ground \"{}\" isn't one this app knows: the ground is left as it was", mode));
 }
 
 void noteTheRest(const Json& file, SceneFile& out) {
   if(const Json* props = member(file, "props"); props && props->is_array() && !props->empty())
     out.notes.push_back(std::format("its {} prop(s) aren't loaded yet: open a glTF of the scene beside it", props->size()));
-  if(const Json* lighting = member(file, "lighting"); lighting && lighting->is_object()) {
-    const std::string source = stringOf(member(*lighting, "envSource"));
-    out.notes.push_back(source.empty() ? "its lighting isn't drawn yet" : std::format("its lighting ({}) isn't drawn yet", source));
-  }
   // a backdrop of no kind, or "none", is nothing to draw
   if(const Json* backdrop = member(file, "backdrop")) {
     if(const std::string kind = stringOf(member(*backdrop, "kind")); !kind.empty() && kind != "none")
@@ -145,6 +280,7 @@ SceneFile readSceneFile(const std::filesystem::path& path) {
 
   readView(json, out);
   readLook(json, out);
+  readLighting(json, out);
   noteTheRest(json, out);
   return out;
 }

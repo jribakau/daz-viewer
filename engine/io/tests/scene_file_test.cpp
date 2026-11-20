@@ -7,6 +7,11 @@
 #include <string>
 
 using fv::io::readSceneFile;
+using fv::scene::Environment;
+using fv::scene::Ground;
+using fv::scene::Lighting;
+using fv::scene::Look;
+using fv::scene::Sun;
 
 namespace {
 
@@ -21,17 +26,36 @@ bool hasNote(const fv::io::SceneFile& file, std::string_view words) {
   return std::ranges::any_of(file.notes, [&](const std::string& note) { return note.find(words) != std::string::npos; });
 }
 
+// Every note, a line each, for a failure's message
+std::string notesOf(const fv::io::SceneFile& file) {
+  std::string all;
+  for(const std::string& note : file.notes)
+    all += note + "\n";
+  return all;
+}
+
+// `to` with the file's changes made
+template <class T>
+T applied(const fv::io::Changes<T>& changes, T to = {}) {
+  changes.applyTo(to);
+  return to;
+}
+
 }  // namespace
 
-TEST(SceneFile, ReadsTheFreeViewAndTheLookAndNotesWhatIsntDrawnYet) {
+TEST(SceneFile, ReadsTheFreeViewTheLookAndTheLightingAndNotesWhatIsntDrawnYet) {
   // the port test's file, as the app wrote it, cut to what matters here
   const auto file = readSceneFile(writeFile("port.fvscene", R"({
   "version": 3, "app": "Figure Viewer", "subdivision": 2,
   "props": [{"id": "p:5", "kind": "character", "name": "Eira HD for G9 Feminine"}],
   "view": {"active": null, "free": {"position": [-0.09638, 0.84045, 5.37753], "target": [1e-05, 0.80744, 0.01634],
            "up": [0, 1, 0], "lens": {"focalLength": 85, "dof": false}}},
-  "lighting": {"envSource": "studio", "background": "blurred"},
-  "raster": {"ground": "floor", "toneMap": "aces", "exposure": 0.65, "exposureMode": "simple"},
+  "lighting": {"envSource": "studio", "envIntensity": 1, "envRotation": 0, "background": "blurred",
+               "backgroundColor": "#2a2d33", "backgroundBlur": 0.35, "sunEnabled": true, "sunIntensity": 2.2,
+               "sunAzimuth": 35, "sunElevation": 50, "sunColor": "#fff4e6", "sunShadowSoftness": 133.33333333333334,
+               "hazeEnabled": false, "rainEnabled": false,
+               "mix": {"sky": {"on": true, "stops": 0, "tint": "#ffffff"}, "sun": {"on": true, "stops": 0, "tint": "#FFFFFF"}}},
+  "raster": {"ground": "floor", "groundWater": 0, "toneMap": "aces", "exposure": 0.65, "exposureMode": "simple"},
   "backdrop": {"kind": "none"}
 })"));
   ASSERT_TRUE(file.ok()) << file.error;
@@ -39,12 +63,98 @@ TEST(SceneFile, ReadsTheFreeViewAndTheLookAndNotesWhatIsntDrawnYet) {
   EXPECT_NEAR(file.view->eye.z, 5.37753f, 1e-6f);
   EXPECT_NEAR(file.view->target.y, 0.80744f, 1e-6f);
   EXPECT_FLOAT_EQ(file.view->focalLengthMm, 85.0f);
-  EXPECT_FLOAT_EQ(file.look.exposure, 0.65f);
+  EXPECT_FLOAT_EQ(applied(file.look).exposure, 0.65f);
+
+  // from lighting unlike the file's, so each value is seen to be set
+  Lighting before;
+  before.environment.source     = Environment::Source::None;
+  before.environment.background = Environment::Background::Color;
+  before.environment.blur       = 0.0f;
+  before.sun                    = {.on = false, .azimuthDeg = 0.0f, .elevationDeg = 10.0f, .softness = 1.0f};
+  before.ground.mode            = Ground::Mode::Off;
+  const Lighting light          = applied(file.lighting, before);
+  EXPECT_EQ(light.environment.source, Environment::Source::Studio);
+  EXPECT_EQ(light.environment.background, Environment::Background::Blurred);
+  EXPECT_FLOAT_EQ(light.environment.blur, 0.35f);
+  EXPECT_NEAR(light.environment.backgroundColor.z, 0.0331048f, 1e-6f);  // #2a2d33's blue, linear
+  EXPECT_TRUE(light.sun.on);
+  EXPECT_FLOAT_EQ(light.sun.azimuthDeg, 35.0f);
+  EXPECT_FLOAT_EQ(light.sun.elevationDeg, 50.0f);
+  EXPECT_NEAR(light.sun.softness, 133.333333f, 1e-4f);
+  EXPECT_EQ(light.ground.mode, Ground::Mode::Floor);
+
+  // what isn't drawn: the figure itself, and the light on it; a white tint in capitals is still white
   EXPECT_TRUE(hasNote(file, "prop"));
-  EXPECT_TRUE(hasNote(file, "lighting (studio)"));
-  EXPECT_TRUE(hasNote(file, "ground (floor)"));
-  EXPECT_FALSE(hasNote(file, "backdrop"));  // "none" is nothing to draw
-  EXPECT_FALSE(hasNote(file, "tone map"));  // ACES is drawn
+  EXPECT_TRUE(hasNote(file, "shaded plainly"));
+  EXPECT_EQ(file.notes.size(), 2u) << notesOf(file);
+}
+
+TEST(SceneFile, LightingTheFileDoesntGiveStaysAsItWas) {
+  Lighting light;
+  light.environment.source = Environment::Source::Plain;
+  light.sun.azimuthDeg     = 200.0f;
+
+  // a ground alone leaves the environment and the sun
+  const auto groundOnly = readSceneFile(writeFile("ground_only.fvscene", R"({"version": 3, "raster": {"ground": "off"}})"));
+  ASSERT_TRUE(groundOnly.ok()) << groundOnly.error;
+  EXPECT_TRUE(groundOnly.look.empty());  // nor does it change the exposure
+  groundOnly.lighting.applyTo(light);
+  EXPECT_EQ(light.ground.mode, Ground::Mode::Off);
+  EXPECT_EQ(light.environment.source, Environment::Source::Plain);
+  EXPECT_EQ(light.sun.azimuthDeg, 200.0f);
+
+  // and lighting alone doesn't bring the floor back
+  const auto sunOnly = readSceneFile(writeFile("sun_only.fvscene", R"({"version": 3, "lighting": {"sunElevation": 20}})"));
+  ASSERT_TRUE(sunOnly.ok()) << sunOnly.error;
+  sunOnly.lighting.applyTo(light);
+  EXPECT_EQ(light.sun.elevationDeg, 20.0f);
+  EXPECT_EQ(light.sun.azimuthDeg, 200.0f);
+  EXPECT_EQ(light.environment.source, Environment::Source::Plain);
+  EXPECT_EQ(light.ground.mode, Ground::Mode::Off);
+}
+
+TEST(SceneFile, OtherSourcesAndGroundsAreReadOrStoodInForWithANote) {
+  const auto plain = readSceneFile(writeFile("plain.fvscene", R"({"version": 3,
+  "lighting": {"envSource": "plain", "plainColor": "#ffffff", "background": "color", "backgroundColor": "#000000",
+               "sunEnabled": false, "mix": {"lamps": {"on": true, "stops": 1, "tint": "#ffffff"}}},
+  "raster": {"ground": "off"}})"));
+  ASSERT_TRUE(plain.ok()) << plain.error;
+  const Lighting plainLight = applied(plain.lighting);
+  EXPECT_EQ(plainLight.environment.source, Environment::Source::Plain);
+  EXPECT_EQ(plainLight.environment.plainColor, glm::vec3(1.0f));
+  EXPECT_EQ(plainLight.environment.background, Environment::Background::Color);
+  EXPECT_EQ(plainLight.environment.backgroundColor, glm::vec3(0.0f));
+  EXPECT_FALSE(plainLight.sun.on);
+  EXPECT_EQ(plainLight.ground.mode, Ground::Mode::Off);
+  EXPECT_TRUE(hasNote(plain, "light mix"));
+
+  const auto sky = readSceneFile(writeFile("sky.fvscene", R"({"version": 3,
+  "lighting": {"envSource": "sky", "sunColor": "fff4e6", "sunElevation": 120, "background": "stars",
+               "hazeEnabled": true, "rainEnabled": true},
+  "raster": {"ground": "catcher", "groundWater": 0.5}})"));
+  ASSERT_TRUE(sky.ok()) << sky.error;
+  const Lighting skyLight = applied(sky.lighting);
+  EXPECT_EQ(skyLight.environment.source, Environment::Source::Studio);
+  EXPECT_EQ(skyLight.ground.mode, Ground::Mode::Catcher);
+  for(const char* words : {"sky environment", "catcher", "\"stars\"", "haze", "rain", "water"})
+    EXPECT_TRUE(hasNote(sky, words)) << words << "\n" << notesOf(sky);
+  // a colour without its hash, an elevation past the zenith and an unknown background change nothing
+  EXPECT_EQ(skyLight.sun.color, Sun{}.color);
+  EXPECT_EQ(skyLight.sun.elevationDeg, Sun{}.elevationDeg);
+  EXPECT_EQ(skyLight.environment.background, Environment{}.background);
+
+  const auto lava = readSceneFile(writeFile("lava.fvscene", R"({"version": 3, "raster": {"ground": "lava"}})"));
+  ASSERT_TRUE(lava.ok()) << lava.error;
+  EXPECT_TRUE(lava.lighting.empty());
+  EXPECT_TRUE(hasNote(lava, "\"lava\"")) << notesOf(lava);
+}
+
+TEST(SceneFile, AMixTheAppWouldntTakeDoesNothing) {
+  // another group, and a tint that isn't "#rrggbb", are dropped by the app as they are read
+  const auto file = readSceneFile(writeFile("mix.fvscene", R"({"version": 3,
+  "lighting": {"mix": {"moon": {"stops": 3}, "sky": {"tint": "white"}, "sun": {"tint": null, "on": "no"}}}})"));
+  ASSERT_TRUE(file.ok()) << file.error;
+  EXPECT_FALSE(hasNote(file, "light mix")) << notesOf(file);
 }
 
 TEST(SceneFile, WhatItAsksForThatIsntDrawnYetIsNotedAndTheRestStillRead) {
@@ -57,17 +167,18 @@ TEST(SceneFile, WhatItAsksForThatIsntDrawnYetIsNotedAndTheRestStillRead) {
   ASSERT_TRUE(file.ok()) << file.error;
   ASSERT_TRUE(file.view);
   EXPECT_FLOAT_EQ(file.view->focalLengthMm, 50.0f);
-  EXPECT_FLOAT_EQ(file.look.exposure, 2.0f);
+  EXPECT_FLOAT_EQ(applied(file.look).exposure, 2.0f);
   for(const char* words : {"version 4", "camera \"c:2\"", "upright", "depth of field", "agx", "physical"})
     EXPECT_TRUE(hasNote(file, words)) << words;
 }
 
-TEST(SceneFile, AFileWithoutAViewOrALookKeepsTheDefaults) {
+TEST(SceneFile, AFileWithoutAViewALookOrLightingChangesNothing) {
   const auto file = readSceneFile(writeFile("bare.fvscene", R"({"version": 3, "props": []})"));
   ASSERT_TRUE(file.ok()) << file.error;
   EXPECT_FALSE(file.view);
-  EXPECT_FLOAT_EQ(file.look.exposure, fv::scene::Look::kDefaultExposure);
-  EXPECT_TRUE(file.notes.empty());
+  EXPECT_TRUE(file.look.empty());
+  EXPECT_TRUE(file.lighting.empty());
+  EXPECT_TRUE(file.notes.empty()) << notesOf(file);
 }
 
 TEST(SceneFile, SectionsWithNothingToNameAreNotedPlainlyOrNotAtAll) {
@@ -76,16 +187,16 @@ TEST(SceneFile, SectionsWithNothingToNameAreNotedPlainlyOrNotAtAll) {
   "view": {"free": {"position": [0, 1, 4], "target": [0, 1, 0], "up": [0, 0, 0]}}
 })"));
   ASSERT_TRUE(file.ok()) << file.error;
-  EXPECT_TRUE(hasNote(file, "its lighting isn't drawn yet"));
+  EXPECT_TRUE(file.lighting.empty());  // an empty block gives nothing to change
   EXPECT_FALSE(hasNote(file, "()"));
   EXPECT_FALSE(hasNote(file, "backdrop"));  // no kind: nothing to draw
   EXPECT_TRUE(hasNote(file, "upright"));    // an up of no length isn't +Y
-  EXPECT_FLOAT_EQ(file.look.exposure, fv::scene::Look::kDefaultExposure);  // past a float's range: not taken
+  EXPECT_TRUE(file.look.empty());           // an exposure past a float's range isn't taken
 }
 
 TEST(SceneFile, AViewThatIsntNumbersIsLeftOutWithANote) {
-  const auto file =
-      readSceneFile(writeFile("bad_view.fvscene", R"({"version": 3, "view": {"free": {"position": [0, "one", 4], "target": [0, 0, 0]}}})"));
+  const auto file = readSceneFile(
+      writeFile("bad_view.fvscene", R"({"version": 3, "view": {"free": {"position": [0, "one", 4], "target": [0, 0, 0]}}})"));
   ASSERT_TRUE(file.ok()) << file.error;
   EXPECT_FALSE(file.view);
   EXPECT_TRUE(hasNote(file, "isn't three numbers"));
