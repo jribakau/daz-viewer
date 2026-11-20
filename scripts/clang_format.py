@@ -2,7 +2,7 @@
 """Keeps the native app's C++ in the repository's style (.clang-format: nvpro_core2's, with braces
 attached). The renderer fork under native/ keeps nvpro's own style and is never touched.
 
-    python scripts/clang_format.py --fix      format every tracked C++ file of the app's
+    python scripts/clang_format.py --fix      format every C++ file of the app's that git doesn't ignore
     python scripts/clang_format.py --check    list unformatted files and fail
     python scripts/clang_format.py hook       format the file a Claude Code edit touched
                                               (reads the hook's JSON on stdin; .claude/settings.json)
@@ -73,10 +73,13 @@ def is_ours(path):
     return path.suffix in EXTENSIONS and len(rel.parts) > 1 and rel.parts[0] in SOURCE_ROOTS
 
 
-def tracked_sources():
-    out = subprocess.run(["git", "-C", str(REPO), "ls-files", "--", *SOURCE_ROOTS],
+def our_sources():
+    # new files too, before they are added: a check that skips them passes what was just written
+    out = subprocess.run(["git", "-C", str(REPO), "ls-files", "--cached", "--others", "--exclude-standard",
+                          "--", *SOURCE_ROOTS],
                          capture_output=True, text=True, check=True).stdout
-    return [REPO / line for line in out.splitlines() if Path(line).suffix in EXTENSIONS]
+    # a tracked file deleted in the working tree is listed too, and has nothing to format
+    return [REPO / line for line in out.splitlines() if Path(line).suffix in EXTENSIONS and (REPO / line).is_file()]
 
 
 def run_hook(exe):
@@ -112,7 +115,7 @@ def main():
               "or point FV_CLANG_FORMAT at one.", file=sys.stderr)
         return 1
 
-    files = tracked_sources()
+    files = our_sources()
     if mode == "--fix":
         subprocess.run([exe, "-i", "--style=file", *map(str, files)], cwd=REPO, check=True)
         print(f"formatted {len(files)} files")
