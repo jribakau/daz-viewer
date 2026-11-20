@@ -139,8 +139,13 @@ void readLook(const Json& file, SceneFile& out) {
   const Json* raster = member(file, "raster");
   if(!raster)
     return;
-  if(const std::string toneMap = stringOf(member(*raster, "toneMap")); !toneMap.empty() && toneMap != "aces")
-    out.notes.push_back(std::format("the {} tone map isn't drawn yet: ACES stands in", toneMap));
+  using ToneMap = scene::Look::ToneMap;
+  if(const std::string name = stringOf(member(*raster, "toneMap")); !name.empty()) {
+    const ToneMap toneMap = name == "aces" ? ToneMap::Aces : ToneMap::Neutral;
+    if(toneMap == ToneMap::Neutral && name != "neutral")
+      out.notes.push_back(std::format("the {} tone map isn't drawn yet: Neutral stands in", name));
+    out.look.add([toneMap](scene::Look& look) { look.toneMap = toneMap; });
+  }
   if(stringOf(member(*raster, "exposureMode")) == "physical")
     out.notes.push_back("physical exposure (shutter, ISO) isn't read yet: the simple exposure stands in");
   if(const auto exposure = numberOf(member(*raster, "exposure")); exposure && *exposure > 0.0f)

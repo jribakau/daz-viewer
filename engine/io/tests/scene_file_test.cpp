@@ -64,6 +64,7 @@ TEST(SceneFile, ReadsTheFreeViewTheLookAndTheLightingAndNotesWhatIsntDrawnYet) {
   EXPECT_NEAR(file.view->target.y, 0.80744f, 1e-6f);
   EXPECT_FLOAT_EQ(file.view->lens.focalLengthMm, 85.0f);
   EXPECT_FLOAT_EQ(applied(file.look).exposure, 0.65f);
+  EXPECT_EQ(applied(file.look).toneMap, Look::ToneMap::Aces);
 
   // from lighting unlike the file's, so each value is seen to be set
   Lighting before;
@@ -168,8 +169,30 @@ TEST(SceneFile, WhatItAsksForThatIsntDrawnYetIsNotedAndTheRestStillRead) {
   ASSERT_TRUE(file.view);
   EXPECT_FLOAT_EQ(file.view->lens.focalLengthMm, 50.0f);
   EXPECT_FLOAT_EQ(applied(file.look).exposure, 2.0f);
-  for(const char* words : {"version 4", "camera \"c:2\"", "upright", "depth of field", "agx", "physical"})
+  // a tone map that isn't drawn yet is stood in for by Neutral, whatever the look had
+  EXPECT_EQ(applied(file.look, Look{.toneMap = Look::ToneMap::Aces}).toneMap, Look::ToneMap::Neutral);
+  for(const char* words : {"version 4", "camera \"c:2\"", "upright", "depth of field", "agx tone map", "Neutral stands in", "physical"})
     EXPECT_TRUE(hasNote(file, words)) << words;
+}
+
+TEST(SceneFile, TheToneMapIsReadAndOneTheFileDoesntGiveStaysAsItWas) {
+  const auto neutral = readSceneFile(writeFile("neutral.fvscene", R"({"version": 3, "raster": {"toneMap": "neutral"}})"));
+  ASSERT_TRUE(neutral.ok()) << neutral.error;
+  EXPECT_EQ(applied(neutral.look, Look{.toneMap = Look::ToneMap::Aces}).toneMap, Look::ToneMap::Neutral);
+  EXPECT_TRUE(neutral.notes.empty()) << notesOf(neutral);  // drawn as asked: nothing to note
+
+  const auto aces = readSceneFile(writeFile("aces.fvscene", R"({"version": 3, "raster": {"toneMap": "aces"}})"));
+  ASSERT_TRUE(aces.ok()) << aces.error;
+  EXPECT_EQ(applied(aces.look).toneMap, Look::ToneMap::Aces);
+  EXPECT_TRUE(aces.notes.empty()) << notesOf(aces);
+
+  // an exposure alone leaves the tone map, and a tone map that isn't a name gives nothing to change
+  const auto exposure =
+      readSceneFile(writeFile("exposure.fvscene", R"({"version": 3, "raster": {"exposure": 2, "toneMap": 3}})"));
+  ASSERT_TRUE(exposure.ok()) << exposure.error;
+  const Look look = applied(exposure.look, Look{.toneMap = Look::ToneMap::Aces});
+  EXPECT_EQ(look.toneMap, Look::ToneMap::Aces);
+  EXPECT_FLOAT_EQ(look.exposure, 2.0f);
 }
 
 TEST(SceneFile, AFileWithoutAViewALookOrLightingChangesNothing) {

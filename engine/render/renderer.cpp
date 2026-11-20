@@ -26,10 +26,7 @@ namespace {
 // The pass's picture, sRGB-encoded by the shader: the swapchain nvvk picks is UNORM, so its blit copies
 // what it is given
 constexpr VkFormat kOutputFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
-// ACES takes the exposure over 0.6, as the app's tmExposure (fv_lighting.cpp) gives it the renderer:
-// three.js's ACES divides by 0.6 first, and the app's exposures date from when three drew them
-constexpr float    kAcesExposureScale = 1.0f / 0.6f;
-constexpr uint32_t kGroupSize         = 16;  // first_hit.slang's numthreads
+constexpr uint32_t kGroupSize    = 16;  // first_hit.slang's numthreads
 // The flat shading's light while the sun is off
 const glm::vec3 kToLight = glm::normalize(glm::vec3(0.4f, 0.8f, 0.45f));
 
@@ -93,6 +90,17 @@ std::string buildEmptyTlas(Device& device, nvvk::ResourceAllocator& alloc, nvvk:
   vkDestroyCommandPool(dev, pool, nullptr);
   return finish(r == VK_SUCCESS ? std::string() :
                                   std::format("The empty scene's TLAS could not be built ({}).", string_VkResult(r)));
+}
+
+// A look's tone map as the first-hit pass reads it (FirstHitFrame::toneMap)
+uint32_t toneMapOf(scene::Look::ToneMap toneMap) {
+  switch(toneMap) {
+    case scene::Look::ToneMap::Aces:
+      return shaderio::kToneMapAces;
+    case scene::Look::ToneMap::Neutral:
+      break;
+  }
+  return shaderio::kToneMapNeutral;
 }
 
 static_assert(sizeof(shaderio::GpuPart) == 32);
@@ -302,12 +310,12 @@ shaderio::FirstHitFrame Renderer::firstHitFrame(VkExtent2D extent) const {
       .parts           = hasScene ? m_scene->partTable() : 0,  // nothing is hit without one
       .materials       = hasScene ? m_scene->materials() : 0,
       .size            = glm::uvec2(extent.width, extent.height),
-      .exposure        = m_look.exposure * kAcesExposureScale,
+      .exposure        = m_look.toneMapExposure(),
       .envIntensity    = env.intensity,
       .envBlur         = blur,
+      .toneMap         = toneMapOf(m_look.toneMap),
       .pad0            = 0.0f,
       .pad1            = 0.0f,
-      .pad2            = 0.0f,
   };
 }
 

@@ -52,14 +52,18 @@ struct FirstHitFrame {
   float4 groundColor;  ///< rgb: its base colour; w: 1 when there is a ground
   FV_ADDRESS(GpuPart) parts;
   FV_ADDRESS(GpuMaterial) materials;
-  uint2 size;          ///< the output image's
-  float exposure;      ///< the light's multiplier before the tone map
-  float envIntensity;  ///< the environment's light's multiplier
-  float envBlur;       ///< the background's blur, 0 to 1 of the image's mip levels (environmentBlur, studio.hpp); 0 sharp
-  float pad0;
-  float pad1;
-  float pad2;
+  uint2    size;          ///< the output image's
+  float    exposure;      ///< the light's multiplier before the tone map
+  float    envIntensity;  ///< the environment's light's multiplier
+  float    envBlur;  ///< the background's blur, 0 to 1 of the image's mip levels (environmentBlur, studio.hpp); 0 sharp
+  uint32_t toneMap;  ///< the curve after the exposure: kToneMapNeutral or kToneMapAces
+  float    pad0;
+  float    pad1;
 };
+
+/// FirstHitFrame::toneMap's values (scene::Look::ToneMap's)
+static const uint32_t kToneMapNeutral = 0;
+static const uint32_t kToneMapAces    = 1;
 
 /// The pass's push constants: where this frame's FirstHitFrame is
 struct FirstHitPush {

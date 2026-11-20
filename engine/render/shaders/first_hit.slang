@@ -3,7 +3,7 @@
 // the scene; the environment where nothing is hit, as the background the app asks for (the studio,
 // blurred). No noise and no denoiser: it proves the camera, the acceleration structures, the part
 // table and the scene's surroundings. The picture is developed as the path tracer's will be:
-// exposure, ACES, sRGB's encoding, and the frame guide over it.
+// exposure, the look's tone map (display.h.slang), sRGB's encoding, and the frame guide over it.
 
 #include "display.h.slang"
 #include "first_hit_io.h"
@@ -150,6 +150,11 @@ void main(uint3 id: SV_DispatchThreadID)
   }
 
   // the image holds the picture's encoded colour, which the blit copies to the (UNORM) swapchain
-  color           = toSrgb(tonemapAces(color * frame.exposure));
+  color *= frame.exposure;
+  if(frame.toneMap == kToneMapAces)
+    color = tonemapAces(color);
+  else
+    color = tonemapNeutral(color);
+  color           = toSrgb(color);
   g_output[id.xy] = float4(frameGuide(frame, color, id.xy), 1.0);
 }

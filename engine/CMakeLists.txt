@@ -23,7 +23,7 @@ fv_module(scene
     scene/math.hpp
     scene/scene.cpp scene/scene.hpp
   DEPS glm)
-fv_test(scene SOURCES scene/tests/camera_test.cpp scene/tests/lighting_test.cpp DEPS fv_scene)
+fv_test(scene SOURCES scene/tests/camera_test.cpp scene/tests/lighting_test.cpp scene/tests/look_test.cpp DEPS fv_scene)
 
 # File formats in and out of the scene, each format's library private to it (fastgltf for glTF,
 # nvpro_core2's nlohmann_json for scene files)
