@@ -9,21 +9,25 @@
 
 #include <glm/gtc/quaternion.hpp>
 #include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/type_precision.hpp>
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstring>
 #include <format>
 #include <map>
 #include <numeric>
 #include <optional>
 #include <string_view>
+#include <tuple>
 
 namespace fv::io {
 
 using scene::Material;
 using scene::Part;
 using scene::Scene;
+using scene::Vertices;
 
 namespace {
 
@@ -33,8 +37,17 @@ constexpr std::array<std::string_view, 3> kUndecodedExtensions = {
     "EXT_meshopt_compression",
     "KHR_meshopt_compression",
 };
-// How deep a node hierarchy may go before it is taken for a cycle
-constexpr int kMaxNodeDepth = 256;
+// How deep a node hierarchy may go. The walk that places the parts recurses once a level, so this
+// bounds its stack; a DAZ figure's deepest node is 19 levels down (the port test scene).
+constexpr size_t kMaxNodeDepth = 256;
+// A vertex whose skin weights add up to less than this has none: it stays where the file put it.
+// A plain weighted sum (the old renderer's) would collapse it onto its mesh's origin instead.
+constexpr float kMinWeightSum = 1e-6f;
+// A joint whose matrix's 3x3 part has a determinant smaller than this (a joint scaled to nothing)
+// has no inverse to turn normals with: it doesn't turn its vertices' normals at all
+constexpr float kMinJointDeterminant = 1e-12f;
+// What fastgltf parses: what's drawn, and the skins that pose it
+constexpr fastgltf::Category kParsed = fastgltf::Category::OnlyRenderable | fastgltf::Category::Skins;
 
 // A GLB is a 12-byte header, then chunks of an 8-byte header (length, type) and their data: the JSON
 // chunk first, the binary chunk (if there is one) second.
@@ -204,25 +217,21 @@ glm::mat4 localTransform(const fastgltf::Node& node) {
          * glm::mat4_cast(rotation) * glm::scale(glm::mat4(1.0f), glm::vec3(trs.scale[0], trs.scale[1], trs.scale[2]));
 }
 
-std::vector<size_t> rootNodes(const fastgltf::Asset& asset) {
-  if(!asset.scenes.empty()) {
-    const size_t scene = std::min(asset.defaultScene.value_or(0), asset.scenes.size() - 1);
-    return {asset.scenes[scene].nodeIndices.begin(), asset.scenes[scene].nodeIndices.end()};
-  }
-  std::vector<bool> isChild(asset.nodes.size(), false);
-  for(const fastgltf::Node& node : asset.nodes)
-    for(const size_t child : node.children)
-      if(child < isChild.size())
-        isChild[child] = true;
-  std::vector<size_t> roots;
-  for(size_t i = 0; i < asset.nodes.size(); ++i)
-    if(!isChild[i])
-      roots.push_back(i);
-  return roots;
+/// The name of a primitive's attribute in set `n` ("JOINTS_0", ...)
+std::string attributeOfSet(std::string_view name, size_t n) {
+  return std::format("{}_{}", name, n);
 }
 
+/// A skin as its joints stand: each joint's matrix takes a vertex from the mesh's bind space to the
+/// world, as the joint has moved since the bind
+struct Pose {
+  std::vector<glm::mat4> joints;
+  std::vector<glm::mat3> normals;  // each joint's inverse transpose, which keeps normals perpendicular
+};
+
 /// Turns the asset into the scene in two passes: walking the nodes decides which primitives become
-/// parts and where they are placed, then the parts' geometry is read, all of them at once.
+/// parts, the vertex sets they index and where they are placed; then the vertex sets (posed, if
+/// skinned) and the parts' triangles are read, all of them at once.
 class Importer {
 public:
   Importer(const fastgltf::Asset& asset, const BufferBytes& buffers, Scene& scene)
@@ -239,14 +248,22 @@ public:
                                    .metallic  = pbr.metallicFactor,
                                    .roughness = pbr.roughnessFactor});
     }
-    for(const size_t root : rootNodes(m_asset))
-      if(std::string error = visit(root, glm::mat4(1.0f), 0); !error.empty())
-        return error;
+    if(std::string error = placeNodes(); !error.empty())
+      return error;
+    for(const size_t root : roots())
+      visit(root);
+    if(std::string error = poseSkins(); !error.empty())
+      return error;
 
     prefetchGeometry();
+    m_scene.vertices.resize(m_vertexSets.size());
     m_scene.parts.resize(m_sources.size());
-    std::vector<std::string> errors(m_sources.size());
-    core::parallelFor(m_sources.size(), core::backgroundThreads(), [&](size_t part) { errors[part] = readPart(part); });
+    // every vertex set, then every part's triangles: none of them touches another's
+    const size_t             jobs = m_vertexSets.size() + m_sources.size();
+    std::vector<std::string> errors(jobs);
+    core::parallelFor(jobs, core::backgroundThreads(), [&](size_t job) {
+      errors[job] = job < m_vertexSets.size() ? readVertices(job) : readPart(job - m_vertexSets.size());
+    });
     for(std::string& error : errors)
       if(!error.empty())
         return std::move(error);
@@ -254,41 +271,109 @@ public:
   }
 
 private:
+  // What a vertex set is made of: the accessors it reads and the skin that poses it. Primitives alike
+  // in all of these share one set, as a glTF mesh's primitives usually share its vertex arrays.
+  struct Attributes {
+    std::optional<size_t>                  skin;
+    std::optional<size_t>                  positions;
+    std::optional<size_t>                  normals;
+    std::vector<std::pair<size_t, size_t>> influences;  // each JOINTS_n and WEIGHTS_n, skinned only
+
+    auto operator<=>(const Attributes&) const = default;
+  };
+  // A vertex set, and the primitive first met that reads it (for errors)
+  struct VertexSet {
+    Attributes attributes;
+    size_t     mesh      = 0;
+    size_t     primitive = 0;
+  };
   // Where a part comes from
   struct Source {
     size_t   mesh      = 0;
     size_t   primitive = 0;
     uint32_t material  = 0;
+    uint32_t vertices  = 0;  // its vertex set
 
     const fastgltf::Primitive& in(const fastgltf::Asset& asset) const {
       return asset.meshes[mesh].primitives[primitive];
     }
   };
 
-  std::string visit(size_t nodeIndex, const glm::mat4& parent, int depth) {
-    if(nodeIndex >= m_asset.nodes.size())
-      return std::format("node {} doesn't exist", nodeIndex);
-    if(depth > kMaxNodeDepth)
-      return std::format("the node hierarchy is deeper than {} (a cycle?)", kMaxNodeDepth);
-    const fastgltf::Node& node    = m_asset.nodes[nodeIndex];
-    const glm::mat4       toWorld = parent * localTransform(node);
+  // Every node's world transform, from the hierarchy rather than the scene's walk: a skin's joints
+  // needn't be among the nodes drawn. A node with two parents, or in a cycle, is refused.
+  std::string placeNodes() {
+    const size_t count = m_asset.nodes.size();
+    m_parents.assign(count, std::nullopt);
+    for(size_t i = 0; i < count; ++i)
+      for(const size_t child : m_asset.nodes[i].children) {
+        if(child >= count)
+          return std::format("node {} has a child {} that doesn't exist", i, child);
+        if(m_parents[child])
+          return std::format("node {} has two parents, {} and {}", child, *m_parents[child], i);
+        m_parents[child] = i;
+      }
 
-    if(node.meshIndex && *node.meshIndex < m_asset.meshes.size()) {
-      const fastgltf::Mesh& mesh = m_asset.meshes[*node.meshIndex];
-      for(size_t p = 0; p < mesh.primitives.size(); ++p)
-        if(const auto part = partOf(*node.meshIndex, p))
-          m_scene.placements.push_back({.part = *part, .toWorld = toWorld});
+    enum class State : uint8_t { Unplaced, InChain, Placed };
+    m_world.assign(count, glm::mat4(1.0f));
+    std::vector<State>  state(count, State::Unplaced);
+    std::vector<size_t> depth(count, 0);
+    std::vector<size_t> chain;  // a node and those of its ancestors not yet placed, the node first
+    for(size_t i = 0; i < count; ++i) {
+      chain.clear();
+      for(std::optional<size_t> at = i; at && state[*at] != State::Placed; at = m_parents[*at]) {
+        if(state[*at] == State::InChain)
+          return std::format("node {} is its own ancestor", *at);
+        state[*at] = State::InChain;
+        chain.push_back(*at);
+      }
+      for(auto node = chain.rbegin(); node != chain.rend(); ++node) {
+        const std::optional<size_t> parent = m_parents[*node];
+        const glm::mat4             local  = localTransform(m_asset.nodes[*node]);
+        m_world[*node]                     = parent ? m_world[*parent] * local : local;
+        depth[*node]                       = parent ? depth[*parent] + 1 : 0;
+        if(depth[*node] > kMaxNodeDepth)
+          return std::format("the node hierarchy is deeper than {}", kMaxNodeDepth);
+        state[*node] = State::Placed;
+      }
     }
-    for(const size_t child : node.children)
-      if(std::string error = visit(child, toWorld, depth + 1); !error.empty())
-        return error;
     return {};
   }
 
-  // The part a mesh's primitive becomes, decided the first time it is met; nullopt for a primitive
-  // that isn't triangles (skipped)
-  std::optional<uint32_t> partOf(size_t meshIndex, size_t primitiveIndex) {
-    const auto key = std::pair{meshIndex, primitiveIndex};
+  // The nodes drawn from: the default scene's (fastgltf::validate has checked they exist), or every
+  // node without a parent when the file has no scenes
+  std::vector<size_t> roots() const {
+    if(!m_asset.scenes.empty()) {
+      const size_t scene = std::min(m_asset.defaultScene.value_or(0), m_asset.scenes.size() - 1);
+      return {m_asset.scenes[scene].nodeIndices.begin(), m_asset.scenes[scene].nodeIndices.end()};
+    }
+    std::vector<size_t> roots;
+    for(size_t i = 0; i < m_parents.size(); ++i)
+      if(!m_parents[i])
+        roots.push_back(i);
+    return roots;
+  }
+
+  // Places the node's primitives and its children's. A node KHR_node_visibility hides is skipped with
+  // everything below it. A skinned primitive is posed into the world (glTF has a skin ignore its mesh
+  // node's transform), so it is placed as it is.
+  void visit(size_t nodeIndex) {
+    const fastgltf::Node& node = m_asset.nodes[nodeIndex];
+    if(!node.visible)
+      return;
+    if(node.meshIndex) {
+      const fastgltf::Mesh& mesh = m_asset.meshes[*node.meshIndex];
+      for(size_t p = 0; p < mesh.primitives.size(); ++p)
+        if(const auto part = partOf(*node.meshIndex, p, node.skinIndex))
+          m_scene.placements.push_back({.part = *part, .toWorld = node.skinIndex ? glm::mat4(1.0f) : m_world[nodeIndex]});
+    }
+    for(const size_t child : node.children)
+      visit(child);
+  }
+
+  // The part a mesh's primitive becomes under a skin (or none), decided the first time the two are
+  // met; nullopt for a primitive that isn't triangles (skipped)
+  std::optional<uint32_t> partOf(size_t meshIndex, size_t primitiveIndex, std::optional<size_t> skin) {
+    const auto key = PartKey{meshIndex, primitiveIndex, skin ? *skin + 1 : 0};
     if(auto found = m_parts.find(key); found != m_parts.end())
       return found->second;
 
@@ -299,28 +384,85 @@ private:
       part                   = uint32_t(m_sources.size());
       m_sources.push_back({.mesh      = meshIndex,
                            .primitive = primitiveIndex,
-                           .material  = hasMaterial ? uint32_t(*primitive.materialIndex) : defaultMaterial()});
+                           .material  = hasMaterial ? uint32_t(*primitive.materialIndex) : defaultMaterial(),
+                           .vertices  = vertexSetOf(meshIndex, primitiveIndex, skin)});
     }
     m_parts[key] = part;
     return part;
   }
 
-  // Brings every buffer view the parts read in from disk in one request, rather than a page fault at a
-  // time as the reading meets them
+  // The vertex set a primitive reads under a skin (or none): an earlier primitive's, if it reads the
+  // same accessors under the same skin
+  uint32_t vertexSetOf(size_t meshIndex, size_t primitiveIndex, std::optional<size_t> skin) {
+    const fastgltf::Primitive& primitive  = m_asset.meshes[meshIndex].primitives[primitiveIndex];
+    auto                       accessorOf = [&](std::string_view name) -> std::optional<size_t> {
+      const auto found = primitive.findAttribute(name);
+      return found == primitive.attributes.end() ? std::nullopt : std::optional(found->accessorIndex);
+    };
+    Attributes attributes{.skin = skin, .positions = accessorOf("POSITION"), .normals = accessorOf("NORMAL"), .influences = {}};
+    for(size_t n = 0; skin; ++n) {
+      const auto joints  = accessorOf(attributeOfSet("JOINTS", n));
+      const auto weights = accessorOf(attributeOfSet("WEIGHTS", n));
+      if(!joints || !weights)
+        break;
+      attributes.influences.emplace_back(*joints, *weights);
+    }
+
+    const auto [found, added] = m_vertexSetIndex.try_emplace(attributes, uint32_t(m_vertexSets.size()));
+    if(added)
+      m_vertexSets.push_back({.attributes = std::move(attributes), .mesh = meshIndex, .primitive = primitiveIndex});
+    return found->second;
+  }
+
+  // Each skin a vertex set uses, as its joints stand
+  std::string poseSkins() {
+    m_poses.resize(m_asset.skins.size());
+    for(const VertexSet& set : m_vertexSets) {
+      const std::optional<size_t> skinIndex = set.attributes.skin;
+      if(!skinIndex || m_poses[*skinIndex])
+        continue;
+      const fastgltf::Skin&  skin = m_asset.skins[*skinIndex];
+      std::vector<glm::mat4> inverseBinds(skin.joints.size(), glm::mat4(1.0f));  // none given: identities
+      if(skin.inverseBindMatrices) {
+        auto matrices = read<glm::mat4>(*skin.inverseBindMatrices, fastgltf::AccessorType::Mat4);
+        if(!matrices || matrices->size() < skin.joints.size())
+          return std::format("skin {}: its inverseBindMatrices accessor isn't a MAT4 for each of its {} joints",
+                             *skinIndex, skin.joints.size());
+        std::copy_n(matrices->begin(), skin.joints.size(), inverseBinds.begin());
+      }
+
+      Pose& pose = m_poses[*skinIndex].emplace();
+      for(size_t j = 0; j < skin.joints.size(); ++j) {
+        if(skin.joints[j] >= m_world.size())
+          return std::format("skin {}: its joint {} is node {}, which doesn't exist", *skinIndex, j, skin.joints[j]);
+        const glm::mat4 joint = m_world[skin.joints[j]] * inverseBinds[j];
+        const glm::mat3 turn(joint);
+        pose.joints.push_back(joint);
+        pose.normals.push_back(std::abs(glm::determinant(turn)) > kMinJointDeterminant ? glm::transpose(glm::inverse(turn)) :
+                                                                                         glm::mat3(0.0f));
+      }
+    }
+    return {};
+  }
+
+  // Brings every buffer view the reading needs in from disk in one request, rather than a page fault
+  // at a time as the reading meets them
   void prefetchGeometry() const {
     std::vector<std::span<const std::byte>> views;
-    auto                                    add = [&](size_t accessor) {
-      if(accessor < m_asset.accessors.size() && m_asset.accessors[accessor].bufferViewIndex)
-        views.push_back(m_buffers.view(m_asset, *m_asset.accessors[accessor].bufferViewIndex));
+    auto                                    add = [&](std::optional<size_t> accessor) {
+      if(accessor && *accessor < m_asset.accessors.size() && m_asset.accessors[*accessor].bufferViewIndex)
+        views.push_back(m_buffers.view(m_asset, *m_asset.accessors[*accessor].bufferViewIndex));
     };
-    for(const Source& source : m_sources) {
-      const fastgltf::Primitive& primitive = source.in(m_asset);
-      for(const char* attribute : {"POSITION", "NORMAL"})
-        if(const auto found = primitive.findAttribute(attribute); found != primitive.attributes.end())
-          add(found->accessorIndex);
-      if(primitive.indicesAccessor)
-        add(*primitive.indicesAccessor);
+    for(const VertexSet& set : m_vertexSets) {
+      add(set.attributes.positions);
+      add(set.attributes.normals);
+      for(const auto& [joints, weights] : set.attributes.influences) {
+        add(joints);
+        add(weights);
+      }
     }
+    for(const Source& source : m_sources)
+      add(source.in(m_asset).indicesAccessor);
     core::prefetch(views);
   }
 
@@ -336,8 +478,40 @@ private:
     return values;
   }
 
-  // Reads a part's geometry into m_scene.parts[index]; called for every part at once, so it touches
-  // nothing else. Returns why it couldn't, or empty.
+  // How many vertices a set has, before it is read: its POSITION accessor's count
+  size_t vertexCount(const VertexSet& set) const {
+    const std::optional<size_t> positions = set.attributes.positions;
+    return positions && *positions < m_asset.accessors.size() ? m_asset.accessors[*positions].count : 0;
+  }
+
+  // Reads (and poses) a vertex set into m_scene.vertices[index]; called for every set and part at
+  // once, so it touches nothing else. Returns why it couldn't, or empty.
+  std::string readVertices(size_t index) const {
+    const VertexSet& set  = m_vertexSets[index];
+    auto             fail = [&](std::string_view what) {
+      return std::format("mesh {} primitive {}: {}", set.mesh, set.primitive, what);
+    };
+
+    Vertices& vertices = m_scene.vertices[index];
+    if(!set.attributes.positions)
+      return fail("no POSITION");
+    auto positions = read<glm::vec3>(*set.attributes.positions, fastgltf::AccessorType::Vec3);
+    if(!positions)
+      return fail("its POSITION accessor isn't VEC3");
+    vertices.positions = std::move(*positions);
+    if(set.attributes.normals) {
+      auto normals = read<glm::vec3>(*set.attributes.normals, fastgltf::AccessorType::Vec3);
+      if(!normals || normals->size() != vertices.positions.size())
+        return fail("its NORMAL accessor isn't VEC3 for every vertex");
+      vertices.normals = std::move(*normals);
+    }
+    if(set.attributes.skin)
+      if(std::string error = pose(set.attributes, *m_poses[*set.attributes.skin], vertices); !error.empty())
+        return fail(error);
+    return {};
+  }
+
+  // Reads a part's triangles into m_scene.parts[index], as readVertices does a set
   std::string readPart(size_t index) const {
     const Source&              source    = m_sources[index];
     const fastgltf::Primitive& primitive = source.in(m_asset);
@@ -345,40 +519,74 @@ private:
       return std::format("mesh {} primitive {}: {}", source.mesh, source.primitive, what);
     };
 
-    Part& part          = m_scene.parts[index];
-    part.material       = source.material;
-    const auto position = primitive.findAttribute("POSITION");
-    if(position == primitive.attributes.end())
-      return fail("no POSITION");
-    auto positions = read<glm::vec3>(position->accessorIndex, fastgltf::AccessorType::Vec3);
-    if(!positions)
-      return fail("its POSITION accessor isn't VEC3");
-    part.positions = std::move(*positions);
-
+    Part& part         = m_scene.parts[index];
+    part.material      = source.material;
+    part.vertices      = source.vertices;
+    const size_t count = vertexCount(m_vertexSets[source.vertices]);
     if(primitive.indicesAccessor) {
       auto indices = read<uint32_t>(*primitive.indicesAccessor, fastgltf::AccessorType::Scalar);
       if(!indices)
         return fail("its indices accessor isn't SCALAR");
       part.indices = std::move(*indices);
     } else {
-      part.indices.resize(part.positions.size());
+      part.indices.resize(count);
       std::iota(part.indices.begin(), part.indices.end(), uint32_t(0));
     }
     part.indices.resize(part.indices.size() - part.indices.size() % 3);  // whole triangles only
     for(const uint32_t i : part.indices)
-      if(i >= part.positions.size())
-        return fail(std::format("an index {} past its {} vertices", i, part.positions.size()));
+      if(i >= count)
+        return fail(std::format("an index {} past its {} vertices", i, count));
     if(part.indices.empty())
       return fail("no triangles");
+    return {};
+  }
 
-    const auto normal = primitive.findAttribute("NORMAL");
-    if(normal != primitive.attributes.end()) {
-      auto normals = read<glm::vec3>(normal->accessorIndex, fastgltf::AccessorType::Vec3);
-      if(!normals || normals->size() != part.positions.size())
-        return fail("its NORMAL accessor isn't VEC3 for every vertex");
-      part.normals = std::move(*normals);
-    } else {
-      part.normals = faceNormals(part.positions, part.indices);
+  // Poses a skinned vertex set, and its normals if it has them, by its skin's joints: each vertex by
+  // its joints' matrices, blended by its weights over every set of influences (JOINTS_0 and
+  // WEIGHTS_0, then _1, ...). Weights are taken as shares of what they add up to, so weights that
+  // don't add up to one still pose. A vertex without weights stays as it is.
+  std::string pose(const Attributes& attributes, const Pose& skin, Vertices& vertices) const {
+    struct Influences {
+      std::vector<glm::u16vec4> joints;
+      std::vector<glm::vec4>    weights;
+    };
+    const size_t            count = vertices.positions.size();
+    std::vector<Influences> sets;
+    for(size_t n = 0; n < attributes.influences.size(); ++n) {
+      // fastgltf::validate has checked their types; normalized integer weights come in as 0..1
+      auto j = read<glm::u16vec4>(attributes.influences[n].first, fastgltf::AccessorType::Vec4);
+      auto w = read<glm::vec4>(attributes.influences[n].second, fastgltf::AccessorType::Vec4);
+      if(!j || !w || j->size() != count || w->size() != count)
+        return std::format("its JOINTS_{0} and WEIGHTS_{0} aren't VEC4 for every vertex", n);
+      sets.push_back({std::move(*j), std::move(*w)});
+    }
+
+    for(size_t v = 0; v < count; ++v) {
+      glm::mat4 position(0.0f);
+      glm::mat3 normal(0.0f);
+      float     sum = 0.0f;
+      for(const Influences& set : sets)
+        for(glm::length_t k = 0; k < glm::vec4::length(); ++k) {
+          const float weight = set.weights[v][k];
+          if(!(weight > 0.0f))  // a NaN weight counts for nothing too
+            continue;
+          const uint16_t joint = set.joints[v][k];
+          if(joint >= skin.joints.size())
+            return std::format("vertex {} is weighted to joint {} of a skin of {}", v, joint, skin.joints.size());
+          position += weight * skin.joints[joint];
+          normal += weight * skin.normals[joint];
+          sum += weight;
+        }
+      if(sum < kMinWeightSum)
+        continue;
+      // the blend of affine matrices has `sum` where a matrix has its 1
+      vertices.positions[v] = glm::vec3(position * glm::vec4(vertices.positions[v], 1.0f)) / sum;
+      if(!vertices.normals.empty()) {
+        const glm::vec3 turned = normal * vertices.normals[v];
+        const float     length = glm::length(turned);
+        if(length > 0.0f)
+          vertices.normals[v] = turned / length;
+      }
     }
     return {};
   }
@@ -392,34 +600,23 @@ private:
     return *m_defaultMaterial;
   }
 
-  const fastgltf::Asset&                                       m_asset;
-  const BufferBytes&                                           m_buffers;
-  Scene&                                                       m_scene;
-  std::vector<Source>                                          m_sources;  // one per part
-  std::map<std::pair<size_t, size_t>, std::optional<uint32_t>> m_parts;
-  std::optional<uint32_t>                                      m_defaultMaterial;
+  // A part's mesh, primitive, and skin + 1 (0 for none): a mesh posed by two skins is two parts
+  using PartKey = std::tuple<size_t, size_t, size_t>;
+
+  const fastgltf::Asset&                     m_asset;
+  const BufferBytes&                         m_buffers;
+  Scene&                                     m_scene;
+  std::vector<std::optional<size_t>>         m_parents;  // each node's
+  std::vector<glm::mat4>                     m_world;    // each node's world transform
+  std::vector<std::optional<Pose>>           m_poses;    // each skin's, if a vertex set uses it
+  std::vector<VertexSet>                     m_vertexSets;
+  std::map<Attributes, uint32_t>             m_vertexSetIndex;
+  std::vector<Source>                        m_sources;  // one per part
+  std::map<PartKey, std::optional<uint32_t>> m_parts;
+  std::optional<uint32_t>                    m_defaultMaterial;
 };
 
 }  // namespace
-
-std::vector<glm::vec3> faceNormals(const std::vector<glm::vec3>& positions, const std::vector<uint32_t>& indices) {
-  std::vector<glm::vec3> normals(positions.size(), glm::vec3(0.0f));
-  for(size_t i = 0; i + 2 < indices.size(); i += 3) {
-    const uint32_t a = indices[i], b = indices[i + 1], c = indices[i + 2];
-    if(a >= positions.size() || b >= positions.size() || c >= positions.size())
-      continue;
-    // the cross product's length is twice the triangle's area: larger faces weigh more
-    const glm::vec3 n = glm::cross(positions[b] - positions[a], positions[c] - positions[a]);
-    normals[a] += n;
-    normals[b] += n;
-    normals[c] += n;
-  }
-  for(glm::vec3& n : normals) {
-    const float length = glm::length(n);
-    n                  = length > 0.0f ? n / length : glm::vec3(0.0f, 0.0f, 1.0f);
-  }
-  return normals;
-}
 
 ImportResult importGltf(const std::filesystem::path& path) {
   ImportResult result;
@@ -445,7 +642,7 @@ ImportResult importGltf(const std::filesystem::path& path) {
   parser.setUserPointer(&chunk);
   parser.setBufferAllocationCallback(&ChunkClaim::claim, nullptr);
   // No LoadExternalBuffers: BufferBytes maps external buffers rather than fastgltf reading them whole
-  auto loaded = parser.loadGltf(data, folder, fastgltf::Options::None, fastgltf::Category::OnlyRenderable);
+  auto loaded = parser.loadGltf(data, folder, fastgltf::Options::None, kParsed);
   if(loaded.error() != fastgltf::Error::None)
     return fail(describe(loaded.error()));
   const fastgltf::Asset& asset = loaded.get();
@@ -465,7 +662,7 @@ ImportResult importGltf(const std::filesystem::path& path) {
   if(std::string error = importer.run(); !error.empty())
     return fail(error);
   if(result.scene.placements.empty())
-    return fail("nothing in it is made of triangles");
+    return fail("nothing visible in it is made of triangles");
   if(std::string problem = result.scene.firstProblem(); !problem.empty())
     return fail(problem);
   return result;

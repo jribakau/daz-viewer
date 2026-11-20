@@ -17,7 +17,8 @@ using uint2  = glm::uvec2;
 #endif
 
 /// One entry of the part table: where a part's vertices and triangles are, and its material.
-/// Positions and normals are packed xyz floats (12 bytes a vertex), indices 32-bit.
+/// Positions and normals are packed xyz floats (12 bytes a vertex), indices 32-bit. Parts that share
+/// a vertex set point at the same vertices. No normals (0): its faces are shaded flat.
 struct GpuPart {
   FV_ADDRESS(float) positions;
   FV_ADDRESS(float) normals;

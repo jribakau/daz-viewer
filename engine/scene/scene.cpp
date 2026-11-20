@@ -1,5 +1,6 @@
 #include "engine/scene/scene.hpp"
 
+#include <algorithm>
 #include <format>
 
 namespace fv::scene {
@@ -11,10 +12,17 @@ void Bounds::add(const glm::vec3& point) {
 
 Bounds Scene::bounds() const {
   Bounds bounds;
+  // a vertex set the parts of a mesh share is added once for each transform it is placed at, not once
+  // a part: the port test's figure has 22 parts on one set of 2.45 M vertices
+  std::vector<std::vector<glm::mat4>> added(vertices.size());
   for(const Placement& placement : placements) {
-    if(placement.part >= parts.size())
+    if(placement.part >= parts.size() || parts[placement.part].vertices >= vertices.size())
       continue;
-    for(const glm::vec3& p : parts[placement.part].positions)
+    std::vector<glm::mat4>& at = added[parts[placement.part].vertices];
+    if(std::ranges::find(at, placement.toWorld) != at.end())
+      continue;
+    at.push_back(placement.toWorld);
+    for(const glm::vec3& p : vertices[parts[placement.part].vertices].positions)
       bounds.add(glm::vec3(placement.toWorld * glm::vec4(p, 1.0f)));
   }
   return bounds;
@@ -29,19 +37,27 @@ uint64_t Scene::placedTriangleCount() const {
 }
 
 std::string Scene::firstProblem() const {
+  for(size_t i = 0; i < vertices.size(); ++i) {
+    const Vertices& set = vertices[i];
+    if(set.positions.empty())
+      return std::format("vertex set {} is empty", i);
+    if(!set.normals.empty() && set.normals.size() != set.positions.size())
+      return std::format("vertex set {} has {} normals for {} positions", i, set.normals.size(), set.positions.size());
+  }
   for(size_t i = 0; i < parts.size(); ++i) {
     const Part& part = parts[i];
-    if(part.positions.empty() || part.indices.empty())
+    if(part.vertices >= vertices.size())
+      return std::format("part {} indexes vertex set {}, of {}", i, part.vertices, vertices.size());
+    if(part.indices.empty())
       return std::format("part {} has no triangles", i);
-    if(part.normals.size() != part.positions.size())
-      return std::format("part {} has {} normals for {} positions", i, part.normals.size(), part.positions.size());
     if(part.indices.size() % 3 != 0)
       return std::format("part {} has {} indices, not whole triangles", i, part.indices.size());
     if(part.material >= materials.size())
       return std::format("part {} uses material {}, of {}", i, part.material, materials.size());
+    const size_t count = vertices[part.vertices].positions.size();
     for(const uint32_t index : part.indices)
-      if(index >= part.positions.size())
-        return std::format("part {} has an index {} past its {} vertices", i, index, part.positions.size());
+      if(index >= count)
+        return std::format("part {} has an index {} past its {} vertices", i, index, count);
   }
   for(size_t i = 0; i < placements.size(); ++i)
     if(placements[i].part >= parts.size())

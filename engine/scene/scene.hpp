@@ -18,13 +18,19 @@ struct Material {
   float       roughness = 1.0f;
 };
 
-/// Triangles of one material in their own space: one glTF primitive. Every part has normals (made from
-/// its faces where the file gives none) and indices (0, 1, 2, ... where it gives none).
-struct Part {
+/// Vertices in their own space that parts index: a glTF mesh's vertex arrays, which its primitives
+/// share (a skinned mesh's already posed, in the world's space).
+struct Vertices {
   std::vector<glm::vec3> positions;
-  std::vector<glm::vec3> normals;
-  std::vector<uint32_t>  indices;
-  uint32_t               material = 0;
+  std::vector<glm::vec3> normals;  ///< one a position, or none: then each face is shaded flat (glTF's rule)
+};
+
+/// Triangles of one material: one glTF primitive. Its indices are into a vertex set other parts may
+/// share (0, 1, 2, ... where the file gives none).
+struct Part {
+  uint32_t              vertices = 0;  ///< the scene's vertex set it indexes
+  std::vector<uint32_t> indices;
+  uint32_t              material = 0;
 
   size_t triangleCount() const { return indices.size() / 3; }
 };
@@ -47,10 +53,12 @@ struct Bounds {
   float radius() const { return empty() ? 0.0f : glm::length(max - min) * 0.5f; }
 };
 
-/// What a file brought in, ready for the renderer: materials, parts and where they are placed.
+/// What a file brought in, ready for the renderer: materials, vertex sets, the parts that index them
+/// and where the parts are placed.
 struct Scene {
   std::string            name;
   std::vector<Material>  materials;
+  std::vector<Vertices>  vertices;
   std::vector<Part>      parts;
   std::vector<Placement> placements;
 

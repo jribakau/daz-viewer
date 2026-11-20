@@ -37,7 +37,7 @@ TEST(ParallelFor, OneThreadIsTheCallersInOrder) {
 }
 
 TEST(ParallelFor, UsesNoMoreThreadsThanAsked) {
-  std::mutex            mutex;
+  std::mutex                mutex;
   std::set<std::thread::id> seen;
   parallelFor(200, 3, [&](size_t) {
     std::this_thread::sleep_for(std::chrono::microseconds(200));

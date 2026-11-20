@@ -7,7 +7,9 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <format>
 #include <fstream>
+#include <limits>
 #include <string_view>
 #include <vector>
 
@@ -153,6 +155,104 @@ bool near(const glm::mat4& a, const glm::mat4& b) {
   return true;
 }
 
+// A .gltf of a test's own making, its one buffer a data URI filled an accessor at a time
+class GltfBuilder {
+public:
+  // Adds the values as an accessor of `type` ("VEC3", ...) and `componentType` (5126 float, ...),
+  // in a view of its own; `more` goes into the accessor's JSON as it is. Returns its index.
+  template <typename T>
+  size_t add(const std::vector<T>& values, int componentType, std::string_view type, std::string_view more = {}) {
+    const auto components = [&] { return type == "SCALAR" ? 1u : type == "VEC3" ? 3u : type == "VEC4" ? 4u : 16u; };
+    m_bin.resize((m_bin.size() + 3) / 4 * 4);  // each view 4-aligned
+    const size_t offset = m_bin.size();
+    for(const T v : values)
+      append<T>(m_bin, {v});
+    m_views.push_back(std::format(R"({{"buffer": 0, "byteOffset": {}, "byteLength": {}}})", offset, m_bin.size() - offset));
+    m_accessors.push_back(std::format(R"({{"bufferView": {}, "componentType": {}, "count": {}, "type": "{}"{}}})",
+                                      m_views.size() - 1, componentType, values.size() / components(), type, more));
+    return m_accessors.size() - 1;
+  }
+
+  // POSITION, which glTF wants the bounds of
+  size_t positions(const std::vector<float>& xyz) {
+    glm::vec3 lo(std::numeric_limits<float>::max()), hi(std::numeric_limits<float>::lowest());
+    for(size_t i = 0; i + 2 < xyz.size(); i += 3) {
+      lo = glm::min(lo, glm::vec3(xyz[i], xyz[i + 1], xyz[i + 2]));
+      hi = glm::max(hi, glm::vec3(xyz[i], xyz[i + 1], xyz[i + 2]));
+    }
+    return add(xyz, 5126, "VEC3",
+               std::format(R"(, "min": [{}, {}, {}], "max": [{}, {}, {}])", lo.x, lo.y, lo.z, hi.x, hi.y, hi.z));
+  }
+
+  // Writes the file, `rest` being the JSON's other members ("meshes": ..., "nodes": ...)
+  std::filesystem::path save(const std::filesystem::path& path, std::string_view rest) const {
+    auto join = [](const std::vector<std::string>& items) {
+      std::string text;
+      for(const std::string& item : items)
+        text += (text.empty() ? "" : ",\n    ") + item;
+      return text;
+    };
+    write(path, std::format(R"({{
+  "asset": {{"version": "2.0"}},
+  "buffers": [{{"uri": "data:application/octet-stream;base64,{}", "byteLength": {}}}],
+  "bufferViews": [{}],
+  "accessors": [{}],
+  {}
+}})",
+                            base64(m_bin), m_bin.size(), join(m_views), join(m_accessors), rest));
+    return path;
+  }
+
+private:
+  std::vector<char>        m_bin;
+  std::vector<std::string> m_views;
+  std::vector<std::string> m_accessors;
+};
+
+// A triangle skinned to two joints, as tests vary it: "root", moved 1 along Z, and its child "arm",
+// bound at x = 1 and turned 90 degrees about Z. The mesh's own node is moved 100 along X, which a
+// skin ignores. By default vertex 0 is the root's, vertex 1 the arm's, vertex 2 three quarters the
+// root's and a quarter the arm's.
+struct SkinnedTriangle {
+  std::vector<uint16_t> joints  = {0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0};
+  std::vector<float>    weights = {1, 0, 0, 0, 1, 0, 0, 0, 0.75f, 0.25f, 0, 0};
+  // a second set of influences, eight-bit joints and normalized eight-bit weights, if not empty
+  std::vector<uint8_t> joints1, weights1;
+  bool                 rootHidden = false;
+
+  std::filesystem::path write(const std::filesystem::path& folder) const {
+    GltfBuilder  gltf;
+    const size_t positions = gltf.positions({0, 0, 0, 2, 0, 0, 0, 1, 0});
+    const size_t normals   = gltf.add<float>({0, 0, 1, 1, 0, 0, 0, 0, 1}, 5126, "VEC3");
+    const size_t j0        = gltf.add(joints, 5123, "VEC4");
+    const size_t w0        = gltf.add(weights, 5126, "VEC4");
+    std::string  secondSet;
+    if(!joints1.empty())
+      secondSet = std::format(R"(, "JOINTS_1": {}, "WEIGHTS_1": {})", gltf.add(joints1, 5121, "VEC4"),
+                              gltf.add(weights1, 5121, "VEC4", R"(, "normalized": true)"));
+    // the root's bind is where it is made (identity); the arm's, at x = 1
+    const size_t inverseBinds = gltf.add<float>(
+        {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -1, 0, 0, 1}, 5126, "MAT4");
+    return gltf.save(folder / "skinned.gltf",
+                     std::format(R"("extensionsUsed": ["KHR_node_visibility"],
+  "meshes": [{{"primitives": [{{"attributes": {{"POSITION": {}, "NORMAL": {}, "JOINTS_0": {}, "WEIGHTS_0": {}{}}}}}]}}],
+  "skins": [{{"joints": [1, 2], "inverseBindMatrices": {}}}],
+  "nodes": [
+    {{"mesh": 0, "skin": 0, "translation": [100, 0, 0]}},
+    {{"name": "root", "translation": [0, 0, 1], "children": [2]{}}},
+    {{"name": "arm", "translation": [1, 0, 0], "rotation": [0, 0, 0.70710678, 0.70710678]}}],
+  "scenes": [{{"nodes": [0, 1]}}])",
+                                 positions, normals, j0, w0, secondSet, inverseBinds,
+                                 rootHidden ? R"(, "extensions": {"KHR_node_visibility": {"visible": false}})" : ""));
+  }
+};
+
+void expectNear(const glm::vec3& actual, const glm::vec3& expected) {
+  EXPECT_NEAR(glm::distance(actual, expected), 0.0f, 1e-5f)
+      << "(" << actual.x << ", " << actual.y << ", " << actual.z << ") where (" << expected.x << ", " << expected.y
+      << ", " << expected.z << ") was expected";
+}
+
 }  // namespace
 
 class GltfImportFrom : public testing::TestWithParam<Container> {};
@@ -172,17 +272,18 @@ TEST_P(GltfImportFrom, ReadsPartsOncePlacesThemByTheirNodesAndFillsInWhatTheFile
   ASSERT_EQ(scene.placements.size(), 3u);  // and placed twice
   EXPECT_TRUE(scene.firstProblem().empty()) << scene.firstProblem();
 
-  // the triangle: indices made up, normals from its face (counter-clockwise in XY: +Z)
+  // the triangle: indices made up, and no normals, so its face is shaded flat (glTF's rule)
   const auto& triangle = scene.parts[scene.placements[0].part];
   EXPECT_EQ(triangle.indices, (std::vector<uint32_t>{0, 1, 2}));
-  for(const glm::vec3& n : triangle.normals)
-    EXPECT_NEAR(glm::length(n - glm::vec3(0, 0, 1)), 0.0f, 1e-6f);
+  EXPECT_EQ(scene.vertices[triangle.vertices].positions.size(), 3u);
+  EXPECT_TRUE(scene.vertices[triangle.vertices].normals.empty());
   EXPECT_TRUE(near(scene.placements[0].toWorld, glm::translate(glm::mat4(1.0f), glm::vec3(1, 2, 3))));
 
   // the quad, under a parent that scales by 2: the child's world is the parent's times its own
   EXPECT_EQ(scene.placements[1].part, scene.placements[2].part);
   const auto& quad = scene.parts[scene.placements[1].part];
   EXPECT_EQ(quad.indices, (std::vector<uint32_t>{0, 1, 2, 0, 2, 3}));
+  EXPECT_EQ(scene.vertices[quad.vertices].normals.size(), 4u);
   const glm::mat4 parent = glm::scale(glm::mat4(1.0f), glm::vec3(2.0f));
   EXPECT_TRUE(near(scene.placements[1].toWorld, parent));
   EXPECT_TRUE(near(scene.placements[2].toWorld, parent * glm::translate(glm::mat4(1.0f), glm::vec3(0, 0, 5))));
@@ -245,11 +346,146 @@ TEST(GltfImport, AFileWithNoTrianglesIsRefused) {
   EXPECT_NE(result.error.find("triangles"), std::string::npos) << result.error;
 }
 
-TEST(GltfImport, FaceNormalsWeighByAreaAndAreUnitLength) {
-  // a big triangle facing +Z and a tiny one facing +X share vertex 0
-  const std::vector<glm::vec3> positions = {{0, 0, 0}, {10, 0, 0}, {0, 10, 0}, {0, 0.1f, 0}, {0, 0, 0.1f}};
-  const auto                   normals   = fv::io::faceNormals(positions, {0, 1, 2, 0, 3, 4});
-  EXPECT_NEAR(glm::length(normals[0]), 1.0f, 1e-6f);
-  EXPECT_GT(normals[0].z, 0.99f);  // the big face wins
-  EXPECT_NEAR(glm::length(normals[4] - glm::vec3(1, 0, 0)), 0.0f, 1e-6f);
+TEST(GltfImport, PrimitivesThatReadTheSameVerticesShareThemAndASkinMakesItsOwn) {
+  // one mesh of three primitives over four vertices: two read POSITION and NORMAL, as a glTF
+  // exporter writes a mesh of several materials; the third reads POSITION alone. A skinned node and a
+  // plain one both use it.
+  const auto   folder = testFolder("shared");
+  GltfBuilder  gltf;
+  const size_t positions = gltf.positions({0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0});
+  const size_t normals   = gltf.add<float>({0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1}, 5126, "VEC3");
+  const size_t first     = gltf.add<uint16_t>({0, 1, 2}, 5123, "SCALAR");
+  const size_t second    = gltf.add<uint16_t>({0, 2, 3}, 5123, "SCALAR");
+  const size_t joints    = gltf.add<uint16_t>({0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 5123, "VEC4");
+  const size_t weights   = gltf.add<float>({1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0}, 5126, "VEC4");
+  const auto path = gltf.save(folder / "shared.gltf", std::format(R"("meshes": [{{"primitives": [
+    {{"attributes": {{"POSITION": {0}, "NORMAL": {1}, "JOINTS_0": {4}, "WEIGHTS_0": {5}}}, "indices": {2}}},
+    {{"attributes": {{"POSITION": {0}, "NORMAL": {1}, "JOINTS_0": {4}, "WEIGHTS_0": {5}}}, "indices": {3}}},
+    {{"attributes": {{"POSITION": {0}, "JOINTS_0": {4}, "WEIGHTS_0": {5}}}, "indices": {3}}}]}}],
+  "skins": [{{"joints": [2]}}],
+  "nodes": [{{"mesh": 0}}, {{"mesh": 0, "skin": 0}}, {{"translation": [0, 0, 7]}}],
+  "scenes": [{{"nodes": [0, 1, 2]}}])",
+                                                                  positions, normals, first, second, joints, weights));
+  const auto result = importGltf(path);
+  ASSERT_TRUE(result.ok()) << result.error;
+  const auto& scene = result.scene;
+  ASSERT_EQ(scene.parts.size(), 6u);     // three primitives, plain and skinned
+  ASSERT_EQ(scene.vertices.size(), 4u);  // with and without normals, plain and skinned
+  EXPECT_TRUE(scene.firstProblem().empty()) << scene.firstProblem();
+  const auto setOf = [&](size_t placement) { return scene.parts[scene.placements[placement].part].vertices; };
+  EXPECT_EQ(setOf(0), setOf(1));  // the first two primitives share their vertices
+  EXPECT_NE(setOf(0), setOf(2));  // the third reads no normals
+  EXPECT_NE(setOf(0), setOf(3));  // the skinned node's are posed: a set of their own
+  EXPECT_EQ(setOf(3), setOf(4));
+  EXPECT_EQ(scene.parts[scene.placements[1].part].indices, (std::vector<uint32_t>{0, 2, 3}));
+  // the skinned set, moved along Z with its joint
+  EXPECT_NEAR(scene.vertices[setOf(3)].positions[2].z, 7.0f, 1e-5f);
+  EXPECT_NEAR(scene.vertices[setOf(0)].positions[2].z, 0.0f, 1e-5f);
+  // the bounds see each set once a transform: the plain mesh at z = 0, the skinned one at z = 7
+  EXPECT_NEAR(scene.bounds().max.z, 7.0f, 1e-5f);
+  EXPECT_NEAR(scene.bounds().min.z, 0.0f, 1e-5f);
+}
+
+TEST(GltfImport, ASkinnedMeshIsPosedByItsJointsAndNotItsNode) {
+  const auto result = importGltf(SkinnedTriangle{}.write(testFolder("skinned")));
+  ASSERT_TRUE(result.ok()) << result.error;
+  const auto& scene = result.scene;
+  ASSERT_EQ(scene.placements.size(), 1u);
+  EXPECT_TRUE(near(scene.placements[0].toWorld, glm::mat4(1.0f)));  // posed into the world: the node's x = 100 ignored
+  const auto& posed = scene.vertices[scene.parts[scene.placements[0].part].vertices];
+
+  // the root's vertex moves with it; the arm's, from x = 2, is a unit past the arm's pivot, turned to
+  // point along Y; the blend is three quarters of the root's (0, 1, 1) and a quarter of the arm's (0, -1, 1)
+  expectNear(posed.positions[0], {0, 0, 1});
+  expectNear(posed.positions[1], {1, 1, 1});
+  expectNear(posed.positions[2], {0, 0.5f, 1});
+  // normals turn with their joints: the arm's +X becomes +Y, and a turn about Z leaves +Z alone
+  expectNear(posed.normals[0], {0, 0, 1});
+  expectNear(posed.normals[1], {0, 1, 0});
+  expectNear(posed.normals[2], {0, 0, 1});
+}
+
+TEST(GltfImport, SkinWeightsAreSharesAndAVertexWithoutWeightsStaysPut) {
+  SkinnedTriangle triangle;
+  triangle.joints   = {0, 9, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0};               // joint 9 doesn't exist, but has no weight
+  triangle.weights  = {0, 0, 0, 0, 0.5f, 0, 0, 0, 0.375f, 0.125f, 0, 0};  // none, half, and half of the usual
+  const auto result = importGltf(triangle.write(testFolder("weights")));
+  ASSERT_TRUE(result.ok()) << result.error;
+  const auto& posed = result.scene.vertices[0];
+  expectNear(posed.positions[0], {0, 0, 0});  // where the file put it, not collapsed onto the origin of a joint
+  expectNear(posed.normals[0], {0, 0, 1});
+  expectNear(posed.positions[1], {1, 1, 1});
+  expectNear(posed.positions[2], {0, 0.5f, 1});
+}
+
+TEST(GltfImport, EverySetOfInfluencesPosesAndEightBitWeightsAreFractions) {
+  SkinnedTriangle triangle;
+  triangle.weights  = {1, 0, 0, 0, 1, 0, 0, 0, 0.8f, 0, 0, 0};
+  triangle.joints1  = {0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0};
+  triangle.weights1 = {0, 0, 0, 0, 0, 0, 0, 0, 51, 0, 0, 0};  // 51 / 255 = 0.2 of the arm's
+  const auto result = importGltf(triangle.write(testFolder("second_set")));
+  ASSERT_TRUE(result.ok()) << result.error;
+  expectNear(result.scene.vertices[0].positions[2], {0, 0.6f, 1});  // 0.8 of (0, 1, 1) and 0.2 of (0, -1, 1)
+}
+
+TEST(GltfImport, AVertexWeightedToAJointTheSkinHasNotIsRefused) {
+  SkinnedTriangle triangle;
+  triangle.joints   = {0, 0, 0, 0, 7, 0, 0, 0, 0, 1, 0, 0};
+  const auto result = importGltf(triangle.write(testFolder("bad_joint")));
+  EXPECT_FALSE(result.ok());
+  EXPECT_NE(result.error.find("joint 7"), std::string::npos) << result.error;
+}
+
+TEST(GltfImport, AHiddenJointStillPosesItsSkin) {
+  SkinnedTriangle triangle;
+  triangle.rootHidden = true;  // and with it the arm, its child
+  const auto result   = importGltf(triangle.write(testFolder("hidden_joint")));
+  ASSERT_TRUE(result.ok()) << result.error;
+  ASSERT_EQ(result.scene.placements.size(), 1u);
+  expectNear(result.scene.vertices[0].positions[1], {1, 1, 1});
+}
+
+TEST(GltfImport, AHiddenNodeIsLeftOutWithEverythingBelowIt) {
+  const auto   folder = testFolder("hidden");
+  GltfBuilder  gltf;
+  const size_t positions = gltf.positions({0, 0, 0, 1, 0, 0, 0, 1, 0});
+  const auto   path      = gltf.save(folder / "hidden.gltf", std::format(R"("extensionsUsed": ["KHR_node_visibility"],
+  "meshes": [{{"primitives": [{{"attributes": {{"POSITION": {}}}}}]}}],
+  "nodes": [
+    {{"mesh": 0}},
+    {{"mesh": 0, "children": [2], "extensions": {{"KHR_node_visibility": {{"visible": false}}}}}},
+    {{"mesh": 0, "translation": [0, 0, 5]}}],
+  "scenes": [{{"nodes": [0, 1]}}])",
+                                                                         positions));
+  const auto   result    = importGltf(path);
+  ASSERT_TRUE(result.ok()) << result.error;
+  EXPECT_EQ(result.scene.placements.size(), 1u);  // node 0's; node 1 is hidden, and node 2 under it
+
+  // with node 0 hidden too there is nothing to draw
+  GltfBuilder  none;
+  const size_t nonePositions = none.positions({0, 0, 0, 1, 0, 0, 0, 1, 0});
+  const auto nothing = importGltf(none.save(folder / "none.gltf", std::format(R"("extensionsUsed": ["KHR_node_visibility"],
+  "meshes": [{{"primitives": [{{"attributes": {{"POSITION": {}}}}}]}}],
+  "nodes": [{{"mesh": 0, "extensions": {{"KHR_node_visibility": {{"visible": false}}}}}}],
+  "scenes": [{{"nodes": [0]}}])",
+                                                                              nonePositions)));
+  EXPECT_FALSE(nothing.ok());
+  EXPECT_NE(nothing.error.find("visible"), std::string::npos) << nothing.error;
+}
+
+TEST(GltfImport, ANodeHierarchyThatIsntATreeIsRefused) {
+  const auto folder = testFolder("not_a_tree");
+  auto       import = [&](std::string_view name, std::string_view nodes) {
+    GltfBuilder  gltf;
+    const size_t positions = gltf.positions({0, 0, 0, 1, 0, 0, 0, 1, 0});
+    return importGltf(gltf.save(folder / name, std::format(R"("meshes": [{{"primitives": [{{"attributes": {{"POSITION": {}}}}}]}}],
+  "nodes": [{}])",
+                                                           positions, nodes)));
+  };
+  const auto cycle = import("cycle.gltf", R"({"mesh": 0, "children": [1]}, {"children": [0]})");
+  EXPECT_FALSE(cycle.ok());
+  EXPECT_NE(cycle.error.find("its own ancestor"), std::string::npos) << cycle.error;
+  const auto twoParents = import("two_parents.gltf", R"({"children": [2]}, {"children": [2]}, {"mesh": 0})");
+  EXPECT_FALSE(twoParents.ok());
+  EXPECT_NE(twoParents.error.find("two parents"), std::string::npos) << twoParents.error;
 }

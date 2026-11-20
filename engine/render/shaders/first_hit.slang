@@ -49,8 +49,15 @@ void main(uint3 id: SV_DispatchThreadID)
     const uint    first    = query.CommittedPrimitiveIndex() * 3;
     const uint3   triangle = uint3(part.indices[first], part.indices[first + 1], part.indices[first + 2]);
     const float2  b        = query.CommittedTriangleBarycentrics();
-    const float3  normal   = vertex3(part.normals, triangle.x) * (1.0 - b.x - b.y)
-                          + vertex3(part.normals, triangle.y) * b.x + vertex3(part.normals, triangle.z) * b.y;
+    float3        normal;
+    if(part.normals != nullptr)
+      normal = vertex3(part.normals, triangle.x) * (1.0 - b.x - b.y) + vertex3(part.normals, triangle.y) * b.x
+               + vertex3(part.normals, triangle.z) * b.y;
+    else  // the file gave none: the face's own, as glTF has it
+    {
+      const float3 p0 = vertex3(part.positions, triangle.x);
+      normal          = cross(vertex3(part.positions, triangle.y) - p0, vertex3(part.positions, triangle.z) - p0);
+    }
 
     // a normal goes to the world by the inverse transpose: row vector times world-to-object's 3x3
     const float3x4 worldToObject = query.CommittedWorldToObject3x4();

@@ -89,13 +89,18 @@ std::string GpuScene::create(const Device& device, nvvk::ResourceAllocator& allo
   Pending&       pending = *m_pending;
   const VkDevice dev     = device.context().getDevice();
 
-  // Where every part's vertices and triangles go, packed one after the other
-  std::vector<uint32_t> vertexOffset(scene.parts.size()), indexOffset(scene.parts.size());
-  size_t                vertices = 0, indices = 0;
+  // Where every vertex set and every part's triangles go, packed one after the other. A set without
+  // normals takes no room among them: its faces are shaded flat.
+  std::vector<size_t> vertexOffset(scene.vertices.size()), normalOffset(scene.vertices.size()), indexOffset(scene.parts.size());
+  size_t vertices = 0, normals = 0, indices = 0;
+  for(size_t v = 0; v < scene.vertices.size(); ++v) {
+    vertexOffset[v] = vertices;
+    normalOffset[v] = normals;
+    vertices += scene.vertices[v].positions.size();
+    normals += scene.vertices[v].normals.size();
+  }
   for(size_t p = 0; p < scene.parts.size(); ++p) {
-    vertexOffset[p] = uint32_t(vertices);
-    indexOffset[p]  = uint32_t(indices);
-    vertices += scene.parts[p].positions.size();
+    indexOffset[p] = indices;
     indices += scene.parts[p].indices.size();
   }
   auto fail = [&](std::string_view what, VkResult result) {
@@ -103,12 +108,20 @@ std::string GpuScene::create(const Device& device, nvvk::ResourceAllocator& allo
     return std::format("{} ({})", what, string_VkResult(result));
   };
   VkResult r = alloc.createBuffer(m_positions, vertices * sizeof(glm::vec3), kGeometryUsage);
-  if(r == VK_SUCCESS)
-    r = alloc.createBuffer(m_normals, vertices * sizeof(glm::vec3), kTableUsage);
+  if(r == VK_SUCCESS && normals > 0)
+    r = alloc.createBuffer(m_normals, normals * sizeof(glm::vec3), kTableUsage);
   if(r == VK_SUCCESS)
     r = alloc.createBuffer(m_indices, indices * sizeof(uint32_t), kGeometryUsage);
   if(r != VK_SUCCESS)
     return fail("the scene's geometry doesn't fit in GPU memory", r);
+  auto positionsOf = [&](uint32_t set) {
+    return m_positions.address + VkDeviceAddress(vertexOffset[set] * sizeof(glm::vec3));
+  };
+  auto normalsOf = [&](uint32_t set) {  // 0 for a set shaded flat
+    return scene.vertices[set].normals.empty() ? VkDeviceAddress(0) :
+                                                 m_normals.address + VkDeviceAddress(normalOffset[set] * sizeof(glm::vec3));
+  };
+  auto indicesOf = [&](size_t part) { return m_indices.address + VkDeviceAddress(indexOffset[part] * sizeof(uint32_t)); };
 
   // One BLAS a layout entry, each part one of its geometries
   const BlasLayout layout = layOutBlases(scene);
@@ -128,11 +141,11 @@ std::string GpuScene::create(const Device& device, nvvk::ResourceAllocator& allo
       geometry.geometry.triangles = {
           .sType        = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR,
           .vertexFormat = VK_FORMAT_R32G32B32_SFLOAT,
-          .vertexData   = {.deviceAddress = m_positions.address + VkDeviceAddress(vertexOffset[p]) * sizeof(glm::vec3)},
+          .vertexData   = {.deviceAddress = positionsOf(part.vertices)},
           .vertexStride = sizeof(glm::vec3),
-          .maxVertex    = uint32_t(part.positions.size() - 1),
+          .maxVertex    = uint32_t(scene.vertices[part.vertices].positions.size() - 1),
           .indexType    = VK_INDEX_TYPE_UINT32,
-          .indexData    = {.deviceAddress = m_indices.address + VkDeviceAddress(indexOffset[p]) * sizeof(uint32_t)},
+          .indexData    = {.deviceAddress = indicesOf(p)},
       };
       build.addGeometry(geometry, {.primitiveCount = uint32_t(part.triangleCount())});
     }
@@ -173,9 +186,9 @@ std::string GpuScene::create(const Device& device, nvvk::ResourceAllocator& allo
   std::vector<shaderio::GpuPart>& parts = pending.parts;
   parts.reserve(layout.entries.size());
   for(const uint32_t p : layout.entries)
-    parts.push_back({.positions = m_positions.address + VkDeviceAddress(vertexOffset[p]) * sizeof(glm::vec3),
-                     .normals   = m_normals.address + VkDeviceAddress(vertexOffset[p]) * sizeof(glm::vec3),
-                     .indices   = m_indices.address + VkDeviceAddress(indexOffset[p]) * sizeof(uint32_t),
+    parts.push_back({.positions = positionsOf(scene.parts[p].vertices),
+                     .normals   = normalsOf(scene.parts[p].vertices),
+                     .indices   = indicesOf(p),
                      .material  = scene.parts[p].material,
                      .pad       = 0});
   std::vector<shaderio::GpuMaterial>& materials = pending.materials;
@@ -196,15 +209,18 @@ std::string GpuScene::create(const Device& device, nvvk::ResourceAllocator& allo
      r != VK_SUCCESS)
     return fail("the build's scratch memory doesn't fit in GPU memory", r);
 
-  // What the caller copies in: each part's geometry where it was placed above, then the tables
+  // What the caller copies in: each vertex set and part's triangles where they were placed above, then
+  // the tables
   uploads.clear();
-  uploads.reserve(scene.parts.size() * 3 + 3);
-  for(size_t p = 0; p < scene.parts.size(); ++p) {
-    const scene::Part& part = scene.parts[p];
-    uploads.push_back({m_positions.buffer, VkDeviceSize(vertexOffset[p]) * sizeof(glm::vec3), bytesOf(part.positions)});
-    uploads.push_back({m_normals.buffer, VkDeviceSize(vertexOffset[p]) * sizeof(glm::vec3), bytesOf(part.normals)});
-    uploads.push_back({m_indices.buffer, VkDeviceSize(indexOffset[p]) * sizeof(uint32_t), bytesOf(part.indices)});
+  uploads.reserve(scene.vertices.size() * 2 + scene.parts.size() + 3);
+  for(size_t v = 0; v < scene.vertices.size(); ++v) {
+    const scene::Vertices& set = scene.vertices[v];
+    uploads.push_back({m_positions.buffer, VkDeviceSize(vertexOffset[v] * sizeof(glm::vec3)), bytesOf(set.positions)});
+    if(!set.normals.empty())
+      uploads.push_back({m_normals.buffer, VkDeviceSize(normalOffset[v] * sizeof(glm::vec3)), bytesOf(set.normals)});
   }
+  for(size_t p = 0; p < scene.parts.size(); ++p)
+    uploads.push_back({m_indices.buffer, VkDeviceSize(indexOffset[p] * sizeof(uint32_t)), bytesOf(scene.parts[p].indices)});
   uploads.push_back({m_instances.buffer, 0, bytesOf(instances)});
   uploads.push_back({m_parts.buffer, 0, bytesOf(parts)});
   uploads.push_back({m_materials.buffer, 0, bytesOf(materials)});

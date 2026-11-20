@@ -17,11 +17,11 @@ struct ImportResult {
 
 /// Reads a .gltf or .glb file (fastgltf) into a scene: the default scene's nodes with their world
 /// transforms, each mesh's triangle primitives as parts (a mesh several nodes use is read once), and
-/// the materials' metallic-roughness factors. Other primitive modes are skipped. Files whose geometry
-/// needs a decoder (Draco, meshopt) are refused with a reason.
+/// the materials' metallic-roughness factors. Primitives that read the same vertex accessors share
+/// one vertex set, read once; without NORMAL its faces are shaded flat. A skinned mesh is posed as
+/// its joints stand, into the world; a node KHR_node_visibility hides is left out with all below it.
+/// Other primitive modes are skipped. Files whose geometry needs a decoder (Draco, meshopt) are
+/// refused with a reason.
 ImportResult importGltf(const std::filesystem::path& path);
-
-/// Area-weighted vertex normals from a part's faces, for a file that gives none
-std::vector<glm::vec3> faceNormals(const std::vector<glm::vec3>& positions, const std::vector<uint32_t>& indices);
 
 }  // namespace fv::io
