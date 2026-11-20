@@ -40,9 +40,21 @@ function(fv_target_defaults target)
   target_compile_definitions(${target} PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 endfunction()
 
-# A module: the static library fv_<name>, linking DEPS publicly and PRIVATE_DEPS privately.
+# A module: the static library fv_<name>, linking DEPS publicly and PRIVATE_DEPS privately. A module
+# of headers alone is an interface library, its DEPS passed on to what links it.
 function(fv_module name)
   cmake_parse_arguments(ARG "" "" "SOURCES;DEPS;PRIVATE_DEPS" ${ARGN})
+  set(_compiled ${ARG_SOURCES})
+  list(FILTER _compiled INCLUDE REGEX "\\.(cpp|cc|c)$")
+  if(NOT _compiled)
+    add_library(fv_${name} INTERFACE ${ARG_SOURCES})
+    fv_target_defaults(fv_${name})
+    if(ARG_DEPS)
+      target_link_libraries(fv_${name} INTERFACE ${ARG_DEPS})
+    endif()
+    set_property(TARGET fv_${name} PROPERTY FOLDER "Engine")
+    return()
+  endif()
   add_library(fv_${name} STATIC ${ARG_SOURCES})
   fv_target_defaults(fv_${name})
   if(ARG_DEPS)

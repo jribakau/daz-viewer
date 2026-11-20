@@ -3,11 +3,16 @@
 #include <QMainWindow>
 #include <QTimer>
 
+#include <memory>
+
 class QLabel;
 class QMenu;
 
 namespace fv::render {
 class Device;
+}
+namespace fv::session {
+class Session;
 }
 
 namespace fv::app {
@@ -15,7 +20,8 @@ namespace fv::app {
 class ViewportWidget;
 
 /// Figure Viewer's window: the viewport, the menus, and a status bar with what the viewport is
-/// drawing.
+/// drawing. It holds the session (the document being worked on), which the menus, the viewport's
+/// mouse and keys, and the files opened all go through.
 class MainWindow final : public QMainWindow {
   Q_OBJECT
 
@@ -26,8 +32,7 @@ public:
   /// Starts the viewport's render thread. Call once the window is shown.
   /// @return what went wrong, for the user; empty on success
   [[nodiscard]] QString startViewport();
-  /// Opens a .gltf or .glb (imported on the viewport's loader, then drawn in place of the scene), or
-  /// takes a .fvscene's view, look and lighting (Viewport::openSceneFile).
+  /// Opens a .gltf, .glb or .fvscene into the session (session::Session::open)
   void open(const QString& path);
   /// Shows the window for an unattended run (--smoke): behind the other windows, never taking the
   /// focus. From then on nothing waits on a dialog: a failed open is logged as an error instead.
@@ -42,12 +47,13 @@ private:
   void openDialog();
   void updateStatus();
 
-  render::Device& m_device;
-  ViewportWidget* m_viewport = nullptr;
-  QLabel*         m_status   = nullptr;
-  QTimer          m_statusTimer;
-  bool            m_unattended      = false;
-  bool            m_reportedFailure = false;  // the viewport's failure() has been shown
+  render::Device&                   m_device;
+  ViewportWidget*                   m_viewport = nullptr;
+  std::unique_ptr<session::Session> m_session;  // draws with m_viewport
+  QLabel*                           m_status = nullptr;
+  QTimer                            m_statusTimer;
+  bool                              m_unattended      = false;
+  bool                              m_reportedFailure = false;  // the viewport's failure() has been shown
 };
 
 }  // namespace fv::app

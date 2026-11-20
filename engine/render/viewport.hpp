@@ -4,12 +4,13 @@
 #include "engine/core/worker.hpp"
 #include "engine/render/renderer.hpp"
 #include "engine/render/scene_builder.hpp"
+#include "engine/scene/scene.hpp"
+#include "engine/scene/stage.hpp"
 
 #include <nvvk/swapchain.hpp>
 
 #include <atomic>
 #include <chrono>
-#include <filesystem>
 #include <functional>
 #include <mutex>
 #include <string>
@@ -21,17 +22,17 @@ namespace fv::render {
 class Device;
 
 /// Draws into one native window on a render thread of its own, so the UI thread never waits on the
-/// GPU or the engine: a shader build or a long frame stalls this thread, not the window. Loading a
-/// file stalls neither: the import and the scene's GPU build run on a loader thread of their own,
-/// the build on a queue of its own beside the frames, and the render thread only swaps the finished
-/// scene in.
+/// GPU or the engine: a shader build or a long frame stalls this thread, not the window. Putting a
+/// scene on the GPU stalls neither: it is built on a thread of its own, on a queue of its own beside
+/// the frames, and the render thread only swaps the finished scene in.
 ///
-/// The UI talks to it only through the calls below, each of which posts a command the render thread
-/// runs before its next frame, and reads back stats(), sceneInfo(), takeErrors() and failure(). The
-/// render thread owns the swapchain, the frame ring and the renderer, and presents the renderer's
-/// picture, or a test pattern when it has none.
+/// It draws what it is given (the stage, the framing, the scene), and knows no files or documents:
+/// session::Session decides what to draw. The calls below post commands the render thread runs before
+/// its next frame; stats() and failure() read back how it draws. The render thread owns the
+/// swapchain, the frame ring and the renderer, and presents the renderer's picture, or a test pattern
+/// when it has none.
 ///
-/// It runs once: stop() closes its loader and its command queue for good, so a stopped viewport
+/// It runs once: stop() closes its build thread and its command queue for good, so a stopped viewport
 /// can't be started again; make another.
 class Viewport {
 public:
@@ -43,17 +44,10 @@ public:
     double   sinceFrameMs = 0;  ///< how long ago the last frame was presented: grows while the render thread is busy
   };
 
-  /// The scene drawn, and the file on its way
-  struct SceneInfo {
-    std::string name;               ///< the scene drawn's file; empty before one
-    std::string loadingName;        ///< the last file asked for, while `loading`
-    bool        loading   = false;  ///< until every load asked for has finished
-    uint64_t    triangles = 0;
-    uint32_t    parts     = 0;
-    uint32_t    blases    = 0;
-    uint32_t    instances = 0;
-    double      importMs  = 0;
-    double      buildMs   = 0;
+  /// What came of putting a scene on the GPU (setScene)
+  struct Built {
+    std::string     error;  ///< empty on success
+    GpuScene::Stats stats;
   };
 
   Viewport()                           = default;
@@ -77,25 +71,16 @@ public:
   /// Blocks the render thread for `duration`, as a long shader build would; the window must stay live.
   void stall(std::chrono::milliseconds duration);
 
-  /// Imports a .gltf or .glb and builds it on the GPU, on the loader, then draws it in place of the
-  /// scene drawn.
-  void load(const std::filesystem::path& path);
-  /// Reads a .fvscene on the loader and takes its view, and what it gives of the look and the
-  /// lighting (io::readSceneFile): the rest stays as it was. A scene loaded after it keeps the view.
-  /// What it asks for that isn't drawn yet goes to the log.
-  void openSceneFile(const std::filesystem::path& path);
-  /// Camera moves, in the view's pixels (see scene::OrbitCamera)
-  void orbit(float dx, float dy);
-  void pan(float dx, float dy, float viewWidth, float viewHeight);
-  void dolly(float steps);
-  void frameScene();
-  /// Composes the view for a frame of `aspect` (width over height), drawn as a guide; 0 for none
-  void setFrameAspect(float aspect);
+  /// Builds `scene` on the GPU, beside the frames, and draws it in place of the scene drawn, its ground
+  /// under `bounds`. `done` gets what came of it once it is drawn or has failed: on the render thread
+  /// or the build's. A viewport that isn't running, or has failed, never calls it.
+  void setScene(std::shared_ptr<const scene::Scene> scene, const scene::Bounds& bounds, std::function<void(Built)> done);
+  /// Draws with `stage` (the view, the look, the light) from the next frame on
+  void setStage(const scene::Stage& stage);
+  /// Composes the view for `framing`, drawn as a guide
+  void setFraming(const scene::Framing& framing);
 
-  Stats     stats() const;
-  SceneInfo sceneInfo() const;
-  /// Why each open (a load or a scene file) failed since the last call, in order; each is given once
-  std::vector<std::string> takeErrors();
+  Stats stats() const;
   /// Why the render thread stopped drawing for good (the GPU lost, a frame that couldn't be made or
   /// submitted), for the user; empty while it draws. The window and the UI carry on without it.
   std::string failure() const;
@@ -128,29 +113,26 @@ private:
   [[nodiscard]] std::string createFrames();
   void                      destroyFrames();
 
-  Device*                                   m_device        = nullptr;
-  VkSurfaceKHR                              m_surface       = VK_NULL_HANDLE;
-  VkCommandPool                             m_transientPool = VK_NULL_HANDLE;  // the swapchain's layout changes
-  nvvk::Swapchain                           m_swapchain;
-  Renderer                                  m_renderer;
-  SceneBuilder                              m_builder;  // the loader's, or the render thread's without an upload queue
-  VkExtent2D                                m_extent{};
-  std::vector<Frame>                        m_frames;
-  VkSemaphore                               m_timeline               = VK_NULL_HANDLE;  // a frame's GPU work done
-  uint32_t                                  m_ring                   = 0;
-  bool                                      m_vsync                  = true;
-  bool                                      m_started                = false;  // start() was called: it runs once
-  bool                                      m_reportedSwapchainError = false;  // logged once until a frame is presented
-  std::stop_token                           m_stop;
+  Device*            m_device        = nullptr;
+  VkSurfaceKHR       m_surface       = VK_NULL_HANDLE;
+  VkCommandPool      m_transientPool = VK_NULL_HANDLE;  // the swapchain's layout changes
+  nvvk::Swapchain    m_swapchain;
+  Renderer           m_renderer;
+  SceneBuilder       m_builder;  // the build thread's, or the render thread's without an upload queue
+  VkExtent2D         m_extent{};
+  std::vector<Frame> m_frames;
+  VkSemaphore        m_timeline               = VK_NULL_HANDLE;  // a frame's GPU work done
+  uint32_t           m_ring                   = 0;
+  bool               m_vsync                  = true;
+  bool               m_started                = false;  // start() was called: it runs once
+  bool               m_reportedSwapchainError = false;  // logged once until a frame is presented
+  std::stop_token    m_stop;
   core::CommandQueue<std::function<void()>> m_commands;
   std::jthread                              m_thread;
-  core::Worker                              m_loader;
+  core::Worker                              m_buildThread;  // puts scenes on the GPU, one at a time
 
-  mutable std::mutex       m_sceneMutex;  // guards the four below
-  SceneInfo                m_sceneInfo;
-  std::vector<std::string> m_errors;             // failed opens not yet taken (takeErrors)
-  uint32_t                 m_loadsUnderWay = 0;  // asked for and not yet finished
-  std::string              m_failure;            // why the drawing stopped (failure)
+  mutable std::mutex m_failureMutex;
+  std::string        m_failure;  // why the drawing stopped (failure)
 
   std::atomic<uint64_t> m_statFrames{0};
   std::atomic<double>   m_statFrameMs{0};

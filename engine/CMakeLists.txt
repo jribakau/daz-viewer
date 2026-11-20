@@ -1,6 +1,6 @@
-# The engine: a GPU-free core, scene and file formats, and the renderer on nvpro_core2's Vulkan
-# helpers. Each module is a library of its own (fv_module, cmake/FvTargets.cmake) with its tests
-# beside it (fv_test).
+# The engine: a GPU-free core, scene and file formats, the document and the session that works on
+# it, and the renderer on nvpro_core2's Vulkan helpers. Each module is a library of its own
+# (fv_module, cmake/FvTargets.cmake) with its tests beside it (fv_test).
 
 # Threads and files: what every other module may use
 fv_module(core
@@ -13,7 +13,8 @@ fv_test(core
   SOURCES core/tests/command_queue_test.cpp core/tests/mapped_file_test.cpp core/tests/parallel_test.cpp core/tests/worker_test.cpp
   DEPS fv_core)
 
-# The scene, Vulkan-free and knowing no file format: parts, materials, placements, the camera, the look
+# The scene, Vulkan-free and knowing no file format: parts, materials, placements, the camera, the
+# stage (the view, the look, the light)
 fv_module(scene
   SOURCES
     scene/camera.cpp scene/camera.hpp
@@ -22,6 +23,7 @@ fv_module(scene
     scene/look.hpp
     scene/math.hpp
     scene/scene.cpp scene/scene.hpp
+    scene/stage.hpp
   DEPS glm)
 fv_test(scene SOURCES scene/tests/camera_test.cpp scene/tests/lighting_test.cpp scene/tests/look_test.cpp DEPS fv_scene)
 
@@ -60,8 +62,23 @@ fv_module(render
     render/viewport.cpp render/viewport.hpp
     render/vma.cpp
     ${FV_SHADERS} ${FV_SHADER_HEADERS_IN} ${FV_SPIRV_HEADERS}
-  DEPS fv_core fv_scene nvpro2::nvvk
-  PRIVATE_DEPS fv_io)  # the viewport loads files
+  DEPS fv_core fv_scene nvpro2::nvvk)
 target_include_directories(fv_render PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/shaders")
 fv_test(render SOURCES render/tests/blas_layout_test.cpp render/tests/studio_test.cpp render/tests/test_pattern_test.cpp
   DEPS fv_render)
+
+# The document being worked on, as it is saved: plain data, no GPU, no files
+fv_module(doc
+  SOURCES doc/document.hpp
+  DEPS fv_scene)
+
+# The session: the document on the UI thread, the files it opens (on a loader of its own) and the
+# camera's controls, and what it sends a display to draw (render::Viewport, through the app). No GPU:
+# its tests stand in for the display.
+fv_module(session
+  SOURCES
+    session/orbit_camera.cpp session/orbit_camera.hpp
+    session/session.cpp session/session.hpp
+  DEPS fv_core fv_doc fv_scene
+  PRIVATE_DEPS fv_io nvpro2::nvutils)
+fv_test(session SOURCES session/tests/orbit_camera_test.cpp session/tests/session_test.cpp DEPS fv_session)

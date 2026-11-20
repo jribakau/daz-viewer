@@ -2,6 +2,7 @@
 
 #include "app/viewport_widget.hpp"
 #include "engine/render/device.hpp"
+#include "engine/session/session.hpp"
 
 #include <nvutils/logger.hpp>
 
@@ -62,6 +63,12 @@ MainWindow::MainWindow(render::Device& device)
   setWindowTitle(QApplication::applicationName());
   m_viewport = new ViewportWidget(device, this);
   setCentralWidget(m_viewport);
+  // what the session's loader and the viewport hand back runs here, on the UI thread: queued on this
+  // window, so it is dropped with it
+  m_session = std::make_unique<session::Session>(*m_viewport, [this](std::function<void()> job) {
+    QMetaObject::invokeMethod(this, std::move(job), Qt::QueuedConnection);
+  });
+  m_viewport->setSession(m_session.get());
   buildMenus();
 
   m_status = new QLabel(this);
@@ -75,12 +82,15 @@ MainWindow::MainWindow(render::Device& device)
 }
 
 MainWindow::~MainWindow() {
+  m_session->stop();
+  m_viewport->setSession(nullptr);
   m_viewport->stop();
 }
 
 QString MainWindow::startViewport() {
   const QString error = m_viewport->start();
-  m_viewport->viewport().setFrameAspect(savedFrameAspect());
+  m_session->setFraming({.aspect = savedFrameAspect()});
+  m_session->show();
   updateStatus();
   return error;
 }
@@ -89,6 +99,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
   QSettings settings;
   settings.setValue("window/geometry", saveGeometry());
   m_statusTimer.stop();
+  m_session->stop();
   m_viewport->stop();  // before the native window goes
   event->accept();
 }
@@ -100,7 +111,7 @@ void MainWindow::buildMenus() {
   file->addAction(tr("&Quit"), QKeySequence::Quit, this, &QWidget::close);
 
   QMenu* view = menuBar()->addMenu(tr("&View"));
-  view->addAction(tr("&Frame the scene"), QKeySequence(Qt::Key_F), this, [this] { m_viewport->viewport().frameScene(); });
+  view->addAction(tr("&Frame the scene"), QKeySequence(Qt::Key_F), this, [this] { m_session->frameScene(); });
   buildFrameMenu(view->addMenu(tr("F&rame guide")));
   view->addSeparator();
   QAction* vsync = view->addAction(tr("&Vsync"));
@@ -124,7 +135,7 @@ void MainWindow::buildFrameMenu(QMenu* menu) {
     group->addAction(action);
     connect(action, &QAction::triggered, this, [this, aspect] {
       QSettings().setValue(kFrameAspectKey, aspect);
-      m_viewport->viewport().setFrameAspect(aspect);
+      m_session->setFraming({.aspect = aspect});
     });
   };
   add(tr("None"), kNoFrame, tr("The view's own shape"));
@@ -135,11 +146,7 @@ void MainWindow::buildFrameMenu(QMenu* menu) {
 }
 
 void MainWindow::open(const QString& path) {
-  const std::filesystem::path file(path.toStdWString());
-  if(QFileInfo(path).suffix().compare("fvscene", Qt::CaseInsensitive) == 0)
-    m_viewport->viewport().openSceneFile(file);
-  else
-    m_viewport->viewport().load(file);
+  m_session->open(std::filesystem::path(path.toStdWString()));
   updateStatus();
 }
 
@@ -164,7 +171,7 @@ void MainWindow::openDialog() {
 
 void MainWindow::updateStatus() {
   // taken before any dialog: the status timer runs on under it, comes back here, and finds them gone
-  for(const std::string& error : m_viewport->viewport().takeErrors()) {
+  for(const std::string& error : m_session->takeErrors()) {
     if(m_unattended)
       LOGE("Open: %s\n", error.c_str());
     else
@@ -179,8 +186,8 @@ void MainWindow::updateStatus() {
     return;
   }
 
-  const render::Viewport::SceneInfo scene = m_viewport->viewport().sceneInfo();
-  QString                           sceneText;
+  const session::Session::SceneInfo& scene = m_session->sceneInfo();
+  QString                            sceneText;
   if(scene.loading)
     sceneText = tr(" · loading %1…").arg(QString::fromStdString(scene.loadingName));
   else if(scene.triangles > 0)

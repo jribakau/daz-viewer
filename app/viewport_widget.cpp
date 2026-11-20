@@ -33,14 +33,27 @@ void ViewportWidget::stop() {
   m_viewport.stop();
 }
 
+void ViewportWidget::setScene(std::shared_ptr<const scene::Scene> scene, const scene::Bounds& bounds, std::function<void(Built)> done) {
+  m_viewport.setScene(std::move(scene), bounds, [done = std::move(done)](render::Viewport::Built built) {
+    done({.error     = std::move(built.error),
+          .triangles = built.stats.triangles,
+          .parts     = built.stats.parts,
+          .blases    = built.stats.blases,
+          .instances = built.stats.instances,
+          .buildMs   = built.stats.buildMs});
+  });
+}
+
 void ViewportWidget::paintEvent(QPaintEvent* /*event*/) {}
 
 void ViewportWidget::resizeEvent(QResizeEvent* event) {
   QWidget::resizeEvent(event);
   m_viewport.resized();
+  if(m_session)
+    m_session->setViewSize(float(width()), float(height()));
 }
 
-// The camera's placeholder controls (scene::OrbitCamera): left drag orbits, middle drag pans, the
+// The camera's placeholder controls (session::OrbitCamera): left drag orbits, middle drag pans, the
 // wheel dollies, F frames the scene.
 void ViewportWidget::mousePressEvent(QMouseEvent* event) {
   m_lastPointer = event->position();
@@ -50,21 +63,24 @@ void ViewportWidget::mousePressEvent(QMouseEvent* event) {
 void ViewportWidget::mouseMoveEvent(QMouseEvent* event) {
   const QPointF delta = event->position() - m_lastPointer;
   m_lastPointer       = event->position();
+  if(!m_session)
+    return;
   if(event->buttons() & Qt::LeftButton)
-    m_viewport.orbit(float(delta.x()), float(delta.y()));
+    m_session->orbit(float(delta.x()), float(delta.y()));
   else if(event->buttons() & Qt::MiddleButton)
-    m_viewport.pan(float(delta.x()), float(delta.y()), float(width()), float(height()));
+    m_session->pan(float(delta.x()), float(delta.y()));
 }
 
 void ViewportWidget::wheelEvent(QWheelEvent* event) {
   constexpr float kEighthsOfADegreePerNotch = 120.0f;  // Qt's angleDelta for one notch of a wheel
-  m_viewport.dolly(float(event->angleDelta().y()) / kEighthsOfADegreePerNotch);
+  if(m_session)
+    m_session->dolly(float(event->angleDelta().y()) / kEighthsOfADegreePerNotch);
   event->accept();
 }
 
 void ViewportWidget::keyPressEvent(QKeyEvent* event) {
-  if(event->key() == Qt::Key_F)
-    m_viewport.frameScene();
+  if(event->key() == Qt::Key_F && m_session)
+    m_session->frameScene();
   else
     QWidget::keyPressEvent(event);
 }

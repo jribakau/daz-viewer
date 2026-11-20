@@ -19,7 +19,7 @@ class Device;
 
 /// Puts scenes on the GPU without stopping the frames: the geometry goes up through a staging ring of
 /// its own and the BLAS builds run on the device's upload queue, from the thread that calls build()
-/// (the viewport's loader). On a GPU without an upload queue they go to the main queue, and build()
+/// (the viewport's build thread). On a GPU without an upload queue they go to the main queue, and build()
 /// must then be called on the render thread. One thread at a time calls build().
 class SceneBuilder {
 public:

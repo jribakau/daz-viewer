@@ -1,7 +1,5 @@
 #pragma once
 
-#include "engine/scene/math.hpp"
-
 #include <glm/glm.hpp>
 
 #include <cstdint>
@@ -59,51 +57,8 @@ struct CameraView {
   Lens      lens;
 };
 
-/// A camera that turns about a point: left drag orbits, middle drag pans, the wheel dollies.
-/// Y is up, as in glTF. Placeholder controls until FV's own are ported.
-class OrbitCamera {
-public:
-  static constexpr float kMaxPitch      = 89.0f * kDegree;  // short of the pole, where yaw is undefined
-  static constexpr float kOrbitPerPixel = 0.3f * kDegree;
-  static constexpr float kDollyPerStep  = 0.85f;  // the distance's factor for one wheel notch in
-  static constexpr float kFitMargin     = 1.1f;   // a fitted scene's sphere fills this much less than the picture
-
-  /// Looks at `bounds` from the front and a little above, far enough that it fits the picture of a
-  /// view of `viewAspect` (width over height).
-  void fit(const Bounds& bounds, float viewAspect);
-  /// Looks from `eye` at `target`, upright (pitch short of the poles).
-  void lookAt(const glm::vec3& eye, const glm::vec3& target);
-  /// Turns about the target by a drag of `dx`, `dy` pixels.
-  void orbit(float dx, float dy);
-  /// Moves the target and the eye together, a drag of `dx`, `dy` pixels in a view `viewWidth` x
-  /// `viewHeight`.
-  void pan(float dx, float dy, float viewWidth, float viewHeight);
-  /// Moves toward the target (`steps` > 0) or away, never through it.
-  void dolly(float steps);
-
-  /// Takes `lens` from the next ray frame on; the eye and the target stay where they are
-  void        setLens(const Lens& lens) { m_lens = lens; }
-  const Lens& lens() const { return m_lens; }
-  /// Composes the view for `framing` from the next ray frame on
-  void           setFraming(const Framing& framing) { m_framing = framing; }
-  const Framing& framing() const { return m_framing; }
-
-  glm::vec3 eye() const;
-  glm::vec3 target() const { return m_target; }
-  float     distance() const { return m_distance; }
-  float     pitch() const { return m_pitch; }
-  float     yaw() const { return m_yaw; }
-  /// The frame a renderer traces through, for an image `width` x `height`
-  RayFrame rayFrame(uint32_t width, uint32_t height) const;
-
-private:
-  glm::vec3 m_target{0.0f};
-  float     m_distance    = 5.0f;
-  float     m_yaw         = 0.0f;  // about +Y; 0 looks down -Z
-  float     m_pitch       = 0.0f;  // up from the horizon
-  float     m_minDistance = 1e-3f;
-  Lens      m_lens;
-  Framing   m_framing;
-};
+/// The frame a renderer traces through for `view`, composed for `framing`, in an image `width` x
+/// `height`. The view is upright (+Y up); one looking straight up or down has +X for its right.
+RayFrame rayFrame(const CameraView& view, const Framing& framing, uint32_t width, uint32_t height);
 
 }  // namespace fv::scene

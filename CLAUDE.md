@@ -12,9 +12,12 @@ engine does can freeze the window. Build with `pnpm app:build` (the root `CMakeL
 opens it for four seconds and exits 1 if anything logged an error (`--scene file.glb` opens a glTF
 too). A smoke run opens behind the user's windows without taking the focus and shows no dialogs;
 still, run the app only when a change needs it, not as a loop of experiments on their screen. Shaders are Slang, compiled at build time (`engine/CMakeLists.txt`, `FV_SHADERS`).
-A file loads on the viewport's loader thread, and its GPU build goes to a second queue from there
-(`SceneBuilder`), so anything that waits for the whole device (`vkDeviceWaitIdle`, a swapchain
-rebuild) must hold `Device::queueLock()`; the render thread waits on its own queue otherwise.
+The document lives on the UI thread in `fv::session::Session`, which owns the camera's controls and
+opens files on a loader thread of its own; the viewport only draws what it is sent (a copy of the
+stage, a scene to build) and is never read back. A scene's GPU build runs on the viewport's build
+thread, on a second queue (`SceneBuilder`), so anything that waits for the whole device
+(`Device::waitIdle`, a swapchain rebuild) must hold `Device::queueLock()`; the render thread waits on
+its own queue otherwise.
 
 ## Conventions for `engine/` and `app/`
 

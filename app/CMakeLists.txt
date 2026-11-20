@@ -5,7 +5,7 @@ qt_add_executable(figure_viewer WIN32
   main_window.cpp main_window.hpp
   viewport_widget.cpp viewport_widget.hpp)
 fv_target_defaults(figure_viewer)
-target_link_libraries(figure_viewer PRIVATE Qt6::Widgets fv_render)
+target_link_libraries(figure_viewer PRIVATE Qt6::Widgets fv_render fv_session)
 
 # Qt's DLLs and its Windows platform plugin beside the exe, so it starts from the build folder
 find_program(FV_WINDEPLOYQT windeployqt HINTS "${FV_QT_DIR}/bin" NO_DEFAULT_PATH REQUIRED)

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "engine/render/viewport.hpp"
+#include "engine/session/session.hpp"
 
 #include <QWidget>
 
@@ -11,8 +12,9 @@ class Device;
 namespace fv::app {
 
 /// The window's viewport: a native child window that Qt never paints, which the engine's render
-/// thread presents into with a swapchain of its own. Qt events reach the engine as posted commands.
-class ViewportWidget final : public QWidget {
+/// thread presents into with a swapchain of its own. It is what the session draws its document with
+/// (session::Display), and it hands the session the mouse and the keys that move the camera.
+class ViewportWidget final : public QWidget, public session::Display {
   Q_OBJECT
 
 public:
@@ -24,11 +26,18 @@ public:
   [[nodiscard]] QString start();
   /// Stops the render thread and frees what it drew with. Must happen before the native window goes.
   void stop();
+  /// Where the camera's moves and the view's size go from now on
+  void setSession(session::Session* session) { m_session = session; }
 
   render::Viewport&       viewport() { return m_viewport; }
   const render::Viewport& viewport() const { return m_viewport; }
 
   QPaintEngine* paintEngine() const override { return nullptr; }  // the engine draws, not Qt
+
+  // session::Display: to the viewport
+  void setStage(const scene::Stage& stage) override { m_viewport.setStage(stage); }
+  void setFraming(const scene::Framing& framing) override { m_viewport.setFraming(framing); }
+  void setScene(std::shared_ptr<const scene::Scene> scene, const scene::Bounds& bounds, std::function<void(Built)> done) override;
 
 protected:
   void paintEvent(QPaintEvent* event) override;
@@ -39,9 +48,10 @@ protected:
   void keyPressEvent(QKeyEvent* event) override;
 
 private:
-  render::Device&  m_device;
-  render::Viewport m_viewport;
-  QPointF          m_lastPointer;
+  render::Device&   m_device;
+  render::Viewport  m_viewport;
+  session::Session* m_session = nullptr;
+  QPointF           m_lastPointer;
 };
 
 }  // namespace fv::app

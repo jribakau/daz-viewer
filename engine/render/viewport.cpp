@@ -2,8 +2,6 @@
 
 #include "engine/render/device.hpp"
 #include "engine/render/test_pattern.hpp"
-#include "engine/io/gltf_import.hpp"
-#include "engine/io/scene_file.hpp"
 
 #include <nvutils/logger.hpp>
 
@@ -98,7 +96,7 @@ std::string Viewport::start(Device& device, void* hwnd) {
 }
 
 void Viewport::stop() {
-  m_loader.stop();  // an import under way finishes first; what it would post is dropped below
+  m_buildThread.stop();  // a build under way finishes first; what it would post is dropped below
   if(m_thread.joinable()) {
     m_commands.close();
     m_thread.request_stop();
@@ -106,7 +104,7 @@ void Viewport::stop() {
   }
   if(!m_device)
     return;
-  // what the loader posted after the render thread's last look, a built scene among it, goes while
+  // what the build thread posted after the render thread's last look, a built scene among it, goes while
   // the allocator it was made with is still there
   {
     std::vector<std::function<void()>> dropped;
@@ -153,124 +151,38 @@ void Viewport::stall(std::chrono::milliseconds duration) {
   });
 }
 
-void Viewport::load(const std::filesystem::path& path) {
-  const std::string name = path.filename().string();
-  {
-    std::lock_guard lock(m_sceneMutex);
-    m_sceneInfo.loadingName = name;
-    m_sceneInfo.loading     = true;
-    ++m_loadsUnderWay;
-  }
-  // the scene drawn keeps its name and counts until this one is drawn in its place
-  auto finish = [this, name](std::string error, const GpuScene::Stats* stats, double importMs) {
-    std::lock_guard lock(m_sceneMutex);
-    m_sceneInfo.loading = --m_loadsUnderWay > 0;  // a file opened after this one is still on its way
-    if(!error.empty())
-      m_errors.push_back(std::move(error));
-    if(stats) {
-      m_sceneInfo.name      = name;
-      m_sceneInfo.triangles = stats->triangles;
-      m_sceneInfo.parts     = stats->parts;
-      m_sceneInfo.blases    = stats->blases;
-      m_sceneInfo.instances = stats->instances;
-      m_sceneInfo.importMs  = importMs;
-      m_sceneInfo.buildMs   = stats->buildMs;
-    }
-  };
-  m_loader.post([this, path, finish] {
-    const auto       started  = std::chrono::steady_clock::now();
-    io::ImportResult imported = io::importGltf(path);
-    const double importMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
-    if(!imported.ok()) {
-      LOGW("Viewport: %s\n", imported.error.c_str());
-      finish(imported.error, nullptr, importMs);
+void Viewport::setScene(std::shared_ptr<const scene::Scene> scene, const scene::Bounds& bounds, std::function<void(Built)> done) {
+  if(!running())
+    return;
+  auto build = [this, scene = std::move(scene), bounds, done = std::move(done)] {
+    auto gpu = std::make_shared<GpuScene>();
+    if(std::string error = m_builder.build(*scene, *gpu); !error.empty()) {
+      done({.error = std::move(error)});
       return;
     }
-    // std::function copies what it holds: the scene goes along shared, not copied
-    auto scene = std::make_shared<scene::Scene>(std::move(imported.scene));
-    auto build = [this, scene, finish, importMs] {
-      auto gpu = std::make_shared<GpuScene>();
-      if(std::string error = m_builder.build(*scene, *gpu); !error.empty()) {
-        LOGW("Viewport: %s: %s\n", scene->name.c_str(), error.c_str());
-        finish(scene->name + ": " + error, nullptr, importMs);
-        return;
-      }
-      // read here, on the thread that built: the next build moves it on
-      const VkSemaphoreSubmitInfo ready = m_builder.ready();
-      post([this, gpu, ready, bounds = scene->bounds(), name = scene->name, finish, importMs] {
-        m_renderer.setScene(gpu, bounds, ready, lastSubmittedFrame());
-        const GpuScene::Stats& stats = gpu->stats();
-        LOGI("Viewport: %s: %llu triangles in %u parts, %u BLASes, %u instances; imported in %.0f ms, built in %.0f ms\n",
-             name.c_str(), static_cast<unsigned long long>(stats.triangles), stats.parts, stats.blases, stats.instances,
-             importMs, stats.buildMs);
-        finish({}, &stats, importMs);
-      });
-    };
-    if(m_builder.besideFrames())
-      build();  // here, on the loader
-    else
-      post(build);
-  });
-}
-
-void Viewport::openSceneFile(const std::filesystem::path& path) {
-  m_loader.post([this, path] {
-    io::SceneFile file = io::readSceneFile(path);
-    if(!file.ok()) {
-      LOGW("Viewport: %s\n", file.error.c_str());
-      std::lock_guard lock(m_sceneMutex);
-      m_errors.push_back(std::move(file.error));  // the window shows it; the scene drawn stays
-      return;
-    }
-    const std::string name = path.filename().string();
-    for(const std::string& note : file.notes)
-      LOGI("Viewport: %s: %s\n", name.c_str(), note.c_str());
-    // what it doesn't give of the look and the lighting stays as it was
-    post([this, view = file.view, look = std::move(file.look), lighting = std::move(file.lighting)] {
-      if(view)
-        m_renderer.setView(*view);
-      scene::Look newLook = m_renderer.look();
-      look.applyTo(newLook);
-      m_renderer.setLook(newLook);
-      scene::Lighting newLighting = m_renderer.lighting();
-      lighting.applyTo(newLighting);
-      m_renderer.setLighting(newLighting);
+    // read here, on the thread that built: the next build moves it on
+    const VkSemaphoreSubmitInfo ready = m_builder.ready();
+    post([this, gpu, ready, bounds, done] {
+      m_renderer.setScene(gpu, bounds, ready, lastSubmittedFrame());
+      done({.stats = gpu->stats()});
     });
-  });
+  };
+  if(m_builder.besideFrames())
+    m_buildThread.post(std::move(build));
+  else
+    post(std::move(build));  // a GPU with a single graphics queue: on the render thread
 }
 
-void Viewport::orbit(float dx, float dy) {
-  post([this, dx, dy] { m_renderer.camera().orbit(dx, dy); });
+void Viewport::setStage(const scene::Stage& stage) {
+  post([this, stage] { m_renderer.setStage(stage); });
 }
 
-void Viewport::pan(float dx, float dy, float viewWidth, float viewHeight) {
-  post([this, dx, dy, viewWidth, viewHeight] { m_renderer.camera().pan(dx, dy, viewWidth, viewHeight); });
-}
-
-void Viewport::setFrameAspect(float aspect) {
-  post([this, aspect] { m_renderer.setFrameAspect(aspect); });
-}
-
-void Viewport::dolly(float steps) {
-  post([this, steps] { m_renderer.camera().dolly(steps); });
-}
-
-void Viewport::frameScene() {
-  post([this] { m_renderer.frameScene(); });
-}
-
-Viewport::SceneInfo Viewport::sceneInfo() const {
-  std::lock_guard lock(m_sceneMutex);
-  return m_sceneInfo;
-}
-
-std::vector<std::string> Viewport::takeErrors() {
-  std::lock_guard lock(m_sceneMutex);
-  return std::exchange(m_errors, {});
+void Viewport::setFraming(const scene::Framing& framing) {
+  post([this, framing] { m_renderer.setFraming(framing); });
 }
 
 std::string Viewport::failure() const {
-  std::lock_guard lock(m_sceneMutex);
+  std::lock_guard lock(m_failureMutex);
   return m_failure;
 }
 
@@ -278,7 +190,7 @@ void Viewport::fail(std::string why) {
   LOGE("Viewport: %s\n", why.c_str());
   // what the loader posts from now on would never run: dropped as it comes, a built scene with it
   m_commands.close();
-  std::lock_guard lock(m_sceneMutex);
+  std::lock_guard lock(m_failureMutex);
   if(m_failure.empty())
     m_failure = std::move(why);
 }
@@ -346,7 +258,7 @@ void Viewport::run(std::stop_token stop) {
         LOGW("Viewport: the swapchain's format is sRGB: the picture is encoded twice and looks washed out\n");
     } else if(m_swapchain.needRebuilding() || extent.width != m_extent.width || extent.height != m_extent.height) {
       // reinitResources waits for the device to go idle, so every frame of the ring is done, and so
-      // is every scene a frame replaced. vkDeviceWaitIdle needs every queue: the loader's builds wait.
+      // is every scene a frame replaced. vkDeviceWaitIdle needs every queue: the scene builds wait.
       VkResult r = VK_SUCCESS;
       {
         std::lock_guard lock(m_device->queueLock());
@@ -502,7 +414,7 @@ Viewport::FrameOutcome Viewport::drawFrame(double timeSeconds) {
     return stopped("recording a frame", r);
 
   frame.signal += m_frames.size();
-  // the swapchain image, and the first time a scene is drawn, its build on the loader's queue
+  // the swapchain image, and the first time a scene is drawn, its build on the build thread's queue
   VkSemaphoreSubmitInfo waits[2]  = {{
       .sType     = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
       .semaphore = m_swapchain.getAcquireSemaphore(),

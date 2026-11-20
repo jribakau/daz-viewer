@@ -32,18 +32,7 @@ const glm::vec3 kToLight = glm::normalize(glm::vec3(0.4f, 0.8f, 0.45f));
 
 // A scene smaller than this (in scene units) has its ground's fade disk made for this size
 constexpr float kMinSceneRadius = 1e-3f;
-// The empty stage the camera frames before there is a scene: a standing figure's height and room, metres
-constexpr float kEmptyStageHeight    = 1.8f;
-constexpr float kEmptyStageHalfWidth = 0.5f;
 constexpr VkBuildAccelerationStructureFlagsKHR kTlasBuildFlags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
-
-// What the camera frames before there is a scene: the room a standing figure takes, on the floor
-scene::Bounds emptyStage() {
-  scene::Bounds bounds;
-  bounds.add(glm::vec3(-kEmptyStageHalfWidth, 0.0f, -kEmptyStageHalfWidth));
-  bounds.add(glm::vec3(kEmptyStageHalfWidth, kEmptyStageHeight, kEmptyStageHalfWidth));
-  return bounds;
-}
 
 // A TLAS with nothing in it, for the frames before a scene: the pass then draws only the
 // surroundings. Its instance buffer and scratch are only read by the build, so they go after it.
@@ -127,8 +116,6 @@ std::string Renderer::init(Device& device) {
 
   if(std::string error = buildEmptyTlas(device, *m_alloc, m_emptyTlas); !error.empty())
     return error;
-  m_sceneBounds = emptyStage();
-  frameScene();  // at the first frame, which gives the view's shape
 
   // The first-hit pass: the TLAS, the output image and the environment, pushed each frame
   const VkDescriptorSetLayoutBinding bindings[] = {
@@ -205,39 +192,15 @@ void Renderer::setScene(std::shared_ptr<GpuScene> scene, const scene::Bounds& bo
   m_scene       = std::move(scene);
   m_sceneWait   = ready;
   m_sceneBounds = bounds;
-  if(!std::exchange(m_keepNextView, false))
-    frameScene();
 }
 
 void Renderer::releaseRetired(uint64_t completedFrame) {
   std::erase_if(m_retired, [&](const Retired& retired) { return retired.lastFrame <= completedFrame; });
 }
 
-void Renderer::frameScene() {
-  m_keepNextView = false;  // framed on purpose: a view set before no longer holds the next scene
-  if(m_viewAspect > 0.0f)
-    m_camera.fit(m_sceneBounds, m_viewAspect);
-  else
-    m_fitPending = true;  // no frame has given the view's shape yet: the first one fits it
-}
-
-void Renderer::setView(const scene::CameraView& view) {
-  m_camera.lookAt(view.eye, view.target);
-  m_camera.setLens(view.lens);
-  m_keepNextView = true;
-  m_fitPending   = false;
-}
-
-void Renderer::setFrameAspect(float aspect) {
-  m_camera.setFraming({.aspect = aspect});
-}
-
 VkImage Renderer::record(VkCommandBuffer cmd, VkExtent2D extent) {
-  if(extent.width > 0 && extent.height > 0) {
+  if(extent.width > 0 && extent.height > 0)
     m_viewAspect = float(extent.width) / float(extent.height);
-    if(std::exchange(m_fitPending, false))
-      m_camera.fit(m_sceneBounds, m_viewAspect);
-  }
   if(!m_ready || !ensureOutput(extent))
     return VK_NULL_HANDLE;
   recordFirstHit(cmd, extent);
@@ -277,9 +240,9 @@ bool Renderer::ensureOutput(VkExtent2D extent) {
 }
 
 shaderio::FirstHitFrame Renderer::firstHitFrame(VkExtent2D extent) const {
-  const scene::RayFrame     ray    = m_camera.rayFrame(extent.width, extent.height);
-  const scene::Environment& env    = m_lighting.environment;
-  const scene::Ground&      ground = m_lighting.ground;
+  const scene::RayFrame     ray    = scene::rayFrame(m_stage.view, m_framing, extent.width, extent.height);
+  const scene::Environment& env    = m_stage.lighting.environment;
+  const scene::Ground&      ground = m_stage.lighting.ground;
   using Background                 = scene::Environment::Background;
 
   const glm::quat turn     = glm::angleAxis(env.rotationDeg * scene::kDegree, glm::vec3(0.0f, 1.0f, 0.0f));
@@ -300,8 +263,8 @@ shaderio::FirstHitFrame Renderer::firstHitFrame(VkExtent2D extent) const {
       .forward         = glm::vec4(ray.forward, 0.0f),
       .right           = glm::vec4(ray.right, 0.0f),
       .up              = glm::vec4(ray.up, 0.0f),
-      .frameRect       = m_camera.framing().rect(m_viewAspect),
-      .toSun           = glm::vec4(m_lighting.sun.on ? m_lighting.sun.direction() : kToLight, 0.0f),
+      .frameRect       = m_framing.rect(m_viewAspect),
+      .toSun           = glm::vec4(m_stage.lighting.sun.on ? m_stage.lighting.sun.direction() : kToLight, 0.0f),
       .envRotation     = glm::vec4(turn.x, turn.y, turn.z, turn.w),
       .envColor        = glm::vec4(plain, hasImage ? 1.0f : 0.0f),
       .backgroundColor = glm::vec4(env.backgroundColor, env.background == Background::Color ? 1.0f : 0.0f),
@@ -310,10 +273,10 @@ shaderio::FirstHitFrame Renderer::firstHitFrame(VkExtent2D extent) const {
       .parts           = hasScene ? m_scene->partTable() : 0,  // nothing is hit without one
       .materials       = hasScene ? m_scene->materials() : 0,
       .size            = glm::uvec2(extent.width, extent.height),
-      .exposure        = m_look.toneMapExposure(),
+      .exposure        = m_stage.look.toneMapExposure(),
       .envIntensity    = env.intensity,
       .envBlur         = blur,
-      .toneMap         = toneMapOf(m_look.toneMap),
+      .toneMap         = toneMapOf(m_stage.look.toneMap),
       .pad0            = 0.0f,
       .pad1            = 0.0f,
   };
