@@ -23,3 +23,9 @@ change's time, so it is not a default step.
 - **Ask first** when a check would take more than a few minutes. Ask in one line: what it would
   show and roughly how long it takes. Carry on meanwhile, or offer it at handover.
 - When the user says otherwise ("render it", "run the harness", "A/B it"), do that.
+
+## Removed docs
+
+The plans, audits, idea lists and the backlog (`docs/improvements.md`) were removed on 2026-11-20.
+A comment that still names one points into history: `git log --diff-filter=D --oneline -- docs/<name>.md`
+finds the commit, and `git show <commit>^:docs/<name>.md` prints the file.

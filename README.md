@@ -12,8 +12,7 @@ scattering measurements.
 The renderer is our fork of NVIDIA's [vk_gltf_renderer](https://github.com/nvpro-samples/vk_gltf_renderer)
 in `native/`, with the DAZ figure logic as a C++ library inside it (`figure/`). The UI is Tauri 2 and
 Svelte 5: the panels talk to the renderer over loopback HTTP and show its frames as a stream.
-[native/README.md](native/README.md) describes how the app drives it;
-[docs/improvements.md](docs/improvements.md) is the backlog.
+[native/README.md](native/README.md) describes how the app drives it.
 
 ## Screenshots
 
