@@ -1,7 +1,7 @@
 #include "engine/render/viewport.hpp"
 
 #include "engine/render/device.hpp"
-#include "engine/render/test_pattern.hpp"
+#include "engine/io/gltf_import.hpp"
 
 #include <nvutils/logger.hpp>
 #include <nvvk/check_error.hpp>
@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <iterator>
 #include <limits>
+#include <memory>
 
 namespace fv::render {
 
@@ -59,6 +60,11 @@ std::string Viewport::start(Device& device, void* hwnd)
     stop();
     return "The GPU's queue cannot present to the viewport's window.";
   }
+  if(std::string error = m_renderer.init(device); !error.empty())
+  {
+    stop();
+    return error;
+  }
 
   m_thread = std::jthread([this](std::stop_token stop) { run(stop); });
   return {};
@@ -66,6 +72,7 @@ std::string Viewport::start(Device& device, void* hwnd)
 
 void Viewport::stop()
 {
+  m_loader.stop();  // an import under way finishes first; what it would post is dropped below
   if(m_thread.joinable())
   {
     m_commands.close();
@@ -76,6 +83,7 @@ void Viewport::stop()
     return;
   const VkDevice dev = m_device->context().getDevice();
   vkDeviceWaitIdle(dev);
+  m_renderer.deinit();
   destroyFrames();
   m_swapchain.deinit();
   if(m_transientPool)
@@ -115,6 +123,82 @@ void Viewport::stall(std::chrono::milliseconds duration)
     while(std::chrono::steady_clock::now() < until && !m_stop.stop_requested())
       std::this_thread::sleep_for(std::chrono::milliseconds(10));
   });
+}
+
+void Viewport::load(const std::filesystem::path& path)
+{
+  {
+    std::lock_guard lock(m_sceneMutex);
+    m_sceneInfo.name    = path.filename().string();
+    m_sceneInfo.loading = true;
+  }
+  auto finish = [this](std::string error, const GpuScene::Stats* stats, double importMs) {
+    std::lock_guard lock(m_sceneMutex);
+    m_sceneInfo.loading = false;
+    m_sceneInfo.error   = std::move(error);
+    ++m_sceneInfo.generation;
+    if(stats)
+    {
+      m_sceneInfo.triangles = stats->triangles;
+      m_sceneInfo.parts     = stats->parts;
+      m_sceneInfo.blases    = stats->blases;
+      m_sceneInfo.instances = stats->instances;
+      m_sceneInfo.importMs  = importMs;
+      m_sceneInfo.buildMs   = stats->buildMs;
+    }
+  };
+  m_loader.post([this, path, finish] {
+    const auto          started  = std::chrono::steady_clock::now();
+    io::ImportResult    imported = io::importGltf(path);
+    const double importMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+    if(!imported.ok())
+    {
+      LOGW("Viewport: %s\n", imported.error.c_str());
+      finish(imported.error, nullptr, importMs);
+      return;
+    }
+    // std::function copies what it holds: the scene goes along shared, not copied
+    auto scene = std::make_shared<scene::Scene>(std::move(imported.scene));
+    post([this, scene, finish, importMs] {
+      if(std::string error = m_renderer.setScene(*scene); !error.empty())
+      {
+        LOGW("Viewport: %s: %s\n", scene->name.c_str(), error.c_str());
+        finish(scene->name + ": " + error, nullptr, importMs);
+        return;
+      }
+      const GpuScene::Stats& stats = m_renderer.sceneStats();
+      LOGI("Viewport: %s: %llu triangles in %u parts, %u BLASes, %u instances; imported in %.0f ms, built in %.0f ms\n",
+           scene->name.c_str(), static_cast<unsigned long long>(stats.triangles), stats.parts, stats.blases,
+           stats.instances, importMs, stats.buildMs);
+      finish({}, &stats, importMs);
+    });
+  });
+}
+
+void Viewport::orbit(float dx, float dy)
+{
+  post([this, dx, dy] { m_renderer.camera().orbit(dx, dy); });
+}
+
+void Viewport::pan(float dx, float dy, float viewHeight)
+{
+  post([this, dx, dy, viewHeight] { m_renderer.camera().pan(dx, dy, viewHeight); });
+}
+
+void Viewport::dolly(float steps)
+{
+  post([this, steps] { m_renderer.camera().dolly(steps); });
+}
+
+void Viewport::frameScene()
+{
+  post([this] { m_renderer.frameScene(); });
+}
+
+Viewport::SceneInfo Viewport::sceneInfo() const
+{
+  std::lock_guard lock(m_sceneMutex);
+  return m_sceneInfo;
 }
 
 Viewport::Stats Viewport::stats() const
@@ -305,40 +389,7 @@ bool Viewport::drawFrame(double timeSeconds)
                                            .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
   NVVK_CHECK(vkBeginCommandBuffer(frame.cmd, &beginInfo));
 
-  m_swapchain.cmdTransitionImageForOverwrite(frame.cmd, VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL);
-  const VkRenderingAttachmentInfo color{
-      .sType       = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
-      .imageView   = m_swapchain.getImageView(),
-      .imageLayout = VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL,
-      .loadOp      = VK_ATTACHMENT_LOAD_OP_CLEAR,
-      .storeOp     = VK_ATTACHMENT_STORE_OP_STORE,
-      .clearValue  = {.color = {{kTestPatternBackground[0], kTestPatternBackground[1], kTestPatternBackground[2],
-                                 kTestPatternBackground[3]}}},
-  };
-  const VkRenderingInfo renderingInfo{
-      .sType                = VK_STRUCTURE_TYPE_RENDERING_INFO,
-      .renderArea           = {{0, 0}, m_extent},
-      .layerCount           = 1,
-      .colorAttachmentCount = 1,
-      .pColorAttachments    = &color,
-  };
-  vkCmdBeginRendering(frame.cmd, &renderingInfo);
-  for(const PatternRect& rect : testPattern(m_extent.width, m_extent.height, timeSeconds))
-  {
-    const VkClearAttachment attachment{
-        .aspectMask      = VK_IMAGE_ASPECT_COLOR_BIT,
-        .colorAttachment = 0,
-        .clearValue      = {.color = {{rect.color[0], rect.color[1], rect.color[2], rect.color[3]}}},
-    };
-    const VkClearRect clearRect{
-        .rect           = {{rect.x, rect.y}, {rect.width, rect.height}},
-        .baseArrayLayer = 0,
-        .layerCount     = 1,
-    };
-    vkCmdClearAttachments(frame.cmd, 1, &attachment, 1, &clearRect);
-  }
-  vkCmdEndRendering(frame.cmd);
-  m_swapchain.cmdTransitionImageForPresent(frame.cmd);
+  m_renderer.record(frame.cmd, m_swapchain, m_extent, timeSeconds);
   NVVK_CHECK(vkEndCommandBuffer(frame.cmd));
 
   frame.signal += m_frames.size();

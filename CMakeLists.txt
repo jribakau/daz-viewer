@@ -29,9 +29,39 @@ set(NVPRO2_ENABLE_nvutils ON CACHE BOOL "" FORCE)
 set(NVPRO2_ENABLE_nvvk ON CACHE BOOL "" FORCE)
 add_subdirectory(native/nvpro_core2 "${CMAKE_BINARY_DIR}/nvpro_core2" EXCLUDE_FROM_ALL SYSTEM)
 
+# Slang: shaders compile to SPIR-V at build time, never at run time. nvpro_core2's FindSlang downloads
+# the compiler (Slang_VERSION, the version the old renderer builds with), and its compile_slang makes
+# a C++ header of each shader's SPIR-V.
+list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}/native/nvpro_core2/cmake")
+set(NVPRO_CORE2_DOWNLOAD_DIR "${CMAKE_BINARY_DIR}/_downloads")
+find_package(Slang REQUIRED)
+include(CompilerSlangShader)
+
+include(FetchContent)
+# fastgltf: glTF import (engine/scene/gltf_import.cpp). It downloads simdjson and simdutf itself, at
+# versions its own CMake fixes, so the commit pins them too.
+FetchContent_Declare(fastgltf
+  GIT_REPOSITORY https://github.com/spnda/fastgltf.git
+  GIT_TAG 87cfbceeeda127ccc9092694279437b700046119  # v1.0.1
+  SYSTEM)
+set(FASTGLTF_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
+set(CMAKE_DISABLE_FIND_PACKAGE_simdjson ON)
+set(CMAKE_DISABLE_FIND_PACKAGE_simdutf ON)
+FetchContent_MakeAvailable(fastgltf)
+# its own /W4 only floods our build with warnings in code we don't change
+foreach(_quiet IN ITEMS fastgltf fastgltf_simdjson fastgltf_simdutf)
+  if(TARGET ${_quiet})
+    get_target_property(_options ${_quiet} COMPILE_OPTIONS)
+    if(_options)
+      list(REMOVE_ITEM _options /W4)
+      set_property(TARGET ${_quiet} PROPERTY COMPILE_OPTIONS ${_options})
+    endif()
+    target_compile_options(${_quiet} PRIVATE /W0)
+  endif()
+endforeach()
+
 if(FV_BUILD_TESTS)
   enable_testing()
-  include(FetchContent)
   FetchContent_Declare(googletest
     GIT_REPOSITORY https://github.com/google/googletest.git
     GIT_TAG v1.14.0

@@ -9,7 +9,8 @@ process piece by piece; both of those keep building as before until then. The en
 thread of its own and the UI only posts commands to it (`fv::render::Viewport`), so nothing the
 engine does can freeze the window. Build with `pnpm app:build` (the root `CMakeLists.txt`, Qt from
 `FV_QT_DIR`), test with `pnpm app:test`; `build/bin/Release/figure_viewer.exe --validation --smoke 4000`
-opens it for four seconds and exits 1 if anything logged an error.
+opens it for four seconds and exits 1 if anything logged an error (`--scene file.glb` opens a glTF
+too). Shaders are Slang, compiled at build time (`engine/CMakeLists.txt`, `FV_SHADERS`).
 
 ## Unit tests yes, manual QA by request
 

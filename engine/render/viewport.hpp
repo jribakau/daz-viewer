@@ -1,12 +1,16 @@
 #pragma once
 
 #include "engine/core/command_queue.hpp"
+#include "engine/core/worker.hpp"
+#include "engine/render/renderer.hpp"
 
 #include <nvvk/swapchain.hpp>
 
 #include <atomic>
 #include <chrono>
+#include <filesystem>
 #include <functional>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -16,11 +20,12 @@ namespace fv::render {
 class Device;
 
 /// Draws into one native window on a render thread of its own, so the UI thread never waits on the
-/// GPU or the engine: a shader build, a scene load or a long frame stalls this thread, not the window.
+/// GPU or the engine: a shader build, a scene's upload or a long frame stalls this thread, not the
+/// window. A file's import runs on a worker of its own, so it stalls neither.
 ///
 /// The UI talks to it only through the calls below, each of which posts a command the render thread
-/// runs before its next frame, and reads back stats(). The render thread owns the swapchain, the
-/// frame ring and everything recorded into it.
+/// runs before its next frame, and reads back stats() and sceneInfo(). The render thread owns the
+/// swapchain, the frame ring and the renderer.
 class Viewport
 {
 public:
@@ -33,6 +38,21 @@ public:
     double   sinceFrameMs = 0;  ///< how long ago the last frame was presented: grows while the render thread is busy
   };
 
+  /// The scene drawn, or the one on its way
+  struct SceneInfo
+  {
+    std::string name;
+    bool        loading    = false;
+    std::string error;           ///< why the last load failed; empty after a success
+    uint64_t    generation = 0;  ///< counts finished loads, so a reader sees each result once
+    uint64_t    triangles  = 0;
+    uint32_t    parts      = 0;
+    uint32_t    blases     = 0;
+    uint32_t    instances  = 0;
+    double      importMs   = 0;
+    double      buildMs    = 0;
+  };
+
   Viewport() = default;
   Viewport(const Viewport&)            = delete;
   Viewport& operator=(const Viewport&) = delete;
@@ -41,7 +61,7 @@ public:
   /// Starts drawing into `hwnd`, a native window the caller keeps alive until stop() returns.
   /// @return what went wrong, for the user; empty on success
   std::string start(Device& device, void* hwnd);
-  /// Waits for the render thread to finish its frame, then frees the swapchain and the surface.
+  /// Waits for an import under way and for the render thread's frame, then frees what they drew with.
   void stop();
   bool running() const { return m_thread.joinable(); }
 
@@ -52,7 +72,16 @@ public:
   /// Blocks the render thread for `duration`, as a long shader build would; the window must stay live.
   void stall(std::chrono::milliseconds duration);
 
-  Stats stats() const;
+  /// Imports a .gltf or .glb on the loader, then puts it on the GPU in place of the scene drawn.
+  void load(const std::filesystem::path& path);
+  /// Camera moves, in the view's pixels (see scene::OrbitCamera)
+  void orbit(float dx, float dy);
+  void pan(float dx, float dy, float viewHeight);
+  void dolly(float steps);
+  void frameScene();
+
+  Stats     stats() const;
+  SceneInfo sceneInfo() const;
 
 private:
   struct Frame
@@ -69,19 +98,24 @@ private:
   std::string createFrames();
   void        destroyFrames();
 
-  Device*                                  m_device  = nullptr;
-  VkSurfaceKHR                             m_surface = VK_NULL_HANDLE;
-  VkCommandPool                            m_transientPool = VK_NULL_HANDLE;  // the swapchain's layout changes
-  nvvk::Swapchain                          m_swapchain;
-  VkExtent2D                               m_extent{};
-  std::vector<Frame>                       m_frames;
-  VkSemaphore                              m_timeline = VK_NULL_HANDLE;  // a frame's GPU work done
-  uint32_t                                 m_ring     = 0;
-  bool                                     m_vsync    = true;
-  bool                                     m_reportedAcquireError = false;
-  std::stop_token                          m_stop;
+  Device*                                   m_device        = nullptr;
+  VkSurfaceKHR                              m_surface       = VK_NULL_HANDLE;
+  VkCommandPool                             m_transientPool = VK_NULL_HANDLE;  // the swapchain's layout changes
+  nvvk::Swapchain                           m_swapchain;
+  Renderer                                  m_renderer;
+  VkExtent2D                                m_extent{};
+  std::vector<Frame>                        m_frames;
+  VkSemaphore                               m_timeline = VK_NULL_HANDLE;  // a frame's GPU work done
+  uint32_t                                  m_ring     = 0;
+  bool                                      m_vsync    = true;
+  bool                                      m_reportedAcquireError = false;
+  std::stop_token                           m_stop;
   core::CommandQueue<std::function<void()>> m_commands;
-  std::jthread                             m_thread;
+  std::jthread                              m_thread;
+  core::Worker                              m_loader;
+
+  mutable std::mutex m_sceneMutex;
+  SceneInfo          m_sceneInfo;
 
   std::atomic<uint64_t> m_statFrames{0};
   std::atomic<double>   m_statFrameMs{0};

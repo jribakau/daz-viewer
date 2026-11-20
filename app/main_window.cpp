@@ -6,6 +6,9 @@
 #include <QApplication>
 #include <QCloseEvent>
 #include <QDockWidget>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QMessageBox>
 #include <QLabel>
 #include <QMenuBar>
 #include <QSettings>
@@ -89,11 +92,15 @@ void MainWindow::buildDocks()
 void MainWindow::buildMenus()
 {
   QMenu* file = menuBar()->addMenu(tr("&File"));
+  file->addAction(tr("&Open..."), QKeySequence::Open, this, &MainWindow::openDialog);
+  file->addSeparator();
   file->addAction(tr("&Quit"), QKeySequence::Quit, this, &QWidget::close);
 
   QMenu* view = menuBar()->addMenu(tr("&View"));
   for(QDockWidget* dock : findChildren<QDockWidget*>())
     view->addAction(dock->toggleViewAction());
+  view->addSeparator();
+  view->addAction(tr("&Frame the scene"), QKeySequence(Qt::Key_F), this, [this] { m_viewport->viewport().frameScene(); });
   view->addSeparator();
   QAction* vsync = view->addAction(tr("&Vsync"));
   vsync->setCheckable(true);
@@ -105,27 +112,63 @@ void MainWindow::buildMenus()
                    [this] { m_viewport->viewport().stall(kStallTest); });
 }
 
+void MainWindow::open(const QString& path)
+{
+  m_viewport->viewport().load(std::filesystem::path(path.toStdWString()));
+  updateStatus();
+}
+
+void MainWindow::openDialog()
+{
+  QSettings     settings;
+  const QString path = QFileDialog::getOpenFileName(this, tr("Open"), settings.value("open/folder").toString(),
+                                                    tr("glTF (*.gltf *.glb)"));
+  if(path.isEmpty())
+    return;
+  settings.setValue("open/folder", QFileInfo(path).absolutePath());
+  open(path);
+}
+
 void MainWindow::updateStatus()
 {
+  const render::Viewport::SceneInfo scene = m_viewport->viewport().sceneInfo();
+  if(scene.generation != m_seenSceneGeneration)
+  {
+    m_seenSceneGeneration = scene.generation;
+    if(!scene.error.empty())
+      QMessageBox::warning(this, tr("Open"), QString::fromStdString(scene.error));
+  }
+  QString sceneText;
+  if(scene.loading)
+    sceneText = tr(" · loading %1…").arg(QString::fromStdString(scene.name));
+  else if(scene.triangles > 0)
+    sceneText = tr(" · %1: %L2 triangles, %3 BLAS, %4 instances")
+                    .arg(QString::fromStdString(scene.name))
+                    .arg(scene.triangles)
+                    .arg(scene.blases)
+                    .arg(scene.instances);
+
   const render::Viewport::Stats stats = m_viewport->viewport().stats();
   const QString gpu = QString::fromStdString(m_device.gpuName());
+  QString       frameText;
   if(!m_viewport->viewport().running())
-    m_status->setText(gpu);
+    frameText = gpu;
   else if(stats.width == 0)
-    m_status->setText(tr("%1 · minimised").arg(gpu));
+    frameText = tr("%1 · minimised").arg(gpu);
   else if(stats.sinceFrameMs > kBusyAfterMs)
-    m_status->setText(tr("%1 · %2 × %3 · render thread busy for %4 s")
-                          .arg(gpu)
-                          .arg(stats.width)
-                          .arg(stats.height)
-                          .arg(stats.sinceFrameMs / 1000.0, 0, 'f', 1));
+    frameText = tr("%1 · %2 × %3 · render thread busy for %4 s")
+                    .arg(gpu)
+                    .arg(stats.width)
+                    .arg(stats.height)
+                    .arg(stats.sinceFrameMs / 1000.0, 0, 'f', 1);
   else
-    m_status->setText(tr("%1 · %2 × %3 · %4 fps (%5 ms)")
-                          .arg(gpu)
-                          .arg(stats.width)
-                          .arg(stats.height)
-                          .arg(stats.frameMs > 0 ? 1000.0 / stats.frameMs : 0.0, 0, 'f', 0)
-                          .arg(stats.frameMs, 0, 'f', 2));
+    frameText = tr("%1 · %2 × %3 · %4 fps (%5 ms)")
+                    .arg(gpu)
+                    .arg(stats.width)
+                    .arg(stats.height)
+                    .arg(stats.frameMs > 0 ? 1000.0 / stats.frameMs : 0.0, 0, 'f', 0)
+                    .arg(stats.frameMs, 0, 'f', 2);
+  m_status->setText(frameText + sceneText);
 }
 
 }  // namespace fv::app

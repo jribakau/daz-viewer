@@ -27,7 +27,8 @@ int main(int argc, char* argv[])
   parser.addHelpOption();
   const QCommandLineOption validation("validation", "The Vulkan validation layer on (always on in a Debug build).");
   const QCommandLineOption smoke("smoke", "Close after <ms> milliseconds, and exit with 1 if anything logged an error.", "ms");
-  parser.addOptions({validation, smoke});
+  const QCommandLineOption sceneFile("scene", "Open a .gltf or .glb once the window is up.", "file");
+  parser.addOptions({validation, smoke, sceneFile});
   parser.process(app);
 
   [[maybe_unused]] const auto errorCount = nvutils::Logger::getInstance().addLogObserver([](nvutils::Logger::LogLevel level, const std::string&) {
@@ -56,6 +57,8 @@ int main(int argc, char* argv[])
       QMessageBox::critical(&window, QApplication::applicationName(), error);
       return 1;
     }
+    if(parser.isSet(sceneFile))
+      window.open(parser.value(sceneFile));
     if(parser.isSet(smoke))
       QTimer::singleShot(parser.value(smoke).toInt(), &window, &QWidget::close);
     code = QApplication::exec();

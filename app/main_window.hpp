@@ -26,6 +26,8 @@ public:
   /// Starts the viewport's render thread. Call once the window is shown.
   /// @return what went wrong, for the user; empty on success
   QString startViewport();
+  /// Opens a .gltf or .glb: imported on the viewport's loader, then drawn in place of the scene.
+  void open(const QString& path);
 
 protected:
   void closeEvent(QCloseEvent* event) override;
@@ -33,12 +35,14 @@ protected:
 private:
   void buildDocks();
   void buildMenus();
+  void openDialog();
   void updateStatus();
 
   render::Device& m_device;
   ViewportWidget* m_viewport = nullptr;
   QLabel*         m_status   = nullptr;
   QTimer          m_statusTimer;
+  uint64_t        m_seenSceneGeneration = 0;  // the last load whose outcome was shown
 };
 
 }  // namespace fv::app

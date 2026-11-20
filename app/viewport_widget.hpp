@@ -34,10 +34,15 @@ public:
 protected:
   void paintEvent(QPaintEvent* event) override;
   void resizeEvent(QResizeEvent* event) override;
+  void mousePressEvent(QMouseEvent* event) override;
+  void mouseMoveEvent(QMouseEvent* event) override;
+  void wheelEvent(QWheelEvent* event) override;
+  void keyPressEvent(QKeyEvent* event) override;
 
 private:
   render::Device&  m_device;
   render::Viewport m_viewport;
+  QPointF          m_lastPointer;
 };
 
 }  // namespace fv::app
