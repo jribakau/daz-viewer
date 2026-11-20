@@ -218,6 +218,18 @@ TEST_P(GltfImportFrom, ReadsPartsOncePlacesThemByTheirNodesAndFillsInWhatTheFile
   EXPECT_NEAR(bounds.max.x, 2.0f, 1e-5f);   // the triangle's 1 + 1, the quads' 2 * 1
 }
 
+TEST(GltfImport, AFileNameOutsideTheSystemCodePageComesThroughAsUtf8)
+{
+  // CJK is in no Western code page: unless the process's code page is UTF-8 (cmake/utf8.manifest),
+  // the name's narrow string throws or comes out as '?'
+  const auto                  folder = testFolder("utf8");
+  const std::filesystem::path path   = folder / std::filesystem::path(u8"模型.gltf");
+  std::filesystem::rename(writeTwoMeshes(folder, Container::DataUri), path);
+  const auto result = importGltf(path);
+  ASSERT_TRUE(result.ok()) << result.error;
+  EXPECT_EQ(result.scene.name, std::string(reinterpret_cast<const char*>(u8"模型.gltf")));
+}
+
 TEST(GltfImport, AMissingFileIsAnErrorThatNamesIt)
 {
   const auto result = importGltf(testFolder("missing") / "nothing.glb");
