@@ -10,7 +10,8 @@ thread of its own and the UI only posts commands to it (`fv::render::Viewport`),
 engine does can freeze the window. Build with `pnpm app:build` (the root `CMakeLists.txt`, Qt from
 `FV_QT_DIR`), test with `pnpm app:test`; `build/bin/Release/figure_viewer.exe --validation --smoke 4000`
 opens it for four seconds and exits 1 if anything logged an error (`--scene file.glb` opens a glTF
-too). Shaders are Slang, compiled at build time (`engine/CMakeLists.txt`, `FV_SHADERS`).
+too). A smoke run opens behind the user's windows without taking the focus and shows no dialogs;
+still, run the app only when a change needs it, not as a loop of experiments on their screen. Shaders are Slang, compiled at build time (`engine/CMakeLists.txt`, `FV_SHADERS`).
 A file loads on the viewport's loader thread, and its GPU build goes to a second queue from there
 (`SceneBuilder`), so anything that waits for the whole device (`vkDeviceWaitIdle`, a swapchain
 rebuild) must hold `Device::queueLock()`; the render thread waits on its own queue otherwise.

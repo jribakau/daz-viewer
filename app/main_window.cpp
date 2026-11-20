@@ -3,6 +3,8 @@
 #include "app/viewport_widget.hpp"
 #include "engine/render/device.hpp"
 
+#include <nvutils/logger.hpp>
+
 #include <QApplication>
 #include <QCloseEvent>
 #include <QDockWidget>
@@ -110,6 +112,14 @@ void MainWindow::open(const QString& path) {
   updateStatus();
 }
 
+void MainWindow::showUnattended() {
+  m_unattended = true;
+  setAttribute(Qt::WA_ShowWithoutActivating);
+  setWindowFlag(Qt::WindowDoesNotAcceptFocus);
+  show();
+  lower();
+}
+
 void MainWindow::openDialog() {
   QSettings     settings;
   const QString path =
@@ -124,7 +134,9 @@ void MainWindow::updateStatus() {
   const render::Viewport::SceneInfo scene = m_viewport->viewport().sceneInfo();
   if(scene.generation != m_seenSceneGeneration) {
     m_seenSceneGeneration = scene.generation;
-    if(!scene.error.empty())
+    if(!scene.error.empty() && m_unattended)
+      LOGE("Open: %s\n", scene.error.c_str());
+    else if(!scene.error.empty())
       QMessageBox::warning(this, tr("Open"), QString::fromStdString(scene.error));
   }
   QString sceneText;

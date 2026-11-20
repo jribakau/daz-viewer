@@ -25,7 +25,11 @@ int main(int argc, char* argv[]) {
   QCommandLineParser parser;
   parser.addHelpOption();
   const QCommandLineOption validation("validation", "The Vulkan validation layer on (always on in a Debug build).");
-  const QCommandLineOption smoke("smoke", "Close after <ms> milliseconds, and exit with 1 if anything logged an error.", "ms");
+  const QCommandLineOption smoke("smoke",
+                                 "An unattended run: the window opens behind the others without taking the focus, "
+                                 "errors go to the log rather than a dialog, and it closes after <ms> milliseconds, "
+                                 "exiting with 1 if anything logged an error.",
+                                 "ms");
   const QCommandLineOption sceneFile("scene", "Open a .gltf or .glb once the window is up.", "file");
   parser.addOptions({validation, smoke, sceneFile});
   parser.process(app);
@@ -41,20 +45,30 @@ int main(int argc, char* argv[]) {
 #else
   const bool validate = true;
 #endif
-  fv::render::Device device;
-  if(const std::string error = device.init({.validation = validate}); !error.empty()) {
-    QMessageBox::critical(nullptr, QApplication::applicationName(), QString::fromStdString(error));
+  const bool unattended = parser.isSet(smoke);
+  // what stops the app before it can run: a dialog, or the log on an unattended run, with no one to
+  // close the dialog
+  auto stopWith = [&](const QString& error, QWidget* parent) {
+    if(unattended)
+      LOGE("%s\n", error.toStdString().c_str());
+    else
+      QMessageBox::critical(parent, QApplication::applicationName(), error);
     return 1;
-  }
+  };
+
+  fv::render::Device device;
+  if(const std::string error = device.init({.validation = validate}); !error.empty())
+    return stopWith(QString::fromStdString(error), nullptr);
 
   int code = 0;
   {
     fv::app::MainWindow window(device);
-    window.show();
-    if(const QString error = window.startViewport(); !error.isEmpty()) {
-      QMessageBox::critical(&window, QApplication::applicationName(), error);
-      return 1;
-    }
+    if(unattended)
+      window.showUnattended();
+    else
+      window.show();
+    if(const QString error = window.startViewport(); !error.isEmpty())
+      return stopWith(error, &window);
     if(parser.isSet(sceneFile))
       window.open(parser.value(sceneFile));
     if(parser.isSet(smoke))

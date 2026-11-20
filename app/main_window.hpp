@@ -27,6 +27,9 @@ public:
   QString startViewport();
   /// Opens a .gltf or .glb: imported on the viewport's loader, then drawn in place of the scene.
   void open(const QString& path);
+  /// Shows the window for an unattended run (--smoke): behind the other windows, never taking the
+  /// focus. From then on nothing waits on a dialog: a failed open is logged as an error instead.
+  void showUnattended();
 
 protected:
   void closeEvent(QCloseEvent* event) override;
@@ -42,6 +45,7 @@ private:
   QLabel*         m_status   = nullptr;
   QTimer          m_statusTimer;
   uint64_t        m_seenSceneGeneration = 0;  // the last load whose outcome was shown
+  bool            m_unattended          = false;
 };
 
 }  // namespace fv::app
