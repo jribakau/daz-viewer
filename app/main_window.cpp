@@ -5,6 +5,7 @@
 
 #include <nvutils/logger.hpp>
 
+#include <QActionGroup>
 #include <QApplication>
 #include <QCloseEvent>
 #include <QDockWidget>
@@ -17,6 +18,7 @@
 #include <QStatusBar>
 
 #include <chrono>
+#include <cmath>
 
 namespace fv::app {
 
@@ -25,6 +27,33 @@ constexpr int    kStatusIntervalMs = 500;                      // how often the 
 constexpr auto   kStallTest        = std::chrono::seconds(5);  // Debug › Stall: as long as a cold shader build
 constexpr QSize  kDefaultSize{1600, 900};
 constexpr double kBusyAfterMs = 250;  // no frame for this long: the status bar says the render thread is busy
+
+// The frames a view can be composed for, as the app offers them (src/lib/frame.ts): width over height
+struct FrameShape {
+  const char* label;
+  float       aspect;
+  const char* title;
+};
+constexpr FrameShape kFrameShapes[] = {
+    {"16:9", 16.0f / 9.0f, "Widescreen video"},
+    {"3:2", 3.0f / 2.0f, "A 35 mm still, landscape"},
+    {"4:3", 4.0f / 3.0f, "Most compact and phone cameras, landscape"},
+    {"1:1", 1.0f, "Square"},
+    {"4:5", 4.0f / 5.0f, "A portrait post"},
+    {"2:3", 2.0f / 3.0f, "A 35 mm still, portrait"},
+    {"9:16", 9.0f / 16.0f, "A phone held upright: stories, reels"},
+    {"2.39:1", 2.39f, "Cinema scope"},
+};
+constexpr float kNoFrame = 0.0f;  // the frame guide's aspect for none: the view's own shape
+// A saved aspect this close to a listed one is that one (the app's frameLabel): a float's rounding
+// on its way through the settings is far smaller, and the listed aspects lie much farther apart
+constexpr float kSameAspect       = 1e-3f;
+constexpr char  kFrameAspectKey[] = "view/frameAspect";  // the settings' key for the frame guide's aspect
+
+// The frame guide's aspect as last chosen (View › Frame guide); none until one is
+float savedFrameAspect() {
+  return QSettings().value(kFrameAspectKey, kNoFrame).toFloat();
+}
 
 QLabel* placeholder(const QString& text) {
   auto* label = new QLabel(text);
@@ -60,6 +89,7 @@ MainWindow::~MainWindow() {
 
 QString MainWindow::startViewport() {
   const QString error = m_viewport->start();
+  m_viewport->viewport().setFrameAspect(savedFrameAspect());
   updateStatus();
   return error;
 }
@@ -96,6 +126,7 @@ void MainWindow::buildMenus() {
     view->addAction(dock->toggleViewAction());
   view->addSeparator();
   view->addAction(tr("&Frame the scene"), QKeySequence(Qt::Key_F), this, [this] { m_viewport->viewport().frameScene(); });
+  buildFrameMenu(view->addMenu(tr("F&rame guide")));
   view->addSeparator();
   QAction* vsync = view->addAction(tr("&Vsync"));
   vsync->setCheckable(true);
@@ -107,8 +138,33 @@ void MainWindow::buildMenus() {
                    [this] { m_viewport->viewport().stall(kStallTest); });
 }
 
+void MainWindow::buildFrameMenu(QMenu* menu) {
+  const float saved = savedFrameAspect();
+  auto*       group = new QActionGroup(menu);
+  auto        add   = [&](const QString& label, float aspect, const QString& title) {
+    QAction* action = menu->addAction(label);
+    action->setToolTip(title);
+    action->setCheckable(true);
+    action->setChecked(std::abs(aspect - saved) < kSameAspect);
+    group->addAction(action);
+    connect(action, &QAction::triggered, this, [this, aspect] {
+      QSettings().setValue(kFrameAspectKey, aspect);
+      m_viewport->viewport().setFrameAspect(aspect);
+    });
+  };
+  add(tr("None"), kNoFrame, tr("The view's own shape"));
+  menu->addSeparator();
+  for(const FrameShape& shape : kFrameShapes)
+    add(QString::fromUtf8(shape.label), shape.aspect, tr(shape.title));
+  menu->setToolTipsVisible(true);
+}
+
 void MainWindow::open(const QString& path) {
-  m_viewport->viewport().load(std::filesystem::path(path.toStdWString()));
+  const std::filesystem::path file(path.toStdWString());
+  if(QFileInfo(path).suffix().compare("fvscene", Qt::CaseInsensitive) == 0)
+    m_viewport->viewport().openSceneFile(file);
+  else
+    m_viewport->viewport().load(file);
   updateStatus();
 }
 
@@ -122,8 +178,9 @@ void MainWindow::showUnattended() {
 
 void MainWindow::openDialog() {
   QSettings     settings;
-  const QString path =
-      QFileDialog::getOpenFileName(this, tr("Open"), settings.value("open/folder").toString(), tr("glTF (*.gltf *.glb)"));
+  const QString path = QFileDialog::getOpenFileName(
+      this, tr("Open"), settings.value("open/folder").toString(),
+      tr("Scenes and models (*.gltf *.glb *.fvscene);;glTF (*.gltf *.glb);;Figure Viewer scenes (*.fvscene)"));
   if(path.isEmpty())
     return;
   settings.setValue("open/folder", QFileInfo(path).absolutePath());
@@ -131,15 +188,15 @@ void MainWindow::openDialog() {
 }
 
 void MainWindow::updateStatus() {
-  const render::Viewport::SceneInfo scene = m_viewport->viewport().sceneInfo();
-  if(scene.generation != m_seenSceneGeneration) {
-    m_seenSceneGeneration = scene.generation;
-    if(!scene.error.empty() && m_unattended)
-      LOGE("Open: %s\n", scene.error.c_str());
-    else if(!scene.error.empty())
-      QMessageBox::warning(this, tr("Open"), QString::fromStdString(scene.error));
+  // taken before any dialog: the status timer runs on under it, comes back here, and finds them gone
+  for(const std::string& error : m_viewport->viewport().takeErrors()) {
+    if(m_unattended)
+      LOGE("Open: %s\n", error.c_str());
+    else
+      QMessageBox::warning(this, tr("Open"), QString::fromStdString(error));
   }
-  QString sceneText;
+  const render::Viewport::SceneInfo scene = m_viewport->viewport().sceneInfo();
+  QString                           sceneText;
   if(scene.loading)
     sceneText = tr(" · loading %1…").arg(QString::fromStdString(scene.name));
   else if(scene.triangles > 0)

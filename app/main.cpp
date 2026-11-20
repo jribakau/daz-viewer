@@ -30,7 +30,10 @@ int main(int argc, char* argv[]) {
                                  "errors go to the log rather than a dialog, and it closes after <ms> milliseconds, "
                                  "exiting with 1 if anything logged an error.",
                                  "ms");
-  const QCommandLineOption sceneFile("scene", "Open a .gltf or .glb once the window is up.", "file");
+  const QCommandLineOption sceneFile("scene",
+                                     "Open a .gltf, .glb or .fvscene once the window is up. Give it again to open more, in "
+                                     "order: a glTF opened after a .fvscene keeps its view.",
+                                     "file");
   parser.addOptions({validation, smoke, sceneFile});
   parser.process(app);
 
@@ -69,8 +72,8 @@ int main(int argc, char* argv[]) {
       window.show();
     if(const QString error = window.startViewport(); !error.isEmpty())
       return stopWith(error, &window);
-    if(parser.isSet(sceneFile))
-      window.open(parser.value(sceneFile));
+    for(const QString& file : parser.values(sceneFile))
+      window.open(file);
     if(parser.isSet(smoke))
       QTimer::singleShot(parser.value(smoke).toInt(), &window, &QWidget::close);
     code = QApplication::exec();

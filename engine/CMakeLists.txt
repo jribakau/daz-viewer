@@ -13,24 +13,28 @@ fv_test(core
   SOURCES core/tests/command_queue_test.cpp core/tests/mapped_file_test.cpp core/tests/parallel_test.cpp core/tests/worker_test.cpp
   DEPS fv_core)
 
-# The scene, Vulkan-free and knowing no file format: parts, materials, placements, the camera
+# The scene, Vulkan-free and knowing no file format: parts, materials, placements, the camera, the look
 fv_module(scene
   SOURCES
     scene/camera.cpp scene/camera.hpp
+    scene/look.hpp
     scene/scene.cpp scene/scene.hpp
   DEPS glm)
 fv_test(scene SOURCES scene/tests/camera_test.cpp DEPS fv_scene)
 
-# File formats in and out of the scene, each format's library private to it (fastgltf for glTF)
+# File formats in and out of the scene, each format's library private to it (fastgltf for glTF,
+# nvpro_core2's nlohmann_json for scene files)
 fv_module(io
-  SOURCES io/gltf_import.cpp io/gltf_import.hpp
+  SOURCES
+    io/gltf_import.cpp io/gltf_import.hpp
+    io/scene_file.cpp io/scene_file.hpp
   DEPS fv_scene
-  PRIVATE_DEPS fv_core fastgltf)
-fv_test(io SOURCES io/tests/gltf_import_test.cpp DEPS fv_io)
+  PRIVATE_DEPS fv_core fastgltf nlohmann_json)
+fv_test(io SOURCES io/tests/gltf_import_test.cpp io/tests/scene_file_test.cpp DEPS fv_io)
 
 # Shaders, compiled at build time; each becomes <name>.slang.h with its SPIR-V
 set(FV_SHADERS render/shaders/first_hit.slang)
-set(FV_SHADER_HEADERS_IN render/shaders/first_hit_io.h)
+set(FV_SHADER_HEADERS_IN render/shaders/display.h.slang render/shaders/first_hit_io.h)
 list(TRANSFORM FV_SHADERS PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/" OUTPUT_VARIABLE _shader_paths)
 compile_slang("${_shader_paths}" "${CMAKE_CURRENT_BINARY_DIR}/shaders"
   HEADERS_VAR FV_SPIRV_HEADERS

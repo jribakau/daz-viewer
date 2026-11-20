@@ -7,16 +7,59 @@ namespace fv::scene {
 
 namespace {
 constexpr float kFitPitch         = 15.0f * kDegree;  // a fitted view looks down this much
-constexpr float kMinDistanceShare = 1e-4f;            // the closest dolly, as a share of the fitted distance
+constexpr float kMinDistanceShare = 1e-4f;            // the closest dolly, as a share of the distance placed at
+
+// A picture's half extents as tangents, its long side spanning the film: `aspect` is width over height
+glm::vec2 tanHalfOf(float focalLengthMm, float aspect) {
+  const float longSide = Lens::kFilmMm * 0.5f / std::max(focalLengthMm, Lens::kMinFocalLengthMm);
+  return aspect >= 1.0f ? glm::vec2(longSide, longSide / aspect) : glm::vec2(longSide * aspect, longSide);
+}
+
+float aspectOf(uint32_t width, uint32_t height) {
+  return float(std::max(width, 1u)) / float(std::max(height, 1u));
+}
 }  // namespace
 
-void OrbitCamera::fit(const Bounds& bounds) {
-  m_target           = bounds.center();
-  const float radius = std::max(bounds.radius(), 1e-3f);
-  m_distance         = kFitMargin * radius / std::sin(m_fovY * 0.5f);
-  m_minDistance      = m_distance * kMinDistanceShare;
-  m_yaw              = 0.0f;
-  m_pitch            = kFitPitch;
+glm::vec2 Lens::viewTanHalf(float viewAspect) const {
+  if(!(frameAspect > 0.0f) || !(viewAspect > 0.0f))
+    return tanHalfOf(focalLengthMm, viewAspect > 0.0f ? viewAspect : 1.0f);
+  // as wide as the frame needs, whichever of its sides is the tighter fit, and the margin
+  const glm::vec2 frame = tanHalfOf(focalLengthMm, frameAspect);
+  const float     y     = std::max(frame.y, frame.x / viewAspect) * (1.0f + kFrameMargin);
+  return {y * viewAspect, y};
+}
+
+glm::vec2 Lens::pictureTanHalf(float viewAspect) const {
+  return frameAspect > 0.0f ? tanHalfOf(focalLengthMm, frameAspect) : viewTanHalf(viewAspect);
+}
+
+glm::vec4 Lens::frameRect(float viewAspect) const {
+  if(!(frameAspect > 0.0f) || !(viewAspect > 0.0f))
+    return {0.0f, 0.0f, 1.0f, 1.0f};
+  const glm::vec2 size = pictureTanHalf(viewAspect) / viewTanHalf(viewAspect);
+  return {(1.0f - size.x) * 0.5f, (1.0f - size.y) * 0.5f, size.x, size.y};
+}
+
+void OrbitCamera::fit(const Bounds& bounds, float viewAspect) {
+  const glm::vec2 tanHalf = m_lens.pictureTanHalf(viewAspect);
+  const float     radius  = std::max(bounds.radius(), 1e-3f);
+  m_target                = bounds.center();
+  m_distance              = kFitMargin * radius / std::sin(std::atan(std::min(tanHalf.x, tanHalf.y)));
+  m_minDistance           = m_distance * kMinDistanceShare;
+  m_yaw                   = 0.0f;
+  m_pitch                 = kFitPitch;
+}
+
+void OrbitCamera::lookAt(const glm::vec3& eye, const glm::vec3& target) {
+  const glm::vec3 back     = eye - target;
+  const float     distance = glm::length(back);
+  m_target                 = target;
+  if(!(distance > 0.0f))
+    return;  // no direction to look along: keep the one there is
+  m_distance    = distance;
+  m_minDistance = distance * kMinDistanceShare;
+  m_yaw         = std::atan2(back.x, back.z);  // eye() puts the eye at (sin yaw, ., cos yaw) about the target
+  m_pitch       = std::clamp(std::asin(std::clamp(back.y / distance, -1.0f, 1.0f)), -kMaxPitch, kMaxPitch);
 }
 
 void OrbitCamera::orbit(float dx, float dy) {
@@ -24,11 +67,14 @@ void OrbitCamera::orbit(float dx, float dy) {
   m_pitch = std::clamp(m_pitch + dy * kOrbitPerPixel, -kMaxPitch, kMaxPitch);
 }
 
-void OrbitCamera::pan(float dx, float dy, float viewHeight) {
+void OrbitCamera::pan(float dx, float dy, float viewWidth, float viewHeight) {
   // a pixel at the target's distance is this many world units, so the point under the pointer follows it
-  const float    perPixel = 2.0f * m_distance * std::tan(m_fovY * 0.5f) / std::max(viewHeight, 1.0f);
-  const RayFrame frame    = rayFrame(1, 1);
-  m_target += (-dx * glm::normalize(frame.right) + dy * glm::normalize(frame.up)) * perPixel;
+  const float     height   = std::max(viewHeight, 1.0f);
+  const float     tanHalfY = m_lens.viewTanHalf(std::max(viewWidth, 1.0f) / height).y;
+  const float     perPixel = 2.0f * m_distance * tanHalfY / height;
+  const RayFrame  frame    = rayFrame(1, 1);
+  const glm::vec3 across   = -dx * glm::normalize(frame.right) + dy * glm::normalize(frame.up);
+  m_target += across * perPixel;
 }
 
 void OrbitCamera::dolly(float steps) {
@@ -46,10 +92,9 @@ RayFrame OrbitCamera::rayFrame(uint32_t width, uint32_t height) const {
   frame.forward           = glm::normalize(m_target - frame.eye);
   const glm::vec3 right   = glm::normalize(glm::cross(frame.forward, glm::vec3(0.0f, 1.0f, 0.0f)));
   const glm::vec3 up      = glm::cross(right, frame.forward);
-  const float     tanHalf = std::tan(m_fovY * 0.5f);
-  const float     aspect  = float(std::max(width, 1u)) / float(std::max(height, 1u));
-  frame.right             = right * tanHalf * aspect;
-  frame.up                = up * tanHalf;
+  const glm::vec2 tanHalf = m_lens.viewTanHalf(aspectOf(width, height));
+  frame.right             = right * tanHalf.x;
+  frame.up                = up * tanHalf.y;
   return frame;
 }
 

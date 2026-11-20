@@ -1,7 +1,10 @@
 // The first image's first step: each pixel's camera ray, its first hit shaded flat. The hit's normal
 // and base colour under one fixed light and a little ambient, the sky's gradient where nothing is
 // hit. No noise and no denoiser: it proves the camera, the acceleration structures and the part table.
+// The picture is developed as the path tracer's will be: exposure, ACES, sRGB's encoding, and the
+// frame guide over it.
 
+#include "display.h.slang"
 #include "first_hit_io.h"
 
 [[vk::binding(0, 0)]] RaytracingAccelerationStructure g_tlas;
@@ -9,6 +12,26 @@
 [[vk::push_constant]] ConstantBuffer<FirstHitPush>    g_push;
 
 static const float kAmbient = 0.25;  // the share of the base colour seen where the light doesn't reach
+// The frame guide, as the app draws it over the view (Viewport.svelte's .gate): the view outside the
+// frame dimmed to this share, and the frame's outline white at this opacity, a pixel wide
+static const float kGuideOutside      = 0.55;
+static const float kGuideOutline      = 0.55;
+static const float kGuideOutlineWidth = 1.0;  // pixels, as the app's 1px border
+
+// The frame guide over a pixel's encoded colour
+float3 frameGuide(float3 color, uint2 pixel)
+{
+  const float4 rect = g_push.frameRect;
+  if(rect.z >= 1.0 && rect.w >= 1.0)
+    return color;  // no frame
+  const float2 lo = rect.xy * float2(g_push.size), hi = (rect.xy + rect.zw) * float2(g_push.size);
+  const float2 p  = float2(pixel) + 0.5;
+  if(any(p < lo - kGuideOutlineWidth) || any(p > hi + kGuideOutlineWidth))
+    return color * kGuideOutside;
+  if(any(p < lo) || any(p > hi))
+    return lerp(color * kGuideOutside, float3(1.0), kGuideOutline);  // over the dimming, as CSS paints an outline
+  return color;
+}
 
 float3 sky(float3 direction)
 {
@@ -70,5 +93,7 @@ void main(uint3 id: SV_DispatchThreadID)
     const float       diffuse  = max(dot(n, g_push.toLight.xyz), 0.0);
     color                      = material.baseColor.rgb * (kAmbient + (1.0 - kAmbient) * diffuse);
   }
-  g_output[id.xy] = float4(color, 1.0);
+  // the image holds the picture's encoded colour, which the blit copies to the (UNORM) swapchain
+  color           = toSrgb(tonemapAces(color * g_push.exposure));
+  g_output[id.xy] = float4(frameGuide(color, id.xy), 1.0);
 }

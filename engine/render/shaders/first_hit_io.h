@@ -42,11 +42,13 @@ struct FirstHitPush {
   float4 forward;
   float4 right;
   float4 up;
-  float4 toLight;  ///< unit vector toward the fixed light
+  float4 toLight;    ///< unit vector toward the fixed light
+  float4 frameRect;  ///< the frame guide's x, y, width, height as fractions of the image; (0, 0, 1, 1) for none
   FV_ADDRESS(GpuPart) parts;
   FV_ADDRESS(GpuMaterial) materials;
-  uint2 size;  ///< the output image's
-  uint2 pad;
+  uint2 size;      ///< the output image's
+  float exposure;  ///< the light's multiplier before the tone map
+  float pad;
 };
 
 #ifdef __cplusplus

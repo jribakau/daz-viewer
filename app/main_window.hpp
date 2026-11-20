@@ -4,6 +4,7 @@
 #include <QTimer>
 
 class QLabel;
+class QMenu;
 
 namespace fv::render {
 class Device;
@@ -25,7 +26,8 @@ public:
   /// Starts the viewport's render thread. Call once the window is shown.
   /// @return what went wrong, for the user; empty on success
   QString startViewport();
-  /// Opens a .gltf or .glb: imported on the viewport's loader, then drawn in place of the scene.
+  /// Opens a .gltf or .glb (imported on the viewport's loader, then drawn in place of the scene), or
+  /// takes a .fvscene's view and look (Viewport::openSceneFile).
   void open(const QString& path);
   /// Shows the window for an unattended run (--smoke): behind the other windows, never taking the
   /// focus. From then on nothing waits on a dialog: a failed open is logged as an error instead.
@@ -37,6 +39,7 @@ protected:
 private:
   void buildDocks();
   void buildMenus();
+  void buildFrameMenu(QMenu* menu);
   void openDialog();
   void updateStatus();
 
@@ -44,8 +47,7 @@ private:
   ViewportWidget* m_viewport = nullptr;
   QLabel*         m_status   = nullptr;
   QTimer          m_statusTimer;
-  uint64_t        m_seenSceneGeneration = 0;  // the last load whose outcome was shown
-  bool            m_unattended          = false;
+  bool            m_unattended = false;
 };
 
 }  // namespace fv::app

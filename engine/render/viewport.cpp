@@ -2,6 +2,7 @@
 
 #include "engine/render/device.hpp"
 #include "engine/io/gltf_import.hpp"
+#include "engine/io/scene_file.hpp"
 
 #include <nvutils/logger.hpp>
 #include <nvvk/check_error.hpp>
@@ -13,6 +14,7 @@
 #include <iterator>
 #include <limits>
 #include <memory>
+#include <utility>
 
 namespace fv::render {
 
@@ -26,6 +28,8 @@ constexpr double kFrameTimeSmoothing = 0.1;
 // Frames left out of the longest frame logged at the end: the first ones wait on the swapchain's
 // first images and the driver's first use of the pipeline, and would hide a hitch later on.
 constexpr uint64_t kWarmUpFrames = 10;
+// The 8-bit sRGB formats a Windows surface offers, which encode what is written to them
+constexpr VkFormat kSrgbFormats[] = {VK_FORMAT_B8G8R8A8_SRGB, VK_FORMAT_R8G8B8A8_SRGB, VK_FORMAT_A8B8G8R8_SRGB_PACK32};
 }  // namespace
 
 std::string Viewport::start(Device& device, void* hwnd) {
@@ -136,12 +140,13 @@ void Viewport::load(const std::filesystem::path& path) {
     std::lock_guard lock(m_sceneMutex);
     m_sceneInfo.name    = path.filename().string();
     m_sceneInfo.loading = true;
+    ++m_loadsUnderWay;
   }
   auto finish = [this](std::string error, const GpuScene::Stats* stats, double importMs) {
     std::lock_guard lock(m_sceneMutex);
-    m_sceneInfo.loading = false;
-    m_sceneInfo.error   = std::move(error);
-    ++m_sceneInfo.generation;
+    m_sceneInfo.loading = --m_loadsUnderWay > 0;  // a file opened after this one is still on its way
+    if(!error.empty())
+      m_errors.push_back(std::move(error));
     if(stats) {
       m_sceneInfo.triangles = stats->triangles;
       m_sceneInfo.parts     = stats->parts;
@@ -187,12 +192,36 @@ void Viewport::load(const std::filesystem::path& path) {
   });
 }
 
+void Viewport::openSceneFile(const std::filesystem::path& path) {
+  m_loader.post([this, path] {
+    io::SceneFile file = io::readSceneFile(path);
+    if(!file.ok()) {
+      LOGW("Viewport: %s\n", file.error.c_str());
+      std::lock_guard lock(m_sceneMutex);
+      m_errors.push_back(std::move(file.error));  // the window shows it; the scene drawn stays
+      return;
+    }
+    const std::string name = path.filename().string();
+    for(const std::string& note : file.notes)
+      LOGI("Viewport: %s: %s\n", name.c_str(), note.c_str());
+    post([this, view = file.view, look = file.look] {
+      if(view)
+        m_renderer.setView(*view);
+      m_renderer.setLook(look);
+    });
+  });
+}
+
 void Viewport::orbit(float dx, float dy) {
   post([this, dx, dy] { m_renderer.camera().orbit(dx, dy); });
 }
 
-void Viewport::pan(float dx, float dy, float viewHeight) {
-  post([this, dx, dy, viewHeight] { m_renderer.camera().pan(dx, dy, viewHeight); });
+void Viewport::pan(float dx, float dy, float viewWidth, float viewHeight) {
+  post([this, dx, dy, viewWidth, viewHeight] { m_renderer.camera().pan(dx, dy, viewWidth, viewHeight); });
+}
+
+void Viewport::setFrameAspect(float aspect) {
+  post([this, aspect] { m_renderer.setFrameAspect(aspect); });
 }
 
 void Viewport::dolly(float steps) {
@@ -206,6 +235,11 @@ void Viewport::frameScene() {
 Viewport::SceneInfo Viewport::sceneInfo() const {
   std::lock_guard lock(m_sceneMutex);
   return m_sceneInfo;
+}
+
+std::vector<std::string> Viewport::takeErrors() {
+  std::lock_guard lock(m_sceneMutex);
+  return std::exchange(m_errors, {});
 }
 
 Viewport::Stats Viewport::stats() const {
@@ -260,8 +294,13 @@ void Viewport::run(std::stop_token stop) {
         LOGE("Viewport: %s\n", error.c_str());
         break;
       }
-      LOGI("Viewport: drawing at %u x %u, %u swapchain images, %zu frames in flight\n", m_extent.width, m_extent.height,
-           m_swapchain.getImageCount(), m_frames.size());
+      const VkFormat format = m_swapchain.getImageFormat();
+      LOGI("Viewport: drawing at %u x %u, %u swapchain images of %s, %zu frames in flight\n", m_extent.width,
+           m_extent.height, m_swapchain.getImageCount(), string_VkFormat(format), m_frames.size());
+      // the renderer encodes its picture as sRGB itself (Renderer, first_hit.slang): an sRGB swapchain
+      // would encode it again
+      if(std::ranges::contains(kSrgbFormats, format))
+        LOGW("Viewport: the swapchain's format is sRGB: the picture is encoded twice and looks washed out\n");
     } else if(m_swapchain.needRebuilding() || extent.width != m_extent.width || extent.height != m_extent.height) {
       // reinitResources waits for the device to go idle, so every frame of the ring is done, and so
       // is every scene a frame replaced. vkDeviceWaitIdle needs every queue: the loader's builds wait.

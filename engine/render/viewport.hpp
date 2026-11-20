@@ -42,15 +42,13 @@ public:
   /// The scene drawn, or the one on its way
   struct SceneInfo {
     std::string name;
-    bool        loading = false;
-    std::string error;           ///< why the last load failed; empty after a success
-    uint64_t    generation = 0;  ///< counts finished loads, so a reader sees each result once
-    uint64_t    triangles  = 0;
-    uint32_t    parts      = 0;
-    uint32_t    blases     = 0;
-    uint32_t    instances  = 0;
-    double      importMs   = 0;
-    double      buildMs    = 0;
+    bool        loading   = false;  ///< until every load asked for has finished
+    uint64_t    triangles = 0;
+    uint32_t    parts     = 0;
+    uint32_t    blases    = 0;
+    uint32_t    instances = 0;
+    double      importMs  = 0;
+    double      buildMs   = 0;
   };
 
   Viewport()                           = default;
@@ -75,14 +73,21 @@ public:
   /// Imports a .gltf or .glb and builds it on the GPU, on the loader, then draws it in place of the
   /// scene drawn.
   void load(const std::filesystem::path& path);
+  /// Reads a .fvscene on the loader and takes its view and look (io::readSceneFile); a scene loaded
+  /// after it keeps the view. What it asks for that isn't drawn yet goes to the log.
+  void openSceneFile(const std::filesystem::path& path);
   /// Camera moves, in the view's pixels (see scene::OrbitCamera)
   void orbit(float dx, float dy);
-  void pan(float dx, float dy, float viewHeight);
+  void pan(float dx, float dy, float viewWidth, float viewHeight);
   void dolly(float steps);
   void frameScene();
+  /// Composes the view for a frame of `aspect` (width over height), drawn as a guide; 0 for none
+  void setFrameAspect(float aspect);
 
   Stats     stats() const;
   SceneInfo sceneInfo() const;
+  /// Why each open (a load or a scene file) failed since the last call, in order; each is given once
+  std::vector<std::string> takeErrors();
 
 private:
   struct Frame {
@@ -119,8 +124,10 @@ private:
   std::jthread                              m_thread;
   core::Worker                              m_loader;
 
-  mutable std::mutex m_sceneMutex;
-  SceneInfo          m_sceneInfo;
+  mutable std::mutex       m_sceneMutex;  // guards the three below
+  SceneInfo                m_sceneInfo;
+  std::vector<std::string> m_errors;             // failed opens not yet taken (takeErrors)
+  uint32_t                 m_loadsUnderWay = 0;  // asked for and not yet finished
 
   std::atomic<uint64_t> m_statFrames{0};
   std::atomic<double>   m_statFrameMs{0};

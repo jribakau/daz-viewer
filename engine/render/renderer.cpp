@@ -21,14 +21,19 @@
 namespace fv::render {
 
 namespace {
-constexpr VkFormat kOutputFormat = VK_FORMAT_R16G16B16A16_SFLOAT;  // linear colour, encoded by the blit to the swapchain
-constexpr uint32_t kGroupSize = 16;                                // first_hit.slang's numthreads
-const glm::vec3    kToLight   = glm::normalize(glm::vec3(0.4f, 0.8f, 0.45f));
+// The pass's picture, sRGB-encoded by the shader: the swapchain nvvk picks is UNORM, so its blit copies
+// what it is given
+constexpr VkFormat kOutputFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
+// ACES takes the exposure over 0.6, as the app's tmExposure (fv_lighting.cpp) gives it the renderer:
+// three.js's ACES divides by 0.6 first, and the app's exposures date from when three drew them
+constexpr float    kAcesExposureScale = 1.0f / 0.6f;
+constexpr uint32_t kGroupSize         = 16;  // first_hit.slang's numthreads
+const glm::vec3    kToLight           = glm::normalize(glm::vec3(0.4f, 0.8f, 0.45f));
 
 static_assert(sizeof(shaderio::GpuPart) == 32);
 static_assert(sizeof(shaderio::GpuMaterial) == 32);
-static_assert(offsetof(shaderio::FirstHitPush, parts) == 80);
-static_assert(sizeof(shaderio::FirstHitPush) == 112);
+static_assert(offsetof(shaderio::FirstHitPush, parts) == 96);
+static_assert(sizeof(shaderio::FirstHitPush) == 128);  // Vulkan's least maxPushConstantsSize
 }  // namespace
 
 std::string Renderer::init(Device& device) {
@@ -117,7 +122,8 @@ void Renderer::setScene(std::shared_ptr<GpuScene> scene, const scene::Bounds& bo
   m_scene       = std::move(scene);
   m_sceneWait   = ready;
   m_sceneBounds = bounds;
-  frameScene();
+  if(!std::exchange(m_keepNextView, false))
+    frameScene();
 }
 
 void Renderer::releaseRetired(uint64_t completedFrame) {
@@ -125,10 +131,34 @@ void Renderer::releaseRetired(uint64_t completedFrame) {
 }
 
 void Renderer::frameScene() {
-  m_camera.fit(m_sceneBounds);
+  m_keepNextView = false;  // framed on purpose: a view set before no longer holds the next scene
+  if(m_viewAspect > 0.0f)
+    m_camera.fit(m_sceneBounds, m_viewAspect);
+  else
+    m_fitPending = true;  // no frame has given the view's shape yet: the first one fits it
+}
+
+void Renderer::setView(const scene::CameraView& view) {
+  m_camera.lookAt(view.eye, view.target);
+  scene::Lens lens   = m_camera.lens();
+  lens.focalLengthMm = view.focalLengthMm;
+  m_camera.setLens(lens);
+  m_keepNextView = true;
+  m_fitPending   = false;
+}
+
+void Renderer::setFrameAspect(float aspect) {
+  scene::Lens lens = m_camera.lens();
+  lens.frameAspect = aspect;
+  m_camera.setLens(lens);
 }
 
 void Renderer::record(VkCommandBuffer cmd, nvvk::Swapchain& swapchain, VkExtent2D extent, double timeSeconds) {
+  if(extent.width > 0 && extent.height > 0) {
+    m_viewAspect = float(extent.width) / float(extent.height);
+    if(std::exchange(m_fitPending, false))
+      m_camera.fit(m_sceneBounds, m_viewAspect);
+  }
   if(m_ready && hasScene() && ensureOutput(extent))
     recordFirstHit(cmd, swapchain, extent);
   else
@@ -202,10 +232,12 @@ void Renderer::recordFirstHit(VkCommandBuffer cmd, nvvk::Swapchain& swapchain, V
       .right     = glm::vec4(frame.right, 0.0f),
       .up        = glm::vec4(frame.up, 0.0f),
       .toLight   = glm::vec4(kToLight, 0.0f),
+      .frameRect = m_camera.lens().frameRect(m_viewAspect),
       .parts     = m_scene->partTable(),
       .materials = m_scene->materials(),
       .size      = glm::uvec2(extent.width, extent.height),
-      .pad       = glm::uvec2(0),
+      .exposure  = m_look.exposure * kAcesExposureScale,
+      .pad       = 0.0f,
   };
   vkCmdPushConstants(cmd, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
   vkCmdDispatch(cmd, (extent.width + kGroupSize - 1) / kGroupSize, (extent.height + kGroupSize - 1) / kGroupSize, 1);

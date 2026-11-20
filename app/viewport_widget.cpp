@@ -53,7 +53,7 @@ void ViewportWidget::mouseMoveEvent(QMouseEvent* event) {
   if(event->buttons() & Qt::LeftButton)
     m_viewport.orbit(float(delta.x()), float(delta.y()));
   else if(event->buttons() & Qt::MiddleButton)
-    m_viewport.pan(float(delta.x()), float(delta.y()), float(height()));
+    m_viewport.pan(float(delta.x()), float(delta.y()), float(width()), float(height()));
 }
 
 void ViewportWidget::wheelEvent(QWheelEvent* event) {
