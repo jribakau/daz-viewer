@@ -31,10 +31,12 @@
 #include "nvshaders/pbr_material_types.h.slang" // defaultPbrMaterial
 #include "nvshaders/random.h.slang"             // xxhash32, rand
 #include "nvshaders/sample_blur.h.slang"        // smoothHDRBlur
+#include "nvshaders/tonemap_functions.h.slang"  // toLinear
 
 [[vk::binding(0, 0)]] RaytracingAccelerationStructure g_tlas;
 [[vk::binding(2, 0)]] Sampler2D                       g_environment;  // alpha: a light sample's pdf
 [[vk::binding(3, 0)]] StructuredBuffer<EnvAccel>      g_envTable;
+[[vk::binding(0, 1)]] Sampler2D                       g_textures[];  // the scene's (scene_textures.hpp)
 [[vk::push_constant]] ConstantBuffer<PathTracePush>   g_push;
 #if FV_DLSS_FRAME
 [[vk::binding(1, 0)]] [format("rgba16f")] RWTexture2D<float4> g_color;  // the frame's sample
@@ -90,6 +92,12 @@ static const float kGroundMargin = 1e-4;
 static const float kRayFar = 1e30;
 // Every instance's mask bit: the rays here see the whole scene
 static const uint kAllInstances = 0xFF;
+// The least a ray's slant to a surface counts for in its cone's footprint there (|cos| of its angle to
+// the normal): a grazing ray's footprint would be endless, and its texture blurred to one texel
+static const float kMinFootprintCos = 1e-3;
+// The least area a triangle's corners span, in world and in texture space: a degenerate triangle
+// would divide by zero
+static const float kMinTriangleArea = 1e-20;
 // The least depth in front of a camera a point is projected from, in scene units: a point on the
 // camera's plane would divide by zero
 static const float kMinViewDepth = 1e-30;
@@ -124,7 +132,27 @@ struct Hit
   float3 baseColor;
   float  metallic;
   float  roughness;  // perceptual
+  float  coneWidth;  // the ray's cone's width there, across the ray, scene units: where the next ray's starts
 };
+
+// A material's texture read at `uv` (KHR_texture_transform's move first: scaled, rotated, then offset,
+// as the old renderer's uvTransform turns it), over a footprint `width` texture units across (a
+// ray cone's, Akenine-Möller et al. 2019); white where the material has none
+float4 readTexture(GpuTexture texture, float2 uv, float width)
+{
+  if(texture.image == kNoTexture)
+    return float4(1.0);
+  const float  c = cos(texture.rotation), s = sin(texture.rotation);
+  const float2 x = float2(c * texture.scale.x, s * texture.scale.y);    // u' by u and v
+  const float2 y = float2(-s * texture.scale.x, c * texture.scale.y);   // v' by u and v
+  const float2 moved = float2(dot(x, uv), dot(y, uv)) + texture.offset;
+  // the footprint's two axes, u's and v's, carried through the same move
+  const float2 du = float2(x.x, y.x) * width, dv = float2(x.y, y.y) * width;
+  float4       value = g_textures[NonUniformResourceIndex(texture.image)].SampleGrad(moved, du, dv);
+  if(texture.decodeSrgb != 0)
+    value.rgb = toLinear(value.rgb);  // after filtering, not before: the best a format without sRGB allows
+  return value;
+}
 
 float3 vertex3(float* base, uint index)
 {
@@ -167,8 +195,9 @@ float groundCrossing(PathFrame frame, RayDesc ray, float tMax)
 }
 
 // The nearest surface along `ray`: the scene's, or the ground's when it comes first and its fade keeps
-// it (a random draw where the fade is partial). False when the ray escapes.
-bool traceNearest(PathFrame frame, RayDesc ray, inout uint seed, out Hit hit)
+// it (a random draw where the fade is partial). The ray's cone is `coneWidth` across where it starts,
+// and widens by the frame's pixel angle: what its textures are read over. False when the ray escapes.
+bool traceNearest(PathFrame frame, RayDesc ray, float coneWidth, inout uint seed, out Hit hit)
 {
   hit = {};
   RayQuery<RAY_FLAG_FORCE_OPAQUE> query;
@@ -193,6 +222,7 @@ bool traceNearest(PathFrame frame, RayDesc ray, inout uint seed, out Hit hit)
       hit.baseColor = frame.groundColor.rgb;
       hit.metallic  = 0.0;
       hit.roughness = frame.groundRoughness;
+      hit.coneWidth = coneWidth + frame.pixelAngle * tGround;
       return true;
     }
   }
@@ -228,10 +258,33 @@ bool traceNearest(PathFrame frame, RayDesc ray, inout uint seed, out Hit hit)
   if(dot(hit.N, hit.Ng) < 0.0)
     hit.N = -hit.N;
 
+  // the cone's footprint here: its width, stretched along the surface by the ray's slant, in scene
+  // units; and in texture units by the triangle's texture area over its world area. Only the width
+  // goes on to the next ray (the paper's; the old renderer carried the stretched footprint, which
+  // blurred what a grazing bounce sees up to 1 / kMinFootprintCos times)
+  hit.coneWidth         = coneWidth + frame.pixelAngle * tScene;
+  const float footprint = hit.coneWidth / max(abs(dot(hit.Ng, ray.Direction)), kMinFootprintCos);
+  float2 uv = float2(0.0);
+  float  texelsPerUnit = 0.0;  // texture units a scene unit: 0 without texture coordinates, read at their corner
+  if(part.texCoords != nullptr)
+  {
+    const float2 t0 = float2(part.texCoords[triangle.x * 2], part.texCoords[triangle.x * 2 + 1]);
+    const float2 t1 = float2(part.texCoords[triangle.y * 2], part.texCoords[triangle.y * 2 + 1]);
+    const float2 t2 = float2(part.texCoords[triangle.z * 2], part.texCoords[triangle.z * 2 + 1]);
+    uv                    = t0 * bary.x + t1 * bary.y + t2 * bary.z;
+    const float2 e1 = t1 - t0, e2 = t2 - t0;
+    const float  uvArea   = abs(e1.x * e2.y - e1.y * e2.x);
+    const float  posArea  = length(cross(p1 - p0, p2 - p0));
+    texelsPerUnit         = sqrt(max(uvArea, kMinTriangleArea) / max(posArea, kMinTriangleArea));
+  }
+  const float width = footprint * texelsPerUnit;
+
   const GpuMaterial material = frame.materials[part.material];
-  hit.baseColor              = material.baseColor.rgb;
-  hit.metallic               = material.metallic;
-  hit.roughness              = material.roughness;
+  const float4      base     = readTexture(material.baseColorTexture, uv, width);
+  const float4      mr       = readTexture(material.metallicRoughnessTexture, uv, width);
+  hit.baseColor              = material.baseColor.rgb * base.rgb;
+  hit.metallic               = material.metallic * mr.b;
+  hit.roughness              = material.roughness * mr.g;
   return true;
 }
 
@@ -482,13 +535,14 @@ float3 tracePath(PathFrame frame, uint2 pixel, float rest, inout uint seed, out 
   guide                = {};
   float3 sample        = float3(0.0);
   float3 throughput    = float3(1.0);
+  float  coneWidth     = 0.0;  // the camera's ray's cone starts at a point
   float  pathRoughness = 0.0;    // the roughest bounce so far (DIRECT_PATH_ROUGHNESS)
   float  lastPdf       = DIRAC;  // the BSDF sample's pdf the ray left its last surface with
   bool   indirect      = false;  // whether that surface's light is indirect, by the path before it
   for(uint depth = 0; depth < frame.maxBounces; depth++)
   {
     Hit hit = {};
-    if(!traceNearest(frame, ray, seed, hit))
+    if(!traceNearest(frame, ray, coneWidth, seed, hit))
     {
       if(depth == 0)
       {
@@ -559,6 +613,7 @@ float3 tracePath(PathFrame frame, uint2 pixel, float rest, inout uint seed, out 
     pathRoughness = max(pathRoughness, eventRoughness);
 
     ray.Origin    = leaveSurface(hit.pos, dot(bsdf.k2, hit.Ng) >= 0.0 ? hit.Ng : -hit.Ng);
+    coneWidth     = hit.coneWidth;  // the next ray's cone starts as wide as this one's ended
     ray.Direction = bsdf.k2;
   }
   return sample;

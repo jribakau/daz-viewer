@@ -27,6 +27,8 @@ qt_standard_project_setup()
 set(NVPRO2_ENABLE_DEFAULT OFF CACHE BOOL "" FORCE)
 set(NVPRO2_ENABLE_nvutils ON CACHE BOOL "" FORCE)
 set(NVPRO2_ENABLE_nvvk ON CACHE BOOL "" FORCE)
+# KTX2 images (with Basis Universal, which nvpro_core2 builds by default) and stb_image's PNG and JPEG
+set(NVPRO2_ENABLE_nvimageformats ON CACHE BOOL "" FORCE)
 add_subdirectory(native/nvpro_core2 "${CMAKE_BINARY_DIR}/nvpro_core2" EXCLUDE_FROM_ALL SYSTEM)
 
 # Slang: shaders compile to SPIR-V at build time, never at run time. nvpro_core2's FindSlang downloads

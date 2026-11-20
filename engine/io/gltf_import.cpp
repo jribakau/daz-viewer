@@ -2,6 +2,7 @@
 
 #include "engine/core/mapped_file.hpp"
 #include "engine/core/parallel.hpp"
+#include "engine/io/image_decode.hpp"
 
 #include <fastgltf/core.hpp>
 #include <fastgltf/glm_element_traits.hpp>
@@ -120,7 +121,7 @@ private:
 
 /// The parser's buffer allocation hook. fastgltf asks it for memory for the GLB binary chunk before
 /// anything else, having read the file up to the chunk's start: it gets the chunk itself, so the read
-/// copies nothing and only the pages parts are read from come in from disk (textures stay out).
+/// copies nothing and only the pages the parts and images are read from come in from disk.
 /// Anything else (a data URI) gets nullptr, and fastgltf allocates that itself.
 struct ChunkClaim {
   const MappedData*          data = nullptr;
@@ -222,19 +223,28 @@ std::string attributeOfSet(std::string_view name, size_t n) {
 /// scene::flatten does that.
 class Importer {
 public:
-  Importer(const fastgltf::Asset& asset, const BufferBytes& buffers, Model& model)
+  Importer(const fastgltf::Asset&       asset,
+           const BufferBytes&           buffers,
+           const std::filesystem::path& folder,
+           Model&                       model,
+           std::vector<std::string>&    notes)
       : m_asset(asset)
       , m_buffers(buffers)
-      , m_model(model) {}
+      , m_folder(folder)
+      , m_model(model)
+      , m_notes(notes) {}
 
   std::string run() {
     for(const fastgltf::Material& material : m_asset.materials) {
-      const auto& pbr = material.pbrData;
-      m_model.materials.push_back({.name      = std::string(std::string_view(material.name)),
-                                   .baseColor = glm::vec4(pbr.baseColorFactor[0], pbr.baseColorFactor[1],
-                                                          pbr.baseColorFactor[2], pbr.baseColorFactor[3]),
-                                   .metallic  = pbr.metallicFactor,
-                                   .roughness = pbr.roughnessFactor});
+      const auto& pbr  = material.pbrData;
+      const auto  name = std::string(std::string_view(material.name));
+      m_model.materials.push_back({.name             = name,
+                                   .baseColor        = glm::vec4(pbr.baseColorFactor[0], pbr.baseColorFactor[1],
+                                                                 pbr.baseColorFactor[2], pbr.baseColorFactor[3]),
+                                   .metallic         = pbr.metallicFactor,
+                                   .roughness        = pbr.roughnessFactor,
+                                   .baseColorTexture = textureOf(pbr.baseColorTexture, true, name),
+                                   .metallicRoughnessTexture = textureOf(pbr.metallicRoughnessTexture, false, name)});
     }
     if(std::string error = readNodes(); !error.empty())
       return error;
@@ -246,15 +256,23 @@ public:
     prefetchGeometry();
     m_model.vertices.resize(m_vertexSets.size());
     m_model.parts.resize(m_sources.size());
-    // every vertex set, then every part's triangles: none of them touches another's
-    const size_t             jobs = m_vertexSets.size() + m_sources.size();
-    std::vector<std::string> errors(jobs);
-    core::parallelFor(jobs, core::backgroundThreads(), [&](size_t job) {
-      errors[job] = job < m_vertexSets.size() ? readVertices(job) : readPart(job - m_vertexSets.size());
+    m_model.images.resize(m_imageSources.size());
+    // every vertex set, every part's triangles and every image: none of them touches another's. An
+    // image that can't be decoded is a note, not an error; each job may leave a note of its own too.
+    const size_t             geometry = m_vertexSets.size() + m_sources.size();
+    std::vector<std::string> errors(geometry + m_imageSources.size()), notes(errors.size());
+    core::parallelFor(errors.size(), core::backgroundThreads(), [&](size_t job) {
+      errors[job] = job < m_vertexSets.size() ? readVertices(job, notes[job]) :
+                    job < geometry            ? readPart(job - m_vertexSets.size()) :
+                                                readImage(job - geometry, notes[job]);
     });
-    for(std::string& error : errors)
-      if(!error.empty())
-        return std::move(error);
+    for(size_t job = 0; job < geometry; ++job)
+      if(!errors[job].empty())
+        return std::move(errors[job]);
+    for(std::string& note : notes)
+      if(!note.empty())
+        m_notes.push_back(std::move(note));
+    dropUndecodedImages(std::span(errors).subspan(geometry));
     return {};
   }
 
@@ -265,6 +283,7 @@ private:
     std::optional<size_t>                  skin;  // the asset's
     std::optional<size_t>                  positions;
     std::optional<size_t>                  normals;
+    std::optional<size_t>                  texCoords;   // TEXCOORD_0
     std::vector<std::pair<size_t, size_t>> influences;  // each JOINTS_n and WEIGHTS_n, skinned only
 
     auto operator<=>(const Attributes&) const = default;
@@ -391,7 +410,11 @@ private:
       const auto found = primitive.findAttribute(name);
       return found == primitive.attributes.end() ? std::nullopt : std::optional(found->accessorIndex);
     };
-    Attributes attributes{.skin = skin, .positions = accessorOf("POSITION"), .normals = accessorOf("NORMAL"), .influences = {}};
+    Attributes attributes{.skin       = skin,
+                          .positions  = accessorOf("POSITION"),
+                          .normals    = accessorOf("NORMAL"),
+                          .texCoords  = accessorOf("TEXCOORD_0"),
+                          .influences = {}};
     for(size_t n = 0; skin; ++n) {
       const auto joints  = accessorOf(attributeOfSet("JOINTS", n));
       const auto weights = accessorOf(attributeOfSet("WEIGHTS", n));
@@ -444,6 +467,7 @@ private:
     for(const VertexSet& set : m_vertexSets) {
       add(set.attributes.positions);
       add(set.attributes.normals);
+      add(set.attributes.texCoords);
       for(const auto& [joints, weights] : set.attributes.influences) {
         add(joints);
         add(weights);
@@ -451,6 +475,9 @@ private:
     }
     for(const Source& source : m_sources)
       add(source.in(m_asset).indicesAccessor);
+    for(const ImageSource& source : m_imageSources)
+      if(const auto* view = std::get_if<fastgltf::sources::BufferView>(&m_asset.images[source.image].data))
+        views.push_back(m_buffers.view(m_asset, view->bufferViewIndex));
     core::prefetch(views);
   }
 
@@ -473,8 +500,8 @@ private:
   }
 
   // Reads a vertex set, with its skin's influences, into m_model.vertices[index]; called for every
-  // set and part at once, so it touches nothing else. Returns why it couldn't, or empty.
-  std::string readVertices(size_t index) const {
+  // set and part at once, so it touches nothing else but `note`. Returns why it couldn't, or empty.
+  std::string readVertices(size_t index, std::string& note) const {
     const VertexSet& set  = m_vertexSets[index];
     auto             fail = [&](std::string_view what) {
       return std::format("mesh {} primitive {}: {}", set.mesh, set.primitive, what);
@@ -493,6 +520,15 @@ private:
       if(!normals || normals->size() != vertices.positions.size())
         return fail("its NORMAL accessor isn't VEC3 for every vertex");
       vertices.normals = std::move(*normals);
+    }
+    if(set.attributes.texCoords) {
+      // fastgltf::copyFromAccessor turns normalized integer coordinates into 0..1
+      // without them the set still draws, its textures read at one point: a note, not an error
+      auto texCoords = read<glm::vec2>(*set.attributes.texCoords, fastgltf::AccessorType::Vec2);
+      if(texCoords && texCoords->size() == vertices.positions.size())
+        vertices.texCoords = std::move(*texCoords);
+      else
+        note = fail("its TEXCOORD_0 accessor isn't VEC2 for every vertex, so it's left out: its textures read at one point");
     }
     if(!set.attributes.skin)
       return {};
@@ -538,6 +574,119 @@ private:
     return {};
   }
 
+  // A material's texture: one of the model's images (the asset's image read as colour, `srgb`, or as
+  // data: each its own), and how its coordinates move; none where the texture has no image to read
+  template <typename OptionalInfo>  // fastgltf's optional of a TextureInfo
+  scene::TextureRef textureOf(const OptionalInfo& info, bool srgb, std::string_view material) {
+    scene::TextureRef ref;
+    if(!info || info->textureIndex >= m_asset.textures.size())
+      return ref;
+    const fastgltf::Texture& texture = m_asset.textures[info->textureIndex];
+    // KHR_texture_basisu's KTX2 first, its plain `source` (PNG or JPEG) in case that can't be read
+    std::optional<size_t> image, fallback;
+    if(texture.basisuImageIndex && *texture.basisuImageIndex < m_asset.images.size())
+      image = *texture.basisuImageIndex;
+    if(texture.imageIndex && *texture.imageIndex < m_asset.images.size())
+      (image ? fallback : image) = *texture.imageIndex;
+    if(!image) {
+      m_notes.push_back(std::format("material \"{}\": a texture with no image it can read, left out", material));
+      return ref;
+    }
+    const auto [found, added] = m_imageIndex.try_emplace({*image, srgb}, uint32_t(m_imageSources.size()));
+    if(added)
+      m_imageSources.push_back({.image = *image, .fallback = fallback, .srgb = srgb});
+    ref.image        = found->second;
+    size_t texCoords = info->texCoordIndex;
+    if(info->transform) {
+      ref.offset   = glm::vec2(info->transform->uvOffset[0], info->transform->uvOffset[1]);
+      ref.scale    = glm::vec2(info->transform->uvScale[0], info->transform->uvScale[1]);
+      ref.rotation = info->transform->rotation;
+      if(info->transform->texCoordIndex)
+        texCoords = *info->transform->texCoordIndex;
+    }
+    if(texCoords != 0)
+      m_notes.push_back(std::format("material \"{}\": a texture on TEXCOORD_{}, read through TEXCOORD_0", material, texCoords));
+    return ref;
+  }
+
+  // Decodes an image the materials read into m_model.images[index], as readVertices does a set: its
+  // asset image, or its fallback where that can't be (which `note` says). Returns why neither could
+  // be, or empty.
+  std::string readImage(size_t index, std::string& note) {
+    const ImageSource& source = m_imageSources[index];
+    const std::string  error  = decode(source.image, source.srgb, m_model.images[index]);
+    if(error.empty())
+      return {};
+    if(source.fallback && decode(*source.fallback, source.srgb, m_model.images[index]).empty()) {
+      note = std::format("{} read in place of {}, which couldn't be: {}", described(*source.fallback),
+                         described(source.image), error);
+      return {};
+    }
+    return std::format("{} left out: {}", described(source.image), error);
+  }
+
+  // The asset's image `image` decoded into `out`, as colour when `srgb`; why it couldn't be, or empty
+  std::string decode(size_t image, bool srgb, std::shared_ptr<const scene::Image>& out) const {
+    core::MappedFile                 file;  // an image in a file of its own, mapped while it is decoded
+    std::string                      error;
+    const std::span<const std::byte> bytes = std::visit(
+        fastgltf::visitor{
+            [&](const fastgltf::sources::BufferView& view) { return m_buffers.view(m_asset, view.bufferViewIndex); },
+            [](const fastgltf::sources::Array& array) {
+              return std::span<const std::byte>(array.bytes.data(), array.bytes.size());
+            },
+            [](const fastgltf::sources::Vector& vector) { return std::span<const std::byte>(vector.bytes); },
+            [](const fastgltf::sources::ByteView& view) { return view.bytes; },
+            [&](const fastgltf::sources::URI& uri) {
+              if(!uri.uri->isLocalPath()) {
+                error = "its URI isn't a file beside the glTF";
+                return std::span<const std::byte>{};
+              }
+              file = core::MappedFile::open(m_folder / uri.uri->fspath());
+              if(!file.ok())
+                error = file.error();
+              return file.bytes();
+            },
+            [&](const auto&) {
+              error = "its data is somewhere the importer can't read";
+              return std::span<const std::byte>{};
+            },
+        },
+        m_asset.images[image].data);
+    if(!error.empty())
+      return error;
+    DecodedImage decoded = decodeImage(bytes, srgb);
+    if(!decoded.ok())
+      return std::move(decoded.error);
+    out = std::make_shared<const scene::Image>(std::move(decoded.image));
+    return {};
+  }
+
+  // An asset image, for a note: its index and name
+  std::string described(size_t image) const {
+    return std::format("image {} (\"{}\")", image, std::string_view(m_asset.images[image].name));
+  }
+
+  // Takes the images that couldn't be decoded (`errors` says why, one an image) out of the model, and
+  // the textures that read them out of its materials, noting each
+  void dropUndecodedImages(std::span<std::string> errors) {
+    std::vector<std::optional<uint32_t>>             kept(errors.size());
+    std::vector<std::shared_ptr<const scene::Image>> images;
+    for(size_t i = 0; i < errors.size(); ++i) {
+      if(!errors[i].empty()) {
+        m_notes.push_back(std::move(errors[i]));
+        continue;
+      }
+      kept[i] = uint32_t(images.size());
+      images.push_back(std::move(m_model.images[i]));
+    }
+    m_model.images = std::move(images);
+    for(Material& material : m_model.materials)
+      for(scene::TextureRef* texture : {&material.baseColorTexture, &material.metallicRoughnessTexture})
+        if(texture->image)
+          texture->image = kept[*texture->image];
+  }
+
   uint32_t defaultMaterial() {
     if(!m_defaultMaterial) {
       m_defaultMaterial = uint32_t(m_model.materials.size());
@@ -549,18 +698,29 @@ private:
 
   // A part's mesh, primitive, and skin + 1 (0 for none): a mesh posed by two skins is two parts
   using PartKey = std::tuple<size_t, size_t, size_t>;
+  // An image of the model's: the asset's image, the one read in its place if it can't be, and whether
+  // it is read as colour
+  struct ImageSource {
+    size_t                image = 0;
+    std::optional<size_t> fallback;
+    bool                  srgb = false;
+  };
 
-  const fastgltf::Asset&                     m_asset;
-  const BufferBytes&                         m_buffers;
-  Model&                                     m_model;
-  std::vector<std::optional<size_t>>         m_parents;    // each asset node's
-  std::vector<uint32_t>                      m_nodeIndex;  // each asset node's index in the model
-  std::map<size_t, uint32_t>                 m_skinIndex;  // each skin used: the asset's index, the model's
-  std::vector<VertexSet>                     m_vertexSets;
-  std::map<Attributes, uint32_t>             m_vertexSetIndex;
-  std::vector<Source>                        m_sources;  // one per part
-  std::map<PartKey, std::optional<uint32_t>> m_parts;
-  std::optional<uint32_t>                    m_defaultMaterial;
+  const fastgltf::Asset&                      m_asset;
+  const BufferBytes&                          m_buffers;
+  const std::filesystem::path&                m_folder;  // what an image's URI is relative to
+  Model&                                      m_model;
+  std::vector<std::string>&                   m_notes;
+  std::vector<ImageSource>                    m_imageSources;  // one a model image
+  std::map<std::pair<size_t, bool>, uint32_t> m_imageIndex;    // each asset image and use: its model image
+  std::vector<std::optional<size_t>>          m_parents;       // each asset node's
+  std::vector<uint32_t>                       m_nodeIndex;     // each asset node's index in the model
+  std::map<size_t, uint32_t>                  m_skinIndex;     // each skin used: the asset's index, the model's
+  std::vector<VertexSet>                      m_vertexSets;
+  std::map<Attributes, uint32_t>              m_vertexSetIndex;
+  std::vector<Source>                         m_sources;  // one per part
+  std::map<PartKey, std::optional<uint32_t>>  m_parts;
+  std::optional<uint32_t>                     m_defaultMaterial;
 };
 
 }  // namespace
@@ -605,7 +765,7 @@ ImportResult importGltf(const std::filesystem::path& path) {
     return fail(error);
 
   result.model.name = path.filename().string();
-  Importer importer(asset, buffers, result.model);
+  Importer importer(asset, buffers, folder, result.model, result.notes);
   if(std::string error = importer.run(); !error.empty())
     return fail(error);
   if(result.model.placements.empty())

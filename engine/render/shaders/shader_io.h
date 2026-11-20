@@ -18,22 +18,41 @@ using uint2  = glm::uvec2;
 #endif
 
 /// One entry of the part table: where a part's vertices and triangles are, and its material.
-/// Positions and normals are packed xyz floats (12 bytes a vertex), indices 32-bit. Parts that share
-/// a vertex set point at the same vertices. No normals (0): its faces are shaded flat.
+/// Positions and normals are packed xyz floats (12 bytes a vertex), texture coordinates xy floats,
+/// indices 32-bit. Parts that share a vertex set point at the same vertices. No normals (0): its faces
+/// are shaded flat; no texture coordinates (0): its textures are read at their corner.
 struct GpuPart {
   FV_ADDRESS(float) positions;
   FV_ADDRESS(float) normals;
+  FV_ADDRESS(float) texCoords;
   FV_ADDRESS(uint32_t) indices;
   uint32_t material;
   uint32_t pad;
 };
 
+/// GpuTexture::image's value for a material without that texture
+static const int32_t kNoTexture = -1;
+
+/// A material's texture (scene::TextureRef): which of the scene's textures (set 1), or kNoTexture, and
+/// how its coordinates move first (KHR_texture_transform)
+struct GpuTexture {
+  float2   offset;
+  float2   scale;
+  float    rotation;  ///< radians, counter-clockwise
+  int32_t  image;
+  uint32_t decodeSrgb;  ///< 1: its colour is sRGB-encoded in a format that doesn't decode it (scene::Image::decodeSrgb)
+  float    pad;
+};
+
+/// A material (scene::Material): its factors, each times its texture where it has one
 struct GpuMaterial {
-  float4 baseColor;
-  float  metallic;
-  float  roughness;
-  float  pad0;
-  float  pad1;
+  float4     baseColor;
+  float      metallic;
+  float      roughness;
+  float      pad0;
+  float      pad1;
+  GpuTexture baseColorTexture;
+  GpuTexture metallicRoughnessTexture;  ///< roughness in green, metallic in blue
 };
 
 /// What the path tracer (path_trace.slang) reads each frame, from a buffer the renderer updates
@@ -67,6 +86,10 @@ struct PathFrame {
   float2 jitter;     ///< a DLSS frame's ray's place in its pixel, from its centre
   float  depthNear;  ///< the depth guide's planes, in scene units along forward
   float  depthFar;
+  float  pixelAngle;  ///< the angle a pixel spans, radians: how fast a ray's cone widens (textures' level of detail)
+  float  pad0;
+  float  pad1;
+  float  pad2;
 };
 
 /// The path tracer's push constants: where this frame's PathFrame is, and which sample of the

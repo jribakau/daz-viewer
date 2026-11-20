@@ -36,10 +36,11 @@ fv_test(scene
 fv_module(io
   SOURCES
     io/gltf_import.cpp io/gltf_import.hpp
+    io/image_decode.cpp io/image_decode.hpp
     io/scene_file.cpp io/scene_file.hpp
   DEPS fv_scene
-  PRIVATE_DEPS fv_core fastgltf nlohmann_json)
-fv_test(io SOURCES io/tests/gltf_import_test.cpp io/tests/scene_file_test.cpp DEPS fv_io)
+  PRIVATE_DEPS fv_core fastgltf nlohmann_json nvpro2::nvimageformats stb)
+fv_test(io SOURCES io/tests/gltf_import_test.cpp io/tests/image_decode_test.cpp io/tests/scene_file_test.cpp DEPS fv_io nvpro2::nvimageformats stb)
 
 # Shaders, compiled at build time; each becomes <name>.slang.h with its SPIR-V
 set(FV_SHADERS render/shaders/develop.slang render/shaders/path_trace.slang render/shaders/path_trace_dlss.slang
@@ -49,7 +50,7 @@ set(FV_SHADER_HEADERS_IN render/shaders/contribution_roulette.h render/shaders/d
 list(TRANSFORM FV_SHADERS PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/" OUTPUT_VARIABLE _shader_paths)
 compile_slang("${_shader_paths}" "${CMAKE_CURRENT_BINARY_DIR}/shaders"
   HEADERS_VAR FV_SPIRV_HEADERS
-  CAPABILITIES spvRayQueryKHR  # rays traced from compute
+  CAPABILITIES spvRayQueryKHR nonuniformqualifier  # rays traced from compute; NonUniformResourceIndex on the textures
   EXTRA_FLAGS "-I${CMAKE_CURRENT_SOURCE_DIR}/render/shaders" "-I${nvpro_core2_SOURCE_DIR}")  # nvpro's nvshaders/
 source_group("Shaders" FILES ${FV_SHADERS} ${FV_SHADER_HEADERS_IN})
 source_group("Shaders/SPIR-V" FILES ${FV_SPIRV_HEADERS})
@@ -69,6 +70,7 @@ fv_module(render
     render/ray_reconstruction.cpp render/ray_reconstruction.hpp
     render/renderer.cpp render/renderer.hpp
     render/scene_builder.cpp render/scene_builder.hpp
+    render/scene_textures.cpp render/scene_textures.hpp
     render/still_denoiser.cpp render/still_denoiser.hpp
     render/still_schedule.hpp
     render/studio.cpp render/studio.hpp

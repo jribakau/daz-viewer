@@ -6,11 +6,13 @@
 #include <vulkan/vk_enum_string_helper.h>
 
 #include <algorithm>
+#include <numeric>
 #include <chrono>
 #include <cstring>
 #include <format>
 #include <limits>
 #include <mutex>
+#include <unordered_set>
 #include <vector>
 
 namespace fv::render {
@@ -130,12 +132,17 @@ std::string SceneBuilder::build(const scene::RenderScene& scene, GpuScene& into)
 }
 
 VkResult SceneBuilder::upload(std::span<const GpuScene::Upload> uploads) {
+  // a copy into a buffer, or into an image's level
   struct Copy {
-    VkBuffer     buffer;
-    VkBufferCopy region;
+    VkBuffer          buffer = VK_NULL_HANDLE;
+    VkBufferCopy      region{};
+    VkImage           image = VK_NULL_HANDLE;
+    VkBufferImageCopy imageRegion{};
   };
-  std::vector<Copy> copies;  // the current slot's
-  VkDeviceSize      filled = 0;
+  std::vector<Copy>                  copies;    // the current slot's
+  std::vector<VkImageMemoryBarrier2> prepares;  // the images the current slot copies into first
+  std::unordered_set<VkImage>        prepared;
+  VkDeviceSize                       filled = 0;
 
   // records and submits the current slot's copies, and moves on to the next slot
   auto send = [&]() -> VkResult {
@@ -149,34 +156,95 @@ VkResult SceneBuilder::upload(std::span<const GpuScene::Upload> uploads) {
     VkResult                       r = vkBeginCommandBuffer(slot.cmd, &begin);
     if(r != VK_SUCCESS)
       return r;
+    if(!prepares.empty()) {
+      const VkDependencyInfo dependency{.sType                   = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+                                        .imageMemoryBarrierCount = uint32_t(prepares.size()),
+                                        .pImageMemoryBarriers    = prepares.data()};
+      vkCmdPipelineBarrier2(slot.cmd, &dependency);
+    }
     for(const Copy& copy : copies)
-      vkCmdCopyBuffer(slot.cmd, slot.staging.buffer, copy.buffer, 1, &copy.region);
+      if(copy.image)
+        vkCmdCopyBufferToImage(slot.cmd, slot.staging.buffer, copy.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy.imageRegion);
+      else
+        vkCmdCopyBuffer(slot.cmd, slot.staging.buffer, copy.buffer, 1, &copy.region);
     if(r = vkEndCommandBuffer(slot.cmd); r != VK_SUCCESS)
       return r;
     slot.done = submit(slot.cmd);
     if(slot.done == 0)
       return VK_ERROR_UNKNOWN;
     copies.clear();
+    prepares.clear();
     filled     = 0;
     m_nextSlot = (m_nextSlot + 1) % m_slots.size();
     return VK_SUCCESS;
   };
+  // the slot's last copy must have run before its memory is written again
+  auto claimSlot = [&]() -> VkResult { return filled == 0 ? waitFor(m_slots[m_nextSlot].done) : VK_SUCCESS; };
 
   for(const GpuScene::Upload& upload : uploads) {
-    VkDeviceSize written = 0;
-    while(written < upload.bytes.size()) {
-      Slot& slot = m_slots[m_nextSlot];
-      if(filled == 0) {
-        // the slot's last copy must have run before its memory is written again
-        if(const VkResult r = waitFor(slot.done); r != VK_SUCCESS)
+    if(!upload.image) {
+      VkDeviceSize written = 0;
+      while(written < upload.bytes.size()) {
+        if(const VkResult r = claimSlot(); r != VK_SUCCESS)
           return r;
+        Slot&              slot = m_slots[m_nextSlot];
+        const VkDeviceSize n    = std::min(VkDeviceSize(upload.bytes.size()) - written, kStagingSlotBytes - filled);
+        std::memcpy(slot.staging.mapping + filled, upload.bytes.data() + written, size_t(n));
+        copies.push_back(
+            {.buffer = upload.buffer, .region = {.srcOffset = filled, .dstOffset = upload.offset + written, .size = n}});
+        filled += n;
+        written += n;
+        if(filled == kStagingSlotBytes)
+          if(const VkResult r = send(); r != VK_SUCCESS)
+            return r;
       }
-      const VkDeviceSize n = std::min(VkDeviceSize(upload.bytes.size()) - written, kStagingSlotBytes - filled);
-      std::memcpy(slot.staging.mapping + filled, upload.bytes.data() + written, size_t(n));
-      copies.push_back({upload.buffer, {.srcOffset = filled, .dstOffset = upload.offset + written, .size = n}});
-      filled += n;
-      written += n;
-      if(filled == kStagingSlotBytes)
+      continue;
+    }
+
+    // an image's level, by whole rows of its format's blocks; each copy's start a whole block (and a
+    // multiple of 4 bytes) into the slot
+    if(prepared.insert(upload.image).second)
+      prepares.push_back({.sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
+                          .srcStageMask        = VK_PIPELINE_STAGE_2_NONE,
+                          .srcAccessMask       = VK_ACCESS_2_NONE,
+                          .dstStageMask        = VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                          .dstAccessMask       = VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                          .oldLayout           = VK_IMAGE_LAYOUT_UNDEFINED,
+                          .newLayout           = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                          .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                          .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                          .image               = upload.image,
+                          .subresourceRange    = {VK_IMAGE_ASPECT_COLOR_BIT, 0, upload.levels, 0, 1}});
+    const uint32_t     blockRows = (upload.extent.height + upload.block.height - 1) / upload.block.height;
+    const VkDeviceSize rowBytes =
+        VkDeviceSize((upload.extent.width + upload.block.width - 1) / upload.block.width) * upload.blockBytes;
+    const VkDeviceSize alignment = std::lcm(VkDeviceSize(upload.blockBytes), VkDeviceSize(4));
+    for(uint32_t row = 0; row < blockRows;) {
+      if(const VkResult r = claimSlot(); r != VK_SUCCESS)
+        return r;
+      const VkDeviceSize start = (filled + alignment - 1) / alignment * alignment;
+      const VkDeviceSize fit   = start < kStagingSlotBytes ? (kStagingSlotBytes - start) / rowBytes : 0;
+      if(fit == 0) {
+        if(filled == 0)
+          return VK_ERROR_OUT_OF_HOST_MEMORY;  // a row of blocks wider than a slot: no image is near that
+        if(const VkResult r = send(); r != VK_SUCCESS)
+          return r;
+        continue;
+      }
+      const uint32_t rows = uint32_t(std::min<VkDeviceSize>(fit, blockRows - row));
+      std::memcpy(m_slots[m_nextSlot].staging.mapping + start, upload.bytes.data() + row * rowBytes, size_t(rows * rowBytes));
+      const uint32_t top = row * upload.block.height;
+      copies.push_back({.image = upload.image,
+                        .imageRegion = {.bufferOffset      = start,
+                                        .bufferRowLength   = 0,
+                                        .bufferImageHeight = 0,
+                                        .imageSubresource  = {VK_IMAGE_ASPECT_COLOR_BIT, upload.level, 0, 1},
+                                        .imageOffset       = {0, int32_t(top), 0},
+                                        .imageExtent = {upload.extent.width,
+                                                        std::min(rows * upload.block.height, upload.extent.height - top), 1}}});
+      filled = start + rows * rowBytes;
+      row += rows;
+      if(filled == kStagingSlotBytes)  // full: a buffer's copy after it would be of nothing
         if(const VkResult r = send(); r != VK_SUCCESS)
           return r;
     }

@@ -37,12 +37,14 @@ void ViewportWidget::setScene(std::shared_ptr<const scene::RenderScene> scene,
                               const scene::Bounds&                      bounds,
                               std::function<void(Built)>                done) {
   m_viewport.setScene(std::move(scene), bounds, [done = std::move(done)](render::Viewport::Built built) {
-    done({.error     = std::move(built.error),
-          .triangles = built.stats.triangles,
-          .parts     = built.stats.parts,
-          .blases    = built.stats.blases,
-          .instances = built.stats.instances,
-          .buildMs   = built.stats.buildMs});
+    done({.error        = std::move(built.error),
+          .triangles    = built.stats.triangles,
+          .parts        = built.stats.parts,
+          .blases       = built.stats.blases,
+          .instances    = built.stats.instances,
+          .textures     = built.stats.textures,
+          .textureBytes = built.stats.textureBytes,
+          .buildMs      = built.stats.buildMs});
   });
 }
 

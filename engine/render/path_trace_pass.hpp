@@ -28,7 +28,8 @@ public:
     VkDeviceAddress            frame            = 0;  ///< this frame's shaderio::PathFrame, written before the dispatch
     uint32_t                   sample = 0;   ///< which sample this is: 0 starts the light over (DlssFrame: which frame)
     VkExtent2D                 extent = {};  ///< the light image's size
-    uint32_t guideSample              = 0;   ///< StillGuides: which sample of the guides this is, 0 starting them over
+    VkDescriptorSet textures = VK_NULL_HANDLE;  ///< the scene's textures' set (GpuScene::textureSet); none: a set of none
+    uint32_t guideSample = 0;  ///< StillGuides: which sample of the guides this is, 0 starting them over
     // the guides, at `extent`: DlssFrame's, or StillGuides' means (all RGBA32F but the R32F)
     VkImageView diffuseAlbedo   = VK_NULL_HANDLE;  ///< DlssFrame: RGBA8
     VkImageView specularAlbedo  = VK_NULL_HANDLE;  ///< DlssFrame: RGBA16F
@@ -40,15 +41,19 @@ public:
 
   /// @return what went wrong, for the user; empty on success
   [[nodiscard]] std::string init(VkDevice device, Variant variant);
-  void                      deinit() { m_pipeline.deinit(); }
+  void                      deinit();
 
   /// Records the dispatch. The caller makes the images readable and writable and the frame's data
   /// visible to compute shaders before it, and waits for the images' writes after it.
   void record(VkCommandBuffer cmd, const Inputs& in) const;
 
 private:
-  ComputePipeline m_pipeline;
-  Variant         m_variant = Variant::Accumulate;
+  ComputePipeline       m_pipeline;
+  Variant               m_variant       = Variant::Accumulate;
+  VkDevice              m_device        = VK_NULL_HANDLE;
+  VkDescriptorSetLayout m_textureLayout = VK_NULL_HANDLE;  ///< set 1's (scene_textures.hpp)
+  VkDescriptorPool      m_noTexturePool = VK_NULL_HANDLE;
+  VkDescriptorSet       m_noTextures    = VK_NULL_HANDLE;  ///< what it reads without a scene's
 };
 
 }  // namespace fv::render

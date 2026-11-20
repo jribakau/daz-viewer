@@ -14,7 +14,8 @@ std::string ComputePipeline::init(VkDevice                                      
                                   std::string_view                              name,
                                   std::span<const VkDescriptorSetLayoutBinding> bindings,
                                   uint32_t                                      pushSize,
-                                  std::span<const uint32_t>                     spirv) {
+                                  std::span<const uint32_t>                     spirv,
+                                  std::span<const VkDescriptorSetLayout>        moreSets) {
   m_device   = device;
   m_pushSize = pushSize;
 
@@ -30,11 +31,13 @@ std::string ComputePipeline::init(VkDevice                                      
   if(const VkResult r = vkCreateDescriptorSetLayout(device, &setInfo, nullptr, &m_setLayout); r != VK_SUCCESS)
     return std::format("The {}'s descriptor layout could not be made ({}).", name, string_VkResult(r));
 
+  std::vector<VkDescriptorSetLayout> setLayouts = {m_setLayout};
+  setLayouts.insert(setLayouts.end(), moreSets.begin(), moreSets.end());
   const VkPushConstantRange        pushRange{.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT, .offset = 0, .size = pushSize};
   const VkPipelineLayoutCreateInfo layoutInfo{
       .sType                  = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
-      .setLayoutCount         = 1,
-      .pSetLayouts            = &m_setLayout,
+      .setLayoutCount         = uint32_t(setLayouts.size()),
+      .pSetLayouts            = setLayouts.data(),
       .pushConstantRangeCount = pushSize > 0 ? 1u : 0u,
       .pPushConstantRanges    = &pushRange,
   };
@@ -75,9 +78,13 @@ void ComputePipeline::dispatch(VkCommandBuffer                       cmd,
                                std::span<const VkWriteDescriptorSet> writes,
                                const void*                           push,
                                VkExtent2D                            extent,
-                               uint32_t                              groupSize) const {
+                               uint32_t                              groupSize,
+                               std::span<const VkDescriptorSet>      moreSets) const {
   vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, m_pipeline);
   vkCmdPushDescriptorSet(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, m_pipelineLayout, 0, uint32_t(writes.size()), writes.data());
+  if(!moreSets.empty())
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, m_pipelineLayout, 1, uint32_t(moreSets.size()),
+                            moreSets.data(), 0, nullptr);
   if(m_pushSize > 0)
     vkCmdPushConstants(cmd, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, m_pushSize, push);
   const VkExtent2D groups = nvvk::getGroupCounts(extent, groupSize);

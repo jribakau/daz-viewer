@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include <glm/gtc/matrix_transform.hpp>
+#include <stb_image_write.h>  // its code is image_decode_test.cpp's
 
 #include <algorithm>
 #include <array>
@@ -351,6 +352,45 @@ TEST(GltfImport, AFileWithNoTrianglesIsRefused) {
   const auto result = importGltf(folder / "points.gltf");
   EXPECT_FALSE(result.ok());
   EXPECT_NE(result.error.find("triangles"), std::string::npos) << result.error;
+}
+
+TEST(GltfImport, ATextureWhoseKtx2CantBeReadFallsBackToItsPngAndBadCoordinatesAreANote) {
+  const auto        folder = testFolder("fallback");
+  std::vector<char> bin;
+  append<float>(bin, {0, 0, 0, 1, 0, 0, 0, 1, 0});  // a triangle
+  append<float>(bin, {0, 0, 1, 0});                 // two texture coordinates, one short
+  std::ofstream(folder / "tri.bin", std::ios::binary).write(bin.data(), std::streamsize(bin.size()));
+  write(folder / "broken.ktx2",
+        "\xAB"
+        "KTX ");  // a KTX's identifier and nothing after it
+  const std::array<uint8_t, 16> pixels = {255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255};
+  ASSERT_NE(stbi_write_png((folder / "plain.png").string().c_str(), 2, 2, 4, pixels.data(), 2 * 4), 0);
+  write(folder / "tri.gltf", R"({
+  "asset": {"version": "2.0"},
+  "extensionsUsed": ["KHR_texture_basisu"],
+  "buffers": [{"uri": "tri.bin", "byteLength": 52}],
+  "bufferViews": [{"buffer": 0, "byteLength": 36}, {"buffer": 0, "byteOffset": 36, "byteLength": 16}],
+  "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0, 0, 0], "max": [1, 1, 0]},
+                {"bufferView": 1, "componentType": 5126, "count": 2, "type": "VEC2"}],
+  "images": [{"uri": "broken.ktx2", "mimeType": "image/ktx2"}, {"uri": "plain.png", "mimeType": "image/png"}],
+  "textures": [{"source": 1, "extensions": {"KHR_texture_basisu": {"source": 0}}}],
+  "materials": [{"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}],
+  "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "TEXCOORD_0": 1}, "material": 0}]}],
+  "nodes": [{"mesh": 0}],
+  "scenes": [{"nodes": [0]}]
+})");
+  const auto result = importGltf(folder / "tri.gltf");
+  ASSERT_TRUE(result.ok()) << result.error;
+  ASSERT_EQ(result.model.images.size(), 1u);
+  EXPECT_EQ(result.model.images[0]->width, 2u);  // the PNG's
+  EXPECT_EQ(result.model.materials[0].baseColorTexture.image, 0u);
+  EXPECT_TRUE(result.model.vertices[0].vertices.texCoords.empty());
+  auto noted = [&](std::string_view what) {
+    return std::ranges::any_of(result.notes,
+                               [&](const std::string& note) { return note.find(what) != std::string::npos; });
+  };
+  EXPECT_TRUE(noted("in place of image 0")) << testing::PrintToString(result.notes);
+  EXPECT_TRUE(noted("TEXCOORD_0")) << testing::PrintToString(result.notes);
 }
 
 TEST(GltfImport, PrimitivesThatReadTheSameVerticesShareThemAndASkinMakesItsOwn) {

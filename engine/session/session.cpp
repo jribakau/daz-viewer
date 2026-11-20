@@ -72,6 +72,8 @@ void Session::openModel(const std::filesystem::path& path) {
       });
       return;
     }
+    for(const std::string& note : imported.notes)
+      LOGW("Session: %s: %s\n", path.filename().string().c_str(), note.c_str());
     auto model = std::make_shared<const scene::Model>(std::move(imported.model));
     m_toUi([this, path, model, importMs] {
       --m_importsUnderWay;
@@ -130,10 +132,11 @@ void Session::sceneDrawn(const std::shared_ptr<const doc::Scene>& version,
     return;
   }
   LOGI(
-      "Session: %s: %llu triangles in %u parts, %u BLASes, %u instances; imported in %.0f ms, posed in %.0f ms, "
+      "Session: %s: %llu triangles in %u parts, %u BLASes, %u instances, %u textures (%.0f MB); imported in %.0f ms, "
+      "posed in %.0f ms, "
       "built in %.0f ms\n",
       name.c_str(), static_cast<unsigned long long>(built.triangles), built.parts, built.blases, built.instances,
-      m_info.importMs, flattenMs, built.buildMs);
+      built.textures, double(built.textureBytes) / 1e6, m_info.importMs, flattenMs, built.buildMs);
   m_info.name      = name;
   m_info.triangles = built.triangles;
   m_info.parts     = built.parts;

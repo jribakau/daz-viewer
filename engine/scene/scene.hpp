@@ -4,26 +4,59 @@
 
 #include <glm/glm.hpp>
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
+#include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
 namespace fv::scene {
 
-/// A surface's look, as glTF's metallic-roughness model gives it. Only the factors for now: the
-/// first image shades base colour under a fixed light.
+/// An image a material reads, as the GPU takes it: each level of detail, the largest first, in its
+/// format's own layout (a block-compressed format's blocks)
+struct Image {
+  /// Where a channel comes from (swizzle): one of the image's, 0 to 3, or a constant
+  static constexpr uint8_t kZero = 4;
+  static constexpr uint8_t kOne  = 5;
+
+  uint32_t               format  = 0;  ///< a VkFormat (the scene's types don't depend on Vulkan)
+  uint32_t               width   = 0;  ///< the largest level's
+  uint32_t               height  = 0;
+  std::array<uint8_t, 4> swizzle = {0, 1, 2, 3};  ///< where its red, green, blue and alpha come from
+  /// Its colour is sRGB-encoded in a format that has no sRGB form to decode it (BC4, BC5, R8): the
+  /// shader decodes it, after filtering
+  bool                                decodeSrgb = false;
+  std::vector<std::vector<std::byte>> levels;
+};
+
+/// A material's use of an image: which, and how its texture coordinates are moved first
+/// (KHR_texture_transform: scaled, rotated, then offset)
+struct TextureRef {
+  std::optional<uint32_t> image;  ///< of the scene's images; none: the material's factor alone
+  glm::vec2               offset   = glm::vec2(0.0f);
+  glm::vec2               scale    = glm::vec2(1.0f);
+  float                   rotation = 0.0f;  ///< radians, counter-clockwise
+};
+
+/// A surface's look, as glTF's metallic-roughness model gives it: its factors, each times its
+/// texture where it has one (the base colour's sRGB, the others' linear)
 struct Material {
   std::string name;
   glm::vec4   baseColor = glm::vec4(1.0f);
   float       metallic  = 1.0f;
   float       roughness = 1.0f;
+  TextureRef  baseColorTexture;
+  TextureRef  metallicRoughnessTexture;  ///< roughness in green, metallic in blue
 };
 
 /// Vertices in their own space that parts index: a glTF mesh's vertex arrays, which its primitives
 /// share (a skinned mesh's posed into the world's space, once flattened: model.hpp).
 struct Vertices {
   std::vector<glm::vec3> positions;
-  std::vector<glm::vec3> normals;  ///< one a position, or none: then each face is shaded flat (glTF's rule)
+  std::vector<glm::vec3> normals;    ///< one a position, or none: then each face is shaded flat (glTF's rule)
+  std::vector<glm::vec2> texCoords;  ///< TEXCOORD_0, one a position, or none: then textures read their corner
 };
 
 /// Triangles of one material: one glTF primitive. Its indices are into a vertex set other parts may
@@ -45,11 +78,12 @@ struct Placement {
 /// What the renderer draws: the scene's props posed and placed in the world (scene::flatten), as
 /// materials, vertex sets, the parts that index them and where the parts are placed.
 struct RenderScene {
-  std::string            name;
-  std::vector<Material>  materials;
-  std::vector<Vertices>  vertices;
-  std::vector<Part>      parts;
-  std::vector<Placement> placements;
+  std::string                               name;
+  std::vector<Material>                     materials;
+  std::vector<std::shared_ptr<const Image>> images;  ///< shared with the models they came from, never changed
+  std::vector<Vertices>                     vertices;
+  std::vector<Part>                         parts;
+  std::vector<Placement>                    placements;
 
   /// The placed triangles' bounds in world space
   Bounds bounds() const;

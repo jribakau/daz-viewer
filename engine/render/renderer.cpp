@@ -406,6 +406,7 @@ void Renderer::recordSample(VkCommandBuffer cmd, VkExtent2D extent) {
                       .frame            = m_frameData.address,
                       .sample           = m_samples,
                       .extent           = extent,
+                      .textures         = hasScene() ? m_scene->textureSet() : VK_NULL_HANDLE,
                       .guideSample      = m_guideSamples,
                       .diffuseAlbedo    = guides.diffuseAlbedo,
                       .specularAlbedo   = guides.specularAlbedo,
@@ -556,10 +557,14 @@ bool Renderer::recordDlssFrame(VkCommandBuffer cmd) {
   const scene::RayFrame  ray      = scene::rayFrame(m_stage.view, m_framing, in.width, in.height);
   const scene::RayFrame& previous = m_lastFrameDlss ? m_lastDlssRay : ray;
   shaderio::PathFrame    frame    = pathFrame(in, jitter);
-  frame.prevEye                   = glm::vec4(previous.eye, 1.0f);
-  frame.prevForward               = glm::vec4(previous.forward, 0.0f);
-  frame.prevRight                 = glm::vec4(previous.right, 0.0f);
-  frame.prevUp                    = glm::vec4(previous.up, 0.0f);
+  // textures read at the output's detail, not the input's: the network upscales them (NVIDIA's DLSS
+  // guide's mip bias of log2(input / output)), and they don't sharpen when the view stops
+  const VkExtent2D out = m_rr.createdOutput(RayReconstruction::Network::Moving);
+  frame.pixelAngle *= float(in.height) / float(std::max(out.height, 1u));
+  frame.prevEye     = glm::vec4(previous.eye, 1.0f);
+  frame.prevForward = glm::vec4(previous.forward, 0.0f);
+  frame.prevRight   = glm::vec4(previous.right, 0.0f);
+  frame.prevUp      = glm::vec4(previous.up, 0.0f);
   writeFrameData(cmd, frame);
 
   m_dlssTimer.begin(cmd);
@@ -570,6 +575,7 @@ bool Renderer::recordDlssFrame(VkCommandBuffer cmd) {
                                .frame            = m_frameData.address,
                                .sample           = m_dlssFrames,
                                .extent           = in,
+                               .textures         = hasScene() ? m_scene->textureSet() : VK_NULL_HANDLE,
                                .diffuseAlbedo    = m_rrImages.diffuseAlbedo.descriptor.imageView,
                                .specularAlbedo   = m_rrImages.specularAlbedo.descriptor.imageView,
                                .normalRoughness  = m_rrImages.normalRoughness.descriptor.imageView,
@@ -696,6 +702,8 @@ shaderio::PathFrame Renderer::pathFrame(VkExtent2D extent, glm::vec2 jitter) con
       .jitter          = jitter,
       .depthNear       = kDepthNear,
       .depthFar        = kDepthFar,
+      // the ray's direction spans 2 |up| / height a pixel at |forward| out
+      .pixelAngle = 2.0f * glm::length(ray.up) / (float(std::max(extent.height, 1u)) * glm::length(ray.forward)),
   };
 }
 

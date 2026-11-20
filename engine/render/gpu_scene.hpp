@@ -16,7 +16,8 @@ namespace fv::render {
 class Device;
 
 /// A scene on the GPU: its vertices and triangles, the part table and materials the shaders read
-/// through buffer addresses, and its acceleration structures laid out by layOutBlases.
+/// through buffer addresses, its acceleration structures laid out by layOutBlases, and its materials'
+/// textures in a set of their own (scene_textures.hpp).
 ///
 /// Made in steps, so the caller decides how the data travels and on which queue and thread the work
 /// runs (SceneBuilder): create() makes the buffers and lists what goes into them, the caller copies
@@ -30,14 +31,24 @@ public:
     uint32_t blases            = 0;
     uint32_t instances         = 0;
     uint64_t accelerationBytes = 0;  ///< the BLASes' and the TLAS's memory
+    uint32_t textures          = 0;  ///< uploaded: one in a format the GPU can't sample is left out
+    uint64_t textureBytes      = 0;  ///< their levels', as uploaded
     double   buildMs           = 0;  ///< from the build's start to the GPU finishing it
   };
 
-  /// Bytes to write into one of the scene's buffers, at `offset`
+  /// Bytes to write into one of the scene's buffers, at `offset`; or, with `image`, a level of one of
+  /// its images, which the copier takes to VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL before its first copy
+  /// into it
   struct Upload {
     VkBuffer                   buffer = VK_NULL_HANDLE;
     VkDeviceSize               offset = 0;
     std::span<const std::byte> bytes;
+    VkImage                    image  = VK_NULL_HANDLE;
+    uint32_t                   level  = 0;
+    uint32_t                   levels = 0;   ///< the image's
+    VkExtent2D                 extent = {};  ///< the level's
+    VkExtent2D                 block  = {};  ///< its format's block, in texels: a copy splits the level by rows of them
+    uint32_t                   blockBytes = 0;
   };
 
   GpuScene();
@@ -65,13 +76,21 @@ public:
   VkAccelerationStructureKHR tlas() const { return m_tlas.accel; }
   VkDeviceAddress            partTable() const { return m_parts.address; }
   VkDeviceAddress            materials() const { return m_materials.address; }
-  const Stats&               stats() const { return m_stats; }
+  /// Its textures' set (scene_textures.hpp)
+  VkDescriptorSet textureSet() const { return m_textureSet; }
+  const Stats&    stats() const { return m_stats; }
 
 private:
   struct Pending;  // what create() leaves for the copies and the builds, until built()
 
-  nvvk::ResourceAllocator*                 m_alloc = nullptr;
-  nvvk::Buffer                             m_positions, m_normals, m_indices, m_parts, m_materials, m_instances;
+  nvvk::ResourceAllocator* m_alloc  = nullptr;
+  VkDevice                 m_device = VK_NULL_HANDLE;
+  nvvk::Buffer             m_positions, m_normals, m_texCoords, m_indices, m_parts, m_materials, m_instances;
+  std::vector<nvvk::Image> m_images;
+  VkSampler                m_sampler       = VK_NULL_HANDLE;
+  VkDescriptorSetLayout    m_textureLayout = VK_NULL_HANDLE;
+  VkDescriptorPool         m_texturePool   = VK_NULL_HANDLE;
+  VkDescriptorSet          m_textureSet    = VK_NULL_HANDLE;
   std::vector<nvvk::AccelerationStructure> m_blases;
   nvvk::AccelerationStructure              m_tlas;
   nvvk::Buffer                             m_scratch;  // the builds', until built()

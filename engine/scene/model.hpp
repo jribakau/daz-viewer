@@ -53,13 +53,14 @@ struct NodePlacement {
 /// sets and parts, and the nodes its parts are placed at. flatten() poses and places it for the
 /// renderer, as often as its pose changes, without the file.
 struct Model {
-  std::string                name;
-  std::vector<Material>      materials;
-  std::vector<Node>          nodes;
-  std::vector<Skin>          skins;
-  std::vector<ModelVertices> vertices;
-  std::vector<Part>          parts;
-  std::vector<NodePlacement> placements;
+  std::string                               name;
+  std::vector<Material>                     materials;
+  std::vector<std::shared_ptr<const Image>> images;  ///< what its materials read, decoded once: flatten shares them
+  std::vector<Node>                         nodes;
+  std::vector<Skin>                         skins;
+  std::vector<ModelVertices>                vertices;
+  std::vector<Part>                         parts;
+  std::vector<NodePlacement>                placements;
 
   /// What makes it unfit to pose or draw (a parent after its child, a joint that isn't a node, a
   /// vertex weighted to a joint its skin hasn't, ...), or empty when it is fine
@@ -71,7 +72,7 @@ struct Model {
 using NodePose = std::vector<glm::mat4>;
 
 /// Poses `model` (its nodes as `pose` has them) and places it in the world by `toWorld`, appending it
-/// to `into`: its materials, its vertex sets (posed, if skinned: each vertex by its joints, blended by
+/// to `into`: its materials and the images they read, its vertex sets (posed, if skinned: each vertex by its joints, blended by
 /// its weights, its normal by their inverse transpose), its parts and its placements, numbered on
 /// from what `into` holds. A vertex without weight stays as it is. `model` must be fit
 /// (firstProblem).

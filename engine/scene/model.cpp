@@ -2,6 +2,7 @@
 
 #include "engine/core/parallel.hpp"
 
+#include <algorithm>
 #include <format>
 
 namespace fv::scene {
@@ -81,6 +82,8 @@ std::string Model::firstProblem() const {
     const size_t         count = set.vertices.positions.size();
     if(!set.vertices.normals.empty() && set.vertices.normals.size() != count)
       return std::format("vertex set {} has {} normals for {} positions", i, set.vertices.normals.size(), count);
+    if(!set.vertices.texCoords.empty() && set.vertices.texCoords.size() != count)
+      return std::format("vertex set {} has {} texture coordinates for {} positions", i, set.vertices.texCoords.size(), count);
     if(set.skin && *set.skin >= skins.size())
       return std::format("vertex set {} is posed by skin {}, which doesn't exist", i, *set.skin);
     for(const Influences& influences : set.influences) {
@@ -94,6 +97,10 @@ std::string Model::firstProblem() const {
                                influences.joints[v][k], jointCount);
     }
   }
+  for(size_t m = 0; m < materials.size(); ++m)
+    for(const TextureRef* texture : {&materials[m].baseColorTexture, &materials[m].metallicRoughnessTexture})
+      if(texture->image && *texture->image >= images.size())
+        return std::format("material {} reads image {}, which doesn't exist", m, *texture->image);
   for(size_t p = 0; p < parts.size(); ++p) {
     const Part& part = parts[p];
     if(part.vertices >= vertices.size())
@@ -137,7 +144,20 @@ void flatten(const Model& model, const NodePose& pose, const glm::mat4& toWorld,
       poseVertices(set, skins[*set.skin], out);
   });
 
-  into.materials.insert(into.materials.end(), model.materials.begin(), model.materials.end());
+  // the images, each once however many times it is flattened: where each of the model's is in `into`
+  std::vector<uint32_t> imageAt(model.images.size());
+  for(size_t i = 0; i < model.images.size(); ++i) {
+    const auto found = std::ranges::find(into.images, model.images[i]);
+    imageAt[i]       = uint32_t(found - into.images.begin());
+    if(found == into.images.end())
+      into.images.push_back(model.images[i]);
+  }
+  for(Material material : model.materials) {
+    for(TextureRef* texture : {&material.baseColorTexture, &material.metallicRoughnessTexture})
+      if(texture->image)
+        texture->image = imageAt[*texture->image];
+    into.materials.push_back(std::move(material));
+  }
   for(const Part& part : model.parts)
     into.parts.push_back({.vertices = vertexBase + part.vertices, .indices = part.indices, .material = materialBase + part.material});
   for(const NodePlacement& placement : model.placements) {

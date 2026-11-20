@@ -27,11 +27,13 @@ public:
   /// What came of putting a scene on the GPU
   struct Built {
     std::string error;  ///< empty on success
-    uint64_t    triangles = 0;
-    uint32_t    parts     = 0;
-    uint32_t    blases    = 0;
-    uint32_t    instances = 0;
-    double      buildMs   = 0;
+    uint64_t    triangles    = 0;
+    uint32_t    parts        = 0;
+    uint32_t    blases       = 0;
+    uint32_t    instances    = 0;
+    uint32_t    textures     = 0;
+    uint64_t    textureBytes = 0;  ///< their levels', as uploaded
+    double      buildMs      = 0;
   };
 
   virtual ~Display() = default;

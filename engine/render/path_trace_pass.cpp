@@ -1,6 +1,7 @@
 #include "engine/render/path_trace_pass.hpp"
 
 #include "engine/render/images.hpp"
+#include "engine/render/scene_textures.hpp"
 
 #include "engine/render/shaders/shader_io.h"
 
@@ -9,6 +10,9 @@
 #include "path_trace_still.slang.h"  //
 
 #include <cstddef>
+#include <vulkan/vk_enum_string_helper.h>
+#include <volk.h>
+#include <format>
 #include <vector>
 
 namespace fv::render {
@@ -31,16 +35,23 @@ static_assert(kMotionBinding == kMomentsBinding);
 constexpr uint32_t kGuideBindings[] = {kDiffuseAlbedoBinding, kSpecularAlbedoBinding, kNormalRoughnessBinding,
                                        kMotionBinding, kDepthBinding};
 
-static_assert(sizeof(shaderio::GpuPart) == 32);
-static_assert(sizeof(shaderio::GpuMaterial) == 32);
+static_assert(sizeof(shaderio::GpuPart) == 40);
+static_assert(sizeof(shaderio::GpuTexture) == 32);
+static_assert(sizeof(shaderio::GpuMaterial) == 96);
+static_assert(offsetof(shaderio::GpuMaterial, baseColorTexture) == 32);
 static_assert(offsetof(shaderio::PathFrame, parts) == 240);
 static_assert(offsetof(shaderio::PathFrame, jitter) == 288);
-static_assert(sizeof(shaderio::PathFrame) == 304);
+static_assert(offsetof(shaderio::PathFrame, pixelAngle) == 304);
+static_assert(sizeof(shaderio::PathFrame) == 320);
 static_assert(sizeof(shaderio::PathTracePush) == 16);
 
 }  // namespace
 
 std::string PathTracePass::init(VkDevice device, Variant variant) {
+  m_device = device;
+  if(VkResult r = makeTextureSetLayout(device, m_textureLayout);
+     r != VK_SUCCESS || (r = makeTextureSet(device, m_textureLayout, 0, m_noTexturePool, m_noTextures)) != VK_SUCCESS)
+    return std::format("The path tracer's textures' set could not be made ({}).", string_VkResult(r));
   m_variant                                          = variant;
   std::vector<VkDescriptorSetLayoutBinding> bindings = {
       {.binding = kTlasBinding, .descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, .descriptorCount = 1},
@@ -53,14 +64,16 @@ std::string PathTracePass::init(VkDevice device, Variant variant) {
       bindings.push_back({.binding = binding, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, .descriptorCount = 1});
   switch(variant) {
     case Variant::DlssFrame:
-      return m_pipeline.init(device, "path tracer's DLSS frame", bindings, sizeof(shaderio::PathTracePush), path_trace_dlss_slang);
+      return m_pipeline.init(device, "path tracer's DLSS frame", bindings, sizeof(shaderio::PathTracePush),
+                             path_trace_dlss_slang, std::span(&m_textureLayout, 1));
     case Variant::StillGuides:
       return m_pipeline.init(device, "path tracer's still for its denoiser", bindings, sizeof(shaderio::PathTracePush),
-                             path_trace_still_slang);
+                             path_trace_still_slang, std::span(&m_textureLayout, 1));
     case Variant::Accumulate:
       break;
   }
-  return m_pipeline.init(device, "path tracer", bindings, sizeof(shaderio::PathTracePush), path_trace_slang);
+  return m_pipeline.init(device, "path tracer", bindings, sizeof(shaderio::PathTracePush), path_trace_slang,
+                         std::span(&m_textureLayout, 1));
 }
 
 void PathTracePass::record(VkCommandBuffer cmd, const Inputs& in) const {
@@ -97,7 +110,20 @@ void PathTracePass::record(VkCommandBuffer cmd, const Inputs& in) const {
     for(size_t i = 0; i < std::size(kGuideBindings); ++i)
       writes.push_back(storageImage(kGuideBindings[i], &guides[i]));
   const shaderio::PathTracePush push{.frame = in.frame, .sample = in.sample, .guideSample = in.guideSample};
-  m_pipeline.dispatch(cmd, writes, &push, in.extent, kGroupSize);
+  const VkDescriptorSet         textures = in.textures ? in.textures : m_noTextures;
+  m_pipeline.dispatch(cmd, writes, &push, in.extent, kGroupSize, std::span(&textures, 1));
+}
+
+void PathTracePass::deinit() {
+  m_pipeline.deinit();
+  if(m_device) {
+    vkDestroyDescriptorPool(m_device, m_noTexturePool, nullptr);  // and its set
+    vkDestroyDescriptorSetLayout(m_device, m_textureLayout, nullptr);
+  }
+  m_noTexturePool = VK_NULL_HANDLE;
+  m_noTextures    = VK_NULL_HANDLE;
+  m_textureLayout = VK_NULL_HANDLE;
+  m_device        = VK_NULL_HANDLE;
 }
 
 }  // namespace fv::render

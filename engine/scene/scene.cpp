@@ -38,7 +38,17 @@ std::string RenderScene::firstProblem() const {
       return std::format("vertex set {} is empty", i);
     if(!set.normals.empty() && set.normals.size() != set.positions.size())
       return std::format("vertex set {} has {} normals for {} positions", i, set.normals.size(), set.positions.size());
+    if(!set.texCoords.empty() && set.texCoords.size() != set.positions.size())
+      return std::format("vertex set {} has {} texture coordinates for {} positions", i, set.texCoords.size(),
+                         set.positions.size());
   }
+  for(size_t i = 0; i < images.size(); ++i)
+    if(!images[i] || images[i]->levels.empty() || images[i]->width == 0 || images[i]->height == 0)
+      return std::format("image {} is empty", i);
+  for(size_t i = 0; i < materials.size(); ++i)
+    for(const TextureRef* texture : {&materials[i].baseColorTexture, &materials[i].metallicRoughnessTexture})
+      if(texture->image && *texture->image >= images.size())
+        return std::format("material {} reads image {}, of {}", i, *texture->image, images.size());
   for(size_t i = 0; i < parts.size(); ++i) {
     const Part& part = parts[i];
     if(part.vertices >= vertices.size())

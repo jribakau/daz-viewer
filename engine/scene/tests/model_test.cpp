@@ -103,3 +103,34 @@ TEST(Model, WhatItCantPoseOrDrawIsNamed) {
   badPlacement.placements[0].node = 9;
   EXPECT_NE(badPlacement.firstProblem().find("node 9"), std::string::npos) << badPlacement.firstProblem();
 }
+
+TEST(Model, ItsImagesAreSharedOnceAndItsMaterialsReadThemWhereTheyLand) {
+  Model model = skinnedAndRigid();
+  auto  image = std::make_shared<const fv::scene::Image>(
+      fv::scene::Image{.format = 37, .width = 1, .height = 1, .levels = {std::vector<std::byte>(4)}});  // a VkFormat's number
+  model.images                              = {image};
+  model.materials[1].baseColorTexture.image = 0u;
+  model.vertices[1].vertices.texCoords      = {{0, 0}, {1, 0}, {0, 1}};
+  ASSERT_TRUE(model.firstProblem().empty()) << model.firstProblem();
+  RenderScene scene;
+  flatten(model, {}, glm::mat4(1.0f), scene);
+  flatten(model, {}, moved({0, 0, 5}), scene);
+  ASSERT_EQ(scene.images.size(), 1u);  // once, however many times its model is flattened
+  EXPECT_EQ(scene.images[0], image);   // shared, not copied
+  EXPECT_EQ(scene.materials[1].baseColorTexture.image, 0u);
+  EXPECT_EQ(scene.materials[3].baseColorTexture.image, 0u);
+  EXPECT_FALSE(scene.materials[2].baseColorTexture.image.has_value());
+  EXPECT_EQ(scene.vertices[3].texCoords.size(), 3u);
+  Model other  = model;
+  other.images = {std::make_shared<const fv::scene::Image>(*image)};  // alike, but an image of its own
+  flatten(other, {}, glm::mat4(1.0f), scene);
+  ASSERT_EQ(scene.images.size(), 2u);
+  EXPECT_EQ(scene.materials[5].baseColorTexture.image, 1u);  // numbered on from the first's
+  EXPECT_TRUE(scene.firstProblem().empty()) << scene.firstProblem();
+
+  model.materials[0].metallicRoughnessTexture.image = 5u;  // an image it hasn't
+  EXPECT_FALSE(model.firstProblem().empty());
+  model.materials[0].metallicRoughnessTexture.image.reset();
+  model.vertices[1].vertices.texCoords.pop_back();  // not one a position
+  EXPECT_FALSE(model.firstProblem().empty());
+}
