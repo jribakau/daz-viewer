@@ -65,6 +65,9 @@ public:
   void setStage(const scene::Stage& stage);
   /// Composes the view for `framing`, drawn as a guide
   void setFraming(const scene::Framing& framing);
+  /// Traces a light sample's shadow ray only as often as it can matter (on, the default), or every one:
+  /// the same picture, at another cost and grain
+  void setShadowRoulette(bool on);
   /// The samples of each pixel's light so far
   uint32_t samples() const { return m_samples; }
   /// How long the GPU took over the path tracer's last sample read back, ms; 0 before one
@@ -109,7 +112,8 @@ private:
   nvvk::Buffer   m_frameData;    ///< this frame's PathFrame, written before each dispatch
   nvvk::AccelerationStructure           m_emptyTlas;           ///< what the path tracer traces while there is no scene
   VkExtent2D                            m_imageExtent{};       ///< m_light's and m_output's
-  uint32_t                              m_samples = 0;         ///< in m_light, since it last started over
+  uint32_t                              m_samples        = 0;  ///< in m_light, since it last started over
+  bool                                  m_shadowRoulette = true;
   std::chrono::steady_clock::time_point m_lightStarted;        ///< when the first of them was recorded
   bool                                  m_lightFresh = false;  ///< m_light was just made: nothing in it is kept
   bool                                  m_ready      = false;

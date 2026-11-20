@@ -71,6 +71,8 @@ public:
   void resized();
   /// Present at the display's refresh (true), or as fast as frames are drawn (false).
   void setVsync(bool on);
+  /// The path tracer's shadow-ray roulette on (the default) or off (Renderer::setShadowRoulette)
+  void setShadowRoulette(bool on);
   /// Blocks the render thread for `duration`, as a long shader build would; the window must stay live.
   void stall(std::chrono::milliseconds duration);
 

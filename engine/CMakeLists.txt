@@ -43,7 +43,7 @@ fv_test(io SOURCES io/tests/gltf_import_test.cpp io/tests/scene_file_test.cpp DE
 
 # Shaders, compiled at build time; each becomes <name>.slang.h with its SPIR-V
 set(FV_SHADERS render/shaders/develop.slang render/shaders/path_trace.slang)
-set(FV_SHADER_HEADERS_IN render/shaders/display.h.slang render/shaders/shader_io.h)
+set(FV_SHADER_HEADERS_IN render/shaders/contribution_roulette.h render/shaders/display.h.slang render/shaders/shader_io.h)
 list(TRANSFORM FV_SHADERS PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/" OUTPUT_VARIABLE _shader_paths)
 compile_slang("${_shader_paths}" "${CMAKE_CURRENT_BINARY_DIR}/shaders"
   HEADERS_VAR FV_SPIRV_HEADERS
@@ -72,7 +72,7 @@ fv_module(render
     ${FV_SHADERS} ${FV_SHADER_HEADERS_IN} ${FV_SPIRV_HEADERS}
   DEPS fv_core fv_scene nvpro2::nvvk)
 target_include_directories(fv_render PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/shaders")
-fv_test(render SOURCES render/tests/blas_layout_test.cpp render/tests/environment_test.cpp render/tests/studio_test.cpp render/tests/test_pattern_test.cpp
+fv_test(render SOURCES render/tests/blas_layout_test.cpp render/tests/contribution_roulette_test.cpp render/tests/environment_test.cpp render/tests/studio_test.cpp render/tests/test_pattern_test.cpp
   DEPS fv_render)
 
 # The document being worked on, as it is saved: plain data, no GPU, no files

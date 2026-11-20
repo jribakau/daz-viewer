@@ -58,7 +58,7 @@ struct PathFrame {
   float    groundRoughness;  ///< the ground's, perceptual
   uint32_t maxBounces;       ///< the surface hits a path may have, the camera's the first
   float    fireflyClamp;     ///< the brightest channel indirect light may add to a sample, in scene light
-  uint32_t pad;
+  float shadowShare;  ///< a light sample adding less than this share of the pixel's light is rouletted (contribution_roulette.h); 0: never
 };
 
 /// The path tracer's push constants: where this frame's PathFrame is, and which sample of the

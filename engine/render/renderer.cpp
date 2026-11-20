@@ -33,6 +33,10 @@ constexpr uint32_t kMaxBounces = 32;
 // old renderer's still clamp at exposure 1 (fv_lighting.cpp, kFireflyClampStill), which it kept for
 // any exposure within a factor of 4. Fixed here, so the exposure only develops the light.
 constexpr float kFireflyClamp = 64.0f;
+// A light sample that would add less than this share of what a pixel holds has its shadow ray traced
+// only in proportion (contribution_roulette.h): the old renderer's (ptShadowShare), which bounds the
+// noise it adds to that share of the pixel
+constexpr float kShadowShare = 0.05f;
 
 // A scene smaller than this (in scene units) has its ground's fade disk made for this size
 constexpr float kMinSceneRadius = 1e-3f;
@@ -173,6 +177,12 @@ void Renderer::setStage(const scene::Stage& stage) {
   if(stage.view != m_stage.view || stage.surroundings != m_stage.surroundings)
     m_samples = 0;  // the look only develops the light
   m_stage = stage;
+}
+
+void Renderer::setShadowRoulette(bool on) {
+  if(on != m_shadowRoulette)
+    m_samples = 0;  // the two don't mix: each still's time and grain are its own
+  m_shadowRoulette = on;
 }
 
 void Renderer::setFraming(const scene::Framing& framing) {
@@ -325,7 +335,7 @@ shaderio::PathFrame Renderer::pathFrame(VkExtent2D extent) const {
       .groundRoughness = ground.roughness,
       .maxBounces      = kMaxBounces,
       .fireflyClamp    = kFireflyClamp,
-      .pad             = 0,
+      .shadowShare     = m_shadowRoulette ? kShadowShare : 0.0f,
   };
 }
 

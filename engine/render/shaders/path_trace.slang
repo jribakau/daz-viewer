@@ -2,11 +2,13 @@
 // mean, as the old renderer's still accumulates (gltf_pathtrace.slang). A path leaves the camera with
 // a Gaussian jitter in its pixel and goes on until it escapes, runs out of bounces, or Russian
 // roulette ends it. At each surface it hit, it takes a light sample of the environment and one of the
-// sun, each weighed against the BSDF's own sample by the power heuristic; the BSDF is nvshaders',
+// sun, each weighed against the BSDF's own sample by the power heuristic, its shadow ray traced only as
+// often as it can matter once the pixel has a few samples (contribution_roulette.h); the BSDF is nvshaders',
 // the old renderer's (metal-roughness, its diffuse, dielectric and metal lobes). The ground is a
 // surface too, met with the probability its fade leaves. The camera sees the background where nothing
 // is hit (the environment blurred, or a colour); every other ray sees the environment's sharp image.
 
+#include "contribution_roulette.h"
 #include "shader_io.h"
 #include "nvshaders/bsdf_functions.h.slang"     // bsdfEvaluateAll, bsdfSampleMixture
 #include "nvshaders/constants.h.slang"          // DIRAC, M_PI, M_TWO_PI
@@ -34,6 +36,9 @@ static const float kRouletteFloor = 0.001;
 // A path rougher than this before a surface brings that surface indirect light, which the firefly
 // clamp limits (DIRECT_PATH_ROUGHNESS)
 static const float kDirectPathRoughness = 0.1;
+// The sample from which a light sample's shadow ray is rouletted: the pixel's mean so far is then
+// what it is small against (the old renderer's SHADOW_ROULETTE_FROM)
+static const uint kShadowRouletteFrom = 8;
 // A whole sample's brightest channel is brought down to this (gltf_pathtrace.slang's sample cap)
 static const float kMaxSampleLight = 60000.0;
 // The lowest roughness a microfacet lobe is given, perceptual (nvshaders' MICROFACET_MIN_ROUGHNESS)
@@ -317,11 +322,13 @@ void addLight(PathFrame frame, inout float3 sample, float3 light, bool indirect)
   sample += light;
 }
 
-// A light sample's light through the BSDF at `hit`, toward the eye along `toEye`: a direction toward
-// the light and its radiance, `pdf` its light-sample pdf (DIRAC for a point), weighed against the
-// BSDF's sample unless no BSDF sample follows (`last`)
-float3 lightThrough(PathFrame frame, Hit hit, PbrMaterial mat, float3 toEye, float3 toLight, float3 radiance, float pdf,
-                    bool last, inout uint seed)
+// The light a light sample adds to the pixel through the BSDF at `hit`, along a path of `throughput`
+// toward the eye along `toEye`: a direction toward the light and its radiance, `pdf` its light-sample
+// pdf (DIRAC for a point), weighed against the BSDF's sample unless no BSDF sample follows (`last`).
+// Its shadow ray is traced only as often as it can matter to a pixel holding `rest` of light
+// (contribution_roulette.h; 0: always).
+float3 lightThrough(PathFrame frame, Hit hit, PbrMaterial mat, float3 toEye, float3 throughput, float3 toLight,
+                    float3 radiance, float pdf, bool last, float rest, inout uint seed)
 {
   if(pdf == 0.0 || maxChannel(radiance) <= 0.0)
     return float3(0.0);
@@ -333,18 +340,28 @@ float3 lightThrough(PathFrame frame, Hit hit, PbrMaterial mat, float3 toEye, flo
   const float3 bsdf = eval.bsdf_diffuse + eval.bsdf_glossy;  // with the cosine
   if(maxChannel(bsdf) <= 0.0)
     return float3(0.0);
+  const float weight = pdf == DIRAC ? 1.0 : (last ? 1.0 : powerHeuristic(pdf, eval.pdf)) / pdf;
+  float3      light  = throughput * bsdf * radiance * weight;
+
+  // a light sample that would add little beside what the pixel holds is traced only that often, and
+  // weighed up by as much (a term that isn't a number is traced, and dropped with the sample)
+  const float term = luminance(light);
+  if(term > 0.0 && term < frame.shadowShare * rest)
+  {
+    const float chance = contributionTraceChance(term, rest, frame.shadowShare);
+    if(rand(seed) >= chance)
+      return float3(0.0);
+    light /= chance;
+  }
+
   const float3 origin  = leaveSurface(hit.pos, dot(toLight, hit.Ng) >= 0.0 ? hit.Ng : -hit.Ng);
   const float  through = visibility(frame, origin, toLight);
-  if(through <= 0.0)
-    return float3(0.0);
-  if(pdf == DIRAC)
-    return bsdf * radiance * through;
-  const float weight = last ? 1.0 : powerHeuristic(pdf, eval.pdf);
-  return bsdf * radiance * (through * weight / pdf);
+  return through > 0.0 ? light * through : float3(0.0);
 }
 
-// One sample of the light reaching the eye through the pixel at `pixel`, jittered by `seed`
-float3 tracePath(PathFrame frame, uint2 pixel, inout uint seed)
+// One sample of the light reaching the eye through the pixel at `pixel`, jittered by `seed`; `rest` is
+// the light the pixel holds, which the shadow rays' roulette goes by (0: none)
+float3 tracePath(PathFrame frame, uint2 pixel, float rest, inout uint seed)
 {
   // a Gaussian jitter about the pixel's centre (Box-Muller)
   const float2 u      = float2(rand(seed), rand(seed));
@@ -394,14 +411,14 @@ float3 tracePath(PathFrame frame, uint2 pixel, inout uint seed)
       float3       toLight;
       float        pdf;
       const float3 radiance = sampleEnvironment(frame, rand3(seed), toLight, pdf);
-      addLight(frame, sample, throughput * lightThrough(frame, hit, mat, toEye, toLight, radiance, pdf, last, seed), indirect);
+      addLight(frame, sample, lightThrough(frame, hit, mat, toEye, throughput, toLight, radiance, pdf, last, rest, seed), indirect);
     }
     if(sunOn(frame))
     {
       float3       toLight;
       float        pdf;
       const float3 radiance = sampleSun(frame, float2(rand(seed), rand(seed)), toLight, pdf);
-      addLight(frame, sample, throughput * lightThrough(frame, hit, mat, toEye, toLight, radiance, pdf, last, seed), indirect);
+      addLight(frame, sample, lightThrough(frame, hit, mat, toEye, throughput, toLight, radiance, pdf, last, rest, seed), indirect);
     }
     if(last)
       break;
@@ -445,15 +462,19 @@ void main(uint3 id: SV_DispatchThreadID)
   if(id.x >= frame.size.x || id.y >= frame.size.y)
     return;
 
-  uint   seed   = xxhash32(uint3(id.xy, g_push.sample));
-  float3 sample = tracePath(frame, id.xy, seed);
+  // the pixel's mean so far: what this sample adds to, and what its shadow rays' roulette goes by once
+  // there are a few samples in it (the earlier samples', which this one has no part in: unbiased)
+  const uint   n    = g_push.sample;
+  const float3 mean = n == 0 ? float3(0.0) : g_light[id.xy].rgb;
+  const float  rest = n >= kShadowRouletteFrom && frame.shadowShare > 0.0 ? luminance(mean) : 0.0;
+
+  uint   seed   = xxhash32(uint3(id.xy, n));
+  float3 sample = tracePath(frame, id.xy, rest, seed);
   if(any(isnan(sample)) || any(isinf(sample)))
     sample = float3(0.0);  // it still counts in the mean, as the old renderer counts it
   const float brightest = maxChannel(sample);
   if(brightest > kMaxSampleLight)
     sample *= kMaxSampleLight / brightest;
 
-  const uint   n     = g_push.sample;
-  const float3 mean  = n == 0 ? float3(0.0) : g_light[id.xy].rgb;
   g_light[id.xy]     = float4((mean * float(n) + sample) / float(n + 1), 1.0);
 }

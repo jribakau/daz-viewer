@@ -119,7 +119,15 @@ void MainWindow::buildMenus() {
   vsync->setChecked(true);
   connect(vsync, &QAction::toggled, this, [this](bool on) { m_viewport->viewport().setVsync(on); });
 
-  QMenu* debug = menuBar()->addMenu(tr("&Debug"));
+  QMenu*   debug    = menuBar()->addMenu(tr("&Debug"));
+  QAction* roulette = debug->addAction(tr("Shadow-ray &roulette"));
+  roulette->setCheckable(true);
+  roulette->setChecked(true);
+  roulette->setToolTip(
+      tr("Trace a light sample's shadow ray only as often as it can matter: the same picture, "
+         "faster, a little grainier per sample. Off traces every one."));
+  connect(roulette, &QAction::toggled, this, [this](bool on) { m_viewport->viewport().setShadowRoulette(on); });
+  debug->setToolTipsVisible(true);
   debug->addAction(tr("&Stall the render thread for %1 s").arg(kStallTest.count()), this,
                    [this] { m_viewport->viewport().stall(kStallTest); });
 }

@@ -140,6 +140,10 @@ void Viewport::setVsync(bool on) {
   });
 }
 
+void Viewport::setShadowRoulette(bool on) {
+  post([this, on] { m_renderer.setShadowRoulette(on); });
+}
+
 void Viewport::stall(std::chrono::milliseconds duration) {
   post([this, duration] {
     const auto until = std::chrono::steady_clock::now() + duration;
