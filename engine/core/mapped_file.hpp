@@ -9,8 +9,7 @@ namespace fv::core {
 
 /// A file mapped read-only into memory. Only the pages that are read come in from disk, so reading a
 /// few parts of a large file costs those parts, not the file.
-class MappedFile
-{
+class MappedFile {
 public:
   /// Maps the whole file; on failure the result is empty and error() says why, naming the file
   static MappedFile open(const std::filesystem::path& path);

@@ -5,13 +5,12 @@
 
 namespace fv::render {
 
-std::string Device::init(const Options& options)
-{
+std::string Device::init(const Options& options) {
   nvvk::ContextInitInfo info{
       // the render thread's, and one for building scenes beside it (see uploadQueue)
-      .queues                 = {VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT, VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT},
-      .applicationName        = "Figure Viewer",
-      .apiVersion             = VK_API_VERSION_1_4,
+      .queues          = {VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT, VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT},
+      .applicationName = "Figure Viewer",
+      .apiVersion      = VK_API_VERSION_1_4,
       .enableValidationLayers = options.validation,
   };
   nvvk::addSurfaceExtensions(info.instanceExtensions, &info.deviceExtensions);
@@ -27,8 +26,7 @@ std::string Device::init(const Options& options)
   info.deviceExtensions.push_back({.extensionName = VK_KHR_RAY_QUERY_EXTENSION_NAME, .feature = &rayQuery});
   info.deviceExtensions.push_back({.extensionName = VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME});
 
-  if(const VkResult result = m_context.init(info); result != VK_SUCCESS)
-  {
+  if(const VkResult result = m_context.init(info); result != VK_SUCCESS) {
     m_context.deinit();
     return std::string("No Vulkan 1.4 GPU with ray tracing could be set up (") + string_VkResult(result)
            + "). Figure Viewer needs an NVIDIA RTX GPU with a current driver.";
@@ -36,7 +34,7 @@ std::string Device::init(const Options& options)
 
   // nvvk takes the second queue from another family when the first has no more; not ours to use
   const nvvk::QueueInfo& upload = m_context.getQueueInfo(1);
-  m_uploadQueue = upload.familyIndex == queue().familyIndex ? &upload : nullptr;
+  m_uploadQueue                 = upload.familyIndex == queue().familyIndex ? &upload : nullptr;
 
   VkPhysicalDeviceProperties properties{};
   vkGetPhysicalDeviceProperties(m_context.getPhysicalDevice(), &properties);
@@ -45,8 +43,7 @@ std::string Device::init(const Options& options)
   return {};
 }
 
-void Device::deinit()
-{
+void Device::deinit() {
   if(!m_ready)
     return;
   m_context.deinit();

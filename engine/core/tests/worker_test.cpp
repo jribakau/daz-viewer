@@ -9,8 +9,7 @@
 using fv::core::Worker;
 using namespace std::chrono_literals;
 
-TEST(Worker, RunsJobsInOrderOnAThreadOfItsOwn)
-{
+TEST(Worker, RunsJobsInOrderOnAThreadOfItsOwn) {
   std::mutex       mutex;
   std::vector<int> ran;
   std::atomic<int> done{0};
@@ -34,8 +33,7 @@ TEST(Worker, RunsJobsInOrderOnAThreadOfItsOwn)
   EXPECT_NE(where, std::this_thread::get_id());
 }
 
-TEST(Worker, StopLetsTheRunningJobFinishAndDropsTheRest)
-{
+TEST(Worker, StopLetsTheRunningJobFinishAndDropsTheRest) {
   std::atomic<bool> started{false}, finished{false};
   std::atomic<int>  laterRan{0};
   Worker            worker;

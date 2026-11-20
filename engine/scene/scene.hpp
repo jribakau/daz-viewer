@@ -11,8 +11,7 @@ namespace fv::scene {
 
 /// A surface's look, as glTF's metallic-roughness model gives it. Only the factors for now: the
 /// first image shades base colour under a fixed light.
-struct Material
-{
+struct Material {
   std::string name;
   glm::vec4   baseColor = glm::vec4(1.0f);
   float       metallic  = 1.0f;
@@ -21,8 +20,7 @@ struct Material
 
 /// Triangles of one material in their own space: one glTF primitive. Every part has normals (made from
 /// its faces where the file gives none) and indices (0, 1, 2, ... where it gives none).
-struct Part
-{
+struct Part {
   std::vector<glm::vec3> positions;
   std::vector<glm::vec3> normals;
   std::vector<uint32_t>  indices;
@@ -32,15 +30,13 @@ struct Part
 };
 
 /// A part placed in the scene. A part placed more than once (a mesh several nodes use) is stored once.
-struct Placement
-{
+struct Placement {
   uint32_t  part    = 0;
   glm::mat4 toWorld = glm::mat4(1.0f);
 };
 
 /// An axis-aligned box; empty until a point is added.
-struct Bounds
-{
+struct Bounds {
   glm::vec3 min = glm::vec3(std::numeric_limits<float>::max());
   glm::vec3 max = glm::vec3(std::numeric_limits<float>::lowest());
 
@@ -52,8 +48,7 @@ struct Bounds
 };
 
 /// What a file brought in, ready for the renderer: materials, parts and where they are placed.
-struct Scene
-{
+struct Scene {
   std::string            name;
   std::vector<Material>  materials;
   std::vector<Part>      parts;

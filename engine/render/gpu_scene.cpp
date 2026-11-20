@@ -21,15 +21,14 @@ namespace fv::render {
 
 namespace {
 
-constexpr VkBufferUsageFlags2 kGeometryUsage = VK_BUFFER_USAGE_2_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_2_SHADER_DEVICE_ADDRESS_BIT
-                                               | VK_BUFFER_USAGE_2_TRANSFER_DST_BIT
+constexpr VkBufferUsageFlags2 kGeometryUsage = VK_BUFFER_USAGE_2_STORAGE_BUFFER_BIT
+                                               | VK_BUFFER_USAGE_2_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_2_TRANSFER_DST_BIT
                                                | VK_BUFFER_USAGE_2_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
 constexpr VkBufferUsageFlags2 kTableUsage =
     VK_BUFFER_USAGE_2_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_2_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_2_TRANSFER_DST_BIT;
 constexpr VkBuildAccelerationStructureFlagsKHR kBuildFlags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
 
-void memoryBarrier(VkCommandBuffer cmd, VkPipelineStageFlags2 srcStage, VkAccessFlags2 srcAccess, VkPipelineStageFlags2 dstStage, VkAccessFlags2 dstAccess)
-{
+void memoryBarrier(VkCommandBuffer cmd, VkPipelineStageFlags2 srcStage, VkAccessFlags2 srcAccess, VkPipelineStageFlags2 dstStage, VkAccessFlags2 dstAccess) {
   const VkMemoryBarrier2 barrier{
       .sType         = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
       .srcStageMask  = srcStage,
@@ -42,8 +41,7 @@ void memoryBarrier(VkCommandBuffer cmd, VkPipelineStageFlags2 srcStage, VkAccess
 }
 
 // AS builds that reuse one scratch buffer must not overlap
-void buildToBuildBarrier(VkCommandBuffer cmd)
-{
+void buildToBuildBarrier(VkCommandBuffer cmd) {
   memoryBarrier(cmd, VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
                 VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR | VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR,
                 VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
@@ -52,13 +50,11 @@ void buildToBuildBarrier(VkCommandBuffer cmd)
 
 }  // namespace
 
-GpuScene::~GpuScene()
-{
+GpuScene::~GpuScene() {
   destroy();
 }
 
-void GpuScene::destroy()
-{
+void GpuScene::destroy() {
   if(!m_alloc)
     return;
   for(nvvk::AccelerationStructure& blas : m_blases)
@@ -72,9 +68,11 @@ void GpuScene::destroy()
   m_alloc = nullptr;
 }
 
-std::string GpuScene::create(const Device& device, nvvk::ResourceAllocator& alloc, nvvk::StagingUploader& uploader,
-                             VkCommandBuffer cmd, const scene::Scene& scene)
-{
+std::string GpuScene::create(const Device&            device,
+                             nvvk::ResourceAllocator& alloc,
+                             nvvk::StagingUploader&   uploader,
+                             VkCommandBuffer          cmd,
+                             const scene::Scene&      scene) {
   destroy();
   if(std::string problem = scene.firstProblem(); !problem.empty())
     return problem;
@@ -84,8 +82,7 @@ std::string GpuScene::create(const Device& device, nvvk::ResourceAllocator& allo
   // Where every part's vertices and triangles go, packed one after the other
   std::vector<uint32_t> vertexOffset(scene.parts.size()), indexOffset(scene.parts.size());
   size_t                vertices = 0, indices = 0;
-  for(size_t p = 0; p < scene.parts.size(); ++p)
-  {
+  for(size_t p = 0; p < scene.parts.size(); ++p) {
     vertexOffset[p] = uint32_t(vertices);
     indexOffset[p]  = uint32_t(indices);
     vertices += scene.parts[p].positions.size();
@@ -104,17 +101,15 @@ std::string GpuScene::create(const Device& device, nvvk::ResourceAllocator& allo
     return fail("the scene's geometry doesn't fit in GPU memory", r);
 
   // One BLAS a layout entry, each part one of its geometries
-  const BlasLayout layout = layOutBlases(scene);
+  const BlasLayout                                  layout = layOutBlases(scene);
   std::vector<nvvk::AccelerationStructureBuildData> blasBuilds(layout.blases.size());
   VkDeviceSize                                      scratchSize = 0;
   m_blases.resize(layout.blases.size());
-  for(size_t b = 0; b < layout.blases.size(); ++b)
-  {
+  for(size_t b = 0; b < layout.blases.size(); ++b) {
     nvvk::AccelerationStructureBuildData& build = blasBuilds[b];
     build.asType                                = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
-    for(const uint32_t p : layout.blases[b].parts)
-    {
-      const scene::Part& part = scene.parts[p];
+    for(const uint32_t p : layout.blases[b].parts) {
+      const scene::Part&                 part = scene.parts[p];
       VkAccelerationStructureGeometryKHR geometry{
           .sType        = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR,
           .geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR,
@@ -132,7 +127,7 @@ std::string GpuScene::create(const Device& device, nvvk::ResourceAllocator& allo
       build.addGeometry(geometry, {.primitiveCount = uint32_t(part.triangleCount())});
     }
     const VkAccelerationStructureBuildSizesInfoKHR sizes = build.finalizeGeometry(dev, kBuildFlags);
-    scratchSize = std::max(scratchSize, sizes.buildScratchSize);
+    scratchSize                                          = std::max(scratchSize, sizes.buildScratchSize);
     if(r = alloc.createAcceleration(m_blases[b], build.makeCreateInfo()); r != VK_SUCCESS)
       return fail("a BLAS doesn't fit in GPU memory", r);
     m_stats.accelerationBytes += sizes.accelerationStructureSize;
@@ -141,8 +136,7 @@ std::string GpuScene::create(const Device& device, nvvk::ResourceAllocator& allo
   // The TLAS's instances; a part's table entry is its instance's custom index plus its geometry index
   std::vector<VkAccelerationStructureInstanceKHR> instances;
   instances.reserve(layout.instances.size());
-  for(const BlasLayout::Instance& placed : layout.instances)
-  {
+  for(const BlasLayout::Instance& placed : layout.instances) {
     VkAccelerationStructureInstanceKHR instance{};
     instance.transform                              = nvvk::toTransformMatrixKHR(placed.toWorld);
     instance.instanceCustomIndex                    = layout.blases[placed.blas].firstEntry;
@@ -160,7 +154,7 @@ std::string GpuScene::create(const Device& device, nvvk::ResourceAllocator& allo
   nvvk::AccelerationStructureBuildData tlasBuild{.asType = VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR};
   tlasBuild.addGeometry(tlasBuild.makeInstanceGeometry(instances.size(), m_instances.address));
   const VkAccelerationStructureBuildSizesInfoKHR tlasSizes = tlasBuild.finalizeGeometry(dev, kBuildFlags);
-  scratchSize = std::max(scratchSize, tlasSizes.buildScratchSize);
+  scratchSize                                              = std::max(scratchSize, tlasSizes.buildScratchSize);
   if(r = alloc.createAcceleration(m_tlas, tlasBuild.makeCreateInfo()); r != VK_SUCCESS)
     return fail("the TLAS doesn't fit in GPU memory", r);
   m_stats.accelerationBytes += tlasSizes.accelerationStructureSize;
@@ -183,7 +177,8 @@ std::string GpuScene::create(const Device& device, nvvk::ResourceAllocator& allo
   if(r != VK_SUCCESS)
     return fail("the part table doesn't fit in GPU memory", r);
 
-  VkPhysicalDeviceAccelerationStructurePropertiesKHR asProperties{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR};
+  VkPhysicalDeviceAccelerationStructurePropertiesKHR asProperties{
+      .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR};
   VkPhysicalDeviceProperties2 properties{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &asProperties};
   vkGetPhysicalDeviceProperties2(device.context().getPhysicalDevice(), &properties);
   if(r = alloc.createBuffer(m_scratch, scratchSize, VK_BUFFER_USAGE_2_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_2_SHADER_DEVICE_ADDRESS_BIT,
@@ -217,8 +212,7 @@ std::string GpuScene::create(const Device& device, nvvk::ResourceAllocator& allo
   memoryBarrier(cmd, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
                 VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                 VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_2_SHADER_READ_BIT);
-  for(size_t b = 0; b < blasBuilds.size(); ++b)
-  {
+  for(size_t b = 0; b < blasBuilds.size(); ++b) {
     blasBuilds[b].cmdBuildAccelerationStructure(cmd, m_blases[b].accel, m_scratch.address);
     buildToBuildBarrier(cmd);
   }
@@ -233,8 +227,7 @@ std::string GpuScene::create(const Device& device, nvvk::ResourceAllocator& allo
   return {};
 }
 
-void GpuScene::built(double buildMs)
-{
+void GpuScene::built(double buildMs) {
   m_alloc->destroyBuffer(m_scratch);
   m_stats.buildMs = buildMs;
 }

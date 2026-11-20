@@ -11,13 +11,10 @@ namespace fv::core {
 
 /// A thread that runs posted jobs one at a time, in the order they came: work that may take long (a
 /// file's import) and must keep off both the UI thread and the render thread.
-class Worker
-{
+class Worker {
 public:
   Worker()
-      : m_thread([this](std::stop_token stop) { run(stop); })
-  {
-  }
+      : m_thread([this](std::stop_token stop) { run(stop); }) {}
   Worker(const Worker&)            = delete;
   Worker& operator=(const Worker&) = delete;
   ~Worker() { stop(); }
@@ -26,11 +23,9 @@ public:
   bool post(std::function<void()> job) { return m_jobs.post(std::move(job)); }
 
   /// Lets the job running now finish, drops the ones waiting, and joins the thread.
-  void stop()
-  {
+  void stop() {
     m_jobs.close();
-    if(m_thread.joinable())
-    {
+    if(m_thread.joinable()) {
       m_thread.request_stop();
       m_thread.join();
     }
@@ -39,15 +34,12 @@ public:
 private:
   static constexpr auto kIdleWait = std::chrono::milliseconds(100);
 
-  void run(std::stop_token stop)
-  {
+  void run(std::stop_token stop) {
     std::vector<std::function<void()>> jobs;
-    while(!stop.stop_requested())
-    {
+    while(!stop.stop_requested()) {
       jobs.clear();
       m_jobs.drain(jobs);
-      for(auto& job : jobs)
-      {
+      for(auto& job : jobs) {
         if(stop.stop_requested())
           return;
         job();

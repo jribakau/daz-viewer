@@ -7,14 +7,13 @@
 namespace fv::render {
 
 namespace {
-constexpr std::array<float, 4> kCornerColor = {0.85f, 0.55f, 0.15f, 1.0f};
-constexpr std::array<float, 4> kBarColor    = {0.25f, 0.65f, 0.95f, 1.0f};
+constexpr std::array<float, 4> kCornerColor   = {0.85f, 0.55f, 0.15f, 1.0f};
+constexpr std::array<float, 4> kBarColor      = {0.25f, 0.65f, 0.95f, 1.0f};
 constexpr uint32_t             kCornerDivisor = 8;   // a corner square is the shorter side over this
 constexpr uint32_t             kBarDivisor    = 24;  // the bar's width is the viewport's width over this
 }  // namespace
 
-std::vector<PatternRect> testPattern(uint32_t width, uint32_t height, double timeSeconds)
-{
+std::vector<PatternRect> testPattern(uint32_t width, uint32_t height, double timeSeconds) {
   std::vector<PatternRect> rects;
   if(width == 0 || height == 0)
     return rects;

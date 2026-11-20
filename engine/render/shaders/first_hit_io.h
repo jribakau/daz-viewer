@@ -18,8 +18,7 @@ using uint2  = glm::uvec2;
 
 /// One entry of the part table: where a part's vertices and triangles are, and its material.
 /// Positions and normals are packed xyz floats (12 bytes a vertex), indices 32-bit.
-struct GpuPart
-{
+struct GpuPart {
   FV_ADDRESS(float) positions;
   FV_ADDRESS(float) normals;
   FV_ADDRESS(uint32_t) indices;
@@ -27,8 +26,7 @@ struct GpuPart
   uint32_t pad;
 };
 
-struct GpuMaterial
-{
+struct GpuMaterial {
   float4 baseColor;
   float  metallic;
   float  roughness;
@@ -38,8 +36,7 @@ struct GpuMaterial
 
 /// The pass's push constants. The ray of the pixel at x, y (-1 to 1, y down the image) leaves `eye`
 /// along forward + x * right + y * up (scene::RayFrame).
-struct FirstHitPush
-{
+struct FirstHitPush {
   float4 eye;
   float4 forward;
   float4 right;

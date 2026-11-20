@@ -4,17 +4,14 @@
 
 namespace fv::scene {
 
-void Bounds::add(const glm::vec3& point)
-{
+void Bounds::add(const glm::vec3& point) {
   min = glm::min(min, point);
   max = glm::max(max, point);
 }
 
-Bounds Scene::bounds() const
-{
+Bounds Scene::bounds() const {
   Bounds bounds;
-  for(const Placement& placement : placements)
-  {
+  for(const Placement& placement : placements) {
     if(placement.part >= parts.size())
       continue;
     for(const glm::vec3& p : parts[placement.part].positions)
@@ -23,8 +20,7 @@ Bounds Scene::bounds() const
   return bounds;
 }
 
-uint64_t Scene::placedTriangleCount() const
-{
+uint64_t Scene::placedTriangleCount() const {
   uint64_t count = 0;
   for(const Placement& placement : placements)
     if(placement.part < parts.size())
@@ -32,10 +28,8 @@ uint64_t Scene::placedTriangleCount() const
   return count;
 }
 
-std::string Scene::firstProblem() const
-{
-  for(size_t i = 0; i < parts.size(); ++i)
-  {
+std::string Scene::firstProblem() const {
+  for(size_t i = 0; i < parts.size(); ++i) {
     const Part& part = parts[i];
     if(part.positions.empty() || part.indices.empty())
       return std::format("part {} has no triangles", i);

@@ -19,15 +19,12 @@ namespace fv::render {
 ///
 /// The part table is laid out BLAS by BLAS: a hit's entry in it is its instance's custom index plus
 /// the hit's geometry index.
-struct BlasLayout
-{
-  struct Blas
-  {
-    std::vector<uint32_t> parts;       ///< scene parts, one geometry each, in this order
+struct BlasLayout {
+  struct Blas {
+    std::vector<uint32_t> parts;           ///< scene parts, one geometry each, in this order
     uint32_t              firstEntry = 0;  ///< where its parts start in `entries`
   };
-  struct Instance
-  {
+  struct Instance {
     uint32_t  blas    = 0;
     glm::mat4 toWorld = glm::mat4(1.0f);
   };

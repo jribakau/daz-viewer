@@ -19,10 +19,9 @@ class Device;
 /// device's upload queue, with a command pool and staging of their own, from the thread that calls
 /// build() (the viewport's loader). On a GPU without an upload queue they go to the main queue, and
 /// build() must then be called on the render thread. One thread at a time calls build().
-class SceneBuilder
-{
+class SceneBuilder {
 public:
-  SceneBuilder() = default;
+  SceneBuilder()                               = default;
   SceneBuilder(const SceneBuilder&)            = delete;
   SceneBuilder& operator=(const SceneBuilder&) = delete;
   ~SceneBuilder() { deinit(); }

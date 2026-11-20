@@ -29,23 +29,20 @@ class Device;
 /// The UI talks to it only through the calls below, each of which posts a command the render thread
 /// runs before its next frame, and reads back stats() and sceneInfo(). The render thread owns the
 /// swapchain, the frame ring and the renderer.
-class Viewport
-{
+class Viewport {
 public:
-  struct Stats
-  {
-    uint64_t frames  = 0;  ///< frames presented since start()
-    double   frameMs = 0;  ///< time between presents, smoothed
-    uint32_t width   = 0;  ///< the swapchain's size in pixels; 0 while the window is minimised
-    uint32_t height  = 0;
+  struct Stats {
+    uint64_t frames       = 0;  ///< frames presented since start()
+    double   frameMs      = 0;  ///< time between presents, smoothed
+    uint32_t width        = 0;  ///< the swapchain's size in pixels; 0 while the window is minimised
+    uint32_t height       = 0;
     double   sinceFrameMs = 0;  ///< how long ago the last frame was presented: grows while the render thread is busy
   };
 
   /// The scene drawn, or the one on its way
-  struct SceneInfo
-  {
+  struct SceneInfo {
     std::string name;
-    bool        loading    = false;
+    bool        loading = false;
     std::string error;           ///< why the last load failed; empty after a success
     uint64_t    generation = 0;  ///< counts finished loads, so a reader sees each result once
     uint64_t    triangles  = 0;
@@ -56,7 +53,7 @@ public:
     double      buildMs    = 0;
   };
 
-  Viewport() = default;
+  Viewport()                           = default;
   Viewport(const Viewport&)            = delete;
   Viewport& operator=(const Viewport&) = delete;
   ~Viewport() { stop(); }
@@ -88,19 +85,18 @@ public:
   SceneInfo sceneInfo() const;
 
 private:
-  struct Frame
-  {
+  struct Frame {
     VkCommandPool   pool   = VK_NULL_HANDLE;
     VkCommandBuffer cmd    = VK_NULL_HANDLE;
     uint64_t        signal = 0;  ///< the frame timeline's value this slot signals when its GPU work ends
   };
 
-  void        post(std::function<void()> command);
-  void        run(std::stop_token stop);
-  VkExtent2D  surfaceExtent() const;
-  bool        drawFrame(double timeSeconds);
+  void       post(std::function<void()> command);
+  void       run(std::stop_token stop);
+  VkExtent2D surfaceExtent() const;
+  bool       drawFrame(double timeSeconds);
   /// The frame timeline's value the last frame submitted signals
-  uint64_t    lastSubmittedFrame() const;
+  uint64_t lastSubmittedFrame() const;
   /// vkDeviceWaitIdle, holding the queue lock the loader's builds submit under
   void        waitForDevice();
   std::string createFrames();
@@ -114,9 +110,9 @@ private:
   SceneBuilder                              m_builder;  // the loader's, or the render thread's without an upload queue
   VkExtent2D                                m_extent{};
   std::vector<Frame>                        m_frames;
-  VkSemaphore                               m_timeline = VK_NULL_HANDLE;  // a frame's GPU work done
-  uint32_t                                  m_ring     = 0;
-  bool                                      m_vsync    = true;
+  VkSemaphore                               m_timeline             = VK_NULL_HANDLE;  // a frame's GPU work done
+  uint32_t                                  m_ring                 = 0;
+  bool                                      m_vsync                = true;
   bool                                      m_reportedAcquireError = false;
   std::stop_token                           m_stop;
   core::CommandQueue<std::function<void()>> m_commands;

@@ -8,8 +8,7 @@
 namespace fv::io {
 
 /// What importGltf made of a file: the scene, or why there is none.
-struct ImportResult
-{
+struct ImportResult {
   scene::Scene scene;
   std::string  error;  ///< empty on success
 

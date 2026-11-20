@@ -21,9 +21,9 @@
 namespace fv::render {
 
 namespace {
-constexpr VkFormat  kOutputFormat = VK_FORMAT_R16G16B16A16_SFLOAT;  // linear colour, encoded by the blit to the swapchain
-constexpr uint32_t  kGroupSize    = 16;                             // first_hit.slang's numthreads
-const glm::vec3     kToLight      = glm::normalize(glm::vec3(0.4f, 0.8f, 0.45f));
+constexpr VkFormat kOutputFormat = VK_FORMAT_R16G16B16A16_SFLOAT;  // linear colour, encoded by the blit to the swapchain
+constexpr uint32_t kGroupSize = 16;                                // first_hit.slang's numthreads
+const glm::vec3    kToLight   = glm::normalize(glm::vec3(0.4f, 0.8f, 0.45f));
 
 static_assert(sizeof(shaderio::GpuPart) == 32);
 static_assert(sizeof(shaderio::GpuMaterial) == 32);
@@ -31,8 +31,7 @@ static_assert(offsetof(shaderio::FirstHitPush, parts) == 80);
 static_assert(sizeof(shaderio::FirstHitPush) == 112);
 }  // namespace
 
-std::string Renderer::init(Device& device)
-{
+std::string Renderer::init(Device& device) {
   m_device           = &device;
   const VkDevice dev = device.context().getDevice();
 
@@ -88,8 +87,7 @@ std::string Renderer::init(Device& device)
   return {};
 }
 
-void Renderer::deinit()
-{
+void Renderer::deinit() {
   if(!m_device)
     return;
   const VkDevice dev = m_device->context().getDevice();
@@ -113,8 +111,7 @@ void Renderer::deinit()
   m_ready  = false;
 }
 
-void Renderer::setScene(std::shared_ptr<GpuScene> scene, const scene::Bounds& bounds, const VkSemaphoreSubmitInfo& ready, uint64_t lastFrame)
-{
+void Renderer::setScene(std::shared_ptr<GpuScene> scene, const scene::Bounds& bounds, const VkSemaphoreSubmitInfo& ready, uint64_t lastFrame) {
   if(m_scene)
     m_retired.push_back({.scene = std::move(m_scene), .lastFrame = lastFrame});
   m_scene       = std::move(scene);
@@ -123,26 +120,22 @@ void Renderer::setScene(std::shared_ptr<GpuScene> scene, const scene::Bounds& bo
   frameScene();
 }
 
-void Renderer::releaseRetired(uint64_t completedFrame)
-{
+void Renderer::releaseRetired(uint64_t completedFrame) {
   std::erase_if(m_retired, [&](const Retired& retired) { return retired.lastFrame <= completedFrame; });
 }
 
-void Renderer::frameScene()
-{
+void Renderer::frameScene() {
   m_camera.fit(m_sceneBounds);
 }
 
-void Renderer::record(VkCommandBuffer cmd, nvvk::Swapchain& swapchain, VkExtent2D extent, double timeSeconds)
-{
+void Renderer::record(VkCommandBuffer cmd, nvvk::Swapchain& swapchain, VkExtent2D extent, double timeSeconds) {
   if(m_ready && hasScene() && ensureOutput(extent))
     recordFirstHit(cmd, swapchain, extent);
   else
     recordTestPattern(cmd, swapchain, extent, timeSeconds);
 }
 
-bool Renderer::ensureOutput(VkExtent2D extent)
-{
+bool Renderer::ensureOutput(VkExtent2D extent) {
   if(m_output.image && m_outputExtent.width == extent.width && m_outputExtent.height == extent.height)
     return true;
   vkQueueWaitIdle(m_device->queue().queue);  // earlier frames may still read the old one
@@ -166,8 +159,7 @@ bool Renderer::ensureOutput(VkExtent2D extent)
       .format           = kOutputFormat,
       .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
   };
-  if(const VkResult r = m_alloc.createImage(m_output, imageInfo, viewInfo); r != VK_SUCCESS)
-  {
+  if(const VkResult r = m_alloc.createImage(m_output, imageInfo, viewInfo); r != VK_SUCCESS) {
     LOGE("Renderer: the %u x %u output image could not be made (%s)\n", extent.width, extent.height, string_VkResult(r));
     return false;
   }
@@ -175,8 +167,7 @@ bool Renderer::ensureOutput(VkExtent2D extent)
   return true;
 }
 
-void Renderer::recordFirstHit(VkCommandBuffer cmd, nvvk::Swapchain& swapchain, VkExtent2D extent)
-{
+void Renderer::recordFirstHit(VkCommandBuffer cmd, nvvk::Swapchain& swapchain, VkExtent2D extent) {
   // last frame's blit may still read the image: wait for it, and drop its contents
   nvvk::cmdImageMemoryBarrier(cmd, {.image         = m_output.image,
                                     .oldLayout     = VK_IMAGE_LAYOUT_UNDEFINED,
@@ -187,19 +178,15 @@ void Renderer::recordFirstHit(VkCommandBuffer cmd, nvvk::Swapchain& swapchain, V
                                     .dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT});
 
   vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, m_pipeline);
-  const VkAccelerationStructureKHR tlas = m_scene->tlas();
+  const VkAccelerationStructureKHR                   tlas = m_scene->tlas();
   const VkWriteDescriptorSetAccelerationStructureKHR tlasWrite{
       .sType                      = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR,
       .accelerationStructureCount = 1,
       .pAccelerationStructures    = &tlas,
   };
-  const VkDescriptorImageInfo   outputInfo{.imageView = m_output.descriptor.imageView, .imageLayout = VK_IMAGE_LAYOUT_GENERAL};
+  const VkDescriptorImageInfo outputInfo{.imageView = m_output.descriptor.imageView, .imageLayout = VK_IMAGE_LAYOUT_GENERAL};
   const VkWriteDescriptorSet writes[] = {
-      {.sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-       .pNext           = &tlasWrite,
-       .dstBinding      = 0,
-       .descriptorCount = 1,
-       .descriptorType  = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR},
+      {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .pNext = &tlasWrite, .dstBinding = 0, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR},
       {.sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
        .dstBinding      = 1,
        .descriptorCount = 1,
@@ -208,7 +195,7 @@ void Renderer::recordFirstHit(VkCommandBuffer cmd, nvvk::Swapchain& swapchain, V
   };
   vkCmdPushDescriptorSet(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, m_pipelineLayout, 0, uint32_t(std::size(writes)), writes);
 
-  const scene::RayFrame frame = m_camera.rayFrame(extent.width, extent.height);
+  const scene::RayFrame        frame = m_camera.rayFrame(extent.width, extent.height);
   const shaderio::FirstHitPush push{
       .eye       = glm::vec4(frame.eye, 1.0f),
       .forward   = glm::vec4(frame.forward, 0.0f),
@@ -242,8 +229,7 @@ void Renderer::recordFirstHit(VkCommandBuffer cmd, nvvk::Swapchain& swapchain, V
   swapchain.cmdTransitionImageForPresent(cmd);
 }
 
-void Renderer::recordTestPattern(VkCommandBuffer cmd, nvvk::Swapchain& swapchain, VkExtent2D extent, double timeSeconds)
-{
+void Renderer::recordTestPattern(VkCommandBuffer cmd, nvvk::Swapchain& swapchain, VkExtent2D extent, double timeSeconds) {
   swapchain.cmdTransitionImageForOverwrite(cmd, VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL);
   const VkRenderingAttachmentInfo color{
       .sType       = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
@@ -262,8 +248,7 @@ void Renderer::recordTestPattern(VkCommandBuffer cmd, nvvk::Swapchain& swapchain
       .pColorAttachments    = &color,
   };
   vkCmdBeginRendering(cmd, &renderingInfo);
-  for(const PatternRect& rect : testPattern(extent.width, extent.height, timeSeconds))
-  {
+  for(const PatternRect& rect : testPattern(extent.width, extent.height, timeSeconds)) {
     const VkClearAttachment attachment{
         .aspectMask      = VK_IMAGE_ASPECT_COLOR_BIT,
         .colorAttachment = 0,

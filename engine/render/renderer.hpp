@@ -25,10 +25,9 @@ class Device;
 /// pass), or the test pattern while there is no scene. Owns the GPU memory allocator (shared with the
 /// SceneBuilder, which makes the scenes it is given), the scene drawn, the pass's pipeline and its
 /// output image, and the camera.
-class Renderer
-{
+class Renderer {
 public:
-  Renderer() = default;
+  Renderer()                           = default;
   Renderer(const Renderer&)            = delete;
   Renderer& operator=(const Renderer&) = delete;
   ~Renderer() { deinit(); }
@@ -63,8 +62,7 @@ private:
   bool ensureOutput(VkExtent2D extent);
 
   // A scene replaced while frames up to `lastFrame` may still read it
-  struct Retired
-  {
+  struct Retired {
     std::shared_ptr<GpuScene> scene;
     uint64_t                  lastFrame = 0;
   };

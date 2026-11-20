@@ -14,8 +14,7 @@ using fv::scene::Scene;
 
 namespace {
 
-Scene sceneOf(size_t parts, std::vector<std::pair<uint32_t, glm::mat4>> placements)
-{
+Scene sceneOf(size_t parts, std::vector<std::pair<uint32_t, glm::mat4>> placements) {
   Scene scene;
   scene.parts.resize(parts);  // the layout reads only how parts are placed
   for(const auto& [part, toWorld] : placements)
@@ -23,21 +22,18 @@ Scene sceneOf(size_t parts, std::vector<std::pair<uint32_t, glm::mat4>> placemen
   return scene;
 }
 
-glm::mat4 moved(float x)
-{
+glm::mat4 moved(float x) {
   return glm::translate(glm::mat4(1.0f), glm::vec3(x, 0, 0));
 }
 
 // (part, transform) for every placement the layout draws, and for every placement the scene has
 using Drawn = std::vector<std::pair<uint32_t, std::vector<float>>>;
-std::vector<float> bits(const glm::mat4& m)
-{
+std::vector<float> bits(const glm::mat4& m) {
   std::vector<float> v(16);
   std::memcpy(v.data(), &m, sizeof(m));
   return v;
 }
-Drawn drawn(const BlasLayout& layout)
-{
+Drawn drawn(const BlasLayout& layout) {
   Drawn out;
   for(const auto& instance : layout.instances)
     for(const uint32_t part : layout.blases[instance.blas].parts)
@@ -45,8 +41,7 @@ Drawn drawn(const BlasLayout& layout)
   std::sort(out.begin(), out.end());
   return out;
 }
-Drawn placed(const Scene& scene)
-{
+Drawn placed(const Scene& scene) {
   Drawn out;
   for(const auto& p : scene.placements)
     out.push_back({p.part, bits(p.toWorld)});
@@ -54,8 +49,7 @@ Drawn placed(const Scene& scene)
   return out;
 }
 
-void expectEntriesFollowTheBlases(const BlasLayout& layout)
-{
+void expectEntriesFollowTheBlases(const BlasLayout& layout) {
   for(const auto& blas : layout.blases)
     for(size_t g = 0; g < blas.parts.size(); ++g)
       EXPECT_EQ(layout.entries.at(blas.firstEntry + g), blas.parts[g]);
@@ -63,8 +57,7 @@ void expectEntriesFollowTheBlases(const BlasLayout& layout)
 
 }  // namespace
 
-TEST(BlasLayout, PartsPlacedOnceWhereTheSceneIsShareOneBlas)
-{
+TEST(BlasLayout, PartsPlacedOnceWhereTheSceneIsShareOneBlas) {
   const Scene scene  = sceneOf(4, {{0, glm::mat4(1)}, {1, glm::mat4(1)}, {2, glm::mat4(1)}, {3, glm::mat4(1)}});
   const auto  layout = layOutBlases(scene);
   ASSERT_EQ(layout.blases.size(), 1u);
@@ -74,21 +67,21 @@ TEST(BlasLayout, PartsPlacedOnceWhereTheSceneIsShareOneBlas)
   expectEntriesFollowTheBlases(layout);
 }
 
-TEST(BlasLayout, APartPlacedTwiceKeepsABlasOfItsOwnThatEachPlacementInstances)
-{
+TEST(BlasLayout, APartPlacedTwiceKeepsABlasOfItsOwnThatEachPlacementInstances) {
   const Scene scene  = sceneOf(3, {{0, glm::mat4(1)}, {1, moved(1)}, {1, moved(2)}, {2, glm::mat4(1)}});
   const auto  layout = layOutBlases(scene);
   ASSERT_EQ(layout.blases.size(), 2u);  // parts 0 and 2 together, part 1 alone
-  const auto own = std::find_if(layout.blases.begin(), layout.blases.end(), [](const auto& b) { return b.parts == std::vector<uint32_t>{1}; });
+  const auto own = std::find_if(layout.blases.begin(), layout.blases.end(),
+                                [](const auto& b) { return b.parts == std::vector<uint32_t>{1}; });
   ASSERT_NE(own, layout.blases.end());
   const auto ownIndex = uint32_t(own - layout.blases.begin());
-  EXPECT_EQ(std::count_if(layout.instances.begin(), layout.instances.end(), [&](const auto& i) { return i.blas == ownIndex; }), 2);
+  EXPECT_EQ(
+      std::count_if(layout.instances.begin(), layout.instances.end(), [&](const auto& i) { return i.blas == ownIndex; }), 2);
   EXPECT_EQ(drawn(layout), placed(scene));
   expectEntriesFollowTheBlases(layout);
 }
 
-TEST(BlasLayout, PartsPlacedOnceAtDifferentTransformsShareBlasesByTransform)
-{
+TEST(BlasLayout, PartsPlacedOnceAtDifferentTransformsShareBlasesByTransform) {
   const Scene scene  = sceneOf(4, {{0, moved(1)}, {1, moved(2)}, {2, moved(1)}, {3, moved(2)}});
   const auto  layout = layOutBlases(scene);
   ASSERT_EQ(layout.blases.size(), 2u);
@@ -99,8 +92,7 @@ TEST(BlasLayout, PartsPlacedOnceAtDifferentTransformsShareBlasesByTransform)
   expectEntriesFollowTheBlases(layout);
 }
 
-TEST(BlasLayout, AnEmptySceneHasNothingToBuild)
-{
+TEST(BlasLayout, AnEmptySceneHasNothingToBuild) {
   const auto layout = layOutBlases(Scene{});
   EXPECT_TRUE(layout.blases.empty());
   EXPECT_TRUE(layout.instances.empty());

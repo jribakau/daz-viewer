@@ -11,15 +11,13 @@ namespace fv::core {
 
 namespace {
 
-std::string lastError()
-{
+std::string lastError() {
   return std::system_category().message(int(GetLastError()));
 }
 
 }  // namespace
 
-MappedFile MappedFile::open(const std::filesystem::path& path)
-{
+MappedFile MappedFile::open(const std::filesystem::path& path) {
   MappedFile mapped;
   auto       fail = [&](std::string_view what) {
     mapped.close();
@@ -56,14 +54,10 @@ MappedFile::MappedFile(MappedFile&& other) noexcept
     , m_mapping(std::exchange(other.m_mapping, nullptr))
     , m_view(std::exchange(other.m_view, nullptr))
     , m_size(std::exchange(other.m_size, 0))
-    , m_error(std::move(other.m_error))
-{
-}
+    , m_error(std::move(other.m_error)) {}
 
-MappedFile& MappedFile::operator=(MappedFile&& other) noexcept
-{
-  if(this != &other)
-  {
+MappedFile& MappedFile::operator=(MappedFile&& other) noexcept {
+  if(this != &other) {
     close();
     m_file    = std::exchange(other.m_file, nullptr);
     m_mapping = std::exchange(other.m_mapping, nullptr);
@@ -74,13 +68,11 @@ MappedFile& MappedFile::operator=(MappedFile&& other) noexcept
   return *this;
 }
 
-MappedFile::~MappedFile()
-{
+MappedFile::~MappedFile() {
   close();
 }
 
-void MappedFile::close()
-{
+void MappedFile::close() {
   if(m_view)
     UnmapViewOfFile(m_view);
   if(m_mapping)
@@ -93,8 +85,7 @@ void MappedFile::close()
   m_size    = 0;
 }
 
-void prefetch(std::span<const std::span<const std::byte>> ranges)
-{
+void prefetch(std::span<const std::span<const std::byte>> ranges) {
   std::vector<WIN32_MEMORY_RANGE_ENTRY> entries;
   entries.reserve(ranges.size());
   for(const auto& range : ranges)

@@ -16,36 +16,30 @@ using fv::io::importGltf;
 namespace {
 
 // A folder of the test's own, emptied first
-std::filesystem::path testFolder(const std::string& name)
-{
+std::filesystem::path testFolder(const std::string& name) {
   const std::filesystem::path folder = std::filesystem::path(testing::TempDir()) / ("fv_gltf_import_" + name);
   std::filesystem::remove_all(folder);
   std::filesystem::create_directories(folder);
   return folder;
 }
 
-void write(const std::filesystem::path& path, const std::string& text)
-{
+void write(const std::filesystem::path& path, const std::string& text) {
   std::ofstream(path, std::ios::binary) << text;
 }
 
 template <typename T>
-void append(std::vector<char>& bytes, std::initializer_list<T> values)
-{
-  for(const T v : values)
-  {
+void append(std::vector<char>& bytes, std::initializer_list<T> values) {
+  for(const T v : values) {
     char raw[sizeof(T)];
     std::memcpy(raw, &v, sizeof(T));
     bytes.insert(bytes.end(), raw, raw + sizeof(T));
   }
 }
 
-std::string base64(const std::vector<char>& bytes)
-{
+std::string base64(const std::vector<char>& bytes) {
   constexpr std::string_view digits = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
   std::string                text;
-  for(size_t i = 0; i < bytes.size(); i += 3)
-  {
+  for(size_t i = 0; i < bytes.size(); i += 3) {
     // three bytes make four digits; a last group of n < 3 bytes makes n + 1 digits and '=' for the rest
     const size_t n     = std::min<size_t>(3, bytes.size() - i);
     uint32_t     group = 0;
@@ -57,14 +51,12 @@ std::string base64(const std::vector<char>& bytes)
   return text;
 }
 
-void padTo4(std::string& bytes, char with)
-{
+void padTo4(std::string& bytes, char with) {
   bytes.append((4 - bytes.size() % 4) % 4, with);
 }
 
 // A GLB of the JSON and, when there is one, the binary chunk
-void writeGlb(const std::filesystem::path& path, std::string json, std::string bin)
-{
+void writeGlb(const std::filesystem::path& path, std::string json, std::string bin) {
   padTo4(json, ' ');
   padTo4(bin, '\0');
   std::vector<char> glb;
@@ -72,8 +64,7 @@ void writeGlb(const std::filesystem::path& path, std::string json, std::string b
   append<uint32_t>(glb, {0x46546C67, 2, length});
   append<uint32_t>(glb, {uint32_t(json.size()), 0x4E4F534A});
   glb.insert(glb.end(), json.begin(), json.end());
-  if(!bin.empty())
-  {
+  if(!bin.empty()) {
     append<uint32_t>(glb, {uint32_t(bin.size()), 0x004E4942});
     glb.insert(glb.end(), bin.begin(), bin.end());
   }
@@ -81,33 +72,29 @@ void writeGlb(const std::filesystem::path& path, std::string json, std::string b
 }
 
 // Where a file's buffer is: every container a glTF can use, each read a different way
-enum class Container
-{
+enum class Container {
   ExternalFile,    // .gltf and a .bin beside it, mapped
   Glb,             // the binary chunk, mapped where it lies
   DataUri,         // base64 in the JSON, decoded by fastgltf
   GlbWithoutChunk  // a GLB of JSON alone, its buffer a data URI
 };
 
-std::string containerName(const testing::TestParamInfo<Container>& info)
-{
+std::string containerName(const testing::TestParamInfo<Container>& info) {
   constexpr std::array<const char*, 4> names = {"ExternalFile", "Glb", "DataUri", "GlbWithoutChunk"};
   return names[size_t(info.param)];
 }
 
 // Two meshes over one buffer: a triangle with positions only (no normals, no indices), and a quad
 // with normals and 16-bit indices that two nodes use, one the other's child.
-std::filesystem::path writeTwoMeshes(const std::filesystem::path& folder, Container container)
-{
+std::filesystem::path writeTwoMeshes(const std::filesystem::path& folder, Container container) {
   std::vector<char> bin;
-  append<float>(bin, {0, 0, 0, 1, 0, 0, 0, 1, 0});              // 0: the triangle's positions, 36 bytes
-  append<float>(bin, {0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0});     // 36: the quad's positions, 48
-  append<float>(bin, {0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1});     // 84: its normals, 48
-  append<uint16_t>(bin, {0, 1, 2, 0, 2, 3});                    // 132: its indices, 12
+  append<float>(bin, {0, 0, 0, 1, 0, 0, 0, 1, 0});           // 0: the triangle's positions, 36 bytes
+  append<float>(bin, {0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0});  // 36: the quad's positions, 48
+  append<float>(bin, {0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1});  // 84: its normals, 48
+  append<uint16_t>(bin, {0, 1, 2, 0, 2, 3});                 // 132: its indices, 12
 
   std::string buffer;
-  switch(container)
-  {
+  switch(container) {
     case Container::ExternalFile:
       std::ofstream(folder / "two.bin", std::ios::binary).write(bin.data(), std::streamsize(bin.size()));
       buffer = R"({"uri": "two.bin", "byteLength": 144})";
@@ -145,8 +132,7 @@ std::filesystem::path writeTwoMeshes(const std::filesystem::path& folder, Contai
   "scenes": [{"nodes": [0, 1]}],
   "scene": 0
 })";
-  switch(container)
-  {
+  switch(container) {
     case Container::Glb:
       writeGlb(folder / "two.glb", json, std::string(bin.begin(), bin.end()));
       return folder / "two.glb";
@@ -159,8 +145,7 @@ std::filesystem::path writeTwoMeshes(const std::filesystem::path& folder, Contai
   }
 }
 
-bool near(const glm::mat4& a, const glm::mat4& b)
-{
+bool near(const glm::mat4& a, const glm::mat4& b) {
   for(int c = 0; c < 4; ++c)
     for(int r = 0; r < 4; ++r)
       if(std::abs(a[c][r] - b[c][r]) > 1e-5f)
@@ -170,17 +155,14 @@ bool near(const glm::mat4& a, const glm::mat4& b)
 
 }  // namespace
 
-class GltfImportFrom : public testing::TestWithParam<Container>
-{
-};
+class GltfImportFrom : public testing::TestWithParam<Container> {};
 
 INSTANTIATE_TEST_SUITE_P(EveryContainer,
                          GltfImportFrom,
                          testing::Values(Container::ExternalFile, Container::Glb, Container::DataUri, Container::GlbWithoutChunk),
                          containerName);
 
-TEST_P(GltfImportFrom, ReadsPartsOncePlacesThemByTheirNodesAndFillsInWhatTheFileLeftOut)
-{
+TEST_P(GltfImportFrom, ReadsPartsOncePlacesThemByTheirNodesAndFillsInWhatTheFileLeftOut) {
   const auto path   = writeTwoMeshes(testFolder(containerName({GetParam(), 0})), GetParam());
   const auto result = importGltf(path);
   ASSERT_TRUE(result.ok()) << result.error;
@@ -218,8 +200,7 @@ TEST_P(GltfImportFrom, ReadsPartsOncePlacesThemByTheirNodesAndFillsInWhatTheFile
   EXPECT_NEAR(bounds.max.x, 2.0f, 1e-5f);   // the triangle's 1 + 1, the quads' 2 * 1
 }
 
-TEST(GltfImport, AFileNameOutsideTheSystemCodePageComesThroughAsUtf8)
-{
+TEST(GltfImport, AFileNameOutsideTheSystemCodePageComesThroughAsUtf8) {
   // CJK is in no Western code page: unless the process's code page is UTF-8 (cmake/utf8.manifest),
   // the name's narrow string throws or comes out as '?'
   const auto                  folder = testFolder("utf8");
@@ -230,15 +211,13 @@ TEST(GltfImport, AFileNameOutsideTheSystemCodePageComesThroughAsUtf8)
   EXPECT_EQ(result.scene.name, std::string(reinterpret_cast<const char*>(u8"模型.gltf")));
 }
 
-TEST(GltfImport, AMissingFileIsAnErrorThatNamesIt)
-{
+TEST(GltfImport, AMissingFileIsAnErrorThatNamesIt) {
   const auto result = importGltf(testFolder("missing") / "nothing.glb");
   EXPECT_FALSE(result.ok());
   EXPECT_NE(result.error.find("nothing.glb"), std::string::npos) << result.error;
 }
 
-TEST(GltfImport, ABufferShorterThanItSaysIsRefused)
-{
+TEST(GltfImport, ABufferShorterThanItSaysIsRefused) {
   const auto folder = testFolder("short");
   const auto path   = writeTwoMeshes(folder, Container::ExternalFile);
   std::filesystem::resize_file(folder / "two.bin", 100);  // the quad's normals and indices cut off
@@ -247,9 +226,8 @@ TEST(GltfImport, ABufferShorterThanItSaysIsRefused)
   EXPECT_NE(result.error.find("buffer 0"), std::string::npos) << result.error;
 }
 
-TEST(GltfImport, AFileWithNoTrianglesIsRefused)
-{
-  const auto folder = testFolder("points");
+TEST(GltfImport, AFileWithNoTrianglesIsRefused) {
+  const auto        folder = testFolder("points");
   std::vector<char> bin;
   append<float>(bin, {0, 0, 0, 1, 0, 0, 0, 1, 0});
   std::ofstream(folder / "points.bin", std::ios::binary).write(bin.data(), std::streamsize(bin.size()));
@@ -267,11 +245,10 @@ TEST(GltfImport, AFileWithNoTrianglesIsRefused)
   EXPECT_NE(result.error.find("triangles"), std::string::npos) << result.error;
 }
 
-TEST(GltfImport, FaceNormalsWeighByAreaAndAreUnitLength)
-{
+TEST(GltfImport, FaceNormalsWeighByAreaAndAreUnitLength) {
   // a big triangle facing +Z and a tiny one facing +X share vertex 0
   const std::vector<glm::vec3> positions = {{0, 0, 0}, {10, 0, 0}, {0, 10, 0}, {0, 0.1f, 0}, {0, 0, 0.1f}};
-  const auto normals = fv::io::faceNormals(positions, {0, 1, 2, 0, 3, 4});
+  const auto                   normals   = fv::io::faceNormals(positions, {0, 1, 2, 0, 3, 4});
   EXPECT_NEAR(glm::length(normals[0]), 1.0f, 1e-6f);
   EXPECT_GT(normals[0].z, 0.99f);  // the big face wins
   EXPECT_NEAR(glm::length(normals[4] - glm::vec3(1, 0, 0)), 0.0f, 1e-6f);

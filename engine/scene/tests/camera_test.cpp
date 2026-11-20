@@ -8,8 +8,7 @@ using fv::scene::Bounds;
 using fv::scene::OrbitCamera;
 
 namespace {
-Bounds box(glm::vec3 min, glm::vec3 max)
-{
+Bounds box(glm::vec3 min, glm::vec3 max) {
   Bounds b;
   b.add(min);
   b.add(max);
@@ -17,8 +16,7 @@ Bounds box(glm::vec3 min, glm::vec3 max)
 }
 }  // namespace
 
-TEST(OrbitCamera, FitLooksAtTheCentreFromFarEnoughThatTheWholeBoxIsInView)
-{
+TEST(OrbitCamera, FitLooksAtTheCentreFromFarEnoughThatTheWholeBoxIsInView) {
   const Bounds bounds = box({-3, 0, -1}, {5, 4, 2});
   OrbitCamera  camera;
   camera.fit(bounds);
@@ -27,17 +25,15 @@ TEST(OrbitCamera, FitLooksAtTheCentreFromFarEnoughThatTheWholeBoxIsInView)
   // every corner lies within the vertical field of view (and so the horizontal, at aspect 1 or wider)
   const glm::vec3 eye     = camera.eye();
   const glm::vec3 forward = glm::normalize(camera.target() - eye);
-  for(int c = 0; c < 8; ++c)
-  {
+  for(int c = 0; c < 8; ++c) {
     const glm::vec3 corner((c & 1) ? bounds.max.x : bounds.min.x, (c & 2) ? bounds.max.y : bounds.min.y,
                            (c & 4) ? bounds.max.z : bounds.min.z);
-    const float angle = std::acos(glm::dot(forward, glm::normalize(corner - eye)));
+    const float     angle = std::acos(glm::dot(forward, glm::normalize(corner - eye)));
     EXPECT_LT(angle, camera.fovY() * 0.5f) << "corner " << c;
   }
 }
 
-TEST(OrbitCamera, OrbitKeepsTheDistanceAndStopsShortOfThePoles)
-{
+TEST(OrbitCamera, OrbitKeepsTheDistanceAndStopsShortOfThePoles) {
   OrbitCamera camera;
   camera.fit(box({-1, -1, -1}, {1, 1, 1}));
   const float distance = camera.distance();
@@ -49,8 +45,7 @@ TEST(OrbitCamera, OrbitKeepsTheDistanceAndStopsShortOfThePoles)
   EXPECT_FLOAT_EQ(camera.pitch(), -OrbitCamera::kMaxPitch);
 }
 
-TEST(OrbitCamera, PanMovesEyeAndTargetTogetherAcrossTheView)
-{
+TEST(OrbitCamera, PanMovesEyeAndTargetTogetherAcrossTheView) {
   OrbitCamera camera;
   camera.fit(box({-1, -1, -1}, {1, 1, 1}));
   camera.orbit(57.0f, 20.0f);
@@ -65,8 +60,7 @@ TEST(OrbitCamera, PanMovesEyeAndTargetTogetherAcrossTheView)
   EXPECT_NEAR(glm::length(offsetAfter - offset), 0.0f, 1e-5f);
 }
 
-TEST(OrbitCamera, DollyMovesInAndOutButNeverThroughTheTarget)
-{
+TEST(OrbitCamera, DollyMovesInAndOutButNeverThroughTheTarget) {
   OrbitCamera camera;
   camera.fit(box({-1, -1, -1}, {1, 1, 1}));
   const float distance = camera.distance();
@@ -78,8 +72,7 @@ TEST(OrbitCamera, DollyMovesInAndOutButNeverThroughTheTarget)
   EXPECT_GT(camera.distance(), 0.0f);
 }
 
-TEST(OrbitCamera, TheRayFrameSpansTheFieldOfViewAndTheAspect)
-{
+TEST(OrbitCamera, TheRayFrameSpansTheFieldOfViewAndTheAspect) {
   OrbitCamera camera;
   camera.fit(box({-1, -1, -1}, {1, 1, 1}));
   const auto frame = camera.rayFrame(1920, 1080);

@@ -19,13 +19,12 @@
 namespace fv::app {
 
 namespace {
-constexpr int  kStatusIntervalMs = 500;                     // how often the status bar reads the viewport's stats
-constexpr auto kStallTest        = std::chrono::seconds(5);  // Debug › Stall: as long as a cold shader build
-constexpr QSize kDefaultSize{1600, 900};
+constexpr int    kStatusIntervalMs = 500;                      // how often the status bar reads the viewport's stats
+constexpr auto   kStallTest        = std::chrono::seconds(5);  // Debug › Stall: as long as a cold shader build
+constexpr QSize  kDefaultSize{1600, 900};
 constexpr double kBusyAfterMs = 250;  // no frame for this long: the status bar says the render thread is busy
 
-QLabel* placeholder(const QString& text)
-{
+QLabel* placeholder(const QString& text) {
   auto* label = new QLabel(text);
   label->setAlignment(Qt::AlignCenter);
   label->setEnabled(false);
@@ -35,8 +34,7 @@ QLabel* placeholder(const QString& text)
 }  // namespace
 
 MainWindow::MainWindow(render::Device& device)
-    : m_device(device)
-{
+    : m_device(device) {
   setWindowTitle(QApplication::applicationName());
   m_viewport = new ViewportWidget(device, this);
   setCentralWidget(m_viewport);
@@ -54,20 +52,17 @@ MainWindow::MainWindow(render::Device& device)
   restoreState(settings.value("window/state").toByteArray());
 }
 
-MainWindow::~MainWindow()
-{
+MainWindow::~MainWindow() {
   m_viewport->stop();
 }
 
-QString MainWindow::startViewport()
-{
+QString MainWindow::startViewport() {
   const QString error = m_viewport->start();
   updateStatus();
   return error;
 }
 
-void MainWindow::closeEvent(QCloseEvent* event)
-{
+void MainWindow::closeEvent(QCloseEvent* event) {
   QSettings settings;
   settings.setValue("window/geometry", saveGeometry());
   settings.setValue("window/state", saveState());
@@ -76,8 +71,7 @@ void MainWindow::closeEvent(QCloseEvent* event)
   event->accept();
 }
 
-void MainWindow::buildDocks()
-{
+void MainWindow::buildDocks() {
   auto* outliner = new QDockWidget(tr("Outliner"), this);
   outliner->setObjectName("outliner");
   outliner->setWidget(placeholder(tr("No scene")));
@@ -89,8 +83,7 @@ void MainWindow::buildDocks()
   addDockWidget(Qt::RightDockWidgetArea, properties);
 }
 
-void MainWindow::buildMenus()
-{
+void MainWindow::buildMenus() {
   QMenu* file = menuBar()->addMenu(tr("&File"));
   file->addAction(tr("&Open..."), QKeySequence::Open, this, &MainWindow::openDialog);
   file->addSeparator();
@@ -112,28 +105,24 @@ void MainWindow::buildMenus()
                    [this] { m_viewport->viewport().stall(kStallTest); });
 }
 
-void MainWindow::open(const QString& path)
-{
+void MainWindow::open(const QString& path) {
   m_viewport->viewport().load(std::filesystem::path(path.toStdWString()));
   updateStatus();
 }
 
-void MainWindow::openDialog()
-{
+void MainWindow::openDialog() {
   QSettings     settings;
-  const QString path = QFileDialog::getOpenFileName(this, tr("Open"), settings.value("open/folder").toString(),
-                                                    tr("glTF (*.gltf *.glb)"));
+  const QString path =
+      QFileDialog::getOpenFileName(this, tr("Open"), settings.value("open/folder").toString(), tr("glTF (*.gltf *.glb)"));
   if(path.isEmpty())
     return;
   settings.setValue("open/folder", QFileInfo(path).absolutePath());
   open(path);
 }
 
-void MainWindow::updateStatus()
-{
+void MainWindow::updateStatus() {
   const render::Viewport::SceneInfo scene = m_viewport->viewport().sceneInfo();
-  if(scene.generation != m_seenSceneGeneration)
-  {
+  if(scene.generation != m_seenSceneGeneration) {
     m_seenSceneGeneration = scene.generation;
     if(!scene.error.empty())
       QMessageBox::warning(this, tr("Open"), QString::fromStdString(scene.error));
@@ -149,18 +138,15 @@ void MainWindow::updateStatus()
                     .arg(scene.instances);
 
   const render::Viewport::Stats stats = m_viewport->viewport().stats();
-  const QString gpu = QString::fromStdString(m_device.gpuName());
-  QString       frameText;
+  const QString                 gpu   = QString::fromStdString(m_device.gpuName());
+  QString                       frameText;
   if(!m_viewport->viewport().running())
     frameText = gpu;
   else if(stats.width == 0)
     frameText = tr("%1 · minimised").arg(gpu);
   else if(stats.sinceFrameMs > kBusyAfterMs)
-    frameText = tr("%1 · %2 × %3 · render thread busy for %4 s")
-                    .arg(gpu)
-                    .arg(stats.width)
-                    .arg(stats.height)
-                    .arg(stats.sinceFrameMs / 1000.0, 0, 'f', 1);
+    frameText =
+        tr("%1 · %2 × %3 · render thread busy for %4 s").arg(gpu).arg(stats.width).arg(stats.height).arg(stats.sinceFrameMs / 1000.0, 0, 'f', 1);
   else
     frameText = tr("%1 · %2 × %3 · %4 fps (%5 ms)")
                     .arg(gpu)

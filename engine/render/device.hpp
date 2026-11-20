@@ -10,15 +10,13 @@ namespace fv::render {
 /// The Vulkan instance and device the engine renders with: Vulkan 1.4, every feature the GPU offers,
 /// and what presenting to a window needs. One per process, made on the UI thread before any viewport
 /// starts, and released after the last one stops.
-class Device
-{
+class Device {
 public:
-  struct Options
-  {
+  struct Options {
     bool validation = false;  ///< the Khronos validation layer, its messages to the log
   };
 
-  Device() = default;
+  Device()                         = default;
   Device(const Device&)            = delete;
   Device& operator=(const Device&) = delete;
   ~Device() { deinit(); }
@@ -27,7 +25,7 @@ public:
   std::string init(const Options& options);
   void        deinit();
 
-  const nvvk::Context&   context() const { return m_context; }
+  const nvvk::Context& context() const { return m_context; }
   /// The render thread's queue: frames and presents
   const nvvk::QueueInfo& queue() const { return m_context.getQueueInfo(0); }
   /// The queue scenes are built on from the loader thread, so a build runs beside the frames: a second

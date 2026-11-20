@@ -10,13 +10,12 @@ namespace fv::render {
 inline constexpr double kTestPatternSweepSeconds = 2.0;
 
 /// A rectangle of the test pattern in the viewport's pixels, filled with one colour.
-struct PatternRect
-{
-  int32_t               x      = 0;
-  int32_t               y      = 0;
-  uint32_t              width  = 0;
-  uint32_t              height = 0;
-  std::array<float, 4>  color  = {};
+struct PatternRect {
+  int32_t              x      = 0;
+  int32_t              y      = 0;
+  uint32_t             width  = 0;
+  uint32_t             height = 0;
+  std::array<float, 4> color  = {};
 };
 
 /// The colour the test pattern's rectangles are drawn over.

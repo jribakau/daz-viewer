@@ -12,8 +12,7 @@ namespace fv::app {
 
 /// The window's viewport: a native child window that Qt never paints, which the engine's render
 /// thread presents into with a swapchain of its own. Qt events reach the engine as posted commands.
-class ViewportWidget final : public QWidget
-{
+class ViewportWidget final : public QWidget {
   Q_OBJECT
 
 public:

@@ -15,8 +15,7 @@ class ViewportWidget;
 
 /// Figure Viewer's window: the viewport in the middle, the panels docked around it, the menus, and a
 /// status bar with what the viewport is drawing.
-class MainWindow final : public QMainWindow
-{
+class MainWindow final : public QMainWindow {
   Q_OBJECT
 
 public:
