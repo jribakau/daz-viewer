@@ -42,6 +42,11 @@ constexpr std::array<const char*, 4> kDeviceExtensions = {VK_NVX_BINARY_IMPORT_E
 // The mode the input size is asked at, and the network made at: about two thirds across, the old
 // renderer's default (dlssRrQuality), where the smaller trace more than pays for the network
 constexpr NVSDK_NGX_PerfQuality_Value kQuality = NVSDK_NGX_PerfQuality_Value_MaxQuality;
+// The still's network: its light at its own size, in the preset the old renderer gave it
+// (rrStillPreset). E, not NGX's own default (F, RR2): on a still that has refined, F smoothed away
+// detail a 2048-sample reference had (a fir's needles, the grain of skin), where E kept it.
+constexpr NVSDK_NGX_PerfQuality_Value kStillQuality = NVSDK_NGX_PerfQuality_Value_DLAA;
+constexpr NVSDK_NGX_RayReconstruction_Hint_Render_Preset kStillPreset = NVSDK_NGX_RayReconstruction_Hint_Render_Preset_E;
 // One GPU: the network is made on, and seen by, its only node
 constexpr uint32_t kNodeMask = 0x1;
 
@@ -90,19 +95,28 @@ NVSDK_NGX_Resource_VK resourceOf(const RayReconstruction::Image& image, VkExtent
 }  // namespace
 
 struct RayReconstruction::Impl {
+  // a network NGX made, and its sizes
+  struct Feature {
+    NVSDK_NGX_Handle* handle = nullptr;
+    VkExtent2D        input{};
+    VkExtent2D        output{};
+
+    void release() {
+      if(handle)
+        NVSDK_NGX_VULKAN_ReleaseFeature(handle);
+      *this = {};
+    }
+  };
+
   VkDevice             device     = VK_NULL_HANDLE;
   NVSDK_NGX_Parameter* parameters = nullptr;
   bool                 available  = false;
-  NVSDK_NGX_Handle*    handle     = nullptr;
-  VkExtent2D           input{};
-  VkExtent2D           output{};
+  Feature              features[2];  // by Network
 
-  void release() {
-    if(handle)
-      NVSDK_NGX_VULKAN_ReleaseFeature(handle);
-    handle = nullptr;
-    input  = {};
-    output = {};
+  Feature& feature(Network network) { return features[network == Network::Still ? 1 : 0]; }
+  void     release() {
+    for(Feature& f : features)
+      f.release();
   }
 };
 
@@ -184,14 +198,18 @@ VkExtent2D RayReconstruction::inputSize(VkExtent2D output) const {
   return optimal;
 }
 
-void RayReconstruction::release() {
-  m_impl->release();
+void RayReconstruction::release(Network network) {
+  m_impl->feature(network).release();
 }
 
-std::string RayReconstruction::create(VkCommandBuffer cmd, VkExtent2D input, VkExtent2D output) {
-  m_impl->release();
+std::string RayReconstruction::create(Network network, VkCommandBuffer cmd, VkExtent2D input, VkExtent2D output) {
+  Impl::Feature& feature = m_impl->feature(network);
+  feature.release();
   if(!m_impl->available)
     return "Ray Reconstruction isn't available";
+  const bool still = network == Network::Still;
+  if(still && (input.width != output.width || input.height != output.height))
+    return "the still's network denoises at its own size";
   NVSDK_NGX_DLSSD_Create_Params params{};
   params.InDenoiseMode   = NVSDK_NGX_DLSS_Denoise_Mode_DLUnified;
   params.InRoughnessMode = NVSDK_NGX_DLSS_Roughness_Mode_Packed;  // in the normal's w
@@ -201,33 +219,37 @@ std::string RayReconstruction::create(VkCommandBuffer cmd, VkExtent2D input, VkE
   params.InTargetWidth   = output.width;
   params.InTargetHeight  = output.height;
   // left at 0 it is MaxPerf, which won't upscale an input sized for MaxQuality (the old wrapper's note)
-  params.InPerfQualityValue = kQuality;
+  params.InPerfQualityValue = still ? kStillQuality : kQuality;
+  // NGX takes a mode's preset at create: the still's DLAA mode is the only one set
+  if(still)
+    m_impl->parameters->Set(NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_DLAA, kStillPreset);
   // "optional", but needed: light past 1, and motion at the input's size
   params.InFeatureCreateFlags = NVSDK_NGX_DLSS_Feature_Flags_IsHDR | NVSDK_NGX_DLSS_Feature_Flags_MVLowRes;
   if(const NVSDK_NGX_Result r =
-         NGX_VULKAN_CREATE_DLSSD_EXT1(m_impl->device, cmd, kNodeMask, kNodeMask, &m_impl->handle, m_impl->parameters, &params);
+         NGX_VULKAN_CREATE_DLSSD_EXT1(m_impl->device, cmd, kNodeMask, kNodeMask, &feature.handle, m_impl->parameters, &params);
      NVSDK_NGX_FAILED(r)) {
-    m_impl->handle = nullptr;
+    feature.handle = nullptr;
     return std::format("the network for {} x {} to {} x {} could not be made ({})", input.width, input.height,
                        output.width, output.height, describe(r));
   }
-  m_impl->input  = input;
-  m_impl->output = output;
+  feature.input  = input;
+  feature.output = output;
   return {};
 }
 
-VkExtent2D RayReconstruction::createdInput() const {
-  return m_impl->input;
+VkExtent2D RayReconstruction::createdInput(Network network) const {
+  return m_impl->feature(network).input;
 }
 
-VkExtent2D RayReconstruction::createdOutput() const {
-  return m_impl->output;
+VkExtent2D RayReconstruction::createdOutput(Network network) const {
+  return m_impl->feature(network).output;
 }
 
-std::string RayReconstruction::evaluate(VkCommandBuffer cmd, const Images& images, const Frame& frame) {
-  if(!m_impl->handle)
+std::string RayReconstruction::evaluate(Network network, VkCommandBuffer cmd, const Images& images, const Frame& frame) {
+  const Impl::Feature& feature = m_impl->feature(network);
+  if(!feature.handle)
     return "no network has been made";
-  const VkExtent2D in = m_impl->input, out = m_impl->output;
+  const VkExtent2D in = feature.input, out = feature.output;
   NVSDK_NGX_Resource_VK color = resourceOf(images.color, in, false), diffuse = resourceOf(images.diffuseAlbedo, in, false),
                         specular = resourceOf(images.specularAlbedo, in, false),
                         normals = resourceOf(images.normalRoughness, in, false), motion = resourceOf(images.motion, in, false),
@@ -255,7 +277,7 @@ std::string RayReconstruction::evaluate(VkCommandBuffer cmd, const Images& image
   params.pInWorldToViewMatrix = glm::value_ptr(worldToView);
   params.pInViewToClipMatrix  = glm::value_ptr(viewToClip);
   params.InReset              = frame.reset ? 1 : 0;
-  if(const NVSDK_NGX_Result r = NGX_VULKAN_EVALUATE_DLSSD_EXT(cmd, m_impl->handle, m_impl->parameters, &params); NVSDK_NGX_FAILED(r))
+  if(const NVSDK_NGX_Result r = NGX_VULKAN_EVALUATE_DLSSD_EXT(cmd, feature.handle, m_impl->parameters, &params); NVSDK_NGX_FAILED(r))
     return std::format("the evaluation failed ({})", describe(r));
   return {};
 }

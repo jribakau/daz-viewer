@@ -10,10 +10,16 @@
 //
 // Compiled a second time as a frame for DLSS Ray Reconstruction (path_trace_dlss.slang): one sample
 // at the network's input size through the frame's jitter, written as it is, with the guides the
-// network denoises it by, found where the camera's ray met the scene (the old renderer's).
+// network denoises it by, found where the camera's ray met the scene (the old renderer's). And a third
+// time for the still's denoiser (path_trace_still.slang): the still's sample, with the same guides
+// averaged over its samples as its light is, so their edges are anti-aliased as its are, and the mean
+// of its light's luminance squared, which Keep detail measures a pixel's noise by (still_keep.h).
 
 #ifndef FV_DLSS_FRAME
 #define FV_DLSS_FRAME 0
+#endif
+#ifndef FV_STILL_GUIDES
+#define FV_STILL_GUIDES 0
 #endif
 
 #include "contribution_roulette.h"
@@ -39,6 +45,14 @@
 [[vk::binding(8, 0)]] [format("r32f")] RWTexture2D<float>     g_depth;
 #else
 [[vk::binding(1, 0)]] [format("rgba32f")] RWTexture2D<float4> g_light;  // scene light, the samples' mean
+#endif
+#if FV_STILL_GUIDES
+// the guides' means over the still's samples, and its light's moments
+[[vk::binding(4, 0)]] [format("rgba32f")] RWTexture2D<float4> g_stillDiffuseAlbedo;
+[[vk::binding(5, 0)]] [format("rgba32f")] RWTexture2D<float4> g_stillSpecularAlbedo;
+[[vk::binding(6, 0)]] [format("rgba32f")] RWTexture2D<float4> g_stillNormalRoughness;
+[[vk::binding(7, 0)]] [format("r32f")] RWTexture2D<float>     g_stillMoments;  // the mean of the luminance squared
+[[vk::binding(8, 0)]] [format("r32f")] RWTexture2D<float>     g_stillDepth;    // the nearest
 #endif
 
 // The camera's jitter: a Gaussian about the pixel's centre, a pixel wide at half its height
@@ -590,6 +604,41 @@ float depthOf(PathFrame frame, float3 p)
   return saturate(far / (far - near) * (1.0 - near / max(t, near)));
 }
 
+#if FV_STILL_GUIDES
+// A guide as it is averaged in: what isn't a number is 0, as the old renderer's finiteGuide, so one
+// sample can't spoil the rest of the still
+float4 finiteGuide(float4 v)
+{
+  return any(isnan(v)) || any(isinf(v)) ? float4(0.0) : v;
+}
+
+// Adds a sample's guides, and its light's luminance squared, to their means of `n` samples before it
+// (which may be fewer than the light's: the guides start when the denoiser comes up)
+void addStillGuides(PathFrame frame, uint2 pixel, uint n, Guide guide, float3 sample)
+{
+  const float4 diffuse   = finiteGuide(float4(guide.diffuseAlbedo, 1.0));
+  const float4 specular  = finiteGuide(float4(guide.specularAlbedo, 1.0));
+  const float4 normal    = finiteGuide(float4(guide.normal, guide.roughness));
+  const float  depth     = guide.hit ? depthOf(frame, guide.point) : 1.0;
+  const float  l         = luminance(sample);
+  if(n == 0)
+  {
+    g_stillDiffuseAlbedo[pixel]   = diffuse;
+    g_stillSpecularAlbedo[pixel]  = specular;
+    g_stillNormalRoughness[pixel] = normal;
+    g_stillMoments[pixel]         = l * l;
+    g_stillDepth[pixel]           = depth;
+    return;
+  }
+  const float weight            = 1.0 / float(n + 1);
+  g_stillDiffuseAlbedo[pixel]   = lerp(g_stillDiffuseAlbedo[pixel], diffuse, weight);
+  g_stillSpecularAlbedo[pixel]  = lerp(g_stillSpecularAlbedo[pixel], specular, weight);
+  g_stillNormalRoughness[pixel] = lerp(g_stillNormalRoughness[pixel], normal, weight);
+  g_stillMoments[pixel]         = lerp(g_stillMoments[pixel], l * l, weight);
+  g_stillDepth[pixel]           = min(g_stillDepth[pixel], depth);
+}
+#endif
+
 [shader("compute")]
 [numthreads(16, 16, 1)]
 void main(uint3 id: SV_DispatchThreadID)
@@ -621,5 +670,8 @@ void main(uint3 id: SV_DispatchThreadID)
   Guide        guide  = {};
   const float3 sample = keptSample(tracePath(frame, id.xy, rest, seed, guide));
   g_light[id.xy]      = float4((mean * float(n) + sample) / float(n + 1), 1.0);
+#if FV_STILL_GUIDES
+  addStillGuides(frame, id.xy, g_push.guideSample, guide, sample);
+#endif
 #endif
 }

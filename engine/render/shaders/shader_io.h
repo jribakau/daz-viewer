@@ -74,7 +74,7 @@ struct PathFrame {
 struct PathTracePush {
   FV_ADDRESS(PathFrame) frame;
   uint32_t sample;
-  uint32_t pad;
+  uint32_t guideSample;  ///< the still denoiser's guides' own (0 starts them over): they may begin after the light
 };
 
 /// DevelopPush::toneMap's values (scene::Look::ToneMap's)
@@ -91,6 +91,13 @@ struct DevelopPush {
   float    pad0;
   float    pad1;
   float    pad2;
+};
+
+/// The still's Keep detail pass's push constants (still_keep.slang)
+struct StillKeepPush {
+  uint2    size;       ///< the images'
+  float    threshold;  ///< the noise a pixel keeps its own light below, in the scene's light (stillKeepThreshold)
+  uint32_t samples;    ///< in the still's light
 };
 
 #ifdef __cplusplus

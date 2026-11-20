@@ -1,10 +1,12 @@
 #include "engine/render/renderer.hpp"
 
 #include "engine/render/device.hpp"
+#include "engine/render/images.hpp"
 #include "engine/render/jitter.hpp"
 #include "engine/render/studio.hpp"
 #include "engine/scene/surroundings.hpp"
 #include "engine/render/shaders/shader_io.h"
+#include "engine/render/shaders/still_keep.h"
 
 #include <glm/gtc/quaternion.hpp>
 #include <nvvk/barriers.hpp>
@@ -25,8 +27,10 @@ namespace {
 // The frame's picture, sRGB-encoded by the develop pass: the swapchain nvvk picks is UNORM, so its blit
 // copies what it is given
 constexpr VkFormat kOutputFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
-// The frame's light: linear and unbounded, at full float precision, as samples are added to its mean
-constexpr VkFormat kLightFormat = VK_FORMAT_R32G32B32A32_SFLOAT;
+// The frame's light: linear and unbounded, at full float precision, as samples are added to its mean;
+// the path tracer writes it, and the still's denoiser reads it
+constexpr VkFormat          kLightFormat = VK_FORMAT_R32G32B32A32_SFLOAT;
+constexpr VkImageUsageFlags kLightUsage  = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
 // The surface hits a path may have, the camera's the first: what the old app asked of its renderer
 // (rtxMaxBounces), deep enough that a path almost always ends by escaping or by Russian roulette
 constexpr uint32_t kMaxBounces = 32;
@@ -45,6 +49,11 @@ constexpr auto kDlssHold = std::chrono::milliseconds(150);
 // The still's samples over which the picture blends from Ray Reconstruction's last frame into the
 // accumulation (a smoothstep): it is as clean as the network's by about then
 constexpr uint32_t kHandoffSamples = 128;
+// Keep detail: the noise in displayed brightness below which a pixel of the still is shown as its
+// samples have it, over the denoised image (still_keep.h): the old app's default, 0.4 of its
+// KEEP_DETAIL_NOISE, 0.05, which kept the most true detail on every view it measured and never made
+// one worse. Toward 0.05, grain comes back where the samples are still noisy.
+constexpr float kKeepDetailNoise = 0.02f;
 // The depth guide's planes, in scene units (metres) along the view: nearer than a lens comes, and past
 // any studio's far wall
 constexpr float kDepthNear = 0.01f;
@@ -87,18 +96,11 @@ glm::mat4 viewToClipOf(const scene::RayFrame& ray) {
   return m;
 }
 
-// How much of the picture is the still's light, `samples` into it after Ray Reconstruction
-bool sameSize(VkExtent2D a, VkExtent2D b) {
-  return a.width == b.width && a.height == b.height;
-}
-
-float handoffShare(uint32_t samples) {
-  const float t = std::min(float(samples) / float(kHandoffSamples), 1.0f);
+// How much of the picture is the still's, `samples` into it after Ray Reconstruction's moving frames,
+// in a hand-off of `end` samples
+float handoffShare(uint32_t samples, uint32_t end) {
+  const float t = std::min(float(samples) / float(end), 1.0f);
   return t * t * (3.0f - 2.0f * t);
-}
-
-RayReconstruction::Image rrImage(const nvvk::Image& image, VkFormat format) {
-  return {.image = image.image, .view = image.descriptor.imageView, .format = format};
 }
 
 // A scene smaller than this (in scene units) has its ground's fade disk made for this size
@@ -152,27 +154,6 @@ std::string buildEmptyTlas(Device& device, nvvk::ResourceAllocator& alloc, nvvk:
                                   std::format("The empty scene's TLAS could not be built ({}).", string_VkResult(r)));
 }
 
-// An image for a pass to write, `extent`'s size, its one view the whole image
-VkResult makeImage(nvvk::ResourceAllocator& alloc, nvvk::Image& image, VkFormat format, VkImageUsageFlags usage, VkExtent2D extent) {
-  const VkImageCreateInfo imageInfo{
-      .sType       = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
-      .imageType   = VK_IMAGE_TYPE_2D,
-      .format      = format,
-      .extent      = {extent.width, extent.height, 1},
-      .mipLevels   = 1,
-      .arrayLayers = 1,
-      .samples     = VK_SAMPLE_COUNT_1_BIT,
-      .tiling      = VK_IMAGE_TILING_OPTIMAL,
-      .usage       = usage,
-  };
-  const VkImageViewCreateInfo viewInfo{
-      .sType            = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
-      .viewType         = VK_IMAGE_VIEW_TYPE_2D,
-      .format           = format,
-      .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
-  };
-  return alloc.createImage(image, imageInfo, viewInfo);
-}
 }  // namespace
 
 Renderer::Renderer() = default;
@@ -211,14 +192,19 @@ std::string Renderer::init(Device& device) {
     return error;
 
   // NGX takes 1.5 s to start: the first frames don't wait for it (startedRayReconstruction). It records
-  // nothing and submits nothing, so it shares the device with them.
-  m_rrStarting =
-      std::async(std::launch::async,
-                 [this, instance = device.context().getInstance(), gpu = device.context().getPhysicalDevice(), dev]() -> std::string {
-                   if(std::string why = m_rr.init(instance, gpu, dev); !why.empty())
-                     return why;
-                   return m_pathTraceDlss.init(dev, PathTracePass::Variant::DlssFrame);
-                 });
+  // nothing and submits nothing, so it shares the device with them; so do the pipelines only its
+  // networks' frames use, made beside it. The still denoiser's are apart, so that one failing leaves
+  // the moving view's network be, and it doesn't wait for them.
+  m_rrStarting    = std::async(std::launch::async, [this, &device, dev]() -> std::string {
+    if(std::string why = m_rr.init(device.context().getInstance(), device.context().getPhysicalDevice(), dev); !why.empty())
+      return why;
+    return m_pathTraceDlss.init(dev, PathTracePass::Variant::DlssFrame);
+  });
+  m_stillStarting = std::async(std::launch::async, [this, &device, dev]() -> std::string {
+    if(std::string error = m_pathTraceStill.init(dev, PathTracePass::Variant::StillGuides); !error.empty())
+      return error;
+    return m_still.init(device);
+  });
 
   m_lastChange = std::chrono::steady_clock::now();
   m_ready      = true;
@@ -228,10 +214,13 @@ std::string Renderer::init(Device& device) {
 void Renderer::deinit() {
   if(!m_device)
     return;
-  if(m_rrStarting.valid())
-    m_rrStarting.wait();
-  m_rrStarting = {};
-  m_rrStarted  = false;
+  for(std::future<std::string>* starting : {&m_rrStarting, &m_stillStarting})
+    if(starting->valid())
+      starting->wait();
+  m_rrStarting    = {};
+  m_stillStarting = {};
+  m_rrStarted     = false;
+  m_stillStarted  = false;
   m_device->waitIdle();
   m_scene.reset();
   m_retired.clear();
@@ -244,8 +233,11 @@ void Renderer::deinit() {
   m_alloc->destroyAcceleration(m_emptyTlas);
   m_pathTrace.deinit();
   destroyRayReconstructionImages();
+  m_still.release(m_rr);
+  m_still.deinit();
   m_rr.deinit();
   m_pathTraceDlss.deinit();
+  m_pathTraceStill.deinit();
   m_develop.deinit();
   m_timer.deinit();
   m_dlssTimer.deinit();
@@ -295,7 +287,23 @@ void Renderer::setRayReconstruction(bool on) {
   if(!on && m_rrStarted) {
     vkQueueWaitIdle(m_device->queue().queue);  // earlier frames may still read them
     destroyRayReconstructionImages();          // the still then shows its own light only
-    m_rr.release();
+    m_rr.release(RayReconstruction::Network::Moving);
+  }
+}
+
+void Renderer::setStillDenoiser(bool on) {
+  if(on == m_stillOn)
+    return;
+  m_stillOn = on;
+  m_still.retry();    // what failed is tried again (on), and the next still is (off)
+  m_handoff = false;  // its blend was the other's: the picture is the still's as it now is
+  if(on && m_samples >= kMaxSamples)
+    m_samples = 0;  // a finished still adds no samples its guides could begin with: it starts over
+  // off: its memory back, as Ray Reconstruction's (and nothing of it before it has started)
+  if(!on && m_stillStarted) {
+    vkQueueWaitIdle(m_device->queue().queue);  // earlier frames may still read them
+    m_still.release(m_rr);
+    m_stillGuided = false;
   }
 }
 
@@ -338,6 +346,8 @@ VkImage Renderer::record(VkCommandBuffer cmd, VkExtent2D extent) {
                                     .dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT});
   m_timer.poll();
   m_dlssTimer.poll();
+  if(m_stillStarted)
+    m_still.poll();
   // the network while the view changes and a moment after, then the still
   float      lightShare = 1.0f;
   const bool moving     = std::chrono::steady_clock::now() - m_lastChange < kDlssHold;
@@ -347,14 +357,22 @@ VkImage Renderer::record(VkCommandBuffer cmd, VkExtent2D extent) {
     lightShare = 0.0f;
   } else {
     m_lastFrameDlss = false;
+    prepareStill(cmd, extent, m_stillOn && rrStarted && startedStillDenoiser(), moving);
     recordSample(cmd, extent);
+    if(m_stillGuided && !m_still.update(cmd, m_rr, stillOf(extent)))
+      m_stillGuided = false;  // said in the log; the still is shown as it is
     if(m_handoff) {
-      lightShare = handoffShare(m_samples);
+      // into the denoised still from its first denoise, the moving view's last frame until then; or
+      // into the still as it is, more slowly
+      lightShare = !m_stillGuided                ? handoffShare(m_samples, kHandoffSamples) :
+                   m_still.denoisedSamples() > 0 ? handoffShare(m_samples, StillDenoiser::kHandoffSamples) :
+                                                   0.0f;
       m_handoff  = lightShare < 1.0f;
     }
   }
   const VkImageView denoised = m_rrImages.output.image ? m_rrImages.output.descriptor.imageView : m_light.descriptor.imageView;
-  m_develop.record(cmd, {.light      = m_light.descriptor.imageView,
+  const VkImageView still = m_stillGuided && m_still.denoisedSamples() > 0 ? m_still.output() : m_light.descriptor.imageView;
+  m_develop.record(cmd, {.light      = still,
                          .picture    = m_output.descriptor.imageView,
                          .denoised   = denoised,
                          .lightShare = lightShare,
@@ -378,22 +396,76 @@ void Renderer::recordSample(VkCommandBuffer cmd, VkExtent2D extent) {
       m_timer.resetTotal();
     }
     writeFrameData(cmd, pathFrame(extent, glm::vec2(0.0f)));
+    const StillDenoiser::Guides guides = m_stillGuided ? m_still.guides() : StillDenoiser::Guides{};
     m_timer.begin(cmd);
-    m_pathTrace.record(cmd, {.tlas             = hasScene() ? m_scene->tlas() : m_emptyTlas.accel,
-                             .light            = m_light.descriptor.imageView,
-                             .environment      = m_environment.descriptor(),
-                             .environmentTable = m_environment.tableDescriptor(),
-                             .frame            = m_frameData.address,
-                             .sample           = m_samples,
-                             .extent           = extent});
+    (m_stillGuided ? m_pathTraceStill : m_pathTrace)
+        .record(cmd, {.tlas             = hasScene() ? m_scene->tlas() : m_emptyTlas.accel,
+                      .light            = m_light.descriptor.imageView,
+                      .environment      = m_environment.descriptor(),
+                      .environmentTable = m_environment.tableDescriptor(),
+                      .frame            = m_frameData.address,
+                      .sample           = m_samples,
+                      .extent           = extent,
+                      .guideSample      = m_guideSamples,
+                      .diffuseAlbedo    = guides.diffuseAlbedo,
+                      .specularAlbedo   = guides.specularAlbedo,
+                      .normalRoughness  = guides.normalRoughness,
+                      .moments          = guides.moments,
+                      .depth            = guides.depth});
     m_timer.end(cmd);
+    if(m_stillGuided)
+      ++m_guideSamples;
     if(++m_samples == kMaxSamples)
-      LOGI("Renderer: %u samples of each of %u x %u pixels in %.2f s; the GPU's path tracer %.2f ms a sample\n", kMaxSamples,
-           extent.width, extent.height, std::chrono::duration<double>(std::chrono::steady_clock::now() - m_lightStarted).count(),
-           m_timer.count() > 0 ? m_timer.totalMs() / m_timer.count() : 0.0);
+      LOGI("Renderer: %u samples of each of %u x %u pixels in %.2f s; the GPU's path tracer %.2f ms a sample%s\n",
+           kMaxSamples, extent.width, extent.height,
+           std::chrono::duration<double>(std::chrono::steady_clock::now() - m_lightStarted).count(),
+           m_timer.count() > 0 ? m_timer.totalMs() / m_timer.count() : 0.0,
+           m_stillGuided ? std::format(", {} of them with its guides; denoised {} times, {:.2f} ms each",
+                                       m_guideSamples, m_still.count(), m_still.meanMs())
+                               .c_str() :
+                           "");
     nvvk::cmdMemoryBarrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                            VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
   }
+}
+
+void Renderer::prepareStill(VkCommandBuffer cmd, VkExtent2D extent, bool ready, bool moving) {
+  if(!ready || moving) {
+    m_stillGuided = false;
+    return;
+  }
+  if(m_stillGuided && m_samples > 0)
+    return;  // its guides go on with the still
+  // a new still, or the denoiser come up midway: its guides begin, the light goes on; a finished
+  // still adds no samples they could begin with
+  if(m_samples >= kMaxSamples || !m_still.ensure(cmd, m_rr, extent)) {
+    m_stillGuided = false;  // a failure is said in the log: the still is shown as it is at this size
+    return;
+  }
+  m_still.restart();
+  m_guideSamples = 0;
+  m_stillGuided  = true;
+}
+
+StillDenoiser::Still Renderer::stillOf(VkExtent2D extent) const {
+  const scene::RayFrame ray = scene::rayFrame(m_stage.view, m_framing, extent.width, extent.height);
+  return {.light         = {.image = m_light.image, .view = m_light.descriptor.imageView, .format = kLightFormat},
+          .samples       = m_samples,
+          .guideSamples  = m_guideSamples,
+          .maxSamples    = kMaxSamples,
+          .worldToView   = worldToViewOf(ray),
+          .viewToClip    = viewToClipOf(ray),
+          .keepThreshold = shaderio::stillKeepThreshold(kKeepDetailNoise, m_stage.look.toneMapExposure())};
+}
+
+bool Renderer::startedStillDenoiser() {
+  if(m_stillStarted || !m_stillStarting.valid() || m_stillStarting.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+    return m_stillStarted;
+  const std::string error = m_stillStarting.get();
+  m_stillStarted          = error.empty();
+  if(!m_stillStarted)
+    LOGE("Renderer: %s The still isn't denoised.\n", error.c_str());
+  return m_stillStarted;
 }
 
 bool Renderer::startedRayReconstruction() {
@@ -411,7 +483,7 @@ bool Renderer::startedRayReconstruction() {
 }
 
 bool Renderer::ensureRayReconstruction(VkCommandBuffer cmd, VkExtent2D extent) {
-  if(m_rrImages.output.image && sameSize(m_rr.createdOutput(), extent))
+  if(m_rrImages.output.image && sameSize(m_rr.createdOutput(RayReconstruction::Network::Moving), extent))
     return true;
   const VkExtent2D in = m_rr.inputSize(extent);
   if(in.width == 0 || in.height == 0)
@@ -432,7 +504,7 @@ bool Renderer::ensureRayReconstruction(VkCommandBuffer cmd, VkExtent2D extent) {
     r = makeImage(*m_alloc, m_rrImages.depth, kRrDepthFormat, kRrUsage, in);
   if(r == VK_SUCCESS)
     r = makeImage(*m_alloc, m_rrImages.output, kRrOutputFormat, kRrUsage, extent);
-  std::string error = r == VK_SUCCESS ? m_rr.create(cmd, in, extent) :
+  std::string error = r == VK_SUCCESS ? m_rr.create(RayReconstruction::Network::Moving, cmd, in, extent) :
                                         std::format("its images could not be made ({})", string_VkResult(r));
   if(!error.empty()) {
     LOGE("Renderer: DLSS Ray Reconstruction: %s; the view is path traced without it at %u x %u\n", error.c_str(),
@@ -457,7 +529,7 @@ void Renderer::destroyRayReconstructionImages() {
 }
 
 bool Renderer::recordDlssFrame(VkCommandBuffer cmd) {
-  const VkExtent2D in     = m_rr.createdInput();
+  const VkExtent2D in     = m_rr.createdInput(RayReconstruction::Network::Moving);
   const glm::vec2  jitter = dlssJitter(m_dlssFrames + 1);  // never the pixel's corner, which frame 0 would be
 
   // the sample and its guides are written whole, once the network has read the last ones; the output
@@ -509,20 +581,20 @@ bool Renderer::recordDlssFrame(VkCommandBuffer cmd) {
 
   // a drawn frame the network didn't see may have moved anything: it starts over (the old renderer's rule)
   const RayReconstruction::Images images{
-      .color           = rrImage(m_rrImages.color, kRrColorFormat),
-      .diffuseAlbedo   = rrImage(m_rrImages.diffuseAlbedo, kRrDiffuseAlbedoFormat),
-      .specularAlbedo  = rrImage(m_rrImages.specularAlbedo, kRrSpecularAlbedoFormat),
-      .normalRoughness = rrImage(m_rrImages.normalRoughness, kRrNormalRoughnessFormat),
-      .motion          = rrImage(m_rrImages.motion, kRrMotionFormat),
-      .depth           = rrImage(m_rrImages.depth, kRrDepthFormat),
-      .output          = rrImage(m_rrImages.output, kRrOutputFormat),
+      .color           = rrImage(m_rrImages.color),
+      .diffuseAlbedo   = rrImage(m_rrImages.diffuseAlbedo),
+      .specularAlbedo  = rrImage(m_rrImages.specularAlbedo),
+      .normalRoughness = rrImage(m_rrImages.normalRoughness),
+      .motion          = rrImage(m_rrImages.motion),
+      .depth           = rrImage(m_rrImages.depth),
+      .output          = rrImage(m_rrImages.output),
   };
   if(std::string error = m_rr.evaluate(
-         cmd, images,
+         RayReconstruction::Network::Moving, cmd, images,
          {.jitter = jitter, .worldToView = worldToViewOf(ray), .viewToClip = viewToClipOf(ray), .reset = m_rrReset || !m_lastFrameDlss});
      !error.empty()) {
     // the output holds nothing this frame: neither it nor the handoff from it is shown
-    m_rrFailedAt = m_rr.createdOutput();
+    m_rrFailedAt = m_rr.createdOutput(RayReconstruction::Network::Moving);
     LOGE("Renderer: DLSS Ray Reconstruction: %s; the view is path traced without it at %u x %u\n", error.c_str(),
          m_rrFailedAt.width, m_rrFailedAt.height);
     m_lastFrameDlss = false;
@@ -557,7 +629,7 @@ bool Renderer::ensureImages(VkExtent2D extent) {
   m_alloc->destroyImage(m_output);
   m_imageExtent = {};
 
-  VkResult r = makeImage(*m_alloc, m_light, kLightFormat, VK_IMAGE_USAGE_STORAGE_BIT, extent);
+  VkResult r = makeImage(*m_alloc, m_light, kLightFormat, kLightUsage, extent);
   if(r == VK_SUCCESS)
     r = makeImage(*m_alloc, m_output, kOutputFormat, VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, extent);
   if(r != VK_SUCCESS) {

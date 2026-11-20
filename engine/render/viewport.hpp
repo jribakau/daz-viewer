@@ -46,6 +46,7 @@ public:
     double   traceMs      = 0;  ///< the GPU's time over the path tracer's last sample
     uint32_t denoisedFromWidth = 0;  ///< the size DLSS Ray Reconstruction denoised the last frame from; 0 when it didn't
     uint32_t denoisedFromHeight = 0;
+    uint32_t stillDenoisedFrom  = 0;  ///< the samples of the still the picture was denoised from; 0 when it wasn't
   };
 
   /// What came of putting a scene on the GPU (setScene)
@@ -77,6 +78,8 @@ public:
   void setShadowRoulette(bool on);
   /// DLSS Ray Reconstruction on (the default) or off (Renderer::setRayReconstruction)
   void setRayReconstruction(bool on);
+  /// The still's denoiser on (the default) or off (Renderer::setStillDenoiser)
+  void setStillDenoiser(bool on);
   /// Blocks the render thread for `duration`, as a long shader build would; the window must stay live.
   void stall(std::chrono::milliseconds duration);
 
@@ -152,6 +155,7 @@ private:
   std::atomic<double>   m_statTraceMs{0};
   std::atomic<uint32_t> m_statDenoisedFromWidth{0};
   std::atomic<uint32_t> m_statDenoisedFromHeight{0};
+  std::atomic<uint32_t> m_statStillDenoisedFrom{0};
 };
 
 }  // namespace fv::render

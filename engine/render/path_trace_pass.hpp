@@ -7,15 +7,16 @@
 
 namespace fv::render {
 
-/// The path tracer (shaders/path_trace.slang), as one of two variants: a sample of each pixel's light
-/// a dispatch, added to the light image's running mean; or a frame for DLSS Ray Reconstruction (one
-/// sample at the network's input size, written with its guides). What it traces, reads and writes,
-/// the renderer gives it each frame.
+/// The path tracer (shaders/path_trace.slang), as one of three variants: a sample of each pixel's light
+/// a dispatch, added to the light image's running mean; the same with the still denoiser's guides
+/// averaged beside it; or a frame for DLSS Ray Reconstruction (one sample at the network's input size,
+/// written with its guides). What it traces, reads and writes, the renderer gives it each frame.
 class PathTracePass {
 public:
   enum class Variant {
-    Accumulate,  ///< path_trace.slang
-    DlssFrame,   ///< path_trace_dlss.slang
+    Accumulate,   ///< path_trace.slang
+    StillGuides,  ///< path_trace_still.slang
+    DlssFrame,    ///< path_trace_dlss.slang
   };
 
   /// What one dispatch reads and writes; the images in VK_IMAGE_LAYOUT_GENERAL
@@ -27,12 +28,14 @@ public:
     VkDeviceAddress            frame            = 0;  ///< this frame's shaderio::PathFrame, written before the dispatch
     uint32_t                   sample = 0;   ///< which sample this is: 0 starts the light over (DlssFrame: which frame)
     VkExtent2D                 extent = {};  ///< the light image's size
-    // DlssFrame's guides, at `extent`
-    VkImageView diffuseAlbedo   = VK_NULL_HANDLE;  ///< RGBA8
-    VkImageView specularAlbedo  = VK_NULL_HANDLE;  ///< RGBA16F
-    VkImageView normalRoughness = VK_NULL_HANDLE;  ///< RGBA16F
-    VkImageView motion          = VK_NULL_HANDLE;  ///< RG16F
-    VkImageView depth           = VK_NULL_HANDLE;  ///< R32F
+    uint32_t guideSample              = 0;   ///< StillGuides: which sample of the guides this is, 0 starting them over
+    // the guides, at `extent`: DlssFrame's, or StillGuides' means (all RGBA32F but the R32F)
+    VkImageView diffuseAlbedo   = VK_NULL_HANDLE;  ///< DlssFrame: RGBA8
+    VkImageView specularAlbedo  = VK_NULL_HANDLE;  ///< DlssFrame: RGBA16F
+    VkImageView normalRoughness = VK_NULL_HANDLE;  ///< DlssFrame: RGBA16F
+    VkImageView motion          = VK_NULL_HANDLE;  ///< DlssFrame only: RG16F
+    VkImageView moments = VK_NULL_HANDLE;  ///< StillGuides only: the mean of the light's luminance squared, R32F
+    VkImageView depth   = VK_NULL_HANDLE;  ///< R32F; StillGuides: the nearest
   };
 
   /// @return what went wrong, for the user; empty on success

@@ -6,6 +6,7 @@
 #include "engine/render/gpu_timer.hpp"
 #include "engine/render/path_trace_pass.hpp"
 #include "engine/render/ray_reconstruction.hpp"
+#include "engine/render/still_denoiser.hpp"
 #include "engine/scene/camera.hpp"
 #include "engine/scene/math.hpp"
 #include "engine/scene/stage.hpp"
@@ -80,13 +81,20 @@ public:
   /// Draws the view with DLSS Ray Reconstruction while it changes (on, the default, where the GPU has
   /// it), or path traces it then too
   void setRayReconstruction(bool on);
+  /// Denoises the still with DLSS Ray Reconstruction as it refines (on, the default, where the GPU has
+  /// it: StillDenoiser), or shows it as its samples have it
+  void setStillDenoiser(bool on);
   /// The samples of each pixel's light so far
   uint32_t samples() const { return m_samples; }
   /// How long the GPU took over the path tracer's last sample read back (its last DLSS frame, when
   /// the frame was one), ms; 0 before one
   double traceMs() const { return m_lastFrameDlss ? m_dlssTimer.lastMs() : m_timer.lastMs(); }
   /// The size Ray Reconstruction denoised the last frame from; zero when the frame wasn't its
-  VkExtent2D denoisedFrom() const { return m_lastFrameDlss ? m_rr.createdInput() : VkExtent2D{}; }
+  VkExtent2D denoisedFrom() const {
+    return m_lastFrameDlss ? m_rr.createdInput(RayReconstruction::Network::Moving) : VkExtent2D{};
+  }
+  /// The samples of the still the shown picture was denoised from; 0 when it isn't denoised
+  uint32_t stillDenoisedFrom() const { return m_stillGuided && !m_lastFrameDlss ? m_still.denoisedSamples() : 0; }
 
   /// Records the frame, `extent`'s size, into the renderer's picture.
   /// @return the picture, in VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL with its writes visible to
@@ -104,6 +112,15 @@ private:
   void recordSample(VkCommandBuffer cmd, VkExtent2D extent);
   /// Whether NGX has started (on its thread, since init): said in the log the frame it's known
   bool startedRayReconstruction();
+  /// Whether the still denoiser's pipelines have been made (on their thread, since init): said in the
+  /// log the frame it's known
+  bool startedStillDenoiser();
+  /// Decides whether this frame's sample of the still carries the still denoiser's guides (`ready`:
+  /// it can run), making its images when they aren't. None while the view `moving`: the still starts
+  /// over each frame, and a resize would make them each frame.
+  void prepareStill(VkCommandBuffer cmd, VkExtent2D extent, bool ready, bool moving);
+  /// The still as its denoiser reads it, at `extent`
+  StillDenoiser::Still stillOf(VkExtent2D extent) const;
   /// Makes Ray Reconstruction's network and images for `extent`, when they aren't; false when it can't
   bool ensureRayReconstruction(VkCommandBuffer cmd, VkExtent2D extent);
   /// Frees the network's images; the caller makes sure no frame in flight reads them
@@ -156,6 +173,15 @@ private:
   RayReconstruction m_rr;
   PathTracePass     m_pathTraceDlss;
   GpuTimer          m_dlssTimer;  ///< its traces, apart from the still's samples
+  // the still's denoiser
+  PathTracePass m_pathTraceStill;  ///< the still with its guides
+  StillDenoiser m_still;
+  bool          m_stillOn      = true;   ///< setStillDenoiser's
+  bool          m_stillGuided  = false;  ///< this still's samples carry its guides, and it denoises them
+  uint32_t      m_guideSamples = 0;      ///< in its guides: they begin when it comes up, as the light goes on
+  /// its pipelines, made on a thread of their own beside NGX's start: what went wrong, empty when nothing did
+  std::future<std::string> m_stillStarting;
+  bool m_stillStarted = false;  ///< m_stillStarting came back empty: the render thread may use m_still
   /// NGX's start and the DLSS frame's pipeline, on a thread of their own while the first frames are
   /// path traced: why Ray Reconstruction isn't available, empty when it is
   std::future<std::string> m_rrStarting;

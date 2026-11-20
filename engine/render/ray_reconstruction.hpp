@@ -13,10 +13,17 @@ namespace fv::render {
 
 /// DLSS Ray Reconstruction (NVIDIA's NGX): a network that denoises a path tracer's one sample a
 /// pixel and upscales it, from the frame's sample, its guides (the surfaces' albedos, normals and
-/// roughness, depth, motion) and its own history. Ported from the old renderer's wrapper
+/// roughness, depth, motion) and its own history. NGX starts once, and makes a network for each use:
+/// the moving view's, and the still's denoiser's. Ported from the old renderer's wrapper
 /// (dlss_wrapper.cpp, NVIDIA's). NGX's types stay in the .cpp, so its headers aren't anyone else's.
 class RayReconstruction {
 public:
+  /// What a network is for
+  enum class Network {
+    Moving,  ///< the moving view: one sample a frame, upscaled from about two thirds across (inputSize)
+    Still,   ///< the still's denoiser: its light at its own size (DLAA), in a network of its own preset
+  };
+
   /// What one evaluation reads and writes: each an image and its view, in VK_IMAGE_LAYOUT_GENERAL
   struct Image {
     VkImage     image  = VK_NULL_HANDLE;
@@ -62,18 +69,19 @@ public:
   /// The size NGX would denoise up to `output` from, in its Quality mode (about two thirds across);
   /// zero when it can't say (an output too small for it)
   VkExtent2D inputSize(VkExtent2D output) const;
-  /// Makes the network for `input` to `output`, recorded into `cmd`, in place of one for other sizes.
+  /// Makes `network` for `input` to `output` (the Still's the same), recorded into `cmd`, in place of
+  /// one for other sizes.
   /// @return what went wrong; empty on success
-  [[nodiscard]] std::string create(VkCommandBuffer cmd, VkExtent2D input, VkExtent2D output);
-  /// Drops the network create() made, once no frame in flight uses it; NGX stays started
-  void release();
+  [[nodiscard]] std::string create(Network network, VkCommandBuffer cmd, VkExtent2D input, VkExtent2D output);
+  /// Drops `network`, once no frame in flight uses it; NGX stays started
+  void release(Network network);
   /// The network's sizes; zero before create()
-  VkExtent2D createdInput() const;
-  VkExtent2D createdOutput() const;
+  VkExtent2D createdInput(Network network) const;
+  VkExtent2D createdOutput(Network network) const;
 
-  /// Records one evaluation into `cmd`: `images` in, the output out.
+  /// Records one evaluation of `network` into `cmd`: `images` in, the output out.
   /// @return what went wrong; empty on success
-  [[nodiscard]] std::string evaluate(VkCommandBuffer cmd, const Images& images, const Frame& frame);
+  [[nodiscard]] std::string evaluate(Network network, VkCommandBuffer cmd, const Images& images, const Frame& frame);
 
 private:
   struct Impl;

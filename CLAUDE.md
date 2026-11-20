@@ -19,8 +19,9 @@ thread, on a second queue (`SceneBuilder`), so anything that waits for the whole
 (`Device::waitIdle`, a swapchain rebuild) must hold `Device::queueLock()`; the render thread waits on
 its own queue otherwise. The renderer path traces a still into an accumulation; while the view
 changes, DLSS Ray Reconstruction draws it instead (`render/ray_reconstruction.*`, the shader's
-`path_trace_dlss.slang` variant). Its SDK is the old renderer's build's copy when that exists,
-otherwise nvpro_core2's FindNGX downloads it (1.4 GB unpacked).
+`path_trace_dlss.slang` variant), and a second network of it denoises the still as it refines
+(`render/still_denoiser.*`, `path_trace_still.slang`). Its SDK is the old renderer's build's copy
+when that exists, otherwise nvpro_core2's FindNGX downloads it (1.4 GB unpacked).
 
 ## Conventions for `engine/` and `app/`
 

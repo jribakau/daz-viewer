@@ -126,6 +126,13 @@ void MainWindow::buildMenus() {
          "Off, the path tracer draws it too: grainy until it stops."));
   connect(rayReconstruction, &QAction::toggled, this,
           [this](bool on) { m_viewport->viewport().setRayReconstruction(on); });
+  QAction* stillDenoiser = view->addAction(tr("&Denoise the still"));
+  stillDenoiser->setCheckable(true);
+  stillDenoiser->setChecked(true);
+  stillDenoiser->setToolTip(
+      tr("Once the view stops, denoise its still with DLSS Ray Reconstruction as it refines, keeping the pixels "
+         "whose samples have settled as they are. Off, the still is shown as its samples have it."));
+  connect(stillDenoiser, &QAction::toggled, this, [this](bool on) { m_viewport->viewport().setStillDenoiser(on); });
   view->setToolTipsVisible(true);
 
   QMenu*   debug    = menuBar()->addMenu(tr("&Debug"));
@@ -243,6 +250,8 @@ void MainWindow::updateStatus() {
           tr(" · sample %1 of %2, %3 ms each").arg(stats.samples).arg(render::Renderer::kMaxSamples).arg(stats.traceMs, 0, 'f', 1);
     else
       frameText += tr(" · %1 samples").arg(stats.samples);
+    if(stats.denoisedFromWidth == 0 && stats.stillDenoisedFrom > 0)
+      frameText += tr(", denoised at %1").arg(stats.stillDenoisedFrom);
   }
   m_status->setText(frameText + sceneText);
 }

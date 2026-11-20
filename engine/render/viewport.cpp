@@ -148,6 +148,10 @@ void Viewport::setRayReconstruction(bool on) {
   post([this, on] { m_renderer.setRayReconstruction(on); });
 }
 
+void Viewport::setStillDenoiser(bool on) {
+  post([this, on] { m_renderer.setStillDenoiser(on); });
+}
+
 void Viewport::stall(std::chrono::milliseconds duration) {
   post([this, duration] {
     const auto until = std::chrono::steady_clock::now() + duration;
@@ -212,7 +216,8 @@ Viewport::Stats Viewport::stats() const {
           .samples            = m_statSamples.load(std::memory_order_relaxed),
           .traceMs            = m_statTraceMs.load(std::memory_order_relaxed),
           .denoisedFromWidth  = m_statDenoisedFromWidth.load(std::memory_order_relaxed),
-          .denoisedFromHeight = m_statDenoisedFromHeight.load(std::memory_order_relaxed)};
+          .denoisedFromHeight = m_statDenoisedFromHeight.load(std::memory_order_relaxed),
+          .stillDenoisedFrom  = m_statStillDenoisedFrom.load(std::memory_order_relaxed)};
 }
 
 VkExtent2D Viewport::surfaceExtent() const {
@@ -319,6 +324,7 @@ void Viewport::run(std::stop_token stop) {
     const VkExtent2D denoisedFrom = m_renderer.denoisedFrom();
     m_statDenoisedFromWidth.store(denoisedFrom.width, std::memory_order_relaxed);
     m_statDenoisedFromHeight.store(denoisedFrom.height, std::memory_order_relaxed);
+    m_statStillDenoisedFrom.store(m_renderer.stillDenoisedFrom(), std::memory_order_relaxed);
   }
 
   m_device->waitIdle();
