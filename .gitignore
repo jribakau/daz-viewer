@@ -36,3 +36,6 @@ __pycache__/
 /resources/structures/preview/
 /resources/structures/found/
 /resources/structures/places/
+
+# the native app's build (cmake --preset windows)
+/build/

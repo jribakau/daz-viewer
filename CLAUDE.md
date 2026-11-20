@@ -2,6 +2,15 @@
 
 The renderer fork has its own guide: [native/vk_gltf_renderer/CLAUDE.md](native/vk_gltf_renderer/CLAUDE.md).
 
+## The native app (branch fv-native)
+
+A Qt 6 app (`app/`) with the engine in-process (`engine/`), replacing the Tauri app and the renderer
+process piece by piece; both of those keep building as before until then. The engine draws on a render
+thread of its own and the UI only posts commands to it (`fv::render::Viewport`), so nothing the
+engine does can freeze the window. Build with `pnpm app:build` (the root `CMakeLists.txt`, Qt from
+`FV_QT_DIR`), test with `pnpm app:test`; `build/bin/Release/figure_viewer.exe --validation --smoke 4000`
+opens it for four seconds and exits 1 if anything logged an error.
+
 ## Unit tests yes, manual QA by request
 
 The user checks the result by eye in the app. Agent-run QA used to take up to 90% of a small
