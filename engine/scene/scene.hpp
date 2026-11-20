@@ -1,9 +1,10 @@
 #pragma once
 
+#include "engine/scene/math.hpp"
+
 #include <glm/glm.hpp>
 
 #include <cstdint>
-#include <limits>
 #include <string>
 #include <vector>
 
@@ -41,18 +42,6 @@ struct Placement {
   glm::mat4 toWorld = glm::mat4(1.0f);
 };
 
-/// An axis-aligned box; empty until a point is added.
-struct Bounds {
-  glm::vec3 min = glm::vec3(std::numeric_limits<float>::max());
-  glm::vec3 max = glm::vec3(std::numeric_limits<float>::lowest());
-
-  bool      empty() const { return min.x > max.x; }
-  void      add(const glm::vec3& point);
-  glm::vec3 center() const { return empty() ? glm::vec3(0.0f) : (min + max) * 0.5f; }
-  /// Half the diagonal: a sphere about center() of this radius holds the box
-  float radius() const { return empty() ? 0.0f : glm::length(max - min) * 0.5f; }
-};
-
 /// What a file brought in, ready for the renderer: materials, vertex sets, the parts that index them
 /// and where the parts are placed.
 struct Scene {
@@ -68,7 +57,7 @@ struct Scene {
   uint64_t placedTriangleCount() const;
   /// What makes this scene unfit to render (an index past a part's vertices, a part or material
   /// that doesn't exist, ...), or empty when it is fine
-  std::string firstProblem() const;
+  [[nodiscard]] std::string firstProblem() const;
 };
 
 }  // namespace fv::scene

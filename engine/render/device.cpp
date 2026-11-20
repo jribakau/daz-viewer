@@ -3,6 +3,8 @@
 #include <volk.h>
 #include <vulkan/vk_enum_string_helper.h>
 
+#include <format>
+
 namespace fv::render {
 
 std::string Device::init(const Options& options) {
@@ -36,6 +38,18 @@ std::string Device::init(const Options& options) {
   const nvvk::QueueInfo& upload = m_context.getQueueInfo(1);
   m_uploadQueue                 = upload.familyIndex == queue().familyIndex ? &upload : nullptr;
 
+  const VmaAllocatorCreateInfo vmaInfo{
+      .flags            = VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT,
+      .physicalDevice   = m_context.getPhysicalDevice(),
+      .device           = m_context.getDevice(),
+      .instance         = m_context.getInstance(),
+      .vulkanApiVersion = VK_API_VERSION_1_4,
+  };
+  if(const VkResult result = m_alloc.init(vmaInfo); result != VK_SUCCESS) {
+    m_context.deinit();
+    return std::format("The GPU memory allocator could not be set up ({}).", string_VkResult(result));
+  }
+
   VkPhysicalDeviceProperties properties{};
   vkGetPhysicalDeviceProperties(m_context.getPhysicalDevice(), &properties);
   m_gpuName = properties.deviceName;
@@ -43,9 +57,15 @@ std::string Device::init(const Options& options) {
   return {};
 }
 
+VkResult Device::waitIdle() const {
+  std::lock_guard lock(m_queueLock);
+  return vkDeviceWaitIdle(m_context.getDevice());
+}
+
 void Device::deinit() {
   if(!m_ready)
     return;
+  m_alloc.deinit();
   m_context.deinit();
   m_uploadQueue = nullptr;
   m_ready       = false;

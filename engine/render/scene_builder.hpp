@@ -28,11 +28,11 @@ public:
   SceneBuilder& operator=(const SceneBuilder&) = delete;
   ~SceneBuilder() { deinit(); }
 
-  /// Makes the staging ring and the commands. `alloc` is shared with the render thread (VMA is
-  /// thread-safe) and must outlive this builder.
+  /// Makes the staging ring and the commands, with the device's allocator, which the render thread
+  /// draws the scenes with.
   /// @return what went wrong, for the user; empty on success
-  std::string init(Device& device, nvvk::ResourceAllocator& alloc);
-  void        deinit();
+  [[nodiscard]] std::string init(Device& device);
+  void                      deinit();
   /// Whether build() runs beside the frames (true), or has to be called on the render thread
   bool besideFrames() const;
 
@@ -40,7 +40,7 @@ public:
   /// A submission on another queue that reads the result must wait for ready() first: device writes
   /// reach another queue only through a semaphore.
   /// @return what went wrong, for the user; empty on success, and `into` is left empty on a failure
-  std::string build(const scene::Scene& scene, GpuScene& into);
+  [[nodiscard]] std::string build(const scene::Scene& scene, GpuScene& into);
   /// What the first submission reading the last build waits for; already signalled once build()
   /// returns, so the wait costs nothing
   VkSemaphoreSubmitInfo ready() const;
@@ -57,10 +57,10 @@ private:
   };
 
   /// Copies `uploads` into their buffers through the staging ring, a submission a slot
-  VkResult upload(std::span<const GpuScene::Upload> uploads);
+  [[nodiscard]] VkResult upload(std::span<const GpuScene::Upload> uploads);
   /// Submits `cmd` signalling the timeline's next value, and returns that value (0 on a failure)
-  uint64_t submit(VkCommandBuffer cmd);
-  VkResult waitFor(uint64_t value) const;
+  uint64_t               submit(VkCommandBuffer cmd);
+  [[nodiscard]] VkResult waitFor(uint64_t value) const;
 
   Device*                         m_device = nullptr;
   const nvvk::QueueInfo*          m_queue  = nullptr;

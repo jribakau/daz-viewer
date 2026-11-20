@@ -25,7 +25,7 @@ public:
 
   /// Starts the viewport's render thread. Call once the window is shown.
   /// @return what went wrong, for the user; empty on success
-  QString startViewport();
+  [[nodiscard]] QString startViewport();
   /// Opens a .gltf or .glb (imported on the viewport's loader, then drawn in place of the scene), or
   /// takes a .fvscene's view, look and lighting (Viewport::openSceneFile).
   void open(const QString& path);
@@ -46,7 +46,8 @@ private:
   ViewportWidget* m_viewport = nullptr;
   QLabel*         m_status   = nullptr;
   QTimer          m_statusTimer;
-  bool            m_unattended = false;
+  bool            m_unattended      = false;
+  bool            m_reportedFailure = false;  // the viewport's failure() has been shown
 };
 
 }  // namespace fv::app

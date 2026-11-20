@@ -5,11 +5,6 @@
 
 namespace fv::scene {
 
-void Bounds::add(const glm::vec3& point) {
-  min = glm::min(min, point);
-  max = glm::max(max, point);
-}
-
 Bounds Scene::bounds() const {
   Bounds bounds;
   // a vertex set the parts of a mesh share is added once for each transform it is placed at, not once

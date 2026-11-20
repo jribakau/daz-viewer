@@ -62,7 +62,7 @@ TEST(SceneFile, ReadsTheFreeViewTheLookAndTheLightingAndNotesWhatIsntDrawnYet) {
   ASSERT_TRUE(file.view);
   EXPECT_NEAR(file.view->eye.z, 5.37753f, 1e-6f);
   EXPECT_NEAR(file.view->target.y, 0.80744f, 1e-6f);
-  EXPECT_FLOAT_EQ(file.view->focalLengthMm, 85.0f);
+  EXPECT_FLOAT_EQ(file.view->lens.focalLengthMm, 85.0f);
   EXPECT_FLOAT_EQ(applied(file.look).exposure, 0.65f);
 
   // from lighting unlike the file's, so each value is seen to be set
@@ -166,7 +166,7 @@ TEST(SceneFile, WhatItAsksForThatIsntDrawnYetIsNotedAndTheRestStillRead) {
 })"));
   ASSERT_TRUE(file.ok()) << file.error;
   ASSERT_TRUE(file.view);
-  EXPECT_FLOAT_EQ(file.view->focalLengthMm, 50.0f);
+  EXPECT_FLOAT_EQ(file.view->lens.focalLengthMm, 50.0f);
   EXPECT_FLOAT_EQ(applied(file.look).exposure, 2.0f);
   for(const char* words : {"version 4", "camera \"c:2\"", "upright", "depth of field", "agx", "physical"})
     EXPECT_TRUE(hasNote(file, words)) << words;

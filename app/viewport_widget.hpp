@@ -21,7 +21,7 @@ public:
 
   /// Starts the engine drawing into this widget's native window. Call once the window is shown.
   /// @return what went wrong, for the user; empty on success
-  QString start();
+  [[nodiscard]] QString start();
   /// Stops the render thread and frees what it drew with. Must happen before the native window goes.
   void stop();
 

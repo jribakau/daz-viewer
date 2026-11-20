@@ -27,9 +27,9 @@ constexpr VkDeviceSize kStagingSlotBytes = VkDeviceSize(64) << 20;
 
 }  // namespace
 
-std::string SceneBuilder::init(Device& device, nvvk::ResourceAllocator& alloc) {
+std::string SceneBuilder::init(Device& device) {
   m_device           = &device;
-  m_alloc            = &alloc;
+  m_alloc            = &device.allocator();
   m_queue            = device.uploadQueue() ? device.uploadQueue() : &device.queue();
   const VkDevice dev = device.context().getDevice();
 
@@ -56,8 +56,8 @@ std::string SceneBuilder::init(Device& device, nvvk::ResourceAllocator& alloc) {
     r = vkCreateSemaphore(dev, &semaphoreInfo, nullptr, &m_timeline);
   for(size_t i = 0; i < m_slots.size() && r == VK_SUCCESS; ++i) {
     m_slots[i].cmd = cmds[i];
-    r = alloc.createBuffer(m_slots[i].staging, kStagingSlotBytes, VK_BUFFER_USAGE_2_TRANSFER_SRC_BIT, VMA_MEMORY_USAGE_AUTO_PREFER_HOST,
-                           VMA_ALLOCATION_CREATE_MAPPED_BIT | VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT);
+    r = m_alloc->createBuffer(m_slots[i].staging, kStagingSlotBytes, VK_BUFFER_USAGE_2_TRANSFER_SRC_BIT, VMA_MEMORY_USAGE_AUTO_PREFER_HOST,
+                              VMA_ALLOCATION_CREATE_MAPPED_BIT | VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT);
   }
   m_buildCmd = cmds.back();
   if(r != VK_SUCCESS) {
@@ -97,7 +97,7 @@ bool SceneBuilder::besideFrames() const {
 std::string SceneBuilder::build(const scene::Scene& scene, GpuScene& into) {
   const auto started = std::chrono::steady_clock::now();
   auto       fail    = [&](std::string_view what, VkResult result) {
-    waitFor(m_submitted);  // nothing may still read what goes now
+    (void)waitFor(m_submitted);  // nothing may still read what goes now (a lost GPU reads nothing)
     into.destroy();
     return std::format("{} ({})", what, string_VkResult(result));
   };

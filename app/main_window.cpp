@@ -18,6 +18,7 @@
 
 #include <chrono>
 #include <cmath>
+#include <utility>
 
 namespace fv::app {
 
@@ -169,10 +170,19 @@ void MainWindow::updateStatus() {
     else
       QMessageBox::warning(this, tr("Open"), QString::fromStdString(error));
   }
+  // the drawing stopped for good: said once, and kept in the status bar (the log has it too)
+  if(const std::string failure = m_viewport->viewport().failure(); !failure.empty()) {
+    const QString text = QString::fromStdString(failure);
+    if(!std::exchange(m_reportedFailure, true) && !m_unattended)
+      QMessageBox::critical(this, tr("Viewport"), text);
+    m_status->setText(tr("%1 · %2").arg(QString::fromStdString(m_device.gpuName()), text));
+    return;
+  }
+
   const render::Viewport::SceneInfo scene = m_viewport->viewport().sceneInfo();
   QString                           sceneText;
   if(scene.loading)
-    sceneText = tr(" · loading %1…").arg(QString::fromStdString(scene.name));
+    sceneText = tr(" · loading %1…").arg(QString::fromStdString(scene.loadingName));
   else if(scene.triangles > 0)
     sceneText = tr(" · %1: %L2 triangles, %3 BLAS, %4 instances")
                     .arg(QString::fromStdString(scene.name))

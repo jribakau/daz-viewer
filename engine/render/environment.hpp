@@ -25,7 +25,7 @@ public:
   /// Uploads `pixels`, RGBA rows from the top, `width` x `height`, and makes its mips by halving
   /// (nvvk::cmdGenerateMipmaps), on the device's queue, waiting for it.
   /// @return what went wrong; empty on success
-  std::string create(Device& device, nvvk::ResourceAllocator& alloc, std::span<const glm::vec4> pixels, uint32_t width, uint32_t height);
+  [[nodiscard]] std::string create(Device& device, nvvk::ResourceAllocator& alloc, std::span<const glm::vec4> pixels, uint32_t width, uint32_t height);
   void destroy();
 
   /// The image's view and sampler, in the layout shaders read it in

@@ -17,8 +17,10 @@ fv_test(core
 fv_module(scene
   SOURCES
     scene/camera.cpp scene/camera.hpp
+    scene/color.cpp scene/color.hpp
     scene/lighting.cpp scene/lighting.hpp
     scene/look.hpp
+    scene/math.hpp
     scene/scene.cpp scene/scene.hpp
   DEPS glm)
 fv_test(scene SOURCES scene/tests/camera_test.cpp scene/tests/lighting_test.cpp DEPS fv_scene)
@@ -53,6 +55,7 @@ fv_module(render
     render/gpu_scene.cpp render/gpu_scene.hpp
     render/renderer.cpp render/renderer.hpp
     render/scene_builder.cpp render/scene_builder.hpp
+    render/studio.cpp render/studio.hpp
     render/test_pattern.cpp render/test_pattern.hpp
     render/viewport.cpp render/viewport.hpp
     render/vma.cpp
@@ -60,4 +63,5 @@ fv_module(render
   DEPS fv_core fv_scene nvpro2::nvvk
   PRIVATE_DEPS fv_io)  # the viewport loads files
 target_include_directories(fv_render PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/shaders")
-fv_test(render SOURCES render/tests/blas_layout_test.cpp render/tests/test_pattern_test.cpp DEPS fv_render)
+fv_test(render SOURCES render/tests/blas_layout_test.cpp render/tests/studio_test.cpp render/tests/test_pattern_test.cpp
+  DEPS fv_render)

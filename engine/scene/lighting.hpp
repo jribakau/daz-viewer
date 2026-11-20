@@ -1,23 +1,16 @@
 #pragma once
 
+#include "engine/scene/color.hpp"
+
 #include <glm/glm.hpp>
 
 #include <cstdint>
-#include <vector>
 
 namespace fv::scene {
 
-/// A colour given as 8-bit sRGB in 0xrrggbb (a file's "#rrggbb"), linear (IEC 61966-2-1's decoding,
-/// as the app's linearColor)
-glm::vec3 linearFromSrgb(uint32_t rgb);
-
-/// The app's built-in studio image's size (studioImage): its width and height in pixels
-inline constexpr uint32_t kStudioWidth  = 512;
-inline constexpr uint32_t kStudioHeight = 256;
-
 /// What surrounds the scene, as a scene file's `lighting` block gives it (the app's Env).
 struct Environment {
-  /// The app's built-in studio image, one colour all round, or nothing (black)
+  /// The app's built-in studio image (render::studioImage), one colour all round, or nothing (black)
   enum class Source { Studio, Plain, None };
   /// What is seen where nothing is hit: the environment, the environment blurred, or a colour
   enum class Background { Environment, Blurred, Color };
@@ -80,14 +73,5 @@ struct Lighting {
   Sun         sun;
   Ground      ground;
 };
-
-/// The renderer's blur amount (0 to 1 of the image's mip levels) for the app's blurriness and an
-/// environment image of `width` x `height` (the app's hdrBlur)
-float environmentBlur(float blurriness, uint32_t width, uint32_t height);
-
-/// The app's built-in studio (studioImage, the three.js app's createStudioEnvironment): grey walls
-/// lighter toward the ceiling, a darker floor, an overhead softbox and two panels, as a lat-long image
-/// of RGBA rows from the top, read as nvpro_core2's getSphericalUv reads one.
-std::vector<glm::vec4> studioImage(uint32_t width = kStudioWidth, uint32_t height = kStudioHeight);
 
 }  // namespace fv::scene

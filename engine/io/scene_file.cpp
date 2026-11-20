@@ -1,6 +1,7 @@
 #include "engine/io/scene_file.hpp"
 
 #include "engine/core/mapped_file.hpp"
+#include "engine/scene/color.hpp"
 
 #include <json.hpp>  // nlohmann's, from nvpro_core2's third_party
 
@@ -127,7 +128,7 @@ void readView(const Json& file, SceneFile& out) {
     out.notes.push_back("the free view leans (its up isn't +Y): the camera is kept upright");
   if(const Json* lens = member(*free, "lens")) {
     if(const auto focalLength = numberOf(member(*lens, "focalLength")); focalLength && *focalLength > 0.0f)
-      camera.focalLengthMm = *focalLength;
+      camera.lens.focalLengthMm = *focalLength;
     if(isTrue(member(*lens, "dof")))
       out.notes.push_back("depth of field isn't drawn yet");
   }

@@ -1,16 +1,17 @@
 #include "engine/render/viewport.hpp"
 
 #include "engine/render/device.hpp"
+#include "engine/render/test_pattern.hpp"
 #include "engine/io/gltf_import.hpp"
 #include "engine/io/scene_file.hpp"
 
 #include <nvutils/logger.hpp>
-#include <nvvk/check_error.hpp>
 
 #include <volk.h>
 #include <vulkan/vk_enum_string_helper.h>
 
 #include <algorithm>
+#include <format>
 #include <iterator>
 #include <limits>
 #include <memory>
@@ -30,11 +31,25 @@ constexpr double kFrameTimeSmoothing = 0.1;
 constexpr uint64_t kWarmUpFrames = 10;
 // The 8-bit sRGB formats a Windows surface offers, which encode what is written to them
 constexpr VkFormat kSrgbFormats[] = {VK_FORMAT_B8G8R8A8_SRGB, VK_FORMAT_R8G8B8A8_SRGB, VK_FORMAT_A8B8G8R8_SRGB_PACK32};
+
+// What the user is told when `what` failed with `result` and the drawing stopped for good
+std::string stoppedBy(std::string_view what, VkResult result) {
+  return std::format("The viewport stopped drawing: {} failed ({}). Restart Figure Viewer to draw again.", what,
+                     string_VkResult(result));
+}
+
+// The acquire errors no retry gets past: the GPU is gone, or the window's surface with it
+bool isLost(VkResult result) {
+  return result == VK_ERROR_DEVICE_LOST || result == VK_ERROR_SURFACE_LOST_KHR;
+}
 }  // namespace
 
 std::string Viewport::start(Device& device, void* hwnd) {
   if(running())
     return {};
+  // its loader and command queue were closed for good by stop()
+  if(std::exchange(m_started, true))
+    return "The viewport was stopped and can't be started again.";
   m_device              = &device;
   const VkInstance inst = device.context().getInstance();
   const VkDevice   dev  = device.context().getDevice();
@@ -52,7 +67,10 @@ std::string Viewport::start(Device& device, void* hwnd) {
       .flags            = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT,
       .queueFamilyIndex = device.queue().familyIndex,
   };
-  NVVK_CHECK(vkCreateCommandPool(dev, &poolInfo, nullptr, &m_transientPool));
+  if(const VkResult r = vkCreateCommandPool(dev, &poolInfo, nullptr, &m_transientPool); r != VK_SUCCESS) {
+    stop();
+    return std::string("The viewport's command pool could not be made (") + string_VkResult(r) + ").";
+  }
 
   const nvvk::Swapchain::InitInfo swapchainInfo{
       .physicalDevice = device.context().getPhysicalDevice(),
@@ -67,7 +85,7 @@ std::string Viewport::start(Device& device, void* hwnd) {
   }
   std::string error = m_renderer.init(device);
   if(error.empty())
-    error = m_builder.init(device, m_renderer.allocator());
+    error = m_builder.init(device);
   if(!error.empty()) {
     stop();
     return error;
@@ -95,7 +113,7 @@ void Viewport::stop() {
     m_commands.drain(dropped);
   }
   const VkDevice dev = m_device->context().getDevice();
-  waitForDevice();
+  m_device->waitIdle();
   m_builder.deinit();
   m_renderer.deinit();
   destroyFrames();
@@ -136,18 +154,21 @@ void Viewport::stall(std::chrono::milliseconds duration) {
 }
 
 void Viewport::load(const std::filesystem::path& path) {
+  const std::string name = path.filename().string();
   {
     std::lock_guard lock(m_sceneMutex);
-    m_sceneInfo.name    = path.filename().string();
-    m_sceneInfo.loading = true;
+    m_sceneInfo.loadingName = name;
+    m_sceneInfo.loading     = true;
     ++m_loadsUnderWay;
   }
-  auto finish = [this](std::string error, const GpuScene::Stats* stats, double importMs) {
+  // the scene drawn keeps its name and counts until this one is drawn in its place
+  auto finish = [this, name](std::string error, const GpuScene::Stats* stats, double importMs) {
     std::lock_guard lock(m_sceneMutex);
     m_sceneInfo.loading = --m_loadsUnderWay > 0;  // a file opened after this one is still on its way
     if(!error.empty())
       m_errors.push_back(std::move(error));
     if(stats) {
+      m_sceneInfo.name      = name;
       m_sceneInfo.triangles = stats->triangles;
       m_sceneInfo.parts     = stats->parts;
       m_sceneInfo.blases    = stats->blases;
@@ -248,6 +269,20 @@ std::vector<std::string> Viewport::takeErrors() {
   return std::exchange(m_errors, {});
 }
 
+std::string Viewport::failure() const {
+  std::lock_guard lock(m_sceneMutex);
+  return m_failure;
+}
+
+void Viewport::fail(std::string why) {
+  LOGE("Viewport: %s\n", why.c_str());
+  // what the loader posts from now on would never run: dropped as it comes, a built scene with it
+  m_commands.close();
+  std::lock_guard lock(m_sceneMutex);
+  if(m_failure.empty())
+    m_failure = std::move(why);
+}
+
 Viewport::Stats Viewport::stats() const {
   const int64_t presented = m_statPresentedNs.load(std::memory_order_relaxed);
   const int64_t now =
@@ -292,12 +327,14 @@ void Viewport::run(std::stop_token stop) {
 
     if(m_frames.empty()) {
       if(const VkResult r = m_swapchain.initResources(m_extent, m_vsync); r != VK_SUCCESS) {
-        LOGE("Viewport: the swapchain could not be made (%s)\n", string_VkResult(r));
+        // tried again each turn, as the window may come right: said once
+        if(!std::exchange(m_reportedSwapchainError, true))
+          LOGE("Viewport: the swapchain could not be made (%s)\n", string_VkResult(r));
         m_commands.waitFor(kIdleWait);
         continue;
       }
       if(const std::string error = createFrames(); !error.empty()) {
-        LOGE("Viewport: %s\n", error.c_str());
+        fail(std::format("The viewport stopped drawing: {}. Restart Figure Viewer to draw again.", error));
         break;
       }
       const VkFormat format = m_swapchain.getImageFormat();
@@ -316,7 +353,8 @@ void Viewport::run(std::stop_token stop) {
         r = m_swapchain.reinitResources(m_extent, m_vsync);
       }
       if(r != VK_SUCCESS) {
-        LOGE("Viewport: the swapchain could not be made again (%s)\n", string_VkResult(r));
+        if(!std::exchange(m_reportedSwapchainError, true))
+          LOGE("Viewport: the swapchain could not be made again (%s)\n", string_VkResult(r));
         m_commands.waitFor(kIdleWait);
         continue;
       }
@@ -324,7 +362,7 @@ void Viewport::run(std::stop_token stop) {
       if(m_swapchain.getFramesInFlight() != m_frames.size()) {
         destroyFrames();
         if(const std::string error = createFrames(); !error.empty()) {
-          LOGE("Viewport: %s\n", error.c_str());
+          fail(std::format("The viewport stopped drawing: {}. Restart Figure Viewer to draw again.", error));
           break;
         }
       }
@@ -332,9 +370,13 @@ void Viewport::run(std::stop_token stop) {
     m_statWidth  = m_extent.width;
     m_statHeight = m_extent.height;
 
-    const auto now = std::chrono::steady_clock::now();
-    if(!drawFrame(std::chrono::duration<double>(now - started).count()))
+    const auto         now     = std::chrono::steady_clock::now();
+    const FrameOutcome outcome = drawFrame(std::chrono::duration<double>(now - started).count());
+    if(outcome == FrameOutcome::Failed)
+      break;
+    if(outcome == FrameOutcome::NotNow)
       continue;
+    m_reportedSwapchainError = false;  // working again: a new error is worth saying
 
     const auto   presented = std::chrono::steady_clock::now();
     const double ms        = std::chrono::duration<double, std::milli>(presented - lastPresent).count();
@@ -347,13 +389,8 @@ void Viewport::run(std::stop_token stop) {
                             std::memory_order_relaxed);
   }
 
-  waitForDevice();
+  m_device->waitIdle();
   LOGI("Viewport: stopped after %llu frames, the longest %.1f ms\n", static_cast<unsigned long long>(m_statFrames.load()), longestMs);
-}
-
-void Viewport::waitForDevice() {
-  std::lock_guard lock(m_device->queueLock());
-  vkDeviceWaitIdle(m_device->context().getDevice());
 }
 
 uint64_t Viewport::lastSubmittedFrame() const {
@@ -414,9 +451,15 @@ void Viewport::destroyFrames() {
   m_timeline = VK_NULL_HANDLE;
 }
 
-bool Viewport::drawFrame(double timeSeconds) {
+Viewport::FrameOutcome Viewport::drawFrame(double timeSeconds) {
   const VkDevice dev   = m_device->context().getDevice();
   Frame&         frame = m_frames[m_ring];
+  // A failed call here leaves the frame ring in a state no later frame can trust: the drawing stops,
+  // and the UI is told why, where nvvk's checks would end the process
+  const auto stopped = [&](std::string_view what, VkResult result) {
+    fail(stoppedBy(what, result));
+    return FrameOutcome::Failed;
+  };
 
   // the GPU work this slot last carried must be done before its pool and the image are reused
   const VkSemaphoreWaitInfo waitInfo{
@@ -425,29 +468,38 @@ bool Viewport::drawFrame(double timeSeconds) {
       .pSemaphores    = &m_timeline,
       .pValues        = &frame.signal,
   };
-  NVVK_CHECK(vkWaitSemaphores(dev, &waitInfo, std::numeric_limits<uint64_t>::max()));
+  if(const VkResult r = vkWaitSemaphores(dev, &waitInfo, std::numeric_limits<uint64_t>::max()); r != VK_SUCCESS)
+    return stopped("waiting for an earlier frame", r);
   uint64_t completed = 0;
-  NVVK_CHECK(vkGetSemaphoreCounterValue(dev, m_timeline, &completed));
+  if(const VkResult r = vkGetSemaphoreCounterValue(dev, m_timeline, &completed); r != VK_SUCCESS)
+    return stopped("reading which frames are done", r);
   m_renderer.releaseRetired(completed);
 
   const VkResult acquired = m_swapchain.acquireNextImage(dev, kAcquireTimeout);
   if(acquired == VK_ERROR_OUT_OF_DATE_KHR || acquired == VK_TIMEOUT || acquired == VK_NOT_READY)
-    return false;  // rebuilt next turn, or no image yet: run the commands and try again
+    return FrameOutcome::NotNow;  // rebuilt next turn, or no image yet: run the commands and try again
+  if(isLost(acquired))
+    return stopped("taking a swapchain image", acquired);
   if(acquired != VK_SUCCESS && acquired != VK_SUBOPTIMAL_KHR) {
-    if(!m_reportedAcquireError)
+    if(!std::exchange(m_reportedSwapchainError, true))
       LOGE("Viewport: no swapchain image (%s)\n", string_VkResult(acquired));
-    m_reportedAcquireError = true;
     m_commands.waitFor(kIdleWait);
-    return false;
+    return FrameOutcome::NotNow;
   }
 
-  NVVK_CHECK(vkResetCommandPool(dev, frame.pool, 0));
+  if(const VkResult r = vkResetCommandPool(dev, frame.pool, 0); r != VK_SUCCESS)
+    return stopped("resetting a frame's commands", r);
   const VkCommandBufferBeginInfo beginInfo{.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
                                            .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
-  NVVK_CHECK(vkBeginCommandBuffer(frame.cmd, &beginInfo));
+  if(const VkResult r = vkBeginCommandBuffer(frame.cmd, &beginInfo); r != VK_SUCCESS)
+    return stopped("starting a frame's commands", r);
 
-  m_renderer.record(frame.cmd, m_swapchain, m_extent, timeSeconds);
-  NVVK_CHECK(vkEndCommandBuffer(frame.cmd));
+  if(const VkImage picture = m_renderer.record(frame.cmd, m_extent))
+    recordPresent(frame.cmd, picture);
+  else
+    recordTestPattern(frame.cmd, timeSeconds);
+  if(const VkResult r = vkEndCommandBuffer(frame.cmd); r != VK_SUCCESS)
+    return stopped("recording a frame", r);
 
   frame.signal += m_frames.size();
   // the swapchain image, and the first time a scene is drawn, its build on the loader's queue
@@ -482,11 +534,58 @@ bool Viewport::drawFrame(double timeSeconds) {
       .signalSemaphoreInfoCount = uint32_t(std::size(signals)),
       .pSignalSemaphoreInfos    = signals,
   };
-  NVVK_CHECK(vkQueueSubmit2(m_device->queue().queue, 1, &submit, VK_NULL_HANDLE));
+  if(const VkResult r = vkQueueSubmit2(m_device->queue().queue, 1, &submit, VK_NULL_HANDLE); r != VK_SUCCESS)
+    return stopped("submitting a frame", r);
 
   m_swapchain.presentFrame(m_device->queue().queue);
   m_ring = (m_ring + 1) % uint32_t(m_frames.size());
-  return true;
+  return FrameOutcome::Presented;
+}
+
+void Viewport::recordPresent(VkCommandBuffer cmd, VkImage picture) {
+  m_swapchain.cmdTransitionImageForOverwrite(cmd, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+  const VkImageBlit region{
+      .srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+      .srcOffsets     = {{0, 0, 0}, {int32_t(m_extent.width), int32_t(m_extent.height), 1}},
+      .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+      .dstOffsets     = {{0, 0, 0}, {int32_t(m_extent.width), int32_t(m_extent.height), 1}},
+  };
+  // the same size: a copy that converts the picture's format to the swapchain's
+  vkCmdBlitImage(cmd, picture, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, m_swapchain.getImage(),
+                 VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region, VK_FILTER_NEAREST);
+  m_swapchain.cmdTransitionImageForPresent(cmd);
+}
+
+void Viewport::recordTestPattern(VkCommandBuffer cmd, double timeSeconds) {
+  m_swapchain.cmdTransitionImageForOverwrite(cmd, VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL);
+  const VkRenderingAttachmentInfo color{
+      .sType       = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+      .imageView   = m_swapchain.getImageView(),
+      .imageLayout = VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL,
+      .loadOp      = VK_ATTACHMENT_LOAD_OP_CLEAR,
+      .storeOp     = VK_ATTACHMENT_STORE_OP_STORE,
+      .clearValue  = {.color = {{kTestPatternBackground[0], kTestPatternBackground[1], kTestPatternBackground[2],
+                                 kTestPatternBackground[3]}}},
+  };
+  const VkRenderingInfo renderingInfo{
+      .sType                = VK_STRUCTURE_TYPE_RENDERING_INFO,
+      .renderArea           = {{0, 0}, m_extent},
+      .layerCount           = 1,
+      .colorAttachmentCount = 1,
+      .pColorAttachments    = &color,
+  };
+  vkCmdBeginRendering(cmd, &renderingInfo);
+  for(const PatternRect& rect : testPattern(m_extent.width, m_extent.height, timeSeconds)) {
+    const VkClearAttachment attachment{
+        .aspectMask      = VK_IMAGE_ASPECT_COLOR_BIT,
+        .colorAttachment = 0,
+        .clearValue      = {.color = {{rect.color[0], rect.color[1], rect.color[2], rect.color[3]}}},
+    };
+    const VkClearRect clearRect{.rect = {{rect.x, rect.y}, {rect.width, rect.height}}, .baseArrayLayer = 0, .layerCount = 1};
+    vkCmdClearAttachments(cmd, 1, &attachment, 1, &clearRect);
+  }
+  vkCmdEndRendering(cmd);
+  m_swapchain.cmdTransitionImageForPresent(cmd);
 }
 
 }  // namespace fv::render

@@ -22,6 +22,6 @@ struct ImportResult {
 /// its joints stand, into the world; a node KHR_node_visibility hides is left out with all below it.
 /// Other primitive modes are skipped. Files whose geometry needs a decoder (Draco, meshopt) are
 /// refused with a reason.
-ImportResult importGltf(const std::filesystem::path& path);
+[[nodiscard]] ImportResult importGltf(const std::filesystem::path& path);
 
 }  // namespace fv::io

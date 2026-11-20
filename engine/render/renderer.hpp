@@ -16,10 +16,6 @@
 #include <utility>
 #include <vector>
 
-namespace nvvk {
-class Swapchain;
-}
-
 namespace fv::render {
 
 class Device;
@@ -27,11 +23,11 @@ namespace shaderio {
 struct FirstHitFrame;  // shaders/first_hit_io.h, kept out of here with its macros
 }
 
-/// What a frame draws, on the render thread only: the scene's first hits shaded flat in its
-/// surroundings (the first-hit pass), the surroundings alone while there is no scene, or the test
-/// pattern when the pass can't run. Owns the GPU memory allocator (shared with the
-/// SceneBuilder, which makes the scenes it is given), the scene drawn, the pass's pipeline and its
-/// output image, and the camera.
+/// What a frame draws, on the render thread only, into a picture of its own that the caller presents
+/// or copies: the scene's first hits shaded flat in its surroundings (the first-hit pass), or the
+/// surroundings alone while there is no scene. Owns the scene drawn, the pass's pipeline and its
+/// picture, and the camera; its GPU memory comes from the device's allocator, which the
+/// SceneBuilder makes the scenes it is given with.
 class Renderer {
 public:
   Renderer()                           = default;
@@ -40,10 +36,8 @@ public:
   ~Renderer() { deinit(); }
 
   /// @return what went wrong, for the user; empty on success
-  std::string init(Device& device);
-  void        deinit();
-
-  nvvk::ResourceAllocator& allocator() { return m_alloc; }
+  [[nodiscard]] std::string init(Device& device);
+  void                      deinit();
 
   /// Draws `scene` from the next frame on, in place of the last one, and frames `bounds`, unless a
   /// view was set since the last scene (setView). The next submission waits for `ready` first
@@ -73,12 +67,14 @@ public:
   void                   setLighting(const scene::Lighting& lighting) { m_lighting = lighting; }
   const scene::Lighting& lighting() const { return m_lighting; }
 
-  /// Records the frame into the swapchain's acquired image and leaves it ready to present.
-  void record(VkCommandBuffer cmd, nvvk::Swapchain& swapchain, VkExtent2D extent, double timeSeconds);
+  /// Records the frame, `extent`'s size, into the renderer's picture.
+  /// @return the picture, in VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL with its writes visible to
+  /// transfers, for the caller to present or copy; null when there is nothing to show (the pass
+  /// didn't start, or its image couldn't be made)
+  [[nodiscard]] VkImage record(VkCommandBuffer cmd, VkExtent2D extent);
 
 private:
-  void recordTestPattern(VkCommandBuffer cmd, nvvk::Swapchain& swapchain, VkExtent2D extent, double timeSeconds);
-  void recordFirstHit(VkCommandBuffer cmd, nvvk::Swapchain& swapchain, VkExtent2D extent);
+  void recordFirstHit(VkCommandBuffer cmd, VkExtent2D extent);
   bool ensureOutput(VkExtent2D extent);
   /// What the first-hit pass reads this frame
   shaderio::FirstHitFrame firstHitFrame(VkExtent2D extent) const;
@@ -90,7 +86,7 @@ private:
   };
 
   Device*                              m_device = nullptr;
-  nvvk::ResourceAllocator              m_alloc;
+  nvvk::ResourceAllocator*             m_alloc  = nullptr;  // the device's
   std::shared_ptr<GpuScene>            m_scene;
   std::optional<VkSemaphoreSubmitInfo> m_sceneWait;
   std::vector<Retired>                 m_retired;

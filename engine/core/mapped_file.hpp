@@ -12,7 +12,7 @@ namespace fv::core {
 class MappedFile {
 public:
   /// Maps the whole file; on failure the result is empty and error() says why, naming the file
-  static MappedFile open(const std::filesystem::path& path);
+  [[nodiscard]] static MappedFile open(const std::filesystem::path& path);
 
   MappedFile() = default;
   MappedFile(MappedFile&& other) noexcept;

@@ -27,8 +27,12 @@ class Device;
 /// scene in.
 ///
 /// The UI talks to it only through the calls below, each of which posts a command the render thread
-/// runs before its next frame, and reads back stats() and sceneInfo(). The render thread owns the
-/// swapchain, the frame ring and the renderer.
+/// runs before its next frame, and reads back stats(), sceneInfo(), takeErrors() and failure(). The
+/// render thread owns the swapchain, the frame ring and the renderer, and presents the renderer's
+/// picture, or a test pattern when it has none.
+///
+/// It runs once: stop() closes its loader and its command queue for good, so a stopped viewport
+/// can't be started again; make another.
 class Viewport {
 public:
   struct Stats {
@@ -39,9 +43,10 @@ public:
     double   sinceFrameMs = 0;  ///< how long ago the last frame was presented: grows while the render thread is busy
   };
 
-  /// The scene drawn, or the one on its way
+  /// The scene drawn, and the file on its way
   struct SceneInfo {
-    std::string name;
+    std::string name;               ///< the scene drawn's file; empty before one
+    std::string loadingName;        ///< the last file asked for, while `loading`
     bool        loading   = false;  ///< until every load asked for has finished
     uint64_t    triangles = 0;
     uint32_t    parts     = 0;
@@ -56,11 +61,13 @@ public:
   Viewport& operator=(const Viewport&) = delete;
   ~Viewport() { stop(); }
 
-  /// Starts drawing into `hwnd`, a native window the caller keeps alive until stop() returns.
+  /// Starts drawing into `hwnd`, a native window the caller keeps alive until stop() returns. Once:
+  /// a viewport that has been stopped can't be started again.
   /// @return what went wrong, for the user; empty on success
-  std::string start(Device& device, void* hwnd);
+  [[nodiscard]] std::string start(Device& device, void* hwnd);
   /// Waits for an import under way and for the render thread's frame, then frees what they drew with.
   void stop();
+  /// Started and not stopped; still true after a failure() stopped the drawing
   bool running() const { return m_thread.joinable(); }
 
   /// The window changed size: the swapchain is made again at the next frame.
@@ -89,6 +96,9 @@ public:
   SceneInfo sceneInfo() const;
   /// Why each open (a load or a scene file) failed since the last call, in order; each is given once
   std::vector<std::string> takeErrors();
+  /// Why the render thread stopped drawing for good (the GPU lost, a frame that couldn't be made or
+  /// submitted), for the user; empty while it draws. The window and the UI carry on without it.
+  std::string failure() const;
 
 private:
   struct Frame {
@@ -96,17 +106,27 @@ private:
     VkCommandBuffer cmd    = VK_NULL_HANDLE;
     uint64_t        signal = 0;  ///< the frame timeline's value this slot signals when its GPU work ends
   };
+  /// What came of a turn at drawing a frame
+  enum class FrameOutcome {
+    Presented,
+    NotNow,  ///< no image to draw into yet, or the swapchain is out of date: try again next turn
+    Failed,  ///< failure() says why; the render thread stops
+  };
 
-  void       post(std::function<void()> command);
-  void       run(std::stop_token stop);
-  VkExtent2D surfaceExtent() const;
-  bool       drawFrame(double timeSeconds);
+  void         post(std::function<void()> command);
+  void         run(std::stop_token stop);
+  VkExtent2D   surfaceExtent() const;
+  FrameOutcome drawFrame(double timeSeconds);
+  /// Copies the renderer's `picture` into the acquired swapchain image and leaves it ready to present
+  void recordPresent(VkCommandBuffer cmd, VkImage picture);
+  /// Draws the test pattern into the acquired swapchain image, for a frame the renderer has nothing for
+  void recordTestPattern(VkCommandBuffer cmd, double timeSeconds);
+  /// Stops the drawing for good: logs `why`, keeps it for failure(), and drops what is posted from now on
+  void fail(std::string why);
   /// The frame timeline's value the last frame submitted signals
-  uint64_t lastSubmittedFrame() const;
-  /// vkDeviceWaitIdle, holding the queue lock the loader's builds submit under
-  void        waitForDevice();
-  std::string createFrames();
-  void        destroyFrames();
+  uint64_t                  lastSubmittedFrame() const;
+  [[nodiscard]] std::string createFrames();
+  void                      destroyFrames();
 
   Device*                                   m_device        = nullptr;
   VkSurfaceKHR                              m_surface       = VK_NULL_HANDLE;
@@ -116,19 +136,21 @@ private:
   SceneBuilder                              m_builder;  // the loader's, or the render thread's without an upload queue
   VkExtent2D                                m_extent{};
   std::vector<Frame>                        m_frames;
-  VkSemaphore                               m_timeline             = VK_NULL_HANDLE;  // a frame's GPU work done
-  uint32_t                                  m_ring                 = 0;
-  bool                                      m_vsync                = true;
-  bool                                      m_reportedAcquireError = false;
+  VkSemaphore                               m_timeline               = VK_NULL_HANDLE;  // a frame's GPU work done
+  uint32_t                                  m_ring                   = 0;
+  bool                                      m_vsync                  = true;
+  bool                                      m_started                = false;  // start() was called: it runs once
+  bool                                      m_reportedSwapchainError = false;  // logged once until a frame is presented
   std::stop_token                           m_stop;
   core::CommandQueue<std::function<void()>> m_commands;
   std::jthread                              m_thread;
   core::Worker                              m_loader;
 
-  mutable std::mutex       m_sceneMutex;  // guards the three below
+  mutable std::mutex       m_sceneMutex;  // guards the four below
   SceneInfo                m_sceneInfo;
   std::vector<std::string> m_errors;             // failed opens not yet taken (takeErrors)
   uint32_t                 m_loadsUnderWay = 0;  // asked for and not yet finished
+  std::string              m_failure;            // why the drawing stopped (failure)
 
   std::atomic<uint64_t> m_statFrames{0};
   std::atomic<double>   m_statFrameMs{0};

@@ -49,6 +49,6 @@ struct SceneFile {
 /// position, target and lens's focal length), the look (`raster`: the exposure) and the lighting
 /// (`lighting`: the environment and the sun; `raster.ground`). Its props aren't loaded: open a glTF
 /// of the scene beside it.
-SceneFile readSceneFile(const std::filesystem::path& path);
+[[nodiscard]] SceneFile readSceneFile(const std::filesystem::path& path);
 
 }  // namespace fv::io
