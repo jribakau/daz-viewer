@@ -40,7 +40,7 @@ public:
   /// A submission on another queue that reads the result must wait for ready() first: device writes
   /// reach another queue only through a semaphore.
   /// @return what went wrong, for the user; empty on success, and `into` is left empty on a failure
-  [[nodiscard]] std::string build(const scene::Scene& scene, GpuScene& into);
+  [[nodiscard]] std::string build(const scene::RenderScene& scene, GpuScene& into);
   /// What the first submission reading the last build waits for; already signalled once build()
   /// returns, so the wait costs nothing
   VkSemaphoreSubmitInfo ready() const;

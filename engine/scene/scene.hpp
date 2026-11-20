@@ -20,7 +20,7 @@ struct Material {
 };
 
 /// Vertices in their own space that parts index: a glTF mesh's vertex arrays, which its primitives
-/// share (a skinned mesh's already posed, in the world's space).
+/// share (a skinned mesh's posed into the world's space, once flattened: model.hpp).
 struct Vertices {
   std::vector<glm::vec3> positions;
   std::vector<glm::vec3> normals;  ///< one a position, or none: then each face is shaded flat (glTF's rule)
@@ -29,7 +29,7 @@ struct Vertices {
 /// Triangles of one material: one glTF primitive. Its indices are into a vertex set other parts may
 /// share (0, 1, 2, ... where the file gives none).
 struct Part {
-  uint32_t              vertices = 0;  ///< the scene's vertex set it indexes
+  uint32_t              vertices = 0;  ///< the vertex set it indexes, of those beside it
   std::vector<uint32_t> indices;
   uint32_t              material = 0;
 
@@ -42,9 +42,9 @@ struct Placement {
   glm::mat4 toWorld = glm::mat4(1.0f);
 };
 
-/// What a file brought in, ready for the renderer: materials, vertex sets, the parts that index them
-/// and where the parts are placed.
-struct Scene {
+/// What the renderer draws: the scene's props posed and placed in the world (scene::flatten), as
+/// materials, vertex sets, the parts that index them and where the parts are placed.
+struct RenderScene {
   std::string            name;
   std::vector<Material>  materials;
   std::vector<Vertices>  vertices;

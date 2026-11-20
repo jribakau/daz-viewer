@@ -74,7 +74,7 @@ public:
   /// Builds `scene` on the GPU, beside the frames, and draws it in place of the scene drawn, its ground
   /// under `bounds`. `done` gets what came of it once it is drawn or has failed: on the render thread
   /// or the build's. A viewport that isn't running, or has failed, never calls it.
-  void setScene(std::shared_ptr<const scene::Scene> scene, const scene::Bounds& bounds, std::function<void(Built)> done);
+  void setScene(std::shared_ptr<const scene::RenderScene> scene, const scene::Bounds& bounds, std::function<void(Built)> done);
   /// Draws with `stage` (the view, the look, the light) from the next frame on
   void setStage(const scene::Stage& stage);
   /// Composes the view for `framing`, drawn as a guide

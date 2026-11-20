@@ -67,8 +67,9 @@ struct Ground {
   float     fade      = kDefaultFade;  ///< the disk's radius in scene radii (half the bounds' diagonal); 0: no fade
 };
 
-/// The light a scene stands in.
-struct Lighting {
+/// What a scene stands in: the environment round it, the sun, and the ground under it. A scene
+/// file's `lighting` block gives the first two, its `raster.ground` the third.
+struct Surroundings {
   Environment environment;
   Sun         sun;
   Ground      ground;

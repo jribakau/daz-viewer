@@ -9,9 +9,9 @@
 using fv::io::readSceneFile;
 using fv::scene::Environment;
 using fv::scene::Ground;
-using fv::scene::Lighting;
 using fv::scene::Look;
 using fv::scene::Sun;
+using fv::scene::Surroundings;
 
 namespace {
 
@@ -67,13 +67,13 @@ TEST(SceneFile, ReadsTheFreeViewTheLookAndTheLightingAndNotesWhatIsntDrawnYet) {
   EXPECT_EQ(applied(file.look).toneMap, Look::ToneMap::Aces);
 
   // from lighting unlike the file's, so each value is seen to be set
-  Lighting before;
+  Surroundings before;
   before.environment.source     = Environment::Source::None;
   before.environment.background = Environment::Background::Color;
   before.environment.blur       = 0.0f;
   before.sun                    = {.on = false, .azimuthDeg = 0.0f, .elevationDeg = 10.0f, .softness = 1.0f};
   before.ground.mode            = Ground::Mode::Off;
-  const Lighting light          = applied(file.lighting, before);
+  const Surroundings light      = applied(file.surroundings, before);
   EXPECT_EQ(light.environment.source, Environment::Source::Studio);
   EXPECT_EQ(light.environment.background, Environment::Background::Blurred);
   EXPECT_FLOAT_EQ(light.environment.blur, 0.35f);
@@ -91,7 +91,7 @@ TEST(SceneFile, ReadsTheFreeViewTheLookAndTheLightingAndNotesWhatIsntDrawnYet) {
 }
 
 TEST(SceneFile, LightingTheFileDoesntGiveStaysAsItWas) {
-  Lighting light;
+  Surroundings light;
   light.environment.source = Environment::Source::Plain;
   light.sun.azimuthDeg     = 200.0f;
 
@@ -99,7 +99,7 @@ TEST(SceneFile, LightingTheFileDoesntGiveStaysAsItWas) {
   const auto groundOnly = readSceneFile(writeFile("ground_only.fvscene", R"({"version": 3, "raster": {"ground": "off"}})"));
   ASSERT_TRUE(groundOnly.ok()) << groundOnly.error;
   EXPECT_TRUE(groundOnly.look.empty());  // nor does it change the exposure
-  groundOnly.lighting.applyTo(light);
+  groundOnly.surroundings.applyTo(light);
   EXPECT_EQ(light.ground.mode, Ground::Mode::Off);
   EXPECT_EQ(light.environment.source, Environment::Source::Plain);
   EXPECT_EQ(light.sun.azimuthDeg, 200.0f);
@@ -107,7 +107,7 @@ TEST(SceneFile, LightingTheFileDoesntGiveStaysAsItWas) {
   // and lighting alone doesn't bring the floor back
   const auto sunOnly = readSceneFile(writeFile("sun_only.fvscene", R"({"version": 3, "lighting": {"sunElevation": 20}})"));
   ASSERT_TRUE(sunOnly.ok()) << sunOnly.error;
-  sunOnly.lighting.applyTo(light);
+  sunOnly.surroundings.applyTo(light);
   EXPECT_EQ(light.sun.elevationDeg, 20.0f);
   EXPECT_EQ(light.sun.azimuthDeg, 200.0f);
   EXPECT_EQ(light.environment.source, Environment::Source::Plain);
@@ -120,7 +120,7 @@ TEST(SceneFile, OtherSourcesAndGroundsAreReadOrStoodInForWithANote) {
                "sunEnabled": false, "mix": {"lamps": {"on": true, "stops": 1, "tint": "#ffffff"}}},
   "raster": {"ground": "off"}})"));
   ASSERT_TRUE(plain.ok()) << plain.error;
-  const Lighting plainLight = applied(plain.lighting);
+  const Surroundings plainLight = applied(plain.surroundings);
   EXPECT_EQ(plainLight.environment.source, Environment::Source::Plain);
   EXPECT_EQ(plainLight.environment.plainColor, glm::vec3(1.0f));
   EXPECT_EQ(plainLight.environment.background, Environment::Background::Color);
@@ -134,7 +134,7 @@ TEST(SceneFile, OtherSourcesAndGroundsAreReadOrStoodInForWithANote) {
                "hazeEnabled": true, "rainEnabled": true},
   "raster": {"ground": "catcher", "groundWater": 0.5}})"));
   ASSERT_TRUE(sky.ok()) << sky.error;
-  const Lighting skyLight = applied(sky.lighting);
+  const Surroundings skyLight = applied(sky.surroundings);
   EXPECT_EQ(skyLight.environment.source, Environment::Source::Studio);
   EXPECT_EQ(skyLight.ground.mode, Ground::Mode::Catcher);
   for(const char* words : {"sky environment", "catcher", "\"stars\"", "haze", "rain", "water"})
@@ -146,7 +146,7 @@ TEST(SceneFile, OtherSourcesAndGroundsAreReadOrStoodInForWithANote) {
 
   const auto lava = readSceneFile(writeFile("lava.fvscene", R"({"version": 3, "raster": {"ground": "lava"}})"));
   ASSERT_TRUE(lava.ok()) << lava.error;
-  EXPECT_TRUE(lava.lighting.empty());
+  EXPECT_TRUE(lava.surroundings.empty());
   EXPECT_TRUE(hasNote(lava, "\"lava\"")) << notesOf(lava);
 }
 
@@ -200,7 +200,7 @@ TEST(SceneFile, AFileWithoutAViewALookOrLightingChangesNothing) {
   ASSERT_TRUE(file.ok()) << file.error;
   EXPECT_FALSE(file.view);
   EXPECT_TRUE(file.look.empty());
-  EXPECT_TRUE(file.lighting.empty());
+  EXPECT_TRUE(file.surroundings.empty());
   EXPECT_TRUE(file.notes.empty()) << notesOf(file);
 }
 
@@ -210,7 +210,7 @@ TEST(SceneFile, SectionsWithNothingToNameAreNotedPlainlyOrNotAtAll) {
   "view": {"free": {"position": [0, 1, 4], "target": [0, 1, 0], "up": [0, 0, 0]}}
 })"));
   ASSERT_TRUE(file.ok()) << file.error;
-  EXPECT_TRUE(file.lighting.empty());  // an empty block gives nothing to change
+  EXPECT_TRUE(file.surroundings.empty());  // an empty block gives nothing to change
   EXPECT_FALSE(hasNote(file, "()"));
   EXPECT_FALSE(hasNote(file, "backdrop"));  // no kind: nothing to draw
   EXPECT_TRUE(hasNote(file, "upright"));    // an up of no length isn't +Y

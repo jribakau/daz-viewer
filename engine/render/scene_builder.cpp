@@ -94,7 +94,7 @@ bool SceneBuilder::besideFrames() const {
   return m_device && m_device->uploadQueue();
 }
 
-std::string SceneBuilder::build(const scene::Scene& scene, GpuScene& into) {
+std::string SceneBuilder::build(const scene::RenderScene& scene, GpuScene& into) {
   const auto started = std::chrono::steady_clock::now();
   auto       fail    = [&](std::string_view what, VkResult result) {
     (void)waitFor(m_submitted);  // nothing may still read what goes now (a lost GPU reads nothing)

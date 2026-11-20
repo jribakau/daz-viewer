@@ -17,8 +17,8 @@ namespace {
 using Json = nlohmann::json;
 using scene::Environment;
 using scene::Ground;
-using scene::Lighting;
 using scene::Sun;
+using scene::Surroundings;
 
 // The newest scene file version this reader knows (sceneFile.ts's SCENE_VERSION); a newer one is
 // read as far as it goes, with a note
@@ -89,19 +89,25 @@ std::optional<uint32_t> hexColorOf(const Json* value) {
 
 // Changes the `part` of the lighting's `field` to `value`
 template <class Part, class T>
-void change(Changes<Lighting>& changes, Part Lighting::* part, T Part::* field, T value) {
-  changes.add([part, field, value](Lighting& lighting) { (lighting.*part).*field = value; });
+void change(Changes<Surroundings>& changes, Part Surroundings::* part, T Part::* field, T value) {
+  changes.add([part, field, value](Surroundings& surroundings) { (surroundings.*part).*field = value; });
 }
 
 // A number the file gives in [min, max] changes the field; anything else leaves it
 template <class Part>
-void readNumber(Changes<Lighting>& changes, const Json& object, std::string_view key, Part Lighting::* part, float Part::* field, float min, float max) {
+void readNumber(Changes<Surroundings>& changes,
+                const Json&            object,
+                std::string_view       key,
+                Part Surroundings::* part,
+                float Part::* field,
+                float         min,
+                float         max) {
   if(const auto number = numberOf(member(object, key)); number && *number >= min && *number <= max)
     change(changes, part, field, *number);
 }
 
 template <class Part>
-void readColor(Changes<Lighting>& changes, const Json& object, std::string_view key, Part Lighting::* part, glm::vec3 Part::* field) {
+void readColor(Changes<Surroundings>& changes, const Json& object, std::string_view key, Part Surroundings::* part, glm::vec3 Part::* field) {
   if(const auto rgb = hexColorOf(member(object, key)))
     change(changes, part, field, scene::linearFromSrgb(*rgb));
 }
@@ -158,35 +164,35 @@ void readEnvironment(const Json& lighting, SceneFile& out) {
     const Source source = from == "plain" ? Source::Plain : from == "none" ? Source::None : Source::Studio;
     if(source == Source::Studio && from != "studio")
       out.notes.push_back(std::format("the {} environment isn't drawn yet: the studio stands in", from));
-    change(out.lighting, &Lighting::environment, &Environment::source, source);
+    change(out.surroundings, &Surroundings::environment, &Environment::source, source);
   }
-  readNumber(out.lighting, lighting, "envIntensity", &Lighting::environment, &Environment::intensity, 0.0f, kAnyNumber);
-  readNumber(out.lighting, lighting, "envRotation", &Lighting::environment, &Environment::rotationDeg, -kAnyNumber, kAnyNumber);
-  readColor(out.lighting, lighting, "plainColor", &Lighting::environment, &Environment::plainColor);
+  readNumber(out.surroundings, lighting, "envIntensity", &Surroundings::environment, &Environment::intensity, 0.0f, kAnyNumber);
+  readNumber(out.surroundings, lighting, "envRotation", &Surroundings::environment, &Environment::rotationDeg, -kAnyNumber, kAnyNumber);
+  readColor(out.surroundings, lighting, "plainColor", &Surroundings::environment, &Environment::plainColor);
 
   using Background = Environment::Background;
   if(const std::string background = stringOf(member(lighting, "background")); !background.empty()) {
     if(background == "environment")
-      change(out.lighting, &Lighting::environment, &Environment::background, Background::Environment);
+      change(out.surroundings, &Surroundings::environment, &Environment::background, Background::Environment);
     else if(background == "blurred")
-      change(out.lighting, &Lighting::environment, &Environment::background, Background::Blurred);
+      change(out.surroundings, &Surroundings::environment, &Environment::background, Background::Blurred);
     else if(background == "color")
-      change(out.lighting, &Lighting::environment, &Environment::background, Background::Color);
+      change(out.surroundings, &Surroundings::environment, &Environment::background, Background::Color);
     else
       out.notes.push_back(std::format("its background \"{}\" isn't one this app knows: the background is left as it was", background));
   }
-  readNumber(out.lighting, lighting, "backgroundBlur", &Lighting::environment, &Environment::blur, 0.0f, 1.0f);
-  readColor(out.lighting, lighting, "backgroundColor", &Lighting::environment, &Environment::backgroundColor);
+  readNumber(out.surroundings, lighting, "backgroundBlur", &Surroundings::environment, &Environment::blur, 0.0f, 1.0f);
+  readColor(out.surroundings, lighting, "backgroundColor", &Surroundings::environment, &Environment::backgroundColor);
 }
 
 void readSun(const Json& lighting, SceneFile& out) {
   if(const Json* on = member(lighting, "sunEnabled"); on && on->is_boolean())
-    change(out.lighting, &Lighting::sun, &Sun::on, on->get<bool>());
-  readNumber(out.lighting, lighting, "sunIntensity", &Lighting::sun, &Sun::intensity, 0.0f, kAnyNumber);
-  readNumber(out.lighting, lighting, "sunAzimuth", &Lighting::sun, &Sun::azimuthDeg, -kAnyNumber, kAnyNumber);
-  readNumber(out.lighting, lighting, "sunElevation", &Lighting::sun, &Sun::elevationDeg, -kRightAngle, kRightAngle);
-  readColor(out.lighting, lighting, "sunColor", &Lighting::sun, &Sun::color);
-  readNumber(out.lighting, lighting, "sunShadowSoftness", &Lighting::sun, &Sun::softness, 0.0f, kAnyNumber);
+    change(out.surroundings, &Surroundings::sun, &Sun::on, on->get<bool>());
+  readNumber(out.surroundings, lighting, "sunIntensity", &Surroundings::sun, &Sun::intensity, 0.0f, kAnyNumber);
+  readNumber(out.surroundings, lighting, "sunAzimuth", &Surroundings::sun, &Sun::azimuthDeg, -kAnyNumber, kAnyNumber);
+  readNumber(out.surroundings, lighting, "sunElevation", &Surroundings::sun, &Sun::elevationDeg, -kRightAngle, kRightAngle);
+  readColor(out.surroundings, lighting, "sunColor", &Surroundings::sun, &Sun::color);
+  readNumber(out.surroundings, lighting, "sunShadowSoftness", &Surroundings::sun, &Sun::softness, 0.0f, kAnyNumber);
 }
 
 // The light mix scales the sky, the sun, the glow and the lamps by stops and tints: it does nothing
@@ -223,7 +229,7 @@ void noteLightNotDrawn(const Json& lighting, const Json* raster, SceneFile& out)
     out.notes.push_back("the water on its ground isn't drawn yet");
 }
 
-void readLighting(const Json& file, SceneFile& out) {
+void readSurroundings(const Json& file, SceneFile& out) {
   const Json* raster = member(file, "raster");
   if(const Json* lighting = member(file, "lighting"); lighting && lighting->is_object()) {
     readEnvironment(*lighting, out);
@@ -236,11 +242,11 @@ void readLighting(const Json& file, SceneFile& out) {
   if(mode.empty())
     return;
   if(mode == "floor")
-    change(out.lighting, &Lighting::ground, &Ground::mode, Mode::Floor);
+    change(out.surroundings, &Surroundings::ground, &Ground::mode, Mode::Floor);
   else if(mode == "off")
-    change(out.lighting, &Lighting::ground, &Ground::mode, Mode::Off);
+    change(out.surroundings, &Surroundings::ground, &Ground::mode, Mode::Off);
   else if(mode == "water" || mode == "catcher") {
-    change(out.lighting, &Lighting::ground, &Ground::mode, mode == "water" ? Mode::Water : Mode::Catcher);
+    change(out.surroundings, &Surroundings::ground, &Ground::mode, mode == "water" ? Mode::Water : Mode::Catcher);
     out.notes.push_back(std::format("the ground's {} isn't drawn yet: a floor stands in", mode));
   } else
     out.notes.push_back(std::format("its ground \"{}\" isn't one this app knows: the ground is left as it was", mode));
@@ -286,7 +292,7 @@ SceneFile readSceneFile(const std::filesystem::path& path) {
 
   readView(json, out);
   readLook(json, out);
-  readLighting(json, out);
+  readSurroundings(json, out);
   noteTheRest(json, out);
   return out;
 }

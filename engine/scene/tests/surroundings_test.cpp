@@ -1,4 +1,4 @@
-#include "engine/scene/lighting.hpp"
+#include "engine/scene/surroundings.hpp"
 
 #include "engine/scene/math.hpp"
 
@@ -16,13 +16,13 @@ void expectNear(const glm::vec3& actual, const glm::vec3& expected, float tolera
 }
 }  // namespace
 
-TEST(Lighting, SrgbColoursDecodeAsTheAppsLinearColorDoes) {
+TEST(Surroundings, SrgbColoursDecodeAsTheAppsLinearColorDoes) {
   expectNear(linearFromSrgb(0x00ff80), {0.0f, 1.0f, 0.21586050f}, 1e-6f);
   expectNear(Ground{}.color, glm::vec3(0.20155625f), 1e-6f);  // #7c7c7c
   EXPECT_NEAR(Sun{}.color.y, 0.90466117f, 1e-6f);             // #fff4e6's green
 }
 
-TEST(Lighting, TheSunPointsByItsAzimuthFromZTowardXAndItsElevation) {
+TEST(Surroundings, TheSunPointsByItsAzimuthFromZTowardXAndItsElevation) {
   expectNear(Sun{.azimuthDeg = 0.0f, .elevationDeg = 0.0f}.direction(), {0, 0, 1}, 1e-6f);
   expectNear(Sun{.azimuthDeg = 90.0f, .elevationDeg = 0.0f}.direction(), {1, 0, 0}, 1e-6f);
   expectNear(Sun{.azimuthDeg = 35.0f, .elevationDeg = 90.0f}.direction(), {0, 1, 0}, 1e-6f);

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "engine/scene/camera.hpp"
-#include "engine/scene/lighting.hpp"
+#include "engine/scene/surroundings.hpp"
 #include "engine/scene/look.hpp"
 
 #include <filesystem>
@@ -12,7 +12,7 @@
 
 namespace fv::io {
 
-/// What a scene file changes of a `T` (the look, the lighting): each value it gives, in the order
+/// What a scene file changes of a `T` (the look, the surroundings): each value it gives, in the order
 /// read, so what it doesn't give stays as it was (the app's setLighting and setRaster patch the same
 /// way).
 template <class T>
@@ -36,11 +36,11 @@ private:
 /// what it changes of the look and the lighting. What else the file asks for that isn't drawn yet is
 /// listed in `notes`.
 struct SceneFile {
-  std::optional<scene::CameraView> view;      ///< the free view; none when the file has none
-  Changes<scene::Look>             look;      ///< the tone map and the exposure
-  Changes<scene::Lighting>         lighting;  ///< the environment, the sun and the ground
-  std::vector<std::string>         notes;     ///< what isn't drawn yet, a line each, for the log
-  std::string                      error;     ///< empty on success
+  std::optional<scene::CameraView> view;          ///< the free view; none when the file has none
+  Changes<scene::Look>             look;          ///< the tone map and the exposure
+  Changes<scene::Surroundings>     surroundings;  ///< the environment, the sun and the ground
+  std::vector<std::string>         notes;         ///< what isn't drawn yet, a line each, for the log
+  std::string                      error;         ///< empty on success
 
   bool ok() const { return error.empty(); }
 };

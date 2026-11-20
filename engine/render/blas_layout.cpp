@@ -12,7 +12,7 @@ struct MatrixLess {
 };
 }  // namespace
 
-BlasLayout layOutBlases(const scene::Scene& scene) {
+BlasLayout layOutBlases(const scene::RenderScene& scene) {
   BlasLayout            layout;
   std::vector<uint32_t> placedCount(scene.parts.size(), 0);
   for(const scene::Placement& placement : scene.placements)

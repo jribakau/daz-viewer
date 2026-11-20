@@ -1,0 +1,80 @@
+#pragma once
+
+#include "engine/scene/scene.hpp"
+
+#include <glm/glm.hpp>
+#include <glm/gtc/type_precision.hpp>
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace fv::scene {
+
+/// A node of a model's hierarchy: where it stands in its parent. A node's parent comes before it in
+/// Model::nodes, so a pass from the first node to the last meets every parent before its children.
+struct Node {
+  std::string             name;
+  std::optional<uint32_t> parent;
+  glm::mat4               local = glm::mat4(1.0f);  ///< in its parent, or in the model without one
+};
+
+/// The joints that pose skinned vertices: nodes, each with the matrix that takes a vertex from the
+/// mesh's bind space into the joint's (glTF's inverse bind matrix).
+struct Skin {
+  std::vector<uint32_t>  joints;        ///< nodes
+  std::vector<glm::mat4> inverseBinds;  ///< one a joint
+};
+
+/// Up to four of a skin's joints for each vertex and how much each moves it: one of a vertex set's
+/// sets of influences (glTF's JOINTS_n and WEIGHTS_n).
+struct Influences {
+  std::vector<glm::u16vec4> joints;   ///< into the skin's joints
+  std::vector<glm::vec4>    weights;  ///< shares of the move: they needn't add up to one
+};
+
+/// A vertex set as the file has it: in its mesh's space, or, skinned, in the skin's bind space with
+/// what poses it.
+struct ModelVertices {
+  Vertices                vertices;
+  std::optional<uint32_t> skin;
+  std::vector<Influences> influences;  ///< none unless skinned
+};
+
+/// A part placed at a node. A part on skinned vertices is posed by its skin instead, wherever its node
+/// stands (glTF's rule).
+struct NodePlacement {
+  uint32_t part = 0;
+  uint32_t node = 0;
+};
+
+/// What a model file holds, as it holds it: its node hierarchy at rest, its skins unposed, its vertex
+/// sets and parts, and the nodes its parts are placed at. flatten() poses and places it for the
+/// renderer, as often as its pose changes, without the file.
+struct Model {
+  std::string                name;
+  std::vector<Material>      materials;
+  std::vector<Node>          nodes;
+  std::vector<Skin>          skins;
+  std::vector<ModelVertices> vertices;
+  std::vector<Part>          parts;
+  std::vector<NodePlacement> placements;
+
+  /// What makes it unfit to pose or draw (a parent after its child, a joint that isn't a node, a
+  /// vertex weighted to a joint its skin hasn't, ...), or empty when it is fine
+  [[nodiscard]] std::string firstProblem() const;
+};
+
+/// How a model's nodes stand: each node's transform in its parent, one a node; none for the model's
+/// own (Node::local)
+using NodePose = std::vector<glm::mat4>;
+
+/// Poses `model` (its nodes as `pose` has them) and places it in the world by `toWorld`, appending it
+/// to `into`: its materials, its vertex sets (posed, if skinned: each vertex by its joints, blended by
+/// its weights, its normal by their inverse transpose), its parts and its placements, numbered on
+/// from what `into` holds. A vertex without weight stays as it is. `model` must be fit
+/// (firstProblem).
+void flatten(const Model& model, const NodePose& pose, const glm::mat4& toWorld, RenderScene& into);
+
+}  // namespace fv::scene

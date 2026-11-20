@@ -41,7 +41,9 @@ public:
   virtual void setFraming(const scene::Framing& framing) = 0;
   /// Builds `scene` on the GPU and draws it in place of the scene drawn, its ground under `bounds`.
   /// `done` gets what came of it once it is drawn or has failed, on any thread.
-  virtual void setScene(std::shared_ptr<const scene::Scene> scene, const scene::Bounds& bounds, std::function<void(Built)> done) = 0;
+  virtual void setScene(std::shared_ptr<const scene::RenderScene> scene,
+                        const scene::Bounds&                      bounds,
+                        std::function<void(Built)>                done) = 0;
 };
 
 /// The document being worked on and what it is drawn with, on the UI thread: the window opens files
@@ -57,14 +59,15 @@ public:
 
   /// The scene drawn, and the file on its way
   struct SceneInfo {
-    std::string name;               ///< the scene drawn's file; empty before one
+    std::string name;               ///< what the scene drawn holds: its prop's name, or the first's and how many more
     std::string loadingName;        ///< the last file asked for, while `loading`
-    bool        loading   = false;  ///< until every load asked for has finished
+    bool        loading   = false;  ///< until every file asked for is in the document and the scene is drawn
     uint64_t    triangles = 0;
     uint32_t    parts     = 0;
     uint32_t    blases    = 0;
     uint32_t    instances = 0;
-    double      importMs  = 0;
+    double      importMs  = 0;  ///< the last file's
+    double      flattenMs = 0;  ///< posing and placing the scene drawn's props (scene::flatten)
     double      buildMs   = 0;
   };
 
@@ -81,9 +84,9 @@ public:
 
   const doc::Document& document() const { return m_doc; }
 
-  /// Opens a .gltf or .glb (imported on the loader, then drawn in place of the scene drawn) or a
-  /// .fvscene (its view, and what it gives of the look and the lighting: the rest stays). A glTF
-  /// opened after a .fvscene keeps its view, unless the scene is framed before it comes.
+  /// Opens a .gltf or .glb (imported on the loader, then the document's one prop, in place of what it
+  /// held) or a .fvscene (its view, and what it gives of the look and the lighting: the rest stays). A
+  /// glTF opened after a .fvscene keeps its view, unless the scene is framed before it comes.
   void open(const std::filesystem::path& path);
 
   /// Camera moves, in the view's pixels (OrbitCamera)
@@ -106,10 +109,15 @@ private:
   void openSceneFile(const std::filesystem::path& path);
   /// The file's view, look and lighting, into the document
   void takeSceneFile(const io::SceneFile& file);
-  /// A scene opened has been drawn, or has failed on its way
-  void sceneDone(const std::string& name, const scene::Bounds& bounds, double importMs, const Display::Built& built);
-  /// One load fewer under way, and why it failed
-  void loadFailed(std::string error);
+  /// Makes `scene` the document's version of what is in it, and has it drawn
+  void setScene(std::shared_ptr<const doc::Scene> scene);
+  /// Poses and places the document's version on the loader (scene::flatten), then has the display
+  /// build it, unless a newer version has come by then
+  void drawScene();
+  /// A version has been drawn, or has failed on its way to the GPU
+  void sceneDrawn(const std::shared_ptr<const doc::Scene>& version, const scene::Bounds& bounds, double flattenMs, const Display::Built& built);
+  /// Whether anything is still on its way: a file, or the document's version to the display
+  void updateLoading();
   /// The camera moved: into the document, and the stage to the display
   void viewMoved();
 
@@ -123,9 +131,11 @@ private:
   bool                     m_fitPending   = false;  // framed before the view's size was known
   bool                     m_keepNextView = false;  // a scene file set the view: the next scene isn't framed
   SceneInfo                m_info;
-  std::vector<std::string> m_errors;             // failed opens not yet taken
-  uint32_t                 m_loadsUnderWay = 0;  // asked for and not yet drawn or failed
-  core::Worker             m_loader;             // last: it may still run a job that reads the rest
+  std::vector<std::string> m_errors;               // failed opens not yet taken
+  uint32_t                 m_importsUnderWay = 0;  // files asked for and not yet in the document
+  std::shared_ptr<const doc::Scene> m_drawing;     // the version on its way to the display, until drawn
+  uint32_t                          m_nextPropId = 1;
+  core::Worker                      m_loader;  // last: it may still run a job that reads the rest
 };
 
 }  // namespace fv::session

@@ -5,7 +5,7 @@
 
 namespace fv::scene {
 
-Bounds Scene::bounds() const {
+Bounds RenderScene::bounds() const {
   Bounds bounds;
   // a vertex set the parts of a mesh share is added once for each transform it is placed at, not once
   // a part: the port test's figure has 22 parts on one set of 2.45 M vertices
@@ -23,7 +23,7 @@ Bounds Scene::bounds() const {
   return bounds;
 }
 
-uint64_t Scene::placedTriangleCount() const {
+uint64_t RenderScene::placedTriangleCount() const {
   uint64_t count = 0;
   for(const Placement& placement : placements)
     if(placement.part < parts.size())
@@ -31,7 +31,7 @@ uint64_t Scene::placedTriangleCount() const {
   return count;
 }
 
-std::string Scene::firstProblem() const {
+std::string RenderScene::firstProblem() const {
   for(size_t i = 0; i < vertices.size(); ++i) {
     const Vertices& set = vertices[i];
     if(set.positions.empty())

@@ -49,9 +49,9 @@ private:
 // The viewport, as the session sees it: what it was sent, and the scenes it was asked to build
 struct FakeDisplay : Display {
   struct Asked {
-    std::shared_ptr<const fv::scene::Scene> scene;
-    fv::scene::Bounds                       bounds;
-    std::function<void(Built)>              done;
+    std::shared_ptr<const fv::scene::RenderScene> scene;
+    fv::scene::Bounds                             bounds;
+    std::function<void(Built)>                    done;
   };
   std::vector<Stage>              stages;
   std::vector<fv::scene::Framing> framings;
@@ -59,7 +59,7 @@ struct FakeDisplay : Display {
 
   void setStage(const Stage& stage) override { stages.push_back(stage); }
   void setFraming(const fv::scene::Framing& framing) override { framings.push_back(framing); }
-  void setScene(std::shared_ptr<const fv::scene::Scene> scene, const fv::scene::Bounds& bounds, std::function<void(Built)> done) override {
+  void setScene(std::shared_ptr<const fv::scene::RenderScene> scene, const fv::scene::Bounds& bounds, std::function<void(Built)> done) override {
     scenes.push_back({std::move(scene), bounds, std::move(done)});
   }
 };
@@ -95,7 +95,8 @@ std::filesystem::path writePortView() {
 // Opens the triangle and has the display build it: the session then knows it is drawn
 void openAndBuild(Session& session, FakeDisplay& display, UiQueue& ui) {
   session.open(writeTriangle());
-  ASSERT_TRUE(ui.runNext());  // imported: the display is asked to build it
+  ASSERT_TRUE(ui.runNext());  // imported: the document's prop
+  ASSERT_TRUE(ui.runNext());  // posed and placed: the display is asked to build it
   ASSERT_FALSE(display.scenes.empty());
   display.scenes.back().done({.triangles = 1, .parts = 1, .blases = 1, .instances = 1});
   ASSERT_TRUE(ui.runNext());  // built and drawn
@@ -123,6 +124,8 @@ TEST(Session, AnOpenedSceneIsNamedAndFramedOnceItIsDrawn) {
   session.open(writeTriangle());
   EXPECT_TRUE(session.sceneInfo().loading);
   EXPECT_EQ(session.sceneInfo().loadingName, "triangle.gltf");
+  ASSERT_TRUE(ui.runNext());
+  EXPECT_TRUE(display.scenes.empty());  // in the document, on its way to the display
   ASSERT_TRUE(ui.runNext());
   ASSERT_EQ(display.scenes.size(), 1u);
   EXPECT_EQ(display.scenes[0].scene->placedTriangleCount(), 1u);
@@ -168,7 +171,7 @@ TEST(Session, WhatASceneFileDoesntGiveStaysAsItWas) {
   session.open(writeText("ground.fvscene", R"({"version": 3, "raster": {"ground": "off"}})"));
   ASSERT_TRUE(ui.runNext());
   const Stage& stage = session.document().stage;
-  EXPECT_EQ(stage.lighting.ground.mode, fv::scene::Ground::Mode::Off);
+  EXPECT_EQ(stage.surroundings.ground.mode, fv::scene::Ground::Mode::Off);
   EXPECT_FLOAT_EQ(stage.look.exposure, 0.65f);            // the first file's
   EXPECT_FLOAT_EQ(stage.view.lens.focalLengthMm, 85.0f);  // and its view
 }
@@ -188,6 +191,7 @@ TEST(Session, AFailedOpenIsReportedOnceAndTheSceneDrawnKeepsItsName) {
 
   // and a scene the GPU couldn't take is reported the same way
   session.open(writeTriangle());
+  ASSERT_TRUE(ui.runNext());
   ASSERT_TRUE(ui.runNext());
   display.scenes.back().done({.error = "out of memory"});
   ASSERT_TRUE(ui.runNext());
@@ -214,4 +218,45 @@ TEST(Session, CameraMovesReachTheDocumentAndTheDisplay) {
   session.setFraming({.aspect = 1.0f});
   ASSERT_FALSE(display.framings.empty());
   EXPECT_FLOAT_EQ(display.framings.back().aspect, 1.0f);
+}
+
+TEST(Session, AnOpenedModelIsTheDocumentsOneProp) {
+  FakeDisplay display;
+  UiQueue     ui;
+  Session     session(display, ui.poster());
+  const auto  before = session.document().scene;
+  EXPECT_TRUE(before->props.empty());
+
+  openAndBuild(session, display, ui);
+  const auto first = session.document().scene;
+  ASSERT_EQ(first->props.size(), 1u);
+  EXPECT_EQ(first->props[0].name, "triangle.gltf");
+  EXPECT_EQ(first->props[0].source.filename(), "triangle.gltf");
+  ASSERT_TRUE(first->props[0].model);
+  EXPECT_EQ(first->props[0].model->placements.size(), 1u);
+  EXPECT_TRUE(before->props.empty());  // a version is never changed: the edit made a new one
+
+  openAndBuild(session, display, ui);  // in place of the first
+  const auto second = session.document().scene;
+  ASSERT_EQ(second->props.size(), 1u);
+  EXPECT_NE(second->props[0].id, first->props[0].id);
+  EXPECT_EQ(first->props.size(), 1u);
+}
+
+TEST(Session, AVersionOvertakenOnItsWayIsntDrawn) {
+  FakeDisplay display;
+  UiQueue     ui;
+  Session     session(display, ui.poster());
+  session.open(writeTriangle());
+  session.open(writeTriangle());
+  ASSERT_TRUE(ui.runNext());  // the first imported: its version goes to be posed
+  ASSERT_TRUE(ui.runNext());  // the second imported: a newer version goes after it
+  ASSERT_TRUE(ui.runNext());  // the first posed: overtaken, dropped
+  EXPECT_TRUE(display.scenes.empty());
+  ASSERT_TRUE(ui.runNext());  // the second posed: drawn
+  ASSERT_EQ(display.scenes.size(), 1u);
+  EXPECT_TRUE(session.sceneInfo().loading);  // until the display has drawn it
+  display.scenes[0].done({.triangles = 1});
+  ASSERT_TRUE(ui.runNext());
+  EXPECT_FALSE(session.sceneInfo().loading);
 }

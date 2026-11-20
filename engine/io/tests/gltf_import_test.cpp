@@ -247,6 +247,13 @@ struct SkinnedTriangle {
   }
 };
 
+// The model as the renderer takes it: posed as the file has it, placed as it stands
+fv::scene::RenderScene drawn(const fv::io::ImportResult& result) {
+  fv::scene::RenderScene scene;
+  fv::scene::flatten(result.model, {}, glm::mat4(1.0f), scene);
+  return scene;
+}
+
 void expectNear(const glm::vec3& actual, const glm::vec3& expected) {
   EXPECT_NEAR(glm::distance(actual, expected), 0.0f, 1e-5f)
       << "(" << actual.x << ", " << actual.y << ", " << actual.z << ") where (" << expected.x << ", " << expected.y
@@ -266,8 +273,8 @@ TEST_P(GltfImportFrom, ReadsPartsOncePlacesThemByTheirNodesAndFillsInWhatTheFile
   const auto path   = writeTwoMeshes(testFolder(containerName({GetParam(), 0})), GetParam());
   const auto result = importGltf(path);
   ASSERT_TRUE(result.ok()) << result.error;
-  const auto& scene = result.scene;
-  EXPECT_EQ(scene.name, path.filename().string());
+  const fv::scene::RenderScene scene = drawn(result);
+  EXPECT_EQ(result.model.name, path.filename().string());
   ASSERT_EQ(scene.parts.size(), 2u);       // the quad's mesh is read once
   ASSERT_EQ(scene.placements.size(), 3u);  // and placed twice
   EXPECT_TRUE(scene.firstProblem().empty()) << scene.firstProblem();
@@ -309,7 +316,7 @@ TEST(GltfImport, AFileNameOutsideTheSystemCodePageComesThroughAsUtf8) {
   std::filesystem::rename(writeTwoMeshes(folder, Container::DataUri), path);
   const auto result = importGltf(path);
   ASSERT_TRUE(result.ok()) << result.error;
-  EXPECT_EQ(result.scene.name, std::string(reinterpret_cast<const char*>(u8"模型.gltf")));
+  EXPECT_EQ(result.model.name, std::string(reinterpret_cast<const char*>(u8"模型.gltf")));
 }
 
 TEST(GltfImport, AMissingFileIsAnErrorThatNamesIt) {
@@ -368,7 +375,7 @@ TEST(GltfImport, PrimitivesThatReadTheSameVerticesShareThemAndASkinMakesItsOwn) 
                                                                   positions, normals, first, second, joints, weights));
   const auto result = importGltf(path);
   ASSERT_TRUE(result.ok()) << result.error;
-  const auto& scene = result.scene;
+  const fv::scene::RenderScene scene = drawn(result);
   ASSERT_EQ(scene.parts.size(), 6u);     // three primitives, plain and skinned
   ASSERT_EQ(scene.vertices.size(), 4u);  // with and without normals, plain and skinned
   EXPECT_TRUE(scene.firstProblem().empty()) << scene.firstProblem();
@@ -386,10 +393,30 @@ TEST(GltfImport, PrimitivesThatReadTheSameVerticesShareThemAndASkinMakesItsOwn) 
   EXPECT_NEAR(scene.bounds().min.z, 0.0f, 1e-5f);
 }
 
+TEST(GltfImport, ASkinnedMeshIsReadUnposedWithItsSkin) {
+  const auto result = importGltf(SkinnedTriangle{}.write(testFolder("unposed")));
+  ASSERT_TRUE(result.ok()) << result.error;
+  const fv::scene::Model& model = result.model;
+  ASSERT_EQ(model.vertices.size(), 1u);
+  ASSERT_TRUE(model.vertices[0].skin);
+  expectNear(model.vertices[0].vertices.positions[1], {2, 0, 0});  // as the file has it
+  ASSERT_EQ(model.vertices[0].influences.size(), 1u);
+  EXPECT_FLOAT_EQ(model.vertices[0].influences[0].weights[2].y, 0.25f);
+
+  // its joints are nodes, each parent before its children; the mesh's node is one too
+  const fv::scene::Skin& skin = model.skins[*model.vertices[0].skin];
+  ASSERT_EQ(skin.joints.size(), 2u);
+  EXPECT_EQ(model.nodes[skin.joints[0]].name, "root");
+  EXPECT_EQ(model.nodes[skin.joints[1]].name, "arm");
+  EXPECT_EQ(model.nodes[skin.joints[1]].parent, skin.joints[0]);
+  EXPECT_EQ(model.nodes.size(), 3u);
+  EXPECT_TRUE(model.firstProblem().empty()) << model.firstProblem();
+}
+
 TEST(GltfImport, ASkinnedMeshIsPosedByItsJointsAndNotItsNode) {
   const auto result = importGltf(SkinnedTriangle{}.write(testFolder("skinned")));
   ASSERT_TRUE(result.ok()) << result.error;
-  const auto& scene = result.scene;
+  const fv::scene::RenderScene scene = drawn(result);
   ASSERT_EQ(scene.placements.size(), 1u);
   EXPECT_TRUE(near(scene.placements[0].toWorld, glm::mat4(1.0f)));  // posed into the world: the node's x = 100 ignored
   const auto& posed = scene.vertices[scene.parts[scene.placements[0].part].vertices];
@@ -411,7 +438,8 @@ TEST(GltfImport, SkinWeightsAreSharesAndAVertexWithoutWeightsStaysPut) {
   triangle.weights  = {0, 0, 0, 0, 0.5f, 0, 0, 0, 0.375f, 0.125f, 0, 0};  // none, half, and half of the usual
   const auto result = importGltf(triangle.write(testFolder("weights")));
   ASSERT_TRUE(result.ok()) << result.error;
-  const auto& posed = result.scene.vertices[0];
+  const fv::scene::RenderScene scene = drawn(result);
+  const auto&                  posed = scene.vertices[0];
   expectNear(posed.positions[0], {0, 0, 0});  // where the file put it, not collapsed onto the origin of a joint
   expectNear(posed.normals[0], {0, 0, 1});
   expectNear(posed.positions[1], {1, 1, 1});
@@ -425,7 +453,7 @@ TEST(GltfImport, EverySetOfInfluencesPosesAndEightBitWeightsAreFractions) {
   triangle.weights1 = {0, 0, 0, 0, 0, 0, 0, 0, 51, 0, 0, 0};  // 51 / 255 = 0.2 of the arm's
   const auto result = importGltf(triangle.write(testFolder("second_set")));
   ASSERT_TRUE(result.ok()) << result.error;
-  expectNear(result.scene.vertices[0].positions[2], {0, 0.6f, 1});  // 0.8 of (0, 1, 1) and 0.2 of (0, -1, 1)
+  expectNear(drawn(result).vertices[0].positions[2], {0, 0.6f, 1});  // 0.8 of (0, 1, 1) and 0.2 of (0, -1, 1)
 }
 
 TEST(GltfImport, AVertexWeightedToAJointTheSkinHasNotIsRefused) {
@@ -441,8 +469,8 @@ TEST(GltfImport, AHiddenJointStillPosesItsSkin) {
   triangle.rootHidden = true;  // and with it the arm, its child
   const auto result   = importGltf(triangle.write(testFolder("hidden_joint")));
   ASSERT_TRUE(result.ok()) << result.error;
-  ASSERT_EQ(result.scene.placements.size(), 1u);
-  expectNear(result.scene.vertices[0].positions[1], {1, 1, 1});
+  ASSERT_EQ(result.model.placements.size(), 1u);
+  expectNear(drawn(result).vertices[0].positions[1], {1, 1, 1});
 }
 
 TEST(GltfImport, AHiddenNodeIsLeftOutWithEverythingBelowIt) {
@@ -459,7 +487,7 @@ TEST(GltfImport, AHiddenNodeIsLeftOutWithEverythingBelowIt) {
                                                                          positions));
   const auto   result    = importGltf(path);
   ASSERT_TRUE(result.ok()) << result.error;
-  EXPECT_EQ(result.scene.placements.size(), 1u);  // node 0's; node 1 is hidden, and node 2 under it
+  EXPECT_EQ(result.model.placements.size(), 1u);  // node 0's; node 1 is hidden, and node 2 under it
 
   // with node 0 hidden too there is nothing to draw
   GltfBuilder  none;

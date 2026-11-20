@@ -80,7 +80,7 @@ void GpuScene::destroy() {
   m_alloc = nullptr;
 }
 
-std::string GpuScene::create(const Device& device, nvvk::ResourceAllocator& alloc, const scene::Scene& scene, std::vector<Upload>& uploads) {
+std::string GpuScene::create(const Device& device, nvvk::ResourceAllocator& alloc, const scene::RenderScene& scene, std::vector<Upload>& uploads) {
   destroy();
   if(std::string problem = scene.firstProblem(); !problem.empty())
     return problem;

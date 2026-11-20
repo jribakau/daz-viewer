@@ -1,4 +1,4 @@
-#include "engine/scene/lighting.hpp"
+#include "engine/scene/surroundings.hpp"
 
 #include "engine/scene/math.hpp"
 

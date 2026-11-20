@@ -1,0 +1,105 @@
+#include "engine/scene/model.hpp"
+
+#include <gtest/gtest.h>
+
+#include <glm/gtc/matrix_transform.hpp>
+
+using fv::scene::flatten;
+using fv::scene::Model;
+using fv::scene::RenderScene;
+
+namespace {
+
+void expectNear(const glm::vec3& actual, const glm::vec3& expected) {
+  EXPECT_NEAR(glm::distance(actual, expected), 0.0f, 1e-5f)
+      << "(" << actual.x << ", " << actual.y << ", " << actual.z << ") where (" << expected.x << ", " << expected.y
+      << ", " << expected.z << ") was expected";
+}
+
+glm::mat4 moved(const glm::vec3& by) {
+  return glm::translate(glm::mat4(1.0f), by);
+}
+
+// A triangle on a skin of one joint (node 1, under node 0 at y = 1, bound where it stands), and a
+// rigid triangle placed at node 0
+Model skinnedAndRigid() {
+  Model model;
+  model.name      = "two";
+  model.materials = {{.name = "a"}, {.name = "b"}};
+  model.nodes     = {{.name = "root", .parent = std::nullopt, .local = moved({0, 1, 0})},
+                     {.name = "joint", .parent = 0u, .local = glm::mat4(1.0f)}};
+  // the joint's bind: where it stands, (0, 1, 0)
+  model.skins = {{.joints = {1}, .inverseBinds = {moved({0, -1, 0})}}};
+  fv::scene::ModelVertices skinned;
+  skinned.vertices.positions = {{0, 1, 0}, {1, 1, 0}, {0, 2, 0}};
+  skinned.skin               = 0u;
+  skinned.influences         = {
+      {.joints = {{0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}}, .weights = {{1, 0, 0, 0}, {1, 0, 0, 0}, {0, 0, 0, 0}}}};
+  fv::scene::ModelVertices rigid;
+  rigid.vertices.positions = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}};
+  model.vertices           = {skinned, rigid};
+  model.parts = {{.vertices = 0, .indices = {0, 1, 2}, .material = 0}, {.vertices = 1, .indices = {0, 1, 2}, .material = 1}};
+  model.placements = {{.part = 0, .node = 1}, {.part = 1, .node = 0}};
+  return model;
+}
+
+}  // namespace
+
+TEST(Model, AtRestASkinPosesNothingAndARigidPartStandsAtItsNode) {
+  const Model model = skinnedAndRigid();
+  ASSERT_TRUE(model.firstProblem().empty()) << model.firstProblem();
+  RenderScene scene;
+  flatten(model, {}, glm::mat4(1.0f), scene);
+  ASSERT_EQ(scene.vertices.size(), 2u);
+  expectNear(scene.vertices[0].positions[1], {1, 1, 0});  // the bind is where the joint stands
+  ASSERT_EQ(scene.placements.size(), 2u);
+  EXPECT_EQ(scene.placements[0].toWorld, glm::mat4(1.0f));   // skinned: posed into the world already
+  EXPECT_EQ(scene.placements[1].toWorld, moved({0, 1, 0}));  // rigid: at its node
+}
+
+TEST(Model, APoseMovesWhatItsJointsHoldAndAVertexWithoutWeightStays) {
+  const Model         model = skinnedAndRigid();
+  fv::scene::NodePose pose  = {model.nodes[0].local, moved({2, 0, 0})};  // the joint 2 along X
+  RenderScene         scene;
+  flatten(model, pose, glm::mat4(1.0f), scene);
+  expectNear(scene.vertices[0].positions[0], {2, 1, 0});
+  expectNear(scene.vertices[0].positions[1], {3, 1, 0});
+  expectNear(scene.vertices[0].positions[2], {0, 2, 0});  // no weight: where the file put it
+  expectNear(scene.vertices[1].positions[1], {1, 0, 0});  // the rigid set as the file has it: its placement puts it
+}
+
+TEST(Model, ItIsPlacedInTheWorldAndAppendedAfterWhatIsThere) {
+  const Model model = skinnedAndRigid();
+  RenderScene scene;
+  flatten(model, {}, glm::mat4(1.0f), scene);
+  flatten(model, {}, moved({0, 0, 5}), scene);  // a second prop of the same model, 5 along Z
+  ASSERT_EQ(scene.vertices.size(), 4u);
+  ASSERT_EQ(scene.parts.size(), 4u);
+  ASSERT_EQ(scene.materials.size(), 4u);
+  EXPECT_EQ(scene.parts[2].vertices, 2u);  // numbered on from the first's
+  EXPECT_EQ(scene.parts[3].material, 3u);
+  EXPECT_EQ(scene.placements[2].part, 2u);
+  expectNear(scene.vertices[2].positions[1], {1, 1, 5});  // the skin follows the prop
+  EXPECT_EQ(scene.placements[3].toWorld, moved({0, 1, 5}));
+  EXPECT_TRUE(scene.firstProblem().empty()) << scene.firstProblem();
+}
+
+TEST(Model, WhatItCantPoseOrDrawIsNamed) {
+  Model parentAfter = skinnedAndRigid();
+  std::swap(parentAfter.nodes[0], parentAfter.nodes[1]);
+  parentAfter.nodes[0].parent = 1u;
+  parentAfter.nodes[1].parent = std::nullopt;
+  EXPECT_NE(parentAfter.firstProblem().find("before its parent"), std::string::npos) << parentAfter.firstProblem();
+
+  Model badJoint                                 = skinnedAndRigid();
+  badJoint.vertices[0].influences[0].joints[1].x = 3;
+  EXPECT_NE(badJoint.firstProblem().find("joint 3"), std::string::npos) << badJoint.firstProblem();
+
+  Model noBinds                 = skinnedAndRigid();
+  noBinds.skins[0].inverseBinds = {};
+  EXPECT_NE(noBinds.firstProblem().find("inverse bind"), std::string::npos) << noBinds.firstProblem();
+
+  Model badPlacement              = skinnedAndRigid();
+  badPlacement.placements[0].node = 9;
+  EXPECT_NE(badPlacement.firstProblem().find("node 9"), std::string::npos) << badPlacement.firstProblem();
+}

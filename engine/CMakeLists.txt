@@ -19,13 +19,17 @@ fv_module(scene
   SOURCES
     scene/camera.cpp scene/camera.hpp
     scene/color.cpp scene/color.hpp
-    scene/lighting.cpp scene/lighting.hpp
+    scene/surroundings.cpp scene/surroundings.hpp
     scene/look.hpp
     scene/math.hpp
+    scene/model.cpp scene/model.hpp
     scene/scene.cpp scene/scene.hpp
     scene/stage.hpp
-  DEPS glm)
-fv_test(scene SOURCES scene/tests/camera_test.cpp scene/tests/lighting_test.cpp scene/tests/look_test.cpp DEPS fv_scene)
+  DEPS glm
+  PRIVATE_DEPS fv_core)
+fv_test(scene
+  SOURCES scene/tests/camera_test.cpp scene/tests/surroundings_test.cpp scene/tests/look_test.cpp scene/tests/model_test.cpp
+  DEPS fv_scene)
 
 # File formats in and out of the scene, each format's library private to it (fastgltf for glTF,
 # nvpro_core2's nlohmann_json for scene files)

@@ -34,6 +34,6 @@ struct BlasLayout {
   std::vector<uint32_t> entries;  ///< the part table's order: every BLAS's parts, one after the other
 };
 
-BlasLayout layOutBlases(const scene::Scene& scene);
+BlasLayout layOutBlases(const scene::RenderScene& scene);
 
 }  // namespace fv::render

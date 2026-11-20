@@ -10,12 +10,12 @@
 
 using fv::render::BlasLayout;
 using fv::render::layOutBlases;
-using fv::scene::Scene;
+using fv::scene::RenderScene;
 
 namespace {
 
-Scene sceneOf(size_t parts, std::vector<std::pair<uint32_t, glm::mat4>> placements) {
-  Scene scene;
+RenderScene sceneOf(size_t parts, std::vector<std::pair<uint32_t, glm::mat4>> placements) {
+  RenderScene scene;
   scene.parts.resize(parts);  // the layout reads only how parts are placed
   for(const auto& [part, toWorld] : placements)
     scene.placements.push_back({.part = part, .toWorld = toWorld});
@@ -41,7 +41,7 @@ Drawn drawn(const BlasLayout& layout) {
   std::sort(out.begin(), out.end());
   return out;
 }
-Drawn placed(const Scene& scene) {
+Drawn placed(const RenderScene& scene) {
   Drawn out;
   for(const auto& p : scene.placements)
     out.push_back({p.part, bits(p.toWorld)});
@@ -58,8 +58,8 @@ void expectEntriesFollowTheBlases(const BlasLayout& layout) {
 }  // namespace
 
 TEST(BlasLayout, PartsPlacedOnceWhereTheSceneIsShareOneBlas) {
-  const Scene scene  = sceneOf(4, {{0, glm::mat4(1)}, {1, glm::mat4(1)}, {2, glm::mat4(1)}, {3, glm::mat4(1)}});
-  const auto  layout = layOutBlases(scene);
+  const RenderScene scene  = sceneOf(4, {{0, glm::mat4(1)}, {1, glm::mat4(1)}, {2, glm::mat4(1)}, {3, glm::mat4(1)}});
+  const auto        layout = layOutBlases(scene);
   ASSERT_EQ(layout.blases.size(), 1u);
   EXPECT_EQ(layout.blases[0].parts, (std::vector<uint32_t>{0, 1, 2, 3}));
   EXPECT_EQ(layout.instances.size(), 1u);
@@ -68,8 +68,8 @@ TEST(BlasLayout, PartsPlacedOnceWhereTheSceneIsShareOneBlas) {
 }
 
 TEST(BlasLayout, APartPlacedTwiceKeepsABlasOfItsOwnThatEachPlacementInstances) {
-  const Scene scene  = sceneOf(3, {{0, glm::mat4(1)}, {1, moved(1)}, {1, moved(2)}, {2, glm::mat4(1)}});
-  const auto  layout = layOutBlases(scene);
+  const RenderScene scene  = sceneOf(3, {{0, glm::mat4(1)}, {1, moved(1)}, {1, moved(2)}, {2, glm::mat4(1)}});
+  const auto        layout = layOutBlases(scene);
   ASSERT_EQ(layout.blases.size(), 2u);  // parts 0 and 2 together, part 1 alone
   const auto own = std::find_if(layout.blases.begin(), layout.blases.end(),
                                 [](const auto& b) { return b.parts == std::vector<uint32_t>{1}; });
@@ -82,8 +82,8 @@ TEST(BlasLayout, APartPlacedTwiceKeepsABlasOfItsOwnThatEachPlacementInstances) {
 }
 
 TEST(BlasLayout, PartsPlacedOnceAtDifferentTransformsShareBlasesByTransform) {
-  const Scene scene  = sceneOf(4, {{0, moved(1)}, {1, moved(2)}, {2, moved(1)}, {3, moved(2)}});
-  const auto  layout = layOutBlases(scene);
+  const RenderScene scene  = sceneOf(4, {{0, moved(1)}, {1, moved(2)}, {2, moved(1)}, {3, moved(2)}});
+  const auto        layout = layOutBlases(scene);
   ASSERT_EQ(layout.blases.size(), 2u);
   EXPECT_EQ(layout.blases[0].parts, (std::vector<uint32_t>{0, 2}));
   EXPECT_EQ(layout.blases[1].parts, (std::vector<uint32_t>{1, 3}));
@@ -93,7 +93,7 @@ TEST(BlasLayout, PartsPlacedOnceAtDifferentTransformsShareBlasesByTransform) {
 }
 
 TEST(BlasLayout, AnEmptySceneHasNothingToBuild) {
-  const auto layout = layOutBlases(Scene{});
+  const auto layout = layOutBlases(RenderScene{});
   EXPECT_TRUE(layout.blases.empty());
   EXPECT_TRUE(layout.instances.empty());
   EXPECT_TRUE(layout.entries.empty());

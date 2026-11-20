@@ -151,7 +151,7 @@ void Viewport::stall(std::chrono::milliseconds duration) {
   });
 }
 
-void Viewport::setScene(std::shared_ptr<const scene::Scene> scene, const scene::Bounds& bounds, std::function<void(Built)> done) {
+void Viewport::setScene(std::shared_ptr<const scene::RenderScene> scene, const scene::Bounds& bounds, std::function<void(Built)> done) {
   if(!running())
     return;
   auto build = [this, scene = std::move(scene), bounds, done = std::move(done)] {

@@ -33,7 +33,9 @@ void ViewportWidget::stop() {
   m_viewport.stop();
 }
 
-void ViewportWidget::setScene(std::shared_ptr<const scene::Scene> scene, const scene::Bounds& bounds, std::function<void(Built)> done) {
+void ViewportWidget::setScene(std::shared_ptr<const scene::RenderScene> scene,
+                              const scene::Bounds&                      bounds,
+                              std::function<void(Built)>                done) {
   m_viewport.setScene(std::move(scene), bounds, [done = std::move(done)](render::Viewport::Built built) {
     done({.error     = std::move(built.error),
           .triangles = built.stats.triangles,

@@ -7,6 +7,7 @@
 
 #include <cctype>
 #include <chrono>
+#include <format>
 
 namespace fv::session {
 
@@ -55,28 +56,98 @@ void Session::open(const std::filesystem::path& path) {
 }
 
 void Session::openModel(const std::filesystem::path& path) {
-  const std::string name = path.filename().string();
-  m_info.loadingName     = name;
-  m_info.loading         = true;
-  ++m_loadsUnderWay;
-  m_loader.post([this, path, name] {
+  m_info.loadingName = path.filename().string();
+  ++m_importsUnderWay;
+  updateLoading();
+  m_loader.post([this, path] {
     const auto       started  = std::chrono::steady_clock::now();
     io::ImportResult imported = io::importGltf(path);
     const double     importMs = msSince(started);
     if(!imported.ok()) {
       LOGW("Session: %s\n", imported.error.c_str());
-      m_toUi([this, error = std::move(imported.error)]() mutable { loadFailed(std::move(error)); });
+      m_toUi([this, error = std::move(imported.error)]() mutable {
+        --m_importsUnderWay;
+        m_errors.push_back(std::move(error));  // the document, and the scene drawn, stay as they were
+        updateLoading();
+      });
       return;
     }
-    auto scene = std::make_shared<const scene::Scene>(std::move(imported.scene));
-    // here, off the UI thread: a pass over every vertex placed
-    const scene::Bounds bounds = scene->bounds();
-    m_toUi([this, scene, bounds, name, importMs] {
-      m_display.setScene(scene, bounds, [this, bounds, name, importMs](Display::Built built) {
-        m_toUi([this, built = std::move(built), bounds, name, importMs] { sceneDone(name, bounds, importMs, built); });
+    auto model = std::make_shared<const scene::Model>(std::move(imported.model));
+    m_toUi([this, path, model, importMs] {
+      --m_importsUnderWay;
+      m_info.importMs = importMs;
+      // the document's one prop, in place of what it held
+      auto scene = std::make_shared<doc::Scene>();
+      scene->props.push_back({.id = m_nextPropId++, .name = model->name, .source = path, .model = model});
+      setScene(std::move(scene));
+    });
+  });
+}
+
+void Session::setScene(std::shared_ptr<const doc::Scene> scene) {
+  m_doc.scene = std::move(scene);
+  drawScene();
+}
+
+void Session::drawScene() {
+  std::shared_ptr<const doc::Scene> version = m_doc.scene;
+  m_drawing                                 = version;
+  updateLoading();
+  m_loader.post([this, version] {
+    // the version is never changed: it reads here as the UI thread made it
+    const auto started   = std::chrono::steady_clock::now();
+    auto       flattened = std::make_shared<scene::RenderScene>();
+    for(const doc::Prop& prop : version->props)
+      scene::flatten(*prop.model, prop.pose, prop.toWorld, *flattened);
+    const scene::Bounds bounds    = flattened->bounds();  // a pass over every vertex placed: here, too
+    const double        flattenMs = msSince(started);
+    m_toUi([this, version, flattened, bounds, flattenMs] {
+      if(version != m_doc.scene)
+        return;  // the document has moved on: its own version is on its way after this one
+      m_display.setScene(flattened, bounds, [this, version, bounds, flattenMs](Display::Built built) {
+        m_toUi([this, version, built = std::move(built), bounds, flattenMs] {
+          sceneDrawn(version, bounds, flattenMs, built);
+        });
       });
     });
   });
+}
+
+void Session::sceneDrawn(const std::shared_ptr<const doc::Scene>& version,
+                         const scene::Bounds&                     bounds,
+                         double                                   flattenMs,
+                         const Display::Built&                    built) {
+  if(version == m_drawing)
+    m_drawing.reset();
+  const std::vector<doc::Prop>& props = version->props;
+  const std::string name = props.empty()     ? std::string() :
+                           props.size() == 1 ? props[0].name :
+                                               std::format("{} and {} more", props[0].name, props.size() - 1);
+  updateLoading();
+  if(!built.error.empty()) {
+    LOGW("Session: %s: %s\n", name.c_str(), built.error.c_str());
+    m_errors.push_back(name + ": " + built.error);  // the scene drawn, and its name, stay
+    return;
+  }
+  LOGI(
+      "Session: %s: %llu triangles in %u parts, %u BLASes, %u instances; imported in %.0f ms, posed in %.0f ms, "
+      "built in %.0f ms\n",
+      name.c_str(), static_cast<unsigned long long>(built.triangles), built.parts, built.blases, built.instances,
+      m_info.importMs, flattenMs, built.buildMs);
+  m_info.name      = name;
+  m_info.triangles = built.triangles;
+  m_info.parts     = built.parts;
+  m_info.blases    = built.blases;
+  m_info.instances = built.instances;
+  m_info.flattenMs = flattenMs;
+  m_info.buildMs   = built.buildMs;
+  m_drawn          = bounds;
+  if(!std::exchange(m_keepNextView, false))
+    frameScene();
+}
+
+void Session::updateLoading() {
+  m_info.loading = m_importsUnderWay > 0 || m_drawing != nullptr;
 }
 
 void Session::openSceneFile(const std::filesystem::path& path) {
@@ -97,7 +168,7 @@ void Session::openSceneFile(const std::filesystem::path& path) {
 void Session::takeSceneFile(const io::SceneFile& file) {
   // what it doesn't give of the look and the lighting stays as it was
   file.look.applyTo(m_doc.stage.look);
-  file.lighting.applyTo(m_doc.stage.lighting);
+  file.surroundings.applyTo(m_doc.stage.surroundings);
   if(file.view) {
     m_camera.setView(*file.view);
     m_doc.stage.view = m_camera.view();  // as the camera stands it: upright
@@ -105,33 +176,6 @@ void Session::takeSceneFile(const io::SceneFile& file) {
     m_fitPending     = false;
   }
   m_display.setStage(m_doc.stage);
-}
-
-void Session::sceneDone(const std::string& name, const scene::Bounds& bounds, double importMs, const Display::Built& built) {
-  if(!built.error.empty()) {
-    LOGW("Session: %s: %s\n", name.c_str(), built.error.c_str());
-    loadFailed(name + ": " + built.error);
-    return;
-  }
-  m_info.loading = --m_loadsUnderWay > 0;  // a file opened after this one is still on its way
-  LOGI("Session: %s: %llu triangles in %u parts, %u BLASes, %u instances; imported in %.0f ms, built in %.0f ms\n",
-       name.c_str(), static_cast<unsigned long long>(built.triangles), built.parts, built.blases, built.instances,
-       importMs, built.buildMs);
-  m_info.name      = name;
-  m_info.triangles = built.triangles;
-  m_info.parts     = built.parts;
-  m_info.blases    = built.blases;
-  m_info.instances = built.instances;
-  m_info.importMs  = importMs;
-  m_info.buildMs   = built.buildMs;
-  m_drawn          = bounds;
-  if(!std::exchange(m_keepNextView, false))
-    frameScene();
-}
-
-void Session::loadFailed(std::string error) {
-  m_info.loading = --m_loadsUnderWay > 0;
-  m_errors.push_back(std::move(error));  // the scene drawn, and its name, stay
 }
 
 void Session::orbit(float dx, float dy) {

@@ -49,7 +49,10 @@ public:
   /// copied into them before the builds run: the parts' geometry, which points into `scene` (it must
   /// live until then), and the tables, which point into this object (until built()).
   /// @return what went wrong, for the user; empty on success, with nothing left made on a failure
-  [[nodiscard]] std::string create(const Device& device, nvvk::ResourceAllocator& alloc, const scene::Scene& scene, std::vector<Upload>& uploads);
+  [[nodiscard]] std::string create(const Device&             device,
+                                   nvvk::ResourceAllocator&  alloc,
+                                   const scene::RenderScene& scene,
+                                   std::vector<Upload>&      uploads);
   /// Records every BLAS's and the TLAS's build into `cmd`, which runs after the copies of the uploads
   /// on the same queue
   void recordBuilds(VkCommandBuffer cmd);

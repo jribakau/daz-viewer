@@ -37,7 +37,7 @@ public:
   // session::Display: to the viewport
   void setStage(const scene::Stage& stage) override { m_viewport.setStage(stage); }
   void setFraming(const scene::Framing& framing) override { m_viewport.setFraming(framing); }
-  void setScene(std::shared_ptr<const scene::Scene> scene, const scene::Bounds& bounds, std::function<void(Built)> done) override;
+  void setScene(std::shared_ptr<const scene::RenderScene> scene, const scene::Bounds& bounds, std::function<void(Built)> done) override;
 
 protected:
   void paintEvent(QPaintEvent* event) override;

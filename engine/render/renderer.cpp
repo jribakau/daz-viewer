@@ -2,7 +2,7 @@
 
 #include "engine/render/device.hpp"
 #include "engine/render/studio.hpp"
-#include "engine/scene/lighting.hpp"
+#include "engine/scene/surroundings.hpp"
 #include "engine/render/shaders/first_hit_io.h"
 
 #include "first_hit.slang.h"  // the pass's SPIR-V, compiled from Slang at build time
@@ -241,8 +241,8 @@ bool Renderer::ensureOutput(VkExtent2D extent) {
 
 shaderio::FirstHitFrame Renderer::firstHitFrame(VkExtent2D extent) const {
   const scene::RayFrame     ray    = scene::rayFrame(m_stage.view, m_framing, extent.width, extent.height);
-  const scene::Environment& env    = m_stage.lighting.environment;
-  const scene::Ground&      ground = m_stage.lighting.ground;
+  const scene::Environment& env    = m_stage.surroundings.environment;
+  const scene::Ground&      ground = m_stage.surroundings.ground;
   using Background                 = scene::Environment::Background;
 
   const glm::quat turn     = glm::angleAxis(env.rotationDeg * scene::kDegree, glm::vec3(0.0f, 1.0f, 0.0f));
@@ -264,7 +264,7 @@ shaderio::FirstHitFrame Renderer::firstHitFrame(VkExtent2D extent) const {
       .right           = glm::vec4(ray.right, 0.0f),
       .up              = glm::vec4(ray.up, 0.0f),
       .frameRect       = m_framing.rect(m_viewAspect),
-      .toSun           = glm::vec4(m_stage.lighting.sun.on ? m_stage.lighting.sun.direction() : kToLight, 0.0f),
+      .toSun           = glm::vec4(m_stage.surroundings.sun.on ? m_stage.surroundings.sun.direction() : kToLight, 0.0f),
       .envRotation     = glm::vec4(turn.x, turn.y, turn.z, turn.w),
       .envColor        = glm::vec4(plain, hasImage ? 1.0f : 0.0f),
       .backgroundColor = glm::vec4(env.backgroundColor, env.background == Background::Color ? 1.0f : 0.0f),
