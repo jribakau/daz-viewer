@@ -3,6 +3,7 @@
 #include "engine/render/develop_pass.hpp"
 #include "engine/render/environment.hpp"
 #include "engine/render/gpu_scene.hpp"
+#include "engine/render/gpu_timer.hpp"
 #include "engine/render/path_trace_pass.hpp"
 #include "engine/scene/camera.hpp"
 #include "engine/scene/math.hpp"
@@ -36,6 +37,10 @@ struct PathFrame;  // shaders/shader_io.h, kept out of here with its macros
 /// the device's allocator, which the SceneBuilder makes the scenes it is given with.
 class Renderer {
 public:
+  /// The samples of a pixel's light after which a still view stops tracing: the old app's still (its
+  /// sample cap, ipc.ts), which a picture without a denoiser still shows a little noise at
+  static constexpr uint32_t kMaxSamples = 500;
+
   Renderer()                           = default;
   Renderer(const Renderer&)            = delete;
   Renderer& operator=(const Renderer&) = delete;
@@ -62,6 +67,8 @@ public:
   void setFraming(const scene::Framing& framing);
   /// The samples of each pixel's light so far
   uint32_t samples() const { return m_samples; }
+  /// How long the GPU took over the path tracer's last sample read back, ms; 0 before one
+  double traceMs() const { return m_timer.lastMs(); }
 
   /// Records the frame, `extent`'s size, into the renderer's picture.
   /// @return the picture, in VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL with its writes visible to
@@ -94,6 +101,7 @@ private:
   float                                m_viewAspect = 0.0f;  // this frame's width over height
 
   PathTracePass  m_pathTrace;
+  GpuTimer       m_timer;  ///< the path tracer's samples
   DevelopPass    m_develop;
   nvvk::Image    m_light;   ///< the scene's light, linear: the mean of m_samples samples, developed into the picture
   nvvk::Image    m_output;  ///< the frame's picture, sRGB-encoded, blitted to the swapchain

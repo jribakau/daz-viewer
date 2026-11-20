@@ -61,6 +61,7 @@ fv_module(render
     render/device.cpp render/device.hpp
     render/environment.cpp render/environment.hpp
     render/gpu_scene.cpp render/gpu_scene.hpp
+    render/gpu_timer.cpp render/gpu_timer.hpp
     render/path_trace_pass.cpp render/path_trace_pass.hpp
     render/renderer.cpp render/renderer.hpp
     render/scene_builder.cpp render/scene_builder.hpp

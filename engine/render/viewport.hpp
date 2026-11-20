@@ -42,6 +42,8 @@ public:
     uint32_t width        = 0;  ///< the swapchain's size in pixels; 0 while the window is minimised
     uint32_t height       = 0;
     double   sinceFrameMs = 0;  ///< how long ago the last frame was presented: grows while the render thread is busy
+    uint32_t samples      = 0;  ///< of each pixel's light so far, up to Renderer::kMaxSamples
+    double   traceMs      = 0;  ///< the GPU's time over the path tracer's last sample
   };
 
   /// What came of putting a scene on the GPU (setScene)
@@ -140,6 +142,8 @@ private:
   std::atomic<uint32_t> m_statWidth{0};
   std::atomic<uint32_t> m_statHeight{0};
   std::atomic<int64_t>  m_statPresentedNs{0};  // steady clock, when the last frame was presented
+  std::atomic<uint32_t> m_statSamples{0};
+  std::atomic<double>   m_statTraceMs{0};
 };
 
 }  // namespace fv::render

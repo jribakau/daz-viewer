@@ -200,7 +200,9 @@ Viewport::Stats Viewport::stats() const {
           .frameMs      = m_statFrameMs.load(std::memory_order_relaxed),
           .width        = m_statWidth.load(std::memory_order_relaxed),
           .height       = m_statHeight.load(std::memory_order_relaxed),
-          .sinceFrameMs = presented == 0 ? 0.0 : double(now - presented) * 1e-6};
+          .sinceFrameMs = presented == 0 ? 0.0 : double(now - presented) * 1e-6,
+          .samples      = m_statSamples.load(std::memory_order_relaxed),
+          .traceMs      = m_statTraceMs.load(std::memory_order_relaxed)};
 }
 
 VkExtent2D Viewport::surfaceExtent() const {
@@ -302,6 +304,8 @@ void Viewport::run(std::stop_token stop) {
       longestMs = std::max(longestMs, ms);
     m_statPresentedNs.store(std::chrono::duration_cast<std::chrono::nanoseconds>(presented.time_since_epoch()).count(),
                             std::memory_order_relaxed);
+    m_statSamples.store(m_renderer.samples(), std::memory_order_relaxed);
+    m_statTraceMs.store(m_renderer.traceMs(), std::memory_order_relaxed);
   }
 
   m_device->waitIdle();

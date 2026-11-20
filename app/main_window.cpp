@@ -214,6 +214,14 @@ void MainWindow::updateStatus() {
                     .arg(stats.height)
                     .arg(stats.frameMs > 0 ? 1000.0 / stats.frameMs : 0.0, 0, 'f', 0)
                     .arg(stats.frameMs, 0, 'f', 2);
+  // how far the light has come, and what a sample costs the GPU while it is still tracing
+  if(m_viewport->viewport().running() && stats.width > 0) {
+    if(stats.samples < render::Renderer::kMaxSamples)
+      frameText +=
+          tr(" · sample %1 of %2, %3 ms each").arg(stats.samples).arg(render::Renderer::kMaxSamples).arg(stats.traceMs, 0, 'f', 1);
+    else
+      frameText += tr(" · %1 samples").arg(stats.samples);
+  }
   m_status->setText(frameText + sceneText);
 }
 

@@ -26,9 +26,6 @@ namespace {
 constexpr VkFormat kOutputFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
 // The frame's light: linear and unbounded, at full float precision, as samples are added to its mean
 constexpr VkFormat kLightFormat = VK_FORMAT_R32G32B32A32_SFLOAT;
-// The samples of a pixel's light after which a still view stops tracing: the old app's still (its
-// sample cap, ipc.ts), which a picture without a denoiser still shows a little noise at
-constexpr uint32_t kMaxSamples = 500;
 // The surface hits a path may have, the camera's the first: what the old app asked of its renderer
 // (rtxMaxBounces), deep enough that a path almost always ends by escaping or by Russian roulette
 constexpr uint32_t kMaxBounces = 32;
@@ -135,6 +132,8 @@ std::string Renderer::init(Device& device) {
        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - pipelineStarted).count());
   if(std::string error = m_develop.init(dev); !error.empty())
     return error;
+  if(std::string error = m_timer.init(device); !error.empty())
+    return error;
 
   m_ready = true;
   return {};
@@ -155,6 +154,7 @@ void Renderer::deinit() {
   m_alloc->destroyAcceleration(m_emptyTlas);
   m_pathTrace.deinit();
   m_develop.deinit();
+  m_timer.deinit();
   m_alloc  = nullptr;
   m_device = nullptr;
   m_ready  = false;
@@ -212,10 +212,14 @@ VkImage Renderer::record(VkCommandBuffer cmd, VkExtent2D extent) {
                                     .dstStageMask  = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                                     .srcAccessMask = VK_ACCESS_2_NONE,
                                     .dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT});
+  m_timer.poll();
   if(m_samples < kMaxSamples) {
-    if(m_samples == 0)
+    if(m_samples == 0) {
       m_lightStarted = std::chrono::steady_clock::now();
+      m_timer.resetTotal();
+    }
     writeFrameData(cmd, extent);
+    m_timer.begin(cmd);
     m_pathTrace.record(cmd, {.tlas             = hasScene() ? m_scene->tlas() : m_emptyTlas.accel,
                              .light            = m_light.descriptor.imageView,
                              .environment      = m_environment.descriptor(),
@@ -223,9 +227,11 @@ VkImage Renderer::record(VkCommandBuffer cmd, VkExtent2D extent) {
                              .frame            = m_frameData.address,
                              .sample           = m_samples,
                              .extent           = extent});
+    m_timer.end(cmd);
     if(++m_samples == kMaxSamples)
-      LOGI("Renderer: %u samples of each of %u x %u pixels in %.2f s\n", kMaxSamples, extent.width, extent.height,
-           std::chrono::duration<double>(std::chrono::steady_clock::now() - m_lightStarted).count());
+      LOGI("Renderer: %u samples of each of %u x %u pixels in %.2f s; the GPU's path tracer %.2f ms a sample\n", kMaxSamples,
+           extent.width, extent.height, std::chrono::duration<double>(std::chrono::steady_clock::now() - m_lightStarted).count(),
+           m_timer.count() > 0 ? m_timer.totalMs() / m_timer.count() : 0.0);
     nvvk::cmdMemoryBarrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                            VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
   }
