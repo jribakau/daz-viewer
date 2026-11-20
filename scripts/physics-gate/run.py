@@ -14,12 +14,12 @@ import subprocess
 import sys
 import time
 
-renderer = 'F:/Games/Projects/3d/native/vk_gltf_renderer'
+renderer = 'F:/Games/Projects/3dProjects/3d/native/vk_gltf_renderer'
 # summaries live beside this script, in a folder per gate (FV_GATE_DIR: another)
 out = os.environ.get('FV_GATE_DIR', os.path.dirname(os.path.abspath(__file__)) + '/g0')
 cases = ['dforce_skirt_standing', 'dforce_skirt_striding', 'dforce_dress', 'dforce_cloth']
 label = sys.argv[1]
-env = dict(os.environ, DAZ_LIBRARY='F:/Games/Projects/3d/assets/daz')
+env = dict(os.environ, DAZ_LIBRARY='F:/Games/Projects/3dProjects/3d/assets/daz')
 os.makedirs(out, exist_ok=True)
 summary = {}
 for case in cases:

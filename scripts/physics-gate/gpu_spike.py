@@ -15,7 +15,7 @@ import os
 import subprocess
 import sys
 
-renderer = 'F:/Games/Projects/3d/native/vk_gltf_renderer'
+renderer = 'F:/Games/Projects/3dProjects/3d/native/vk_gltf_renderer'
 jobs_dir, out_dir = sys.argv[1], sys.argv[2]
 args = sys.argv[3:]
 

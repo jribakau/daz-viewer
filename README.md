@@ -2,8 +2,8 @@
 
 A desktop viewer for DAZ Studio figures and glTF models. A native Vulkan renderer owns the scene and
 path traces it with DLSS Ray Reconstruction: while you orbit or edit it rebuilds each frame from one
-sample per pixel; half a second after the view stops it accumulates samples under the OptiX denoiser
-into a converged image. It lights the figures with an HDRI or the physical sky and a sun with soft
+sample per pixel; half a second after the view stops it accumulates samples, which Ray
+Reconstruction denoises into a converged image. It lights the figures with an HDRI or the physical sky and a sun with soft
 shadows, over a floor (dry, damp or with puddles), clear water with gentle waves that the figures
 stand in, or a shadow catcher; or in a meadow that reaches the horizon, grass and flowers underfoot
 and firs beyond (the World tab's Backdrop; its plants are downloaded on first use). DAZ skin is rendered as a volume under the surface with Iray's own
@@ -38,8 +38,8 @@ pnpm check            # TypeScript + Svelte checks
 pnpm test             # the UI's unit tests (test/); the renderer's are in its own repo
 ```
 
-Needs an NVIDIA RTX GPU for RTX (DLSS Ray Reconstruction and the OptiX denoiser); Real-time runs on
-any Vulkan 1.3 GPU. The app starts the renderer itself (`src-tauri/src/native.rs`) and stops it when
+Needs an NVIDIA RTX GPU: every frame is path traced (there is no raster view), and DLSS Ray
+Reconstruction is the only denoiser. Without it the path tracer still runs, undenoised. The app starts the renderer itself (`src-tauri/src/native.rs`) and stops it when
 it exits.
 
 ## Formats
@@ -272,7 +272,7 @@ Shortcuts: Ctrl+K command palette, Ctrl+, Preferences, F frame all, Shift+F fram
 
 **Export…** renders an image at any size (presets up to 4K and posters, or custom; PNG or JPEG) in the mode the renderer is in; an RTX still is left to refine first. **Render** can also be a **turntable** (12 to 72 views of the free view turning about its target) or a **clip sequence** (the Anim tab's clip at 12, 24 or 30 fps), saved as numbered files in a folder you pick, each frame refined to its still; the view and the clip are put back after. The **Model** tab saves the selected figure or model as GLB with its current pose, morphs and materials, skeleton and skin weights, for Blender and similar tools, or the whole scene in one GLB.
 
-The Render tab's **RTX** section sets bounces, how a still view refines (accumulation with the OptiX denoiser, or DLSS with more samples), the DLSS input size and network, the skin model and the largest frame the renderer streams.
+The Render tab's **RTX** section sets bounces, the DLSS input size and network, the skin model and the largest frame the renderer streams.
 
 ## Layout
 
