@@ -70,6 +70,23 @@ public:
               std::function<double()>     get,
               std::function<void(double)> set,
               std::function<bool()>       enabled = {});
+  /// A box a number is typed into, `range`'s, without a slider
+  void decimal(QFormLayout*                form,
+               const QString&              label,
+               const QString&              tip,
+               const Range&                range,
+               std::function<double()>     get,
+               std::function<void(double)> set,
+               std::function<bool()>       enabled = {});
+  /// Three boxes a vector's x, y and z are typed into, each in `range`: one typed into changes its
+  /// part, the others as get() has them
+  void vector(QFormLayout*                   form,
+              const QString&                 label,
+              const QString&                 tip,
+              const Range&                   range,
+              std::function<glm::vec3()>     get,
+              std::function<void(glm::vec3)> set,
+              std::function<bool()>          enabled = {});
   /// A button that does `act`, its text text()'s: a file it chooses, say
   void action(QFormLayout*             form,
               const QString&           label,

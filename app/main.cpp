@@ -34,7 +34,10 @@ int main(int argc, char* argv[]) {
                                      "Open a .gltf, .glb or .fvscene once the window is up. Give it again to open more, in "
                                      "order: a glTF opened after a .fvscene keeps its view.",
                                      "file");
-  parser.addOptions({validation, smoke, sceneFile});
+  const QCommandLineOption timeEdit("time-edit",
+                                    "Once the scene opened is drawn, move a prop up a centimetre and undo it, each drawn, "
+                                    "then close: the log says how long each took (Debug › Time an edit).");
+  parser.addOptions({validation, smoke, sceneFile, timeEdit});
   parser.process(app);
 
   [[maybe_unused]] const auto errorCount =
@@ -74,6 +77,8 @@ int main(int argc, char* argv[]) {
       return stopWith(error, &window);
     for(const QString& file : parser.values(sceneFile))
       window.open(file);
+    if(parser.isSet(timeEdit))
+      window.timeEditOnceDrawn();
     if(parser.isSet(smoke))
       QTimer::singleShot(parser.value(smoke).toInt(), &window, &QWidget::close);
     code = QApplication::exec();

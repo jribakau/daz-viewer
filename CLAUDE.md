@@ -55,6 +55,16 @@ the same files would be indexed or fitted otherwise. A scene file's view
 through its active camera prop is its view, kept upright.
 Tests that read the real library run only when `FV_DAZ_LIBRARY` names it.
 
+The document (`engine/doc`) is its stage and a version of its scene: every prop a scene file lists (a camera,
+a group, one hidden or unreadable too; a hidden one is read once it is shown), each placed in its parent. A
+version is never changed: an edit (`Session::setPlacement`, `setShown`) makes a new one sharing the models,
+and undo and redo move between versions (`doc::History`; quick edits of a kind merge into one step). The
+stage is saved but isn't an undo step. The newest version is drawn whole, one at a time (flattened, then a
+new `GpuScene`); edits made meanwhile coalesce into the next draw. A save (`io::writeSceneFile`) writes over
+the JSON the file was read as, so what the app doesn't read is kept, and writes only what changed since it
+was read: a field of the look is a line in `writeLook`, beside `readLook`. The Scene tab (`app/scene_panel.*`)
+lists and places props; File › Save, Save As and Edit › Undo, Redo are the main window's.
+
 ## Conventions for `engine/` and `app/`
 
 The renderer fork and nvpro_core2 keep nvpro's own style (`native/.clang-format`) until the fork is
