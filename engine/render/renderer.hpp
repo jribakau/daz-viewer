@@ -7,6 +7,7 @@
 #include "engine/render/path_trace_pass.hpp"
 #include "engine/render/ray_reconstruction.hpp"
 #include "engine/render/still_denoiser.hpp"
+#include "engine/render/still_pace.hpp"
 #include "engine/scene/camera.hpp"
 #include "engine/scene/math.hpp"
 #include "engine/scene/stage.hpp"
@@ -33,9 +34,10 @@ struct PathFrame;  // shaders/shader_io.h, kept out of here with its macros
 /// What a frame draws, on the render thread only, into a picture of its own that the caller presents
 /// or copies: the scene path traced in its surroundings (PathTracePass), or the surroundings alone
 /// while there is no scene, as the stage it is given says (the view, the look, the light), developed
-/// into the picture (DevelopPass). Each frame adds a sample to the light while the view, the
-/// surroundings, the framing, the scene and the size stay as they were, up to kMaxSamples; any change
-/// to them starts it over, and the look only develops it again.
+/// into the picture (DevelopPass). Each frame adds samples to the light, as many as fit a share of the
+/// display's frame (StillPace), while the view, the surroundings, the framing, the scene and the size
+/// stay as they were, up to kMaxSamples; any change to them starts it over, and the look only develops
+/// it again.
 ///
 /// While the view changes, and for a moment after, DLSS Ray Reconstruction draws it instead: a sample
 /// a frame at a smaller size, denoised and upscaled by the network from its history. The still's
@@ -86,8 +88,8 @@ public:
   void setStillDenoiser(bool on);
   /// The samples of each pixel's light so far
   uint32_t samples() const { return m_samples; }
-  /// How long the GPU took over the path tracer's last sample read back (its last DLSS frame, when
-  /// the frame was one), ms; 0 before one
+  /// How long the GPU took over a sample of the path tracer's last frame read back (its last DLSS
+  /// frame, when the frame was one), ms; 0 before one
   double traceMs() const { return m_lastFrameDlss ? m_dlssTimer.lastMs() : m_timer.lastMs(); }
   /// The size Ray Reconstruction denoised the last frame from; zero when the frame wasn't its
   VkExtent2D denoisedFrom() const {
@@ -108,13 +110,16 @@ private:
   /// The light no longer holds: the still starts over, and Ray Reconstruction draws the view for a while.
   /// A change of `appearance` (what a surface shows where it stands) drops the network's history too.
   void lightChanged(bool appearance);
-  /// Adds a sample to the still's light, up to kMaxSamples
+  /// Adds this frame's samples to the still's light (StillPace), up to kMaxSamples
   void recordSample(VkCommandBuffer cmd, VkExtent2D extent);
   /// Whether NGX has started (on its thread, since init): said in the log the frame it's known
   bool startedRayReconstruction();
   /// Whether the still denoiser's pipelines have been made (on their thread, since init): said in the
   /// log the frame it's known
   bool startedStillDenoiser();
+  /// Whether the still's denoiser is on and hasn't started yet, NGX or its pipelines, as far as this
+  /// frame knows: it may yet denoise this still
+  bool stillDenoiserStarting() const;
   /// Decides whether this frame's sample of the still carries the still denoiser's guides (`ready`:
   /// it can run), making its images when they aren't. None while the view `moving`: the still starts
   /// over each frame, and a resize would make them each frame.
@@ -149,8 +154,11 @@ private:
   scene::Framing                       m_framing;
   float                                m_viewAspect = 0.0f;  // this frame's width over height
 
-  PathTracePass  m_pathTrace;
-  GpuTimer       m_timer;  ///< the path tracer's samples
+  PathTracePass                         m_pathTrace;
+  GpuTimer                              m_timer;           ///< the path tracer's samples, a stretch a frame
+  StillPace                             m_pace;            ///< how many of them a frame traces
+  std::chrono::steady_clock::time_point m_lastFrameBegan;  ///< record()'s last call, which the pace's gaps are from
+  uint32_t       m_mostFrameSamples = 0;                   ///< the most this still's frames have traced, for the log
   DevelopPass    m_develop;
   nvvk::Image    m_light;   ///< the scene's light, linear: the mean of m_samples samples, developed into the picture
   nvvk::Image    m_output;  ///< the frame's picture, sRGB-encoded, blitted to the swapchain

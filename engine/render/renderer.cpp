@@ -56,6 +56,10 @@ constexpr float kCutoutCellPixels = 1.0f;
 // The still's samples over which the picture blends from Ray Reconstruction's last frame into the
 // accumulation (a smoothstep): it is as clean as the network's by about then
 constexpr uint32_t kHandoffSamples = 128;
+// The samples a still keeps back while its denoiser is starting (NGX takes 1.5 s from launch), so that
+// one done sooner, as a light scene opened with the app is, is denoised all the same: its guides begin
+// with them, the denoiser's hand-off's worth, at whose doublings it is first denoised
+constexpr uint32_t kSamplesForStartingDenoiser = StillDenoiser::kHandoffSamples;
 // Keep detail: the noise in displayed brightness below which a pixel of the still is shown as its
 // samples have it, over the denoised image (still_keep.h): the old app's default, 0.4 of its
 // KEEP_DETAIL_NOISE, 0.05, which kept the most true detail on every view it measured and never made
@@ -327,6 +331,11 @@ void Renderer::releaseRetired(uint64_t completedFrame) {
 VkImage Renderer::record(VkCommandBuffer cmd, VkExtent2D extent) {
   if(extent.width > 0 && extent.height > 0)
     m_viewAspect = float(extent.width) / float(extent.height);
+  // the gap since the last frame, which the still's samples a frame are paced by
+  const auto began = std::chrono::steady_clock::now();
+  if(m_lastFrameBegan != std::chrono::steady_clock::time_point{})
+    m_pace.frameBegan(std::chrono::duration<double, std::milli>(began - m_lastFrameBegan).count());
+  m_lastFrameBegan = began;
   if(!m_ready || !ensureImages(extent))
     return VK_NULL_HANDLE;
 
@@ -397,44 +406,60 @@ VkImage Renderer::record(VkCommandBuffer cmd, VkExtent2D extent) {
 }
 
 void Renderer::recordSample(VkCommandBuffer cmd, VkExtent2D extent) {
-  if(m_samples < kMaxSamples) {
-    if(m_samples == 0) {
-      m_lightStarted = std::chrono::steady_clock::now();
-      m_timer.resetTotal();
-    }
-    writeFrameData(cmd, pathFrame(extent, glm::vec2(0.0f)));
-    const StillDenoiser::Guides guides = m_stillGuided ? m_still.guides() : StillDenoiser::Guides{};
-    m_timer.begin(cmd);
-    (m_stillGuided ? m_pathTraceStill : m_pathTrace)
-        .record(cmd, {.tlas             = hasScene() ? m_scene->tlas() : m_emptyTlas.accel,
-                      .light            = m_light.descriptor.imageView,
-                      .environment      = m_environment.descriptor(),
-                      .environmentTable = m_environment.tableDescriptor(),
-                      .frame            = m_frameData.address,
-                      .sample           = m_samples,
-                      .extent           = extent,
-                      .textures         = hasScene() ? m_scene->textureSet() : VK_NULL_HANDLE,
-                      .guideSample      = m_guideSamples,
-                      .diffuseAlbedo    = guides.diffuseAlbedo,
-                      .specularAlbedo   = guides.specularAlbedo,
-                      .normalRoughness  = guides.normalRoughness,
-                      .moments          = guides.moments,
-                      .depth            = guides.depth});
-    m_timer.end(cmd);
+  const uint32_t end = !m_stillGuided && stillDenoiserStarting() ? kMaxSamples - kSamplesForStartingDenoiser : kMaxSamples;
+  if(m_samples >= end)
+    return;
+  if(m_samples == 0) {
+    m_lightStarted = std::chrono::steady_clock::now();
+    m_timer.resetTotal();
+    m_mostFrameSamples = 0;
+  }
+  // as many as fit the display's frame, at this still's cost a sample once the GPU has timed one
+  const double   sampleMs = m_timer.count() > 0 ? m_timer.totalMs() / m_timer.count() : 0.0;
+  const uint32_t samples  = m_pace.samples(sampleMs, end - m_samples);
+  m_mostFrameSamples      = std::max(m_mostFrameSamples, samples);
+
+  writeFrameData(cmd, pathFrame(extent, glm::vec2(0.0f)));
+  const StillDenoiser::Guides guides = m_stillGuided ? m_still.guides() : StillDenoiser::Guides{};
+  const PathTracePass&        pass   = m_stillGuided ? m_pathTraceStill : m_pathTrace;
+  PathTracePass::Inputs       in{.tlas             = hasScene() ? m_scene->tlas() : m_emptyTlas.accel,
+                                 .light            = m_light.descriptor.imageView,
+                                 .environment      = m_environment.descriptor(),
+                                 .environmentTable = m_environment.tableDescriptor(),
+                                 .frame            = m_frameData.address,
+                                 .extent           = extent,
+                                 .textures         = hasScene() ? m_scene->textureSet() : VK_NULL_HANDLE,
+                                 .diffuseAlbedo    = guides.diffuseAlbedo,
+                                 .specularAlbedo   = guides.specularAlbedo,
+                                 .normalRoughness  = guides.normalRoughness,
+                                 .moments          = guides.moments,
+                                 .depth            = guides.depth};
+  m_timer.begin(cmd);
+  for(uint32_t i = 0; i < samples; ++i) {
+    in.sample      = m_samples;
+    in.guideSample = m_guideSamples;
+    pass.record(cmd, in);
+    // each sample adds to the mean the last one left, and the denoiser and the develop pass read the last
+    nvvk::cmdMemoryBarrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                           VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                           VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
     if(m_stillGuided)
       ++m_guideSamples;
-    if(++m_samples == kMaxSamples)
-      LOGI("Renderer: %u samples of each of %u x %u pixels in %.2f s; the GPU's path tracer %.2f ms a sample%s\n",
-           kMaxSamples, extent.width, extent.height,
-           std::chrono::duration<double>(std::chrono::steady_clock::now() - m_lightStarted).count(),
-           m_timer.count() > 0 ? m_timer.totalMs() / m_timer.count() : 0.0,
-           m_stillGuided ? std::format(", {} of them with its guides; denoised {} times, {:.2f} ms each",
-                                       m_guideSamples, m_still.count(), m_still.meanMs())
-                               .c_str() :
-                           "");
-    nvvk::cmdMemoryBarrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                           VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+    ++m_samples;
   }
+  m_timer.end(cmd, samples);
+
+  if(m_samples == kMaxSamples)
+    LOGI(
+        "Renderer: %u samples of each of %u x %u pixels in %.2f s, up to %u a frame; the GPU's path tracer %.2f ms a "
+        "sample%s\n",
+        kMaxSamples, extent.width, extent.height,
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - m_lightStarted).count(), m_mostFrameSamples,
+        m_timer.count() > 0 ? m_timer.totalMs() / m_timer.count() : 0.0,
+        m_stillGuided ? std::format(", {} of them with its guides; denoised {} times, {:.2f} ms each", m_guideSamples,
+                                    m_still.count(), m_still.meanMs())
+                            .c_str() :
+                        "");
 }
 
 void Renderer::prepareStill(VkCommandBuffer cmd, VkExtent2D extent, bool ready, bool moving) {
@@ -464,6 +489,12 @@ StillDenoiser::Still Renderer::stillOf(VkExtent2D extent) const {
           .worldToView   = worldToViewOf(ray),
           .viewToClip    = viewToClipOf(ray),
           .keepThreshold = shaderio::stillKeepThreshold(kKeepDetailNoise, m_stage.look.toneMapExposure())};
+}
+
+bool Renderer::stillDenoiserStarting() const {
+  const bool rrStarting    = !m_rrStarted && m_rrStarting.valid();
+  const bool stillStarting = !m_stillStarted && m_stillStarting.valid();
+  return m_stillOn && (rrStarting || (m_rrStarted && stillStarting));  // without NGX it never starts
 }
 
 bool Renderer::startedStillDenoiser() {

@@ -5,6 +5,7 @@
 #include <volk.h>
 #include <vulkan/vk_enum_string_helper.h>
 
+#include <algorithm>
 #include <format>
 #include <vector>
 
@@ -59,11 +60,12 @@ void GpuTimer::begin(VkCommandBuffer cmd) {
   vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, m_pool, 2 * m_next);
 }
 
-void GpuTimer::end(VkCommandBuffer cmd) {
+void GpuTimer::end(VkCommandBuffer cmd, uint32_t things) {
   if(!m_pool)
     return;
   vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, m_pool, 2 * m_next + 1);
   m_pending[m_next] = true;
+  m_things[m_next]  = std::max(things, 1u);
   m_next            = (m_next + 1) % kSlots;
 }
 
@@ -82,9 +84,10 @@ void GpuTimer::poll() {
       continue;
     m_pending[slot]      = false;
     const uint64_t ticks = ((results[1].ticks - results[0].ticks) & m_tickMask);
-    m_lastMs             = double(ticks) * m_msPerTick;
-    m_totalMs += m_lastMs;
-    ++m_count;
+    const double   ms    = double(ticks) * m_msPerTick;
+    m_lastMs             = ms / m_things[slot];
+    m_totalMs += ms;
+    m_count += m_things[slot];
   }
 }
 

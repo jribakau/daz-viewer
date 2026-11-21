@@ -73,6 +73,7 @@ fv_module(render
     render/scene_builder.cpp render/scene_builder.hpp
     render/scene_textures.cpp render/scene_textures.hpp
     render/still_denoiser.cpp render/still_denoiser.hpp
+    render/still_pace.hpp
     render/still_schedule.hpp
     render/studio.cpp render/studio.hpp
     render/test_pattern.cpp render/test_pattern.hpp
@@ -83,7 +84,7 @@ fv_module(render
   PRIVATE_DEPS ngx)
 target_include_directories(fv_render PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/shaders")
 fv_test(render SOURCES render/tests/alpha_draw_test.cpp render/tests/blas_layout_test.cpp render/tests/contribution_roulette_test.cpp render/tests/cutout_cell_test.cpp render/tests/environment_test.cpp render/tests/gpu_scene_test.cpp render/tests/jitter_test.cpp
-  render/tests/still_keep_test.cpp render/tests/still_schedule_test.cpp render/tests/studio_test.cpp render/tests/test_pattern_test.cpp
+  render/tests/still_keep_test.cpp render/tests/still_pace_test.cpp render/tests/still_schedule_test.cpp render/tests/studio_test.cpp render/tests/test_pattern_test.cpp
   render/tests/woven_opacity_test.cpp DEPS fv_render)
 
 # The document being worked on, as it is saved: plain data, no GPU, no files
