@@ -87,7 +87,7 @@ fv_module(render
 target_include_directories(fv_render PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/shaders")
 fv_test(render SOURCES render/tests/alpha_draw_test.cpp render/tests/blas_layout_test.cpp render/tests/contribution_roulette_test.cpp render/tests/cutout_cell_test.cpp render/tests/environment_test.cpp render/tests/gpu_scene_test.cpp render/tests/jitter_test.cpp render/tests/render_settings_test.cpp
   render/tests/still_keep_test.cpp render/tests/still_pace_test.cpp render/tests/still_schedule_test.cpp render/tests/studio_test.cpp render/tests/test_pattern_test.cpp
-  render/tests/woven_opacity_test.cpp render/tests/develop_test.cpp DEPS fv_render)
+  render/tests/woven_opacity_test.cpp render/tests/develop_test.cpp render/tests/aperture_test.cpp DEPS fv_render)
 
 # The document being worked on, as it is saved: plain data, no GPU, no files
 fv_module(doc

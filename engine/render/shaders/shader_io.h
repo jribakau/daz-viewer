@@ -113,8 +113,15 @@ struct PathFrame {
   /// A far cut-out's cells, in ray cones across where a ray meets it (cutout_cell.h): a DLSS frame's,
   /// a pixel of its input; 0 on the still's samples, which read the texel they hit
   float cutoutCells;
-  float pad1;
-  float pad2;
+  /// Depth of field's thin lens: the aperture's radius in scene units (0: a pinhole, all in focus), the
+  /// focus plane's distance along forward, the aperture's blades (aperture.h: under 3 round) and the
+  /// angle of a corner, radians
+  float    aperture;
+  float    focusDistance;
+  uint32_t blades;
+  float    bladeRotation;
+  float    pad1;
+  float    pad2;
 };
 
 /// The path tracer's push constants: where this frame's PathFrame is, and which sample of the

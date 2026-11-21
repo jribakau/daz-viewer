@@ -725,6 +725,7 @@ shaderio::PathFrame Renderer::pathFrame(VkExtent2D extent, glm::vec2 jitter) con
   const scene::Environment& env    = m_stage.surroundings.environment;
   const scene::Ground&      ground = m_stage.surroundings.ground;
   const scene::Sun&         sun    = m_stage.surroundings.sun;
+  const scene::Lens&        lens   = m_stage.view.lens;
   using Background                 = scene::Environment::Background;
 
   const glm::quat turn = glm::angleAxis(env.rotationDeg * scene::kDegree, glm::vec3(0.0f, 1.0f, 0.0f));
@@ -775,6 +776,12 @@ shaderio::PathFrame Renderer::pathFrame(VkExtent2D extent, glm::vec2 jitter) con
       .depthFar        = kDepthFar,
       // the ray's direction spans 2 |up| / height a pixel at |forward| out
       .pixelAngle = 2.0f * glm::length(ray.up) / (float(std::max(extent.height, 1u)) * glm::length(ray.forward)),
+      .aperture   = lens.apertureRadiusM(),
+      .focusDistance =
+          std::max(lens.focus == scene::Lens::Focus::Target ? glm::distance(m_stage.view.target, m_stage.view.eye) : lens.focusDistanceM,
+                   scene::Lens::kNearestFocusM),
+      .blades        = uint32_t(std::clamp(lens.blades, 0, scene::Lens::kMostBlades)),
+      .bladeRotation = lens.bladeRotationDeg * scene::kDegree,
   };
 }
 

@@ -30,7 +30,7 @@ private:
   std::vector<LightPreset> m_presets;
 };
 
-/// The sidebar's Camera tab: the view's lens, and how the picture is developed (scene::Look): the
+/// The sidebar's Camera tab: the view's lens and its depth of field, and how the picture is developed (scene::Look): the
 /// exposure and tone map, and the image's white balance and grade. It edits the document's, through
 /// the session; the still isn't traced again, only developed.
 class CameraPanel final : public QWidget {

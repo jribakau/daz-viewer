@@ -121,6 +121,24 @@ void readColor(Changes<Surroundings>& changes, const Json& object, std::string_v
     change(changes, part, field, scene::linearFromSrgb(*rgb));
 }
 
+// The lens's depth of field (the app's CameraLens): a number in range changes it, anything else
+// leaves it
+void readLens(const Json& lens, scene::Lens& to) {
+  using Lens = scene::Lens;
+  if(const Json* on = member(lens, "dof"); on && on->is_boolean())
+    to.depthOfField = on->get<bool>();
+  if(const auto fStop = numberOf(member(lens, "fStop")); fStop && *fStop > 0.0f)
+    to.fStop = *fStop;
+  if(const std::string mode = stringOf(member(lens, "focusMode")); mode == "target" || mode == "manual")
+    to.focus = mode == "target" ? Lens::Focus::Target : Lens::Focus::Distance;
+  if(const auto distance = numberOf(member(lens, "focusDistance")); distance && *distance >= Lens::kNearestFocusM)
+    to.focusDistanceM = *distance;
+  if(const auto blades = numberOf(member(lens, "blades")); blades && *blades >= 0.0f && *blades <= float(Lens::kMostBlades))
+    to.blades = int(*blades);
+  if(const auto rotation = numberOf(member(lens, "bladeRotation")))
+    to.bladeRotationDeg = *rotation;
+}
+
 void readView(const Json& file, SceneFile& out) {
   const Json* view = member(file, "view");
   if(!view)
@@ -144,8 +162,7 @@ void readView(const Json& file, SceneFile& out) {
   if(const Json* lens = member(*free, "lens")) {
     if(const auto focalLength = numberOf(member(*lens, "focalLength")); focalLength && *focalLength > 0.0f)
       camera.lens.focalLengthMm = *focalLength;
-    if(isTrue(member(*lens, "dof")))
-      out.notes.push_back("depth of field isn't drawn yet");
+    readLens(*lens, camera.lens);
   }
   out.view = camera;
 }

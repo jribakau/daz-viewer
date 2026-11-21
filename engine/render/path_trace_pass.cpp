@@ -45,7 +45,7 @@ static_assert(offsetof(shaderio::GpuMaterial, specular2Texture) == 240);
 static_assert(offsetof(shaderio::PathFrame, parts) == 240);
 static_assert(offsetof(shaderio::PathFrame, jitter) == 288);
 static_assert(offsetof(shaderio::PathFrame, pixelAngle) == 304);
-static_assert(sizeof(shaderio::PathFrame) == 320);
+static_assert(sizeof(shaderio::PathFrame) == 336);
 static_assert(sizeof(shaderio::PathTracePush) == 16);
 
 }  // namespace

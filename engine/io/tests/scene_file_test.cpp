@@ -170,7 +170,7 @@ TEST(SceneFile, WhatItAsksForThatIsntDrawnYetIsNotedAndTheRestStillRead) {
   EXPECT_FLOAT_EQ(applied(file.look).exposure, 2.0f);
   // a tone map that isn't drawn yet is stood in for by Neutral, whatever the look had
   EXPECT_EQ(applied(file.look, Look{.toneMap = Look::ToneMap::Aces}).toneMap, Look::ToneMap::Neutral);
-  for(const char* words : {"version 4", "camera \"c:2\"", "upright", "depth of field", "agx tone map", "Neutral stands in", "physical"})
+  for(const char* words : {"version 4", "camera \"c:2\"", "upright", "agx tone map", "Neutral stands in", "physical"})
     EXPECT_TRUE(hasNote(file, words)) << words;
 }
 
@@ -288,4 +288,19 @@ TEST(SceneFile, ReadsTheImagesGradeWithTheWarmthInTheWhiteBalance) {
   const Look kept = applied(
       readSceneFile(writeFile("wild.fvscene", R"({"version": 3, "raster": {"whiteBalance": 90000, "contrast": 7}})")).look);
   EXPECT_EQ(kept, Look{});
+}
+
+TEST(SceneFile, ReadsTheLenssDepthOfField) {
+  const auto file = readSceneFile(writeFile("dof.fvscene", R"({"version": 3, "view": {"free": {"position": [0, 1, 4], "target": [0, 1, 0],
+    "lens": {"focalLength": 85, "dof": true, "fStop": 1.4, "focusMode": "manual", "focusDistance": 2.5, "blades": 7, "bladeRotation": 12}}}})"));
+  ASSERT_TRUE(file.view);
+  const fv::scene::Lens& lens = file.view->lens;
+  EXPECT_TRUE(lens.depthOfField);
+  EXPECT_FLOAT_EQ(lens.fStop, 1.4f);
+  EXPECT_EQ(lens.focus, fv::scene::Lens::Focus::Distance);
+  EXPECT_FLOAT_EQ(lens.focusDistanceM, 2.5f);
+  EXPECT_EQ(lens.blades, 7);
+  EXPECT_FLOAT_EQ(lens.bladeRotationDeg, 12.0f);
+  EXPECT_NEAR(lens.apertureRadiusM(), 0.085f / 2.8f, 1e-6f);  // half of 85 mm over 1.4
+  EXPECT_FALSE(hasNote(file, "depth of field")) << notesOf(file);
 }

@@ -46,7 +46,7 @@ struct SceneFile {
 };
 
 /// Reads a .fvscene (the app's src/lib/scene/sceneFile.ts): the view's free camera (`view.free`: its
-/// position, target and lens's focal length), the look (`raster`: the exposure, the tone map, the white
+/// position, target and lens: its focal length and depth of field), the look (`raster`: the exposure, the tone map, the white
 /// balance and the grade, the app's warmth taken into the white balance) and the lighting
 /// (`lighting`: the environment and the sun; `raster.ground`). An HDR environment's file (`lighting.hdri`)
 /// is found where it says, or by its name beside the scene file or in an `hdri` folder there; the

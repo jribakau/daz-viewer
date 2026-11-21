@@ -17,17 +17,36 @@ struct RayFrame {
 };
 
 /// A camera's lens, as Figure Viewer has one (the renderer's fovForFrame): a 35 mm camera's, its film
-/// spanning the picture's long side.
+/// spanning the picture's long side, and with depth of field a thin lens of its aperture, focused on a
+/// plane across the view (the old renderer's).
 struct Lens {
+  /// Where depth of field focuses: on the orbit target, which follows the view, or a fixed distance
+  enum class Focus { Target, Distance };
+
   static constexpr float kFilmMm               = 35.0f;  ///< what spans the picture's long side, mm
   static constexpr float kMinFocalLengthMm     = 1.0f;   ///< shorter is taken as this (the renderer's floor)
   static constexpr float kDefaultFocalLengthMm = 40.0f;  ///< the app's default lens
+  static constexpr float kDefaultFStop         = 2.8f;   ///< the app's: a fast lens wide open
+  static constexpr float kDefaultFocusM        = 3.0f;   ///< the app's fixed focus: a figure across a room
+  static constexpr float kNearestFocusM        = 0.05f;  ///< a macro lens's nearest; nearer is taken as this
+  static constexpr int   kMostBlades           = 16;     ///< the old renderer's; more reads as round
+  static constexpr float kMmPerMetre           = 1000.0f;
 
-  float focalLengthMm = kDefaultFocalLengthMm;  ///< as a 35 mm camera's, mm
+  float focalLengthMm    = kDefaultFocalLengthMm;  ///< as a 35 mm camera's, mm
+  bool  depthOfField     = false;                  ///< out of focus in front of the focus and behind it
+  float fStop            = kDefaultFStop;          ///< the aperture: the focal length over its diameter
+  Focus focus            = Focus::Target;
+  float focusDistanceM   = kDefaultFocusM;  ///< Focus::Distance's, along the view, in metres (the scene's units)
+  int   blades           = 0;               ///< the aperture's straight blades: under 3 a round one
+  float bladeRotationDeg = 0.0f;            ///< a corner's angle from the camera's right toward its up
 
   /// The tangents of half the horizontal and vertical fields of a picture of `aspect` (width over
   /// height)
   glm::vec2 tanHalf(float aspect) const;
+  /// The aperture's radius, metres: half the focal length over the f-number; 0 without depth of field
+  float apertureRadiusM() const {
+    return depthOfField && fStop > 0.0f ? focalLengthMm / (2.0f * fStop) / kMmPerMetre : 0.0f;
+  }
 
   bool operator==(const Lens&) const = default;
 };

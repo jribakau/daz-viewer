@@ -39,6 +39,14 @@ const Range kFocalLength{.min = 14.0, .max = 200.0, .step = 1.0, .decimals = 0, 
 const Range kExposureStops{.min = -5.0, .max = 5.0, .step = 0.1, .decimals = 1};
 // the least exposure read as stops: a file's 0 shows as the slider's darkest
 constexpr double kLeastExposure = 1e-6;
+// the lens's apertures, the old app's: whole stops from a fast portrait lens's to a landscape's
+constexpr double kFStops[] = {1.2, 1.4, 2.0, 2.8, 4.0, 5.6, 8.0, 11.0, 16.0, 22.0};
+// a fixed focus, metres: from a macro lens's nearest to across a field; most of the slider near
+const Range kFocusDistance{.min = scene::Lens::kNearestFocusM, .max = 100.0, .step = 0.01, .unit = QStringLiteral("m"), .power = 3.0};
+// the aperture's blades the old app offered, past a round one
+constexpr int kBladeCounts[] = {5, 6, 7, 8, 9};
+// a turn of the blades: past a fifth of a turn a five-bladed aperture looks as it did
+const Range kBladeRotation{.min = 0.0, .max = 72.0, .step = 1.0, .decimals = 0, .unit = QStringLiteral("°")};
 // the image's grade, the old app's sliders: white balance from a candle's to a blue sky's, kelvin
 const Range kWhiteBalance{.min = 2000.0, .max = 10000.0, .step = 50.0, .decimals = 0, .unit = QStringLiteral("K")};
 // the tint shown as a share of its reach either way (scene::Look::kMaxTint), as the old app showed it
@@ -248,16 +256,67 @@ CameraPanel::CameraPanel(session::Session& session, QWidget* parent)
     };
   };
 
+  using Lens         = scene::Lens;
+  const auto lensNow = [this]() -> const Lens& { return m_session.document().stage.view.lens; };
+  const auto setLens = [this](auto edit) {
+    return [this, edit](auto value) {
+      Lens changed = m_session.document().stage.view.lens;
+      edit(changed, value);
+      m_session.setLens(changed);
+      m_controls.refresh();
+    };
+  };
   QFormLayout* lens = addSection(column, tr("Lens"), QStringLiteral("camera.lens"));
   m_controls.slider(
       lens, tr("Focal length"),
       tr("As a 35 mm camera's: 24 a wide angle, 50 a normal lens, 85 a portrait lens. The camera stays where it "
          "stands."),
-      kFocalLength, [this] { return double(m_session.document().stage.view.lens.focalLengthMm); },
-      [this](double mm) {
-        m_session.setLens({.focalLengthMm = float(mm)});
-        m_controls.refresh();
-      });
+      kFocalLength, [lensNow] { return double(lensNow().focalLengthMm); },
+      setLens([](Lens& l, double mm) { l.focalLengthMm = float(mm); }));
+  QStringList stops;
+  for(const double stop : kFStops)
+    stops << QStringLiteral("f/%1").arg(stop);
+  m_controls.choice(
+      lens, tr("Aperture"),
+      tr("The f-number: each stop lower (wider) blurs more of what is out of focus, where depth of field is on"), stops,
+      [lensNow] {
+        // the stop nearest the lens's, which a file may give between them
+        const auto nearest =
+            std::ranges::min_element(kFStops, {}, [&](double s) { return std::abs(std::log(s / lensNow().fStop)); });
+        return int(nearest - std::begin(kFStops));
+      },
+      setLens([](Lens& l, int i) { l.fStop = float(kFStops[size_t(i)]); }));
+
+  QFormLayout* depth = addSection(column, tr("Depth of field"), QStringLiteral("camera.depthOfField"));
+  const auto   dof   = [lensNow] { return lensNow().depthOfField; };
+  m_controls.toggle(depth, tr("Depth of field"),
+                    tr("Out of focus in front of the focus and behind it, as the lens's aperture has it. Off, all is sharp."),
+                    dof, setLens([](Lens& l, bool on) { l.depthOfField = on; }));
+  m_controls.choice(
+      depth, tr("Focus on"),
+      tr("The orbit target, which stays in focus as the view turns about it, or a fixed distance from the camera"),
+      {tr("Orbit target"), tr("Fixed distance")}, [lensNow] { return int(lensNow().focus); },
+      setLens([](Lens& l, int i) { l.focus = Lens::Focus(i); }), dof);
+  m_controls.slider(
+      depth, tr("Distance"), tr("How far from the camera the focus is, along the view"), kFocusDistance,
+      [lensNow] { return double(lensNow().focusDistanceM); },
+      setLens([](Lens& l, double m) { l.focusDistanceM = float(m); }),
+      [lensNow, dof] { return dof() && lensNow().focus == Lens::Focus::Distance; });
+  QStringList bladeChoices{tr("Round")};
+  for(const int blades : kBladeCounts)
+    bladeChoices << tr("%1 blades").arg(blades);
+  m_controls.choice(
+      depth, tr("Blades"), tr("The aperture's shape, which out-of-focus highlights take"), bladeChoices,
+      [lensNow] {
+        const auto found = std::ranges::find(kBladeCounts, lensNow().blades);
+        return found == std::end(kBladeCounts) ? 0 : 1 + int(found - std::begin(kBladeCounts));
+      },
+      setLens([](Lens& l, int i) { l.blades = i == 0 ? 0 : kBladeCounts[size_t(i - 1)]; }), dof);
+  m_controls.slider(
+      depth, tr("Blade rotation"), tr("The aperture's turn: where its corners point"), kBladeRotation,
+      [lensNow] { return double(lensNow().bladeRotationDeg); },
+      setLens([](Lens& l, double deg) { l.bladeRotationDeg = float(deg); }),
+      [lensNow, dof] { return dof() && lensNow().blades > 0; });
 
   QFormLayout* exposure = addSection(column, tr("Exposure"), QStringLiteral("camera.exposure"));
   m_controls.slider(

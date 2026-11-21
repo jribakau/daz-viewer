@@ -23,6 +23,7 @@
 #endif
 
 #include "alpha_draw.h"
+#include "aperture.h"
 #include "cutout_cell.h"
 #include "contribution_roulette.h"
 #include "shader_io.h"
@@ -66,6 +67,9 @@
 static const float kPixelSigma = 0.4246609;
 // The smallest uniform the jitter's Box-Muller takes the log of (2^-32), so it stays finite
 static const float kMinGaussianUniform = 2.3283064e-10;
+// The least cosine to the view's axis a camera ray meets the focus plane at (the old renderer's): one
+// running along the plane meets it far out, not at infinity; any ray in the picture is well above it
+static const float kLeastFocusCosine = 1e-4;
 // Russian roulette (path_roulette.h.slang): from the camera's hit's third bounce on, a path goes on
 // with its throughput's brightest channel as its chance, never less than this
 static const uint  kRouletteFrom  = 3;
@@ -903,6 +907,16 @@ float3 tracePath(PathFrame frame, uint2 pixel, float rest, inout uint seed, out 
   ray.Direction = normalize(frame.forward.xyz + ndc.x * frame.right.xyz - ndc.y * frame.up.xyz);
   ray.TMin      = 0.0;
   ray.TMax      = kRayFar;
+  if(frame.aperture > 0.0)
+  {
+    // a thin lens: the ray leaves a point of the aperture toward where the pinhole's meets the focus
+    // plane, a plane across the view rather than a sphere about the eye, as autofocus measures it
+    const float3 focused = ray.Direction * (frame.focusDistance / max(dot(ray.Direction, frame.forward.xyz), kLeastFocusCosine));
+    const float2 lens    = sampleAperture(rand(seed), rand(seed), int(frame.blades), frame.bladeRotation) * frame.aperture;
+    const float3 offset  = lens.x * normalize(frame.right.xyz) + lens.y * normalize(frame.up.xyz);
+    ray.Origin += offset;
+    ray.Direction = normalize(focused - offset);
+  }
 
   guide                = {};
   float3 sample        = float3(0.0);
