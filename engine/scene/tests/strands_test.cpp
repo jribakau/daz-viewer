@@ -164,3 +164,14 @@ TEST(Strands, StrandsThatSettleAreListedForTheRendererWithTheirCageAsPosed) {
   lost.dynamicsOf = {0};
   EXPECT_NE(lost.firstProblem(kCage.size()).find("strands' dynamics"), std::string::npos) << lost.firstProblem(kCage.size());
 }
+
+TEST(Strands, BiasAndGainOfAHalfLeaveABlendAsItIsAndKeepItsEnds) {
+  for(const float t : {0.0f, 0.25f, 0.5f, 0.8f, 1.0f})
+    EXPECT_NEAR(fv::scene::biasGain(t, 0.5f, 0.5f), t, 1e-6f) << t;
+  // a bias above a half leans the blend toward its end; its ends stay where they are
+  EXPECT_GT(fv::scene::biasGain(0.5f, 0.8f, 0.5f), 0.5f);
+  EXPECT_NEAR(fv::scene::biasGain(0.0f, 0.8f, 0.3f), 0.0f, 1e-6f);
+  EXPECT_NEAR(fv::scene::biasGain(1.0f, 0.8f, 0.3f), 1.0f, 1e-6f);
+  // outside [0, 1] it is taken at its end
+  EXPECT_NEAR(fv::scene::biasGain(2.0f, 0.8f, 0.3f), 1.0f, 1e-6f);
+}

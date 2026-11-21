@@ -7,24 +7,6 @@
 
 namespace fv::render {
 
-namespace {
-// Perlin's bias and gain at an even blend, and the nearest to 0 or 1 a bias is taken at (its power
-// would be endless there), as daz::biasGain has them
-constexpr double kEvenBlend  = 0.5;
-constexpr double kLeastBlend = 1e-4;
-
-double biasOf(double t, double b) {
-  return b == kEvenBlend ? t : std::pow(t, std::log(std::clamp(b, kLeastBlend, 1.0 - kLeastBlend)) / std::log(kEvenBlend));
-}
-double gainOf(double t, double g) {
-  return t < kEvenBlend ? biasOf(2.0 * t, 1.0 - g) / 2.0 : 1.0 - biasOf(2.0 - 2.0 * t, 1.0 - g) / 2.0;
-}
-}  // namespace
-
-float settleBiasGain(float t, float bias, float gain) {
-  return float(gainOf(biasOf(std::clamp(double(t), 0.0, 1.0), bias), gain));
-}
-
 SettleTables settleTables(const scene::RenderScene& scene, std::span<const size_t> positionOffset, std::span<const size_t> normalOffset) {
   SettleTables out;
   for(const scene::SettlingStrands& settling : scene.settling) {
@@ -56,7 +38,7 @@ SettleTables settleTables(const scene::RenderScene& scene, std::span<const size_
         // its segment to the next point keeps its shape as firmly as its place along the strand says;
         // the root stays
         const float stiffness =
-            d.shapeRoot + (d.shapeTip - d.shapeRoot) * settleBiasGain(strands.along[c], d.shapeBias, d.shapeGain);
+            d.shapeRoot + (d.shapeTip - d.shapeRoot) * scene::biasGain(strands.along[c], d.shapeBias, d.shapeGain);
         out.position.emplace_back(at(c), c == first ? 0.0f : 1.0f);
         out.rest.emplace_back(
             at(c), c + 1 < last ? shaderio::settleShapeShare(stiffness, d.bend, glm::distance(at(c), at(c + 1))) : 0.0f);

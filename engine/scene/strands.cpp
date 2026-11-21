@@ -2,10 +2,29 @@
 
 #include "engine/core/parallel.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <format>
 
 namespace fv::scene {
+
+namespace {
+// A bias or gain that leaves its input as it is
+constexpr double kEvenBlend = 0.5;
+// The bias and gain a blend takes, kept off 0 and 1, where Perlin's functions are a step
+constexpr double kLeastBlend = 1e-4;
+
+double biasOf(double t, double b) {
+  return b == kEvenBlend ? t : std::pow(t, std::log(std::clamp(b, kLeastBlend, 1.0 - kLeastBlend)) / std::log(kEvenBlend));
+}
+double gainOf(double t, double g) {
+  return t < kEvenBlend ? biasOf(2.0 * t, 1.0 - g) / 2.0 : 1.0 - biasOf(2.0 - 2.0 * t, 1.0 - g) / 2.0;
+}
+}  // namespace
+
+float biasGain(float t, float bias, float gain) {
+  return float(gainOf(biasOf(std::clamp(double(t), 0.0, 1.0), bias), gain));
+}
 
 void Strands::appendTriangles(size_t i, std::vector<uint32_t>& indices) const {
   const uint32_t first = start[i], last = start[i + 1];

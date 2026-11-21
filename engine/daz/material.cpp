@@ -3,6 +3,7 @@
 #include "engine/daz/layered.hpp"
 #include "engine/daz/library.hpp"
 #include "engine/daz/light.hpp"
+#include "engine/scene/strands.hpp"
 
 #include <algorithm>
 #include <array>
@@ -77,21 +78,12 @@ float hairAbsorption(float colour, float b) {
   const float l = std::log(std::clamp(colour, kDarkestHair, 1.0f)) / hairColorFit(b);
   return l * l;
 }
-// A bias or gain that leaves its input as it is
+// A Root To Tip Bias or Gain that leaves the blend as it is (scene::biasGain)
 constexpr double kEvenBlend = 0.5;
-// The bias and gain a blend takes, kept off 0 and 1, where Perlin's functions are a step
-constexpr double kLeastBlend = 1e-4;
 // The least a hair's highlight is roughened to: a flat ribbon glints along its length where a round
 // strand would scatter the light round it (until hair has a BSDF of its own)
 constexpr float kLeastHairRoughness = 0.35f;
 
-// Perlin's bias and gain, as DAZ's Root To Tip Bias and Gain blend (the old renderer's biasOf and gainOf)
-double biasOf(double t, double b) {
-  return b == kEvenBlend ? t : std::pow(t, std::log(std::clamp(b, kLeastBlend, 1.0 - kLeastBlend)) / std::log(kEvenBlend));
-}
-double gainOf(double t, double g) {
-  return t < kEvenBlend ? biasOf(2.0 * t, 1.0 - g) / 2.0 : 1.0 - biasOf(2.0 - 2.0 * t, 1.0 - g) / 2.0;
-}
 // An emission colour's channels adding up to less than this give off nothing (the old renderer's)
 constexpr float kLeastEmission = 0.01f;
 // Iray's emission temperature where a material leaves it out, kelvin
@@ -229,10 +221,6 @@ std::optional<std::string> Channels::image(std::string_view channel) const {
   return found->second.image;
 }
 
-float biasGain(float t, float bias, float gain) {
-  return float(gainOf(biasOf(std::clamp(double(t), 0.0, 1.0), bias), gain));
-}
-
 glm::vec3 HairBlend::dyed(const glm::vec3& dye) const {
   if(!melanin)
     return dye;
@@ -253,7 +241,7 @@ glm::vec3 HairBlend::dyed(const glm::vec3& dye) const {
 
 glm::vec3 HairBlend::at(float along) const {
   // the dye is blended root to tip before it is mixed with the melanin, as the brick blends it
-  return dyed(root + (tip - root) * biasGain(along, bias, gain));
+  return dyed(root + (tip - root) * scene::biasGain(along, bias, gain));
 }
 
 glm::vec3 emissiveOf(const EmittedFlux& flux, double areaM2, bool frontOnly) {

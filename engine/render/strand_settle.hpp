@@ -34,9 +34,6 @@ struct SettleTables {
   bool empty() const { return strands.empty(); }
 };
 
-/// Perlin's bias then gain of `t` in [0, 1], as DAZ blends a strand's settings root to tip
-[[nodiscard]] float settleBiasGain(float t, float bias, float gain);
-
 /// The tables for `scene`'s settling strands.
 /// @param positionOffset each vertex set's first vertex among the scene's positions, as the GPU packs them
 /// @param normalOffset   and among its normals

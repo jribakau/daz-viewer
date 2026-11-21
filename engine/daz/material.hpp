@@ -82,9 +82,6 @@ struct EmittedFlux {
 /// side or both: in the scene's light (kScenePerNit)
 glm::vec3 emissiveOf(const EmittedFlux& flux, double areaM2, bool frontOnly);
 
-/// Perlin's bias then gain of `t` (0 to 1), as DAZ's hair settings blend root to tip; 0.5 leaves it
-float biasGain(float t, float bias, float gain);
-
 /// A hair's colour from root to tip: the hair bricks' Hair Root and Tip Color, blended by their Root
 /// To Tip Bias and Gain (Perlin's bias and gain, as the old renderer blends them). OmniHair's are a dye
 /// mixed with its melanin, as Iray's OmniHairBase.mdl mixes their absorptions; its colour is then the

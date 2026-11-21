@@ -77,6 +77,7 @@ Session::Session(Display& display, ToUi toUi)
   // what the loader reads yields to the frames and the UI, as its imports' helpers do: it takes a
   // share of their work (parallelFor's calling thread)
   m_loader.post([] { core::lowerThisThreadsPriority(); });
+  m_imageLoader.post([] { core::lowerThisThreadsPriority(); });
   frameScene();
 }
 
@@ -390,49 +391,59 @@ void Session::setSurroundings(const scene::Surroundings& surroundings) {
 void Session::takeSurroundings(const scene::Surroundings& wanted) {
   scene::Surroundings       taken = wanted;
   const scene::Environment& was   = m_doc.stage.surroundings.environment;
+  m_environmentWanted             = wanted.environment;
   if(const std::filesystem::path& image = wanted.environment.image; !image.empty() && image != m_imageDrawn) {
-    taken.environment.source = was.source;  // until the display has it
-    taken.environment.image  = was.image;
-    loadImage(image, wanted.environment.source == scene::Environment::Source::Image);
+    // until the display has it, the image drawn stays, and lighting by an image with it; another
+    // source asked for meanwhile is taken at once
+    taken.environment.image = was.image;
+    if(wanted.environment.source == scene::Environment::Source::Image)
+      taken.environment.source = was.source;
+    if(image != m_imageLoading)
+      loadImage(image);
   }
   m_doc.stage.surroundings = taken;
 }
 
-void Session::loadImage(const std::filesystem::path& path, bool use) {
+void Session::loadImage(const std::filesystem::path& path) {
   m_info.loadingName = path.filename().string();
+  m_imageLoading     = path;
   ++m_importsUnderWay;
   updateLoading();
-  m_loader.post([this, path, use] {
+  m_imageLoader.post([this, path] {
     const auto             started = std::chrono::steady_clock::now();
     io::DecodedEnvironment decoded = io::readEnvironmentImage(path);
     LOGI("Session: %s read in %.0f ms\n", path.filename().string().c_str(), msSince(started));
     if(!decoded.ok()) {
-      m_toUi([this, path, use, error = std::move(decoded.error)] { imageDrawn(path, use, error); });
+      m_toUi([this, path, error = std::move(decoded.error)] { imageDrawn(path, error); });
       return;
     }
     auto image = std::make_shared<const scene::EnvironmentImage>(std::move(decoded.image));
-    m_toUi([this, path, use, image] {
-      m_display.setEnvironmentImage(image, [this, path, use](std::string error) {
-        m_toUi([this, path, use, error = std::move(error)] {
-          imageDrawn(path, use, error.empty() ? error : std::format("{}: {}", path.filename().string(), error));
+    m_toUi([this, path, image] {
+      m_display.setEnvironmentImage(image, [this, path](std::string error) {
+        m_toUi([this, path, error = std::move(error)] {
+          imageDrawn(path, error.empty() ? error : std::format("{}: {}", path.filename().string(), error));
         });
       });
     });
   });
 }
 
-void Session::imageDrawn(const std::filesystem::path& path, bool use, const std::string& error) {
+void Session::imageDrawn(const std::filesystem::path& path, const std::string& error) {
   --m_importsUnderWay;
+  if(path == m_imageLoading)
+    m_imageLoading.clear();
   updateLoading();
   if(!error.empty()) {
     LOGW("Session: %s\n", error.c_str());
     m_errors.push_back(error);  // the environment stays as it was
     return;
   }
+  // the display lights with it now, whatever was asked since; it is the source only if, of what was
+  // asked last, it is the image and an image the source (a studio picked while it loaded stays)
   m_imageDrawn             = path;
   scene::Environment& took = m_doc.stage.surroundings.environment;
   took.image               = path;
-  if(use)
+  if(m_environmentWanted.image == path && m_environmentWanted.source == scene::Environment::Source::Image)
     took.source = scene::Environment::Source::Image;
   m_display.setStage(m_doc.stage);
   if(m_stageListener)

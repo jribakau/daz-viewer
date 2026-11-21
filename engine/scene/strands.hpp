@@ -83,6 +83,11 @@ struct Strands {
   [[nodiscard]] std::string firstProblem(size_t cageCount) const;
 };
 
+/// Perlin's bias then gain of `t` in [0, 1], as DAZ blends a hair's settings and colours root to tip
+/// (Root To Tip Bias and Gain, a dForce hair's stiffness bias and gain; the old renderer's biasOf and
+/// gainOf): 0.5 for either leaves `t` as it is
+[[nodiscard]] float biasGain(float t, float bias, float gain);
+
 /// The middle of `strands`' roots on the posed `cage`, which their ribbons face away from
 [[nodiscard]] glm::vec3 rootsMiddle(const Strands& strands, std::span<const glm::vec3> cage);
 

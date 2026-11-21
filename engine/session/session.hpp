@@ -91,7 +91,10 @@ public:
   /// Sends the display the stage and the framing, as they are: once it can draw
   void show();
   /// Waits for the file being read; what it would still bring in is dropped
-  void stop() { m_loader.stop(); }
+  void stop() {
+    m_imageLoader.stop();
+    m_loader.stop();
+  }
 
   const doc::Document& document() const { return m_doc; }
 
@@ -156,11 +159,11 @@ private:
   void viewMoved();
   /// `wanted` into the document, but for an environment image not yet drawn, which is loaded (loadImage)
   void takeSurroundings(const scene::Surroundings& wanted);
-  /// Reads the environment image at `path` on the loader and has the display light with it; once it
-  /// does, it is the document's, its source Image if `use`
-  void loadImage(const std::filesystem::path& path, bool use);
+  /// Reads the environment image at `path` on the image loader and has the display light with it;
+  /// once it does, it is the document's, and its source Image if that is still what was last asked
+  void loadImage(const std::filesystem::path& path);
   /// The display lights with `path`'s image now, or failed to (`error`)
-  void imageDrawn(const std::filesystem::path& path, bool use, const std::string& error);
+  void imageDrawn(const std::filesystem::path& path, const std::string& error);
 
   Display&                 m_display;
   ToUi                     m_toUi;
@@ -172,14 +175,19 @@ private:
   bool                     m_fitPending   = false;  // framed before the view's size was known
   bool                     m_keepNextView = false;  // a scene file set the view: the next scene isn't framed
   std::filesystem::path    m_imageDrawn;            // the environment image the display lights with; empty before one
+  std::filesystem::path    m_imageLoading;          // the one last sent to be read and drawn, until it is
+  scene::Environment       m_environmentWanted;  // the environment last asked for, which an image drawn late answers to
   SceneInfo                m_info;
   std::vector<std::string> m_errors;               // failed opens not yet taken
   std::function<void()>    m_stageListener;        // setStageListener's
   uint32_t                 m_importsUnderWay = 0;  // files asked for and not yet in the document
   std::shared_ptr<const doc::Scene> m_drawing;     // the version on its way to the display, until drawn
   uint32_t                          m_nextPropId = 1;
-  std::shared_ptr<daz::AssetStore>  m_daz;     // the content library's files, read on the loader; none without one
-  core::Worker                      m_loader;  // last: it may still run a job that reads the rest
+  std::shared_ptr<daz::AssetStore>  m_daz;  // the content library's files, read on the loader; none without one
+  // last: they may still run a job that reads the rest. Environment images are read on a loader of
+  // their own, so one asked for doesn't wait behind a scene's import.
+  core::Worker m_imageLoader;
+  core::Worker m_loader;
 };
 
 }  // namespace fv::session

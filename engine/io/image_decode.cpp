@@ -1,6 +1,7 @@
 #include "engine/io/image_decode.hpp"
 
 #include "engine/core/mapped_file.hpp"
+#include "engine/core/parallel.hpp"
 #include "engine/io/tiff.hpp"
 
 #include <nvimageformats/nv_ktx.h>
@@ -61,6 +62,9 @@ size_t capacityOf(const std::byte* block) {
 }
 
 void* allocate(size_t size) {
+  // a pool thread that decoded keeps its blocks until it runs out of work, then gives them back
+  static const bool kReleasedWhenIdle = (core::releaseWhenIdle(&releaseDecodeScratch), true);
+  (void)kReleasedWhenIdle;
   if(size >= kKeptFrom) {
     auto best = t_kept.blocks.end();
     for(auto at = t_kept.blocks.begin(); at != t_kept.blocks.end(); ++at)

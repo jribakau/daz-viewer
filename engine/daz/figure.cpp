@@ -14,6 +14,7 @@
 #include "engine/daz/subdivide.hpp"
 #include "engine/io/image_decode.hpp"
 #include "engine/scene/color.hpp"
+#include "engine/scene/strands.hpp"
 
 #include <algorithm>
 #include <filesystem>
@@ -961,7 +962,7 @@ public:
             const float    along = strands->along[c];
             const float    half  = strands->halfWidth[c];
             const float    spread =
-                growth.radius * std::max(0.0f, 1.0f + growth.tipSeparation * biasGain(along, growth.bias, growth.gain));
+                growth.radius * std::max(0.0f, 1.0f + growth.tipSeparation * scene::biasGain(along, growth.bias, growth.gain));
             strands->points.push_back(point);
             strands->along.push_back(along);
             strands->halfWidth.push_back(half);

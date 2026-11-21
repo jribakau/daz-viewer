@@ -367,6 +367,36 @@ TEST(Session, AnEnvironmentImageLightsTheSceneOnceTheDisplayDrawsIt) {
   EXPECT_EQ(display.images.size(), 1u);
 }
 
+TEST(Session, AStudioPickedWhileAnImageLoadsStaysWhenTheImageLands) {
+  using Source = fv::scene::Environment::Source;
+  FakeDisplay display;
+  UiQueue     ui;
+  Session     session(display, ui.poster());
+
+  fv::scene::Surroundings wanted;
+  wanted.environment.source = Source::Image;
+  wanted.environment.image  = writeSky();
+  session.setSurroundings(wanted);
+  // the studio picked before the image is drawn: at once, and the image isn't read again
+  wanted.environment.source = Source::Studio;
+  session.setSurroundings(wanted);
+  EXPECT_EQ(session.document().stage.surroundings.environment.source, Source::Studio);
+
+  ASSERT_TRUE(ui.runNext());  // read
+  ASSERT_EQ(display.images.size(), 1u);
+  display.images[0].done({});
+  ASSERT_TRUE(ui.runNext());  // drawn: the display has it, but the studio stays the source
+  EXPECT_EQ(session.document().stage.surroundings.environment.source, Source::Studio);
+  EXPECT_EQ(session.document().stage.surroundings.environment.image, wanted.environment.image);
+  EXPECT_FALSE(session.sceneInfo().loading);
+
+  // the image asked for again: it is drawn already, so it is the source at once
+  wanted.environment.source = Source::Image;
+  session.setSurroundings(wanted);
+  EXPECT_EQ(session.document().stage.surroundings.environment.source, Source::Image);
+  EXPECT_EQ(display.images.size(), 1u);
+}
+
 TEST(Session, AnEnvironmentImageThatCantBeReadLeavesTheLightAsItWas) {
   using Source = fv::scene::Environment::Source;
   FakeDisplay display;
