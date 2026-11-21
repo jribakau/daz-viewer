@@ -21,6 +21,10 @@ namespace {
 // metres, on the floor
 constexpr float kEmptyStageHeight    = 1.8f;
 constexpr float kEmptyStageHalfWidth = 0.5f;
+// How many times an added DAZ asset's SubD geometry (a figure, most clothes) is subdivided: once, as
+// DAZ Studio draws a figure in its viewport; smooth at a whole figure's distance, with a quarter of the
+// triangles of twice. A scene file says its own (io::SceneFile::subdivision).
+constexpr int kAddedSubdivision = 1;
 
 scene::Bounds emptyStage() {
   scene::Bounds bounds;
@@ -315,6 +319,47 @@ void Session::openSceneFile(const std::filesystem::path& path) {
         setScene(std::move(scene));
       } else
         updateLoading();
+    });
+  });
+}
+
+void Session::addDazAsset(const std::string& file) {
+  // its file's name without the folders and the extension (UTF-8, as the path is)
+  const std::string_view base = std::string_view(file).substr(file.rfind('/') + 1);
+  const std::string      name(base.substr(0, base.rfind('.')));
+  if(!m_daz) {
+    m_errors.push_back(std::format("{}: there is no DAZ content library to read it from", name));
+    return;
+  }
+  m_info.loadingName = name;
+  ++m_importsUnderWay;
+  updateLoading();
+  // added to a scene, the view on it stays; to none, it is framed (two added at once to none, too)
+  const bool keepView = !m_doc.scene->props.empty();
+  m_loader.post([this, file, name, keepView, daz = m_daz] {
+    const auto started  = std::chrono::steady_clock::now();
+    auto       loaded   = daz::loadAsset(*daz, {.asset = file}, {.subdivision = kAddedSubdivision});
+    const auto importMs = msSince(started);
+    if(!loaded) {
+      LOGW("Session: %s\n", loaded.error().c_str());
+      m_toUi([this, error = std::format("{}: {}", name, loaded.error())]() mutable {
+        --m_importsUnderWay;
+        m_errors.push_back(std::move(error));  // the scene stays as it was
+        updateLoading();
+      });
+      return;
+    }
+    for(const std::string& note : loaded->notes)
+      LOGW("Session: %s: %s\n", name.c_str(), note.c_str());
+    auto model = std::make_shared<const scene::Model>(std::move(loaded->model));
+    m_toUi([this, name, model, pose = std::move(loaded->pose), importMs, keepView]() mutable {
+      --m_importsUnderWay;
+      m_info.importMs = importMs;
+      m_keepNextView  = m_keepNextView || keepView;
+      // a new version: what was there, shared, and the asset after it
+      auto scene = std::make_shared<doc::Scene>(*m_doc.scene);
+      scene->props.push_back({.id = m_nextPropId++, .name = name, .model = std::move(model), .pose = std::move(pose)});
+      setScene(std::move(scene));
     });
   });
 }

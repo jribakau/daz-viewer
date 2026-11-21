@@ -2,6 +2,7 @@
 
 #include "app/folders.hpp"
 #include "app/image_saver.hpp"
+#include "app/library_dock.hpp"
 #include "app/render_panel.hpp"
 #include "app/sidebar.hpp"
 #include "app/stage_panels.hpp"
@@ -56,6 +57,7 @@ constexpr float kNoFrame = 0.0f;  // the frame guide's aspect for none: the view
 constexpr float kSameAspect       = 1e-3f;
 constexpr char  kFrameAspectKey[] = "view/frameAspect";  // the settings' key for the frame guide's aspect
 constexpr char  kWindowStateKey[] = "window/state";      // the panels' places, and which show
+constexpr int   kLibraryWidth     = 560;  // px, the Library's before it is ever resized: four cards across
 
 // The frame guide's aspect as last chosen (View › Frame guide); none until one is
 float savedFrameAspect() {
@@ -91,6 +93,10 @@ MainWindow::MainWindow(render::Device& device)
     m_cameraPanel->refresh();
   });
   addDockWidget(Qt::RightDockWidgetArea, m_sidebar);
+  m_library = new LibraryDock(this, [this](const std::string& file) { addDazAsset(QString::fromStdString(file)); });
+  m_library->setLibrary(contentLibrary(), contentCache());
+  addDockWidget(Qt::LeftDockWidgetArea, m_library);
+  resizeDocks({m_library}, {kLibraryWidth}, Qt::Horizontal);
   m_imageSaver = new ImageSaver(*this, m_viewport->viewport());
   buildMenus();
 
@@ -148,6 +154,10 @@ void MainWindow::buildMenus() {
   QAction* sidebar = m_sidebar->toggleViewAction();
   sidebar->setText(tr("&Sidebar"));
   view->addAction(sidebar);
+  QAction* library = m_library->toggleViewAction();
+  library->setText(tr("&Library"));
+  library->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_L));
+  view->addAction(library);
 
   QMenu* debug = menuBar()->addMenu(tr("&Debug"));
   debug->addAction(tr("&Stall the render thread for %1 s").arg(kStallTest.count()), this,
@@ -186,10 +196,20 @@ void MainWindow::showUnattended() {
   // the defaults, and the whole window the view's: a run's numbers don't hang on the last one's choices
   m_renderPanel->useDefaults();
   m_sidebar->hide();
+  m_library->hide();
   setAttribute(Qt::WA_ShowWithoutActivating);
   setWindowFlag(Qt::WindowDoesNotAcceptFocus);
   show();
   lower();
+}
+
+void MainWindow::addDazAsset(const QString& file) {
+  m_session->addDazAsset(file.toStdString());
+  updateStatus();
+}
+
+void MainWindow::showLibrary() {
+  m_library->show();
 }
 
 void MainWindow::openDialog() {

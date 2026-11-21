@@ -103,6 +103,12 @@ public:
   /// no props leaves the document's as they are. Whatever is opened after a .fvscene keeps its view,
   /// unless the scene is framed before it comes.
   void open(const std::filesystem::path& path);
+  /// Adds the DAZ asset at library path `file` (UTF-8: a figure, a character, a prop, a set, a light
+  /// preset) to the scene as a new prop at the origin, beside what is there: read on the loader from the
+  /// content library (setContentLibrary) as a scene file's DAZ props are, then a new version of the
+  /// document's scene with it at the end. A scene that held nothing is framed once it is drawn; one that
+  /// did keeps its view. If it can't be read, takeErrors says why and the scene stays as it was.
+  void addDazAsset(const std::string& file);
 
   /// Camera moves, in the view's pixels (OrbitCamera)
   void orbit(float dx, float dy);

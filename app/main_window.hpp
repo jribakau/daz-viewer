@@ -19,6 +19,7 @@ namespace fv::app {
 
 class CameraPanel;
 class ImageSaver;
+class LibraryDock;
 class LightPanel;
 class RenderPanel;
 class Sidebar;
@@ -44,6 +45,11 @@ public:
   void showUnattended();
   /// File › Save Image's: what saves the picture the viewport shows
   ImageSaver& imageSaver() { return *m_imageSaver; }
+  /// Adds the DAZ content library's file at library path `file` to the scene, as the Library's Add to
+  /// scene does (session::Session::addDazAsset)
+  void addDazAsset(const QString& file);
+  /// Shows the Library, an unattended run's too (which hides it), so it indexes the content library
+  void showLibrary();
 
 protected:
   void closeEvent(QCloseEvent* event) override;
@@ -60,7 +66,8 @@ private:
   LightPanel*                       m_lightPanel  = nullptr;  // m_sidebar's
   CameraPanel*                      m_cameraPanel = nullptr;  // m_sidebar's
   RenderPanel*                      m_renderPanel = nullptr;  // m_sidebar's
-  std::unique_ptr<session::Session> m_session;                // draws with m_viewport
+  LibraryDock*                      m_library     = nullptr;
+  std::unique_ptr<session::Session> m_session;  // draws with m_viewport
   QLabel*                           m_status = nullptr;
   QTimer                            m_statusTimer;
   ImageSaver*                       m_imageSaver      = nullptr;  // a child: File › Save Image

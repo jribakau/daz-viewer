@@ -42,7 +42,15 @@ int main(int argc, char* argv[]) {
                                      "With --smoke: at its end, save the picture to <file> (.png, .jpg or .exr) as File > "
                                      "Save Image does, and close once it is written. Give it again to save more.",
                                      "file");
-  parser.addOptions({validation, smoke, sceneFile, saveImage});
+  const QCommandLineOption addDaz("add-daz",
+                                  "Once the window is up, add the DAZ content library's file at library path <file> (a "
+                                  "figure, a prop, a set, a light preset) to the scene, as the Library's Add to scene does. "
+                                  "Give it again to add more.",
+                                  "file");
+  const QCommandLineOption library("library",
+                                   "Show the Library, in an unattended run too (which hides it): it indexes the content "
+                                   "library and draws its cards.");
+  parser.addOptions({validation, smoke, sceneFile, saveImage, addDaz, library});
   parser.process(app);
 
   [[maybe_unused]] const auto errorCount =
@@ -82,6 +90,10 @@ int main(int argc, char* argv[]) {
       return stopWith(error, &window);
     for(const QString& file : parser.values(sceneFile))
       window.open(file);
+    if(parser.isSet(library))
+      window.showLibrary();
+    for(const QString& file : parser.values(addDaz))
+      window.addDazAsset(file);
     if(parser.isSet(smoke) && parser.isSet(saveImage)) {
       fv::app::ImageSaver& saver = window.imageSaver();
       const QStringList    files = parser.values(saveImage);
