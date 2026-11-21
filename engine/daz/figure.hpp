@@ -5,8 +5,8 @@
 
 #include <cstdint>
 #include <expected>
-#include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace fv::daz {
@@ -25,17 +25,35 @@ struct LoadedAsset {
   std::vector<std::string> notes;  ///< what of it isn't drawn, or couldn't be read, a line each
 };
 
-/// Loads the .duf at library path `asset` (a figure, a character, a prop) and the items worn on it
-/// (`worn`: .duf library paths, its eyes, mouth, lashes, brows and clothes, each read once however
-/// often it is listed), as they stand at rest: each
-/// node's geometry with its UV set, as triangles in metres (DSON's are centimetres), a part for each
-/// of its material groups with the material the file gives that group, and the images they read,
-/// decoded beside each other. Not yet: posing, morphs, subdivision, material presets, and props'
-/// nodes' own transforms.
-/// @return the model, or why the asset couldn't be loaded; a worn item that can't be is a note
-[[nodiscard]] std::expected<LoadedAsset, std::string> loadAsset(AssetStore&                  store,
-                                                                const std::string&           asset,
-                                                                std::span<const std::string> worn,
-                                                                const LoadOptions&           options = {});
+/// An item a figure wears, and the material preset chosen for it
+struct WornItem {
+  std::string asset;  ///< its .duf's library path; a file of several items is read once
+  std::string color;  ///< a material preset over it (a hair's colour, brows' tint); empty for its own
+};
+
+/// A DAZ asset to load: what it is, what it wears, and the material presets over it
+struct AssetRequest {
+  std::string              asset;    ///< the .duf's library path: a figure, a character, a prop
+  std::vector<WornItem>    worn;     ///< its eyes, mouth, lashes, brows, clothes and hair
+  std::vector<std::string> presets;  ///< material presets over it, in the order they go on (a skin, eyes, makeup)
+};
+
+/// Where DAZ's own materials for Genesis 9's brows are (Character Addon Loader.dse puts them on what
+/// it loads), and the node each is for
+constexpr std::string_view kBrowMaterials = "data/Daz 3D/Genesis 9/Base/Tools/Script Loads/Eyebrows/";
+constexpr std::string_view kCardBrows     = "G9EyebrowCards";
+constexpr std::string_view kFiberBrows    = "G9EyebrowFibers";
+
+/// Loads a DAZ asset and what it wears as they stand at rest: each node's geometry with its UV set,
+/// as triangles in metres (DSON's are centimetres), a part for each of its material groups with the
+/// material the file gives that group, and the images they read, decoded beside each other. Material
+/// presets go over the materials as DAZ Studio puts them on (applyPreset()): a brow's own (DAZ's for
+/// its style), then those a character's post-load script names for each add-on it wears (Genesis 9's
+/// eyes, mouth, lashes), each item's colour, then the request's presets. Not yet: posing, morphs,
+/// subdivision, and props' nodes' own transforms.
+/// @return the model, or why the asset couldn't be loaded; a worn item or a preset that can't be is a note
+[[nodiscard]] std::expected<LoadedAsset, std::string> loadAsset(AssetStore&         store,
+                                                                const AssetRequest& request,
+                                                                const LoadOptions&  options = {});
 
 }  // namespace fv::daz

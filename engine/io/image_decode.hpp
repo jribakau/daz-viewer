@@ -23,6 +23,13 @@ struct DecodedImage {
 /// colour); data (roughness, normals) is linear. Volumes, cube maps and arrays are refused.
 [[nodiscard]] DecodedImage decodeImage(std::span<const std::byte> bytes, bool srgb);
 
+/// The format (a VkFormat) of an RGBA8 image decodeImage makes: sRGB-encoded colour when `srgb`
+uint32_t rgba8Format(bool srgb);
+
+/// Makes an RGBA8 image's levels below its first (any there are replaced), each from the one above by
+/// decodeImage's box filter: its colour in linear light when `srgb`, its alpha as it is
+void makeLevels(scene::Image& image, bool srgb);
+
 /// An environment image decoded, or why it couldn't be
 struct DecodedEnvironment {
   scene::EnvironmentImage image;

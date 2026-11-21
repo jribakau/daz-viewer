@@ -192,7 +192,10 @@ void Session::openSceneFile(const std::filesystem::path& path) {
                                          name, prop.name));
           continue;
         }
-        auto loaded = daz::loadAsset(*daz, prop.asset, prop.worn);
+        daz::AssetRequest request{.asset = prop.asset, .presets = prop.presets};
+        for(const io::SceneProp::Worn& worn : prop.worn)
+          request.worn.push_back({.asset = worn.asset, .color = worn.color});
+        auto loaded = daz::loadAsset(*daz, request);
         if(!loaded) {
           problems.push_back(std::format("{}: {}", name, loaded.error()));
           continue;

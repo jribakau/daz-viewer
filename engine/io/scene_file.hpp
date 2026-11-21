@@ -50,7 +50,17 @@ struct SceneProp {
   glm::mat4             toWorld = glm::mat4(1.0f);  ///< its transform through its parents'
   std::filesystem::path file;                       ///< a model's file, where it was found; empty when it wasn't
   std::string           asset;  ///< a DAZ asset's path in the content library, UTF-8 ("People/Genesis 9/…/Leyla 9.duf")
-  std::vector<std::string> worn;  ///< what a DAZ figure wears and shows, its items' library paths, in the file's order
+
+  /// An item a DAZ figure wears: its library path, and the material preset chosen for it (empty for its own)
+  struct Worn {
+    std::string asset;
+    std::string color;
+    bool        operator==(const Worn&) const = default;
+  };
+  std::vector<Worn> worn;  ///< what a DAZ figure wears and shows, in the file's order
+  /// The material presets over a DAZ figure, library paths in the order they go on: the file's
+  /// `materialPresets`, its `skin`, `eyes` and `makeup`, then `materialPresetsOver`
+  std::vector<std::string> presets;
 };
 
 /// What the native app takes from a Figure Viewer scene file (.fvscene) so far: its free view, what it

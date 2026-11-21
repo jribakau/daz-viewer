@@ -67,3 +67,14 @@ TEST(DazMaterial, ACutOutIsSeenThroughAndARefractingSurfaceIsClear) {
   EXPECT_TRUE(clear.material.film);
   EXPECT_FLOAT_EQ(clear.material.baseColor.w, 0.0f);
 }
+
+TEST(DazMaterial, AnImageIsItsFileOrWhereALayeredImageIsToCompositeIt) {
+  const auto file = parsed(R"({"image_library": [
+    {"id": "Skin", "map": [{"url": "/Runtime/Textures/Skin%201.jpg"}]},
+    {"id": "Eye Color-3", "map_size": [4096, 4096], "map": [{"color": [1, 1, 1]}, {"url": "/Runtime/Textures/Sclera.jpg"}]},
+    {"id": "Off", "map": [{"url": "/Runtime/Textures/Off.jpg", "active": false}]}]})");
+  EXPECT_EQ(fv::daz::libraryImage("#Skin", *file), "Runtime/Textures/Skin 1.jpg");
+  EXPECT_EQ(fv::daz::libraryImage("#Eye%20Color-3", *file), "layered:data/skin.duf#Eye Color-3");
+  EXPECT_FALSE(fv::daz::libraryImage("#Off", *file));
+  EXPECT_FALSE(fv::daz::libraryImage("#Missing", *file));
+}

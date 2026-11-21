@@ -1,16 +1,20 @@
 #include "engine/daz/figure.hpp"
 
 #include "engine/core/mapped_file.hpp"
+#include "engine/daz/layered.hpp"
 #include "engine/daz/material.hpp"
 #include "engine/daz/mesh.hpp"
+#include "engine/daz/preset.hpp"
 #include "engine/io/image_decode.hpp"
 
 #include <algorithm>
 #include <filesystem>
 #include <format>
+#include <cctype>
 #include <future>
 #include <map>
 #include <optional>
+#include <span>
 
 namespace fv::daz {
 
@@ -132,6 +136,63 @@ void takeAlpha(scene::Image& base, const scene::Image& opacity) {
   }
 }
 
+// A path a script or a scene file names, as a library path: forward slashes, no leading one
+std::string libraryPathOf(std::string_view path) {
+  std::string out(path);
+  std::ranges::replace(out, '\\', '/');
+  out.erase(0, out.find_first_not_of('/'));
+  return out;
+}
+
+// A library path as paths are told apart: lower case too (Windows' folders don't tell case apart, and
+// DAZ's scripts and scene files write the same file either way)
+std::string pathKey(std::string_view path) {
+  std::string key = libraryPathOf(path);
+  std::ranges::transform(key, key.begin(), [](char c) { return char(std::tolower(static_cast<unsigned char>(c))); });
+  return key;
+}
+
+// An add-on a character's post-load script loads (Genesis 9's eyes), and the material presets it puts
+// on it, as library paths
+struct Addon {
+  std::string              file;
+  std::vector<std::string> presets;
+};
+
+// The add-ons `duf`'s scene_post_load_script names (Character Addon Loader.dse's settings)
+std::vector<Addon> addonsOf(const DsonFile& duf) {
+  std::vector<Addon>   out;
+  simdjson::dom::array extras;
+  const auto           scene = member(duf.root(), "scene");
+  const auto           extra = scene ? member(*scene, "extra") : std::nullopt;
+  if(!extra || extra->get_array().get(extras) != simdjson::SUCCESS)
+    return out;
+  // settings nest as {"type": "settings", "value": {...}}
+  const auto valueOf = [](std::optional<Element> e, std::string_view key) -> std::optional<Element> {
+    const auto held = e ? member(*e, key) : std::nullopt;
+    return held ? member(*held, "value") : std::nullopt;
+  };
+  for(const Element block : extras) {
+    const auto            settings = member(block, "settings");
+    simdjson::dom::object addons;
+    if(const auto held = valueOf(settings, "PostLoadAddons"); !held || held->get_object().get(addons) != simdjson::SUCCESS)
+      continue;
+    for(const auto field : addons) {
+      const auto value = member(field.value, "value");
+      if(!value || textOf(*value, "AssetFile").empty())
+        continue;
+      Addon                 addon{.file = libraryPathOf(textOf(*value, "AssetFile"))};
+      simdjson::dom::object presets;
+      if(const auto held = valueOf(value, "Presets"); held && held->get_object().get(presets) == simdjson::SUCCESS)
+        for(const auto preset : presets)
+          if(const auto file = member(preset.value, "value"); file && !textOf(*file, "PresetFile").empty())
+            addon.presets.push_back(libraryPathOf(textOf(*file, "PresetFile")));
+      out.push_back(std::move(addon));
+    }
+  }
+  return out;
+}
+
 // A texture a material reads: an image, or a base colour image with a cut-out's grey as its alpha
 struct ImageKey {
   std::string path;     ///< empty: a white image under `opacity`
@@ -155,7 +216,8 @@ public:
 
   LoadedAsset out;
 
-  /// The .duf at `file`: each of its nodes' geometries, with the materials its scene gives them
+  /// The .duf at `file`, the next item: each of its nodes' geometries, with the materials its scene
+  /// gives them
   std::string addDuf(const std::string& file) {
     const auto duf = m_store.file(file);
     if(!duf)
@@ -163,18 +225,54 @@ public:
     const auto scene = member((*duf)->root(), "scene");
     if(!scene)
       return std::format("{} holds no scene: an asset alone isn't loaded yet", file);
-    simdjson::dom::array nodes, materials;
-    if(const auto list = member(*scene, "materials"))
-      (void)list->get_array().get(materials);
-    if(const auto list = member(*scene, "nodes"); !list || list->get_array().get(nodes) != simdjson::SUCCESS)
+    // its materials, none when it has none (a default simdjson array can't be walked)
+    std::vector<Element> materials;
+    simdjson::dom::array nodes, list;
+    if(const auto held = member(*scene, "materials"); held && held->get_array().get(list) == simdjson::SUCCESS)
+      for(const Element material : list)
+        materials.push_back(material);
+    if(const auto held = member(*scene, "nodes"); !held || held->get_array().get(nodes) != simdjson::SUCCESS)
       return std::format("{} has no nodes", file);
     for(const Element node : nodes) {
+      const std::string    name(textOf(node, "name", textOf(node, "id")));
       simdjson::dom::array geometries;
-      if(const auto list = member(node, "geometries"); list && list->get_array().get(geometries) == simdjson::SUCCESS)
+      if(const auto held = member(node, "geometries"); held && held->get_array().get(geometries) == simdjson::SUCCESS)
         for(const Element geometry : geometries)
-          addGeometry(**duf, geometry, materials);
+          addGeometry(**duf, geometry, materials, name);
     }
+    ++m_items;
     return {};
+  }
+
+  /// How many files have been read: the next one's item
+  uint32_t items() const { return m_items; }
+  /// Whether a node of that name came in with `item`
+  bool hasNode(uint32_t item, std::string_view node) const {
+    return std::ranges::any_of(m_surfaces, [&](const Surface& s) { return s.item == item && s.node == node; });
+  }
+
+  /// The material preset at `file` over the surfaces, `item` selected; one that lands on none is a note
+  void addPreset(const std::string& file, uint32_t item) {
+    const auto preset = m_store.file(libraryPathOf(file));
+    if(!preset)
+      return note(preset.error());
+    if(applyPreset(m_store, **preset, m_surfaces, item).changed == 0)
+      note(std::format("the material preset {} is for none of its surfaces", file));
+  }
+
+  /// Each surface's channels as the material the renderer draws, and the images it reads
+  void lowerSurfaces() {
+    for(const Surface& surface : m_surfaces) {
+      const Lowered  lowered = lower(surface.channels, surface.group);
+      const uint32_t index   = uint32_t(out.model.materials.size());
+      out.model.materials.push_back(lowered.material);
+      if(lowered.images.baseColor || lowered.images.opacity)
+        m_textures.push_back(
+            {.material = index,
+             .key = {.path = lowered.images.baseColor.value_or(""), .opacity = lowered.images.opacity.value_or("")}});
+      if(lowered.images.normal)
+        m_textures.push_back({.material = index, .normal = true, .key = {.path = *lowered.images.normal, .srgb = false}});
+    }
   }
 
   /// Decodes the images the materials read, beside each other, and points their textures at them
@@ -204,7 +302,7 @@ public:
 private:
   void note(std::string text) { out.notes.push_back(std::move(text)); }
 
-  void addGeometry(const DsonFile& duf, Element instance, simdjson::dom::array materials) {
+  void addGeometry(const DsonFile& duf, Element instance, std::span<const Element> materials, const std::string& node) {
     const std::string instanceId(textOf(instance, "id"));
     const auto        ref = parseRef(textOf(instance, "url"), duf.name());
     if(!ref)
@@ -253,36 +351,33 @@ private:
         continue;
       const uint32_t part = uint32_t(out.model.parts.size());
       out.model.parts.push_back(
-          {.vertices = set, .indices = mesh.groups[g], .material = materialFor(duf, materialOf[g], geometry->groups[g])});
+          {.vertices = set, .indices = mesh.groups[g], .material = surfaceFor(duf, materialOf[g], geometry->groups[g], node)});
       out.model.placements.push_back({.part = part, .node = 0});
     }
   }
 
-  // A group's material: its definition's channels, then the scene's over them
-  uint32_t materialFor(const DsonFile& duf, std::optional<Element> instance, const std::string& group) {
-    Channels channels;
+  // A group's surface, the material its part draws with once lowered: its definition's channels,
+  // then the scene's over them
+  uint32_t surfaceFor(const DsonFile& duf, std::optional<Element> instance, const std::string& group, const std::string& node) {
+    Surface surface{.item = m_items, .node = node, .group = group};
     if(instance) {
       if(const auto ref = parseRef(textOf(*instance, "url"), duf.name())) {
-        if(const auto definition = m_store.resolve(*ref, "material_library"))
-          channels.take(definition->entry, *definition->file);
-        else
+        if(const auto definition = m_store.resolve(*ref, "material_library")) {
+          surface.channels.take(definition->entry, *definition->file);
+          surface.shader = shaderOf(definition->entry);
+        } else
           note(definition.error());
       }
-      channels.take(*instance, duf);
+      surface.channels.take(*instance, duf);
+      if(std::string shader = shaderOf(*instance); !shader.empty())
+        surface.shader = std::move(shader);
     }
-    const Lowered  lowered = lower(channels, group);
-    const uint32_t index   = uint32_t(out.model.materials.size());
-    out.model.materials.push_back(lowered.material);
-    if(lowered.images.baseColor || lowered.images.opacity)
-      m_textures.push_back({.material = index,
-                            .key = {.path = lowered.images.baseColor.value_or(""), .opacity = lowered.images.opacity.value_or("")}});
-    if(lowered.images.normal)
-      m_textures.push_back({.material = index, .normal = true, .key = {.path = *lowered.images.normal, .srgb = false}});
-    return index;
+    m_surfaces.push_back(std::move(surface));
+    return uint32_t(m_surfaces.size() - 1);
   }
 
-  // An image from the library, decoded, its levels from the largest kept down
-  std::expected<scene::Image, std::string> read(const std::string& path, bool srgb) const {
+  // An image file from the library, decoded, all its levels
+  std::expected<scene::Image, std::string> readFile(const std::string& path, bool srgb) const {
     const auto file = m_store.library().find(path);
     if(!file)
       return std::unexpected(std::format("{} isn't in the content library", path));
@@ -292,8 +387,28 @@ private:
     io::DecodedImage decoded = io::decodeImage(mapped.bytes(), srgb);
     if(!decoded.ok())
       return std::unexpected(std::format("{}: {}", path, decoded.error));
-    keepUpTo(decoded.image, m_options.maxTextureSize);
     return std::move(decoded.image);
+  }
+
+  // The image a channel reads, its levels from the largest kept down: a file, or a layered image
+  // (libraryImage()'s "layered:<file>#<id>") composited
+  std::expected<scene::Image, std::string> read(const std::string& path, bool srgb) const {
+    if(!path.starts_with(kLayeredImage)) {
+      auto image = readFile(path, srgb);
+      if(image)
+        keepUpTo(*image, m_options.maxTextureSize);
+      return image;
+    }
+    const std::string_view where = std::string_view(path).substr(kLayeredImage.size());
+    const size_t           hash  = where.rfind('#');
+    const auto             file  = m_store.file(std::string(where.substr(0, hash)));
+    if(!file)
+      return std::unexpected(file.error());
+    const auto entry = (*file)->entry(where.substr(hash + 1), "image_library");
+    if(!entry)
+      return std::unexpected(std::format("{} has no image {}", (*file)->name(), where.substr(hash + 1)));
+    return composite(layeredImage(*entry), m_options.maxTextureSize, srgb,
+                     [this](const std::string& layer, bool colour) { return readFile(layer, colour); });
   }
 
   std::expected<scene::Image, std::string> decode(const ImageKey& key) const {
@@ -320,28 +435,55 @@ private:
 
   AssetStore&                 m_store;
   LoadOptions                 m_options;
+  uint32_t                    m_items = 0;  // files read
+  std::vector<Surface>        m_surfaces;   // a part's material is its index here
   std::vector<PendingTexture> m_textures;
 };
 }  // namespace
 
-std::expected<LoadedAsset, std::string> loadAsset(AssetStore&                  store,
-                                                  const std::string&           asset,
-                                                  std::span<const std::string> worn,
-                                                  const LoadOptions&           options) {
-  Builder builder(store, options);
+std::expected<LoadedAsset, std::string> loadAsset(AssetStore& store, const AssetRequest& request, const LoadOptions& options) {
+  const std::string& asset = request.asset;
+  Builder            builder(store, options);
   builder.out.model.name = std::filesystem::path(std::u8string(asset.begin(), asset.end())).stem().string();
   builder.out.model.nodes.push_back({.name = builder.out.model.name});
   if(std::string error = builder.addDuf(asset); !error.empty())
     return std::unexpected(std::move(error));
   // a file of several items (an outfit, a hair and its parts) is listed once an item: it is read once
-  std::vector<std::string> read = {asset};
-  for(const std::string& item : worn) {
-    if(std::ranges::contains(read, item))
+  std::map<std::string, uint32_t> itemOf = {{pathKey(asset), 0}};
+  for(const WornItem& worn : request.worn) {
+    const std::string key = pathKey(worn.asset);
+    if(itemOf.contains(key))
       continue;
-    read.push_back(item);
-    if(std::string error = builder.addDuf(item); !error.empty())
+    const uint32_t item = builder.items();
+    if(std::string error = builder.addDuf(worn.asset); !error.empty())
       builder.out.notes.push_back(std::move(error));
+    else
+      itemOf.emplace(key, item);
   }
+
+  // what the character's script puts on its add-ons: a brow style's own materials, then its own
+  for(uint32_t item = 1; item < builder.items(); ++item)
+    for(const std::string_view brows : {kCardBrows, kFiberBrows})
+      if(builder.hasNode(item, brows))
+        builder.addPreset(std::format("{}{} MAT.duf", kBrowMaterials, brows == kCardBrows ? "Card Eyebrows" : "Fiber Eyebrows"), item);
+  if(const auto duf = store.file(asset))
+    for(const Addon& addon : addonsOf(**duf))
+      if(const auto worn = itemOf.find(pathKey(addon.file)); worn != itemOf.end())
+        for(const std::string& preset : addon.presets)
+          builder.addPreset(preset, worn->second);
+  // each item's colour, once however often its file is listed
+  std::vector<std::pair<uint32_t, std::string>> colored;
+  for(const WornItem& worn : request.worn)
+    if(const auto item = itemOf.find(pathKey(worn.asset)); item != itemOf.end() && !worn.color.empty()) {
+      if(std::ranges::contains(colored, std::pair(item->second, worn.color)))
+        continue;
+      colored.emplace_back(item->second, worn.color);
+      builder.addPreset(worn.color, item->second);
+    }
+  for(const std::string& preset : request.presets)
+    builder.addPreset(preset, 0);
+
+  builder.lowerSurfaces();
   builder.decodeImages();
   if(std::string problem = builder.out.model.firstProblem(); !problem.empty())
     return std::unexpected(std::format("{}: {}", asset, problem));

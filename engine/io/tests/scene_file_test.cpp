@@ -316,7 +316,9 @@ TEST(SceneFile, ItsPropsStandWhereTheirParentsPutThemAndSayWhereTheyComeFrom) {
      "transform": {"t": [1, 0, 0], "r": [0, 0.7071068, 0, 0.7071068], "s": [1, 1, 1]}},
     {"id": "p:3", "kind": "character", "name": "Luxe Jet %21Complete", "parent": null, "visible": true,
      "transform": {"t": [0, 0, 0], "r": [0, 0, 0, 1], "s": [1, 1, 1]}, "source": {"path": null, "rel": "People/Genesis 9/Characters/Leyla 9.duf", "format": "duf"},
-     "figure": {"worn": [{"id": 1, "rel": "data/Eyes.duf", "visible": true}, {"id": 2, "rel": "data/Hat.duf", "visible": false}]}},
+     "figure": {"worn": [{"id": 1, "rel": "data/Eyes.duf", "visible": true}, {"id": 2, "rel": "data/Hat.duf", "visible": false},
+                         {"id": 3, "rel": "data/Hair.duf", "color": "data/Hair Black.duf"}],
+                "materialPresets": ["data/Makeup.duf"], "skin": "data/Skin.duf", "eyes": "data/Hazel.duf", "makeup": null}},
     {"id": "p:4", "kind": "light", "name": "Spot light", "parent": null, "visible": true}]})"));
   ASSERT_TRUE(file.ok()) << file.error;
   ASSERT_EQ(file.props.size(), 4u);
@@ -336,7 +338,10 @@ TEST(SceneFile, ItsPropsStandWhereTheirParentsPutThemAndSayWhereTheyComeFrom) {
   EXPECT_EQ(figure.kindName, "character");
   EXPECT_EQ(figure.name, "Luxe Jet !Complete");
   EXPECT_EQ(figure.asset, "People/Genesis 9/Characters/Leyla 9.duf");
-  EXPECT_EQ(figure.worn, std::vector<std::string>{"data/Eyes.duf"});  // the hidden hat left off
+  using Worn = fv::io::SceneProp::Worn;
+  EXPECT_EQ(figure.worn, (std::vector<Worn>{{"data/Eyes.duf", ""}, {"data/Hair.duf", "data/Hair Black.duf"}}));  // the hidden hat left off
+  // the presets as they go on: the list, then the skin and the eyes
+  EXPECT_EQ(figure.presets, (std::vector<std::string>{"data/Makeup.duf", "data/Skin.duf", "data/Hazel.duf"}));
   EXPECT_TRUE(figure.shown);
   EXPECT_EQ(file.props[3].kind, Kind::Light);
   EXPECT_TRUE(hasNote(file, "1 light")) << notesOf(file);

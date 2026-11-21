@@ -95,14 +95,17 @@ fv_module(daz
   SOURCES
     daz/dson.cpp daz/dson.hpp
     daz/figure.cpp daz/figure.hpp
+    daz/layered.cpp daz/layered.hpp
     daz/library.cpp daz/library.hpp
     daz/material.cpp daz/material.hpp
     daz/mesh.cpp daz/mesh.hpp
+    daz/preset.cpp daz/preset.hpp
   DEPS fastgltf::simdjson fv_scene
   PRIVATE_DEPS fv_core fv_io zlibstatic)
 fv_test(daz
-  SOURCES daz/tests/dson_test.cpp daz/tests/figure_test.cpp daz/tests/library_test.cpp daz/tests/material_test.cpp daz/tests/mesh_test.cpp
-  DEPS fv_daz zlibstatic)
+  SOURCES daz/tests/dson_test.cpp daz/tests/figure_test.cpp daz/tests/layered_test.cpp daz/tests/library_test.cpp daz/tests/material_test.cpp daz/tests/mesh_test.cpp
+    daz/tests/preset_test.cpp
+  DEPS fv_daz fv_io zlibstatic)
 
 # The document being worked on, as it is saved: plain data, no GPU, no files
 fv_module(doc

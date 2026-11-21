@@ -215,16 +215,27 @@ DecodedImage decodeStb(std::span<const std::byte> bytes, bool srgb) {
     return failed(std::format("PNG or JPEG: {}", stbi_failure_reason()));
 
   DecodedImage out;
-  out.image.format  = srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
+  out.image.format  = rgba8Format(srgb);
   out.image.width   = uint32_t(width);
   out.image.height  = uint32_t(height);
   const auto* first = reinterpret_cast<const std::byte*>(pixels.get());
   out.image.levels.emplace_back(first, first + size_t(width) * size_t(height) * kRgbaChannels);
-  for(uint32_t w = out.image.width, h = out.image.height; w > 1 || h > 1; w = std::max(w / 2, 1u), h = std::max(h / 2, 1u))
-    out.image.levels.push_back(halved(out.image.levels.back(), w, h, srgb));
+  makeLevels(out.image, srgb);
   return out;
 }
 }  // namespace
+
+uint32_t rgba8Format(bool srgb) {
+  return srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
+}
+
+void makeLevels(scene::Image& image, bool srgb) {
+  image.levels.resize(std::min<size_t>(image.levels.size(), 1));
+  if(image.levels.empty())
+    return;
+  for(uint32_t w = image.width, h = image.height; w > 1 || h > 1; w = std::max(w / 2, 1u), h = std::max(h / 2, 1u))
+    image.levels.push_back(halved(image.levels.back(), w, h, srgb));
+}
 
 DecodedEnvironment decodeEnvironmentImage(std::span<const std::byte> bytes) {
   const auto  fail = [](std::string why) { return DecodedEnvironment{.image = {}, .error = std::move(why)}; };

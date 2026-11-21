@@ -389,15 +389,26 @@ void readProps(const Json& file, const std::filesystem::path& folder, SceneFile&
           out.notes.push_back(std::format("its model {} isn't found at {}", prop.name, path.empty() ? rel : path));
       }
     }
-    // what a figure wears: its items shown, each by its path in the library
-    if(const Json* figure = member(record, "figure"); figure && prop.kind == Kind::Daz)
+    // what a figure wears: its items shown, each by its path in the library, with its colour; then
+    // the presets over it, as the app put them back on (fv_host_scene.cpp's restore)
+    if(const Json* figure = member(record, "figure"); figure && prop.kind == Kind::Daz) {
       if(const Json* worn = member(*figure, "worn"); worn && worn->is_array())
         for(const Json& item : *worn) {
           const Json* shown = member(item, "visible");
           if(const std::string rel = stringOf(member(item, "rel"));
              !rel.empty() && (!shown || !shown->is_boolean() || shown->get<bool>()))
-            prop.worn.push_back(rel);
+            prop.worn.push_back({.asset = rel, .color = stringOf(member(item, "color"))});
         }
+      for(const char* key : {"materialPresets", "skin", "eyes", "makeup", "materialPresetsOver"}) {
+        const Json* presets = member(*figure, key);
+        if(presets && presets->is_array()) {
+          for(const Json& preset : *presets)
+            if(std::string rel = stringOf(&preset); !rel.empty())
+              prop.presets.push_back(std::move(rel));
+        } else if(std::string rel = stringOf(presets); !rel.empty())
+          prop.presets.push_back(std::move(rel));
+      }
+    }
     toParent.push_back(transformOf(member(record, "transform")));
     const Json* shown = member(record, "visible");
     visible.push_back(!shown || !shown->is_boolean() || shown->get<bool>());
