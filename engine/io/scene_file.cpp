@@ -33,6 +33,14 @@ constexpr float kUprightTolerance = 1e-4f;
 // "#rrggbb": the hash, then two hex digits a channel
 constexpr size_t kHexColorLength = 7;
 constexpr int    kHexBase        = 16;
+// what a material edit's alphaMode names, as the renderer has it ("hash" is a stochastic cut, which
+// is how the renderer draws a blend's strands)
+constexpr std::pair<std::string_view, scene::Material::Alpha> kAlphaModes[] = {{"opaque", scene::Material::Alpha::Opaque},
+                                                                               {"cutout", scene::Material::Alpha::Mask},
+                                                                               {"hash", scene::Material::Alpha::Blend},
+                                                                               {"blend", scene::Material::Alpha::Blend}};
+// the strongest normal map an edit makes: the Material panel's slider's end
+constexpr float kMostNormalStrength = 2.0f;
 // No bound on a number, and an elevation's bound in degrees
 constexpr float kAnyNumber  = std::numeric_limits<float>::max();
 constexpr float kRightAngle = 90.0f;
@@ -362,6 +370,62 @@ Kind kindOf(const std::string& name) {
 }
 
 // The file's props, each with where it comes from, then placed through its parents
+// A material's edits (its record's `edits`); null values are edits taken off, which aren't saved
+MaterialEdits readEdits(const Json& record) {
+  MaterialEdits out;
+  const Json*   edits = member(record, "edits");
+  if(!edits || !edits->is_object())
+    return out;
+  const auto unit = [](const Json& value) -> std::optional<float> {
+    const auto number = numberOf(&value);
+    return number && *number >= 0.0f && *number <= 1.0f ? number : std::nullopt;
+  };
+  for(const auto& [key, value] : edits->items()) {
+    if(value.is_null())
+      continue;
+    bool read = true;
+    if(key == "color") {
+      const auto rgb = hexColorOf(&value);
+      read           = rgb.has_value();
+      if(rgb)
+        out.color = scene::linearFromSrgb(*rgb);
+    } else if(key == "roughness")
+      read = (out.roughness = unit(value)).has_value();
+    else if(key == "metalness")
+      read = (out.metallic = unit(value)).has_value();
+    else if(key == "opacity")
+      read = (out.opacity = unit(value)).has_value();
+    else if(key == "specular")
+      read = (out.specular = unit(value)).has_value();
+    else if(key == "normalStrength") {
+      const auto number = numberOf(&value);
+      read              = number && *number >= 0.0f && *number <= kMostNormalStrength;
+      if(read)
+        out.normalStrength = number;
+    } else if(key == "alphaMode") {
+      const std::string mode  = stringOf(&value);
+      const auto        found = std::ranges::find(kAlphaModes, mode, [](const auto& m) { return m.first; });
+      read                    = found != std::end(kAlphaModes);
+      if(read)
+        out.alpha = found->second;
+    } else
+      read = false;
+    if(!read)
+      out.unmade.push_back(key);
+  }
+  return out;
+}
+
+// A prop's material edits, by key (each material's are its own: their order doesn't matter)
+MaterialEditList readMaterials(const Json* materials) {
+  MaterialEditList out;
+  if(materials && materials->is_object())
+    for(const auto& [key, record] : materials->items())
+      if(MaterialEdits edits = readEdits(record); edits != MaterialEdits{})
+        out.emplace_back(key, std::move(edits));
+  return out;
+}
+
 void readProps(const Json& file, const std::filesystem::path& folder, SceneFile& out) {
   const Json* props = member(file, "props");
   if(!props || !props->is_array())
@@ -408,7 +472,10 @@ void readProps(const Json& file, const std::filesystem::path& folder, SceneFile&
         } else if(std::string rel = stringOf(presets); !rel.empty())
           prop.presets.push_back(std::move(rel));
       }
+      prop.materials = readMaterials(member(*figure, "materials"));
     }
+    if(const Json* model = member(record, "model"); model && prop.kind == Kind::Model)
+      prop.materials = readMaterials(member(*model, "materials"));
     toParent.push_back(transformOf(member(record, "transform")));
     const Json* shown = member(record, "visible");
     visible.push_back(!shown || !shown->is_boolean() || shown->get<bool>());
@@ -471,6 +538,49 @@ std::filesystem::path findMoved(const std::string& named, const std::filesystem:
     }
   }
   return {};
+}
+
+std::vector<std::string> applyMaterialEdits(scene::Model& model, std::span<const std::pair<std::string, MaterialEdits>> edits) {
+  // each material's key: its name, then "#n" for the n-th after the first of it
+  std::vector<std::string>                keys;
+  std::unordered_map<std::string, size_t> seen;
+  for(const scene::Material& material : model.materials) {
+    const size_t n = seen[material.name]++;
+    keys.push_back(n == 0 ? material.name : std::format("{}#{}", material.name, n));
+  }
+  std::vector<std::string> notes;
+  for(const auto& [key, edit] : edits) {
+    const auto at = std::ranges::find(keys, key);
+    if(at == keys.end()) {
+      notes.push_back(std::format("its material {} isn't there to edit", key));
+      continue;
+    }
+    scene::Material& material = model.materials[size_t(at - keys.begin())];
+    if(edit.color)
+      material.baseColor = glm::vec4(*edit.color, material.baseColor.w);
+    if(edit.roughness)
+      material.roughness = *edit.roughness;
+    if(edit.metallic)
+      material.metallic = *edit.metallic;
+    if(edit.specular)
+      material.specular = *edit.specular;
+    if(edit.normalStrength)
+      material.normalScale = *edit.normalStrength;
+    if(edit.opacity) {
+      material.baseColor.w = *edit.opacity;
+      if(*edit.opacity < 1.0f && material.alpha == scene::Material::Alpha::Opaque)
+        material.alpha = scene::Material::Alpha::Blend;
+    }
+    if(edit.alpha)  // over what the opacity made of it
+      material.alpha = *edit.alpha;
+    if(!edit.unmade.empty()) {
+      std::string names;
+      for(const std::string& name : edit.unmade)
+        names += (names.empty() ? "" : ", ") + name;
+      notes.push_back(std::format("its material {}'s edits {} aren't made yet", key, names));
+    }
+  }
+  return notes;
 }
 
 SceneFile readSceneFile(const std::filesystem::path& path) {

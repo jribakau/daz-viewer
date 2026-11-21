@@ -200,6 +200,8 @@ void Session::openSceneFile(const std::filesystem::path& path) {
           problems.push_back(std::format("{}: {}", name, loaded.error()));
           continue;
         }
+        for(std::string& note : io::applyMaterialEdits(loaded->model, prop.materials))
+          loaded->notes.push_back(std::move(note));
         for(const std::string& note : loaded->notes)
           LOGW("Session: %s: %s\n", prop.name.c_str(), note.c_str());
         props.push_back(
@@ -223,7 +225,15 @@ void Session::openSceneFile(const std::filesystem::path& path) {
           LOGW("Session: %s: %s\n", prop.file.filename().string().c_str(), note.c_str());
         model = std::make_shared<const scene::Model>(std::move(imported.model));
       }
-      props.push_back({.name = prop.name, .source = prop.file, .model = model, .toWorld = prop.toWorld});
+      // its own materials where the file edits them: a copy of the model the other props share
+      std::shared_ptr<const scene::Model> shown = model;
+      if(!prop.materials.empty()) {
+        auto edited = std::make_shared<scene::Model>(*model);
+        for(const std::string& note : io::applyMaterialEdits(*edited, prop.materials))
+          LOGW("Session: %s: %s\n", prop.name.c_str(), note.c_str());
+        shown = std::move(edited);
+      }
+      props.push_back({.name = prop.name, .source = prop.file, .model = std::move(shown), .toWorld = prop.toWorld});
     }
     if(sets > 0)
       LOGI("Session: %s: its %zu DAZ set(s) and vehicle(s) aren't loaded yet\n", name.c_str(), sets);

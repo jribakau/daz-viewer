@@ -318,7 +318,9 @@ TEST(SceneFile, ItsPropsStandWhereTheirParentsPutThemAndSayWhereTheyComeFrom) {
      "transform": {"t": [0, 0, 0], "r": [0, 0, 0, 1], "s": [1, 1, 1]}, "source": {"path": null, "rel": "People/Genesis 9/Characters/Leyla 9.duf", "format": "duf"},
      "figure": {"worn": [{"id": 1, "rel": "data/Eyes.duf", "visible": true}, {"id": 2, "rel": "data/Hat.duf", "visible": false},
                          {"id": 3, "rel": "data/Hair.duf", "color": "data/Hair Black.duf"}],
-                "materialPresets": ["data/Makeup.duf"], "skin": "data/Skin.duf", "eyes": "data/Hazel.duf", "makeup": null}},
+                "materialPresets": ["data/Makeup.duf"], "skin": "data/Skin.duf", "eyes": "data/Hazel.duf", "makeup": null,
+                "materials": {"Eyebrows_Primary": {"edits": {"alphaMode": "blend", "color": "#FF0000", "irisColor": "#00ff00", "roughness": 7}},
+                              "Lips": {"edits": {"color": null}}}}},
     {"id": "p:4", "kind": "light", "name": "Spot light", "parent": null, "visible": true}]})"));
   ASSERT_TRUE(file.ok()) << file.error;
   ASSERT_EQ(file.props.size(), 4u);
@@ -342,6 +344,15 @@ TEST(SceneFile, ItsPropsStandWhereTheirParentsPutThemAndSayWhereTheyComeFrom) {
   EXPECT_EQ(figure.worn, (std::vector<Worn>{{"data/Eyes.duf", ""}, {"data/Hair.duf", "data/Hair Black.duf"}}));  // the hidden hat left off
   // the presets as they go on: the list, then the skin and the eyes
   EXPECT_EQ(figure.presets, (std::vector<std::string>{"data/Makeup.duf", "data/Skin.duf", "data/Hazel.duf"}));
+  // its material edits: those this app makes, and the names of those it doesn't (an iris colour, a
+  // roughness out of range); an edit taken off isn't one
+  ASSERT_EQ(figure.materials.size(), 1u);
+  const auto& [brows, edits] = figure.materials[0];
+  EXPECT_EQ(brows, "Eyebrows_Primary");
+  EXPECT_EQ(edits.alpha, fv::scene::Material::Alpha::Blend);
+  EXPECT_EQ(edits.color, glm::vec3(1, 0, 0));
+  EXPECT_FALSE(edits.roughness);
+  EXPECT_EQ(edits.unmade, (std::vector<std::string>{"irisColor", "roughness"}));
   EXPECT_TRUE(figure.shown);
   EXPECT_EQ(file.props[3].kind, Kind::Light);
   EXPECT_TRUE(hasNote(file, "1 light")) << notesOf(file);
@@ -358,4 +369,26 @@ TEST(SceneFile, AMovedFileIsFoundByTheLongestEndOfItsPathBelowTheSceneOrAFolderA
   EXPECT_EQ(fv::io::findMoved("F:/old/repo/samples/hdri/sky.hdr", scene), scene / "hdri" / "sky.hdr");
   EXPECT_EQ(fv::io::findMoved("hdri/sky.hdr", scene), scene / "hdri" / "sky.hdr");
   EXPECT_TRUE(fv::io::findMoved("F:/old/repo/nowhere.glb", scene).empty());
+}
+
+TEST(SceneFile, MaterialEditsGoOnTheMaterialsTheyNameTheNthOfANameByItsNumber) {
+  fv::scene::Model model;
+  for(const char* name : {"Body", "Lips", "Body"})
+    model.materials.push_back({.name = name});
+  using Alpha = fv::scene::Material::Alpha;
+  fv::io::MaterialEditList edits = {{"Body#1", {.color = glm::vec3(0, 0, 1), .roughness = 0.25f, .opacity = 0.5f}},
+                                    {"Lips", {.metallic = 0.0f, .opacity = 0.5f, .alpha = Alpha::Mask, .unmade = {"irisColor", "tone"}}},
+                                    {"Hat", {.roughness = 0.5f}}};
+  const std::vector<std::string> notes = fv::io::applyMaterialEdits(model, edits);
+  // the second Body, seen through at its opacity; the first as it was
+  EXPECT_EQ(model.materials[2].baseColor, glm::vec4(0, 0, 1, 0.5f));
+  EXPECT_FLOAT_EQ(model.materials[2].roughness, 0.25f);
+  EXPECT_EQ(model.materials[2].alpha, Alpha::Blend);
+  EXPECT_EQ(model.materials[0].baseColor, glm::vec4(1));
+  // an alpha mode the file gives is kept over what the opacity would make of it
+  EXPECT_EQ(model.materials[1].alpha, Alpha::Mask);
+  EXPECT_FLOAT_EQ(model.materials[1].metallic, 0.0f);
+  ASSERT_EQ(notes.size(), 2u);
+  EXPECT_NE(notes[0].find("irisColor, tone"), std::string::npos) << notes[0];
+  EXPECT_NE(notes[1].find("Hat"), std::string::npos) << notes[1];
 }
