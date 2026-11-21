@@ -1,6 +1,8 @@
 #pragma once
 
 #include "engine/scene/camera.hpp"
+
+#include <glm/glm.hpp>
 #include "engine/scene/surroundings.hpp"
 #include "engine/scene/look.hpp"
 
@@ -32,10 +34,30 @@ private:
   std::vector<Change> m_changes;
 };
 
-/// What the native app takes from a Figure Viewer scene file (.fvscene) so far: its free view, and
-/// what it changes of the look and the lighting. What else the file asks for that isn't drawn yet is
-/// listed in `notes`.
+/// A prop a scene file lists (the app's sceneFile.ts ScenePropRecord): what it is, where it stands, and
+/// where it comes from
+struct SceneProp {
+  /// What it is: a model read from a glTF file; a DAZ asset (a figure, a character, a set, a vehicle);
+  /// or what has no geometry of its own (a camera, a light, a group, and a kind this app doesn't know)
+  enum class Kind { Model, Daz, Camera, Light, Group };
+
+  std::string           id;      ///< the file's own ("p:1"), which a child's parent names
+  std::string           parent;  ///< its parent's id; empty at the scene's root
+  Kind                  kind = Kind::Group;
+  std::string           kindName;                   ///< as the file names it ("figure", "set")
+  std::string           name;                       ///< its percent-escapes decoded
+  bool                  shown   = true;             ///< it and every prop it stands in are visible
+  glm::mat4             toWorld = glm::mat4(1.0f);  ///< its transform through its parents'
+  std::filesystem::path file;                       ///< a model's file, where it was found; empty when it wasn't
+  std::string           asset;  ///< a DAZ asset's path in the content library, UTF-8 ("People/Genesis 9/…/Leyla 9.duf")
+  std::vector<std::string> worn;  ///< what a DAZ figure wears and shows, its items' library paths, in the file's order
+};
+
+/// What the native app takes from a Figure Viewer scene file (.fvscene) so far: its free view, what it
+/// changes of the look and the lighting, and its props. What else the file asks for that isn't drawn
+/// yet is listed in `notes`.
 struct SceneFile {
+  std::vector<SceneProp>           props;         ///< in the file's order
   std::optional<scene::CameraView> view;          ///< the free view; none when the file has none
   Changes<scene::Look>             look;          ///< the exposure, the tone map and the grade
   Changes<scene::Surroundings>     surroundings;  ///< the environment, the sun and the ground
@@ -50,7 +72,14 @@ struct SceneFile {
 /// balance and the grade, the app's warmth taken into the white balance) and the lighting
 /// (`lighting`: the environment and the sun; `raster.ground`). An HDR environment's file (`lighting.hdri`)
 /// is found where it says, or by its name beside the scene file or in an `hdri` folder there; the
-/// studio stands in for one that isn't. Its props aren't loaded: open a glTF of the scene beside it.
+/// studio stands in for one that isn't. Its props (`props`) are listed with their transforms through
+/// their parents and their files; a file that has moved with the scene is found (findMoved).
 [[nodiscard]] SceneFile readSceneFile(const std::filesystem::path& path);
+
+/// A file a scene file in `folder` names (`named`, UTF-8), as it was saved: where it says (beside the
+/// scene file when relative), or, moved with its folders, at the end of that path below `folder` or a
+/// folder above it, the longest end first (".../3d/samples/hdri/sky.hdr" in "samples/hdri" beside a
+/// scene file in the repository it moved with). Empty when it isn't in any of those.
+[[nodiscard]] std::filesystem::path findMoved(const std::string& named, const std::filesystem::path& folder);
 
 }  // namespace fv::io

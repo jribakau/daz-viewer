@@ -84,9 +84,11 @@ TEST(SceneFile, ReadsTheFreeViewTheLookAndTheLightingAndNotesWhatIsntDrawnYet) {
   EXPECT_NEAR(light.sun.softness, 133.333333f, 1e-4f);
   EXPECT_EQ(light.ground.mode, Ground::Mode::Floor);
 
-  // what isn't drawn: the figure itself; a white tint in capitals is still white
-  EXPECT_TRUE(hasNote(file, "prop"));
-  EXPECT_EQ(file.notes.size(), 1u) << notesOf(file);
+  // the figure is a prop of the file's, which the session loads; a white tint in capitals is still
+  // white, so nothing of the light is noted
+  ASSERT_EQ(file.props.size(), 1u);
+  EXPECT_EQ(file.props[0].kind, fv::io::SceneProp::Kind::Daz);
+  EXPECT_TRUE(file.notes.empty()) << notesOf(file);
 }
 
 TEST(SceneFile, LightingTheFileDoesntGiveStaysAsItWas) {
@@ -303,4 +305,52 @@ TEST(SceneFile, ReadsTheLenssDepthOfField) {
   EXPECT_FLOAT_EQ(lens.bladeRotationDeg, 12.0f);
   EXPECT_NEAR(lens.apertureRadiusM(), 0.085f / 2.8f, 1e-6f);  // half of 85 mm over 1.4
   EXPECT_FALSE(hasNote(file, "depth of field")) << notesOf(file);
+}
+
+TEST(SceneFile, ItsPropsStandWhereTheirParentsPutThemAndSayWhereTheyComeFrom) {
+  const std::filesystem::path model = writeFile("chair.glb", "glTF");
+  const auto                  file  = readSceneFile(writeFile("props.fvscene", R"({"version": 3, "props": [
+    {"id": "p:2", "kind": "model", "name": "chair", "parent": "p:1", "visible": true,
+     "transform": {"t": [0, 0, 2], "r": [0, 0, 0, 1], "s": [2, 2, 2]}, "source": {"path": "F:/gone/props/chair.glb", "rel": null, "format": "glb"}},
+    {"id": "p:1", "kind": "group", "name": "Room", "parent": null, "visible": false,
+     "transform": {"t": [1, 0, 0], "r": [0, 0.7071068, 0, 0.7071068], "s": [1, 1, 1]}},
+    {"id": "p:3", "kind": "character", "name": "Luxe Jet %21Complete", "parent": null, "visible": true,
+     "transform": {"t": [0, 0, 0], "r": [0, 0, 0, 1], "s": [1, 1, 1]}, "source": {"path": null, "rel": "People/Genesis 9/Characters/Leyla 9.duf", "format": "duf"},
+     "figure": {"worn": [{"id": 1, "rel": "data/Eyes.duf", "visible": true}, {"id": 2, "rel": "data/Hat.duf", "visible": false}]}},
+    {"id": "p:4", "kind": "light", "name": "Spot light", "parent": null, "visible": true}]})"));
+  ASSERT_TRUE(file.ok()) << file.error;
+  ASSERT_EQ(file.props.size(), 4u);
+  using Kind = fv::io::SceneProp::Kind;
+
+  const auto& chair = file.props[0];
+  EXPECT_EQ(chair.kind, Kind::Model);
+  EXPECT_EQ(chair.file, model);  // moved: found beside the scene file
+  EXPECT_FALSE(chair.shown);     // its group is hidden
+  // scaled, then the group's quarter turn about +Y takes +Z to +X, then its move
+  const glm::vec4 at = chair.toWorld * glm::vec4(0, 0, 0, 1);
+  EXPECT_NEAR(glm::distance(glm::vec3(at), glm::vec3(3, 0, 0)), 0.0f, 1e-5f);
+  EXPECT_NEAR(glm::length(glm::vec3(chair.toWorld[0])), 2.0f, 1e-5f);
+
+  const auto& figure = file.props[2];
+  EXPECT_EQ(figure.kind, Kind::Daz);
+  EXPECT_EQ(figure.kindName, "character");
+  EXPECT_EQ(figure.name, "Luxe Jet !Complete");
+  EXPECT_EQ(figure.asset, "People/Genesis 9/Characters/Leyla 9.duf");
+  EXPECT_EQ(figure.worn, std::vector<std::string>{"data/Eyes.duf"});  // the hidden hat left off
+  EXPECT_TRUE(figure.shown);
+  EXPECT_EQ(file.props[3].kind, Kind::Light);
+  EXPECT_TRUE(hasNote(file, "1 light")) << notesOf(file);
+}
+
+TEST(SceneFile, AMovedFileIsFoundByTheLongestEndOfItsPathBelowTheSceneOrAFolderAbove) {
+  const std::filesystem::path root  = std::filesystem::path(testing::TempDir()) / "fv_moved" / "repo";
+  const std::filesystem::path scene = root / "samples";
+  std::filesystem::create_directories(root / "resources" / "vehicles");
+  std::filesystem::create_directories(scene / "hdri");
+  std::ofstream(root / "resources" / "vehicles" / "jet.glb") << "glTF";
+  std::ofstream(scene / "hdri" / "sky.hdr") << "#?RADIANCE";
+  EXPECT_EQ(fv::io::findMoved("F:/old/repo/resources/vehicles/jet.glb", scene), root / "resources" / "vehicles" / "jet.glb");
+  EXPECT_EQ(fv::io::findMoved("F:/old/repo/samples/hdri/sky.hdr", scene), scene / "hdri" / "sky.hdr");
+  EXPECT_EQ(fv::io::findMoved("hdri/sky.hdr", scene), scene / "hdri" / "sky.hdr");
+  EXPECT_TRUE(fv::io::findMoved("F:/old/repo/nowhere.glb", scene).empty());
 }

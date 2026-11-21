@@ -1,0 +1,37 @@
+#include "app/folders.hpp"
+
+#include <QCoreApplication>
+#include <QSettings>
+#include <QStringList>
+
+namespace fv::app {
+
+namespace {
+// the settings' list of content folders, and the repository's own library
+constexpr char kLibrariesKey[]  = "daz/libraries";
+constexpr char kAssetsLibrary[] = "assets/daz";
+}  // namespace
+
+std::filesystem::path findFolderAbove(const std::filesystem::path& from, const std::filesystem::path& relative) {
+  std::error_code unreadable;  // a folder that can't be looked in is passed over
+  for(std::filesystem::path folder = from; !folder.empty(); folder = folder.parent_path()) {
+    if(const std::filesystem::path found = folder / relative; std::filesystem::is_directory(found, unreadable))
+      return found;
+    if(folder == folder.parent_path())
+      break;  // the drive's root
+  }
+  return {};
+}
+
+std::vector<std::filesystem::path> contentLibrary() {
+  std::vector<std::filesystem::path> folders;
+  for(const QString& folder : QSettings().value(kLibrariesKey).toStringList())
+    folders.emplace_back(folder.toStdWString());
+  if(folders.empty())
+    if(std::filesystem::path assets = findFolderAbove(QCoreApplication::applicationDirPath().toStdWString(), kAssetsLibrary);
+       !assets.empty())
+      folders.push_back(std::move(assets));
+  return folders;
+}
+
+}  // namespace fv::app

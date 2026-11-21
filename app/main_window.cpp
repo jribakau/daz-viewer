@@ -1,5 +1,6 @@
 #include "app/main_window.hpp"
 
+#include "app/folders.hpp"
 #include "app/render_panel.hpp"
 #include "app/sidebar.hpp"
 #include "app/stage_panels.hpp"
@@ -73,6 +74,7 @@ MainWindow::MainWindow(render::Device& device)
     QMetaObject::invokeMethod(this, std::move(job), Qt::QueuedConnection);
   });
   m_viewport->setSession(m_session.get());
+  m_session->setContentLibrary(contentLibrary());
   m_sidebar = new Sidebar(this);
   m_renderPanel =
       new RenderPanel([this](const render::RenderSettings& settings) { m_viewport->viewport().setSettings(settings); });

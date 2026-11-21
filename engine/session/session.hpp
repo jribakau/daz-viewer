@@ -17,6 +17,9 @@
 namespace fv::io {
 struct SceneFile;
 }
+namespace fv::daz {
+class AssetStore;
+}
 
 namespace fv::session {
 
@@ -90,8 +93,11 @@ public:
   const doc::Document& document() const { return m_doc; }
 
   /// Opens a .gltf or .glb (imported on the loader, then the document's one prop, in place of what it
-  /// held) or a .fvscene (its view, and what it gives of the look and the lighting: the rest stays). A
-  /// glTF opened after a .fvscene keeps its view, unless the scene is framed before it comes.
+  /// held) or a .fvscene: its view, what it gives of the look and the lighting (the rest stays), and its
+  /// props in place of the document's, read on the loader: its glTF models, and its DAZ figures and
+  /// what they wear from the content library (setContentLibrary), at rest. Its DAZ sets, lights and
+  /// cameras aren't yet; one that lists no props leaves the document's as they are. Whatever is opened
+  /// after a .fvscene keeps its view, unless the scene is framed before it comes.
   void open(const std::filesystem::path& path);
 
   /// Camera moves, in the view's pixels (OrbitCamera)
@@ -114,6 +120,9 @@ public:
   void setSurroundings(const scene::Surroundings& surroundings);
   /// The view's lens: the camera stays where it stands, and its field follows
   void setLens(const scene::Lens& lens);
+  /// The DAZ content library a scene file's figures are read from: its folders, searched in order.
+  /// Files opened after it read from it; none at first, when a figure is reported missing.
+  void setContentLibrary(std::vector<std::filesystem::path> folders);
   /// What to call, on the UI thread, once a file has set the stage's look, surroundings or view, or an
   /// environment image has come in, so what shows them reads them again; the setters above don't
   /// call it
@@ -163,6 +172,7 @@ private:
   uint32_t                 m_importsUnderWay = 0;  // files asked for and not yet in the document
   std::shared_ptr<const doc::Scene> m_drawing;     // the version on its way to the display, until drawn
   uint32_t                          m_nextPropId = 1;
+  std::shared_ptr<daz::AssetStore>  m_daz;     // the content library's files, read on the loader; none without one
   core::Worker                      m_loader;  // last: it may still run a job that reads the rest
 };
 

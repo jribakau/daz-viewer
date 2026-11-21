@@ -1,0 +1,137 @@
+#include "engine/daz/library.hpp"
+
+#include "engine/core/mapped_file.hpp"
+
+#include <cctype>
+#include <format>
+
+namespace fv::daz {
+
+namespace {
+// a percent-escape: '%' and two hex digits
+constexpr size_t kEscapeLength = 3;
+constexpr int    kHexBase      = 16;
+
+int hexValue(char c) {
+  if(c >= '0' && c <= '9')
+    return c - '0';
+  if(c >= 'a' && c <= 'f')
+    return c - 'a' + 10;
+  if(c >= 'A' && c <= 'F')
+    return c - 'A' + 10;
+  return -1;
+}
+
+std::string lowered(std::string_view text) {
+  std::string out(text);
+  for(char& c : out)
+    c = char(std::tolower(static_cast<unsigned char>(c)));
+  return out;
+}
+
+// A UTF-8 library path as a path
+std::filesystem::path pathOf(std::string_view utf8) {
+  return std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(utf8.data()), utf8.size()));
+}
+}  // namespace
+
+std::string decodeUri(std::string_view text) {
+  std::string out;
+  out.reserve(text.size());
+  for(size_t i = 0; i < text.size(); ++i) {
+    if(text[i] != '%') {
+      out += text[i];
+      continue;
+    }
+    if(i + kEscapeLength > text.size())
+      return std::string(text);
+    const int high = hexValue(text[i + 1]), low = hexValue(text[i + 2]);
+    if(high < 0 || low < 0)
+      return std::string(text);
+    out += char(high * kHexBase + low);
+    i += kEscapeLength - 1;
+  }
+  return out;
+}
+
+std::optional<AssetRef> parseRef(std::string_view uri, std::string_view currentFile) {
+  if(uri.empty())
+    return std::nullopt;
+  // "name://", "file://" and the like are the scene's own
+  if(uri.front() != '/' && uri.front() != '#') {
+    size_t letters = 0;
+    while(letters < uri.size() && std::isalpha(static_cast<unsigned char>(uri[letters])))
+      ++letters;
+    if(letters > 0 && letters < uri.size() && uri[letters] == ':')
+      return std::nullopt;
+  }
+  const size_t           hash = uri.find('#');
+  const std::string_view file = hash == std::string_view::npos ? uri : uri.substr(0, hash);
+  AssetRef               ref;
+  if(file.empty())
+    ref.file = std::string(currentFile);
+  else {
+    ref.file = decodeUri(file);
+    ref.file.erase(0, ref.file.find_first_not_of('/'));
+  }
+  if(hash != std::string_view::npos) {
+    ref.id = decodeUri(uri.substr(hash + 1));
+    ref.id = ref.id.substr(0, ref.id.find('?'));  // a property path after it
+  }
+  return ref;
+}
+
+std::optional<std::filesystem::path> Library::find(std::string_view file) const {
+  const std::filesystem::path relative = pathOf(file);
+  // a library path is content: joined to a folder, an absolute one would replace it, and ".." climbs out
+  if(relative.empty() || relative.has_root_name() || relative.has_root_directory())
+    return std::nullopt;
+  if(const std::filesystem::path normal = relative.lexically_normal(); !normal.empty() && *normal.begin() == "..")
+    return std::nullopt;
+  std::error_code unreadable;  // a folder that can't be looked in is passed over
+  for(const std::filesystem::path& root : m_roots)
+    if(const std::filesystem::path path = root / relative; std::filesystem::is_regular_file(path, unreadable))
+      return path;
+  return std::nullopt;
+}
+
+std::expected<std::shared_ptr<const DsonFile>, std::string> AssetStore::file(const std::string& file) {
+  std::optional<std::promise<Parsed>> mine;  // this thread reads it: none had asked
+  std::shared_future<Parsed>          parsed;
+  {
+    std::lock_guard lock(m_mutex);
+    if(const auto found = m_files.find(lowered(file)); found != m_files.end())
+      parsed = found->second;
+    else {
+      mine.emplace();
+      parsed = mine->get_future().share();
+      m_files.emplace(lowered(file), parsed);
+    }
+  }
+  if(mine)
+    mine->set_value(read(file));
+  return parsed.get();
+}
+
+AssetStore::Parsed AssetStore::read(const std::string& file) const {
+  const auto path = m_library.find(file);
+  if(!path)
+    return std::unexpected(std::format("{} isn't in the content library", file));
+  const core::MappedFile mapped = core::MappedFile::open(*path);
+  if(!mapped.ok())
+    return std::unexpected(mapped.error());
+  return DsonFile::parse(mapped.bytes(), file);
+}
+
+std::expected<AssetStore::Found, std::string> AssetStore::resolve(const AssetRef& ref, std::string_view library) {
+  auto file = this->file(ref.file);
+  if(!file)
+    return std::unexpected(file.error());
+  if(ref.id.empty())
+    return Found{.file = *file, .entry = (*file)->root()};
+  if(const auto entry = (*file)->entry(ref.id, library))
+    return Found{.file = *file, .entry = *entry};
+  return std::unexpected(std::format("{} has no {}", ref.file, ref.id));
+}
+
+}  // namespace fv::daz

@@ -1,5 +1,7 @@
 #include "app/light_presets.hpp"
 
+#include "app/folders.hpp"
+
 #include <QObject>
 
 #include <string_view>
@@ -119,14 +121,7 @@ Surroundings LightPreset::on(Surroundings surroundings) const {
 }
 
 std::filesystem::path findSampleImages(const std::filesystem::path& from) {
-  std::error_code unreadable;
-  for(std::filesystem::path folder = from; !folder.empty(); folder = folder.parent_path()) {
-    if(const std::filesystem::path images = folder / kSamples / kSampleImages; std::filesystem::is_directory(images, unreadable))
-      return images;
-    if(folder == folder.parent_path())
-      break;  // the drive's root
-  }
-  return {};
+  return findFolderAbove(from, std::filesystem::path(kSamples) / kSampleImages);
 }
 
 }  // namespace fv::app

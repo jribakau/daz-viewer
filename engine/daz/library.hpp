@@ -1,0 +1,81 @@
+#pragma once
+
+#include "engine/daz/dson.hpp"
+
+#include <expected>
+#include <filesystem>
+#include <future>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace fv::daz {
+
+/// What a DSON URI points at ("/data/DAZ%203D/Genesis%209/Base/Genesis9.dsf#Genesis9"): a file in the
+/// content library, and an entry in it
+struct AssetRef {
+  std::string file;  ///< its path in the library, decoded, without a leading slash; UTF-8
+  std::string id;    ///< the entry's id, decoded; empty for the whole file
+
+  bool operator==(const AssetRef&) const = default;
+};
+
+/// A URI component with its percent-escapes decoded; as it is when one is broken
+std::string decodeUri(std::string_view text);
+/// The asset `uri` points at: "#id" alone means an entry of `currentFile`, a property path after the
+/// id ("#Genesis9:?value") is left off. None for a scene's own names ("name://@selection") and other
+/// schemes, which aren't library files.
+std::optional<AssetRef> parseRef(std::string_view uri, std::string_view currentFile);
+
+/// A DAZ content library: folders searched in order for a library path ("data/DAZ 3D/…"), as DAZ
+/// Studio searches its content directories
+class Library {
+public:
+  explicit Library(std::vector<std::filesystem::path> roots)
+      : m_roots(std::move(roots)) {}
+  const std::vector<std::filesystem::path>& roots() const { return m_roots; }
+  /// The file at library path `file` (UTF-8, forward slashes) in the first folder that has it; none
+  /// when none does, and for a path that would leave the folders (absolute, or climbing with "..")
+  std::optional<std::filesystem::path> find(std::string_view file) const;
+
+private:
+  std::vector<std::filesystem::path> m_roots;
+};
+
+/// The library's files as they are asked for: each read and parsed once, on whichever thread first
+/// asks (others asking meanwhile wait for it), and kept for as long as the store; and the entries
+/// references point at. Any thread may use it.
+class AssetStore {
+public:
+  explicit AssetStore(Library library)
+      : m_library(std::move(library)) {}
+
+  const Library& library() const { return m_library; }
+  /// The file at library path `file`, parsed
+  /// @return the file, or why not: it isn't in the library, or can't be read
+  std::expected<std::shared_ptr<const DsonFile>, std::string> file(const std::string& file);
+
+  /// An entry a reference points at, and the file that holds it
+  struct Found {
+    std::shared_ptr<const DsonFile> file;
+    Element                         entry;
+  };
+  /// The entry `ref` points at, in its file's `library` array ("node_library"), or in any of its
+  /// *_library arrays with none given
+  std::expected<Found, std::string> resolve(const AssetRef& ref, std::string_view library = {});
+
+private:
+  using Parsed = std::expected<std::shared_ptr<const DsonFile>, std::string>;
+  /// Reads and parses a file, on the thread that asked first
+  Parsed read(const std::string& file) const;
+
+  Library    m_library;
+  std::mutex m_mutex;
+  std::map<std::string, std::shared_future<Parsed>> m_files;  // by library path, lowercased (Windows' folders don't tell case apart)
+};
+
+}  // namespace fv::daz

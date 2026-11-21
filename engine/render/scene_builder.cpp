@@ -104,6 +104,12 @@ std::string SceneBuilder::build(const scene::RenderScene& scene, GpuScene& into)
     return std::format("{} ({})", what, string_VkResult(result));
   };
 
+  // nothing placed (a scene file whose props are none this app draws yet): an empty scene, which the
+  // renderer draws as the empty stage, rather than buffers of no size, which Vulkan refuses
+  if(scene.placements.empty() || scene.parts.empty()) {
+    into.destroy();
+    return {};
+  }
   std::vector<GpuScene::Upload> uploads;
   if(std::string error = into.create(*m_device, *m_alloc, scene, uploads); !error.empty())
     return error;

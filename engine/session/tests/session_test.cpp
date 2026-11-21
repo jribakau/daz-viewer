@@ -385,3 +385,36 @@ TEST(Session, AnEnvironmentImageThatCantBeReadLeavesTheLightAsItWas) {
   EXPECT_EQ(session.document().stage.surroundings.environment.source, Source::Studio);
   EXPECT_FALSE(session.sceneInfo().loading);
 }
+
+TEST(Session, AScenesModelsAreItsPropsWhereItPutsThem) {
+  FakeDisplay display;
+  UiQueue     ui;
+  Session     session(display, ui.poster());
+  openAndBuild(session, display, ui);  // a scene there before
+  const std::string triangle = writeTriangle().generic_string();
+  session.open(writeText("props.fvscene", R"({"version": 3, "props": [
+    {"id": "p:1", "kind": "group", "name": "Group", "parent": null, "visible": true, "transform": {"t": [1, 0, 0], "r": [0, 0, 0, 1], "s": [1, 1, 1]}},
+    {"id": "p:2", "kind": "model", "name": "triangle", "parent": "p:1", "visible": true,
+     "transform": {"t": [0, 0, 2], "r": [0, 0, 0, 1], "s": [1, 1, 1]}, "source": {"path": ")"
+                                              + triangle + R"(", "rel": null, "format": "gltf"}},
+    {"id": "p:3", "kind": "model", "name": "hidden", "parent": null, "visible": false, "source": {"path": ")"
+                                              + triangle + R"(", "rel": null, "format": "gltf"}},
+    {"id": "p:4", "kind": "model", "name": "lost", "parent": null, "visible": true, "source": {"path": "F:/gone/lost.glb", "rel": null, "format": "glb"}},
+    {"id": "p:5", "kind": "figure", "name": "Leyla 9", "parent": null, "visible": true, "source": {"path": null, "rel": "People/Genesis 9/Characters/Leyla 9.duf", "format": "duf"}}]})"));
+  EXPECT_TRUE(session.sceneInfo().loading);
+  ASSERT_TRUE(ui.runNext());  // read, and its models imported
+
+  const auto& props = session.document().scene->props;
+  ASSERT_EQ(props.size(), 1u);  // the shown model found: not the hidden one, the lost one or the figure
+  EXPECT_EQ(props[0].name, "triangle");
+  EXPECT_NEAR(glm::distance(glm::vec3(props[0].toWorld[3]), glm::vec3(1, 0, 2)), 0.0f, 1e-5f);
+  // the lost model, and the figure with no content library to read it from
+  const std::vector<std::string> errors = session.takeErrors();
+  ASSERT_EQ(errors.size(), 2u);
+  EXPECT_NE(errors[0].find("lost"), std::string::npos) << errors[0];
+  EXPECT_NE(errors[1].find("content library"), std::string::npos) << errors[1];
+
+  ASSERT_TRUE(ui.runNext());  // posed and placed: the display is asked to build it
+  ASSERT_EQ(display.scenes.size(), 2u);
+  EXPECT_NEAR(display.scenes.back().bounds.min.z, 2.0f, 1e-5f);
+}

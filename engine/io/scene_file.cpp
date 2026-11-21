@@ -3,6 +3,8 @@
 #include "engine/core/mapped_file.hpp"
 #include "engine/scene/color.hpp"
 
+#include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/quaternion.hpp>
 #include <json.hpp>  // nlohmann's, from nvpro_core2's third_party
 
 #include <algorithm>
@@ -10,6 +12,7 @@
 #include <cmath>
 #include <format>
 #include <limits>
+#include <unordered_map>
 
 namespace fv::io {
 
@@ -39,8 +42,8 @@ constexpr float kMostGrade = 2.0f;
 // reach either way (fv_lighting.cpp): a strong warming filter is 50
 constexpr float kMiredScale = 1e6f;
 constexpr float kMostWarmth = 300.0f;
-// where a scene file's HDRIs are looked for beside it, once moved: the app's samples' folder of them
-constexpr std::string_view kImageFolder = "hdri";
+// a percent-escape's hex digits (sceneFile.ts writes a name as encodeURIComponent has it)
+constexpr size_t kEscapeDigits = 2;
 // The light mix's groups (lightMix.ts's MIX_GROUPS): the app reads no others, and a tint of white
 // leaves a group's colour as it is
 constexpr std::string_view kMixGroups[] = {"sky", "sun", "glow", "lamps", "lamps2", "lamps3"};
@@ -206,24 +209,11 @@ void readLook(const Json& file, SceneFile& out) {
   }
 }
 
-// The HDRI a scene file in `folder` names (`named`, UTF-8): where it says, or by its name beside the
-// file or in an `hdri` folder there, as the app's samples keep theirs, when it has moved with them.
-// Empty when it is in none of those.
-std::filesystem::path findImage(const std::string& named, const std::filesystem::path& folder) {
-  const std::filesystem::path given(named);
-  const std::filesystem::path name = given.filename();
-  std::error_code             unreadable;  // a place that can't be looked in is passed over
-  for(const std::filesystem::path& place : {given.is_relative() ? folder / given : given, folder / name, folder / kImageFolder / name})
-    if(std::filesystem::is_regular_file(place, unreadable))
-      return place;
-  return {};
-}
-
 void readEnvironment(const Json& lighting, const std::filesystem::path& folder, SceneFile& out) {
   using Source = Environment::Source;
   if(const std::string from = stringOf(member(lighting, "envSource")); from == "hdr") {
     const std::string           named = stringOf(member(lighting, "hdri"));
-    const std::filesystem::path found = named.empty() ? std::filesystem::path() : findImage(named, folder);
+    const std::filesystem::path found = named.empty() ? std::filesystem::path() : findMoved(named, folder);
     if(found.empty()) {
       out.notes.push_back(named.empty() ? std::string("its HDR environment names no file: the studio stands in") :
                                           std::format("its HDRI {} isn't found: the studio stands in", named));
@@ -323,9 +313,123 @@ void readSurroundings(const Json& file, const std::filesystem::path& folder, Sce
     out.notes.push_back(std::format("its ground \"{}\" isn't one this app knows: the ground is left as it was", mode));
 }
 
+// `text` with its percent-escapes ("%21") decoded; a broken one is kept as it is
+std::string unescaped(const std::string& text) {
+  std::string out;
+  for(size_t i = 0; i < text.size(); ++i) {
+    unsigned value = 0;
+    if(text[i] == '%' && i + kEscapeDigits < text.size()) {
+      const char* digits = text.data() + i + 1;
+      if(const auto [end, error] = std::from_chars(digits, digits + kEscapeDigits, value, kHexBase);
+         error == std::errc() && end == digits + kEscapeDigits) {
+        out += char(value);
+        i += kEscapeDigits;
+        continue;
+      }
+    }
+    out += text[i];
+  }
+  return out;
+}
+
+// A prop's transform in its parent: translation, rotation (a quaternion, x y z w) and scale, each as
+// it was when the file gives none
+glm::mat4 transformOf(const Json* transform) {
+  if(!transform)
+    return glm::mat4(1.0f);
+  const glm::vec3 t = vec3Of(member(*transform, "t")).value_or(glm::vec3(0.0f));
+  const glm::vec3 s = vec3Of(member(*transform, "s")).value_or(glm::vec3(1.0f));
+  glm::quat       r(1.0f, 0.0f, 0.0f, 0.0f);
+  if(const Json* q = member(*transform, "r"); q && q->is_array() && q->size() == 4) {
+    const auto x = numberOf(&(*q)[0]), y = numberOf(&(*q)[1]), z = numberOf(&(*q)[2]), w = numberOf(&(*q)[3]);
+    if(x && y && z && w && glm::length(glm::vec4(*x, *y, *z, *w)) > 0.0f)
+      r = glm::normalize(glm::quat(*w, *x, *y, *z));
+  }
+  return glm::translate(glm::mat4(1.0f), t) * glm::mat4_cast(r) * glm::scale(glm::mat4(1.0f), s);
+}
+
+using Kind = SceneProp::Kind;
+Kind kindOf(const std::string& name) {
+  if(name == "model")
+    return Kind::Model;
+  if(name == "figure" || name == "character" || name == "set" || name == "vehicle")
+    return Kind::Daz;
+  if(name == "camera")
+    return Kind::Camera;
+  if(name == "light")
+    return Kind::Light;
+  return Kind::Group;
+}
+
+// The file's props, each with where it comes from, then placed through its parents
+void readProps(const Json& file, const std::filesystem::path& folder, SceneFile& out) {
+  const Json* props = member(file, "props");
+  if(!props || !props->is_array())
+    return;
+  std::vector<glm::mat4> toParent;
+  std::vector<bool>      visible;
+  for(const Json& record : *props) {
+    if(!record.is_object())
+      continue;
+    SceneProp prop{.id = stringOf(member(record, "id")), .parent = stringOf(member(record, "parent"))};
+    prop.kindName = stringOf(member(record, "kind"));
+    prop.kind     = kindOf(prop.kindName);
+    prop.name     = unescaped(stringOf(member(record, "name")));
+    if(prop.kind == Kind::Group && prop.kindName != "group")
+      out.notes.push_back(std::format("its prop {} is a {}, which isn't known: it is kept as a group", prop.name, prop.kindName));
+    if(const Json* source = member(record, "source")) {
+      const std::string path = stringOf(member(*source, "path")), rel = stringOf(member(*source, "rel"));
+      if(prop.kind == Kind::Daz)
+        prop.asset = rel.empty() ? path : rel;
+      else if(prop.kind == Kind::Model) {
+        for(const std::string& named : {path, rel})
+          if(prop.file.empty() && !named.empty())
+            prop.file = findMoved(named, folder);
+        if(prop.file.empty())
+          out.notes.push_back(std::format("its model {} isn't found at {}", prop.name, path.empty() ? rel : path));
+      }
+    }
+    // what a figure wears: its items shown, each by its path in the library
+    if(const Json* figure = member(record, "figure"); figure && prop.kind == Kind::Daz)
+      if(const Json* worn = member(*figure, "worn"); worn && worn->is_array())
+        for(const Json& item : *worn) {
+          const Json* shown = member(item, "visible");
+          if(const std::string rel = stringOf(member(item, "rel"));
+             !rel.empty() && (!shown || !shown->is_boolean() || shown->get<bool>()))
+            prop.worn.push_back(rel);
+        }
+    toParent.push_back(transformOf(member(record, "transform")));
+    const Json* shown = member(record, "visible");
+    visible.push_back(!shown || !shown->is_boolean() || shown->get<bool>());
+    out.props.push_back(std::move(prop));
+  }
+
+  // each through its parents, up to one that isn't listed; a loop of parents is cut where it closes
+  std::unordered_map<std::string, size_t> byId;
+  for(size_t i = 0; i < out.props.size(); ++i)
+    byId.emplace(out.props[i].id, i);
+  for(size_t i = 0; i < out.props.size(); ++i) {
+    SceneProp& prop    = out.props[i];
+    prop.toWorld       = toParent[i];
+    prop.shown         = visible[i];
+    std::string parent = prop.parent;
+    for(size_t depth = 0; !parent.empty() && depth < out.props.size(); ++depth) {
+      const auto found = byId.find(parent);
+      if(found == byId.end())
+        break;
+      prop.toWorld = toParent[found->second] * prop.toWorld;
+      prop.shown   = prop.shown && visible[found->second];
+      parent       = out.props[found->second].parent;
+    }
+  }
+}
+
 void noteTheRest(const Json& file, SceneFile& out) {
-  if(const Json* props = member(file, "props"); props && props->is_array() && !props->empty())
-    out.notes.push_back(std::format("its {} prop(s) aren't loaded yet: open a glTF of the scene beside it", props->size()));
+  const auto count = [&](Kind kind) { return std::ranges::count(out.props, kind, &SceneProp::kind); };
+  if(const auto lights = count(Kind::Light))
+    out.notes.push_back(std::format("its {} light(s) aren't drawn yet", lights));
+  if(const auto cameras = count(Kind::Camera))
+    out.notes.push_back(std::format("its {} camera(s) aren't looked through yet", cameras));
   // a backdrop of no kind, or "none", is nothing to draw
   if(const Json* backdrop = member(file, "backdrop")) {
     if(const std::string kind = stringOf(member(*backdrop, "kind")); !kind.empty() && kind != "none")
@@ -334,6 +438,29 @@ void noteTheRest(const Json& file, SceneFile& out) {
 }
 
 }  // namespace
+
+std::filesystem::path findMoved(const std::string& named, const std::filesystem::path& folder) {
+  const std::filesystem::path given(named);
+  std::error_code             unreadable;  // a place that can't be looked in is passed over
+  const auto is = [&](const std::filesystem::path& place) { return std::filesystem::is_regular_file(place, unreadable); };
+  if(const std::filesystem::path place = given.is_relative() ? folder / given : given; is(place))
+    return place;
+  // its ends, the longest first, without its root
+  const std::filesystem::path        relative = given.relative_path();
+  std::vector<std::filesystem::path> parts(relative.begin(), relative.end());
+  for(size_t from = 0; from < parts.size(); ++from) {
+    std::filesystem::path end;
+    for(size_t i = from; i < parts.size(); ++i)
+      end /= parts[i];
+    for(std::filesystem::path above = folder; !above.empty(); above = above.parent_path()) {
+      if(is(above / end))
+        return above / end;
+      if(above == above.parent_path())
+        break;  // the drive's root
+    }
+  }
+  return {};
+}
 
 SceneFile readSceneFile(const std::filesystem::path& path) {
   SceneFile  out;
@@ -361,9 +488,13 @@ SceneFile readSceneFile(const std::filesystem::path& path) {
   if(*version > float(kSceneVersion))
     out.notes.push_back(std::format("it is version {}, newer than this app knows ({}): read as far as it goes", *version, kSceneVersion));
 
+  // whole, so the folders above it can be looked in for what has moved with it
+  std::error_code             unresolved;
+  const std::filesystem::path folder = std::filesystem::absolute(path, unresolved).parent_path();
   readView(json, out);
   readLook(json, out);
-  readSurroundings(json, path.parent_path(), out);
+  readSurroundings(json, folder, out);
+  readProps(json, folder, out);
   noteTheRest(json, out);
   return out;
 }

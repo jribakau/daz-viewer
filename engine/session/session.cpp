@@ -1,5 +1,6 @@
 #include "engine/session/session.hpp"
 
+#include "engine/daz/figure.hpp"
 #include "engine/io/gltf_import.hpp"
 #include "engine/io/image_decode.hpp"
 #include "engine/io/scene_file.hpp"
@@ -9,6 +10,7 @@
 #include <cctype>
 #include <chrono>
 #include <format>
+#include <map>
 
 namespace fv::session {
 
@@ -145,7 +147,7 @@ void Session::sceneDrawn(const std::shared_ptr<const doc::Scene>& version,
   m_info.instances = built.instances;
   m_info.flattenMs = flattenMs;
   m_info.buildMs   = built.buildMs;
-  m_drawn          = bounds;
+  m_drawn          = bounds.empty() ? emptyStage() : bounds;  // a scene of nothing drawn frames as none
   if(!std::exchange(m_keepNextView, false))
     frameScene();
 }
@@ -155,17 +157,93 @@ void Session::updateLoading() {
 }
 
 void Session::openSceneFile(const std::filesystem::path& path) {
-  m_loader.post([this, path] {
+  m_info.loadingName = path.filename().string();
+  ++m_importsUnderWay;
+  updateLoading();
+  m_loader.post([this, path, daz = m_daz] {
     io::SceneFile file = io::readSceneFile(path);
     if(!file.ok()) {
       LOGW("Session: %s\n", file.error.c_str());
-      m_toUi([this, error = std::move(file.error)]() mutable { m_errors.push_back(std::move(error)); });
+      m_toUi([this, error = std::move(file.error)]() mutable {
+        --m_importsUnderWay;
+        m_errors.push_back(std::move(error));
+        updateLoading();
+      });
       return;
     }
     const std::string name = path.filename().string();
     for(const std::string& note : file.notes)
       LOGI("Session: %s: %s\n", name.c_str(), note.c_str());
-    m_toUi([this, file = std::move(file)] { takeSceneFile(file); });
+
+    // its models, each file read once however many props show it; a hidden prop isn't read
+    const auto                                                           started = std::chrono::steady_clock::now();
+    std::map<std::filesystem::path, std::shared_ptr<const scene::Model>> models;
+    std::vector<doc::Prop>                                               props;
+    std::vector<std::string>                                             problems;
+    size_t sets = 0;  // DAZ props whose nodes stand apart, which aren't placed yet
+    for(const io::SceneProp& prop : file.props) {
+      if(prop.kind == io::SceneProp::Kind::Daz && prop.shown) {
+        if(prop.kindName != "figure" && prop.kindName != "character") {
+          ++sets;
+          continue;
+        }
+        if(!daz) {
+          problems.push_back(std::format("{}: {} is a DAZ figure, and there is no DAZ content library to read it from",
+                                         name, prop.name));
+          continue;
+        }
+        auto loaded = daz::loadAsset(*daz, prop.asset, prop.worn);
+        if(!loaded) {
+          problems.push_back(std::format("{}: {}", name, loaded.error()));
+          continue;
+        }
+        for(const std::string& note : loaded->notes)
+          LOGW("Session: %s: %s\n", prop.name.c_str(), note.c_str());
+        props.push_back(
+            {.name = prop.name, .model = std::make_shared<const scene::Model>(std::move(loaded->model)), .toWorld = prop.toWorld});
+        continue;
+      }
+      if(prop.kind != io::SceneProp::Kind::Model || !prop.shown)
+        continue;
+      if(prop.file.empty()) {
+        problems.push_back(std::format("{}: its model {} isn't found", name, prop.name));
+        continue;
+      }
+      std::shared_ptr<const scene::Model>& model = models[prop.file];
+      if(!model) {
+        io::ImportResult imported = io::importGltf(prop.file);
+        if(!imported.ok()) {
+          problems.push_back(std::format("{}: {}", name, imported.error));
+          continue;
+        }
+        for(const std::string& note : imported.notes)
+          LOGW("Session: %s: %s\n", prop.file.filename().string().c_str(), note.c_str());
+        model = std::make_shared<const scene::Model>(std::move(imported.model));
+      }
+      props.push_back({.name = prop.name, .source = prop.file, .model = model, .toWorld = prop.toWorld});
+    }
+    if(sets > 0)
+      LOGI("Session: %s: its %zu DAZ set(s) and vehicle(s) aren't loaded yet\n", name.c_str(), sets);
+    const double importMs = msSince(started);
+    m_toUi([this, file = std::move(file), props = std::move(props), problems = std::move(problems), importMs]() mutable {
+      --m_importsUnderWay;
+      for(std::string& problem : problems) {
+        LOGW("Session: %s\n", problem.c_str());
+        m_errors.push_back(std::move(problem));
+      }
+      takeSceneFile(file);
+      // a file that lists props is the scene; one that lists none sets the stage alone
+      if(!file.props.empty()) {
+        auto scene = std::make_shared<doc::Scene>();
+        for(doc::Prop& prop : props) {
+          prop.id = m_nextPropId++;
+          scene->props.push_back(std::move(prop));
+        }
+        m_info.importMs = importMs;
+        setScene(std::move(scene));
+      } else
+        updateLoading();
+    });
   });
 }
 
@@ -221,6 +299,10 @@ void Session::setViewSize(float width, float height) {
 void Session::setFraming(const scene::Framing& framing) {
   m_framing = framing;
   m_display.setFraming(framing);
+}
+
+void Session::setContentLibrary(std::vector<std::filesystem::path> folders) {
+  m_daz = folders.empty() ? nullptr : std::make_shared<daz::AssetStore>(daz::Library(std::move(folders)));
 }
 
 void Session::setLook(const scene::Look& look) {

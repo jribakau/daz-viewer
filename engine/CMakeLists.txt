@@ -89,6 +89,21 @@ fv_test(render SOURCES render/tests/alpha_draw_test.cpp render/tests/blas_layout
   render/tests/still_keep_test.cpp render/tests/still_pace_test.cpp render/tests/still_schedule_test.cpp render/tests/studio_test.cpp render/tests/test_pattern_test.cpp
   render/tests/woven_opacity_test.cpp render/tests/develop_test.cpp render/tests/aperture_test.cpp DEPS fv_render)
 
+# DAZ content: DSON files (.duf, .dsf) read from a content library (parsed by simdjson, gzipped ones
+# inflated by nvpro_core2's zlib-ng), and what they hold as the scene's models
+fv_module(daz
+  SOURCES
+    daz/dson.cpp daz/dson.hpp
+    daz/figure.cpp daz/figure.hpp
+    daz/library.cpp daz/library.hpp
+    daz/material.cpp daz/material.hpp
+    daz/mesh.cpp daz/mesh.hpp
+  DEPS fastgltf::simdjson fv_scene
+  PRIVATE_DEPS fv_core fv_io zlibstatic)
+fv_test(daz
+  SOURCES daz/tests/dson_test.cpp daz/tests/figure_test.cpp daz/tests/library_test.cpp daz/tests/material_test.cpp daz/tests/mesh_test.cpp
+  DEPS fv_daz zlibstatic)
+
 # The document being worked on, as it is saved: plain data, no GPU, no files
 fv_module(doc
   SOURCES doc/document.hpp
@@ -102,5 +117,5 @@ fv_module(session
     session/orbit_camera.cpp session/orbit_camera.hpp
     session/session.cpp session/session.hpp
   DEPS fv_core fv_doc fv_scene
-  PRIVATE_DEPS fv_io nvpro2::nvutils)
+  PRIVATE_DEPS fv_daz fv_io nvpro2::nvutils)
 fv_test(session SOURCES session/tests/orbit_camera_test.cpp session/tests/session_test.cpp DEPS fv_session)
