@@ -53,7 +53,7 @@ void ViewportWidget::setScene(std::shared_ptr<const scene::RenderScene> scene,
 
 void ViewportWidget::pick(glm::vec2 at, std::function<void(Pick)> done) {
   m_viewport.pick(at, [done = std::move(done)](render::Pick pick) {
-    done({.hit = pick.hit, .prop = pick.prop, .node = pick.node, .position = pick.position});
+    done({.hit = pick.hit, .prop = pick.prop, .node = pick.node, .part = pick.part, .position = pick.position});
   });
 }
 

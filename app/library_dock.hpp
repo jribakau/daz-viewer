@@ -44,6 +44,12 @@ public:
   /// indexed once it shows
   void setLibrary(std::vector<std::filesystem::path> roots, std::filesystem::path cacheFolder);
 
+  /// What puts a material preset on what is selected (the Material tab's): what it did, for the status
+  using PutOn = std::function<QString(const library::File& file)>;
+  void setPutOn(PutOn putOn) { m_putOn = std::move(putOn); }
+  /// Shows the Library on its material presets, searched for `text`
+  void showMaterials(const QString& text);
+
 protected:
   /// Esc on a product's page goes back to the products
   void keyPressEvent(QKeyEvent* event) override;
@@ -58,8 +64,10 @@ private:
   void closeProduct();
   /// A card double-clicked (or Enter): a product's page opens, a file is added to the scene
   void activate(const QModelIndex& card);
-  /// The selected file added to the scene, if it is one that is
+  /// The selected file added to the scene, if it is one that is, or put on what is selected (a material)
   void addSelected();
+  /// Whether a file of `kind` goes on what is selected rather than into the scene
+  bool putsOn(library::Kind kind) const { return kind == library::Kind::Material && m_putOn != nullptr; }
   /// The file a selected card shows; library::kNoProduct when a product's card is selected, or none is
   uint32_t selectedFile() const;
   /// A card's menu: a file added to the scene, or its product's page opened
@@ -71,6 +79,7 @@ private:
   QListView* makeGrid(CardModel* model);
 
   AddToScene                            m_addToScene;
+  PutOn                                 m_putOn;
   std::vector<std::filesystem::path>    m_roots;
   std::filesystem::path                 m_cacheFolder;
   std::shared_ptr<const library::Index> m_index;

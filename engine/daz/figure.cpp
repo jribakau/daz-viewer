@@ -12,7 +12,9 @@
 #include "engine/daz/mesh.hpp"
 #include "engine/daz/morph.hpp"
 #include "engine/daz/preset.hpp"
+#include "engine/daz/restyle.hpp"
 #include "engine/daz/subdivide.hpp"
+#include "engine/daz/surfaces.hpp"
 #include "engine/io/image_decode.hpp"
 #include "engine/scene/color.hpp"
 #include "engine/scene/strands.hpp"
@@ -110,12 +112,6 @@ constexpr size_t kMostNodeDepth = 256;
 constexpr size_t kPolygonHead  = 2;
 constexpr size_t kPolylineHead = 2;
 constexpr size_t kTriangle     = 3;
-// How many texels a hair's root-to-tip colour is drawn in, root to tip: its blend's curve, smooth
-constexpr uint32_t kHairGradientTexels = 64;
-// an RGBA8 texel: its bytes, and where its alpha is
-constexpr size_t kRgba  = 4;
-constexpr size_t kAlpha = 3;
-constexpr auto   kWhite = std::byte{0xFF};
 
 // A DSON array of strings
 std::vector<std::string> stringsOf(std::optional<Element> array) {
@@ -342,28 +338,6 @@ UvSet readUvSet(Element entry) {
   return out;
 }
 
-// `opacity`'s grey (an RGBA8 image's red) as `base`'s alpha (RGBA8), level by level, each read from
-// the nearest texel of its level of the same width, or its largest
-void takeAlpha(scene::Image& base, const scene::Image& opacity) {
-  uint32_t width = base.width, height = base.height;
-  for(std::vector<std::byte>& level : base.levels) {
-    uint32_t                      fromWidth = opacity.width, fromHeight = opacity.height;
-    const std::vector<std::byte>* from = &opacity.levels.front();
-    for(uint32_t w = opacity.width, h = opacity.height; const auto& candidate : opacity.levels) {
-      if(w == width && h == height) {
-        from = &candidate, fromWidth = w, fromHeight = h;
-        break;
-      }
-      w = std::max(w / 2, 1u), h = std::max(h / 2, 1u);
-    }
-    for(uint32_t y = 0; y < height; ++y)
-      for(uint32_t x = 0; x < width; ++x) {
-        const size_t sx = size_t(x) * fromWidth / width, sy = size_t(y) * fromHeight / height;
-        level[(size_t(y) * width + x) * kRgba + kAlpha] = (*from)[(sy * fromWidth + sx) * kRgba];
-      }
-    width = std::max(width / 2, 1u), height = std::max(height / 2, 1u);
-  }
-}
 
 // A path a script or a scene file names, as a library path: forward slashes, no leading one
 std::string libraryPathOf(std::string_view path) {
@@ -422,20 +396,11 @@ std::vector<Addon> addonsOf(const DsonFile& duf) {
   return out;
 }
 
-// A texture a material reads: an image, or a base colour image with a cut-out's grey as its alpha
-struct ImageKey {
-  std::string path;     ///< empty: a white image under `opacity`
-  std::string opacity;  ///< empty: none
-  bool        srgb                               = true;
-  auto        operator<=>(const ImageKey&) const = default;
-};
-
 // Where a material's texture reads an image yet to be decoded
 struct PendingTexture {
-  enum class Slot : uint8_t { BaseColor, Normal, Emissive };
-  uint32_t material = 0;
-  Slot     slot     = Slot::BaseColor;
-  ImageKey key;
+  uint32_t             material = 0;
+  LoweredSurface::Slot slot     = LoweredSurface::Slot::BaseColor;
+  ImageKey             key;
 };
 
 class Builder {
@@ -1016,34 +981,26 @@ public:
       note(std::format("the material preset {} is for none of its surfaces", file));
   }
 
-  /// Each surface's channels as the material the renderer draws, and the images it reads; an emitter
-  /// whose light is a flux has it spread over its parts' area once they are shaped (spreadFluxes)
-  void lowerSurfaces() {
-    using Slot = PendingTexture::Slot;
-    for(const Surface& surface : m_surfaces) {
-      const Lowered  lowered = lower(surface.channels, surface.group);
-      const uint32_t index   = uint32_t(out.model.materials.size());
+  /// Each surface's channels as the material the renderer draws (lowerSurface), and the images it reads;
+  /// an emitter whose light is a flux has it spread over its parts' area once they are shaped
+  /// (spreadFluxes). Before them, the surfaces as the asset came with its own presets, which its
+  /// materials are made again from (MaterialSource, restyle), and what each is a surface of.
+  void lowerSurfaces(std::vector<Surface> base) {
+    m_base             = std::move(base);
+    out.model.surfaces = factsOf(m_surfaces);
+    for(size_t s = 0; s < m_surfaces.size(); ++s) {
+      LoweredSurface lowered = lowerSurface(m_surfaces[s]);
+      const auto     index   = uint32_t(out.model.materials.size());
       out.model.materials.push_back(lowered.material);
-      // a strand hair's ribbons have UVs of their own (across, along), which its maps weren't made for:
-      // its colours run root to tip along them instead
-      if(surface.strands) {
-        if(lowered.hair) {
-          scene::Material& material = out.model.materials.back();
-          material.baseColor        = glm::vec4(1.0f, 1.0f, 1.0f, material.baseColor.w);
-          material.baseColorTexture = {.image  = hairGradient(*lowered.hair),
-                                       .offset = glm::vec2(0.0f, 0.5f / float(kHairGradientTexels)),
-                                       .scale = glm::vec2(1.0f, float(kHairGradientTexels - 1) / float(kHairGradientTexels))};
-        }
-      } else {
-        if(lowered.images.baseColor || lowered.images.opacity)
-          m_textures.push_back(
-              {.material = index,
-               .key = {.path = lowered.images.baseColor.value_or(""), .opacity = lowered.images.opacity.value_or("")}});
-        if(lowered.images.normal)
-          m_textures.push_back({.material = index, .slot = Slot::Normal, .key = {.path = *lowered.images.normal, .srgb = false}});
+      out.model.surfaces[s].maps = lowered.maps;
+      if(lowered.hairGradient) {
+        scene::Material& material = out.model.materials.back();
+        material.baseColor        = glm::vec4(1.0f, 1.0f, 1.0f, material.baseColor.w);
+        material.baseColorTexture = hairTexture(uint32_t(out.model.images.size()));
+        out.model.images.push_back(std::make_shared<const scene::Image>(hairImage(*lowered.hairGradient)));
       }
-      if(lowered.images.emissive)
-        m_textures.push_back({.material = index, .slot = Slot::Emissive, .key = {.path = *lowered.images.emissive}});
+      for(auto& [slot, key] : lowered.textures)
+        m_textures.push_back({.material = index, .slot = slot, .key = std::move(key)});
       if(lowered.flux)
         m_fluxes.emplace_back(index, *lowered.flux);
     }
@@ -1052,28 +1009,12 @@ public:
   /// Each emitter whose light is a flux (lowerSurfaces) given it spread over its parts' area, as
   /// subdivided and shaped
   void spreadFluxes() {
+    m_areas.assign(out.model.materials.size(), 0.0);
     for(const auto& [index, flux] : m_fluxes) {
       scene::Material& material = out.model.materials[index];
-      material.emissive         = emissiveOf(flux, areaOf(index), material.emitsFrontOnly);
+      m_areas[index]            = areaOf(index);
+      material.emissive         = emissiveOf(flux, m_areas[index], material.emitsFrontOnly);
     }
-  }
-
-  /// A hair's colours root to tip as an image a texel wide, the root's at the top, added to the
-  /// model's: what its ribbons read along them
-  /// @return its index
-  uint32_t hairGradient(const HairBlend& hair) {
-    scene::Image            image{.format = io::rgba8Format(true), .width = 1, .height = kHairGradientTexels};
-    std::vector<std::byte>& texels = image.levels.emplace_back(size_t(kHairGradientTexels) * kRgba);
-    for(uint32_t i = 0; i < kHairGradientTexels; ++i) {
-      const uint32_t rgb    = scene::srgbFromLinear(hair.at(float(i) / float(kHairGradientTexels - 1)));
-      texels[i * kRgba]     = std::byte(rgb >> 16);
-      texels[i * kRgba + 1] = std::byte(rgb >> 8);
-      texels[i * kRgba + 2] = std::byte(rgb);
-      texels[i * kRgba + 3] = std::byte(0xff);
-    }
-    io::makeLevels(image, true);
-    out.model.images.push_back(std::make_shared<const scene::Image>(std::move(image)));
-    return uint32_t(out.model.images.size() - 1);
   }
 
   /// The area of the parts of material `index`, square metres, at rest: a subdivided set's as drawn
@@ -1135,14 +1076,16 @@ public:
         order.size(), core::backgroundThreads(),
         [&](size_t i) {
           core::throwIfStopped(m_options.stop);
-          images[order[i]].image = decode(images[order[i]].key);
+          images[order[i]].image = m_reader.decode(images[order[i]].key);
         },
         core::Urgency::Late);
     return images;
   }
 
-  /// Adds the images decodeImages() decoded to the model, and points the materials' textures at them
+  /// Adds the images decodeImages() decoded to the model, and points the materials' textures at them;
+  /// what its materials are made again from keeps them too (MaterialSource)
   void takeImages(std::vector<DecodedImage> decoded) {
+    auto source = std::make_shared<MaterialSource>(std::move(m_base), std::move(m_areas), m_options.maxTextureSize);
     std::map<ImageKey, uint32_t> slot;
     for(DecodedImage& d : decoded) {
       if(!d.image) {
@@ -1151,17 +1094,19 @@ public:
       }
       slot.emplace(d.key, uint32_t(out.model.images.size()));
       out.model.images.push_back(std::make_shared<const scene::Image>(std::move(*d.image)));
+      source->keep(d.key, out.model.images.back());
     }
-    using Slot = PendingTexture::Slot;
     for(const PendingTexture& texture : m_textures) {
-      scene::Material& material = out.model.materials[texture.material];
-      const auto       found    = slot.find(texture.key);
-      (texture.slot == Slot::Normal   ? material.normalTexture :
-       texture.slot == Slot::Emissive ? material.emissiveTexture :
-                                        material.baseColorTexture)
-          .image = found == slot.end() ? std::nullopt : std::optional<uint32_t>(found->second);
+      const auto found = slot.find(texture.key);
+      textureOf(out.model.materials[texture.material], texture.slot).image =
+          found == slot.end() ? std::nullopt : std::optional<uint32_t>(found->second);
     }
+    out.materials = std::move(source);
   }
+
+  /// The surfaces as they stand: the asset's and what it wears, with the presets put on so far
+  const std::vector<Surface>& surfaces() const { return m_surfaces; }
+  std::vector<Surface>&       surfaces() { return m_surfaces; }
 
 private:
   void note(std::string text) { out.notes.push_back(std::move(text)); }
@@ -1565,62 +1510,9 @@ private:
     return uint32_t(m_surfaces.size() - 1);
   }
 
-  // An image file from the library, decoded, its levels from `maxSize` down (a layered image's
-  // layers are read whole: its compositing scales them)
-  std::expected<scene::Image, std::string> readFile(const std::string& path, bool srgb, uint32_t maxSize = io::kFullSize) const {
-    const auto file = m_store.library().find(path);
-    if(!file)
-      return std::unexpected(std::format("{} isn't in the content library", path));
-    const core::MappedFile mapped = core::MappedFile::open(*file);
-    if(!mapped.ok())
-      return std::unexpected(mapped.error());
-    io::DecodedImage decoded = io::decodeImage(mapped.bytes(), srgb, maxSize);
-    if(!decoded.ok())
-      return std::unexpected(std::format("{}: {}", path, decoded.error));
-    return std::move(decoded.image);
-  }
-
-  // The image a channel reads, its levels from the largest kept down: a file, or a layered image
-  // (libraryImage()'s "layered:<file>#<id>") composited
-  std::expected<scene::Image, std::string> read(const std::string& path, bool srgb) const {
-    if(!path.starts_with(kLayeredImage))
-      return readFile(path, srgb, m_options.maxTextureSize);
-    const std::string_view where = std::string_view(path).substr(kLayeredImage.size());
-    const size_t           hash  = where.rfind('#');
-    const auto             file  = m_store.file(std::string(where.substr(0, hash)));
-    if(!file)
-      return std::unexpected(file.error());
-    const auto entry = (*file)->entry(where.substr(hash + 1), "image_library");
-    if(!entry)
-      return std::unexpected(std::format("{} has no image {}", (*file)->name(), where.substr(hash + 1)));
-    return composite(layeredImage(*entry), m_options.maxTextureSize, srgb,
-                     [this](const std::string& layer, bool colour) { return readFile(layer, colour); });
-  }
-
-  std::expected<scene::Image, std::string> decode(const ImageKey& key) const {
-    std::optional<scene::Image> opacity;
-    if(!key.opacity.empty()) {
-      auto read = this->read(key.opacity, false);
-      if(!read)
-        return std::unexpected(read.error());
-      opacity = std::move(*read);
-    }
-    if(key.path.empty()) {  // a cut-out alone: white, its grey the alpha
-      scene::Image white = *opacity;
-      for(std::vector<std::byte>& level : white.levels)
-        for(size_t t = 0; t < level.size(); t += kRgba)
-          std::fill_n(level.begin() + std::ptrdiff_t(t), kAlpha, kWhite);
-      takeAlpha(white, *opacity);
-      return white;
-    }
-    auto image = read(key.path, key.srgb);
-    if(image && opacity)
-      takeAlpha(*image, *opacity);
-    return image;
-  }
-
   AssetStore& m_store;
   LoadOptions m_options;
+  ImageReader m_reader{m_store, m_options.maxTextureSize};
   // the model's skeleton (a model node a bone, after its root): the first figure's, its bones first, then
   // the bones of what it wears that it hasn't; and each file's own, read once
   Skeleton              m_rig;
@@ -1682,7 +1574,9 @@ private:
   std::vector<Surface>                          m_surfaces;   // a part's material is its index here
   std::vector<PendingTexture>                   m_textures;
   std::vector<std::pair<uint32_t, EmittedFlux>> m_fluxes;  // the emitters whose light is a flux, by material
-  std::map<std::string, size_t>                 m_unlit;   // the lights left out, by why
+  std::vector<Surface>                          m_base;  // the surfaces as the asset came, before the request's presets
+  std::vector<double>                           m_areas;  // each material's area at rest, its flux's (0 for the rest)
+  std::map<std::string, size_t>                 m_unlit;  // the lights left out, by why
 
 public:
   /// Notes the lights left out, so many for each reason
@@ -1745,13 +1639,25 @@ std::expected<LoadedAsset, std::string> loadAsset(AssetStore& store, const Asset
       colored.emplace_back(item->second, worn.color);
       builder.addPreset(worn.color, item->second);
     }
+  // as it came, which its materials are made again from; then the scene's presets and choices over it
+  std::vector<Surface> base = builder.surfaces();
   for(const std::string& preset : request.presets)
     builder.addPreset(preset, 0);
+  std::vector<scene::MaterialEdits> edits;  // the maps a scene file's edits swap, by material
+  if(!request.edits.empty()) {
+    const std::vector<std::string> keys = surfaceKeys(builder.surfaces());
+    edits.resize(keys.size());
+    for(const auto& [key, edited] : request.edits)
+      if(const auto at = std::ranges::find(keys, key); at != keys.end())
+        edits[size_t(at - keys.begin())] = edited;
+  }
+  for(std::string& note : applyChoices(store, builder.surfaces(), request.choices, edits))
+    builder.out.notes.push_back(std::move(note));
   step(&LoadedAsset::Steps::read);
   core::throwIfStopped(options.stop);
 
   // its materials, and the images they read decoded beside the rest, which reads none of them
-  builder.lowerSurfaces();
+  builder.lowerSurfaces(std::move(base));
   // the thread its decoding starts from works at the import's priority, so its images always move on;
   // what it throws (a stop) is thrown here once it is joined
   std::vector<Builder::DecodedImage> images;

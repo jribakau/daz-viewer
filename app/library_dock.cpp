@@ -358,15 +358,30 @@ uint32_t LibraryDock::selectedFile() const {
   return model->at(card.row());
 }
 
+void LibraryDock::showMaterials(const QString& text) {
+  show();
+  raise();
+  m_kindList->setCurrentRow(int(library::Kind::Material) + 1);  // after All
+  m_search->setText(text);
+}
+
 void LibraryDock::showSelection() {
   const uint32_t selected = selectedFile();
   if(selected == library::kNoProduct) {
     m_add->setEnabled(false);
+    m_add->setText(tr("Add to scene"));
     m_add->setToolTip(tr("Select a figure, a prop, a set or a light preset to add it to the scene"));
     return;
   }
   const library::File& file = m_index->files[selected];
-  const bool           adds = library::addsToScene(file.kind);
+  if(putsOn(file.kind)) {
+    m_add->setEnabled(true);
+    m_add->setText(tr("Put on"));
+    m_add->setToolTip(tr("Put %1 on the figure selected, where the Material tab asks (or double-click it)").arg(textOf(file.name)));
+    return;
+  }
+  m_add->setText(tr("Add to scene"));
+  const bool adds = library::addsToScene(file.kind);
   m_add->setEnabled(adds);
   m_add->setToolTip(adds ? tr("Add %1 to the scene, at its middle (or double-click it)").arg(textOf(file.name)) :
                            tr("%1 goes on a figure: the Library can't put it on one yet").arg(textOf(file.name)));
@@ -391,9 +406,10 @@ void LibraryDock::cardMenu(QListView* view, const QPoint& at) {
     const uint32_t product = model->at(card.row());
     menu.addAction(tr("Open"), this, [this, product] { openProduct(product); });
   } else {
-    const library::File& file  = m_index->files[model->at(card.row())];
-    QAction*             adder = menu.addAction(tr("Add to scene"), this, [this] { addSelected(); });
-    adder->setEnabled(library::addsToScene(file.kind));
+    const library::File& file = m_index->files[model->at(card.row())];
+    QAction*             adder =
+        menu.addAction(putsOn(file.kind) ? tr("Put on") : tr("Add to scene"), this, [this] { addSelected(); });
+    adder->setEnabled(library::addsToScene(file.kind) || putsOn(file.kind));
     if(m_product == library::kNoProduct && file.product != library::kNoProduct)
       menu.addAction(tr("Open its product"), this, [this, product = file.product] { openProduct(product); });
   }
@@ -405,6 +421,10 @@ void LibraryDock::addSelected() {
   if(selected == library::kNoProduct)
     return;
   const library::File& file = m_index->files[selected];
+  if(putsOn(file.kind)) {
+    m_status->setText(m_putOn(file));
+    return;
+  }
   if(!library::addsToScene(file.kind)) {
     m_status->setText(
         tr("%1 is %2: it goes on a figure, which the Library can't do yet").arg(textOf(file.name), kindText(file.kind).toLower()));

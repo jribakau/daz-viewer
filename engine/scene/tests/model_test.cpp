@@ -232,3 +232,29 @@ TEST(Model, ADualQuaternionShareKeepsATwistingJointsVolume) {
   model.vertices[0].dualQuaternion.pop_back();  // not one a position
   EXPECT_NE(model.firstProblem().find("dual quaternion"), std::string::npos) << model.firstProblem();
 }
+
+TEST(Model, ItIsDrawnWithTheDocumentsMaterialsInPlaceOfItsOwnEachPartKnownByItsPlace) {
+  Model model  = skinnedAndRigid();
+  model.images = {std::make_shared<const fv::scene::Image>()};
+  // its materials as the document has them: edited, reading an image the model hasn't
+  fv::scene::MaterialSet made;
+  made.materials                     = {{.name = "a", .roughness = 0.25f}, {.name = "b", .roughness = 0.75f}};
+  made.materials[1].baseColorTexture = {.image = 1};
+  made.images                        = {model.images[0], std::make_shared<const fv::scene::Image>()};
+  RenderScene into;
+  into.materials.push_back({.name = "before"});
+  flatten(model, {}, glm::mat4(1.0f), into, {.prop = 7, .materials = &made});
+  ASSERT_EQ(into.materials.size(), 3u);
+  EXPECT_FLOAT_EQ(into.materials[1].roughness, 0.25f);
+  EXPECT_FLOAT_EQ(into.materials[2].roughness, 0.75f);
+  ASSERT_EQ(into.images.size(), 2u);
+  EXPECT_EQ(into.images[*into.materials[2].baseColorTexture.image], made.images[1]);
+  // a pick that meets a placement learns which of the model's parts it is
+  ASSERT_EQ(into.placements.size(), 2u);
+  for(size_t p = 0; p < into.placements.size(); ++p)
+    EXPECT_EQ(into.placements[p].modelPart, model.placements[p].part);
+  // with none, its own
+  RenderScene own;
+  flatten(model, {}, glm::mat4(1.0f), own);
+  EXPECT_FLOAT_EQ(own.materials[0].roughness, model.materials[0].roughness);
+}

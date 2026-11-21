@@ -25,6 +25,7 @@ struct Pick {
   bool      hit      = false;  ///< the camera's ray met the scene there
   uint32_t  prop     = 0;  ///< what placed the part it met (scene::Placement::prop): the document's prop, 0 for none
   uint32_t  node     = 0;  ///< the node of that prop's model the part is placed at (scene::Placement::node)
+  uint32_t  part     = 0;  ///< the part's place among that model's parts (scene::Placement::modelPart)
   glm::vec3 position = glm::vec3(0.0f);  ///< where the ray met it, in the world
   float     distance = 0.0f;             ///< how far along the ray from the eye, in scene units
 };

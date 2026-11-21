@@ -55,10 +55,15 @@ int main(int argc, char* argv[]) {
                                   "figure, a prop, a set, a light preset) to the scene, as the Library's Add to scene does. "
                                   "Give it again to add more.",
                                   "file");
+  const QCommandLineOption materialPreset("material-preset",
+                                          "Once the scene opened is drawn, put the DAZ material preset at library path "
+                                          "<file> on its first DAZ figure as the Library does (where it lands), then set a "
+                                          "value of its first surface and undo it, each said in the log.",
+                                          "file");
   const QCommandLineOption library("library",
                                    "Show the Library, in an unattended run too (which hides it): it indexes the content "
                                    "library and draws its cards.");
-  parser.addOptions({validation, smoke, sceneFile, saveImage, timeEdit, pickAt, addDaz, library});
+  parser.addOptions({validation, smoke, sceneFile, saveImage, timeEdit, pickAt, addDaz, library, materialPreset});
   parser.process(app);
 
   [[maybe_unused]] const auto errorCount =
@@ -110,6 +115,8 @@ int main(int argc, char* argv[]) {
     }
     if(parser.isSet(library))
       window.showLibrary();
+    if(parser.isSet(materialPreset))
+      window.putMaterialPresetWhenDrawn(parser.value(materialPreset));
     for(const QString& file : parser.values(addDaz))
       window.addDazAsset(file);
     if(parser.isSet(smoke) && parser.isSet(saveImage)) {

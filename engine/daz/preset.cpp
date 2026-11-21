@@ -1,5 +1,6 @@
 #include "engine/daz/preset.hpp"
 
+#include <algorithm>
 #include <functional>
 #include <map>
 #include <optional>
@@ -202,7 +203,7 @@ std::string shaderOf(Element material) {
   return std::string(type);
 }
 
-PresetResult applyPreset(AssetStore& store, const DsonFile& preset, std::span<Surface> surfaces, uint32_t selection) {
+PresetResult applyPreset(AssetStore& store, const DsonFile& preset, std::span<Surface> surfaces, uint32_t selection, bool anyShader) {
   PresetResult out;
   const auto   scene = member(preset.root(), "scene");
   if(!scene)
@@ -231,7 +232,7 @@ PresetResult applyPreset(AssetStore& store, const DsonFile& preset, std::span<Su
       const auto        own    = materials.find(std::string());
       const std::string shader = own == materials.end() ? std::string() : shaderOf(own->second);
       for(Surface& surface : surfaces)
-        if(surface.item == selection && (shader.empty() || surface.shader == shader))
+        if(surface.item == selection && (anyShader || shader.empty() || surface.shader == shader))
           on.push_back(&surface);
     } else if(!target.node.empty())
       on = named(surfaces, target.surface, [&](const Surface& s) { return s.node == target.node; });
@@ -261,8 +262,11 @@ PresetResult applyPreset(AssetStore& store, const DsonFile& preset, std::span<Su
       }
       for(const Setting& setting : target.settings)
         apply(setting, surface->channels, preset, stray);
+      if(const auto at = size_t(surface - surfaces.data()); !std::ranges::contains(out.surfaces, at))
+        out.surfaces.push_back(at);
     }
     out.changed += on.size();
+    out.mostValues = std::max(out.mostValues, target.values);
   }
   return out;
 }

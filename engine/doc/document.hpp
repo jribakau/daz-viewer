@@ -1,5 +1,6 @@
 #pragma once
 
+#include "engine/doc/materials.hpp"
 #include "engine/scene/model.hpp"
 #include "engine/scene/stage.hpp"
 #include "engine/scene/transform.hpp"
@@ -40,6 +41,9 @@ struct Prop {
   scene::NodePose                     pose;  ///< each node's transform in its parent; none: as the file has them
   bool settleHair = false;  ///< its dForce strand hair settles under gravity as it is drawn (a scene file's dForce on)
   std::string fileId;  ///< its record's id in the scene file ("p:3"), which a save writes over; empty for one no file has
+  /// What the user made of its materials (the Material tab's edits, a DAZ figure's presets chosen),
+  /// shared by every version that has it; none: its model's own
+  std::shared_ptr<const PropMaterials> materials;
 };
 
 /// What is in the scene: its props, a parent before or after its children. Never changed once made: an

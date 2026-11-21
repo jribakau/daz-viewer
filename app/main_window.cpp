@@ -3,6 +3,7 @@
 #include "app/folders.hpp"
 #include "app/image_saver.hpp"
 #include "app/library_dock.hpp"
+#include "app/material_panel.hpp"
 #include "app/render_panel.hpp"
 #include "app/scene_panel.hpp"
 #include "app/sidebar.hpp"
@@ -93,10 +94,14 @@ MainWindow::MainWindow(render::Device& device)
       new RenderPanel([this](const render::RenderSettings& settings) { m_viewport->viewport().setSettings(settings); });
   m_lightPanel  = new LightPanel(*m_session);
   m_cameraPanel = new CameraPanel(*m_session);
+  m_materialPanel =
+      new MaterialPanel(*m_session, [this](const QString& text) { m_library->showMaterials(text); }, contentLibrary());
   m_sidebar->addTab("scene", tr("Scene"), tr("What is in the scene, and where each prop stands"), m_scenePanel);
   m_sidebar->addTab("light", tr("Light"),
                     tr("What lights the scene: the environment, the sun, the background and ground"), m_lightPanel);
   m_sidebar->addTab("camera", tr("Camera"), tr("The lens, and the exposure the picture is developed with"), m_cameraPanel);
+  m_sidebar->addTab("material", tr("Material"),
+                    tr("The selected figure's or prop's surfaces: click one in the viewport to pick it"), m_materialPanel);
   m_sidebar->addTab("render", tr("Render"), tr("How the renderer draws: the moving view, the still, the display"), m_renderPanel);
   // a scene file sets the light, the look and the view: the tabs show them
   m_session->setStageListener([this] {
@@ -119,6 +124,7 @@ MainWindow::MainWindow(render::Device& device)
                                                                               "prop");
   });
   m_library->setLibrary(contentLibrary(), contentCache());
+  m_library->setPutOn([this](const library::File& file) { return m_materialPanel->putOn(file.path, file.type); });
   addDockWidget(Qt::LeftDockWidgetArea, m_library);
   resizeDocks({m_library}, {kLibraryWidth}, Qt::Horizontal);
   m_imageSaver = new ImageSaver(*this, m_viewport->viewport());
@@ -218,6 +224,7 @@ void MainWindow::documentChanged() {
     m_redo->setText(history.canRedo() ? tr("&Redo %1").arg(QString::fromStdString(history.redoLabel())) : tr("&Redo"));
   }
   m_scenePanel->refresh();
+  m_materialPanel->refresh();
 }
 
 bool MainWindow::save() {
@@ -302,6 +309,51 @@ void MainWindow::timeEditOnceDrawn() {
     }
   });
   m_timingTimer.start(kTimingPollMs);
+}
+
+void MainWindow::putMaterialPresetWhenDrawn(const QString& file) {
+  auto* timer = new QTimer(this);
+  auto  step  = std::make_shared<int>(0);
+  connect(timer, &QTimer::timeout, this, [this, timer, step, file = file.toStdString()] {
+    const session::Session::SceneInfo& scene = m_session->sceneInfo();
+    if(scene.loading || scene.triangles == 0)
+      return;  // the scene, or what was done to it, is still on its way
+    const doc::Scene& document = *m_session->document().scene;
+    const auto        figure   = std::ranges::find_if(document.props, [](const doc::Prop& prop) {
+      return prop.kind == doc::Prop::Kind::Daz && prop.model && !prop.model->materials.empty();
+    });
+    if(figure == document.props.end()) {
+      LOGE("Material preset: the scene has no DAZ figure to put %s on\n", file.c_str());
+      timer->stop();
+      return;
+    }
+    const uint32_t id = figure->id;
+    if(m_session->restyling(id))
+      return;
+    const auto& history = m_session->history();
+    switch((*step)++) {
+      case 0:
+        m_session->setSelected(id);  // the Material tab shows it
+        m_session->applyMaterialPreset(id, file);
+        break;
+      case 1:
+        LOGI("Material preset: %s on %s, %zu materials\n", history.undoLabel().c_str(), figure->name.c_str(),
+             doc::materialsOf(*figure).size());
+        if(const std::string error =
+               m_session->setMaterialValues(id, {0}, {{std::string(scene::edit::kRoughness), scene::EditValue(0.35f)}}, "Roughness");
+           !error.empty())
+          LOGE("Material value: %s\n", error.c_str());
+        break;
+      case 2:
+        LOGI("Material value: %s, undone\n", history.undoLabel().c_str());
+        m_session->undo();
+        break;
+      default:
+        timer->stop();
+        timer->deleteLater();
+    }
+  });
+  timer->start(kTimingPollMs);
 }
 
 void MainWindow::buildFrameMenu(QMenu* menu) {

@@ -1,0 +1,119 @@
+#pragma once
+
+#include "app/material_values.hpp"
+#include "engine/session/session.hpp"
+
+#include <QPixmap>
+#include <QWidget>
+
+#include <array>
+#include <filesystem>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+class QComboBox;
+class QFormLayout;
+class QLabel;
+class QPushButton;
+
+namespace fv::app {
+
+class Section;
+
+/// The Material tab (the old app's MaterialPanel, with its Eyes, Skin, Shader and value sections): the
+/// selected prop's surfaces, one picked by a click in the view or from the list, its values edited alone
+/// or with every surface of its kind (each with the old app's range and unit, a way back to the surface's
+/// own, the looks and the named metals), its maps as small pictures, a DAZ surface's swapped for another
+/// image; and a DAZ figure's eyes, skin, makeup, tattoos, presets and a surface's shader, chosen from the
+/// Library's material presets. Every change goes through the session: an undo step, a drag one.
+class MaterialPanel final : public QWidget {
+public:
+  /// Shows the Library on its material presets, searched for `text`
+  using OpenLibrary = std::function<void(const QString& text)>;
+
+  /// @param libraries the content folders, which a map picked outside them is copied into the first of
+  MaterialPanel(session::Session& session, OpenLibrary openLibrary, std::vector<std::filesystem::path> libraries, QWidget* parent = nullptr);
+
+  /// Shows the document and its selection again: the selected prop's surfaces, the one a click met picked
+  void refresh();
+  /// Puts the Library's material preset at library path `file` (its kind told by `type`, its manifest's
+  /// or its own: a layered image a tattoo, a shader preset on the surfaces picked) on the selected figure,
+  /// in the part of it a Change button asked for, else where it lands
+  /// @return what happened, for the Library's status
+  QString putOn(const std::string& file, const std::string& type);
+
+private:
+  /// What a value row's control reads and sets
+  struct Shown {
+    const doc::Prop*         prop = nullptr;
+    std::vector<SurfaceView> targets;  ///< the surfaces an edit goes to, the one picked first
+    std::vector<uint32_t>    indices;  ///< their materials
+  };
+  /// The selected prop and the surfaces an edit goes to, as the document has them now
+  Shown shown() const;
+  /// The materials of the picked one's group: its kind's (a figure's skin), or those placed with it
+  std::vector<uint32_t> groupOf(const doc::Prop& prop, uint32_t material) const;
+  /// What the tab's rows are built for: when it changes they are built again
+  std::string layoutKey(const Shown& shown) const;
+  void        rebuild(const Shown& shown);
+  void        refreshValues();
+  void        fillSurfaceList(const doc::Prop* prop);
+  /// Sets `values` on the surfaces an edit goes to: an undo step named `what` of them
+  void set(std::vector<ValueChange> values, const QString& what);
+
+  // the rows of each part, built again with the layout
+  void buildChoices(const Shown& shown);
+  void buildValues(const Shown& shown, ValueSection section, QFormLayout* form);
+  void buildLooks(const Shown& shown, QFormLayout* form);
+  void buildMaps(const Shown& shown, QFormLayout* form);
+  void addValueRow(QFormLayout* form, const ValueDef& def, const SurfaceView& first);
+  /// A row of a choice from the Library (eyes, skin, makeup, a shader): what is on, Change… and its own
+  void addChoiceRow(QFormLayout*                 form,
+                    const QString&               label,
+                    const QString&               now,
+                    session::Session::PresetSlot slot,
+                    const QString&               search,
+                    const QString&               ownLabel,
+                    bool                         ownOn);
+  /// Asks the Library for a preset for `slot`
+  void ask(session::Session::PresetSlot slot, const QString& search);
+  /// A small picture of `image`, made once
+  QPixmap thumbnailOf(const std::shared_ptr<const scene::Image>& image);
+  /// Picks an image for `key`'s map and swaps it in
+  void swapMap(std::string_view key);
+
+  session::Session&                  m_session;
+  OpenLibrary                        m_openLibrary;
+  std::vector<std::filesystem::path> m_libraries;
+  uint32_t                           m_prop = 0;           // the prop shown
+  std::optional<uint32_t>            m_material;           // its surface picked
+  uint32_t                           m_picksSeen = 0;      // the session's picks taken in (a click picks a surface)
+  bool                               m_group     = false;  // edits go to the picked surface's group
+  std::optional<session::Session::PresetSlot> m_asking;    // what the Library's next preset is for
+  std::string                                 m_layout;    // what the rows were built for
+  bool                               m_rebuildPending = false;  // built again once the event that changed it is done
+  std::array<int, 5>                 m_fixedRows{};             // each section's rows that always show (looks, maps)
+  std::string                        m_listed;                  // what the surface list was filled with
+  std::vector<std::function<void()>> m_refresh;                 // each row's, showing its value again
+  std::map<const scene::Image*, std::pair<std::weak_ptr<const scene::Image>, QPixmap>> m_thumbnails;
+
+  QLabel*                 m_empty    = nullptr;
+  QComboBox*              m_surfaces = nullptr;
+  QLabel*                 m_hint     = nullptr;
+  QWidget*                m_scope    = nullptr;
+  QPushButton*            m_one      = nullptr;
+  QPushButton*            m_all      = nullptr;
+  QPushButton*            m_resetAll = nullptr;
+  QLabel*                 m_busy     = nullptr;
+  QLabel*                 m_message  = nullptr;
+  Section*                m_choices  = nullptr;  // eyes, skin, makeup, tattoos, presets, shader
+  std::array<Section*, 5> m_sections{};          // ValueSection's
+  QWidget*                m_choicesBody = nullptr;
+  std::array<QWidget*, 5> m_bodies{};
+};
+
+}  // namespace fv::app

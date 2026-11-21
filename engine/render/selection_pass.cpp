@@ -293,6 +293,7 @@ void SelectionPass::poll(uint64_t completed) {
         pick                                = {.hit      = true,
                                                .prop     = owner ? owner->prop : 0,
                                                .node     = owner ? owner->node : 0,
+                                               .part     = owner ? owner->part : 0,
                                                .position = glm::vec3(found.position),
                                                .distance = found.position.w};
       }

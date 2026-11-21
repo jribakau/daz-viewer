@@ -864,6 +864,12 @@ private:
     DecodedImage decoded = decodeImage(bytes, srgb);
     if(!decoded.ok())
       return std::move(decoded.error);
+    // what the Material tab calls it: its name, else its file's, else its place
+    decoded.image.source = std::string(std::string_view(m_asset.images[image].name));
+    if(const auto* uri = std::get_if<fastgltf::sources::URI>(&m_asset.images[image].data); decoded.image.source.empty() && uri)
+      decoded.image.source = uri->uri->fspath().filename().string();
+    if(decoded.image.source.empty())
+      decoded.image.source = std::format("image {}", image);
     out = std::make_shared<const scene::Image>(std::move(decoded.image));
     return {};
   }

@@ -382,17 +382,20 @@ TEST(SceneFile, ItsPropsStandWhereTheirParentsPutThemAndSayWhereTheyComeFrom) {
   EXPECT_EQ(figure.asset, "People/Genesis 9/Characters/Leyla 9.duf");
   using Worn = fv::io::SceneProp::Worn;
   EXPECT_EQ(figure.worn, (std::vector<Worn>{{"data/Eyes.duf", ""}, {"data/Hair.duf", "data/Hair Black.duf"}}));  // the hidden hat left off
-  // the presets as they go on: the list, then the skin and the eyes
-  EXPECT_EQ(figure.presets, (std::vector<std::string>{"data/Makeup.duf", "data/Skin.duf", "data/Hazel.duf"}));
-  // its material edits: those this app makes, and the names of those it doesn't (an iris colour, a
-  // roughness out of range); an edit taken off isn't one
+  // the presets chosen: the list, the skin and the eyes, and the makeup its own (null)
+  EXPECT_EQ(figure.choices.presets, (std::vector<std::string>{"data/Makeup.duf"}));
+  EXPECT_EQ(figure.choices.skin, "data/Skin.duf");
+  EXPECT_EQ(figure.choices.eyes, "data/Hazel.duf");
+  EXPECT_EQ(figure.choices.makeup, "");
+  // its material edits, every one the old app made (an iris colour too), a roughness taken within its
+  // range as the old renderer took it; an edit taken off isn't one
   ASSERT_EQ(figure.materials.size(), 1u);
   const auto& [brows, edits] = figure.materials[0];
   EXPECT_EQ(brows, "Eyebrows_Primary");
-  EXPECT_EQ(edits.alpha, fv::scene::Material::Alpha::Blend);
-  EXPECT_EQ(edits.color, glm::vec3(1, 0, 0));
-  EXPECT_FALSE(edits.roughness);
-  EXPECT_EQ(edits.unmade, (std::vector<std::string>{"irisColor", "roughness"}));
+  EXPECT_EQ(edits.text(fv::scene::edit::kAlphaMode), "blend");
+  EXPECT_EQ(edits.color(fv::scene::edit::kColor), glm::vec3(1, 0, 0));
+  EXPECT_EQ(edits.color(fv::scene::edit::kIrisColor), glm::vec3(0, 1, 0));
+  EXPECT_EQ(edits.number(fv::scene::edit::kRoughness), 1.0f);
   // its pose: what isn't a bone's channel is counted in a note
   using Pose = fv::io::SceneProp::PoseValue;
   EXPECT_EQ(figure.pose, (std::vector<Pose>{{"Genesis9", Pose::Kind::Scale, fv::io::SceneProp::kGeneralScaleAxis, 0.975f},
@@ -481,28 +484,6 @@ TEST(SceneFile, AMovedFileIsFoundByTheLongestEndOfItsPathBelowTheSceneOrAFolderA
   EXPECT_TRUE(fv::io::findMoved("F:/old/repo/nowhere.glb", scene).empty());
 }
 
-TEST(SceneFile, MaterialEditsGoOnTheMaterialsTheyNameTheNthOfANameByItsNumber) {
-  fv::scene::Model model;
-  for(const char* name : {"Body", "Lips", "Body"})
-    model.materials.push_back({.name = name});
-  using Alpha = fv::scene::Material::Alpha;
-  fv::io::MaterialEditList edits = {{"Body#1", {.color = glm::vec3(0, 0, 1), .roughness = 0.25f, .opacity = 0.5f}},
-                                    {"Lips", {.metallic = 0.0f, .opacity = 0.5f, .alpha = Alpha::Mask, .unmade = {"irisColor", "tone"}}},
-                                    {"Hat", {.roughness = 0.5f}}};
-  const std::vector<std::string> notes = fv::io::applyMaterialEdits(model, edits);
-  // the second Body, seen through at its opacity; the first as it was
-  EXPECT_EQ(model.materials[2].baseColor, glm::vec4(0, 0, 1, 0.5f));
-  EXPECT_FLOAT_EQ(model.materials[2].roughness, 0.25f);
-  EXPECT_EQ(model.materials[2].alpha, Alpha::Blend);
-  EXPECT_EQ(model.materials[0].baseColor, glm::vec4(1));
-  // an alpha mode the file gives is kept over what the opacity would make of it
-  EXPECT_EQ(model.materials[1].alpha, Alpha::Mask);
-  EXPECT_FLOAT_EQ(model.materials[1].metallic, 0.0f);
-  ASSERT_EQ(notes.size(), 2u);
-  EXPECT_NE(notes[0].find("irisColor, tone"), std::string::npos) << notes[0];
-  EXPECT_NE(notes[1].find("Hat"), std::string::npos) << notes[1];
-}
-
 namespace {
 
 using Json = nlohmann::ordered_json;
@@ -572,6 +553,8 @@ void expectSameProps(const std::vector<fv::io::SceneProp>& a, const std::vector<
     EXPECT_EQ(a[i].asset, b[i].asset);
     EXPECT_EQ(a[i].worn, b[i].worn);
     EXPECT_EQ(a[i].morphs, b[i].morphs);
+    EXPECT_EQ(a[i].materials, b[i].materials);
+    EXPECT_EQ(a[i].choices, b[i].choices);
     EXPECT_EQ(a[i].light, b[i].light);
     EXPECT_EQ(a[i].camera, b[i].camera);
   }

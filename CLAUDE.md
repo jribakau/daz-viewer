@@ -91,6 +91,22 @@ read otherwise. It indexes the first time it shows; its cards' pictures are deco
 (`app/thumbnails.*`). A figure, a prop, a set or a light preset goes into the scene through `Session::addDazAsset`;
 `--add-daz <library path>` adds one in a smoke run, and `--library` shows the Library in one.
 
+The Material tab (`app/material_panel.*`, its values' table, looks and metals `app/material_values.*`) edits the selected
+prop's surfaces, one picked by a click (the pick reports the model's part: `Placement::modelPart`, `Session::selectedPart`)
+or from its list, alone or with every surface of its kind. An edit is data: `scene::MaterialEdits` (`scene/material_edits.*`,
+the old app's `material.set` keys by name with their ranges; `EditKey::drawn` says which the path tracer draws yet, a clear
+coat as its `specular2`: the rest are kept, saved and shown once edited) in the prop's `doc::PropMaterials`
+(`doc/materials.*`), with a DAZ figure's presets chosen (`scene::MaterialChoices`) and the materials they made; `flatten`
+draws its `drawn` set in place of the model's (`FlattenOptions::materials`), so a version shares the geometry and images.
+`Session::setMaterialValues` is an undo step (a drag merges); a preset, or a map swapped, has a DAZ figure's materials made
+again on the session's restyler (`daz/restyle.*`: its surfaces as it came, kept by its load as a `daz::MaterialSource`, the
+choices laid over them by `applyChoices`, lowered, only the images not decoded before decoded), without reading it again.
+A scene file keeps them as the old app wrote them (`io/scene_materials.*`: `figure.materials` and `model.materials`,
+`{key: {edits}}` by `scene::materialKeys`, and a figure's choices), each part written only where it changed, an edit this
+app doesn't know kept. The Library's material presets go on the selected figure (`LibraryDock::setPutOn`): where they land
+(on its eyes alone, its eyes), or in the part a Change button asked for. `--material-preset <library path>` puts one on a
+smoke run's first DAZ figure, then sets a value and undoes it.
+
 ## Conventions for `engine/` and `app/`
 
 The renderer fork and nvpro_core2 keep nvpro's own style (`native/.clang-format`) until the fork is

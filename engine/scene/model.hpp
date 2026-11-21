@@ -1,5 +1,6 @@
 #pragma once
 
+#include "engine/scene/material_edits.hpp"
 #include "engine/scene/scene.hpp"
 #include "engine/scene/strands.hpp"
 #include "engine/scene/subdivision.hpp"
@@ -87,6 +88,9 @@ struct Model {
   std::vector<Part>                         parts;
   std::vector<NodePlacement>                placements;
   std::vector<NodeLight>                    lights;
+  /// What each material is a surface of (a DAZ asset's: its item, its kind, its maps), one a material;
+  /// none when nothing is known of them (a glTF's)
+  std::vector<SurfaceFacts> surfaces;
 
   /// What makes it unfit to pose or draw (a parent after its child, a joint that isn't a node, a
   /// vertex weighted to a joint its skin hasn't, ...), or empty when it is fine
@@ -104,6 +108,9 @@ struct FlattenOptions {
   bool settleStrands = false;
   /// What its placements are of (Placement::prop): the document's prop, 0 for none
   uint32_t prop = 0;
+  /// Its materials as the document has them (doc::PropMaterials: edited, or made again with other
+  /// presets), in place of its own, with the images they read; none: its own
+  const MaterialSet* materials = nullptr;
 };
 
 /// Poses `model` (its nodes as `pose` has them) and places it in the world by `toWorld`, appending it

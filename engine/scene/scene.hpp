@@ -30,6 +30,9 @@ struct Image {
   /// shader decodes it, after filtering
   bool                                decodeSrgb = false;
   std::vector<std::vector<std::byte>> levels;
+  /// Where it was read from, as the Material tab names it: a library path, a glTF's image's name or
+  /// file; empty for one made (a hair's colours)
+  std::string source;
 };
 
 /// A material's use of an image: which, and how its texture coordinates are moved first
@@ -173,6 +176,9 @@ struct Placement {
   /// document's prop (doc::Prop::id; FlattenOptions::prop), 0 for none, and its model's node
   uint32_t prop = 0;
   uint32_t node = 0;
+  /// The part's place among its model's parts (Model::parts), which a pick reports: the surface a
+  /// click met is that part's material
+  uint32_t modelPart = 0;
 };
 
 struct Strands;

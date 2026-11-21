@@ -25,6 +25,7 @@ class CameraPanel;
 class ImageSaver;
 class LibraryDock;
 class LightPanel;
+class MaterialPanel;
 class RenderPanel;
 class ScenePanel;
 class Sidebar;
@@ -65,6 +66,10 @@ public:
   void addDazAsset(const QString& file, const QString& kindName = "prop");
   /// Shows the Library, an unattended run's too (which hides it), so it indexes the content library
   void showLibrary();
+  /// Once the scene opened is drawn, puts the DAZ material preset at library path `file` on its first DAZ
+  /// figure as the Library does (where it lands), sets a value on its first surface, undoes it, and says in
+  /// the log what each did: what the Material tab does, for an unattended run (--material-preset)
+  void putMaterialPresetWhenDrawn(const QString& file);
 
 protected:
   void closeEvent(QCloseEvent* event) override;
@@ -95,13 +100,14 @@ private:
   QString selectionName() const;
 
   render::Device&                   m_device;
-  ViewportWidget*                   m_viewport    = nullptr;
-  Sidebar*                          m_sidebar     = nullptr;
-  ScenePanel*                       m_scenePanel  = nullptr;  // m_sidebar's
-  LightPanel*                       m_lightPanel  = nullptr;  // m_sidebar's
-  CameraPanel*                      m_cameraPanel = nullptr;  // m_sidebar's
-  RenderPanel*                      m_renderPanel = nullptr;  // m_sidebar's
-  LibraryDock*                      m_library     = nullptr;
+  ViewportWidget*                   m_viewport      = nullptr;
+  Sidebar*                          m_sidebar       = nullptr;
+  ScenePanel*                       m_scenePanel    = nullptr;  // m_sidebar's
+  LightPanel*                       m_lightPanel    = nullptr;  // m_sidebar's
+  CameraPanel*                      m_cameraPanel   = nullptr;  // m_sidebar's
+  RenderPanel*                      m_renderPanel   = nullptr;  // m_sidebar's
+  MaterialPanel*                    m_materialPanel = nullptr;  // m_sidebar's
+  LibraryDock*                      m_library       = nullptr;
   std::unique_ptr<session::Session> m_session;           // draws with m_viewport
   QAction*                          m_undo   = nullptr;  // the Edit menu's
   QAction*                          m_redo   = nullptr;

@@ -185,6 +185,8 @@ std::string Model::firstProblem() const {
     for(const TextureRef* texture : materials[m].textures())
       if(texture->image && *texture->image >= images.size())
         return std::format("material {} reads image {}, which doesn't exist", m, *texture->image);
+  if(!surfaces.empty() && surfaces.size() != materials.size())
+    return std::format("it says what {} materials are surfaces of, of {}", surfaces.size(), materials.size());
   for(size_t p = 0; p < parts.size(); ++p) {
     const Part& part = parts[p];
     if(part.vertices >= vertices.size())
@@ -249,15 +251,18 @@ void flatten(const Model& model, const NodePose& pose, const glm::mat4& toWorld,
       into.settling.push_back(
           {.vertices = vertexBase + uint32_t(i), .strands = model.vertices[i].strands, .cage = std::move(cages[i])});
 
-  // the images, each once however many times it is flattened: where each of the model's is in `into`
-  std::vector<uint32_t> imageAt(model.images.size());
-  for(size_t i = 0; i < model.images.size(); ++i) {
-    const auto found = std::ranges::find(into.images, model.images[i]);
+  // the images, each once however many times it is flattened: where each of the model's is in `into`;
+  // its materials as the document has them, in place of its own
+  const std::vector<Material>& materials = options.materials ? options.materials->materials : model.materials;
+  const std::vector<std::shared_ptr<const Image>>& images = options.materials ? options.materials->images : model.images;
+  std::vector<uint32_t> imageAt(images.size());
+  for(size_t i = 0; i < images.size(); ++i) {
+    const auto found = std::ranges::find(into.images, images[i]);
     imageAt[i]       = uint32_t(found - into.images.begin());
     if(found == into.images.end())
-      into.images.push_back(model.images[i]);
+      into.images.push_back(images[i]);
   }
-  for(Material material : model.materials) {
+  for(Material material : materials) {
     for(TextureRef* texture : material.textures())
       if(texture->image)
         texture->image = imageAt[*texture->image];
@@ -267,10 +272,11 @@ void flatten(const Model& model, const NodePose& pose, const glm::mat4& toWorld,
     into.parts.push_back({.vertices = vertexBase + part.vertices, .indices = part.indices, .material = materialBase + part.material});
   for(const NodePlacement& placement : model.placements) {
     const bool skinned = model.vertices[model.parts[placement.part].vertices].skin.has_value();
-    into.placements.push_back({.part    = partBase + placement.part,
-                               .toWorld = skinned ? glm::mat4(1.0f) : world[placement.node],
-                               .prop    = options.prop,
-                               .node    = placement.node});
+    into.placements.push_back({.part      = partBase + placement.part,
+                               .toWorld   = skinned ? glm::mat4(1.0f) : world[placement.node],
+                               .prop      = options.prop,
+                               .node      = placement.node,
+                               .modelPart = placement.part});
   }
   // a light where its node stands, shining down its -Z; one whose node is scaled to nothing points
   // nowhere, and is left out

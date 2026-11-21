@@ -5,6 +5,7 @@
 #include <glm/glm.hpp>
 #include "engine/scene/surroundings.hpp"
 #include "engine/scene/look.hpp"
+#include "engine/scene/material_edits.hpp"
 #include "engine/scene/model.hpp"
 #include "engine/scene/stage.hpp"
 #include "engine/scene/transform.hpp"
@@ -41,29 +42,6 @@ private:
   std::vector<Change> m_changes;
 };
 
-/// What a scene file changes of a material (the Material panel's edits, as the app's `material.set`
-/// takes them): each value the user set over the file's own
-struct MaterialEdits {
-  std::optional<glm::vec3>              color;           ///< its base colour, linear (the file's "#rrggbb" is sRGB)
-  std::optional<float>                  roughness;       ///< 0 to 1
-  std::optional<float>                  metallic;        ///< 0 to 1 (the file's metalness)
-  std::optional<float>                  opacity;         ///< 0 to 1: under 1 it is seen through
-  std::optional<float>                  normalStrength;  ///< its normal map's scale
-  std::optional<float>                  specular;        ///< 0 to 1
-  std::optional<scene::Material::Alpha> alpha;           ///< the file's alphaMode: opaque, cutout, hash or blend
-  std::vector<std::string>              unmade;          ///< the edits this app doesn't make yet, by name
-
-  bool operator==(const MaterialEdits&) const = default;
-};
-
-/// A prop's material edits, each by its material's key: its name, "#n" after it for the n-th after the
-/// first of that name ("Body#1")
-using MaterialEditList = std::vector<std::pair<std::string, MaterialEdits>>;
-
-/// Lays a prop's material edits over `model`'s materials, each found by its key in their order
-/// @return what couldn't be: a material it hasn't, edits not made yet, a line each
-std::vector<std::string> applyMaterialEdits(scene::Model& model, std::span<const std::pair<std::string, MaterialEdits>> edits);
-
 /// A prop a scene file lists (the app's sceneFile.ts ScenePropRecord): what it is, where it stands, and
 /// where it comes from
 struct SceneProp {
@@ -90,10 +68,14 @@ struct SceneProp {
     bool        operator==(const Worn&) const = default;
   };
   std::vector<Worn> worn;  ///< what a DAZ figure wears and shows, in the file's order
-  /// The material presets over a DAZ figure, library paths in the order they go on: the file's
-  /// `materialPresets`, its `skin`, `eyes` and `makeup`, then `materialPresetsOver`
-  std::vector<std::string> presets;
-  MaterialEditList         materials;  ///< its material edits, over its presets
+  /// The material presets chosen for a DAZ figure (the file's `materialPresets`, `skin`, `eyes`,
+  /// `makeup`, `materialPresetsOver`, `tattoos` and `shaders`)
+  scene::MaterialChoices choices;
+  /// Its material edits (the Material tab's, over its presets), each by its material's key
+  /// (scene::materialKeys), in the file's order
+  std::vector<std::pair<std::string, scene::MaterialEdits>> materials;
+  /// A save leaves its record's material edits and presets as they are: it wasn't read, so they aren't known
+  bool keepMaterials = false;
 
   /// A value a DAZ figure's pose sets on one of its bones' channels (the file's `pose`)
   struct PoseValue {
