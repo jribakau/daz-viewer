@@ -247,7 +247,8 @@ Viewport::Stats Viewport::stats() const {
           .traceMs            = m_statTraceMs.load(std::memory_order_relaxed),
           .denoisedFromWidth  = m_statDenoisedFromWidth.load(std::memory_order_relaxed),
           .denoisedFromHeight = m_statDenoisedFromHeight.load(std::memory_order_relaxed),
-          .stillDenoisedFrom  = m_statStillDenoisedFrom.load(std::memory_order_relaxed)};
+          .stillDenoisedFrom  = m_statStillDenoisedFrom.load(std::memory_order_relaxed),
+          .idle               = m_statIdle.load(std::memory_order_relaxed)};
 }
 
 VkExtent2D Viewport::surfaceExtent() const {
@@ -279,6 +280,7 @@ void Viewport::run(std::stop_token stop) {
       command();
     if(stop.stop_requested())
       break;
+    bool changed = !commands.empty();  // what a command did is drawn, whatever it was
 
     // A minimised window has no size to make a swapchain at: wait for it to come back
     const VkExtent2D extent = surfaceExtent();
@@ -301,6 +303,7 @@ void Viewport::run(std::stop_token stop) {
         fail(std::format("The viewport stopped drawing: {}. Restart Figure Viewer to draw again.", error));
         break;
       }
+      changed               = true;
       const VkFormat format = m_swapchain.getImageFormat();
       LOGI("Viewport: drawing at %u x %u, %u swapchain images of %s, %zu frames in flight\n", m_extent.width,
            m_extent.height, m_swapchain.getImageCount(), string_VkFormat(format), m_frames.size());
@@ -322,6 +325,7 @@ void Viewport::run(std::stop_token stop) {
         m_commands.waitFor(kIdleWait);
         continue;
       }
+      changed = true;
       m_renderer.releaseRetired(std::numeric_limits<uint64_t>::max());
       m_capture.poll(std::numeric_limits<uint64_t>::max());  // done too, before a new timeline counts anew
       if(m_swapchain.getFramesInFlight() != m_frames.size()) {
@@ -334,6 +338,16 @@ void Viewport::run(std::stop_token stop) {
     }
     m_statWidth  = m_extent.width;
     m_statHeight = m_extent.height;
+
+    // a finished picture isn't drawn again until something changes it: the GPU rests rather than
+    // presenting the same image at the display's rate (or flat out, without vsync or a frame limit)
+    if(!changed && m_capture.idle() && m_renderer.settled()) {
+      if(!m_statIdle.exchange(true, std::memory_order_relaxed))
+        m_renderer.idled();
+      m_commands.waitFor(kIdleWait);
+      continue;
+    }
+    m_statIdle.store(false, std::memory_order_relaxed);
 
     const auto         now     = std::chrono::steady_clock::now();
     const FrameOutcome outcome = drawFrame(std::chrono::duration<double>(now - started).count());

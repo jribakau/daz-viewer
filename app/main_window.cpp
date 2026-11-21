@@ -377,6 +377,8 @@ void MainWindow::updateStatus() {
     frameText = gpu;
   else if(stats.width == 0)
     frameText = tr("%1 · minimised").arg(gpu);
+  else if(stats.idle)  // the picture is finished: nothing is drawn until something changes it
+    frameText = tr("%1 · %2 × %3 · finished").arg(gpu).arg(stats.width).arg(stats.height);
   else if(stats.sinceFrameMs > kBusyAfterMs)
     frameText =
         tr("%1 · %2 × %3 · render thread busy for %4 s").arg(gpu).arg(stats.width).arg(stats.height).arg(stats.sinceFrameMs / 1000.0, 0, 'f', 1);

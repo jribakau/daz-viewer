@@ -376,6 +376,16 @@ void Renderer::recordSelection(VkCommandBuffer cmd) {
                            .pictureView = m_output.descriptor.imageView});
 }
 
+bool Renderer::settled() const {
+  if(m_settings.keepDrawing || !m_ready || !m_retired.empty() || !m_selection.idle())
+    return false;
+  if(m_samples < m_settings.stillSamples || m_handoff || !m_settleDone)
+    return false;
+  if(m_stillGuided && m_still.denoisedSamples() < m_samples)
+    return false;  // its last denoise is still to come
+  return std::chrono::steady_clock::now() - m_lastChange >= kDlssHold;
+}
+
 VkImage Renderer::record(VkCommandBuffer cmd, VkExtent2D extent) {
   if(extent.width > 0 && extent.height > 0)
     m_viewAspect = float(extent.width) / float(extent.height);
