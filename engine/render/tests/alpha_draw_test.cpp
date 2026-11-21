@@ -22,6 +22,21 @@ TEST(AlphaDraw, BarycentricsFallInOneOfTheCellsEvenAtTheEdges) {
   EXPECT_LT(alphaCell(2.0f, 2.0f), kAlphaHashCells * kAlphaHashCells);
 }
 
+TEST(AlphaDraw, CellsTooFineToShowAreHashedAndCellsAPixelWideOrMoreAreFilms) {
+  constexpr float kCone = 0.002f;               // a pixel two millimetres across where the ray meets the triangle
+  EXPECT_EQ(filmChance(0.0001f, kCone), 0.0f);  // a hair card's cells
+  EXPECT_EQ(filmChance(kCellsHiddenBelow * kCone, kCone), 0.0f);
+  EXPECT_EQ(filmChance(kCellsShowFrom * kCone, kCone), 1.0f);
+  EXPECT_EQ(filmChance(0.015f, kCone), 1.0f);  // a pane of two triangles a metre wide
+  const float between = 0.5f * (kCellsHiddenBelow + kCellsShowFrom) * kCone;
+  EXPECT_NEAR(filmChance(between, kCone), 0.5f, 1e-6f);
+  EXPECT_LT(filmChance(0.9f * between, kCone), filmChance(between, kCone));  // finer cells, fewer films
+}
+
+TEST(AlphaDraw, WithoutAConeEveryCellShows) {
+  EXPECT_EQ(filmChance(1e-6f, 0.0f), 1.0f);
+}
+
 TEST(AlphaDraw, AShadowRaysRouletteLeavesItsShareAsItIsAboveTheThreshold) {
   EXPECT_EQ(shadowRoulette(0.5f, 0.99f), 0.5f);
   EXPECT_EQ(shadowRoulette(kShadowRouletteBelow, 0.99f), kShadowRouletteBelow);

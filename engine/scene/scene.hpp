@@ -52,7 +52,8 @@ struct Material {
   float       alphaCutoff = 0.5f;  ///< Mask: where alpha is this or more, the surface is there
   /// Blend: a sheet seen through (a pane, a lens, sheer cloth), not strands: a moving view keeps it
   /// and lets its open share through, where strands are cut by fixed cells of each triangle
-  /// (FV's fvFilm, as the old renderer's Material::film)
+  /// (FV's fvFilm, as the old renderer's Material::film). Untagged, a sheet is still taken as one
+  /// wherever its triangles' cells would be a pixel or more wide (path_trace.slang's keptAsFilm).
   bool       film      = false;
   glm::vec4  baseColor = glm::vec4(1.0f);
   float      metallic  = 1.0f;

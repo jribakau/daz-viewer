@@ -103,7 +103,7 @@ static const float kMinTangentAcross = 1e-6;
 // The largest float below 1: an alpha test's draw stays under it, so a surface of opacity 1 is
 // always kept (rand can round up to 1)
 static const float kBelowOne = 0.99999994;
-// Films a DLSS frame's path crosses (filmCrossed) before each further one counts as a bounce: the old
+// Films a DLSS frame's path crosses (tracePath) before each further one counts as a bounce: the old
 // renderer's glass budget, which its films spent. A path through a sheet of glass and back crosses 2.
 static const uint kMaxFilmCrossings = 8;
 // The least area a triangle's corners span, in world and in texture space: a degenerate triangle
@@ -212,8 +212,8 @@ float groundCrossing(PathFrame frame, RayDesc ray, float tMax)
 // How opaque part `partIndex`'s triangle `primitive` is at barycentrics `b` (its second and third
 // corners'): its base colour's alpha, the texture's at its finest level (a hair card's strands are 0
 // or 1 there, where a coarser level blurs them to a haze; the old renderer's getOpacity), against
-// its cut-off for a mask. `film`: whether its material is a film (GpuMaterial::film).
-float opacityAt(PathFrame frame, uint partIndex, uint primitive, float2 b, out bool film)
+// its cut-off for a mask.
+float opacityAt(PathFrame frame, uint partIndex, uint primitive, float2 b)
 {
   const GpuPart     part     = frame.parts[partIndex];
   const GpuMaterial material = frame.materials[part.material];
@@ -226,11 +226,23 @@ float opacityAt(PathFrame frame, uint partIndex, uint primitive, float2 b, out b
          + float2(part.texCoords[i1 * 2], part.texCoords[i1 * 2 + 1]) * b.x
          + float2(part.texCoords[i2 * 2], part.texCoords[i2 * 2 + 1]) * b.y;
   }
-  film              = material.film != 0;
   const float alpha = saturate(material.baseColor.a * readTexture(material.baseColorTexture, uv, 0.0).a);
   if(material.alpha == kAlphaMask)
     return alpha >= material.alphaCutoff ? 1.0 : 0.0;
   return alpha;
+}
+
+// What a DLSS frame's cell hashes are salted by: the draw a cell is kept below (alphaDraw), and the
+// one it is a film's below (keptAsFilm). Apart, so the two don't go together: with one draw, the
+// cells left to the hash would be those of its higher draws, kept less often than their opacity.
+static const uint kKeepSalt = 0;
+static const uint kFilmSalt = 1;
+
+// A draw in [0, 1) that cell `b` of a triangle (alphaCell) keeps on every DLSS frame: a hash of the
+// instance, so each placement of a mesh cuts its own, the triangle, the cell and `salt`
+float cellDraw(uint instance, uint partIndex, uint primitive, float2 b, uint salt)
+{
+  return alphaDrawOf(xxhash32(uint3(xxhash32(uint3(instance, partIndex, primitive)), alphaCell(b.x, b.y), salt)));
 }
 
 // What a path's alpha test keeps a hit below, in [0, 1). A still's samples draw it at random, and
@@ -241,19 +253,48 @@ float opacityAt(PathFrame frame, uint partIndex, uint primitive, float2 b, out b
 float alphaDraw(uint instance, uint partIndex, uint primitive, float2 b, inout uint seed)
 {
 #if FV_DLSS_FRAME
-  return alphaDrawOf(xxhash32(uint3(xxhash32(uint3(instance, partIndex, primitive)), alphaCell(b.x, b.y), 0)));
+  return cellDraw(instance, partIndex, primitive, b, kKeepSalt);
 #else
   return min(rand(seed), kBelowOne);
 #endif
 }
+
+#if FV_DLSS_FRAME
+// The longer side of a cell of triangle `primitive`'s (alphaCell), in scene units: its two edges from
+// its first corner, as `toWorld` places them, cut into kAlphaHashCells each
+float alphaCellWidth(PathFrame frame, uint partIndex, uint primitive, float3x4 toWorld)
+{
+  const GpuPart  part   = frame.parts[partIndex];
+  const uint     first  = primitive * 3;
+  const float3   p0     = vertex3(part.positions, part.indices[first]);
+  const float3x3 linear = float3x3(toWorld[0].xyz, toWorld[1].xyz, toWorld[2].xyz);
+  const float3   e1     = mul(linear, vertex3(part.positions, part.indices[first + 1]) - p0);
+  const float3   e2     = mul(linear, vertex3(part.positions, part.indices[first + 2]) - p0);
+  return sqrt(max(dot(e1, e1), dot(e2, e2))) / float(kAlphaHashCells);
+}
+
+// Whether a DLSS frame keeps a partly open texel whatever its cell's hash, for the path to cross by
+// its open share (tracePath): its material's a film (fvFilm), or its triangle's cells are wide
+// enough to show where the ray's cone is `coneWidth` across (filmChance; a cell drawn between). The
+// old renderer's opacityFilmKept took only the tagged films, and a sheet nobody tagged showed its
+// cells as blocks of it beside blocks of what's behind. Same inputs, same answer: traceNearest asks
+// again of the hit it committed.
+bool keptAsFilm(PathFrame frame, uint instance, uint partIndex, uint primitive, float2 b, float3x4 toWorld, float coneWidth)
+{
+  if(frame.materials[frame.parts[partIndex].material].film != 0)
+    return true;
+  const float chance = filmChance(alphaCellWidth(frame, partIndex, primitive, toWorld), coneWidth);
+  return chance >= 1.0 || (chance > 0.0 && cellDraw(instance, partIndex, primitive, b, kFilmSalt) < chance);
+}
+#endif
 
 // The nearest surface along `ray`: the scene's, or the ground's when it comes first and its fade keeps
 // it (a random draw where the fade is partial). The ray's cone is `coneWidth` across where it starts,
 // and widens by the frame's pixel angle: what its textures are read over. A surface that isn't
 // opaque is kept by its opacity there (alphaDraw), and the ray goes on through it otherwise; on a
 // DLSS frame a film's partly open texel is kept whatever the draw, for the path to cross by its open
-// share (tracePath; the old renderer's opacityFilmKept: the network then sees the film every frame,
-// where the hash's cells on a pane two triangles wide are centimetres across). False when the ray
+// share (keptAsFilm, tracePath: the network then sees the film every frame, not the hash's cells
+// where they would show). A still's samples draw a film's texels as any other's. False when the ray
 // escapes.
 bool traceNearest(PathFrame frame, RayDesc ray, float coneWidth, inout uint seed, out Hit hit)
 {
@@ -263,15 +304,21 @@ bool traceNearest(PathFrame frame, RayDesc ray, float coneWidth, inout uint seed
   query.TraceRayInline(g_tlas, RAY_FLAG_NONE, kAllInstances, ray);
   while(query.Proceed())
   {
+    const uint   instance  = query.CandidateInstanceIndex();
     const uint   partIndex = query.CandidateInstanceID() + query.CandidateGeometryIndex();
     const uint   primitive = query.CandidatePrimitiveIndex();
     const float2 b         = query.CandidateTriangleBarycentrics();
-    bool         film      = false;
-    const float  opacity   = opacityAt(frame, partIndex, primitive, b, film);
-#if !FV_DLSS_FRAME
-    film = false;  // a still's samples draw a film's texels as any other's
+    const float  opacity   = opacityAt(frame, partIndex, primitive, b);
+    bool         keep      = opacity >= 1.0;
+    if(!keep && opacity > 0.0)
+    {
+#if FV_DLSS_FRAME
+      keep = keptAsFilm(frame, instance, partIndex, primitive, b, query.CandidateObjectToWorld3x4(),
+                        coneWidth + frame.pixelAngle * query.CandidateTriangleRayT());
 #endif
-    if(opacity >= 1.0 || (opacity > 0.0 && (film || alphaDraw(query.CandidateInstanceIndex(), partIndex, primitive, b, seed) < opacity)))
+      keep = keep || alphaDraw(instance, partIndex, primitive, b, seed) < opacity;
+    }
+    if(keep)
       query.CommitNonOpaqueTriangleHit();
   }
   const bool  sceneHit = query.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
@@ -378,9 +425,15 @@ bool traceNearest(PathFrame frame, RayDesc ray, float coneWidth, inout uint seed
   const float width = footprint * texelsPerUnit;
 
 #if FV_DLSS_FRAME
-  bool film = false;
-  if(material.film != 0 && material.alpha != kAlphaOpaque)
-    hit.cover = opacityAt(frame, partIndex, query.CommittedPrimitiveIndex(), b, film);
+  // a partly open texel the candidate loop kept as a film's (opaque geometry is committed without
+  // passing through it, so it is asked again here)
+  if(material.alpha != kAlphaOpaque)
+  {
+    const uint  primitive = query.CommittedPrimitiveIndex();
+    const float opacity   = opacityAt(frame, partIndex, primitive, b);
+    if(opacity < 1.0 && keptAsFilm(frame, query.CommittedInstanceIndex(), partIndex, primitive, b, toWorld, hit.coneWidth))
+      hit.cover = opacity;
+  }
 #endif
   const float4 base = readTexture(material.baseColorTexture, uv, width);
   const float4 mr   = readTexture(material.metallicRoughnessTexture, uv, width);
@@ -415,9 +468,8 @@ float visibility(PathFrame frame, float3 origin, float3 direction, inout uint se
   float through = 1.0;
   while(query.Proceed())
   {
-    bool film = false;
     through *= 1.0 - opacityAt(frame, query.CandidateInstanceID() + query.CandidateGeometryIndex(),
-                               query.CandidatePrimitiveIndex(), query.CandidateTriangleBarycentrics(), film);
+                               query.CandidatePrimitiveIndex(), query.CandidateTriangleBarycentrics());
     if(through < kShadowRouletteBelow)
     {
       through = shadowRoulette(through, rand(seed));
