@@ -68,11 +68,22 @@ struct Material {
   /// blue, or made from x and y where the image has two channels
   TextureRef normalTexture;
   float      normalScale = 1.0f;  ///< what the map's x and y are scaled by (glTF's normalTexture.scale)
+  /// How much its dielectric reflects (KHR_materials_specular's factor): its reflection's share,
+  /// the rest going under it to the diffuse; a metal's isn't touched
+  float      specular      = 1.0f;
+  glm::vec3  specularColor = glm::vec3(1.0f);  ///< the dielectric's reflectance head-on is this times ior's
+  TextureRef specularTexture;                  ///< alpha: times `specular`
+  TextureRef specularColorTexture;             ///< rgb, sRGB: times `specularColor`
+  /// The index of refraction its dielectric reflects by (KHR_materials_ior): ((ior - 1) / (ior + 1))^2
+  /// head-on, 0.04 at glTF's 1.5
+  float ior = 1.5f;
 
   /// Every texture it reads, for a pass over them all
-  std::array<TextureRef*, 3>       textures() { return {&baseColorTexture, &metallicRoughnessTexture, &normalTexture}; }
-  std::array<const TextureRef*, 3> textures() const {
-    return {&baseColorTexture, &metallicRoughnessTexture, &normalTexture};
+  std::array<TextureRef*, 5> textures() {
+    return {&baseColorTexture, &metallicRoughnessTexture, &normalTexture, &specularTexture, &specularColorTexture};
+  }
+  std::array<const TextureRef*, 5> textures() const {
+    return {&baseColorTexture, &metallicRoughnessTexture, &normalTexture, &specularTexture, &specularColorTexture};
   }
 };
 

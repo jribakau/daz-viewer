@@ -286,19 +286,27 @@ public:
       const auto&               pbr      = material.pbrData;
       const auto                name     = std::string(std::string_view(material.name));
       const FvMaterialExtras    extras   = m < m_extras.size() ? m_extras[m] : FvMaterialExtras{};
-      m_model.materials.push_back({.name             = name,
-                                   .alpha            = alphaOf(material.alphaMode),
-                                   .alphaCutoff      = material.alphaCutoff,
-                                   .film             = extras.film,
-                                   .woven            = extras.woven,
-                                   .baseColor        = glm::vec4(pbr.baseColorFactor[0], pbr.baseColorFactor[1],
-                                                                 pbr.baseColorFactor[2], pbr.baseColorFactor[3]),
-                                   .metallic         = pbr.metallicFactor,
-                                   .roughness        = pbr.roughnessFactor,
-                                   .baseColorTexture = textureOf(pbr.baseColorTexture, true, name),
-                                   .metallicRoughnessTexture = textureOf(pbr.metallicRoughnessTexture, false, name),
-                                   .normalTexture            = textureOf(material.normalTexture, false, name),
-                                   .normalScale = material.normalTexture ? material.normalTexture->scale : 1.0f});
+      // KHR_materials_specular's, or its defaults where the material has none: glTF's own reflection
+      const fastgltf::MaterialSpecular  plain;
+      const fastgltf::MaterialSpecular& specular = material.specular ? *material.specular : plain;
+      m_model.materials.push_back(
+          {.name        = name,
+           .alpha       = alphaOf(material.alphaMode),
+           .alphaCutoff = material.alphaCutoff,
+           .film        = extras.film,
+           .woven       = extras.woven,
+           .baseColor = glm::vec4(pbr.baseColorFactor[0], pbr.baseColorFactor[1], pbr.baseColorFactor[2], pbr.baseColorFactor[3]),
+           .metallic                 = pbr.metallicFactor,
+           .roughness                = pbr.roughnessFactor,
+           .baseColorTexture         = textureOf(pbr.baseColorTexture, true, name),
+           .metallicRoughnessTexture = textureOf(pbr.metallicRoughnessTexture, false, name),
+           .normalTexture            = textureOf(material.normalTexture, false, name),
+           .normalScale              = material.normalTexture ? material.normalTexture->scale : 1.0f,
+           .specular                 = specular.specularFactor,
+           .specularColor = glm::vec3(specular.specularColorFactor[0], specular.specularColorFactor[1], specular.specularColorFactor[2]),
+           .specularTexture      = textureOf(specular.specularTexture, false, name),
+           .specularColorTexture = textureOf(specular.specularColorTexture, true, name),
+           .ior                  = material.ior});
     }
     if(std::string error = readNodes(); !error.empty())
       return error;

@@ -79,6 +79,8 @@ static const uint kShadowRouletteFrom = 8;
 static const float kMaxSampleLight = 60000.0;
 // The lowest roughness a microfacet lobe is given, perceptual (nvshaders' MICROFACET_MIN_ROUGHNESS)
 static const float kMinRoughness = 0.0014142;
+// glTF's index of refraction where a material gives none (KHR_materials_ior's default): 0.04 head-on
+static const float kGltfIor = 1.5;
 // A ray leaves a surface this share of its distance from the origin along its normal (nvshaders'
 // offsetRay), and never less than this many scene units' share
 static const float kOffsetScale = 1.0 / 65536.0;
@@ -125,11 +127,9 @@ static const float kMinViewDepth = 1e-30;
 // The pdf a light sample of the environment has toward any direction when it has no image
 static const float kUniformSpherePdf = 1.0 / (4.0 * M_PI);
 // Ray Reconstruction's guides (the old renderer's, after NVIDIA's RR guide): the sky's diffuse albedo
-// (0 makes it boil at a silhouette); a dielectric's reflectance facing it (glTF's index of 1.5); and
-// a surface whose albedos add up to less than this all but black, which the network is then given at
-// least this grey for (dlssEnforceMinAlbedo)
+// (0 makes it boil at a silhouette); and a surface whose albedos add up to less than this all but
+// black, which the network is then given at least this grey for (dlssEnforceMinAlbedo)
 static const float kSkyGuideAlbedo   = 0.5;
-static const float kDielectricF0     = 0.04;
 static const float kDarkGuideAlbedos = 0.05;
 static const float kDarkGuideFloor   = 0.2;
 
@@ -155,7 +155,31 @@ struct Hit
   float  roughness;  // perceptual
   float  coneWidth;  // the ray's cone's width there, across the ray, scene units: where the next ray's starts
   float  cover;      // a DLSS frame's film (traceNearest): how opaque it is there; 1 on any other surface
+  float  specular;       // the dielectric's reflection's weight (KHR_materials_specular's)
+  float3 specularColor;  // and colour
+  float  ior;            // the dielectric's index of refraction (KHR_materials_ior's)
 };
+
+// The BSDF's material at a hit: nvshaders' metal-roughness, its dielectric weighed and tinted by
+// KHR_materials_specular and reflecting by KHR_materials_ior's index from air (the old renderer's
+// gltf_material_eval; with no volume yet, every surface is thin: its index is never swapped)
+PbrMaterial materialOf(Hit hit)
+{
+  PbrMaterial mat   = defaultPbrMaterial(hit.baseColor, hit.metallic, max(hit.roughness, kMinRoughness), hit.N, hit.Ng);
+  mat.specular      = hit.specular;
+  mat.specularColor = hit.specularColor;
+  mat.ior1          = 1.0;
+  mat.ior2          = hit.ior;
+  return mat;
+}
+
+// How much a dielectric between indices `ior1` and `ior2` reflects head-on (Fresnel's, the old
+// renderer's dlssDielectricF0)
+float dielectricF0(float ior1, float ior2)
+{
+  const float r = (ior2 - ior1) / (ior2 + ior1);
+  return r * r;
+}
 
 // How KHR_texture_transform moves a texture's coordinates before its offset: scaled, then rotated, as
 // the old renderer's uvTransform turns them. Its rows are u' and v' by u and v.
@@ -365,8 +389,11 @@ bool keptAsFilm(PathFrame frame, uint instance, uint partIndex, uint primitive, 
 // escapes.
 bool traceNearest(PathFrame frame, RayDesc ray, float coneWidth, inout uint seed, out Hit hit)
 {
-  hit       = {};
-  hit.cover = 1.0;
+  hit               = {};
+  hit.cover         = 1.0;
+  hit.specular      = 1.0;  // glTF's own reflection, as the ground has it
+  hit.specularColor = float3(1.0);
+  hit.ior           = kGltfIor;
   RayQuery<RAY_FLAG_NONE> query;
   query.TraceRayInline(g_tlas, RAY_FLAG_NONE, kAllInstances, ray);
   while(query.Proceed())
@@ -509,6 +536,9 @@ bool traceNearest(PathFrame frame, RayDesc ray, float coneWidth, inout uint seed
   hit.baseColor     = material.baseColor.rgb * base.rgb;
   hit.metallic      = material.metallic * mr.b;
   hit.roughness     = material.roughness * mr.g;
+  hit.specular      = material.specularColor.w * readTexture(material.specularTexture, uv, width).a;
+  hit.specularColor = material.specularColor.rgb * readTexture(material.specularColorTexture, uv, width).rgb;
+  hit.ior           = material.ior;
   if(mapped)
   {
     // x and y from -1 to 1, z made from them where the image has none; x and y scaled after
@@ -739,7 +769,10 @@ Guide guideOf(Hit hit, PbrMaterial mat, float3 toEye)
   guide.normal         = hit.N;
   guide.roughness      = max(hit.roughness, kMinRoughness);
   guide.diffuseAlbedo  = hit.baseColor * (1.0 - hit.metallic);  // the specular share goes to its own guide
-  const float3 f0      = lerp(float3(kDielectricF0), hit.baseColor, hit.metallic);
+  // the reflectance head-on: a dielectric's by its index, colour and weight (the old renderer's
+  // dlssSpecularAlbedo), a metal's its colour
+  const float3 dielectric = min(dielectricF0(mat.ior1, mat.ior2) * mat.specularColor, float3(1.0)) * mat.specular;
+  const float3 f0         = lerp(dielectric, hit.baseColor, hit.metallic);
   guide.specularAlbedo = specularAlbedoOf(f0, mat.roughness.x, dot(hit.N, toEye));
   const float3 both    = guide.diffuseAlbedo + guide.specularAlbedo;
   if(both.r + both.g + both.b < kDarkGuideAlbedos)
@@ -778,7 +811,7 @@ Guide guideBehind(PathFrame frame, Hit open, float3 direction, Guide film, inout
     if(!traceNearest(frame, ray, cone, seed, hit))
       return skyGuide(direction);
     if(hit.cover >= kGuideBehindBelow)
-      return guideOf(hit, defaultPbrMaterial(hit.baseColor, hit.metallic, max(hit.roughness, kMinRoughness), hit.N, hit.Ng), -direction);
+      return guideOf(hit, materialOf(hit), -direction);
   }
   return film;
 }
@@ -838,7 +871,7 @@ float3 tracePath(PathFrame frame, uint2 pixel, float rest, inout uint seed, out 
       break;
     }
 
-    const PbrMaterial mat   = defaultPbrMaterial(hit.baseColor, hit.metallic, max(hit.roughness, kMinRoughness), hit.N, hit.Ng);
+    const PbrMaterial mat   = materialOf(hit);
     const float3      toEye = -ray.Direction;
     const bool        last  = depth + 1 == frame.maxBounces;
     indirect                = pathRoughness > kDirectPathRoughness;

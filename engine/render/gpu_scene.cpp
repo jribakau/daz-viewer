@@ -319,7 +319,10 @@ std::string GpuScene::create(const Device& device, nvvk::ResourceAllocator& allo
                          .alpha                    = uint32_t(m.alpha),
                          .film                     = m.film ? 1u : 0u,
                          .woven                    = m.woven ? 1u : 0u,
-                         .pad2                     = 0});
+                         .ior                      = m.ior,
+                         .specularColor            = glm::vec4(m.specularColor, m.specular),
+                         .specularTexture          = gpuTexture(m.specularTexture, scene, slots),
+                         .specularColorTexture     = gpuTexture(m.specularColorTexture, scene, slots)});
   r = alloc.createBuffer(m_parts, parts.size() * sizeof(shaderio::GpuPart), kTableUsage);
   if(r == VK_SUCCESS)
     r = alloc.createBuffer(m_materials, materials.size() * sizeof(shaderio::GpuMaterial), kTableUsage);

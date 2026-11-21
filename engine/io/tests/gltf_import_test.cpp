@@ -395,6 +395,49 @@ TEST(GltfImport, ATextureWhoseKtx2CantBeReadFallsBackToItsPngAndBadCoordinatesAr
   EXPECT_TRUE(noted("TEXCOORD_0")) << testing::PrintToString(result.notes);
 }
 
+TEST(GltfImport, AMaterialsSpecularAndIndexComeInItsColourMapAsColourAndItsWeightAsData) {
+  const auto        folder = testFolder("specular");
+  std::vector<char> bin;
+  append<float>(bin, {0, 0, 0, 1, 0, 0, 0, 1, 0});
+  append<float>(bin, {0, 0, 1, 0, 0, 1});
+  std::ofstream(folder / "tri.bin", std::ios::binary).write(bin.data(), std::streamsize(bin.size()));
+  const std::array<uint8_t, 4> grey = {128, 128, 128, 200};
+  ASSERT_NE(stbi_write_png((folder / "grey.png").string().c_str(), 1, 1, 4, grey.data(), 4), 0);
+  write(folder / "tri.gltf", R"({
+  "asset": {"version": "2.0"},
+  "extensionsUsed": ["KHR_materials_specular", "KHR_materials_ior"],
+  "buffers": [{"uri": "tri.bin", "byteLength": 60}],
+  "bufferViews": [{"buffer": 0, "byteLength": 36}, {"buffer": 0, "byteOffset": 36, "byteLength": 24}],
+  "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0, 0, 0], "max": [1, 1, 0]},
+                {"bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC2"}],
+  "images": [{"uri": "grey.png"}],
+  "textures": [{"source": 0}],
+  "materials": [{}, {"extensions": {
+    "KHR_materials_specular": {"specularFactor": 0.3, "specularColorFactor": [1, 0.5, 0.25],
+                               "specularTexture": {"index": 0}, "specularColorTexture": {"index": 0}},
+    "KHR_materials_ior": {"ior": 1.4}}}],
+  "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "TEXCOORD_0": 1}, "material": 1}]}],
+  "nodes": [{"mesh": 0}],
+  "scenes": [{"nodes": [0]}]
+})");
+  const auto result = importGltf(folder / "tri.gltf");
+  ASSERT_TRUE(result.ok()) << result.error;
+  const auto& materials = result.model.materials;
+  ASSERT_EQ(materials.size(), 2u);
+  EXPECT_FLOAT_EQ(materials[0].specular, 1.0f);  // glTF's own reflection
+  EXPECT_EQ(materials[0].specularColor, glm::vec3(1.0f));
+  EXPECT_FLOAT_EQ(materials[0].ior, 1.5f);
+  EXPECT_FALSE(materials[0].specularTexture.image);
+  EXPECT_FLOAT_EQ(materials[1].specular, 0.3f);
+  EXPECT_EQ(materials[1].specularColor, glm::vec3(1.0f, 0.5f, 0.25f));
+  EXPECT_FLOAT_EQ(materials[1].ior, 1.4f);
+  // the one image read twice: as data for the weight, as colour for the colour
+  ASSERT_TRUE(materials[1].specularTexture.image && materials[1].specularColorTexture.image);
+  ASSERT_EQ(result.model.images.size(), 2u);
+  EXPECT_NE(result.model.images[*materials[1].specularTexture.image]->format,
+            result.model.images[*materials[1].specularColorTexture.image]->format);
+}
+
 TEST(GltfImport, ANormalMapsVerticesGetTangentsUnlessTheFileGivesThem) {
   const auto        folder = testFolder("tangents");
   std::vector<char> bin;

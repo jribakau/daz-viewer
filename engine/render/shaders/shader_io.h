@@ -62,9 +62,12 @@ struct GpuMaterial {
   GpuTexture metallicRoughnessTexture;  ///< roughness in green, metallic in blue
   GpuTexture normalTexture;             ///< tangent space (GpuPart::tangents)
   uint32_t   alpha;
-  uint32_t   film;   ///< 1: a sheet seen through (scene::Material::film)
-  uint32_t   woven;  ///< 1: a weave, more opaque at a slant (scene::Material::woven, woven_opacity.h)
-  uint32_t   pad2;
+  uint32_t   film;                  ///< 1: a sheet seen through (scene::Material::film)
+  uint32_t   woven;                 ///< 1: a weave, more opaque at a slant (scene::Material::woven, woven_opacity.h)
+  float      ior;                   ///< the dielectric's index of refraction (KHR_materials_ior)
+  float4     specularColor;         ///< rgb: KHR_materials_specular's colour; w: its factor
+  GpuTexture specularTexture;       ///< alpha: times specularColor.w
+  GpuTexture specularColorTexture;  ///< rgb: times specularColor.rgb
 };
 
 /// What the path tracer (path_trace.slang) reads each frame, from a buffer the renderer updates
