@@ -397,7 +397,11 @@ VkDescriptorSet GpuScene::textureSet() const {
 }
 
 uint64_t GpuScene::textureMemoryBytes() const {
-  return m_textures ? m_textures->memory : 0;
+  return m_textures ? memoryOf(*m_textures) : 0;
+}
+
+uint64_t GpuScene::memoryOf(const Textures& textures) {
+  return textures.memory;
 }
 
 uint64_t GpuScene::memoryBytes() const {

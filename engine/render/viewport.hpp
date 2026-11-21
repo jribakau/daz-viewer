@@ -56,6 +56,9 @@ public:
   struct Built {
     std::string     error;  ///< empty on success
     GpuScene::Stats stats;
+    /// On a failure: the scene drawn was let go first to make room for it (SceneBuilder::build), and the
+    /// stage is drawn empty now
+    bool dropped = false;
   };
 
   Viewport()                           = default;
@@ -82,7 +85,9 @@ public:
   void stall(std::chrono::milliseconds duration);
 
   /// Builds `scene` on the GPU, beside the frames, and draws it in place of the scene drawn, its ground
-  /// under `bounds`. `done` gets what came of it once it is drawn or has failed: on the render thread
+  /// under `bounds`. When the GPU has the memory for it only without the scene drawn, that is let go
+  /// first, its last picture held meanwhile; a build that fails after that leaves the stage empty
+  /// (Built::dropped). `done` gets what came of it once it is drawn or has failed: on the render thread
   /// or the build's. A viewport that isn't running, or has failed, never calls it.
   void setScene(std::shared_ptr<const scene::RenderScene> scene, const scene::Bounds& bounds, std::function<void(Built)> done);
   /// Draws with `stage` (the view, the look, the light) from the next frame on
@@ -181,6 +186,9 @@ private:
   std::atomic<uint32_t> m_statDenoisedFromHeight{0};
   std::atomic<uint32_t> m_statStillDenoisedFrom{0};
   std::atomic<bool>     m_statIdle{false};
+  /// The renderer's imagesToCome at the frame's size, after the last frame drawn: what a scene's build
+  /// keeps free for them
+  std::atomic<uint64_t> m_imagesToCome{0};
 };
 
 }  // namespace fv::render

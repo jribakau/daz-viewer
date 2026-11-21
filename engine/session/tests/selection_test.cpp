@@ -95,6 +95,23 @@ void openAndBuild(Session& session, FakeDisplay& display, UiQueue& ui) {
 
 }  // namespace
 
+TEST(SessionSelection, AClickOnAPictureHeldWhileASceneBuildsKeepsTheSelection) {
+  FakeDisplay display;
+  UiQueue     ui;
+  Session     session(display, ui.poster());
+  openAndBuild(session, display, ui);
+  const uint32_t id = session.document().scene->props.at(0).id;
+  session.setSelected(id);
+  const size_t outlines = display.outlined.size();
+
+  session.pickAt({0.9f, 0.1f});
+  ASSERT_EQ(display.picks.size(), 1u);
+  display.picks[0].done({.held = true});  // nothing traced: the scene drawn went for another's build
+  ASSERT_TRUE(ui.runNext());
+  EXPECT_EQ(session.selected(), id);
+  EXPECT_EQ(display.outlined.size(), outlines);
+}
+
 TEST(SessionSelection, APropsPlacementsCarryItsIdToTheDisplay) {
   FakeDisplay display;
   UiQueue     ui;

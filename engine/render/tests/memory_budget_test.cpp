@@ -62,6 +62,54 @@ TEST(MemoryBudget, FreeingMoreThanIsUsedFreesWhatIsUsed) {
   EXPECT_EQ(roomForBuild(8 * kGb, gpu(8, 3), 5 * kGb, kGb), BuildRoom::None);
 }
 
+TEST(MemoryBudget, RoomInVmasBlocksIsAvailable) {
+  // 8 GB budget, 7 used, 2 of them VMA's blocks with nothing in them: 3 free
+  MemoryBudget budget = gpu(8, 7);
+  budget.unused       = 2 * kGb;
+  EXPECT_EQ(budget.taken(), 5 * kGb);
+  EXPECT_EQ(budget.available(), 3 * kGb);
+  EXPECT_EQ(roomForBuild(2 * kGb, budget, 0, kGb), BuildRoom::Beside);
+  // room counted past what is used (a count gone stale) takes nothing below none
+  budget.unused = 9 * kGb;
+  EXPECT_EQ(budget.taken(), 0u);
+  EXPECT_EQ(budget.available(), 8 * kGb);
+}
+
+TEST(MemoryBudget, ABlockVmaKeepsAfterTheDropStillFitsTheBuildForeseen) {
+  // 8 GB budget, 7 used, 4 of them the scenes held: 3.875 GB and 1 to spare fit once they are freed,
+  // with an eighth of a GB over
+  const uint64_t     need   = 3 * kGb + 7 * kGb / 8;
+  const MemoryBudget before = gpu(8, 7);
+  ASSERT_EQ(roomForBuild(need, before, 4 * kGb, kGb), BuildRoom::AfterDropping);
+  // VMA keeps a 256 MB block they emptied: used, but as room in its blocks, which the build goes into
+  MemoryBudget after = gpu(8, 3);
+  after.usage += kGb / 4;
+  after.unused = kGb / 4;
+  EXPECT_EQ(roomForBuild(need, after, 0, kGb), BuildRoom::Beside);
+  // without the room counted, that block alone would refuse it, the scene drawn gone already
+  after.unused = 0;
+  EXPECT_EQ(roomForBuild(need, after, 0, kGb), BuildRoom::None);
+}
+
+TEST(MemoryBudget, ADiscreteGpusBudgetIsItsLargestDeviceLocalHeap) {
+  // an RTX card: its VRAM, a small device-local window of it the CPU writes, and the system's memory
+  const std::array<VkMemoryHeap, 3> heaps = {
+      {{16 * kGb, VK_MEMORY_HEAP_DEVICE_LOCAL_BIT}, {32 * kGb, 0}, {kGb / 4, VK_MEMORY_HEAP_DEVICE_LOCAL_BIT}}};
+  EXPECT_EQ(fv::render::budgetHeaps(heaps, false), 0b001u);
+}
+
+TEST(MemoryBudget, AnIntegratedGpusBudgetIsEveryHeap) {
+  // an APU: half a GB set aside as its own, and the system's memory it shares
+  const std::array<VkMemoryHeap, 2> heaps = {{{kGb / 2, VK_MEMORY_HEAP_DEVICE_LOCAL_BIT}, {16 * kGb, 0}}};
+  EXPECT_EQ(fv::render::budgetHeaps(heaps, true), 0b11u);
+  EXPECT_EQ(fv::render::budgetHeaps({}, true), 0u);
+}
+
+TEST(MemoryBudget, AGbIsWhatWindowsCallsOne) {
+  EXPECT_DOUBLE_EQ(double(16 * kGb) / fv::render::kBytesPerGb, 16.0);  // Task Manager's 16.0 GB
+  EXPECT_DOUBLE_EQ(double(kGb) / fv::render::kBytesPerMb, 1024.0);
+}
+
 TEST(MemoryBudget, CompactionHoldsTheLargestBatchBesideItsCopies) {
   // batches close once they reach the budget: {3, 4} = 7, {2, 2, 1} = 5
   constexpr std::array<uint64_t, 5> sizes = {3, 4, 2, 2, 1};

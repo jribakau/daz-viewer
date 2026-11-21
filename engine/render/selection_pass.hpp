@@ -27,6 +27,9 @@ struct Pick {
   uint32_t  node     = 0;  ///< the node of that prop's model the part is placed at (scene::Placement::node)
   glm::vec3 position = glm::vec3(0.0f);  ///< where the ray met it, in the world
   float     distance = 0.0f;             ///< how far along the ray from the eye, in scene units
+  /// The picture was held while a scene is built (Renderer::dropScene), with no scene to trace: nothing
+  /// was picked, and the selection stays as it is
+  bool held = false;
 };
 
 /// The pixel of a `width` x `height` view under `at`, a point across it from (0, 0) at its top left
@@ -50,6 +53,9 @@ public:
     VkExtent2D                      extent      = {};
     VkImage                         picture     = VK_NULL_HANDLE;  ///< RGBA16F, in VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL
     VkImageView                     pictureView = VK_NULL_HANDLE;
+    /// The picture is the last one held while a scene is built, its scene gone (Renderer::dropScene):
+    /// picks find it held, and the outline is drawn from each pixel's prop as traced for it
+    bool held = false;
   };
 
   SelectionPass()                                = default;
@@ -111,6 +117,7 @@ private:
   VkExtent2D            m_idExtent{};        ///< its size
   bool                  m_idsFresh = false;  ///< just made: in no layout yet
   bool                  m_idsStale = true;   ///< what it holds isn't what the view shows now
+  bool                  m_idsShown = false;  ///< what it holds is of the last picture traced (not held)
   uint32_t              m_selected = 0;
   bool                  m_logDue   = false;  ///< the log is yet to say what this selection's outline costs
   std::vector<Waiting>  m_waiting;

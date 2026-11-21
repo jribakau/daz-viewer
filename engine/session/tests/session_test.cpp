@@ -266,6 +266,33 @@ TEST(Session, AFailedOpenIsReportedOnceAndTheSceneDrawnKeepsItsName) {
   const std::vector<std::string> errors = session.takeErrors();
   ASSERT_EQ(errors.size(), 1u);
   EXPECT_EQ(errors[0], "triangle.gltf: out of memory");
+  EXPECT_EQ(session.sceneInfo().name, "triangle.gltf");
+}
+
+TEST(Session, ABuildThatLetTheSceneDrawnGoAndFailedLeavesTheStageEmpty) {
+  FakeDisplay display;
+  UiQueue     ui;
+  Session     session(display, ui.poster());
+  session.setViewSize(1200.0f, 800.0f);
+  openAndBuild(session, display, ui);
+  // the triangle's bounds framed: 2 m tall, standing on the floor
+  session.frameScene();
+  const glm::vec3 triangleTarget = session.document().stage.view.target;
+
+  const uint32_t id = session.document().scene->props[0].id;
+  session.setShown(id, false);
+  ASSERT_TRUE(ui.runNext());  // posed and placed: the display is asked to build it
+  display.scenes.back().done({.error = "the GPU hasn't the memory for it", .dropped = true});
+  ASSERT_TRUE(ui.runNext());
+  const std::vector<std::string> errors = session.takeErrors();
+  ASSERT_EQ(errors.size(), 1u);
+  EXPECT_NE(errors[0].find("let go"), std::string::npos) << errors[0];
+  EXPECT_TRUE(session.sceneInfo().name.empty());
+  EXPECT_EQ(session.sceneInfo().triangles, 0u);
+  // and a fit frames the empty stage, not the triangle that is gone
+  session.frameScene();
+  EXPECT_NE(session.document().stage.view.target, triangleTarget);
+  EXPECT_NEAR(session.document().stage.view.target.y, 0.9f, 1e-5f);  // half a standing figure's height
 }
 
 TEST(Session, CameraMovesReachTheDocumentAndTheDisplay) {

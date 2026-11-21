@@ -100,7 +100,10 @@ bool SceneBuilder::besideFrames() const {
   return m_device && m_device->uploadQueue();
 }
 
-std::string SceneBuilder::build(const scene::RenderScene& scene, const std::shared_ptr<GpuScene>& into, const DropDrawn& dropDrawn) {
+std::string SceneBuilder::build(const scene::RenderScene&        scene,
+                                const std::shared_ptr<GpuScene>& into,
+                                const DropDrawn&                 dropDrawn,
+                                uint64_t                         framesToCome) {
   const auto started = std::chrono::steady_clock::now();
   auto       fail    = [&](std::string what) {
     (void)waitFor(m_submitted);  // nothing may still read what goes now (a lost GPU reads nothing)
@@ -116,7 +119,7 @@ std::string SceneBuilder::build(const scene::RenderScene& scene, const std::shar
   }
   if(std::string error = into->plan(*m_device, scene, m_textures); !error.empty())
     return fail(std::move(error));
-  if(std::string error = makeRoom(*into, dropDrawn); !error.empty())
+  if(std::string error = makeRoom(*into, dropDrawn, framesToCome); !error.empty())
     return fail(std::move(error));
   const bool                    tookTextures = into->takesTextures();
   std::vector<GpuScene::Upload> uploads;
@@ -144,43 +147,51 @@ std::string SceneBuilder::build(const scene::RenderScene& scene, const std::shar
   return {};
 }
 
-std::string SceneBuilder::makeRoom(const GpuScene& into, const DropDrawn& dropDrawn) {
+std::string SceneBuilder::makeRoom(const GpuScene& into, const DropDrawn& dropDrawn, uint64_t framesToCome) {
   const MemoryNeed&            need      = into.need();
+  const uint64_t               headroom  = kBuildHeadroom + framesToCome;
   const MemoryBudget           budget    = m_device->memoryBudget();
   const uint64_t               droppable = droppableBytes(into);
-  const BuildRoom              room      = roomForBuild(need.total(), budget, droppable);
+  const BuildRoom              room      = roomForBuild(need.total(), budget, droppable, headroom);
   const auto                   gb        = [](uint64_t bytes) { return double(bytes) / kBytesPerGb; };
   static constexpr const char* kSaid[]   = {"beside the scenes held", "once the scenes held are freed", "not at all"};
   LOGI(
       "Scene build: needs %.2f GB (buffers %.2f, BLASes %.2f and %.2f compacting, TLAS %.2f, scratch %.2f, new textures %.2f) "
-      "and %.2f GB to spare; Figure Viewer uses %.2f GB of its %.2f GB budget on the GPU's %.2f GB%s, %.2f GB of it the "
-      "scenes held: it builds %s\n",
-      gb(need.total()), gb(need.buffers), gb(need.blases), gb(need.compaction), gb(need.tlas), gb(need.scratch),
-      gb(need.textures), gb(kBuildHeadroom), gb(budget.usage), gb(budget.budget), gb(budget.heapSize),
+      "and %.2f GB to spare (%.2f of it the frames' images to come); Figure Viewer uses %.2f GB (%.2f of it room in VMA's "
+      "blocks) of its %.2f GB budget on the GPU's %.2f GB%s, %.2f GB of it the scenes held: it builds %s\n",
+      gb(need.total()), gb(need.buffers), gb(need.blases), gb(need.compaction), gb(need.tlas), gb(need.scratch), gb(need.textures),
+      gb(headroom), gb(framesToCome), gb(budget.usage), gb(budget.unused), gb(budget.budget), gb(budget.heapSize),
       budget.fromOs ? "" : " (VMA's guess: the driver has no VK_EXT_memory_budget)", gb(droppable), kSaid[size_t(room)]);
   const auto noRoom = [&](const MemoryBudget& now, uint64_t freeable) {
     return std::format(
         "the GPU hasn't the memory for it: it needs {:.1f} GB with {:.1f} GB to spare, where the system lets "
         "Figure Viewer use {:.1f} GB of the GPU's {:.1f} GB now (other programs hold the rest), {:.1f} GB of "
         "that free{}. Close other programs that use the GPU, or show fewer props",
-        gb(need.total()), gb(kBuildHeadroom), gb(now.budget), gb(now.heapSize), gb(now.available()),
+        gb(need.total()), gb(headroom), gb(now.budget), gb(now.heapSize), gb(now.available()),
         freeable > 0 ? std::format(" and {:.1f} GB more once the scene drawn is gone", gb(freeable)) : "");
   };
   if(room == BuildRoom::Beside)
     return {};
   if(room == BuildRoom::None || !dropDrawn)
     return noRoom(budget, droppable);
-  // the scenes held go first: the textures this one doesn't take with them
+  // the scenes held go first: the textures this one doesn't take with them. Those alone (no scene held,
+  // the empty stage drawn) go here, the picture drawn left as it is.
   if(!into.takesTextures())
     m_textures.reset();
   const auto dropping = std::chrono::steady_clock::now();
-  if(!dropDrawn())
+  const bool held =
+      std::ranges::any_of(m_scenes, [](const std::weak_ptr<const GpuScene>& scene) { return !scene.expired(); });
+  if(held && !dropDrawn())
     return "the viewport stopped before the scene drawn could make room for it";
+  // what they gave back, VMA's room in its blocks included (a block it keeps once it empties): what was
+  // foreseen, but for other programs growing meanwhile
   const MemoryBudget after = m_device->memoryBudget();
-  LOGI("Scene build: the scenes held freed in %.0f ms; Figure Viewer now uses %.2f GB of its %.2f GB budget\n",
-       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - dropping).count(), gb(after.usage),
-       gb(after.budget));
-  if(roomForBuild(need.total(), after, 0) != BuildRoom::Beside)
+  LOGI(
+      "Scene build: the scenes held freed in %.0f ms; Figure Viewer now uses %.2f GB (%.2f of it room in VMA's blocks) "
+      "of its %.2f GB budget\n",
+      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - dropping).count(), gb(after.usage),
+      gb(after.unused), gb(after.budget));
+  if(roomForBuild(need.total(), after, 0, headroom) != BuildRoom::Beside)
     return noRoom(after, 0);
   return {};
 }
@@ -200,6 +211,10 @@ uint64_t SceneBuilder::droppableBytes(const GpuScene& into) {
       bytes += scene->textureMemoryBytes();
     }
   }
+  // the last build's, kept for the next to take, which no scene held may hold any more (an empty scene
+  // drawn since, a build that took them and failed): makeRoom lets them go with the scenes
+  if(m_textures && !into.takesTextures() && !std::ranges::contains(counted, m_textures))
+    bytes += GpuScene::memoryOf(*m_textures);
   return bytes;
 }
 

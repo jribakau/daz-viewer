@@ -276,6 +276,8 @@ void Session::setSelected(uint32_t prop) {
 void Session::pickAt(glm::vec2 at) {
   m_display.pick(at, [this](Display::Pick pick) {
     m_toUi([this, pick] {
+      if(pick.held)
+        return;  // a picture held while a scene builds: nothing in it was picked, and the selection stays
       // a prop of the document's, or nothing: the background, the ground, or a prop gone since
       const bool met = pick.hit && hasProp(pick.prop);
       select(met ? pick.prop : 0, met ? std::optional(pick.node) : std::nullopt);
@@ -347,9 +349,17 @@ void Session::sceneDrawn(const std::shared_ptr<const doc::Scene>& version,
                            shown.size() == 1 ? shown[0]->name :
                                                std::format("{} and {} more", shown[0]->name, shown.size() - 1);
   if(!built.error.empty()) {
-    LOGW("Session: %s: %s\n", name.c_str(), built.error.c_str());
-    m_errors.push_back(name + ": " + built.error);  // the scene drawn, and its name, stay
-    drawScene();                                    // a version made since may fare better
+    LOGW("Session: %s: %s%s\n", name.c_str(), built.error.c_str(), built.dropped ? " (the scene drawn was let go)" : "");
+    if(!built.dropped)
+      m_errors.push_back(name + ": " + built.error);  // the scene drawn, and its name, stay
+    else {
+      // the scene drawn went first to make room for it: the stage is empty, and is framed as such
+      m_errors.push_back(
+          std::format("{}: {}. The scene shown was let go to make room for it: the stage is empty", name, built.error));
+      m_info  = {.loadingName = m_info.loadingName, .loading = m_info.loading, .importMs = m_info.importMs};
+      m_drawn = emptyStage();
+    }
+    drawScene();  // a version made since may fare better
     return;
   }
   const double drawnMs = msSince(since);

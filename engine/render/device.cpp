@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <format>
+#include <span>
 #include <string_view>
 #include <vector>
 
@@ -82,20 +83,20 @@ std::string Device::init(const Options& options) {
     return std::format("The GPU memory allocator could not be set up ({}).", string_VkResult(result));
   }
 
-  // the GPU's own memory: its largest device-local heap, where VMA puts what the GPU reads
-  VkPhysicalDeviceMemoryProperties memory{};
-  vkGetPhysicalDeviceMemoryProperties(m_context.getPhysicalDevice(), &memory);
-  m_localHeapSize = 0;
-  for(uint32_t heap = 0; heap < memory.memoryHeapCount; ++heap)
-    if((memory.memoryHeaps[heap].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0 && memory.memoryHeaps[heap].size > m_localHeapSize) {
-      m_localHeap     = heap;
-      m_localHeapSize = memory.memoryHeaps[heap].size;
-    }
-
   VkPhysicalDeviceProperties properties{};
   vkGetPhysicalDeviceProperties(m_context.getPhysicalDevice(), &properties);
   m_gpuName = properties.deviceName;
-  m_ready   = true;
+
+  // the memory a scene is put in: a discrete GPU's own, an integrated one's every heap (budgetHeaps)
+  VkPhysicalDeviceMemoryProperties memory{};
+  vkGetPhysicalDeviceMemoryProperties(m_context.getPhysicalDevice(), &memory);
+  m_budgetHeaps    = budgetHeaps(std::span(memory.memoryHeaps, memory.memoryHeapCount),
+                                 properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU);
+  m_budgetHeapSize = 0;
+  for(uint32_t heap = 0; heap < memory.memoryHeapCount; ++heap)
+    if((m_budgetHeaps >> heap & 1) != 0)
+      m_budgetHeapSize += memory.memoryHeaps[heap].size;
+  m_ready = true;
   return {};
 }
 
@@ -110,7 +111,17 @@ MemoryBudget Device::memoryBudget() const {
   vmaSetCurrentFrameIndex(m_alloc, m_budgetLooks.fetch_add(1, std::memory_order_relaxed) + 1);
   std::array<VmaBudget, VK_MAX_MEMORY_HEAPS> heaps{};
   vmaGetHeapBudgets(m_alloc, heaps.data());
-  return {.heapSize = m_localHeapSize, .budget = heaps[m_localHeap].budget, .usage = heaps[m_localHeap].usage, .fromOs = m_budgetFromOs};
+  MemoryBudget budget{.heapSize = m_budgetHeapSize, .fromOs = m_budgetFromOs};
+  for(uint32_t heap = 0; heap < VK_MAX_MEMORY_HEAPS; ++heap)
+    if((m_budgetHeaps >> heap & 1) != 0) {
+      budget.budget += heaps[heap].budget;
+      budget.usage += heaps[heap].usage;
+      // its blocks' bytes with no allocation in them: one kept once it empties, a freed one's room. Two
+      // counts read apart while another thread allocates may cross: none then
+      const VmaStatistics& vma = heaps[heap].statistics;
+      budget.unused += vma.blockBytes > vma.allocationBytes ? vma.blockBytes - vma.allocationBytes : 0;
+    }
+  return budget;
 }
 
 void Device::deinit() {

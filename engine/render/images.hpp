@@ -4,9 +4,18 @@
 
 #include <nvvk/resource_allocator.hpp>
 #include <nvvk/resources.hpp>
+#include <vulkan/utility/vk_format_utils.h>
 #include <vulkan/vulkan_core.h>
 
+#include <cstdint>
+
 namespace fv::render {
+
+/// The bytes an image of `format` `extent`'s size holds as its texels pack (makeImage's: one level),
+/// before what the GPU's own layout adds
+inline uint64_t imageBytes(VkFormat format, VkExtent2D extent) {
+  return uint64_t(vkuFormatTexelBlockSize(format)) * extent.width * extent.height;
+}
 
 /// Makes an image for a pass to write, `extent`'s size, its one view the whole image
 inline VkResult makeImage(nvvk::ResourceAllocator& alloc, nvvk::Image& image, VkFormat format, VkImageUsageFlags usage, VkExtent2D extent) {

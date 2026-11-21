@@ -163,10 +163,12 @@ void Viewport::setScene(std::shared_ptr<const scene::RenderScene> scene, const s
   auto build = [this, scene = std::move(scene), bounds, done = std::move(done)] {
     auto gpu     = std::make_shared<GpuScene>();
     bool dropped = false;  // the scene drawn was freed to make room for this one
-    if(std::string error = m_builder.build(*scene, gpu, [&] { return dropped = dropDrawnScene(); }); !error.empty()) {
+    if(std::string error = m_builder.build(
+           *scene, gpu, [&] { return dropped = dropDrawnScene(); }, m_imagesToCome.load(std::memory_order_relaxed));
+       !error.empty()) {
       if(dropped)  // the picture held is of a scene gone: the stage is drawn empty
         post([this] { m_renderer.dropScene(lastSubmittedFrame(), false); });
-      done({.error = std::move(error)});
+      done({.error = std::move(error), .dropped = dropped});
       return;
     }
     // read here, on the thread that built: the next build moves it on
@@ -419,6 +421,7 @@ void Viewport::run(std::stop_token stop) {
     m_statDenoisedFromWidth.store(denoisedFrom.width, std::memory_order_relaxed);
     m_statDenoisedFromHeight.store(denoisedFrom.height, std::memory_order_relaxed);
     m_statStillDenoisedFrom.store(m_renderer.stillDenoisedFrom(), std::memory_order_relaxed);
+    m_imagesToCome.store(m_renderer.imagesToCome(m_extent), std::memory_order_relaxed);
   }
 
   m_device->waitIdle();

@@ -100,6 +100,12 @@ public:
   bool settled() const;
   /// The viewport stopped drawing a settled picture: the gap until the next frame isn't the display's
   void idled() { m_lastFrameBegan = {}; }
+  /// What the images the frames make only once they use them would take for a picture `extent`'s size
+  /// that aren't made yet, bytes: Ray Reconstruction's for the moving view (from the picture's size, the
+  /// most it takes) and the still denoiser's, for those turned on and NGX has or may yet have. What a
+  /// scene's build keeps free for them (SceneBuilder::build's framesToCome); their networks' own memory
+  /// isn't known, and kBuildHeadroom keeps room for it.
+  uint64_t imagesToCome(VkExtent2D extent) const;
   /// The samples the still stops at
   uint32_t maxSamples() const { return m_settings.stillSamples; }
   /// How long the GPU took over a sample of the path tracer's last frame read back (its last DLSS

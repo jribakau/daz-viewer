@@ -72,6 +72,15 @@ constexpr VkFormat kRrOutputFormat          = VK_FORMAT_R16G16B16A16_SFLOAT;
 // What the path tracer writes and the network reads, or the network writes and the develop pass reads
 constexpr VkImageUsageFlags kRrUsage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
 
+// What ensureRayReconstruction makes of images for a picture `output`'s size from `input`, bytes
+uint64_t rayReconstructionImageBytes(VkExtent2D input, VkExtent2D output) {
+  uint64_t bytes = imageBytes(kRrOutputFormat, output);
+  for(const VkFormat format : {kRrColorFormat, kRrDiffuseAlbedoFormat, kRrSpecularAlbedoFormat,
+                               kRrNormalRoughnessFormat, kRrMotionFormat, kRrDepthFormat})
+    bytes += imageBytes(format, input);
+  return bytes;
+}
+
 // The view as Ray Reconstruction takes it: from the world to the camera's space, x right, y up,
 // looking down -z
 glm::mat4 worldToViewOf(const scene::RayFrame& ray) {
@@ -384,7 +393,25 @@ void Renderer::recordSelection(VkCommandBuffer cmd) {
                            .ray   = scene::rayFrame(m_stage.view, m_framing, m_imageExtent.width, m_imageExtent.height),
                            .extent      = m_imageExtent,
                            .picture     = m_output.image,
-                           .pictureView = m_output.descriptor.imageView});
+                           .pictureView = m_output.descriptor.imageView,
+                           .held        = m_holding});
+}
+
+uint64_t Renderer::imagesToCome(VkExtent2D extent) const {
+  if(!m_ready || extent.width == 0 || extent.height == 0)
+    return 0;
+  // neither network comes without NGX: started, or starting still
+  const bool ngx   = m_rrStarted || m_rrStarting.valid();
+  uint64_t   bytes = 0;
+  // the moving view's, at its first frame: from the picture's own size, the most NGX denoises up from
+  // (asking it the mode's each frame would cost a call into it); none at a size it failed at
+  if(ngx && m_settings.rayReconstruction && !sameSize(extent, m_rrFailedAt)
+     && !(m_rrImages.output.image && sameSize(m_rr.createdOutput(RayReconstruction::Network::Moving), extent)))
+    bytes += rayReconstructionImageBytes(extent, extent);
+  // the still's denoiser's, as a still begins
+  if(ngx && m_settings.stillDenoiser && (m_stillStarted || m_stillStarting.valid()) && !(m_stillStarted && m_still.madeAt(extent)))
+    bytes += StillDenoiser::imageBytes(extent);
+  return bytes;
 }
 
 bool Renderer::settled() const {

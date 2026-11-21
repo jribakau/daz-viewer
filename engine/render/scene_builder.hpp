@@ -44,13 +44,18 @@ public:
   using DropDrawn = std::function<bool()>;
 
   /// Builds `scene` into `into` and waits for the GPU to finish, here and not on the render thread.
-  /// First it checks the GPU has the memory for it (GpuScene::need) with kBuildHeadroom to spare: beside
-  /// the scenes it built that are held still, or else once `dropDrawn` has freed them, or not at all,
-  /// and then the build fails rather than overcommit (BuildRoom); the log says which, with the numbers.
-  /// A submission on another queue that reads the result must wait for ready() first: device writes
-  /// reach another queue only through a semaphore.
+  /// First it checks the GPU has the memory for it (GpuScene::need) with kBuildHeadroom and
+  /// `framesToCome` to spare: beside the scenes it built that are held still, or else once `dropDrawn`
+  /// has freed them, or not at all, and then the build fails rather than overcommit (BuildRoom); the log
+  /// says which, with the numbers. A submission on another queue that reads the result must wait for
+  /// ready() first: device writes reach another queue only through a semaphore.
+  /// @param framesToCome what the frames may yet make of the GPU's memory while it builds, bytes
+  ///                     (Renderer::imagesToCome)
   /// @return what went wrong, for the user; empty on success, and `into` is left empty on a failure
-  [[nodiscard]] std::string build(const scene::RenderScene& scene, const std::shared_ptr<GpuScene>& into, const DropDrawn& dropDrawn);
+  [[nodiscard]] std::string build(const scene::RenderScene&        scene,
+                                  const std::shared_ptr<GpuScene>& into,
+                                  const DropDrawn&                 dropDrawn,
+                                  uint64_t                         framesToCome);
   /// What the first submission reading the last build waits for; already signalled once build()
   /// returns, so the wait costs nothing
   VkSemaphoreSubmitInfo ready() const;
@@ -66,12 +71,13 @@ private:
     uint64_t        done = 0;  ///< the timeline's value its last copy signals
   };
 
-  /// Makes room for `into`'s build (planned): as roomForBuild says, with `dropDrawn` when the scenes held
-  /// must go first.
+  /// Makes room for `into`'s build (planned): as roomForBuild says, with `framesToCome` (build's) spared
+  /// past kBuildHeadroom, and `dropDrawn` when the scenes held must go first.
   /// @return why there is none, for the user; empty when there is
-  [[nodiscard]] std::string makeRoom(const GpuScene& into, const DropDrawn& dropDrawn);
+  [[nodiscard]] std::string makeRoom(const GpuScene& into, const DropDrawn& dropDrawn, uint64_t framesToCome);
   /// What freeing the scenes this builder built, which are held still, would give back of the GPU's
-  /// memory, bytes: their own, and their textures but for those `into` takes
+  /// memory, bytes: their own, and their textures and the last build's kept for the next (m_textures)
+  /// but for those `into` takes
   uint64_t droppableBytes(const GpuScene& into);
   /// Copies `uploads` into their buffers through the staging ring, a submission a slot
   [[nodiscard]] VkResult upload(std::span<const GpuScene::Upload> uploads);

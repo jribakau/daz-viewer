@@ -144,6 +144,8 @@ public:
   std::shared_ptr<const Textures> textures() const { return m_textures; }
   /// The GPU memory its textures hold, bytes (shared with the scenes that take them)
   uint64_t textureMemoryBytes() const;
+  /// The GPU memory `textures` hold, bytes
+  static uint64_t memoryOf(const Textures& textures);
   /// The GPU memory it holds itself, bytes: its buffers and acceleration structures, not its textures
   uint64_t     memoryBytes() const;
   const Stats& stats() const { return m_stats; }

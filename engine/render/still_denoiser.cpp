@@ -82,6 +82,18 @@ void StillDenoiser::release(RayReconstruction& rr) {
   rr.release(RayReconstruction::Network::Still);
 }
 
+bool StillDenoiser::madeAt(VkExtent2D extent) const {
+  return m_output.image && sameSize(m_extent, extent);
+}
+
+uint64_t StillDenoiser::imageBytes(VkExtent2D extent) {
+  // ensure()'s: the three guides, the moments, the depth, the output and the motion
+  uint64_t bytes = 0;
+  for(const VkFormat format : {kGuideFormat, kGuideFormat, kGuideFormat, kMomentsFormat, kDepthFormat, kOutputFormat, kMotionFormat})
+    bytes += render::imageBytes(format, extent);
+  return bytes;
+}
+
 bool StillDenoiser::ensure(VkCommandBuffer cmd, RayReconstruction& rr, VkExtent2D extent) {
   if(sameSize(extent, m_failedAt)) {
     if(m_output.image) {  // it failed here: what it holds is of no use

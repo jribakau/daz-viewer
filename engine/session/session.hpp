@@ -48,6 +48,8 @@ public:
     uint32_t    emitters     = 0;  ///< emitting triangles, as placed
     uint32_t    settling     = 0;  ///< strands that settle as it is drawn (a dForce hair's guides)
     double      buildMs      = 0;
+    /// On a failure: the scene drawn was let go first to make room for it, and the stage is empty now
+    bool dropped = false;
   };
 
   /// What a pick found under a point of the view
@@ -56,6 +58,8 @@ public:
     uint32_t  prop = 0;        ///< the prop it met (doc::Prop::id; scene::Placement::prop), 0 for none
     uint32_t  node = 0;        ///< the node of that prop's model the part it met is placed at
     glm::vec3 position{0.0f};  ///< where it met it, in the world
+    /// The picture was held while a scene is built, with nothing to pick in it: the selection stays
+    bool held = false;
   };
 
   virtual ~Display() = default;
@@ -64,7 +68,8 @@ public:
   /// Composes the view for `framing`, drawn as a guide
   virtual void setFraming(const scene::Framing& framing) = 0;
   /// Builds `scene` on the GPU and draws it in place of the scene drawn, its ground under `bounds`.
-  /// `done` gets what came of it once it is drawn or has failed, on any thread.
+  /// `done` gets what came of it once it is drawn or has failed, on any thread; a failure leaves the
+  /// scene drawn, unless it was let go to make room (Built::dropped).
   virtual void setScene(std::shared_ptr<const scene::RenderScene> scene,
                         const scene::Bounds&                      bounds,
                         std::function<void(Built)>                done) = 0;
