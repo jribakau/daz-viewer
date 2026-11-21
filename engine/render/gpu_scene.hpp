@@ -1,6 +1,7 @@
 #pragma once
 
 #include "engine/render/blas_layout.hpp"
+#include "engine/render/memory_budget.hpp"
 #include "engine/render/shaders/strand_settle.h"
 #include "engine/scene/scene.hpp"
 
@@ -8,7 +9,9 @@
 #include <nvvk/resource_allocator.hpp>
 #include <nvvk/resources.hpp>
 
+#include <array>
 #include <cstddef>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -39,11 +42,13 @@ class Device;
 /// through buffer addresses, its acceleration structures laid out by layOutBlases, and its materials'
 /// textures in a set of their own (scene_textures.hpp).
 ///
-/// Made in steps, so the caller decides how the data travels and on which queue and thread the work
-/// runs (SceneBuilder): create() makes the buffers and lists what goes into them, the caller copies
-/// that in, recordBuilds() records the builds, and built() follows once they have run. Built whole
-/// for now, but for its textures, which a scene built after it with the same images takes as they are
-/// (an edit that moves props): an editor's incremental updates come with the scene store's port.
+/// Made in steps, so the caller decides how the data travels, on which queue and thread the work runs
+/// and whether there is room for it (SceneBuilder): plan() works out everything it takes without making
+/// any of it (need()), create() makes the buffers and lists what goes into them, the caller copies that
+/// in, build() builds the acceleration structures, and built() follows. The BLASes that never build
+/// again are built in batches; a settling strand set's are built again where they are
+/// (recordSettleBuild). Built whole for now, but for its textures, which a scene built after
+/// it with the same images takes as they are (an edit that moves props).
 class GpuScene {
 public:
   /// Its materials' images on the GPU and the set they are read through: shared by the scenes that
@@ -56,6 +61,7 @@ public:
     uint32_t blases            = 0;
     uint32_t instances         = 0;
     uint64_t accelerationBytes = 0;  ///< the BLASes' and the TLAS's memory
+    uint32_t batches           = 0;  ///< the batches the BLASes that never build again were built in
     uint32_t textures          = 0;  ///< uploaded: one in a format the GPU can't sample is left out
     uint64_t textureBytes      = 0;  ///< their levels', as uploaded
     uint32_t lights            = 0;
@@ -79,25 +85,40 @@ public:
     uint32_t                   blockBytes = 0;
   };
 
+  /// Records commands into `cmd`
+  /// @return a failure, which drops the commands unsubmitted
+  using Record = std::function<VkResult(VkCommandBuffer cmd)>;
+  /// Runs what `record` records on the GPU, after what ran before it on the same queue, and returns once
+  /// it has run (SceneBuilder's)
+  using Run = std::function<VkResult(const Record& record)>;
+
   GpuScene();
   GpuScene(const GpuScene&)            = delete;
   GpuScene& operator=(const GpuScene&) = delete;
   ~GpuScene();
 
-  /// Makes the scene's buffers and acceleration structures, and lists in `uploads` what must be
-  /// copied into them before the builds run: the parts' geometry, which points into `scene` (it must
-  /// live until then), and the tables, which point into this object (until built()).
+  /// Works out everything the scene takes on the GPU without making any of it, and what that needs
+  /// (need()): the geometry's place in its buffers, the acceleration structures' sizes, the tables.
+  /// `scene` must live until built().
   /// @param reuse the textures of a scene built before (textures()), taken in place of its own where
   ///              they hold every one of `scene`'s images; none to make its own
+  /// @return what went wrong, for the user; empty on success
+  [[nodiscard]] std::string plan(const Device& device, const scene::RenderScene& scene, std::shared_ptr<const Textures> reuse = {});
+  /// What plan() worked out the scene takes at most while it is built
+  const MemoryNeed& need() const;
+  /// Whether plan() took the textures it was given rather than make its own
+  bool takesTextures() const;
+  /// Makes the buffers, the images and the acceleration structures plan() worked out, but for the
+  /// BLASes build() builds in batches, and lists in `uploads` what must be copied into them before the builds
+  /// run: the parts' geometry, which points into the scene (it must live until then), and the tables,
+  /// which point into this object (until built()).
   /// @return what went wrong, for the user; empty on success, with nothing left made on a failure
-  [[nodiscard]] std::string create(const Device&                   device,
-                                   nvvk::ResourceAllocator&        alloc,
-                                   const scene::RenderScene&       scene,
-                                   std::vector<Upload>&            uploads,
-                                   std::shared_ptr<const Textures> reuse = {});
-  /// Records every BLAS's and the TLAS's build into `cmd`, which runs after the copies of the uploads
-  /// on the same queue
-  void recordBuilds(VkCommandBuffer cmd);
+  [[nodiscard]] std::string create(nvvk::ResourceAllocator& alloc, std::vector<Upload>& uploads);
+  /// Builds the acceleration structures through `run`, once the uploads are copied in: the BLASes that
+  /// never build again in batches, each run before the next is made, then the others and the TLAS over
+  /// them all; and takes the images in for the path tracer to read.
+  /// @return what went wrong, for the user; empty on success (the caller frees what is made on a failure)
+  [[nodiscard]] std::string build(const Run& run);
   /// The builds have run: frees what only they needed
   void built(double buildMs);
   /// Frees everything; the GPU must be done with it.
@@ -115,9 +136,13 @@ public:
   VkDeviceAddress instanceEmitters() const { return m_instanceEmitters.address; }
   /// Its textures' set (scene_textures.hpp)
   VkDescriptorSet textureSet() const;
-  /// Its textures, for a scene built after it to take (create's `reuse`)
+  /// Its textures, for a scene built after it to take (plan's `reuse`)
   std::shared_ptr<const Textures> textures() const { return m_textures; }
-  const Stats&                    stats() const { return m_stats; }
+  /// The GPU memory its textures hold, bytes (shared with the scenes that take them)
+  uint64_t textureMemoryBytes() const;
+  /// The GPU memory it holds itself, bytes: its buffers and acceleration structures, not its textures
+  uint64_t     memoryBytes() const;
+  const Stats& stats() const { return m_stats; }
   /// What placed the part `instance`'s geometry `geometry` draws (a ray query's hit), for a pick; none
   /// past the scene's
   std::optional<HitOwner> ownerOf(uint32_t instance, uint32_t geometry) const {
@@ -139,21 +164,38 @@ public:
   void recordSettleBuild(VkCommandBuffer cmd);
 
 private:
-  struct Pending;  // what create() leaves for the copies and the builds, until built()
+  struct Pending;  // what plan() works out for create() and build(), until built()
 
-  /// The settle's buffers, for a pass over them all
-  std::vector<nvvk::Buffer*> settleBuffers();
+  /// Every buffer it makes, for a pass over them all
+  auto buffers(this auto& self) {
+    return std::array{&self.m_positions,         &self.m_normals,          &self.m_texCoords,
+                      &self.m_tangents,          &self.m_indices,          &self.m_parts,
+                      &self.m_materials,         &self.m_instances,        &self.m_lights,
+                      &self.m_emitters,          &self.m_instanceEmitters, &self.m_scratch,
+                      &self.m_settleChainBuffer, &self.m_settleDynamics,   &self.m_settlePosition,
+                      &self.m_settlePrevious,    &self.m_settleInitial,    &self.m_settleRest,
+                      &self.m_settleCageOf,      &self.m_settleCage,       &self.m_settleRestCage,
+                      &self.m_ribbonStrands,     &self.m_ribbonSets,       &self.m_ribbonPointCage,
+                      &self.m_ribbonHalfWidth,   &self.m_ribbonShift};
+  }
+  /// Builds the BLASes that never build again through `run` in batches, each run before the next is
+  /// made; `first` says whether the first commands run are its, and then the uploads' copies must be
+  /// waited for first
+  [[nodiscard]] std::string buildBatched(const Run& run, bool& first);
+  /// Writes the TLAS's instances, each BLAS where it stays
+  void writeInstances();
 
-  nvvk::ResourceAllocator* m_alloc  = nullptr;
-  VkDevice                 m_device = VK_NULL_HANDLE;
-  nvvk::Buffer m_positions, m_normals, m_texCoords, m_tangents, m_indices, m_parts, m_materials, m_instances;
-  nvvk::Buffer m_lights, m_emitters, m_instanceEmitters;
-  uint32_t     m_lightCount = 0, m_emitterCount = 0;
-  std::shared_ptr<const Textures>          m_textures;
-  bool                                     m_madeTextures = false;  // its own, which its build makes readable
+  nvvk::ResourceAllocator*        m_alloc  = nullptr;
+  VkDevice                        m_device = VK_NULL_HANDLE;
+  nvvk::Buffer                    m_positions, m_normals, m_texCoords, m_tangents, m_indices, m_parts, m_materials;
+  nvvk::Buffer                    m_instances;  // the TLAS's, mapped: written once every BLAS is where it stays
+  nvvk::Buffer                    m_lights, m_emitters, m_instanceEmitters;
+  uint32_t                        m_lightCount = 0, m_emitterCount = 0;
+  std::shared_ptr<const Textures> m_textures;
+  bool                            m_madeTextures = false;  // its own, which its build makes readable
   std::vector<nvvk::AccelerationStructure> m_blases;
   nvvk::AccelerationStructure              m_tlas;
-  nvvk::Buffer                             m_scratch;  // the builds', until built(); kept for a settle's
+  nvvk::Buffer m_scratch;  // the settling BLASes' and the TLAS's builds', until built(); kept for a settle's
   // the strand settle's tables (strand_settle.hpp), what puts them back as drawn, and what builds
   // its BLASes again: each settling BLAS's build and the TLAS's, kept past built()
   nvvk::Buffer m_settleChainBuffer, m_settleDynamics, m_settlePosition, m_settlePrevious, m_settleInitial, m_settleRest,

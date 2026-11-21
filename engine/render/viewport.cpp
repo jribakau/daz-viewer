@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <format>
+#include <future>
 #include <iterator>
 #include <limits>
 #include <memory>
@@ -22,6 +23,9 @@ namespace {
 // from the swapchain, so that commands still run when nothing can be drawn.
 constexpr auto     kIdleWait       = std::chrono::milliseconds(50);
 constexpr uint64_t kAcquireTimeout = 100'000'000;  // 100 ms, in nanoseconds
+// How often the build thread looks whether the render thread stopped, while it waits for it to free the
+// scenes drawn: the render thread takes the drop within a frame, unless it stopped for good
+constexpr auto kDropPoll = std::chrono::milliseconds(50);
 // The share of a new frame time in the smoothed one the stats report.
 constexpr double kFrameTimeSmoothing = 0.1;
 // Frames left out of the longest frame logged at the end: the first ones wait on the swapchain's
@@ -157,22 +161,64 @@ void Viewport::setScene(std::shared_ptr<const scene::RenderScene> scene, const s
   if(!running())
     return;
   auto build = [this, scene = std::move(scene), bounds, done = std::move(done)] {
-    auto gpu = std::make_shared<GpuScene>();
-    if(std::string error = m_builder.build(*scene, *gpu); !error.empty()) {
+    auto gpu     = std::make_shared<GpuScene>();
+    bool dropped = false;  // the scene drawn was freed to make room for this one
+    if(std::string error = m_builder.build(*scene, gpu, [&] { return dropped = dropDrawnScene(); }); !error.empty()) {
+      if(dropped)  // the picture held is of a scene gone: the stage is drawn empty
+        post([this] { m_renderer.dropScene(lastSubmittedFrame(), false); });
       done({.error = std::move(error)});
       return;
     }
     // read here, on the thread that built: the next build moves it on
     const VkSemaphoreSubmitInfo ready = m_builder.ready();
-    post([this, gpu, ready, bounds, done] {
-      m_renderer.setScene(gpu, bounds, ready, lastSubmittedFrame());
-      done({.stats = gpu->stats()});
+    const GpuScene::Stats       stats = gpu->stats();
+    // the scene moves into the renderer, so the command holds none once it has run: a drop that runs
+    // after it frees it
+    post([this, gpu = std::move(gpu), ready, bounds, done, stats]() mutable {
+      m_renderer.setScene(std::move(gpu), bounds, ready, lastSubmittedFrame());
+      done({.stats = stats});
     });
   };
   if(m_builder.besideFrames())
     m_buildThread.post(std::move(build));
   else
     post(std::move(build));  // a GPU with a single graphics queue: on the render thread
+}
+
+bool Viewport::dropDrawnScene() {
+  if(!m_builder.besideFrames()) {  // the build runs on the render thread: here
+    dropScenesHeld();
+    return true;
+  }
+  auto              ran  = std::make_shared<std::promise<void>>();
+  std::future<void> done = ran->get_future();
+  post([this, ran] {
+    dropScenesHeld();
+    ran->set_value();
+  });
+  // a command dropped unrun (the queue closed) breaks its promise; one the render thread will never
+  // take, as it stopped after a failure, is given up on
+  while(done.wait_for(kDropPoll) == std::future_status::timeout)
+    if(m_commands.closed())
+      return false;
+  try {
+    done.get();
+    return true;
+  } catch(const std::future_error&) {
+    return false;
+  }
+}
+
+void Viewport::dropScenesHeld() {
+  const uint64_t last = lastSubmittedFrame();
+  m_renderer.dropScene(last, true);
+  // the frames in flight read the scene: they finish first (a GPU lost fails the next frame's wait)
+  if(!m_frames.empty()) {
+    const VkSemaphoreWaitInfo wait{
+        .sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO, .semaphoreCount = 1, .pSemaphores = &m_timeline, .pValues = &last};
+    (void)vkWaitSemaphores(m_device->context().getDevice(), &wait, std::numeric_limits<uint64_t>::max());
+  }
+  m_renderer.releaseRetired(last);
 }
 
 void Viewport::setStage(const scene::Stage& stage) {

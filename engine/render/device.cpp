@@ -6,6 +6,7 @@
 #include <vulkan/vk_enum_string_helper.h>
 
 #include <algorithm>
+#include <array>
 #include <format>
 #include <string_view>
 #include <vector>
@@ -32,6 +33,9 @@ std::string Device::init(const Options& options) {
   info.deviceExtensions.push_back({.extensionName = VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME, .feature = &accelerationStructure});
   info.deviceExtensions.push_back({.extensionName = VK_KHR_RAY_QUERY_EXTENSION_NAME, .feature = &rayQuery});
   info.deviceExtensions.push_back({.extensionName = VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME});
+  // The OS's share of the GPU's memory for this process, other programs' use taken out (memoryBudget):
+  // what a scene's build checks it has room in. Not required: VMA guesses without it.
+  info.deviceExtensions.push_back({.extensionName = VK_EXT_MEMORY_BUDGET_EXTENSION_NAME, .required = false});
 
   // DLSS Ray Reconstruction's, as NGX names them: never required, so a GPU without them still gets a
   // device, and Ray Reconstruction then says it isn't available. nvvk requires every instance extension
@@ -64,8 +68,10 @@ std::string Device::init(const Options& options) {
   const nvvk::QueueInfo& upload = m_context.getQueueInfo(1);
   m_uploadQueue                 = upload.familyIndex == queue().familyIndex ? &upload : nullptr;
 
+  m_budgetFromOs = m_context.hasExtensionEnabled(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
   const VmaAllocatorCreateInfo vmaInfo{
-      .flags            = VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT,
+      .flags            = VmaAllocatorCreateFlags(VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT
+                                                  | (m_budgetFromOs ? VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT : 0)),
       .physicalDevice   = m_context.getPhysicalDevice(),
       .device           = m_context.getDevice(),
       .instance         = m_context.getInstance(),
@@ -75,6 +81,16 @@ std::string Device::init(const Options& options) {
     m_context.deinit();
     return std::format("The GPU memory allocator could not be set up ({}).", string_VkResult(result));
   }
+
+  // the GPU's own memory: its largest device-local heap, where VMA puts what the GPU reads
+  VkPhysicalDeviceMemoryProperties memory{};
+  vkGetPhysicalDeviceMemoryProperties(m_context.getPhysicalDevice(), &memory);
+  m_localHeapSize = 0;
+  for(uint32_t heap = 0; heap < memory.memoryHeapCount; ++heap)
+    if((memory.memoryHeaps[heap].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0 && memory.memoryHeaps[heap].size > m_localHeapSize) {
+      m_localHeap     = heap;
+      m_localHeapSize = memory.memoryHeaps[heap].size;
+    }
 
   VkPhysicalDeviceProperties properties{};
   vkGetPhysicalDeviceProperties(m_context.getPhysicalDevice(), &properties);
@@ -86,6 +102,15 @@ std::string Device::init(const Options& options) {
 VkResult Device::waitIdle() const {
   std::lock_guard lock(m_queueLock);
   return vkDeviceWaitIdle(m_context.getDevice());
+}
+
+MemoryBudget Device::memoryBudget() const {
+  // VMA refreshes the OS's numbers only now and then, and estimates from its own allocations between:
+  // a new frame index makes it ask the OS now
+  vmaSetCurrentFrameIndex(m_alloc, m_budgetLooks.fetch_add(1, std::memory_order_relaxed) + 1);
+  std::array<VmaBudget, VK_MAX_MEMORY_HEAPS> heaps{};
+  vmaGetHeapBudgets(m_alloc, heaps.data());
+  return {.heapSize = m_localHeapSize, .budget = heaps[m_localHeap].budget, .usage = heaps[m_localHeap].usage, .fromOs = m_budgetFromOs};
 }
 
 void Device::deinit() {

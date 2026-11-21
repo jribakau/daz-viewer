@@ -6,8 +6,11 @@
 #include <nvvk/resources.hpp>
 
 #include <array>
+#include <functional>
+#include <memory>
 #include <span>
 #include <string>
+#include <vector>
 
 namespace nvvk {
 struct QueueInfo;
@@ -36,11 +39,18 @@ public:
   /// Whether build() runs beside the frames (true), or has to be called on the render thread
   bool besideFrames() const;
 
+  /// Frees the scenes drawn (and those replaced, still in flight), the GPU done with them, and returns
+  /// once they are freed: on the render thread's side. False when it couldn't (the viewport stopped).
+  using DropDrawn = std::function<bool()>;
+
   /// Builds `scene` into `into` and waits for the GPU to finish, here and not on the render thread.
+  /// First it checks the GPU has the memory for it (GpuScene::need) with kBuildHeadroom to spare: beside
+  /// the scenes it built that are held still, or else once `dropDrawn` has freed them, or not at all,
+  /// and then the build fails rather than overcommit (BuildRoom); the log says which, with the numbers.
   /// A submission on another queue that reads the result must wait for ready() first: device writes
   /// reach another queue only through a semaphore.
   /// @return what went wrong, for the user; empty on success, and `into` is left empty on a failure
-  [[nodiscard]] std::string build(const scene::RenderScene& scene, GpuScene& into);
+  [[nodiscard]] std::string build(const scene::RenderScene& scene, const std::shared_ptr<GpuScene>& into, const DropDrawn& dropDrawn);
   /// What the first submission reading the last build waits for; already signalled once build()
   /// returns, so the wait costs nothing
   VkSemaphoreSubmitInfo ready() const;
@@ -56,8 +66,17 @@ private:
     uint64_t        done = 0;  ///< the timeline's value its last copy signals
   };
 
+  /// Makes room for `into`'s build (planned): as roomForBuild says, with `dropDrawn` when the scenes held
+  /// must go first.
+  /// @return why there is none, for the user; empty when there is
+  [[nodiscard]] std::string makeRoom(const GpuScene& into, const DropDrawn& dropDrawn);
+  /// What freeing the scenes this builder built, which are held still, would give back of the GPU's
+  /// memory, bytes: their own, and their textures but for those `into` takes
+  uint64_t droppableBytes(const GpuScene& into);
   /// Copies `uploads` into their buffers through the staging ring, a submission a slot
   [[nodiscard]] VkResult upload(std::span<const GpuScene::Upload> uploads);
+  /// Records with `record` into the build's command buffer, submits it and waits for it to run
+  [[nodiscard]] VkResult run(const GpuScene::Record& record);
   /// Submits `cmd` signalling the timeline's next value, and returns that value (0 on a failure)
   uint64_t               submit(VkCommandBuffer cmd);
   [[nodiscard]] VkResult waitFor(uint64_t value) const;
@@ -73,6 +92,7 @@ private:
   uint64_t                        m_submitted = 0;
   uint64_t                        m_built     = 0;       // the value the last finished build signalled
   std::shared_ptr<const GpuScene::Textures> m_textures;  // the last build's, which the next takes if they hold its images
+  std::vector<std::weak_ptr<const GpuScene>> m_scenes;  // the scenes it built, for as long as they are held
 };
 
 }  // namespace fv::render

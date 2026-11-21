@@ -1,6 +1,9 @@
 #include "engine/render/scene_builder.hpp"
 
 #include "engine/render/device.hpp"
+#include "engine/render/memory_budget.hpp"
+
+#include <nvutils/logger.hpp>
 
 #include <volk.h>
 #include <vulkan/vk_enum_string_helper.h>
@@ -97,46 +100,105 @@ bool SceneBuilder::besideFrames() const {
   return m_device && m_device->uploadQueue();
 }
 
-std::string SceneBuilder::build(const scene::RenderScene& scene, GpuScene& into) {
+std::string SceneBuilder::build(const scene::RenderScene& scene, const std::shared_ptr<GpuScene>& into, const DropDrawn& dropDrawn) {
   const auto started = std::chrono::steady_clock::now();
-  auto       fail    = [&](std::string_view what, VkResult result) {
+  auto       fail    = [&](std::string what) {
     (void)waitFor(m_submitted);  // nothing may still read what goes now (a lost GPU reads nothing)
-    into.destroy();
-    return std::format("{} ({})", what, string_VkResult(result));
+    into->destroy();
+    return what;
   };
 
   // nothing placed (a scene file whose props are none this app draws yet): an empty scene, which the
   // renderer draws as the empty stage, rather than buffers of no size, which Vulkan refuses
   if(scene.placements.empty() || scene.parts.empty()) {
-    into.destroy();
+    into->destroy();
     return {};
   }
+  if(std::string error = into->plan(*m_device, scene, m_textures); !error.empty())
+    return fail(std::move(error));
+  if(std::string error = makeRoom(*into, dropDrawn); !error.empty())
+    return fail(std::move(error));
+  const bool                    tookTextures = into->takesTextures();
   std::vector<GpuScene::Upload> uploads;
-  if(std::string error = into.create(*m_device, *m_alloc, scene, uploads, m_textures); !error.empty())
+  if(std::string error = into->create(*m_alloc, uploads); !error.empty())
     return error;
   if(const VkResult r = upload(uploads); r != VK_SUCCESS)
-    return fail("the scene's geometry could not be copied to the GPU", r);
-
-  const VkCommandBufferBeginInfo begin{.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
-                                       .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
-  VkResult                       r = vkBeginCommandBuffer(m_buildCmd, &begin);
-  if(r == VK_SUCCESS) {
-    into.recordBuilds(m_buildCmd);
-    r = vkEndCommandBuffer(m_buildCmd);
-  }
-  if(r != VK_SUCCESS)
-    return fail("the scene's build could not be recorded", r);
-  const uint64_t done = submit(m_buildCmd);
-  if(done == 0)
-    return fail("the scene's build could not be sent to the GPU", VK_ERROR_UNKNOWN);
-
+    return fail(std::format("the scene's geometry could not be copied to the GPU ({})", string_VkResult(r)));
   // waiting here, on this thread, is the point: the render thread carries on drawing meanwhile
-  if(r = waitFor(done); r != VK_SUCCESS)
-    return fail("the scene's build failed on the GPU", r);
-  m_built    = done;
-  m_textures = into.textures();
-  into.built(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count());
+  if(std::string error = into->build([this](const GpuScene::Record& record) { return run(record); }); !error.empty())
+    return fail(std::move(error));
+  m_built    = m_submitted;
+  m_textures = into->textures();
+  into->built(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count());
+  std::erase_if(m_scenes, [](const std::weak_ptr<const GpuScene>& held) { return held.expired(); });
+  m_scenes.push_back(into);
+
+  const GpuScene::Stats& stats = into->stats();
+  LOGI(
+      "Scene build: %.0f MB on the GPU (%.0f MB of acceleration structures, %.0f MB of textures%s), built in %.0f ms, "
+      "its BLASes in %u batches\n",
+      double(into->memoryBytes() + into->textureMemoryBytes()) / kBytesPerMb, double(stats.accelerationBytes) / kBytesPerMb,
+      double(into->textureMemoryBytes()) / kBytesPerMb, tookTextures ? ", the scene before's" : "", stats.buildMs, stats.batches);
   return {};
+}
+
+std::string SceneBuilder::makeRoom(const GpuScene& into, const DropDrawn& dropDrawn) {
+  const MemoryNeed&            need      = into.need();
+  const MemoryBudget           budget    = m_device->memoryBudget();
+  const uint64_t               droppable = droppableBytes(into);
+  const BuildRoom              room      = roomForBuild(need.total(), budget, droppable);
+  const auto                   gb        = [](uint64_t bytes) { return double(bytes) / kBytesPerGb; };
+  static constexpr const char* kSaid[]   = {"beside the scenes held", "once the scenes held are freed", "not at all"};
+  LOGI(
+      "Scene build: needs %.2f GB (buffers %.2f, BLASes %.2f, TLAS %.2f, scratch %.2f, new textures %.2f) "
+      "and %.2f GB to spare; Figure Viewer uses %.2f GB of its %.2f GB budget on the GPU's %.2f GB%s, %.2f GB of it the "
+      "scenes held: it builds %s\n",
+      gb(need.total()), gb(need.buffers), gb(need.blases), gb(need.tlas), gb(need.scratch), gb(need.textures),
+      gb(kBuildHeadroom), gb(budget.usage), gb(budget.budget), gb(budget.heapSize),
+      budget.fromOs ? "" : " (VMA's guess: the driver has no VK_EXT_memory_budget)", gb(droppable), kSaid[size_t(room)]);
+  const auto noRoom = [&](const MemoryBudget& now, uint64_t freeable) {
+    return std::format(
+        "the GPU hasn't the memory for it: it needs {:.1f} GB with {:.1f} GB to spare, where the system lets "
+        "Figure Viewer use {:.1f} GB of the GPU's {:.1f} GB now (other programs hold the rest), {:.1f} GB of "
+        "that free{}. Close other programs that use the GPU, or show fewer props",
+        gb(need.total()), gb(kBuildHeadroom), gb(now.budget), gb(now.heapSize), gb(now.available()),
+        freeable > 0 ? std::format(" and {:.1f} GB more once the scene drawn is gone", gb(freeable)) : "");
+  };
+  if(room == BuildRoom::Beside)
+    return {};
+  if(room == BuildRoom::None || !dropDrawn)
+    return noRoom(budget, droppable);
+  // the scenes held go first: the textures this one doesn't take with them
+  if(!into.takesTextures())
+    m_textures.reset();
+  const auto dropping = std::chrono::steady_clock::now();
+  if(!dropDrawn())
+    return "the viewport stopped before the scene drawn could make room for it";
+  const MemoryBudget after = m_device->memoryBudget();
+  LOGI("Scene build: the scenes held freed in %.0f ms; Figure Viewer now uses %.2f GB of its %.2f GB budget\n",
+       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - dropping).count(), gb(after.usage),
+       gb(after.budget));
+  if(roomForBuild(need.total(), after, 0) != BuildRoom::Beside)
+    return noRoom(after, 0);
+  return {};
+}
+
+uint64_t SceneBuilder::droppableBytes(const GpuScene& into) {
+  uint64_t bytes = 0;
+  std::vector<std::shared_ptr<const GpuScene::Textures>> counted;  // each scene's textures once, but for those `into` takes
+  std::erase_if(m_scenes, [](const std::weak_ptr<const GpuScene>& held) { return held.expired(); });
+  for(const std::weak_ptr<const GpuScene>& held : m_scenes) {
+    const std::shared_ptr<const GpuScene> scene = held.lock();
+    if(!scene)
+      continue;
+    bytes += scene->memoryBytes();
+    const std::shared_ptr<const GpuScene::Textures> textures = scene->textures();
+    if(textures && !(into.takesTextures() && textures == m_textures) && !std::ranges::contains(counted, textures)) {
+      counted.push_back(textures);
+      bytes += scene->textureMemoryBytes();
+    }
+  }
+  return bytes;
 }
 
 VkResult SceneBuilder::upload(std::span<const GpuScene::Upload> uploads) {
@@ -258,6 +320,18 @@ VkResult SceneBuilder::upload(std::span<const GpuScene::Upload> uploads) {
     }
   }
   return send();
+}
+
+VkResult SceneBuilder::run(const GpuScene::Record& record) {
+  const VkCommandBufferBeginInfo begin{.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+                                       .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
+  if(const VkResult r = vkBeginCommandBuffer(m_buildCmd, &begin); r != VK_SUCCESS)
+    return r;
+  const VkResult recorded = record(m_buildCmd);
+  if(const VkResult r = vkEndCommandBuffer(m_buildCmd); r != VK_SUCCESS || recorded != VK_SUCCESS)
+    return recorded != VK_SUCCESS ? recorded : r;
+  const uint64_t done = submit(m_buildCmd);
+  return done == 0 ? VK_ERROR_UNKNOWN : waitFor(done);
 }
 
 uint64_t SceneBuilder::submit(VkCommandBuffer cmd) {

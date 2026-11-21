@@ -132,6 +132,12 @@ private:
   void recordPresent(VkCommandBuffer cmd, VkImage picture);
   /// Draws the test pattern into the acquired swapchain image, for a frame the renderer has nothing for
   void recordTestPattern(VkCommandBuffer cmd, double timeSeconds);
+  /// Frees the scenes the renderer holds (SceneBuilder::DropDrawn) for a build that needs their memory:
+  /// on the render thread, waited for from the build thread's
+  [[nodiscard]] bool dropDrawnScene();
+  /// On the render thread: lets go of the scene drawn, the last picture held on screen, and frees it and
+  /// those replaced once the frames in flight are done with them
+  void dropScenesHeld();
   /// Stops the drawing for good: logs `why`, keeps it for failure(), and drops what is posted from now on
   void fail(std::string why);
   /// The frame timeline's value the last frame submitted signals
