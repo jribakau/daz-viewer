@@ -140,23 +140,32 @@ struct ChunkClaim {
   }
 };
 
-/// What the parser's hooks share through its one user pointer: the GLB chunk's claim, and what the
-/// materials' extras say that fastgltf doesn't read (Figure Viewer's own)
+/// What a material's extras say that fastgltf doesn't read: Figure Viewer's own
+struct FvMaterialExtras {
+  bool film  = false;  ///< fvFilm (scene::Material::film)
+  bool woven = false;  ///< fvWoven (scene::Material::woven)
+};
+
+/// What the parser's hooks share through its one user pointer: the GLB chunk's claim, and the
+/// materials' extras
 struct ParseHooks {
-  ChunkClaim           chunk;
-  std::vector<uint8_t> films;  ///< each material's fvFilm (scene::Material::film); none past its end
+  ChunkClaim                    chunk;
+  std::vector<FvMaterialExtras> materials;  ///< each material's; none past its end
 
   static fastgltf::BufferInfo claim(uint64_t size, void* user) {
     return static_cast<ParseHooks*>(user)->chunk.claim(size);
   }
   static void extras(simdjson::dom::object* extras, std::size_t index, fastgltf::Category category, void* user) {
-    bool film = false;
-    if(category != fastgltf::Category::Materials || extras == nullptr || (*extras)["fvFilm"].get_bool().get(film) != simdjson::SUCCESS)
+    if(category != fastgltf::Category::Materials || extras == nullptr)
       return;
-    std::vector<uint8_t>& films = static_cast<ParseHooks*>(user)->films;
-    if(films.size() <= index)
-      films.resize(index + 1);
-    films[index] = film ? 1 : 0;
+    // a key that's missing or isn't a bool leaves its default
+    FvMaterialExtras read;
+    (void)(*extras)["fvFilm"].get_bool().get(read.film);
+    (void)(*extras)["fvWoven"].get_bool().get(read.woven);
+    std::vector<FvMaterialExtras>& materials = static_cast<ParseHooks*>(user)->materials;
+    if(materials.size() <= index)
+      materials.resize(index + 1);
+    materials[index] = read;
   }
 };
 
@@ -258,16 +267,16 @@ std::string attributeOfSet(std::string_view name, size_t n) {
 /// scene::flatten does that.
 class Importer {
 public:
-  Importer(const fastgltf::Asset&       asset,
-           const BufferBytes&           buffers,
-           const std::filesystem::path& folder,
-           const std::vector<uint8_t>&  films,
-           Model&                       model,
-           std::vector<std::string>&    notes)
+  Importer(const fastgltf::Asset&               asset,
+           const BufferBytes&                   buffers,
+           const std::filesystem::path&         folder,
+           const std::vector<FvMaterialExtras>& extras,
+           Model&                               model,
+           std::vector<std::string>&            notes)
       : m_asset(asset)
       , m_buffers(buffers)
       , m_folder(folder)
-      , m_films(films)
+      , m_extras(extras)
       , m_model(model)
       , m_notes(notes) {}
 
@@ -276,10 +285,12 @@ public:
       const fastgltf::Material& material = m_asset.materials[m];
       const auto&               pbr      = material.pbrData;
       const auto                name     = std::string(std::string_view(material.name));
+      const FvMaterialExtras    extras   = m < m_extras.size() ? m_extras[m] : FvMaterialExtras{};
       m_model.materials.push_back({.name             = name,
                                    .alpha            = alphaOf(material.alphaMode),
                                    .alphaCutoff      = material.alphaCutoff,
-                                   .film             = m < m_films.size() && m_films[m] != 0,
+                                   .film             = extras.film,
+                                   .woven            = extras.woven,
                                    .baseColor        = glm::vec4(pbr.baseColorFactor[0], pbr.baseColorFactor[1],
                                                                  pbr.baseColorFactor[2], pbr.baseColorFactor[3]),
                                    .metallic         = pbr.metallicFactor,
@@ -302,8 +313,8 @@ public:
     m_model.images.resize(m_imageSources.size());
     // every vertex set, every part's triangles and every image: none of them touches another's. An
     // image that can't be decoded is a note, not an error; each job may leave a note of its own too.
-    // A set a normal map reads gets its tangents from whichever of its reads ends last, while the
-    // images decode on.
+    // A set a normal map or a weave reads gets its tangents from whichever of its reads ends last,
+    // while the images decode on.
     const size_t             geometry = m_vertexSets.size() + m_sources.size();
     std::vector<std::string> errors(geometry + m_imageSources.size()), notes(errors.size());
     TangentWaits             waits = tangentWaits();
@@ -729,17 +740,22 @@ private:
     return std::format("image {} (\"{}\")", image, std::string_view(m_asset.images[image].name));
   }
 
-  // Each vertex set's parts a normal map is on, and the reads its tangents wait for: its own and
-  // theirs (none for a set no map reads)
+  // Each vertex set's parts that read its tangents (readsTangents), and the reads its tangents wait
+  // for: its own and theirs (none for a set nothing reads them of)
   struct TangentWaits {
     std::vector<std::vector<uint32_t>> mappedParts;
     std::vector<std::atomic<size_t>>   reads;
   };
+  // Whether a material reads its vertices' tangents: its normal map bends about them, and a weave's
+  // warp runs along them
+  static bool readsTangents(const Material& material) {
+    return material.normalTexture.image || (material.woven && material.alpha == Material::Alpha::Blend);
+  }
   TangentWaits tangentWaits() const {
     TangentWaits waits{.mappedParts = std::vector<std::vector<uint32_t>>(m_vertexSets.size()),
                        .reads       = std::vector<std::atomic<size_t>>(m_vertexSets.size())};
     for(size_t p = 0; p < m_sources.size(); ++p)
-      if(m_model.materials[m_sources[p].material].normalTexture.image)
+      if(readsTangents(m_model.materials[m_sources[p].material]))
         waits.mappedParts[m_sources[p].vertices].push_back(uint32_t(p));
     for(size_t set = 0; set < m_vertexSets.size(); ++set)
       waits.reads[set] = waits.mappedParts[set].size() + 1;
@@ -801,7 +817,7 @@ private:
   const fastgltf::Asset&                      m_asset;
   const BufferBytes&                          m_buffers;
   const std::filesystem::path&                m_folder;  // what an image's URI is relative to
-  const std::vector<uint8_t>&                 m_films;   // ParseHooks::films
+  const std::vector<FvMaterialExtras>&        m_extras;  // ParseHooks::materials
   Model&                                      m_model;
   std::vector<std::string>&                   m_notes;
   std::vector<ImageSource>                    m_imageSources;  // one a model image
@@ -837,7 +853,7 @@ ImportResult importGltf(const std::filesystem::path& path) {
 
   const std::filesystem::path folder = path.has_parent_path() ? path.parent_path() : std::filesystem::path(".");
   MappedData                  data(file.bytes());
-  ParseHooks                  hooks{.chunk = {.data = &data, .chunk = glbBinaryChunk(file.bytes())}, .films = {}};
+  ParseHooks                  hooks{.chunk = {.data = &data, .chunk = glbBinaryChunk(file.bytes())}, .materials = {}};
   fastgltf::Parser            parser(everyExtension());
   parser.setUserPointer(&hooks);
   parser.setBufferAllocationCallback(&ParseHooks::claim, nullptr);
@@ -859,7 +875,7 @@ ImportResult importGltf(const std::filesystem::path& path) {
     return fail(error);
 
   result.model.name = path.filename().string();
-  Importer importer(asset, buffers, folder, hooks.films, result.model, result.notes);
+  Importer importer(asset, buffers, folder, hooks.materials, result.model, result.notes);
   if(std::string error = importer.run(); !error.empty())
     return fail(error);
   if(result.model.placements.empty())

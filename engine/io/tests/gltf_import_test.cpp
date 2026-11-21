@@ -163,7 +163,9 @@ public:
   // in a view of its own; `more` goes into the accessor's JSON as it is. Returns its index.
   template <typename T>
   size_t add(const std::vector<T>& values, int componentType, std::string_view type, std::string_view more = {}) {
-    const auto components = [&] { return type == "SCALAR" ? 1u : type == "VEC3" ? 3u : type == "VEC4" ? 4u : 16u; };
+    const auto components = [&] {
+      return type == "SCALAR" ? 1u : type == "VEC2" ? 2u : type == "VEC3" ? 3u : type == "VEC4" ? 4u : 16u;
+    };
     m_bin.resize((m_bin.size() + 3) / 4 * 4);  // each view 4-aligned
     const size_t offset = m_bin.size();
     for(const T v : values)
@@ -437,7 +439,30 @@ TEST(GltfImport, ANormalMapsVerticesGetTangentsUnlessTheFileGivesThem) {
   EXPECT_TRUE(result.model.vertices[2].vertices.tangents.empty());  // no normal map reads it
 }
 
-TEST(GltfImport, AMaterialsAlphaModeAndCutoffComeInAndFigureViewersFilmToo) {
+TEST(GltfImport, ASeeThroughWeavesVerticesGetTangentsWithoutANormalMap) {
+  // a weave's warp runs along its tangents (woven_opacity.h); an opaque weave's threads are never
+  // seen, so it reads none
+  const auto   folder = testFolder("woven");
+  GltfBuilder  gltf;
+  const size_t sheer  = gltf.positions({0, 0, 0, 1, 0, 0, 0, 1, 0});
+  const size_t solid  = gltf.positions({0, 0, 1, 1, 0, 1, 0, 1, 1});
+  const size_t uv     = gltf.add<float>({0, 0, 1, 0, 0, 1}, 5126, "VEC2");
+  const size_t normal = gltf.add<float>({0, 0, 1, 0, 0, 1, 0, 0, 1}, 5126, "VEC3");
+  const auto   path   = gltf.save(folder / "woven.gltf", std::format(R"("materials": [
+    {{"alphaMode": "BLEND", "extras": {{"fvWoven": true}}}}, {{"extras": {{"fvWoven": true}}}}],
+  "meshes": [{{"primitives": [{{"attributes": {{"POSITION": {0}, "NORMAL": {3}, "TEXCOORD_0": {2}}}, "material": 0}},
+                              {{"attributes": {{"POSITION": {1}, "NORMAL": {3}, "TEXCOORD_0": {2}}}, "material": 1}}]}}],
+  "nodes": [{{"mesh": 0}}],
+  "scenes": [{{"nodes": [0]}}])",
+                                                                     sheer, solid, uv, normal));
+  const auto   result = importGltf(path);
+  ASSERT_TRUE(result.ok()) << result.error;
+  ASSERT_EQ(result.model.vertices.size(), 2u);
+  EXPECT_EQ(result.model.vertices[0].vertices.tangents.size(), 3u);
+  EXPECT_TRUE(result.model.vertices[1].vertices.tangents.empty());
+}
+
+TEST(GltfImport, AMaterialsAlphaModeAndCutoffComeInAndFigureViewersFilmAndWeaveToo) {
   const auto        folder = testFolder("alpha");
   std::vector<char> bin;
   append<float>(bin, {0, 0, 0, 1, 0, 0, 0, 1, 0});
@@ -448,7 +473,7 @@ TEST(GltfImport, AMaterialsAlphaModeAndCutoffComeInAndFigureViewersFilmToo) {
   "bufferViews": [{"buffer": 0, "byteLength": 36}],
   "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0, 0, 0], "max": [1, 1, 0]}],
   "materials": [{}, {"alphaMode": "MASK", "alphaCutoff": 0.25}, {"alphaMode": "BLEND", "extras": {"fvFilm": true, "fvId": 7}},
-                {"alphaMode": "BLEND", "extras": {"fvFilm": false}}],
+                {"alphaMode": "BLEND", "extras": {"fvFilm": false, "fvWoven": true}}, {"extras": {"fvWoven": "yes"}}],
   "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "material": 0}]}],
   "nodes": [{"mesh": 0}],
   "scenes": [{"nodes": [0]}]
@@ -457,15 +482,19 @@ TEST(GltfImport, AMaterialsAlphaModeAndCutoffComeInAndFigureViewersFilmToo) {
   ASSERT_TRUE(result.ok()) << result.error;
   using Alpha           = fv::scene::Material::Alpha;
   const auto& materials = result.model.materials;
-  ASSERT_EQ(materials.size(), 4u);
+  ASSERT_EQ(materials.size(), 5u);
   EXPECT_EQ(materials[0].alpha, Alpha::Opaque);  // glTF's defaults
   EXPECT_FLOAT_EQ(materials[0].alphaCutoff, 0.5f);
   EXPECT_FALSE(materials[0].film);
+  EXPECT_FALSE(materials[0].woven);
   EXPECT_EQ(materials[1].alpha, Alpha::Mask);
   EXPECT_FLOAT_EQ(materials[1].alphaCutoff, 0.25f);
   EXPECT_EQ(materials[2].alpha, Alpha::Blend);
   EXPECT_TRUE(materials[2].film);
+  EXPECT_FALSE(materials[2].woven);
   EXPECT_FALSE(materials[3].film);
+  EXPECT_TRUE(materials[3].woven);
+  EXPECT_FALSE(materials[4].woven);  // not a bool: as if it weren't there
 }
 
 TEST(GltfImport, PrimitivesThatReadTheSameVerticesShareThemAndASkinMakesItsOwn) {

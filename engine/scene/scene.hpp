@@ -54,7 +54,11 @@ struct Material {
   /// and lets its open share through, where strands are cut by fixed cells of each triangle
   /// (FV's fvFilm, as the old renderer's Material::film). Untagged, a sheet is still taken as one
   /// wherever its triangles' cells would be a pixel or more wide (path_trace.slang's keptAsFilm).
-  bool       film      = false;
+  bool film = false;
+  /// Blend: a weave of threads, whose gaps close as the surface turns away from the ray, so sheer
+  /// cloth darkens toward its outline (FV's fvWoven, the old renderer's Material::woven; read along
+  /// its tangents, woven_opacity.h). Holes and solid cloth stay as they are.
+  bool       woven     = false;
   glm::vec4  baseColor = glm::vec4(1.0f);
   float      metallic  = 1.0f;
   float      roughness = 1.0f;

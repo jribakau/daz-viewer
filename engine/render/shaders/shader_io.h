@@ -62,8 +62,8 @@ struct GpuMaterial {
   GpuTexture metallicRoughnessTexture;  ///< roughness in green, metallic in blue
   GpuTexture normalTexture;             ///< tangent space (GpuPart::tangents)
   uint32_t   alpha;
-  uint32_t   film;  ///< 1: a sheet seen through (scene::Material::film)
-  uint32_t   pad1;
+  uint32_t   film;   ///< 1: a sheet seen through (scene::Material::film)
+  uint32_t   woven;  ///< 1: a weave, more opaque at a slant (scene::Material::woven, woven_opacity.h)
   uint32_t   pad2;
 };
 

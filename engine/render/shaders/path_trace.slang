@@ -25,6 +25,7 @@
 #include "alpha_draw.h"
 #include "contribution_roulette.h"
 #include "shader_io.h"
+#include "woven_opacity.h"
 #include "nvshaders/bsdf_functions.h.slang"     // bsdfEvaluateAll, bsdfSampleMixture
 #include "nvshaders/constants.h.slang"          // DIRAC, M_PI, M_TWO_PI
 #include "nvshaders/functions.h.slang"          // getSphericalUv, quatRotate, orthonormalBasis, powerHeuristic
@@ -217,23 +218,34 @@ float groundCrossing(PathFrame frame, RayDesc ray, float tMax)
 // How opaque part `partIndex`'s triangle `primitive` is at barycentrics `b` (its second and third
 // corners'): its base colour's alpha, the texture's at its finest level (a hair card's strands are 0
 // or 1 there, where a coarser level blurs them to a haze; the old renderer's getOpacity), against
-// its cut-off for a mask.
-float opacityAt(PathFrame frame, uint partIndex, uint primitive, float2 b)
+// its cut-off for a mask. A weave's is seen along the ray, `objectDirection` in the part's own space
+// (wovenOpacity): about the triangle's own normal, as its threads lie in it, its warp along the
+// vertices' tangent.
+float opacityAt(PathFrame frame, uint partIndex, uint primitive, float2 b, float3 objectDirection)
 {
   const GpuPart     part     = frame.parts[partIndex];
   const GpuMaterial material = frame.materials[part.material];
+  const uint        first    = primitive * 3;
+  const uint3       triangle = uint3(part.indices[first], part.indices[first + 1], part.indices[first + 2]);
+  const float3      bary     = float3(1.0 - b.x - b.y, b.x, b.y);
   float2            uv       = float2(0.0);
   if(part.texCoords != nullptr)
-  {
-    const uint first = primitive * 3;
-    const uint i0 = part.indices[first], i1 = part.indices[first + 1], i2 = part.indices[first + 2];
-    uv = float2(part.texCoords[i0 * 2], part.texCoords[i0 * 2 + 1]) * (1.0 - b.x - b.y)
-         + float2(part.texCoords[i1 * 2], part.texCoords[i1 * 2 + 1]) * b.x
-         + float2(part.texCoords[i2 * 2], part.texCoords[i2 * 2 + 1]) * b.y;
-  }
-  const float alpha = saturate(material.baseColor.a * readTexture(material.baseColorTexture, uv, 0.0).a);
+    uv = float2(part.texCoords[triangle.x * 2], part.texCoords[triangle.x * 2 + 1]) * bary.x
+         + float2(part.texCoords[triangle.y * 2], part.texCoords[triangle.y * 2 + 1]) * bary.y
+         + float2(part.texCoords[triangle.z * 2], part.texCoords[triangle.z * 2 + 1]) * bary.z;
+  float alpha = saturate(material.baseColor.a * readTexture(material.baseColorTexture, uv, 0.0).a);
   if(material.alpha == kAlphaMask)
     return alpha >= material.alphaCutoff ? 1.0 : 0.0;
+  if(material.woven != 0 && alpha > 0.0 && alpha < 1.0)
+  {
+    const float3 p0     = vertex3(part.positions, triangle.x);
+    const float3 normal = cross(vertex3(part.positions, triangle.y) - p0, vertex3(part.positions, triangle.z) - p0);
+    float3       warp   = float3(0.0);  // none: any axis in the triangle's plane
+    if(part.tangents != nullptr)
+      warp = (part.tangents[triangle.x] * bary.x + part.tangents[triangle.y] * bary.y + part.tangents[triangle.z] * bary.z).xyz;
+    if(dot(normal, normal) > 0.0)
+      alpha = wovenOpacity(alpha, objectDirection, normal, warp);
+  }
   return alpha;
 }
 
@@ -313,7 +325,7 @@ bool traceNearest(PathFrame frame, RayDesc ray, float coneWidth, inout uint seed
     const uint   partIndex = query.CandidateInstanceID() + query.CandidateGeometryIndex();
     const uint   primitive = query.CandidatePrimitiveIndex();
     const float2 b         = query.CandidateTriangleBarycentrics();
-    const float  opacity   = opacityAt(frame, partIndex, primitive, b);
+    const float  opacity   = opacityAt(frame, partIndex, primitive, b, query.CandidateObjectRayDirection());
     bool         keep      = opacity >= 1.0;
     if(!keep && opacity > 0.0)
     {
@@ -435,7 +447,7 @@ bool traceNearest(PathFrame frame, RayDesc ray, float coneWidth, inout uint seed
   if(material.alpha != kAlphaOpaque)
   {
     const uint  primitive = query.CommittedPrimitiveIndex();
-    const float opacity   = opacityAt(frame, partIndex, primitive, b);
+    const float opacity   = opacityAt(frame, partIndex, primitive, b, query.CommittedObjectRayDirection());
     if(opacity < 1.0 && keptAsFilm(frame, query.CommittedInstanceIndex(), partIndex, primitive, b, toWorld, hit.coneWidth))
       hit.cover = opacity;
   }
@@ -473,8 +485,8 @@ float visibility(PathFrame frame, float3 origin, float3 direction, inout uint se
   float through = 1.0;
   while(query.Proceed())
   {
-    through *= 1.0 - opacityAt(frame, query.CandidateInstanceID() + query.CandidateGeometryIndex(),
-                               query.CandidatePrimitiveIndex(), query.CandidateTriangleBarycentrics());
+    through *= 1.0 - opacityAt(frame, query.CandidateInstanceID() + query.CandidateGeometryIndex(), query.CandidatePrimitiveIndex(),
+                               query.CandidateTriangleBarycentrics(), query.CandidateObjectRayDirection());
     if(through < kShadowRouletteBelow)
     {
       through = shadowRoulette(through, rand(seed));

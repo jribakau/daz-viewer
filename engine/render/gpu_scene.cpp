@@ -318,7 +318,7 @@ std::string GpuScene::create(const Device& device, nvvk::ResourceAllocator& allo
                          .normalTexture            = gpuTexture(m.normalTexture, scene, slots),
                          .alpha                    = uint32_t(m.alpha),
                          .film                     = m.film ? 1u : 0u,
-                         .pad1                     = 0,
+                         .woven                    = m.woven ? 1u : 0u,
                          .pad2                     = 0});
   r = alloc.createBuffer(m_parts, parts.size() * sizeof(shaderio::GpuPart), kTableUsage);
   if(r == VK_SUCCESS)
