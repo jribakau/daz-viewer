@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <span>
 
 namespace fv::render {
 
@@ -27,14 +28,33 @@ struct MemoryBudget {
 /// What a scene takes of the GPU's memory while it is built, by what holds it, bytes: the most it holds
 /// at once, which is more than it keeps
 struct MemoryNeed {
-  uint64_t buffers  = 0;  ///< the geometry, the tables, the TLAS's instances, the settling strands'
-  uint64_t blases   = 0;  ///< every BLAS
-  uint64_t tlas     = 0;
-  uint64_t scratch  = 0;  ///< the builds' scratch: a batch of BLASes' and the TLAS's
-  uint64_t textures = 0;  ///< the images made anew; none when it takes a scene before's
+  uint64_t buffers = 0;  ///< the geometry, the tables, the TLAS's instances, the settling strands'
+  uint64_t blases  = 0;  ///< every BLAS as built, before any is compacted
+  /// The BLASes of the batch being compacted, as built, beside their compacted copies: what compacting
+  /// holds past `blases` at worst (compactionOverlap)
+  uint64_t compaction = 0;
+  uint64_t tlas       = 0;
+  uint64_t scratch    = 0;  ///< the builds' scratch: a compacted batch's and the TLAS's
+  uint64_t textures   = 0;  ///< the images made anew; none when it takes a scene before's
 
-  uint64_t total() const { return buffers + blases + tlas + scratch + textures; }
+  uint64_t total() const { return buffers + blases + compaction + tlas + scratch + textures; }
 };
+
+/// What compacting BLASes in batches holds past what they take as built, at worst: a batch's BLASes,
+/// built, beside the compacted copies they are copied into, before they are freed. A batch takes BLASes
+/// in order until their bytes reach `batchBytes` (nvvk::AccelerationStructureBuilder::cmdCreateBlas's
+/// budget), so it is at most `batchBytes` and one BLAS more; its copies are no larger than it is.
+/// @param sizes each BLAS's bytes as built, in the order they are built
+inline uint64_t compactionOverlap(std::span<const uint64_t> sizes, uint64_t batchBytes) {
+  uint64_t largest = 0, batch = 0;
+  for(const uint64_t size : sizes) {
+    batch += size;
+    largest = std::max(largest, batch);
+    if(batch >= batchBytes)
+      batch = 0;
+  }
+  return largest;
+}
 
 /// Room kept free past what a build needs, bytes: VMA's blocks only partly filled, the driver's own
 /// memory for the builds, what the frames make after it (a window resized, Ray Reconstruction's

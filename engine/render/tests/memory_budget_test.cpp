@@ -2,9 +2,11 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cstdint>
 
 using fv::render::BuildRoom;
+using fv::render::compactionOverlap;
 using fv::render::MemoryBudget;
 using fv::render::MemoryNeed;
 using fv::render::roomForBuild;
@@ -19,8 +21,8 @@ MemoryBudget gpu(uint64_t budget, uint64_t usage) {
 }  // namespace
 
 TEST(MemoryBudget, ANeedIsEverythingItHoldsAtOnce) {
-  const MemoryNeed need{.buffers = 1, .blases = 2, .tlas = 8, .scratch = 16, .textures = 32};
-  EXPECT_EQ(need.total(), 59u);
+  const MemoryNeed need{.buffers = 1, .blases = 2, .compaction = 4, .tlas = 8, .scratch = 16, .textures = 32};
+  EXPECT_EQ(need.total(), 63u);
   EXPECT_EQ(MemoryNeed{}.total(), 0u);
 }
 
@@ -58,4 +60,16 @@ TEST(MemoryBudget, FreeingMoreThanIsUsedFreesWhatIsUsed) {
   // the scenes' bytes counted past what the OS says is used (another heap, a count gone stale)
   EXPECT_EQ(roomForBuild(7 * kGb, gpu(8, 3), 5 * kGb, kGb), BuildRoom::AfterDropping);
   EXPECT_EQ(roomForBuild(8 * kGb, gpu(8, 3), 5 * kGb, kGb), BuildRoom::None);
+}
+
+TEST(MemoryBudget, CompactionHoldsTheLargestBatchBesideItsCopies) {
+  // batches close once they reach the budget: {3, 4} = 7, {2, 2, 1} = 5
+  constexpr std::array<uint64_t, 5> sizes = {3, 4, 2, 2, 1};
+  EXPECT_EQ(compactionOverlap(sizes, 6), 7u);
+  // one BLAS larger than a batch is a batch of its own
+  constexpr std::array<uint64_t, 3> large = {1, 20, 1};
+  EXPECT_EQ(compactionOverlap(large, 4), 21u);  // {1, 20} reaches it only with the 20
+  // everything in one batch
+  EXPECT_EQ(compactionOverlap(sizes, 100), 12u);
+  EXPECT_EQ(compactionOverlap({}, 100), 0u);
 }

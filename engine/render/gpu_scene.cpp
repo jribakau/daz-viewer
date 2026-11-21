@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
@@ -37,14 +38,19 @@ constexpr VkBufferUsageFlags2 kGeometryUsage = VK_BUFFER_USAGE_2_STORAGE_BUFFER_
                                                | VK_BUFFER_USAGE_2_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
 constexpr VkBufferUsageFlags2 kTableUsage =
     VK_BUFFER_USAGE_2_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_2_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_2_TRANSFER_DST_BIT;
+// The TLAS's and the settling strands' BLASes', which are built again where they are
 constexpr VkBuildAccelerationStructureFlagsKHR kBuildFlags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
-// The BLAS bytes of a batch of the BLASes that never build again: built in one submission, waited for
-// before the next, so a submission's GPU time stays short of a driver timeout; smaller batches wait on
-// the GPU more often (a few ms each)
-constexpr uint64_t kBatchBytes = uint64_t(512) << 20;
+// The BLASes that never build again, which are compacted once built (to about half their size on an RTX)
+constexpr VkBuildAccelerationStructureFlagsKHR kCompactedBuildFlags =
+    VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR | VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_COMPACTION_BIT_KHR;
+// The BLAS bytes, as built, of a batch of the compacted BLASes: built together, then copied into their
+// compacted size and freed before the next batch is built. The build holds this much (and one BLAS
+// more) past what the BLASes keep, and a submission's GPU time stays short of a driver timeout; smaller
+// batches wait on the GPU more often (a few ms each)
+constexpr uint64_t kCompactBatchBytes = uint64_t(512) << 20;
 // The scratch memory a batch's builds share, bytes: as many build side by side as fit in it (and one
 // larger than it alone), nvvk's AccelerationStructureHelper's default
-constexpr VkDeviceSize kBatchScratchBytes = VkDeviceSize(128) << 20;
+constexpr VkDeviceSize kCompactScratchBytes = VkDeviceSize(128) << 20;
 // The materials' images: copied in, then read by the path tracer, filtered; an image in a format the
 // GPU can't do all of that with is left out
 constexpr VkImageUsageFlags    kImageUsage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
@@ -340,7 +346,7 @@ struct GpuScene::Pending {
   BlasLayout          layout;
   // a layout BLAS's build each, its geometry's addresses from its buffers' starts until create()
   std::vector<nvvk::AccelerationStructureBuildData> blasBuilds;
-  std::vector<uint32_t>                             batched;         // the BLASes built in batches
+  std::vector<uint32_t>                             compacted;       // the BLASes built in batches and compacted
   std::vector<uint32_t>                             settlingBlases;  // the BLASes of settling strands
   nvvk::AccelerationStructureBuildData              tlasBuild{.asType = VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR};
   // the tables, kept until they are copied in; the instances' BLASes until they are where they stay
@@ -351,7 +357,7 @@ struct GpuScene::Pending {
   SettleTables                                    settle;
   VkDeviceSize                                    scratchAlignment = 0;
   VkDeviceSize scratchSize      = 0;  // the settling BLASes' and the TLAS's builds' (m_scratch)
-  VkDeviceSize batchScratchSize = 0;  // a batch of the batched BLASes' builds'
+  VkDeviceSize batchScratchSize = 0;  // a batch of the compacted BLASes' builds'
   MemoryNeed   need;
 };
 
@@ -507,7 +513,7 @@ std::string GpuScene::plan(const Device& device, const scene::RenderScene& scene
   }
 
   // One BLAS a layout entry, each part one of its geometries, at its place in the geometry's buffers
-  // (create() adds the buffers' addresses). Those that never build again are built in batches.
+  // (create() adds the buffers' addresses). Those that never build again are compacted.
   VkPhysicalDeviceAccelerationStructurePropertiesKHR asProperties{
       .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR};
   VkPhysicalDeviceProperties2 properties{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &asProperties};
@@ -519,10 +525,11 @@ std::string GpuScene::plan(const Device& device, const scene::RenderScene& scene
   pending.layout           = layOutBlases(scene);
   const BlasLayout& layout = pending.layout;
   pending.blasBuilds.resize(layout.blases.size());
-  VkDeviceSize batchScratch = 0, largestScratch = 0;
+  std::vector<uint64_t> compactedSizes;  // as built, in the order they are
+  VkDeviceSize          batchScratch = 0, largestScratch = 0;
   for(size_t b = 0; b < layout.blases.size(); ++b) {
     const bool settling = layout.blases[b].settles && settles();
-    (settling ? pending.settlingBlases : pending.batched).push_back(uint32_t(b));
+    (settling ? pending.settlingBlases : pending.compacted).push_back(uint32_t(b));
     nvvk::AccelerationStructureBuildData& build = pending.blasBuilds[b];
     build.asType                                = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
     for(const uint32_t p : layout.blases[b].parts) {
@@ -547,17 +554,20 @@ std::string GpuScene::plan(const Device& device, const scene::RenderScene& scene
       };
       build.addGeometry(geometry, {.primitiveCount = uint32_t(part.triangleCount())});
     }
-    const VkAccelerationStructureBuildSizesInfoKHR sizes = build.finalizeGeometry(dev, kBuildFlags);
+    const VkAccelerationStructureBuildSizesInfoKHR sizes =
+        build.finalizeGeometry(dev, settling ? kBuildFlags : kCompactedBuildFlags);
     need.blases += sizes.accelerationStructureSize;
     if(settling)
       pending.scratchSize = std::max(pending.scratchSize, sizes.buildScratchSize);
     else {
+      compactedSizes.push_back(sizes.accelerationStructureSize);
       batchScratch += aligned(sizes.buildScratchSize);
       largestScratch = std::max(largestScratch, aligned(sizes.buildScratchSize));
     }
   }
+  need.compaction = compactionOverlap(compactedSizes, kCompactBatchBytes);
   // a batch's builds side by side in its scratch, as many as fit (AccelerationStructureBuilder::getScratchSize)
-  pending.batchScratchSize = batchScratch <= kBatchScratchBytes ? batchScratch : std::max(largestScratch, kBatchScratchBytes);
+  pending.batchScratchSize = batchScratch <= kCompactScratchBytes ? batchScratch : std::max(largestScratch, kCompactScratchBytes);
 
   // The TLAS's instances, each BLAS's reference written once it is where it stays (writeInstances); a
   // part's table entry is its instance's custom index plus its geometry index
@@ -889,13 +899,13 @@ std::string GpuScene::create(nvvk::ResourceAllocator& alloc, std::vector<Upload>
 std::string GpuScene::build(const Run& run) {
   Pending& pending = *m_pending;
   bool     first   = true;  // the first commands to run wait for the uploads' copies
-  if(std::string error = buildBatched(run, first); !error.empty())
+  if(std::string error = buildCompacted(run, first); !error.empty())
     return error;
   writeInstances();
   const VkResult r = run([&](VkCommandBuffer cmd) {
     if(std::exchange(first, false))
       copiesToBuildsBarrier(cmd);
-    // the BLASes built in earlier submissions, for the builds below to read
+    // the BLASes compacted in earlier submissions, for the builds below to read
     buildToBuildBarrier(cmd);
     for(const uint32_t b : pending.settlingBlases) {
       pending.blasBuilds[b].cmdBuildAccelerationStructure(cmd, m_blases[b].accel, m_scratch.address);
@@ -935,14 +945,14 @@ std::string GpuScene::build(const Run& run) {
   return {};
 }
 
-std::string GpuScene::buildBatched(const Run& run, bool& first) {
+std::string GpuScene::buildCompacted(const Run& run, bool& first) {
   Pending& pending = *m_pending;
-  if(pending.batched.empty())
+  if(pending.compacted.empty())
     return {};
   // nvvk's builder takes them as one list, and makes their BLASes as it builds them
   std::vector<nvvk::AccelerationStructureBuildData> builds;
-  builds.reserve(pending.batched.size());
-  for(const uint32_t b : pending.batched)
+  builds.reserve(pending.compacted.size());
+  for(const uint32_t b : pending.compacted)
     builds.push_back(std::move(pending.blasBuilds[b]));
   std::vector<nvvk::AccelerationStructure> blases(builds.size());
   nvvk::AccelerationStructureBuilder       builder;
@@ -951,8 +961,8 @@ std::string GpuScene::buildBatched(const Run& run, bool& first) {
   // however it ends: each BLAS made where destroy() frees it, and what only the builds needed freed
   const auto keep = [&] {
     for(size_t i = 0; i < blases.size(); ++i)
-      m_blases[pending.batched[i]] = blases[i];
-    builder.deinit();
+      m_blases[pending.compacted[i]] = blases[i];
+    builder.deinit();  // the BLASes as built that were compacted, if a failure left any
     m_alloc->destroyBuffer(scratch);
   };
 
@@ -961,22 +971,36 @@ std::string GpuScene::buildBatched(const Run& run, bool& first) {
                                      VMA_MEMORY_USAGE_AUTO, {}, builder.getScratchAlignment());
   std::span<nvvk::AccelerationStructureBuildData> buildList(builds);
   std::span<nvvk::AccelerationStructure>          blasList(blases);
-  // a batch at a time, each run before the next
+  // a batch at a time: its BLASes built and their compacted sizes asked for, then each copied into a
+  // BLAS of that size, and the one built freed, before the next batch is built
   VkResult made = r == VK_SUCCESS ? VK_INCOMPLETE : r;
   while(made == VK_INCOMPLETE) {
     r = run([&](VkCommandBuffer cmd) {
       if(std::exchange(first, false))
         copiesToBuildsBarrier(cmd);
-      made = builder.cmdCreateBlas(cmd, buildList, blasList, scratch.address, scratch.bufferSize, kBatchBytes);
+      made = builder.cmdCreateBlas(cmd, buildList, blasList, scratch.address, scratch.bufferSize, kCompactBatchBytes);
       return made < 0 ? made : VK_SUCCESS;
     });
     if(r != VK_SUCCESS)
       break;
-    ++m_stats.batches;
+    const auto compacting = std::chrono::steady_clock::now();
+    r                     = run([&](VkCommandBuffer cmd) {
+      const VkResult copied = builder.cmdCompactBlas(cmd, buildList, blasList);
+      return copied < 0 ? copied : VK_SUCCESS;
+    });
+    if(r != VK_SUCCESS)
+      break;
+    builder.destroyNonCompactedBlas();
+    m_stats.compactMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - compacting).count();
+    ++m_stats.compactBatches;
   }
+  const nvvk::AccelerationStructureBuilder::Stats compaction = builder.getStatistics();
+  m_stats.compactedBlases                                    = uint32_t(blases.size());
+  m_stats.compactedFrom                                      = compaction.totalOriginalSize;
+  m_stats.compactedTo                                        = compaction.totalCompactSize;
   keep();
   if(r != VK_SUCCESS)
-    return std::format("the scene's BLASes could not be built ({})", string_VkResult(r));
+    return std::format("the scene's BLASes could not be built and compacted ({})", string_VkResult(r));
   return {};
 }
 

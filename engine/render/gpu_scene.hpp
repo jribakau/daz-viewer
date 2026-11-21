@@ -46,8 +46,8 @@ class Device;
 /// and whether there is room for it (SceneBuilder): plan() works out everything it takes without making
 /// any of it (need()), create() makes the buffers and lists what goes into them, the caller copies that
 /// in, build() builds the acceleration structures, and built() follows. The BLASes that never build
-/// again are built in batches; a settling strand set's are built again where they are
-/// (recordSettleBuild). Built whole for now, but for its textures, which a scene built after
+/// again are compacted as they are built, in batches; a settling strand set's are built again where
+/// they are (recordSettleBuild). Built whole for now, but for its textures, which a scene built after
 /// it with the same images takes as they are (an edit that moves props).
 class GpuScene {
 public:
@@ -60,8 +60,12 @@ public:
     uint32_t parts             = 0;
     uint32_t blases            = 0;
     uint32_t instances         = 0;
-    uint64_t accelerationBytes = 0;  ///< the BLASes' and the TLAS's memory
-    uint32_t batches           = 0;  ///< the batches the BLASes that never build again were built in
+    uint64_t accelerationBytes = 0;  ///< the BLASes' and the TLAS's memory, as kept: compacted
+    uint32_t compactedBlases   = 0;  ///< the BLASes compacted: every one but a settling strand set's
+    uint64_t compactedFrom     = 0;  ///< the compacted BLASes' bytes as built
+    uint64_t compactedTo       = 0;  ///< and once compacted
+    uint32_t compactBatches    = 0;  ///< the batches they were built and compacted in
+    double   compactMs         = 0;  ///< the build's time spent compacting them: the copies and their waits
     uint32_t textures          = 0;  ///< uploaded: one in a format the GPU can't sample is left out
     uint64_t textureBytes      = 0;  ///< their levels', as uploaded
     uint32_t lights            = 0;
@@ -109,13 +113,13 @@ public:
   /// Whether plan() took the textures it was given rather than make its own
   bool takesTextures() const;
   /// Makes the buffers, the images and the acceleration structures plan() worked out, but for the
-  /// BLASes build() builds in batches, and lists in `uploads` what must be copied into them before the builds
+  /// BLASes build() compacts, and lists in `uploads` what must be copied into them before the builds
   /// run: the parts' geometry, which points into the scene (it must live until then), and the tables,
   /// which point into this object (until built()).
   /// @return what went wrong, for the user; empty on success, with nothing left made on a failure
   [[nodiscard]] std::string create(nvvk::ResourceAllocator& alloc, std::vector<Upload>& uploads);
   /// Builds the acceleration structures through `run`, once the uploads are copied in: the BLASes that
-  /// never build again in batches, each run before the next is made, then the others and the TLAS over
+  /// never build again in batches, each compacted before the next, then the others and the TLAS over
   /// them all; and takes the images in for the path tracer to read.
   /// @return what went wrong, for the user; empty on success (the caller frees what is made on a failure)
   [[nodiscard]] std::string build(const Run& run);
@@ -178,10 +182,10 @@ private:
                       &self.m_ribbonStrands,     &self.m_ribbonSets,       &self.m_ribbonPointCage,
                       &self.m_ribbonHalfWidth,   &self.m_ribbonShift};
   }
-  /// Builds the BLASes that never build again through `run` in batches, each run before the next is
-  /// made; `first` says whether the first commands run are its, and then the uploads' copies must be
-  /// waited for first
-  [[nodiscard]] std::string buildBatched(const Run& run, bool& first);
+  /// Builds the BLASes that never build again through `run` in batches, each compacted before the next
+  /// is built; `first` says whether the first commands run are its, and then the uploads' copies must
+  /// be waited for first
+  [[nodiscard]] std::string buildCompacted(const Run& run, bool& first);
   /// Writes the TLAS's instances, each BLAS where it stays
   void writeInstances();
 

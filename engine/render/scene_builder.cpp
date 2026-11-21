@@ -135,10 +135,12 @@ std::string SceneBuilder::build(const scene::RenderScene& scene, const std::shar
 
   const GpuScene::Stats& stats = into->stats();
   LOGI(
-      "Scene build: %.0f MB on the GPU (%.0f MB of acceleration structures, %.0f MB of textures%s), built in %.0f ms, "
-      "its BLASes in %u batches\n",
+      "Scene build: %.0f MB on the GPU (%.0f MB of acceleration structures, %.0f MB of textures%s), built in %.0f ms; "
+      "%u BLASes compacted from %.0f MB to %.0f MB in %u batches, %.0f ms of it\n",
       double(into->memoryBytes() + into->textureMemoryBytes()) / kBytesPerMb, double(stats.accelerationBytes) / kBytesPerMb,
-      double(into->textureMemoryBytes()) / kBytesPerMb, tookTextures ? ", the scene before's" : "", stats.buildMs, stats.batches);
+      double(into->textureMemoryBytes()) / kBytesPerMb, tookTextures ? ", the scene before's" : "", stats.buildMs,
+      stats.compactedBlases, double(stats.compactedFrom) / kBytesPerMb, double(stats.compactedTo) / kBytesPerMb,
+      stats.compactBatches, stats.compactMs);
   return {};
 }
 
@@ -150,11 +152,11 @@ std::string SceneBuilder::makeRoom(const GpuScene& into, const DropDrawn& dropDr
   const auto                   gb        = [](uint64_t bytes) { return double(bytes) / kBytesPerGb; };
   static constexpr const char* kSaid[]   = {"beside the scenes held", "once the scenes held are freed", "not at all"};
   LOGI(
-      "Scene build: needs %.2f GB (buffers %.2f, BLASes %.2f, TLAS %.2f, scratch %.2f, new textures %.2f) "
+      "Scene build: needs %.2f GB (buffers %.2f, BLASes %.2f and %.2f compacting, TLAS %.2f, scratch %.2f, new textures %.2f) "
       "and %.2f GB to spare; Figure Viewer uses %.2f GB of its %.2f GB budget on the GPU's %.2f GB%s, %.2f GB of it the "
       "scenes held: it builds %s\n",
-      gb(need.total()), gb(need.buffers), gb(need.blases), gb(need.tlas), gb(need.scratch), gb(need.textures),
-      gb(kBuildHeadroom), gb(budget.usage), gb(budget.budget), gb(budget.heapSize),
+      gb(need.total()), gb(need.buffers), gb(need.blases), gb(need.compaction), gb(need.tlas), gb(need.scratch),
+      gb(need.textures), gb(kBuildHeadroom), gb(budget.usage), gb(budget.budget), gb(budget.heapSize),
       budget.fromOs ? "" : " (VMA's guess: the driver has no VK_EXT_memory_budget)", gb(droppable), kSaid[size_t(room)]);
   const auto noRoom = [&](const MemoryBudget& now, uint64_t freeable) {
     return std::format(
