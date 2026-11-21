@@ -95,6 +95,19 @@ std::optional<std::filesystem::path> Library::find(std::string_view file) const 
   return std::nullopt;
 }
 
+AssetStore::InUse::InUse(AssetStore& store)
+    : m_store(store) {
+  std::lock_guard lock(m_store.m_mutex);
+  ++m_store.m_inUse;
+}
+
+AssetStore::InUse::~InUse() {
+  std::map<std::string, std::shared_future<Parsed>> files;  // let go outside the lock: freeing a set's takes a while
+  std::lock_guard                                   lock(m_store.m_mutex);
+  if(--m_store.m_inUse == 0)
+    files = std::move(m_store.m_files);
+}
+
 std::expected<std::shared_ptr<const DsonFile>, std::string> AssetStore::file(const std::string& file) {
   std::optional<std::promise<Parsed>> mine;  // this thread reads it: none had asked
   std::shared_future<Parsed>          parsed;

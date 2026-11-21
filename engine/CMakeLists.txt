@@ -5,6 +5,7 @@
 # Threads and files: what every other module may use
 fv_module(core
   SOURCES
+    core/cancel.hpp
     core/command_queue.hpp
     core/frame_pacer.cpp core/frame_pacer.hpp
     core/mapped_file.cpp core/mapped_file.hpp
@@ -135,6 +136,18 @@ fv_test(daz
     daz/tests/preset_test.cpp daz/tests/rig_test.cpp daz/tests/formula_test.cpp daz/tests/morph_test.cpp
     daz/tests/follow_test.cpp daz/tests/subdivide_test.cpp daz/tests/light_test.cpp
   DEPS fv_daz fv_io zlibstatic)
+
+# The content library as the Library browses it: its products (DAZ's install manifests) and the files a
+# user loads, each sorted by kind, indexed on core::parallelFor's threads and kept in daz's disk cache
+fv_module(library
+  SOURCES
+    library/facts.cpp library/facts.hpp
+    library/index.cpp library/index.hpp
+    library/kind.cpp library/kind.hpp
+  PRIVATE_DEPS fv_core fv_daz zlibstatic)
+fv_test(library
+  SOURCES library/tests/facts_test.cpp library/tests/index_test.cpp library/tests/kind_test.cpp
+  DEPS fv_library zlibstatic)
 
 # The document being worked on, as it is saved: plain data, no GPU, no files
 fv_module(doc

@@ -131,6 +131,8 @@ public:
 
   /// Asks for the next frame drawn, read back as `kind`; `done` gets it on the render thread
   void request(CaptureKind kind, Done done) { m_waiting.push_back({kind, std::move(done)}); }
+  /// No capture waits for a frame or for its frame to be done
+  bool idle() const { return m_waiting.empty() && m_inFlight.empty(); }
   /// Records the copies the waiting requests ask for of `frame` into `cmd`, after the frame's picture
   /// is made; a request that can't be recorded is called back with why at once
   void record(VkCommandBuffer cmd, const DevelopedFrame& frame);

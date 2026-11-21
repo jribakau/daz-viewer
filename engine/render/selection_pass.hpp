@@ -64,6 +64,8 @@ public:
 
   /// Picks what is under `at` (pickPixel's) in the next frame recorded; `done` gets it on the render thread
   void request(glm::vec2 at, Done done) { m_waiting.push_back({at, std::move(done)}); }
+  /// No pick waits for a frame or for its frame to be done
+  bool idle() const { return m_waiting.empty() && m_inFlight.empty(); }
   /// Outlines `prop` (scene::Placement::prop) from the next frame on; 0 none
   void select(uint32_t prop);
   /// The view, the scene or what it draws changed: each pixel's prop is traced again before it is outlined

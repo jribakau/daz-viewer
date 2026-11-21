@@ -1,5 +1,6 @@
 #include "engine/io/gltf_import.hpp"
 
+#include "engine/core/cancel.hpp"
 #include "engine/core/mapped_file.hpp"
 #include "engine/core/parallel.hpp"
 #include "engine/io/image_decode.hpp"
@@ -377,13 +378,15 @@ public:
            const std::filesystem::path& folder,
            const FvExtras&              fv,
            Model&                       model,
-           std::vector<std::string>&    notes)
+           std::vector<std::string>&    notes,
+           std::stop_token              stop)
       : m_asset(asset)
       , m_buffers(buffers)
       , m_folder(folder)
       , m_fv(fv)
       , m_model(model)
-      , m_notes(notes) {}
+      , m_notes(notes)
+      , m_stop(std::move(stop)) {}
 
   std::string run() {
     for(size_t m = 0; m < m_asset.materials.size(); ++m) {
@@ -441,6 +444,7 @@ public:
     std::vector<std::string> errors(geometry + m_imageSources.size()), notes(errors.size());
     TangentWaits             waits = tangentWaits();
     core::parallelFor(errors.size(), core::backgroundThreads(), [&](size_t job) {
+      core::throwIfStopped(m_stop);
       errors[job] = job < m_vertexSets.size() ? readVertices(job, notes[job]) :
                     job < geometry            ? readPart(job - m_vertexSets.size()) :
                                                 readImage(job - geometry, notes[job]);
@@ -949,6 +953,7 @@ private:
   const FvExtras&                             m_fv;      // readFvExtras
   Model&                                      m_model;
   std::vector<std::string>&                   m_notes;
+  std::stop_token                             m_stop;  // run() stops where it next looks, throwing core::Cancelled
   std::vector<ImageSource>                    m_imageSources;  // one a model image
   std::map<std::pair<size_t, bool>, uint32_t> m_imageIndex;    // each asset image and use: its model image
   std::vector<std::optional<size_t>>          m_parents;       // each asset node's
@@ -963,7 +968,7 @@ private:
 
 }  // namespace
 
-ImportResult importGltf(const std::filesystem::path& path) {
+ImportResult importGltf(const std::filesystem::path& path, std::stop_token stop) {
   ImportResult result;
   const auto   fail = [&](std::string_view what) {
     result.model = {};
@@ -1005,7 +1010,7 @@ ImportResult importGltf(const std::filesystem::path& path) {
   result.model.name = path.filename().string();
   // what fastgltf leaves unread: Figure Viewer's own material extras and extensions, and lights' sizes
   const FvExtras fv = readFvExtras(gltfJson(file.bytes()));
-  Importer       importer(asset, buffers, folder, fv, result.model, result.notes);
+  Importer       importer(asset, buffers, folder, fv, result.model, result.notes, std::move(stop));
   if(std::string error = importer.run(); !error.empty())
     return fail(error);
   // lights alone light nothing the renderer draws (SceneBuilder builds a scene of triangles)

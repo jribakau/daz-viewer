@@ -1,5 +1,6 @@
 #include "engine/session/session.hpp"
 
+#include "engine/core/cancel.hpp"
 #include "engine/core/parallel.hpp"
 #include "engine/daz/figure.hpp"
 #include "engine/io/gltf_import.hpp"
@@ -14,6 +15,7 @@
 #include <format>
 #include <expected>
 #include <map>
+#include <new>
 
 namespace fv::session {
 
@@ -25,7 +27,18 @@ constexpr float kEmptyStageHalfWidth = 0.5f;
 // What a glTF opened on its own is to a scene file
 constexpr char kModelKind[] = "model";
 
+// A library path as a scene file has it (io::SceneProp::asset): UTF-8, its folders split by '/'
+std::string libraryPathOf(const std::filesystem::path& path) {
+  const std::u8string text = path.generic_u8string();
+  return std::string(text.begin(), text.end());
+}
+
 using Clock = std::chrono::steady_clock;
+
+// How many times an added DAZ asset's SubD geometry (a figure, most clothes) is subdivided: once, as
+// DAZ Studio draws a figure in its viewport; smooth at a whole figure's distance, with a quarter of the
+// triangles of twice. A scene file says its own (io::SceneFile::subdivision).
+constexpr int kAddedSubdivision = 1;
 
 scene::Bounds emptyStage() {
   scene::Bounds bounds;
@@ -154,16 +167,18 @@ void Session::open(const std::filesystem::path& path) {
 }
 
 void Session::openModel(const std::filesystem::path& path) {
+  leaveDocumentLoads();
   m_info.loadingName = path.filename().string();
   ++m_importsUnderWay;
   updateLoading();
-  m_loader.post([this, path] {
+  postLoad(path.filename().string(), [this, path](std::stop_token stop) {
     const auto       started  = Clock::now();
-    io::ImportResult imported = io::importGltf(path);
-    const double     importMs = msSince(started);
+    io::ImportResult imported = io::importGltf(path, stop);
+    core::throwIfStopped(stop);
+    const double importMs = msSince(started);
     if(!imported.ok()) {
       LOGW("Session: %s\n", imported.error.c_str());
-      m_toUi([this, error = std::move(imported.error)]() mutable {
+      toUiUnlessStopped(stop, [this, error = std::move(imported.error)]() mutable {
         --m_importsUnderWay;
         m_errors.push_back(std::move(error));  // the document, and the scene drawn, stay as they were
         updateLoading();
@@ -173,7 +188,7 @@ void Session::openModel(const std::filesystem::path& path) {
     for(const std::string& note : imported.notes)
       LOGW("Session: %s: %s\n", path.filename().string().c_str(), note.c_str());
     auto model = std::make_shared<const scene::Model>(std::move(imported.model));
-    m_toUi([this, path, model, importMs] {
+    toUiUnlessStopped(stop, [this, path, model, importMs] {
       --m_importsUnderWay;
       m_info.importMs = importMs;
       // the document's one prop, in place of what it held
@@ -181,6 +196,46 @@ void Session::openModel(const std::filesystem::path& path) {
       scene->props.push_back(
           {.id = m_nextPropId++, .kind = doc::Prop::Kind::Model, .kindName = kModelKind, .name = model->name, .source = path, .model = model});
       takeOpened(std::move(scene), {.opened = path});
+    });
+  });
+}
+
+void Session::leaveDocumentLoads() {
+  m_loads.request_stop();
+  m_loads = std::stop_source();
+}
+
+void Session::toUiUnlessStopped(std::stop_token stop, std::function<void()> then) {
+  m_toUi([this, stop = std::move(stop), then = std::move(then)] {
+    if(!stop.stop_requested()) {
+      then();
+      return;
+    }
+    --m_importsUnderWay;  // its document was left after it ended: what it made goes with it
+    updateLoading();
+  });
+}
+
+void Session::postLoad(std::string what, std::function<void(std::stop_token)> job) {
+  m_loader.post([this, what = std::move(what), job = std::move(job), stop = m_loads.get_token()] {
+    std::string failed;
+    try {
+      job(stop);
+      return;
+    } catch(const core::Cancelled&) {
+      LOGI("Session: %s: stopped\n", what.c_str());
+    } catch(const std::bad_alloc&) {
+      failed = std::format("{}: there isn't the memory to read it", what);
+    } catch(const std::exception& e) {
+      failed = std::format("{}: {}", what, e.what());
+    }
+    if(!failed.empty())
+      LOGW("Session: %s\n", failed.c_str());
+    m_toUi([this, failed = std::move(failed)]() mutable {
+      --m_importsUnderWay;
+      if(!failed.empty())
+        m_errors.push_back(std::move(failed));
+      updateLoading();
     });
   });
 }
@@ -331,7 +386,7 @@ void Session::readUnread() {
     m_reading.insert(prop.id);
     m_info.loadingName = prop.name;
     ++m_importsUnderWay;
-    m_loader.post([this, id = prop.id, unread = found->second, daz = m_daz] {
+    postLoad(prop.name, [this, id = prop.id, unread = found->second, daz = m_daz](std::stop_token stop) {
       const io::SceneProp& prop = unread->prop;
       Read                 read;
       if(prop.kind == io::SceneProp::Kind::Daz) {
@@ -340,19 +395,20 @@ void Session::readUnread() {
                                      unread->fileName, prop.name);
         else {
           std::expected<daz::LoadedAsset, std::string> loaded =
-              daz::loadAsset(*daz, requestOf(prop), {.subdivision = unread->subdivision});
+              daz::loadAsset(*daz, requestOf(prop), {.subdivision = unread->subdivision, .stop = stop});
           read = takeAsset(loaded, prop, unread->fileName);
         }
       } else if(prop.file.empty())
         read.problem = std::format("{}: its model {} isn't found", unread->fileName, prop.name);
-      else if(io::ImportResult imported = io::importGltf(prop.file); !imported.ok())
+      else if(io::ImportResult imported = io::importGltf(prop.file, stop); !imported.ok())
         read.problem = std::format("{}: {}", unread->fileName, imported.error);
       else {
         for(const std::string& note : imported.notes)
           LOGW("Session: %s: %s\n", prop.file.filename().string().c_str(), note.c_str());
         read.model = withEdits(std::make_shared<const scene::Model>(std::move(imported.model)), prop);
       }
-      m_toUi([this, id, read = std::move(read)]() mutable {
+      core::throwIfStopped(stop);
+      toUiUnlessStopped(stop, [this, id, read = std::move(read)]() mutable {
         --m_importsUnderWay;
         m_reading.erase(id);
         m_unread.erase(id);  // read, or not readable: either way not read again
@@ -408,14 +464,15 @@ void Session::documentChanged() {
 }
 
 void Session::openSceneFile(const std::filesystem::path& path) {
+  leaveDocumentLoads();
   m_info.loadingName = path.filename().string();
   ++m_importsUnderWay;
   updateLoading();
-  m_loader.post([this, path, daz = m_daz] {
+  postLoad(path.filename().string(), [this, path, daz = m_daz](std::stop_token stop) {
     io::SceneFile file = io::readSceneFile(path);
     if(!file.ok()) {
       LOGW("Session: %s\n", file.error.c_str());
-      m_toUi([this, error = std::move(file.error)]() mutable {
+      toUiUnlessStopped(stop, [this, error = std::move(file.error)]() mutable {
         --m_importsUnderWay;
         m_errors.push_back(std::move(error));
         updateLoading();
@@ -445,10 +502,11 @@ void Session::openSceneFile(const std::filesystem::path& path) {
     std::vector<io::ImportResult>                             importedFiles(files.size());
     core::parallelFor(assets.size() + files.size(), core::backgroundThreads(), [&](size_t k) {
       if(k < assets.size())
-        loadedAssets[k] = daz::loadAsset(*daz, requestOf(file.props[assets[k]]), {.subdivision = file.subdivision});
+        loadedAssets[k] = daz::loadAsset(*daz, requestOf(file.props[assets[k]]), {.subdivision = file.subdivision, .stop = stop});
       else
-        importedFiles[k - assets.size()] = io::importGltf(files[k - assets.size()]);
+        importedFiles[k - assets.size()] = io::importGltf(files[k - assets.size()], stop);
     });
+    core::throwIfStopped(stop);
 
     // every prop it lists, as it lists it: what it draws with it where it was read
     std::map<std::filesystem::path, std::shared_ptr<const scene::Model>> models;
@@ -504,8 +562,8 @@ void Session::openSceneFile(const std::filesystem::path& path) {
       }
     }
     const double importMs = msSince(started);
-    m_toUi([this, path, file = std::move(file), props = std::move(props), unread = std::move(unread),
-            problems = std::move(problems), importMs]() mutable {
+    toUiUnlessStopped(stop, [this, path, file = std::move(file), props = std::move(props), unread = std::move(unread),
+                             problems = std::move(problems), importMs]() mutable {
       --m_importsUnderWay;
       for(std::string& problem : problems) {
         LOGW("Session: %s\n", problem.c_str());
@@ -538,6 +596,57 @@ void Session::openSceneFile(const std::filesystem::path& path) {
       }
       m_info.importMs = importMs;
       takeOpened(std::move(scene), std::move(opened));
+    });
+  });
+}
+
+void Session::addDazAsset(const std::string& file, const std::string& kindName) {
+  // its file's name without the folders and the extension (UTF-8, as the path is)
+  const std::string_view base = std::string_view(file).substr(file.rfind('/') + 1);
+  const std::string      name(base.substr(0, base.rfind('.')));
+  if(!m_daz) {
+    m_errors.push_back(std::format("{}: there is no DAZ content library to read it from", name));
+    return;
+  }
+  m_info.loadingName = name;
+  ++m_importsUnderWay;
+  updateLoading();
+  // added to a scene, the view on it stays; to none, it is framed (two added at once to none, too)
+  const bool keepView = !m_doc.scene->props.empty();
+  postLoad(name, [this, file, kindName, name, keepView, daz = m_daz](std::stop_token stop) {
+    const auto started = Clock::now();
+    auto       loaded  = daz::loadAsset(*daz, {.asset = file}, {.subdivision = kAddedSubdivision, .stop = stop});
+    core::throwIfStopped(stop);
+    const auto importMs = msSince(started);
+    if(!loaded) {
+      LOGW("Session: %s\n", loaded.error().c_str());
+      toUiUnlessStopped(stop, [this, error = std::format("{}: {}", name, loaded.error())]() mutable {
+        --m_importsUnderWay;
+        m_errors.push_back(std::move(error));  // the scene stays as it was
+        updateLoading();
+      });
+      return;
+    }
+    for(const std::string& note : loaded->notes)
+      LOGW("Session: %s: %s\n", name.c_str(), note.c_str());
+    auto model = std::make_shared<const scene::Model>(std::move(loaded->model));
+    toUiUnlessStopped(stop, [this, file, kindName, name, model, pose = std::move(loaded->pose), importMs, keepView]() mutable {
+      --m_importsUnderWay;
+      m_info.importMs = importMs;
+      // added to a scene, the view stays; to none, it is framed once drawn
+      if(!keepView && m_doc.scene->props.empty())
+        m_frameOnDraw = true;
+      // a new version, an undo step: what was there, shared, and the asset after it, saved by its
+      // library path as a scene file's DAZ prop is
+      auto scene = std::make_shared<doc::Scene>(*m_doc.scene);
+      scene->props.push_back({.id       = m_nextPropId++,
+                              .kind     = doc::Prop::Kind::Daz,
+                              .kindName = kindName,
+                              .name     = name,
+                              .source   = std::filesystem::path(std::u8string(file.begin(), file.end())),
+                              .model    = std::move(model),
+                              .pose     = std::move(pose)});
+      edit(std::move(scene), std::format("Add {}", name));
     });
   });
 }
@@ -605,7 +714,8 @@ std::string Session::save(const std::filesystem::path& path) {
                           .name      = prop.name,
                           .visible   = prop.shown,
                           .transform = prop.placement,
-                          .file      = prop.source});
+                          .file      = prop.kind == doc::Prop::Kind::Daz ? std::filesystem::path() : prop.source,
+                          .asset     = prop.kind == doc::Prop::Kind::Daz ? libraryPathOf(prop.source) : std::string()});
   }
 
   std::expected<std::shared_ptr<const io::SceneJson>, std::string> written = io::writeSceneFile(path, save);

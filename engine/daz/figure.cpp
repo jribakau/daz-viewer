@@ -1,5 +1,6 @@
 #include "engine/daz/figure.hpp"
 
+#include "engine/core/cancel.hpp"
 #include "engine/core/mapped_file.hpp"
 #include "engine/core/parallel.hpp"
 #include "engine/daz/dhdm.hpp"
@@ -449,7 +450,10 @@ public:
   /// their scenes' nodes are defined in, their geometries and the UV sets their materials name, rather
   /// than one by one as their nodes are placed (a set's 29 geometry files are 146 MB of JSON)
   void readAhead(std::span<const std::string> dufs) {
-    core::parallelFor(dufs.size(), core::backgroundThreads(), [&](size_t i) { (void)m_store.file(dufs[i]); });
+    core::parallelFor(dufs.size(), core::backgroundThreads(), [&](size_t i) {
+      core::throwIfStopped(m_options.stop);
+      (void)m_store.file(dufs[i]);
+    });
     std::vector<std::string> files;
     for(const std::string& file : dufs) {
       const auto duf   = m_store.file(file);
@@ -473,7 +477,10 @@ public:
         for(const Element material : materials)
           add(textOf(material, "uv_set"));
     }
-    core::parallelFor(files.size(), core::backgroundThreads(), [&](size_t i) { (void)m_store.file(files[i]); });
+    core::parallelFor(files.size(), core::backgroundThreads(), [&](size_t i) {
+      core::throwIfStopped(m_options.stop);
+      (void)m_store.file(files[i]);
+    });
   }
 
   /// The .duf at `file`, the next item: each of its nodes' geometries, with the materials its scene
@@ -776,6 +783,7 @@ public:
   void subdivideAll() {
     std::vector<Subdivided> made(m_subdividing.size());
     core::parallelFor(m_subdividing.size(), core::backgroundThreads(), [&](size_t i) {
+      core::throwIfStopped(m_options.stop);
       const Subdividing& s = m_subdividing[i];
       made[i] = subdivide(s.mesh, s.uvs ? &*s.uvs : nullptr, s.partOf.size(), m_options.subdivision, s.sharpCorners);
     });
@@ -1125,7 +1133,11 @@ public:
     std::ranges::stable_sort(order, std::greater<>(), [&](size_t i) { return work[i]; });
     core::parallelFor(
         order.size(), core::backgroundThreads(),
-        [&](size_t i) { images[order[i]].image = decode(images[order[i]].key); }, core::Urgency::Late);
+        [&](size_t i) {
+          core::throwIfStopped(m_options.stop);
+          images[order[i]].image = decode(images[order[i]].key);
+        },
+        core::Urgency::Late);
     return images;
   }
 
@@ -1682,8 +1694,9 @@ public:
 }  // namespace
 
 std::expected<LoadedAsset, std::string> loadAsset(AssetStore& store, const AssetRequest& request, const LoadOptions& options) {
-  const std::string& asset = request.asset;
-  Builder            builder(store, options);
+  const AssetStore::InUse inUse(store);  // the files it reads shared with loads beside it, then let go
+  const std::string&      asset = request.asset;
+  Builder                 builder(store, options);
   // each step's time, ended as the next begins
   auto       stepped = std::chrono::steady_clock::now();
   const auto step    = [&](double LoadedAsset::Steps::* into) {
@@ -1735,25 +1748,35 @@ std::expected<LoadedAsset, std::string> loadAsset(AssetStore& store, const Asset
   for(const std::string& preset : request.presets)
     builder.addPreset(preset, 0);
   step(&LoadedAsset::Steps::read);
+  core::throwIfStopped(options.stop);
 
   // its materials, and the images they read decoded beside the rest, which reads none of them
   builder.lowerSurfaces();
-  // the thread its decoding starts from works at the import's priority, so its images always move on
+  // the thread its decoding starts from works at the import's priority, so its images always move on;
+  // what it throws (a stop) is thrown here once it is joined
   std::vector<Builder::DecodedImage> images;
   double                             decodedIn   = 0.0;
   const auto                         decodedFrom = std::chrono::steady_clock::now();
+  std::exception_ptr                 decodeError;
   std::jthread                       decoding([&] {
     core::lowerThisThreadsPriority();
-    images    = builder.decodeImages();
+    try {
+      images = builder.decodeImages();
+    } catch(...) {
+      decodeError = std::current_exception();
+    }
     decodedIn = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - decodedFrom).count();
   });
   builder.subdivideAll();
   builder.makeRibbons();
   step(&LoadedAsset::Steps::drawn);
+  core::throwIfStopped(options.stop);
   builder.shapeAndPose(request);
   builder.spreadFluxes();
   step(&LoadedAsset::Steps::shaped);
   decoding.join();
+  if(decodeError)
+    std::rethrow_exception(decodeError);
   step(&LoadedAsset::Steps::waited);
   builder.takeImages(std::move(images));
   builder.out.steps.images = decodedIn;

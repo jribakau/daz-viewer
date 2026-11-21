@@ -93,6 +93,13 @@ public:
   void setSettings(const RenderSettings& settings);
   /// The samples of each pixel's light so far
   uint32_t samples() const { return m_samples; }
+  /// Whether another frame would draw the picture as the last one did: the still has every sample it
+  /// takes and its last denoise, nothing settles or hands off, the view stands, and nothing waits on a
+  /// frame (a pick, a scene or image to free); a picture held (dropScene) is, as nothing traces it.
+  /// Until something changes it (a setter), the viewport needn't draw.
+  bool settled() const;
+  /// The viewport stopped drawing a settled picture: the gap until the next frame isn't the display's
+  void idled() { m_lastFrameBegan = {}; }
   /// The samples the still stops at
   uint32_t maxSamples() const { return m_settings.stillSamples; }
   /// How long the GPU took over a sample of the path tracer's last frame read back (its last DLSS

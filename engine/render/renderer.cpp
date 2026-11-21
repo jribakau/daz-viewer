@@ -284,7 +284,8 @@ void Renderer::dropScene(uint64_t lastFrame, bool holdPicture) {
   if(m_scene)
     m_retired.push_back({.held = std::move(m_scene), .lastFrame = lastFrame});
   m_scene.reset();
-  m_holding = holdPicture;
+  m_holding    = holdPicture;
+  m_settleDone = true;  // nothing settles without a scene: the next scene's starts anew
   if(!holdPicture)
     lightChanged(true);  // the empty stage, traced anew
 }
@@ -384,6 +385,18 @@ void Renderer::recordSelection(VkCommandBuffer cmd) {
                            .extent      = m_imageExtent,
                            .picture     = m_output.image,
                            .pictureView = m_output.descriptor.imageView});
+}
+
+bool Renderer::settled() const {
+  if(m_settings.keepDrawing || !m_ready || !m_retired.empty() || !m_selection.idle())
+    return false;
+  if(m_holding)
+    return true;  // the picture held is traced no further: only a setter (its look) changes it
+  if(m_samples < m_settings.stillSamples || m_handoff || !m_settleDone)
+    return false;
+  if(m_stillGuided && m_still.denoisedSamples() < m_samples)
+    return false;  // its last denoise is still to come
+  return std::chrono::steady_clock::now() - m_lastChange >= kDlssHold;
 }
 
 VkImage Renderer::record(VkCommandBuffer cmd, VkExtent2D extent) {
