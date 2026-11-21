@@ -1,11 +1,19 @@
 #include "engine/render/develop_pass.hpp"
 
+#include "engine/render/device.hpp"
+#include "engine/render/images.hpp"
+#include "engine/render/shaders/bloom.h"
 #include "engine/render/shaders/shader_io.h"
 
 #include "develop.slang.h"  // the pass's SPIR-V, compiled from Slang at build time
 
+#include <nvvk/barriers.hpp>
+#include <volk.h>
+#include <vulkan/vk_enum_string_helper.h>
+
 #include <algorithm>
 #include <cmath>
+#include <format>
 #include <iterator>
 
 namespace fv::render {
@@ -16,8 +24,15 @@ constexpr uint32_t kGroupSize = 16;  // develop.slang's numthreads, in x and y
 constexpr uint32_t kLightBinding    = 0;
 constexpr uint32_t kPictureBinding  = 1;
 constexpr uint32_t kDenoisedBinding = 2;
+constexpr uint32_t kGlowBinding     = 3;
+constexpr uint32_t kStarBinding     = 4;
 
-static_assert(sizeof(shaderio::DevelopPush) == 96);
+static_assert(sizeof(shaderio::DevelopPush) == 128);
+
+// `value` held within 0 and `most`; 0 for what isn't a number
+float within(float value, float most) {
+  return value > 0.0f ? std::min(value, most) : 0.0f;  // NaN too
+}
 
 // The white balance, nvpro_core2's getColorCorrectionMatrix (tonemap_functions.h.slang) in plain glm:
 // a light is taken into CMCCAT2000 (Süsstrunk, Holm and Finlayson 2001: the best of the sensors they
@@ -74,13 +89,66 @@ uint32_t toneMapOf(scene::Look::ToneMap toneMap) {
 }
 }  // namespace
 
-std::string DevelopPass::init(VkDevice device) {
+std::string DevelopPass::init(Device& device) {
+  m_device           = &device;
+  const VkDevice dev = device.context().getDevice();
+  // clamped to the edge: a tap past it would bring in light from the frame's far side
+  const VkSamplerCreateInfo samplerInfo{.sType        = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
+                                        .magFilter    = VK_FILTER_LINEAR,
+                                        .minFilter    = VK_FILTER_LINEAR,
+                                        .mipmapMode   = VK_SAMPLER_MIPMAP_MODE_NEAREST,
+                                        .addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+                                        .addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+                                        .addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE};
+  if(const VkResult r = vkCreateSampler(dev, &samplerInfo, nullptr, &m_sampler); r != VK_SUCCESS)
+    return std::format("The develop pass's sampler could not be made ({}).", string_VkResult(r));
+
   const VkDescriptorSetLayoutBinding bindings[] = {
       {.binding = kLightBinding, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, .descriptorCount = 1},
       {.binding = kPictureBinding, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, .descriptorCount = 1},
       {.binding = kDenoisedBinding, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, .descriptorCount = 1},
+      {.binding = kGlowBinding, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .descriptorCount = 1},
+      {.binding = kStarBinding, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .descriptorCount = 1},
   };
-  return m_pipeline.init(device, "develop pass", bindings, sizeof(shaderio::DevelopPush), develop_slang);
+  if(std::string error = m_pipeline.init(dev, "develop pass", bindings, sizeof(shaderio::DevelopPush), develop_slang);
+     !error.empty())
+    return error;
+  if(std::string error = m_bloom.init(device, m_sampler); !error.empty())
+    return error;
+  if(std::string error = m_localExposure.init(device); !error.empty())
+    return error;
+  for(GpuTimer* timer : {&m_timer, &m_bloomTimer, &m_localExposureTimer})
+    if(std::string error = timer->init(device); !error.empty())
+      return error;
+  return {};
+}
+
+void DevelopPass::deinit() {
+  if(!m_device)
+    return;
+  m_pipeline.deinit();
+  m_bloom.deinit();
+  m_localExposure.deinit();
+  for(GpuTimer* timer : {&m_timer, &m_bloomTimer, &m_localExposureTimer})
+    timer->deinit();
+  vkDestroySampler(m_device->context().getDevice(), m_sampler, nullptr);
+  m_sampler = VK_NULL_HANDLE;
+  m_device  = nullptr;
+}
+
+void DevelopPass::resetTimes() {
+  for(GpuTimer* timer : {&m_timer, &m_bloomTimer, &m_localExposureTimer})
+    timer->resetTotal();
+}
+
+std::string DevelopPass::times() const {
+  const auto  mean = [](const GpuTimer& t) { return t.count() > 0 ? t.totalMs() / t.count() : 0.0; };
+  std::string out  = std::format("{:.2f} ms a frame", mean(m_timer));
+  if(m_bloomTimer.count() > 0)
+    out += std::format(", bloom {:.2f} ms", mean(m_bloomTimer));
+  if(m_localExposureTimer.count() > 0)
+    out += std::format(", local exposure {:.2f} ms", mean(m_localExposureTimer));
+  return out;
 }
 
 std::array<glm::vec3, 3> developInputRows(const scene::Look& look) {
@@ -96,40 +164,90 @@ std::array<glm::vec3, 3> developInputRows(const scene::Look& look) {
   return {matrix[0], matrix[1], matrix[2]};  // the transpose's columns: the matrix's rows
 }
 
-void DevelopPass::record(VkCommandBuffer cmd, const Inputs& in) const {
+void DevelopPass::record(VkCommandBuffer cmd, const Inputs& in) {
+  for(GpuTimer* timer : {&m_timer, &m_bloomTimer, &m_localExposureTimer})
+    timer->poll();
+  using scene::Look;
+  const Look& look     = in.look;
+  const float exposure = look.toneMapExposure() > 0.0f ? look.toneMapExposure() : 1.0f;
+  // the look's bloom and local exposure where it has them, and they can be drawn at this size
+  float       bloom = within(look.bloom, Look::kMostBloom);
+  const float star  = shaderio::bloomStarLines(in.blades) > 0 ? within(look.bloomStar, 1.0f) : 0.0f;
+  float       lift  = within(look.liftShadows, 1.0f);
+  float       hold  = within(look.holdHighlights, 1.0f);
+  if(bloom > 0.0f && !m_bloom.ensure(cmd, in.extent))
+    bloom = 0.0f;
+  if((lift > 0.0f || hold > 0.0f) && !m_localExposure.ensure(in.extent))
+    lift = hold = 0.0f;
+  const bool locally = lift > 0.0f || hold > 0.0f;
+
+  // the light as the stages before the picture sample it, and what they leave for it; any image they
+  // don't draw stands in for theirs, unread
+  const VkDescriptorImageInfo still{.sampler = m_sampler, .imageView = in.light, .imageLayout = VK_IMAGE_LAYOUT_GENERAL};
+  const VkDescriptorImageInfo denoised{.sampler = m_sampler, .imageView = in.denoised, .imageLayout = VK_IMAGE_LAYOUT_GENERAL};
+  VkDescriptorImageInfo glow = still, starImage = still;
+  if(bloom > 0.0f || locally)
+    // the light's writes, the path tracer's or the network's, seen by them; and the last frame's reads
+    // of what they write done
+    nvvk::cmdMemoryBarrier(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                           VK_ACCESS_2_SHADER_WRITE_BIT, VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
+  if(bloom > 0.0f) {
+    m_bloomTimer.begin(cmd);
+    m_bloom.record(cmd, {.still         = still,
+                         .denoised      = denoised,
+                         .lightShare    = in.lightShare,
+                         .extent        = in.extent,
+                         .exposure      = exposure,
+                         .star          = star > 0.0f,
+                         .blades        = in.blades,
+                         .bladeRotation = in.bladeRotation});
+    m_bloomTimer.end(cmd);
+    glow      = m_bloom.glow();
+    starImage = star > 0.0f ? m_bloom.star() : glow;
+  }
+  if(locally) {
+    m_localExposureTimer.begin(cmd);
+    m_localExposure.record(cmd, {.still      = still,
+                                 .denoised   = denoised,
+                                 .glow       = glow,
+                                 .star       = starImage,
+                                 .lightShare = in.lightShare,
+                                 .extent     = in.extent,
+                                 .exposure   = exposure,
+                                 .bloom      = bloom,
+                                 .bloomStar  = star});
+    m_localExposureTimer.end(cmd);
+  }
+
   const VkDescriptorImageInfo lightInfo{.imageView = in.light, .imageLayout = VK_IMAGE_LAYOUT_GENERAL};
   const VkDescriptorImageInfo pictureInfo{.imageView = in.picture, .imageLayout = VK_IMAGE_LAYOUT_GENERAL};
   const VkDescriptorImageInfo denoisedInfo{.imageView = in.denoised, .imageLayout = VK_IMAGE_LAYOUT_GENERAL};
   const VkWriteDescriptorSet  writes[] = {
-      {.sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-       .dstBinding      = kLightBinding,
-       .descriptorCount = 1,
-       .descriptorType  = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
-       .pImageInfo      = &lightInfo},
-      {.sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-       .dstBinding      = kPictureBinding,
-       .descriptorCount = 1,
-       .descriptorType  = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
-       .pImageInfo      = &pictureInfo},
-      {.sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-       .dstBinding      = kDenoisedBinding,
-       .descriptorCount = 1,
-       .descriptorType  = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
-       .pImageInfo      = &denoisedInfo},
+      storageImage(kLightBinding, &lightInfo),       storageImage(kPictureBinding, &pictureInfo),
+      storageImage(kDenoisedBinding, &denoisedInfo), sampledImage(kGlowBinding, &glow),
+      sampledImage(kStarBinding, &starImage),
   };
-  const std::array<glm::vec3, 3> rows = developInputRows(in.look);
+  const std::array<glm::vec3, 3> rows = developInputRows(look);
   const shaderio::DevelopPush    push{
-      .frameRect  = in.frameRect,
-      .inputRows  = {glm::vec4(rows[0], 0.0f), glm::vec4(rows[1], 0.0f), glm::vec4(rows[2], 0.0f)},
-      .size       = glm::uvec2(in.extent.width, in.extent.height),
-      .toneMap    = toneMapOf(in.look.toneMap),
-      .lightShare = in.lightShare,
-      .contrast   = in.look.contrast,
-      .saturation = in.look.saturation,
-      .vibrance   = in.look.vibrance,
-      .vignette   = in.look.vignette,
+      .frameRect      = in.frameRect,
+      .inputRows      = {glm::vec4(rows[0], 0.0f), glm::vec4(rows[1], 0.0f), glm::vec4(rows[2], 0.0f)},
+      .size           = glm::uvec2(in.extent.width, in.extent.height),
+      .toneMap        = toneMapOf(look.toneMap),
+      .lightShare     = in.lightShare,
+      .contrast       = look.contrast,
+      .saturation     = look.saturation,
+      .vibrance       = look.vibrance,
+      .vignette       = look.vignette,
+      .exposure       = exposure,
+      .bloom          = bloom,
+      .bloomStar      = star,
+      .liftShadows    = lift,
+      .holdHighlights = hold,
+      .regions        = locally ? m_localExposure.regions() : uint64_t(0),
   };
+  m_timer.begin(cmd);
   m_pipeline.dispatch(cmd, writes, &push, in.extent, kGroupSize);
+  m_timer.end(cmd);
 }
 
 }  // namespace fv::render

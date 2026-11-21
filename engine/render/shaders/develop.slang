@@ -1,16 +1,22 @@
-// Develops the frame's light into its picture, as the old renderer's output pass does for the tone
-// maps drawn so far: the exposure and white balance (a matrix, develop_pass.cpp's developInputRows),
-// the look's tone map (display.h.slang), sRGB's encoding, the grade after it and a vignette, and the
-// frame guide over it. The light is the accumulation's, Ray Reconstruction's, or a blend of the two
-// while the one hands over to the other. The picture holds the encoded colour, dithered across the
-// 8 bits it is shown in, which the blit copies to the (UNORM) swapchain.
+// Develops the frame's light into its picture, in the old renderer's order: bloom's glow and star
+// moved into it (develop_light.h.slang; the pyramid bloom.slang's), each region's level evened by
+// local exposure (local_exposure.h; the grid local_exposure.slang's), then the exposure and white
+// balance (a matrix, develop_pass.cpp's developInputRows), the look's tone map (display.h.slang),
+// sRGB's encoding, the grade after it and a vignette, and the frame guide over it. The light is the
+// accumulation's, Ray Reconstruction's, or a blend of the two while the one hands over to the other.
+// The picture holds the encoded colour, dithered across the 8 bits it is shown in, which the blit
+// copies to the (UNORM) swapchain.
 
+#include "develop_light.h.slang"
 #include "display.h.slang"
+#include "local_exposure.h"
 #include "shader_io.h"
 
 [[vk::binding(0, 0)]] [format("rgba32f")] RWTexture2D<float4> g_light;  // scene light, linear
 [[vk::binding(1, 0)]] RWTexture2D<float4>                     g_picture;
 [[vk::binding(2, 0)]] RWTexture2D<float4>                     g_denoised;  // Ray Reconstruction's light
+[[vk::binding(3, 0)]] Sampler2D<float4>                       g_glow;      // bloom's, linear, clamped to the edge
+[[vk::binding(4, 0)]] Sampler2D<float4>                       g_star;
 [[vk::push_constant]] ConstantBuffer<DevelopPush>             g_push;
 
 // The frame guide, as the app draws it over the view (Viewport.svelte's .gate): the view outside the
@@ -51,6 +57,20 @@ float vignetteAt(DevelopPush develop, uint2 pixel)
   return max(1.0 - dot(off, off) * develop.vignette, 0.0);
 }
 
+// What local exposure multiplies a pixel's `light` by: its region's gain (localExposureGain), the
+// region's level read from the grid at the pixel's place and its own stops
+float localExposureAt(DevelopPush develop, float3 light, uint2 pixel)
+{
+  const float l = dot(light, kLuminance);
+  if(!isfinite(l))
+    return 1.0;  // a sun's disk: as it is
+  const float stops = localExposureStops(l, develop.exposure);
+  const int   cell  = localExposureCellSize(int(develop.size.y));
+  const float level = localExposureLevel(develop.regions, localExposureCells(int(develop.size.x), cell),
+                                         localExposureCells(int(develop.size.y), cell), cell, int(pixel.x), int(pixel.y), stops);
+  return exp2(localExposureGain(level, develop.liftShadows, develop.holdHighlights));
+}
+
 // The frame guide over a pixel's encoded colour
 float3 frameGuide(DevelopPush develop, float3 color, uint2 pixel)
 {
@@ -77,6 +97,13 @@ void main(uint3 id: SV_DispatchThreadID)
   float3 light = develop.lightShare >= 1.0 ? g_light[id.xy].rgb :
                  develop.lightShare <= 0.0 ? g_denoised[id.xy].rgb :
                                              lerp(g_denoised[id.xy].rgb, g_light[id.xy].rgb, develop.lightShare);
+  if(develop.bloom > 0.0)
+  {
+    const float2 uv = (float2(id.xy) + 0.5) / float2(develop.size);
+    light = withGlow(light, glowAt(g_glow, g_star, uv, develop.size, develop.bloomStar), develop.bloom, develop.exposure);
+  }
+  if(develop.liftShadows > 0.0 || develop.holdHighlights > 0.0)
+    light *= localExposureAt(develop, light, id.xy);
   const float3 seen  = float3(dot(develop.inputRows[0].xyz, light), dot(develop.inputRows[1].xyz, light),
                              dot(develop.inputRows[2].xyz, light));
   float3       color = develop.toneMap == kToneMapAces ? tonemapAces(seen) : tonemapNeutral(seen);

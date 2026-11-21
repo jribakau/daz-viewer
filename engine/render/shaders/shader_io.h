@@ -180,7 +180,8 @@ struct PathTracePush {
 static const uint32_t kToneMapNeutral = 0;
 static const uint32_t kToneMapAces    = 1;
 
-/// The develop pass's push constants (develop.slang): how the light becomes the picture
+/// The develop pass's push constants (develop.slang): how the light becomes the picture. 128 bytes, the
+/// least any GPU takes.
 struct DevelopPush {
   float4   frameRect;     ///< the frame guide's x, y, width, height as fractions of the image; (0, 0, 1, 1) for none
   float4   inputRows[3];  ///< the light's matrix before the tone map, a row each (xyz): its exposure and white balance
@@ -191,6 +192,44 @@ struct DevelopPush {
   float    saturation;    ///< 1 as it is
   float    vibrance;      ///< 0 as it is
   float    vignette;      ///< 0 none
+  float    exposure;      ///< the tone map's: the units of bloom's glow and local exposure's stops
+  float    bloom;         ///< of each pixel's light, the share bloom's glow takes: 0 none
+  float    bloomStar;     ///< of the glow, the star's share: 0 none
+  float    liftShadows;   ///< local exposure's: 0 none
+  float    holdHighlights;  ///< 0 none
+  float    pad;
+  /// Local exposure's regions (its grid blurred, local_exposure.h), read where liftShadows or
+  /// holdHighlights isn't 0
+  FV_ADDRESS(float2) regions;
+};
+
+/// Bloom's push constants (bloom.slang): a level of its pyramid from the one before (bloomDown), its
+/// glow from the coarser level's (bloomUp), or the star (bloomStar). `a` and `b` are its sources.
+struct BloomPush {
+  uint2  size;    ///< the image written
+  float2 aTexel;  ///< a texel of `a`, in its uv
+  float2 bTexel;  ///< a texel of `b`, in its uv
+  /// bloomDown from the light: the tone map's exposure, which the pyramid is taken in; 1 otherwise
+  float   scale;
+  float   limit;       ///< bloomDown from the light: a tap's brightest channel at most this (kBloomLimit); 0 none
+  float   lightShare;  ///< bloomDown from the light: how much of it is `a`'s (the accumulation's), the rest `b`'s
+  float   tail;        ///< bloomUp: the coarser glow's share (kBloomTail)
+  int32_t blades;      ///< bloomStar: the aperture's
+  float   rotation;    ///< bloomStar: its first corner, radians from the picture's right toward its top
+  float   starStep;    ///< bloomStar: a tap's spacing, in `a`'s texels
+  float   pad;
+};
+
+/// Local exposure's push constants (local_exposure.slang): its grid of the light (localExposureSplat),
+/// and the grid blurred into its regions (localExposureBlur)
+struct LocalExposurePush {
+  FV_ADDRESS(float2) grid;     ///< the splat's: (stops summed, 2x2 blocks) each cell's bins, a cell's in a row
+  FV_ADDRESS(float2) regions;  ///< the grid blurred, as the develop pass reads it
+  uint2 size;                  ///< the light's
+  float exposure;              ///< the tone map's: the stops are counted from mid grey after it
+  float lightShare;            ///< how much of the light is the accumulation's, the rest Ray Reconstruction's
+  float bloom;                 ///< bloom's glow's share of the light, which the regions are of too: 0 none
+  float bloomStar;             ///< and the star's of the glow
 };
 
 /// The still's Keep detail pass's push constants (still_keep.slang)

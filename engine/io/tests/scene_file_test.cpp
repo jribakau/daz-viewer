@@ -300,6 +300,29 @@ TEST(SceneFile, ReadsTheImagesGradeWithTheWarmthInTheWhiteBalance) {
   EXPECT_EQ(kept, Look{});
 }
 
+TEST(SceneFile, ReadsBloomAndLocalExposure) {
+  const auto file = readSceneFile(writeFile("bloom.fvscene", R"({"version": 3, "raster": {
+    "bloom": 0.105, "star": 0.4, "localShadows": 0.5, "localHighlights": 0.25}})"));
+  ASSERT_TRUE(file.ok()) << file.error;
+  const Look look = applied(file.look);
+  EXPECT_FLOAT_EQ(look.bloom, 0.105f);
+  EXPECT_FLOAT_EQ(look.bloomStar, 0.4f);
+  EXPECT_FLOAT_EQ(look.liftShadows, 0.5f);
+  EXPECT_FLOAT_EQ(look.holdHighlights, 0.25f);
+  EXPECT_TRUE(file.notes.empty()) << notesOf(file);  // drawn as asked
+
+  // out of range, or not a number: left as it was; and a file without them leaves them too
+  const Look was{.bloom = 0.1f, .bloomStar = 0.5f, .liftShadows = 0.3f, .holdHighlights = 0.2f};
+  const Look kept = applied(readSceneFile(writeFile("wild_bloom.fvscene", R"({"version": 3, "raster": {
+    "bloom": 0.5, "star": -1, "localShadows": 2, "localHighlights": "most"}})"))
+                                .look,
+                            was);
+  EXPECT_EQ(kept, was);
+  EXPECT_EQ(
+      applied(readSceneFile(writeFile("no_bloom.fvscene", R"({"version": 3, "raster": {"exposure": 2}})")).look, was).bloom,
+      was.bloom);
+}
+
 TEST(SceneFile, ReadsTheLenssDepthOfField) {
   const auto file = readSceneFile(writeFile("dof.fvscene", R"({"version": 3, "view": {"free": {"position": [0, 1, 4], "target": [0, 1, 0],
     "lens": {"focalLength": 85, "dof": true, "fStop": 1.4, "focusMode": "manual", "focusDistance": 2.5, "blades": 7, "bladeRotation": 12}}}})"));

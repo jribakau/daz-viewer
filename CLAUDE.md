@@ -23,7 +23,10 @@ a DAZ set's; one picked a bounce by what it could give there) and its emitting t
 a table drawn by power, weighed against the rays that meet them); while the view
 changes, DLSS Ray Reconstruction draws it instead (`render/ray_reconstruction.*`, the shader's
 `path_trace_dlss.slang` variant), and a second network of it denoises the still as it refines
-(`render/still_denoiser.*`, `path_trace_still.slang`). How it draws is the user's `render::RenderSettings`,
+(`render/still_denoiser.*`, `path_trace_still.slang`). Either light becomes the picture in the develop pass
+(`render/develop_pass.*`), in the old renderer's order: bloom's glow and star (`render/bloom_pass.*`), local
+exposure's regions (`render/local_exposure_pass.*`), then the exposure and white balance, the tone map, the grade and
+the frame guide (`shaders/develop.slang`); the document's `scene::Look` acts there only, so it never traces the still again. How it draws is the user's `render::RenderSettings`,
 which the sidebar's Render tab (`app/sidebar.*`, `app/render_panel.*`) keeps between runs; its Light and Camera tabs (`app/stage_panels.*`) edit the document's stage through the session; an HDR environment (`Environment::Source::Image`) is read on the session's loader, its sampling made on the viewport's build thread and its upload on the render thread, and the document takes it once it is drawn; a `--smoke` run draws with the defaults. Materials' images are decoded at import
 (`io/image_decode.*`: KTX2 through nvimageformats, PNG and JPEG through stb_image, TIFF through `io/tiff.*`) and read by the
 path tracer from a bindless set (`render/scene_textures.*`), their level of detail by ray cones. Its SDK is the old renderer's build's copy

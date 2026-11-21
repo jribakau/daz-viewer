@@ -19,17 +19,19 @@ public:
   ComputePipeline& operator=(const ComputePipeline&) = delete;
   ~ComputePipeline() { deinit(); }
 
-  /// Makes the pipeline from `spirv`'s "main", every binding seen by the compute stage.
+  /// Makes the pipeline from `spirv`'s `entry`, every binding seen by the compute stage.
   /// @param name the pass's, for what went wrong ("the path tracer")
   /// @param pushSize the push constants' size in bytes; 0 for none
   /// @return what went wrong, for the user; empty on success
   /// @param moreSets the layouts of sets 1 on, which dispatch() binds
+  /// @param entry the entry point's name, of a shader that has several
   [[nodiscard]] std::string init(VkDevice                                      device,
                                  std::string_view                              name,
                                  std::span<const VkDescriptorSetLayoutBinding> bindings,
                                  uint32_t                                      pushSize,
                                  std::span<const uint32_t>                     spirv,
-                                 std::span<const VkDescriptorSetLayout>        moreSets = {});
+                                 std::span<const VkDescriptorSetLayout>        moreSets = {},
+                                 const char*                                   entry    = "main");
   void                      deinit();
 
   /// Binds the pipeline, pushes `writes` as its set and `push` as its constants, and dispatches enough

@@ -196,7 +196,7 @@ std::string Renderer::init(Device& device) {
     return error;
   LOGI("Renderer: the path tracer's pipeline made in %.0f ms\n",
        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - pipelineStarted).count());
-  if(std::string error = m_develop.init(dev); !error.empty())
+  if(std::string error = m_develop.init(device); !error.empty())
     return error;
   if(std::string error = m_strandSettle.init(device); !error.empty())
     return error;
@@ -424,13 +424,15 @@ VkImage Renderer::record(VkCommandBuffer cmd, VkExtent2D extent) {
   }
   const VkImageView denoised = m_rrImages.output.image ? m_rrImages.output.descriptor.imageView : m_light.descriptor.imageView;
   const VkImageView still = m_stillGuided && m_still.denoisedSamples() > 0 ? m_still.output() : m_light.descriptor.imageView;
-  m_develop.record(cmd, {.light      = still,
-                         .picture    = m_output.descriptor.imageView,
-                         .denoised   = denoised,
-                         .lightShare = lightShare,
-                         .extent     = extent,
-                         .look       = m_stage.look,
-                         .frameRect  = m_framing.rect(m_viewAspect)});
+  m_develop.record(cmd, {.light         = still,
+                         .picture       = m_output.descriptor.imageView,
+                         .denoised      = denoised,
+                         .lightShare    = lightShare,
+                         .extent        = extent,
+                         .look          = m_stage.look,
+                         .frameRect     = m_framing.rect(m_viewAspect),
+                         .blades        = m_stage.view.lens.blades,
+                         .bladeRotation = m_stage.view.lens.bladeRotationDeg * scene::kDegree});
   nvvk::cmdImageMemoryBarrier(cmd, {.image         = m_output.image,
                                     .oldLayout     = VK_IMAGE_LAYOUT_GENERAL,
                                     .newLayout     = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
@@ -496,6 +498,7 @@ void Renderer::recordSample(VkCommandBuffer cmd, VkExtent2D extent) {
   if(m_samples == 0) {
     m_lightStarted = std::chrono::steady_clock::now();
     m_timer.resetTotal();
+    m_develop.resetTimes();
     m_mostFrameSamples = 0;
   }
   // as many as fit the display's frame, at this still's cost a sample once the GPU has timed one
@@ -536,14 +539,15 @@ void Renderer::recordSample(VkCommandBuffer cmd, VkExtent2D extent) {
   if(m_samples == cap)
     LOGI(
         "Renderer: %u samples of each of %u x %u pixels in %.2f s, up to %u a frame; the GPU's path tracer %.2f ms a "
-        "sample%s\n",
+        "sample%s; its develop %s\n",
         cap, extent.width, extent.height,
         std::chrono::duration<double>(std::chrono::steady_clock::now() - m_lightStarted).count(), m_mostFrameSamples,
         m_timer.count() > 0 ? m_timer.totalMs() / m_timer.count() : 0.0,
         m_stillGuided ? std::format(", {} of them with its guides; denoised {} times, {:.2f} ms each", m_guideSamples,
                                     m_still.count(), m_still.meanMs())
                             .c_str() :
-                        "");
+                        "",
+        m_develop.times().c_str());
 }
 
 void Renderer::prepareStill(VkCommandBuffer cmd, VkExtent2D extent, bool ready, bool moving) {
