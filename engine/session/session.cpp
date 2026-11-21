@@ -8,6 +8,7 @@
 
 #include <nvutils/logger.hpp>
 
+#include <algorithm>
 #include <cctype>
 #include <chrono>
 #include <format>
@@ -125,7 +126,39 @@ void Session::openModel(const std::filesystem::path& path) {
 
 void Session::setScene(std::shared_ptr<const doc::Scene> scene) {
   m_doc.scene = std::move(scene);
+  if(!hasProp(m_selected))
+    select(0, std::nullopt);  // its prop is gone
   drawScene();
+}
+
+bool Session::hasProp(uint32_t prop) const {
+  return prop != 0 && std::ranges::any_of(m_doc.scene->props, [prop](const doc::Prop& p) { return p.id == prop; });
+}
+
+void Session::setSelected(uint32_t prop) {
+  select(hasProp(prop) ? prop : 0, std::nullopt);
+}
+
+void Session::pickAt(glm::vec2 at) {
+  m_display.pick(at, [this](Display::Pick pick) {
+    m_toUi([this, pick] {
+      // a prop of the document's, or nothing: the background, the ground, or a prop gone since
+      const bool met = pick.hit && hasProp(pick.prop);
+      select(met ? pick.prop : 0, met ? std::optional(pick.node) : std::nullopt);
+    });
+  });
+}
+
+void Session::select(uint32_t prop, std::optional<uint32_t> node) {
+  if(prop == m_selected && node == m_selectedNode)
+    return;
+  const bool outlined = prop != m_selected;
+  m_selected          = prop;
+  m_selectedNode      = node;
+  if(outlined)
+    m_display.setSelection(prop);
+  if(m_selectionListener)
+    m_selectionListener();
 }
 
 void Session::drawScene() {
@@ -137,7 +170,7 @@ void Session::drawScene() {
     const auto started   = std::chrono::steady_clock::now();
     auto       flattened = std::make_shared<scene::RenderScene>();
     for(const doc::Prop& prop : version->props)
-      scene::flatten(*prop.model, prop.pose, prop.toWorld, *flattened, {.settleStrands = prop.settleHair});
+      scene::flatten(*prop.model, prop.pose, prop.toWorld, *flattened, {.settleStrands = prop.settleHair, .prop = prop.id});
     const scene::Bounds bounds    = flattened->bounds();  // a pass over every vertex placed: here, too
     const double        flattenMs = msSince(started);
     m_toUi([this, version, flattened, bounds, flattenMs] {

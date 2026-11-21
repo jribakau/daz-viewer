@@ -62,6 +62,15 @@ next frame's commands and hands it back once the frame timeline passes it (`rend
 and writes it (`io/image_write.*`). A PNG or JPEG is the developed picture; an EXR the light the develop pass took, through
 the look's exposure and white balance but not ACES's 1/0.6 (so either tone map saves the same EXR). `--smoke N --save-image f`
 saves at the run's end.
+A left click in the viewport (`app/click.hpp`: released within 4 px of the press; past that a drag orbits) picks
+(`Session::pickAt`, `Viewport::pick`): a camera ray through the pixel's centre, as the path tracer's (`shaders/camera_ray.h`),
+traced against the TLAS on the render thread (`render/selection_pass.*`, `shaders/selection.slang`; a surface half
+opaque or more stops it, `shaders/selection.h`) and read back once the frame timeline passes it. The prop travels as
+`scene::Placement::prop` (flatten's `FlattenOptions::prop`, the document's `Prop::id`), the GPU's `GpuPart::prop`;
+the node is found on the CPU (`HitOwners`, `blas_layout.*`). The session's selection (`selected`, `setSelected`,
+the selection listener; Esc clears) is outlined over the picture after a capture's copy, so a saved image has none:
+each pixel's prop traced again only when the view, scene or size changed, its edge from a 5 x 5 window
+(`outlineCover`). `--pick u,v` picks once the scene is drawn and logs what it selected.
 
 ## Conventions for `engine/` and `app/`
 

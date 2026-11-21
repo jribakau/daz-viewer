@@ -102,6 +102,8 @@ struct FlattenOptions {
   /// Its skinned strand hair that settles (Strands::settles) is listed in RenderScene::settling, for
   /// the renderer to settle; otherwise it is drawn as it stands
   bool settleStrands = false;
+  /// What its placements are of (Placement::prop): the document's prop, 0 for none
+  uint32_t prop = 0;
 };
 
 /// Poses `model` (its nodes as `pose` has them) and places it in the world by `toWorld`, appending it

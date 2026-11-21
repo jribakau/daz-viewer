@@ -281,9 +281,10 @@ void GpuScene::destroy() {
   m_sampler       = VK_NULL_HANDLE;
   m_device        = VK_NULL_HANDLE;
   m_pending.reset();
-  m_tlas  = {};
-  m_stats = {};
-  m_alloc = nullptr;
+  m_hitOwners = {};
+  m_tlas      = {};
+  m_stats     = {};
+  m_alloc     = nullptr;
 }
 
 std::string GpuScene::create(const Device& device, nvvk::ResourceAllocator& alloc, const scene::RenderScene& scene, std::vector<Upload>& uploads) {
@@ -484,6 +485,7 @@ std::string GpuScene::create(const Device& device, nvvk::ResourceAllocator& allo
   // The part table, in the layout's entry order, and the materials
   std::vector<shaderio::GpuPart>& parts = pending.parts;
   parts.reserve(layout.entries.size());
+  const std::vector<uint32_t> props = entryProps(layout, scene);
   for(size_t e = 0; e < layout.entries.size(); ++e) {
     const uint32_t p = layout.entries[e];
     parts.push_back({.positions     = positionsOf(scene.parts[p].vertices),
@@ -492,8 +494,12 @@ std::string GpuScene::create(const Device& device, nvvk::ResourceAllocator& allo
                      .tangents      = tangentsOf(scene.parts[p].vertices),
                      .indices       = indicesOf(p),
                      .material      = scene.parts[p].material,
-                     .emitterOffset = lights.entryEmitters[e]});
+                     .emitterOffset = lights.entryEmitters[e],
+                     .prop          = props[e],
+                     .pad           = 0});
   }
+  m_hitOwners = hitOwners(layout, scene);  // what placed what each instance draws, for a pick to say
+
   std::vector<shaderio::GpuMaterial>& materials = pending.materials;
   // each normal map's relief measured once, however many materials read it: -1 not known, 0 for a
   // material without one (its normal is its smooth one)

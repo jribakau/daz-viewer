@@ -51,6 +51,12 @@ void ViewportWidget::setScene(std::shared_ptr<const scene::RenderScene> scene,
   });
 }
 
+void ViewportWidget::pick(glm::vec2 at, std::function<void(Pick)> done) {
+  m_viewport.pick(at, [done = std::move(done)](render::Pick pick) {
+    done({.hit = pick.hit, .prop = pick.prop, .node = pick.node, .position = pick.position});
+  });
+}
+
 void ViewportWidget::paintEvent(QPaintEvent* /*event*/) {}
 
 void ViewportWidget::resizeEvent(QResizeEvent* event) {
@@ -61,21 +67,34 @@ void ViewportWidget::resizeEvent(QResizeEvent* event) {
 }
 
 // The camera's placeholder controls (session::OrbitCamera): left drag orbits, middle drag pans, the
-// wheel dollies, F frames the scene.
+// wheel dollies, F frames the scene. A left click (ClickOrDrag) selects what is under it, or nothing;
+// Esc selects nothing.
 void ViewportWidget::mousePressEvent(QMouseEvent* event) {
   m_lastPointer = event->position();
+  if(event->button() == Qt::LeftButton)
+    m_left.press({float(event->position().x()), float(event->position().y())});
   setFocus();
 }
 
 void ViewportWidget::mouseMoveEvent(QMouseEvent* event) {
-  const QPointF delta = event->position() - m_lastPointer;
-  m_lastPointer       = event->position();
+  const QPointF   delta = event->position() - m_lastPointer;
+  const glm::vec2 drag  = m_left.move({float(event->position().x()), float(event->position().y())});
+  m_lastPointer         = event->position();
   if(!m_session)
     return;
-  if(event->buttons() & Qt::LeftButton)
-    m_session->orbit(float(delta.x()), float(delta.y()));
-  else if(event->buttons() & Qt::MiddleButton)
+  if(event->buttons() & Qt::LeftButton) {
+    if(drag != glm::vec2(0.0f))
+      m_session->orbit(drag.x, drag.y);
+  } else if(event->buttons() & Qt::MiddleButton)
     m_session->pan(float(delta.x()), float(delta.y()));
+}
+
+void ViewportWidget::mouseReleaseEvent(QMouseEvent* event) {
+  if(event->button() != Qt::LeftButton)
+    return;
+  const glm::vec2 at(float(event->position().x()), float(event->position().y()));
+  if(m_left.release(at) && m_session && width() > 0 && height() > 0)
+    m_session->pickAt(at / glm::vec2(float(width()), float(height())));
 }
 
 void ViewportWidget::wheelEvent(QWheelEvent* event) {
@@ -88,6 +107,8 @@ void ViewportWidget::wheelEvent(QWheelEvent* event) {
 void ViewportWidget::keyPressEvent(QKeyEvent* event) {
   if(event->key() == Qt::Key_F && m_session)
     m_session->frameScene();
+  else if(event->key() == Qt::Key_Escape && m_session)
+    m_session->setSelected(0);
   else
     QWidget::keyPressEvent(event);
 }

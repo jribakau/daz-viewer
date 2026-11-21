@@ -1,9 +1,12 @@
 #pragma once
 
+#include <glm/glm.hpp>
+
 #include <QMainWindow>
 #include <QTimer>
 
 #include <memory>
+#include <optional>
 
 class QLabel;
 class QMenu;
@@ -44,6 +47,10 @@ public:
   void showUnattended();
   /// File › Save Image's: what saves the picture the viewport shows
   ImageSaver& imageSaver() { return *m_imageSaver; }
+  /// Once the scene opened is drawn, selects what is under `at` in the view as a click there would
+  /// (session::Session::pickAt), for an unattended run (--pick) to try the GPU's pick; the log says
+  /// what it selected
+  void pickWhenDrawn(glm::vec2 at) { m_pickWhenDrawn = at; }
 
 protected:
   void closeEvent(QCloseEvent* event) override;
@@ -53,6 +60,9 @@ private:
   void buildFrameMenu(QMenu* menu);
   void openDialog();
   void updateStatus();
+  /// The selected prop's name, and the node a click met it at where that has a name of its own; empty
+  /// for none
+  QString selectionName() const;
 
   render::Device&                   m_device;
   ViewportWidget*                   m_viewport    = nullptr;
@@ -66,6 +76,7 @@ private:
   ImageSaver*                       m_imageSaver      = nullptr;  // a child: File › Save Image
   bool                              m_unattended      = false;
   bool                              m_reportedFailure = false;  // the viewport's failure() has been shown
+  std::optional<glm::vec2>          m_pickWhenDrawn;            // pickWhenDrawn's, until it is picked
 };
 
 }  // namespace fv::app

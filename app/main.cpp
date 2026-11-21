@@ -42,7 +42,12 @@ int main(int argc, char* argv[]) {
                                      "With --smoke: at its end, save the picture to <file> (.png, .jpg or .exr) as File > "
                                      "Save Image does, and close once it is written. Give it again to save more.",
                                      "file");
-  parser.addOptions({validation, smoke, sceneFile, saveImage});
+  const QCommandLineOption pickAt("pick",
+                                  "Once the scene opened is drawn, select what is under <u,v> in the view (fractions of its "
+                                  "width and height from its top left corner) as a click there does, and say in the log "
+                                  "what it selected: the outline is then drawn for the rest of the run.",
+                                  "u,v");
+  parser.addOptions({validation, smoke, sceneFile, saveImage, pickAt});
   parser.process(app);
 
   [[maybe_unused]] const auto errorCount =
@@ -82,6 +87,14 @@ int main(int argc, char* argv[]) {
       return stopWith(error, &window);
     for(const QString& file : parser.values(sceneFile))
       window.open(file);
+    if(parser.isSet(pickAt)) {
+      const QStringList at = parser.value(pickAt).split(',');
+      bool              u = false, v = false;
+      if(at.size() == 2)
+        window.pickWhenDrawn({at[0].toFloat(&u), at[1].toFloat(&v)});
+      if(!u || !v)
+        return stopWith(QString("--pick takes u,v: two fractions of the view, as 0.5,0.5 for its centre"), &window);
+    }
     if(parser.isSet(smoke) && parser.isSet(saveImage)) {
       fv::app::ImageSaver& saver = window.imageSaver();
       const QStringList    files = parser.values(saveImage);

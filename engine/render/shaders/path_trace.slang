@@ -27,6 +27,7 @@
 
 #include "alpha_draw.h"
 #include "aperture.h"
+#include "camera_ray.h"
 #include "cutout_cell.h"
 #include "contribution_roulette.h"
 #include "shader_io.h"
@@ -1123,11 +1124,9 @@ float3 tracePath(PathFrame frame, uint2 pixel, float rest, inout uint seed, out 
   const float  r      = sqrt(-2.0 * log(max(u.x, kMinGaussianUniform)));
   const float2 offset = 0.5 + kPixelSigma * r * float2(cos(M_TWO_PI * u.y), sin(M_TWO_PI * u.y));
 #endif
-  const float2 ndc = (float2(pixel) + offset) / float2(frame.size) * 2.0 - 1.0;
-
   RayDesc ray   = {};
   ray.Origin    = frame.eye.xyz;
-  ray.Direction = normalize(frame.forward.xyz + ndc.x * frame.right.xyz - ndc.y * frame.up.xyz);
+  ray.Direction = cameraRayDirection(frame.forward.xyz, frame.right.xyz, frame.up.xyz, float2(pixel) + offset, float2(frame.size));
   ray.TMin      = 0.0;
   ray.TMax      = kRayFar;
   if(frame.aperture > 0.0)

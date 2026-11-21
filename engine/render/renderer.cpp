@@ -204,6 +204,8 @@ std::string Renderer::init(Device& device) {
     return error;
   if(std::string error = m_dlssTimer.init(device); !error.empty())
     return error;
+  if(std::string error = m_selection.init(device); !error.empty())
+    return error;
 
   // NGX takes 1.5 s to start: the first frames don't wait for it (startedRayReconstruction). It records
   // nothing and submits nothing, so it shares the device with them; so do the pipelines only its
@@ -236,6 +238,7 @@ void Renderer::deinit() {
   m_rrStarted     = false;
   m_stillStarted  = false;
   m_device->waitIdle();
+  m_selection.deinit();  // and the scenes its picks hold
   m_scene.reset();
   m_retired.clear();
   m_sceneWait.reset();
@@ -307,6 +310,7 @@ const EnvironmentMap& Renderer::environmentMap() const {
 void Renderer::lightChanged(bool appearance) {
   m_samples    = 0;
   m_lastChange = std::chrono::steady_clock::now();
+  m_selection.viewChanged();  // what each pixel shows may have changed with it
   if(appearance)
     m_rrReset = true;
 }
@@ -359,6 +363,17 @@ void Renderer::setFraming(const scene::Framing& framing) {
 
 void Renderer::releaseRetired(uint64_t completedFrame) {
   std::erase_if(m_retired, [&](const Retired& retired) { return retired.lastFrame <= completedFrame; });
+  m_selection.poll(completedFrame);
+}
+
+void Renderer::recordSelection(VkCommandBuffer cmd) {
+  if(!m_ready || !m_output.image)
+    return;
+  m_selection.record(cmd, {.scene = hasScene() ? m_scene : nullptr,
+                           .ray   = scene::rayFrame(m_stage.view, m_framing, m_imageExtent.width, m_imageExtent.height),
+                           .extent      = m_imageExtent,
+                           .picture     = m_output.image,
+                           .pictureView = m_output.descriptor.imageView});
 }
 
 VkImage Renderer::record(VkCommandBuffer cmd, VkExtent2D extent) {

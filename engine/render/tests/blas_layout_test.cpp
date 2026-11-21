@@ -113,3 +113,75 @@ TEST(BlasLayout, AnEmptySceneHasNothingToBuild) {
   EXPECT_TRUE(layout.instances.empty());
   EXPECT_TRUE(layout.entries.empty());
 }
+
+namespace {
+// Two props: prop 4's parts 0 and 1 placed once where the scene is (one BLAS together), prop 9's part
+// 2 placed once there too (the same BLAS) and its part 3 placed twice (its own BLAS); each at a node
+// of its own
+RenderScene twoProps() {
+  RenderScene scene = sceneOf(4, {{0, glm::mat4(1)}, {1, glm::mat4(1)}, {2, glm::mat4(1)}, {3, moved(1)}, {3, moved(2)}});
+  const uint32_t props[] = {4, 4, 9, 9, 9};
+  const uint32_t nodes[] = {0, 1, 0, 2, 3};
+  for(size_t p = 0; p < scene.placements.size(); ++p) {
+    scene.placements[p].prop = props[p];
+    scene.placements[p].node = nodes[p];
+  }
+  return scene;
+}
+}  // namespace
+
+TEST(BlasLayout, EveryInstancesGeometryDrawsOnePlacementAndEveryPlacementIsDrawnOnce) {
+  const RenderScene scene  = twoProps();
+  const auto        layout = layOutBlases(scene);
+  std::vector<int>  drawnTimes(scene.placements.size(), 0);
+  for(uint32_t i = 0; i < layout.instances.size(); ++i) {
+    const auto& blas = layout.blases[layout.instances[i].blas];
+    for(uint32_t g = 0; g < blas.parts.size(); ++g) {
+      const uint32_t p = layout.placementOf(i, g);
+      ASSERT_LT(p, scene.placements.size());
+      ++drawnTimes[p];
+      EXPECT_EQ(scene.placements[p].part, blas.parts[g]);                               // the part it draws
+      EXPECT_EQ(bits(scene.placements[p].toWorld), bits(layout.instances[i].toWorld));  // where the placement has it
+    }
+  }
+  EXPECT_EQ(drawnTimes, std::vector<int>(scene.placements.size(), 1));
+}
+
+TEST(BlasLayout, AHitSaysWhichPropAndNodePlacedWhatItMet) {
+  const RenderScene scene  = twoProps();
+  const auto        layout = layOutBlases(scene);
+  const auto        owners = hitOwners(layout, scene);
+  ASSERT_EQ(owners.first.size(), layout.instances.size());
+  EXPECT_EQ(owners.owners.size(), scene.placements.size());
+  for(uint32_t i = 0; i < layout.instances.size(); ++i) {
+    const auto& blas = layout.blases[layout.instances[i].blas];
+    for(uint32_t g = 0; g < blas.parts.size(); ++g) {
+      const auto&                               placement = scene.placements[layout.placementOf(i, g)];
+      const fv::render::HitOwner                expected{.prop = placement.prop, .node = placement.node};
+      const std::optional<fv::render::HitOwner> owner = owners.at(i, g);
+      ASSERT_TRUE(owner);
+      EXPECT_EQ(*owner, expected);
+    }
+    EXPECT_FALSE(owners.at(i, uint32_t(blas.parts.size())));  // past its geometries
+  }
+  EXPECT_FALSE(owners.at(uint32_t(layout.instances.size()), 0));  // past the instances
+  // the shared BLAS holds both props' parts: each geometry is its own prop's
+  const auto shared =
+      std::find_if(layout.blases.begin(), layout.blases.end(), [](const auto& b) { return b.parts.size() == 3; });
+  ASSERT_NE(shared, layout.blases.end());
+}
+
+TEST(BlasLayout, EachPartTableEntryIsItsPartsProp) {
+  const RenderScene scene  = twoProps();
+  const auto        layout = layOutBlases(scene);
+  const auto        props  = entryProps(layout, scene);
+  ASSERT_EQ(props.size(), layout.entries.size());
+  const auto owners = hitOwners(layout, scene);
+  // the GPU's entry (the instance's custom index, its BLAS's first entry, plus the geometry) agrees
+  // with the CPU's owner of every hit
+  for(uint32_t i = 0; i < layout.instances.size(); ++i) {
+    const auto& blas = layout.blases[layout.instances[i].blas];
+    for(uint32_t g = 0; g < blas.parts.size(); ++g)
+      EXPECT_EQ(props[blas.firstEntry + g], owners.at(i, g)->prop);
+  }
+}
