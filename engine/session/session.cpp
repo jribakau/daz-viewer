@@ -21,6 +21,10 @@ namespace {
 // metres, on the floor
 constexpr float kEmptyStageHeight    = 1.8f;
 constexpr float kEmptyStageHalfWidth = 0.5f;
+// What a glTF opened on its own is to a scene file
+constexpr char kModelKind[] = "model";
+
+using Clock = std::chrono::steady_clock;
 
 scene::Bounds emptyStage() {
   scene::Bounds bounds;
@@ -36,12 +40,12 @@ bool isSceneFile(const std::filesystem::path& path) {
   return extension == ".fvscene";
 }
 
-double msSince(std::chrono::steady_clock::time_point start) {
-  return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+double msSince(Clock::time_point start) {
+  return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
 }
 
-// Whether a scene file's prop is a DAZ asset the session loads: shown (a figure, a character, a set,
-// a vehicle)
+// Whether a scene file's prop is a DAZ asset the session loads with the file: shown (a figure, a
+// character, a set, a vehicle)
 bool isDazAsset(const io::SceneProp& prop) {
   return prop.kind == io::SceneProp::Kind::Daz && prop.shown;
 }
@@ -68,16 +72,71 @@ daz::AssetRequest requestOf(const io::SceneProp& prop) {
     request.pose.push_back({.bone = value.bone, .motion = daz::Motion(value.kind), .axis = value.axis, .value = value.value});
   return request;
 }
+
+// the document's kinds of prop are the file's, in the same order
+static_assert(int(doc::Prop::Kind::Model) == int(io::SceneProp::Kind::Model)
+              && int(doc::Prop::Kind::Daz) == int(io::SceneProp::Kind::Daz)
+              && int(doc::Prop::Kind::Camera) == int(io::SceneProp::Kind::Camera)
+              && int(doc::Prop::Kind::Light) == int(io::SceneProp::Kind::Light)
+              && int(doc::Prop::Kind::Group) == int(io::SceneProp::Kind::Group));
+
+// What reading a prop's model brought: it and its pose, or why it couldn't be read
+struct Read {
+  std::shared_ptr<const scene::Model> model;
+  scene::NodePose                     pose;
+  std::string                         problem;
+};
+
+// A DAZ asset loaded for `prop` of the scene file `fileName`, the file's material edits on it and its
+// notes logged
+Read takeAsset(std::expected<daz::LoadedAsset, std::string>& loaded, const io::SceneProp& prop, const std::string& fileName) {
+  if(!loaded)
+    return {.problem = std::format("{}: {}", fileName, loaded.error())};
+  for(std::string& note : io::applyMaterialEdits(loaded->model, prop.materials))
+    loaded->notes.push_back(std::move(note));
+  for(const std::string& note : loaded->notes)
+    LOGW("Session: %s: %s\n", prop.name.c_str(), note.c_str());
+  const daz::LoadedAsset::Steps& steps = loaded->steps;
+  LOGI(
+      "Session: %s: read in %.0f ms, subdivided and its hair drawn in %.0f ms, shaped and fitted in %.0f ms; its images "
+      "decoded beside them in %.0f ms, %.0f ms longer\n",
+      prop.name.c_str(), steps.read, steps.drawn, steps.shaped, steps.images, steps.waited);
+  return {.model = std::make_shared<const scene::Model>(std::move(loaded->model)), .pose = std::move(loaded->pose)};
+}
+
+// `model` with the material edits of `prop`: a copy of it the other props of its file share, where the
+// file edits its materials
+std::shared_ptr<const scene::Model> withEdits(std::shared_ptr<const scene::Model> model, const io::SceneProp& prop) {
+  if(prop.materials.empty())
+    return model;
+  auto edited = std::make_shared<scene::Model>(*model);
+  for(const std::string& note : io::applyMaterialEdits(*edited, prop.materials))
+    LOGW("Session: %s: %s\n", prop.name.c_str(), note.c_str());
+  return edited;
+}
 }  // namespace
+
+/// A prop a scene file lists that wasn't read when it was opened (it was hidden): what reads it
+struct Session::Unread {
+  io::SceneProp prop;
+  int           subdivision = 0;  ///< the file's
+  std::string   fileName;         ///< the scene file's, for what goes wrong
+};
 
 Session::Session(Display& display, ToUi toUi)
     : m_display(display)
     , m_toUi(std::move(toUi))
     , m_drawn(emptyStage()) {
+  m_saved = m_doc.scene;
+  m_sent  = m_doc.scene;  // nothing in it: what the display draws before it is sent a scene
   // what the loader reads yields to the frames and the UI, as its imports' helpers do: it takes a
   // share of their work (parallelFor's calling thread)
   m_loader.post([] { core::lowerThisThreadsPriority(); });
   frameScene();
+}
+
+Session::~Session() {
+  stop();
 }
 
 void Session::show() {
@@ -97,7 +156,7 @@ void Session::openModel(const std::filesystem::path& path) {
   ++m_importsUnderWay;
   updateLoading();
   m_loader.post([this, path] {
-    const auto       started  = std::chrono::steady_clock::now();
+    const auto       started  = Clock::now();
     io::ImportResult imported = io::importGltf(path);
     const double     importMs = msSince(started);
     if(!imported.ok()) {
@@ -117,35 +176,68 @@ void Session::openModel(const std::filesystem::path& path) {
       m_info.importMs = importMs;
       // the document's one prop, in place of what it held
       auto scene = std::make_shared<doc::Scene>();
-      scene->props.push_back({.id = m_nextPropId++, .name = model->name, .source = path, .model = model});
-      setScene(std::move(scene));
+      scene->props.push_back(
+          {.id = m_nextPropId++, .kind = doc::Prop::Kind::Model, .kindName = kModelKind, .name = model->name, .source = path, .model = model});
+      takeOpened(std::move(scene), {.opened = path});
     });
   });
 }
 
-void Session::setScene(std::shared_ptr<const doc::Scene> scene) {
+void Session::takeOpened(std::shared_ptr<const doc::Scene> scene, File file) {
   m_doc.scene = std::move(scene);
+  m_saved     = m_doc.scene;
+  m_history.clear();
+  m_file         = std::move(file);
+  m_stageEdited  = false;
+  m_selected     = doc::kNoParent;
+  m_frameOnDraw  = !std::exchange(m_keepNextView, false);  // a scene file's view holds
+  m_versionSince = Clock::now();
   drawScene();
+  documentChanged();
+}
+
+void Session::edit(std::shared_ptr<const doc::Scene> scene, std::string label, std::string kind) {
+  m_history.record(m_doc.scene, std::move(label), std::move(kind));
+  setScene(std::move(scene));
+}
+
+void Session::setScene(std::shared_ptr<const doc::Scene> scene) {
+  m_doc.scene    = std::move(scene);
+  m_versionSince = Clock::now();
+  drawScene();
+  documentChanged();
 }
 
 void Session::drawScene() {
+  readUnread();
+  if(!m_drawing && m_doc.scene != m_sent)
+    startDraw();
+  updateLoading();
+}
+
+void Session::startDraw() {
   std::shared_ptr<const doc::Scene> version = m_doc.scene;
   m_drawing                                 = version;
-  updateLoading();
-  m_loader.post([this, version] {
+  m_loader.post([this, version, since = m_versionSince] {
     // the version is never changed: it reads here as the UI thread made it
-    const auto started   = std::chrono::steady_clock::now();
+    const auto started   = Clock::now();
     auto       flattened = std::make_shared<scene::RenderScene>();
     for(const doc::Prop& prop : version->props)
-      scene::flatten(*prop.model, prop.pose, prop.toWorld, *flattened, {.settleStrands = prop.settleHair});
+      if(prop.model && doc::drawn(*version, prop))
+        scene::flatten(*prop.model, prop.pose, doc::toWorld(*version, prop), *flattened, {.settleStrands = prop.settleHair});
     const scene::Bounds bounds    = flattened->bounds();  // a pass over every vertex placed: here, too
     const double        flattenMs = msSince(started);
-    m_toUi([this, version, flattened, bounds, flattenMs] {
-      if(version != m_doc.scene)
-        return;  // the document has moved on: its own version is on its way after this one
-      m_display.setScene(flattened, bounds, [this, version, bounds, flattenMs](Display::Built built) {
-        m_toUi([this, version, built = std::move(built), bounds, flattenMs] {
-          sceneDrawn(version, bounds, flattenMs, built);
+    m_toUi([this, version, flattened, bounds, flattenMs, since] {
+      if(version != m_doc.scene) {
+        // the document has moved on: its newest version goes in place of this one
+        m_drawing.reset();
+        drawScene();
+        return;
+      }
+      m_sent = version;
+      m_display.setScene(flattened, bounds, [this, version, bounds, flattenMs, since](Display::Built built) {
+        m_toUi([this, version, built = std::move(built), bounds, flattenMs, since] {
+          sceneDrawn(version, bounds, flattenMs, since, built);
         });
       });
     });
@@ -155,24 +247,30 @@ void Session::drawScene() {
 void Session::sceneDrawn(const std::shared_ptr<const doc::Scene>& version,
                          const scene::Bounds&                     bounds,
                          double                                   flattenMs,
+                         Clock::time_point                        since,
                          const Display::Built&                    built) {
-  if(version == m_drawing)
-    m_drawing.reset();
-  const std::vector<doc::Prop>& props = version->props;
-  const std::string name = props.empty()     ? std::string() :
-                           props.size() == 1 ? props[0].name :
-                                               std::format("{} and {} more", props[0].name, props.size() - 1);
-  updateLoading();
+  m_drawing.reset();
+  std::vector<const doc::Prop*> shown;  // what draws something
+  for(const doc::Prop& prop : version->props)
+    if(prop.model && doc::drawn(*version, prop))
+      shown.push_back(&prop);
+  const std::string name = shown.empty()     ? std::string() :
+                           shown.size() == 1 ? shown[0]->name :
+                                               std::format("{} and {} more", shown[0]->name, shown.size() - 1);
   if(!built.error.empty()) {
     LOGW("Session: %s: %s\n", name.c_str(), built.error.c_str());
     m_errors.push_back(name + ": " + built.error);  // the scene drawn, and its name, stay
+    drawScene();                                    // a version made since may fare better
     return;
   }
+  const double drawnMs = msSince(since);
   LOGI(
       "Session: %s: %llu triangles in %u parts, %u BLASes, %u instances, %u textures (%.0f MB), %u lights, %u emitting "
-      "triangles, %u settling strands; imported in %.0f ms, posed in %.0f ms, built in %.0f ms\n",
-      name.c_str(), static_cast<unsigned long long>(built.triangles), built.parts, built.blases, built.instances, built.textures,
-      double(built.textureBytes) / 1e6, built.lights, built.emitters, built.settling, m_info.importMs, flattenMs, built.buildMs);
+      "triangles, %u settling strands; imported in %.0f ms, posed in %.0f ms, built in %.0f ms; drawn %.0f ms after its "
+      "version was made\n",
+      name.c_str(), static_cast<unsigned long long>(built.triangles), built.parts, built.blases, built.instances,
+      built.textures, double(built.textureBytes) / 1e6, built.lights, built.emitters, built.settling, m_info.importMs,
+      flattenMs, built.buildMs, drawnMs);
   m_info.name      = name;
   m_info.triangles = built.triangles;
   m_info.parts     = built.parts;
@@ -180,13 +278,97 @@ void Session::sceneDrawn(const std::shared_ptr<const doc::Scene>& version,
   m_info.instances = built.instances;
   m_info.flattenMs = flattenMs;
   m_info.buildMs   = built.buildMs;
+  m_info.drawnMs   = drawnMs;
   m_drawn          = bounds.empty() ? emptyStage() : bounds;  // a scene of nothing drawn frames as none
-  if(!std::exchange(m_keepNextView, false))
+  // an opened scene is framed once it is drawn, not a version from before it, nor each edit after
+  if(version == m_doc.scene && std::exchange(m_frameOnDraw, false))
     frameScene();
+  drawScene();  // the newest version, if one has come since
+}
+
+void Session::readUnread() {
+  const doc::Scene& scene = *m_doc.scene;
+  for(const doc::Prop& prop : scene.props) {
+    if(prop.model || m_reading.contains(prop.id) || !doc::drawn(scene, prop))
+      continue;
+    const auto found = m_unread.find(prop.id);
+    if(found == m_unread.end())
+      continue;
+    m_reading.insert(prop.id);
+    m_info.loadingName = prop.name;
+    ++m_importsUnderWay;
+    m_loader.post([this, id = prop.id, unread = found->second, daz = m_daz] {
+      const io::SceneProp& prop = unread->prop;
+      Read                 read;
+      if(prop.kind == io::SceneProp::Kind::Daz) {
+        if(!daz)
+          read.problem = std::format("{}: {} is a DAZ asset, and there is no DAZ content library to read it from",
+                                     unread->fileName, prop.name);
+        else {
+          std::expected<daz::LoadedAsset, std::string> loaded =
+              daz::loadAsset(*daz, requestOf(prop), {.subdivision = unread->subdivision});
+          read = takeAsset(loaded, prop, unread->fileName);
+        }
+      } else if(prop.file.empty())
+        read.problem = std::format("{}: its model {} isn't found", unread->fileName, prop.name);
+      else if(io::ImportResult imported = io::importGltf(prop.file); !imported.ok())
+        read.problem = std::format("{}: {}", unread->fileName, imported.error);
+      else {
+        for(const std::string& note : imported.notes)
+          LOGW("Session: %s: %s\n", prop.file.filename().string().c_str(), note.c_str());
+        read.model = withEdits(std::make_shared<const scene::Model>(std::move(imported.model)), prop);
+      }
+      m_toUi([this, id, read = std::move(read)]() mutable {
+        --m_importsUnderWay;
+        m_reading.erase(id);
+        m_unread.erase(id);  // read, or not readable: either way not read again
+        if(!read.problem.empty()) {
+          LOGW("Session: %s\n", read.problem.c_str());
+          m_errors.push_back(std::move(read.problem));
+          updateLoading();
+          return;
+        }
+        takeModel(id, std::move(read.model), std::move(read.pose));
+      });
+    });
+  }
+}
+
+void Session::takeModel(uint32_t id, std::shared_ptr<const scene::Model> model, scene::NodePose pose) {
+  // each version once, so the versions that were one (the saved one and a step back) stay one
+  std::map<const doc::Scene*, std::shared_ptr<const doc::Scene>> patched;
+  const auto patch = [&](const std::shared_ptr<const doc::Scene>& version) -> std::shared_ptr<const doc::Scene> {
+    if(!version)
+      return version;
+    const auto [at, added] = patched.try_emplace(version.get(), version);
+    if(!added)
+      return at->second;
+    if(const doc::Prop* prop = version->find(id); prop && !prop->model) {
+      doc::Prop with = *prop;
+      with.model     = model;
+      with.pose      = pose;
+      at->second     = doc::withProp(*version, with);
+    }
+    return at->second;
+  };
+  const std::shared_ptr<const doc::Scene> current = patch(m_doc.scene);
+  m_saved                                         = patch(m_saved);
+  m_history.patch(patch);
+  if(current == m_doc.scene)
+    return;  // a document opened since has no such prop
+  m_doc.scene    = current;
+  m_versionSince = Clock::now();
+  drawScene();
+  documentChanged();
 }
 
 void Session::updateLoading() {
   m_info.loading = m_importsUnderWay > 0 || m_drawing != nullptr;
+}
+
+void Session::documentChanged() {
+  if(m_documentListener)
+    m_documentListener();
 }
 
 void Session::openSceneFile(const std::filesystem::path& path) {
@@ -210,8 +392,8 @@ void Session::openSceneFile(const std::filesystem::path& path) {
 
     // what its props show, read side by side, as many at once as an import has threads (each with
     // helpers of its own): its DAZ assets (the files two of them read are read once, by the store), and
-    // its model files, each once however many props show it; a hidden prop isn't read
-    const auto                         started = std::chrono::steady_clock::now();
+    // its model files, each once however many props show it; a hidden prop isn't read until it is shown
+    const auto                         started = Clock::now();
     std::vector<size_t>                assets;  // the DAZ props, by index
     std::vector<std::filesystem::path> files;   // the model files
     for(size_t i = 0; i < file.props.size(); ++i) {
@@ -232,108 +414,214 @@ void Session::openSceneFile(const std::filesystem::path& path) {
         importedFiles[k - assets.size()] = io::importGltf(files[k - assets.size()]);
     });
 
+    // every prop it lists, as it lists it: what it draws with it where it was read
     std::map<std::filesystem::path, std::shared_ptr<const scene::Model>> models;
     std::vector<doc::Prop>                                               props;
+    std::vector<std::shared_ptr<const Unread>>                           unread(file.props.size());  // the hidden ones
     std::vector<std::string>                                             problems;
     size_t                                                               nextAsset = 0;
     for(size_t i = 0; i < file.props.size(); ++i) {
       const io::SceneProp& prop = file.props[i];
-      if(isDazAsset(prop)) {
+      doc::Prop&           out  = props.emplace_back(doc::Prop{.kind       = doc::Prop::Kind(prop.kind),
+                                                               .kindName   = prop.kindName,
+                                                               .name       = prop.name,
+                                                               .source     = prop.file,
+                                                               .placement  = prop.transform,
+                                                               .shown      = prop.visible,
+                                                               .settleHair = prop.dforce,
+                                                               .fileId     = prop.id});
+      const bool           read = prop.kind == io::SceneProp::Kind::Daz || prop.kind == io::SceneProp::Kind::Model;
+      if(read && !prop.shown) {
+        unread[i] = std::make_shared<const Unread>(Unread{.prop = prop, .subdivision = file.subdivision, .fileName = name});
+        continue;
+      }
+      if(prop.kind == io::SceneProp::Kind::Light && prop.light)
+        out.model = lightModel(prop.name, *prop.light);
+      else if(prop.kind == io::SceneProp::Kind::Daz) {
         if(!daz) {
           problems.push_back(std::format("{}: {} is a DAZ asset, and there is no DAZ content library to read it from",
                                          name, prop.name));
           continue;
         }
-        std::expected<daz::LoadedAsset, std::string>& loaded = loadedAssets[nextAsset++];
-        if(!loaded) {
-          problems.push_back(std::format("{}: {}", name, loaded.error()));
+        Read loaded = takeAsset(loadedAssets[nextAsset++], prop, name);
+        if(!loaded.problem.empty())
+          problems.push_back(std::move(loaded.problem));
+        out.model = std::move(loaded.model);
+        out.pose  = std::move(loaded.pose);
+      } else if(prop.kind == io::SceneProp::Kind::Model) {
+        if(prop.file.empty()) {
+          problems.push_back(std::format("{}: its model {} isn't found", name, prop.name));
           continue;
         }
-        for(std::string& note : io::applyMaterialEdits(loaded->model, prop.materials))
-          loaded->notes.push_back(std::move(note));
-        for(const std::string& note : loaded->notes)
-          LOGW("Session: %s: %s\n", prop.name.c_str(), note.c_str());
-        const daz::LoadedAsset::Steps& steps = loaded->steps;
-        LOGI(
-            "Session: %s: read in %.0f ms, subdivided and its hair drawn in %.0f ms, shaped and fitted in %.0f ms; its images "
-            "decoded beside them in %.0f ms, %.0f ms longer\n",
-            prop.name.c_str(), steps.read, steps.drawn, steps.shaped, steps.images, steps.waited);
-        props.push_back({.name       = prop.name,
-                         .model      = std::make_shared<const scene::Model>(std::move(loaded->model)),
-                         .toWorld    = prop.toWorld,
-                         .pose       = std::move(loaded->pose),
-                         .settleHair = prop.dforce});
-        continue;
-      }
-      if(prop.kind == io::SceneProp::Kind::Light && prop.shown && prop.light) {
-        props.push_back({.name = prop.name, .model = lightModel(prop.name, *prop.light), .toWorld = prop.toWorld});
-        continue;
-      }
-      if(prop.kind != io::SceneProp::Kind::Model || !prop.shown)
-        continue;
-      if(prop.file.empty()) {
-        problems.push_back(std::format("{}: its model {} isn't found", name, prop.name));
-        continue;
-      }
-      std::shared_ptr<const scene::Model>& model = models[prop.file];
-      if(!model) {
-        io::ImportResult& imported = importedFiles[size_t(std::ranges::find(files, prop.file) - files.begin())];
-        if(!imported.ok()) {
-          problems.push_back(std::format("{}: {}", name, imported.error));
-          continue;
+        std::shared_ptr<const scene::Model>& model = models[prop.file];
+        if(!model) {
+          io::ImportResult& imported = importedFiles[size_t(std::ranges::find(files, prop.file) - files.begin())];
+          if(!imported.ok()) {
+            problems.push_back(std::format("{}: {}", name, imported.error));
+            continue;
+          }
+          for(const std::string& note : imported.notes)
+            LOGW("Session: %s: %s\n", prop.file.filename().string().c_str(), note.c_str());
+          model = std::make_shared<const scene::Model>(std::move(imported.model));
         }
-        for(const std::string& note : imported.notes)
-          LOGW("Session: %s: %s\n", prop.file.filename().string().c_str(), note.c_str());
-        model = std::make_shared<const scene::Model>(std::move(imported.model));
+        out.model = withEdits(model, prop);  // its own materials where the file edits them
       }
-      // its own materials where the file edits them: a copy of the model the other props share
-      std::shared_ptr<const scene::Model> shown = model;
-      if(!prop.materials.empty()) {
-        auto edited = std::make_shared<scene::Model>(*model);
-        for(const std::string& note : io::applyMaterialEdits(*edited, prop.materials))
-          LOGW("Session: %s: %s\n", prop.name.c_str(), note.c_str());
-        shown = std::move(edited);
-      }
-      props.push_back({.name = prop.name, .source = prop.file, .model = std::move(shown), .toWorld = prop.toWorld});
     }
     const double importMs = msSince(started);
-    m_toUi([this, file = std::move(file), props = std::move(props), problems = std::move(problems), importMs]() mutable {
+    m_toUi([this, path, file = std::move(file), props = std::move(props), unread = std::move(unread),
+            problems = std::move(problems), importMs]() mutable {
       --m_importsUnderWay;
       for(std::string& problem : problems) {
         LOGW("Session: %s\n", problem.c_str());
         m_errors.push_back(std::move(problem));
       }
-      takeSceneFile(file);
-      // a file that lists props is the scene; one that lists none sets the stage alone
-      if(!file.props.empty()) {
-        auto scene = std::make_shared<doc::Scene>();
-        for(doc::Prop& prop : props) {
-          prop.id = m_nextPropId++;
-          scene->props.push_back(std::move(prop));
-        }
-        m_info.importMs = importMs;
-        setScene(std::move(scene));
-      } else
+      File opened{.path = path, .opened = path, .json = file.json};
+      takeSceneFile(file, opened);
+      // a file that lists props is the document; one that lists none sets the stage alone
+      if(file.props.empty()) {
+        stageEdited();
         updateLoading();
+        return;
+      }
+      // its ids, and its parents by them: a parent named twice is the first of the name (readProps')
+      std::map<std::string, uint32_t> byFileId;
+      for(doc::Prop& prop : props) {
+        prop.id = m_nextPropId++;
+        byFileId.emplace(prop.fileId, prop.id);
+      }
+      m_unread.clear();
+      auto scene = std::make_shared<doc::Scene>();
+      for(size_t i = 0; i < props.size(); ++i) {
+        doc::Prop& prop = props[i];
+        if(const auto parent = byFileId.find(file.props[i].parent);
+           !file.props[i].parent.empty() && parent != byFileId.end() && parent->second != prop.id)
+          prop.parent = parent->second;
+        if(unread[i])
+          m_unread.emplace(prop.id, std::move(unread[i]));
+        scene->props.push_back(std::move(prop));
+      }
+      m_info.importMs = importMs;
+      takeOpened(std::move(scene), std::move(opened));
     });
   });
 }
 
-void Session::takeSceneFile(const io::SceneFile& file) {
+void Session::takeSceneFile(const io::SceneFile& read, File& file) {
   // what it doesn't give of the look and the lighting stays as it was
-  file.look.applyTo(m_doc.stage.look);
+  read.look.applyTo(m_doc.stage.look);
   scene::Surroundings surroundings = m_doc.stage.surroundings;
-  file.surroundings.applyTo(surroundings);
+  read.surroundings.applyTo(surroundings);
   takeSurroundings(surroundings);
-  if(file.view) {
-    m_camera.setView(*file.view);
+  if(read.view) {
+    m_camera.setView(*read.view);
     m_doc.stage.view = m_camera.view();  // as the camera stands it: upright
     m_keepNextView   = true;             // a scene opened after it keeps this view
     m_fitPending     = false;
+    file.view        = m_doc.stage.view;
   }
+  file.look         = m_doc.stage.look;
+  file.surroundings = surroundings;  // as it asks for them: its environment image too, while it loads
   m_display.setStage(m_doc.stage);
   if(m_stageListener)
     m_stageListener();
+}
+
+std::string Session::documentName() const {
+  return m_file.opened.filename().string();
+}
+
+bool Session::modified() const {
+  return !m_doc.scene->props.empty() && (m_doc.scene != m_saved || m_stageEdited);
+}
+
+std::string Session::save(const std::filesystem::path& path) {
+  io::SceneSave save{.original        = m_file.json,
+                     .stage           = m_doc.stage,
+                     .wasLook         = m_file.look,
+                     .wasSurroundings = m_file.surroundings,
+                     .wasView         = m_file.view};
+  // an environment image on its way is the light asked for
+  if(m_imageLoading) {
+    scene::Environment& environment = save.stage.surroundings.environment;
+    environment.image               = m_imageLoading->first;
+    if(m_imageLoading->second)
+      environment.source = scene::Environment::Source::Image;
+  }
+  // each prop by its id in the file; one no file has yet takes one of its own the others haven't
+  const std::vector<doc::Prop>&   props = m_doc.scene->props;
+  std::set<std::string>           taken;
+  std::map<uint32_t, std::string> fileIds;
+  for(const doc::Prop& prop : props)
+    if(!prop.fileId.empty())
+      taken.insert(prop.fileId);
+  for(const doc::Prop& prop : props) {
+    std::string id = prop.fileId;
+    for(uint32_t n = prop.id; id.empty() || (prop.fileId.empty() && taken.contains(id)); ++n)
+      id = std::format("p:{}", n);
+    taken.insert(id);
+    fileIds[prop.id] = id;
+  }
+  for(const doc::Prop& prop : props) {
+    const auto parent = fileIds.find(prop.parent);
+    save.props.push_back({.id        = fileIds[prop.id],
+                          .parent    = parent == fileIds.end() ? std::string() : parent->second,
+                          .kind      = io::SceneProp::Kind(prop.kind),
+                          .kindName  = prop.kindName,
+                          .name      = prop.name,
+                          .visible   = prop.shown,
+                          .transform = prop.placement,
+                          .file      = prop.source});
+  }
+
+  std::expected<std::shared_ptr<const io::SceneJson>, std::string> written = io::writeSceneFile(path, save);
+  if(!written) {
+    LOGW("Session: %s\n", written.error().c_str());
+    return written.error();
+  }
+  LOGI("Session: saved %s\n", path.filename().string().c_str());
+  m_file        = {.path         = path,
+                   .opened       = path,
+                   .json         = *written,
+                   .look         = save.stage.look,
+                   .surroundings = save.stage.surroundings,
+                   .view         = save.stage.view};
+  m_saved       = m_doc.scene;
+  m_stageEdited = false;
+  documentChanged();
+  return {};
+}
+
+void Session::select(uint32_t id) {
+  if(std::exchange(m_selected, id) != id)
+    documentChanged();
+}
+
+void Session::setShown(uint32_t id, bool shown) {
+  const doc::Prop* prop = m_doc.scene->find(id);
+  if(!prop || prop->shown == shown)
+    return;
+  doc::Prop changed = *prop;
+  changed.shown     = shown;
+  edit(doc::withProp(*m_doc.scene, changed), std::format("{} {}", shown ? "Show" : "Hide", changed.name));
+}
+
+void Session::setPlacement(uint32_t id, const scene::Transform& placement) {
+  const doc::Prop* prop = m_doc.scene->find(id);
+  if(!prop || prop->placement == placement)
+    return;
+  doc::Prop changed = *prop;
+  changed.placement = placement;
+  edit(doc::withProp(*m_doc.scene, changed), std::format("Place {}", changed.name), std::format("place {}", id));
+}
+
+void Session::undo() {
+  if(std::shared_ptr<const doc::Scene> before = m_history.undo(m_doc.scene))
+    setScene(std::move(before));
+}
+
+void Session::redo() {
+  if(std::shared_ptr<const doc::Scene> after = m_history.redo(m_doc.scene))
+    setScene(std::move(after));
 }
 
 void Session::orbit(float dx, float dy) {
@@ -380,11 +668,18 @@ void Session::setContentLibrary(std::vector<std::filesystem::path> folders, std:
 void Session::setLook(const scene::Look& look) {
   m_doc.stage.look = look;
   m_display.setStage(m_doc.stage);
+  stageEdited();
 }
 
 void Session::setSurroundings(const scene::Surroundings& surroundings) {
   takeSurroundings(surroundings);
   m_display.setStage(m_doc.stage);
+  stageEdited();
+}
+
+void Session::stageEdited() {
+  if(!std::exchange(m_stageEdited, true))
+    documentChanged();
 }
 
 void Session::takeSurroundings(const scene::Surroundings& wanted) {
@@ -400,10 +695,11 @@ void Session::takeSurroundings(const scene::Surroundings& wanted) {
 
 void Session::loadImage(const std::filesystem::path& path, bool use) {
   m_info.loadingName = path.filename().string();
+  m_imageLoading     = {path, use};
   ++m_importsUnderWay;
   updateLoading();
   m_loader.post([this, path, use] {
-    const auto             started = std::chrono::steady_clock::now();
+    const auto             started = Clock::now();
     io::DecodedEnvironment decoded = io::readEnvironmentImage(path);
     LOGI("Session: %s read in %.0f ms\n", path.filename().string().c_str(), msSince(started));
     if(!decoded.ok()) {
@@ -424,9 +720,14 @@ void Session::loadImage(const std::filesystem::path& path, bool use) {
 void Session::imageDrawn(const std::filesystem::path& path, bool use, const std::string& error) {
   --m_importsUnderWay;
   updateLoading();
+  if(m_imageLoading && m_imageLoading->first == path)
+    m_imageLoading.reset();
   if(!error.empty()) {
     LOGW("Session: %s\n", error.c_str());
     m_errors.push_back(error);  // the environment stays as it was
+    // and a file that asked for it keeps asking: a save doesn't write the environment over
+    if(m_file.surroundings && m_file.surroundings->environment.image == path)
+      m_file.surroundings->environment = m_doc.stage.surroundings.environment;
     return;
   }
   m_imageDrawn             = path;
@@ -444,6 +745,7 @@ void Session::setLens(const scene::Lens& lens) {
   view.lens              = lens;
   m_camera.setView(view);
   viewMoved();
+  stageEdited();
 }
 
 void Session::viewMoved() {

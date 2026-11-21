@@ -2,11 +2,15 @@
 
 #include <gtest/gtest.h>
 
+#include "engine/io/scene_file.hpp"
+
 #include <chrono>
 #include <condition_variable>
 #include <deque>
+#include <format>
 #include <fstream>
 #include <mutex>
+#include <sstream>
 
 using fv::scene::Stage;
 using fv::session::Display;
@@ -407,28 +411,337 @@ TEST(Session, AScenesModelsAreItsPropsWhereItPutsThem) {
   EXPECT_TRUE(session.sceneInfo().loading);
   ASSERT_TRUE(ui.runNext());  // read, and its models imported
 
-  const auto& props = session.document().scene->props;
-  // the shown model found and the shown light: not the hidden ones, the lost one or the figure
-  ASSERT_EQ(props.size(), 2u);
-  EXPECT_EQ(props[0].name, "triangle");
-  EXPECT_EQ(props[1].name, "Lamp");
-  ASSERT_EQ(props[1].model->lights.size(), 1u);
-  EXPECT_FLOAT_EQ(props[1].model->lights[0].light.intensity, 6.0f);
-  EXPECT_EQ(glm::vec3(props[1].toWorld[3]), glm::vec3(1, 0, 0));
-  EXPECT_NEAR(glm::distance(glm::vec3(props[0].toWorld[3]), glm::vec3(1, 0, 2)), 0.0f, 1e-5f);
+  const fv::doc::Scene& scene = *session.document().scene;
+  const auto&           props = scene.props;
+  // every prop it lists, as it lists them; drawn where it could be read and is shown
+  ASSERT_EQ(props.size(), 7u);
+  const std::vector<std::string> names = {"Group", "triangle", "hidden", "lost", "Leyla 9", "Lamp", "Off"};
+  for(size_t i = 0; i < names.size(); ++i) {
+    EXPECT_EQ(props[i].name, names[i]);
+    EXPECT_EQ(props[i].fileId, std::format("p:{}", i + 1));
+  }
+  EXPECT_EQ(props[0].kind, fv::doc::Prop::Kind::Group);
+  EXPECT_EQ(props[4].kind, fv::doc::Prop::Kind::Daz);
+  EXPECT_EQ(props[4].kindName, "figure");
+  EXPECT_EQ(props[1].parent, props[0].id);
+  EXPECT_EQ(props[5].parent, props[0].id);
+  EXPECT_EQ(props[2].parent, fv::doc::kNoParent);
+  for(const size_t unread : {0, 2, 3, 4})  // a group, one hidden, one lost, a figure with no library
+    EXPECT_FALSE(props[unread].model) << props[unread].name;
+  EXPECT_FALSE(props[2].shown);
+  ASSERT_TRUE(props[1].model);
+  ASSERT_TRUE(props[6].model);  // a hidden light is made all the same: there is nothing to read
+  ASSERT_EQ(props[5].model->lights.size(), 1u);
+  EXPECT_FLOAT_EQ(props[5].model->lights[0].light.intensity, 6.0f);
+  EXPECT_EQ(glm::vec3(fv::doc::toWorld(scene, props[5])[3]), glm::vec3(1, 0, 0));
+  EXPECT_NEAR(glm::distance(glm::vec3(fv::doc::toWorld(scene, props[1])[3]), glm::vec3(1, 0, 2)), 0.0f, 1e-5f);
+  EXPECT_EQ(props[1].placement.translation, glm::vec3(0, 0, 2));  // in its parent
   // its material as the file edits it (the importer's own for a mesh that names none)
-  ASSERT_EQ(props[0].model->materials.size(), 1u);
-  EXPECT_EQ(props[0].model->materials[0].baseColor, glm::vec4(0, 0, 1, 1));
-  EXPECT_FLOAT_EQ(props[0].model->materials[0].roughness, 0.25f);
+  ASSERT_EQ(props[1].model->materials.size(), 1u);
+  EXPECT_EQ(props[1].model->materials[0].baseColor, glm::vec4(0, 0, 1, 1));
+  EXPECT_FLOAT_EQ(props[1].model->materials[0].roughness, 0.25f);
   // the lost model, and the figure with no content library to read it from
   const std::vector<std::string> errors = session.takeErrors();
   ASSERT_EQ(errors.size(), 2u);
   EXPECT_NE(errors[0].find("lost"), std::string::npos) << errors[0];
   EXPECT_NE(errors[1].find("content library"), std::string::npos) << errors[1];
+  EXPECT_EQ(session.scenePath().filename(), "props.fvscene");
+  EXPECT_FALSE(session.modified());
+  EXPECT_FALSE(session.history().canUndo());
 
   ASSERT_TRUE(ui.runNext());  // posed and placed: the display is asked to build it
   ASSERT_EQ(display.scenes.size(), 2u);
   EXPECT_NEAR(display.scenes.back().bounds.min.z, 2.0f, 1e-5f);
   ASSERT_EQ(display.scenes.back().scene->lights.size(), 1u);  // the lamp, where its group puts it
   EXPECT_EQ(display.scenes.back().scene->lights[0].position, glm::vec3(1, 0, 0));
+}
+
+namespace {
+
+// The display's next scene: posed and placed, then built and drawn
+void drawNext(FakeDisplay& display, UiQueue& ui) {
+  const size_t asked = display.scenes.size();
+  ASSERT_TRUE(ui.runNext());  // posed and placed: the display is asked to build it
+  ASSERT_EQ(display.scenes.size(), asked + 1);
+  display.scenes.back().done({.triangles = display.scenes.back().scene->placedTriangleCount()});
+  ASSERT_TRUE(ui.runNext());  // built and drawn
+}
+
+// A scene file of the triangle twice, the second hidden, a lamp, and what this app doesn't read
+std::filesystem::path writeTwoTriangles() {
+  const std::string triangle = writeTriangle().generic_string();
+  return writeText("two.fvscene", R"({"version": 3, "app": "Figure Viewer", "future": {"kept": [1, 2]},
+  "props": [
+    {"id": "p:1", "kind": "model", "name": "shown", "parent": null, "visible": true, "offCamera": true,
+     "transform": {"t": [0, 0, 0], "r": [0, 0, 0, 1], "e": [0, 0, 0], "s": [1, 1, 1]},
+     "source": {"path": ")" + triangle + R"(", "rel": null, "format": "gltf"}, "nodes": {"3": {"visible": false}}},
+    {"id": "p:2", "kind": "model", "name": "hidden", "parent": null, "visible": false,
+     "transform": {"t": [5, 0, 0], "r": [0, 0, 0, 1], "e": [0, 0, 0], "s": [1, 1, 1]},
+     "source": {"path": ")" + triangle + R"(", "rel": null, "format": "gltf"}},
+    {"id": "p:3", "kind": "light", "name": "Lamp", "parent": null, "visible": true, "light": {"type": "spot", "intensity": 6, "group": 2}}],
+  "raster": {"toneMap": "agx", "exposure": 0.5}, "lighting": {"envSource": "sky", "sunTime": 20.5}})");
+}
+
+// Opens `path`, a scene file of models and lights, and draws it
+void openSceneAndBuild(Session& session, FakeDisplay& display, UiQueue& ui, const std::filesystem::path& path) {
+  session.open(path);
+  ASSERT_TRUE(ui.runNext());  // read, its models imported: the document's
+  drawNext(display, ui);
+}
+
+std::string readText(const std::filesystem::path& path) {
+  std::ifstream     in(path, std::ios::binary);
+  std::stringstream text;
+  text << in.rdbuf();
+  return text.str();
+}
+
+}  // namespace
+
+TEST(Session, AnEditIsAnUndoStepAndTheStageIsnt) {
+  FakeDisplay display;
+  UiQueue     ui;
+  Session     session(display, ui.poster());
+  session.setViewSize(1200.0f, 800.0f);
+  openAndBuild(session, display, ui);
+  const auto      opened = session.document().scene;
+  const uint32_t  id     = opened->props[0].id;
+  const glm::vec3 eye    = session.document().stage.view.eye;
+  EXPECT_FALSE(session.history().canUndo());
+
+  fv::scene::Transform moved = opened->props[0].placement;
+  moved.translation          = {0, 0, 3};
+  session.setPlacement(id, moved);
+  const auto edited = session.document().scene;
+  EXPECT_NE(edited, opened);
+  EXPECT_EQ(opened->props[0].placement.translation, glm::vec3(0.0f));  // the version before as it was
+  EXPECT_EQ(edited->props[0].model, opened->props[0].model);           // its model shared
+  EXPECT_EQ(session.history().undoLabel(), "Place triangle.gltf");
+  drawNext(display, ui);
+  EXPECT_NEAR(display.scenes.back().bounds.min.z, 3.0f, 1e-5f);
+  EXPECT_EQ(session.document().stage.view.eye, eye);  // an edit isn't framed
+
+  fv::scene::Look look;
+  look.exposure = 2.0f;
+  session.setLook(look);  // not a step
+  EXPECT_EQ(session.history().undoLabel(), "Place triangle.gltf");
+
+  session.undo();
+  EXPECT_EQ(session.document().scene, opened);
+  EXPECT_EQ(session.document().stage.look.exposure, 2.0f);  // the stage stays
+  EXPECT_EQ(session.history().redoLabel(), "Place triangle.gltf");
+  drawNext(display, ui);
+  EXPECT_NEAR(display.scenes.back().bounds.min.z, 0.0f, 1e-5f);
+  session.redo();
+  EXPECT_EQ(session.document().scene, edited);
+  EXPECT_FALSE(session.history().canRedo());
+
+  // the same again changes nothing, and an unknown prop is no edit
+  session.setPlacement(id, moved);
+  session.setShown(id + 100, false);
+  EXPECT_EQ(session.document().scene, edited);
+}
+
+TEST(Session, EditsMadeWhileOneIsOnItsWayGoAfterItTheNewestOnly) {
+  FakeDisplay display;
+  UiQueue     ui;
+  Session     session(display, ui.poster());
+  openAndBuild(session, display, ui);
+  const uint32_t id = session.document().scene->props[0].id;
+
+  fv::scene::Transform placement;
+  placement.translation = {0, 0, 1};
+  session.setPlacement(id, placement);
+  ASSERT_TRUE(ui.runNext());  // posed: on its way to the display
+  ASSERT_EQ(display.scenes.size(), 2u);
+  for(const float z : {2.0f, 3.0f}) {  // made while it is
+    placement.translation.z = z;
+    session.setPlacement(id, placement);
+  }
+  EXPECT_FALSE(ui.runNext(std::chrono::milliseconds(100)));  // nothing more goes until it is drawn
+  EXPECT_TRUE(session.sceneInfo().loading);
+  display.scenes.back().done({.triangles = 1});
+  ASSERT_TRUE(ui.runNext());  // drawn: the newest goes
+  drawNext(display, ui);
+  ASSERT_EQ(display.scenes.size(), 3u);
+  EXPECT_NEAR(display.scenes.back().bounds.min.z, 3.0f, 1e-5f);
+  EXPECT_FALSE(session.sceneInfo().loading);
+
+  // an edit undone before it is drawn leaves the display with what it has
+  session.setShown(id, false);
+  session.undo();
+  ASSERT_TRUE(ui.runNext());  // the hidden version, posed: overtaken by the undo
+  EXPECT_FALSE(ui.runNext(std::chrono::milliseconds(100)));
+  EXPECT_EQ(display.scenes.size(), 3u);
+  EXPECT_FALSE(session.sceneInfo().loading);
+}
+
+TEST(Session, AHiddenPropIsReadOnceItIsShownIntoEveryVersionThatHasIt) {
+  FakeDisplay display;
+  UiQueue     ui;
+  Session     session(display, ui.poster());
+  openSceneAndBuild(session, display, ui, writeTwoTriangles());
+  const auto opened = session.document().scene;
+  ASSERT_EQ(opened->props.size(), 3u);
+  const fv::doc::Prop& hidden = opened->props[1];
+  EXPECT_FALSE(hidden.model);  // not read while hidden
+  EXPECT_EQ(display.scenes.back().scene->placedTriangleCount(), 1u);
+
+  session.setShown(hidden.id, true);
+  EXPECT_TRUE(session.reading(hidden.id));
+  EXPECT_EQ(session.history().undoLabel(), "Show hidden");
+  ASSERT_TRUE(ui.runNext());  // read: into the document's version
+  EXPECT_FALSE(session.reading(hidden.id));
+  ASSERT_TRUE(session.document().scene->props[1].model);
+  ASSERT_TRUE(ui.runNext());  // the version without it, posed: overtaken
+  drawNext(display, ui);
+  EXPECT_EQ(display.scenes.back().scene->placedTriangleCount(), 2u);
+  EXPECT_NEAR(display.scenes.back().bounds.max.x, 6.0f, 1e-5f);
+  EXPECT_TRUE(session.takeErrors().empty());
+
+  // the version before has it too, hidden, and still counts as the one opened
+  session.undo();
+  EXPECT_FALSE(session.document().scene->props[1].shown);
+  EXPECT_TRUE(session.document().scene->props[1].model);
+  EXPECT_FALSE(session.modified());
+}
+
+TEST(Session, ItIsModifiedByEditsAndTheStageButNotByTheCamera) {
+  FakeDisplay display;
+  UiQueue     ui;
+  Session     session(display, ui.poster());
+  int         heard = 0;
+  session.setDocumentListener([&] { ++heard; });
+  session.setLook({.exposure = 2.0f});
+  EXPECT_FALSE(session.modified());  // nothing in it to save
+
+  openAndBuild(session, display, ui);
+  EXPECT_GT(heard, 0);
+  EXPECT_FALSE(session.modified());
+  EXPECT_EQ(session.documentName(), "triangle.gltf");
+  EXPECT_TRUE(session.scenePath().empty());  // a glTF: a save asks where
+  session.setViewSize(1200.0f, 800.0f);
+  session.orbit(40.0f, 0.0f);
+  EXPECT_FALSE(session.modified());
+
+  const uint32_t id = session.document().scene->props[0].id;
+  heard             = 0;
+  session.setShown(id, false);
+  EXPECT_TRUE(session.modified());
+  EXPECT_EQ(heard, 1);
+  session.undo();
+  EXPECT_FALSE(session.modified());  // back to the version opened
+  ASSERT_TRUE(ui.runNext());         // the hidden version, posed: overtaken
+  session.setLens({.focalLengthMm = 85.0f});
+  EXPECT_TRUE(session.modified());
+
+  session.select(id);
+  EXPECT_EQ(session.selected(), id);
+  openAndBuild(session, display, ui);  // another document
+  EXPECT_EQ(session.selected(), fv::doc::kNoParent);
+  EXPECT_FALSE(session.modified());
+  EXPECT_FALSE(session.history().canRedo());
+}
+
+TEST(Session, AGltfIsSavedAsASceneFileOfOneModel) {
+  FakeDisplay display;
+  UiQueue     ui;
+  Session     session(display, ui.poster());
+  session.setViewSize(1200.0f, 800.0f);
+  openAndBuild(session, display, ui);
+  const uint32_t       id = session.document().scene->props[0].id;
+  fv::scene::Transform placement;
+  placement.translation = {1, 0, -2};
+  placement.setEuler({0, 30, 0});
+  placement.scale = glm::vec3(2.0f);
+  session.setPlacement(id, placement);
+  drawNext(display, ui);
+  session.setLook({.exposure = 0.25f});
+  ASSERT_TRUE(session.modified());
+
+  const std::filesystem::path path = folder() / "saved gltf.fvscene";
+  std::filesystem::remove(path);
+  ASSERT_EQ(session.save(path), "");
+  EXPECT_FALSE(session.modified());
+  EXPECT_EQ(session.scenePath(), path);
+  EXPECT_EQ(session.documentName(), "saved gltf.fvscene");
+  EXPECT_FALSE(std::filesystem::exists(folder() / "saved gltf.fvscene.saving"));
+
+  const fv::io::SceneFile file = fv::io::readSceneFile(path);
+  ASSERT_TRUE(file.ok()) << file.error;
+  ASSERT_EQ(file.props.size(), 1u);
+  const fv::io::SceneProp& prop = file.props[0];
+  EXPECT_EQ(prop.kind, fv::io::SceneProp::Kind::Model);
+  EXPECT_EQ(prop.name, "triangle.gltf");
+  EXPECT_EQ(prop.file, writeTriangle());
+  EXPECT_EQ(prop.transform.translation, placement.translation);
+  EXPECT_EQ(prop.transform.eulerDeg, placement.eulerDeg);
+  EXPECT_EQ(prop.transform.scale, placement.scale);
+  ASSERT_TRUE(file.view);
+  EXPECT_NEAR(glm::distance(file.view->eye, session.document().stage.view.eye), 0.0f, 1e-5f);
+  fv::scene::Look look;
+  file.look.applyTo(look);
+  EXPECT_EQ(look, session.document().stage.look);
+
+  // opened again, it is the document it was
+  openSceneAndBuild(session, display, ui, path);
+  ASSERT_EQ(session.document().scene->props.size(), 1u);
+  EXPECT_EQ(session.document().scene->props[0].placement, prop.transform);
+  EXPECT_FALSE(session.modified());
+}
+
+TEST(Session, ASavedSceneFileKeepsWhatTheAppDoesntReadAndWritesOnlyWhatChanged) {
+  FakeDisplay display;
+  UiQueue     ui;
+  Session     session(display, ui.poster());
+  const auto  original = writeTwoTriangles();
+  const auto  before   = readText(original);
+  openSceneAndBuild(session, display, ui, original);
+  const fv::doc::Scene& scene = *session.document().scene;
+  const uint32_t        lamp  = scene.props[2].id;
+  fv::scene::Transform  moved = scene.props[0].placement;
+  moved.translation           = {0, 1, 0};
+  session.setPlacement(scene.props[0].id, moved);
+  session.setShown(lamp, false);
+  fv::scene::Surroundings light = session.document().stage.surroundings;
+  light.sun.azimuthDeg          = 123.0f;
+  session.setSurroundings(light);
+
+  const std::filesystem::path path = folder() / "two saved.fvscene";
+  ASSERT_EQ(session.save(path), "");
+  const std::string text = readText(path);
+  // what this app doesn't read, as it was
+  for(const char* kept : {R"("future": {)", R"("offCamera": true)", R"("nodes": {)", R"("group": 2)", R"("sunTime": 20.5)"})
+    EXPECT_NE(text.find(kept), std::string::npos) << kept;
+  // and what it stood something in for: the file's tone map and sky, which weren't changed
+  EXPECT_NE(text.find(R"("toneMap": "agx")"), std::string::npos);
+  EXPECT_NE(text.find(R"("envSource": "sky")"), std::string::npos);
+  EXPECT_NE(text.find(R"("sunAzimuth": 123)"), std::string::npos);
+  EXPECT_NE(text.find(R"("exposure": 0.5)"), std::string::npos);
+
+  const fv::io::SceneFile file = fv::io::readSceneFile(path);
+  ASSERT_TRUE(file.ok()) << file.error;
+  ASSERT_EQ(file.props.size(), 3u);
+  EXPECT_EQ(file.props[0].transform.translation, glm::vec3(0, 1, 0));
+  EXPECT_FALSE(file.props[1].visible);
+  EXPECT_EQ(file.props[1].transform.translation, glm::vec3(5, 0, 0));
+  EXPECT_FALSE(file.props[2].visible);
+  EXPECT_EQ(file.props[2].id, "p:3");
+  EXPECT_EQ(readText(original), before);  // the file opened as it was
+
+  // saved again with nothing changed, it is the same file
+  ASSERT_EQ(session.save(path), "");
+  EXPECT_EQ(readText(path), text);
+}
+
+TEST(Session, ASaveThatFailsSaysWhyAndLeavesTheDocumentModified) {
+  FakeDisplay display;
+  UiQueue     ui;
+  Session     session(display, ui.poster());
+  openAndBuild(session, display, ui);
+  session.setShown(session.document().scene->props[0].id, false);
+  const std::string error = session.save(folder() / "no such folder" / "scene.fvscene");
+  EXPECT_NE(error.find("scene.fvscene"), std::string::npos) << error;
+  EXPECT_TRUE(session.modified());
+  EXPECT_TRUE(session.scenePath().empty());
 }

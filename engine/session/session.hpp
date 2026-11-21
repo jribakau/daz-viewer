@@ -2,21 +2,28 @@
 
 #include "engine/core/worker.hpp"
 #include "engine/doc/document.hpp"
+#include "engine/doc/history.hpp"
 #include "engine/scene/scene.hpp"
+#include "engine/scene/transform.hpp"
 #include "engine/session/orbit_camera.hpp"
 
 #include <glm/glm.hpp>
 
+#include <chrono>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
+#include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
 
 namespace fv::io {
 struct SceneFile;
-}
+struct SceneJson;
+}  // namespace fv::io
 namespace fv::daz {
 class AssetStore;
 }
@@ -57,11 +64,16 @@ public:
   virtual void setEnvironmentImage(std::shared_ptr<const scene::EnvironmentImage> image, std::function<void(std::string)> done) = 0;
 };
 
-/// The document being worked on and what it is drawn with, on the UI thread: the window opens files
-/// and moves the camera through it, and reads back what it shows (sceneInfo, takeErrors). Files load
-/// on a loader thread of the session's own; what they bring is taken into the document back on the
-/// UI thread (through `toUi`), and the display is sent what to draw: a copy of the stage, a scene to
-/// build. Nothing is read back from the renderer.
+/// The document being worked on and what it is drawn with, on the UI thread: the window opens, edits
+/// and saves it through here, moves the camera through it, and reads back what it shows (sceneInfo,
+/// takeErrors). Files load on a loader thread of the session's own; what they bring is taken into the
+/// document back on the UI thread (through `toUi`), and the display is sent what to draw: a copy of
+/// the stage, a scene to build. Nothing is read back from the renderer.
+///
+/// An edit of what is in the document (a prop shown or placed) makes a new version of its scene
+/// (doc::Scene), which undo and redo go back and forth between (doc::History); the stage changes in
+/// place, saved but not undone. The newest version is drawn whole, one at a time: versions made while
+/// one is on its way to the GPU wait, and only the last of them goes after it.
 class Session {
 public:
   /// Runs a function on the UI thread, later: how the loader and the display hand back what they made
@@ -80,13 +92,14 @@ public:
     double      importMs  = 0;  ///< the last file's
     double      flattenMs = 0;  ///< posing and placing the scene drawn's props (scene::flatten)
     double      buildMs   = 0;
+    double      drawnMs   = 0;  ///< from its version being made (an open taken in, an edit) to it being drawn
   };
 
   /// Frames the empty stage once the view's size is known (setViewSize)
   Session(Display& display, ToUi toUi);
   Session(const Session&)            = delete;
   Session& operator=(const Session&) = delete;
-  ~Session() { stop(); }
+  ~Session();
 
   /// Sends the display the stage and the framing, as they are: once it can draw
   void show();
@@ -99,10 +112,47 @@ public:
   /// held) or a .fvscene: its view, what it gives of the look and the lighting (the rest stays), and its
   /// props in place of the document's, read on the loader: its glTF models, and its DAZ figures (posed,
   /// shaped, and what they wear), sets and vehicles from the content library (setContentLibrary), side
-  /// by side, and its lights; its view through the camera it looks through, if it does. One that lists
-  /// no props leaves the document's as they are. Whatever is opened after a .fvscene keeps its view,
-  /// unless the scene is framed before it comes.
+  /// by side, and its lights; its view through the camera it looks through, if it does. Every prop the
+  /// file lists is the document's, as the file has it, even one that isn't drawn: a camera, a group, one
+  /// that couldn't be read (takeErrors says why), and one hidden, which is read once it is shown. One
+  /// that lists no props only sets the stage, and the document stays the one it was. Whatever is opened
+  /// after a .fvscene keeps its view, unless the scene is framed before it comes. An open that lists
+  /// props is a new document: its history starts again, and it is saved as it is.
   void open(const std::filesystem::path& path);
+
+  /// The scene file the document was opened from or last saved to; empty for one that has none (a
+  /// glTF opened, nothing opened yet), which a save must be told where to put
+  const std::filesystem::path& scenePath() const { return m_file.path; }
+  /// What the document came from: its scene file, or the glTF it was opened from; empty before either
+  const std::filesystem::path& openedPath() const { return m_file.opened; }
+  /// What the document is called: openedPath()'s name
+  std::string documentName() const;
+  /// Whether it has changed since it was opened or saved: an edit of what is in it, or of its look,
+  /// its light or its lens. The camera's moves don't count, though a save keeps them; nor does
+  /// anything done with nothing in it.
+  bool modified() const;
+  /// Writes the document to `path` as a scene file (io::writeSceneFile): over the file it was opened
+  /// from or last saved to, so what this app doesn't read of that stays, else a new one. Once written
+  /// it is the document's file, and saved.
+  /// @return what went wrong, for the user; empty once it is written
+  [[nodiscard]] std::string save(const std::filesystem::path& path);
+
+  /// The prop the Scene tab edits, by id; doc::kNoParent for none. Not an edit, nor saved.
+  uint32_t selected() const { return m_selected; }
+  void     select(uint32_t id);
+  /// Shows or hides prop `id`, and so every prop that stands in it: an undo step. One that wasn't read
+  /// when it was opened (it was hidden) is read once it is drawn.
+  void setShown(uint32_t id, bool shown);
+  /// Places prop `id` in its parent: an undo step, but placings of the same prop within
+  /// doc::History::kMergeWindow of each other are one
+  void setPlacement(uint32_t id, const scene::Transform& placement);
+  /// Goes back to the version before the last edit, or forward to the one undone last; nothing when
+  /// there is none. The stage stays as it is.
+  void                undo();
+  void                redo();
+  const doc::History& history() const { return m_history; }
+  /// Whether prop `id` is being read: it was hidden when its file was opened, and is drawn now
+  bool reading(uint32_t id) const { return m_reading.contains(id); }
 
   /// Camera moves, in the view's pixels (OrbitCamera)
   void orbit(float dx, float dy);
@@ -133,25 +183,60 @@ public:
   /// environment image has come in, so what shows them reads them again; the setters above don't
   /// call it
   void setStageListener(std::function<void()> listener) { m_stageListener = std::move(listener); }
+  /// What to call, on the UI thread, once the document's version of what is in it, its selection, its
+  /// file or whether it is modified may have changed (an open, an edit, an undo, a prop read, a save),
+  /// so what shows them reads them again
+  void setDocumentListener(std::function<void()> listener) { m_documentListener = std::move(listener); }
 
   const SceneInfo& sceneInfo() const { return m_info; }
   /// Why each open failed since the last call, in order; each is given once
   std::vector<std::string> takeErrors() { return std::exchange(m_errors, {}); }
 
 private:
+  struct Unread;  // a prop not read yet, and what reads it
+
+  /// The file the document is saved to, and what it held as it was read or last written
+  struct File {
+    std::filesystem::path                path;    // the scene file; empty for none
+    std::filesystem::path                opened;  // what the document came from: the scene file, or a glTF
+    std::shared_ptr<const io::SceneJson> json;    // the file whole, which a save writes over
+    // the stage as the file gives it: a save writes over what differs from it (io::SceneSave)
+    std::optional<scene::Look>         look;
+    std::optional<scene::Surroundings> surroundings;
+    std::optional<scene::CameraView>   view;
+  };
+
   void openModel(const std::filesystem::path& path);
   void openSceneFile(const std::filesystem::path& path);
-  /// The file's view, look and lighting, into the document
-  void takeSceneFile(const io::SceneFile& file);
-  /// Makes `scene` the document's version of what is in it, and has it drawn
+  /// The file's view, look and lighting, into the document; `file` the stage as the file gives it
+  void takeSceneFile(const io::SceneFile& read, File& file);
+  /// An opened file's `scene` as the document's: a new document, saved as it is, its history gone
+  void takeOpened(std::shared_ptr<const doc::Scene> scene, File file);
+  /// `scene`, made from the document's by an edit named `label`, as the document's: undo goes back
+  /// to the one before (History::record, `kind` its merge)
+  void edit(std::shared_ptr<const doc::Scene> scene, std::string label, std::string kind = {});
+  /// `scene` as the document's version, not an edit (an undo, a redo), and drawn
   void setScene(std::shared_ptr<const doc::Scene> scene);
+  /// Has the document's version drawn, unless it is drawn already or on its way: once the version on
+  /// its way is drawn, the newest goes. Reads what it shows that isn't read yet (readUnread).
+  void drawScene();
   /// Poses and places the document's version on the loader (scene::flatten), then has the display
   /// build it, unless a newer version has come by then
-  void drawScene();
+  void startDraw();
   /// A version has been drawn, or has failed on its way to the GPU
-  void sceneDrawn(const std::shared_ptr<const doc::Scene>& version, const scene::Bounds& bounds, double flattenMs, const Display::Built& built);
+  void sceneDrawn(const std::shared_ptr<const doc::Scene>& version,
+                  const scene::Bounds&                     bounds,
+                  double                                   flattenMs,
+                  std::chrono::steady_clock::time_point    since,
+                  const Display::Built&                    built);
+  /// Reads, on the loader, each prop the document draws that wasn't read when it was opened
+  void readUnread();
+  /// Prop `id` is read: its model (and pose) into every version that has it without one
+  void takeModel(uint32_t id, std::shared_ptr<const scene::Model> model, scene::NodePose pose);
   /// Whether anything is still on its way: a file, or the document's version to the display
   void updateLoading();
+  /// Tells the document listener
+  void documentChanged();
   /// The camera moved: into the document, and the stage to the display
   void viewMoved();
   /// `wanted` into the document, but for an environment image not yet drawn, which is loaded (loadImage)
@@ -161,25 +246,39 @@ private:
   void loadImage(const std::filesystem::path& path, bool use);
   /// The display lights with `path`'s image now, or failed to (`error`)
   void imageDrawn(const std::filesystem::path& path, bool use, const std::string& error);
+  /// A stage setter changed it: the document is modified
+  void stageEdited();
 
-  Display&                 m_display;
-  ToUi                     m_toUi;
-  doc::Document            m_doc;
-  OrbitCamera              m_camera;
-  scene::Framing           m_framing;
-  scene::Bounds            m_drawn;  // the scene drawn's bounds, which a fit frames; the empty stage before one
-  glm::vec2                m_viewSize{0.0f};
-  bool                     m_fitPending   = false;  // framed before the view's size was known
-  bool                     m_keepNextView = false;  // a scene file set the view: the next scene isn't framed
-  std::filesystem::path    m_imageDrawn;            // the environment image the display lights with; empty before one
-  SceneInfo                m_info;
-  std::vector<std::string> m_errors;               // failed opens not yet taken
-  std::function<void()>    m_stageListener;        // setStageListener's
-  uint32_t                 m_importsUnderWay = 0;  // files asked for and not yet in the document
-  std::shared_ptr<const doc::Scene> m_drawing;     // the version on its way to the display, until drawn
-  uint32_t                          m_nextPropId = 1;
-  std::shared_ptr<daz::AssetStore>  m_daz;     // the content library's files, read on the loader; none without one
-  core::Worker                      m_loader;  // last: it may still run a job that reads the rest
+  Display&              m_display;
+  ToUi                  m_toUi;
+  doc::Document         m_doc;
+  doc::History          m_history;
+  File                  m_file;
+  OrbitCamera           m_camera;
+  scene::Framing        m_framing;
+  scene::Bounds         m_drawn;  // the scene drawn's bounds, which a fit frames; the empty stage before one
+  glm::vec2             m_viewSize{0.0f};
+  bool                  m_fitPending   = false;  // framed before the view's size was known
+  bool                  m_keepNextView = false;  // a scene file set the view: the next scene isn't framed
+  bool                  m_frameOnDraw  = false;  // an opened scene is framed once it is drawn
+  std::filesystem::path m_imageDrawn;            // the environment image the display lights with; empty before one
+  std::optional<std::pair<std::filesystem::path, bool>> m_imageLoading;  // the image on its way, and whether it is the source
+  SceneInfo                             m_info;
+  std::vector<std::string>              m_errors;               // failed opens not yet taken
+  std::function<void()>                 m_stageListener;        // setStageListener's
+  std::function<void()>                 m_documentListener;     // setDocumentListener's
+  uint32_t                              m_importsUnderWay = 0;  // files asked for and not yet in the document
+  std::shared_ptr<const doc::Scene>     m_saved;                // the version as it was opened or saved
+  bool                                  m_stageEdited = false;  // the stage set since then
+  uint32_t                              m_selected    = doc::kNoParent;
+  std::shared_ptr<const doc::Scene>     m_drawing;              // the version on its way to the display, until drawn
+  std::shared_ptr<const doc::Scene>     m_sent;                 // the version last sent to the display, drawn or failed
+  std::chrono::steady_clock::time_point m_versionSince;         // when the document's version was made
+  std::map<uint32_t, std::shared_ptr<const Unread>> m_unread;   // props not read yet, by id
+  std::set<uint32_t>                                m_reading;  // of those, the ones being read
+  uint32_t                                          m_nextPropId = 1;
+  std::shared_ptr<daz::AssetStore> m_daz;     // the content library's files, read on the loader; none without one
+  core::Worker                     m_loader;  // last: it may still run a job that reads the rest
 };
 
 }  // namespace fv::session

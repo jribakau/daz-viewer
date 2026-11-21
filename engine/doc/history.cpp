@@ -1,0 +1,63 @@
+#include "engine/doc/history.hpp"
+
+#include <utility>
+
+namespace fv::doc {
+
+namespace {
+const std::string kNoLabel;
+}  // namespace
+
+void History::record(std::shared_ptr<const Scene> before, std::string label, std::string kind, Clock::time_point at) {
+  const bool merges = !kind.empty() && kind == m_lastKind && !m_undo.empty() && at - m_lastAt <= kMergeWindow;
+  m_lastKind        = std::move(kind);
+  m_lastAt          = at;
+  m_redo.clear();
+  if(merges)
+    return;  // the step already goes back to before the first of them
+  m_undo.push_back({std::move(before), std::move(label)});
+  if(m_undo.size() > kMostSteps)
+    m_undo.erase(m_undo.begin());
+}
+
+std::shared_ptr<const Scene> History::undo(std::shared_ptr<const Scene> current) {
+  m_lastKind.clear();
+  if(m_undo.empty())
+    return nullptr;
+  Step step = std::move(m_undo.back());
+  m_undo.pop_back();
+  m_redo.push_back({std::move(current), step.label});
+  return std::move(step.version);
+}
+
+std::shared_ptr<const Scene> History::redo(std::shared_ptr<const Scene> current) {
+  m_lastKind.clear();
+  if(m_redo.empty())
+    return nullptr;
+  Step step = std::move(m_redo.back());
+  m_redo.pop_back();
+  m_undo.push_back({std::move(current), step.label});
+  return std::move(step.version);
+}
+
+void History::clear() {
+  m_undo.clear();
+  m_redo.clear();
+  m_lastKind.clear();
+}
+
+void History::patch(const std::function<std::shared_ptr<const Scene>(const std::shared_ptr<const Scene>&)>& patch) {
+  for(std::vector<Step>* steps : {&m_undo, &m_redo})
+    for(Step& step : *steps)
+      step.version = patch(step.version);
+}
+
+const std::string& History::undoLabel() const {
+  return m_undo.empty() ? kNoLabel : m_undo.back().label;
+}
+
+const std::string& History::redoLabel() const {
+  return m_redo.empty() ? kNoLabel : m_redo.back().label;
+}
+
+}  // namespace fv::doc
