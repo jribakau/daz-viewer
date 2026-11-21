@@ -8,6 +8,7 @@
 #include <QDoubleSpinBox>
 #include <QEvent>
 #include <QFormLayout>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPixmap>
@@ -171,6 +172,36 @@ void Controls::slider(QFormLayout*                form,
     const bool on = !enabled || enabled();
     track->setEnabled(on);
     number->setEnabled(on);
+  });
+}
+
+void Controls::buttons(QFormLayout*             form,
+                       const QStringList&       labels,
+                       const QStringList&       tips,
+                       int                      columns,
+                       std::function<int()>     get,
+                       std::function<void(int)> set) {
+  auto* grid  = new QWidget;
+  auto* cells = new QGridLayout(grid);
+  cells->setContentsMargins(0, 0, 0, 0);
+  for(int column = 0; column < columns; ++column)
+    cells->setColumnStretch(column, 1);  // as wide as each other
+  std::vector<QPushButton*> buttons;
+  for(int i = 0; i < labels.size(); ++i) {
+    auto* button = new QPushButton(labels[i]);
+    button->setCheckable(true);
+    button->setToolTip(tips.value(i));
+    cells->addWidget(button, i / columns, i % columns);
+    QObject::connect(button, &QPushButton::clicked, button, [set, i] { set(i); });
+    buttons.push_back(button);
+  }
+  form->addRow(grid);
+  m_refresh.push_back([buttons, get] {
+    const int pressed = get();
+    for(int i = 0; i < int(buttons.size()); ++i) {
+      const QSignalBlocker quiet(buttons[i]);
+      buttons[i]->setChecked(i == pressed);
+    }
   });
 }
 

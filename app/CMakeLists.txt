@@ -3,6 +3,7 @@
 qt_add_executable(figure_viewer WIN32
   main.cpp
   controls.cpp controls.hpp
+  light_presets.cpp light_presets.hpp
   main_window.cpp main_window.hpp
   render_panel.cpp render_panel.hpp
   section.cpp section.hpp
@@ -27,7 +28,9 @@ add_custom_command(TARGET figure_viewer POST_BUILD
   VERBATIM)
 
 # The app's widgets, never shown: Qt's DLLs are those put beside figure_viewer, in the same folder
-fv_test(app SOURCES tests/controls_test.cpp controls.cpp controls.hpp DEPS Qt6::Widgets fv_scene)
+fv_test(app
+  SOURCES tests/controls_test.cpp tests/light_presets_test.cpp controls.cpp controls.hpp light_presets.cpp light_presets.hpp
+  DEPS Qt6::Widgets fv_scene)
 if(TARGET fv_app_tests)
   target_include_directories(fv_app_tests PRIVATE "${CMAKE_SOURCE_DIR}")
   add_dependencies(fv_app_tests figure_viewer)

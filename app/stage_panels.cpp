@@ -1,5 +1,6 @@
 #include "app/stage_panels.hpp"
 
+#include "app/light_presets.hpp"
 #include "app/section.hpp"
 #include "engine/session/session.hpp"
 
@@ -34,6 +35,8 @@ const Range kFocalLength{.min = 14.0, .max = 200.0, .step = 1.0, .decimals = 0, 
 const Range kExposureStops{.min = -5.0, .max = 5.0, .step = 0.1, .decimals = 1};
 // the least exposure read as stops: a file's 0 shows as the slider's darkest
 constexpr double kLeastExposure = 1e-6;
+// the light presets' buttons to a row: the portraits, the night and the checks fall in rows of three
+constexpr int kPresetColumns = 3;
 
 // A panel's column of sections, and a Reset button under them that calls `reset`
 QVBoxLayout* columnOf(QWidget* panel) {
@@ -72,6 +75,24 @@ LightPanel::LightPanel(session::Session& session, QWidget* parent)
       m_controls.refresh();
     };
   };
+
+  QFormLayout* presets = addSection(column, tr("Presets"), QStringLiteral("light.presets"));
+  QStringList  labels, tips;
+  for(const LightPreset& preset : lightPresets()) {
+    labels << preset.label;
+    tips << preset.tip;
+  }
+  m_controls.buttons(
+      presets, labels, tips, kPresetColumns,
+      [now] {
+        const auto all   = lightPresets();
+        const auto found = std::ranges::find_if(all, [&](const LightPreset& p) { return p.lights(now()); });
+        return found == all.end() ? -1 : int(found - all.begin());
+      },
+      [this](int i) {
+        m_session.setSurroundings(lightPresets()[size_t(i)].on(m_session.document().stage.surroundings));
+        m_controls.refresh();
+      });
 
   using Source             = scene::Environment::Source;
   QFormLayout* environment = addSection(column, tr("Environment"), QStringLiteral("light.environment"));

@@ -8,6 +8,7 @@
 #include <QFormLayout>
 #include <QKeyEvent>
 #include <QLineEdit>
+#include <QPushButton>
 #include <QWidget>
 
 using fv::app::Controls;
@@ -141,4 +142,31 @@ TEST_F(ControlsTest, ABoxClickedIntoSelectsItsNumber) {
   QApplication::sendEvent(box, &focus);
   QApplication::processEvents();  // the selection follows the click's cursor
   EXPECT_EQ(line->selectedText(), "40");
+}
+
+TEST_F(ControlsTest, AButtonClickedIsTheOneShownPressed) {
+  // the Light tab's presets
+  int pressed = -1;
+  controls.buttons(
+      form, {"Studio", "Loop", "Split"}, {}, 2, [&] { return pressed; },
+      [&](int i) {
+        pressed = i;
+        controls.refresh();
+      });
+  controls.refresh();
+  const auto buttons = panel.findChildren<QPushButton*>();
+  ASSERT_EQ(buttons.size(), 3);
+  for(QPushButton* button : buttons)
+    EXPECT_FALSE(button->isChecked());
+
+  buttons[1]->click();
+  EXPECT_EQ(pressed, 1);
+  EXPECT_FALSE(buttons[0]->isChecked());
+  EXPECT_TRUE(buttons[1]->isChecked());
+  buttons[1]->click();  // still the one, not let go
+  EXPECT_TRUE(buttons[1]->isChecked());
+
+  pressed = -1;  // the value changed under them
+  controls.refresh();
+  EXPECT_FALSE(buttons[1]->isChecked());
 }

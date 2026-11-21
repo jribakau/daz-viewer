@@ -70,6 +70,14 @@ public:
               std::function<double()>     get,
               std::function<void(double)> set,
               std::function<bool()>       enabled = {});
+  /// Buttons across the form in rows of `columns`, each `labels`' with `tips`' tooltip: one clicked
+  /// gives set() its index, and get()'s (-1 for none) shows pressed
+  void buttons(QFormLayout*             form,
+               const QStringList&       labels,
+               const QStringList&       tips,
+               int                      columns,
+               std::function<int()>     get,
+               std::function<void(int)> set);
   /// A linear colour, shown and picked as sRGB; the picture follows the picker until it is cancelled
   void color(QFormLayout*                   form,
              const QString&                 label,

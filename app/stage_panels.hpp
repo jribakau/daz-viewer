@@ -10,9 +10,9 @@ class Session;
 
 namespace fv::app {
 
-/// The sidebar's Light tab: what surrounds the scene (scene::Surroundings), in sections for the
-/// environment, the sun, the background and the ground. It edits the document's, through the session,
-/// and is drawn at once.
+/// The sidebar's Light tab: what surrounds the scene (scene::Surroundings), in sections for presets
+/// (LightPreset), the environment, the sun, the background and the ground. It edits the document's,
+/// through the session, and is drawn at once.
 class LightPanel final : public QWidget {
 public:
   explicit LightPanel(session::Session& session, QWidget* parent = nullptr);
