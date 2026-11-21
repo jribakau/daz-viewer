@@ -44,6 +44,11 @@ public:
     job();
     return true;
   }
+  /// Waits, up to `timeout`, until `count` jobs are posted and not run; false when they don't come
+  bool waitForJobs(size_t count, std::chrono::milliseconds timeout = 10s) {
+    std::unique_lock lock(m_mutex);
+    return m_posted.wait_for(lock, timeout, [&] { return m_jobs.size() >= count; });
+  }
 
 private:
   std::mutex                        m_mutex;
@@ -926,9 +931,153 @@ TEST(Session, AShapePresetPutsItsDialsAndScaleOnTheSelectedFigure) {
   // the lift, a tenth larger
   EXPECT_NEAR(display.scenes.back().bounds.max.y, 0.075f * 1.1f, 1e-5f);
   EXPECT_TRUE(session.takeErrors().empty());
+  // said as the old app said it: what of it the figure hasn't was skipped
+  const auto notices = session.takeNotices();
+  ASSERT_EQ(notices.size(), 1u);
+  EXPECT_EQ(notices[0].about, Session::Notice::About::ShapePreset);
+  EXPECT_EQ(notices[0].text, "Applied Lifted. 1 of its controls aren't on this figure and were skipped.");
   // put on nothing, it says so
   session.applyShapePreset(id + 100, "Presets/Lifted.duf");
   EXPECT_EQ(session.takeErrors().size(), 1u);
+}
+
+TEST(Session, ASaveKeepsTheDialsAFigureHasntAndAShapePresetsPose) {
+  const std::filesystem::path library = writeFigureLibrary();
+  // the figure with a dial of a product this library hasn't
+  const std::filesystem::path opened = writeText("unknown dial.fvscene", R"({"version": 3, "props": [
+    {"id": "p:1", "kind": "character", "name": "Fig", "parent": null, "visible": true,
+     "source": {"path": null, "rel": "People/Fig.duf", "format": "duf"},
+     "figure": {"morphs": {"Lift": 0.5, "Gone": 0.3}}}]})");
+  FakeDisplay                 display;
+  UiQueue                     ui;
+  Session                     session(display, ui.poster());
+  session.setContentLibrary({library});
+  session.open(opened);
+  settle(session, display, ui);
+  ASSERT_EQ(session.document().scene->props.size(), 1u);
+  const uint32_t id = session.document().scene->props[0].id;
+  // said, and kept as it came
+  const auto notices = session.takeNotices();
+  ASSERT_EQ(notices.size(), 1u);
+  EXPECT_EQ(notices[0].text, "Fig: 1 morph dial not found");
+  EXPECT_EQ(dialsOf(session, id), (fv::doc::DialValues{{"Gone", 0.3f}, {"Lift", 0.5f}}));
+  // a reset leaves it, it being no dial of this figure's to reset
+  session.resetDials(id);
+  EXPECT_EQ(dialsOf(session, id), (fv::doc::DialValues{{"Gone", 0.3f}, {"Wide", 0.0f}}));
+  session.undo();
+
+  // a dial set, a preset's scale: both saved, the dial it hasn't too
+  session.applyShapePreset(id, "Presets/Lifted.duf");
+  settle(session, display, ui);
+  const std::filesystem::path path = folder() / "unknown dial saved.fvscene";
+  ASSERT_EQ(session.save(path), "");
+  const fv::io::SceneFile file = fv::io::readSceneFile(path);
+  ASSERT_TRUE(file.ok()) << file.error;
+  EXPECT_EQ(file.props[0].morphs, (std::vector<std::pair<std::string, float>>{{"Gone", 0.3f}, {"Lift", 0.75f}}));
+  using Pose = fv::io::SceneProp::PoseValue;
+  ASSERT_EQ(file.props[0].pose.size(), 1u);
+  EXPECT_EQ(file.props[0].pose[0], (Pose{"Fig", Pose::Kind::Scale, fv::io::SceneProp::kGeneralScaleAxis, 1.1f}));
+
+  // and read back: shaped and scaled as it was saved
+  Session reopened(display, ui.poster());
+  reopened.setContentLibrary({library});
+  reopened.open(path);
+  settle(reopened, display, ui);
+  ASSERT_EQ(reopened.document().scene->props.size(), 1u);
+  const fv::doc::Prop& prop = reopened.document().scene->props[0];
+  EXPECT_EQ(prop.shaping->dials, (fv::doc::DialValues{{"Gone", 0.3f}, {"Lift", 0.75f}}));
+  ASSERT_EQ(prop.shaping->pose.size(), 1u);
+  EXPECT_FLOAT_EQ(prop.shaping->pose[0].value, 1.1f);
+  EXPECT_NEAR(display.scenes.back().bounds.max.y, 0.075f * 1.1f, 1e-5f);
+  EXPECT_FALSE(reopened.modified());
+}
+
+TEST(Session, ADragsReshapesAreDrawnAsTheyComeNotDroppedForTheNewest) {
+  const std::filesystem::path library = writeFigureLibrary();
+  FakeDisplay                 display;
+  UiQueue                     ui;
+  Session                     session(display, ui.poster());
+  session.setContentLibrary({library});
+  session.addDazAsset("People/Fig.duf", "character");
+  settle(session, display, ui);
+  const uint32_t id    = session.document().scene->props[0].id;
+  const size_t   asked = display.scenes.size();
+  using fv::doc::History;
+
+  session.setDials(id, {{"Lift", 0.5f}}, "Set Lift", "dial Lift #1", History::Merge::Gesture);
+  ASSERT_TRUE(ui.runNext());  // reshaped: into the version, which goes to be posed
+  // the drag goes on while it is posed: a version of new dials, its model not reshaped yet, and its reshape
+  session.setDials(id, {{"Lift", 0.9f}}, "Set Lift", "dial Lift #1", History::Merge::Gesture);
+  ASSERT_TRUE(ui.waitForJobs(2));  // the one posed, and the next reshape, whichever comes first
+  ASSERT_TRUE(ui.runNext());
+  ASSERT_TRUE(ui.runNext());
+  // the one posed is drawn on the way, not dropped for the newest
+  ASSERT_EQ(display.scenes.size(), asked + 1);
+  EXPECT_NEAR(display.scenes.back().bounds.max.y, 0.05f, 1e-5f);
+  settle(session, display, ui);
+  EXPECT_NEAR(display.scenes.back().bounds.max.y, 0.09f, 1e-5f);
+  EXPECT_EQ(session.history().undoLabel(), "Set Lift");
+  session.undo();
+  EXPECT_TRUE(dialsOf(session, id).empty());  // one step
+}
+
+TEST(Session, AReshapeAskedForBeforeAnUndoDoesntGoIntoTheVersionAfterIt) {
+  const std::filesystem::path library = writeFigureLibrary();
+  FakeDisplay                 display;
+  UiQueue                     ui;
+  Session                     session(display, ui.poster());
+  session.setContentLibrary({library});
+  session.addDazAsset("People/Fig.duf", "character");
+  settle(session, display, ui);
+  const uint32_t id     = session.document().scene->props[0].id;
+  const auto     before = session.document().scene;
+
+  session.setDials(id, {{"Lift", 0.75f}}, "Set Lift");  // its reshape asked for
+  session.undo();                                       // and undone before it lands
+  EXPECT_EQ(session.document().scene, before);
+  session.setDials(id, {{"Wide", 0.5f}}, "Set Wide");  // another edit, while it is on its way
+  ASSERT_TRUE(ui.runNext());                           // the lift's reshape lands
+  // not into the version now: it would show the lift undone until the next reshape lands
+  EXPECT_EQ(session.document().scene->props[0].model, before->props[0].model);
+  settle(session, display, ui);
+  EXPECT_NEAR(display.scenes.back().bounds.max.y, 0.0f, 1e-5f);  // wide, not lifted
+  EXPECT_NEAR(display.scenes.back().bounds.max.x, 1.05f, 1e-5f);
+}
+
+TEST(Session, StepsFarBackShareOneModelAndAreReshapedWhenGoneBackTo) {
+  const std::filesystem::path library = writeFigureLibrary();
+  FakeDisplay                 display;
+  UiQueue                     ui;
+  Session                     session(display, ui.poster());
+  session.setContentLibrary({library});
+  session.addDazAsset("People/Fig.duf", "character");
+  settle(session, display, ui);
+  const uint32_t id      = session.document().scene->props[0].id;
+  const auto     standIn = session.document().scene->props[0].model;  // the farthest step's
+  constexpr int  kSteps  = 8;
+  for(int step = 1; step <= kSteps; ++step) {
+    session.setDials(id, {{"Lift", 0.1f * float(step)}}, "Set Lift");
+    settle(session, display, ui);
+  }
+  // going back: the nearest steps have their own models, those further back the one
+  std::vector<std::shared_ptr<const fv::scene::Model>> models;
+  for(int step = 1; step < kSteps; ++step) {
+    session.undo();
+    models.push_back(session.document().scene->props[0].model);
+  }
+  constexpr size_t kNear = 4;  // Session's kShapedSteps
+  for(size_t i = 0; i < models.size(); ++i) {
+    if(i < kNear) {
+      EXPECT_NE(models[i], standIn) << i;
+      EXPECT_EQ(std::ranges::count(models, models[i]), 1) << i;
+    } else
+      EXPECT_EQ(models[i], standIn) << i;
+  }
+  // the step gone back to is reshaped at its own dials
+  EXPECT_EQ(dialsOf(session, id), (fv::doc::DialValues{{"Lift", 0.1f}}));
+  settle(session, display, ui);
+  EXPECT_NEAR(display.scenes.back().bounds.max.y, 0.01f, 1e-5f);
+  EXPECT_NE(session.document().scene->props[0].model, standIn);
 }
 
 TEST(Session, AnAddedDazAssetJoinsTheSceneBesideWhatIsThere) {

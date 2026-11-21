@@ -68,7 +68,8 @@ constexpr char  kSceneExtension[] = ".fvscene";
 // scene goes through anything), and how often an unattended run looks whether a draw is done
 constexpr float kTimingNudge  = 0.01f;
 constexpr int   kTimingPollMs = 100;
-constexpr int   kLibraryWidth = 560;  // px, the Library's before it is ever resized: four cards across
+constexpr int   kLibraryWidth = 560;   // px, the Library's before it is ever resized: four cards across
+constexpr int   kNoticeMs     = 6000;  // how long a notice (what a shape preset did) stays in the status bar
 
 // The frame guide's aspect as last chosen (View › Frame guide); none until one is
 float savedFrameAspect() {
@@ -118,9 +119,10 @@ MainWindow::MainWindow(render::Device& device)
   });
   addDockWidget(Qt::RightDockWidgetArea, m_sidebar);
   m_library = new LibraryDock(this, [this](const std::string& file, library::Kind kind) {
-    // a shape preset goes on the figure selected
+    // a shape preset goes on the figure the Morphs tab edits: the one selected, else the last, else
+    // the only one
     if(kind == library::Kind::Shape) {
-      m_session->applyShapePreset(m_session->selected(), file);
+      m_session->applyShapePreset(m_morphsPanel->figure(), file);
       updateStatus();
       return;
     }
@@ -405,7 +407,18 @@ void MainWindow::openDialog() {
 
 void MainWindow::updateStatus() {
   // taken before any dialog: the status timer runs on under it, comes back here, and finds them gone
-  for(const std::string& error : m_session->takeErrors()) {
+  const std::vector<std::string>              errors  = m_session->takeErrors();
+  const std::vector<session::Session::Notice> notices = m_session->takeNotices();
+  // what isn't a failure is said in the status bar for a while (the log has it too), and a shape
+  // preset's in the Library's status line, where it was put on
+  for(const session::Session::Notice& notice : notices) {
+    const QString text = QString::fromStdString(notice.text);
+    LOGI("Notice: %s\n", notice.text.c_str());
+    statusBar()->showMessage(text, kNoticeMs);
+    if(notice.about == session::Session::Notice::About::ShapePreset)
+      m_library->showNote(text);
+  }
+  for(const std::string& error : errors) {
     if(m_unattended)
       LOGE("Open: %s\n", error.c_str());
     else

@@ -122,6 +122,7 @@ fv_module(daz
     daz/follow.cpp daz/follow.hpp
     daz/figure.cpp daz/figure.hpp
     daz/formula.cpp daz/formula.hpp
+    daz/kept.hpp
     daz/layered.cpp daz/layered.hpp
     daz/library.cpp daz/library.hpp
     daz/light.cpp daz/light.hpp

@@ -97,11 +97,12 @@ struct SceneProp {
 
   /// A value a DAZ figure's pose sets on one of its bones' channels (the file's `pose`)
   struct PoseValue {
+    /// Which of a bone's channels: the file's `kind`, "rotation", "translation" or "scale"
     enum class Kind : uint8_t { Rotation, Translation, Scale };
-    std::string bone;
-    Kind        kind  = Kind::Rotation;
-    int         axis  = 0;  ///< 0 to 2 for x, y and z; kGeneralScaleAxis for a scale's general one
-    float       value = 0.0f;
+    std::string bone;                    ///< its id ("Genesis9", "l_forearm")
+    Kind        kind  = Kind::Rotation;  ///< which of its channels
+    int         axis  = 0;               ///< 0 to 2 for x, y and z; kGeneralScaleAxis for a scale's general one
+    float       value = 0.0f;            ///< degrees, centimetres, or a scale's factor
     bool        operator==(const PoseValue&) const = default;
   };
   /// What a pose value's axis is for a scale of all three axes
@@ -110,8 +111,13 @@ struct SceneProp {
   /// Its dials the file sets (an expression, a body shape), by name, in the order of their names
   std::vector<std::pair<std::string, float>> morphs;
   /// For a save: its `morphs` are written (its figure's `morphs`, each rounded as the old app rounded
-  /// it), in place of the record's; otherwise the record's stay as they are
+  /// it), in place of the record's (but for what of them isn't a number, which stays); otherwise the
+  /// record's stay as they are
   bool writesMorphs = false;
+  /// For a save: its `pose` is written (its figure's `pose`, as the old app wrote it), in place of the
+  /// record's (but for what of it isn't a value this app reads, which stays); otherwise the record's
+  /// stays as it is
+  bool writesPose = false;
   /// A DAZ figure's dForce is on (the file's `dforce`): its dForce hair settles under gravity, in
   /// whatever mode the file names (settle, gpu)
   bool dforce = false;
@@ -177,9 +183,10 @@ struct SceneSave {
   std::optional<scene::CameraView>   wasView;
   /// The props, in the order written. Each goes over its record in `original` (the n-th of an id over
   /// the n-th record of that id), its visibility and transform written where they differ from the
-  /// record's, a DAZ figure's morphs where it says to write them (SceneProp::writesMorphs); one the
-  /// original hasn't is a new record of its id, kind, name, parent, visibility, transform and model file
-  /// (a figure's morphs too). A record no prop is written over is left out.
+  /// record's, a DAZ figure's morphs and pose where it says to write them (SceneProp::writesMorphs,
+  /// writesPose); one the original hasn't is a new record of its id, kind, name, parent, visibility,
+  /// transform and model file (a figure's morphs and pose too). A record no prop is written over is
+  /// left out.
   std::vector<SceneProp> props;
 };
 

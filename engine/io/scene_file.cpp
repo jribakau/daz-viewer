@@ -13,7 +13,9 @@
 #include <cstdio>
 #include <format>
 #include <fstream>
+#include <iterator>
 #include <limits>
+#include <optional>
 #include <unordered_map>
 
 namespace fv::io {
@@ -449,31 +451,41 @@ MaterialEdits readEdits(const Json& record) {
   return out;
 }
 
+// A pose value's kinds and axes as the file names them (the old app's pose::kindName and axis names)
+constexpr std::string_view kPoseKinds[] = {"rotation", "translation", "scale"};
+constexpr std::string_view kPoseAxes[]  = {"x", "y", "z", "general"};
+static_assert(std::size(kPoseAxes) == size_t(SceneProp::kGeneralScaleAxis) + 1);
+
+// An entry of a figure's pose ({bone, kind, axis, value}); none for one of a kind or an axis that isn't
+// known
+std::optional<SceneProp::PoseValue> poseValueOf(const Json& entry) {
+  using Motion              = SceneProp::PoseValue::Kind;
+  const std::string    kind = stringOf(member(entry, "kind")), axis = stringOf(member(entry, "axis"));
+  const auto           value  = numberOf(member(entry, "value"));
+  const auto           kindAt = std::ranges::find(kPoseKinds, kind);
+  const auto           axisAt = std::ranges::find(kPoseAxes, axis);
+  SceneProp::PoseValue read{.bone = stringOf(member(entry, "bone"))};
+  if(read.bone.empty() || kindAt == std::end(kPoseKinds) || axisAt == std::end(kPoseAxes) || !value)
+    return std::nullopt;
+  read.kind  = Motion(kindAt - std::begin(kPoseKinds));
+  read.axis  = int(axisAt - std::begin(kPoseAxes));
+  read.value = *value;
+  if(read.axis == SceneProp::kGeneralScaleAxis && read.kind != Motion::Scale)
+    return std::nullopt;  // a general axis is a scale's
+  return read;
+}
+
 // A figure's pose ([{bone, kind, axis, value}]): a value of a kind or an axis that isn't known is
 // counted in a note
 void readPose(const Json* pose, SceneProp& prop, std::vector<std::string>& notes) {
   if(!pose || !pose->is_array())
     return;
-  using Motion   = SceneProp::PoseValue::Kind;
   size_t unknown = 0;
-  for(const Json& entry : *pose) {
-    const std::string    kind = stringOf(member(entry, "kind")), axis = stringOf(member(entry, "axis"));
-    const auto           value = numberOf(member(entry, "value"));
-    SceneProp::PoseValue read{.bone = stringOf(member(entry, "bone"))};
-    read.kind        = kind == "translation" ? Motion::Translation : kind == "scale" ? Motion::Scale : Motion::Rotation;
-    read.axis        = axis == "x"                                     ? 0 :
-                       axis == "y"                                     ? 1 :
-                       axis == "z"                                     ? 2 :
-                       axis == "general" && read.kind == Motion::Scale ? SceneProp::kGeneralScaleAxis :
-                                                                         -1;
-    const bool known = kind == "rotation" || kind == "translation" || kind == "scale";
-    if(read.bone.empty() || !known || read.axis < 0 || !value) {
+  for(const Json& entry : *pose)
+    if(auto read = poseValueOf(entry))
+      prop.pose.push_back(std::move(*read));
+    else
       ++unknown;
-      continue;
-    }
-    read.value = *value;
-    prop.pose.push_back(std::move(read));
-  }
   if(unknown > 0)
     notes.push_back(std::format("{} of {}'s pose values aren't a bone's rotation, translation or scale", unknown, prop.name));
 }
@@ -850,12 +862,43 @@ void writeTransform(const scene::Transform& transform, Json& out) {
   out["s"]           = vec3Json(transform.scale);
 }
 
-// A DAZ figure's dials as its record's `morphs` holds them, each to the old app's five places
-Json morphsJson(const std::vector<std::pair<std::string, float>>& morphs) {
-  constexpr double kPlaces = 1e5;  // the old app's: std::round(value * 1e5) / 1e5
-  Json             out     = Json::object();
+// A figure's dial or pose value to the old app's five places: std::round(value * 1e5) / 1e5
+double placesJson(float value) {
+  constexpr double kPlaces = 1e5;
+  return std::round(double(value) * kPlaces) / kPlaces;
+}
+
+// A DAZ figure's dials as its record's `morphs` holds them; over `was` (the record's), what of it this
+// app doesn't read (a value that isn't a number) kept
+Json morphsJson(const std::vector<std::pair<std::string, float>>& morphs, const Json* was = nullptr) {
+  Json out = Json::object();
+  if(was && was->is_object())
+    for(const auto& [name, value] : was->items())
+      if(!numberOf(&value))
+        out[name] = value;
   for(const auto& [name, value] : morphs)
-    out[name] = std::round(double(value) * kPlaces) / kPlaces;
+    out[name] = placesJson(value);
+  return out;
+}
+
+// A DAZ figure's pose as its record's `pose` holds it (the old app's {bone, kind, axis, value}); over
+// `was` (the record's), what of it this app doesn't read kept
+Json poseJson(const std::vector<SceneProp::PoseValue>& pose, const Json* was = nullptr) {
+  Json out = Json::array();
+  if(was && was->is_array())
+    for(const Json& entry : *was)
+      if(!poseValueOf(entry))
+        out.push_back(entry);
+  for(const SceneProp::PoseValue& value : pose) {
+    if(value.axis < 0 || size_t(value.axis) >= std::size(kPoseAxes))
+      continue;
+    Json entry     = Json::object();
+    entry["bone"]  = value.bone;
+    entry["kind"]  = kPoseKinds[size_t(value.kind)];
+    entry["axis"]  = kPoseAxes[size_t(value.axis)];
+    entry["value"] = placesJson(value.value);
+    out.push_back(std::move(entry));
+  }
   return out;
 }
 
@@ -889,6 +932,8 @@ Json newRecord(const SceneProp& prop) {
     objectIn(record, "model")["materials"] = Json::object();
   if(prop.kind == SceneProp::Kind::Daz && prop.writesMorphs && !prop.morphs.empty())
     objectIn(record, "figure")["morphs"] = morphsJson(prop.morphs);
+  if(prop.kind == SceneProp::Kind::Daz && prop.writesPose && !prop.pose.empty())
+    objectIn(record, "figure")["pose"] = poseJson(prop.pose);
   return record;
 }
 
@@ -914,8 +959,14 @@ void writeProps(const std::vector<SceneProp>& props, Json& file) {
       record["visible"] = prop.visible;
     if(transformOf(member(record, "transform")) != prop.transform)
       writeTransform(prop.transform, objectIn(record, "transform"));
-    if(prop.kind == SceneProp::Kind::Daz && prop.writesMorphs)
-      objectIn(record, "figure")["morphs"] = morphsJson(prop.morphs);
+    if(prop.kind == SceneProp::Kind::Daz && prop.writesMorphs) {
+      Json& figure     = objectIn(record, "figure");
+      figure["morphs"] = morphsJson(prop.morphs, member(figure, "morphs"));
+    }
+    if(prop.kind == SceneProp::Kind::Daz && prop.writesPose) {
+      Json& figure   = objectIn(record, "figure");
+      figure["pose"] = poseJson(prop.pose, member(figure, "pose"));
+    }
     out.push_back(std::move(record));
   }
   file["props"] = std::move(out);

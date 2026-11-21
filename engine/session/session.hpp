@@ -115,6 +115,17 @@ public:
     double      drawnMs   = 0;  ///< from its version being made (an open taken in, an edit) to it being drawn
   };
 
+  /// Something the user is told that isn't a failure: what a shape preset did, what an open left out
+  struct Notice {
+    /// What it is about, so the window can say it where that was asked for
+    enum class About : uint8_t {
+      Open,         ///< a scene file opened, or a prop of it read
+      ShapePreset,  ///< a shape preset put on a figure (applyShapePreset)
+    };
+    About       about = About::Open;  ///< what it is about
+    std::string text;                 ///< what to say, a sentence
+  };
+
   /// Frames the empty stage once the view's size is known (setViewSize)
   Session(Display& display, ToUi toUi);
   Session(const Session&)            = delete;
@@ -179,17 +190,22 @@ public:
   void setPlacement(uint32_t id, const scene::Transform& placement);
   /// Sets dials of DAZ figure `id` (Prop::figure), each by the name a scene file gives it
   /// (daz::EditableFigure::dials()): a version named `label`, an undo step, which edits of the same
-  /// non-empty `kind` within doc::History::kMergeWindow join (a slider's drag is one step). A dial set
-  /// back to where the figure's file stands it is no longer the user's. Its model is reshaped on a
+  /// non-empty `kind` join as `merge` says (doc::History::record: a slider's drag is one step). A dial
+  /// set back to where the figure's file stands it is no longer the user's. Its model is reshaped on a
   /// worker of the session's own (daz::EditableFigure::reshape), sharing what doesn't move; until it
   /// is, the version drawn stays, and dials set meanwhile go after it, the newest only.
-  void setDials(uint32_t id, const doc::DialValues& changes, std::string label, std::string kind = {});
+  void setDials(uint32_t               id,
+                const doc::DialValues& changes,
+                std::string            label,
+                std::string            kind  = {},
+                doc::History::Merge    merge = doc::History::Merge::Window);
   /// Every dial of DAZ figure `id` back to where its files stand it untouched, its character's shape
-  /// too (daz::EditableFigure::restValues): an undo step
+  /// too (daz::EditableFigure::restValues): an undo step. Dials the figure hasn't (kept from its scene
+  /// file) stay, to be saved back.
   void resetDials(uint32_t id);
   /// Puts the DAZ shape preset at library path `file` (UTF-8) on figure `id`: its dials and its bones'
   /// channels over the figure's, read on the loader, then an undo step. If it can't be read, takeErrors
-  /// says why; the dials it names that the figure hasn't are logged.
+  /// says why; what it did (and what of it the figure hasn't) is a notice (takeNotices).
   void applyShapePreset(uint32_t id, const std::string& file);
   /// Goes back to the version before the last edit, or forward to the one undone last; nothing when
   /// there is none. The stage stays as it is.
@@ -251,6 +267,8 @@ public:
   const SceneInfo& sceneInfo() const { return m_info; }
   /// Why each open failed since the last call, in order; each is given once
   std::vector<std::string> takeErrors() { return std::exchange(m_errors, {}); }
+  /// What the user should hear of since the last call that isn't a failure, in order; each once
+  std::vector<Notice> takeNotices() { return std::exchange(m_notices, {}); }
 
 private:
   struct Unread;  // a prop not read yet, and what reads it
@@ -273,15 +291,23 @@ private:
   /// An opened file's `scene` as the document's: a new document, saved as it is, its history gone
   void takeOpened(std::shared_ptr<const doc::Scene> scene, File file);
   /// `scene`, made from the document's by an edit named `label`, as the document's: undo goes back
-  /// to the one before (History::record, `kind` its merge)
-  void edit(std::shared_ptr<const doc::Scene> scene, std::string label, std::string kind = {});
+  /// to the one before (History::record, `kind` and `merge` its merge)
+  void edit(std::shared_ptr<const doc::Scene> scene,
+            std::string                       label,
+            std::string                       kind  = {},
+            doc::History::Merge               merge = doc::History::Merge::Window);
+  /// Lets the versions more than kShapedSteps from the document's go of their figures' own reshaped
+  /// models: each shares one model a figure was made at, and is reshaped if it is gone back to
+  void thinHistory();
   /// `scene` as the document's version, not an edit (an undo, a redo), and drawn
   void setScene(std::shared_ptr<const doc::Scene> scene);
   /// Has the document's version drawn, unless it is drawn already or on its way: once the version on
   /// its way is drawn, the newest goes. Reads what it shows that isn't read yet (readUnread).
   void drawScene();
   /// Poses and places the document's version on the loader (scene::flatten), then has the display
-  /// build it, unless a newer version has come by then
+  /// build it, unless the document has gone elsewhere by then: a version made since that draws the
+  /// same takes it as its own, and one edits went on to from it (a drag of a slider or of a prop)
+  /// has it drawn on the way, the newest after it
   void startDraw();
   /// A version has been drawn, or has failed on its way to the GPU
   void sceneDrawn(const std::shared_ptr<const doc::Scene>& version,
@@ -302,13 +328,15 @@ private:
   /// unless one is on its way already
   void reshapeStale();
   /// Figure `id` reshaped at `shaping` (none: stopped; `failed` says why it failed): into every version
-  /// at those values, and into the document's as the newest it has while it is still behind them
+  /// at those values, and into the document's as the newest it has while it is still behind them, if
+  /// it went on from them by edits (`jumps`, m_jumps when it was asked for, is still m_jumps)
   void reshaped(uint32_t                                   id,
                 std::shared_ptr<const daz::EditableFigure> figure,
                 std::shared_ptr<const daz::ShapeValues>    shaping,
                 std::shared_ptr<daz::Reshaped>             made,
                 const std::string&                         failed,
-                double                                     ms);
+                double                                     ms,
+                uint64_t                                   jumps);
   /// Whether anything is still on its way: a file, or the document's version to the display
   void updateLoading();
   /// Tells the document listener
@@ -356,20 +384,24 @@ private:
   std::filesystem::path    m_imageLoading;          // the one last sent to be read and drawn, until it is
   scene::Environment       m_environmentWanted;  // the environment last asked for, which an image drawn late answers to
   SceneInfo                m_info;
-  std::vector<std::string> m_errors;                          // failed opens not yet taken
-  std::function<void()>    m_stageListener;                   // setStageListener's
-  std::function<void()>    m_documentListener;                // setDocumentListener's
-  std::function<void()>    m_selectionListener;               // setSelectionListener's
-  uint32_t                 m_importsUnderWay = 0;             // files asked for and not yet in the document
-  std::shared_ptr<const doc::Scene>                 m_saved;  // the version as it was opened or saved
-  bool                                              m_stageEdited = false;  // the stage set since then
-  uint32_t                                          m_selected    = 0;      // the prop selected, 0 for none
-  std::optional<uint32_t>                           m_selectedNode;         // the node of it a click met
-  std::shared_ptr<const doc::Scene>                 m_drawing;  // the version on its way to the display, until drawn
-  std::shared_ptr<const doc::Scene>                 m_sent;     // the version last sent to the display, drawn or failed
-  std::chrono::steady_clock::time_point             m_versionSince;  // when the document's version was made
-  std::map<uint32_t, std::shared_ptr<const Unread>> m_unread;        // props not read yet, by id
-  std::set<uint32_t>                                m_reading;       // of those, the ones being read
+  std::vector<std::string> m_errors;                            // failed opens not yet taken
+  std::vector<Notice>      m_notices;                           // what to tell, not yet taken
+  std::function<void()>    m_stageListener;                     // setStageListener's
+  std::function<void()>    m_documentListener;                  // setDocumentListener's
+  std::function<void()>    m_selectionListener;                 // setSelectionListener's
+  uint32_t                 m_importsUnderWay = 0;               // files asked for and not yet in the document
+  std::shared_ptr<const doc::Scene>     m_saved;                // the version as it was opened or saved
+  bool                                  m_stageEdited = false;  // the stage set since then
+  uint32_t                              m_selected    = 0;      // the prop selected, 0 for none
+  std::optional<uint32_t>               m_selectedNode;         // the node of it a click met
+  std::shared_ptr<const doc::Scene>     m_drawing;              // the version on its way to the display, until drawn
+  std::shared_ptr<const doc::Scene>     m_sent;                 // the version last sent to the display, drawn or failed
+  std::chrono::steady_clock::time_point m_versionSince;         // when the document's version was made
+  // how often the document went to a version not edited from the one before (an undo, a redo, an
+  // open): a draw or a reshape asked for before one isn't on the way to the document's version
+  uint64_t                                          m_jumps = 0;
+  std::map<uint32_t, std::shared_ptr<const Unread>> m_unread;   // props not read yet, by id
+  std::set<uint32_t>                                m_reading;  // of those, the ones being read
   uint32_t                                          m_nextPropId = 1;
   std::shared_ptr<daz::AssetStore> m_daz;        // the content library's files, read on the loader; none without one
   std::stop_source                 m_loads;      // the document's loads under way (leaveDocumentLoads)

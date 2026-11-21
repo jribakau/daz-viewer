@@ -543,9 +543,11 @@ public:
     ShapeValues values{.pose = request.pose};
     for(const auto& [name, value] : request.morphs)
       values.dials[name] = value;
-    if(const std::vector<std::string> unknown = figure->named(values.dials); !unknown.empty())
+    if(std::vector<std::string> unknown = figure->named(values.dials); !unknown.empty()) {
       note(std::format("its morphs {} aren't in its Morphs folder", unknown.front())
            + (unknown.size() > 1 ? std::format(" and {} more", unknown.size() - 1) : ""));
+      out.unknownDials = std::move(unknown);
+    }
     Reshaped shaped = figure->reshape(m_store, values, out.model, nullptr, m_options.stop);
     out.model       = std::move(shaped.model);
     out.pose        = std::move(shaped.pose);
@@ -992,6 +994,7 @@ private:
         definition = std::move(*found);
     const std::string_view type = definition ? textOf(definition->entry, "type") : std::string_view();
     const std::string      name(textOf(node, "name", id));
+    const std::string      label(textOf(node, "label", name));  // as DAZ Studio's Scene pane names it
 
     std::optional<uint32_t>         bone;
     std::shared_ptr<const Skeleton> skeleton;
@@ -1041,7 +1044,7 @@ private:
     simdjson::dom::array geometries;
     if(const auto held = member(node, "geometries"); held && held->get_array().get(geometries) == simdjson::SUCCESS)
       for(const Element geometry : geometries)
-        addGeometry(duf, geometry, materials, id, name, skeleton.get(), figureKey, bone);
+        addGeometry(duf, geometry, materials, id, name, label, skeleton.get(), figureKey, bone);
     return bone;
   }
 
@@ -1194,6 +1197,7 @@ private:
                    std::span<const Element> materials,
                    const std::string&       nodeId,
                    const std::string&       node,
+                   const std::string&       label,
                    const Skeleton*          skeleton,
                    const std::string&       figureKey,
                    std::optional<uint32_t>  placedAt) {
@@ -1319,7 +1323,7 @@ private:
                                .rigidity    = readRigidity(definition->entry, geometry->mesh.positions.size()),
                                .morphFolder = std::string(folder.begin(), folder.end()),
                                .geometry    = std::move(key),
-                               .item        = node});
+                               .item        = label});
       }
     }
     std::vector<std::optional<uint32_t>> partOf(groups.size());
@@ -1454,7 +1458,7 @@ private:
     std::optional<Rigidity> rigidity;
     std::string             morphFolder;  // where its own copies of the body's dials would be
     std::string             geometry;
-    std::string             item;  // its node's name
+    std::string             item;  // its node's label ("Genesis 9 Eyes"), else its name
   };
   std::string                                          m_morphFolder;
   std::vector<std::pair<std::string, float>>           m_dials;

@@ -132,6 +132,18 @@ TEST(MorphList, TheTabsCountTheirDialsTheChangedAndTheLeftOut) {
   EXPECT_EQ(withAll.back().tab, MorphTab::Other);
 }
 
+TEST(MorphList, TheTabEditsTheFigureSelectedElseTheLastElseTheOnlyOne) {
+  using fv::app::FigureCandidate;
+  const std::vector<FigureCandidate> two{{.id = 3, .character = true}, {.id = 5, .character = false}};
+  EXPECT_EQ(fv::app::morphTarget(two, 5, 3), 5u);  // the one selected
+  EXPECT_EQ(fv::app::morphTarget(two, 9, 5), 5u);  // a light selected: the one last selected
+  EXPECT_EQ(fv::app::morphTarget(two, 0, 7), 3u);  // that one gone: the only character
+  const std::vector<FigureCandidate> props{{.id = 3}, {.id = 5}};
+  EXPECT_EQ(fv::app::morphTarget(props, 0, 0), 0u);  // two and no character: none is the one
+  EXPECT_EQ(fv::app::morphTarget({{.id = 4}}, 0, 0), 4u);
+  EXPECT_EQ(fv::app::morphTarget({}, 2, 2), 0u);
+}
+
 TEST(MorphList, RecentKeepsTheNewestFirstAndFavouritesToggle) {
   EXPECT_EQ(fv::app::pushRecentMorphs({"a", "b", "c"}, {"c", "d"}), (std::vector<std::string>{"d", "c", "a", "b"}));
   std::vector<std::string> many;

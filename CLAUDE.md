@@ -93,17 +93,25 @@ read otherwise. It indexes the first time it shows; its cards' pictures are deco
 
 A loaded DAZ figure stays editable (`daz/editable.*`, `daz::EditableFigure`, kept on `doc::Prop::figure` and shared by
 every version): its meshes at rest, its rig, its formulas (one `ChannelGraph`), what its items are bound by, its SubD
-refinements; a dial's deltas and an HD morph are read the first time they are used and kept by the store. `reshape`
+refinements; a dial's deltas and an HD morph are read the first time they are used and kept by the figure while it
+lives (`daz::KeptOnce`, not the store); a dial whose deltas only an item's copy holds (Genesis 9's Eye Pupils
+Dilate) moves that item, and a real dial takes its id over an alias of it (`alias_head_` files). `reshape`
 makes a new `scene::Model` from dial values and bones' channels (`daz::ShapeValues`), sharing what came out the same:
 a model's vertex sets are shared one by one (`scene::SharedItems`), its parts and skin weights whole
 (`scene::SharedVector`), a SubD set's HD detail apart from its refinement (`ModelVertices::detail`). The dials the
 user set are the prop's `shaping` (a scene file's `figure.morphs`, by the old app's names: a character's dial by its
-id, the rest by their file's name, those off where the figure's file stands them); `Session::setDials` makes a
+id, the rest by their file's name, those off where the figure's file stands them; one the figure hasn't is kept as it
+came and saved back), with its bones' channels (`figure.pose`, a shape preset's scale too); `Session::setDials` makes a
 version at once and reshapes on a worker of its own (`m_shaper`): until the model catches up the version drawn stays,
-and dials set meanwhile go after it, the newest only. The Morphs tab (`app/morphs_panel.*`, its sorting in
-`app/morph_list.*`, the old app's morphList.ts) lists the selected figure's dials, with the old app's body sliders
-(`daz/body_sliders.*`, its Shape tab); a shape preset from the Library goes on the selected figure
-(`Session::applyShapePreset`, `daz/shape_preset.*`). `--dial name=value` sets a dial of the first figure in a smoke run.
+and dials set meanwhile go after it, the newest only. A version posed while a drag went on is drawn on the way to the
+newest, not dropped; after an undo, a redo or an open (`m_jumps`) neither a draw nor a reshape asked for before goes
+into the version now. Steps more than `kShapedSteps` away share one model of the figure and are reshaped when gone
+back to (`thinHistory`); a drag is one undo step however long it pauses (`doc::History::Merge::Gesture`). The Morphs
+tab (`app/morphs_panel.*`, its sorting in `app/morph_list.*`, the old app's morphList.ts) lists the dials of the figure
+selected, else the last, else the only one (`morphTarget`; an Editing box picks between several), with the old app's
+body sliders (`daz/body_sliders.*`, its Shape tab), keys (Tab, the arrows, Page Up and Down, Home, End, Enter) and
+number field; a shape preset from the Library goes on that figure (`Session::applyShapePreset`, `daz/shape_preset.*`),
+and what it did is a `Session::Notice` in the status bar. `--dial name=value` sets a dial of the first figure in a smoke run.
 
 ## Conventions for `engine/` and `app/`
 

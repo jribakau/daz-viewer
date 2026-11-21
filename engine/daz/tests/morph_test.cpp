@@ -57,6 +57,23 @@ TEST(DazMorph, AFiguresMorphsFolderIsIndexedOnceItsDialsByIdNameAndFile) {
   EXPECT_EQ((*deltas)[1].second, glm::vec3(100, 0, 0));
 }
 
+TEST(DazMorph, ADialTakesItsIdOverAnAliasOfIt) {
+  // Genesis 9's alias_head_ files name a dial by its own id, and come first
+  write("data/Aliased/Morphs/FACS/alias_head_facs_bs_Dilate.dsf", R"({"modifier_library": [{"id": "facs_bs_Dilate",
+      "name": "facs_bs_Dilate", "channel": {"id": "value", "type": "alias", "label": "Dilate", "target_channel": "Figure:#facs_bs_Dilate?value"}}]})");
+  write("data/Aliased/Morphs/FACS/facs_bs_Dilate.dsf", R"({"modifier_library": [{"id": "facs_bs_Dilate",
+      "name": "facs_bs_Dilate", "channel": {"id": "value", "type": "float", "label": "Dilate", "value": 0, "min": -1, "max": 1}}]})");
+  AssetStore store(Library({library()}));
+  const auto index = indexMorphs(store, "data/Aliased/Morphs");
+  ASSERT_TRUE(index);
+  ASSERT_EQ(index->dials.size(), 1u);
+  const fv::daz::MorphDial* dilate = index->find("facs_bs_Dilate");
+  ASSERT_TRUE(dilate);
+  EXPECT_EQ(dilate->type, "float");
+  EXPECT_EQ(dilate->file, "data/Aliased/Morphs/FACS/facs_bs_Dilate.dsf");
+  EXPECT_EQ(index->find("facs_bs_dilate"), dilate);  // by its file's stem too
+}
+
 TEST(DazMorph, AFoldersIndexIsKeptOnDiskAndAFileReadAgainOnlyOnceItChanges) {
   const std::filesystem::path cache = library() / "cache";
   std::filesystem::remove_all(cache);

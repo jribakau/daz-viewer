@@ -52,9 +52,9 @@ float spline(float x, std::span<const Formula::Knot> knots, bool linear);
 /// A figure's formulas by the channel each drives, its channels' limits and their own values, made once
 /// and shared by every evaluation of them (ChannelValues): a figure's Morphs folder brings thousands
 struct ChannelGraph {
-  std::unordered_map<ChannelKey, std::vector<const Formula*>> into;
-  std::unordered_map<ChannelKey, std::pair<float, float>>     limits;
-  std::unordered_map<ChannelKey, float>                       own;
+  std::unordered_map<ChannelKey, std::vector<const Formula*>> into;    ///< the formulas that drive each channel
+  std::unordered_map<ChannelKey, std::pair<float, float>>     limits;  ///< what a channel's value is clamped to
+  std::unordered_map<ChannelKey, float> own;  ///< a channel's own value where it isn't 0: its file's, a character's
 
   /// A formula that drives its channel; it must outlive the graph
   void add(const Formula& formula) { into[formula.output].push_back(&formula); }

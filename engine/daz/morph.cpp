@@ -32,6 +32,9 @@ constexpr uint32_t         kIndexCacheVersion = 2;
 constexpr double kDefaultMin = 0.0, kDefaultMax = 1.0;
 // a cached dial's yes-or-no facts, a bit each of a byte: its channel shown, its file's formulas
 constexpr uint8_t kVisibleBit = 1, kFormulasBit = 2;
+// a channel's type that only stands for another dial's (Genesis 9's alias_head_ files name the head's
+// dials by those dials' own ids)
+constexpr std::string_view kAliasType = "alias";
 // The most a cached file's skim holds, past which the cache is taken as damaged
 constexpr uint64_t kMostCachedFiles = 1 << 20, kMostCachedDials = 1 << 16, kMostCachedSteps = 1 << 16;
 
@@ -261,10 +264,14 @@ std::shared_ptr<const MorphIndex> buildIndex(AssetStore& store, const std::strin
   for(size_t i = 0; i < files.size(); ++i) {
     out->unread += skimmed[i].unread + (failed[i] ? 1 : 0);
     for(MorphDial& dial : skimmed[i].dials) {
-      const auto at = uint32_t(out->dials.size());
-      if(!out->byId.try_emplace(dial.id, at).second)
-        continue;  // the first of an id wins
-      out->byName.try_emplace(lowered(dial.name), at);
+      const auto [at, added] = out->byId.try_emplace(dial.id, uint32_t(out->dials.size()));
+      if(!added) {
+        // the first of an id wins, but over an alias of it the dial it stands for
+        if(MorphDial& had = out->dials[at->second]; had.type == kAliasType && dial.type != kAliasType)
+          had = std::move(dial);
+        continue;
+      }
+      out->byName.try_emplace(lowered(dial.name), at->second);
       out->dials.push_back(std::move(dial));
     }
     std::ranges::move(skimmed[i].formulas, std::back_inserter(out->formulas));

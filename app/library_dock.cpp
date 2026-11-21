@@ -370,8 +370,8 @@ void LibraryDock::showSelection() {
   const bool           shape = file.kind == library::Kind::Shape;  // put on the selected figure
   m_add->setEnabled(adds || shape);
   m_add->setText(shape ? tr("Put on figure") : tr("Add to scene"));
-  m_add->setToolTip(adds  ? tr("Add %1 to the scene, at its middle (or double-click it)").arg(textOf(file.name)) :
-                    shape ? tr("Put %1 on the figure selected (or double-click it)").arg(textOf(file.name)) :
+  m_add->setToolTip(adds ? tr("Add %1 to the scene, at its middle (or double-click it)").arg(textOf(file.name)) :
+                    shape ? tr("Put %1 on the figure the Morphs tab edits (or double-click it)").arg(textOf(file.name)) :
                             tr("%1 goes on a figure: the Library can't put it on one yet").arg(textOf(file.name)));
 }
 
@@ -402,6 +402,10 @@ void LibraryDock::cardMenu(QListView* view, const QPoint& at) {
       menu.addAction(tr("Open its product"), this, [this, product = file.product] { openProduct(product); });
   }
   menu.exec(view->viewport()->mapToGlobal(at));
+}
+
+void LibraryDock::showNote(const QString& text) {
+  m_status->setText(text);
 }
 
 void LibraryDock::addSelected() {

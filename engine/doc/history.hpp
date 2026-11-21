@@ -4,6 +4,7 @@
 
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
@@ -22,20 +23,31 @@ public:
   /// held down, or its wheel turned, are one step, where a value typed a while later is another
   static constexpr std::chrono::milliseconds kMergeWindow{1000};
   /// The most steps it keeps back: the oldest go past it (versions share their models, so a step is
-  /// little more than its props' placements and poses)
+  /// little more than its props' placements and poses; a figure's reshaped models are let go past a
+  /// few steps, Session's kShapedSteps)
   static constexpr size_t kMostSteps = 100;
+
+  /// How an edit of the same kind as the last joins its step
+  enum class Merge : uint8_t {
+    Window,   ///< within kMergeWindow of it: a number box's arrows held down
+    Gesture,  ///< whenever it comes: a slider's drag, however long it pauses (its kind names the gesture)
+  };
 
   /// A step: the version it goes to, and the edit's name
   struct Step {
-    std::shared_ptr<const Scene> version;
-    std::string                  label;
+    std::shared_ptr<const Scene> version;  ///< the version it goes to
+    std::string                  label;    ///< the edit's name
   };
 
   /// An edit named `label` made a new version from `before`: undo goes back to it, and what could be
-  /// redone is dropped. An edit of the same non-empty `kind` as the last, within kMergeWindow of it
-  /// and with no undo or redo between, is taken into the last step, which still goes back to the
-  /// version before the first.
-  void record(std::shared_ptr<const Scene> before, std::string label, std::string kind = {}, Clock::time_point at = Clock::now());
+  /// redone is dropped. An edit of the same non-empty `kind` as the last, with no undo or redo between
+  /// (and within kMergeWindow of it, for Merge::Window), is taken into the last step, which still goes
+  /// back to the version before the first.
+  void record(std::shared_ptr<const Scene> before,
+              std::string                  label,
+              std::string                  kind  = {},
+              Clock::time_point            at    = Clock::now(),
+              Merge                        merge = Merge::Window);
   /// Goes back a step from `current`, which a redo comes back to
   /// @return the version before, or none when there is nothing to undo
   [[nodiscard]] std::shared_ptr<const Scene> undo(std::shared_ptr<const Scene> current);
@@ -47,6 +59,9 @@ public:
   /// Puts `patch`'s version in place of each one it keeps (a model read since, put into every version
   /// that has its prop)
   void patch(const std::function<std::shared_ptr<const Scene>(const std::shared_ptr<const Scene>&)>& patch);
+  /// patch() for the versions more than `steps` undos or redos away from the current one only: what
+  /// is far back is made lighter (a figure's reshaped model let go)
+  void patchBeyond(size_t steps, const std::function<std::shared_ptr<const Scene>(const std::shared_ptr<const Scene>&)>& patch);
 
   bool canUndo() const { return !m_undo.empty(); }
   bool canRedo() const { return !m_redo.empty(); }

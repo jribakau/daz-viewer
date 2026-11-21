@@ -37,6 +37,9 @@ struct LoadedAsset {
   size_t shapedBy   = 0;           ///< the morphs that moved its meshes, and its items' own copies of them that did
   size_t fitted     = 0;           ///< the meshes of what it wears fitted to its shape
   size_t detailedBy = 0;           ///< the HD morphs whose detail it is drawn with
+  /// The request's dials its figure hasn't (a product not installed here), kept in `shape`'s values as
+  /// they came, shaping nothing; a note says so too
+  std::vector<std::string> unknownDials;
   /// A figure's (the asset's first figure's) kept to be shaped and posed again, and what its model was
   /// made at (its dials as a scene file names them, its pose); none for an asset with no figure
   std::shared_ptr<const EditableFigure> figure;

@@ -35,6 +35,12 @@ std::string_view bodyRegion(std::string_view region) {
 }
 constexpr std::string_view kFaceRegions[] = {"Face", "Eyes", "Ears", "Nose", "Mouth"};
 constexpr std::string_view kPoseAreas[]   = {"Hip", "Neck", "Torso", "Arms", "Hands", "Legs", "Feet"};
+// the words placeOf tells a dial's place by at a label's start, lower case: a pose control that shapes
+// the chest, and a body's proportion; and "ears" with a count after it ("ears2")
+constexpr std::string_view kBreast     = "breast";
+constexpr std::string_view kBreasts    = "breasts";
+constexpr std::string_view kProportion = "proportion";
+constexpr std::string_view kEars       = "ears";
 
 std::string lowered(std::string_view text) {
   std::string out(text);
@@ -57,6 +63,10 @@ bool hasWord(std::string_view text, std::string_view word) {
 bool endsWithWord(std::string_view text, std::string_view word) {
   return text.ends_with(word) && (text.size() == word.size() || !wordChar(text[text.size() - word.size() - 1]));
 }
+// Whether `text` starts with `word`, a word of its own (^word\b)
+bool startsWithWord(std::string_view text, std::string_view word) {
+  return text.starts_with(word) && (text.size() == word.size() || !wordChar(text[word.size()]));
+}
 bool contains(std::string_view text, std::string_view part) {
   return text.find(part) != std::string_view::npos;
 }
@@ -71,9 +81,9 @@ std::string_view faceFeature(std::string_view text) {
     return "Eyes";
   if(contains(text, "nose") || contains(text, "nasal") || contains(text, "nostril"))
     return "Nose";
-  bool ears = hasWord(text, "ear") || hasWord(text, "ears");
-  for(size_t at = text.find("ears"); !ears && at != std::string_view::npos; at = text.find("ears", at + 1))
-    ears = at + 4 < text.size() && std::isdigit(static_cast<unsigned char>(text[at + 4]));
+  bool ears = hasWord(text, "ear") || hasWord(text, kEars);
+  for(size_t at = text.find(kEars); !ears && at != std::string_view::npos; at = text.find(kEars, at + 1))
+    ears = at + kEars.size() < text.size() && std::isdigit(static_cast<unsigned char>(text[at + kEars.size()]));
   if(ears)
     return "Ears";
   if(contains(text, "cheek") || contains(text, "jaw") || contains(text, "chin"))
@@ -204,14 +214,13 @@ MorphPlace placeOf(const MorphDial& dial) {
       return {MorphTab::Expression, std::string(feature.empty() ? what : feature)};
     }
     // these move a body's shape about, rather than posing it
-    if(label.starts_with("breast")
-       && (label.size() == 6 || label == "breasts" || !wordChar(label[label.starts_with("breasts") ? 7 : 6])))
+    if(startsWithWord(label, kBreast) || startsWithWord(label, kBreasts))
       return {MorphTab::Body, "Chest"};
     return {MorphTab::Pose, std::string(std::ranges::contains(kPoseAreas, area) || !area.empty() ? area : "Other")};
   }
 
   // a character, its head or its body, whichever folder its maker chose; a proportion is not one
-  const bool proportion = label.starts_with("proportion") && (label.size() == 10 || !wordChar(label[10]));
+  const bool proportion = startsWithWord(label, kProportion);
   const bool asymmetry  = contains(label, "asymmetry");
   const bool under      = lowerPath.starts_with("/people") || lowerPath.starts_with("/full body");
   if(!proportion && !asymmetry && (under || endsWithWord(label, "head") || endsWithWord(label, "body"))
@@ -355,8 +364,14 @@ std::vector<MorphRow> morphRows(const std::vector<MorphDial>&  dials,
         heading.open = open;
       rows.push_back(std::move(heading));
     }
-    std::ranges::stable_sort(group->dials,
-                             [&](uint32_t a, uint32_t b) { return lowered(dials[a].label) < lowered(dials[b].label); });
+    // by label, whatever its case: each lowered once, not at every comparison
+    std::vector<std::pair<std::string, uint32_t>> byLabel;
+    byLabel.reserve(group->dials.size());
+    for(const uint32_t d : group->dials)
+      byLabel.emplace_back(lowered(dials[d].label), d);
+    std::ranges::stable_sort(byLabel, {}, &std::pair<std::string, uint32_t>::first);
+    for(size_t i = 0; i < byLabel.size(); ++i)
+      group->dials[i] = byLabel[i].second;
     for(const uint32_t d : group->dials)
       if(open || !places[d].pack || changed(d) || options.held.contains(dials[d].name))
         rows.push_back({.dial = d});
@@ -422,6 +437,24 @@ std::vector<std::string> toggleFavourite(const std::vector<std::string>& list, c
   else
     out.push_back(name);
   return out;
+}
+
+uint32_t morphTarget(const std::vector<FigureCandidate>& figures, uint32_t selected, uint32_t last) {
+  for(const uint32_t chosen : {selected, last})
+    if(chosen != 0 && std::ranges::contains(figures, chosen, &FigureCandidate::id))
+      return chosen;
+  const auto only = [&](bool characters) -> uint32_t {
+    uint32_t found = 0;
+    for(const FigureCandidate& figure : figures)
+      if(!characters || figure.character) {
+        if(found != 0)
+          return 0;  // more than one: none is the one
+        found = figure.id;
+      }
+    return found;
+  };
+  const uint32_t character = only(true);
+  return character != 0 ? character : only(false);
 }
 
 }  // namespace fv::app

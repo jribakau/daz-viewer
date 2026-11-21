@@ -29,8 +29,9 @@ constexpr float kLeastDialValue = 1e-4f;
 // what an item's copy of a body's dial has after its name in place of the dial's own tag
 // ("RKS_Leyla_Head-0xa749f78" on the body, "-0xa749f80" on the eyes)
 constexpr std::string_view kHexTag = "-0x";
-// what the store keeps a mesh's binding to a body under, before the two geometries; a dial's deltas,
-// before its file and id; an HD morph's detail, before its file and the levels read
+// what a figure keeps a mesh's binding to a body under, before the two geometries (the disk cache's
+// file is named by it too); a dial's deltas, before its file and id; an HD morph's detail, before its
+// file and the levels read
 constexpr std::string_view kBindingKey = "bound:";
 constexpr std::string_view kCornersKey = "bound corners:";
 constexpr std::string_view kDeltasKey  = "deltas:";
@@ -47,6 +48,9 @@ constexpr std::string_view kNoFolder         = "Morphs";
 constexpr std::string_view kBodySliderFolder = "Shape";
 // A slider's range at most either side of 0: a file can say +-10000, over which no slider is any use
 constexpr float kSliderLimit = 2.0f;
+// A slider whose file gives it a range of nothing (or one turned round) goes this far from its start:
+// a dial's usual 0 to 1
+constexpr float kEmptyRangeSpan = 1.0f;
 // What a morph's name starts with when it is a joint corrective or a controller of Genesis 8's and 9's,
 // not a dial, lower case (Genesis 8.1's facs_jnt_ units are the face's own dials, and are listed); and
 // what an HD morph's ends with ("_hd", "_hd2") or has in it ("HDLv3")
@@ -64,6 +68,41 @@ std::string lowered(std::string_view text) {
   std::string out(text);
   std::ranges::transform(out, out.begin(), [](char c) { return char(std::tolower(static_cast<unsigned char>(c))); });
   return out;
+}
+
+// What a tool starts a morph's name with, which a label made of the name leaves off (the old app's
+// prettyLabel: "blendShape<n>.", "morph_", "Genesis<n>[Female|Male]_" or "__"), lower case
+constexpr std::string_view kBlendShapePrefix = "blendshape";
+constexpr std::string_view kMorphPrefix      = "morph_";
+constexpr std::string_view kGenesisPrefix    = "genesis";
+constexpr std::string_view kGenders[]        = {"female", "male"};
+
+// How long the tool's prefix `lower` (a name, lower case) starts with is; 0 for none
+size_t toolPrefixOf(std::string_view lower) {
+  const auto digitsFrom = [&](size_t at) {
+    while(at < lower.size() && std::isdigit(static_cast<unsigned char>(lower[at])))
+      ++at;
+    return at;
+  };
+  if(lower.starts_with(kMorphPrefix))
+    return kMorphPrefix.size();
+  if(lower.starts_with(kBlendShapePrefix)) {
+    const size_t at = digitsFrom(kBlendShapePrefix.size());
+    return at < lower.size() && lower[at] == '.' ? at + 1 : 0;
+  }
+  if(lower.starts_with(kGenesisPrefix)) {
+    size_t at = digitsFrom(kGenesisPrefix.size());
+    for(const std::string_view gender : kGenders)
+      if(lower.substr(at).starts_with(gender)) {
+        at += gender.size();
+        break;
+      }
+    if(at >= lower.size() || lower[at] != '_')
+      return 0;
+    ++at;
+    return at < lower.size() && lower[at] == '_' ? at + 1 : at;
+  }
+  return 0;
 }
 
 std::filesystem::path pathOf(const std::string& utf8) {
@@ -126,35 +165,21 @@ const MorphDial* copyOf(const MorphIndex& copies, const MorphDial& dial) {
   return dial.name.empty() ? nullptr : copies.find(dial.name);
 }
 
-// A dial's deltas as the store keeps them, or why they couldn't be read
+// A dial's deltas as a figure keeps them, or why they couldn't be read
 struct KeptDeltas {
   std::vector<std::pair<uint32_t, glm::vec3>> deltas;
   std::string                                 error;
 };
-// An HD morph's detail as the store keeps it, or why it couldn't be read
+// An HD morph's detail as a figure keeps it, or why it couldn't be read
 struct KeptHd {
   HdMorph     morph;
   std::string error;
 };
 
-// The deltas of `dial` (any figure's or item's): read the first time they are asked for, then kept
-std::expected<std::shared_ptr<const std::vector<std::pair<uint32_t, glm::vec3>>>, std::string> keptDeltas(AssetStore& store,
-                                                                                                          const MorphDial& dial,
-                                                                                                          std::atomic<size_t>& read) {
-  const auto kept = store.remember<KeptDeltas>(std::format("{}{}#{}", kDeltasKey, lowered(dial.file), dial.id), [&] {
-    ++read;
-    auto deltas = readDeltas(store, dial);
-    return std::make_shared<const KeptDeltas>(deltas ? KeptDeltas{.deltas = std::move(*deltas)} :
-                                                       KeptDeltas{.error = deltas.error()});
-  });
-  if(!kept->error.empty())
-    return std::unexpected(kept->error);
-  return std::shared_ptr<const std::vector<std::pair<uint32_t, glm::vec3>>>(kept, &kept->deltas);
-}
-
-// The detail of `dial`'s HD morph, its levels up to `levels`: read the first time it is asked for, then kept
-std::shared_ptr<const KeptHd> keptHd(AssetStore& store, const MorphDial& dial, uint32_t levels) {
-  return store.remember<KeptHd>(std::format("{}{}@{}", kHdKey, lowered(dial.hdFile), levels), [&] {
+// The detail of `dial`'s HD morph, its levels up to `levels`: read the first time it is asked for, then
+// kept in `kept` (its figure's)
+std::shared_ptr<const KeptHd> keptHd(KeptOnce& kept, AssetStore& store, const MorphDial& dial, uint32_t levels) {
+  return kept.get<KeptHd>(std::format("{}{}@{}", kHdKey, lowered(dial.hdFile), levels), [&] {
     const auto path = store.library().find(dial.hdFile);
     if(!path)
       return std::make_shared<const KeptHd>(
@@ -212,6 +237,25 @@ scene::ModelVertices remade(const scene::ModelVertices&   was,
 }
 }  // namespace
 
+std::string prettyDialLabel(std::string_view name) {
+  const std::string_view rest = name.substr(toolPrefixOf(lowered(name)));
+  std::string            out;
+  for(size_t i = 0; i < rest.size(); ++i) {
+    const char c = rest[i];
+    if(c == '_') {
+      if(out.empty() || out.back() != ' ')
+        out.push_back(' ');  // a run of them is one space
+      continue;
+    }
+    // a word in camelCase: a capital after a small letter starts the next
+    if(i > 0 && std::isupper(static_cast<unsigned char>(c)) && std::islower(static_cast<unsigned char>(rest[i - 1])))
+      out.push_back(' ');
+    out.push_back(c);
+  }
+  const size_t first = out.find_first_not_of(" \t"), last = out.find_last_not_of(" \t");
+  return first == std::string::npos ? std::string(name) : out.substr(first, last - first + 1);  // nothing left: the name
+}
+
 EditableFigure::EditableFigure(AssetStore& store, Parts parts)
     : m_parts(std::move(parts)) {
   if(!m_parts.morphFolder.empty())
@@ -242,6 +286,13 @@ EditableFigure::EditableFigure(AssetStore& store, Parts parts)
   }
   for(const auto& [id, value] : m_parts.own)
     m_graph.own[channelKey(id, kDialValue)] = value;
+  // what its items hold of their own: their copies of its dials, and which of its dials they copy
+  for(const WornMesh& worn : m_parts.worn)
+    m_copies.push_back(worn.morphFolder.empty() ? nullptr : indexMorphs(store, worn.morphFolder));
+  m_copied.assign(count, 0);
+  for(uint32_t d = 0; d < count; ++d)
+    for(size_t w = 0; w < m_parts.worn.size() && !m_copied[d]; ++w)
+      m_copied[d] = copyFor(w, d) ? 1 : 0;
   // the dials with deltas that move with none of the user's: driven by a formula, or standing off 0
   for(uint32_t d = 0; d < count; ++d) {
     const MorphDial& each = dial(d);
@@ -250,17 +301,28 @@ EditableFigure::EditableFigure(AssetStore& store, Parts parts)
     float            base = own == m_graph.own.end() ? 0.0f : own->second;
     if(each.limits)
       base = std::clamp(base, each.limits->first, each.limits->second);
-    if(each.vertexCount > 0 && (m_graph.into.contains(key) || base != 0.0f))
+    if((each.vertexCount > 0 || m_copied[d]) && (m_graph.into.contains(key) || base != 0.0f))
       m_meshDials.push_back(d);
   }
-  for(const WornMesh& worn : m_parts.worn)
-    m_copies.push_back(worn.morphFolder.empty() ? nullptr : indexMorphs(store, worn.morphFolder));
   nameDials();
 }
 
 const MorphDial& EditableFigure::dial(uint32_t d) const {
   const size_t indexed = m_index ? m_index->dials.size() : 0;
   return d < indexed ? m_index->dials[d] : m_extra[d - indexed];
+}
+
+const MorphDial* EditableFigure::copyFor(size_t w, uint32_t d) const {
+  const size_t bodyCount = m_parts.meshes.empty() ? 0 : m_parts.meshes.front().mesh.positions.size();
+  const size_t indexed   = m_index ? m_index->dials.size() : 0;
+  // a body slider is the app's own: no item has a copy of it
+  if(!m_copies[w] || bodyCount == 0 || d >= indexed)
+    return nullptr;
+  const MorphDial& each = dial(d);
+  if(each.vertexCount != bodyCount && each.vertexCount != 0)
+    return nullptr;  // a dial for another of its meshes
+  const MorphDial* copy = copyOf(*m_copies[w], each);
+  return copy && copy->vertexCount == m_parts.worn[w].mesh.positions.size() ? copy : nullptr;
 }
 
 void EditableFigure::nameDials() {
@@ -283,34 +345,32 @@ void EditableFigure::nameDials() {
     listed[d]                  = !notADial(each) && (d >= indexed || character || (first && !hiddenMorph(m_names[d])));
     m_byName.try_emplace(lowered(m_names[d]), d);
   }
-  const size_t bodyCount = m_parts.meshes.empty() ? 0 : m_parts.meshes.front().mesh.positions.size();
   for(uint32_t d = 0; d < count; ++d) {
     if(!listed[d])
       continue;
     const MorphDial& each = dial(d);
-    DialInfo         info{.name         = m_names[d],
-                          .label        = each.label.empty() ? m_names[d] : each.label,
-                          .folder       = d >= indexed ? std::string(kBodySliderFolder) : folderOf(each.file),
-                          .group        = each.group,
-                          .region       = each.region,
-                          .presentation = each.presentation,
-                          .min          = std::max(-kSliderLimit, each.min),
-                          .max          = std::min(kSliderLimit, each.max),
-                          .rest         = each.value,
-                          .loaded       = each.value,
-                          .character    = own.contains(each.id),
-                          .moves        = each.vertexCount > 0 || each.formulas};
+    // a switch (off 0 untouched) moves what reads it, whatever its own file holds
+    DialInfo info{.name         = m_names[d],
+                  .label        = each.label.empty() ? prettyDialLabel(m_names[d]) : each.label,
+                  .folder       = d >= indexed ? std::string(kBodySliderFolder) : folderOf(each.file),
+                  .group        = each.group,
+                  .region       = each.region,
+                  .presentation = each.presentation,
+                  .min          = std::max(-kSliderLimit, each.min),
+                  .max          = std::min(kSliderLimit, each.max),
+                  .rest         = each.value,
+                  .loaded       = each.value,
+                  .character    = own.contains(each.id),
+                  .moves        = each.vertexCount > 0 || each.formulas || each.value != 0.0f};
     for(const auto& [id, value] : m_parts.own)
       if(id == each.id)
         info.loaded = value;
     if(info.max <= info.min)
-      info.max = info.min + 1.0f;  // a range of nothing is no slider
-    if(each.vertexCount == bodyCount && bodyCount > 0)
-      for(size_t w = 0; w < m_parts.worn.size(); ++w)
-        if(const MorphDial* copy = m_copies[w] ? copyOf(*m_copies[w], each) : nullptr;
-           copy && copy->vertexCount == m_parts.worn[w].mesh.positions.size()
-           && !std::ranges::contains(info.items, m_parts.worn[w].item))
-          info.items.push_back(m_parts.worn[w].item);
+      info.max = info.min + kEmptyRangeSpan;  // a range of nothing is no slider
+    // the items with a copy of their own of it, which it moves: also a dial whose deltas only they hold
+    for(size_t w = 0; w < m_parts.worn.size(); ++w)
+      if(copyFor(w, d) && !std::ranges::contains(info.items, m_parts.worn[w].item))
+        info.items.push_back(m_parts.worn[w].item);
     m_listed.push_back(std::move(info));
     m_listedDial.push_back(d);
   }
@@ -338,6 +398,9 @@ std::vector<std::string> EditableFigure::named(DialValues& values) const {
       out[m_names[*d]] = value;
     else
       missing.push_back(name);
+  // kept as they came, after those it has: a name it hasn't is no dial's, so none of them takes its place
+  for(const std::string& name : missing)
+    out.try_emplace(name, values.find(name)->second);
   values = std::move(out);
   return missing;
 }
@@ -369,7 +432,23 @@ std::expected<std::shared_ptr<const EditableFigure::Deltas>, std::string> Editab
       return made;
     return std::make_shared<const Deltas>();
   }
+  if(dial(d).vertexCount == 0)
+    return std::make_shared<const Deltas>();  // a controller: its deltas, if any, are its items' copies'
   return keptDeltas(store, dial(d), read);
+}
+
+std::expected<std::shared_ptr<const EditableFigure::Deltas>, std::string> EditableFigure::keptDeltas(AssetStore& store,
+                                                                                                     const MorphDial& dial,
+                                                                                                     std::atomic<size_t>& read) const {
+  const auto kept = m_kept.get<KeptDeltas>(std::format("{}{}#{}", kDeltasKey, lowered(dial.file), dial.id), [&] {
+    ++read;
+    auto deltas = readDeltas(store, dial);
+    return std::make_shared<const KeptDeltas>(deltas ? KeptDeltas{.deltas = std::move(*deltas)} :
+                                                       KeptDeltas{.error = deltas.error()});
+  });
+  if(!kept->error.empty())
+    return std::unexpected(kept->error);
+  return std::shared_ptr<const Deltas>(kept, &kept->deltas);
 }
 
 const SurfaceIndex& EditableFigure::surface() const {
@@ -397,7 +476,7 @@ std::shared_ptr<const std::vector<SurfacePoint>> EditableFigure::bindingOf(Asset
       limbs[v] = boneLimbs[worn.strongest[v]];
     return bindToSurface(on, worn.mesh.positions, limbs);
   };
-  return store.remember<std::vector<SurfacePoint>>(key, [&] {
+  return m_kept.get<std::vector<SurfacePoint>>(key, [&] {
     const uint64_t bodies = body.mesh.positions.size(), points = worn.mesh.positions.size();
     // the disk cache's, where it holds them for the two geometries' files as they are
     const auto stampOfGeometry = [&](const std::string& geometry) -> std::optional<FileStamp> {
@@ -431,11 +510,9 @@ std::shared_ptr<const std::vector<SurfacePoint>> EditableFigure::bindingOf(Asset
   });
 }
 
-std::shared_ptr<const std::vector<uint32_t>> EditableFigure::cornersOf(AssetStore&                      store,
-                                                                       size_t                           w,
-                                                                       const std::vector<SurfacePoint>& binding) const {
+std::shared_ptr<const std::vector<uint32_t>> EditableFigure::cornersOf(size_t w, const std::vector<SurfacePoint>& binding) const {
   const std::string key = std::format("{}{}|{}", kCornersKey, m_parts.meshes.front().geometry, m_parts.worn[w].geometry);
-  return store.remember<std::vector<uint32_t>>(key, [&] {
+  return m_kept.get<std::vector<uint32_t>>(key, [&] {
     // a mark a body vertex, not a sort of a strand hair's millions of corners
     std::vector<uint8_t> bound(m_parts.meshes.front().mesh.positions.size(), 0);
     for(const SurfacePoint& point : binding)
@@ -485,19 +562,15 @@ Reshaped EditableFigure::reshape(AssetStore&         store,
 
   // every channel: the graph's, the user's dials and the bones' channels (the files', the values' over
   // them) over it
-  ChannelValues            channels(&m_graph);
-  std::vector<uint32_t>    candidates = m_meshDials;
-  std::vector<std::string> unknown;
+  // (a dial it hasn't, kept to be saved back, shapes nothing: its load said so, named())
+  ChannelValues         channels(&m_graph);
+  std::vector<uint32_t> candidates = m_meshDials;
   for(const auto& [name, value] : values.dials)
     if(const auto d = find(name)) {
       channels.setOwn(channelKey(dial(*d).id, kDialValue), value);
-      if(dial(*d).vertexCount > 0)
+      if(dial(*d).vertexCount > 0 || m_copied[*d])
         candidates.push_back(*d);
-    } else
-      unknown.push_back(name);
-  if(!unknown.empty())
-    note(std::format("its morphs {} aren't in its Morphs folder", unknown.front())
-         + (unknown.size() > 1 ? std::format(" and {} more", unknown.size() - 1) : ""));
+    }
   std::vector<BoneChannels> bones;
   for(const Bone& bone : rest.bones)
     bones.push_back(bone.channels);
@@ -577,7 +650,7 @@ Reshaped EditableFigure::reshape(AssetStore&         store,
         next.detail.reset();
         auto detail = std::make_shared<scene::SubdivisionDetail>();
         for(const auto& [d, weight] : hd) {
-          const auto kept = keptHd(store, dial(d), uint32_t(own.subdivision->levels.size()));
+          const auto kept = keptHd(m_kept, store, dial(d), uint32_t(own.subdivision->levels.size()));
           if(!kept->error.empty()) {
             note(kept->error);
             continue;
@@ -639,8 +712,8 @@ Reshaped EditableFigure::reshape(AssetStore&         store,
     if(m_copies[w] && meshCount > 0)
       for(size_t i = 0; i < moving.size(); ++i) {
         const auto& [d, weight] = moving[i];
-        const MorphDial* copy   = dial(d).vertexCount == shift.size() ? copyOf(*m_copies[w], dial(d)) : nullptr;
-        if(!copy || copy->vertexCount != count)
+        const MorphDial* copy   = m_copied[d] ? copyFor(w, d) : nullptr;
+        if(!copy)
           continue;
         own.emplace_back(uint32_t(copy - m_copies[w]->dials.data()), weight);
         copied.push_back(i);
@@ -654,7 +727,7 @@ Reshaped EditableFigure::reshape(AssetStore&         store,
     if(sameOwn) {
       bool moved = anyChanged;
       if(moved && binding)
-        moved = std::ranges::any_of(*cornersOf(store, w, *binding), [&](uint32_t corner) { return changed[corner] != 0; });
+        moved = std::ranges::any_of(*cornersOf(w, *binding), [&](uint32_t corner) { return changed[corner] != 0; });
       if(!moved) {
         ++kept;
         shape->own[w] = std::move(own);

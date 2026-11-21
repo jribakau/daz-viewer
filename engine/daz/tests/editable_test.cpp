@@ -82,6 +82,12 @@ void writeCharacter() {
   write("data/rig/Morphs/Test/Shapes/Hidden.dsf", R"({"modifier_library": [
     {"id": "Hidden", "name": "Hidden", "parent": "#Figure", "channel": {"id": "value", "value": 0, "visible": false},
      "morph": {"vertex_count": 6, "deltas": {"values": [[0, 1, 0, 0]]}}}]})");
+  // a dial whose deltas only the eyes' copy holds (Genesis 9's Eye Pupils Dilate), and a switch: on
+  // untouched, with nothing of its own
+  write("data/rig/Morphs/Test/Shapes/Dilate.dsf", R"({"modifier_library": [
+    {"id": "Dilate", "name": "Dilate", "parent": "#Figure", "channel": {"id": "value", "value": 0}}]})");
+  write("data/rig/Morphs/Test/Shapes/Switch.dsf", R"({"modifier_library": [
+    {"id": "Switch", "name": "Switch", "parent": "#Figure", "channel": {"id": "value", "value": 1}}]})");
   write("data/character.duf", R"({"scene": {"nodes": [
     {"id": "Figure", "url": "/data/rig/rig.dsf#Figure", "geometries": [{"id": "Figure-1", "url": "/data/rig/rig.dsf#body"}]}],
     "modifiers": [{"id": "Long", "url": "/data/rig/Morphs/Test/Shapes/Long.dsf#Long-0x1", "channel": {"id": "value", "current_value": 1}},
@@ -102,8 +108,11 @@ void writeCharacter() {
   write("data/eyes/Morphs/Test/Long.dsf", R"({"modifier_library": [
     {"id": "Long-0x9", "name": "Long", "parent": "#Eyes", "channel": {"id": "value", "value": 0},
      "morph": {"vertex_count": 3, "deltas": {"values": [[0, 0, 0, 7]]}}}]})");
+  write("data/eyes/Morphs/Test/Dilate.dsf", R"({"modifier_library": [
+    {"id": "Dilate", "name": "Dilate", "parent": "#Eyes", "channel": {"id": "value", "value": 0},
+     "morph": {"vertex_count": 3, "deltas": {"values": [[1, 0, 3, 0]]}}}]})");
   write("data/eyes.duf", R"({"scene": {"nodes": [
-    {"id": "Eyes", "url": "/data/eyes/eyes.dsf#Eyes", "geometries": [{"id": "Eyes-1", "url": "/data/eyes/eyes.dsf#eyes"}]}]}})");
+    {"id": "Eyes", "label": "Test Eyes", "url": "/data/eyes/eyes.dsf#Eyes", "geometries": [{"id": "Eyes-1", "url": "/data/eyes/eyes.dsf#eyes"}]}]}})");
 }
 
 const AssetRequest kCharacter{.asset = "data/character.duf", .worn = {{.asset = "data/shirt.duf"}, {.asset = "data/eyes.duf"}}};
@@ -129,9 +138,10 @@ TEST(DazEditable, ItsDialsAreNamedAndListedAsTheOldAppNamedAndListedThem) {
   EXPECT_EQ(figure.loadedValue("Long-0x1"), 1.0f);
   EXPECT_EQ(figure.loadedValue("Lift"), 0.0f);
   EXPECT_EQ(figure.restValues(), (fv::daz::DialValues{{"Long-0x1", 0.0f}}));
+  // one it hasn't (a product not installed here) kept as it came, to be saved back
   fv::daz::DialValues values{{"lift", 0.5f}, {"Frown", 1.0f}};
   EXPECT_EQ(figure.named(values), std::vector<std::string>{"Frown"});
-  EXPECT_EQ(values, (fv::daz::DialValues{{"Lift", 0.5f}}));
+  EXPECT_EQ(values, (fv::daz::DialValues{{"Frown", 1.0f}, {"Lift", 0.5f}}));
 
   // listed: not the joint corrective, nor what its file hides; the character's as hers, with its label,
   // its folder, its range and the eyes' copy
@@ -139,7 +149,7 @@ TEST(DazEditable, ItsDialsAreNamedAndListedAsTheOldAppNamedAndListedThem) {
   for(const fv::daz::DialInfo& dial : figure.dials())
     names.push_back(dial.name);
   std::ranges::sort(names);
-  EXPECT_EQ(names, (std::vector<std::string>{"Ctrl", "Lift", "Long-0x1", "Tip"}));
+  EXPECT_EQ(names, (std::vector<std::string>{"Ctrl", "Dilate", "Lift", "Long-0x1", "Switch", "Tip"}));
   const auto long_ = std::ranges::find(figure.dials(), "Long-0x1", &fv::daz::DialInfo::name);
   ASSERT_NE(long_, figure.dials().end());
   EXPECT_EQ(long_->label, "Long Arm");
@@ -150,8 +160,61 @@ TEST(DazEditable, ItsDialsAreNamedAndListedAsTheOldAppNamedAndListedThem) {
   EXPECT_EQ(long_->min, -1.0f);
   EXPECT_TRUE(long_->character);
   EXPECT_EQ(long_->loaded, 1.0f);
-  EXPECT_EQ(long_->items, std::vector<std::string>{"Eyes"});
+  EXPECT_EQ(long_->items, std::vector<std::string>{"Test Eyes"});  // by the item's label
   EXPECT_TRUE(std::ranges::find(figure.dials(), "Ctrl", &fv::daz::DialInfo::name)->moves);
+  // a dial only the eyes' copy gives deltas moves them; a switch moves what reads it
+  const auto dilate = std::ranges::find(figure.dials(), "Dilate", &fv::daz::DialInfo::name);
+  EXPECT_FALSE(dilate->moves);
+  EXPECT_EQ(dilate->items, std::vector<std::string>{"Test Eyes"});
+  EXPECT_TRUE(std::ranges::find(figure.dials(), "Switch", &fv::daz::DialInfo::name)->moves);
+  // a label made of a name where its file gives none, as the old app made it
+  EXPECT_EQ(std::ranges::find(figure.dials(), "Lift", &fv::daz::DialInfo::name)->label, "Lift");
+  EXPECT_EQ(fv::daz::prettyDialLabel("Genesis9_BodyHeavy"), "Body Heavy");
+  EXPECT_EQ(fv::daz::prettyDialLabel("Genesis8Female__eCTRLSmile"), "e CTRLSmile");
+  EXPECT_EQ(fv::daz::prettyDialLabel("blendShape2.Jaw_Open"), "Jaw Open");
+  EXPECT_EQ(fv::daz::prettyDialLabel("morph_noseWide"), "nose Wide");
+  EXPECT_EQ(fv::daz::prettyDialLabel("GenesisFace"), "Genesis Face");  // not a tool's prefix
+  EXPECT_EQ(fv::daz::prettyDialLabel("morph_"), "morph_");
+}
+
+TEST(DazEditable, ADialWhoseDeltasOnlyAnItemsCopyHoldsMovesThatItem) {
+  writeCharacter();
+  AssetStore store(Library({library()}));
+  const auto loaded = loadAsset(store, kCharacter);
+  ASSERT_TRUE(loaded) << loaded.error();
+  const auto dilated = loaded->figure->reshape(store, {.dials = {{"Dilate", 1.0f}}}, loaded->model, loaded->shape.get());
+  EXPECT_TRUE(dilated.notes.empty()) << dilated.notes[0];
+  // the eyes (the third set) moved by their copy, 3 cm up; the body and the shirt kept
+  const auto& eyes = positionsOf(dilated.model, 2);
+  const auto& was  = positionsOf(loaded->model, 2);
+  ASSERT_EQ(eyes.size(), was.size());
+  size_t moved = 0;
+  for(size_t v = 0; v < eyes.size(); ++v)
+    if(eyes[v] != was[v]) {
+      ++moved;
+      EXPECT_NEAR(eyes[v].y - was[v].y, 0.03f, 1e-6f);
+    }
+  EXPECT_EQ(moved, 1u);
+  EXPECT_EQ(dilated.model.vertices.item(0), loaded->model.vertices.item(0));
+  EXPECT_EQ(dilated.model.vertices.item(1), loaded->model.vertices.item(1));
+  // as a load at it makes them
+  AssetRequest request = kCharacter;
+  request.morphs       = {{"Dilate", 1.0f}};
+  const auto expected  = loadAsset(store, request);
+  ASSERT_TRUE(expected) << expected.error();
+  EXPECT_EQ(eyes, positionsOf(expected->model, 2));
+}
+
+TEST(DazEditable, WhatAFigureReadsGoesWithItNotWithTheStore) {
+  writeCharacter();
+  AssetStore store(Library({library()}));
+  const auto first = loadAsset(store, kCharacter);
+  ASSERT_TRUE(first) << first.error();
+  EXPECT_EQ(first->figure->reshape(store, {.dials = {{"Tip", 0.2f}}}, first->model, first->shape.get()).read, 1u);
+  // another figure of the same files reads them for itself: none is kept by the store for the next
+  const auto second = loadAsset(store, kCharacter);
+  ASSERT_TRUE(second) << second.error();
+  EXPECT_EQ(second->figure->reshape(store, {.dials = {{"Tip", 0.2f}}}, second->model, second->shape.get()).read, 1u);
 }
 
 TEST(DazEditable, AReshapeMakesWhatALoadAtItsValuesMakes) {
@@ -364,4 +427,22 @@ TEST(DazEditable, LeylaIsReshapedFastEnoughToFollowASlider) {
         dial.c_str(), steps.front(), read, later[later.size() / 2], later.back(), kept);
     EXPECT_LT(later[later.size() / 2], 100.0);
   }
+
+  // Genesis 9's Eye Pupils Dilate: no deltas of its own, its eyes' copy moves them
+  const std::string dilate = loaded->figure->nameOf("facs_bs_EyePupilsDilate");
+  ASSERT_FALSE(dilate.empty());
+  const auto info = std::ranges::find(loaded->figure->dials(), dilate, &fv::daz::DialInfo::name);
+  ASSERT_NE(info, loaded->figure->dials().end()) << dilate;
+  ASSERT_FALSE(info->items.empty());
+  std::printf("  %s moves %s\n", info->label.c_str(), info->items.front().c_str());
+  ShapeValues values   = loaded->shape->values;
+  values.dials[dilate] = 1.0f;
+  const auto at        = std::chrono::steady_clock::now();
+  const auto dilated   = loaded->figure->reshape(store, values, loaded->model, loaded->shape.get());
+  size_t     moved     = 0;
+  for(size_t set = 0; set < dilated.model.vertices.size(); ++set)
+    moved += dilated.model.vertices.item(set) != loaded->model.vertices.item(set) ? 1 : 0;
+  std::printf("  dilated in %.1f ms: %zu of %zu vertex sets made again\n", msSince(at), moved, dilated.model.vertices.size());
+  EXPECT_GE(moved, 1u);
+  EXPECT_LT(moved, dilated.model.vertices.size());
 }

@@ -2,6 +2,7 @@
 
 #include "engine/daz/follow.hpp"
 #include "engine/daz/formula.hpp"
+#include "engine/daz/kept.hpp"
 #include "engine/daz/library.hpp"
 #include "engine/daz/mesh.hpp"
 #include "engine/daz/morph.hpp"
@@ -32,20 +33,27 @@ using DialValues = std::map<std::string, float, std::less<>>;
 
 /// A value a scene sets on a bone's channel (a scene file's pose)
 struct PoseValue {
-  std::string bone;  ///< its id, or its name
-  Motion      motion                             = Motion::Rotation;
-  int         axis                               = 0;  ///< 0 to 2, or kGeneralAxis for a general scale
-  float       value                              = 0.0f;
+  std::string bone;                       ///< its id, or its name
+  Motion      motion = Motion::Rotation;  ///< which of its channels: a turn, a move, a scale
+  int         axis   = 0;                 ///< 0 to 2, or kGeneralAxis for a general scale
+  float       value  = 0.0f;              ///< degrees, centimetres, or a scale's factor
   bool        operator==(const PoseValue&) const = default;
 };
 
 /// What shapes and poses a figure: its dials, by name, over its own (its file's: a character's shape);
 /// and its bones' channels, over its files'
 struct ShapeValues {
+  /// The user's dials, by the name a scene file gives each; a name the figure hasn't (a product not
+  /// installed here) is kept as it came, shaping nothing, so a save writes it back
   DialValues             dials;
-  std::vector<PoseValue> pose;
+  std::vector<PoseValue> pose;  ///< its bones' channels where the scene or a shape preset sets them
   bool                   operator==(const ShapeValues&) const = default;
 };
+
+/// A dial's label made from its name, where its file gives none (the old app's prettyLabel): a tool's
+/// prefix off ("Genesis9_", "morph_", "blendShape1."), underscores as spaces, a camelCase word split
+/// ("Genesis9_BodyHeavy": "Body Heavy"); the name itself when nothing is left
+std::string prettyDialLabel(std::string_view name);
 
 /// What a figure's general body sliders say they are (DialInfo::presentation): the old app's, which a
 /// figure's own morphs can't give (Genesis 9 has none for the waist), made from its skin and bones
@@ -53,19 +61,21 @@ constexpr std::string_view kBodySlider = "Modifier/FvShape";
 
 /// A dial of a figure, as a list of them shows it
 struct DialInfo {
-  std::string name;              ///< as a scene file names it: DialValues' key
-  std::string label;             ///< its channel's label, else its name
-  std::string folder;            ///< the product's folder it came from, under Morphs ("Base Pose Head")
-  std::string group;             ///< DAZ's parameter group ("/Full Body/People/Feminine"); empty when none
-  std::string region;            ///< DAZ's region ("Legs")
-  std::string presentation;      ///< DAZ's presentation ("Modifier/Shape"); kBodySlider for a body slider
-  float       min       = 0.0f;  ///< its slider's range
-  float       max       = 1.0f;
-  float       rest      = 0.0f;    ///< where its file stands it untouched
-  float       loaded    = 0.0f;    ///< where the figure's file stands it: its value with none of the user's dials
-  bool        character = false;   ///< the figure's file sets it (a character's shape), apart from the user's dials
-  bool        moves     = false;   ///< it has deltas or formulas: one with neither moves only an item's copy of it
-  std::vector<std::string> items;  ///< the worn items with a copy of their own of it, by name
+  std::string name;               ///< as a scene file names it: DialValues' key
+  std::string label;              ///< its channel's label, else its name
+  std::string folder;             ///< the product's folder it came from, under Morphs ("Base Pose Head")
+  std::string group;              ///< DAZ's parameter group ("/Full Body/People/Feminine"); empty when none
+  std::string region;             ///< DAZ's region ("Legs")
+  std::string presentation;       ///< DAZ's presentation ("Modifier/Shape"); kBodySlider for a body slider
+  float       min       = 0.0f;   ///< its slider's start
+  float       max       = 1.0f;   ///< its slider's end
+  float       rest      = 0.0f;   ///< where its file stands it untouched
+  float       loaded    = 0.0f;   ///< where the figure's file stands it: its value with none of the user's dials
+  bool        character = false;  ///< the figure's file sets it (a character's shape), apart from the user's dials
+  /// It has deltas or formulas, or stands off 0 untouched (a switch other dials read): one with none
+  /// of them moves only an item's copy of it
+  bool                     moves = false;
+  std::vector<std::string> items;  ///< the worn items with a copy of their own of it, by label ("Genesis 9 Eyes")
 };
 
 /// What made a figure's model as it is (EditableFigure::reshape): its values, and of each mesh it
@@ -108,8 +118,8 @@ struct Reshaped {
 };
 
 /// A DAZ figure kept to be shaped and posed again without reading its files again: its meshes at rest,
-/// the deltas of its Morphs folder's dials (each read the first time it is used, then kept by the
-/// store), the formulas between its dials and bones, its rig, what its worn items are fitted by and
+/// the deltas of its Morphs folder's dials (each read the first time it is used, then kept while the
+/// figure lives), the formulas between its dials and bones, its rig, what its worn items are fitted by and
 /// their own copies of its dials, its SubD refinements and its HD morphs' detail. Never changed once
 /// made (what it works out late it keeps behind a once-flag), so every version of the document shares
 /// it; any thread may reshape it.
@@ -117,25 +127,25 @@ class EditableFigure {
 public:
   /// A mesh of the figure's own, which its dials shape
   struct OwnMesh {
-    uint32_t                                  set = 0;  ///< the model's vertex set
-    PolygonMesh                               mesh;     ///< at rest, centimetres
-    std::optional<UvSet>                      uvs;
-    size_t                                    groups = 0;
+    uint32_t                                  set = 0;      ///< the model's vertex set
+    PolygonMesh                               mesh;         ///< at rest, centimetres
+    std::optional<UvSet>                      uvs;          ///< what its triangles are textured by; none for none
+    size_t                                    groups = 0;   ///< its material groups, a part each
     std::vector<uint32_t>                     strongest;    ///< each position's strongest bone
     std::string                               geometry;     ///< its definition's file and id
     std::shared_ptr<const scene::Subdivision> subdivision;  ///< a SubD mesh's, which its HD dials add detail to
   };
   /// A mesh of what the figure wears, fitted to its shape
   struct WornMesh {
-    uint32_t                set = 0;
-    PolygonMesh             mesh;  ///< at rest, centimetres
-    std::optional<UvSet>    uvs;
-    size_t                  groups = 0;
-    std::vector<uint32_t>   strongest;
-    std::optional<Rigidity> rigidity;
+    uint32_t                set = 0;      ///< the model's vertex set
+    PolygonMesh             mesh;         ///< at rest, centimetres
+    std::optional<UvSet>    uvs;          ///< what its triangles are textured by; none for none
+    size_t                  groups = 0;   ///< its material groups, a part each
+    std::vector<uint32_t>   strongest;    ///< each position's strongest bone, what limb it is bound within
+    std::optional<Rigidity> rigidity;     ///< its rigid groups (an eyeball), each moved as one block
     std::string             morphFolder;  ///< where its own copies of the body's dials would be
-    std::string             geometry;
-    std::string             item;  ///< its node's name, as a list of dials says what a dial moves
+    std::string             geometry;     ///< its definition's file and id
+    std::string             item;  ///< its node's label ("Genesis 9 Eyes"), as a list of dials says what a dial moves
   };
   /// What a figure is made of, as its load read it
   struct Parts {
@@ -173,8 +183,9 @@ public:
   /// The name a scene file gives the dial `name` means (by its id, its name or its file's stem, in any
   /// case); empty when it has none of that name
   std::string nameOf(std::string_view name) const;
-  /// `values` with each dial by the name a scene file gives it, and those it hasn't left out
-  /// @return their names
+  /// `values` with each dial by the name a scene file gives it; those it hasn't are kept as they are
+  /// (they shape nothing, and a save writes them back)
+  /// @return the names of those it hasn't
   std::vector<std::string> named(DialValues& values) const;
   /// Where the figure's file stands the dial of `name` (DialValues' key): its value with none of the
   /// user's dials; none for a dial it hasn't
@@ -190,32 +201,44 @@ public:
 private:
   using Deltas = std::vector<std::pair<uint32_t, glm::vec3>>;
 
-  const MorphDial&        dial(uint32_t d) const;
+  /// Dial `d`: its Morphs folder's, then its body sliders (m_extra)
+  const MorphDial& dial(uint32_t d) const;
+  /// The dial `name` means (by the name a scene file gives it, its id, its name or its file's stem, in
+  /// any case); none when it has none of that name
   std::optional<uint32_t> find(std::string_view name) const;
-  /// The deltas of dial `d`: read once, then kept by the store (a body slider's, made with it)
+  /// The deltas of `dial` (the figure's or an item's copy): read once, then kept while the figure lives
   /// @param read counts a read
+  std::expected<std::shared_ptr<const Deltas>, std::string> keptDeltas(AssetStore&          store,
+                                                                       const MorphDial&     dial,
+                                                                       std::atomic<size_t>& read) const;
+  /// The deltas of dial `d`: keptDeltas' (a body slider's, made with it; none for one that has none)
   std::expected<std::shared_ptr<const Deltas>, std::string> deltasOf(AssetStore& store, uint32_t d, std::atomic<size_t>& read) const;
   /// The body at rest as a surface what it wears is bound to, made the first time an item is fitted
   const SurfaceIndex& surface() const;
-  /// What worn mesh `w`'s vertices are bound to on the body at rest: the store's, else bound and kept
+  /// What worn mesh `w`'s vertices are bound to on the body at rest: the disk cache's, else bound;
+  /// kept while the figure lives
   std::shared_ptr<const std::vector<SurfacePoint>> bindingOf(AssetStore& store, size_t w) const;
   /// The body's vertices worn mesh `w` is bound to (`binding`, bindingOf's), each once: what it moves
-  /// with; kept by the store
-  std::shared_ptr<const std::vector<uint32_t>> cornersOf(AssetStore& store, size_t w, const std::vector<SurfacePoint>& binding) const;
+  /// with; kept while the figure lives
+  std::shared_ptr<const std::vector<uint32_t>> cornersOf(size_t w, const std::vector<SurfacePoint>& binding) const;
+  /// Worn mesh `w`'s own copy of dial `d` that moves it: one of its vertex count, of a dial for the
+  /// body's (or a controller's, whose deltas only the items hold); none when it has none
+  const MorphDial* copyFor(size_t w, uint32_t d) const;
   /// The items' own bones' joints bound to the body at rest
   const std::vector<SurfacePoint>& itemJoints() const;
   /// Each dial's name, and the dials a list shows
   void nameDials();
 
-  Parts                                          m_parts;
-  std::shared_ptr<const MorphIndex>              m_index;        // its Morphs folder's; none without one
-  std::vector<MorphDial>                         m_extra;        // its body sliders, numbered after the index's dials
-  std::vector<std::shared_ptr<const Deltas>>     m_extraDeltas;  // a body slider's deltas, one an extra
-  std::vector<Formula>                           m_formulas;     // its body sliders' formulas
-  ChannelGraph                                   m_graph;        // every formula, limit and own value
-  std::vector<uint32_t>                          m_meshDials;  // the dials with deltas that can move: driven, or off 0
-  std::vector<std::string>                       m_names;      // each dial's, as a scene file names it
-  std::unordered_map<std::string, uint32_t>      m_byName;     // each dial by its scene file name
+  Parts                                      m_parts;
+  std::shared_ptr<const MorphIndex>          m_index;        // its Morphs folder's; none without one
+  std::vector<MorphDial>                     m_extra;        // its body sliders, numbered after the index's dials
+  std::vector<std::shared_ptr<const Deltas>> m_extraDeltas;  // a body slider's deltas, one an extra
+  std::vector<Formula>                       m_formulas;     // its body sliders' formulas
+  ChannelGraph                               m_graph;        // every formula, limit and own value
+  std::vector<uint32_t> m_meshDials;  // the dials with deltas (theirs or an item's copy's) that can move: driven, or off 0
+  std::vector<uint8_t>     m_copied;  // each dial: a worn mesh has a copy of its own of it that moves it
+  std::vector<std::string> m_names;   // each dial's, as a scene file names it
+  std::unordered_map<std::string, uint32_t>      m_byName;  // each dial by its scene file name
   std::vector<DialInfo>                          m_listed;
   std::vector<uint32_t>                          m_listedDial;  // each listed one's dial
   std::vector<std::shared_ptr<const MorphIndex>> m_copies;      // each worn mesh's own copies' index; none: none
@@ -226,6 +249,9 @@ private:
   mutable std::unique_ptr<SurfaceIndex> m_surface;
   mutable std::once_flag                m_jointsOnce;
   mutable std::vector<SurfacePoint>     m_itemJoints;
+  // what it reads the first time it is used and keeps while it lives (its dials' deltas, its HD
+  // morphs' detail, what its items are bound by): not the store's, which outlives every document
+  mutable KeptOnce m_kept;
 };
 
 }  // namespace fv::daz
