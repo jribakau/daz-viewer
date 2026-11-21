@@ -90,7 +90,10 @@ struct Material {
   TextureRef specular2RoughnessTexture;  ///< green: times `specular2Roughness`
   /// The light it gives off (glTF's emissive, times KHR_materials_emissive_strength's): radiance in
   /// the scene's light, times its texture's (sRGB) where it has one. 0: none.
-  glm::vec3  emissive = glm::vec3(0.0f);
+  glm::vec3 emissive = glm::vec3(0.0f);
+  /// How much of `emissive` is its strength (KHR_materials_emissive_strength's, a DAZ emitter's
+  /// brightness): its colour is `emissive` over it, as the Material tab splits it (scene::setEmission)
+  float      emissiveStrength = 1.0f;
   TextureRef emissiveTexture;
   /// It gives light off its front alone, the side its triangles wind counter-clockwise toward (an Iray
   /// emitter that isn't Two Sided); else off both

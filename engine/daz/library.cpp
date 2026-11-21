@@ -1,9 +1,11 @@
 #include "engine/daz/library.hpp"
 
 #include "engine/core/mapped_file.hpp"
+#include "engine/daz/script_preset.hpp"
 
 #include <cctype>
 #include <format>
+#include <span>
 
 namespace fv::daz {
 
@@ -133,6 +135,14 @@ AssetStore::Parsed AssetStore::read(const std::string& file, std::string_view sk
   const core::MappedFile mapped = core::MappedFile::open(*path);
   if(!mapped.ok())
     return std::unexpected(mapped.error());
+  // a script material preset (.dsa) is read as the .duf preset it stands for
+  const std::string_view text(reinterpret_cast<const char*>(mapped.bytes().data()), mapped.bytes().size());
+  if(isScriptMaterialsPreset(text)) {
+    const std::optional<std::string> dson = scriptMaterialsPreset(text);
+    if(!dson)
+      return std::unexpected(std::format("{} is a script material preset that sets nothing this app reads", file));
+    return DsonFile::parse(std::as_bytes(std::span(*dson)), file, skipped);
+  }
   return DsonFile::parse(mapped.bytes(), file, skipped);
 }
 

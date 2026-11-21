@@ -27,6 +27,9 @@ constexpr std::string_view kImageFile    = "image_file";
 constexpr std::string_view kShaderBlock = "studio/material/";
 constexpr std::string_view kUber        = "studio/material/uber_iray";
 constexpr std::string_view kBrick       = "studio/material/daz_brick";
+// what names the bricks this renderer draws (shaderOf's, a brick's definition): PBRSkin, a hair's
+constexpr std::string_view kPbrSkin    = "pbrskin";
+constexpr std::string_view kHairShader = "hair";
 
 // The innermost node of a chain ("name://@selection/Genesis9:/Genesis9Eyes:" is Genesis9Eyes); empty
 // for the selection alone
@@ -168,6 +171,25 @@ std::vector<Target> targetsOf(Element scene) {
   return out;
 }
 
+// Whether a setting sets something: a value, or an image (not one taken off)
+bool setsSomething(const Setting& setting) {
+  std::string_view text;
+  if(setting.part == kValue)
+    return true;
+  return !setting.value.is_null() && setting.value.get_string().get(text) == simdjson::SUCCESS && !text.empty();
+}
+
+// Whether the renderer draws the shader a shader preset's material is (shaderOf): Iray Uber, PBRSkin,
+// a hair brick, or one that says none
+bool drawnShader(std::string_view shader) {
+  const auto has = [&](std::string_view part) {
+    return !std::ranges::search(shader, part, [](char a, char b) {
+              return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
+            }).empty();
+  };
+  return shader.empty() || shader == kUber || has(kPbrSkin) || has(kHairShader);
+}
+
 // One setting on a surface's channels; `stray`: the preset is another item's, and keeps the maps it
 // would take off
 void apply(const Setting& setting, Channels& channels, const DsonFile& preset, bool stray) {
@@ -269,6 +291,37 @@ PresetResult applyPreset(AssetStore& store, const DsonFile& preset, std::span<Su
     out.mostValues = std::max(out.mostValues, target.values);
   }
   return out;
+}
+
+ShaderPreset shaderPresetOf(const DsonFile& preset) {
+  const auto scene = member(preset.root(), "scene");
+  if(!scene)
+    return ShaderPreset::None;
+  // its material for the surfaces picked: one that names no surface
+  std::optional<Element> picked;
+  simdjson::dom::array   list;
+  if(const auto held = member(*scene, "materials"); held && held->get_array().get(list) == simdjson::SUCCESS)
+    for(const Element material : list)
+      if(!member(material, "groups")) {
+        picked = material;
+        break;
+      }
+  bool   forPicked = picked.has_value();
+  size_t sets = 0, values = 0;
+  for(const Target& target : targetsOf(*scene)) {
+    if(!target.surface.empty())
+      continue;
+    forPicked = true;
+    sets += size_t(std::ranges::count_if(target.settings, setsSomething));
+    values = std::max(values, target.values);
+  }
+  if(!forPicked)
+    return ShaderPreset::None;
+  if(sets == 0)
+    return ShaderPreset::NoValues;
+  if(picked && !drawnShader(shaderOf(*picked)))
+    return ShaderPreset::OtherShader;
+  return values >= kWholeMaterial ? ShaderPreset::Whole : ShaderPreset::Option;
 }
 
 }  // namespace fv::daz

@@ -28,8 +28,8 @@ enum class EditType : uint8_t { Number, Switch, Text, Color };
 /// One of the values the Material tab edits (the old app's `material.set` values, which a scene
 /// file's `edits` keep by these names)
 struct EditKey {
-  std::string_view name;
-  EditType         type = EditType::Number;
+  std::string_view name;                     ///< as a scene file's `edits` and the old app's material.set name it
+  EditType         type = EditType::Number;  ///< what it takes
   /// A number's range: one past it is taken at its end, as the old renderer took it
   float lo = 0.0f;
   float hi = 1.0f;
@@ -99,6 +99,8 @@ inline constexpr std::string_view kBlend  = "blend";
 /// Whether `key` swaps one of a DAZ surface's maps (baseMap ... roughnessMap): an edit its materials are
 /// lowered again for, as its images change
 bool isMapEdit(std::string_view key);
+/// The edits that swap one of a DAZ surface's maps (isMapEdit), in the Material tab's order
+std::span<const std::string_view> mapEditKeys();
 
 /// What the user changed of a material over what its file and presets gave (the old renderer's
 /// mat::Edits): a value for each edit made, none for the rest, which keep the material's own.
@@ -146,10 +148,15 @@ std::span<const std::string_view> fabrics();
 /// A light a material gives off, as the Material tab splits it: a colour within 0 to 1 and how strong
 /// it is, their product the material's emissive
 struct EmissiveSplit {
-  glm::vec3 color     = glm::vec3(0.0f);
-  float     intensity = 1.0f;
+  glm::vec3 color     = glm::vec3(0.0f);  ///< linear, within 0 to 1
+  float     intensity = 1.0f;             ///< what the colour is times (the `emissiveIntensity` edit)
 };
-EmissiveSplit splitEmissive(const glm::vec3& emissive);
+/// `material`'s light as its colour and its strength (Material::emissiveStrength), as the old app showed
+/// them: a glTF's emissiveFactor and KHR_materials_emissive_strength, a DAZ emitter's colour and brightness
+EmissiveSplit splitEmissive(const Material& material);
+/// Gives `material` the light of `color` at `strength`: a colour past 1 (a warm temperature's red)
+/// stops at 1, its excess going into the strength, as the old renderer's lowering had it
+void setEmission(Material& material, const glm::vec3& color, float strength);
 
 /// Lays `edits` over `material`, the drawn ones (EditKey::drawn): its colour (a named metal's where it
 /// has none of its own edited and no map), opacity (seen through below 1), alpha mode, roughness,
@@ -161,6 +168,9 @@ void applyEdits(Material& material, const MaterialEdits& edits);
 /// Each material's key, as a scene file names its edits: its name ("Material-<n>" for one with none, its
 /// place), then "#n" for the n-th after the first of that name ("Body#1")
 std::vector<std::string> materialKeys(std::span<const Material> materials);
+/// The same keys for materials named `names`, in order (a DAZ figure's surfaces, before they are
+/// lowered): materialKeys() is this of their names, so the two never part
+std::vector<std::string> nameKeys(std::span<const std::string> names);
 
 /// What a surface is, as its name says (the old renderer's mat::Kind): what the Material tab groups it by
 /// and which of a figure's choices reach it
@@ -168,13 +178,21 @@ enum class SurfaceKind : uint8_t { Skin, Cornea, Eye, Lashes, Nails, Teeth, Mout
 
 /// The library paths of a DAZ surface's maps, by the slots the Material tab swaps them in; empty for none
 struct SurfaceMaps {
-  std::string base;
-  std::string opacity;
-  std::string normal;
-  std::string bump;
-  std::string roughness;
+  std::string base;       ///< its base colour's (the baseMap edit)
+  std::string opacity;    ///< its cutout's (opacityMap)
+  std::string normal;     ///< its normal map's (normalMap)
+  std::string bump;       ///< its bump's (bumpMap)
+  std::string roughness;  ///< its main reflection's roughness's (roughnessMap)
 
   bool operator==(const SurfaceMaps&) const = default;
+};
+
+/// A map a DAZ surface's channel reads, as the Material tab lists them all
+struct SurfaceTexture {
+  std::string channel;  ///< the channel's name ("Translucency Color")
+  std::string path;     ///< the map's library path
+
+  bool operator==(const SurfaceTexture&) const = default;
 };
 
 /// What a model's material is a surface of, as the Material tab shows it and a figure's choices find it
@@ -188,6 +206,9 @@ struct SurfaceFacts {
   bool        iris    = false;  ///< an eye's surface that shows its iris (an iris colour bakes into it)
   bool        sclera  = false;  ///< one that shows the eye's white
   SurfaceMaps maps;             ///< its maps, which can be swapped; none for a glTF's (its images are its file's)
+  std::vector<SurfaceTexture> textures;  ///< every map its channels read, in their order; none for a glTF's
+  /// The figure's material preset (MaterialChoices, a library path) that set it last; empty: as it came
+  std::string preset;
 
   bool operator==(const SurfaceFacts&) const = default;
 };
@@ -195,9 +216,9 @@ struct SurfaceFacts {
 /// A model's materials made again (a DAZ figure's with other presets, a map swapped, the user's edits):
 /// in place of its own, with the images they read and what each is a surface of
 struct MaterialSet {
-  std::vector<Material>                     materials;
-  std::vector<std::shared_ptr<const Image>> images;
-  std::vector<SurfaceFacts>                 surfaces;  ///< one a material, or none when nothing is known of them
+  std::vector<Material>                     materials;  ///< in place of the model's, one for one
+  std::vector<std::shared_ptr<const Image>> images;     ///< what their textures' indices name
+  std::vector<SurfaceFacts>                 surfaces;   ///< one a material, or none when nothing is known of them
 };
 
 /// The material presets chosen for a DAZ figure from the content library, by library path, in the order
@@ -207,9 +228,9 @@ struct MaterialSet {
 struct MaterialChoices {
   /// A layered image laid over the skin (a tattoo), shown or not, at an opacity (not drawn yet)
   struct Tattoo {
-    std::string rel;
-    bool        on                              = true;
-    float       opacity                         = 1.0f;
+    std::string rel;                                     ///< its preset's library path
+    bool        on                              = true;  ///< shown
+    float       opacity                         = 1.0f;  ///< 0 to 1
     bool        operator==(const Tattoo&) const = default;
   };
   /// A shader preset on a surface: a whole one, and options over it

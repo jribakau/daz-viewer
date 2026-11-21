@@ -17,6 +17,7 @@ constexpr int kBodyGap    = 8;   // px under an open section's last row
 
 Section::Section(const QString& title, const QString& id, bool open, QWidget* parent)
     : QWidget(parent)
+    , m_id(id)
     , m_key(QStringLiteral("sections/") + id) {
   m_header = new QToolButton;
   m_header->setText(title);
@@ -54,6 +55,19 @@ QSize Section::minimumSizeHint() const {
   QSize size = QWidget::minimumSizeHint();
   size.setWidth(std::max(size.width(), m_body->minimumSizeHint().width()));  // folded too
   return size;
+}
+
+void Section::setStartsOpen(bool open) {
+  const QString key = QStringLiteral("sections/") + (open ? m_id : QStringLiteral("+") + m_id);
+  if(key == m_key)
+    return;
+  m_key           = key;
+  const bool left = QSettings().value(m_key, open).toBool();
+  {
+    const QSignalBlocker quiet(m_header);  // as it was left: nothing to save
+    m_header->setChecked(left);
+  }
+  setOpen(left);
 }
 
 void Section::setOpen(bool open) {

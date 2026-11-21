@@ -12,12 +12,14 @@
 #include <algorithm>
 #include <filesystem>
 #include <format>
+#include <map>
 #include <new>
 
 namespace fv::session {
 
 namespace {
 namespace edit = scene::edit;
+using Slot     = Session::PresetSlot;
 
 // The colours a skin chosen takes off its skin, as a tone kept would make every skin the same; and those
 // a makeup chosen takes off (the old app's clearColours)
@@ -30,15 +32,16 @@ constexpr std::string_view kMakeupColours[] = {edit::kMakeupColor, edit::kMakeup
 constexpr std::string_view kMapPlacement[] = {edit::kUvScaleU,    edit::kUvScaleV,      edit::kUvOffsetU,
                                               edit::kUvOffsetV,   edit::kUvRotation,    edit::kFabric,
                                               edit::kFabricScale, edit::kFabricStrength};
-constexpr std::string_view kMapKeys[] = {edit::kBaseMap, edit::kOpacityMap, edit::kNormalMap, edit::kBumpMap, edit::kRoughnessMap};
 // past this share of a figure's skin or eyes a preset is them, as the old app took it (presetChangedEyes)
 constexpr float kMostOf = 0.5f;
+// how many of what a restyle couldn't make the user is told, the rest counted: a message, not the log
+constexpr size_t kNotesTold = 3;
 
 // The edits' swapped maps alone: what a restyle makes the materials of
 std::vector<scene::MaterialEdits> mapsOf(const std::vector<scene::MaterialEdits>& edits) {
   std::vector<scene::MaterialEdits> out;
   for(const scene::MaterialEdits& e : edits)
-    out.push_back(e.only(kMapKeys));
+    out.push_back(e.only(scene::mapEditKeys()));
   return out;
 }
 
@@ -71,6 +74,38 @@ std::vector<uint32_t> skinMaterials(const doc::Prop& prop) {
       out.push_back(uint32_t(m));
   return out;
 }
+
+// What a choice of `file` for a part does to the presets (the old app's choiceReplaced): it isn't one of
+// them any more, and those laid over the part chosen before (`under`, which reach it) go under the new
+// choice, so they go with what they were laid over
+void underChoice(scene::MaterialChoices& choices, const std::string& file, std::span<const std::string> under) {
+  std::erase(choices.presets, file);
+  std::erase(choices.presetsOver, file);
+  for(const std::string& preset : under)
+    if(std::ranges::contains(choices.presetsOver, preset)) {
+      std::erase(choices.presetsOver, preset);
+      choices.presets.push_back(preset);
+    }
+}
+
+// Of the presets laid over the choices, those that land on the figure's eyes (or its skin)
+std::vector<std::string> overPart(daz::AssetStore& store, const daz::MaterialSource& source, const scene::MaterialChoices& choices, bool eyes) {
+  std::vector<std::string> out;
+  for(const std::string& preset : choices.presetsOver)
+    if(const auto reach = daz::presetReach(store, source, preset); reach && (eyes ? reach->eyes : reach->skin) > 0.0f)
+      out.push_back(preset);
+  return out;
+}
+
+// What a restyle couldn't make, as the user is told it: a few of its notes, the rest counted
+std::string toldNotes(const std::string& label, std::span<const std::string> notes) {
+  std::string out = label + ": ";
+  for(size_t n = 0; n < notes.size() && n < kNotesTold; ++n)
+    out += (n ? "; " : "") + notes[n];
+  if(notes.size() > kNotesTold)
+    out += std::format("; and {} more (the log has them)", notes.size() - kNotesTold);
+  return out;
+}
 }  // namespace
 
 namespace detail {
@@ -80,24 +115,32 @@ std::shared_ptr<const doc::PropMaterials> fileMaterials(const scene::Model&     
                                                         std::vector<std::string>& notes) {
   const bool                        daz = prop.kind == io::SceneProp::Kind::Daz;
   std::vector<scene::MaterialEdits> edits;
+  // what the file edits that this model can't take: kept as it is and saved again, so a save doesn't
+  // take it out of the file (a hidden or missing worn item's, a model exported again with other names)
+  std::vector<std::pair<std::string, scene::MaterialEdits>> kept;
   if(!prop.materials.empty()) {
     const std::vector<std::string> keys = scene::materialKeys(model.materials);
     edits.resize(keys.size());
     for(const auto& [key, edited] : prop.materials) {
       const auto at = std::ranges::find(keys, key);
       if(at == keys.end()) {
-        notes.push_back(std::format("its material {} isn't there to edit", key));
+        notes.push_back(std::format("its material {} isn't there to edit: its edits are kept as they are", key));
+        kept.emplace_back(key, edited);
         continue;
       }
       scene::MaterialEdits& into = edits[size_t(at - keys.begin())];
+      scene::MaterialEdits  refused;
       for(const auto& [name, value] : edited.values())
-        if(const scene::EditKey* def = scene::findEditKey(name); def && def->figureOnly && !daz)
-          notes.push_back(std::format("its material {}'s {} is a DAZ surface's: left off", key, name));
-        else
+        if(const scene::EditKey* def = scene::findEditKey(name); def && def->figureOnly && !daz) {
+          notes.push_back(std::format("its material {}'s {} is a DAZ surface's: kept, not drawn", key, name));
+          refused.set(name, value);
+        } else
           into.set(name, value);
+      if(!refused.empty())
+        kept.emplace_back(key, std::move(refused));
     }
   }
-  return doc::madeMaterials(model, daz ? prop.choices : scene::MaterialChoices{}, nullptr, std::move(edits));
+  return doc::madeMaterials(model, daz ? prop.choices : scene::MaterialChoices{}, nullptr, std::move(edits), std::move(kept));
 }
 
 void saveMaterials(const doc::Prop& prop, io::SceneProp& out) {
@@ -111,9 +154,21 @@ void saveMaterials(const doc::Prop& prop, io::SceneProp& out) {
     return;
   out.choices                         = prop.materials->choices;
   const std::vector<std::string> keys = scene::materialKeys(prop.model->materials);
-  for(size_t m = 0; m < prop.materials->edits.size() && m < keys.size(); ++m)
-    if(!prop.materials->edits[m].empty())
-      out.materials.emplace_back(keys[m], prop.materials->edits[m]);
+  auto                           kept = prop.materials->kept;
+  for(size_t m = 0; m < keys.size(); ++m) {
+    scene::MaterialEdits edits = m < prop.materials->edits.size() ? prop.materials->edits[m] : scene::MaterialEdits{};
+    // what the file had of it that this model can't take, with it
+    if(const auto with = std::ranges::find(kept, keys[m], [](const auto& k) { return k.first; }); with != kept.end()) {
+      for(const auto& [name, value] : with->second.values())
+        if(!edits.has(name))
+          edits.set(name, value);
+      kept.erase(with);
+    }
+    if(!edits.empty())
+      out.materials.emplace_back(keys[m], std::move(edits));
+  }
+  for(auto& [key, edits] : kept)
+    out.materials.emplace_back(key, std::move(edits));
 }
 
 }  // namespace detail
@@ -121,6 +176,11 @@ void saveMaterials(const doc::Prop& prop, io::SceneProp& out) {
 void Session::keepMaterialSource(uint32_t id, const std::shared_ptr<const scene::Model>& model, std::shared_ptr<daz::MaterialSource> source) {
   std::erase_if(m_materialSources, [](const auto& kept) { return kept.second.model.expired(); });
   m_materialSources[id] = {.model = model, .source = std::move(source)};
+}
+
+void Session::pruneMaterialSources() {
+  // a new document: no version left can bring back a prop of the one before (its ids aren't used again)
+  std::erase_if(m_materialSources, [this](const auto& kept) { return !m_doc.scene->find(kept.first); });
 }
 
 std::shared_ptr<daz::MaterialSource> Session::materialSource(uint32_t id, const scene::Model* model) const {
@@ -135,30 +195,44 @@ bool Session::restyling(uint32_t id) const {
 }
 
 std::string Session::setMaterialValues(uint32_t id, std::vector<uint32_t> materials, std::vector<MaterialValue> values, std::string label) {
+  std::vector<std::vector<MaterialValue>> each(materials.size(), values);
+  return setMaterialValuesEach(id, std::move(materials), std::move(each), std::move(label));
+}
+
+std::string Session::setMaterialValuesEach(uint32_t                                id,
+                                           std::vector<uint32_t>                   materials,
+                                           std::vector<std::vector<MaterialValue>> values,
+                                           std::string                             label) {
   const doc::Prop* prop = m_doc.scene->find(id);
   if(!prop || !prop->model)
     return "it has no materials to change";
-  std::erase_if(materials, [&](uint32_t m) { return m >= prop->model->materials.size(); });
-  if(materials.empty() || values.empty())
+  // the materials it has, each with its values
+  std::vector<std::pair<uint32_t, std::vector<MaterialValue>>> sets;
+  for(size_t i = 0; i < materials.size() && i < values.size(); ++i)
+    if(materials[i] < prop->model->materials.size() && !values[i].empty())
+      sets.emplace_back(materials[i], std::move(values[i]));
+  if(sets.empty())
     return {};
   // each value checked before any is set: all of them go on, or none
-  std::string          kind = std::format("material {}:", id);
-  scene::MaterialEdits checked;
-  for(const auto& [key, value] : values) {
-    const scene::EditKey* def = scene::findEditKey(key);
-    if(def && def->figureOnly && prop->kind != doc::Prop::Kind::Daz)
-      return std::format("{} is a DAZ surface's: a glTF's material doesn't take it", key);
-    if(std::string error = checked.set(key, value); !error.empty())
-      return error;
+  for(const auto& [m, list] : sets)
+    for(const auto& [key, value] : list) {
+      const scene::EditKey* def = scene::findEditKey(key);
+      if(def && def->figureOnly && prop->kind != doc::Prop::Kind::Daz)
+        return std::format("{} is a DAZ surface's: a glTF's material doesn't take it", key);
+      if(std::string error = scene::MaterialEdits().set(key, value); !error.empty())
+        return error;
+    }
+  // the step's kind, which a drag's next values merge by: the keys, then the materials
+  std::string kind = std::format("material {}:", id);
+  for(const auto& [key, value] : sets.front().second)
     kind += std::format(" {}", key);
-  }
-  for(const uint32_t m : materials)
+  for(const auto& [m, list] : sets)
     kind += std::format(" {}", m);
   changeMaterials(
       id,
-      [materials, values](scene::MaterialChoices&, std::vector<scene::MaterialEdits>& edits) {
-        for(const uint32_t m : materials)
-          for(const auto& [key, value] : values)
+      [sets](scene::MaterialChoices&, std::vector<scene::MaterialEdits>& edits) {
+        for(const auto& [m, list] : sets)
+          for(const auto& [key, value] : list)
             edits[m].set(key, value);
       },
       std::move(label), std::move(kind));
@@ -194,30 +268,49 @@ void Session::applyMaterialPreset(uint32_t id, std::string file, PresetSlot slot
   const std::string              who  = prop->name;
   const std::vector<std::string> keys = scene::materialKeys(prop->model->materials);
   const std::vector<uint32_t>    eyes = eyeMaterials(*prop), skin = skinMaterials(*prop);
-  // what each slot does to the choices and to the colours edited
-  const auto eyesChange = [file, eyes](scene::MaterialChoices& choices, std::vector<scene::MaterialEdits>& edits) {
-    choices.eyes = file;
-    for(const uint32_t m : eyes)
-      edits[m] = {};
+  if((slot == Slot::Eyes && eyes.empty())
+     || ((slot == Slot::Skin || slot == Slot::Makeup || slot == Slot::Tattoo) && skin.empty())) {
+    m_errors.push_back(std::format("{} has no {} to change", who, slot == Slot::Eyes ? "eyes" : "skin"));
+    return;
+  }
+
+  // what each part's choice does to the choices and the edits: `under` the presets laid over the part
+  // chosen before, which go under the new choice (underChoice)
+  const auto eyesChange = [eyes](const std::string& rel, std::vector<std::string> under) -> MaterialChange {
+    return [rel, eyes, under = std::move(under)](scene::MaterialChoices& choices, std::vector<scene::MaterialEdits>& edits) {
+      choices.eyes = rel;
+      underChoice(choices, rel, under);
+      for(const uint32_t m : eyes)
+        edits[m] = {};  // an iris colour kept would make every pair look the same
+    };
   };
-  const auto skinChange = [file, skin](scene::MaterialChoices& choices, std::vector<scene::MaterialEdits>& edits) {
-    choices.skin = file;
-    choices.makeup.reset();  // back to the skin's own
-    for(const uint32_t m : skin)
-      takeOff(edits[m], kSkinColours);
+  const auto skinChange = [skin](const std::string& rel, std::vector<std::string> under) -> MaterialChange {
+    return [rel, skin, under = std::move(under)](scene::MaterialChoices& choices, std::vector<scene::MaterialEdits>& edits) {
+      choices.skin = rel;
+      choices.makeup.reset();  // back to the skin's own
+      underChoice(choices, rel, under);
+      for(const uint32_t m : skin)
+        takeOff(edits[m], kSkinColours);
+    };
   };
-  const auto makeupChange = [file, skin](scene::MaterialChoices& choices, std::vector<scene::MaterialEdits>& edits) {
-    choices.makeup = file;
-    for(const uint32_t m : skin)
-      takeOff(edits[m], kMakeupColours);
+  const auto makeupChange = [skin](const std::string& rel) -> MaterialChange {
+    return [rel, skin](scene::MaterialChoices& choices, std::vector<scene::MaterialEdits>& edits) {
+      choices.makeup = rel;
+      std::erase(choices.presets, rel);
+      for(const uint32_t m : skin)
+        takeOff(edits[m], kMakeupColours);
+    };
   };
-  const auto tattooChange = [file](scene::MaterialChoices& choices, std::vector<scene::MaterialEdits>&) {
-    std::erase_if(choices.tattoos, [&](const scene::MaterialChoices::Tattoo& t) { return t.rel == file; });
-    choices.tattoos.push_back({.rel = file});
+  const auto tattooChange = [](const std::string& rel) -> MaterialChange {
+    return [rel](scene::MaterialChoices& choices, std::vector<scene::MaterialEdits>&) {
+      std::erase_if(choices.tattoos, [&](const scene::MaterialChoices::Tattoo& t) { return t.rel == rel; });
+      choices.tattoos.push_back({.rel = rel});
+      std::erase(choices.presets, rel);
+    };
   };
   // a shader on the surfaces given: a whole one in place of what they had, their edits off but for how
   // their maps are placed; an option over the whole one they have
-  const auto shaderChange = [file, materials, keys](bool whole) {
+  const auto shaderChange = [file, materials, keys](bool whole) -> MaterialChange {
     return [file, materials, keys, whole](scene::MaterialChoices& choices, std::vector<scene::MaterialEdits>& edits) {
       for(const uint32_t m : materials) {
         if(m >= keys.size())
@@ -239,26 +332,133 @@ void Session::applyMaterialPreset(uint32_t id, std::string file, PresetSlot slot
       }
     };
   };
+  // where a preset that isn't for a part goes: on her eyes alone, her eyes; of most of her own skin and
+  // of nothing she wears, her skin (and her eyes, of most of them); else one of her presets
+  const auto autoChange = [file, name, eyesChange, skinChange](daz::AssetStore& store, const daz::MaterialSource& source,
+                                                               const daz::PresetReach& reach, const scene::MaterialChoices& now,
+                                                               std::string& label) -> MaterialChange {
+    if(reach.onlyEyes) {  // eyes swap cleanly, as the Material tab's chooser swaps them
+      label = std::format("Eyes {}", name);
+      return eyesChange(file, overPart(store, source, now, true));
+    }
+    if(reach.onlyBody && reach.skin > kMostOf) {
+      MaterialChange skinned = skinChange(file, overPart(store, source, now, false));
+      if(!(reach.eyes > kMostOf)) {
+        label = std::format("Skin {}", name);
+        return skinned;
+      }
+      label               = std::format("Skin and eyes {}", name);
+      MaterialChange eyed = eyesChange(file, overPart(store, source, now, true));
+      return [skinned, eyed](scene::MaterialChoices& choices, std::vector<scene::MaterialEdits>& edits) {
+        skinned(choices, edits);
+        eyed(choices, edits);
+      };
+    }
+    return [file, reach](scene::MaterialChoices& choices, std::vector<scene::MaterialEdits>&) {
+      std::erase(choices.presets, file);
+      std::erase(choices.presetsOver, file);
+      // of most of the skin or the eyes, it is them now (the Material tab names it from what set them);
+      // of less (a lip colour), it lies over what was chosen, which stays chosen
+      if(reach.skin > kMostOf)
+        choices.skin.reset();
+      if(reach.eyes > kMostOf)
+        choices.eyes.reset();
+      if((reach.skin > 0.0f && choices.skin) || (reach.eyes > 0.0f && choices.eyes))
+        choices.presetsOver.push_back(file);
+      else
+        choices.presets.push_back(file);
+    };
+  };
+  // the preset read on the restyler and where it lands checked first: of a part, on that part
+  const auto readReach = [file, name, who](daz::AssetStore& store, const daz::MaterialSource& source, std::string& error) {
+    auto reach = daz::presetReach(store, source, file);
+    if(!reach)
+      error = reach.error();
+    else if(!reach->lands)
+      error = std::format("{}: none of its surfaces are {}'s", name, who);
+    return reach && reach->lands ? std::optional(*reach) : std::nullopt;
+  };
+  const auto notOn = [name, who](std::string_view part) {
+    return std::format("None of {}'s surfaces are {}'s {}", name, who, part);
+  };
 
   Restyle restyle{.prop = id};
   switch(slot) {
-    case PresetSlot::Eyes:
-      restyle.label  = file.empty() ? std::format("{}'s own eyes", who) : std::format("Eyes {}", name);
-      restyle.change = eyesChange;
+    case Slot::Eyes:
+      restyle.label   = file.empty() ? std::format("{}'s own eyes", who) : std::format("Eyes {}", name);
+      restyle.resolve = [file, eyesChange, readReach, notOn](daz::AssetStore& store, const daz::MaterialSource& source,
+                                                             const scene::MaterialChoices& now, std::string& error,
+                                                             std::string&) -> MaterialChange {
+        if(!file.empty()) {
+          const auto reach = readReach(store, source, error);
+          if(!reach)
+            return {};
+          if(!(reach->eyes > 0.0f)) {
+            error = notOn("eyes");
+            return {};
+          }
+        }
+        return eyesChange(file, overPart(store, source, now, true));
+      };
       break;
-    case PresetSlot::Skin:
-      restyle.label  = file.empty() ? std::format("{}'s own skin", who) : std::format("Skin {}", name);
-      restyle.change = skinChange;
+    case Slot::Skin:
+      restyle.label   = file.empty() ? std::format("{}'s own skin", who) : std::format("Skin {}", name);
+      restyle.resolve = [file, skinChange, readReach, notOn](daz::AssetStore& store, const daz::MaterialSource& source,
+                                                             const scene::MaterialChoices& now, std::string& error,
+                                                             std::string&) -> MaterialChange {
+        if(!file.empty()) {
+          const auto reach = readReach(store, source, error);
+          if(!reach)
+            return {};
+          if(!(reach->skin > 0.0f)) {
+            error = notOn("skin");
+            return {};
+          }
+        }
+        return skinChange(file, overPart(store, source, now, false));
+      };
       break;
-    case PresetSlot::Makeup:
-      restyle.label  = file.empty() ? std::format("{}'s own makeup", who) : std::format("Makeup {}", name);
-      restyle.change = makeupChange;
+    case Slot::Makeup:
+    case Slot::Tattoo:
+      if(slot == Slot::Tattoo && file.empty())
+        return;
+      restyle.label = slot == Slot::Tattoo ? std::format("Tattoo {}", name) :
+                      file.empty()         ? std::format("{}'s own makeup", who) :
+                                             std::format("Makeup {}", name);
+      if(file.empty()) {
+        restyle.change = makeupChange(file);
+        break;
+      }
+      restyle.resolve = [file, slot, makeupChange, tattooChange, readReach,
+                         notOn](daz::AssetStore& store, const daz::MaterialSource& source,
+                                const scene::MaterialChoices&, std::string& error, std::string&) -> MaterialChange {
+        const auto reach = readReach(store, source, error);
+        if(!reach)
+          return {};
+        if(!(reach->skin > 0.0f)) {
+          error = notOn("skin");
+          return {};
+        }
+        return slot == Slot::Tattoo ? tattooChange(file) : makeupChange(file);
+      };
       break;
-    case PresetSlot::Tattoo:
-      restyle.label  = std::format("Tattoo {}", name);
-      restyle.change = tattooChange;
+    case Slot::Layered:
+      restyle.label = std::format("Preset {}", name);
+      restyle.resolve = [file, name, tattooChange, autoChange,
+                         readReach](daz::AssetStore& store, const daz::MaterialSource& source,
+                                    const scene::MaterialChoices& now, std::string& error, std::string& label) -> MaterialChange {
+        const auto reach = readReach(store, source, error);
+        if(!reach)
+          return {};
+        // a layered image on the skin is a tattoo: its own on the list, to hide or take off
+        if(reach->skin > 0.0f) {
+          label = std::format("Tattoo {}", name);
+          return tattooChange(file);
+        }
+        return autoChange(store, source, *reach, now, label);
+      };
       break;
-    case PresetSlot::Shader:
+    case Slot::Shader:
       if(materials.empty()) {
         m_errors.push_back(std::format("Pick a surface of {} for {} to go on", who, name));
         return;
@@ -267,47 +467,38 @@ void Session::applyMaterialPreset(uint32_t id, std::string file, PresetSlot slot
       if(file.empty())
         restyle.change = shaderChange(true);
       else
-        restyle.resolve = [this, file, name, shaderChange](const daz::MaterialSource& source, std::string& error,
-                                                           std::string&) -> MaterialChange {
-          const auto reach = daz::presetReach(*m_daz, source, file);
+        restyle.resolve = [file, name, shaderChange](daz::AssetStore& store, const daz::MaterialSource& source,
+                                                     const scene::MaterialChoices&, std::string& error, std::string&) -> MaterialChange {
+          const auto reach = daz::presetReach(store, source, file);
           if(!reach) {
             error = reach.error();
             return {};
           }
-          return shaderChange(reach->whole);
+          // what this renderer can't show is refused, as the old app refused it
+          switch(reach->shader) {
+            case daz::ShaderPreset::None:
+              error = std::format("{} isn't a shader preset: it names the surfaces it goes on", name);
+              return {};
+            case daz::ShaderPreset::NoValues:
+              error = std::format("{} only switches the shader: it sets no values to show", name);
+              return {};
+            case daz::ShaderPreset::OtherShader:
+              error = std::format("{} is a shader of its own, and this renderer draws Iray Uber, PBRSkin and hair surfaces", name);
+              return {};
+            case daz::ShaderPreset::Whole:
+            case daz::ShaderPreset::Option:
+              break;
+          }
+          return shaderChange(reach->shader == daz::ShaderPreset::Whole);
         };
       break;
-    case PresetSlot::Auto:
+    case Slot::Auto:
       restyle.label   = std::format("Preset {}", name);
-      restyle.resolve = [this, file, name, who, eyesChange](const daz::MaterialSource& source, std::string& error,
-                                                            std::string& label) -> MaterialChange {
-        const auto reach = daz::presetReach(*m_daz, source, file);
-        if(!reach) {
-          error = reach.error();
-          return {};
-        }
-        if(!reach->lands) {
-          error = std::format("{}: none of its surfaces are {}'s", name, who);
-          return {};
-        }
-        if(reach->onlyEyes) {  // eyes swap cleanly, as the Material tab's chooser swaps them
-          label = std::format("Eyes {}", name);
-          return eyesChange;
-        }
-        return [file, reach = *reach](scene::MaterialChoices& choices, std::vector<scene::MaterialEdits>&) {
-          std::erase(choices.presets, file);
-          std::erase(choices.presetsOver, file);
-          // of most of the skin or the eyes, it is them now; of less (a lip colour), it lies over what
-          // was chosen, which stays chosen
-          if(reach.skin > kMostOf)
-            choices.skin.reset();
-          if(reach.eyes > kMostOf)
-            choices.eyes.reset();
-          if((reach.skin > 0.0f && choices.skin) || (reach.eyes > 0.0f && choices.eyes))
-            choices.presetsOver.push_back(file);
-          else
-            choices.presets.push_back(file);
-        };
+      restyle.resolve = [autoChange, readReach](daz::AssetStore& store, const daz::MaterialSource& source,
+                                                const scene::MaterialChoices& now, std::string& error,
+                                                std::string& label) -> MaterialChange {
+        const auto reach = readReach(store, source, error);
+        return reach ? autoChange(store, source, *reach, now, label) : MaterialChange{};
       };
       break;
   }
@@ -375,7 +566,8 @@ void Session::takeMaterials(uint32_t                                  id,
   if(!prop || !prop->model)
     return;
   doc::Prop changed = *prop;
-  changed.materials = doc::madeMaterials(*prop->model, std::move(choices), std::move(made), std::move(edits));
+  changed.materials = doc::madeMaterials(*prop->model, std::move(choices), std::move(made), std::move(edits),
+                                         prop->materials ? prop->materials->kept : decltype(doc::PropMaterials::kept){});
   edit(doc::withProp(*m_doc.scene, changed), std::move(label), std::move(kind));
 }
 
@@ -394,15 +586,17 @@ void Session::startRestyle() {
     scene::MaterialChoices choices = prop->materials ? prop->materials->choices : scene::MaterialChoices{};
     std::vector<scene::MaterialEdits> edits = prop->materials ? prop->materials->edits : std::vector<scene::MaterialEdits>{};
     edits.resize(prop->model->materials.size());
+    // stopped only once its document is left for another (takeOpened), not as an open starts: one
+    // that fails, or only sets the stage, leaves the document and its restyle as they were
     m_restyler.post([this, next, source, daz = m_daz, model = prop->model, choices = std::move(choices),
-                     edits = std::move(edits), stop = m_loads.get_token()]() mutable {
+                     edits = std::move(edits), stop = m_restyleStop.get_token()]() mutable {
       std::string    error;
       std::string    label  = next.label;
       MaterialChange change = next.change;
       daz::Restyled  made;
       try {
         if(!change && next.resolve)
-          change = next.resolve(*source, error, label);
+          change = next.resolve(*daz, *source, choices, error, label);
         if(change) {
           change(choices, edits);
           made = daz::restyle(*daz, *source, choices, edits, stop);
@@ -412,6 +606,7 @@ void Session::startRestyle() {
         }
       } catch(const core::Cancelled&) {
         change = {};  // its document was left
+        made.unheard.clear();
       } catch(const std::bad_alloc&) {
         error = std::format("{}: there isn't the memory for it", label);
       } catch(const std::exception& e) {
@@ -421,7 +616,8 @@ void Session::startRestyle() {
         change = {};  // nothing made: the materials stay as they are
       next.label = std::move(label);
       auto set   = std::make_shared<const scene::MaterialSet>(std::move(made.materials));
-      m_toUi([this, next, model, change, choices = std::move(choices), maps = mapsOf(edits), set, error]() mutable {
+      m_toUi([this, next, model, change, choices = std::move(choices), maps = mapsOf(edits), set, error,
+              notes = std::move(made.unheard)]() mutable {
         m_restyleUnderWay = false;
         m_restyles.pop_front();
         if(!error.empty()) {
@@ -437,9 +633,13 @@ void Session::startRestyle() {
               prop->materials ? prop->materials->edits : std::vector<scene::MaterialEdits>{};
           nowEdits.resize(prop->model->materials.size());
           change(nowChoices, nowEdits);
-          if(nowChoices == choices && mapsOf(nowEdits) == maps)
+          if(nowChoices == choices && mapsOf(nowEdits) == maps) {
+            // what it couldn't make that wasn't so before it (a map that can't be decoded, a preset for
+            // none of the surfaces) is the user's to know, not the log's alone
+            if(!notes.empty())
+              m_errors.push_back(toldNotes(next.label, notes));
             takeMaterials(next.prop, std::move(nowChoices), std::move(set), std::move(nowEdits), next.label, {});
-          else
+          } else
             m_restyles.push_front({.prop = next.prop, .change = change, .label = next.label});
         }
         startRestyle();

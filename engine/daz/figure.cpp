@@ -992,7 +992,7 @@ public:
       LoweredSurface lowered = lowerSurface(m_surfaces[s]);
       const auto     index   = uint32_t(out.model.materials.size());
       out.model.materials.push_back(lowered.material);
-      out.model.surfaces[s].maps = lowered.maps;
+      describeMaps(out.model.surfaces[s], lowered);
       if(lowered.hairGradient) {
         scene::Material& material = out.model.materials.back();
         material.baseColor        = glm::vec4(1.0f, 1.0f, 1.0f, material.baseColor.w);
@@ -1013,7 +1013,7 @@ public:
     for(const auto& [index, flux] : m_fluxes) {
       scene::Material& material = out.model.materials[index];
       m_areas[index]            = areaOf(index);
-      material.emissive         = emissiveOf(flux, m_areas[index], material.emitsFrontOnly);
+      spreadFlux(material, flux, m_areas[index]);
     }
   }
 
@@ -1651,13 +1651,16 @@ std::expected<LoadedAsset, std::string> loadAsset(AssetStore& store, const Asset
       if(const auto at = std::ranges::find(keys, key); at != keys.end())
         edits[size_t(at - keys.begin())] = edited;
   }
-  for(std::string& note : applyChoices(store, builder.surfaces(), request.choices, edits))
+  std::vector<std::string> setBy;  // each surface's preset that set it last, for the Material tab
+  for(std::string& note : applyChoices(store, builder.surfaces(), request.choices, edits, &setBy))
     builder.out.notes.push_back(std::move(note));
   step(&LoadedAsset::Steps::read);
   core::throwIfStopped(options.stop);
 
   // its materials, and the images they read decoded beside the rest, which reads none of them
   builder.lowerSurfaces(std::move(base));
+  for(size_t s = 0; s < setBy.size() && s < builder.out.model.surfaces.size(); ++s)
+    builder.out.model.surfaces[s].preset = std::move(setBy[s]);
   // the thread its decoding starts from works at the import's priority, so its images always move on;
   // what it throws (a stop) is thrown here once it is joined
   std::vector<Builder::DecodedImage> images;
@@ -1685,6 +1688,7 @@ std::expected<LoadedAsset, std::string> loadAsset(AssetStore& store, const Asset
     std::rethrow_exception(decodeError);
   step(&LoadedAsset::Steps::waited);
   builder.takeImages(std::move(images));
+  builder.out.materials->unheard(builder.out.notes);  // said by the load: a restyle doesn't tell them again
   builder.out.steps.images = decodedIn;
   builder.noteUnlit();
   if(std::string problem = builder.out.model.firstProblem(); !problem.empty())

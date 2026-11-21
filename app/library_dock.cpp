@@ -160,7 +160,7 @@ LibraryDock::LibraryDock(QMainWindow* window, AddToScene addToScene)
   connect(m_byProduct, &QToolButton::toggled, this, [this] { refresh(); });
   connect(m_rescan, &QToolButton::clicked, this, [this] { startIndex(); });
   connect(m_kindList, &QListWidget::currentRowChanged, this, [this](int row) {
-    m_kinds = row <= kAllRow ? library::kAllKinds : library::kindBit(library::Kind(row - 1));
+    m_kinds = row <= kAllRow ? library::kAllKinds : library::kindBit(library::Kind(row - kAllRow - 1));
     refresh();
   });
   connect(back, &QToolButton::clicked, this, [this] { closeProduct(); });
@@ -361,7 +361,7 @@ uint32_t LibraryDock::selectedFile() const {
 void LibraryDock::showMaterials(const QString& text) {
   show();
   raise();
-  m_kindList->setCurrentRow(int(library::Kind::Material) + 1);  // after All
+  m_kindList->setCurrentRow(kAllRow + 1 + int(library::Kind::Material));  // each kind's row after All's
   m_search->setText(text);
 }
 

@@ -149,6 +149,10 @@ bool isMapEdit(std::string_view key) {
   return std::ranges::contains(kMapKeys, key);
 }
 
+std::span<const std::string_view> mapEditKeys() {
+  return kMapKeys;
+}
+
 std::string MaterialEdits::set(std::string_view key, const std::optional<EditValue>& value) {
   const EditKey* def = findEditKey(key);
   if(!def)
@@ -242,11 +246,24 @@ std::span<const std::string_view> fabrics() {
   return kFabrics;
 }
 
-EmissiveSplit splitEmissive(const glm::vec3& emissive) {
-  const float strongest = std::max({emissive.x, emissive.y, emissive.z});
+EmissiveSplit splitEmissive(const Material& material) {
+  const float strength = material.emissiveStrength;
+  if(!(strength > 0.0f) || !std::isfinite(strength))
+    return {};  // none to split: a colour given goes on at 1
+  // a colour past 1 (a material made by hand) is taken as setEmission takes one
+  const glm::vec3 color     = glm::max(material.emissive / strength, glm::vec3(0.0f));
+  const float     strongest = std::max({color.x, color.y, color.z});
   if(!(strongest > 1.0f))
-    return {.color = glm::max(emissive, glm::vec3(0.0f)), .intensity = 1.0f};
-  return {.color = emissive / strongest, .intensity = strongest};
+    return {.color = color, .intensity = strength};
+  return {.color = color / strongest, .intensity = strength * strongest};
+}
+
+void setEmission(Material& material, const glm::vec3& color, float strength) {
+  const glm::vec3 colour    = glm::max(color, glm::vec3(0.0f));
+  const float     strongest = std::max({colour.x, colour.y, colour.z});
+  const float     past      = strongest > 1.0f ? strongest : 1.0f;
+  material.emissiveStrength = strength * past;
+  material.emissive         = colour / past * material.emissiveStrength;
 }
 
 void applyEdits(Material& material, const MaterialEdits& edits) {
@@ -280,10 +297,11 @@ void applyEdits(Material& material, const MaterialEdits& edits) {
     material.specular2 = *coat;
   if(const auto coatRoughness = edits.number(edit::kClearcoatRoughness))
     material.specular2Roughness = *coatRoughness;
+  // its colour and its strength apart, as the old app's emissive and emissiveIntensity were
   if(edits.has(edit::kEmissive) || edits.has(edit::kEmissiveIntensity)) {
-    const EmissiveSplit own = splitEmissive(material.emissive);
-    material.emissive =
-        edits.color(edit::kEmissive).value_or(own.color) * edits.number(edit::kEmissiveIntensity).value_or(own.intensity);
+    const EmissiveSplit own = splitEmissive(material);
+    setEmission(material, edits.color(edit::kEmissive).value_or(own.color),
+                edits.number(edit::kEmissiveIntensity).value_or(own.intensity));
   }
   if(std::ranges::any_of(kUvKeys, [&](std::string_view key) { return edits.has(key); })) {
     const glm::vec2 tiles(edits.number(edit::kUvScaleU).value_or(1.0f), edits.number(edit::kUvScaleV).value_or(1.0f));
@@ -297,16 +315,24 @@ void applyEdits(Material& material, const MaterialEdits& edits) {
   }
 }
 
-std::vector<std::string> materialKeys(std::span<const Material> materials) {
+std::vector<std::string> nameKeys(std::span<const std::string> names) {
   std::vector<std::string>                keys;
   std::unordered_map<std::string, size_t> seen;
-  keys.reserve(materials.size());
-  for(size_t i = 0; i < materials.size(); ++i) {
-    std::string  name = materials[i].name.empty() ? std::format("Material-{}", i) : materials[i].name;
+  keys.reserve(names.size());
+  for(size_t i = 0; i < names.size(); ++i) {
+    std::string  name = names[i].empty() ? std::format("Material-{}", i) : names[i];
     const size_t n    = seen[name]++;
     keys.push_back(n == 0 ? std::move(name) : std::format("{}#{}", name, n));
   }
   return keys;
+}
+
+std::vector<std::string> materialKeys(std::span<const Material> materials) {
+  std::vector<std::string> names;
+  names.reserve(materials.size());
+  for(const Material& material : materials)
+    names.push_back(material.name);
+  return nameKeys(names);
 }
 
 }  // namespace fv::scene

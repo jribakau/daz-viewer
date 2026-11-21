@@ -3,6 +3,7 @@
 #include "engine/daz/layered.hpp"
 #include "engine/daz/library.hpp"
 #include "engine/daz/light.hpp"
+#include "engine/scene/material_edits.hpp"
 #include "engine/scene/strands.hpp"
 
 #include <algorithm>
@@ -161,6 +162,14 @@ void Channels::takeChannel(Element holder, std::string_view key, const DsonFile&
   }
 }
 
+std::vector<std::pair<std::string, std::string>> Channels::images() const {
+  std::vector<std::pair<std::string, std::string>> out;
+  for(const auto& [name, channel] : m_channels)
+    if(channel.image && !channel.image->empty())
+      out.emplace_back(name, *channel.image);
+  return out;
+}
+
 std::string Channels::keyOf(std::string_view id) const {
   if(const auto named = m_names.find(id); named != m_names.end())
     return named->second;
@@ -244,12 +253,23 @@ glm::vec3 HairBlend::at(float along) const {
   return dyed(root + (tip - root) * scene::biasGain(along, bias, gain));
 }
 
-glm::vec3 emissiveOf(const EmittedFlux& flux, double areaM2, bool frontOnly) {
+namespace {
+// The luminance `flux` leaves a Lambertian surface of `areaM2` with, off one side or both, in the
+// scene's light: over pi times its area, each side's
+float fluxStrength(const EmittedFlux& flux, double areaM2, bool frontOnly) {
   if(!(areaM2 > 0.0))
-    return glm::vec3(0.0f);
-  // a flux leaves a Lambertian surface as a luminance of it over pi times its area, each side's
+    return 0.0f;
   const double luminance = flux.lumens / (std::numbers::pi * areaM2 * (frontOnly ? 1.0 : 2.0));
-  return flux.color * float(luminance * kScenePerNit);
+  return float(luminance * kScenePerNit);
+}
+}  // namespace
+
+glm::vec3 emissiveOf(const EmittedFlux& flux, double areaM2, bool frontOnly) {
+  return flux.color * fluxStrength(flux, areaM2, frontOnly);
+}
+
+void spreadFlux(scene::Material& material, const EmittedFlux& flux, double areaM2) {
+  scene::setEmission(material, flux.color, fluxStrength(flux, areaM2, material.emitsFrontOnly));
 }
 
 Lowered lower(const Channels& channels, std::string name) {
@@ -285,14 +305,14 @@ Lowered lower(const Channels& channels, std::string name) {
     m.emitsFrontOnly      = channels.number(kTwoSidedLight).value_or(1.0) == 0.0;  // DAZ leaves it out when on
     const int unit        = int(channels.number(kLuminanceUnits).value_or(0.0));
     if(!luminance)
-      m.emissive = color;
+      scene::setEmission(m, color, 1.0f);
     else if(const double amount = *luminance * (unit >= 0 && unit < int(kUnitScale.size()) ? kUnitScale[size_t(unit)] : 1.0);
             unit >= kFirstFluxUnit && unit < int(kUnitScale.size()))
       out.flux =
           EmittedFlux{.color = color,
                       .lumens = amount * (unit == kWatts ? std::max(channels.number(kEfficacy).value_or(kDazEfficacy), 0.0) : 1.0)};
     else
-      m.emissive = color * float(amount * kScenePerNit);
+      scene::setEmission(m, color, float(amount * kScenePerNit));
   }
 
   // a hair's colours, root to tip (their mean on anything but its strands), and its highlight no

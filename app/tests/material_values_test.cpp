@@ -1,8 +1,8 @@
-#include "app/library_images.hpp"
 #include "app/material_values.hpp"
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <fstream>
 
 using fv::app::SurfaceView;
@@ -101,23 +101,32 @@ TEST(MaterialValues, ASurfacesSideIsTheFiguresOwn) {
   EXPECT_EQ(fv::app::surfaceLabel(""), "(unnamed)");
 }
 
-TEST(LibraryImages, AnImageInTheLibraryIsNamedWhereItIsAnyOtherCopiedIntoIt) {
-  const std::filesystem::path folder  = std::filesystem::path(testing::TempDir()) / "fv_library_images";
-  const std::filesystem::path library = folder / "library";
-  std::filesystem::create_directories(library / "Runtime" / "Textures");
-  std::filesystem::create_directories(folder / "elsewhere");
-  std::ofstream(library / "Runtime" / "Textures" / "skin.png", std::ios::binary) << "png";
-  std::ofstream(folder / "elsewhere" / "My Print (2).png", std::ios::binary) << "picture";
-  std::ofstream(folder / "elsewhere" / "notes.txt", std::ios::binary) << "text";
-  const std::vector<std::filesystem::path> roots = {library};
+TEST(MaterialValues, AResetTakesOffTheSurfaceValuesNotTheBakes) {
+  const auto reset = fv::app::valuesReset();
+  const auto has   = [&](std::string_view key) {
+    return std::ranges::contains(reset, key, [](const auto& v) { return std::string_view(v.first); });
+  };
+  EXPECT_TRUE(has(edit::kRoughness));
+  EXPECT_TRUE(has(edit::kEmissiveIntensity));
+  EXPECT_TRUE(has(edit::kMetal));
+  for(const std::string_view bake : {edit::kTone, edit::kIrisColor, edit::kScleraColor, edit::kMakeupColor,
+                                     edit::kRecolor, edit::kScatterScale, edit::kBaseMap, edit::kUvScaleU, edit::kFabric})
+    EXPECT_FALSE(has(bake)) << bake;
+  for(const auto& [key, value] : reset)
+    EXPECT_FALSE(value) << key;
+}
 
-  EXPECT_EQ(fv::app::libraryImage(library / "Runtime" / "Textures" / "skin.png", roots), "/Runtime/Textures/skin.png");
-  const auto copied = fv::app::libraryImage(folder / "elsewhere" / "My Print (2).png", roots);
-  ASSERT_TRUE(copied) << copied.error();
-  EXPECT_TRUE(copied->starts_with("/Runtime/Textures/FigureViewer/User/"));
-  EXPECT_TRUE(copied->ends_with("/My_Print__2_.png"));
-  EXPECT_TRUE(std::filesystem::is_regular_file(library / copied->substr(1)));
-  EXPECT_EQ(fv::app::libraryImage(folder / "elsewhere" / "My Print (2).png", roots), copied);  // once
-  EXPECT_FALSE(fv::app::libraryImage(folder / "elsewhere" / "notes.txt", roots));
-  EXPECT_FALSE(fv::app::libraryImage(folder / "elsewhere" / "gone.png", roots));
+TEST(MaterialValues, ALibraryPresetsPartIsWhatItsNameSays) {
+  using fv::app::PresetPart;
+  EXPECT_EQ(fv::app::presetPartOf("Shader Presets/Iray/Gold.duf", "preset_shader"), PresetPart::Shader);
+  EXPECT_EQ(fv::app::presetPartOf("People/Genesis 9/Materials/Gold.duf", "Preset/Shader"), PresetPart::Shader);
+  EXPECT_EQ(fv::app::presetPartOf("People/Genesis 9/Characters/Leyla/Tattoos/Dragon.duf", "Preset/Layered-Image"), PresetPart::Tattoo);
+  EXPECT_EQ(fv::app::presetPartOf("People/Genesis 9/Characters/Leyla/Makeup/Smoky Eyeshadow.duf", "Preset/Materials"),
+            PresetPart::Makeup);
+  EXPECT_EQ(fv::app::presetPartOf("People/Genesis 9/Characters/Leyla/Leyla MU 02.duf", "preset_material"), PresetPart::Makeup);
+  EXPECT_EQ(fv::app::presetPartOf("People/Genesis 9/Materials/Prism/Eyes/Blue.duf", "preset_material"), PresetPart::Eyes);
+  EXPECT_EQ(fv::app::presetPartOf("People/Genesis 9/Characters/Leyla/Eyebrows/Dark.duf", "preset_material"), PresetPart::Any);
+  // "mu" inside a word isn't makeup; a skin by its name goes where it lands
+  EXPECT_EQ(fv::app::presetPartOf("Props/Museum/Materials/Marble.duf", "preset_material"), PresetPart::Any);
+  EXPECT_EQ(fv::app::presetPartOf("People/Genesis 9/Characters/Leyla/Skin Tan.duf", "preset_material"), PresetPart::Any);
 }

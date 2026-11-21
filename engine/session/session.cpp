@@ -250,6 +250,10 @@ void Session::takeOpened(std::shared_ptr<const doc::Scene> scene, File file) {
   m_doc.scene = std::move(scene);
   m_saved     = m_doc.scene;
   m_history.clear();
+  // the document before is gone: its restyles stop, and what its figures' materials were made from goes
+  m_restyleStop.request_stop();
+  m_restyleStop = std::stop_source();
+  pruneMaterialSources();
   m_file         = std::move(file);
   m_stageEdited  = false;
   m_frameOnDraw  = !std::exchange(m_keepNextView, false);  // a scene file's view holds

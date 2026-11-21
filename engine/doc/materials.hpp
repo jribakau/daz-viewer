@@ -6,6 +6,8 @@
 #include <cstdint>
 #include <memory>
 #include <span>
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace fv::doc {
@@ -24,15 +26,19 @@ struct PropMaterials {
   std::vector<scene::MaterialEdits> edits;
   /// `made` (or its model's own) with the edits laid over (scene::applyEdits): what it is drawn with
   std::shared_ptr<const scene::MaterialSet> drawn;
+  /// A scene file's edits of materials its model hasn't (a hidden or missing worn item's, a glTF exported
+  /// again with other names), by their keys: kept as they are and saved again, never drawn
+  std::vector<std::pair<std::string, scene::MaterialEdits>> kept;
 };
 
-/// A prop's materials with these choices, `made` and `edits` (one a material of `model`, or none):
-/// `drawn` laid over them. The images and the materials' own are shared, not copied: only the materials
-/// are, one by one.
-std::shared_ptr<const PropMaterials> madeMaterials(const scene::Model&                       model,
-                                                   scene::MaterialChoices                    choices,
-                                                   std::shared_ptr<const scene::MaterialSet> made,
-                                                   std::vector<scene::MaterialEdits>         edits);
+/// A prop's materials with these choices, `made` and `edits` (one a material of `model`, or none), and the
+/// file's edits `kept` for materials it hasn't: `drawn` laid over them. The images and the materials'
+/// own are shared, not copied: only the materials are, one by one. None when there is nothing of them.
+std::shared_ptr<const PropMaterials> madeMaterials(const scene::Model&                                       model,
+                                                   scene::MaterialChoices                                    choices,
+                                                   std::shared_ptr<const scene::MaterialSet>                 made,
+                                                   std::vector<scene::MaterialEdits>                         edits,
+                                                   std::vector<std::pair<std::string, scene::MaterialEdits>> kept = {});
 
 /// The materials `prop` is drawn with, in place of its model's; none: its model's own
 const scene::MaterialSet* drawnMaterials(const Prop& prop);

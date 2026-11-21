@@ -41,14 +41,11 @@ std::string libraryPathOf(std::string_view path) {
 }  // namespace
 
 std::vector<std::string> surfaceKeys(std::span<const Surface> surfaces) {
-  std::vector<std::string>                keys;
-  std::unordered_map<std::string, size_t> seen;
-  for(size_t i = 0; i < surfaces.size(); ++i) {
-    std::string  name = surfaces[i].group.empty() ? std::format("Material-{}", i) : surfaces[i].group;
-    const size_t n    = seen[name]++;
-    keys.push_back(n == 0 ? std::move(name) : std::format("{}#{}", name, n));
-  }
-  return keys;
+  std::vector<std::string> names;
+  names.reserve(surfaces.size());
+  for(const Surface& surface : surfaces)
+    names.push_back(surface.group);  // a lowered material's name (lowerSurface)
+  return scene::nameKeys(names);
 }
 
 namespace {
@@ -173,7 +170,14 @@ LoweredSurface lowerSurface(const Surface& surface) {
   }
   if(images.emissive)
     out.textures.emplace_back(Slot::Emissive, ImageKey{.path = *images.emissive});
+  for(auto& [channel, path] : surface.channels.images())
+    out.listed.push_back({.channel = std::move(channel), .path = std::move(path)});
   return out;
+}
+
+void describeMaps(scene::SurfaceFacts& facts, const LoweredSurface& lowered) {
+  facts.maps     = lowered.maps;
+  facts.textures = lowered.listed;
 }
 
 scene::Image hairImage(const HairBlend& hair) {
@@ -206,24 +210,37 @@ scene::TextureRef& textureOf(scene::Material& material, LoweredSurface::Slot slo
 std::shared_ptr<const scene::Image> MaterialSource::image(const ImageKey& key) const {
   std::lock_guard lock(m_mutex);
   const auto      found = m_images.find(key);
-  return found == m_images.end() ? nullptr : found->second;
+  return found == m_images.end() ? nullptr : found->second.lock();
 }
 
-void MaterialSource::keep(const ImageKey& key, std::shared_ptr<const scene::Image> image) {
+void MaterialSource::keep(const ImageKey& key, const std::shared_ptr<const scene::Image>& image) {
   std::lock_guard lock(m_mutex);
-  m_images.insert_or_assign(key, std::move(image));
+  std::erase_if(m_images, [](const auto& kept) { return kept.second.expired(); });  // what no version reads now
+  m_images.insert_or_assign(key, image);
+}
+
+std::vector<std::string> MaterialSource::unheard(std::span<const std::string> notes) {
+  std::lock_guard          lock(m_mutex);
+  std::vector<std::string> out;
+  for(const std::string& note : notes)
+    if(m_heard.insert(note).second)
+      out.push_back(note);
+  return out;
 }
 
 size_t MaterialSource::imageCount() const {
   std::lock_guard lock(m_mutex);
-  return m_images.size();
+  return size_t(std::ranges::count_if(m_images, [](const auto& kept) { return !kept.second.expired(); }));
 }
 
 std::vector<std::string> applyChoices(AssetStore&                           store,
                                       std::span<Surface>                    surfaces,
                                       const scene::MaterialChoices&         choices,
-                                      std::span<const scene::MaterialEdits> edits) {
+                                      std::span<const scene::MaterialEdits> edits,
+                                      std::vector<std::string>*             setBy) {
   std::vector<std::string> notes;
+  if(setBy)
+    setBy->assign(surfaces.size(), std::string());
   if(!choices.empty()) {
     const std::vector<Surface>             own(surfaces.begin(), surfaces.end());
     const std::vector<scene::SurfaceFacts> facts = factsOf(own);
@@ -239,9 +256,12 @@ std::vector<std::string> applyChoices(AssetStore&                           stor
         return;
       }
       PresetResult result;
-      if(on.size() == surfaces.size())
+      if(on.size() == surfaces.size()) {
         result = applyPreset(store, **preset, surfaces, 0, shader);
-      else {
+        if(setBy)
+          for(const size_t i : result.surfaces)
+            (*setBy)[i] = rel;
+      } else {
         std::vector<Surface> some;
         for(const size_t i : on)
           some.push_back(surfaces[i]);
@@ -249,14 +269,20 @@ std::vector<std::string> applyChoices(AssetStore&                           stor
         result                   = applyPreset(store, **preset, some, selection, shader);
         for(size_t k = 0; k < on.size(); ++k)
           surfaces[on[k]] = std::move(some[k]);
+        if(setBy)
+          for(const size_t k : result.surfaces)
+            (*setBy)[on[k]] = rel;
       }
       if(result.changed == 0)
         notes.push_back(std::format("the material preset {} is for none of its surfaces", rel));
     };
     // a choice's surfaces back to their own first, so nothing of what was chosen before stays
     const auto backToOwn = [&](std::span<const size_t> on) {
-      for(const size_t i : on)
+      for(const size_t i : on) {
         surfaces[i] = own[i];
+        if(setBy)
+          (*setBy)[i].clear();
+      }
     };
     for(const std::string& preset : choices.presets)
       put(preset, all, false);
@@ -311,13 +337,15 @@ std::expected<PresetReach, std::string> presetReach(AssetStore& store, const Mat
     const auto on = std::ranges::count_if(part, [&](size_t i) { return std::ranges::contains(result.surfaces, i); });
     return part.empty() ? 0.0f : float(on) / float(part.size());
   };
-  return PresetReach{.lands = !result.surfaces.empty(),
-                     .onlyEyes =
-                         !result.surfaces.empty()
-                         && std::ranges::all_of(result.surfaces, [&](size_t i) { return std::ranges::contains(eyes, i); }),
-                     .eyes  = share(eyes),
-                     .skin  = share(skin),
-                     .whole = result.mostValues >= kWholeMaterial};
+  const bool lands = !result.surfaces.empty();
+  return PresetReach{
+      .lands = lands,
+      .onlyEyes = lands && std::ranges::all_of(result.surfaces, [&](size_t i) { return std::ranges::contains(eyes, i); }),
+      .onlyBody = lands && std::ranges::all_of(result.surfaces, [&](size_t i) { return facts[i].body; }),
+      .eyes     = share(eyes),
+      .skin     = share(skin),
+      .whole    = result.mostValues >= kWholeMaterial,
+      .shader   = shaderPresetOf(**preset)};
 }
 
 Restyled restyle(AssetStore&                           store,
@@ -325,39 +353,52 @@ Restyled restyle(AssetStore&                           store,
                  const scene::MaterialChoices&         choices,
                  std::span<const scene::MaterialEdits> edits,
                  std::stop_token                       stop) {
-  const auto              started = std::chrono::steady_clock::now();
-  const AssetStore::InUse inUse(store);
-  Restyled                out;
-  std::vector<Surface>    surfaces = source.base();
-  out.notes                        = applyChoices(store, surfaces, choices, edits);
+  const auto               started = std::chrono::steady_clock::now();
+  const AssetStore::InUse  inUse(store);
+  Restyled                 out;
+  std::vector<Surface>     surfaces = source.base();
+  std::vector<std::string> setBy;
+  out.notes = applyChoices(store, surfaces, choices, edits, &setBy);
   core::throwIfStopped(stop);
   out.materials.surfaces = factsOf(surfaces);
   std::vector<LoweredSurface> lowered;
   lowered.reserve(surfaces.size());
   for(size_t i = 0; i < surfaces.size(); ++i) {
     lowered.push_back(lowerSurface(surfaces[i]));
-    out.materials.surfaces[i].maps = lowered.back().maps;
+    describeMaps(out.materials.surfaces[i], lowered.back());
+    out.materials.surfaces[i].preset = std::move(setBy[i]);
   }
 
-  // the images they read: the source's, else decoded now beside each other, the largest first
-  std::vector<ImageKey> wanted;
+  // the images they read: those the source still has (held here until the materials do), else decoded
+  // now beside each other, as an import's are (Late: under the process's cap on decodes at once)
+  std::map<ImageKey, std::shared_ptr<const scene::Image>> held;
+  std::vector<ImageKey>                                   wanted;
   for(const LoweredSurface& surface : lowered)
     for(const auto& [slot, key] : surface.textures)
-      if(!std::ranges::contains(wanted, key) && !source.image(key))
-        wanted.push_back(key);
+      if(!held.contains(key) && !std::ranges::contains(wanted, key)) {
+        if(auto image = source.image(key))
+          held.emplace(key, std::move(image));
+        else
+          wanted.push_back(key);
+      }
   std::vector<std::expected<scene::Image, std::string>> decoded(wanted.size(), std::unexpected(std::string()));
   const ImageReader                                     reader(store, source.maxTextureSize());
-  core::parallelFor(wanted.size(), core::backgroundThreads(), [&](size_t i) {
-    core::throwIfStopped(stop);
-    decoded[i] = reader.decode(wanted[i]);
-  });
+  core::parallelFor(
+      wanted.size(), core::backgroundThreads(),
+      [&](size_t i) {
+        core::throwIfStopped(stop);
+        decoded[i] = reader.decode(wanted[i]);
+      },
+      core::Urgency::Late);
   core::throwIfStopped(stop);
   for(size_t i = 0; i < wanted.size(); ++i) {
     if(!decoded[i]) {
       out.notes.push_back(decoded[i].error());
       continue;
     }
-    source.keep(wanted[i], std::make_shared<const scene::Image>(std::move(*decoded[i])));
+    auto image = std::make_shared<const scene::Image>(std::move(*decoded[i]));
+    source.keep(wanted[i], image);
+    held.emplace(wanted[i], std::move(image));
     ++out.decoded;
   }
 
@@ -372,22 +413,23 @@ Restyled restyle(AssetStore&                           store,
       out.materials.images.push_back(std::make_shared<const scene::Image>(hairImage(*surface.hairGradient)));
     }
     for(const auto& [which, key] : surface.textures) {
-      const auto image = source.image(key);
-      if(!image)
+      const auto image = held.find(key);
+      if(image == held.end())
         continue;  // noted where it couldn't be decoded
       const auto [at, added] = slot.try_emplace(key, uint32_t(out.materials.images.size()));
       if(added)
-        out.materials.images.push_back(image);
+        out.materials.images.push_back(image->second);
       textureOf(material, which).image = at->second;
     }
     if(surface.flux) {
       if(source.area(i) > 0.0)
-        material.emissive = emissiveOf(*surface.flux, source.area(i), material.emitsFrontOnly);
+        spreadFlux(material, *surface.flux, source.area(i));
       else
         out.notes.push_back(std::format("{} gives off a flux its area wasn't measured for: it is dark", material.name));
     }
   }
-  out.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+  out.unheard = source.unheard(out.notes);
+  out.ms      = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
   return out;
 }
 

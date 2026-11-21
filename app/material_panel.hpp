@@ -1,6 +1,7 @@
 #pragma once
 
 #include "app/material_values.hpp"
+#include "engine/core/worker.hpp"
 #include "engine/session/session.hpp"
 
 #include <QPixmap>
@@ -23,6 +24,7 @@ class QPushButton;
 namespace fv::app {
 
 class Section;
+class Thumbnails;
 
 /// The Material tab (the old app's MaterialPanel, with its Eyes, Skin, Shader and value sections): the
 /// selected prop's surfaces, one picked by a click in the view or from the list, its values edited alone
@@ -41,8 +43,9 @@ public:
   /// Shows the document and its selection again: the selected prop's surfaces, the one a click met picked
   void refresh();
   /// Puts the Library's material preset at library path `file` (its kind told by `type`, its manifest's
-  /// or its own: a layered image a tattoo, a shader preset on the surfaces picked) on the selected figure,
-  /// in the part of it a Change button asked for, else where it lands
+  /// or its own) on the selected figure: in the part of it a Change button asked for, else the part its
+  /// name says (presetPartOf: a tattoo, makeup, eyes, a shader on the surface picked), else where it lands
+  /// (a layered image a tattoo where it reaches the skin)
   /// @return what happened, for the Library's status
   QString putOn(const std::string& file, const std::string& type);
 
@@ -83,8 +86,14 @@ private:
   void ask(session::Session::PresetSlot slot, const QString& search);
   /// A small picture of `image`, made once
   QPixmap thumbnailOf(const std::shared_ptr<const scene::Image>& image);
-  /// Picks an image for `key`'s map and swaps it in
+  /// A small picture of the map file at library path `path`, decoded off the UI thread; null until it is
+  QPixmap thumbnailOf(const std::string& path);
+  /// Picks an image for `key`'s map and swaps it in: copied into the library first where it isn't in it,
+  /// off the UI thread
   void swapMap(std::string_view key);
+  /// The preset that set most of the surfaces `part` of `prop` (SurfaceFacts::preset), when more than half
+  /// of them; empty for none
+  static std::string presetOfPart(const doc::Prop& prop, const std::vector<uint32_t>& part);
 
   session::Session&                  m_session;
   OpenLibrary                        m_openLibrary;
@@ -100,6 +109,8 @@ private:
   std::string                        m_listed;                  // what the surface list was filled with
   std::vector<std::function<void()>> m_refresh;                 // each row's, showing its value again
   std::map<const scene::Image*, std::pair<std::weak_ptr<const scene::Image>, QPixmap>> m_thumbnails;
+  Thumbnails* m_mapPictures = nullptr;  // map files' pictures, decoded off the UI thread
+  uint32_t    m_copying     = 0;        // maps being copied into the library (swapMap)
 
   QLabel*                 m_empty    = nullptr;
   QComboBox*              m_surfaces = nullptr;
@@ -114,6 +125,7 @@ private:
   std::array<Section*, 5> m_sections{};          // ValueSection's
   QWidget*                m_choicesBody = nullptr;
   std::array<QWidget*, 5> m_bodies{};
+  core::Worker            m_copier;  // last: its job hands back to this (swapMap's copy into the library)
 };
 
 }  // namespace fv::app

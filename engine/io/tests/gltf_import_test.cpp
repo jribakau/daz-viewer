@@ -620,6 +620,7 @@ TEST(GltfImport, ItsLightsStandAtTheirNodesWithTheirSizesAndItsEmissionComesInWi
   ASSERT_TRUE(result.ok()) << result.error;
   const auto& model = result.model;
   EXPECT_EQ(model.materials[0].emissive, glm::vec3(4, 2, 1));
+  EXPECT_FLOAT_EQ(model.materials[0].emissiveStrength, 4.0f);  // the Material tab's power
   ASSERT_EQ(model.lights.size(), 3u);
   using Type       = fv::scene::Light::Type;
   const auto& spot = model.lights[0];

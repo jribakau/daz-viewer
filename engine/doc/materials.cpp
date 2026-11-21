@@ -6,19 +6,21 @@
 
 namespace fv::doc {
 
-std::shared_ptr<const PropMaterials> madeMaterials(const scene::Model&                       model,
-                                                   scene::MaterialChoices                    choices,
-                                                   std::shared_ptr<const scene::MaterialSet> made,
-                                                   std::vector<scene::MaterialEdits>         edits) {
+std::shared_ptr<const PropMaterials> madeMaterials(const scene::Model&                                       model,
+                                                   scene::MaterialChoices                                    choices,
+                                                   std::shared_ptr<const scene::MaterialSet>                 made,
+                                                   std::vector<scene::MaterialEdits>                         edits,
+                                                   std::vector<std::pair<std::string, scene::MaterialEdits>> kept) {
   const bool edited = std::ranges::any_of(edits, [](const scene::MaterialEdits& e) { return !e.empty(); });
   if(!edited)
     edits.clear();
-  if(choices.empty() && !made && !edited)
+  if(choices.empty() && !made && !edited && kept.empty())
     return nullptr;
   auto out     = std::make_shared<PropMaterials>();
   out->choices = std::move(choices);
   out->made    = std::move(made);
   out->edits   = std::move(edits);
+  out->kept    = std::move(kept);
   if(!edited)
     out->drawn = out->made;
   else {

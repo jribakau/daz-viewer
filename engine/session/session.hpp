@@ -125,6 +125,7 @@ public:
   /// Stops what the loaders are doing (an import stops where it next looks) and joins them
   void stop() {
     m_loads.request_stop();
+    m_restyleStop.request_stop();
     m_imageLoader.stop();
     m_loader.stop();
     m_restyler.stop();
@@ -244,9 +245,10 @@ public:
     Auto,  ///< where it lands: on the eyes alone, its eyes; else one of its presets (over the skin and eyes chosen, where it reaches them)
     Eyes,  ///< its eyes, in place of those chosen before
     Skin,  ///< its skin, likewise, its makeup back to the skin's own
-    Makeup,  ///< its skin's makeup, likewise
-    Shader,  ///< the surfaces given, whatever shader they are
-    Tattoo,  ///< over its skin, one more of its tattoos
+    Makeup,   ///< its skin's makeup, likewise
+    Shader,   ///< the surfaces given, whatever shader they are
+    Tattoo,   ///< over its skin, one more of its tattoos
+    Layered,  ///< a layered image: a tattoo where it reaches the skin, else as Auto
   };
   /// A material value set, or taken off (none)
   using MaterialValue = std::pair<std::string, std::optional<scene::EditValue>>;
@@ -257,6 +259,14 @@ public:
   /// step once they are.
   /// @return what is wrong with a value, for the user (a DAZ surface's on a glTF's); empty once set
   std::string setMaterialValues(uint32_t id, std::vector<uint32_t> materials, std::vector<MaterialValue> values, std::string label);
+  /// Sets each of `materials` its own `values` (values[i] on materials[i], each the same keys), as one
+  /// step that setMaterialValues' of those keys and materials merge with: each surface its own colour
+  /// back as a colour dialog is cancelled
+  /// @return as setMaterialValues'
+  std::string setMaterialValuesEach(uint32_t                                id,
+                                    std::vector<uint32_t>                   materials,
+                                    std::vector<std::vector<MaterialValue>> values,
+                                    std::string                             label);
   /// Takes every edit off prop `id`'s materials `materials` (all of them when none): an undo step
   void resetMaterials(uint32_t id, std::vector<uint32_t> materials = {});
   /// Puts the DAZ material preset at library path `file` (UTF-8) on prop `id`, a DAZ figure, in `slot` (a
@@ -365,6 +375,8 @@ private:
   std::shared_ptr<daz::MaterialSource> materialSource(uint32_t id, const scene::Model* model) const;
   /// Keeps what prop `id`'s materials are made from, read as `model`
   void keepMaterialSource(uint32_t id, const std::shared_ptr<const scene::Model>& model, std::shared_ptr<daz::MaterialSource> source);
+  /// Lets go of what the materials of props no longer in the document were made from (their images)
+  void pruneMaterialSources();
   /// Whether the document has the prop `prop`
   bool hasProp(uint32_t prop) const;
 
@@ -409,9 +421,9 @@ private:
     uint32_t       prop = 0;
     MaterialChange change;  // none until `resolve` gives it, on the restyler
     std::string    label;
-    // what it is to the figure, found on the restyler once its preset is read: its change, the step's
-    // name it may tell better (the eyes), or why it can't go on
-    std::function<MaterialChange(const daz::MaterialSource&, std::string& error, std::string& label)> resolve;
+    // what it is to the figure with these choices, found on the restyler once its preset is read: its
+    // change, the step's name it may tell better (the eyes), or why it can't go on
+    std::function<MaterialChange(daz::AssetStore&, const daz::MaterialSource&, const scene::MaterialChoices&, std::string& error, std::string& label)> resolve;
   };
   struct Source {
     std::weak_ptr<const scene::Model>    model;
@@ -420,6 +432,8 @@ private:
   std::map<uint32_t, Source> m_materialSources;
   std::deque<Restyle>        m_restyles;
   bool                       m_restyleUnderWay = false;
+  // stops the restyles of a document left: once another is in its place, not when an open starts
+  std::stop_source m_restyleStop;
   // last: they may still run a job that reads the rest. Environment images are read on a loader of
   // their own, so one asked for doesn't wait behind a scene's import.
   core::Worker m_imageLoader;

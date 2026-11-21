@@ -130,6 +130,7 @@ fv_module(daz
     daz/preset.cpp daz/preset.hpp
     daz/restyle.cpp daz/restyle.hpp
     daz/rig.cpp daz/rig.hpp
+    daz/script_preset.cpp daz/script_preset.hpp
     daz/subdivide.cpp daz/subdivide.hpp
     daz/surfaces.cpp daz/surfaces.hpp
   DEPS fastgltf::simdjson fv_scene
@@ -138,6 +139,7 @@ fv_test(daz
   SOURCES daz/tests/dson_test.cpp daz/tests/disk_cache_test.cpp daz/tests/figure_test.cpp daz/tests/layered_test.cpp daz/tests/library_test.cpp daz/tests/material_test.cpp daz/tests/mesh_test.cpp
     daz/tests/preset_test.cpp daz/tests/rig_test.cpp daz/tests/formula_test.cpp daz/tests/morph_test.cpp
     daz/tests/follow_test.cpp daz/tests/subdivide_test.cpp daz/tests/light_test.cpp daz/tests/restyle_test.cpp daz/tests/surfaces_test.cpp
+    daz/tests/script_preset_test.cpp
   DEPS fv_daz fv_io zlibstatic)
 
 # The content library as the Library browses it: its products (DAZ's install manifests) and the files a

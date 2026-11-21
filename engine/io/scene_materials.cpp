@@ -32,6 +32,11 @@ constexpr char kEyes[]        = "eyes";
 constexpr char kMakeup[]      = "makeup";
 constexpr char kTattoos[]     = "tattoos";
 constexpr char kShaders[]     = "shaders";
+// a tattoo's and a shader's fields: its preset's library path, shown, its opacity; a shader's options
+constexpr char kRel[]     = "rel";
+constexpr char kOn[]      = "on";
+constexpr char kOpacity[] = "opacity";
+constexpr char kOptions[] = "options";
 
 using EditList = std::vector<std::pair<std::string, scene::MaterialEdits>>;
 
@@ -156,11 +161,11 @@ scene::MaterialChoices choicesOf(const Json& figure) {
   out.makeup      = choiceOf(figure, kMakeup);
   if(const Json* tattoos = member(figure, kTattoos); tattoos && tattoos->is_array())
     for(const Json& tattoo : *tattoos) {
-      std::string rel = stringOf(member(tattoo, "rel"));
+      std::string rel = stringOf(member(tattoo, kRel));
       if(rel.empty())
         continue;
-      const Json* on      = member(tattoo, "on");
-      const Json* opacity = member(tattoo, "opacity");
+      const Json* on      = member(tattoo, kOn);
+      const Json* opacity = member(tattoo, kOpacity);
       out.tattoos.push_back({.rel = std::move(rel),
                              .on  = !on || !on->is_boolean() || on->get<bool>(),
                              .opacity = opacity && opacity->is_number() ? std::clamp(opacity->get<float>(), 0.0f, 1.0f) : 1.0f});
@@ -168,8 +173,8 @@ scene::MaterialChoices choicesOf(const Json& figure) {
   if(const Json* shaders = member(figure, kShaders); shaders && shaders->is_object())
     for(const auto& [key, chosen] : shaders->items())
       if(chosen.is_object())
-        out.shaders.emplace_back(key, scene::MaterialChoices::Shader{.rel     = stringOf(member(chosen, "rel")),
-                                                                     .options = pathsOf(member(chosen, "options"))});
+        out.shaders.emplace_back(key, scene::MaterialChoices::Shader{.rel     = stringOf(member(chosen, kRel)),
+                                                                     .options = pathsOf(member(chosen, kOptions))});
   return out;
 }
 
@@ -236,7 +241,7 @@ void writeChoices(const scene::MaterialChoices& choices, Json& figure) {
   else {
     Json tattoos = Json::array();
     for(const scene::MaterialChoices::Tattoo& tattoo : choices.tattoos)
-      tattoos.push_back({{"rel", tattoo.rel}, {"on", tattoo.on}, {"opacity", numberJson(tattoo.opacity)}});
+      tattoos.push_back({{kRel, tattoo.rel}, {kOn, tattoo.on}, {kOpacity, numberJson(tattoo.opacity)}});
     figure[kTattoos] = std::move(tattoos);
   }
   if(choices.shaders.empty())
@@ -244,7 +249,7 @@ void writeChoices(const scene::MaterialChoices& choices, Json& figure) {
   else {
     Json shaders = Json::object();
     for(const auto& [key, shader] : choices.shaders)
-      shaders[key] = {{"rel", shader.rel}, {"options", shader.options}};
+      shaders[key] = {{kRel, shader.rel}, {kOptions, shader.options}};
     figure[kShaders] = std::move(shaders);
   }
 }

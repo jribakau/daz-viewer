@@ -39,9 +39,10 @@ add_custom_command(TARGET figure_viewer POST_BUILD
 
 # The app's widgets, never shown: Qt's DLLs are those put beside figure_viewer, in the same folder
 fv_test(app
-  SOURCES tests/click_test.cpp tests/controls_test.cpp tests/light_presets_test.cpp tests/material_values_test.cpp click.hpp controls.cpp controls.hpp
+  SOURCES tests/click_test.cpp tests/controls_test.cpp tests/library_images_test.cpp tests/light_presets_test.cpp tests/material_values_test.cpp
+    click.hpp controls.cpp controls.hpp
     folders.cpp folders.hpp library_images.cpp library_images.hpp light_presets.cpp light_presets.hpp material_values.cpp material_values.hpp
-  DEPS Qt6::Widgets fv_scene)
+  DEPS Qt6::Widgets fv_core fv_io fv_scene)
 if(TARGET fv_app_tests)
   target_include_directories(fv_app_tests PRIVATE "${CMAKE_SOURCE_DIR}")
   add_dependencies(fv_app_tests figure_viewer)

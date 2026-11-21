@@ -16,10 +16,10 @@ namespace fv::app {
 /// A surface as the Material tab shows its values: its material as drawn, what the user changed of it,
 /// and what it is a surface of (none for a glTF's)
 struct SurfaceView {
-  const scene::Material*      material = nullptr;
-  const scene::MaterialEdits* edits    = nullptr;
-  const scene::SurfaceFacts*  facts    = nullptr;
-  bool                        daz      = false;  ///< a DAZ figure's: its maps can be swapped
+  const scene::Material*      material = nullptr;  ///< as drawn, the edits on it
+  const scene::MaterialEdits* edits    = nullptr;  ///< what the user changed of it
+  const scene::SurfaceFacts*  facts    = nullptr;  ///< what it is a surface of; none for a glTF's
+  bool                        daz      = false;    ///< a DAZ figure's: its maps can be swapped
   /// The surface's kind: its facts', else something made of stuff (a glTF's)
   scene::SurfaceKind kind() const { return facts ? facts->kind : scene::SurfaceKind::Other; }
 };
@@ -34,15 +34,15 @@ enum class ValueControl : uint8_t { Slider, Color, Select, Switch };
 /// unit, and when it can matter. A value this renderer doesn't draw (scene::EditKey::drawn) shows only
 /// while a surface has an edit of it, so a file's edit can be seen and taken off.
 struct ValueDef {
-  std::string_view key;
-  ValueSection     section = ValueSection::Surface;
-  ValueControl     control = ValueControl::Slider;
-  std::string_view label;
-  std::string_view tip;  ///< empty for none
-  double           min    = 0.0;
+  std::string_view key;                              ///< the edit's (scene::edit)
+  ValueSection     section = ValueSection::Surface;  ///< the section its row is in
+  ValueControl     control = ValueControl::Slider;   ///< how it is edited
+  std::string_view label;                            ///< its row's
+  std::string_view tip;                              ///< empty for none
+  double           min    = 0.0;                     ///< the slider's ends
   double           max    = 1.0;
-  double           step   = 0.01;
-  int              digits = 2;
+  double           step   = 0.01;  ///< what a value is rounded to
+  int              digits = 2;     ///< the number's, shown
   std::string_view unit;           ///< beside the number ("×", "°"); empty for none
   bool             grows = false;  ///< a surface past `max` keeps a range that reaches it
   /// When it can matter on a surface; none: always
@@ -51,7 +51,8 @@ struct ValueDef {
 
 /// Every value, in the tab's order
 std::span<const ValueDef> valueDefs();
-const ValueDef*           findValueDef(std::string_view key);
+/// The value of the edit `key`; none for one the tab doesn't show
+const ValueDef* findValueDef(std::string_view key);
 
 /// The values of `section` the tab shows for `surfaces` (those an edit goes to): each that can matter on
 /// one of them, or that one has an edit of
@@ -74,14 +75,20 @@ std::string tipOf(const ValueDef& def, std::span<const SurfaceView> surfaces);
 /// A value set or taken off (none), as the session takes them
 using ValueChange = std::pair<std::string, std::optional<scene::EditValue>>;
 
+/// What the Surface section's Reset takes off (the old app's valuesReset): the old app's surface values
+/// and the named metal, not the bakes the Eyes and Skin sections set (an iris colour, a tone, a makeup),
+/// a surface's maps, tiling or fabric
+std::vector<ValueChange> valuesReset();
+
 /// One of the looks a surface made of stuff takes in one click (the old app's materialLooks.ts): the
 /// physical values together, which the sliders fine-tune from there
 struct Look {
-  std::string_view                                           key;
-  std::string_view                                           label;
-  std::string_view                                           tip;
-  std::vector<std::pair<std::string_view, scene::EditValue>> values;
+  std::string_view                                           key;     ///< what a surface showing it is told by
+  std::string_view                                           label;   ///< its button's
+  std::string_view                                           tip;     ///< its button's tooltip
+  std::vector<std::pair<std::string_view, scene::EditValue>> values;  ///< what it sets
 };
+/// Every look, in the grid's order
 std::span<const Look> looks();
 /// The values a look sets: its own, none for every other value a look sets, and no named metal unless
 /// it is a metal's look, so a look never keeps another's opacity, coat or sheen
@@ -93,11 +100,12 @@ bool isMetalLook(std::string_view look);
 
 /// A named metal, as the tab offers it (scene::metals() its colours)
 struct MetalChoice {
-  std::string_view key;
-  std::string_view label;
-  std::string_view tip;
+  std::string_view key;         ///< the `metal` edit's (scene::metals())
+  std::string_view label;       ///< its button's
+  std::string_view tip;         ///< its button's tooltip
   uint32_t         swatch = 0;  ///< 0xrrggbb, sRGB: its colour head-on
 };
+/// Every named metal, in the grid's order
 std::span<const MetalChoice> metalChoices();
 /// The values a named metal sets: the metal, and the colour back to the surface's own so the metal's
 /// shows; none takes the metal off and leaves the colour
@@ -110,5 +118,18 @@ std::string_view kindLabel(scene::SurfaceKind kind);
 /// A surface's name as the tab lists it: DAZ names sides as the figure sees them, so "Eye Left" is
 /// "Eye Left (figure's left)"
 std::string surfaceLabel(std::string_view name);
+
+/// The part of a figure a Library material preset is for by its name, its folders and its type (the old
+/// Library's skinSub): what the Library puts it on as, when no Change button asked
+enum class PresetPart : uint8_t {
+  Any,     ///< none it says: it goes where it lands
+  Tattoo,  ///< a tattoo, on the skin where it reaches it
+  Makeup,  ///< makeup or a lipstick, in place of the makeup on
+  Eyes,    ///< a set of eyes, in place of those on
+  Shader,  ///< a shader preset, on the surface picked
+};
+/// What the Library material preset at library path `path`, its kind told by `type` (its manifest's
+/// content type or its declared type, as library::File has it), is for
+PresetPart presetPartOf(std::string_view path, std::string_view type);
 
 }  // namespace fv::app

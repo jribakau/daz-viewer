@@ -420,10 +420,12 @@ public:
            .specular2Roughness        = second.roughness,
            .specular2Texture          = textureOf(second.texture, false, name),
            .specular2RoughnessTexture = textureOf(second.roughnessTexture, false, name),
-           // KHR_materials_emissive_strength's strength is in the factor
+           // KHR_materials_emissive_strength's strength is in the factor, and kept apart for the
+           // Material tab, as the old app showed them
            .emissive = glm::vec3(material.emissiveFactor[0], material.emissiveFactor[1], material.emissiveFactor[2])
                        * float(material.emissiveStrength),
-           .emissiveTexture = textureOf(material.emissiveTexture, true, name)});
+           .emissiveStrength = float(material.emissiveStrength),
+           .emissiveTexture  = textureOf(material.emissiveTexture, true, name)});
     }
     if(std::string error = readNodes(); !error.empty())
       return error;

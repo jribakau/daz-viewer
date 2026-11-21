@@ -2,6 +2,8 @@
 
 #include "app/library_images.hpp"
 #include "app/section.hpp"
+#include "app/thumbnails.hpp"
+#include "engine/core/parallel.hpp"
 #include "engine/io/image_decode.hpp"
 #include "engine/scene/color.hpp"
 
@@ -35,6 +37,7 @@ using Slot     = session::Session::PresetSlot;
 
 constexpr int      kTrackSteps = 1000;  // a slider's positions, end to end
 constexpr int      kThumbnail  = 48;    // px, a map's picture
+constexpr size_t   kRgbaBytes  = 4;     // an RGBA8 texel's
 constexpr QSize    kSwatch{28, 14};     // px, a colour button's swatch
 constexpr QSize    kMetalSwatch{8, 8};  // px, a named metal's chip
 constexpr int      kLookColumns  = 3;   // the looks' grid, as the old app's
@@ -46,6 +49,8 @@ constexpr uint32_t kOpaque       = 0xff000000;  // QRgb's alpha
 constexpr int      kSections     = 5;           // ValueSection's
 constexpr char     kResetMark[]  = "↺";         // a row's way back to the surface's own
 constexpr char     kEditedMark[] = " •";        // a surface with edits, in the list
+// what a layered image's type says (its manifest's "Preset/Layered-Image", its own "preset_layered_image")
+constexpr std::string_view kLayeredType = "layered";
 
 // A slider's range: a value's place on its track, and the value at a place, to its step
 struct Track {
@@ -114,14 +119,29 @@ const MapSlot kMapSlots[] = {
      &scene::SurfaceMaps::roughness},
 };
 
-// The value keys of the four value sections, which a Reset takes off, with the named metal
-std::vector<ValueChange> valuesReset() {
-  std::vector<ValueChange> out;
-  for(const ValueDef& def : valueDefs())
-    if(def.section != ValueSection::Maps)
-      out.emplace_back(std::string(def.key), std::nullopt);
-  out.emplace_back(std::string(edit::kMetal), std::nullopt);
+// The figure's own surfaces of its eyes, and of its skin (as the session's choices reach them)
+bool isEye(const scene::SurfaceFacts& facts) {
+  return facts.kind == scene::SurfaceKind::Eye || facts.kind == scene::SurfaceKind::Cornea;
+}
+std::vector<uint32_t> partOf(const doc::Prop& prop, bool eyes) {
+  std::vector<uint32_t>                      out;
+  const std::span<const scene::SurfaceFacts> facts = doc::surfacesOf(prop);
+  for(size_t m = 0; m < facts.size(); ++m)
+    if(facts[m].body && isEye(facts[m]) == eyes)
+      out.push_back(uint32_t(m));
   return out;
+}
+
+// What shows through a surface, and the light it gives off, as the old app opened their sections for
+bool seesThrough(std::span<const SurfaceView> surfaces) {
+  if(surfaces.empty())
+    return false;
+  const scene::Material& m = *surfaces.front().material;
+  return m.baseColor.w < 1.0f || m.alpha != scene::Material::Alpha::Opaque || isEdited(surfaces, edit::kOpacity)
+         || isEdited(surfaces, edit::kAlphaMode);
+}
+bool givesLight(std::span<const SurfaceView> surfaces) {
+  return !surfaces.empty() && (surfaces.front().material->emits() || isEdited(surfaces, edit::kEmissive));
 }
 }  // namespace
 
@@ -130,6 +150,9 @@ MaterialPanel::MaterialPanel(session::Session& session, OpenLibrary openLibrary,
     , m_session(session)
     , m_openLibrary(std::move(openLibrary))
     , m_libraries(std::move(libraries)) {
+  m_mapPictures = new Thumbnails(this);
+  connect(m_mapPictures, &Thumbnails::ready, this, [this] { refreshValues(); });
+  m_copier.post([] { core::lowerThisThreadsPriority(); });  // a copy yields to the frames and the UI
   auto* column = new QVBoxLayout(this);
   column->setContentsMargins(0, 0, 0, 0);
 
@@ -304,6 +327,8 @@ std::string MaterialPanel::layoutKey(const Shown& now) const {
   if(first.facts) {
     const scene::SurfaceMaps& maps = first.facts->maps;
     key += std::format("|{}|{}|{}|{}|{}", maps.base, maps.opacity, maps.normal, maps.bump, maps.roughness);
+    for(const scene::SurfaceTexture& texture : first.facts->textures)
+      key += '|' + texture.path;
   }
   for(const scene::TextureRef* texture : first.material->textures())
     key += texture->image ? std::to_string(*texture->image) : std::string("-");
@@ -417,7 +442,9 @@ void MaterialPanel::refreshValues() {
   }
   m_resetAll->setVisible(prop && prop->materials && !prop->materials->edits.empty());
   QString busy;
-  if(prop && m_session.restyling(prop->id))
+  if(m_copying > 0)
+    busy = tr("Reading the picture, and copying it into the content library…");
+  else if(prop && m_session.restyling(prop->id))
     busy = tr("Making %1's materials again…").arg(text(prop->name));
   else if(m_asking)
     busy = tr("Open a material preset in the Library: it goes on %1. Done stops it.").arg(prop ? text(prop->name) : QString());
@@ -429,6 +456,11 @@ void MaterialPanel::refreshValues() {
   for(int s = 0; s < kSections; ++s)
     m_sections[size_t(s)]->setVisible(!now.targets.empty()
                                       && (m_fixedRows[size_t(s)] > 0 || !rowsOf(now.targets, ValueSection(s)).empty()));
+  // what shows through it, and its glow, open where the surface has something to say there
+  if(!now.targets.empty()) {
+    m_sections[size_t(ValueSection::Opacity)]->setStartsOpen(seesThrough(now.targets));
+    m_sections[size_t(ValueSection::Glow)]->setStartsOpen(givesLight(now.targets));
+  }
 }
 
 void MaterialPanel::set(std::vector<ValueChange> values, const QString& what) {
@@ -508,12 +540,18 @@ void MaterialPanel::buildChoices(const Shown& now) {
   const bool hasEyes =
       std::ranges::any_of(facts, [](const auto& f) { return f.body && (f.kind == Kind::Eye || f.kind == Kind::Cornea); });
   const bool hasSkin = std::ranges::any_of(facts, [](const auto& f) { return f.body && f.kind == Kind::Skin; });
+  // a part never chosen that a preset set most of is that preset's, as the old app named it (its
+  // eyesPreset, skinPreset); the character's own takes it off that part alone
+  const std::string eyesPreset = choices.eyes ? std::string() : presetOfPart(*prop, partOf(*prop, true));
+  const std::string skinPreset = choices.skin ? std::string() : presetOfPart(*prop, partOf(*prop, false));
   if(hasEyes)
-    addChoiceRow(form, tr("Eyes"), choiceText(choices.eyes, tr("As the character came"), tr("Character's own")),
-                 Slot::Eyes, tr("eyes"), tr("Character's own"), choices.eyes && !choices.eyes->empty());
+    addChoiceRow(form, tr("Eyes"),
+                 eyesPreset.empty() ? choiceText(choices.eyes, tr("As the character came"), tr("Character's own")) : stemOf(eyesPreset),
+                 Slot::Eyes, tr("eyes"), tr("Character's own"), (choices.eyes && !choices.eyes->empty()) || !eyesPreset.empty());
   if(hasSkin) {
-    addChoiceRow(form, tr("Skin"), choiceText(choices.skin, tr("As the character came"), tr("Character's own")),
-                 Slot::Skin, tr("skin"), tr("Character's own"), choices.skin && !choices.skin->empty());
+    addChoiceRow(form, tr("Skin"),
+                 skinPreset.empty() ? choiceText(choices.skin, tr("As the character came"), tr("Character's own")) : stemOf(skinPreset),
+                 Slot::Skin, tr("skin"), tr("Character's own"), (choices.skin && !choices.skin->empty()) || !skinPreset.empty());
     addChoiceRow(form, tr("Makeup"), choiceText(choices.makeup, tr("As the skin came"), tr("Skin's own")), Slot::Makeup,
                  tr("makeup"), tr("Skin's own"), choices.makeup && !choices.makeup->empty());
     // the tattoos on the skin, bottom up, each shown or hidden or taken off
@@ -534,6 +572,12 @@ void MaterialPanel::buildChoices(const Shown& now) {
       connect(remove, &QToolButton::clicked, this,
               [this, rel = tattoo.rel] { m_session.setTattoo(m_prop, rel, false, true); });
       form->addRow(tr("Tattoo"), row);
+    }
+    if(choices.tattoos.size() > 1) {
+      auto* removeAll = new QPushButton(tr("Remove all"));
+      removeAll->setToolTip(tr("Every tattoo off, as one step (Undo brings them back)"));
+      connect(removeAll, &QPushButton::clicked, this, [this] { m_session.setTattoo(m_prop, {}, false, true); });
+      form->addRow(removeAll);
     }
     auto* add = new QPushButton(m_asking == Slot::Tattoo ? tr("Done adding tattoos") : tr("Add a tattoo…"));
     add->setToolTip(tr("The Library's tattoos (layered images): each one opened goes on top of these"));
@@ -637,9 +681,9 @@ void MaterialPanel::buildLooks(const Shown& now, QFormLayout* form) {
     const auto look = lookOf(now.targets.front());
     metals->setVisible((look && isMetalLook(*look)) || metalOf(now.targets.front()));
   });
-  // every value below back to the surface's own; its maps, tiling and shader stay
+  // the values below back to the surface's own; its maps, tiling, fabric, tint and shader stay
   auto* reset = new QPushButton(tr("Reset"));
-  reset->setToolTip(tr("The values below back to the surface's own. Its maps and tiling stay"));
+  reset->setToolTip(tr("The values below back to the surface's own. Its maps, tiling, fabric and tint stay"));
   connect(reset, &QPushButton::clicked, this, [this] { set(valuesReset(), tr("Reset")); });
   form->addRow(reset);
   m_refresh.push_back([this, reset] {
@@ -732,16 +776,27 @@ void MaterialPanel::addValueRow(QFormLayout* form, const ValueDef& def, const Su
         const Shown now = shown();
         if(now.targets.empty())
           return;
-        const scene::EditValue value  = valueOf(now.targets.front(), key);
-        const bool             edited = now.targets.front().edits->has(key);
+        // what each surface an edit goes to has of it now, which a cancel gives back to each
+        std::vector<std::vector<ValueChange>> own;
+        for(const SurfaceView& target : now.targets) {
+          const scene::EditValue* edited = target.edits->find(key);
+          own.push_back({{key, edited ? std::optional(*edited) : std::nullopt}});
+        }
+        const scene::EditValue value = valueOf(now.targets.front(), key);
         const QColor start = qcolorOf(std::get_if<glm::vec3>(&value) ? std::get<glm::vec3>(value) : glm::vec3(1.0f));
         QColorDialog picker(start, button->window());
         picker.setWindowTitle(name);
-        // the picture follows the picker; cancelled, the surface is as it was
-        connect(&picker, &QColorDialog::currentColorChanged, &picker,
-                [this, key, name](const QColor& color) { set({{key, scene::EditValue(linearOf(color))}}, name); });
-        if(picker.exec() != QDialog::Accepted)
-          set({{key, edited ? std::optional(value) : std::nullopt}}, name);
+        // the picture follows the picker; cancelled, each surface is as it was, and untouched nothing is a step
+        bool moved = false;
+        connect(&picker, &QColorDialog::currentColorChanged, &picker, [this, key, name, &moved](const QColor& color) {
+          moved = true;
+          set({{key, scene::EditValue(linearOf(color))}}, name);
+        });
+        if(picker.exec() != QDialog::Accepted && moved) {
+          const std::string error = m_session.setMaterialValuesEach(m_prop, now.indices, std::move(own), name.toStdString());
+          m_message->setText(QString::fromStdString(error));
+          m_message->setVisible(!error.empty());
+        }
       });
       m_refresh.push_back([this, button, marks, &def] {
         const Shown now = shown();
@@ -823,9 +878,9 @@ QPixmap MaterialPanel::thumbnailOf(const std::shared_ptr<const scene::Image>& im
       ++level;
     }
     const std::vector<std::byte>& texels = image->levels[level];
-    if(texels.size() >= size_t(width) * height * 4) {
-      const QImage picture(reinterpret_cast<const uchar*>(texels.data()), int(width), int(height), int(width * 4),
-                           QImage::Format_RGBA8888);
+    if(texels.size() >= size_t(width) * height * kRgbaBytes) {
+      const QImage picture(reinterpret_cast<const uchar*>(texels.data()), int(width), int(height),
+                           int(width * kRgbaBytes), QImage::Format_RGBA8888);
       pixmap = QPixmap::fromImage(picture.scaled(kThumbnail, kThumbnail, Qt::KeepAspectRatio, Qt::SmoothTransformation));
     }
   }
@@ -837,25 +892,56 @@ QPixmap MaterialPanel::thumbnailOf(const std::shared_ptr<const scene::Image>& im
   return pixmap;
 }
 
+QPixmap MaterialPanel::thumbnailOf(const std::string& path) {
+  // a file of the library (a layered image is composited, not a file); in the first content folder that
+  // has it, asked of each: those that don't fail on the decoder, once
+  const std::string_view rel = std::string_view(path).substr(std::min(path.find_first_not_of('/'), path.size()));
+  if(rel.empty() || rel.find(':') != std::string_view::npos)
+    return {};
+  for(const std::filesystem::path& root : m_libraries)
+    if(const QPixmap found = m_mapPictures->find(QString::fromStdWString((root / std::u8string(rel.begin(), rel.end())).wstring()),
+                                                 kThumbnail, devicePixelRatioF());
+       !found.isNull())
+      return found;
+  return {};
+}
+
+std::string MaterialPanel::presetOfPart(const doc::Prop& prop, const std::vector<uint32_t>& part) {
+  const std::span<const scene::SurfaceFacts> facts = doc::surfacesOf(prop);
+  std::map<std::string, size_t>              setBy;
+  for(const uint32_t m : part)
+    if(m < facts.size() && !facts[m].preset.empty())
+      ++setBy[facts[m].preset];
+  for(const auto& [preset, count] : setBy)
+    if(count * 2 > part.size())  // more than half: it is the part now
+      return preset;
+  return {};
+}
+
 void MaterialPanel::buildMaps(const Shown& now, QFormLayout* form) {
   const SurfaceView&                                         first  = now.targets.front();
   const std::span<const std::shared_ptr<const scene::Image>> images = doc::imagesOf(*now.prop);
   const auto imageOf = [&](const scene::TextureRef& texture) -> std::shared_ptr<const scene::Image> {
     return texture.image && *texture.image < images.size() ? images[*texture.image] : nullptr;
   };
-  // a row: its picture, its file's name, and what can be done with it
+  // a row: its picture (the image drawn, else its file decoded off the UI thread), its file's name, and
+  // what can be done with it
   const auto addRow = [&](const QString& label, const QString& tip, const std::shared_ptr<const scene::Image>& image,
-                          const QString& file, QWidget* actions) {
+                          const QString& file, QWidget* actions, const std::string& path = {}) {
     auto* row    = new QWidget;
     auto* layout = new QHBoxLayout(row);
     layout->setContentsMargins(0, 0, 0, 0);
     auto* picture = new QLabel;
     picture->setFixedSize(kThumbnail, kThumbnail);
     picture->setAlignment(Qt::AlignCenter);
+    picture->setText(QStringLiteral("—"));
     if(image)
       picture->setPixmap(thumbnailOf(image));
-    else
-      picture->setText(QStringLiteral("—"));
+    else if(!path.empty())
+      m_refresh.push_back([this, picture, path] {
+        if(const QPixmap found = thumbnailOf(path); !found.isNull())
+          picture->setPixmap(found);
+      });
     auto* name = new QLabel(file.isEmpty() ? tr("None") : file);
     name->setTextFormat(Qt::PlainText);
     name->setMinimumWidth(0);
@@ -917,10 +1003,25 @@ void MaterialPanel::buildMaps(const Shown& now, QFormLayout* form) {
       connect(restore, &QToolButton::clicked, this, [this, key] { set({{key, std::nullopt}}, tr("Restore the map")); });
     }
     const QString file = path.empty() ? (edited ? tr("Removed") : QString()) : fileNameOf(path);
-    addRow(tr(slot.label), tr(slot.tip), image, file, actions);
+    addRow(tr(slot.label), tr(slot.tip), image, file, actions, path);
   }
   if(const auto emissive = imageOf(first.material->emissiveTexture))
     addRow(tr("Emissive"), {}, emissive, fileNameOf(emissive->source), nullptr);
+  // every map its channels read, as the old Textures list had them: translucency, detail, a top coat...
+  if(!first.facts->textures.empty()) {
+    auto* heading = new QLabel(tr("Every map (%1)").arg(first.facts->textures.size()));
+    setBold(heading, true);
+    form->addRow(heading);
+    for(const scene::SurfaceTexture& texture : first.facts->textures) {
+      auto* name = new QLabel(fileNameOf(texture.path));
+      name->setTextFormat(Qt::PlainText);
+      name->setToolTip(QString::fromStdString(texture.path));
+      name->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+      auto* channel = new QLabel(text(texture.channel));
+      channel->setTextFormat(Qt::PlainText);
+      form->addRow(channel, name);
+    }
+  }
 }
 
 void MaterialPanel::swapMap(std::string_view key) {
@@ -932,13 +1033,30 @@ void MaterialPanel::swapMap(std::string_view key) {
   const QString path = QFileDialog::getOpenFileName(this, tr("Swap the map"), start, tr("Images (%1)").arg(patterns.join(' ')));
   if(path.isEmpty())
     return;
-  const auto rel = libraryImage(std::filesystem::path(path.toStdWString()), m_libraries);
-  if(!rel) {
-    m_message->setText(QString::fromStdString(rel.error()));
-    m_message->setVisible(true);
+  // the surfaces it goes on are those of now; read, checked and copied into the library off the UI thread
+  const Shown now = shown();
+  if(!now.prop || now.indices.empty())
     return;
-  }
-  set({{std::string(key), scene::EditValue(*rel)}}, tr("Swap the map"));
+  const QString     of    = now.indices.size() > 1 ? tr("%1 surfaces").arg(now.indices.size()) :
+                                                     text(now.prop->model->materials[now.indices.front()].name);
+  const std::string label = tr("Swap the map of %1").arg(of).toStdString();
+  ++m_copying;
+  refreshValues();
+  m_copier.post([this, file = std::filesystem::path(path.toStdWString()), roots = m_libraries, prop = m_prop,
+                 materials = now.indices, key = std::string(key), label] {
+    auto rel = libraryImage(file, roots);
+    QMetaObject::invokeMethod(
+        this,
+        [this, rel = std::move(rel), prop, materials, key, label]() mutable {
+          --m_copying;
+          const std::string error =
+              rel ? m_session.setMaterialValues(prop, materials, {{key, scene::EditValue(*rel)}}, label) : rel.error();
+          m_message->setText(QString::fromStdString(error));
+          m_message->setVisible(!error.empty());
+          refreshValues();
+        },
+        Qt::QueuedConnection);
+  });
 }
 
 QString MaterialPanel::putOn(const std::string& file, const std::string& type) {
@@ -949,12 +1067,30 @@ QString MaterialPanel::putOn(const std::string& file, const std::string& type) {
   std::ranges::transform(kind, kind.begin(), [](char c) { return char(std::tolower(static_cast<unsigned char>(c))); });
   const Shown now  = shown();
   Slot        slot = Slot::Auto;
+  // the part a Change button asked for; else the part its name says, as the old Library sent eyes,
+  // makeup, tattoos and shaders each to theirs; else where it lands
   if(m_asking)
     slot = *m_asking;
-  else if(kind.find("layered") != std::string::npos)
-    slot = Slot::Tattoo;
-  else if((kind.find("shader") != std::string::npos || file.starts_with("Shader Presets/")) && !now.indices.empty())
-    slot = Slot::Shader;
+  else
+    switch(presetPartOf(file, type)) {
+      case PresetPart::Shader:
+        if(now.indices.empty())
+          return tr("Click a surface of %1 in the viewport first: a shader goes on the surface picked").arg(text(prop->name));
+        slot = Slot::Shader;
+        break;
+      case PresetPart::Tattoo:
+        slot = Slot::Layered;  // a tattoo where it reaches the skin (a "Tattoo Shirt" is a shirt's)
+        break;
+      case PresetPart::Makeup:
+        slot = Slot::Makeup;
+        break;
+      case PresetPart::Eyes:
+        slot = Slot::Eyes;
+        break;
+      case PresetPart::Any:
+        slot = kind.contains(kLayeredType) ? Slot::Layered : Slot::Auto;
+        break;
+    }
   m_session.applyMaterialPreset(prop->id, file, slot, now.indices);
   return tr("Putting %1 on %2…").arg(stemOf(file), text(prop->name));
 }

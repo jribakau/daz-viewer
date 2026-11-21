@@ -58,4 +58,16 @@ struct PresetResult {
 /// the surfaces picked.
 PresetResult applyPreset(AssetStore& store, const DsonFile& preset, std::span<Surface> surfaces, uint32_t selection, bool anyShader = false);
 
+/// What a preset is as a shader preset, one that sets the surfaces picked and names none ("materials:?…"),
+/// as the old app told them apart to refuse those it couldn't show
+enum class ShaderPreset : uint8_t {
+  None,         ///< it isn't one: it names the surfaces it sets
+  NoValues,     ///< it only switches the shader, setting nothing to show (a product's "!" bare shader)
+  OtherShader,  ///< a shader this renderer doesn't draw (3Delight's, an MDL brick: not Iray Uber, PBRSkin or a hair's)
+  Whole,        ///< a whole material (kWholeMaterial values or more), in place of what a surface had
+  Option,       ///< a few values over the shader a surface has (a gloss, a colour)
+};
+/// What `preset` is as a shader preset
+ShaderPreset shaderPresetOf(const DsonFile& preset);
+
 }  // namespace fv::daz

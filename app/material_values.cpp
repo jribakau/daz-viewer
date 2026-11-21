@@ -28,6 +28,7 @@ constexpr double kLeastTiles   = 0.1;
 constexpr double kMostTiles    = 20.0;
 constexpr double kTilesStep    = 0.05;
 constexpr double kHalfTurn     = 180.0;  // degrees either way
+constexpr double kMostOffset   = 1.0;    // a tile either way: past it the maps repeat as they were
 constexpr double kDegreeStep   = 1.0;
 constexpr double kLeastFabric  = 0.1;
 constexpr double kMostFabric   = 10.0;
@@ -159,8 +160,20 @@ constexpr ValueDef kDefs[] = {
      .step    = kTilesStep,
      .unit    = "×",
      .shows   = daz},
-    {.key = edit::kUvOffsetU, .section = Section::Maps, .label = "Offset across", .tip = "Slides the maps across, in tiles", .min = -1.0, .shows = daz},
-    {.key = edit::kUvOffsetV, .section = Section::Maps, .label = "Offset down", .tip = "Slides the maps down, in tiles", .min = -1.0, .shows = daz},
+    {.key     = edit::kUvOffsetU,
+     .section = Section::Maps,
+     .label   = "Offset across",
+     .tip     = "Slides the maps across, in tiles",
+     .min     = -kMostOffset,
+     .max     = kMostOffset,
+     .shows   = daz},
+    {.key     = edit::kUvOffsetV,
+     .section = Section::Maps,
+     .label   = "Offset down",
+     .tip     = "Slides the maps down, in tiles",
+     .min     = -kMostOffset,
+     .max     = kMostOffset,
+     .shows   = daz},
     {.key     = edit::kUvRotation,
      .section = Section::Maps,
      .label   = "Rotation",
@@ -182,6 +195,25 @@ constexpr std::string_view kLookKeys[] = {edit::kRoughness, edit::kMetalness,   
                                           edit::kAlphaMode, edit::kSheenColor,         edit::kSheenRoughness};
 // velvet's pale sheen, 0xcccccc as the old app gave it
 constexpr uint32_t kVelvetSheen = 0xcccccc;
+// What the Surface section's Reset takes off: the old app's SURFACE_VALUES and the named metal
+constexpr std::string_view kResetKeys[] = {edit::kColor,
+                                           edit::kRoughness,
+                                           edit::kMetalness,
+                                           edit::kNormalStrength,
+                                           edit::kBumpStrength,
+                                           edit::kMicroDetail,
+                                           edit::kSweat,
+                                           edit::kSpecular,
+                                           edit::kClearcoat,
+                                           edit::kClearcoatRoughness,
+                                           edit::kSheenColor,
+                                           edit::kSheenRoughness,
+                                           edit::kOpacity,
+                                           edit::kAlphaMode,
+                                           edit::kDoubleSided,
+                                           edit::kEmissive,
+                                           edit::kEmissiveIntensity,
+                                           edit::kMetal};
 
 const std::vector<Look>& lookTable() {
   using V                              = scene::EditValue;
@@ -260,6 +292,9 @@ constexpr MetalChoice kMetals[] = {
 };
 
 constexpr std::string_view kMetalLooks[] = {"metal", "brushed"};
+// what tells a shader preset in the Library: its type's word, or the folder DAZ keeps them in
+constexpr std::string_view kShaderType   = "shader";
+constexpr std::string_view kShaderFolder = "shader presets/";
 
 bool near(const scene::EditValue& a, const scene::EditValue& b) {
   if(a.index() != b.index())
@@ -333,9 +368,9 @@ scene::EditValue valueOf(const SurfaceView& surface, std::string_view key) {
   if(key == edit::kAlphaMode)
     return std::string(alphaName(m.alpha));
   if(key == edit::kEmissive)
-    return scene::splitEmissive(m.emissive).color;
+    return scene::splitEmissive(m).color;
   if(key == edit::kEmissiveIntensity)
-    return scene::splitEmissive(m.emissive).intensity;
+    return scene::splitEmissive(m).intensity;
   if(key == edit::kDoubleSided)
     return false;
   if(key == edit::kSheenColor)
@@ -404,6 +439,13 @@ std::string tipOf(const ValueDef& def, std::span<const SurfaceView> surfaces) {
   std::string out;
   for(const std::string& part : parts)
     out += (out.empty() ? "" : ". ") + part;
+  return out;
+}
+
+std::vector<ValueChange> valuesReset() {
+  std::vector<ValueChange> out;
+  for(const std::string_view key : kResetKeys)
+    out.emplace_back(std::string(key), std::nullopt);
   return out;
 }
 
@@ -481,6 +523,33 @@ std::string_view kindLabel(SurfaceKind kind) {
       break;
   }
   return "Material";
+}
+
+PresetPart presetPartOf(std::string_view path, std::string_view type) {
+  const auto lower = [](std::string_view text) {
+    std::string out(text);
+    std::ranges::transform(out, out.begin(), [](char c) { return char(std::tolower(static_cast<unsigned char>(c))); });
+    std::ranges::replace(out, '\\', '/');
+    return out;
+  };
+  const std::string kind = lower(type), where = lower(path);
+  // a shader goes on the surface picked, as DAZ's goes on the surfaces selected
+  if(kind.contains(kShaderType) || where.starts_with(kShaderFolder))
+    return PresetPart::Shader;
+  // makeup and tattoos by the name, which the surfaces can't tell from skin; eyes by their folder
+  static const std::regex tattoo("tattoo"),
+      makeup("make-?up|lipstick|blush|eyeliner|eye ?shadow|mascara|(^|[^a-z])mu([^a-z]|$)"), brows("eyebrow"),
+      eyes("/eyes|eye colou?rs?|iris");
+  const std::string blob = where + ' ' + kind;
+  if(std::regex_search(blob, tattoo))
+    return PresetPart::Tattoo;
+  if(std::regex_search(blob, makeup))
+    return PresetPart::Makeup;
+  if(std::regex_search(blob, brows))
+    return PresetPart::Any;
+  if(std::regex_search(blob, eyes))
+    return PresetPart::Eyes;
+  return PresetPart::Any;
 }
 
 std::string surfaceLabel(std::string_view name) {

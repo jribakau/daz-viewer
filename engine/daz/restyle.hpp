@@ -10,6 +10,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <optional>
 #include <span>
 #include <stop_token>
@@ -34,6 +35,8 @@ struct ImageKey {
 /// pixels wide. Any thread may use it.
 class ImageReader {
 public:
+  /// @param store the content library's files, which the images are read from
+  /// @param maxSize the widest a level kept is, pixels: larger levels are left out
   ImageReader(AssetStore& store, uint32_t maxSize)
       : m_store(store)
       , m_maxSize(maxSize) {}
@@ -55,16 +58,21 @@ private:
 /// A surface's material as the renderer draws it (lower()), and what is left to make of it: the textures
 /// it reads, yet to be decoded, a light given as a flux, a strand hair's colours
 struct LoweredSurface {
+  /// Which of the material's textures an image is (textureOf)
   enum class Slot : uint8_t { BaseColor, Normal, Emissive };
-  scene::Material                        material;
-  std::vector<std::pair<Slot, ImageKey>> textures;
-  std::optional<EmittedFlux>             flux;  ///< its light given as a flux, which its area spreads (emissiveOf)
+  scene::Material                        material;  ///< as drawn, its textures' images not yet given
+  std::vector<std::pair<Slot, ImageKey>> textures;  ///< the images its textures read, yet to be decoded
+  std::optional<EmittedFlux>             flux;      ///< its light given as a flux, which its area spreads (emissiveOf)
   /// A strand hair's colours, which its ribbons read along them (hairImage) in place of its maps,
   /// which weren't made for the ribbons' UVs
-  std::optional<HairBlend> hairGradient;
-  scene::SurfaceMaps       maps;  ///< the maps its channels name, by the slots the Material tab swaps them in
+  std::optional<HairBlend>           hairGradient;
+  scene::SurfaceMaps                 maps;  ///< the maps its channels name, by the slots the Material tab swaps them in
+  std::vector<scene::SurfaceTexture> listed;  ///< every map its channels read, as the Material tab lists them
 };
+/// A surface's channels as the material the renderer draws, and what is left to make of it
 LoweredSurface lowerSurface(const Surface& surface);
+/// What `lowered` tells of its surface's maps, into `facts`: the slots the Material tab swaps, and every map
+void describeMaps(scene::SurfaceFacts& facts, const LoweredSurface& lowered);
 
 /// A hair's colours root to tip as an RGBA8 image a texel wide, the root's at the top, with its levels
 scene::Image hairImage(const HairBlend& hair);
@@ -75,36 +83,47 @@ scene::TextureRef& textureOf(scene::Material& material, LoweredSurface::Slot slo
 
 /// What a loaded DAZ asset's materials are made from, kept with it so they can be made again without
 /// reading it again (restyle()): its surfaces as it and what it wears came with their own presets on (a
-/// character's add-ons', an item's colour), before the scene's choices; and the images decoded for them
-/// so far, which a restyle decodes only once. Any thread may use it.
+/// character's add-ons', an item's colour), before the scene's choices; and the images decoded for them,
+/// which a restyle decodes only once while something holds them (a version of the document's materials,
+/// the model's own). It doesn't hold them itself: an image no version reads any more (a skin tried, then
+/// another chosen, or past History's steps) is let go. Any thread may use it.
 class MaterialSource {
 public:
+  /// @param base the surfaces as the asset came, before the scene's choices
   /// @param areas each surface's area at rest, square metres, for an emitter whose light is a flux; 0
   ///   where it wasn't measured
+  /// @param maxTextureSize the widest an image's level is kept, pixels (the load's)
   MaterialSource(std::vector<Surface> base, std::vector<double> areas, uint32_t maxTextureSize)
       : m_base(std::move(base))
       , m_areas(std::move(areas))
       , m_maxTextureSize(maxTextureSize) {}
 
+  /// The surfaces as the asset came, before the scene's choices
   const std::vector<Surface>& base() const { return m_base; }
-  double                      area(size_t surface) const { return surface < m_areas.size() ? m_areas[surface] : 0.0; }
-  uint32_t                    maxTextureSize() const { return m_maxTextureSize; }
-  /// The image decoded for `key`; none when it hasn't been
+  /// Surface `surface`'s area at rest, square metres; 0 where it wasn't measured
+  double area(size_t surface) const { return surface < m_areas.size() ? m_areas[surface] : 0.0; }
+  /// The widest an image's level is kept, pixels
+  uint32_t maxTextureSize() const { return m_maxTextureSize; }
+  /// The image decoded for `key` while something still holds it; none when it hasn't been, or was let go
   std::shared_ptr<const scene::Image> image(const ImageKey& key) const;
-  /// Keeps an image decoded for `key`
-  void keep(const ImageKey& key, std::shared_ptr<const scene::Image> image);
-  /// How many images it keeps
+  /// Remembers an image decoded for `key`, for as long as something else holds it
+  void keep(const ImageKey& key, const std::shared_ptr<const scene::Image>& image);
+  /// How many of the images it remembers are still held
   size_t imageCount() const;
+  /// Of `notes` (what a load or a restyle couldn't make), those it hasn't been given before, each
+  /// remembered now: what a change brought, not what was so before it
+  std::vector<std::string> unheard(std::span<const std::string> notes);
 
 private:
-  std::vector<Surface>                                    m_base;
-  std::vector<double>                                     m_areas;
-  uint32_t                                                m_maxTextureSize = 0;
-  mutable std::mutex                                      m_mutex;
-  std::map<ImageKey, std::shared_ptr<const scene::Image>> m_images;  // under m_mutex
+  std::vector<Surface>                                  m_base;
+  std::vector<double>                                   m_areas;
+  uint32_t                                              m_maxTextureSize = 0;
+  mutable std::mutex                                    m_mutex;
+  std::map<ImageKey, std::weak_ptr<const scene::Image>> m_images;  // under m_mutex
+  std::set<std::string>                                 m_heard;   // under m_mutex: unheard()'s
 };
 
-/// Each surface's key as its material's is (scene::materialKeys): its name, then "#n" for the n-th of it
+/// Each surface's key as its material's is: scene::nameKeys of their names
 std::vector<std::string> surfaceKeys(std::span<const Surface> surfaces);
 
 /// Lays a figure's choices over `surfaces`, which are as it came (MaterialSource::base): its presets in
@@ -112,20 +131,25 @@ std::vector<std::string> surfaceKeys(std::span<const Surface> surfaces);
 /// so nothing of what was chosen before stays; "" the character's own), the makeup on its skin, the
 /// presets laid over them, the tattoos shown on its skin, and each surface's shader preset and its
 /// options, whatever shader it is; then the maps `edits` (one a surface, or none) swap (isMapEdit).
+/// @param setBy filled, when given, with each surface's preset that set it last ("" as it came:
+///   scene::SurfaceFacts::preset)
 /// @return what couldn't be: a preset that isn't there or lands on none of them, a line each
 std::vector<std::string> applyChoices(AssetStore&                           store,
                                       std::span<Surface>                    surfaces,
                                       const scene::MaterialChoices&         choices,
-                                      std::span<const scene::MaterialEdits> edits);
+                                      std::span<const scene::MaterialEdits> edits,
+                                      std::vector<std::string>*             setBy = nullptr);
 
 /// Where a material preset lands on a figure as it came (MaterialSource::base), which says what it is
 /// to it: its eyes, its skin, or something laid over them
 struct PresetReach {
-  bool  lands    = false;  ///< on any of its surfaces
-  bool  onlyEyes = false;  ///< on its eyes and nothing else (eyeSurfaces)
-  float eyes     = 0.0f;   ///< the share of its eyes it lands on
-  float skin     = 0.0f;   ///< and of its skin (skinSurfaces)
-  bool  whole    = false;  ///< it is a whole material of a surface (kWholeMaterial values), not an option over one
+  bool         lands    = false;               ///< on any of its surfaces
+  bool         onlyEyes = false;               ///< on its eyes and nothing else (eyeSurfaces)
+  bool         onlyBody = false;               ///< on the figure's own surfaces, nothing it wears (SurfaceFacts::body)
+  float        eyes     = 0.0f;                ///< the share of its eyes it lands on
+  float        skin     = 0.0f;                ///< and of its skin (skinSurfaces)
+  bool         whole    = false;               ///< a whole material of a surface (kWholeMaterial values), not an option
+  ShaderPreset shader   = ShaderPreset::None;  ///< what it is as a shader preset on the surfaces picked
 };
 /// Where the preset at library path `file` lands on `source`'s figure
 /// @return where, or why it can't be read
@@ -133,8 +157,9 @@ std::expected<PresetReach, std::string> presetReach(AssetStore& store, const Mat
 
 /// What restyle() made
 struct Restyled {
-  scene::MaterialSet       materials;
+  scene::MaterialSet       materials;    ///< in place of the model's, one a surface
   std::vector<std::string> notes;        ///< what couldn't be made, a line each
+  std::vector<std::string> unheard;      ///< of them, those the source's load or a restyle before hadn't given
   size_t                   decoded = 0;  ///< images decoded for it: the rest were the source's
   double                   ms      = 0.0;
 };

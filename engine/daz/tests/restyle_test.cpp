@@ -224,3 +224,86 @@ TEST(DazRestyle, HerEyesAreSwappedWithoutReadingHerAgain) {
   std::printf("an edit's new materials: %.1f us for her %zu\n", us, model.materials.size());
   EXPECT_NEAR(sum, 0.3f * kEdits, 0.01f);
 }
+
+TEST(DazRestyle, AnImageNoMaterialsHoldAnyMoreIsLetGoAndEachSurfaceSaysWhatSetIt) {
+  write("data/plain.dsf", R"({"geometry_library": [{"id": "body", "type": "polygon_mesh",
+      "vertices": {"count": 6, "values": [[0, 0, 0], [100, 0, 0], [200, 0, 0], [0, 0, 100], [100, 0, 100], [200, 0, 100]]},
+      "polygon_material_groups": {"count": 2, "values": ["Skin", "Nails"]},
+      "polylist": {"count": 2, "values": [[0, 0, 0, 3, 4, 1], [0, 1, 1, 4, 5, 2]]},
+      "default_uv_set": "/data/plain.dsf#uvs"}],
+    "uv_set_library": [{"id": "uvs", "uvs": {"count": 6, "values": [[0, 0], [0.5, 0], [1, 0], [0, 1], [0.5, 1], [1, 1]]},
+      "polygon_vertex_indices": []}],
+    "node_library": [{"id": "Figure", "type": "figure"}]})");
+  write("data/plain.duf", R"({"scene": {
+    "nodes": [{"id": "Figure", "url": "/data/plain.dsf#Figure", "geometries": [{"id": "Figure-1", "url": "/data/plain.dsf#body"}]}],
+    "materials": [{"id": "Skin", "geometry": "#Figure-1", "groups": ["Skin"],
+      "diffuse": {"channel": {"id": "diffuse", "name": "Diffuse Color", "value": [1, 1, 1]}},
+      "extra": [{"type": "studio_material_channels", "channels": [{"channel": {"id": "Translucency Color", "type": "color",
+        "value": [1, 1, 1], "image_file": "/Runtime/Textures/sss.png"}}]}]}]}})");
+  write("data/nails blue.duf", colourPreset({"name://@selection#materials/Nails"}, "[0, 0, 1]"));
+  writePng("Runtime/Textures/sss.png", 0xff8080);
+  writePng("Runtime/Textures/tried.png", 0x20ff20);
+  AssetStore store(Library({library()}));
+  const auto loaded = fv::daz::loadAsset(store, {.asset = "data/plain.duf"});
+  ASSERT_TRUE(loaded) << loaded.error();
+  // every map its channels read is listed, not only those the tab swaps
+  ASSERT_EQ(loaded->model.surfaces[0].textures.size(), 1u);
+  EXPECT_EQ(loaded->model.surfaces[0].textures[0].path, "Runtime/Textures/sss.png");
+
+  // a map tried, then taken off: once no materials hold it, the source doesn't either
+  std::vector<MaterialEdits> edits(2);
+  ASSERT_TRUE(edits[0].set(edit::kBaseMap, EditValue(std::string("/Runtime/Textures/tried.png"))).empty());
+  {
+    const fv::daz::Restyled tried = fv::daz::restyle(store, *loaded->materials, {}, edits);
+    EXPECT_EQ(tried.decoded, 1u);
+    EXPECT_EQ(loaded->materials->imageCount(), 1u);
+    EXPECT_EQ(fv::daz::restyle(store, *loaded->materials, {}, edits).decoded, 0u);  // held by `tried`
+  }
+  EXPECT_EQ(loaded->materials->imageCount(), 0u);
+  EXPECT_EQ(fv::daz::restyle(store, *loaded->materials, {}, edits).decoded, 1u);  // decoded again
+
+  // what set each surface last: the preset on the nails; the skin as it came
+  const fv::daz::Restyled blue = fv::daz::restyle(store, *loaded->materials, {.presets = {"data/nails blue.duf"}}, {});
+  EXPECT_EQ(blue.materials.surfaces[1].preset, "data/nails blue.duf");
+  EXPECT_TRUE(blue.materials.surfaces[0].preset.empty());
+
+  // what it couldn't make is told once: a preset that isn't there, the first time it is chosen
+  const MaterialChoices gone{.presets = {"data/gone.duf"}};
+  EXPECT_EQ(fv::daz::restyle(store, *loaded->materials, gone, {}).unheard.size(), 1u);
+  const fv::daz::Restyled again = fv::daz::restyle(store, *loaded->materials, gone, {});
+  EXPECT_EQ(again.notes.size(), 1u);
+  EXPECT_TRUE(again.unheard.empty());
+}
+
+TEST(DazRestyle, AShaderPresetThisRendererCantShowIsToldApart) {
+  const auto kindOf = [](const std::string& text) {
+    const auto file = fv::daz::DsonFile::parse({reinterpret_cast<const std::byte*>(text.data()), text.size()}, "data/shader.duf");
+    return file ? fv::daz::shaderPresetOf(**file) : fv::daz::ShaderPreset::None;
+  };
+  using fv::daz::ShaderPreset;
+  // a product's bare shader: its material alone, nothing set
+  EXPECT_EQ(kindOf(R"({"scene": {"materials": [{"url": "#Default", "extra": [{"type": "studio/material/uber_iray"}]}]}})"),
+            ShaderPreset::NoValues);
+  // a 3Delight brick's, with values: a shader of its own
+  EXPECT_EQ(kindOf(R"({"scene": {"materials": [{"url": "/data/AoA/AoA_Subsurface.dsf#AoA_Subsurface",
+      "extra": [{"type": "studio/material/daz_brick"}]}],
+      "animations": [{"url": "name://@selection#materials:?diffuse/value", "keys": [[0, [1, 0, 0]]]}]}})"),
+            ShaderPreset::OtherShader);
+  // Iray Uber's, a value or two: an option; PBRSkin's brick is drawn
+  EXPECT_EQ(kindOf(R"({"scene": {"materials": [{"extra": [{"type": "studio/material/uber_iray"}]}],
+      "animations": [{"url": "name://@selection#materials:?diffuse/value", "keys": [[0, [1, 0, 0]]]}]}})"),
+            ShaderPreset::Option);
+  EXPECT_EQ(kindOf(R"({"scene": {"materials": [{"url": "/data/Daz 3D/PBRSkin.dsf#PBRSkin", "extra": [{"type": "studio/material/daz_brick"}]}],
+      "animations": [{"url": "name://@selection#materials:?diffuse/value", "keys": [[0, [1, 0, 0]]]}]}})"),
+            ShaderPreset::Option);
+  // one that names its surfaces isn't a shader preset
+  EXPECT_EQ(kindOf(colourPreset({"name://@selection#materials/Body"}, "[0, 0, 1]")), ShaderPreset::None);
+  // a whole one: kWholeMaterial values or more
+  std::string animations;
+  for(size_t i = 0; i < fv::daz::kWholeMaterial; ++i)
+    animations +=
+        std::format(R"({}{{"url": "name://@selection#materials:?Channel {}/value", "keys": [[0, 1]]}})", i ? ", " : "", i);
+  EXPECT_EQ(kindOf(std::format(R"({{"scene": {{"materials": [{{"extra": [{{"type": "studio/material/uber_iray"}}]}}], "animations": [{}]}}}})",
+                               animations)),
+            ShaderPreset::Whole);
+}

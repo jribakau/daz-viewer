@@ -103,8 +103,14 @@ again on the session's restyler (`daz/restyle.*`: its surfaces as it came, kept 
 choices laid over them by `applyChoices`, lowered, only the images not decoded before decoded), without reading it again.
 A scene file keeps them as the old app wrote them (`io/scene_materials.*`: `figure.materials` and `model.materials`,
 `{key: {edits}}` by `scene::materialKeys`, and a figure's choices), each part written only where it changed, an edit this
-app doesn't know kept. The Library's material presets go on the selected figure (`LibraryDock::setPutOn`): where they land
-(on its eyes alone, its eyes), or in the part a Change button asked for. `--material-preset <library path>` puts one on a
+app doesn't know kept, and so are a file's edits of materials the model hasn't (a hidden or missing worn item's:
+`PropMaterials::kept`). A `MaterialSource` holds its decoded images weakly, so an image no version reads is let go; a
+restyle stops only once its document is replaced (`m_restyleStop`), and what it couldn't make is told the user. The Library's
+material presets go on the selected figure (`LibraryDock::setPutOn`): in the part a Change button asked for, else the part
+its name says (`presetPartOf`: makeup, eyes, a tattoo where it reaches the skin, a shader on the surface picked), else where
+they land (her eyes alone, her eyes; her own skin alone, most of it, her skin); a part's preset must land on that part, and
+choosing it takes the presets laid over the part before under it (the old `choiceReplaced`). DAZ Studio's script material
+presets (.dsa) are read as the .duf they stand for (`daz/script_preset.*`). `--material-preset <library path>` puts one on a
 smoke run's first DAZ figure, then sets a value and undoes it.
 
 ## Conventions for `engine/` and `app/`

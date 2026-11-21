@@ -122,6 +122,28 @@ std::filesystem::path writeFigure() {
   return daz;
 }
 
+// A figure of four surfaces, her body, lips, arms and an eye, and presets for her skin and her lips
+std::filesystem::path writeSkinnedFigure() {
+  const std::filesystem::path daz = writeFigure();
+  write(daz / "data/four.dsf", R"({"geometry_library": [{"id": "body", "type": "polygon_mesh",
+      "vertices": {"count": 10, "values": [[0, 0, 0], [100, 0, 0], [200, 0, 0], [300, 0, 0], [400, 0, 0],
+        [0, 0, 100], [100, 0, 100], [200, 0, 100], [300, 0, 100], [400, 0, 100]]},
+      "polygon_material_groups": {"count": 4, "values": ["Body", "Lips", "Arms", "Eye Left"]},
+      "polylist": {"count": 4, "values": [[0, 0, 0, 5, 6, 1], [0, 1, 1, 6, 7, 2], [0, 2, 2, 7, 8, 3], [0, 3, 3, 8, 9, 4]]}}],
+    "node_library": [{"id": "Figure", "type": "figure"}]})");
+  write(daz / "data/four.duf", R"({"scene": {
+    "nodes": [{"id": "Figure", "url": "/data/four.dsf#Figure", "geometries": [{"id": "Figure-1", "url": "/data/four.dsf#body"}]}],
+    "materials": [{"id": "Body", "geometry": "#Figure-1", "groups": ["Body", "Lips", "Arms", "Eye Left"],
+      "diffuse": {"channel": {"id": "diffuse", "name": "Diffuse Color", "value": [1, 0, 0]}}}]}})");
+  write(daz / "data/tan skin.duf", R"({"scene": {"animations": [
+    {"url": "name://@selection#materials/Body:?diffuse/value", "keys": [[0, [0.8, 0.6, 0.4]]]},
+    {"url": "name://@selection#materials/Lips:?diffuse/value", "keys": [[0, [0.8, 0.6, 0.4]]]},
+    {"url": "name://@selection#materials/Arms:?diffuse/value", "keys": [[0, [0.8, 0.6, 0.4]]]}]}})");
+  write(daz / "data/gloss.duf",
+        R"({"scene": {"animations": [{"url": "name://@selection#materials/Lips:?diffuse/value", "keys": [[0, [1, 1, 1]]]}]}})");
+  return daz;
+}
+
 const fv::doc::Prop& onlyProp(const Session& session) {
   return session.document().scene->props.at(0);
 }
@@ -255,11 +277,14 @@ TEST(SessionMaterials, AFiguresPresetGoesOnWithoutReadingHerAgain) {
   EXPECT_FLOAT_EQ(fv::doc::materialsOf(eyed)[0].roughness, 0.2f);  // the body's edit stays
   EXPECT_EQ(glm::vec3(display.scenes.back()->materials[1].baseColor), glm::vec3(0, 0, 1));
 
-  // a skin preset, of the whole of her skin: one of her presets
+  // a preset of her own skin alone, the whole of it: her skin, as the old Library chose a skin
   session.applyMaterialPreset(id, "data/green skin.duf");
   ui.settle(session);
-  EXPECT_EQ(onlyProp(session).materials->choices.presets, std::vector<std::string>{"data/green skin.duf"});
+  EXPECT_EQ(onlyProp(session).materials->choices.skin, "data/green skin.duf");
+  EXPECT_TRUE(onlyProp(session).materials->choices.presets.empty());
+  EXPECT_EQ(session.history().undoLabel(), "Skin green skin");
   EXPECT_EQ(glm::vec3(fv::doc::materialsOf(onlyProp(session))[0].baseColor), glm::vec3(0, 1, 0));
+  EXPECT_EQ(fv::doc::surfacesOf(onlyProp(session))[0].preset, "data/green skin.duf");  // what set it, for the tab
 
   // undone: her eyes as they were, and her edit back
   session.undo();
@@ -273,5 +298,146 @@ TEST(SessionMaterials, AFiguresPresetGoesOnWithoutReadingHerAgain) {
   session.applyMaterialPreset(id, "data/hat.duf");
   ui.settle(session);
   EXPECT_EQ(session.document().scene, before);
+  EXPECT_EQ(session.takeErrors().size(), 1u);
+}
+
+TEST(SessionMaterials, AFilesEditsOfMaterialsTheModelHasntAreKeptThroughASave) {
+  const std::string           triangle = writeTriangle().generic_string();
+  const std::filesystem::path path     = folder() / "kept.fvscene";
+  write(path, R"({"version": 3, "props": [{"id": "p:1", "kind": "model", "name": "triangle", "parent": null, "visible": true,
+     "source": {"path": ")"
+                  + triangle + R"(", "rel": null, "format": "gltf"},
+     "model": {"materials": {"default": {"edits": {"roughness": 0.25, "baseMap": "/Runtime/x.png"}},
+       "Jacket#1": {"edits": {"color": "#ff0000"}, "note": "the old app's"}}}}]})");
+  FakeDisplay display;
+  UiQueue     ui;
+  Session     session(display, ui.poster());
+  session.open(path);
+  ui.settle(session);
+  ASSERT_EQ(session.document().scene->props.size(), 1u);
+  const uint32_t id = onlyProp(session).id;
+  EXPECT_FLOAT_EQ(fv::doc::materialsOf(onlyProp(session))[0].roughness, 0.25f);
+  session.takeErrors();
+
+  // a save with nothing of the materials changed leaves them as the file had them
+  session.orbit(10.0f, 0.0f);
+  ASSERT_TRUE(session.save(path).empty());
+  const auto kept = fv::io::readSceneFile(path);
+  ASSERT_TRUE(kept.ok()) << kept.error;
+  ASSERT_EQ(kept.props.at(0).materials.size(), 2u);
+  {
+    std::ifstream     in(path, std::ios::binary);  // closed before the next save writes over it
+    const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    EXPECT_NE(text.find("the old app's"), std::string::npos);
+  }
+
+  // an edit of the material it has is written, beside what it can't take
+  ASSERT_TRUE(session.setMaterialValues(id, {0}, {{std::string(edit::kRoughness), EditValue(0.5f)}}, "Roughness").empty());
+  ASSERT_TRUE(session.save(path).empty());
+  const auto edited = fv::io::readSceneFile(path);
+  ASSERT_TRUE(edited.ok()) << edited.error;
+  const auto& materials = edited.props.at(0).materials;
+  const auto  find      = [&](const std::string& key) {
+    return std::ranges::find(materials, key, [](const auto& m) { return m.first; });
+  };
+  ASSERT_NE(find("default"), materials.end());
+  EXPECT_EQ(find("default")->second.number(edit::kRoughness), 0.5f);
+  EXPECT_EQ(find("default")->second.text(edit::kBaseMap), "/Runtime/x.png");  // a DAZ surface's, kept
+  ASSERT_NE(find("Jacket#1"), materials.end());
+  EXPECT_TRUE(find("Jacket#1")->second.color(edit::kColor).has_value());
+}
+
+TEST(SessionMaterials, ARestyleOutlivesAnOpenThatLeavesTheDocumentAsItWas) {
+  FakeDisplay display;
+  UiQueue     ui;
+  Session     session(display, ui.poster());
+  session.setContentLibrary({writeFigure()});
+  session.addDazAsset("data/figure.duf", "character");
+  ui.settle(session);
+  const uint32_t id = onlyProp(session).id;
+  session.applyMaterialPreset(id, "data/blue eyes.duf");
+  session.open(folder() / "not there.fvscene");  // fails: the document stays, and so does its restyle
+  ui.settle(session);
+  EXPECT_EQ(session.history().undoLabel(), "Eyes blue eyes");
+  EXPECT_EQ(glm::vec3(fv::doc::materialsOf(onlyProp(session))[1].baseColor), glm::vec3(0, 0, 1));
+  EXPECT_EQ(session.takeErrors().size(), 1u);  // the open's
+
+  // another document in its place: what was under way for the one before is dropped
+  session.applyMaterialPreset(id, "data/green skin.duf");
+  session.open(writeTriangle());
+  ui.settle(session);
+  ASSERT_EQ(session.document().scene->props.size(), 1u);
+  EXPECT_EQ(onlyProp(session).kind, fv::doc::Prop::Kind::Model);
+  EXPECT_FALSE(session.history().canUndo());
+  EXPECT_TRUE(session.takeErrors().empty());
+}
+
+TEST(SessionMaterials, ACancelledColourGivesEachSurfaceItsOwnBackAsTheSameStep) {
+  FakeDisplay display;
+  UiQueue     ui;
+  Session     session(display, ui.poster());
+  session.setContentLibrary({writeFigure()});
+  session.addDazAsset("data/figure.duf", "character");
+  ui.settle(session);
+  const uint32_t  id    = onlyProp(session).id;
+  const glm::vec3 green = glm::vec3(0, 1, 0);
+  ASSERT_TRUE(session.setMaterialValues(id, {1}, {{std::string(edit::kColor), EditValue(green)}}, "Eye colour").empty());
+  const auto before = session.document().scene;
+  // the dialog's picture, on both; then cancelled: the body none, the eye its green
+  ASSERT_TRUE(
+      session.setMaterialValues(id, {0, 1}, {{std::string(edit::kColor), EditValue(glm::vec3(0, 0, 1))}}, "Base color").empty());
+  ASSERT_TRUE(session
+                  .setMaterialValuesEach(
+                      id, {0, 1}, {{{std::string(edit::kColor), std::nullopt}}, {{std::string(edit::kColor), EditValue(green)}}}, "Base color")
+                  .empty());
+  EXPECT_FALSE(fv::doc::editsOf(onlyProp(session), 0).has(edit::kColor));
+  EXPECT_EQ(fv::doc::editsOf(onlyProp(session), 1).color(edit::kColor), green);
+  // one step with the picture's: undone, back to before the dialog
+  session.undo();
+  EXPECT_EQ(session.document().scene, before);
+}
+
+TEST(SessionMaterials, APartsPresetGoesOnThatPartAndTakesThoseLaidOverItUnder) {
+  FakeDisplay display;
+  UiQueue     ui;
+  Session     session(display, ui.poster());
+  session.setContentLibrary({writeSkinnedFigure()});
+  session.addDazAsset("data/four.duf", "character");
+  ui.settle(session);
+  ASSERT_EQ(session.document().scene->props.size(), 1u);
+  const uint32_t id = onlyProp(session).id;
+  using Slot        = Session::PresetSlot;
+
+  // eyes that are a skin: refused, nothing changed, and said why
+  const auto before = session.document().scene;
+  session.applyMaterialPreset(id, "data/tan skin.duf", Slot::Eyes);
+  ui.settle(session);
+  EXPECT_EQ(session.document().scene, before);
+  const auto refused = session.takeErrors();
+  ASSERT_EQ(refused.size(), 1u);
+  EXPECT_NE(refused[0].find("eyes"), std::string::npos);
+
+  // a skin chosen, a lip gloss over it (a third of her skin: laid over), then another skin: the gloss
+  // goes under the new skin, with the skin it was laid over
+  session.applyMaterialPreset(id, "data/green skin.duf", Slot::Skin);
+  ui.settle(session);
+  session.applyMaterialPreset(id, "data/gloss.duf");
+  ui.settle(session);
+  EXPECT_EQ(onlyProp(session).materials->choices.presetsOver, std::vector<std::string>{"data/gloss.duf"});
+  session.applyMaterialPreset(id, "data/tan skin.duf", Slot::Skin);
+  ui.settle(session);
+  const fv::scene::MaterialChoices& choices = onlyProp(session).materials->choices;
+  EXPECT_EQ(choices.skin, "data/tan skin.duf");
+  EXPECT_TRUE(choices.presetsOver.empty());
+  EXPECT_EQ(choices.presets, std::vector<std::string>{"data/gloss.duf"});
+  EXPECT_EQ(glm::vec3(fv::doc::materialsOf(onlyProp(session))[1].baseColor), glm::vec3(0.8f, 0.6f, 0.4f));  // the skin's lips
+
+  // a layered image on her skin is a tattoo; makeup and tattoos refuse what isn't on her skin
+  session.applyMaterialPreset(id, "data/gloss.duf", Slot::Layered);
+  ui.settle(session);
+  EXPECT_EQ(onlyProp(session).materials->choices.tattoos.size(), 1u);
+  EXPECT_TRUE(onlyProp(session).materials->choices.presets.empty());  // a tattoo now, not a preset
+  session.applyMaterialPreset(id, "data/blue eyes.duf", Slot::Makeup);
+  ui.settle(session);
   EXPECT_EQ(session.takeErrors().size(), 1u);
 }
