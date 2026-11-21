@@ -231,6 +231,7 @@ void Renderer::deinit() {
   m_alloc->destroyImage(m_output);
   m_imageExtent = {};
   m_environment.destroy();
+  m_image.reset();
   m_alloc->destroyBuffer(m_frameData);
   m_alloc->destroyAcceleration(m_emptyTlas);
   m_pathTrace.deinit();
@@ -250,7 +251,7 @@ void Renderer::deinit() {
 
 void Renderer::setScene(std::shared_ptr<GpuScene> scene, const scene::Bounds& bounds, const VkSemaphoreSubmitInfo& ready, uint64_t lastFrame) {
   if(m_scene)
-    m_retired.push_back({.scene = std::move(m_scene), .lastFrame = lastFrame});
+    m_retired.push_back({.held = std::move(m_scene), .lastFrame = lastFrame});
   m_scene       = std::move(scene);
   m_sceneWait   = ready;
   m_sceneBounds = bounds;
@@ -264,6 +265,25 @@ void Renderer::setStage(const scene::Stage& stage) {
   if(stage.surroundings != m_stage.surroundings || stage.view != m_stage.view)
     lightChanged(false);
   m_stage = stage;
+}
+
+std::string Renderer::setEnvironmentImage(const EnvironmentSampling& sampling, uint32_t width, uint32_t height, uint64_t lastFrame) {
+  const auto started = std::chrono::steady_clock::now();
+  auto       image   = std::make_shared<EnvironmentMap>();
+  if(std::string error = image->create(*m_device, *m_alloc, sampling, width, height); !error.empty())
+    return error;
+  LOGI("Renderer: a %u x %u environment image went up in %.0f ms\n", width, height,
+       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count());
+  if(m_image)
+    m_retired.push_back({.held = std::move(m_image), .lastFrame = lastFrame});
+  m_image = std::move(image);
+  if(m_stage.surroundings.environment.source == scene::Environment::Source::Image)
+    lightChanged(false);  // as the light moving would be
+  return {};
+}
+
+const EnvironmentMap& Renderer::environmentMap() const {
+  return m_stage.surroundings.environment.source == scene::Environment::Source::Image && m_image ? *m_image : m_environment;
 }
 
 void Renderer::lightChanged(bool appearance) {
@@ -422,8 +442,8 @@ void Renderer::recordSample(VkCommandBuffer cmd, VkExtent2D extent) {
   const PathTracePass&        pass   = m_stillGuided ? m_pathTraceStill : m_pathTrace;
   PathTracePass::Inputs       in{.tlas             = hasScene() ? m_scene->tlas() : m_emptyTlas.accel,
                                  .light            = m_light.descriptor.imageView,
-                                 .environment      = m_environment.descriptor(),
-                                 .environmentTable = m_environment.tableDescriptor(),
+                                 .environment      = environmentMap().descriptor(),
+                                 .environmentTable = environmentMap().tableDescriptor(),
                                  .frame            = m_frameData.address,
                                  .extent           = extent,
                                  .textures         = hasScene() ? m_scene->textureSet() : VK_NULL_HANDLE,
@@ -614,8 +634,8 @@ bool Renderer::recordDlssFrame(VkCommandBuffer cmd) {
   m_dlssTimer.begin(cmd);
   m_pathTraceDlss.record(cmd, {.tlas             = hasScene() ? m_scene->tlas() : m_emptyTlas.accel,
                                .light            = m_rrImages.color.descriptor.imageView,
-                               .environment      = m_environment.descriptor(),
-                               .environmentTable = m_environment.tableDescriptor(),
+                               .environment      = environmentMap().descriptor(),
+                               .environmentTable = environmentMap().tableDescriptor(),
                                .frame            = m_frameData.address,
                                .sample           = m_dlssFrames,
                                .extent           = in,
@@ -707,12 +727,14 @@ shaderio::PathFrame Renderer::pathFrame(VkExtent2D extent, glm::vec2 jitter) con
   const scene::Sun&         sun    = m_stage.surroundings.sun;
   using Background                 = scene::Environment::Background;
 
-  const glm::quat turn     = glm::angleAxis(env.rotationDeg * scene::kDegree, glm::vec3(0.0f, 1.0f, 0.0f));
-  const bool      hasImage = env.source == scene::Environment::Source::Studio;
-  const glm::vec3 plain    = env.source == scene::Environment::Source::Plain ? env.plainColor : glm::vec3(0.0f);
-  const float     blur     = env.background == Background::Blurred && hasImage ?
-                                 environmentBlur(env.blur, m_environment.width(), m_environment.height()) :
-                                 0.0f;
+  const glm::quat turn = glm::angleAxis(env.rotationDeg * scene::kDegree, glm::vec3(0.0f, 1.0f, 0.0f));
+  using Source         = scene::Environment::Source;
+  // an image to light with: the studio's, or one loaded (none yet: dark, as Source::None)
+  const bool            hasImage = env.source == Source::Studio || (env.source == Source::Image && m_image);
+  const EnvironmentMap& image    = environmentMap();
+  const glm::vec3       plain    = env.source == Source::Plain ? env.plainColor : glm::vec3(0.0f);
+  const float           blur =
+      env.background == Background::Blurred && hasImage ? environmentBlur(env.blur, image.width(), image.height()) : 0.0f;
   // the ground: at the scene's lowest point, fading out over `fade` scene radii about its centre; with
   // no scene, at 0 and endless, as the app's empty stage
   const bool      hasScene  = this->hasScene();

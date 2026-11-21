@@ -238,3 +238,36 @@ TEST(SceneFile, BrokenJsonAndOtherJsonAreRefusedNamingTheFile) {
   EXPECT_FALSE(missing.ok());
   EXPECT_NE(missing.error.find("nothing.fvscene"), std::string::npos) << missing.error;
 }
+
+TEST(SceneFile, AnHdrEnvironmentIsFoundWhereItSaysOrBesideTheFileOnceMoved) {
+  // where it says: what the app wrote
+  const std::filesystem::path sky = writeFile("sky.hdr", "#?RADIANCE\n");
+  const std::string           at  = sky.generic_string();
+  Environment                 where =
+      applied(readSceneFile(writeFile("at.fvscene", R"({"version": 3, "lighting": {"envSource": "hdr", "hdri": ")" + at + R"("}})"))
+                  .surroundings)
+          .environment;
+  EXPECT_EQ(where.source, Environment::Source::Image);
+  EXPECT_EQ(where.image, std::filesystem::path(at));
+
+  // moved with the scene file, from a folder that no longer is: its name in an hdri folder beside it
+  const std::filesystem::path folder = sky.parent_path() / "hdri";
+  std::filesystem::create_directories(folder);
+  std::filesystem::copy_file(sky, folder / "moved.hdr", std::filesystem::copy_options::overwrite_existing);
+  where = applied(readSceneFile(writeFile("moved.fvscene", R"({"version": 3, "lighting": {"envSource": "hdr", "hdri": "F:/gone/hdri/moved.hdr"}})"))
+                      .surroundings)
+              .environment;
+  EXPECT_EQ(where.source, Environment::Source::Image);
+  EXPECT_EQ(where.image, folder / "moved.hdr");
+}
+
+TEST(SceneFile, AnHdrEnvironmentThatIsntFoundHasTheStudioStandIn) {
+  const auto file =
+      readSceneFile(writeFile("lost.fvscene", R"({"version": 3, "lighting": {"envSource": "hdr", "hdri": "F:/gone/lost.hdr"}})"));
+  Surroundings was;
+  was.environment.source        = Environment::Source::Plain;
+  const Environment environment = applied(file.surroundings, was).environment;
+  EXPECT_EQ(environment.source, Environment::Source::Studio);
+  EXPECT_TRUE(environment.image.empty());
+  EXPECT_TRUE(hasNote(file, "lost.hdr isn't found")) << notesOf(file);
+}

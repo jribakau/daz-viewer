@@ -5,13 +5,24 @@
 #include <glm/glm.hpp>
 
 #include <cstdint>
+#include <filesystem>
+#include <vector>
 
 namespace fv::scene {
 
+/// A lat-long image of the light round a place (an HDR file's), linear RGBA rows from the top, its
+/// alpha unused: what an environment of Source::Image lights the scene with
+struct EnvironmentImage {
+  uint32_t               width  = 0;
+  uint32_t               height = 0;
+  std::vector<glm::vec4> pixels;
+};
+
 /// What surrounds the scene, as a scene file's `lighting` block gives it (the app's Env).
 struct Environment {
-  /// The app's built-in studio image (render::studioImage), one colour all round, or nothing (black)
-  enum class Source { Studio, Plain, None };
+  /// The app's built-in studio image (render::studioImage), one colour all round, nothing (black), or
+  /// an image loaded from a file (`image`)
+  enum class Source { Studio, Plain, None, Image };
   /// What is seen where nothing is hit: the environment, the environment blurred, or a colour
   enum class Background { Environment, Blurred, Color };
 
@@ -27,6 +38,8 @@ struct Environment {
   Background background      = Background::Blurred;
   float      blur            = kDefaultBlur;                             ///< Background::Blurred's blurriness, 0 to 1
   glm::vec3  backgroundColor = linearFromSrgb(kDefaultBackgroundColor);  ///< Background::Color's colour
+  /// Source::Image's file, kept while another source lights the scene; empty before one is loaded
+  std::filesystem::path image;
 
   bool operator==(const Environment&) const = default;
 };

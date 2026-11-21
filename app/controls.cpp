@@ -175,6 +175,21 @@ void Controls::slider(QFormLayout*                form,
   });
 }
 
+void Controls::action(QFormLayout*             form,
+                      const QString&           label,
+                      const QString&           tip,
+                      std::function<QString()> text,
+                      std::function<void()>    act,
+                      std::function<bool()>    enabled) {
+  auto* button = new QPushButton;
+  addRow(form, label, tip, button);
+  QObject::connect(button, &QPushButton::clicked, button, [act] { act(); });
+  m_refresh.push_back([button, text, enabled] {
+    button->setText(text());
+    button->setEnabled(!enabled || enabled());
+  });
+}
+
 void Controls::buttons(QFormLayout*             form,
                        const QStringList&       labels,
                        const QStringList&       tips,

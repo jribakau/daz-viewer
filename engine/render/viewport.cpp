@@ -177,6 +177,26 @@ void Viewport::setStage(const scene::Stage& stage) {
   post([this, stage] { m_renderer.setStage(stage); });
 }
 
+void Viewport::setEnvironmentImage(std::shared_ptr<const scene::EnvironmentImage> image, std::function<void(std::string)> done) {
+  if(!running())
+    return;
+  if(image->width == 0 || image->height == 0 || image->pixels.size() != size_t(image->width) * image->height) {
+    done(std::format("the environment image is {} pixels for {} x {}", image->pixels.size(), image->width, image->height));
+    return;
+  }
+  // its alias table takes passes over every texel: on the build thread, which only the CPU's
+  // part of a scene's build keeps busy, not on the render thread's frames
+  m_buildThread.post([this, image = std::move(image), done = std::move(done)] {
+    const auto started = std::chrono::steady_clock::now();
+    auto sampling = std::make_shared<const EnvironmentSampling>(environmentSampling(image->pixels, image->width, image->height));
+    LOGI("Viewport: the environment image's sampling made in %.0f ms\n",
+         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count());
+    post([this, sampling, width = image->width, height = image->height, done] {
+      done(m_renderer.setEnvironmentImage(*sampling, width, height, lastSubmittedFrame()));
+    });
+  });
+}
+
 void Viewport::setFraming(const scene::Framing& framing) {
   post([this, framing] { m_renderer.setFraming(framing); });
 }

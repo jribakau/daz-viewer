@@ -43,6 +43,9 @@ public:
   /// device's queue, waiting for it.
   /// @return what went wrong; empty on success
   [[nodiscard]] std::string create(Device& device, nvvk::ResourceAllocator& alloc, std::span<const glm::vec4> pixels, uint32_t width, uint32_t height);
+  /// The same from its sampling, made beforehand (environmentSampling), so the thread that uploads it
+  /// doesn't spend the time
+  [[nodiscard]] std::string create(Device& device, nvvk::ResourceAllocator& alloc, const EnvironmentSampling& sampling, uint32_t width, uint32_t height);
   void destroy();
 
   /// The image's view and sampler, in the layout shaders read it in

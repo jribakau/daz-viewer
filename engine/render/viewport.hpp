@@ -86,6 +86,11 @@ public:
   void setScene(std::shared_ptr<const scene::RenderScene> scene, const scene::Bounds& bounds, std::function<void(Built)> done);
   /// Draws with `stage` (the view, the look, the light) from the next frame on
   void setStage(const scene::Stage& stage);
+  /// Lights an environment of scene::Environment::Source::Image with `image` from the next frame on,
+  /// in place of the last (Renderer::setEnvironmentImage): how it is sampled is worked out on the
+  /// build thread, and it goes up to the GPU on the render thread. `done` gets what went wrong (empty
+  /// once it is drawn), on either. A viewport that isn't running, or has failed, never calls it.
+  void setEnvironmentImage(std::shared_ptr<const scene::EnvironmentImage> image, std::function<void(std::string)> done);
   /// Composes the view for `framing`, drawn as a guide
   void setFraming(const scene::Framing& framing);
 

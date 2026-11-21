@@ -4,9 +4,13 @@
 #include "app/section.hpp"
 #include "engine/session/session.hpp"
 
+#include <QCoreApplication>
+#include <QFileDialog>
+#include <QFileInfo>
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QPushButton>
+#include <QSettings>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -35,8 +39,10 @@ const Range kFocalLength{.min = 14.0, .max = 200.0, .step = 1.0, .decimals = 0, 
 const Range kExposureStops{.min = -5.0, .max = 5.0, .step = 0.1, .decimals = 1};
 // the least exposure read as stops: a file's 0 shows as the slider's darkest
 constexpr double kLeastExposure = 1e-6;
-// the light presets' buttons to a row: the portraits, the night and the checks fall in rows of three
+// the light presets' buttons to a row, as wide as the panel's sliders keep it
 constexpr int kPresetColumns = 3;
+// where the last HDR image was chosen from, for the next (QSettings)
+constexpr char kImageFolderKey[] = "light/imageFolder";
 
 // A panel's column of sections, and a Reset button under them that calls `reset`
 QVBoxLayout* columnOf(QWidget* panel) {
@@ -63,7 +69,9 @@ void addReset(QVBoxLayout* column, QWidget* panel, const QString& tip, std::func
 
 LightPanel::LightPanel(session::Session& session, QWidget* parent)
     : QWidget(parent)
-    , m_session(session) {
+    , m_session(session)
+    , m_sampleImages(findSampleImages(QCoreApplication::applicationDirPath().toStdWString()))
+    , m_presets(lightPresets(m_sampleImages)) {
   QVBoxLayout* column = columnOf(this);
   const auto   now    = [this]() -> const Surroundings& { return m_session.document().stage.surroundings; };
   // a setter of one part: the surroundings with `edit` made, drawn, and shown again
@@ -78,30 +86,46 @@ LightPanel::LightPanel(session::Session& session, QWidget* parent)
 
   QFormLayout* presets = addSection(column, tr("Presets"), QStringLiteral("light.presets"));
   QStringList  labels, tips;
-  for(const LightPreset& preset : lightPresets()) {
+  for(const LightPreset& preset : m_presets) {
     labels << preset.label;
     tips << preset.tip;
   }
   m_controls.buttons(
       presets, labels, tips, kPresetColumns,
-      [now] {
-        const auto all   = lightPresets();
-        const auto found = std::ranges::find_if(all, [&](const LightPreset& p) { return p.lights(now()); });
-        return found == all.end() ? -1 : int(found - all.begin());
+      [this, now] {
+        const auto found = std::ranges::find_if(m_presets, [&](const LightPreset& p) { return p.lights(now()); });
+        return found == m_presets.end() ? -1 : int(found - m_presets.begin());
       },
       [this](int i) {
-        m_session.setSurroundings(lightPresets()[size_t(i)].on(m_session.document().stage.surroundings));
+        m_session.setSurroundings(m_presets[size_t(i)].on(m_session.document().stage.surroundings));
         m_controls.refresh();
       });
 
   using Source             = scene::Environment::Source;
   QFormLayout* environment = addSection(column, tr("Environment"), QStringLiteral("light.environment"));
+  const auto   lit         = [now] {
+    return now().environment.source == Source::Studio || now().environment.source == Source::Image;
+  };
   m_controls.choice(
       environment, tr("Light"),
-      tr("What lights the scene from all round: the studio, a room of soft light; one colour from every side; or "
-         "nothing, the sun alone."),
-      {tr("Studio"), tr("Plain colour"), tr("None")}, [now] { return int(now().environment.source); },
-      change([](Surroundings& s, int i) { s.environment.source = Source(i); }));
+      tr("What lights the scene from all round: the studio, a room of soft light; one colour from every side; "
+         "nothing, the sun alone; or an HDR image of a place."),
+      {tr("Studio"), tr("Plain colour"), tr("None"), tr("HDR image")}, [now] { return int(now().environment.source); },
+      [this, change](int i) {
+        if(Source(i) == Source::Image && m_session.document().stage.surroundings.environment.image.empty())
+          chooseImage();  // none loaded yet
+        else
+          change([](Surroundings& s, int source) { s.environment.source = Source(source); })(i);
+      });
+  m_controls.action(
+      environment, tr("Image"),
+      tr("An HDR image (.hdr) of the light round a place, which lights the scene from every side as the studio does, "
+         "its sun as bright as it was"),
+      [now] {
+        const std::filesystem::path& image = now().environment.image;
+        return image.empty() ? tr("Load…") : QString::fromStdWString(image.filename().wstring());
+      },
+      [this] { chooseImage(); });
   m_controls.color(
       environment, tr("Colour"), tr("The plain environment's colour"), [now] { return now().environment.plainColor; },
       change([](Surroundings& s, glm::vec3 c) { s.environment.plainColor = c; }),
@@ -114,8 +138,7 @@ LightPanel::LightPanel(session::Session& session, QWidget* parent)
   m_controls.slider(
       environment, tr("Rotation"), tr("The environment turned about the vertical"), kDegreesAround,
       [now] { return double(now().environment.rotationDeg); },
-      change([](Surroundings& s, double v) { s.environment.rotationDeg = float(v); }),
-      [now] { return now().environment.source == Source::Studio; });
+      change([](Surroundings& s, double v) { s.environment.rotationDeg = float(v); }), lit);
 
   QFormLayout* sun   = addSection(column, tr("Sun"), QStringLiteral("light.sun"));
   const auto   sunOn = [now] { return now().sun.on; };
@@ -150,10 +173,10 @@ LightPanel::LightPanel(session::Session& session, QWidget* parent)
       {tr("Environment"), tr("Blurred"), tr("Colour")}, [now] { return int(now().environment.background); },
       change([](Surroundings& s, int i) { s.environment.background = Background(i); }));
   m_controls.slider(
-      background, tr("Blur"), tr("How blurred the studio is behind the scene"), kUnit,
+      background, tr("Blur"), tr("How blurred the environment is behind the scene"), kUnit,
       [now] { return double(now().environment.blur); },
       change([](Surroundings& s, double v) { s.environment.blur = float(v); }),
-      [now] { return now().environment.background == Background::Blurred && now().environment.source == Source::Studio; });
+      [now, lit] { return now().environment.background == Background::Blurred && lit(); });
   m_controls.color(
       background, tr("Colour"), tr("The background's colour"), [now] { return now().environment.backgroundColor; },
       change([](Surroundings& s, glm::vec3 c) { s.environment.backgroundColor = c; }),
@@ -181,6 +204,24 @@ LightPanel::LightPanel(session::Session& session, QWidget* parent)
     m_controls.refresh();
   });
   m_controls.refresh();
+}
+
+void LightPanel::chooseImage() {
+  const std::filesystem::path& loaded = m_session.document().stage.surroundings.environment.image;
+  QSettings                    settings;
+  const QString start = !loaded.empty() ?
+                            QString::fromStdWString(loaded.parent_path().wstring()) :
+                            settings.value(kImageFolderKey, QString::fromStdWString(m_sampleImages.wstring())).toString();
+  const QString chosen =
+      QFileDialog::getOpenFileName(this, tr("Light the scene with an HDR image"), start, tr("Radiance HDR (*.hdr)"));
+  if(!chosen.isEmpty()) {
+    settings.setValue(kImageFolderKey, QFileInfo(chosen).absolutePath());
+    Surroundings surroundings       = m_session.document().stage.surroundings;
+    surroundings.environment.source = scene::Environment::Source::Image;
+    surroundings.environment.image  = std::filesystem::path(chosen.toStdWString());
+    m_session.setSurroundings(surroundings);  // drawn once it is read: the session calls back
+  }
+  m_controls.refresh();  // a choice of Image with none chosen goes back
 }
 
 CameraPanel::CameraPanel(session::Session& session, QWidget* parent)

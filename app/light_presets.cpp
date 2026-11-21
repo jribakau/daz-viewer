@@ -2,6 +2,7 @@
 
 #include <QObject>
 
+#include <string_view>
 #include <vector>
 
 namespace fv::app {
@@ -17,6 +18,13 @@ constexpr float kPortraitKey = 3.0f;
 constexpr float kSoftboxDeg = 20.0f;
 // split light's narrower box: a harder edge down the middle of the face
 constexpr float kNarrowSoftboxDeg = 12.0f;
+// the samples' HDRIs that the old app's presets light with (samples/hdri), and the photo studio's
+// blur, at which its softboxes still read as softboxes
+constexpr std::string_view kSamples         = "samples";
+constexpr std::string_view kSampleImages    = "hdri";
+constexpr std::string_view kPhotoStudio     = "brown_photostudio_02_2k.hdr";
+constexpr std::string_view kOvercast        = "kloofendal_48d_partly_cloudy_puresky_2k.hdr";
+constexpr float            kPhotoStudioBlur = 0.3f;
 
 // The sun as a key light: `intensity`, at `azimuthDeg` round the figure and `elevationDeg` up, a disk
 // `diskDeg` across
@@ -49,12 +57,29 @@ Environment room(uint32_t walls, uint32_t backdrop) {
   };
 }
 
-// The old app's set-ups, as it had them; three to a row on the Light tab
-std::vector<LightPreset> makePresets() {
+// An HDRI's light alone, in `images`, shown behind as it is or `blur`red
+Environment hdri(const std::filesystem::path& images, std::string_view name, float blur) {
+  Environment environment{
+      .source     = Environment::Source::Image,
+      .background = blur > 0.0f ? Environment::Background::Blurred : Environment::Background::Environment,
+      .image      = images / name,
+  };
+  if(blur > 0.0f)
+    environment.blur = blur;
+  return environment;
+}
+}  // namespace
+
+std::vector<LightPreset> lightPresets(const std::filesystem::path& images) {
   Sun none;
   none.on = false;
-  return {
+  // the old app's set-ups, as it had them
+  std::vector<LightPreset> presets = {
       {QObject::tr("Studio"), QObject::tr("The built-in studio and a softbox key from the front right: how the light starts"), {}, {}},
+      {QObject::tr("Photo studio"), QObject::tr("A real studio with softboxes, blurred behind: an everyday portrait"),
+       hdri(images, kPhotoStudio, kPhotoStudioBlur), none},
+      {QObject::tr("Overcast"), QObject::tr("Soft daylight from a cloudy sky, no sun: skin tone and diffuse colour"),
+       hdri(images, kOvercast, 0.0f), none},
       {QObject::tr("Rembrandt"), QObject::tr("The key 45° to the side and 40° up, a dim fill: a lit triangle on the shadowed cheek"),
        studioFill(0.35f, 0x1b1d21), keyLight(kPortraitKey, -45.0f, 40.0f, kSoftboxDeg)},
       {QObject::tr("Loop"), QObject::tr("The key 30° to the side and a little up: the nose's shadow loops down toward the cheek"),
@@ -76,22 +101,32 @@ std::vector<LightPreset> makePresets() {
                    "the background"),
        room(0xffffff, 0xffffff), none},
   };
+  // an HDRI's that isn't there isn't offered
+  std::error_code unreadable;
+  std::erase_if(presets, [&](const LightPreset& preset) {
+    return !preset.environment.image.empty() && !std::filesystem::is_regular_file(preset.environment.image, unreadable);
+  });
+  return presets;
 }
-}  // namespace
 
 Surroundings LightPreset::on(Surroundings surroundings) const {
-  surroundings.environment = environment;
-  surroundings.sun         = sun;
+  const std::filesystem::path loaded = surroundings.environment.image;
+  surroundings.environment           = environment;
+  surroundings.sun                   = sun;
+  if(environment.image.empty())
+    surroundings.environment.image = loaded;  // for the Image source to go back to
   return surroundings;
 }
 
-bool LightPreset::lights(const Surroundings& surroundings) const {
-  return surroundings.environment == environment && surroundings.sun == sun;
-}
-
-std::span<const LightPreset> lightPresets() {
-  static const std::vector<LightPreset> presets = makePresets();
-  return presets;
+std::filesystem::path findSampleImages(const std::filesystem::path& from) {
+  std::error_code unreadable;
+  for(std::filesystem::path folder = from; !folder.empty(); folder = folder.parent_path()) {
+    if(const std::filesystem::path images = folder / kSamples / kSampleImages; std::filesystem::is_directory(images, unreadable))
+      return images;
+    if(folder == folder.parent_path())
+      break;  // the drive's root
+  }
+  return {};
 }
 
 }  // namespace fv::app

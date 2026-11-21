@@ -32,6 +32,8 @@ constexpr int    kHexBase        = 16;
 // No bound on a number, and an elevation's bound in degrees
 constexpr float kAnyNumber  = std::numeric_limits<float>::max();
 constexpr float kRightAngle = 90.0f;
+// where a scene file's HDRIs are looked for beside it, once moved: the app's samples' folder of them
+constexpr std::string_view kImageFolder = "hdri";
 // The light mix's groups (lightMix.ts's MIX_GROUPS): the app reads no others, and a tint of white
 // leaves a group's colour as it is
 constexpr std::string_view kMixGroups[] = {"sky", "sun", "glow", "lamps", "lamps2", "lamps3"};
@@ -158,9 +160,33 @@ void readLook(const Json& file, SceneFile& out) {
     out.look.add([exposure = *exposure](scene::Look& look) { look.exposure = exposure; });
 }
 
-void readEnvironment(const Json& lighting, SceneFile& out) {
+// The HDRI a scene file in `folder` names (`named`, UTF-8): where it says, or by its name beside the
+// file or in an `hdri` folder there, as the app's samples keep theirs, when it has moved with them.
+// Empty when it is in none of those.
+std::filesystem::path findImage(const std::string& named, const std::filesystem::path& folder) {
+  const std::filesystem::path given(named);
+  const std::filesystem::path name = given.filename();
+  std::error_code             unreadable;  // a place that can't be looked in is passed over
+  for(const std::filesystem::path& place : {given.is_relative() ? folder / given : given, folder / name, folder / kImageFolder / name})
+    if(std::filesystem::is_regular_file(place, unreadable))
+      return place;
+  return {};
+}
+
+void readEnvironment(const Json& lighting, const std::filesystem::path& folder, SceneFile& out) {
   using Source = Environment::Source;
-  if(const std::string from = stringOf(member(lighting, "envSource")); !from.empty()) {
+  if(const std::string from = stringOf(member(lighting, "envSource")); from == "hdr") {
+    const std::string           named = stringOf(member(lighting, "hdri"));
+    const std::filesystem::path found = named.empty() ? std::filesystem::path() : findImage(named, folder);
+    if(found.empty()) {
+      out.notes.push_back(named.empty() ? std::string("its HDR environment names no file: the studio stands in") :
+                                          std::format("its HDRI {} isn't found: the studio stands in", named));
+      change(out.surroundings, &Surroundings::environment, &Environment::source, Source::Studio);
+    } else {
+      change(out.surroundings, &Surroundings::environment, &Environment::image, found);
+      change(out.surroundings, &Surroundings::environment, &Environment::source, Source::Image);
+    }
+  } else if(!from.empty()) {
     const Source source = from == "plain" ? Source::Plain : from == "none" ? Source::None : Source::Studio;
     if(source == Source::Studio && from != "studio")
       out.notes.push_back(std::format("the {} environment isn't drawn yet: the studio stands in", from));
@@ -228,10 +254,10 @@ void noteLightNotDrawn(const Json& lighting, const Json* raster, SceneFile& out)
     out.notes.push_back("the water on its ground isn't drawn yet");
 }
 
-void readSurroundings(const Json& file, SceneFile& out) {
+void readSurroundings(const Json& file, const std::filesystem::path& folder, SceneFile& out) {
   const Json* raster = member(file, "raster");
   if(const Json* lighting = member(file, "lighting"); lighting && lighting->is_object()) {
-    readEnvironment(*lighting, out);
+    readEnvironment(*lighting, folder, out);
     readSun(*lighting, out);
     noteLightNotDrawn(*lighting, raster, out);
   }
@@ -291,7 +317,7 @@ SceneFile readSceneFile(const std::filesystem::path& path) {
 
   readView(json, out);
   readLook(json, out);
-  readSurroundings(json, out);
+  readSurroundings(json, path.parent_path(), out);
   noteTheRest(json, out);
   return out;
 }

@@ -45,13 +45,22 @@ EnvironmentSampling environmentSampling(std::span<const glm::vec4> pixels, uint3
 }
 
 std::string EnvironmentMap::create(Device& device, nvvk::ResourceAllocator& alloc, std::span<const glm::vec4> pixels, uint32_t width, uint32_t height) {
-  destroy();
-  if(width == 0 || height == 0 || pixels.size() != size_t(width) * height)
+  if(width == 0 || height == 0 || pixels.size() != size_t(width) * height) {
+    destroy();
     return std::format("the environment image is {} pixels for {} x {}", pixels.size(), width, height);
-  m_alloc                            = &alloc;
-  m_device                           = device.context().getDevice();
-  const EnvironmentSampling sampling = environmentSampling(pixels, width, height);
-  auto                      fail     = [&](std::string_view what, VkResult result) {
+  }
+  return create(device, alloc, environmentSampling(pixels, width, height), width, height);
+}
+
+std::string EnvironmentMap::create(Device& device, nvvk::ResourceAllocator& alloc, const EnvironmentSampling& sampling, uint32_t width, uint32_t height) {
+  destroy();
+  if(width == 0 || height == 0 || sampling.pixels.size() != size_t(width) * height
+     || sampling.table.size() != sampling.pixels.size())
+    return std::format("the environment image is {} pixels and {} table entries for {} x {}", sampling.pixels.size(),
+                       sampling.table.size(), width, height);
+  m_alloc   = &alloc;
+  m_device  = device.context().getDevice();
+  auto fail = [&](std::string_view what, VkResult result) {
     destroy();
     return std::format("{} ({})", what, string_VkResult(result));
   };

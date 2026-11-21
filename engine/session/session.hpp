@@ -46,6 +46,9 @@ public:
   virtual void setScene(std::shared_ptr<const scene::RenderScene> scene,
                         const scene::Bounds&                      bounds,
                         std::function<void(Built)>                done) = 0;
+  /// Lights an environment of scene::Environment::Source::Image with `image` from the next frame on,
+  /// in place of the last. `done` gets what went wrong (empty once it is drawn), on any thread.
+  virtual void setEnvironmentImage(std::shared_ptr<const scene::EnvironmentImage> image, std::function<void(std::string)> done) = 0;
 };
 
 /// The document being worked on and what it is drawn with, on the UI thread: the window opens files
@@ -103,12 +106,17 @@ public:
   void setFraming(const scene::Framing& framing);
   /// How the picture is developed (the exposure, the tone map): into the document, and drawn
   void setLook(const scene::Look& look);
-  /// What surrounds the scene (the environment, the sun, the ground): into the document, and drawn
+  /// What surrounds the scene (the environment, the sun, the ground): into the document, and drawn.
+  /// An environment image it names that the display doesn't light with yet is read on the loader and
+  /// sent to it first: until it is drawn the environment's source and image stay as they were, and
+  /// then the image is the document's (its source Image, if that was asked for) and the stage
+  /// listener is called. If it can't be read, takeErrors says why and they stay.
   void setSurroundings(const scene::Surroundings& surroundings);
   /// The view's lens: the camera stays where it stands, and its field follows
   void setLens(const scene::Lens& lens);
-  /// What to call, on the UI thread, once a file has set the stage's look, surroundings or view, so
-  /// what shows them reads them again; the setters above don't call it
+  /// What to call, on the UI thread, once a file has set the stage's look, surroundings or view, or an
+  /// environment image has come in, so what shows them reads them again; the setters above don't
+  /// call it
   void setStageListener(std::function<void()> listener) { m_stageListener = std::move(listener); }
 
   const SceneInfo& sceneInfo() const { return m_info; }
@@ -131,6 +139,13 @@ private:
   void updateLoading();
   /// The camera moved: into the document, and the stage to the display
   void viewMoved();
+  /// `wanted` into the document, but for an environment image not yet drawn, which is loaded (loadImage)
+  void takeSurroundings(const scene::Surroundings& wanted);
+  /// Reads the environment image at `path` on the loader and has the display light with it; once it
+  /// does, it is the document's, its source Image if `use`
+  void loadImage(const std::filesystem::path& path, bool use);
+  /// The display lights with `path`'s image now, or failed to (`error`)
+  void imageDrawn(const std::filesystem::path& path, bool use, const std::string& error);
 
   Display&                 m_display;
   ToUi                     m_toUi;
@@ -141,6 +156,7 @@ private:
   glm::vec2                m_viewSize{0.0f};
   bool                     m_fitPending   = false;  // framed before the view's size was known
   bool                     m_keepNextView = false;  // a scene file set the view: the next scene isn't framed
+  std::filesystem::path    m_imageDrawn;            // the environment image the display lights with; empty before one
   SceneInfo                m_info;
   std::vector<std::string> m_errors;               // failed opens not yet taken
   std::function<void()>    m_stageListener;        // setStageListener's

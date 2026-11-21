@@ -70,6 +70,13 @@ public:
               std::function<double()>     get,
               std::function<void(double)> set,
               std::function<bool()>       enabled = {});
+  /// A button that does `act`, its text text()'s: a file it chooses, say
+  void action(QFormLayout*             form,
+              const QString&           label,
+              const QString&           tip,
+              std::function<QString()> text,
+              std::function<void()>    act,
+              std::function<bool()>    enabled = {});
   /// Buttons across the form in rows of `columns`, each `labels`' with `tips`' tooltip: one clicked
   /// gives set() its index, and get()'s (-1 for none) shows pressed
   void buttons(QFormLayout*             form,

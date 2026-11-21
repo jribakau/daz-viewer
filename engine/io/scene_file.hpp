@@ -47,8 +47,9 @@ struct SceneFile {
 
 /// Reads a .fvscene (the app's src/lib/scene/sceneFile.ts): the view's free camera (`view.free`: its
 /// position, target and lens's focal length), the look (`raster`: the tone map and the exposure) and the lighting
-/// (`lighting`: the environment and the sun; `raster.ground`). Its props aren't loaded: open a glTF
-/// of the scene beside it.
+/// (`lighting`: the environment and the sun; `raster.ground`). An HDR environment's file (`lighting.hdri`)
+/// is found where it says, or by its name beside the scene file or in an `hdri` folder there; the
+/// studio stands in for one that isn't. Its props aren't loaded: open a glTF of the scene beside it.
 [[nodiscard]] SceneFile readSceneFile(const std::filesystem::path& path);
 
 }  // namespace fv::io

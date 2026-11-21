@@ -1,6 +1,7 @@
 #include "engine/session/session.hpp"
 
 #include "engine/io/gltf_import.hpp"
+#include "engine/io/image_decode.hpp"
 #include "engine/io/scene_file.hpp"
 
 #include <nvutils/logger.hpp>
@@ -171,7 +172,9 @@ void Session::openSceneFile(const std::filesystem::path& path) {
 void Session::takeSceneFile(const io::SceneFile& file) {
   // what it doesn't give of the look and the lighting stays as it was
   file.look.applyTo(m_doc.stage.look);
-  file.surroundings.applyTo(m_doc.stage.surroundings);
+  scene::Surroundings surroundings = m_doc.stage.surroundings;
+  file.surroundings.applyTo(surroundings);
+  takeSurroundings(surroundings);
   if(file.view) {
     m_camera.setView(*file.view);
     m_doc.stage.view = m_camera.view();  // as the camera stands it: upright
@@ -226,8 +229,60 @@ void Session::setLook(const scene::Look& look) {
 }
 
 void Session::setSurroundings(const scene::Surroundings& surroundings) {
-  m_doc.stage.surroundings = surroundings;
+  takeSurroundings(surroundings);
   m_display.setStage(m_doc.stage);
+}
+
+void Session::takeSurroundings(const scene::Surroundings& wanted) {
+  scene::Surroundings       taken = wanted;
+  const scene::Environment& was   = m_doc.stage.surroundings.environment;
+  if(const std::filesystem::path& image = wanted.environment.image; !image.empty() && image != m_imageDrawn) {
+    taken.environment.source = was.source;  // until the display has it
+    taken.environment.image  = was.image;
+    loadImage(image, wanted.environment.source == scene::Environment::Source::Image);
+  }
+  m_doc.stage.surroundings = taken;
+}
+
+void Session::loadImage(const std::filesystem::path& path, bool use) {
+  m_info.loadingName = path.filename().string();
+  ++m_importsUnderWay;
+  updateLoading();
+  m_loader.post([this, path, use] {
+    const auto             started = std::chrono::steady_clock::now();
+    io::DecodedEnvironment decoded = io::readEnvironmentImage(path);
+    LOGI("Session: %s read in %.0f ms\n", path.filename().string().c_str(), msSince(started));
+    if(!decoded.ok()) {
+      m_toUi([this, path, use, error = std::move(decoded.error)] { imageDrawn(path, use, error); });
+      return;
+    }
+    auto image = std::make_shared<const scene::EnvironmentImage>(std::move(decoded.image));
+    m_toUi([this, path, use, image] {
+      m_display.setEnvironmentImage(image, [this, path, use](std::string error) {
+        m_toUi([this, path, use, error = std::move(error)] {
+          imageDrawn(path, use, error.empty() ? error : std::format("{}: {}", path.filename().string(), error));
+        });
+      });
+    });
+  });
+}
+
+void Session::imageDrawn(const std::filesystem::path& path, bool use, const std::string& error) {
+  --m_importsUnderWay;
+  updateLoading();
+  if(!error.empty()) {
+    LOGW("Session: %s\n", error.c_str());
+    m_errors.push_back(error);  // the environment stays as it was
+    return;
+  }
+  m_imageDrawn             = path;
+  scene::Environment& took = m_doc.stage.surroundings.environment;
+  took.image               = path;
+  if(use)
+    took.source = scene::Environment::Source::Image;
+  m_display.setStage(m_doc.stage);
+  if(m_stageListener)
+    m_stageListener();
 }
 
 void Session::setLens(const scene::Lens& lens) {

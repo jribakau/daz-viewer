@@ -1,13 +1,16 @@
 #include "engine/io/image_decode.hpp"
 
+#include "engine/core/mapped_file.hpp"
+
 #include <nvimageformats/nv_ktx.h>
 #include <nvimageformats/texture_formats.h>
 #include <vulkan/utility/vk_format_utils.h>
 #include <vulkan/vulkan_core.h>
 
-// stb_image's code, here only: the PNG and JPEG readers
+// stb_image's code, here only: the PNG and JPEG readers, and Radiance HDR's for environments
 #define STBI_ONLY_PNG
 #define STBI_ONLY_JPEG
+#define STBI_ONLY_HDR
 #define STB_IMAGE_IMPLEMENTATION
 #include <stb_image.h>
 
@@ -16,6 +19,7 @@
 #include <cmath>
 #include <cstring>
 #include <format>
+#include <limits>
 #include <memory>
 #include <optional>
 
@@ -26,6 +30,7 @@ namespace {
 constexpr std::array<uint8_t, 5> kKtxIdentifier = {0xAB, 0x4B, 0x54, 0x58, 0x20};  // "«KTX ", KTX1 and KTX2 alike
 constexpr std::array<uint8_t, 4> kPngSignature  = {0x89, 0x50, 0x4E, 0x47};
 constexpr std::array<uint8_t, 2> kJpegSignature = {0xFF, 0xD8};
+constexpr std::array<uint8_t, 4> kExrMagic      = {0x76, 0x2F, 0x31, 0x01};  // OpenEXR's
 // RGBA8: what stb_image gives, four bytes a pixel
 constexpr int       kRgbaChannels = 4;
 constexpr std::byte kOpaque{0xFF};  // an 8-bit alpha's
@@ -220,6 +225,41 @@ DecodedImage decodeStb(std::span<const std::byte> bytes, bool srgb) {
   return out;
 }
 }  // namespace
+
+DecodedEnvironment decodeEnvironmentImage(std::span<const std::byte> bytes) {
+  const auto  fail = [](std::string why) { return DecodedEnvironment{.image = {}, .error = std::move(why)}; };
+  const auto* data = reinterpret_cast<const stbi_uc*>(bytes.data());
+  const int   size = int(std::min<size_t>(bytes.size(), size_t(std::numeric_limits<int>::max())));
+  if(startsWith(bytes, kExrMagic))
+    return fail("OpenEXR isn't read yet: only Radiance HDR (.hdr)");
+  if(!stbi_is_hdr_from_memory(data, size))
+    return fail("it isn't a Radiance HDR image (.hdr)");
+  int width = 0, height = 0, channels = 0;
+  if(!stbi_info_from_memory(data, size, &width, &height, &channels))
+    return fail(std::format("its header can't be read ({})", stbi_failure_reason()));
+  if(uint32_t(width) > kMaxEnvironmentWidth)
+    return fail(std::format("it is {} pixels wide, more than the {} the GPU takes", width, kMaxEnvironmentWidth));
+  std::unique_ptr<float, decltype(&stbi_image_free)> pixels(
+      stbi_loadf_from_memory(data, size, &width, &height, &channels, kRgbaChannels), &stbi_image_free);
+  if(!pixels)
+    return fail(std::format("it can't be decoded ({})", stbi_failure_reason()));
+  DecodedEnvironment out;
+  out.image.width  = uint32_t(width);
+  out.image.height = uint32_t(height);
+  out.image.pixels.resize(size_t(width) * size_t(height));
+  std::memcpy(out.image.pixels.data(), pixels.get(), std::span(out.image.pixels).size_bytes());
+  return out;
+}
+
+DecodedEnvironment readEnvironmentImage(const std::filesystem::path& path) {
+  const core::MappedFile file = core::MappedFile::open(path);
+  if(!file.ok())
+    return {.image = {}, .error = file.error()};
+  DecodedEnvironment decoded = decodeEnvironmentImage(file.bytes());
+  if(!decoded.ok())
+    decoded.error = std::format("{}: {}", path.filename().string(), decoded.error);
+  return decoded;
+}
 
 DecodedImage decodeImage(std::span<const std::byte> bytes, bool srgb) {
   if(startsWith(bytes, kKtxIdentifier))

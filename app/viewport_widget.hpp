@@ -38,6 +38,9 @@ public:
   void setStage(const scene::Stage& stage) override { m_viewport.setStage(stage); }
   void setFraming(const scene::Framing& framing) override { m_viewport.setFraming(framing); }
   void setScene(std::shared_ptr<const scene::RenderScene> scene, const scene::Bounds& bounds, std::function<void(Built)> done) override;
+  void setEnvironmentImage(std::shared_ptr<const scene::EnvironmentImage> image, std::function<void(std::string)> done) override {
+    m_viewport.setEnvironmentImage(std::move(image), std::move(done));
+  }
 
 protected:
   void paintEvent(QPaintEvent* event) override;

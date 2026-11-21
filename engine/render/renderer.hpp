@@ -66,12 +66,18 @@ public:
   bool hasScene() const { return m_scene && !m_scene->empty(); }
   /// What the next submission must wait for before it reads a scene just set; given once
   std::optional<VkSemaphoreSubmitInfo> takeSceneWait() { return std::exchange(m_sceneWait, std::nullopt); }
-  /// Frees the scenes replaced at or before `completedFrame` on the frame timeline; with the device
-  /// idle, every replaced one
+  /// Frees the scenes and environment images replaced at or before `completedFrame` on the frame
+  /// timeline; with the device idle, every replaced one
   void releaseRetired(uint64_t completedFrame);
 
   /// Draws with `stage` from the next frame on: its view, look and light
   void setStage(const scene::Stage& stage);
+  /// Lights an environment of scene::Environment::Source::Image with a `width` x `height` image, from
+  /// its `sampling` (environmentSampling's), from the next frame on: in place of the last, which is kept
+  /// until no frame in flight reads it (frames up to `lastFrame`). Uploads it on the device's queue and
+  /// waits: on the render thread.
+  /// @return what went wrong, for the user; empty on success, and the last image stays on a failure
+  [[nodiscard]] std::string setEnvironmentImage(const EnvironmentSampling& sampling, uint32_t width, uint32_t height, uint64_t lastFrame);
   /// Composes the view for `framing`, drawn as a guide
   void setFraming(const scene::Framing& framing);
   /// Draws as `settings` say from the next frame on (RenderSettings: what each change starts over).
@@ -134,11 +140,14 @@ private:
   /// What the path tracer reads this frame, at `extent`, its rays `jitter`ed in a DLSS frame
   shaderio::PathFrame pathFrame(VkExtent2D extent, glm::vec2 jitter) const;
 
-  // A scene replaced while frames up to `lastFrame` may still read it
+  // A scene or an environment image replaced while frames up to `lastFrame` may still read it
   struct Retired {
-    std::shared_ptr<GpuScene> scene;
-    uint64_t                  lastFrame = 0;
+    std::shared_ptr<void> held;
+    uint64_t              lastFrame = 0;
   };
+  /// The environment image the stage lights with: the loaded one for Source::Image, the studio's
+  /// otherwise
+  const EnvironmentMap& environmentMap() const;
 
   Device*                              m_device = nullptr;
   nvvk::ResourceAllocator*             m_alloc  = nullptr;  // the device's
@@ -160,8 +169,9 @@ private:
   nvvk::Image    m_light;   ///< the scene's light, linear: the mean of m_samples samples, developed into the picture
   nvvk::Image    m_output;  ///< the frame's picture, sRGB-encoded, blitted to the swapchain
   EnvironmentMap m_environment;  ///< the studio's image, which lights the scene and the background reads
-  nvvk::Buffer   m_frameData;    ///< this frame's PathFrame, written before each dispatch
-  nvvk::AccelerationStructure           m_emptyTlas;           ///< what the path tracer traces while there is no scene
+  std::shared_ptr<EnvironmentMap>       m_image;      ///< the image loaded last (Source::Image's); none before one is
+  nvvk::Buffer                          m_frameData;  ///< this frame's PathFrame, written before each dispatch
+  nvvk::AccelerationStructure           m_emptyTlas;  ///< what the path tracer traces while there is no scene
   VkExtent2D                            m_imageExtent{};       ///< m_light's and m_output's
   uint32_t                              m_samples = 0;         ///< in m_light, since it last started over
   std::chrono::steady_clock::time_point m_lightStarted;        ///< when the first of them was recorded

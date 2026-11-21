@@ -42,6 +42,18 @@ std::vector<std::byte> ktx2(VkFormat format, const std::vector<uint8_t>& pixels,
   return {reinterpret_cast<const std::byte*>(bytes.data()), reinterpret_cast<const std::byte*>(bytes.data()) + bytes.size()};
 }
 
+// `pixels` (RGB floats, w x h) as a Radiance HDR file's bytes
+std::vector<std::byte> hdr(const std::vector<float>& pixels, int w, int h) {
+  std::vector<std::byte> out;
+  stbi_write_hdr_to_func(
+      [](void* context, void* data, int size) {
+        auto* bytes = static_cast<std::vector<std::byte>*>(context);
+        bytes->insert(bytes->end(), static_cast<std::byte*>(data), static_cast<std::byte*>(data) + size);
+      },
+      &out, w, h, 3, pixels.data());
+  return out;
+}
+
 uint8_t at(const fv::scene::Image& image, size_t level, size_t index) {
   return uint8_t(image.levels[level][index]);
 }
@@ -114,4 +126,24 @@ TEST(ImageDecode, WhatIsntKtx2PngOrJpegIsRefusedWithAReason) {
   // a KTX's identifier with nothing after it
   const std::vector<std::byte> ktx = {std::byte(0xAB), std::byte(0x4B), std::byte(0x54), std::byte(0x58), std::byte(0x20)};
   EXPECT_FALSE(decodeImage(ktx, true).error.empty());
+}
+
+TEST(ImageDecode, AnHdrEnvironmentComesAsLinearRgbaRowsFromTheTop) {
+  // powers of two, which RGBE holds exactly; brighter than 1, as the sun in a sky is
+  const std::vector<float> pixels  = {1.0f, 0.5f, 0.25f, 64.0f, 32.0f, 2.0f};
+  const auto               decoded = fv::io::decodeEnvironmentImage(hdr(pixels, 2, 1));
+  ASSERT_TRUE(decoded.ok()) << decoded.error;
+  ASSERT_EQ(decoded.image.width, 2u);
+  ASSERT_EQ(decoded.image.height, 1u);
+  ASSERT_EQ(decoded.image.pixels.size(), 2u);
+  EXPECT_EQ(decoded.image.pixels[0], glm::vec4(1.0f, 0.5f, 0.25f, 1.0f));
+  EXPECT_EQ(decoded.image.pixels[1], glm::vec4(64.0f, 32.0f, 2.0f, 1.0f));
+}
+
+TEST(ImageDecode, AnEnvironmentThatIsntHdrIsRefusedWithAReason) {
+  const std::vector<uint8_t> rgba(4, 255);
+  EXPECT_NE(fv::io::decodeEnvironmentImage(png(rgba, 1, 1)).error.find("Radiance HDR"), std::string::npos);
+  const std::vector<std::byte> exr = {std::byte{0x76}, std::byte{0x2F}, std::byte{0x31}, std::byte{0x01}, std::byte{0}};
+  EXPECT_NE(fv::io::decodeEnvironmentImage(exr).error.find("OpenEXR"), std::string::npos);
+  EXPECT_FALSE(fv::io::readEnvironmentImage("no such sky.hdr").ok());
 }

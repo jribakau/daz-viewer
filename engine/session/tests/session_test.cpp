@@ -56,11 +56,19 @@ struct FakeDisplay : Display {
   std::vector<Stage>              stages;
   std::vector<fv::scene::Framing> framings;
   std::vector<Asked>              scenes;
+  struct Lit {
+    std::shared_ptr<const fv::scene::EnvironmentImage> image;
+    std::function<void(std::string)>                   done;
+  };
+  std::vector<Lit> images;
 
   void setStage(const Stage& stage) override { stages.push_back(stage); }
   void setFraming(const fv::scene::Framing& framing) override { framings.push_back(framing); }
   void setScene(std::shared_ptr<const fv::scene::RenderScene> scene, const fv::scene::Bounds& bounds, std::function<void(Built)> done) override {
     scenes.push_back({std::move(scene), bounds, std::move(done)});
+  }
+  void setEnvironmentImage(std::shared_ptr<const fv::scene::EnvironmentImage> image, std::function<void(std::string)> done) override {
+    images.push_back({std::move(image), std::move(done)});
   }
 };
 
@@ -83,6 +91,11 @@ std::filesystem::path writeTriangle() {
   "nodes": [{"mesh": 0}], "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}],
   "buffers": [{"uri": "triangle.bin", "byteLength": 36}], "bufferViews": [{"buffer": 0, "byteLength": 36}],
   "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0, 0, 0], "max": [1, 2, 0]}]})");
+}
+
+// A 2 x 1 Radiance HDR: a white texel and a half-grey one, flat RGBE as a narrow image is kept
+std::filesystem::path writeSky() {
+  return writeText("sky.hdr", std::string("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 2\n") + "\x80\x80\x80\x81" + "\x80\x80\x80\x80");
 }
 
 // A scene file with the port test's view and an exposure
@@ -308,5 +321,67 @@ TEST(Session, AVersionOvertakenOnItsWayIsntDrawn) {
   EXPECT_TRUE(session.sceneInfo().loading);  // until the display has drawn it
   display.scenes[0].done({.triangles = 1});
   ASSERT_TRUE(ui.runNext());
+  EXPECT_FALSE(session.sceneInfo().loading);
+}
+
+TEST(Session, AnEnvironmentImageLightsTheSceneOnceTheDisplayDrawsIt) {
+  using Source = fv::scene::Environment::Source;
+  FakeDisplay display;
+  UiQueue     ui;
+  Session     session(display, ui.poster());
+  int         heard = 0;
+  session.setStageListener([&] { ++heard; });
+
+  fv::scene::Surroundings wanted;
+  wanted.environment.source = Source::Image;
+  wanted.environment.image  = writeSky();
+  wanted.sun.intensity      = 5.0f;
+  session.setSurroundings(wanted);
+  // the rest at once; the environment as it was until its image is drawn
+  EXPECT_EQ(session.document().stage.surroundings.sun.intensity, 5.0f);
+  EXPECT_EQ(session.document().stage.surroundings.environment.source, Source::Studio);
+  EXPECT_TRUE(session.document().stage.surroundings.environment.image.empty());
+  EXPECT_TRUE(session.sceneInfo().loading);
+
+  ASSERT_TRUE(ui.runNext());  // read: the display is asked to light with it
+  ASSERT_EQ(display.images.size(), 1u);
+  EXPECT_EQ(display.images[0].image->width, 2u);
+  EXPECT_FLOAT_EQ(display.images[0].image->pixels[0].x, 1.0f);
+  EXPECT_FLOAT_EQ(display.images[0].image->pixels[1].x, 0.5f);
+  EXPECT_EQ(session.document().stage.surroundings.environment.source, Source::Studio);
+
+  display.images[0].done({});
+  ASSERT_TRUE(ui.runNext());  // drawn
+  EXPECT_EQ(session.document().stage.surroundings.environment.source, Source::Image);
+  EXPECT_EQ(session.document().stage.surroundings.environment.image, wanted.environment.image);
+  EXPECT_EQ(display.stages.back().surroundings.environment.source, Source::Image);
+  EXPECT_FALSE(session.sceneInfo().loading);
+  EXPECT_EQ(heard, 1);
+
+  // the studio again, and back: the display has the image already
+  wanted.environment.source = Source::Studio;
+  session.setSurroundings(wanted);
+  wanted.environment.source = Source::Image;
+  session.setSurroundings(wanted);
+  EXPECT_EQ(session.document().stage.surroundings.environment.source, Source::Image);
+  EXPECT_EQ(display.images.size(), 1u);
+}
+
+TEST(Session, AnEnvironmentImageThatCantBeReadLeavesTheLightAsItWas) {
+  using Source = fv::scene::Environment::Source;
+  FakeDisplay display;
+  UiQueue     ui;
+  Session     session(display, ui.poster());
+
+  fv::scene::Surroundings wanted;
+  wanted.environment.source = Source::Image;
+  wanted.environment.image  = writeText("not a sky.hdr", "just words");
+  session.setSurroundings(wanted);
+  ASSERT_TRUE(ui.runNext());
+  EXPECT_TRUE(display.images.empty());
+  const std::vector<std::string> errors = session.takeErrors();
+  ASSERT_EQ(errors.size(), 1u);
+  EXPECT_NE(errors[0].find("not a sky.hdr"), std::string::npos) << errors[0];
+  EXPECT_EQ(session.document().stage.surroundings.environment.source, Source::Studio);
   EXPECT_FALSE(session.sceneInfo().loading);
 }
