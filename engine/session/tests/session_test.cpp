@@ -176,6 +176,56 @@ TEST(Session, WhatASceneFileDoesntGiveStaysAsItWas) {
   EXPECT_FLOAT_EQ(stage.view.lens.focalLengthMm, 85.0f);  // and its view
 }
 
+TEST(Session, TheLookAndTheSurroundingsAreTheDocumentsAndAreDrawn) {
+  FakeDisplay     display;
+  UiQueue         ui;
+  Session         session(display, ui.poster());
+  fv::scene::Look look;
+  look.exposure = 2.0f;
+  session.setLook(look);
+  ASSERT_FALSE(display.stages.empty());
+  EXPECT_EQ(display.stages.back().look.exposure, 2.0f);
+  EXPECT_EQ(session.document().stage.look.exposure, 2.0f);
+
+  fv::scene::Surroundings surroundings;
+  surroundings.sun.intensity = 5.0f;
+  surroundings.ground.mode   = fv::scene::Ground::Mode::Off;
+  session.setSurroundings(surroundings);
+  EXPECT_EQ(display.stages.back().surroundings, surroundings);
+  EXPECT_EQ(session.document().stage.surroundings, surroundings);
+  EXPECT_EQ(display.stages.back().look.exposure, 2.0f);  // the rest as it was
+}
+
+TEST(Session, AnotherLensLeavesTheCameraWhereItStands) {
+  FakeDisplay display;
+  UiQueue     ui;
+  Session     session(display, ui.poster());
+  session.setViewSize(1200.0f, 800.0f);
+  const fv::scene::CameraView before = session.document().stage.view;
+  session.setLens({.focalLengthMm = 85.0f});
+  const fv::scene::CameraView after = display.stages.back().view;
+  EXPECT_EQ(after.lens.focalLengthMm, 85.0f);
+  EXPECT_NEAR(glm::distance(after.eye, before.eye), 0.0f, 1e-5f);
+  EXPECT_NEAR(glm::distance(after.target, before.target), 0.0f, 1e-5f);
+  EXPECT_EQ(session.document().stage.view, after);
+}
+
+TEST(Session, AFileThatSetsTheStageTellsTheListenerAndTheSettersDont) {
+  FakeDisplay display;
+  UiQueue     ui;
+  Session     session(display, ui.poster());
+  int         told = 0;
+  session.setStageListener([&] { ++told; });
+  session.setLook({});
+  session.setLens({});
+  EXPECT_EQ(told, 0);  // what set them knows already
+  session.open(writePortView());
+  ASSERT_TRUE(ui.runNext());
+  EXPECT_EQ(told, 1);
+  EXPECT_EQ(session.document().stage.view.lens.focalLengthMm, 85.0f);
+  EXPECT_FLOAT_EQ(session.document().stage.look.exposure, 0.65f);
+}
+
 TEST(Session, AFailedOpenIsReportedOnceAndTheSceneDrawnKeepsItsName) {
   FakeDisplay display;
   UiQueue     ui;

@@ -2,6 +2,7 @@
 
 #include "app/render_panel.hpp"
 #include "app/sidebar.hpp"
+#include "app/stage_panels.hpp"
 #include "app/viewport_widget.hpp"
 #include "engine/render/device.hpp"
 #include "engine/session/session.hpp"
@@ -75,7 +76,17 @@ MainWindow::MainWindow(render::Device& device)
   m_sidebar = new Sidebar(this);
   m_renderPanel =
       new RenderPanel([this](const render::RenderSettings& settings) { m_viewport->viewport().setSettings(settings); });
+  m_lightPanel  = new LightPanel(*m_session);
+  m_cameraPanel = new CameraPanel(*m_session);
+  m_sidebar->addTab("light", tr("Light"),
+                    tr("What lights the scene: the environment, the sun, the background and ground"), m_lightPanel);
+  m_sidebar->addTab("camera", tr("Camera"), tr("The lens, and the exposure the picture is developed with"), m_cameraPanel);
   m_sidebar->addTab("render", tr("Render"), tr("How the renderer draws: the moving view, the still, the display"), m_renderPanel);
+  // a scene file sets the light, the look and the view: the tabs show them
+  m_session->setStageListener([this] {
+    m_lightPanel->refresh();
+    m_cameraPanel->refresh();
+  });
   addDockWidget(Qt::RightDockWidgetArea, m_sidebar);
   buildMenus();
 

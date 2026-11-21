@@ -30,7 +30,7 @@ fv_module(scene
   DEPS glm
   PRIVATE_DEPS fv_core)
 fv_test(scene
-  SOURCES scene/tests/camera_test.cpp scene/tests/surroundings_test.cpp scene/tests/look_test.cpp scene/tests/model_test.cpp scene/tests/tangents_test.cpp
+  SOURCES scene/tests/camera_test.cpp scene/tests/color_test.cpp scene/tests/surroundings_test.cpp scene/tests/look_test.cpp scene/tests/model_test.cpp scene/tests/tangents_test.cpp
   DEPS fv_scene)
 
 # File formats in and out of the scene, each format's library private to it (fastgltf for glTF,

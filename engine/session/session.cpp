@@ -179,6 +179,8 @@ void Session::takeSceneFile(const io::SceneFile& file) {
     m_fitPending     = false;
   }
   m_display.setStage(m_doc.stage);
+  if(m_stageListener)
+    m_stageListener();
 }
 
 void Session::orbit(float dx, float dy) {
@@ -216,6 +218,23 @@ void Session::setViewSize(float width, float height) {
 void Session::setFraming(const scene::Framing& framing) {
   m_framing = framing;
   m_display.setFraming(framing);
+}
+
+void Session::setLook(const scene::Look& look) {
+  m_doc.stage.look = look;
+  m_display.setStage(m_doc.stage);
+}
+
+void Session::setSurroundings(const scene::Surroundings& surroundings) {
+  m_doc.stage.surroundings = surroundings;
+  m_display.setStage(m_doc.stage);
+}
+
+void Session::setLens(const scene::Lens& lens) {
+  scene::CameraView view = m_camera.view();
+  view.lens              = lens;
+  m_camera.setView(view);
+  viewMoved();
 }
 
 void Session::viewMoved() {

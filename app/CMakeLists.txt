@@ -2,10 +2,12 @@
 
 qt_add_executable(figure_viewer WIN32
   main.cpp
+  controls.cpp controls.hpp
   main_window.cpp main_window.hpp
   render_panel.cpp render_panel.hpp
   section.cpp section.hpp
   sidebar.cpp sidebar.hpp
+  stage_panels.cpp stage_panels.hpp
   viewport_widget.cpp viewport_widget.hpp)
 fv_target_defaults(figure_viewer)
 target_link_libraries(figure_viewer PRIVATE Qt6::Widgets fv_render fv_session)
@@ -23,3 +25,10 @@ add_custom_command(TARGET figure_viewer POST_BUILD
           --no-compiler-runtime --verbose 0 "$<TARGET_FILE:figure_viewer>"
   COMMENT "Putting the Qt runtime beside figure_viewer"
   VERBATIM)
+
+# The app's widgets, never shown: Qt's DLLs are those put beside figure_viewer, in the same folder
+fv_test(app SOURCES tests/controls_test.cpp controls.cpp controls.hpp DEPS Qt6::Widgets fv_scene)
+if(TARGET fv_app_tests)
+  target_include_directories(fv_app_tests PRIVATE "${CMAKE_SOURCE_DIR}")
+  add_dependencies(fv_app_tests figure_viewer)
+endif()

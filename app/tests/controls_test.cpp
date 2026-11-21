@@ -1,0 +1,144 @@
+#include "app/controls.hpp"
+
+#include <gtest/gtest.h>
+
+#include <QAbstractSpinBox>
+#include <QApplication>
+#include <QFocusEvent>
+#include <QFormLayout>
+#include <QKeyEvent>
+#include <QLineEdit>
+#include <QWidget>
+
+using fv::app::Controls;
+using fv::app::Count;
+using fv::app::Range;
+
+namespace {
+
+// The one application widgets need, made on the test thread the first time a test asks
+QApplication& application() {
+  static int          argc   = 1;
+  static char         name[] = "fv_app_tests";
+  static char*        argv[] = {name, nullptr};
+  static QApplication app(argc, argv);
+  return app;
+}
+
+// Keys pressed in `widget`, as a keyboard would: each pressed and let go
+void press(QWidget* widget, Qt::Key key, const QString& text = {}, Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
+  QKeyEvent down(QEvent::KeyPress, key, modifiers, text);
+  QApplication::sendEvent(widget, &down);
+  QKeyEvent up(QEvent::KeyRelease, key, modifiers, text);
+  QApplication::sendEvent(widget, &up);
+}
+// `text` typed into `box` where its cursor is, then Enter
+void type(QAbstractSpinBox* box, const QString& text) {
+  for(const QChar c : text)
+    press(box, Qt::Key(c.toLatin1()), QString(c));
+  press(box, Qt::Key_Return);
+}
+// The same over what it holds
+void typeInto(QAbstractSpinBox* box, const QString& text) {
+  box->selectAll();
+  type(box, text);
+}
+
+}  // namespace
+
+// A panel's form, and a value its controls edit, shown again after each change as a panel does
+struct ControlsTest : testing::Test {
+  void SetUp() override { form = new QFormLayout(&panel); }
+  template <class T>
+  T* only() const {
+    const auto found = panel.findChildren<T*>();
+    EXPECT_EQ(found.size(), 1);
+    return found.value(0);
+  }
+
+  QApplication& app = application();  // before any widget
+  QWidget       panel;
+  QFormLayout*  form = nullptr;
+  Controls      controls;
+};
+
+TEST_F(ControlsTest, AValueTypedIntoASlidersBoxIsTaken) {
+  // the Camera tab's focal length
+  const Range range{.min = 14.0, .max = 200.0, .step = 1.0, .decimals = 0, .unit = QStringLiteral("mm")};
+  double      value = 40.0;
+  int         sets  = 0;
+  controls.slider(
+      form, "Focal length", {}, range, [&] { return value; },
+      [&](double v) {
+        value = v;
+        ++sets;
+        controls.refresh();
+      });
+  controls.refresh();
+  auto* box = only<QAbstractSpinBox>();
+  ASSERT_NE(box, nullptr);
+  EXPECT_EQ(box->text(), "40");
+
+  typeInto(box, "85");
+  EXPECT_EQ(value, 85.0);
+  EXPECT_EQ(sets, 1);  // once, as it is entered
+  EXPECT_EQ(box->text(), "85");
+}
+
+TEST_F(ControlsTest, AValueCanBeEditedFromTheEndOfTheBox) {
+  // where a click at the box's right leaves the cursor: the old value backspaced away, a new one typed
+  const Range range{.min = 14.0, .max = 200.0, .step = 1.0, .decimals = 0, .unit = QStringLiteral("mm")};
+  double      value = 40.0;
+  controls.slider(
+      form, "Focal length", {}, range, [&] { return value; },
+      [&](double v) {
+        value = v;
+        controls.refresh();
+      });
+  controls.refresh();
+  auto* box  = only<QAbstractSpinBox>();
+  auto* line = box->findChild<QLineEdit*>();
+  ASSERT_NE(line, nullptr);
+  line->setCursorPosition(int(line->text().size()));
+  press(box, Qt::Key_Backspace);
+  press(box, Qt::Key_Backspace);
+  type(box, "85");
+  EXPECT_EQ(value, 85.0);
+}
+
+TEST_F(ControlsTest, AWholeNumberIsTypedAndItsLeastReadsAsItsName) {
+  // the Render tab's frame limit
+  const Count count{.min = 0, .max = 1000, .step = 10, .unit = QStringLiteral("fps"), .minText = QStringLiteral("Off")};
+  int         value = 0;
+  controls.number(
+      form, "Frame limit", {}, count, [&] { return value; },
+      [&](int v) {
+        value = v;
+        controls.refresh();
+      });
+  controls.refresh();
+  auto* box = only<QAbstractSpinBox>();
+  EXPECT_EQ(box->text(), "Off");
+  typeInto(box, "60");
+  EXPECT_EQ(value, 60);
+  auto* line = box->findChild<QLineEdit*>();
+  line->setCursorPosition(int(line->text().size()));
+  press(box, Qt::Key_Backspace);
+  press(box, Qt::Key_Backspace);
+  type(box, "144");
+  EXPECT_EQ(value, 144);
+}
+
+TEST_F(ControlsTest, ABoxClickedIntoSelectsItsNumber) {
+  double value = 40.0;
+  controls.slider(
+      form, "Focal length", {}, Range{.min = 14.0, .max = 200.0, .step = 1.0, .decimals = 0}, [&] { return value; },
+      [&](double v) { value = v; });
+  controls.refresh();
+  auto*       box  = only<QAbstractSpinBox>();
+  auto*       line = box->findChild<QLineEdit*>();
+  QFocusEvent focus(QEvent::FocusIn, Qt::MouseFocusReason);
+  QApplication::sendEvent(box, &focus);
+  QApplication::processEvents();  // the selection follows the click's cursor
+  EXPECT_EQ(line->selectedText(), "40");
+}

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "app/controls.hpp"
 #include "engine/render/render_settings.hpp"
 
 #include <QWidget>
@@ -55,10 +56,11 @@ private:
                  bool render::RenderSettings::* field,
                  std::function<bool()>          enabled = {});
   void addKeepDetail(QFormLayout* form, const char* key, const QString& tip, std::function<bool()> enabled);
+  void addFrameLimit(QFormLayout* form, const char* key, const QString& tip);
 
   render::RenderSettings                             m_settings;
   std::function<void(const render::RenderSettings&)> m_onChange;
-  std::vector<std::function<void()>>                 m_refresh;      // each control's, from m_settings
+  Controls                                           m_controls;
   std::vector<std::function<void(QSettings&)>>       m_load;         // each setting's, into m_settings
   std::vector<std::function<void(QSettings&)>>       m_save;         // each setting's, from m_settings
   bool                                               m_keep = true;  // saved as they change

@@ -2,18 +2,12 @@
 
 #include "app/section.hpp"
 
-#include <QCheckBox>
-#include <QComboBox>
 #include <QFormLayout>
 #include <QHBoxLayout>
-#include <QLabel>
 #include <QPushButton>
 #include <QSettings>
-#include <QSignalBlocker>
-#include <QSlider>
 #include <QVBoxLayout>
 
-#include <cmath>
 #include <utility>
 
 namespace fv::app {
@@ -22,8 +16,14 @@ namespace {
 using render::RenderSettings;
 
 constexpr char kGroup[] = "render";  // the saved settings' group
-// Keep detail's slider: steps of a twentieth, as the old Render panel's
-constexpr int kKeepDetailSteps = 20;
+// Keep detail's slider: 0 to 1 in steps of a twentieth, as the old Render panel's
+const Range kKeepDetailRange{.min = 0.0, .max = 1.0, .step = 0.05, .decimals = 2};
+// The frame limit's box: 0 is none, the arrows a tenth of a hundred apart, up to the pacer's most
+const Count kFrameLimitCount{.min     = 0,
+                             .max     = int(core::FramePacer::kMaxLimit),
+                             .step    = 10,
+                             .unit    = QStringLiteral("fps"),
+                             .minText = QObject::tr("Off")};
 }  // namespace
 
 RenderPanel::RenderPanel(std::function<void(const RenderSettings&)> onChange, QWidget* parent)
@@ -123,19 +123,11 @@ RenderPanel::RenderPanel(std::function<void(const RenderSettings&)> onChange, QW
             tr("Present at the display's refresh, the still tracing as many samples a frame as fit it. Off, frames "
                "come as fast as they are drawn, a sample or two each."),
             &RenderSettings::vsync);
-  addChoice<uint32_t>(display, "frameLimit", tr("Frame limit"),
-                      tr("The most frames a second, for a cooler, quieter GPU while the view moves and once the still "
-                         "is done. The still finishes as soon as without it: each frame traces as many more samples "
-                         "as its longer time fits. With vsync, a limit above the display's refresh does nothing."),
-                      {{0, "off", tr("Off")},
-                       {30, "30", tr("30 fps")},
-                       {60, "60", tr("60 fps")},
-                       {90, "90", tr("90 fps")},
-                       {120, "120", tr("120 fps")},
-                       {144, "144", tr("144 fps")},
-                       {165, "165", tr("165 fps")},
-                       {240, "240", tr("240 fps")}},
-                      &RenderSettings::frameLimit);
+  addFrameLimit(display, "frameLimit",
+                tr("The most frames a second, for a cooler, quieter GPU while the view moves and once the still is "
+                   "done; Off, or 10 to 1000. The still finishes as soon as without it: each frame traces as many "
+                   "more samples as its longer time fits. With vsync, a limit above the display's refresh does "
+                   "nothing."));
 
   QFormLayout* measuring = group(tr("For measuring"), "measuring", false);
   addSwitch(measuring, "shadowRoulette", tr("Shadow-ray roulette"),
@@ -184,8 +176,7 @@ void RenderPanel::apply(const RenderSettings& settings) {
 }
 
 void RenderPanel::refresh() {
-  for(const auto& control : m_refresh)
-    control();
+  m_controls.refresh();
 }
 
 template <class T>
@@ -196,24 +187,23 @@ void RenderPanel::addChoice(QFormLayout*           form,
                             std::vector<Choice<T>> choices,
                             T RenderSettings::*   field,
                             std::function<bool()> enabled) {
-  auto* box = new QComboBox;
+  QStringList labels;
   for(const Choice<T>& choice : choices)
-    box->addItem(choice.label);
-  box->setToolTip(tip);
-  form->addRow(label, box);
-  form->labelForField(box)->setToolTip(tip);
-  connect(box, &QComboBox::activated, this, [this, choices, field](int index) {
-    RenderSettings settings = m_settings;
-    settings.*field         = choices.at(size_t(index)).value;
-    apply(settings);
-  });
-  m_refresh.push_back([this, box, choices, field, enabled] {
-    const QSignalBlocker block(box);
-    for(size_t i = 0; i < choices.size(); ++i)
-      if(choices[i].value == m_settings.*field)
-        box->setCurrentIndex(int(i));
-    box->setEnabled(!enabled || enabled());
-  });
+    labels.append(choice.label);
+  m_controls.choice(
+      form, label, tip, labels,
+      [this, choices, field] {
+        for(size_t i = 0; i < choices.size(); ++i)
+          if(choices[i].value == m_settings.*field)
+            return int(i);
+        return -1;
+      },
+      [this, choices, field](int index) {
+        RenderSettings settings = m_settings;
+        settings.*field         = choices.at(size_t(index)).value;
+        apply(settings);
+      },
+      std::move(enabled));
   // saved by the choice's name, so that reordering or adding choices keeps what was chosen
   m_load.push_back([this, key, choices, field](QSettings& saved) {
     const QString name = saved.value(key).toString();
@@ -234,48 +224,48 @@ void RenderPanel::addSwitch(QFormLayout*   form,
                             const QString& tip,
                             bool RenderSettings::* field,
                             std::function<bool()>  enabled) {
-  auto* box = new QCheckBox;
-  box->setToolTip(tip);
-  form->addRow(label, box);
-  form->labelForField(box)->setToolTip(tip);
-  connect(box, &QCheckBox::clicked, this, [this, field](bool on) {
-    RenderSettings settings = m_settings;
-    settings.*field         = on;
-    apply(settings);
-  });
-  m_refresh.push_back([this, box, field, enabled] {
-    const QSignalBlocker block(box);
-    box->setChecked(m_settings.*field);
-    box->setEnabled(!enabled || enabled());
-  });
+  m_controls.toggle(
+      form, label, tip, [this, field] { return m_settings.*field; },
+      [this, field](bool on) {
+        RenderSettings settings = m_settings;
+        settings.*field         = on;
+        apply(settings);
+      },
+      std::move(enabled));
   m_load.push_back(
       [this, key, field](QSettings& saved) { m_settings.*field = saved.value(key, m_settings.*field).toBool(); });
   m_save.push_back([this, key, field](QSettings& saved) { saved.setValue(key, m_settings.*field); });
 }
 
+void RenderPanel::addFrameLimit(QFormLayout* form, const char* key, const QString& tip) {
+  m_controls.number(
+      form, tr("Frame limit"), tip, kFrameLimitCount, [this] { return int(m_settings.frameLimit); },
+      [this](int fps) {
+        RenderSettings settings = m_settings;
+        settings.frameLimit     = uint32_t(fps);
+        apply(settings);  // within the pacer's range, or off
+      });
+  // a number, or an earlier version's choice: "off", or the number's own name
+  m_load.push_back([this, key](QSettings& saved) {
+    bool           isNumber = false;
+    const uint32_t fps      = saved.value(key).toString().toUInt(&isNumber);
+    if(isNumber)
+      m_settings.frameLimit = fps;
+    else if(saved.value(key).toString() == QLatin1String("off"))
+      m_settings.frameLimit = 0;
+  });
+  m_save.push_back([this, key](QSettings& saved) { saved.setValue(key, m_settings.frameLimit); });
+}
+
 void RenderPanel::addKeepDetail(QFormLayout* form, const char* key, const QString& tip, std::function<bool()> enabled) {
-  auto* slider = new QSlider(Qt::Horizontal);
-  slider->setRange(0, kKeepDetailSteps);
-  auto* value = new QLabel;
-  auto* row   = new QHBoxLayout;
-  row->addWidget(slider, 1);
-  row->addWidget(value);
-  slider->setToolTip(tip);
-  form->addRow(tr("Keep detail"), row);
-  form->labelForField(row)->setToolTip(tip);
-  connect(slider, &QSlider::valueChanged, this, [this](int step) {
-    RenderSettings settings = m_settings;
-    settings.keepDetail     = float(step) / float(kKeepDetailSteps);
-    apply(settings);
-  });
-  m_refresh.push_back([this, slider, value, enabled] {
-    const QSignalBlocker block(slider);
-    slider->setValue(int(std::lround(m_settings.keepDetail * kKeepDetailSteps)));
-    value->setText(QString::number(m_settings.keepDetail, 'f', 2));
-    const bool on = !enabled || enabled();
-    slider->setEnabled(on);
-    value->setEnabled(on);
-  });
+  m_controls.slider(
+      form, tr("Keep detail"), tip, kKeepDetailRange, [this] { return double(m_settings.keepDetail); },
+      [this](double value) {
+        RenderSettings settings = m_settings;
+        settings.keepDetail     = float(value);
+        apply(settings);
+      },
+      std::move(enabled));
   m_load.push_back(
       [this, key](QSettings& saved) { m_settings.keepDetail = saved.value(key, m_settings.keepDetail).toFloat(); });
   m_save.push_back([this, key](QSettings& saved) { saved.setValue(key, m_settings.keepDetail); });

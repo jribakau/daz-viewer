@@ -101,6 +101,15 @@ public:
   void setViewSize(float width, float height);
   /// Composes the view for `framing` (a frame guide; Framing{} for none)
   void setFraming(const scene::Framing& framing);
+  /// How the picture is developed (the exposure, the tone map): into the document, and drawn
+  void setLook(const scene::Look& look);
+  /// What surrounds the scene (the environment, the sun, the ground): into the document, and drawn
+  void setSurroundings(const scene::Surroundings& surroundings);
+  /// The view's lens: the camera stays where it stands, and its field follows
+  void setLens(const scene::Lens& lens);
+  /// What to call, on the UI thread, once a file has set the stage's look, surroundings or view, so
+  /// what shows them reads them again; the setters above don't call it
+  void setStageListener(std::function<void()> listener) { m_stageListener = std::move(listener); }
 
   const SceneInfo& sceneInfo() const { return m_info; }
   /// Why each open failed since the last call, in order; each is given once
@@ -134,6 +143,7 @@ private:
   bool                     m_keepNextView = false;  // a scene file set the view: the next scene isn't framed
   SceneInfo                m_info;
   std::vector<std::string> m_errors;               // failed opens not yet taken
+  std::function<void()>    m_stageListener;        // setStageListener's
   uint32_t                 m_importsUnderWay = 0;  // files asked for and not yet in the document
   std::shared_ptr<const doc::Scene> m_drawing;     // the version on its way to the display, until drawn
   uint32_t                          m_nextPropId = 1;

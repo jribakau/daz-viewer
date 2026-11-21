@@ -21,7 +21,7 @@ its own queue otherwise. The renderer path traces a still into an accumulation; 
 changes, DLSS Ray Reconstruction draws it instead (`render/ray_reconstruction.*`, the shader's
 `path_trace_dlss.slang` variant), and a second network of it denoises the still as it refines
 (`render/still_denoiser.*`, `path_trace_still.slang`). How it draws is the user's `render::RenderSettings`,
-which the sidebar's Render tab (`app/sidebar.*`, `app/render_panel.*`) keeps between runs; a `--smoke` run draws with the defaults. Materials' images are decoded at import
+which the sidebar's Render tab (`app/sidebar.*`, `app/render_panel.*`) keeps between runs; its Light and Camera tabs (`app/stage_panels.*`) edit the document's stage through the session; a `--smoke` run draws with the defaults. Materials' images are decoded at import
 (`io/image_decode.*`: KTX2 through nvimageformats, PNG and JPEG through stb_image) and read by the
 path tracer from a bindless set (`render/scene_textures.*`), their level of detail by ray cones. Its SDK is the old renderer's build's copy
 when that exists, otherwise nvpro_core2's FindNGX downloads it (1.4 GB unpacked).

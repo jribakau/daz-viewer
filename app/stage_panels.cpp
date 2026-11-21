@@ -1,0 +1,211 @@
+#include "app/stage_panels.hpp"
+
+#include "app/section.hpp"
+#include "engine/session/session.hpp"
+
+#include <QFormLayout>
+#include <QHBoxLayout>
+#include <QPushButton>
+#include <QVBoxLayout>
+
+#include <algorithm>
+#include <cmath>
+
+namespace fv::app {
+
+namespace {
+using scene::Ground;
+using scene::Look;
+using scene::Sun;
+using scene::Surroundings;
+
+// the sliders' ranges, the old app's (LightingPanel, LensControls, ExposurePanel)
+const Range kEnvironmentIntensity{.min = 0.0, .max = 4.0, .step = 0.05};
+const Range kDegreesAround{.min = -180.0, .max = 180.0, .step = 1.0, .decimals = 0, .unit = QStringLiteral("°")};
+const Range kSunElevation{.min = -10.0, .max = 90.0, .step = 1.0, .decimals = 0, .unit = QStringLiteral("°")};
+const Range kSunIntensity{.min = 0.0, .max = 10.0, .step = 0.05};
+// the sun's disk across, in degrees, to the softest sun's; most of the slider for the small ones
+const Range kSunSize{.min = 0.0, .max = Sun::kMaxSoftness * Sun::kDiskDegreesPerSoftness, .step = 0.01, .unit = QStringLiteral("°"), .power = 2.0};
+const Range kUnit{.min = 0.0, .max = 1.0, .step = 0.01};
+// the floor's fade, in the scene's radii: 10 is far past any figure's shadow
+const Range kGroundFade{.min = 0.0, .max = 10.0, .step = 0.1, .decimals = 1};
+const Range kFocalLength{.min = 14.0, .max = 200.0, .step = 1.0, .decimals = 0, .unit = QStringLiteral("mm")};
+// the exposure in stops, each twice the light
+const Range kExposureStops{.min = -5.0, .max = 5.0, .step = 0.1, .decimals = 1};
+// the least exposure read as stops: a file's 0 shows as the slider's darkest
+constexpr double kLeastExposure = 1e-6;
+
+// A panel's column of sections, and a Reset button under them that calls `reset`
+QVBoxLayout* columnOf(QWidget* panel) {
+  auto* column = new QVBoxLayout(panel);
+  column->setContentsMargins(0, 0, 0, 0);
+  return column;
+}
+QFormLayout* addSection(QVBoxLayout* column, const QString& title, const QString& id) {
+  auto* section = new Section(title, id);
+  column->addWidget(section);
+  return section->form();
+}
+void addReset(QVBoxLayout* column, QWidget* panel, const QString& tip, std::function<void()> reset) {
+  auto* button = new QPushButton(QObject::tr("Reset"));
+  button->setToolTip(tip);
+  QObject::connect(button, &QPushButton::clicked, panel, std::move(reset));
+  auto* row = new QHBoxLayout;
+  row->addStretch();
+  row->addWidget(button);
+  column->addLayout(row);
+  column->addStretch();
+}
+}  // namespace
+
+LightPanel::LightPanel(session::Session& session, QWidget* parent)
+    : QWidget(parent)
+    , m_session(session) {
+  QVBoxLayout* column = columnOf(this);
+  const auto   now    = [this]() -> const Surroundings& { return m_session.document().stage.surroundings; };
+  // a setter of one part: the surroundings with `edit` made, drawn, and shown again
+  const auto change = [this](auto edit) {
+    return [this, edit](auto value) {
+      Surroundings surroundings = m_session.document().stage.surroundings;
+      edit(surroundings, value);
+      m_session.setSurroundings(surroundings);
+      m_controls.refresh();
+    };
+  };
+
+  using Source             = scene::Environment::Source;
+  QFormLayout* environment = addSection(column, tr("Environment"), QStringLiteral("light.environment"));
+  m_controls.choice(
+      environment, tr("Light"),
+      tr("What lights the scene from all round: the studio, a room of soft light; one colour from every side; or "
+         "nothing, the sun alone."),
+      {tr("Studio"), tr("Plain colour"), tr("None")}, [now] { return int(now().environment.source); },
+      change([](Surroundings& s, int i) { s.environment.source = Source(i); }));
+  m_controls.color(
+      environment, tr("Colour"), tr("The plain environment's colour"), [now] { return now().environment.plainColor; },
+      change([](Surroundings& s, glm::vec3 c) { s.environment.plainColor = c; }),
+      [now] { return now().environment.source == Source::Plain; });
+  m_controls.slider(
+      environment, tr("Intensity"), tr("The environment's light, 1 as it is"), kEnvironmentIntensity,
+      [now] { return double(now().environment.intensity); },
+      change([](Surroundings& s, double v) { s.environment.intensity = float(v); }),
+      [now] { return now().environment.source != Source::None; });
+  m_controls.slider(
+      environment, tr("Rotation"), tr("The environment turned about the vertical"), kDegreesAround,
+      [now] { return double(now().environment.rotationDeg); },
+      change([](Surroundings& s, double v) { s.environment.rotationDeg = float(v); }),
+      [now] { return now().environment.source == Source::Studio; });
+
+  QFormLayout* sun   = addSection(column, tr("Sun"), QStringLiteral("light.sun"));
+  const auto   sunOn = [now] { return now().sun.on; };
+  m_controls.toggle(sun, tr("Sunlight"), tr("The sun's direct light and its shadows. Off, the environment alone lights the scene."),
+                    sunOn, change([](Surroundings& s, bool on) { s.sun.on = on; }));
+  m_controls.slider(
+      sun, tr("Azimuth"), tr("Round the figure: 0 in front of it, 90 on its left (the picture's right from the front)"),
+      kDegreesAround, [now] { return double(now().sun.azimuthDeg); },
+      change([](Surroundings& s, double v) { s.sun.azimuthDeg = float(v); }), sunOn);
+  m_controls.slider(
+      sun, tr("Elevation"), tr("Above the horizon"), kSunElevation, [now] { return double(now().sun.elevationDeg); },
+      change([](Surroundings& s, double v) { s.sun.elevationDeg = float(v); }), sunOn);
+  m_controls.slider(
+      sun, tr("Intensity"), tr("The sun's light on a surface facing it"), kSunIntensity,
+      [now] { return double(now().sun.intensity); }, change([](Surroundings& s, double v) { s.sun.intensity = float(v); }), sunOn);
+  m_controls.color(
+      sun, tr("Colour"), tr("The sun's colour"), [now] { return now().sun.color; },
+      change([](Surroundings& s, glm::vec3 c) { s.sun.color = c; }), sunOn);
+  m_controls.slider(
+      sun, tr("Size"),
+      tr("How wide the light is, seen from the figure, which sets how soft its shadows are: the real sun is 0.53°, a "
+         "softbox at arm's length 20-30°"),
+      kSunSize, [now] { return double(now().sun.softness * Sun::kDiskDegreesPerSoftness); },
+      change([](Surroundings& s, double v) { s.sun.softness = float(v / Sun::kDiskDegreesPerSoftness); }), sunOn);
+
+  using Background        = scene::Environment::Background;
+  QFormLayout* background = addSection(column, tr("Background"), QStringLiteral("light.background"));
+  m_controls.choice(
+      background, tr("Shows"),
+      tr("What is seen where nothing is hit: the environment as it lights the scene, the studio blurred, or a "
+         "colour. It lights nothing either way."),
+      {tr("Environment"), tr("Blurred"), tr("Colour")}, [now] { return int(now().environment.background); },
+      change([](Surroundings& s, int i) { s.environment.background = Background(i); }));
+  m_controls.slider(
+      background, tr("Blur"), tr("How blurred the studio is behind the scene"), kUnit,
+      [now] { return double(now().environment.blur); },
+      change([](Surroundings& s, double v) { s.environment.blur = float(v); }),
+      [now] { return now().environment.background == Background::Blurred && now().environment.source == Source::Studio; });
+  m_controls.color(
+      background, tr("Colour"), tr("The background's colour"), [now] { return now().environment.backgroundColor; },
+      change([](Surroundings& s, glm::vec3 c) { s.environment.backgroundColor = c; }),
+      [now] { return now().environment.background == Background::Color; });
+
+  QFormLayout* ground   = addSection(column, tr("Ground"), QStringLiteral("light.ground"));
+  const auto   groundOn = [now] { return now().ground.mode != Ground::Mode::Off; };
+  m_controls.choice(
+      ground, tr("Ground"), tr("A floor under the scene, at its lowest point, that its shadows fall on"),
+      {tr("Floor"), tr("Off")}, [groundOn] { return groundOn() ? 0 : 1; },
+      change([](Surroundings& s, int i) { s.ground.mode = i == 0 ? Ground::Mode::Floor : Ground::Mode::Off; }));
+  m_controls.color(
+      ground, tr("Colour"), tr("The floor's colour"), [now] { return now().ground.color; },
+      change([](Surroundings& s, glm::vec3 c) { s.ground.color = c; }), groundOn);
+  m_controls.slider(
+      ground, tr("Roughness"), tr("0 is a mirror, 1 a matte floor"), kUnit,
+      [now] { return double(now().ground.roughness); },
+      change([](Surroundings& s, double v) { s.ground.roughness = float(v); }), groundOn);
+  m_controls.slider(
+      ground, tr("Fade"), tr("How far the floor reaches before it fades out, in the scene's radii; 0 is endless"), kGroundFade,
+      [now] { return double(now().ground.fade); }, change([](Surroundings& s, double v) { s.ground.fade = float(v); }), groundOn);
+
+  addReset(column, this, tr("The light as it starts"), [this] {
+    m_session.setSurroundings({});
+    m_controls.refresh();
+  });
+  m_controls.refresh();
+}
+
+CameraPanel::CameraPanel(session::Session& session, QWidget* parent)
+    : QWidget(parent)
+    , m_session(session) {
+  QVBoxLayout* column  = columnOf(this);
+  const auto   look    = [this]() -> const Look& { return m_session.document().stage.look; };
+  const auto   setLook = [this](auto edit) {
+    return [this, edit](auto value) {
+      Look changed = m_session.document().stage.look;
+      edit(changed, value);
+      m_session.setLook(changed);
+      m_controls.refresh();
+    };
+  };
+
+  QFormLayout* lens = addSection(column, tr("Lens"), QStringLiteral("camera.lens"));
+  m_controls.slider(
+      lens, tr("Focal length"),
+      tr("As a 35 mm camera's: 24 a wide angle, 50 a normal lens, 85 a portrait lens. The camera stays where it "
+         "stands."),
+      kFocalLength, [this] { return double(m_session.document().stage.view.lens.focalLengthMm); },
+      [this](double mm) {
+        m_session.setLens({.focalLengthMm = float(mm)});
+        m_controls.refresh();
+      });
+
+  QFormLayout* exposure = addSection(column, tr("Exposure"), QStringLiteral("camera.exposure"));
+  m_controls.slider(
+      exposure, tr("Exposure"), tr("In stops: +1 takes twice the light. The still isn't traced again, only developed."),
+      kExposureStops, [look] { return std::log2(std::max(double(look().exposure), kLeastExposure)); },
+      setLook([](Look& l, double stops) { l.exposure = float(std::exp2(stops)); }));
+  m_controls.choice(
+      exposure, tr("Tone map"),
+      tr("How the light's range is fitted to the screen's. Khronos PBR Neutral shows a base colour as it is and "
+         "compresses only highlights; ACES rolls highlights off a channel at a time, as film, which turns bright skin "
+         "salmon."),
+      {tr("Khronos PBR Neutral"), tr("ACES")}, [look] { return int(look().toneMap); },
+      setLook([](Look& l, int i) { l.toneMap = Look::ToneMap(i); }));
+
+  addReset(column, this, tr("The lens and the exposure as they start"), [this] {
+    m_session.setLook({});
+    m_session.setLens({});
+    m_controls.refresh();
+  });
+  m_controls.refresh();
+}
+
+}  // namespace fv::app

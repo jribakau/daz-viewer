@@ -1,0 +1,87 @@
+#pragma once
+
+#include <glm/glm.hpp>
+
+#include <QString>
+#include <QStringList>
+
+#include <functional>
+#include <vector>
+
+class QFormLayout;
+
+namespace fv::app {
+
+/// A slider's values: `min` to `max` in steps of `step`, shown to `decimals` places in `unit`s. Its
+/// travel runs as the value's `power`: 2 gives the low end more of it.
+struct Range {
+  double  min      = 0.0;
+  double  max      = 1.0;
+  double  step     = 0.01;
+  int     decimals = 2;
+  QString unit     = {};  ///< beside the box, which holds only the number
+  double  power    = 1.0;
+};
+
+/// A whole number's values: `min` to `max`, the box's arrows a `step` apart, in `unit`s; `min` shown as
+/// `minText` when there is one (a limit's "Off")
+struct Count {
+  int     min     = 0;
+  int     max     = 100;
+  int     step    = 1;
+  QString unit    = {};
+  QString minText = {};
+};
+
+/// The rows of a sidebar panel's form that edit the parts of one value: each control shows its part
+/// (`get`) and changes it (`set`), and refresh() shows the value again in every control, and which
+/// apply (`enabled`: always when none). A panel calls refresh() after each change, so a control that
+/// depends on another follows it. A number's box selects what it holds when it is clicked into, so what
+/// is typed takes its place, and is taken on Enter or when the box is left.
+class Controls {
+public:
+  /// A choice among `labels`, get() the index of the one shown
+  void choice(QFormLayout*             form,
+              const QString&           label,
+              const QString&           tip,
+              const QStringList&       labels,
+              std::function<int()>     get,
+              std::function<void(int)> set,
+              std::function<bool()>    enabled = {});
+  void toggle(QFormLayout*              form,
+              const QString&            label,
+              const QString&            tip,
+              std::function<bool()>     get,
+              std::function<void(bool)> set,
+              std::function<bool()>     enabled = {});
+  /// A box a whole number is typed into
+  void number(QFormLayout*             form,
+              const QString&           label,
+              const QString&           tip,
+              const Count&             count,
+              std::function<int()>     get,
+              std::function<void(int)> set,
+              std::function<bool()>    enabled = {});
+  /// A slider beside a box the value can be typed into
+  void slider(QFormLayout*                form,
+              const QString&              label,
+              const QString&              tip,
+              const Range&                range,
+              std::function<double()>     get,
+              std::function<void(double)> set,
+              std::function<bool()>       enabled = {});
+  /// A linear colour, shown and picked as sRGB; the picture follows the picker until it is cancelled
+  void color(QFormLayout*                   form,
+             const QString&                 label,
+             const QString&                 tip,
+             std::function<glm::vec3()>     get,
+             std::function<void(glm::vec3)> set,
+             std::function<bool()>          enabled = {});
+
+  void refresh() const;
+
+private:
+  std::vector<std::function<void()>> m_refresh;  // each control's
+};
+
+}  // namespace fv::app

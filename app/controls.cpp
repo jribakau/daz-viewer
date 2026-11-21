@@ -1,0 +1,209 @@
+#include "app/controls.hpp"
+
+#include "engine/scene/color.hpp"
+
+#include <QCheckBox>
+#include <QColorDialog>
+#include <QComboBox>
+#include <QDoubleSpinBox>
+#include <QEvent>
+#include <QFormLayout>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QPixmap>
+#include <QPushButton>
+#include <QSignalBlocker>
+#include <QSlider>
+#include <QSpinBox>
+#include <QTimer>
+
+#include <algorithm>
+#include <cmath>
+
+namespace fv::app {
+
+namespace {
+constexpr int      kTrackSteps = 1000;    // a slider's positions, end to end
+constexpr QSize    kSwatchSize{28, 14};   // px, a colour button's swatch
+constexpr char     kHexFormat[] = "#%1";  // a colour's name on its button
+constexpr int      kHexDigits   = 6;
+constexpr int      kHexBase     = 16;
+constexpr uint32_t kOpaque      = 0xff000000;  // QRgb's alpha
+
+// The label's tooltip too: either says what the row is
+void addRow(QFormLayout* form, const QString& label, const QString& tip, QWidget* field) {
+  field->setToolTip(tip);
+  form->addRow(label, field);
+  form->labelForField(field)->setToolTip(tip);
+}
+
+// Selects what a number's box holds when it is clicked or tabbed into, so what is typed takes its
+// place: the cursor a click leaves at the end can't otherwise get past the number's last digit
+class SelectOnFocus final : public QObject {
+public:
+  explicit SelectOnFocus(QAbstractSpinBox* box)
+      : QObject(box)
+      , m_box(box) {}
+  bool eventFilter(QObject* watched, QEvent* event) override {
+    if(event->type() == QEvent::FocusIn)  // after the click has placed the cursor
+      QTimer::singleShot(0, m_box, [box = m_box] { box->selectAll(); });
+    return QObject::eventFilter(watched, event);
+  }
+
+private:
+  QAbstractSpinBox* m_box;
+};
+
+// `box` as a number is typed into it: taken whole (on Enter, or when it is left), selected as it is
+// clicked into, with its `unit` beside it rather than in it
+QWidget* numberBox(QAbstractSpinBox* box, const QString& unit) {
+  box->setKeyboardTracking(false);
+  box->installEventFilter(new SelectOnFocus(box));
+  if(unit.isEmpty())
+    return box;
+  auto* row    = new QWidget;
+  auto* layout = new QHBoxLayout(row);
+  layout->setContentsMargins(0, 0, 0, 0);
+  layout->addWidget(box, 1);
+  layout->addWidget(new QLabel(unit));
+  return row;
+}
+
+// The slider's place for `value`, and the value at a place, to the range's step
+int trackOf(const Range& range, double value) {
+  const double t = std::clamp((value - range.min) / (range.max - range.min), 0.0, 1.0);
+  return int(std::lround(std::pow(t, 1.0 / range.power) * kTrackSteps));
+}
+double valueAt(const Range& range, int place) {
+  const double value = range.min + (range.max - range.min) * std::pow(double(place) / kTrackSteps, range.power);
+  return std::clamp(range.min + std::round((value - range.min) / range.step) * range.step, range.min, range.max);
+}
+
+QColor qcolorOf(glm::vec3 linear) {
+  return QColor::fromRgb(QRgb(kOpaque | scene::srgbFromLinear(linear)));
+}
+glm::vec3 linearOf(const QColor& color) {
+  return scene::linearFromSrgb(uint32_t(color.rgb()) & ~kOpaque);
+}
+}  // namespace
+
+void Controls::choice(QFormLayout*             form,
+                      const QString&           label,
+                      const QString&           tip,
+                      const QStringList&       labels,
+                      std::function<int()>     get,
+                      std::function<void(int)> set,
+                      std::function<bool()>    enabled) {
+  auto* box = new QComboBox;
+  box->addItems(labels);
+  addRow(form, label, tip, box);
+  QObject::connect(box, &QComboBox::activated, box, [set](int index) { set(index); });
+  m_refresh.push_back([box, get, enabled] {
+    const QSignalBlocker quiet(box);
+    box->setCurrentIndex(get());
+    box->setEnabled(!enabled || enabled());
+  });
+}
+
+void Controls::toggle(QFormLayout*              form,
+                      const QString&            label,
+                      const QString&            tip,
+                      std::function<bool()>     get,
+                      std::function<void(bool)> set,
+                      std::function<bool()>     enabled) {
+  auto* box = new QCheckBox;
+  addRow(form, label, tip, box);
+  QObject::connect(box, &QCheckBox::clicked, box, [set](bool on) { set(on); });
+  m_refresh.push_back([box, get, enabled] {
+    const QSignalBlocker quiet(box);
+    box->setChecked(get());
+    box->setEnabled(!enabled || enabled());
+  });
+}
+
+void Controls::number(QFormLayout*             form,
+                      const QString&           label,
+                      const QString&           tip,
+                      const Count&             count,
+                      std::function<int()>     get,
+                      std::function<void(int)> set,
+                      std::function<bool()>    enabled) {
+  auto* box = new QSpinBox;
+  box->setRange(count.min, count.max);
+  box->setSingleStep(count.step);
+  box->setSpecialValueText(count.minText);
+  addRow(form, label, tip, numberBox(box, count.unit));
+  box->setToolTip(tip);
+  QObject::connect(box, &QSpinBox::valueChanged, box, [set](int value) { set(value); });
+  m_refresh.push_back([box, get, enabled] {
+    const QSignalBlocker quiet(box);
+    box->setValue(get());
+    box->setEnabled(!enabled || enabled());
+  });
+}
+
+void Controls::slider(QFormLayout*                form,
+                      const QString&              label,
+                      const QString&              tip,
+                      const Range&                range,
+                      std::function<double()>     get,
+                      std::function<void(double)> set,
+                      std::function<bool()>       enabled) {
+  auto* track = new QSlider(Qt::Horizontal);
+  track->setRange(0, kTrackSteps);
+  auto* number = new QDoubleSpinBox;
+  number->setRange(range.min, range.max);
+  number->setSingleStep(range.step);
+  number->setDecimals(range.decimals);
+  auto* row = new QWidget;
+  auto* box = new QHBoxLayout(row);
+  box->setContentsMargins(0, 0, 0, 0);
+  box->addWidget(track, 1);
+  box->addWidget(numberBox(number, range.unit));
+  addRow(form, label, tip, row);
+  QObject::connect(track, &QSlider::valueChanged, track, [range, set](int place) { set(valueAt(range, place)); });
+  QObject::connect(number, &QDoubleSpinBox::valueChanged, number, [set](double value) { set(value); });
+  m_refresh.push_back([track, number, range, get, enabled] {
+    const QSignalBlocker quietTrack(track), quietNumber(number);
+    const double         value = get();
+    track->setValue(trackOf(range, value));
+    number->setValue(value);
+    const bool on = !enabled || enabled();
+    track->setEnabled(on);
+    number->setEnabled(on);
+  });
+}
+
+void Controls::color(QFormLayout*                   form,
+                     const QString&                 label,
+                     const QString&                 tip,
+                     std::function<glm::vec3()>     get,
+                     std::function<void(glm::vec3)> set,
+                     std::function<bool()>          enabled) {
+  auto* button = new QPushButton;
+  addRow(form, label, tip, button);
+  QObject::connect(button, &QPushButton::clicked, button, [button, label, get, set] {
+    const QColor start = qcolorOf(get());
+    QColorDialog picker(start, button->window());
+    picker.setWindowTitle(label);
+    QObject::connect(&picker, &QColorDialog::currentColorChanged, &picker, [set](const QColor& c) { set(linearOf(c)); });
+    if(picker.exec() != QDialog::Accepted)
+      set(linearOf(start));
+  });
+  m_refresh.push_back([button, get, enabled] {
+    const QColor color = qcolorOf(get());
+    QPixmap      swatch(kSwatchSize);
+    swatch.fill(color);
+    button->setIcon(swatch);
+    button->setIconSize(kSwatchSize);
+    button->setText(QString(kHexFormat).arg(color.rgb() & ~kOpaque, kHexDigits, kHexBase, QLatin1Char('0')));
+    button->setEnabled(!enabled || enabled());
+  });
+}
+
+void Controls::refresh() const {
+  for(const auto& control : m_refresh)
+    control();
+}
+
+}  // namespace fv::app

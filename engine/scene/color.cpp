@@ -1,5 +1,6 @@
 #include "engine/scene/color.hpp"
 
+#include <algorithm>
 #include <cmath>
 
 namespace fv::scene {
@@ -19,12 +20,23 @@ double decode(uint8_t value) {
   return v <= kSrgbLinearEnd ? v / kSrgbSlope : std::pow((v + kSrgbOffset) / (1.0 + kSrgbOffset), kSrgbExponent);
 }
 
+uint32_t encode(float linear) {
+  const double l = std::clamp(double(linear), 0.0, 1.0);  // NaN: 0
+  const double v = l <= kSrgbLinearEnd / kSrgbSlope ? l * kSrgbSlope :
+                                                      (1.0 + kSrgbOffset) * std::pow(l, 1.0 / kSrgbExponent) - kSrgbOffset;
+  return uint32_t(std::lround(v * kEightBitMax));
+}
+
 }  // namespace
 
 glm::vec3 linearFromSrgb(uint32_t rgb) {
   // the channel `fromLow` bytes up from the lowest: blue 0, green 1, red 2
   const auto channel = [&](int fromLow) { return float(decode(uint8_t(rgb >> (fromLow * kBitsPerChannel)))); };
   return glm::vec3(channel(2), channel(1), channel(0));
+}
+
+uint32_t srgbFromLinear(glm::vec3 linear) {
+  return encode(linear.x) << (2 * kBitsPerChannel) | encode(linear.y) << kBitsPerChannel | encode(linear.z);  // red, green, blue
 }
 
 }  // namespace fv::scene

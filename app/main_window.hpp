@@ -17,12 +17,14 @@ class Session;
 
 namespace fv::app {
 
+class CameraPanel;
+class LightPanel;
 class RenderPanel;
 class Sidebar;
 class ViewportWidget;
 
-/// Figure Viewer's window: the viewport, the menus, the sidebar (Sidebar, its Render tab RenderPanel),
-/// and a status bar with what the viewport is drawing. It holds the session (the document being worked on), which the
+/// Figure Viewer's window: the viewport, the menus, the sidebar (Sidebar: the Light, Camera and Render
+/// tabs), and a status bar with what the viewport is drawing. It holds the session (the document being worked on), which the
 /// menus, the viewport's mouse and keys, and the files opened all go through.
 class MainWindow final : public QMainWindow {
   Q_OBJECT
@@ -52,6 +54,8 @@ private:
   render::Device&                   m_device;
   ViewportWidget*                   m_viewport    = nullptr;
   Sidebar*                          m_sidebar     = nullptr;
+  LightPanel*                       m_lightPanel  = nullptr;  // m_sidebar's
+  CameraPanel*                      m_cameraPanel = nullptr;  // m_sidebar's
   RenderPanel*                      m_renderPanel = nullptr;  // m_sidebar's
   std::unique_ptr<session::Session> m_session;                // draws with m_viewport
   QLabel*                           m_status = nullptr;
