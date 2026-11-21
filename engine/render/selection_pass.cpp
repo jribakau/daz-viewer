@@ -42,8 +42,8 @@ shaderio::SelectionPush pushOf(const SelectionPass::Inputs& in) {
           .forward   = glm::vec4(in.ray.forward, 0.0f),
           .right     = glm::vec4(in.ray.right, 0.0f),
           .up        = glm::vec4(in.ray.up, 0.0f),
-          .parts     = in.scene->partTable(),
-          .materials = in.scene->materials(),
+          .parts     = in.scene ? in.scene->partTable() : 0,  // none for an outline over a picture held
+          .materials = in.scene ? in.scene->materials() : 0,
           .pick      = 0,
           .size      = glm::uvec2(in.extent.width, in.extent.height),
           .pixel     = glm::uvec2(0),
@@ -144,12 +144,20 @@ void SelectionPass::record(VkCommandBuffer cmd, const Inputs& in) {
   }
   recordPicks(cmd, in);
   recordOutline(cmd, in);
+  if(!in.held)  // a picture held is this one: its outline is drawn from what this holds, if it is of it
+    m_idsShown = !m_idsStale && sameSize(m_idExtent, in.extent);
 }
 
 void SelectionPass::recordPicks(VkCommandBuffer cmd, const Inputs& in) {
   if(m_waiting.empty())
     return;
   std::vector<Waiting> waiting = std::exchange(m_waiting, {});
+  // a picture held while a scene builds: nothing to trace it against, and nothing picked
+  if(in.held) {
+    for(Waiting& pick : waiting)
+      pick.done({.held = true});
+    return;
+  }
   // nothing to meet: each finds nothing, at once
   if(!in.scene || in.scene->empty() || !in.scene->textureSet() || in.extent.width == 0 || in.extent.height == 0) {
     for(Waiting& pick : waiting)
@@ -210,12 +218,18 @@ bool SelectionPass::ensureIds(VkExtent2D extent) {
 }
 
 void SelectionPass::recordOutline(VkCommandBuffer cmd, const Inputs& in) {
-  if(m_selected == 0 || !in.scene || in.scene->empty() || !in.scene->textureSet() || !in.picture || in.extent.width == 0
-     || in.extent.height == 0 || !ensureIds(in.extent))
+  if(m_selected == 0 || !in.picture || in.extent.width == 0 || in.extent.height == 0)
+    return;
+  if(in.held) {
+    // no scene to trace each pixel's prop against: drawn from them as traced for the picture held, if
+    // they were, and not traced again until a scene comes
+    if(!m_idsShown || !sameSize(m_idExtent, in.extent))
+      return;
+  } else if(!in.scene || in.scene->empty() || !in.scene->textureSet() || !ensureIds(in.extent))
     return;
   shaderio::SelectionPush push = pushOf(in);
   const VkDescriptorImageInfo idsInfo{.imageView = m_idImage.descriptor.imageView, .imageLayout = VK_IMAGE_LAYOUT_GENERAL};
-  if(m_idsStale) {
+  if(m_idsStale && !in.held) {
     // written whole, once the last frame's outline has read it
     nvvk::cmdImageMemoryBarrier(cmd, {.image         = m_idImage.image,
                                       .oldLayout     = m_idsFresh ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_GENERAL,

@@ -66,6 +66,11 @@ public:
   /// next submission waits for `ready` first (takeSceneWait). The last scene is kept until no frame in
   /// flight reads it: frames up to `lastFrame`, the frame timeline's value last submitted.
   void setScene(std::shared_ptr<GpuScene> scene, const scene::Bounds& bounds, const VkSemaphoreSubmitInfo& ready, uint64_t lastFrame);
+  /// Lets go of the scene drawn, which is freed once no frame in flight reads it (frames up to
+  /// `lastFrame`, as setScene's): a scene about to be built needs its memory. With `holdPicture` the
+  /// picture drawn last is shown meanwhile, developed as the look says but traced no further, until the
+  /// next setScene; without, the stage is drawn empty.
+  void dropScene(uint64_t lastFrame, bool holdPicture);
   bool hasScene() const { return m_scene && !m_scene->empty(); }
   /// What the next submission must wait for before it reads a scene just set; given once
   std::optional<VkSemaphoreSubmitInfo> takeSceneWait() { return std::exchange(m_sceneWait, std::nullopt); }
@@ -90,11 +95,17 @@ public:
   uint32_t samples() const { return m_samples; }
   /// Whether another frame would draw the picture as the last one did: the still has every sample it
   /// takes and its last denoise, nothing settles or hands off, the view stands, and nothing waits on a
-  /// frame (a pick, a scene or image to free). Until something changes it (a setter), the viewport
-  /// needn't draw.
+  /// frame (a pick, a scene or image to free); a picture held (dropScene) is, as nothing traces it.
+  /// Until something changes it (a setter), the viewport needn't draw.
   bool settled() const;
   /// The viewport stopped drawing a settled picture: the gap until the next frame isn't the display's
   void idled() { m_lastFrameBegan = {}; }
+  /// What the images the frames make only once they use them would take for a picture `extent`'s size
+  /// that aren't made yet, bytes: Ray Reconstruction's for the moving view (from the picture's size, the
+  /// most it takes) and the still denoiser's, for those turned on and NGX has or may yet have. What a
+  /// scene's build keeps free for them (SceneBuilder::build's framesToCome); their networks' own memory
+  /// isn't known, and kBuildHeadroom keeps room for it.
+  uint64_t imagesToCome(VkExtent2D extent) const;
   /// The samples the still stops at
   uint32_t maxSamples() const { return m_settings.stillSamples; }
   /// How long the GPU took over a sample of the path tracer's last frame read back (its last DLSS
@@ -214,7 +225,9 @@ private:
   std::chrono::steady_clock::time_point m_lightStarted;        ///< when the first of them was recorded
   std::chrono::steady_clock::time_point m_lastChange;          ///< when the light last stopped holding (lightChanged)
   bool                                  m_lightFresh = false;  ///< m_light was just made: nothing in it is kept
-  bool                                  m_ready      = false;
+  bool  m_holding = false;        ///< the scene was dropped for another's memory: the last picture is shown (dropScene)
+  float m_lastLightShare = 1.0f;  ///< the share of the still's light in the last picture developed
+  bool  m_ready          = false;
 
   // DLSS Ray Reconstruction: the view while it changes
   struct RayReconstructionImages {

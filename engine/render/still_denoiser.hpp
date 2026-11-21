@@ -66,6 +66,10 @@ public:
   bool ensure(VkCommandBuffer cmd, RayReconstruction& rr, VkExtent2D extent);
   /// Frees the images and the network; the caller has waited for the frames in flight
   void release(RayReconstruction& rr);
+  /// Whether ensure() has made the images for `extent`
+  bool madeAt(VkExtent2D extent) const;
+  /// What ensure() makes of images for `extent`, bytes (imageBytes); its network's aren't known
+  static uint64_t imageBytes(VkExtent2D extent);
   /// What failed is tried again
   void retry() { m_failedAt = {}; }
 

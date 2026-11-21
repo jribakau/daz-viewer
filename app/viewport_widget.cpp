@@ -47,13 +47,14 @@ void ViewportWidget::setScene(std::shared_ptr<const scene::RenderScene> scene,
           .lights       = built.stats.lights,
           .emitters     = built.stats.emitters,
           .settling     = built.stats.settlingStrands,
-          .buildMs      = built.stats.buildMs});
+          .buildMs      = built.stats.buildMs,
+          .dropped      = built.dropped});
   });
 }
 
 void ViewportWidget::pick(glm::vec2 at, std::function<void(Pick)> done) {
   m_viewport.pick(at, [done = std::move(done)](render::Pick pick) {
-    done({.hit = pick.hit, .prop = pick.prop, .node = pick.node, .position = pick.position});
+    done({.hit = pick.hit, .prop = pick.prop, .node = pick.node, .position = pick.position, .held = pick.held});
   });
 }
 

@@ -72,6 +72,15 @@ constexpr VkFormat kRrOutputFormat          = VK_FORMAT_R16G16B16A16_SFLOAT;
 // What the path tracer writes and the network reads, or the network writes and the develop pass reads
 constexpr VkImageUsageFlags kRrUsage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
 
+// What ensureRayReconstruction makes of images for a picture `output`'s size from `input`, bytes
+uint64_t rayReconstructionImageBytes(VkExtent2D input, VkExtent2D output) {
+  uint64_t bytes = imageBytes(kRrOutputFormat, output);
+  for(const VkFormat format : {kRrColorFormat, kRrDiffuseAlbedoFormat, kRrSpecularAlbedoFormat,
+                               kRrNormalRoughnessFormat, kRrMotionFormat, kRrDepthFormat})
+    bytes += imageBytes(format, input);
+  return bytes;
+}
+
 // The view as Ray Reconstruction takes it: from the world to the camera's space, x right, y up,
 // looking down -z
 glm::mat4 worldToViewOf(const scene::RayFrame& ray) {
@@ -271,12 +280,23 @@ void Renderer::setScene(std::shared_ptr<GpuScene> scene, const scene::Bounds& bo
   m_scene       = std::move(scene);
   m_sceneWait   = ready;
   m_sceneBounds = bounds;
+  m_holding     = false;
   // its strand hair is drawn as styled: it settles from there, if it settles at all
   m_settledSeconds = 0.0;
   m_settleOn       = m_settings.settleHair;
   m_settleDone     = !m_settleOn || !m_scene || !m_scene->settles();
   m_settleStarted  = std::chrono::steady_clock::now();
   lightChanged(true);
+}
+
+void Renderer::dropScene(uint64_t lastFrame, bool holdPicture) {
+  if(m_scene)
+    m_retired.push_back({.held = std::move(m_scene), .lastFrame = lastFrame});
+  m_scene.reset();
+  m_holding    = holdPicture;
+  m_settleDone = true;  // nothing settles without a scene: the next scene's starts anew
+  if(!holdPicture)
+    lightChanged(true);  // the empty stage, traced anew
 }
 
 void Renderer::setStage(const scene::Stage& stage) {
@@ -373,12 +393,32 @@ void Renderer::recordSelection(VkCommandBuffer cmd) {
                            .ray   = scene::rayFrame(m_stage.view, m_framing, m_imageExtent.width, m_imageExtent.height),
                            .extent      = m_imageExtent,
                            .picture     = m_output.image,
-                           .pictureView = m_output.descriptor.imageView});
+                           .pictureView = m_output.descriptor.imageView,
+                           .held        = m_holding});
+}
+
+uint64_t Renderer::imagesToCome(VkExtent2D extent) const {
+  if(!m_ready || extent.width == 0 || extent.height == 0)
+    return 0;
+  // neither network comes without NGX: started, or starting still
+  const bool ngx   = m_rrStarted || m_rrStarting.valid();
+  uint64_t   bytes = 0;
+  // the moving view's, at its first frame: from the picture's own size, the most NGX denoises up from
+  // (asking it the mode's each frame would cost a call into it); none at a size it failed at
+  if(ngx && m_settings.rayReconstruction && !sameSize(extent, m_rrFailedAt)
+     && !(m_rrImages.output.image && sameSize(m_rr.createdOutput(RayReconstruction::Network::Moving), extent)))
+    bytes += rayReconstructionImageBytes(extent, extent);
+  // the still's denoiser's, as a still begins
+  if(ngx && m_settings.stillDenoiser && (m_stillStarted || m_stillStarting.valid()) && !(m_stillStarted && m_still.madeAt(extent)))
+    bytes += StillDenoiser::imageBytes(extent);
+  return bytes;
 }
 
 bool Renderer::settled() const {
   if(m_settings.keepDrawing || !m_ready || !m_retired.empty() || !m_selection.idle())
     return false;
+  if(m_holding)
+    return true;  // the picture held is traced no further: only a setter (its look) changes it
   if(m_samples < m_settings.stillSamples || m_handoff || !m_settleDone)
     return false;
   if(m_stillGuided && m_still.denoisedSamples() < m_samples)
@@ -401,7 +441,8 @@ VkImage Renderer::record(VkCommandBuffer cmd, VkExtent2D extent) {
 
   // the light is kept from frame to frame: the last frame's path tracer and develop must be done with
   // it (a new one has nothing to keep); the picture isn't: its last copy out must be done with it
-  if(std::exchange(m_lightFresh, false))
+  if(std::exchange(m_lightFresh, false)) {
+    m_holding = false;  // a picture held is gone at this size: the stage is drawn empty until the next scene
     nvvk::cmdImageMemoryBarrier(cmd, {.image         = m_light.image,
                                       .oldLayout     = VK_IMAGE_LAYOUT_UNDEFINED,
                                       .newLayout     = VK_IMAGE_LAYOUT_GENERAL,
@@ -409,7 +450,7 @@ VkImage Renderer::record(VkCommandBuffer cmd, VkExtent2D extent) {
                                       .dstStageMask  = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                                       .srcAccessMask = VK_ACCESS_2_NONE,
                                       .dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT});
-  else
+  } else
     nvvk::cmdMemoryBarrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                            VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
                            VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
@@ -429,8 +470,10 @@ VkImage Renderer::record(VkCommandBuffer cmd, VkExtent2D extent) {
   float      lightShare = 1.0f;
   const bool moving     = std::chrono::steady_clock::now() - m_lastChange < kDlssHold;
   const bool rrStarted  = startedRayReconstruction();  // asked each frame, so the log says when it is
-  if(moving && m_settings.rayReconstruction && rrStarted && !sameSize(extent, m_rrFailedAt)
-     && ensureRayReconstruction(cmd, extent) && recordDlssFrame(cmd)) {
+  if(m_holding) {
+    lightShare = m_lastLightShare;  // the scene is gone: what the last picture was developed from, again
+  } else if(moving && m_settings.rayReconstruction && rrStarted && !sameSize(extent, m_rrFailedAt)
+            && ensureRayReconstruction(cmd, extent) && recordDlssFrame(cmd)) {
     lightShare = 0.0f;
   } else {
     m_lastFrameDlss = false;
@@ -447,6 +490,7 @@ VkImage Renderer::record(VkCommandBuffer cmd, VkExtent2D extent) {
       m_handoff  = lightShare < 1.0f;
     }
   }
+  m_lastLightShare = lightShare;
   const VkImageView denoised = m_rrImages.output.image ? m_rrImages.output.descriptor.imageView : m_light.descriptor.imageView;
   const VkImageView still = m_stillGuided && m_still.denoisedSamples() > 0 ? m_still.output() : m_light.descriptor.imageView;
   m_develop.record(cmd, {.light         = still,
