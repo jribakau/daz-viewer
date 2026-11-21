@@ -106,6 +106,11 @@ static const float kBelowOne = 0.99999994;
 // Films a DLSS frame's path crosses (tracePath) before each further one counts as a bounce: the old
 // renderer's glass budget, which its films spent. A path through a sheet of glass and back crosses 2.
 static const uint kMaxFilmCrossings = 8;
+// A DLSS frame's film less opaque than this gives Ray Reconstruction the guides of what is behind it,
+// which makes most of the pixel's light, so the network keeps the detail seen through it and moves it
+// as that moves (the old renderer's clear glass gets those; its films never did). From this on the
+// film's own: the old renderer's guides count an alpha-blend texel as a surface from half opacity.
+static const float kGuideBehindBelow = 0.5;
 // The least area a triangle's corners span, in world and in texture space: a degenerate triangle
 // would divide by zero
 static const float kMinTriangleArea = 1e-20;
@@ -686,6 +691,32 @@ Guide skyGuide(float3 direction)
   return guide;
 }
 
+#if FV_DLSS_FRAME
+// The guides of what the camera sees through an open film (kGuideBehindBelow) where a path stayed on
+// it: the first surface along `direction` past it that isn't one, or the sky; the film's own, `film`,
+// past kMaxFilmCrossings more, where the path wouldn't have reached it either (the old renderer's
+// rule for glass). A DLSS frame's alpha tests are fixed (traceNearest), so this finds what a path
+// crossing the film would have.
+Guide guideBehind(PathFrame frame, Hit open, float3 direction, Guide film, inout uint seed)
+{
+  RayDesc ray   = {};
+  ray.Direction = direction;
+  ray.TMin      = 0.0;
+  ray.TMax      = kRayFar;
+  Hit hit       = open;
+  for(uint crossed = 0; crossed < kMaxFilmCrossings; ++crossed)
+  {
+    ray.Origin       = leaveSurface(hit.pos, -hit.Ng);
+    const float cone = hit.coneWidth;
+    if(!traceNearest(frame, ray, cone, seed, hit))
+      return skyGuide(direction);
+    if(hit.cover >= kGuideBehindBelow)
+      return guideOf(hit, defaultPbrMaterial(hit.baseColor, hit.metallic, max(hit.roughness, kMinRoughness), hit.N, hit.Ng), -direction);
+  }
+  return film;
+}
+#endif
+
 // One sample of the light reaching the eye through the pixel at `pixel`, jittered by `seed` (in a DLSS
 // frame, by the frame's jitter); `rest` is the light the pixel holds, which the shadow rays' roulette
 // goes by (0: none). `guide` says what the camera's ray met.
@@ -714,7 +745,7 @@ float3 tracePath(PathFrame frame, uint2 pixel, float rest, inout uint seed, out 
   float  pathRoughness = 0.0;    // the roughest bounce so far (DIRECT_PATH_ROUGHNESS)
   float  lastPdf       = DIRAC;  // the BSDF sample's pdf the ray left its last surface with
   bool   indirect      = false;  // whether that surface's light is indirect, by the path before it
-  bool   guided        = false;  // whether the guides are written: the first surface's, a film's too
+  bool   guided        = false;  // whether the guides are final: the first surface's that isn't an open film
   uint   crossings     = 0;      // films crossed (kMaxFilmCrossings)
   for(uint depth = 0; depth < frame.maxBounces;)
   {
@@ -746,15 +777,17 @@ float3 tracePath(PathFrame frame, uint2 pixel, float rest, inout uint seed, out 
     indirect                = pathRoughness > kDirectPathRoughness;
     if(!guided)
     {
+      // an open film's only until the surface behind it is found
       guide  = guideOf(hit, mat, toEye);
-      guided = true;
+      guided = hit.cover >= kGuideBehindBelow;
     }
 #if FV_DLSS_FRAME
     // A film kept whatever its opacity (traceNearest): the path goes on through its open share,
     // drawn afresh each frame, as a still's samples draw it (the old renderer's filmPassed), and the
-    // guides stay the film's. The crossing is no event: nothing is lit or scattered at it, the light
-    // beyond is weighed against the vertex before (whose shadow ray the film let through by the same
-    // share), and the depth stays, past kMaxFilmCrossings of them.
+    // guides are the film's where it is mostly solid and what's behind it where it is mostly open.
+    // The crossing is no event: nothing is lit or scattered at it, the light beyond is weighed
+    // against the vertex before (whose shadow ray the film let through by the same share), and the
+    // depth stays, up to kMaxFilmCrossings of them.
     if(hit.cover < 1.0 && rand(seed) >= hit.cover)
     {
       if(crossings < kMaxFilmCrossings)
@@ -764,6 +797,12 @@ float3 tracePath(PathFrame frame, uint2 pixel, float rest, inout uint seed, out 
       ray.Origin = leaveSurface(hit.pos, -hit.Ng);
       coneWidth  = hit.coneWidth;
       continue;
+    }
+    if(!guided)
+    {
+      // the path stays on an open film: the guides are still what's behind it
+      guide  = guideBehind(frame, hit, ray.Direction, guide, seed);
+      guided = true;
     }
 #endif
 
