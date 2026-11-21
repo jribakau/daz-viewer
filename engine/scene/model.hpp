@@ -40,6 +40,10 @@ struct ModelVertices {
   Vertices                vertices;
   std::optional<uint32_t> skin;
   std::vector<Influences> influences;  ///< none unless skinned
+  /// Each vertex's share of dual quaternion skinning, 0 to 1, the rest linear (DAZ's blended dual
+  /// quaternion): it keeps a twisting or bending joint's volume where a blend of matrices pinches
+  /// it. None: linear for every vertex (glTF's).
+  std::vector<float> dualQuaternion;
 };
 
 /// A part placed at a node. A part on skinned vertices is posed by its skin instead, wherever its node
@@ -73,9 +77,9 @@ using NodePose = std::vector<glm::mat4>;
 
 /// Poses `model` (its nodes as `pose` has them) and places it in the world by `toWorld`, appending it
 /// to `into`: its materials and the images they read, its vertex sets (posed, if skinned: each vertex by its joints, blended by
-/// its weights, its normal by their inverse transpose), its parts and its placements, numbered on
-/// from what `into` holds. A vertex without weight stays as it is. `model` must be fit
-/// (firstProblem).
+/// its weights, its normal by their inverse transpose; by its share of their dual quaternions'
+/// blend, their uniform scales blended beside it), its parts and its placements, numbered on from
+/// what `into` holds. A vertex without weight stays as it is. `model` must be fit (firstProblem).
 void flatten(const Model& model, const NodePose& pose, const glm::mat4& toWorld, RenderScene& into);
 
 }  // namespace fv::scene

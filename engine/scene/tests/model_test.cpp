@@ -156,3 +156,36 @@ TEST(Model, ItsImagesAreSharedOnceAndItsMaterialsReadThemWhereTheyLand) {
   model.vertices[1].vertices.texCoords.pop_back();  // not one a position
   EXPECT_FALSE(model.firstProblem().empty());
 }
+
+// A point a metre out from a bone that twists a third of a turn, held half by the bone and half by
+// its parent: a blend of their matrices pulls it in to half its distance from the axis, their dual
+// quaternions' keeps it out
+TEST(Model, ADualQuaternionShareKeepsATwistingJointsVolume) {
+  Model model;
+  model.nodes = {{.name = "parent"}, {.name = "bone", .parent = 0u}};
+  model.skins = {{.joints = {0, 1}, .inverseBinds = {glm::mat4(1.0f), glm::mat4(1.0f)}}};
+  fv::scene::ModelVertices set;
+  set.vertices.positions = {{0, 1, 0}, {0, 1, 0}};
+  set.vertices.normals   = {{0, 1, 0}, {0, 1, 0}};
+  set.skin               = 0u;
+  set.influences     = {{.joints = {{0, 1, 0, 0}, {0, 1, 0, 0}}, .weights = {{0.5f, 0.5f, 0, 0}, {0.5f, 0.5f, 0, 0}}}};
+  set.dualQuaternion = {0.0f, 1.0f};  // the first linear, the second all dual quaternion
+  model.vertices     = {set};
+  model.parts        = {{.vertices = 0, .indices = {0, 1, 0}}};
+  model.materials    = {{.name = "a"}};
+  ASSERT_TRUE(model.firstProblem().empty()) << model.firstProblem();
+  // the bone a third of a turn about X, and the whole figure at twice its size
+  const fv::scene::NodePose pose = {glm::scale(glm::mat4(1.0f), glm::vec3(2.0f)),
+                                    glm::rotate(glm::mat4(1.0f), glm::radians(120.0f), glm::vec3(1, 0, 0))};
+  RenderScene               scene;
+  flatten(model, pose, glm::mat4(1.0f), scene);
+  // linear: halfway between where each joint takes it, a metre from the axis where two were
+  EXPECT_NEAR(glm::length(glm::vec2(scene.vertices[0].positions[0].y, scene.vertices[0].positions[0].z)), 1.0f, 1e-5f);
+  // dual quaternion: turned by the halfway turn, 60 degrees, at twice the size
+  const glm::vec3 halfway(0, std::cos(glm::radians(60.0f)), std::sin(glm::radians(60.0f)));
+  expectNear(scene.vertices[0].positions[1], 2.0f * halfway);
+  expectNear(scene.vertices[0].normals[1], halfway);
+
+  model.vertices[0].dualQuaternion.pop_back();  // not one a position
+  EXPECT_NE(model.firstProblem().find("dual quaternion"), std::string::npos) << model.firstProblem();
+}

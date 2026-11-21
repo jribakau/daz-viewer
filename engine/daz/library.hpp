@@ -4,6 +4,7 @@
 
 #include <expected>
 #include <filesystem>
+#include <functional>
 #include <future>
 #include <map>
 #include <memory>
@@ -68,14 +69,37 @@ public:
   /// *_library arrays with none given
   std::expected<Found, std::string> resolve(const AssetRef& ref, std::string_view library = {});
 
-private:
   using Parsed = std::expected<std::shared_ptr<const DsonFile>, std::string>;
-  /// Reads and parses a file, on the thread that asked first
+  /// Reads and parses the file at library path `file`, not keeping it: for a pass over many files
+  /// (a Morphs folder's) that keeps only what it takes from them
   Parsed read(const std::string& file) const;
 
+  /// What `make` builds for `key`, built once on the thread that asks first (others asking meanwhile
+  /// wait for it) and kept for as long as the store: a folder's morph index
+  template <class T>
+  std::shared_ptr<const T> remember(const std::string& key, const std::function<std::shared_ptr<const T>()>& make) {
+    std::optional<std::promise<std::shared_ptr<const void>>> mine;  // this thread builds it: none had asked
+    std::shared_future<std::shared_ptr<const void>>          kept;
+    {
+      std::lock_guard lock(m_mutex);
+      if(const auto found = m_kept.find(key); found != m_kept.end())
+        kept = found->second;
+      else {
+        mine.emplace();
+        kept = mine->get_future().share();
+        m_kept.emplace(key, kept);
+      }
+    }
+    if(mine)
+      mine->set_value(make());
+    return std::static_pointer_cast<const T>(kept.get());
+  }
+
+private:
   Library    m_library;
   std::mutex m_mutex;
   std::map<std::string, std::shared_future<Parsed>> m_files;  // by library path, lowercased (Windows' folders don't tell case apart)
+  std::map<std::string, std::shared_future<std::shared_ptr<const void>>> m_kept;  // what remember() built, by key
 };
 
 }  // namespace fv::daz

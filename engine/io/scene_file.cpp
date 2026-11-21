@@ -416,6 +416,35 @@ MaterialEdits readEdits(const Json& record) {
   return out;
 }
 
+// A figure's pose ([{bone, kind, axis, value}]): a value of a kind or an axis that isn't known is
+// counted in a note
+void readPose(const Json* pose, SceneProp& prop, std::vector<std::string>& notes) {
+  if(!pose || !pose->is_array())
+    return;
+  using Motion   = SceneProp::PoseValue::Kind;
+  size_t unknown = 0;
+  for(const Json& entry : *pose) {
+    const std::string    kind = stringOf(member(entry, "kind")), axis = stringOf(member(entry, "axis"));
+    const auto           value = numberOf(member(entry, "value"));
+    SceneProp::PoseValue read{.bone = stringOf(member(entry, "bone"))};
+    read.kind        = kind == "translation" ? Motion::Translation : kind == "scale" ? Motion::Scale : Motion::Rotation;
+    read.axis        = axis == "x"                                     ? 0 :
+                       axis == "y"                                     ? 1 :
+                       axis == "z"                                     ? 2 :
+                       axis == "general" && read.kind == Motion::Scale ? SceneProp::kGeneralScaleAxis :
+                                                                         -1;
+    const bool known = kind == "rotation" || kind == "translation" || kind == "scale";
+    if(read.bone.empty() || !known || read.axis < 0 || !value) {
+      ++unknown;
+      continue;
+    }
+    read.value = *value;
+    prop.pose.push_back(std::move(read));
+  }
+  if(unknown > 0)
+    notes.push_back(std::format("{} of {}'s pose values aren't a bone's rotation, translation or scale", unknown, prop.name));
+}
+
 // A prop's material edits, by key (each material's are its own: their order doesn't matter)
 MaterialEditList readMaterials(const Json* materials) {
   MaterialEditList out;
@@ -473,6 +502,11 @@ void readProps(const Json& file, const std::filesystem::path& folder, SceneFile&
           prop.presets.push_back(std::move(rel));
       }
       prop.materials = readMaterials(member(*figure, "materials"));
+      readPose(member(*figure, "pose"), prop, out.notes);
+      if(const Json* morphs = member(*figure, "morphs"); morphs && morphs->is_object())
+        for(const auto& [name, value] : morphs->items())
+          if(const auto number = numberOf(&value))
+            prop.morphs.emplace_back(name, *number);
     }
     if(const Json* model = member(record, "model"); model && prop.kind == Kind::Model)
       prop.materials = readMaterials(member(*model, "materials"));

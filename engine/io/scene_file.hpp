@@ -88,6 +88,21 @@ struct SceneProp {
   /// `materialPresets`, its `skin`, `eyes` and `makeup`, then `materialPresetsOver`
   std::vector<std::string> presets;
   MaterialEditList         materials;  ///< its material edits, over its presets
+
+  /// A value a DAZ figure's pose sets on one of its bones' channels (the file's `pose`)
+  struct PoseValue {
+    enum class Kind : uint8_t { Rotation, Translation, Scale };
+    std::string bone;
+    Kind        kind  = Kind::Rotation;
+    int         axis  = 0;  ///< 0 to 2 for x, y and z; kGeneralScaleAxis for a scale's general one
+    float       value = 0.0f;
+    bool        operator==(const PoseValue&) const = default;
+  };
+  /// What a pose value's axis is for a scale of all three axes
+  static constexpr int   kGeneralScaleAxis = 3;
+  std::vector<PoseValue> pose;  ///< its bones' channels where they differ from how the figure loads
+  /// Its dials the file sets (an expression, a body shape), by name, in the order of their names
+  std::vector<std::pair<std::string, float>> morphs;
 };
 
 /// What the native app takes from a Figure Viewer scene file (.fvscene) so far: its free view, what it

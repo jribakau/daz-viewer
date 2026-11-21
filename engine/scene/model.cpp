@@ -2,7 +2,10 @@
 
 #include "engine/core/parallel.hpp"
 
+#include <glm/gtc/quaternion.hpp>
+
 #include <algorithm>
+#include <cmath>
 #include <format>
 
 namespace fv::scene {
@@ -19,6 +22,10 @@ constexpr float kMinJointDeterminant = 1e-12f;
 struct JointMatrices {
   std::vector<glm::mat4> positions;
   std::vector<glm::mat3> normals;  // each one's inverse transpose, which keeps normals perpendicular
+  // each as a uniform scale times a turn and a move: its dual quaternion (the turn, and half the move
+  // times it), and the scale; a scale of 0 for a joint that is no such thing (mirrored, flattened)
+  std::vector<glm::quat> real, dual;
+  std::vector<float>     scale;
 };
 
 JointMatrices jointsOf(const Skin& skin, const std::vector<glm::mat4>& world) {
@@ -26,11 +33,54 @@ JointMatrices jointsOf(const Skin& skin, const std::vector<glm::mat4>& world) {
   for(size_t j = 0; j < skin.joints.size(); ++j) {
     const glm::mat4 joint = world[skin.joints[j]] * skin.inverseBinds[j];
     const glm::mat3 turn(joint);
+    const float     determinant = glm::determinant(turn);
     joints.positions.push_back(joint);
-    joints.normals.push_back(std::abs(glm::determinant(turn)) > kMinJointDeterminant ? glm::transpose(glm::inverse(turn)) :
-                                                                                       glm::mat3(0.0f));
+    joints.normals.push_back(std::abs(determinant) > kMinJointDeterminant ? glm::transpose(glm::inverse(turn)) : glm::mat3(0.0f));
+    const float scale = determinant > kMinJointDeterminant ? std::cbrt(determinant) : 0.0f;
+    const glm::quat real = scale > 0.0f ? glm::normalize(glm::quat_cast(turn / scale)) : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+    const glm::vec3 move = scale > 0.0f ? glm::vec3(joint[3]) / scale : glm::vec3(0.0f);
+    joints.real.push_back(real);
+    joints.dual.push_back(0.5f * glm::quat(0.0f, move.x, move.y, move.z) * real);
+    joints.scale.push_back(scale);
   }
   return joints;
+}
+
+// A vertex's dual quaternion blend: the weighted sum of its joints' (each turned to the first's side,
+// so a joint's two quaternions don't cancel), normalized; and their scales' weighted mean. None when
+// a joint isn't a uniform scale times a turn and a move.
+struct DualBlend {
+  glm::quat real  = glm::quat(0.0f, 0.0f, 0.0f, 0.0f);
+  glm::quat dual  = glm::quat(0.0f, 0.0f, 0.0f, 0.0f);
+  float     scale = 0.0f;
+};
+std::optional<DualBlend> dualBlend(const ModelVertices& set, const JointMatrices& joints, size_t v) {
+  DualBlend        out;
+  float            sum   = 0.0f;
+  const glm::quat* first = nullptr;
+  for(const Influences& influences : set.influences)
+    for(glm::length_t k = 0; k < glm::vec4::length(); ++k) {
+      const float weight = influences.weights[v][k];
+      if(!(weight > 0.0f))
+        continue;
+      const uint16_t joint = influences.joints[v][k];
+      if(joints.scale[joint] <= 0.0f)
+        return std::nullopt;
+      if(!first)
+        first = &joints.real[joint];
+      const float side = glm::dot(*first, joints.real[joint]) < 0.0f ? -weight : weight;
+      out.real += side * joints.real[joint];
+      out.dual += side * joints.dual[joint];
+      out.scale += weight * joints.scale[joint];
+      sum += weight;
+    }
+  const float length = glm::length(out.real);
+  if(sum < kMinWeightSum || length <= 0.0f)
+    return std::nullopt;
+  out.real /= length;
+  out.dual /= length;
+  out.scale /= sum;
+  return out;
 }
 
 // Poses a skinned vertex set's positions, and its normals if it has them, in place
@@ -53,12 +103,23 @@ void poseVertices(const ModelVertices& set, const JointMatrices& joints, Vertice
     if(sum < kMinWeightSum)
       continue;
     // the blend of affine matrices has `sum` where a matrix has its 1
-    out.positions[v] = glm::vec3(position * glm::vec4(out.positions[v], 1.0f)) / sum;
+    const glm::vec3 at = out.positions[v];
+    out.positions[v]   = glm::vec3(position * glm::vec4(at, 1.0f)) / sum;
+    glm::vec3 facing   = out.normals.empty() ? glm::vec3(0.0f) : normal * out.normals[v];
+    // its share of the dual quaternions' blend: turned, moved, then scaled
+    const float share = set.dualQuaternion.empty() ? 0.0f : std::clamp(set.dualQuaternion[v], 0.0f, 1.0f);
+    if(share > 0.0f)
+      if(const auto blend = dualBlend(set, joints, v)) {
+        const glm::quat move = 2.0f * blend->dual * glm::conjugate(blend->real);
+        out.positions[v] =
+            glm::mix(out.positions[v], blend->scale * (blend->real * at + glm::vec3(move.x, move.y, move.z)), share);
+        if(!out.normals.empty())
+          facing = glm::mix(glm::normalize(facing), blend->real * out.normals[v], share);
+      }
     if(!out.normals.empty()) {
-      const glm::vec3 turned = normal * out.normals[v];
-      const float     length = glm::length(turned);
+      const float length = glm::length(facing);
       if(length > 0.0f)
-        out.normals[v] = turned / length;
+        out.normals[v] = facing / length;
     }
     // a tangent runs along the surface: it turns as the positions do (the shader makes it
     // perpendicular to the normal again)
@@ -94,6 +155,8 @@ std::string Model::firstProblem() const {
       return std::format("vertex set {} has {} texture coordinates for {} positions", i, set.vertices.texCoords.size(), count);
     if(!set.vertices.tangents.empty() && set.vertices.tangents.size() != count)
       return std::format("vertex set {} has {} tangents for {} positions", i, set.vertices.tangents.size(), count);
+    if(!set.dualQuaternion.empty() && set.dualQuaternion.size() != count)
+      return std::format("vertex set {} has {} dual quaternion shares for {} positions", i, set.dualQuaternion.size(), count);
     if(set.skin && *set.skin >= skins.size())
       return std::format("vertex set {} is posed by skin {}, which doesn't exist", i, *set.skin);
     for(const Influences& influences : set.influences) {

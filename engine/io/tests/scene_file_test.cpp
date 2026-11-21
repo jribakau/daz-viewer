@@ -320,7 +320,12 @@ TEST(SceneFile, ItsPropsStandWhereTheirParentsPutThemAndSayWhereTheyComeFrom) {
                          {"id": 3, "rel": "data/Hair.duf", "color": "data/Hair Black.duf"}],
                 "materialPresets": ["data/Makeup.duf"], "skin": "data/Skin.duf", "eyes": "data/Hazel.duf", "makeup": null,
                 "materials": {"Eyebrows_Primary": {"edits": {"alphaMode": "blend", "color": "#FF0000", "irisColor": "#00ff00", "roughness": 7}},
-                              "Lips": {"edits": {"color": null}}}}},
+                              "Lips": {"edits": {"color": null}}},
+                "morphs": {"Addy Florence Sultry": 1, "Smile": 0.5, "Broken": "x"},
+                "pose": [{"bone": "Genesis9", "kind": "scale", "axis": "general", "value": 0.975},
+                         {"bone": "hip", "kind": "rotation", "axis": "y", "value": 72.5},
+                         {"bone": "hip", "kind": "translation", "axis": "y", "value": 5.25},
+                         {"bone": "hip", "kind": "morph", "axis": "x", "value": 1}]}},
     {"id": "p:4", "kind": "light", "name": "Spot light", "parent": null, "visible": true}]})"));
   ASSERT_TRUE(file.ok()) << file.error;
   ASSERT_EQ(file.props.size(), 4u);
@@ -353,6 +358,14 @@ TEST(SceneFile, ItsPropsStandWhereTheirParentsPutThemAndSayWhereTheyComeFrom) {
   EXPECT_EQ(edits.color, glm::vec3(1, 0, 0));
   EXPECT_FALSE(edits.roughness);
   EXPECT_EQ(edits.unmade, (std::vector<std::string>{"irisColor", "roughness"}));
+  // its pose: what isn't a bone's channel is counted in a note
+  using Pose = fv::io::SceneProp::PoseValue;
+  EXPECT_EQ(figure.pose, (std::vector<Pose>{{"Genesis9", Pose::Kind::Scale, fv::io::SceneProp::kGeneralScaleAxis, 0.975f},
+                                            {"hip", Pose::Kind::Rotation, 1, 72.5f},
+                                            {"hip", Pose::Kind::Translation, 1, 5.25f}}));
+  EXPECT_TRUE(hasNote(file, "1 of Luxe Jet !Complete's pose values")) << notesOf(file);
+  // its dials, what isn't a number left out
+  EXPECT_EQ(figure.morphs, (std::vector<std::pair<std::string, float>>{{"Addy Florence Sultry", 1.0f}, {"Smile", 0.5f}}));
   EXPECT_TRUE(figure.shown);
   EXPECT_EQ(file.props[3].kind, Kind::Light);
   EXPECT_TRUE(hasNote(file, "1 light")) << notesOf(file);

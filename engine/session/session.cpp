@@ -195,6 +195,14 @@ void Session::openSceneFile(const std::filesystem::path& path) {
         daz::AssetRequest request{.asset = prop.asset, .presets = prop.presets};
         for(const io::SceneProp::Worn& worn : prop.worn)
           request.worn.push_back({.asset = worn.asset, .color = worn.color});
+        // the file's kinds of motion are the DAZ channels', in the same order
+        using Kind = io::SceneProp::PoseValue::Kind;
+        static_assert(int(Kind::Rotation) == int(daz::Motion::Rotation) && int(Kind::Translation) == int(daz::Motion::Translation)
+                      && int(Kind::Scale) == int(daz::Motion::Scale) && io::SceneProp::kGeneralScaleAxis == daz::kGeneralAxis);
+        request.morphs = prop.morphs;
+        for(const io::SceneProp::PoseValue& value : prop.pose)
+          request.pose.push_back(
+              {.bone = value.bone, .motion = daz::Motion(value.kind), .axis = value.axis, .value = value.value});
         auto loaded = daz::loadAsset(*daz, request);
         if(!loaded) {
           problems.push_back(std::format("{}: {}", name, loaded.error()));
@@ -204,8 +212,10 @@ void Session::openSceneFile(const std::filesystem::path& path) {
           loaded->notes.push_back(std::move(note));
         for(const std::string& note : loaded->notes)
           LOGW("Session: %s: %s\n", prop.name.c_str(), note.c_str());
-        props.push_back(
-            {.name = prop.name, .model = std::make_shared<const scene::Model>(std::move(loaded->model)), .toWorld = prop.toWorld});
+        props.push_back({.name    = prop.name,
+                         .model   = std::make_shared<const scene::Model>(std::move(loaded->model)),
+                         .toWorld = prop.toWorld,
+                         .pose    = std::move(loaded->pose)});
         continue;
       }
       if(prop.kind != io::SceneProp::Kind::Model || !prop.shown)
